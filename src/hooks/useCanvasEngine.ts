@@ -197,10 +197,9 @@ function workerClusterPos(worker: Worker, hash: number, idx: ClusterIndexes, _cu
   }
 
   if (worker.status === 'IN_TRANSIT' || worker.status === 'RETURNING_TO_BASE' || worker.status === 'FREE_PATROLLING') {
-    return {
-      x: worker.x + ((hash % 3) - 1) * 0.4,
-      y: worker.y + ((Math.floor(hash / 3) % 3) - 1) * 0.4
-    };
+    // Strict road-graph adherence: render the worker exactly on its route,
+    // without per-id jitter that makes movement look chaotic/off-road.
+    return { x: anchorX, y: anchorY };
   }
 
   return { x: anchorX, y: anchorY };

@@ -304,7 +304,54 @@ function buildCompleteAirfieldGraph(elements: AirportElement[], connections: Air
 }
 
 /**
- * Dijkstra shortest path routing strictly over the Airfield Graph
+ * Find the nearest point on the road graph for an arbitrary coordinate.
+ * Returns the closest projection onto any graph edge, or the nearest vertex
+ * if it is closer than any edge projection. This guarantees that routes begin
+ * and end on the road network, eliminating straight off-road segments.
+ */
+function findNearestGraphPoint(
+  p: Point2D,
+  vertices: Point2D[],
+  edges: { u: number; v: number; dist: number }[]
+): { point: Point2D; vertexIndex: number | null; edgeIndex: number | null } {
+  let bestPoint = { x: p.x, y: p.y };
+  let bestDist = Infinity;
+  let bestVertex: number | null = null;
+  let bestEdge: number | null = null;
+
+  // Nearest vertex
+  for (let i = 0; i < vertices.length; i++) {
+    const d = distBetweenMeters(p, vertices[i]);
+    if (d < bestDist) {
+      bestDist = d;
+      bestPoint = { x: vertices[i].x, y: vertices[i].y };
+      bestVertex = i;
+      bestEdge = null;
+    }
+  }
+
+  // Nearest projection onto an edge (may be closer than any vertex)
+  for (let i = 0; i < edges.length; i++) {
+    const e = edges[i];
+    const a = vertices[e.u];
+    const b = vertices[e.v];
+    const proj = projectPointOnSegment(p, a, b);
+    if (proj.distMeters < bestDist && proj.t > 0.01 && proj.t < 0.99) {
+      bestDist = proj.distMeters;
+      bestPoint = proj.point;
+      bestVertex = null; // projected point is not an existing vertex
+      bestEdge = i;
+    }
+  }
+
+  return { point: bestPoint, vertexIndex: bestVertex, edgeIndex: bestEdge };
+}
+
+/**
+ * Dijkstra shortest path routing strictly over the Airfield Graph.
+ *
+ * Start and target are projected onto the nearest road edge (or vertex) so the
+ * returned waypoints follow the graph exactly — no straight off-road segments.
  */
 export function computeCustomAirfieldRoute(
   start: { x: number; y: number },
@@ -319,56 +366,83 @@ export function computeCustomAirfieldRoute(
     return { points: pts, waypoints: pts, distanceMeters: Math.max(10, directDist) };
   }
 
-  const { vertices, adj } = buildCompleteAirfieldGraph(elements, connections);
+  const { vertices, edges } = buildCompleteAirfieldGraph(elements, connections);
 
   if (vertices.length < 2) {
     const pts = [start, target];
     return { points: pts, waypoints: pts, distanceMeters: Math.max(10, directDist) };
   }
 
-  // Find closest graph node to start
-  let startNode = 0;
-  let minStartD = Infinity;
-  for (let i = 0; i < vertices.length; i++) {
-    const d = distBetweenMeters(start, vertices[i]);
-    if (d < minStartD) {
-      minStartD = d;
-      startNode = i;
-    }
+  const startSnap = findNearestGraphPoint(start, vertices, edges);
+  const targetSnap = findNearestGraphPoint(target, vertices, edges);
+
+  // Degenerate case: both points snap to the same existing vertex.
+  if (
+    startSnap.vertexIndex !== null &&
+    targetSnap.vertexIndex !== null &&
+    startSnap.vertexIndex === targetSnap.vertexIndex
+  ) {
+    const pts = [startSnap.point, targetSnap.point];
+    return { points: pts, waypoints: pts, distanceMeters: Math.max(10, distBetweenMeters(startSnap.point, targetSnap.point)) };
   }
 
-  // Find closest graph node to target
-  let targetNode = 0;
-  let minTargetD = Infinity;
-  for (let i = 0; i < vertices.length; i++) {
-    const d = distBetweenMeters(target, vertices[i]);
-    if (d < minTargetD) {
-      minTargetD = d;
-      targetNode = i;
-    }
+  // Build an augmented graph: existing vertices + projected start/target.
+  const augVertices: Point2D[] = vertices.map(v => ({ x: v.x, y: v.y }));
+  const startIdx = augVertices.length;
+  augVertices.push({ x: startSnap.point.x, y: startSnap.point.y });
+  const targetIdx = augVertices.length;
+  augVertices.push({ x: targetSnap.point.x, y: targetSnap.point.y });
+
+  const augAdj: { to: number; dist: number }[][] = augVertices.map(() => []);
+  const addAugEdge = (u: number, v: number) => {
+    if (u === v) return;
+    const d = Math.max(1, distBetweenMeters(augVertices[u], augVertices[v]));
+    augAdj[u].push({ to: v, dist: d });
+    augAdj[v].push({ to: u, dist: d });
+  };
+
+  // Copy original edges into augmented graph.
+  edges.forEach(e => addAugEdge(e.u, e.v));
+
+  // Connect projected start point to the graph.
+  if (startSnap.vertexIndex !== null) {
+    addAugEdge(startIdx, startSnap.vertexIndex);
+  } else if (startSnap.edgeIndex !== null) {
+    const e = edges[startSnap.edgeIndex];
+    addAugEdge(startIdx, e.u);
+    addAugEdge(startIdx, e.v);
   }
 
-  // Dijkstra Shortest Path Search
-  const dist = new Array(vertices.length).fill(Infinity);
-  const prev = new Array(vertices.length).fill(-1);
+  // Connect projected target point to the graph.
+  if (targetSnap.vertexIndex !== null) {
+    addAugEdge(targetIdx, targetSnap.vertexIndex);
+  } else if (targetSnap.edgeIndex !== null) {
+    const e = edges[targetSnap.edgeIndex];
+    addAugEdge(targetIdx, e.u);
+    addAugEdge(targetIdx, e.v);
+  }
+
+  // Dijkstra Shortest Path Search on augmented graph.
+  const dist = new Array(augVertices.length).fill(Infinity);
+  const prev = new Array(augVertices.length).fill(-1);
   const visited = new Set<number>();
 
-  dist[startNode] = 0;
+  dist[startIdx] = 0;
 
-  for (let step = 0; step < vertices.length; step++) {
+  for (let step = 0; step < augVertices.length; step++) {
     let u = -1;
     let minU = Infinity;
-    for (let i = 0; i < vertices.length; i++) {
+    for (let i = 0; i < augVertices.length; i++) {
       if (!visited.has(i) && dist[i] < minU) {
         minU = dist[i];
         u = i;
       }
     }
     if (u === -1 || minU === Infinity) break;
-    if (u === targetNode) break;
+    if (u === targetIdx) break;
     visited.add(u);
 
-    adj[u].forEach(edge => {
+    augAdj[u].forEach(edge => {
       if (!visited.has(edge.to)) {
         const alt = dist[u] + edge.dist;
         if (alt < dist[edge.to]) {
@@ -379,51 +453,40 @@ export function computeCustomAirfieldRoute(
     });
   }
 
-  // Reconstruct graph path
-  const graphPath: Point2D[] = [];
-  if (dist[targetNode] < Infinity) {
-    let curr = targetNode;
+  // Reconstruct graph-strict path.
+  const fullPath: { x: number; y: number }[] = [];
+  if (dist[targetIdx] < Infinity) {
+    let curr = targetIdx;
     while (curr !== -1) {
-      graphPath.unshift({ x: vertices[curr].x, y: vertices[curr].y });
-      if (curr === startNode) break;
+      fullPath.unshift({ x: augVertices[curr].x, y: augVertices[curr].y });
+      if (curr === startIdx) break;
       curr = prev[curr];
     }
   }
 
-  // Assemble full road-adhering waypoints
-  const fullPath: { x: number; y: number }[] = [];
-
-  // Start point
-  fullPath.push({ x: start.x, y: start.y });
-
-  // Add all intermediate graph nodes
-  graphPath.forEach(pt => {
-    const last = fullPath[fullPath.length - 1];
+  // Deduplicate nearly-identical consecutive points.
+  const dedupedPath: { x: number; y: number }[] = [];
+  fullPath.forEach(pt => {
+    const last = dedupedPath[dedupedPath.length - 1];
     if (!last || Math.hypot(last.x - pt.x, last.y - pt.y) > 0.15) {
-      fullPath.push({ x: pt.x, y: pt.y });
+      dedupedPath.push({ x: pt.x, y: pt.y });
     }
   });
 
-  // End target point
-  const last = fullPath[fullPath.length - 1];
-  if (!last || Math.hypot(last.x - target.x, last.y - target.y) > 0.15) {
-    fullPath.push({ x: target.x, y: target.y });
+  // Guarantee at least 2 distinct points for linear interpolation.
+  if (dedupedPath.length < 2) {
+    dedupedPath.push({ x: target.x + 0.05, y: target.y + 0.05 });
   }
 
-  // Guarantee at least 2 distinct points for linear interpolation
-  if (fullPath.length === 1) {
-    fullPath.push({ x: target.x + 0.05, y: target.y + 0.05 });
-  }
-
-  // Calculate real distance along the road graph
+  // Calculate real distance along the road graph.
   let totalDistanceMeters = 0;
-  for (let i = 0; i < fullPath.length - 1; i++) {
-    totalDistanceMeters += distBetweenMeters(fullPath[i], fullPath[i + 1]);
+  for (let i = 0; i < dedupedPath.length - 1; i++) {
+    totalDistanceMeters += distBetweenMeters(dedupedPath[i], dedupedPath[i + 1]);
   }
 
   return {
-    points: fullPath,
-    waypoints: fullPath,
+    points: dedupedPath,
+    waypoints: dedupedPath,
     distanceMeters: Math.max(10, totalDistanceMeters)
   };
 }
