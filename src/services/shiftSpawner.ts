@@ -1,5 +1,5 @@
 import { Worker, Stand, Facility, CategoryCode, Category, WorkerStatus, AirportElement, AirportConnection } from '../types/index';
-import { TECHNICIAN_NAMES, SVO_STANDS, REAL_SVO_FACILITIES } from '../constants/index';
+import { TECHNICIAN_NAMES, SVO_STANDS, SVO_NODES, REAL_SVO_FACILITIES } from '../constants/index';
 import { extractCustomFacilities, extractCustomStands, getCustomPatrolWaypoints } from './airfieldGraph';
 import { getClosestNodeId, getClosestSectorNodeId, pickPatrolTargetId, findDijkstraShortestPath, getWaypointsForNodePath } from './dijkstra';
 
@@ -142,7 +142,9 @@ export function spawnAirfieldShift(config: ShiftSpawnerConfig): Worker[] {
         const startNodeId = getClosestSectorNodeId(initX, initY, sectorNodes);
         const localTargetId = pickPatrolTargetId(baseObj.id);
         const nodePath = findDijkstraShortestPath(startNodeId, localTargetId);
-        tempWorker.pathWaypoints = getWaypointsForNodePath({ x: initX, y: initY }, nodePath);
+        const startNode = SVO_NODES.find(n => n.id === startNodeId);
+        const startPoint = startNode ? { x: startNode.x, y: startNode.y } : { x: initX, y: initY };
+        tempWorker.pathWaypoints = getWaypointsForNodePath(startPoint, nodePath);
       }
       tempWorker.currentSegmentIndex = 0;
     }

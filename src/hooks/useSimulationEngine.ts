@@ -468,11 +468,15 @@ export function useSimulationEngine(
                 const sectorNodes = isNorth
                   ? ['STAND_B10', 'STAND_B12', 'STAND_B14', 'STAND_C21', 'STAND_C25', 'STAND_C27', 'STAND_101', 'STAND_102', 'STAND_105', 'WAY_AK4', 'WAY_N_WEST', 'WAY_N_MID', 'WAY_N_EAST', 'PTO_1', 'PARKING_1', 'AK_4']
                   : ['STAND_D12', 'STAND_D14', 'STAND_D18', 'STAND_D24', 'STAND_E38', 'STAND_F45', 'STAND_201', 'STAND_204', 'WAY_S_WEST', 'WAY_S_MID', 'WAY_S_EAST', 'WAY_AK1', 'PTO_2', 'PARKING_2', 'AK_1'];
-                
+
                 const currentNodeId = getClosestSectorNodeId(worker.x, worker.y, sectorNodes);
                 const localTargetId = pickPatrolTargetId(worker.baseId);
                 const nodePath = findDijkstraShortestPath(currentNodeId, localTargetId);
-                waypoints = getWaypointsForNodePath({ x: worker.x, y: worker.y }, nodePath);
+                // Strict graph adherence: start the path exactly at the current graph node,
+                // so patrol movement never produces straight off-road segments.
+                const startNode = SVO_NODES.find(n => n.id === currentNodeId);
+                const startPoint = startNode ? { x: startNode.x, y: startNode.y } : { x: worker.x, y: worker.y };
+                waypoints = getWaypointsForNodePath(startPoint, nodePath);
               }
 
               return {
@@ -644,7 +648,9 @@ export function useSimulationEngine(
                   const startNodeId = getClosestSectorNodeId(w.x, w.y, sectorNodes);
                   const localTargetId = pickPatrolTargetId(w.baseId);
                   const nodePath = findDijkstraShortestPath(startNodeId, localTargetId);
-                  patrolWaypoints = getWaypointsForNodePath({ x: w.x, y: w.y }, nodePath);
+                  const startNode = SVO_NODES.find(n => n.id === startNodeId);
+                  const startPoint = startNode ? { x: startNode.x, y: startNode.y } : { x: w.x, y: w.y };
+                  patrolWaypoints = getWaypointsForNodePath(startPoint, nodePath);
                 }
                 freedFree.set(w.id, {
                   ...w,
@@ -662,7 +668,9 @@ export function useSimulationEngine(
                   const closestNodeId = getClosestNodeId(w.x, w.y);
                   const targetHomeId = w.dutyStandId || w.baseId;
                   const nodePath = findDijkstraShortestPath(closestNodeId, targetHomeId);
-                  returnWaypoints = getWaypointsForNodePath({ x: w.x, y: w.y }, nodePath);
+                  const startNode = SVO_NODES.find(n => n.id === closestNodeId);
+                  const startPoint = startNode ? { x: startNode.x, y: startNode.y } : { x: w.x, y: w.y };
+                  returnWaypoints = getWaypointsForNodePath(startPoint, nodePath);
                 }
 
                 freedFree.set(w.id, {
@@ -794,7 +802,9 @@ export function useSimulationEngine(
           const closestNodeId = getClosestNodeId(wObj.x, wObj.y);
           const homeBaseId = wObj.baseId;
           const nodePath = findDijkstraShortestPath(closestNodeId, homeBaseId);
-          returnWaypoints = getWaypointsForNodePath({ x: wObj.x, y: wObj.y }, nodePath);
+          const startNode = SVO_NODES.find(n => n.id === closestNodeId);
+          const startPoint = startNode ? { x: startNode.x, y: startNode.y } : { x: wObj.x, y: wObj.y };
+          returnWaypoints = getWaypointsForNodePath(startPoint, nodePath);
         }
 
         updatedWorkers = updatedWorkers.map(w => {

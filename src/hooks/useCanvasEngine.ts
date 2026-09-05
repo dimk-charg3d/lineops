@@ -186,7 +186,9 @@ function workerClusterPos(worker: Worker, hash: number, idx: ClusterIndexes, _cu
 
   if (worker.status === 'FREE_STATIONARY') {
     const slot = idx.baseSlotIndex.get(worker.id) ?? 0;
-    const s = ringSlot(slot, 1.2);
+    // Tight cluster around the base so stationary engineers never drift off
+    // the apron road network. Spacing 0.35 keeps ~20 workers within 1% of base.
+    const s = ringSlot(slot, 0.35);
     return { x: anchorX + s.x, y: anchorY + s.y };
   }
 

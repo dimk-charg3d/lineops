@@ -722,7 +722,9 @@ export function generateShiftWorkersWithCustomCounts(
         const startNodeId = getClosestNodeId(startX, startY);
         const randomTargetId = pickPatrolTargetId(baseObj.id);
         const nodePath = findDijkstraShortestPath(startNodeId, randomTargetId);
-        waypoints = getWaypointsForNodePath({ x: startX, y: startY }, nodePath);
+        const startNode = SVO_NODES.find(n => n.id === startNodeId);
+        const startPoint = startNode ? { x: startNode.x, y: startNode.y } : { x: startX, y: startY };
+        waypoints = getWaypointsForNodePath(startPoint, nodePath);
       }
     }
 
