@@ -8,7 +8,9 @@
  * - predictiveLoad: предиктивный анализ дефицита квалификаций инженеров ОТО.
  * - shiftSpawner: генератор реалистичных смен авиатехников и спецтехники на перроне.
  * - physics: интерполяция движения (LERP) и группировка специалистов в спецмашины.
- * - algorithmBenchmark: воспроизводимый бенчмарк 4 алгоритмов диспетчеризации.
+ * - algorithmBenchmark: воспроизводимый бенчмарк 6 стратегий диспетчеризации.
+ * - controlTests: контрольные сценарии конкурсного задания (реальное ядро, фиксированный seed).
+ * - vehiclePool: пул спецтранспорта на автопарках.
  */
 
 export * from './dijkstra';
@@ -18,3 +20,5 @@ export * from './predictiveLoad';
 export * from './shiftSpawner';
 export * from './physics';
 export * from './algorithmBenchmark';
+export * from './controlTests';
+export * from './vehiclePool';

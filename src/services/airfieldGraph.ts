@@ -14,6 +14,7 @@
  * ============================================================================
  */
 
+import { getParkingsWithVehicles, VEHICLE_BOARDING_MIN } from './vehiclePool';
 import { Stand, Facility, Worker, TaskCrewMember, AirportElement, AirportConnection, CategoryCode } from '../types/index';
 import { SVO_FACILITIES, REAL_SVO_FACILITIES } from '../constants/index';
 import { getWeatherSpeeds } from './dijkstra';
@@ -444,6 +445,38 @@ export function calculateModularWorkerEta(
   const facs = extractCustomFacilities(elements);
   const facObj = facs.find(f => f.id === worker.baseId);
   const startLoc = facObj ? facObj.code : (worker.dutyStandId ? `Стоянка ${worker.dutyStandId}` : (worker.baseId || 'Полигон'));
+
+  // Пеший сотрудник: вариант «до автопарка пешком → на машине до стоянки»
+  if (!isVehicle) {
+    const walkMpm = (ws.pedestrianKmH * 1000) / 60;
+    const driveMpm = (ws.vehicleKmH * 1000) / 60;
+    let best: { eta: number; dist: number; waypoints: { x: number; y: number }[]; label: string; id: string } | null = null;
+    for (const p of getParkingsWithVehicles()) {
+      const leg1 = computeCustomAirfieldRoute({ x: worker.x, y: worker.y }, { x: p.x, y: p.y }, elements, connections);
+      const leg2 = computeCustomAirfieldRoute({ x: p.x, y: p.y }, { x: stand.x, y: stand.y }, elements, connections);
+      if (!leg1.reachable || !leg2.reachable) continue;
+      if (!Number.isFinite(leg1.distanceMeters) || !Number.isFinite(leg2.distanceMeters)) continue;
+      const eta = leg1.distanceMeters / walkMpm + VEHICLE_BOARDING_MIN + leg2.distanceMeters / driveMpm + 0.3;
+      if (!best || eta < best.eta) {
+        best = { eta, dist: leg1.distanceMeters + leg2.distanceMeters, waypoints: [...leg1.waypoints, ...leg2.waypoints.slice(1)], label: p.label, id: p.id };
+      }
+    }
+    const viaEta = best ? Math.max(0.2, Number(best.eta.toFixed(1))) : Infinity;
+    if (best && route.reachable && viaEta < etaMinutes) {
+      return {
+        workerId: worker.id,
+        workerName: worker.name,
+        categoryCode: worker.categoryCode,
+        startLocationText: startLoc,
+        distanceMeters: Math.round(best.dist),
+        vehicle: worker.vehicle,
+        vehicleLabel: `🚶→🚘 через ${best.label}`,
+        viaParkingId: best.id,
+        etaMinutes: viaEta,
+        waypoints: best.waypoints
+      };
+    }
+  }
 
   return {
     workerId: worker.id,

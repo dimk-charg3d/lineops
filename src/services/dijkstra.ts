@@ -22,6 +22,7 @@
 import { Worker, Stand, CategoryCode, TaskCrewMember, Category, WorkerStatus, AirportConnection, AirportElement, Facility } from '../types/index';
 import { SVO_NODES, SVO_EDGES, SVO_FACILITIES, REAL_SVO_FACILITIES, SVO_STANDS, TECHNICIAN_NAMES } from '../constants/index';
 import { computeCustomAirfieldRoute, calculateModularWorkerEta } from './airfieldGraph';
+import { getParkingsWithVehicles, VEHICLE_BOARDING_MIN } from './vehiclePool';
 
 // Скорости по умолчанию в зависимости от типа передвижения
 const WEATHER_DEFAULTS = { pedestrianKmH: 4.5, vehicleKmH: 20.0, tunnelVehicleKmH: 40.0 };
@@ -421,6 +422,48 @@ export function calculateWorkerToStandEta(
   const waypoints = getWaypointsForNodePath({ x: worker.x, y: worker.y }, nodePath);
   const baseObj = SVO_FACILITIES.find(f => f.id === worker.baseId);
 
+  // Пеший сотрудник: сравниваем «пешком напрямую» и «пешком до автопарка →
+  // посадка → на машине до стоянки», берем быстрейший вариант.
+  if (!isVehicle) {
+    let best: { eta: number; dist: number; path: string[]; label: string; parkingId: string } | null = null;
+    const walkMpm = (weatherSpeeds.pedestrianKmH * 1000) / 60;
+    for (const p of getParkingsWithVehicles()) {
+      if (GRAPH_INDEX[p.id] === undefined) continue;
+      const leg1 = routeBetween(routeStartNodeId, p.id);
+      const leg2 = routeBetween(p.id, stand.id);
+      if (!Number.isFinite(leg1.distanceMeters) || !Number.isFinite(leg2.distanceMeters)) continue;
+      const driveKmH = leg2.hasTunnel ? weatherSpeeds.tunnelVehicleKmH : weatherSpeeds.vehicleKmH;
+      const eta = (partialDistanceMeters + leg1.distanceMeters) / walkMpm
+        + VEHICLE_BOARDING_MIN
+        + leg2.distanceMeters / ((driveKmH * 1000) / 60)
+        + (leg2.hasTunnel ? 1.5 : 0.5);
+      if (!best || eta < best.eta) {
+        best = {
+          eta,
+          dist: partialDistanceMeters + leg1.distanceMeters + leg2.distanceMeters,
+          path: [...leg1.nodePath, ...leg2.nodePath.slice(1)],
+          label: p.label,
+          parkingId: p.id
+        };
+      }
+    }
+    const viaEta = best ? Math.max(0.2, Math.round(best.eta * 10) / 10) : Infinity;
+    if (best && viaEta < etaMinutes) {
+      return {
+        workerId: worker.id,
+        workerName: worker.name,
+        categoryCode: worker.categoryCode,
+        startLocationText: baseObj ? baseObj.code : `База (${worker.baseId})`,
+        distanceMeters: Math.round(best.dist),
+        vehicle: worker.vehicle,
+        vehicleLabel: `🚶→🚘 через ${best.label}`,
+        viaParkingId: best.parkingId,
+        etaMinutes: viaEta,
+        waypoints: getWaypointsForNodePath({ x: worker.x, y: worker.y }, best.path)
+      };
+    }
+  }
+
   return {
     workerId: worker.id,
     workerName: worker.name,
@@ -569,10 +612,15 @@ export function findNaiveNearestWorkerOfCategory(
   catCode: CategoryCode,
   targetStand: Stand,
   allWorkers: Worker[],
-  busyIds?: Set<string>
+  busyIds?: Set<string>,
+  etaFn: (w: Worker, s: Stand) => TaskCrewMember = calculateWorkerToStandEta
 ): TaskCrewMember | null {
+  // Диспетчер ищет специалиста нужной категории; B1/B2 на слот Cat A — только
+  // если свободных Cat A нет (то же правило квалификации, что и у системы).
+  const isFreeW = (w: Worker) => !busyIds?.has(w.id) && (w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING');
+  const hasExact = allWorkers.some(w => w.categoryCode === catCode && isFreeW(w));
   const matches = (w: Worker) =>
-    catCode === 'A' || w.categoryCode === catCode;
+    w.categoryCode === catCode || (catCode === 'A' && !hasExact);
 
   let bestMember: TaskCrewMember | null = null;
   let bestStraightDist = Infinity;
@@ -588,7 +636,7 @@ export function findNaiveNearestWorkerOfCategory(
 
     if (straightDist < bestStraightDist) {
       bestStraightDist = straightDist;
-      bestMember = calculateWorkerToStandEta(worker, targetStand);
+      bestMember = etaFn(worker, targetStand);
     }
   }
 

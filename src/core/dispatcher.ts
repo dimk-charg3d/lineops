@@ -3,45 +3,44 @@
  * ЯДРО ДИСПЕТЧЕРИЗАЦИИ ОТО («LINEOPS» / PURE DISPATCH ENGINE)
  * ----------------------------------------------------------------------------
  * Центральный математический модуль принятия диспетчерских решений.
- * Реализован в виде чистой детерминированной функции (без React-состояния и side-effects),
- * что гарантирует 100% повторяемость расчетов и возможность покрытия unit-тестами.
- * 
- * Ключевые принципы целевой функции и весовой модели:
- * 1. ETA как базовая метрика стоимости назначения (время прибытия к борту).
- * 2. OVERQUAL_SURCHARGE (+10 мин):
- *    Фиксированная надбавка к эффективному ETA при назначении инженера B1/B2
- *    на слот Cat-A. Защищает ценных инженеров B1/B2 от нерационального расхода
- *    на простые осмотры; подмена допускается только при реальном удалении Cat-A.
- * 3. FATIGUE_WEIGHT (+12% за каждый прошлый вызов, лимит FATIGUE_CAP=5):
- *    Балансировка усталости и справедливая ротация бригад. Предотвращает ситуацию,
- *    когда один и тот же удобно расположенный инженер делает 15 вызовов за смену,
- *    а остальные простаивают.
- * 4. LOAD_WEIGHT (0.25):
- *    Штраф за активную загрузку для кандидатов механизма LOOKAHEAD
- *    (инженер, завершающий предыдущий борт, уже несет нагрузку).
- * 5. ZONE_GUARD_COST (+3 мин):
- *    Защита опорных баз ПТО от полного опустошения. Запрещает оголять сектор ниже 2 инженеров.
- * 6. SLA_PENALTY (+60 мин):
- *    Штраф за превышение отраслевого норматива 15 минут.
- * 7. PRIORITY_BONUS:
- *    AOG (+100), URGENT (+40), ROUTINE (0) — приоритет экстренных рейсов за дефицитный персонал.
+ * Реализован в виде чистой функции (без React-состояния), что обеспечивает
+ * повторяемость расчетов и покрытие unit-тестами.
+ *
+ * Целевая функция — ЛЕКСИКОГРАФИЧЕСКАЯ (строгий порядок критериев):
+ * 1. Приоритет заявки (AOG > URGENT > ROUTINE) — решает, кому достанется
+ *    дефицитный специалист, когда заявок больше, чем свободных людей.
+ * 2. Уровень (tier) кандидата:
+ *      0 — точная квалификация и прибытие в пределах SLA 15 мин;
+ *      1 — более высокая квалификация (B1/B2 на слот Cat A) в пределах SLA;
+ *      2 — любой допустимый кандидат, но с превышением SLA.
+ *    B1/B2 на простой слот Cat A — резерв: используются, только если ни один
+ *    свободный Cat A не успевает в 15 минут.
+ * 3. ETA — время прибытия по дорожному графу (включая пересадку на спецтранспорт).
+ * 4. Tie-break (только при РАВНОМ ETA): усталость (число вызовов за смену),
+ *    защита баз от оголения, текущая загрузка. Вес tie-break ограничен так, что
+ *    он никогда не перевешивает разницу ETA в 0.1 мин.
+ *
+ * Следствие (проверяется контрольными тестами): система никогда не назначает
+ * сотрудника, который будет в пути дольше другого доступного кандидата того же
+ * уровня квалификации.
  * ============================================================================
  */
 
 import { Worker, OtoTask, TaskCrewMember, WorkerStatus, CategoryCode, Stand, DispatchStat, TaskPriority, CrewRequirement } from '../types/index';
 import { hungarianMinCost } from '../services/hungarian';
+import { takeVehicle } from '../services/vehiclePool';
 
 /** Число-сторож для несовместимых пар */
 const INF = 1e6;
 
-// Весовые коэффициенты целевой функции
-const SLA_PENALTY = 60;
-const ZONE_GUARD_COST = 3;
-const OVERQUAL_SURCHARGE_MIN = 10;
-const FATIGUE_WEIGHT = 0.12;
+// Весовые коэффициенты лексикографической целевой функции
+/** Разрыв между уровнями кандидатов (tier): больше любого реального ETA */
+const TIER_GAP = 1000;
+/** Бонус приоритета: больше любого разрыва по уровням, меньше INF */
+const PRIORITY_BONUS: Record<TaskPriority, number> = { AOG: 20000, URGENT: 8000, ROUTINE: 0 };
+/** Суммарный вес tie-break на всю матрицу: строго меньше шага округления ETA (0.1 мин) */
+const TIE_BUDGET = 0.09;
 const FATIGUE_CAP = 5;
-const LOAD_WEIGHT = 0.25;
-const PRIORITY_BONUS: Record<TaskPriority, number> = { AOG: 100, URGENT: 40, ROUTINE: 0 };
 
 /**
  * Определяет регламентный состав бригады по задаче:
@@ -70,13 +69,59 @@ const overqualAllowed = (reqCat: CategoryCode, workerCat: CategoryCode): boolean
   reqCat === workerCat || reqCat === 'A';
 
 /**
- * Штраф к расчетному ETA за закрытие слота Cat-A специалистом более высокой категории
+ * Уровень кандидата в лексикографической целевой функции:
+ * 0 — точная квалификация в пределах SLA; 1 — старшая квалификация (B1/B2 на Cat A)
+ * в пределах SLA; 2 — превышение SLA (любая допустимая квалификация).
  */
-const overqualSurcharge = (reqCat: CategoryCode, workerCat: CategoryCode): number => {
-  if (reqCat === workerCat) return 0;
-  if (reqCat === 'A') return OVERQUAL_SURCHARGE_MIN;
-  return Infinity;
+export const candidateTier = (reqCat: CategoryCode, workerCat: CategoryCode, arrivalMin: number, slaLimit: number): number => {
+  if (arrivalMin > slaLimit) return 2;
+  return reqCat === workerCat ? 0 : 1;
 };
+
+/** Ключ сравнения кандидатов: уровень, затем ETA */
+export const candidateKey = (reqCat: CategoryCode, workerCat: CategoryCode, arrivalMin: number, slaLimit: number): number =>
+  candidateTier(reqCat, workerCat, arrivalMin, slaLimit) * TIER_GAP + arrivalMin;
+
+/** Результат проверки назначения «не дольше любого другого доступного» */
+export interface ChoiceAudit {
+  ok: boolean;
+  /** ETA выбранного сотрудника */
+  chosenEta: number;
+  /** ETA лучшего доступного кандидата по правилу уровней */
+  bestEta: number;
+  /** Имя лучшего доступного кандидата */
+  bestWorkerName?: string;
+  /** Сколько доступных кандидатов допустимой квалификации было рассмотрено */
+  candidates: number;
+}
+
+/**
+ * Проверяет назначение одиночного слота: выбранный кандидат должен иметь минимальный
+ * ключ (уровень, ETA) среди всех доступных допустимых кандидатов.
+ */
+export function auditChoice(
+  reqCat: CategoryCode,
+  slaLimit: number,
+  chosen: TaskCrewMember,
+  alternatives: TaskCrewMember[]
+): ChoiceAudit {
+  const pool = alternatives.filter(m =>
+    overqualAllowed(reqCat, m.categoryCode) && hasUsableRoute(m) && m.workerId !== chosen.workerId);
+  const chosenKey = candidateKey(reqCat, chosen.categoryCode, chosen.etaMinutes, slaLimit);
+  let best: TaskCrewMember = chosen;
+  let bestKey = chosenKey;
+  for (const m of pool) {
+    const k = candidateKey(reqCat, m.categoryCode, m.etaMinutes, slaLimit);
+    if (k < bestKey) { bestKey = k; best = m; }
+  }
+  return {
+    ok: chosenKey <= bestKey + 0.05,
+    chosenEta: chosen.etaMinutes,
+    bestEta: best.etaMinutes,
+    bestWorkerName: best.workerName,
+    candidates: pool.length + 1
+  };
+}
 
 /** Контекст входных данных для расчета плана диспетчеризации */
 export interface DispatcherContext {
@@ -216,35 +261,102 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     return cached;
   };
 
+  // Фиксация назначения сотрудника. Если маршрут идет через автопарк, машина
+  // списывается из общего пула; если последнюю машину уже забрали в этом же
+  // цикле — маршрут пересчитывается с актуальным состоянием пула.
+  const commitWorker = (w: Worker, member: TaskCrewMember, stand: Stand, taskId: string): TaskCrewMember => {
+    let final = member;
+    let vehicle = w.vehicle;
+    let borrowedVehicleFrom = w.borrowedVehicleFrom;
+    if (member.viaParkingId) {
+      if (!takeVehicle(member.viaParkingId)) {
+        final = calculateEta(w, stand);
+        if (final.viaParkingId && !takeVehicle(final.viaParkingId)) final = { ...final, viaParkingId: undefined };
+      }
+      if (final.viaParkingId) {
+        vehicle = 'APRON_VEHICLE';
+        borrowedVehicleFrom = final.viaParkingId;
+      }
+      etaMemo.clear(); // пул изменился — кэш ETA для пеших больше не актуален
+    }
+    dispatchedWorkers[w.id] = {
+      ...w,
+      vehicle,
+      borrowedVehicleFrom,
+      status: 'IN_TRANSIT' as WorkerStatus,
+      currentTaskId: taskId,
+      pathWaypoints: final.waypoints,
+      pathSpeedPctPerSimSec: pathSpeedFor(final),
+      currentSegmentIndex: 0,
+      dispatchedCount: (w.dispatchedCount || 0) + 1
+    };
+    return final;
+  };
+
   // Item 1: SLA-aware ordering (AOG first, then by slack-to-deadline)
   const ordered = sortQueuedBySla(queuedAll, workerById, busy, standById, fastCalculateEta);
 
-  const pushStat = (q: OtoTask, systemEta: number, systemDistanceMeters: number, systemWorkerIds: string[] = []) => {
-    const targetStand = standById.get(q.standId);
-    if (!targetStand) return undefined;
+  // Свободные на начало цикла сотрудники — база для аудита «не дольше любого
+  // другого доступного кандидата».
+  const initialFree: Worker[] = workers.filter(w =>
+    !busy.has(w.id) && (w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING'));
+  // Одиночные назначения этого цикла, которые будут проверены аудитом в конце
+  const auditQueue: { stat: DispatchStat; q: OtoTask; member: TaskCrewMember }[] = [];
+
+  // «Интуитивный» диспетчер: для каждого слота регламентного состава берет
+  // ближайшего по прямой свободного сотрудника (как по бумажной схеме);
+  // ETA бригады = прибытие последнего члена (как и у системы).
+  const naiveCrewFor = (q: OtoTask, stand: Stand, systemWorkerIds: string[]) => {
     const baselineBusy = new Set(busy);
     systemWorkerIds.forEach(workerId => baselineBusy.delete(workerId));
-    const naivePick = findNaiveNearest(q.categoryCode, targetStand, workers, baselineBusy);
-    if (!naivePick) return undefined;
-    naiveEtaByTask[q.id] = naivePick.etaMinutes;
-    const saved = Math.max(0, Math.round((naivePick.etaMinutes - systemEta) * 10) / 10);
-    newStats.push({
+    let maxEta = 0;
+    let distance = 0;
+    for (const r of reqOf(q)) {
+      for (let k = 0; k < r.count; k++) {
+        const pick = findNaiveNearest(r.categoryCode, stand, workers, baselineBusy);
+        if (!pick) return null;
+        baselineBusy.add(pick.workerId);
+        maxEta = Math.max(maxEta, pick.etaMinutes);
+        distance += pick.distanceMeters;
+      }
+    }
+    return { etaMinutes: maxEta, distanceMeters: distance };
+  };
+
+  const pushStat = (
+    q: OtoTask,
+    systemEta: number,
+    systemDistanceMeters: number,
+    systemWorkerIds: string[] = [],
+    singleMember?: TaskCrewMember
+  ) => {
+    const targetStand = standById.get(q.standId);
+    if (!targetStand) return undefined;
+    const naive = naiveCrewFor(q, targetStand, systemWorkerIds);
+    if (!naive) return undefined;
+    naiveEtaByTask[q.id] = naive.etaMinutes;
+    // Без обрезки нулем: если система медленнее базового метода, это видно в статистике
+    const saved = Math.round((naive.etaMinutes - systemEta) * 10) / 10;
+    const stat: DispatchStat = {
       taskId: q.id,
       standLabel: q.standLabel,
       categoryCode: q.categoryCode,
       defectLabel: q.defectLabel,
-      intuitiveEtaMinutes: naivePick.etaMinutes,
+      intuitiveEtaMinutes: naive.etaMinutes,
       systemEtaMinutes: systemEta,
-      intuitiveDistanceMeters: naivePick.distanceMeters,
+      intuitiveDistanceMeters: naive.distanceMeters,
       systemDistanceMeters,
       savedMinutes: saved,
-      within15: systemEta <= 15,
-      baselineWithin15: naivePick.etaMinutes <= 15,
+      within15: systemEta <= q.slaLimitMinutes,
+      baselineWithin15: naive.etaMinutes <= q.slaLimitMinutes,
+      crewSize: systemWorkerIds.length || 1,
       createdAt: new Date().toLocaleTimeString('ru-RU', { hour12: false })
-    });
+    };
+    newStats.push(stat);
+    if (singleMember) auditQueue.push({ stat, q, member: singleMember });
     return {
-      intuitiveEtaMinutes: naivePick.etaMinutes,
-      intuitiveDistanceMeters: naivePick.distanceMeters
+      intuitiveEtaMinutes: naive.etaMinutes,
+      intuitiveDistanceMeters: naive.distanceMeters
     };
   };
 
@@ -270,22 +382,14 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       const w = workerById.get(member.workerId)!;
       busy.add(w.id);
       load[w.id] = (load[w.id] || 0) + 1;
-      dispatchedWorkers[w.id] = {
-        ...w,
-        status: 'IN_TRANSIT' as WorkerStatus,
-        currentTaskId: qTask.id,
-        pathWaypoints: member.waypoints,
-        pathSpeedPctPerSimSec: pathSpeedFor(member),
-        currentSegmentIndex: 0,
-        dispatchedCount: (w.dispatchedCount || 0) + 1
-      };
-      return fastCalculateEta(w, targetStand);
+      // Маршрут и ETA пересчитываются на текущий момент (сотрудник мог сдвинуться)
+      return commitWorker(w, fastCalculateEta(w, targetStand), targetStand, qTask.id);
     });
 
     const maxEtaMinutes = Math.max(...freshMembers.map(m => m.etaMinutes));
     const comparison = pushStat(
       qTask,
-      Math.min(...freshMembers.map(m => m.etaMinutes)),
+      maxEtaMinutes,
       freshMembers.reduce((sum, member) => sum + member.distanceMeters, 0),
       freshMembers.map(member => member.workerId)
     );
@@ -346,16 +450,16 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       reservation.set(q.id, { w: rw, eta: remainingSimMin + travel });
     }
 
-    const costOf = (eta: number, w: Worker, q: OtoTask, delay: number): number => {
-      const stand = standById.get(q.standId);
-      const isTargetNorth = stand ? stand.y < 45 : false;
-      const isWorkerNorth = w.y < 45;
-      const crossComplexPenalty = isTargetNorth !== isWorkerNorth ? 500 : 0;
-      const fatigue = eta * FATIGUE_WEIGHT * Math.min(w.dispatchedCount || 0, FATIGUE_CAP);
-      const zone = delay === 0 && (freeByBase.get(w.baseId) || 0) - 1 < 2 ? ZONE_GUARD_COST : 0;
-      const activeLoad = delay > 0 ? (load[w.id] || 0) * eta * LOAD_WEIGHT : 0;
-      const slaPenalty = eta > q.slaLimitMinutes ? SLA_PENALTY : 0;
-      return eta + fatigue + zone + activeLoad + slaPenalty + crossComplexPenalty - PRIORITY_BONUS[q.priority];
+    // Лексикографическая стоимость: −приоритет, уровень кандидата, ETA и
+    // tie-break (усталость, защита баз, загрузка) с весом не более
+    // TIE_BUDGET / rows на строку — сумма tie-break по всей матрице меньше 0.1 мин
+    // и не может перевесить реальную разницу ETA.
+    const costOf = (arrival: number, w: Worker, q: OtoTask, delay: number, reqCat: CategoryCode, rows: number): number => {
+      const fatigue = Math.min(w.dispatchedCount || 0, FATIGUE_CAP) / FATIGUE_CAP;
+      const zone = delay === 0 && (freeByBase.get(w.baseId) || 0) - 1 < 2 ? 1 : 0;
+      const activeLoad = delay > 0 ? Math.min(1, (load[w.id] || 0) / 3) : 0;
+      const tie = ((fatigue * 0.5 + zone * 0.3 + activeLoad * 0.2) * TIE_BUDGET) / Math.max(1, rows);
+      return candidateKey(reqCat, w.categoryCode, arrival, q.slaLimitMinutes) + tie - PRIORITY_BONUS[q.priority];
     };
 
     // ---- Step 2a: single-member calls (crew size 1) ----
@@ -402,12 +506,11 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
         const row: number[] = [];
         for (let ci = 0; ci < candidates.length; ci++) {
           const { w, delay } = candidates[ci];
-          const surcharge = overqualSurcharge(q.categoryCode, w.categoryCode);
-          if (!stand || !Number.isFinite(surcharge)) { row.push(INF); continue; }
+          if (!stand || !overqualAllowed(q.categoryCode, w.categoryCode)) { row.push(INF); continue; }
           const member = fastCalculateEta(w, stand);
           etaCache[ti][ci] = member;
           row.push(hasUsableRoute(member)
-            ? costOf(delay + member.etaMinutes + surcharge, w, q, delay)
+            ? costOf(delay + member.etaMinutes, w, q, delay, q.categoryCode, matrixTasks.length)
             : INF);
         }
         costMatrix.push(row);
@@ -435,26 +538,17 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
           continue;
         }
 
-        dispatchedWorkers[cand.w.id] = {
-          ...cand.w,
-          status: 'IN_TRANSIT' as WorkerStatus,
-          currentTaskId: q.id,
-          pathWaypoints: member.waypoints,
-          pathSpeedPctPerSimSec: pathSpeedFor(member),
-          currentSegmentIndex: 0,
-          dispatchedCount: (cand.w.dispatchedCount || 0) + 1
-        };
-
+        const committed = commitWorker(cand.w, member, targetStand, q.id);
         busy.add(cand.w.id);
         load[cand.w.id] = (load[cand.w.id] || 0) + 1;
 
-        const comparison = pushStat(q, member.etaMinutes, member.distanceMeters, [member.workerId]);
+        const comparison = pushStat(q, committed.etaMinutes, committed.distanceMeters, [committed.workerId], committed);
         dispatchedTasks[q.id] = {
           ...q,
           status: 'DISPATCHED' as const,
-          crew: [member],
+          crew: [committed],
           arrivedCount: 0,
-          maxEtaMinutes: member.etaMinutes,
+          maxEtaMinutes: committed.etaMinutes,
           intuitiveEtaMinutes: comparison?.intuitiveEtaMinutes,
           intuitiveDistanceMeters: comparison?.intuitiveDistanceMeters,
           reservedWorkerId: undefined
@@ -477,16 +571,12 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
 
       const pickNearestFor = (cat: CategoryCode, q: OtoTask, stand: Stand): { w: Worker; member: TaskCrewMember; eff: number } | null => {
         let best: { w: Worker; member: TaskCrewMember; eff: number } | null = null;
-        const isTargetNorth = stand.y < 45;
         for (const w of freePool) {
           if (usedIds.has(w.id)) continue;
-          const surcharge = overqualSurcharge(cat, w.categoryCode);
-          if (!Number.isFinite(surcharge)) continue;
-          const isWorkerNorth = w.y < 45;
-          const crossComplex = isTargetNorth !== isWorkerNorth ? 500 : 0;
+          if (!overqualAllowed(cat, w.categoryCode)) continue;
           const m = fastCalculateEta(w, stand);
           if (!hasUsableRoute(m)) continue;
-          const eff = m.etaMinutes + surcharge + crossComplex;
+          const eff = candidateKey(cat, w.categoryCode, m.etaMinutes, q.slaLimitMinutes);
           if (!best || eff < best.eff) best = { w, member: m, eff };
         }
         return best;
@@ -551,10 +641,9 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
           const row: number[] = [];
           for (let ci = 0; ci < cols.length; ci++) {
             const w = cols[ci];
-            const surcharge = overqualSurcharge(cat, w.categoryCode);
             const member = fastCalculateEta(w, stand);
             etaCache[ri][ci] = member;
-            row.push(costOf(member.etaMinutes + surcharge, w, q, 0));
+            row.push(hasUsableRoute(member) ? costOf(member.etaMinutes, w, q, 0, cat, group.length) : INF);
           }
           costMatrix.push(row);
         }
@@ -565,7 +654,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
           const q = group[ri];
           const w = cols[ci];
           const member = etaCache[ri][ci];
-          if (!member) continue;
+          if (!member || !hasUsableRoute(member)) continue;
           usedIds.add(w.id);
           criticalAssignments.set(q.id, { w, member });
         }
@@ -614,21 +703,13 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
           continue;
         }
 
-        const crew = picked.map(p => p.member);
-        const maxEta = Math.max(...crew.map(m => m.etaMinutes));
+        const crew: TaskCrewMember[] = [];
         for (const p of picked) {
           busy.add(p.w.id);
           load[p.w.id] = (load[p.w.id] || 0) + 1;
-          dispatchedWorkers[p.w.id] = {
-            ...p.w,
-            status: 'IN_TRANSIT' as WorkerStatus,
-            currentTaskId: q.id,
-            pathWaypoints: p.member.waypoints,
-            pathSpeedPctPerSimSec: pathSpeedFor(p.member),
-            currentSegmentIndex: 0,
-            dispatchedCount: (p.w.dispatchedCount || 0) + 1
-          };
+          crew.push(commitWorker(p.w, p.member, stand, q.id));
         }
+        const maxEta = Math.max(...crew.map(m => m.etaMinutes));
         const comparison = pushStat(
           q,
           maxEta,
@@ -687,14 +768,14 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     const gainRequired = (task.maxEtaMinutes || 0) > task.slaLimitMinutes ? REASSIGN_GAIN_MIN_TIGHT : REASSIGN_GAIN_MIN;
     let bestFree: Worker | null = null;
     let bestMember: TaskCrewMember | null = null;
-    const isTargetNorth = stand.y < 45;
+    // Замена только той же квалификацией, что у заменяемого члена бригады.
+    // Переход между секторами (тоннель) уже учтен в ETA по дорожному графу.
     for (const w of workerById.values()) {
       if (busy.has(w.id)) continue;
       if (w.status !== 'FREE_STATIONARY' && w.status !== 'FREE_PATROLLING') continue;
-      if (!(w.categoryCode === task.categoryCode || task.categoryCode === 'A')) continue;
-      const isWorkerNorth = w.y < 45;
-      if (isTargetNorth !== isWorkerNorth) continue; // Never swap across the tunnel between North and South
+      if (w.categoryCode !== slowestMember.categoryCode) continue;
       const member = fastCalculateEta(w, stand);
+      if (!hasUsableRoute(member)) continue;
       if (member.etaMinutes >= remainingTransit - gainRequired) continue;
       if (!bestMember || member.etaMinutes < bestMember.etaMinutes) {
         bestFree = w;
@@ -706,15 +787,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     // Switch: the free worker takes the task, the old far one stops and idles
     busy.add(bestFree.id);
     load[bestFree.id] = (load[bestFree.id] || 0) + 1;
-    dispatchedWorkers[bestFree.id] = {
-      ...bestFree,
-      status: 'IN_TRANSIT' as WorkerStatus,
-      currentTaskId: task.id,
-      pathWaypoints: bestMember.waypoints,
-      pathSpeedPctPerSimSec: pathSpeedFor(bestMember),
-      currentSegmentIndex: 0,
-      dispatchedCount: (bestFree.dispatchedCount || 0) + 1
-    };
+    const swapped = commitWorker(bestFree, bestMember, stand, task.id);
 
     const oldWorker = workerById.get(slowestMember.workerId);
     if (oldWorker) {
@@ -729,7 +802,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     }
 
     const newCrew = task.crew.map(m =>
-      m.workerId === slowestMember.workerId ? bestMember : m
+      m.workerId === slowestMember.workerId ? swapped : m
     );
     const newMaxEta = Math.max(...newCrew.map(m => m.etaMinutes));
     const comparison = pushStat(task, newMaxEta, newCrew.reduce((sum, member) => sum + member.distanceMeters, 0), newCrew.map(member => member.workerId));
@@ -832,24 +905,16 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     const { lowTask, worker, member } = bestVictim;
 
     // CASCADE: reassign the engineer to the critical task
-    dispatchedWorkers[worker.id] = {
-      ...worker,
-      status: 'IN_TRANSIT' as WorkerStatus,
-      currentTaskId: highTask.id,
-      pathWaypoints: member.waypoints,
-      pathSpeedPctPerSimSec: pathSpeedFor(member),
-      currentSegmentIndex: 0,
-      dispatchedCount: (worker.dispatchedCount || 0) + 1
-    };
+    const preempted = commitWorker(worker, member, highStand, highTask.id);
 
     // High task becomes DISPATCHED with the preempted engineer
-    const comparison = pushStat(highTask, member.etaMinutes, member.distanceMeters, [member.workerId]);
+    const comparison = pushStat(highTask, preempted.etaMinutes, preempted.distanceMeters, [preempted.workerId], preempted);
     dispatchedTasks[highTask.id] = {
       ...highTask,
       status: 'DISPATCHED' as const,
-      crew: [member],
+      crew: [preempted],
       arrivedCount: 0,
-      maxEtaMinutes: member.etaMinutes,
+      maxEtaMinutes: preempted.etaMinutes,
       intuitiveEtaMinutes: comparison?.intuitiveEtaMinutes,
       intuitiveDistanceMeters: comparison?.intuitiveDistanceMeters,
       reservedWorkerId: undefined
@@ -932,6 +997,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
 
       const moverMember = calculateEta(mover, worstStand);
       if (moverMember.etaMinutes < REPOSITION_GAIN_MIN * 0.5) continue; // already close enough
+      if (moverMember.viaParkingId) continue; // машины пула — только под реальные вызовы
 
       dispatchedWorkers[mover.id] = {
         ...mover,
@@ -1004,6 +1070,26 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     waitingReasons[q.id] = missing.length > 0
       ? `⏳ Ждём бригаду: ${missing.join('; ')}.`
       : '⏳ Ожидание: все свободные специалисты нужных категорий уже задействованы на других вызовах.';
+  }
+
+  // ---- Step 7: аудит одиночных назначений ----
+  // Доступные альтернативы = свободные на начало цикла сотрудники, которых
+  // не забрали другие заявки этого же цикла.
+  const takenBy = new Map<string, string>();
+  for (const w of Object.values(dispatchedWorkers)) {
+    if (w.currentTaskId && w.status === 'IN_TRANSIT') takenBy.set(w.id, w.currentTaskId);
+  }
+  for (const { stat, q, member } of auditQueue) {
+    const stand = standById.get(q.standId);
+    if (!stand) continue;
+    const alternatives = initialFree
+      .filter(w => { const owner = takenBy.get(w.id); return !owner || owner === q.id; })
+      .filter(w => overqualAllowed(q.categoryCode, w.categoryCode))
+      .map(w => fastCalculateEta(w, stand));
+    const audit = auditChoice(q.categoryCode, q.slaLimitMinutes, member, alternatives);
+    stat.auditOk = audit.ok;
+    stat.fastestAvailableEta = audit.bestEta;
+    stat.candidateCount = audit.candidates;
   }
 
   for (const id of Object.keys(dispatchedTasks)) {

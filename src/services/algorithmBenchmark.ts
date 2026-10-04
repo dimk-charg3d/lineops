@@ -8,10 +8,9 @@
  * 
  * Сравниваемые стратегии:
  * 1. «LineOps» (Global Min-Cost):
- *    Глобальная оптимизация целевой функции через венгерский алгоритм.
- *    Учитывает SLA-slack (запас времени до нарушения норматива 15 минут),
- *    защиту баз от полного опустошения (Zone Guard), усталость и штрафы
- *    за неоправданную переквалификацию B1/B2 вместо Cat-A.
+ *    Глобальная оптимизация через венгерский алгоритм с лексикографической
+ *    целевой функцией: приоритет → уровень квалификации/SLA → ETA; усталость и
+ *    защита баз используются только как tie-break при равном ETA.
  * 
  * 2. «Greedy Graph» (Локально-жадный по графу дорог):
  *    Выбор ближайшего инженера по кратчайшему пути дорожного графа
@@ -25,16 +24,17 @@
  *    в порядке очереди заявок, без учета геопозиции и расстояний.
  * 
  * 5. «Sector/Zone-First» (Зональный приоритет):
- *    Сначала привлекаются инженеры из того же терминального комплекса (Север/Юг),
- *    даже если в соседнем секторе есть более близкий специалист на границе зон.
+ *    Сначала привлекаются инженеры, приписанные к базе, ближайшей к стоянке
+ *    (зона ответственности базы), даже если у соседней базы есть более близкий специалист.
  * 
  * 6. «Manual Radio Dispatch» (Ручное распределение с radio-latency):
  *    Экспертное распределение диспетчером с задержкой на радиообмен (+2 мин).
  * ============================================================================
  */
 
-import { computeDispatchPlan, DispatcherContext } from '../core/dispatcher';
+import { computeDispatchPlan, DispatcherContext, candidateTier } from '../core/dispatcher';
 import { CategoryCode, OtoTask, Stand, TaskCrewMember, Worker } from '../types/index';
+import { snapshotVehiclePool, restoreVehiclePool } from './vehiclePool';
 
 /** Результаты сравнительного бенчмарка для одного алгоритма */
 export interface AlgorithmBenchmarkResult {
@@ -66,6 +66,8 @@ export interface AlgorithmBenchmarkResult {
 export interface BenchmarkContext extends DispatcherContext {
   /** Опциональный калькулятор прямолинейного ETA для baseline */
   calculateDirectEta?: (worker: Worker, stand: Stand) => number;
+  /** Базы аэродрома — задают зоны ответственности для стратегии Zone-First */
+  facilities?: { id: string; x: number; y: number }[];
 }
 
 /** Внутренняя структура распределения задачи */
@@ -99,6 +101,8 @@ const orderedTasks = (tasks: OtoTask[]): OtoTask[] =>
     .slice()
     .sort((a, b) => priorityRank[a.priority] - priorityRank[b.priority]);
 
+const r2 = (v: number) => Math.round(v * 100) / 100;
+
 /**
  * Агрегирует статистические метрики по результатам назначений
  */
@@ -128,11 +132,11 @@ const metric = (
     name,
     sampleSize: sample.length,
     dispatchedCount: assignments.length,
-    averageEtaMinutes: etas.length ? etas.reduce((sum, value) => sum + value, 0) / etas.length : null,
+    averageEtaMinutes: etas.length ? r2(etas.reduce((sum, value) => sum + value, 0) / etas.length) : null,
     medianEtaMinutes: percentile(etas, 0.5),
     p95EtaMinutes: percentile(etas, 0.95),
-    slaCompliancePct: etas.length ? (etas.filter(value => value <= 15).length / etas.length) * 100 : null,
-    averageDistanceMeters: distances.length ? distances.reduce((sum, value) => sum + value, 0) / distances.length : null,
+    slaCompliancePct: etas.length ? r2((etas.filter(value => value <= 15).length / etas.length) * 100) : null,
+    averageDistanceMeters: distances.length ? Math.round(distances.reduce((sum, value) => sum + value, 0) / distances.length) : null,
     calculationMs: Math.round((performance.now() - startedAt) * 100) / 100,
     note
   };
@@ -146,7 +150,8 @@ const runSimplePolicy = (
   workers: Worker[],
   stands: Map<string, Stand>,
   calculateEta: BenchmarkContext['calculateEta'],
-  policy: 'GREEDY_GRAPH' | 'GREEDY_DIRECT' | 'FIFO' | 'ZONE' | 'MANUAL_RADIO'
+  policy: 'GREEDY_GRAPH' | 'GREEDY_DIRECT' | 'FIFO' | 'ZONE' | 'MANUAL_RADIO',
+  facilities: { id: string; x: number; y: number }[] = []
 ): Assignment[] => {
   const free = workers.filter(isFree).slice();
   const assignments: Assignment[] = [];
@@ -155,6 +160,13 @@ const runSimplePolicy = (
   for (const task of queue) {
     const stand = stands.get(task.standId);
     if (!stand) continue;
+    // Зона стоянки = база, ближайшая к ней (зона ответственности базы)
+    let standZone: string | null = null;
+    let zoneDist = Infinity;
+    for (const f of facilities) {
+      const d = Math.hypot(f.x - stand.x, f.y - stand.y);
+      if (d < zoneDist) { zoneDist = d; standZone = f.id; }
+    }
     const selectedWorkers: Worker[] = [];
     const selectedMembers: TaskCrewMember[] = [];
     let complete = true;
@@ -168,21 +180,19 @@ const runSimplePolicy = (
           .map(worker => {
             const rawMember = calculateEta(worker, stand);
             let adjustedEta = rawMember.etaMinutes;
-            let adjustedDist = rawMember.distanceMeters;
-
-            if (policy === 'GREEDY_DIRECT') {
-              const dx = (worker.x - stand.x) * 35;
-              const dy = (worker.y - stand.y) * 35;
-              adjustedDist = Math.hypot(dx, dy);
-              const isCar = worker.vehicle === 'APRON_VEHICLE' || worker.vehicle === 'SHUTTLE';
-              const speedMps = (isCar ? 20 : 4.5) * (1000 / 3600);
-              adjustedEta = Math.round((adjustedDist / speedMps / 60) * 10) / 10;
-            } else if (policy === 'MANUAL_RADIO') {
+            const adjustedDist = rawMember.distanceMeters;
+            // GREEDY_DIRECT выбирает по прямой (как по бумажной схеме), но едет
+            // сотрудник все равно по дорогам — поэтому в метрики идет реальный ETA.
+            const sortKey = policy === 'GREEDY_DIRECT'
+              ? Math.hypot(worker.x - stand.x, worker.y - stand.y)
+              : rawMember.etaMinutes;
+            if (policy === 'MANUAL_RADIO') {
               adjustedEta = Math.round((rawMember.etaMinutes + 2.0) * 10) / 10;
             }
 
             return {
               worker,
+              sortKey,
               member: {
                 ...rawMember,
                 etaMinutes: adjustedEta,
@@ -197,16 +207,23 @@ const runSimplePolicy = (
           break;
         }
 
-        // Выбор кандидата в соответствии с текущей политикой
+        // Общее для всех стратегий правило квалификации: на слот Cat A сначала
+        // Cat A; B1/B2 — только если ни один Cat A не успевает в 15 минут.
+        // Дальше — критерий выбора конкретной стратегии.
+        const tierOf = (c: { worker: Worker; member: TaskCrewMember }) =>
+          candidateTier(requirement.categoryCode, c.worker.categoryCode, c.member.etaMinutes, task.slaLimitMinutes);
         const picked = candidates.sort((a, b) => {
-          if (policy === 'ZONE') {
-            const aZone = (a.worker.y < 45) === (stand.y < 45) ? 0 : 1;
-            const bZone = (b.worker.y < 45) === (stand.y < 45) ? 0 : 1;
+          const ta = tierOf(a);
+          const tb = tierOf(b);
+          if (ta !== tb) return ta - tb;
+          if (policy === 'ZONE' && standZone) {
+            const aZone = a.worker.baseId === standZone ? 0 : 1;
+            const bZone = b.worker.baseId === standZone ? 0 : 1;
             if (aZone !== bZone) return aZone - bZone;
           }
           return policy === 'FIFO'
             ? a.worker.id.localeCompare(b.worker.id)
-            : a.member.etaMinutes - b.member.etaMinutes;
+            : a.sortKey - b.sortKey;
         })[0];
 
         selectedWorkers.push(picked.worker);
@@ -278,8 +295,11 @@ export function runAlgorithmBenchmark(context: BenchmarkContext): AlgorithmBench
   const results: AlgorithmBenchmarkResult[] = [];
 
   // 1. Прогон флагманского алгоритма «LineOps» (венгерский алгоритм + SLA-slack + Zone Guard)
+  // Бенчмарк не должен менять состояние симуляции: пул машин восстанавливается
+  const poolSnapshot = snapshotVehiclePool();
   const optimalStarted = performance.now();
   const optimal = computeDispatchPlan(evalContext);
+  restoreVehiclePool(poolSnapshot);
   const optimalAssignments: Assignment[] = Object.values(optimal.dispatchedTasks)
     .map(task => {
       const members = task.crew;
@@ -297,7 +317,7 @@ export function runAlgorithmBenchmark(context: BenchmarkContext): AlgorithmBench
       sample,
       optimalAssignments,
       optimalStarted,
-      'Глобальный минимум суммарного ETA + динамический SLA-slack + защита базовых зон'
+      'Венгерский алгоритм: приоритет → квалификация/SLA → ETA, tie-break усталость/базы'
     )
   );
 
@@ -318,7 +338,7 @@ export function runAlgorithmBenchmark(context: BenchmarkContext): AlgorithmBench
       id: 'GREEDY_DIRECT',
       name: 'Greedy direct baseline',
       policy: 'GREEDY_DIRECT',
-      note: 'Прямолинейный выбор ближайшего сотрудника без учета графа перрона'
+      note: 'Выбор ближайшего по прямой (без учета графа); ETA — по реальному маршруту'
     },
     {
       id: 'FIFO_QUALIFICATION',
@@ -330,7 +350,7 @@ export function runAlgorithmBenchmark(context: BenchmarkContext): AlgorithmBench
       id: 'ZONE_FIRST',
       name: 'Sector/Zone-first',
       policy: 'ZONE',
-      note: 'Приоритет назначения сотрудников строго из закрепленного сектора (Север/Юг)'
+      note: 'Приоритет сотрудникам базы, ближайшей к стоянке (зона ответственности)'
     },
     {
       id: 'MANUAL_RADIO',
@@ -347,7 +367,8 @@ export function runAlgorithmBenchmark(context: BenchmarkContext): AlgorithmBench
       context.workers,
       context.standById,
       context.calculateEta,
-      algorithm.policy
+      algorithm.policy,
+      context.facilities || []
     );
     results.push(metric(algorithm.id, algorithm.name, sample, assignments, startedAt, algorithm.note));
   }

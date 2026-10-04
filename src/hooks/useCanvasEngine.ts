@@ -28,6 +28,13 @@
 import { useRef, useEffect, useState, useCallback } from 'react';
 import { Worker, OtoTask, HoverTooltipData, ThemeMode, WeatherMode, TaskCrewMember, AirportElement, AirportConnection, AirfieldMode } from '../types/index';
 import { SVO_BUILDINGS, SVO_FACILITIES, SVO_STANDS, SVO_NODES, SVO_EDGES, CANVAS_THEMES } from '../constants/index';
+import { getVehiclePool } from '../services/vehiclePool';
+
+/** Подпись автопарка: сколько машин общего пула свободно */
+const parkingPoolLabel = (parkingId: string): string | null => {
+  const p = getVehiclePool().find(x => x.id === parkingId);
+  return p ? `🚘 свободно ${p.available}/${p.capacity}` : null;
+};
 
 // Полифилл для CanvasRenderingContext2D.roundRect (для совместимости со старыми браузерами)
 if (typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D.prototype.roundRect) {
@@ -574,6 +581,11 @@ export function useCanvasEngine({
         ctx.font = '800 9.5px "JetBrains Mono", monospace';
         ctx.textAlign = 'center';
         ctx.fillText(element.label, 0, 0);
+        const poolLabel = parkingPoolLabel(element.id);
+        if (poolLabel) {
+          ctx.font = '700 8.5px "JetBrains Mono", monospace';
+          ctx.fillText(poolLabel, 0, height / 2 + 10);
+        }
         ctx.restore();
       });
 
@@ -879,6 +891,13 @@ export function useCanvasEngine({
             ctx.beginPath();
             ctx.arc(carX - 2, carY, 1.5, 0, Math.PI * 2);
             ctx.fill();
+          }
+
+          const poolLabel = parkingPoolLabel(fac.id);
+          if (poolLabel) {
+            ctx.fillStyle = '#f59e0b';
+            ctx.font = '700 8px "JetBrains Mono", monospace';
+            ctx.fillText(poolLabel, pos.x, pos.y + pH / 2 + 8);
           }
 
           ctx.restore();
@@ -1511,7 +1530,11 @@ export function useCanvasEngine({
               title: `Стоянка ${stand.label}`,
               subtitle: stand.aircraftType || 'Airbus A320-200',
               details: [
-                { label: 'Сектор:', value: stand.y < 45 ? 'Северный сектор' : 'Южный сектор' },
+                { label: 'Ближайшая база:', value: (() => {
+                  const bases = customElements.filter(b => b.kind === 'DUTY_STATION' || b.kind === 'HANGAR' || b.kind === 'PARKING');
+                  const nearest = bases.slice().sort((a, b) => Math.hypot(a.x - stand.x, a.y - stand.y) - Math.hypot(b.x - stand.x, b.y - stand.y))[0];
+                  return nearest ? nearest.label : '—';
+                })() },
                 { label: 'Координаты:', value: `X:${stand.x}% Y:${stand.y}%` }
               ],
               x: e.clientX,

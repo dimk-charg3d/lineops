@@ -29,7 +29,8 @@ import {
   DEFAULT_CUSTOM_ELEMENTS,
   DEFAULT_CUSTOM_CONNECTIONS
 } from './constants';
-import { useSimulationEngine, ControlTestResult } from './hooks';
+import { useSimulationEngine } from './hooks';
+import type { ControlTestReport } from './services';
 import { AlgorithmBenchmarkResult } from './services';
 import {
   Header,
@@ -77,7 +78,7 @@ export function App() {
   const [customElements, setCustomElements] = useState<AirportElement[]>(DEFAULT_CUSTOM_ELEMENTS);
   const [customConnections, setCustomConnections] = useState<AirportConnection[]>(DEFAULT_CUSTOM_CONNECTIONS);
   const [shiftCounts, setShiftCounts] = useState({ b1: 22, b2: 12, catA: 6, vehicles: 20 });
-  const [controlTestResults, setControlTestResults] = useState<ControlTestResult[]>([]);
+  const [controlReport, setControlReport] = useState<ControlTestReport | null>(null);
   const [benchmarkResults, setBenchmarkResults] = useState<AlgorithmBenchmarkResult[]>([]);
 
   // Sync theme with HTML root class
@@ -118,7 +119,8 @@ export function App() {
     activeFacilities,
     simClockSec,
     runControlTests,
-    runAlgorithmBenchmark
+    runAlgorithmBenchmark,
+    previewDispatch
   } = useSimulationEngine(customElements, customConnections, airfieldMode);
 
   // Keep selected stand valid across airfield modes (SVO <-> CUSTOM)
@@ -275,6 +277,8 @@ export function App() {
           tasks={tasks}
           benchmarkResults={benchmarkResults}
           onRunBenchmark={() => setBenchmarkResults(runAlgorithmBenchmark())}
+          controlReport={controlReport}
+          onRunControlTests={() => setControlReport(runControlTests())}
           theme={theme}
       />
 
@@ -416,6 +420,7 @@ export function App() {
           stands={activeStands}
           customElements={customElements}
           customConnections={customConnections}
+          previewDispatch={previewDispatch}
           onTrackWorker={(workerId) => {
             setTrackedWorkerId(prev => prev === workerId ? null : workerId);
             const workerObj = workers.find(w => w.id === workerId);

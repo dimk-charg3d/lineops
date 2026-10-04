@@ -28,6 +28,7 @@
  * ============================================================================
  */
 
+import { configureVehiclePool, personalVehicleShare } from './vehiclePool';
 import { Worker, Stand, Facility, CategoryCode, Category, WorkerStatus, AirportElement, AirportConnection } from '../types/index';
 import { TECHNICIAN_NAMES, SVO_STANDS, REAL_SVO_FACILITIES } from '../constants/index';
 import { extractCustomFacilities, extractCustomStands, getCustomPatrolWaypoints } from './airfieldGraph';
@@ -105,6 +106,10 @@ export function spawnAirfieldShift(config: ShiftSpawnerConfig): Worker[] {
   const parkBases = safeBases.filter(b => b.type === 'PARKING');
   const hangarBases = safeBases.filter(b => b.type === 'HANGAR' || b.type === 'HANGAR_BASE');
 
+  // Парк спецтранспорта: половина машин закреплена за сотрудниками, остальные
+  // стоят на автопарках и выдаются по вызову (см. vehiclePool.ts).
+  const personalVehicles = personalVehicleShare(vehiclesCount, parkBases.length > 0);
+
   /**
    * Подбирает оптимальную базу в зависимости от специальности сотрудника
    */
@@ -150,7 +155,10 @@ export function spawnAirfieldShift(config: ShiftSpawnerConfig): Worker[] {
     else stationIdx++;
 
     // Распределение спецавтомобилей
-    const hasVehicle = vehicleAllocated < vehiclesCount;
+    // Закрепленные машины раздаются патрульным (им нужнее мобильность),
+    // затем остальным — пока не кончится персональная часть парка.
+    const hasVehicle = (parkBases.length === 0 || (isPatrol && patrolIdx % 2 === 1))
+      && vehicleAllocated < personalVehicles;
     if (hasVehicle) vehicleAllocated++;
 
     const roleIdx = isPatrol ? patrolIdx : stationIdx;
@@ -170,7 +178,8 @@ export function spawnAirfieldShift(config: ShiftSpawnerConfig): Worker[] {
     const initX = dutyStand ? dutyStand.x : baseObj.x;
     const initY = dutyStand ? dutyStand.y : baseObj.y;
 
-    const name = TECHNICIAN_NAMES[nameIdx % TECHNICIAN_NAMES.length];
+    const name = TECHNICIAN_NAMES[nameIdx % TECHNICIAN_NAMES.length]
+      + (nameIdx >= TECHNICIAN_NAMES.length ? ` (${Math.floor(nameIdx / TECHNICIAN_NAMES.length) + 1})` : '');
     nameIdx++;
 
     const tempWorker: Worker = {
@@ -227,6 +236,12 @@ export function spawnAirfieldShift(config: ShiftSpawnerConfig): Worker[] {
   for (let i = 1; i <= catACount; i++) {
     workers.push(createWorker('A', 'GENERAL_MECHANIC', 'a', i));
   }
+
+  // Все незакрепленные машины встают на автопарки
+  configureVehiclePool(
+    parkBases.map(b => ({ id: b.id, label: b.code || b.name, x: b.x, y: b.y })),
+    vehiclesCount - vehicleAllocated
+  );
 
   return workers;
 }

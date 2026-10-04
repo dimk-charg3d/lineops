@@ -24,9 +24,11 @@ import {
   calculateModularWorkerEta,
   findNearestFreeCustomWorker,
   getCustomPatrolWaypoints,
-  getCustomReturnToBaseWaypoints
+  getCustomReturnToBaseWaypoints,
+  computeCustomAirfieldRoute
 } from '../services/airfieldGraph';
 import { spawnAirfieldShift } from '../services/shiftSpawner';
+import { getVehiclePool, returnVehicle, snapshotVehiclePool, restoreVehiclePool } from '../services/vehiclePool';
 /**
  * ============================================================================
  * ХУК ДВИЖКА СИМУЛЯЦИИ ПЕРРОНА (USE SIMULATION ENGINE)
@@ -56,22 +58,12 @@ import { spawnAirfieldShift } from '../services/shiftSpawner';
 
 import { computeDispatchPlan, pathSpeedFor } from '../core/dispatcher';
 import { runAlgorithmBenchmark, AlgorithmBenchmarkResult } from '../services/algorithmBenchmark';
+import { runControlTestSuite, ControlTestReport } from '../services/controlTests';
 import { formatSimClock } from '../utils/time';
 
 /** Экспорт типа аналитической статистики диспетчеризации */
 export type { DispatchStat };
 
-/** Результат выполнения контрольного теста верификации алгоритмов */
-export interface ControlTestResult {
-  /** Название контрольного теста */
-  name: string;
-  /** Пройден ли тест успешно */
-  pass: boolean;
-  /** Детали и диагностические параметры */
-  details: string;
-  /** Время выполнения теста в миллисекундах */
-  ms: number;
-}
 
 /**
  * Хук управления симуляцией оперативного обслуживания перрона
@@ -281,6 +273,22 @@ export function useSimulationEngine(
     return { busy, load };
   };
 
+  // Маршрут возврата: сотрудник с машиной из пула сначала пригоняет ее на
+  // автопарк, остальные идут на свою базу/пост.
+  const buildReturnWaypoints = useCallback((w: Worker, homeId: string): { x: number; y: number }[] => {
+    const parking = w.borrowedVehicleFrom ? getVehiclePool().find(p => p.id === w.borrowedVehicleFrom) : undefined;
+    if (isCustomMode && customElements.length > 0) {
+      if (parking) {
+        const route = computeCustomAirfieldRoute({ x: w.x, y: w.y }, { x: parking.x, y: parking.y }, customElements, customConnections);
+        if (route.reachable && route.waypoints.length >= 2) return route.waypoints;
+      }
+      return getCustomReturnToBaseWaypoints(w, customElements, customConnections);
+    }
+    const closestNodeId = getClosestNodeId(w.x, w.y);
+    const nodePath = findDijkstraShortestPath(closestNodeId, parking ? parking.id : homeId);
+    return getWaypointsForNodePath({ x: w.x, y: w.y }, nodePath);
+  }, [isCustomMode, customElements, customConnections]);
+
   // -----------------------------------------------------------------
   // DRAIN QUEUE ALGORITHM: MODULAR GLOBAL GREEDY ASSIGNMENT
   // -----------------------------------------------------------------
@@ -291,11 +299,9 @@ export function useSimulationEngine(
       ? (w: Worker, s: Stand) => calculateModularWorkerEta(w, s, customElements, customConnections)
       : (w: Worker, s: Stand) => calculateWorkerToStandEta(w, s);
 
-    const findNaiveNearest = isCustomMode
-      ? (cat: CategoryCode, s: Stand, wrks: Worker[], busy?: Set<string>) =>
-          findNearestFreeCustomWorker(cat, s, wrks, busy || new Set(), customElements, customConnections)
-      : (cat: CategoryCode, s: Stand, wrks: Worker[], busy?: Set<string>) =>
-          findNaiveNearestWorkerOfCategory(cat, s, wrks, busy);
+    // «Интуитивный» диспетчер одинаков для обоих режимов: выбор по прямой, ETA — по дорогам
+    const findNaiveNearest = (cat: CategoryCode, s: Stand, wrks: Worker[], busy?: Set<string>) =>
+      findNaiveNearestWorkerOfCategory(cat, s, wrks, busy, calculateEta);
 
     const plan = computeDispatchPlan({
       tasks: tasksRef.current,
@@ -337,6 +343,29 @@ export function useSimulationEngine(
       setDispatchStats([...statsRef.current]);
     }
   }, [isCustomMode, standById, customElements, customConnections, showNotification]);
+
+  // Предпросмотр предложения для формы вызова: то же ядро, что и реальное
+  // назначение, но без изменения состояния (пул машин восстанавливается).
+  const previewDispatch = useCallback((task: OtoTask): { crew: TaskCrewMember[]; waitingReason?: string } => {
+    const calculateEta = isCustomMode
+      ? (w: Worker, s: Stand) => calculateModularWorkerEta(w, s, customElements, customConnections)
+      : (w: Worker, s: Stand) => calculateWorkerToStandEta(w, s);
+    const poolSnapshot = snapshotVehiclePool();
+    try {
+      const plan = computeDispatchPlan({
+        tasks: [...tasksRef.current, { ...task, crew: [], status: 'QUEUED' }],
+        workers: workersRef.current,
+        standById,
+        calculateEta,
+        findNaiveNearest: (cat, s, wrks, busy) => findNaiveNearestWorkerOfCategory(cat, s, wrks, busy, calculateEta)
+      });
+      const out = plan.dispatchedTasks[task.id];
+      if (out && out.status === 'DISPATCHED') return { crew: out.crew };
+      return { crew: [], waitingReason: plan.waitingReasons[task.id] };
+    } finally {
+      restoreVehiclePool(poolSnapshot);
+    }
+  }, [isCustomMode, standById, customElements, customConnections]);
 
   const standCooldownsRef = useRef<Map<string, number>>(new Map());
 
@@ -563,6 +592,25 @@ export function useSimulationEngine(
           return worker;
         });
 
+        // Возврат машины из пула: сотрудник доехал до автопарка
+        const pool = getVehiclePool();
+        for (let i = 0; i < nextWorkers.length; i++) {
+          const w = nextWorkers[i];
+          const prev = workersRef.current[i];
+          if (!w.borrowedVehicleFrom || !prev || prev.status !== 'RETURNING_TO_BASE' || w.status !== 'FREE_STATIONARY') continue;
+          const parking = pool.find(p => p.id === w.borrowedVehicleFrom);
+          if (!parking || Math.hypot(parking.x - w.x, parking.y - w.y) > 3) continue;
+          returnVehicle(parking.id);
+          nextWorkers[i] = {
+            ...w,
+            vehicle: 'WALK',
+            borrowedVehicleFrom: undefined,
+            status: w.isPatrolPreference ? 'FREE_PATROLLING' : 'FREE_STATIONARY',
+            pathWaypoints: undefined,
+            currentSegmentIndex: undefined
+          };
+        }
+
         // UNCONDITIONAL update to preserve fractional LERP progress
         workersRef.current = nextWorkers;
 
@@ -673,7 +721,7 @@ export function useSimulationEngine(
             // Freed workers transition to RETURNING_TO_BASE or local FREE_PATROLLING
             const freedFree: Map<string, Worker> = new Map();
             freedWorkers.forEach(w => {
-              if (w.isPatrolPreference) {
+              if (w.isPatrolPreference && !w.borrowedVehicleFrom) {
                 let patrolWaypoints: { x: number; y: number }[];
                 if (isCustomMode && customElements.length > 0) {
                   patrolWaypoints = getCustomPatrolWaypoints(w, customElements, customConnections);
@@ -700,15 +748,7 @@ export function useSimulationEngine(
                       currentSegmentIndex: undefined
                     });
               } else {
-                let returnWaypoints: { x: number; y: number }[];
-                if (isCustomMode && customElements.length > 0) {
-                  returnWaypoints = getCustomReturnToBaseWaypoints(w, customElements, customConnections);
-                } else {
-                  const closestNodeId = getClosestNodeId(w.x, w.y);
-                  const targetHomeId = w.dutyStandId || w.baseId;
-                  const nodePath = findDijkstraShortestPath(closestNodeId, targetHomeId);
-                  returnWaypoints = getWaypointsForNodePath({ x: w.x, y: w.y }, nodePath);
-                }
+                const returnWaypoints = buildReturnWaypoints(w, w.dutyStandId || w.baseId);
 
                 freedFree.set(w.id, {
                   ...w,
@@ -832,15 +872,7 @@ export function useSimulationEngine(
       // Only send back to base workers that are actually engaged on this task.
       // Queued-task crew members are still free (stationary/patrolling) — leave them as-is.
       if (wObj && (wObj.status === 'IN_TRANSIT' || wObj.status === 'WORKING_ON_SITE')) {
-        let returnWaypoints: { x: number; y: number }[];
-        if (isCustomMode && customElements.length > 0) {
-          returnWaypoints = getCustomReturnToBaseWaypoints(wObj, customElements, customConnections);
-        } else {
-          const closestNodeId = getClosestNodeId(wObj.x, wObj.y);
-          const homeBaseId = wObj.baseId;
-          const nodePath = findDijkstraShortestPath(closestNodeId, homeBaseId);
-          returnWaypoints = getWaypointsForNodePath({ x: wObj.x, y: wObj.y }, nodePath);
-        }
+        const returnWaypoints = buildReturnWaypoints(wObj, wObj.baseId);
 
         updatedWorkers = updatedWorkers.map(w => {
           if (w.id === wId) {
@@ -1087,8 +1119,16 @@ export function useSimulationEngine(
     aog: 'Срочный AOG-перехват',
     deficit: 'Кадровый дефицит',
     snow: 'Снегопад',
+    remote: 'Удалённые стоянки',
+    slaBreach: 'Превышение SLA',
+    aogDefect: 'AOG-дефект',
     reset: 'Базовый режим'
   };
+
+  // Сценарии, временно меняющие смену или погоду, не должны «протекать»
+  // в следующий сценарий: перед запуском восстанавливаем базовое состояние.
+  const deficitActiveRef = useRef(false);
+  const scenarioWeatherRef = useRef(false);
 
   const runScenario = useCallback((scenarioId: string) => {
     archiveCurrentTasks();
@@ -1096,8 +1136,22 @@ export function useSimulationEngine(
       activeStands.length > 0 ? activeStands[idx % activeStands.length].id : fallbackId;
 
     setActiveScenarioName(SCENARIO_NAMES[scenarioId] || 'Оперативный план');
+    if (scenarioId !== 'hellish') {
+      isStressTestActiveRef.current = false;
+      setIsStressTestActive(false);
+    }
+    if (deficitActiveRef.current && scenarioId !== 'deficit' && scenarioId !== 'reset' && scenarioId !== 'standard') {
+      deficitActiveRef.current = false;
+      resetShiftToOptimal(false);
+    }
+    if (scenarioWeatherRef.current && scenarioId !== 'snow') {
+      scenarioWeatherRef.current = false;
+      resetWeatherOverrides();
+      setWeatherModeState('CLEAR');
+    }
     switch (scenarioId) {
       case 'standard': {
+        deficitActiveRef.current = false;
         resetShiftToOptimal(false);
         const targetStand = activeStands[0];
         setTimeout(() => enqueueAutoTask(targetStand ? targetStand.id : 'STAND_D18', 'B1', 'ROUTINE', 'ATA72'), 400);
@@ -1115,7 +1169,11 @@ export function useSimulationEngine(
         triggerStressTest();
         break;
       case 'deficit': {
+        // Временная урезанная смена; базовая численность (shiftCountsRef) сохраняется
+        const baseCounts = { ...shiftCountsRef.current };
         applyShiftConfig(3, 1, 0, 2);
+        shiftCountsRef.current = baseCounts;
+        deficitActiveRef.current = true;
         enqueueAutoTask(getStandId(0, 'STAND_B12'), 'B1', 'AOG', 'ATA32');
         setTimeout(() => enqueueAutoTask(getStandId(1, 'STAND_D18'), 'B2', 'AOG', 'ATA34'), 2000);
         setTimeout(() => enqueueAutoTask(getStandId(2, 'STAND_F45'), 'B1', 'URGENT', 'ATA72'), 4500);
@@ -1152,6 +1210,8 @@ export function useSimulationEngine(
       }
       case 'snow': {
         applyWeatherOverrides(3.5, 12.0);
+        setWeatherModeState('BLIZZARD');
+        scenarioWeatherRef.current = true;
         enqueueAutoTask(getStandId(0, 'STAND_C21'), 'B2', 'URGENT', 'ATA24');
         setTimeout(() => enqueueAutoTask(getStandId(1, 'STAND_E38'), 'B1', 'URGENT', 'ATA32'), 3000);
         showNotification(`❄️ Сценарий «Снегопад»: скорость пешком 3.5 км/ч, авто 12 км/ч. ETA вызовов выросли.`);
@@ -1163,7 +1223,9 @@ export function useSimulationEngine(
         break;
       }
       case 'reset': {
+        deficitActiveRef.current = false;
         resetShiftToOptimal(true);
+        setWeatherModeState('CLEAR');
         break;
       }
       default:
@@ -1171,169 +1233,25 @@ export function useSimulationEngine(
     }
   }, [activeStands, triggerStressTest, applyShiftConfig, enqueueAutoTask, resetShiftToOptimal, applyWeatherOverrides, showNotification]);
 
-  // Hackathon PRESET SCENARIOS (quick-action bar, one click each)
-  const runPreset = useCallback((presetId: string) => {
-    archiveCurrentTasks();
-    const getStandId = (idx: number, fallbackId: string) =>
-      activeStands.length > 0 ? activeStands[idx % activeStands.length].id : fallbackId;
-
-    switch (presetId) {
-      case 'standard': {
-        resetShiftToOptimal(true);
-        setTimeout(() => enqueueAutoTask(getStandId(0, 'STAND_D18'), 'B1', 'ROUTINE', 'ATA72'), 400);
-        showNotification(`🟢 Пресет «Стандартный»: смена на базах, вызов ATA 72 на стоянку.`);
-        break;
-      }
-      case 'rushhour': {
-        enqueueAutoTask(getStandId(0, 'STAND_B12'), 'B1', 'URGENT', 'ATA32');
-        setTimeout(() => enqueueAutoTask(getStandId(1, 'STAND_C25'), 'B2', 'URGENT', 'ATA24'), 2500);
-        setTimeout(() => enqueueAutoTask(getStandId(2, 'STAND_D18'), 'B2', 'URGENT', 'ATA34'), 5000);
-        setTimeout(() => enqueueAutoTask(getStandId(3, 'STAND_D24'), 'B1', 'AOG', 'ATA72'), 7500);
-        setTimeout(() => enqueueAutoTask(getStandId(4, 'STAND_F45'), 'B1', 'URGENT', 'ATA49'), 10000);
-        showNotification(`🚦 Пресет «Час-Пик»: 5 ATA-вызовов с реалистичной очередью.`);
-        break;
-      }
-      case 'snow': {
-        // Weather factor: WALK 3.5 km/h, CAR 12 km/h
-        applyWeatherOverrides(3.5, 12.0);
-        enqueueAutoTask(getStandId(0, 'STAND_C21'), 'B2', 'URGENT', 'ATA24');
-        setTimeout(() => enqueueAutoTask(getStandId(1, 'STAND_E38'), 'B1', 'URGENT', 'ATA32'), 3000);
-        showNotification(`❄️ Пресет «Снегопад»: скорость пешком 3.5 км/ч, авто 12 км/ч. ETA вызовов выросли.`);
-        break;
-      }
-      case 'slaBreach': {
-        enqueueAutoTask(getStandId(activeStands.length - 1, 'STAND_D24'), 'B2', 'AOG', 'ATA24');
-        showNotification(`🚨 CRITICAL_SLA_ALERT: B2-вызов на удаленную стоянку, превышение SLA!`);
-        break;
-      }
-      case 'hellish': {
-        archiveCurrentTasks();
-        isStressTestActiveRef.current = true;
-        setIsStressTestActive(true);
-        triggerStressTest();
-        showNotification(`🔥 ПОСТЕПЕННЫЙ СТРЕСС-ТЕСТ: Симулятор автоматически поддерживает задачи в очереди!`);
-        break;
-      }
-      case 'reset': {
-        // Reset all workers to FREE_STATIONARY at home bases, clear everything
-        resetShiftToOptimal(true);
-        break;
-      }
-      default:
-        break;
-    }
-  }, [resetShiftToOptimal, triggerStressTest, applyWeatherOverrides, showNotification]);
-
-  const runControlTests = useCallback((): ControlTestResult[] => {
-    const results: ControlTestResult[] = [];
-    const { busy } = computeLoadMap(tasksRef.current);
-    const calculateEtaForTest = isCustomMode
-      ? (w: Worker, s: Stand) => calculateModularWorkerEta(w, s, customElements, customConnections)
-      : (w: Worker, s: Stand) => calculateWorkerToStandEta(w, s);
-    const pickForTest = isCustomMode
-      ? (cat: CategoryCode, s: Stand, wrks: Worker[], busyIds?: Set<string>) =>
-          findNearestFreeCustomWorker(cat, s, wrks, busyIds || new Set(), customElements, customConnections)
-      : (cat: CategoryCode, s: Stand, wrks: Worker[], busyIds?: Set<string>) =>
-          findNearestFreeWorkerOfCategory(cat, s, wrks, busyIds || new Set());
-    const testScenarios = activeStands.slice(0, 6).map((stand, index) => ({
-      stand,
-      cat: (['B1', 'B2', 'A'] as CategoryCode[])[index % 3]
-    }));
-    for (const sc of testScenarios) {
-      const t0 = performance.now();
-      const picked = pickForTest(sc.cat, sc.stand, workersRef.current, new Set<string>());
-      const available = workersRef.current
-        .filter(w => (sc.cat === 'A' || w.categoryCode === sc.cat) && !busy.has(w.id))
-        .filter(w => w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING')
-        .map(w => calculateEtaForTest(w, sc.stand));
-      const ms = Math.round((performance.now() - t0) * 100) / 100;
-
-      if (!picked) {
-        results.push({ name: `Сценарий ${sc.stand.label} (Cat ${sc.cat})`, pass: false, details: 'Нет свободного сотрудника нужной квалификации или маршрута', ms });
-        continue;
-      }
-      const reachable = available.filter(candidate => Number.isFinite(candidate.etaMinutes));
-      const minEta = reachable.length ? Math.min(...reachable.map(a => a.etaMinutes)) : Infinity;
-      const isMin = picked.etaMinutes <= minEta + 0.05;
-      const within15 = picked.etaMinutes <= 15;
-      const naive = findNaiveNearestWorkerOfCategory(sc.cat, sc.stand, workersRef.current, new Set<string>());
-      const detail = [
-        `Выбран ${picked.workerName} (${picked.categoryCode}), ETA ${picked.etaMinutes} мин`,
-        `min по кандидатам: ${minEta === Infinity ? '—' : minEta + ' мин'}`,
-        `по прямой: ${naive ? naive.etaMinutes + ' мин' : '—'}`,
-        `регламент 15 мин: ${within15 ? 'OK' : 'нет свободного ≤ 15 (дефицит)'}`
-      ].join(' · ');
-      results.push({ name: `Сценарий ${sc.stand.label} (Cat ${sc.cat})`, pass: isMin, details: isMin ? detail : detail + ' — НАРУШЕНИЕ: назначен не ближайший!', ms });
-    }
-    const totalMs = results.reduce((s, r) => s + r.ms, 0);
-    results.push({
-      name: 'Общее время расчёта (6 сценариев)',
-      pass: totalMs < 10000,
-      details: `${Math.round(totalMs * 100) / 100} мс за 6 расчётов (лимит < 10 с)`,
-      ms: Math.round(totalMs * 100) / 100
-    });
-
-    // Stress test: dispatch a massive queue to prove O(T + W) scaling
-    const tMass0 = performance.now();
-    const massCount = 5000;
-    let massDispatched = 0;
-    const massBusy = new Set<string>();
-    const standIds = activeStands.map(s => s.id);
-    const cats: CategoryCode[] = ['B1', 'B2', 'A'];
-    for (let i = 0; i < massCount; i++) {
-      const stand = standById.get(standIds[i % standIds.length]);
-      if (!stand) continue;
-       const picked = pickForTest(cats[i % 3], stand, workersRef.current, massBusy);
-      if (picked) {
-        massBusy.add(picked.workerId);
-        massDispatched++;
-      }
-    }
-    const massMs = Math.round((performance.now() - tMass0) * 100) / 100;
-    results.push({
-      name: `Массовая очередь (${massCount} задач)`,
-      pass: massMs < 10000,
-      details: `${massDispatched} задач укомплектовано за ${massMs} мс (лимит < 10 с)`,
-      ms: massMs
-    });
-
-    // Massive ETA sweep: 50 000 worker→stand route computations
-    const tSweep0 = performance.now();
-    const sweepCount = 50000;
-    for (let i = 0; i < sweepCount; i++) {
-      const w = workersRef.current[i % workersRef.current.length];
-      const stand = standById.get(standIds[i % standIds.length]);
-       if (w && stand) calculateEtaForTest(w, stand);
-    }
-    const sweepMs = Math.round((performance.now() - tSweep0) * 100) / 100;
-    results.push({
-      name: `ETA-расчёт (${sweepCount} маршрутов)`,
-      pass: sweepMs < 10000,
-      details: `${sweepCount} маршрутов за ${sweepMs} мс (${sweepCount / Math.max(1, sweepMs)} маршрутов/мс)`,
-      ms: sweepMs
-    });
-
-    return results;
-  }, [activeStands, isCustomMode, customElements, customConnections, standById]);
+  // Контрольные тесты задания: реальное ядро на графе SVO, изолированно от симуляции
+  const runControlTests = useCallback((): ControlTestReport => runControlTestSuite(), []);
 
   const runAlgorithmBenchmarkNow = useCallback((): AlgorithmBenchmarkResult[] => {
     const calculateEta = isCustomMode
       ? (w: Worker, s: Stand) => calculateModularWorkerEta(w, s, customElements, customConnections)
       : (w: Worker, s: Stand) => calculateWorkerToStandEta(w, s);
-    const findNaive = isCustomMode
-      ? (cat: CategoryCode, s: Stand, wrks: Worker[], busy?: Set<string>) =>
-          findNearestFreeCustomWorker(cat, s, wrks, busy || new Set(), customElements, customConnections)
-      : (cat: CategoryCode, s: Stand, wrks: Worker[], busy?: Set<string>) =>
-          findNaiveNearestWorkerOfCategory(cat, s, wrks, busy || new Set());
+    const findNaive = (cat: CategoryCode, s: Stand, wrks: Worker[], busy?: Set<string>) =>
+      findNaiveNearestWorkerOfCategory(cat, s, wrks, busy || new Set(), calculateEta);
 
     return runAlgorithmBenchmark({
       tasks: tasksRef.current,
       workers: workersRef.current,
       standById,
       calculateEta,
-      findNaiveNearest: findNaive
+      findNaiveNearest: findNaive,
+      facilities: activeFacilities
     });
-  }, [isCustomMode, customElements, customConnections, standById]);
+  }, [isCustomMode, customElements, customConnections, standById, activeFacilities]);
 
   const updateWorker = useCallback((workerId: string, updates: Partial<Worker>) => {
     setWorkers(prev => {
@@ -1411,9 +1329,9 @@ export function useSimulationEngine(
     setWeatherMode,
     runScenario,
     activeScenarioName,
-    runPreset,
     runControlTests,
     runAlgorithmBenchmark: runAlgorithmBenchmarkNow,
+    previewDispatch,
     activeStands,
     activeFacilities
   };

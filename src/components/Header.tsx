@@ -16,6 +16,7 @@ import React, { useState } from 'react';
 import { Worker, ThemeMode, WeatherMode, AirfieldMode, DispatchStat } from '../types';
 import { AIRCRAFT_DOWNTIME_COST_PER_MIN } from '../constants';
 import { WeatherWidget } from './WeatherWidget';
+import { SCENARIOS } from './scenarioList';
 import {
   FastForward, Sun, Moon, Pause, Play, Settings2, Users,
   Wallet, TrendingDown, ShieldCheck, Rocket, ListChecks, Zap, Siren, AlertOctagon, Snowflake, RefreshCcw, ChevronDown, BarChart3, Clock, MapPin, Sliders
@@ -44,11 +45,6 @@ interface HeaderProps {
   onOpenTimeline?: () => void;
 }
 
-const SCENARIOS = [
-  { id: 'series', label: 'Серия вызовов', icon: <ListChecks className="w-4 h-4 text-sky-400" /> },
-  { id: 'hellish', label: 'Экстремальная нагрузка', icon: <Zap className="w-4 h-4 text-amber-400" /> },
-  { id: 'aog', label: 'AOG Перехват', icon: <Siren className="w-4 h-4 text-rose-400" /> }
-];
 
 export const Header: React.FC<HeaderProps> = ({
   workers,
@@ -167,6 +163,7 @@ export const Header: React.FC<HeaderProps> = ({
                     onRunScenario(sc.id);
                     setIsScenarioOpen(false);
                   }}
+                  title={sc.title}
                   className="flex items-center space-x-2 px-3 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800/80 text-left transition-colors text-slate-800 dark:text-gray-200 cursor-pointer"
                 >
                   {sc.icon}
