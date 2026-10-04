@@ -8,5 +8,4 @@
  */
 
 export { useSimulationEngine } from './useSimulationEngine';
-export type { ControlTestResult } from './useSimulationEngine';
 export { useCanvasEngine } from './useCanvasEngine';

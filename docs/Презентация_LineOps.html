@@ -7,310 +7,363 @@
 @page { size: 13.333in 7.5in; margin: 0; }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; background: #dfe7ef; color: #122033; font-family: Arial, Helvetica, sans-serif; }
-.slide { width: 1280px; height: 720px; page-break-after: always; position: relative; overflow: hidden; padding: 58px 76px; background: #f7fafc; }
+.slide { width: 1280px; height: 720px; page-break-after: always; position: relative; overflow: hidden; padding: 52px 76px; background: #f7fafc; }
 .slide:last-child { page-break-after: auto; }
 .dark { background: #10253d; color: #f4f8fc; }
-.dark:after { content: ""; position: absolute; right: -110px; bottom: -170px; width: 480px; height: 480px; border: 38px solid #2f86b8; border-radius: 50%; opacity: .28; }
-.kicker { color: #2f86b8; letter-spacing: 2px; font-size: 17px; font-weight: bold; text-transform: uppercase; margin-bottom: 26px; }
+.dark.ring:after { content: ""; position: absolute; right: -110px; bottom: -170px; width: 480px; height: 480px; border: 38px solid #2f86b8; border-radius: 50%; opacity: .28; }
+.kicker { color: #2f86b8; letter-spacing: 2px; font-size: 17px; font-weight: bold; text-transform: uppercase; margin-bottom: 20px; }
 .dark .kicker { color: #6dc1e7; }
 h1 { font-size: 58px; line-height: 1.04; margin: 0 0 22px; max-width: 850px; }
-h2 { font-size: 37px; line-height: 1.1; margin: 0 0 28px; color: #10253d; }
+h2 { font-size: 35px; line-height: 1.1; margin: 0 0 24px; color: #10253d; }
 .dark h2 { color: #fff; }
-h3 { font-size: 22px; margin: 0 0 12px; color: #1e709c; }
-p { font-size: 21px; line-height: 1.35; margin: 0 0 15px; }
-.small { font-size: 16px; line-height: 1.3; color: #506174; }
+h3 { font-size: 21px; margin: 0 0 10px; color: #1e709c; }
+.dark h3 { color: #6dc1e7; }
+p { font-size: 20px; line-height: 1.35; margin: 0 0 14px; }
+.small { font-size: 15px; line-height: 1.3; color: #506174; }
 .dark .small { color: #c6d6e5; }
-.footer { position: absolute; bottom: 26px; left: 76px; right: 76px; font-size: 15px; color: #708095; display: flex; justify-content: space-between; }
+.footer { position: absolute; bottom: 24px; left: 76px; right: 76px; font-size: 15px; color: #708095; display: flex; justify-content: space-between; }
 .dark .footer { color: #a7bdcf; }
-.accent { color: #2f86b8; }
-.dark .accent { color: #6dc1e7; }
 .rule { width: 90px; height: 6px; background: #2f86b8; margin: 22px 0 28px; }
-.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 34px; }
-.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; }
-.card { background: #fff; border-left: 6px solid #2f86b8; padding: 22px 24px; min-height: 150px; box-shadow: 0 3px 12px rgba(18,32,51,.08); }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 30px; }
+.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+.grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+.card { background: #fff; border-left: 6px solid #2f86b8; padding: 18px 22px; box-shadow: 0 3px 12px rgba(18,32,51,.08); }
 .dark .card { background: #183653; box-shadow: none; }
-.card p, .card li { font-size: 18px; }
-ul { margin: 0; padding-left: 25px; }
-li { font-size: 21px; line-height: 1.38; margin: 8px 0; }
-.number { color: #2f86b8; font-size: 47px; font-weight: bold; margin-bottom: 8px; }
-.pill { display: inline-block; background: #dceff8; color: #14587c; padding: 8px 14px; margin: 0 8px 9px 0; font-size: 18px; font-weight: bold; border-radius: 4px; }
-.dark .pill { background: #245473; color: #e4f6ff; }
-.flow { display: flex; align-items: stretch; gap: 10px; margin-top: 34px; }
-.flow .step { flex: 1; background: #e9f4f9; padding: 20px 15px; min-height: 155px; border-top: 7px solid #2f86b8; }
-.flow .arrow { align-self: center; color: #2f86b8; font-size: 34px; }
-.step strong { display: block; font-size: 19px; margin-bottom: 9px; color: #14587c; }
-.step span { display: block; font-size: 17px; line-height: 1.25; }
-.map { position: absolute; right: 58px; top: 70px; width: 545px; height: 575px; object-fit: contain; opacity: .95; }
-.side { max-width: 600px; }
-.quote { border-left: 5px solid #6dc1e7; padding: 15px 22px; font-size: 25px; line-height: 1.3; background: rgba(109,193,231,.11); }
-.code { background: #122033; color: #d8f3ff; font-family: "Courier New", monospace; font-size: 16px; line-height: 1.45; padding: 22px; white-space: pre-line; }
-.metric { text-align: center; background: #fff; padding: 26px 15px; border-top: 7px solid #2f86b8; }
-.metric b { display: block; font-size: 45px; color: #14587c; }
-.metric span { display: block; font-size: 18px; margin-top: 8px; }
-.role { min-height: 165px; }
-.role h3 { font-size: 20px; }
-section.slide:nth-of-type(9) > p.small { margin-top: 8px !important; font-size: 15px; }
+.card p, .card li { font-size: 17px; }
+ul, ol { margin: 0; padding-left: 24px; }
+li { font-size: 19px; line-height: 1.35; margin: 6px 0; }
+.number { color: #2f86b8; font-size: 40px; font-weight: bold; margin-bottom: 6px; }
+.pill { display: inline-block; background: #dceff8; color: #14587c; padding: 7px 13px; margin: 0 8px 8px 0; font-size: 17px; font-weight: bold; border-radius: 4px; }
+.flow { display: flex; align-items: stretch; gap: 8px; margin-top: 10px; }
+.flow .step { flex: 1; background: #e9f4f9; padding: 16px 13px; border-top: 7px solid #2f86b8; }
+.flow .arrow { align-self: center; color: #2f86b8; font-size: 30px; }
+.step strong { display: block; font-size: 18px; margin-bottom: 7px; color: #14587c; }
+.step span { display: block; font-size: 15.5px; line-height: 1.25; }
+.quote { border-left: 5px solid #6dc1e7; padding: 13px 20px; font-size: 21px; line-height: 1.3; background: rgba(109,193,231,.13); }
+.code { background: #122033; color: #d8f3ff; font-family: "Courier New", monospace; font-size: 15.5px; line-height: 1.45; padding: 18px 20px; white-space: pre; }
+.metric { text-align: center; background: #fff; padding: 18px 10px; border-top: 7px solid #2f86b8; }
+.metric b { display: block; font-size: 38px; color: #14587c; }
+.metric span { display: block; font-size: 15.5px; margin-top: 6px; }
+table { border-collapse: collapse; width: 100%; font-size: 15.5px; }
+th { text-align: left; background: #10253d; color: #fff; padding: 8px 10px; font-size: 14.5px; }
+td { padding: 7px 10px; border-bottom: 1px solid #d5dfe8; background: #fff; vertical-align: top; }
+tr.hl td { background: #e3f3fb; font-weight: bold; }
+.shot { width: 100%; border: 1px solid #c7d4e0; box-shadow: 0 4px 16px rgba(18,32,51,.18); display: block; }
+.yes { color: #1b8a4b; font-weight: bold; } .no { color: #b8352f; font-weight: bold; } .part { color: #b7791f; font-weight: bold; }
 @media print { body { background: #fff; } }
 </style>
 </head>
 <body>
 
-<section class="slide dark">
-  <div class="kicker">Лицей № 27 города Брянска · 2026</div>
+<!-- 1 -->
+<section class="slide dark ring">
+  <div class="kicker">МБОУ «Лицей №27 им. Героя Советского Союза И.Е. Кустова» г. Брянска · 2026</div>
   <h1>LineOps</h1>
-  <p style="font-size:31px;max-width:820px">Интерактивная система умной диспетчеризации оперативного технического обслуживания воздушных судов на перроне</p>
+  <p style="font-size:30px;max-width:820px">Интерактивная система умной диспетчеризации оперативного технического обслуживания воздушных судов на перроне</p>
   <div class="rule"></div>
-  <p class="small">Технологическое направление «Авиаперевозки»</p>
-  <p class="small" style="margin-top:36px">Фастовец Дмитрий · Матвей Глушенков · Козлова Мария</p>
+  <p class="small">Технологическое направление «Авиаперевозки» · задание ПАО «Аэрофлот» «Умная диспетчеризация для оперативного техобслуживания ВС на перроне»</p>
+  <p class="small" style="margin-top:30px">Фастовец Дмитрий · Глушенков Матвей · Козлова Мария</p>
+  <p class="small" style="margin-top:14px">Приложение: <b>charg3d.ru/lineops</b></p>
   <div class="footer"><span>LineOps</span><span>01</span></div>
 </section>
 
+<!-- 2 -->
 <section class="slide">
-  <div class="kicker">01 · Проблема</div>
-  <h2>Почему ручной выбор сотрудника недостаточен</h2>
+  <div class="kicker">01 · Актуальность</div>
+  <h2>Каждая минута ожидания инженера — риск задержки рейса Аэрофлота</h2>
   <div class="grid2">
     <div>
-      <p>После сообщения экипажа диспетчер должен быстро назначить инженера к воздушному судну.</p>
+      <p>По регламенту ПАО «Аэрофлот» сотрудник должен прибыть к ВС <b>не позднее 15 минут</b> после вызова экипажа. Сегодня дежурный диспетчер:</p>
       <ul>
-        <li>время прибытия ограничено нормативом <b>15 минут</b>;</li>
-        <li>нужно учитывать квалификацию и тип неисправности;</li>
-        <li>сотрудник может быть занят, патрулировать или находиться далеко;</li>
-        <li>реальный маршрут по перрону не равен прямой линии на карте.</li>
+        <li>не знает точного местоположения и загрузки инженеров;</li>
+        <li>сверяет данные по бумаге и опрашивает людей по рации;</li>
+        <li>выбирает «ближайшего на схеме», хотя реальный путь по перрону и тоннелю другой;</li>
+        <li>должен помнить допуски B1 / B2 / A и состав бригады по главе ATA.</li>
       </ul>
     </div>
     <div class="card">
-      <h3>Последствия</h3>
-      <p>Неподходящее назначение увеличивает ожидание технической бригады, риск задержки рейса и нагрузку на диспетчера.</p>
-      <div class="quote">Нужна не просто карта, а объяснимый расчет: кто прибудет быстрее и почему.</div>
+      <h3>Почему это важно для Аэрофлота</h3>
+      <p>Шереметьево — базовый хаб с сотнями вылетов в сутки и большой долей трансферных пассажиров. Задержка из-за ожидания техбригады бьет по пунктуальности, стыковкам и имиджу авиакомпании.</p>
+      <div class="quote">Нужна не просто карта, а проверяемый расчет: кто прибудет быстрее и почему.</div>
     </div>
   </div>
   <div class="footer"><span>LineOps</span><span>02</span></div>
 </section>
 
+<!-- 3 -->
 <section class="slide">
-  <div class="kicker">02 · Цель и требования</div>
-  <h2>Что делает LineOps</h2>
-  <p style="max-width:1000px">Система принимает заявку, анализирует состояние смены и предлагает диспетчеру доступного сотрудника или полную бригаду с учетом маршрута и регламента.</p>
-  <div style="margin:20px 0 25px">
-    <span class="pill">Квалификация B1 / B2 / A</span><span class="pill">Статус и загрузка</span><span class="pill">ETA и маршрут</span><span class="pill">SLA 15 минут</span><span class="pill">Приоритет AOG</span>
+  <div class="kicker">02 · Что делает LineOps</div>
+  <h2>Заявка → быстрейший подходящий сотрудник → маршрут на карте</h2>
+  <div style="margin:0 0 18px">
+    <span class="pill">Квалификация B1 / B2 / A</span><span class="pill">Статус и загрузка</span><span class="pill">Координаты</span><span class="pill">ETA по дорогам</span><span class="pill">Спецтранспорт</span><span class="pill">Регламент 15 мин</span><span class="pill">Приоритет AOG</span>
   </div>
-  <div class="grid3">
-    <div class="card"><div class="number">1</div><h3>Найти</h3><p>Подобрать специалистов с нужными допусками.</p></div>
-    <div class="card"><div class="number">2</div><h3>Сравнить</h3><p>Рассчитать ETA по дорожному графу, а не по прямой.</p></div>
-    <div class="card"><div class="number">3</div><h3>Объяснить</h3><p>Показать маршрут, результат и причину ожидания.</p></div>
+  <div class="grid2" style="grid-template-columns: 1.25fr 1fr; align-items:start">
+    <img class="shot" src="img/screen_map.png" alt="Карта перрона SVO в LineOps">
+    <div>
+      <ol>
+        <li>Диспетчер выбирает стоянку и неисправность (ATA).</li>
+        <li>Система определяет квалификацию и состав бригады.</li>
+        <li>Считает ETA каждого свободного сотрудника по графу дорог — пешком, на своей машине или через автопарк.</li>
+        <li>Предлагает быстрейшего, показывает маршрут и предупреждает, если никто не успевает в 15 мин.</li>
+        <li>Если свободных нет — объясняет причину ожидания.</li>
+      </ol>
+    </div>
   </div>
   <div class="footer"><span>LineOps</span><span>03</span></div>
 </section>
 
+<!-- 4 -->
 <section class="slide">
-  <div class="kicker">03 · Анализ подходов</div>
-  <h2>Место решения среди альтернатив</h2>
-  <div class="grid2">
-    <div class="card"><h3>Ручная диспетчеризация</h3><p>Гибкая и привычная, но зависит от памяти диспетчера и не дает воспроизводимого расчета.</p></div>
-    <div class="card"><h3>Ближайший свободный инженер</h3><p>Быстрый локальный выбор, который игнорирует глобальную очередь и дорожную сеть.</p></div>
-    <div class="card"><h3>ERP / EAM</h3><p>Хорошо ведет заявки и историю ТОиР, но требует отдельного оперативного слоя карты перрона.</p></div>
-    <div class="card"><h3>LineOps</h3><p>Объединяет квалификацию, загрузку, ETA, SLA, дорожный граф и сравнение алгоритмов в одном прототипе.</p></div>
-  </div>
-  <p class="small" style="margin-top:25px">Ключевая ниша: глобальное назначение нескольких заявок вместо последовательного выбора одного ближайшего кандидата.</p>
+  <div class="kicker">03 · Анализ существующих решений</div>
+  <h2>Аналоги: кто что умеет для оперативного ТО на перроне</h2>
+  <table>
+    <tr><th style="width:26%">Решение</th><th>Заявки / наряды</th><th>Допуски B1/B2/A</th><th>Координаты в реальном времени</th><th>ETA по дорогам перрона</th><th>Подбор по 15 мин</th></tr>
+    <tr><td>Ручной диспетчер (рация, журнал)</td><td class="part">вручную</td><td class="part">по памяти</td><td class="no">нет</td><td class="no">нет</td><td class="no">нет</td></tr>
+    <tr><td>AMOS, TRAX, Ramco Aviation (MRO/M&amp;E)</td><td class="yes">да</td><td class="yes">да</td><td class="no">нет</td><td class="no">нет</td><td class="no">нет</td></tr>
+    <tr><td>SAP EAM, IBM Maximo</td><td class="yes">да</td><td class="part">частично</td><td class="no">нет</td><td class="no">нет</td><td class="no">нет</td></tr>
+    <tr><td>INFORM GroundStar, Amadeus/SITA Airport Mgmt</td><td class="yes">да</td><td class="no">не для линейного ТО</td><td class="part">частично</td><td class="part">частично</td><td class="no">нет</td></tr>
+    <tr class="hl"><td>LineOps</td><td class="yes">да</td><td class="yes">да</td><td class="yes">да (симуляция)</td><td class="yes">да</td><td class="yes">да + аудит</td></tr>
+  </table>
+  <p class="small" style="margin-top:16px">Ниша: оперативный слой «кого отправить прямо сейчас» поверх MRO-системы авиакомпании. LineOps не заменяет учет ТО, а сокращает время от вызова экипажа до прибытия бригады. Количественное сравнение с «интуитивным» выбором и 5 стратегиями — на слайдах 11–12.</p>
   <div class="footer"><span>LineOps</span><span>04</span></div>
 </section>
 
+<!-- 5 -->
 <section class="slide">
-  <div class="kicker">04 · Конкурентная среда</div>
-  <h2>Наши конкуренты - не только промышленные системы</h2>
-  <p style="max-width:1080px">Для учебного и демонстрационного проекта главными альтернативами являются доступные симуляторы: они позволяют показать карту и движение, но часто не моделируют диспетчерское решение целиком.</p>
-  <div class="grid2">
-    <div class="card"><h3>Симулятор карты перрона</h3><p>Показывает объекты и перемещение. Обычно не учитывает квалификацию, очереди, загрузку и приоритеты.</p></div>
-    <div class="card"><h3>Симулятор ближайшего сотрудника</h3><p>Выбирает ближайшего агента по прямой или простой дистанции. Не сравнивает глобальный план заявок.</p></div>
-    <div class="card"><h3>Учебный симулятор очередей</h3><p>Моделирует поток заявок и обслуживание, но не знает предметную специфику авиационного ТО и дорожный граф.</p></div>
-    <div class="card"><h3>Преимущество LineOps</h3><p>Один воспроизводимый полигон объединяет карту, реальные ограничения маршрута, квалификации B1/B2/A, SLA 15 минут и сравнение стратегий.</p></div>
+  <div class="kicker">04 · Принцип работы</div>
+  <h2>Блок-схема обработки заявки</h2>
+  <div class="flow">
+    <div class="step"><strong>1. Вызов</strong><span>Экипаж → диспетчер: борт, стоянка, неисправность ATA.</span></div><div class="arrow">→</div>
+    <div class="step"><strong>2. Квалификация</strong><span>ATA → требуемый состав: B1, B2, A (напр. ATA 72 = 2×B1 + A).</span></div><div class="arrow">→</div>
+    <div class="step"><strong>3. Кандидаты</strong><span>Свободные сотрудники нужной категории; скоро освобождающиеся — резерв.</span></div><div class="arrow">→</div>
+    <div class="step"><strong>4. ETA</strong><span>Дейкстра по графу SVO: пешком / своя машина / через автопарк.</span></div><div class="arrow">→</div>
+    <div class="step"><strong>5. Назначение</strong><span>Венгерский алгоритм по всей очереди; аудит «быстрейший доступный».</span></div><div class="arrow">→</div>
+    <div class="step"><strong>6. Результат</strong><span>Маршрут на карте, ETA, предупреждение &gt; 15 мин, уведомление.</span></div>
+  </div>
+  <div class="grid2" style="margin-top:26px">
+    <div class="card"><h3>Если свободных нет</h3><p>Заявка ждет в очереди с понятной причиной («нет свободного Cat B2»). AOG может забрать специалиста с планового вызова.</p></div>
+    <div class="card"><h3>Если никто не успевает в 15 мин</h3><p>Система все равно предлагает быстрейшего, но помечает нарушение регламента и требует подтверждения диспетчера.</p></div>
   </div>
   <div class="footer"><span>LineOps</span><span>05</span></div>
 </section>
 
+<!-- 6 -->
 <section class="slide">
-  <div class="kicker">05 · Карта и данные</div>
-  <h2>Карта перрона становится рабочим инструментом</h2>
-  <div class="side">
-    <p>В системе отображаются стоянки, базы ПТО, сотрудники, спецавтомобили, заявки и рассчитанные маршруты.</p>
-    <ul>
-      <li>режим SVO с подготовленной дорожной сетью;</li>
-      <li>режим CUSTOM для создания испытательного полигона;</li>
-      <li>маршруты строятся только по существующим дорожным связям;</li>
-      <li>при недостижимом маршруте назначение блокируется.</li>
-    </ul>
-    <p class="small" style="margin-top:20px">Данные координат в прототипе симулируются. Это позволяет воспроизводимо проверять сценарии без подключения к GPS.</p>
-  </div>
-  <div class="card" style="position:absolute;right:95px;top:155px;width:485px;min-height:335px"><h3>Модель данных карты</h3><p>Стоянки и базы представлены вершинами графа, а дороги и сервисные связи - его ребрами.</p><ul><li>узлы: стоянки, ПТО, ангары;</li><li>ребра: ROAD, TAXIWAY, SERVICE;</li><li>вес ребра: расстояние в метрах;</li><li>результат: путь, дистанция и ETA.</li></ul></div>
-  <div class="footer"><span>LineOps</span><span>06</span></div>
-</section>
-
-<section class="slide">
-  <div class="kicker">06 · Сценарий работы</div>
-  <h2>От вызова экипажа к назначению</h2>
-  <div class="flow">
-    <div class="step"><strong>1. Заявка</strong><span>Стоянка, ВС, дефект ATA, приоритет и состав бригады.</span></div><div class="arrow">→</div>
-    <div class="step"><strong>2. Очередь</strong><span>AOG первым. Далее учитывается запас времени до SLA.</span></div><div class="arrow">→</div>
-    <div class="step"><strong>3. Кандидаты</strong><span>Квалификация, статус, загрузка, сектор и транспорт.</span></div><div class="arrow">→</div>
-    <div class="step"><strong>4. Маршрут</strong><span>Дейкстра, расстояние, ETA и проверка достижимости.</span></div><div class="arrow">→</div>
-    <div class="step"><strong>5. Решение</strong><span>Назначение, уведомление, визуализация и статистика.</span></div>
-  </div>
-  <div class="quote" style="margin-top:38px">Для многосоставной заявки назначение происходит только после формирования полной бригады.</div>
-  <div class="footer"><span>LineOps</span><span>07</span></div>
-</section>
-
-<section class="slide dark">
-  <div class="kicker">07 · Архитектура</div>
-  <h2>Модули разделены по ответственности</h2>
-  <div class="grid3">
-    <div class="card"><h3>Интерфейс</h3><p>React-компоненты, CanvasMap, панели диспетчера, сценарии и аналитика.</p></div>
-    <div class="card"><h3>Симуляция</h3><p>useSimulationEngine управляет временем, статусами, заявками и движением объектов.</p></div>
-    <div class="card"><h3>Ядро решения</h3><p>dispatcher.ts выполняет детерминированный расчет назначений без React-состояния.</p></div>
-    <div class="card"><h3>Маршрутизация</h3><p>Dijkstra для SVO и airfieldGraph для пользовательского полигона.</p></div>
-    <div class="card"><h3>Аналитика</h3><p>Benchmark стратегий, ETA, P95, SLA и сравнение с базовым методом.</p></div>
-    <div class="card"><h3>Прогноз нагрузки</h3><p>Оценка спроса, доступного предложения и дефицита B1, B2 и A.</p></div>
-  </div>
-  <div class="footer"><span>LineOps</span><span>08</span></div>
-</section>
-
-<section class="slide">
-  <div class="kicker">08 · Код и его работа</div>
-  <h2>Как код превращает заявку в результат</h2>
-  <div class="grid2">
-    <div class="code">const plan = computeDispatchPlan({
-  tasks,
-  workers,
-  standById,
-  calculateEta
-})
-
-if (plan.changed) {
-  updateTasks(plan.dispatchedTasks)
-  updateWorkers(plan.dispatchedWorkers)
-  showNotifications(plan.notifications)
-}</div>
-    <div class="card">
-      <h3>Что происходит в интерфейсе</h3>
-      <ol style="margin:0;padding-left:25px"><li>Диспетчер вводит стоянку и дефект.</li><li>Ядро получает снимок очереди и смены.</li><li>Рассчитываются кандидаты, маршруты и стоимость назначения.</li><li>Интерфейс показывает бригаду, ETA, маршрут и уведомление.</li></ol>
-    </div>
-  </div>
-  <div class="quote" style="margin-top:30px">Один и тот же вызов можно воспроизвести в симуляторе, проверить тестом и сравнить с альтернативной стратегией.</div>
-  <div class="footer"><span>LineOps</span><span>09</span></div>
-</section>
-
-<section class="slide">
-  <div class="kicker">09 · Алгоритм назначения</div>
-  <h2>Глобальная оптимизация вместо жадного выбора</h2>
+  <div class="kicker">05 · Алгоритм назначения</div>
+  <h2>Никогда не дольше, чем другой доступный кандидат</h2>
   <div class="grid2">
     <div>
-      <p>Для очереди заявок и доступных сотрудников строится матрица стоимости. Затем применяется венгерский алгоритм минимальной стоимости.</p>
-      <div class="code">стоимость = ETA
-+ штраф SLA
-+ текущая загрузка
-+ усталость
-+ защита зоны
-- бонус приоритета
-
-const plan = computeDispatchPlan(context)
-if (plan.changed) render(plan.dispatchedTasks)</div>
+      <p>Очередь заявок и свободные сотрудники образуют матрицу стоимости; ее решает венгерский алгоритм. Стоимость сравнивается строго по порядку:</p>
+      <div class="code">1. приоритет заявки   AOG &gt; URGENT &gt; ROUTINE
+2. уровень кандидата   точная квалификация ≤ 15 мин
+                       → B1/B2 на слот Cat A ≤ 15 мин
+                       → превышение 15 мин
+3. ETA по дорожному графу
+4. tie-break только при равном ETA:
+   усталость, защита баз, загрузка</div>
     </div>
     <div class="card">
       <h3>Дополнительная логика</h3>
       <ul>
-        <li>резервирование сотрудника, который скоро завершит работу;</li>
-        <li>переназначение, если свободный сотрудник заметно ближе;</li>
-        <li>каскад для критического AOG-вызова;</li>
-        <li>объяснимая причина, почему заявка остается в очереди;</li>
-        <li>предиктивная расстановка при пустой очереди.</li>
+        <li>резерв инженера, который заканчивает работу рядом;</li>
+        <li>замена сотрудника в пути, если освободился более близкий;</li>
+        <li>AOG забирает специалиста с планового вызова;</li>
+        <li>бригада выезжает только полным составом;</li>
+        <li>машина из пула автопарка списывается при назначении и возвращается после работ;</li>
+        <li>каждое назначение проходит аудит: был ли кто-то быстрее.</li>
       </ul>
     </div>
   </div>
+  <div class="footer"><span>LineOps</span><span>06</span></div>
+</section>
+
+<!-- 7 -->
+<section class="slide dark">
+  <div class="kicker">06 · Архитектура и технические характеристики</div>
+  <h2>Модули разделены по ответственности</h2>
+  <div class="grid3">
+    <div class="card"><h3>Ядро назначения</h3><p>core/dispatcher.ts — чистая функция computeDispatchPlan, венгерский алгоритм, аудит.</p></div>
+    <div class="card"><h3>Маршрутизация</h3><p>dijkstra.ts — граф SVO, all-pairs Дейкстра; airfieldGraph.ts — свой перрон.</p></div>
+    <div class="card"><h3>Спецтранспорт</h3><p>vehiclePool.ts — машины на автопарках, выдача и возврат.</p></div>
+    <div class="card"><h3>Симуляция</h3><p>useSimulationEngine — время, статусы, движение, 8 сценариев.</p></div>
+    <div class="card"><h3>Проверка</h3><p>controlTests.ts — 10 контрольных сценариев, фиксированный seed; бенчмарк 6 стратегий.</p></div>
+    <div class="card"><h3>Интерфейс</h3><p>React 18 + TypeScript + Canvas 2D; веб-приложение без сервера.</p></div>
+  </div>
+  <div class="grid4" style="margin-top:22px">
+    <div class="card"><h3>≤ 33 мс</h3><p>расчет на очереди 200 заявок</p></div>
+    <div class="card"><h3>40 чел. / 20 машин</h3><p>типовая смена SVO</p></div>
+    <div class="card"><h3>17 стоянок</h3><p>4 базы, 2 автопарка, тоннель</p></div>
+    <div class="card"><h3>30 тестов</h3><p>npm test, все проходят</p></div>
+  </div>
+  <div class="footer"><span>LineOps</span><span>07</span></div>
+</section>
+
+<!-- 8 -->
+<section class="slide">
+  <div class="kicker">07 · Код и его работа</div>
+  <h2>Одна функция — и в симуляторе, и в тестах</h2>
+  <div class="grid2">
+    <div class="code">const plan = computeDispatchPlan({
+  tasks, workers, standById,
+  calculateEta,        // граф дорог + транспорт
+  findNaiveNearest     // «интуитивный» выбор
+})
+
+plan.dispatchedTasks   // бригады и маршруты
+plan.waitingReasons    // почему заявка ждет
+plan.stats[i].auditOk  // быстрейший доступный?</div>
+    <div>
+      <img class="shot" src="img/screen_form.png" alt="Форма вызова и предложение системы">
+      <p class="small" style="margin-top:10px">Форма вызова показывает предложение того же ядра, которое затем назначит бригаду: сотрудник, ETA, транспорт.</p>
+    </div>
+  </div>
+  <div class="footer"><span>LineOps</span><span>08</span></div>
+</section>
+
+<!-- 9 -->
+<section class="slide">
+  <div class="kicker">08 · Спецтранспорт</div>
+  <h2>Пешком или через автопарк — считает система</h2>
+  <div class="grid2">
+    <div>
+      <p>Половина машин закреплена за сотрудниками, остальные стоят на автопарках. Для пешего инженера система сравнивает два варианта и выбирает быстрейший:</p>
+      <ul>
+        <li>пешком по дорогам к стоянке;</li>
+        <li>пешком до автопарка → посадка 1 мин → на машине.</li>
+      </ul>
+      <div class="quote" style="margin-top:18px">Контрольный сценарий: пешком <b>10.4 мин</b> → через Автопарк-2 <b>4.5 мин</b>. Машина списана из пула; без свободных машин — снова пешком.</div>
+    </div>
+    <img class="shot" src="img/screen_vehicle.png" alt="Маршрут через автопарк">
+  </div>
+  <div class="footer"><span>LineOps</span><span>09</span></div>
+</section>
+
+<!-- 10 -->
+<section class="slide">
+  <div class="kicker">09 · Демонстрация</div>
+  <h2>Предзагруженные сценарии — в один клик</h2>
+  <div class="grid4">
+    <div class="card"><h3>Базовый вызов</h3><p>ATA 72, бригада 2×B1 + A.</p></div>
+    <div class="card"><h3>Серия вызовов</h3><p>4 вызова подряд.</p></div>
+    <div class="card"><h3>AOG-перехват</h3><p>Приоритет за дефицитного.</p></div>
+    <div class="card"><h3>Кадровый дефицит</h3><p>Очередь и причины ожидания.</p></div>
+    <div class="card"><h3>Удалённые стоянки</h3><p>Выбор спецтранспорта.</p></div>
+    <div class="card"><h3>Снегопад</h3><p>Скорости снижены, ETA растут.</p></div>
+    <div class="card"><h3>Экстремальная нагрузка</h3><p>Поток на все стоянки.</p></div>
+    <div class="card"><h3>Свой перрон</h3><p>Редактор стоянок и дорог.</p></div>
+  </div>
+  <p class="small" style="margin-top:18px">Жюри может добавлять вызовы, перемещать сотрудников, менять квалификацию, транспорт и численность смены, а на вкладке «Контрольные тесты» — сразу проверить корректность назначений.</p>
   <div class="footer"><span>LineOps</span><span>10</span></div>
 </section>
 
+<!-- 11 -->
 <section class="slide">
-  <div class="kicker">10 · Демонстрация</div>
-  <h2>Сценарии, которые показываются на видео</h2>
-  <div class="grid3">
-    <div class="card"><div class="number">A</div><h3>Обычная заявка</h3><p>Ввод дефекта и стоянки, подбор B1/B2/A, маршрут и ETA.</p></div>
-    <div class="card"><div class="number">B</div><h3>Пиковая очередь</h3><p>Несколько вызовов подряд. Система распределяет дефицитных специалистов глобально.</p></div>
-    <div class="card"><div class="number">C</div><h3>AOG-перехват</h3><p>Критический вызов получает приоритет и может вызвать каскадное переназначение.</p></div>
-    <div class="card"><div class="number">D</div><h3>Кадровый дефицит</h3><p>В интерфейсе выводится объяснение: какой квалификации не хватает.</p></div>
-    <div class="card"><div class="number">E</div><h3>Снегопад</h3><p>Скорости снижаются, ETA пересчитывается, SLA проверяется заново.</p></div>
-    <div class="card"><div class="number">F</div><h3>CUSTOM-полигон</h3><p>Пользователь создает стоянки и дороги и проверяет достижимость маршрута.</p></div>
+  <div class="kicker">10 · Контрольные тесты</div>
+  <h2>10 сценариев на реальном ядре — все пройдены</h2>
+  <div class="grid4" style="margin-bottom:18px">
+    <div class="metric"><b>10 / 10</b><span>сценариев пройдено</span></div>
+    <div class="metric"><b>100%</b><span>назначений — быстрейший доступный</span></div>
+    <div class="metric"><b>≤ 33 мс</b><span>расчет (лимит 10 с)</span></div>
+    <div class="metric"><b>4.16 → 3.42</b><span>мин: «интуитивно» → LineOps</span></div>
   </div>
+  <table>
+    <tr><th>Сценарий</th><th>Что проверено</th></tr>
+    <tr><td>Одиночные вызовы: 17 стоянок × B1/B2/A</td><td>51/51 назначено, квалификация верна, аудит 100%</td></tr>
+    <tr><td>Иная расстановка + усталость; серия из 6 вызовов</td><td>аудит 100%, ни один сотрудник не назначен дважды</td></tr>
+    <tr><td>Бригада ATA 72; кадровый дефицит; AOG за единственного B1</td><td>полный состав; B1 не идет на авионику; AOG получает специалиста</td></tr>
+    <tr><td>Снегопад; нет кандидата ≤ 15 мин; спецтранспорт; очередь 200</td><td>ETA растут; превышение помечено; 10.4 → 4.5 мин; 33 мс</td></tr>
+  </table>
+  <p class="small" style="margin-top:10px">Сравнение с «интуитивным» выбором (ближайший по прямой): LineOps быстрее в 22 из 76 случаев, в остальных одинаково, медленнее — ни разу. Отчет: <b>npm run report</b>.</p>
   <div class="footer"><span>LineOps</span><span>11</span></div>
 </section>
 
+<!-- 12 -->
 <section class="slide">
-  <div class="kicker">11 · Контрольные тесты</div>
-  <h2>Проверка корректности и воспроизводимости</h2>
-  <div class="grid3" style="margin-bottom:28px">
-    <div class="metric"><b>17</b><span>автоматических тестов пройдено</span></div>
-    <div class="metric"><b>3</b><span>тестовых файла без ошибок</span></div>
-    <div class="metric"><b>100%</b><span>успешная production-сборка</span></div>
-  </div>
-  <div class="grid2">
-    <div class="card"><h3>Что проверяется</h3><p>Квалификация, занятость, полная бригада, несколько заявок, недостижимый граф, предиктивная нагрузка и benchmark.</p></div>
-    <div class="card"><h3>Как сравнивается</h3><p>Все стратегии получают один и тот же снимок очереди и сотрудников. Метрики: средний ETA, медиана, P95, SLA, дистанция и время расчета.</p></div>
-  </div>
+  <div class="kicker">11 · Сравнение стратегий</div>
+  <h2>Одна очередь — 6 способов распределения</h2>
+  <table>
+    <tr><th>Стратегия</th><th>Полная смена: ETA</th><th>P95</th><th>Урезанная смена: ETA</th><th>≤ 15 мин</th><th>Путь</th></tr>
+    <tr class="hl"><td>LineOps (венгерский алгоритм)</td><td>2.62 мин</td><td>4.7</td><td>8.35 мин</td><td>81.8%</td><td>803 м</td></tr>
+    <tr><td>Жадный по графу дорог</td><td>2.63 мин</td><td>4.7</td><td>8.49 мин</td><td>81.8%</td><td>850 м</td></tr>
+    <tr><td>Ближайший по прямой</td><td>3.18 мин</td><td>9.2</td><td>8.53 мин</td><td>81.8%</td><td>839 м</td></tr>
+    <tr><td>Закрепление за зоной базы</td><td>3.39 мин</td><td>9.2</td><td>8.53 мин</td><td>81.8%</td><td>839 м</td></tr>
+    <tr><td>Ручной по рации (+2 мин)</td><td>4.63 мин</td><td>6.7</td><td>10.49 мин</td><td>81.8%</td><td>850 м</td></tr>
+    <tr><td>FIFO (первый по списку)</td><td>6.61 мин</td><td>11.7</td><td>10.77 мин</td><td>72.7%</td><td>1187 м</td></tr>
+  </table>
+  <div class="quote" style="margin-top:18px">Главный выигрыш дает расчет по реальному графу перрона. Глобальная оптимизация добавляет выигрыш, когда заявки конкурируют за людей. Мы показываем честные цифры, а не кратные обещания.</div>
   <div class="footer"><span>LineOps</span><span>12</span></div>
 </section>
 
+<!-- 13 -->
 <section class="slide">
-  <div class="kicker">12 · Практический эффект</div>
-  <h2>Что получает авиакомпания</h2>
-  <div class="grid2">
+  <div class="kicker">12 · Экономическое обоснование</div>
+  <h2>Эффект для ПАО «Аэрофлот» в Шереметьево</h2>
+  <div class="grid2" style="grid-template-columns:1.35fr 1fr">
     <div>
-      <ul>
-        <li>сокращение времени поиска и назначения инженерной бригады;</li>
-        <li>снижение риска ошибочного выбора по одной только прямой близости;</li>
-        <li>контроль соблюдения 15-минутного норматива;</li>
-        <li>прозрачная причина ожидания и дефицита квалификации;</li>
-        <li>единый источник для диспетчера и руководителя смены.</li>
-      </ul>
+      <table>
+        <tr><th>Сценарий</th><th>Выигрыш на вызов</th><th>₽ / год</th><th>Окупаемость</th></tr>
+        <tr><td>Консервативный (только путь, измерено)</td><td>0.74 мин</td><td>3.1 млн</td><td>не окупается</td></tr>
+        <tr class="hl"><td>Базовый (+2 мин ручного поиска)</td><td>2.74 мин</td><td>11.4 млн</td><td>≈ 11 мес.</td></tr>
+        <tr><td>Оптимистичный (+3 мин, 50%, €166)</td><td>3.74 мин</td><td>95.3 млн</td><td>≈ 1 мес.</td></tr>
+      </table>
+      <p class="small" style="margin-top:10px">Данные: 117.5 тыс. рейсов Аэрофлота в 2024 г. («Коммерсантъ») → ≈160 вылетов из SVO в сутки; стоимость минуты задержки у гейта €45 (&lt;30 мин) и €166 (все задержки) — EUROCONTROL Standard Inputs, ed. 10. Допущения: 5.5% рейсов с вызовом ОТО, 30% на критическом пути, 95 ₽/€. Главный эффект — отказ от ручного поиска по рации; при тиражировании на другие базы эффект растет, а CAPEX не повторяется.</p>
     </div>
     <div class="card">
-      <h3>Модель оценки</h3>
-      <p><b>Сэкономленные минуты</b> = ETA базового метода − ETA LineOps</p>
-      <p><b>Предотвращенный ущерб</b> = сэкономленные минуты × стоимость минуты простоя</p>
-      <p class="small">Стоимость минуты в прототипе демонстрационная и требует подтверждения авиакомпании.</p>
+      <h3>Затраты на внедрение</h3>
+      <ul>
+        <li>промышленная версия — 3.5 млн ₽</li>
+        <li>интеграция с ТОиР и заявками — 2.0 млн ₽</li>
+        <li>геолокация: 80 устройств — 2.0 млн ₽</li>
+        <li>пилот и обучение — 1.0 млн ₽</li>
+      </ul>
+      <p style="margin-top:8px"><b>CAPEX 8.5 млн ₽, OPEX 1.8 млн ₽/год.</b> Прототип — 0 ₽ (браузер, без лицензий).</p>
     </div>
   </div>
-  <div class="quote" style="margin-top:34px">Ценность решения измеряется не количеством экранов, а сокращением времени до прибытия подходящей бригады.</div>
   <div class="footer"><span>LineOps</span><span>13</span></div>
 </section>
 
+<!-- 14 -->
 <section class="slide">
-  <div class="kicker">13 · Команда и ИИ</div>
-  <h2>Инженерное решение, принятое командой</h2>
+  <div class="kicker">13 · Команда и инструменты</div>
+  <h2>Команда и осознанное использование ИИ</h2>
   <div class="grid3">
-    <div class="card role"><h3>Фастовец Дмитрий</h3><p>Главный разработчик: архитектура, код, интеграция, тесты и финальная проверка.</p></div>
-    <div class="card role"><h3>Матвей Глушенков</h3><p>Анализ данных и алгоритмика: критерии назначения, сценарии нагрузки, оптимизация.</p></div>
-    <div class="card role"><h3>Козлова Мария</h3><p>Поиск информации и целеполагание: предметная область, требования и анализ решений.</p></div>
+    <div class="card"><h3>Фастовец Дмитрий</h3><p>Главный разработчик: архитектура, код, интеграция, тесты и финальная проверка.</p></div>
+    <div class="card"><h3>Глушенков Матвей</h3><p>Анализ данных и алгоритмика: критерии назначения, сценарии нагрузки, оптимизация.</p></div>
+    <div class="card"><h3>Козлова Мария</h3><p>Поиск информации и целеполагание: предметная область, требования и анализ решений.</p></div>
   </div>
-  <div class="grid2" style="margin-top:28px">
-    <div class="card"><h3>Использование ИИ</h3><p>ИИ применялся ограниченно: для поиска вариантов, формулировок и граничных случаев. Архитектура, адаптация к задаче, интеграция, тестирование и финальные решения выполнены и проверены командой.</p></div>
-    <div class="card"><h3>Экономика проекта</h3><p><b>Прототип:</b> 0 руб. лицензий и облачной инфраструктуры: используются React, TypeScript, Vite и браузерная симуляция.</p><p><b>Внедрение:</b> затраты определяются интеграцией GPS, ТОиР, геоданных и обучением персонала.</p><p><b>Эффект:</b> сэкономленные минуты × стоимость минуты простоя ВС.</p></div>
+  <div class="grid3" style="margin-top:18px">
+    <div class="card"><h3>Поручали ИИ</h3><p>Генерация кода по нашей постановке (интерфейс, Canvas, рефакторинг), черновики тестов и документов, поиск источников.</p></div>
+    <div class="card"><h3>Делала команда</h3><p>Требования из положения, модель ОТО (B1/B2/A, ATA, 15 мин, граф SVO), решения по алгоритму, приемка каждого изменения: тесты, проверка в симуляторе.</p></div>
+    <div class="card"><h3>Где ИИ ошибался</h3><p>«Усталость» иногда отправляла более медленного инженера; метрики без замеров; нечестный бенчмарк. Нашли аудитом и тестами — исправили.</p></div>
   </div>
+  <p class="small" style="margin-top:12px">Правило команды: каждое требование задания закреплено автотестом — ИИ может ошибиться, тест не даст ошибке дойти до результата.</p>
   <div class="footer"><span>LineOps</span><span>14</span></div>
 </section>
 
-<section class="slide dark">
-  <div class="kicker">14 · Итог</div>
-  <h2>LineOps превращает диспетчеризацию в проверяемый расчет</h2>
-  <div class="grid2" style="margin-top:35px">
-    <div>
-      <p style="font-size:26px">Система объединяет заявку, квалификацию, загрузку, реальный маршрут и SLA в одном рабочем процессе.</p>
-      <div class="rule"></div>
-      <p class="small">Прототип готов к демонстрации, контрольным сценариям и дальнейшему расширению.</p>
+<!-- 15 -->
+<section class="slide dark ring">
+  <div class="kicker">14 · Развитие и применение</div>
+  <h2>От прототипа к пилоту в Шереметьево</h2>
+  <div class="grid2">
+    <div class="card">
+      <h3>Планы развития</h3>
+      <ul>
+        <li>геолокация сотрудников и машин (мобильное приложение / трекеры);</li>
+        <li>уведомление инженеру в корпоративный мессенджер с кнопкой «Принял»;</li>
+        <li>интеграция с MRO-системой и расписанием вылетов;</li>
+        <li>прогноз нагрузки смены по истории вызовов.</li>
+      </ul>
     </div>
     <div class="card">
-      <h3>Следующий шаг</h3>
-      <p>Подключение GPS, систем ТОиР, расписания вылетов и исторических данных для пилотного внедрения на реальном аэродроме.</p>
+      <h3>Сферы применения</h3>
+      <ul>
+        <li>другие аэропорты маршрутной сети Аэрофлота;</li>
+        <li>наземное обслуживание: заправка, буксировка, противообледенение;</li>
+        <li>любые службы, где нужно быстро отправить специалиста по территории.</li>
+      </ul>
     </div>
   </div>
-  <p style="position:absolute;bottom:100px;font-size:24px;color:#6dc1e7">Спасибо за внимание</p>
+  <p style="position:absolute;bottom:80px;font-size:24px;color:#6dc1e7">Спасибо за внимание</p>
   <div class="footer"><span>LineOps</span><span>15</span></div>
 </section>
 

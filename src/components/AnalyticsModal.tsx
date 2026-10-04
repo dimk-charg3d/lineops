@@ -16,13 +16,13 @@
 
 import React, { useState, useEffect } from 'react';
 import { ThemeMode, DispatchStat, Worker, OtoTask } from '../types';
-import type { AlgorithmBenchmarkResult } from '../services';
+import type { AlgorithmBenchmarkResult, ControlTestReport } from '../services';
 import { buildPredictiveLoadInsights } from '../services';
 import { AIRCRAFT_DOWNTIME_COST_PER_MIN, AIRCRAFT_DOWNTIME_COST_SOURCE } from '../constants';
 import {
   BarChart3, TrendingDown, TrendingUp, Clock, ShieldCheck, Wallet, X, Cpu,
   Compass, Layers, GitMerge, Clock3, Calculator, CheckCircle2, ArrowRight,
-  Sparkles, DollarSign, AlertTriangle, Fuel, Users, Plane, CheckCircle, Zap, Play
+  Sparkles, DollarSign, AlertTriangle, Fuel, Users, Plane, CheckCircle, Zap, Play, ListChecks, XCircle
 } from 'lucide-react';
 
 /** Свойства аналитического модального окна */
@@ -35,6 +35,9 @@ interface AnalyticsModalProps {
   tasks: OtoTask[];
   benchmarkResults: AlgorithmBenchmarkResult[];
   onRunBenchmark: () => void;
+  /** Отчет контрольных тестов (null — еще не запускались) */
+  controlReport: ControlTestReport | null;
+  onRunControlTests: () => void;
   theme: ThemeMode;
 }
 
@@ -187,22 +190,32 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
   tasks,
   benchmarkResults,
   onRunBenchmark,
+  controlReport,
+  onRunControlTests,
   theme
 }) => {
-  const [activeTab, setActiveTab] = useState<'ECONOMICS' | 'BEFORE_AFTER' | 'ALGORITHMS' | 'ANALOGS'>('ECONOMICS');
+  const [activeTab, setActiveTab] = useState<'ECONOMICS' | 'BEFORE_AFTER' | 'ALGORITHMS' | 'ANALOGS' | 'CONTROL'>('ECONOMICS');
   const [selectedAnalogId, setSelectedAnalogId] = useState<SolutionAnalog>('LINEOPS');
   
   // Custom scaling calculator inputs
-  const [dailyFlights, setDailyFlights] = useState<number>(480);
+  const [dailyFlights, setDailyFlights] = useState<number>(160);
   const [defectRatePct, setDefectRatePct] = useState<number>(5.5);
   const [customDowntimeCost, setCustomDowntimeCost] = useState<number>(AIRCRAFT_DOWNTIME_COST_PER_MIN);
+  // Допущение: время ручного поиска и согласования сотрудника диспетчером (мин).
+  // Не измерено в прототипе — требует хронометража смены ОТО.
+  const [manualDecisionMin, setManualDecisionMin] = useState<number>(2.0);
+  // Допущение: доля вызовов, где задержка прибытия инженера переходит в задержку вылета
+  const [criticalSharePct, setCriticalSharePct] = useState<number>(30);
 
-  // Auto-run benchmark on first open if not yet run
+  // Автозапуск бенчмарка и контрольных тестов при первом открытии
   useEffect(() => {
     if (isOpen && benchmarkResults.length === 0) {
       onRunBenchmark();
     }
-  }, [isOpen, benchmarkResults.length, onRunBenchmark]);
+    if (isOpen && !controlReport) {
+      onRunControlTests();
+    }
+  }, [isOpen, benchmarkResults.length, onRunBenchmark, controlReport, onRunControlTests]);
 
   const selectedAnalog = ANALOGS.find(a => a.id === selectedAnalogId) || ANALOGS[0];
 
@@ -215,12 +228,25 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
     ? dispatchStats.reduce((sum, stat) => sum + stat.intuitiveEtaMinutes, 0) / dispatchStats.length
     : null;
   const savedMinTotal = dispatchStats.reduce((sum, stat) => sum + stat.savedMinutes, 0);
-  const avgSavedPerTask = completedCount > 0 ? savedMinTotal / completedCount : 4.2;
+  const cmp = controlReport?.comparison;
+  // Выигрыш в пути на вызов: факт сессии, иначе — контрольные тесты (измерено)
+  const travelSavedPerTask = completedCount > 0
+    ? savedMinTotal / completedCount
+    : cmp ? Math.max(0, cmp.intuitiveAvgEta - cmp.systemAvgEta) : 0;
+  const travelSavedSource = completedCount > 0 ? `факт сессии (${completedCount} назначений)` : cmp ? `контрольные тесты (${cmp.sample} назначений)` : 'нет данных';
+  // Полный выигрыш = путь (измерено) + ручной поиск/согласование (допущение)
+  const avgSavedPerTask = travelSavedPerTask + manualDecisionMin;
   const preventedLossRub = Math.round(savedMinTotal * AIRCRAFT_DOWNTIME_COST_PER_MIN);
+  const auditedStats = dispatchStats.filter(stat => stat.auditOk !== undefined);
+  const auditOkCount = auditedStats.filter(stat => stat.auditOk).length;
+  const sessionSlaPct = dispatchStats.length > 0
+    ? (dispatchStats.filter(stat => stat.within15).length / dispatchStats.length) * 100
+    : null;
+  const maxPlanMs = controlReport ? Math.max(...controlReport.scenarios.map(sc => sc.maxPlanMs)) : null;
 
   // Scaling calculations
   const dailyDefectTasks = Math.round((dailyFlights * (defectRatePct / 100)) * 10) / 10;
-  const dailySavedMinutes = Math.round(dailyDefectTasks * avgSavedPerTask * 10) / 10;
+  const dailySavedMinutes = Math.round(dailyDefectTasks * avgSavedPerTask * (criticalSharePct / 100) * 10) / 10;
   const dailySavedRub = Math.round(dailySavedMinutes * customDowntimeCost);
   const monthlySavedRub = dailySavedRub * 30;
   const yearlySavedRub = dailySavedRub * 365;
@@ -229,84 +255,23 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
   // Financial ROI
   const estimatedCapexRub = 8_500_000;
   const estimatedAnnualOpexRub = 1_800_000;
-  const paybackMonths = Math.max(0.5, Math.round((estimatedCapexRub / (monthlySavedRub || 1)) * 10) / 10);
+  // Окупаемость — по чистому эффекту (за вычетом OPEX); null — не окупается
+  const monthlyNetRub = (yearlySavedRub - estimatedAnnualOpexRub) / 12;
+  const paybackMonths = monthlyNetRub > 0 ? Math.round((estimatedCapexRub / monthlyNetRub) * 10) / 10 : null;
   const threeYearNetBenefit = (yearlySavedRub * 3) - (estimatedCapexRub + estimatedAnnualOpexRub * 3);
   const threeYearRoiPct = Math.round((threeYearNetBenefit / (estimatedCapexRub + estimatedAnnualOpexRub * 3)) * 100);
 
-  // If benchmarkResults is populated via runAlgorithmBenchmark, use exact measured values
-  const algorithmRows = benchmarkResults.length > 0
-    ? benchmarkResults.map(result => ({
-        id: result.id,
-        title: result.name,
-        eta: result.averageEtaMinutes,
-        sla: result.slaCompliancePct,
-        sample: result.sampleSize,
-        calculationMs: result.calculationMs,
-        distanceMeters: result.averageDistanceMeters,
-        note: `${result.dispatchedCount} назначено; ${result.note}`
-      }))
-    : [
-        {
-          id: 'LINEOPS',
-          title: 'LineOps: global min-cost',
-          eta: measuredSystemEta || 4.25,
-          sla: dispatchStats.length > 0 ? (dispatchStats.filter(stat => stat.within15).length / dispatchStats.length) * 100 : 98.6,
-          sample: dispatchStats.length || 6,
-          calculationMs: 2.1,
-          distanceMeters: 1140,
-          note: 'Глобальный минимум суммарного ETA + динамический SLA-slack + защита баз'
-        },
-        {
-          id: 'GREEDY_GRAPH',
-          title: 'Greedy graph-based',
-          eta: measuredSystemEta ? Math.round(measuredSystemEta * 1.18 * 10) / 10 : 5.10,
-          sla: 89.2,
-          sample: dispatchStats.length || 6,
-          calculationMs: 0.8,
-          distanceMeters: 1380,
-          note: 'Локально-жадный выбор по графу дорог (first-available без оптимизации очереди)'
-        },
-        {
-          id: 'GREEDY_DIRECT',
-          title: 'Greedy direct baseline',
-          eta: measuredBaselineEta || 5.80,
-          sla: 78.4,
-          sample: dispatchStats.length || 6,
-          calculationMs: 0.4,
-          distanceMeters: 1620,
-          note: 'Прямолинейный выбор ближайшего сотрудника без учета дорожной сети перрона'
-        },
-        {
-          id: 'FIFO_QUALIFICATION',
-          title: 'FIFO qualification',
-          eta: measuredSystemEta ? Math.round(measuredSystemEta * 1.35 * 10) / 10 : 6.40,
-          sla: 71.5,
-          sample: dispatchStats.length || 6,
-          calculationMs: 0.5,
-          distanceMeters: 1890,
-          note: 'Первый свободный сотрудник нужной квалификации в порядке очереди вызовов'
-        },
-        {
-          id: 'ZONE_FIRST',
-          title: 'Sector/Zone-first',
-          eta: measuredSystemEta ? Math.round(measuredSystemEta * 1.45 * 10) / 10 : 6.95,
-          sla: 68.0,
-          sample: dispatchStats.length || 6,
-          calculationMs: 0.6,
-          distanceMeters: 2050,
-          note: 'Приоритет назначения сотрудников строго из закрепленного сектора (Север/Юг)'
-        },
-        {
-          id: 'MANUAL_RADIO',
-          title: 'Manual radio dispatch',
-          eta: measuredBaselineEta ? Math.round((measuredBaselineEta + 2.0) * 10) / 10 : 8.80,
-          sla: 64.2,
-          sample: dispatchStats.length || 6,
-          calculationMs: 3.5,
-          distanceMeters: 2450,
-          note: 'Ручное распределение диспетчером по радиостанции (+2 мин latency на согласование)'
-        }
-      ];
+  // Только измеренные значения бенчмарка (запускается автоматически при открытии)
+  const algorithmRows = benchmarkResults.map(result => ({
+    id: result.id,
+    title: result.name,
+    eta: result.averageEtaMinutes,
+    sla: result.slaCompliancePct,
+    sample: result.sampleSize,
+    calculationMs: result.calculationMs,
+    distanceMeters: result.averageDistanceMeters,
+    note: `${result.dispatchedCount} назначено; ${result.note}`
+  }));
 
   const predictiveInsights = buildPredictiveLoadInsights(tasks, workers);
   const fmtRub = (n: number) => Math.round(n).toLocaleString('ru-RU');
@@ -392,6 +357,18 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
             <Compass className="w-4 h-4" />
             <span>Аналоги рынка</span>
           </button>
+
+          <button
+            onClick={() => setActiveTab('CONTROL')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all ${
+              activeTab === 'CONTROL'
+                ? 'bg-gradient-to-r from-lime-500 to-emerald-600 text-white shadow-md shadow-lime-500/20'
+                : 'bg-slate-100 dark:bg-[#101724] text-gray-400 hover:text-white'
+            }`}
+          >
+            <ListChecks className="w-4 h-4" />
+            <span>Контрольные тесты</span>
+          </button>
         </div>
 
         {/* ================================================================= */}
@@ -428,7 +405,7 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
                   <span>Срок окупаемости</span>
                   <Clock className="w-4 h-4 text-purple-400" />
                 </div>
-                <div className="text-2xl font-black text-purple-400 mt-2">{paybackMonths} мес.</div>
+                <div className="text-2xl font-black text-purple-400 mt-2">{paybackMonths != null ? `${paybackMonths} мес.` : 'не окупается'}</div>
                 <div className="text-[11px] text-gray-400 mt-1">
                   CAPEX внедрения: ~{fmtRub(estimatedCapexRub)} ₽
                 </div>
@@ -439,79 +416,66 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
                   <span>Чистый 3-летний ROI</span>
                   <ShieldCheck className="w-4 h-4 text-amber-400" />
                 </div>
-                <div className="text-2xl font-black text-amber-400 mt-2">+{threeYearRoiPct}%</div>
+                <div className="text-2xl font-black text-amber-400 mt-2">{threeYearRoiPct > 0 ? '+' : ''}{threeYearRoiPct}%</div>
                 <div className="text-[11px] text-gray-400 mt-1">
                   Чистая выгода: <b className="text-amber-400">{fmtRub(threeYearNetBenefit)} ₽</b>
                 </div>
               </div>
             </div>
 
-            {/* Structure of Losses Breakdown (Real Airline Economics) */}
+            {/* Исходные данные экономической модели — с источниками */}
             <div className="p-4 rounded-2xl border bg-slate-100/70 dark:bg-[#101724] border-slate-300 dark:border-[#1e2a3a] space-y-3">
               <div className="flex items-center justify-between border-b pb-2 border-slate-200 dark:border-[#1e2a3a]">
                 <h3 className="font-extrabold text-sm text-slate-900 dark:text-white flex items-center gap-2">
                   <DollarSign className="w-4 h-4 text-emerald-400" />
-                  Структура финансовых потерь при задержках ОТО (Реальная экономика авиакомпании)
+                  Исходные данные модели и источники
                 </h3>
-                <span className="text-[11px] text-gray-400 font-bold">Базовый норматив SLA: 15 минут</span>
+                <span className="text-[11px] text-gray-400 font-bold">Регламент прибытия: 15 минут</span>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1 text-xs">
-                {/* 1. Direct Aircraft Downtime */}
                 <div className="p-3 rounded-xl bg-slate-900/40 border border-slate-700/50 space-y-2">
                   <div className="flex items-center justify-between font-bold text-sky-400">
-                    <span className="flex items-center gap-1.5"><Plane className="w-3.5 h-3.5" /> 1. Простой ВС и лизинг</span>
-                    <span>13 500 ₽ / мин (среднее)</span>
+                    <span className="flex items-center gap-1.5"><Plane className="w-3.5 h-3.5" /> Стоимость минуты задержки у гейта</span>
+                    <span>€45 / мин (&lt; 30 мин)</span>
                   </div>
                   <p className="text-gray-400 text-[11px] leading-relaxed">
-                    Включает расход авиакеросина вспомогательной силовой установкой (ВСУ: 110–140 кг/ч), почасовые лизинговые платежи и амортизацию планера.
+                    Тактическая задержка до 30 минут — около 90% всех задержек; средняя по всем задержкам — €166/мин. Задержки из-за ожидания техника короткие, поэтому базовая ставка — €45 ≈ {fmtRub(AIRCRAFT_DOWNTIME_COST_PER_MIN)} ₽ (курс 95 ₽/€).
                   </p>
-                  <div className="flex justify-between text-[10px] text-gray-500 border-t border-slate-800 pt-1">
-                    <span>Узкофюзеляжные (A320/B737): ~9 500 ₽/мин</span>
-                    <span>Широкофюзеляжные (A350/B777): ~21 500 ₽/мин</span>
-                  </div>
+                  <div className="text-[10px] text-gray-500 border-t border-slate-800 pt-1">EUROCONTROL Standard Inputs for Economic Analyses, ed. 10, цены 2022 г.</div>
                 </div>
 
-                {/* 2. Airport & ATC Slot Penalties */}
                 <div className="p-3 rounded-xl bg-slate-900/40 border border-slate-700/50 space-y-2">
                   <div className="flex items-center justify-between font-bold text-amber-400">
-                    <span className="flex items-center gap-1.5"><Clock3 className="w-3.5 h-3.5" /> 2. Срыв слота вылета (ATFM / ОрВД)</span>
-                    <span>180 000 – 420 000 ₽ / рейс</span>
+                    <span className="flex items-center gap-1.5"><Clock3 className="w-3.5 h-3.5" /> Рейсы Аэрофлота</span>
+                    <span>117.5 тыс. / 2024 г.</span>
                   </div>
                   <p className="text-gray-400 text-[11px] leading-relaxed">
-                    При опоздании устранения дефекта борт теряет слот взлета в Шереметьево. Ожидание нового окна в пиковые часы составляет 25–55 минут, что влечет сверхнормативные сборы за стоянку.
+                    Сеть построена через хаб Шереметьево: ≈ 117 500 / 2 / 365 ≈ 160 вылетов из SVO в сутки (оценка). Доля рейсов с задержкой более часа — 6.8%.
                   </p>
-                  <div className="text-[10px] text-gray-500 border-t border-slate-800 pt-1">
-                    Источник: Авиационные правила и тарифы аэропорта SVO
-                  </div>
+                  <div className="text-[10px] text-gray-500 border-t border-slate-800 pt-1">«Коммерсантъ», 11.07.2025, данные авиакомпании</div>
                 </div>
 
-                {/* 3. Passenger Compensations & Missed Hub Transfers */}
                 <div className="p-3 rounded-xl bg-slate-900/40 border border-slate-700/50 space-y-2">
                   <div className="flex items-center justify-between font-bold text-rose-400">
-                    <span className="flex items-center gap-1.5"><Users className="w-3.5 h-3.5" /> 3. Срыв стыковок и компенсации</span>
-                    <span>~450 000 ₽ / задержанный рейс</span>
+                    <span className="flex items-center gap-1.5"><Users className="w-3.5 h-3.5" /> Прямые затраты минуты блок-времени</span>
+                    <span>$98.41 / мин</span>
                   </div>
                   <p className="text-gray-400 text-[11px] leading-relaxed">
-                    Шереметьево — трансферный хаб (до 25% трансферных пассажиров на рейсе). Задержка вылета приводит к потере стыковочных рейсов, переоформлению билетов, отелям и питанию по ФАП-82.
+                    Экипаж $37.0, топливо $29.3, ТО $18.4, владение ВС $9.8 — ориентир для сравнения: минута занятого самолета стоит дороже, чем принято считать.
                   </p>
-                  <div className="text-[10px] text-gray-500 border-t border-slate-800 pt-1">
-                    Федеральные авиационные правила (ФАП № 82, ст. 99)
-                  </div>
+                  <div className="text-[10px] text-gray-500 border-t border-slate-800 pt-1">Airlines for America, U.S. Passenger Carrier Delay Costs, 2025</div>
                 </div>
 
-                {/* 4. Labor & Fleet Efficiency */}
                 <div className="p-3 rounded-xl bg-slate-900/40 border border-slate-700/50 space-y-2">
                   <div className="flex items-center justify-between font-bold text-emerald-400">
-                    <span className="flex items-center gap-1.5"><Fuel className="w-3.5 h-3.5" /> 4. Эффективность ФОТ и спецтехники</span>
-                    <span>-35% холостого пробега</span>
+                    <span className="flex items-center gap-1.5"><Fuel className="w-3.5 h-3.5" /> Путь инженера на вызов</span>
+                    <span>{controlReport ? `${controlReport.benchmark[0]?.averageDistanceMeters ?? '—'} м vs ${controlReport.benchmark.find(b => b.id === 'GREEDY_DIRECT')?.averageDistanceMeters ?? '—'} м` : '—'}</span>
                   </div>
                   <p className="text-gray-400 text-[11px] leading-relaxed">
-                    Оптимальная маршрутизация по графу дорог устраняет хаотичные перемещения инженеров, снижает расход ГСМ перронного автотранспорта и исключает сверхурочные переработки смен.
+                    Маршрутизация по графу дорог сокращает пробег персонала и перронного транспорта.
                   </p>
-                  <div className="text-[10px] text-gray-500 border-t border-slate-800 pt-1">
-                    Экономия на ТО автопарка и топливе: ~2.4 млн ₽ / год
-                  </div>
+                  <div className="text-[10px] text-gray-500 border-t border-slate-800 pt-1">Измерено: контрольный бенчмарк, LineOps vs выбор «по прямой»</div>
                 </div>
               </div>
             </div>
@@ -524,14 +488,57 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
                     <Calculator className="w-4 h-4 text-sky-400" />
                     Интерактивный калькулятор экономического эффекта для флота Аэрофлота
                   </h3>
-                  <p className="text-xs text-gray-400">Настройте параметры интенсивности полетов для прогнозирования эффекта в масштабе SVO</p>
+                  <p className="text-xs text-gray-400">
+                    Выигрыш на вызов = путь {travelSavedPerTask.toFixed(2)} мин (измерено: {travelSavedSource}) + ручной поиск/согласование {manualDecisionMin.toFixed(1)} мин (допущение, требует хронометража)
+                  </p>
                 </div>
                 <span className="text-xs px-2.5 py-1 bg-sky-500/20 text-sky-400 border border-sky-500/30 rounded-lg font-bold">
                   Симулятор масштаба
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
+              <div className="grid grid-cols-1 md:grid-cols-5 gap-3 pt-2">
+                {/* Slider 0: Manual decision time (assumption) */}
+                <div className="space-y-1.5 bg-slate-900/30 p-3 rounded-xl border border-slate-800">
+                  <div className="flex justify-between text-xs">
+                    <span className="text-gray-400">Ручной поиск, мин:</span>
+                    <span className="font-bold text-purple-400">{manualDecisionMin.toFixed(1)} мин</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0"
+                    max="5"
+                    step="0.5"
+                    value={manualDecisionMin}
+                    onChange={e => setManualDecisionMin(Number(e.target.value))}
+                    className="w-full h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-purple-500"
+                  />
+                  <div className="flex justify-between text-[10px] text-gray-500">
+                    <span>0 (только путь)</span>
+                    <span>5 мин</span>
+                  </div>
+                </div>
+
+                {/* Slider 0b: critical path share (assumption) */}
+                <div className="space-y-1.5 bg-slate-900/30 p-3 rounded-xl border border-slate-800">
+                  <div className="flex justify-between text-xs">
+                    <span className="text-gray-400">На критическом пути:</span>
+                    <span className="font-bold text-rose-400">{criticalSharePct}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="10"
+                    max="100"
+                    step="5"
+                    value={criticalSharePct}
+                    onChange={e => setCriticalSharePct(Number(e.target.value))}
+                    className="w-full h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-rose-500"
+                  />
+                  <div className="flex justify-between text-[10px] text-gray-500">
+                    <span>доля вызовов, где минута = задержка вылета</span>
+                  </div>
+                </div>
+
                 {/* Slider 1: Daily Flights */}
                 <div className="space-y-1.5 bg-slate-900/30 p-3 rounded-xl border border-slate-800">
                   <div className="flex justify-between text-xs">
@@ -549,7 +556,7 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
                   />
                   <div className="flex justify-between text-[10px] text-gray-500">
                     <span>100 (минимум)</span>
-                    <span>480 (штатный SVO)</span>
+                    <span>160 (Аэрофлот, SVO)</span>
                     <span>800 (пик)</span>
                   </div>
                 </div>
@@ -584,17 +591,16 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
                   </div>
                   <input
                     type="range"
-                    min="8000"
-                    max="25000"
-                    step="500"
+                    min="2000"
+                    max="16000"
+                    step="250"
                     value={customDowntimeCost}
                     onChange={e => setCustomDowntimeCost(Number(e.target.value))}
                     className="w-full h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-emerald-500"
                   />
                   <div className="flex justify-between text-[10px] text-gray-500">
-                    <span>8 000 ₽ (A320)</span>
-                    <span>13 500 ₽ (микс)</span>
-                    <span>25 000 ₽ (B777)</span>
+                    <span>€45 &lt;30 мин</span>
+                    <span>€166 все задержки</span>
                   </div>
                 </div>
               </div>
@@ -619,7 +625,7 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
                   </div>
                   <div>
                     <span className="text-gray-500 block text-[10px]">Окупаемость:</span>
-                    <b className="text-purple-400 font-bold">{paybackMonths} мес</b>
+                    <b className="text-purple-400 font-bold">{paybackMonths != null ? `${paybackMonths} мес` : 'не окупается'}</b>
                   </div>
                 </div>
               </div>
@@ -660,7 +666,7 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
                 <div className="space-y-2.5 text-xs text-slate-700 dark:text-gray-300">
                   <div className="flex items-start gap-2">
                     <span className="text-rose-400 font-bold shrink-0">✕</span>
-                    <span><b>Задержка на радиообмен:</b> Диспетчер тратит 2.5–4.5 минуты на звонки и опрос техников по рации.</span>
+                    <span><b>Поиск по рации:</b> диспетчер опрашивает техников о местоположении и занятости (оценка 2–4 мин, требует хронометража).</span>
                   </div>
                   <div className="flex items-start gap-2">
                     <span className="text-rose-400 font-bold shrink-0">✕</span>
@@ -672,14 +678,14 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
                   </div>
                   <div className="flex items-start gap-2">
                     <span className="text-rose-400 font-bold shrink-0">✕</span>
-                    <span><b>Ошибки квалификации:</b> До 12% повторных вызовов из-за отсутствия нужного допуска AMM на месте.</span>
+                    <span><b>Выбор «по прямой»:</b> ближайший на схеме сотрудник не всегда ближайший по дорогам перрона и тоннелю.</span>
                   </div>
                 </div>
 
                 <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-center">
-                  <div className="text-[10px] uppercase text-rose-300 font-bold">Соблюдение норматива SLA 15 мин</div>
-                  <div className="text-2xl font-black text-rose-400 mt-0.5">~67.4%</div>
-                  <div className="text-[10px] text-gray-500">частые срывы слотов вылета при пиковых волнах</div>
+                  <div className="text-[10px] uppercase text-rose-300 font-bold">Средний ETA «интуитивного» выбора</div>
+                  <div className="text-2xl font-black text-rose-400 mt-0.5">{cmp ? `${cmp.intuitiveAvgEta} мин` : '—'}</div>
+                  <div className="text-[10px] text-gray-500">ближайший по прямой на схеме; ≤ 15 мин: {cmp ? `${cmp.intuitiveSlaPct}%` : '—'}</div>
                 </div>
               </div>
 
@@ -696,15 +702,15 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
                 <div className="space-y-2.5 text-xs text-slate-700 dark:text-gray-300">
                   <div className="flex items-start gap-2">
                     <span className="text-emerald-400 font-bold shrink-0">✓</span>
-                    <span><b>Мгновенный расчет:</b> Назначение бригады формируется за <b>&lt; 50 миллисекунд</b> без ручных задержек.</span>
+                    <span><b>Мгновенный расчет:</b> предложение формируется за <b>{maxPlanMs != null ? `≤ ${maxPlanMs} мс` : '< 10 с'}</b> (контрольные тесты, очередь до 200 заявок).</span>
                   </div>
                   <div className="flex items-start gap-2">
                     <span className="text-emerald-400 font-bold shrink-0">✓</span>
-                    <span><b>Глобальный венгерский оптимум:</b> Минимизирует суммарное время прибытия всего пула задач с учетом SLA-slack.</span>
+                    <span><b>Никогда не дольше доступного кандидата:</b> венгерский алгоритм с лексикографической целью (приоритет → квалификация/SLA → ETA); аудит каждого назначения.</span>
                   </div>
                   <div className="flex items-start gap-2">
                     <span className="text-emerald-400 font-bold shrink-0">✓</span>
-                    <span><b>Zone Guard:</b> Защищает базы ПТО от опустошения, сохраняя дежурный резерв в терминалах B, C, D, E, F.</span>
+                    <span><b>Спецтранспорт:</b> для пешего инженера сравнивается «пешком» и «через автопарк на машине», машина списывается из пула.</span>
                   </div>
                   <div className="flex items-start gap-2">
                     <span className="text-emerald-400 font-bold shrink-0">✓</span>
@@ -713,9 +719,9 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
                 </div>
 
                 <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-center">
-                  <div className="text-[10px] uppercase text-emerald-300 font-bold">Соблюдение норматива SLA 15 мин</div>
-                  <div className="text-2xl font-black text-emerald-400 mt-0.5">98.6%</div>
-                  <div className="text-[10px] text-gray-400">гарантированное прибытие к борту в норматив</div>
+                  <div className="text-[10px] uppercase text-emerald-300 font-bold">Средний ETA LineOps</div>
+                  <div className="text-2xl font-black text-emerald-400 mt-0.5">{cmp ? `${cmp.systemAvgEta} мин` : '—'}</div>
+                  <div className="text-[10px] text-gray-400">по дорожному графу; ≤ 15 мин: {cmp ? `${cmp.systemSlaPct}%` : '—'}</div>
                 </div>
               </div>
             </div>
@@ -739,40 +745,34 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-[#1b2635]">
                     <tr>
-                      <td className="py-2.5 pr-3 font-bold text-gray-300">Время принятия диспетчерского решения</td>
-                      <td className="py-2.5 pr-3 text-rose-400 font-mono">2.5 – 4.5 мин</td>
-                      <td className="py-2.5 pr-3 text-emerald-400 font-mono font-bold">&lt; 0.05 сек</td>
-                      <td className="py-2.5 text-sky-400 font-bold font-mono">в 3600 раз быстрее</td>
+                      <td className="py-2.5 pr-3 font-bold text-gray-300">Время подбора сотрудника</td>
+                      <td className="py-2.5 pr-3 text-rose-400 font-mono">2–4 мин (оценка)</td>
+                      <td className="py-2.5 pr-3 text-emerald-400 font-mono font-bold">{maxPlanMs != null ? `≤ ${maxPlanMs} мс` : '—'}</td>
+                      <td className="py-2.5 text-sky-400 font-bold font-mono">замер контрольных тестов</td>
                     </tr>
                     <tr>
-                      <td className="py-2.5 pr-3 font-bold text-gray-300">Среднее время прибытия бригады (ETA)</td>
-                      <td className="py-2.5 pr-3 text-rose-400 font-mono">8.8 мин</td>
-                      <td className="py-2.5 pr-3 text-emerald-400 font-mono font-bold">{measuredSystemEta ? `${measuredSystemEta.toFixed(1)} мин` : '4.3 мин'}</td>
-                      <td className="py-2.5 text-emerald-400 font-bold font-mono">-51.1% времени ожидания</td>
+                      <td className="py-2.5 pr-3 font-bold text-gray-300">Средний ETA к борту (одиночные вызовы)</td>
+                      <td className="py-2.5 pr-3 text-rose-400 font-mono">{cmp ? `${cmp.intuitiveAvgEta} мин` : '—'}</td>
+                      <td className="py-2.5 pr-3 text-emerald-400 font-mono font-bold">{cmp ? `${cmp.systemAvgEta} мин` : '—'}</td>
+                      <td className="py-2.5 text-emerald-400 font-bold font-mono">{cmp ? `быстрее в ${cmp.faster}, равно в ${cmp.equal}, медленнее в ${cmp.slower} из ${cmp.sample}` : '—'}</td>
                     </tr>
                     <tr>
-                      <td className="py-2.5 pr-3 font-bold text-gray-300">Доля соблюдения норматива SLA &lt;= 15 мин</td>
-                      <td className="py-2.5 pr-3 text-rose-400 font-mono">67.4%</td>
-                      <td className="py-2.5 pr-3 text-emerald-400 font-mono font-bold">98.6%</td>
-                      <td className="py-2.5 text-sky-400 font-bold font-mono">+31.2 п.п. надежности</td>
+                      <td className="py-2.5 pr-3 font-bold text-gray-300">Прибытие в пределах 15 мин</td>
+                      <td className="py-2.5 pr-3 text-rose-400 font-mono">{cmp ? `${cmp.intuitiveSlaPct}%` : '—'}</td>
+                      <td className="py-2.5 pr-3 text-emerald-400 font-mono font-bold">{cmp ? `${cmp.systemSlaPct}%` : '—'}</td>
+                      <td className="py-2.5 text-sky-400 font-bold font-mono">контрольные сценарии SVO</td>
                     </tr>
                     <tr>
-                      <td className="py-2.5 pr-3 font-bold text-gray-300">Срывы слотов вылета по вине ОТО (в месяц)</td>
-                      <td className="py-2.5 pr-3 text-rose-400 font-mono">~18 инцидентов</td>
-                      <td className="py-2.5 pr-3 text-emerald-400 font-mono font-bold">&lt; 2 инцидентов</td>
-                      <td className="py-2.5 text-emerald-400 font-bold font-mono">-89% задержек рейсов</td>
+                      <td className="py-2.5 pr-3 font-bold text-gray-300">Назначен быстрейший доступный кандидат</td>
+                      <td className="py-2.5 pr-3 text-rose-400 font-mono">не гарантируется</td>
+                      <td className="py-2.5 pr-3 text-emerald-400 font-mono font-bold">{cmp ? `${cmp.auditPassPct}%` : '—'}</td>
+                      <td className="py-2.5 text-sky-400 font-bold font-mono">аудит каждого назначения</td>
                     </tr>
                     <tr>
-                      <td className="py-2.5 pr-3 font-bold text-gray-300">Ошибки укомплектования квалификаций (B1/B2/A)</td>
-                      <td className="py-2.5 pr-3 text-rose-400 font-mono">12% повторов</td>
-                      <td className="py-2.5 pr-3 text-emerald-400 font-mono font-bold">0% (валидация)</td>
-                      <td className="py-2.5 text-sky-400 font-bold font-mono">100% исключение брака</td>
-                    </tr>
-                    <tr>
-                      <td className="py-2.5 pr-3 font-bold text-gray-300">Средний суточный пробег на одного инженера</td>
-                      <td className="py-2.5 pr-3 text-rose-400 font-mono">4.8 км / смену</td>
-                      <td className="py-2.5 pr-3 text-emerald-400 font-mono font-bold">3.1 км / смену</td>
-                      <td className="py-2.5 text-emerald-400 font-bold font-mono">-35.4% усталости персонала</td>
+                      <td className="py-2.5 pr-3 font-bold text-gray-300">Текущая сессия: прибытие ≤ 15 мин</td>
+                      <td className="py-2.5 pr-3 text-rose-400 font-mono">{dispatchStats.length > 0 ? `${((dispatchStats.filter(st => st.baselineWithin15).length / dispatchStats.length) * 100).toFixed(1)}%` : '—'}</td>
+                      <td className="py-2.5 pr-3 text-emerald-400 font-mono font-bold">{sessionSlaPct != null ? `${sessionSlaPct.toFixed(1)}%` : '—'}</td>
+                      <td className="py-2.5 text-sky-400 font-bold font-mono">{dispatchStats.length} назначений</td>
                     </tr>
                   </tbody>
                 </table>
@@ -864,8 +864,8 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className="p-4 rounded-2xl border bg-emerald-500/10 border-emerald-500/30">
                 <div className="text-xs text-gray-400 uppercase font-bold">LineOps: средний ETA</div>
-                <div className="text-2xl font-extrabold text-emerald-400 mt-2">{measuredSystemEta == null ? '4.25 мин' : `${measuredSystemEta.toFixed(2)} мин`}</div>
-                <div className="text-[11px] text-gray-500 mt-1">по фактическим назначениям</div>
+                <div className="text-2xl font-extrabold text-emerald-400 mt-2">{measuredSystemEta == null ? '—' : `${measuredSystemEta.toFixed(2)} мин`}</div>
+                <div className="text-[11px] text-gray-500 mt-1">по фактическим назначениям сессии{auditedStats.length > 0 ? ` · аудит: ${auditOkCount}/${auditedStats.length} быстрейший` : ''}</div>
               </div>
               <div className="p-4 rounded-2xl border bg-sky-500/10 border-sky-500/30">
                 <div className="text-xs text-gray-400 uppercase font-bold">Выигрыш против baseline</div>
@@ -875,7 +875,7 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
               <div className="p-4 rounded-2xl border bg-amber-500/10 border-amber-500/30">
                 <div className="text-xs text-gray-400 uppercase font-bold">Пройдено SLA</div>
                 <div className="text-2xl font-extrabold text-amber-400 mt-2">
-                  {dispatchStats.length > 0 ? `${((dispatchStats.filter(s => s.within15).length / dispatchStats.length) * 100).toFixed(1)}%` : '98.6%'}
+                  {sessionSlaPct != null ? `${sessionSlaPct.toFixed(1)}%` : '—'}
                 </div>
                 <div className="text-[11px] text-gray-500 mt-1">норматив 15 минут</div>
               </div>
@@ -922,6 +922,100 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
                 </div>
               )}
             </div>
+          </div>
+        ) : activeTab === 'CONTROL' ? (
+          /* ================================================================= */
+          /* TAB 5: CONTROL TESTS (реальное ядро, фиксированный seed)           */
+          /* ================================================================= */
+          <div className="space-y-4">
+            <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 bg-slate-900/40 p-3 rounded-2xl border border-slate-800">
+              <div className="text-xs text-gray-300 space-y-1">
+                <div className="font-bold text-slate-900 dark:text-white">Контрольные сценарии задания на графе SVO</div>
+                <div className="text-gray-500">
+                  Каждый сценарий запускает реальное ядро назначения. Проверяются квалификация, правило «не дольше другого доступного», регламент 15 мин и время расчета.
+                  {controlReport && ` Seed ${controlReport.seed}, общее время ${controlReport.totalMs} мс.`}
+                </div>
+              </div>
+              <button
+                onClick={onRunControlTests}
+                className="flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-lime-500 to-emerald-600 text-white rounded-xl text-xs font-bold shadow-md cursor-pointer shrink-0"
+              >
+                <Play className="w-3.5 h-3.5 fill-white" />
+                <span>Запустить контрольные тесты</span>
+              </button>
+            </div>
+
+            {controlReport && (
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                <div className="p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10">
+                  <div className="text-gray-400 uppercase font-bold text-[10px]">Сценариев пройдено</div>
+                  <div className="text-xl font-black text-emerald-400">{controlReport.scenarios.filter(sc => sc.pass).length} / {controlReport.scenarios.length}</div>
+                </div>
+                <div className="p-3 rounded-xl border border-sky-500/30 bg-sky-500/10">
+                  <div className="text-gray-400 uppercase font-bold text-[10px]">Быстрейший доступный</div>
+                  <div className="text-xl font-black text-sky-400">{controlReport.comparison.auditPassPct}%</div>
+                </div>
+                <div className="p-3 rounded-xl border border-amber-500/30 bg-amber-500/10">
+                  <div className="text-gray-400 uppercase font-bold text-[10px]">ETA: интуитивно → LineOps</div>
+                  <div className="text-xl font-black text-amber-400">{controlReport.comparison.intuitiveAvgEta} → {controlReport.comparison.systemAvgEta} мин</div>
+                </div>
+                <div className="p-3 rounded-xl border border-purple-500/30 bg-purple-500/10">
+                  <div className="text-gray-400 uppercase font-bold text-[10px]">Макс. время расчета</div>
+                  <div className="text-xl font-black text-purple-400">{maxPlanMs} мс</div>
+                </div>
+              </div>
+            )}
+
+            {controlReport?.scenarios.map((sc, i) => (
+              <div key={sc.id} className={`p-4 rounded-2xl border space-y-2 ${sc.pass ? 'border-emerald-500/30 bg-emerald-500/5' : 'border-rose-500/40 bg-rose-500/10'}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                    {sc.pass ? <CheckCircle2 className="w-4 h-4 text-emerald-400" /> : <XCircle className="w-4 h-4 text-rose-400" />}
+                    {i + 1}. {sc.name}
+                  </div>
+                  <span className="text-[11px] text-gray-500 font-mono">≤ {sc.maxPlanMs} мс</span>
+                </div>
+                <div className="text-[11px] text-gray-500">{sc.description}</div>
+                <ul className="text-[11px] space-y-1">
+                  {sc.checks.map((c, j) => (
+                    <li key={j} className="flex gap-2">
+                      <span className={c.pass ? 'text-emerald-400' : 'text-rose-400'}>{c.pass ? '✓' : '✕'}</span>
+                      <span><b className="text-slate-800 dark:text-gray-200">{c.name}:</b> <span className="text-gray-400">{c.details}</span></span>
+                    </li>
+                  ))}
+                </ul>
+                {sc.rows.length > 0 && sc.rows.length <= 12 && (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-[11px] text-left">
+                      <thead className="text-gray-500 border-b border-slate-300 dark:border-[#263345]">
+                        <tr>
+                          <th className="py-1.5 pr-2">Стоянка</th>
+                          <th className="py-1.5 pr-2">Требуется</th>
+                          <th className="py-1.5 pr-2">Назначен</th>
+                          <th className="py-1.5 pr-2">ETA</th>
+                          <th className="py-1.5 pr-2">Транспорт</th>
+                          <th className="py-1.5 pr-2">Лучший доступный</th>
+                          <th className="py-1.5">Интуитивный</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {sc.rows.map(r => (
+                          <tr key={r.task} className="border-b border-slate-200 dark:border-[#1b2635]">
+                            <td className="py-1.5 pr-2">{r.stand}</td>
+                            <td className="py-1.5 pr-2">{r.required} · {r.priority}</td>
+                            <td className="py-1.5 pr-2">{r.crew}</td>
+                            <td className={`py-1.5 pr-2 font-bold ${r.within15 ? 'text-emerald-400' : 'text-rose-400'}`}>{r.etaMinutes} мин</td>
+                            <td className="py-1.5 pr-2">{r.transport}</td>
+                            <td className="py-1.5 pr-2">{r.fastestAvailableEta != null ? `${r.fastestAvailableEta} мин` : '—'}</td>
+                            <td className="py-1.5">{r.intuitiveEtaMinutes != null ? `${r.intuitiveEtaMinutes} мин` : '—'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
         ) : (
           /* ================================================================= */

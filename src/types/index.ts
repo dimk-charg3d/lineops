@@ -220,6 +220,8 @@ export interface Worker {
   dispatchedCount?: number;
   /** Флаг экстренного вызова AOG (включает проблесковый маяк на спецмашине) */
   isEmergency?: boolean;
+  /** Автопарк, с которого взят спецавтомобиль из общего пула (вернуть после работ) */
+  borrowedVehicleFrom?: string;
 }
 
 /**
@@ -244,6 +246,8 @@ export interface TaskCrewMember {
   etaMinutes: number;
   /** Геометрические путевые точки траектории движения */
   waypoints: { x: number; y: number }[];
+  /** Автопарк, где пеший сотрудник берет спецавтомобиль по пути к ВС */
+  viaParkingId?: string;
   /** Отметка о фактическом прибытии на место стоянки */
   hasArrived?: boolean;
 }
@@ -348,6 +352,14 @@ export interface DispatchStat {
   within15: boolean;
   /** Уложился ли базовый метод в норматив SLA 15 минут */
   baselineWithin15: boolean;
+  /** Размер бригады (1 — одиночный специалист) */
+  crewSize?: number;
+  /** Аудит: выбранный сотрудник не дольше любого другого доступного кандидата */
+  auditOk?: boolean;
+  /** Аудит: ETA лучшего доступного кандидата по правилу уровней квалификации */
+  fastestAvailableEta?: number;
+  /** Аудит: число рассмотренных доступных кандидатов */
+  candidateCount?: number;
   /** Дата/время фиксации назначения */
   createdAt: string;
 }

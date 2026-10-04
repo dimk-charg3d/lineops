@@ -39,6 +39,8 @@ interface RightPanelProps {
   stands?: Stand[];
   customElements?: AirportElement[];
   customConnections?: AirportConnection[];
+  /** Предложение ядра назначения для черновика заявки (без изменения состояния) */
+  previewDispatch?: (task: OtoTask) => { crew: TaskCrewMember[]; waitingReason?: string };
 }
 
 const SLA_LIMIT = 15.0;
@@ -60,7 +62,8 @@ export const RightPanel = React.memo<RightPanelProps>(({
   archivedTasks = [],
   stands,
   customElements = [],
-  customConnections = []
+  customConnections = [],
+  previewDispatch
 }) => {
   const isCustomMode = customElements.length > 0;
   const availableStands = useMemo(() => (stands && stands.length > 0) ? stands : SVO_STANDS, [stands]);
@@ -69,6 +72,11 @@ export const RightPanel = React.memo<RightPanelProps>(({
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
   const [isArchiveOpen, setIsArchiveOpen] = useState(false);
   const [manualWorkerByTask, setManualWorkerByTask] = useState<Record<string, string>>({});
+  // Время отправки уведомления бригаде по задаче (имитация корпоративного мессенджера)
+  const [notifiedAt, setNotifiedAt] = useState<Record<string, string>>({});
+  const notificationText = (task: OtoTask, member: TaskCrewMember) =>
+    `вызов ОТО, ${task.standLabel.replace(/^Стоянка\s*/i, 'стоянка ')}, ${task.aircraftType.split(' (')[0]}, ${task.defectLabel || task.categoryLabel}. ` +
+    `Маршрут ${member.etaMinutes} мин (${member.vehicleLabel.replace(/^\S+\s/, '')}). Приступить к перемещению? [Принял]`;
 
   // Auto-open panel when a scenario is launched or tasks are active
   useEffect(() => {
@@ -90,11 +98,15 @@ export const RightPanel = React.memo<RightPanelProps>(({
     }
   }, [selectedStandId]);
 
-  // When tasks update or a stand is clicked, update expanded task
+  // Реагируем только на смену набора задач или выбранной стоянки, а не на каждый
+  // тик симуляции (объекты задач обновляются ~10 раз в секунду) — иначе вкладка
+  // «Новое» мгновенно сбрасывалась обратно в мониторинг.
+  const taskIdsKey = tasks.map(t => t.id).join('|');
+  const activeTaskIdForStand = activeTaskForStand?.id;
   useEffect(() => {
     if (tasks.length > 0) {
-      if (activeTaskForStand) {
-        setExpandedTaskId(activeTaskForStand.id);
+      if (activeTaskIdForStand) {
+        setExpandedTaskId(activeTaskIdForStand);
         if (panelMode !== 'ARCHIVE') setPanelMode('SCENARIO_MONITOR');
       } else if (!expandedTaskId || !tasks.some(t => t.id === expandedTaskId)) {
         setExpandedTaskId(tasks[0].id);
@@ -103,10 +115,40 @@ export const RightPanel = React.memo<RightPanelProps>(({
     } else if (archivedTasks.length === 0) {
       setPanelMode('CREATE');
     }
-  }, [tasks, activeTaskForStand, archivedTasks.length]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [taskIdsKey, activeTaskIdForStand, archivedTasks.length]);
+
+  const priorityForDefect = selectedDefect && (selectedDefect.id === 'ATA72' || selectedDefect.id === 'ATA49') ? 'AOG' as const : 'URGENT' as const;
+
+  // Предложение считает то же ядро назначения, что и реальная отправка,
+  // поэтому диспетчер видит ровно тех сотрудников, которые будут назначены.
+  const preview = useMemo(() => {
+    if (!selectedDefect || !previewDispatch) return null;
+    return previewDispatch({
+      id: 'DRAFT',
+      standId: currentStand.id,
+      standLabel: `Стоянка ${currentStand.label}`,
+      aircraftType: currentStand.aircraftType,
+      categoryCode: selectedDefect.categoryCode,
+      categoryLabel: selectedDefect.ataLabel,
+      defectLabel: selectedDefect.name,
+      priority: priorityForDefect,
+      status: 'QUEUED',
+      requiredCrew: selectedDefect.requiredCrew as CrewRequirement[],
+      crew: [],
+      arrivedCount: 0,
+      maxEtaMinutes: 0,
+      withinSla: true,
+      slaLimitMinutes: SLA_LIMIT,
+      createdAt: '',
+      elapsedWorkSec: 0,
+      targetWorkSec: 40
+    });
+  }, [selectedDefect, currentStand, workers, tasks, previewDispatch, priorityForDefect]);
 
   const autoCrew: TaskCrewMember[] = useMemo(() => {
     if (!selectedDefect) return [];
+    if (preview) return preview.crew;
     const used = new Set<string>();
     const members: TaskCrewMember[] = [];
     for (const req of selectedDefect.requiredCrew as CrewRequirement[]) {
@@ -125,7 +167,7 @@ export const RightPanel = React.memo<RightPanelProps>(({
       }
     }
     return members;
-  }, [selectedDefect, currentStand, workers, isCustomMode, customElements, customConnections]);
+  }, [selectedDefect, currentStand, workers, isCustomMode, customElements, customConnections, preview]);
 
   const crew: TaskCrewMember[] = autoCrew;
   const maxEtaMinutes = crew.length ? Math.max(...crew.map(m => m.etaMinutes)) : 0;
@@ -144,10 +186,11 @@ export const RightPanel = React.memo<RightPanelProps>(({
       categoryCode: selectedDefect.categoryCode,
       categoryLabel: selectedDefect.ataLabel,
       defectLabel: selectedDefect.name,
-      priority: selectedDefect.id === 'ATA72' || selectedDefect.id === 'ATA49' ? 'AOG' : 'URGENT',
+      priority: priorityForDefect,
       status: 'QUEUED',
       requiredCrew: selectedDefect.requiredCrew as CrewRequirement[],
-      crew: crew,
+      // С ядром — бригаду назначит сам диспетчер (с аудитом); без него — предпросмотр
+      crew: previewDispatch ? [] : crew,
       arrivedCount: 0,
       maxEtaMinutes: maxEtaMinutes,
       withinSla: withinSla,
@@ -529,6 +572,31 @@ export const RightPanel = React.memo<RightPanelProps>(({
                                 ⏳ Сбор бригады...
                               </div>
                             )}
+
+                            {/* Уведомление бригаде (имитация сообщения в корпоративный мессенджер) */}
+                            {!isCompleted && task.crew.length > 0 && (
+                              notifiedAt[task.id] ? (
+                                <div className="mt-1 rounded-lg border border-slate-300 dark:border-[#263345] bg-slate-100/60 dark:bg-[#0e141d] p-2 text-[10px] text-gray-400 space-y-1">
+                                  {task.crew.map(member => (
+                                    <div key={member.workerId}>
+                                      📲 <b className="text-slate-700 dark:text-gray-300">{member.workerName}</b>: {notificationText(task, member)}
+                                    </div>
+                                  ))}
+                                  <div className="text-gray-500">Отправлено {notifiedAt[task.id]}</div>
+                                </div>
+                              ) : (
+                                <button
+                                  onClick={e => {
+                                    e.stopPropagation();
+                                    setNotifiedAt(prev => ({ ...prev, [task.id]: new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) }));
+                                    onNotify(`📲 Уведомление отправлено: ${task.crew.map(m => m.workerName).join(', ')}`);
+                                  }}
+                                  className="mt-1 w-full rounded-lg border border-slate-300 dark:border-[#263345] py-1 text-[10px] font-bold text-gray-400 hover:text-sky-300 transition-colors cursor-pointer"
+                                >
+                                  📲 Уведомить бригаду
+                                </button>
+                              )
+                            )}
                           </div>
                         </div>
                       )}
@@ -705,11 +773,21 @@ export const RightPanel = React.memo<RightPanelProps>(({
                       <span className="font-bold text-slate-800 dark:text-gray-200">
                         👷 {m.workerName} ({m.categoryCode})
                       </span>
-                      <span className="text-emerald-400 font-bold">
+                      <span className={`font-bold ${m.etaMinutes <= SLA_LIMIT ? 'text-emerald-400' : 'text-rose-400'}`}>
                         ETA {m.etaMinutes} мин
                       </span>
                     </div>
                   ))}
+                  {crew.length > 0 && (
+                    <div className="text-[10px] text-gray-500">
+                      {Array.from(new Set(crew.map(m => m.vehicleLabel))).join(', ')} · быстрейший доступный кандидат нужной квалификации
+                    </div>
+                  )}
+                  {crew.length === 0 && (
+                    <div className="text-[11px] text-amber-400">
+                      {preview?.waitingReason || '⏳ Сейчас нет свободного специалиста — заявка встанет в очередь.'}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
