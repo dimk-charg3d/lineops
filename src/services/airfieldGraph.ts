@@ -67,11 +67,13 @@ export function extractCustomFacilities(elements: AirportElement[]): Facility[] 
     return facs.map(e => ({
       id: e.id,
       name: e.label,
-      code: e.code || (e.kind === 'DUTY_STATION' ? 'ПТО' : e.kind === 'HANGAR' ? 'АК' : '🅿️'),
+      code: e.code || e.label || (e.kind === 'DUTY_STATION' ? 'ПТО' : e.kind === 'HANGAR' ? 'АК' : 'Автопарк'),
       complex: e.complex || (e.y < 45 ? 'NORTH' : 'SOUTH'),
       x: e.x,
       y: e.y,
-      type: e.kind === 'HANGAR' ? 'HANGAR_BASE' : 'DUTY_STATION'
+      // Автопарк — это пул спецтранспорта, а не пункт ПТО: от типа зависит,
+      // получит ли полигон общий пул машин (см. shiftSpawner и vehiclePool).
+      type: e.kind === 'HANGAR' ? 'HANGAR_BASE' : e.kind === 'PARKING' ? 'PARKING' : 'DUTY_STATION'
     }));
   }
 
@@ -154,6 +156,8 @@ function buildCompleteAirfieldGraph(elements: AirportElement[], connections: Air
   const rawSegments: { p1: Point2D; p2: Point2D }[] = [];
 
   connections.forEach(conn => {
+    // Перекрытая дорога в граф не попадает — маршруты идут в объезд
+    if (conn.closed) return;
     const routePts: Point2D[] = conn.points && conn.points.length >= 2
       ? conn.points
       : (conn.from && conn.to
@@ -470,7 +474,7 @@ export function calculateModularWorkerEta(
         startLocationText: startLoc,
         distanceMeters: Math.round(best.dist),
         vehicle: worker.vehicle,
-        vehicleLabel: `🚶→🚘 через ${best.label}`,
+        vehicleLabel: `На машине через ${best.label}`,
         viaParkingId: best.id,
         etaMinutes: viaEta,
         waypoints: best.waypoints
@@ -485,7 +489,7 @@ export function calculateModularWorkerEta(
     startLocationText: startLoc,
     distanceMeters: Math.round(route.distanceMeters),
     vehicle: worker.vehicle,
-    vehicleLabel: isVehicle ? '🚘 Спецавтомобиль' : '🚶 Пешком',
+    vehicleLabel: isVehicle ? 'Спецавтомобиль' : 'Пешком',
     etaMinutes,
     waypoints: route.waypoints
   };
@@ -542,7 +546,7 @@ export function getCustomPatrolWaypoints(
 
   // Patrols use only explicitly drawn roads. Other connection types can be
   // valid for assigned tasks, but must not become routine patrol shortcuts.
-  const patrolConnections = connections.filter(c => c.kind === 'ROAD');
+  const patrolConnections = connections.filter(c => c.kind === 'ROAD' && !c.closed);
   if (stands.length === 0 || patrolConnections.length === 0) return [];
 
   // Strict local base sector: only stands within 20% distance of the worker's home base

@@ -59,7 +59,7 @@ export function getCustomAirportFacilities(elements: AirportElement[] = customAi
     return facElements.map(element => ({
       id: element.id,
       name: element.label,
-      code: element.code || (element.kind === 'DUTY_STATION' ? 'ПТО' : element.kind === 'HANGAR' ? 'АК' : element.kind === 'PARKING' ? '🅿️' : 'ТЕРМ'),
+      code: element.code || (element.kind === 'DUTY_STATION' ? 'ПТО' : element.kind === 'HANGAR' ? 'АК' : element.kind === 'PARKING' ? 'Автопарк' : 'ТЕРМ'),
       complex: element.complex || (element.y < 45 ? 'NORTH' : 'SOUTH'),
       x: element.x,
       y: element.y,
@@ -456,7 +456,7 @@ export function calculateWorkerToStandEta(
         startLocationText: baseObj ? baseObj.code : `База (${worker.baseId})`,
         distanceMeters: Math.round(best.dist),
         vehicle: worker.vehicle,
-        vehicleLabel: `🚶→🚘 через ${best.label}`,
+        vehicleLabel: `На машине через ${best.label}`,
         viaParkingId: best.parkingId,
         etaMinutes: viaEta,
         waypoints: getWaypointsForNodePath({ x: worker.x, y: worker.y }, best.path)
@@ -471,7 +471,7 @@ export function calculateWorkerToStandEta(
     startLocationText: baseObj ? baseObj.code : `База (${worker.baseId})`,
     distanceMeters: Math.round(partialDistanceMeters + distanceMeters),
     vehicle: worker.vehicle,
-    vehicleLabel: isVehicle ? (hasTunnel ? '🏎️ Шаттл тоннеля' : '🚘 Спецавтомобиль') : '🚶 Пешком',
+    vehicleLabel: isVehicle ? (hasTunnel ? 'Шаттл тоннеля' : 'Спецавтомобиль') : 'Пешком',
     etaMinutes,
     waypoints
   };
@@ -591,7 +591,7 @@ export function getCategoryCandidates(
         categoryCode: w.categoryCode,
         status: w.status,
         etaMinutes: member ? member.etaMinutes : 0,
-        vehicleLabel: member ? member.vehicleLabel : w.vehicle === 'APRON_VEHICLE' ? '🚘 Спецавтомобиль' : '🚶 Пешком',
+        vehicleLabel: member ? member.vehicleLabel : w.vehicle === 'APRON_VEHICLE' ? 'Спецавтомобиль' : 'Пешком',
         startLocationText: member ? member.startLocationText : (SVO_FACILITIES.find(f => f.id === w.baseId)?.code ?? customAirportElements.find(e => e.id === w.baseId)?.label ?? `База (${w.baseId})`),
         isAvailable,
         load: loadMap?.[w.id] || 0

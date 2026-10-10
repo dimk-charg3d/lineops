@@ -158,16 +158,18 @@ export interface AirportConnection {
   to?: string;
   kind: AirportConnectionKind;
   points?: { x: number; y: number }[];
+  /** Дорога перекрыта (ремонт, уборка снега): маршруты строятся в объезд */
+  closed?: boolean;
 }
 
 /**
  * Статусы жизненного цикла специалиста на перроне:
- * - 'FREE_STATIONARY': 🟢 Свободен, находится на опорной базе ПТО
- * - 'FREE_PATROLLING': 🟢 Свободен, находится в патрулировании сектора перрона
- * - 'BOARDING_VEHICLE': 🟡 Подготовка, получение инструмента и посадка в спецмашину
- * - 'IN_TRANSIT': 🔵 Перемещение по дорожному графу к воздушному судну
- * - 'WORKING_ON_SITE': 🔴 Прибыл к борту, выполняет работы по устранению дефекта
- * - 'RETURNING_TO_BASE': 🟡 Возвращается на базу приписки после завершения работ
+ * - 'FREE_STATIONARY': Свободен, находится на опорной базе ПТО
+ * - 'FREE_PATROLLING': Свободен, находится в патрулировании сектора перрона
+ * - 'BOARDING_VEHICLE': Подготовка, получение инструмента и посадка в спецмашину
+ * - 'IN_TRANSIT': Перемещение по дорожному графу к воздушному судну
+ * - 'WORKING_ON_SITE': Прибыл к борту, выполняет работы по устранению дефекта
+ * - 'RETURNING_TO_BASE': Возвращается на базу приписки после завершения работ
  */
 export type WorkerStatus =
   | 'FREE_STATIONARY'
@@ -222,6 +224,46 @@ export interface Worker {
   isEmergency?: boolean;
   /** Автопарк, с которого взят спецавтомобиль из общего пула (вернуть после работ) */
   borrowedVehicleFrom?: string;
+  /** Уведомление о вызове отправлено, сотрудник еще не подтвердил — движение не начато */
+  awaitingAck?: boolean;
+  /** Сотрудник отказался от вызова и недоступен для назначений до этого момента (сим-секунды) */
+  unavailableUntilSimSec?: number;
+}
+
+/** Статус уведомления сотруднику о вызове */
+export type CrewNotificationStatus = 'SENT' | 'ACCEPTED' | 'DECLINED' | 'CANCELLED';
+
+/**
+ * Уведомление сотруднику о назначении на вызов (канал: корпоративный
+ * мессенджер / мобильное приложение инженера). Формируется системой в момент
+ * назначения; сотрудник подтверждает выезд («Принял») или отказывается.
+ */
+export interface CrewNotification {
+  id: string;
+  taskId: string;
+  workerId: string;
+  workerName: string;
+  categoryCode: CategoryCode;
+  standLabel: string;
+  aircraftType: string;
+  defectLabel: string;
+  priority: TaskPriority;
+  /** Расчетное время в пути, мин */
+  etaMinutes: number;
+  distanceMeters: number;
+  /** Способ перемещения («Пешком», «Спецавтомобиль», «Через Автопарк-2») */
+  vehicleLabel: string;
+  /** Откуда выдвигается сотрудник */
+  startLocationText: string;
+  /** Маршрут по дорожному графу (координаты 0..100) */
+  waypoints: { x: number; y: number }[];
+  status: CrewNotificationStatus;
+  /** Время отправки уведомления (сим-секунды) */
+  sentAtSimSec: number;
+  /** Время ответа сотрудника = время убытия при подтверждении (сим-секунды) */
+  respondedAtSimSec?: number;
+  /** Когда симулированный сотрудник подтвердит сам, если не ответить вручную */
+  autoAckAtSimSec: number;
 }
 
 /**

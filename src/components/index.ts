@@ -1,26 +1,21 @@
 /**
- * Единая точка экспорта компонентов пользовательского интерфейса ЦУП ОТО Шереметьево (SVO).
- * 
- * Включает в себя:
- * - Основные интерактивные панели перрона (Header, RightPanel, BottomConsole)
- * - Canvas-движок карты и интерактивные меню (CanvasMap, StandRadialMenu)
- * - Аналитические и конфигурационные модальные окна (AnalyticsModal, TimelineModal, ShiftConfigModal, SlaConfirmModal)
- * - Конструктор перрона и сценариев (LocationBuilderWorkspace)
- * - Информационные виджеты (WeatherWidget, EconomicWidget, ShortcutsHelpModal)
+ * Единая точка экспорта компонентов интерфейса диспетчера ОТО.
+ *
+ * - Header, RightPanel — рабочее место диспетчера: время, сценарии, вызовы, смена
+ * - CanvasMap — интерактивная карта перрона
+ * - EngineerPhone — экран сотрудника: уведомление о вызове и подтверждение выезда
+ * - AnalyticsModal — контрольные тесты, сравнение стратегий, экономика
+ * - ShiftConfigModal, WorkerEditModal, SlaConfirmModal — настройка смены и подтверждения
+ * - LocationBuilderWorkspace — редактор собственного полигона
  */
 
 export { Header } from './Header';
 export { CanvasMap } from './CanvasMap';
 export { RightPanel } from './RightPanel';
-export { BottomConsole } from './BottomConsole';
-export { ScenarioBar } from './ScenarioBar';
+export type { PanelTab } from './RightPanel';
+export { EngineerPhone } from './EngineerPhone';
 export { SlaConfirmModal } from './SlaConfirmModal';
 export { ShiftConfigModal } from './ShiftConfigModal';
 export { AnalyticsModal } from './AnalyticsModal';
-export { StandRadialMenu } from './StandRadialMenu';
-export { TimelineModal } from './TimelineModal';
 export { WorkerEditModal } from './WorkerEditModal';
 export { LocationBuilderWorkspace } from './LocationBuilderWorkspace';
-export { WeatherWidget } from './WeatherWidget';
-export { EconomicWidget } from './EconomicWidget';
-export { ShortcutsHelpModal } from './ShortcutsHelpModal';
