@@ -491,7 +491,7 @@ export function controlReportToMarkdown(r: ControlTestReport): string {
   lines.push('');
   for (const [i, s] of r.scenarios.entries()) {
     lines.push(`## ${i + 1}. ${s.name}`, '', s.description, '');
-    s.checks.forEach(c => lines.push(`- ${c.pass ? '' : ''} **${c.name}** — ${c.details}`));
+    s.checks.forEach(c => lines.push(`- ${c.pass ? '[пройдено]' : '[НЕ ПРОЙДЕНО]'} **${c.name}** — ${c.details}`));
     if (s.rows.length > 0 && s.rows.length <= 12) {
       lines.push('', '| Заявка | Стоянка | Требуется | Приоритет | Назначен | ETA, мин | Транспорт | Лучший доступный, мин | Интуитивный, мин |', '|---|---|---|---|---|---|---|---|---|');
       s.rows.forEach(x => lines.push(`| ${x.task} | ${x.stand} | ${x.required} | ${x.priority} | ${x.crew} | ${x.etaMinutes} | ${x.transport} | ${x.fastestAvailableEta ?? '—'} | ${x.intuitiveEtaMinutes ?? '—'} |`));
