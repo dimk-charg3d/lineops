@@ -137,25 +137,24 @@ slide(f'''<div class="row" style="flex:1;align-items:stretch">{cols}</div>
       notes='LineOps — это три шага. Диспетчер вводит стоянку и неисправность. Система считает всё сама. На выходе — бригада, маршрут и предупреждение, если регламент под угрозой.')
 
 # =============================================================== 7. АНАЛОГИ
-Y, N_, P, Qm = ('ok', 'Да'), ('bad', 'Нет'), ('warn', 'Частично'), ('warn', '?')
-rows = [('Заявки / наряды', [('warn', 'вручную'), ('ok', 'Да'), ('ok', 'Да'), ('ok', 'Да')], 'Да'),
-        ('Допуски B1 / B2 / A', [('warn', 'по памяти'), ('ok', 'Да'), P, ('warn', 'не для ОТО')], 'Да'),
-        ('Координаты сотрудников', [N_, N_, N_, P], 'Да (симуляция)'),
-        ('ETA по дорогам перрона', [N_, N_, N_, P], 'Да'),
-        ('Подбор под регламент 15 мин', [N_, N_, N_, N_], 'Да + аудит'),
-        ('Глобальное распределение очереди', [N_, N_, N_, P], 'Да'),
-        ('Регламентный состав бригады', [('warn', 'по памяти'), P, N_, N_], 'Да'),
-        ('Стоимость пилота', [('ok', '0 ₽'), ('bad', 'млн $'), ('bad', 'млн $'), ('bad', 'млн $')], '8,5 млн ₽')]
-heads = [('Ручной диспетчер', '#64748B'), ('AMOS / TRAX / Ramco', '#2B6CB0'), ('SAP EAM / Maximo', '#C05621'), ('GroundStar / SITA', '#2F855A')]
+Y, N_, P, U = ('ok', 'Да'), ('bad', 'Нет'), ('warn', 'Частично'), ('warn', 'нет данных')
+rows = [('Допуски B1 / B2 / A', [('warn', 'по памяти'), ('ok', 'Да'), P, ('ok', 'Да')], 'Да'),
+        ('Автоматическое распределение задач', [N_, P, N_, ('ok', 'Да')], 'Да'),
+        ('ETA по дорогам перрона и спецтранспорт', [N_, N_, N_, U], 'Да'),
+        ('Подбор под регламент 15 мин', [N_, N_, N_, U], 'Да + аудит'),
+        ('Уведомление сотрудника с подтверждением', [('warn', 'рация'), ('ok', 'планшет'), P, ('ok', 'планшет')], 'Да'),
+        ('Открытый код, проверка жюри в браузере', [N_, N_, N_, N_], 'Да'),
+        ('Измеренный эффект', [('warn', '—'), U, U, ('ok', '3–4 ч → 30 с')], '4,16 → 3,42 мин')]
+heads = [('Ручной диспетчер', '#64748B'), ('AMOS / TRAX / Ramco', '#2B6CB0'), ('SAP EAM / Maximo', '#C05621'), ('INFORM GroundStar', '#2F855A')]
 th = f'<th class="l">Возможность</th><th style="background:{GRAD}">LineOps</th>' + ''.join(f'<th style="background:{c}">{h}</th>' for h, c in heads)
 tb = ''
 for name, vals, mine in rows:
     tds = ''.join(f'<td class="{cl}" style="opacity:.85">{v}</td>' for cl, v in vals)
     tb += f'<tr><td class="l">{name}</td><td class="ok" style="font-weight:800">{mine}</td>{tds}</tr>'
-slide(f'<table class="grid"><tr>{th}</tr>{tb}</table>', tag='Аналоги', title='MRO-систем много — оперативного слоя «кого отправить сейчас» нет',
-      foot='По открытым описаниям продуктов · «Частично» — функция есть, но не для линейного ТО на перроне',
+slide(f'<table class="grid"><tr>{th}</tr>{tb}</table>', tag='Аналоги', title='Ближайший аналог — INFORM GroundStar; LineOps открыт и проверяем',
+      foot='По открытым описаниям продуктов · GroundStar у flydubai: распределение задач 3–4 ч → 30 с (данные INFORM) · LineOps: средний путь, 76 назначений',
       style='padding-top:100px;gap:28px',
-      notes='Мы сравнили ручной процесс, MRO-системы AMOS/TRAX, EAM-системы SAP и Maximo, и системы управления аэропортом. Учет заявок есть у всех, а вот ответа на вопрос «кого отправить прямо сейчас, чтобы успеть за 15 минут» — нет ни у кого.')
+      notes='Учёт заявок есть у всех MRO-систем. Ближайший аналог — INFORM GroundStar: у flydubai он сократил распределение задач с трёх-четырёх часов до тридцати секунд. Это подтверждает, что идея работает. Наше отличие — открытый прототип, где правило «не дольше другого доступного» и регламент 15 минут проверяются аудитом каждого назначения.')
 
 # =============================================================== 8. НИША — СЛОИ
 layers = [('Расписание и AODB', 'SITA / Amadeus / GroundStar — рейсы, гейты, ресурсы аэропорта', '#94A3B8', False),
@@ -226,7 +225,7 @@ divider('02', 'Как это работает', 'От вызова экипаж�
 
 # =============================================================== 12. БЛОК-СХЕМА
 flow = [('Вызов', 'борт, стоянка, ATA', 'siren'), ('Квалификация', 'ATA → состав бригады', 'badge'), ('Кандидаты', 'свободные + скоро освободятся', 'users'),
-        ('ETA', 'Дейкстра: пешком / авто / через автопарк', 'route'), ('Назначение', 'венгерский алгоритм + аудит', 'cpu'), ('Результат', 'маршрут, ETA, флаг >15 мин', 'target')]
+        ('ETA', 'Дейкстра: пешком / авто / через автопарк', 'route'), ('Назначение', 'венгерский алгоритм + аудит', 'cpu'), ('Уведомление', 'маршрут на телефон, «Принял» → убытие', 'target')]
 fl = ''
 for k, (t, d, ic) in enumerate(flow):
     fl += (f'<div class="card" style="flex:1;align-items:center;text-align:center;gap:14px;padding:28px 18px">{icon_tile(ic, 84)}'
@@ -236,9 +235,10 @@ for k, (t, d, ic) in enumerate(flow):
 slide(f'''<div class="row" style="gap:12px">{fl}</div>
 <div class="row" style="flex:1">
 <div class="card" style="flex:1;background:{WARN_BG};border-color:#F6D58E"><h3>Нет свободных?</h3><p class="t">Заявка ждёт в&nbsp;очереди с&nbsp;понятной причиной: «нет свободного Cat B2». AOG может забрать специалиста с&nbsp;планового вызова.</p></div>
-<div class="card" style="flex:1;background:{BAD_BG};border-color:#F5B5B5"><h3>Никто не успевает за 15 мин?</h3><p class="t">Система всё равно предлагает быстрейшего, но&nbsp;помечает нарушение регламента и&nbsp;требует подтверждения диспетчера.</p></div>
+<div class="card" style="flex:1;background:{BAD_BG};border-color:#F5B5B5"><h3>Никто не успевает за 15 мин?</h3><p class="t">Система предлагает быстрейшего, помечает нарушение регламента и&nbsp;требует подтверждения диспетчера.</p></div>
+<div class="card" style="flex:1"><h3>Сотрудник отказался или молчит?</h3><p class="t">Вызов сразу уходит следующему быстрейшему. Нет ответа 90&nbsp;секунд — то&nbsp;же самое автоматически.</p></div>
 </div>''', tag='Алгоритм', title='Шесть шагов обработки заявки',
-      notes='Блок-схема: вызов, квалификация, кандидаты, расчёт ETA, назначение и результат. И две нештатные ветки — нет свободных людей и никто не успевает.')
+      notes='Блок-схема: вызов, квалификация, кандидаты, расчёт ETA, назначение и уведомление сотрудника. И три нештатные ветки — нет свободных людей, никто не успевает, сотрудник отказался.')
 
 # =============================================================== 13. КАРТА SVO
 tot_len = sum(e['d'] for e in EDGES)
@@ -415,14 +415,14 @@ def box(t, d, c, w='100%'):
     return f'<div style="width:{w};background:#FDFEFF;border:2px solid {c};border-radius:18px;padding:16px 22px"><p class="mono" style="font-size:22px;font-weight:700;color:{c}">{t}</p><p class="t" style="font-size:20px">{d}</p></div>'
 arch = f'''<div class="col" style="flex:1;gap:16px;justify-content:center">
 <p class="s" style="font-size:20px;letter-spacing:2px">ИНТЕРФЕЙС</p>
-<div class="row" style="gap:14px">{box("CanvasMap","карта, маршруты, анимация","#8B5CF6")}{box("RightPanel","заявки, форма вызова","#8B5CF6")}{box("AnalyticsModal","экономика, бенчмарк, тесты","#8B5CF6")}{box("LocationBuilder","редактор полигона","#8B5CF6")}</div>
+<div class="row" style="gap:14px">{box("CanvasMap","карта, маршруты, анимация","#8B5CF6")}{box("RightPanel","вызовы, новый вызов, смена","#8B5CF6")}{box("EngineerPhone","уведомление и ответ сотрудника","#8B5CF6")}{box("LocationBuilder","редактор полигона","#8B5CF6")}</div>
 
 <p class="s" style="font-size:20px;letter-spacing:2px">СИМУЛЯЦИЯ</p>
 <div class="row" style="gap:14px">{box("useSimulationEngine","время, статусы, движение, 8 сценариев","#F59E0B")}{box("useCanvasEngine","отрисовка, интерполяция движения","#F59E0B")}</div>
 
 <div style="background:{GRAD};border-radius:22px;padding:22px 30px;color:#fff;display:flex;justify-content:space-between;align-items:center"><p class="mono" style="font-size:30px;font-weight:800">core/dispatcher.ts · computeDispatchPlan()</p><p style="font-size:22px">чистая функция · без React · детерминирована</p></div>
 
-<div class="row" style="gap:14px">{box("hungarian.ts","назначение O(n³)",A1)}{box("dijkstra.ts","граф SVO, all-pairs",A1)}{box("airfieldGraph.ts","свой перрон",A1)}{box("vehiclePool.ts","машины автопарков",A1)}{box("predictiveLoad.ts","прогноз дефицита",A1)}</div>
+<div class="row" style="gap:14px">{box("hungarian.ts","назначение O(n³)",A1)}{box("dijkstra.ts","граф SVO, all-pairs",A1)}{box("airfieldGraph.ts","свой перрон",A1)}{box("vehiclePool.ts","машины автопарков",A1)}{box("crewNotifications.ts","уведомления",A1)}</div>
 </div>'''
 slide(f'<div class="body">{arch}<div class="col" style="width:400px;justify-content:center">{card("Проверка", "controlTests.ts — 10 сценариев на том же ядре; algorithmBenchmark.ts — 6 стратегий на одном снимке", "test")}{card("Без сервера", "Весь расчёт в браузере, демо — по ссылке", "globe")}</div></div>',
       tag='Архитектура', title='Модули разделены по ответственности', style='gap:24px',
@@ -447,7 +447,7 @@ slide(f'''<div class="body"><pre class="code f2">{code}</pre>
       notes='Вот как выглядит вызов ядра. На вход — заявки, сотрудники и функция расчёта ETA. На выходе — назначения, причины ожидания, предупреждения и аудит по каждому решению.')
 
 # =============================================================== 24. ХАРАКТЕРИСТИКИ
-specs = [('≤ 33 мс', 'расчёт на очереди из 200 заявок'), ('30 / 30', 'автотестов проходят · npm test'), ('10 / 10', 'контрольных сценариев'),
+specs = [('≤ 35 мс', 'расчёт на очереди из 200 заявок'), ('46 / 46', 'автотестов проходят · npm test'), ('10 / 10', 'контрольных сценариев'),
          ('40 / 20', 'сотрудников / машин в типовой смене'), ('≈14 000', 'строк TypeScript'), ('0 ₽', 'стоимость демо: браузер, без лицензий')]
 cells = ''.join(f'<div class="card" style="gap:8px;justify-content:center"><p class="big" style="font-size:100px">{a}</p><p class="t" style="font-size:28px">{b}</p></div>' for a, b in specs)
 slide(f'<div style="flex:1;display:grid;grid-template-columns:repeat(3,1fr);gap:24px">{cells}</div>', tag='Характеристики', title='Прототип в цифрах',
@@ -470,10 +470,10 @@ divider('04', 'Демонстрация', 'Живой симулятор пер�
 slide(f'''<div class="body"><div class="shot" style="width:1180px;flex:none"><img src="img/screen_map.png"></div>
 <div class="col f1" style="justify-content:center;gap:28px">
 <div style="display:flex;gap:16px">{icon("map",40)}<p class="t"><b>Карта SVO</b> — стоянки, базы, люди и маршруты в реальном времени</p></div>
-<div style="display:flex;gap:16px">{icon("list",40)}<p class="t"><b>Очередь</b> — запас до нарушения SLA полоской</p></div>
-<div style="display:flex;gap:16px">{icon("eye",40)}<p class="t"><b>«Почему принято это решение»</b> — объяснение у каждой заявки</p></div>
-<div style="display:flex;gap:16px">{icon("clock",40)}<p class="t"><b>Ускорение 1× / 10× / 50×</b></p></div>
-</div></div>''', tag='Интерфейс', title='Экран диспетчера ЦУП ОТО', kind='dark',
+<div style="display:flex;gap:16px">{icon("list",40)}<p class="t"><b>Вызовы</b> — статус бригады и запас до регламентных 15 минут</p></div>
+<div style="display:flex;gap:16px">{icon("eye",40)}<p class="t"><b>«Почему они»</b> — сколько было кандидатов и что выбрал бы диспетчер «на глаз»</p></div>
+<div style="display:flex;gap:16px">{icon("clock",40)}<p class="t"><b>Вызов → убытие → прибытие</b> — время каждого этапа</p></div>
+</div></div>''', tag='Демонстрация работы', title='Экран диспетчера: сценарий «Перехват AOG»', kind='dark',
       notes='Экран диспетчера: карта с людьми и маршрутами, справа очередь заявок с запасом до нарушения регламента, и у каждого решения объяснение — почему выбран именно этот сотрудник.')
 
 # =============================================================== 27. ФОРМА ВЫЗОВА
@@ -482,7 +482,7 @@ slide(f'''<div class="body"><div class="shot" style="width:1180px;flex:none"><im
 <div style="display:flex;gap:18px;align-items:flex-start"><div class="num">1</div><p class="t">Стоянка — из списка или кликом по карте</p></div>
 <div style="display:flex;gap:18px;align-items:flex-start"><div class="num">2</div><p class="t">Неисправность по главе ATA</p></div>
 <div style="display:flex;gap:18px;align-items:flex-start"><div class="num">3</div><p class="t">Предложение ядра появляется сразу: сотрудник, ETA, транспорт</p></div>
-<div style="display:flex;gap:18px;align-items:flex-start"><div class="num">4</div><p class="t">«Направить бригаду» — маршрут на карте</p></div>
+<div style="display:flex;gap:18px;align-items:flex-start"><div class="num">4</div><p class="t">«Отправить бригаду» — маршрут на карте, уведомление сотруднику</p></div>
 </div></div>''', tag='Форма вызова', title='Вызов за два клика', kind='dark',
       notes='Форма вызова. Выбрал стоянку и неисправность — внизу уже видно, кого предлагает ядро и через сколько он будет на месте.')
 
@@ -527,7 +527,7 @@ tests = [('Одиночные вызовы', '17 стоянок × B1/B2/A — 5
 g = ''.join(f'''<div class="card" style="gap:8px;padding:24px"><div style="display:flex;justify-content:space-between;align-items:center"><p class="mono" style="font-size:24px;font-weight:800;color:{A1}">#{k+1}</p><span class="pill ok">✓ пройден</span></div>
 <h3 style="font-size:26px">{t}</h3><p class="t" style="font-size:20px">{d}</p><p class="mono s" style="font-size:18px;margin-top:auto">{fmt(m,1)} мс</p></div>''' for k, (t, d, m) in enumerate(tests))
 slide(f'<div style="flex:1;display:grid;grid-template-columns:repeat(5,1fr);gap:20px">{g}</div>', tag='Контрольные тесты', title='10 сценариев на реальном ядре — все пройдены',
-      foot='docs/Результаты_контрольных_тестов.md · то же доступно в приложении: «Аналитика» → «Контрольные тесты»',
+      foot='docs/Результаты_контрольных_тестов.md · то же доступно в приложении: «Тесты» → «Контрольные тесты»',
       notes='Десять контрольных сценариев, все на реальном ядре и на графе SVO. Все пройдены. Жюри может запустить их сами кнопкой в приложении.')
 
 # =============================================================== 31. СЕРИЯ ВЫЗОВОВ
@@ -759,12 +759,13 @@ slide(f'<div class="row" style="flex:1">{g}</div>', tag='Команда', title=
 
 # =============================================================== 46. ИИ
 slide(f'''<div class="row" style="flex:1">
-<div class="card f1">{icon_tile("bot")}<h3>Поручали ИИ</h3><ul class="ticks"><li>Код по нашей постановке: интерфейс, Canvas, рефакторинг</li><li>Черновики тестов и документов</li><li>Поиск источников</li></ul></div>
-<div class="card f1">{icon_tile("users")}<h3>Делала команда</h3><ul class="ticks"><li>Требования из положения</li><li>Модель ОТО: B1/B2/A, ATA, 15 мин, граф SVO</li><li>Решения по алгоритму</li><li>Приёмка каждого изменения</li></ul></div>
-<div class="card f1" style="border:3px solid #F5B5B5">{icon_tile("alert")}<h3>Где ИИ ошибался</h3><ul class="ticks x"><li>«Усталость» отправляла более медленного</li><li>Метрики без замеров</li><li>Нечестный бенчмарк</li></ul><p class="t">Нашли аудитом и тестами — исправили</p></div>
-</div><div class="card acc" style="padding:26px 36px"><p style="font-size:30px;font-weight:700">Правило команды: каждое требование задания закреплено автотестом — ИИ может ошибиться, тест не даст ошибке дойти до результата</p></div>''',
-      tag='Искусственный интеллект', title='ИИ пишет — тесты проверяют — команда отвечает',
-      notes='Мы осознанно использовали ИИ. Он ошибался: например, учёт усталости иногда отправлял более медленного инженера. Это поймал аудит. Отсюда правило: каждое требование — автотест.')
+<div class="card f1">{icon_tile("bot")}<h3>Сгенерировано ИИ</h3><ul class="ticks"><li>Код интерфейса, карта, редактор полигона</li><li>Модуль уведомлений и тесты к нему</li><li>Черновики тестов и документов</li></ul></div>
+<div class="card f1">{icon_tile("test")}<h3>Доработано командой</h3><ul class="ticks"><li>Целевая функция и аудит</li><li>Бенчмарк: единые правила стратегий</li><li>Экономика: данные EUROCONTROL</li></ul></div>
+<div class="card f1">{icon_tile("users")}<h3>Сделано командой</h3><ul class="ticks"><li>Требования из положения</li><li>Модель ОТО: B1/B2/A, ATA, 15 мин, граф SVO</li><li>Приёмка каждого изменения</li></ul></div>
+<div class="card f1" style="border:3px solid #F5B5B5">{icon_tile("alert")}<h3>Где ИИ ошибался</h3><ul class="ticks x"><li>«Усталость» отправляла более медленного: 4 из 51</li><li>Метрики без замеров</li><li>Нечестный бенчмарк</li></ul></div>
+</div><div class="card acc" style="padding:20px 32px"><p style="font-size:28px;font-weight:700">Ограничение ИИ: правдоподобно ошибается там, где требование не закреплено проверкой. Поэтому каждое требование задания — автотест</p></div>''',
+      tag='Искусственный интеллект', title='ИИ пишет — тесты проверяют — команда отвечает', style='gap:22px',
+      notes='Мы разделяем три вещи: что сгенерировал ИИ, что мы после проверки переделали, и что сделали сами. ИИ ошибался: учёт усталости в четырёх случаях из пятидесяти одного отправлял более медленного инженера. Это поймал аудит. Отсюда правило: каждое требование — автотест.')
 
 # =============================================================== 47. ОГРАНИЧЕНИЯ
 lim = [('Координаты — симуляция', 'Нет GPS-трекеров: позиции сотрудников и машин моделируются'),
@@ -778,7 +779,7 @@ slide(f'<div style="flex:1;display:grid;grid-template-columns:repeat(2,1fr);gap:
 # =============================================================== 48. ROADMAP
 road = [('Сейчас', 'Прототип', 'Граф SVO, ядро, 10/10 тестов, демо по ссылке', True),
         ('Этап 1', 'Хронометраж', 'Замер реального поиска по рации и доли критического пути', False),
-        ('Этап 2', 'Геолокация', 'Мобильное приложение / трекеры, кнопка «Принял» в мессенджере', False),
+        ('Этап 2', 'Геолокация', 'Приложение на смартфоне, трекеры машин, отправка в мессенджер', False),
         ('Этап 3', 'Интеграция', 'MRO-система, расписание вылетов, табель смены', False),
         ('Этап 4', 'Прогноз', 'Нагрузка смены по истории вызовов, рекомендации расстановки', False),
         ('Этап 5', 'Тиражирование', 'Другие базы Аэрофлота — без повторного CAPEX', False)]
@@ -809,8 +810,8 @@ slide(f'''<div style="position:absolute;left:1340px;top:135px;width:452px;height
 <div class="col" style="gap:20px">
 <div style="display:flex;gap:22px;align-items:center"><div class="num">1</div><p style="font-size:32px">Наведите камеру на QR-код</p></div>
 <div style="display:flex;gap:22px;align-items:center"><div class="num">2</div><p style="font-size:32px">Выберите сценарий «Базовый вызов»</p></div>
-<div style="display:flex;gap:22px;align-items:center"><div class="num">3</div><p style="font-size:32px">Откройте «Аналитика» → «Контрольные тесты»</p></div></div>
-<div class="chips"><p class="chip">Быстрейший доступный — 100%</p><p class="chip">≤ 33 мс</p><p class="chip">Окупаемость ≈ 11 мес.</p></div>
+<div style="display:flex;gap:22px;align-items:center"><div class="num">3</div><p style="font-size:32px">Откройте «Тесты» → «Контрольные тесты»</p></div></div>
+<div class="chips"><p class="chip">Быстрейший доступный — 100%</p><p class="chip">≤ 35 мс</p><p class="chip">Окупаемость ≈ 11 мес.</p></div>
 </div>''', kind='dark', foot='LineOps · Лицей №27, Брянск · 2026',
       notes='Спасибо! Приложение открывается по QR-коду, без регистрации. Готовы ответить на вопросы.')
 
@@ -826,20 +827,82 @@ slide(f'<div style="flex:1;display:grid;grid-template-columns:repeat(2,1fr);gap:
       notes='Слайд для вопросов экспертов, в основной рассказ можно не включать.')
 
 
+# =============================================================== 52. ТЕЛЕФОН ИНЖЕНЕРА (уведомление)
+slide(f'''<div class="body"><div class="shot" style="width:1180px;flex:none"><img src="img/screen_phone.png"></div>
+<div class="col f1" style="justify-content:center;gap:24px">
+<div style="display:flex;gap:18px;align-items:flex-start"><div class="num">1</div><p class="t">Система сама отправляет сообщение назначенному: стоянка, неисправность, маршрут, время, крайний срок</p></div>
+<div style="display:flex;gap:18px;align-items:flex-start"><div class="num">2</div><p class="t"><b>«Принял»</b> — фиксируется время убытия, сотрудник начинает движение</p></div>
+<div style="display:flex;gap:18px;align-items:flex-start"><div class="num">3</div><p class="t"><b>«Не могу»</b> или 90 секунд молчания — вызов уходит следующему быстрейшему</p></div>
+<div style="display:flex;gap:18px;align-items:flex-start"><div class="num">4</div><p class="t">Диспетчер видит на карте и в карточке: «ждёт подтверждения» → «принял 00:01:06»</p></div>
+</div></div>''', tag='Уведомление сотрудника', title='Телефон инженера: вызов, маршрут, подтверждение', kind='dark',
+      notes='Вторая сторона системы — телефон инженера. При назначении ему приходит сообщение с маршрутом. Нажал «Принял» — зафиксировано время убытия. Нажал «Не могу» или молчит полторы минуты — система сама подбирает замену. Жюри может ответить за любого сотрудника.')
+
+# =============================================================== 53. РАЗВИТИЕ И ПРИМЕНЕНИЕ (объединённый)
+steps = [('Сейчас', 'Прототип', 'Ядро, уведомления, редактор полигона, 46 автотестов, демо по ссылке', True),
+         ('Этап 1', 'Хронометраж', 'Замер поиска по рации и доли вызовов на критическом пути', False),
+         ('Этап 2', 'Геолокация', 'Приложение на смартфоне, ГЛОНАСС-трекеры машин, стоянка ВС из AODB', False),
+         ('Этап 3', 'Интеграция', 'MRO-система, расписание, табель смены, корпоративный мессенджер', False),
+         ('Этап 4', 'Тиражирование', 'Другие базы Аэрофлота — без повторной разработки', False)]
+items = ''
+for w, t, d, now in steps:
+    items += (f'<div class="col f1" style="gap:14px;align-items:flex-start">'
+              f'<div style="width:40px;height:40px;border-radius:50%;background:{GRAD if now else "#FDFEFF"};border:5px solid {A1}"></div>'
+              f'<p class="mono" style="font-size:22px;font-weight:700;color:{A1}">{w}</p><h3>{t}</h3><p class="t" style="font-size:22px">{d}</p></div>')
+uses = [('globe', 'Другие аэропорты', 'Схема любого перрона собирается в редакторе'), ('fuel', 'Наземное обслуживание', 'Заправка, буксировка, противообледенение'),
+        ('wrench', 'Ангарное ТО', 'Инженеры по бортам и работам'), ('target', 'Выездные службы', 'Где специалиста нужно быстро отправить по территории')]
+ug = ''.join(f'<div class="card" style="flex:1;flex-direction:row;gap:18px;align-items:center;padding:22px 26px">{icon_tile(ic, 60)}<div><h3 style="font-size:26px">{t}</h3><p class="t" style="font-size:21px">{d}</p></div></div>' for ic, t, d in uses)
+slide(f'''<div class="row" style="gap:28px">{items}</div>
+<p class="s" style="font-size:20px;letter-spacing:2px">ГДЕ ЕЩЁ ПРИМЕНИМО ЯДРО</p>
+<div class="row" style="gap:18px">{ug}</div>''', tag='Развитие и применение', title='От прототипа к пилоту в Шереметьево — и дальше',
+      notes='План: сначала хронометраж — он подтвердит экономику. Затем геолокация, интеграция и тиражирование. Ядро не привязано к самолётам: квалификация, граф, время прибытия подходят любой выездной службе.')
+
+
 # =============================================================== СБОРКА
-def build():
+# Конкурсная версия: положение требует 10–15 страниц. Полная колода остаётся
+# в index.html как расширенный материал для вопросов жюри.
+CONTEST_TITLES = [
+    'LineOps',                                           # титул
+    'Диспетчер решает задачу оптимизации',               # актуальность
+    'Шесть шагов обработки заявки',                      # принцип работы, блок-схема
+    'Порядок критериев вместо',                          # алгоритм
+    'Модули разделены по ответственности',               # архитектура
+    'Ядро — чистая функция',                             # код
+    'Экран диспетчера',                                  # демонстрация работы
+    'Телефон инженера',                                  # уведомление
+    '10 сценариев на реальном ядре',                     # контрольные тесты
+    'LineOps ни разу не оказался медленнее',             # сравнение с интуитивным выбором
+    'Ближайший аналог',                                  # аналоги
+    'Эффект в год для хаба SVO',                         # экономика: эффект
+    'Внедрение — 8,5 млн',                               # экономика: затраты
+    'ИИ пишет — тесты проверяют',                        # ИИ
+    'От прототипа к пилоту в Шереметьево — и дальше',    # развитие и применение
+]
+
+
+def render(slides, notes, name):
+    import json
     out = ['<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
            '<title>LineOps — презентация</title>'
            '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400..900&family=JetBrains+Mono:wght@400..700&display=swap">'
            f'<style>{CSS}</style></head><body>']
-    n = len(SLIDES)
-    for k, s in enumerate(SLIDES):
+    for k, s in enumerate(slides):
         pg = '' if k == 0 else str(k + 1)
         out.append(f'<section class="{s["kind"]}" style="{s["style"]}">{s["html"]}<div class="foot"><span>{s["foot"]}</span><span>{pg}</span></div></section>')
-    import json
-    out.append(f'<div id="notes"></div><script>const N={json.dumps(NOTES, ensure_ascii=False)};{VIEWER}</script></body></html>')
-    (HERE / 'index.html').write_text('\n'.join(out), encoding='utf-8')
-    print(f'{n} слайдов → {HERE / "index.html"}')
+    out.append(f'<div id="notes"></div><script>const N={json.dumps(notes, ensure_ascii=False)};{VIEWER}</script></body></html>')
+    (HERE / name).write_text('\n'.join(out), encoding='utf-8')
+    print(f'{len(slides)} слайдов → {HERE / name}')
+
+
+def build():
+    import re
+    render(SLIDES, NOTES, 'index.html')
+    picked = []
+    for title in CONTEST_TITLES:
+        hits = [k for k, s in enumerate(SLIDES) if title in re.sub('<[^>]+>', '', ''.join(re.findall(r'<h[12][^>]*>.*?</h[12]>', s['html'], re.S)))]
+        assert hits, f'слайд не найден: {title}'
+        picked.append(hits[0])
+    assert 10 <= len(picked) <= 15
+    render([SLIDES[k] for k in picked], [NOTES[k] for k in picked], 'contest.html')
 
 
 build()

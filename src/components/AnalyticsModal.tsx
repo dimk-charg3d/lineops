@@ -926,7 +926,7 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
                 <ul className="text-[11px] space-y-1">
                   {sc.checks.map((c, j) => (
                     <li key={j} className="flex gap-2">
-                      <span className={c.pass ? 'text-emerald-400' : 'text-rose-400'}>{c.pass ? '' : ''}</span>
+                      <span className={c.pass ? 'text-emerald-400' : 'text-rose-400'}>{c.pass ? '✓' : '✕'}</span>
                       <span><b className="text-slate-800 dark:text-gray-200">{c.name}:</b> <span className="text-gray-400">{c.details}</span></span>
                     </li>
                   ))}
