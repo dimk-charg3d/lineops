@@ -1,0 +1,20 @@
+name: lineops
+services:
+  web:
+    build: .
+    image: lineops-web:latest
+    container_name: lineops_web
+    restart: unless-stopped
+    mem_limit: 48m
+    cpus: 0.5
+    ports:
+      - "127.0.0.1:8091:80"
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx
+      - /var/run
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: journald
