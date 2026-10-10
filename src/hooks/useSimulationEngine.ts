@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
-import { Worker, OtoTask, WorkerStatus, TaskPriority, TaskCrewMember, CategoryCode, DispatchStat, WeatherMode, AirportElement, AirportConnection, AirfieldMode, Stand, Facility } from '../types/index';
+import { Worker, OtoTask, WorkerStatus, TaskPriority, TaskCrewMember, CategoryCode, DispatchStat, WeatherMode, AirportElement, AirportConnection, AirfieldMode, Stand, Facility, CrewNotification } from '../types/index';
 import { SVO_STANDS, REAL_SVO_FACILITIES, SVO_FACILITIES, SVO_NODES, DEFECT_TYPES, AIRCRAFT_DOWNTIME_COST_PER_MIN } from '../constants/index';
 import {
   getClosestNodeId,
@@ -60,6 +60,10 @@ import { computeDispatchPlan, pathSpeedFor } from '../core/dispatcher';
 import { runAlgorithmBenchmark, AlgorithmBenchmarkResult } from '../services/algorithmBenchmark';
 import { runControlTestSuite, ControlTestReport } from '../services/controlTests';
 import { formatSimClock } from '../utils/time';
+import { diffCrewNotifications, applyAutoAck, DECLINE_COOLDOWN_SEC } from '../services/crewNotifications';
+
+/** Через сколько сим-секунд без ответа вызов снимается с сотрудника и передается другому */
+const NO_REPLY_TIMEOUT_SEC = 90;
 
 /** Экспорт типа аналитической статистики диспетчеризации */
 export type { DispatchStat };
@@ -140,6 +144,23 @@ export function useSimulationEngine(
   const workersRef = useRef<Worker[]>(workers);
   const tasksRef = useRef<OtoTask[]>(tasks);
 
+  // Уведомления сотрудникам о вызовах (экран «Телефон инженера»)
+  const [crewNotifications, setCrewNotifications] = useState<CrewNotification[]>([]);
+  const notificationsRef = useRef<CrewNotification[]>([]);
+  const lastSeenTasksRef = useRef<OtoTask[]>([]);
+  const lastNotifySyncRef = useRef<number>(0);
+  // Сотрудник, за которого отвечает человек: автоподтверждение для него отключено
+  const [manualAckWorkerId, setManualAckWorkerIdState] = useState<string | null>(null);
+  const manualAckWorkerIdRef = useRef<string | null>(null);
+  const setManualAckWorkerId = useCallback((id: string | null) => {
+    manualAckWorkerIdRef.current = id;
+    setManualAckWorkerIdState(id);
+  }, []);
+
+  /** Сотрудники, доступные ядру назначения (без отказавшихся от вызова) */
+  const dispatchableWorkers = () =>
+    workersRef.current.filter(w => !(w.unavailableUntilSimSec && w.unavailableUntilSimSec > simClockRef.current));
+
   interface AirfieldSnapshot {
     workers: Worker[];
     tasks: OtoTask[];
@@ -182,8 +203,6 @@ export function useSimulationEngine(
         scenarioName: activeScenarioName
       };
 
-      // 2. PAUSE SIMULATION ON MODE SWITCH (fallback requirement)
-      setIsPaused(true);
 
       // 3. RESTORE SNAPSHOT of target mode if available, otherwise spawn initial shift
       const saved = modeSnapshotsRef.current[airfieldMode];
@@ -201,7 +220,7 @@ export function useSimulationEngine(
         simClockRef.current = saved.simClockSec;
         setSimClockSec(saved.simClockSec);
         setActiveScenarioName(saved.scenarioName);
-        showNotification(`Состояние ${airfieldMode === 'CUSTOM' ? 'Полигона' : 'SVO'} восстановлено. Симуляция на паузе.`);
+        showNotification(airfieldMode === 'CUSTOM' ? 'Свой полигон: состояние восстановлено.' : 'Шереметьево: состояние восстановлено.');
       } else {
         const { b1, b2, catA, vehicles } = shiftCountsRef.current;
         const updated = spawnAirfieldShift({
@@ -227,7 +246,8 @@ export function useSimulationEngine(
         setRoiMetrics({ completedCount: 0, systemEtaSumMinutes: 0, intuitiveEtaSumMinutes: 0 });
         simClockRef.current = 0;
         setSimClockSec(0);
-        showNotification(`${airfieldMode === 'CUSTOM' ? 'Полигон' : 'SVO'}: смена сформирована (пауза).`);
+        setActiveScenarioName('Оперативный план');
+        showNotification(airfieldMode === 'CUSTOM' ? 'Свой полигон: смена расставлена по базам.' : 'Шереметьево: смена расставлена по базам.');
       }
 
       prevModeRef.current = airfieldMode;
@@ -239,18 +259,12 @@ export function useSimulationEngine(
 
   const setWeatherMode = useCallback((mode: WeatherMode) => {
     setWeatherModeState(mode);
-    if (mode === 'RAIN') {
-      applyWeatherOverrides(4.2, 18.0);
-      showNotification('Осадки / Ливень: мокрый перрон, скорость спецавто 18 км/ч.');
-    } else if (mode === 'BLIZZARD') {
-      applyWeatherOverrides(3.2, 12.0);
-      showNotification('Метель SVO: активная снегоочистка перрона, скорость спецавто 12 км/ч.');
-    } else if (mode === 'NIGHT') {
-      applyWeatherOverrides(4.5, 22.0);
-      showNotification('Ночная смена: включено габаритное освещение и фары спецтехники.');
+    if (mode === 'BLIZZARD') {
+      applyWeatherOverrides(3.5, 12.0);
+      showNotification('Снегопад: пешком 3.5 км/ч, на машине 12 км/ч. Время прибытия новых вызовов вырастет.');
     } else {
       resetWeatherOverrides();
-      showNotification('Штатный режим (Ясно): идеальные сухие условия, спецавто 25 км/ч.');
+      showNotification('Ясная погода: пешком 4.5 км/ч, на машине 20 км/ч.');
     }
   }, [showNotification]);
 
@@ -305,7 +319,7 @@ export function useSimulationEngine(
 
     const plan = computeDispatchPlan({
       tasks: tasksRef.current,
-      workers: workersRef.current,
+      workers: dispatchableWorkers(),
       standById: standById,
       calculateEta,
       findNaiveNearest
@@ -354,7 +368,7 @@ export function useSimulationEngine(
     try {
       const plan = computeDispatchPlan({
         tasks: [...tasksRef.current, { ...task, crew: [], status: 'QUEUED' }],
-        workers: workersRef.current,
+        workers: dispatchableWorkers(),
         standById,
         calculateEta,
         findNaiveNearest: (cat, s, wrks, busy) => findNaiveNearestWorkerOfCategory(cat, s, wrks, busy, calculateEta)
@@ -368,6 +382,118 @@ export function useSimulationEngine(
   }, [isCustomMode, standById, customElements, customConnections]);
 
   const standCooldownsRef = useRef<Map<string, number>>(new Map());
+
+  // -----------------------------------------------------------------
+  // УВЕДОМЛЕНИЯ СОТРУДНИКАМ И ОТВЕТЫ НА НИХ
+  // -----------------------------------------------------------------
+
+  /**
+   * Сотрудник отказался от вызова или не ответил: он снимается с задачи и на
+   * DECLINE_COOLDOWN_SEC выбывает из подбора, задача возвращается в очередь,
+   * ядро назначения сразу подбирает замену.
+   */
+  const declineAssignment = useCallback((taskId: string, workerId: string, reason: string) => {
+    const task = tasksRef.current.find(t => t.id === taskId);
+    if (!task || task.status !== 'DISPATCHED' || !task.crew.some(m => m.workerId === workerId)) return;
+    const crewIds = new Set(task.crew.map(m => m.workerId));
+    const now = simClockRef.current;
+    const decliner = workersRef.current.find(w => w.id === workerId);
+
+    workersRef.current = workersRef.current.map(w => {
+      if (!crewIds.has(w.id)) return w;
+      const freed: Worker = {
+        ...w,
+        status: w.isPatrolPreference ? 'FREE_PATROLLING' : 'FREE_STATIONARY',
+        currentTaskId: undefined,
+        pathWaypoints: undefined,
+        pathSpeedPctPerSimSec: undefined,
+        currentSegmentIndex: undefined,
+        awaitingAck: false
+      };
+      if (w.id !== workerId) return freed;
+      // Отказавшийся еще не трогался с места: машина из пула возвращается на автопарк
+      if (w.borrowedVehicleFrom) {
+        returnVehicle(w.borrowedVehicleFrom);
+        freed.vehicle = 'WALK';
+        freed.borrowedVehicleFrom = undefined;
+      }
+      freed.unavailableUntilSimSec = now + DECLINE_COOLDOWN_SEC;
+      freed.dispatchedCount = Math.max(0, (w.dispatchedCount || 1) - 1);
+      return freed;
+    });
+
+    tasksRef.current = tasksRef.current.map(t => t.id === taskId
+      ? {
+          ...t,
+          status: 'QUEUED' as const,
+          crew: [],
+          arrivedCount: 0,
+          elapsedTransitSec: 0,
+          reservedWorkerId: undefined,
+          waitingReason: `${decliner?.name || 'Сотрудник'}: ${reason}. Подбирается замена.`
+        }
+      : t);
+
+    notificationsRef.current = notificationsRef.current.map(n =>
+      n.taskId === taskId && n.workerId === workerId && n.status === 'SENT'
+        ? { ...n, status: 'DECLINED' as const, respondedAtSimSec: now }
+        : n);
+
+    setWorkers([...workersRef.current]);
+    setTasks([...tasksRef.current]);
+    showNotification(`${decliner?.name || 'Сотрудник'}: ${reason}. Вызов на стоянку ${task.standLabel.replace(/^Стоянка\s*/i, '')} передается другому.`, 5000);
+    drainQueueWithFreeWorkers();
+  }, [drainQueueWithFreeWorkers, showNotification]);
+
+  /**
+   * Сверяет журнал уведомлений с текущим составом бригад: создает уведомления
+   * новым членам бригады, отменяет снятым, применяет автоподтверждение и
+   * держит флаг awaitingAck у сотрудников в актуальном состоянии.
+   */
+  const syncCrewNotifications = useCallback(() => {
+    const now = simClockRef.current;
+    const before = notificationsRef.current;
+
+    const diff = diffCrewNotifications(lastSeenTasksRef.current, tasksRef.current, before, now);
+    lastSeenTasksRef.current = tasksRef.current;
+    const acked = applyAutoAck(diff.notifications, now, manualAckWorkerIdRef.current);
+    notificationsRef.current = acked.notifications;
+
+    // Нет ответа дольше NO_REPLY_TIMEOUT_SEC — вызов передается другому сотруднику
+    const overdue = notificationsRef.current.find(n => n.status === 'SENT' && now - n.sentAtSimSec > NO_REPLY_TIMEOUT_SEC);
+    if (overdue) declineAssignment(overdue.taskId, overdue.workerId, 'нет ответа на уведомление');
+
+    const pending = new Set(notificationsRef.current.filter(n => n.status === 'SENT').map(n => n.workerId));
+    if (workersRef.current.some(w => !!w.awaitingAck !== pending.has(w.id))) {
+      workersRef.current = workersRef.current.map(w =>
+        !!w.awaitingAck !== pending.has(w.id) ? { ...w, awaitingAck: pending.has(w.id) } : w);
+      setWorkers([...workersRef.current]);
+    }
+
+    if (notificationsRef.current !== before) setCrewNotifications(notificationsRef.current);
+  }, [declineAssignment]);
+
+  /** Ответ сотрудника на уведомление с экрана телефона */
+  const respondToNotification = useCallback((notificationId: string, accept: boolean) => {
+    const n = notificationsRef.current.find(x => x.id === notificationId);
+    if (!n || n.status !== 'SENT') return;
+    if (accept) {
+      notificationsRef.current = notificationsRef.current.map(x =>
+        x.id === notificationId ? { ...x, status: 'ACCEPTED' as const, respondedAtSimSec: simClockRef.current } : x);
+      setCrewNotifications(notificationsRef.current);
+      syncCrewNotifications();
+    } else {
+      declineAssignment(n.taskId, n.workerId, 'отказ от вызова');
+      setCrewNotifications(notificationsRef.current);
+    }
+  }, [declineAssignment, syncCrewNotifications]);
+
+  // Смена аэродрома: журнал уведомлений относится к прежней карте
+  useEffect(() => {
+    notificationsRef.current = [];
+    setCrewNotifications([]);
+    lastSeenTasksRef.current = tasksRef.current;
+  }, [airfieldMode]);
 
   // -----------------------------------------------------------------
   // MAIN 60 FPS SIMULATION TICK LOOP
@@ -411,6 +537,11 @@ export function useSimulationEngine(
 
         // 1. UPDATE WORKER POSITIONS & STATUS (LERP + VEHICLE KINEMATICS)
         const nextWorkers = workersRef.current.map((worker): Worker => {
+          // Уведомление отправлено, но сотрудник еще не подтвердил выезд — стоит на месте
+          if (worker.awaitingAck && (worker.status === 'BOARDING_VEHICLE' || worker.status === 'IN_TRANSIT')) {
+            return worker;
+          }
+
           // 1a. Vehicle Boarding & Equipment Preparation Phase (30s sim time for APRON_VEHICLE)
           if (worker.status === 'BOARDING_VEHICLE') {
             const remaining = (worker.boardingSecRemaining ?? 30) - dtSec * simSpeed;
@@ -654,7 +785,8 @@ export function useSimulationEngine(
               }
             } else if (status === 'DISPATCHED') {
               const failsafeTransitSec = Math.max(60, (task.maxEtaMinutes || 10) * 60 * 1.5);
-              if (currentTransitSec > failsafeTransitSec) {
+              const crewAwaitingAck = task.crew.some(m => workerIdx.get(m.workerId)?.awaitingAck);
+              if (currentTransitSec > failsafeTransitSec && !crewAwaitingAck) {
                 const standObj = activeStands.find(s => s.id === task.standId);
                 const forcedArrivals = new Map<string, Worker>();
                 task.crew.forEach(member => {
@@ -707,7 +839,7 @@ export function useSimulationEngine(
               const durMin = doneTask.startedAtSimSec != null
                 ? ((completedAtSim - doneTask.startedAtSimSec) / 60).toFixed(1)
                 : null;
-              showNotification(`✅ ТО завершено на стоянке ${doneTask.standLabel} (${formatSimClock(completedAtSim)}). ${durMin ? `Цикл задачи: ${durMin} мин. ` : ''}Инженеры освобождены.`);
+              showNotification(`ТО завершено на стоянке ${doneTask.standLabel} (${formatSimClock(completedAtSim)}). ${durMin ? `Цикл задачи: ${durMin} мин. ` : ''}Инженеры освобождены.`);
               // ROI: accumulate completed call metrics (system + naive/manual ETA)
               roiMetricsRef.current.completedCount += 1;
               roiMetricsRef.current.systemEtaSumMinutes += doneTask.maxEtaMinutes || 0;
@@ -789,11 +921,11 @@ export function useSimulationEngine(
         if (tasksRef.current.length > 0 && tasksRef.current.every(t => t.status === 'COMPLETED')) {
           if (!scenarioCompletedFlagRef.current) {
             scenarioCompletedFlagRef.current = true;
-            showNotification('🏁 Все вызовы сценария завершены! Включится Автопауза через 7 секунд...');
+            showNotification('Все вызовы сценария завершены! Включится Автопауза через 7 секунд...');
             if (autoPauseTimeoutRef.current) clearTimeout(autoPauseTimeoutRef.current);
             autoPauseTimeoutRef.current = setTimeout(() => {
               setIsPaused(true);
-              showNotification('⏸️ Сценарий завершён (Автопауза через 7 сек).');
+              showNotification('Сценарий завершён (Автопауза через 7 сек).');
             }, 7000);
           }
         } else if (tasksRef.current.some(t => t.status !== 'COMPLETED')) {
@@ -817,20 +949,20 @@ export function useSimulationEngine(
         }
       }
 
+      // 6. УВЕДОМЛЕНИЯ СОТРУДНИКАМ: работает и на паузе, чтобы вызов, созданный
+      // на паузе, сразу появился на телефоне инженера.
+      if (now - lastNotifySyncRef.current > 100) {
+        lastNotifySyncRef.current = now;
+        syncCrewNotifications();
+      }
+
       animFrameId = requestAnimationFrame(tick);
     };
 
     animFrameId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(animFrameId);
-  }, [isPaused, simSpeed, drainQueueWithFreeWorkers, showNotification]);
+  }, [isPaused, simSpeed, drainQueueWithFreeWorkers, showNotification, syncCrewNotifications]);
 
-  // Auto-launch initial active simulation on startup so engineers move and perform work immediately!
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      runScenario('series');
-    }, 400);
-    return () => clearTimeout(timer);
-  }, []);
 
   // -----------------------------------------------------------------
   // USER ACTIONS: SUBMIT TASK, CANCEL TASK, STRESS TEST, RECONFIG
@@ -854,9 +986,9 @@ export function useSimulationEngine(
 
     const checkTask = tasksRef.current.find(t => t.id === newTask.id);
     if (checkTask && checkTask.status === 'DISPATCHED') {
-      showNotification(`🚀 Задача ${checkTask.id} (${checkTask.priority}) запущена! Инженеры выехали на стоянку ${checkTask.standLabel}.`);
+      showNotification(`Задача ${checkTask.id} (${checkTask.priority}) запущена! Инженеры выехали на стоянку ${checkTask.standLabel}.`);
     } else {
-      showNotification(`⏳ Задача ${newTask.id} (${newTask.priority}) поставлена в Приоритетную Очередь (Ожидание кадров).`);
+      showNotification(`Задача ${newTask.id} (${newTask.priority}) поставлена в Приоритетную Очередь (Ожидание кадров).`);
     }
   }, [drainQueueWithFreeWorkers, showNotification]);
 
@@ -902,7 +1034,7 @@ export function useSimulationEngine(
     tasksRef.current = remaining;
     setTasks(remaining);
 
-    showNotification(`🗑️ Задача ${taskId} отменена.`);
+    showNotification(`Задача ${taskId} отменена.`);
     setTimeout(() => drainQueueWithFreeWorkers(), 50);
   }, [drainQueueWithFreeWorkers, showNotification]);
 
@@ -913,13 +1045,13 @@ export function useSimulationEngine(
     tasksRef.current = nextTasks;
     setTasks(nextTasks);
 
-    showNotification(`⚡ Задача ${taskId} повышена до Высшего Приоритета AOG!`);
+    showNotification(`Задача ${taskId} повышена до Высшего Приоритета AOG!`);
     drainQueueWithFreeWorkers();
   }, [drainQueueWithFreeWorkers, showNotification]);
 
   const triggerStressTest = useCallback(() => {
     if (activeStands.length === 0) {
-      showNotification('⚠️ Стресс-тест невозможен: на полигоне нет стоянок.');
+      showNotification('Стресс-тест невозможен: на полигоне нет стоянок.');
       return;
     }
 
@@ -966,7 +1098,7 @@ export function useSimulationEngine(
     syncHistoricalTasks(combinedTasks);
 
     drainQueueWithFreeWorkers();
-    showNotification(`💥 СТРЕСС-ТЕСТ: Сгенерировано ${newTasks.length} вызовов на ${activeStands.length} стоянках! Персонал выехал по приоритету AOG > URGENT > ROUTINE.`);
+    showNotification(`СТРЕСС-ТЕСТ: Сгенерировано ${newTasks.length} вызовов на ${activeStands.length} стоянках! Персонал выехал по приоритету AOG > URGENT > ROUTINE.`);
   }, [drainQueueWithFreeWorkers, showNotification]);
 
   const applyShiftConfig = useCallback((b1: number, b2: number, catA: number, vehicles: number) => {
@@ -997,7 +1129,7 @@ export function useSimulationEngine(
     setRoiMetrics({ completedCount: 0, systemEtaSumMinutes: 0, intuitiveEtaSumMinutes: 0 });
     simClockRef.current = 0;
     setSimClockSec(0);
-    showNotification(`🔄 Смена пересчитана! ${b1 + b2 + catA} инженеров и ${vehicles} авто распределены по базам ПТО.`);
+    showNotification(`Смена пересчитана! ${b1 + b2 + catA} инженеров и ${vehicles} авто распределены по базам ПТО.`);
   }, [isCustomMode, customElements, activeFacilities, activeStands, drainQueueWithFreeWorkers, showNotification]);
 
   const enqueueAutoTask = useCallback((
@@ -1061,7 +1193,7 @@ export function useSimulationEngine(
     isStressTestActiveRef.current = false;
     setIsStressTestActive(false);
     resetWeatherOverrides();
-    if (showToast) showNotification(`🧹 Сброс: ${b1 + b2 + catA} инженеров на базах ПТО, все вызовы очищены.`);
+    if (showToast) showNotification(`Сброс: ${b1 + b2 + catA} инженеров на базах ПТО, все вызовы очищены.`);
   }, [
     showNotification,
     isCustomMode,
@@ -1070,6 +1202,22 @@ export function useSimulationEngine(
     activeFacilities,
     activeStands
   ]);
+
+  // Схема полигона изменена в редакторе: прежние позиции, маршруты и вызовы
+  // относятся к старой схеме, поэтому смена расставляется заново.
+  const layoutRef = useRef({ customElements, customConnections });
+  useEffect(() => {
+    if (layoutRef.current.customElements === customElements && layoutRef.current.customConnections === customConnections) return;
+    layoutRef.current = { customElements, customConnections };
+    modeSnapshotsRef.current.CUSTOM = undefined;
+    if (airfieldMode === 'CUSTOM') {
+      resetShiftToOptimal(false);
+      setArchivedTasks([]);
+      setActiveScenarioName('Оперативный план');
+      showNotification('Схема полигона применена: смена расставлена по базам.');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [customElements, customConnections, airfieldMode]);
 
   const syncHistoricalTasks = useCallback((tasksToSync: OtoTask[]) => {
     if (tasksToSync.length === 0) return;
@@ -1112,11 +1260,11 @@ export function useSimulationEngine(
   }, []);
 
   const SCENARIO_NAMES: Record<string, string> = {
-    standard: 'Стандартный день',
+    standard: 'Базовый вызов',
     series: 'Серия вызовов',
     peak: 'Час пик (10 бортов)',
-    hellish: '🔥 Стресс-тест (3–5)',
-    aog: 'Срочный AOG-перехват',
+    hellish: 'Экстремальная нагрузка',
+    aog: 'Перехват AOG',
     deficit: 'Кадровый дефицит',
     snow: 'Снегопад',
     remote: 'Удалённые стоянки',
@@ -1162,7 +1310,7 @@ export function useSimulationEngine(
         isStressTestActiveRef.current = true;
         setIsStressTestActive(true);
         triggerStressTest();
-        showNotification(`🔥 ПОСТЕПЕННЫЙ СТРЕСС-ТЕСТ: Симулятор автоматически поддерживает задачи в очереди с реалистичными интервалами!`);
+        showNotification(`ПОСТЕПЕННЫЙ СТРЕСС-ТЕСТ: Симулятор автоматически поддерживает задачи в очереди с реалистичными интервалами!`);
         break;
       }
       case 'peak':
@@ -1178,7 +1326,7 @@ export function useSimulationEngine(
         setTimeout(() => enqueueAutoTask(getStandId(1, 'STAND_D18'), 'B2', 'AOG', 'ATA34'), 2000);
         setTimeout(() => enqueueAutoTask(getStandId(2, 'STAND_F45'), 'B1', 'URGENT', 'ATA72'), 4500);
         setTimeout(() => enqueueAutoTask(getStandId(3, 'STAND_105'), 'B2', 'URGENT', 'ATA24'), 7000);
-        showNotification(`⚠️ Сценарий «Кадровый дефицит»: 4 инженера на волну вызовов.`);
+        showNotification(`Сценарий «Кадровый дефицит»: 4 инженера на волну вызовов.`);
         break;
       }
       case 'series': {
@@ -1186,26 +1334,26 @@ export function useSimulationEngine(
         setTimeout(() => enqueueAutoTask(getStandId(1, 'STAND_B14'), 'B1', 'ROUTINE', 'ATA32'), 3000);
         setTimeout(() => enqueueAutoTask(getStandId(2, 'STAND_C21'), 'B2', 'ROUTINE', 'ATA24'), 6000);
         setTimeout(() => enqueueAutoTask(getStandId(3, 'STAND_C25'), 'B2', 'ROUTINE', 'ATA34'), 9000);
-        showNotification(`📋 Сценарий «Серия вызовов»: 4 плановых вызова с реалистичным интервалом.`);
+        showNotification(`Сценарий «Серия вызовов»: 4 плановых вызова с реалистичным интервалом.`);
         break;
       }
       case 'aog': {
         enqueueAutoTask(getStandId(0, 'STAND_C25'), 'B2', 'ROUTINE', 'ATA34');
         setTimeout(() => enqueueAutoTask(getStandId(1, 'STAND_D18'), 'B1', 'AOG', 'ATA72'), 3500);
         setTimeout(() => enqueueAutoTask(getStandId(2, 'STAND_F45'), 'A', 'AOG', 'ATA49'), 7000);
-        showNotification(`⚡ Сценарий «AOG»: рутинный вызов + срочные AOG сверху.`);
+        showNotification(`Сценарий «AOG»: рутинный вызов + срочные AOG сверху.`);
         break;
       }
       case 'remote': {
         enqueueAutoTask(getStandId(activeStands.length - 1, 'STAND_105'), 'B1', 'URGENT', 'ATA32');
         setTimeout(() => enqueueAutoTask(getStandId(activeStands.length - 2, 'STAND_201'), 'B2', 'URGENT', 'ATA24'), 3000);
         setTimeout(() => enqueueAutoTask(getStandId(activeStands.length - 3, 'STAND_204'), 'B1', 'ROUTINE', 'ATA32'), 6000);
-        showNotification(`🗺️ Сценарий «Удалённые стоянки»: вызовы в дальние зоны.`);
+        showNotification(`Сценарий «Удалённые стоянки»: вызовы в дальние зоны.`);
         break;
       }
       case 'aogDefect': {
         enqueueAutoTask(getStandId(0, 'STAND_D18'), 'B1', 'AOG', 'ATA32');
-        showNotification(`🩸 Сценарий «AOG-дефект»: утечка гидравлики → квалификация B1.`);
+        showNotification(`Сценарий «AOG-дефект»: утечка гидравлики → квалификация B1.`);
         break;
       }
       case 'snow': {
@@ -1214,12 +1362,12 @@ export function useSimulationEngine(
         scenarioWeatherRef.current = true;
         enqueueAutoTask(getStandId(0, 'STAND_C21'), 'B2', 'URGENT', 'ATA24');
         setTimeout(() => enqueueAutoTask(getStandId(1, 'STAND_E38'), 'B1', 'URGENT', 'ATA32'), 3000);
-        showNotification(`❄️ Сценарий «Снегопад»: скорость пешком 3.5 км/ч, авто 12 км/ч. ETA вызовов выросли.`);
+        showNotification(`Сценарий «Снегопад»: скорость пешком 3.5 км/ч, авто 12 км/ч. ETA вызовов выросли.`);
         break;
       }
       case 'slaBreach': {
         enqueueAutoTask(getStandId(activeStands.length - 1, 'STAND_D24'), 'B2', 'AOG', 'ATA24');
-        showNotification(`🚨 CRITICAL_SLA_ALERT: вызов на удаленную стоянку, превышение SLA!`);
+        showNotification(`CRITICAL_SLA_ALERT: вызов на удаленную стоянку, превышение SLA!`);
         break;
       }
       case 'reset': {
@@ -1273,7 +1421,7 @@ export function useSimulationEngine(
       ? calculateModularWorkerEta(worker, stand, customElements, customConnections)
       : calculateWorkerToStandEta(worker, stand);
     if (!Number.isFinite(member.etaMinutes) || member.waypoints.length === 0) {
-      showNotification(`⚠️ Для задачи ${task.id} нет доступного маршрута до ${task.standLabel}.`);
+      showNotification(`Для задачи ${task.id} нет доступного маршрута до ${task.standLabel}.`);
       return;
     }
     const nextWorker = {
@@ -1333,6 +1481,10 @@ export function useSimulationEngine(
     runAlgorithmBenchmark: runAlgorithmBenchmarkNow,
     previewDispatch,
     activeStands,
-    activeFacilities
+    activeFacilities,
+    crewNotifications,
+    respondToNotification,
+    manualAckWorkerId,
+    setManualAckWorkerId
   };
 }

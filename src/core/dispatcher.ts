@@ -533,7 +533,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
           if (dispatchedTasks[q.id]) continue;
           dispatchedTasks[q.id] = { ...q, reservedWorkerId: cand.w.id };
           if (!reservation.has(q.id)) {
-            notifications.push(`⏳ Задача ${q.id} (${q.priority}) зарезервирована за ${cand.w.name} — закончит ТО и выедет сразу, не возвращаясь в базу.`);
+            notifications.push(`Задача ${q.id} (${q.priority}) зарезервирована за ${cand.w.name} — закончит ТО и выедет сразу, не возвращаясь в базу.`);
           }
           continue;
         }
@@ -726,7 +726,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
           intuitiveDistanceMeters: comparison?.intuitiveDistanceMeters,
           reservedWorkerId: undefined
         };
-        notifications.push(`👷 Бригада собрана: ${crew.map(c => `${c.workerName} (Cat ${c.categoryCode}, ${c.etaMinutes} мин)`).join(' + ')} → ${q.standLabel} (max ETA ${maxEta} мин).`);
+        notifications.push(`Бригада собрана: ${crew.map(c => `${c.workerName} (Cat ${c.categoryCode}, ${c.etaMinutes} мин)`).join(' + ')} → ${q.standLabel} (max ETA ${maxEta} мин).`);
       }
     }
   }
@@ -816,7 +816,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       elapsedTransitSec: 0,
       reservedWorkerId: undefined
     };
-    notifications.push(`🔁 Задача ${task.id} перекинута на ${bestFree.name} — он ближе к стоянке, чем ${slowestMember.workerName}.`);
+    notifications.push(`Задача ${task.id} перекинута на ${bestFree.name} — он ближе к стоянке, чем ${slowestMember.workerName}.`);
   }
 
   // ---- Step 4: priority preemption / cascade reassignment ----
@@ -932,7 +932,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       reservedWorkerId: undefined
     };
 
-    notifications.push(`⚠️ КАСКАДНОЕ ПЕРЕНАЗНАЧЕНИЕ: ${worker.name} снят с ${lowTask.id} и направлен на ${highTask.standLabel} (${highTask.aircraftType}) — критический вызов ${highTask.id}.`);
+    notifications.push(`КАСКАДНОЕ ПЕРЕНАЗНАЧЕНИЕ: ${worker.name} снят с ${lowTask.id} и направлен на ${highTask.standLabel} (${highTask.aircraftType}) — критический вызов ${highTask.id}.`);
   }
 
   // ---- Step 5: proactive hot-standby repositioning ----
@@ -1008,7 +1008,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
         currentSegmentIndex: 0
       };
       repositioned++;
-      notifications.push(`🧭 Предиктивная расстановка: ${mover.name} передислоцирован к стоянке ${worstStand.label} — зона без прикрытия.`);
+      notifications.push(`Предиктивная расстановка: ${mover.name} передислоцирован к стоянке ${worstStand.label} — зона без прикрытия.`);
     }
   }
 
@@ -1039,7 +1039,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       if (rw && rw.status === 'WORKING_ON_SITE') {
         const active = tasks.find(t => t.id === rw.currentTaskId && t.status === 'WORKING');
         const remaining = active ? Math.max(0, ((active.targetWorkSec || 120) - (active.elapsedWorkSec || 0)) / 60) : 0;
-        waitingReasons[q.id] = `⏳ Резерв: ${rw.name} завершает ТО (≈${Math.ceil(remaining)} мин) и выедет сразу, без возврата на базу.`;
+        waitingReasons[q.id] = `Резерв: ${rw.name} завершает ТО (≈${Math.ceil(remaining)} мин) и выедет сразу, без возврата на базу.`;
         continue;
       }
     }
@@ -1068,8 +1068,8 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       }
     }
     waitingReasons[q.id] = missing.length > 0
-      ? `⏳ Ждём бригаду: ${missing.join('; ')}.`
-      : '⏳ Ожидание: все свободные специалисты нужных категорий уже задействованы на других вызовах.';
+      ? `Ждём бригаду: ${missing.join('; ')}.`
+      : 'Ожидание: все свободные специалисты нужных категорий уже задействованы на других вызовах.';
   }
 
   // ---- Step 7: аудит одиночных назначений ----

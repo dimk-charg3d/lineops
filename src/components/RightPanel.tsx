@@ -1,131 +1,134 @@
 /**
  * ============================================================================
- * ПРАВАЯ ОПЕРАТИВНАЯ ПАНЕЛЬ ДИСПЕТЧЕРА (RIGHT PANEL)
+ * РАБОЧАЯ ПАНЕЛЬ ДИСПЕТЧЕРА (RIGHT PANEL)
  * ----------------------------------------------------------------------------
- * Основная интерактивная рабочая панель:
- * - Монитор активного сценария: карточки текущих задач, статус движения бригады,
- *   индикатор физического прогресса пути (0-100%), таймеры SLA.
- * - Ручное переназначение (Manual Override): возможность вручную закрепить
- *   специалиста за дефектом в обход автоматического алгоритма.
- * - Создание новой заявки: выбор стоянки, дефекта по главе ATA, приоритета.
- * - Архив выполненных задач: история обслуженных бортов с расчетом времени.
+ * Три вкладки — три вопроса диспетчера:
+ *   «Вызовы»      — что сейчас происходит: очередь, бригады в пути и на борту,
+ *                   запас по регламенту 15 минут, обоснование каждого назначения.
+ *   «Новый вызов» — зафиксировать вызов экипажа: стоянка + неисправность.
+ *                   Предложение считает то же ядро, что и реальное назначение.
+ *   «Смена»       — кто где: статус, квалификация и транспорт каждого сотрудника,
+ *                   остаток машин на автопарках, дефицит квалификаций.
  * ============================================================================
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
-import { OtoTask, TaskCrewMember, Worker, ThemeMode, Stand, AirportElement, AirportConnection } from '../types';
-import { SVO_STANDS, DEFECT_TYPES, CrewRequirement } from '../constants';
-import { findNearestFreeWorkerOfExactCategory, findNearestFreeCustomWorker } from '../services';
+import React, { useEffect, useMemo, useState } from 'react';
+import { OtoTask, TaskCrewMember, Worker, Stand, CrewNotification, DispatchStat, CategoryCode, TaskPriority } from '../types';
+import { DEFECT_TYPES, CrewRequirement } from '../constants';
+import { buildPredictiveLoadInsights, getVehiclePool } from '../services';
 import { calculateTaskTransitProgressPct, formatCompletedTaskDuration } from '../utils';
-import { Wrench, Rocket, MapPin, Users, ChevronRight, ChevronLeft, Zap, Target, CheckCircle2, ChevronDown, Activity, Clock, Archive, UserRoundCheck } from 'lucide-react';
+import { formatSimClock } from '../utils/time';
+import { ChevronDown, Send, MessageSquare, X, Car, Footprints, AlertTriangle, CheckCircle2, Pencil } from 'lucide-react';
 
-/** Свойства правой оперативной панели */
+export type PanelTab = 'CALLS' | 'NEW' | 'SHIFT';
+
 interface RightPanelProps {
-
+  tab: PanelTab;
+  onTabChange: (tab: PanelTab) => void;
   selectedStandId: string | null;
   onSelectStand: (standId: string) => void;
+  stands: Stand[];
   workers: Worker[];
   tasks: OtoTask[];
+  dispatchStats: DispatchStat[];
+  crewNotifications: CrewNotification[];
+  simClockSec: number;
   onLaunchTask: (task: OtoTask) => void;
-  onManualAssign?: (taskId: string, workerId: string) => void;
   onTriggerSlaAlert: (task: OtoTask) => void;
-  onNotify: (msg: string) => void;
-  activeTaskForStand?: OtoTask | null;
-  theme: ThemeMode;
-  trackedWorkerId?: string | null;
-  onTrackWorker?: (workerId: string) => void;
-  activeScenarioName?: string;
-  archivedTasks?: OtoTask[];
-  stands?: Stand[];
-  customElements?: AirportElement[];
-  customConnections?: AirportConnection[];
+  onManualAssign: (taskId: string, workerId: string) => void;
+  onCancelTask: (taskId: string) => void;
+  onOpenPhone: (workerId: string) => void;
+  onEditWorker: (worker: Worker) => void;
+  onRunScenario: (scenarioId: string) => void;
+  activeScenarioName: string;
   /** Предложение ядра назначения для черновика заявки (без изменения состояния) */
-  previewDispatch?: (task: OtoTask) => { crew: TaskCrewMember[]; waitingReason?: string };
+  previewDispatch: (task: OtoTask) => { crew: TaskCrewMember[]; waitingReason?: string };
 }
 
 const SLA_LIMIT = 15.0;
 
+const PRIORITY_LABEL: Record<TaskPriority, string> = { AOG: 'AOG', URGENT: 'Срочный', ROUTINE: 'Плановый' };
+const PRIORITY_TAG: Record<TaskPriority, string> = { AOG: 'ui-tag-danger', URGENT: 'ui-tag-warn', ROUTINE: '' };
+const PRIORITY_RANK: Record<TaskPriority, number> = { AOG: 0, URGENT: 1, ROUTINE: 2 };
+
+const CATEGORY_NAME: Record<CategoryCode, string> = {
+  B1: 'планер и двигатели',
+  B2: 'авионика',
+  A: 'линейный техник'
+};
+
+const WORKER_STATUS: Record<Worker['status'], { label: string; color: string }> = {
+  FREE_STATIONARY: { label: 'Свободен, на базе', color: 'var(--ok)' },
+  FREE_PATROLLING: { label: 'Свободен, на перроне', color: 'var(--ok)' },
+  BOARDING_VEHICLE: { label: 'Садится в машину', color: 'var(--accent)' },
+  IN_TRANSIT: { label: 'В пути на вызов', color: 'var(--accent)' },
+  WORKING_ON_SITE: { label: 'Работает на борту', color: 'var(--warn)' },
+  RETURNING_TO_BASE: { label: 'Возвращается', color: 'var(--text-3)' }
+};
+
+const shortStand = (label: string) => label.replace(/^Стоянка\s*/i, '');
+const shortAircraft = (type: string) => type.split(' (')[0];
+const cleanLabel = (label: string) => label.replace(/^[^\p{L}\p{N}]+/u, '').trim();
+const fmtMin = (m: number) => `${(Math.round(m * 10) / 10).toFixed(1)} мин`;
+const crewText = (reqs: CrewRequirement[]) => reqs.map(r => (r.count > 1 ? `${r.count}×${r.categoryCode}` : r.categoryCode)).join(' + ');
+const isAogDefect = (id: string) => id === 'ATA72' || id === 'ATA49';
+
+const VehicleIcon: React.FC<{ member: TaskCrewMember }> = ({ member }) =>
+  member.vehicle === 'APRON_VEHICLE' || member.viaParkingId
+    ? <Car className="w-3.5 h-3.5 shrink-0" />
+    : <Footprints className="w-3.5 h-3.5 shrink-0" />;
+
 export const RightPanel = React.memo<RightPanelProps>(({
+  tab,
+  onTabChange,
   selectedStandId,
   onSelectStand,
+  stands,
   workers,
   tasks,
+  dispatchStats,
+  crewNotifications,
+  simClockSec,
   onLaunchTask,
-  onManualAssign,
   onTriggerSlaAlert,
-  onNotify,
-  activeTaskForStand,
-  theme,
-  trackedWorkerId,
-  onTrackWorker,
-  activeScenarioName = 'Оперативный план',
-  archivedTasks = [],
-  stands,
-  customElements = [],
-  customConnections = [],
+  onManualAssign,
+  onCancelTask,
+  onOpenPhone,
+  onEditWorker,
+  onRunScenario,
+  activeScenarioName,
   previewDispatch
 }) => {
-  const isCustomMode = customElements.length > 0;
-  const availableStands = useMemo(() => (stands && stands.length > 0) ? stands : SVO_STANDS, [stands]);
-  const [isCollapsed, setIsCollapsed] = useState(true);
-  const [panelMode, setPanelMode] = useState<'SCENARIO_MONITOR' | 'ARCHIVE' | 'CREATE'>('SCENARIO_MONITOR');
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
-  const [isArchiveOpen, setIsArchiveOpen] = useState(false);
+  const [showCompleted, setShowCompleted] = useState(false);
   const [manualWorkerByTask, setManualWorkerByTask] = useState<Record<string, string>>({});
-  // Время отправки уведомления бригаде по задаче (имитация корпоративного мессенджера)
-  const [notifiedAt, setNotifiedAt] = useState<Record<string, string>>({});
-  const notificationText = (task: OtoTask, member: TaskCrewMember) =>
-    `вызов ОТО, ${task.standLabel.replace(/^Стоянка\s*/i, 'стоянка ')}, ${task.aircraftType.split(' (')[0]}, ${task.defectLabel || task.categoryLabel}. ` +
-    `Маршрут ${member.etaMinutes} мин (${member.vehicleLabel.replace(/^\S+\s/, '')}). Приступить к перемещению? [Принял]`;
-
-  // Auto-open panel when a scenario is launched or tasks are active
-  useEffect(() => {
-    if (tasks.length > 0 || (activeScenarioName && activeScenarioName !== 'Оперативный план')) {
-      setIsCollapsed(false);
-    }
-  }, [tasks.length, activeScenarioName]);
-
-  const [standId, setStandId] = useState<string>(selectedStandId || availableStands[0]?.id || SVO_STANDS[0].id);
   const [defectId, setDefectId] = useState<string>('');
+  const [shiftFilter, setShiftFilter] = useState<'ALL' | CategoryCode>('ALL');
 
+  const workerById = useMemo(() => new Map(workers.map(w => [w.id, w])), [workers]);
+  const currentStand = stands.find(s => s.id === selectedStandId) || stands[0];
   const selectedDefect = DEFECT_TYPES.find(d => d.id === defectId);
-  const currentStand = availableStands.find(s => s.id === standId) || availableStands[0] || SVO_STANDS[0];
+  const priorityForDefect: TaskPriority = selectedDefect && isAogDefect(selectedDefect.id) ? 'AOG' : 'URGENT';
 
-  // Sync selected stand
-  useEffect(() => {
-    if (selectedStandId) {
-      setStandId(selectedStandId);
-    }
-  }, [selectedStandId]);
+  const queued = useMemo(
+    () => tasks.filter(t => t.status === 'QUEUED').sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]),
+    [tasks]
+  );
+  const active = useMemo(() => tasks.filter(t => t.status === 'DISPATCHED' || t.status === 'WORKING'), [tasks]);
+  const completed = useMemo(() => tasks.filter(t => t.status === 'COMPLETED'), [tasks]);
 
-  // Реагируем только на смену набора задач или выбранной стоянки, а не на каждый
-  // тик симуляции (объекты задач обновляются ~10 раз в секунду) — иначе вкладка
-  // «Новое» мгновенно сбрасывалась обратно в мониторинг.
+  // Раскрываем карточку вызова, когда диспетчер выбрал его стоянку на карте
   const taskIdsKey = tasks.map(t => t.id).join('|');
-  const activeTaskIdForStand = activeTaskForStand?.id;
   useEffect(() => {
-    if (tasks.length > 0) {
-      if (activeTaskIdForStand) {
-        setExpandedTaskId(activeTaskIdForStand);
-        if (panelMode !== 'ARCHIVE') setPanelMode('SCENARIO_MONITOR');
-      } else if (!expandedTaskId || !tasks.some(t => t.id === expandedTaskId)) {
-        setExpandedTaskId(tasks[0].id);
-        if (panelMode !== 'ARCHIVE') setPanelMode('SCENARIO_MONITOR');
-      }
-    } else if (archivedTasks.length === 0) {
-      setPanelMode('CREATE');
-    }
+    const onStand = tasks.find(t => t.status !== 'COMPLETED' && t.standId === selectedStandId);
+    if (onStand) setExpandedTaskId(onStand.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [taskIdsKey, activeTaskIdForStand, archivedTasks.length]);
+  }, [selectedStandId, taskIdsKey]);
 
-  const priorityForDefect = selectedDefect && (selectedDefect.id === 'ATA72' || selectedDefect.id === 'ATA49') ? 'AOG' as const : 'URGENT' as const;
-
-  // Предложение считает то же ядро назначения, что и реальная отправка,
-  // поэтому диспетчер видит ровно тех сотрудников, которые будут назначены.
-  const preview = useMemo(() => {
-    if (!selectedDefect || !previewDispatch) return null;
-    return previewDispatch({
-      id: 'DRAFT',
+  const buildDraft = (id: string): OtoTask | null => {
+    if (!selectedDefect || !currentStand) return null;
+    return {
+      id,
       standId: currentStand.id,
       standLabel: `Стоянка ${currentStand.label}`,
       aircraftType: currentStand.aircraftType,
@@ -140,679 +143,502 @@ export const RightPanel = React.memo<RightPanelProps>(({
       maxEtaMinutes: 0,
       withinSla: true,
       slaLimitMinutes: SLA_LIMIT,
-      createdAt: '',
-      elapsedWorkSec: 0,
-      targetWorkSec: 40
-    });
-  }, [selectedDefect, currentStand, workers, tasks, previewDispatch, priorityForDefect]);
-
-  const autoCrew: TaskCrewMember[] = useMemo(() => {
-    if (!selectedDefect) return [];
-    if (preview) return preview.crew;
-    const used = new Set<string>();
-    const members: TaskCrewMember[] = [];
-    for (const req of selectedDefect.requiredCrew as CrewRequirement[]) {
-      for (let i = 0; i < req.count; i++) {
-        const m = isCustomMode
-          ? findNearestFreeCustomWorker(
-              req.categoryCode, currentStand, workers, used,
-              customElements, customConnections
-            )
-          : findNearestFreeWorkerOfExactCategory(
-              req.categoryCode, currentStand, workers, used
-            );
-        if (!m) break;
-        used.add(m.workerId);
-        members.push(m);
-      }
-    }
-    return members;
-  }, [selectedDefect, currentStand, workers, isCustomMode, customElements, customConnections, preview]);
-
-  const crew: TaskCrewMember[] = autoCrew;
-  const maxEtaMinutes = crew.length ? Math.max(...crew.map(m => m.etaMinutes)) : 0;
-  const withinSla = crew.length > 0 && maxEtaMinutes <= SLA_LIMIT;
-
-  const handleLaunch = () => {
-    if (!selectedDefect) {
-      onNotify('⚠️ Выберите тип неисправности.');
-      return;
-    }
-    const newTask: OtoTask = {
-      id: `TASK-${Date.now().toString().slice(-5)}`,
-      standId: currentStand.id,
-      standLabel: `Стоянка ${currentStand.label}`,
-      aircraftType: currentStand.aircraftType,
-      categoryCode: selectedDefect.categoryCode,
-      categoryLabel: selectedDefect.ataLabel,
-      defectLabel: selectedDefect.name,
-      priority: priorityForDefect,
-      status: 'QUEUED',
-      requiredCrew: selectedDefect.requiredCrew as CrewRequirement[],
-      // С ядром — бригаду назначит сам диспетчер (с аудитом); без него — предпросмотр
-      crew: previewDispatch ? [] : crew,
-      arrivedCount: 0,
-      maxEtaMinutes: maxEtaMinutes,
-      withinSla: withinSla,
-      slaLimitMinutes: SLA_LIMIT,
       createdAt: new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }),
       elapsedWorkSec: 0,
       targetWorkSec: 40
     };
-
-    if (!withinSla) {
-      onTriggerSlaAlert(newTask);
-    } else {
-      onLaunchTask(newTask);
-      setExpandedTaskId(newTask.id);
-      setPanelMode('SCENARIO_MONITOR');
-      onNotify(`🚀 Вызов на стоянку ${currentStand.label}`);
-    }
   };
 
-  const cardStyle = theme === 'dark'
-    ? 'bg-[#0b1017]/95 border-[#1e2a3a] text-gray-200 backdrop-blur-md shadow-2xl'
-    : 'bg-white/95 border-slate-200 text-slate-900 backdrop-blur-md shadow-xl';
+  // Предложение считает то же ядро назначения, что и реальная отправка
+  const preview = useMemo(() => {
+    if (tab !== 'NEW') return null;
+    const draft = buildDraft('DRAFT');
+    return draft ? previewDispatch(draft) : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, defectId, currentStand?.id, taskIdsKey, workers.length, Math.floor(simClockSec / 2), previewDispatch]);
 
-  if (isCollapsed) {
+  const previewCrew = preview?.crew || [];
+  const previewEta = previewCrew.length ? Math.max(...previewCrew.map(m => m.etaMinutes)) : 0;
+  const previewWithinSla = previewCrew.length > 0 && previewEta <= SLA_LIMIT;
+
+  const handleLaunch = () => {
+    const task = buildDraft(`TASK-${Date.now().toString().slice(-5)}`);
+    if (!task) return;
+    task.maxEtaMinutes = previewEta;
+    task.withinSla = previewWithinSla || previewCrew.length === 0;
+    if (previewCrew.length > 0 && !previewWithinSla) {
+      onTriggerSlaAlert(task);
+    } else {
+      onLaunchTask(task);
+      setExpandedTaskId(task.id);
+    }
+    setDefectId('');
+    onTabChange('CALLS');
+  };
+
+  // ---------------------------------------------------------------------------
+  // Карточка вызова
+  // ---------------------------------------------------------------------------
+  const renderTask = (task: OtoTask) => {
+    const isExpanded = expandedTaskId === task.id;
+    const isCompleted = task.status === 'COMPLETED';
+    const stat = dispatchStats.find(s => s.taskId === task.id);
+    const notes = crewNotifications.filter(n => n.taskId === task.id && task.crew.some(m => m.workerId === n.workerId) && n.status !== 'CANCELLED');
+    const awaiting = task.status === 'DISPATCHED' && task.crew.some(m => workerById.get(m.workerId)?.awaitingAck);
+    const departSec = notes.filter(n => n.status === 'ACCEPTED' && n.respondedAtSimSec != null)
+      .reduce((max, n) => Math.max(max, n.respondedAtSimSec as number), -1);
+
+    const queueMin = (task.elapsedQueueSec || 0) / 60;
+    const slaRemaining = SLA_LIMIT - queueMin - (task.maxEtaMinutes || 0);
+    const slaState = slaRemaining <= 0 ? 'breach' : slaRemaining <= 5 ? 'warning' : 'ok';
+    const slaColor = slaState === 'breach' ? 'var(--danger)' : slaState === 'warning' ? 'var(--warn)' : 'var(--ok)';
+
+    const transitPct = calculateTaskTransitProgressPct(task, workers);
+    const workPct = Math.min(100, Math.floor(((task.elapsedWorkSec || 0) / (task.targetWorkSec || 40)) * 100));
+
+    let statusText: string;
+    let barPct = 0;
+    let barColor = 'var(--accent)';
+    if (task.status === 'QUEUED') {
+      statusText = 'В очереди';
+    } else if (awaiting) {
+      statusText = 'Уведомление отправлено, ждем подтверждения';
+      barColor = 'var(--warn)';
+    } else if (task.status === 'DISPATCHED') {
+      statusText = `Бригада в пути · ${transitPct}%`;
+      barPct = transitPct;
+    } else if (task.status === 'WORKING') {
+      statusText = `Работы на борту · ${workPct}%`;
+      barPct = workPct;
+      barColor = 'var(--ok)';
+    } else {
+      statusText = `Завершен за ${formatCompletedTaskDuration(task)}`;
+    }
+
+    const requiredSlots = task.requiredCrew?.reduce((sum, r) => sum + r.count, 0) || 1;
+    const manualCandidates = task.status === 'QUEUED' && requiredSlots === 1
+      ? workers.filter(w =>
+          w.categoryCode === task.categoryCode &&
+          (w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING') &&
+          !(w.unavailableUntilSimSec && w.unavailableUntilSimSec > simClockSec))
+      : [];
+
     return (
-      <div className="absolute right-4 top-4 z-20 flex flex-col items-center">
+      <div
+        key={task.id}
+        className="ui-card overflow-hidden"
+        style={{
+          borderColor: !isCompleted && slaState === 'breach' ? 'var(--danger)' : isExpanded ? 'var(--border-strong)' : undefined,
+          opacity: isCompleted ? 0.8 : 1
+        }}
+      >
         <button
-          onClick={() => setIsCollapsed(false)}
-          className={`p-3 rounded-2xl border font-mono text-xs font-bold transition-all shadow-xl flex items-center space-x-2 cursor-pointer ${
-            theme === 'dark'
-              ? 'bg-[#121820]/90 hover:bg-[#1a2330] border-[#263345] text-sky-400'
-              : 'bg-white hover:bg-slate-100 border-slate-300 text-sky-600'
-          }`}
-          title="Развернуть панель сценариев"
+          className="w-full text-left p-3 cursor-pointer"
+          onClick={() => {
+            setExpandedTaskId(prev => (prev === task.id ? null : task.id));
+            onSelectStand(task.standId);
+          }}
+          aria-expanded={isExpanded}
         >
-          <ChevronLeft className="w-4 h-4" />
-          <Wrench className="w-4 h-4" />
-          <span className="font-bold">ЦУП ОТО</span>
-        </button>
-      </div>
-    );
-  }
-
-  // Helper for timestamps
-  const getTaskTimestamps = (t: OtoTask) => {
-    const startTime = t.createdAt || '14:00';
-    const etaText = `${t.maxEtaMinutes || 12} мин`;
-    
-    let endTimeText = 'В процессе';
-    if (t.status === 'COMPLETED') {
-      endTimeText = `Завершено за ${formatCompletedTaskDuration(t)}`;
-    } else {
-      const parts = startTime.split(':');
-      if (parts.length >= 2) {
-        const startMin = parseInt(parts[0]) * 60 + parseInt(parts[1]);
-        const endTotalMin = startMin + Math.ceil(t.maxEtaMinutes || 12) + 2;
-        const endH = Math.floor(endTotalMin / 60) % 24;
-        const endM = endTotalMin % 60;
-        endTimeText = `${endH.toString().padStart(2, '0')}:${endM.toString().padStart(2, '0')}`;
-      }
-    }
-
-    return { startTime, etaText, endTimeText };
-  };
-
-  return (
-    <div className={`absolute right-4 top-3 bottom-20 max-h-[calc(100vh-7rem)] w-96 z-30 flex flex-col rounded-2xl border transition-all overflow-hidden font-mono ${cardStyle}`}>
-      {/* Panel Header */}
-      <div className="p-3 border-b flex items-center justify-between border-slate-200 dark:border-[#1e2a3a] bg-slate-100/50 dark:bg-[#121820]/50 shrink-0">
-        <div className="flex items-center space-x-2">
-          <div className="p-1.5 rounded-lg bg-sky-500/20 text-sky-400">
-            <Wrench className="w-4 h-4" />
+          <div className="flex items-center gap-2">
+            <span className="num text-[17px] font-bold leading-none">{shortStand(task.standLabel)}</span>
+            <span className="text-[12px] truncate" style={{ color: 'var(--text-3)' }}>{shortAircraft(task.aircraftType)}</span>
+            <span className="flex-1" />
+            {isCompleted
+              ? <span className="ui-tag ui-tag-ok">Готово</span>
+              : <span className={`ui-tag ${PRIORITY_TAG[task.priority]}`}>{PRIORITY_LABEL[task.priority]}</span>}
+            <ChevronDown className={`w-4 h-4 transition-transform ${isExpanded ? 'rotate-180' : ''}`} style={{ color: 'var(--text-3)' }} />
           </div>
-          <span className="font-bold text-xs uppercase tracking-wider text-slate-900 dark:text-white">
-            ЦУП ОТО · SVO
-          </span>
-        </div>
-        <button
-          onClick={() => setIsCollapsed(true)}
-          className="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 text-gray-400 hover:text-white transition-colors cursor-pointer"
-        >
-          <ChevronRight className="w-4 h-4" />
-        </button>
-      </div>
 
-      {/* Mode Switcher Tabs (3 Tabs: Сценарий, Архив, Новое) */}
-      <div className="flex border-b border-slate-200 dark:border-[#1e2a3a] bg-slate-50 dark:bg-[#0c1219] p-1 gap-1 text-xs font-bold shrink-0">
-        <button
-          onClick={() => setPanelMode('SCENARIO_MONITOR')}
-          className={`flex-1 py-1.5 rounded-lg transition-all cursor-pointer flex items-center justify-center space-x-1 ${
-            panelMode === 'SCENARIO_MONITOR'
-              ? 'bg-sky-500/20 text-sky-400 border border-sky-500/40 shadow-sm'
-              : 'text-gray-400 hover:text-white'
-          }`}
-        >
-          <Activity className="w-3.5 h-3.5" />
-          <span>Сценарий ({tasks.length})</span>
-        </button>
+          <div className="mt-1.5 text-[13px] font-medium truncate">{task.defectLabel || task.categoryLabel}</div>
 
-        <button
-          onClick={() => setPanelMode('ARCHIVE')}
-          className={`flex-1 py-1.5 rounded-lg transition-all cursor-pointer flex items-center justify-center space-x-1 ${
-            panelMode === 'ARCHIVE'
-              ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 shadow-sm'
-              : 'text-gray-400 hover:text-white'
-          }`}
-        >
-          <Archive className="w-3.5 h-3.5" />
-          <span>Архив ({archivedTasks.length})</span>
-        </button>
+          <div className="mt-1.5 flex items-center justify-between gap-2 text-[12px]">
+            <span style={{ color: awaiting ? 'var(--warn)' : 'var(--text-2)' }}>{statusText}</span>
+            {!isCompleted && task.status !== 'WORKING' && task.crew.length > 0 && (
+              <span className="num shrink-0" style={{ color: slaColor }} title="Запас до регламентных 15 минут">
+                {slaState === 'breach' ? `+${fmtMin(Math.abs(slaRemaining))} сверх 15` : `запас ${fmtMin(slaRemaining)}`}
+              </span>
+            )}
+          </div>
 
-        <button
-          onClick={() => setPanelMode('CREATE')}
-          className={`flex-1 py-1.5 rounded-lg transition-all cursor-pointer flex items-center justify-center space-x-1 ${
-            panelMode === 'CREATE'
-              ? 'bg-sky-500/20 text-sky-400 border border-sky-500/40 shadow-sm'
-              : 'text-gray-400 hover:text-white'
-          }`}
-        >
-          <Rocket className="w-3.5 h-3.5" />
-          <span>➕ Новое</span>
-        </button>
-      </div>
-
-      {/* Panel Scrollable Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3 text-xs">
-        {panelMode === 'SCENARIO_MONITOR' && (
-          /* SCENARIO TASK MONITOR WITH MINIMAL SMOOTH PROGRESS BARS & GREEN COMPLETED CARDS */
-          tasks.length === 0 ? (
-            <div className="text-center py-10 text-gray-400 space-y-2">
-              <CheckCircle2 className="w-8 h-8 mx-auto text-emerald-500/60" />
-              <p className="font-bold">Нет активных вызовов в сценарии</p>
-              <p className="text-[10px] text-gray-500">Запустите сценарий или перейдите в Архив</p>
+          {(task.status === 'DISPATCHED' || task.status === 'WORKING') && (
+            <div className="ui-progress mt-2">
+              <div style={{ width: `${awaiting ? 4 : barPct}%`, background: barColor }} />
             </div>
-          ) : (
-            <div className="space-y-3 pb-4">
-              {/* Active Scenario Card Header */}
-              <div className="p-3 rounded-xl bg-gradient-to-br from-sky-900/40 to-blue-900/30 border border-sky-500/40 text-sky-200 space-y-1 shadow-md">
-                <div className="flex justify-between items-center text-[10px] font-bold text-sky-400 uppercase tracking-wider">
-                  <span>🎬 Активный сценарий</span>
-                  <span>{tasks.length} Задач</span>
-                </div>
-                <div className="font-extrabold text-sm text-white flex items-center gap-1.5">
-                  <span>{activeScenarioName}</span>
+          )}
+
+          {task.status === 'QUEUED' && task.waitingReason && (
+            <div className="mt-2 flex items-start gap-1.5 text-[12px] leading-snug" style={{ color: 'var(--warn)' }}>
+              <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+              <span>{cleanLabel(task.waitingReason)}</span>
+            </div>
+          )}
+        </button>
+
+        {isExpanded && (
+          <div className="px-3 pb-3 space-y-3 border-t" style={{ borderColor: 'var(--border)' }}>
+            {/* Хронология: вызов → убытие → прибытие */}
+            <div className="grid grid-cols-3 gap-2 pt-3 text-[12px]">
+              <div>
+                <div className="ui-label">Вызов</div>
+                <div className="num mt-0.5">{task.createdAtSimSec != null ? formatSimClock(task.createdAtSimSec) : '—'}</div>
+              </div>
+              <div>
+                <div className="ui-label">Убытие</div>
+                <div className="num mt-0.5">{departSec >= 0 ? formatSimClock(departSec) : '—'}</div>
+              </div>
+              <div>
+                <div className="ui-label">Прибытие</div>
+                <div className="num mt-0.5">
+                  {departSec >= 0 && task.crew.length > 0 ? formatSimClock(departSec + task.maxEtaMinutes * 60) : '—'}
                 </div>
               </div>
+            </div>
 
-              {/* UNIFIED LIST OF ALL TASKS IN THIS SCENARIO */}
-              <div className="space-y-2">
-                {tasks.map((task) => {
-                  const isExpanded = expandedTaskId === task.id;
-                   const isAog = task.priority === 'AOG';
-                   const isCompleted = task.status === 'COMPLETED';
-                   const slaRemaining = Math.round((SLA_LIMIT - (task.elapsedQueueSec || 0) / 60 - (task.maxEtaMinutes || 0)) * 10) / 10;
-                   const slaState = slaRemaining <= 0 ? 'breach' : slaRemaining <= 5 ? 'warning' : 'ok';
-                   const manualCandidates = task.status === 'QUEUED' && (task.requiredCrew?.reduce((sum, r) => sum + r.count, 0) || 1) === 1
-                     ? workers.filter(w => (w.categoryCode === task.categoryCode || task.categoryCode === 'A') && (w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING'))
-                     : [];
-
-                  // 1. Smooth Physical Transit Progress (Путь)
-                  const transitPct = calculateTaskTransitProgressPct(task, workers);
-
-                  // 2. Smooth Repair Progress (Ремонт)
-                  const elapsedWork = task.elapsedWorkSec || 0;
-                  const targetWork = task.targetWorkSec || 40;
-                  const repairPct = task.status === 'WORKING'
-                    ? Math.min(99, Math.floor((elapsedWork / targetWork) * 100))
-                    : isCompleted ? 100 : 0;
-
-                  // Card styling depending on state
-                   let cardBgClass = 'bg-slate-100 dark:bg-[#121820] hover:bg-slate-200 dark:hover:bg-[#1a2330] border-slate-300 dark:border-[#263345]';
-                   if (isCompleted) {
-                     cardBgClass = 'bg-emerald-600/90 hover:bg-emerald-600 border-emerald-400 text-white shadow-lg shadow-emerald-500/20';
-                   } else if (slaState === 'breach') {
-                     cardBgClass = 'bg-red-950/55 hover:bg-red-950/70 border-red-500/80 ring-1 ring-red-500/40 shadow-lg shadow-red-500/15';
-                   } else if (isExpanded) {
-                    cardBgClass = isAog
-                      ? 'bg-red-950/40 border-red-500/60 ring-1 ring-red-500/30 shadow-lg'
-                      : 'bg-sky-950/40 border-sky-500/60 ring-1 ring-sky-500/30 shadow-lg';
-                  }
-
+            {/* Бригада */}
+            {task.crew.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="ui-label">Бригада</div>
+                {task.crew.map(member => {
+                  const w = workerById.get(member.workerId);
+                  const note = notes.find(n => n.workerId === member.workerId);
+                  const ack = w?.awaitingAck
+                    ? { text: 'ждет ответа', color: 'var(--warn)' }
+                    : note?.status === 'ACCEPTED'
+                      ? { text: `принял ${formatSimClock(note.respondedAtSimSec || 0)}`, color: 'var(--ok)' }
+                      : null;
                   return (
-                    <div
-                      key={task.id}
-                      className={`rounded-xl border transition-all overflow-hidden ${cardBgClass}`}
-                    >
-                      {/* Task Header Bar (Click to Expand / Collapse) */}
+                    <div key={member.workerId} className="flex items-center gap-2 rounded-lg px-2 py-1.5" style={{ background: 'var(--surface)' }}>
+                      <span className="ui-tag ui-tag-accent num">{member.categoryCode}</span>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] font-medium truncate">{member.workerName}</div>
+                        <div className="flex items-center gap-1 text-[11.5px]" style={{ color: 'var(--text-3)' }}>
+                          <VehicleIcon member={member} />
+                          <span className="truncate">{cleanLabel(member.vehicleLabel)}</span>
+                          {ack && <span className="shrink-0" style={{ color: ack.color }}>· {ack.text}</span>}
+                        </div>
+                      </div>
+                      <span className="num text-[13px] font-semibold shrink-0" style={{ color: member.etaMinutes <= SLA_LIMIT ? 'var(--text)' : 'var(--danger)' }}>
+                        {fmtMin(member.etaMinutes)}
+                      </span>
                       <button
-                        onClick={() => {
-                          setExpandedTaskId(prev => prev === task.id ? null : task.id);
-                          onSelectStand(task.standId);
-                        }}
-                        className="w-full p-2.5 text-left flex flex-col space-y-2 cursor-pointer"
+                        className="ui-btn ui-btn-sm ui-btn-icon shrink-0"
+                        style={{ width: 28 }}
+                        onClick={() => onOpenPhone(member.workerId)}
+                        title="Открыть телефон этого сотрудника"
+                        aria-label={`Телефон: ${member.workerName}`}
                       >
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center space-x-2">
-                            <span className={`text-base font-extrabold tracking-wide ${isCompleted ? 'text-white' : 'text-sky-400'}`}>
-                              {task.standLabel.replace(/^Стоянка\s*/i, '')}
-                            </span>
-                          </div>
-                          <div className="flex items-center space-x-1.5">
-                            <span className={`px-2 py-0.5 rounded text-xs font-bold ${
-                              isCompleted
-                                ? 'bg-white/20 text-white'
-                                : isAog || slaState === 'breach' ? 'bg-red-500 text-white animate-pulse' : 'bg-sky-600 text-white'
-                            }`}>
-                              {isCompleted ? 'ГОТОВО' : task.priority}
-                            </span>
-                            <ChevronDown className={`w-4 h-4 ${isCompleted ? 'text-white' : 'text-gray-400'} transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
-                          </div>
-                        </div>
-
-                         <div className={`text-[11px] font-semibold line-clamp-1 ${isCompleted ? 'text-emerald-100' : 'text-slate-600 dark:text-gray-300'}`}>
-                           🔧 {task.defectLabel || task.categoryLabel}
-                         </div>
-
-                         {!isCompleted && (
-                           <div className={`flex items-center justify-between text-[10px] font-bold ${slaState === 'breach' ? 'text-red-400' : slaState === 'warning' ? 'text-amber-400' : 'text-emerald-400'}`}>
-                             <span>SLA</span>
-                             <span>{slaState === 'breach' ? `нарушен на ${Math.abs(slaRemaining).toFixed(1)} мин` : `${slaRemaining.toFixed(1)} мин запаса`}</span>
-                           </div>
-                         )}
-
-                        {/* LIVE SMOOTH MINIMAL PROGRESS BARS (NO CLUTTERING TEXT ABOVE) */}
-                        {!isCompleted ? (
-                          <div className="space-y-1 pt-1">
-                            {task.status === 'DISPATCHED' && (
-                              <div className="w-full h-1.5 rounded-full bg-slate-300 dark:bg-[#1e2a3a] overflow-hidden">
-                                <div
-                                  className="h-full rounded-full bg-sky-500 transition-all duration-300 shadow-sm shadow-sky-500/50"
-                                  style={{ width: `${transitPct}%` }}
-                                />
-                              </div>
-                            )}
-
-                            {task.status === 'WORKING' && (
-                              <div className="w-full h-1.5 rounded-full bg-slate-300 dark:bg-[#1e2a3a] overflow-hidden">
-                                <div
-                                  className="h-full rounded-full bg-emerald-500 transition-all duration-300 shadow-sm shadow-emerald-500/50"
-                                  style={{ width: `${repairPct}%` }}
-                                />
-                              </div>
-                            )}
-
-                            {task.status === 'QUEUED' && (
-                              <div className="w-full h-1.5 rounded-full bg-slate-300 dark:bg-[#1e2a3a] overflow-hidden">
-                                <div className="h-full rounded-full bg-amber-500/50 animate-pulse w-1/3" />
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          /* COMPLETED STATE: NO PROGRESS BAR — SOLID TIME METRIC DISPLAY */
-                          <div className="flex items-center justify-between text-xs font-bold text-white pt-1 border-t border-emerald-400/40">
-                            <span className="flex items-center gap-1">
-                              <CheckCircle2 className="w-4 h-4 text-emerald-200" /> Итоговое время:
-                            </span>
-                            <span className="text-emerald-100 bg-black/20 px-2 py-0.5 rounded-md">
-                              {formatCompletedTaskDuration(task)}
-                            </span>
-                          </div>
-                        )}
+                        <MessageSquare className="w-3.5 h-3.5" />
                       </button>
-
-                      {/* Expanded Task Details (Timestamps & Workers Buttons) */}
-                      {isExpanded && (
-                        <div className={`p-3 border-t space-y-3 animate-fadeIn ${
-                          isCompleted
-                            ? 'border-emerald-400/40 bg-emerald-700/60 text-white'
-                            : 'border-slate-200 dark:border-[#263345] bg-slate-50/50 dark:bg-[#090e15]/60'
-                        }`}>
-                          {/* Timestamps Section */}
-                          <div className={`p-2.5 rounded-lg border space-y-1 text-[11px] ${
-                            isCompleted
-                              ? 'bg-emerald-800/60 border-emerald-400/40 text-white'
-                              : 'bg-slate-100 dark:bg-[#121820] border-slate-300 dark:border-[#263345]'
-                          }`}>
-                            <div className={`text-[10px] font-bold uppercase border-b pb-1 flex items-center gap-1 ${
-                              isCompleted ? 'text-emerald-200 border-emerald-400/30' : 'text-gray-400 border-slate-200 dark:border-[#263345]'
-                            }`}>
-                              <Clock className="w-3 h-3 text-sky-400" /> Временные метки:
-                            </div>
-                            {(() => {
-                              const { startTime, etaText } = getTaskTimestamps(task);
-                              return (
-                                <div className="space-y-1 font-semibold pt-1">
-                                  <div className="flex justify-between">
-                                    <span className={isCompleted ? 'text-emerald-100' : 'text-gray-400'}>🟢 Начало:</span>
-                                    <span className="font-bold text-emerald-300">{startTime}</span>
-                                  </div>
-                                  <div className="flex justify-between">
-                                    <span className={isCompleted ? 'text-emerald-100' : 'text-gray-400'}>🚘 В пути (ETA):</span>
-                                    <span className="font-bold text-sky-300">{etaText}</span>
-                                  </div>
-                                </div>
-                              );
-                            })()}
-                          </div>
-
-                          <div className="rounded-lg border border-sky-500/25 bg-sky-500/5 p-2.5 text-[11px]">
-                            <div className="mb-1 text-[10px] font-bold uppercase text-sky-400">Почему принято это решение</div>
-                            <p className="leading-relaxed text-slate-600 dark:text-gray-300">
-                              {task.waitingReason
-                                ? task.waitingReason
-                                : task.crew.length > 0
-                                  ? `Назначены ${task.crew.map(member => `${member.workerName} (${member.categoryCode})`).join(', ')}: минимальный маршрут до стоянки с учётом квалификации и SLA.`
-                                  : 'Система подбирает полный состав бригады по регламенту задачи.'}
-                            </p>
-                          </div>
-
-                          {manualCandidates.length > 0 && onManualAssign && (
-                             <div className="p-2.5 rounded-lg border border-amber-500/30 bg-amber-500/5 space-y-2">
-                               <div className="text-[10px] font-bold uppercase text-amber-400 flex items-center gap-1">
-                                 <UserRoundCheck className="w-3 h-3" /> Ручное назначение
-                               </div>
-                               <div className="flex gap-2">
-                                 <select
-                                   value={manualWorkerByTask[task.id] || ''}
-                                   onChange={e => setManualWorkerByTask(prev => ({ ...prev, [task.id]: e.target.value }))}
-                                   onClick={e => e.stopPropagation()}
-                                   className="min-w-0 flex-1 rounded-lg border border-slate-300 dark:border-[#263345] bg-white dark:bg-[#121820] px-2 py-1.5 text-[10px] font-bold"
-                                 >
-                                   <option value="">Выбрать специалиста</option>
-                                   {manualCandidates.map(w => <option key={w.id} value={w.id}>{w.name} · {w.categoryCode}</option>)}
-                                 </select>
-                                 <button
-                                   disabled={!manualWorkerByTask[task.id]}
-                                   onClick={e => { e.stopPropagation(); onManualAssign(task.id, manualWorkerByTask[task.id]); }}
-                                   className="rounded-lg bg-amber-500 px-2.5 py-1.5 text-[10px] font-extrabold text-slate-950 disabled:opacity-40"
-                                 >
-                                   Назначить
-                                 </button>
-                               </div>
-                             </div>
-                           )}
-
-                           {/* Crew Workers as Action Buttons with Camera Fix */}
-                          <div className="space-y-1">
-                            <div className={`text-[10px] font-bold uppercase flex items-center gap-1 ${
-                              isCompleted ? 'text-emerald-200' : 'text-gray-400'
-                            }`}>
-                              <Users className="w-3 h-3 text-emerald-300" /> Работники (нажмите для фиксации):
-                            </div>
-
-                            {task.crew && task.crew.length > 0 ? (
-                              <div className="grid grid-cols-1 gap-1">
-                                {task.crew.map((member) => {
-                                  const isTracked = trackedWorkerId === member.workerId;
-                                  return (
-                                    <button
-                                      key={member.workerId}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        if (onTrackWorker) onTrackWorker(member.workerId);
-                                      }}
-                                      className={`w-full p-2 rounded-lg border text-left flex items-center justify-between transition-all cursor-pointer font-bold ${
-                                        isTracked
-                                          ? 'bg-sky-500/30 border-sky-400 text-white shadow-md animate-pulse ring-2 ring-sky-400/50'
-                                          : isCompleted
-                                            ? 'bg-emerald-800/60 hover:bg-emerald-800 border-emerald-400/40 text-white'
-                                            : 'bg-slate-100 dark:bg-[#121820] hover:bg-slate-200 dark:hover:bg-[#1a2330] border-slate-300 dark:border-[#263345] text-slate-800 dark:text-gray-200'
-                                      }`}
-                                    >
-                                      <div className="flex items-center space-x-2">
-                                        <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[10px]">
-                                          👷 {member.categoryCode}
-                                        </span>
-                                        <span className="text-xs">{member.workerName}</span>
-                                      </div>
-                                      <div className="flex items-center space-x-1 text-[10px] font-bold text-sky-300">
-                                        <Target className="w-3.5 h-3.5" />
-                                        <span>{isTracked ? '🎯 В КАМЕРЕ' : 'ФИКС'}</span>
-                                      </div>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            ) : (
-                              <div className="p-2 rounded-lg bg-slate-100 dark:bg-[#121820] text-center text-gray-400 text-[11px]">
-                                ⏳ Сбор бригады...
-                              </div>
-                            )}
-
-                            {/* Уведомление бригаде (имитация сообщения в корпоративный мессенджер) */}
-                            {!isCompleted && task.crew.length > 0 && (
-                              notifiedAt[task.id] ? (
-                                <div className="mt-1 rounded-lg border border-slate-300 dark:border-[#263345] bg-slate-100/60 dark:bg-[#0e141d] p-2 text-[10px] text-gray-400 space-y-1">
-                                  {task.crew.map(member => (
-                                    <div key={member.workerId}>
-                                      📲 <b className="text-slate-700 dark:text-gray-300">{member.workerName}</b>: {notificationText(task, member)}
-                                    </div>
-                                  ))}
-                                  <div className="text-gray-500">Отправлено {notifiedAt[task.id]}</div>
-                                </div>
-                              ) : (
-                                <button
-                                  onClick={e => {
-                                    e.stopPropagation();
-                                    setNotifiedAt(prev => ({ ...prev, [task.id]: new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) }));
-                                    onNotify(`📲 Уведомление отправлено: ${task.crew.map(m => m.workerName).join(', ')}`);
-                                  }}
-                                  className="mt-1 w-full rounded-lg border border-slate-300 dark:border-[#263345] py-1 text-[10px] font-bold text-gray-400 hover:text-sky-300 transition-colors cursor-pointer"
-                                >
-                                  📲 Уведомить бригаду
-                                </button>
-                              )
-                            )}
-                          </div>
-                        </div>
-                      )}
                     </div>
                   );
                 })}
               </div>
+            )}
 
-              {/* COLLAPSIBLE ARCHIVE DROPDOWN AT BOTTOM OF SCENARIO LIST */}
-              {archivedTasks.length > 0 && (
-                <div className="pt-3 border-t border-slate-200 dark:border-[#1e2a3a] space-y-2">
-                  <button
-                    onClick={() => setIsArchiveOpen(prev => !prev)}
-                    className="w-full p-2.5 rounded-xl border bg-slate-100 dark:bg-[#121820] border-slate-300 dark:border-[#263345] flex items-center justify-between font-bold text-xs text-slate-700 dark:text-gray-300 cursor-pointer hover:bg-slate-200 dark:hover:bg-[#1a2330] transition-colors"
+            {/* Обоснование назначения */}
+            {task.crew.length > 0 && (
+              <div className="text-[12px] leading-relaxed" style={{ color: 'var(--text-2)' }}>
+                <div className="ui-label mb-1">Почему они</div>
+                {stat && stat.candidateCount != null && stat.fastestAvailableEta != null ? (
+                  <>
+                    Быстрейший из {stat.candidateCount} доступных специалистов нужной квалификации
+                    {stat.auditOk === false ? '' : ' — проверено аудитом'}.
+                    {' '}Диспетчер «на глаз» (ближайший по прямой) получил бы <span className="num">{fmtMin(stat.intuitiveEtaMinutes)}</span>
+                    {stat.savedMinutes > 0.05
+                      ? <>, система экономит <span className="num" style={{ color: 'var(--ok)' }}>{fmtMin(stat.savedMinutes)}</span>.</>
+                      : <> — в этом случае выбор совпал.</>}
+                  </>
+                ) : (
+                  <>Полный состав бригады по главе ATA: каждый — быстрейший доступный своей квалификации с учетом дорог и транспорта.</>
+                )}
+              </div>
+            )}
+
+            {/* Ручное назначение для вызова в очереди */}
+            {manualCandidates.length > 0 && (
+              <div>
+                <div className="ui-label mb-1">Назначить вручную</div>
+                <div className="flex gap-2">
+                  <select
+                    className="ui-input"
+                    value={manualWorkerByTask[task.id] || ''}
+                    onChange={e => setManualWorkerByTask(prev => ({ ...prev, [task.id]: e.target.value }))}
                   >
-                    <span className="flex items-center gap-1.5 text-gray-400 font-bold">
-                      📁 Архив прошлых вызовов ({archivedTasks.length})
-                    </span>
-                    <ChevronDown className={`w-4 h-4 text-gray-400 transition-transform ${isArchiveOpen ? 'rotate-180' : ''}`} />
+                    <option value="">Выбрать специалиста</option>
+                    {manualCandidates.map(w => <option key={w.id} value={w.id}>{w.name} · {w.categoryCode}</option>)}
+                  </select>
+                  <button className="ui-btn" disabled={!manualWorkerByTask[task.id]} onClick={() => onManualAssign(task.id, manualWorkerByTask[task.id])}>
+                    Назначить
                   </button>
-
-                  {isArchiveOpen && (
-                    <div className="space-y-1.5 animate-fadeIn pl-1">
-                      {archivedTasks.map(t => (
-                        <div
-                          key={t.id}
-                          className="p-2 rounded-lg border border-slate-300 dark:border-[#263345] bg-slate-100/60 dark:bg-[#0e141d] flex items-center justify-between text-xs text-gray-300 font-semibold"
-                        >
-                          <div className="flex items-center space-x-2 font-extrabold text-sm text-sky-400">
-                            <span>{t.standLabel.replace(/^Стоянка\s*/i, '')}</span>
-                          </div>
-                          <span className="text-emerald-400 font-bold">
-                            {formatCompletedTaskDuration(t)}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
                 </div>
+              </div>
+            )}
+
+            {!isCompleted && (
+              <button className="ui-btn ui-btn-sm ui-btn-danger" onClick={() => onCancelTask(task.id)}>
+                <X className="w-3.5 h-3.5" /> Отменить вызов
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  // ---------------------------------------------------------------------------
+  // Вкладка «Смена»
+  // ---------------------------------------------------------------------------
+  const renderShift = () => {
+    const insights = buildPredictiveLoadInsights(tasks, workers);
+    const pool = getVehiclePool();
+    const isFree = (w: Worker) => w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING';
+    const list = workers
+      .filter(w => shiftFilter === 'ALL' || w.categoryCode === shiftFilter)
+      .sort((a, b) => Number(isFree(a)) - Number(isFree(b)) || a.categoryCode.localeCompare(b.categoryCode) || a.name.localeCompare(b.name));
+
+    return (
+      <div className="space-y-3">
+        <div className="grid grid-cols-3 gap-2">
+          {insights.map(ins => {
+            const total = workers.filter(w => w.categoryCode === ins.categoryCode).length;
+            const free = workers.filter(w => w.categoryCode === ins.categoryCode && isFree(w)).length;
+            return (
+              <div key={ins.categoryCode} className="ui-card p-2.5" style={{ borderColor: ins.deficit > 0 ? 'var(--danger)' : undefined }}>
+                <div className="flex items-baseline justify-between">
+                  <span className="num text-[13px] font-bold">{ins.categoryCode}</span>
+                  <span className="num text-[12px]" style={{ color: 'var(--text-3)' }}>{free}/{total}</span>
+                </div>
+                <div className="text-[11px] leading-tight mt-0.5" style={{ color: 'var(--text-3)' }}>{CATEGORY_NAME[ins.categoryCode]}</div>
+                <div className="text-[11.5px] mt-1.5 font-medium" style={{ color: ins.deficit > 0 ? 'var(--danger)' : 'var(--ok)' }}>
+                  {ins.deficit > 0 ? `не хватает ${ins.deficit}` : 'свободных хватает'}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {pool.length > 0 && (
+          <div className="ui-card p-2.5">
+            <div className="ui-label mb-1.5">Машины на автопарках</div>
+            <div className="space-y-1">
+              {pool.map(p => (
+                <div key={p.id} className="flex items-center justify-between text-[12.5px]">
+                  <span className="flex items-center gap-1.5 truncate"><Car className="w-3.5 h-3.5" style={{ color: 'var(--text-3)' }} />{p.label}</span>
+                  <span className="num" style={{ color: p.available === 0 ? 'var(--danger)' : 'var(--text-2)' }}>{p.available} из {p.capacity}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="flex items-center justify-between">
+          <div className="ui-label">Сотрудники · {list.length}</div>
+          <div className="ui-seg">
+            {(['ALL', 'B1', 'B2', 'A'] as const).map(f => (
+              <button key={f} data-active={shiftFilter === f} onClick={() => setShiftFilter(f)} className={f === 'ALL' ? '' : 'num'}>
+                {f === 'ALL' ? 'Все' : f}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="space-y-1">
+          {list.map(w => {
+            const unavailable = !!w.unavailableUntilSimSec && w.unavailableUntilSimSec > simClockSec;
+            const st = unavailable
+              ? { label: 'Отказался от вызова, недоступен', color: 'var(--danger)' }
+              : w.awaitingAck
+                ? { label: 'Получил вызов, не ответил', color: 'var(--warn)' }
+                : WORKER_STATUS[w.status];
+            const task = w.currentTaskId ? tasks.find(t => t.id === w.currentTaskId) : undefined;
+            return (
+              <div key={w.id} className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-[var(--surface-2)]">
+                <span className="w-2 h-2 rounded-full shrink-0" style={{ background: st.color }} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[13px] font-medium truncate">{w.name}</span>
+                    <span className="ui-tag num">{w.categoryCode}</span>
+                    {w.vehicle === 'APRON_VEHICLE' && <Car className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-3)' }} />}
+                  </div>
+                  <div className="text-[11.5px] truncate" style={{ color: 'var(--text-3)' }}>
+                    {st.label}{task ? ` · стоянка ${shortStand(task.standLabel)}` : ''}
+                  </div>
+                </div>
+                <button className="ui-btn ui-btn-sm ui-btn-icon" style={{ width: 28 }} onClick={() => onOpenPhone(w.id)} title="Телефон сотрудника" aria-label={`Телефон: ${w.name}`}>
+                  <MessageSquare className="w-3.5 h-3.5" />
+                </button>
+                <button className="ui-btn ui-btn-sm ui-btn-icon" style={{ width: 28 }} onClick={() => onEditWorker(w)} title="Изменить квалификацию, базу или переместить" aria-label={`Изменить: ${w.name}`}>
+                  <Pencil className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  // ---------------------------------------------------------------------------
+  // Разметка панели
+  // ---------------------------------------------------------------------------
+  return (
+    <aside className="ui-panel absolute right-3 top-3 bottom-3 w-[380px] z-30 flex flex-col overflow-hidden">
+      <div className="p-2 border-b shrink-0" style={{ borderColor: 'var(--border)' }}>
+        <div className="ui-seg w-full" role="tablist">
+          <button className="flex-1" data-active={tab === 'CALLS'} onClick={() => onTabChange('CALLS')} role="tab">
+            Вызовы{queued.length + active.length > 0 ? ` · ${queued.length + active.length}` : ''}
+          </button>
+          <button className="flex-1" data-active={tab === 'NEW'} onClick={() => onTabChange('NEW')} role="tab">Новый вызов</button>
+          <button className="flex-1" data-active={tab === 'SHIFT'} onClick={() => onTabChange('SHIFT')} role="tab">Смена</button>
+        </div>
+      </div>
+
+      <div className="flex-1 min-h-0 overflow-y-auto p-3">
+        {tab === 'CALLS' && (
+          tasks.length === 0 ? (
+            <div className="h-full flex flex-col items-center justify-center text-center px-6 gap-3">
+              <CheckCircle2 className="w-8 h-8" style={{ color: 'var(--text-3)' }} />
+              <div className="text-[14px] font-semibold">Активных вызовов нет</div>
+              <div className="text-[13px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
+                Нажмите на стоянку на карте или создайте вызов вручную. Готовые ситуации — в меню «Сценарии».
+              </div>
+              <div className="flex gap-2">
+                <button className="ui-btn ui-btn-primary" onClick={() => onTabChange('NEW')}>Новый вызов</button>
+                <button className="ui-btn" onClick={() => onRunScenario('series')} title="4 вызова подряд с интервалом">Сценарий «Серия вызовов»</button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {activeScenarioName !== 'Оперативный план' && (
+                <div className="text-[12.5px]" style={{ color: 'var(--text-3)' }}>
+                  Сценарий: <span style={{ color: 'var(--text-2)' }}>{activeScenarioName}</span>
+                </div>
+              )}
+              {queued.length > 0 && (
+                <section className="space-y-2">
+                  <div className="ui-label flex items-center justify-between"><span>В очереди</span><span className="num">{queued.length}</span></div>
+                  {queued.map(renderTask)}
+                </section>
+              )}
+              {active.length > 0 && (
+                <section className="space-y-2">
+                  <div className="ui-label flex items-center justify-between"><span>В работе</span><span className="num">{active.length}</span></div>
+                  {active.map(renderTask)}
+                </section>
+              )}
+              {completed.length > 0 && (
+                <section className="space-y-2">
+                  <button className="ui-label w-full flex items-center justify-between cursor-pointer" onClick={() => setShowCompleted(v => !v)} aria-expanded={showCompleted}>
+                    <span>Завершены</span>
+                    <span className="flex items-center gap-1 num">{completed.length}<ChevronDown className={`w-3.5 h-3.5 transition-transform ${showCompleted ? 'rotate-180' : ''}`} /></span>
+                  </button>
+                  {showCompleted && completed.map(renderTask)}
+                </section>
               )}
             </div>
           )
         )}
 
-        {/* FULL ARCHIVE MODE VIEW */}
-        {panelMode === 'ARCHIVE' && (
-          <div className="space-y-3 pb-4">
-            <div className="p-3 rounded-xl bg-gradient-to-br from-emerald-950/50 to-teal-950/30 border border-emerald-500/40 text-emerald-200 space-y-1 shadow-md">
-              <div className="flex justify-between items-center text-xs font-bold text-emerald-400 uppercase tracking-wider">
-                <span>📁 Архив вызовов</span>
-                <span>{archivedTasks.length} Всего</span>
-              </div>
-              <div className="font-bold text-xs text-emerald-100">
-                Завершённые вызовы предыдущих сценариев
-              </div>
-            </div>
-
-            {archivedTasks.length === 0 ? (
-              <div className="text-center py-12 text-gray-400 space-y-2">
-                <Archive className="w-8 h-8 mx-auto text-emerald-500/50" />
-                <p className="font-bold">Архив пока пуст</p>
-                <p className="text-xs text-gray-500">При запуске нового сценария прошлые задачи попадут сюда</p>
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {archivedTasks.map(t => (
-                  <div
-                    key={t.id}
-                    className="p-3 rounded-xl border border-slate-300 dark:border-[#263345] bg-slate-100/70 dark:bg-[#121820] space-y-1.5 font-semibold"
-                  >
-                    <div className="flex items-center justify-between text-sm">
-                      <span className="font-extrabold text-base text-sky-400">{t.standLabel.replace(/^Стоянка\s*/i, '')}</span>
-                    </div>
-                    <div className="text-[11px] text-gray-400 truncate">
-                      🔧 {t.defectLabel || t.categoryLabel}
-                    </div>
-                    <div className="flex justify-between items-center text-[10px] pt-1 border-t border-slate-200 dark:border-[#263345]">
-                      <span className="text-gray-400">🟢 {t.createdAt || '14:00'}</span>
-                      <span className="text-emerald-400 font-bold">✅ Итого: {formatCompletedTaskDuration(t)}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* CONSTRUCTOR MODE (➕ НОВОЕ ЗАДАНИЕ) */}
-        {panelMode === 'CREATE' && (
-          <div className="space-y-3 pb-4">
-            {/* Step 1: Select Stand */}
-            <div className="space-y-1">
-              <label className="text-[10px] font-bold uppercase text-gray-500 flex items-center gap-1">
-                <MapPin className="w-3 h-3 text-sky-400" /> Выбор стоянки:
-              </label>
-              <select
-                value={standId}
-                onChange={(e) => {
-                  setStandId(e.target.value);
-                  onSelectStand(e.target.value);
-                }}
-                className="w-full p-2 rounded-xl border bg-slate-50 dark:bg-[#121820] border-slate-300 dark:border-[#263345] text-slate-900 dark:text-white font-bold cursor-pointer text-xs"
-              >
-                {availableStands.map(s => (
-                  <option key={s.id} value={s.id}>
-                    Стоянка {s.label} ({s.aircraftType})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Quick Stand Chips */}
-            <div className="flex flex-wrap gap-1">
-              {availableStands.slice(0, 6).map(st => {
-                const isSel = st.id === standId;
-                return (
-                  <button
-                    key={st.id}
-                    onClick={() => {
-                      setStandId(st.id);
-                      onSelectStand(st.id);
-                    }}
-                    className={`px-2 py-1 rounded-lg border text-[10px] font-bold transition-all cursor-pointer ${
-                      isSel
-                        ? 'bg-sky-500/20 border-sky-500 text-sky-400'
-                        : 'bg-slate-100 dark:bg-[#121820] border-slate-300 dark:border-[#263345] text-slate-600 dark:text-gray-400'
-                    }`}
-                  >
-                    {st.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Step 2: Defect Type */}
-            <div className="space-y-1 pt-2 border-t border-slate-200 dark:border-[#1e2a3a]">
-              <label className="text-[10px] font-bold uppercase text-gray-500 flex items-center gap-1">
-                <Zap className="w-3 h-3 text-amber-400" /> Тип неисправности:
-              </label>
-              <div className="grid grid-cols-1 gap-1 max-h-44 overflow-y-auto pr-1">
-                {DEFECT_TYPES.map(def => {
-                  const isSel = def.id === defectId;
-                  const isAog = def.id === 'ATA72' || def.id === 'ATA49';
+        {tab === 'NEW' && currentStand && (
+          <div className="space-y-4">
+            <section>
+              <div className="ui-label mb-1.5">1. Стоянка</div>
+              <div className="grid grid-cols-5 gap-1.5">
+                {stands.map(st => {
+                  const busy = tasks.some(t => t.status !== 'COMPLETED' && t.standId === st.id);
                   return (
                     <button
-                      key={def.id}
-                      onClick={() => setDefectId(def.id)}
-                      className={`p-2 rounded-xl border text-left flex items-center justify-between transition-all cursor-pointer ${
-                        isSel
-                          ? isAog
-                            ? 'bg-red-500/20 border-red-500 text-red-400 font-bold'
-                            : 'bg-sky-500/20 border-sky-500 text-sky-400 font-bold'
-                          : 'bg-slate-50 dark:bg-[#121820] border-slate-300 dark:border-[#263345] text-slate-700 dark:text-gray-300'
-                      }`}
+                      key={st.id}
+                      onClick={() => onSelectStand(st.id)}
+                      title={`${st.aircraftType}${busy ? ' · на стоянке уже есть вызов' : ''}`}
+                      className={`ui-btn ui-btn-sm num relative ${st.id === currentStand.id ? 'ui-btn-active' : ''}`}
+                      style={{ padding: '0 4px' }}
                     >
-                      <span className="text-xs font-bold">{def.name}</span>
-                      <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
-                        isAog ? 'bg-red-500/30 text-red-300' : 'bg-slate-200 dark:bg-slate-800 text-slate-400'
-                      }`}>
-                        {def.ataLabel}
-                      </span>
+                      {st.label}
+                      {busy && <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full" style={{ background: 'var(--warn)' }} />}
                     </button>
                   );
                 })}
               </div>
-            </div>
+              <div className="mt-1.5 text-[12px]" style={{ color: 'var(--text-3)' }}>
+                {currentStand.aircraftType} · стоянку можно выбрать кликом по карте
+              </div>
+            </section>
 
-            {/* Step 3: Auto Crew Preview */}
+            <section>
+              <div className="ui-label mb-1.5">2. Неисправность</div>
+              <div className="space-y-1.5">
+                {DEFECT_TYPES.map(def => {
+                  const isSel = def.id === defectId;
+                  return (
+                    <button
+                      key={def.id}
+                      onClick={() => setDefectId(def.id)}
+                      className="ui-card w-full p-2.5 text-left flex items-center gap-2 cursor-pointer transition-colors"
+                      style={isSel ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)' } : undefined}
+                      aria-pressed={isSel}
+                    >
+                      <span className="num text-[11.5px] w-[52px] shrink-0" style={{ color: 'var(--text-3)' }}>{def.ataLabel}</span>
+                      <span className="text-[13px] font-medium flex-1 min-w-0 truncate">{def.name}</span>
+                      {isAogDefect(def.id) && <span className="ui-tag ui-tag-danger">AOG</span>}
+                      <span className="ui-tag num">{crewText(def.requiredCrew as CrewRequirement[])}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
             {selectedDefect && (
-              <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-[#1e2a3a]">
-                <div className="p-2.5 rounded-xl bg-slate-100 dark:bg-[#121820] border border-slate-300 dark:border-[#263345] space-y-1.5 text-xs">
-                  {crew.map((m, idx) => (
-                    <div key={idx} className="flex justify-between items-center">
-                      <span className="font-bold text-slate-800 dark:text-gray-200">
-                        👷 {m.workerName} ({m.categoryCode})
-                      </span>
-                      <span className={`font-bold ${m.etaMinutes <= SLA_LIMIT ? 'text-emerald-400' : 'text-rose-400'}`}>
-                        ETA {m.etaMinutes} мин
-                      </span>
-                    </div>
-                  ))}
-                  {crew.length > 0 && (
-                    <div className="text-[10px] text-gray-500">
-                      {Array.from(new Set(crew.map(m => m.vehicleLabel))).join(', ')} · быстрейший доступный кандидат нужной квалификации
-                    </div>
-                  )}
-                  {crew.length === 0 && (
-                    <div className="text-[11px] text-amber-400">
-                      {preview?.waitingReason || '⏳ Сейчас нет свободного специалиста — заявка встанет в очередь.'}
+              <section>
+                <div className="ui-label mb-1.5">3. Предложение системы</div>
+                <div className="ui-card p-3 space-y-2" style={{ borderColor: previewCrew.length === 0 ? 'var(--warn)' : previewWithinSla ? 'var(--ok)' : 'var(--danger)' }}>
+                  {previewCrew.length > 0 ? (
+                    <>
+                      {previewCrew.map(m => (
+                        <div key={m.workerId} className="flex items-center gap-2">
+                          <span className="ui-tag ui-tag-accent num">{m.categoryCode}</span>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[13px] font-medium truncate">{m.workerName}</div>
+                            <div className="flex items-center gap-1 text-[11.5px]" style={{ color: 'var(--text-3)' }}>
+                              <VehicleIcon member={m} />
+                              <span className="truncate">{cleanLabel(m.vehicleLabel)} · {Math.round(m.distanceMeters)} м</span>
+                            </div>
+                          </div>
+                          <span className="num text-[13px] font-semibold" style={{ color: m.etaMinutes <= SLA_LIMIT ? 'var(--text)' : 'var(--danger)' }}>{fmtMin(m.etaMinutes)}</span>
+                        </div>
+                      ))}
+                      <div className="pt-2 border-t flex items-center justify-between text-[12.5px]" style={{ borderColor: 'var(--border)' }}>
+                        <span style={{ color: 'var(--text-2)' }}>Прибытие бригады</span>
+                        <span className="num font-semibold" style={{ color: previewWithinSla ? 'var(--ok)' : 'var(--danger)' }}>
+                          {fmtMin(previewEta)} · {previewWithinSla ? 'в регламенте' : 'сверх 15 мин'}
+                        </span>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="flex items-start gap-2 text-[12.5px] leading-snug" style={{ color: 'var(--warn)' }}>
+                      <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+                      <span>{cleanLabel(preview?.waitingReason || 'Свободных специалистов нужной квалификации нет.')} Вызов встанет в очередь.</span>
                     </div>
                   )}
                 </div>
-              </div>
+              </section>
             )}
           </div>
         )}
+
+        {tab === 'SHIFT' && renderShift()}
       </div>
 
-      {/* Drawer Action Footer for Create Mode */}
-      {panelMode === 'CREATE' && (
-        <div className="p-3 border-t border-slate-200 dark:border-[#1e2a3a] bg-slate-100/50 dark:bg-[#121820]/50 shrink-0">
-          <button
-            onClick={handleLaunch}
-            disabled={!selectedDefect}
-            className={`w-full py-2.5 px-4 rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center space-x-2 cursor-pointer transition-all shadow-lg ${
-              selectedDefect
-                ? 'bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white shadow-sky-500/25 active:scale-95'
-                : 'bg-slate-300 dark:bg-slate-800 text-slate-500 dark:text-gray-500 cursor-not-allowed'
-            }`}
-          >
-            <Rocket className="w-4 h-4" />
-            <span>Направить бригаду</span>
+      {tab === 'NEW' && (
+        <div className="p-3 border-t shrink-0" style={{ borderColor: 'var(--border)' }}>
+          <button className="ui-btn ui-btn-primary w-full" style={{ height: 40 }} onClick={handleLaunch} disabled={!selectedDefect}>
+            <Send className="w-4 h-4" />
+            {!selectedDefect ? 'Выберите неисправность' : previewCrew.length > 0 ? 'Отправить бригаду' : 'Поставить в очередь'}
           </button>
         </div>
       )}
-    </div>
+    </aside>
   );
 });
 

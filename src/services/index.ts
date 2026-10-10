@@ -22,3 +22,5 @@ export * from './physics';
 export * from './algorithmBenchmark';
 export * from './controlTests';
 export * from './vehiclePool';
+export * from './crewNotifications';
+export * from './airfieldLayout';

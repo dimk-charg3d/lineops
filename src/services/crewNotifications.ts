@@ -1,0 +1,160 @@
+/**
+ * ============================================================================
+ * УВЕДОМЛЕНИЯ СОТРУДНИКАМ О ВЫЗОВЕ (CREW NOTIFICATIONS)
+ * ----------------------------------------------------------------------------
+ * Требование задания: система «через программный интерфейс (корпоративный бот,
+ * приложение) уведомляет [сотрудника] об имеющемся ВС поблизости, предлагает
+ * приступить к перемещению до ВС».
+ *
+ * Модуль не знает про React и симуляцию: он сравнивает состав бригад до и
+ * после работы ядра назначения и формирует сообщения.
+ *   - сотрудник появился в бригаде задачи  → новое уведомление (SENT);
+ *   - сотрудник снят с задачи (замена, перехват AOG, отмена) → его активное
+ *     уведомление по этой задаче отменяется (CANCELLED).
+ *
+ * В прототипе канал доставки — экран «Телефон инженера» внутри приложения.
+ * Формат сообщения (buildMessageText) совпадает с тем, что уйдет в
+ * корпоративный мессенджер при интеграции.
+ * ============================================================================
+ */
+
+import { CrewNotification, OtoTask, TaskCrewMember } from '../types';
+
+/** Сколько сим-секунд симулированный сотрудник «читает» уведомление до подтверждения */
+export const AUTO_ACK_MIN_SEC = 4;
+export const AUTO_ACK_MAX_SEC = 12;
+
+/** На сколько сим-секунд сотрудник выбывает из подбора после отказа */
+export const DECLINE_COOLDOWN_SEC = 300;
+
+/** Максимум хранимых уведомлений (старые вытесняются) */
+const MAX_LOG = 120;
+
+/** Детерминированная задержка автоподтверждения: одинаковая для пары задача+сотрудник */
+export function autoAckDelaySec(taskId: string, workerId: string): number {
+  let h = 0;
+  const key = `${taskId}:${workerId}`;
+  for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
+  return AUTO_ACK_MIN_SEC + (h % (AUTO_ACK_MAX_SEC - AUTO_ACK_MIN_SEC + 1));
+}
+
+const isLive = (t: OtoTask) => t.status === 'DISPATCHED' || t.status === 'WORKING';
+
+/** Убирает служебные символы из подписи транспорта: в сообщении только текст */
+const cleanVehicleLabel = (label: string) => label.replace(/^[^\p{L}\p{N}]+/u, '').trim();
+
+function makeNotification(task: OtoTask, m: TaskCrewMember, nowSimSec: number): CrewNotification {
+  return {
+    id: `N-${task.id}-${m.workerId}-${Math.round(nowSimSec * 10)}`,
+    taskId: task.id,
+    workerId: m.workerId,
+    workerName: m.workerName,
+    categoryCode: m.categoryCode,
+    standLabel: task.standLabel.replace(/^Стоянка\s*/i, ''),
+    aircraftType: task.aircraftType,
+    defectLabel: task.defectLabel || task.categoryLabel,
+    priority: task.priority,
+    etaMinutes: m.etaMinutes,
+    distanceMeters: m.distanceMeters,
+    vehicleLabel: cleanVehicleLabel(m.vehicleLabel),
+    startLocationText: m.startLocationText,
+    waypoints: m.waypoints,
+    status: 'SENT',
+    sentAtSimSec: nowSimSec,
+    autoAckAtSimSec: nowSimSec + autoAckDelaySec(task.id, m.workerId)
+  };
+}
+
+export interface NotificationDiff {
+  /** Обновленный журнал (новые — в начале) */
+  notifications: CrewNotification[];
+  /** Сотрудники, получившие новое уведомление в этом шаге */
+  notifiedWorkerIds: string[];
+  /** Сотрудники, у которых отменено неподтвержденное уведомление */
+  cancelledWorkerIds: string[];
+}
+
+/**
+ * Сравнивает состав бригад «до» и «после» и обновляет журнал уведомлений.
+ */
+export function diffCrewNotifications(
+  prevTasks: OtoTask[],
+  nextTasks: OtoTask[],
+  log: CrewNotification[],
+  nowSimSec: number
+): NotificationDiff {
+  const prevCrew = new Map<string, Set<string>>();
+  for (const t of prevTasks) {
+    if (isLive(t)) prevCrew.set(t.id, new Set(t.crew.map(m => m.workerId)));
+  }
+
+  const created: CrewNotification[] = [];
+  const cancelKeys = new Set<string>();
+  const nextIds = new Set<string>();
+
+  for (const t of nextTasks) {
+    nextIds.add(t.id);
+    const before = prevCrew.get(t.id) || new Set<string>();
+    const after = isLive(t) ? new Set(t.crew.map(m => m.workerId)) : new Set<string>();
+    if (isLive(t)) {
+      for (const m of t.crew) {
+        if (!before.has(m.workerId)) created.push(makeNotification(t, m, nowSimSec));
+      }
+    }
+    if (t.status !== 'COMPLETED') {
+      for (const wId of before) {
+        if (!after.has(wId)) cancelKeys.add(`${t.id}:${wId}`);
+      }
+    }
+  }
+  // Задача исчезла целиком (отменена диспетчером)
+  for (const [taskId, crew] of prevCrew) {
+    if (!nextIds.has(taskId)) crew.forEach(wId => cancelKeys.add(`${taskId}:${wId}`));
+  }
+
+  const cancelledWorkerIds: string[] = [];
+  const updated = log.map(n => {
+    if ((n.status === 'SENT' || n.status === 'ACCEPTED') && cancelKeys.has(`${n.taskId}:${n.workerId}`)) {
+      if (n.status === 'SENT') cancelledWorkerIds.push(n.workerId);
+      return { ...n, status: 'CANCELLED' as const, respondedAtSimSec: nowSimSec };
+    }
+    return n;
+  });
+
+  return {
+    notifications: created.length > 0 || cancelKeys.size > 0 ? [...created, ...updated].slice(0, MAX_LOG) : log,
+    notifiedWorkerIds: created.map(n => n.workerId),
+    cancelledWorkerIds
+  };
+}
+
+/**
+ * Автоподтверждение: симулированные сотрудники принимают вызов через несколько
+ * секунд. Сотрудник, которым управляет человек (manualWorkerId), ждет нажатия.
+ */
+export function applyAutoAck(
+  log: CrewNotification[],
+  nowSimSec: number,
+  manualWorkerId: string | null
+): { notifications: CrewNotification[]; acceptedWorkerIds: string[] } {
+  const acceptedWorkerIds: string[] = [];
+  let changed = false;
+  const notifications = log.map(n => {
+    if (n.status !== 'SENT' || n.workerId === manualWorkerId || nowSimSec < n.autoAckAtSimSec) return n;
+    changed = true;
+    acceptedWorkerIds.push(n.workerId);
+    return { ...n, status: 'ACCEPTED' as const, respondedAtSimSec: n.autoAckAtSimSec };
+  });
+  return { notifications: changed ? notifications : log, acceptedWorkerIds };
+}
+
+/** Текст сообщения в том виде, в каком он уйдет в корпоративный мессенджер */
+export function buildMessageText(n: CrewNotification): string {
+  const km = n.distanceMeters >= 1000 ? `${(n.distanceMeters / 1000).toFixed(1)} км` : `${Math.round(n.distanceMeters)} м`;
+  return (
+    `${n.priority === 'AOG' ? 'AOG. ' : ''}Вызов ОТО: стоянка ${n.standLabel}, ${n.aircraftType.split(' (')[0]}. ` +
+    `Неисправность: ${n.defectLabel}. ` +
+    `Маршрут: ${n.etaMinutes} мин, ${km}, ${n.vehicleLabel.toLowerCase()}. ` +
+    `Регламент прибытия — 15 мин. Приступить к перемещению?`
+  );
+}

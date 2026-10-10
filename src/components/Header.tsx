@@ -1,264 +1,235 @@
 /**
  * ============================================================================
- * ВЕРХНЯЯ ПАНЕЛЬ УПРАВЛЕНИЯ ДИСПЕТЧЕРА (HEADER BAR)
+ * ВЕРХНЯЯ ПАНЕЛЬ ДИСПЕТЧЕРА (HEADER)
  * ----------------------------------------------------------------------------
- * Верхняя консоль управления ЦУП ОТО:
- * - Переключение темы (Dark/Light)
- * - Управление симуляцией: пауза/пуск (Space), скорость (1x, 10x, 50x)
- * - Выбор сценариев нагрузки (Базовый день, Серия, Пик, Адский пик, AOG, Дефицит)
- * - Виджет погоды и погодных модификаторов (WeatherWidget)
- * - Индикатор экономического эффекта: сэкономленные минуты и предотвращенный ущерб
- * - Кнопки вызова модальных окон (Аналитика, Конфигуратор смены, Таймлайн, Конструктор)
+ * Слева направо — в порядке, в котором диспетчер ими пользуется:
+ *   1. Где работаем: Шереметьево или собственный полигон (и вход в редактор).
+ *   2. Время: пуск/пауза, скорость, часы смены.
+ *   3. Что проверяем: предзагруженные сценарии, снегопад.
+ *   4. Что происходит: вызовы в работе, в очереди, доля прибытий ≤ 15 минут.
+ *   5. Инструменты: телефон инженера, контрольные тесты и аналитика, смена.
  * ============================================================================
  */
 
-import React, { useState } from 'react';
-import { Worker, ThemeMode, WeatherMode, AirfieldMode, DispatchStat } from '../types';
-import { AIRCRAFT_DOWNTIME_COST_PER_MIN } from '../constants';
-import { WeatherWidget } from './WeatherWidget';
+import React, { useEffect, useRef, useState } from 'react';
+import { ThemeMode, WeatherMode, AirfieldMode, DispatchStat, OtoTask } from '../types';
 import { SCENARIOS } from './scenarioList';
+import { formatSimClock } from '../utils/time';
 import {
-  FastForward, Sun, Moon, Pause, Play, Settings2, Users,
-  Wallet, TrendingDown, ShieldCheck, Rocket, ListChecks, Zap, Siren, AlertOctagon, Snowflake, RefreshCcw, ChevronDown, BarChart3, Clock, MapPin, Sliders
+  Sun, Moon, Pause, Play, Users, ChevronDown, BarChart3, PencilRuler, Snowflake, Smartphone, ListChecks
 } from 'lucide-react';
 
-/** Свойства верхней панели управления */
 interface HeaderProps {
-
-  workers: Worker[];
+  tasks: OtoTask[];
+  dispatchStats: DispatchStat[];
   simSpeed: number;
   onSimSpeedChange: (speed: number) => void;
   isPaused: boolean;
   onTogglePause: () => void;
+  simClockSec: number;
   theme: ThemeMode;
   onToggleTheme: () => void;
-  onOpenShiftConfig: () => void;
-  onOpenLocationBuilder?: () => void;
-  airfieldMode?: AirfieldMode;
-  onToggleAirfieldMode?: () => void;
-  roiMetrics: { completedCount: number; systemEtaSumMinutes: number; intuitiveEtaSumMinutes: number };
-  dispatchStats: DispatchStat[];
+  airfieldMode: AirfieldMode;
+  onSetAirfieldMode: (mode: AirfieldMode) => void;
+  onOpenLocationBuilder: () => void;
   onRunScenario: (scenarioId: string) => void;
   weatherMode: WeatherMode;
   onWeatherChange: (mode: WeatherMode) => void;
   onOpenAnalytics: () => void;
-  onOpenTimeline?: () => void;
+  onOpenShiftConfig: () => void;
+  workerCount: number;
+  isPhoneOpen: boolean;
+  onTogglePhone: () => void;
+  /** Число уведомлений, ожидающих ответа сотрудника */
+  pendingNotifications: number;
 }
 
+const SPEEDS = [1, 5, 20];
 
 export const Header: React.FC<HeaderProps> = ({
-  workers,
+  tasks,
+  dispatchStats,
   simSpeed,
   onSimSpeedChange,
   isPaused,
   onTogglePause,
+  simClockSec,
   theme,
   onToggleTheme,
-  onOpenShiftConfig,
+  airfieldMode,
+  onSetAirfieldMode,
   onOpenLocationBuilder,
-  airfieldMode = 'SVO',
-  onToggleAirfieldMode,
-  roiMetrics,
-  dispatchStats,
   onRunScenario,
   weatherMode,
   onWeatherChange,
   onOpenAnalytics,
-  onOpenTimeline
+  onOpenShiftConfig,
+  workerCount,
+  isPhoneOpen,
+  onTogglePhone,
+  pendingNotifications
 }) => {
   const [isScenarioOpen, setIsScenarioOpen] = useState(false);
-  const [isRoiOpen, setIsRoiOpen] = useState(false);
+  const scenarioRef = useRef<HTMLDivElement>(null);
 
-  const completedCount = dispatchStats.length;
-  const systemEtaSumMinutes = dispatchStats.reduce((sum, stat) => sum + stat.systemEtaMinutes, 0);
-  const intuitiveEtaSumMinutes = dispatchStats.reduce((sum, stat) => sum + stat.intuitiveEtaMinutes, 0);
-  const systemAvgMinutes = completedCount > 0 ? Math.round((systemEtaSumMinutes / completedCount) * 10) / 10 : 0;
-  const manualAvgMinutes = completedCount > 0 ? Math.round((intuitiveEtaSumMinutes / completedCount) * 10) / 10 : 0;
-  const savedMinutes = dispatchStats.reduce((sum, stat) => sum + stat.savedMinutes, 0);
-  const preventedLossRub = Math.round(savedMinutes * AIRCRAFT_DOWNTIME_COST_PER_MIN);
+  // Меню сценариев закрывается кликом вне его
+  useEffect(() => {
+    if (!isScenarioOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (scenarioRef.current && !scenarioRef.current.contains(e.target as Node)) setIsScenarioOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [isScenarioOpen]);
 
-  const fmtRub = (n: number) => n.toLocaleString('ru-RU');
-  const fmtMin = (n: number) => n.toFixed(1);
+  const active = tasks.filter(t => t.status === 'DISPATCHED' || t.status === 'WORKING').length;
+  const queued = tasks.filter(t => t.status === 'QUEUED').length;
+  const within = dispatchStats.length > 0
+    ? Math.round((dispatchStats.filter(s => s.within15).length / dispatchStats.length) * 100)
+    : null;
+  const isSnow = weatherMode === 'BLIZZARD';
 
   return (
-    <header className="h-14 min-h-[56px] max-h-[56px] px-4 flex items-center justify-between relative z-40 select-none transition-colors border-b backdrop-blur-md bg-opacity-90 dark:bg-[#070a0e]/95 bg-white/95 border-[#1e293b] dark:border-[#1e293b] border-slate-200 shrink-0">
-      <div className="flex items-center space-x-3 shrink-0 font-mono">
-        <button
-          onClick={onToggleTheme}
-          className="p-2 rounded-xl border border-slate-300 dark:border-[#263345] bg-slate-100 dark:bg-[#121820] hover:bg-slate-200 dark:hover:bg-slate-800 text-amber-500 dark:text-sky-400 transition-all cursor-pointer shadow-sm"
-          title={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}
-        >
-          {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-sky-600" />}
-        </button>
-
-        <div className="flex items-center space-x-2">
-          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-sky-500 to-blue-700 flex items-center justify-center text-white shadow-lg shadow-sky-500/20 font-black text-base">
-            ✈️
-          </div>
-          <span className="font-extrabold text-sm tracking-wider text-slate-900 dark:text-white uppercase whitespace-nowrap">
-            LineOps
-          </span>
+    <header
+      className="h-14 shrink-0 px-3 flex items-center gap-3 relative z-40 border-b"
+      style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+    >
+      {/* 1. Логотип и выбор аэродрома */}
+      <div className="flex items-center gap-2.5 shrink-0">
+        <div className="w-8 h-8 rounded-lg flex items-center justify-center text-white text-[13px] font-bold num" style={{ background: 'var(--accent)' }}>
+          LO
         </div>
-
-        {onToggleAirfieldMode && (
-          <button
-            onClick={onToggleAirfieldMode}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-              airfieldMode === 'CUSTOM'
-                ? 'bg-amber-500/20 border-amber-500 text-amber-300 shadow-md'
-                : 'bg-sky-500/10 border-sky-500/30 text-sky-300 hover:bg-sky-500/20'
-            }`}
-            title="Переключить между базовым SVO и испытательным полигоном"
-          >
-            <MapPin className="w-3.5 h-3.5" />
-            <span>{airfieldMode === 'CUSTOM' ? 'Полигон' : '📍 SVO'}</span>
-          </button>
-        )}
+        <div className="leading-tight hidden min-[1720px]:block">
+          <div className="text-[14px] font-bold tracking-tight">LineOps</div>
+          <div className="text-[11px]" style={{ color: 'var(--text-3)' }}>диспетчер ОТО</div>
+        </div>
       </div>
 
-      <div className="flex items-center space-x-2 shrink-0">
+      <div className="ui-seg shrink-0" role="tablist" aria-label="Аэродром">
+        <button data-active={airfieldMode === 'SVO'} onClick={() => onSetAirfieldMode('SVO')} title="Модель перрона Шереметьево: 17 стоянок, 4 базы, 2 автопарка">
+          Шереметьево
+        </button>
+        <button data-active={airfieldMode === 'CUSTOM'} onClick={() => onSetAirfieldMode('CUSTOM')} title="Собственная схема перрона из редактора">
+          Свой полигон
+        </button>
+      </div>
+      {airfieldMode === 'CUSTOM' && (
+        <button className="ui-btn shrink-0" onClick={onOpenLocationBuilder} title="Изменить схему полигона: стоянки, базы, автопарки, дороги">
+          <PencilRuler className="w-4 h-4" />
+          <span className="hidden lg:inline">Редактор</span>
+        </button>
+      )}
+
+      <div className="w-px h-6 shrink-0" style={{ background: 'var(--border)' }} />
+
+      {/* 2. Время симуляции */}
+      <div className="flex items-center gap-2 shrink-0">
         <button
+          className={`ui-btn ui-btn-icon ${isPaused ? 'ui-btn-primary' : ''}`}
           onClick={onTogglePause}
-          className={`p-2 rounded-lg border transition-all cursor-pointer shadow-sm ${
-            isPaused
-              ? 'bg-amber-500/20 border-amber-500 text-amber-400'
-              : 'bg-emerald-500/20 border-emerald-500 text-emerald-400'
-          }`}
-          title={isPaused ? 'Возобновить симуляцию' : 'Пауза симуляции'}
+          title={isPaused ? 'Продолжить (Пробел)' : 'Пауза (Пробел)'}
+          aria-label={isPaused ? 'Продолжить' : 'Пауза'}
         >
           {isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
         </button>
-
-        <div className="flex items-center bg-slate-100 dark:bg-[#121820] p-1 rounded-lg border border-slate-300 dark:border-[#263345]">
-          {[1, 10, 50].map(speed => (
-            <button
-              key={speed}
-              onClick={() => onSimSpeedChange(speed)}
-              className={`px-2 py-0.5 rounded text-xs font-mono font-bold transition-all cursor-pointer ${
-                simSpeed === speed
-                  ? 'bg-sky-500 text-white shadow-sm'
-                  : 'text-slate-600 dark:text-gray-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              {speed}x
+        <div className="ui-seg" aria-label="Скорость симуляции">
+          {SPEEDS.map(speed => (
+            <button key={speed} data-active={simSpeed === speed} onClick={() => onSimSpeedChange(speed)} className="num" title={`Скорость ×${speed}`}>
+              ×{speed}
             </button>
           ))}
         </div>
-
-        <div className="relative">
-          <button
-            onClick={() => setIsScenarioOpen(!isScenarioOpen)}
-            className="flex items-center space-x-1.5 bg-slate-100 dark:bg-[#121820] hover:bg-slate-200 dark:hover:bg-slate-800 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-[#263345] text-sm font-mono font-bold text-slate-800 dark:text-gray-200 transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Rocket className="w-4 h-4 text-sky-400" />
-            <span>Сценарии</span>
-            <ChevronDown className="w-3.5 h-3.5 text-gray-400" />
-          </button>
-          {isScenarioOpen && (
-            <div className="absolute top-full left-0 mt-2 w-64 rounded-xl border bg-white dark:bg-[#121820] border-slate-300 dark:border-[#263345] shadow-2xl p-1.5 z-50 flex flex-col space-y-1 font-mono text-xs">
-              {SCENARIOS.map(sc => (
-                <button
-                  key={sc.id}
-                  onClick={() => {
-                    onRunScenario(sc.id);
-                    setIsScenarioOpen(false);
-                  }}
-                  title={sc.title}
-                  className="flex items-center space-x-2 px-3 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800/80 text-left transition-colors text-slate-800 dark:text-gray-200 cursor-pointer"
-                >
-                  {sc.icon}
-                  <span className="font-semibold">{sc.label}</span>
-                </button>
-              ))}
-            </div>
-          )}
+        <div className="num text-[13px] w-[68px]" style={{ color: isPaused ? 'var(--warn)' : 'var(--text-2)' }} title="Время с начала смены">
+          {formatSimClock(simClockSec)}
         </div>
       </div>
 
-      <div className="flex items-center space-x-2">
-        <div className="relative">
-          <button
-            onClick={() => setIsRoiOpen(!isRoiOpen)}
-            className="flex items-center space-x-2 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 px-3 py-1.5 rounded-lg text-sm font-mono cursor-pointer transition-all"
-          >
-            <Wallet className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span className="font-bold text-emerald-400 tabular-nums">{fmtRub(preventedLossRub)} ₽</span>
-            <span className="text-gray-400 text-xs hidden lg:inline">(Экономия)</span>
-          </button>
-          {isRoiOpen && (
-            <div className="absolute top-full right-0 mt-2 w-80 rounded-xl border bg-white dark:bg-[#121820] border-slate-300 dark:border-[#263345] shadow-2xl p-4 z-50 flex flex-col space-y-3 font-mono text-sm">
-              <div className="flex items-center justify-between border-b pb-2 border-slate-200 dark:border-[#263345]">
-                <span className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-sky-400" /> Экономическая модель
-                </span>
-                <span className="text-sky-400 font-bold">SLA: 15 мин</span>
-              </div>
-              <div className="flex flex-col space-y-1.5 text-slate-600 dark:text-gray-300">
-                <div className="flex justify-between">
-                  <span>Закрыто вызовов:</span>
-                  <span className="font-bold text-slate-900 dark:text-white">{completedCount}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Ручной диспетчер (сред.):</span>
-                  <span className="font-bold text-amber-400">{manualAvgMinutes > 0 ? `${fmtMin(manualAvgMinutes)} мин` : '—'}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Система ОТО (сред.):</span>
-                  <span className="font-bold text-emerald-400">{systemAvgMinutes > 0 ? `${fmtMin(systemAvgMinutes)} мин` : '—'}</span>
-                </div>
-                <div className="flex justify-between border-t pt-2 border-slate-200 dark:border-[#263345]">
-                  <span>Сокращение простоя:</span>
-                  <span className="font-bold text-emerald-400 flex items-center gap-1">
-                    <TrendingDown className="w-4 h-4" /> -{fmtMin(savedMinutes)} мин
-                  </span>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-
-        <WeatherWidget
-          weatherMode={weatherMode}
-          onWeatherChange={onWeatherChange}
-          theme={theme}
-        />
-
-        {onOpenTimeline && (
-          <button
-            onClick={onOpenTimeline}
-            className="p-2 rounded-lg border border-sky-500/30 bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 transition-all cursor-pointer shadow-sm"
-            title="План-график вызовов ОТО (Гант)"
-          >
-            <Clock className="w-4 h-4 text-sky-400" />
-          </button>
-        )}
-
-        <button
-          onClick={onOpenAnalytics}
-          className="p-2 rounded-lg border border-sky-500/40 bg-gradient-to-r from-sky-500/20 to-blue-600/20 hover:from-sky-500/30 hover:to-blue-600/30 text-sky-400 transition-all cursor-pointer shadow-sm"
-          title="Сравнительная аналитика эффективности"
-        >
-          <BarChart3 className="w-4 h-4 text-sky-400" />
+      {/* 3. Сценарии и погода */}
+      <div className="relative shrink-0" ref={scenarioRef}>
+        <button className={`ui-btn ${isScenarioOpen ? 'ui-btn-active' : ''}`} onClick={() => setIsScenarioOpen(v => !v)} title="Предзагруженные сценарии проверки">
+          <ListChecks className="w-4 h-4" />
+          <span>Сценарии</span>
+          <ChevronDown className="w-3.5 h-3.5" style={{ color: 'var(--text-3)' }} />
         </button>
-
-        {onOpenLocationBuilder && (
-          <button
-            onClick={onOpenLocationBuilder}
-            className="flex items-center space-x-1.5 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 px-3 py-1.5 rounded-lg text-sm font-mono font-bold text-amber-300 transition-all cursor-pointer shadow-sm"
-            title="Открыть конструктор испытательного полигона"
-          >
-            <Sliders className="w-4 h-4 text-amber-400" />
-            <span>Полигон</span>
-          </button>
+        {isScenarioOpen && (
+          <div className="ui-panel absolute top-full left-0 mt-2 w-[340px] p-1.5 z-50">
+            {SCENARIOS.map(sc => (
+              <button
+                key={sc.id}
+                onClick={() => {
+                  onRunScenario(sc.id);
+                  setIsScenarioOpen(false);
+                }}
+                className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-lg text-left cursor-pointer transition-colors hover:bg-[var(--surface-2)]"
+              >
+                <span className="mt-0.5" style={{ color: 'var(--text-3)' }}>{sc.icon}</span>
+                <span className="min-w-0">
+                  <span className="block text-[13px] font-semibold">{sc.label}</span>
+                  <span className="block text-[12px] leading-snug" style={{ color: 'var(--text-3)' }}>{sc.title}</span>
+                </span>
+              </button>
+            ))}
+          </div>
         )}
+      </div>
 
+      <button
+        className={`ui-btn shrink-0 ${isSnow ? 'ui-btn-active' : ''}`}
+        onClick={() => onWeatherChange(isSnow ? 'CLEAR' : 'BLIZZARD')}
+        title={isSnow ? 'Снегопад включен: пешком 3.2 км/ч, авто 12 км/ч. Нажмите, чтобы вернуть ясную погоду' : 'Включить снегопад: скорости падают, время прибытия растет'}
+        aria-pressed={isSnow}
+      >
+        <Snowflake className="w-4 h-4" />
+        <span className="hidden min-[1720px]:inline">Снегопад</span>
+      </button>
+
+      <div className="flex-1" />
+
+      {/* 4. Состояние смены */}
+      <div className="hidden min-[1180px]:flex items-center gap-3.5 shrink-0 text-[12px]" style={{ color: 'var(--text-3)' }}>
+        <div className="flex items-baseline gap-1.5" title="Вызовы, по которым бригада в пути или работает на борту">
+          <span>В работе</span>
+          <span className="num text-[15px] font-semibold" style={{ color: 'var(--text)' }}>{active}</span>
+        </div>
+        <div className="flex items-baseline gap-1.5" title="Вызовы, ожидающие свободного специалиста">
+          <span>В очереди</span>
+          <span className="num text-[15px] font-semibold" style={{ color: queued > 0 ? 'var(--warn)' : 'var(--text)' }}>{queued}</span>
+        </div>
+        <div className="flex items-baseline gap-1.5" title="Доля назначений с расчетным прибытием не позднее 15 минут">
+          <span>≤ 15 мин</span>
+          <span className="num text-[15px] font-semibold" style={{ color: within == null ? 'var(--text-3)' : within === 100 ? 'var(--ok)' : 'var(--warn)' }}>
+            {within == null ? '—' : `${within}%`}
+          </span>
+        </div>
+      </div>
+
+      <div className="w-px h-6 shrink-0" style={{ background: 'var(--border)' }} />
+
+      {/* 5. Инструменты */}
+      <div className="flex items-center gap-2 shrink-0">
         <button
-          onClick={onOpenShiftConfig}
-          className="flex items-center space-x-1.5 bg-slate-100 dark:bg-[#121820] hover:bg-slate-200 dark:hover:bg-slate-800 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-[#263345] text-sm font-mono font-bold text-slate-800 dark:text-gray-200 transition-colors cursor-pointer"
-          title="Настроить состав смены инженеров"
+          className={`ui-btn relative ${isPhoneOpen ? 'ui-btn-active' : ''}`}
+          onClick={onTogglePhone}
+          title="Телефон инженера: уведомление о вызове, маршрут, подтверждение выезда"
         >
-          <Users className="w-4 h-4 text-emerald-400" />
-          <span>Смена</span>
+          <Smartphone className="w-4 h-4" />
+          <span className="hidden min-[1280px]:inline">Телефон инженера</span>
+          {pendingNotifications > 0 && (
+            <span className="num absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold text-white flex items-center justify-center" style={{ background: 'var(--danger)' }}>
+              {pendingNotifications}
+            </span>
+          )}
+        </button>
+        <button className="ui-btn" onClick={onOpenAnalytics} title="Контрольные тесты, сравнение стратегий, экономика (A)">
+          <BarChart3 className="w-4 h-4" />
+          <span className="hidden min-[1280px]:inline">Тесты<span className="hidden min-[1720px]:inline"> и аналитика</span></span>
+        </button>
+        <button className="ui-btn" onClick={onOpenShiftConfig} title="Численность смены и парк спецтранспорта (S)">
+          <Users className="w-4 h-4" />
+          <span className="num">{workerCount}</span>
+        </button>
+        <button className="ui-btn ui-btn-icon" onClick={onToggleTheme} title={theme === 'dark' ? 'Светлая тема' : 'Темная тема'} aria-label="Сменить тему">
+          {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
         </button>
       </div>
     </header>

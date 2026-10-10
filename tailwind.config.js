@@ -34,8 +34,8 @@ export default {
         }
       },
       fontFamily: {
-        mono: ['JetBrains Mono', 'monospace'],
-        sans: ['JetBrains Mono', 'Inter', 'monospace']
+        mono: ['JetBrains Mono', 'ui-monospace', 'monospace'],
+        sans: ['Golos Text', 'system-ui', 'sans-serif']
       }
     },
   },
