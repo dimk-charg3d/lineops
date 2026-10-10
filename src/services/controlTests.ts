@@ -487,11 +487,11 @@ export function controlReportToMarkdown(r: ControlTestReport): string {
   lines.push('# Результаты контрольных тестов LineOps', '');
   lines.push(`Сгенерировано командой \`npm run report\` (seed ${r.seed}). Все сценарии запускают реальное ядро \`computeDispatchPlan\` на графе перрона SVO.`, '');
   lines.push('| № | Сценарий | Результат | Макс. время расчета |', '|---|---|---|---|');
-  r.scenarios.forEach((s, i) => lines.push(`| ${i + 1} | ${s.name} | ${s.pass ? '✅ пройден' : '❌ не пройден'} | ${s.maxPlanMs} мс |`));
+  r.scenarios.forEach((s, i) => lines.push(`| ${i + 1} | ${s.name} | ${s.pass ? 'пройден' : 'не пройден'} | ${s.maxPlanMs} мс |`));
   lines.push('');
   for (const [i, s] of r.scenarios.entries()) {
     lines.push(`## ${i + 1}. ${s.name}`, '', s.description, '');
-    s.checks.forEach(c => lines.push(`- ${c.pass ? '✅' : '❌'} **${c.name}** — ${c.details}`));
+    s.checks.forEach(c => lines.push(`- ${c.pass ? '' : ''} **${c.name}** — ${c.details}`));
     if (s.rows.length > 0 && s.rows.length <= 12) {
       lines.push('', '| Заявка | Стоянка | Требуется | Приоритет | Назначен | ETA, мин | Транспорт | Лучший доступный, мин | Интуитивный, мин |', '|---|---|---|---|---|---|---|---|---|');
       s.rows.forEach(x => lines.push(`| ${x.task} | ${x.stand} | ${x.required} | ${x.priority} | ${x.crew} | ${x.etaMinutes} | ${x.transport} | ${x.fastestAvailableEta ?? '—'} | ${x.intuitiveEtaMinutes ?? '—'} |`));

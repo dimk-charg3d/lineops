@@ -181,6 +181,17 @@ const ANALOGS: AnalogInfo[] = [
   }
 ];
 
+type AnalyticsTab = 'CONTROL' | 'ALGORITHMS' | 'BEFORE_AFTER' | 'ECONOMICS' | 'ANALOGS';
+
+/** Порядок вкладок — от проверяемого к расчетному: сначала то, что можно воспроизвести */
+const TABS: { id: AnalyticsTab; label: string }[] = [
+  { id: 'CONTROL', label: 'Контрольные тесты' },
+  { id: 'ALGORITHMS', label: 'Сравнение стратегий' },
+  { id: 'BEFORE_AFTER', label: 'До и после' },
+  { id: 'ECONOMICS', label: 'Экономика' },
+  { id: 'ANALOGS', label: 'Аналоги' }
+];
+
 export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
   isOpen,
   onClose,
@@ -194,7 +205,7 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
   onRunControlTests,
   theme
 }) => {
-  const [activeTab, setActiveTab] = useState<'ECONOMICS' | 'BEFORE_AFTER' | 'ALGORITHMS' | 'ANALOGS' | 'CONTROL'>('ECONOMICS');
+  const [activeTab, setActiveTab] = useState<AnalyticsTab>('CONTROL');
   const [selectedAnalogId, setSelectedAnalogId] = useState<SolutionAnalog>('LINEOPS');
   
   // Custom scaling calculator inputs
@@ -229,11 +240,17 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
     : null;
   const savedMinTotal = dispatchStats.reduce((sum, stat) => sum + stat.savedMinutes, 0);
   const cmp = controlReport?.comparison;
-  // Выигрыш в пути на вызов: факт сессии, иначе — контрольные тесты (измерено)
-  const travelSavedPerTask = completedCount > 0
-    ? savedMinTotal / completedCount
-    : cmp ? Math.max(0, cmp.intuitiveAvgEta - cmp.systemAvgEta) : 0;
-  const travelSavedSource = completedCount > 0 ? `факт сессии (${completedCount} назначений)` : cmp ? `контрольные тесты (${cmp.sample} назначений)` : 'нет данных';
+  // Выигрыш в пути на вызов. Базовый источник — контрольные тесты (76 назначений,
+  // воспроизводимо). Факт текущей сессии подставляется, только когда выборка
+  // сопоставима: по трем вызовам среднее случайно и ломает расчет окупаемости.
+  const MIN_SESSION_SAMPLE = 30;
+  const useSession = completedCount >= MIN_SESSION_SAMPLE || !cmp;
+  const travelSavedPerTask = useSession
+    ? (completedCount > 0 ? savedMinTotal / completedCount : 0)
+    : Math.max(0, cmp!.intuitiveAvgEta - cmp!.systemAvgEta);
+  const travelSavedSource = useSession
+    ? (completedCount > 0 ? `факт сессии (${completedCount} назначений)` : 'нет данных')
+    : `контрольные тесты (${cmp!.sample} назначений)`;
   // Полный выигрыш = путь (измерено) + ручной поиск/согласование (допущение)
   const avgSavedPerTask = travelSavedPerTask + manualDecisionMin;
   const preventedLossRub = Math.round(savedMinTotal * AIRCRAFT_DOWNTIME_COST_PER_MIN);
@@ -283,92 +300,22 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md select-none animate-fadeIn font-mono text-sm">
-      <div className={`w-full max-w-5xl rounded-3xl border p-6 flex flex-col space-y-5 max-h-[92vh] overflow-y-auto ${modalBg}`}>
-        {/* Header */}
-        <div className="flex items-center justify-between border-b pb-4 border-slate-200 dark:border-[#1e2a3a]">
-          <div className="flex items-center space-x-3">
-            <div className="p-3 rounded-2xl bg-gradient-to-br from-sky-500 to-blue-600 text-white shadow-lg shadow-sky-500/25">
-              <BarChart3 className="w-6 h-6" />
-            </div>
-            <div>
-              <h2 className="text-base font-extrabold tracking-wider uppercase flex items-center gap-2 text-slate-900 dark:text-white">
-                Аналитический Центр ОТО «Аэрофлот»
-              </h2>
-              <p className="text-xs text-gray-500 font-medium">
-                Экономическая модель, сравнительные бенчмарки и архитектурный анализ
-              </p>
-            </div>
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 select-none animate-fadeIn text-sm" role="dialog" aria-modal="true">
+      <div className="ui-panel w-full max-w-5xl p-5 flex flex-col space-y-4 max-h-[92vh] overflow-y-auto">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-[18px] font-bold">Тесты и аналитика</h2>
+            <p className="text-[13px]" style={{ color: 'var(--text-3)' }}>
+              Контрольные тесты задания считаются на реальном ядре назначения прямо в браузере. Экономика — с источниками и допущениями.
+            </p>
           </div>
-          <button
-            onClick={onClose}
-            className="p-2 rounded-xl hover:bg-slate-200 dark:hover:bg-slate-800 text-gray-400 hover:text-white transition-colors cursor-pointer"
-          >
-            <X className="w-6 h-6" />
-          </button>
+          <button onClick={onClose} className="ui-btn ui-btn-icon shrink-0" aria-label="Закрыть"><X className="w-4 h-4" /></button>
         </div>
 
-        {/* Tab Navigation (4 core tabs) */}
-        <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-[#1e2a3a] pb-3">
-          <button
-            onClick={() => setActiveTab('ECONOMICS')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all ${
-              activeTab === 'ECONOMICS'
-                ? 'bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-md shadow-emerald-500/20'
-                : 'bg-slate-100 dark:bg-[#101724] text-gray-400 hover:text-white'
-            }`}
-          >
-            <Wallet className="w-4 h-4" />
-            <span>Экономика и ROI</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('BEFORE_AFTER')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all ${
-              activeTab === 'BEFORE_AFTER'
-                ? 'bg-gradient-to-r from-sky-500 to-blue-600 text-white shadow-md shadow-sky-500/20'
-                : 'bg-slate-100 dark:bg-[#101724] text-gray-400 hover:text-white'
-            }`}
-          >
-            <Sparkles className="w-4 h-4" />
-            <span>Бенчмарк: До / После</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('ALGORITHMS')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all ${
-              activeTab === 'ALGORITHMS'
-                ? 'bg-gradient-to-r from-indigo-500 to-purple-600 text-white shadow-md shadow-indigo-500/20'
-                : 'bg-slate-100 dark:bg-[#101724] text-gray-400 hover:text-white'
-            }`}
-          >
-            <GitMerge className="w-4 h-4" />
-            <span>Алгоритмы и метрики</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('ANALOGS')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all ${
-              activeTab === 'ANALOGS'
-                ? 'bg-gradient-to-r from-amber-500 to-orange-600 text-white shadow-md shadow-amber-500/20'
-                : 'bg-slate-100 dark:bg-[#101724] text-gray-400 hover:text-white'
-            }`}
-          >
-            <Compass className="w-4 h-4" />
-            <span>Аналоги рынка</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('CONTROL')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all ${
-              activeTab === 'CONTROL'
-                ? 'bg-gradient-to-r from-lime-500 to-emerald-600 text-white shadow-md shadow-lime-500/20'
-                : 'bg-slate-100 dark:bg-[#101724] text-gray-400 hover:text-white'
-            }`}
-          >
-            <ListChecks className="w-4 h-4" />
-            <span>Контрольные тесты</span>
-          </button>
+        <div className="ui-seg self-start flex-wrap" role="tablist">
+          {TABS.map(tab => (
+            <button key={tab.id} data-active={activeTab === tab.id} onClick={() => setActiveTab(tab.id)} role="tab">{tab.label}</button>
+          ))}
         </div>
 
         {/* ================================================================= */}
@@ -665,19 +612,19 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
 
                 <div className="space-y-2.5 text-xs text-slate-700 dark:text-gray-300">
                   <div className="flex items-start gap-2">
-                    <span className="text-rose-400 font-bold shrink-0">✕</span>
+                    <span className="text-rose-400 font-bold shrink-0"></span>
                     <span><b>Поиск по рации:</b> диспетчер опрашивает техников о местоположении и занятости (оценка 2–4 мин, требует хронометража).</span>
                   </div>
                   <div className="flex items-start gap-2">
-                    <span className="text-rose-400 font-bold shrink-0">✕</span>
+                    <span className="text-rose-400 font-bold shrink-0"></span>
                     <span><b>Локальная жадность (Greedy):</b> Назначение ближайшего "на глаз" приводит к захвату редких инженеров B2 на рутинные задачи.</span>
                   </div>
                   <div className="flex items-start gap-2">
-                    <span className="text-rose-400 font-bold shrink-0">✕</span>
+                    <span className="text-rose-400 font-bold shrink-0"></span>
                     <span><b>Оголение базовых секторов:</b> Бригады скапливаются в одном терминале, оставляя противоположный сектор без прикрытия.</span>
                   </div>
                   <div className="flex items-start gap-2">
-                    <span className="text-rose-400 font-bold shrink-0">✕</span>
+                    <span className="text-rose-400 font-bold shrink-0"></span>
                     <span><b>Выбор «по прямой»:</b> ближайший на схеме сотрудник не всегда ближайший по дорогам перрона и тоннелю.</span>
                   </div>
                 </div>
@@ -701,19 +648,19 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
 
                 <div className="space-y-2.5 text-xs text-slate-700 dark:text-gray-300">
                   <div className="flex items-start gap-2">
-                    <span className="text-emerald-400 font-bold shrink-0">✓</span>
+                    <span className="text-emerald-400 font-bold shrink-0"></span>
                     <span><b>Мгновенный расчет:</b> предложение формируется за <b>{maxPlanMs != null ? `≤ ${maxPlanMs} мс` : '< 10 с'}</b> (контрольные тесты, очередь до 200 заявок).</span>
                   </div>
                   <div className="flex items-start gap-2">
-                    <span className="text-emerald-400 font-bold shrink-0">✓</span>
+                    <span className="text-emerald-400 font-bold shrink-0"></span>
                     <span><b>Никогда не дольше доступного кандидата:</b> венгерский алгоритм с лексикографической целью (приоритет → квалификация/SLA → ETA); аудит каждого назначения.</span>
                   </div>
                   <div className="flex items-start gap-2">
-                    <span className="text-emerald-400 font-bold shrink-0">✓</span>
+                    <span className="text-emerald-400 font-bold shrink-0"></span>
                     <span><b>Спецтранспорт:</b> для пешего инженера сравнивается «пешком» и «через автопарк на машине», машина списывается из пула.</span>
                   </div>
                   <div className="flex items-start gap-2">
-                    <span className="text-emerald-400 font-bold shrink-0">✓</span>
+                    <span className="text-emerald-400 font-bold shrink-0"></span>
                     <span><b>Маршрутизация по графу SVO:</b> Строит кратчайший путь по служебным дорогам и межтерминальному тоннелю.</span>
                   </div>
                 </div>
@@ -746,33 +693,33 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
                   <tbody className="divide-y divide-slate-200 dark:divide-[#1b2635]">
                     <tr>
                       <td className="py-2.5 pr-3 font-bold text-gray-300">Время подбора сотрудника</td>
-                      <td className="py-2.5 pr-3 text-rose-400 font-mono">2–4 мин (оценка)</td>
-                      <td className="py-2.5 pr-3 text-emerald-400 font-mono font-bold">{maxPlanMs != null ? `≤ ${maxPlanMs} мс` : '—'}</td>
-                      <td className="py-2.5 text-sky-400 font-bold font-mono">замер контрольных тестов</td>
+                      <td className="py-2.5 pr-3 text-rose-400">2–4 мин (оценка)</td>
+                      <td className="py-2.5 pr-3 text-emerald-400 font-bold">{maxPlanMs != null ? `≤ ${maxPlanMs} мс` : '—'}</td>
+                      <td className="py-2.5 text-sky-400 font-bold">замер контрольных тестов</td>
                     </tr>
                     <tr>
                       <td className="py-2.5 pr-3 font-bold text-gray-300">Средний ETA к борту (одиночные вызовы)</td>
-                      <td className="py-2.5 pr-3 text-rose-400 font-mono">{cmp ? `${cmp.intuitiveAvgEta} мин` : '—'}</td>
-                      <td className="py-2.5 pr-3 text-emerald-400 font-mono font-bold">{cmp ? `${cmp.systemAvgEta} мин` : '—'}</td>
-                      <td className="py-2.5 text-emerald-400 font-bold font-mono">{cmp ? `быстрее в ${cmp.faster}, равно в ${cmp.equal}, медленнее в ${cmp.slower} из ${cmp.sample}` : '—'}</td>
+                      <td className="py-2.5 pr-3 text-rose-400">{cmp ? `${cmp.intuitiveAvgEta} мин` : '—'}</td>
+                      <td className="py-2.5 pr-3 text-emerald-400 font-bold">{cmp ? `${cmp.systemAvgEta} мин` : '—'}</td>
+                      <td className="py-2.5 text-emerald-400 font-bold">{cmp ? `быстрее в ${cmp.faster}, равно в ${cmp.equal}, медленнее в ${cmp.slower} из ${cmp.sample}` : '—'}</td>
                     </tr>
                     <tr>
                       <td className="py-2.5 pr-3 font-bold text-gray-300">Прибытие в пределах 15 мин</td>
-                      <td className="py-2.5 pr-3 text-rose-400 font-mono">{cmp ? `${cmp.intuitiveSlaPct}%` : '—'}</td>
-                      <td className="py-2.5 pr-3 text-emerald-400 font-mono font-bold">{cmp ? `${cmp.systemSlaPct}%` : '—'}</td>
-                      <td className="py-2.5 text-sky-400 font-bold font-mono">контрольные сценарии SVO</td>
+                      <td className="py-2.5 pr-3 text-rose-400">{cmp ? `${cmp.intuitiveSlaPct}%` : '—'}</td>
+                      <td className="py-2.5 pr-3 text-emerald-400 font-bold">{cmp ? `${cmp.systemSlaPct}%` : '—'}</td>
+                      <td className="py-2.5 text-sky-400 font-bold">контрольные сценарии SVO</td>
                     </tr>
                     <tr>
                       <td className="py-2.5 pr-3 font-bold text-gray-300">Назначен быстрейший доступный кандидат</td>
-                      <td className="py-2.5 pr-3 text-rose-400 font-mono">не гарантируется</td>
-                      <td className="py-2.5 pr-3 text-emerald-400 font-mono font-bold">{cmp ? `${cmp.auditPassPct}%` : '—'}</td>
-                      <td className="py-2.5 text-sky-400 font-bold font-mono">аудит каждого назначения</td>
+                      <td className="py-2.5 pr-3 text-rose-400">не гарантируется</td>
+                      <td className="py-2.5 pr-3 text-emerald-400 font-bold">{cmp ? `${cmp.auditPassPct}%` : '—'}</td>
+                      <td className="py-2.5 text-sky-400 font-bold">аудит каждого назначения</td>
                     </tr>
                     <tr>
                       <td className="py-2.5 pr-3 font-bold text-gray-300">Текущая сессия: прибытие ≤ 15 мин</td>
-                      <td className="py-2.5 pr-3 text-rose-400 font-mono">{dispatchStats.length > 0 ? `${((dispatchStats.filter(st => st.baselineWithin15).length / dispatchStats.length) * 100).toFixed(1)}%` : '—'}</td>
-                      <td className="py-2.5 pr-3 text-emerald-400 font-mono font-bold">{sessionSlaPct != null ? `${sessionSlaPct.toFixed(1)}%` : '—'}</td>
-                      <td className="py-2.5 text-sky-400 font-bold font-mono">{dispatchStats.length} назначений</td>
+                      <td className="py-2.5 pr-3 text-rose-400">{dispatchStats.length > 0 ? `${((dispatchStats.filter(st => st.baselineWithin15).length / dispatchStats.length) * 100).toFixed(1)}%` : '—'}</td>
+                      <td className="py-2.5 pr-3 text-emerald-400 font-bold">{sessionSlaPct != null ? `${sessionSlaPct.toFixed(1)}%` : '—'}</td>
+                      <td className="py-2.5 text-sky-400 font-bold">{dispatchStats.length} назначений</td>
                     </tr>
                   </tbody>
                 </table>
@@ -846,13 +793,13 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
                     {algorithmRows.map((algorithm, index) => (
                       <tr key={algorithm.id} className="border-b border-slate-200 dark:border-[#1b2635]">
                         <td className={`py-3 pr-3 font-bold ${index === 0 ? 'text-emerald-400' : 'text-slate-700 dark:text-gray-300'}`}>
-                          {index === 0 && '★ '}{algorithm.title}
+                          {index === 0 && ''}{algorithm.title}
                           <div className="text-[10px] font-normal text-gray-500 mt-1">{algorithm.note}</div>
                         </td>
                         <td className="py-3 pr-3 font-bold text-sky-400">{algorithm.eta == null ? '—' : `${algorithm.eta.toFixed(2)} мин`}</td>
                         <td className="py-3 pr-3 font-bold text-amber-400">{algorithm.sla == null ? '—' : `${algorithm.sla.toFixed(1)}%`}</td>
-                        <td className="py-3 pr-3 text-purple-400 font-mono">{algorithm.distanceMeters ? `${Math.round(algorithm.distanceMeters)} м` : '—'}</td>
-                        <td className="py-3 pr-3 text-gray-400 font-mono">{algorithm.calculationMs != null ? `${algorithm.calculationMs} мс` : '< 1 мс'}</td>
+                        <td className="py-3 pr-3 text-purple-400">{algorithm.distanceMeters ? `${Math.round(algorithm.distanceMeters)} м` : '—'}</td>
+                        <td className="py-3 pr-3 text-gray-400">{algorithm.calculationMs != null ? `${algorithm.calculationMs} мс` : '< 1 мс'}</td>
                         <td className="py-3 text-gray-400">{algorithm.sample || '—'}</td>
                       </tr>
                     ))}
@@ -973,13 +920,13 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
                     {sc.pass ? <CheckCircle2 className="w-4 h-4 text-emerald-400" /> : <XCircle className="w-4 h-4 text-rose-400" />}
                     {i + 1}. {sc.name}
                   </div>
-                  <span className="text-[11px] text-gray-500 font-mono">≤ {sc.maxPlanMs} мс</span>
+                  <span className="text-[11px] text-gray-500">≤ {sc.maxPlanMs} мс</span>
                 </div>
                 <div className="text-[11px] text-gray-500">{sc.description}</div>
                 <ul className="text-[11px] space-y-1">
                   {sc.checks.map((c, j) => (
                     <li key={j} className="flex gap-2">
-                      <span className={c.pass ? 'text-emerald-400' : 'text-rose-400'}>{c.pass ? '✓' : '✕'}</span>
+                      <span className={c.pass ? 'text-emerald-400' : 'text-rose-400'}>{c.pass ? '' : ''}</span>
                       <span><b className="text-slate-800 dark:text-gray-200">{c.name}:</b> <span className="text-gray-400">{c.details}</span></span>
                     </li>
                   ))}
@@ -1134,7 +1081,7 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
         <div className="pt-2 border-t border-slate-200 dark:border-[#1e2a3a] flex justify-end">
           <button
             onClick={onClose}
-            className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white font-mono font-bold text-sm uppercase tracking-wider cursor-pointer shadow-lg shadow-sky-500/20"
+            className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white font-bold text-sm uppercase tracking-wider cursor-pointer shadow-lg shadow-sky-500/20"
           >
             Закрыть Аналитику
           </button>

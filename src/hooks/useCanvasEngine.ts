@@ -25,7 +25,7 @@
  * ============================================================================
  */
 
-import { useRef, useEffect, useState, useCallback } from 'react';
+import { useRef, useEffect, useState, useCallback, useMemo } from 'react';
 import { Worker, OtoTask, HoverTooltipData, ThemeMode, WeatherMode, TaskCrewMember, AirportElement, AirportConnection, AirfieldMode } from '../types/index';
 import { SVO_BUILDINGS, SVO_FACILITIES, SVO_STANDS, SVO_NODES, SVO_EDGES, CANVAS_THEMES } from '../constants/index';
 import { getVehiclePool } from '../services/vehiclePool';
@@ -33,7 +33,7 @@ import { getVehiclePool } from '../services/vehiclePool';
 /** Подпись автопарка: сколько машин общего пула свободно */
 const parkingPoolLabel = (parkingId: string): string | null => {
   const p = getVehiclePool().find(x => x.id === parkingId);
-  return p ? `🚘 свободно ${p.available}/${p.capacity}` : null;
+  return p ? `машин ${p.available}/${p.capacity}` : null;
 };
 
 // Полифилл для CanvasRenderingContext2D.roundRect (для совместимости со старыми браузерами)
@@ -179,12 +179,25 @@ const ringSlot = (idx: number, spacing: number) => {
 interface ClusterIndexes {
   baseSlotIndex: Map<string, number>;
   siteSlotIndex: Map<string, number>;
+  /** Плашки с подписями (стоянки, базы), координаты 0..100: маркеры сотрудников не должны их закрывать */
+  standPts: LabelBox[];
 }
+
+/** Плашка объекта на карте: центр и полуразмеры в процентах карты */
+interface LabelBox { x: number; y: number; hw: number; hh: number }
+
+// Сдвиг идущих по обходу относительно оси дороги, в процентах карты (≈ 30 px по вертикали)
+const BELOW_STAND_Y = 4.3;
+/** Насколько опустить группу маркеров, чтобы она встала под плашкой объекта (0 — объект не задет) */
+const dropBelowLabel = (x: number, y: number, boxes: LabelBox[]) => {
+  const box = boxes.find(b => Math.abs(b.x - x) < b.hw && Math.abs(b.y - y) < b.hh);
+  return box ? box.y + box.hh + 2.6 - y : 0;
+};
 
 // Build stable per-group slot indexes for duty workers (by base) and
 // on-site workers (by their task), sorted by qualification then ID for
 // deterministic, neat, organized military-unit packing.
-function buildClusterIndexes(workers: Worker[]): ClusterIndexes {
+function buildClusterIndexes(workers: Worker[], standPts: LabelBox[] = []): ClusterIndexes {
   const baseGroups = new Map<string, Worker[]>();
   const siteGroups = new Map<string, Worker[]>();
 
@@ -211,7 +224,7 @@ function buildClusterIndexes(workers: Worker[]): ClusterIndexes {
     g.sort((a, b) => a.categoryCode.localeCompare(b.categoryCode) || a.id.localeCompare(b.id));
     g.forEach((w, i) => siteSlotIndex.set(w.id, i));
   }
-  return { baseSlotIndex, siteSlotIndex };
+  return { baseSlotIndex, siteSlotIndex, standPts };
 }
 
 // Target render position for a worker (percent units, strictly tracking live physical position)
@@ -219,20 +232,24 @@ function workerClusterPos(worker: Worker, _hash: number, idx: ClusterIndexes, _c
   const anchorX = worker.x;
   const anchorY = worker.y;
 
+  // Стоящие на стоянке (дежурство, работы на борту) рисуются под ее плашкой
+  const below = dropBelowLabel(anchorX, anchorY, idx.standPts);
+
   if (worker.status === 'FREE_STATIONARY') {
     const slot = idx.baseSlotIndex.get(worker.id) ?? 0;
-    const s = ringSlot(slot, 1.2);
-    return { x: anchorX + s.x, y: anchorY + s.y };
+    const s = ringSlot(slot, 0.95);
+    return { x: anchorX + s.x, y: anchorY + s.y + below };
   }
 
   if (worker.status === 'WORKING_ON_SITE') {
     const slot = idx.siteSlotIndex.get(worker.id) ?? 0;
-    const s = ringSlot(slot, 1.2);
-    return { x: anchorX + s.x, y: anchorY + s.y };
+    const s = ringSlot(slot, 0.95);
+    return { x: anchorX + s.x, y: anchorY + s.y + below };
   }
 
-  if (worker.status === 'IN_TRANSIT' || worker.status === 'RETURNING_TO_BASE' || worker.status === 'FREE_PATROLLING') {
-    return { x: anchorX, y: anchorY };
+  // Свободные на обходе идут вдоль дороги со сдвигом — не закрывают номера стоянок
+  if (worker.status === 'FREE_PATROLLING') {
+    return { x: anchorX, y: anchorY + BELOW_STAND_Y };
   }
 
   return { x: anchorX, y: anchorY };
@@ -255,6 +272,10 @@ interface UseCanvasEngineProps {
   trackedWorkerId?: string | null;
   onStopTracking?: () => void;
   onSelectWorker?: (worker: Worker) => void;
+  /** Режим указания точки: следующий клик по карте возвращает координаты (0..100) вместо выбора объекта */
+  onPickPoint?: (x: number, y: number) => void;
+  /** Ширина плавающих панелей поверх карты слева и справа: карта вписывается в свободную область */
+  viewInsets?: { left: number; right: number };
 }
 
 export function useCanvasEngine({
@@ -273,7 +294,9 @@ export function useCanvasEngine({
   showMapSublayer,
   trackedWorkerId,
   onStopTracking,
-  onSelectWorker
+  onSelectWorker,
+  onPickPoint,
+  viewInsets
 }: UseCanvasEngineProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -302,6 +325,23 @@ export function useCanvasEngine({
 
   const LOGICAL_WIDTH = 1000;
   const LOGICAL_HEIGHT = 700;
+
+  // Плашки стоянок и баз текущего аэродрома — для раскладки маркеров сотрудников
+  const standPts = useMemo<LabelBox[]>(() => {
+    const STAND = { hw: 3.2, hh: 2.9 };
+    if (airfieldMode !== 'CUSTOM') {
+      return SVO_NODES.filter(n => n.type === 'STAND').map(n => ({ x: n.x, y: n.y, ...STAND }));
+    }
+    return customElements.flatMap((e): LabelBox[] => {
+      if (e.kind === 'STAND') return [{ x: e.x, y: e.y, ...STAND }];
+      // У пункта ПТО подпись стоит под значком, поэтому плашка выше самого значка
+      if (e.kind === 'DUTY_STATION') return [{ x: e.x, y: e.y + 1, hw: 2.4, hh: 3.6 }];
+      if (e.kind === 'HANGAR' || e.kind === 'PARKING') {
+        return [{ x: e.x, y: e.y + (e.kind === 'PARKING' ? 0.9 : 0), hw: (e.width || 10) / 2, hh: (e.height || 6) / 2 + (e.kind === 'PARKING' ? 1.6 : 0) }];
+      }
+      return [];
+    });
+  }, [airfieldMode, customElements]);
 
   const pctToLogical = useCallback((pctX: number, pctY: number) => {
     return {
@@ -430,7 +470,16 @@ export function useCanvasEngine({
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
 
-        if (connection.kind === 'ROAD') {
+        if (connection.closed) {
+          // Перекрытая дорога: красный пунктир, в маршрутах не участвует
+          ctx.strokeStyle = theme === 'dark' ? '#f2605c' : '#d2342f';
+          ctx.globalAlpha = 0.7;
+          ctx.lineWidth = 2.5;
+          ctx.setLineDash([3, 7]);
+          ctx.beginPath();
+          logicalPts.forEach((p, i) => i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
+          ctx.stroke();
+        } else if (connection.kind === 'ROAD') {
           ctx.strokeStyle = theme === 'dark' ? '#334155' : '#64748b';
           ctx.lineWidth = 4;
           ctx.beginPath();
@@ -526,9 +575,9 @@ export function useCanvasEngine({
         ctx.stroke();
 
         ctx.fillStyle = '#38bdf8';
-        ctx.font = '800 11px "Inter", sans-serif';
+        ctx.font = '800 11px "Golos Text", sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(`🏢 ${element.label}`, 0, -2);
+        ctx.fillText(`${element.label}`, 0, -2);
 
         ctx.fillStyle = palette.textSubtle;
         ctx.font = '600 8.5px "JetBrains Mono", monospace';
@@ -553,9 +602,9 @@ export function useCanvasEngine({
         ctx.stroke();
 
         ctx.fillStyle = '#a5b4fc';
-        ctx.font = '800 10px "Inter", sans-serif';
+        ctx.font = '800 10px "Golos Text", sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(`🏗️ ${element.label}`, 0, 0);
+        ctx.fillText(`${element.label}`, 0, 0);
         ctx.restore();
       });
 
@@ -611,7 +660,7 @@ export function useCanvasEngine({
         ctx.fillText('ПТО', 0, 0);
 
         ctx.fillStyle = palette.textSubtle;
-        ctx.font = '600 9px "Inter", sans-serif';
+        ctx.font = '600 9px "Golos Text", sans-serif';
         ctx.fillText(element.label, 0, size / 2 + 10);
         ctx.restore();
       });
@@ -693,8 +742,8 @@ export function useCanvasEngine({
         ctx.fillText(stand.label, pos.x, pos.y - 6);
 
         ctx.fillStyle = '#64748b';
-        ctx.font = '600 8px "Inter", sans-serif';
-        ctx.fillText(stand.aircraftType || 'Airbus A320', pos.x, pos.y + 6);
+        ctx.font = '600 8px "Golos Text", sans-serif';
+        ctx.fillText((stand.aircraftType || 'A320').replace(/^(Airbus|Boeing)\s/, ''), pos.x, pos.y + 6);
 
         if (isTaskActive) {
           const isWorking = activeTask?.status === 'WORKING';
@@ -727,7 +776,7 @@ export function useCanvasEngine({
 
           ctx.globalAlpha = 0.25;
           ctx.fillStyle = palette.textSubtle;
-          ctx.font = '500 11px "Inter", sans-serif';
+          ctx.font = '500 11px "Golos Text", sans-serif';
           ctx.textAlign = 'center';
           ctx.fillText(bld.name, centerPos.x, centerPos.y - radLogical * 0.3);
         } else if (bld.points && bld.points.length >= 2) {
@@ -775,7 +824,7 @@ export function useCanvasEngine({
 
             ctx.globalAlpha = 0.25;
             ctx.fillStyle = palette.textSubtle;
-            ctx.font = '500 11px "Inter", sans-serif';
+            ctx.font = '500 11px "Golos Text", sans-serif';
             ctx.textAlign = 'center';
             ctx.fillText(bld.name, labelPos.x, labelPos.y);
           }
@@ -923,7 +972,7 @@ export function useCanvasEngine({
         ctx.fillText(fac.code, pos.x, pos.y);
 
         ctx.fillStyle = palette.textSubtle;
-        ctx.font = '600 10px "Inter", sans-serif';
+        ctx.font = '600 10px "Golos Text", sans-serif';
         ctx.fillText(fac.name, pos.x, pos.y + 22);
 
         ctx.restore();
@@ -1027,10 +1076,10 @@ export function useCanvasEngine({
           ctx.roundRect(barX, barY, Math.max(2, barW * pctRatio), barH, 2);
           ctx.fill();
 
-          // Label: 🔧 XX%
+          // Label: XX%
           ctx.fillStyle = '#22c55e';
           ctx.font = '700 9px "JetBrains Mono", monospace';
-          ctx.fillText(`🔧 ${pctInt}%`, pos.x, barY + barH + 9);
+          ctx.fillText(`${pctInt}%`, pos.x, barY + barH + 9);
         }
 
         ctx.restore();
@@ -1116,7 +1165,7 @@ export function useCanvasEngine({
     // STABLE VISUALIZATION FOR ALL WORKERS
     // Positions are exponentially smoothed so workers glide (no jumping when a
     // status change alters their offset) and packed into dense hex clusters.
-    const clusterIdx = buildClusterIndexes(workers);
+    const clusterIdx = buildClusterIndexes(workers, standPts);
     const smoothK = 1 - Math.exp(-dtSec * 12);
     workers.forEach(worker => {
       const hash = parseInt(worker.id.replace(/\D/g, '')) || 0;
@@ -1127,34 +1176,24 @@ export function useCanvasEngine({
 
       ctx.save(); // CRITICAL: must match ctx.restore() at end of loop body
 
+      // Маркер сохраняет читаемый размер на экране при любом масштабе карты
+      const markerK = Math.max(0.75, Math.min(1.8, 1.1 / zs));
+      ctx.translate(pos.x, pos.y);
+      ctx.scale(markerK, markerK);
+      ctx.translate(-pos.x, -pos.y);
+
       let statusColor = '#238636'; // FREE = Green
       if (worker.status === 'IN_TRANSIT') statusColor = '#38bdf8'; // IN_TRANSIT = Blue
       if (worker.status === 'RETURNING_TO_BASE') statusColor = '#f59e0b'; // RETURNING = Amber
       if (worker.status === 'WORKING_ON_SITE') statusColor = '#da3633'; // WORKING = Red
       if (isAogEmergency) statusColor = '#f43f5e'; // AOG = Crimson Rose
+      if (worker.awaitingAck) statusColor = '#f0a431'; // уведомление отправлено, ответа еще нет
 
-      // Soft glow halo behind every worker
-      ctx.shadowColor = statusColor;
-      ctx.shadowBlur = 8;
-
-      if (worker.status === 'FREE_PATROLLING') {
-        ctx.strokeStyle = '#23863688';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(pos.x, pos.y, 14, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-
-      // Breathing ring for idle duty workers
-      if (worker.status === 'FREE_STATIONARY') {
-        const breathe = 12.5 + Math.sin(now / 420 + hash * 0.7) * 1.5;
-        ctx.globalAlpha = 0.4;
-        ctx.strokeStyle = '#238636';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.arc(pos.x, pos.y, breathe, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.globalAlpha = 1;
+      // Свечение — только у занятых: свободные сотрудники не должны спорить за внимание
+      const isBusyUnit = worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE' || worker.status === 'WORKING_ON_SITE';
+      if (isBusyUnit) {
+        ctx.shadowColor = statusColor;
+        ctx.shadowBlur = 8;
       }
 
       // AOG SINGLE SOLID COLOR PULSE (Single solid rose glow, no blue/red alternating sirens)
@@ -1171,7 +1210,7 @@ export function useCanvasEngine({
         ctx.stroke();
 
         ctx.fillStyle = sirenColor;
-        ctx.font = '800 9px "Montserrat Alternates", sans-serif';
+        ctx.font = '800 9px "Golos Text", sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText('AOG', pos.x, pos.y - pulseR - 4);
         ctx.restore();
@@ -1195,7 +1234,6 @@ export function useCanvasEngine({
           ? workers.filter(w => w.currentTaskId === worker.currentTaskId && w.vehicle === 'APRON_VEHICLE' && (w.status === 'IN_TRANSIT' || w.status === 'BOARDING_VEHICLE'))
           : [worker];
         const crewCount = taskWorkers.length;
-        const crewCodes = Array.from(new Set(taskWorkers.map(w => w.categoryCode))).join('+');
 
         // Soft vehicle glow halo
         ctx.shadowColor = statusColor;
@@ -1229,38 +1267,35 @@ export function useCanvasEngine({
         ctx.fill();
         ctx.shadowBlur = 0;
 
-        // Vehicle Identification Text inside chassis: 🚘 B1 / 🚘 👥3
+        // Vehicle Identification Text inside chassis: B1 / 3
         ctx.fillStyle = statusColor;
         ctx.font = '800 9px "JetBrains Mono", monospace';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(crewCount > 1 ? `👥${crewCount}` : worker.categoryCode, pos.x - 2, pos.y);
+        ctx.fillText(crewCount > 1 ? `×${crewCount}` : worker.categoryCode, pos.x - 2, pos.y);
 
         // Top Floating Vehicle Plate Badge with Multi-Passenger Info
-        const vehIndex = (hash % 12) + 1;
-        const vehLabel = `АВТО-${vehIndex < 10 ? '0' : ''}${vehIndex}`;
 
-        if (worker.status === 'BOARDING_VEHICLE') {
-          // Boarding prep badge
+        // Подпись над машиной — только когда она объясняет задержку
+        if (worker.awaitingAck) {
+          ctx.fillStyle = statusColor;
+          ctx.font = '600 9px "Golos Text", sans-serif';
+          ctx.fillText('ждет подтверждения', pos.x, vY - 6);
+        } else if (worker.status === 'BOARDING_VEHICLE') {
           const prepSec = Math.ceil(worker.boardingSecRemaining || 30);
           ctx.fillStyle = '#f59e0b';
-          ctx.font = '800 8.5px "Montserrat Alternates", sans-serif';
-          ctx.fillText(`📦 ПОГРУЗКА ИНСТРУМЕНТА (${prepSec}с)`, pos.x, vY - 6);
-        } else {
-          ctx.fillStyle = statusColor;
-          ctx.font = '700 8.5px "JetBrains Mono", monospace';
-          const passengerBadge = crewCount > 1 ? `🚘 ${vehLabel} (👥${crewCount} ${crewCodes})` : `🚘 ${vehLabel} (${worker.categoryCode})`;
-          ctx.fillText(passengerBadge, pos.x, vY - 6);
+          ctx.font = '600 9px "Golos Text", sans-serif';
+          ctx.fillText(`посадка ${prepSec} с`, pos.x, vY - 6);
         }
 
         ctx.restore();
       } else {
         // --- 2. REGULAR ENGINEER UNIT / PEDESTRIAN ---
-        if (worker.vehicle === 'PEDESTRIAN' && (worker.status === 'IN_TRANSIT' || worker.status === 'RETURNING_TO_BASE')) {
-          ctx.fillStyle = '#38bdf8';
-          ctx.font = '700 9px "Montserrat Alternates", sans-serif';
+        if (worker.awaitingAck) {
+          ctx.fillStyle = statusColor;
+          ctx.font = '600 9px "Golos Text", sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText(`🚶 ПЕШКОМ`, pos.x, pos.y - 15);
+          ctx.fillText('ждет подтверждения', pos.x, pos.y - 14);
         }
 
         ctx.fillStyle = statusColor;
@@ -1268,7 +1303,8 @@ export function useCanvasEngine({
         ctx.lineWidth = 1.5;
         
         ctx.beginPath();
-        ctx.arc(pos.x, pos.y, 11.5, 0, Math.PI * 2);
+        const unitR = isBusyUnit ? 10 : 8.5;
+        ctx.arc(pos.x, pos.y, unitR, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
 
@@ -1276,11 +1312,11 @@ export function useCanvasEngine({
 
         ctx.fillStyle = palette.bg;
         ctx.beginPath();
-        ctx.arc(pos.x, pos.y, 9.0, 0, Math.PI * 2);
+        ctx.arc(pos.x, pos.y, unitR - 2.2, 0, Math.PI * 2);
         ctx.fill();
 
         ctx.fillStyle = statusColor;
-        ctx.font = '800 10px "JetBrains Mono", monospace';
+        ctx.font = `700 ${isBusyUnit ? 9 : 8}px "JetBrains Mono", monospace`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(worker.categoryCode, pos.x, pos.y);
@@ -1293,7 +1329,7 @@ export function useCanvasEngine({
     if (trackedWorkerId && containerRef.current && !isDragging) {
       const trackedWorker = workersRef.current.find(w => w.id === trackedWorkerId);
       if (trackedWorker) {
-        const clusterIdxTrack = buildClusterIndexes(workersRef.current);
+        const clusterIdxTrack = buildClusterIndexes(workersRef.current, standPts);
         const hashTrack = parseInt(trackedWorker.id.replace(/\D/g, '')) || 0;
         const renderPos = workerClusterPos(trackedWorker, hashTrack, clusterIdxTrack, customElements);
         const smoothPos = workerSmoothRef.current.get(trackedWorker.id) || renderPos;
@@ -1365,7 +1401,7 @@ export function useCanvasEngine({
 
     ctx.restore(); // Restore pan/zoom
     ctx.restore(); // Restore dpr
-  }, [panOffset, zoomScale, workersRef, tasksRef, selectedStandId, hoveredNodeId, isDragging, getNodePos, pctToLogical, theme, weatherMode, showMapSublayer, trackedWorkerId, customElements, customConnections, airfieldMode]);
+  }, [panOffset, zoomScale, workersRef, tasksRef, selectedStandId, hoveredNodeId, isDragging, getNodePos, pctToLogical, theme, weatherMode, showMapSublayer, trackedWorkerId, customElements, customConnections, airfieldMode, standPts]);
 
   // NATIVE NON-PASSIVE WHEEL LISTENER (Fixes "Unable to preventDefault inside passive event listener invocation")
   useEffect(() => {
@@ -1377,7 +1413,8 @@ export function useCanvasEngine({
       const zoomFactor = e.deltaY < 0 ? 1.15 : 0.85;
 
       setZoomScale(prevScale => {
-        const newScale = Math.max(0.5, Math.min(4.0, prevScale * zoomFactor));
+        userMovedViewRef.current = true;
+        const newScale = Math.max(0.3, Math.min(4.0, prevScale * zoomFactor));
         if (containerRef.current) {
           const rect = containerRef.current.getBoundingClientRect();
           const mouseX = e.clientX - rect.left;
@@ -1407,27 +1444,52 @@ export function useCanvasEngine({
     return () => cancelAnimationFrame(animFrameId);
   }, [renderCanvas]);
 
-  const handlePresetFocus = (preset: 'ALL' | 'NORTH' | 'SOUTH' | 'RESET') => {
-    if (!containerRef.current) return;
-    const { clientWidth, clientHeight } = containerRef.current;
+  // ВПИСЫВАНИЕ КАРТЫ В СВОБОДНУЮ ОБЛАСТЬ ЭКРАНА
+  // Карта (1000 × 700 логических единиц) центрируется между плавающими панелями.
+  // focus — точка карты, которую нужно поставить в центр при увеличении.
+  const insetLeft = viewInsets?.left ?? 0;
+  const insetRight = viewInsets?.right ?? 0;
+  const userMovedViewRef = useRef(false);
 
+  const fitView = useCallback((zoom = 1, focus = { x: LOGICAL_WIDTH / 2, y: LOGICAL_HEIGHT / 2 }) => {
+    const el = containerRef.current;
+    if (!el) return;
+    const PAD = 28;
+    const TOP = 56; // место под кнопки вида
+    const availW = Math.max(240, el.clientWidth - insetLeft - insetRight - PAD * 2);
+    const availH = Math.max(200, el.clientHeight - TOP - PAD);
+    const scale = Math.max(0.3, Math.min(4, Math.min(availW / LOGICAL_WIDTH, availH / LOGICAL_HEIGHT) * zoom));
+    setZoomScale(scale);
+    setPanOffset({
+      x: insetLeft + PAD + availW / 2 - focus.x * scale,
+      y: TOP + availH / 2 - focus.y * scale
+    });
+  }, [insetLeft, insetRight]);
+
+  // Автоподгонка: при первом показе, смене аэродрома, размера окна и панелей —
+  // пока пользователь сам не сдвинул или не приблизил карту.
+  useEffect(() => {
+    userMovedViewRef.current = false;
+    fitView();
+  }, [airfieldMode, fitView]);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (!userMovedViewRef.current) fitView();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [fitView]);
+
+  const handlePresetFocus = (preset: 'ALL' | 'NORTH' | 'SOUTH' | 'RESET') => {
     if (preset === 'ALL' || preset === 'RESET') {
-      setZoomScale(1.0);
-      setPanOffset({ x: 0, y: 0 });
-    } else if (preset === 'NORTH') {
-      const scale = 1.75;
-      setZoomScale(scale);
-      setPanOffset({
-        x: clientWidth / 2 - 380 * scale,
-        y: clientHeight / 2 - 200 * scale
-      });
-    } else if (preset === 'SOUTH') {
-      const scale = 1.75;
-      setZoomScale(scale);
-      setPanOffset({
-        x: clientWidth / 2 - 580 * scale,
-        y: clientHeight / 2 - 480 * scale
-      });
+      userMovedViewRef.current = false;
+      fitView();
+    } else {
+      userMovedViewRef.current = true;
+      fitView(1.75, preset === 'NORTH' ? { x: 380, y: 200 } : { x: 580, y: 480 });
     }
   };
 
@@ -1443,6 +1505,7 @@ export function useCanvasEngine({
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     if (isDragging) {
+      userMovedViewRef.current = true;
       setPanOffset({
         x: e.clientX - dragStart.x,
         y: e.clientY - dragStart.y
@@ -1465,7 +1528,7 @@ export function useCanvasEngine({
     let foundHit: HoverTooltipData | null = null;
 
     // Direct worker hover test (uses the same cluster positions as rendering)
-    const clusterIdx = buildClusterIndexes(workersRef.current);
+    const clusterIdx = buildClusterIndexes(workersRef.current, standPts);
     for (const worker of workersRef.current) {
       const hash = parseInt(worker.id.replace(/\D/g, '')) || 0;
       const renderPos = workerClusterPos(worker, hash, clusterIdx, customElements);
@@ -1473,10 +1536,10 @@ export function useCanvasEngine({
 
       if (Math.hypot(lx - pos.x, ly - pos.y) <= 12) {
         const getStatusRu = (st: string) => {
-          if (st === 'FREE_STATIONARY' || st === 'FREE_PATROLLING') return '🟢 Свободен (Дежурство)';
-          if (st === 'BOARDING_VEHICLE') return '🟡 Погрузка инструмента и посадка';
-          if (st === 'IN_TRANSIT') return '🚘 В пути на вызов';
-          if (st === 'WORKING_ON_SITE') return '🔧 На объекте (Ремонт)';
+          if (st === 'FREE_STATIONARY' || st === 'FREE_PATROLLING') return 'Свободен (Дежурство)';
+          if (st === 'BOARDING_VEHICLE') return 'Погрузка инструмента и посадка';
+          if (st === 'IN_TRANSIT') return 'В пути на вызов';
+          if (st === 'WORKING_ON_SITE') return 'На объекте (Ремонт)';
           return st;
         };
 
@@ -1504,12 +1567,12 @@ export function useCanvasEngine({
 
         foundHit = {
           type: 'WORKER',
-          title: `👷 ${worker.name}`,
+          title: `${worker.name}`,
           subtitle: getCategoryRu(worker.categoryCode),
           details: [
             { label: 'Статус:', value: getStatusRu(worker.status) },
             { label: 'База приписки:', value: getBaseRu(worker.baseId) },
-            { label: 'Транспорт:', value: worker.vehicle === 'APRON_VEHICLE' ? '🚘 Спецавто (25 км/ч)' : '🚶 Пешком (4.5 км/ч)' },
+            { label: 'Транспорт:', value: worker.vehicle === 'APRON_VEHICLE' ? 'Спецавтомобиль (20 км/ч)' : 'Пешком (4.5 км/ч)' },
             { label: 'Текущий вызов:', value: taskLabel }
           ],
           x: e.clientX,
@@ -1629,13 +1692,22 @@ export function useCanvasEngine({
     const pctY = Math.round((ly / LOGICAL_HEIGHT) * 1000) / 10;
 
     if (isDevMode && onDevPointClick) {
-      console.log(`📍 Calibration Node: { x: ${pctX}, y: ${pctY} }`);
+      console.log(`Calibration Node: { x: ${pctX}, y: ${pctY} }`);
       onDevPointClick(pctX, pctY);
       return;
     }
 
+    // 0. Режим указания точки (перемещение сотрудника кликом по карте)
+    if (onPickPoint) {
+      onPickPoint(
+        Math.max(0, Math.min(100, (lx / LOGICAL_WIDTH) * 100)),
+        Math.max(0, Math.min(100, (ly / LOGICAL_HEIGHT) * 100))
+      );
+      return;
+    }
+
     // 1. Worker Click Hit Test
-    const clusterIdx = buildClusterIndexes(workersRef.current);
+    const clusterIdx = buildClusterIndexes(workersRef.current, standPts);
     for (const worker of workersRef.current) {
       const hash = parseInt(worker.id.replace(/\D/g, '')) || 0;
       const renderPos = workerClusterPos(worker, hash, clusterIdx, customElements);

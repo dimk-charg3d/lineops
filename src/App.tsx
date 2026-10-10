@@ -1,101 +1,79 @@
 /**
  * ============================================================================
- * ГЛАВНЫЙ КОМПОНЕНТ ДИСПЕТЧЕРСКОГО ПУЛЬТА ОТО («LINEOPS» / SVO OTO DASHBOARD)
+ * ГЛАВНЫЙ ЭКРАН LINEOPS — РАБОЧЕЕ МЕСТО ДИСПЕТЧЕРА ОТО
  * ----------------------------------------------------------------------------
- * Связывает воедино все подсистемы:
- * - CanvasMap: интерактивная векторная карта перрона SVO и полигонов
- * - Header: оперативная панель управления симуляцией, сценариями и погодой
- * - RightPanel: терминал создания задач, ручного назначения и монитора сценариев
- * - BottomConsole: оперативный реестр активных, стоящих в очереди и завершенных заявок
- * - Модальные окна: аналитика ROI, таймлайн Ганта, конфигуратор смены, конструктор перрона
- * - useSimulationEngine: математический движок симуляции и цикл обновления
+ * Связывает подсистемы:
+ * - Header: аэродром, время симуляции, сценарии, состояние смены, инструменты
+ * - CanvasMap: интерактивная карта перрона (Шереметьево или свой полигон)
+ * - RightPanel: вызовы, новый вызов, смена
+ * - EngineerPhone: уведомление сотруднику и подтверждение выезда
+ * - Модальные окна: тесты и аналитика, численность смены, карточка сотрудника
+ * - LocationBuilderWorkspace: редактор собственного полигона
+ * - useSimulationEngine: движок симуляции и ядро назначения
  * ============================================================================
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
-import {
-  OtoTask,
-  ThemeMode,
-  Stand,
-  WeatherMode,
-  AirportElement,
-  AirportConnection,
-  AirfieldMode,
-  Worker
-} from './types';
-import {
-  SVO_STANDS,
-  DEFECT_TYPES,
-  DEFAULT_CUSTOM_ELEMENTS,
-  DEFAULT_CUSTOM_CONNECTIONS
-} from './constants';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { OtoTask, ThemeMode, AirportElement, AirportConnection, AirfieldMode, Worker } from './types';
+import { SVO_STANDS, DEFAULT_CUSTOM_ELEMENTS, DEFAULT_CUSTOM_CONNECTIONS } from './constants';
 import { useSimulationEngine } from './hooks';
 import type { ControlTestReport } from './services';
 import { AlgorithmBenchmarkResult } from './services';
+import { loadSavedAirfield, saveAirfield } from './services';
 import {
   Header,
   CanvasMap,
   RightPanel,
-  BottomConsole,
+  EngineerPhone,
   SlaConfirmModal,
   ShiftConfigModal,
   AnalyticsModal,
-  StandRadialMenu,
-  TimelineModal,
   WorkerEditModal,
   LocationBuilderWorkspace
 } from './components';
+import type { PanelTab } from './components';
+
+/** Убирает пиктограммы из текста служебных сообщений: в интерфейсе только текст */
+const plainText = (msg: string) => msg.replace(/[\p{Extended_Pictographic}]/gu, '').replace(/\s{2,}/g, ' ').trim();
 
 export function App() {
   const [selectedStandId, setSelectedStandId] = useState<string | null>(SVO_STANDS[0].id);
-
-  // Переключение темы интерфейса (Dark Ops / Day CAD)
   const [theme, setTheme] = useState<ThemeMode>('dark');
+  const [panelTab, setPanelTab] = useState<PanelTab>('CALLS');
 
-  // Модальное окно таймлайна Ганта (расписание обслуживания)
-  const [isTimelineOpen, setIsTimelineOpen] = useState<boolean>(false);
-
-
-  // Comparative Analytics Modal State
-  const [isAnalyticsOpen, setIsAnalyticsOpen] = useState<boolean>(false);
-
-  // Tracked Worker Unit State
-  const [trackedWorkerId, setTrackedWorkerId] = useState<string | null>(null);
-
-  // Worker Edit Modal State
-  const [editingWorker, setEditingWorker] = useState<Worker | null>(null);
-
-  // Stand Radial Menu State
-  const [radialMenu, setRadialMenu] = useState<{ stand: Stand; x: number; y: number } | null>(null);
-
-  // Custom SLA Exceeded Warning Modal State
-  const [pendingSlaTask, setPendingSlaTask] = useState<OtoTask | null>(null);
-
-  // Shift Personnel Config Modal State
-  const [isShiftModalOpen, setIsShiftModalOpen] = useState<boolean>(false);
+  const [isAnalyticsOpen, setIsAnalyticsOpen] = useState(false);
+  const [isShiftModalOpen, setIsShiftModalOpen] = useState(false);
   const [isLocationBuilderOpen, setIsLocationBuilderOpen] = useState(false);
+  const [editingWorker, setEditingWorker] = useState<Worker | null>(null);
+  const [pendingSlaTask, setPendingSlaTask] = useState<OtoTask | null>(null);
+  // Сотрудник, которому сейчас указывают новое место кликом по карте
+  const [placingWorker, setPlacingWorker] = useState<Worker | null>(null);
+
+  // Телефон инженера
+  const [isPhoneOpen, setIsPhoneOpen] = useState(false);
+  const [phoneWorkerId, setPhoneWorkerId] = useState<string | null>(null);
+  const [phoneManualAck, setPhoneManualAck] = useState(true);
+
+  // Собственный полигон сохраняется в браузере и переживает перезагрузку страницы
+  const savedAirfield = useMemo(() => loadSavedAirfield(), []);
   const [airfieldMode, setAirfieldMode] = useState<AirfieldMode>('SVO');
-  const [customElements, setCustomElements] = useState<AirportElement[]>(DEFAULT_CUSTOM_ELEMENTS);
-  const [customConnections, setCustomConnections] = useState<AirportConnection[]>(DEFAULT_CUSTOM_CONNECTIONS);
+  const [customElements, setCustomElements] = useState<AirportElement[]>(savedAirfield?.elements || DEFAULT_CUSTOM_ELEMENTS);
+  const [customConnections, setCustomConnections] = useState<AirportConnection[]>(savedAirfield?.connections || DEFAULT_CUSTOM_CONNECTIONS);
+  useEffect(() => {
+    saveAirfield({ elements: customElements, connections: customConnections });
+  }, [customElements, customConnections]);
+
   const [shiftCounts, setShiftCounts] = useState({ b1: 22, b2: 12, catA: 6, vehicles: 20 });
   const [controlReport, setControlReport] = useState<ControlTestReport | null>(null);
   const [benchmarkResults, setBenchmarkResults] = useState<AlgorithmBenchmarkResult[]>([]);
 
-  // Sync theme with HTML root class
   useEffect(() => {
-    if (theme === 'dark') {
-      document.documentElement.classList.add('dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-    }
+    document.documentElement.classList.toggle('dark', theme === 'dark');
   }, [theme]);
 
-  // UNIFIED SIMULATION ENGINE HOOK
   const {
     workers,
     tasks,
-    archivedTasks,
-    allHistoricalTasks,
     workersRef,
     tasksRef,
     simSpeed,
@@ -103,7 +81,6 @@ export function App() {
     isPaused,
     setIsPaused,
     notificationBanner,
-    showNotification,
     submitTask,
     cancelTask,
     applyShiftConfig,
@@ -120,27 +97,40 @@ export function App() {
     simClockSec,
     runControlTests,
     runAlgorithmBenchmark,
-    previewDispatch
+    previewDispatch,
+    crewNotifications,
+    respondToNotification,
+    setManualAckWorkerId
   } = useSimulationEngine(customElements, customConnections, airfieldMode);
 
-  // Keep selected stand valid across airfield modes (SVO <-> CUSTOM)
+  // Выбранная стоянка должна существовать на текущем аэродроме
   useEffect(() => {
-    if (activeStands.length > 0) {
-      const exists = activeStands.some(s => s.id === selectedStandId);
-      if (!exists) {
-        setSelectedStandId(activeStands[0].id);
-      }
+    if (activeStands.length > 0 && !activeStands.some(s => s.id === selectedStandId)) {
+      setSelectedStandId(activeStands[0].id);
     }
   }, [activeStands, selectedStandId]);
 
-  // GLOBAL KEYBOARD SHORTCUTS HANDLER
+  // Сотрудник, за которого отвечает человек: автоподтверждение для него отключается
+  useEffect(() => {
+    setManualAckWorkerId(isPhoneOpen && phoneManualAck ? phoneWorkerId : null);
+  }, [isPhoneOpen, phoneManualAck, phoneWorkerId, setManualAckWorkerId]);
+
+  // Телефон не должен показывать сотрудника, которого уже нет в смене
+  useEffect(() => {
+    if (phoneWorkerId && !workers.some(w => w.id === phoneWorkerId)) setPhoneWorkerId(workers[0]?.id || null);
+  }, [workers, phoneWorkerId]);
+
+  const openPhone = useCallback((workerId?: string) => {
+    setPhoneWorkerId(prev => workerId || prev || crewNotifications[0]?.workerId || workersRef.current[0]?.id || null);
+    setIsPhoneOpen(true);
+  }, [crewNotifications, workersRef]);
+
+  // Горячие клавиши
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Ignore key events when typing inside text inputs, textareas, or selects
-      const activeTag = document.activeElement?.tagName.toLowerCase();
-      if (activeTag === 'input' || activeTag === 'textarea' || activeTag === 'select') {
-        return;
-      }
+      const tag = document.activeElement?.tagName.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || isLocationBuilderOpen) return;
+      const key = e.key.toLowerCase();
 
       if (e.code === 'Space') {
         e.preventDefault();
@@ -148,114 +138,53 @@ export function App() {
       } else if (e.key === '1') {
         setSimSpeed(1);
       } else if (e.key === '2') {
-        setSimSpeed(10);
+        setSimSpeed(5);
       } else if (e.key === '3') {
-        setSimSpeed(50);
-      } else if (e.key === 'Escape' || e.code === 'Escape') {
-        // Clear tracking, modals, radial menu
-        setTrackedWorkerId(null);
-        setRadialMenu(null);
+        setSimSpeed(20);
+      } else if (e.key === 'Escape') {
         setIsAnalyticsOpen(false);
         setIsShiftModalOpen(false);
         setPendingSlaTask(null);
-      } else if (e.key.toLowerCase() === 'w') {
-        const modes: WeatherMode[] = ['CLEAR', 'RAIN', 'BLIZZARD', 'NIGHT'];
-        const currentIdx = modes.indexOf(weatherMode);
-        const nextMode = modes[(currentIdx + 1) % modes.length];
-        setWeatherMode(nextMode);
-      } else if (e.key.toLowerCase() === 'a') {
+        setEditingWorker(null);
+        setPlacingWorker(null);
+      } else if (key === 'a' || key === 'ф') {
         setIsAnalyticsOpen(prev => !prev);
-      } else if (e.key.toLowerCase() === 's') {
+      } else if (key === 's' || key === 'ы') {
         setIsShiftModalOpen(prev => !prev);
+      } else if (key === 'n' || key === 'т') {
+        setPanelTab('NEW');
       }
     };
-
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [setIsPaused, setSimSpeed, setWeatherMode]);
+  }, [setIsPaused, setSimSpeed, isLocationBuilderOpen]);
 
-  // Apply Custom Shift Configuration
   const handleApplyShiftConfig = (b1: number, b2: number, catA: number, vehicles: number) => {
     setShiftCounts({ b1, b2, catA, vehicles });
     applyShiftConfig(b1, b2, catA, vehicles);
   };
 
-  // Intercept Task Launch if SLA Exceeded -> Show Custom Warning Modal
-  const handleLaunchTaskSubmit = (newTask: OtoTask) => {
-    submitTask(newTask);
+  const handleSetAirfieldMode = (mode: AirfieldMode) => {
+    if (mode === airfieldMode) return;
+    setAirfieldMode(mode);
+    setPanelTab('CALLS');
   };
 
-  const handleTriggerSlaAlert = (newTask: OtoTask) => {
-    setPendingSlaTask(newTask);
-  };
-
-  // Confirm Launch from Modal
-  const handleConfirmSlaExceededTask = () => {
-    if (pendingSlaTask) {
-      submitTask(pendingSlaTask);
-      setPendingSlaTask(null);
-    }
-  };
-
-  // Quick Dispatch from Radial Menu
-  const handleRadialQuickLaunch = (defectId: string) => {
-    if (!radialMenu) return;
-    const defect = DEFECT_TYPES.find(d => d.id === defectId) || DEFECT_TYPES[0];
-    const catLabel = defect.categoryCode === 'B1' ? 'B1 (Двигатели / Планер)' : defect.categoryCode === 'B2' ? 'B2 (Авионика / Приборы)' : 'Cat A (Осмотр)';
-    const newTask: OtoTask = {
-      id: `TASK-${Date.now().toString().slice(-4)}`,
-      standId: radialMenu.stand.id,
-      standLabel: radialMenu.stand.label,
-      aircraftType: radialMenu.stand.aircraftType || 'Airbus A320',
-      categoryCode: defect.categoryCode,
-      categoryLabel: catLabel,
-      defectLabel: defect.name,
-      priority: defect.categoryCode === 'B1' ? 'URGENT' : 'ROUTINE',
-      status: 'QUEUED',
-      requiredCrew: defect.requiredCrew,
-      crew: [],
-      arrivedCount: 0,
-      maxEtaMinutes: 0,
-      slaLimitMinutes: 15,
-      withinSla: true,
-      createdAt: new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }),
-      elapsedWorkSec: 0,
-      targetWorkSec: 120
-    };
-    submitTask(newTask);
-    showNotification(`🚀 Экспресс-вызов ${defect.name} на стоянку ${radialMenu.stand.label}!`);
-  };
-
-  const queuedTasks = React.useMemo(() => {
-    return tasks
-      .filter(t => t.status === 'QUEUED')
-      .sort((a, b) => {
-        const getRank = (p: string) => p === 'AOG' ? 1 : p === 'URGENT' ? 2 : 3;
-        const rankA = getRank(a.priority);
-        const rankB = getRank(b.priority);
-        if (rankA !== rankB) return rankA - rankB;
-        return (b.elapsedQueueSec || 0) - (a.elapsedQueueSec || 0);
-      });
-  }, [tasks]);
-
-  const activeTaskForSelectedStand = React.useMemo(() => {
-    return tasks.find(t => (t.status === 'DISPATCHED' || t.status === 'WORKING') && t.standId === selectedStandId);
-  }, [tasks, selectedStandId]);
+  const pendingNotifications = crewNotifications.filter(n => n.status === 'SENT').length;
 
   return (
-    <div className={`h-screen w-screen overflow-hidden flex flex-col font-sans select-none relative ${
-      theme === 'dark' ? 'bg-[#05080c] text-gray-100' : 'bg-slate-100 text-slate-900'
-    }`}>
-      {/* Custom SLA Warning Modal */}
+    <div className="h-screen w-screen overflow-hidden flex flex-col select-none relative" style={{ background: 'var(--bg)', color: 'var(--text)' }}>
       <SlaConfirmModal
         isOpen={pendingSlaTask !== null}
         taskData={pendingSlaTask}
-        onConfirm={handleConfirmSlaExceededTask}
+        onConfirm={() => {
+          if (pendingSlaTask) submitTask(pendingSlaTask);
+          setPendingSlaTask(null);
+        }}
         onCancel={() => setPendingSlaTask(null)}
         theme={theme}
       />
 
-      {/* Shift Personnel Config Modal */}
       <ShiftConfigModal
         isOpen={isShiftModalOpen}
         onClose={() => setIsShiftModalOpen(false)}
@@ -267,106 +196,67 @@ export function App() {
         theme={theme}
       />
 
-      {/* Comparative Analytics Dashboard Modal */}
-        <AnalyticsModal
+      <AnalyticsModal
         isOpen={isAnalyticsOpen}
         onClose={() => setIsAnalyticsOpen(false)}
         roiMetrics={roiMetrics}
-          dispatchStats={dispatchStats}
-          workers={workers}
-          tasks={tasks}
-          benchmarkResults={benchmarkResults}
-          onRunBenchmark={() => setBenchmarkResults(runAlgorithmBenchmark())}
-          controlReport={controlReport}
-          onRunControlTests={() => setControlReport(runControlTests())}
-          theme={theme}
-      />
-
-      {/* Gantt Chart Timeline Modal */}
-      <TimelineModal
-        isOpen={isTimelineOpen}
-        onClose={() => setIsTimelineOpen(false)}
-        tasks={tasks}
-        archivedTasks={allHistoricalTasks}
+        dispatchStats={dispatchStats}
         workers={workers}
+        tasks={tasks}
+        benchmarkResults={benchmarkResults}
+        onRunBenchmark={() => setBenchmarkResults(runAlgorithmBenchmark())}
+        controlReport={controlReport}
+        onRunControlTests={() => setControlReport(runControlTests())}
         theme={theme}
-        simClockSec={simClockSec}
-        stands={activeStands}
       />
 
-      {/* Stand Context / Radial Menu */}
-      {radialMenu && (
-        <StandRadialMenu
-          stand={radialMenu.stand}
-          x={radialMenu.x}
-          y={radialMenu.y}
-          onClose={() => setRadialMenu(null)}
-          onQuickLaunch={handleRadialQuickLaunch}
-          onOpenPanel={() => {
-            setSelectedStandId(radialMenu.stand.id);
-            setRadialMenu(null);
-          }}
-          onFocusCamera={() => {
-            setSelectedStandId(radialMenu.stand.id);
-            setRadialMenu(null);
-          }}
-          theme={theme}
-        />
-      )}
-
-      {/* FLOATING TOAST NOTIFICATION BANNER */}
+      {/* Служебное сообщение системы */}
       {notificationBanner && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 pointer-events-none bg-emerald-600/95 text-white font-mono text-xs md:text-sm font-bold py-2.5 px-6 rounded-xl border border-emerald-400 shadow-2xl animate-bounce flex items-center justify-center space-x-2 backdrop-blur-md">
-          <span>{notificationBanner}</span>
+        <div
+          className="ui-panel fixed bottom-4 left-1/2 -translate-x-1/2 z-50 pointer-events-none px-4 py-2 text-[13px] font-medium max-w-[640px] text-center animate-fadeIn"
+          role="status"
+        >
+          {plainText(notificationBanner)}
         </div>
       )}
 
-      {/* 1. Unified Sleek Top Header Bar */}
       <Header
-        workers={workers}
+        tasks={tasks}
+        dispatchStats={dispatchStats}
         simSpeed={simSpeed}
         onSimSpeedChange={setSimSpeed}
         isPaused={isPaused}
         onTogglePause={() => setIsPaused(prev => !prev)}
+        simClockSec={simClockSec}
         theme={theme}
-        onToggleTheme={() => setTheme(prev => prev === 'dark' ? 'light' : 'dark')}
-        onOpenShiftConfig={() => setIsShiftModalOpen(true)}
-        onOpenLocationBuilder={() => setIsLocationBuilderOpen(true)}
+        onToggleTheme={() => setTheme(prev => (prev === 'dark' ? 'light' : 'dark'))}
         airfieldMode={airfieldMode}
-        onToggleAirfieldMode={() => {
-          setAirfieldMode((prev: AirfieldMode) => {
-            const next = prev === 'SVO' ? 'CUSTOM' : 'SVO';
-            if (next === 'CUSTOM' && customElements.length === 0) {
-              setIsLocationBuilderOpen(true);
-            }
-            return next;
-          });
+        onSetAirfieldMode={handleSetAirfieldMode}
+        onOpenLocationBuilder={() => setIsLocationBuilderOpen(true)}
+        onRunScenario={id => {
+          runScenario(id);
+          setPanelTab('CALLS');
         }}
-        roiMetrics={roiMetrics}
-        dispatchStats={dispatchStats}
-        onRunScenario={runScenario}
         weatherMode={weatherMode}
         onWeatherChange={setWeatherMode}
         onOpenAnalytics={() => setIsAnalyticsOpen(true)}
-        onOpenTimeline={() => setIsTimelineOpen(true)}
+        onOpenShiftConfig={() => setIsShiftModalOpen(true)}
+        workerCount={workers.length}
+        isPhoneOpen={isPhoneOpen}
+        onTogglePhone={() => (isPhoneOpen ? setIsPhoneOpen(false) : openPhone())}
+        pendingNotifications={pendingNotifications}
       />
 
-      {/* 2. Main Fullscreen CAD Airport Map & Floating Drawer Overlays */}
-      <main className="flex-1 w-full h-full relative overflow-hidden">
-        {/* Fullscreen Interactive CAD Airport Canvas */}
-         <CanvasMap
+      <main className="flex-1 w-full relative overflow-hidden">
+        <CanvasMap
           workersRef={workersRef}
           tasksRef={tasksRef}
           selectedStandId={selectedStandId}
-          onSelectStand={(standId) => {
+          onSelectStand={standId => {
             setSelectedStandId(standId);
-          }}
-          onOpenStandContext={(standId) => {
-            const standObj = activeStands.find(s => s.id === standId) || SVO_STANDS.find(s => s.id === standId);
-            if (standObj) {
-              const rect = document.body.getBoundingClientRect();
-              setRadialMenu({ stand: standObj, x: rect.width / 2, y: rect.height / 2 });
-            }
+            // Клик по свободной стоянке — начало нового вызова
+            if (!tasksRef.current.some(t => t.status !== 'COMPLETED' && t.standId === standId)) setPanelTab('NEW');
+            else setPanelTab('CALLS');
           }}
           customElements={customElements}
           customConnections={customConnections}
@@ -375,80 +265,69 @@ export function App() {
           weatherMode={weatherMode}
           isDevMode={false}
           showMapSublayer={false}
-          trackedWorkerId={trackedWorkerId}
-          onStopTracking={() => setTrackedWorkerId(null)}
-          onSelectWorker={(w) => setEditingWorker(w)}
+          isPhoneOpen={isPhoneOpen}
+          onSelectWorker={w => setEditingWorker(w)}
+          onPickPoint={placingWorker ? (x, y) => {
+            updateWorker(placingWorker.id, { x, y, status: 'FREE_STATIONARY', pathWaypoints: undefined, currentSegmentIndex: undefined, isPatrolPreference: false });
+            setPlacingWorker(null);
+          } : undefined}
+          pickHint={placingWorker ? `Кликните новое место: ${placingWorker.name}` : undefined}
+          onCancelPick={() => setPlacingWorker(null)}
         />
 
         {isLocationBuilderOpen && (
           <LocationBuilderWorkspace
             initialElements={customElements}
             initialConnections={customConnections}
-            onElementsChange={setCustomElements}
-            onConnectionsChange={setCustomConnections}
             onClose={() => setIsLocationBuilderOpen(false)}
-            onOpenShift={() => {
-              setIsLocationBuilderOpen(false);
-              setIsShiftModalOpen(true);
-            }}
-            onRunSimulation={(els, conns) => {
+            onApply={(els, conns) => {
               setCustomElements(els);
               setCustomConnections(conns);
               setIsLocationBuilderOpen(false);
+              // Движок сам расставит смену заново по новой схеме
               setAirfieldMode('CUSTOM');
-              runScenario('series');
+              setPanelTab('CALLS');
             }}
-            theme={theme}
           />
         )}
 
-        {/* Floating Collapsible Right Task Drawer */}
         <RightPanel
+          tab={panelTab}
+          onTabChange={setPanelTab}
           selectedStandId={selectedStandId}
           onSelectStand={setSelectedStandId}
-          workers={workers}
-          tasks={tasks}
-          onLaunchTask={handleLaunchTaskSubmit}
-          onManualAssign={manuallyAssignTask}
-          onTriggerSlaAlert={handleTriggerSlaAlert}
-          onNotify={showNotification}
-          activeTaskForStand={activeTaskForSelectedStand}
-          theme={theme}
-          trackedWorkerId={trackedWorkerId}
-          activeScenarioName={activeScenarioName}
-          archivedTasks={archivedTasks}
           stands={activeStands}
-          customElements={customElements}
-          customConnections={customConnections}
-          previewDispatch={previewDispatch}
-          onTrackWorker={(workerId) => {
-            setTrackedWorkerId(prev => prev === workerId ? null : workerId);
-            const workerObj = workers.find(w => w.id === workerId);
-            if (workerObj) {
-              showNotification(`🎯 Камера зафиксирована на юните ${workerObj.name}`);
-            }
-          }}
-        />
-
-        {/* Floating Collapsible Bottom Console & Status Bar */}
-        <BottomConsole
-          tasks={tasks}
-          queuedTasks={queuedTasks}
           workers={workers}
+          tasks={tasks}
+          dispatchStats={dispatchStats}
+          crewNotifications={crewNotifications}
+          simClockSec={simClockSec}
+          onLaunchTask={submitTask}
+          onTriggerSlaAlert={setPendingSlaTask}
+          onManualAssign={manuallyAssignTask}
           onCancelTask={cancelTask}
-          onSelectTask={(task) => setSelectedStandId(task.standId)}
-          theme={theme}
-          trackedWorkerId={trackedWorkerId}
-          onTrackWorker={(workerId) => {
-            setTrackedWorkerId(prev => prev === workerId ? null : workerId);
-            const workerObj = workers.find(w => w.id === workerId);
-            if (workerObj) {
-              showNotification(`🎯 Активирован режим слежения за юнитом ${workerObj.name}`);
-            }
-          }}
+          onOpenPhone={openPhone}
+          onEditWorker={setEditingWorker}
+          onRunScenario={runScenario}
+          activeScenarioName={activeScenarioName}
+          previewDispatch={previewDispatch}
         />
 
-        {/* Worker Parameter Editor Modal */}
+        {isPhoneOpen && (
+          <EngineerPhone
+            workers={workers}
+            tasks={tasks}
+            notifications={crewNotifications}
+            simClockSec={simClockSec}
+            workerId={phoneWorkerId}
+            onSelectWorker={setPhoneWorkerId}
+            manualAck={phoneManualAck}
+            onToggleManualAck={setPhoneManualAck}
+            onRespond={respondToNotification}
+            onClose={() => setIsPhoneOpen(false)}
+          />
+        )}
+
         <WorkerEditModal
           worker={editingWorker}
           isOpen={!!editingWorker}
@@ -457,6 +336,8 @@ export function App() {
           theme={theme}
           stands={activeStands}
           facilities={activeFacilities}
+          onPickOnMap={setPlacingWorker}
+          onOpenPhone={openPhone}
         />
       </main>
     </div>

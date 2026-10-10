@@ -2,31 +2,267 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ==========================================================================
+   ДИЗАЙН-СИСТЕМА LINEOPS
+   Один акцентный цвет (синий) — для действий и выбранного состояния.
+   Зеленый / желтый / красный — только для статусов (норма / риск / нарушение).
+   Цвета заданы переменными, поэтому светлая и темная темы работают одинаково.
+   ========================================================================== */
+
+:root {
+  --bg: #f2f4f7;
+  --surface: #ffffff;
+  --surface-2: #f3f5f8;
+  --surface-3: #e8ecf1;
+  --border: #dde3ea;
+  --border-strong: #c5ced9;
+  --text: #121826;
+  --text-2: #4a5565;
+  --text-3: #7a8594;
+  --accent: #2563eb;
+  --accent-soft: rgba(37, 99, 235, 0.1);
+  --accent-text: #1d4ed8;
+  --ok: #15924f;
+  --ok-soft: rgba(21, 146, 79, 0.12);
+  --warn: #b7791f;
+  --warn-soft: rgba(183, 121, 31, 0.14);
+  --danger: #d2342f;
+  --danger-soft: rgba(210, 52, 47, 0.11);
+  --shadow: 0 8px 28px rgba(15, 23, 42, 0.12);
+}
+
+.dark {
+  --bg: #0a0e13;
+  --surface: #111720;
+  --surface-2: #171f2a;
+  --surface-3: #1e2835;
+  --border: #222c39;
+  --border-strong: #33404f;
+  --text: #e7edf4;
+  --text-2: #a3afbd;
+  --text-3: #6f7c8c;
+  --accent: #4c8dff;
+  --accent-soft: rgba(76, 141, 255, 0.14);
+  --accent-text: #8ab4ff;
+  --ok: #34c77b;
+  --ok-soft: rgba(52, 199, 123, 0.14);
+  --warn: #f0a431;
+  --warn-soft: rgba(240, 164, 49, 0.14);
+  --danger: #f2605c;
+  --danger-soft: rgba(242, 96, 92, 0.14);
+  --shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+}
+
 @layer base {
-  * {
-    font-family: 'Montserrat Alternates', 'JetBrains Mono', sans-serif !important;
-    font-weight: 500;
+  html {
+    font-family: 'Golos Text', system-ui, -apple-system, 'Segoe UI', sans-serif;
   }
   body {
-    @apply bg-[#0d1117] text-gray-100 overflow-hidden antialiased;
+    background: var(--bg);
+    color: var(--text);
+    overflow: hidden;
+  }
+  button, input, select {
+    font-family: inherit;
+  }
+  button:focus-visible, input:focus-visible, select:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
   }
 }
 
-/* Custom Scrollbars for dark industrial look */
+@layer components {
+  /* Числа, коды стоянок, время: моноширинный шрифт с табличными цифрами */
+  .num {
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.01em;
+  }
+
+  .ui-panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    box-shadow: var(--shadow);
+    color: var(--text);
+  }
+
+  .ui-card {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+
+  .ui-label {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-3);
+  }
+
+  .ui-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 34px;
+    padding: 0 12px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+  }
+  .ui-btn:hover:not(:disabled) {
+    background: var(--surface-3);
+    border-color: var(--border-strong);
+  }
+  .ui-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .ui-btn-icon {
+    width: 34px;
+    padding: 0;
+  }
+  .ui-btn-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+    font-weight: 600;
+  }
+  .ui-btn-primary:hover:not(:disabled) {
+    background: var(--accent);
+    border-color: var(--accent);
+    filter: brightness(1.1);
+  }
+  .ui-btn-active {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent-text);
+  }
+  .ui-btn-danger {
+    color: var(--danger);
+    border-color: var(--border);
+    background: transparent;
+  }
+  .ui-btn-danger:hover:not(:disabled) {
+    background: var(--danger-soft);
+    border-color: var(--danger);
+  }
+  .ui-btn-sm {
+    height: 28px;
+    padding: 0 9px;
+    font-size: 12px;
+    border-radius: 7px;
+  }
+
+  /* Сегментированный переключатель */
+  .ui-seg {
+    display: inline-flex;
+    padding: 3px;
+    gap: 2px;
+    border-radius: 10px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+  .ui-seg > button {
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 7px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--text-2);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 0.15s, color 0.15s;
+  }
+  .ui-seg > button:hover {
+    color: var(--text);
+  }
+  .ui-seg > button[data-active='true'] {
+    background: var(--surface);
+    color: var(--text);
+    font-weight: 600;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+  }
+  .dark .ui-seg > button[data-active='true'] {
+    background: var(--surface-3);
+  }
+
+  .ui-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    background: var(--surface-3);
+    color: var(--text-2);
+  }
+  .ui-tag-accent { background: var(--accent-soft); color: var(--accent-text); }
+  .ui-tag-ok { background: var(--ok-soft); color: var(--ok); }
+  .ui-tag-warn { background: var(--warn-soft); color: var(--warn); }
+  .ui-tag-danger { background: var(--danger-soft); color: var(--danger); }
+
+  .ui-input {
+    width: 100%;
+    height: 34px;
+    padding: 0 10px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+    font-size: 13px;
+  }
+  .ui-input:focus {
+    border-color: var(--accent);
+    outline: none;
+  }
+
+  .ui-progress {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--surface-3);
+    overflow: hidden;
+  }
+  .ui-progress > div {
+    height: 100%;
+    border-radius: 2px;
+    transition: width 0.3s linear;
+  }
+}
+
+/* Полосы прокрутки */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
 }
-
 ::-webkit-scrollbar-track {
-  background: #0d1117;
+  background: transparent;
 }
-
 ::-webkit-scrollbar-thumb {
-  background: #30363d;
-  border-radius: 3px;
+  background: var(--border-strong);
+  border-radius: 4px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-3);
+  background-clip: content-box;
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background: #484f58;
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

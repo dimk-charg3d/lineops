@@ -1,1099 +1,864 @@
 /**
  * ============================================================================
- * ИНТЕРАКТИВНЫЙ КОНСТРУКТОР ПОЛЬЗОВАТЕЛЬСКИХ АЭРОДРОМОВ (LOCATION BUILDER)
+ * РЕДАКТОР СОБСТВЕННОГО ПОЛИГОНА (LOCATION BUILDER)
  * ----------------------------------------------------------------------------
- * Рабочая среда (CAD-workspace) для свободного проектирования перронов:
- * - Создание стоянок (STAND), баз ПТО (DUTY_STATION), ангаров (HANGAR),
- *   паркингов спецтехники (PARKING), терминалов (TERMINAL) и ВПП (RUNWAY).
- * - Соединение объектов дорожной сетью перрона (ROAD, TAXIWAY, SERVICE).
- * - Проверка топологической связности графа и готовности к симуляции.
- * - Экспорт/импорт полигонов для испытаний алгоритмов диспетчеризации.
+ * Позволяет собрать схему любого перрона и проверить на ней диспетчеризацию:
+ *   - объекты: стоянки ВС, пункты ПТО и ангары (базы смены), автопарки,
+ *     терминалы и ВПП (ориентиры);
+ *   - дороги: цепочкой кликов, с автоматическими узлами поворота;
+ *     дорогу можно перекрыть — маршруты пойдут в объезд;
+ *   - проверка схемы в реальном времени: связность, базы, выполнимость
+ *     регламента 15 минут пешком и на машине для каждой стоянки;
+ *   - отмена/повтор, привязка к сетке, готовые шаблоны, обмен схемами (.json).
+ *
+ * Холст — SVG 1000 × 700 с сохранением пропорций: ровно та же проекция, что на
+ * основной карте (4000 × 2800 м), поэтому схема выглядит так же после запуска.
+ * Редактор работает с черновиком; на карту он попадает по кнопке «Применить».
  * ============================================================================
  */
 
-import React, { useRef, useState, useEffect, useCallback } from 'react';
-import { AirportConnection, AirportConnectionKind, AirportElement, AirportElementKind, ThemeMode } from '../types';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AirportConnection, AirportElement, AirportElementKind } from '../types';
+import { AIRFIELD_PRESETS } from '../constants/airfieldPresets';
+import { distBetweenMeters, exportAirfieldJson, parseAirfieldJson, validateAirfield } from '../services';
 import {
-
-  Box,
-  Building2,
-  CircleDot,
-  ParkingCircle,
-  GitBranch,
-  Map as MapIcon,
-  MousePointer2,
-  Play,
-  Trash2,
-  X,
-  Sparkles,
-  Plane,
-  Sliders,
-  Layers,
-  Wrench,
-  Link,
-  Split,
-  Undo2
+  MousePointer2, Route, Plane, Wrench, ParkingCircle, Building2, Warehouse, Minus, Undo2, Redo2, Trash2, X,
+  Download, Upload, LayoutTemplate, Play, Copy, AlertTriangle, CheckCircle2, AlertCircle, Wand2, Ban
 } from 'lucide-react';
 
 interface Props {
   initialElements: AirportElement[];
   initialConnections: AirportConnection[];
-  onElementsChange: (elements: AirportElement[]) => void;
-  onConnectionsChange: (connections: AirportConnection[]) => void;
   onClose: () => void;
-  theme: ThemeMode;
-  onOpenShift: () => void;
-  onRunSimulation: (elements: AirportElement[], connections: AirportConnection[]) => void;
+  /** Применить схему: полигон становится активным аэродромом, смена расставляется заново */
+  onApply: (elements: AirportElement[], connections: AirportConnection[]) => void;
 }
 
-const TOOLS: { kind: AirportElementKind; label: string; shortcut: string; icon: React.ReactNode }[] = [
-  { kind: 'STAND', label: 'Стоянка ВС', shortcut: '1', icon: <Plane className="h-4 w-4 text-sky-400" /> },
-  { kind: 'DUTY_STATION', label: 'Пункт ПТО', shortcut: '2', icon: <Wrench className="h-4 w-4 text-amber-400" /> },
-  { kind: 'PARKING', label: 'Автопарк', shortcut: '3', icon: <ParkingCircle className="h-4 w-4 text-yellow-400" /> },
-  { kind: 'TERMINAL', label: 'Терминал', shortcut: '4', icon: <Building2 className="h-4 w-4 text-blue-400" /> },
-  { kind: 'HANGAR', label: 'Ангар ТОиР', shortcut: '5', icon: <Box className="h-4 w-4 text-indigo-400" /> },
-  { kind: 'RUNWAY', label: 'ВПП', shortcut: '6', icon: <MapIcon className="h-4 w-4 text-emerald-400" /> },
-  { kind: 'WAYPOINT', label: 'Узел поворота', shortcut: '7', icon: <CircleDot className="h-4 w-4 text-cyan-400" /> }
+type Tool = 'SELECT' | 'ROAD' | AirportElementKind;
+interface Layout { elements: AirportElement[]; connections: AirportConnection[] }
+
+// Логический холст совпадает с основной картой
+const VB_W = 1000;
+const VB_H = 700;
+const px = (x: number) => x * 10;
+const py = (y: number) => y * 7;
+const GRID = 2.5; // шаг привязки, условные единицы (100 × 70 м)
+
+const OBJECT_TOOLS: { kind: AirportElementKind; label: string; hint: string; key: string; icon: React.ReactNode }[] = [
+  { kind: 'STAND', label: 'Стоянка ВС', hint: 'Место, куда вызывают бригаду', key: '1', icon: <Plane className="w-4 h-4" /> },
+  { kind: 'DUTY_STATION', label: 'Пункт ПТО', hint: 'База смены: здесь дежурят сотрудники', key: '2', icon: <Wrench className="w-4 h-4" /> },
+  { kind: 'PARKING', label: 'Автопарк', hint: 'Общий пул спецтранспорта', key: '3', icon: <ParkingCircle className="w-4 h-4" /> },
+  { kind: 'HANGAR', label: 'Ангар', hint: 'База смены при ангарном комплексе', key: '4', icon: <Warehouse className="w-4 h-4" /> },
+  { kind: 'TERMINAL', label: 'Терминал', hint: 'Ориентир, в маршрутах не участвует', key: '5', icon: <Building2 className="w-4 h-4" /> },
+  { kind: 'RUNWAY', label: 'ВПП', hint: 'Ориентир, в маршрутах не участвует', key: '6', icon: <Minus className="w-4 h-4" /> }
 ];
 
-const CONNECTIONS: { kind: AirportConnectionKind; label: string; color: string; shortcut: string }[] = [
-  { kind: 'ROAD', label: 'Автодорога', color: '#38bdf8', shortcut: 'R' },
-  { kind: 'TUNNEL', label: 'Тоннель', color: '#f59e0b', shortcut: 'T' }
-];
+const KIND_NAME: Record<AirportElementKind, string> = {
+  STAND: 'Стоянка ВС',
+  DUTY_STATION: 'Пункт ПТО',
+  PARKING: 'Автопарк',
+  HANGAR: 'Ангар',
+  TERMINAL: 'Терминал',
+  RUNWAY: 'ВПП',
+  WAYPOINT: 'Узел дороги'
+};
 
-const AIRCRAFT_TYPES = [
-  'Airbus A320-200',
-  'Boeing 737-800',
-  'Boeing 777-300ER',
-  'МС-21-300',
-  'SSJ-100'
-];
+const KIND_COLOR: Record<AirportElementKind, string> = {
+  STAND: '#4c8dff',
+  DUTY_STATION: '#f0a431',
+  PARKING: '#e3c341',
+  HANGAR: '#8b8ff5',
+  TERMINAL: '#7a8594',
+  RUNWAY: '#5b6776',
+  WAYPOINT: '#7a8594'
+};
 
-export const LocationBuilderWorkspace: React.FC<Props> = ({
-  initialElements,
-  initialConnections,
-  onElementsChange,
-  onConnectionsChange,
-  onClose,
-  theme,
-  onOpenShift,
-  onRunSimulation
-}) => {
-  const [elements, setElements] = useState<AirportElement[]>(initialElements);
-  const [connections, setConnections] = useState<AirportConnection[]>(initialConnections);
+const DEFAULT_SIZE: Record<AirportElementKind, { width: number; height: number }> = {
+  STAND: { width: 5.8, height: 5.1 },
+  DUTY_STATION: { width: 3, height: 4.3 },
+  PARKING: { width: 10, height: 6 },
+  HANGAR: { width: 12, height: 7 },
+  TERMINAL: { width: 18, height: 8 },
+  RUNWAY: { width: 60, height: 4 },
+  WAYPOINT: { width: 1, height: 1 }
+};
 
-  useEffect(() => {
-    if (initialElements.length > 0) {
-      setElements(initialElements);
-    }
-  }, [initialElements]);
+const AIRCRAFT_TYPES = ['Airbus A320-200', 'Boeing 737-800', 'Boeing 777-300ER', 'МС-21-300', 'SSJ-100'];
+const RESIZABLE: AirportElementKind[] = ['PARKING', 'HANGAR', 'TERMINAL', 'RUNWAY'];
 
-  useEffect(() => {
-    if (initialConnections.length > 0) {
-      setConnections(initialConnections);
-    }
-  }, [initialConnections]);
+/** Размер объекта на холсте в пикселях логического холста (как на основной карте) */
+const sizeOf = (e: AirportElement) => {
+  if (e.kind === 'STAND') return { w: 58, h: 36 };
+  if (e.kind === 'DUTY_STATION') return { w: 30, h: 30 };
+  if (e.kind === 'WAYPOINT') return { w: 12, h: 12 };
+  const d = DEFAULT_SIZE[e.kind];
+  return { w: px(e.width || d.width), h: py(e.height || d.height) };
+};
 
+const newId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e4).toString(36)}`;
+const fmtMeters = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(1)} км` : `${Math.round(m / 10) * 10} м`);
+
+export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, initialConnections, onClose, onApply }) => {
+  const [layout, setLayout] = useState<Layout>({ elements: initialElements, connections: initialConnections });
+  const { elements, connections } = layout;
+  const undoRef = useRef<Layout[]>([]);
+  const redoRef = useRef<Layout[]>([]);
+  const [, bumpHistory] = useState(0);
+  const [isDirty, setIsDirty] = useState(false);
+
+  const [tool, setTool] = useState<Tool>('SELECT');
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [selectedConnectionId, setSelectedConnectionId] = useState<string | null>(null);
-  const [dragId, setDragId] = useState<string | null>(null);
-  
-  // Tools: 'SELECT' | 'PLACE' | 'ROAD' | 'TUNNEL'
-  const [tool, setTool] = useState<'SELECT' | 'PLACE' | 'ROAD' | 'TUNNEL'>('SELECT');
-  const [placementKind, setPlacementKind] = useState<AirportElementKind | null>(null);
-  
-  // Chained connection drawing
-  const [routeStartId, setRouteStartId] = useState<string | null>(null);
-  const [mousePos, setMousePos] = useState<{ x: number; y: number }>({ x: 50, y: 50 });
-  const [autoConnect, setAutoConnect] = useState(false);
+  const [selectedConnId, setSelectedConnId] = useState<string | null>(null);
+  const [roadFromId, setRoadFromId] = useState<string | null>(null);
+  const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
+  const [snap, setSnap] = useState(true);
+  const [isPresetOpen, setIsPresetOpen] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [focusIssueIds, setFocusIssueIds] = useState<string[]>([]);
 
-  const selected = elements.find(item => item.id === selectedId);
-  const selectedConnection = connections.find(c => c.id === selectedConnectionId);
-  const routeStartElement = elements.find(item => item.id === routeStartId);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const dragRef = useRef<{ id: string; dx: number; dy: number; moved: boolean } | null>(null);
 
-  const panel = theme === 'dark' ? 'bg-[#0b131f]/95 border-[#263345] text-gray-100' : 'bg-white/95 border-slate-200 text-slate-900';
+  const report = useMemo(() => validateAirfield(elements, connections), [elements, connections]);
+  const errorIds = useMemo(() => new Set(report.issues.filter(i => i.level === 'error').flatMap(i => i.elementIds)), [report]);
+  const warnIds = useMemo(() => new Set(report.issues.filter(i => i.level === 'warning').flatMap(i => i.elementIds)), [report]);
 
-  const flushToApp = useCallback(() => {
-    onElementsChange(elements);
-    onConnectionsChange(connections);
-  }, [elements, connections, onElementsChange, onConnectionsChange]);
+  const selected = elements.find(e => e.id === selectedId) || null;
+  const selectedConn = connections.find(c => c.id === selectedConnId) || null;
+  const roadFrom = elements.find(e => e.id === roadFromId) || null;
+  const byId = useMemo(() => new Map(elements.map(e => [e.id, e])), [elements]);
 
-  // --- PRESETS / TEMPLATES GENERATOR ---
-  const applyPreset = (presetName: 'TYPICAL' | 'HUB' | 'COMPACT' | 'LINEAR' | 'CROSS_HUB' | 'MRO_CARGO') => {
-    let newElements: AirportElement[] = [];
-    let newConnections: AirportConnection[] = [];
+  // ---------------------------------------------------------------------------
+  // История изменений
+  // ---------------------------------------------------------------------------
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
 
-    if (presetName === 'TYPICAL') {
-      newElements = [
-        { id: 'CUST-RWY-1', kind: 'RUNWAY', label: 'ВПП 06L/24R', x: 50, y: 12, width: 76, height: 4 },
-        { id: 'CUST-TERM-1', kind: 'TERMINAL', label: 'Терминал А', x: 50, y: 26, width: 28, height: 8 },
-        { id: 'CUST-PTO-1', kind: 'DUTY_STATION', label: 'ПТО-1', x: 28, y: 64, width: 8, height: 6 },
-        { id: 'CUST-PARK-1', kind: 'PARKING', label: 'Автопарк спецтехники', x: 50, y: 68, width: 12, height: 6 },
-        { id: 'CUST-HANG-1', kind: 'HANGAR', label: 'Ангар ТОиР', x: 72, y: 64, width: 14, height: 7 },
-        { id: 'CUST-ST-1', kind: 'STAND', label: '101', aircraftType: 'Airbus A320-200', x: 18, y: 38, width: 7, height: 5 },
-        { id: 'CUST-ST-2', kind: 'STAND', label: '102', aircraftType: 'Boeing 737-800', x: 28, y: 38, width: 7, height: 5 },
-        { id: 'CUST-ST-3', kind: 'STAND', label: '103', aircraftType: 'МС-21-300', x: 40, y: 38, width: 7, height: 5 },
-        { id: 'CUST-ST-4', kind: 'STAND', label: '104', aircraftType: 'SSJ-100', x: 60, y: 38, width: 7, height: 5 },
-        { id: 'CUST-ST-5', kind: 'STAND', label: '105', aircraftType: 'Boeing 777-300ER', x: 72, y: 38, width: 7, height: 5 },
-        { id: 'CUST-ST-6', kind: 'STAND', label: '106', aircraftType: 'Airbus A320-200', x: 82, y: 38, width: 7, height: 5 }
-      ];
-
-      newConnections = [
-        { id: 'L-1', from: 'CUST-ST-1', to: 'CUST-ST-2', kind: 'ROAD' },
-        { id: 'L-2', from: 'CUST-ST-2', to: 'CUST-ST-3', kind: 'ROAD' },
-        { id: 'L-3', from: 'CUST-ST-3', to: 'CUST-ST-4', kind: 'ROAD' },
-        { id: 'L-4', from: 'CUST-ST-4', to: 'CUST-ST-5', kind: 'ROAD' },
-        { id: 'L-5', from: 'CUST-ST-5', to: 'CUST-ST-6', kind: 'ROAD' },
-        { id: 'L-6', from: 'CUST-ST-2', to: 'CUST-PTO-1', kind: 'ROAD' },
-        { id: 'L-7', from: 'CUST-ST-3', to: 'CUST-PARK-1', kind: 'ROAD' },
-        { id: 'L-8', from: 'CUST-ST-4', to: 'CUST-PARK-1', kind: 'ROAD' },
-        { id: 'L-9', from: 'CUST-ST-5', to: 'CUST-HANG-1', kind: 'ROAD' },
-        { id: 'L-10', from: 'CUST-PTO-1', to: 'CUST-PARK-1', kind: 'ROAD' },
-        { id: 'L-11', from: 'CUST-PARK-1', to: 'CUST-HANG-1', kind: 'ROAD' }
-      ];
-    } else if (presetName === 'HUB') {
-      newElements = [
-        { id: 'HUB-RWY-N', kind: 'RUNWAY', label: 'ВПП 06L/24R', x: 50, y: 10, width: 80, height: 4 },
-        { id: 'HUB-RWY-S', kind: 'RUNWAY', label: 'ВПП 06R/24L', x: 50, y: 90, width: 80, height: 4 },
-        { id: 'HUB-TERM-N', kind: 'TERMINAL', label: 'Терминал B (Север)', x: 30, y: 22, width: 22, height: 7 },
-        { id: 'HUB-TERM-S', kind: 'TERMINAL', label: 'Терминал C (Юг)', x: 70, y: 22, width: 22, height: 7 },
-        { id: 'HUB-PTO-1', kind: 'DUTY_STATION', label: 'ПТО-1', x: 25, y: 58, width: 8, height: 6 },
-        { id: 'HUB-PTO-2', kind: 'DUTY_STATION', label: 'ПТО-2', x: 75, y: 58, width: 8, height: 6 },
-        { id: 'HUB-PARK', kind: 'PARKING', label: 'Автопарк спецтехники', x: 50, y: 72, width: 12, height: 6 },
-        { id: 'HUB-HANGAR', kind: 'HANGAR', label: 'Ангарный комплекс', x: 50, y: 50, width: 16, height: 8 },
-        { id: 'HUB-ST-1', kind: 'STAND', label: 'N01', aircraftType: 'Airbus A320-200', x: 14, y: 34, width: 7, height: 5 },
-        { id: 'HUB-ST-2', kind: 'STAND', label: 'N02', aircraftType: 'Boeing 737-800', x: 24, y: 34, width: 7, height: 5 },
-        { id: 'HUB-ST-3', kind: 'STAND', label: 'N03', aircraftType: 'МС-21-300', x: 34, y: 34, width: 7, height: 5 },
-        { id: 'HUB-ST-4', kind: 'STAND', label: 'N04', aircraftType: 'SSJ-100', x: 44, y: 34, width: 7, height: 5 },
-        { id: 'HUB-ST-5', kind: 'STAND', label: 'S01', aircraftType: 'Boeing 777-300ER', x: 56, y: 34, width: 7, height: 5 },
-        { id: 'HUB-ST-6', kind: 'STAND', label: 'S02', aircraftType: 'Airbus A320-200', x: 66, y: 34, width: 7, height: 5 },
-        { id: 'HUB-ST-7', kind: 'STAND', label: 'S03', aircraftType: 'Boeing 737-800', x: 76, y: 34, width: 7, height: 5 },
-        { id: 'HUB-ST-8', kind: 'STAND', label: 'S04', aircraftType: 'МС-21-300', x: 86, y: 34, width: 7, height: 5 }
-      ];
-
-      newConnections = [
-        { id: 'HL-1', from: 'HUB-ST-1', to: 'HUB-ST-2', kind: 'ROAD' },
-        { id: 'HL-2', from: 'HUB-ST-2', to: 'HUB-ST-3', kind: 'ROAD' },
-        { id: 'HL-3', from: 'HUB-ST-3', to: 'HUB-ST-4', kind: 'ROAD' },
-        { id: 'HL-4', from: 'HUB-ST-4', to: 'HUB-ST-5', kind: 'TUNNEL' },
-        { id: 'HL-5', from: 'HUB-ST-5', to: 'HUB-ST-6', kind: 'ROAD' },
-        { id: 'HL-6', from: 'HUB-ST-6', to: 'HUB-ST-7', kind: 'ROAD' },
-        { id: 'HL-7', from: 'HUB-ST-7', to: 'HUB-ST-8', kind: 'ROAD' },
-        { id: 'HL-8', from: 'HUB-ST-2', to: 'HUB-PTO-1', kind: 'ROAD' },
-        { id: 'HL-9', from: 'HUB-ST-7', to: 'HUB-PTO-2', kind: 'ROAD' },
-        { id: 'HL-10', from: 'HUB-ST-4', to: 'HUB-HANGAR', kind: 'ROAD' },
-        { id: 'HL-11', from: 'HUB-ST-5', to: 'HUB-HANGAR', kind: 'ROAD' },
-        { id: 'HL-12', from: 'HUB-PTO-1', to: 'HUB-HANGAR', kind: 'ROAD' },
-        { id: 'HL-13', from: 'HUB-PTO-2', to: 'HUB-HANGAR', kind: 'ROAD' },
-        { id: 'HL-14', from: 'HUB-PTO-1', to: 'HUB-PARK', kind: 'ROAD' },
-        { id: 'HL-15', from: 'HUB-PTO-2', to: 'HUB-PARK', kind: 'ROAD' },
-        { id: 'HL-16', from: 'HUB-HANGAR', to: 'HUB-PARK', kind: 'ROAD' }
-      ];
-    } else if (presetName === 'COMPACT') {
-      newElements = [
-        { id: 'CMP-TERM', kind: 'TERMINAL', label: 'Терминал', x: 50, y: 22, width: 22, height: 7 },
-        { id: 'CMP-PTO', kind: 'DUTY_STATION', label: 'ПТО-1', x: 35, y: 62, width: 8, height: 6 },
-        { id: 'CMP-PARK', kind: 'PARKING', label: 'Автопарк', x: 65, y: 62, width: 9, height: 6 },
-        { id: 'CMP-HANG', kind: 'HANGAR', label: 'Ангар ТО', x: 50, y: 78, width: 14, height: 7 },
-        { id: 'CMP-ST-1', kind: 'STAND', label: 'C1', aircraftType: 'Airbus A320-200', x: 22, y: 36, width: 7, height: 5 },
-        { id: 'CMP-ST-2', kind: 'STAND', label: 'C2', aircraftType: 'Boeing 737-800', x: 40, y: 36, width: 7, height: 5 },
-        { id: 'CMP-ST-3', kind: 'STAND', label: 'C3', aircraftType: 'МС-21-300', x: 60, y: 36, width: 7, height: 5 },
-        { id: 'CMP-ST-4', kind: 'STAND', label: 'C4', aircraftType: 'SSJ-100', x: 78, y: 36, width: 7, height: 5 }
-      ];
-
-      newConnections = [
-        { id: 'CL-1', from: 'CMP-ST-1', to: 'CMP-ST-2', kind: 'ROAD' },
-        { id: 'CL-2', from: 'CMP-ST-2', to: 'CMP-ST-3', kind: 'ROAD' },
-        { id: 'CL-3', from: 'CMP-ST-3', to: 'CMP-ST-4', kind: 'ROAD' },
-        { id: 'CL-4', from: 'CMP-ST-2', to: 'CMP-PTO', kind: 'ROAD' },
-        { id: 'CL-5', from: 'CMP-ST-3', to: 'CMP-PARK', kind: 'ROAD' },
-        { id: 'CL-6', from: 'CMP-PTO', to: 'CMP-PARK', kind: 'ROAD' },
-        { id: 'CL-7', from: 'CMP-PTO', to: 'CMP-HANG', kind: 'ROAD' },
-        { id: 'CL-8', from: 'CMP-PARK', to: 'CMP-HANG', kind: 'ROAD' }
-      ];
-    } else if (presetName === 'LINEAR') {
-      newElements = [
-        { id: 'LIN-RWY', kind: 'RUNWAY', label: 'ВПП 07/25', x: 50, y: 10, width: 84, height: 4 },
-        { id: 'LIN-PTO-W', kind: 'DUTY_STATION', label: 'ПТО-Запад', x: 24, y: 58, width: 8, height: 6 },
-        { id: 'LIN-PARK', kind: 'PARKING', label: 'Автопарк спецтехники', x: 50, y: 65, width: 12, height: 6 },
-        { id: 'LIN-PTO-E', kind: 'DUTY_STATION', label: 'ПТО-Восток', x: 76, y: 58, width: 8, height: 6 },
-        { id: 'LIN-HANG', kind: 'HANGAR', label: 'Ангар ТОиР', x: 50, y: 82, width: 16, height: 7 },
-        { id: 'LIN-ST-1', kind: 'STAND', label: 'L01', aircraftType: 'Airbus A320-200', x: 14, y: 32, width: 7, height: 5 },
-        { id: 'LIN-ST-2', kind: 'STAND', label: 'L02', aircraftType: 'Boeing 737-800', x: 24, y: 32, width: 7, height: 5 },
-        { id: 'LIN-ST-3', kind: 'STAND', label: 'L03', aircraftType: 'МС-21-300', x: 34, y: 32, width: 7, height: 5 },
-        { id: 'LIN-ST-4', kind: 'STAND', label: 'L04', aircraftType: 'SSJ-100', x: 44, y: 32, width: 7, height: 5 },
-        { id: 'LIN-ST-5', kind: 'STAND', label: 'L05', aircraftType: 'Airbus A320-200', x: 56, y: 32, width: 7, height: 5 },
-        { id: 'LIN-ST-6', kind: 'STAND', label: 'L06', aircraftType: 'Boeing 737-800', x: 66, y: 32, width: 7, height: 5 },
-        { id: 'LIN-ST-7', kind: 'STAND', label: 'L07', aircraftType: 'Boeing 777-300ER', x: 76, y: 32, width: 7, height: 5 },
-        { id: 'LIN-ST-8', kind: 'STAND', label: 'L08', aircraftType: 'Airbus A320-200', x: 86, y: 32, width: 7, height: 5 }
-      ];
-
-      newConnections = [
-        { id: 'LL-1', from: 'LIN-ST-1', to: 'LIN-ST-2', kind: 'ROAD' },
-        { id: 'LL-2', from: 'LIN-ST-2', to: 'LIN-ST-3', kind: 'ROAD' },
-        { id: 'LL-3', from: 'LIN-ST-3', to: 'LIN-ST-4', kind: 'ROAD' },
-        { id: 'LL-4', from: 'LIN-ST-4', to: 'LIN-ST-5', kind: 'ROAD' },
-        { id: 'LL-5', from: 'LIN-ST-5', to: 'LIN-ST-6', kind: 'ROAD' },
-        { id: 'LL-6', from: 'LIN-ST-6', to: 'LIN-ST-7', kind: 'ROAD' },
-        { id: 'LL-7', from: 'LIN-ST-7', to: 'LIN-ST-8', kind: 'ROAD' },
-        { id: 'LL-8', from: 'LIN-ST-2', to: 'LIN-PTO-W', kind: 'ROAD' },
-        { id: 'LL-9', from: 'LIN-ST-4', to: 'LIN-PARK', kind: 'ROAD' },
-        { id: 'LL-10', from: 'LIN-ST-5', to: 'LIN-PARK', kind: 'ROAD' },
-        { id: 'LL-11', from: 'LIN-ST-7', to: 'LIN-PTO-E', kind: 'ROAD' },
-        { id: 'LL-12', from: 'LIN-PTO-W', to: 'LIN-PARK', kind: 'ROAD' },
-        { id: 'LL-13', from: 'LIN-PARK', to: 'LIN-PTO-E', kind: 'ROAD' },
-        { id: 'LL-14', from: 'LIN-PARK', to: 'LIN-HANG', kind: 'ROAD' },
-        { id: 'LL-15', from: 'LIN-PTO-W', to: 'LIN-HANG', kind: 'ROAD' },
-        { id: 'LL-16', from: 'LIN-PTO-E', to: 'LIN-HANG', kind: 'ROAD' }
-      ];
-    } else if (presetName === 'CROSS_HUB') {
-      newElements = [
-        { id: 'CR-TERM', kind: 'TERMINAL', label: 'Центральный Х-Терминал', x: 50, y: 48, width: 20, height: 12 },
-        { id: 'CR-PTO-N', kind: 'DUTY_STATION', label: 'ПТО-Север', x: 50, y: 26, width: 8, height: 6 },
-        { id: 'CR-PTO-S', kind: 'DUTY_STATION', label: 'ПТО-Юг', x: 50, y: 70, width: 8, height: 6 },
-        { id: 'CR-PARK', kind: 'PARKING', label: 'Автопарк спецтехники', x: 34, y: 48, width: 10, height: 6 },
-        { id: 'CR-HANG', kind: 'HANGAR', label: 'Ангар ТОиР', x: 66, y: 48, width: 12, height: 6 },
-        { id: 'CR-NW1', kind: 'STAND', label: 'NW-1', aircraftType: 'Airbus A320-200', x: 20, y: 24, width: 7, height: 5 },
-        { id: 'CR-NW2', kind: 'STAND', label: 'NW-2', aircraftType: 'Boeing 737-800', x: 30, y: 30, width: 7, height: 5 },
-        { id: 'CR-NE1', kind: 'STAND', label: 'NE-1', aircraftType: 'Boeing 777-300ER', x: 80, y: 24, width: 7, height: 5 },
-        { id: 'CR-NE2', kind: 'STAND', label: 'NE-2', aircraftType: 'МС-21-300', x: 70, y: 30, width: 7, height: 5 },
-        { id: 'CR-SW1', kind: 'STAND', label: 'SW-1', aircraftType: 'SSJ-100', x: 20, y: 72, width: 7, height: 5 },
-        { id: 'CR-SW2', kind: 'STAND', label: 'SW-2', aircraftType: 'Airbus A320-200', x: 30, y: 66, width: 7, height: 5 },
-        { id: 'CR-SE1', kind: 'STAND', label: 'SE-1', aircraftType: 'Boeing 737-800', x: 80, y: 72, width: 7, height: 5 },
-        { id: 'CR-SE2', kind: 'STAND', label: 'SE-2', aircraftType: 'МС-21-300', x: 70, y: 66, width: 7, height: 5 }
-      ];
-
-      newConnections = [
-        { id: 'CRL-1', from: 'CR-NW1', to: 'CR-NW2', kind: 'ROAD' },
-        { id: 'CRL-2', from: 'CR-NW2', to: 'CR-PTO-N', kind: 'ROAD' },
-        { id: 'CRL-3', from: 'CR-PTO-N', to: 'CR-NE2', kind: 'ROAD' },
-        { id: 'CRL-4', from: 'CR-NE2', to: 'CR-NE1', kind: 'ROAD' },
-        { id: 'CRL-5', from: 'CR-SW1', to: 'CR-SW2', kind: 'ROAD' },
-        { id: 'CRL-6', from: 'CR-SW2', to: 'CR-PTO-S', kind: 'ROAD' },
-        { id: 'CRL-7', from: 'CR-PTO-S', to: 'CR-SE2', kind: 'ROAD' },
-        { id: 'CRL-8', from: 'CR-SE2', to: 'CR-SE1', kind: 'ROAD' },
-        { id: 'CRL-9', from: 'CR-PTO-N', to: 'CR-PTO-S', kind: 'TUNNEL' },
-        { id: 'CRL-10', from: 'CR-NW2', to: 'CR-PARK', kind: 'ROAD' },
-        { id: 'CRL-11', from: 'CR-SW2', to: 'CR-PARK', kind: 'ROAD' },
-        { id: 'CRL-12', from: 'CR-NE2', to: 'CR-HANG', kind: 'ROAD' },
-        { id: 'CRL-13', from: 'CR-SE2', to: 'CR-HANG', kind: 'ROAD' },
-        { id: 'CRL-14', from: 'CR-PARK', to: 'CR-PTO-S', kind: 'ROAD' },
-        { id: 'CRL-15', from: 'CR-HANG', to: 'CR-PTO-S', kind: 'ROAD' }
-      ];
-    } else {
-      newElements = [
-        { id: 'MRO-RWY', kind: 'RUNWAY', label: 'ВПП 06/24 Грузовая', x: 50, y: 10, width: 80, height: 4 },
-        { id: 'MRO-HANG-1', kind: 'HANGAR', label: 'Ангар ТОиР №1 (Heavy)', x: 25, y: 44, width: 14, height: 8 },
-        { id: 'MRO-HANG-2', kind: 'HANGAR', label: 'Ангар ТОиР №2 (Line)', x: 45, y: 44, width: 14, height: 8 },
-        { id: 'MRO-CARGO-T', kind: 'TERMINAL', label: 'Грузовой терминал', x: 75, y: 44, width: 18, height: 8 },
-        { id: 'MRO-PTO-1', kind: 'DUTY_STATION', label: 'ПТО-Heavy', x: 30, y: 68, width: 8, height: 6 },
-        { id: 'MRO-PARK', kind: 'PARKING', label: 'Автопарк тягачей', x: 50, y: 68, width: 12, height: 6 },
-        { id: 'MRO-PTO-2', kind: 'DUTY_STATION', label: 'ПТО-Линейное', x: 70, y: 68, width: 8, height: 6 },
-        { id: 'MRO-ST-1', kind: 'STAND', label: 'C-01', aircraftType: 'Boeing 777-300ER', x: 18, y: 24, width: 8, height: 6 },
-        { id: 'MRO-ST-2', kind: 'STAND', label: 'C-02', aircraftType: 'Boeing 777-300ER', x: 34, y: 24, width: 8, height: 6 },
-        { id: 'MRO-ST-3', kind: 'STAND', label: 'C-03', aircraftType: 'Airbus A320-200', x: 50, y: 24, width: 8, height: 6 },
-        { id: 'MRO-ST-4', kind: 'STAND', label: 'C-04', aircraftType: 'Boeing 737-800', x: 66, y: 24, width: 8, height: 6 },
-        { id: 'MRO-ST-5', kind: 'STAND', label: 'C-05', aircraftType: 'МС-21-300', x: 82, y: 24, width: 8, height: 6 }
-      ];
-
-      newConnections = [
-        { id: 'MRL-1', from: 'MRO-ST-1', to: 'MRO-ST-2', kind: 'ROAD' },
-        { id: 'MRL-2', from: 'MRO-ST-2', to: 'MRO-ST-3', kind: 'ROAD' },
-        { id: 'MRL-3', from: 'MRO-ST-3', to: 'MRO-ST-4', kind: 'ROAD' },
-        { id: 'MRL-4', from: 'MRO-ST-4', to: 'MRO-ST-5', kind: 'ROAD' },
-        { id: 'MRL-5', from: 'MRO-ST-1', to: 'MRO-HANG-1', kind: 'ROAD' },
-        { id: 'MRL-6', from: 'MRO-ST-2', to: 'MRO-HANG-1', kind: 'ROAD' },
-        { id: 'MRL-7', from: 'MRO-ST-3', to: 'MRO-HANG-2', kind: 'ROAD' },
-        { id: 'MRL-8', from: 'MRO-ST-4', to: 'MRO-CARGO-T', kind: 'ROAD' },
-        { id: 'MRL-9', from: 'MRO-ST-5', to: 'MRO-CARGO-T', kind: 'ROAD' },
-        { id: 'MRL-10', from: 'MRO-HANG-1', to: 'MRO-PTO-1', kind: 'ROAD' },
-        { id: 'MRL-11', from: 'MRO-HANG-2', to: 'MRO-PARK', kind: 'ROAD' },
-        { id: 'MRL-12', from: 'MRO-CARGO-T', to: 'MRO-PTO-2', kind: 'ROAD' },
-        { id: 'MRL-13', from: 'MRO-PTO-1', to: 'MRO-PARK', kind: 'ROAD' },
-        { id: 'MRL-14', from: 'MRO-PARK', to: 'MRO-PTO-2', kind: 'ROAD' }
-      ];
-    }
-
-    setElements(newElements);
-    setConnections(newConnections);
-    setSelectedId(null);
-    setSelectedConnectionId(null);
-    setRouteStartId(null);
-  };
-
-  useEffect(() => {
-    if (elements.length === 0) {
-      applyPreset('TYPICAL');
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  /** Запоминает текущее состояние перед изменением */
+  const checkpoint = useCallback(() => {
+    undoRef.current = [...undoRef.current.slice(-59), layoutRef.current];
+    redoRef.current = [];
+    setIsDirty(true);
+    bumpHistory(n => n + 1);
   }, []);
 
-  const canRun = elements.some(e => e.kind === 'STAND') && connections.length > 0;
+  const commit = useCallback((next: Layout) => {
+    checkpoint();
+    setLayout(next);
+  }, [checkpoint]);
 
-  // --- AUTOMATIC KRUSKAL MST ROAD CONNECTOR ---
-  const handleAutoConnectAll = () => {
-    const roadNodes = elements.filter(e => e.kind !== 'RUNWAY');
-    if (roadNodes.length < 2) return;
+  const undo = useCallback(() => {
+    const prev = undoRef.current.pop();
+    if (!prev) return;
+    redoRef.current.push(layoutRef.current);
+    setLayout(prev);
+    setSelectedId(null);
+    setSelectedConnId(null);
+    setRoadFromId(null);
+    bumpHistory(n => n + 1);
+  }, []);
 
-    const parent = new Map<string, string>();
-    roadNodes.forEach(e => parent.set(e.id, e.id));
-    const findRoot = (id: string): string => {
-      let root = id;
-      while (parent.get(root) !== root) root = parent.get(root)!;
-      let curr = id;
-      while (curr !== root) {
-        const nxt = parent.get(curr)!;
-        parent.set(curr, root);
-        curr = nxt;
-      }
-      return root;
-    };
-    const unionRoots = (idA: string, idB: string): boolean => {
-      const rootA = findRoot(idA);
-      const rootB = findRoot(idB);
-      if (rootA === rootB) return false;
-      parent.set(rootA, rootB);
-      return true;
-    };
+  const redo = useCallback(() => {
+    const next = redoRef.current.pop();
+    if (!next) return;
+    undoRef.current.push(layoutRef.current);
+    setLayout(next);
+    bumpHistory(n => n + 1);
+  }, []);
 
-    const candidateEdges: { from: AirportElement; to: AirportElement; dist: number }[] = [];
-    for (let i = 0; i < roadNodes.length; i++) {
-      for (let j = i + 1; j < roadNodes.length; j++) {
-        const a = roadNodes[i];
-        const b = roadNodes[j];
-        const dist = Math.hypot(b.x - a.x, b.y - a.y);
-        candidateEdges.push({ from: a, to: b, dist });
-      }
-    }
-    candidateEdges.sort((a, b) => a.dist - b.dist);
-
-    const newLinks: AirportConnection[] = [];
-    const connectedPairs = new Set<string>();
-    const makePairKey = (id1: string, id2: string) => id1 < id2 ? `${id1}_${id2}` : `${id2}_${id1}`;
-
-    // 1. Kruskal's Minimum Spanning Tree
-    candidateEdges.forEach(edge => {
-      if (unionRoots(edge.from.id, edge.to.id)) {
-        const pairKey = makePairKey(edge.from.id, edge.to.id);
-        connectedPairs.add(pairKey);
-        newLinks.push({
-          id: `ROAD-MST-${Date.now()}-${newLinks.length + 1}`,
-          from: edge.from.id,
-          to: edge.to.id,
-          kind: 'ROAD',
-          points: [{ x: edge.from.x, y: edge.from.y }, { x: edge.to.x, y: edge.to.y }]
-        });
-      }
-    });
-
-    // 2. Add 2-NN loops for shortcut loops
-    roadNodes.forEach(node => {
-      const sortedNeighbors = roadNodes
-        .filter(other => other.id !== node.id)
-        .sort((a, b) => Math.hypot(a.x - node.x, a.y - node.y) - Math.hypot(b.x - node.x, b.y - node.y));
-
-      const nearestTwo = sortedNeighbors.slice(0, 2);
-      nearestTwo.forEach(neighbor => {
-        const pairKey = makePairKey(node.id, neighbor.id);
-        if (!connectedPairs.has(pairKey)) {
-          connectedPairs.add(pairKey);
-          newLinks.push({
-            id: `ROAD-LOOP-${Date.now()}-${newLinks.length + 1}`,
-            from: node.id,
-            to: neighbor.id,
-            kind: 'ROAD',
-            points: [{ x: node.x, y: node.y }, { x: neighbor.x, y: neighbor.y }]
-          });
-        }
-      });
-    });
-
-    setConnections(newLinks);
+  // ---------------------------------------------------------------------------
+  // Операции над схемой
+  // ---------------------------------------------------------------------------
+  const snapValue = (v: number) => {
+    const s = snap ? Math.round(v / GRID) * GRID : Math.round(v * 10) / 10;
+    return Math.max(1, Math.min(99, s));
   };
 
-  const addElement = (kind: AirportElementKind, x = 50, y = 50): AirportElement => {
-    const toolObj = TOOLS.find(item => item.kind === kind);
-    const count = elements.filter(item => item.kind === kind).length + 1;
-    const item: AirportElement = {
-      id: `CUSTOM-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+  const makeElement = (kind: AirportElementKind, x: number, y: number, all: AirportElement[]): AirportElement => {
+    const count = all.filter(e => e.kind === kind).length + 1;
+    const usedLabels = new Set(all.map(e => e.label));
+    let label = kind === 'STAND' ? `${100 + count}` : kind === 'DUTY_STATION' ? `ПТО-${count}` : kind === 'WAYPOINT' ? '' : `${KIND_NAME[kind]} ${count}`;
+    for (let n = count + 1; label && usedLabels.has(label); n++) {
+      label = kind === 'STAND' ? `${100 + n}` : kind === 'DUTY_STATION' ? `ПТО-${n}` : `${KIND_NAME[kind]} ${n}`;
+    }
+    return {
+      id: newId(kind === 'WAYPOINT' ? 'WP' : 'EL'),
       kind,
-      label: kind === 'STAND' ? `${100 + count}` : `${toolObj?.label || 'Объект'} ${count}`,
-      aircraftType: kind === 'STAND' ? 'Airbus A320-200' : undefined,
-      x: Number(x.toFixed(1)),
-      y: Number(y.toFixed(1)),
-      width: kind === 'RUNWAY' ? 26 : kind === 'TERMINAL' ? 16 : kind === 'HANGAR' ? 12 : kind === 'WAYPOINT' ? 4 : 8,
-      height: kind === 'RUNWAY' ? 3 : kind === 'TERMINAL' ? 8 : kind === 'HANGAR' ? 6 : kind === 'WAYPOINT' ? 4 : 5
+      label,
+      x,
+      y,
+      ...DEFAULT_SIZE[kind],
+      aircraftType: kind === 'STAND' ? AIRCRAFT_TYPES[(count - 1) % AIRCRAFT_TYPES.length] : undefined
     };
-    
-    let nextConnections = [...connections];
-    if (autoConnect && elements.length > 0) {
-      const nearest = elements.reduce(
-        (best, current) => (Math.hypot(current.x - x, current.y - y) < Math.hypot(best.x - x, best.y - y) ? current : best),
-        elements[0]
-      );
-      nextConnections.push({
-        id: `LINK-${Date.now()}`,
-        from: nearest.id,
-        to: item.id,
-        kind: 'ROAD',
-        points: [{ x: nearest.x, y: nearest.y }, { x: item.x, y: item.y }]
-      });
-    }
-
-    setElements([...elements, item]);
-    setConnections(nextConnections);
-    setSelectedId(item.id);
-    setSelectedConnectionId(null);
-    return item;
   };
 
-  const updateSelected = (updates: Partial<AirportElement>) => {
-    if (!selectedId) return;
-    setElements(elements.map(item => (item.id === selectedId ? { ...item, ...updates } : item)));
+  const hasRoad = (conns: AirportConnection[], a: string, b: string) =>
+    conns.some(c => (c.from === a && c.to === b) || (c.from === b && c.to === a));
+
+  const updateElement = (id: string, updates: Partial<AirportElement>) => {
+    setLayout(prev => ({ ...prev, elements: prev.elements.map(e => (e.id === id ? { ...e, ...updates } : e)) }));
   };
 
-  const removeSelected = () => {
+  const removeSelection = useCallback(() => {
+    const cur = layoutRef.current;
     if (selectedId) {
-      setElements(elements.filter(item => item.id !== selectedId));
-      setConnections(connections.filter(link => link.from !== selectedId && link.to !== selectedId));
+      commit({
+        elements: cur.elements.filter(e => e.id !== selectedId),
+        connections: cur.connections.filter(c => c.from !== selectedId && c.to !== selectedId)
+      });
       setSelectedId(null);
-      if (routeStartId === selectedId) setRouteStartId(null);
-    } else if (selectedConnectionId) {
-      setConnections(connections.filter(c => c.id !== selectedConnectionId));
-      setSelectedConnectionId(null);
+      if (roadFromId === selectedId) setRoadFromId(null);
+    } else if (selectedConnId) {
+      commit({ ...cur, connections: cur.connections.filter(c => c.id !== selectedConnId) });
+      setSelectedConnId(null);
+    }
+  }, [selectedId, selectedConnId, roadFromId, commit]);
+
+  const duplicateSelected = () => {
+    if (!selected) return;
+    const copy = makeElement(selected.kind, snapValue(selected.x + GRID * 2), snapValue(selected.y + GRID * 2), elements);
+    commit({ elements: [...elements, { ...copy, width: selected.width, height: selected.height, aircraftType: selected.aircraftType }], connections });
+    setSelectedId(copy.id);
+  };
+
+  /**
+   * Автоматическая дорожная сеть: минимальное остовное дерево (алгоритм Краскала)
+   * между всеми объектами, кроме ориентиров, плюс связь каждого объекта с ближайшим
+   * соседом — чтобы у маршрутов был объезд.
+   */
+  const autoConnect = () => {
+    const nodes = elements.filter(e => e.kind !== 'RUNWAY' && e.kind !== 'TERMINAL');
+    if (nodes.length < 2) return;
+    const parent = new Map(nodes.map(n => [n.id, n.id]));
+    const find = (id: string): string => {
+      while (parent.get(id) !== id) id = parent.get(id)!;
+      return id;
+    };
+    const pairs: { a: AirportElement; b: AirportElement; d: number }[] = [];
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) pairs.push({ a: nodes[i], b: nodes[j], d: distBetweenMeters(nodes[i], nodes[j]) });
+    }
+    pairs.sort((p, q) => p.d - q.d);
+    const next: AirportConnection[] = [];
+    for (const p of pairs) {
+      const ra = find(p.a.id);
+      const rb = find(p.b.id);
+      if (ra === rb) continue;
+      parent.set(ra, rb);
+      next.push({ id: newId('RD'), from: p.a.id, to: p.b.id, kind: 'ROAD' });
+    }
+    for (const n of nodes) {
+      const near = pairs.find(p => (p.a.id === n.id || p.b.id === n.id) && !hasRoad(next, p.a.id, p.b.id));
+      if (near && near.d < 1200) next.push({ id: newId('RD'), from: near.a.id, to: near.b.id, kind: 'ROAD' });
+    }
+    commit({ elements, connections: next });
+    setMessage(`Дороги проложены автоматически: ${next.length} участков. Отменить — Ctrl+Z.`);
+  };
+
+  const applyPreset = (id: string) => {
+    const preset = AIRFIELD_PRESETS.find(p => p.id === id);
+    if (!preset) return;
+    commit({ elements: preset.elements, connections: preset.connections });
+    setSelectedId(null);
+    setSelectedConnId(null);
+    setRoadFromId(null);
+    setIsPresetOpen(false);
+  };
+
+  const handleExport = () => {
+    const blob = new Blob([exportAirfieldJson(layout)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'lineops-polygon.json';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImport = async (file: File | undefined) => {
+    if (!file) return;
+    const result = parseAirfieldJson(await file.text());
+    if (result.layout) {
+      commit(result.layout);
+      setSelectedId(null);
+      setSelectedConnId(null);
+      setMessage(`Схема загружена: ${result.layout.elements.filter(e => e.kind === 'STAND').length} стоянок.`);
+    } else {
+      setMessage(result.error || 'Не удалось прочитать файл.');
+    }
+    if (fileRef.current) fileRef.current.value = '';
+  };
+
+  useEffect(() => {
+    if (!message) return;
+    const t = setTimeout(() => setMessage(null), 4500);
+    return () => clearTimeout(t);
+  }, [message]);
+
+  // ---------------------------------------------------------------------------
+  // Мышь на холсте
+  // ---------------------------------------------------------------------------
+  /** Координаты указателя в условных единицах карты (0..100) */
+  const toMap = (e: { clientX: number; clientY: number }) => {
+    const svg = svgRef.current;
+    const ctm = svg?.getScreenCTM();
+    if (!svg || !ctm) return { x: 50, y: 50 };
+    const pt = svg.createSVGPoint();
+    pt.x = e.clientX;
+    pt.y = e.clientY;
+    const local = pt.matrixTransform(ctm.inverse());
+    return { x: local.x / 10, y: local.y / 7 };
+  };
+
+  const onCanvasDown = (e: React.PointerEvent) => {
+    const raw = toMap(e);
+    const x = snapValue(raw.x);
+    const y = snapValue(raw.y);
+    setFocusIssueIds([]);
+
+    if (tool === 'ROAD') {
+      // Клик по пустому месту при прокладке дороги ставит узел поворота и продолжает цепочку
+      if (!roadFromId) return;
+      const wp = makeElement('WAYPOINT', x, y, elements);
+      commit({
+        elements: [...elements, wp],
+        connections: [...connections, { id: newId('RD'), from: roadFromId, to: wp.id, kind: 'ROAD' }]
+      });
+      setRoadFromId(wp.id);
+    } else if (tool !== 'SELECT') {
+      const el = makeElement(tool, x, y, elements);
+      commit({ elements: [...elements, el], connections });
+      setSelectedId(el.id);
+      setSelectedConnId(null);
+    } else {
+      setSelectedId(null);
+      setSelectedConnId(null);
     }
   };
 
-  // --- FAST CHAINED ROAD / TUNNEL CONNECTION CREATOR ---
-  const connectElements = (fromId: string, toId: string, kind: AirportConnectionKind) => {
-    if (fromId === toId) return;
-    const exists = connections.some(c => (c.from === fromId && c.to === toId) || (c.from === toId && c.to === fromId));
-    if (exists) return;
+  const onElementDown = (e: React.PointerEvent, item: AirportElement) => {
+    e.stopPropagation();
+    setSelectedConnId(null);
+    setFocusIssueIds([]);
 
-    const fromEl = elements.find(e => e.id === fromId);
-    const toEl = elements.find(e => e.id === toId);
-    if (!fromEl || !toEl) return;
-
-    const newConnection: AirportConnection = {
-      id: `LINK-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      from: fromId,
-      to: toId,
-      kind,
-      points: [{ x: fromEl.x, y: fromEl.y }, { x: toEl.x, y: toEl.y }]
-    };
-
-    setConnections(prev => [...prev, newConnection]);
-  };
-
-  // GLOBAL KEYBOARD SHORTCUTS: ESCAPE, DELETE, BACKSPACE
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const activeTag = document.activeElement?.tagName.toLowerCase();
-      if (activeTag === 'input' || activeTag === 'textarea' || activeTag === 'select') {
+    if (tool === 'ROAD') {
+      if (item.kind === 'RUNWAY' || item.kind === 'TERMINAL') {
+        setMessage('Дороги ведут к стоянкам, базам и автопаркам. Терминал и ВПП — ориентиры.');
         return;
       }
+      if (!roadFromId) {
+        setRoadFromId(item.id);
+      } else if (roadFromId === item.id) {
+        setRoadFromId(null);
+      } else {
+        if (!hasRoad(connections, roadFromId, item.id)) {
+          commit({ elements, connections: [...connections, { id: newId('RD'), from: roadFromId, to: item.id, kind: 'ROAD' }] });
+        }
+        setRoadFromId(item.id);
+      }
+      return;
+    }
 
-      if (e.key === 'Escape' || e.code === 'Escape') {
+    setSelectedId(item.id);
+    if (tool !== 'SELECT') setTool('SELECT');
+    const p = toMap(e);
+    dragRef.current = { id: item.id, dx: item.x - p.x, dy: item.y - p.y, moved: false };
+    (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+  };
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    const p = toMap(e);
+    setCursor(p);
+    const drag = dragRef.current;
+    if (!drag) return;
+    const x = snapValue(p.x + drag.dx);
+    const y = snapValue(p.y + drag.dy);
+    const cur = layoutRef.current.elements.find(el => el.id === drag.id);
+    if (!cur || (cur.x === x && cur.y === y)) return;
+    if (!drag.moved) {
+      checkpoint();
+      drag.moved = true;
+    }
+    updateElement(drag.id, { x, y });
+  };
+
+  const onPointerUp = () => {
+    dragRef.current = null;
+  };
+
+  // ---------------------------------------------------------------------------
+  // Клавиатура
+  // ---------------------------------------------------------------------------
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = document.activeElement?.tagName.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      const key = e.key.toLowerCase();
+
+      if ((e.ctrlKey || e.metaKey) && (key === 'z' || key === 'я')) {
         e.preventDefault();
-        if (routeStartId) {
-          setRouteStartId(null);
-        } else if (selectedId || selectedConnectionId) {
-          setSelectedId(null);
-          setSelectedConnectionId(null);
-        } else {
-          setTool('SELECT');
-          setPlacementKind(null);
-        }
+        if (e.shiftKey) redo(); else undo();
+      } else if ((e.ctrlKey || e.metaKey) && (key === 'y' || key === 'н')) {
+        e.preventDefault();
+        redo();
+      } else if (e.key === 'Escape') {
+        if (roadFromId) setRoadFromId(null);
+        else if (tool !== 'SELECT') setTool('SELECT');
+        else if (selectedId || selectedConnId) { setSelectedId(null); setSelectedConnId(null); }
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selectedId || selectedConnectionId) {
-          e.preventDefault();
-          removeSelected();
-        }
-      } else if (e.key === 'r' || e.key === 'R' || e.key === 'к' || e.key === 'К') {
-        setTool('ROAD');
-        setPlacementKind(null);
-      } else if (e.key === 't' || e.key === 'T' || e.key === 'е' || e.key === 'Е') {
-        setTool('TUNNEL');
-        setPlacementKind(null);
-      } else if (e.key === 'v' || e.key === 'V' || e.key === 'м' || e.key === 'М') {
+        e.preventDefault();
+        removeSelection();
+      } else if (key === 'v' || key === 'м') {
         setTool('SELECT');
-        setPlacementKind(null);
-        setRouteStartId(null);
-      } else if (['1', '2', '3', '4', '5', '6', '7'].includes(e.key)) {
-        const idx = parseInt(e.key) - 1;
-        if (TOOLS[idx]) {
-          setTool('PLACE');
-          setPlacementKind(TOOLS[idx].kind);
-          setRouteStartId(null);
+        setRoadFromId(null);
+      } else if (key === 'r' || key === 'к') {
+        setTool('ROAD');
+        setRoadFromId(selectedId && byId.get(selectedId)?.kind !== 'RUNWAY' && byId.get(selectedId)?.kind !== 'TERMINAL' ? selectedId : null);
+      } else {
+        const objTool = OBJECT_TOOLS.find(t => t.key === e.key);
+        if (objTool) {
+          setTool(objTool.kind);
+          setRoadFromId(null);
         }
       }
     };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [tool, roadFromId, selectedId, selectedConnId, undo, redo, removeSelection, byId]);
 
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedId, selectedConnectionId, routeStartId, elements, connections]);
+  // ---------------------------------------------------------------------------
+  // Подсказка текущего шага
+  // ---------------------------------------------------------------------------
+  const hint = tool === 'ROAD'
+    ? roadFrom
+      ? `Дорога от «${roadFrom.label || 'узла'}»: кликните следующий объект или пустое место для поворота. Esc — закончить.`
+      : 'Дорога: кликните объект, от которого она начинается.'
+    : tool !== 'SELECT'
+      ? `${KIND_NAME[tool]}: кликните место на схеме. Esc — закончить.`
+      : selected || selectedConn
+        ? 'Свойства выбранного — справа. Delete — удалить.'
+        : 'Выберите инструмент слева или объект на схеме. Перетаскивайте объекты мышью.';
 
-  const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    const rect = event.currentTarget.getBoundingClientRect();
-    const x = Math.max(0, Math.min(100, ((event.clientX - rect.left) / rect.width) * 100));
-    const y = Math.max(0, Math.min(100, ((event.clientY - rect.top) / rect.height) * 100));
-    setMousePos({ x: Number(x.toFixed(1)), y: Number(y.toFixed(1)) });
-
-    if (dragId && tool === 'SELECT') {
-      setElements(elements.map(item => (item.id === dragId ? { ...item, x: Number(x.toFixed(1)), y: Number(y.toFixed(1)) } : item)));
-    }
+  const connLength = (c: AirportConnection) => {
+    const a = byId.get(c.from as string);
+    const b = byId.get(c.to as string);
+    return a && b ? distBetweenMeters(a, b) : 0;
   };
 
-  const handleMapPointerDown = (event: React.PointerEvent<SVGElement>) => {
-    const rect = event.currentTarget.getBoundingClientRect();
-    const x = Number(Math.max(0, Math.min(100, ((event.clientX - rect.left) / rect.width) * 100)).toFixed(1));
-    const y = Number(Math.max(0, Math.min(100, ((event.clientY - rect.top) / rect.height) * 100)).toFixed(1));
+  // ---------------------------------------------------------------------------
+  // Отрисовка объекта
+  // ---------------------------------------------------------------------------
+  const renderElement = (item: AirportElement) => {
+    const { w, h } = sizeOf(item);
+    const isSel = selectedId === item.id;
+    const isFrom = roadFromId === item.id;
+    const isFocus = focusIssueIds.includes(item.id);
+    const problem = errorIds.has(item.id) ? 'var(--danger)' : warnIds.has(item.id) ? 'var(--warn)' : null;
+    const color = KIND_COLOR[item.kind];
+    const stroke = isSel || isFrom ? 'var(--accent)' : problem || color;
+    const access = item.kind === 'STAND' ? report.standAccess[item.id] : undefined;
 
-    if (tool === 'PLACE' && placementKind) {
-      addElement(placementKind, x, y);
-    } else if ((tool === 'ROAD' || tool === 'TUNNEL') && routeStartId) {
-      // Clicking empty space while drawing road creates an instant WAYPOINT and continues chain
-      const newWp = addElement('WAYPOINT', x, y);
-      connectElements(routeStartId, newWp.id, tool === 'TUNNEL' ? 'TUNNEL' : 'ROAD');
-      setRouteStartId(newWp.id);
-    } else {
-      setSelectedId(null);
-      setSelectedConnectionId(null);
-      setRouteStartId(null);
-    }
+    return (
+      <g
+        key={item.id}
+        transform={`translate(${px(item.x)} ${py(item.y)})`}
+        onPointerDown={e => onElementDown(e, item)}
+        style={{ cursor: tool === 'SELECT' ? 'move' : 'pointer' }}
+      >
+        {(isSel || isFrom || isFocus) && (
+          <rect x={-w / 2 - 6} y={-h / 2 - 6} width={w + 12} height={h + 12} rx="8" fill="none"
+            stroke={isFocus && !isSel ? (problem || 'var(--accent)') : 'var(--accent)'} strokeWidth="1.5" strokeDasharray="4 4" />
+        )}
+        {item.kind === 'WAYPOINT' ? (
+          <circle r={isSel || isFrom ? 6 : 4.5} fill="var(--surface)" stroke={stroke} strokeWidth="2" />
+        ) : item.kind === 'RUNWAY' ? (
+          <>
+            <rect x={-w / 2} y={-h / 2} width={w} height={h} rx="3" fill="var(--surface-3)" stroke={stroke} strokeWidth={isSel ? 2 : 1} />
+            <line x1={-w / 2 + 14} x2={w / 2 - 14} y1="0" y2="0" stroke="var(--text-3)" strokeWidth="1.5" strokeDasharray="10 10" />
+          </>
+        ) : (
+          <>
+            {/* Непрозрачная подложка: дорога не должна просвечивать сквозь объект */}
+            <rect x={-w / 2} y={-h / 2} width={w} height={h} rx="5" fill="var(--surface)" />
+            <rect x={-w / 2} y={-h / 2} width={w} height={h} rx="5"
+              fill={item.kind === 'TERMINAL' ? 'var(--surface-3)' : `${color}26`} stroke={stroke} strokeWidth={isSel || isFrom || problem ? 2.2 : 1.4} />
+          </>
+        )}
+
+        {item.kind === 'STAND' && (
+          <>
+            <text textAnchor="middle" y="-3" fontSize="13" fontWeight="700" fill="var(--text)" className="num">{item.label}</text>
+            <text textAnchor="middle" y="11" fontSize="8.5" fill="var(--text-3)">{(item.aircraftType || '').replace(/^(Airbus|Boeing)\s/, '')}</text>
+            {access && (
+              <text textAnchor="middle" y={h / 2 + 12} fontSize="9" className="num" fill={access.driveMin > 15 ? 'var(--danger)' : access.walkMin > 15 ? 'var(--warn)' : 'var(--text-3)'}>
+                {fmtMeters(access.meters)}
+              </text>
+            )}
+          </>
+        )}
+        {item.kind === 'DUTY_STATION' && (
+          <>
+            <text textAnchor="middle" y="4" fontSize="10" fontWeight="700" fill={color} className="num">ПТО</text>
+            <text textAnchor="middle" y={h / 2 + 13} fontSize="10" fill="var(--text-2)">{item.label}</text>
+          </>
+        )}
+        {(item.kind === 'PARKING' || item.kind === 'HANGAR' || item.kind === 'TERMINAL' || item.kind === 'RUNWAY') && (
+          <text textAnchor="middle" y={item.kind === 'RUNWAY' ? -h / 2 - 6 : 4} fontSize="11" fontWeight="600"
+            fill={item.kind === 'TERMINAL' || item.kind === 'RUNWAY' ? 'var(--text-3)' : 'var(--text)'}>
+            {item.label}
+          </text>
+        )}
+      </g>
+    );
   };
 
-  const handleElementClick = (e: React.PointerEvent<SVGGElement>, item: AirportElement) => {
-    e.stopPropagation();
-    setSelectedConnectionId(null);
-
-    if (tool === 'ROAD' || tool === 'TUNNEL') {
-      const connKind = tool === 'TUNNEL' ? 'TUNNEL' : 'ROAD';
-      if (!routeStartId) {
-        // Step 1: select start of chain
-        setRouteStartId(item.id);
-      } else if (routeStartId === item.id) {
-        // Clicking same element finishes current chain
-        setRouteStartId(null);
-      } else {
-        // Step 2+: instant connection creation & continue chain from target!
-        connectElements(routeStartId, item.id, connKind);
-        setRouteStartId(item.id); // Chained: next click connects from this item!
-      }
-      setSelectedId(item.id);
-    } else {
-      setSelectedId(item.id);
-      if (tool === 'SELECT') {
-        setDragId(item.id);
-      }
-    }
-  };
+  const errors = report.issues.filter(i => i.level === 'error');
+  const warnings = report.issues.filter(i => i.level === 'warning');
+  const ghostKind = tool !== 'SELECT' && tool !== 'ROAD' ? tool : null;
 
   return (
-    <div
-      className="absolute inset-0 z-40 overflow-hidden bg-[#070b10] select-none"
-      onPointerMove={onPointerMove}
-      onPointerUp={() => setDragId(null)}
-    >
-      {/* Background SVG Canvas */}
-      <svg className="absolute inset-0 h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none">
-        {/* Subtle CAD Grid */}
-        <defs>
-          <pattern id="builder-grid" width="5" height="5" patternUnits="userSpaceOnUse">
-            <path d="M 5 0 L 0 0 0 5" fill="none" stroke="rgba(56,189,248,0.08)" strokeWidth="0.1" />
-          </pattern>
-        </defs>
-        <rect width="100" height="100" fill="url(#builder-grid)" onPointerDown={handleMapPointerDown} />
-
-        {/* Connections Layer */}
-        <g>
-          {connections.map(link => {
-            const style = CONNECTIONS.find(item => item.kind === link.kind) || CONNECTIONS[0];
-            const fromEl = elements.find(item => item.id === link.from);
-            const toEl = elements.find(item => item.id === link.to);
-            if (!fromEl || !toEl) return null;
-
-            const isSelected = selectedConnectionId === link.id;
-
-            return (
-              <g key={link.id} onClick={(e) => {
-                e.stopPropagation();
-                setSelectedConnectionId(link.id);
-                setSelectedId(null);
-              }} className="cursor-pointer group">
-                {/* Thick invisible stroke for easy clicking / hover */}
-                <line
-                  x1={fromEl.x}
-                  y1={fromEl.y}
-                  x2={toEl.x}
-                  y2={toEl.y}
-                  stroke="transparent"
-                  strokeWidth="3.5"
-                />
-                {/* Visible connection line */}
-                <line
-                  x1={fromEl.x}
-                  y1={fromEl.y}
-                  x2={toEl.x}
-                  y2={toEl.y}
-                  stroke={isSelected ? '#fbbf24' : style.color}
-                  strokeWidth={isSelected ? '1.4' : '0.9'}
-                  strokeDasharray={link.kind === 'TUNNEL' ? '2 1' : 'none'}
-                  strokeLinecap="round"
-                  className="transition-all group-hover:stroke-white"
-                />
-              </g>
-            );
-          })}
-
-          {/* Dynamic Chained Route Guide Line following mouse */}
-          {routeStartElement && (tool === 'ROAD' || tool === 'TUNNEL') && (
-            <line
-              x1={routeStartElement.x}
-              y1={routeStartElement.y}
-              x2={mousePos.x}
-              y2={mousePos.y}
-              stroke={tool === 'TUNNEL' ? '#f59e0b' : '#38bdf8'}
-              strokeWidth="0.9"
-              strokeDasharray="1.5 1.5"
-              strokeLinecap="round"
-              pointerEvents="none"
-            />
-          )}
-        </g>
-
-        {/* Airport Elements Group */}
-        {elements.map(item => {
-          const isSel = selectedId === item.id;
-          const isRouteStart = routeStartId === item.id;
-          const w = item.width || (item.kind === 'RUNWAY' ? 24 : item.kind === 'TERMINAL' ? 16 : item.kind === 'WAYPOINT' ? 4 : 8);
-          const h = item.height || (item.kind === 'RUNWAY' ? 3 : item.kind === 'TERMINAL' ? 8 : item.kind === 'WAYPOINT' ? 4 : 5);
-
-          let fillCol = isRouteStart ? '#34d39966' : isSel ? '#38bdf855' : 'rgba(30, 41, 59, 0.7)';
-          let strokeCol = isRouteStart ? '#34d399' : isSel ? '#38bdf8' : '#64748b';
-
-          if (item.kind === 'STAND') {
-            strokeCol = isRouteStart ? '#34d399' : isSel ? '#38bdf8' : '#0284c7';
-            fillCol = isRouteStart ? '#34d39955' : isSel ? 'rgba(56, 189, 248, 0.35)' : 'rgba(2, 132, 199, 0.2)';
-          } else if (item.kind === 'DUTY_STATION') {
-            strokeCol = isRouteStart ? '#34d399' : isSel ? '#fbbf24' : '#d97706';
-            fillCol = isRouteStart ? '#34d39955' : isSel ? 'rgba(251, 191, 36, 0.35)' : 'rgba(217, 119, 6, 0.2)';
-          } else if (item.kind === 'PARKING') {
-            strokeCol = isRouteStart ? '#34d399' : isSel ? '#fbbf24' : '#eab308';
-            fillCol = isRouteStart ? '#34d39955' : isSel ? 'rgba(250, 204, 21, 0.35)' : 'rgba(234, 179, 8, 0.2)';
-          } else if (item.kind === 'RUNWAY') {
-            strokeCol = isSel ? '#e2e8f0' : '#475569';
-            fillCol = 'rgba(30, 41, 59, 0.85)';
-          } else if (item.kind === 'WAYPOINT') {
-            strokeCol = isRouteStart ? '#34d399' : isSel ? '#38bdf8' : '#38bdf8aa';
-            fillCol = isRouteStart ? '#34d399' : isSel ? '#38bdf8' : '#0284c788';
-          }
-
-          return (
-            <g
-              key={item.id}
-              transform={`translate(${item.x} ${item.y})`}
-              onPointerDown={event => handleElementClick(event, item)}
-              className={tool === 'SELECT' ? 'cursor-move' : 'cursor-pointer'}
-            >
-              {item.kind === 'WAYPOINT' ? (
-                <circle
-                  r="1.8"
-                  fill={fillCol}
-                  stroke={strokeCol}
-                  strokeWidth={isSel || isRouteStart ? '0.8' : '0.4'}
-                />
-              ) : (
-                <rect
-                  x={-w / 2}
-                  y={-h / 2}
-                  width={w}
-                  height={h}
-                  rx="0.8"
-                  fill={fillCol}
-                  stroke={strokeCol}
-                  strokeWidth={isSel || isRouteStart ? '0.7' : '0.4'}
-                />
-              )}
-              
-              {isRouteStart && (
-                <circle
-                  r={Math.max(w, h) / 2 + 1.5}
-                  fill="none"
-                  stroke="#34d399"
-                  strokeWidth="0.5"
-                  strokeDasharray="1 1"
-                  className="animate-pulse"
-                />
-              )}
-
-              {item.kind !== 'WAYPOINT' && (
-                <text textAnchor="middle" y={h / 2 + 2.4} fill="#f1f5f9" fontSize="1.9" fontWeight="700">
-                  {item.label}
-                </text>
-              )}
-              {item.aircraftType && (
-                <text textAnchor="middle" y={h / 2 + 4.0} fill="#94a3b8" fontSize="1.4" fontWeight="500">
-                  {item.aircraftType}
-                </text>
-              )}
-            </g>
-          );
-        })}
-
-        {/* Ghost placement cursor preview */}
-        {tool === 'PLACE' && placementKind && (
-          <g transform={`translate(${mousePos.x} ${mousePos.y})`} pointerEvents="none" opacity="0.6">
-            <circle r="3" fill="none" stroke="#38bdf8" strokeWidth="0.4" strokeDasharray="1 1" />
-            <rect x="-3" y="-2" width="6" height="4" fill="#38bdf840" stroke="#38bdf8" strokeWidth="0.4" rx="0.5" />
-          </g>
-        )}
-      </svg>
-
-      {/* Top Header Bar */}
-      <div className={`absolute left-4 right-4 top-3 flex items-center justify-between rounded-xl border px-4 py-2.5 shadow-2xl backdrop-blur-md ${panel}`}>
-        <div className="flex items-center gap-3">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-500/20 text-sky-400 font-bold">
-            <Sliders className="h-4 w-4" />
-          </div>
-          <div>
-            <div className="text-[10px] font-bold uppercase tracking-widest text-sky-400">Конструктор испытательного полигона</div>
-            <div className="text-xs font-bold text-gray-200">
-              {tool === 'ROAD' || tool === 'TUNNEL'
-                ? routeStartId
-                  ? `Соединение от [${routeStartElement?.label || '...'}] → кликните следующий объект для мгновенной связи`
-                  : `Инструмент «${tool === 'TUNNEL' ? 'Тоннель' : 'Автодорога'}»: кликните первый объект для начала цепочки`
-                : tool === 'PLACE'
-                ? `Размещение «${TOOLS.find(t => t.kind === placementKind)?.label}»: кликайте по карте для создания (Esc — отмена)`
-                : 'Кликните объект для редактирования или перетаскивайте мышью (Esc — сброс выделения)'}
-            </div>
-          </div>
+    <div className="absolute inset-0 z-40 flex flex-col select-none" style={{ background: 'var(--bg)' }}>
+      {/* Верхняя панель */}
+      <div className="h-14 shrink-0 px-3 flex items-center gap-2 border-b" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
+        <div className="min-w-0 mr-2">
+          <div className="text-[14px] font-bold leading-tight">Редактор полигона</div>
+          <div className="text-[12px] truncate" style={{ color: 'var(--text-3)' }}>{hint}</div>
         </div>
+        <div className="flex-1" />
 
-        {/* Preset Templates */}
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900/60 p-1">
-            <span className="px-1.5 text-[10px] font-bold uppercase tracking-wider text-gray-400">Шаблоны:</span>
-            <button
-              onClick={() => applyPreset('TYPICAL')}
-              className="flex items-center gap-1 rounded-md bg-sky-500/20 px-2 py-1 text-xs font-bold text-sky-300 hover:bg-sky-500/30 transition-all cursor-pointer"
-              title="Типовой полигон: 6 стоянок, ВПП, ПТО, Ангар и парковка"
-            >
-              <Sparkles className="h-3 w-3" /> Типовой
-            </button>
-            <button
-              onClick={() => applyPreset('HUB')}
-              className="flex items-center gap-1 rounded-md bg-indigo-500/20 px-2 py-1 text-xs font-bold text-indigo-300 hover:bg-indigo-500/30 transition-all cursor-pointer"
-              title="Хаб Север-Юг с тоннелем"
-            >
-              <Plane className="h-3 w-3" /> Хаб С-Ю
-            </button>
-            <button
-              onClick={() => applyPreset('LINEAR')}
-              className="flex items-center gap-1 rounded-md bg-cyan-500/20 px-2 py-1 text-xs font-bold text-cyan-300 hover:bg-cyan-500/30 transition-all cursor-pointer"
-              title="Линейный перрон: 8 стоянок"
-            >
-              <GitBranch className="h-3 w-3" /> Линейный
-            </button>
-            <button
-              onClick={() => applyPreset('CROSS_HUB')}
-              className="flex items-center gap-1 rounded-md bg-purple-500/20 px-2 py-1 text-xs font-bold text-purple-300 hover:bg-purple-500/30 transition-all cursor-pointer"
-              title="Крестообразный X-хаб"
-            >
-              <CircleDot className="h-3 w-3" /> Х-Хаб
-            </button>
-            <button
-              onClick={() => applyPreset('MRO_CARGO')}
-              className="flex items-center gap-1 rounded-md bg-amber-500/20 px-2 py-1 text-xs font-bold text-amber-300 hover:bg-amber-500/30 transition-all cursor-pointer"
-              title="ТОиР и грузовой терминал"
-            >
-              <Wrench className="h-3 w-3" /> ТОиР
-            </button>
-            <button
-              onClick={() => applyPreset('COMPACT')}
-              className="flex items-center gap-1 rounded-md bg-emerald-500/20 px-2 py-1 text-xs font-bold text-emerald-300 hover:bg-emerald-500/30 transition-all cursor-pointer"
-              title="Компактная схема"
-            >
-              <Layers className="h-3 w-3" /> Компакт
-            </button>
-          </div>
-
-          <button
-            onClick={onClose}
-            className="rounded-lg p-2 text-gray-400 hover:bg-slate-800 hover:text-white transition-all cursor-pointer"
-            title="Закрыть конструктор"
-          >
-            <X className="h-4 w-4" />
+        <div className="relative">
+          <button className={`ui-btn ${isPresetOpen ? 'ui-btn-active' : ''}`} onClick={() => setIsPresetOpen(v => !v)} title="Загрузить готовую схему">
+            <LayoutTemplate className="w-4 h-4" /> Шаблоны
           </button>
+          {isPresetOpen && (
+            <div className="ui-panel absolute top-full right-0 mt-2 w-[320px] p-1.5 z-50">
+              {AIRFIELD_PRESETS.map(p => (
+                <button key={p.id} onClick={() => applyPreset(p.id)} className="w-full px-2.5 py-2 rounded-lg text-left cursor-pointer hover:bg-[var(--surface-2)]">
+                  <span className="block text-[13px] font-semibold">{p.label}</span>
+                  <span className="block text-[12px]" style={{ color: 'var(--text-3)' }}>{p.description}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <button className="ui-btn" onClick={autoConnect} title="Проложить дороги между всеми объектами автоматически (заменит текущие дороги)">
+          <Wand2 className="w-4 h-4" /> <span className="hidden xl:inline">Дороги автоматически</span>
+        </button>
+
+        <div className="w-px h-6" style={{ background: 'var(--border)' }} />
+        <button className="ui-btn ui-btn-icon" onClick={undo} disabled={undoRef.current.length === 0} title="Отменить (Ctrl+Z)" aria-label="Отменить"><Undo2 className="w-4 h-4" /></button>
+        <button className="ui-btn ui-btn-icon" onClick={redo} disabled={redoRef.current.length === 0} title="Повторить (Ctrl+Shift+Z)" aria-label="Повторить"><Redo2 className="w-4 h-4" /></button>
+        <div className="w-px h-6" style={{ background: 'var(--border)' }} />
+
+        <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={e => handleImport(e.target.files?.[0])} />
+        <button className="ui-btn ui-btn-icon" onClick={() => fileRef.current?.click()} title="Загрузить схему из файла .json" aria-label="Загрузить схему"><Upload className="w-4 h-4" /></button>
+        <button className="ui-btn ui-btn-icon" onClick={handleExport} title="Сохранить схему в файл .json" aria-label="Сохранить схему"><Download className="w-4 h-4" /></button>
+        <button
+          className="ui-btn ui-btn-icon ui-btn-danger"
+          onClick={() => { commit({ elements: [], connections: [] }); setSelectedId(null); setSelectedConnId(null); setRoadFromId(null); }}
+          disabled={elements.length === 0}
+          title="Очистить схему"
+          aria-label="Очистить схему"
+        >
+          <Trash2 className="w-4 h-4" />
+        </button>
+
+        <div className="w-px h-6" style={{ background: 'var(--border)' }} />
+        <button
+          className="ui-btn ui-btn-primary"
+          disabled={!report.ready}
+          onClick={() => onApply(elements, connections)}
+          title={report.ready ? 'Сделать схему активным аэродромом и расставить смену' : 'Сначала исправьте ошибки схемы (список справа)'}
+        >
+          <Play className="w-4 h-4" /> Применить и запустить
+        </button>
+        <div className="relative">
+          <button className="ui-btn ui-btn-icon" onClick={() => (isDirty ? setConfirmClose(true) : onClose())} title="Закрыть редактор" aria-label="Закрыть редактор"><X className="w-4 h-4" /></button>
+          {confirmClose && (
+            <div className="ui-panel absolute top-full right-0 mt-2 w-[260px] p-3 z-50">
+              <div className="text-[13px] font-semibold">Закрыть без применения?</div>
+              <div className="text-[12px] mt-1" style={{ color: 'var(--text-3)' }}>Изменения схемы не попадут на карту.</div>
+              <div className="flex gap-2 mt-3">
+                <button className="ui-btn ui-btn-sm flex-1" onClick={() => setConfirmClose(false)}>Остаться</button>
+                <button className="ui-btn ui-btn-sm ui-btn-danger flex-1" onClick={onClose}>Закрыть</button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Left Sidebar: Fast Toolbox */}
-      <aside className={`absolute bottom-4 left-4 top-18 w-56 overflow-y-auto rounded-xl border p-3 shadow-2xl backdrop-blur-md flex flex-col justify-between ${panel}`}>
-        <div className="space-y-3">
-          {/* Main Editing Modes */}
-          <div>
-            <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-gray-400">Режимы</div>
-            <div className="space-y-1">
+      <div className="flex-1 min-h-0 flex">
+        {/* Инструменты */}
+        <aside className="w-[212px] shrink-0 p-3 border-r overflow-y-auto" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
+          <div className="ui-label mb-1.5">Инструменты</div>
+          <div className="space-y-1">
+            <button className={`ui-btn w-full justify-start ${tool === 'SELECT' ? 'ui-btn-active' : ''}`} onClick={() => { setTool('SELECT'); setRoadFromId(null); }} title="Выбор и перемещение объектов">
+              <MousePointer2 className="w-4 h-4" /> <span className="flex-1 text-left">Выбор</span> <kbd className="num text-[11px]" style={{ color: 'var(--text-3)' }}>V</kbd>
+            </button>
+            <button className={`ui-btn w-full justify-start ${tool === 'ROAD' ? 'ui-btn-active' : ''}`} onClick={() => { setTool('ROAD'); setRoadFromId(null); }} title="Проложить дорогу цепочкой кликов">
+              <Route className="w-4 h-4" /> <span className="flex-1 text-left">Дорога</span> <kbd className="num text-[11px]" style={{ color: 'var(--text-3)' }}>R</kbd>
+            </button>
+          </div>
+
+          <div className="ui-label mt-4 mb-1.5">Объекты</div>
+          <div className="space-y-1">
+            {OBJECT_TOOLS.map(t => (
               <button
-                onClick={() => {
-                  setTool('SELECT');
-                  setPlacementKind(null);
-                  setRouteStartId(null);
-                }}
-                className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-all cursor-pointer ${
-                  tool === 'SELECT' ? 'border-sky-400 bg-sky-400/20 text-sky-300 shadow-sm' : 'border-slate-700/40 text-gray-300 hover:bg-slate-800/40'
-                }`}
+                key={t.kind}
+                className={`ui-btn w-full justify-start ${tool === t.kind ? 'ui-btn-active' : ''}`}
+                onClick={() => { setTool(t.kind); setRoadFromId(null); }}
+                title={t.hint}
               >
-                <div className="flex items-center gap-2">
-                  <MousePointer2 className="h-3.5 w-3.5" /> Выбор / Двиг
-                </div>
-                <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] text-gray-400">V</kbd>
+                <span style={{ color: tool === t.kind ? undefined : KIND_COLOR[t.kind] }}>{t.icon}</span>
+                <span className="flex-1 text-left">{t.label}</span>
+                <kbd className="num text-[11px]" style={{ color: 'var(--text-3)' }}>{t.key}</kbd>
               </button>
-            </div>
+            ))}
           </div>
 
-          {/* Instant Road / Connection Drawing Tools */}
-          <div>
-            <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-gray-400 flex items-center justify-between">
-              <span>Связи и дороги</span>
-              <span className="text-[9px] text-amber-400">1-клик цепочки</span>
-            </div>
-            <div className="space-y-1">
-              {CONNECTIONS.map(link => {
-                const active = tool === link.kind;
-                return (
-                  <button
-                    key={link.kind}
-                    onClick={() => {
-                      setTool(active ? 'SELECT' : link.kind as any);
-                      setPlacementKind(null);
-                      setRouteStartId(null);
-                    }}
-                    className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-all cursor-pointer ${
-                      active ? 'border-amber-400 bg-amber-400/20 text-amber-300 shadow-md' : 'border-slate-700/40 text-gray-300 hover:bg-slate-800/40'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2">
-                      <GitBranch className="h-3.5 w-3.5" style={{ color: link.color }} />
-                      {link.label}
-                    </div>
-                    <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] text-gray-400">{link.shortcut}</kbd>
-                  </button>
-                );
-              })}
-              
-              <button
-                onClick={handleAutoConnectAll}
-                className="mt-1 flex w-full items-center justify-center gap-1.5 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1.5 text-xs font-bold text-sky-300 hover:bg-sky-500/20 transition-all cursor-pointer"
-                title="Автоматически соединить все стоянки и пункты кратчайшими дорогами (Kruskal MST)"
-              >
-                <GitBranch className="h-3.5 w-3.5" /> 🔗 Связать всё (MST)
-              </button>
-            </div>
+          <label className="flex items-center gap-2 mt-4 text-[12.5px] cursor-pointer" style={{ color: 'var(--text-2)' }}>
+            <input type="checkbox" checked={snap} onChange={e => setSnap(e.target.checked)} />
+            Привязка к сетке 100 м
+          </label>
+
+          <div className="mt-4 text-[12px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
+            Минимум для запуска: стоянка, пункт ПТО и дорога между ними.
           </div>
-
-          {/* Placeable Objects */}
-          <div>
-            <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-gray-400">Объекты аэродрома</div>
-            <div className="space-y-1">
-              {TOOLS.map(item => {
-                const isPlacing = tool === 'PLACE' && placementKind === item.kind;
-                return (
-                  <button
-                    key={item.kind}
-                    onClick={() => {
-                      setTool('PLACE');
-                      setPlacementKind(item.kind);
-                      setRouteStartId(null);
-                    }}
-                    className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-all cursor-pointer ${
-                      isPlacing ? 'border-amber-400 bg-amber-400/20 text-amber-300 shadow-md' : 'border-slate-700/40 text-gray-300 hover:bg-slate-800/40'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2">
-                      {item.icon}
-                      {item.label}
-                    </div>
-                    <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] text-gray-400">{item.shortcut}</kbd>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-
-        {/* Action Buttons */}
-        <div className="border-t border-slate-700/40 pt-3 space-y-2">
-          <button
-            disabled={!canRun}
-            onClick={() => {
-              flushToApp();
-              onRunSimulation(elements, connections);
-            }}
-            title={canRun ? 'Сохранить полигон и запустить симуляцию' : 'Нужна хотя бы одна стоянка и одна связь'}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 px-3 py-2 text-xs font-bold text-white shadow-lg hover:from-emerald-500 hover:to-teal-500 active:scale-98 transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-          >
-            <Play className="h-4 w-4" /> Запустить полигон
-          </button>
-          
-          <button
-            onClick={onOpenShift}
-            className="flex w-full items-center justify-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-bold text-emerald-300 hover:bg-emerald-500/20 transition-all cursor-pointer"
-          >
-            Настроить смену
-          </button>
-
-          <button
-            onClick={() => {
-              setElements([]);
-              setConnections([]);
-              setSelectedId(null);
-              setSelectedConnectionId(null);
-              setRouteStartId(null);
-            }}
-            className="flex w-full items-center justify-center gap-2 rounded-lg border border-red-500/30 px-3 py-1 text-xs font-bold text-red-400 hover:bg-red-500/10 transition-all cursor-pointer"
-          >
-            <Trash2 className="h-3.5 w-3.5" /> Очистить
-          </button>
-        </div>
-      </aside>
-
-      {/* Right Sidebar: Object & Connection Inspector */}
-      {(selected || selectedConnection) && (
-        <aside className={`absolute bottom-4 right-4 top-18 w-64 rounded-xl border p-4 shadow-2xl backdrop-blur-md ${panel}`}>
-          {selected && (
-            <div>
-              <div className="flex items-center justify-between mb-3 border-b border-slate-700 pb-2">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-sky-400">Инспектор объекта</div>
-                <span className="rounded bg-sky-500/20 px-2 py-0.5 text-[9px] font-bold text-sky-300">{selected.kind}</span>
-              </div>
-
-              <div className="space-y-3">
-                <div>
-                  <label className="text-[10px] font-bold text-gray-400">Название / Номер стоянки:</label>
-                  <input
-                    value={selected.label}
-                    onChange={event => updateSelected({ label: event.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-bold text-white focus:border-sky-400 focus:outline-none"
-                  />
-                </div>
-
-                {selected.kind === 'STAND' && (
-                  <div>
-                    <label className="text-[10px] font-bold text-gray-400">Тип воздушного судна:</label>
-                    <select
-                      value={selected.aircraftType || AIRCRAFT_TYPES[0]}
-                      onChange={event => updateSelected({ aircraftType: event.target.value })}
-                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs font-bold text-white focus:border-sky-400 focus:outline-none"
-                    >
-                      {AIRCRAFT_TYPES.map(type => (
-                        <option key={type} value={type}>
-                          {type}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-2 gap-2 text-[10px] text-gray-400">
-                  <label>
-                    Координата X (%)
-                    <input
-                      type="number"
-                      value={selected.x}
-                      onChange={event => updateSelected({ x: Number(event.target.value) })}
-                      className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-white font-mono"
-                    />
-                  </label>
-                  <label>
-                    Координата Y (%)
-                    <input
-                      type="number"
-                      value={selected.y}
-                      onChange={event => updateSelected({ y: Number(event.target.value) })}
-                      className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-white font-mono"
-                    />
-                  </label>
-                </div>
-
-                <div className="pt-2 flex flex-col gap-2">
-                  <button
-                    onClick={() => {
-                      setTool('ROAD');
-                      setRouteStartId(selected.id);
-                    }}
-                    className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-sky-400/40 bg-sky-500/15 px-3 py-1.5 text-xs font-bold text-sky-300 hover:bg-sky-500/25 transition-all cursor-pointer"
-                  >
-                    <Link className="h-3.5 w-3.5" /> Провести дорогу отсюда
-                  </button>
-
-                  <button
-                    onClick={removeSelected}
-                    className="flex w-full items-center justify-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs font-bold text-red-400 hover:bg-red-500/20 transition-all cursor-pointer"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" /> Удалить объект (Del)
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {selectedConnection && (
-            <div>
-              <div className="flex items-center justify-between mb-3 border-b border-slate-700 pb-2">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-amber-400">Связь графа</div>
-                <span className="rounded bg-amber-500/20 px-2 py-0.5 text-[9px] font-bold text-amber-300">{selectedConnection.kind}</span>
-              </div>
-
-              <div className="space-y-3 text-xs">
-                <div>
-                  <span className="text-gray-400">Соединяет:</span>
-                  <div className="font-bold text-white mt-1">
-                    {elements.find(e => e.id === selectedConnection.from)?.label || selectedConnection.from} ➔{' '}
-                    {elements.find(e => e.id === selectedConnection.to)?.label || selectedConnection.to}
-                  </div>
-                </div>
-
-                <div>
-                  <label className="text-[10px] font-bold text-gray-400">Тип соединения:</label>
-                  <div className="grid grid-cols-2 gap-1.5 mt-1">
-                    <button
-                      onClick={() => setConnections(connections.map(c => c.id === selectedConnection.id ? { ...c, kind: 'ROAD' } : c))}
-                      className={`px-2 py-1.5 rounded-lg text-xs font-bold border transition-all ${
-                        selectedConnection.kind === 'ROAD' ? 'bg-sky-500/20 border-sky-400 text-sky-300' : 'border-slate-700 text-gray-400'
-                      }`}
-                    >
-                      Автодорога
-                    </button>
-                    <button
-                      onClick={() => setConnections(connections.map(c => c.id === selectedConnection.id ? { ...c, kind: 'TUNNEL' } : c))}
-                      className={`px-2 py-1.5 rounded-lg text-xs font-bold border transition-all ${
-                        selectedConnection.kind === 'TUNNEL' ? 'bg-amber-500/20 border-amber-400 text-amber-300' : 'border-slate-700 text-gray-400'
-                      }`}
-                    >
-                      Тоннель
-                    </button>
-                  </div>
-                </div>
-
-                <button
-                  onClick={removeSelected}
-                  className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs font-bold text-red-400 hover:bg-red-500/20 transition-all cursor-pointer"
-                >
-                  <Trash2 className="h-3.5 w-3.5" /> Удалить связь (Del)
-                </button>
-              </div>
-            </div>
-          )}
         </aside>
-      )}
 
-      {/* Bottom Status & Hotkeys Pill */}
-      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-sky-400/30 bg-[#0b131f]/95 px-5 py-1.5 text-[11px] font-bold text-sky-200 shadow-2xl backdrop-blur-md flex items-center gap-4">
-        <span>📍 {elements.length} объектов · {connections.length} связей ({elements.filter(e => e.kind === 'STAND').length} стоянок ВС)</span>
-        <span className="text-gray-500">|</span>
-        <span className="text-gray-400 text-[10px]">Esc: сброс выделения · Del: удалить · 1-7: объекты · R/T: дороги</span>
+        {/* Холст */}
+        <div className="flex-1 min-w-0 relative" onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerLeave={() => { onPointerUp(); setCursor(null); }}>
+          <svg
+            ref={svgRef}
+            className="absolute inset-0 w-full h-full"
+            viewBox={`-20 -20 ${VB_W + 40} ${VB_H + 40}`}
+            preserveAspectRatio="xMidYMid meet"
+            style={{ cursor: tool === 'SELECT' ? 'default' : 'crosshair', touchAction: 'none' }}
+          >
+            <defs>
+              <pattern id="builder-grid" width="25" height="17.5" patternUnits="userSpaceOnUse">
+                <path d="M 25 0 L 0 0 0 17.5" fill="none" stroke="var(--border)" strokeWidth="0.6" />
+              </pattern>
+            </defs>
+            <rect x="0" y="0" width={VB_W} height={VB_H} rx="6" fill="var(--surface)" stroke="var(--border-strong)" strokeWidth="1" />
+            <rect x="0" y="0" width={VB_W} height={VB_H} fill="url(#builder-grid)" onPointerDown={onCanvasDown} />
+
+            {/* Дороги */}
+            {connections.map(c => {
+              const a = byId.get(c.from as string);
+              const b = byId.get(c.to as string);
+              if (!a || !b) return null;
+              const isSel = selectedConnId === c.id;
+              return (
+                <g
+                  key={c.id}
+                  style={{ cursor: 'pointer' }}
+                  onPointerDown={e => {
+                    e.stopPropagation();
+                    if (tool !== 'SELECT') return;
+                    setSelectedConnId(c.id);
+                    setSelectedId(null);
+                  }}
+                >
+                  <line x1={px(a.x)} y1={py(a.y)} x2={px(b.x)} y2={py(b.y)} stroke="transparent" strokeWidth="16" />
+                  <line
+                    x1={px(a.x)} y1={py(a.y)} x2={px(b.x)} y2={py(b.y)}
+                    stroke={isSel ? 'var(--accent)' : c.closed ? 'var(--danger)' : 'var(--text-3)'}
+                    strokeWidth={isSel ? 5 : 4}
+                    strokeDasharray={c.closed ? '4 8' : undefined}
+                    strokeLinecap="round"
+                    opacity={c.closed && !isSel ? 0.75 : 1}
+                  />
+                </g>
+              );
+            })}
+
+            {/* Направляющая прокладываемой дороги */}
+            {tool === 'ROAD' && roadFrom && cursor && (
+              <line x1={px(roadFrom.x)} y1={py(roadFrom.y)} x2={px(snapValue(cursor.x))} y2={py(snapValue(cursor.y))}
+                stroke="var(--accent)" strokeWidth="3" strokeDasharray="6 6" strokeLinecap="round" pointerEvents="none" />
+            )}
+
+            {/* Объекты: сначала ориентиры, поверх — стоянки, базы и узлы */}
+            {elements.filter(e => e.kind === 'RUNWAY' || e.kind === 'TERMINAL').map(renderElement)}
+            {elements.filter(e => e.kind !== 'RUNWAY' && e.kind !== 'TERMINAL').map(renderElement)}
+
+            {/* Контур размещаемого объекта */}
+            {ghostKind && cursor && (() => {
+              const { w, h } = sizeOf({ id: '', kind: ghostKind, label: '', x: 0, y: 0, ...DEFAULT_SIZE[ghostKind] });
+              return (
+                <rect x={px(snapValue(cursor.x)) - w / 2} y={py(snapValue(cursor.y)) - h / 2} width={w} height={h} rx="5"
+                  fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth="1.5" strokeDasharray="5 4" pointerEvents="none" />
+              );
+            })()}
+
+            {/* Масштабная линейка: 12.5 ед. по горизонтали = 500 м */}
+            <g transform={`translate(${VB_W - 150} ${VB_H - 18})`} pointerEvents="none">
+              <path d="M0 -5 V0 H125 V-5" fill="none" stroke="var(--text-3)" strokeWidth="1.5" />
+              <text x="62.5" y="-7" textAnchor="middle" fontSize="10" fill="var(--text-3)" className="num">500 м</text>
+            </g>
+          </svg>
+
+          {elements.length === 0 && (
+            <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+              <div className="ui-panel p-5 max-w-[360px] text-center pointer-events-auto">
+                <div className="text-[15px] font-semibold">Схема пуста</div>
+                <div className="text-[13px] mt-1.5 leading-relaxed" style={{ color: 'var(--text-3)' }}>
+                  Начните с готового шаблона или поставьте первую стоянку: клавиша 1, затем клик по схеме.
+                </div>
+                <button className="ui-btn ui-btn-primary mt-3" onClick={() => applyPreset('TYPICAL')}>Загрузить типовой шаблон</button>
+              </div>
+            </div>
+          )}
+
+          {message && (
+            <div className="ui-panel absolute top-3 left-1/2 -translate-x-1/2 px-4 py-2 text-[13px] font-medium" role="status">{message}</div>
+          )}
+        </div>
+
+        {/* Свойства и проверка */}
+        <aside className="w-[300px] shrink-0 border-l overflow-y-auto" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
+          {selected && (
+            <div className="p-3 border-b space-y-3" style={{ borderColor: 'var(--border)' }}>
+              <div className="flex items-center justify-between">
+                <div className="ui-label">{KIND_NAME[selected.kind]}</div>
+                <button className="ui-btn ui-btn-sm ui-btn-icon" style={{ width: 28 }} onClick={() => setSelectedId(null)} aria-label="Снять выделение"><X className="w-3.5 h-3.5" /></button>
+              </div>
+
+              {selected.kind !== 'WAYPOINT' && (
+                <label className="block">
+                  <span className="text-[12px]" style={{ color: 'var(--text-2)' }}>{selected.kind === 'STAND' ? 'Номер стоянки' : 'Название'}</span>
+                  <input className="ui-input mt-1" value={selected.label} onFocus={checkpoint} onChange={e => updateElement(selected.id, { label: e.target.value })} />
+                </label>
+              )}
+
+              {selected.kind === 'STAND' && (
+                <label className="block">
+                  <span className="text-[12px]" style={{ color: 'var(--text-2)' }}>Тип воздушного судна</span>
+                  <select className="ui-input mt-1" value={selected.aircraftType || AIRCRAFT_TYPES[0]} onChange={e => { checkpoint(); updateElement(selected.id, { aircraftType: e.target.value }); }}>
+                    {AIRCRAFT_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+                  </select>
+                </label>
+              )}
+
+              {RESIZABLE.includes(selected.kind) && (
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block">
+                    <span className="text-[12px]" style={{ color: 'var(--text-2)' }}>Длина, м</span>
+                    <input className="ui-input num mt-1" type="number" step="40" min="80" max="3600"
+                      value={Math.round((selected.width || DEFAULT_SIZE[selected.kind].width) * 40)}
+                      onFocus={checkpoint}
+                      onChange={e => updateElement(selected.id, { width: Math.max(2, Math.min(90, Number(e.target.value) / 40)) })} />
+                  </label>
+                  <label className="block">
+                    <span className="text-[12px]" style={{ color: 'var(--text-2)' }}>Ширина, м</span>
+                    <input className="ui-input num mt-1" type="number" step="28" min="56" max="1400"
+                      value={Math.round((selected.height || DEFAULT_SIZE[selected.kind].height) * 28)}
+                      onFocus={checkpoint}
+                      onChange={e => updateElement(selected.id, { height: Math.max(2, Math.min(50, Number(e.target.value) / 28)) })} />
+                  </label>
+                </div>
+              )}
+
+              {selected.kind === 'STAND' && report.standAccess[selected.id] && (
+                <div className="ui-card p-2.5 text-[12.5px] space-y-1">
+                  <div className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>От ближайшей базы</span><span className="num">{fmtMeters(report.standAccess[selected.id].meters)}</span></div>
+                  <div className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>Пешком</span>
+                    <span className="num" style={{ color: report.standAccess[selected.id].walkMin > 15 ? 'var(--warn)' : 'var(--ok)' }}>{report.standAccess[selected.id].walkMin.toFixed(1)} мин</span></div>
+                  <div className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>На машине</span>
+                    <span className="num" style={{ color: report.standAccess[selected.id].driveMin > 15 ? 'var(--danger)' : 'var(--ok)' }}>{report.standAccess[selected.id].driveMin.toFixed(1)} мин</span></div>
+                </div>
+              )}
+
+              <div className="text-[12px] num" style={{ color: 'var(--text-3)' }}>
+                Положение: {Math.round(selected.x * 40)} м × {Math.round(selected.y * 28)} м
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {selected.kind !== 'RUNWAY' && selected.kind !== 'TERMINAL' && (
+                  <button className="ui-btn ui-btn-sm" onClick={() => { setTool('ROAD'); setRoadFromId(selected.id); }}><Route className="w-3.5 h-3.5" /> Дорога отсюда</button>
+                )}
+                {selected.kind !== 'WAYPOINT' && (
+                  <button className="ui-btn ui-btn-sm" onClick={duplicateSelected}><Copy className="w-3.5 h-3.5" /> Копия</button>
+                )}
+                <button className="ui-btn ui-btn-sm ui-btn-danger" onClick={removeSelection}><Trash2 className="w-3.5 h-3.5" /> Удалить</button>
+              </div>
+            </div>
+          )}
+
+          {selectedConn && (
+            <div className="p-3 border-b space-y-3" style={{ borderColor: 'var(--border)' }}>
+              <div className="flex items-center justify-between">
+                <div className="ui-label">Дорога</div>
+                <button className="ui-btn ui-btn-sm ui-btn-icon" style={{ width: 28 }} onClick={() => setSelectedConnId(null)} aria-label="Снять выделение"><X className="w-3.5 h-3.5" /></button>
+              </div>
+              <div className="text-[13px] font-medium">
+                {byId.get(selectedConn.from as string)?.label || 'узел'} — {byId.get(selectedConn.to as string)?.label || 'узел'}
+              </div>
+              <div className="ui-card p-2.5 text-[12.5px] space-y-1">
+                <div className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>Длина</span><span className="num">{fmtMeters(connLength(selectedConn))}</span></div>
+                <div className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>Пешком, 4.5 км/ч</span><span className="num">{(connLength(selectedConn) / 75).toFixed(1)} мин</span></div>
+                <div className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>На машине, 20 км/ч</span><span className="num">{(connLength(selectedConn) / 333.3).toFixed(1)} мин</span></div>
+              </div>
+              <label className="flex items-start gap-2 text-[12.5px] leading-snug cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={!!selectedConn.closed}
+                  onChange={e => commit({ elements, connections: connections.map(c => (c.id === selectedConn.id ? { ...c, closed: e.target.checked || undefined } : c)) })}
+                />
+                <span>
+                  <span className="font-medium flex items-center gap-1"><Ban className="w-3.5 h-3.5" /> Дорога перекрыта</span>
+                  <span style={{ color: 'var(--text-3)' }}>Ремонт или уборка снега: маршруты пойдут в объезд.</span>
+                </span>
+              </label>
+              <button className="ui-btn ui-btn-sm ui-btn-danger" onClick={removeSelection}><Trash2 className="w-3.5 h-3.5" /> Удалить дорогу</button>
+            </div>
+          )}
+
+          {/* Проверка схемы */}
+          <div className="p-3 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="ui-label">Проверка схемы</div>
+              <span className={`ui-tag ${errors.length ? 'ui-tag-danger' : warnings.length ? 'ui-tag-warn' : 'ui-tag-ok'}`}>
+                {errors.length ? 'не готова' : warnings.length ? 'готова, есть замечания' : 'готова'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-[12.5px]">
+              <div className="ui-card p-2"><div style={{ color: 'var(--text-3)' }}>Стоянок</div><div className="num text-[15px] font-semibold">{report.stands}</div></div>
+              <div className="ui-card p-2"><div style={{ color: 'var(--text-3)' }}>Баз смены</div><div className="num text-[15px] font-semibold">{report.bases}</div></div>
+              <div className="ui-card p-2"><div style={{ color: 'var(--text-3)' }}>Автопарков</div><div className="num text-[15px] font-semibold">{report.parkings}</div></div>
+              <div className="ui-card p-2"><div style={{ color: 'var(--text-3)' }}>Дорог</div><div className="num text-[15px] font-semibold">{fmtMeters(report.roadMeters)}</div></div>
+            </div>
+
+            {report.issues.length === 0 ? (
+              <div className="flex items-start gap-2 text-[12.5px] leading-snug" style={{ color: 'var(--ok)' }}>
+                <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" />
+                <span>До каждой стоянки есть дорога от базы, регламент 15 минут выполним.</span>
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {report.issues.map((issue, idx) => (
+                  <button
+                    key={idx}
+                    className="ui-card w-full p-2.5 flex items-start gap-2 text-left text-[12.5px] leading-snug cursor-pointer"
+                    style={{ borderColor: issue.level === 'error' ? 'var(--danger)' : 'var(--warn)' }}
+                    onClick={() => setFocusIssueIds(issue.elementIds)}
+                    title={issue.elementIds.length ? 'Показать на схеме' : undefined}
+                  >
+                    {issue.level === 'error'
+                      ? <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" style={{ color: 'var(--danger)' }} />
+                      : <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" style={{ color: 'var(--warn)' }} />}
+                    <span>{issue.text}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </aside>
       </div>
     </div>
   );
