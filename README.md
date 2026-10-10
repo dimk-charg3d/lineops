@@ -134,7 +134,8 @@ npm run preview   # просмотр production-сборки
 Сборка `dist/` — статический сайт, его можно раздавать любым веб-сервером. Скрипт `deploy.sh` копирует сборку на сервер по SSH:
 
 ```bash
-SERVER=user@your-server TARGET_DIR=/var/www/lineops ./deploy.sh
+./deploy.sh <ip-сервера> <пароль>        # пользователь root; другой — user@host
+./deploy.sh <ip-сервера>                 # вход по SSH-ключу
 ```
 
 ## Использование ИИ
