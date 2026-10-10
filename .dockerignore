@@ -1,0 +1,9 @@
+node_modules
+dist
+.git
+docs
+*.md
+*.pdf
+.pytest_cache
+deploy.sh
+dev.sh

@@ -28,3 +28,7 @@ yarn-error.log*
 # Documents and archives
 *.pdf
 
+
+# Python caches
+__pycache__/
+.pytest_cache/
