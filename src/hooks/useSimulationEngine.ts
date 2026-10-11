@@ -917,25 +917,6 @@ export function useSimulationEngine(
           }
         }
         
-        // 4. AUTO-PAUSE AFTER 7 SECONDS UPON ALL SCENARIO TASKS COMPLETION
-        if (tasksRef.current.length > 0 && tasksRef.current.every(t => t.status === 'COMPLETED')) {
-          if (!scenarioCompletedFlagRef.current) {
-            scenarioCompletedFlagRef.current = true;
-            showNotification('Все вызовы сценария завершены! Включится Автопауза через 7 секунд...');
-            if (autoPauseTimeoutRef.current) clearTimeout(autoPauseTimeoutRef.current);
-            autoPauseTimeoutRef.current = setTimeout(() => {
-              setIsPaused(true);
-              showNotification('Сценарий завершён (Автопауза через 7 сек).');
-            }, 7000);
-          }
-        } else if (tasksRef.current.some(t => t.status !== 'COMPLETED')) {
-          scenarioCompletedFlagRef.current = false;
-          if (autoPauseTimeoutRef.current) {
-            clearTimeout(autoPauseTimeoutRef.current);
-            autoPauseTimeoutRef.current = null;
-          }
-        }
-
         // 5. THROTTLE UI UPDATES to ~10 FPS (100ms) to prevent React blocking the main thread
         if (now - lastRenderTimeRef.current > 100) {
           setSimClockSec(simClockRef.current);
@@ -969,6 +950,8 @@ export function useSimulationEngine(
   // -----------------------------------------------------------------
 
   const submitTask = useCallback((newTask: OtoTask) => {
+    // Новый вызов снимает паузу — иначе уведомление не будет подтверждено и бригада не тронется
+    setIsPaused(false);
     const queuedTask: OtoTask = {
       ...newTask,
       status: 'QUEUED',
@@ -1279,6 +1262,8 @@ export function useSimulationEngine(
   const scenarioWeatherRef = useRef(false);
 
   const runScenario = useCallback((scenarioId: string) => {
+    // Сценарий, запущенный на паузе, выглядел бы зависшим: часы стоят, никто не едет
+    setIsPaused(false);
     archiveCurrentTasks();
     const getStandId = (idx: number, fallbackId: string) =>
       activeStands.length > 0 ? activeStands[idx % activeStands.length].id : fallbackId;

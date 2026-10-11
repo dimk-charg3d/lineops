@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # Деплой LineOps SVO на боевой сервер
-#   ./deploy.sh <ip> <пароль>              # сборка и выгрузка в /var/www/lineops
+#   ./deploy.sh <ip> <пароль>              # сборка, выгрузка и пересборка контейнера lineops_web
 #   ./deploy.sh <ip> <пароль> --no-build   # выкатить готовую папку dist
 #   ./deploy.sh user@host <пароль>         # другой пользователь (по умолчанию root)
 #   ./deploy.sh <ip>                       # без пароля: вход по SSH-ключу
@@ -17,8 +17,8 @@ source scripts/tui.sh
 
 SERVER="${SERVER:-}"
 PASSWORD="${DEPLOY_PASSWORD:-}"
-TARGET_DIR="${TARGET_DIR:-/var/www/lineops}"
-MIRROR_DIR="/var/www/aeroflot_case"   # зеркало для старых ссылок
+APP_DIR="${APP_DIR:-/srv/apps/lineops}"   # здесь лежит docker-compose.yml контейнера lineops_web
+RELEASE_DIR="$APP_DIR/release"            # контекст сборки образа: готовый dist + nginx.conf
 PUBLIC_URL="https://charg3d.ru/lineops/"
 DO_BUILD=true
 
@@ -54,7 +54,7 @@ trap cleanup EXIT
 ui_abort_on_signal
 ui_trap_errors
 
-ui_title "Деплой LineOps" "$SERVER → $TARGET_DIR"
+ui_title "Деплой LineOps" "$SERVER → контейнер lineops_web"
 
 if [ -n "$PASSWORD" ]; then
     ASKPASS_DIR="$(mktemp -d)"
@@ -84,20 +84,40 @@ fi
 ui_sizes dist/assets 5
 
 # ── 2. Выгрузка ──────────────────────────────────────────────────────────────
+# Сайт отдаёт контейнер lineops_web (nginx сервера проксирует /lineops/ на
+# 127.0.0.1:8091), поэтому файлы в /var/www ни на что не влияют. Собранный dist
+# кладём в отдельный каталог и упаковываем в образ без сборки на сервере:
+# там мало памяти, а npm ci + vite build могут вытеснить соседние сервисы.
 ui_step "Выгрузка"
-ui_run "каталоги на сервере" ssh $SSH_OPTS "$SERVER" "mkdir -p $TARGET_DIR $MIRROR_DIR"
-ui_rsync "dist → $TARGET_DIR" dist/ "${SERVER}:${TARGET_DIR}/" -c --delete
-ui_rsync "dist → $MIRROR_DIR (зеркало)" dist/ "${SERVER}:${MIRROR_DIR}/" -c --delete
+ui_run "каталоги на сервере" ssh $SSH_OPTS "$SERVER" "mkdir -p $RELEASE_DIR"
+ui_rsync "dist → $RELEASE_DIR/dist" dist/ "${SERVER}:${RELEASE_DIR}/dist/" -c --delete
+ui_rsync_files "nginx.conf, docker-compose.yml" "${SERVER}:${APP_DIR}/" nginx.conf docker-compose.yml
+ui_rsync "исходники → $APP_DIR" ./ "${SERVER}:${APP_DIR}/" -c --delete \
+    --exclude=node_modules --exclude=dist --exclude=.git --exclude=docs \
+    --exclude=.pytest_cache --exclude="/$(basename "$RELEASE_DIR")"
 
-# ── 3. Права ─────────────────────────────────────────────────────────────────
-ui_step "Права доступа"
-ui_run "chown / chmod" ssh $SSH_OPTS "$SERVER" "chown -R www-data:www-data $TARGET_DIR $MIRROR_DIR && chmod -R 755 $TARGET_DIR $MIRROR_DIR"
+# ── 3. Контейнер ─────────────────────────────────────────────────────────────
+ui_step "Контейнер"
+ui_run "образ lineops-web" ssh $SSH_OPTS "$SERVER" "cp $APP_DIR/nginx.conf $RELEASE_DIR/nginx.conf && printf '%s\n' \
+    'FROM nginx:1.27-alpine' \
+    'COPY nginx.conf /etc/nginx/conf.d/default.conf' \
+    'COPY dist /usr/share/nginx/html' \
+    'HEALTHCHECK --interval=30s --timeout=3s --retries=3 CMD wget -qO- http://127.0.0.1/healthz >/dev/null || exit 1' \
+    | docker build -q -t lineops-web:latest -f - $RELEASE_DIR"
+ui_run "перезапуск lineops_web" ssh $SSH_OPTS "$SERVER" "cd $APP_DIR && docker compose up -d --no-build --force-recreate"
 
 # ── 4. Проверка снаружи (предупреждение, а не ошибка: деплой уже выложен) ────
 ui_step "Проверка"
 if command -v curl >/dev/null; then
     ui_health "$PUBLIC_URL" 5 2 curl -fsS -o /dev/null --max-time 10 "$PUBLIC_URL" \
         || ui_warn "сайт не ответил с этой машины — проверьте вручную: $PUBLIC_URL"
+    # Сайт должен отдавать именно тот бандл, что лежит в dist
+    BUNDLE="$(grep -o 'assets/index-[A-Za-z0-9_-]*\.js' dist/index.html | head -1)"
+    if curl -fsS --max-time 10 "$PUBLIC_URL" | grep -q "$BUNDLE"; then
+        ui_ok "сайт отдаёт новую сборку: $BUNDLE"
+    else
+        ui_die "сайт отдаёт другую сборку (ожидалась $BUNDLE) — контейнер не обновился"
+    fi
 fi
 
 ui_summary "Готово"
