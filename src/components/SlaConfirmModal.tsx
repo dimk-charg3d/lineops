@@ -50,6 +50,16 @@ export const SlaConfirmModal: React.FC<SlaConfirmModalProps> = ({ isOpen, taskDa
           </div>
         </div>
 
+        {taskData.escalation && (
+          <div className="ui-card p-3 space-y-1 text-[13px]" style={{ borderColor: 'var(--danger)' }}>
+            <div className="font-semibold">Эскалация начальнику смены</div>
+            <div style={{ color: 'var(--text-2)' }}>{taskData.escalation.message}</div>
+            <div className="num text-[12px]" style={{ color: 'var(--text-3)' }}>
+              Допущены, но заняты: {taskData.escalation.busyQualified} · не допущены: {taskData.escalation.notQualified}
+            </div>
+          </div>
+        )}
+
         <div className="flex gap-2">
           <button className="ui-btn flex-1" style={{ height: 38 }} onClick={onCancel}>Вернуться</button>
           <button className="ui-btn flex-1" style={{ height: 38, background: 'var(--danger)', borderColor: 'var(--danger)', color: '#fff', fontWeight: 600 }} onClick={onConfirm}>

@@ -13,6 +13,7 @@
  */
 
 import { canServe } from '../core/qualification';
+import { buildEscalation, ESCALATION_TITLE } from '../core/escalation';
 import { explainCandidates } from '../services/candidateExplain';
 import React, { useEffect, useMemo, useState } from 'react';
 import { OtoTask, TaskCrewMember, Worker, Stand, CrewNotification, DispatchStat, CategoryCode, TaskPriority } from '../types';
@@ -182,6 +183,13 @@ export const RightPanel = React.memo<RightPanelProps>(({
     if (!task) return;
     task.maxEtaMinutes = previewEta;
     task.withinSla = previewWithinSla || previewCrew.length === 0;
+    // Если регламент недостижим или допущенных нет — фиксируем эскалацию начальнику смены
+    task.escalation = buildEscalation({
+      slaLimitMinutes: SLA_LIMIT,
+      bestEtaMinutes: previewCrew.length ? previewEta : null,
+      busyQualified: explanation?.busyQualified.length ?? 0,
+      notQualified: explanation?.rejected.length ?? 0
+    }) ?? undefined;
     if (previewCrew.length > 0 && !previewWithinSla) {
       onTriggerSlaAlert(task);
     } else {
@@ -267,6 +275,12 @@ export const RightPanel = React.memo<RightPanelProps>(({
           </div>
 
           <div className="mt-1.5 text-[13px] font-medium truncate">{task.defectLabel || task.categoryLabel}</div>
+
+          {task.escalation && !isCompleted && (task.escalation.reason === 'SLA_BREACH' || task.status === 'QUEUED') && (
+            <div className="mt-1.5 text-[12px] font-medium" style={{ color: 'var(--danger)' }} title={task.escalation.message}>
+              ⚠ Эскалация начальнику смены: {ESCALATION_TITLE[task.escalation.reason]}
+            </div>
+          )}
 
           <div className="mt-1.5 flex items-center justify-between gap-2 text-[12px]">
             <span style={{ color: awaiting ? 'var(--warn)' : 'var(--text-2)' }}>{statusText}</span>
