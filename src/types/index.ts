@@ -17,6 +17,7 @@
  */
 
 import type { AircraftRating } from '../core/qualification';
+import type { Escalation } from '../core/escalation';
 
 /**
  * Категории специализации авиационного персонала:
@@ -339,6 +340,8 @@ export interface OtoTask {
   slaLimitMinutes: number;
   /** Укладывается ли системный ETA в SLA 15 минут */
   withinSla: boolean;
+  /** Эскалация начальнику смены: регламент недостижим или нет допущенных (см. core/escalation) */
+  escalation?: Escalation;
   /** Время создания заявки в формате HH:MM */
   createdAt: string;
   /** Накопленное время ожидания в очереди в сим-секундах */
