@@ -19,6 +19,7 @@
  * ============================================================================
  */
 
+import { canServe } from '../core/qualification';
 import { Worker, Stand, CategoryCode, TaskCrewMember, Category, WorkerStatus, AirportConnection, AirportElement, Facility } from '../types/index';
 import { SVO_NODES, SVO_EDGES, SVO_FACILITIES, REAL_SVO_FACILITIES, SVO_STANDS, TECHNICIAN_NAMES } from '../constants/index';
 import { computeCustomAirfieldRoute, calculateModularWorkerEta } from './airfieldGraph';
@@ -488,8 +489,8 @@ export function findNearestFreeWorkerOfCategory(
     if (alreadySelectedWorkerIds.has(w.id)) return false;
     if (w.status !== 'FREE_STATIONARY' && w.status !== 'FREE_PATROLLING') return false;
 
-    if (catCode === 'A') return true; // Cat A can be done by B1, B2, or A
-    return w.categoryCode === catCode;
+    // Cat A can be done by B1, B2, or A; plus type rating and validity of the mark
+    return canServe(w, catCode, targetStand.aircraftType);
   });
 
   if (eligibleWorkers.length === 0) return null;
@@ -577,8 +578,7 @@ export function getCategoryCandidates(
   busyIds?: Set<string>,
   loadMap?: Record<string, number>
 ): DispatchCandidate[] {
-  const matches = (w: Worker) =>
-    catCode === 'A' || w.categoryCode === catCode;
+  const matches = (w: Worker) => canServe(w, catCode, targetStand.aircraftType);
 
   const candidates: DispatchCandidate[] = allWorkers
     .filter(matches)
