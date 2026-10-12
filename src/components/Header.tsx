@@ -16,7 +16,7 @@ import { ThemeMode, WeatherMode, AirfieldMode, DispatchStat, OtoTask } from '../
 import { SCENARIOS } from './scenarioList';
 import { formatSimClock } from '../utils/time';
 import {
-  Sun, Moon, Pause, Play, Users, ChevronDown, BarChart3, PencilRuler, Snowflake, Smartphone, ListChecks
+  Sun, Moon, Pause, Play, Users, ChevronDown, BarChart3, PencilRuler, Snowflake, Smartphone, ListChecks, ShieldCheck
 } from 'lucide-react';
 
 interface HeaderProps {
@@ -42,6 +42,9 @@ interface HeaderProps {
   onTogglePhone: () => void;
   /** Число уведомлений, ожидающих ответа сотрудника */
   pendingNotifications: number;
+  /** Слой «Готовность» на карте перрона */
+  showCoverage?: boolean;
+  onToggleCoverage?: () => void;
 }
 
 const SPEEDS = [1, 5, 20];
@@ -67,7 +70,9 @@ export const Header: React.FC<HeaderProps> = ({
   workerCount,
   isPhoneOpen,
   onTogglePhone,
-  pendingNotifications
+  pendingNotifications,
+  showCoverage,
+  onToggleCoverage
 }) => {
   const [isScenarioOpen, setIsScenarioOpen] = useState(false);
   const scenarioRef = useRef<HTMLDivElement>(null);
@@ -182,6 +187,18 @@ export const Header: React.FC<HeaderProps> = ({
         <Snowflake className="w-4 h-4" />
         <span className="hidden min-[1720px]:inline">Снегопад</span>
       </button>
+
+      {onToggleCoverage && (
+        <button
+          className={`ui-btn shrink-0 ${showCoverage ? 'ui-btn-active' : ''}`}
+          onClick={onToggleCoverage}
+          title={showCoverage ? 'Скрыть слой готовности перрона' : 'Показать слой готовности перрона (SLA ≤ 15 мин) и автоперестановку'}
+          aria-pressed={showCoverage}
+        >
+          <ShieldCheck className="w-4 h-4" style={showCoverage ? { color: 'var(--ok)' } : undefined} />
+          <span className="hidden min-[1600px]:inline">Готовность</span>
+        </button>
+      )}
 
       <div className="flex-1" />
 
