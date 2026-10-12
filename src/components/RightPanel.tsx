@@ -14,6 +14,7 @@
 
 import { canServe } from '../core/qualification';
 import { buildEscalation, ESCALATION_TITLE } from '../core/escalation';
+import { Role, can, deniedReason } from '../core/roles';
 import { explainCandidates } from '../services/candidateExplain';
 import React, { useEffect, useMemo, useState } from 'react';
 import { OtoTask, TaskCrewMember, Worker, Stand, CrewNotification, DispatchStat, CategoryCode, TaskPriority } from '../types';
@@ -21,7 +22,7 @@ import { DEFECT_TYPES, CrewRequirement } from '../constants';
 import { buildPredictiveLoadInsights, getVehiclePool } from '../services';
 import { calculateTaskTransitProgressPct, formatCompletedTaskDuration } from '../utils';
 import { formatSimClock } from '../utils/time';
-import { ChevronDown, Send, MessageSquare, X, Car, Footprints, AlertTriangle, CheckCircle2, Pencil } from 'lucide-react';
+import { ChevronDown, Send, MessageSquare, X, Car, Footprints, AlertTriangle, CheckCircle2, Pencil, UserMinus } from 'lucide-react';
 
 export type PanelTab = 'CALLS' | 'NEW' | 'SHIFT';
 
@@ -40,6 +41,9 @@ interface RightPanelProps {
   onTriggerSlaAlert: (task: OtoTask) => void;
   onManualAssign: (taskId: string, workerId: string) => void;
   onCancelTask: (taskId: string) => void;
+  /** Снять исполнителя с вызова (бригада в пути) с причиной */
+  onUnassign: (taskId: string, workerId: string, reason: string) => void;
+  role: Role;
   onOpenPhone: (workerId: string) => void;
   onEditWorker: (worker: Worker) => void;
   onRunScenario: (scenarioId: string) => void;
@@ -81,6 +85,14 @@ const VehicleIcon: React.FC<{ member: TaskCrewMember }> = ({ member }) =>
     ? <Car className="w-3.5 h-3.5 shrink-0" />
     : <Footprints className="w-3.5 h-3.5 shrink-0" />;
 
+/** Причины снятия исполнителя с вызова (попадают в карточку вызова) */
+const UNASSIGN_REASONS = [
+  'не выходит на связь',
+  'неисправна машина',
+  'нужен на другом вызове',
+  'другая причина'
+];
+
 export const RightPanel = React.memo<RightPanelProps>(({
   tab,
   onTabChange,
@@ -96,6 +108,8 @@ export const RightPanel = React.memo<RightPanelProps>(({
   onTriggerSlaAlert,
   onManualAssign,
   onCancelTask,
+  onUnassign,
+  role,
   onOpenPhone,
   onEditWorker,
   onRunScenario,
@@ -105,6 +119,8 @@ export const RightPanel = React.memo<RightPanelProps>(({
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
   const [showCompleted, setShowCompleted] = useState(false);
   const [manualWorkerByTask, setManualWorkerByTask] = useState<Record<string, string>>({});
+  const [unassignTarget, setUnassignTarget] = useState<{ taskId: string; workerId: string } | null>(null);
+  const [unassignReason, setUnassignReason] = useState<string>(UNASSIGN_REASONS[0]);
   const [defectId, setDefectId] = useState<string>('');
   const [shiftFilter, setShiftFilter] = useState<'ALL' | CategoryCode>('ALL');
   const [explainOpen, setExplainOpen] = useState<{ rejected: boolean; busy: boolean; off: boolean }>({ rejected: false, busy: false, off: false });
@@ -351,6 +367,18 @@ export const RightPanel = React.memo<RightPanelProps>(({
                       <span className="num text-[13px] font-semibold shrink-0" style={{ color: member.etaMinutes <= SLA_LIMIT ? 'var(--text)' : 'var(--danger)' }}>
                         {fmtMin(member.etaMinutes)}
                       </span>
+                      {task.status === 'DISPATCHED' && (
+                        <button
+                          className="ui-btn ui-btn-sm ui-btn-icon shrink-0"
+                          style={{ width: 28 }}
+                          disabled={!can(role, 'UNASSIGN_WORKER')}
+                          onClick={() => setUnassignTarget({ taskId: task.id, workerId: member.workerId })}
+                          title={deniedReason(role, 'UNASSIGN_WORKER') || 'Снять исполнителя с вызова'}
+                          aria-label={`Снять: ${member.workerName}`}
+                        >
+                          <UserMinus className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                       <button
                         className="ui-btn ui-btn-sm ui-btn-icon shrink-0"
                         style={{ width: 28 }}
@@ -363,6 +391,36 @@ export const RightPanel = React.memo<RightPanelProps>(({
                     </div>
                   );
                 })}
+              </div>
+            )}
+
+            {unassignTarget && unassignTarget.taskId === task.id && (
+              <div className="rounded-lg p-2.5 space-y-2" style={{ background: 'var(--surface)', border: '1px solid var(--warn)' }}>
+                <div className="text-[12.5px] font-medium">
+                  Снять {workerById.get(unassignTarget.workerId)?.name || 'исполнителя'}? Бригада пересоберётся целиком, снятый
+                  не будет предложен повторно несколько минут.
+                </div>
+                <select className="ui-input w-full" value={unassignReason} onChange={e => setUnassignReason(e.target.value)}>
+                  {UNASSIGN_REASONS.map(r => <option key={r} value={r}>{r}</option>)}
+                </select>
+                <div className="flex gap-2">
+                  <button
+                    className="ui-btn ui-btn-sm ui-btn-danger"
+                    onClick={() => { onUnassign(unassignTarget.taskId, unassignTarget.workerId, unassignReason); setUnassignTarget(null); }}
+                  >
+                    Снять и пересобрать
+                  </button>
+                  <button className="ui-btn ui-btn-sm" onClick={() => setUnassignTarget(null)}>Не снимать</button>
+                </div>
+              </div>
+            )}
+
+            {task.removedWorkers && task.removedWorkers.length > 0 && (
+              <div className="text-[12px] leading-relaxed" style={{ color: 'var(--text-2)' }}>
+                <div className="ui-label mb-1">Снимались с вызова</div>
+                {task.removedWorkers.map((r, i) => (
+                  <div key={i}>{r.workerName} — {r.reason}, {formatSimClock(r.atSimSec)}</div>
+                ))}
               </div>
             )}
 
@@ -386,7 +444,10 @@ export const RightPanel = React.memo<RightPanelProps>(({
             )}
 
             {/* Ручное назначение для вызова в очереди */}
-            {manualCandidates.length > 0 && (
+            {manualCandidates.length > 0 && !can(role, 'MANUAL_ASSIGN') && (
+              <div className="text-[12px]" style={{ color: 'var(--text-3)' }}>{deniedReason(role, 'MANUAL_ASSIGN')}</div>
+            )}
+            {manualCandidates.length > 0 && can(role, 'MANUAL_ASSIGN') && (
               <div>
                 <div className="ui-label mb-1">Назначить вручную</div>
                 <div className="flex gap-2">
