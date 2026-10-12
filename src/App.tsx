@@ -13,7 +13,8 @@
  * ============================================================================
  */
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { Role, can } from './core/roles';
 import { OtoTask, ThemeMode, AirportElement, AirportConnection, AirfieldMode, Worker } from './types';
 import { SVO_STANDS, DEFAULT_CUSTOM_ELEMENTS, DEFAULT_CUSTOM_CONNECTIONS } from './constants';
 import { useSimulationEngine } from './hooks';
@@ -50,6 +51,20 @@ export function App() {
   const [pendingSlaTask, setPendingSlaTask] = useState<OtoTask | null>(null);
   // Сотрудник, которому сейчас указывают новое место кликом по карте
   const [placingWorker, setPlacingWorker] = useState<Worker | null>(null);
+  // Роль рабочего места: диспетчер или начальник смены
+  const [role, setRole] = useState<Role>(() => {
+    try {
+      const saved = localStorage.getItem('lineops.role');
+      return saved === 'SHIFT_LEAD' ? 'SHIFT_LEAD' : 'DISPATCHER';
+    } catch { return 'DISPATCHER'; }
+  });
+  const roleRef = useRef<Role>(role);
+  roleRef.current = role;
+  const handleRoleChange = (next: Role) => {
+    setRole(next);
+    try { localStorage.setItem('lineops.role', next); } catch { /* режим без хранилища */ }
+    if (!can(next, 'CONFIGURE_SHIFT')) setIsShiftModalOpen(false);
+  };
   // Слой готовности перрона и автоперестановки
   const [showCoverage, setShowCoverage] = useState(false);
 
@@ -104,6 +119,7 @@ export function App() {
     previewDispatch,
     crewNotifications,
     respondToNotification,
+    unassignWorker,
     setManualAckWorkerId
   } = useSimulationEngine(customElements, customConnections, airfieldMode);
 
@@ -155,7 +171,7 @@ export function App() {
       } else if (key === 'a' || key === 'ф') {
         setIsAnalyticsOpen(prev => !prev);
       } else if (key === 's' || key === 'ы') {
-        setIsShiftModalOpen(prev => !prev);
+        if (can(roleRef.current, 'CONFIGURE_SHIFT')) setIsShiftModalOpen(prev => !prev);
       } else if (key === 'n' || key === 'т') {
         setPanelTab('NEW');
       }
@@ -286,6 +302,8 @@ export function App() {
         onWeatherChange={setWeatherMode}
         onOpenAnalytics={() => setIsAnalyticsOpen(true)}
         onOpenShiftConfig={() => setIsShiftModalOpen(true)}
+        role={role}
+        onRoleChange={handleRoleChange}
         workerCount={workers.length}
         isPhoneOpen={isPhoneOpen}
         onTogglePhone={() => (isPhoneOpen ? setIsPhoneOpen(false) : openPhone())}
@@ -367,6 +385,8 @@ export function App() {
           onTriggerSlaAlert={setPendingSlaTask}
           onManualAssign={manuallyAssignTask}
           onCancelTask={cancelTask}
+          onUnassign={unassignWorker}
+          role={role}
           onOpenPhone={openPhone}
           onEditWorker={setEditingWorker}
           onRunScenario={runScenario}
