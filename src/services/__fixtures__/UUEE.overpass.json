@@ -1,0 +1,152 @@
+{
+  "version": 0.6,
+  "generator": "Overpass API (synthetic test fixture for LineOps)",
+  "osm3s": {
+    "timestamp_osm_base": "2026-10-12T12:00:00Z"
+  },
+  "elements": [
+    {
+      "type": "way",
+      "id": 100,
+      "bounds": {
+        "minlat": 55.960,
+        "minlon": 37.400,
+        "maxlat": 55.990,
+        "maxlon": 37.440
+      },
+      "nodes": [1, 2, 3, 4, 1],
+      "tags": {
+        "aeroway": "aerodrome",
+        "icao": "UUEE",
+        "name": "Международный аэропорт Шереметьево имени А. С. Пушкина",
+        "name:ru": "Шереметьево",
+        "name:en": "Sheremetyevo International Airport",
+        "addr:city": "Химки"
+      }
+    },
+    {
+      "type": "node",
+      "id": 10,
+      "lat": 55.970,
+      "lon": 37.410,
+      "tags": {
+        "aeroway": "parking_position",
+        "ref": "101"
+      }
+    },
+    {
+      "type": "node",
+      "id": 11,
+      "lat": 55.972,
+      "lon": 37.412,
+      "tags": {
+        "aeroway": "parking_position",
+        "ref": "102"
+      }
+    },
+    {
+      "type": "node",
+      "id": 12,
+      "lat": 55.974,
+      "lon": 37.414,
+      "tags": {
+        "aeroway": "parking_position",
+        "ref": "103"
+      }
+    },
+    {
+      "type": "node",
+      "id": 13,
+      "lat": 55.976,
+      "lon": 37.416,
+      "tags": {
+        "aeroway": "parking_position",
+        "ref": "104"
+      }
+    },
+    {
+      "type": "node",
+      "id": 20,
+      "lat": 55.970,
+      "lon": 37.415
+    },
+    {
+      "type": "node",
+      "id": 21,
+      "lat": 55.972,
+      "lon": 37.418
+    },
+    {
+      "type": "node",
+      "id": 22,
+      "lat": 55.975,
+      "lon": 37.420
+    },
+    {
+      "type": "node",
+      "id": 23,
+      "lat": 55.978,
+      "lon": 37.425
+    },
+    {
+      "type": "way",
+      "id": 201,
+      "nodes": [10, 20, 21, 11],
+      "tags": {
+        "aeroway": "taxiway",
+        "ref": "TWY A"
+      }
+    },
+    {
+      "type": "way",
+      "id": 202,
+      "nodes": [11, 21, 22, 12, 23, 13],
+      "tags": {
+        "aeroway": "taxiway",
+        "ref": "TWY B"
+      }
+    },
+    {
+      "type": "node",
+      "id": 30,
+      "lat": 55.980,
+      "lon": 37.405
+    },
+    {
+      "type": "node",
+      "id": 31,
+      "lat": 55.985,
+      "lon": 37.435
+    },
+    {
+      "type": "way",
+      "id": 301,
+      "nodes": [30, 31],
+      "tags": {
+        "aeroway": "runway",
+        "ref": "06L/24R"
+      }
+    },
+    {
+      "type": "node",
+      "id": 40,
+      "lat": 55.961,
+      "lon": 37.402
+    },
+    {
+      "type": "node",
+      "id": 41,
+      "lat": 55.962,
+      "lon": 37.403
+    },
+    {
+      "type": "way",
+      "id": 401,
+      "nodes": [40, 41],
+      "tags": {
+        "aeroway": "taxiway",
+        "ref": "ISOLATED_TWY"
+      }
+    }
+  ]
+}
