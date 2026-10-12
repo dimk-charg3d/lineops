@@ -13,6 +13,7 @@
  */
 
 import { canServe } from '../core/qualification';
+import { explainCandidates } from '../services/candidateExplain';
 import React, { useEffect, useMemo, useState } from 'react';
 import { OtoTask, TaskCrewMember, Worker, Stand, CrewNotification, DispatchStat, CategoryCode, TaskPriority } from '../types';
 import { DEFECT_TYPES, CrewRequirement } from '../constants';
@@ -105,6 +106,7 @@ export const RightPanel = React.memo<RightPanelProps>(({
   const [manualWorkerByTask, setManualWorkerByTask] = useState<Record<string, string>>({});
   const [defectId, setDefectId] = useState<string>('');
   const [shiftFilter, setShiftFilter] = useState<'ALL' | CategoryCode>('ALL');
+  const [explainOpen, setExplainOpen] = useState<{ rejected: boolean; busy: boolean; off: boolean }>({ rejected: false, busy: false, off: false });
 
   const workerById = useMemo(() => new Map(workers.map(w => [w.id, w])), [workers]);
   const currentStand = stands.find(s => s.id === selectedStandId) || stands[0];
@@ -161,6 +163,19 @@ export const RightPanel = React.memo<RightPanelProps>(({
   const previewCrew = preview?.crew || [];
   const previewEta = previewCrew.length ? Math.max(...previewCrew.map(m => m.etaMinutes)) : 0;
   const previewWithinSla = previewCrew.length > 0 && previewEta <= SLA_LIMIT;
+
+  // Объяснение отбора: кого и почему система не предложила (по основной категории неисправности)
+  const explanation = useMemo(() => {
+    if (tab !== 'NEW' || !selectedDefect || !currentStand) return null;
+    return explainCandidates({
+      catCode: selectedDefect.categoryCode,
+      stand: currentStand,
+      workers,
+      tasks,
+      simClockSec
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, defectId, currentStand?.id, workers, taskIdsKey, Math.floor(simClockSec / 2)]);
 
   const handleLaunch = () => {
     const task = buildDraft(`TASK-${Date.now().toString().slice(-5)}`);
@@ -623,6 +638,65 @@ export const RightPanel = React.memo<RightPanelProps>(({
                     </div>
                   )}
                 </div>
+
+                {explanation && (
+                  <div className="mt-2 space-y-1.5">
+                    {([
+                      { key: 'rejected' as const, title: 'Не допущены', count: explanation.rejected.length },
+                      { key: 'busy' as const, title: 'Заняты, допуск есть', count: explanation.busyQualified.length },
+                      { key: 'off' as const, title: 'Недоступны', count: explanation.offDuty.length }
+                    ]).map(group => (
+                      <div key={group.key} className="ui-card">
+                        <button
+                          className="w-full flex items-center justify-between px-3 py-2 text-[12.5px] cursor-pointer"
+                          style={{ color: group.count > 0 ? 'var(--text-2)' : 'var(--text-3)' }}
+                          onClick={() => setExplainOpen(o => ({ ...o, [group.key]: !o[group.key] }))}
+                          aria-expanded={explainOpen[group.key]}
+                          disabled={group.count === 0}
+                        >
+                          <span>{group.title} ({group.count})</span>
+                          <ChevronDown className={`w-3.5 h-3.5 transition-transform ${explainOpen[group.key] ? 'rotate-180' : ''}`} />
+                        </button>
+                        {explainOpen[group.key] && group.count > 0 && (
+                          <div className="px-3 pb-2 space-y-1.5 border-t pt-2" style={{ borderColor: 'var(--border)' }}>
+                            {group.key === 'rejected' && explanation.rejected.map(r => (
+                              <div key={r.workerId} className="flex items-start gap-2 text-[12px]">
+                                <span className="ui-tag num">{r.categoryCode}</span>
+                                <div className="min-w-0 flex-1">
+                                  <div className="truncate" style={{ color: 'var(--text)' }}>{r.workerName}</div>
+                                  <div style={{ color: r.code === 'EXPIRED' ? 'var(--warn)' : 'var(--text-3)' }}>{r.reason}</div>
+                                </div>
+                              </div>
+                            ))}
+                            {group.key === 'busy' && explanation.busyQualified.map(b => (
+                              <div key={b.workerId} className="flex items-start gap-2 text-[12px]">
+                                <span className="ui-tag num">{b.categoryCode}</span>
+                                <div className="min-w-0 flex-1">
+                                  <div className="truncate" style={{ color: 'var(--text)' }}>{b.workerName}</div>
+                                  <div style={{ color: 'var(--text-3)' }}>
+                                    {b.standLabel ? `${b.standLabel} · ` : ''}
+                                    {b.busyUntilSimSec !== undefined
+                                      ? `освободится ≈ ${formatSimClock(b.busyUntilSimSec)} (по окончании работ)`
+                                      : 'время освобождения неизвестно'}
+                                  </div>
+                                </div>
+                              </div>
+                            ))}
+                            {group.key === 'off' && explanation.offDuty.map(o => (
+                              <div key={o.workerId} className="flex items-start gap-2 text-[12px]">
+                                <span className="ui-tag num">{o.categoryCode}</span>
+                                <div className="min-w-0 flex-1">
+                                  <div className="truncate" style={{ color: 'var(--text)' }}>{o.workerName}</div>
+                                  <div style={{ color: 'var(--text-3)' }}>недоступен до {formatSimClock(o.unavailableUntilSimSec)}</div>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </section>
             )}
           </div>
