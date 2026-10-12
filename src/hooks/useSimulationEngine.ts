@@ -394,7 +394,7 @@ export function useSimulationEngine(
    * DECLINE_COOLDOWN_SEC выбывает из подбора, задача возвращается в очередь,
    * ядро назначения сразу подбирает замену.
    */
-  const declineAssignment = useCallback((taskId: string, workerId: string, reason: string) => {
+  const declineAssignment = useCallback((taskId: string, workerId: string, reason: string, byDispatcher = false) => {
     const task = tasksRef.current.find(t => t.id === taskId);
     if (!task || task.status !== 'DISPATCHED' || !task.crew.some(m => m.workerId === workerId)) return;
     const crewIds = new Set(task.crew.map(m => m.workerId));
@@ -432,18 +432,25 @@ export function useSimulationEngine(
           arrivedCount: 0,
           elapsedTransitSec: 0,
           reservedWorkerId: undefined,
-          waitingReason: `${decliner?.name || 'Сотрудник'}: ${reason}. Подбирается замена.`
+          waitingReason: byDispatcher
+            ? `${decliner?.name || 'Сотрудник'} снят с вызова: ${reason}. Бригада пересобирается.`
+            : `${decliner?.name || 'Сотрудник'}: ${reason}. Подбирается замена.`,
+          removedWorkers: byDispatcher
+            ? [...(t.removedWorkers || []), { workerId, workerName: decliner?.name || workerId, reason, atSimSec: now }]
+            : t.removedWorkers
         }
       : t);
 
     notificationsRef.current = notificationsRef.current.map(n =>
       n.taskId === taskId && n.workerId === workerId && n.status === 'SENT'
-        ? { ...n, status: 'DECLINED' as const, respondedAtSimSec: now }
+        ? { ...n, status: byDispatcher ? ('CANCELLED' as const) : ('DECLINED' as const), respondedAtSimSec: now }
         : n);
 
     setWorkers([...workersRef.current]);
     setTasks([...tasksRef.current]);
-    showNotification(`${decliner?.name || 'Сотрудник'}: ${reason}. Вызов на стоянку ${task.standLabel.replace(/^Стоянка\s*/i, '')} передается другому.`, 5000);
+    showNotification(byDispatcher
+      ? `${decliner?.name || 'Сотрудник'} снят с вызова на стоянку ${task.standLabel.replace(/^Стоянка\s*/i, '')}: ${reason}. Бригада пересобирается.`
+      : `${decliner?.name || 'Сотрудник'}: ${reason}. Вызов на стоянку ${task.standLabel.replace(/^Стоянка\s*/i, '')} передается другому.`, 5000);
     drainQueueWithFreeWorkers();
   }, [drainQueueWithFreeWorkers, showNotification]);
 
@@ -473,6 +480,17 @@ export function useSimulationEngine(
     }
 
     if (notificationsRef.current !== before) setCrewNotifications(notificationsRef.current);
+  }, [declineAssignment]);
+
+  /**
+   * Диспетчерская снимает исполнителя с вызова (пока бригада в пути).
+   * Работает только в статусе DISPATCHED: у борта уже идут работы — снимать
+   * некого, вызов закрывается или отменяется целиком. Снятый на
+   * DECLINE_COOLDOWN_SEC выбывает из подбора, бригада пересобирается.
+   */
+  const unassignWorker = useCallback((taskId: string, workerId: string, reason: string) => {
+    declineAssignment(taskId, workerId, reason, true);
+    setCrewNotifications(notificationsRef.current);
   }, [declineAssignment]);
 
   /** Ответ сотрудника на уведомление с экрана телефона */
@@ -1478,6 +1496,7 @@ export function useSimulationEngine(
     activeFacilities,
     crewNotifications,
     respondToNotification,
+    unassignWorker,
     manualAckWorkerId,
     setManualAckWorkerId
   };

@@ -342,6 +342,8 @@ export interface OtoTask {
   withinSla: boolean;
   /** Эскалация начальнику смены: регламент недостижим или нет допущенных (см. core/escalation) */
   escalation?: Escalation;
+  /** Кого и почему снял с вызова диспетчерский персонал (журнал для карточки и аудита) */
+  removedWorkers?: { workerId: string; workerName: string; reason: string; atSimSec: number }[];
   /** Время создания заявки в формате HH:MM */
   createdAt: string;
   /** Накопленное время ожидания в очереди в сим-секундах */

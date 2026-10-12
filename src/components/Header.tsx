@@ -15,6 +15,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ThemeMode, WeatherMode, AirfieldMode, DispatchStat, OtoTask } from '../types';
 import { SCENARIOS } from './scenarioList';
 import { formatSimClock } from '../utils/time';
+import { Role, ROLE_LABEL, can, deniedReason } from '../core/roles';
 import {
   Sun, Moon, Pause, Play, Users, ChevronDown, BarChart3, PencilRuler, Snowflake, Smartphone, ListChecks, ShieldCheck
 } from 'lucide-react';
@@ -45,6 +46,8 @@ interface HeaderProps {
   /** Слой «Готовность» на карте перрона */
   showCoverage?: boolean;
   onToggleCoverage?: () => void;
+  role: Role;
+  onRoleChange: (role: Role) => void;
 }
 
 const SPEEDS = [1, 5, 20];
@@ -72,7 +75,9 @@ export const Header: React.FC<HeaderProps> = ({
   onTogglePhone,
   pendingNotifications,
   showCoverage,
-  onToggleCoverage
+  onToggleCoverage,
+  role,
+  onRoleChange
 }) => {
   const [isScenarioOpen, setIsScenarioOpen] = useState(false);
   const scenarioRef = useRef<HTMLDivElement>(null);
@@ -224,13 +229,23 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* 5. Инструменты */}
       <div className="flex items-center gap-2 shrink-0">
+        <select
+          className="ui-input"
+          style={{ width: 'auto', height: 32, paddingRight: 24 }}
+          value={role}
+          onChange={e => onRoleChange(e.target.value as Role)}
+          title="Роль рабочего места: начальник смены переопределяет решение системы и снимает исполнителей"
+          aria-label="Роль"
+        >
+          {(Object.keys(ROLE_LABEL) as Role[]).map(r => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
+        </select>
         <button
           className={`ui-btn relative ${isPhoneOpen ? 'ui-btn-active' : ''}`}
           onClick={onTogglePhone}
           title="Телефон инженера: уведомление о вызове, маршрут, подтверждение выезда"
         >
           <Smartphone className="w-4 h-4" />
-          <span className="hidden min-[1280px]:inline">Телефон инженера</span>
+          <span className="hidden min-[1720px]:inline">Телефон инженера</span>
           {pendingNotifications > 0 && (
             <span className="num absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold text-white flex items-center justify-center" style={{ background: 'var(--danger)' }}>
               {pendingNotifications}
@@ -239,9 +254,14 @@ export const Header: React.FC<HeaderProps> = ({
         </button>
         <button className="ui-btn" onClick={onOpenAnalytics} title="Контрольные тесты, сравнение стратегий, экономика (A)">
           <BarChart3 className="w-4 h-4" />
-          <span className="hidden min-[1280px]:inline">Тесты<span className="hidden min-[1720px]:inline"> и аналитика</span></span>
+          <span className="hidden min-[1720px]:inline">Тесты<span className="hidden min-[1720px]:inline"> и аналитика</span></span>
         </button>
-        <button className="ui-btn" onClick={onOpenShiftConfig} title="Численность смены и парк спецтранспорта (S)">
+        <button
+          className="ui-btn"
+          onClick={onOpenShiftConfig}
+          disabled={!can(role, 'CONFIGURE_SHIFT')}
+          title={deniedReason(role, 'CONFIGURE_SHIFT') || 'Численность смены и парк спецтранспорта (S)'}
+        >
           <Users className="w-4 h-4" />
           <span className="num">{workerCount}</span>
         </button>
