@@ -20,6 +20,21 @@ describe('Контрольные тесты конкурсного задани�
     expect(report.comparison.auditPassPct).toBe(100);
   });
 
+  it('допуски: система назначает только допущенных, «бумажный» выбор бывает недопустим', () => {
+    const rated = report.scenarios.filter(sc => sc.admissibility);
+    expect(rated.length).toBeGreaterThanOrEqual(4);
+    expect(rated.every(sc => sc.pass)).toBe(true);
+    expect(report.admissibility.sample).toBeGreaterThan(0);
+    expect(report.admissibility.intuitiveInadmissible).toBeGreaterThan(0);
+    expect(report.admissibility.intuitiveInadmissible).toBeLessThanOrEqual(report.admissibility.sample);
+  });
+
+  it('сценарии без допусков не затронуты: цифры сравнения прежние', () => {
+    expect(report.comparison.intuitiveAvgEta).toBe(4.16);
+    expect(report.comparison.systemAvgEta).toBe(3.42);
+    expect(report.comparison.sample).toBe(76);
+  });
+
   it('прогон воспроизводим (фиксированный seed)', () => {
     const again = runControlTestSuite();
     expect(again.comparison).toEqual(report.comparison);

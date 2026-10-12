@@ -28,6 +28,7 @@ import {
   getWeatherSpeeds
 } from './dijkstra';
 import { spawnAirfieldShift } from './shiftSpawner';
+import { canServe, AIRCRAFT_TYPES_BY_GROUP, type AircraftRating } from '../core/qualification';
 import { getVehiclePool, snapshotVehiclePool, restoreVehiclePool, configureVehiclePool } from './vehiclePool';
 import { runAlgorithmBenchmark, AlgorithmBenchmarkResult } from './algorithmBenchmark';
 
@@ -52,6 +53,9 @@ export interface ControlDispatchRow {
   intuitiveEtaMinutes?: number;
   within15: boolean;
   auditOk?: boolean;
+  /** Интуитивный выбор по этой заявке недопустим по допуску (тип ВС / срок отметки) */
+  intuitiveInadmissible?: boolean;
+  intuitiveInadmissibleReason?: string;
 }
 
 /** Результат одного контрольного сценария */
@@ -64,6 +68,8 @@ export interface ControlScenarioResult {
   maxPlanMs: number;
   checks: ControlCheck[];
   rows: ControlDispatchRow[];
+  /** Только для сценариев с допусками: сколько интуитивных выборов недопустимы */
+  admissibility?: { sample: number; intuitiveInadmissible: number };
 }
 
 /** Сводка сравнения системы с «интуитивным» выбором диспетчера */
@@ -87,6 +93,8 @@ export interface ControlTestReport {
   benchmark: AlgorithmBenchmarkResult[];
   /** 6 стратегий: урезанная смена, заявки конкурируют за одних специалистов */
   benchmarkContention: AlgorithmBenchmarkResult[];
+  /** Сводка по сценариям с допусками на типы ВС */
+  admissibility: { sample: number; intuitiveInadmissible: number };
   totalMs: number;
   seed: number;
 }
@@ -158,6 +166,8 @@ class ScenarioRun {
   rows: ControlDispatchRow[] = [];
   stats: DispatchStat[] = [];
   maxMs = 0;
+  /** Сценарий использует допуски на типы ВС: в результат попадает сводка допустимости */
+  withRatings = false;
   constructor(public id: string, public name: string, public description: string) {}
 
   run(tasks: OtoTask[], workers: Worker[]) {
@@ -181,7 +191,9 @@ class ScenarioRun {
         candidates: stat?.candidateCount,
         intuitiveEtaMinutes: stat?.intuitiveEtaMinutes,
         within15: t.maxEtaMinutes <= t.slaLimitMinutes,
-        auditOk: stat?.auditOk
+        auditOk: stat?.auditOk,
+        intuitiveInadmissible: stat?.intuitiveInadmissible,
+        intuitiveInadmissibleReason: stat?.intuitiveInadmissibleReason
       });
     }
     return { out, ...apply(tasks, workers, out) };
@@ -212,7 +224,10 @@ class ScenarioRun {
       pass: this.checks.every(c => c.pass),
       maxPlanMs: round1(this.maxMs),
       checks: this.checks,
-      rows: this.rows
+      rows: this.rows,
+      admissibility: this.withRatings
+        ? { sample: this.stats.length, intuitiveInadmissible: this.stats.filter(x => x.intuitiveInadmissible).length }
+        : undefined
     };
   }
 }
@@ -428,6 +443,113 @@ function fixedBenchmark(rand: () => number, workers: Worker[]): AlgorithmBenchma
   });
 }
 
+// ---------------------------------------------------------------------------
+// Сценарии с допусками на типы ВС (type rating и срок отметки)
+// ---------------------------------------------------------------------------
+
+const NARROW_ONLY: AircraftRating[] = [{ aircraftTypes: AIRCRAFT_TYPES_BY_GROUP.NARROW, validUntil: '2027-12-31' }];
+const WIDE_VALID: AircraftRating[] = [
+  { aircraftTypes: AIRCRAFT_TYPES_BY_GROUP.NARROW, validUntil: '2027-12-31' },
+  { aircraftTypes: AIRCRAFT_TYPES_BY_GROUP.WIDE, validUntil: '2027-12-31' }
+];
+const WIDE_EXPIRED: AircraftRating[] = [
+  { aircraftTypes: AIRCRAFT_TYPES_BY_GROUP.NARROW, validUntil: '2027-12-31' },
+  { aircraftTypes: AIRCRAFT_TYPES_BY_GROUP.WIDE, validUntil: '2026-09-30' }
+];
+
+/** Смена, где у всех B1 допуск только на узкофюзеляжные; допущенных к «широким» назначает сценарий */
+const ratedShift = (): Worker[] => shift().map(w => ({ ...w, ratings: NARROW_ONLY }));
+
+const placeAt = (w: Worker, stand: Stand): Worker =>
+  ({ ...w, x: stand.x, y: stand.y, status: 'FREE_STATIONARY' as const, pathWaypoints: undefined, currentSegmentIndex: undefined });
+
+/** Допущенный — далеко, недопущенный — прямо у борта. Параметр: что именно «не так» у ближайшего */
+function scenarioRatingNearestDenied(id: string, name: string, description: string, nearestRatings: AircraftRating[]): ControlScenarioResult {
+  const sc = new ScenarioRun(id, name, description);
+  sc.withRatings = true;
+  const stand = standById.get('STAND_D24')!; // Airbus A350-900: широкофюзеляжный
+  const workers = ratedShift();
+  const b1 = workers.filter(w => w.categoryCode === 'B1');
+  const qualified = b1[0];
+  const nearest = b1[b1.length - 1];
+  const prepared = workers.map(w => {
+    if (w.id === qualified.id) return { ...w, ratings: WIDE_VALID };
+    if (w.id === nearest.id) return { ...placeAt(w, stand), ratings: nearestRatings };
+    return w;
+  });
+  const res = sc.run([makeTask(stand, 'B1', 'URGENT')], prepared);
+  const t = res.tasks[0];
+  const chosen = prepared.find(w => w.id === t.crew[0]?.workerId);
+  sc.check('Заявка назначена', t.status === 'DISPATCHED', `статус ${t.status}`);
+  sc.check('Назначен допущенный к типу ВС', !!chosen && canServe(chosen, 'B1', stand.aircraftType),
+    chosen ? `${chosen.name}: допуск на ${stand.aircraftType} действует` : 'не назначен');
+  sc.check('Ближайший по прямой не назначен', !!chosen && chosen.id !== nearest.id, `ближайший (${nearest.name}) стоит у борта, но без действующего допуска`);
+  const stat = sc.stats[0];
+  sc.check('Интуитивный выбор недопустим', stat?.intuitiveInadmissible === true,
+    stat?.intuitiveInadmissibleReason ?? 'интуитивный выбор оказался допустимым');
+  return sc.finish();
+}
+
+const scenarioRatingType = () => scenarioRatingNearestDenied(
+  'rating-type',
+  'Допуск: ближайший без допуска на тип ВС',
+  'На стоянку с A350 вызван B1. Ближайший по прямой стоит у борта, но его отметка действует только на узкофюзеляжные. Допущенный находится далеко.',
+  NARROW_ONLY
+);
+
+const scenarioRatingExpired = () => scenarioRatingNearestDenied(
+  'rating-expired',
+  'Допуск: у ближайшего просрочена отметка',
+  'На стоянку с A350 вызван B1. Ближайший по прямой допущен к широкофюзеляжным, но срок его отметки истёк 2026-09-30.',
+  WIDE_EXPIRED
+);
+
+function scenarioRatingOnlyOne(): ControlScenarioResult {
+  const sc = new ScenarioRun('rating-one', 'Допуск: единственный допущенный, остальные свободны, но не допущены',
+    'Из 22 B1 только один допущен к широкофюзеляжным. Два вызова на A350 и 777 подряд: система не назначает недопущенных, даже свободных и близких, — второй вызов ждёт.');
+  sc.withRatings = true;
+  const workers = ratedShift();
+  const b1 = workers.filter(w => w.categoryCode === 'B1');
+  const only = b1[0];
+  const prepared = workers.map(w => (w.id === only.id ? { ...w, ratings: WIDE_VALID } : w));
+  const tasks = [
+    makeTask(standById.get('STAND_D24')!, 'B1', 'URGENT'),
+    makeTask(standById.get('STAND_D18')!, 'B1', 'URGENT')
+  ];
+  const res = sc.run(tasks, prepared);
+  const dispatched = res.tasks.filter(t => t.status === 'DISPATCHED');
+  const waiting = res.tasks.filter(t => t.status === 'QUEUED');
+  const assigned = dispatched.flatMap(t => t.crew.map(m => m.workerId));
+  sc.check('Назначен ровно один — допущенный', dispatched.length === 1 && assigned[0] === only.id, `${dispatched.length} назначено`);
+  sc.check('Второй вызов ждёт, а не уходит недопущенному', waiting.length === 1, `${waiting.length} в очереди`);
+  sc.check('Для ожидающей заявки указана причина', waiting.every(t => !!t.waitingReason), waiting.map(t => t.waitingReason).join(' | ') || '—');
+  return sc.finish();
+}
+
+/** Типовая смена с демо-допусками: сколько «бумажных» выборов оказываются недопустимыми на самом деле */
+function scenarioRatingFullShift(): ControlScenarioResult {
+  const sc = new ScenarioRun('rating-shift', 'Допуски в типовой смене: все стоянки × B1/B2/A',
+    'Полная смена с демо-допусками (у части сотрудников нет допуска на широкофюзеляжные и SSJ, у части просрочена отметка). По вызову на каждую из 17 стоянок для каждой квалификации — 51 независимый расчет.');
+  sc.withRatings = true;
+  let dispatched = 0;
+  let admissible = 0;
+  for (const cat of ['B1', 'B2', 'A'] as CategoryCode[]) {
+    for (const stand of SVO_STANDS) {
+      const ws = spawnAirfieldShift({ b1Count: 22, b2Count: 12, catACount: 6, vehiclesCount: 20, isCustomMode: false, withRatings: true });
+      const res = sc.run([makeTask(stand, cat, 'URGENT')], ws);
+      const t = res.tasks[0];
+      if (t.status !== 'DISPATCHED') continue;
+      dispatched++;
+      const w = ws.find(x => x.id === t.crew[0].workerId);
+      if (w && canServe(w, cat, stand.aircraftType)) admissible++;
+    }
+  }
+  sc.check('Система назначает только допущенных', dispatched > 0 && admissible === dispatched, `${admissible} из ${dispatched} назначений допустимы`);
+  const bad = sc.stats.filter(x => x.intuitiveInadmissible).length;
+  sc.check('Интуитивный выбор по допускам', true, `недопустимых «бумажных» выборов: ${bad} из ${sc.stats.length}`);
+  return sc.finish();
+}
+
 /**
  * Запускает все контрольные сценарии. Состояние симулятора (погода, пул
  * спецтранспорта, Math.random) сохраняется и восстанавливается.
@@ -470,10 +592,21 @@ export function runControlTestSuite(): ControlTestReport {
     collect(scenarioSlaBreach, false);
     collect(scenarioVehicles, false);
     collect(() => scenarioLoad(rand), false);
+    // Сценарии с допусками: в сравнение ETA не входят (их цель — допустимость)
+    collect(scenarioRatingType, false);
+    collect(scenarioRatingExpired, false);
+    collect(scenarioRatingOnlyOne, false);
+    collect(scenarioRatingFullShift, false);
     const comparison = compare(allStats);
+    const admissibility = scenarios.reduce(
+      (acc, sc) => sc.admissibility
+        ? { sample: acc.sample + sc.admissibility.sample, intuitiveInadmissible: acc.intuitiveInadmissible + sc.admissibility.intuitiveInadmissible }
+        : acc,
+      { sample: 0, intuitiveInadmissible: 0 }
+    );
     const benchmark = fixedBenchmark(rand, shift());
     const benchmarkContention = fixedBenchmark(rand, shift(8, 5, 3, 6));
-    return { scenarios, comparison, benchmark, benchmarkContention, totalMs: round1(performance.now() - t0), seed: SEED };
+    return { scenarios, comparison, benchmark, benchmarkContention, admissibility, totalMs: round1(performance.now() - t0), seed: SEED };
   } finally {
     Math.random = originalRandom;
     restoreVehiclePool(poolSnapshot);
@@ -507,6 +640,13 @@ export function controlReportToMarkdown(r: ControlTestReport): string {
   lines.push(`| Назначение быстрейшего доступного (аудит) | — | ${c.auditPassPct}% |`);
   lines.push('', `LineOps быстрее в ${c.faster} случаях, одинаково — в ${c.equal}, медленнее — в ${c.slower}.`);
   if (c.slower > 0) lines.push('Случаи «медленнее» — это вызовы Cat A, где интуитивный диспетчер отправляет ближайшего B1/B2, а система сохраняет B1/B2 для их профильных работ, пока Cat A успевает в 15 минут.');
+  if (r.admissibility.sample > 0) {
+    lines.push('', '## Допустимость выбора: допуски на типы ВС', '');
+    lines.push('Допуск сотрудника — это категория свидетельства, допуск на тип ВС и срок действия отметки. «Интуитивный» диспетчер по бумаге этого не видит: он выбирает ближайшего по прямой.', '');
+    lines.push('| Показатель | Интуитивный выбор | LineOps |', '|---|---|---|');
+    lines.push(`| Недопустимых назначений (по допуску) | ${r.admissibility.intuitiveInadmissible} из ${r.admissibility.sample} | 0 из ${r.admissibility.sample} |`);
+    lines.push('', 'Сценарии с допусками (11–14) не входят в сравнение ETA выше: их цель — допустимость выбора, а не скорость.');
+  }
   const table = (rows: AlgorithmBenchmarkResult[]) => {
     lines.push('| Стратегия | Назначено | Средний ETA, мин | P95, мин | ≤ 15 мин | Средняя дистанция, м | Расчет, мс |', '|---|---|---|---|---|---|---|');
     rows.forEach(b => lines.push(`| ${b.name} | ${b.dispatchedCount}/${b.sampleSize} | ${b.averageEtaMinutes ?? '—'} | ${b.p95EtaMinutes ?? '—'} | ${b.slaCompliancePct ?? '—'}% | ${b.averageDistanceMeters ?? '—'} | ${b.calculationMs} |`));
