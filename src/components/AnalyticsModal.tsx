@@ -893,7 +893,7 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
             </div>
 
             {controlReport && (
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+              <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-xs">
                 <div className="p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10">
                   <div className="text-gray-400 uppercase font-bold text-[10px]">Сценариев пройдено</div>
                   <div className="text-xl font-black text-emerald-400">{controlReport.scenarios.filter(sc => sc.pass).length} / {controlReport.scenarios.length}</div>
@@ -910,6 +910,12 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
                   <div className="text-gray-400 uppercase font-bold text-[10px]">Макс. время расчета</div>
                   <div className="text-xl font-black text-purple-400">{maxPlanMs} мс</div>
                 </div>
+                {controlReport.admissibility.sample > 0 && (
+                  <div className="p-3 rounded-xl border border-rose-500/30 bg-rose-500/10" title="Выборы «интуитивного» диспетчера без допуска на тип ВС или с просроченной отметкой">
+                    <div className="text-gray-400 uppercase font-bold text-[10px]">Недопустимых выборов</div>
+                    <div className="text-xl font-black text-rose-400">{controlReport.admissibility.intuitiveInadmissible} из {controlReport.admissibility.sample} → 0</div>
+                  </div>
+                )}
               </div>
             )}
 

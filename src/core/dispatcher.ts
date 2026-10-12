@@ -26,7 +26,7 @@
  * ============================================================================
  */
 
-import { canServe } from './qualification';
+import { canServe, evaluateWorker } from './qualification';
 import { Worker, OtoTask, TaskCrewMember, WorkerStatus, CategoryCode, Stand, DispatchStat, TaskPriority, CrewRequirement } from '../types/index';
 import { hungarianMinCost } from '../services/hungarian';
 import { takeVehicle } from '../services/vehiclePool';
@@ -312,6 +312,9 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     systemWorkerIds.forEach(workerId => baselineBusy.delete(workerId));
     let maxEta = 0;
     let distance = 0;
+    let inadmissible = false;
+    let inadmissibleReason: string | undefined;
+
     for (const r of reqOf(q)) {
       for (let k = 0; k < r.count; k++) {
         const pick = findNaiveNearest(r.categoryCode, stand, workers, baselineBusy);
@@ -319,9 +322,25 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
         baselineBusy.add(pick.workerId);
         maxEta = Math.max(maxEta, pick.etaMinutes);
         distance += pick.distanceMeters;
+
+        if (!inadmissible) {
+          const w = workerById.get(pick.workerId);
+          if (w) {
+            const verdict = evaluateWorker(w, { cat: r.categoryCode, aircraftType: stand.aircraftType });
+            if (!verdict.ok) {
+              inadmissible = true;
+              inadmissibleReason = `${w.name}: ${verdict.reason}`;
+            }
+          }
+        }
       }
     }
-    return { etaMinutes: maxEta, distanceMeters: distance };
+    return {
+      etaMinutes: maxEta,
+      distanceMeters: distance,
+      inadmissible,
+      inadmissibleReason
+    };
   };
 
   const pushStat = (
@@ -351,6 +370,8 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       within15: systemEta <= q.slaLimitMinutes,
       baselineWithin15: naive.etaMinutes <= q.slaLimitMinutes,
       crewSize: systemWorkerIds.length || 1,
+      intuitiveInadmissible: naive.inadmissible || undefined,
+      intuitiveInadmissibleReason: naive.inadmissibleReason,
       createdAt: new Date().toLocaleTimeString('ru-RU', { hour12: false })
     };
     newStats.push(stat);

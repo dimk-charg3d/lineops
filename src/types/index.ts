@@ -412,6 +412,10 @@ export interface DispatchStat {
   fastestAvailableEta?: number;
   /** Аудит: число рассмотренных доступных кандидатов */
   candidateCount?: number;
+  /** Интуитивный выбор диспетчера недопустим (нет допуска на тип ВС / истек срок / не та категория) */
+  intuitiveInadmissible?: boolean;
+  /** Причина недопустимости интуитивного выбора */
+  intuitiveInadmissibleReason?: string;
   /** Дата/время фиксации назначения */
   createdAt: string;
 }
