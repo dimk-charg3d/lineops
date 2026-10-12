@@ -26,7 +26,10 @@ yarn-error.log*
 *.sw?
 
 # Documents and archives
+# (PDF для сдачи лежат в docs/ и presentation/ и добавляются принудительно)
 *.pdf
+!docs/Пояснительная_записка_LineOps.pdf
+!docs/Презентация_LineOps.pdf
 
 
 # Python caches
