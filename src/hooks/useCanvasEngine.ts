@@ -1009,8 +1009,14 @@ export function useCanvasEngine({
         const isHovered = hoveredNodeId === stand.id;
 
         ctx.save();
-        const boxW = 54;
         const boxH = 32;
+        // Соседние стоянки в ряду стоят на 50 лог. ед. друг от друга: рамка не шире зазора
+        const gapToNeighbor = SVO_NODES.reduce((m, o) => {
+          if (o.type !== 'STAND' || o.id === stand.id) return m;
+          const q = pctToLogical(o.x, o.y);
+          return Math.abs(q.y - pos.y) < boxH + 8 ? Math.min(m, Math.abs(q.x - pos.x)) : m;
+        }, Infinity);
+        const boxW = Math.max(36, Math.min(54, gapToNeighbor - 4));
         const boxX = pos.x - boxW / 2;
         const boxY = pos.y - boxH / 2;
 
@@ -1093,7 +1099,7 @@ export function useCanvasEngine({
           const pctRatio = Math.min(1.0, Math.max(0.0, elapsedSec / targetSec));
           const pctInt = Math.min(100, Math.floor(pctRatio * 100));
 
-          const barW = 54;
+          const barW = boxW;
           const barH = 5;
           const barX = pos.x - barW / 2;
           const barY = boxY + boxH + 3;
