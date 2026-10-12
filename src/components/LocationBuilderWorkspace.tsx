@@ -21,6 +21,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AirportConnection, AirportElement, AirportElementKind } from '../types';
 import { AIRFIELD_PRESETS } from '../constants/airfieldPresets';
 import { distBetweenMeters, exportAirfieldJson, parseAirfieldJson, validateAirfield } from '../services';
+import { IcaoImport } from './IcaoImport';
 import {
   MousePointer2, Route, Plane, Wrench, ParkingCircle, Building2, Warehouse, Minus, Undo2, Redo2, Trash2, X,
   Download, Upload, LayoutTemplate, Play, Copy, AlertTriangle, CheckCircle2, AlertCircle, Wand2, Ban
@@ -543,6 +544,14 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
             </div>
           )}
         </div>
+        <IcaoImport
+          onImported={result => {
+            commit(result.layout);
+            setSelectedId(null);
+            setSelectedConnId(null);
+            setMessage(`Загружено: ${result.meta.name} (${result.meta.icao}) — ${result.meta.stands} стоянок${result.meta.scale < 1 ? `, масштаб сжат до ${Math.round(result.meta.scale * 100)}%` : ''}.`);
+          }}
+        />
         <button className="ui-btn" onClick={autoConnect} title="Проложить дороги между всеми объектами автоматически (заменит текущие дороги)">
           <Wand2 className="w-4 h-4" /> <span className="hidden xl:inline">Дороги автоматически</span>
         </button>
