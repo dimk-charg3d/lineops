@@ -118,6 +118,7 @@ export function useSimulationEngine(
   // State for Workers and Tasks
   const [workers, setWorkers] = useState<Worker[]>(() =>
     spawnAirfieldShift({
+      withRatings: true,
       b1Count: 22,
       b2Count: 12,
       catACount: 6,
@@ -224,6 +225,7 @@ export function useSimulationEngine(
       } else {
         const { b1, b2, catA, vehicles } = shiftCountsRef.current;
         const updated = spawnAirfieldShift({
+      withRatings: true,
           b1Count: b1,
           b2Count: b2,
           catACount: catA,
@@ -1087,6 +1089,7 @@ export function useSimulationEngine(
   const applyShiftConfig = useCallback((b1: number, b2: number, catA: number, vehicles: number) => {
     shiftCountsRef.current = { b1, b2, catA, vehicles };
     const updatedWorkers = spawnAirfieldShift({
+      withRatings: true,
       b1Count: b1, b2Count: b2, catACount: catA, vehiclesCount: vehicles,
       customElements, customConnections, customFacilities: activeFacilities, customStands: activeStands, isCustomMode
     });
@@ -1159,6 +1162,7 @@ export function useSimulationEngine(
   const resetShiftToOptimal = useCallback((showToast: boolean) => {
     const { b1, b2, catA, vehicles } = shiftCountsRef.current;
     const updatedWorkers = spawnAirfieldShift({
+      withRatings: true,
       b1Count: b1, b2Count: b2, catACount: catA, vehiclesCount: vehicles,
       customElements, customConnections, customFacilities: activeFacilities, customStands: activeStands, isCustomMode
     });

@@ -12,6 +12,7 @@
  * ============================================================================
  */
 
+import { canServe } from '../core/qualification';
 import React, { useEffect, useMemo, useState } from 'react';
 import { OtoTask, TaskCrewMember, Worker, Stand, CrewNotification, DispatchStat, CategoryCode, TaskPriority } from '../types';
 import { DEFECT_TYPES, CrewRequirement } from '../constants';
@@ -218,7 +219,7 @@ export const RightPanel = React.memo<RightPanelProps>(({
     const requiredSlots = task.requiredCrew?.reduce((sum, r) => sum + r.count, 0) || 1;
     const manualCandidates = task.status === 'QUEUED' && requiredSlots === 1
       ? workers.filter(w =>
-          w.categoryCode === task.categoryCode &&
+          canServe(w, task.categoryCode, task.aircraftType) &&
           (w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING') &&
           !(w.unavailableUntilSimSec && w.unavailableUntilSimSec > simClockSec))
       : [];
