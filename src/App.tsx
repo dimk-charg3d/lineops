@@ -18,6 +18,7 @@ import { Role, can } from './core/roles';
 import { OtoTask, ThemeMode, AirportElement, AirportConnection, AirfieldMode, Worker } from './types';
 import { SVO_STANDS, DEFAULT_CUSTOM_ELEMENTS, DEFAULT_CUSTOM_CONNECTIONS } from './constants';
 import { useSimulationEngine } from './hooks';
+import { useEngineerBridge } from './hooks/useEngineerBridge';
 import type { ControlTestReport } from './services';
 import { AlgorithmBenchmarkResult } from './services';
 import { loadSavedAirfield, saveAirfield } from './services';
@@ -130,10 +131,13 @@ export function App() {
     }
   }, [activeStands, selectedStandId]);
 
+  // Приложение инженера (#/engineer) в другой вкладке: снимок наружу, ответы внутрь
+  const pwaWorkerId = useEngineerBridge({ workers, tasks, notifications: crewNotifications, simClockSec, onRespond: respondToNotification });
+
   // Сотрудник, за которого отвечает человек: автоподтверждение для него отключается
   useEffect(() => {
-    setManualAckWorkerId(isPhoneOpen && phoneManualAck ? phoneWorkerId : null);
-  }, [isPhoneOpen, phoneManualAck, phoneWorkerId, setManualAckWorkerId]);
+    setManualAckWorkerId(pwaWorkerId ?? (isPhoneOpen && phoneManualAck ? phoneWorkerId : null));
+  }, [pwaWorkerId, isPhoneOpen, phoneManualAck, phoneWorkerId, setManualAckWorkerId]);
 
   // Телефон не должен показывать сотрудника, которого уже нет в смене
   useEffect(() => {
