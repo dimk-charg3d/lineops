@@ -104,7 +104,7 @@ ui_run "образ lineops-web" ssh $SSH_OPTS "$SERVER" "cp $APP_DIR/nginx.conf 
     'COPY dist /usr/share/nginx/html' \
     'HEALTHCHECK --interval=30s --timeout=3s --retries=3 CMD wget -qO- http://127.0.0.1/healthz >/dev/null || exit 1' \
     | docker build -q -t lineops-web:latest -f - $RELEASE_DIR"
-ui_run "перезапуск lineops_web" ssh $SSH_OPTS "$SERVER" "cd $APP_DIR && docker compose up -d --no-build --force-recreate"
+ui_run "перезапуск lineops_web" ssh $SSH_OPTS "$SERVER" "cd $APP_DIR && LINEOPS_BIND=127.0.0.1 LINEOPS_PORT=8091 docker compose up -d --no-build --force-recreate web"
 
 # ── 4. Проверка снаружи (предупреждение, а не ошибка: деплой уже выложен) ────
 ui_step "Проверка"

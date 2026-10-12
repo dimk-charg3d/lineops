@@ -1,14 +1,25 @@
+# LineOps: запуск одной командой
+#
+#   docker compose up -d --build        # сайт на http://localhost:8080
+#   docker compose --profile test run --rm test    # автотесты
+#   docker compose --profile dev up     # режим разработки с горячей перезагрузкой, :5173
+#
+# Порт и адрес привязки меняются переменными окружения или файлом .env
+# (образец — .env.example).
 name: lineops
+
 services:
   web:
-    build: .
+    build:
+      context: .
+      target: web
     image: lineops-web:latest
     container_name: lineops_web
     restart: unless-stopped
-    mem_limit: 48m
-    cpus: 0.5
     ports:
-      - "127.0.0.1:8091:80"
+      - "${LINEOPS_BIND:-0.0.0.0}:${LINEOPS_PORT:-8080}:80"
+    mem_limit: 64m
+    cpus: 0.5
     read_only: true
     tmpfs:
       - /var/cache/nginx
@@ -17,4 +28,30 @@ services:
     security_opt:
       - no-new-privileges:true
     logging:
-      driver: journald
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+
+  # Автотесты: ядро назначения, допуски, роли, готовность, контрольные сценарии
+  test:
+    profiles: ["test"]
+    build:
+      context: .
+      target: test
+    image: lineops-test:latest
+
+  # Разработка: исходники монтируются, изменения видны сразу
+  dev:
+    profiles: ["dev"]
+    image: node:24-alpine
+    working_dir: /app
+    command: sh -c "npm ci --no-audit --no-fund && npm run dev -- --host 0.0.0.0 --port 5173"
+    volumes:
+      - .:/app
+      - lineops_node_modules:/app/node_modules
+    ports:
+      - "${LINEOPS_DEV_PORT:-5173}:5173"
+
+volumes:
+  lineops_node_modules:
