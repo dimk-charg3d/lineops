@@ -14,6 +14,7 @@
  * ============================================================================
  */
 
+import { canServe } from '../core/qualification';
 import { getParkingsWithVehicles, VEHICLE_BOARDING_MIN } from './vehiclePool';
 import { Stand, Facility, Worker, TaskCrewMember, AirportElement, AirportConnection, CategoryCode } from '../types/index';
 import { SVO_FACILITIES, REAL_SVO_FACILITIES } from '../constants/index';
@@ -509,8 +510,7 @@ export function findNearestFreeCustomWorker(
   const eligible = allWorkers.filter(w => {
     if (busyWorkerIds.has(w.id)) return false;
     if (w.status !== 'FREE_STATIONARY' && w.status !== 'FREE_PATROLLING') return false;
-    if (catCode === 'A') return true;
-    return w.categoryCode === catCode;
+    return canServe(w, catCode, targetStand.aircraftType);
   });
 
   if (eligible.length === 0) return null;

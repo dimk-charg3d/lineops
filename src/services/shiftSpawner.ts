@@ -33,6 +33,7 @@ import { Worker, Stand, Facility, CategoryCode, Category, WorkerStatus, AirportE
 import { TECHNICIAN_NAMES, SVO_STANDS, REAL_SVO_FACILITIES } from '../constants/index';
 import { extractCustomFacilities, extractCustomStands, getCustomPatrolWaypoints } from './airfieldGraph';
 import { getSvoPatrolWaypoints } from './dijkstra';
+import { demoRatingsFor } from '../core/qualification';
 
 /** Параметры конфигурации генерации смены ИТП */
 export interface ShiftSpawnerConfig {
@@ -54,6 +55,12 @@ export interface ShiftSpawnerConfig {
   customStands?: Stand[];
   /** Флаг режима пользовательского полигона */
   isCustomMode?: boolean;
+  /**
+   * Выдать сотрудникам демонстрационные допуски на типы ВС со сроком действия
+   * (детерминированно, см. `demoRatingsFor`). По умолчанию выключено: без допусков
+   * ограничений по типам ВС нет.
+   */
+  withRatings?: boolean;
 }
 
 /**
@@ -72,7 +79,8 @@ export function spawnAirfieldShift(config: ShiftSpawnerConfig): Worker[] {
     customConnections = [],
     customFacilities,
     customStands,
-    isCustomMode = false
+    isCustomMode = false,
+    withRatings = false
   } = config;
 
   const workers: Worker[] = [];
@@ -235,6 +243,10 @@ export function spawnAirfieldShift(config: ShiftSpawnerConfig): Worker[] {
   // 3. Создание авиатехников Cat A (линейные механики)
   for (let i = 1; i <= catACount; i++) {
     workers.push(createWorker('A', 'GENERAL_MECHANIC', 'a', i));
+  }
+
+  if (withRatings) {
+    workers.forEach((w, i) => { w.ratings = demoRatingsFor(i); });
   }
 
   // Все незакрепленные машины встают на автопарки

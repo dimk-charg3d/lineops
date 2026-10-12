@@ -1,0 +1,126 @@
+import { describe, it, expect } from 'vitest';
+import {
+  evaluateWorker,
+  canServe,
+  categoryAllows,
+  aircraftGroupOf,
+  demoRatingsFor,
+  SIM_TODAY,
+  AIRCRAFT_TYPES_BY_GROUP
+} from '../qualification';
+import type { AircraftRating } from '../qualification';
+
+const A350 = 'Airbus A350-900';
+const A320 = 'Airbus A320-200';
+
+const worker = (categoryCode: 'B1' | 'B2' | 'A', ratings?: AircraftRating[]) => ({ categoryCode, ratings });
+
+describe('qualification: категория слота', () => {
+  it('B1 и B2 строго разделены', () => {
+    expect(categoryAllows('B1', 'B2')).toBe(false);
+    expect(categoryAllows('B2', 'B1')).toBe(false);
+    expect(categoryAllows('B1', 'B1')).toBe(true);
+  });
+
+  it('на слот Cat A годится любой специалист', () => {
+    expect(categoryAllows('A', 'B1')).toBe(true);
+    expect(categoryAllows('A', 'B2')).toBe(true);
+    expect(categoryAllows('A', 'A')).toBe(true);
+  });
+
+  it('Cat A не заменяет B1', () => {
+    expect(categoryAllows('B1', 'A')).toBe(false);
+  });
+});
+
+describe('qualification: допуск на тип ВС', () => {
+  it('без ratings ограничений по типам нет (обратная совместимость)', () => {
+    expect(canServe(worker('B1'), 'B1', A350)).toBe(true);
+    expect(canServe(worker('B1', []), 'B1', A350)).toBe(true);
+  });
+
+  it('тип ВС неизвестен — допуск по типу не применяется', () => {
+    const w = worker('B1', [{ aircraftTypes: [A320], validUntil: '2027-01-01' }]);
+    expect(canServe(w, 'B1', undefined)).toBe(true);
+  });
+
+  it('отметка есть, но без допуска на тип — отказ с причиной', () => {
+    const w = worker('B1', [{ aircraftTypes: [A320], validUntil: '2027-01-01' }]);
+    const v = evaluateWorker(w, { cat: 'B1', aircraftType: A350 });
+    expect(v.ok).toBe(false);
+    if (!v.ok) {
+      expect(v.code).toBe('NO_TYPE_RATING');
+      expect(v.reason).toBe(`отметка B1 есть, но без допуска на ${A350}`);
+    }
+  });
+
+  it('истёкшая отметка — отказ с датой окончания', () => {
+    const w = worker('B1', [{ aircraftTypes: [A350], validUntil: '2026-09-30' }]);
+    const v = evaluateWorker(w, { cat: 'B1', aircraftType: A350 });
+    expect(v.ok).toBe(false);
+    if (!v.ok) {
+      expect(v.code).toBe('EXPIRED');
+      expect(v.reason).toBe(`отметка B1 на ${A350} истекла 2026-09-30`);
+    }
+  });
+
+  it('граница срока: в день окончания допуск ещё действует', () => {
+    const w = worker('B1', [{ aircraftTypes: [A350], validUntil: '2026-10-12' }]);
+    expect(canServe(w, 'B1', A350, '2026-10-12')).toBe(true);
+    expect(canServe(w, 'B1', A350, '2026-10-13')).toBe(false);
+  });
+
+  it('по умолчанию дата проверки — SIM_TODAY', () => {
+    const w = worker('B1', [{ aircraftTypes: [A350], validUntil: SIM_TODAY }]);
+    expect(canServe(w, 'B1', A350)).toBe(true);
+  });
+
+  it('несколько отметок: действующая перекрывает просроченную', () => {
+    const w = worker('B1', [
+      { aircraftTypes: [A350], validUntil: '2026-01-01' },
+      { aircraftTypes: [A350], validUntil: '2027-01-01' }
+    ]);
+    expect(canServe(w, 'B1', A350)).toBe(true);
+  });
+
+  it('неверная категория отсекается раньше типа ВС', () => {
+    const w = worker('B1', [{ aircraftTypes: [A350], validUntil: '2027-01-01' }]);
+    const v = evaluateWorker(w, { cat: 'B2', aircraftType: A350 });
+    expect(v.ok).toBe(false);
+    if (!v.ok) {
+      expect(v.code).toBe('WRONG_CATEGORY');
+      expect(v.reason).toBe('нет отметки B2');
+    }
+  });
+});
+
+describe('qualification: справочник типов и демо-допуски', () => {
+  it('группы типов ВС определяются', () => {
+    expect(aircraftGroupOf(A350)).toBe('WIDE');
+    expect(aircraftGroupOf(A320)).toBe('NARROW');
+    expect(aircraftGroupOf('Superjet 100')).toBe('REGIONAL');
+    expect(aircraftGroupOf('Неизвестный тип')).toBeNull();
+    expect(aircraftGroupOf(undefined)).toBeNull();
+  });
+
+  it('демо-допуски детерминированы', () => {
+    expect(demoRatingsFor(5)).toEqual(demoRatingsFor(5));
+  });
+
+  it('каждый 3-й имеет широкофюзеляжные, каждый 7-й из них просрочен', () => {
+    const wide = AIRCRAFT_TYPES_BY_GROUP.WIDE[0];
+    const hasValidWide = (i: number) => canServe({ categoryCode: 'B1', ratings: demoRatingsFor(i) }, 'B1', wide);
+    expect(hasValidWide(1)).toBe(false); // нет допуска вовсе
+    expect(hasValidWide(3)).toBe(true);  // действующий
+    expect(hasValidWide(21)).toBe(false); // кратен 3 и 7 — просрочен
+  });
+
+  it('все обслуживают узкофюзеляжные', () => {
+    const narrow = AIRCRAFT_TYPES_BY_GROUP.NARROW;
+    for (let i = 0; i < 30; i++) {
+      for (const type of narrow) {
+        expect(canServe({ categoryCode: 'B1', ratings: demoRatingsFor(i) }, 'B1', type)).toBe(true);
+      }
+    }
+  });
+});

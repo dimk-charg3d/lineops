@@ -26,6 +26,7 @@
  * ============================================================================
  */
 
+import { canServe } from './qualification';
 import { Worker, OtoTask, TaskCrewMember, WorkerStatus, CategoryCode, Stand, DispatchStat, TaskPriority, CrewRequirement } from '../types/index';
 import { hungarianMinCost } from '../services/hungarian';
 import { takeVehicle } from '../services/vehiclePool';
@@ -180,7 +181,7 @@ export function sortQueuedBySla(
       } else {
         for (const w of workerIdx.values()) {
           if (busy.has(w.id)) continue;
-          if (!(w.categoryCode === q.categoryCode || q.categoryCode === 'A')) continue;
+          if (!canServe(w, q.categoryCode, stand.aircraftType)) continue;
           if (w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING') {
             const eta = calculateEta(w, stand).etaMinutes;
             if (eta < minEta) minEta = eta;
@@ -492,7 +493,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
         const eligible: number[] = [];
         for (let ci = 0; ci < candidates.length; ci++) {
           const { w } = candidates[ci];
-          if (overqualAllowed(q.categoryCode, w.categoryCode)) eligible.push(ci);
+          if (canServe(w, q.categoryCode, stand.aircraftType)) eligible.push(ci);
         }
         if (eligible.length > 0) matrixTasks.push({ task: q, eligible });
       }
@@ -506,7 +507,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
         const row: number[] = [];
         for (let ci = 0; ci < candidates.length; ci++) {
           const { w, delay } = candidates[ci];
-          if (!stand || !overqualAllowed(q.categoryCode, w.categoryCode)) { row.push(INF); continue; }
+          if (!stand || !canServe(w, q.categoryCode, stand.aircraftType)) { row.push(INF); continue; }
           const member = fastCalculateEta(w, stand);
           etaCache[ti][ci] = member;
           row.push(hasUsableRoute(member)
@@ -573,7 +574,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
         let best: { w: Worker; member: TaskCrewMember; eff: number } | null = null;
         for (const w of freePool) {
           if (usedIds.has(w.id)) continue;
-          if (!overqualAllowed(cat, w.categoryCode)) continue;
+          if (!canServe(w, cat, stand.aircraftType)) continue;
           const m = fastCalculateEta(w, stand);
           if (!hasUsableRoute(m)) continue;
           const eff = candidateKey(cat, w.categoryCode, m.etaMinutes, q.slaLimitMinutes);
@@ -641,6 +642,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
           const row: number[] = [];
           for (let ci = 0; ci < cols.length; ci++) {
             const w = cols[ci];
+            if (!canServe(w, cat, stand.aircraftType)) { row.push(INF); continue; }
             const member = fastCalculateEta(w, stand);
             etaCache[ri][ci] = member;
             row.push(hasUsableRoute(member) ? costOf(member.etaMinutes, w, q, 0, cat, group.length) : INF);
@@ -1084,7 +1086,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     if (!stand) continue;
     const alternatives = initialFree
       .filter(w => { const owner = takenBy.get(w.id); return !owner || owner === q.id; })
-      .filter(w => overqualAllowed(q.categoryCode, w.categoryCode))
+      .filter(w => canServe(w, q.categoryCode, stand.aircraftType))
       .map(w => fastCalculateEta(w, stand));
     const audit = auditChoice(q.categoryCode, q.slaLimitMinutes, member, alternatives);
     stat.auditOk = audit.ok;
