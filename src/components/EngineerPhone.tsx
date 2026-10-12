@@ -35,6 +35,8 @@ interface EngineerPhoneProps {
   onToggleManualAck: (manual: boolean) => void;
   onRespond: (notificationId: string, accept: boolean) => void;
   onClose: () => void;
+  /** Слева открыта панель готовности: телефон сдвигается правее неё */
+  offsetForPanel?: boolean;
 }
 
 /** Схема маршрута: путевые точки, вписанные в рамку с сохранением пропорций */
@@ -87,7 +89,8 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
   manualAck,
   onToggleManualAck,
   onRespond,
-  onClose
+  onClose,
+  offsetForPanel
 }) => {
   const worker = workers.find(w => w.id === workerId) || workers[0];
   const mine = useMemo(() => notifications.filter(n => n.workerId === worker?.id), [notifications, worker?.id]);
@@ -120,7 +123,7 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
   }
 
   return (
-    <div className="absolute left-3 bottom-3 z-30 w-[320px]" style={{ maxHeight: 'calc(100% - 68px)' }}>
+    <div className="absolute bottom-3 z-30 w-[320px]" style={{ left: offsetForPanel ? 384 : 12, maxHeight: 'calc(100% - 68px)' }}>
       <div
         className="flex flex-col overflow-hidden"
         style={{
