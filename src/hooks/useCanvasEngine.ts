@@ -29,6 +29,7 @@ import { useRef, useEffect, useState, useCallback, useMemo } from 'react';
 import { Worker, OtoTask, HoverTooltipData, ThemeMode, WeatherMode, TaskCrewMember, AirportElement, AirportConnection, AirfieldMode } from '../types/index';
 import { SVO_BUILDINGS, SVO_FACILITIES, SVO_STANDS, SVO_NODES, SVO_EDGES, CANVAS_THEMES } from '../constants/index';
 import { getVehiclePool } from '../services/vehiclePool';
+import type { StandCoverageResult } from '../services/coverage';
 
 /** Подпись автопарка: сколько машин общего пула свободно */
 const parkingPoolLabel = (parkingId: string): string | null => {
@@ -269,6 +270,9 @@ interface UseCanvasEngineProps {
   isDevMode: boolean;
   onDevPointClick?: (pctX: number, pctY: number) => void;
   showMapSublayer: boolean;
+  /** Слой «Готовность»: подсветка стоянок по регламенту SLA (зеленый / желтый / красный) */
+  showCoverageLayer?: boolean;
+  standCoverages?: StandCoverageResult[];
   trackedWorkerId?: string | null;
   onStopTracking?: () => void;
   onSelectWorker?: (worker: Worker) => void;
@@ -292,6 +296,8 @@ export function useCanvasEngine({
   isDevMode,
   onDevPointClick,
   showMapSublayer,
+  showCoverageLayer = false,
+  standCoverages = [],
   trackedWorkerId,
   onStopTracking,
   onSelectWorker,
@@ -710,6 +716,20 @@ export function useCanvasEngine({
         } else if (isTaskActive) {
           borderColor = activeTask?.status === 'WORKING' ? '#22c55e' : '#f59e0b';
           bgColor = activeTask?.status === 'WORKING' ? '#22c55e25' : '#f59e0b25';
+        } else if (showCoverageLayer) {
+          const cov = standCoverages.find(c => c.stand.id === stand.id);
+          if (cov) {
+            if (cov.status === 'ok') {
+              borderColor = '#22c55e';
+              bgColor = '#22c55e20';
+            } else if (cov.status === 'warning') {
+              borderColor = '#f59e0b';
+              bgColor = '#f59e0b20';
+            } else {
+              borderColor = '#ef4444';
+              bgColor = '#ef444420';
+            }
+          }
         }
 
         if (isSelected || isTaskActive || isHovered) {
@@ -1009,6 +1029,20 @@ export function useCanvasEngine({
         } else if (isTaskActive) {
           borderColor = activeTask?.status === 'WORKING' ? '#22c55e' : '#f59e0b';
           bgColor = activeTask?.status === 'WORKING' ? '#22c55e25' : '#f59e0b25';
+        } else if (showCoverageLayer) {
+          const cov = standCoverages.find(c => c.stand.id === stand.id);
+          if (cov) {
+            if (cov.status === 'ok') {
+              borderColor = '#22c55e';
+              bgColor = '#22c55e20';
+            } else if (cov.status === 'warning') {
+              borderColor = '#f59e0b';
+              bgColor = '#f59e0b20';
+            } else {
+              borderColor = '#ef4444';
+              bgColor = '#ef444420';
+            }
+          }
         }
 
         if (isSelected || isTaskActive || isHovered) {

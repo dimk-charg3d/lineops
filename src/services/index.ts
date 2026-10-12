@@ -24,3 +24,4 @@ export * from './controlTests';
 export * from './vehiclePool';
 export * from './crewNotifications';
 export * from './airfieldLayout';
+export * from './coverage';

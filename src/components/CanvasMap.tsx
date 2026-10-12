@@ -28,6 +28,9 @@ interface CanvasMapProps {
   weatherMode?: WeatherMode;
   isDevMode: boolean;
   showMapSublayer: boolean;
+  /** Слой «Готовность»: подсветка стоянок по регламенту SLA */
+  showCoverageLayer?: boolean;
+  standCoverages?: any[];
   isPhoneOpen?: boolean;
   onSelectWorker?: (worker: Worker) => void;
   /** Если задано — карта в режиме указания точки: клик возвращает координаты */
@@ -42,6 +45,12 @@ const LEGEND: { color: string; label: string }[] = [
   { color: '#38bdf8', label: 'В пути на вызов' },
   { color: '#da3633', label: 'Работает на борту' },
   { color: '#f43f5e', label: 'Вызов AOG' }
+];
+
+const COVERAGE_LEGEND: { color: string; label: string }[] = [
+  { color: '#22c55e', label: 'Покрыто (≤12 мин)' },
+  { color: '#f59e0b', label: 'На грани (12–15 мин)' },
+  { color: '#ef4444', label: 'Не успевают (>15 мин)' }
 ];
 
 const TOOLTIP_KIND: Record<string, string> = { WORKER: 'Сотрудник', STAND: 'Стоянка', FACILITY: 'База' };
@@ -107,7 +116,7 @@ export const CanvasMap: React.FC<CanvasMapProps> = (props) => {
       {/* Легенда */}
       {!isPhoneOpen && (
         <div className="ui-panel absolute bottom-3 left-3 z-10 px-3 py-2.5 flex items-center gap-4 text-[12px]" style={{ color: 'var(--text-2)' }}>
-          {LEGEND.map(item => (
+          {(props.showCoverageLayer ? COVERAGE_LEGEND : LEGEND).map(item => (
             <span key={item.label} className="flex items-center gap-1.5 whitespace-nowrap">
               <span className="w-2.5 h-2.5 rounded-full" style={{ background: item.color }} />
               {item.label}

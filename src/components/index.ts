@@ -19,3 +19,4 @@ export { ShiftConfigModal } from './ShiftConfigModal';
 export { AnalyticsModal } from './AnalyticsModal';
 export { WorkerEditModal } from './WorkerEditModal';
 export { LocationBuilderWorkspace } from './LocationBuilderWorkspace';
+export { CoveragePanel } from './CoveragePanel';

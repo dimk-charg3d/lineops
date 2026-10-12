@@ -29,9 +29,11 @@ import {
   ShiftConfigModal,
   AnalyticsModal,
   WorkerEditModal,
-  LocationBuilderWorkspace
+  LocationBuilderWorkspace,
+  CoveragePanel
 } from './components';
 import type { PanelTab } from './components';
+import { coverageScore, suggestRepositioning, RepositionMove } from './services/coverage';
 
 /** Убирает пиктограммы из текста служебных сообщений: в интерфейсе только текст */
 const plainText = (msg: string) => msg.replace(/[\p{Extended_Pictographic}]/gu, '').replace(/\s{2,}/g, ' ').trim();
@@ -48,6 +50,8 @@ export function App() {
   const [pendingSlaTask, setPendingSlaTask] = useState<OtoTask | null>(null);
   // Сотрудник, которому сейчас указывают новое место кликом по карте
   const [placingWorker, setPlacingWorker] = useState<Worker | null>(null);
+  // Слой готовности перрона и автоперестановки
+  const [showCoverage, setShowCoverage] = useState(false);
 
   // Телефон инженера
   const [isPhoneOpen, setIsPhoneOpen] = useState(false);
@@ -147,6 +151,7 @@ export function App() {
         setPendingSlaTask(null);
         setEditingWorker(null);
         setPlacingWorker(null);
+        setShowCoverage(false);
       } else if (key === 'a' || key === 'ф') {
         setIsAnalyticsOpen(prev => !prev);
       } else if (key === 's' || key === 'ы') {
@@ -158,6 +163,40 @@ export function App() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [setIsPaused, setSimSpeed, isLocationBuilderOpen]);
+
+  // Расчет покрытия перрона и рекомендаций по перестановке дежурных
+  const coverageResult = useMemo(() => {
+    return coverageScore({
+      stands: activeStands,
+      workers,
+      slaMin: 15
+    });
+  }, [activeStands, workers]);
+
+  const repositionSuggestions = useMemo(() => {
+    if (!showCoverage) return [];
+    return suggestRepositioning({
+      stands: activeStands,
+      workers,
+      facilities: activeFacilities,
+      slaMin: 15,
+      maxSuggestions: 3
+    });
+  }, [showCoverage, activeStands, workers, activeFacilities]);
+
+  const handleApplyRepositioning = useCallback((move: RepositionMove) => {
+    const targetFac = activeFacilities.find(f => f.id === move.toBaseId);
+    if (!targetFac) return;
+    updateWorker(move.workerId, {
+      baseId: targetFac.id,
+      x: targetFac.x,
+      y: targetFac.y,
+      status: 'FREE_STATIONARY',
+      pathWaypoints: undefined,
+      currentSegmentIndex: undefined,
+      isPatrolPreference: false
+    });
+  }, [activeFacilities, updateWorker]);
 
   const handleApplyShiftConfig = (b1: number, b2: number, catA: number, vehicles: number) => {
     setShiftCounts({ b1, b2, catA, vehicles });
@@ -245,6 +284,8 @@ export function App() {
         isPhoneOpen={isPhoneOpen}
         onTogglePhone={() => (isPhoneOpen ? setIsPhoneOpen(false) : openPhone())}
         pendingNotifications={pendingNotifications}
+        showCoverage={showCoverage}
+        onToggleCoverage={() => setShowCoverage(prev => !prev)}
       />
 
       <main className="flex-1 w-full relative overflow-hidden">
@@ -265,6 +306,8 @@ export function App() {
           weatherMode={weatherMode}
           isDevMode={false}
           showMapSublayer={false}
+          showCoverageLayer={showCoverage}
+          standCoverages={coverageResult.standCoverages}
           isPhoneOpen={isPhoneOpen}
           onSelectWorker={w => setEditingWorker(w)}
           onPickPoint={placingWorker ? (x, y) => {
@@ -274,6 +317,18 @@ export function App() {
           pickHint={placingWorker ? `Кликните новое место: ${placingWorker.name}` : undefined}
           onCancelPick={() => setPlacingWorker(null)}
         />
+
+        {showCoverage && (
+          <CoveragePanel
+            coverageResult={coverageResult}
+            suggestions={repositionSuggestions}
+            onApplyRepositioning={handleApplyRepositioning}
+            onSelectStand={standId => {
+              setSelectedStandId(standId);
+            }}
+            onClose={() => setShowCoverage(false)}
+          />
+        )}
 
         {isLocationBuilderOpen && (
           <LocationBuilderWorkspace
