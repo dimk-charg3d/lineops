@@ -656,7 +656,7 @@ export const RightPanel = React.memo<RightPanelProps>(({
                 {explanation && (
                   <div className="mt-2 space-y-1.5">
                     {([
-                      { key: 'rejected' as const, title: 'Не допущены', count: explanation.rejected.length },
+                      { key: 'rejected' as const, title: 'Нет допуска (тип ВС, срок отметки)', count: explanation.rejected.filter(r => r.code !== 'WRONG_CATEGORY').length },
                       { key: 'busy' as const, title: 'Заняты, допуск есть', count: explanation.busyQualified.length },
                       { key: 'off' as const, title: 'Недоступны', count: explanation.offDuty.length }
                     ]).map(group => (
@@ -673,7 +673,7 @@ export const RightPanel = React.memo<RightPanelProps>(({
                         </button>
                         {explainOpen[group.key] && group.count > 0 && (
                           <div className="px-3 pb-2 space-y-1.5 border-t pt-2" style={{ borderColor: 'var(--border)' }}>
-                            {group.key === 'rejected' && explanation.rejected.map(r => (
+                            {group.key === 'rejected' && explanation.rejected.filter(r => r.code !== 'WRONG_CATEGORY').map(r => (
                               <div key={r.workerId} className="flex items-start gap-2 text-[12px]">
                                 <span className="ui-tag num">{r.categoryCode}</span>
                                 <div className="min-w-0 flex-1">
@@ -682,6 +682,11 @@ export const RightPanel = React.memo<RightPanelProps>(({
                                 </div>
                               </div>
                             ))}
+                            {group.key === 'rejected' && (
+                              <div className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>
+                                Ещё {explanation.rejected.filter(r => r.code === 'WRONG_CATEGORY').length} специалистов другой категории — не рассматриваются.
+                              </div>
+                            )}
                             {group.key === 'busy' && explanation.busyQualified.map(b => (
                               <div key={b.workerId} className="flex items-start gap-2 text-[12px]">
                                 <span className="ui-tag num">{b.categoryCode}</span>
