@@ -354,7 +354,7 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({
                 </div>
                 <div className="text-2xl font-black text-purple-400 mt-2">{paybackMonths != null ? `${paybackMonths} мес.` : 'не окупается'}</div>
                 <div className="text-[11px] text-gray-400 mt-1">
-                  CAPEX внедрения: ~{fmtRub(estimatedCapexRub)} ₽
+                  CAPEX внедрения: ~{fmtRub(estimatedCapexRub)} ₽ · OPEX ~{fmtRub(estimatedAnnualOpexRub)} ₽/год — оценка команды, не данные заказчика
                 </div>
               </div>
 
