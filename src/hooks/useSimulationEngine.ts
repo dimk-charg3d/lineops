@@ -775,7 +775,12 @@ export function useSimulationEngine(
             let status = task.status;
             let elapsedWorkSec = currentWorkSec;
 
-            if (task.status === 'DISPATCHED' && isAllArrived) {
+            // Работы не начинаются, пока кто-то из бригады не ответил на уведомление:
+            // инженер, уже стоящий у борта, иначе «приступал» бы без подтверждения,
+            // а его отказ («Не могу») игнорировался бы.
+            const crewAwaitingAckAtArrival = task.crew.some(m =>
+              !notificationsRef.current.some(n => n.taskId === task.id && n.workerId === m.workerId && n.status === 'ACCEPTED'));
+            if (task.status === 'DISPATCHED' && isAllArrived && !crewAwaitingAckAtArrival) {
               status = 'WORKING';
             }
 
