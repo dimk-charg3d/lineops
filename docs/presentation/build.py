@@ -50,7 +50,7 @@ slide(f'''<div style="position:absolute;left:1352px;top:300px">{logo()}</div>
 <p style="font-size:30px;color:#94A3B8">Технологическое направление «Авиаперевозки» · задание ПАО «Аэрофлот»</p>
 <h1 class="gt" style="background:linear-gradient(90deg,#8EB0FF 0%,#5FD4F0 100%);-webkit-background-clip:text;background-clip:text;color:transparent">LineOps</h1>
 <p style="font-size:44px;line-height:1.3;width:1120px;color:#E2E8F0">Умная диспетчеризация оперативного техобслуживания воздушных судов на&nbsp;перроне: кто прибудет к&nbsp;борту быстрее — и&nbsp;почему</p>
-<div class="chips"><p class="chip">Граф дорог SVO</p><p class="chip">Венгерский алгоритм</p><p class="chip">Регламент 15&nbsp;минут</p><p class="chip">10/10 контрольных тестов</p></div>
+<div class="chips"><p class="chip">Граф дорог SVO</p><p class="chip">Венгерский алгоритм</p><p class="chip">Регламент 15&nbsp;минут</p><p class="chip">14/14 контрольных тестов</p></div>
 <p style="font-size:28px;color:#94A3B8">Фастовец Дмитрий · Глушенков Матвей · Козлова Мария — Лицей №27, Брянск, 2026</p>
 </div>''', kind='dark', foot='charg3d.ru/lineops',
       notes='Здравствуйте! Мы команда Лицея №27 из Брянска, проект LineOps — система, которая за миллисекунды решает, кого из инженеров отправить к самолёту, чтобы он прибыл быстрее всех и с нужным допуском.')
@@ -424,7 +424,7 @@ arch = f'''<div class="col" style="flex:1;gap:16px;justify-content:center">
 
 <div class="row" style="gap:14px">{box("hungarian.ts","назначение O(n³)",A1)}{box("dijkstra.ts","граф SVO, all-pairs",A1)}{box("airfieldGraph.ts","свой перрон",A1)}{box("vehiclePool.ts","машины автопарков",A1)}{box("crewNotifications.ts","уведомления",A1)}</div>
 </div>'''
-slide(f'<div class="body">{arch}<div class="col" style="width:400px;justify-content:center">{card("Проверка", "controlTests.ts — 10 сценариев на том же ядре; algorithmBenchmark.ts — 6 стратегий на одном снимке", "test")}{card("Без сервера", "Весь расчёт в браузере, демо — по ссылке", "globe")}</div></div>',
+slide(f'<div class="body">{arch}<div class="col" style="width:400px;justify-content:center">{card("Проверка", "controlTests.ts — 14 сценариев на том же ядре; algorithmBenchmark.ts — 6 стратегий на одном снимке", "test")}{card("Без сервера", "Весь расчёт в браузере, демо — по ссылке", "globe")}</div></div>',
       tag='Архитектура', title='Модули разделены по ответственности', style='gap:24px',
       notes='Архитектура: интерфейс, слой симуляции и чистое ядро. Ядро — одна функция без React, поэтому её можно тестировать и сравнивать стратегии на одинаковых данных.')
 
@@ -447,11 +447,11 @@ slide(f'''<div class="body"><pre class="code f2">{code}</pre>
       notes='Вот как выглядит вызов ядра. На вход — заявки, сотрудники и функция расчёта ETA. На выходе — назначения, причины ожидания, предупреждения и аудит по каждому решению.')
 
 # =============================================================== 24. ХАРАКТЕРИСТИКИ
-specs = [('≤ 35 мс', 'расчёт на очереди из 200 заявок'), ('46 / 46', 'автотестов проходят · npm test'), ('10 / 10', 'контрольных сценариев'),
+specs = [('≤ 35 мс', 'расчёт на очереди из 200 заявок'), ('110 / 110', 'автотестов проходят · npm test'), ('14 / 14', 'контрольных сценариев'),
          ('40 / 20', 'сотрудников / машин в типовой смене'), ('≈14 000', 'строк TypeScript'), ('0 ₽', 'стоимость демо: браузер, без лицензий')]
 cells = ''.join(f'<div class="card" style="gap:8px;justify-content:center"><p class="big" style="font-size:100px">{a}</p><p class="t" style="font-size:28px">{b}</p></div>' for a, b in specs)
 slide(f'<div style="flex:1;display:grid;grid-template-columns:repeat(3,1fr);gap:24px">{cells}</div>', tag='Характеристики', title='Прототип в цифрах',
-      notes='Технические характеристики: 33 миллисекунды на очередь из 200 заявок, 30 автотестов, 10 контрольных сценариев.')
+      notes='Технические характеристики: 33 миллисекунды на очередь из 200 заявок, 110 автотестов, 14 контрольных сценариев.')
 
 # =============================================================== 25. ПРОИЗВОДИТЕЛЬНОСТЬ
 ms = [('1 · 51 одиночный вызов', 33.3), ('2 · Иная расстановка', 1.6), ('3 · Серия вызовов', 1.7), ('4 · Бригада ATA 72', 1.9), ('5 · Кадровый дефицит', 0.6),
@@ -471,8 +471,8 @@ slide(f'''<div class="body"><div class="shot" style="width:1180px;flex:none"><im
 <div class="col f1" style="justify-content:center;gap:28px">
 <div style="display:flex;gap:16px">{icon("map",40)}<p class="t"><b>Карта SVO</b> — стоянки, базы, люди и маршруты в реальном времени</p></div>
 <div style="display:flex;gap:16px">{icon("list",40)}<p class="t"><b>Вызовы</b> — статус бригады и запас до регламентных 15 минут</p></div>
-<div style="display:flex;gap:16px">{icon("eye",40)}<p class="t"><b>«Почему они»</b> — сколько было кандидатов и что выбрал бы диспетчер «на глаз»</p></div>
-<div style="display:flex;gap:16px">{icon("clock",40)}<p class="t"><b>Вызов → убытие → прибытие</b> — время каждого этапа</p></div>
+<div style="display:flex;gap:16px">{icon("eye",40)}<p class="t"><b>«Почему они» и «почему не они»</b> — кандидаты, отказы по допуску на тип ВС и сроку отметки</p></div>
+<div style="display:flex;gap:16px">{icon("clock",40)}<p class="t"><b>Готовность перрона</b> — какие стоянки сейчас не успевают в 15 минут и кого переставить</p></div>
 </div></div>''', tag='Демонстрация работы', title='Экран диспетчера: сценарий «Перехват AOG»', kind='dark',
       notes='Экран диспетчера: карта с людьми и маршрутами, справа очередь заявок с запасом до нарушения регламента, и у каждого решения объяснение — почему выбран именно этот сотрудник.')
 
@@ -518,7 +518,7 @@ slide(f'''<div class="body"><div class="card" style="flex:none;padding:24px;back
       foot='Демо-полигон по умолчанию · src/constants/index.ts → DEFAULT_CUSTOM_ELEMENTS',
       notes='Режим полигона: можно нарисовать любой аэродром, и вся логика назначения сразу работает на нём. Это задел на тиражирование на другие базы.')
 
-divider('05', 'Проверка', 'Каждое требование задания закреплено автотестом на реальном ядре', ['10 контрольных сценариев', 'seed 20260930', '6 стратегий', 'npm run report'])
+divider('05', 'Проверка', 'Каждое требование задания закреплено автотестом на реальном ядре', ['14 контрольных сценариев', 'seed 20260930', '6 стратегий', 'npm run report'])
 
 # =============================================================== 30. 10/10
 tests = [('Одиночные вызовы', '17 стоянок × B1/B2/A — 51/51', 33.3), ('Иная расстановка', 'случайные позиции + усталость', 1.6), ('Серия вызовов', '6 вызовов, никто не назначен дважды', 1.7),
@@ -598,7 +598,8 @@ slide(f'''<div class="body" style="align-items:center">
 <div class="col f1" style="gap:24px">
 <div class="row"><div class="card f1"><p class="t">Интуитивно</p><p class="big" style="font-size:110px;background:none;color:#94A3B8;-webkit-text-fill-color:#94A3B8">4,16</p><p class="t">мин, средний ETA</p></div>
 <div class="card f1" style="border:3px solid {A1}"><p class="t">LineOps</p><p class="big" style="font-size:110px">3,42</p><p class="t">мин, средний ETA</p></div></div>
-<div class="row"><div class="card f1"><p class="big" style="font-size:72px">100%</p><p class="t">назначений — быстрейший доступный (аудит)</p></div><div class="card f1"><p class="big" style="font-size:72px">−18%</p><p class="t">к среднему времени в пути</p></div></div>
+<div class="row"><div class="card f1"><p class="big" style="font-size:72px">100%</p><p class="t">назначений — быстрейший доступный (аудит)</p></div><div class="card f1"><p class="big" style="font-size:72px">−18%</p><p class="t">к среднему времени в пути</p></div>
+<div class="card f1" style="border:3px solid {AOGC}"><p class="big" style="font-size:72px;background:none;color:{AOGC};-webkit-text-fill-color:{AOGC}">14 из 51</p><p class="t">«бумажных» выборов недопустимы по допуску · у LineOps 0</p></div></div>
 </div></div>''', tag='Против интуиции', title='LineOps ни разу не оказался медленнее',
       foot='«Интуитивно» — ближайший свободный по прямой на схеме, едет по дорогам · сценарии 1–3, 5, 6',
       notes='Сравнение с интуитивным выбором на 76 назначениях. В 54 случаях ближайший по прямой — это и есть лучший, и мы честно это показываем. В 22 случаях LineOps быстрее, медленнее — ни разу. Среднее время в пути минус 18 процентов.')
@@ -777,7 +778,7 @@ slide(f'<div style="flex:1;display:grid;grid-template-columns:repeat(2,1fr);gap:
       notes='Честно об ограничениях: координаты симулируются, интеграций нет, часть экономики — допущения, топология упрощена. Всё это — пункты плана пилота.')
 
 # =============================================================== 48. ROADMAP
-road = [('Сейчас', 'Прототип', 'Граф SVO, ядро, 10/10 тестов, демо по ссылке', True),
+road = [('Сейчас', 'Прототип', 'Граф SVO, ядро, допуски, 14/14 сценариев, 110 тестов, демо по ссылке', True),
         ('Этап 1', 'Хронометраж', 'Замер реального поиска по рации и доли критического пути', False),
         ('Этап 2', 'Геолокация', 'Приложение на смартфоне, трекеры машин, отправка в мессенджер', False),
         ('Этап 3', 'Интеграция', 'MRO-система, расписание вылетов, табель смены', False),
