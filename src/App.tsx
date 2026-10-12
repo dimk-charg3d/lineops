@@ -165,13 +165,18 @@ export function App() {
   }, [setIsPaused, setSimSpeed, isLocationBuilderOpen]);
 
   // Расчет покрытия перрона и рекомендаций по перестановке дежурных
+  // Считается только при включённом слое и не чаще раза в 2 сим-секунды:
+  // `workers` меняется каждый кадр, а расчёт покрытия стоит ~18 мс.
+  const coverageTick = Math.floor(simClockSec / 2);
   const coverageResult = useMemo(() => {
+    if (!showCoverage) return { score: 1, coveredCount: 0, totalCount: 0, uncoveredPairs: [], standCoverages: [] };
     return coverageScore({
       stands: activeStands,
       workers,
       slaMin: 15
     });
-  }, [activeStands, workers]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showCoverage, activeStands, coverageTick]);
 
   const repositionSuggestions = useMemo(() => {
     if (!showCoverage) return [];
@@ -182,7 +187,8 @@ export function App() {
       slaMin: 15,
       maxSuggestions: 3
     });
-  }, [showCoverage, activeStands, workers, activeFacilities]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showCoverage, activeStands, activeFacilities, coverageTick]);
 
   const handleApplyRepositioning = useCallback((move: RepositionMove) => {
     const targetFac = activeFacilities.find(f => f.id === move.toBaseId);
