@@ -386,6 +386,7 @@ export function App() {
             onToggleManualAck={setPhoneManualAck}
             onRespond={respondToNotification}
             onClose={() => setIsPhoneOpen(false)}
+            offsetForPanel={showCoverage}
           />
         )}
 
