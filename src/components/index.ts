@@ -17,6 +17,7 @@ export { EngineerPhone } from './EngineerPhone';
 export { SlaConfirmModal } from './SlaConfirmModal';
 export { ShiftConfigModal } from './ShiftConfigModal';
 export { AnalyticsModal } from './AnalyticsModal';
+export { TimelineModal } from './TimelineModal';
 export { WorkerEditModal } from './WorkerEditModal';
 export { LocationBuilderWorkspace } from './LocationBuilderWorkspace';
 export { CoveragePanel } from './CoveragePanel';

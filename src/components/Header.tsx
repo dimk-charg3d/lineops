@@ -17,7 +17,7 @@ import { SCENARIOS } from './scenarioList';
 import { formatSimClock } from '../utils/time';
 import { Role, ROLE_LABEL, can, deniedReason } from '../core/roles';
 import {
-  Sun, Moon, Pause, Play, Users, ChevronDown, BarChart3, PencilRuler, Snowflake, Smartphone, ListChecks, ShieldCheck
+  Sun, Moon, Pause, Play, Users, ChevronDown, BarChart3, PencilRuler, Snowflake, Smartphone, ListChecks, ShieldCheck, GanttChart
 } from 'lucide-react';
 
 interface HeaderProps {
@@ -37,6 +37,8 @@ interface HeaderProps {
   weatherMode: WeatherMode;
   onWeatherChange: (mode: WeatherMode) => void;
   onOpenAnalytics: () => void;
+  /** Диаграмма Ганта: ожидание, путь и работы по каждой заявке */
+  onOpenTimeline?: () => void;
   onOpenShiftConfig: () => void;
   workerCount: number;
   isPhoneOpen: boolean;
@@ -79,6 +81,7 @@ export const Header: React.FC<HeaderProps> = ({
   weatherMode,
   onWeatherChange,
   onOpenAnalytics,
+  onOpenTimeline,
   onOpenShiftConfig,
   workerCount,
   isPhoneOpen,
@@ -285,6 +288,12 @@ export const Header: React.FC<HeaderProps> = ({
             </span>
           )}
         </button>
+        {onOpenTimeline && (
+          <button className="ui-btn" onClick={onOpenTimeline} title="Диаграмма Ганта: ожидание в очереди, путь бригады и работы на борту по каждой заявке">
+            <GanttChart className="w-4 h-4" />
+            <span className="hidden min-[1720px]:inline">Гант</span>
+          </button>
+        )}
         <button className="ui-btn" onClick={onOpenAnalytics} title="Контрольные тесты, сравнение стратегий, экономика (A)">
           <BarChart3 className="w-4 h-4" />
           <span className="hidden min-[1720px]:inline">Тесты<span className="hidden min-[1720px]:inline"> и аналитика</span></span>
