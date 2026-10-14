@@ -185,6 +185,19 @@ describe('хост смены: ядро на сервере', () => {
     expect(after.workers.map(w => [w.id, w.x, w.y])).toEqual(before.workers.map(w => [w.id, w.x, w.y]));
   });
 
+  it('неотвеченная тревога AOG пишется в журнал и приходит диспетчерским сигналом', () => {
+    const { host, store, advance } = setup();
+    const desk = fake(ROLES.DISPATCHER, 'd');
+    host.addClient(desk);
+    host.onMessage(desk, { t: 'cmd', id: 1, cmd: { type: 'CREATE_CALL', task: call('T-AOG', { priority: 'AOG' }) } });
+    const me = host.engine.getState().tasks[0].crew[0].workerId;
+    const eng = fake(ROLES.ENGINEER, me, me);
+    host.addClient(eng); // подключённый инженер отвечает сам — автоподтверждения нет
+    advance(8000);
+    expect(desk.last('alert')).toMatchObject({ kind: 'AOG_NO_REPLY', taskId: 'T-AOG', workerId: me });
+    expect(store.listEvents({ limit: 50 }).some(e => e.type === 'aog_no_reply' && e.data.taskId === 'T-AOG')).toBe(true);
+  });
+
   it('публикация только при изменениях и не чаще publishMs', () => {
     const { host, advance } = setup();
     const desk = fake(ROLES.DISPATCHER, 'd');

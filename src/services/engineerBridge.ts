@@ -25,7 +25,7 @@ export const BRIDGE_STALE_MS = 5000;
 
 /** Что страница сотрудника знает о нём: профиль без маршрутов и служебных полей симуляции */
 export type BridgeWorker = Pick<Worker, 'id' | 'name' | 'categoryCode' | 'status' | 'x' | 'y'> &
-  Partial<Pick<Worker, 'baseId' | 'vehicle' | 'dispatchedCount' | 'ratings'>>;
+  Partial<Pick<Worker, 'baseId' | 'vehicle' | 'dispatchedCount' | 'ratings' | 'pathWaypoints' | 'currentSegmentIndex'>>;
 export interface BridgeTask {
   id: string;
   status: OtoTask['status'];

@@ -272,6 +272,8 @@ export interface CrewNotification {
   respondedAtSimSec?: number;
   /** Когда симулированный сотрудник подтвердит сам, если не ответить вручную */
   autoAckAtSimSec: number;
+  /** Почему вызов снят с сотрудника: «отказ от вызова», «нет ответа…», причина диспетчера */
+  closeReason?: string;
 }
 
 /**
