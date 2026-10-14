@@ -9,8 +9,9 @@
     "preview": "vite preview",
     "test": "vitest run",
     "report": "WRITE_REPORT=1 vitest run src/services/__tests__/controlTests.test.ts",
-    "server": "node server/index.mjs",
-    "dev:server": "node --watch server/index.mjs"
+    "server": "npm run build:engine && node server/index.mjs",
+    "dev:server": "npm run build:engine && node --watch server/index.mjs",
+    "build:engine": "vite build --config vite.engine.config.ts"
   },
   "dependencies": {
     "lucide-react": "^0.344.0",

@@ -171,6 +171,8 @@ export function useSimulationEngine(
     engineRef.current = ShiftEngine.restore({
       ...engine.snapshot(),
       state: remote.state,
+      customElements: remote.state.customElements,
+      customConnections: remote.state.customConnections,
       vehiclePool: remote.state.vehiclePool,
       weatherSpeeds: remote.state.weatherSpeeds
     });

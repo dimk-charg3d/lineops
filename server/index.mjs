@@ -13,8 +13,17 @@ import { mkdirSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { dirname } from 'node:path';
 import { hashPassword } from './auth.mjs';
+import { existsSync } from 'node:fs';
 import { createApp } from './app.mjs';
 import { openStore } from './store.mjs';
+
+// Ядро смены — тот же TypeScript, что и в браузере, собранный в один модуль
+const enginePath = new URL('./build/engine.mjs', import.meta.url);
+if (!existsSync(enginePath)) {
+  console.error('[lineops] нет server/build/engine.mjs — выполните npm run build:engine');
+  process.exit(1);
+}
+const { ShiftEngine } = await import(enginePath.href);
 
 const production = process.env.NODE_ENV === 'production';
 const port = Number(process.env.LINEOPS_PORT) || 8787;
@@ -69,7 +78,12 @@ else {
   if (created) console.warn(`[lineops] PIN инженеров сгенерирован: ${pin} (задайте LINEOPS_ENGINEER_PIN, чтобы выбрать свой)`);
 }
 
-const app = createApp({ store, engineerPin: pin });
+const app = createApp({
+  store,
+  engineerPin: pin,
+  createEngine: () => new ShiftEngine(),
+  restoreEngine: snap => ShiftEngine.restore(snap)
+});
 const bound = await app.listen(port);
 console.log(`[lineops] сервер на порту ${bound}, база ${dbPath}`);
 

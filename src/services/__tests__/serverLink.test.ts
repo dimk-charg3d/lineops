@@ -5,6 +5,7 @@ import { createApp } from '../../../server/app.mjs';
 import { openStore } from '../../../server/store.mjs';
 // @ts-ignore
 import { hashPassword } from '../../../server/auth.mjs';
+import { ShiftEngine } from '../../engine/ShiftEngine';
 import { apiUrl, wsUrl, probeServer, login, fetchWorkers, fetchJournal, ServerLink, Session } from '../serverLink';
 
 describe('адреса', () => {
@@ -28,7 +29,10 @@ describe('клиент против настоящего сервера', () => 
   const start = async () => {
     const store = openStore();
     store.putUser('dispatcher', hashPassword('pw'), 'DISPATCHER');
-    app = createApp({ store, engineerPin: '1111', secret: 's' });
+    app = createApp({
+      store, engineerPin: '1111', secret: 's', publishMs: 50,
+      createEngine: () => new ShiftEngine(), restoreEngine: (snap: any) => ShiftEngine.restore(snap)
+    });
     const port = await app.listen(0, '127.0.0.1');
     return `http://127.0.0.1:${port}/`;
   };
@@ -39,42 +43,44 @@ describe('клиент против настоящего сервера', () => 
       await new Promise(r => setTimeout(r, 10));
     }
   };
-  const snapshot = {
-    t: 'snapshot', sentAtMs: 1, simClockSec: 5,
-    workers: [{ id: 'w1', name: 'Иванов', categoryCode: 'B1', status: 'FREE_STATIONARY', x: 0, y: 0 }],
-    notifications: [{ id: 'n1', taskId: 't1', workerId: 'w1', status: 'SENT' }],
-    tasks: [{ id: 't1', status: 'DISPATCHED', crew: [{ workerId: 'w1' }] }]
+  const task = {
+    id: 'T-LINK', standId: 'STAND_B12', standLabel: 'Стоянка B12', aircraftType: 'Airbus A320neo', categoryCode: 'B1',
+    categoryLabel: 'ОТО', priority: 'URGENT', status: 'QUEUED', crew: [], arrivedCount: 0, maxEtaMinutes: 12,
+    slaLimitMinutes: 15, withinSla: true, createdAt: '', elapsedQueueSec: 0, elapsedWorkSec: 0, targetWorkSec: 40,
+    requiredCrew: [{ categoryCode: 'B1', count: 1 }]
   };
 
-  it('вход, снимок диспетчерской, ответ инженера, журнал', async () => {
+  it('вход, команда диспетчерской, состояние смены, ответ инженера, журнал', async () => {
     const base = await start();
-    expect(await probeServer(base)).toMatchObject({ ok: true, host: false });
+    expect(await probeServer(base)).toMatchObject({ ok: true });
 
-    const bad = await login('dispatcher', 'нет', base);
-    expect(bad).toEqual({ ok: false, reason: 'invalid' });
+    expect(await login('dispatcher', 'нет', base)).toEqual({ ok: false, reason: 'invalid' });
     const d = await login('dispatcher', 'pw', base);
     if (!d.ok) throw new Error('вход не удался');
 
-    const deskGot: Record<string, unknown>[] = [];
+    const deskGot: Record<string, any>[] = [];
     const desk = new ServerLink(d.session, { onMessage: m => deskGot.push(m) }, base);
-    await until(() => desk.status === 'open');
-    expect(desk.send(snapshot)).toBe(true);
-    await until(() => deskGot.some(m => m.t === 'host'));
-    expect(await fetchWorkers(base)).toEqual([{ id: 'w1', name: 'Иванов', categoryCode: 'B1' }]);
+    await until(() => desk.status === 'open' && deskGot.some(m => m.t === 'state'));
+    expect(desk.send({ t: 'cmd', id: 1, cmd: { type: 'CREATE_CALL', task } })).toBe(true);
+    await until(() => deskGot.some(m => m.t === 'ack' && m.id === 1 && m.ok));
+    await until(() => deskGot.some(m => m.t === 'state' && m.state.tasks.some((t: any) => t.id === 'T-LINK')));
+    const st = [...deskGot].reverse().find(m => m.t === 'state' && m.state.tasks.some((t: any) => t.id === 'T-LINK'))!;
+    const me = st.state.tasks.find((t: any) => t.id === 'T-LINK').crew[0].workerId;
+    expect((await fetchWorkers(base)).some(w => w.id === me)).toBe(true);
 
-    const e = await login('w1', '1111', base);
+    const e = await login(me, '1111', base);
     if (!e.ok) throw new Error('вход инженера не удался');
     expect(e.session.role).toBe('ENGINEER');
-    const engGot: Record<string, unknown>[] = [];
+    const engGot: Record<string, any>[] = [];
     const eng = new ServerLink(e.session as Session, { onMessage: m => engGot.push(m) }, base);
-    await until(() => engGot.some(m => m.t === 'snapshot'));
-    await until(() => deskGot.some(m => m.t === 'hello'));
+    await until(() => engGot.some(m => m.t === 'snapshot' && m.notifications.some((n: any) => n.status === 'SENT')));
+    const n = [...engGot].reverse().find(m => m.t === 'snapshot')!.notifications.find((x: any) => x.status === 'SENT');
 
-    eng.send({ t: 'respond', notificationId: 'n1', accept: true });
-    await until(() => deskGot.some(m => m.t === 'respond'));
+    eng.send({ t: 'respond', notificationId: n.id, accept: true });
+    await until(() => deskGot.some(m => m.t === 'state' && m.state.notifications.some((x: any) => x.id === n.id && x.status === 'ACCEPTED')));
 
     const journal = await fetchJournal(d.session, 50, base);
-    expect(journal.map(x => x.type)).toEqual(expect.arrayContaining(['login', 'respond_accept', 'notification_sent']));
+    expect(journal.map(x => x.type)).toEqual(expect.arrayContaining(['login', 'connect']));
     desk.close();
     eng.close();
   });
