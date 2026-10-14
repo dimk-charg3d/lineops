@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { writeFileSync } from 'fs';
-import { runControlTestSuite, controlReportToMarkdown } from '../controlTests';
+import { runControlTestSuite, controlReportToMarkdown, contentionSweep, sweepsToMarkdown, SWEEP_CASES } from '../controlTests';
 
 describe('Контрольные тесты конкурсного задания', () => {
   const report = runControlTestSuite();
@@ -42,8 +42,9 @@ describe('Контрольные тесты конкурсного задани�
 
   // `npm run report` сохраняет таблицы результатов для пояснительной записки
   if (process.env.WRITE_REPORT) {
-    it('сохраняет отчет', () => {
-      writeFileSync('docs/Результаты_контрольных_тестов.md', controlReportToMarkdown(report));
+    it('сохраняет отчет', { timeout: 120_000 }, () => {
+      const sweeps = SWEEP_CASES.map(c => ({ title: c.title, sweep: contentionSweep(c.queues, c.size, c.staff) }));
+      writeFileSync('docs/Результаты_контрольных_тестов.md', controlReportToMarkdown(report) + '\n' + sweepsToMarkdown(sweeps));
     });
   }
 });
