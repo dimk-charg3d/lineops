@@ -1,0 +1,78 @@
+/**
+ * Точка входа сервера LineOps.
+ *
+ *   LINEOPS_PORT              порт (8787)
+ *   LINEOPS_DB                файл SQLite (./data/lineops.db)
+ *   LINEOPS_ENGINEER_PIN      PIN смены для входа инженеров
+ *   LINEOPS_DISPATCHER_PASSWORD, LINEOPS_CHIEF_PASSWORD   пароли учётных записей
+ *
+ * Без явных паролей: в разработке «demo» с предупреждением, при NODE_ENV=production
+ * (образ api) — случайные, один раз печатаются в лог.
+ */
+import { mkdirSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { dirname } from 'node:path';
+import { hashPassword } from './auth.mjs';
+import { createApp } from './app.mjs';
+import { openStore } from './store.mjs';
+
+const production = process.env.NODE_ENV === 'production';
+const port = Number(process.env.LINEOPS_PORT) || 8787;
+const dbPath = process.env.LINEOPS_DB || './data/lineops.db';
+
+if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
+const store = openStore(dbPath);
+
+const randomSecret = () => randomBytes(9).toString('base64url');
+
+/**
+ * Пароль учётной записи / PIN смены.
+ *   — задан в окружении: берётся он и всегда перезаписывает сохранённый;
+ *   — не задан, режим production: один раз генерируется случайный и печатается
+ *     в лог (в базе остаётся только хэш), на публичном стенде «demo» недопустим;
+ *   — не задан, разработка: «demo» с предупреждением.
+ */
+function credential(envName, label) {
+  const fromEnv = process.env[envName];
+  if (fromEnv) return { value: fromEnv, explicit: true };
+  if (!production) {
+    console.warn(`[lineops] ${label}: пароль по умолчанию «demo», задайте ${envName}`);
+    return { value: 'demo', explicit: false };
+  }
+  return { value: null, explicit: false, label, envName };
+}
+
+const accounts = [
+  ['dispatcher', 'LINEOPS_DISPATCHER_PASSWORD', 'DISPATCHER'],
+  ['chief', 'LINEOPS_CHIEF_PASSWORD', 'SHIFT_LEAD']
+];
+
+for (const [login, envName, role] of accounts) {
+  const c = credential(envName, `учётная запись ${login}`);
+  if (c.value !== null) {
+    // Явно заданный пароль перезаписывает; «demo» ставится только в пустую базу
+    if (c.explicit || !store.hasUser(login)) store.putUser(login, hashPassword(c.value), role);
+  } else if (!store.hasUser(login)) {
+    const generated = randomSecret();
+    store.putUser(login, hashPassword(generated), role);
+    console.warn(`[lineops] ${login}: сгенерирован пароль ${generated} (показан один раз, задайте ${envName}, чтобы выбрать свой)`);
+  }
+}
+
+let pin;
+const pinCred = credential('LINEOPS_ENGINEER_PIN', 'PIN инженеров');
+if (pinCred.value !== null) pin = pinCred.value;
+else {
+  // PIN не хранится в открытом виде нигде, кроме таблицы meta этой же базы
+  let created = false;
+  pin = store.meta('engineer_pin', () => { created = true; return randomSecret(); });
+  if (created) console.warn(`[lineops] PIN инженеров сгенерирован: ${pin} (задайте LINEOPS_ENGINEER_PIN, чтобы выбрать свой)`);
+}
+
+const app = createApp({ store, engineerPin: pin });
+const bound = await app.listen(port);
+console.log(`[lineops] сервер на порту ${bound}, база ${dbPath}`);
+
+const stop = async () => { await app.close(); store.close(); process.exit(0); };
+process.on('SIGTERM', stop);
+process.on('SIGINT', stop);

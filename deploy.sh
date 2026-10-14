@@ -3,6 +3,8 @@
 # Деплой LineOps SVO на боевой сервер
 #   ./deploy.sh <ip> <пароль>              # сборка, выгрузка и пересборка контейнера lineops_web
 #   ./deploy.sh <ip> <пароль> --no-build   # выкатить готовую папку dist
+#   ./deploy.sh <ip> --with-server         # плюс контейнер lineops_api (вход, журнал, телефоны);
+#                                          # пароли и PIN берутся из $APP_DIR/.env на сервере
 #   ./deploy.sh user@host <пароль>         # другой пользователь (по умолчанию root)
 #   ./deploy.sh <ip>                       # без пароля: вход по SSH-ключу
 #
@@ -21,12 +23,14 @@ APP_DIR="${APP_DIR:-/srv/apps/lineops}"   # здесь лежит docker-compose
 RELEASE_DIR="$APP_DIR/release"            # контекст сборки образа: готовый dist + nginx.conf
 PUBLIC_URL="https://charg3d.ru/lineops/"
 DO_BUILD=true
+WITH_SERVER=false
 
 # Позиционные аргументы: первый — адрес сервера, второй — пароль
 POSITIONAL=()
 for arg in "$@"; do
     case "$arg" in
         --no-build) DO_BUILD=false ;;
+        --with-server) WITH_SERVER=true ;;
         *) POSITIONAL+=("$arg") ;;
     esac
 done
@@ -94,7 +98,7 @@ ui_rsync "dist → $RELEASE_DIR/dist" dist/ "${SERVER}:${RELEASE_DIR}/dist/" -c 
 ui_rsync_files "nginx.conf, docker-compose.yml" "${SERVER}:${APP_DIR}/" nginx.conf docker-compose.yml
 ui_rsync "исходники → $APP_DIR" ./ "${SERVER}:${APP_DIR}/" -c --delete \
     --exclude=node_modules --exclude=dist --exclude=.git --exclude=docs \
-    --exclude=.pytest_cache --exclude="/$(basename "$RELEASE_DIR")"
+    --exclude=.env --exclude=/server/data --exclude=.pytest_cache --exclude="/$(basename "$RELEASE_DIR")"
 
 # ── 3. Контейнер ─────────────────────────────────────────────────────────────
 ui_step "Контейнер"
@@ -105,6 +109,13 @@ ui_run "образ lineops-web" ssh $SSH_OPTS "$SERVER" "cp $APP_DIR/nginx.conf 
     'HEALTHCHECK --interval=30s --timeout=3s --retries=3 CMD wget -qO- http://127.0.0.1/healthz >/dev/null || exit 1' \
     | docker build -q -t lineops-web:latest -f - $RELEASE_DIR"
 ui_run "перезапуск lineops_web" ssh $SSH_OPTS "$SERVER" "cd $APP_DIR && LINEOPS_BIND=127.0.0.1 LINEOPS_PORT=8091 docker compose up -d --no-build --force-recreate web"
+if [ "$WITH_SERVER" = true ]; then
+    # Образ api собирается на сервере: ставится один пакет (ws), памяти почти не нужно.
+    # Секреты лежат в $APP_DIR/.env на сервере и деплоем не перезаписываются.
+    ui_run "образ lineops-api" ssh $SSH_OPTS "$SERVER" "cd $APP_DIR && docker build -q --target api -t lineops-api:latest ."
+    ui_run "перезапуск lineops_api" ssh $SSH_OPTS "$SERVER" "cd $APP_DIR && docker compose --profile server up -d --no-build api"
+    ui_info "внешний nginx должен проксировать /lineops/api/ и /lineops/ws на контейнер web (см. README, «Сервер»)"
+fi
 
 # ── 4. Проверка снаружи (предупреждение, а не ошибка: деплой уже выложен) ────
 ui_step "Проверка"

@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1
-# LineOps: статический сайт (React + Vite) за nginx. База данных и сервер приложения не нужны.
+# LineOps: статический сайт (React + Vite) за nginx. Сервер (цель api) необязателен:
+# без него сайт работает как прежде, с ним появляются вход, журнал и телефоны инженеров.
 #
 #   docker build -t lineops-web .                 # образ с собранным сайтом
 #   docker build --target test -t lineops-test .  # прогнать автотесты при сборке
@@ -19,6 +20,22 @@ CMD ["npm", "test"]
 FROM deps AS build
 COPY . .
 RUN npm run build
+
+# ── сервер: вход, журнал смены, вызовы на телефоны инженеров ─────────────────
+# docker build --target api -t lineops-api .
+FROM node:24-alpine AS api
+WORKDIR /app
+ENV NODE_ENV=production LINEOPS_DB=/data/lineops.db
+# Только зависимости сервера (ws): React и сборка в образ не попадают
+COPY server/package.json server/package-lock.json ./server/
+RUN cd server && npm ci --omit=dev --no-audit --no-fund
+COPY server ./server
+RUN mkdir -p /data && chown node:node /data
+USER node
+VOLUME /data
+EXPOSE 8787
+HEALTHCHECK --interval=30s --timeout=3s --retries=3 CMD wget -qO- http://127.0.0.1:8787/healthz >/dev/null || exit 1
+CMD ["node", "server/index.mjs"]
 
 # ── итоговый образ ──────────────────────────────────────────────────────────
 FROM nginx:1.27-alpine AS web

@@ -1,0 +1,215 @@
+/**
+ * ============================================================================
+ * СВЯЗЬ С СЕРВЕРОМ LINEOPS (SERVER LINK)
+ * ----------------------------------------------------------------------------
+ * Сервер необязателен: статическая сборка работает и без него (мост между
+ * вкладками одного браузера). Если по адресу `api/health` отвечает сервер,
+ * появляются вход по паролю, серверные роли, журнал смены и доставка вызовов
+ * на телефоны инженеров.
+ *
+ * Адреса строятся от адреса страницы, поэтому сайт работает и в корне, и под
+ * префиксом (`/lineops/`); в разработке запросы проксирует Vite.
+ * ============================================================================
+ */
+
+export type ServerRole = 'DISPATCHER' | 'SHIFT_LEAD' | 'ENGINEER';
+
+export interface Session {
+  token: string;
+  role: ServerRole;
+  login: string;
+  workerId?: string | null;
+}
+
+export interface ServerHealth {
+  ok: true;
+  /** Диспетчерская ведёт смену прямо сейчас */
+  host: boolean;
+  engineers: number;
+}
+
+export interface WorkerOption {
+  id: string;
+  name: string;
+  categoryCode: string;
+}
+
+const SESSION_KEY = 'lineops.session';
+
+const pageBase = (): string => (typeof document !== 'undefined' ? document.baseURI : 'http://localhost/');
+
+export function apiUrl(path: string, base: string = pageBase()): string {
+  return new URL(path, base).toString();
+}
+
+export function wsUrl(base: string = pageBase()): string {
+  const u = new URL('ws', base);
+  u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
+  u.hash = '';
+  return u.toString();
+}
+
+/** Ответ сервера или null: сервера нет, он не отвечает, либо вместо него отдаётся статическая страница */
+export async function probeServer(base?: string, timeoutMs = 1500): Promise<ServerHealth | null> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    const res = await fetch(apiUrl('api/health', base), { signal: ctl.signal, cache: 'no-store' });
+    if (!res.ok) return null;
+    const body = await res.json();
+    return body && body.ok === true ? (body as ServerHealth) : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export type LoginResult = { ok: true; session: Session } | { ok: false; reason: 'invalid' | 'too_many' | 'offline' };
+
+export async function login(loginName: string, password: string, base?: string): Promise<LoginResult> {
+  try {
+    const res = await fetch(apiUrl('api/login', base), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ login: loginName, password })
+    });
+    if (res.status === 429) return { ok: false, reason: 'too_many' };
+    if (!res.ok) return { ok: false, reason: 'invalid' };
+    return { ok: true, session: (await res.json()) as Session };
+  } catch {
+    return { ok: false, reason: 'offline' };
+  }
+}
+
+export async function fetchWorkers(base?: string): Promise<WorkerOption[]> {
+  try {
+    const res = await fetch(apiUrl('api/workers', base), { cache: 'no-store' });
+    return res.ok ? ((await res.json()) as WorkerOption[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export interface JournalEvent {
+  id: number;
+  ts: number;
+  actor: string;
+  type: string;
+  data: Record<string, unknown>;
+}
+
+export async function fetchJournal(session: Session, limit = 100, base?: string): Promise<JournalEvent[]> {
+  try {
+    const res = await fetch(`${apiUrl('api/journal', base)}?limit=${limit}`, {
+      headers: { authorization: `Bearer ${session.token}` },
+      cache: 'no-store'
+    });
+    return res.ok ? ((await res.json()) as JournalEvent[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Сессия переживает перезагрузку страницы, но не закрытие вкладки */
+export function loadSession(): Session | null {
+  try {
+    const raw = sessionStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const s = JSON.parse(raw) as Session;
+    return s && typeof s.token === 'string' && typeof s.role === 'string' ? s : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveSession(session: Session | null): void {
+  try {
+    if (session) sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
+    else sessionStorage.removeItem(SESSION_KEY);
+  } catch { /* режим без хранилища */ }
+}
+
+export type LinkStatus = 'connecting' | 'open' | 'closed' | 'denied';
+
+export interface LinkHandlers {
+  onMessage: (msg: Record<string, unknown>) => void;
+  onStatus?: (status: LinkStatus) => void;
+}
+
+/** Закрытие с этими кодами означает «токен не принят»: переподключаться бессмысленно */
+const DENIED_CODES = new Set([4003, 4004]);
+
+/**
+ * WebSocket с переподключением. Пока связи нет, сообщения не копятся:
+ * диспетчерская каждую секунду шлёт свежий снимок, старый смысла не имеет.
+ */
+export class ServerLink {
+  private socket: WebSocket | null = null;
+  private attempt = 0;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private stopped = false;
+  status: LinkStatus = 'connecting';
+
+  constructor(private session: Session, private handlers: LinkHandlers, private base?: string) {
+    this.open();
+  }
+
+  private setStatus(s: LinkStatus) {
+    this.status = s;
+    this.handlers.onStatus?.(s);
+  }
+
+  private open() {
+    if (this.stopped) return;
+    this.setStatus('connecting');
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(wsUrl(this.base));
+    } catch {
+      this.schedule();
+      return;
+    }
+    this.socket = ws;
+    ws.onopen = () => {
+      this.attempt = 0;
+      ws.send(JSON.stringify({ t: 'auth', token: this.session.token }));
+    };
+    ws.onmessage = ev => {
+      let msg: unknown;
+      try { msg = JSON.parse(String(ev.data)); } catch { return; }
+      if (!msg || typeof msg !== 'object') return;
+      const m = msg as Record<string, unknown>;
+      if (m.t === 'ready') this.setStatus('open');
+      this.handlers.onMessage(m);
+    };
+    ws.onclose = ev => {
+      this.socket = null;
+      if (this.stopped) return;
+      if (DENIED_CODES.has(ev.code)) { this.setStatus('denied'); return; }
+      this.setStatus('closed');
+      this.schedule();
+    };
+    ws.onerror = () => { /* за ошибкой всегда следует close */ };
+  }
+
+  private schedule() {
+    if (this.stopped) return;
+    const delay = Math.min(10_000, 1000 * 2 ** this.attempt++);
+    this.timer = setTimeout(() => this.open(), delay);
+  }
+
+  /** @returns true, если сообщение ушло */
+  send(msg: Record<string, unknown>): boolean {
+    if (this.status !== 'open' || !this.socket || this.socket.readyState !== 1) return false;
+    this.socket.send(JSON.stringify(msg));
+    return true;
+  }
+
+  close() {
+    this.stopped = true;
+    if (this.timer) clearTimeout(this.timer);
+    this.socket?.close();
+    this.socket = null;
+  }
+}

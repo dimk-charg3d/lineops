@@ -2,6 +2,7 @@
 #
 #   docker compose up -d --build        # сайт на http://localhost:8080
 #   docker compose --profile test run --rm test    # автотесты
+#   docker compose --profile server up -d --build   # то же плюс сервер (вход, журнал, телефоны)
 #   docker compose --profile dev up     # режим разработки с горячей перезагрузкой, :5173
 #
 # Порт и адрес привязки меняются переменными окружения или файлом .env
@@ -33,6 +34,29 @@ services:
         max-size: "5m"
         max-file: "3"
 
+  # Сервер: вход по паролю, журнал смены, доставка вызовов на телефоны инженеров.
+  # Необязателен: web работает и без него.
+  #   docker compose --profile server up -d --build
+  api:
+    profiles: ["server"]
+    build:
+      context: .
+      target: api
+    image: lineops-api:latest
+    container_name: lineops_api
+    restart: unless-stopped
+    environment:
+      LINEOPS_ENGINEER_PIN: "${LINEOPS_ENGINEER_PIN:-}"
+      LINEOPS_DISPATCHER_PASSWORD: "${LINEOPS_DISPATCHER_PASSWORD:-}"
+      LINEOPS_CHIEF_PASSWORD: "${LINEOPS_CHIEF_PASSWORD:-}"
+    volumes:
+      - lineops_data:/data
+    mem_limit: 128m
+    cpus: 0.5
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+
   # Автотесты: ядро назначения, допуски, роли, готовность, контрольные сценарии
   test:
     profiles: ["test"]
@@ -55,3 +79,4 @@ services:
 
 volumes:
   lineops_node_modules:
+  lineops_data:

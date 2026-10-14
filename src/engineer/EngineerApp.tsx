@@ -3,15 +3,21 @@
  * ПРИЛОЖЕНИЕ ИНЖЕНЕРА (PWA, `#/engineer`)
  * ----------------------------------------------------------------------------
  * Экран сотрудника ОТО на весь телефон: вызов, маршрут, «Принял» / «Не могу».
- * Данные приходят из диспетчерской вкладки через мост (services/engineerBridge).
+ *
+ * Два режима, выбираются автоматически:
+ *   — сервер на связи: вход под ID сотрудника и PIN смены, вызовы приходят на
+ *     этот телефон, ответ уходит диспетчеру через сервер;
+ *   — сервера нет: данные из диспетчерской вкладки этого же браузера (мост
+ *     BroadcastChannel), как в статической сборке.
  * Без диспетчерской на связи показывает последнее известное состояние и
  * предупреждение.
  * ============================================================================
  */
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BridgeSnapshot, isSnapshotFresh, openBridgeChannel, parseBridgeMessage } from '../services/engineerBridge';
+import { LinkStatus, ServerLink, Session, WorkerOption, fetchWorkers, login, loadSession, probeServer, saveSession } from '../services/serverLink';
 import { EngineerFeed, selectEngineerView } from '../components/EngineerFeed';
-import { CrewNotification, Worker } from '../types';
+import { CrewNotification } from '../types';
 import { formatSimClock } from '../utils/time';
 
 const STORAGE_KEY = 'lineops.engineer.workerId';
@@ -22,7 +28,184 @@ function readInitialWorkerId(): string | null {
   try { return localStorage.getItem(STORAGE_KEY); } catch { return null; }
 }
 
-export const EngineerApp: React.FC = () => {
+const Shell: React.FC<{ title: string; statusText: string; statusOk: boolean; clock?: number; children: React.ReactNode }> = ({ title, statusText, statusOk, clock, children }) => (
+  <div className="h-screen w-screen flex flex-col overflow-hidden" style={{ background: 'var(--surface-2)', color: 'var(--text)' }}>
+    <div className="px-4 pt-3 pb-3 border-b" style={{ borderColor: 'var(--border)', background: 'var(--surface)' }}>
+      <div className="flex items-center gap-2.5">
+        <div className="w-9 h-9 rounded-full flex items-center justify-center text-white text-[12px] font-bold num shrink-0" style={{ background: 'var(--accent)' }}>LO</div>
+        <div className="min-w-0 flex-1">
+          <div className="text-[15px] font-semibold leading-tight">{title}</div>
+          <div className="text-[11.5px]" style={{ color: statusOk ? 'var(--ok)' : 'var(--warn)' }}>{statusText}</div>
+        </div>
+        {clock !== undefined && <span className="num text-[12px]" style={{ color: 'var(--text-3)' }}>{formatSimClock(clock)}</span>}
+      </div>
+    </div>
+    {children}
+  </div>
+);
+
+// ─── Режим сервера ────────────────────────────────────────────────────────────
+
+const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
+  const [session, setSession] = useState<Session | null>(initial);
+  const [snapshot, setSnapshot] = useState<BridgeSnapshot | null>(null);
+  const [lastMsgAt, setLastMsgAt] = useState(0);
+  const [hostOnline, setHostOnline] = useState(true);
+  const [status, setStatus] = useState<LinkStatus>('connecting');
+  const [now, setNow] = useState(() => Date.now());
+  const [notice, setNotice] = useState<string | null>(null);
+  const linkRef = useRef<ServerLink | null>(null);
+
+  const [workers, setWorkers] = useState<WorkerOption[]>([]);
+  const [pickId, setPickId] = useState<string>(() => readInitialWorkerId() || '');
+  const [pin, setPin] = useState('');
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (session) return;
+    let alive = true;
+    const load = async () => {
+      const list = await fetchWorkers();
+      if (!alive) return;
+      setWorkers(list);
+      setPickId(prev => (prev && list.some(w => w.id === prev) ? prev : list[0]?.id || ''));
+    };
+    load();
+    const t = window.setInterval(load, 5000);
+    return () => { alive = false; window.clearInterval(t); };
+  }, [session]);
+
+  useEffect(() => {
+    if (!session) return;
+    const link = new ServerLink(session, {
+      onStatus: s => {
+        setStatus(s);
+        // Сервер не принял токен (просрочен, смена пересобрана): вернуться к входу
+        if (s === 'denied') { saveSession(null); setSession(null); setSnapshot(null); setNotice('Сессия закончилась, войдите снова'); }
+      },
+      onMessage: m => {
+        setLastMsgAt(Date.now());
+        if (m.t === 'snapshot') { setSnapshot(m as unknown as BridgeSnapshot); setHostOnline(true); }
+        else if (m.t === 'host') setHostOnline(m.online !== false);
+        else if (m.t === 'error') {
+          const text: Record<string, string> = {
+            no_dispatcher: 'Диспетчерская не на связи, ответ не отправлен',
+            not_pending: 'На этот вызов уже есть ответ',
+            not_yours: 'Это не ваш вызов'
+          };
+          setNotice(text[String(m.code)] || 'Сервер отклонил действие');
+        }
+      }
+    });
+    linkRef.current = link;
+    return () => { link.close(); linkRef.current = null; };
+  }, [session]);
+
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, []);
+
+  const doLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pickId) return;
+    setBusy(true);
+    setLoginError(null);
+    const res = await login(pickId, pin);
+    setBusy(false);
+    if (!res.ok) {
+      setLoginError(res.reason === 'too_many' ? 'Слишком много попыток, подождите минуту' : res.reason === 'offline' ? 'Сервер не отвечает' : 'Неверный PIN');
+      return;
+    }
+    try { localStorage.setItem(STORAGE_KEY, pickId); } catch { /* без хранилища */ }
+    saveSession(res.session);
+    setNotice(null);
+    setSession(res.session);
+  };
+
+  const logout = () => { saveSession(null); setSession(null); setSnapshot(null); setPin(''); };
+
+  const view = useMemo(
+    () => snapshot && session?.workerId
+      ? selectEngineerView(session.workerId, snapshot.workers, snapshot.notifications, snapshot.tasks)
+      : null,
+    [snapshot, session?.workerId]
+  );
+  // Свежесть считается по времени прихода сообщения: часы телефона и сервера могут расходиться
+  const online = status === 'open' && hostOnline && lastMsgAt > 0 && now - lastMsgAt <= 5000;
+  const respond = useCallback((notificationId: string, accept: boolean) => {
+    if (!linkRef.current?.send({ t: 'respond', notificationId, accept })) setNotice('Нет связи с сервером, ответ не отправлен');
+  }, []);
+
+  if (!session) {
+    return (
+      <Shell title="LineOps · инженер" statusText="Вход в смену" statusOk>
+        <form onSubmit={doLogin} className="px-4 py-5 flex flex-col gap-3">
+          {notice && <div className="text-[12.5px]" style={{ color: 'var(--warn)' }}>{notice}</div>}
+          {workers.length === 0 ? (
+            <div className="text-[13px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
+              Смена ещё не начата: диспетчерская не вошла в систему. Список сотрудников появится, как только она подключится.
+            </div>
+          ) : (
+            <>
+              <label className="block">
+                <span className="ui-label">Кто вы</span>
+                <select className="ui-input mt-1" value={pickId} onChange={e => setPickId(e.target.value)}>
+                  {workers.map(w => <option key={w.id} value={w.id}>{w.name} · {w.categoryCode}</option>)}
+                </select>
+              </label>
+              <label className="block">
+                <span className="ui-label">PIN смены</span>
+                <input className="ui-input mt-1" type="password" inputMode="numeric" autoComplete="one-time-code" value={pin} onChange={e => setPin(e.target.value)} />
+              </label>
+              {loginError && <div className="text-[12.5px]" role="alert" style={{ color: 'var(--danger, #e5484d)' }}>{loginError}</div>}
+              <button type="submit" className="ui-btn ui-btn-primary" disabled={busy || !pin || !pickId}>{busy ? 'Вход…' : 'Войти'}</button>
+            </>
+          )}
+        </form>
+      </Shell>
+    );
+  }
+
+  const me = snapshot?.workers[0];
+  return (
+    <Shell
+      title={me ? `${me.name} · ${me.categoryCode}` : 'LineOps · инженер'}
+      statusText={online ? 'диспетчерская на связи' : status !== 'open' ? 'нет связи с сервером' : !hostOnline ? 'диспетчерская не на связи' : 'ожидание диспетчерской…'}
+      statusOk={online}
+      clock={snapshot?.simClockSec}
+    >
+      {view?.worker ? (
+        <EngineerFeed
+          worker={view.worker}
+          current={view.current as CrewNotification | undefined}
+          history={view.history as CrewNotification[]}
+          task={view.task}
+          simClockSec={snapshot!.simClockSec}
+          onRespond={respond}
+        />
+      ) : (
+        <div className="flex-1 flex items-center justify-center text-center px-6 text-[13px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
+          Вы в смене. Вызов появится здесь, как только система назначит вас на стоянку.
+        </div>
+      )}
+      {notice && (
+        <div className="px-4 py-2 text-[12px] flex items-center justify-between gap-3" style={{ color: 'var(--warn)' }}>
+          <span>{notice}</span>
+          <button className="underline" onClick={() => setNotice(null)}>ок</button>
+        </div>
+      )}
+      <div className="px-4 py-2 border-t flex justify-end" style={{ borderColor: 'var(--border)' }}>
+        <button className="text-[12px] underline" style={{ color: 'var(--text-3)' }} onClick={logout}>Выйти из смены</button>
+      </div>
+    </Shell>
+  );
+};
+
+// ─── Режим «одна вкладка с диспетчерской» ─────────────────────────────────────
+
+const TabEngineer: React.FC = () => {
   const [snapshot, setSnapshot] = useState<BridgeSnapshot | null>(null);
   const [workerId, setWorkerId] = useState<string | null>(readInitialWorkerId);
   const [now, setNow] = useState(() => Date.now());
@@ -70,31 +253,25 @@ export const EngineerApp: React.FC = () => {
     [snapshot, workerId]
   );
   const online = isSnapshotFresh(snapshot, now);
-
   const respond = (notificationId: string, accept: boolean) => channelRef.current?.postMessage({ t: 'respond', notificationId, accept });
 
   return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden" style={{ background: 'var(--surface-2)', color: 'var(--text)' }}>
-      <div className="px-4 pt-3 pb-3 border-b" style={{ borderColor: 'var(--border)', background: 'var(--surface)' }}>
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-full flex items-center justify-center text-white text-[12px] font-bold num shrink-0" style={{ background: 'var(--accent)' }}>LO</div>
-          <div className="min-w-0 flex-1">
-            <div className="text-[15px] font-semibold leading-tight">LineOps · инженер</div>
-            <div className="text-[11.5px]" style={{ color: online ? 'var(--ok)' : 'var(--warn)' }}>
-              {online ? 'диспетчерская на связи' : snapshot ? 'нет связи с диспетчерской' : 'ожидание диспетчерской…'}
-            </div>
-          </div>
-          {snapshot && <span className="num text-[12px]" style={{ color: 'var(--text-3)' }}>{formatSimClock(snapshot.simClockSec)}</span>}
-        </div>
-        {snapshot && (
-          <label className="block mt-2.5">
+    <Shell
+      title="LineOps · инженер"
+      statusText={online ? 'диспетчерская на связи' : snapshot ? 'нет связи с диспетчерской' : 'ожидание диспетчерской…'}
+      statusOk={online}
+      clock={snapshot?.simClockSec}
+    >
+      {snapshot && (
+        <div className="px-4 pt-2 pb-3 border-b" style={{ borderColor: 'var(--border)', background: 'var(--surface)' }}>
+          <label className="block">
             <span className="ui-label">Кто вы</span>
             <select className="ui-input mt-1" value={view?.worker?.id || ''} onChange={e => selectWorker(e.target.value)}>
               {snapshot.workers.map(w => <option key={w.id} value={w.id}>{w.name} · {w.categoryCode}</option>)}
             </select>
           </label>
-        )}
-      </div>
+        </div>
+      )}
 
       {view?.worker ? (
         <EngineerFeed
@@ -117,8 +294,31 @@ export const EngineerApp: React.FC = () => {
           Связь потеряна. Последнее состояние — на {formatSimClock(snapshot.simClockSec)}.
         </div>
       )}
-    </div>
+    </Shell>
   );
+};
+
+// ─── Выбор режима ─────────────────────────────────────────────────────────────
+
+export const EngineerApp: React.FC = () => {
+  const [mode, setMode] = useState<'probing' | 'server' | 'tab'>('probing');
+
+  useEffect(() => {
+    let alive = true;
+    probeServer().then(h => { if (alive) setMode(h ? 'server' : 'tab'); });
+    return () => { alive = false; };
+  }, []);
+
+  if (mode === 'probing') {
+    return (
+      <Shell title="LineOps · инженер" statusText="проверка связи…" statusOk={false}>
+        <div className="flex-1" />
+      </Shell>
+    );
+  }
+  if (mode === 'tab') return <TabEngineer />;
+  const saved = loadSession();
+  return <ServerEngineer initial={saved && saved.role === 'ENGINEER' ? saved : null} />;
 };
 
 export default EngineerApp;

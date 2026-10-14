@@ -130,17 +130,19 @@ export function diffCrewNotifications(
 
 /**
  * Автоподтверждение: симулированные сотрудники принимают вызов через несколько
- * секунд. Сотрудник, которым управляет человек (manualWorkerId), ждет нажатия.
+ * секунд. Сотрудники, за которых отвечает человек (один ID или набор), ждут нажатия.
  */
 export function applyAutoAck(
   log: CrewNotification[],
   nowSimSec: number,
-  manualWorkerId: string | null
+  manualWorkerIds: string | ReadonlySet<string> | null
 ): { notifications: CrewNotification[]; acceptedWorkerIds: string[] } {
   const acceptedWorkerIds: string[] = [];
+  const isManual = (id: string) =>
+    typeof manualWorkerIds === 'string' ? id === manualWorkerIds : !!manualWorkerIds && manualWorkerIds.has(id);
   let changed = false;
   const notifications = log.map(n => {
-    if (n.status !== 'SENT' || n.workerId === manualWorkerId || nowSimSec < n.autoAckAtSimSec) return n;
+    if (n.status !== 'SENT' || isManual(n.workerId) || nowSimSec < n.autoAckAtSimSec) return n;
     changed = true;
     acceptedWorkerIds.push(n.workerId);
     return { ...n, status: 'ACCEPTED' as const, respondedAtSimSec: n.autoAckAtSimSec };
