@@ -283,3 +283,49 @@ describe('шаттлы ЗИП в составе смены', () => {
     expect(e.getState().couriers).toHaveLength(3);
   });
 });
+
+describe('сценарии показа и деталь в форме вызова', () => {
+  beforeEach(() => { vi.spyOn(Math, 'random').mockImplementation(mulberry(8)); });
+  afterEach(() => { vi.restoreAllMocks(); resetWeatherOverrides(); });
+
+  it('«Деталь со склада»: вызов с планом доставки', () => {
+    const { e } = engineAt();
+    e.dispatch({ type: 'RUN_SCENARIO', scenarioId: 'part' });
+    const t = e.getState().tasks[0];
+    expect(t.part?.name).toBe(PART_BY_DEFECT.ATA34);
+    expect(t.partPlan).toBeDefined();
+  });
+
+  it('«Шаттлов меньше, чем заявок»: четыре заявки, оба шаттла в работе', () => {
+    const { e } = engineAt();
+    e.dispatch({ type: 'RUN_SCENARIO', scenarioId: 'shuttles' });
+    const st = e.getState();
+    expect(st.tasks.filter(t => t.part)).toHaveLength(4);
+    expect(st.couriers.every(c => c.status === 'DELIVERING')).toBe(true);
+    expect(st.tasks.some(t => t.partPlan?.mode === 'VIA_STORE')).toBe(true);
+  });
+
+  it('«AOG без ответа»: через 30 с эскалация и другой исполнитель', () => {
+    const { e, run } = engineAt();
+    const events: string[] = [];
+    e.on(ev => { if (ev.type === 'alert') events.push(ev.kind); });
+    e.dispatch({ type: 'RUN_SCENARIO', scenarioId: 'aogSilent' });
+    const first = e.getState().tasks[0].crew[0].workerId;
+    run(8);
+    expect(events).toContain('AOG_NO_REPLY');
+    expect(e.getState().tasks[0].crew.some(m => m.workerId === first)).toBe(false);
+  });
+
+  it('форма вызова: деталь можно включить и выключить, предпросмотр показывает план доставки', () => {
+    const { e } = engineAt();
+    const withPart = e.previewDispatch({ ...callFor('D-1', 'STAND_D24', 'ATA72'), part: { name: 'сменный блок (LRU)' } });
+    expect(withPart.partPlan).toBeDefined();
+    const noPart = e.previewDispatch({ ...callFor('D-2', 'STAND_D24', 'ATA34'), part: null });
+    expect(noPart.partPlan).toBeUndefined();
+    // Явное «деталь не нужна» сохраняется при отправке: работы не ждут шаттла
+    e.dispatch({ type: 'CREATE_CALL', task: { ...callFor('D-3', 'STAND_D24', 'ATA34'), part: null } });
+    expect(e.getState().tasks[0].partPlan).toBeUndefined();
+    // Предпросмотр не меняет состояние: шаттлы на складах
+    expect(e.getState().couriers.every(c => c.status === 'IDLE')).toBe(true);
+  });
+});

@@ -17,7 +17,7 @@
  */
 
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
-import { Worker, OtoTask, WeatherMode, AirportElement, AirportConnection, AirfieldMode, TaskCrewMember } from '../types/index';
+import { Worker, OtoTask, WeatherMode, AirportElement, AirportConnection, AirfieldMode, TaskCrewMember, PartPlan } from '../types/index';
 import { ShiftEngine, EngineCommand, EngineState } from '../engine/ShiftEngine';
 import { AlgorithmBenchmarkResult } from '../services/algorithmBenchmark';
 import type { Courier } from '../services/partsLogistics';
@@ -183,7 +183,7 @@ export function useSimulationEngine(
     });
   }, [remote, engine]);
 
-  const previewDispatch = useCallback((task: OtoTask): { crew: TaskCrewMember[]; waitingReason?: string } => {
+  const previewDispatch = useCallback((task: OtoTask): { crew: TaskCrewMember[]; waitingReason?: string; partPlan?: PartPlan } => {
     syncLocalCopy();
     return engineRef.current!.previewDispatch(task);
   }, [syncLocalCopy]);
