@@ -15,7 +15,9 @@ describe('мост диспетчерская ↔ инженер', () => {
   it('снимок не содержит завершённых задач и тяжёлых полей работника', () => {
     const snap = buildSnapshot([worker('W1')], [task({}), task({ id: 'T2', status: 'COMPLETED' })], [note({})], 42, 1000);
     expect(snap.tasks.map(t => t.id)).toEqual(['T1']);
-    expect(Object.keys(snap.workers[0]).sort()).toEqual(['categoryCode', 'id', 'name', 'status', 'x', 'y']);
+    // профиль есть, а путевые точки и служебные поля симуляции в снимок не попадают
+    expect(Object.keys(snap.workers[0]).sort()).toEqual(['baseId', 'categoryCode', 'dispatchedCount', 'id', 'name', 'ratings', 'status', 'vehicle', 'x', 'y']);
+    expect(snap.workers[0]).not.toHaveProperty('pathWaypoints');
     expect(snap.simClockSec).toBe(42);
   });
 
