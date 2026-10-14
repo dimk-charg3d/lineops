@@ -81,6 +81,7 @@ if [ "$DO_BUILD" = true ]; then ui_plan 4; else ui_plan 3; fi
 if [ "$DO_BUILD" = true ]; then
     ui_step "Сборка"
     ui_run "tsc + vite build" npm run build
+    if [ "$WITH_SERVER" = true ]; then ui_run "ядро смены для сервера" npm run build:engine; fi
 else
     ui_info "сборка пропущена (--no-build)"
 fi
@@ -112,7 +113,21 @@ ui_run "перезапуск lineops_web" ssh $SSH_OPTS "$SERVER" "cd $APP_DIR &
 if [ "$WITH_SERVER" = true ]; then
     # Образ api собирается на сервере: ставится один пакет (ws), памяти почти не нужно.
     # Секреты лежат в $APP_DIR/.env на сервере и деплоем не перезаписываются.
-    ui_run "образ lineops-api" ssh $SSH_OPTS "$SERVER" "cd $APP_DIR && docker build -q --target api -t lineops-api:latest ."
+    # Ядро собрано здесь (server/build пришёл вместе с исходниками), на сервере
+    # ставится только ws: сборка TypeScript там не нужна
+    [ -f server/build/engine.mjs ] || ui_die "нет server/build/engine.mjs — запустите без --no-build или npm run build:engine"
+    ui_run "образ lineops-api" ssh $SSH_OPTS "$SERVER" "cd $APP_DIR && printf '%s\\n' \\
+        'FROM node:24-alpine' \\
+        'WORKDIR /app' \\
+        'ENV NODE_ENV=production LINEOPS_DB=/data/lineops.db' \\
+        'COPY server/package.json server/package-lock.json ./server/' \\
+        'RUN cd server && npm ci --omit=dev --no-audit --no-fund' \\
+        'COPY server ./server' \\
+        'RUN mkdir -p /data && chown node:node /data' \\
+        'USER node' \\
+        'EXPOSE 8787' \\
+        'CMD [\"node\", \"server/index.mjs\"]' \\
+        | docker build -q -t lineops-api:latest -f - ."
     ui_run "перезапуск lineops_api" ssh $SSH_OPTS "$SERVER" "cd $APP_DIR && docker compose --profile server up -d --no-build api"
     ui_info "внешний nginx должен проксировать /lineops/api/ и /lineops/ws на контейнер web (см. README, «Сервер»)"
 fi

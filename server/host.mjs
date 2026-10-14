@@ -1,0 +1,316 @@
+/**
+ * Хост смены: ядро LineOps работает на сервере и является единственным
+ * источником истины.
+ *
+ *   — часы идут здесь, независимо от того, открыта ли хоть одна вкладка;
+ *   — диспетчерские и телефоны инженеров присылают команды и получают
+ *     состояние (push по WebSocket, без опроса);
+ *   — каждая принятая команда пишется в журнал, каждое решение назначения —
+ *     в таблицу решений, раз в несколько секунд сохраняется снимок смены.
+ *
+ * Модуль не знает про сокеты и HTTP: клиент — объект с методом send, а ядро
+ * передаётся снаружи (createEngine / restoreEngine). Поэтому правила доступа
+ * и журналирование проверяются обычными тестами.
+ */
+
+export const ROLES = { DISPATCHER: 'DISPATCHER', SHIFT_LEAD: 'SHIFT_LEAD', ENGINEER: 'ENGINEER' };
+
+const isDesk = role => role === ROLES.DISPATCHER || role === ROLES.SHIFT_LEAD;
+
+/** Команды диспетчерской; начальнику смены дополнительно — LEAD_ONLY */
+const DESK_COMMANDS = new Set([
+  'CREATE_CALL', 'CANCEL_CALL', 'PROMOTE_AOG', 'RESPOND', 'UPDATE_WORKER',
+  'RUN_SCENARIO', 'SET_WEATHER', 'SET_SPEED', 'SET_PAUSED', 'SET_MANUAL_ACK', 'SET_AIRFIELD'
+]);
+/** Переопределение решения системы — только начальник смены (как core/roles) */
+const LEAD_ONLY = new Set(['MANUAL_ASSIGN', 'UNASSIGN', 'CONFIGURE_SHIFT']);
+/** Служебные команды, которые не засоряют журнал */
+const NOT_JOURNALED = new Set(['SET_MANUAL_ACK']);
+
+const PRIORITIES = new Set(['AOG', 'URGENT', 'ROUTINE']);
+const CATEGORIES = new Set(['B1', 'B2', 'A']);
+
+export class ShiftHost {
+  /**
+   * @param {{
+   *   store: ReturnType<typeof import('./store.mjs').openStore>,
+   *   createEngine: () => any,
+   *   restoreEngine: (snapshot: any) => any,
+   *   now?: () => number,
+   *   publishMs?: number,
+   *   snapshotMs?: number
+   * }} deps
+   */
+  constructor({ store, createEngine, restoreEngine, now = Date.now, publishMs = 250, snapshotMs = 10_000 }) {
+    this.store = store;
+    this.now = now;
+    this.publishMs = publishMs;
+    this.snapshotMs = snapshotMs;
+    this.clients = new Set();
+    this.deskManualAck = new Set();
+    this.timers = [];
+    this.lastTick = now();
+    this.lastPublish = 0;
+    this.lastSnapshot = now();
+    this.publishedVersion = -1;
+    this.revision = 0;
+
+    const saved = store.latestSnapshot();
+    if (saved) {
+      try {
+        this.engine = restoreEngine(saved.snapshot);
+        this.restoredFrom = { ts: saved.ts, simSec: saved.simSec };
+        store.addEvent(now(), 'system', 'shift_restored', this.restoredFrom);
+      } catch (e) {
+        store.addEvent(now(), 'system', 'shift_restore_failed', { error: String(e) });
+      }
+    }
+    if (!this.engine) {
+      this.engine = createEngine();
+      store.addEvent(now(), 'system', 'shift_started', {});
+    }
+
+    this.engine.on(e => {
+      if (e.type === 'toast') this.#toDesks({ t: 'toast', message: e.message, durationMs: e.durationMs });
+      else if (e.type === 'decision') this.#journalDecision(e);
+    });
+  }
+
+  /** Запуск часов (в тестах вместо этого вызывается tick вручную) */
+  start(tickMs = 100) {
+    this.lastTick = this.now();
+    this.timers.push(setInterval(() => this.tick(), tickMs));
+  }
+
+  stop() {
+    for (const t of this.timers) clearInterval(t);
+    this.timers = [];
+    this.saveSnapshot();
+  }
+
+  /** Ход времени, публикация состояния и периодический снимок */
+  tick() {
+    const now = this.now();
+    this.engine.advance((now - this.lastTick) / 1000);
+    this.lastTick = now;
+    if (now - this.lastPublish >= this.publishMs && this.engine.version !== this.publishedVersion) this.publish();
+    if (now - this.lastSnapshot >= this.snapshotMs) this.saveSnapshot();
+  }
+
+  saveSnapshot() {
+    this.lastSnapshot = this.now();
+    this.store.saveSnapshot(this.lastSnapshot, this.engine.getState().simClockSec, this.engine.snapshot());
+  }
+
+  /** Разослать текущее состояние: диспетчерским — целиком, инженерам — их часть */
+  publish() {
+    this.lastPublish = this.now();
+    this.publishedVersion = this.engine.version;
+    this.revision++;
+    const state = this.engine.getState();
+    for (const c of this.clients) {
+      if (isDesk(c.role)) c.send({ t: 'state', rev: this.revision, state });
+      else if (c.role === ROLES.ENGINEER) c.send(this.#engineerView(c.workerId, state));
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Клиенты
+  // ---------------------------------------------------------------------------
+
+  hasWorker(workerId) {
+    return this.engine.getState().workers.some(w => w.id === workerId);
+  }
+
+  /** Сотрудники смены для экрана входа инженера: только то, что нужно, чтобы выбрать себя */
+  workerList() {
+    return this.engine.getState().workers.map(w => ({ id: w.id, name: w.name, categoryCode: w.categoryCode }));
+  }
+
+  engineerIds() {
+    return [...new Set([...this.clients].filter(c => c.role === ROLES.ENGINEER).map(c => c.workerId))];
+  }
+
+  health() {
+    const s = this.engine.getState();
+    return {
+      ok: true,
+      shift: { simClockSec: Math.round(s.simClockSec), workers: s.workers.length, activeCalls: s.tasks.filter(t => t.status !== 'COMPLETED').length },
+      engineers: this.engineerIds().length,
+      desks: [...this.clients].filter(c => isDesk(c.role)).length
+    };
+  }
+
+  addClient(client) {
+    this.clients.add(client);
+    this.store.addEvent(this.now(), client.login, 'connect', { role: client.role, workerId: client.workerId ?? null });
+    const state = this.engine.getState();
+    if (isDesk(client.role)) {
+      client.send({ t: 'state', rev: this.revision, state });
+      client.send({ t: 'presence', engineers: this.engineerIds() });
+    } else if (client.role === ROLES.ENGINEER) {
+      client.send({ t: 'host', online: true });
+      client.send(this.#engineerView(client.workerId, state));
+      this.#syncManualAck();
+      this.#presenceToDesks();
+    }
+  }
+
+  removeClient(client) {
+    if (!this.clients.delete(client)) return;
+    this.store.addEvent(this.now(), client.login, 'disconnect', { role: client.role, workerId: client.workerId ?? null });
+    if (client.role === ROLES.ENGINEER) {
+      this.#syncManualAck();
+      this.#presenceToDesks();
+    }
+  }
+
+  /** Сообщение от клиента, уже прошедшего вход */
+  onMessage(client, msg) {
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.t === 'ping') {
+      if (client.role === ROLES.ENGINEER) client.send(this.#engineerView(client.workerId, this.engine.getState()));
+      return;
+    }
+    // Прежний протокол приложения инженера: ответ на вызов
+    if (msg.t === 'respond') {
+      this.#command(client, undefined, { type: 'RESPOND', notificationId: msg.notificationId, accept: msg.accept });
+      return;
+    }
+    if (msg.t === 'cmd') this.#command(client, msg.id, msg.cmd);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Команды
+  // ---------------------------------------------------------------------------
+
+  #command(client, id, cmd) {
+    const reply = (ok, error) => { if (id !== undefined) client.send({ t: 'ack', id, ok, ...(error ? { error } : {}) }); };
+    const error = this.#check(client, cmd);
+    if (error) {
+      reply(false, error);
+      if (client.role === ROLES.ENGINEER) client.send({ t: 'error', code: error });
+      return;
+    }
+
+    if (cmd.type === 'SET_MANUAL_ACK') {
+      // Диспетчерская отмечает, за кого отвечает её «телефон»; подключённые
+      // инженеры добавляются сервером сами
+      this.deskManualAck = new Set(cmd.workerIds);
+      this.#syncManualAck();
+      reply(true);
+      return;
+    }
+
+    const state = this.engine.getState();
+    try {
+      this.engine.dispatch(cmd);
+    } catch (e) {
+      this.store.addEvent(this.now(), client.login, 'command_failed', { type: cmd.type, error: String(e) });
+      reply(false, 'engine_error');
+      return;
+    }
+    if (!NOT_JOURNALED.has(cmd.type)) {
+      this.store.addCommand(this.now(), state.simClockSec, client.login, client.role, cmd.type, cmd);
+    }
+    reply(true);
+    // Команда видна всем сразу, не дожидаясь очередного тика
+    this.publish();
+  }
+
+  /** @returns {string|null} код отказа или null, если команда допустима */
+  #check(client, cmd) {
+    if (!cmd || typeof cmd !== 'object' || typeof cmd.type !== 'string') return 'bad_command';
+    const state = this.engine.getState();
+
+    if (client.role === ROLES.ENGINEER) {
+      if (cmd.type !== 'RESPOND') return 'forbidden';
+      if (typeof cmd.notificationId !== 'string' || typeof cmd.accept !== 'boolean') return 'bad_command';
+      const n = state.notifications.find(x => x.id === cmd.notificationId);
+      if (!n || n.workerId !== client.workerId) return 'not_yours';
+      if (n.status !== 'SENT') return 'not_pending';
+      return null;
+    }
+
+    if (!isDesk(client.role)) return 'forbidden';
+    if (LEAD_ONLY.has(cmd.type)) return client.role === ROLES.SHIFT_LEAD ? this.#validate(cmd, state) : 'shift_lead_only';
+    if (!DESK_COMMANDS.has(cmd.type)) return 'unknown_command';
+    return this.#validate(cmd, state);
+  }
+
+  /** Проверка содержимого: ядро не должно получать задачу на несуществующую стоянку */
+  #validate(cmd, state) {
+    switch (cmd.type) {
+      case 'CREATE_CALL': {
+        const t = cmd.task;
+        if (!t || typeof t.id !== 'string' || typeof t.standId !== 'string') return 'bad_task';
+        if (!this.engine.getStands().some(s => s.id === t.standId)) return 'unknown_stand';
+        if (!PRIORITIES.has(t.priority) || !CATEGORIES.has(t.categoryCode)) return 'bad_task';
+        if (state.tasks.some(x => x.id === t.id)) return 'duplicate_task';
+        return null;
+      }
+      case 'SET_SPEED':
+        return typeof cmd.speed === 'number' && cmd.speed >= 0 && cmd.speed <= 100 ? null : 'bad_speed';
+      case 'SET_PAUSED':
+        return typeof cmd.paused === 'boolean' ? null : 'bad_command';
+      case 'SET_MANUAL_ACK':
+        return Array.isArray(cmd.workerIds) && cmd.workerIds.every(x => typeof x === 'string') ? null : 'bad_command';
+      case 'CONFIGURE_SHIFT': {
+        const n = [cmd.b1, cmd.b2, cmd.catA, cmd.vehicles];
+        return n.every(x => Number.isInteger(x) && x >= 0 && x <= 200) ? null : 'bad_shift';
+      }
+      case 'RESPOND':
+        return typeof cmd.notificationId === 'string' && typeof cmd.accept === 'boolean' ? null : 'bad_command';
+      default:
+        return null;
+    }
+  }
+
+  #syncManualAck() {
+    const ids = [...new Set([...this.deskManualAck, ...this.engineerIds()])];
+    this.engine.dispatch({ type: 'SET_MANUAL_ACK', workerIds: ids });
+  }
+
+  #presenceToDesks() {
+    this.#toDesks({ t: 'presence', engineers: this.engineerIds() });
+  }
+
+  #toDesks(msg) {
+    for (const c of this.clients) if (isDesk(c.role)) c.send(msg);
+  }
+
+  #journalDecision(e) {
+    const { stat, task, simSec } = e;
+    this.store.addDecision(this.now(), simSec, {
+      taskId: task.id,
+      stand: task.standLabel,
+      priority: task.priority,
+      etaMin: stat.systemEtaMinutes,
+      intuitiveEtaMin: stat.intuitiveEtaMinutes,
+      auditOk: stat.auditOk,
+      data: { stat, crew: task.crew.map(m => ({ workerId: m.workerId, workerName: m.workerName, categoryCode: m.categoryCode, etaMinutes: m.etaMinutes, vehicleLabel: m.vehicleLabel })) }
+    });
+  }
+
+  /**
+   * Что видит инженер: только себя (с текущим маршрутом), свои вызовы и задачи
+   * со своим участием. Формат совместим с прежним снимком моста.
+   */
+  #engineerView(workerId, state) {
+    const me = state.workers.find(w => w.id === workerId);
+    return {
+      t: 'snapshot',
+      sentAtMs: this.now(),
+      simClockSec: state.simClockSec,
+      workers: me ? [{
+        id: me.id, name: me.name, categoryCode: me.categoryCode, status: me.status, x: me.x, y: me.y,
+        baseId: me.baseId, vehicle: me.vehicle, dispatchedCount: me.dispatchedCount, ratings: me.ratings,
+        pathWaypoints: me.pathWaypoints, currentSegmentIndex: me.currentSegmentIndex
+      }] : [],
+      notifications: state.notifications.filter(n => n.workerId === workerId),
+      tasks: state.tasks
+        .filter(t => t.status !== 'COMPLETED' && t.crew.some(m => m.workerId === workerId))
+        .map(t => ({ id: t.id, status: t.status, priority: t.priority, standLabel: t.standLabel, crew: t.crew.map(m => ({ workerId: m.workerId })), createdAtSimSec: t.createdAtSimSec }))
+    };
+  }
+}

@@ -1,12 +1,16 @@
 /**
  * HTTP + WebSocket слой LineOps.
  *
- *   GET  /healthz         проверка живости (для контейнера)
- *   GET  /api/health      состояние: ведущая диспетчерская, подключённые инженеры
- *   GET  /api/workers     сотрудники смены — для экрана входа инженера
- *   POST /api/login       {login, password} → {token, role, login, workerId?}
- *   GET  /api/journal     журнал смены (только диспетчерская, Bearer-токен)
- *   WS   /ws              первое сообщение {t:'auth', token}, дальше протокол моста
+ *   GET  /healthz          проверка живости (для контейнера)
+ *   GET  /api/health       смена на сервере: часы, сотрудники, вызовы, подключения
+ *   GET  /api/workers      сотрудники смены — для экрана входа инженера
+ *   POST /api/login        {login, password} → {token, role, login, workerId?}
+ *   GET  /api/journal      служебные события: входы, подключения (диспетчерская)
+ *   GET  /api/commands     журнал команд: кто, когда, что (диспетчерская)
+ *   GET  /api/decisions    решения назначения с аудитом; ?task=ID — по вызову
+ *   WS   /ws               {t:'auth', token}, затем {t:'cmd', id, cmd} → {t:'ack'};
+ *                          сервер присылает {t:'state'} (диспетчерской) или
+ *                          {t:'snapshot'} (инженеру)
  *
  * Инженер входит под ID сотрудника и PIN смены. Диспетчер и начальник смены —
  * под учётными записями из базы.
@@ -14,7 +18,7 @@
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
 import { hashPassword, safeEqual, signToken, verifyPassword, verifyToken } from './auth.mjs';
-import { Hub, ROLES } from './hub.mjs';
+import { ShiftHost, ROLES } from './host.mjs';
 
 const TOKEN_TTL_SEC = 12 * 3600;
 const AUTH_TIMEOUT_MS = 5000;
@@ -46,11 +50,15 @@ function readJson(req) {
 }
 
 /**
- * @param {{ store: any, engineerPin: string, now?: () => number, secret?: string }} opts
+ * @param {{
+ *   store: any, engineerPin: string, now?: () => number, secret?: string,
+ *   createEngine: () => any, restoreEngine: (snapshot: any) => any,
+ *   publishMs?: number, snapshotMs?: number
+ * }} opts
  */
-export function createApp({ store, engineerPin, now = Date.now, secret }) {
+export function createApp({ store, engineerPin, now = Date.now, secret, createEngine, restoreEngine, publishMs, snapshotMs }) {
   const tokenSecret = secret || store.secret();
-  const hub = new Hub({ store, now });
+  const hub = new ShiftHost({ store, createEngine, restoreEngine, now, publishMs, snapshotMs });
   const attempts = new Map();
 
   const rateLimited = ip => {
@@ -78,14 +86,17 @@ export function createApp({ store, engineerPin, now = Date.now, secret }) {
     try {
       if (req.method === 'GET' && path === '/healthz') { res.writeHead(200).end('ok\n'); return; }
       if (req.method === 'GET' && path === '/api/health') {
-        json(res, 200, { ok: true, host: hub.hostAlive(), engineers: hub.engineerIds().length });
+        json(res, 200, hub.health());
         return;
       }
       if (req.method === 'GET' && path === '/api/workers') { json(res, 200, hub.workerList()); return; }
-      if (req.method === 'GET' && path === '/api/journal') {
+      if (req.method === 'GET' && (path === '/api/journal' || path === '/api/commands' || path === '/api/decisions')) {
         const who = bearer(req);
         if (!who || (who.role !== ROLES.DISPATCHER && who.role !== ROLES.SHIFT_LEAD)) { json(res, 401, { error: 'unauthorized' }); return; }
-        json(res, 200, store.listEvents({ limit: Number(url.searchParams.get('limit')) || 100, afterId: Number(url.searchParams.get('after')) || 0 }));
+        const q = { limit: Number(url.searchParams.get('limit')) || 100, afterId: Number(url.searchParams.get('after')) || 0 };
+        if (path === '/api/journal') json(res, 200, store.listEvents(q));
+        else if (path === '/api/commands') json(res, 200, store.listCommands(q));
+        else json(res, 200, store.listDecisions({ ...q, taskId: url.searchParams.get('task') || undefined }));
         return;
       }
       if (req.method === 'POST' && path === '/api/login') {
@@ -120,7 +131,8 @@ export function createApp({ store, engineerPin, now = Date.now, secret }) {
     }
   });
 
-  const wss = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD });
+  // Сжатие сообщений: состояние смены ~30 КБ JSON сжимается примерно в 8 раз
+  const wss = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD, perMessageDeflate: { threshold: 1024 } });
 
   server.on('upgrade', (req, socket, head) => {
     const path = normalizePath(new URL(req.url, 'http://x').pathname);
@@ -160,8 +172,13 @@ export function createApp({ store, engineerPin, now = Date.now, secret }) {
   return {
     hub,
     server,
-    listen: (port, host = '0.0.0.0') => new Promise(resolve => server.listen(port, host, () => resolve(server.address().port))),
+    /** Запуск часов смены и HTTP; в тестах часы можно не запускать и вызывать hub.tick() */
+    listen: (port, host = '0.0.0.0', { runClock = true } = {}) => new Promise(resolve => {
+      if (runClock) hub.start();
+      server.listen(port, host, () => resolve(server.address().port));
+    }),
     close: () => new Promise(resolve => {
+      hub.stop();
       for (const c of wss.clients) c.terminate();
       wss.close(() => server.close(() => resolve()));
     })

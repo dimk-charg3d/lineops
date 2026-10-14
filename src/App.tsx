@@ -20,6 +20,7 @@ import { SVO_STANDS, DEFAULT_CUSTOM_ELEMENTS, DEFAULT_CUSTOM_CONNECTIONS } from 
 import { useSimulationEngine } from './hooks';
 import { useEngineerBridge } from './hooks/useEngineerBridge';
 import { useServerAuth } from './hooks/useServerAuth';
+import { useRemoteShift } from './hooks/useRemoteShift';
 import { ServerLoginModal } from './components/ServerLoginModal';
 import type { ControlTestReport } from './services';
 import { AlgorithmBenchmarkResult } from './services';
@@ -87,6 +88,12 @@ export function App() {
     saveAirfield({ elements: customElements, connections: customConnections });
   }, [customElements, customConnections]);
 
+  // Сервер LineOps: после входа смена идёт там, а эта вкладка её показывает
+  const serverAuth = useServerAuth();
+  const [isLoginOpen, setIsLoginOpen] = useState(false);
+  const remoteShift = useRemoteShift(serverAuth.session);
+  const remote = remoteShift.remote;
+
   const [shiftCounts, setShiftCounts] = useState({ b1: 22, b2: 12, catA: 6, vehicles: 20 });
   const [controlReport, setControlReport] = useState<ControlTestReport | null>(null);
   const [benchmarkResults, setBenchmarkResults] = useState<AlgorithmBenchmarkResult[]>([]);
@@ -128,7 +135,19 @@ export function App() {
     setManualAckWorkerIds,
     archivedTasks,
     allHistoricalTasks
-  } = useSimulationEngine(customElements, customConnections, airfieldMode);
+  } = useSimulationEngine(customElements, customConnections, airfieldMode, remote);
+
+  // Смена на сервере: аэродром и схема своего полигона — как у сервера
+  useEffect(() => {
+    if (!remote) return;
+    const s = remote.state;
+    if (s.airfieldMode !== airfieldMode) setAirfieldMode(s.airfieldMode);
+    if (s.airfieldMode === 'CUSTOM') {
+      if (JSON.stringify(s.customElements) !== JSON.stringify(customElements)) setCustomElements(s.customElements);
+      if (JSON.stringify(s.customConnections) !== JSON.stringify(customConnections)) setCustomConnections(s.customConnections);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remote?.revision]);
 
   // Выбранная стоянка должна существовать на текущем аэродроме
   useEffect(() => {
@@ -137,13 +156,8 @@ export function App() {
     }
   }, [activeStands, selectedStandId]);
 
-  // Приложение инженера (#/engineer) в другой вкладке: снимок наружу, ответы внутрь
-  const serverAuth = useServerAuth();
-  const [isLoginOpen, setIsLoginOpen] = useState(false);
-  const bridge = useEngineerBridge({
-    workers, tasks, notifications: crewNotifications, simClockSec, onRespond: respondToNotification,
-    session: serverAuth.session
-  });
+  // Приложение инженера (#/engineer) в соседней вкладке: снимок наружу, ответы внутрь
+  const bridge = useEngineerBridge({ workers, tasks, notifications: crewNotifications, simClockSec, onRespond: respondToNotification });
 
   // С сервера роль приходит вместе со входом и не переключается вручную
   useEffect(() => {
@@ -152,6 +166,7 @@ export function App() {
   }, [serverAuth.session?.role]);
 
   // Сотрудники, за которых отвечает человек: автоподтверждение для них отключается
+  // (инженеров, подключённых к серверу, сервер учитывает сам)
   const connectedKey = bridge.connectedWorkerIds.join('|');
   useEffect(() => {
     const ids = [...bridge.connectedWorkerIds];
@@ -347,8 +362,8 @@ export function App() {
         onRoleChange={handleRoleChange}
         server={serverAuth.available ? {
           user: serverAuth.session && serverAuth.session.role !== 'ENGINEER' ? serverAuth.session.login : null,
-          status: bridge.serverStatus,
-          notHost: bridge.notHost,
+          status: remoteShift.status,
+          notHost: false,
           onLoginClick: () => setIsLoginOpen(true),
           onLogout: serverAuth.logout
         } : undefined}
