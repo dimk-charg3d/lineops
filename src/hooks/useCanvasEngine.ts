@@ -26,6 +26,7 @@
  */
 
 import { useRef, useEffect, useState, useCallback, useMemo } from 'react';
+import type { Courier } from '../services/partsLogistics';
 import { Worker, OtoTask, HoverTooltipData, ThemeMode, WeatherMode, TaskCrewMember, AirportElement, AirportConnection, AirfieldMode } from '../types/index';
 import { SVO_BUILDINGS, SVO_FACILITIES, SVO_STANDS, SVO_NODES, SVO_EDGES, CANVAS_THEMES } from '../constants/index';
 import { getVehiclePool } from '../services/vehiclePool';
@@ -280,6 +281,8 @@ function workerClusterPos(worker: Worker, _hash: number, idx: ClusterIndexes, _c
 
 interface UseCanvasEngineProps {
   workersRef: React.MutableRefObject<Worker[]>;
+  /** Шаттлы ЗИП: рисуются поверх дорог, у везущего деталь — остаток пути */
+  couriersRef?: React.MutableRefObject<Courier[]>;
   tasksRef: React.MutableRefObject<OtoTask[]>;
   selectedStandId: string | null;
   onSelectStand: (standId: string) => void;
@@ -306,6 +309,7 @@ interface UseCanvasEngineProps {
 
 export function useCanvasEngine({
   workersRef,
+  couriersRef,
   tasksRef,
   selectedStandId,
   onSelectStand,
@@ -1223,6 +1227,55 @@ export function useCanvasEngine({
 
       ctx.restore();
     });
+
+    // ШАТТЛЫ ЗИП: квадратный маркер, у везущего деталь — пунктир оставшегося пути
+    // Шаттл виден, только пока работает: появляется на складе при выезде,
+    // едет к борту, возвращается и исчезает на складе
+    for (const c of couriersRef?.current ?? []) {
+      if (c.status === 'IDLE') continue;
+      const pos = pctToLogical(c.x, c.y);
+      const markerK = Math.max(0.75, Math.min(1.8, 1.1 / zs));
+      ctx.save();
+      if (c.status === 'DELIVERING' && c.pathWaypoints && c.pathWaypoints.length > 1) {
+        const rest = [{ x: c.x, y: c.y }, ...c.pathWaypoints.slice((c.currentSegmentIndex ?? 0) + 1)];
+        ctx.beginPath();
+        rest.forEach((p, i) => { const q = pctToLogical(p.x, p.y); if (i === 0) ctx.moveTo(q.x, q.y); else ctx.lineTo(q.x, q.y); });
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 2.2 / zs;
+        ctx.setLineDash([6 / zs, 5 / zs]);
+        ctx.lineDashOffset = dashOffset;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.translate(pos.x, pos.y);
+      ctx.scale(markerK, markerK);
+      const busy = c.status === 'DELIVERING';
+      // Погрузка на складе: пульсирующее кольцо
+      if ((c.loadSecRemaining ?? 0) > 0) {
+        ctx.beginPath();
+        ctx.arc(0, 0, 14 + Math.sin(now / 160) * 3, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(245,158,11,.7)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+      if (c.status === 'RETURNING') ctx.globalAlpha = 0.6;
+      ctx.shadowColor = '#f59e0b';
+      ctx.shadowBlur = busy ? 10 : 0;
+      ctx.fillStyle = busy ? '#f59e0b' : (theme === 'dark' ? '#3b2f12' : '#fef3c7');
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(-11, -8, 22, 16, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = busy ? '#1f1300' : '#f59e0b';
+      ctx.font = 'bold 8px "Golos Text", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('ЗИП', 0, 0.5);
+      ctx.restore();
+    }
 
     // STABLE VISUALIZATION FOR ALL WORKERS
     // Positions are exponentially smoothed so workers glide (no jumping when a

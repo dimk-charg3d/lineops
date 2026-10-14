@@ -94,6 +94,7 @@ export const AogAlarm: React.FC<Props> = ({ notification: n, simClockSec, positi
           <div className="text-[13px] opacity-90">
             {n.etaMinutes} мин · {Math.round(n.distanceMeters)} м · {isVehicle ? 'на машине' : 'пешком'} · старт: {n.startLocationText}
           </div>
+          {n.partNote && <div className="text-[13px] font-semibold">{n.partNote}</div>}
           <RoutePreview waypoints={n.waypoints} position={position} />
         </div>
 

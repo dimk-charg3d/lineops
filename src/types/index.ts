@@ -274,6 +274,8 @@ export interface CrewNotification {
   autoAckAtSimSec: number;
   /** Почему вызов снят с сотрудника: «отказ от вызова», «нет ответа…», причина диспетчера */
   closeReason?: string;
+  /** Что делать с деталью: забрать на складе по пути или ждать шаттл у борта */
+  partNote?: string;
 }
 
 /**
@@ -304,12 +306,58 @@ export interface TaskCrewMember {
   hasArrived?: boolean;
 }
 
+/** Деталь, без которой работы на борту не начать */
+export interface TaskPart {
+  /** Что нужно: «блок инерциальной навигации (ADIRU)» */
+  name: string;
+}
+
+/**
+ * План доставки детали к борту. Ядро выбирает быстрейший из вариантов:
+ *   VIA_STORE — один из бригады заходит на склад ЗИП по пути к борту;
+ *   COURIER   — бригада идёт к борту напрямую, деталь параллельно везёт шаттл ЗИП;
+ *   NONE      — маршрута к складу нет, работы начинаются без ожидания детали.
+ * Готовность к работам = позднейшее из «бригада у борта» и «деталь у борта».
+ */
+export interface PartPlan {
+  mode: 'VIA_STORE' | 'COURIER' | 'NONE';
+  partName: string;
+  storeId?: string;
+  storeLabel?: string;
+  /** Кто из бригады несёт деталь (VIA_STORE) */
+  carrierWorkerId?: string;
+  carrierName?: string;
+  /** Какой шаттл везёт деталь (COURIER) */
+  courierId?: string;
+  courierLabel?: string;
+  /** Через сколько минут деталь у борта */
+  partEtaMin: number;
+  /** Через сколько минут у борта вся бригада */
+  crewEtaMin: number;
+  /** Готовность к работам: max(бригада, деталь), мин */
+  readyEtaMin: number;
+  /** Готовность при другом варианте доставки; null — другого варианта не было */
+  alternativeEtaMin: number | null;
+  /** Деталь у борта */
+  delivered: boolean;
+  /** Почему выбран этот вариант — для диспетчера и журнала */
+  explanation: string;
+  /** Когда план составлен (сим-секунды) */
+  plannedAtSimSec: number;
+  /** План пересмотрен на ходу: освободился шаттл, и он оказался быстрее */
+  replanned?: boolean;
+}
+
 /**
  * Заявка на оперативное техническое обслуживание (ОТО) воздушного судна
  */
 export interface OtoTask {
   /** Уникальный номер заявки (например, "TASK-1042") */
   id: string;
+  /** Деталь со склада ЗИП, без которой работы не начать */
+  part?: TaskPart;
+  /** Как деталь попадает к борту (составляется при назначении бригады) */
+  partPlan?: PartPlan;
   /** ID стоянки ВС */
   standId: string;
   /** Номер стоянки (например, "104") */
