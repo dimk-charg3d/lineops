@@ -725,7 +725,7 @@ export function getSvoPatrolWaypoints(start: { x: number; y: number }, baseId: s
   const startNodeId = best
     ? (allowed.has(best.edge.from) ? best.edge.from : best.edge.to)
     : getClosestSectorNodeId(start.x, start.y, Array.from(allowed));
-  const targetId = pickPatrolTargetId(baseId);
+  const targetId = pickNearbyPatrolTargetId(baseId, startNodeId);
   const nodePath = findDijkstraShortestPath(startNodeId, targetId);
   const graphWaypoints = getWaypointsForNodePath(best?.projected || start, nodePath);
   if (!best) return graphWaypoints;
@@ -745,6 +745,27 @@ const SOUTH_PATROL_TARGETS = [
   'STAND_D12', 'STAND_D14', 'STAND_D18', 'STAND_D24', 'STAND_E38', 'STAND_F45',
   'STAND_201', 'STAND_204', 'WAY_S_WEST', 'WAY_S_MID', 'WAY_S_EAST', 'WAY_AK1'
 ];
+
+/** Сколько ближайших точек обхода рассматривается как следующая */
+const PATROL_NEIGHBOURS = 3;
+
+/**
+ * Следующая точка обхода — одна из ближайших к текущей, а не любая в секторе.
+ * Раньше цель выбиралась случайно по всему сектору: сотрудник то и дело
+ * пересекал перрон из конца в конец, и обход выглядел хаотичной беготнёй.
+ */
+export function pickNearbyPatrolTargetId(baseId: string, fromNodeId: string, rand: () => number = Math.random): string {
+  const pool = NORTH_BASE_IDS.has(baseId) ? NORTH_PATROL_TARGETS : SOUTH_BASE_IDS.has(baseId) ? SOUTH_PATROL_TARGETS : null;
+  const from = NODE_COORD[fromNodeId];
+  if (!pool || !from) return pickPatrolTargetId(baseId);
+  const near = pool
+    .filter(id => id !== fromNodeId && NODE_COORD[id])
+    .map(id => ({ id, d: Math.hypot((NODE_COORD[id].x - from.x) * 40, (NODE_COORD[id].y - from.y) * 28) }))
+    .sort((a, b) => a.d - b.d)
+    .slice(0, PATROL_NEIGHBOURS);
+  if (near.length === 0) return pickPatrolTargetId(baseId);
+  return near[Math.floor(rand() * near.length)].id;
+}
 
 export function pickPatrolTargetId(baseId: string, customStandsList?: Stand[]): string {
   if (NORTH_BASE_IDS.has(baseId)) {
