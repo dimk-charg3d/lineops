@@ -8,6 +8,7 @@
  *   GET  /api/journal      служебные события: входы, подключения (диспетчерская)
  *   GET  /api/commands     журнал команд: кто, когда, что (диспетчерская)
  *   GET  /api/decisions    решения назначения с аудитом; ?task=ID — по вызову
+ *   POST /api/weather/metar погода смены по свежей сводке METAR аэродрома (диспетчерская)
  *   WS   /ws               {t:'auth', token}, затем {t:'cmd', id, cmd} → {t:'ack'};
  *                          сервер присылает {t:'state'} (диспетчерской) или
  *                          {t:'snapshot'} (инженеру)
@@ -56,7 +57,22 @@ function readJson(req) {
  *   publishMs?: number, snapshotMs?: number
  * }} opts
  */
-export function createApp({ store, engineerPin, now = Date.now, secret, createEngine, restoreEngine, publishMs, snapshotMs }) {
+/** Свежая сводка METAR Шереметьево (UUEE) с aviationweather.gov */
+async function fetchMetarUUEE() {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 8000);
+  try {
+    const res = await fetch('https://aviationweather.gov/api/data/metar?ids=UUEE&format=raw', { signal: ctl.signal });
+    if (!res.ok) throw new Error(`metar_http_${res.status}`);
+    const line = (await res.text()).split('\n').map(l => l.trim()).find(l => l.startsWith('METAR') || l.startsWith('SPECI') || l.startsWith('UUEE'));
+    if (!line) throw new Error('metar_empty');
+    return line;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function createApp({ store, engineerPin, now = Date.now, secret, createEngine, restoreEngine, publishMs, snapshotMs, parseMetar, fetchMetar = fetchMetarUUEE }) {
   const tokenSecret = secret || store.secret();
   const hub = new ShiftHost({ store, createEngine, restoreEngine, now, publishMs, snapshotMs });
   const attempts = new Map();
@@ -97,6 +113,20 @@ export function createApp({ store, engineerPin, now = Date.now, secret, createEn
         if (path === '/api/journal') json(res, 200, store.listEvents(q));
         else if (path === '/api/commands') json(res, 200, store.listCommands(q));
         else json(res, 200, store.listDecisions({ ...q, taskId: url.searchParams.get('task') || undefined }));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/weather/metar') {
+        const who = bearer(req);
+        if (!who || (who.role !== ROLES.DISPATCHER && who.role !== ROLES.SHIFT_LEAD)) { json(res, 401, { error: 'unauthorized' }); return; }
+        if (!parseMetar) { json(res, 501, { error: 'not_available' }); return; }
+        let raw;
+        try { raw = await fetchMetar(); } catch (e) { json(res, 502, { error: 'metar_unavailable', detail: String(e?.message || e) }); return; }
+        const w = parseMetar(raw);
+        // «METAR UUEE 141930Z» — источник погоды для журнала и сообщения диспетчеру
+        const stamp = raw.split(/\s+/).slice(0, 3).join(' ');
+        const err = hub.execute(who, { type: 'SET_WEATHER', mode: w.mode, source: stamp });
+        if (err) { json(res, 403, { error: err }); return; }
+        json(res, 200, { raw, mode: w.mode, reason: w.reason, tempC: w.tempC, visibilityM: w.visibilityM });
         return;
       }
       if (req.method === 'POST' && path === '/api/login') {

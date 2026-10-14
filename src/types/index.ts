@@ -67,7 +67,7 @@ export type ThemeMode = 'dark' | 'light';
  * - 'BLIZZARD': Метель/снегопад (скорость авто снижается до 12 км/ч, пешком до 3.5 км/ч)
  * - 'NIGHT': Ночная смена (ночное освещение перрона)
  */
-export type WeatherMode = 'CLEAR' | 'RAIN' | 'BLIZZARD' | 'NIGHT';
+export type WeatherMode = 'CLEAR' | 'RAIN' | 'BLIZZARD' | 'ICE' | 'FOG' | 'NIGHT';
 
 /**
  * Приоритет оперативной заявки на ТО:
