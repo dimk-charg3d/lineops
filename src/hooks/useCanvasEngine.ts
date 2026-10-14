@@ -1475,7 +1475,10 @@ export function useCanvasEngine({
       }
     }
 
-    // UNCONSTRAINED FULL-VIEWPORT WEATHER EFFECTS OVERLAY
+    ctx.restore(); // Restore pan/zoom
+    ctx.restore(); // Restore dpr
+
+    // Погода — поверх всей карты в экранных координатах (после снятия масштаба и сдвига)
     if (weatherMode && weatherMode !== 'CLEAR') {
       ctx.save();
       const w = canvas.width;
@@ -1513,6 +1516,26 @@ export function useCanvasEngine({
           ctx.lineTo(rx - 3, ry + len);
           ctx.stroke();
         }
+      } else if (weatherMode === 'FOG') {
+        // Туман: плотная дымка, к краям гуще, медленно плывёт
+        const drift = Math.sin(now / 4000) * w * 0.05;
+        const fog = ctx.createRadialGradient(w / 2 + drift, h / 2, Math.min(w, h) * 0.15, w / 2 + drift, h / 2, Math.max(w, h) * 0.65);
+        fog.addColorStop(0, 'rgba(203, 213, 225, 0.10)');
+        fog.addColorStop(1, 'rgba(203, 213, 225, 0.42)');
+        ctx.fillStyle = fog;
+        ctx.fillRect(0, 0, w, h);
+      } else if (weatherMode === 'ICE') {
+        // Гололёд: холодный оттенок и редкие блики на покрытии
+        ctx.fillStyle = 'rgba(125, 211, 252, 0.08)';
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = '#e0f2fe';
+        for (let i = 0; i < 40; i++) {
+          const a = (Math.sin(now / 600 + i * 1.7) + 1) / 2;
+          ctx.globalAlpha = a * 0.7;
+          const x = (i * 97.3) % w;
+          const y = (i * 61.7) % h;
+          ctx.fillRect(x, y, 2, 2);
+        }
       } else if (weatherMode === 'NIGHT') {
         const gradient = ctx.createRadialGradient(
           w / 2, h / 2, Math.min(w, h) * 0.3,
@@ -1526,8 +1549,6 @@ export function useCanvasEngine({
       ctx.restore();
     }
 
-    ctx.restore(); // Restore pan/zoom
-    ctx.restore(); // Restore dpr
   }, [panOffset, zoomScale, workersRef, tasksRef, selectedStandId, hoveredNodeId, isDragging, getNodePos, pctToLogical, theme, weatherMode, showMapSublayer, trackedWorkerId, customElements, customConnections, airfieldMode, standPts]);
 
   // NATIVE NON-PASSIVE WHEEL LISTENER (Fixes "Unable to preventDefault inside passive event listener invocation")

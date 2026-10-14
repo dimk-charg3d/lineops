@@ -21,6 +21,7 @@ import { useSimulationEngine } from './hooks';
 import { useEngineerBridge } from './hooks/useEngineerBridge';
 import { useServerAuth } from './hooks/useServerAuth';
 import { useRemoteShift } from './hooks/useRemoteShift';
+import { requestMetarWeather } from './services/serverLink';
 import { ServerLoginModal } from './components/ServerLoginModal';
 import type { ControlTestReport } from './services';
 import { AlgorithmBenchmarkResult } from './services';
@@ -92,6 +93,7 @@ export function App() {
   const serverAuth = useServerAuth();
   const [isLoginOpen, setIsLoginOpen] = useState(false);
   const remoteShift = useRemoteShift(serverAuth.session);
+  const [metarBusy, setMetarBusy] = useState(false);
   const remote = remoteShift.remote;
 
   const [shiftCounts, setShiftCounts] = useState({ b1: 22, b2: 12, catA: 6, vehicles: 20, couriers: 2 });
@@ -114,6 +116,7 @@ export function App() {
     isPaused,
     setIsPaused,
     notificationBanner,
+    showNotification,
     submitTask,
     cancelTask,
     applyShiftConfig,
@@ -358,6 +361,14 @@ export function App() {
         }}
         weatherMode={weatherMode}
         onWeatherChange={setWeatherMode}
+        metarBusy={metarBusy}
+        onMetarWeather={remoteShift.remote && serverAuth.session ? async () => {
+          setMetarBusy(true);
+          const r = await requestMetarWeather(serverAuth.session!);
+          setMetarBusy(false);
+          // При успехе сообщение о погоде приходит от сервера само
+          if (!r.ok) showNotification(r.reason, 5000);
+        } : undefined}
         onOpenAnalytics={() => setIsAnalyticsOpen(true)}
         onOpenTimeline={() => setIsTimelineOpen(true)}
         onOpenShiftConfig={() => setIsShiftModalOpen(true)}

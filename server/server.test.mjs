@@ -6,6 +6,7 @@ import { openStore } from './store.mjs';
 import { createApp } from './app.mjs';
 import { ShiftEngine } from '../src/engine/ShiftEngine';
 import { resetWeatherOverrides } from '../src/services/dijkstra';
+import { parseMetarWeather } from '../src/core/weather';
 
 const mulberry = (seed) => () => {
   seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
@@ -220,12 +221,13 @@ describe('сервер целиком: HTTP и WebSocket', () => {
   beforeEach(() => { vi.spyOn(Math, 'random').mockImplementation(mulberry(8)); });
   afterEach(async () => { vi.restoreAllMocks(); await app?.close(); app = null; resetWeatherOverrides(); });
 
-  const start = async () => {
+  const start = async (fetchMetar = async () => 'METAR UUEE 150300Z 05007MPS 2500 -SN BKN010 M03/M05 Q1012') => {
     const store = openStore();
     store.putUser('dispatcher', hashPassword('pw-d'), 'DISPATCHER');
     app = createApp({
       store, engineerPin: '4321', secret: 'test-secret',
-      createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s), publishMs: 50
+      createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s), publishMs: 50,
+      parseMetar: parseMetarWeather, fetchMetar
     });
     const port = await app.listen(0, '127.0.0.1');
     return { base: `http://127.0.0.1:${port}`, ws: `ws://127.0.0.1:${port}/ws`, store };
@@ -297,5 +299,26 @@ describe('сервер целиком: HTTP и WebSocket', () => {
     expect(last).toBe(429);
     const h = await (await fetch(base + '/lineops/api/health')).json();
     expect(h.shift.workers).toBe(40);
+  });
+
+  it('погода по METAR: только диспетчерская, применяется командой и пишется в журнал', async () => {
+    const { base, store } = await start();
+    expect((await fetch(base + '/api/weather/metar', { method: 'POST' })).status).toBe(401);
+    const tok = (await (await post(base, '/api/login', { login: 'dispatcher', password: 'pw-d' })).json()).token;
+    const res = await fetch(base + '/api/weather/metar', { method: 'POST', headers: { authorization: `Bearer ${tok}` } });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ mode: 'BLIZZARD', tempC: -3 });
+    expect(app.hub.engine.getState().weatherMode).toBe('BLIZZARD');
+    const cmd = store.listCommands({ limit: 5 })[0];
+    expect(cmd).toMatchObject({ type: 'SET_WEATHER', actor: 'dispatcher' });
+    expect(cmd.payload.source).toBe('METAR UUEE 150300Z');
+  });
+
+  it('сводка недоступна — 502, погода не меняется', async () => {
+    const { base } = await start(async () => { throw new Error('offline'); });
+    const tok = (await (await post(base, '/api/login', { login: 'dispatcher', password: 'pw-d' })).json()).token;
+    const res = await fetch(base + '/api/weather/metar', { method: 'POST', headers: { authorization: `Bearer ${tok}` } });
+    expect(res.status).toBe(502);
+    expect(app.hub.engine.getState().weatherMode).toBe('CLEAR');
   });
 });

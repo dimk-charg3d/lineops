@@ -16,8 +16,9 @@ import { ThemeMode, WeatherMode, AirfieldMode, DispatchStat, OtoTask } from '../
 import { SCENARIOS } from './scenarioList';
 import { formatSimClock } from '../utils/time';
 import { Role, ROLE_LABEL, can, deniedReason } from '../core/roles';
+import { WEATHER_ORDER, WEATHER_PROFILES } from '../core/weather';
 import {
-  Sun, Moon, Pause, Play, Users, ChevronDown, BarChart3, PencilRuler, Snowflake, Smartphone, ListChecks, ShieldCheck, GanttChart
+  Sun, Moon, Pause, Play, Users, ChevronDown, BarChart3, PencilRuler, Snowflake, Smartphone, ListChecks, ShieldCheck, GanttChart, CloudSun
 } from 'lucide-react';
 
 interface HeaderProps {
@@ -36,6 +37,9 @@ interface HeaderProps {
   onRunScenario: (scenarioId: string) => void;
   weatherMode: WeatherMode;
   onWeatherChange: (mode: WeatherMode) => void;
+  /** Погода по сводке METAR аэродрома — есть только при работе с сервером */
+  onMetarWeather?: () => void;
+  metarBusy?: boolean;
   onOpenAnalytics: () => void;
   /** Диаграмма Ганта: ожидание, путь и работы по каждой заявке */
   onOpenTimeline?: () => void;
@@ -80,6 +84,8 @@ export const Header: React.FC<HeaderProps> = ({
   onRunScenario,
   weatherMode,
   onWeatherChange,
+  onMetarWeather,
+  metarBusy,
   onOpenAnalytics,
   onOpenTimeline,
   onOpenShiftConfig,
@@ -111,7 +117,7 @@ export const Header: React.FC<HeaderProps> = ({
   const within = dispatchStats.length > 0
     ? Math.round((dispatchStats.filter(s => s.within15).length / dispatchStats.length) * 100)
     : null;
-  const isSnow = weatherMode === 'BLIZZARD';
+  const weather = WEATHER_PROFILES[weatherMode] ?? WEATHER_PROFILES.CLEAR;
 
   return (
     <header
@@ -197,15 +203,32 @@ export const Header: React.FC<HeaderProps> = ({
         )}
       </div>
 
-      <button
-        className={`ui-btn shrink-0 ${isSnow ? 'ui-btn-active' : ''}`}
-        onClick={() => onWeatherChange(isSnow ? 'CLEAR' : 'BLIZZARD')}
-        title={isSnow ? 'Снегопад включен: пешком 3.2 км/ч, авто 12 км/ч. Нажмите, чтобы вернуть ясную погоду' : 'Включить снегопад: скорости падают, время прибытия растет'}
-        aria-pressed={isSnow}
-      >
-        <Snowflake className="w-4 h-4" />
-        <span className="hidden min-[1720px]:inline">Снегопад</span>
-      </button>
+      {/* Погода: меняет скорости и длительность работ, а не только картинку */}
+      <div className="flex items-center gap-1 shrink-0" title={`${weather.label}: ${weather.effect}`}>
+        <div className="relative">
+          <CloudSun className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" style={{ color: weatherMode === 'CLEAR' ? 'var(--text-3)' : 'var(--accent-text)' }} />
+          <select
+            className="ui-input"
+            style={{ width: 'auto', height: 32, paddingLeft: 30, paddingRight: 24 }}
+            value={weatherMode}
+            onChange={e => onWeatherChange(e.target.value as WeatherMode)}
+            aria-label="Погода"
+          >
+            {WEATHER_ORDER.map(m => <option key={m} value={m}>{WEATHER_PROFILES[m].label}</option>)}
+          </select>
+        </div>
+        {onMetarWeather && (
+          <button
+            className="ui-btn ui-btn-sm"
+            style={{ height: 32 }}
+            onClick={onMetarWeather}
+            disabled={metarBusy}
+            title="Взять погоду из свежей сводки METAR Шереметьево (UUEE)"
+          >
+            {metarBusy ? '…' : 'METAR'}
+          </button>
+        )}
+      </div>
 
       {onToggleCoverage && (
         <button
