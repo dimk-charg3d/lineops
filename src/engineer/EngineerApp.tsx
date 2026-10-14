@@ -17,6 +17,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BridgeSnapshot, isSnapshotFresh, openBridgeChannel, parseBridgeMessage } from '../services/engineerBridge';
 import { LinkStatus, ServerLink, Session, WorkerOption, fetchWorkers, login, loadSession, probeServer, saveSession } from '../services/serverLink';
 import { EngineerFeed, selectEngineerView } from '../components/EngineerFeed';
+import { EngineerProfile } from '../components/EngineerProfile';
 import { CrewNotification } from '../types';
 import { formatSimClock } from '../utils/time';
 
@@ -29,18 +30,21 @@ function readInitialWorkerId(): string | null {
 }
 
 const Shell: React.FC<{ title: string; statusText: string; statusOk: boolean; clock?: number; children: React.ReactNode }> = ({ title, statusText, statusOk, clock, children }) => (
-  <div className="h-screen w-screen flex flex-col overflow-hidden" style={{ background: 'var(--surface-2)', color: 'var(--text)' }}>
-    <div className="px-4 pt-3 pb-3 border-b" style={{ borderColor: 'var(--border)', background: 'var(--surface)' }}>
-      <div className="flex items-center gap-2.5">
-        <div className="w-9 h-9 rounded-full flex items-center justify-center text-white text-[12px] font-bold num shrink-0" style={{ background: 'var(--accent)' }}>LO</div>
-        <div className="min-w-0 flex-1">
-          <div className="text-[15px] font-semibold leading-tight">{title}</div>
-          <div className="text-[11.5px]" style={{ color: statusOk ? 'var(--ok)' : 'var(--warn)' }}>{statusText}</div>
+  // На телефоне страница занимает весь экран, на широком мониторе — колонка телефонной ширины
+  <div className="h-screen w-screen flex justify-center overflow-hidden" style={{ background: 'var(--surface-2)', color: 'var(--text)' }}>
+    <div className="w-full max-w-[520px] h-full flex flex-col overflow-hidden md:border-x" style={{ borderColor: 'var(--border)' }}>
+      <div className="px-4 pt-3 pb-3 border-b" style={{ borderColor: 'var(--border)', background: 'var(--surface)' }}>
+        <div className="flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-full flex items-center justify-center text-white text-[12px] font-bold num shrink-0" style={{ background: 'var(--accent)' }}>LO</div>
+          <div className="min-w-0 flex-1">
+            <div className="text-[15px] font-semibold leading-tight">{title}</div>
+            <div className="text-[11.5px]" style={{ color: statusOk ? 'var(--ok)' : 'var(--warn)' }}>{statusText}</div>
+          </div>
+          {clock !== undefined && <span className="num text-[12px]" style={{ color: 'var(--text-3)' }}>{formatSimClock(clock)}</span>}
         </div>
-        {clock !== undefined && <span className="num text-[12px]" style={{ color: 'var(--text-3)' }}>{formatSimClock(clock)}</span>}
       </div>
+      {children}
     </div>
-    {children}
   </div>
 );
 
@@ -176,6 +180,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
       statusOk={online}
       clock={snapshot?.simClockSec}
     >
+      {view?.worker && <EngineerProfile worker={view.worker} />}
       {view?.worker ? (
         <EngineerFeed
           worker={view.worker}
@@ -273,6 +278,7 @@ const TabEngineer: React.FC = () => {
         </div>
       )}
 
+      {view?.worker && <EngineerProfile worker={view.worker} />}
       {view?.worker ? (
         <EngineerFeed
           worker={view.worker}

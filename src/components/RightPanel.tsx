@@ -22,7 +22,9 @@ import { DEFECT_TYPES, CrewRequirement } from '../constants';
 import { buildPredictiveLoadInsights, getVehiclePool } from '../services';
 import { calculateTaskTransitProgressPct, formatCompletedTaskDuration } from '../utils';
 import { formatSimClock } from '../utils/time';
-import { ChevronDown, Send, MessageSquare, X, Car, Footprints, AlertTriangle, CheckCircle2, Pencil, UserMinus } from 'lucide-react';
+import { WORKER_STATUS, CATEGORY_NAME } from '../utils/workerStatus';
+import { phoneFor, employeePageUrl } from '../utils/contact';
+import { ChevronDown, Send, MessageSquare, X, Car, Footprints, AlertTriangle, CheckCircle2, Pencil, UserMinus, ExternalLink } from 'lucide-react';
 
 export type PanelTab = 'CALLS' | 'NEW' | 'SHIFT';
 
@@ -58,20 +60,6 @@ const PRIORITY_LABEL: Record<TaskPriority, string> = { AOG: 'AOG', URGENT: 'Ср
 const PRIORITY_TAG: Record<TaskPriority, string> = { AOG: 'ui-tag-danger', URGENT: 'ui-tag-warn', ROUTINE: '' };
 const PRIORITY_RANK: Record<TaskPriority, number> = { AOG: 0, URGENT: 1, ROUTINE: 2 };
 
-const CATEGORY_NAME: Record<CategoryCode, string> = {
-  B1: 'планер и двигатели',
-  B2: 'авионика',
-  A: 'линейный техник'
-};
-
-const WORKER_STATUS: Record<Worker['status'], { label: string; color: string }> = {
-  FREE_STATIONARY: { label: 'Свободен, на базе', color: 'var(--ok)' },
-  FREE_PATROLLING: { label: 'Свободен, на перроне', color: 'var(--ok)' },
-  BOARDING_VEHICLE: { label: 'Садится в машину', color: 'var(--accent)' },
-  IN_TRANSIT: { label: 'В пути на вызов', color: 'var(--accent)' },
-  WORKING_ON_SITE: { label: 'Работает на борту', color: 'var(--warn)' },
-  RETURNING_TO_BASE: { label: 'Возвращается', color: 'var(--text-3)' }
-};
 
 const shortStand = (label: string) => label.replace(/^Стоянка\s*/i, '');
 const shortAircraft = (type: string) => type.split(' (')[0];
@@ -555,7 +543,19 @@ export const RightPanel = React.memo<RightPanelProps>(({
                   <div className="text-[11.5px] truncate" style={{ color: 'var(--text-3)' }}>
                     {st.label}{task ? ` · стоянка ${shortStand(task.standLabel)}` : ''}
                   </div>
+                  <div className="num text-[11px] truncate" style={{ color: 'var(--text-3)' }}>{phoneFor(w.id)}</div>
                 </div>
+                <a
+                  className="ui-btn ui-btn-sm ui-btn-icon"
+                  style={{ width: 28 }}
+                  href={employeePageUrl(w.id)}
+                  target="_blank"
+                  rel="noopener"
+                  title="Личная страница сотрудника: уведомления, профиль, допуски. Ссылку можно открыть на телефоне"
+                  aria-label={`Страница сотрудника: ${w.name}`}
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
                 <button className="ui-btn ui-btn-sm ui-btn-icon" style={{ width: 28 }} onClick={() => onOpenPhone(w.id)} title="Телефон сотрудника" aria-label={`Телефон: ${w.name}`}>
                   <MessageSquare className="w-3.5 h-3.5" />
                 </button>
