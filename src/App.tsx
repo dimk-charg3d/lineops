@@ -31,6 +31,7 @@ import {
   EngineerPhone,
   SlaConfirmModal,
   ShiftConfigModal,
+  TimelineModal,
   AnalyticsModal,
   WorkerEditModal,
   LocationBuilderWorkspace,
@@ -48,6 +49,7 @@ export function App() {
   const [panelTab, setPanelTab] = useState<PanelTab>('CALLS');
 
   const [isAnalyticsOpen, setIsAnalyticsOpen] = useState(false);
+  const [isTimelineOpen, setIsTimelineOpen] = useState(false);
   const [isShiftModalOpen, setIsShiftModalOpen] = useState(false);
   const [isLocationBuilderOpen, setIsLocationBuilderOpen] = useState(false);
   const [editingWorker, setEditingWorker] = useState<Worker | null>(null);
@@ -123,7 +125,9 @@ export function App() {
     crewNotifications,
     respondToNotification,
     unassignWorker,
-    setManualAckWorkerIds
+    setManualAckWorkerIds,
+    archivedTasks,
+    allHistoricalTasks
   } = useSimulationEngine(customElements, customConnections, airfieldMode);
 
   // Выбранная стоянка должна существовать на текущем аэродроме
@@ -282,6 +286,17 @@ export function App() {
         theme={theme}
       />
 
+      <TimelineModal
+        isOpen={isTimelineOpen}
+        onClose={() => setIsTimelineOpen(false)}
+        tasks={tasks}
+        archivedTasks={allHistoricalTasks.length > 0 ? allHistoricalTasks : archivedTasks}
+        workers={workers}
+        theme={theme}
+        simClockSec={simClockSec}
+        stands={activeStands}
+      />
+
       <AnalyticsModal
         isOpen={isAnalyticsOpen}
         onClose={() => setIsAnalyticsOpen(false)}
@@ -326,6 +341,7 @@ export function App() {
         weatherMode={weatherMode}
         onWeatherChange={setWeatherMode}
         onOpenAnalytics={() => setIsAnalyticsOpen(true)}
+        onOpenTimeline={() => setIsTimelineOpen(true)}
         onOpenShiftConfig={() => setIsShiftModalOpen(true)}
         role={role}
         onRoleChange={handleRoleChange}
