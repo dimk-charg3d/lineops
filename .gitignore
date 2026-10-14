@@ -38,3 +38,6 @@ __pycache__/
 
 # База сервера
 data/
+
+# Собранное ядро для сервера (npm run build:engine)
+server/build/

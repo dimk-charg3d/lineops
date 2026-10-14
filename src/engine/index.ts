@@ -1,0 +1,6 @@
+/**
+ * Точка входа ядра для сервера: собирается в server/build/engine.mjs
+ * (npm run build:engine) и не тянет React и DOM.
+ */
+export { ShiftEngine, NO_REPLY_TIMEOUT_SEC, SCENARIO_NAMES } from './ShiftEngine';
+export type { EngineCommand, EngineCommandType, EngineEvent, EngineState, EngineSnapshot } from './ShiftEngine';

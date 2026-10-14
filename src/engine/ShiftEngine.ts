@@ -108,6 +108,9 @@ export interface EngineState {
   vehiclePool: VehicleParking[];
   /** Действующие скорости (погода) — по той же причине */
   weatherSpeeds: ReturnType<typeof getWeatherSpeeds>;
+  /** Схема своего полигона: диспетчерская на сервере видит ту же карту */
+  customElements: AirportElement[];
+  customConnections: AirportConnection[];
 }
 
 interface AirfieldSnapshot {
@@ -251,7 +254,9 @@ export class ShiftEngine {
       manualAckWorkerIds: [...this.manualAck],
       shiftCounts: this.shiftCounts,
       vehiclePool: getVehiclePool(),
-      weatherSpeeds: getWeatherSpeeds()
+      weatherSpeeds: getWeatherSpeeds(),
+      customElements: this.customElements,
+      customConnections: this.customConnections
     };
   }
 

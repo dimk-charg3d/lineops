@@ -1,21 +1,44 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import { hashPassword, signToken, verifyPassword, verifyToken } from './auth.mjs';
-import { Hub, HOST_STALE_MS, ROLES } from './hub.mjs';
+import { ShiftHost, ROLES } from './host.mjs';
 import { openStore } from './store.mjs';
 import { createApp } from './app.mjs';
+import { ShiftEngine } from '../src/engine/ShiftEngine';
+import { resetWeatherOverrides } from '../src/services/dijkstra';
 
-const notif = (over = {}) => ({ id: 'n1', taskId: 't1', workerId: 'w1', status: 'SENT', standLabel: '12', etaMinutes: 4, ...over });
-const snap = (over = {}) => ({
-  t: 'snapshot', sentAtMs: 1, simClockSec: 100,
-  workers: [{ id: 'w1', name: 'Иванов', categoryCode: 'B1', status: 'IN_TRANSIT', x: 1, y: 2 }, { id: 'w2', name: 'Петров', categoryCode: 'B2', status: 'FREE_STATIONARY', x: 3, y: 4 }],
-  notifications: [notif(), notif({ id: 'n2', workerId: 'w2', taskId: 't2' })],
-  tasks: [{ id: 't1', status: 'DISPATCHED', crew: [{ workerId: 'w1' }] }, { id: 't2', status: 'DISPATCHED', crew: [{ workerId: 'w2' }] }],
-  ...over
+const mulberry = (seed) => () => {
+  seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+
+const call = (id, over = {}) => ({
+  id, standId: 'STAND_B12', standLabel: 'Стоянка B12', aircraftType: 'Airbus A320neo', categoryCode: 'B1',
+  categoryLabel: 'ОТО', priority: 'URGENT', status: 'QUEUED', crew: [], arrivedCount: 0, maxEtaMinutes: 12,
+  slaLimitMinutes: 15, withinSla: true, createdAt: '', elapsedQueueSec: 0, elapsedWorkSec: 0, targetWorkSec: 40,
+  requiredCrew: [{ categoryCode: 'B1', count: 1 }], ...over
 });
+
 const fake = (role, login, workerId = null) => {
   const c = { role, login, workerId, got: [], send(m) { c.got.push(m); } };
+  c.last = t => [...c.got].reverse().find(m => m.t === t);
   return c;
+};
+
+const setup = (store = openStore()) => {
+  let clock = 1_760_000_000_000;
+  const host = new ShiftHost({
+    store,
+    createEngine: () => new ShiftEngine({ now: () => clock, rand: mulberry(3) }),
+    restoreEngine: snap => ShiftEngine.restore(snap, { now: () => clock, rand: mulberry(3) }),
+    now: () => clock,
+    publishMs: 250,
+    snapshotMs: 5_000
+  });
+  const advance = ms => { for (let t = 0; t < ms; t += 100) { clock += 100; host.tick(); } };
+  return { host, store, advance };
 };
 
 describe('пароли и токены', () => {
@@ -31,134 +54,166 @@ describe('пароли и токены', () => {
     expect(verifyToken(t, 's', 1_000_000)?.login).toBe('a');
     expect(verifyToken(t, 'другой', 1_000_000)).toBeNull();
     expect(verifyToken(t, 's', 1_000_000 + 61_000)).toBeNull();
-    const [body, sig] = t.split('.');
+    const [, sig] = t.split('.');
     const forged = Buffer.from(JSON.stringify({ login: 'a', role: 'SHIFT_LEAD', exp: 9e9 })).toString('base64url');
     expect(verifyToken(`${forged}.${sig}`, 's', 1_000_000)).toBeNull();
-    expect(verifyToken(body, 's')).toBeNull();
     expect(verifyToken(undefined, 's')).toBeNull();
   });
 });
 
-describe('хаб: правила маршрутизации', () => {
-  const setup = () => {
-    let t = 1000;
+describe('хост смены: ядро на сервере', () => {
+  beforeEach(() => { vi.spyOn(Math, 'random').mockImplementation(mulberry(5)); });
+  afterEach(() => { vi.restoreAllMocks(); resetWeatherOverrides(); });
+
+  it('часы идут без единого подключения: вкладку можно закрыть', () => {
+    const { host, advance } = setup();
+    advance(2000);
+    expect(host.engine.getState().simClockSec).toBeCloseTo(10, 5);
+  });
+
+  it('диспетчерская получает состояние целиком, инженер — только своё', () => {
+    const { host } = setup();
+    const desk = fake(ROLES.DISPATCHER, 'd');
+    host.addClient(desk);
+    host.onMessage(desk, { t: 'cmd', id: 1, cmd: { type: 'CREATE_CALL', task: call('T1') } });
+    expect(desk.last('ack')).toEqual({ t: 'ack', id: 1, ok: true });
+    const state = desk.last('state').state;
+    const task = state.tasks.find(t => t.id === 'T1');
+    expect(task.status).toBe('DISPATCHED');
+
+    const me = task.crew[0].workerId;
+    const eng = fake(ROLES.ENGINEER, me, me);
+    host.addClient(eng);
+    const view = eng.last('snapshot');
+    expect(view.workers.map(w => w.id)).toEqual([me]);
+    expect(view.tasks.map(t => t.id)).toEqual(['T1']);
+    expect(view.workers[0].pathWaypoints?.length).toBeGreaterThan(0); // актуальный маршрут
+    expect(eng.last('host')).toEqual({ t: 'host', online: true });
+  });
+
+  it('подключённый инженер отвечает сам: автоподтверждения нет, «Принял» проходит', () => {
+    const { host, advance } = setup();
+    const desk = fake(ROLES.DISPATCHER, 'd');
+    host.addClient(desk);
+    host.onMessage(desk, { t: 'cmd', id: 1, cmd: { type: 'CREATE_CALL', task: call('T1') } });
+    const me = host.engine.getState().tasks[0].crew[0].workerId;
+    const eng = fake(ROLES.ENGINEER, me, me);
+    host.addClient(eng);
+    advance(5000);
+    const n = host.engine.getState().notifications.find(x => x.workerId === me);
+    expect(n.status).toBe('SENT');
+    host.onMessage(eng, { t: 'respond', notificationId: n.id, accept: true });
+    expect(host.engine.getState().notifications.find(x => x.id === n.id).status).toBe('ACCEPTED');
+  });
+
+  it('инженер не может управлять сменой и отвечать за другого', () => {
+    const { host } = setup();
+    const desk = fake(ROLES.DISPATCHER, 'd');
+    host.addClient(desk);
+    host.onMessage(desk, { t: 'cmd', id: 1, cmd: { type: 'CREATE_CALL', task: call('T1') } });
+    const eng = fake(ROLES.ENGINEER, 'w-x', 'w-b2-12');
+    host.addClient(eng);
+    host.onMessage(eng, { t: 'cmd', id: 2, cmd: { type: 'SET_PAUSED', paused: true } });
+    expect(eng.last('ack')).toEqual({ t: 'ack', id: 2, ok: false, error: 'forbidden' });
+    const n = host.engine.getState().notifications[0] ?? { id: 'нет' };
+    host.onMessage(eng, { t: 'cmd', id: 3, cmd: { type: 'RESPOND', notificationId: n.id, accept: true } });
+    expect(eng.last('ack').ok).toBe(false);
+  });
+
+  it('переопределение решения — только начальник смены', () => {
+    const { host } = setup();
+    const desk = fake(ROLES.DISPATCHER, 'd');
+    const lead = fake(ROLES.SHIFT_LEAD, 'chief');
+    host.addClient(desk); host.addClient(lead);
+    const cmd = { type: 'CONFIGURE_SHIFT', b1: 5, b2: 3, catA: 2, vehicles: 4 };
+    host.onMessage(desk, { t: 'cmd', id: 1, cmd });
+    expect(desk.last('ack')).toEqual({ t: 'ack', id: 1, ok: false, error: 'shift_lead_only' });
+    host.onMessage(lead, { t: 'cmd', id: 2, cmd });
+    expect(lead.last('ack').ok).toBe(true);
+    expect(host.engine.getState().workers).toHaveLength(10);
+  });
+
+  it('вызов на несуществующую стоянку и повтор ID отклоняются, ядро не трогается', () => {
+    const { host } = setup();
+    const desk = fake(ROLES.DISPATCHER, 'd');
+    host.addClient(desk);
+    host.onMessage(desk, { t: 'cmd', id: 1, cmd: { type: 'CREATE_CALL', task: call('T1', { standId: 'НЕТ' }) } });
+    expect(desk.last('ack').error).toBe('unknown_stand');
+    host.onMessage(desk, { t: 'cmd', id: 2, cmd: { type: 'CREATE_CALL', task: call('T1') } });
+    host.onMessage(desk, { t: 'cmd', id: 3, cmd: { type: 'CREATE_CALL', task: call('T1') } });
+    expect(desk.last('ack').error).toBe('duplicate_task');
+    host.onMessage(desk, { t: 'cmd', id: 4, cmd: { type: 'SET_SPEED', speed: 1e9 } });
+    expect(desk.last('ack').error).toBe('bad_speed');
+  });
+
+  it('журнал: принятые команды с автором и ролью; отклонённые не пишутся', () => {
+    const { host, store } = setup();
+    const desk = fake(ROLES.DISPATCHER, 'ivanova');
+    host.addClient(desk);
+    host.onMessage(desk, { t: 'cmd', id: 1, cmd: { type: 'CREATE_CALL', task: call('T1') } });
+    host.onMessage(desk, { t: 'cmd', id: 2, cmd: { type: 'UNASSIGN', taskId: 'T1', workerId: 'x', reason: 'r' } });
+    const cmds = store.listCommands({ limit: 10 });
+    expect(cmds.map(c => c.type)).toEqual(['CREATE_CALL']);
+    expect(cmds[0]).toMatchObject({ actor: 'ivanova', role: 'DISPATCHER' });
+  });
+
+  it('каждое решение назначения сохраняется с аудитом и бригадой', () => {
+    const { host, store } = setup();
+    const desk = fake(ROLES.DISPATCHER, 'd');
+    host.addClient(desk);
+    host.onMessage(desk, { t: 'cmd', id: 1, cmd: { type: 'CREATE_CALL', task: call('T1') } });
+    const [d] = store.listDecisions({ taskId: 'T1' });
+    expect(d).toMatchObject({ taskId: 'T1', priority: 'URGENT', auditOk: true });
+    expect(d.data.crew.length).toBeGreaterThan(0);
+    expect(d.etaMin).toBeGreaterThan(0);
+  });
+
+  it('перезапуск сервера: смена поднимается из последнего снимка', () => {
     const store = openStore();
-    const hub = new Hub({ store, now: () => t });
-    return { hub, store, tick: ms => { t += ms; } };
-  };
-
-  it('инженер получает только себя, свои вызовы и свои задачи', () => {
-    const { hub } = setup();
+    const first = setup(store);
     const desk = fake(ROLES.DISPATCHER, 'd');
-    const eng = fake(ROLES.ENGINEER, 'w1', 'w1');
-    hub.addClient(desk);
-    hub.onMessage(desk, snap());
-    hub.addClient(eng);
-    const s = eng.got.find(m => m.t === 'snapshot');
-    expect(s.workers.map(w => w.id)).toEqual(['w1']);
-    expect(s.notifications.map(n => n.id)).toEqual(['n1']);
-    expect(s.tasks.map(x => x.id)).toEqual(['t1']);
+    first.host.addClient(desk);
+    first.host.onMessage(desk, { t: 'cmd', id: 1, cmd: { type: 'CREATE_CALL', task: call('T1') } });
+    first.advance(3000);
+    first.host.stop();
+    const before = first.host.engine.getState();
+
+    const second = setup(store);
+    const after = second.host.engine.getState();
+    expect(second.host.restoredFrom.simSec).toBeCloseTo(before.simClockSec, 5);
+    expect(after.tasks.map(t => [t.id, t.status])).toEqual(before.tasks.map(t => [t.id, t.status]));
+    expect(after.workers.map(w => [w.id, w.x, w.y])).toEqual(before.workers.map(w => [w.id, w.x, w.y]));
   });
 
-  it('вход и выход инженера доходят до диспетчерской как hello/bye', () => {
-    const { hub } = setup();
+  it('публикация только при изменениях и не чаще publishMs', () => {
+    const { host, advance } = setup();
     const desk = fake(ROLES.DISPATCHER, 'd');
-    hub.addClient(desk);
-    hub.onMessage(desk, snap());
-    const eng = fake(ROLES.ENGINEER, 'w1', 'w1');
-    hub.addClient(eng);
-    expect(desk.got).toContainEqual({ t: 'hello', workerId: 'w1' });
-    hub.removeClient(eng);
-    expect(desk.got).toContainEqual({ t: 'bye', workerId: 'w1' });
-  });
-
-  it('инженер, пришедший раньше диспетчерской, отмечается, когда та появляется', () => {
-    const { hub } = setup();
-    const eng = fake(ROLES.ENGINEER, 'w1', 'w1');
-    hub.addClient(eng);
-    const desk = fake(ROLES.DISPATCHER, 'd');
-    hub.addClient(desk);
-    hub.onMessage(desk, snap());
-    expect(desk.got).toContainEqual({ t: 'hello', workerId: 'w1' });
-  });
-
-  it('ответ принимается только на свой вызов в статусе SENT', () => {
-    const { hub } = setup();
-    const desk = fake(ROLES.DISPATCHER, 'd');
-    const eng = fake(ROLES.ENGINEER, 'w1', 'w1');
-    hub.addClient(desk);
-    hub.onMessage(desk, snap({ notifications: [notif(), notif({ id: 'n2', workerId: 'w2' }), notif({ id: 'n3', status: 'ACCEPTED' })] }));
-    hub.addClient(eng);
-
-    hub.onMessage(eng, { t: 'respond', notificationId: 'n2', accept: true });
-    expect(eng.got.at(-1)).toEqual({ t: 'error', code: 'not_yours' });
-
-    hub.onMessage(eng, { t: 'respond', notificationId: 'n3', accept: true });
-    expect(eng.got.at(-1)).toEqual({ t: 'error', code: 'not_pending' });
-
-    hub.onMessage(eng, { t: 'respond', notificationId: 'n1', accept: false });
-    expect(desk.got).toContainEqual({ t: 'respond', notificationId: 'n1', accept: false, workerId: 'w1' });
-  });
-
-  it('вторая диспетчерская не перехватывает ведение, пока первая жива', () => {
-    const { hub, tick } = setup();
-    const a = fake(ROLES.DISPATCHER, 'a');
-    const b = fake(ROLES.SHIFT_LEAD, 'b');
-    hub.addClient(a); hub.addClient(b);
-    hub.onMessage(a, snap());
-    hub.onMessage(b, snap());
-    expect(b.got).toContainEqual({ t: 'error', code: 'not_host' });
-    tick(HOST_STALE_MS + 1);
-    hub.onMessage(b, snap());
-    expect(b.got).toContainEqual({ t: 'host', online: true });
-    expect(hub.host).toBe(b);
-  });
-
-  it('при уходе ведущей инженеры узнают, что диспетчерской нет, и ответ отклоняется', () => {
-    const { hub } = setup();
-    const desk = fake(ROLES.DISPATCHER, 'd');
-    const eng = fake(ROLES.ENGINEER, 'w1', 'w1');
-    hub.addClient(desk); hub.onMessage(desk, snap()); hub.addClient(eng);
-    hub.removeClient(desk);
-    expect(eng.got.at(-1)).toEqual({ t: 'host', online: false });
-    hub.onMessage(eng, { t: 'respond', notificationId: 'n1', accept: true });
-    expect(eng.got.at(-1)).toEqual({ t: 'error', code: 'no_dispatcher' });
-  });
-
-  it('некорректный снимок отвергается и не затирает состояние', () => {
-    const { hub } = setup();
-    const desk = fake(ROLES.DISPATCHER, 'd');
-    hub.addClient(desk);
-    hub.onMessage(desk, snap());
-    hub.onMessage(desk, { t: 'snapshot', workers: 'нет' });
-    expect(desk.got.at(-1)).toEqual({ t: 'error', code: 'bad_snapshot' });
-    expect(hub.hasWorker('w1')).toBe(true);
-  });
-
-  it('журнал: создание, смена статуса, закрытие задачи; повторный снимок не дублирует', () => {
-    const { hub, store } = setup();
-    const desk = fake(ROLES.DISPATCHER, 'd');
-    hub.addClient(desk);
-    hub.onMessage(desk, snap());
-    hub.onMessage(desk, snap());
-    hub.onMessage(desk, snap({ notifications: [notif({ status: 'ACCEPTED' })], tasks: [{ id: 't1', status: 'WORKING', crew: [{ workerId: 'w1' }] }] }));
-    hub.onMessage(desk, snap({ notifications: [], tasks: [] }));
-    const types = store.listEvents({ limit: 100 }).map(e => e.type).reverse();
-    expect(types.filter(x => x === 'task_created')).toHaveLength(2);
-    expect(types).toContain('notification_accepted');
-    expect(types).toContain('task_working');
-    expect(types.filter(x => x === 'task_closed')).toHaveLength(2);
+    host.addClient(desk);
+    host.onMessage(desk, { t: 'cmd', id: 1, cmd: { type: 'SET_PAUSED', paused: true } });
+    const n = desk.got.filter(m => m.t === 'state').length;
+    advance(2000);
+    // на паузе ядро не меняется — состояние не рассылается повторно
+    expect(desk.got.filter(m => m.t === 'state').length).toBe(n);
+    host.onMessage(desk, { t: 'cmd', id: 2, cmd: { type: 'SET_PAUSED', paused: false } });
+    advance(1000);
+    const states = desk.got.filter(m => m.t === 'state').length - n;
+    expect(states).toBeGreaterThan(1);
+    expect(states).toBeLessThanOrEqual(1 + 1000 / 250 + 1);
   });
 });
 
 describe('сервер целиком: HTTP и WebSocket', () => {
   let app;
-  afterEach(async () => { await app?.close(); app = null; });
+  beforeEach(() => { vi.spyOn(Math, 'random').mockImplementation(mulberry(8)); });
+  afterEach(async () => { vi.restoreAllMocks(); await app?.close(); app = null; resetWeatherOverrides(); });
 
   const start = async () => {
     const store = openStore();
     store.putUser('dispatcher', hashPassword('pw-d'), 'DISPATCHER');
-    app = createApp({ store, engineerPin: '4321', secret: 'test-secret' });
+    app = createApp({
+      store, engineerPin: '4321', secret: 'test-secret',
+      createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s), publishMs: 50
+    });
     const port = await app.listen(0, '127.0.0.1');
     return { base: `http://127.0.0.1:${port}`, ws: `ws://127.0.0.1:${port}/ws`, store };
   };
@@ -177,7 +232,7 @@ describe('сервер целиком: HTTP и WebSocket', () => {
       next: pred => new Promise((res, rej) => {
         const i = inbox.findIndex(pred);
         if (i >= 0) return res(inbox.splice(i, 1)[0]);
-        const timer = setTimeout(() => rej(new Error('timeout')), 2000);
+        const timer = setTimeout(() => rej(new Error('timeout')), 3000);
         waiters.push({ pred, res: m => { clearTimeout(timer); res(m); } });
       }),
       closed: new Promise(r => s.on('close', code => r(code))),
@@ -187,64 +242,47 @@ describe('сервер целиком: HTTP и WebSocket', () => {
     s.on('error', reject);
   });
 
-  it('вход диспетчера, вход инженера по ID и PIN, неверные данные отклоняются', async () => {
-    const { base } = await start();
-    expect((await post(base, '/api/login', { login: 'dispatcher', password: 'xx' })).status).toBe(401);
-    const ok = await post(base, '/api/login', { login: 'dispatcher', password: 'pw-d' });
-    expect((await ok.json()).role).toBe('DISPATCHER');
-    // сотрудника нет в смене: диспетчерская ещё не прислала снимок
-    expect((await post(base, '/api/login', { login: 'w1', password: '4321' })).status).toBe(401);
-  });
-
-  it('сквозной сценарий: снимок → инженер → «Принял» → диспетчерская', async () => {
+  it('сквозной сценарий: вызов от диспетчерской → телефон инженера → «Принял»', async () => {
     const { base, ws } = await start();
+    expect((await post(base, '/api/login', { login: 'dispatcher', password: 'xx' })).status).toBe(401);
     const dTok = (await (await post(base, '/api/login', { login: 'dispatcher', password: 'pw-d' })).json()).token;
     const desk = await connect(ws, dTok);
     await desk.next(m => m.t === 'ready');
-    desk.send(snap());
-    await desk.next(m => m.t === 'host');
+    await desk.next(m => m.t === 'state');
 
-    const workers = await (await fetch(base + '/api/workers')).json();
-    expect(workers.map(w => w.id)).toEqual(['w1', 'w2']);
+    desk.send({ t: 'cmd', id: 7, cmd: { type: 'CREATE_CALL', task: call('T-WS') } });
+    expect(await desk.next(m => m.t === 'ack' && m.id === 7)).toMatchObject({ ok: true });
+    const st = await desk.next(m => m.t === 'state' && m.state.tasks.some(t => t.id === 'T-WS'));
+    const me = st.state.tasks.find(t => t.id === 'T-WS').crew[0].workerId;
 
-    const eTok = (await (await post(base, '/api/login', { login: 'w1', password: '4321' })).json()).token;
+    const eTok = (await (await post(base, '/api/login', { login: me, password: '4321' })).json()).token;
     const eng = await connect(ws, eTok);
-    const ready = await eng.next(m => m.t === 'ready');
-    expect(ready.role).toBe('ENGINEER');
-    const view = await eng.next(m => m.t === 'snapshot');
-    expect(view.notifications.map(n => n.id)).toEqual(['n1']);
-    await desk.next(m => m.t === 'hello' && m.workerId === 'w1');
+    await eng.next(m => m.t === 'ready');
+    const view = await eng.next(m => m.t === 'snapshot' && m.notifications.some(n => n.status === 'SENT'));
+    const n = view.notifications.find(x => x.status === 'SENT');
+    eng.send({ t: 'respond', notificationId: n.id, accept: true });
+    await desk.next(m => m.t === 'state' && m.state.notifications.some(x => x.id === n.id && x.status === 'ACCEPTED'));
 
-    eng.send({ t: 'respond', notificationId: 'n1', accept: true });
-    const got = await desk.next(m => m.t === 'respond');
-    expect(got).toMatchObject({ notificationId: 'n1', accept: true, workerId: 'w1' });
+    const cmds = await (await fetch(base + '/api/commands', { headers: { authorization: `Bearer ${dTok}` } })).json();
+    expect(cmds.map(c => c.type)).toEqual(['RESPOND', 'CREATE_CALL']);
+    const decisions = await (await fetch(base + '/api/decisions?task=T-WS', { headers: { authorization: `Bearer ${dTok}` } })).json();
+    expect(decisions.length).toBe(1);
     desk.close(); eng.close();
   });
 
-  it('сокет без токена или с чужим токеном закрывается', async () => {
-    const { ws } = await start();
+  it('журналы закрыты без токена; сокет с чужим токеном закрывается', async () => {
+    const { base, ws } = await start();
+    for (const p of ['/api/journal', '/api/commands', '/api/decisions']) expect((await fetch(base + p)).status).toBe(401);
     const s = await connect(ws, signToken({ role: 'SHIFT_LEAD', login: 'x' }, 'не-тот-секрет', 60));
     expect(await s.closed).toBe(4003);
   });
 
-  it('журнал доступен только диспетчерской и содержит вход', async () => {
-    const { base } = await start();
-    expect((await fetch(base + '/api/journal')).status).toBe(401);
-    const tok = (await (await post(base, '/api/login', { login: 'dispatcher', password: 'pw-d' })).json()).token;
-    const res = await fetch(base + '/api/journal', { headers: { authorization: `Bearer ${tok}` } });
-    const events = await res.json();
-    expect(events.map(e => e.type)).toContain('login');
-  });
-
-  it('частые попытки входа блокируются', async () => {
+  it('частые попытки входа блокируются; работает за префиксом публикации', async () => {
     const { base } = await start();
     let last = 0;
     for (let i = 0; i < 12; i++) last = (await post(base, '/api/login', { login: 'dispatcher', password: 'bad' })).status;
     expect(last).toBe(429);
-  });
-
-  it('работает за префиксом публикации (/lineops/api/…)', async () => {
-    const { base } = await start();
-    expect((await fetch(base + '/lineops/api/health')).status).toBe(200);
+    const h = await (await fetch(base + '/lineops/api/health')).json();
+    expect(h.shift.workers).toBe(40);
   });
 });

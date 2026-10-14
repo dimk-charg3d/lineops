@@ -21,7 +21,12 @@ FROM deps AS build
 COPY . .
 RUN npm run build
 
-# ── сервер: вход, журнал смены, вызовы на телефоны инженеров ─────────────────
+# ── ядро смены для сервера: тот же TypeScript, что в браузере, одним модулем ──
+FROM deps AS engine
+COPY . .
+RUN npm run build:engine
+
+# ── сервер: смена, журнал команд и решений, снимки, вход, телефоны инженеров ──
 # docker build --target api -t lineops-api .
 FROM node:24-alpine AS api
 WORKDIR /app
@@ -30,6 +35,7 @@ ENV NODE_ENV=production LINEOPS_DB=/data/lineops.db
 COPY server/package.json server/package-lock.json ./server/
 RUN cd server && npm ci --omit=dev --no-audit --no-fund
 COPY server ./server
+COPY --from=engine /app/server/build ./server/build
 RUN mkdir -p /data && chown node:node /data
 USER node
 VOLUME /data
