@@ -1286,7 +1286,18 @@ export function useCanvasEngine({
     const smoothK = 1 - Math.exp(-dtSec * 8);
     const smooth = workerSmoothRef.current;
     const alive = new Set<string>();
+    // Свободные на базе собираются в одну плашку со счётом по категориям:
+    // десятки кружков поверх значка базы не читаются
+    const baseGroups = new Map<string, { x: number; y: number; counts: Record<string, number> }>();
     workers.forEach(worker => {
+      if (worker.status === 'FREE_STATIONARY' && worker.id !== trackedWorkerId) {
+        const g = baseGroups.get(worker.baseId) ?? { x: worker.x, y: worker.y, counts: {} };
+        g.counts[worker.categoryCode] = (g.counts[worker.categoryCode] ?? 0) + 1;
+        baseGroups.set(worker.baseId, g);
+        alive.add(worker.id);
+        smooth.delete(worker.id);
+        return;
+      }
       const hash = parseInt(worker.id.replace(/\D/g, '')) || 0;
       const target = workerClusterPos(worker, hash, clusterIdx, customElements);
       const prev = smooth.get(worker.id);
@@ -1451,6 +1462,33 @@ export function useCanvasEngine({
       ctx.restore();
     });
     for (const id of smooth.keys()) if (!alive.has(id)) smooth.delete(id);
+
+    // Плашки баз: «B1 6 · B2 3 · A 2» под значком базы
+    for (const g of baseGroups.values()) {
+      const parts = (['B1', 'B2', 'A'] as const).filter(c => g.counts[c]).map(c => `${c} ${g.counts[c]}`);
+      if (parts.length === 0) continue;
+      const below = dropBelowLabel(g.x, g.y, standPts);
+      const p0 = pctToLogical(g.x, g.y + (below || 2.4));
+      const k = Math.max(0.75, Math.min(1.8, 1.1 / zs));
+      ctx.save();
+      ctx.translate(p0.x, p0.y);
+      ctx.scale(k, k);
+      ctx.font = '600 9px "Golos Text", sans-serif';
+      const text = parts.join(' · ');
+      const tw = ctx.measureText(text).width + 12;
+      ctx.fillStyle = theme === 'dark' ? 'rgba(20, 40, 28, 0.92)' : 'rgba(220, 252, 231, 0.95)';
+      ctx.strokeStyle = '#238636';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(-tw / 2, -7, tw, 14, 7);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = theme === 'dark' ? '#86efac' : '#166534';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, 0, 0.5);
+      ctx.restore();
+    }
 
     // UNIT TRACKING CAMERA AUTO-CENTERING & AUTO-ZOOM
     if (trackedWorkerId && containerRef.current && !isDragging) {
