@@ -1,0 +1,8 @@
+{
+  "name": "lineops-server",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "dependencies": { "ws": "8.22.0" }
+}

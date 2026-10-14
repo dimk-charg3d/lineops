@@ -35,3 +35,6 @@ yarn-error.log*
 # Python caches
 __pycache__/
 .pytest_cache/
+
+# База сервера
+data/

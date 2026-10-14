@@ -48,6 +48,16 @@ interface HeaderProps {
   onToggleCoverage?: () => void;
   role: Role;
   onRoleChange: (role: Role) => void;
+  /** Сервер LineOps: показывается, только если он на связи */
+  server?: {
+    /** Логин вошедшего; null — вход не выполнен */
+    user: string | null;
+    status: 'connecting' | 'open' | 'closed' | 'denied' | null;
+    /** Смена уже ведётся в другой диспетчерской */
+    notHost: boolean;
+    onLoginClick: () => void;
+    onLogout: () => void;
+  };
 }
 
 const SPEEDS = [1, 5, 20];
@@ -77,7 +87,8 @@ export const Header: React.FC<HeaderProps> = ({
   showCoverage,
   onToggleCoverage,
   role,
-  onRoleChange
+  onRoleChange,
+  server
 }) => {
   const [isScenarioOpen, setIsScenarioOpen] = useState(false);
   const scenarioRef = useRef<HTMLDivElement>(null);
@@ -234,11 +245,33 @@ export const Header: React.FC<HeaderProps> = ({
           style={{ width: 'auto', height: 32, paddingRight: 24 }}
           value={role}
           onChange={e => onRoleChange(e.target.value as Role)}
-          title="Роль рабочего места: начальник смены переопределяет решение системы и снимает исполнителей"
+          disabled={!!server?.user}
+          title={server?.user ? 'Роль задаёт сервер по учётной записи' : 'Роль рабочего места: начальник смены переопределяет решение системы и снимает исполнителей'}
           aria-label="Роль"
         >
           {(Object.keys(ROLE_LABEL) as Role[]).map(r => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
         </select>
+        {server && (
+          server.user ? (
+            <button
+              className="ui-btn"
+              onClick={server.onLogout}
+              title={server.notHost
+                ? 'Смена уже ведётся в другой диспетчерской: вызовы отсюда на телефоны не уходят'
+                : 'Подключено к серверу: вызовы уходят на телефоны инженеров. Нажмите, чтобы выйти'}
+            >
+              <span
+                className="inline-block w-2 h-2 rounded-full"
+                style={{ background: server.notHost ? 'var(--warn)' : server.status === 'open' ? 'var(--ok)' : 'var(--text-3)' }}
+              />
+              <span className="hidden min-[1500px]:inline">{server.user}{server.notHost ? ' · ведёт другая' : server.status === 'open' ? '' : ' · нет связи'}</span>
+            </button>
+          ) : (
+            <button className="ui-btn" onClick={server.onLoginClick} title="Войти на сервер: роли, журнал смены, вызовы на телефоны инженеров">
+              Войти
+            </button>
+          )
+        )}
         <button
           className={`ui-btn relative ${isPhoneOpen ? 'ui-btn-active' : ''}`}
           onClick={onTogglePhone}

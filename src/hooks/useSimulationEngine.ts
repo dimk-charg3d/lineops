@@ -150,12 +150,15 @@ export function useSimulationEngine(
   const notificationsRef = useRef<CrewNotification[]>([]);
   const lastSeenTasksRef = useRef<OtoTask[]>([]);
   const lastNotifySyncRef = useRef<number>(0);
-  // Сотрудник, за которого отвечает человек: автоподтверждение для него отключено
-  const [manualAckWorkerId, setManualAckWorkerIdState] = useState<string | null>(null);
-  const manualAckWorkerIdRef = useRef<string | null>(null);
-  const setManualAckWorkerId = useCallback((id: string | null) => {
-    manualAckWorkerIdRef.current = id;
-    setManualAckWorkerIdState(id);
+  // Сотрудники, за которых отвечает человек: автоподтверждение для них отключено
+  const [manualAckWorkerIds, setManualAckWorkerIdsState] = useState<ReadonlySet<string>>(() => new Set());
+  const manualAckWorkerIdsRef = useRef<ReadonlySet<string>>(manualAckWorkerIds);
+  const setManualAckWorkerIds = useCallback((ids: readonly string[]) => {
+    const next = new Set(ids);
+    const prev = manualAckWorkerIdsRef.current;
+    if (next.size === prev.size && [...next].every(id => prev.has(id))) return;
+    manualAckWorkerIdsRef.current = next;
+    setManualAckWorkerIdsState(next);
   }, []);
 
   /** Сотрудники, доступные ядру назначения (без отказавшихся от вызова) */
@@ -465,7 +468,7 @@ export function useSimulationEngine(
 
     const diff = diffCrewNotifications(lastSeenTasksRef.current, tasksRef.current, before, now);
     lastSeenTasksRef.current = tasksRef.current;
-    const acked = applyAutoAck(diff.notifications, now, manualAckWorkerIdRef.current);
+    const acked = applyAutoAck(diff.notifications, now, manualAckWorkerIdsRef.current);
     notificationsRef.current = acked.notifications;
 
     // Нет ответа дольше NO_REPLY_TIMEOUT_SEC — вызов передается другому сотруднику
@@ -521,10 +524,9 @@ export function useSimulationEngine(
   useEffect(() => {
     let animFrameId: number;
 
-    const tick = () => {
+    // Один шаг симуляции длиной не более MAX_STEP_SEC реальных секунд
+    const step = (dtSec: number) => {
       const now = Date.now();
-      const dtSec = Math.min(0.1, (now - lastTimeRef.current) / 1000);
-      lastTimeRef.current = now;
 
       if (!isPaused) {
         // 0. ADVANCE SIMULATION CLOCK (single source of task timestamps)
@@ -962,11 +964,50 @@ export function useSimulationEngine(
         syncCrewNotifications();
       }
 
-      animFrameId = requestAnimationFrame(tick);
     };
 
-    animFrameId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(animFrameId);
+    // Планировщик: кадры, пока вкладка видима; таймер, пока скрыта. Браузер не
+    // вызывает requestAnimationFrame в фоновой вкладке, и без таймера часы
+    // симуляции вместе с вызовами на телефонах инженеров вставали бы, как только
+    // диспетчер переключился на другое окно. Пропущенное время отрабатывается
+    // короткими шагами, чтобы движение по графу не «прыгало».
+    const MAX_STEP_SEC = 0.1;
+    const MAX_CATCHUP_SEC = 30;
+    let timerId: number | null = null;
+
+    const tick = () => {
+      const now = Date.now();
+      let remaining = Math.min(MAX_CATCHUP_SEC, Math.max(0, (now - lastTimeRef.current) / 1000));
+      lastTimeRef.current = now;
+      while (remaining > 1e-6) {
+        const dt = Math.min(MAX_STEP_SEC, remaining);
+        step(dt);
+        remaining -= dt;
+      }
+      schedule();
+    };
+
+    function schedule() {
+      if (typeof document !== 'undefined' && document.hidden) {
+        timerId = window.setTimeout(tick, 250);
+      } else {
+        animFrameId = requestAnimationFrame(tick);
+      }
+    }
+
+    const onVisibility = () => {
+      cancelAnimationFrame(animFrameId);
+      if (timerId !== null) { window.clearTimeout(timerId); timerId = null; }
+      schedule();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    schedule();
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      cancelAnimationFrame(animFrameId);
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
   }, [isPaused, simSpeed, drainQueueWithFreeWorkers, showNotification, syncCrewNotifications]);
 
 
@@ -1497,7 +1538,7 @@ export function useSimulationEngine(
     crewNotifications,
     respondToNotification,
     unassignWorker,
-    manualAckWorkerId,
-    setManualAckWorkerId
+    manualAckWorkerIds,
+    setManualAckWorkerIds
   };
 }
