@@ -147,6 +147,7 @@ export interface EngineSnapshot {
   modeSnapshots: { SVO?: AirfieldSnapshot; CUSTOM?: AirfieldSnapshot };
   weatherSpeeds: ReturnType<typeof getWeatherSpeeds>;
   vehiclePool: VehicleParking[];
+  scenarioSilent?: string[];
 }
 
 export interface EngineOptions {
@@ -164,7 +165,10 @@ export interface EngineOptions {
 const ZERO_ROI: RoiMetrics = { completedCount: 0, systemEtaSumMinutes: 0, intuitiveEtaSumMinutes: 0 };
 
 export const SCENARIO_NAMES: Record<string, string> = {
-  standard: 'Базовый вызов',
+  standard: 'Обычный вызов',
+  part: 'Деталь со склада',
+  shuttles: 'Шаттлов меньше, чем заявок',
+  aogSilent: 'AOG без ответа',
   series: 'Серия вызовов',
   peak: 'Час пик (10 бортов)',
   hellish: 'Экстремальная нагрузка',
@@ -234,6 +238,8 @@ export class ShiftEngine {
   /** Накопленное реальное время для сверки уведомлений раз в 100 мс */
   private notifyAccumSec = 0;
   private couriers: Courier[] = [];
+  /** Сценарий «AOG без ответа»: эти сотрудники не подтверждают вызов сами */
+  private scenarioSilent = new Set<string>();
 
   /** Растёт при каждом изменении — хост решает, когда публиковать */
   version = 0;
@@ -327,20 +333,31 @@ export class ShiftEngine {
     }
   }
 
-  /** Предпросмотр предложения для формы вызова: то же ядро, состояние не меняется */
-  previewDispatch(task: OtoTask): { crew: TaskCrewMember[]; waitingReason?: string } {
+  /**
+   * Предпросмотр предложения для формы вызова: то же ядро назначения и тот же
+   * выбор доставки детали, что и при реальной отправке; состояние не меняется.
+   */
+  previewDispatch(task: OtoTask): { crew: TaskCrewMember[]; waitingReason?: string; partPlan?: PartPlan } {
     const poolSnapshot = snapshotVehiclePool();
     try {
+      const draft = this.withPart(task);
       const plan = computeDispatchPlan({
-        tasks: [...this.tasks, { ...task, crew: [], status: 'QUEUED' }],
+        tasks: [...this.tasks, { ...draft, crew: [], status: 'QUEUED' }],
         workers: this.dispatchableWorkers(),
         standById: this.standById,
         calculateEta: this.calculateEta,
         findNaiveNearest: this.findNaiveNearest
       });
       const out = plan.dispatchedTasks[task.id];
-      if (out && out.status === 'DISPATCHED') return { crew: out.crew };
-      return { crew: [], waitingReason: plan.waitingReasons[task.id] };
+      if (!out || out.status !== 'DISPATCHED') return { crew: [], waitingReason: plan.waitingReasons[task.id] };
+      if (!draft.part) return { crew: out.crew };
+      const stand = this.standById.get(out.standId);
+      const byId = new Map(this.workers.map(w => [w.id, w]));
+      const [choice] = stand
+        ? planPartLogistics([{ task: { ...out, part: draft.part }, stand, crewWorkers: out.crew.map(m => byId.get(m.workerId)).filter((w): w is Worker => !!w) }], this.couriers, this.simClockSec)
+        : [];
+      const crew = choice?.carrierMember ? out.crew.map(m => (m.workerId === choice.carrierMember!.workerId ? choice.carrierMember! : m)) : out.crew;
+      return { crew, partPlan: choice?.plan };
     } finally {
       restoreVehiclePool(poolSnapshot);
     }
@@ -372,7 +389,8 @@ export class ShiftEngine {
       scheduled: this.scheduled,
       modeSnapshots: this.modeSnapshots,
       weatherSpeeds: getWeatherSpeeds(),
-      vehiclePool: snapshotVehiclePool()
+      vehiclePool: snapshotVehiclePool(),
+      scenarioSilent: [...this.scenarioSilent]
     } satisfies EngineSnapshot));
   }
 
@@ -408,6 +426,7 @@ export class ShiftEngine {
     e.scheduled = snap.scheduled;
     e.modeSnapshots = snap.modeSnapshots;
     e.couriers = s.couriers ?? e.couriers;
+    e.scenarioSilent = new Set(snap.scenarioSilent ?? []);
     restoreWeatherSpeeds(snap.weatherSpeeds);
     restoreVehiclePool(snap.vehiclePool);
     e.touch();
@@ -906,7 +925,8 @@ export class ShiftEngine {
 
     const diff = diffCrewNotifications(this.lastSeenTasks, this.tasks, before, now);
     this.lastSeenTasks = this.tasks;
-    const acked = applyAutoAck(diff.notifications, now, this.manualAck);
+    const manual = this.scenarioSilent.size > 0 ? new Set([...this.manualAck, ...this.scenarioSilent]) : this.manualAck;
+    const acked = applyAutoAck(diff.notifications, now, manual);
     this.notifications = acked.notifications;
 
     // Нет ответа дольше допустимого (AOG — 30 с, иначе 90 с) — вызов передаётся
@@ -1512,6 +1532,7 @@ export class ShiftEngine {
     this.isPaused = false;
     this.archiveCurrentTasks();
     this.scheduled = [];
+    this.scenarioSilent = new Set();
     const standAt = (idx: number, fallbackId: string) =>
       this.activeStands.length > 0 ? this.activeStands[((idx % this.activeStands.length) + this.activeStands.length) % this.activeStands.length].id : fallbackId;
 
@@ -1534,6 +1555,27 @@ export class ShiftEngine {
         const target = this.activeStands[0];
         this.autoCall(target ? target.id : 'STAND_D18', 'B1', 'ROUTINE', 'ATA72', 400);
         this.toast(target ? `Симуляция запущена на ${target.label}.` : 'Стандартная симуляция запущена: вызов направлен на D18.');
+        break;
+      }
+      case 'part':
+        // Блок навигации на дальнюю стоянку: шаттл везёт деталь, бригада идёт напрямую
+        this.autoCall('STAND_D24', 'B2', 'URGENT', 'ATA34');
+        this.toast('Сценарий «Деталь со склада»: ядро выбирает, нести деталь инженеру через склад или везти шаттлом к борту.');
+        break;
+      case 'shuttles':
+        // Четыре замены блока сразу на два шаттла: глобальное распределение и пересмотр на ходу
+        this.autoCall('STAND_B12', 'B1', 'URGENT', 'ATA32');
+        this.autoCall('STAND_C21', 'B2', 'URGENT', 'ATA34');
+        this.autoCall('STAND_D24', 'B2', 'ROUTINE', 'ATA24');
+        this.autoCall('STAND_201', 'B1', 'ROUTINE', 'ATA32');
+        this.toast('Сценарий «Шаттлов меньше, чем заявок»: смотрите, кому достаются шаттлы и как план пересматривается, когда шаттл освобождается.');
+        break;
+      case 'aogSilent': {
+        // AOG, назначенный сотрудник не отвечает: через 30 с вызов уходит другому
+        this.autoCall('STAND_B14', 'B1', 'AOG', 'ATA32');
+        const t = this.tasks.find(x => x.priority === 'AOG');
+        if (t?.crew[0]) this.scenarioSilent = new Set([t.crew[0].workerId]);
+        this.toast('Сценарий «AOG без ответа»: назначенный инженер молчит — через 30 с вызов перейдёт другому, диспетчер получит эскалацию.');
         break;
       }
       case 'hellish':

@@ -17,14 +17,14 @@ import { buildEscalation, ESCALATION_TITLE } from '../core/escalation';
 import { Role, can, deniedReason } from '../core/roles';
 import { explainCandidates } from '../services/candidateExplain';
 import React, { useEffect, useMemo, useState } from 'react';
-import { OtoTask, TaskCrewMember, Worker, Stand, CrewNotification, DispatchStat, CategoryCode, TaskPriority } from '../types';
+import { OtoTask, TaskCrewMember, Worker, Stand, CrewNotification, DispatchStat, CategoryCode, TaskPriority, PartPlan } from '../types';
 import { DEFECT_TYPES, CrewRequirement } from '../constants';
 import { buildPredictiveLoadInsights, getVehiclePool } from '../services';
 import { calculateTaskTransitProgressPct, formatCompletedTaskDuration } from '../utils';
 import { formatSimClock } from '../utils/time';
 import { WORKER_STATUS, CATEGORY_NAME } from '../utils/workerStatus';
 import { phoneFor, employeePageUrl } from '../utils/contact';
-import { Courier, courierStatusText } from '../services/partsLogistics';
+import { Courier, courierStatusText, PART_BY_DEFECT } from '../services/partsLogistics';
 import { ChevronDown, Send, MessageSquare, X, Car, Footprints, AlertTriangle, CheckCircle2, Pencil, UserMinus, ExternalLink } from 'lucide-react';
 
 export type PanelTab = 'CALLS' | 'NEW' | 'SHIFT';
@@ -54,7 +54,7 @@ interface RightPanelProps {
   onRunScenario: (scenarioId: string) => void;
   activeScenarioName: string;
   /** Предложение ядра назначения для черновика заявки (без изменения состояния) */
-  previewDispatch: (task: OtoTask) => { crew: TaskCrewMember[]; waitingReason?: string };
+  previewDispatch: (task: OtoTask) => { crew: TaskCrewMember[]; waitingReason?: string; partPlan?: PartPlan };
 }
 
 const SLA_LIMIT = 15.0;
@@ -114,6 +114,9 @@ export const RightPanel = React.memo<RightPanelProps>(({
   const [unassignTarget, setUnassignTarget] = useState<{ taskId: string; workerId: string } | null>(null);
   const [unassignReason, setUnassignReason] = useState<string>(UNASSIGN_REASONS[0]);
   const [defectId, setDefectId] = useState<string>('');
+  // Нужна ли деталь со склада: null — по умолчанию для неисправности, иначе выбор диспетчера
+  const [needPartChoice, setNeedPartChoice] = useState<boolean | null>(null);
+  useEffect(() => { setNeedPartChoice(null); }, [defectId]);
   const [shiftFilter, setShiftFilter] = useState<'ALL' | CategoryCode>('ALL');
   const [explainOpen, setExplainOpen] = useState<{ rejected: boolean; busy: boolean; off: boolean }>({ rejected: false, busy: false, off: false });
 
@@ -121,6 +124,9 @@ export const RightPanel = React.memo<RightPanelProps>(({
   const currentStand = stands.find(s => s.id === selectedStandId) || stands[0];
   const selectedDefect = DEFECT_TYPES.find(d => d.id === defectId);
   const priorityForDefect: TaskPriority = selectedDefect && isAogDefect(selectedDefect.id) ? 'AOG' : 'URGENT';
+  const defaultPartName = selectedDefect ? PART_BY_DEFECT[selectedDefect.id] : undefined;
+  const needPart = needPartChoice ?? !!defaultPartName;
+  const partName = defaultPartName ?? 'сменный блок (LRU)';
 
   const queued = useMemo(
     () => tasks.filter(t => t.status === 'QUEUED').sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]),
@@ -149,6 +155,7 @@ export const RightPanel = React.memo<RightPanelProps>(({
       defectLabel: selectedDefect.name,
       priority: priorityForDefect,
       status: 'QUEUED',
+      part: needPart ? { name: partName } : null,
       requiredCrew: selectedDefect.requiredCrew as CrewRequirement[],
       crew: [],
       arrivedCount: 0,
@@ -167,7 +174,7 @@ export const RightPanel = React.memo<RightPanelProps>(({
     const draft = buildDraft('DRAFT');
     return draft ? previewDispatch(draft) : null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, defectId, currentStand?.id, taskIdsKey, workers.length, Math.floor(simClockSec / 2), previewDispatch]);
+  }, [tab, defectId, needPart, currentStand?.id, taskIdsKey, workers.length, Math.floor(simClockSec / 2), previewDispatch]);
 
   const previewCrew = preview?.crew || [];
   const previewEta = previewCrew.length ? Math.max(...previewCrew.map(m => m.etaMinutes)) : 0;
@@ -724,6 +731,18 @@ export const RightPanel = React.memo<RightPanelProps>(({
             </section>
 
             {selectedDefect && (
+              <label className="flex items-start gap-2.5 ui-card p-2.5 cursor-pointer">
+                <input type="checkbox" className="mt-0.5" checked={needPart} onChange={e => setNeedPartChoice(e.target.checked)} />
+                <span className="text-[12.5px] leading-snug">
+                  <span className="font-medium">Нужна деталь со склада ЗИП</span>
+                  <span className="block" style={{ color: 'var(--text-3)' }}>
+                    {partName}{defaultPartName ? ' — обычно нужна при этой неисправности' : ''}
+                  </span>
+                </span>
+              </label>
+            )}
+
+            {selectedDefect && (
               <section>
                 <div className="ui-label mb-1.5">3. Предложение системы</div>
                 <div className="ui-card p-3 space-y-2" style={{ borderColor: previewCrew.length === 0 ? 'var(--warn)' : previewWithinSla ? 'var(--ok)' : 'var(--danger)' }}>
@@ -742,6 +761,16 @@ export const RightPanel = React.memo<RightPanelProps>(({
                           <span className="num text-[13px] font-semibold" style={{ color: m.etaMinutes <= SLA_LIMIT ? 'var(--text)' : 'var(--danger)' }}>{fmtMin(m.etaMinutes)}</span>
                         </div>
                       ))}
+                      {preview?.partPlan && (
+                        <div className="pt-2 border-t text-[12px] leading-snug" style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }}>
+                          <span className="font-medium" style={{ color: 'var(--text)' }}>
+                            Деталь: {preview.partPlan.mode === 'COURIER' ? `${preview.partPlan.courierLabel}, у борта через ${fmtMin(preview.partPlan.partEtaMin)}`
+                              : preview.partPlan.mode === 'VIA_STORE' ? `${preview.partPlan.carrierName} через склад ЗИП ${preview.partPlan.storeLabel}`
+                              : 'маршрута к складу нет'}
+                          </span>
+                          <span className="block" style={{ color: 'var(--text-3)' }}>Готовность к работам {fmtMin(preview.partPlan.readyEtaMin)}{preview.partPlan.alternativeEtaMin != null ? ` (другой вариант — ${fmtMin(preview.partPlan.alternativeEtaMin)})` : ''}</span>
+                        </div>
+                      )}
                       <div className="pt-2 border-t flex items-center justify-between text-[12.5px]" style={{ borderColor: 'var(--border)' }}>
                         <span style={{ color: 'var(--text-2)' }}>Прибытие бригады</span>
                         <span className="num font-semibold" style={{ color: previewWithinSla ? 'var(--ok)' : 'var(--danger)' }}>

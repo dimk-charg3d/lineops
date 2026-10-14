@@ -1,25 +1,66 @@
 /**
- * Единый перечень предзагруженных сценариев симуляции для меню в шапке. Каждый сценарий стартует из базового
- * состояния смены и погоды (см. runScenario в useSimulationEngine).
+ * Сценарии для показа: каждый демонстрирует одну возможность системы и
+ * подписан, на что смотреть. Каждый стартует из базового состояния смены и
+ * погоды (см. runScenario в engine/ShiftEngine).
  */
 
 import React from 'react';
-import { ListChecks, Zap, Siren, Snowflake, Users, MapPin, PlayCircle, RefreshCcw } from 'lucide-react';
+import { PlayCircle, Package, Truck, Siren, BellOff, Users, Snowflake, Zap, RefreshCcw } from 'lucide-react';
 
 export interface ScenarioItem {
   id: string;
   label: string;
+  /** Что происходит */
   title: string;
+  /** На что смотреть */
+  watch: string;
   icon: React.ReactNode;
 }
 
 export const SCENARIOS: ScenarioItem[] = [
-  { id: 'standard', label: 'Базовый вызов', title: 'Полная смена на базах, один вызов ATA 72 (бригада 2×B1 + A)', icon: <PlayCircle className="w-4 h-4" /> },
-  { id: 'series', label: 'Серия вызовов', title: '4 вызова подряд с интервалом: B1, B1, B2, B2', icon: <ListChecks className="w-4 h-4" /> },
-  { id: 'aog', label: 'Перехват AOG', title: 'Рутинный вызов + срочные AOG сверху (приоритет за дефицитный персонал)', icon: <Siren className="w-4 h-4" /> },
-  { id: 'deficit', label: 'Кадровый дефицит', title: 'В смене 4 инженера на 4 вызова: очередь, резерв и причины ожидания', icon: <Users className="w-4 h-4" /> },
-  { id: 'remote', label: 'Удалённые стоянки', title: 'Вызовы на дальние стоянки: выбор спецтранспорта через автопарк', icon: <MapPin className="w-4 h-4" /> },
-  { id: 'snow', label: 'Снегопад', title: 'Внештатные условия: пешком 3.5 км/ч, авто 12 км/ч — ETA растут', icon: <Snowflake className="w-4 h-4" /> },
-  { id: 'hellish', label: 'Экстремальная нагрузка', title: 'Непрерывный поток вызовов на все стоянки', icon: <Zap className="w-4 h-4" /> },
-  { id: 'reset', label: 'Сброс смены', title: 'Вернуть всех на базы, очистить вызовы и погоду', icon: <RefreshCcw className="w-4 h-4" /> }
+  {
+    id: 'standard', label: 'Обычный вызов', icon: <PlayCircle className="w-4 h-4" />,
+    title: 'Отказ двигателя (ATA 72): бригада 2×B1 + A по главе ATA',
+    watch: 'Уведомления «принял», путь по дорогам, карточка «Почему они»'
+  },
+  {
+    id: 'part', label: 'Деталь со склада', icon: <Package className="w-4 h-4" />,
+    title: 'Замена блока навигации на дальней стоянке D24',
+    watch: 'Пунктир шаттла ЗИП, блок «Деталь» в карточке: почему шаттл, а не склад'
+  },
+  {
+    id: 'shuttles', label: 'Шаттлов меньше, чем заявок', icon: <Truck className="w-4 h-4" />,
+    title: 'Четыре замены блока сразу на два шаттла',
+    watch: 'Кому достались шаттлы, кто идёт через склад, «Перепланировано» после доставки'
+  },
+  {
+    id: 'aog', label: 'Перехват AOG', icon: <Siren className="w-4 h-4" />,
+    title: 'Плановый вызов, затем два AOG',
+    watch: 'AOG забирает дефицитных специалистов первым'
+  },
+  {
+    id: 'aogSilent', label: 'AOG без ответа', icon: <BellOff className="w-4 h-4" />,
+    title: 'Назначенный на AOG инженер молчит',
+    watch: 'Через 30 с вызов уходит другому, эскалация диспетчеру'
+  },
+  {
+    id: 'deficit', label: 'Мало людей — много вызовов', icon: <Users className="w-4 h-4" />,
+    title: '4 инженера на волну из 4 вызовов',
+    watch: 'Очередь, причины ожидания, глобальное назначение'
+  },
+  {
+    id: 'snow', label: 'Снегопад', icon: <Snowflake className="w-4 h-4" />,
+    title: 'Скорости падают, работы дольше',
+    watch: 'Рост времени прибытия и превышения норматива'
+  },
+  {
+    id: 'hellish', label: 'Поток вызовов', icon: <Zap className="w-4 h-4" />,
+    title: 'Непрерывный поток на все стоянки',
+    watch: 'Устойчивость: очередь не растёт бесконечно'
+  },
+  {
+    id: 'reset', label: 'Сброс смены', icon: <RefreshCcw className="w-4 h-4" />,
+    title: 'Все на базы, вызовы и погода очищены',
+    watch: ''
+  }
 ];
