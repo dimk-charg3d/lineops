@@ -76,8 +76,20 @@ export function selectEngineerView<W extends { id: string }>(
   return { worker, current, history, task };
 }
 
+/**
+ * Остаток пути от текущей точки сотрудника: сервер присылает инженеру его
+ * действующий маршрут, и после «Принял» схема показывает, сколько осталось,
+ * а не план на момент вызова. null — данных о пути нет.
+ */
+export function remainingRoute(worker: Pick<Worker, 'x' | 'y' | 'pathWaypoints' | 'currentSegmentIndex'>): { x: number; y: number }[] | null {
+  const wp = worker.pathWaypoints;
+  if (!wp || wp.length < 2) return null;
+  const rest = wp.slice((worker.currentSegmentIndex ?? 0) + 1);
+  return rest.length > 0 ? [{ x: worker.x, y: worker.y }, ...rest] : null;
+}
+
 interface EngineerFeedProps {
-  worker: Pick<Worker, 'status' | 'x' | 'y'>;
+  worker: Pick<Worker, 'status' | 'x' | 'y'> & Partial<Pick<Worker, 'pathWaypoints' | 'currentSegmentIndex'>>;
   current?: CrewNotification;
   history: CrewNotification[];
   task?: Pick<OtoTask, 'createdAtSimSec'>;
@@ -117,7 +129,20 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
               </div>
               <div className="text-[13.5px] font-medium">{current.defectLabel}</div>
 
-              <RoutePreview waypoints={current.waypoints} position={current.status === 'ACCEPTED' && worker.status !== 'WORKING_ON_SITE' ? { x: worker.x, y: worker.y } : undefined} />
+              {(() => {
+                const live = current.status === 'ACCEPTED' && (worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE')
+                  ? remainingRoute(worker)
+                  : null;
+                return (
+                  <>
+                    <RoutePreview
+                      waypoints={live ?? current.waypoints}
+                      position={current.status === 'ACCEPTED' && worker.status !== 'WORKING_ON_SITE' ? { x: worker.x, y: worker.y } : undefined}
+                    />
+                    {live && <div className="text-[11px] -mt-1" style={{ color: 'var(--text-3)' }}>Маршрут от вашей точки, обновляется на ходу</div>}
+                  </>
+                );
+              })()}
 
               <div className="grid grid-cols-3 gap-1.5 text-center">
                 <div className="rounded-lg py-1.5" style={{ background: 'var(--surface-2)' }}>
@@ -174,7 +199,9 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                 <div key={n.id} className="flex items-center gap-2 rounded-xl px-2.5 py-2 text-[12px]" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
                   <span className="num font-semibold">{n.standLabel}</span>
                   <span className="truncate flex-1" style={{ color: 'var(--text-3)' }}>{n.defectLabel}</span>
-                  <span className={`ui-tag ${STATUS_TEXT[n.status].cls}`}>{STATUS_TEXT[n.status].label}</span>
+                  <span className={`ui-tag ${STATUS_TEXT[n.status].cls}`}>
+                    {n.status === 'DECLINED' && n.closeReason?.startsWith('нет ответа') ? 'нет ответа' : STATUS_TEXT[n.status].label}
+                  </span>
                 </div>
               ))}
             </div>

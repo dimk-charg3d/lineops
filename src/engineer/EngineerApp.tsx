@@ -18,6 +18,7 @@ import { BridgeSnapshot, isSnapshotFresh, openBridgeChannel, parseBridgeMessage 
 import { LinkStatus, ServerLink, Session, WorkerOption, fetchWorkers, login, loadSession, probeServer, saveSession } from '../services/serverLink';
 import { EngineerFeed, selectEngineerView } from '../components/EngineerFeed';
 import { EngineerProfile } from '../components/EngineerProfile';
+import { AogAlarm, isAogAlarm, useAogAlarmSound } from '../components/AogAlarm';
 import { CrewNotification } from '../types';
 import { formatSimClock } from '../utils/time';
 
@@ -142,6 +143,10 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
     if (!linkRef.current?.send({ t: 'respond', notificationId, accept })) setNotice('Нет связи с сервером, ответ не отправлен');
   }, []);
 
+  // Тревога AOG: полноэкранный сигнал с сиреной, пока вызов ждёт ответа
+  const alarm = isAogAlarm(view?.current as CrewNotification | undefined);
+  const { soundEnabled, enableSound } = useAogAlarmSound(alarm);
+
   if (!session) {
     return (
       <Shell title="LineOps · инженер" statusText="Вход в смену" statusOk>
@@ -181,6 +186,22 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
       clock={snapshot?.simClockSec}
     >
       {view?.worker && <EngineerProfile worker={view.worker} />}
+      {view?.worker && !soundEnabled && (
+        <div className="px-4 py-2 flex items-center gap-2 text-[12px] border-b" style={{ borderColor: 'var(--border)', background: 'var(--surface)' }}>
+          <span style={{ color: 'var(--text-3)' }}>Звук тревоги AOG выключен: браузер включает его только после нажатия</span>
+          <button className="ui-btn ui-btn-sm ml-auto shrink-0" onClick={enableSound}>Включить</button>
+        </div>
+      )}
+      {alarm && view?.current && snapshot && (
+        <AogAlarm
+          notification={view.current as CrewNotification}
+          simClockSec={snapshot.simClockSec}
+          position={view.worker ? { x: view.worker.x, y: view.worker.y } : undefined}
+          soundEnabled={soundEnabled}
+          onEnableSound={enableSound}
+          onRespond={respond}
+        />
+      )}
       {view?.worker ? (
         <EngineerFeed
           worker={view.worker}
@@ -259,6 +280,8 @@ const TabEngineer: React.FC = () => {
   );
   const online = isSnapshotFresh(snapshot, now);
   const respond = (notificationId: string, accept: boolean) => channelRef.current?.postMessage({ t: 'respond', notificationId, accept });
+  const alarm = isAogAlarm(view?.current as CrewNotification | undefined);
+  const { soundEnabled, enableSound } = useAogAlarmSound(alarm);
 
   return (
     <Shell
@@ -279,6 +302,22 @@ const TabEngineer: React.FC = () => {
       )}
 
       {view?.worker && <EngineerProfile worker={view.worker} />}
+      {view?.worker && !soundEnabled && (
+        <div className="px-4 py-2 flex items-center gap-2 text-[12px] border-b" style={{ borderColor: 'var(--border)', background: 'var(--surface)' }}>
+          <span style={{ color: 'var(--text-3)' }}>Звук тревоги AOG выключен: браузер включает его только после нажатия</span>
+          <button className="ui-btn ui-btn-sm ml-auto shrink-0" onClick={enableSound}>Включить</button>
+        </div>
+      )}
+      {alarm && view?.current && snapshot && (
+        <AogAlarm
+          notification={view.current as CrewNotification}
+          simClockSec={snapshot.simClockSec}
+          position={view.worker ? { x: view.worker.x, y: view.worker.y } : undefined}
+          soundEnabled={soundEnabled}
+          onEnableSound={enableSound}
+          onRespond={respond}
+        />
+      )}
       {view?.worker ? (
         <EngineerFeed
           worker={view.worker}

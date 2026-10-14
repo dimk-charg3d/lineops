@@ -55,8 +55,8 @@ import { runAlgorithmBenchmark, AlgorithmBenchmarkResult } from '../services/alg
 import { formatSimClock } from '../utils/time';
 import { diffCrewNotifications, applyAutoAck, DECLINE_COOLDOWN_SEC } from '../services/crewNotifications';
 
-/** Через сколько сим-секунд без ответа вызов снимается с сотрудника и передается другому */
-export const NO_REPLY_TIMEOUT_SEC = 90;
+import { NO_REPLY_TIMEOUT_SEC, AOG_REPLY_TIMEOUT_SEC, replyTimeoutSec } from '../core/replyTimeouts';
+export { NO_REPLY_TIMEOUT_SEC, AOG_REPLY_TIMEOUT_SEC };
 
 export interface ShiftCounts { b1: number; b2: number; catA: number; vehicles: number }
 export interface RoiMetrics { completedCount: number; systemEtaSumMinutes: number; intuitiveEtaSumMinutes: number }
@@ -81,10 +81,11 @@ export type EngineCommand =
 
 export type EngineCommandType = EngineCommand['type'];
 
-/** События наружу: сообщения диспетчеру и решения назначения для журнала */
+/** События наружу: сообщения диспетчеру, решения назначения и тревоги для журнала */
 export type EngineEvent =
   | { type: 'toast'; message: string; durationMs: number }
-  | { type: 'decision'; simSec: number; stat: DispatchStat; task: OtoTask };
+  | { type: 'decision'; simSec: number; stat: DispatchStat; task: OtoTask }
+  | { type: 'alert'; kind: 'AOG_NO_REPLY'; simSec: number; taskId: string; workerId: string; workerName: string; standLabel: string };
 
 /** Всё, что показывает интерфейс */
 export interface EngineState {
@@ -641,7 +642,7 @@ export class ShiftEngine {
 
     this.notifications = this.notifications.map(n =>
       n.taskId === taskId && n.workerId === workerId && n.status === 'SENT'
-        ? { ...n, status: byDispatcher ? ('CANCELLED' as const) : ('DECLINED' as const), respondedAtSimSec: now }
+        ? { ...n, status: byDispatcher ? ('CANCELLED' as const) : ('DECLINED' as const), respondedAtSimSec: now, closeReason: reason }
         : n);
 
     const stand = task.standLabel.replace(/^Стоянка\s*/i, '');
@@ -666,9 +667,21 @@ export class ShiftEngine {
     const acked = applyAutoAck(diff.notifications, now, this.manualAck);
     this.notifications = acked.notifications;
 
-    // Нет ответа дольше NO_REPLY_TIMEOUT_SEC — вызов передаётся другому сотруднику
-    const overdue = this.notifications.find(n => n.status === 'SENT' && now - n.sentAtSimSec > NO_REPLY_TIMEOUT_SEC);
-    if (overdue) this.declineAssignment(overdue.taskId, overdue.workerId, 'нет ответа на уведомление');
+    // Нет ответа дольше допустимого (AOG — 30 с, иначе 90 с) — вызов передаётся
+    // другому сотруднику; неотвеченный AOG дополнительно эскалируется диспетчеру
+    const overdue = this.notifications.find(n => n.status === 'SENT' && now - n.sentAtSimSec > replyTimeoutSec(n.priority));
+    if (overdue) {
+      if (overdue.priority === 'AOG') {
+        const stand = overdue.standLabel.replace(/^Стоянка\s*/i, '');
+        this.emit({
+          type: 'alert', kind: 'AOG_NO_REPLY', simSec: now, taskId: overdue.taskId,
+          workerId: overdue.workerId, workerName: overdue.workerName, standLabel: overdue.standLabel
+        });
+        this.toast(`AOG на стоянке ${stand}: ${overdue.workerName} не ответил на тревогу за ${AOG_REPLY_TIMEOUT_SEC} с. Вызов передаётся другому.`, 8000);
+      }
+      this.declineAssignment(overdue.taskId, overdue.workerId,
+        overdue.priority === 'AOG' ? 'нет ответа на тревогу AOG' : 'нет ответа на уведомление');
+    }
 
     const pending = new Set(this.notifications.filter(n => n.status === 'SENT').map(n => n.workerId));
     if (this.workers.some(w => !!w.awaitingAck !== pending.has(w.id))) {

@@ -73,6 +73,12 @@ export class ShiftHost {
     this.engine.on(e => {
       if (e.type === 'toast') this.#toDesks({ t: 'toast', message: e.message, durationMs: e.durationMs });
       else if (e.type === 'decision') this.#journalDecision(e);
+      else if (e.type === 'alert') {
+        // Неотвеченная тревога AOG — в журнал и отдельным сигналом диспетчерским
+        const { type, ...data } = e;
+        this.store.addEvent(this.now(), 'system', 'aog_no_reply', data);
+        this.#toDesks({ t: 'alert', ...data });
+      }
     });
   }
 

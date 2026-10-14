@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { ShiftEngine, EngineEvent, NO_REPLY_TIMEOUT_SEC } from '../ShiftEngine';
+import { ShiftEngine, EngineEvent, NO_REPLY_TIMEOUT_SEC, AOG_REPLY_TIMEOUT_SEC } from '../ShiftEngine';
 import { resetWeatherOverrides } from '../../services/dijkstra';
 
 const mulberry = (seed: number) => () => {
@@ -69,7 +69,8 @@ describe('ядро смены: жизненный цикл вызова', () => 
     const task = engine.getState().tasks[0];
     const human = task.crew[0].workerId;
     engine.dispatch({ type: 'SET_MANUAL_ACK', workerIds: [human] });
-    run(10);
+    // 20 сим-секунд: меньше таймаута AOG — вызов ещё ждёт ответа
+    run(4);
     const n = engine.getState().notifications.find(x => x.taskId === task.id && x.workerId === human)!;
     expect(n.status).toBe('SENT');
     engine.dispatch({ type: 'RESPOND', notificationId: n.id, accept: true });
@@ -93,16 +94,50 @@ describe('ядро смены: жизненный цикл вызова', () => 
     expect(s.notifications.find(x => x.id === n.id)!.status).toBe('DECLINED');
   });
 
-  it(`нет ответа ${NO_REPLY_TIMEOUT_SEC} сим-секунд — вызов передаётся другому`, () => {
+  it(`плановый вызов: нет ответа ${NO_REPLY_TIMEOUT_SEC} сим-секунд — вызов передаётся другому`, () => {
     const { engine, run } = makeEngine();
-    engine.dispatch({ type: 'RUN_SCENARIO', scenarioId: 'aogDefect' });
+    engine.dispatch({ type: 'RUN_SCENARIO', scenarioId: 'series' });
     const task = engine.getState().tasks[0];
+    expect(task.priority).toBe('ROUTINE');
     const human = task.crew[0].workerId;
     engine.dispatch({ type: 'SET_MANUAL_ACK', workerIds: [human] });
     // 90 сим-секунд при скорости ×5 — 18 реальных
     run(25);
     const t = engine.getState().tasks.find(x => x.id === task.id)!;
     expect(t.crew.some(m => m.workerId === human)).toBe(false);
+  });
+
+  it(`тревога AOG без ответа ${AOG_REPLY_TIMEOUT_SEC} сим-секунд: вызов другому и эскалация диспетчеру`, () => {
+    const { engine, events, run } = makeEngine();
+    engine.dispatch({ type: 'RUN_SCENARIO', scenarioId: 'aogDefect' });
+    const task = engine.getState().tasks[0];
+    expect(task.priority).toBe('AOG');
+    const human = task.crew[0].workerId;
+    engine.dispatch({ type: 'SET_MANUAL_ACK', workerIds: [human] });
+    // 30 сим-секунд при ×5 — 6 реальных; с запасом 8
+    run(8);
+    const t = engine.getState().tasks.find(x => x.id === task.id)!;
+    expect(t.crew.some(m => m.workerId === human)).toBe(false);
+    const alert = events.find(e => e.type === 'alert');
+    expect(alert).toMatchObject({ kind: 'AOG_NO_REPLY', taskId: task.id, workerId: human });
+    expect(events.some(e => e.type === 'toast' && e.message.includes('не ответил на тревогу'))).toBe(true);
+    // В истории инженера молчание не выдаётся за отказ
+    const n = engine.getState().notifications.find(x => x.taskId === task.id && x.workerId === human)!;
+    expect(n.closeReason).toBe('нет ответа на тревогу AOG');
+  });
+
+  it('плановый вызов за те же 30 сим-секунд не снимается и не эскалируется', () => {
+    const { engine, events, run } = makeEngine();
+    engine.dispatch({ type: 'RUN_SCENARIO', scenarioId: 'series' });
+    engine.dispatch({ type: 'SET_PAUSED', paused: false });
+    const task = engine.getState().tasks[0];
+    expect(task.priority).toBe('ROUTINE');
+    const human = task.crew[0].workerId;
+    engine.dispatch({ type: 'SET_MANUAL_ACK', workerIds: [human] });
+    run(8);
+    const t = engine.getState().tasks.find(x => x.id === task.id)!;
+    expect(t.crew.some(m => m.workerId === human)).toBe(true);
+    expect(events.some(e => e.type === 'alert')).toBe(false);
   });
 
   it('снятие исполнителя диспетчером: уведомление отменено, причина сохранена', () => {
