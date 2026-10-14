@@ -182,8 +182,8 @@ export const Header: React.FC<HeaderProps> = ({
           <ChevronDown className="w-3.5 h-3.5" style={{ color: 'var(--text-3)' }} />
         </button>
         {isScenarioOpen && (
-          <div className="ui-panel absolute top-full left-0 mt-2 w-[340px] p-1.5 z-50">
-            {SCENARIOS.map(sc => (
+          <div className="ui-panel absolute top-full left-0 mt-2 w-[380px] p-1.5 z-50 max-h-[80vh] overflow-y-auto">
+            {SCENARIOS.map((sc, i) => (
               <button
                 key={sc.id}
                 onClick={() => {
@@ -194,8 +194,9 @@ export const Header: React.FC<HeaderProps> = ({
               >
                 <span className="mt-0.5" style={{ color: 'var(--text-3)' }}>{sc.icon}</span>
                 <span className="min-w-0">
-                  <span className="block text-[13px] font-semibold">{sc.label}</span>
-                  <span className="block text-[12px] leading-snug" style={{ color: 'var(--text-3)' }}>{sc.title}</span>
+                  <span className="block text-[13px] font-semibold"><span className="num" style={{ color: 'var(--text-3)' }}>{i + 1}. </span>{sc.label}</span>
+                  <span className="block text-[12px] leading-snug" style={{ color: 'var(--text-2)' }}>{sc.title}</span>
+                  {sc.watch && <span className="block text-[11.5px] leading-snug mt-0.5" style={{ color: 'var(--text-3)' }}>Смотреть: {sc.watch}</span>}
                 </span>
               </button>
             ))}
