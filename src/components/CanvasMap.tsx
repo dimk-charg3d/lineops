@@ -43,11 +43,13 @@ interface CanvasMapProps {
   onCancelPick?: () => void;
 }
 
-const LEGEND: { color: string; label: string }[] = [
+const LEGEND: { color: string; label: string; square?: boolean }[] = [
   { color: '#238636', label: 'Свободен' },
+  { color: '#f0a431', label: 'Ждёт ответа' },
   { color: '#38bdf8', label: 'В пути на вызов' },
   { color: '#da3633', label: 'Работает на борту' },
-  { color: '#f43f5e', label: 'Вызов AOG' }
+  { color: '#f43f5e', label: 'Вызов AOG' },
+  { color: '#f59e0b', label: 'Шаттл ЗИП', square: true }
 ];
 
 const COVERAGE_LEGEND: { color: string; label: string }[] = [
@@ -119,9 +121,9 @@ export const CanvasMap: React.FC<CanvasMapProps> = (props) => {
       {/* Легенда */}
       {!isPhoneOpen && (
         <div className="ui-panel absolute bottom-3 left-3 z-10 px-3 py-2.5 flex items-center gap-4 text-[12px]" style={{ color: 'var(--text-2)' }}>
-          {(props.showCoverageLayer ? COVERAGE_LEGEND : LEGEND).map(item => (
+          {(props.showCoverageLayer ? COVERAGE_LEGEND : LEGEND).map((item: { color: string; label: string; square?: boolean }) => (
             <span key={item.label} className="flex items-center gap-1.5 whitespace-nowrap">
-              <span className="w-2.5 h-2.5 rounded-full" style={{ background: item.color }} />
+              <span className={item.square ? 'w-3 h-2.5 rounded-[3px]' : 'w-2.5 h-2.5 rounded-full'} style={{ background: item.color }} />
               {item.label}
             </span>
           ))}

@@ -121,7 +121,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header
-      className="h-14 shrink-0 px-3 flex items-center gap-3 relative z-40 border-b"
+      className="h-14 shrink-0 px-3 flex items-center gap-2.5 relative z-40 border-b"
       style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
     >
       {/* 1. Логотип и выбор аэродрома */}
@@ -129,7 +129,7 @@ export const Header: React.FC<HeaderProps> = ({
         <div className="w-8 h-8 rounded-lg flex items-center justify-center text-white text-[13px] font-bold num" style={{ background: 'var(--accent)' }}>
           LO
         </div>
-        <div className="leading-tight hidden min-[1720px]:block">
+        <div className="leading-tight hidden min-[2000px]:block">
           <div className="text-[14px] font-bold tracking-tight">LineOps</div>
           <div className="text-[11px]" style={{ color: 'var(--text-3)' }}>диспетчер ОТО</div>
         </div>
@@ -137,10 +137,10 @@ export const Header: React.FC<HeaderProps> = ({
 
       <div className="ui-seg shrink-0" role="tablist" aria-label="Аэродром">
         <button data-active={airfieldMode === 'SVO'} onClick={() => onSetAirfieldMode('SVO')} title="Модель перрона Шереметьево: 17 стоянок, 4 базы, 2 автопарка">
-          Шереметьево
+          <span className="hidden min-[1600px]:inline">Шереметьево</span><span className="min-[1600px]:hidden">SVO</span>
         </button>
         <button data-active={airfieldMode === 'CUSTOM'} onClick={() => onSetAirfieldMode('CUSTOM')} title="Собственная схема перрона из редактора">
-          Свой полигон
+          <span className="hidden min-[1600px]:inline">Свой полигон</span><span className="min-[1600px]:hidden">Свой</span>
         </button>
       </div>
       {airfieldMode === 'CUSTOM' && (
@@ -246,13 +246,13 @@ export const Header: React.FC<HeaderProps> = ({
       <div className="flex-1" />
 
       {/* 4. Состояние смены */}
-      <div className="hidden min-[1180px]:flex items-center gap-3.5 shrink-0 text-[12px]" style={{ color: 'var(--text-3)' }}>
+      <div className="hidden min-[1500px]:flex items-center gap-3 shrink-0 text-[12px]" style={{ color: 'var(--text-3)' }}>
         <div className="flex items-baseline gap-1.5" title="Вызовы, по которым бригада в пути или работает на борту">
-          <span>В работе</span>
+          <span>в работе</span>
           <span className="num text-[15px] font-semibold" style={{ color: 'var(--text)' }}>{active}</span>
         </div>
         <div className="flex items-baseline gap-1.5" title="Вызовы, ожидающие свободного специалиста">
-          <span>В очереди</span>
+          <span>в очереди</span>
           <span className="num text-[15px] font-semibold" style={{ color: queued > 0 ? 'var(--warn)' : 'var(--text)' }}>{queued}</span>
         </div>
         <div className="flex items-baseline gap-1.5" title="Доля назначений с расчетным прибытием не позднее 15 минут">
@@ -269,14 +269,14 @@ export const Header: React.FC<HeaderProps> = ({
       <div className="flex items-center gap-2 shrink-0">
         <select
           className="ui-input"
-          style={{ width: 'auto', height: 32, paddingRight: 24 }}
+          style={{ width: 128, height: 32, paddingRight: 24 }}
           value={role}
           onChange={e => onRoleChange(e.target.value as Role)}
           disabled={!!server?.user}
           title={server?.user ? 'Роль задаёт сервер по учётной записи' : 'Роль рабочего места: начальник смены переопределяет решение системы и снимает исполнителей'}
           aria-label="Роль"
         >
-          {(Object.keys(ROLE_LABEL) as Role[]).map(r => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
+          {(Object.keys(ROLE_LABEL) as Role[]).map(r => <option key={r} value={r}>{r === 'SHIFT_LEAD' ? 'Нач. смены' : ROLE_LABEL[r]}</option>)}
         </select>
         {server && (
           server.user ? (
@@ -291,7 +291,7 @@ export const Header: React.FC<HeaderProps> = ({
                 className="inline-block w-2 h-2 rounded-full"
                 style={{ background: server.notHost ? 'var(--warn)' : server.status === 'open' ? 'var(--ok)' : 'var(--text-3)' }}
               />
-              <span className="hidden min-[1500px]:inline">{server.user}{server.notHost ? ' · ведёт другая' : server.status === 'open' ? '' : ' · нет связи'}</span>
+              <span className="hidden min-[1800px]:inline">{server.user}{server.notHost ? ' · ведёт другая' : server.status === 'open' ? '' : ' · нет связи'}</span>
             </button>
           ) : (
             <button className="ui-btn" onClick={server.onLoginClick} title="Войти на сервер: роли, журнал смены, вызовы на телефоны инженеров">
@@ -305,7 +305,7 @@ export const Header: React.FC<HeaderProps> = ({
           title="Телефон инженера: уведомление о вызове, маршрут, подтверждение выезда"
         >
           <Smartphone className="w-4 h-4" />
-          <span className="hidden min-[1720px]:inline">Телефон инженера</span>
+          <span className="hidden min-[1600px]:inline">Телефон</span>
           {pendingNotifications > 0 && (
             <span className="num absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold text-white flex items-center justify-center" style={{ background: 'var(--danger)' }}>
               {pendingNotifications}
@@ -315,12 +315,12 @@ export const Header: React.FC<HeaderProps> = ({
         {onOpenTimeline && (
           <button className="ui-btn" onClick={onOpenTimeline} title="Диаграмма Ганта: ожидание в очереди, путь бригады и работы на борту по каждой заявке">
             <GanttChart className="w-4 h-4" />
-            <span className="hidden min-[1720px]:inline">Гант</span>
+            <span className="hidden min-[1600px]:inline">Гант</span>
           </button>
         )}
         <button className="ui-btn" onClick={onOpenAnalytics} title="Контрольные тесты, сравнение стратегий, экономика (A)">
           <BarChart3 className="w-4 h-4" />
-          <span className="hidden min-[1720px]:inline">Тесты<span className="hidden min-[1720px]:inline"> и аналитика</span></span>
+          <span className="hidden min-[1600px]:inline">Тесты</span>
         </button>
         <button
           className="ui-btn"
