@@ -24,7 +24,7 @@
 
 import {
   Worker, OtoTask, WorkerStatus, TaskPriority, TaskCrewMember, CategoryCode, DispatchStat, WeatherMode,
-  AirportElement, AirportConnection, AirfieldMode, Stand, Facility, CrewNotification
+  AirportElement, AirportConnection, AirfieldMode, Stand, Facility, CrewNotification, PartPlan
 } from '../types/index';
 import { SVO_STANDS, REAL_SVO_FACILITIES, DEFECT_TYPES } from '../constants/index';
 import {
@@ -54,11 +54,14 @@ import { computeDispatchPlan, pathSpeedFor } from '../core/dispatcher';
 import { runAlgorithmBenchmark, AlgorithmBenchmarkResult } from '../services/algorithmBenchmark';
 import { formatSimClock } from '../utils/time';
 import { diffCrewNotifications, applyAutoAck, DECLINE_COOLDOWN_SEC } from '../services/crewNotifications';
+import { Courier, DEFAULT_COURIERS, PART_PICKUP_MIN, SVO_PARTS_STORE_LABEL, partForTask, planPartLogistics, spawnCouriers, speedForPath } from '../services/partsLogistics';
+import { calculateDriveVia, calculateWorkerViaPointEta, vertexCoord } from '../services/dijkstra';
+import { partNoteFor } from '../services/crewNotifications';
 
 import { NO_REPLY_TIMEOUT_SEC, AOG_REPLY_TIMEOUT_SEC, replyTimeoutSec } from '../core/replyTimeouts';
 export { NO_REPLY_TIMEOUT_SEC, AOG_REPLY_TIMEOUT_SEC };
 
-export interface ShiftCounts { b1: number; b2: number; catA: number; vehicles: number }
+export interface ShiftCounts { b1: number; b2: number; catA: number; vehicles: number; /** Шаттлы ЗИП */ couriers?: number }
 export interface RoiMetrics { completedCount: number; systemEtaSumMinutes: number; intuitiveEtaSumMinutes: number }
 
 /** Команды смены: всё, что может изменить состояние, проходит через dispatch */
@@ -71,7 +74,7 @@ export type EngineCommand =
   | { type: 'UNASSIGN'; taskId: string; workerId: string; reason: string }
   | { type: 'MANUAL_ASSIGN'; taskId: string; workerId: string }
   | { type: 'UPDATE_WORKER'; workerId: string; updates: Partial<Worker> }
-  | { type: 'CONFIGURE_SHIFT'; b1: number; b2: number; catA: number; vehicles: number }
+  | { type: 'CONFIGURE_SHIFT'; b1: number; b2: number; catA: number; vehicles: number; couriers?: number }
   | { type: 'RUN_SCENARIO'; scenarioId: string }
   | { type: 'SET_WEATHER'; mode: WeatherMode }
   | { type: 'SET_SPEED'; speed: number }
@@ -85,7 +88,8 @@ export type EngineCommandType = EngineCommand['type'];
 export type EngineEvent =
   | { type: 'toast'; message: string; durationMs: number }
   | { type: 'decision'; simSec: number; stat: DispatchStat; task: OtoTask }
-  | { type: 'alert'; kind: 'AOG_NO_REPLY'; simSec: number; taskId: string; workerId: string; workerName: string; standLabel: string };
+  | { type: 'alert'; kind: 'AOG_NO_REPLY'; simSec: number; taskId: string; workerId: string; workerName: string; standLabel: string }
+  | { type: 'logistics'; simSec: number; taskId: string; plan: PartPlan };
 
 /** Всё, что показывает интерфейс */
 export interface EngineState {
@@ -112,6 +116,8 @@ export interface EngineState {
   /** Схема своего полигона: диспетчерская на сервере видит ту же карту */
   customElements: AirportElement[];
   customConnections: AirportConnection[];
+  /** Шаттлы ЗИП: везут детали со склада к бортам */
+  couriers: Courier[];
 }
 
 interface AirfieldSnapshot {
@@ -206,6 +212,7 @@ export class ShiftEngine {
   private scheduled: { atSimSec: number; command: EngineCommand }[] = [];
   /** Накопленное реальное время для сверки уведомлений раз в 100 мс */
   private notifyAccumSec = 0;
+  private couriers: Courier[] = [];
 
   /** Растёт при каждом изменении — хост решает, когда публиковать */
   version = 0;
@@ -225,6 +232,7 @@ export class ShiftEngine {
     configureCustomAirport(this.customElements, this.customConnections);
     this.recomputeAirfield();
     this.workers = this.spawnShift();
+    this.couriers = this.spawnCouriersForAirfield();
   }
 
   // ===========================================================================
@@ -257,7 +265,8 @@ export class ShiftEngine {
       vehiclePool: getVehiclePool(),
       weatherSpeeds: getWeatherSpeeds(),
       customElements: this.customElements,
-      customConnections: this.customConnections
+      customConnections: this.customConnections,
+      couriers: this.couriers
     };
   }
 
@@ -273,7 +282,7 @@ export class ShiftEngine {
       case 'UNASSIGN': return this.declineAssignment(cmd.taskId, cmd.workerId, cmd.reason, true);
       case 'MANUAL_ASSIGN': return this.manuallyAssignTask(cmd.taskId, cmd.workerId);
       case 'UPDATE_WORKER': return this.updateWorker(cmd.workerId, cmd.updates);
-      case 'CONFIGURE_SHIFT': return this.applyShiftConfig(cmd.b1, cmd.b2, cmd.catA, cmd.vehicles);
+      case 'CONFIGURE_SHIFT': return this.applyShiftConfig(cmd.b1, cmd.b2, cmd.catA, cmd.vehicles, cmd.couriers);
       case 'RUN_SCENARIO': return this.runScenario(cmd.scenarioId);
       case 'SET_WEATHER': return this.setWeather(cmd.mode);
       case 'SET_SPEED': this.simSpeed = Math.max(0, Math.min(100, cmd.speed)); return this.touch();
@@ -377,6 +386,7 @@ export class ShiftEngine {
     e.scenarioWeather = snap.scenarioWeather;
     e.scheduled = snap.scheduled;
     e.modeSnapshots = snap.modeSnapshots;
+    e.couriers = s.couriers ?? e.couriers;
     restoreWeatherSpeeds(snap.weatherSpeeds);
     restoreVehiclePool(snap.vehiclePool);
     e.touch();
@@ -424,6 +434,211 @@ export class ShiftEngine {
       customStands: this.activeStands,
       isCustomMode: this.isCustomMode
     });
+  }
+
+  /** Шаттлы ЗИП есть только на Шереметьево: склады своего полигона не размечены */
+  private spawnCouriersForAirfield(): Courier[] {
+    return this.isCustomMode ? [] : spawnCouriers(this.shiftCounts.couriers ?? DEFAULT_COURIERS);
+  }
+
+  /** Деталь нужна только на Шереметьево (там размечены склады ЗИП) */
+  private withPart(task: OtoTask): OtoTask {
+    if (this.isCustomMode || task.part !== undefined) return task;
+    const part = partForTask(task);
+    return part ? { ...task, part } : task;
+  }
+
+  /** Работы можно начинать: деталь не нужна, уже у борта или её несёт сам инженер бригады */
+  private partReady(task: OtoTask): boolean {
+    const p = task.partPlan;
+    if (task.part && !p) return false;
+    if (!p || p.mode === 'NONE') return true;
+    if (p.mode === 'COURIER') return p.delivered;
+    // Деталь у борта, когда у борта тот, кто её несёт
+    return task.crew.some(m => m.workerId === p.carrierWorkerId);
+  }
+
+  /**
+   * Планы доставки детали для заявок, которым только что назначена бригада.
+   * Вызывается сразу после назначения, до рассылки уведомлений: несущий
+   * деталь получает уже маршрут через склад.
+   */
+  private planLogistics() {
+    // Ядро назначения может заменить сотрудника в уже назначенной бригаде (рядом
+    // освободился более быстрый). Если выбыл тот, кто нёс деталь, план устарел:
+    // без пересмотра работы начались бы без детали
+    this.tasks = this.tasks.map(t =>
+      t.status === 'DISPATCHED' && t.partPlan?.mode === 'VIA_STORE' && !t.crew.some(m => m.workerId === t.partPlan!.carrierWorkerId)
+        ? { ...t, partPlan: undefined }
+        : t);
+    const pending = this.tasks.filter(t => t.status === 'DISPATCHED' && t.part && !t.partPlan);
+    if (pending.length === 0) return;
+    const workerById = new Map(this.workers.map(w => [w.id, w]));
+    const inputs = pending.flatMap(task => {
+      const stand = this.standById.get(task.standId);
+      if (!stand) return [];
+      return [{ task, stand, crewWorkers: task.crew.map(m => workerById.get(m.workerId)).filter((w): w is Worker => !!w) }];
+    });
+    const choices = planPartLogistics(inputs, this.couriers, this.simClockSec);
+
+    for (const ch of choices) {
+      const plan = ch.plan;
+      this.tasks = this.tasks.map(t => {
+        if (t.id !== ch.taskId) return t;
+        const crew = ch.carrierMember ? t.crew.map(m => (m.workerId === ch.carrierMember!.workerId ? ch.carrierMember! : m)) : t.crew;
+        return { ...t, partPlan: plan, crew, maxEtaMinutes: Math.max(...crew.map(m => m.etaMinutes)) };
+      });
+      if (plan.mode === 'VIA_STORE' && ch.carrierMember) {
+        const m = ch.carrierMember;
+        this.workers = this.workers.map(w => w.id === m.workerId
+          ? { ...w, pathWaypoints: m.waypoints, currentSegmentIndex: 0, pathSpeedPctPerSimSec: pathSpeedFor(m) }
+          : w);
+      }
+      if (plan.mode === 'COURIER' && ch.courierRoute) {
+        const r = ch.courierRoute;
+        this.couriers = this.couriers.map(c => c.id === plan.courierId
+          ? { ...c, status: 'DELIVERING', taskId: ch.taskId, pathWaypoints: r.waypoints, currentSegmentIndex: 0,
+              speedPctPerSimSec: speedForPath(r.waypoints, r.driveMinutes), loadSecRemaining: PART_PICKUP_MIN * 60 }
+          : c);
+      }
+      this.emit({ type: 'logistics', simSec: this.simClockSec, taskId: ch.taskId, plan });
+    }
+    this.touch();
+  }
+
+  /**
+   * Освободился шаттл: пересмотреть заявки, где деталь несёт инженер через
+   * склад. Если инженер ещё не дошёл до склада, а шаттл теперь привезёт деталь
+   * раньше (минимум на 0.5 мин), инженер идёт к борту напрямую, а деталь
+   * везёт шаттл. Заявки рассматриваются по приоритету (AOG первыми).
+   */
+  private reconsiderViaPlans() {
+    let free = this.couriers.filter(c => c.status === 'IDLE' || c.status === 'RETURNING');
+    if (free.length === 0) return;
+    const rank: Record<TaskPriority, number> = { AOG: 0, URGENT: 1, ROUTINE: 2 };
+    const candidates = this.tasks
+      .filter(t => t.status === 'DISPATCHED' && t.partPlan?.mode === 'VIA_STORE' && !t.partPlan.delivered)
+      .sort((a, b) => rank[a.priority] - rank[b.priority]);
+
+    for (const t of candidates) {
+      if (free.length === 0) break;
+      const plan = t.partPlan!;
+      const carrier = this.workers.find(w => w.id === plan.carrierWorkerId);
+      const stand = this.standById.get(t.standId);
+      const storeC = plan.storeId ? vertexCoord(plan.storeId) : null;
+      if (!carrier || !stand || !storeC || !carrier.pathWaypoints) continue;
+      // Инженер уже на складе или прошёл его — пересматривать поздно
+      const storeIdx = carrier.pathWaypoints.findIndex(p => Math.hypot(p.x - storeC.x, p.y - storeC.y) < 0.01);
+      if (storeIdx < 0 || (carrier.currentSegmentIndex ?? 0) >= storeIdx) continue;
+
+      const elapsedMin = (this.simClockSec - plan.plannedAtSimSec) / 60;
+      const othersMax = Math.max(0, ...t.crew.filter(m => m.workerId !== carrier.id).map(m => m.etaMinutes - elapsedMin));
+      const viaNow = calculateWorkerViaPointEta(carrier, plan.storeId!, stand, PART_PICKUP_MIN)?.etaMinutes ?? Infinity;
+      const readyVia = Math.max(viaNow, othersMax);
+      const direct = this.calculateEta(carrier, stand);
+      if (!Number.isFinite(direct.etaMinutes) || direct.waypoints.length === 0) continue;
+
+      let best: { c: Courier; partEta: number; ready: number; route: { waypoints: { x: number; y: number }[]; minutes: number } } | null = null;
+      for (const c of free) {
+        const route = calculateDriveVia({ x: c.x, y: c.y }, c.storeId, stand.id);
+        if (!route) continue;
+        const partEta = Math.round((route.minutes + PART_PICKUP_MIN) * 10) / 10;
+        const ready = Math.max(direct.etaMinutes, othersMax, partEta);
+        if (!best || ready < best.ready) best = { c, partEta, ready, route };
+      }
+      if (!best || best.ready + 0.5 >= readyVia) continue;
+
+      const b = best;
+      const storeLabel = SVO_PARTS_STORE_LABEL[b.c.storeId] ?? '';
+      const ready = Math.round(b.ready * 10) / 10;
+      const was = Math.round(readyVia * 10) / 10;
+      const newPlan: PartPlan = {
+        mode: 'COURIER', partName: plan.partName, storeId: b.c.storeId, storeLabel,
+        courierId: b.c.id, courierLabel: b.c.label,
+        partEtaMin: b.partEta, crewEtaMin: Math.round(Math.max(direct.etaMinutes, othersMax) * 10) / 10,
+        readyEtaMin: ready, alternativeEtaMin: was, delivered: false, plannedAtSimSec: this.simClockSec, replanned: true,
+        explanation: `Перепланировано в ${formatSimClock(this.simClockSec)}: освободился ${b.c.label}. «${plan.partName}» он привезёт со склада ЗИП ${storeLabel} через ${b.partEta} мин, ` +
+          `${carrier.name} идёт к борту напрямую. Готовность ${ready} мин вместо ${was}.`
+      };
+      this.workers = this.workers.map(w => w.id === carrier.id
+        ? { ...w, pathWaypoints: direct.waypoints, currentSegmentIndex: 0, pathSpeedPctPerSimSec: pathSpeedFor(direct) }
+        : w);
+      this.tasks = this.tasks.map(x => {
+        if (x.id !== t.id) return x;
+        const crew = x.crew.map(m => (m.workerId === carrier.id ? direct : m));
+        const next = { ...x, crew, partPlan: newPlan, maxEtaMinutes: Math.max(...crew.map(m => m.etaMinutes)) };
+        return next;
+      });
+      // Инженер получает новую инструкцию и новый маршрут прямо в своё уведомление
+      const updatedTask = this.tasks.find(x => x.id === t.id)!;
+      this.notifications = this.notifications.map(n =>
+        n.taskId === t.id && (n.status === 'SENT' || n.status === 'ACCEPTED')
+          ? { ...n, partNote: partNoteFor(updatedTask, n.workerId), ...(n.workerId === carrier.id ? { waypoints: direct.waypoints, etaMinutes: direct.etaMinutes, distanceMeters: direct.distanceMeters, vehicleLabel: direct.vehicleLabel } : {}) }
+          : n);
+      this.couriers = this.couriers.map(c => c.id === b.c.id
+        ? { ...c, status: 'DELIVERING', taskId: t.id, pathWaypoints: b.route.waypoints, currentSegmentIndex: 0,
+            speedPctPerSimSec: speedForPath(b.route.waypoints, b.route.minutes), loadSecRemaining: PART_PICKUP_MIN * 60 }
+        : c);
+      free = free.filter(c => c.id !== b.c.id);
+      this.emit({ type: 'logistics', simSec: this.simClockSec, taskId: t.id, plan: newPlan });
+      this.toast(`Стоянка ${t.standLabel.replace(/^Стоянка\s*/i, '')}: ${newPlan.explanation}`, 7000);
+      this.touch();
+    }
+  }
+
+  /** Шаттл возвращается на свой склад */
+  private sendCourierHome(c: Courier): Courier {
+    const store = this.couriers.find(x => x.id === c.id)?.storeId ?? c.storeId;
+    const route = calculateDriveVia({ x: c.x, y: c.y }, null, store);
+    if (!route || route.waypoints.length < 2) return { ...c, status: 'IDLE', taskId: undefined, pathWaypoints: undefined, currentSegmentIndex: undefined };
+    return {
+      ...c, status: 'RETURNING', taskId: undefined, pathWaypoints: route.waypoints, currentSegmentIndex: 0,
+      speedPctPerSimSec: speedForPath(route.waypoints, route.minutes), loadSecRemaining: 0
+    };
+  }
+
+  /** Заявка снята, отменена или пересобирается: её шаттл возвращается, план доставки сбрасывается */
+  private releaseCourierOf(taskId: string) {
+    if (!this.couriers.some(c => c.taskId === taskId)) return;
+    this.couriers = this.couriers.map(c => (c.taskId === taskId ? this.sendCourierHome(c) : c));
+    this.reconsiderViaPlans();
+  }
+
+  /** Движение шаттлов ЗИП: погрузка, путь к борту, возврат на склад */
+  private moveCouriers(dtSec: number) {
+    if (this.couriers.length === 0) return;
+    const simDt = dtSec * this.simSpeed;
+    const delivered: string[] = [];
+    this.couriers = this.couriers.map(c => {
+      if (c.status === 'IDLE' || !c.pathWaypoints) return c;
+      if ((c.loadSecRemaining ?? 0) > 0) return { ...c, loadSecRemaining: Math.max(0, (c.loadSecRemaining ?? 0) - simDt) };
+      let { x, y } = c;
+      let idx = c.currentSegmentIndex ?? 0;
+      let budget = (c.speedPctPerSimSec ?? 0.05) * simDt;
+      const wp = c.pathWaypoints;
+      while (budget > 0 && idx < wp.length - 1) {
+        const target = wp[idx + 1];
+        const d = Math.hypot(target.x - x, target.y - y);
+        if (d <= budget) { x = target.x; y = target.y; idx++; budget -= d; }
+        else { x += (target.x - x) * (budget / d); y += (target.y - y) * (budget / d); budget = 0; }
+      }
+      if (idx < wp.length - 1) return { ...c, x, y, currentSegmentIndex: idx };
+      // Конец пути
+      if (c.status === 'DELIVERING' && c.taskId) {
+        delivered.push(c.taskId);
+        return this.sendCourierHome({ ...c, x, y });
+      }
+      return { ...c, x, y, status: 'IDLE', pathWaypoints: undefined, currentSegmentIndex: undefined };
+    });
+    const becameFree = delivered.length > 0;
+    if (delivered.length > 0) {
+      this.tasks = this.tasks.map(t => (delivered.includes(t.id) && t.partPlan ? { ...t, partPlan: { ...t.partPlan, delivered: true } } : t));
+      for (const id of delivered) {
+        const t = this.tasks.find(x => x.id === id);
+        if (t?.partPlan) this.toast(`Деталь «${t.partPlan.partName}» доставлена к борту на стоянку ${t.standLabel.replace(/^Стоянка\s*/i, '')}.`);
+      }
+    }
+    if (becameFree) this.reconsiderViaPlans();
   }
 
   private calculateEta = (w: Worker, s: Stand): TaskCrewMember =>
@@ -509,6 +724,7 @@ export class ShiftEngine {
         this.scenarioName = 'Оперативный план';
         this.toast(mode === 'CUSTOM' ? 'Свой полигон: смена расставлена по базам.' : 'Шереметьево: смена расставлена по базам.');
       }
+      this.couriers = this.spawnCouriersForAirfield();
       // Журнал уведомлений относится к прежней карте
       this.notifications = [];
       this.lastSeenTasks = this.tasks;
@@ -581,6 +797,7 @@ export class ShiftEngine {
         if (task) this.emit({ type: 'decision', simSec: this.simClockSec, stat, task });
       }
     }
+    this.planLogistics();
     this.touch();
   }
 
@@ -631,6 +848,7 @@ export class ShiftEngine {
           arrivedCount: 0,
           elapsedTransitSec: 0,
           reservedWorkerId: undefined,
+          partPlan: undefined,
           waitingReason: byDispatcher
             ? `${decliner?.name || 'Сотрудник'} снят с вызова: ${reason}. Бригада пересобирается.`
             : `${decliner?.name || 'Сотрудник'}: ${reason}. Подбирается замена.`,
@@ -645,6 +863,7 @@ export class ShiftEngine {
         ? { ...n, status: byDispatcher ? ('CANCELLED' as const) : ('DECLINED' as const), respondedAtSimSec: now, closeReason: reason }
         : n);
 
+    this.releaseCourierOf(taskId);
     const stand = task.standLabel.replace(/^Стоянка\s*/i, '');
     this.toast(byDispatcher
       ? `${decliner?.name || 'Сотрудник'} снят с вызова на стоянку ${stand}: ${reason}. Бригада пересобирается.`
@@ -716,6 +935,7 @@ export class ShiftEngine {
       this.runScheduled();
       this.stressGenerator();
       this.moveWorkers(dtSec);
+      this.moveCouriers(dtSec);
       this.updateTasks(dtSec);
       this.touch();
     }
@@ -900,13 +1120,14 @@ export class ShiftEngine {
       // («Не могу») игнорировался бы
       const crewAwaitingAckAtArrival = task.crew.some(m =>
         !this.notifications.some(n => n.taskId === task.id && n.workerId === m.workerId && n.status === 'ACCEPTED'));
-      if (task.status === 'DISPATCHED' && isAllArrived && !crewAwaitingAckAtArrival) status = 'WORKING';
+      // …и пока у борта нет детали, если её везёт шаттл
+      if (task.status === 'DISPATCHED' && isAllArrived && !crewAwaitingAckAtArrival && this.partReady(task)) status = 'WORKING';
 
       if (status === 'WORKING') {
         elapsedWorkSec += dtSec * simSpeed;
         if (elapsedWorkSec >= (task.targetWorkSec || 40.0)) completedTaskIds.push(task.id);
       } else if (status === 'DISPATCHED') {
-        const failsafeTransitSec = Math.max(60, (task.maxEtaMinutes || 10) * 60 * 1.5);
+        const failsafeTransitSec = Math.max(60, Math.max(task.maxEtaMinutes || 10, task.partPlan?.readyEtaMin ?? 0) * 60 * 1.5);
         const crewAwaitingAck = task.crew.some(m => workerIdx.get(m.workerId)?.awaitingAck);
         if (currentTransitSec > failsafeTransitSec && !crewAwaitingAck) {
           // Страховка: бригада не доехала за полторы расчётные ETA — считаем прибывшей
@@ -922,7 +1143,7 @@ export class ShiftEngine {
             this.workers = this.workers.map(w => forced.get(w.id) || w);
             forced.forEach((w, id) => workerIdx.set(id, w));
           }
-          status = 'WORKING';
+          if (this.partReady(task)) status = 'WORKING';
         }
         elapsedTransitSec = currentTransitSec + dtSec * simSpeed;
       }
@@ -1004,7 +1225,7 @@ export class ShiftEngine {
     // Новый вызов снимает паузу — иначе уведомление не будет подтверждено и бригада не тронется
     this.isPaused = false;
     const queued: OtoTask = {
-      ...newTask,
+      ...this.withPart(newTask),
       status: 'QUEUED',
       createdAt: newTask.createdAt || new Date(this.now()).toLocaleTimeString('ru-RU', { hour12: false }),
       createdAtSimSec: newTask.createdAtSimSec ?? this.simClockSec,
@@ -1045,6 +1266,7 @@ export class ShiftEngine {
       return { ...w, currentTaskId: undefined };
     });
     this.tasks = this.tasks.filter(t => t.id !== taskId);
+    this.releaseCourierOf(taskId);
     this.toast(`Задача ${taskId} отменена.`);
     this.touch();
     this.drainQueue();
@@ -1097,17 +1319,18 @@ export class ShiftEngine {
     this.touch();
   }
 
-  private applyShiftConfig(b1: number, b2: number, catA: number, vehicles: number) {
-    this.shiftCounts = { b1, b2, catA, vehicles };
+  private applyShiftConfig(b1: number, b2: number, catA: number, vehicles: number, couriers?: number) {
+    this.shiftCounts = { b1, b2, catA, vehicles, couriers: couriers ?? this.shiftCounts.couriers ?? DEFAULT_COURIERS };
     this.workers = this.spawnShift();
     // Прежних сотрудников больше нет: все задачи возвращаются в очередь
     // с пустой бригадой, и очередь собирается заново из новой смены
-    this.tasks = this.tasks.map(t => ({ ...t, status: 'QUEUED' as const, crew: [], arrivedCount: 0, elapsedTransitSec: 0, elapsedWorkSec: 0 }));
+    this.tasks = this.tasks.map(t => ({ ...t, status: 'QUEUED' as const, crew: [], arrivedCount: 0, elapsedTransitSec: 0, elapsedWorkSec: 0, partPlan: undefined }));
+    this.couriers = this.spawnCouriersForAirfield();
     this.touch();
     this.drainQueue();
     this.roi = { ...ZERO_ROI };
     this.simClockSec = 0;
-    this.toast(`Смена пересчитана! ${b1 + b2 + catA} инженеров и ${vehicles} авто распределены по базам ПТО.`);
+    this.toast(`Смена пересчитана! ${b1 + b2 + catA} инженеров, ${vehicles} авто и ${this.couriers.length} шаттла ЗИП распределены по базам.`);
   }
 
   private nextTaskId(prefix: string) {
@@ -1146,7 +1369,7 @@ export class ShiftEngine {
   /** Вставка вызова в очередь и немедленное назначение */
   private insertTask(task: OtoTask) {
     const queued: OtoTask = {
-      ...task,
+      ...this.withPart(task),
       status: 'QUEUED',
       createdAt: task.createdAt || new Date(this.now()).toLocaleTimeString('ru-RU', { hour12: false }),
       createdAtSimSec: task.createdAtSimSec ?? this.simClockSec
@@ -1238,6 +1461,7 @@ export class ShiftEngine {
       currentSegmentIndex: undefined
     }));
     this.tasks = [];
+    this.couriers = this.spawnCouriersForAirfield();
   }
 
   /** Отложить действие сценария на delayMs (в реальном времени при текущей скорости) */

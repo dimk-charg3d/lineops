@@ -24,11 +24,14 @@ import { calculateTaskTransitProgressPct, formatCompletedTaskDuration } from '..
 import { formatSimClock } from '../utils/time';
 import { WORKER_STATUS, CATEGORY_NAME } from '../utils/workerStatus';
 import { phoneFor, employeePageUrl } from '../utils/contact';
+import { Courier, courierStatusText } from '../services/partsLogistics';
 import { ChevronDown, Send, MessageSquare, X, Car, Footprints, AlertTriangle, CheckCircle2, Pencil, UserMinus, ExternalLink } from 'lucide-react';
 
 export type PanelTab = 'CALLS' | 'NEW' | 'SHIFT';
 
 interface RightPanelProps {
+  /** Шаттлы ЗИП смены */
+  couriers?: Courier[];
   tab: PanelTab;
   onTabChange: (tab: PanelTab) => void;
   selectedStandId: string | null;
@@ -82,6 +85,7 @@ const UNASSIGN_REASONS = [
 ];
 
 export const RightPanel = React.memo<RightPanelProps>(({
+  couriers = [],
   tab,
   onTabChange,
   selectedStandId,
@@ -231,6 +235,11 @@ export const RightPanel = React.memo<RightPanelProps>(({
       statusText = 'В очереди';
     } else if (awaiting) {
       statusText = 'Уведомление отправлено, ждем подтверждения';
+      barColor = 'var(--warn)';
+    } else if (task.status === 'DISPATCHED' && task.crew.length > 0 && task.arrivedCount >= task.crew.length
+      && task.partPlan?.mode === 'COURIER' && !task.partPlan.delivered) {
+      statusText = `Бригада у борта · ждём деталь (${task.partPlan.courierLabel})`;
+      barPct = 100;
       barColor = 'var(--warn)';
     } else if (task.status === 'DISPATCHED') {
       statusText = `Бригада в пути · ${transitPct}%`;
@@ -412,6 +421,25 @@ export const RightPanel = React.memo<RightPanelProps>(({
               </div>
             )}
 
+            {/* Деталь со склада ЗИП: как попадёт к борту и почему так */}
+            {task.part && (
+              <div className="text-[12px] leading-relaxed rounded-lg px-2.5 py-2" style={{ background: 'var(--surface-2)', color: 'var(--text-2)' }}>
+                <div className="flex items-center justify-between mb-1">
+                  <span className="ui-label">Деталь · {task.part.name}</span>
+                  {task.partPlan && (
+                    <span className={`ui-tag ${task.partPlan.delivered ? 'ui-tag-ok' : 'ui-tag-warn'}`}>
+                      {task.partPlan.mode === 'COURIER'
+                        ? (task.partPlan.delivered ? 'у борта' : `шаттл · ${task.partPlan.partEtaMin} мин`)
+                        : task.partPlan.mode === 'VIA_STORE' ? 'инженер через склад' : 'нет маршрута'}
+                    </span>
+                  )}
+                </div>
+                {task.partPlan
+                  ? task.partPlan.explanation
+                  : 'План доставки составится, когда будет назначена бригада.'}
+              </div>
+            )}
+
             {/* Обоснование назначения */}
             {task.crew.length > 0 && (
               <div className="text-[12px] leading-relaxed" style={{ color: 'var(--text-2)' }}>
@@ -496,6 +524,21 @@ export const RightPanel = React.memo<RightPanelProps>(({
             );
           })}
         </div>
+
+        {couriers.length > 0 && (
+          <div className="ui-card p-2.5">
+            <div className="ui-label mb-1.5">Шаттлы ЗИП · {couriers.filter(c => c.status === 'IDLE').length}/{couriers.length} на складах</div>
+            <div className="space-y-1">
+              {couriers.map(c => (
+                <div key={c.id} className="flex items-center gap-2 text-[12.5px]">
+                  <span className="w-2 h-2 rounded-sm shrink-0" style={{ background: c.status === 'IDLE' ? 'var(--ok)' : 'var(--warn)' }} />
+                  <span className="font-medium">{c.label.replace(/^шаттл /, '')}</span>
+                  <span className="truncate" style={{ color: 'var(--text-3)' }}>{courierStatusText(c, tasks)}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {pool.length > 0 && (
           <div className="ui-card p-2.5">
