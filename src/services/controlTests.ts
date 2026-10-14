@@ -25,6 +25,7 @@ import {
   calculateWorkerToStandEta,
   findNaiveNearestWorkerOfCategory,
   applyWeatherOverrides,
+  restoreWeatherSpeeds,
   getWeatherSpeeds
 } from './dijkstra';
 import { spawnAirfieldShift } from './shiftSpawner';
@@ -430,10 +431,10 @@ function compare(stats: DispatchStat[]): IntuitiveComparison {
 }
 
 /** Бенчмарк 6 стратегий на фиксированной очереди из 12 заявок */
-function fixedBenchmark(rand: () => number, workers: Worker[]): AlgorithmBenchmarkResult[] {
+function fixedBenchmark(rand: () => number, workers: Worker[], queueSize = 12): AlgorithmBenchmarkResult[] {
   const prios: TaskPriority[] = ['AOG', 'URGENT', 'ROUTINE'];
   const defects = ['ATA24', 'ATA32', 'ATA34', 'ATA32', 'ATA24', 'ATA49'];
-  const tasks = Array.from({ length: 12 }, (_, i) => {
+  const tasks = Array.from({ length: queueSize }, (_, i) => {
     const d = DEFECT_TYPES.find(x => x.id === defects[i % defects.length])!;
     return makeTask(SVO_STANDS[Math.floor(rand() * SVO_STANDS.length)], d.categoryCode, prios[i % 3], d.id);
   });
@@ -441,6 +442,90 @@ function fixedBenchmark(rand: () => number, workers: Worker[]): AlgorithmBenchma
     tasks, workers, standById, calculateEta: eta, findNaiveNearest: naive,
     facilities: SVO_FACILITIES.map(f => ({ id: f.id, x: f.x, y: f.y }))
   });
+}
+
+/** Итог серии случайных очередей: как часто и насколько глобальное назначение лучше жадного по графу */
+export interface ContentionSweep {
+  queues: number;
+  queueSize: number;
+  staff: { b1: number; b2: number; catA: number; vehicles: number };
+  /** LineOps лучше / одинаково / хуже жадного по среднему ETA очереди (порог различия 0.05 мин) */
+  better: number;
+  equal: number;
+  worse: number;
+  /** Средний ETA по всем очередям, мин */
+  lineopsAvgEta: number;
+  greedyGraphAvgEta: number;
+  greedyDirectAvgEta: number;
+  /** Доля назначений в пределах 15 мин, % */
+  lineopsSlaPct: number;
+  greedyGraphSlaPct: number;
+  greedyDirectSlaPct: number;
+  /** Худший (максимальный) выигрыш LineOps в одной очереди, мин среднего ETA */
+  bestGainMin: number;
+}
+
+/** Таблица результатов серий для отчёта */
+export function sweepsToMarkdown(rows: { title: string; sweep: ContentionSweep }[]): string {
+  const head = '| Нагрузка | Очередей | ETA LineOps, мин | ETA жадный по графу, мин | ETA по прямой, мин | SLA ≤ 15 мин: LineOps / граф / прямая | LineOps лучше / равно / хуже | Макс. выигрыш, мин |\n|---|---|---|---|---|---|---|---|';
+  const body = rows.map(({ title, sweep: x }) =>
+    `| ${title} | ${x.queues} | **${x.lineopsAvgEta}** | ${x.greedyGraphAvgEta} | ${x.greedyDirectAvgEta} | ${x.lineopsSlaPct}% / ${x.greedyGraphSlaPct}% / ${x.greedyDirectSlaPct}% | ${x.better} / ${x.equal} / ${x.worse} | ${x.bestGainMin} |`
+  );
+  return [
+    '## Выигрыш глобального назначения при росте нагрузки',
+    '',
+    'Серии случайных очередей на реальном графе SVO (фиксированный seed). Средний ETA считается по назначенным заявкам, SLA — доля назначений, уложившихся в 15 минут. Порог различия очередей — 0.05 мин.',
+    '',
+    head,
+    ...body,
+    ''
+  ].join('\n');
+}
+
+/** Нагрузки для таблицы серий: полная смена и дефицит персонала */
+export const SWEEP_CASES: { title: string; queues: number; size: number; staff: ContentionSweep['staff'] }[] = [
+  { title: 'Полная смена (22/12/6, 20 машин), 12 заявок', queues: 100, size: 12, staff: { b1: 22, b2: 12, catA: 6, vehicles: 20 } },
+  { title: 'Урезанная смена (8/5/3, 6 машин), 12 заявок', queues: 100, size: 12, staff: { b1: 8, b2: 5, catA: 3, vehicles: 6 } },
+  { title: 'Урезанная смена (8/5/3, 6 машин), 20 заявок', queues: 100, size: 20, staff: { b1: 8, b2: 5, catA: 3, vehicles: 6 } },
+  { title: 'Малая смена (5/3/2, 4 машины), 25 заявок', queues: 100, size: 25, staff: { b1: 5, b2: 3, catA: 2, vehicles: 4 } }
+];
+
+/**
+ * Серия случайных очередей на реальном графе SVO: показывает, при какой нагрузке
+ * глобальное назначение даёт выигрыш и насколько он велик. Воспроизводима по seed.
+ */
+export function contentionSweep(
+  queues = 200,
+  queueSize = 12,
+  staff = { b1: 8, b2: 5, catA: 3, vehicles: 6 },
+  seed = SEED
+): ContentionSweep {
+  const rand = mulberry32(seed);
+  const workers = shift(staff.b1, staff.b2, staff.catA, staff.vehicles);
+  let better = 0, equal = 0, worse = 0, bestGain = 0;
+  const sum = { l: 0, g: 0, d: 0 };
+  const sla = { l: 0, g: 0, d: 0, n: 0 };
+  const acc = (r: AlgorithmBenchmarkResult, key: 'l' | 'g' | 'd') => {
+    if (r.averageEtaMinutes !== null) sum[key] += r.averageEtaMinutes;
+    sla[key] += (r.slaCompliancePct ?? 0) * r.dispatchedCount;
+  };
+  for (let q = 0; q < queues; q++) {
+    const res = fixedBenchmark(rand, workers, queueSize);
+    const by = Object.fromEntries(res.map(r => [r.id, r]));
+    const l = by.LINEOPS, g = by.GREEDY_GRAPH, d = by.GREEDY_DIRECT;
+    acc(l, 'l'); acc(g, 'g'); acc(d, 'd');
+    sla.n += l.dispatchedCount;
+    const diff = (g.averageEtaMinutes ?? 0) - (l.averageEtaMinutes ?? 0);
+    if (diff > 0.05) better++; else if (diff < -0.05) worse++; else equal++;
+    bestGain = Math.max(bestGain, diff);
+  }
+  const r2 = (v: number) => Math.round(v * 100) / 100;
+  return {
+    queues, queueSize, staff, better, equal, worse,
+    lineopsAvgEta: r2(sum.l / queues), greedyGraphAvgEta: r2(sum.g / queues), greedyDirectAvgEta: r2(sum.d / queues),
+    lineopsSlaPct: r2(sla.l / sla.n), greedyGraphSlaPct: r2(sla.g / sla.n), greedyDirectSlaPct: r2(sla.d / sla.n),
+    bestGainMin: r2(bestGain)
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -587,7 +672,7 @@ export function runControlTestSuite(): ControlTestReport {
     collect(scenarioAogPriority);
     collect(() => {
       const before = getWeatherSpeeds();
-      try { return scenarioSnow(); } finally { applyWeatherOverrides(before.pedestrianKmH, before.vehicleKmH); }
+      try { return scenarioSnow(); } finally { restoreWeatherSpeeds(before); }
     }, false);
     collect(scenarioSlaBreach, false);
     collect(scenarioVehicles, false);
@@ -610,7 +695,7 @@ export function runControlTestSuite(): ControlTestReport {
   } finally {
     Math.random = originalRandom;
     restoreVehiclePool(poolSnapshot);
-    applyWeatherOverrides(weather.pedestrianKmH, weather.vehicleKmH);
+    restoreWeatherSpeeds(weather);
   }
 }
 

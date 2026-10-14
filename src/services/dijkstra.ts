@@ -119,6 +119,15 @@ export function applyWeatherOverrides(pedestrianKmH: number, vehicleKmH: number)
   };
 }
 
+/**
+ * Точное восстановление скоростей из снимка getWeatherSpeeds().
+ * applyWeatherOverrides для этого не годится: он приравнивает скорость в
+ * туннеле к скорости машин, и «возврат» к ясной погоде оставлял туннель на 20 км/ч вместо 40.
+ */
+export function restoreWeatherSpeeds(snapshot: ReturnType<typeof getWeatherSpeeds>) {
+  weatherSpeeds = { ...snapshot };
+}
+
 export function resetWeatherOverrides() {
   weatherSpeeds = { ...WEATHER_DEFAULTS };
 }

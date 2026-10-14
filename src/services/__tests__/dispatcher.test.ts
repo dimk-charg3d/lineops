@@ -521,3 +521,15 @@ describe('SVO OTO Dispatcher & Algorithm Suite', () => {
     expect(shift[0].pathWaypoints).toBeUndefined();
   });
 });
+
+describe('погода: возврат к исходным скоростям', () => {
+  it('снимок getWeatherSpeeds восстанавливается точно, включая туннель', async () => {
+    const { applyWeatherOverrides, getWeatherSpeeds, restoreWeatherSpeeds, resetWeatherOverrides } = await import('../dijkstra');
+    resetWeatherOverrides();
+    const before = getWeatherSpeeds();
+    applyWeatherOverrides(3.5, 12);
+    restoreWeatherSpeeds(before);
+    expect(getWeatherSpeeds()).toEqual(before);
+    expect(before.tunnelVehicleKmH).toBe(40);
+  });
+});
