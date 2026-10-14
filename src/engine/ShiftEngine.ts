@@ -177,6 +177,25 @@ export const SCENARIO_NAMES: Record<string, string> = {
 
 const sameLayout = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
+/**
+ * Сдвиг вдоль ломаной на budget (% карты): остаток хода переносится на
+ * следующие отрезки, поэтому на поворотах нет ни прыжков, ни потерь скорости.
+ */
+function followPath(x: number, y: number, wp: { x: number; y: number }[], idx: number, budget: number) {
+  while (budget > 1e-9 && idx < wp.length - 1) {
+    const t = wp[idx + 1];
+    const d = Math.hypot(t.x - x, t.y - y);
+    if (d <= budget) { x = t.x; y = t.y; idx++; budget -= d; }
+    else { x += (t.x - x) * (budget / d); y += (t.y - y) * (budget / d); budget = 0; }
+  }
+  return { x, y, idx, done: idx >= wp.length - 1 };
+}
+
+/** Новый маршрут начинается с того места, где сотрудник стоит, а не с ближайшей точки ребра */
+function startFromHere(x: number, y: number, wp: { x: number; y: number }[]) {
+  return wp.length > 0 && Math.hypot(wp[0].x - x, wp[0].y - y) > 0.01 ? [{ x, y }, ...wp] : wp;
+}
+
 export class ShiftEngine {
   // --- конфигурация полигона
   private airfieldMode: AirfieldMode;
@@ -1014,9 +1033,7 @@ export class ShiftEngine {
           };
         }
 
-        const dx = targetPt.x - worker.x;
-        const dy = targetPt.y - worker.y;
-        const distPct = Math.hypot(dx, dy);
+        const distPct = Math.hypot(targetPt.x - worker.x, targetPt.y - worker.y);
 
         // Разгон и торможение спецмашины
         const ws = getWeatherSpeeds();
@@ -1032,17 +1049,11 @@ export class ShiftEngine {
           ? worker.pathSpeedPctPerSimSec
           : ((fallbackSpeedKmH * 1000 / 3600) / 4000) * 100
         ) * accelFactor * simSpeed;
-        const moveDistPct = pctPerSec * dtSec;
-
-        if (distPct < 1.2 || moveDistPct >= distPct) {
-          const nextIdx = currIdx + 1;
-          if (nextIdx >= worker.pathWaypoints.length - 1) {
-            return { ...worker, x: targetPt.x, y: targetPt.y, status: finalStatus, pathWaypoints: undefined, currentSegmentIndex: undefined };
-          }
-          return { ...worker, x: targetPt.x, y: targetPt.y, currentSegmentIndex: nextIdx };
+        const moved = followPath(worker.x, worker.y, worker.pathWaypoints, currIdx, pctPerSec * dtSec);
+        if (moved.done) {
+          return { ...worker, x: moved.x, y: moved.y, status: finalStatus, pathWaypoints: undefined, currentSegmentIndex: undefined };
         }
-        const ratio = Math.min(1, moveDistPct / distPct);
-        return { ...worker, x: worker.x + dx * ratio, y: worker.y + dy * ratio };
+        return { ...worker, x: moved.x, y: moved.y, currentSegmentIndex: moved.idx };
       }
 
       // Обход своего сектора строго по дорожному графу
@@ -1054,23 +1065,12 @@ export class ShiftEngine {
           if (waypoints.length < 2) {
             return { ...worker, status: 'FREE_STATIONARY' as WorkerStatus, pathWaypoints: undefined, currentSegmentIndex: undefined };
           }
-          return { ...worker, x: waypoints[0].x, y: waypoints[0].y, pathWaypoints: waypoints, currentSegmentIndex: 0 };
+          return { ...worker, pathWaypoints: startFromHere(worker.x, worker.y, waypoints), currentSegmentIndex: 0 };
         }
-        const currIdx = worker.currentSegmentIndex || 0;
-        const targetPt = worker.pathWaypoints[currIdx + 1];
-        if (!targetPt) return { ...worker, currentSegmentIndex: 0 };
-
-        const dx = targetPt.x - worker.x;
-        const dy = targetPt.y - worker.y;
-        const distPct = Math.hypot(dx, dy);
         const ws = getWeatherSpeeds();
         const speedMetersPerSec = worker.vehicle === 'APRON_VEHICLE' ? ws.vehicleKmH / 3.6 : ws.pedestrianKmH / 3.6;
-        const moveDistPct = (speedMetersPerSec / 4000) * 100 * simSpeed * dtSec;
-        if (distPct < 1.2 || moveDistPct >= distPct) {
-          return { ...worker, x: targetPt.x, y: targetPt.y, currentSegmentIndex: currIdx + 1 };
-        }
-        const ratio = Math.min(1, moveDistPct / distPct);
-        return { ...worker, x: worker.x + dx * ratio, y: worker.y + dy * ratio };
+        const moved = followPath(worker.x, worker.y, worker.pathWaypoints, worker.currentSegmentIndex || 0, (speedMetersPerSec / 4000) * 100 * simSpeed * dtSec);
+        return { ...worker, x: moved.x, y: moved.y, currentSegmentIndex: moved.idx };
       }
 
       return worker;
@@ -1189,7 +1189,7 @@ export class ShiftEngine {
           ? getCustomPatrolWaypoints(w, this.customElements, this.customConnections)
           : getSvoPatrolWaypoints({ x: w.x, y: w.y }, w.baseId);
         freed.set(w.id, patrol.length >= 2
-          ? { ...w, x: patrol[0].x, y: patrol[0].y, status: 'FREE_PATROLLING', currentTaskId: undefined, pathWaypoints: patrol, pathSpeedPctPerSimSec: undefined, currentSegmentIndex: 0 }
+          ? { ...w, status: 'FREE_PATROLLING', currentTaskId: undefined, pathWaypoints: startFromHere(w.x, w.y, patrol), pathSpeedPctPerSimSec: undefined, currentSegmentIndex: 0 }
           : { ...w, status: 'FREE_STATIONARY', currentTaskId: undefined, pathWaypoints: undefined, pathSpeedPctPerSimSec: undefined, currentSegmentIndex: undefined });
       } else {
         freed.set(w.id, {
