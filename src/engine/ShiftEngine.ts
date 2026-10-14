@@ -1,0 +1,1360 @@
+/**
+ * ============================================================================
+ * ЯДРО СМЕНЫ (SHIFT ENGINE)
+ * ----------------------------------------------------------------------------
+ * Вся предметная логика смены ОТО в одном классе без React и без DOM:
+ * часы симуляции, движение сотрудников по графу, очередь и назначение,
+ * уведомления и ответы, сценарии, погода, состав смены.
+ *
+ * Один и тот же движок работает в двух местах:
+ *   — на сервере LineOps: единственный источник истины смены, его состояние
+ *     раздаётся диспетчерским и телефонам инженеров;
+ *   — в браузере без сервера: статическое демо работает как прежде.
+ *
+ * Вход только два:
+ *   dispatch(команда) — действие человека или системы;
+ *   advance(dtSec)    — ход времени (реальные секунды; ускорение — simSpeed).
+ * Выход: getState() и события (подписка on()).
+ *
+ * Модули dijkstra / vehiclePool хранят часть состояния глобально (погода,
+ * пул машин, схема своего полигона). Поэтому в одном процессе работает один
+ * движок; это осознанное ограничение, снимок движка эти части сохраняет.
+ * ============================================================================
+ */
+
+import {
+  Worker, OtoTask, WorkerStatus, TaskPriority, TaskCrewMember, CategoryCode, DispatchStat, WeatherMode,
+  AirportElement, AirportConnection, AirfieldMode, Stand, Facility, CrewNotification
+} from '../types/index';
+import { SVO_STANDS, REAL_SVO_FACILITIES, DEFECT_TYPES } from '../constants/index';
+import {
+  getClosestNodeId,
+  getSvoPatrolWaypoints,
+  findDijkstraShortestPath,
+  getWaypointsForNodePath,
+  calculateWorkerToStandEta,
+  findNaiveNearestWorkerOfCategory,
+  applyWeatherOverrides,
+  resetWeatherOverrides,
+  getWeatherSpeeds,
+  restoreWeatherSpeeds,
+  configureCustomAirport
+} from '../services/dijkstra';
+import {
+  extractCustomStands,
+  extractCustomFacilities,
+  calculateModularWorkerEta,
+  getCustomPatrolWaypoints,
+  getCustomReturnToBaseWaypoints,
+  computeCustomAirfieldRoute
+} from '../services/airfieldGraph';
+import { spawnAirfieldShift } from '../services/shiftSpawner';
+import { getVehiclePool, returnVehicle, snapshotVehiclePool, restoreVehiclePool, VehicleParking } from '../services/vehiclePool';
+import { computeDispatchPlan, pathSpeedFor } from '../core/dispatcher';
+import { runAlgorithmBenchmark, AlgorithmBenchmarkResult } from '../services/algorithmBenchmark';
+import { formatSimClock } from '../utils/time';
+import { diffCrewNotifications, applyAutoAck, DECLINE_COOLDOWN_SEC } from '../services/crewNotifications';
+
+/** Через сколько сим-секунд без ответа вызов снимается с сотрудника и передается другому */
+export const NO_REPLY_TIMEOUT_SEC = 90;
+
+export interface ShiftCounts { b1: number; b2: number; catA: number; vehicles: number }
+export interface RoiMetrics { completedCount: number; systemEtaSumMinutes: number; intuitiveEtaSumMinutes: number }
+
+/** Команды смены: всё, что может изменить состояние, проходит через dispatch */
+export type EngineCommand =
+  /** auto — вызов сценария: без сообщения диспетчеру и без снятия паузы */
+  | { type: 'CREATE_CALL'; task: OtoTask; auto?: boolean }
+  | { type: 'CANCEL_CALL'; taskId: string }
+  | { type: 'PROMOTE_AOG'; taskId: string }
+  | { type: 'RESPOND'; notificationId: string; accept: boolean }
+  | { type: 'UNASSIGN'; taskId: string; workerId: string; reason: string }
+  | { type: 'MANUAL_ASSIGN'; taskId: string; workerId: string }
+  | { type: 'UPDATE_WORKER'; workerId: string; updates: Partial<Worker> }
+  | { type: 'CONFIGURE_SHIFT'; b1: number; b2: number; catA: number; vehicles: number }
+  | { type: 'RUN_SCENARIO'; scenarioId: string }
+  | { type: 'SET_WEATHER'; mode: WeatherMode }
+  | { type: 'SET_SPEED'; speed: number }
+  | { type: 'SET_PAUSED'; paused: boolean }
+  | { type: 'SET_MANUAL_ACK'; workerIds: string[] }
+  | { type: 'SET_AIRFIELD'; mode: AirfieldMode; customElements: AirportElement[]; customConnections: AirportConnection[] };
+
+export type EngineCommandType = EngineCommand['type'];
+
+/** События наружу: сообщения диспетчеру и решения назначения для журнала */
+export type EngineEvent =
+  | { type: 'toast'; message: string; durationMs: number }
+  | { type: 'decision'; simSec: number; stat: DispatchStat; task: OtoTask };
+
+/** Всё, что показывает интерфейс */
+export interface EngineState {
+  simClockSec: number;
+  simSpeed: number;
+  isPaused: boolean;
+  weatherMode: WeatherMode;
+  airfieldMode: AirfieldMode;
+  workers: Worker[];
+  tasks: OtoTask[];
+  archivedTasks: OtoTask[];
+  allHistoricalTasks: OtoTask[];
+  notifications: CrewNotification[];
+  dispatchStats: DispatchStat[];
+  roiMetrics: RoiMetrics;
+  activeScenarioName: string;
+  isStressTestActive: boolean;
+  manualAckWorkerIds: string[];
+  shiftCounts: ShiftCounts;
+  /** Пул машин на автопарках: нужен клиенту, чтобы предпросмотр совпадал с решением */
+  vehiclePool: VehicleParking[];
+  /** Действующие скорости (погода) — по той же причине */
+  weatherSpeeds: ReturnType<typeof getWeatherSpeeds>;
+}
+
+interface AirfieldSnapshot {
+  workers: Worker[];
+  tasks: OtoTask[];
+  allHistoricalTasks: OtoTask[];
+  stats: DispatchStat[];
+  roiMetrics: RoiMetrics;
+  simClockSec: number;
+  scenarioName: string;
+}
+
+/** Полный снимок для сохранения и восстановления (в том числе глобальных частей) */
+export interface EngineSnapshot {
+  v: 1;
+  state: EngineState;
+  customElements: AirportElement[];
+  customConnections: AirportConnection[];
+  lastSeenTasks: OtoTask[];
+  lastStressSpawnSimSec: number;
+  standCooldowns: [string, number][];
+  deficitActive: boolean;
+  scenarioWeather: boolean;
+  scheduled: { atSimSec: number; command: EngineCommand }[];
+  modeSnapshots: { SVO?: AirfieldSnapshot; CUSTOM?: AirfieldSnapshot };
+  weatherSpeeds: ReturnType<typeof getWeatherSpeeds>;
+  vehiclePool: VehicleParking[];
+}
+
+export interface EngineOptions {
+  airfieldMode?: AirfieldMode;
+  customElements?: AirportElement[];
+  customConnections?: AirportConnection[];
+  shiftCounts?: ShiftCounts;
+  simSpeed?: number;
+  /** Часы реального времени (мс) — для отметок времени и ID; подменяются в тестах */
+  now?: () => number;
+  /** Источник случайности для сценариев и ID; подменяется в тестах */
+  rand?: () => number;
+}
+
+const ZERO_ROI: RoiMetrics = { completedCount: 0, systemEtaSumMinutes: 0, intuitiveEtaSumMinutes: 0 };
+
+export const SCENARIO_NAMES: Record<string, string> = {
+  standard: 'Базовый вызов',
+  series: 'Серия вызовов',
+  peak: 'Час пик (10 бортов)',
+  hellish: 'Экстремальная нагрузка',
+  aog: 'Перехват AOG',
+  deficit: 'Кадровый дефицит',
+  snow: 'Снегопад',
+  remote: 'Удалённые стоянки',
+  slaBreach: 'Превышение SLA',
+  aogDefect: 'AOG-дефект',
+  reset: 'Базовый режим'
+};
+
+const sameLayout = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+
+export class ShiftEngine {
+  // --- конфигурация полигона
+  private airfieldMode: AirfieldMode;
+  private customElements: AirportElement[];
+  private customConnections: AirportConnection[];
+  private activeStands: Stand[] = SVO_STANDS;
+  private activeFacilities: Facility[] = REAL_SVO_FACILITIES;
+  private standById = new Map<string, Stand>();
+
+  // --- состояние смены
+  private simClockSec = 0;
+  private simSpeed: number;
+  private isPaused = false;
+  private weatherMode: WeatherMode = 'CLEAR';
+  private shiftCounts: ShiftCounts;
+  private workers: Worker[];
+  private tasks: OtoTask[] = [];
+  private archivedTasks: OtoTask[] = [];
+  private allHistoricalTasks: OtoTask[] = [];
+  private notifications: CrewNotification[] = [];
+  private lastSeenTasks: OtoTask[] = [];
+  private stats: DispatchStat[] = [];
+  private roi: RoiMetrics = { ...ZERO_ROI };
+  private scenarioName = 'Оперативный план';
+  private stressActive = false;
+  private lastStressSpawnSimSec = 0;
+  private standCooldowns = new Map<string, number>();
+  private manualAck: ReadonlySet<string> = new Set();
+  private deficitActive = false;
+  private scenarioWeather = false;
+  private modeSnapshots: { SVO?: AirfieldSnapshot; CUSTOM?: AirfieldSnapshot } = {};
+  /** Действия сценариев, отложенные по симуляционному времени */
+  private scheduled: { atSimSec: number; command: EngineCommand }[] = [];
+  /** Накопленное реальное время для сверки уведомлений раз в 100 мс */
+  private notifyAccumSec = 0;
+
+  /** Растёт при каждом изменении — хост решает, когда публиковать */
+  version = 0;
+
+  private listeners = new Set<(e: EngineEvent) => void>();
+  private readonly now: () => number;
+  private readonly rand: () => number;
+
+  constructor(opts: EngineOptions = {}) {
+    this.airfieldMode = opts.airfieldMode ?? 'SVO';
+    this.customElements = opts.customElements ?? [];
+    this.customConnections = opts.customConnections ?? [];
+    this.shiftCounts = opts.shiftCounts ?? { b1: 22, b2: 12, catA: 6, vehicles: 20 };
+    this.simSpeed = opts.simSpeed ?? 5;
+    this.now = opts.now ?? Date.now;
+    this.rand = opts.rand ?? Math.random;
+    configureCustomAirport(this.customElements, this.customConnections);
+    this.recomputeAirfield();
+    this.workers = this.spawnShift();
+  }
+
+  // ===========================================================================
+  // Публичный интерфейс
+  // ===========================================================================
+
+  on(listener: (e: EngineEvent) => void): () => void {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
+
+  getState(): EngineState {
+    return {
+      simClockSec: this.simClockSec,
+      simSpeed: this.simSpeed,
+      isPaused: this.isPaused,
+      weatherMode: this.weatherMode,
+      airfieldMode: this.airfieldMode,
+      workers: this.workers,
+      tasks: this.tasks,
+      archivedTasks: this.archivedTasks,
+      allHistoricalTasks: this.allHistoricalTasks,
+      notifications: this.notifications,
+      dispatchStats: this.stats,
+      roiMetrics: this.roi,
+      activeScenarioName: this.scenarioName,
+      isStressTestActive: this.stressActive,
+      manualAckWorkerIds: [...this.manualAck],
+      shiftCounts: this.shiftCounts,
+      vehiclePool: getVehiclePool(),
+      weatherSpeeds: getWeatherSpeeds()
+    };
+  }
+
+  getStands(): Stand[] { return this.activeStands; }
+  getFacilities(): Facility[] { return this.activeFacilities; }
+
+  dispatch(cmd: EngineCommand): void {
+    switch (cmd.type) {
+      case 'CREATE_CALL': return cmd.auto ? this.insertTask(cmd.task) : this.submitTask(cmd.task);
+      case 'CANCEL_CALL': return this.cancelTask(cmd.taskId);
+      case 'PROMOTE_AOG': return this.promoteTaskToAog(cmd.taskId);
+      case 'RESPOND': return this.respondToNotification(cmd.notificationId, cmd.accept);
+      case 'UNASSIGN': return this.declineAssignment(cmd.taskId, cmd.workerId, cmd.reason, true);
+      case 'MANUAL_ASSIGN': return this.manuallyAssignTask(cmd.taskId, cmd.workerId);
+      case 'UPDATE_WORKER': return this.updateWorker(cmd.workerId, cmd.updates);
+      case 'CONFIGURE_SHIFT': return this.applyShiftConfig(cmd.b1, cmd.b2, cmd.catA, cmd.vehicles);
+      case 'RUN_SCENARIO': return this.runScenario(cmd.scenarioId);
+      case 'SET_WEATHER': return this.setWeather(cmd.mode);
+      case 'SET_SPEED': this.simSpeed = Math.max(0, Math.min(100, cmd.speed)); return this.touch();
+      case 'SET_PAUSED': this.isPaused = cmd.paused; return this.touch();
+      case 'SET_MANUAL_ACK': return this.setManualAck(cmd.workerIds);
+      case 'SET_AIRFIELD': return this.setAirfield(cmd.mode, cmd.customElements, cmd.customConnections);
+    }
+  }
+
+  /**
+   * Ход времени на dtSec реальных секунд. Длинный промежуток (вкладка спала,
+   * сервер под нагрузкой) отрабатывается короткими шагами не длиннее 0.1 с,
+   * чтобы движение по графу не «прыгало».
+   */
+  advance(dtSec: number, maxCatchUpSec = 30): void {
+    let remaining = Math.min(maxCatchUpSec, Math.max(0, dtSec));
+    while (remaining > 1e-6) {
+      const dt = Math.min(0.1, remaining);
+      this.step(dt);
+      remaining -= dt;
+    }
+  }
+
+  /** Предпросмотр предложения для формы вызова: то же ядро, состояние не меняется */
+  previewDispatch(task: OtoTask): { crew: TaskCrewMember[]; waitingReason?: string } {
+    const poolSnapshot = snapshotVehiclePool();
+    try {
+      const plan = computeDispatchPlan({
+        tasks: [...this.tasks, { ...task, crew: [], status: 'QUEUED' }],
+        workers: this.dispatchableWorkers(),
+        standById: this.standById,
+        calculateEta: this.calculateEta,
+        findNaiveNearest: this.findNaiveNearest
+      });
+      const out = plan.dispatchedTasks[task.id];
+      if (out && out.status === 'DISPATCHED') return { crew: out.crew };
+      return { crew: [], waitingReason: plan.waitingReasons[task.id] };
+    } finally {
+      restoreVehiclePool(poolSnapshot);
+    }
+  }
+
+  runBenchmark(): AlgorithmBenchmarkResult[] {
+    return runAlgorithmBenchmark({
+      tasks: this.tasks,
+      workers: this.workers,
+      standById: this.standById,
+      calculateEta: this.calculateEta,
+      findNaiveNearest: (cat, s, wrks, busy) => findNaiveNearestWorkerOfCategory(cat, s, wrks, busy || new Set(), this.calculateEta),
+      facilities: this.activeFacilities
+    });
+  }
+
+  /** Полный снимок смены для сохранения в БД */
+  snapshot(): EngineSnapshot {
+    return JSON.parse(JSON.stringify({
+      v: 1,
+      state: this.getState(),
+      customElements: this.customElements,
+      customConnections: this.customConnections,
+      lastSeenTasks: this.lastSeenTasks,
+      lastStressSpawnSimSec: this.lastStressSpawnSimSec,
+      standCooldowns: [...this.standCooldowns],
+      deficitActive: this.deficitActive,
+      scenarioWeather: this.scenarioWeather,
+      scheduled: this.scheduled,
+      modeSnapshots: this.modeSnapshots,
+      weatherSpeeds: getWeatherSpeeds(),
+      vehiclePool: snapshotVehiclePool()
+    } satisfies EngineSnapshot));
+  }
+
+  /** Восстановление смены из снимка (после перезапуска сервера) */
+  static restore(snap: EngineSnapshot, opts: Pick<EngineOptions, 'now' | 'rand'> = {}): ShiftEngine {
+    const s = snap.state;
+    const e = new ShiftEngine({
+      airfieldMode: s.airfieldMode,
+      customElements: snap.customElements,
+      customConnections: snap.customConnections,
+      shiftCounts: s.shiftCounts,
+      simSpeed: s.simSpeed,
+      ...opts
+    });
+    e.simClockSec = s.simClockSec;
+    e.isPaused = s.isPaused;
+    e.weatherMode = s.weatherMode;
+    e.workers = s.workers;
+    e.tasks = s.tasks;
+    e.archivedTasks = s.archivedTasks;
+    e.allHistoricalTasks = s.allHistoricalTasks;
+    e.notifications = s.notifications;
+    e.stats = s.dispatchStats;
+    e.roi = s.roiMetrics;
+    e.scenarioName = s.activeScenarioName;
+    e.stressActive = s.isStressTestActive;
+    e.manualAck = new Set(s.manualAckWorkerIds);
+    e.lastSeenTasks = snap.lastSeenTasks;
+    e.lastStressSpawnSimSec = snap.lastStressSpawnSimSec;
+    e.standCooldowns = new Map(snap.standCooldowns);
+    e.deficitActive = snap.deficitActive;
+    e.scenarioWeather = snap.scenarioWeather;
+    e.scheduled = snap.scheduled;
+    e.modeSnapshots = snap.modeSnapshots;
+    restoreWeatherSpeeds(snap.weatherSpeeds);
+    restoreVehiclePool(snap.vehiclePool);
+    e.touch();
+    return e;
+  }
+
+  // ===========================================================================
+  // Служебное
+  // ===========================================================================
+
+  private touch() { this.version++; }
+
+  private emit(e: EngineEvent) {
+    for (const l of this.listeners) l(e);
+  }
+
+  private toast(message: string, durationMs = 4000) {
+    this.emit({ type: 'toast', message, durationMs });
+  }
+
+  private get isCustomMode() { return this.airfieldMode === 'CUSTOM'; }
+
+  private recomputeAirfield() {
+    if (this.isCustomMode && this.customElements.length > 0) {
+      const cStands = extractCustomStands(this.customElements);
+      this.activeStands = cStands.length > 0 ? cStands : SVO_STANDS;
+      this.activeFacilities = extractCustomFacilities(this.customElements);
+    } else {
+      this.activeStands = SVO_STANDS;
+      this.activeFacilities = REAL_SVO_FACILITIES;
+    }
+    this.standById = new Map(this.activeStands.map(s => [s.id, s]));
+  }
+
+  private spawnShift(counts: ShiftCounts = this.shiftCounts): Worker[] {
+    return spawnAirfieldShift({
+      withRatings: true,
+      b1Count: counts.b1,
+      b2Count: counts.b2,
+      catACount: counts.catA,
+      vehiclesCount: counts.vehicles,
+      customElements: this.customElements,
+      customConnections: this.customConnections,
+      customFacilities: this.activeFacilities,
+      customStands: this.activeStands,
+      isCustomMode: this.isCustomMode
+    });
+  }
+
+  private calculateEta = (w: Worker, s: Stand): TaskCrewMember =>
+    this.isCustomMode
+      ? calculateModularWorkerEta(w, s, this.customElements, this.customConnections)
+      : calculateWorkerToStandEta(w, s);
+
+  /** «Интуитивный» диспетчер одинаков для обоих режимов: выбор по прямой, ETA — по дорогам */
+  private findNaiveNearest = (cat: CategoryCode, s: Stand, wrks: Worker[], busy?: Set<string>) =>
+    findNaiveNearestWorkerOfCategory(cat, s, wrks, busy, this.calculateEta);
+
+  /** Сотрудники, доступные ядру назначения (без отказавшихся от вызова) */
+  private dispatchableWorkers() {
+    return this.workers.filter(w => !(w.unavailableUntilSimSec && w.unavailableUntilSimSec > this.simClockSec));
+  }
+
+  private setManualAck(ids: readonly string[]) {
+    const next = new Set(ids);
+    const prev = this.manualAck;
+    if (next.size === prev.size && [...next].every(id => prev.has(id))) return;
+    this.manualAck = next;
+    this.touch();
+  }
+
+  private setWeather(mode: WeatherMode) {
+    this.weatherMode = mode;
+    if (mode === 'BLIZZARD') {
+      applyWeatherOverrides(3.5, 12.0);
+      this.toast('Снегопад: пешком 3.5 км/ч, на машине 12 км/ч. Время прибытия новых вызовов вырастет.');
+    } else {
+      resetWeatherOverrides();
+      this.toast('Ясная погода: пешком 4.5 км/ч, на машине 20 км/ч.');
+    }
+    this.touch();
+  }
+
+  // ===========================================================================
+  // Полигон: смена аэродрома и правка схемы
+  // ===========================================================================
+
+  private setAirfield(mode: AirfieldMode, elements: AirportElement[], connections: AirportConnection[]) {
+    const modeChanged = mode !== this.airfieldMode;
+    const layoutChanged = !sameLayout(elements, this.customElements) || !sameLayout(connections, this.customConnections);
+    if (!modeChanged && !layoutChanged) return;
+
+    const prevMode = this.airfieldMode;
+    this.customElements = elements;
+    this.customConnections = connections;
+    configureCustomAirport(elements, connections);
+
+    if (modeChanged) {
+      // 1. Снимок покидаемого режима
+      this.modeSnapshots[prevMode] = {
+        workers: [...this.workers],
+        tasks: [...this.tasks],
+        allHistoricalTasks: [...this.allHistoricalTasks],
+        stats: [...this.stats],
+        roiMetrics: { ...this.roi },
+        simClockSec: this.simClockSec,
+        scenarioName: this.scenarioName
+      };
+      this.airfieldMode = mode;
+      this.recomputeAirfield();
+
+      // 2. Восстановление целевого режима или новая расстановка смены
+      const saved = this.modeSnapshots[mode];
+      if (saved) {
+        this.workers = saved.workers;
+        this.tasks = saved.tasks;
+        this.allHistoricalTasks = saved.allHistoricalTasks;
+        this.stats = saved.stats;
+        this.roi = saved.roiMetrics;
+        this.simClockSec = saved.simClockSec;
+        this.scenarioName = saved.scenarioName;
+        this.toast(mode === 'CUSTOM' ? 'Свой полигон: состояние восстановлено.' : 'Шереметьево: состояние восстановлено.');
+      } else {
+        this.workers = this.spawnShift();
+        this.tasks = [];
+        this.allHistoricalTasks = [];
+        this.stats = [];
+        this.roi = { ...ZERO_ROI };
+        this.simClockSec = 0;
+        this.scenarioName = 'Оперативный план';
+        this.toast(mode === 'CUSTOM' ? 'Свой полигон: смена расставлена по базам.' : 'Шереметьево: смена расставлена по базам.');
+      }
+      // Журнал уведомлений относится к прежней карте
+      this.notifications = [];
+      this.lastSeenTasks = this.tasks;
+    } else {
+      this.recomputeAirfield();
+    }
+
+    // Схема своего полигона изменена: прежние позиции, маршруты и вызовы
+    // относятся к старой схеме, поэтому смена расставляется заново
+    if (layoutChanged) {
+      this.modeSnapshots.CUSTOM = undefined;
+      if (this.airfieldMode === 'CUSTOM') {
+        this.resetShiftToOptimal(false);
+        this.archivedTasks = [];
+        this.scenarioName = 'Оперативный план';
+        this.toast('Схема полигона применена: смена расставлена по базам.');
+      }
+    }
+    this.touch();
+  }
+
+  // ===========================================================================
+  // Назначение
+  // ===========================================================================
+
+  /** Маршрут возврата: сотрудник с машиной из пула сначала пригоняет её на автопарк */
+  private buildReturnWaypoints(w: Worker, homeId: string): { x: number; y: number }[] {
+    const parking = w.borrowedVehicleFrom ? getVehiclePool().find(p => p.id === w.borrowedVehicleFrom) : undefined;
+    if (this.isCustomMode && this.customElements.length > 0) {
+      if (parking) {
+        const route = computeCustomAirfieldRoute({ x: w.x, y: w.y }, { x: parking.x, y: parking.y }, this.customElements, this.customConnections);
+        if (route.reachable && route.waypoints.length >= 2) return route.waypoints;
+      }
+      return getCustomReturnToBaseWaypoints(w, this.customElements, this.customConnections);
+    }
+    const closestNodeId = getClosestNodeId(w.x, w.y);
+    const nodePath = findDijkstraShortestPath(closestNodeId, parking ? parking.id : homeId);
+    return getWaypointsForNodePath({ x: w.x, y: w.y }, nodePath);
+  }
+
+  /** Глобальное назначение очереди на свободных сотрудников (ядро computeDispatchPlan) */
+  private drainQueue() {
+    const plan = computeDispatchPlan({
+      tasks: this.tasks,
+      workers: this.dispatchableWorkers(),
+      standById: this.standById,
+      calculateEta: this.calculateEta,
+      findNaiveNearest: this.findNaiveNearest
+    });
+
+    if (!plan.changed && Object.keys(plan.waitingReasons).length === 0) return;
+
+    plan.notifications.forEach(msg => this.toast(msg, 5000));
+
+    this.tasks = this.tasks.map(t => {
+      const dt = plan.dispatchedTasks[t.id];
+      if (dt) {
+        const startedAtSimSec = dt.status === 'DISPATCHED' && !dt.startedAtSimSec ? this.simClockSec : dt.startedAtSimSec;
+        return { ...dt, startedAtSimSec, waitingReason: dt.status === 'DISPATCHED' ? undefined : dt.waitingReason };
+      }
+      const wr = plan.waitingReasons[t.id];
+      return wr ? { ...t, waitingReason: wr } : t;
+    });
+    this.workers = this.workers.map(w => plan.dispatchedWorkers[w.id] || w);
+
+    if (plan.stats.length > 0) {
+      this.stats = [...plan.stats, ...this.stats].slice(0, 100);
+      for (const stat of plan.stats) {
+        const task = this.tasks.find(t => t.id === stat.taskId);
+        if (task) this.emit({ type: 'decision', simSec: this.simClockSec, stat, task });
+      }
+    }
+    this.touch();
+  }
+
+  // ===========================================================================
+  // Уведомления и ответы
+  // ===========================================================================
+
+  /**
+   * Сотрудник отказался от вызова или не ответил: он снимается с задачи и на
+   * DECLINE_COOLDOWN_SEC выбывает из подбора, задача возвращается в очередь,
+   * ядро назначения сразу подбирает замену.
+   */
+  private declineAssignment(taskId: string, workerId: string, reason: string, byDispatcher = false) {
+    const task = this.tasks.find(t => t.id === taskId);
+    if (!task || task.status !== 'DISPATCHED' || !task.crew.some(m => m.workerId === workerId)) return;
+    const crewIds = new Set(task.crew.map(m => m.workerId));
+    const now = this.simClockSec;
+    const decliner = this.workers.find(w => w.id === workerId);
+
+    this.workers = this.workers.map(w => {
+      if (!crewIds.has(w.id)) return w;
+      const freed: Worker = {
+        ...w,
+        status: w.isPatrolPreference ? 'FREE_PATROLLING' : 'FREE_STATIONARY',
+        currentTaskId: undefined,
+        pathWaypoints: undefined,
+        pathSpeedPctPerSimSec: undefined,
+        currentSegmentIndex: undefined,
+        awaitingAck: false
+      };
+      if (w.id !== workerId) return freed;
+      // Отказавшийся ещё не трогался с места: машина из пула возвращается на автопарк
+      if (w.borrowedVehicleFrom) {
+        returnVehicle(w.borrowedVehicleFrom);
+        freed.vehicle = 'WALK';
+        freed.borrowedVehicleFrom = undefined;
+      }
+      freed.unavailableUntilSimSec = now + DECLINE_COOLDOWN_SEC;
+      freed.dispatchedCount = Math.max(0, (w.dispatchedCount || 1) - 1);
+      return freed;
+    });
+
+    this.tasks = this.tasks.map(t => t.id === taskId
+      ? {
+          ...t,
+          status: 'QUEUED' as const,
+          crew: [],
+          arrivedCount: 0,
+          elapsedTransitSec: 0,
+          reservedWorkerId: undefined,
+          waitingReason: byDispatcher
+            ? `${decliner?.name || 'Сотрудник'} снят с вызова: ${reason}. Бригада пересобирается.`
+            : `${decliner?.name || 'Сотрудник'}: ${reason}. Подбирается замена.`,
+          removedWorkers: byDispatcher
+            ? [...(t.removedWorkers || []), { workerId, workerName: decliner?.name || workerId, reason, atSimSec: now }]
+            : t.removedWorkers
+        }
+      : t);
+
+    this.notifications = this.notifications.map(n =>
+      n.taskId === taskId && n.workerId === workerId && n.status === 'SENT'
+        ? { ...n, status: byDispatcher ? ('CANCELLED' as const) : ('DECLINED' as const), respondedAtSimSec: now }
+        : n);
+
+    const stand = task.standLabel.replace(/^Стоянка\s*/i, '');
+    this.toast(byDispatcher
+      ? `${decliner?.name || 'Сотрудник'} снят с вызова на стоянку ${stand}: ${reason}. Бригада пересобирается.`
+      : `${decliner?.name || 'Сотрудник'}: ${reason}. Вызов на стоянку ${stand} передается другому.`, 5000);
+    this.touch();
+    this.drainQueue();
+  }
+
+  /**
+   * Сверяет журнал уведомлений с текущим составом бригад: создаёт уведомления
+   * новым членам бригады, отменяет снятым, применяет автоподтверждение и
+   * держит флаг awaitingAck у сотрудников в актуальном состоянии.
+   */
+  private syncCrewNotifications() {
+    const now = this.simClockSec;
+    const before = this.notifications;
+
+    const diff = diffCrewNotifications(this.lastSeenTasks, this.tasks, before, now);
+    this.lastSeenTasks = this.tasks;
+    const acked = applyAutoAck(diff.notifications, now, this.manualAck);
+    this.notifications = acked.notifications;
+
+    // Нет ответа дольше NO_REPLY_TIMEOUT_SEC — вызов передаётся другому сотруднику
+    const overdue = this.notifications.find(n => n.status === 'SENT' && now - n.sentAtSimSec > NO_REPLY_TIMEOUT_SEC);
+    if (overdue) this.declineAssignment(overdue.taskId, overdue.workerId, 'нет ответа на уведомление');
+
+    const pending = new Set(this.notifications.filter(n => n.status === 'SENT').map(n => n.workerId));
+    if (this.workers.some(w => !!w.awaitingAck !== pending.has(w.id))) {
+      this.workers = this.workers.map(w =>
+        !!w.awaitingAck !== pending.has(w.id) ? { ...w, awaitingAck: pending.has(w.id) } : w);
+      this.touch();
+    }
+    if (this.notifications !== before) this.touch();
+  }
+
+  /** Ответ сотрудника на уведомление */
+  private respondToNotification(notificationId: string, accept: boolean) {
+    const n = this.notifications.find(x => x.id === notificationId);
+    if (!n || n.status !== 'SENT') return;
+    if (accept) {
+      this.notifications = this.notifications.map(x =>
+        x.id === notificationId ? { ...x, status: 'ACCEPTED' as const, respondedAtSimSec: this.simClockSec } : x);
+      this.touch();
+      this.syncCrewNotifications();
+    } else {
+      this.declineAssignment(n.taskId, n.workerId, 'отказ от вызова');
+    }
+  }
+
+  // ===========================================================================
+  // Ход времени
+  // ===========================================================================
+
+  private step(dtSec: number) {
+    if (!this.isPaused) {
+      this.simClockSec += dtSec * this.simSpeed;
+      this.runScheduled();
+      this.stressGenerator();
+      this.moveWorkers(dtSec);
+      this.updateTasks(dtSec);
+      this.touch();
+    }
+    // Уведомления сверяются и на паузе: вызов, созданный на паузе, сразу
+    // появляется на телефоне инженера
+    this.notifyAccumSec += dtSec;
+    if (this.notifyAccumSec >= 0.1) {
+      this.notifyAccumSec = 0;
+      this.syncCrewNotifications();
+    }
+  }
+
+  private runScheduled() {
+    if (this.scheduled.length === 0) return;
+    const due = this.scheduled.filter(s => s.atSimSec <= this.simClockSec);
+    if (due.length === 0) return;
+    this.scheduled = this.scheduled.filter(s => s.atSimSec > this.simClockSec);
+    for (const s of due) this.dispatch(s.command);
+  }
+
+  /** Постоянный поток вызовов в сценарии «Экстремальная нагрузка» (2–4 активные заявки) */
+  private stressGenerator() {
+    if (!this.stressActive || this.simClockSec - this.lastStressSpawnSimSec < 8.0) return;
+    const queued = this.tasks.filter(t => t.status === 'QUEUED');
+    if (queued.length >= 3) return;
+    this.lastStressSpawnSimSec = this.simClockSec;
+    const activeStandIds = new Set(this.tasks.filter(t => t.status !== 'COMPLETED').map(t => t.standId));
+    const available = this.activeStands.filter(s => {
+      if (activeStandIds.has(s.id)) return false;
+      const lastDone = this.standCooldowns.get(s.id) || 0;
+      // Реалистичный интервал: не раньше 45 сим-секунд после прошлых работ на этой стоянке
+      return (this.simClockSec - lastDone) >= 45;
+    });
+    const candidates = available.length > 0 ? available : this.activeStands.filter(s => !activeStandIds.has(s.id));
+    if (candidates.length === 0) return;
+    const pick = <T,>(arr: T[]) => arr[Math.floor(this.rand() * arr.length)];
+    const stand = pick(candidates);
+    const defect = pick(DEFECT_TYPES);
+    const priority = pick<TaskPriority>(['AOG', 'URGENT', 'ROUTINE', 'ROUTINE']);
+    const cat = pick<CategoryCode>(['B1', 'B2', 'A']);
+    this.enqueueAutoTask(stand.id, cat, priority, defect.id);
+  }
+
+  /** Движение сотрудников: посадка, путь по графу, возврат, обход сектора */
+  private moveWorkers(dtSec: number) {
+    const simSpeed = this.simSpeed;
+    const nextWorkers = this.workers.map((worker): Worker => {
+      // Уведомление отправлено, но сотрудник ещё не подтвердил выезд — стоит на месте
+      if (worker.awaitingAck && (worker.status === 'BOARDING_VEHICLE' || worker.status === 'IN_TRANSIT')) return worker;
+
+      // Посадка и получение инструмента
+      if (worker.status === 'BOARDING_VEHICLE') {
+        const remaining = (worker.boardingSecRemaining ?? 30) - dtSec * simSpeed;
+        if (remaining <= 0) return { ...worker, status: 'IN_TRANSIT', boardingSecRemaining: undefined };
+        return { ...worker, boardingSecRemaining: remaining };
+      }
+
+      if (worker.status === 'IN_TRANSIT' || worker.status === 'RETURNING_TO_BASE') {
+        const finalStatus: WorkerStatus = worker.status === 'IN_TRANSIT' ? 'WORKING_ON_SITE' : 'FREE_STATIONARY';
+        // Нет маршрута — сотрудник считается прибывшим
+        if (!worker.pathWaypoints || worker.pathWaypoints.length <= 1) {
+          const lastPt = worker.pathWaypoints && worker.pathWaypoints.length > 0 ? worker.pathWaypoints[0] : { x: worker.x, y: worker.y };
+          return { ...worker, x: lastPt.x, y: lastPt.y, status: finalStatus, pathWaypoints: undefined, currentSegmentIndex: undefined };
+        }
+        const currIdx = worker.currentSegmentIndex || 0;
+        const targetPt = worker.pathWaypoints[currIdx + 1];
+        if (currIdx >= worker.pathWaypoints.length - 1 || !targetPt) {
+          const lastPt = worker.pathWaypoints[worker.pathWaypoints.length - 1];
+          return {
+            ...worker,
+            x: lastPt ? lastPt.x : worker.x,
+            y: lastPt ? lastPt.y : worker.y,
+            status: finalStatus,
+            pathWaypoints: undefined,
+            currentSegmentIndex: undefined
+          };
+        }
+
+        const dx = targetPt.x - worker.x;
+        const dy = targetPt.y - worker.y;
+        const distPct = Math.hypot(dx, dy);
+
+        // Разгон и торможение спецмашины
+        const ws = getWeatherSpeeds();
+        const fallbackSpeedKmH = worker.vehicle === 'APRON_VEHICLE' ? ws.vehicleKmH : ws.pedestrianKmH;
+        let accelFactor = 1.0;
+        if (worker.vehicle === 'APRON_VEHICLE') {
+          const isFirstSeg = currIdx === 0;
+          const isFinalSeg = currIdx >= worker.pathWaypoints.length - 2;
+          if (isFirstSeg && distPct > 2.0) accelFactor = 0.65;
+          else if (isFinalSeg && distPct < 3.5) accelFactor = 0.55;
+        }
+        const pctPerSec = (worker.pathSpeedPctPerSimSec != null
+          ? worker.pathSpeedPctPerSimSec
+          : ((fallbackSpeedKmH * 1000 / 3600) / 4000) * 100
+        ) * accelFactor * simSpeed;
+        const moveDistPct = pctPerSec * dtSec;
+
+        if (distPct < 1.2 || moveDistPct >= distPct) {
+          const nextIdx = currIdx + 1;
+          if (nextIdx >= worker.pathWaypoints.length - 1) {
+            return { ...worker, x: targetPt.x, y: targetPt.y, status: finalStatus, pathWaypoints: undefined, currentSegmentIndex: undefined };
+          }
+          return { ...worker, x: targetPt.x, y: targetPt.y, currentSegmentIndex: nextIdx };
+        }
+        const ratio = Math.min(1, moveDistPct / distPct);
+        return { ...worker, x: worker.x + dx * ratio, y: worker.y + dy * ratio };
+      }
+
+      // Обход своего сектора строго по дорожному графу
+      if (worker.status === 'FREE_PATROLLING') {
+        if (!worker.pathWaypoints || worker.pathWaypoints.length < 2 || (worker.currentSegmentIndex || 0) >= worker.pathWaypoints.length - 1) {
+          const waypoints = this.isCustomMode && this.customElements.length > 0
+            ? getCustomPatrolWaypoints(worker, this.customElements, this.customConnections)
+            : getSvoPatrolWaypoints({ x: worker.x, y: worker.y }, worker.baseId);
+          if (waypoints.length < 2) {
+            return { ...worker, status: 'FREE_STATIONARY' as WorkerStatus, pathWaypoints: undefined, currentSegmentIndex: undefined };
+          }
+          return { ...worker, x: waypoints[0].x, y: waypoints[0].y, pathWaypoints: waypoints, currentSegmentIndex: 0 };
+        }
+        const currIdx = worker.currentSegmentIndex || 0;
+        const targetPt = worker.pathWaypoints[currIdx + 1];
+        if (!targetPt) return { ...worker, currentSegmentIndex: 0 };
+
+        const dx = targetPt.x - worker.x;
+        const dy = targetPt.y - worker.y;
+        const distPct = Math.hypot(dx, dy);
+        const ws = getWeatherSpeeds();
+        const speedMetersPerSec = worker.vehicle === 'APRON_VEHICLE' ? ws.vehicleKmH / 3.6 : ws.pedestrianKmH / 3.6;
+        const moveDistPct = (speedMetersPerSec / 4000) * 100 * simSpeed * dtSec;
+        if (distPct < 1.2 || moveDistPct >= distPct) {
+          return { ...worker, x: targetPt.x, y: targetPt.y, currentSegmentIndex: currIdx + 1 };
+        }
+        const ratio = Math.min(1, moveDistPct / distPct);
+        return { ...worker, x: worker.x + dx * ratio, y: worker.y + dy * ratio };
+      }
+
+      return worker;
+    });
+
+    // Возврат машины из пула: сотрудник доехал до автопарка
+    const pool = getVehiclePool();
+    for (let i = 0; i < nextWorkers.length; i++) {
+      const w = nextWorkers[i];
+      const prev = this.workers[i];
+      if (!w.borrowedVehicleFrom || !prev || prev.status !== 'RETURNING_TO_BASE' || w.status !== 'FREE_STATIONARY') continue;
+      const parking = pool.find(p => p.id === w.borrowedVehicleFrom);
+      if (!parking || Math.hypot(parking.x - w.x, parking.y - w.y) > 3) continue;
+      returnVehicle(parking.id);
+      nextWorkers[i] = {
+        ...w,
+        vehicle: 'WALK',
+        borrowedVehicleFrom: undefined,
+        status: w.isPatrolPreference ? 'FREE_PATROLLING' : 'FREE_STATIONARY',
+        pathWaypoints: undefined,
+        currentSegmentIndex: undefined
+      };
+    }
+    this.workers = nextWorkers;
+  }
+
+  /** Прибытие бригад, таймеры работ, завершение задач и освобождение сотрудников */
+  private updateTasks(dtSec: number) {
+    if (this.tasks.length === 0) return;
+    const simSpeed = this.simSpeed;
+    const workerIdx = new Map(this.workers.map(w => [w.id, w]));
+    const completedTaskIds: string[] = [];
+
+    const nextTasks = this.tasks.map(task => {
+      if (task.status === 'COMPLETED') return task;
+      const currentTransitSec = task.elapsedTransitSec || 0;
+      const currentWorkSec = task.elapsedWorkSec || 0;
+      const isAllArrived = task.crew.length > 0 && task.crew.every(m => workerIdx.get(m.workerId)?.status === 'WORKING_ON_SITE');
+      const arrivedCount = task.crew.filter(m => workerIdx.get(m.workerId)?.status === 'WORKING_ON_SITE').length;
+
+      let status = task.status;
+      let elapsedWorkSec = currentWorkSec;
+      let elapsedTransitSec = task.elapsedTransitSec;
+
+      // Работы не начинаются, пока бригада не подтвердила вызов: инженер, уже
+      // стоящий у борта, иначе «приступал» бы без подтверждения, а его отказ
+      // («Не могу») игнорировался бы
+      const crewAwaitingAckAtArrival = task.crew.some(m =>
+        !this.notifications.some(n => n.taskId === task.id && n.workerId === m.workerId && n.status === 'ACCEPTED'));
+      if (task.status === 'DISPATCHED' && isAllArrived && !crewAwaitingAckAtArrival) status = 'WORKING';
+
+      if (status === 'WORKING') {
+        elapsedWorkSec += dtSec * simSpeed;
+        if (elapsedWorkSec >= (task.targetWorkSec || 40.0)) completedTaskIds.push(task.id);
+      } else if (status === 'DISPATCHED') {
+        const failsafeTransitSec = Math.max(60, (task.maxEtaMinutes || 10) * 60 * 1.5);
+        const crewAwaitingAck = task.crew.some(m => workerIdx.get(m.workerId)?.awaitingAck);
+        if (currentTransitSec > failsafeTransitSec && !crewAwaitingAck) {
+          // Страховка: бригада не доехала за полторы расчётные ETA — считаем прибывшей
+          const standObj = this.activeStands.find(s => s.id === task.standId);
+          const forced = new Map<string, Worker>();
+          task.crew.forEach(member => {
+            const w = workerIdx.get(member.workerId);
+            if (w && w.status === 'IN_TRANSIT') {
+              forced.set(w.id, { ...w, x: standObj ? standObj.x : w.x, y: standObj ? standObj.y : w.y, status: 'WORKING_ON_SITE', pathWaypoints: undefined });
+            }
+          });
+          if (forced.size > 0) {
+            this.workers = this.workers.map(w => forced.get(w.id) || w);
+            forced.forEach((w, id) => workerIdx.set(id, w));
+          }
+          status = 'WORKING';
+        }
+        elapsedTransitSec = currentTransitSec + dtSec * simSpeed;
+      }
+
+      return { ...task, arrivedCount: isAllArrived ? task.crew.length : arrivedCount, elapsedWorkSec, elapsedTransitSec, status };
+    });
+
+    if (completedTaskIds.length === 0) {
+      this.tasks = nextTasks;
+      return;
+    }
+
+    const completedAtSim = this.simClockSec;
+    const completedTasks = nextTasks.map(t =>
+      completedTaskIds.includes(t.id)
+        ? { ...t, status: 'COMPLETED' as const, completedAtSimSec: completedAtSim, completedAtMs: this.now() }
+        : t);
+
+    // Все сотрудники, освобождённые завершёнными задачами
+    const freedWorkers: Worker[] = [];
+    completedTaskIds.forEach(cId => {
+      const doneTask = this.tasks.find(t => t.id === cId);
+      if (!doneTask) return;
+      this.standCooldowns.set(doneTask.standId, completedAtSim);
+      const durMin = doneTask.startedAtSimSec != null ? ((completedAtSim - doneTask.startedAtSimSec) / 60).toFixed(1) : null;
+      this.toast(`ТО завершено на стоянке ${doneTask.standLabel} (${formatSimClock(completedAtSim)}). ${durMin ? `Цикл задачи: ${durMin} мин. ` : ''}Инженеры освобождены.`);
+      this.roi = {
+        completedCount: this.roi.completedCount + 1,
+        systemEtaSumMinutes: this.roi.systemEtaSumMinutes + (doneTask.maxEtaMinutes || 0),
+        intuitiveEtaSumMinutes: this.roi.intuitiveEtaSumMinutes + (doneTask.intuitiveEtaMinutes || doneTask.maxEtaMinutes || 0)
+      };
+      doneTask.crew.forEach(m => {
+        const w = workerIdx.get(m.workerId);
+        if (w && !freedWorkers.some(f => f.id === w.id)) freedWorkers.push(w);
+      });
+    });
+
+    // Освобождённые уходят на обход своего сектора или возвращаются на базу
+    const freed = new Map<string, Worker>();
+    freedWorkers.forEach(w => {
+      if (w.isPatrolPreference && !w.borrowedVehicleFrom) {
+        const patrol = this.isCustomMode && this.customElements.length > 0
+          ? getCustomPatrolWaypoints(w, this.customElements, this.customConnections)
+          : getSvoPatrolWaypoints({ x: w.x, y: w.y }, w.baseId);
+        freed.set(w.id, patrol.length >= 2
+          ? { ...w, x: patrol[0].x, y: patrol[0].y, status: 'FREE_PATROLLING', currentTaskId: undefined, pathWaypoints: patrol, pathSpeedPctPerSimSec: undefined, currentSegmentIndex: 0 }
+          : { ...w, status: 'FREE_STATIONARY', currentTaskId: undefined, pathWaypoints: undefined, pathSpeedPctPerSimSec: undefined, currentSegmentIndex: undefined });
+      } else {
+        freed.set(w.id, {
+          ...w,
+          status: 'RETURNING_TO_BASE',
+          currentTaskId: undefined,
+          pathWaypoints: this.buildReturnWaypoints(w, w.dutyStandId || w.baseId),
+          pathSpeedPctPerSimSec: undefined,
+          currentSegmentIndex: 0
+        });
+      }
+    });
+    this.workers = this.workers.map(w => freed.get(w.id) || w);
+
+    // Скользящий журнал завершённых задач: самые старые сверх лимита отбрасываются
+    const MAX_COMPLETED_LOG = 25;
+    const completedOnes = completedTasks.filter(t => t.status === 'COMPLETED');
+    if (completedOnes.length > MAX_COMPLETED_LOG) {
+      const drop = new Set(completedOnes.slice(0, completedOnes.length - MAX_COMPLETED_LOG).map(t => t.id));
+      this.tasks = completedTasks.filter(t => !drop.has(t.id));
+    } else {
+      this.tasks = completedTasks;
+    }
+    this.syncHistoricalTasks(this.tasks);
+    this.drainQueue();
+  }
+
+  // ===========================================================================
+  // Действия диспетчерской
+  // ===========================================================================
+
+  private submitTask(newTask: OtoTask) {
+    // Новый вызов снимает паузу — иначе уведомление не будет подтверждено и бригада не тронется
+    this.isPaused = false;
+    const queued: OtoTask = {
+      ...newTask,
+      status: 'QUEUED',
+      createdAt: newTask.createdAt || new Date(this.now()).toLocaleTimeString('ru-RU', { hour12: false }),
+      createdAtSimSec: newTask.createdAtSimSec ?? this.simClockSec,
+      elapsedQueueSec: 0,
+      arrivedCount: 0
+    };
+    this.tasks = [queued, ...this.tasks];
+    this.syncHistoricalTasks(this.tasks);
+    this.touch();
+    this.drainQueue();
+
+    const check = this.tasks.find(t => t.id === newTask.id);
+    if (check && check.status === 'DISPATCHED') {
+      this.toast(`Задача ${check.id} (${check.priority}) запущена! Инженеры выехали на стоянку ${check.standLabel}.`);
+    } else {
+      this.toast(`Задача ${newTask.id} (${newTask.priority}) поставлена в Приоритетную Очередь (Ожидание кадров).`);
+    }
+  }
+
+  private cancelTask(taskId: string) {
+    const target = this.tasks.find(t => t.id === taskId);
+    if (!target) return;
+    const crewIds = new Set(target.crew.map(c => c.workerId));
+    this.workers = this.workers.map(w => {
+      if (!crewIds.has(w.id)) return w;
+      // Домой отправляются только те, кто уже занят этой задачей; зарезервированный
+      // под задачу в очереди остаётся свободным
+      if (w.status === 'IN_TRANSIT' || w.status === 'WORKING_ON_SITE') {
+        return {
+          ...w,
+          status: 'RETURNING_TO_BASE',
+          currentTaskId: undefined,
+          pathWaypoints: this.buildReturnWaypoints(w, w.baseId),
+          pathSpeedPctPerSimSec: undefined,
+          currentSegmentIndex: 0
+        };
+      }
+      return { ...w, currentTaskId: undefined };
+    });
+    this.tasks = this.tasks.filter(t => t.id !== taskId);
+    this.toast(`Задача ${taskId} отменена.`);
+    this.touch();
+    this.drainQueue();
+  }
+
+  private promoteTaskToAog(taskId: string) {
+    this.tasks = this.tasks.map(t => t.id === taskId ? { ...t, priority: 'AOG' as TaskPriority } : t);
+    this.toast(`Задача ${taskId} повышена до Высшего Приоритета AOG!`);
+    this.touch();
+    this.drainQueue();
+  }
+
+  private manuallyAssignTask(taskId: string, workerId: string) {
+    const task = this.tasks.find(t => t.id === taskId);
+    const worker = this.workers.find(w => w.id === workerId);
+    const stand = task ? this.standById.get(task.standId) : undefined;
+    if (!task || !worker || !stand || task.status !== 'QUEUED') return;
+    if (worker.status !== 'FREE_STATIONARY' && worker.status !== 'FREE_PATROLLING') return;
+
+    const member = this.calculateEta(worker, stand);
+    if (!Number.isFinite(member.etaMinutes) || member.waypoints.length === 0) {
+      this.toast(`Для задачи ${task.id} нет доступного маршрута до ${task.standLabel}.`);
+      return;
+    }
+    this.workers = this.workers.map(w => w.id === workerId ? {
+      ...worker,
+      status: 'IN_TRANSIT' as const,
+      currentTaskId: task.id,
+      pathWaypoints: member.waypoints,
+      pathSpeedPctPerSimSec: pathSpeedFor(member),
+      currentSegmentIndex: 0,
+      dispatchedCount: (worker.dispatchedCount || 0) + 1
+    } : w);
+    this.tasks = this.tasks.map(t => t.id === taskId ? {
+      ...task,
+      status: 'DISPATCHED' as const,
+      crew: [member],
+      arrivedCount: 0,
+      maxEtaMinutes: member.etaMinutes,
+      waitingReason: undefined,
+      startedAtSimSec: task.startedAtSimSec ?? this.simClockSec
+    } : t);
+    this.toast(`Ручное назначение: ${worker.name} направлен на ${task.standLabel}.`);
+    this.touch();
+  }
+
+  private updateWorker(workerId: string, updates: Partial<Worker>) {
+    this.workers = this.workers.map(w => w.id === workerId ? { ...w, ...updates } : w);
+    this.toast(`Параметры специалиста ${workerId} сохранены.`);
+    this.touch();
+  }
+
+  private applyShiftConfig(b1: number, b2: number, catA: number, vehicles: number) {
+    this.shiftCounts = { b1, b2, catA, vehicles };
+    this.workers = this.spawnShift();
+    // Прежних сотрудников больше нет: все задачи возвращаются в очередь
+    // с пустой бригадой, и очередь собирается заново из новой смены
+    this.tasks = this.tasks.map(t => ({ ...t, status: 'QUEUED' as const, crew: [], arrivedCount: 0, elapsedTransitSec: 0, elapsedWorkSec: 0 }));
+    this.touch();
+    this.drainQueue();
+    this.roi = { ...ZERO_ROI };
+    this.simClockSec = 0;
+    this.toast(`Смена пересчитана! ${b1 + b2 + catA} инженеров и ${vehicles} авто распределены по базам ПТО.`);
+  }
+
+  private nextTaskId(prefix: string) {
+    return `${prefix}-${this.now().toString().slice(-6)}-${Math.floor(this.rand() * 90 + 10)}`;
+  }
+
+  private enqueueAutoTask(standId: string, categoryCode: CategoryCode, priority: TaskPriority, defectId?: string) {
+    const stand = this.activeStands.find(s => s.id === standId) || this.activeStands[0];
+    if (!stand) return;
+    const defect = DEFECT_TYPES.find(d => d.id === defectId);
+    const task: OtoTask = {
+      id: this.nextTaskId('T'),
+      standId: stand.id,
+      standLabel: `Стоянка ${stand.label}`,
+      aircraftType: `${stand.aircraftType} (Рейс SU-${1000 + Math.floor(this.rand() * 900)})`,
+      categoryCode,
+      categoryLabel: defect ? `ОТО · ${defect.name}` : `ОТО (${priority})`,
+      defectLabel: defect?.name,
+      priority,
+      status: 'QUEUED',
+      crew: [],
+      requiredCrew: defect ? defect.requiredCrew : [{ categoryCode, count: 1 }],
+      arrivedCount: 0,
+      maxEtaMinutes: 12.0,
+      slaLimitMinutes: 15.0,
+      withinSla: true,
+      createdAt: new Date(this.now()).toLocaleTimeString('ru-RU', { hour12: false }),
+      createdAtSimSec: this.simClockSec,
+      elapsedQueueSec: 0,
+      elapsedWorkSec: 0,
+      targetWorkSec: 40
+    };
+    this.insertTask(task);
+  }
+
+  /** Вставка вызова в очередь и немедленное назначение */
+  private insertTask(task: OtoTask) {
+    const queued: OtoTask = {
+      ...task,
+      status: 'QUEUED',
+      createdAt: task.createdAt || new Date(this.now()).toLocaleTimeString('ru-RU', { hour12: false }),
+      createdAtSimSec: task.createdAtSimSec ?? this.simClockSec
+    };
+    this.tasks = [queued, ...this.tasks];
+    this.syncHistoricalTasks(this.tasks);
+    this.touch();
+    this.drainQueue();
+  }
+
+  private triggerStressTest() {
+    if (this.activeStands.length === 0) {
+      this.toast('Стресс-тест невозможен: на полигоне нет стоянок.');
+      return;
+    }
+    // Каждая стоянка, но не меньше 10 вызовов для маленьких полигонов
+    const count = Math.max(10, this.activeStands.length);
+    const priorities: TaskPriority[] = ['AOG', 'AOG', 'URGENT', 'URGENT', 'URGENT', 'ROUTINE', 'ROUTINE', 'ROUTINE', 'ROUTINE', 'ROUTINE'];
+    const stamp = this.now().toString().slice(-6);
+    const created: OtoTask[] = [];
+    for (let idx = 0; idx < count; idx++) {
+      const stand = this.activeStands[idx % this.activeStands.length];
+      const priority = priorities[idx % priorities.length];
+      created.push({
+        id: `STRESS-${stamp}-${idx + 1}`,
+        standId: stand.id,
+        standLabel: `Стоянка ${stand.label}`,
+        aircraftType: `${stand.aircraftType} (Рейс SU-${1000 + idx})`,
+        categoryCode: idx % 2 === 0 ? 'B1' : 'B2',
+        categoryLabel: `ОТО (${priority})`,
+        priority,
+        status: 'QUEUED',
+        crew: [],
+        arrivedCount: 0,
+        maxEtaMinutes: 12.0,
+        slaLimitMinutes: 15.0,
+        withinSla: true,
+        createdAt: new Date(this.now()).toLocaleTimeString('ru-RU', { hour12: false }),
+        createdAtSimSec: this.simClockSec,
+        elapsedQueueSec: 0,
+        elapsedWorkSec: 0,
+        targetWorkSec: 40
+      });
+    }
+    this.tasks = [...created, ...this.tasks];
+    this.syncHistoricalTasks(this.tasks);
+    this.touch();
+    this.drainQueue();
+    this.toast(`СТРЕСС-ТЕСТ: Сгенерировано ${created.length} вызовов на ${this.activeStands.length} стоянках! Персонал выехал по приоритету AOG > URGENT > ROUTINE.`);
+  }
+
+  /** Смена на базах, вызовы и аналитика очищены */
+  private resetShiftToOptimal(showToast: boolean) {
+    const { b1, b2, catA } = this.shiftCounts;
+    this.workers = this.spawnShift();
+    this.archiveCurrentTasks();
+    this.stats = [];
+    this.roi = { ...ZERO_ROI };
+    this.simClockSec = 0;
+    this.stressActive = false;
+    this.scheduled = [];
+    resetWeatherOverrides();
+    this.touch();
+    if (showToast) this.toast(`Сброс: ${b1 + b2 + catA} инженеров на базах ПТО, все вызовы очищены.`);
+  }
+
+  private syncHistoricalTasks(list: OtoTask[]) {
+    if (list.length === 0) return;
+    const map = new Map<string, OtoTask>();
+    this.allHistoricalTasks.forEach(t => map.set(t.id, t));
+    list.forEach(t => map.set(t.id, t));
+    this.allHistoricalTasks = Array.from(map.values());
+  }
+
+  private archiveCurrentTasks() {
+    if (this.tasks.length === 0) return;
+    this.syncHistoricalTasks(this.tasks);
+    const aMap = new Map<string, OtoTask>();
+    this.archivedTasks.forEach(t => aMap.set(t.id, t));
+    this.tasks.forEach(t => aMap.set(t.id, t));
+    this.archivedTasks = Array.from(aMap.values());
+    // Все сотрудники сразу свободны и готовы к вызовам нового сценария
+    this.workers = this.workers.map(w => ({
+      ...w,
+      status: w.isPatrolPreference ? ('FREE_PATROLLING' as const) : ('FREE_STATIONARY' as const),
+      currentTaskId: undefined,
+      pathWaypoints: undefined,
+      pathSpeedPctPerSimSec: undefined,
+      currentSegmentIndex: undefined
+    }));
+    this.tasks = [];
+  }
+
+  /** Отложить действие сценария на delayMs (в реальном времени при текущей скорости) */
+  private later(delayMs: number, command: EngineCommand) {
+    this.scheduled.push({ atSimSec: this.simClockSec + (delayMs / 1000) * Math.max(1, this.simSpeed), command });
+  }
+
+  /** Вызов сценария как команда: попадает в журнал так же, как ручной вызов */
+  private autoCall(standId: string, cat: CategoryCode, priority: TaskPriority, defectId: string, delayMs = 0) {
+    if (delayMs === 0) return this.enqueueAutoTask(standId, cat, priority, defectId);
+    const stand = this.activeStands.find(s => s.id === standId) || this.activeStands[0];
+    if (!stand) return;
+    const defect = DEFECT_TYPES.find(d => d.id === defectId);
+    // Отложенный вызов хранится как готовая задача: снимок смены его переживёт
+    this.later(delayMs, {
+      type: 'CREATE_CALL',
+      auto: true,
+      task: {
+        id: this.nextTaskId('T'),
+        standId: stand.id,
+        standLabel: `Стоянка ${stand.label}`,
+        aircraftType: `${stand.aircraftType} (Рейс SU-${1000 + Math.floor(this.rand() * 900)})`,
+        categoryCode: cat,
+        categoryLabel: defect ? `ОТО · ${defect.name}` : `ОТО (${priority})`,
+        defectLabel: defect?.name,
+        priority,
+        status: 'QUEUED',
+        crew: [],
+        requiredCrew: defect ? defect.requiredCrew : [{ categoryCode: cat, count: 1 }],
+        arrivedCount: 0,
+        maxEtaMinutes: 12.0,
+        slaLimitMinutes: 15.0,
+        withinSla: true,
+        createdAt: '',
+        elapsedQueueSec: 0,
+        elapsedWorkSec: 0,
+        targetWorkSec: 40
+      }
+    });
+  }
+
+  private runScenario(scenarioId: string) {
+    // Сценарий, запущенный на паузе, выглядел бы зависшим: часы стоят, никто не едет
+    this.isPaused = false;
+    this.archiveCurrentTasks();
+    this.scheduled = [];
+    const standAt = (idx: number, fallbackId: string) =>
+      this.activeStands.length > 0 ? this.activeStands[((idx % this.activeStands.length) + this.activeStands.length) % this.activeStands.length].id : fallbackId;
+
+    this.scenarioName = SCENARIO_NAMES[scenarioId] || 'Оперативный план';
+    if (scenarioId !== 'hellish') this.stressActive = false;
+    // Сценарии, временно меняющие смену или погоду, не должны «протекать» в следующий
+    if (this.deficitActive && scenarioId !== 'deficit' && scenarioId !== 'reset' && scenarioId !== 'standard') {
+      this.deficitActive = false;
+      this.resetShiftToOptimal(false);
+    }
+    if (this.scenarioWeather && scenarioId !== 'snow') {
+      this.scenarioWeather = false;
+      resetWeatherOverrides();
+      this.weatherMode = 'CLEAR';
+    }
+
+    switch (scenarioId) {
+      case 'standard': {
+        this.deficitActive = false;
+        this.resetShiftToOptimal(false);
+        const target = this.activeStands[0];
+        this.autoCall(target ? target.id : 'STAND_D18', 'B1', 'ROUTINE', 'ATA72', 400);
+        this.toast(target ? `Симуляция запущена на ${target.label}.` : 'Стандартная симуляция запущена: вызов направлен на D18.');
+        break;
+      }
+      case 'hellish':
+        this.stressActive = true;
+        this.triggerStressTest();
+        this.toast('ПОСТЕПЕННЫЙ СТРЕСС-ТЕСТ: Симулятор автоматически поддерживает задачи в очереди с реалистичными интервалами!');
+        break;
+      case 'peak':
+        this.triggerStressTest();
+        break;
+      case 'deficit': {
+        // Временная урезанная смена; базовая численность сохраняется
+        const base = { ...this.shiftCounts };
+        this.applyShiftConfig(3, 1, 0, 2);
+        this.shiftCounts = base;
+        this.deficitActive = true;
+        this.autoCall(standAt(0, 'STAND_B12'), 'B1', 'AOG', 'ATA32');
+        this.autoCall(standAt(1, 'STAND_D18'), 'B2', 'AOG', 'ATA34', 2000);
+        this.autoCall(standAt(2, 'STAND_F45'), 'B1', 'URGENT', 'ATA72', 4500);
+        this.autoCall(standAt(3, 'STAND_105'), 'B2', 'URGENT', 'ATA24', 7000);
+        this.toast('Сценарий «Кадровый дефицит»: 4 инженера на волну вызовов.');
+        break;
+      }
+      case 'series':
+        this.autoCall(standAt(0, 'STAND_B12'), 'B1', 'ROUTINE', 'ATA72');
+        this.autoCall(standAt(1, 'STAND_B14'), 'B1', 'ROUTINE', 'ATA32', 3000);
+        this.autoCall(standAt(2, 'STAND_C21'), 'B2', 'ROUTINE', 'ATA24', 6000);
+        this.autoCall(standAt(3, 'STAND_C25'), 'B2', 'ROUTINE', 'ATA34', 9000);
+        this.toast('Сценарий «Серия вызовов»: 4 плановых вызова с реалистичным интервалом.');
+        break;
+      case 'aog':
+        this.autoCall(standAt(0, 'STAND_C25'), 'B2', 'ROUTINE', 'ATA34');
+        this.autoCall(standAt(1, 'STAND_D18'), 'B1', 'AOG', 'ATA72', 3500);
+        this.autoCall(standAt(2, 'STAND_F45'), 'A', 'AOG', 'ATA49', 7000);
+        this.toast('Сценарий «AOG»: рутинный вызов + срочные AOG сверху.');
+        break;
+      case 'remote':
+        this.autoCall(standAt(this.activeStands.length - 1, 'STAND_105'), 'B1', 'URGENT', 'ATA32');
+        this.autoCall(standAt(this.activeStands.length - 2, 'STAND_201'), 'B2', 'URGENT', 'ATA24', 3000);
+        this.autoCall(standAt(this.activeStands.length - 3, 'STAND_204'), 'B1', 'ROUTINE', 'ATA32', 6000);
+        this.toast('Сценарий «Удалённые стоянки»: вызовы в дальние зоны.');
+        break;
+      case 'aogDefect':
+        this.autoCall(standAt(0, 'STAND_D18'), 'B1', 'AOG', 'ATA32');
+        this.toast('Сценарий «AOG-дефект»: утечка гидравлики → квалификация B1.');
+        break;
+      case 'snow':
+        applyWeatherOverrides(3.5, 12.0);
+        this.weatherMode = 'BLIZZARD';
+        this.scenarioWeather = true;
+        this.autoCall(standAt(0, 'STAND_C21'), 'B2', 'URGENT', 'ATA24');
+        this.autoCall(standAt(1, 'STAND_E38'), 'B1', 'URGENT', 'ATA32', 3000);
+        this.toast('Сценарий «Снегопад»: скорость пешком 3.5 км/ч, авто 12 км/ч. ETA вызовов выросли.');
+        break;
+      case 'slaBreach':
+        this.autoCall(standAt(this.activeStands.length - 1, 'STAND_D24'), 'B2', 'AOG', 'ATA24');
+        this.toast('CRITICAL_SLA_ALERT: вызов на удаленную стоянку, превышение SLA!');
+        break;
+      case 'reset':
+        this.deficitActive = false;
+        this.resetShiftToOptimal(true);
+        this.weatherMode = 'CLEAR';
+        break;
+      default:
+        break;
+    }
+    this.touch();
+  }
+}
