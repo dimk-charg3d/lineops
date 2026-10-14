@@ -10,3 +10,7 @@ node_modules
 *.pdf
 presentation
 .pytest_cache
+**/node_modules
+server/*.test.mjs
+server/data
+data

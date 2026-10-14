@@ -8,12 +8,15 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "report": "WRITE_REPORT=1 vitest run src/services/__tests__/controlTests.test.ts"
+    "report": "WRITE_REPORT=1 vitest run src/services/__tests__/controlTests.test.ts",
+    "server": "node server/index.mjs",
+    "dev:server": "node --watch server/index.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.344.0",
     "react": "^18.2.0",
-    "react-dom": "^18.2.0"
+    "react-dom": "^18.2.0",
+    "ws": "^8.22.0"
   },
   "devDependencies": {
     "@types/node": "^20.11.24",
@@ -26,5 +29,8 @@
     "typescript": "^5.2.2",
     "vite": "^5.1.6",
     "vitest": "^4.1.11"
+  },
+  "engines": {
+    "node": ">=22.13"
   }
 }

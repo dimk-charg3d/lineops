@@ -19,6 +19,8 @@ import { OtoTask, ThemeMode, AirportElement, AirportConnection, AirfieldMode, Wo
 import { SVO_STANDS, DEFAULT_CUSTOM_ELEMENTS, DEFAULT_CUSTOM_CONNECTIONS } from './constants';
 import { useSimulationEngine } from './hooks';
 import { useEngineerBridge } from './hooks/useEngineerBridge';
+import { useServerAuth } from './hooks/useServerAuth';
+import { ServerLoginModal } from './components/ServerLoginModal';
 import type { ControlTestReport } from './services';
 import { AlgorithmBenchmarkResult } from './services';
 import { loadSavedAirfield, saveAirfield } from './services';
@@ -121,7 +123,7 @@ export function App() {
     crewNotifications,
     respondToNotification,
     unassignWorker,
-    setManualAckWorkerId
+    setManualAckWorkerIds
   } = useSimulationEngine(customElements, customConnections, airfieldMode);
 
   // Выбранная стоянка должна существовать на текущем аэродроме
@@ -132,12 +134,27 @@ export function App() {
   }, [activeStands, selectedStandId]);
 
   // Приложение инженера (#/engineer) в другой вкладке: снимок наружу, ответы внутрь
-  const pwaWorkerId = useEngineerBridge({ workers, tasks, notifications: crewNotifications, simClockSec, onRespond: respondToNotification });
+  const serverAuth = useServerAuth();
+  const [isLoginOpen, setIsLoginOpen] = useState(false);
+  const bridge = useEngineerBridge({
+    workers, tasks, notifications: crewNotifications, simClockSec, onRespond: respondToNotification,
+    session: serverAuth.session
+  });
 
-  // Сотрудник, за которого отвечает человек: автоподтверждение для него отключается
+  // С сервера роль приходит вместе со входом и не переключается вручную
   useEffect(() => {
-    setManualAckWorkerId(pwaWorkerId ?? (isPhoneOpen && phoneManualAck ? phoneWorkerId : null));
-  }, [pwaWorkerId, isPhoneOpen, phoneManualAck, phoneWorkerId, setManualAckWorkerId]);
+    const r = serverAuth.session?.role;
+    if (r === 'DISPATCHER' || r === 'SHIFT_LEAD') setRole(r);
+  }, [serverAuth.session?.role]);
+
+  // Сотрудники, за которых отвечает человек: автоподтверждение для них отключается
+  const connectedKey = bridge.connectedWorkerIds.join('|');
+  useEffect(() => {
+    const ids = [...bridge.connectedWorkerIds];
+    if (isPhoneOpen && phoneManualAck && phoneWorkerId) ids.push(phoneWorkerId);
+    setManualAckWorkerIds(ids);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connectedKey, isPhoneOpen, phoneManualAck, phoneWorkerId, setManualAckWorkerIds]);
 
   // Телефон не должен показывать сотрудника, которого уже нет в смене
   useEffect(() => {
@@ -250,6 +267,10 @@ export function App() {
         theme={theme}
       />
 
+      {isLoginOpen && (
+        <ServerLoginModal onLogin={serverAuth.login} onClose={() => setIsLoginOpen(false)} />
+      )}
+
       <ShiftConfigModal
         isOpen={isShiftModalOpen}
         onClose={() => setIsShiftModalOpen(false)}
@@ -308,6 +329,13 @@ export function App() {
         onOpenShiftConfig={() => setIsShiftModalOpen(true)}
         role={role}
         onRoleChange={handleRoleChange}
+        server={serverAuth.available ? {
+          user: serverAuth.session && serverAuth.session.role !== 'ENGINEER' ? serverAuth.session.login : null,
+          status: bridge.serverStatus,
+          notHost: bridge.notHost,
+          onLoginClick: () => setIsLoginOpen(true),
+          onLogout: serverAuth.logout
+        } : undefined}
         workerCount={workers.length}
         isPhoneOpen={isPhoneOpen}
         onTogglePhone={() => (isPhoneOpen ? setIsPhoneOpen(false) : openPhone())}
