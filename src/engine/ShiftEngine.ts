@@ -53,6 +53,7 @@ import { getVehiclePool, returnVehicle, snapshotVehiclePool, restoreVehiclePool,
 import { computeDispatchPlan, pathSpeedFor } from '../core/dispatcher';
 import { runAlgorithmBenchmark, AlgorithmBenchmarkResult } from '../services/algorithmBenchmark';
 import { formatSimClock } from '../utils/time';
+import { WEATHER_PROFILES } from '../core/weather';
 import { diffCrewNotifications, applyAutoAck, DECLINE_COOLDOWN_SEC } from '../services/crewNotifications';
 import { Courier, DEFAULT_COURIERS, PART_PICKUP_MIN, SVO_PARTS_STORE_LABEL, partForTask, planPartLogistics, spawnCouriers, speedForPath } from '../services/partsLogistics';
 import { calculateDriveVia, calculateWorkerViaPointEta, vertexCoord } from '../services/dijkstra';
@@ -76,7 +77,8 @@ export type EngineCommand =
   | { type: 'UPDATE_WORKER'; workerId: string; updates: Partial<Worker> }
   | { type: 'CONFIGURE_SHIFT'; b1: number; b2: number; catA: number; vehicles: number; couriers?: number }
   | { type: 'RUN_SCENARIO'; scenarioId: string }
-  | { type: 'SET_WEATHER'; mode: WeatherMode }
+  /** source — откуда погода: «METAR UUEE 141930Z …»; без него — выбрана вручную */
+  | { type: 'SET_WEATHER'; mode: WeatherMode; source?: string }
   | { type: 'SET_SPEED'; speed: number }
   | { type: 'SET_PAUSED'; paused: boolean }
   | { type: 'SET_MANUAL_ACK'; workerIds: string[] }
@@ -303,7 +305,7 @@ export class ShiftEngine {
       case 'UPDATE_WORKER': return this.updateWorker(cmd.workerId, cmd.updates);
       case 'CONFIGURE_SHIFT': return this.applyShiftConfig(cmd.b1, cmd.b2, cmd.catA, cmd.vehicles, cmd.couriers);
       case 'RUN_SCENARIO': return this.runScenario(cmd.scenarioId);
-      case 'SET_WEATHER': return this.setWeather(cmd.mode);
+      case 'SET_WEATHER': return this.setWeather(cmd.mode, cmd.source);
       case 'SET_SPEED': this.simSpeed = Math.max(0, Math.min(100, cmd.speed)); return this.touch();
       case 'SET_PAUSED': this.isPaused = cmd.paused; return this.touch();
       case 'SET_MANUAL_ACK': return this.setManualAck(cmd.workerIds);
@@ -682,15 +684,17 @@ export class ShiftEngine {
     this.touch();
   }
 
-  private setWeather(mode: WeatherMode) {
-    this.weatherMode = mode;
-    if (mode === 'BLIZZARD') {
-      applyWeatherOverrides(3.5, 12.0);
-      this.toast('Снегопад: пешком 3.5 км/ч, на машине 12 км/ч. Время прибытия новых вызовов вырастет.');
-    } else {
-      resetWeatherOverrides();
-      this.toast('Ясная погода: пешком 4.5 км/ч, на машине 20 км/ч.');
-    }
+  /** Погода меняет скорости пешком, на машине и в тоннеле и длительность работ */
+  private applyWeather(mode: WeatherMode) {
+    const p = WEATHER_PROFILES[mode] ?? WEATHER_PROFILES.CLEAR;
+    this.weatherMode = WEATHER_PROFILES[mode] ? mode : 'CLEAR';
+    restoreWeatherSpeeds({ pedestrianKmH: p.pedestrianKmH, vehicleKmH: p.vehicleKmH, tunnelVehicleKmH: p.tunnelVehicleKmH });
+  }
+
+  private setWeather(mode: WeatherMode, source?: string) {
+    this.applyWeather(mode);
+    const p = WEATHER_PROFILES[this.weatherMode];
+    this.toast(`${source ? `Погода по ${source}: ` : ''}${p.label} — ${p.effect}. Время прибытия новых вызовов пересчитано.`, 6000);
     this.touch();
   }
 
@@ -1124,7 +1128,7 @@ export class ShiftEngine {
       if (task.status === 'DISPATCHED' && isAllArrived && !crewAwaitingAckAtArrival && this.partReady(task)) status = 'WORKING';
 
       if (status === 'WORKING') {
-        elapsedWorkSec += dtSec * simSpeed;
+        elapsedWorkSec += (dtSec * simSpeed) / (WEATHER_PROFILES[this.weatherMode]?.workFactor ?? 1);
         if (elapsedWorkSec >= (task.targetWorkSec || 40.0)) completedTaskIds.push(task.id);
       } else if (status === 'DISPATCHED') {
         const failsafeTransitSec = Math.max(60, Math.max(task.maxEtaMinutes || 10, task.partPlan?.readyEtaMin ?? 0) * 60 * 1.5);
@@ -1431,7 +1435,7 @@ export class ShiftEngine {
     this.simClockSec = 0;
     this.stressActive = false;
     this.scheduled = [];
-    resetWeatherOverrides();
+    this.applyWeather('CLEAR');
     this.touch();
     if (showToast) this.toast(`Сброс: ${b1 + b2 + catA} инженеров на базах ПТО, все вызовы очищены.`);
   }
@@ -1520,8 +1524,7 @@ export class ShiftEngine {
     }
     if (this.scenarioWeather && scenarioId !== 'snow') {
       this.scenarioWeather = false;
-      resetWeatherOverrides();
-      this.weatherMode = 'CLEAR';
+      this.applyWeather('CLEAR');
     }
 
     switch (scenarioId) {
@@ -1578,8 +1581,7 @@ export class ShiftEngine {
         this.toast('Сценарий «AOG-дефект»: утечка гидравлики → квалификация B1.');
         break;
       case 'snow':
-        applyWeatherOverrides(3.5, 12.0);
-        this.weatherMode = 'BLIZZARD';
+        this.applyWeather('BLIZZARD');
         this.scenarioWeather = true;
         this.autoCall(standAt(0, 'STAND_C21'), 'B2', 'URGENT', 'ATA24');
         this.autoCall(standAt(1, 'STAND_E38'), 'B1', 'URGENT', 'ATA32', 3000);
@@ -1592,7 +1594,7 @@ export class ShiftEngine {
       case 'reset':
         this.deficitActive = false;
         this.resetShiftToOptimal(true);
-        this.weatherMode = 'CLEAR';
+        this.applyWeather('CLEAR');
         break;
       default:
         break;

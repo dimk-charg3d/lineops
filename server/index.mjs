@@ -23,7 +23,7 @@ if (!existsSync(enginePath)) {
   console.error('[lineops] нет server/build/engine.mjs — выполните npm run build:engine');
   process.exit(1);
 }
-const { ShiftEngine } = await import(enginePath.href);
+const { ShiftEngine, parseMetarWeather } = await import(enginePath.href);
 
 const production = process.env.NODE_ENV === 'production';
 const port = Number(process.env.LINEOPS_PORT) || 8787;
@@ -82,7 +82,8 @@ const app = createApp({
   store,
   engineerPin: pin,
   createEngine: () => new ShiftEngine(),
-  restoreEngine: snap => ShiftEngine.restore(snap)
+  restoreEngine: snap => ShiftEngine.restore(snap),
+  parseMetar: parseMetarWeather
 });
 const bound = await app.listen(port);
 console.log(`[lineops] сервер на порту ${bound}, база ${dbPath}`);

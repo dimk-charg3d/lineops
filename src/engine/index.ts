@@ -4,3 +4,4 @@
  */
 export { ShiftEngine, NO_REPLY_TIMEOUT_SEC, AOG_REPLY_TIMEOUT_SEC, SCENARIO_NAMES } from './ShiftEngine';
 export type { EngineCommand, EngineCommandType, EngineEvent, EngineState, EngineSnapshot } from './ShiftEngine';
+export { parseMetarWeather, WEATHER_PROFILES } from '../core/weather';

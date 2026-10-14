@@ -213,3 +213,17 @@ export class ServerLink {
     this.socket = null;
   }
 }
+
+export type MetarResult = { ok: true; mode: string; reason: string; raw: string } | { ok: false; reason: string };
+
+/** Погода смены по свежей сводке METAR аэродрома (через сервер) */
+export async function requestMetarWeather(session: Session, base?: string): Promise<MetarResult> {
+  try {
+    const res = await fetch(apiUrl('api/weather/metar', base), { method: 'POST', headers: { authorization: `Bearer ${session.token}` } });
+    const body = await res.json().catch(() => ({}));
+    if (res.ok) return { ok: true, mode: body.mode, reason: body.reason, raw: body.raw };
+    return { ok: false, reason: res.status === 502 ? 'Сводка METAR сейчас недоступна' : res.status === 401 ? 'Нужен вход диспетчера' : `Ошибка сервера (${res.status})` };
+  } catch {
+    return { ok: false, reason: 'Сервер не отвечает' };
+  }
+}

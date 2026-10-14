@@ -28,6 +28,7 @@ const LEAD_ONLY = new Set(['MANUAL_ASSIGN', 'UNASSIGN', 'CONFIGURE_SHIFT']);
 const NOT_JOURNALED = new Set(['SET_MANUAL_ACK']);
 
 const PRIORITIES = new Set(['AOG', 'URGENT', 'ROUTINE']);
+const WEATHER = new Set(['CLEAR', 'RAIN', 'BLIZZARD', 'ICE', 'FOG', 'NIGHT']);
 const CATEGORIES = new Set(['B1', 'B2', 'A']);
 
 export class ShiftHost {
@@ -190,6 +191,18 @@ export class ShiftHost {
   // Команды
   // ---------------------------------------------------------------------------
 
+  /**
+   * Команда от имени пользователя вне сокета (например, погода по METAR из
+   * HTTP-запроса). Те же права, проверки и журнал.
+   * @returns {string|null} код отказа или null
+   */
+  execute(who, cmd) {
+    let result = null;
+    const client = { role: who.role, login: who.login, workerId: who.workerId ?? null, send: m => { if (m.t === 'ack' && !m.ok) result = m.error; } };
+    this.#command(client, 0, cmd);
+    return result;
+  }
+
   #command(client, id, cmd) {
     const reply = (ok, error) => { if (id !== undefined) client.send({ t: 'ack', id, ok, ...(error ? { error } : {}) }); };
     const error = this.#check(client, cmd);
@@ -268,6 +281,8 @@ export class ShiftHost {
       }
       case 'RESPOND':
         return typeof cmd.notificationId === 'string' && typeof cmd.accept === 'boolean' ? null : 'bad_command';
+      case 'SET_WEATHER':
+        return WEATHER.has(cmd.mode) ? null : 'bad_weather';
       default:
         return null;
     }
