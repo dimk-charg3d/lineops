@@ -187,8 +187,27 @@ interface ClusterIndexes {
 /** Плашка объекта на карте: центр и полуразмеры в процентах карты */
 interface LabelBox { x: number; y: number; hw: number; hh: number }
 
-// Сдвиг идущих по обходу относительно оси дороги, в процентах карты (≈ 30 px по вертикали)
-const BELOW_STAND_Y = 4.3;
+// Боковой сдвиг идущего по обходу от оси дороги, в метрах: правая полоса по ходу движения.
+// Встречные расходятся по разным сторонам, а маркер остаётся «на линии», а не в стороне от неё.
+const LANE_OFFSET_M = 26;
+/** Карта 100 × 100 единиц = 4000 × 2800 м */
+const M_PER_PCT_X = 40;
+const M_PER_PCT_Y = 28;
+
+/** Смещение маркера вправо от направления движения по текущему сегменту маршрута (в процентах карты) */
+export function laneOffsetPct(worker: Pick<Worker, 'pathWaypoints' | 'currentSegmentIndex'>): { x: number; y: number } {
+  const wp = worker.pathWaypoints;
+  const i = worker.currentSegmentIndex ?? 0;
+  const a = wp?.[i];
+  const b = wp?.[i + 1];
+  if (!a || !b) return { x: 0, y: 0 };
+  const dxM = (b.x - a.x) * M_PER_PCT_X;
+  const dyM = (b.y - a.y) * M_PER_PCT_Y;
+  const len = Math.hypot(dxM, dyM);
+  if (len < 1e-6) return { x: 0, y: 0 };
+  // Правая сторона по ходу на экране (ось Y вниз): поворот вектора на +90°
+  return { x: (-dyM / len) * LANE_OFFSET_M / M_PER_PCT_X, y: (dxM / len) * LANE_OFFSET_M / M_PER_PCT_Y };
+}
 /** Насколько опустить группу маркеров, чтобы она встала под плашкой объекта (0 — объект не задет) */
 const dropBelowLabel = (x: number, y: number, boxes: LabelBox[]) => {
   const box = boxes.find(b => Math.abs(b.x - x) < b.hw && Math.abs(b.y - y) < b.hh);
@@ -248,9 +267,12 @@ function workerClusterPos(worker: Worker, _hash: number, idx: ClusterIndexes, _c
     return { x: anchorX + s.x, y: anchorY + s.y + below };
   }
 
-  // Свободные на обходе идут вдоль дороги со сдвигом — не закрывают номера стоянок
+  // Свободные на обходе идут вдоль дороги, чуть правее её оси. Опускать их под плашку
+  // стоянки не нужно: они не стоят, а проходят узел, и «зависший» под плашкой маркер
+  // выглядел сошедшим с графа.
   if (worker.status === 'FREE_PATROLLING') {
-    return { x: anchorX, y: anchorY + BELOW_STAND_Y };
+    const lane = laneOffsetPct(worker);
+    return { x: anchorX + lane.x, y: anchorY + lane.y };
   }
 
   return { x: anchorX, y: anchorY };
