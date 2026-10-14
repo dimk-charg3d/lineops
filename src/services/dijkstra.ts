@@ -370,20 +370,11 @@ export function getWaypointsForNodePath(startPoint: { x: number; y: number }, no
 // meters, then the precomputed all-pairs shortest path from that edge's far
 // node to the target stand is added — so no static-node overestimate when
 // someone is already 70% across a long edge.
-export function calculateWorkerToStandEta(
-  worker: Worker,
-  stand: Stand,
-  customElements?: AirportElement[],
-  customConnections?: AirportConnection[]
-): TaskCrewMember {
-  const isVehicle = worker.vehicle === 'APRON_VEHICLE';
-  const weatherSpeeds = getWeatherSpeeds();
-
-  // Custom airport mode routing via dedicated custom engine
-  if ((customElements && customElements.length > 0) || (customConnections && customConnections.length > 0)) {
-    return calculateModularWorkerEta(worker, stand, customElements || [], customConnections || []);
-  }
-
+/**
+ * Откуда по графу стартует сотрудник: идущий по ребру — от дальнего узла этого
+ * ребра плюс остаток ребра, стоящий — от ближайшего узла.
+ */
+function workerRouteStart(worker: Worker): { routeStartNodeId: string; partialDistanceMeters: number } {
   let partialDistanceMeters = 0;
   let routeStartNodeId: string;
 
@@ -419,6 +410,83 @@ export function calculateWorkerToStandEta(
   } else {
     routeStartNodeId = getClosestNodeId(worker.x, worker.y);
   }
+
+  return { routeStartNodeId, partialDistanceMeters };
+}
+
+/** Скорость в м/мин и штраф на старт для ноги маршрута */
+function legMinutes(distanceMeters: number, isVehicle: boolean, hasTunnel: boolean): number {
+  const ws = getWeatherSpeeds();
+  const kmh = isVehicle ? (hasTunnel ? ws.tunnelVehicleKmH : ws.vehicleKmH) : ws.pedestrianKmH;
+  return distanceMeters / ((kmh * 1000) / 60) + (isVehicle ? (hasTunnel ? 1.5 : 0.5) : 0);
+}
+
+/**
+ * Путь сотрудника к стоянке с заездом в вершину графа (склад ЗИП): своим
+ * способом передвижения, плюс время получения детали на складе.
+ * null — маршрута нет.
+ */
+export function calculateWorkerViaPointEta(worker: Worker, viaId: string, stand: Stand, pickupMinutes: number): TaskCrewMember | null {
+  if (GRAPH_INDEX[viaId] === undefined) return null;
+  const { routeStartNodeId, partialDistanceMeters } = workerRouteStart(worker);
+  const leg1 = routeBetween(routeStartNodeId, viaId);
+  const leg2 = routeBetween(viaId, stand.id);
+  if (!Number.isFinite(leg1.distanceMeters) || !Number.isFinite(leg2.distanceMeters)) return null;
+  const isVehicle = worker.vehicle === 'APRON_VEHICLE';
+  const eta = legMinutes(partialDistanceMeters + leg1.distanceMeters, isVehicle, leg1.hasTunnel)
+    + pickupMinutes
+    + legMinutes(leg2.distanceMeters, isVehicle, leg2.hasTunnel);
+  const baseObj = SVO_FACILITIES.find(f => f.id === worker.baseId);
+  return {
+    workerId: worker.id,
+    workerName: worker.name,
+    categoryCode: worker.categoryCode,
+    startLocationText: baseObj ? baseObj.code : `База (${worker.baseId})`,
+    distanceMeters: Math.round(partialDistanceMeters + leg1.distanceMeters + leg2.distanceMeters),
+    vehicle: worker.vehicle,
+    vehicleLabel: isVehicle ? 'Спецавтомобиль через склад ЗИП' : 'Пешком через склад ЗИП',
+    etaMinutes: Math.max(0.2, Math.round(eta * 10) / 10),
+    waypoints: getWaypointsForNodePath({ x: worker.x, y: worker.y }, [...leg1.nodePath, ...leg2.nodePath.slice(1)])
+  };
+}
+
+/**
+ * Доставка машиной из точки на карте: через вершину viaId (если задана) до
+ * вершины toId. Возвращает минуты езды (без погрузки), длину и путевые точки.
+ */
+export function calculateDriveVia(from: { x: number; y: number }, viaId: string | null, toId: string): { minutes: number; distanceMeters: number; waypoints: { x: number; y: number }[] } | null {
+  const startId = getClosestNodeId(from.x, from.y);
+  const legs = viaId && viaId !== startId ? [routeBetween(startId, viaId), routeBetween(viaId, toId)] : [routeBetween(startId, toId)];
+  if (legs.some(l => !Number.isFinite(l.distanceMeters))) return null;
+  const minutes = legs.reduce((sum, l) => sum + legMinutes(l.distanceMeters, true, l.hasTunnel), 0);
+  const nodePath = legs.reduce<string[]>((acc, l, i) => (i === 0 ? [...l.nodePath] : [...acc, ...l.nodePath.slice(1)]), []);
+  return {
+    minutes,
+    distanceMeters: Math.round(legs.reduce((sum, l) => sum + l.distanceMeters, 0)),
+    waypoints: getWaypointsForNodePath(from, nodePath)
+  };
+}
+
+/** Координаты вершины графа (узла перрона или объекта) */
+export function vertexCoord(id: string): { x: number; y: number } | null {
+  return NODE_COORD[id] ? { ...NODE_COORD[id] } : null;
+}
+
+export function calculateWorkerToStandEta(
+  worker: Worker,
+  stand: Stand,
+  customElements?: AirportElement[],
+  customConnections?: AirportConnection[]
+): TaskCrewMember {
+  const isVehicle = worker.vehicle === 'APRON_VEHICLE';
+  const weatherSpeeds = getWeatherSpeeds();
+
+  // Custom airport mode routing via dedicated custom engine
+  if ((customElements && customElements.length > 0) || (customConnections && customConnections.length > 0)) {
+    return calculateModularWorkerEta(worker, stand, customElements || [], customConnections || []);
+  }
+
+  const { routeStartNodeId, partialDistanceMeters } = workerRouteStart(worker);
 
   const { nodePath, distanceMeters, hasTunnel } = routeBetween(routeStartNodeId, stand.id);
 

@@ -11,6 +11,7 @@
 import React, { useState } from 'react';
 import { Worker, OtoTask, ThemeMode, WeatherMode, AirportElement, AirportConnection, AirfieldMode } from '../types';
 import { useCanvasEngine } from '../hooks';
+import type { Courier } from '../services/partsLogistics';
 
 /** Ширина рабочей панели и телефона вместе с отступами — карта вписывается между ними */
 const RIGHT_PANEL_INSET = 404;
@@ -18,6 +19,8 @@ const PHONE_INSET = 344;
 
 interface CanvasMapProps {
   workersRef: React.MutableRefObject<Worker[]>;
+  /** Шаттлы ЗИП */
+  couriersRef?: React.MutableRefObject<Courier[]>;
   tasksRef: React.MutableRefObject<OtoTask[]>;
   selectedStandId: string | null;
   onSelectStand: (standId: string) => void;

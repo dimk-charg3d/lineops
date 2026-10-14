@@ -263,6 +263,7 @@ export class ShiftHost {
         return Array.isArray(cmd.workerIds) && cmd.workerIds.every(x => typeof x === 'string') ? null : 'bad_command';
       case 'CONFIGURE_SHIFT': {
         const n = [cmd.b1, cmd.b2, cmd.catA, cmd.vehicles];
+        if (cmd.couriers !== undefined && !(Number.isInteger(cmd.couriers) && cmd.couriers >= 0 && cmd.couriers <= 20)) return 'bad_shift';
         return n.every(x => Number.isInteger(x) && x >= 0 && x <= 200) ? null : 'bad_shift';
       }
       case 'RESPOND':

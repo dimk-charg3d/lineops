@@ -43,6 +43,18 @@ const isLive = (t: OtoTask) => t.status === 'DISPATCHED' || t.status === 'WORKIN
 /** Убирает служебные символы из подписи транспорта: в сообщении только текст */
 const cleanVehicleLabel = (label: string) => label.replace(/^[^\p{L}\p{N}]+/u, '').trim();
 
+/** Что сотруднику делать с деталью: забрать на складе по пути или ждать шаттл у борта */
+export function partNoteFor(task: OtoTask, workerId: string): string | undefined {
+  const p = task.partPlan;
+  if (!p || p.mode === 'NONE') return p ? p.explanation : undefined;
+  if (p.mode === 'VIA_STORE') {
+    return p.carrierWorkerId === workerId
+      ? `Заберите «${p.partName}» на складе ЗИП ${p.storeLabel} по пути к борту.`
+      : `«${p.partName}» несёт ${p.carrierName} со склада ЗИП ${p.storeLabel}.`;
+  }
+  return `«${p.partName}» привезёт к борту ${p.courierLabel} со склада ЗИП ${p.storeLabel} — через ~${p.partEtaMin} мин. На склад не заходите.`;
+}
+
 function makeNotification(task: OtoTask, m: TaskCrewMember, nowSimSec: number): CrewNotification {
   return {
     id: `N-${task.id}-${m.workerId}-${Math.round(nowSimSec * 10)}`,
@@ -61,7 +73,8 @@ function makeNotification(task: OtoTask, m: TaskCrewMember, nowSimSec: number): 
     waypoints: m.waypoints,
     status: 'SENT',
     sentAtSimSec: nowSimSec,
-    autoAckAtSimSec: nowSimSec + autoAckDelaySec(task.id, m.workerId)
+    autoAckAtSimSec: nowSimSec + autoAckDelaySec(task.id, m.workerId),
+    partNote: partNoteFor(task, m.workerId)
   };
 }
 

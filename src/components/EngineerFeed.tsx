@@ -12,7 +12,7 @@ import React from 'react';
 import { CrewNotification, OtoTask, Worker } from '../types';
 import { buildMessageText } from '../services/crewNotifications';
 import { formatSimClock } from '../utils/time';
-import { Check, Car, Footprints, MapPin, Clock, Route } from 'lucide-react';
+import { Check, Car, Footprints, MapPin, Clock, Route, Package } from 'lucide-react';
 
 /** Схема маршрута: путевые точки, вписанные в рамку с сохранением пропорций */
 export const RoutePreview: React.FC<{ waypoints: { x: number; y: number }[]; position?: { x: number; y: number } }> = ({ waypoints, position }) => {
@@ -161,6 +161,11 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
 
               <div className="text-[12px] leading-relaxed" style={{ color: 'var(--text-2)' }}>
                 <div className="flex items-start gap-1.5"><MapPin className="w-3.5 h-3.5 mt-0.5 shrink-0" style={{ color: 'var(--text-3)' }} /><span>{current.vehicleLabel}. Старт: {current.startLocationText}</span></div>
+                {current.partNote && (
+                  <div className="flex items-start gap-1.5 mt-1 font-medium" style={{ color: 'var(--text)' }}>
+                    <Package className="w-3.5 h-3.5 mt-0.5 shrink-0" style={{ color: 'var(--accent-text)' }} /><span>{current.partNote}</span>
+                  </div>
+                )}
                 {deadlineSec != null && (
                   <div className="mt-1">Прибыть по регламенту до <span className="num font-semibold" style={{ color: 'var(--text)' }}>{formatSimClock(deadlineSec)}</span></div>
                 )}

@@ -20,6 +20,7 @@ import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { Worker, OtoTask, WeatherMode, AirportElement, AirportConnection, AirfieldMode, TaskCrewMember } from '../types/index';
 import { ShiftEngine, EngineCommand, EngineState } from '../engine/ShiftEngine';
 import { AlgorithmBenchmarkResult } from '../services/algorithmBenchmark';
+import type { Courier } from '../services/partsLogistics';
 import { runControlTestSuite, ControlTestReport } from '../services/controlTests';
 import type { DispatchStat } from '../types/index';
 
@@ -55,9 +56,11 @@ export function useSimulationEngine(
 
   const workersRef = useRef<Worker[]>(state.workers);
   const tasksRef = useRef<OtoTask[]>(state.tasks);
+  const couriersRef = useRef<Courier[]>(state.couriers);
   if (remote) {
     workersRef.current = remote.state.workers;
     tasksRef.current = remote.state.tasks;
+    couriersRef.current = remote.state.couriers ?? [];
   }
 
   const [notificationBanner, setNotificationBanner] = useState<string | null>(null);
@@ -73,6 +76,7 @@ export function useSimulationEngine(
     const s = engine.getState();
     workersRef.current = s.workers;
     tasksRef.current = s.tasks;
+    couriersRef.current = s.couriers;
     setLocalState(s);
     lastPublish.current = Date.now();
   }, [engine]);
@@ -110,6 +114,7 @@ export function useSimulationEngine(
       const s = engine.getState();
       workersRef.current = s.workers;
       tasksRef.current = s.tasks;
+      couriersRef.current = s.couriers;
       if (now - lastPublish.current >= RENDER_INTERVAL_MS) publish();
       schedule();
     };
@@ -144,8 +149,8 @@ export function useSimulationEngine(
   const submitTask = useCallback((task: OtoTask) => send({ type: 'CREATE_CALL', task }), [send]);
   const cancelTask = useCallback((taskId: string) => send({ type: 'CANCEL_CALL', taskId }), [send]);
   const promoteTaskToAog = useCallback((taskId: string) => send({ type: 'PROMOTE_AOG', taskId }), [send]);
-  const applyShiftConfig = useCallback((b1: number, b2: number, catA: number, vehicles: number) =>
-    send({ type: 'CONFIGURE_SHIFT', b1, b2, catA, vehicles }), [send]);
+  const applyShiftConfig = useCallback((b1: number, b2: number, catA: number, vehicles: number, couriers?: number) =>
+    send({ type: 'CONFIGURE_SHIFT', b1, b2, catA, vehicles, couriers }), [send]);
   const updateWorker = useCallback((workerId: string, updates: Partial<Worker>) => send({ type: 'UPDATE_WORKER', workerId, updates }), [send]);
   const manuallyAssignTask = useCallback((taskId: string, workerId: string) => send({ type: 'MANUAL_ASSIGN', taskId, workerId }), [send]);
   const setWeatherMode = useCallback((mode: WeatherMode) => send({ type: 'SET_WEATHER', mode }), [send]);
@@ -201,6 +206,8 @@ export function useSimulationEngine(
     allHistoricalTasks: state.allHistoricalTasks,
     workersRef,
     tasksRef,
+    couriersRef,
+    couriers: state.couriers,
     simSpeed: state.simSpeed,
     setSimSpeed,
     isPaused: state.isPaused,

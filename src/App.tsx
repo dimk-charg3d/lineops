@@ -94,7 +94,7 @@ export function App() {
   const remoteShift = useRemoteShift(serverAuth.session);
   const remote = remoteShift.remote;
 
-  const [shiftCounts, setShiftCounts] = useState({ b1: 22, b2: 12, catA: 6, vehicles: 20 });
+  const [shiftCounts, setShiftCounts] = useState({ b1: 22, b2: 12, catA: 6, vehicles: 20, couriers: 2 });
   const [controlReport, setControlReport] = useState<ControlTestReport | null>(null);
   const [benchmarkResults, setBenchmarkResults] = useState<AlgorithmBenchmarkResult[]>([]);
 
@@ -107,6 +107,8 @@ export function App() {
     tasks,
     workersRef,
     tasksRef,
+    couriersRef,
+    couriers,
     simSpeed,
     setSimSpeed,
     isPaused,
@@ -260,9 +262,9 @@ export function App() {
     });
   }, [activeFacilities, updateWorker]);
 
-  const handleApplyShiftConfig = (b1: number, b2: number, catA: number, vehicles: number) => {
-    setShiftCounts({ b1, b2, catA, vehicles });
-    applyShiftConfig(b1, b2, catA, vehicles);
+  const handleApplyShiftConfig = (b1: number, b2: number, catA: number, vehicles: number, couriers: number) => {
+    setShiftCounts({ b1, b2, catA, vehicles, couriers });
+    applyShiftConfig(b1, b2, catA, vehicles, couriers);
   };
 
   const handleSetAirfieldMode = (mode: AirfieldMode) => {
@@ -298,6 +300,7 @@ export function App() {
         currentB2={shiftCounts.b2}
         currentCatA={shiftCounts.catA}
         currentVehicles={shiftCounts.vehicles}
+        currentCouriers={shiftCounts.couriers}
         theme={theme}
       />
 
@@ -378,6 +381,7 @@ export function App() {
       <main className="flex-1 w-full relative overflow-hidden">
         <CanvasMap
           workersRef={workersRef}
+          couriersRef={couriersRef}
           tasksRef={tasksRef}
           selectedStandId={selectedStandId}
           onSelectStand={standId => {
@@ -434,6 +438,7 @@ export function App() {
         )}
 
         <RightPanel
+          couriers={couriers}
           tab={panelTab}
           onTabChange={setPanelTab}
           selectedStandId={selectedStandId}

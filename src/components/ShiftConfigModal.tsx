@@ -15,11 +15,13 @@ import { X, Minus, Plus } from 'lucide-react';
 interface ShiftConfigModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onApplyShift: (b1Count: number, b2Count: number, catACount: number, vehiclesCount: number) => void;
+  onApplyShift: (b1Count: number, b2Count: number, catACount: number, vehiclesCount: number, couriersCount: number) => void;
   currentB1: number;
   currentB2: number;
   currentCatA: number;
   currentVehicles: number;
+  /** Шаттлы ЗИП */
+  currentCouriers: number;
   theme: ThemeMode;
 }
 
@@ -51,12 +53,14 @@ export const ShiftConfigModal: React.FC<ShiftConfigModalProps> = ({
   currentB1,
   currentB2,
   currentCatA,
-  currentVehicles
+  currentVehicles,
+  currentCouriers
 }) => {
   const [b1, setB1] = useState(currentB1);
   const [b2, setB2] = useState(currentB2);
   const [catA, setCatA] = useState(currentCatA);
   const [vehicles, setVehicles] = useState(currentVehicles);
+  const [couriers, setCouriers] = useState(currentCouriers);
 
   useEffect(() => {
     if (isOpen) {
@@ -64,8 +68,9 @@ export const ShiftConfigModal: React.FC<ShiftConfigModalProps> = ({
       setB2(currentB2);
       setCatA(currentCatA);
       setVehicles(currentVehicles);
+      setCouriers(currentCouriers);
     }
-  }, [isOpen, currentB1, currentB2, currentCatA, currentVehicles]);
+  }, [isOpen, currentB1, currentB2, currentCatA, currentVehicles, currentCouriers]);
 
   if (!isOpen) return null;
   const total = b1 + b2 + catA;
@@ -76,7 +81,7 @@ export const ShiftConfigModal: React.FC<ShiftConfigModalProps> = ({
         className="ui-panel w-full max-w-md p-5 space-y-4"
         onSubmit={e => {
           e.preventDefault();
-          onApplyShift(b1, b2, catA, vehicles);
+          onApplyShift(b1, b2, catA, vehicles, couriers);
           onClose();
         }}
       >
@@ -95,11 +100,12 @@ export const ShiftConfigModal: React.FC<ShiftConfigModalProps> = ({
           <div className="border-t pt-3.5" style={{ borderColor: 'var(--border)' }}>
             <Stepper label="Спецавтомобили" hint="Половина закреплена, остальные на автопарках" value={vehicles} max={50} onChange={setVehicles} />
           </div>
+          <Stepper label="Шаттлы ЗИП" hint="Везут детали со складов к бортам, пока бригада идёт напрямую" value={couriers} max={10} onChange={setCouriers} />
         </div>
 
         <div className="flex items-center justify-between text-[13px]">
           <span style={{ color: 'var(--text-3)' }}>Всего в смене</span>
-          <span className="num font-semibold">{total} чел. · {vehicles} машин</span>
+          <span className="num font-semibold">{total} чел. · {vehicles} машин · {couriers} шаттл. ЗИП</span>
         </div>
 
         <div className="flex gap-2">
