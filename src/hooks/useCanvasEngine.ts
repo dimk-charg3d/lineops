@@ -1281,10 +1281,21 @@ export function useCanvasEngine({
     // Positions are exponentially smoothed so workers glide (no jumping when a
     // status change alters their offset) and packed into dense hex clusters.
     const clusterIdx = buildClusterIndexes(workers, standPts);
-    const smoothK = 1 - Math.exp(-dtSec * 12);
+    // Постоянная времени ~125 мс: перекрывает интервал обновлений с сервера
+    // (150 мс), поэтому движение непрерывное, а не шагами
+    const smoothK = 1 - Math.exp(-dtSec * 8);
+    const smooth = workerSmoothRef.current;
+    const alive = new Set<string>();
     workers.forEach(worker => {
       const hash = parseInt(worker.id.replace(/\D/g, '')) || 0;
-      const renderPos = workerClusterPos(worker, hash, clusterIdx, customElements);
+      const target = workerClusterPos(worker, hash, clusterIdx, customElements);
+      const prev = smooth.get(worker.id);
+      // Настоящий перенос (новая смена, сброс сценария) — без «полёта» через карту
+      const renderPos = prev && Math.hypot(target.x - prev.x, target.y - prev.y) < 12
+        ? { x: prev.x + (target.x - prev.x) * smoothK, y: prev.y + (target.y - prev.y) * smoothK }
+        : target;
+      smooth.set(worker.id, renderPos);
+      alive.add(worker.id);
       const pos = pctToLogical(renderPos.x, renderPos.y);
 
       const isAogEmergency = worker.isEmergency || tasksRef.current.some(t => t.priority === 'AOG' && (t.status === 'DISPATCHED' || t.status === 'WORKING') && t.crew.some(m => m.workerId === worker.id));
@@ -1439,6 +1450,7 @@ export function useCanvasEngine({
 
       ctx.restore();
     });
+    for (const id of smooth.keys()) if (!alive.has(id)) smooth.delete(id);
 
     // UNIT TRACKING CAMERA AUTO-CENTERING & AUTO-ZOOM
     if (trackedWorkerId && containerRef.current && !isDragging) {

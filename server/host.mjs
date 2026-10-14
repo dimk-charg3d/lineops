@@ -41,7 +41,7 @@ export class ShiftHost {
    *   snapshotMs?: number
    * }} deps
    */
-  constructor({ store, createEngine, restoreEngine, now = Date.now, publishMs = 250, snapshotMs = 10_000 }) {
+  constructor({ store, createEngine, restoreEngine, now = Date.now, publishMs = 150, snapshotMs = 10_000 }) {
     this.store = store;
     this.now = now;
     this.publishMs = publishMs;

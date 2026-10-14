@@ -232,3 +232,28 @@ describe('ядро смены: снимок и восстановление', ()
     expect(JSON.parse(JSON.stringify(snap))).toEqual(snap);
   });
 });
+
+describe('ядро смены: плавное движение', () => {
+  beforeEach(() => { vi.spyOn(Math, 'random').mockImplementation(mulberry(21)); });
+  afterEach(() => { vi.restoreAllMocks(); resetWeatherOverrides(); });
+
+  it('за шаг 0.1 с никто не перемещается дальше физически возможного (нет телепортов на поворотах)', () => {
+    const engine = new ShiftEngine({ rand: mulberry(5), simSpeed: 5 });
+    engine.dispatch({ type: 'RUN_SCENARIO', scenarioId: 'series' });
+    let prev = new Map(engine.getState().workers.map(w => [w.id, w]));
+    let maxJump = 0;
+    for (let i = 0; i < 1200; i++) {
+      engine.advance(0.1);
+      const now = engine.getState().workers;
+      for (const w of now) {
+        const p = prev.get(w.id);
+        // Страховочное «прибытие» по таймауту — единственный законный скачок
+        if (!p || (p.status === 'IN_TRANSIT' && w.status === 'WORKING_ON_SITE' && !w.pathWaypoints)) continue;
+        maxJump = Math.max(maxJump, Math.hypot(w.x - p.x, w.y - p.y));
+      }
+      prev = new Map(now.map(w => [w.id, w]));
+    }
+    // Тоннельный шаттл 40 км/ч × ускорение ×5 × 0.1 с ≈ 0.14 % карты по X
+    expect(maxJump).toBeLessThan(0.4);
+  });
+});
