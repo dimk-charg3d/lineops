@@ -17,7 +17,10 @@ COPY . .
 CMD ["npm", "test"]
 
 # ── сборка: tsc + vite build ────────────────────────────────────────────────
+# Версия (хеш коммита) приходит из CI аргументом: .git в образ не копируется
 FROM deps AS build
+ARG LINEOPS_VERSION=dev
+ENV LINEOPS_VERSION=$LINEOPS_VERSION
 COPY . .
 RUN npm run build
 
@@ -29,8 +32,13 @@ RUN npm run build:engine
 # ── сервер: смена, журнал команд и решений, снимки, вход, телефоны инженеров ──
 # docker build --target api -t lineops-api .
 FROM node:24-alpine AS api
+ARG LINEOPS_VERSION=dev
+ARG LINEOPS_BUILT_AT=
+LABEL org.opencontainers.image.title="LineOps API" \
+      org.opencontainers.image.source="https://github.com/dimk-charg3d/lineops" \
+      org.opencontainers.image.revision="$LINEOPS_VERSION"
 WORKDIR /app
-ENV NODE_ENV=production LINEOPS_DB=/data/lineops.db
+ENV NODE_ENV=production LINEOPS_DB=/data/lineops.db LINEOPS_VERSION=$LINEOPS_VERSION LINEOPS_BUILT_AT=$LINEOPS_BUILT_AT
 # Только зависимости сервера (ws): React и сборка в образ не попадают
 COPY server/package.json server/package-lock.json ./server/
 RUN cd server && npm ci --omit=dev --no-audit --no-fund
@@ -45,9 +53,11 @@ CMD ["node", "server/index.mjs"]
 
 # ── итоговый образ ──────────────────────────────────────────────────────────
 FROM nginx:1.27-alpine AS web
+ARG LINEOPS_VERSION=dev
 LABEL org.opencontainers.image.title="LineOps" \
       org.opencontainers.image.description="Диспетчеризация оперативного ТО воздушных судов на перроне" \
-      org.opencontainers.image.source="https://github.com/dimk-charg3d/lineops"
+      org.opencontainers.image.source="https://github.com/dimk-charg3d/lineops" \
+      org.opencontainers.image.revision="$LINEOPS_VERSION"
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 80

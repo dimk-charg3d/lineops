@@ -1,10 +1,24 @@
 /// <reference types="vitest/config" />
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { execSync } from 'node:child_process';
+
+/** Версия сборки: в Docker приходит аргументом (CI), локально — хеш коммита */
+function appVersion(): string {
+  if (process.env.LINEOPS_VERSION) return process.env.LINEOPS_VERSION;
+  try {
+    return execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+  } catch {
+    return 'dev';
+  }
+}
 
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [react()],
+  define: {
+    __APP_VERSION__: JSON.stringify(appVersion())
+  },
   base: './',
   build: {
     outDir: 'dist',

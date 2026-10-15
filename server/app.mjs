@@ -102,7 +102,8 @@ export function createApp({ store, engineerPin, now = Date.now, secret, createEn
     try {
       if (req.method === 'GET' && path === '/healthz') { res.writeHead(200).end('ok\n'); return; }
       if (req.method === 'GET' && path === '/api/health') {
-        json(res, 200, hub.health());
+        // Версия зашивается в образ при сборке (CI): по ней деплой проверяет, что выкатилось
+        json(res, 200, { ...hub.health(), version: process.env.LINEOPS_VERSION || 'dev', builtAt: process.env.LINEOPS_BUILT_AT || null });
         return;
       }
       if (req.method === 'GET' && path === '/api/workers') { json(res, 200, hub.workerList()); return; }
