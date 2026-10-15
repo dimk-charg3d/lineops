@@ -605,7 +605,7 @@ export class LineOpsBot {
         const state = this.hub.engine.getState();
         const task = me.currentTaskId ? state.tasks.find(t => t.id === me.currentTaskId) : null;
         return this.#send(chatId,
-          `<b>${esc(me.name)}</b> · ${CATEGORY_WORD[me.categoryCode]}\n${STATUS_TEXT[me.status] || me.status}\n` +
+          `<b>${esc(me.name)}</b> · ${CATEGORY_WORD[me.categoryCode]}\n${me.homingToBase && me.status === 'FREE_PATROLLING' ? '🟢 Свободен, идёт на базу' : STATUS_TEXT[me.status] || me.status}\n` +
           `🏠 База: ${esc(this.#facilityName(me.baseId))}\n🚐 ${me.vehicle === 'APRON_VEHICLE' ? 'Закреплён спецавтомобиль' : 'Пешком'}\n` +
           `📋 Вызовов за смену: ${me.dispatchedCount || 0}\n` +
           (task ? `\nСейчас: стоянка <b>${esc(stand(task.standLabel))}</b> — ${esc(task.defectLabel || task.categoryLabel)}` : '\nВызова сейчас нет.') +

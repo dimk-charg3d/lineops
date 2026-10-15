@@ -350,3 +350,58 @@ describe('ядро смены: отказ на слоте линейного т�
     expect(newcomer.etaMinutes).toBeLessThanOrEqual(15);
   });
 });
+
+describe('ядро смены: перетаскивание сотрудника', () => {
+  beforeEach(() => { vi.spyOn(Math, 'random').mockImplementation(mulberry(7)); });
+  afterEach(() => { vi.restoreAllMocks(); resetWeatherOverrides(); });
+
+  it('брошенный вне базы не стоит: идёт на свою базу и доходит до неё', () => {
+    const { engine, run } = makeEngine();
+    const w = engine.getState().workers.find(x => x.status === 'FREE_STATIONARY')!;
+    const base = engine.getFacilities().find(f => f.id === w.baseId)!;
+    engine.dispatch({ type: 'MOVE_WORKER', workerId: w.id, x: 50, y: 60 });
+    const moved = engine.getState().workers.find(x => x.id === w.id)!;
+    expect(moved.status).toBe('FREE_PATROLLING');
+    expect(moved.homingToBase).toBe(true);
+    expect(moved.pathWaypoints![0]).toEqual({ x: 50, y: 60 });
+    expect(runUntil(run, () => engine.getState().workers.find(x => x.id === w.id)!.status === 'FREE_STATIONARY')).toBe(true);
+    const home = engine.getState().workers.find(x => x.id === w.id)!;
+    expect(Math.hypot(home.x - base.x, home.y - base.y)).toBeLessThan(1);
+    expect(home.homingToBase).toBeUndefined();
+  });
+
+  it('по дороге на базу его можно отправить на вызов', () => {
+    const { engine, run } = makeEngine();
+    const stand = engine.getStands()[0];
+    // Все, кроме одного B1, заняты переводом смены в «одного механика»
+    engine.dispatch({ type: 'CONFIGURE_SHIFT', b1: 1, b2: 0, catA: 0, vehicles: 0 });
+    const w = engine.getState().workers[0];
+    engine.dispatch({ type: 'MOVE_WORKER', workerId: w.id, x: stand.x + 3, y: stand.y + 3 });
+    engine.dispatch({ type: 'CREATE_CALL', task: {
+      id: 'T-MOVE', standId: stand.id, standLabel: `Стоянка ${stand.label}`, aircraftType: stand.aircraftType, categoryCode: 'B1',
+      categoryLabel: 'ATA 32', defectLabel: 'Шасси и тормоза', priority: 'URGENT', status: 'QUEUED', crew: [], arrivedCount: 0,
+      maxEtaMinutes: 0, withinSla: true, slaLimitMinutes: 15, createdAt: '', elapsedWorkSec: 0, targetWorkSec: 40,
+      requiredCrew: [{ categoryCode: 'B1', count: 1 }]
+    } });
+    run(1);
+    const t = engine.getState().tasks.find(x => x.id === 'T-MOVE')!;
+    expect(t.crew.map(m => m.workerId)).toEqual([w.id]);
+  });
+
+  it('того, кто идёт на вызов, переместить нельзя', () => {
+    const { engine, run } = makeEngine();
+    const stand = engine.getStands()[0];
+    engine.dispatch({ type: 'CREATE_CALL', task: {
+      id: 'T-BUSY', standId: stand.id, standLabel: `Стоянка ${stand.label}`, aircraftType: stand.aircraftType, categoryCode: 'B1',
+      categoryLabel: 'ATA 32', defectLabel: 'Шасси и тормоза', priority: 'URGENT', status: 'QUEUED', crew: [], arrivedCount: 0,
+      maxEtaMinutes: 0, withinSla: true, slaLimitMinutes: 15, createdAt: '', elapsedWorkSec: 0, targetWorkSec: 40,
+      requiredCrew: [{ categoryCode: 'B1', count: 1 }]
+    } });
+    run(5);
+    const busy = engine.getState().workers.find(x => x.currentTaskId === 'T-BUSY')!;
+    const before = { x: busy.x, y: busy.y, status: busy.status };
+    engine.dispatch({ type: 'MOVE_WORKER', workerId: busy.id, x: 5, y: 5 });
+    const after = engine.getState().workers.find(x => x.id === busy.id)!;
+    expect({ x: after.x, y: after.y, status: after.status }).toEqual(before);
+  });
+});

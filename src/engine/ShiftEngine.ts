@@ -52,6 +52,7 @@ import { canServe } from '../core/qualification';
 import { computeDispatchPlan, pathSpeedFor, candidateKey } from '../core/dispatcher';
 import { runAlgorithmBenchmark, AlgorithmBenchmarkResult } from '../services/algorithmBenchmark';
 import { formatSimClock } from '../utils/time';
+import { canMoveWorker } from '../utils/workerStatus';
 import { WEATHER_PROFILES } from '../core/weather';
 import { diffCrewNotifications, applyAutoAck, DECLINE_COOLDOWN_SEC } from '../services/crewNotifications';
 import { Courier, DEFAULT_COURIERS, PART_PICKUP_MIN, SVO_PARTS_STORE_LABEL, partForTask, planPartLogistics, spawnCouriers, speedForPath } from '../services/partsLogistics';
@@ -76,6 +77,8 @@ export type EngineCommand =
   | { type: 'UNASSIGN'; taskId: string; workerId: string; reason: string }
   | { type: 'MANUAL_ASSIGN'; taskId: string; workerId: string }
   | { type: 'UPDATE_WORKER'; workerId: string; updates: Partial<Worker> }
+  /** Диспетчер перетащил свободного сотрудника: он идёт оттуда на базу, оставаясь доступным для вызовов */
+  | { type: 'MOVE_WORKER'; workerId: string; x: number; y: number }
   | { type: 'CONFIGURE_SHIFT'; b1: number; b2: number; catA: number; vehicles: number; couriers?: number }
   | { type: 'RUN_SCENARIO'; scenarioId: string }
   /** source — откуда погода: «METAR UUEE 141930Z …»; без него — выбрана вручную */
@@ -311,6 +314,7 @@ export class ShiftEngine {
       case 'UNASSIGN': return this.declineAssignment(cmd.taskId, cmd.workerId, cmd.reason, true);
       case 'MANUAL_ASSIGN': return this.manuallyAssignTask(cmd.taskId, cmd.workerId);
       case 'UPDATE_WORKER': return this.updateWorker(cmd.workerId, cmd.updates);
+      case 'MOVE_WORKER': return this.moveWorker(cmd.workerId, cmd.x, cmd.y);
       case 'CONFIGURE_SHIFT': return this.applyShiftConfig(cmd.b1, cmd.b2, cmd.catA, cmd.vehicles, cmd.couriers);
       case 'RUN_SCENARIO': return this.runScenario(cmd.scenarioId);
       case 'SET_WEATHER': return this.setWeather(cmd.mode, cmd.source);
@@ -1187,14 +1191,19 @@ export class ShiftEngine {
 
       // Обход своего сектора строго по дорожному графу
       if (worker.status === 'FREE_PATROLLING') {
-        if (!worker.pathWaypoints || worker.pathWaypoints.length < 2 || (worker.currentSegmentIndex || 0) >= worker.pathWaypoints.length - 1) {
+        const pathDone = !worker.pathWaypoints || worker.pathWaypoints.length < 2 || (worker.currentSegmentIndex || 0) >= worker.pathWaypoints.length - 1;
+        // Перетащенный дошёл до базы: остаётся там (или, если так привык, уходит на обход)
+        if (pathDone && worker.homingToBase && !worker.isPatrolPreference) {
+          return { ...worker, status: 'FREE_STATIONARY' as WorkerStatus, homingToBase: undefined, pathWaypoints: undefined, currentSegmentIndex: undefined };
+        }
+        if (pathDone || !worker.pathWaypoints) {
           const waypoints = this.isCustomMode && this.customElements.length > 0
             ? getCustomPatrolWaypoints(worker, this.customElements, this.customConnections)
             : getSvoPatrolWaypoints({ x: worker.x, y: worker.y }, worker.baseId);
           if (waypoints.length < 2) {
-            return { ...worker, status: 'FREE_STATIONARY' as WorkerStatus, pathWaypoints: undefined, currentSegmentIndex: undefined };
+            return { ...worker, status: 'FREE_STATIONARY' as WorkerStatus, homingToBase: undefined, pathWaypoints: undefined, currentSegmentIndex: undefined };
           }
-          return { ...worker, pathWaypoints: startFromHere(worker.x, worker.y, waypoints), currentSegmentIndex: 0 };
+          return { ...worker, homingToBase: undefined, pathWaypoints: startFromHere(worker.x, worker.y, waypoints), currentSegmentIndex: 0 };
         }
         const ws = getWeatherSpeeds();
         const speedMetersPerSec = worker.vehicle === 'APRON_VEHICLE' ? ws.vehicleKmH / 3.6 : ws.pedestrianKmH / 3.6;
@@ -1318,12 +1327,13 @@ export class ShiftEngine {
           ? getCustomPatrolWaypoints(w, this.customElements, this.customConnections)
           : getSvoPatrolWaypoints({ x: w.x, y: w.y }, w.baseId);
         freed.set(w.id, patrol.length >= 2
-          ? { ...w, status: 'FREE_PATROLLING', currentTaskId: undefined, pathWaypoints: startFromHere(w.x, w.y, patrol), pathSpeedPctPerSimSec: undefined, currentSegmentIndex: 0 }
+          ? { ...w, status: 'FREE_PATROLLING', homingToBase: undefined, currentTaskId: undefined, pathWaypoints: startFromHere(w.x, w.y, patrol), pathSpeedPctPerSimSec: undefined, currentSegmentIndex: 0 }
           : { ...w, status: 'FREE_STATIONARY', currentTaskId: undefined, pathWaypoints: undefined, pathSpeedPctPerSimSec: undefined, currentSegmentIndex: undefined });
       } else {
         freed.set(w.id, {
           ...w,
           status: 'RETURNING_TO_BASE',
+          homingToBase: undefined,
           currentTaskId: undefined,
           pathWaypoints: this.buildReturnWaypoints(w, w.dutyStandId || w.baseId),
           pathSpeedPctPerSimSec: undefined,
@@ -1440,6 +1450,33 @@ export class ShiftEngine {
     } : t);
     this.toast(`Ручное назначение: ${worker.name} направлен на ${task.standLabel}.`);
     this.touch();
+  }
+
+  /**
+   * Перетаскивание на карте. Двигать можно только того, кто не на вызове:
+   * свободного или возвращающегося на базу (не с машиной пула — её надо сдать).
+   * С новой точки он сразу идёт на свою базу по дорогам — сначала к ближайшей
+   * дороге — и всё это время считается свободным: система может отправить
+   * его на вызов прямо отсюда.
+   */
+  private moveWorker(workerId: string, x: number, y: number) {
+    const w = this.workers.find(v => v.id === workerId);
+    if (!w || w.currentTaskId || !canMoveWorker(w)) return;
+    const px = Math.max(0, Math.min(100, x));
+    const py = Math.max(0, Math.min(100, y));
+    const placed: Worker = { ...w, x: px, y: py };
+    // Домой — туда же, куда он возвращается после вызова: на пост у стоянки или на базу
+    const homeId = w.dutyStandId || w.baseId;
+    const path = this.buildReturnWaypoints(placed, homeId);
+    const atHome = path.length < 2 || Math.hypot(path[path.length - 1].x - px, path[path.length - 1].y - py) < 0.3;
+    this.workers = this.workers.map(v => v.id !== workerId ? v : atHome
+      ? { ...placed, status: w.isPatrolPreference ? 'FREE_PATROLLING' : 'FREE_STATIONARY', homingToBase: undefined, pathWaypoints: undefined, pathSpeedPctPerSimSec: undefined, currentSegmentIndex: undefined }
+      : { ...placed, status: 'FREE_PATROLLING', homingToBase: true, pathWaypoints: startFromHere(px, py, path), pathSpeedPctPerSimSec: undefined, currentSegmentIndex: 0 });
+    const stand = w.dutyStandId ? this.activeStands.find(st => st.id === w.dutyStandId) : undefined;
+    const home = stand ? `пост у стоянки ${stand.label}` : this.activeFacilities.find(f => f.id === w.baseId)?.name || 'базу';
+    this.toast(atHome ? `${w.name} на месте.` : `${w.name} перемещён и идёт на ${home}. По пути может получить вызов.`, 3000);
+    this.touch();
+    this.drainQueue();
   }
 
   private updateWorker(workerId: string, updates: Partial<Worker>) {

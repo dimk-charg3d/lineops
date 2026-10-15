@@ -244,11 +244,11 @@ describe('сервер целиком: HTTP и WebSocket', () => {
   beforeEach(() => { vi.spyOn(Math, 'random').mockImplementation(mulberry(8)); });
   afterEach(async () => { vi.restoreAllMocks(); await app?.close(); app = null; resetWeatherOverrides(); });
 
-  const start = async (fetchMetar = async () => 'METAR UUEE 150300Z 05007MPS 2500 -SN BKN010 M03/M05 Q1012') => {
+  const start = async (fetchMetar = async () => 'METAR UUEE 150300Z 05007MPS 2500 -SN BKN010 M03/M05 Q1012', openStand = false) => {
     const store = openStore();
     store.putUser('dispatcher', hashPassword('pw-d'), 'DISPATCHER');
     app = createApp({
-      store, engineerPin: '4321', secret: 'test-secret',
+      store, engineerPin: '4321', secret: 'test-secret', openStand,
       createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s), publishMs: 50,
       parseMetar: parseMetarWeather, fetchMetar
     });
@@ -345,5 +345,19 @@ describe('сервер целиком: HTTP и WebSocket', () => {
     const res = await fetch(base + '/api/weather/metar', { method: 'POST', headers: { authorization: `Bearer ${tok}` } });
     expect(res.status).toBe(502);
     expect(app.hub.engine.getState().weatherMode).toBe('CLEAR');
+  });
+  it('открытый стенд: диспетчерская входит без пароля, иначе — нет', async () => {
+    const closed = await start();
+    expect((await post(closed.base, '/api/login', { login: 'dispatcher', password: '' })).status).toBe(401);
+    expect((await (await fetch(closed.base + '/api/health')).json()).openStand).toBe(false);
+    await app.close(); app = null;
+    const open = await start(undefined, true);
+    expect((await (await fetch(open.base + '/api/health')).json()).openStand).toBe(true);
+    const res = await post(open.base, '/api/login', { login: 'dispatcher', password: '' });
+    expect(res.status).toBe(200);
+    expect((await res.json()).role).toBe('DISPATCHER');
+    // Инженеру PIN всё равно нужен
+    const w = (await (await fetch(open.base + '/api/workers')).json())[0];
+    expect((await post(open.base, '/api/login', { login: w.id, password: '' })).status).toBe(401);
   });
 });

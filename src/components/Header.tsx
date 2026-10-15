@@ -60,6 +60,8 @@ interface HeaderProps {
     /** Логин вошедшего; null — вход не выполнен */
     user: string | null;
     status: 'connecting' | 'open' | 'closed' | 'denied' | null;
+    /** Тестовый стенд: вход без пароля, роль переключается входом под другой учётной записью */
+    openStand?: boolean;
     /** Смена уже ведётся в другой диспетчерской */
     notHost: boolean;
     onLoginClick: () => void;
@@ -269,13 +271,15 @@ export const Header: React.FC<HeaderProps> = ({
               onClick={server.onLogout}
               title={server.notHost
                 ? 'Смена уже ведётся в другой диспетчерской: вызовы отсюда на телефоны не уходят'
-                : 'Подключено к серверу: вызовы уходят на телефоны инженеров. Нажмите, чтобы выйти'}
+                : server.openStand
+                  ? 'Карта показывает смену на сервере — ту же, что видят бот и телефоны инженеров. Нажмите, чтобы работать отдельно в этой вкладке'
+                  : 'Подключено к серверу: вызовы уходят на телефоны инженеров. Нажмите, чтобы выйти'}
             >
               <span
                 className="inline-block w-2 h-2 rounded-full"
                 style={{ background: server.notHost ? 'var(--warn)' : server.status === 'open' ? 'var(--ok)' : 'var(--text-3)' }}
               />
-              <span className="hidden min-[1800px]:inline">{server.user}{server.notHost ? ' · ведёт другая' : server.status === 'open' ? '' : ' · нет связи'}</span>
+              <span className="hidden min-[1280px]:inline">{server.openStand ? 'Смена на сервере' : server.user}{server.notHost ? ' · ведёт другая' : server.status === 'open' ? '' : ' · нет связи'}</span>
             </button>
           ) : (
             <button className="ui-btn" onClick={server.onLoginClick} title="Войти на сервер: роли, журнал смены, вызовы на телефоны инженеров">
@@ -343,14 +347,14 @@ export const Header: React.FC<HeaderProps> = ({
 
               <div className="my-1.5 h-px" style={{ background: 'var(--border)' }} />
               <div className="ui-label px-2.5 pt-1 pb-1">
-                {server?.user ? 'Роль задаёт сервер по учётной записи' : 'Кто работает за этим местом'}
+                {server?.user && !server.openStand ? 'Роль задаёт сервер по учётной записи' : 'Кто работает за этим местом'}
               </div>
               {(Object.keys(ROLE_LABEL) as Role[]).map(r => (
                 <button
                   key={r}
                   className={menuItem}
                   onClick={() => onRoleChange(r)}
-                  disabled={!!server?.user}
+                  disabled={!!server?.user && !server.openStand}
                   title={r === 'SHIFT_LEAD' ? 'Может назначить исполнителя вручную вопреки системе и снять его с вызова' : undefined}
                 >
                   <Check className="w-4 h-4" style={{ color: 'var(--accent-text)', visibility: role === r ? 'visible' : 'hidden' }} />

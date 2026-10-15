@@ -19,7 +19,7 @@ const isDesk = role => role === ROLES.DISPATCHER || role === ROLES.SHIFT_LEAD;
 
 /** Команды диспетчерской; начальнику смены дополнительно — LEAD_ONLY */
 const DESK_COMMANDS = new Set([
-  'CREATE_CALL', 'CANCEL_CALL', 'PROMOTE_AOG', 'RESPOND', 'WITHDRAW', 'UPDATE_WORKER',
+  'CREATE_CALL', 'CANCEL_CALL', 'PROMOTE_AOG', 'RESPOND', 'WITHDRAW', 'UPDATE_WORKER', 'MOVE_WORKER',
   'RUN_SCENARIO', 'SET_WEATHER', 'SET_SPEED', 'SET_PAUSED', 'SET_MANUAL_ACK', 'SET_AIRFIELD'
 ]);
 /** Переопределение решения системы — только начальник смены (как core/roles) */
@@ -271,6 +271,8 @@ export class ShiftHost {
         if (state.tasks.some(x => x.id === t.id)) return 'duplicate_task';
         return null;
       }
+      case 'MOVE_WORKER':
+        return typeof cmd.workerId === 'string' && Number.isFinite(cmd.x) && Number.isFinite(cmd.y) ? null : 'bad_command';
       case 'SET_SPEED':
         return typeof cmd.speed === 'number' && cmd.speed >= 0 && cmd.speed <= 100 ? null : 'bad_speed';
       case 'SET_PAUSED':
@@ -329,7 +331,7 @@ export class ShiftHost {
       simClockSec: state.simClockSec,
       workers: me ? [{
         id: me.id, name: me.name, categoryCode: me.categoryCode, status: me.status, x: me.x, y: me.y,
-        baseId: me.baseId, vehicle: me.vehicle, dispatchedCount: me.dispatchedCount, ratings: me.ratings,
+        baseId: me.baseId, vehicle: me.vehicle, dispatchedCount: me.dispatchedCount, ratings: me.ratings, homingToBase: me.homingToBase,
         pathWaypoints: me.pathWaypoints, currentSegmentIndex: me.currentSegmentIndex
       }] : [],
       notifications: state.notifications.filter(n => n.workerId === workerId),

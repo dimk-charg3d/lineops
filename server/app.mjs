@@ -14,7 +14,9 @@
  *                          {t:'snapshot'} (инженеру)
  *
  * Инженер входит под ID сотрудника и PIN смены. Диспетчер и начальник смены —
- * под учётными записями из базы.
+ * под учётными записями из базы. Открытый стенд (openStand): диспетчерская и
+ * начальник смены входят без пароля — сайт подключается к смене сервера сам,
+ * и всё, что происходит на карте, видно в боте, и наоборот.
  */
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
@@ -72,7 +74,7 @@ async function fetchMetarUUEE() {
   }
 }
 
-export function createApp({ store, engineerPin, now = Date.now, secret, createEngine, restoreEngine, publishMs, snapshotMs, parseMetar, fetchMetar = fetchMetarUUEE }) {
+export function createApp({ store, engineerPin, openStand = false, now = Date.now, secret, createEngine, restoreEngine, publishMs, snapshotMs, parseMetar, fetchMetar = fetchMetarUUEE }) {
   const tokenSecret = secret || store.secret();
   const hub = new ShiftHost({ store, createEngine, restoreEngine, now, publishMs, snapshotMs });
   const attempts = new Map();
@@ -103,7 +105,7 @@ export function createApp({ store, engineerPin, now = Date.now, secret, createEn
       if (req.method === 'GET' && path === '/healthz') { res.writeHead(200).end('ok\n'); return; }
       if (req.method === 'GET' && path === '/api/health') {
         // Версия зашивается в образ при сборке (CI): по ней деплой проверяет, что выкатилось
-        json(res, 200, { ...hub.health(), version: process.env.LINEOPS_VERSION || 'dev', builtAt: process.env.LINEOPS_BUILT_AT || null });
+        json(res, 200, { ...hub.health(), openStand, version: process.env.LINEOPS_VERSION || 'dev', builtAt: process.env.LINEOPS_BUILT_AT || null });
         return;
       }
       if (req.method === 'GET' && path === '/api/workers') { json(res, 200, hub.workerList()); return; }
@@ -138,7 +140,8 @@ export function createApp({ store, engineerPin, now = Date.now, secret, createEn
         const user = store.getUser(login);
         let session = null;
         if (user) {
-          if (verifyPassword(password, user.passHash)) session = { role: user.role, login };
+          // Открытый стенд: учётные записи диспетчерской — без пароля
+          if ((openStand && password === '') || verifyPassword(password, user.passHash)) session = { role: user.role, login };
         } else if (hub.hasWorker(login) && safeEqual(password, engineerPin)) {
           session = { role: ROLES.ENGINEER, login, workerId: login };
         } else {
