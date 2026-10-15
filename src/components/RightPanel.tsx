@@ -25,6 +25,7 @@ import { formatSimClock } from '../utils/time';
 import { WORKER_STATUS, CATEGORY_NAME } from '../utils/workerStatus';
 import { phoneFor, employeePageUrl } from '../utils/contact';
 import { Courier, courierStatusText, PART_BY_DEFECT } from '../services/partsLogistics';
+import { buildCallTask } from '../services/callFactory';
 import { ChevronDown, Send, MessageSquare, X, Car, Footprints, AlertTriangle, CheckCircle2, Pencil, UserMinus, ExternalLink } from 'lucide-react';
 
 export type PanelTab = 'CALLS' | 'NEW' | 'SHIFT';
@@ -156,30 +157,8 @@ export const RightPanel = React.memo<RightPanelProps>(({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedStandId, taskIdsKey]);
 
-  const buildDraft = (id: string): OtoTask | null => {
-    if (!selectedDefect || !currentStand) return null;
-    return {
-      id,
-      standId: currentStand.id,
-      standLabel: `Стоянка ${currentStand.label}`,
-      aircraftType: currentStand.aircraftType,
-      categoryCode: selectedDefect.categoryCode,
-      categoryLabel: selectedDefect.ataLabel,
-      defectLabel: selectedDefect.name,
-      priority: priorityForDefect,
-      status: 'QUEUED',
-      part: needPart ? { name: partName } : null,
-      requiredCrew: selectedDefect.requiredCrew as CrewRequirement[],
-      crew: [],
-      arrivedCount: 0,
-      maxEtaMinutes: 0,
-      withinSla: true,
-      slaLimitMinutes: SLA_LIMIT,
-      createdAt: new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }),
-      elapsedWorkSec: 0,
-      targetWorkSec: 40
-    };
-  };
+  const buildDraft = (id: string): OtoTask | null =>
+    currentStand ? buildCallTask({ id, stand: currentStand, defectId, needPart, partName }) : null;
 
   // Предложение считает то же ядро назначения, что и реальная отправка
   const preview = useMemo(() => {
