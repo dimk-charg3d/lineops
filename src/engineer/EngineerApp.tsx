@@ -24,6 +24,15 @@ import { formatSimClock } from '../utils/time';
 
 const STORAGE_KEY = 'lineops.engineer.workerId';
 
+const ROOM_KEY = 'lineops.engineer.room';
+
+/** Код смены на сервере: из ссылки (?room=K7Q2) или запомненный */
+function readInitialRoom(): string {
+  const fromHash = new URLSearchParams(window.location.hash.split('?')[1] || '').get('room');
+  if (fromHash) return fromHash.toUpperCase();
+  try { return localStorage.getItem(ROOM_KEY) || ''; } catch { return ''; }
+}
+
 function readInitialWorkerId(): string | null {
   const fromHash = new URLSearchParams(window.location.hash.split('?')[1] || '').get('w');
   if (fromHash) return fromHash;
@@ -62,6 +71,8 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   const linkRef = useRef<ServerLink | null>(null);
 
   const [workers, setWorkers] = useState<WorkerOption[]>([]);
+  // У каждой диспетчерской своя смена: сотрудники и вход — в смене с этим кодом
+  const [room, setRoom] = useState<string>(readInitialRoom);
   const [pickId, setPickId] = useState<string>(() => readInitialWorkerId() || '');
   const [pin, setPin] = useState('');
   const [loginError, setLoginError] = useState<string | null>(null);
@@ -71,7 +82,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
     if (session) return;
     let alive = true;
     const load = async () => {
-      const list = await fetchWorkers();
+      const list = room.length === 4 ? await fetchWorkers(undefined, room) : [];
       if (!alive) return;
       setWorkers(list);
       setPickId(prev => (prev && list.some(w => w.id === prev) ? prev : list[0]?.id || ''));
@@ -79,7 +90,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
     load();
     const t = window.setInterval(load, 5000);
     return () => { alive = false; window.clearInterval(t); };
-  }, [session]);
+  }, [session, room]);
 
   useEffect(() => {
     if (!session) return;
@@ -88,6 +99,8 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
         setStatus(s);
         // Сервер не принял токен (просрочен, смена пересобрана): вернуться к входу
         if (s === 'denied') { saveSession(null); setSession(null); setSnapshot(null); setNotice('Сессия закончилась, войдите снова'); }
+        // Смену закрыли в диспетчерской: её ID больше не действуют
+        if (s === 'room_closed') { saveSession(null); setSession(null); setSnapshot(null); setRoom(''); setNotice('Смена закрыта. Войдите в новую по её коду.'); }
       },
       onMessage: m => {
         setLastMsgAt(Date.now());
@@ -118,13 +131,13 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
     if (!pickId) return;
     setBusy(true);
     setLoginError(null);
-    const res = await login(pickId, pin);
+    const res = await login(pickId, pin, undefined, room);
     setBusy(false);
     if (!res.ok) {
       setLoginError(res.reason === 'too_many' ? 'Слишком много попыток, подождите минуту' : res.reason === 'offline' ? 'Сервер не отвечает' : 'Неверный PIN');
       return;
     }
-    try { localStorage.setItem(STORAGE_KEY, pickId); } catch { /* без хранилища */ }
+    try { localStorage.setItem(STORAGE_KEY, pickId); localStorage.setItem(ROOM_KEY, room); } catch { /* без хранилища */ }
     saveSession(res.session);
     setNotice(null);
     setSession(res.session);
@@ -157,9 +170,15 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
       <Shell title="LineOps · инженер" statusText="Вход в смену" statusOk>
         <form onSubmit={doLogin} className="px-4 py-5 flex flex-col gap-3">
           {notice && <div className="text-[12.5px]" style={{ color: 'var(--warn)' }}>{notice}</div>}
+          <label className="block">
+            <span className="ui-label">Код смены</span>
+            <input className="ui-input mt-1 num uppercase" maxLength={4} placeholder="K7Q2" value={room} onChange={e => setRoom(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} />
+          </label>
           {workers.length === 0 ? (
             <div className="text-[13px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
-              Смена ещё не начата: диспетчерская не вошла в систему. Список сотрудников появится, как только она подключится.
+              {room.length === 4
+                ? 'Смена с таким кодом не найдена или уже закрыта. Код — в шапке диспетчерской.'
+                : 'Введите код смены — 4 знака в шапке диспетчерской.'}
             </div>
           ) : (
             <>

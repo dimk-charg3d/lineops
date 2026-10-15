@@ -9,7 +9,11 @@
  *               с последнего снимка;
  *   events    — входы, подключения, служебные события;
  *   users, meta — учётные записи, секреты;
- *   tg_links    — чаты Telegram, привязанные к сотруднику или начальнику смены.
+ *   tg_links    — чаты Telegram, привязанные к сотруднику или начальнику смены;
+ *   rooms       — смены (симуляции) со своим кодом: открыта, закрыта, почему.
+ *
+ * Журналы, решения и снимки помечены кодом смены (room); store.scope(code)
+ * отдаёт те же функции, привязанные к одной смене.
  */
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes } from 'node:crypto';
@@ -69,81 +73,116 @@ export function openStore(path = ':memory:') {
     );
   `);
 
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS rooms (
+      code TEXT PRIMARY KEY,
+      created_at INTEGER NOT NULL,
+      last_desk_at INTEGER NOT NULL,
+      closed_at INTEGER,
+      close_reason TEXT
+    );
+  `);
+  // Миграция прежних баз: колонка смены в журналах, снимках и привязках
+  for (const t of ['events', 'commands', 'decisions', 'snapshots', 'tg_links']) {
+    const cols = db.prepare(`PRAGMA table_info(${t})`).all().map(c => c.name);
+    if (!cols.includes('room')) db.exec(`ALTER TABLE ${t} ADD COLUMN room TEXT`);
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS snapshots_room ON snapshots (room, id)');
+
   const getUser = db.prepare('SELECT login, pass_hash AS passHash, role FROM users WHERE login = ?');
   const putUser = db.prepare(
     'INSERT INTO users (login, pass_hash, role) VALUES (?, ?, ?) ON CONFLICT(login) DO UPDATE SET pass_hash = excluded.pass_hash, role = excluded.role'
   );
   const hasUser = db.prepare('SELECT 1 FROM users WHERE login = ?');
-  const insertEvent = db.prepare('INSERT INTO events (ts, actor, type, data) VALUES (?, ?, ?, ?)');
+  const insertEvent = db.prepare('INSERT INTO events (ts, actor, type, data, room) VALUES (?, ?, ?, ?, ?)');
   const selectEvents = db.prepare(
-    'SELECT id, ts, actor, type, data FROM events WHERE id > ? ORDER BY id DESC LIMIT ?'
+    'SELECT id, ts, actor, type, data, room FROM events WHERE id > ? AND (? IS NULL OR room = ?) ORDER BY id DESC LIMIT ?'
   );
-  const insertCommand = db.prepare('INSERT INTO commands (ts, sim_sec, actor, role, type, payload) VALUES (?, ?, ?, ?, ?, ?)');
-  const selectCommands = db.prepare('SELECT id, ts, sim_sec AS simSec, actor, role, type, payload FROM commands WHERE id > ? ORDER BY id DESC LIMIT ?');
+  const insertCommand = db.prepare('INSERT INTO commands (ts, sim_sec, actor, role, type, payload, room) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  const selectCommands = db.prepare('SELECT id, ts, sim_sec AS simSec, actor, role, type, payload, room FROM commands WHERE id > ? AND (? IS NULL OR room = ?) ORDER BY id DESC LIMIT ?');
   const insertDecision = db.prepare(
-    'INSERT INTO decisions (ts, sim_sec, task_id, stand, priority, eta_min, intuitive_eta_min, audit_ok, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    'INSERT INTO decisions (ts, sim_sec, task_id, stand, priority, eta_min, intuitive_eta_min, audit_ok, data, room) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
   );
   const selectDecisions = db.prepare(
-    'SELECT id, ts, sim_sec AS simSec, task_id AS taskId, stand, priority, eta_min AS etaMin, intuitive_eta_min AS intuitiveEtaMin, audit_ok AS auditOk, data FROM decisions WHERE id > ? ORDER BY id DESC LIMIT ?'
+    'SELECT id, ts, sim_sec AS simSec, task_id AS taskId, stand, priority, eta_min AS etaMin, intuitive_eta_min AS intuitiveEtaMin, audit_ok AS auditOk, data FROM decisions WHERE id > ? AND (? IS NULL OR room = ?) ORDER BY id DESC LIMIT ?'
   );
   const selectDecisionsByTask = db.prepare(
-    'SELECT id, ts, sim_sec AS simSec, task_id AS taskId, stand, priority, eta_min AS etaMin, intuitive_eta_min AS intuitiveEtaMin, audit_ok AS auditOk, data FROM decisions WHERE task_id = ? ORDER BY id'
+    'SELECT id, ts, sim_sec AS simSec, task_id AS taskId, stand, priority, eta_min AS etaMin, intuitive_eta_min AS intuitiveEtaMin, audit_ok AS auditOk, data FROM decisions WHERE task_id = ? AND (? IS NULL OR room = ?) ORDER BY id'
   );
-  const insertSnapshot = db.prepare('INSERT INTO snapshots (ts, sim_sec, data) VALUES (?, ?, ?)');
-  const latestSnapshot = db.prepare('SELECT id, ts, sim_sec AS simSec, data FROM snapshots ORDER BY id DESC LIMIT 1');
-  const pruneSnapshots = db.prepare('DELETE FROM snapshots WHERE id NOT IN (SELECT id FROM snapshots ORDER BY id DESC LIMIT ?)');
+  const insertSnapshot = db.prepare('INSERT INTO snapshots (ts, sim_sec, data, room) VALUES (?, ?, ?, ?)');
+  const latestSnapshot = db.prepare('SELECT id, ts, sim_sec AS simSec, data FROM snapshots WHERE room IS ? ORDER BY id DESC LIMIT 1');
+  const pruneSnapshots = db.prepare('DELETE FROM snapshots WHERE room IS ? AND id NOT IN (SELECT id FROM snapshots WHERE room IS ? ORDER BY id DESC LIMIT ?)');
+  const dropSnapshots = db.prepare('DELETE FROM snapshots WHERE room = ?');
   const getMeta = db.prepare('SELECT value FROM meta WHERE key = ?');
   const putMeta = db.prepare('INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)');
   const setMeta = db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
   const delMeta = db.prepare('DELETE FROM meta WHERE key = ?');
   const putLink = db.prepare(
-    'INSERT INTO tg_links (chat_id, kind, worker_id, title, linked_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(chat_id) DO UPDATE SET kind = excluded.kind, worker_id = excluded.worker_id, title = excluded.title, linked_at = excluded.linked_at'
+    'INSERT INTO tg_links (chat_id, kind, worker_id, title, linked_at, room) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(chat_id) DO UPDATE SET kind = excluded.kind, worker_id = excluded.worker_id, title = excluded.title, linked_at = excluded.linked_at, room = excluded.room'
   );
   const delLink = db.prepare('DELETE FROM tg_links WHERE chat_id = ?');
-  const allLinks = db.prepare('SELECT chat_id AS chatId, kind, worker_id AS workerId, title, linked_at AS linkedAt FROM tg_links ORDER BY linked_at');
+  const allLinks = db.prepare('SELECT chat_id AS chatId, kind, worker_id AS workerId, title, linked_at AS linkedAt, room FROM tg_links ORDER BY linked_at');
+  const putRoom = db.prepare('INSERT INTO rooms (code, created_at, last_desk_at) VALUES (?, ?, ?)');
+  const touchRoom = db.prepare('UPDATE rooms SET last_desk_at = ? WHERE code = ?');
+  const closeRoom = db.prepare('UPDATE rooms SET closed_at = ?, close_reason = ? WHERE code = ? AND closed_at IS NULL');
+  const openRooms = db.prepare('SELECT code, created_at AS createdAt, last_desk_at AS lastDeskAt FROM rooms WHERE closed_at IS NULL ORDER BY created_at');
+  const getRoom = db.prepare('SELECT code, created_at AS createdAt, last_desk_at AS lastDeskAt, closed_at AS closedAt, close_reason AS closeReason FROM rooms WHERE code = ?');
 
-  return {
+  const api = {
     getUser: login => getUser.get(login) ?? null,
     hasUser: login => !!hasUser.get(login),
     putUser: (login, passHash, role) => { putUser.run(login, passHash, role); },
-    addEvent: (ts, actor, type, data = {}) => { insertEvent.run(ts, actor, type, JSON.stringify(data)); },
-    /** Последние события, новые первыми */
-    listEvents: ({ limit = 100, afterId = 0 } = {}) =>
-      selectEvents.all(afterId, Math.min(Math.max(1, limit), 1000)).map(r => ({ ...r, data: JSON.parse(r.data) })),
-    addCommand: (ts, simSec, actor, role, type, payload) => {
-      insertCommand.run(ts, simSec, actor, role, type, JSON.stringify(payload ?? {}));
+    addEvent: (ts, actor, type, data = {}, room = null) => { insertEvent.run(ts, actor, type, JSON.stringify(data), room); },
+    /** Последние события, новые первыми; room — только этой смены */
+    listEvents: ({ limit = 100, afterId = 0, room = null } = {}) =>
+      selectEvents.all(afterId, room, room, Math.min(Math.max(1, limit), 1000)).map(r => ({ ...r, data: JSON.parse(r.data) })),
+    addCommand: (ts, simSec, actor, role, type, payload, room = null) => {
+      insertCommand.run(ts, simSec, actor, role, type, JSON.stringify(payload ?? {}), room);
     },
     /** Последние команды, новые первыми */
-    listCommands: ({ limit = 100, afterId = 0 } = {}) =>
-      selectCommands.all(afterId, Math.min(Math.max(1, limit), 1000)).map(r => ({ ...r, payload: JSON.parse(r.payload) })),
-    addDecision: (ts, simSec, d) => {
+    listCommands: ({ limit = 100, afterId = 0, room = null } = {}) =>
+      selectCommands.all(afterId, room, room, Math.min(Math.max(1, limit), 1000)).map(r => ({ ...r, payload: JSON.parse(r.payload) })),
+    addDecision: (ts, simSec, d, room = null) => {
       insertDecision.run(ts, simSec, d.taskId, d.stand ?? null, d.priority ?? null, d.etaMin ?? null,
-        d.intuitiveEtaMin ?? null, d.auditOk == null ? null : d.auditOk ? 1 : 0, JSON.stringify(d.data ?? {}));
+        d.intuitiveEtaMin ?? null, d.auditOk == null ? null : d.auditOk ? 1 : 0, JSON.stringify(d.data ?? {}), room);
     },
-    listDecisions: ({ limit = 100, afterId = 0, taskId } = {}) => {
-      const rows = taskId ? selectDecisionsByTask.all(taskId) : selectDecisions.all(afterId, Math.min(Math.max(1, limit), 1000));
+    listDecisions: ({ limit = 100, afterId = 0, taskId, room = null } = {}) => {
+      const rows = taskId ? selectDecisionsByTask.all(taskId, room, room) : selectDecisions.all(afterId, room, room, Math.min(Math.max(1, limit), 1000));
       return rows.map(r => ({ ...r, auditOk: r.auditOk == null ? null : !!r.auditOk, data: JSON.parse(r.data) }));
     },
-    /** Снимок смены; хранятся только последние keep штук */
-    saveSnapshot: (ts, simSec, snapshot, keep = 20) => {
-      insertSnapshot.run(ts, simSec, JSON.stringify(snapshot));
-      pruneSnapshots.run(keep);
+    /** Снимок смены; хранятся только последние keep штук на смену */
+    saveSnapshot: (ts, simSec, snapshot, keep = 20, room = null) => {
+      insertSnapshot.run(ts, simSec, JSON.stringify(snapshot), room);
+      pruneSnapshots.run(room, room, keep);
     },
-    latestSnapshot: () => {
-      const r = latestSnapshot.get();
+    latestSnapshot: (room = null) => {
+      const r = latestSnapshot.get(room);
       return r ? { id: r.id, ts: r.ts, simSec: r.simSec, snapshot: JSON.parse(r.data) } : null;
     },
-    /** Значение из таблицы meta; если его нет, создаётся фабрикой и сохраняется */
-    meta: (key, factory) => {
-      putMeta.run(key, String(factory()));
-      return getMeta.get(key).value;
-    },
+    /** Смены */
+    createRoom: (code, ts) => { putRoom.run(code, ts, ts); },
+    touchRoom: (code, ts) => { touchRoom.run(ts, code); },
+    closeRoom: (code, ts, reason) => { closeRoom.run(ts, reason, code); dropSnapshots.run(code); },
+    openRooms: () => openRooms.all(),
+    getRoom: code => getRoom.get(code) ?? null,
+    /** Те же функции журнала и снимков, привязанные к одной смене (для хоста смены) */
+    scope: room => ({
+      ...api,
+      addEvent: (ts, actor, type, data = {}) => api.addEvent(ts, actor, type, data, room),
+      addCommand: (ts, simSec, actor, role, type, payload) => api.addCommand(ts, simSec, actor, role, type, payload, room),
+      addDecision: (ts, simSec, d) => api.addDecision(ts, simSec, d, room),
+      listEvents: (q = {}) => api.listEvents({ ...q, room }),
+      listCommands: (q = {}) => api.listCommands({ ...q, room }),
+      listDecisions: (q = {}) => api.listDecisions({ ...q, room }),
+      saveSnapshot: (ts, simSec, snapshot, keep = 20) => api.saveSnapshot(ts, simSec, snapshot, keep, room),
+      latestSnapshot: () => api.latestSnapshot(room)
+    }),
     /** Значение из meta без создания; null — нет */
     getMeta: key => getMeta.get(key)?.value ?? null,
     setMeta: (key, value) => { if (value == null) delMeta.run(key); else setMeta.run(key, String(value)); },
     /** Привязки чатов Telegram */
     tgLinks: () => allLinks.all(),
-    tgLink: (chatId, kind, workerId, title, ts) => { putLink.run(chatId, kind, workerId ?? null, title ?? null, ts); },
+    tgLink: (chatId, kind, workerId, title, ts, room = null) => { putLink.run(chatId, kind, workerId ?? null, title ?? null, ts, room); },
     tgUnlink: chatId => { delLink.run(chatId); },
     /** Секрет подписи токенов: создаётся один раз и живёт в базе */
     secret: () => {
@@ -152,4 +191,5 @@ export function openStore(path = ':memory:') {
     },
     close: () => db.close()
   };
+  return api;
 }

@@ -185,6 +185,15 @@ export const SCENARIO_NAMES: Record<string, string> = {
   reset: 'Базовый режим'
 };
 
+/**
+ * Ядро, чьё окружение сейчас лежит в общих модулях: скорости по погоде
+ * (dijkstra), пул машин на автопарках (vehiclePool), схема своего полигона.
+ * На сервере несколько смен живут в одном процессе — перед любым действием
+ * ядро возвращает своё окружение (enter), а прежнее сохраняет себе. С одним
+ * ядром (браузер) переключений нет.
+ */
+let activeEngine: ShiftEngine | null = null;
+
 const sameLayout = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
 /**
@@ -252,7 +261,31 @@ export class ShiftEngine {
   private readonly now: () => number;
   private readonly rand: () => number;
 
+  /** Окружение этого ядра, пока активно другое */
+  private ctxWeather: ReturnType<typeof getWeatherSpeeds> | null = null;
+  private ctxPool: VehicleParking[] = [];
+
+  private enter() {
+    if (activeEngine === this) return;
+    activeEngine?.saveContext();
+    activeEngine = this;
+    configureCustomAirport(this.customElements, this.customConnections);
+    if (this.ctxWeather) restoreWeatherSpeeds(this.ctxWeather); else resetWeatherOverrides();
+    restoreVehiclePool(this.ctxPool);
+  }
+
+  private saveContext() {
+    this.ctxWeather = getWeatherSpeeds();
+    this.ctxPool = snapshotVehiclePool();
+  }
+
   constructor(opts: EngineOptions = {}) {
+    // Новое ядро при уже работающем другом: окружение того сохраняется, у этого — чистое
+    if (activeEngine && activeEngine !== this) {
+      activeEngine.saveContext();
+      resetWeatherOverrides();
+    }
+    activeEngine = this;
     this.airfieldMode = opts.airfieldMode ?? 'SVO';
     this.customElements = opts.customElements ?? [];
     this.customConnections = opts.customConnections ?? [];
@@ -276,6 +309,7 @@ export class ShiftEngine {
   }
 
   getState(): EngineState {
+    this.enter();
     return {
       simClockSec: this.simClockSec,
       simSpeed: this.simSpeed,
@@ -305,6 +339,7 @@ export class ShiftEngine {
   getFacilities(): Facility[] { return this.activeFacilities; }
 
   dispatch(cmd: EngineCommand): void {
+    this.enter();
     switch (cmd.type) {
       case 'CREATE_CALL': return cmd.auto ? this.insertTask(cmd.task) : this.submitTask(cmd.task);
       case 'CANCEL_CALL': return this.cancelTask(cmd.taskId);
@@ -331,6 +366,7 @@ export class ShiftEngine {
    * чтобы движение по графу не «прыгало».
    */
   advance(dtSec: number, maxCatchUpSec = 30): void {
+    this.enter();
     let remaining = Math.min(maxCatchUpSec, Math.max(0, dtSec));
     while (remaining > 1e-6) {
       const dt = Math.min(0.1, remaining);
@@ -344,6 +380,7 @@ export class ShiftEngine {
    * выбор доставки детали, что и при реальной отправке; состояние не меняется.
    */
   previewDispatch(task: OtoTask): { crew: TaskCrewMember[]; waitingReason?: string; partPlan?: PartPlan } {
+    this.enter();
     const poolSnapshot = snapshotVehiclePool();
     try {
       const draft = this.withPart(task);
@@ -370,6 +407,7 @@ export class ShiftEngine {
   }
 
   runBenchmark(): AlgorithmBenchmarkResult[] {
+    this.enter();
     return runAlgorithmBenchmark({
       tasks: this.tasks,
       workers: this.workers,
@@ -382,6 +420,7 @@ export class ShiftEngine {
 
   /** Полный снимок смены для сохранения в БД */
   snapshot(): EngineSnapshot {
+    this.enter();
     return JSON.parse(JSON.stringify({
       v: 1,
       state: this.getState(),

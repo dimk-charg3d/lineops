@@ -100,7 +100,7 @@ console.log(`[lineops] сервер на порту ${bound}, база ${dbPath}
 let stopBot = null;
 if (process.env.LINEOPS_TELEGRAM_TOKEN) {
   const { startTelegramBot } = await import('./botMain.mjs');
-  stopBot = await startTelegramBot({ token: process.env.LINEOPS_TELEGRAM_TOKEN, hub: app.hub, store, lib: engineLib })
+  stopBot = await startTelegramBot({ token: process.env.LINEOPS_TELEGRAM_TOKEN, rooms: app.rooms, store, lib: engineLib })
     .catch(e => { console.warn(`[lineops] бот Telegram не запущен: ${e.message}`); return null; });
 }
 

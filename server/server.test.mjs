@@ -283,9 +283,11 @@ describe('сервер целиком: HTTP и WebSocket', () => {
   it('сквозной сценарий: вызов от диспетчерской → телефон инженера → «Принял»', async () => {
     const { base, ws } = await start();
     expect((await post(base, '/api/login', { login: 'dispatcher', password: 'xx' })).status).toBe(401);
-    const dTok = (await (await post(base, '/api/login', { login: 'dispatcher', password: 'pw-d' })).json()).token;
+    const dLogin = await (await post(base, '/api/login', { login: 'dispatcher', password: 'pw-d' })).json();
+    const dTok = dLogin.token;
+    expect(dLogin.room).toMatch(/^[A-Z0-9]{4}$/);
     const desk = await connect(ws, dTok);
-    await desk.next(m => m.t === 'ready');
+    expect(await desk.next(m => m.t === 'ready')).toMatchObject({ room: dLogin.room });
     await desk.next(m => m.t === 'state');
 
     desk.send({ t: 'cmd', id: 7, cmd: { type: 'CREATE_CALL', task: call('T-WS') } });
@@ -293,7 +295,9 @@ describe('сервер целиком: HTTP и WebSocket', () => {
     const st = await desk.next(m => m.t === 'state' && m.state.tasks.some(t => t.id === 'T-WS'));
     const me = st.state.tasks.find(t => t.id === 'T-WS').crew[0].workerId;
 
-    const eTok = (await (await post(base, '/api/login', { login: me, password: '4321' })).json()).token;
+    // Инженер входит под ID своей смены: K7Q2-B1-07
+    const ext = `${dLogin.room}-${me.replace(/^w-/, '').toUpperCase()}`;
+    const eTok = (await (await post(base, '/api/login', { login: ext, password: '4321' })).json()).token;
     const eng = await connect(ws, eTok);
     await eng.next(m => m.t === 'ready');
     const view = await eng.next(m => m.t === 'snapshot' && m.notifications.some(n => n.status === 'SENT'));
@@ -317,10 +321,12 @@ describe('сервер целиком: HTTP и WebSocket', () => {
 
   it('частые попытки входа блокируются; работает за префиксом публикации', async () => {
     const { base } = await start();
+    const room = (await (await post(base, '/api/login', { login: 'dispatcher', password: 'pw-d' })).json()).room;
     let last = 0;
     for (let i = 0; i < 12; i++) last = (await post(base, '/api/login', { login: 'dispatcher', password: 'bad' })).status;
     expect(last).toBe(429);
-    const h = await (await fetch(base + '/lineops/api/health')).json();
+    const h = await (await fetch(base + `/lineops/api/health?room=${room}`)).json();
+    expect(h.rooms).toBe(1);
     expect(h.shift.workers).toBe(40);
     // Версия образа: по ней deploy.sh проверяет, что снаружи отвечает выкаченный контейнер
     expect(h.version).toBe(process.env.LINEOPS_VERSION || 'dev');
@@ -355,9 +361,67 @@ describe('сервер целиком: HTTP и WebSocket', () => {
     expect((await (await fetch(open.base + '/api/health')).json()).openStand).toBe(true);
     const res = await post(open.base, '/api/login', { login: 'dispatcher', password: '' });
     expect(res.status).toBe(200);
-    expect((await res.json()).role).toBe('DISPATCHER');
+    const sess = await res.json();
+    expect(sess.role).toBe('DISPATCHER');
     // Инженеру PIN всё равно нужен
-    const w = (await (await fetch(open.base + '/api/workers')).json())[0];
-    expect((await post(open.base, '/api/login', { login: w.id, password: '' })).status).toBe(401);
+    const w = (await (await fetch(open.base + `/api/workers?room=${sess.room}`)).json())[0];
+    expect((await post(open.base, '/api/login', { login: w.id, password: '', room: sess.room })).status).toBe(401);
+  });
+  it('смены: у каждой вкладки своя, изолированы, закрытие отключает всех и гасит ID', async () => {
+    const { base, ws } = await start(undefined, true);
+    const a = await (await post(base, '/api/rooms', {})).json();
+    const b = await (await post(base, '/api/rooms', {})).json();
+    expect(a.room).not.toBe(b.room);
+    expect(app.rooms.list().length).toBe(2);
+
+    // Погода в одной смене не меняет другую
+    app.rooms.get(a.room).host.execute({ role: 'DISPATCHER', login: 'dispatcher' }, { type: 'SET_WEATHER', mode: 'BLIZZARD' });
+    const speeds = code => { const e = app.rooms.get(code).host.engine; return e.getState().weatherSpeeds.pedestrianKmH; };
+    expect(speeds(a.room)).toBeLessThan(speeds(b.room));
+
+    const deskA = await connect(ws, a.token);
+    await deskA.next(m => m.t === 'ready');
+    expect((await fetch(base + '/api/rooms/close', { method: 'POST', headers: { authorization: `Bearer ${a.token}` } })).status).toBe(200);
+    expect(await deskA.next(m => m.t === 'room_closed')).toMatchObject({ reason: 'closed_by_desk' });
+    expect(await deskA.closed).toBe(4410);
+    expect(app.rooms.get(a.room)).toBeNull();
+    // ID закрытой смены больше не работают
+    expect((await fetch(base + `/api/workers?room=${a.room}`)).status).toBe(404);
+    expect((await post(base, '/api/login', { login: `${a.room}-B1-01`, password: '4321' })).status).toBe(401);
+    const again = await connect(ws, a.token);
+    expect(await again.closed).toBe(4410);
+    // Журнал смены остался для аудита
+    expect(app.rooms.store.listEvents({ room: a.room }).map(e => e.type)).toContain('room_closed');
+  });
+
+  it('смены: лимит — вытесняется брошенная, а если все заняты — отказ', async () => {
+    const store = openStore();
+    app = createApp({ store, engineerPin: '1', secret: 's', openStand: true, maxRooms: 2,
+      createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s) });
+    const port = await app.listen(0, '127.0.0.1', { runClock: false });
+    const base = `http://127.0.0.1:${port}`;
+    const wsUrl = `ws://127.0.0.1:${port}/ws`;
+    const r1 = await (await post(base, '/api/rooms', {})).json();
+    const r2 = await (await post(base, '/api/rooms', {})).json();
+    const d1 = await connect(wsUrl, r1.token); await d1.next(m => m.t === 'ready');
+    // Третья: вытесняется r2 (без открытой диспетчерской)
+    const r3 = await (await post(base, '/api/rooms', {})).json();
+    expect(app.rooms.get(r2.room)).toBeNull();
+    expect(app.rooms.get(r1.room)).not.toBeNull();
+    const d3 = await connect(wsUrl, r3.token); await d3.next(m => m.t === 'ready');
+    expect((await post(base, '/api/rooms', {})).status).toBe(503);
+  });
+
+  it('смены переживают перезапуск сервера', async () => {
+    const store = openStore();
+    const mk = () => createApp({ store, engineerPin: '1', secret: 's', openStand: true,
+      createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s) });
+    app = mk();
+    const port = await app.listen(0, '127.0.0.1', { runClock: false });
+    const r = await (await post(`http://127.0.0.1:${port}`, '/api/rooms', {})).json();
+    app.rooms.get(r.room).host.execute({ role: 'DISPATCHER', login: 'd' }, { type: 'CREATE_CALL', task: call('T-KEEP') });
+    await app.close();
+    app = mk();
+    expect(app.rooms.get(r.room).host.engine.getState().tasks.some(t => t.id === 'T-KEEP')).toBe(true);
   });
 });
