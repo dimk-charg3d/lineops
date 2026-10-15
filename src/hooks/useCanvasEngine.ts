@@ -1,86 +1,134 @@
 /**
  * ============================================================================
- * ВЫСОКОПРОИЗВОДИТЕЛЬНЫЙ CANVAS 2D ДВИЖОК КАРТЫ ПЕРРОНА (USE CANVAS ENGINE)
+ * CANVAS 2D ДВИЖОК КАРТЫ ПЕРРОНА (USE CANVAS ENGINE)
  * ----------------------------------------------------------------------------
- * Отвечает за рендеринг и интерактивность карты летного поля Международного
- * аэропорта Шереметьево (SVO) и пользовательских полигонов (CUSTOM).
- * 
- * Особенности реализации:
- * 1. Векторный CAD-стиль отрисовки:
- *    - Здания и терминалы скруглены через arcTo для устранения острых углов.
- *    - Дорожная сеть перрона рендерится как единый Path2D со сглаженными сопряжениями
- *      перекрестков (fillets), исключая артефакты наложений линий.
- * 2. Интерактивная навигация:
- *    - Плавное панорамирование (Pan) и масштабирование (Zoom) колесиком мыши.
- *    - Автоматическое плавное слежение камеры (Camera Tracking) за выбранным инженером.
- *    - Клик по стоянке для вызова радиального меню или открытия панели задачи.
- *    - Всплывающие подсказки (Tooltips) при наведении на стоянки, базы и техников.
- * 3. Анимация движения:
- *    - Отрисовка спецмашин ПТО (иконка автомобиля) и пеших техников.
- *    - Анимированные пунктирные траектории движения к борту.
- *    - Проблесковые маячки экстренных вызовов AOG.
- * 4. Темы оформления и погода:
- *    - Поддержка темной (Dark Ops) и светлой (Day CAD) тем.
- *    - Визуальные эффекты дождя, метели/снегопада и ночного освещения.
+ * Рисует карту Шереметьево и собственного полигона одним кодом: обе схемы
+ * приводятся к общей сцене (services/mapScene) — стоянки, базы, терминалы,
+ * ВПП и дороги в логических координатах 1000 × 700.
+ *
+ * Принципы оформления (карта должна читаться на проекторе):
+ *   - инфраструктура нейтральная, цвет — только у состояний (mapPalette):
+ *     у каждого цвета один смысл;
+ *   - дороги — светлая полоса с тёмной обводкой, как на навигационных картах;
+ *   - подписи с подложкой и раскладкой без наложений (placeLabel);
+ *   - карта вписывается по объектам, а не по пустому полю.
+ *
+ * Интерактив: перетаскивание и колесо, слежение камеры за сотрудником,
+ * подсказки при наведении, клик по стоянке и сотруднику.
  * ============================================================================
  */
 
 import { useRef, useEffect, useState, useCallback, useMemo } from 'react';
 import type { Courier } from '../services/partsLogistics';
-import { Worker, OtoTask, HoverTooltipData, ThemeMode, WeatherMode, TaskCrewMember, AirportElement, AirportConnection, AirfieldMode } from '../types/index';
-import { SVO_BUILDINGS, SVO_FACILITIES, SVO_STANDS, SVO_NODES, SVO_EDGES, CANVAS_THEMES } from '../constants/index';
+import { Worker, OtoTask, HoverTooltipData, ThemeMode, WeatherMode, AirportElement, AirportConnection, AirfieldMode } from '../types/index';
+import { STATUS_COLORS } from '../constants/mapPalette';
 import { getVehiclePool } from '../services/vehiclePool';
 import type { StandCoverageResult } from '../services/coverage';
+import {
+  buildCustomScene, buildSvoScene, FIELD_H, FIELD_W, labelCandidates, MapScene, placeLabel, Rect, rectOf, SceneStand, shortAircraft
+} from '../services/mapScene';
 
-/** Подпись автопарка: сколько машин общего пула свободно */
-const parkingPoolLabel = (parkingId: string): string | null => {
-  const p = getVehiclePool().find(x => x.id === parkingId);
-  return p ? `машин ${p.available}/${p.capacity}` : null;
-};
-
-// Полифилл для CanvasRenderingContext2D.roundRect (для совместимости со старыми браузерами)
+// Полифилл для CanvasRenderingContext2D.roundRect (старые браузеры)
 if (typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D.prototype.roundRect) {
-
-  CanvasRenderingContext2D.prototype.roundRect = function (
-    x: number,
-    y: number,
-    w: number,
-    h: number,
-    r?: number | number[]
-  ): void {
-    const radii = Array.isArray(r) ? r : [r ?? 0, r ?? 0, r ?? 0, r ?? 0];
-    const [tl, tr, br, bl] = [
-      Math.min(radii[0] ?? 0, w / 2, h / 2),
-      Math.min(radii[1] ?? radii[0] ?? 0, w / 2, h / 2),
-      Math.min(radii[2] ?? radii[0] ?? 0, w / 2, h / 2),
-      Math.min(radii[3] ?? radii[0] ?? 0, w / 2, h / 2)
-    ];
-
-    this.moveTo(x + tl, y);
-    this.lineTo(x + w - tr, y);
-    this.arcTo(x + w, y, x + w, y + tr, tr);
-    this.lineTo(x + w, y + h - br);
-    this.arcTo(x + w, y + h, x + w - br, y + h, br);
-    this.lineTo(x + bl, y + h);
-    this.arcTo(x, y + h, x + bl, y + h, bl);
-    this.lineTo(x, y + tl);
-    this.arcTo(x, y, x + tl, y, tl);
+  CanvasRenderingContext2D.prototype.roundRect = function (x: number, y: number, w: number, h: number, r?: number | number[]): void {
+    const rr = Math.min(Array.isArray(r) ? r[0] ?? 0 : r ?? 0, w / 2, h / 2);
+    this.moveTo(x + rr, y);
+    this.arcTo(x + w, y, x + w, y + h, rr);
+    this.arcTo(x + w, y + h, x, y + h, rr);
+    this.arcTo(x, y + h, x, y, rr);
+    this.arcTo(x, y, x + w, y, rr);
     this.closePath();
   };
 }
 
-// ============================================================================
-// SMOOTH VECTOR HELPERS
-// ----------------------------------------------------------------------------
-// The map no longer draws raw polylines: building footprints use rounded
-// corners (arcTo) and the road graph gets rounded junctions, so the whole
-// vector layer looks like a clean CAD drawing instead of a jagged sketch.
-// ============================================================================
+/** Нейтральная инфраструктура карты по темам */
+const MAP_THEME = {
+  dark: {
+    bg: '#0a0e13',
+    grid: 'rgba(148, 163, 184, 0.06)',
+    terminalFill: '#18212d',
+    terminalStroke: '#2e3b4d',
+    terminalText: '#93a3b8',
+    runwayFill: '#141b24',
+    runwayEdge: '#2b3646',
+    runwayMark: 'rgba(226, 232, 240, 0.5)',
+    runwayText: '#8090a5',
+    roadCasing: '#18212c',
+    roadFill: '#3b4b5f',
+    roadCenter: 'rgba(226, 232, 240, 0.18)',
+    tunnel: '#64748b',
+    closed: '#fb923c',
+    standBg: '#141c27',
+    standBorder: '#46566b',
+    standBorderHover: '#a3b1c2',
+    standText: '#f1f5f9',
+    standSub: '#8796aa',
+    selected: '#f8fafc',
+    facilityBg: '#0f151d',
+    duty: '#e2e8f0',
+    hangarFill: 'rgba(129, 140, 248, 0.14)',
+    hangar: '#818cf8',
+    hangarText: '#c7d2fe',
+    parking: '#64748b',
+    parkingText: '#cbd5e1',
+    car: '#334155',
+    halo: '#0a0e13',
+    badgeBg: 'rgba(10, 14, 19, 0.92)'
+  },
+  light: {
+    bg: '#f4f6f9',
+    grid: 'rgba(15, 23, 42, 0.05)',
+    terminalFill: '#e3e8ef',
+    terminalStroke: '#c3ccd8',
+    terminalText: '#556274',
+    runwayFill: '#d5dbe3',
+    runwayEdge: '#b8c1cd',
+    runwayMark: 'rgba(255, 255, 255, 0.95)',
+    runwayText: '#6b7788',
+    roadCasing: '#b7c1ce',
+    roadFill: '#ffffff',
+    roadCenter: 'rgba(100, 116, 139, 0.28)',
+    tunnel: '#94a3b8',
+    closed: '#ea580c',
+    standBg: '#ffffff',
+    standBorder: '#b6c0cd',
+    standBorderHover: '#475569',
+    standText: '#0f172a',
+    standSub: '#64748b',
+    selected: '#0f172a',
+    facilityBg: '#ffffff',
+    duty: '#1e293b',
+    hangarFill: 'rgba(79, 70, 229, 0.08)',
+    hangar: '#4f46e5',
+    hangarText: '#3730a3',
+    parking: '#94a3b8',
+    parkingText: '#334155',
+    car: '#cbd5e1',
+    halo: '#f4f6f9',
+    badgeBg: 'rgba(255, 255, 255, 0.95)'
+  }
+};
 
-interface Pos { x: number; y: number }
+/** Цвета слоя «Готовность» */
+const COVERAGE_COLORS = { ok: '#22c55e', warning: '#f59e0b', danger: '#ef4444' };
 
-// Rounded polygon path: walks the outline but rounds every corner with arcTo.
-function roundedPolygonPath(ctx: CanvasRenderingContext2D, pts: Pos[], radius: number) {
+/** Подпись автопарка: сколько машин общего пула свободно */
+const parkingPool = (parkingId: string): string | null => {
+  const p = getVehiclePool().find(x => x.id === parkingId);
+  return p ? `${p.available}/${p.capacity}` : null;
+};
+
+/** Текст с подложкой цвета фона: читается поверх дорог и зданий */
+function haloText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, color: string, halo: string, width = 3) {
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = halo;
+  ctx.lineWidth = width;
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, y);
+}
+
+function roundedPolygonPath(ctx: CanvasRenderingContext2D, pts: { x: number; y: number }[], radius: number) {
   const n = pts.length;
   if (n < 3) return;
   const prev = pts[n - 1];
@@ -93,75 +141,13 @@ function roundedPolygonPath(ctx: CanvasRenderingContext2D, pts: Pos[], radius: n
   ctx.closePath();
 }
 
-// Strokes a full road network as ONE path with rounded junctions: straight
-// segments are trimmed at radius from each junction node, and an arc reconnects
-// every pair of outgoing roads — so crossings get clean fillets, not spikes.
-function buildRoadNetworkPath(
-  edges: { from: string; to: string }[],
-  getPos: (id: string) => Pos,
-  radius: number
-): Path2D {
-  const path = new Path2D();
-  const adj = new Map<string, Set<string>>();
-  for (const e of edges) {
-    if (!adj.has(e.from)) adj.set(e.from, new Set());
-    if (!adj.has(e.to)) adj.set(e.to, new Set());
-    adj.get(e.from)!.add(e.to);
-    adj.get(e.to)!.add(e.from);
-  }
-
-  const drawn = new Set<string>();
-  for (const e of edges) {
-    const key = e.from < e.to ? e.from + '|' + e.to : e.to + '|' + e.from;
-    if (drawn.has(key)) continue;
-    drawn.add(key);
-    const p1 = getPos(e.from);
-    const p2 = getPos(e.to);
-    const trim1 = (adj.get(e.from)?.size ?? 1) > 1 ? radius : 0;
-    const trim2 = (adj.get(e.to)?.size ?? 1) > 1 ? radius : 0;
-    const dx = p2.x - p1.x;
-    const dy = p2.y - p1.y;
-    const len = Math.hypot(dx, dy);
-    if (len <= trim1 + trim2) continue;
-    const ux = dx / len;
-    const uy = dy / len;
-    path.moveTo(p1.x + ux * trim1, p1.y + uy * trim1);
-    path.lineTo(p2.x - ux * trim2, p2.y - uy * trim2);
-  }
-
-  for (const [nodeId, neighbors] of adj) {
-    const n = neighbors.size;
-    if (n < 2) continue;
-    const pos = getPos(nodeId);
-    const items = [...neighbors].map(id => {
-      const p = getPos(id);
-      return { a: Math.atan2(p.y - pos.y, p.x - pos.x) };
-    });
-    items.sort((a, b) => a.a - b.a);
-    for (let i = 0; i < n; i++) {
-      const a = items[i];
-      const b = items[(i + 1) % n];
-      let delta = b.a - a.a;
-      if (delta < 0) delta += Math.PI * 2;
-      if (delta < 0.08 || delta > Math.PI * 1.5) continue;
-      path.moveTo(pos.x + Math.cos(a.a) * radius, pos.y + Math.sin(a.a) * radius);
-      path.arc(pos.x, pos.y, radius, a.a, b.a, false);
-    }
-  }
-
-  return path;
-}
-
 // ============================================================================
-// CLUSTER LAYOUT HELPERS
+// РАСКЛАДКА МАРКЕРОВ СОТРУДНИКОВ
 // ----------------------------------------------------------------------------
-// Engineers at a base / stand are packed into a tight hexagonal ring cluster
-// (dense, no overlap, no "vertical line" look). Slots are assigned by the
-// worker's position inside its group (sorted by id), so clusters stay stable
-// and compact, and re-pack smoothly when someone is dispatched.
+// Работающие у борта собираются плотным шестиугольным кольцом под плашкой
+// стоянки. Места раздаются по категории и ID — группа не «прыгает».
 // ============================================================================
 
-// Ring-packing slot: idx 0 = center, then rings of 6, 12, 18, ...
 const ringSlot = (idx: number, spacing: number) => {
   if (idx <= 0) return { x: 0, y: 0 };
   let ring = 1;
@@ -209,15 +195,13 @@ export function laneOffsetPct(worker: Pick<Worker, 'pathWaypoints' | 'currentSeg
   // Правая сторона по ходу на экране (ось Y вниз): поворот вектора на +90°
   return { x: (-dyM / len) * LANE_OFFSET_M / M_PER_PCT_X, y: (dxM / len) * LANE_OFFSET_M / M_PER_PCT_Y };
 }
+
 /** Насколько опустить группу маркеров, чтобы она встала под плашкой объекта (0 — объект не задет) */
 const dropBelowLabel = (x: number, y: number, boxes: LabelBox[]) => {
   const box = boxes.find(b => Math.abs(b.x - x) < b.hw && Math.abs(b.y - y) < b.hh);
   return box ? box.y + box.hh + 2.6 - y : 0;
 };
 
-// Build stable per-group slot indexes for duty workers (by base) and
-// on-site workers (by their task), sorted by qualification then ID for
-// deterministic, neat, organized military-unit packing.
 function buildClusterIndexes(workers: Worker[], standPts: LabelBox[] = []): ClusterIndexes {
   const baseGroups = new Map<string, Worker[]>();
   const siteGroups = new Map<string, Worker[]>();
@@ -248,34 +232,27 @@ function buildClusterIndexes(workers: Worker[], standPts: LabelBox[] = []): Clus
   return { baseSlotIndex, siteSlotIndex, standPts };
 }
 
-// Target render position for a worker (percent units, strictly tracking live physical position)
-function workerClusterPos(worker: Worker, _hash: number, idx: ClusterIndexes, _customElements: AirportElement[] = []) {
+// Положение маркера на карте (проценты): строго по физической позиции, со смещениями раскладки
+function workerClusterPos(worker: Worker, idx: ClusterIndexes) {
   const anchorX = worker.x;
   const anchorY = worker.y;
 
-  // Стоящие на стоянке (дежурство, работы на борту) рисуются под ее плашкой
+  // Стоящие на стоянке (дежурство, работы на борту) рисуются под её плашкой
   const below = dropBelowLabel(anchorX, anchorY, idx.standPts);
 
   if (worker.status === 'FREE_STATIONARY') {
-    const slot = idx.baseSlotIndex.get(worker.id) ?? 0;
-    const s = ringSlot(slot, 0.95);
+    const s = ringSlot(idx.baseSlotIndex.get(worker.id) ?? 0, 0.95);
     return { x: anchorX + s.x, y: anchorY + s.y + below };
   }
-
   if (worker.status === 'WORKING_ON_SITE') {
-    const slot = idx.siteSlotIndex.get(worker.id) ?? 0;
-    const s = ringSlot(slot, 0.95);
+    const s = ringSlot(idx.siteSlotIndex.get(worker.id) ?? 0, 0.95);
     return { x: anchorX + s.x, y: anchorY + s.y + below };
   }
-
-  // Свободные на обходе идут вдоль дороги, чуть правее её оси. Опускать их под плашку
-  // стоянки не нужно: они не стоят, а проходят узел, и «зависший» под плашкой маркер
-  // выглядел сошедшим с графа.
+  // Свободные на обходе идут вдоль дороги, чуть правее её оси
   if (worker.status === 'FREE_PATROLLING') {
     const lane = laneOffsetPct(worker);
     return { x: anchorX + lane.x, y: anchorY + lane.y };
   }
-
   return { x: anchorX, y: anchorY };
 }
 
@@ -307,6 +284,20 @@ interface UseCanvasEngineProps {
   viewInsets?: { left: number; right: number };
 }
 
+const FACILITY_SUBTITLE = { DUTY: 'Пункт дежурства ПТО', HANGAR: 'Ангарный комплекс', PARKING: 'Автопарк спецтехники' };
+const STATUS_RU: Record<string, string> = {
+  FREE_STATIONARY: 'Свободен, на базе',
+  FREE_PATROLLING: 'Свободен, обход перрона',
+  BOARDING_VEHICLE: 'Посадка в машину',
+  IN_TRANSIT: 'В пути на вызов',
+  WORKING_ON_SITE: 'Работает у борта',
+  RETURNING_TO_BASE: 'Возвращается на базу'
+};
+const CATEGORY_RU: Record<string, string> = { B1: 'B1 · планер и двигатели', B2: 'B2 · авионика', A: 'A · линейный техник' };
+
+/** Масштаб маркеров и плашек: на экране остаются читаемыми при любом приближении */
+const markerScale = (zoom: number) => Math.max(0.75, Math.min(1.8, 1.1 / zoom));
+
 export function useCanvasEngine({
   workersRef,
   couriersRef,
@@ -321,7 +312,6 @@ export function useCanvasEngine({
   weatherMode = 'CLEAR',
   isDevMode,
   onDevPointClick,
-  showMapSublayer,
   showCoverageLayer = false,
   standCoverages = [],
   trackedWorkerId,
@@ -333,84 +323,67 @@ export function useCanvasEngine({
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  // Cached static road-network geometry: built ONCE (positions are fixed logical
-  // coords), stroked 3×/frame with different styles + dash offsets. Avoids
-  // rebuilding Map/Set/sort topology on every animation frame (GC churn).
-  const roadPathRef = useRef<Path2D | null>(null);
-
-  // Pan & Zoom Matrix
   const [zoomScale, setZoomScale] = useState<number>(1.0);
   const [panOffset, setPanOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [dragStart, setDragStart] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
-  // Hover Tooltip state
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [hoverTooltip, setHoverTooltip] = useState<HoverTooltipData | null>(null);
 
-  // Smooth-render refs: exponential interpolation so workers glide (no jumping)
-  // and zoom/pan ease in beautifully instead of snapping.
+  // Сглаживание: маркеры плывут, а не прыгают между обновлениями
   const workerSmoothRef = useRef<Map<string, { x: number; y: number }>>(new Map());
-  const currentZoomRef = useRef<number>(1);
-  const currentPanRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const lastFrameTimeRef = useRef<number>(performance.now());
 
-  const LOGICAL_WIDTH = 1000;
-  const LOGICAL_HEIGHT = 700;
+  const isCustomMode = airfieldMode === 'CUSTOM';
 
-  // Плашки стоянок и баз текущего аэродрома — для раскладки маркеров сотрудников
-  const standPts = useMemo<LabelBox[]>(() => {
-    const STAND = { hw: 3.2, hh: 2.9 };
-    if (airfieldMode !== 'CUSTOM') {
-      return SVO_NODES.filter(n => n.type === 'STAND').map(n => ({ x: n.x, y: n.y, ...STAND }));
+  // Сцена меняется только со схемой аэродрома — не на каждом кадре
+  const scene = useMemo<MapScene>(
+    () => (isCustomMode ? buildCustomScene(customElements, customConnections) : buildSvoScene()),
+    [isCustomMode, customElements, customConnections]
+  );
+
+  // Дороги одним контуром на каждый стиль: обводка и полотно рисуются раздельно,
+  // поэтому перекрёстки получаются чистыми без отдельных скруглений
+  const roadPaths = useMemo(() => {
+    const open = new Path2D();
+    const tunnel = new Path2D();
+    const closed = new Path2D();
+    for (const r of scene.roads) {
+      const p = r.closed ? closed : r.tunnel ? tunnel : open;
+      p.moveTo(r.a.x, r.a.y);
+      p.lineTo(r.b.x, r.b.y);
     }
-    return customElements.flatMap((e): LabelBox[] => {
-      if (e.kind === 'STAND') return [{ x: e.x, y: e.y, ...STAND }];
-      // У пункта ПТО подпись стоит под значком, поэтому плашка выше самого значка
-      if (e.kind === 'DUTY_STATION') return [{ x: e.x, y: e.y + 1, hw: 2.4, hh: 3.6 }];
-      if (e.kind === 'HANGAR' || e.kind === 'PARKING') {
-        return [{ x: e.x, y: e.y + (e.kind === 'PARKING' ? 0.9 : 0), hw: (e.width || 10) / 2, hh: (e.height || 6) / 2 + (e.kind === 'PARKING' ? 1.6 : 0) }];
-      }
-      return [];
-    });
-  }, [airfieldMode, customElements]);
+    return { open, tunnel, closed };
+  }, [scene]);
 
-  const pctToLogical = useCallback((pctX: number, pctY: number) => {
-    return {
-      x: (pctX / 100) * LOGICAL_WIDTH,
-      y: (pctY / 100) * LOGICAL_HEIGHT
-    };
-  }, []);
+  // Плашки стоянок и баз — для раскладки маркеров сотрудников (проценты карты)
+  const standPts = useMemo<LabelBox[]>(() => [
+    ...scene.stands.map(s => ({ x: (s.x / FIELD_W) * 100, y: (s.y / FIELD_H) * 100, hw: (s.w / 2 / FIELD_W) * 100 + 0.3, hh: (s.h / 2 / FIELD_H) * 100 + 0.3 })),
+    ...scene.facilities.map(f => ({ x: (f.x / FIELD_W) * 100, y: (f.y / FIELD_H) * 100, hw: (f.w / 2 / FIELD_W) * 100 + 0.3, hh: (f.h / 2 / FIELD_H) * 100 + 0.3 }))
+  ], [scene]);
 
-  const getNodePos = useCallback((id: string) => {
-    const fac = SVO_FACILITIES.find(f => f.id === id);
-    if (fac) return pctToLogical(fac.x, fac.y);
+  const pctToLogical = useCallback((pctX: number, pctY: number) => ({ x: (pctX / 100) * FIELD_W, y: (pctY / 100) * FIELD_H }), []);
 
-    const node = SVO_NODES.find(n => n.id === id);
-    if (node) return pctToLogical(node.x, node.y);
-
-    return { x: 0, y: 0 };
-  }, [pctToLogical]);
-
-  // Main Render Loop
+  // ---------------------------------------------------------------------------
+  // Отрисовка кадра
+  // ---------------------------------------------------------------------------
   const renderCanvas = useCallback(() => {
     const canvas = canvasRef.current;
     const container = containerRef.current;
     if (!canvas || !container) return;
-
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    
+
     const workers = workersRef.current;
     const tasks = tasksRef.current;
+    const T = MAP_THEME[theme];
+    const C = STATUS_COLORS[theme];
 
     const dpr = window.devicePixelRatio || 1;
     const width = container.clientWidth;
     const height = container.clientHeight;
-
-    // Resize the backing store ONLY when it actually changed — assigning
-    // canvas.width/height every frame resets the context state and forces a
-    // full clear + re-layout, a hidden stutter source at high DPR.
+    // Размер буфера меняем только при изменении: присваивание сбрасывает контекст
     const targetW = Math.max(1, Math.round(width * dpr));
     const targetH = Math.max(1, Math.round(height * dpr));
     if (canvas.width !== targetW || canvas.height !== targetH) {
@@ -420,827 +393,467 @@ export function useCanvasEngine({
     canvas.style.width = `${width}px`;
     canvas.style.height = `${height}px`;
 
-    const palette = CANVAS_THEMES[theme];
-
     ctx.save();
     ctx.scale(dpr, dpr);
-
-    // LAYER 1: BACKGROUND LAYER
-    ctx.fillStyle = palette.bg;
+    ctx.fillStyle = T.bg;
     ctx.fillRect(0, 0, width, height);
 
-    // Frame timing for all animations in this render
     const now = performance.now();
     const dtSec = Math.min(0.1, (now - lastFrameTimeRef.current) / 1000);
     lastFrameTimeRef.current = now;
-    const dashOffset = -(now / 26) % 20; // time-based flowing dashes (no React state churn)
+    const dashOffset = -(now / 26) % 20;
 
     const zs = zoomScale;
-    const ps = panOffset;
-
+    const mk = markerScale(zs);
     ctx.save();
-    ctx.translate(ps.x, ps.y);
+    ctx.translate(panOffset.x, panOffset.y);
     ctx.scale(zs, zs);
 
-    // CAD Grid (Ultra subtle backdrop decor)
+    // --- Сетка поля: 200 × 140 м, едва заметная ---
     ctx.save();
-    ctx.globalAlpha = 0.25;
-    ctx.strokeStyle = palette.grid;
-    ctx.lineWidth = 0.5;
-    for (let x = 0; x <= LOGICAL_WIDTH; x += 50) {
+    ctx.strokeStyle = T.grid;
+    ctx.lineWidth = 1 / zs;
+    ctx.beginPath();
+    for (let x = 0; x <= FIELD_W; x += 50) { ctx.moveTo(x, 0); ctx.lineTo(x, FIELD_H); }
+    for (let y = 0; y <= FIELD_H; y += 50) { ctx.moveTo(0, y); ctx.lineTo(FIELD_W, y); }
+    ctx.stroke();
+    ctx.restore();
+
+    // --- ВПП ---
+    for (const rw of scene.runways) {
+      const dx = rw.b.x - rw.a.x;
+      const dy = rw.b.y - rw.a.y;
+      const len = Math.hypot(dx, dy);
+      const ang = Math.atan2(dy, dx);
+      const W = rw.width;
+      ctx.save();
+      ctx.translate(rw.a.x, rw.a.y);
+      ctx.rotate(ang);
+      ctx.fillStyle = T.runwayFill;
+      ctx.strokeStyle = T.runwayEdge;
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, LOGICAL_HEIGHT);
+      ctx.roundRect(0, -W / 2, len, W, 2);
+      ctx.fill();
       ctx.stroke();
-    }
-    for (let y = 0; y <= LOGICAL_HEIGHT; y += 50) {
+      // Осевая и «зебра» торцов
+      ctx.strokeStyle = T.runwayMark;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([12, 9]);
       ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(LOGICAL_WIDTH, y);
+      ctx.moveTo(34, 0);
+      ctx.lineTo(len - 34, 0);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = T.runwayMark;
+      const stripes = Math.max(2, Math.floor(W / 3.2));
+      for (let i = 0; i < stripes; i++) {
+        const sy = -W / 2 + 1.5 + i * ((W - 3) / stripes);
+        ctx.fillRect(4, sy, 9, (W - 3) / stripes - 1);
+        ctx.fillRect(len - 13, sy, 9, (W - 3) / stripes - 1);
+      }
+      // Обозначения торцов: «06L» у начала, «24R» у конца
+      const ends = rw.name.match(/(\d{2}[LRC]?)\s*\/\s*(\d{2}[LRC]?)/);
+      ctx.font = '700 9px "JetBrains Mono", monospace';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = T.runwayText;
+      if (ends) {
+        ctx.textAlign = 'left';
+        ctx.fillText(ends[1], 16, 0);
+        ctx.textAlign = 'right';
+        ctx.fillText(ends[2], len - 16, 0);
+      } else {
+        ctx.textAlign = 'center';
+        ctx.fillText(rw.name, len / 2, W / 2 + 9);
+      }
+      ctx.restore();
+    }
+
+    // --- Терминалы ---
+    ctx.save();
+    ctx.fillStyle = T.terminalFill;
+    ctx.strokeStyle = T.terminalStroke;
+    ctx.lineWidth = 1.2;
+    for (const t of scene.terminals) {
+      ctx.beginPath();
+      if (t.arc) {
+        ctx.arc(t.arc.cx, t.arc.cy, t.arc.r, t.arc.start, t.arc.end);
+        ctx.closePath();
+      } else if (t.points) {
+        roundedPolygonPath(ctx, t.points, 3);
+      }
+      ctx.fill();
       ctx.stroke();
     }
     ctx.restore();
 
-    // Draw each dispatched crew member's route strictly as its own independent polyline along the graph
+    // --- Дороги: обводка, полотно, осевая ---
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = T.roadCasing;
+    ctx.lineWidth = 8;
+    ctx.stroke(roadPaths.open);
+    ctx.stroke(roadPaths.tunnel);
+    ctx.strokeStyle = T.roadFill;
+    ctx.lineWidth = 4.6;
+    ctx.stroke(roadPaths.open);
+    ctx.strokeStyle = T.roadCenter;
+    ctx.lineWidth = 0.8;
+    ctx.setLineDash([5, 9]);
+    ctx.stroke(roadPaths.open);
+    // Тоннель: подземный участок — пунктир по тёмному коридору
+    ctx.strokeStyle = T.tunnel;
+    ctx.lineWidth = 3;
+    ctx.setLineDash([9, 7]);
+    ctx.stroke(roadPaths.tunnel);
+    // Перекрытые дороги — оранжевый пунктир: оранжевый на карте значит только «перекрыто»
+    ctx.strokeStyle = T.closed;
+    ctx.lineWidth = 3.2;
+    ctx.setLineDash([4, 6]);
+    ctx.stroke(roadPaths.closed);
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // Подпись тоннеля вдоль оси
+    for (const r of scene.roads) {
+      if (!r.tunnel) continue;
+      const len = Math.hypot(r.b.x - r.a.x, r.b.y - r.a.y);
+      if (len < 60) continue;
+      let ang = Math.atan2(r.b.y - r.a.y, r.b.x - r.a.x);
+      if (ang > Math.PI / 2) ang -= Math.PI;
+      if (ang < -Math.PI / 2) ang += Math.PI;
+      ctx.save();
+      ctx.translate((r.a.x + r.b.x) / 2, (r.a.y + r.b.y) / 2);
+      ctx.rotate(ang);
+      ctx.font = '600 9px "Golos Text", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      haloText(ctx, isCustomMode ? 'тоннель' : 'тоннель МТК', 0, -10, T.terminalText, T.halo);
+      ctx.restore();
+    }
+
+    // --- Подписи терминалов ---
+    ctx.save();
+    ctx.font = '600 12px "Golos Text", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const terminalLabelRects: Rect[] = [];
+    for (const t of scene.terminals) {
+      if (!t.labelAt || !t.name) continue;
+      haloText(ctx, t.name, t.labelAt.x, t.labelAt.y, T.terminalText, T.halo, 3.5);
+      const tw = ctx.measureText(t.name).width;
+      terminalLabelRects.push({ x: t.labelAt.x - tw / 2, y: t.labelAt.y - 7, w: tw, h: 14 });
+    }
+    ctx.restore();
+
+    // --- Маршруты бригады выбранного вызова ---
     const selectedTask = tasks.find(t => t.standId === selectedStandId && t.status !== 'COMPLETED');
     if (selectedTask && selectedTask.crew.length > 0) {
-      selectedTask.crew.forEach(member => {
+      ctx.save();
+      ctx.strokeStyle = selectedTask.priority === 'AOG' ? C.aog : C.transit;
+      ctx.globalAlpha = 0.85;
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([7, 5]);
+      for (const member of selectedTask.crew) {
         const route = member.waypoints;
-        if (route && route.length > 1) {
-          ctx.save();
-          ctx.strokeStyle = selectedTask.priority === 'AOG' ? '#fb7185' : '#38bdf8';
-          ctx.globalAlpha = 0.85;
-          ctx.lineWidth = 2.5;
-          ctx.setLineDash([7, 5]);
-          ctx.beginPath();
-          route.forEach((point, index) => {
-            const pos = pctToLogical(point.x, point.y);
-            if (index === 0) ctx.moveTo(pos.x, pos.y);
-            else ctx.lineTo(pos.x, pos.y);
-          });
-          ctx.stroke();
-          ctx.restore();
-        }
-      });
+        if (!route || route.length < 2) continue;
+        ctx.beginPath();
+        route.forEach((point, index) => {
+          const pos = pctToLogical(point.x, point.y);
+          if (index === 0) ctx.moveTo(pos.x, pos.y);
+          else ctx.lineTo(pos.x, pos.y);
+        });
+        ctx.stroke();
+      }
+      ctx.restore();
     }
 
-    const isCustomMode = airfieldMode === 'CUSTOM';
-
-    if (isCustomMode) {
-      // 1. CUSTOM CONNECTIONS (Drawn under elements)
-      customConnections.forEach(connection => {
-        const from = customElements.find(element => element.id === connection.from);
-        const to = customElements.find(element => element.id === connection.to);
-        const routePoints = connection.points && connection.points.length >= 2
-          ? connection.points
-          : (from && to ? [{ x: from.x, y: from.y }, { x: to.x, y: to.y }] : []);
-
-        if (routePoints.length < 2) return;
-        const logicalPts = routePoints.map(p => pctToLogical(p.x, p.y));
-
-        ctx.save();
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-
-        if (connection.closed) {
-          // Перекрытая дорога: красный пунктир, в маршрутах не участвует
-          ctx.strokeStyle = theme === 'dark' ? '#f2605c' : '#d2342f';
-          ctx.globalAlpha = 0.7;
-          ctx.lineWidth = 2.5;
-          ctx.setLineDash([3, 7]);
-          ctx.beginPath();
-          logicalPts.forEach((p, i) => i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
-          ctx.stroke();
-        } else if (connection.kind === 'ROAD') {
-          ctx.strokeStyle = theme === 'dark' ? '#334155' : '#64748b';
-          ctx.lineWidth = 4;
-          ctx.beginPath();
-          logicalPts.forEach((p, i) => i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
-          ctx.stroke();
-
-          ctx.strokeStyle = theme === 'dark' ? '#94a3b8' : '#e2e8f0';
-          ctx.lineWidth = 1;
-          ctx.setLineDash([4, 6]);
-          ctx.lineDashOffset = dashOffset * 0.4;
-          ctx.stroke();
-        } else if (connection.kind === 'TAXIWAY') {
-          ctx.strokeStyle = theme === 'dark' ? '#475569' : '#94a3b8';
-          ctx.lineWidth = 5;
-          ctx.beginPath();
-          logicalPts.forEach((p, i) => i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
-          ctx.stroke();
-
-          ctx.strokeStyle = '#eab308';
-          ctx.lineWidth = 1.2;
-          ctx.setLineDash([6, 6]);
-          ctx.stroke();
-        } else if (connection.kind === 'TUNNEL') {
-          ctx.strokeStyle = '#f59e0b';
-          ctx.lineWidth = 3.5;
-          ctx.setLineDash([8, 4]);
-          ctx.lineDashOffset = dashOffset * 0.5;
-          ctx.beginPath();
-          logicalPts.forEach((p, i) => i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
-          ctx.stroke();
-        } else { // SERVICE
-          ctx.strokeStyle = '#10b981';
-          ctx.lineWidth = 2.5;
-          ctx.setLineDash([3, 3]);
-          ctx.beginPath();
-          logicalPts.forEach((p, i) => i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
-          ctx.stroke();
-        }
-        ctx.restore();
-      });
-
-      // 2. CUSTOM RUNWAYS
-      customElements.filter(e => e.kind === 'RUNWAY').forEach(element => {
-        const pos = pctToLogical(element.x, element.y);
-        const width = (element.width || 32) / 100 * LOGICAL_WIDTH;
-        const height = (element.height || 4) / 100 * LOGICAL_HEIGHT;
-        ctx.save();
-        ctx.translate(pos.x, pos.y);
-        ctx.fillStyle = theme === 'dark' ? '#1e293b' : '#94a3b8';
-        ctx.strokeStyle = theme === 'dark' ? '#475569' : '#64748b';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.roundRect(-width / 2, -height / 2, width, height, 4);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.5;
-        ctx.setLineDash([8, 8]);
-        ctx.beginPath();
-        ctx.moveTo(-width / 2 + 15, 0);
-        ctx.lineTo(width / 2 - 15, 0);
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        ctx.fillStyle = '#ffffff';
-        for (let i = -3; i <= 3; i++) {
-          ctx.fillRect(-width / 2 + 3, i * 2 - 0.7, 6, 1.4);
-          ctx.fillRect(width / 2 - 9, i * 2 - 0.7, 6, 1.4);
-        }
-
-        ctx.fillStyle = '#ffffff';
-        ctx.font = '800 10px "JetBrains Mono", monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(element.label, 0, height / 2 + 10);
-        ctx.restore();
-      });
-
-      // 3. CUSTOM TERMINALS
-      customElements.filter(e => e.kind === 'TERMINAL').forEach(element => {
-        const pos = pctToLogical(element.x, element.y);
-        const width = (element.width || 16) / 100 * LOGICAL_WIDTH;
-        const height = (element.height || 10) / 100 * LOGICAL_HEIGHT;
-        ctx.save();
-        ctx.translate(pos.x, pos.y);
-        ctx.fillStyle = theme === 'dark' ? 'rgba(14, 165, 233, 0.15)' : 'rgba(14, 165, 233, 0.12)';
-        ctx.strokeStyle = '#0284c7';
-        ctx.lineWidth = 1.8;
-        ctx.beginPath();
-        ctx.roundRect(-width / 2, -height / 2, width, height, 6);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = '#38bdf8';
-        ctx.font = '800 11px "Golos Text", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText(`${element.label}`, 0, -2);
-
-        ctx.fillStyle = palette.textSubtle;
-        ctx.font = '600 8.5px "JetBrains Mono", monospace';
-        ctx.fillText('ТЕРМИНАЛЬНЫЙ КОМПЛЕКС', 0, 10);
-        ctx.restore();
-      });
-
-      // 4. CUSTOM HANGARS
-      customElements.filter(e => e.kind === 'HANGAR').forEach(element => {
-        const pos = pctToLogical(element.x, element.y);
-        const width = (element.width || 12) / 100 * LOGICAL_WIDTH;
-        const height = (element.height || 8) / 100 * LOGICAL_HEIGHT;
-        const isHovered = hoveredNodeId === element.id;
-        ctx.save();
-        ctx.translate(pos.x, pos.y);
-        ctx.fillStyle = theme === 'dark' ? 'rgba(99, 102, 241, 0.15)' : 'rgba(99, 102, 241, 0.1)';
-        ctx.strokeStyle = isHovered ? '#818cf8' : '#6366f1';
-        ctx.lineWidth = isHovered ? 2.2 : 1.5;
-        ctx.beginPath();
-        ctx.roundRect(-width / 2, -height / 2, width, height, 5);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = '#a5b4fc';
-        ctx.font = '800 10px "Golos Text", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText(`${element.label}`, 0, 0);
-        ctx.restore();
-      });
-
-      // 5. CUSTOM PARKINGS
-      customElements.filter(e => e.kind === 'PARKING').forEach(element => {
-        const pos = pctToLogical(element.x, element.y);
-        const width = (element.width || 10) / 100 * LOGICAL_WIDTH;
-        const height = (element.height || 6) / 100 * LOGICAL_HEIGHT;
-        const isHovered = hoveredNodeId === element.id;
-        ctx.save();
-        ctx.translate(pos.x, pos.y);
-        ctx.fillStyle = theme === 'dark' ? 'rgba(245, 158, 11, 0.12)' : 'rgba(245, 158, 11, 0.08)';
-        ctx.strokeStyle = isHovered ? '#38bdf8' : '#f59e0b';
-        ctx.lineWidth = 1.4;
-        ctx.setLineDash([3, 3]);
-        ctx.beginPath();
-        ctx.roundRect(-width / 2, -height / 2, width, height, 4);
-        ctx.fill();
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        ctx.fillStyle = '#fbbf24';
-        ctx.font = '800 9.5px "JetBrains Mono", monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText(element.label, 0, 0);
-        const poolLabel = parkingPoolLabel(element.id);
-        if (poolLabel) {
-          ctx.font = '700 8.5px "JetBrains Mono", monospace';
-          ctx.fillText(poolLabel, 0, height / 2 + 10);
-        }
-        ctx.restore();
-      });
-
-      // 6. CUSTOM DUTY STATIONS
-      customElements.filter(e => e.kind === 'DUTY_STATION').forEach(element => {
-        const pos = pctToLogical(element.x, element.y);
-        const size = 30;
-        const isHovered = hoveredNodeId === element.id;
-        ctx.save();
-        ctx.translate(pos.x, pos.y);
-        ctx.fillStyle = palette.bg;
-        ctx.strokeStyle = isHovered ? '#238636' : '#d97706';
-        ctx.lineWidth = isHovered ? 2.5 : 1.8;
-        ctx.beginPath();
-        ctx.roundRect(-size / 2, -size / 2, size, size, 5);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = isHovered ? '#238636' : '#fbbf24';
-        ctx.font = '800 10px "JetBrains Mono", monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('ПТО', 0, 0);
-
-        ctx.fillStyle = palette.textSubtle;
-        ctx.font = '600 9px "Golos Text", sans-serif';
-        ctx.fillText(element.label, 0, size / 2 + 10);
-        ctx.restore();
-      });
-
-      // 7. CUSTOM WAYPOINTS
-      customElements.filter(e => e.kind === 'WAYPOINT').forEach(element => {
-        const pos = pctToLogical(element.x, element.y);
-        ctx.save();
-        ctx.fillStyle = '#38bdf860';
-        ctx.strokeStyle = '#38bdf8';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.arc(pos.x, pos.y, 3.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        ctx.restore();
-      });
-
-      // 8. CUSTOM STANDS
-      customElements.filter(e => e.kind === 'STAND').forEach(stand => {
-        const pos = pctToLogical(stand.x, stand.y);
-        const realNow = Date.now();
-        const isSelected = selectedStandId === stand.id;
-        const activeTask = tasks.find(t => (t.status === 'DISPATCHED' || t.status === 'WORKING') && t.standId === stand.id);
-        const recentCompletedTask = tasks.find(t => t.status === 'COMPLETED' && t.standId === stand.id && (t as any).completedAtMs && (realNow - (t as any).completedAtMs) < 5000);
-        const isTaskActive = !!activeTask;
-        const isHovered = hoveredNodeId === stand.id;
-
-        ctx.save();
-        const boxW = 58;
-        const boxH = 36;
-        const boxX = pos.x - boxW / 2;
-        const boxY = pos.y - boxH / 2;
-
-        let borderColor = palette.standBorder;
-        let bgColor = palette.standBg;
-
-        if (isHovered) {
-          borderColor = '#238636';
-          bgColor = '#23863625';
-        } else if (isSelected) {
-          borderColor = '#38bdf8';
-          bgColor = '#38bdf825';
-        } else if (recentCompletedTask) {
-          borderColor = '#22c55e';
-          bgColor = '#22c55e30';
-        } else if (isTaskActive) {
-          borderColor = activeTask?.status === 'WORKING' ? '#22c55e' : '#f59e0b';
-          bgColor = activeTask?.status === 'WORKING' ? '#22c55e25' : '#f59e0b25';
-        } else if (showCoverageLayer) {
-          const cov = standCoverages.find(c => c.stand.id === stand.id);
-          if (cov) {
-            if (cov.status === 'ok') {
-              borderColor = '#22c55e';
-              bgColor = '#22c55e20';
-            } else if (cov.status === 'warning') {
-              borderColor = '#f59e0b';
-              bgColor = '#f59e0b20';
-            } else {
-              borderColor = '#ef4444';
-              bgColor = '#ef444420';
-            }
-          }
-        }
-
-        if (isSelected || isTaskActive || isHovered) {
-          const pulse = 3 + Math.sin(now / 180) * 1.8;
-          ctx.strokeStyle = isSelected ? '#38bdf8' : (activeTask?.status === 'WORKING' || recentCompletedTask) ? '#22c55e' : isTaskActive ? '#f59e0b' : '#238636';
-          ctx.globalAlpha = 0.3;
-          ctx.lineWidth = 1.2;
-          ctx.setLineDash([2, 4]);
-          ctx.lineDashOffset = dashOffset;
-          ctx.beginPath();
-          ctx.roundRect(boxX - pulse, boxY - pulse, boxW + pulse * 2, boxH + pulse * 2, 7);
-          ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.globalAlpha = 1;
-        }
-
-        ctx.fillStyle = bgColor;
-        ctx.strokeStyle = borderColor;
-        ctx.lineWidth = isSelected || isHovered || isTaskActive ? 2.2 : 1.1;
-
-        ctx.beginPath();
-        ctx.roundRect(boxX, boxY, boxW, boxH, 4);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = isSelected ? '#38bdf8' : isHovered ? '#238636' : palette.standText;
-        ctx.font = '800 11px "JetBrains Mono", monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(stand.label, pos.x, pos.y - 6);
-
-        ctx.fillStyle = '#64748b';
-        ctx.font = '600 8px "Golos Text", sans-serif';
-        ctx.fillText((stand.aircraftType || 'A320').replace(/^(Airbus|Boeing)\s/, ''), pos.x, pos.y + 6);
-
-        if (isTaskActive) {
-          const isWorking = activeTask?.status === 'WORKING';
-          ctx.fillStyle = isWorking ? '#22c55e' : '#f59e0b';
-          ctx.beginPath();
-          ctx.arc(boxX + boxW - 6, boxY + 6, 3.5, 0, Math.PI * 2);
-          ctx.fill();
-        }
-
-        ctx.restore();
-      });
-    } else {
-      // SVO BASELINE BUILDINGS & ROADS
-      SVO_BUILDINGS.forEach(bld => {
-        ctx.save();
-        if (bld.type === 'ARC' && bld.center && bld.radius) {
-          const centerPos = pctToLogical(bld.center.x, bld.center.y);
-          const radLogical = (bld.radius / 100) * LOGICAL_WIDTH;
-
-          ctx.fillStyle = palette.terminalFill;
-          ctx.strokeStyle = palette.terminalStroke;
-          ctx.lineWidth = 0.8;
-          ctx.globalAlpha = 0.35;
-
-          ctx.beginPath();
-          ctx.arc(centerPos.x, centerPos.y, radLogical, bld.startAngle, bld.endAngle);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-
-          ctx.globalAlpha = 0.25;
-          ctx.fillStyle = palette.textSubtle;
-          ctx.font = '500 11px "Golos Text", sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillText(bld.name, centerPos.x, centerPos.y - radLogical * 0.3);
-        } else if (bld.points && bld.points.length >= 2) {
-          const isRunway = bld.id.startsWith('RWY');
-
-          if (isRunway) {
-            const p1 = pctToLogical(bld.points[0].x, bld.points[0].y);
-            const p2 = pctToLogical(bld.points[1].x, bld.points[1].y);
-            const dx = p2.x - p1.x;
-            const dy = p2.y - p1.y;
-
-            ctx.globalAlpha = 0.2;
-
-            ctx.strokeStyle = palette.runwayFill;
-            ctx.lineCap = 'round';
-            ctx.lineWidth = 10;
-            ctx.beginPath();
-            ctx.moveTo(p1.x, p1.y);
-            ctx.lineTo(p2.x, p2.y);
-            ctx.stroke();
-
-            ctx.strokeStyle = palette.runwayLine;
-            ctx.lineWidth = 1.0;
-            ctx.setLineDash([6, 6]);
-            ctx.beginPath();
-            ctx.moveTo(p1.x, p1.y);
-            ctx.lineTo(p2.x, p2.y);
-            ctx.stroke();
-            ctx.setLineDash([]);
-          } else {
-            ctx.fillStyle = palette.terminalFill;
-            ctx.strokeStyle = palette.terminalStroke;
-            ctx.lineWidth = 0.8;
-            ctx.globalAlpha = 0.35;
-
-            ctx.beginPath();
-            const logicalPts = bld.points.map(p => pctToLogical(p.x, p.y));
-            roundedPolygonPath(ctx, logicalPts, 3.2);
-            ctx.fill();
-            ctx.stroke();
-
-            const avgX = bld.points.reduce((acc, p) => acc + p.x, 0) / bld.points.length;
-            const avgY = bld.points.reduce((acc, p) => acc + p.y, 0) / bld.points.length;
-            const labelPos = pctToLogical(avgX, avgY);
-
-            ctx.globalAlpha = 0.25;
-            ctx.fillStyle = palette.textSubtle;
-            ctx.font = '500 11px "Golos Text", sans-serif';
-            ctx.textAlign = 'center';
-            ctx.fillText(bld.name, labelPos.x, labelPos.y);
-          }
-        }
-        ctx.restore();
-      });
-
-      // ROAD TOPOLOGY GRAPH — Clean, bright default road network
-      const roadEdges = SVO_EDGES.filter(e => e.type !== 'TUNNEL');
-      const cornerRadius = 7;
-
-      if (!roadPathRef.current) {
-        roadPathRef.current = buildRoadNetworkPath(roadEdges, getNodePos, cornerRadius);
+    // --- Сотрудники: положения со сглаживанием ---
+    const clusterIdx = buildClusterIndexes(workers, standPts);
+    // Постоянная времени ~125 мс: перекрывает интервал обновлений с сервера (150 мс)
+    const smoothK = 1 - Math.exp(-dtSec * 8);
+    const smooth = workerSmoothRef.current;
+    const alive = new Set<string>();
+    const drawn: { worker: Worker; pos: { x: number; y: number } }[] = [];
+    for (const worker of workers) {
+      alive.add(worker.id);
+      if (worker.status === 'FREE_STATIONARY' && worker.id !== trackedWorkerId) {
+        smooth.delete(worker.id);
+        continue;
       }
-      const roadPath = roadPathRef.current;
+      const target = workerClusterPos(worker, clusterIdx);
+      const prev = smooth.get(worker.id);
+      // Настоящий перенос (новая смена, сброс сценария) — без «полёта» через карту
+      const renderPos = prev && Math.hypot(target.x - prev.x, target.y - prev.y) < 12
+        ? { x: prev.x + (target.x - prev.x) * smoothK, y: prev.y + (target.y - prev.y) * smoothK }
+        : target;
+      smooth.set(worker.id, renderPos);
+      drawn.push({ worker, pos: pctToLogical(renderPos.x, renderPos.y) });
+    }
+    for (const id of smooth.keys()) if (!alive.has(id)) smooth.delete(id);
+
+    const drawWorker = (worker: Worker, pos: { x: number; y: number }) => {
+      const isAog = worker.isEmergency || tasks.some(t => t.priority === 'AOG' && (t.status === 'DISPATCHED' || t.status === 'WORKING') && t.crew.some(m => m.workerId === worker.id));
+      let color = C.free;
+      if (worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE') color = C.transit;
+      if (worker.status === 'RETURNING_TO_BASE') color = C.returning;
+      if (worker.status === 'WORKING_ON_SITE') color = C.working;
+      if (isAog && worker.status !== 'RETURNING_TO_BASE') color = C.aog;
+      if (worker.awaitingAck) color = C.awaiting;
+      const isBusy = worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE' || worker.status === 'WORKING_ON_SITE';
 
       ctx.save();
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
+      ctx.translate(pos.x, pos.y);
+      ctx.scale(mk, mk);
 
-      ctx.strokeStyle = palette.roadLine;
-      ctx.globalAlpha = 0.85;
-      ctx.lineWidth = 3.2;
-      ctx.stroke(roadPath);
-
-      ctx.globalAlpha = 0.65;
-      ctx.strokeStyle = palette.grid;
-      ctx.lineWidth = 1.0;
-      ctx.stroke(roadPath);
-
-      ctx.strokeStyle = palette.textSubtle;
-      ctx.globalAlpha = theme === 'dark' ? 0.35 : 0.45;
-      ctx.lineWidth = 1.2;
-      ctx.setLineDash([4, 18]);
-      ctx.lineDashOffset = dashOffset * 0.5;
-      ctx.stroke(roadPath);
-      ctx.setLineDash([]);
-      ctx.restore();
-
-      // Glowing animated tunnel
-      SVO_EDGES.filter(e => e.type === 'TUNNEL').forEach(edge => {
-        const p1 = getNodePos(edge.from);
-        const p2 = getNodePos(edge.to);
-
-        ctx.save();
-        ctx.lineCap = 'round';
-
-        ctx.strokeStyle = palette.tunnelLine;
-        ctx.globalAlpha = 0.22;
-        ctx.lineWidth = 7;
+      // AOG: пульсирующее кольцо; подпись — только в пути (стоянка и так красная)
+      if (isAog && (worker.status === 'IN_TRANSIT' || worker.status === 'WORKING_ON_SITE')) {
+        const pr = 13 + Math.sin(now / 90) * 2.5;
+        ctx.strokeStyle = C.aog;
+        ctx.lineWidth = 2;
+        ctx.shadowColor = C.aog;
+        ctx.shadowBlur = 10;
         ctx.beginPath();
-        ctx.moveTo(p1.x, p1.y);
-        ctx.lineTo(p2.x, p2.y);
+        ctx.arc(0, 0, pr, 0, Math.PI * 2);
         ctx.stroke();
+        ctx.shadowBlur = 0;
+        if (worker.status === 'IN_TRANSIT' && !worker.awaitingAck) {
+          ctx.font = '800 9px "Golos Text", sans-serif';
+          ctx.textAlign = 'center';
+          haloText(ctx, 'AOG', 0, -pr - 5, C.aog, T.halo);
+        }
+      }
 
-        ctx.globalAlpha = 1;
-        ctx.strokeStyle = palette.tunnelLine;
-        ctx.lineWidth = 2.2;
-        ctx.setLineDash([10, 8]);
+      const inVehicle = worker.vehicle === 'APRON_VEHICLE' && (worker.status === 'IN_TRANSIT' || worker.status === 'RETURNING_TO_BASE' || worker.status === 'BOARDING_VEHICLE');
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      if (inVehicle) {
+        // Спецмашина: корпус, лобовое стекло, маячок; внутри — категория или число пассажиров
+        const crewCount = worker.currentTaskId
+          ? workers.filter(w => w.currentTaskId === worker.currentTaskId && w.vehicle === 'APRON_VEHICLE' && (w.status === 'IN_TRANSIT' || w.status === 'BOARDING_VEHICLE')).length
+          : 1;
+        ctx.shadowColor = color;
+        ctx.shadowBlur = isBusy ? 10 : 0;
+        ctx.fillStyle = T.facilityBg;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = isAog ? 2.2 : 1.6;
+        ctx.beginPath();
+        ctx.roundRect(-14, -7.5, 28, 15, 4);
+        ctx.fill();
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = `${color}55`;
+        ctx.beginPath();
+        ctx.roundRect(6, -5.5, 5, 11, 1.5);
+        ctx.fill();
+        const beacon = Math.sin(now / 80) * 0.5 + 0.5;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(-9, -4.5, 1.6 + beacon * 1.1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.font = '800 9px "JetBrains Mono", monospace';
+        ctx.fillText(crewCount > 1 ? `×${crewCount}` : worker.categoryCode, -1.5, 0.5);
+        if (worker.awaitingAck) {
+          ctx.font = '600 9px "Golos Text", sans-serif';
+          haloText(ctx, 'ждёт ответа', 0, -15, color, T.halo);
+        } else if (worker.status === 'BOARDING_VEHICLE') {
+          ctx.font = '600 9px "Golos Text", sans-serif';
+          haloText(ctx, `посадка ${Math.ceil(worker.boardingSecRemaining || 30)} с`, 0, -15, color, T.halo);
+        }
+      } else {
+        // Пеший сотрудник: кольцо цвета состояния, внутри категория
+        const R = isBusy ? 10 : 7.5;
+        if (isBusy) {
+          ctx.shadowColor = color;
+          ctx.shadowBlur = 8;
+        }
+        ctx.fillStyle = color;
+        ctx.strokeStyle = T.halo;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, R, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = T.facilityBg;
+        ctx.beginPath();
+        ctx.arc(0, 0, R - 2.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = color;
+        ctx.font = `700 ${isBusy ? 9 : 8}px "JetBrains Mono", monospace`;
+        ctx.fillText(worker.categoryCode, 0, 0.5);
+        if (worker.awaitingAck) {
+          ctx.font = '600 9px "Golos Text", sans-serif';
+          haloText(ctx, 'ждёт ответа', 0, -R - 7, color, T.halo);
+        }
+      }
+      ctx.restore();
+    };
+
+    // Свободные на обходе — фон: рисуются под плашками стоянок и баз, мельче и тише
+    ctx.save();
+    ctx.globalAlpha = 0.85;
+    for (const d of drawn) if (d.worker.status === 'FREE_PATROLLING') drawWorker(d.worker, d.pos);
+    ctx.restore();
+
+    // --- Базы: пункты ПТО, ангары, автопарки ---
+    // Подписи вне значков раскладываются позже, вместе со счётчиками свободных
+    const annotations: { anchor: Rect; text: string; color: string; border: string }[] = [];
+    for (const f of scene.facilities) {
+      const r = rectOf(f);
+      const hovered = hoveredNodeId === f.id;
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      if (f.kind === 'PARKING') {
+        ctx.fillStyle = T.facilityBg;
+        ctx.strokeStyle = hovered ? T.standBorderHover : T.parking;
+        ctx.lineWidth = hovered ? 1.8 : 1.2;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.roundRect(r.x, r.y, r.w, r.h, 5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.setLineDash([]);
+        const pool = parkingPool(f.id);
+        ctx.font = '700 10px "Golos Text", sans-serif';
+        const labelW = ctx.measureText(f.code).width;
+        const inside = r.h >= 42 && r.w >= labelW + 14;
+        // Машины рядом: значки показывают, что здесь берут транспорт
+        const cars = Math.max(1, Math.min(5, Math.floor((r.w - 8) / 20)));
+        const carY = inside ? f.y + 6 : f.y;
+        for (let i = 0; i < cars; i++) {
+          const cx = f.x + (i - (cars - 1) / 2) * 19;
+          ctx.fillStyle = T.car;
+          ctx.beginPath();
+          ctx.roundRect(cx - 7, carY - 4.5, 14, 9, 2);
+          ctx.fill();
+        }
+        if (inside) {
+          ctx.fillStyle = T.parkingText;
+          ctx.fillText(f.code, f.x, r.y + 11);
+          if (pool) {
+            ctx.font = '600 9px "JetBrains Mono", monospace';
+            ctx.fillText(`машин ${pool}`, f.x, r.y + r.h - 9);
+          }
+        } else {
+          annotations.push({ anchor: r, text: pool ? `${f.code} · машин ${pool}` : f.code, color: T.parkingText, border: T.parking });
+        }
+      } else {
+        const isHangar = f.kind === 'HANGAR';
+        ctx.fillStyle = T.facilityBg;
+        ctx.beginPath();
+        ctx.roundRect(r.x, r.y, r.w, r.h, 6);
+        ctx.fill();
+        if (isHangar) {
+          ctx.fillStyle = T.hangarFill;
+          ctx.fill();
+        }
+        ctx.strokeStyle = hovered ? T.standBorderHover : isHangar ? T.hangar : T.duty;
+        ctx.lineWidth = hovered ? 2.4 : 1.6;
+        ctx.stroke();
+        const big = r.h >= 40;
+        ctx.font = big ? '700 12px "Golos Text", sans-serif' : '700 10.5px "JetBrains Mono", monospace';
+        ctx.fillStyle = isHangar ? T.hangarText : T.duty;
+        ctx.fillText(f.code, f.x, f.y + 0.5);
+      }
+      ctx.restore();
+    }
+
+    // --- Стоянки ---
+    const realNow = Date.now();
+    for (const s of scene.stands) {
+      const r = rectOf(s);
+      const isSelected = selectedStandId === s.id;
+      const isHovered = hoveredNodeId === s.id;
+      const task = tasks.find(t => (t.status === 'DISPATCHED' || t.status === 'WORKING') && t.standId === s.id);
+      const recentDone = !task && tasks.some(t => t.status === 'COMPLETED' && t.standId === s.id && (t as any).completedAtMs && realNow - (t as any).completedAtMs < 5000);
+      const stateColor = task
+        ? (task.priority === 'AOG' ? C.aog : task.status === 'WORKING' ? C.working : C.transit)
+        : recentDone ? C.free : null;
+      let coverColor: string | null = null;
+      if (!stateColor && showCoverageLayer) {
+        const cov = standCoverages.find(c => c.stand.id === s.id);
+        if (cov) coverColor = cov.status === 'ok' ? COVERAGE_COLORS.ok : cov.status === 'warning' ? COVERAGE_COLORS.warning : COVERAGE_COLORS.danger;
+      }
+      const tint = stateColor ?? coverColor;
+
+      ctx.save();
+      // Пульсирующая рамка: у стоянки идёт работа или она выбрана
+      if (task || isSelected) {
+        const pulse = 3 + Math.sin(now / 180) * 1.6;
+        ctx.strokeStyle = isSelected ? T.selected : stateColor!;
+        ctx.globalAlpha = 0.45;
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([2, 4]);
         ctx.lineDashOffset = dashOffset;
         ctx.beginPath();
-        ctx.moveTo(p1.x, p1.y);
-        ctx.lineTo(p2.x, p2.y);
+        ctx.roundRect(r.x - pulse, r.y - pulse, r.w + pulse * 2, r.h + pulse * 2, 8);
         ctx.stroke();
         ctx.setLineDash([]);
-
-        ctx.restore();
-      });
-
-      // SVO Facilities
-      SVO_FACILITIES.forEach(fac => {
-        const pos = pctToLogical(fac.x, fac.y);
-        const isHovered = hoveredNodeId === fac.id;
-
-        if (fac.type === 'PARKING') {
-          ctx.save();
-          const pW = 60;
-          const pH = 26;
-          const pX = pos.x - pW / 2;
-          const pY = pos.y - pH / 2;
-
-          ctx.fillStyle = theme === 'dark' ? '#0b131f' : '#e2e8f0';
-          ctx.strokeStyle = isHovered ? '#38bdf8' : '#f59e0b';
-          ctx.lineWidth = isHovered ? 1.8 : 1.2;
-          ctx.setLineDash([3, 3]);
-          ctx.beginPath();
-          ctx.roundRect(pX, pY, pW, pH, 5);
-          ctx.fill();
-          ctx.stroke();
-          ctx.setLineDash([]);
-
-          ctx.fillStyle = isHovered ? '#38bdf8' : '#f59e0b';
-          ctx.font = '800 8.5px "JetBrains Mono", monospace';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(fac.code, pos.x, pos.y - pH / 2 - 6);
-
-          for (let i = 0; i < 3; i++) {
-            const carX = pX + 10 + i * 20;
-            const carY = pos.y;
-            ctx.fillStyle = theme === 'dark' ? '#1e293b' : '#ffffff';
-            ctx.strokeStyle = '#f59e0b';
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.roundRect(carX - 7, carY - 5, 14, 10, 2);
-            ctx.fill();
-            ctx.stroke();
-
-            ctx.fillStyle = '#38bdf860';
-            ctx.fillRect(carX + 2, carY - 3, 3, 6);
-
-            ctx.fillStyle = '#f59e0b';
-            ctx.beginPath();
-            ctx.arc(carX - 2, carY, 1.5, 0, Math.PI * 2);
-            ctx.fill();
-          }
-
-          const poolLabel = parkingPoolLabel(fac.id);
-          if (poolLabel) {
-            ctx.fillStyle = '#f59e0b';
-            ctx.font = '700 8px "JetBrains Mono", monospace';
-            ctx.fillText(poolLabel, pos.x, pos.y + pH / 2 + 8);
-          }
-
-          ctx.restore();
-          return;
-        }
-
-        ctx.save();
-        const size = 28;
-
-        ctx.fillStyle = palette.bg;
-        ctx.strokeStyle = isHovered ? '#238636' : palette.facilityBorder;
-        ctx.lineWidth = isHovered ? 2.5 : 1.5;
-
-        ctx.beginPath();
-        ctx.roundRect(pos.x - size / 2, pos.y - size / 2, size, size, 4);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = isHovered ? '#238636' : palette.facilityText;
-        ctx.font = '700 10.5px "JetBrains Mono", monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(fac.code, pos.x, pos.y);
-
-        ctx.fillStyle = palette.textSubtle;
-        ctx.font = '600 10px "Golos Text", sans-serif';
-        ctx.fillText(fac.name, pos.x, pos.y + 22);
-
-        ctx.restore();
-      });
-
-      // SVO Stands
-      SVO_NODES.filter(n => n.type === 'STAND').forEach(stand => {
-        const pos = pctToLogical(stand.x, stand.y);
-        const realNow = Date.now();
-        const isSelected = selectedStandId === stand.id;
-        const activeTask = tasks.find(t => (t.status === 'DISPATCHED' || t.status === 'WORKING') && t.standId === stand.id);
-        const recentCompletedTask = tasks.find(t => t.status === 'COMPLETED' && t.standId === stand.id && (t as any).completedAtMs && (realNow - (t as any).completedAtMs) < 5000);
-        const isTaskActive = !!activeTask;
-        const isHovered = hoveredNodeId === stand.id;
-
-        ctx.save();
-        const boxH = 32;
-        // Соседние стоянки в ряду стоят на 50 лог. ед. друг от друга: рамка не шире зазора
-        const gapToNeighbor = SVO_NODES.reduce((m, o) => {
-          if (o.type !== 'STAND' || o.id === stand.id) return m;
-          const q = pctToLogical(o.x, o.y);
-          return Math.abs(q.y - pos.y) < boxH + 8 ? Math.min(m, Math.abs(q.x - pos.x)) : m;
-        }, Infinity);
-        const boxW = Math.max(36, Math.min(54, gapToNeighbor - 4));
-        const boxX = pos.x - boxW / 2;
-        const boxY = pos.y - boxH / 2;
-
-        let borderColor = palette.standBorder;
-        let bgColor = palette.standBg;
-
-        if (isHovered) {
-          borderColor = '#238636';
-          bgColor = '#23863625';
-        } else if (isSelected) {
-          borderColor = '#38bdf8';
-          bgColor = '#38bdf825';
-        } else if (recentCompletedTask) {
-          borderColor = '#22c55e';
-          bgColor = '#22c55e30';
-        } else if (isTaskActive) {
-          borderColor = activeTask?.status === 'WORKING' ? '#22c55e' : '#f59e0b';
-          bgColor = activeTask?.status === 'WORKING' ? '#22c55e25' : '#f59e0b25';
-        } else if (showCoverageLayer) {
-          const cov = standCoverages.find(c => c.stand.id === stand.id);
-          if (cov) {
-            if (cov.status === 'ok') {
-              borderColor = '#22c55e';
-              bgColor = '#22c55e20';
-            } else if (cov.status === 'warning') {
-              borderColor = '#f59e0b';
-              bgColor = '#f59e0b20';
-            } else {
-              borderColor = '#ef4444';
-              bgColor = '#ef444420';
-            }
-          }
-        }
-
-        if (isSelected || isTaskActive || isHovered) {
-          const pulse = 3 + Math.sin(now / 180) * 1.8;
-          ctx.strokeStyle = isSelected ? '#38bdf8' : (activeTask?.status === 'WORKING' || recentCompletedTask) ? '#22c55e' : isTaskActive ? '#f59e0b' : '#238636';
-          ctx.globalAlpha = 0.3;
-          ctx.lineWidth = 1.2;
-          ctx.setLineDash([2, 4]);
-          ctx.lineDashOffset = dashOffset;
-          ctx.beginPath();
-          ctx.roundRect(boxX - pulse, boxY - pulse, boxW + pulse * 2, boxH + pulse * 2, 7);
-          ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.globalAlpha = 1;
-        }
-
-        ctx.fillStyle = bgColor;
-        ctx.strokeStyle = borderColor;
-        ctx.lineWidth = isSelected || isHovered || isTaskActive ? 2.2 : 1.1;
-
-        ctx.beginPath();
-        ctx.roundRect(boxX, boxY, boxW, boxH, 4);
-        ctx.fill();
-        ctx.stroke();
-
-        if (isSelected) {
-          ctx.shadowColor = '#38bdf8';
-          ctx.shadowBlur = 10;
-          ctx.stroke();
-          ctx.shadowBlur = 0;
-        }
-
-        ctx.fillStyle = isSelected ? '#38bdf8' : isHovered ? '#238636' : (activeTask?.status === 'WORKING' || recentCompletedTask) ? '#22c55e' : isTaskActive ? '#fbbf24' : palette.standText;
-        ctx.font = '700 14px "JetBrains Mono", monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText(stand.label, pos.x, pos.y - 2);
-
-        ctx.fillStyle = isSelected ? '#38bdf8' : (activeTask?.status === 'WORKING' || recentCompletedTask) ? '#22c55e' : isTaskActive ? '#fbbf24' : '#94a3b8';
-        ctx.beginPath();
-        ctx.arc(pos.x, pos.y + 8, 2, 0, Math.PI * 2);
-        ctx.rect(pos.x - 7, pos.y + 7, 14, 1.8);
-        ctx.fill();
-
-        // LIVE ACCURATE PROGRESS BAR (ONLY ON ACTIVE WORKING TASKS)
-        if (activeTask && activeTask.status === 'WORKING') {
-          const targetSec = activeTask.targetWorkSec || 40;
-          const elapsedSec = activeTask.elapsedWorkSec || 0;
-          const pctRatio = Math.min(1.0, Math.max(0.0, elapsedSec / targetSec));
-          const pctInt = Math.min(100, Math.floor(pctRatio * 100));
-
-          const barW = boxW;
-          const barH = 5;
-          const barX = pos.x - barW / 2;
-          const barY = boxY + boxH + 3;
-
-          // Background Bar Track
-          ctx.fillStyle = '#0f172a';
-          ctx.beginPath();
-          ctx.roundRect(barX, barY, barW, barH, 2);
-          ctx.fill();
-
-          // Green Progress Fill
-          ctx.fillStyle = '#22c55e';
-          ctx.beginPath();
-          ctx.roundRect(barX, barY, Math.max(2, barW * pctRatio), barH, 2);
-          ctx.fill();
-
-          // Label: XX%
-          ctx.fillStyle = '#22c55e';
-          ctx.font = '700 9px "JetBrains Mono", monospace';
-          ctx.fillText(`${pctInt}%`, pos.x, barY + barH + 9);
-        }
-
-        ctx.restore();
-      });
-    }
-
-    // ELEGANT & INTUITIVE ROUTE OVERLAYS FOR ALL IN-TRANSIT WORKERS
-    workers.forEach(w => {
-      if (w.status !== 'IN_TRANSIT' || !w.pathWaypoints || w.pathWaypoints.length < 2) return;
-
-      const isAog = w.isEmergency || false;
-      const routeColor = isAog ? '#ef4444' : '#38bdf8';
-      const routeGlow = isAog ? 'rgba(239, 68, 68, 0.25)' : 'rgba(56, 189, 248, 0.25)';
-
-      const pts = w.pathWaypoints.map(pt => pctToLogical(pt.x, pt.y));
-      const currIdx = w.currentSegmentIndex || 0;
-      const livePt = pctToLogical(w.x, w.y);
-      const remainingPts = [livePt, ...pts.slice(currIdx + 1)];
-      if (remainingPts.length < 2) return;
-
-      ctx.save();
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-
-      // 1. Soft Translucent Glow Track Corridor
-      ctx.strokeStyle = routeGlow;
-      ctx.lineWidth = 7;
-      ctx.beginPath();
-      ctx.moveTo(remainingPts[0].x, remainingPts[0].y);
-      for (let i = 1; i < remainingPts.length; i++) {
-        ctx.lineTo(remainingPts[i].x, remainingPts[i].y);
+        ctx.globalAlpha = 1;
       }
-      ctx.stroke();
 
-      // 2. Solid Main Route Line
-      ctx.strokeStyle = routeColor;
-      ctx.lineWidth = 2.8;
-      ctx.shadowColor = routeColor;
-      ctx.shadowBlur = 8;
+      ctx.fillStyle = T.standBg;
       ctx.beginPath();
-      ctx.moveTo(remainingPts[0].x, remainingPts[0].y);
-      for (let i = 1; i < remainingPts.length; i++) {
-        ctx.lineTo(remainingPts[i].x, remainingPts[i].y);
+      ctx.roundRect(r.x, r.y, r.w, r.h, 5);
+      ctx.fill();
+      if (tint) {
+        ctx.fillStyle = `${tint}2e`;
+        ctx.fill();
+      }
+      ctx.strokeStyle = isSelected ? T.selected : tint ?? (isHovered ? T.standBorderHover : T.standBorder);
+      ctx.lineWidth = isSelected ? 2.6 : tint || isHovered ? 2 : 1.2;
+      if (isSelected) {
+        ctx.shadowColor = T.selected;
+        ctx.shadowBlur = 8;
       }
       ctx.stroke();
       ctx.shadowBlur = 0;
 
-      // 3. Flowing Direction Dashes / Pulse Dots moving toward destination
-      ctx.strokeStyle = '#ffffff';
-      ctx.globalAlpha = 0.85;
-      ctx.lineWidth = 1.6;
-      ctx.setLineDash([4, 12]);
-      ctx.lineDashOffset = dashOffset * 1.2;
-      ctx.beginPath();
-      ctx.moveTo(remainingPts[0].x, remainingPts[0].y);
-      for (let i = 1; i < remainingPts.length; i++) {
-        ctx.lineTo(remainingPts[i].x, remainingPts[i].y);
+      // Номер стоянки — крупно; если не помещается, шрифт уменьшается
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      let fs = 14;
+      ctx.font = `700 ${fs}px "JetBrains Mono", monospace`;
+      while (fs > 9 && ctx.measureText(s.label).width > r.w - 6) {
+        fs -= 1;
+        ctx.font = `700 ${fs}px "JetBrains Mono", monospace`;
       }
-      ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.fillStyle = stateColor ?? T.standText;
+      ctx.fillText(s.label, s.x, s.y - 5);
+      ctx.font = '600 8.5px "Golos Text", sans-serif';
+      ctx.fillStyle = T.standSub;
+      ctx.fillText(shortAircraft(s.aircraftType), s.x, s.y + 9);
 
-      // 4. Waypoint Node Dots
-      ctx.fillStyle = routeColor;
-      for (let i = 1; i < remainingPts.length; i++) {
+      // Прогресс работ у борта
+      if (task && task.status === 'WORKING') {
+        const ratio = Math.min(1, Math.max(0, (task.elapsedWorkSec || 0) / (task.targetWorkSec || 40)));
+        const barY = r.y + r.h + 3;
+        ctx.fillStyle = T.standBg;
         ctx.beginPath();
-        ctx.arc(remainingPts[i].x, remainingPts[i].y, i === remainingPts.length - 1 ? 4 : 2.5, 0, Math.PI * 2);
+        ctx.roundRect(r.x, barY, r.w, 4, 2);
+        ctx.fill();
+        ctx.fillStyle = stateColor!;
+        ctx.beginPath();
+        ctx.roundRect(r.x, barY, Math.max(2, r.w * ratio), 4, 2);
         ctx.fill();
       }
-
-      // 5. Destination Target Pulsing Halo
-      const targetPt = pts[pts.length - 1];
-      const pulseR = 6 + Math.sin(now / 150) * 2;
-      ctx.strokeStyle = routeColor;
-      ctx.globalAlpha = 0.6;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(targetPt.x, targetPt.y, pulseR, 0, Math.PI * 2);
-      ctx.stroke();
-
       ctx.restore();
-    });
+    }
 
-    // ШАТТЛЫ ЗИП: квадратный маркер, у везущего деталь — пунктир оставшегося пути
-    // Шаттл виден, только пока работает: появляется на складе при выезде,
-    // едет к борту, возвращается и исчезает на складе
+    // --- Шаттлы ЗИП: квадратный маркер, у везущего деталь — остаток пути ---
+    // Виден, только пока работает: появляется на складе при выезде и исчезает по возвращении
     for (const c of couriersRef?.current ?? []) {
       if (c.status === 'IDLE') continue;
       const pos = pctToLogical(c.x, c.y);
-      const markerK = Math.max(0.75, Math.min(1.8, 1.1 / zs));
       ctx.save();
       if (c.status === 'DELIVERING' && c.pathWaypoints && c.pathWaypoints.length > 1) {
         const rest = [{ x: c.x, y: c.y }, ...c.pathWaypoints.slice((c.currentSegmentIndex ?? 0) + 1)];
         ctx.beginPath();
         rest.forEach((p, i) => { const q = pctToLogical(p.x, p.y); if (i === 0) ctx.moveTo(q.x, q.y); else ctx.lineTo(q.x, q.y); });
-        ctx.strokeStyle = '#f59e0b';
+        ctx.strokeStyle = C.parts;
         ctx.lineWidth = 2.2 / zs;
         ctx.setLineDash([6 / zs, 5 / zs]);
         ctx.lineDashOffset = dashOffset;
@@ -1248,28 +861,26 @@ export function useCanvasEngine({
         ctx.setLineDash([]);
       }
       ctx.translate(pos.x, pos.y);
-      ctx.scale(markerK, markerK);
+      ctx.scale(mk, mk);
       const busy = c.status === 'DELIVERING';
-      // Погрузка на складе: пульсирующее кольцо
       if ((c.loadSecRemaining ?? 0) > 0) {
         ctx.beginPath();
         ctx.arc(0, 0, 14 + Math.sin(now / 160) * 3, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(245,158,11,.7)';
+        ctx.strokeStyle = C.parts;
+        ctx.globalAlpha = 0.7;
         ctx.lineWidth = 2;
         ctx.stroke();
+        ctx.globalAlpha = 1;
       }
       if (c.status === 'RETURNING') ctx.globalAlpha = 0.6;
-      ctx.shadowColor = '#f59e0b';
-      ctx.shadowBlur = busy ? 10 : 0;
-      ctx.fillStyle = busy ? '#f59e0b' : (theme === 'dark' ? '#3b2f12' : '#fef3c7');
-      ctx.strokeStyle = '#f59e0b';
+      ctx.fillStyle = busy ? C.parts : T.facilityBg;
+      ctx.strokeStyle = C.parts;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.roundRect(-11, -8, 22, 16, 4);
       ctx.fill();
       ctx.stroke();
-      ctx.shadowBlur = 0;
-      ctx.fillStyle = busy ? '#1f1300' : '#f59e0b';
+      ctx.fillStyle = busy ? '#1f0a24' : C.parts;
       ctx.font = 'bold 8px "Golos Text", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -1277,285 +888,145 @@ export function useCanvasEngine({
       ctx.restore();
     }
 
-    // STABLE VISUALIZATION FOR ALL WORKERS
-    // Positions are exponentially smoothed so workers glide (no jumping when a
-    // status change alters their offset) and packed into dense hex clusters.
-    const clusterIdx = buildClusterIndexes(workers, standPts);
-    // Постоянная времени ~125 мс: перекрывает интервал обновлений с сервера
-    // (150 мс), поэтому движение непрерывное, а не шагами
-    const smoothK = 1 - Math.exp(-dtSec * 8);
-    const smooth = workerSmoothRef.current;
-    const alive = new Set<string>();
-    // Свободные на базе собираются в одну плашку со счётом по категориям:
-    // десятки кружков поверх значка базы не читаются
-    const baseGroups = new Map<string, { x: number; y: number; counts: Record<string, number> }>();
-    workers.forEach(worker => {
-      if (worker.status === 'FREE_STATIONARY' && worker.id !== trackedWorkerId) {
-        const g = baseGroups.get(worker.baseId) ?? { x: worker.x, y: worker.y, counts: {} };
-        g.counts[worker.categoryCode] = (g.counts[worker.categoryCode] ?? 0) + 1;
-        baseGroups.set(worker.baseId, g);
-        alive.add(worker.id);
-        smooth.delete(worker.id);
-        return;
-      }
-      const hash = parseInt(worker.id.replace(/\D/g, '')) || 0;
-      const target = workerClusterPos(worker, hash, clusterIdx, customElements);
-      const prev = smooth.get(worker.id);
-      // Настоящий перенос (новая смена, сброс сценария) — без «полёта» через карту
-      const renderPos = prev && Math.hypot(target.x - prev.x, target.y - prev.y) < 12
-        ? { x: prev.x + (target.x - prev.x) * smoothK, y: prev.y + (target.y - prev.y) * smoothK }
-        : target;
-      smooth.set(worker.id, renderPos);
-      alive.add(worker.id);
-      const pos = pctToLogical(renderPos.x, renderPos.y);
-
-      const isAogEmergency = worker.isEmergency || tasksRef.current.some(t => t.priority === 'AOG' && (t.status === 'DISPATCHED' || t.status === 'WORKING') && t.crew.some(m => m.workerId === worker.id));
-
-      ctx.save(); // CRITICAL: must match ctx.restore() at end of loop body
-
-      // Маркер сохраняет читаемый размер на экране при любом масштабе карты
-      const markerK = Math.max(0.75, Math.min(1.8, 1.1 / zs));
-      ctx.translate(pos.x, pos.y);
-      ctx.scale(markerK, markerK);
-      ctx.translate(-pos.x, -pos.y);
-
-      let statusColor = '#238636'; // FREE = Green
-      if (worker.status === 'IN_TRANSIT') statusColor = '#38bdf8'; // IN_TRANSIT = Blue
-      if (worker.status === 'RETURNING_TO_BASE') statusColor = '#f59e0b'; // RETURNING = Amber
-      if (worker.status === 'WORKING_ON_SITE') statusColor = '#da3633'; // WORKING = Red
-      if (isAogEmergency) statusColor = '#f43f5e'; // AOG = Crimson Rose
-      if (worker.awaitingAck) statusColor = '#f0a431'; // уведомление отправлено, ответа еще нет
-
-      // Свечение — только у занятых: свободные сотрудники не должны спорить за внимание
-      const isBusyUnit = worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE' || worker.status === 'WORKING_ON_SITE';
-      if (isBusyUnit) {
-        ctx.shadowColor = statusColor;
-        ctx.shadowBlur = 8;
-      }
-
-      // AOG SINGLE SOLID COLOR PULSE (Single solid rose glow, no blue/red alternating sirens)
-      if (isAogEmergency && (worker.status === 'IN_TRANSIT' || worker.status === 'WORKING_ON_SITE')) {
-        const sirenColor = '#f43f5e';
-        ctx.save();
-        ctx.shadowColor = sirenColor;
-        ctx.shadowBlur = 20;
-        ctx.strokeStyle = sirenColor;
-        ctx.lineWidth = 2.5;
-        const pulseR = 18 + Math.sin(now / 90) * 4;
-        ctx.beginPath();
-        ctx.arc(pos.x, pos.y, pulseR, 0, Math.PI * 2);
-        ctx.stroke();
-
-        ctx.fillStyle = sirenColor;
-        ctx.font = '800 9px "Golos Text", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('AOG', pos.x, pos.y - pulseR - 4);
-        ctx.restore();
-      }
-
-      // ----------------------------------------------------------------------
-      // PHYSICAL VEHICLE & UNIT CANVAS GRAPHICS RENDERER (CARPOOLING & MULTI-PASSENGER)
-      // ----------------------------------------------------------------------
-      const isVehicleUnit = worker.vehicle === 'APRON_VEHICLE' && (worker.status === 'IN_TRANSIT' || worker.status === 'RETURNING_TO_BASE' || worker.status === 'BOARDING_VEHICLE');
-
-      if (isVehicleUnit) {
-        // --- 1. SLEEK COMPACT SPECIAL VEHICLE (СПЕЦАВТОМОБИЛЬ ОТО SVO) ---
-        ctx.save();
-        const vW = 28;
-        const vH = 15;
-        const vX = pos.x - vW / 2;
-        const vY = pos.y - vH / 2;
-
-        // Calculate multi-passenger crew carpooling count
-        const taskWorkers = worker.currentTaskId
-          ? workers.filter(w => w.currentTaskId === worker.currentTaskId && w.vehicle === 'APRON_VEHICLE' && (w.status === 'IN_TRANSIT' || w.status === 'BOARDING_VEHICLE'))
-          : [worker];
-        const crewCount = taskWorkers.length;
-
-        // Soft vehicle glow halo
-        ctx.shadowColor = statusColor;
-        ctx.shadowBlur = 10;
-
-        // Sleeker Vehicle Body Chassis
-        ctx.fillStyle = theme === 'dark' ? '#0b131f' : '#ffffff';
-        ctx.strokeStyle = statusColor;
-        ctx.lineWidth = isAogEmergency ? 2.2 : 1.5;
-        ctx.beginPath();
-        ctx.roundRect(vX, vY, vW, vH, 4);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.shadowBlur = 0;
-
-        // Front Windshield Glass
-        ctx.fillStyle = '#38bdf850';
-        ctx.beginPath();
-        ctx.roundRect(vX + vW - 8, vY + 2, 5, vH - 4, 1.5);
-        ctx.fill();
-
-        // Flashing Amber/Rose Roof Beacon LED (Проблесковый маячок спецтехники)
-        const beaconColor = isAogEmergency ? '#f43f5e' : '#f59e0b';
-        const beaconPulse = Math.sin(now / 80) * 0.5 + 0.5;
-        ctx.fillStyle = beaconColor;
-        ctx.shadowColor = beaconColor;
-        ctx.shadowBlur = 8 * beaconPulse;
-        ctx.beginPath();
-        ctx.arc(pos.x - 3, pos.y, 2.5 + beaconPulse * 1.2, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.shadowBlur = 0;
-
-        // Vehicle Identification Text inside chassis: B1 / 3
-        ctx.fillStyle = statusColor;
-        ctx.font = '800 9px "JetBrains Mono", monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(crewCount > 1 ? `×${crewCount}` : worker.categoryCode, pos.x - 2, pos.y);
-
-        // Top Floating Vehicle Plate Badge with Multi-Passenger Info
-
-        // Подпись над машиной — только когда она объясняет задержку
-        if (worker.awaitingAck) {
-          ctx.fillStyle = statusColor;
-          ctx.font = '600 9px "Golos Text", sans-serif';
-          ctx.fillText('ждет подтверждения', pos.x, vY - 6);
-        } else if (worker.status === 'BOARDING_VEHICLE') {
-          const prepSec = Math.ceil(worker.boardingSecRemaining || 30);
-          ctx.fillStyle = '#f59e0b';
-          ctx.font = '600 9px "Golos Text", sans-serif';
-          ctx.fillText(`посадка ${prepSec} с`, pos.x, vY - 6);
-        }
-
-        ctx.restore();
-      } else {
-        // --- 2. REGULAR ENGINEER UNIT / PEDESTRIAN ---
-        if (worker.awaitingAck) {
-          ctx.fillStyle = statusColor;
-          ctx.font = '600 9px "Golos Text", sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillText('ждет подтверждения', pos.x, pos.y - 14);
-        }
-
-        ctx.fillStyle = statusColor;
-        ctx.strokeStyle = theme === 'dark' ? '#070a0e' : '#ffffff';
-        ctx.lineWidth = 1.5;
-        
-        ctx.beginPath();
-        const unitR = isBusyUnit ? 10 : 8.5;
-        ctx.arc(pos.x, pos.y, unitR, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.shadowBlur = 0;
-
-        ctx.fillStyle = palette.bg;
-        ctx.beginPath();
-        ctx.arc(pos.x, pos.y, unitR - 2.2, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = statusColor;
-        ctx.font = `700 ${isBusyUnit ? 9 : 8}px "JetBrains Mono", monospace`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(worker.categoryCode, pos.x, pos.y);
-      }
-
-      ctx.restore();
-    });
-    for (const id of smooth.keys()) if (!alive.has(id)) smooth.delete(id);
-
-    // Плашки баз: «B1 6 · B2 3 · A 2» под значком базы
-    for (const g of baseGroups.values()) {
-      const parts = (['B1', 'B2', 'A'] as const).filter(c => g.counts[c]).map(c => `${c} ${g.counts[c]}`);
-      if (parts.length === 0) continue;
-      const below = dropBelowLabel(g.x, g.y, standPts);
-      const p0 = pctToLogical(g.x, g.y + (below || 2.4));
-      const k = Math.max(0.75, Math.min(1.8, 1.1 / zs));
+    // --- Маршруты всех, кто едет на вызов ---
+    for (const w of workers) {
+      if (w.status !== 'IN_TRANSIT' || !w.pathWaypoints || w.pathWaypoints.length < 2) continue;
+      const routeColor = w.isEmergency ? C.aog : C.transit;
+      const pts = w.pathWaypoints.map(pt => pctToLogical(pt.x, pt.y));
+      const remaining = [pctToLogical(w.x, w.y), ...pts.slice((w.currentSegmentIndex || 0) + 1)];
+      if (remaining.length < 2) continue;
       ctx.save();
-      ctx.translate(p0.x, p0.y);
-      ctx.scale(k, k);
-      ctx.font = '600 9px "Golos Text", sans-serif';
-      const text = parts.join(' · ');
-      const tw = ctx.measureText(text).width + 12;
-      ctx.fillStyle = theme === 'dark' ? 'rgba(20, 40, 28, 0.92)' : 'rgba(220, 252, 231, 0.95)';
-      ctx.strokeStyle = '#238636';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.roundRect(-tw / 2, -7, tw, 14, 7);
-      ctx.fill();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      const trace = () => {
+        ctx.beginPath();
+        ctx.moveTo(remaining[0].x, remaining[0].y);
+        for (let i = 1; i < remaining.length; i++) ctx.lineTo(remaining[i].x, remaining[i].y);
+      };
+      ctx.strokeStyle = routeColor;
+      ctx.globalAlpha = 0.22;
+      ctx.lineWidth = 7;
+      trace();
       ctx.stroke();
-      ctx.fillStyle = theme === 'dark' ? '#86efac' : '#166534';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(text, 0, 0.5);
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = 2.6;
+      trace();
+      ctx.stroke();
+      // Бегущие штрихи показывают направление движения
+      ctx.strokeStyle = '#ffffff';
+      ctx.globalAlpha = 0.8;
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([4, 12]);
+      ctx.lineDashOffset = dashOffset * 1.2;
+      trace();
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const target = pts[pts.length - 1];
+      ctx.strokeStyle = routeColor;
+      ctx.globalAlpha = 0.65;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(target.x, target.y, 6 + Math.sin(now / 150) * 2, 0, Math.PI * 2);
+      ctx.stroke();
       ctx.restore();
     }
 
-    // UNIT TRACKING CAMERA AUTO-CENTERING & AUTO-ZOOM
-    if (trackedWorkerId && containerRef.current && !isDragging) {
-      const trackedWorker = workersRef.current.find(w => w.id === trackedWorkerId);
-      if (trackedWorker) {
-        const clusterIdxTrack = buildClusterIndexes(workersRef.current, standPts);
-        const hashTrack = parseInt(trackedWorker.id.replace(/\D/g, '')) || 0;
-        const renderPos = workerClusterPos(trackedWorker, hashTrack, clusterIdxTrack, customElements);
-        const smoothPos = workerSmoothRef.current.get(trackedWorker.id) || renderPos;
-        const pos = pctToLogical(smoothPos.x, smoothPos.y);
+    // --- Подписи баз: счётчики свободных и автопарки, без наложений ---
+    // Свободные на базе собираются в одну плашку со счётом по категориям:
+    // десятки кружков поверх значка базы не читаются
+    const baseCounts = new Map<string, { x: number; y: number; counts: Record<string, number> }>();
+    for (const w of workers) {
+      if (w.status !== 'FREE_STATIONARY' || w.id === trackedWorkerId) continue;
+      const g = baseCounts.get(w.baseId) ?? { x: w.x, y: w.y, counts: {} };
+      g.counts[w.categoryCode] = (g.counts[w.categoryCode] ?? 0) + 1;
+      baseCounts.set(w.baseId, g);
+    }
+    for (const [baseId, g] of baseCounts) {
+      const parts = (['B1', 'B2', 'A'] as const).filter(c => g.counts[c]).map(c => `${c} ${g.counts[c]}`);
+      if (parts.length === 0) continue;
+      const fac = scene.facilities.find(f => f.id === baseId);
+      const p = pctToLogical(g.x, g.y);
+      annotations.unshift({ anchor: fac ? rectOf(fac) : { x: p.x - 4, y: p.y - 4, w: 8, h: 8 }, text: parts.join(' · '), color: C.free, border: C.free });
+    }
+    const obstacles: Rect[] = [
+      ...scene.stands.map(s => { const r = rectOf(s); return { x: r.x - 2, y: r.y - 2, w: r.w + 4, h: r.h + 10 }; }),
+      ...scene.facilities.map(rectOf),
+      ...terminalLabelRects
+    ];
+    ctx.save();
+    ctx.font = '600 9.5px "Golos Text", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const a of annotations) {
+      const w = (ctx.measureText(a.text).width + 12) * mk;
+      const h = 15 * mk;
+      const spot = placeLabel(labelCandidates(a.anchor, w, h, 3), obstacles);
+      obstacles.push(spot);
+      ctx.save();
+      ctx.translate(spot.x + spot.w / 2, spot.y + spot.h / 2);
+      ctx.scale(mk, mk);
+      ctx.fillStyle = T.badgeBg;
+      ctx.strokeStyle = a.border;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(-w / mk / 2, -7.5, w / mk, 15, 7.5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = a.color;
+      ctx.fillText(a.text, 0, 0.5);
+      ctx.restore();
+    }
+    ctx.restore();
 
-        const containerW = containerRef.current.clientWidth;
-        const containerH = containerRef.current.clientHeight;
+    // --- Занятые сотрудники — поверх всего ---
+    for (const d of drawn) if (d.worker.status !== 'FREE_PATROLLING') drawWorker(d.worker, d.pos);
 
-        // Auto-zoom in on tracked worker (1.8x magnification)
+    // --- Слежение камеры за выбранным сотрудником ---
+    if (trackedWorkerId && !isDragging) {
+      const tw = workers.find(w => w.id === trackedWorkerId);
+      if (tw) {
+        const sp = smooth.get(tw.id) || workerClusterPos(tw, clusterIdx);
+        const pos = pctToLogical(sp.x, sp.y);
         const targetZoom = 1.8;
-        const targetPanX = containerW / 2 - pos.x * targetZoom;
-        const targetPanY = containerH / 2 - pos.y * targetZoom;
-
-        setPanOffset({ x: targetPanX, y: targetPanY });
+        setPanOffset({ x: width / 2 - pos.x * targetZoom, y: height / 2 - pos.y * targetZoom });
         setZoomScale(targetZoom);
       }
     }
 
-    ctx.restore(); // Restore pan/zoom
-    ctx.restore(); // Restore dpr
+    ctx.restore(); // сдвиг и масштаб
+    ctx.restore(); // dpr
 
-    // Погода — поверх всей карты в экранных координатах (после снятия масштаба и сдвига)
+    // --- Погода поверх всей карты, в экранных координатах ---
     if (weatherMode && weatherMode !== 'CLEAR') {
       ctx.save();
       const w = canvas.width;
       const h = canvas.height;
-
       if (weatherMode === 'BLIZZARD') {
         ctx.fillStyle = '#ffffff';
-        const particleCount = 180;
         const windOffset = (now * 0.15) % w;
-        
         ctx.globalAlpha = 0.75;
-        for (let i = 0; i < particleCount; i++) {
-          const flakeX = ((Math.sin(now / 800 + i * 17) * 0.5 + 0.5) * w + windOffset + i * 20) % w;
-          const flakeY = ((now * 0.12 + i * 23) % h);
-          const flakeR = 1.0 + (i % 3) * 0.8;
+        for (let i = 0; i < 180; i++) {
+          const fx = ((Math.sin(now / 800 + i * 17) * 0.5 + 0.5) * w + windOffset + i * 20) % w;
+          const fy = (now * 0.12 + i * 23) % h;
           ctx.beginPath();
-          ctx.arc(flakeX, flakeY, flakeR, 0, Math.PI * 2);
+          ctx.arc(fx, fy, 1.0 + (i % 3) * 0.8, 0, Math.PI * 2);
           ctx.fill();
         }
-
         ctx.fillStyle = 'rgba(224, 242, 254, 0.08)';
         ctx.fillRect(0, 0, w, h);
       } else if (weatherMode === 'RAIN') {
-        ctx.strokeStyle = '#38bdf8';
+        ctx.strokeStyle = '#7dd3fc';
         ctx.lineWidth = 1.2;
-        ctx.globalAlpha = 0.6;
-        const dropCount = 80;
-        
-        for (let i = 0; i < dropCount; i++) {
+        ctx.globalAlpha = 0.5;
+        for (let i = 0; i < 80; i++) {
           const rx = (i * 37 + now * 0.2) % w;
           const ry = (i * 53 + now * 0.6) % h;
-          const len = 12 + (i % 5) * 4;
           ctx.beginPath();
           ctx.moveTo(rx, ry);
-          ctx.lineTo(rx - 3, ry + len);
+          ctx.lineTo(rx - 3, ry + 12 + (i % 5) * 4);
           ctx.stroke();
         }
       } else if (weatherMode === 'FOG') {
-        // Туман: плотная дымка, к краям гуще, медленно плывёт
         const drift = Math.sin(now / 4000) * w * 0.05;
         const fog = ctx.createRadialGradient(w / 2 + drift, h / 2, Math.min(w, h) * 0.15, w / 2 + drift, h / 2, Math.max(w, h) * 0.65);
         fog.addColorStop(0, 'rgba(203, 213, 225, 0.10)');
@@ -1563,49 +1034,38 @@ export function useCanvasEngine({
         ctx.fillStyle = fog;
         ctx.fillRect(0, 0, w, h);
       } else if (weatherMode === 'ICE') {
-        // Гололёд: холодный оттенок и редкие блики на покрытии
         ctx.fillStyle = 'rgba(125, 211, 252, 0.08)';
         ctx.fillRect(0, 0, w, h);
         ctx.fillStyle = '#e0f2fe';
         for (let i = 0; i < 40; i++) {
-          const a = (Math.sin(now / 600 + i * 1.7) + 1) / 2;
-          ctx.globalAlpha = a * 0.7;
-          const x = (i * 97.3) % w;
-          const y = (i * 61.7) % h;
-          ctx.fillRect(x, y, 2, 2);
+          ctx.globalAlpha = ((Math.sin(now / 600 + i * 1.7) + 1) / 2) * 0.7;
+          ctx.fillRect((i * 97.3) % w, (i * 61.7) % h, 2, 2);
         }
       } else if (weatherMode === 'NIGHT') {
-        const gradient = ctx.createRadialGradient(
-          w / 2, h / 2, Math.min(w, h) * 0.3,
-          w / 2, h / 2, Math.max(w, h) * 0.7
-        );
-        gradient.addColorStop(0, 'rgba(3, 7, 18, 0.35)');
-        gradient.addColorStop(1, 'rgba(2, 6, 23, 0.75)');
-        ctx.fillStyle = gradient;
+        const g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.3, w / 2, h / 2, Math.max(w, h) * 0.7);
+        g.addColorStop(0, 'rgba(3, 7, 18, 0.35)');
+        g.addColorStop(1, 'rgba(2, 6, 23, 0.75)');
+        ctx.fillStyle = g;
         ctx.fillRect(0, 0, w, h);
       }
       ctx.restore();
     }
+  }, [panOffset, zoomScale, workersRef, tasksRef, couriersRef, selectedStandId, hoveredNodeId, isDragging, pctToLogical, theme, weatherMode, trackedWorkerId, scene, roadPaths, standPts, isCustomMode, showCoverageLayer, standCoverages]);
 
-  }, [panOffset, zoomScale, workersRef, tasksRef, selectedStandId, hoveredNodeId, isDragging, getNodePos, pctToLogical, theme, weatherMode, showMapSublayer, trackedWorkerId, customElements, customConnections, airfieldMode, standPts]);
-
-  // NATIVE NON-PASSIVE WHEEL LISTENER (Fixes "Unable to preventDefault inside passive event listener invocation")
+  // Колесо: обработчик не пассивный, иначе нельзя отменить прокрутку страницы
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-
     const onNativeWheel = (e: WheelEvent) => {
       e.preventDefault();
       const zoomFactor = e.deltaY < 0 ? 1.15 : 0.85;
-
       setZoomScale(prevScale => {
         userMovedViewRef.current = true;
-        const newScale = Math.max(0.3, Math.min(4.0, prevScale * zoomFactor));
+        const newScale = Math.max(0.3, Math.min(6.0, prevScale * zoomFactor));
         if (containerRef.current) {
           const rect = containerRef.current.getBoundingClientRect();
           const mouseX = e.clientX - rect.left;
           const mouseY = e.clientY - rect.top;
-
           setPanOffset(prevPan => ({
             x: mouseX - (mouseX - prevPan.x) * (newScale / prevScale),
             y: mouseY - (mouseY - prevPan.y) * (newScale / prevScale)
@@ -1614,12 +1074,11 @@ export function useCanvasEngine({
         return newScale;
       });
     };
-
     el.addEventListener('wheel', onNativeWheel, { passive: false });
     return () => el.removeEventListener('wheel', onNativeWheel);
   }, []);
 
-  // CONTINUOUS 60 FPS ANIMATION RENDER LOOP!
+  // Непрерывная анимация
   useEffect(() => {
     let animFrameId: number;
     const loop = () => {
@@ -1630,30 +1089,34 @@ export function useCanvasEngine({
     return () => cancelAnimationFrame(animFrameId);
   }, [renderCanvas]);
 
-  // ВПИСЫВАНИЕ КАРТЫ В СВОБОДНУЮ ОБЛАСТЬ ЭКРАНА
-  // Карта (1000 × 700 логических единиц) центрируется между плавающими панелями.
-  // focus — точка карты, которую нужно поставить в центр при увеличении.
+  // ---------------------------------------------------------------------------
+  // Вписывание карты в свободную область экрана
+  // ---------------------------------------------------------------------------
   const insetLeft = viewInsets?.left ?? 0;
   const insetRight = viewInsets?.right ?? 0;
   const userMovedViewRef = useRef(false);
 
-  const fitView = useCallback((zoom = 1, focus = { x: LOGICAL_WIDTH / 2, y: LOGICAL_HEIGHT / 2 }) => {
+  /** Показать прямоугольник сцены целиком между плавающими панелями */
+  const fitRect = useCallback((r: Rect) => {
     const el = containerRef.current;
     if (!el) return;
-    const PAD = 28;
-    const TOP = 56; // место под кнопки вида
+    const PAD = 20;
+    const TOP = 52; // кнопки вида
+    const BOTTOM = 56; // легенда
     const availW = Math.max(240, el.clientWidth - insetLeft - insetRight - PAD * 2);
-    const availH = Math.max(200, el.clientHeight - TOP - PAD);
-    const scale = Math.max(0.3, Math.min(4, Math.min(availW / LOGICAL_WIDTH, availH / LOGICAL_HEIGHT) * zoom));
+    const availH = Math.max(200, el.clientHeight - TOP - BOTTOM);
+    const scale = Math.max(0.3, Math.min(6, Math.min(availW / r.w, availH / r.h)));
     setZoomScale(scale);
     setPanOffset({
-      x: insetLeft + PAD + availW / 2 - focus.x * scale,
-      y: TOP + availH / 2 - focus.y * scale
+      x: insetLeft + PAD + availW / 2 - (r.x + r.w / 2) * scale,
+      y: TOP + availH / 2 - (r.y + r.h / 2) * scale
     });
   }, [insetLeft, insetRight]);
 
-  // Автоподгонка: при первом показе, смене аэродрома, размера окна и панелей —
-  // пока пользователь сам не сдвинул или не приблизил карту.
+  const fitView = useCallback(() => fitRect(scene.bounds), [fitRect, scene]);
+
+  // Автоподгонка при первом показе, смене схемы, размера окна и панелей —
+  // пока пользователь сам не сдвинул или не приблизил карту
   useEffect(() => {
     userMovedViewRef.current = false;
     fitView();
@@ -1669,188 +1132,128 @@ export function useCanvasEngine({
     return () => observer.disconnect();
   }, [fitView]);
 
+  /** Север / юг Шереметьево: вписать объекты своей половины */
   const handlePresetFocus = (preset: 'ALL' | 'NORTH' | 'SOUTH' | 'RESET') => {
     if (preset === 'ALL' || preset === 'RESET') {
       userMovedViewRef.current = false;
       fitView();
-    } else {
-      userMovedViewRef.current = true;
-      fitView(1.75, preset === 'NORTH' ? { x: 380, y: 200 } : { x: 580, y: 480 });
+      return;
     }
+    userMovedViewRef.current = true;
+    const half = (y: number) => (preset === 'NORTH' ? y < FIELD_H * 0.45 : y >= FIELD_H * 0.45);
+    const items = [...scene.stands, ...scene.facilities].filter(o => half(o.y)).map(rectOf);
+    if (items.length === 0) return;
+    const x1 = Math.min(...items.map(r => r.x)) - 40;
+    const y1 = Math.min(...items.map(r => r.y)) - 40;
+    const x2 = Math.max(...items.map(r => r.x + r.w)) + 40;
+    const y2 = Math.max(...items.map(r => r.y + r.h)) + 40;
+    fitRect({ x: x1, y: y1, w: x2 - x1, h: y2 - y1 });
   };
 
+  // ---------------------------------------------------------------------------
+  // Мышь
+  // ---------------------------------------------------------------------------
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (e.button === 0) {
-      if (trackedWorkerId && onStopTracking) {
-        onStopTracking();
-      }
-      setIsDragging(true);
-      setDragStart({ x: e.clientX - panOffset.x, y: e.clientY - panOffset.y });
-    }
+    if (e.button !== 0) return;
+    if (trackedWorkerId && onStopTracking) onStopTracking();
+    setIsDragging(true);
+    setDragStart({ x: e.clientX - panOffset.x, y: e.clientY - panOffset.y });
   };
+
+  const toLogical = (e: React.MouseEvent<HTMLDivElement>) => {
+    const rect = containerRef.current!.getBoundingClientRect();
+    return { lx: (e.clientX - rect.left - panOffset.x) / zoomScale, ly: (e.clientY - rect.top - panOffset.y) / zoomScale };
+  };
+
+  /** Сотрудник под курсором — по тем же позициям, что на экране */
+  const workerAt = (lx: number, ly: number, radius: number): Worker | null => {
+    const clusterIdx = buildClusterIndexes(workersRef.current, standPts);
+    const r = radius * markerScale(zoomScale);
+    for (const worker of workersRef.current) {
+      if (worker.status === 'FREE_STATIONARY' && worker.id !== trackedWorkerId) continue;
+      const sp = workerSmoothRef.current.get(worker.id) || workerClusterPos(worker, clusterIdx);
+      const pos = pctToLogical(sp.x, sp.y);
+      if (Math.hypot(lx - pos.x, ly - pos.y) <= r) return worker;
+    }
+    return null;
+  };
+
+  const standAt = (lx: number, ly: number): SceneStand | null =>
+    scene.stands.find(s => Math.abs(lx - s.x) <= s.w / 2 + 2 && Math.abs(ly - s.y) <= s.h / 2 + 2) ?? null;
+
+  const facilityAt = (lx: number, ly: number) =>
+    scene.facilities.find(f => Math.abs(lx - f.x) <= f.w / 2 + 2 && Math.abs(ly - f.y) <= f.h / 2 + 2) ?? null;
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     if (isDragging) {
       userMovedViewRef.current = true;
-      setPanOffset({
-        x: e.clientX - dragStart.x,
-        y: e.clientY - dragStart.y
-      });
+      setPanOffset({ x: e.clientX - dragStart.x, y: e.clientY - dragStart.y });
       return;
     }
-
     if (!containerRef.current) return;
-    const rect = containerRef.current.getBoundingClientRect();
-    const rawX = e.clientX - rect.left;
-    const rawY = e.clientY - rect.top;
+    const { lx, ly } = toLogical(e);
 
-    const lx = (rawX - panOffset.x) / zoomScale;
-    const ly = (rawY - panOffset.y) / zoomScale;
-
-    const isCustomMode = airfieldMode === 'CUSTOM';
-
-    // Hit Testing for Hover
     let foundNodeId: string | null = null;
     let foundHit: HoverTooltipData | null = null;
 
-    // Direct worker hover test (uses the same cluster positions as rendering)
-    const clusterIdx = buildClusterIndexes(workersRef.current, standPts);
-    for (const worker of workersRef.current) {
-      const hash = parseInt(worker.id.replace(/\D/g, '')) || 0;
-      const renderPos = workerClusterPos(worker, hash, clusterIdx, customElements);
-      const pos = pctToLogical(renderPos.x, renderPos.y);
+    const worker = workerAt(lx, ly, 12);
+    if (worker) {
+      const base = scene.facilities.find(f => f.id === worker.baseId);
+      let taskLabel = 'Нет активных задач';
+      if (worker.currentTaskId) {
+        const task = tasksRef.current.find(t => t.id === worker.currentTaskId);
+        if (task) taskLabel = `${task.standLabel.replace(/^Стоянка\s*/i, '')} (${task.defectLabel || task.categoryLabel})`;
+      }
+      foundHit = {
+        type: 'WORKER',
+        title: worker.name,
+        subtitle: CATEGORY_RU[worker.categoryCode] ?? worker.categoryCode,
+        details: [
+          { label: 'Статус:', value: STATUS_RU[worker.status] ?? worker.status },
+          { label: 'База приписки:', value: base ? base.name : worker.baseId },
+          { label: 'Транспорт:', value: worker.vehicle === 'APRON_VEHICLE' ? 'Спецавтомобиль (20 км/ч)' : 'Пешком (4.5 км/ч)' },
+          { label: 'Текущий вызов:', value: taskLabel }
+        ],
+        x: e.clientX,
+        y: e.clientY
+      };
+    }
 
-      if (Math.hypot(lx - pos.x, ly - pos.y) <= 12) {
-        const getStatusRu = (st: string) => {
-          if (st === 'FREE_STATIONARY' || st === 'FREE_PATROLLING') return 'Свободен (Дежурство)';
-          if (st === 'BOARDING_VEHICLE') return 'Погрузка инструмента и посадка';
-          if (st === 'IN_TRANSIT') return 'В пути на вызов';
-          if (st === 'WORKING_ON_SITE') return 'На объекте (Ремонт)';
-          return st;
-        };
-
-        const getCategoryRu = (cat: string) => {
-          if (cat === 'B1') return 'B1 (Планер и Двигатели)';
-          if (cat === 'B2') return 'B2 (Авионика и Системы)';
-          if (cat === 'A') return 'A (Техник перронного ТО)';
-          return cat;
-        };
-
-        const getBaseRu = (base?: string) => {
-          if (base === 'PTO_NORTH') return 'ПТО-1 (Север B/C)';
-          if (base === 'PTO_SOUTH') return 'ПТО-2 (Юг D/E/F)';
-          if (base === 'HANGAR_BASE') return 'Ангарный комплекс SVO';
-          const customFac = customElements.find(e => e.id === base);
-          if (customFac) return customFac.label;
-          return base || 'База ПТО';
-        };
-
-        let taskLabel = 'Нет активных задач';
-        if (worker.currentTaskId) {
-          const task = tasksRef.current.find(t => t.id === worker.currentTaskId);
-          if (task) taskLabel = `${task.standLabel.replace(/^Стоянка\s*/i, '')} (${task.defectLabel || task.categoryLabel})`;
-        }
-
+    if (!foundHit) {
+      const stand = standAt(lx, ly);
+      if (stand) {
+        foundNodeId = stand.id;
+        const yPct = (stand.y / FIELD_H) * 100;
+        const nearestBase = scene.facilities
+          .filter(f => f.kind !== 'PARKING')
+          .sort((a, b) => Math.hypot(a.x - stand.x, a.y - stand.y) - Math.hypot(b.x - stand.x, b.y - stand.y))[0];
         foundHit = {
-          type: 'WORKER',
-          title: `${worker.name}`,
-          subtitle: getCategoryRu(worker.categoryCode),
-          details: [
-            { label: 'Статус:', value: getStatusRu(worker.status) },
-            { label: 'База приписки:', value: getBaseRu(worker.baseId) },
-            { label: 'Транспорт:', value: worker.vehicle === 'APRON_VEHICLE' ? 'Спецавтомобиль (20 км/ч)' : 'Пешком (4.5 км/ч)' },
-            { label: 'Текущий вызов:', value: taskLabel }
-          ],
+          type: 'STAND',
+          title: `Стоянка ${stand.label}`,
+          subtitle: stand.aircraftType,
+          details: isCustomMode
+            ? [{ label: 'Ближайшая база:', value: nearestBase ? nearestBase.name : '—' }]
+            : [{ label: 'Зона:', value: yPct < 45 ? 'Северный комплекс (B/C)' : 'Южный комплекс (D/E/F)' }, { label: 'Ближайшая база:', value: nearestBase ? nearestBase.code : '—' }],
           x: e.clientX,
           y: e.clientY
         };
-        break;
       }
     }
 
     if (!foundHit) {
-      if (isCustomMode) {
-        for (const stand of customElements.filter(e => e.kind === 'STAND')) {
-          const pos = pctToLogical(stand.x, stand.y);
-          if (Math.abs(lx - pos.x) <= 30 && Math.abs(ly - pos.y) <= 20) {
-            foundNodeId = stand.id;
-            foundHit = {
-              type: 'STAND',
-              title: `Стоянка ${stand.label}`,
-              subtitle: stand.aircraftType || 'Airbus A320-200',
-              details: [
-                { label: 'Ближайшая база:', value: (() => {
-                  const bases = customElements.filter(b => b.kind === 'DUTY_STATION' || b.kind === 'HANGAR' || b.kind === 'PARKING');
-                  const nearest = bases.slice().sort((a, b) => Math.hypot(a.x - stand.x, a.y - stand.y) - Math.hypot(b.x - stand.x, b.y - stand.y))[0];
-                  return nearest ? nearest.label : '—';
-                })() },
-                { label: 'Координаты:', value: `X:${stand.x}% Y:${stand.y}%` }
-              ],
-              x: e.clientX,
-              y: e.clientY
-            };
-            break;
-          }
-        }
-      } else {
-        for (const stand of SVO_NODES.filter(n => n.type === 'STAND')) {
-          const pos = pctToLogical(stand.x, stand.y);
-          if (Math.abs(lx - pos.x) <= 28 && Math.abs(ly - pos.y) <= 18) {
-            foundNodeId = stand.id;
-            foundHit = {
-              type: 'STAND',
-              title: `Стоянка ВС ${stand.label}`,
-              subtitle: stand.aircraftType || 'Airbus A320-200',
-              details: [
-                { label: 'Зона:', value: stand.y < 45 ? 'Северный комплекс (B/C)' : 'Южный комплекс (D/E/F)' },
-                { label: 'Координаты:', value: `X:${stand.x}% Y:${stand.y}%` }
-              ],
-              x: e.clientX,
-              y: e.clientY
-            };
-            break;
-          }
-        }
-      }
-    }
-
-    if (!foundHit) {
-      if (isCustomMode) {
-        for (const fac of customElements.filter(e => e.kind === 'DUTY_STATION' || e.kind === 'HANGAR' || e.kind === 'PARKING' || e.kind === 'TERMINAL')) {
-          const pos = pctToLogical(fac.x, fac.y);
-          if (Math.abs(lx - pos.x) <= 25 && Math.abs(ly - pos.y) <= 25) {
-            foundNodeId = fac.id;
-            foundHit = {
-              type: 'FACILITY',
-              title: fac.label,
-              subtitle: fac.kind === 'HANGAR' ? 'Ангарный комплекс' : fac.kind === 'DUTY_STATION' ? 'Пункт дежурства ПТО' : fac.kind === 'PARKING' ? 'Автопарк спецтехники' : 'Пассажирский терминал',
-              details: [
-                { label: 'Координаты:', value: `X:${fac.x}% Y:${fac.y}%` }
-              ],
-              x: e.clientX,
-              y: e.clientY
-            };
-            break;
-          }
-        }
-      } else {
-        for (const fac of SVO_FACILITIES) {
-          const pos = pctToLogical(fac.x, fac.y);
-          if (Math.abs(lx - pos.x) <= 20 && Math.abs(ly - pos.y) <= 20) {
-            foundNodeId = fac.id;
-            foundHit = {
-              type: 'FACILITY',
-              title: `${fac.code} — ${fac.name}`,
-              subtitle: fac.type === 'HANGAR' ? 'Ангарный комплекс' : 'Пункт дежурства ОТО',
-              details: [
-                { label: 'Координаты:', value: `X:${fac.x}% Y:${fac.y}%` }
-              ],
-              x: e.clientX,
-              y: e.clientY
-            };
-            break;
-          }
-        }
+      const fac = facilityAt(lx, ly);
+      if (fac) {
+        foundNodeId = fac.id;
+        const free = workersRef.current.filter(w => w.baseId === fac.id && w.status === 'FREE_STATIONARY').length;
+        const pool = fac.kind === 'PARKING' ? parkingPool(fac.id) : null;
+        foundHit = {
+          type: 'FACILITY',
+          title: fac.name,
+          subtitle: FACILITY_SUBTITLE[fac.kind],
+          details: pool ? [{ label: 'Свободно машин:', value: pool }] : [{ label: 'Свободных на базе:', value: String(free) }],
+          x: e.clientX,
+          y: e.clientY
+        };
       }
     }
 
@@ -1861,71 +1264,30 @@ export function useCanvasEngine({
   const handleMouseUp = () => setIsDragging(false);
 
   const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    // Hide hover tooltip popover card when clicking anywhere on canvas
     setHoverTooltip(null);
-
     if (!containerRef.current) return;
-    const rect = containerRef.current.getBoundingClientRect();
-    const rawX = e.clientX - rect.left;
-    const rawY = e.clientY - rect.top;
-
-    const lx = (rawX - panOffset.x) / zoomScale;
-    const ly = (rawY - panOffset.y) / zoomScale;
-
-    const isCustomMode = airfieldMode === 'CUSTOM';
-
-    const pctX = Math.round((lx / LOGICAL_WIDTH) * 1000) / 10;
-    const pctY = Math.round((ly / LOGICAL_HEIGHT) * 1000) / 10;
+    const { lx, ly } = toLogical(e);
 
     if (isDevMode && onDevPointClick) {
-      console.log(`Calibration Node: { x: ${pctX}, y: ${pctY} }`);
-      onDevPointClick(pctX, pctY);
+      onDevPointClick(Math.round((lx / FIELD_W) * 1000) / 10, Math.round((ly / FIELD_H) * 1000) / 10);
       return;
     }
 
-    // 0. Режим указания точки (перемещение сотрудника кликом по карте)
+    // Режим указания точки (перемещение сотрудника кликом по карте)
     if (onPickPoint) {
-      onPickPoint(
-        Math.max(0, Math.min(100, (lx / LOGICAL_WIDTH) * 100)),
-        Math.max(0, Math.min(100, (ly / LOGICAL_HEIGHT) * 100))
-      );
+      onPickPoint(Math.max(0, Math.min(100, (lx / FIELD_W) * 100)), Math.max(0, Math.min(100, (ly / FIELD_H) * 100)));
       return;
     }
 
-    // 1. Worker Click Hit Test
-    const clusterIdx = buildClusterIndexes(workersRef.current, standPts);
-    for (const worker of workersRef.current) {
-      const hash = parseInt(worker.id.replace(/\D/g, '')) || 0;
-      const renderPos = workerClusterPos(worker, hash, clusterIdx, customElements);
-      const pos = pctToLogical(renderPos.x, renderPos.y);
-
-      if (Math.hypot(lx - pos.x, ly - pos.y) <= 15) {
-        if (onSelectWorker) {
-          onSelectWorker(worker);
-        }
-        return;
-      }
+    const worker = workerAt(lx, ly, 15);
+    if (worker) {
+      onSelectWorker?.(worker);
+      return;
     }
-
-    // 2. Stand Click Hit Test
-    if (isCustomMode) {
-      for (const stand of customElements.filter(e => e.kind === 'STAND')) {
-        const pos = pctToLogical(stand.x, stand.y);
-        if (Math.abs(lx - pos.x) <= 30 && Math.abs(ly - pos.y) <= 20) {
-          onSelectStand(stand.id);
-          onOpenStandContext?.(stand.id);
-          break;
-        }
-      }
-    } else {
-      for (const stand of SVO_NODES.filter(n => n.type === 'STAND')) {
-        const pos = pctToLogical(stand.x, stand.y);
-        if (Math.abs(lx - pos.x) <= 28 && Math.abs(ly - pos.y) <= 18) {
-          onSelectStand(stand.id);
-          onOpenStandContext?.(stand.id);
-          break;
-        }
-      }
+    const stand = standAt(lx, ly);
+    if (stand) {
+      onSelectStand(stand.id);
+      onOpenStandContext?.(stand.id);
     }
   };
 

@@ -5,7 +5,6 @@
  * Содержит базовые топологические, операционные и экономические параметры:
  * - Метрические габариты летного поля Шереметьево (4000м х 2800м).
  * - Геометрические координаты терминалов B, C, D, E, F и ВПП.
- * - Цветовые палитры для Dark и Light тем Canvas-карты.
  * - Каталог типовых дефектов по стандарту ATA Spec 100 с регламентным составом бригады.
  * - Нормативы скоростей техники и пешеходов.
  * - Демонстрационная ставка стоимости минуты простоя ВС (13 500 ₽/мин).
@@ -23,42 +22,6 @@ export const SVO_MAP_METERS = {
   height: 2800
 };
 
-
-// Canvas Theme Palette Definitions
-export const CANVAS_THEMES = {
-  dark: {
-    bg: '#090d11',
-    grid: 'rgba(255, 255, 255, 0.08)',
-    terminalFill: 'rgba(28, 37, 51, 0.22)',
-    terminalStroke: 'rgba(255, 255, 255, 0.10)',
-    runwayFill: 'rgba(51, 65, 85, 0.35)',
-    runwayLine: 'rgba(255, 255, 255, 0.12)',
-    roadLine: '#334155',
-    tunnelLine: '#0284c7',
-    standBg: '#1e293b',
-    standBorder: '#30363d',
-    standText: '#ffffff',
-    facilityBorder: '#d29922',
-    facilityText: '#d29922',
-    textSubtle: '#64748b'
-  },
-  light: {
-    bg: '#f8fafc',
-    grid: 'rgba(0, 0, 0, 0.06)',
-    terminalFill: 'rgba(203, 213, 225, 0.30)',
-    terminalStroke: 'rgba(0, 0, 0, 0.12)',
-    runwayFill: 'rgba(148, 163, 184, 0.40)',
-    runwayLine: 'rgba(0, 0, 0, 0.12)',
-    roadLine: '#64748b',
-    tunnelLine: '#0284c7',
-    standBg: '#ffffff',
-    standBorder: '#cbd5e1',
-    standText: '#0f172a',
-    facilityBorder: '#d97706',
-    facilityText: '#d97706',
-    textSubtle: '#64748b'
-  }
-};
 
 export const SVO_BUILDINGS = [
   // Северный комплекс (СТК)

@@ -1,0 +1,343 @@
+/**
+ * ============================================================================
+ * СЦЕНА КАРТЫ ПЕРРОНА (MAP SCENE)
+ * ----------------------------------------------------------------------------
+ * Приводит Шереметьево и собственный полигон к одному описанию — стоянки, базы,
+ * терминалы, ВПП и дороги в логических координатах холста 1000 × 700 — чтобы
+ * карта рисовалась одним кодом и в одном стиле.
+ *
+ * Здесь же:
+ *   - границы содержимого: карта вписывается по объектам, а не по пустому полю;
+ *   - раскладка подписей: подпись встаёт в первое свободное место из нескольких
+ *     вариантов (снизу, сверху, справа, слева) и не закрывает стоянки.
+ * Модуль не зависит от React и покрыт unit-тестами.
+ * ============================================================================
+ */
+import type { AirportConnection, AirportElement } from '../types';
+import { SVO_BUILDINGS, SVO_EDGES, SVO_FACILITIES, SVO_NODES } from '../constants';
+
+export const FIELD_W = 1000;
+export const FIELD_H = 700;
+
+export interface Pt { x: number; y: number }
+/** Прямоугольник в логических координатах: левый верхний угол и размер */
+export interface Rect { x: number; y: number; w: number; h: number }
+
+export interface SceneStand {
+  id: string;
+  label: string;
+  aircraftType: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export type FacilityKind = 'DUTY' | 'HANGAR' | 'PARKING';
+
+export interface SceneFacility {
+  id: string;
+  kind: FacilityKind;
+  /** Короткая подпись на значке */
+  code: string;
+  /** Полное название — в подсказке */
+  name: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface SceneTerminal {
+  id: string;
+  name: string;
+  /** Контур здания; для полусферы — дуга */
+  points?: Pt[];
+  arc?: { cx: number; cy: number; r: number; start: number; end: number };
+  /** Где подписать; null — без подписи (мелкие пирсы) */
+  labelAt: Pt | null;
+}
+
+export interface SceneRunway {
+  id: string;
+  name: string;
+  a: Pt;
+  b: Pt;
+  /** Ширина полосы на холсте */
+  width: number;
+}
+
+export interface SceneRoad {
+  a: Pt;
+  b: Pt;
+  closed?: boolean;
+  tunnel?: boolean;
+}
+
+export interface MapScene {
+  stands: SceneStand[];
+  facilities: SceneFacility[];
+  terminals: SceneTerminal[];
+  runways: SceneRunway[];
+  roads: SceneRoad[];
+  /** Область, которую нужно показать целиком */
+  bounds: Rect;
+}
+
+const toLogical = (p: Pt): Pt => ({ x: (p.x / 100) * FIELD_W, y: (p.y / 100) * FIELD_H });
+
+/** Короткое название типа ВС для плашки стоянки */
+export function shortAircraft(type: string | undefined): string {
+  return (type || 'A320')
+    .replace(/^(Airbus|Boeing)\s+/, '')
+    .replace(/^Superjet\s*100$/i, 'SSJ 100')
+    .replace(/\s*\(.*\)$/, '');
+}
+
+/** Ширина значка базы по длине подписи (моноширинный шрифт 10.5 px) */
+const codeBoxW = (code: string) => Math.max(30, Math.round(code.length * 6.6 + 14));
+
+/**
+ * Ширина плашек стоянок: в плотном ряду плашка не шире промежутка до соседа,
+ * иначе соседние номера сливаются.
+ */
+function sizeStands(raw: Omit<SceneStand, 'w' | 'h'>[]): SceneStand[] {
+  const H = 34;
+  return raw.map(s => {
+    const gap = raw.reduce((m, o) => (o.id !== s.id && Math.abs(o.y - s.y) < H + 8 ? Math.min(m, Math.abs(o.x - s.x)) : m), Infinity);
+    return { ...s, w: Math.max(38, Math.min(58, gap - 4)), h: H };
+  });
+}
+
+export function rectOf(o: { x: number; y: number; w: number; h: number }): Rect {
+  return { x: o.x - o.w / 2, y: o.y - o.h / 2, w: o.w, h: o.h };
+}
+
+function unionRects(rects: Rect[]): Rect | null {
+  if (rects.length === 0) return null;
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+  for (const r of rects) {
+    x1 = Math.min(x1, r.x);
+    y1 = Math.min(y1, r.y);
+    x2 = Math.max(x2, r.x + r.w);
+    y2 = Math.max(y2, r.y + r.h);
+  }
+  return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+}
+
+/** Границы с запасом под подписи и маркеры у края */
+function padBounds(r: Rect | null, pad = 36): Rect {
+  if (!r) return { x: 0, y: 0, w: FIELD_W, h: FIELD_H };
+  return { x: r.x - pad, y: r.y - pad, w: r.w + pad * 2, h: r.h + pad * 2 };
+}
+
+// ---------------------------------------------------------------------------
+// Шереметьево
+// ---------------------------------------------------------------------------
+
+/** Где подписывать терминалы: в стороне от плашек стоянок и дорог (проценты карты) */
+const SVO_TERMINAL_LABELS: Record<string, { name: string; at: Pt | null }> = {
+  TERM_B: { name: 'Терминал B', at: { x: 27, y: 20.8 } },
+  TERM_C: { name: 'Терминал C', at: { x: 38.5, y: 21.4 } },
+  TERM_C_PIER: { name: 'Пирс C', at: { x: 61, y: 29.6 } },
+  TERM_D_DOME: { name: 'Терминал D', at: { x: 58.5, y: 62.5 } },
+  TERM_D_PIER: { name: 'Пирс D', at: null },
+  TERM_E: { name: 'Терминал E', at: { x: 61, y: 74.2 } },
+  TERM_F: { name: 'Терминал F', at: { x: 70, y: 82.2 } }
+};
+
+export function buildSvoScene(): MapScene {
+  const stands = sizeStands(SVO_NODES.filter(n => n.type === 'STAND').map(n => ({
+    id: n.id,
+    label: n.label,
+    aircraftType: n.aircraftType || 'Airbus A320-200',
+    ...toLogical(n)
+  })));
+
+  const facilities: SceneFacility[] = SVO_FACILITIES.map(f => {
+    const p = toLogical(f);
+    if (f.type === 'PARKING') return { id: f.id, kind: 'PARKING', code: f.code, name: f.name, ...p, w: 60, h: 26 };
+    return { id: f.id, kind: f.type === 'HANGAR' ? 'HANGAR' : 'DUTY', code: f.code, name: f.name, ...p, w: codeBoxW(f.code), h: 26 };
+  });
+
+  const terminals: SceneTerminal[] = [];
+  const runways: SceneRunway[] = [];
+  for (const b of SVO_BUILDINGS) {
+    if (b.id.startsWith('RWY') && b.points) {
+      runways.push({ id: b.id, name: b.name, a: toLogical(b.points[0]), b: toLogical(b.points[1]), width: 14 });
+      continue;
+    }
+    const meta = SVO_TERMINAL_LABELS[b.id];
+    const labelAt = meta?.at ? toLogical(meta.at) : null;
+    if (b.type === 'ARC' && b.center && b.radius) {
+      const c = toLogical(b.center);
+      terminals.push({ id: b.id, name: meta?.name ?? b.name, arc: { cx: c.x, cy: c.y, r: (b.radius / 100) * FIELD_W, start: b.startAngle!, end: b.endAngle! }, labelAt });
+    } else if (b.points) {
+      terminals.push({ id: b.id, name: meta?.name ?? b.name, points: b.points.map(toLogical), labelAt });
+    }
+  }
+
+  const pos = new Map<string, Pt>();
+  SVO_NODES.forEach(n => pos.set(n.id, toLogical(n)));
+  SVO_FACILITIES.forEach(f => pos.set(f.id, toLogical(f)));
+  const roads: SceneRoad[] = SVO_EDGES
+    .filter(e => pos.has(e.from) && pos.has(e.to))
+    .map(e => ({ a: pos.get(e.from)!, b: pos.get(e.to)!, tunnel: e.type === 'TUNNEL' }));
+
+  // ВПП в границы не входят: они далеко сверху и только ориентир — иначе
+  // схема перрона сжимается ради пустого поля над терминалами
+  const bounds = padBounds(unionRects([
+    ...stands.map(rectOf),
+    ...facilities.map(rectOf),
+    ...terminals.flatMap(t => (t.points ? [unionRects(t.points.map(p => ({ ...p, w: 0, h: 0 })))!] : t.arc ? [{ x: t.arc.cx - t.arc.r, y: t.arc.cy - t.arc.r, w: t.arc.r * 2, h: t.arc.r }] : []))
+  ]));
+
+  return { stands, facilities, terminals: placeTerminalLabels(terminals, stands, facilities), runways, roads, bounds };
+}
+
+// ---------------------------------------------------------------------------
+// Собственный полигон
+// ---------------------------------------------------------------------------
+
+export function buildCustomScene(elements: AirportElement[], connections: AirportConnection[]): MapScene {
+  const byId = new Map(elements.map(e => [e.id, e]));
+  const sizeL = (e: AirportElement, dw: number, dh: number) => ({ w: ((e.width || dw) / 100) * FIELD_W, h: ((e.height || dh) / 100) * FIELD_H });
+
+  const stands = sizeStands(elements.filter(e => e.kind === 'STAND').map(e => ({
+    id: e.id,
+    label: e.label,
+    aircraftType: e.aircraftType || 'Airbus A320-200',
+    ...toLogical(e)
+  })));
+
+  const facilities: SceneFacility[] = [];
+  const terminals: SceneTerminal[] = [];
+  const runways: SceneRunway[] = [];
+  for (const e of elements) {
+    const p = toLogical(e);
+    if (e.kind === 'DUTY_STATION') {
+      const code = e.code || e.label || 'ПТО';
+      facilities.push({ id: e.id, kind: 'DUTY', code, name: e.label || 'Пункт ПТО', ...p, w: codeBoxW(code), h: 26 });
+    } else if (e.kind === 'HANGAR') {
+      facilities.push({ id: e.id, kind: 'HANGAR', code: e.label || 'Ангар', name: e.label || 'Ангар', ...p, ...sizeL(e, 12, 7) });
+    } else if (e.kind === 'PARKING') {
+      facilities.push({ id: e.id, kind: 'PARKING', code: e.label || 'Автопарк', name: e.label || 'Автопарк', ...p, ...sizeL(e, 10, 6) });
+    } else if (e.kind === 'TERMINAL') {
+      const { w, h } = sizeL(e, 18, 8);
+      terminals.push({
+        id: e.id,
+        name: e.label,
+        points: [{ x: p.x - w / 2, y: p.y - h / 2 }, { x: p.x + w / 2, y: p.y - h / 2 }, { x: p.x + w / 2, y: p.y + h / 2 }, { x: p.x - w / 2, y: p.y + h / 2 }],
+        labelAt: p
+      });
+    } else if (e.kind === 'RUNWAY') {
+      const { w, h } = sizeL(e, 60, 4);
+      runways.push({ id: e.id, name: e.label, a: { x: p.x - w / 2, y: p.y }, b: { x: p.x + w / 2, y: p.y }, width: Math.max(10, h) });
+    }
+  }
+
+  const roads: SceneRoad[] = [];
+  for (const c of connections) {
+    const pts = c.points && c.points.length >= 2
+      ? c.points
+      : (() => {
+          const a = byId.get(c.from as string);
+          const b = byId.get(c.to as string);
+          return a && b ? [a, b] : [];
+        })();
+    for (let i = 0; i < pts.length - 1; i++) {
+      roads.push({ a: toLogical(pts[i]), b: toLogical(pts[i + 1]), closed: c.closed, tunnel: c.kind === 'TUNNEL' });
+    }
+  }
+
+  const bounds = padBounds(unionRects([
+    ...stands.map(rectOf),
+    ...facilities.map(rectOf),
+    ...terminals.flatMap(t => (t.points ? [unionRects(t.points.map(q => ({ ...q, w: 0, h: 0 })))!] : [])),
+    ...runways.map(r => ({ x: Math.min(r.a.x, r.b.x), y: r.a.y - r.width / 2, w: Math.abs(r.b.x - r.a.x), h: r.width })),
+    ...elements.filter(e => e.kind === 'WAYPOINT').map(e => ({ ...toLogical(e), w: 0, h: 0 }))
+  ]));
+
+  return { stands, facilities, terminals: placeTerminalLabels(terminals, stands, facilities), runways, roads, bounds };
+}
+
+// ---------------------------------------------------------------------------
+// Раскладка подписей
+// ---------------------------------------------------------------------------
+
+export function rectsOverlap(a: Rect, b: Rect, pad = 0): boolean {
+  return a.x < b.x + b.w + pad && b.x < a.x + a.w + pad && a.y < b.y + b.h + pad && b.y < a.y + a.h + pad;
+}
+
+/**
+ * Варианты места для подписи размером w × h у объекта anchor: снизу, сверху,
+ * справа, слева, затем по диагоналям и дальше от объекта.
+ */
+export function labelCandidates(anchor: Rect, w: number, h: number, gap = 4): Rect[] {
+  const cx = anchor.x + anchor.w / 2;
+  const cy = anchor.y + anchor.h / 2;
+  const below = { x: cx - w / 2, y: anchor.y + anchor.h + gap, w, h };
+  const above = { x: cx - w / 2, y: anchor.y - gap - h, w, h };
+  const right = { x: anchor.x + anchor.w + gap, y: cy - h / 2, w, h };
+  const left = { x: anchor.x - gap - w, y: cy - h / 2, w, h };
+  const far = (r: Rect, dx: number, dy: number) => ({ ...r, x: r.x + dx, y: r.y + dy });
+  return [
+    below, above, right, left,
+    { x: anchor.x + anchor.w + gap, y: anchor.y + anchor.h + gap, w, h },
+    { x: anchor.x - gap - w, y: anchor.y + anchor.h + gap, w, h },
+    { x: anchor.x + anchor.w + gap, y: anchor.y - gap - h, w, h },
+    { x: anchor.x - gap - w, y: anchor.y - gap - h, w, h },
+    far(below, 0, h + gap), far(above, 0, -(h + gap))
+  ];
+}
+
+/**
+ * Первое место, где подпись ничего не закрывает. Если свободного нет — место
+ * с наименьшей площадью наложения: подпись не пропадает с карты.
+ */
+export function placeLabel(candidates: Rect[], obstacles: Rect[], pad = 2): Rect {
+  let best = candidates[0];
+  let bestCost = Infinity;
+  for (const c of candidates) {
+    let cost = 0;
+    for (const o of obstacles) {
+      if (!rectsOverlap(c, o, pad)) continue;
+      const ix = Math.min(c.x + c.w, o.x + o.w) - Math.max(c.x, o.x);
+      const iy = Math.min(c.y + c.h, o.y + o.h) - Math.max(c.y, o.y);
+      cost += Math.max(1, ix) * Math.max(1, iy);
+    }
+    if (cost === 0) return c;
+    if (cost < bestCost) {
+      bestCost = cost;
+      best = c;
+    }
+  }
+  return best;
+}
+
+/** Примерная ширина подписи терминала (шрифт 12 px) */
+export const terminalLabelWidth = (name: string) => name.length * 6.6 + 8;
+
+/**
+ * Подписи терминалов: рядом с желаемой точкой, но не поверх стоянок, баз и
+ * других подписей. Здание большое — подпись можно сдвинуть внутри него.
+ */
+function placeTerminalLabels(terminals: SceneTerminal[], stands: SceneStand[], facilities: SceneFacility[]): SceneTerminal[] {
+  const obstacles: Rect[] = [
+    ...stands.map(s => { const r = rectOf(s); return { x: r.x - 3, y: r.y - 3, w: r.w + 6, h: r.h + 14 }; }),
+    ...facilities.map(f => { const r = rectOf(f); return { x: r.x - 4, y: r.y - 4, w: r.w + 8, h: r.h + 24 }; })
+  ];
+  const offsets: Pt[] = [{ x: 0, y: 0 }];
+  for (const d of [12, 24, 36, 48]) {
+    offsets.push({ x: 0, y: d }, { x: 0, y: -d }, { x: d * 1.6, y: 0 }, { x: -d * 1.6, y: 0 }, { x: d * 1.6, y: d }, { x: -d * 1.6, y: d }, { x: d * 1.6, y: -d }, { x: -d * 1.6, y: -d });
+  }
+  return terminals.map(t => {
+    if (!t.labelAt || !t.name) return t;
+    const w = terminalLabelWidth(t.name);
+    const h = 14;
+    const candidates = offsets.map(o => ({ x: t.labelAt!.x + o.x - w / 2, y: t.labelAt!.y + o.y - h / 2, w, h }));
+    const spot = placeLabel(candidates, obstacles, 0);
+    obstacles.push(spot);
+    return { ...t, labelAt: { x: spot.x + w / 2, y: spot.y + h / 2 } };
+  });
+}

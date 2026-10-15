@@ -17,10 +17,10 @@ export const VEHICLE_LABEL: Record<Worker['vehicle'], string> = {
 
 /** Подпись и цвет статуса сотрудника — общие для диспетчерской и страницы сотрудника */
 export const WORKER_STATUS: Record<Worker['status'], { label: string; color: string }> = {
-  FREE_STATIONARY: { label: 'Свободен, на базе', color: 'var(--ok)' },
-  FREE_PATROLLING: { label: 'Свободен, на перроне', color: 'var(--ok)' },
-  BOARDING_VEHICLE: { label: 'Садится в машину', color: 'var(--accent)' },
-  IN_TRANSIT: { label: 'В пути на вызов', color: 'var(--accent)' },
-  WORKING_ON_SITE: { label: 'Работает на борту', color: 'var(--warn)' },
-  RETURNING_TO_BASE: { label: 'Возвращается', color: 'var(--text-3)' }
+  FREE_STATIONARY: { label: 'Свободен, на базе', color: 'var(--st-free)' },
+  FREE_PATROLLING: { label: 'Свободен, на перроне', color: 'var(--st-free)' },
+  BOARDING_VEHICLE: { label: 'Садится в машину', color: 'var(--st-transit)' },
+  IN_TRANSIT: { label: 'В пути на вызов', color: 'var(--st-transit)' },
+  WORKING_ON_SITE: { label: 'Работает на борту', color: 'var(--st-work)' },
+  RETURNING_TO_BASE: { label: 'Возвращается', color: 'var(--st-return)' }
 };
