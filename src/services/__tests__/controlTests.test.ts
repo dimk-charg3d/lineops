@@ -29,8 +29,11 @@ describe('Контрольные тесты конкурсного задани�
     expect(report.admissibility.intuitiveInadmissible).toBeLessThanOrEqual(report.admissibility.sample);
   });
 
-  it('сценарии без допусков не затронуты: цифры сравнения прежние', () => {
-    expect(report.comparison.intuitiveAvgEta).toBe(4.16);
+  // Цифры закреплены: случайно сдвинуть их нельзя. 15.10.2026 «интуитивный» ETA
+  // снизился с 4.16 до 3.75: маршрут из середины ребра теперь идёт к нужному
+  // концу ребра, а не к ближайшему узлу на соседней дороге
+  it('цифры сравнения с интуитивным выбором закреплены', () => {
+    expect(report.comparison.intuitiveAvgEta).toBe(3.75);
     expect(report.comparison.systemAvgEta).toBe(3.42);
     expect(report.comparison.sample).toBe(76);
   });

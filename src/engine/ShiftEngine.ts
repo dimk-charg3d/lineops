@@ -28,10 +28,8 @@ import {
 } from '../types/index';
 import { SVO_STANDS, REAL_SVO_FACILITIES, DEFECT_TYPES } from '../constants/index';
 import {
-  getClosestNodeId,
   getSvoPatrolWaypoints,
-  findDijkstraShortestPath,
-  getWaypointsForNodePath,
+  svoWaypointsFrom,
   calculateWorkerToStandEta,
   findNaiveNearestWorkerOfCategory,
   applyWeatherOverrides,
@@ -806,9 +804,8 @@ export class ShiftEngine {
       }
       return getCustomReturnToBaseWaypoints(w, this.customElements, this.customConnections);
     }
-    const closestNodeId = getClosestNodeId(w.x, w.y);
-    const nodePath = findDijkstraShortestPath(closestNodeId, parking ? parking.id : homeId);
-    return getWaypointsForNodePath({ x: w.x, y: w.y }, nodePath);
+    // От того ребра, где сотрудник стоит, а не от ближайшего узла: иначе путь начинался по прямой через перрон
+    return svoWaypointsFrom({ x: w.x, y: w.y }, parking ? parking.id : homeId);
   }
 
   /** Глобальное назначение очереди на свободных сотрудников (ядро computeDispatchPlan) */
