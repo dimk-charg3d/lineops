@@ -3,6 +3,11 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "engines": { "node": ">=22.13" },
-  "dependencies": { "ws": "8.22.0" }
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "@resvg/resvg-js": "2.6.2",
+    "ws": "8.22.0"
+  }
 }

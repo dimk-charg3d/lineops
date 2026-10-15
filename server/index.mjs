@@ -5,6 +5,7 @@
  *   LINEOPS_DB                файл SQLite (./data/lineops.db)
  *   LINEOPS_ENGINEER_PIN      PIN смены для входа инженеров
  *   LINEOPS_DISPATCHER_PASSWORD, LINEOPS_CHIEF_PASSWORD   пароли учётных записей
+ *   LINEOPS_TELEGRAM_TOKEN    токен бота Telegram (@BotFather); без него бот не запускается
  *
  * Без явных паролей: в разработке «demo» с предупреждением, при NODE_ENV=production
  * (образ api) — случайные, один раз печатаются в лог.
@@ -23,7 +24,8 @@ if (!existsSync(enginePath)) {
   console.error('[lineops] нет server/build/engine.mjs — выполните npm run build:engine');
   process.exit(1);
 }
-const { ShiftEngine, parseMetarWeather } = await import(enginePath.href);
+const engineLib = await import(enginePath.href);
+const { ShiftEngine, parseMetarWeather } = engineLib;
 
 const production = process.env.NODE_ENV === 'production';
 const port = Number(process.env.LINEOPS_PORT) || 8787;
@@ -88,6 +90,14 @@ const app = createApp({
 const bound = await app.listen(port);
 console.log(`[lineops] сервер на порту ${bound}, база ${dbPath}`);
 
-const stop = async () => { await app.close(); store.close(); process.exit(0); };
+// Корпоративный бот в Telegram: включается токеном
+let stopBot = null;
+if (process.env.LINEOPS_TELEGRAM_TOKEN) {
+  const { startTelegramBot } = await import('./botMain.mjs');
+  stopBot = await startTelegramBot({ token: process.env.LINEOPS_TELEGRAM_TOKEN, hub: app.hub, store, lib: engineLib })
+    .catch(e => { console.warn(`[lineops] бот Telegram не запущен: ${e.message}`); return null; });
+}
+
+const stop = async () => { stopBot?.(); await app.close(); store.close(); process.exit(0); };
 process.on('SIGTERM', stop);
 process.on('SIGINT', stop);
