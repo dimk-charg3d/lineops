@@ -1,0 +1,72 @@
+# LineOps на сервере: только готовые образы из GitHub Container Registry, без сборки.
+#
+#   LINEOPS_TAG=<хеш коммита> docker compose pull && docker compose up -d
+#
+# Кладётся на сервер как $APP_DIR/docker-compose.yml (это делает deploy.sh).
+# Имя проекта, контейнеров и тома прежние — база смены (том lineops_data)
+# переживает переход со старой схемы деплоя и любые обновления.
+#
+# Переменные (файл .env рядом):
+#   LINEOPS_TAG                  тег образов (хеш коммита), по умолчанию latest
+#   LINEOPS_IMAGES               ghcr.io/<владелец>, по умолчанию ghcr.io/dimk-charg3d
+#   LINEOPS_BIND, LINEOPS_PORT   куда слушает сайт (за внешним nginx: 127.0.0.1:8091)
+#   LINEOPS_ENGINEER_PIN, LINEOPS_DISPATCHER_PASSWORD, LINEOPS_CHIEF_PASSWORD
+name: lineops
+
+services:
+  api:
+    image: ${LINEOPS_IMAGES:-ghcr.io/dimk-charg3d}/lineops-api:${LINEOPS_TAG:-latest}
+    container_name: lineops_api
+    restart: unless-stopped
+    environment:
+      LINEOPS_ENGINEER_PIN: "${LINEOPS_ENGINEER_PIN:-}"
+      LINEOPS_DISPATCHER_PASSWORD: "${LINEOPS_DISPATCHER_PASSWORD:-}"
+      LINEOPS_CHIEF_PASSWORD: "${LINEOPS_CHIEF_PASSWORD:-}"
+    volumes:
+      - lineops_data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8787/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    mem_limit: 128m
+    cpus: 0.5
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    logging: &logs
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+
+  web:
+    image: ${LINEOPS_IMAGES:-ghcr.io/dimk-charg3d}/lineops-web:${LINEOPS_TAG:-latest}
+    container_name: lineops_web
+    restart: unless-stopped
+    # Сайт поднимается, когда сервер смены уже отвечает: иначе первые запросы /api — 502
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${LINEOPS_BIND:-127.0.0.1}:${LINEOPS_PORT:-8091}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    mem_limit: 64m
+    cpus: 0.5
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx
+      - /var/run
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    logging: *logs
+
+volumes:
+  lineops_data:

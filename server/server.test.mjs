@@ -322,6 +322,8 @@ describe('сервер целиком: HTTP и WebSocket', () => {
     expect(last).toBe(429);
     const h = await (await fetch(base + '/lineops/api/health')).json();
     expect(h.shift.workers).toBe(40);
+    // Версия образа: по ней deploy.sh проверяет, что снаружи отвечает выкаченный контейнер
+    expect(h.version).toBe(process.env.LINEOPS_VERSION || 'dev');
   });
 
   it('погода по METAR: только диспетчерская, применяется командой и пишется в журнал', async () => {
