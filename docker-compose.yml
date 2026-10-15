@@ -49,6 +49,9 @@ services:
       LINEOPS_ENGINEER_PIN: "${LINEOPS_ENGINEER_PIN:-}"
       LINEOPS_DISPATCHER_PASSWORD: "${LINEOPS_DISPATCHER_PASSWORD:-}"
       LINEOPS_CHIEF_PASSWORD: "${LINEOPS_CHIEF_PASSWORD:-}"
+      # Корпоративный бот в Telegram: без токена не запускается
+      LINEOPS_TELEGRAM_TOKEN: "${LINEOPS_TELEGRAM_TOKEN:-}"
+      LINEOPS_TELEGRAM_OWNER: "${LINEOPS_TELEGRAM_OWNER:-}"
     volumes:
       - lineops_data:/data
     mem_limit: 128m
