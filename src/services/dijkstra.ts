@@ -328,6 +328,113 @@ const routeBetween = (startNodeId: string, endId: string) => {
   return { nodePath, distanceMeters, hasTunnel };
 };
 
+// ============================================================================
+// МАРШРУТ ИЗ ПРОИЗВОЛЬНОЙ ТОЧКИ
+// ----------------------------------------------------------------------------
+// Сотрудник редко стоит ровно в узле: он едет по ребру, стоит у края дороги или
+// поставлен на карту кликом. Прежде его «приклеивали» к ближайшему узлу —
+// а ближайший узел мог быть на соседней дороге (автопарк сбоку, портал тоннеля
+// за терминалом), и маршрут начинался прямой линией через перрон.
+// Теперь точка проецируется на ближайшее РЕБРО, и маршрут выбирается из двух
+// вариантов: доехать по этому ребру до одного его конца или до другого.
+// ============================================================================
+
+const M_PER_PCT_X = 40;
+const M_PER_PCT_Y = 28;
+
+interface GraphAttach {
+  /** Точка на ребре, ближайшая к исходной */
+  proj: { x: number; y: number };
+  /** Насколько исходная точка в стороне от дороги, м */
+  offMeters: number;
+  /** Концы ребра и путь до них по ребру, м */
+  ends: { id: string; meters: number }[];
+  isTunnel: boolean;
+}
+
+function attachToSvoGraph(p: { x: number; y: number }): GraphAttach | null {
+  let best: GraphAttach | null = null;
+  for (const e of SVO_EDGES) {
+    const a = NODE_COORD[e.from];
+    const b = NODE_COORD[e.to];
+    if (!a || !b) continue;
+    // Проекция в метрах: у карты разный масштаб по осям
+    const ax = a.x * M_PER_PCT_X, ay = a.y * M_PER_PCT_Y;
+    const bx = b.x * M_PER_PCT_X, by = b.y * M_PER_PCT_Y;
+    const px = p.x * M_PER_PCT_X, py = p.y * M_PER_PCT_Y;
+    const len2 = (bx - ax) ** 2 + (by - ay) ** 2;
+    const t = len2 > 0 ? Math.max(0, Math.min(1, ((px - ax) * (bx - ax) + (py - ay) * (by - ay)) / len2)) : 0;
+    const off = Math.hypot(px - (ax + t * (bx - ax)), py - (ay + t * (by - ay)));
+    if (best && off >= best.offMeters) continue;
+    best = {
+      proj: { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) },
+      offMeters: off,
+      ends: [{ id: e.from, meters: e.distance * t }, { id: e.to, meters: e.distance * (1 - t) }],
+      isTunnel: e.type === 'TUNNEL'
+    };
+  }
+  return best;
+}
+
+export interface PointRoute {
+  nodePath: string[];
+  /** С учётом пути по текущему ребру и выхода на дорогу */
+  distanceMeters: number;
+  hasTunnel: boolean;
+  /** Путевые точки: исходная точка, выход на дорогу, узлы графа */
+  waypoints: { x: number; y: number }[];
+}
+
+/** Кратчайший маршрут из произвольной точки до вершины графа — строго по дорогам */
+export function routeFromPoint(p: { x: number; y: number }, targetId: string): PointRoute {
+  const att = attachToSvoGraph(p);
+  if (!att) {
+    const r = routeBetween(getClosestNodeId(p.x, p.y), targetId);
+    return { ...r, waypoints: getWaypointsForNodePath(p, r.nodePath) };
+  }
+  let best: { r: ReturnType<typeof routeBetween>; total: number; via: number } | null = null;
+  for (const end of att.ends) {
+    const r = routeBetween(end.id, targetId);
+    const total = end.meters + r.distanceMeters;
+    if (Number.isFinite(total) && (!best || total < best.total)) best = { r, total, via: end.meters };
+  }
+  if (!best) {
+    const r = routeBetween(att.ends[0].id, targetId);
+    return { ...r, waypoints: getWaypointsForNodePath(p, r.nodePath) };
+  }
+  const lead: { x: number; y: number }[] = [p];
+  if (att.offMeters > 1) lead.push(att.proj);
+  const points = [...lead];
+  for (const id of best.r.nodePath) {
+    const c = NODE_COORD[id];
+    if (!c) continue;
+    const last = points[points.length - 1];
+    if (Math.hypot(c.x - last.x, c.y - last.y) > 0.01) points.push({ x: c.x, y: c.y });
+  }
+  if (points.length === 1) points.push({ x: p.x + 0.001, y: p.y + 0.001 });
+  return {
+    nodePath: best.r.nodePath,
+    distanceMeters: best.total + att.offMeters,
+    hasTunnel: best.r.hasTunnel || (att.isTunnel && best.via > 1),
+    waypoints: points
+  };
+}
+
+/** Путевые точки маршрута из точки до вершины графа (для возврата, обхода, шаттлов) */
+export function svoWaypointsFrom(p: { x: number; y: number }, targetId: string): { x: number; y: number }[] {
+  return routeFromPoint(p, targetId).waypoints;
+}
+
+/** Склеить путевые точки двух ног маршрута без повторов на стыке */
+function joinWaypoints(a: { x: number; y: number }[], b: { x: number; y: number }[]) {
+  const out = [...a];
+  for (const q of b) {
+    const last = out[out.length - 1];
+    if (!last || Math.hypot(q.x - last.x, q.y - last.y) > 0.01) out.push(q);
+  }
+  return out;
+}
+
 // Real-world length (meters) of a single road graph edge between two node ids.
 export function edgeDistanceMeters(nodeIdA: string, nodeIdB: string): number {
   if (nodeIdA === nodeIdB) return 0;
@@ -370,50 +477,6 @@ export function getWaypointsForNodePath(startPoint: { x: number; y: number }, no
 // meters, then the precomputed all-pairs shortest path from that edge's far
 // node to the target stand is added — so no static-node overestimate when
 // someone is already 70% across a long edge.
-/**
- * Откуда по графу стартует сотрудник: идущий по ребру — от дальнего узла этого
- * ребра плюс остаток ребра, стоящий — от ближайшего узла.
- */
-function workerRouteStart(worker: Worker): { routeStartNodeId: string; partialDistanceMeters: number } {
-  let partialDistanceMeters = 0;
-  let routeStartNodeId: string;
-
-  if (
-    (worker.status === 'IN_TRANSIT' || worker.status === 'RETURNING_TO_BASE' || worker.status === 'FREE_PATROLLING') &&
-    worker.pathWaypoints &&
-    worker.pathWaypoints.length >= 2
-  ) {
-    // Worker is actively traveling on a graph edge: find which edge they are on,
-    // count the remaining fraction of THAT specific edge, and route from its far node.
-    // (A single edge's straight distance is well-correlated enough to scale in one
-    // unit than a short taxiway link).
-    const wps = worker.pathWaypoints;
-    const currIdx = Math.max(0, Math.min(wps.length - 2, worker.currentSegmentIndex ?? 0));
-    const prevPt = wps[currIdx];
-    const nextPt = wps[currIdx + 1];
-
-    if (prevPt && nextPt) {
-      const segPct = Math.hypot(nextPt.x - prevPt.x, nextPt.y - prevPt.y);
-      const prevNodeId = getClosestNodeId(prevPt.x, prevPt.y);
-      const nextNodeId = getClosestNodeId(nextPt.x, nextPt.y);
-      const segMeters = edgeDistanceMeters(prevNodeId, nextNodeId);
-
-      const remainingFraction = segPct > 0
-        ? Math.min(1, Math.max(0, Math.hypot(nextPt.x - worker.x, nextPt.y - worker.y) / segPct))
-        : 1;
-      partialDistanceMeters = segMeters * remainingFraction;
-
-      routeStartNodeId = nextNodeId;
-    } else {
-      routeStartNodeId = getClosestNodeId(worker.x, worker.y);
-    }
-  } else {
-    routeStartNodeId = getClosestNodeId(worker.x, worker.y);
-  }
-
-  return { routeStartNodeId, partialDistanceMeters };
-}
-
 /** Скорость в м/мин и штраф на старт для ноги маршрута */
 function legMinutes(distanceMeters: number, isVehicle: boolean, hasTunnel: boolean): number {
   const ws = getWeatherSpeeds();
@@ -428,12 +491,11 @@ function legMinutes(distanceMeters: number, isVehicle: boolean, hasTunnel: boole
  */
 export function calculateWorkerViaPointEta(worker: Worker, viaId: string, stand: Stand, pickupMinutes: number): TaskCrewMember | null {
   if (GRAPH_INDEX[viaId] === undefined) return null;
-  const { routeStartNodeId, partialDistanceMeters } = workerRouteStart(worker);
-  const leg1 = routeBetween(routeStartNodeId, viaId);
+  const leg1 = routeFromPoint({ x: worker.x, y: worker.y }, viaId);
   const leg2 = routeBetween(viaId, stand.id);
   if (!Number.isFinite(leg1.distanceMeters) || !Number.isFinite(leg2.distanceMeters)) return null;
   const isVehicle = worker.vehicle === 'APRON_VEHICLE';
-  const eta = legMinutes(partialDistanceMeters + leg1.distanceMeters, isVehicle, leg1.hasTunnel)
+  const eta = legMinutes(leg1.distanceMeters, isVehicle, leg1.hasTunnel)
     + pickupMinutes
     + legMinutes(leg2.distanceMeters, isVehicle, leg2.hasTunnel);
   const baseObj = SVO_FACILITIES.find(f => f.id === worker.baseId);
@@ -442,11 +504,11 @@ export function calculateWorkerViaPointEta(worker: Worker, viaId: string, stand:
     workerName: worker.name,
     categoryCode: worker.categoryCode,
     startLocationText: baseObj ? baseObj.code : `База (${worker.baseId})`,
-    distanceMeters: Math.round(partialDistanceMeters + leg1.distanceMeters + leg2.distanceMeters),
+    distanceMeters: Math.round(leg1.distanceMeters + leg2.distanceMeters),
     vehicle: worker.vehicle,
     vehicleLabel: isVehicle ? 'Спецавтомобиль через склад ЗИП' : 'Пешком через склад ЗИП',
     etaMinutes: Math.max(0.2, Math.round(eta * 10) / 10),
-    waypoints: getWaypointsForNodePath({ x: worker.x, y: worker.y }, [...leg1.nodePath, ...leg2.nodePath.slice(1)])
+    waypoints: joinWaypoints(leg1.waypoints, getWaypointsForNodePath(NODE_COORD[viaId], leg2.nodePath).slice(1))
   };
 }
 
@@ -455,15 +517,14 @@ export function calculateWorkerViaPointEta(worker: Worker, viaId: string, stand:
  * вершины toId. Возвращает минуты езды (без погрузки), длину и путевые точки.
  */
 export function calculateDriveVia(from: { x: number; y: number }, viaId: string | null, toId: string): { minutes: number; distanceMeters: number; waypoints: { x: number; y: number }[] } | null {
-  const startId = getClosestNodeId(from.x, from.y);
-  const legs = viaId && viaId !== startId ? [routeBetween(startId, viaId), routeBetween(viaId, toId)] : [routeBetween(startId, toId)];
-  if (legs.some(l => !Number.isFinite(l.distanceMeters))) return null;
-  const minutes = legs.reduce((sum, l) => sum + legMinutes(l.distanceMeters, true, l.hasTunnel), 0);
-  const nodePath = legs.reduce<string[]>((acc, l, i) => (i === 0 ? [...l.nodePath] : [...acc, ...l.nodePath.slice(1)]), []);
+  const first = routeFromPoint(from, viaId || toId);
+  const second = viaId ? routeBetween(viaId, toId) : null;
+  if (!Number.isFinite(first.distanceMeters) || (second && !Number.isFinite(second.distanceMeters))) return null;
+  const minutes = legMinutes(first.distanceMeters, true, first.hasTunnel) + (second ? legMinutes(second.distanceMeters, true, second.hasTunnel) : 0);
   return {
     minutes,
-    distanceMeters: Math.round(legs.reduce((sum, l) => sum + l.distanceMeters, 0)),
-    waypoints: getWaypointsForNodePath(from, nodePath)
+    distanceMeters: Math.round(first.distanceMeters + (second ? second.distanceMeters : 0)),
+    waypoints: second ? joinWaypoints(first.waypoints, getWaypointsForNodePath(NODE_COORD[viaId!], second.nodePath).slice(1)) : first.waypoints
   };
 }
 
@@ -486,40 +547,40 @@ export function calculateWorkerToStandEta(
     return calculateModularWorkerEta(worker, stand, customElements || [], customConnections || []);
   }
 
-  const { routeStartNodeId, partialDistanceMeters } = workerRouteStart(worker);
-
-  const { nodePath, distanceMeters, hasTunnel } = routeBetween(routeStartNodeId, stand.id);
+  const here = { x: worker.x, y: worker.y };
+  const direct = routeFromPoint(here, stand.id);
+  const { distanceMeters, hasTunnel } = direct;
 
   const speedKmH = isVehicle ? (hasTunnel ? weatherSpeeds.tunnelVehicleKmH : weatherSpeeds.vehicleKmH) : weatherSpeeds.pedestrianKmH;
   const speedMetersPerMin = (speedKmH * 1000) / 60;
 
   const penaltyMinutes = isVehicle ? (hasTunnel ? 1.5 : 0.5) : 0;
-  const travelMinutes = (partialDistanceMeters + distanceMeters) / speedMetersPerMin;
+  const travelMinutes = distanceMeters / speedMetersPerMin;
   const etaMinutes = Math.max(0.2, Math.round((travelMinutes + penaltyMinutes) * 10) / 10);
 
-  const waypoints = getWaypointsForNodePath({ x: worker.x, y: worker.y }, nodePath);
+  const waypoints = direct.waypoints;
   const baseObj = SVO_FACILITIES.find(f => f.id === worker.baseId);
 
   // Пеший сотрудник: сравниваем «пешком напрямую» и «пешком до автопарка →
   // посадка → на машине до стоянки», берем быстрейший вариант.
   if (!isVehicle) {
-    let best: { eta: number; dist: number; path: string[]; label: string; parkingId: string } | null = null;
+    let best: { eta: number; dist: number; waypoints: { x: number; y: number }[]; label: string; parkingId: string } | null = null;
     const walkMpm = (weatherSpeeds.pedestrianKmH * 1000) / 60;
     for (const p of getParkingsWithVehicles()) {
       if (GRAPH_INDEX[p.id] === undefined) continue;
-      const leg1 = routeBetween(routeStartNodeId, p.id);
+      const leg1 = routeFromPoint(here, p.id);
       const leg2 = routeBetween(p.id, stand.id);
       if (!Number.isFinite(leg1.distanceMeters) || !Number.isFinite(leg2.distanceMeters)) continue;
       const driveKmH = leg2.hasTunnel ? weatherSpeeds.tunnelVehicleKmH : weatherSpeeds.vehicleKmH;
-      const eta = (partialDistanceMeters + leg1.distanceMeters) / walkMpm
+      const eta = leg1.distanceMeters / walkMpm
         + VEHICLE_BOARDING_MIN
         + leg2.distanceMeters / ((driveKmH * 1000) / 60)
         + (leg2.hasTunnel ? 1.5 : 0.5);
       if (!best || eta < best.eta) {
         best = {
           eta,
-          dist: partialDistanceMeters + leg1.distanceMeters + leg2.distanceMeters,
-          path: [...leg1.nodePath, ...leg2.nodePath.slice(1)],
+          dist: leg1.distanceMeters + leg2.distanceMeters,
+          waypoints: joinWaypoints(leg1.waypoints, getWaypointsForNodePath(NODE_COORD[p.id], leg2.nodePath).slice(1)),
           label: p.label,
           parkingId: p.id
         };
@@ -537,7 +598,7 @@ export function calculateWorkerToStandEta(
         vehicleLabel: `На машине через ${best.label}`,
         viaParkingId: best.parkingId,
         etaMinutes: viaEta,
-        waypoints: getWaypointsForNodePath({ x: worker.x, y: worker.y }, best.path)
+        waypoints: best.waypoints
       };
     }
   }
@@ -547,7 +608,7 @@ export function calculateWorkerToStandEta(
     workerName: worker.name,
     categoryCode: worker.categoryCode,
     startLocationText: baseObj ? baseObj.code : `База (${worker.baseId})`,
-    distanceMeters: Math.round(partialDistanceMeters + distanceMeters),
+    distanceMeters: Math.round(distanceMeters),
     vehicle: worker.vehicle,
     vehicleLabel: isVehicle ? (hasTunnel ? 'Шаттл тоннеля' : 'Спецавтомобиль') : 'Пешком',
     etaMinutes,
@@ -729,76 +790,19 @@ const BASE_POSTS: Record<string, string[]> = {
   'AK_1': ['STAND_201', 'STAND_204', 'STAND_F45']
 };
 
-export function getClosestSectorNodeId(pctX: number, pctY: number, allowedNodeIds: string[]): string {
-  let minDistanceSq = Infinity;
-  let closestId = allowedNodeIds[0] || GRAPH_VERTEX_IDS[0];
-
-  for (const id of allowedNodeIds) {
-    const coord = NODE_COORD[id];
-    if (coord) {
-      const dx = coord.x - pctX;
-      const dy = coord.y - pctY;
-      const distSq = dx * dx + dy * dy;
-      if (distSq < minDistanceSq) {
-        minDistanceSq = distSq;
-        closestId = id;
-      }
-    }
-  }
-  return closestId;
-}
-
-const NORTH_SECTOR_NODES = [
-  'STAND_B10', 'STAND_B12', 'STAND_B14', 'STAND_C21', 'STAND_C25', 'STAND_C27',
-  'STAND_101', 'STAND_102', 'STAND_105', 'WAY_AK4', 'WAY_N_WEST', 'WAY_N_MID',
-  'WAY_N_EAST', 'PTO_1', 'PARKING_1', 'AK_4'
-];
-
-const SOUTH_SECTOR_NODES = [
-  'STAND_D12', 'STAND_D14', 'STAND_D18', 'STAND_D24', 'STAND_E38', 'STAND_F45',
-  'STAND_201', 'STAND_204', 'WAY_S_WEST', 'WAY_S_MID', 'WAY_S_EAST', 'WAY_AK1',
-  'PTO_2', 'PARKING_2', 'AK_1'
-];
-
-function projectToSvoSegment(point: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }) {
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const lenSq = dx * dx + dy * dy;
-  const t = lenSq === 0
-    ? 0
-    : Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / lenSq));
-  const projected = { x: a.x + dx * t, y: a.y + dy * t };
-  return { projected, distanceSq: (point.x - projected.x) ** 2 + (point.y - projected.y) ** 2 };
-}
-
-// Build patrol routes from the nearest real SVO edge. This prevents a worker
-// already on an edge from taking a diagonal shortcut to an unrelated node.
+/**
+ * Обход сектора: следующая точка — одна из ближайших к тому месту, где сотрудник
+ * сейчас стоит, маршрут — строго по дорогам от его текущего ребра. Сотрудник,
+ * оказавшийся после вызова в чужом секторе, возвращается к своему по графу
+ * (через тоннель), а не по прямой.
+ */
 export function getSvoPatrolWaypoints(start: { x: number; y: number }, baseId: string) {
-  const allowed = new Set(baseId === 'PTO_1' || baseId === 'PARKING_1' || baseId === 'AK_4'
-    ? NORTH_SECTOR_NODES
-    : SOUTH_SECTOR_NODES);
-  const candidates = SVO_EDGES.filter(edge => allowed.has(edge.from) || allowed.has(edge.to));
-
-  let best: { edge: typeof SVO_EDGES[number]; projected: { x: number; y: number }; distanceSq: number } | null = null;
-  for (const edge of candidates) {
-    const a = NODE_COORD[edge.from];
-    const b = NODE_COORD[edge.to];
-    if (!a || !b) continue;
-    const projection = projectToSvoSegment(start, a, b);
-    if (!best || projection.distanceSq < best.distanceSq) {
-      best = { edge, projected: projection.projected, distanceSq: projection.distanceSq };
-    }
-  }
-
-  const startNodeId = best
-    ? (allowed.has(best.edge.from) ? best.edge.from : best.edge.to)
-    : getClosestSectorNodeId(start.x, start.y, Array.from(allowed));
-  const targetId = pickNearbyPatrolTargetId(baseId, startNodeId);
-  const nodePath = findDijkstraShortestPath(startNodeId, targetId);
-  const graphWaypoints = getWaypointsForNodePath(best?.projected || start, nodePath);
-  if (!best) return graphWaypoints;
-
-  return [best.projected, ...graphWaypoints.slice(1)];
+  const att = attachToSvoGraph(start);
+  const fromNodeId = att
+    ? [...att.ends].sort((a, b) => a.meters - b.meters)[0].id
+    : getClosestNodeId(start.x, start.y);
+  const targetId = pickNearbyPatrolTargetId(baseId, fromNodeId);
+  return routeFromPoint(start, targetId).waypoints;
 }
 
 const NORTH_BASE_IDS = new Set(['PTO_1', 'PARKING_1', 'AK_4']);
