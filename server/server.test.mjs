@@ -121,6 +121,29 @@ describe('хост смены: ядро на сервере', () => {
     expect(eng.last('ack').ok).toBe(false);
   });
 
+  it('отказ после подтверждения: инженер — только от своего принятого вызова', () => {
+    const { host, advance } = setup();
+    const desk = fake(ROLES.DISPATCHER, 'd');
+    host.addClient(desk);
+    host.onMessage(desk, { t: 'cmd', id: 1, cmd: { type: 'CREATE_CALL', task: call('T1') } });
+    const me = host.engine.getState().tasks[0].crew[0].workerId;
+    const eng = fake(ROLES.ENGINEER, me, me);
+    host.addClient(eng);
+    advance(500);
+    const n = host.engine.getState().notifications.find(x => x.workerId === me);
+    // ещё не принят — отказ после подтверждения невозможен
+    host.onMessage(eng, { t: 'cmd', id: 2, cmd: { type: 'WITHDRAW', notificationId: n.id } });
+    expect(eng.last('ack')).toEqual({ t: 'ack', id: 2, ok: false, error: 'not_accepted' });
+    host.onMessage(eng, { t: 'respond', notificationId: n.id, accept: true });
+    const other = fake(ROLES.ENGINEER, 'w-x', 'w-b2-12');
+    host.addClient(other);
+    host.onMessage(other, { t: 'cmd', id: 3, cmd: { type: 'WITHDRAW', notificationId: n.id } });
+    expect(other.last('ack').error).toBe('not_yours');
+    host.onMessage(eng, { t: 'cmd', id: 4, cmd: { type: 'WITHDRAW', notificationId: n.id, reason: 'поломка машины' } });
+    expect(eng.last('ack')).toEqual({ t: 'ack', id: 4, ok: true });
+    expect(host.engine.getState().tasks[0].crew.some(m => m.workerId === me)).toBe(false);
+  });
+
   it('переопределение решения — только начальник смены', () => {
     const { host } = setup();
     const desk = fake(ROLES.DISPATCHER, 'd');

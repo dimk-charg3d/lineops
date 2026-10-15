@@ -34,6 +34,7 @@ interface EngineerPhoneProps {
   manualAck: boolean;
   onToggleManualAck: (manual: boolean) => void;
   onRespond: (notificationId: string, accept: boolean) => void;
+  onWithdraw?: (notificationId: string, reason: string) => void;
   onClose: () => void;
   /** Слева открыта панель готовности: телефон сдвигается правее неё */
   offsetForPanel?: boolean;
@@ -49,6 +50,7 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
   manualAck,
   onToggleManualAck,
   onRespond,
+  onWithdraw,
   onClose,
   offsetForPanel
 }) => {
@@ -106,7 +108,7 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
           </button>
         </div>
 
-        <EngineerFeed worker={worker} current={current} history={history} task={task} simClockSec={simClockSec} onRespond={onRespond} />
+        <EngineerFeed worker={worker} current={current} history={history} task={task} simClockSec={simClockSec} onRespond={onRespond} onWithdraw={onWithdraw} />
       </div>
     </div>
   );

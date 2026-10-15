@@ -95,9 +95,17 @@ interface EngineerFeedProps {
   task?: Pick<OtoTask, 'createdAtSimSec'>;
   simClockSec: number;
   onRespond: (notificationId: string, accept: boolean) => void;
+  /** Отказ после подтверждения: место займёт ближайший подходящий, остальные продолжают путь */
+  onWithdraw?: (notificationId: string, reason: string) => void;
 }
 
-export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, history, task, simClockSec, onRespond }) => {
+const WITHDRAW_REASONS = ['поломка машины', 'другое срочное поручение', 'плохое самочувствие'];
+
+export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, history, task, simClockSec, onRespond, onWithdraw }) => {
+  const [confirmWithdraw, setConfirmWithdraw] = React.useState(false);
+  React.useEffect(() => { setConfirmWithdraw(false); }, [current?.id]);
+  // Отказаться можно, пока едет к борту; у борта уже идут работы
+  const canWithdraw = !!onWithdraw && current?.status === 'ACCEPTED' && (worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE');
   const isVehicle = current ? /авто|машин|автопарк/i.test(current.vehicleLabel) : false;
   const deadlineSec = task?.createdAtSimSec != null ? task.createdAtSimSec + 15 * 60 : null;
   const departSec = current?.status === 'ACCEPTED' ? current.respondedAtSimSec ?? null : null;
@@ -183,6 +191,24 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                 <div className="rounded-lg px-2.5 py-2 text-[12.5px] font-medium" style={{ background: 'var(--accent-soft)', color: stage.color }}>
                   {stage.text}
                 </div>
+              )}
+
+              {canWithdraw && (
+                confirmWithdraw ? (
+                  <div className="rounded-lg p-2.5 space-y-2" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                    <div className="text-[12px] leading-snug" style={{ color: 'var(--text-2)' }}>
+                      Почему не можете продолжить? Ваше место займёт ближайший свободный специалист, остальные продолжат путь.
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {WITHDRAW_REASONS.map(r => (
+                        <button key={r} className="ui-btn ui-btn-sm ui-btn-danger" onClick={() => { onWithdraw!(current!.id, r); setConfirmWithdraw(false); }}>{r}</button>
+                      ))}
+                      <button className="ui-btn ui-btn-sm" onClick={() => setConfirmWithdraw(false)}>продолжаю</button>
+                    </div>
+                  </div>
+                ) : (
+                  <button className="ui-btn ui-btn-sm w-full" onClick={() => setConfirmWithdraw(true)}>Не могу продолжить — отказаться</button>
+                )
               )}
 
               <details className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>
