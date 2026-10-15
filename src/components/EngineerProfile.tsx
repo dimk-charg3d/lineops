@@ -16,7 +16,7 @@ import { CATEGORY_NAME, VEHICLE_LABEL, WORKER_STATUS } from '../utils/workerStat
 import { phoneFor, telHref } from '../utils/contact';
 
 /** Группа допуска по перечню типов: «узкофюзеляжные», либо сами типы, если группа смешанная */
-function ratingTitle(types: string[]): string {
+export function ratingTitle(types: string[]): string {
   const groups = new Set(types.map(t => aircraftGroupOf(t)));
   if (groups.size === 1) {
     const g = [...groups][0];

@@ -35,7 +35,7 @@ import {
   ShiftConfigModal,
   TimelineModal,
   AnalyticsModal,
-  WorkerEditModal,
+  WorkerCard,
   LocationBuilderWorkspace,
   CoveragePanel
 } from './components';
@@ -57,7 +57,6 @@ export function App() {
   const [editingWorker, setEditingWorker] = useState<Worker | null>(null);
   const [pendingSlaTask, setPendingSlaTask] = useState<OtoTask | null>(null);
   // Сотрудник, которому сейчас указывают новое место кликом по карте
-  const [placingWorker, setPlacingWorker] = useState<Worker | null>(null);
   // Роль рабочего места: диспетчер или начальник смены
   const [role, setRole] = useState<Role>(() => {
     try {
@@ -212,7 +211,6 @@ export function App() {
         setIsShiftModalOpen(false);
         setPendingSlaTask(null);
         setEditingWorker(null);
-        setPlacingWorker(null);
         setShowCoverage(false);
       } else if (key === 'a' || key === 'ф') {
         setIsAnalyticsOpen(prev => !prev);
@@ -413,12 +411,10 @@ export function App() {
           standCoverages={coverageResult.standCoverages}
           isPhoneOpen={isPhoneOpen}
           onSelectWorker={w => setEditingWorker(w)}
-          onPickPoint={placingWorker ? (x, y) => {
-            updateWorker(placingWorker.id, { x, y, status: 'FREE_STATIONARY', pathWaypoints: undefined, currentSegmentIndex: undefined, isPatrolPreference: false });
-            setPlacingWorker(null);
-          } : undefined}
-          pickHint={placingWorker ? `Кликните новое место: ${placingWorker.name}` : undefined}
-          onCancelPick={() => setPlacingWorker(null)}
+          onMoveWorker={(w, x, y) => {
+            // Брошенный вручную остаётся на месте, а не уходит по маршруту обхода
+            updateWorker(w.id, { x, y, status: 'FREE_STATIONARY', pathWaypoints: undefined, currentSegmentIndex: undefined, isPatrolPreference: false });
+          }}
         />
 
         {showCoverage && (
@@ -491,15 +487,17 @@ export function App() {
           />
         )}
 
-        <WorkerEditModal
-          worker={editingWorker}
+        <WorkerCard
+          worker={editingWorker ? workers.find(w => w.id === editingWorker.id) ?? editingWorker : null}
           isOpen={!!editingWorker}
           onClose={() => setEditingWorker(null)}
           onSaveWorker={updateWorker}
           theme={theme}
           stands={activeStands}
           facilities={activeFacilities}
-          onPickOnMap={setPlacingWorker}
+          tasks={tasks}
+          notifications={crewNotifications}
+          simClockSec={simClockSec}
           onOpenPhone={openPhone}
         />
       </main>

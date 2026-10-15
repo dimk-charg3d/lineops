@@ -376,6 +376,15 @@ function attachToSvoGraph(p: { x: number; y: number }): GraphAttach | null {
   return best;
 }
 
+/**
+ * Ближайшая точка дороги и расстояние до неё — для подсказки при перетаскивании
+ * сотрудника: брошенный вне дорог по вызову сначала выйдет сюда. null — графа нет.
+ */
+export function nearestRoadPoint(p: { x: number; y: number }): { x: number; y: number; offMeters: number } | null {
+  const att = attachToSvoGraph(p);
+  return att ? { x: att.proj.x, y: att.proj.y, offMeters: att.offMeters } : null;
+}
+
 export interface PointRoute {
   nodePath: string[];
   /** С учётом пути по текущему ребру и выхода на дорогу */

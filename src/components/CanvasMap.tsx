@@ -39,6 +39,8 @@ interface CanvasMapProps {
   standCoverages?: any[];
   isPhoneOpen?: boolean;
   onSelectWorker?: (worker: Worker) => void;
+  /** Свободного сотрудника перетащили мышью в новую точку (проценты карты) */
+  onMoveWorker?: (worker: Worker, x: number, y: number) => void;
   /** Если задано — карта в режиме указания точки: клик возвращает координаты */
   onPickPoint?: (x: number, y: number) => void;
   /** Подсказка поверх карты в режиме указания точки */
@@ -64,7 +66,8 @@ export const CanvasMap: React.FC<CanvasMapProps> = (props) => {
     handleMouseMove,
     handleMouseUp,
     handleClick,
-    handlePresetFocus
+    handlePresetFocus,
+    isDraggingWorker
   } = useCanvasEngine({
     ...props,
     viewInsets: { left: isPhoneOpen ? PHONE_INSET : props.showCoverageLayer ? COVERAGE_INSET : 0, right: RIGHT_PANEL_INSET }
@@ -79,7 +82,7 @@ export const CanvasMap: React.FC<CanvasMapProps> = (props) => {
   return (
     <div
       ref={containerRef}
-      className={`relative h-full w-full overflow-hidden select-none ${props.onPickPoint ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'}`}
+      className={`relative h-full w-full overflow-hidden select-none ${props.onPickPoint ? 'cursor-crosshair' : isDraggingWorker ? 'cursor-grabbing' : 'cursor-grab active:cursor-grabbing'}`}
       onMouseDown={handleMouseDown}
       onMouseMove={handleMouseMove}
       onMouseUp={handleMouseUp}
@@ -100,7 +103,7 @@ export const CanvasMap: React.FC<CanvasMapProps> = (props) => {
           )}
         </div>
         <span className="text-[12px] hidden lg:inline" style={{ color: 'var(--text-3)' }}>
-          Клик по стоянке — новый вызов · клик по сотруднику — его карточка · колесо — масштаб
+          Клик по стоянке — новый вызов · клик по сотруднику — карточка · перетащите свободного — переместить
         </span>
       </div>
 
