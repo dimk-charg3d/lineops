@@ -97,6 +97,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
           const text: Record<string, string> = {
             no_dispatcher: 'Диспетчерская не на связи, ответ не отправлен',
             not_pending: 'На этот вызов уже есть ответ',
+            not_accepted: 'Отказаться можно только от принятого вызова',
             not_yours: 'Это не ваш вызов'
           };
           setNotice(text[String(m.code)] || 'Сервер отклонил действие');
@@ -141,6 +142,10 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   const online = status === 'open' && hostOnline && lastMsgAt > 0 && now - lastMsgAt <= 5000;
   const respond = useCallback((notificationId: string, accept: boolean) => {
     if (!linkRef.current?.send({ t: 'respond', notificationId, accept })) setNotice('Нет связи с сервером, ответ не отправлен');
+  }, []);
+
+  const withdraw = useCallback((notificationId: string, reason: string) => {
+    if (!linkRef.current?.send({ t: 'cmd', id: Date.now(), cmd: { type: 'WITHDRAW', notificationId, reason } })) setNotice('Нет связи с сервером, отказ не отправлен');
   }, []);
 
   // Тревога AOG: полноэкранный сигнал с сиреной, пока вызов ждёт ответа
@@ -210,6 +215,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
           task={view.task}
           simClockSec={snapshot!.simClockSec}
           onRespond={respond}
+          onWithdraw={withdraw}
         />
       ) : (
         <div className="flex-1 flex items-center justify-center text-center px-6 text-[13px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
@@ -280,6 +286,7 @@ const TabEngineer: React.FC = () => {
   );
   const online = isSnapshotFresh(snapshot, now);
   const respond = (notificationId: string, accept: boolean) => channelRef.current?.postMessage({ t: 'respond', notificationId, accept });
+  const withdraw = (notificationId: string, reason: string) => channelRef.current?.postMessage({ t: 'withdraw', notificationId, reason });
   const alarm = isAogAlarm(view?.current as CrewNotification | undefined);
   const { soundEnabled, enableSound } = useAogAlarmSound(alarm);
 
@@ -326,6 +333,7 @@ const TabEngineer: React.FC = () => {
           task={view.task}
           simClockSec={snapshot!.simClockSec}
           onRespond={respond}
+          onWithdraw={withdraw}
         />
       ) : (
         <div className="flex-1 flex items-center justify-center text-center px-6 text-[13px] leading-relaxed" style={{ color: 'var(--text-3)' }}>

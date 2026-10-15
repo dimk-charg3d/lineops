@@ -49,8 +49,9 @@ import {
   computeCustomAirfieldRoute
 } from '../services/airfieldGraph';
 import { spawnAirfieldShift } from '../services/shiftSpawner';
-import { getVehiclePool, returnVehicle, snapshotVehiclePool, restoreVehiclePool, VehicleParking } from '../services/vehiclePool';
-import { computeDispatchPlan, pathSpeedFor } from '../core/dispatcher';
+import { getVehiclePool, returnVehicle, snapshotVehiclePool, restoreVehiclePool, takeVehicle, VehicleParking } from '../services/vehiclePool';
+import { canServe } from '../core/qualification';
+import { computeDispatchPlan, pathSpeedFor, candidateKey } from '../core/dispatcher';
 import { runAlgorithmBenchmark, AlgorithmBenchmarkResult } from '../services/algorithmBenchmark';
 import { formatSimClock } from '../utils/time';
 import { WEATHER_PROFILES } from '../core/weather';
@@ -72,6 +73,8 @@ export type EngineCommand =
   | { type: 'CANCEL_CALL'; taskId: string }
   | { type: 'PROMOTE_AOG'; taskId: string }
   | { type: 'RESPOND'; notificationId: string; accept: boolean }
+  /** Инженер уже подтвердил вызов, но не может продолжить: его место занимает ближайший подходящий */
+  | { type: 'WITHDRAW'; notificationId: string; reason?: string }
   | { type: 'UNASSIGN'; taskId: string; workerId: string; reason: string }
   | { type: 'MANUAL_ASSIGN'; taskId: string; workerId: string }
   | { type: 'UPDATE_WORKER'; workerId: string; updates: Partial<Worker> }
@@ -306,6 +309,7 @@ export class ShiftEngine {
       case 'CANCEL_CALL': return this.cancelTask(cmd.taskId);
       case 'PROMOTE_AOG': return this.promoteTaskToAog(cmd.taskId);
       case 'RESPOND': return this.respondToNotification(cmd.notificationId, cmd.accept);
+      case 'WITHDRAW': return this.withdrawFromCall(cmd.notificationId, cmd.reason || 'не может продолжить');
       case 'UNASSIGN': return this.declineAssignment(cmd.taskId, cmd.workerId, cmd.reason, true);
       case 'MANUAL_ASSIGN': return this.manuallyAssignTask(cmd.taskId, cmd.workerId);
       case 'UPDATE_WORKER': return this.updateWorker(cmd.workerId, cmd.updates);
@@ -966,6 +970,110 @@ export class ShiftEngine {
     } else {
       this.declineAssignment(n.taskId, n.workerId, 'отказ от вызова');
     }
+  }
+
+  /**
+   * Отказ после подтверждения: сотрудник уже едет, но продолжить не может
+   * (поломка, другое поручение). Бригада не пересобирается: остальные
+   * продолжают путь, а на его место встаёт ближайший свободный сотрудник
+   * нужной квалификации с допуском на этот тип ВС. Отказавшийся на
+   * DECLINE_COOLDOWN_SEC выбывает из подбора. Работы у борта уже идут —
+   * отказ не принимается.
+   */
+  private withdrawFromCall(notificationId: string, reason: string) {
+    const n = this.notifications.find(x => x.id === notificationId);
+    if (!n || n.status !== 'ACCEPTED') return;
+    const task = this.tasks.find(t => t.id === n.taskId);
+    if (!task || task.status !== 'DISPATCHED') return;
+    const member = task.crew.find(m => m.workerId === n.workerId);
+    const stand = this.standById.get(task.standId);
+    const decliner = this.workers.find(w => w.id === n.workerId);
+    if (!member || !stand || !decliner) return;
+
+    // Слот: точная квалификация из регламента, иначе — слот линейного техника
+    const reqs = task.requiredCrew && task.requiredCrew.length > 0 ? task.requiredCrew : [{ categoryCode: task.categoryCode, count: 1 }];
+    const slot: CategoryCode = reqs.some(r => r.categoryCode === member.categoryCode) ? member.categoryCode : 'A';
+
+    // Ближайший свободный с допуском — до любых изменений состояния
+    const busy = new Set(this.tasks.filter(t => t.status === 'DISPATCHED' || t.status === 'WORKING').flatMap(t => t.crew.map(m => m.workerId)));
+    let best: { w: Worker; m: TaskCrewMember; key: number } | null = null;
+    for (const w of this.dispatchableWorkers()) {
+      if (w.id === decliner.id || busy.has(w.id)) continue;
+      if (w.status !== 'FREE_STATIONARY' && w.status !== 'FREE_PATROLLING') continue;
+      if (!canServe(w, slot, stand.aircraftType)) continue;
+      const m = this.calculateEta(w, stand);
+      if (!Number.isFinite(m.etaMinutes) || m.waypoints.length === 0) continue;
+      // То же правило, что у ядра: на слот A сначала техник A, B1/B2 — только
+      // если ни один A не успевает в регламент; дальше — по времени прибытия
+      const key = candidateKey(slot, w.categoryCode, m.etaMinutes, task.slaLimitMinutes || 15);
+      if (!best || key < best.key) best = { w, m, key };
+    }
+
+    const closeReason = `отказ после подтверждения: ${reason}`;
+    if (!best) {
+      // Заменить некем — заявка пересобирается целиком и ждёт в очереди
+      this.notifications = this.notifications.map(x => (x.id === notificationId ? { ...x, status: 'SENT' as const } : x));
+      this.declineAssignment(task.id, decliner.id, closeReason);
+      return;
+    }
+
+    const now = this.simClockSec;
+    // Отказавшийся останавливается там, где он есть; машину из пула возвращает
+    if (decliner.borrowedVehicleFrom) returnVehicle(decliner.borrowedVehicleFrom);
+    let m = best.m;
+    let vehicle = best.w.vehicle;
+    let borrowedVehicleFrom = best.w.borrowedVehicleFrom;
+    if (m.viaParkingId) {
+      if (!takeVehicle(m.viaParkingId)) {
+        m = this.calculateEta(best.w, stand);
+        if (m.viaParkingId && !takeVehicle(m.viaParkingId)) m = { ...m, viaParkingId: undefined };
+      }
+      if (m.viaParkingId) { vehicle = 'APRON_VEHICLE'; borrowedVehicleFrom = m.viaParkingId; }
+    }
+    const replacement = best.w;
+    const finalMember = m;
+
+    this.workers = this.workers.map(w => {
+      if (w.id === decliner.id) {
+        return {
+          ...w,
+          status: w.isPatrolPreference ? 'FREE_PATROLLING' : 'FREE_STATIONARY',
+          currentTaskId: undefined, pathWaypoints: undefined, pathSpeedPctPerSimSec: undefined, currentSegmentIndex: undefined,
+          awaitingAck: false,
+          vehicle: w.borrowedVehicleFrom ? 'WALK' : w.vehicle,
+          borrowedVehicleFrom: undefined,
+          unavailableUntilSimSec: now + DECLINE_COOLDOWN_SEC,
+          dispatchedCount: Math.max(0, (w.dispatchedCount || 1) - 1)
+        };
+      }
+      if (w.id === replacement.id) {
+        return {
+          ...w, vehicle, borrowedVehicleFrom,
+          status: 'IN_TRANSIT' as WorkerStatus,
+          currentTaskId: task.id,
+          pathWaypoints: finalMember.waypoints,
+          pathSpeedPctPerSimSec: pathSpeedFor(finalMember),
+          currentSegmentIndex: 0,
+          dispatchedCount: (w.dispatchedCount || 0) + 1
+        };
+      }
+      return w;
+    });
+    this.tasks = this.tasks.map(t => {
+      if (t.id !== task.id) return t;
+      const crew = t.crew.map(x => (x.workerId === decliner.id ? finalMember : x));
+      return {
+        ...t, crew, maxEtaMinutes: Math.max(...crew.map(x => x.etaMinutes)),
+        removedWorkers: [...(t.removedWorkers || []), { workerId: decliner.id, workerName: decliner.name, reason: closeReason, atSimSec: now }]
+      };
+    });
+    this.notifications = this.notifications.map(x =>
+      x.id === notificationId ? { ...x, status: 'DECLINED' as const, respondedAtSimSec: now, closeReason } : x);
+    // Если он нёс деталь через склад — план доставки составится заново
+    this.planLogistics();
+    this.toast(`${decliner.name} отказался от вызова на стоянку ${task.standLabel.replace(/^Стоянка\s*/i, '')} (${reason}). ` +
+      `Его место занял ${replacement.name}: ${finalMember.etaMinutes} мин. Остальные продолжают путь.`, 6000);
+    this.touch();
   }
 
   // ===========================================================================

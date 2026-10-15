@@ -46,7 +46,8 @@ export type EngineerMessage =
   | { t: 'hello'; workerId: string }
   | { t: 'bye'; workerId: string }
   | { t: 'ping' }
-  | { t: 'respond'; notificationId: string; accept: boolean };
+  | { t: 'respond'; notificationId: string; accept: boolean }
+  | { t: 'withdraw'; notificationId: string; reason?: string };
 
 export type BridgeMessage = BridgeSnapshot | EngineerMessage;
 
@@ -95,6 +96,10 @@ export function parseBridgeMessage(data: unknown): BridgeMessage | null {
     case 'respond':
       return typeof m.notificationId === 'string' && typeof m.accept === 'boolean'
         ? { t: 'respond', notificationId: m.notificationId, accept: m.accept }
+        : null;
+    case 'withdraw':
+      return typeof m.notificationId === 'string'
+        ? { t: 'withdraw', notificationId: m.notificationId, ...(typeof m.reason === 'string' ? { reason: m.reason } : {}) }
         : null;
     default:
       return null;

@@ -19,7 +19,7 @@ const isDesk = role => role === ROLES.DISPATCHER || role === ROLES.SHIFT_LEAD;
 
 /** Команды диспетчерской; начальнику смены дополнительно — LEAD_ONLY */
 const DESK_COMMANDS = new Set([
-  'CREATE_CALL', 'CANCEL_CALL', 'PROMOTE_AOG', 'RESPOND', 'UPDATE_WORKER',
+  'CREATE_CALL', 'CANCEL_CALL', 'PROMOTE_AOG', 'RESPOND', 'WITHDRAW', 'UPDATE_WORKER',
   'RUN_SCENARIO', 'SET_WEATHER', 'SET_SPEED', 'SET_PAUSED', 'SET_MANUAL_ACK', 'SET_AIRFIELD'
 ]);
 /** Переопределение решения системы — только начальник смены (как core/roles) */
@@ -243,11 +243,14 @@ export class ShiftHost {
     const state = this.engine.getState();
 
     if (client.role === ROLES.ENGINEER) {
-      if (cmd.type !== 'RESPOND') return 'forbidden';
-      if (typeof cmd.notificationId !== 'string' || typeof cmd.accept !== 'boolean') return 'bad_command';
+      if (cmd.type !== 'RESPOND' && cmd.type !== 'WITHDRAW') return 'forbidden';
+      if (typeof cmd.notificationId !== 'string') return 'bad_command';
+      if (cmd.type === 'RESPOND' && typeof cmd.accept !== 'boolean') return 'bad_command';
       const n = state.notifications.find(x => x.id === cmd.notificationId);
       if (!n || n.workerId !== client.workerId) return 'not_yours';
-      if (n.status !== 'SENT') return 'not_pending';
+      // Ответить можно на ожидающий вызов, отказаться после подтверждения — от принятого
+      if (cmd.type === 'RESPOND' && n.status !== 'SENT') return 'not_pending';
+      if (cmd.type === 'WITHDRAW' && n.status !== 'ACCEPTED') return 'not_accepted';
       return null;
     }
 

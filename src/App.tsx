@@ -136,6 +136,7 @@ export function App() {
     previewDispatch,
     crewNotifications,
     respondToNotification,
+    withdrawFromCall,
     unassignWorker,
     setManualAckWorkerIds,
     archivedTasks,
@@ -162,7 +163,7 @@ export function App() {
   }, [activeStands, selectedStandId]);
 
   // Приложение инженера (#/engineer) в соседней вкладке: снимок наружу, ответы внутрь
-  const bridge = useEngineerBridge({ workers, tasks, notifications: crewNotifications, simClockSec, onRespond: respondToNotification });
+  const bridge = useEngineerBridge({ workers, tasks, notifications: crewNotifications, simClockSec, onRespond: respondToNotification, onWithdraw: withdrawFromCall });
 
   // С сервера роль приходит вместе со входом и не переключается вручную
   useEffect(() => {
@@ -484,6 +485,7 @@ export function App() {
             manualAck={phoneManualAck}
             onToggleManualAck={setPhoneManualAck}
             onRespond={respondToNotification}
+            onWithdraw={withdrawFromCall}
             onClose={() => setIsPhoneOpen(false)}
             offsetForPanel={showCoverage}
           />

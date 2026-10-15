@@ -156,6 +156,7 @@ export function useSimulationEngine(
   const setWeatherMode = useCallback((mode: WeatherMode) => send({ type: 'SET_WEATHER', mode }), [send]);
   const runScenario = useCallback((scenarioId: string) => send({ type: 'RUN_SCENARIO', scenarioId }), [send]);
   const respondToNotification = useCallback((notificationId: string, accept: boolean) => send({ type: 'RESPOND', notificationId, accept }), [send]);
+  const withdrawFromCall = useCallback((notificationId: string, reason?: string) => send({ type: 'WITHDRAW', notificationId, reason }), [send]);
   const unassignWorker = useCallback((taskId: string, workerId: string, reason: string) => send({ type: 'UNASSIGN', taskId, workerId, reason }), [send]);
 
   const manualKey = useRef('');
@@ -235,6 +236,7 @@ export function useSimulationEngine(
     activeFacilities,
     crewNotifications: state.notifications,
     respondToNotification,
+    withdrawFromCall,
     unassignWorker,
     manualAckWorkerIds: state.manualAckWorkerIds,
     setManualAckWorkerIds
