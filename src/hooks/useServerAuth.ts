@@ -3,12 +3,14 @@
  * Без сервера (статическая сборка) `available === false`, и интерфейс
  * работает как раньше.
  *
- * Открытый стенд (health.openStand): вход диспетчером выполняется сам, без
- * пароля, — карта сразу показывает смену сервера, ту же, что видит бот.
- * После ручного выхода сам не входит, пока вкладка открыта.
+ * Смены: у каждой вкладки диспетчерской своя смена на сервере со своим
+ * кодом (session.room). Открытый стенд (health.openStand): вкладка сама
+ * начинает смену, без пароля, — карта сразу показывает её, ту же, что видят
+ * бот и телефоны инженеров. Смена закрылась — начинается новая (newShift).
+ * После ручного выхода сама не входит, пока вкладка открыта.
  */
-import { useCallback, useEffect, useState } from 'react';
-import { LoginResult, ServerHealth, Session, loadSession, login as apiLogin, probeServer, saveSession } from '../services/serverLink';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { LoginResult, RoomResult, ServerHealth, Session, closeRoom, createRoom, loadSession, login as apiLogin, probeServer, saveSession } from '../services/serverLink';
 
 export interface ServerAuth {
   /** Сервер на связи; null — проверка ещё идёт */
@@ -17,17 +19,28 @@ export interface ServerAuth {
   session: Session | null;
   login: (login: string, password: string) => Promise<LoginResult>;
   logout: () => void;
-  /** Открытый стенд: войти под ролью без пароля */
+  /** Открытый стенд: войти в ту же смену под другой ролью без пароля */
   switchRole: (role: 'DISPATCHER' | 'SHIFT_LEAD') => Promise<LoginResult>;
+  /** Открытый стенд: начать новую смену (прежняя закрыта) */
+  newShift: () => Promise<RoomResult>;
+  /** Завершить текущую смену; новая (на открытом стенде) начнётся сама */
+  endShift: () => Promise<void>;
+  /** Забыть закрытую смену: на открытом стенде сразу начнётся новая */
+  dropSession: () => void;
+  /** Почему не удалось начать смену: на сервере нет мест */
+  roomError: string | null;
 }
 
 const MANUAL_LOGOUT = 'lineops.manualLogout';
 const manualLogout = () => { try { return sessionStorage.getItem(MANUAL_LOGOUT) === '1'; } catch { return false; } };
+const clearManualLogout = () => { try { sessionStorage.removeItem(MANUAL_LOGOUT); } catch { /* без хранилища */ } };
 
 export function useServerAuth(): ServerAuth {
   const [available, setAvailable] = useState<boolean | null>(null);
   const [health, setHealth] = useState<ServerHealth | null>(null);
   const [session, setSession] = useState<Session | null>(() => loadSession());
+  const [roomError, setRoomError] = useState<string | null>(null);
+  const creating = useRef(false);
 
   useEffect(() => {
     let alive = true;
@@ -42,30 +55,54 @@ export function useServerAuth(): ServerAuth {
     return () => { alive = false; window.clearInterval(timer); };
   }, []);
 
+  const apply = useCallback((s: Session | null) => { saveSession(s); setSession(s); }, []);
+
   const login = useCallback(async (name: string, password: string): Promise<LoginResult> => {
-    const res = await apiLogin(name, password);
-    if (res.ok) { saveSession(res.session); setSession(res.session); }
+    const res = await apiLogin(name, password, undefined, session?.room);
+    if (res.ok) apply(res.session);
     return res;
-  }, []);
+  }, [apply, session?.room]);
 
   const logout = useCallback(() => {
     try { sessionStorage.setItem(MANUAL_LOGOUT, '1'); } catch { /* без хранилища */ }
-    saveSession(null);
-    setSession(null);
-  }, []);
+    apply(null);
+  }, [apply]);
+
+  const newShift = useCallback(async (): Promise<RoomResult> => {
+    if (creating.current) return { ok: false, reason: 'offline' };
+    creating.current = true;
+    clearManualLogout();
+    const res = await createRoom();
+    creating.current = false;
+    if (res.ok) { setRoomError(null); apply(res.session); }
+    else {
+      setRoomError(res.reason === 'no_free_rooms' ? 'Все места для смен на сервере заняты — попробуйте позже.' : null);
+      if (res.reason === 'no_free_rooms') apply(null);
+    }
+    return res;
+  }, [apply]);
 
   const switchRole = useCallback(async (role: 'DISPATCHER' | 'SHIFT_LEAD') => {
-    try { sessionStorage.removeItem(MANUAL_LOGOUT); } catch { /* без хранилища */ }
-    return login(role === 'SHIFT_LEAD' ? 'chief' : 'dispatcher', '');
-  }, [login]);
+    clearManualLogout();
+    const res = await apiLogin(role === 'SHIFT_LEAD' ? 'chief' : 'dispatcher', '', undefined, session?.room);
+    if (res.ok) apply(res.session);
+    return res;
+  }, [apply, session?.room]);
 
-  // Открытый стенд: войти диспетчером самому
+  const dropSession = useCallback(() => apply(null), [apply]);
+
+  const endShift = useCallback(async () => {
+    if (session) await closeRoom(session);
+    apply(null);
+  }, [session, apply]);
+
+  // Открытый стенд: своя смена у вкладки начинается сама
   const open = !!health?.openStand;
-  const hasDeskSession = !!session && session.role !== 'ENGINEER';
+  const hasDeskSession = !!session && session.role !== 'ENGINEER' && !!session.room;
   useEffect(() => {
     if (!open || hasDeskSession || manualLogout()) return;
-    login('dispatcher', '');
-  }, [open, hasDeskSession, login]);
+    newShift();
+  }, [open, hasDeskSession, newShift]);
 
-  return { available, health, session, login, logout, switchRole };
+  return { available, health, session, login, logout, switchRole, newShift, endShift, dropSession, roomError };
 }

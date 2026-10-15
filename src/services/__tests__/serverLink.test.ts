@@ -66,9 +66,10 @@ describe('клиент против настоящего сервера', () => 
     await until(() => deskGot.some(m => m.t === 'state' && m.state.tasks.some((t: any) => t.id === 'T-LINK')));
     const st = [...deskGot].reverse().find(m => m.t === 'state' && m.state.tasks.some((t: any) => t.id === 'T-LINK'))!;
     const me = st.state.tasks.find((t: any) => t.id === 'T-LINK').crew[0].workerId;
-    expect((await fetchWorkers(base)).some(w => w.id === me)).toBe(true);
+    expect(d.session.room).toMatch(/^[A-Z0-9]{4}$/);
+    expect((await fetchWorkers(base, d.session.room)).some(w => w.id === me)).toBe(true);
 
-    const e = await login(me, '1111', base);
+    const e = await login(me, '1111', base, d.session.room);
     if (!e.ok) throw new Error('вход инженера не удался');
     expect(e.session.role).toBe('ENGINEER');
     const engGot: Record<string, any>[] = [];

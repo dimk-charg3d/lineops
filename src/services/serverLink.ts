@@ -19,6 +19,8 @@ export interface Session {
   role: ServerRole;
   login: string;
   workerId?: string | null;
+  /** Код смены (симуляции) на сервере: K7Q2. У каждой вкладки диспетчерской своя */
+  room?: string;
 }
 
 export interface ServerHealth {
@@ -28,6 +30,9 @@ export interface ServerHealth {
   engineers: number;
   /** Тестовый стенд: диспетчерская входит без пароля и подключается сама */
   openStand?: boolean;
+  /** Открытых смен и предел */
+  rooms?: number;
+  maxRooms?: number;
 }
 
 export interface WorkerOption {
@@ -69,12 +74,13 @@ export async function probeServer(base?: string, timeoutMs = 1500): Promise<Serv
 
 export type LoginResult = { ok: true; session: Session } | { ok: false; reason: 'invalid' | 'too_many' | 'offline' };
 
-export async function login(loginName: string, password: string, base?: string): Promise<LoginResult> {
+/** Вход; room — в эту смену (без него диспетчерская начинает новую) */
+export async function login(loginName: string, password: string, base?: string, room?: string): Promise<LoginResult> {
   try {
     const res = await fetch(apiUrl('api/login', base), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ login: loginName, password })
+      body: JSON.stringify({ login: loginName, password, ...(room ? { room } : {}) })
     });
     if (res.status === 429) return { ok: false, reason: 'too_many' };
     if (!res.ok) return { ok: false, reason: 'invalid' };
@@ -84,9 +90,33 @@ export async function login(loginName: string, password: string, base?: string):
   }
 }
 
-export async function fetchWorkers(base?: string): Promise<WorkerOption[]> {
+export type RoomResult = { ok: true; session: Session } | { ok: false; reason: 'no_free_rooms' | 'forbidden' | 'offline' };
+
+/** Открытый стенд: новая смена на сервере и вход в неё диспетчером */
+export async function createRoom(base?: string): Promise<RoomResult> {
   try {
-    const res = await fetch(apiUrl('api/workers', base), { cache: 'no-store' });
+    const res = await fetch(apiUrl('api/rooms', base), { method: 'POST' });
+    if (res.status === 503) return { ok: false, reason: 'no_free_rooms' };
+    if (!res.ok) return { ok: false, reason: 'forbidden' };
+    return { ok: true, session: (await res.json()) as Session };
+  } catch {
+    return { ok: false, reason: 'offline' };
+  }
+}
+
+/** Завершить свою смену: сервер подведёт итоги и отвяжет всех в боте */
+export async function closeRoom(session: Session, base?: string): Promise<boolean> {
+  try {
+    const res = await fetch(apiUrl('api/rooms/close', base), { method: 'POST', headers: { authorization: `Bearer ${session.token}` } });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchWorkers(base?: string, room?: string): Promise<WorkerOption[]> {
+  try {
+    const res = await fetch(`${apiUrl('api/workers', base)}${room ? `?room=${encodeURIComponent(room)}` : ''}`, { cache: 'no-store' });
     return res.ok ? ((await res.json()) as WorkerOption[]) : [];
   } catch {
     return [];
@@ -132,7 +162,8 @@ export function saveSession(session: Session | null): void {
   } catch { /* режим без хранилища */ }
 }
 
-export type LinkStatus = 'connecting' | 'open' | 'closed' | 'denied';
+/** room_closed — смена закрыта на сервере: переподключаться некуда */
+export type LinkStatus = 'connecting' | 'open' | 'closed' | 'denied' | 'room_closed';
 
 export interface LinkHandlers {
   onMessage: (msg: Record<string, unknown>) => void;
@@ -189,6 +220,7 @@ export class ServerLink {
       this.socket = null;
       if (this.stopped) return;
       if (DENIED_CODES.has(ev.code)) { this.setStatus('denied'); return; }
+      if (ev.code === 4410) { this.setStatus('room_closed'); return; }
       this.setStatus('closed');
       this.schedule();
     };

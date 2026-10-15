@@ -7,9 +7,13 @@
  * права, что приложение и диспетчерская. Команды идут через hub.execute —
  * с теми же проверками и журналом.
  *
- * Вход без пароля (тестовый стенд): ссылка t.me/<бот>?start=<ID сотрудника>
- * из QR-кода карточки, или ID / фамилия сообщением. Начальник смены —
- * /start lead.
+ * У каждой вкладки диспетчерской своя смена (rooms.mjs) со своим кодом.
+ * Вход без пароля (тестовый стенд): QR из карточки сотрудника
+ * (t.me/<бот>?start=K7Q2_B1-07), ID смены сообщением (K7Q2-B1-07) или
+ * фамилия; начальник смены — QR из меню «Ещё» (K7Q2_LEAD) или код смены.
+ * Смена закрылась — всем её чатам итог смены, кнопки убираются, привязки
+ * стираются; ID закрытой смены больше не работают. Пересобрали смену и
+ * человека в ней нет — его привязка тоже снимается.
  *
  * ИНЖЕНЕР
  *   — вызов: стикер, картинка маршрута (рисуется один раз на вызов) и
@@ -27,6 +31,8 @@
  * ============================================================================
  */
 import { ROLES } from './host.mjs';
+import { externalWorkerId, parseShiftId, isRoomCode } from './ids.mjs';
+import { CLOSE_REASON_TEXT } from './rooms.mjs';
 
 const BTN = {
   status: '📍 Мой статус',
@@ -87,7 +93,7 @@ const norm = s => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^
 export class LineOpsBot {
   /**
    * @param {{
-   *   hub: import('./host.mjs').ShiftHost,
+   *   rooms: import('./rooms.mjs').RoomManager,
    *   store: any,
    *   api: { call: (method: string, params?: any, files?: any) => Promise<any> },
    *   lib: { renderRouteSvg: Function, buildSvoScene: Function, buildCustomScene: Function, buildCallTask: Function, DEFECT_TYPES: any[], SCENARIO_NAMES: Record<string, string> },
@@ -98,8 +104,10 @@ export class LineOpsBot {
    *   log?: (...a: any[]) => void
    * }} deps
    */
-  constructor({ hub, store, api, lib, renderPng, stickers, botUsername = 'lineops_bot', now = Date.now, log = (...a) => console.warn('[bot]', ...a) }) {
-    this.hub = hub;
+  constructor({ rooms, store, api, lib, renderPng, stickers, botUsername = 'lineops_bot', now = Date.now, log = (...a) => console.warn('[bot]', ...a) }) {
+    this.rooms = rooms;
+    // Закрытие смены: итоги и «аннигиляция» её чатов, пока смена ещё жива
+    rooms.onClose((room, reason) => this.#onRoomClosed(room, reason));
     this.store = store;
     this.api = api;
     this.lib = lib;
@@ -120,11 +128,15 @@ export class LineOpsBot {
   // Подключение
   // ===========================================================================
 
-  /** Восстановить привязанные чаты после перезапуска */
+  /** Восстановить привязанные чаты после перезапуска; привязки к закрытым сменам стираются */
   restore() {
     for (const l of this.store.tgLinks()) {
-      if (l.kind === 'WORKER' && !this.hub.hasWorker(l.workerId)) continue;
-      this.#attach(l.chatId, l.kind, l.workerId);
+      const room = this.rooms.get(l.room);
+      if (!room || (l.kind === 'WORKER' && !room.host.hasWorker(l.workerId))) {
+        this.store.tgUnlink(l.chatId);
+        continue;
+      }
+      this.#attach(l.chatId, room, l.kind, l.workerId, l.title);
     }
   }
 
@@ -133,11 +145,16 @@ export class LineOpsBot {
     this.chats.clear();
   }
 
-  #attach(chatId, kind, workerId = null) {
+  /** Хост смены чата; null — смена уже закрыта */
+  #host(chat) {
+    return this.rooms.get(chat.room)?.host ?? null;
+  }
+
+  #attach(chatId, room, kind, workerId = null, title = null) {
     const prev = this.chats.get(chatId);
     if (prev) this.#detach(prev);
     const chat = {
-      chatId, kind, workerId,
+      chatId, kind, workerId, title, room: room.code,
       // инженер
       view: null, card: null, seen: new Set(), lastStatus: null, alarm: null, pending: false,
       // начальник
@@ -151,14 +168,67 @@ export class LineOpsBot {
     };
     chat.client = client;
     this.chats.set(chatId, chat);
-    this.hub.addClient(client);
+    room.host.addClient(client);
     return chat;
   }
 
   #detach(chat) {
     this.#stopAlarm(chat);
     if (chat.leadTimer) clearTimeout(chat.leadTimer);
-    this.hub.removeClient(chat.client);
+    chat.leadTimer = null;
+    this.#host(chat)?.removeClient(chat.client);
+  }
+
+  /** Снять привязку: отключить от смены, стереть из базы, убрать кнопки */
+  #annihilate(chat, text) {
+    this.#detach(chat);
+    this.chats.delete(chat.chatId);
+    this.store.tgUnlink(chat.chatId);
+    this.store.addEvent(this.now(), `tg:${chat.chatId}`, 'tg_unlinked', { kind: chat.kind, workerId: chat.workerId }, chat.room);
+    return this.#enqueue(chat.chatId, () => this.#send(chat.chatId, text, { reply_markup: { remove_keyboard: true } }));
+  }
+
+  /**
+   * Смена закрывается: каждому её чату — итог (инженеру личный, начальнику
+   * общий), стикер, затем привязка стирается. Вызывается, пока смена жива.
+   */
+  #onRoomClosed(room, reason) {
+    const state = room.host.engine.getState();
+    const why = CLOSE_REASON_TEXT[reason] || reason;
+    for (const chat of [...this.chats.values()].filter(c => c.room === room.code)) {
+      const summary = chat.kind === 'LEAD' ? this.#leadTotals(state) : this.#workerTotals(state, chat.workerId);
+      // Незакрытая карточка вызова: кнопки больше ничего не сделают
+      if (chat.card?.messageId) {
+        const mid = chat.card.messageId;
+        this.#enqueue(chat.chatId, () => this.api.call('editMessageReplyMarkup', { chat_id: chat.chatId, message_id: mid, reply_markup: { inline_keyboard: [] } }).catch(() => {}));
+      }
+      this.#enqueue(chat.chatId, () => this.#sticker(chat.chatId, 'done'));
+      this.#annihilate(chat,
+        `🏁 <b>Смена ${room.code} закрыта</b> — ${esc(why)}.\n\n${summary}\n\n` +
+        `Ваш ID этой смены больше не действует. Новая смена — по QR-коду в диспетчерской.`);
+    }
+  }
+
+  #workerTotals(state, workerId) {
+    const w = state.workers.find(x => x.id === workerId);
+    const mine = state.notifications.filter(n => n.workerId === workerId);
+    const accepted = mine.filter(n => n.status === 'ACCEPTED');
+    const declined = mine.filter(n => n.status === 'DECLINED').length;
+    const avg = accepted.length ? accepted.reduce((a, n) => a + n.etaMinutes, 0) / accepted.length : null;
+    const inNorm = accepted.filter(n => n.etaMinutes <= 15).length;
+    return `<b>Ваш итог · ${esc(w?.name || workerId)}</b>\n` +
+      `📋 Вызовов: <b>${w?.dispatchedCount ?? accepted.length}</b>, принято ${accepted.length}, отказов ${declined}\n` +
+      (avg != null ? `⏱ Среднее время в пути: <b>${avg.toFixed(1)} мин</b>, в нормативе 15 мин: ${inNorm} из ${accepted.length}` : 'Вызовов за смену не было.');
+  }
+
+  #leadTotals(state) {
+    const all = state.allHistoricalTasks?.length ? state.allHistoricalTasks : state.tasks;
+    const done = all.filter(t => t.status === 'COMPLETED').length;
+    const aog = all.filter(t => t.priority === 'AOG').length;
+    const within = state.dispatchStats.length ? Math.round(100 * state.dispatchStats.filter(x => x.within15).length / state.dispatchStats.length) : null;
+    return `<b>Итог смены · ${clock(state.simClockSec)}</b>\n` +
+      `📋 Вызовов: <b>${all.length}</b>, завершено ${done}, AOG ${aog}\n` +
+      `⏱ Успевали за 15 мин: <b>${within == null ? '—' : `${within}%`}</b> (${state.dispatchStats.length} назначений)`;
   }
 
   #who(chat) {
@@ -204,7 +274,7 @@ export class LineOpsBot {
     const params = { chat_id: chatId, caption, parse_mode: 'HTML', reply_markup: markup };
     const cached = this.photoIds.get(n.id);
     if (cached) return this.api.call('sendPhoto', { ...params, photo: cached });
-    const png = await this.#routePng(n);
+    const png = await this.#routePng(chatId, n);
     if (!png) return this.#send(chatId, caption, { reply_markup: markup });
     const msg = await this.api.call('sendPhoto', params, { photo: { data: png, filename: `route-${stand(n.standLabel)}.png`, type: 'image/png' } });
     const sizes = msg?.photo;
@@ -212,9 +282,10 @@ export class LineOpsBot {
     return msg;
   }
 
-  async #routePng(n) {
-    if (!this.renderPng || !n.waypoints || n.waypoints.length < 2) return null;
-    const state = this.hub.engine.getState();
+  async #routePng(chatId, n) {
+    const host = this.#host(this.chats.get(chatId) ?? {});
+    if (!this.renderPng || !host || !n.waypoints || n.waypoints.length < 2) return null;
+    const state = host.engine.getState();
     const task = state.tasks.find(t => t.id === n.taskId);
     const scene = state.airfieldMode === 'CUSTOM'
       ? this.lib.buildCustomScene(state.customElements || [], state.customConnections || [])
@@ -269,55 +340,88 @@ export class LineOpsBot {
     const name = from?.first_name ? `, ${esc(from.first_name)}` : '';
     return this.#sticker(chatId, 'hello').then(() => this.#send(chatId,
       `Привет${name}! Это <b>LineOps</b> — корпоративный бот диспетчеризации ОТО на перроне.\n\n` +
-      `Чтобы войти, <b>отсканируйте QR-код</b> в карточке сотрудника в диспетчерской или пришлите свой <b>ID</b> (например <code>w-b1-01</code>) или фамилию.\n\n` +
-      `Начальник смены — /lead`,
+      `Чтобы войти, <b>отсканируйте QR-код</b> в карточке сотрудника в диспетчерской или пришлите свой <b>ID смены</b> — он в карточке, например <code>K7Q2-B1-07</code>.\n\n` +
+      `Начальник смены — QR «Бот начальника смены» в меню «Ещё» диспетчерской или /lead и код смены.`,
       { reply_markup: { remove_keyboard: true } }));
   }
 
   async #login(chatId, raw, from) {
     const q = raw.trim();
+    const title = [from?.first_name, from?.last_name].filter(Boolean).join(' ') || 'начальник смены';
+    const closed = code => this.#enqueue(chatId, () => this.#send(chatId,
+      `Смена <b>${esc(code)}</b> закрыта или не найдена. Код и QR действующей смены — в диспетчерской.`));
+
+    // /lead без кода: если смена одна — в неё, иначе спросить код
     if (/^(lead|chief|начальник( смены)?)$/i.test(q)) {
-      const title = [from?.first_name, from?.last_name].filter(Boolean).join(' ') || 'начальник смены';
-      this.store.tgLink(chatId, 'LEAD', null, title, this.now());
-      this.store.addEvent(this.now(), `tg:${chatId}`, 'tg_login', { kind: 'LEAD' });
-      const chat = this.#attach(chatId, 'LEAD');
-      return this.#greet(chat);
+      const open = this.rooms.list();
+      if (open.length === 1) return this.#bindLead(chatId, open[0], title);
+      this.leadWaiting = this.leadWaiting || new Set();
+      this.leadWaiting.add(chatId);
+      return this.#enqueue(chatId, () => this.#send(chatId, open.length
+        ? 'Пришлите <b>код смены</b> — 4 знака в шапке диспетчерской (например <code>K7Q2</code>).'
+        : 'Сейчас нет открытых смен. Откройте диспетчерскую LineOps — смена начнётся сама.'));
     }
-    const workers = this.hub.engine.getState().workers;
-    const byId = workers.find(w => w.id.toLowerCase() === q.toLowerCase());
-    let found = byId ? [byId] : [];
-    if (!byId) {
-      const nq = norm(q);
-      if (nq.length >= 3) {
-        found = workers.filter(w => norm(w.name) === nq || norm(w.name).startsWith(nq) || norm(w.name).split(' ')[0] === nq.split(' ')[0]);
+    if (this.leadWaiting?.has(chatId) && isRoomCode(q)) {
+      this.leadWaiting.delete(chatId);
+      const room = this.rooms.get(q);
+      return room ? this.#bindLead(chatId, room, title) : closed(q.toUpperCase());
+    }
+
+    // ID смены: K7Q2-B1-07, K7Q2_B1-07 (из QR), K7Q2_LEAD
+    const parsed = parseShiftId(q);
+    if (parsed) {
+      const room = this.rooms.get(parsed.room);
+      if (!room) return closed(parsed.room);
+      if (parsed.lead) return this.#bindLead(chatId, room, title);
+      const w = room.host.engine.getState().workers.find(x => x.id === parsed.workerId);
+      if (!w) return this.#enqueue(chatId, () => this.#send(chatId, `В смене ${room.code} нет сотрудника ${esc(q.toUpperCase())}.`));
+      return this.#bindWorker(chatId, room, w);
+    }
+
+    // Фамилия: ищется во всех открытых сменах
+    const nq = norm(q);
+    let found = [];
+    if (nq.length >= 3) {
+      for (const room of this.rooms.list()) {
+        const workers = room.host.engine.getState().workers;
+        let hit = workers.filter(w => norm(w.name).startsWith(nq) || norm(w.name).split(' ')[0] === nq.split(' ')[0]);
         // Фамилия с инициалами сужает выбор
-        const exact = found.filter(w => norm(w.name).startsWith(nq));
-        if (exact.length) found = exact;
+        const exact = hit.filter(w => norm(w.name).startsWith(nq));
+        if (exact.length) hit = exact;
+        found.push(...hit.map(w => ({ room, w })));
       }
     }
-    if (found.length === 1) return this.#bindWorker(chatId, found[0]);
+    if (found.length === 1) return this.#bindWorker(chatId, found[0].room, found[0].w);
     if (found.length > 1) {
+      const many = new Set(found.map(f => f.room.code)).size > 1;
       return this.#enqueue(chatId, () => this.#send(chatId, 'Нашлось несколько сотрудников — кто вы?', {
-        reply_markup: { inline_keyboard: found.slice(0, 10).map(w => [{ text: `${w.name} · ${CATEGORY_WORD[w.categoryCode]}`, callback_data: `me:${w.id}` }]) }
+        reply_markup: { inline_keyboard: found.slice(0, 10).map(({ room, w }) => [{
+          text: `${w.name} · ${CATEGORY_WORD[w.categoryCode]}${many ? ` · смена ${room.code}` : ''}`,
+          callback_data: `me:${room.code}:${w.id}`
+        }]) }
       }));
     }
     return this.#enqueue(chatId, () => this.#send(chatId,
-      `Не нашёл сотрудника «${esc(q)}». Проверьте ID в карточке сотрудника (например <code>w-b1-01</code>) или отсканируйте QR-код.`));
+      `Не нашёл «${esc(q)}». Пришлите ID из карточки сотрудника (например <code>K7Q2-B1-07</code>) или отсканируйте QR-код.`));
   }
 
-  #bindWorker(chatId, w) {
-    this.store.tgLink(chatId, 'WORKER', w.id, w.name, this.now());
-    this.store.addEvent(this.now(), `tg:${chatId}`, 'tg_login', { kind: 'WORKER', workerId: w.id });
-    // Тот же сотрудник в другом чате — отвязать: вызовы приходят в один телефон
+  #bindLead(chatId, room, title) {
+    this.store.tgLink(chatId, 'LEAD', null, title, this.now(), room.code);
+    this.store.addEvent(this.now(), `tg:${chatId}`, 'tg_login', { kind: 'LEAD' }, room.code);
+    const chat = this.#attach(chatId, room, 'LEAD', null, title);
+    return this.#greet(chat);
+  }
+
+  #bindWorker(chatId, room, w) {
+    this.store.tgLink(chatId, 'WORKER', w.id, w.name, this.now(), room.code);
+    this.store.addEvent(this.now(), `tg:${chatId}`, 'tg_login', { kind: 'WORKER', workerId: w.id }, room.code);
+    // Тот же сотрудник той же смены в другом чате — отвязать: вызовы приходят в один телефон
     for (const [id, c] of this.chats) {
-      if (id !== chatId && c.kind === 'WORKER' && c.workerId === w.id) {
-        this.#detach(c);
-        this.chats.delete(id);
-        this.store.tgUnlink(id);
-        this.#enqueue(id, () => this.#send(id, 'Вход под этим сотрудником выполнен с другого телефона. Здесь вызовы больше не приходят.', { reply_markup: { remove_keyboard: true } }));
+      if (id !== chatId && c.kind === 'WORKER' && c.room === room.code && c.workerId === w.id) {
+        this.#annihilate(c, 'Вход под этим сотрудником выполнен с другого телефона. Здесь вызовы больше не приходят.');
       }
     }
-    const chat = this.#attach(chatId, 'WORKER', w.id);
+    const chat = this.#attach(chatId, room, 'WORKER', w.id, w.name);
     return this.#greet(chat);
   }
 
@@ -327,7 +431,7 @@ export class LineOpsBot {
       return this.#enqueue(chatId, async () => {
         await this.#sticker(chatId, 'hello');
         await this.#send(chatId,
-          `Вы вошли как <b>начальник смены</b>.\n\n` +
+          `Вы вошли как <b>начальник смены</b> · смена <b>${chat.room}</b>.\n\n` +
           `Сюда сами приходят: AOG, тревога без ответа, эскалации, срыв норматива 15 минут, отказы инженеров.\n` +
           `Кнопки внизу — сводка, вызовы, смена, новый вызов, сценарии.`,
           { reply_markup: LEAD_KEYBOARD });
@@ -339,7 +443,7 @@ export class LineOpsBot {
       await this.#sticker(chatId, 'hello');
       await this.#send(chatId,
         `Вы вошли как <b>${esc(w?.name || chat.workerId)}</b> · ${CATEGORY_WORD[w?.categoryCode] || ''}\n` +
-        `ID: <code>${esc(chat.workerId)}</code>\n\n` +
+        `ID: <code>${esc(externalWorkerId(chat.room, chat.workerId))}</code> · смена <b>${chat.room}</b>\n\n` +
         `Вызовы будут приходить сюда: маршрут картинкой и кнопки <b>«Принял»</b> / <b>«Не могу»</b>. ` +
         `На AOG бот подаёт тревогу, пока вы не ответите.`,
         { reply_markup: WORKER_KEYBOARD });
@@ -367,9 +471,9 @@ export class LineOpsBot {
 
   #logout(chatId) {
     const chat = this.chats.get(chatId);
-    if (chat) { this.#detach(chat); this.chats.delete(chatId); }
+    if (chat) return this.#annihilate(chat, 'Вы вышли. Чтобы войти снова — пришлите ID или отсканируйте QR-код.');
     this.store.tgUnlink(chatId);
-    return this.#enqueue(chatId, () => this.#send(chatId, 'Вы вышли. Чтобы войти снова — пришлите ID или отсканируйте QR-код.', { reply_markup: { remove_keyboard: true } }));
+    return this.#enqueue(chatId, () => this.#send(chatId, 'Вы и так не в смене. Чтобы войти — пришлите ID или отсканируйте QR-код.', { reply_markup: { remove_keyboard: true } }));
   }
 
   async #onCallback(cq) {
@@ -379,12 +483,14 @@ export class LineOpsBot {
     if (!chatId) return answer();
 
     if (data.startsWith('me:')) {
-      const w = this.hub.engine.getState().workers.find(x => x.id === data.slice(3));
+      const [, code, workerId] = data.split(':');
+      const room = this.rooms.get(code);
+      const w = room?.host.engine.getState().workers.find(x => x.id === workerId);
       await answer();
-      return w ? this.#bindWorker(chatId, w) : this.#send(chatId, 'Этого сотрудника уже нет в смене.');
+      return w ? this.#bindWorker(chatId, room, w) : this.#send(chatId, 'Этой смены или сотрудника уже нет.');
     }
     const chat = this.chats.get(chatId);
-    if (!chat) return answer('Сначала войдите: пришлите ID', true);
+    if (!chat || !this.#host(chat)) return answer('Сначала войдите: пришлите ID из карточки сотрудника', true);
     return chat.kind === 'WORKER' ? this.#workerCallback(chat, cq, data, answer) : this.#leadCallback(chat, cq, data, answer);
   }
 
@@ -418,7 +524,7 @@ export class LineOpsBot {
   // ===========================================================================
 
   #me(chat) {
-    return chat.view?.workers?.[0] || this.hub.engine.getState().workers.find(w => w.id === chat.workerId) || null;
+    return chat.view?.workers?.[0] || this.#host(chat)?.engine.getState().workers.find(w => w.id === chat.workerId) || null;
   }
 
   /** Снимки приходят часто — обрабатывается последний, по одному за раз */
@@ -436,6 +542,11 @@ export class LineOpsBot {
     if (!v) return;
     const me = v.workers[0];
     const { chatId } = chat;
+    // Смену пересобрали (состав, сброс, дефицит): этого человека в ней больше нет
+    if (!me || (chat.title && me.name !== chat.title)) {
+      this.#annihilate(chat, `Смену <b>${chat.room}</b> пересобрали — вас в ней больше нет. Ваш прежний ID не действует; новый — в карточке сотрудника в диспетчерской.`);
+      return;
+    }
     const mine = v.notifications;
 
     // Новые вызовы
@@ -560,7 +671,7 @@ export class LineOpsBot {
     const [op, id, extra] = data.split(':');
     const who = this.#who(chat);
     if (op === 'a' || op === 'd') {
-      const err = this.hub.execute(who, { type: 'RESPOND', notificationId: id, accept: op === 'a' });
+      const err = this.#host(chat).execute(who, { type: 'RESPOND', notificationId: id, accept: op === 'a' });
       if (err) return answer(err === 'not_pending' ? 'На этот вызов уже есть ответ' : 'Не получилось — вызов снят или передан', true);
       if (cq.message?.text && /ТРЕВОГА/.test(cq.message.text)) {
         await this.api.call('editMessageReplyMarkup', { chat_id: chat.chatId, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
@@ -580,7 +691,7 @@ export class LineOpsBot {
     }
     if (op === 'wr') {
       const reason = WITHDRAW_REASONS[Number(extra)] || 'не может продолжить';
-      const err = this.hub.execute(who, { type: 'WITHDRAW', notificationId: id, reason });
+      const err = this.#host(chat).execute(who, { type: 'WITHDRAW', notificationId: id, reason });
       return answer(err ? 'Отказаться можно только в пути' : 'Отказ принят — ваше место займёт ближайший свободный', !!err);
     }
     if (op === 'u') {
@@ -602,11 +713,11 @@ export class LineOpsBot {
     if (text === BTN.status || text === '/status') {
       return this.#enqueue(chatId, () => {
         if (!me) return this.#send(chatId, 'Вас нет в текущей смене — смену пересобрали. Войдите заново: пришлите ID.');
-        const state = this.hub.engine.getState();
+        const state = this.#host(chat).engine.getState();
         const task = me.currentTaskId ? state.tasks.find(t => t.id === me.currentTaskId) : null;
         return this.#send(chatId,
           `<b>${esc(me.name)}</b> · ${CATEGORY_WORD[me.categoryCode]}\n${me.homingToBase && me.status === 'FREE_PATROLLING' ? '🟢 Свободен, идёт на базу' : STATUS_TEXT[me.status] || me.status}\n` +
-          `🏠 База: ${esc(this.#facilityName(me.baseId))}\n🚐 ${me.vehicle === 'APRON_VEHICLE' ? 'Закреплён спецавтомобиль' : 'Пешком'}\n` +
+          `🏠 База: ${esc(this.#facilityName(chat, me.baseId))}\n🚐 ${me.vehicle === 'APRON_VEHICLE' ? 'Закреплён спецавтомобиль' : 'Пешком'}\n` +
           `📋 Вызовов за смену: ${me.dispatchedCount || 0}\n` +
           (task ? `\nСейчас: стоянка <b>${esc(stand(task.standLabel))}</b> — ${esc(task.defectLabel || task.categoryLabel)}` : '\nВызова сейчас нет.') +
           `\n🕐 Время смены: ${clock(state.simClockSec)}`);
@@ -641,8 +752,8 @@ export class LineOpsBot {
     return this.#enqueue(chatId, () => this.#send(chatId, 'Кнопки внизу — статус, маршрут, допуски, вызовы. Вызовы приходят сами.', { reply_markup: WORKER_KEYBOARD }));
   }
 
-  #facilityName(id) {
-    return this.hub.engine.getFacilities().find(f => f.id === id)?.name || id;
+  #facilityName(chat, id) {
+    return this.#host(chat).engine.getFacilities().find(f => f.id === id)?.name || id;
   }
 
   // ===========================================================================
@@ -733,7 +844,7 @@ export class LineOpsBot {
   }
 
   #summary(chat) {
-    const s = this.hub.engine.getState();
+    const s = this.#host(chat).engine.getState();
     const active = s.tasks.filter(t => t.status === 'DISPATCHED' || t.status === 'WORKING');
     const queued = s.tasks.filter(t => t.status === 'QUEUED');
     const aog = s.tasks.filter(t => t.status !== 'COMPLETED' && t.priority === 'AOG');
@@ -755,7 +866,7 @@ export class LineOpsBot {
     if (text === BTN.summary || text === '/summary') return this.#enqueue(chatId, () => this.#summary(chat));
     if (text === BTN.calls || text === '/calls') return this.#enqueue(chatId, () => this.#callsList(chat));
     if (text === BTN.shift || text === '/shift') return this.#enqueue(chatId, () => this.#shiftInfo(chat));
-    if (text === BTN.newCall || text === '/new') return this.#enqueue(chatId, () => this.#standPicker(chatId));
+    if (text === BTN.newCall || text === '/new') return this.#enqueue(chatId, () => this.#standPicker(chat));
     if (text === BTN.scenarios || text === '/scenarios') {
       return this.#enqueue(chatId, () => this.#send(chatId, '🎬 <b>Сценарии проверки</b> — запускаются на всей смене, видно в диспетчерской и у инженеров:', {
         reply_markup: { inline_keyboard: Object.entries(this.lib.SCENARIO_NAMES).map(([id, name]) => [{ text: name, callback_data: `sc:${id}` }]) }
@@ -763,8 +874,8 @@ export class LineOpsBot {
     }
     if (text === BTN.pause || text === '/pause') {
       return this.#enqueue(chatId, () => {
-        const paused = this.hub.engine.getState().isPaused;
-        const err = this.hub.execute(this.#who(chat), { type: 'SET_PAUSED', paused: !paused });
+        const paused = this.#host(chat).engine.getState().isPaused;
+        const err = this.#host(chat).execute(this.#who(chat), { type: 'SET_PAUSED', paused: !paused });
         return this.#send(chatId, err ? 'Не получилось.' : paused ? '▶️ Время смены идёт.' : '⏸ Смена на паузе. Ещё раз «⏯ Пауза» — продолжить.');
       });
     }
@@ -772,7 +883,7 @@ export class LineOpsBot {
   }
 
   #callsList(chat) {
-    const s = this.hub.engine.getState();
+    const s = this.#host(chat).engine.getState();
     const active = s.tasks.filter(t => t.status !== 'COMPLETED')
       .sort((a, b) => (a.priority === 'AOG' ? 0 : a.priority === 'URGENT' ? 1 : 2) - (b.priority === 'AOG' ? 0 : b.priority === 'URGENT' ? 1 : 2));
     if (!active.length) {
@@ -817,7 +928,7 @@ export class LineOpsBot {
   }
 
   #shiftInfo(chat) {
-    const s = this.hub.engine.getState();
+    const s = this.#host(chat).engine.getState();
     const by = {};
     for (const c of ['B1', 'B2', 'A']) by[c] = { free: 0, busy: 0 };
     for (const w of s.workers) by[w.categoryCode][w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING' ? 'free' : 'busy']++;
@@ -825,7 +936,7 @@ export class LineOpsBot {
       const t = s.tasks.find(x => x.id === w.currentTaskId);
       return `${STATUS_TEXT[w.status]?.slice(0, 2) || '•'} ${esc(w.name)} → ${esc(stand(t?.standLabel))}`;
     });
-    const tg = [...this.chats.values()].filter(c => c.kind === 'WORKER').length;
+    const tg = [...this.chats.values()].filter(c => c.kind === 'WORKER' && c.room === chat.room).length;
     return this.#send(chat.chatId,
       `👷 <b>Смена · ${s.workers.length} чел.</b>\n` +
       ['B1', 'B2', 'A'].map(c => `${CATEGORY_PLURAL[c]}: свободны <b>${by[c].free}</b>, заняты ${by[c].busy}`).join('\n') +
@@ -833,8 +944,9 @@ export class LineOpsBot {
       (busy.length ? `\n\n<b>На вызовах</b>\n${busy.join('\n')}` : ''));
   }
 
-  #standPicker(chatId, messageId) {
-    const stands = this.hub.engine.getStands();
+  #standPicker(chat, messageId) {
+    const { chatId } = chat;
+    const stands = this.#host(chat).engine.getStands();
     const rows = [];
     for (let i = 0; i < stands.length; i += 4) rows.push(stands.slice(i, i + 4).map(st => ({ text: st.label, callback_data: `ns:${st.id}` })));
     const text = '➕ <b>Новый вызов</b>\nШаг 1 из 2 — стоянка:';
@@ -846,15 +958,15 @@ export class LineOpsBot {
   async #leadCallback(chat, cq, data, answer) {
     const { chatId } = chat;
     const mid = cq.message?.message_id;
-    const s = this.hub.engine.getState();
+    const s = this.#host(chat).engine.getState();
     const who = this.#who(chat);
     const sep = data.indexOf(':');
     const op = sep < 0 ? data : data.slice(0, sep);
     const arg = sep < 0 ? '' : data.slice(sep + 1);
 
-    if (op === 'new') { await answer(); return this.#enqueue(chatId, () => this.#standPicker(chatId)); }
+    if (op === 'new') { await answer(); return this.#enqueue(chatId, () => this.#standPicker(chat)); }
     if (op === 'ns') {
-      const st = this.hub.engine.getStands().find(x => x.id === arg);
+      const st = this.#host(chat).engine.getStands().find(x => x.id === arg);
       if (!st) return answer('Нет такой стоянки', true);
       await answer();
       return this.#edit(chatId, mid, {
@@ -865,13 +977,13 @@ export class LineOpsBot {
         ] }
       });
     }
-    if (op === 'nb') { await answer(); return this.#standPicker(chatId, mid); }
+    if (op === 'nb') { await answer(); return this.#standPicker(chat, mid); }
     if (op === 'nd') {
       const [standId, defectId] = arg.split('|');
-      const st = this.hub.engine.getStands().find(x => x.id === standId);
+      const st = this.#host(chat).engine.getStands().find(x => x.id === standId);
       const task = st && this.lib.buildCallTask({ id: `TG-${this.now().toString(36)}-${Math.floor(Math.random() * 1e4)}`, stand: st, defectId });
       if (!task) return answer('Не получилось собрать вызов', true);
-      const err = this.hub.execute(who, { type: 'CREATE_CALL', task });
+      const err = this.#host(chat).execute(who, { type: 'CREATE_CALL', task });
       if (err) return answer(`Вызов не создан: ${err}`, true);
       chat.watch.set(task.id, { reported: false });
       chat.leadSeen?.tasks.add(task.id);
@@ -879,7 +991,7 @@ export class LineOpsBot {
       return this.#edit(chatId, mid, { text: `✅ <b>Вызов создан</b> · стоянка ${esc(st.label)}\n${esc(task.defectLabel)} · ${PRIORITY_TEXT[task.priority]}\nСистема подбирает бригаду — сообщу, кого назначила.` });
     }
     if (op === 'sc') {
-      const err = this.hub.execute(who, { type: 'RUN_SCENARIO', scenarioId: arg });
+      const err = this.#host(chat).execute(who, { type: 'RUN_SCENARIO', scenarioId: arg });
       await answer(err ? 'Не запустился' : `▶️ ${this.lib.SCENARIO_NAMES[arg] || arg}`);
       if (!err) return this.#send(chatId, `🎬 Запущен сценарий «${esc(this.lib.SCENARIO_NAMES[arg] || arg)}». Новые вызовы и тревоги придут сюда.`);
       return;
@@ -893,10 +1005,10 @@ export class LineOpsBot {
       return this.#send(chatId, this.#taskCard(t, s), { reply_markup: this.#taskButtons(t) });
     }
     if (op === 'ta') {
-      const err = this.hub.execute(who, { type: 'PROMOTE_AOG', taskId: arg });
+      const err = this.#host(chat).execute(who, { type: 'PROMOTE_AOG', taskId: arg });
       await answer(err ? 'Не получилось' : '🔴 Вызов переведён в AOG — система перехватит ближайших');
-      const t = this.hub.engine.getState().tasks.find(x => x.id === arg);
-      if (t) return this.#edit(chatId, mid, { text: this.#taskCard(t, this.hub.engine.getState()), markup: this.#taskButtons(t) });
+      const t = this.#host(chat).engine.getState().tasks.find(x => x.id === arg);
+      if (t) return this.#edit(chatId, mid, { text: this.#taskCard(t, this.#host(chat).engine.getState()), markup: this.#taskButtons(t) });
       return;
     }
     if (op === 'tx') {
@@ -906,7 +1018,7 @@ export class LineOpsBot {
       ]] } }).catch(() => {});
     }
     if (op === 'tx!') {
-      const err = this.hub.execute(who, { type: 'CANCEL_CALL', taskId: arg });
+      const err = this.#host(chat).execute(who, { type: 'CANCEL_CALL', taskId: arg });
       await answer(err ? 'Не получилось' : 'Вызов отменён');
       if (!err) return this.#edit(chatId, mid, { text: `${cq.message?.text ? esc(cq.message.text.split('\n')[0]) : 'Вызов'}\n\n✖ <b>Отменён</b>` });
       return;

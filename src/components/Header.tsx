@@ -18,8 +18,10 @@ import { SCENARIOS } from './scenarioList';
 import { formatSimClock } from '../utils/time';
 import { Role, ROLE_LABEL, can, deniedReason } from '../core/roles';
 import { WEATHER_ORDER, WEATHER_PROFILES } from '../core/weather';
+import { QrCode } from './QrCode';
+import { botLink, leadStart, TELEGRAM_BOT } from '../utils/telegram';
 import {
-  Sun, Moon, Pause, Play, Users, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, ShieldCheck, GanttChart, CloudSun, Menu, Check
+  Sun, Moon, Pause, Play, Users, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, ShieldCheck, GanttChart, CloudSun, Menu, Check, Send, Power
 } from 'lucide-react';
 
 interface HeaderProps {
@@ -59,7 +61,13 @@ interface HeaderProps {
   server?: {
     /** Логин вошедшего; null — вход не выполнен */
     user: string | null;
-    status: 'connecting' | 'open' | 'closed' | 'denied' | null;
+    status: 'connecting' | 'open' | 'closed' | 'denied' | 'room_closed' | null;
+    /** Код своей смены на сервере (K7Q2); null — работаем в этой вкладке */
+    room?: string | null;
+    /** Почему смену начать не удалось */
+    roomError?: string | null;
+    /** Завершить смену: итоги в бот, всех отвязать, начать новую */
+    onEndShift?: () => void;
     /** Тестовый стенд: вход без пароля, роль переключается входом под другой учётной записью */
     openStand?: boolean;
     /** Смена уже ведётся в другой диспетчерской */
@@ -105,6 +113,9 @@ export const Header: React.FC<HeaderProps> = ({
   const [isScenarioOpen, setIsScenarioOpen] = useState(false);
   const scenarioRef = useRef<HTMLDivElement>(null);
   const [isMoreOpen, setIsMoreOpen] = useState(false);
+  const [leadQrOpen, setLeadQrOpen] = useState(false);
+  const [confirmEnd, setConfirmEnd] = useState(false);
+  useEffect(() => { if (!isMoreOpen) { setLeadQrOpen(false); setConfirmEnd(false); } }, [isMoreOpen]);
   const moreRef = useRef<HTMLDivElement>(null);
 
   // Выпадающие меню закрываются кликом вне них
@@ -272,18 +283,18 @@ export const Header: React.FC<HeaderProps> = ({
               title={server.notHost
                 ? 'Смена уже ведётся в другой диспетчерской: вызовы отсюда на телефоны не уходят'
                 : server.openStand
-                  ? 'Карта показывает смену на сервере — ту же, что видят бот и телефоны инженеров. Нажмите, чтобы работать отдельно в этой вкладке'
+                  ? `Своя смена этой вкладки на сервере${server.room ? ` (${server.room})` : ''} — её же видят бот и телефоны инженеров. Нажмите, чтобы работать отдельно, без сервера`
                   : 'Подключено к серверу: вызовы уходят на телефоны инженеров. Нажмите, чтобы выйти'}
             >
               <span
                 className="inline-block w-2 h-2 rounded-full"
                 style={{ background: server.notHost ? 'var(--warn)' : server.status === 'open' ? 'var(--ok)' : 'var(--text-3)' }}
               />
-              <span className="hidden min-[1280px]:inline">{server.openStand ? 'Смена на сервере' : server.user}{server.notHost ? ' · ведёт другая' : server.status === 'open' ? '' : ' · нет связи'}</span>
+              <span className="hidden min-[1280px]:inline">{server.room ? <>Смена <span className="num font-semibold">{server.room}</span></> : server.openStand ? 'Смена на сервере' : server.user}{server.notHost ? ' · ведёт другая' : server.status === 'open' ? '' : ' · нет связи'}</span>
             </button>
           ) : (
-            <button className="ui-btn" onClick={server.onLoginClick} title="Войти на сервер: роли, журнал смены, вызовы на телефоны инженеров">
-              Войти
+            <button className="ui-btn" onClick={server.onLoginClick} title={server.roomError || 'Войти на сервер: роли, журнал смены, вызовы на телефоны инженеров'}>
+              {server.roomError ? 'Мест нет' : 'Войти'}
             </button>
           )
         )}
@@ -293,7 +304,7 @@ export const Header: React.FC<HeaderProps> = ({
           title="Телефон инженера: уведомление о вызове, маршрут, подтверждение выезда"
         >
           <Smartphone className="w-4 h-4" />
-          <span className="hidden min-[1280px]:inline">Телефон инженера</span>
+          <span className="hidden min-[1280px]:inline">Телефон</span>
           {pendingNotifications > 0 && (
             <span className="num absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold text-white flex items-center justify-center" style={{ background: 'var(--danger)' }}>
               {pendingNotifications}
@@ -340,10 +351,47 @@ export const Header: React.FC<HeaderProps> = ({
                   <span className="flex-1">{metarBusy ? 'Загружаю погоду…' : 'Настоящая погода в Шереметьево'}</span>
                 </button>
               )}
+              {server?.room && (
+                <>
+                  <button className={menuItem} onClick={() => setLeadQrOpen(v => !v)} aria-expanded={leadQrOpen}>
+                    <Send className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
+                    <span className="flex-1">Бот начальника смены</span>
+                    <span className="num" style={{ color: 'var(--text-3)' }}>QR</span>
+                  </button>
+                  {leadQrOpen && (
+                    <div className="mx-2.5 my-1.5 p-2.5 rounded-lg flex gap-3 items-center" style={{ background: 'var(--surface-2)' }}>
+                      <QrCode value={botLink(leadStart(server.room))} size={104} title="Бот начальника смены" />
+                      <div className="text-[12px] leading-snug" style={{ color: 'var(--text-2)' }}>
+                        Отсканируйте — @{TELEGRAM_BOT} откроется пультом начальника смены <span className="num font-semibold">{server.room}</span>: сводка, вызовы, AOG, новый вызов.
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
               <button className={menuItem} onClick={onToggleTheme}>
                 {theme === 'dark' ? <Sun className="w-4 h-4" style={{ color: 'var(--text-3)' }} /> : <Moon className="w-4 h-4" style={{ color: 'var(--text-3)' }} />}
                 <span className="flex-1">{theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}</span>
               </button>
+
+              {server?.onEndShift && (
+                confirmEnd ? (
+                  <div className="mx-2.5 my-1.5 p-2.5 rounded-lg space-y-2" style={{ background: 'var(--surface-2)' }}>
+                    <div className="text-[12px] leading-snug" style={{ color: 'var(--text-2)' }}>
+                      Смена <span className="num font-semibold">{server.room}</span> закроется: всем в боте придут итоги, их ID перестанут действовать. Начнётся новая смена с новыми QR.
+                    </div>
+                    <div className="flex gap-2">
+                      <button className="ui-btn ui-btn-sm ui-btn-danger flex-1" onClick={() => { server.onEndShift?.(); setIsMoreOpen(false); }}>Завершить</button>
+                      <button className="ui-btn ui-btn-sm flex-1" onClick={() => setConfirmEnd(false)}>Отмена</button>
+                    </div>
+                  </div>
+                ) : (
+                  <button className={menuItem} onClick={() => setConfirmEnd(true)}>
+                    <Power className="w-4 h-4" style={{ color: 'var(--danger)' }} />
+                    <span className="flex-1">Завершить смену</span>
+                    <span className="num" style={{ color: 'var(--text-3)' }}>{server.room}</span>
+                  </button>
+                )
+              )}
 
               <div className="my-1.5 h-px" style={{ background: 'var(--border)' }} />
               <div className="ui-label px-2.5 pt-1 pb-1">

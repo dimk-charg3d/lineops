@@ -19,7 +19,7 @@ import { SVO_FACILITIES } from '../constants';
 import { X, Smartphone, Copy, Check, Send, ChevronDown, Phone } from 'lucide-react';
 import { CATEGORY_NAME, VEHICLE_LABEL, WORKER_STATUS } from '../utils/workerStatus';
 import { phoneFor, telHref } from '../utils/contact';
-import { botLink, TELEGRAM_BOT } from '../utils/telegram';
+import { botLink, externalWorkerId, TELEGRAM_BOT, workerStart } from '../utils/telegram';
 import { formatSimClock } from '../utils/time';
 import { SIM_TODAY } from '../core/qualification';
 import { RoutePreview, remainingRoute } from './EngineerFeed';
@@ -38,6 +38,8 @@ interface WorkerCardProps {
   notifications?: CrewNotification[];
   simClockSec?: number;
   onOpenPhone?: (workerId: string) => void;
+  /** Код смены на сервере: ID и QR действуют только в ней; null — смена в этой вкладке, бота нет */
+  shiftRoom?: string | null;
 }
 
 const CATEGORY: { code: CategoryCode; name: string; category: Worker['category'] }[] = [
@@ -95,7 +97,8 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
   tasks = [],
   notifications = [],
   simClockSec = 0,
-  onOpenPhone
+  onOpenPhone,
+  shiftRoom = null
 }) => {
   const availableFacilities = useMemo(() => (facilities && facilities.length > 0 ? facilities : SVO_FACILITIES), [facilities]);
 
@@ -127,7 +130,8 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
   const route = routeStages(worker, task, note, simClockSec);
   const liveRoute = worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE' ? remainingRoute(worker) : null;
   const waypoints = liveRoute ?? note?.waypoints ?? null;
-  const link = botLink(worker.id);
+  const shiftId = shiftRoom ? externalWorkerId(shiftRoom, worker.id) : null;
+  const link = shiftRoom ? botLink(workerStart(shiftRoom, worker.id)) : null;
   const phone = phoneFor(worker.id);
   const standOf = (label?: string) => (label || '').replace(/^Стоянка\s*/i, '');
 
@@ -145,7 +149,7 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
   };
 
   const copyId = () => {
-    navigator.clipboard?.writeText(worker.id).then(() => setCopied(true), () => {});
+    navigator.clipboard?.writeText(shiftId ?? worker.id).then(() => setCopied(true), () => {});
   };
 
   return (
@@ -176,9 +180,9 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
 
         <dl className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[12px]">
           <div className="ui-card px-2.5 py-2">
-            <dt style={{ color: 'var(--text-3)' }}>ID для входа</dt>
+            <dt style={{ color: 'var(--text-3)' }}>{shiftId ? 'ID в смене' : 'Табельный'}</dt>
             <dd className="num font-semibold flex items-center gap-1">
-              <span className="truncate">{worker.id}</span>
+              <span className="truncate">{shiftId ?? worker.id}</span>
               <button type="button" onClick={copyId} title="Скопировать" aria-label="Скопировать ID" style={{ color: 'var(--text-3)' }}>
                 {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
               </button>
@@ -227,23 +231,30 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
         </section>
 
         {/* Telegram */}
-        <section className="ui-card p-3 flex gap-3.5 items-center">
-          <QrCode value={link} size={132} title={`Вход в бота: ${worker.name}`} />
-          <div className="min-w-0 space-y-1.5">
-            <div className="text-[14px] font-semibold flex items-center gap-1.5"><Send className="w-4 h-4" style={{ color: 'var(--accent-text)' }} /> Бот в Telegram</div>
-            <div className="text-[12.5px] leading-snug" style={{ color: 'var(--text-2)' }}>
-              Наведите камеру телефона — бот @{TELEGRAM_BOT} откроется и сразу узнает сотрудника.
-              Вызовы, маршрут и тревога AOG будут приходить туда.
+        {link && shiftId ? (
+          <section className="ui-card p-3 flex gap-3.5 items-center">
+            <QrCode value={link} size={132} title={`Вход в бота: ${worker.name}`} />
+            <div className="min-w-0 space-y-1.5">
+              <div className="text-[14px] font-semibold flex items-center gap-1.5"><Send className="w-4 h-4" style={{ color: 'var(--accent-text)' }} /> Бот в Telegram</div>
+              <div className="text-[12.5px] leading-snug" style={{ color: 'var(--text-2)' }}>
+                Наведите камеру телефона — бот @{TELEGRAM_BOT} откроется и сразу узнает сотрудника смены <span className="num font-semibold">{shiftRoom}</span>.
+                Вызовы, маршрут и тревога AOG будут приходить туда.
+              </div>
+              <div className="text-[12px]" style={{ color: 'var(--text-3)' }}>
+                Или напишите боту ID: <span className="num font-semibold" style={{ color: 'var(--text)' }}>{shiftId}</span> · действует, пока идёт эта смена
+              </div>
+              <div className="flex gap-2 pt-0.5">
+                <a className="ui-btn ui-btn-sm" href={link} target="_blank" rel="noreferrer">Открыть бота</a>
+                <a className="ui-btn ui-btn-sm num" href={telHref(phone)} title="Служебный номер"><Phone className="w-3.5 h-3.5" />{phone}</a>
+              </div>
             </div>
-            <div className="text-[12px]" style={{ color: 'var(--text-3)' }}>
-              Или напишите боту ID: <span className="num font-semibold" style={{ color: 'var(--text)' }}>{worker.id}</span>
-            </div>
-            <div className="flex gap-2 pt-0.5">
-              <a className="ui-btn ui-btn-sm" href={link} target="_blank" rel="noreferrer">Открыть бота</a>
-              <a className="ui-btn ui-btn-sm num" href={telHref(phone)} title="Служебный номер"><Phone className="w-3.5 h-3.5" />{phone}</a>
-            </div>
-          </div>
-        </section>
+          </section>
+        ) : (
+          <section className="ui-card p-3 text-[12.5px] leading-snug flex items-start gap-2" style={{ color: 'var(--text-3)' }}>
+            <Send className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>Бот в Telegram работает со сменой на сервере. Сейчас смена идёт только в этой вкладке — QR для входа появится, когда диспетчерская подключится к серверу.</span>
+          </section>
+        )}
 
         {/* Допуски */}
         <details className="text-[12.5px]">

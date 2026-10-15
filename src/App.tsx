@@ -20,6 +20,13 @@ import { SVO_STANDS, DEFAULT_CUSTOM_ELEMENTS, DEFAULT_CUSTOM_CONNECTIONS } from 
 import { useSimulationEngine } from './hooks';
 import { useEngineerBridge } from './hooks/useEngineerBridge';
 import { useServerAuth } from './hooks/useServerAuth';
+
+/** Почему сервер закрыл смену — словами для диспетчера */
+const SHIFT_CLOSE_TEXT: Record<string, string> = {
+  closed_by_desk: 'вы её завершили',
+  idle: 'диспетчерская долго была закрыта',
+  evicted: 'место понадобилось новой смене'
+};
 import { useRemoteShift } from './hooks/useRemoteShift';
 import { requestMetarWeather } from './services/serverLink';
 import { ServerLoginModal } from './components/ServerLoginModal';
@@ -68,7 +75,7 @@ export function App() {
   roleRef.current = role;
   const handleRoleChange = (next: Role) => {
     // Открытый стенд: роль — это вход на сервер под другой учётной записью
-    if (serverAuth.health?.openStand && serverAuth.session) { serverAuth.switchRole(next); return; }
+    if (serverAuth.health?.openStand && serverAuth.session?.room) { serverAuth.switchRole(next); return; }
     setRole(next);
     try { localStorage.setItem('lineops.role', next); } catch { /* режим без хранилища */ }
     if (!can(next, 'CONFIGURE_SHIFT')) setIsShiftModalOpen(false);
@@ -167,11 +174,27 @@ export function App() {
   // Приложение инженера (#/engineer) в соседней вкладке: снимок наружу, ответы внутрь
   const bridge = useEngineerBridge({ workers, tasks, notifications: crewNotifications, simClockSec, onRespond: respondToNotification, onWithdraw: withdrawFromCall });
 
-  // Открытый стенд: сохранённый вход устарел (базу сервера пересоздали) — войти заново
+  // Смена на сервере закрыта (кнопкой, по простою, вытеснена) или вход устарел:
+  // забыть её — на открытом стенде новая начнётся сама — и сказать диспетчеру
+  const closedNotice = useRef<{ room?: string; reason: string | null } | null>(null);
   useEffect(() => {
-    if (remoteShift.status === 'denied' && serverAuth.health?.openStand) serverAuth.switchRole(role);
+    if (remoteShift.status !== 'room_closed' && remoteShift.status !== 'denied') return;
+    // Завершили кнопкой — сообщение уже записано, не затирать
+    if (!closedNotice.current && serverAuth.session?.room) {
+      closedNotice.current = { room: serverAuth.session.room, reason: remoteShift.status === 'room_closed' ? remoteShift.closedReason : null };
+    }
+    serverAuth.dropSession();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [remoteShift.status, serverAuth.health?.openStand]);
+  }, [remoteShift.status]);
+  useEffect(() => {
+    const n = closedNotice.current;
+    const room = serverAuth.session?.room;
+    if (!n || !room || room === n.room) return;
+    closedNotice.current = null;
+    const why = n.reason ? SHIFT_CLOSE_TEXT[n.reason] ?? '' : '';
+    showNotification(n.room ? `Смена ${n.room} закрыта${why ? ` — ${why}` : ''}. Начата новая смена ${room}: люди в боте входят по новым QR.` : `Начата смена ${room}.`, 7000);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serverAuth.session?.room]);
 
   // С сервера роль приходит вместе со входом и не переключается вручную
   useEffect(() => {
@@ -385,6 +408,12 @@ export function App() {
         server={serverAuth.available ? {
           user: serverAuth.session && serverAuth.session.role !== 'ENGINEER' ? serverAuth.session.login : null,
           openStand: !!serverAuth.health?.openStand,
+          room: remote ? serverAuth.session?.room ?? null : null,
+          roomError: serverAuth.roomError,
+          onEndShift: serverAuth.session?.room ? () => {
+            closedNotice.current = { room: serverAuth.session?.room, reason: 'closed_by_desk' };
+            serverAuth.endShift();
+          } : undefined,
           status: remoteShift.status,
           notHost: false,
           onLoginClick: () => setIsLoginOpen(true),
@@ -506,6 +535,7 @@ export function App() {
           notifications={crewNotifications}
           simClockSec={simClockSec}
           onOpenPhone={openPhone}
+          shiftRoom={remote ? serverAuth.session?.room ?? null : null}
         />
       </main>
     </div>

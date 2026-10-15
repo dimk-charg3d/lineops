@@ -24,6 +24,8 @@ export interface RemoteShiftLink {
   status: LinkStatus | null;
   /** Инженеры, подключённые к серверу со своих телефонов */
   engineers: string[];
+  /** Смена закрыта на сервере: почему (closed_by_desk, idle, evicted…) */
+  closedReason: string | null;
 }
 
 export function useRemoteShift(session: Session | null): RemoteShiftLink {
@@ -32,6 +34,7 @@ export function useRemoteShift(session: Session | null): RemoteShiftLink {
   const [status, setStatus] = useState<LinkStatus | null>(null);
   const [engineers, setEngineers] = useState<string[]>([]);
   const [toast, setToast] = useState<RemoteShift['toast']>(null);
+  const [closedReason, setClosedReason] = useState<string | null>(null);
   const linkRef = useRef<ServerLink | null>(null);
   const seq = useRef(0);
   const toastSeq = useRef(0);
@@ -42,6 +45,7 @@ export function useRemoteShift(session: Session | null): RemoteShiftLink {
     setState(null);
     setStatus(null);
     setEngineers([]);
+    setClosedReason(null);
     if (!session || !isDesk) return;
     const link = new ServerLink(session, {
       onStatus: s => {
@@ -50,7 +54,9 @@ export function useRemoteShift(session: Session | null): RemoteShiftLink {
         if (s !== 'open') setState(null);
       },
       onMessage: m => {
-        if (m.t === 'state' && m.state) {
+        if (m.t === 'room_closed') {
+          setClosedReason(typeof m.reason === 'string' ? m.reason : 'closed');
+        } else if (m.t === 'state' && m.state) {
           setState(m.state as EngineState);
           setRevision(typeof m.rev === 'number' ? m.rev : r => r + 1);
         } else if (m.t === 'toast' && typeof m.message === 'string') {
@@ -79,5 +85,5 @@ export function useRemoteShift(session: Session | null): RemoteShiftLink {
     };
   }, [state, status, revision, toast]);
 
-  return { remote, status, engineers };
+  return { remote, status, engineers, closedReason };
 }
