@@ -163,6 +163,15 @@ export class ShiftHost {
     }
   }
 
+  /** Смена закрыта: всем клиентам — сообщение и отключение */
+  closeClients(reason) {
+    for (const c of [...this.clients]) {
+      c.send({ t: 'room_closed', reason });
+      c.kick?.(reason);
+      this.removeClient(c);
+    }
+  }
+
   removeClient(client) {
     if (!this.clients.delete(client)) return;
     this.store.addEvent(this.now(), client.login, 'disconnect', { role: client.role, workerId: client.workerId ?? null });

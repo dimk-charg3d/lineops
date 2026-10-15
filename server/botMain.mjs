@@ -21,7 +21,7 @@ async function pngRenderer() {
   }
 }
 
-export async function startTelegramBot({ token, hub, store, lib }) {
+export async function startTelegramBot({ token, rooms, store, lib }) {
   const api = createTelegramApi(token);
   const me = await api.call('getMe');
   await setupBotProfile(api);
@@ -29,7 +29,7 @@ export async function startTelegramBot({ token, hub, store, lib }) {
     console.warn(`[bot] стикеры: ${e.message}`);
     return null;
   });
-  const bot = new LineOpsBot({ hub, store, api, lib, renderPng: await pngRenderer(), stickers, botUsername: me.username });
+  const bot = new LineOpsBot({ rooms, store, api, lib, renderPng: await pngRenderer(), stickers, botUsername: me.username });
   bot.restore();
   const stopPolling = startPolling(api, async u => {
     // Набор стикеров создаётся от имени первого написавшего, если его ещё нет

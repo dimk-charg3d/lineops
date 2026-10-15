@@ -1,0 +1,146 @@
+/**
+ * Смены-комнаты: у каждой вкладки диспетчерской своя симуляция со своим
+ * кодом, своими людьми и своим журналом. Ядра изолированы (ShiftEngine.enter),
+ * поэтому смены живут в одном процессе и не мешают друг другу.
+ *
+ * Жизненный цикл: create → (работа) → close(reason). Закрывается:
+ *   — по кнопке «Завершить смену» (closed_by_desk);
+ *   — без открытой диспетчерской дольше idleMs (idle);
+ *   — когда нужна новая смена, а мест нет: вытесняется самая давно брошенная (evicted).
+ * При закрытии слушатели (бот) получают смену ещё живой — чтобы подвести
+ * итоги, — затем клиенты отключаются, снимки удаляются, в журнале остаётся запись.
+ * После перезапуска сервера открытые смены поднимаются из снимков.
+ */
+import { ShiftHost } from './host.mjs';
+import { newRoomCode } from './ids.mjs';
+
+export const CLOSE_REASON_TEXT = {
+  closed_by_desk: 'диспетчер завершил смену',
+  idle: 'диспетчерская давно закрыта',
+  evicted: 'место понадобилось новой смене',
+  shutdown: 'сервер остановлен'
+};
+
+export class RoomManager {
+  /**
+   * @param {{
+   *   store: any, createEngine: () => any, restoreEngine: (s: any) => any,
+   *   now?: () => number, publishMs?: number, snapshotMs?: number,
+   *   maxRooms?: number, idleMs?: number
+   * }} opts
+   */
+  constructor({ store, createEngine, restoreEngine, now = Date.now, publishMs, snapshotMs, maxRooms = 5, idleMs = 30 * 60_000 }) {
+    this.store = store;
+    this.createEngine = createEngine;
+    this.restoreEngine = restoreEngine;
+    this.now = now;
+    this.hostOpts = { publishMs, snapshotMs };
+    this.maxRooms = maxRooms;
+    this.idleMs = idleMs;
+    /** @type {Map<string, { code: string, host: ShiftHost, createdAt: number, lastDeskAt: number }>} */
+    this.rooms = new Map();
+    this.closeListeners = new Set();
+    this.openListeners = new Set();
+    this.running = false;
+    this.sweepTimer = null;
+  }
+
+  onClose(fn) { this.closeListeners.add(fn); return () => this.closeListeners.delete(fn); }
+  onOpen(fn) { this.openListeners.add(fn); return () => this.openListeners.delete(fn); }
+
+  #host(code) {
+    return new ShiftHost({ store: this.store.scope(code), createEngine: this.createEngine, restoreEngine: this.restoreEngine, now: this.now, ...this.hostOpts });
+  }
+
+  /** Поднять открытые смены после перезапуска */
+  restoreAll() {
+    for (const r of this.store.openRooms()) {
+      if (this.rooms.has(r.code)) continue;
+      // Время простоя считается заново: пока сервер лежал, диспетчер не мог вернуться
+      const room = { code: r.code, host: this.#host(r.code), createdAt: r.createdAt, lastDeskAt: this.now() };
+      this.rooms.set(r.code, room);
+    }
+  }
+
+  get(code) {
+    return code ? this.rooms.get(String(code).toUpperCase()) ?? null : null;
+  }
+
+  list() { return [...this.rooms.values()]; }
+
+  /** Диспетчерских (веб) в смене: бот начальника смену живой не держит */
+  deskCount(room) {
+    return [...room.host.clients].filter(c => (c.role === 'DISPATCHER' || c.role === 'SHIFT_LEAD') && !String(c.login).startsWith('tg:')).length;
+  }
+
+  /** Новая смена; null — мест нет и вытеснить некого */
+  create() {
+    if (this.rooms.size >= this.maxRooms) {
+      const idle = this.list().filter(r => this.deskCount(r) === 0).sort((a, b) => a.lastDeskAt - b.lastDeskAt)[0];
+      if (!idle) return null;
+      this.close(idle.code, 'evicted');
+    }
+    const code = newRoomCode(new Set([...this.rooms.keys(), ...this.store.openRooms().map(r => r.code)]));
+    const ts = this.now();
+    this.store.createRoom(code, ts);
+    this.store.addEvent(ts, 'system', 'room_opened', {}, code);
+    const room = { code, host: this.#host(code), createdAt: ts, lastDeskAt: ts };
+    this.rooms.set(code, room);
+    if (this.running) room.host.start();
+    for (const fn of this.openListeners) fn(room);
+    return room;
+  }
+
+  /** Закрыть смену: итоги слушателям, отключение клиентов, удаление снимков */
+  close(code, reason) {
+    const room = this.get(code);
+    if (!room) return false;
+    for (const fn of this.closeListeners) {
+      try { fn(room, reason); } catch (e) { console.warn('[rooms]', e); }
+    }
+    room.host.closeClients(reason);
+    for (const t of room.host.timers) clearInterval(t);
+    room.host.timers = [];
+    this.rooms.delete(room.code);
+    const ts = this.now();
+    this.store.addEvent(ts, 'system', 'room_closed', { reason, simSec: Math.round(room.host.engine.getState().simClockSec) }, room.code);
+    this.store.closeRoom(room.code, ts, reason);
+    return true;
+  }
+
+  /** Простой: диспетчерская открыта — смена жива; нет дольше idleMs — закрыть */
+  sweep() {
+    const now = this.now();
+    for (const room of this.list()) {
+      if (this.deskCount(room) > 0) {
+        if (now - room.lastDeskAt > 60_000) this.store.touchRoom(room.code, now);
+        room.lastDeskAt = now;
+      } else if (now - room.lastDeskAt > this.idleMs) {
+        this.close(room.code, 'idle');
+      }
+    }
+  }
+
+  start(tickMs = 100, sweepMs = 30_000) {
+    this.running = true;
+    for (const r of this.rooms.values()) r.host.start(tickMs);
+    this.sweepTimer = setInterval(() => this.sweep(), sweepMs);
+  }
+
+  /** Остановка сервера: смены сохраняются снимком и остаются открытыми */
+  stop() {
+    this.running = false;
+    if (this.sweepTimer) clearInterval(this.sweepTimer);
+    for (const r of this.rooms.values()) r.host.stop();
+  }
+
+  health() {
+    let engineers = 0, desks = 0;
+    for (const r of this.rooms.values()) {
+      const h = r.host.health();
+      engineers += h.engineers;
+      desks += h.desks;
+    }
+    return { rooms: this.rooms.size, maxRooms: this.maxRooms, engineers, desks };
+  }
+}
