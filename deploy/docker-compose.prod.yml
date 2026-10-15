@@ -11,6 +11,9 @@
 #   LINEOPS_IMAGES               ghcr.io/<владелец>, по умолчанию ghcr.io/dimk-charg3d
 #   LINEOPS_BIND, LINEOPS_PORT   куда слушает сайт (за внешним nginx: 127.0.0.1:8091)
 #   LINEOPS_ENGINEER_PIN, LINEOPS_DISPATCHER_PASSWORD, LINEOPS_CHIEF_PASSWORD
+#   LINEOPS_OPEN_STAND=1         тестовый стенд: у каждой вкладки своя смена без пароля
+#   LINEOPS_TELEGRAM_TOKEN       бот Telegram (тот же токен нельзя опрашивать с двух машин сразу)
+#   LINEOPS_TELEGRAM_OWNER       владелец стикерпака (числовой ID в Telegram)
 name: lineops
 
 services:
@@ -22,6 +25,9 @@ services:
       LINEOPS_ENGINEER_PIN: "${LINEOPS_ENGINEER_PIN:-}"
       LINEOPS_DISPATCHER_PASSWORD: "${LINEOPS_DISPATCHER_PASSWORD:-}"
       LINEOPS_CHIEF_PASSWORD: "${LINEOPS_CHIEF_PASSWORD:-}"
+      LINEOPS_OPEN_STAND: "${LINEOPS_OPEN_STAND:-}"
+      LINEOPS_TELEGRAM_TOKEN: "${LINEOPS_TELEGRAM_TOKEN:-}"
+      LINEOPS_TELEGRAM_OWNER: "${LINEOPS_TELEGRAM_OWNER:-}"
     volumes:
       - lineops_data:/data
     healthcheck:
@@ -30,7 +36,8 @@ services:
       timeout: 3s
       retries: 3
       start_period: 10s
-    mem_limit: 128m
+    # До 5 смен одновременно и картинки маршрутов для бота
+    mem_limit: 256m
     cpus: 0.5
     read_only: true
     security_opt:
