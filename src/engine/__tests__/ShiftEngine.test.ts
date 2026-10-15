@@ -257,3 +257,96 @@ describe('ядро смены: плавное движение', () => {
     expect(maxJump).toBeLessThan(0.4);
   });
 });
+
+describe('ядро смены: отказ после подтверждения', () => {
+  beforeEach(() => { vi.spyOn(Math, 'random').mockImplementation(mulberry(13)); });
+  afterEach(() => { vi.restoreAllMocks(); resetWeatherOverrides(); });
+
+  it('трое едут, один отказывается — двое продолжают, его место занимает ближайший подходящий', () => {
+    const { engine, events, run } = makeEngine();
+    engine.dispatch({ type: 'RUN_SCENARIO', scenarioId: 'standard' });
+    // 400 мс задержки сценария + автоподтверждение
+    expect(runUntil(run, () => {
+      const t = engine.getState().tasks[0];
+      return !!t && t.status === 'DISPATCHED' && t.crew.length === 3 &&
+        engine.getState().notifications.filter(n => n.taskId === t.id && n.status === 'ACCEPTED').length === 3;
+    }, 60)).toBe(true);
+    run(1);
+    const before = engine.getState();
+    const task = before.tasks[0];
+    const quitter = task.crew.find(m => m.categoryCode === 'B1')!;
+    const stayers = task.crew.filter(m => m.workerId !== quitter.workerId).map(m => m.workerId);
+    const stayerPos = new Map(stayers.map(id => [id, before.workers.find(w => w.id === id)!]));
+    const n = before.notifications.find(x => x.taskId === task.id && x.workerId === quitter.workerId)!;
+
+    engine.dispatch({ type: 'WITHDRAW', notificationId: n.id, reason: 'поломка машины' });
+    const after = engine.getState();
+    const t = after.tasks.find(x => x.id === task.id)!;
+
+    // Заявка не пересобиралась: остальные на месте, в пути, их уведомления «принято»
+    expect(t.status).toBe('DISPATCHED');
+    for (const id of stayers) {
+      expect(t.crew.some(m => m.workerId === id)).toBe(true);
+      const w = after.workers.find(x => x.id === id)!;
+      expect(w.pathWaypoints).toEqual(stayerPos.get(id)!.pathWaypoints);
+      expect(after.notifications.find(x => x.taskId === task.id && x.workerId === id)!.status).toBe('ACCEPTED');
+    }
+    // Отказавшийся снят, выбыл из подбора, причина сохранена
+    expect(t.crew.some(m => m.workerId === quitter.workerId)).toBe(false);
+    const q = after.workers.find(w => w.id === quitter.workerId)!;
+    expect(q.currentTaskId).toBeUndefined();
+    expect(q.unavailableUntilSimSec).toBeGreaterThan(after.simClockSec);
+    expect(after.notifications.find(x => x.id === n.id)).toMatchObject({ status: 'DECLINED', closeReason: 'отказ после подтверждения: поломка машины' });
+    expect(t.removedWorkers?.some(r => r.workerId === quitter.workerId)).toBe(true);
+
+    // Замена — B1 и ближайший из свободных B1
+    const newcomer = t.crew.find(m => !stayers.includes(m.workerId))!;
+    expect(newcomer.categoryCode).toBe('B1');
+    const freeB1 = before.workers.filter(w => w.categoryCode === 'B1' && w.id !== quitter.workerId &&
+      (w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING') && !stayers.includes(w.id));
+    expect(freeB1.some(w => w.id === newcomer.workerId)).toBe(true);
+    expect(after.workers.find(w => w.id === newcomer.workerId)!.status).toBe('IN_TRANSIT');
+    expect(events.some(e => e.type === 'toast' && e.message.includes('Его место занял'))).toBe(true);
+
+    // Новому сразу уходит уведомление
+    run(1);
+    expect(engine.getState().notifications.some(x => x.taskId === task.id && x.workerId === newcomer.workerId)).toBe(true);
+  });
+
+  it('до подтверждения «отказ после подтверждения» не применяется', () => {
+    const { engine } = makeEngine();
+    engine.dispatch({ type: 'RUN_SCENARIO', scenarioId: 'aogDefect' });
+    const task = engine.getState().tasks[0];
+    engine.dispatch({ type: 'SET_MANUAL_ACK', workerIds: task.crew.map(m => m.workerId) });
+    const { run } = { run: (s: number) => { for (let i = 0; i < s * 4; i++) engine.advance(0.25); } };
+    run(1);
+    const n = engine.getState().notifications.find(x => x.taskId === task.id)!;
+    expect(n.status).toBe('SENT');
+    engine.dispatch({ type: 'WITHDRAW', notificationId: n.id });
+    expect(engine.getState().tasks[0].crew.map(m => m.workerId)).toEqual(task.crew.map(m => m.workerId));
+  });
+});
+
+describe('ядро смены: отказ на слоте линейного техника', () => {
+  beforeEach(() => { vi.spyOn(Math, 'random').mockImplementation(mulberry(13)); });
+  afterEach(() => { vi.restoreAllMocks(); resetWeatherOverrides(); });
+
+  it('вместо техника A встаёт техник A, а не дефицитный B1, если A успевает в регламент', () => {
+    const { engine, run } = makeEngine();
+    engine.dispatch({ type: 'RUN_SCENARIO', scenarioId: 'standard' });
+    expect(runUntil(run, () => {
+      const t = engine.getState().tasks[0];
+      return !!t && t.crew.length === 3 && engine.getState().notifications.filter(n => n.taskId === t.id && n.status === 'ACCEPTED').length === 3;
+    }, 60)).toBe(true);
+    engine.dispatch({ type: 'SET_PAUSED', paused: true });
+    const st = engine.getState();
+    const task = st.tasks[0];
+    const tech = task.crew.find(m => m.categoryCode === 'A')!;
+    const n = st.notifications.find(x => x.taskId === task.id && x.workerId === tech.workerId)!;
+    engine.dispatch({ type: 'WITHDRAW', notificationId: n.id });
+    const t = engine.getState().tasks[0];
+    const newcomer = t.crew.find(m => !task.crew.some(x => x.workerId === m.workerId))!;
+    expect(newcomer.categoryCode).toBe('A');
+    expect(newcomer.etaMinutes).toBeLessThanOrEqual(15);
+  });
+});
