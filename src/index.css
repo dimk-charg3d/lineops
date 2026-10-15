@@ -29,6 +29,14 @@
   --danger: #d2342f;
   --danger-soft: rgba(210, 52, 47, 0.11);
   --shadow: 0 8px 28px rgba(15, 23, 42, 0.12);
+  /* Состояния сотрудников — те же, что на карте (constants/mapPalette.ts) */
+  --st-free: #16a34a;
+  --st-await: #ca8a04;
+  --st-transit: #0284c7;
+  --st-work: #7c3aed;
+  --st-aog: #dc2626;
+  --st-return: #64748b;
+  --st-parts: #c026d3;
 }
 
 .dark {
@@ -51,6 +59,13 @@
   --danger: #f2605c;
   --danger-soft: rgba(242, 96, 92, 0.14);
   --shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+  --st-free: #22c55e;
+  --st-await: #facc15;
+  --st-transit: #38bdf8;
+  --st-work: #a78bfa;
+  --st-aog: #ef4444;
+  --st-return: #94a3b8;
+  --st-parts: #e879f9;
 }
 
 @layer base {
