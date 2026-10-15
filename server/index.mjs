@@ -5,6 +5,8 @@
  *   LINEOPS_DB                файл SQLite (./data/lineops.db)
  *   LINEOPS_ENGINEER_PIN      PIN смены для входа инженеров
  *   LINEOPS_DISPATCHER_PASSWORD, LINEOPS_CHIEF_PASSWORD   пароли учётных записей
+ *   LINEOPS_OPEN_STAND        1 — тестовый стенд: диспетчерская входит без пароля и сайт
+ *                             сразу показывает смену сервера (по умолчанию: да, кроме production)
  *   LINEOPS_TELEGRAM_TOKEN    токен бота Telegram (@BotFather); без него бот не запускается
  *
  * Без явных паролей: в разработке «demo» с предупреждением, при NODE_ENV=production
@@ -80,9 +82,13 @@ else {
   if (created) console.warn(`[lineops] PIN инженеров сгенерирован: ${pin} (задайте LINEOPS_ENGINEER_PIN, чтобы выбрать свой)`);
 }
 
+const openStand = process.env.LINEOPS_OPEN_STAND ? process.env.LINEOPS_OPEN_STAND === '1' : !production;
+if (openStand) console.warn('[lineops] открытый стенд: диспетчерская и начальник смены входят без пароля');
+
 const app = createApp({
   store,
   engineerPin: pin,
+  openStand,
   createEngine: () => new ShiftEngine(),
   restoreEngine: snap => ShiftEngine.restore(snap),
   parseMetar: parseMetarWeather
