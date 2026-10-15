@@ -7,7 +7,8 @@
  *   2. Время: пуск/пауза, скорость, часы смены.
  *   3. Что проверяем: предзагруженные сценарии, снегопад.
  *   4. Что происходит: вызовы в работе, в очереди, доля прибытий ≤ 15 минут.
- *   5. Инструменты: телефон инженера, контрольные тесты и аналитика, смена.
+ *   5. Телефон инженера и меню «Ещё»: состав смены, график, проверка
+ *      алгоритма, погода METAR, тема и роль — то, что нужно не каждую минуту.
  * ============================================================================
  */
 
@@ -18,7 +19,7 @@ import { formatSimClock } from '../utils/time';
 import { Role, ROLE_LABEL, can, deniedReason } from '../core/roles';
 import { WEATHER_ORDER, WEATHER_PROFILES } from '../core/weather';
 import {
-  Sun, Moon, Pause, Play, Users, ChevronDown, BarChart3, PencilRuler, Snowflake, Smartphone, ListChecks, ShieldCheck, GanttChart, CloudSun
+  Sun, Moon, Pause, Play, Users, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, ShieldCheck, GanttChart, CloudSun, Menu, Check
 } from 'lucide-react';
 
 interface HeaderProps {
@@ -101,16 +102,21 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const [isScenarioOpen, setIsScenarioOpen] = useState(false);
   const scenarioRef = useRef<HTMLDivElement>(null);
+  const [isMoreOpen, setIsMoreOpen] = useState(false);
+  const moreRef = useRef<HTMLDivElement>(null);
 
-  // Меню сценариев закрывается кликом вне его
+  // Выпадающие меню закрываются кликом вне них
   useEffect(() => {
-    if (!isScenarioOpen) return;
+    if (!isScenarioOpen && !isMoreOpen) return;
     const onDown = (e: MouseEvent) => {
       if (scenarioRef.current && !scenarioRef.current.contains(e.target as Node)) setIsScenarioOpen(false);
+      if (moreRef.current && !moreRef.current.contains(e.target as Node)) setIsMoreOpen(false);
     };
     window.addEventListener('mousedown', onDown);
     return () => window.removeEventListener('mousedown', onDown);
-  }, [isScenarioOpen]);
+  }, [isScenarioOpen, isMoreOpen]);
+
+  const menuItem = 'w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-[13px] cursor-pointer transition-colors hover:bg-[var(--surface-2)] disabled:opacity-50 disabled:cursor-not-allowed';
 
   const active = tasks.filter(t => t.status === 'DISPATCHED' || t.status === 'WORKING').length;
   const queued = tasks.filter(t => t.status === 'QUEUED').length;
@@ -162,7 +168,7 @@ export const Header: React.FC<HeaderProps> = ({
         >
           {isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
         </button>
-        <div className="ui-seg" aria-label="Скорость симуляции">
+        <div className="ui-seg" aria-label="Скорость симуляции" title="Скорость симуляции: во сколько раз быстрее реального времени">
           {SPEEDS.map(speed => (
             <button key={speed} data-active={simSpeed === speed} onClick={() => onSimSpeedChange(speed)} className="num" title={`Скорость ×${speed}`}>
               ×{speed}
@@ -218,17 +224,6 @@ export const Header: React.FC<HeaderProps> = ({
             {WEATHER_ORDER.map(m => <option key={m} value={m}>{WEATHER_PROFILES[m].label}</option>)}
           </select>
         </div>
-        {onMetarWeather && (
-          <button
-            className="ui-btn ui-btn-sm"
-            style={{ height: 32 }}
-            onClick={onMetarWeather}
-            disabled={metarBusy}
-            title="Взять погоду из свежей сводки METAR Шереметьево (UUEE)"
-          >
-            {metarBusy ? '…' : 'METAR'}
-          </button>
-        )}
       </div>
 
       {onToggleCoverage && (
@@ -239,14 +234,14 @@ export const Header: React.FC<HeaderProps> = ({
           aria-pressed={showCoverage}
         >
           <ShieldCheck className="w-4 h-4" style={showCoverage ? { color: 'var(--ok)' } : undefined} />
-          <span className="hidden min-[1600px]:inline">Готовность</span>
+          <span className="hidden min-[1280px]:inline">Готовность</span>
         </button>
       )}
 
       <div className="flex-1" />
 
       {/* 4. Состояние смены */}
-      <div className="hidden min-[1500px]:flex items-center gap-3 shrink-0 text-[12px]" style={{ color: 'var(--text-3)' }}>
+      <div className="hidden min-[1400px]:flex items-center gap-3 shrink-0 text-[12px]" style={{ color: 'var(--text-3)' }}>
         <div className="flex items-baseline gap-1.5" title="Вызовы, по которым бригада в пути или работает на борту">
           <span>в работе</span>
           <span className="num text-[15px] font-semibold" style={{ color: 'var(--text)' }}>{active}</span>
@@ -255,8 +250,8 @@ export const Header: React.FC<HeaderProps> = ({
           <span>в очереди</span>
           <span className="num text-[15px] font-semibold" style={{ color: queued > 0 ? 'var(--warn)' : 'var(--text)' }}>{queued}</span>
         </div>
-        <div className="flex items-baseline gap-1.5" title="Доля назначений с расчетным прибытием не позднее 15 минут">
-          <span>≤ 15 мин</span>
+        <div className="flex items-baseline gap-1.5" title="Доля вызовов, на которые бригада прибывает не позднее регламентных 15 минут">
+          <span>успеваем за 15 мин</span>
           <span className="num text-[15px] font-semibold" style={{ color: within == null ? 'var(--text-3)' : within === 100 ? 'var(--ok)' : 'var(--warn)' }}>
             {within == null ? '—' : `${within}%`}
           </span>
@@ -265,19 +260,8 @@ export const Header: React.FC<HeaderProps> = ({
 
       <div className="w-px h-6 shrink-0" style={{ background: 'var(--border)' }} />
 
-      {/* 5. Инструменты */}
+      {/* 5. Телефон инженера, вход на сервер и всё остальное — в меню */}
       <div className="flex items-center gap-2 shrink-0">
-        <select
-          className="ui-input"
-          style={{ width: 128, height: 32, paddingRight: 24 }}
-          value={role}
-          onChange={e => onRoleChange(e.target.value as Role)}
-          disabled={!!server?.user}
-          title={server?.user ? 'Роль задаёт сервер по учётной записи' : 'Роль рабочего места: начальник смены переопределяет решение системы и снимает исполнителей'}
-          aria-label="Роль"
-        >
-          {(Object.keys(ROLE_LABEL) as Role[]).map(r => <option key={r} value={r}>{r === 'SHIFT_LEAD' ? 'Нач. смены' : ROLE_LABEL[r]}</option>)}
-        </select>
         {server && (
           server.user ? (
             <button
@@ -305,35 +289,77 @@ export const Header: React.FC<HeaderProps> = ({
           title="Телефон инженера: уведомление о вызове, маршрут, подтверждение выезда"
         >
           <Smartphone className="w-4 h-4" />
-          <span className="hidden min-[1600px]:inline">Телефон</span>
+          <span className="hidden min-[1280px]:inline">Телефон инженера</span>
           {pendingNotifications > 0 && (
             <span className="num absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold text-white flex items-center justify-center" style={{ background: 'var(--danger)' }}>
               {pendingNotifications}
             </span>
           )}
         </button>
-        {onOpenTimeline && (
-          <button className="ui-btn" onClick={onOpenTimeline} title="Диаграмма Ганта: ожидание в очереди, путь бригады и работы на борту по каждой заявке">
-            <GanttChart className="w-4 h-4" />
-            <span className="hidden min-[1600px]:inline">Гант</span>
+
+        <div className="relative" ref={moreRef}>
+          <button
+            className={`ui-btn ${isMoreOpen ? 'ui-btn-active' : ''}`}
+            onClick={() => setIsMoreOpen(v => !v)}
+            title="Отчёты, состав смены, роль, тема"
+            aria-expanded={isMoreOpen}
+          >
+            <Menu className="w-4 h-4" />
+            <span>Ещё</span>
+            {role !== 'DISPATCHER' && <span className="ui-tag">{ROLE_LABEL[role]}</span>}
           </button>
-        )}
-        <button className="ui-btn" onClick={onOpenAnalytics} title="Контрольные тесты, сравнение стратегий, экономика (A)">
-          <BarChart3 className="w-4 h-4" />
-          <span className="hidden min-[1600px]:inline">Тесты</span>
-        </button>
-        <button
-          className="ui-btn"
-          onClick={onOpenShiftConfig}
-          disabled={!can(role, 'CONFIGURE_SHIFT')}
-          title={deniedReason(role, 'CONFIGURE_SHIFT') || 'Численность смены и парк спецтранспорта (S)'}
-        >
-          <Users className="w-4 h-4" />
-          <span className="num">{workerCount}</span>
-        </button>
-        <button className="ui-btn ui-btn-icon" onClick={onToggleTheme} title={theme === 'dark' ? 'Светлая тема' : 'Темная тема'} aria-label="Сменить тему">
-          {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-        </button>
+          {isMoreOpen && (
+            <div className="ui-panel absolute top-full right-0 mt-2 w-[300px] p-1.5 z-50">
+              <button
+                className={menuItem}
+                onClick={() => { onOpenShiftConfig(); setIsMoreOpen(false); }}
+                disabled={!can(role, 'CONFIGURE_SHIFT')}
+                title={deniedReason(role, 'CONFIGURE_SHIFT') || 'Сколько сотрудников в смене и машин в автопарках (S)'}
+              >
+                <Users className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
+                <span className="flex-1">Состав смены</span>
+                <span className="num" style={{ color: 'var(--text-3)' }}>{workerCount} чел.</span>
+              </button>
+              {onOpenTimeline && (
+                <button className={menuItem} onClick={() => { onOpenTimeline(); setIsMoreOpen(false); }} title="Диаграмма Ганта: ожидание, путь бригады и работы на борту по каждой заявке">
+                  <GanttChart className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
+                  <span className="flex-1">График заявок</span>
+                </button>
+              )}
+              <button className={menuItem} onClick={() => { onOpenAnalytics(); setIsMoreOpen(false); }} title="Контрольные тесты, сравнение стратегий, экономика (A)">
+                <BarChart3 className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
+                <span className="flex-1">Проверка алгоритма</span>
+              </button>
+              {onMetarWeather && (
+                <button className={menuItem} onClick={() => { onMetarWeather(); setIsMoreOpen(false); }} disabled={metarBusy} title="Взять погоду из свежей сводки METAR Шереметьево (UUEE)">
+                  <CloudSun className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
+                  <span className="flex-1">{metarBusy ? 'Загружаю погоду…' : 'Настоящая погода в Шереметьево'}</span>
+                </button>
+              )}
+              <button className={menuItem} onClick={onToggleTheme}>
+                {theme === 'dark' ? <Sun className="w-4 h-4" style={{ color: 'var(--text-3)' }} /> : <Moon className="w-4 h-4" style={{ color: 'var(--text-3)' }} />}
+                <span className="flex-1">{theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}</span>
+              </button>
+
+              <div className="my-1.5 h-px" style={{ background: 'var(--border)' }} />
+              <div className="ui-label px-2.5 pt-1 pb-1">
+                {server?.user ? 'Роль задаёт сервер по учётной записи' : 'Кто работает за этим местом'}
+              </div>
+              {(Object.keys(ROLE_LABEL) as Role[]).map(r => (
+                <button
+                  key={r}
+                  className={menuItem}
+                  onClick={() => onRoleChange(r)}
+                  disabled={!!server?.user}
+                  title={r === 'SHIFT_LEAD' ? 'Может назначить исполнителя вручную вопреки системе и снять его с вызова' : undefined}
+                >
+                  <Check className="w-4 h-4" style={{ color: 'var(--accent-text)', visibility: role === r ? 'visible' : 'hidden' }} />
+                  <span className="flex-1">{ROLE_LABEL[r]}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     </header>
   );
