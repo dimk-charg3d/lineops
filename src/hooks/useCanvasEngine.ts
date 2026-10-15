@@ -691,12 +691,6 @@ export function useCanvasEngine({
       ctx.restore();
     };
 
-    // Свободные на обходе — фон: рисуются под плашками стоянок и баз, мельче и тише
-    ctx.save();
-    ctx.globalAlpha = 0.85;
-    for (const d of drawn) if (d.worker.status === 'FREE_PATROLLING') drawWorker(d.worker, d.pos);
-    ctx.restore();
-
     // --- Базы: пункты ПТО, ангары, автопарки ---
     // Подписи вне значков раскладываются позже, вместе со счётчиками свободных
     const annotations: { anchor: Rect; text: string; color: string; border: string }[] = [];
@@ -978,7 +972,8 @@ export function useCanvasEngine({
     }
     ctx.restore();
 
-    // --- Занятые сотрудники — поверх всего ---
+    // --- Сотрудники — поверх всего: сначала свободные на обходе, над ними занятые ---
+    for (const d of drawn) if (d.worker.status === 'FREE_PATROLLING') drawWorker(d.worker, d.pos);
     for (const d of drawn) if (d.worker.status !== 'FREE_PATROLLING') drawWorker(d.worker, d.pos);
 
     // --- Слежение камеры за выбранным сотрудником ---
