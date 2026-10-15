@@ -14,7 +14,9 @@
  *   - карта вписывается по объектам, а не по пустому полю.
  *
  * Интерактив: перетаскивание и колесо, слежение камеры за сотрудником,
- * подсказки при наведении, клик по стоянке и сотруднику.
+ * подсказки при наведении, клик по стоянке и сотруднику. Свободного
+ * сотрудника можно перетащить мышью (и снять с базы): брошенный вне дороги
+ * по вызову сначала выйдет на ближайшую дорогу — подсказка показывает, сколько.
  * ============================================================================
  */
 
@@ -23,6 +25,7 @@ import type { Courier } from '../services/partsLogistics';
 import { Worker, OtoTask, HoverTooltipData, ThemeMode, WeatherMode, AirportElement, AirportConnection, AirfieldMode } from '../types/index';
 import { STATUS_COLORS } from '../constants/mapPalette';
 import { getVehiclePool } from '../services/vehiclePool';
+import { nearestRoadPoint } from '../services/dijkstra';
 import type { StandCoverageResult } from '../services/coverage';
 import {
   buildCustomScene, buildSvoScene, FIELD_H, FIELD_W, labelCandidates, MapScene, placeLabel, Rect, rectOf, SceneStand, shortAircraft
@@ -202,14 +205,25 @@ const dropBelowLabel = (x: number, y: number, boxes: LabelBox[]) => {
   return box ? box.y + box.hh + 2.6 - y : 0;
 };
 
-function buildClusterIndexes(workers: Worker[], standPts: LabelBox[] = []): ClusterIndexes {
+/** Центры баз в процентах карты: по ним видно, что сотрудник стоит не на своей базе */
+type BaseCenters = Map<string, { x: number; y: number }>;
+
+/** Свободный стоит не на базе (его перетащили): рисуется отдельно, а не в счётчике базы */
+function isParkedAway(w: Worker, bases?: BaseCenters): boolean {
+  if (w.status !== 'FREE_STATIONARY' || !bases) return false;
+  const b = bases.get(w.baseId);
+  return !!b && Math.hypot(w.x - b.x, w.y - b.y) > 2;
+}
+
+function buildClusterIndexes(workers: Worker[], standPts: LabelBox[] = [], bases?: BaseCenters): ClusterIndexes {
   const baseGroups = new Map<string, Worker[]>();
   const siteGroups = new Map<string, Worker[]>();
 
   for (const w of workers) {
     if (w.status === 'FREE_STATIONARY') {
-      let g = baseGroups.get(w.baseId);
-      if (!g) { g = []; baseGroups.set(w.baseId, g); }
+      const key = isParkedAway(w, bases) ? `@${w.id}` : w.baseId;
+      let g = baseGroups.get(key);
+      if (!g) { g = []; baseGroups.set(key, g); }
       g.push(w);
     } else if (w.status === 'WORKING_ON_SITE') {
       const key = w.currentTaskId || w.baseId;
@@ -278,6 +292,8 @@ interface UseCanvasEngineProps {
   trackedWorkerId?: string | null;
   onStopTracking?: () => void;
   onSelectWorker?: (worker: Worker) => void;
+  /** Свободного сотрудника перетащили и бросили в точку (проценты карты) */
+  onMoveWorker?: (worker: Worker, x: number, y: number) => void;
   /** Режим указания точки: следующий клик по карте возвращает координаты (0..100) вместо выбора объекта */
   onPickPoint?: (x: number, y: number) => void;
   /** Ширина плавающих панелей поверх карты слева и справа: карта вписывается в свободную область */
@@ -317,6 +333,7 @@ export function useCanvasEngine({
   trackedWorkerId,
   onStopTracking,
   onSelectWorker,
+  onMoveWorker,
   onPickPoint,
   viewInsets
 }: UseCanvasEngineProps) {
@@ -364,6 +381,17 @@ export function useCanvasEngine({
   ], [scene]);
 
   const pctToLogical = useCallback((pctX: number, pctY: number) => ({ x: (pctX / 100) * FIELD_W, y: (pctY / 100) * FIELD_H }), []);
+
+  const baseCenters = useMemo<BaseCenters>(
+    () => new Map(scene.facilities.filter(f => f.kind !== 'PARKING').map(f => [f.id, { x: (f.x / FIELD_W) * 100, y: (f.y / FIELD_H) * 100 }])),
+    [scene]
+  );
+
+  /** Перетаскиваемый сотрудник: где он сейчас под курсором (логические координаты) */
+  const workerDragRef = useRef<{ workerId: string; lx: number; ly: number; startX: number; startY: number; moved: boolean } | null>(null);
+  /** После броска не открывать карточку: click приходит следом за mouseup */
+  const suppressClickRef = useRef(false);
+  const [isDraggingWorker, setIsDraggingWorker] = useState(false);
 
   // ---------------------------------------------------------------------------
   // Отрисовка кадра
@@ -570,7 +598,8 @@ export function useCanvasEngine({
     }
 
     // --- Сотрудники: положения со сглаживанием ---
-    const clusterIdx = buildClusterIndexes(workers, standPts);
+    const clusterIdx = buildClusterIndexes(workers, standPts, baseCenters);
+    const drag = workerDragRef.current?.moved ? workerDragRef.current : null;
     // Постоянная времени ~125 мс: перекрывает интервал обновлений с сервера (150 мс)
     const smoothK = 1 - Math.exp(-dtSec * 8);
     const smooth = workerSmoothRef.current;
@@ -578,7 +607,13 @@ export function useCanvasEngine({
     const drawn: { worker: Worker; pos: { x: number; y: number } }[] = [];
     for (const worker of workers) {
       alive.add(worker.id);
-      if (worker.status === 'FREE_STATIONARY' && worker.id !== trackedWorkerId) {
+      if (drag && drag.workerId === worker.id) {
+        // Под курсором, без сглаживания; после броска маркер не «прилетает» издалека
+        smooth.set(worker.id, { x: (drag.lx / FIELD_W) * 100, y: (drag.ly / FIELD_H) * 100 });
+        drawn.push({ worker, pos: { x: drag.lx, y: drag.ly } });
+        continue;
+      }
+      if (worker.status === 'FREE_STATIONARY' && worker.id !== trackedWorkerId && !isParkedAway(worker, baseCenters)) {
         smooth.delete(worker.id);
         continue;
       }
@@ -930,7 +965,7 @@ export function useCanvasEngine({
     // десятки кружков поверх значка базы не читаются
     const baseCounts = new Map<string, { x: number; y: number; counts: Record<string, number> }>();
     for (const w of workers) {
-      if (w.status !== 'FREE_STATIONARY' || w.id === trackedWorkerId) continue;
+      if (w.status !== 'FREE_STATIONARY' || w.id === trackedWorkerId || w.id === drag?.workerId || isParkedAway(w, baseCenters)) continue;
       const g = baseCounts.get(w.baseId) ?? { x: w.x, y: w.y, counts: {} };
       g.counts[w.categoryCode] = (g.counts[w.categoryCode] ?? 0) + 1;
       baseCounts.set(w.baseId, g);
@@ -972,6 +1007,33 @@ export function useCanvasEngine({
       ctx.restore();
     }
     ctx.restore();
+
+    // --- Перетаскивание: куда сотрудник выйдет на дорогу по вызову ---
+    if (drag && !isCustomMode) {
+      const road = nearestRoadPoint({ x: (drag.lx / FIELD_W) * 100, y: (drag.ly / FIELD_H) * 100 });
+      if (road && road.offMeters > 15) {
+        const rp = pctToLogical(road.x, road.y);
+        ctx.save();
+        ctx.strokeStyle = C.free;
+        ctx.lineWidth = 1.6 * mk;
+        ctx.setLineDash([5 * mk, 4 * mk]);
+        ctx.beginPath();
+        ctx.moveTo(drag.lx, drag.ly);
+        ctx.lineTo(rp.x, rp.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = C.free;
+        ctx.beginPath();
+        ctx.arc(rp.x, rp.y, 3.5 * mk, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.translate(drag.lx, drag.ly);
+        ctx.scale(mk, mk);
+        ctx.font = '600 10px "Golos Text", sans-serif';
+        ctx.textAlign = 'center';
+        haloText(ctx, `до дороги ${Math.round(road.offMeters)} м`, 0, 22, C.free, T.halo);
+        ctx.restore();
+      }
+    }
 
     // --- Сотрудники — поверх всего: сначала свободные на обходе, над ними занятые ---
     for (const d of drawn) if (d.worker.status === 'FREE_PATROLLING') drawWorker(d.worker, d.pos);
@@ -1046,7 +1108,7 @@ export function useCanvasEngine({
       }
       ctx.restore();
     }
-  }, [panOffset, zoomScale, workersRef, tasksRef, couriersRef, selectedStandId, hoveredNodeId, isDragging, pctToLogical, theme, weatherMode, trackedWorkerId, scene, roadPaths, standPts, isCustomMode, showCoverageLayer, standCoverages]);
+  }, [panOffset, zoomScale, workersRef, tasksRef, couriersRef, selectedStandId, hoveredNodeId, isDragging, pctToLogical, theme, weatherMode, trackedWorkerId, scene, roadPaths, standPts, baseCenters, isCustomMode, showCoverageLayer, standCoverages]);
 
   // Колесо: обработчик не пассивный, иначе нельзя отменить прокрутку страницы
   useEffect(() => {
@@ -1149,9 +1211,26 @@ export function useCanvasEngine({
   // ---------------------------------------------------------------------------
   // Мышь
   // ---------------------------------------------------------------------------
+  const isFree = (w: Worker) => w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING';
+
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     if (trackedWorkerId && onStopTracking) onStopTracking();
+    // Свободный сотрудник под курсором или на базе под курсором — тащим его, а не карту
+    if (onMoveWorker && !onPickPoint && containerRef.current) {
+      const { lx, ly } = toLogical(e);
+      let w = workerAt(lx, ly, 13);
+      if (!w) {
+        const fac = facilityAt(lx, ly);
+        if (fac && fac.kind !== 'PARKING') {
+          w = workersRef.current.find(x => x.baseId === fac.id && x.status === 'FREE_STATIONARY' && !isParkedAway(x, baseCenters)) ?? null;
+        }
+      }
+      if (w && isFree(w)) {
+        workerDragRef.current = { workerId: w.id, lx, ly, startX: e.clientX, startY: e.clientY, moved: false };
+        return;
+      }
+    }
     setIsDragging(true);
     setDragStart({ x: e.clientX - panOffset.x, y: e.clientY - panOffset.y });
   };
@@ -1163,10 +1242,10 @@ export function useCanvasEngine({
 
   /** Сотрудник под курсором — по тем же позициям, что на экране */
   const workerAt = (lx: number, ly: number, radius: number): Worker | null => {
-    const clusterIdx = buildClusterIndexes(workersRef.current, standPts);
+    const clusterIdx = buildClusterIndexes(workersRef.current, standPts, baseCenters);
     const r = radius * markerScale(zoomScale);
     for (const worker of workersRef.current) {
-      if (worker.status === 'FREE_STATIONARY' && worker.id !== trackedWorkerId) continue;
+      if (worker.status === 'FREE_STATIONARY' && worker.id !== trackedWorkerId && !isParkedAway(worker, baseCenters)) continue;
       const sp = workerSmoothRef.current.get(worker.id) || workerClusterPos(worker, clusterIdx);
       const pos = pctToLogical(sp.x, sp.y);
       if (Math.hypot(lx - pos.x, ly - pos.y) <= r) return worker;
@@ -1181,6 +1260,16 @@ export function useCanvasEngine({
     scene.facilities.find(f => Math.abs(lx - f.x) <= f.w / 2 + 2 && Math.abs(ly - f.y) <= f.h / 2 + 2) ?? null;
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    const wd = workerDragRef.current;
+    if (wd) {
+      if (!wd.moved && Math.hypot(e.clientX - wd.startX, e.clientY - wd.startY) < 4) return;
+      const { lx, ly } = toLogical(e);
+      wd.lx = Math.max(0, Math.min(FIELD_W, lx));
+      wd.ly = Math.max(0, Math.min(FIELD_H, ly));
+      if (!wd.moved) { wd.moved = true; setIsDraggingWorker(true); }
+      setHoverTooltip(null);
+      return;
+    }
     if (isDragging) {
       userMovedViewRef.current = true;
       setPanOffset({ x: e.clientX - dragStart.x, y: e.clientY - dragStart.y });
@@ -1208,7 +1297,8 @@ export function useCanvasEngine({
           { label: 'Статус:', value: STATUS_RU[worker.status] ?? worker.status },
           { label: 'База приписки:', value: base ? base.name : worker.baseId },
           { label: 'Транспорт:', value: worker.vehicle === 'APRON_VEHICLE' ? 'Спецавтомобиль (20 км/ч)' : 'Пешком (4.5 км/ч)' },
-          { label: 'Текущий вызов:', value: taskLabel }
+          { label: 'Текущий вызов:', value: taskLabel },
+          ...(onMoveWorker && isFree(worker) ? [{ label: 'Переместить:', value: 'перетащите мышью' }] : [])
         ],
         x: e.clientX,
         y: e.clientY
@@ -1257,10 +1347,22 @@ export function useCanvasEngine({
     setHoverTooltip(foundHit);
   };
 
-  const handleMouseUp = () => setIsDragging(false);
+  const handleMouseUp = () => {
+    const wd = workerDragRef.current;
+    workerDragRef.current = null;
+    if (wd?.moved) {
+      setIsDraggingWorker(false);
+      suppressClickRef.current = true;
+      const w = workersRef.current.find(x => x.id === wd.workerId);
+      // Пока тащили, его могли назначить на вызов — тогда остаётся на маршруте
+      if (w && isFree(w)) onMoveWorker?.(w, (wd.lx / FIELD_W) * 100, (wd.ly / FIELD_H) * 100);
+    }
+    setIsDragging(false);
+  };
 
   const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     setHoverTooltip(null);
+    if (suppressClickRef.current) { suppressClickRef.current = false; return; }
     if (!containerRef.current) return;
     const { lx, ly } = toLogical(e);
 
@@ -1295,6 +1397,7 @@ export function useCanvasEngine({
     handleMouseMove,
     handleMouseUp,
     handleClick,
-    handlePresetFocus
+    handlePresetFocus,
+    isDraggingWorker
   };
 }
