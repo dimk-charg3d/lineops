@@ -37,6 +37,9 @@
   --st-aog: #dc2626;
   --st-return: #64748b;
   --st-parts: #c026d3;
+  --kind-hangar: #4f46e5;
+  --kind-hangar-text: #3730a3;
+  --kind-hangar-soft: rgba(79, 70, 229, 0.08);
 }
 
 .dark {
@@ -66,6 +69,9 @@
   --st-aog: #ef4444;
   --st-return: #94a3b8;
   --st-parts: #e879f9;
+  --kind-hangar: #818cf8;
+  --kind-hangar-text: #a5b4fc;
+  --kind-hangar-soft: rgba(129, 140, 248, 0.14);
 }
 
 @layer base {
