@@ -126,12 +126,12 @@ export const Header: React.FC<HeaderProps> = ({
     >
       {/* 1. Логотип и выбор аэродрома */}
       <div className="flex items-center gap-2.5 shrink-0">
-        <div className="w-8 h-8 rounded-lg flex items-center justify-center text-white text-[13px] font-bold num" style={{ background: 'var(--accent)' }}>
+        <div className="w-8 h-8 rounded-lg flex items-center justify-center text-white text-[13px] font-bold num" style={{ background: 'var(--accent)' }} title={`LineOps · версия ${__APP_VERSION__}`}>
           LO
         </div>
         <div className="leading-tight hidden min-[2000px]:block">
           <div className="text-[14px] font-bold tracking-tight">LineOps</div>
-          <div className="text-[11px]" style={{ color: 'var(--text-3)' }}>диспетчер ОТО</div>
+          <div className="text-[11px]" style={{ color: 'var(--text-3)' }}>диспетчер ОТО · <span className="num">{__APP_VERSION__}</span></div>
         </div>
       </div>
 

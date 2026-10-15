@@ -1,52 +1,55 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Деплой LineOps SVO на боевой сервер
-#   ./deploy.sh <ip> <пароль>              # сборка, выгрузка и пересборка контейнера lineops_web
-#   ./deploy.sh <ip> <пароль> --no-build   # выкатить готовую папку dist
-#   ./deploy.sh <ip> --with-server         # плюс контейнер lineops_api (вход, журнал, телефоны);
-#                                          # пароли и PIN берутся из $APP_DIR/.env на сервере
-#   ./deploy.sh user@host <пароль>         # другой пользователь (по умолчанию root)
-#   ./deploy.sh <ip>                       # без пароля: вход по SSH-ключу
+# Деплой LineOps: готовые образы из GitHub Container Registry, сборки на сервере нет.
 #
-# Пароль, переданный аргументом, остаётся в истории команд оболочки и виден в
-# списке процессов, пока идёт деплой. Чтобы не светить его, передайте через
-# переменную: DEPLOY_PASSWORD=... ./deploy.sh <ip> — или настройте вход по ключу.
+#   ./deploy.sh charg3d.ru               # выкатить текущий коммит (его образы собрал CI)
+#   ./deploy.sh charg3d.ru --tag d767c33 # выкатить конкретную версию
+#   ./deploy.sh charg3d.ru --rollback    # вернуть предыдущую версию
+#   DEPLOY_PASSWORD=... ./deploy.sh charg3d.ru   # вход по паролю вместо SSH-ключа
+#
+# Что делает:
+#   1. проверяет, что коммит запушен и CI собрал его образы (если есть gh);
+#   2. кладёт на сервер docker-compose.yml для готовых образов и конфиг nginx;
+#   3. скачивает образы, перезапускает контейнеры, ждёт проверки здоровья —
+#      не дождался: возвращает предыдущую версию;
+#   4. проверяет снаружи: версия в /api/health совпадает, сокет проксируется.
+#
+# Один раз на сервере:
+#   docker login ghcr.io -u <логин GitHub>   (токен с правом read:packages)
+#   в конфиге сайта nginx: include snippets/lineops.conf;   (см. deploy/nginx-lineops.conf)
+#
+# Запасной путь без CI — scripts/deploy-legacy.sh (сборка на сервере).
 # ==============================================================================
 set -euo pipefail
 cd "$(dirname "$0")"
 # shellcheck source=scripts/tui.sh
 source scripts/tui.sh
 
-SERVER="${SERVER:-}"
+SERVER=""
 PASSWORD="${DEPLOY_PASSWORD:-}"
-APP_DIR="${APP_DIR:-/srv/apps/lineops}"   # здесь лежит docker-compose.yml контейнера lineops_web
-RELEASE_DIR="$APP_DIR/release"            # контекст сборки образа: готовый dist + nginx.conf
-PUBLIC_URL="https://charg3d.ru/lineops/"
-DO_BUILD=true
-WITH_SERVER=false
+APP_DIR="${APP_DIR:-/srv/apps/lineops}"
+PUBLIC_URL="${PUBLIC_URL:-https://charg3d.ru/lineops/}"
+IMAGES="${LINEOPS_IMAGES:-ghcr.io/dimk-charg3d}"
+TAG=""
+ROLLBACK=false
 
-# Позиционные аргументы: первый — адрес сервера, второй — пароль
-POSITIONAL=()
-for arg in "$@"; do
-    case "$arg" in
-        --no-build) DO_BUILD=false ;;
-        --with-server) WITH_SERVER=true ;;
-        *) POSITIONAL+=("$arg") ;;
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --tag) TAG="${2:-}"; shift ;;
+        --rollback) ROLLBACK=true ;;
+        -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+        -*) ui_die "неизвестный флаг $1 (см. ./deploy.sh --help)" ;;
+        *) [ -z "$SERVER" ] && SERVER="$1" || PASSWORD="$1" ;;
     esac
+    shift
 done
-[ "${#POSITIONAL[@]}" -ge 1 ] && SERVER="${POSITIONAL[0]}"
-[ "${#POSITIONAL[@]}" -ge 2 ] && PASSWORD="${POSITIONAL[1]}"
-[ -n "$SERVER" ] || ui_die "укажите сервер: ./deploy.sh <ip> <пароль>"
+[ -n "$SERVER" ] || ui_die "укажите сервер: ./deploy.sh charg3d.ru"
 [[ "$SERVER" == *@* ]] || SERVER="root@${SERVER}"
 
-# Один SSH-канал на весь деплой: пароль/ключ запрашивается ровно один раз
+# ── вход: один SSH-канал на весь деплой ──────────────────────────────────────
 SSH_SOCKET="/tmp/lineops_deploy_ssh_mux.$$"
 SSH_OPTS="-o ControlMaster=auto -o ControlPath=${SSH_SOCKET} -o ControlPersist=600"
 export RSYNC_RSH="ssh $SSH_OPTS"
-
-# Вход по паролю без сторонних утилит: ssh сам запрашивает пароль у программы
-# из SSH_ASKPASS (нужен OpenSSH 8.4+). Пароль лежит во временном файле с
-# правами 600 и удаляется при выходе; остальные команды идут по уже открытому каналу.
 ASKPASS_DIR=""
 cleanup() {
     ssh -O exit -o ControlPath="${SSH_SOCKET}" "$SERVER" 2>/dev/null || true
@@ -58,7 +61,38 @@ trap cleanup EXIT
 ui_abort_on_signal
 ui_trap_errors
 
-ui_title "Деплой LineOps" "$SERVER → контейнер lineops_web"
+remote() { ssh $SSH_OPTS "$SERVER" "$@"; }
+
+ui_title "Деплой LineOps" "$SERVER · готовые образы $IMAGES"
+ui_plan 4
+
+# ── 1. Версия ────────────────────────────────────────────────────────────────
+ui_step "Версия"
+if [ "$ROLLBACK" = false ] && [ -z "$TAG" ]; then
+    TAG="$(git rev-parse --short=7 HEAD)"
+    FULL="$(git rev-parse HEAD)"
+    [ -z "$(git status --porcelain --untracked-files=no)" ] \
+        || ui_warn "есть незакоммиченные изменения — они в образ не попадут, выкатывается коммит $TAG"
+    git fetch -q origin 2>/dev/null || true
+    git merge-base --is-ancestor HEAD origin/main 2>/dev/null \
+        || ui_die "коммит $TAG не в origin/main — сначала git push, CI соберёт образы"
+    # CI собирает образы после пуша: дождаться его, если он ещё идёт
+    if command -v gh >/dev/null && gh auth status >/dev/null 2>&1; then
+        RUN="$(gh run list --workflow images.yml --commit "$FULL" --json databaseId,status,conclusion \
+               --jq '.[0] | "\(.databaseId) \(.status) \(.conclusion)"' 2>/dev/null || true)"
+        read -r RUN_ID RUN_STATUS RUN_CONCLUSION <<<"${RUN:-}"
+        if [ -z "${RUN_ID:-}" ]; then
+            ui_warn "не нашёл запуск CI для $TAG — если образов нет, скачивание упадёт"
+        elif [ "$RUN_STATUS" != "completed" ]; then
+            ui_run "ждём CI: тесты и образы $TAG" gh run watch "$RUN_ID" --exit-status \
+                || ui_die "CI не прошёл: gh run view $RUN_ID --log-failed"
+        elif [ "$RUN_CONCLUSION" != "success" ]; then
+            ui_die "CI для $TAG завершился с «$RUN_CONCLUSION»: gh run view $RUN_ID --log-failed"
+        else
+            ui_ok "CI собрал образы $TAG"
+        fi
+    fi
+fi
 
 if [ -n "$PASSWORD" ]; then
     ASKPASS_DIR="$(mktemp -d)"
@@ -73,78 +107,108 @@ if [ -n "$PASSWORD" ]; then
     rm -rf "$ASKPASS_DIR"; ASKPASS_DIR=""
 else
     ssh $SSH_OPTS -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -fN "$SERVER" </dev/null \
-        || ui_die "не удалось войти на $SERVER по ключу — передайте пароль: ./deploy.sh <ip> <пароль>"
-fi
-if [ "$DO_BUILD" = true ]; then ui_plan 4; else ui_plan 3; fi
-
-# ── 1. Сборка ────────────────────────────────────────────────────────────────
-if [ "$DO_BUILD" = true ]; then
-    ui_step "Сборка"
-    ui_run "tsc + vite build" npm run build
-    if [ "$WITH_SERVER" = true ]; then ui_run "ядро смены для сервера" npm run build:engine; fi
-else
-    ui_info "сборка пропущена (--no-build)"
-fi
-[ -d dist ] || ui_die "каталог dist/ не найден — выполните сборку"
-ui_sizes dist/assets 5
-
-# ── 2. Выгрузка ──────────────────────────────────────────────────────────────
-# Сайт отдаёт контейнер lineops_web (nginx сервера проксирует /lineops/ на
-# 127.0.0.1:8091), поэтому файлы в /var/www ни на что не влияют. Собранный dist
-# кладём в отдельный каталог и упаковываем в образ без сборки на сервере:
-# там мало памяти, а npm ci + vite build могут вытеснить соседние сервисы.
-ui_step "Выгрузка"
-ui_run "каталоги на сервере" ssh $SSH_OPTS "$SERVER" "mkdir -p $RELEASE_DIR"
-ui_rsync "dist → $RELEASE_DIR/dist" dist/ "${SERVER}:${RELEASE_DIR}/dist/" -c --delete
-ui_rsync_files "nginx.conf, docker-compose.yml" "${SERVER}:${APP_DIR}/" nginx.conf docker-compose.yml
-ui_rsync "исходники → $APP_DIR" ./ "${SERVER}:${APP_DIR}/" -c --delete \
-    --exclude=node_modules --exclude=dist --exclude=.git --exclude=docs \
-    --exclude=.env --exclude=/server/data --exclude=.pytest_cache --exclude="/$(basename "$RELEASE_DIR")"
-
-# ── 3. Контейнер ─────────────────────────────────────────────────────────────
-ui_step "Контейнер"
-ui_run "образ lineops-web" ssh $SSH_OPTS "$SERVER" "cp $APP_DIR/nginx.conf $RELEASE_DIR/nginx.conf && printf '%s\n' \
-    'FROM nginx:1.27-alpine' \
-    'COPY nginx.conf /etc/nginx/conf.d/default.conf' \
-    'COPY dist /usr/share/nginx/html' \
-    'HEALTHCHECK --interval=30s --timeout=3s --retries=3 CMD wget -qO- http://127.0.0.1/healthz >/dev/null || exit 1' \
-    | docker build -q -t lineops-web:latest -f - $RELEASE_DIR"
-ui_run "перезапуск lineops_web" ssh $SSH_OPTS "$SERVER" "cd $APP_DIR && LINEOPS_BIND=127.0.0.1 LINEOPS_PORT=8091 docker compose up -d --no-build --force-recreate web"
-if [ "$WITH_SERVER" = true ]; then
-    # Образ api собирается на сервере: ставится один пакет (ws), памяти почти не нужно.
-    # Секреты лежат в $APP_DIR/.env на сервере и деплоем не перезаписываются.
-    # Ядро собрано здесь (server/build пришёл вместе с исходниками), на сервере
-    # ставится только ws: сборка TypeScript там не нужна
-    [ -f server/build/engine.mjs ] || ui_die "нет server/build/engine.mjs — запустите без --no-build или npm run build:engine"
-    ui_run "образ lineops-api" ssh $SSH_OPTS "$SERVER" "cd $APP_DIR && printf '%s\\n' \\
-        'FROM node:24-alpine' \\
-        'WORKDIR /app' \\
-        'ENV NODE_ENV=production LINEOPS_DB=/data/lineops.db' \\
-        'COPY server/package.json server/package-lock.json ./server/' \\
-        'RUN cd server && npm ci --omit=dev --no-audit --no-fund' \\
-        'COPY server ./server' \\
-        'RUN mkdir -p /data && chown node:node /data' \\
-        'USER node' \\
-        'EXPOSE 8787' \\
-        'CMD [\"node\", \"server/index.mjs\"]' \\
-        | docker build -q -t lineops-api:latest -f - ."
-    ui_run "перезапуск lineops_api" ssh $SSH_OPTS "$SERVER" "cd $APP_DIR && docker compose --profile server up -d --no-build api"
-    ui_info "внешний nginx должен проксировать /lineops/api/ и /lineops/ws на контейнер web (см. README, «Сервер»)"
+        || ui_die "не удалось войти на $SERVER по ключу — DEPLOY_PASSWORD=... ./deploy.sh $SERVER"
 fi
 
-# ── 4. Проверка снаружи (предупреждение, а не ошибка: деплой уже выложен) ────
-ui_step "Проверка"
-if command -v curl >/dev/null; then
-    ui_health "$PUBLIC_URL" 5 2 curl -fsS -o /dev/null --max-time 10 "$PUBLIC_URL" \
-        || ui_warn "сайт не ответил с этой машины — проверьте вручную: $PUBLIC_URL"
-    # Сайт должен отдавать именно тот бандл, что лежит в dist
-    BUNDLE="$(grep -o 'assets/index-[A-Za-z0-9_-]*\.js' dist/index.html | head -1)"
-    if curl -fsS --max-time 10 "$PUBLIC_URL" | grep -q "$BUNDLE"; then
-        ui_ok "сайт отдаёт новую сборку: $BUNDLE"
-    else
-        ui_die "сайт отдаёт другую сборку (ожидалась $BUNDLE) — контейнер не обновился"
+CURRENT="$(remote "cat $APP_DIR/.lineops_tag 2>/dev/null || true")"
+PREVIOUS="$(remote "cat $APP_DIR/.lineops_tag.prev 2>/dev/null || true")"
+if [ "$ROLLBACK" = true ]; then
+    [ -n "$PREVIOUS" ] || ui_die "на сервере нет предыдущей версии для отката"
+    TAG="$PREVIOUS"
+fi
+[[ "$TAG" =~ ^[0-9a-f]{7,40}$|^latest$ ]] || ui_die "странный тег «$TAG»"
+ui_kv "Сейчас" "${CURRENT:-—}"
+ui_kv "Будет" "$TAG"
+
+# ── 2. Конфигурация на сервере ───────────────────────────────────────────────
+ui_step "Конфигурация"
+ui_run "каталог и .env" remote "mkdir -p $APP_DIR && cd $APP_DIR && touch .env && chmod 600 .env"
+# Старый compose (сборка на сервере) сохраняется один раз — на него откатываемся,
+# если первый деплой готовых образов не поднимется
+remote "cd $APP_DIR && [ -f docker-compose.yml ] && ! grep -q 'ghcr.io' docker-compose.yml && cp docker-compose.yml docker-compose.legacy.yml || true"
+ui_rsync_files "docker-compose.yml" "${SERVER}:${APP_DIR}/docker-compose.yml" deploy/docker-compose.prod.yml
+ui_rsync_files "конфиг nginx" "${SERVER}:${APP_DIR}/nginx-lineops.conf" deploy/nginx-lineops.conf
+
+# Конфиг внешнего nginx кладём всегда (неподключённый ни на что не влияет), а
+# перезагружаем nginx, только если сайт его подключает и nginx -t доволен
+ui_run "nginx: snippets/lineops.conf" remote "set -e
+    mkdir -p /etc/nginx/snippets
+    [ -f /etc/nginx/snippets/lineops.conf ] && cp /etc/nginx/snippets/lineops.conf /tmp/lineops.conf.bak || rm -f /tmp/lineops.conf.bak
+    cp $APP_DIR/nginx-lineops.conf /etc/nginx/snippets/lineops.conf
+    if grep -rqs 'snippets/lineops.conf' /etc/nginx/sites-enabled /etc/nginx/conf.d /etc/nginx/nginx.conf; then
+        if nginx -t; then systemctl reload nginx || nginx -s reload
+        else
+            [ -f /tmp/lineops.conf.bak ] && cp /tmp/lineops.conf.bak /etc/nginx/snippets/lineops.conf
+            exit 1
+        fi
+    fi" || ui_warn "nginx -t не прошёл — работающий nginx не перезагружен, контейнеры выкатываются дальше (вывод выше)"
+NGINX_STATE="$(remote "grep -rqs 'snippets/lineops.conf' /etc/nginx/sites-enabled /etc/nginx/conf.d /etc/nginx/nginx.conf && echo included || echo missing")"
+[ "$NGINX_STATE" = included ] \
+    || ui_warn "сайт пока не подключает конфиг: в server { } charg3d.ru замените location /lineops/ на include snippets/lineops.conf;"
+
+# ── 3. Контейнеры ────────────────────────────────────────────────────────────
+ui_step "Контейнеры"
+set_tag() { # записать LINEOPS_TAG в .env на сервере, не трогая пароли
+    remote "cd $APP_DIR && { grep -v '^LINEOPS_TAG=' .env || true; echo 'LINEOPS_TAG=$1'; } > .env.new && chmod 600 .env.new && mv .env.new .env"
+}
+wait_healthy() { # оба контейнера healthy за 90 с
+    remote "for i in \$(seq 1 45); do
+        a=\$(docker inspect -f '{{.State.Health.Status}}' lineops_api 2>/dev/null || echo none)
+        w=\$(docker inspect -f '{{.State.Health.Status}}' lineops_web 2>/dev/null || echo none)
+        [ \"\$a\" = healthy ] && [ \"\$w\" = healthy ] && exit 0
+        sleep 2
+    done; echo \"api=\$a web=\$w\"; exit 1"
+}
+
+if ! ui_run "скачивание образов $TAG" remote "cd $APP_DIR && LINEOPS_TAG=$TAG LINEOPS_IMAGES=$IMAGES docker compose pull"; then
+    ui_die "образы $TAG не скачались: нет такой версии в реестре или сервер не вошёл в ghcr.io (docker login ghcr.io)"
+fi
+set_tag "$TAG"
+ui_run "запуск $TAG" remote "cd $APP_DIR && LINEOPS_IMAGES=$IMAGES docker compose up -d --remove-orphans"
+if ! ui_run "проверка здоровья контейнеров" wait_healthy; then
+    LOGS="$(mktemp)"; remote "docker logs --tail 30 lineops_api 2>&1" > "$LOGS" || true
+    ui_tail "$LOGS" 30 >&2; rm -f "$LOGS"
+    if [ -n "$CURRENT" ] && [ "$CURRENT" != "$TAG" ]; then
+        set_tag "$CURRENT"
+        ui_run "откат на $CURRENT" remote "cd $APP_DIR && LINEOPS_IMAGES=$IMAGES docker compose up -d" || true
+        ui_die "версия $TAG не поднялась — вернул $CURRENT"
+    elif remote "[ -f $APP_DIR/docker-compose.legacy.yml ]"; then
+        ui_run "откат на прежнюю сборку" remote "cd $APP_DIR && LINEOPS_BIND=127.0.0.1 LINEOPS_PORT=8091 docker compose -f docker-compose.legacy.yml --profile server up -d --no-build web api" || true
+        ui_die "версия $TAG не поднялась — вернул прежнюю сборку с сервера"
     fi
+    ui_die "версия $TAG не поднялась, откатываться не на что"
+fi
+# Запоминаем версии для --rollback
+if [ "$CURRENT" != "$TAG" ]; then
+    remote "cd $APP_DIR && { [ -n '$CURRENT' ] && echo '$CURRENT' > .lineops_tag.prev || true; } && echo '$TAG' > .lineops_tag"
+fi
+remote "docker image prune -f >/dev/null 2>&1 || true"
+
+# ── 4. Проверка снаружи ──────────────────────────────────────────────────────
+ui_step "Проверка"
+HEALTH_URL="${PUBLIC_URL%/}/api/health"
+if ui_health "сайт $PUBLIC_URL" 10 2 curl -fsS -o /dev/null --max-time 10 "$PUBLIC_URL"; then :; else
+    ui_die "сайт не отвечает снаружи: $PUBLIC_URL"
+fi
+LIVE="$(curl -fsS --max-time 10 "$HEALTH_URL" | grep -o '"version":"[^"]*"' | cut -d'"' -f4 || true)"
+if [ "$LIVE" = "$TAG" ] || { [ "$TAG" = latest ] && [ -n "$LIVE" ]; }; then
+    ui_ok "сервер смены отвечает, версия $LIVE"
+else
+    ui_die "снаружи версия «${LIVE:-нет ответа}», ожидалась $TAG — внешний nginx смотрит не на этот контейнер?"
+fi
+WS_URL="${PUBLIC_URL%/}/ws"
+WS_CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 4 \
+    -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+    -H 'Sec-WebSocket-Key: bGluZW9wcy1kZXBsb3k=' "$WS_URL" || true)"
+if [ "$WS_CODE" = 101 ]; then
+    ui_ok "WebSocket проксируется: телефоны инженеров подключатся"
+else
+    ui_warn "WebSocket: код ${WS_CODE:-нет ответа} вместо 101 — внешний nginx не передаёт Upgrade."
+    ui_warn "Подключите в конфиге сайта: include snippets/lineops.conf;  (deploy/nginx-lineops.conf)"
 fi
 
 ui_summary "Готово"
 ui_kv "Сайт" "$PUBLIC_URL"
+ui_kv "Версия" "$TAG"
+[ -n "$CURRENT" ] && [ "$CURRENT" != "$TAG" ] && ui_kv "Откат" "./deploy.sh ${SERVER#root@} --rollback  (→ $CURRENT)"
+exit 0
