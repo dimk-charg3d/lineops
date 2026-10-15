@@ -8,7 +8,8 @@
  *   snapshots — периодические снимки смены: после перезапуска она поднимается
  *               с последнего снимка;
  *   events    — входы, подключения, служебные события;
- *   users, meta — учётные записи, секреты.
+ *   users, meta — учётные записи, секреты;
+ *   tg_links    — чаты Telegram, привязанные к сотруднику или начальнику смены.
  */
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes } from 'node:crypto';
@@ -53,6 +54,13 @@ export function openStore(path = ':memory:') {
       data TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS decisions_task ON decisions (task_id);
+    CREATE TABLE IF NOT EXISTS tg_links (
+      chat_id INTEGER PRIMARY KEY,
+      kind TEXT NOT NULL CHECK (kind IN ('WORKER', 'LEAD')),
+      worker_id TEXT,
+      title TEXT,
+      linked_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS snapshots (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       ts INTEGER NOT NULL,
@@ -86,6 +94,13 @@ export function openStore(path = ':memory:') {
   const pruneSnapshots = db.prepare('DELETE FROM snapshots WHERE id NOT IN (SELECT id FROM snapshots ORDER BY id DESC LIMIT ?)');
   const getMeta = db.prepare('SELECT value FROM meta WHERE key = ?');
   const putMeta = db.prepare('INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)');
+  const setMeta = db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+  const delMeta = db.prepare('DELETE FROM meta WHERE key = ?');
+  const putLink = db.prepare(
+    'INSERT INTO tg_links (chat_id, kind, worker_id, title, linked_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(chat_id) DO UPDATE SET kind = excluded.kind, worker_id = excluded.worker_id, title = excluded.title, linked_at = excluded.linked_at'
+  );
+  const delLink = db.prepare('DELETE FROM tg_links WHERE chat_id = ?');
+  const allLinks = db.prepare('SELECT chat_id AS chatId, kind, worker_id AS workerId, title, linked_at AS linkedAt FROM tg_links ORDER BY linked_at');
 
   return {
     getUser: login => getUser.get(login) ?? null,
@@ -123,6 +138,13 @@ export function openStore(path = ':memory:') {
       putMeta.run(key, String(factory()));
       return getMeta.get(key).value;
     },
+    /** Значение из meta без создания; null — нет */
+    getMeta: key => getMeta.get(key)?.value ?? null,
+    setMeta: (key, value) => { if (value == null) delMeta.run(key); else setMeta.run(key, String(value)); },
+    /** Привязки чатов Telegram */
+    tgLinks: () => allLinks.all(),
+    tgLink: (chatId, kind, workerId, title, ts) => { putLink.run(chatId, kind, workerId ?? null, title ?? null, ts); },
+    tgUnlink: chatId => { delLink.run(chatId); },
     /** Секрет подписи токенов: создаётся один раз и живёт в базе */
     secret: () => {
       putMeta.run('token_secret', randomBytes(32).toString('hex'));
