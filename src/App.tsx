@@ -67,6 +67,8 @@ export function App() {
   const roleRef = useRef<Role>(role);
   roleRef.current = role;
   const handleRoleChange = (next: Role) => {
+    // Открытый стенд: роль — это вход на сервер под другой учётной записью
+    if (serverAuth.health?.openStand && serverAuth.session) { serverAuth.switchRole(next); return; }
     setRole(next);
     try { localStorage.setItem('lineops.role', next); } catch { /* режим без хранилища */ }
     if (!can(next, 'CONFIGURE_SHIFT')) setIsShiftModalOpen(false);
@@ -120,6 +122,7 @@ export function App() {
     cancelTask,
     applyShiftConfig,
     updateWorker,
+    moveWorker,
     manuallyAssignTask,
     dispatchStats,
     roiMetrics,
@@ -163,6 +166,12 @@ export function App() {
 
   // Приложение инженера (#/engineer) в соседней вкладке: снимок наружу, ответы внутрь
   const bridge = useEngineerBridge({ workers, tasks, notifications: crewNotifications, simClockSec, onRespond: respondToNotification, onWithdraw: withdrawFromCall });
+
+  // Открытый стенд: сохранённый вход устарел (базу сервера пересоздали) — войти заново
+  useEffect(() => {
+    if (remoteShift.status === 'denied' && serverAuth.health?.openStand) serverAuth.switchRole(role);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remoteShift.status, serverAuth.health?.openStand]);
 
   // С сервера роль приходит вместе со входом и не переключается вручную
   useEffect(() => {
@@ -375,6 +384,7 @@ export function App() {
         onRoleChange={handleRoleChange}
         server={serverAuth.available ? {
           user: serverAuth.session && serverAuth.session.role !== 'ENGINEER' ? serverAuth.session.login : null,
+          openStand: !!serverAuth.health?.openStand,
           status: remoteShift.status,
           notHost: false,
           onLoginClick: () => setIsLoginOpen(true),
@@ -411,10 +421,7 @@ export function App() {
           standCoverages={coverageResult.standCoverages}
           isPhoneOpen={isPhoneOpen}
           onSelectWorker={w => setEditingWorker(w)}
-          onMoveWorker={(w, x, y) => {
-            // Брошенный вручную остаётся на месте, а не уходит по маршруту обхода
-            updateWorker(w.id, { x, y, status: 'FREE_STATIONARY', pathWaypoints: undefined, currentSegmentIndex: undefined, isPatrolPreference: false });
-          }}
+          onMoveWorker={(w, x, y) => moveWorker(w.id, x, y)}
         />
 
         {showCoverage && (

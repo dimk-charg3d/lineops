@@ -26,6 +26,8 @@ export interface ServerHealth {
   /** Диспетчерская ведёт смену прямо сейчас */
   host: boolean;
   engineers: number;
+  /** Тестовый стенд: диспетчерская входит без пароля и подключается сама */
+  openStand?: boolean;
 }
 
 export interface WorkerOption {

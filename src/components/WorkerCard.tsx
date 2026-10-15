@@ -77,11 +77,20 @@ export function routeStages(worker: Pick<Worker, 'id' | 'status'>, task: OtoTask
   return { stages, progress, deadline, late: arrive != null && arrive > deadline };
 }
 
+/** Статус словами: дежурный у стоянки и перетащенный, идущий домой, — отдельно от «на базе» */
+function statusLabel(w: Worker, fallback: string, stands?: Stand[]): string {
+  const duty = w.dutyStandId ? stands?.find(s => s.id === w.dutyStandId) : undefined;
+  if (w.status === 'FREE_PATROLLING' && w.homingToBase) return duty ? `Свободен, идёт на пост у ${duty.label}` : 'Свободен, идёт на базу';
+  if (w.status === 'FREE_STATIONARY' && duty) return `Свободен, дежурит у стоянки ${duty.label}`;
+  return fallback;
+}
+
 export const WorkerCard: React.FC<WorkerCardProps> = ({
   worker,
   isOpen,
   onClose,
   onSaveWorker,
+  stands,
   facilities,
   tasks = [],
   notifications = [],
@@ -151,7 +160,7 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
             <h3 className="text-[17px] font-bold truncate">{worker.name}</h3>
             <div className="text-[13px] mt-0.5 flex items-center gap-1.5 flex-wrap" style={{ color: 'var(--text-2)' }}>
               <span className="inline-block w-2 h-2 rounded-full" style={{ background: st.color }} />
-              <span>{st.label}</span>
+              <span>{statusLabel(worker, st.label, stands)}</span>
               <span style={{ color: 'var(--text-3)' }}>· {CATEGORY_NAME[worker.categoryCode]}</span>
             </div>
           </div>

@@ -26,6 +26,7 @@ import { Worker, OtoTask, HoverTooltipData, ThemeMode, WeatherMode, AirportEleme
 import { STATUS_COLORS } from '../constants/mapPalette';
 import { getVehiclePool } from '../services/vehiclePool';
 import { nearestRoadPoint } from '../services/dijkstra';
+import { canMoveWorker } from '../utils/workerStatus';
 import type { StandCoverageResult } from '../services/coverage';
 import {
   buildCustomScene, buildSvoScene, FIELD_H, FIELD_W, labelCandidates, MapScene, placeLabel, Rect, rectOf, SceneStand, shortAircraft
@@ -1211,7 +1212,6 @@ export function useCanvasEngine({
   // ---------------------------------------------------------------------------
   // Мышь
   // ---------------------------------------------------------------------------
-  const isFree = (w: Worker) => w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING';
 
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -1226,7 +1226,7 @@ export function useCanvasEngine({
           w = workersRef.current.find(x => x.baseId === fac.id && x.status === 'FREE_STATIONARY' && !isParkedAway(x, baseCenters)) ?? null;
         }
       }
-      if (w && isFree(w)) {
+      if (w && canMoveWorker(w)) {
         workerDragRef.current = { workerId: w.id, lx, ly, startX: e.clientX, startY: e.clientY, moved: false };
         return;
       }
@@ -1298,7 +1298,7 @@ export function useCanvasEngine({
           { label: 'База приписки:', value: base ? base.name : worker.baseId },
           { label: 'Транспорт:', value: worker.vehicle === 'APRON_VEHICLE' ? 'Спецавтомобиль (20 км/ч)' : 'Пешком (4.5 км/ч)' },
           { label: 'Текущий вызов:', value: taskLabel },
-          ...(onMoveWorker && isFree(worker) ? [{ label: 'Переместить:', value: 'перетащите мышью' }] : [])
+          ...(onMoveWorker ? [{ label: 'Переместить:', value: canMoveWorker(worker) ? 'перетащите мышью' : 'нельзя — на вызове' }] : [])
         ],
         x: e.clientX,
         y: e.clientY
@@ -1355,7 +1355,7 @@ export function useCanvasEngine({
       suppressClickRef.current = true;
       const w = workersRef.current.find(x => x.id === wd.workerId);
       // Пока тащили, его могли назначить на вызов — тогда остаётся на маршруте
-      if (w && isFree(w)) onMoveWorker?.(w, (wd.lx / FIELD_W) * 100, (wd.ly / FIELD_H) * 100);
+      if (w && canMoveWorker(w)) onMoveWorker?.(w, (wd.lx / FIELD_W) * 100, (wd.ly / FIELD_H) * 100);
     }
     setIsDragging(false);
   };

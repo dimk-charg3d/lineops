@@ -152,6 +152,7 @@ export function useSimulationEngine(
   const applyShiftConfig = useCallback((b1: number, b2: number, catA: number, vehicles: number, couriers?: number) =>
     send({ type: 'CONFIGURE_SHIFT', b1, b2, catA, vehicles, couriers }), [send]);
   const updateWorker = useCallback((workerId: string, updates: Partial<Worker>) => send({ type: 'UPDATE_WORKER', workerId, updates }), [send]);
+  const moveWorker = useCallback((workerId: string, x: number, y: number) => send({ type: 'MOVE_WORKER', workerId, x, y }), [send]);
   const manuallyAssignTask = useCallback((taskId: string, workerId: string) => send({ type: 'MANUAL_ASSIGN', taskId, workerId }), [send]);
   const setWeatherMode = useCallback((mode: WeatherMode) => send({ type: 'SET_WEATHER', mode }), [send]);
   const runScenario = useCallback((scenarioId: string) => send({ type: 'RUN_SCENARIO', scenarioId }), [send]);
@@ -220,6 +221,7 @@ export function useSimulationEngine(
     promoteTaskToAog,
     applyShiftConfig,
     updateWorker,
+    moveWorker,
     manuallyAssignTask,
     dispatchStats: state.dispatchStats,
     roiMetrics: state.roiMetrics,
