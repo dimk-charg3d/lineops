@@ -936,11 +936,12 @@ export function useCanvasEngine({
       baseCounts.set(w.baseId, g);
     }
     for (const [baseId, g] of baseCounts) {
-      const parts = (['B1', 'B2', 'A'] as const).filter(c => g.counts[c]).map(c => `${c} ${g.counts[c]}`);
-      if (parts.length === 0) continue;
+      // Одно число словами: «B1 2 · B2 1» читалось как «B12 · B21»; разбивка по категориям — во вкладке «Смена»
+      const free = Object.values(g.counts).reduce((a, b) => a + b, 0);
+      if (free === 0) continue;
       const fac = scene.facilities.find(f => f.id === baseId);
       const p = pctToLogical(g.x, g.y);
-      annotations.unshift({ anchor: fac ? rectOf(fac) : { x: p.x - 4, y: p.y - 4, w: 8, h: 8 }, text: parts.join(' · '), color: C.free, border: C.free });
+      annotations.unshift({ anchor: fac ? rectOf(fac) : { x: p.x - 4, y: p.y - 4, w: 8, h: 8 }, text: `свободно ${free}`, color: C.free, border: C.free });
     }
     const obstacles: Rect[] = [
       ...scene.stands.map(s => { const r = rectOf(s); return { x: r.x - 2, y: r.y - 2, w: r.w + 4, h: r.h + 10 }; }),

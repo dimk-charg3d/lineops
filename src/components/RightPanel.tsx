@@ -68,7 +68,20 @@ const shortStand = (label: string) => label.replace(/^Стоянка\s*/i, '');
 const shortAircraft = (type: string) => type.split(' (')[0];
 const cleanLabel = (label: string) => label.replace(/^[^\p{L}\p{N}]+/u, '').trim();
 const fmtMin = (m: number) => `${(Math.round(m * 10) / 10).toFixed(1)} мин`;
-const crewText = (reqs: CrewRequirement[]) => reqs.map(r => (r.count > 1 ? `${r.count}×${r.categoryCode}` : r.categoryCode)).join(' + ');
+/** Состав бригады словами: «2 механика + техник» вместо «2×B1 + A» */
+const CREW_WORDS: Record<string, [string, string, string]> = {
+  B1: ['механик', 'механика', 'механиков'],
+  B2: ['авионик', 'авионика', 'авиоников'],
+  A: ['техник', 'техника', 'техников']
+};
+const plural = (n: number, [one, few, many]: [string, string, string]) =>
+  n % 10 === 1 && n % 100 !== 11 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? few : many;
+const crewText = (reqs: CrewRequirement[]) => reqs.map(r => {
+  const words = CREW_WORDS[r.categoryCode];
+  if (!words) return r.count > 1 ? `${r.count}×${r.categoryCode}` : r.categoryCode;
+  return r.count > 1 ? `${r.count} ${plural(r.count, words)}` : words[0];
+}).join(' + ');
+const crewCodes = (reqs: CrewRequirement[]) => reqs.map(r => (r.count > 1 ? `${r.count}×${r.categoryCode}` : r.categoryCode)).join(' + ');
 const isAogDefect = (id: string) => id === 'ATA72' || id === 'ATA49';
 
 const VehicleIcon: React.FC<{ member: TaskCrewMember }> = ({ member }) =>
@@ -720,10 +733,9 @@ export const RightPanel = React.memo<RightPanelProps>(({
                       style={isSel ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)' } : undefined}
                       aria-pressed={isSel}
                     >
-                      <span className="num text-[11.5px] w-[52px] shrink-0" style={{ color: 'var(--text-3)' }}>{def.ataLabel}</span>
-                      <span className="text-[13px] font-medium flex-1 min-w-0 truncate">{def.name}</span>
-                      {isAogDefect(def.id) && <span className="ui-tag ui-tag-danger">AOG</span>}
-                      <span className="ui-tag num">{crewText(def.requiredCrew as CrewRequirement[])}</span>
+                      <span className="text-[13px] font-medium flex-1 min-w-0 truncate" title={def.ataLabel}>{def.name}</span>
+                      {isAogDefect(def.id) && <span className="ui-tag ui-tag-danger" title="Самолёт не может вылететь (Aircraft On Ground) — вызов вне очереди">AOG</span>}
+                      <span className="ui-tag" title={`Бригада по регламенту: ${crewCodes(def.requiredCrew as CrewRequirement[])}`}>{crewText(def.requiredCrew as CrewRequirement[])}</span>
                     </button>
                   );
                 })}
