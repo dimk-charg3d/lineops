@@ -177,6 +177,11 @@ export function openStore(path = ':memory:') {
       saveSnapshot: (ts, simSec, snapshot, keep = 20) => api.saveSnapshot(ts, simSec, snapshot, keep, room),
       latestSnapshot: () => api.latestSnapshot(room)
     }),
+    /** Значение из таблицы meta; если его нет, создаётся фабрикой и сохраняется */
+    meta: (key, factory) => {
+      putMeta.run(key, String(factory()));
+      return getMeta.get(key).value;
+    },
     /** Значение из meta без создания; null — нет */
     getMeta: key => getMeta.get(key)?.value ?? null,
     setMeta: (key, value) => { if (value == null) delMeta.run(key); else setMeta.run(key, String(value)); },

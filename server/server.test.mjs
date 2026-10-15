@@ -239,6 +239,17 @@ describe('хост смены: ядро на сервере', () => {
   });
 });
 
+describe('хранилище', () => {
+  it('meta: значение создаётся один раз (PIN инженеров в production)', () => {
+    const store = openStore();
+    let n = 0;
+    const a = store.meta('engineer_pin', () => `pin-${++n}`);
+    expect(store.meta('engineer_pin', () => `pin-${++n}`)).toBe(a);
+    expect(store.getMeta('engineer_pin')).toBe(a);
+    expect(store.secret()).toBe(store.secret());
+  });
+});
+
 describe('сервер целиком: HTTP и WebSocket', () => {
   let app;
   beforeEach(() => { vi.spyOn(Math, 'random').mockImplementation(mulberry(8)); });
