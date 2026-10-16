@@ -33,8 +33,65 @@ export function VoiceDispatchWidget({
 
   const timerRef = useRef<any>(null);
   const sessionRef = useRef<VoiceRecognitionSession | null>(null);
+  const knownStandIdsRef = useRef<string[]>(knownStandIds);
+  knownStandIdsRef.current = knownStandIds;
+  const onExecuteActionRef = useRef(onExecuteAction);
+  onExecuteActionRef.current = onExecuteAction;
 
-  // Инициализация сессии распознавания
+  // Выполнение действия
+  const execute = useCallback((action: VoiceAction) => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    radioAudio.playRogerBeep();
+    setActiveAction(null);
+    onExecuteActionRef.current(action);
+  }, []);
+
+  // Отмена
+  const cancel = useCallback(() => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    radioAudio.playCancel();
+    setActiveAction(null);
+  }, []);
+
+  // Обработка распознанного текста
+  const handleParsedText = useCallback((text: string) => {
+    const action = parseVoiceCommandOffline(text, knownStandIdsRef.current);
+    if (action.type === 'UNKNOWN') {
+      setErrorMsg(`Не распознано: «${text}»`);
+      radioAudio.playCancel();
+      setTimeout(() => setErrorMsg(null), 3500);
+      return;
+    }
+
+    setActiveAction(action);
+    setCountdown(3.0);
+
+    // Таймер обратного отсчета 3 секунды
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    const start = Date.now();
+    timerRef.current = setInterval(() => {
+      const elapsed = (Date.now() - start) / 1000;
+      const rem = Math.max(0, 3.0 - elapsed);
+      setCountdown(rem);
+
+      if (rem <= 0.05) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+        execute(action);
+      }
+    }, 50);
+  }, [execute]);
+
+  // Стабильная инициализация сессии распознавания речи (один раз на жизненный цикл)
   useEffect(() => {
     sessionRef.current = new VoiceRecognitionSession({
       onStart: () => {
@@ -63,54 +120,13 @@ export function VoiceDispatchWidget({
     });
 
     return () => {
-      sessionRef.current?.stop();
-      if (timerRef.current) clearInterval(timerRef.current);
-    };
-  }, [knownStandIds]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Обработка распознанного текста
-  const handleParsedText = useCallback((text: string) => {
-    const action = parseVoiceCommandOffline(text, knownStandIds);
-    if (action.type === 'UNKNOWN') {
-      setErrorMsg(`Не распознано: «${text}»`);
-      radioAudio.playCancel();
-      setTimeout(() => setErrorMsg(null), 3500);
-      return;
-    }
-
-    setActiveAction(action);
-    setCountdown(3.0);
-
-    // Таймер обратного отсчета 3 секунды
-    if (timerRef.current) clearInterval(timerRef.current);
-    const start = Date.now();
-    timerRef.current = setInterval(() => {
-      const elapsed = (Date.now() - start) / 1000;
-      const rem = Math.max(0, 3.0 - elapsed);
-      setCountdown(rem);
-
-      if (rem <= 0.05) {
+      sessionRef.current?.abort();
+      if (timerRef.current) {
         clearInterval(timerRef.current);
         timerRef.current = null;
-        execute(action);
       }
-    }, 50);
-  }, [knownStandIds]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Выполнение действия
-  const execute = useCallback((action: VoiceAction) => {
-    radioAudio.playRogerBeep();
-    onExecuteAction(action);
-    setActiveAction(null);
-    if (timerRef.current) clearInterval(timerRef.current);
-  }, [onExecuteAction]);
-
-  // Отмена
-  const cancel = useCallback(() => {
-    radioAudio.playCancel();
-    setActiveAction(null);
-    if (timerRef.current) clearInterval(timerRef.current);
-  }, []);
+    };
+  }, [handleParsedText]);
 
   // Клавиатурные сокращения при открытом тосте
   useEffect(() => {
@@ -128,6 +144,11 @@ export function VoiceDispatchWidget({
   }, [activeAction, execute, cancel]);
 
   const toggleMic = () => {
+    // Если уже открыт диалог подтверждения, отменяем его
+    if (activeAction) {
+      cancel();
+    }
+
     if (isListening) {
       sessionRef.current?.stop();
     } else {
@@ -136,6 +157,7 @@ export function VoiceDispatchWidget({
         setTimeout(() => setErrorMsg(null), 4000);
         return;
       }
+      setErrorMsg(null);
       sessionRef.current?.start();
     }
   };

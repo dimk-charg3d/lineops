@@ -159,6 +159,8 @@ export function App() {
     allHistoricalTasks
   } = useSimulationEngine(customElements, customConnections, airfieldMode, remote);
 
+  const knownStandIds = useMemo(() => activeStands.map(s => s.label || s.id), [activeStands]);
+
   // Смена на сервере: аэродром и схема своего полигона — как у сервера
   useEffect(() => {
     if (!remote) return;
@@ -318,8 +320,13 @@ export function App() {
     switch (action.type) {
       case 'CREATE_TASK': {
         const stand = activeStands.find(s => s.id === action.standId || s.label === action.standId) || activeStands[0];
+        if (!stand) {
+          showNotification('Стоянка не найдена на перроне', 3000);
+          break;
+        }
+        const taskId = `TASK-${Date.now().toString().slice(-4)}-${Math.floor(Math.random() * 900 + 100)}`;
         const task = buildCallTask({
-          id: `TASK-${Date.now().toString().slice(-5)}`,
+          id: taskId,
           stand,
           defectId: action.defectId
         });
@@ -331,6 +338,8 @@ export function App() {
             `${action.priority === 'AOG' ? '🚨 AOG' : '⚡ Вызов'}: стоянка ${stand.label || stand.id} (${action.defectName})`,
             4000
           );
+        } else {
+          showNotification(`Не удалось создать вызов для «${action.defectName}»`, 3000);
         }
         break;
       }
@@ -605,7 +614,7 @@ export function App() {
         {/* Голосовой ассистент смены для начальника смены (слева внизу) */}
         {role === 'SHIFT_LEAD' && (
           <VoiceDispatchWidget
-            knownStandIds={activeStands.map(s => s.label || s.id)}
+            knownStandIds={knownStandIds}
             onExecuteAction={handleVoiceAction}
             isShiftLead={true}
           />
