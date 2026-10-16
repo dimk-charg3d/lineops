@@ -10,6 +10,7 @@
  *   events    — входы, подключения, служебные события;
  *   users, meta — учётные записи, секреты;
  *   tg_links    — чаты Telegram, привязанные к сотруднику или начальнику смены;
+ *   tg_msgs     — сообщения сессии в чате бота: удаляются при выходе из смены;
  *   rooms       — смены (симуляции) со своим кодом: открыта, закрыта, почему.
  *
  * Журналы, решения и снимки помечены кодом смены (room); store.scope(code)
@@ -74,6 +75,11 @@ export function openStore(path = ':memory:') {
   `);
 
   db.exec(`
+    CREATE TABLE IF NOT EXISTS tg_msgs (
+      chat_id INTEGER NOT NULL,
+      message_id INTEGER NOT NULL,
+      PRIMARY KEY (chat_id, message_id)
+    );
     CREATE TABLE IF NOT EXISTS rooms (
       code TEXT PRIMARY KEY,
       created_at INTEGER NOT NULL,
@@ -122,6 +128,9 @@ export function openStore(path = ':memory:') {
   );
   const delLink = db.prepare('DELETE FROM tg_links WHERE chat_id = ?');
   const allLinks = db.prepare('SELECT chat_id AS chatId, kind, worker_id AS workerId, title, linked_at AS linkedAt, room FROM tg_links ORDER BY linked_at');
+  const putMsg = db.prepare('INSERT OR IGNORE INTO tg_msgs (chat_id, message_id) VALUES (?, ?)');
+  const chatMsgs = db.prepare('SELECT message_id AS id FROM tg_msgs WHERE chat_id = ? ORDER BY message_id');
+  const dropMsgs = db.prepare('DELETE FROM tg_msgs WHERE chat_id = ?');
   const putRoom = db.prepare('INSERT INTO rooms (code, created_at, last_desk_at) VALUES (?, ?, ?)');
   const touchRoom = db.prepare('UPDATE rooms SET last_desk_at = ? WHERE code = ?');
   const closeRoom = db.prepare('UPDATE rooms SET closed_at = ?, close_reason = ? WHERE code = ? AND closed_at IS NULL');
@@ -189,6 +198,10 @@ export function openStore(path = ':memory:') {
     tgLinks: () => allLinks.all(),
     tgLink: (chatId, kind, workerId, title, ts, room = null) => { putLink.run(chatId, kind, workerId ?? null, title ?? null, ts, room); },
     tgUnlink: chatId => { delLink.run(chatId); },
+    /** Сообщения сессии в чате бота (свои и человека) — для очистки при выходе */
+    tgTrack: (chatId, messageId) => { putMsg.run(chatId, messageId); },
+    tgTrail: chatId => chatMsgs.all(chatId).map(r => r.id),
+    tgClearTrail: chatId => { dropMsgs.run(chatId); },
     /** Секрет подписи токенов: создаётся один раз и живёт в базе */
     secret: () => {
       putMeta.run('token_secret', randomBytes(32).toString('hex'));

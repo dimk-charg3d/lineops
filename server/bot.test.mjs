@@ -55,7 +55,8 @@ const setup = () => {
     await bot.flush();
   };
   const desk = { role: 'DISPATCHER', login: 'dispatcher' };
-  const msg = (chatId, text, from = { id: chatId, first_name: 'Тест' }) => bot.handleUpdate({ message: { chat: { id: chatId, type: 'private' }, from, text } }).then(() => bot.flush());
+  let inId = 9000;
+  const msg = (chatId, text, from = { id: chatId, first_name: 'Тест' }) => bot.handleUpdate({ message: { message_id: ++inId, chat: { id: chatId, type: 'private' }, from, text } }).then(() => bot.flush());
   const press = (chatId, data, messageId = 1, text) => bot.handleUpdate({ callback_query: { id: 'cq', data, message: { chat: { id: chatId }, message_id: messageId, text } } }).then(() => bot.flush());
   /** Ссылка из QR карточки: K7Q2_B1-07 */
   const qr = (workerId, code = room.code) => `/start ${code}_${workerId.replace(/^w-/, '').toUpperCase()}`;
@@ -236,6 +237,12 @@ describe('бот: смены и «аннигиляция»', () => {
     expect(last(101).text).toMatch(/Ваш итог/);
     expect(last(101).reply_markup).toEqual({ remove_keyboard: true });
     expect(last(102).text).toMatch(/Итог смены/);
+    // Чат очищен: удалены все сообщения сессии — бота и человека, кроме итога
+    const deleted = api.of('deleteMessages').filter(c => c.params.chat_id === 101).flatMap(c => c.params.message_ids);
+    const sentBefore = api.calls.filter(c => c.params.chat_id === 101 && /^send/.test(c.method) && c.params.text !== last(101).text).length;
+    expect(deleted.length).toBeGreaterThanOrEqual(sentBefore);
+    expect(deleted).toContain(9001);
+    expect(store.tgTrail(101)).toEqual([]);
     expect(host.clients.size).toBe(0);
 
     // Старый QR — понятный отказ, а не вход
