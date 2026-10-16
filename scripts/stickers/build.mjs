@@ -20,13 +20,14 @@ const out = join(here, '../../server/stickers');
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
 
-const STICKERS = { hello: 2, call: 1.5, aog: 1, go: 2, work: 2.4, done: 2, cancel: 2, late: 2 };
+const STICKERS = { hello: 2, call: 2, aog: 1, go: 2, work: 2, done: 2, cancel: 2, late: 2 };
 const FPS = 30;
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
 const page = await browser.newPage({ viewport: { width: 512, height: 512 } });
 await page.goto(pathToFileURL(join(here, 'stickers.html')).href);
 await page.evaluate(() => document.fonts.ready);
+await page.waitForTimeout(600);
 
 for (const [id, dur] of Object.entries(STICKERS)) {
   const dir = mkdtempSync(join(tmpdir(), `st-${id}-`));
