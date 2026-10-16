@@ -63,3 +63,39 @@ jobs:
             ${{ steps.meta.outputs.image }}:latest
           cache-from: type=gha,scope=${{ matrix.target }}
           cache-to: type=gha,mode=max,scope=${{ matrix.target }}
+
+  deploy:
+    name: deploy
+    needs: images
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Проверка секретов авторизации
+        id: auth
+        run: |
+          if [ -n "${{ secrets.DEPLOY_SSH_KEY }}" ] || [ -n "${{ secrets.DEPLOY_PASSWORD }}" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Секреты DEPLOY_SSH_KEY или DEPLOY_PASSWORD не найдены. Автодеплой пропущен."
+          fi
+
+      - name: Запуск деплоя на сервер
+        if: steps.auth.outputs.enabled == 'true'
+        env:
+          SERVER_HOST: ${{ secrets.DEPLOY_HOST || 'charg3d.ru' }}
+          DEPLOY_PASSWORD: ${{ secrets.DEPLOY_PASSWORD }}
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keyscan -H "$SERVER_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+          if [ -n "$SSH_KEY" ]; then
+            eval "$(ssh-agent -s)"
+            echo "$SSH_KEY" | tr -d '\r' | ssh-add - >/dev/null 2>&1
+          fi
+          TAG="$(git rev-parse --short=7 HEAD)"
+          echo "Выкатываем $TAG на $SERVER_HOST..."
+          ./deploy.sh "$SERVER_HOST" --tag "$TAG"
+
