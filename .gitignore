@@ -41,3 +41,5 @@ data/
 
 # Собранное ядро для сервера (npm run build:engine)
 server/build/
+docs/presentation_xi/png/
+docs/presentation_xi/__pycache__/
