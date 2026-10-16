@@ -19,6 +19,7 @@ import { formatSimClock } from '../utils/time';
 import { Role, ROLE_LABEL, can, deniedReason } from '../core/roles';
 import { WEATHER_ORDER, WEATHER_PROFILES } from '../core/weather';
 import { QrCode } from './QrCode';
+import { Logo } from './Logo';
 import { botLink, leadStart, TELEGRAM_BOT } from '../utils/telegram';
 import {
   Sun, Moon, Pause, Play, Users, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, ShieldCheck, GanttChart, CloudSun, Menu, Check, Send, Power
@@ -143,15 +144,10 @@ export const Header: React.FC<HeaderProps> = ({
       className="h-14 shrink-0 px-3 flex items-center gap-2.5 relative z-40 border-b"
       style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
     >
-      {/* 1. Логотип и выбор аэродрома */}
-      <div className="flex items-center gap-2.5 shrink-0">
-        <div className="w-8 h-8 rounded-lg flex items-center justify-center text-white text-[13px] font-bold num" style={{ background: 'var(--accent)' }} title={`LineOps · версия ${__APP_VERSION__}`}>
-          LO
-        </div>
-        <div className="leading-tight hidden min-[2000px]:block">
-          <div className="text-[14px] font-bold tracking-tight">LineOps</div>
-          <div className="text-[11px]" style={{ color: 'var(--text-3)' }}>диспетчер ОТО · <span className="num">{__APP_VERSION__}</span></div>
-        </div>
+      {/* 1. Знак (на широком экране — со словом) и выбор аэродрома */}
+      <div className="shrink-0 flex items-center" style={{ color: 'var(--text)' }} title={`LineOps · диспетчер ОТО · версия ${__APP_VERSION__}`}>
+        <span className="min-[1760px]:hidden"><Logo height={30} withName={false} /></span>
+        <span className="hidden min-[1760px]:inline-flex"><Logo height={30} caption={`диспетчер ОТО · ${__APP_VERSION__}`} /></span>
       </div>
 
       <div className="ui-seg shrink-0" role="tablist" aria-label="Аэродром">
