@@ -22,7 +22,7 @@ import { QrCode } from './QrCode';
 import { Logo } from './Logo';
 import { botLink, leadStart, TELEGRAM_BOT } from '../utils/telegram';
 import {
-  Sun, Moon, Pause, Play, Users, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, ShieldCheck, GanttChart, CloudSun, Menu, Check, Send, Power
+  Sun, Moon, Pause, Play, Presentation, Users, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, ShieldCheck, GanttChart, CloudSun, Menu, Check, Send, Power
 } from 'lucide-react';
 
 interface HeaderProps {
@@ -340,6 +340,11 @@ export const Header: React.FC<HeaderProps> = ({
               <button className={menuItem} onClick={() => { onOpenAnalytics(); setIsMoreOpen(false); }} title="Контрольные тесты, сравнение стратегий, экономика (A)">
                 <BarChart3 className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
                 <span className="flex-1">Проверка алгоритма</span>
+              </button>
+              <button className={menuItem} onClick={() => { window.dispatchEvent(new Event('lineops:pitch')); setIsMoreOpen(false); }} title="10 слайдов проекта прямо в приложении (P)">
+                <Presentation className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
+                <span className="flex-1">Презентация</span>
+                <span className="num" style={{ color: 'var(--text-3)' }}>P</span>
               </button>
               {onMetarWeather && (
                 <button className={menuItem} onClick={() => { onMetarWeather(); setIsMoreOpen(false); }} disabled={metarBusy} title="Взять погоду из свежей сводки METAR Шереметьево (UUEE)">

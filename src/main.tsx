@@ -4,6 +4,7 @@ import App from './App'
 import EngineerApp from './engineer/EngineerApp'
 import { UpdateBanner } from './components/UpdateBanner'
 import { SplashGate } from './components/Splash'
+import { PitchHost } from './pitch/PitchHost'
 import './index.css'
 
 // Приложение инженера (PWA) — тот же сайт по адресу `#/engineer`
@@ -13,6 +14,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     {isEngineer ? <EngineerApp /> : <SplashGate><App /></SplashGate>}
     <UpdateBanner />
+    {!isEngineer && <PitchHost />}
   </React.StrictMode>,
 )
 
