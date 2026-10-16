@@ -26,6 +26,7 @@
  */
 import React, { useEffect, useRef, useState } from 'react';
 import { BRAND, MARK_JET, MARK_L, MARK_SLOT } from '../brand/mark';
+import { StoryView, animateStory, buildStory } from './SplashStory';
 
 const SESSION_KEY = 'lineops.splash';
 /** Метка «показать снова после перезагрузки» — ставится по Ctrl+Shift+R */
@@ -46,8 +47,8 @@ const T = {
   BP0: 1000, BP_STEP: 110,    // буквы: прорисовка контура, затем заливка
   STORY0: 1500,               // мини-сюжет внизу
   TAG: 3050,                  // подпись
-  FLY0: 3900, FLY1: 4600,     // перелёт в шапку
-  TL: 4800                    // длина общей шкалы
+  FLY0: 4500, FLY1: 5200,     // перелёт в шапку
+  TL: 5400                    // длина общей шкалы
 };
 const FINAL_FADE = 180;
 
@@ -132,23 +133,31 @@ function layout(widths: number[], st: Stage): Layout {
     const gap = F * 0.36;
     total = markW + gap + textW;
     x0 = (st.W - total) / 2;
-    const cy = 318;
+    const cy = 288;
     mx = x0; my = cy - markH / 2;
     baseline = cy + F * 0.36;
     top = my; bottom = my + markH;
     let x = x0 + markW + gap; for (const w of widths) { xs.push(x); x += w; }
   }
-  const story = st.portrait ? { x: 60, y: st.H - 250, w: st.W - 120, h: 96 } : { x: x0, y: st.H - 128, w: total, h: 76 };
+  const story = st.portrait ? { x: 40, y: 800, w: st.W - 80, h: 380 } : { x: 60, y: 514, w: st.W - 120, h: 160 };
   return { st, F, mx, my, s, markW, markH, xs, widths, baseline, capTop: baseline - F * 0.72, x0, total, top, bottom, story };
 }
 
-async function measureLetters(F: number): Promise<number[]> {
+/** Ширины букв по настоящему шрифту; null — шрифт не загрузился (тогда буквы слиплись бы) */
+async function measureLetters(F: number): Promise<number[] | null> {
+  const spec = `600 ${F}px Unbounded`;
   try {
-    await Promise.race([document.fonts.load(`600 ${F}px Unbounded`), new Promise(r => setTimeout(r, 1500))]);
-  } catch { /* шрифт не загрузился — сработает запасной */ }
+    await Promise.race([document.fonts.load(spec, WORD), new Promise(r => setTimeout(r, 4000))]);
+    await document.fonts.ready;
+  } catch { /* проверим ниже */ }
   const ctx = document.createElement('canvas').getContext('2d')!;
+  // check() врёт, когда стили шрифта не пришли вовсе: сверяем ширину с запасным шрифтом
+  ctx.font = `600 ${F}px Unbounded, monospace`;
+  const own = ctx.measureText(WORD).width;
+  ctx.font = `600 ${F}px monospace`;
+  if (Math.abs(own - ctx.measureText(WORD).width) < 0.5) return null;
   ctx.font = `600 ${F}px ${FAMILY}`;
-  const ls = -0.045 * F;
+  const ls = 0.012 * F;
   return [...WORD].map(ch => ctx.measureText(ch).width + ls);
 }
 
@@ -224,35 +233,6 @@ function plan(lay: Layout): Plan {
   return { lay, plane, trailD, coreKeys: windowKeys(TRAIL_CORE), glowKeys: windowKeys(TRAIL_GLOW), land: { x: E.x, y: E.y }, flash: toStage(slotCurve(-3)) };
 }
 
-// ── Мини-сюжет внизу: чертёж перрона и назначение ────────────────────────────
-interface StoryGeo {
-  roadY: number; standW: number; standH: number;
-  stands: { x: number; y: number }[]; target: number;
-  eng: { x: number; eta: string }[]; best: number;
-  routeD: string; dotDx: number; dotDy: number;
-}
-
-function storyGeo(b: { x: number; y: number; w: number; h: number }, q = 1): StoryGeo {
-  const roadY = b.y + 56 * q;
-  const standW = 48 * q, standH = 25 * q;
-  const stands = Array.from({ length: 6 }, (_, i) => ({ x: b.x + b.w * (0.17 + i * 0.135) - standW / 2, y: b.y + 4 }));
-  const target = 3;
-  const engX = [0.27, 0.47, 0.82];
-  const eng = engX.map((k, i) => ({ x: b.x + b.w * k, eta: ['8.1', '2.4', '5.9'][i] }));
-  const best = 1;
-  const sx = stands[target].x + standW / 2;
-  const sy = stands[target].y + standH;
-  const routeD = `M${eng[best].x} ${roadY}H${sx}V${sy}`;
-  return { roadY, standW, standH, stands, target, eng, best, routeD, dotDx: sx - eng[best].x, dotDy: sy - roadY };
-}
-
-const CAPS: { t0: number; t1: number; text: string }[] = [
-  { t0: 1800, t1: 2300, text: 'ВЫЗОВ · СТОЯНКА B10' },
-  { t0: 2300, t1: 2800, text: 'СВОБОДНЫХ 3 · ПОДБОР' },
-  { t0: 2800, t1: 3400, text: 'ЛУЧШИЙ МАРШРУТ ПО ДОРОГАМ · 2.4 МИН ≤ 15' },
-  { t0: 3400, t1: 3900, text: '✓ НАЗНАЧЕН' }
-];
-
 export const Splash: React.FC<{ onDone: () => void }> = ({ onDone }) => {
   const root = useRef<HTMLDivElement>(null);
   const bgRef = useRef<HTMLDivElement>(null);
@@ -276,7 +256,6 @@ export const Splash: React.FC<{ onDone: () => void }> = ({ onDone }) => {
   const hintRef = useRef<HTMLDivElement>(null);
   const chromeRef = useRef<SVGGElement>(null);
   const storyRef = useRef<SVGGElement>(null);
-  const S = useRef<Record<string, SVGElement | null>>({});
   const letterRefs = useRef<(SVGTextElement | null)[]>([]);
   const guideRefs = useRef<(SVGPathElement | null)[]>([]);
   const tickRefs = useRef<(SVGPathElement | null)[]>([]);
@@ -287,7 +266,11 @@ export const Splash: React.FC<{ onDone: () => void }> = ({ onDone }) => {
   useEffect(() => {
     let alive = true;
     const st = stageFor();
-    measureLetters(st.portrait ? 112 : 168).then(w => { if (alive) setGeo(plan(layout(w, st))); });
+    measureLetters(st.portrait ? 112 : 168).then(w => {
+      if (!alive) return;
+      if (w) setGeo(plan(layout(w, st)));
+      else onDone(); // без шрифта буквы встали бы криво — лучше сразу показать приложение
+    });
     return () => { alive = false; };
   }, []);
 
@@ -321,7 +304,6 @@ export const Splash: React.FC<{ onDone: () => void }> = ({ onDone }) => {
     const anims: Animation[] = [];
     const run = (el: Element | null | undefined, keys: Keyframe[], opts: KeyframeAnimationOptions) => { if (el) anims.push(el.animate(keys, { fill: 'both', ...opts })); };
     const lay = geo.lay;
-    const sg = storyGeo(lay.story, lay.st.portrait ? 1.3 : 1);
 
     // Мягкий наезд камеры
     run(zoomRef.current, [{ transform: 'scale(1.04)' }, { transform: 'scale(1)' }], { duration: T.FLY0, easing: 'cubic-bezier(.2,.7,.2,1)' });
@@ -369,17 +351,7 @@ export const Splash: React.FC<{ onDone: () => void }> = ({ onDone }) => {
     run(hintRef.current, [{ opacity: 0 }, { opacity: 0.5 }], { duration: 600, delay: 900 });
 
     // Мини-сюжет внизу
-    const st = S.current;
-    run(st.scene, [{ opacity: 0 }, { opacity: 1 }], { duration: 400, delay: T.STORY0, easing: 'ease-out' });
-    run(st.engs, [{ opacity: 0, transform: 'scale(.4)' }, { opacity: 1, transform: 'scale(1)' }], { duration: 420, delay: 2000, easing: 'cubic-bezier(.3,1.5,.5,1)' });
-    run(st.call, [{ opacity: 0, transform: 'scale(.5)' }, { opacity: 1, transform: 'scale(1)' }], { duration: 300, delay: 1800, easing: 'ease-out' });
-    run(st.callRing, [{ opacity: 0.9, transform: 'scale(.6)' }, { opacity: 0, transform: 'scale(1.9)' }], { duration: 700, delay: 1850, iterations: 2, easing: 'ease-out' });
-    run(st.etas, [{ opacity: 0 }, { opacity: 1 }], { duration: 350, delay: 2300 });
-    run(st.dim, [{ opacity: 1 }, { opacity: 0.3 }], { duration: 400, delay: 2800 });
-    run(st.route, [{ strokeDashoffset: 1, opacity: 0 }, { strokeDashoffset: 0, opacity: 1 }], { duration: 480, delay: 2800, easing: 'ease-in-out' });
-    run(st.dot, [{ opacity: 0, transform: 'translate(0,0)' }, { opacity: 1, transform: 'translate(0,0)', offset: 0.05 }, { opacity: 1, transform: `translate(${sg.dotDx}px, 0)`, offset: 0.68 }, { opacity: 1, transform: `translate(${sg.dotDx}px, ${sg.dotDy}px)` }], { duration: 560, delay: 2950, easing: 'ease-in-out' });
-    run(st.done, [{ opacity: 0 }, { opacity: 1 }], { duration: 300, delay: 3400 });
-    CAPS.forEach((c, i) => run(st[`cap${i}`], [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'translateY(0)', offset: 0.18 }, { opacity: 1, transform: 'translateY(0)', offset: 0.82 }, { opacity: i === CAPS.length - 1 ? 1 : 0, transform: 'translateY(-4px)' }], { duration: c.t1 - c.t0, delay: c.t0 }));
+    if (storyRef.current) animateStory(storyRef.current, buildStory(lay.story.w, lay.story.h, lay.st.portrait), run);
     // Сюжет и оформление гаснут перед перелётом в шапку
     run(storyRef.current, [{ opacity: 1 }, { opacity: 0 }], { duration: 260, delay: T.FLY0 - 160, fill: 'forwards' });
     run(chromeRef.current, [{ opacity: 1 }, { opacity: 0 }], { duration: 320, delay: T.FLY0 - 220, fill: 'forwards' });
@@ -414,8 +386,7 @@ export const Splash: React.FC<{ onDone: () => void }> = ({ onDone }) => {
   }, [geo]);
 
   const lay = geo?.lay;
-  const q = lay?.st.portrait ? 1.3 : 1;
-  const sg = lay ? storyGeo(lay.story, q) : null;
+  const story = lay ? buildStory(lay.story.w, lay.story.h, lay.st.portrait) : null;
   const st = lay?.st;
   // Знак в системе 64: сдвиг и масштаб на сцену
   const markTransform = lay ? `translate(${lay.mx - 7 * lay.s} ${lay.my - 4 * lay.s}) scale(${lay.s})` : undefined;
@@ -445,7 +416,7 @@ export const Splash: React.FC<{ onDone: () => void }> = ({ onDone }) => {
         }}
       />
       <svg ref={svgRef} viewBox={`0 0 ${st?.W ?? 1280} ${st?.H ?? 720}`} className="relative w-full h-full" preserveAspectRatio="xMidYMid meet" aria-label="LineOps">
-        {lay && geo && sg && (
+        {lay && geo && story && (
           <>
             <defs>
               <clipPath id="sp-l"><path d={MARK_L} /></clipPath>
@@ -538,44 +509,9 @@ export const Splash: React.FC<{ onDone: () => void }> = ({ onDone }) => {
                 <circle ref={ping2} cx={geo.land.x} cy={geo.land.y} r={64} fill="none" stroke="#5f8bff" strokeWidth="2.4" opacity={0} style={{ transformBox: 'fill-box', transformOrigin: 'center' }} />
               </g>
 
-              {/* Мини-сюжет: вызов → свободные → лучший маршрут → назначен */}
-              <g ref={storyRef}>
-                <g ref={el => { S.current.scene = el; }} opacity={0}>
-                  <path d={`M${lay.story.x} ${sg.roadY}H${lay.story.x + lay.story.w}`} stroke="#1b2a42" strokeWidth="7" strokeLinecap="round" />
-                  <path d={`M${lay.story.x} ${sg.roadY}H${lay.story.x + lay.story.w}`} stroke="#34465f" strokeWidth="1.5" strokeDasharray="6 8" />
-                  <rect x={lay.story.x} y={lay.story.y + 34 * q} width={52 * q} height={28 * q} rx="6" fill="#101a2a" stroke="#34465f" strokeWidth="1.5" />
-                  <text x={lay.story.x + 26 * q} y={lay.story.y + 52 * q} textAnchor="middle" fontFamily="'Martian Mono', ui-monospace, monospace" fontSize={12 * q} fill="#7f93b5">ПТО</text>
-                  {sg.stands.map((p, i) => (
-                    <g key={i}>
-                      <path d={`M${p.x + sg.standW / 2} ${p.y + sg.standH}V${sg.roadY}`} stroke="#22324d" strokeWidth="2" />
-                      <rect x={p.x} y={p.y} width={sg.standW} height={sg.standH} rx="4" fill="#101a2a" stroke={i === sg.target ? '#fb923c' : '#34465f'} strokeWidth={i === sg.target ? 2 : 1.5} />
-                    </g>
-                  ))}
-                  <text x={sg.stands[sg.target].x + sg.standW / 2} y={sg.stands[sg.target].y + 17.5 * q} textAnchor="middle" fontFamily="'Martian Mono', ui-monospace, monospace" fontSize={13 * q} fill="#fdba74">B10</text>
-                  <rect ref={el => { S.current.done = el; }} x={sg.stands[sg.target].x} y={sg.stands[sg.target].y} width={sg.standW} height={sg.standH} rx="4" fill="rgba(34,197,94,.28)" stroke="#22c55e" strokeWidth="2" opacity={0} />
-                </g>
-                {/* вызов на стоянке */}
-                <g ref={el => { S.current.call = el; }} opacity={0} style={{ transformBox: 'fill-box', transformOrigin: 'center' }}>
-                  <circle ref={el => { S.current.callRing = el; }} cx={sg.stands[sg.target].x + sg.standW / 2} cy={sg.stands[sg.target].y + sg.standH / 2} r={24 * q} fill="none" stroke="#fb923c" strokeWidth="2.4" opacity={0} style={{ transformBox: 'fill-box', transformOrigin: 'center' }} />
-                  <circle cx={sg.stands[sg.target].x + sg.standW - 2} cy={sg.stands[sg.target].y + 2} r={5.5 * q} fill="#fb923c" />
-                </g>
-                {/* свободные инженеры и их время в пути */}
-                <g ref={el => { S.current.engs = el; }} opacity={0} style={{ transformBox: 'fill-box', transformOrigin: 'center' }}>
-                  <g ref={el => { S.current.dim = el; }}>
-                    {sg.eng.map((e, i) => i === sg.best ? null : <circle key={i} cx={e.x} cy={sg.roadY} r={8 * q} fill="#22c55e" stroke="#0b1220" strokeWidth="2.4" />)}
-                  </g>
-                  <circle cx={sg.eng[sg.best].x} cy={sg.roadY} r={8 * q} fill="#22c55e" stroke="#0b1220" strokeWidth="2.4" />
-                </g>
-                <g ref={el => { S.current.etas = el; }} opacity={0} fontFamily="'Martian Mono', ui-monospace, monospace" fontSize={13.5 * q} textAnchor="middle">
-                  {sg.eng.map((e, i) => <text key={i} x={e.x} y={sg.roadY + 23 * q} fill={i === sg.best ? '#7dd3fc' : '#64748b'}>{e.eta} мин</text>)}
-                </g>
-                {/* лучший маршрут по дорогам и движение к стоянке */}
-                <path ref={el => { S.current.route = el; }} d={sg.routeD} fill="none" stroke="#38bdf8" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" strokeDasharray="1" pathLength={1} opacity={0} />
-                <circle ref={el => { S.current.dot = el; }} cx={sg.eng[sg.best].x} cy={sg.roadY} r={6 * q} fill="#e0f2fe" opacity={0} />
-                {/* подписи шагов */}
-                {CAPS.map((c, i) => (
-                  <text key={i} ref={el => { S.current[`cap${i}`] = el; }} x={lay.story.x} y={lay.story.y + lay.story.h + 28 * q} fontFamily="'Martian Mono', ui-monospace, monospace" fontSize={lay.st.portrait ? 21 : 17} letterSpacing=".6" fill={i === CAPS.length - 1 ? '#86efac' : '#8da0bf'} opacity={0}>{c.text}</text>
-                ))}
+              {/* Мини-сюжет: три вызова, подбор и назначение по дорогам */}
+              <g ref={storyRef} transform={`translate(${lay.story.x} ${lay.story.y})`}>
+                <StoryView m={story} />
               </g>
             </g>
           </>
