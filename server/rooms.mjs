@@ -5,7 +5,8 @@
  *
  * Жизненный цикл: create → (работа) → close(reason). Закрывается:
  *   — по кнопке «Завершить смену» (closed_by_desk);
- *   — без открытой диспетчерской дольше idleMs (idle);
+ *   — без открытой диспетчерской дольше idleMs (idle, 5 минут): вкладку закрыли —
+ *     смена закрывается сама; перезагрузка страницы её не теряет;
  *   — когда нужна новая смена, а мест нет: вытесняется самая давно брошенная (evicted).
  * При закрытии слушатели (бот) получают смену ещё живой — чтобы подвести
  * итоги, — затем клиенты отключаются, снимки удаляются, в журнале остаётся запись.
@@ -16,7 +17,7 @@ import { newRoomCode } from './ids.mjs';
 
 export const CLOSE_REASON_TEXT = {
   closed_by_desk: 'диспетчер завершил смену',
-  idle: 'диспетчерская давно закрыта',
+  idle: 'вкладку диспетчерской закрыли больше 5 минут назад',
   evicted: 'место понадобилось новой смене',
   shutdown: 'сервер остановлен'
 };
@@ -29,7 +30,7 @@ export class RoomManager {
    *   maxRooms?: number, idleMs?: number
    * }} opts
    */
-  constructor({ store, createEngine, restoreEngine, now = Date.now, publishMs, snapshotMs, maxRooms = 5, idleMs = 30 * 60_000 }) {
+  constructor({ store, createEngine, restoreEngine, now = Date.now, publishMs, snapshotMs, maxRooms = 5, idleMs = 5 * 60_000 }) {
     this.store = store;
     this.createEngine = createEngine;
     this.restoreEngine = restoreEngine;
@@ -121,7 +122,7 @@ export class RoomManager {
     }
   }
 
-  start(tickMs = 100, sweepMs = 30_000) {
+  start(tickMs = 100, sweepMs = 15_000) {
     this.running = true;
     for (const r of this.rooms.values()) r.host.start(tickMs);
     this.sweepTimer = setInterval(() => this.sweep(), sweepMs);

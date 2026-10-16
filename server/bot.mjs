@@ -106,10 +106,19 @@ export class LineOpsBot {
    */
   constructor({ rooms, store, api, lib, renderPng, stickers, botUsername = 'lineops_bot', now = Date.now, log = (...a) => console.warn('[bot]', ...a) }) {
     this.rooms = rooms;
+    // Всё, что бот отправил, запоминается: при выходе из смены чат очищается
+    const raw = api;
+    this.api = {
+      call: async (method, params, files) => {
+        const { keep, ...rest } = params || {};
+        const r = await raw.call(method, keep === undefined ? params : rest, files);
+        if (r && typeof r === 'object' && r.message_id && params?.chat_id != null && !keep) store.tgTrack(params.chat_id, r.message_id);
+        return r;
+      }
+    };
     // Закрытие смены: итоги и «аннигиляция» её чатов, пока смена ещё жива
     rooms.onClose((room, reason) => this.#onRoomClosed(room, reason));
     this.store = store;
-    this.api = api;
     this.lib = lib;
     this.renderPng = renderPng;
     this.stickers = stickers;
@@ -179,13 +188,30 @@ export class LineOpsBot {
     this.#host(chat)?.removeClient(chat.client);
   }
 
-  /** Снять привязку: отключить от смены, стереть из базы, убрать кнопки */
+  /**
+   * Снять привязку: отключить от смены, стереть из базы и очистить чат —
+   * удаляются все сообщения сессии (бота и человека; Telegram даёт удалять
+   * не старше 48 часов), остаётся одно последнее сообщение с текстом.
+   */
   #annihilate(chat, text) {
     this.#detach(chat);
     this.chats.delete(chat.chatId);
     this.store.tgUnlink(chat.chatId);
     this.store.addEvent(this.now(), `tg:${chat.chatId}`, 'tg_unlinked', { kind: chat.kind, workerId: chat.workerId }, chat.room);
-    return this.#enqueue(chat.chatId, () => this.#send(chat.chatId, text, { reply_markup: { remove_keyboard: true } }));
+    return this.#enqueue(chat.chatId, async () => {
+      await this.#wipe(chat.chatId);
+      // Итог не запоминается: он остаётся в чате и после следующей очистки
+      await this.#send(chat.chatId, text, { reply_markup: { remove_keyboard: true }, keep: true });
+    });
+  }
+
+  /** Удалить все запомненные сообщения чата пачками по 100 */
+  async #wipe(chatId) {
+    const ids = this.store.tgTrail(chatId);
+    this.store.tgClearTrail(chatId);
+    for (let i = 0; i < ids.length; i += 100) {
+      await this.api.call('deleteMessages', { chat_id: chatId, message_ids: ids.slice(i, i + 100) }).catch(() => {});
+    }
   }
 
   /**
@@ -197,12 +223,6 @@ export class LineOpsBot {
     const why = CLOSE_REASON_TEXT[reason] || reason;
     for (const chat of [...this.chats.values()].filter(c => c.room === room.code)) {
       const summary = chat.kind === 'LEAD' ? this.#leadTotals(state) : this.#workerTotals(state, chat.workerId);
-      // Незакрытая карточка вызова: кнопки больше ничего не сделают
-      if (chat.card?.messageId) {
-        const mid = chat.card.messageId;
-        this.#enqueue(chat.chatId, () => this.api.call('editMessageReplyMarkup', { chat_id: chat.chatId, message_id: mid, reply_markup: { inline_keyboard: [] } }).catch(() => {}));
-      }
-      this.#enqueue(chat.chatId, () => this.#sticker(chat.chatId, 'done'));
       this.#annihilate(chat,
         `🏁 <b>Смена ${room.code} закрыта</b> — ${esc(why)}.\n\n${summary}\n\n` +
         `Ваш ID этой смены больше не действует. Новая смена — по QR-коду в диспетчерской.`);
@@ -319,6 +339,7 @@ export class LineOpsBot {
     if (!m?.chat || m.chat.type !== 'private' || typeof m.text !== 'string') return;
     const chatId = m.chat.id;
     const text = m.text.trim();
+    this.store.tgTrack(chatId, m.message_id);
     const chat = this.chats.get(chatId);
 
     if (text.startsWith('/start')) {
