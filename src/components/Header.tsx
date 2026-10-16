@@ -146,8 +146,8 @@ export const Header: React.FC<HeaderProps> = ({
     >
       {/* 1. Знак (на широком экране — со словом) и выбор аэродрома */}
       <div className="shrink-0 flex items-center" style={{ color: 'var(--text)' }} title={`LineOps · диспетчер ОТО · версия ${__APP_VERSION__}`}>
-        <span className="min-[1760px]:hidden"><Logo height={30} withName={false} /></span>
-        <span className="hidden min-[1760px]:inline-flex"><Logo height={30} caption={`диспетчер ОТО · ${__APP_VERSION__}`} /></span>
+        <span data-splash-target="mark" className="min-[1760px]:hidden"><Logo height={30} withName={false} /></span>
+        <span data-splash-target="full" className="hidden min-[1760px]:inline-flex"><Logo height={30} caption={`диспетчер ОТО · ${__APP_VERSION__}`} /></span>
       </div>
 
       <div className="ui-seg shrink-0" role="tablist" aria-label="Аэродром">
