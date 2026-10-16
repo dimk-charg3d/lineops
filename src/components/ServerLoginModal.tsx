@@ -5,6 +5,7 @@
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
 import { LoginResult } from '../services/serverLink';
+import { Logo } from './Logo';
 
 interface Props {
   onLogin: (login: string, password: string) => Promise<LoginResult>;
@@ -37,7 +38,7 @@ export const ServerLoginModal: React.FC<Props> = ({ onLogin, onClose }) => {
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,.5)' }} role="dialog" aria-modal="true" aria-label="Вход на сервер">
       <form onSubmit={submit} className="ui-card w-full max-w-sm p-5" style={{ background: 'var(--surface)', color: 'var(--text)' }}>
         <div className="flex items-center justify-between mb-3">
-          <h2 className="text-[16px] font-semibold">Вход на сервер</h2>
+          <span style={{ color: 'var(--text)' }}><Logo height={26} caption="вход на сервер" /></span>
           <button type="button" className="ui-btn" onClick={onClose} aria-label="Закрыть"><X size={16} /></button>
         </div>
         <p className="text-[12.5px] mb-3" style={{ color: 'var(--text-3)' }}>

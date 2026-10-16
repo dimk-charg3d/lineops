@@ -21,6 +21,7 @@ import { EngineerProfile } from '../components/EngineerProfile';
 import { AogAlarm, isAogAlarm, useAogAlarmSound } from '../components/AogAlarm';
 import { CrewNotification } from '../types';
 import { formatSimClock } from '../utils/time';
+import { LogoMark } from '../components/Logo';
 
 const STORAGE_KEY = 'lineops.engineer.workerId';
 
@@ -45,7 +46,7 @@ const Shell: React.FC<{ title: string; statusText: string; statusOk: boolean; cl
     <div className="w-full max-w-[520px] h-full flex flex-col overflow-hidden md:border-x" style={{ borderColor: 'var(--border)' }}>
       <div className="px-4 pt-3 pb-3 border-b" style={{ borderColor: 'var(--border)', background: 'var(--surface)' }}>
         <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-full flex items-center justify-center text-white text-[12px] font-bold num shrink-0" style={{ background: 'var(--accent)' }}>LO</div>
+          <span className="shrink-0" style={{ color: 'var(--text)' }}><LogoMark height={34} /></span>
           <div className="min-w-0 flex-1">
             <div className="text-[15px] font-semibold leading-tight">{title}</div>
             <div className="text-[11.5px]" style={{ color: statusOk ? 'var(--ok)' : 'var(--warn)' }}>{statusText}</div>

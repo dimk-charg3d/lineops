@@ -12,6 +12,7 @@
  * ============================================================================
  */
 import { FIELD_H, FIELD_W, MapScene, Pt, rectOf, shortAircraft } from './mapScene';
+import { BRAND, markInner } from '../brand/mark';
 
 export interface RouteImageInput {
   scene: MapScene;
@@ -180,7 +181,10 @@ export function renderRouteSvg(input: RouteImageInput): string {
   // Подвал
   out.push(`<rect y="${H - FOOT}" width="${W}" height="${FOOT}" fill="#0d131b"/><line x1="0" y1="${H - FOOT}" x2="${W}" y2="${H - FOOT}" stroke="#1e293b" stroke-width="2"/>`);
   if (input.footer) out.push(`<text x="40" y="${H - FOOT / 2}" fill="${C.text}" font-size="22" font-weight="600" dominant-baseline="middle">${esc(input.footer)}</text>`);
-  out.push(`<text x="${W - 40}" y="${H - FOOT / 2}" fill="${C.text3}" font-size="18" font-weight="700" text-anchor="end" dominant-baseline="middle">LineOps · маршрут по дорогам перрона</text>`);
+  // Фирменный знак справа внизу и подпись левее него
+  const bk = 0.82, mx = W - 40 - 41 * bk - 4, my = H - FOOT / 2 - 30 * bk - 2;
+  out.push(`<g transform="translate(${f(mx - 7 * bk)} ${f(my - 4 * bk + 2)}) scale(${bk})">${markInner('rt-mark', BRAND.blue, '#ffffff')}</g>`);
+  out.push(`<text x="${f(mx - 14)}" y="${H - FOOT / 2}" fill="${C.text3}" font-size="18" font-weight="700" text-anchor="end" dominant-baseline="middle">LineOps · маршрут по дорогам перрона</text>`);
   out.push('</svg>');
   return out.join('');
 }
