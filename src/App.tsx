@@ -44,10 +44,15 @@ import {
   AnalyticsModal,
   WorkerCard,
   LocationBuilderWorkspace,
-  CoveragePanel
+  CoveragePanel,
+  VoiceDispatchWidget
 } from './components';
 import type { PanelTab } from './components';
+import { buildCallTask } from './services/callFactory';
+import { VoiceAction } from './services/voiceCommandParser';
 import { coverageScore, suggestRepositioning, RepositionMove } from './services/coverage';
+
+
 
 /** Убирает пиктограммы из текста служебных сообщений: в интерфейсе только текст */
 const plainText = (msg: string) => msg.replace(/[\p{Extended_Pictographic}]/gu, '').replace(/\s{2,}/g, ' ').trim();
@@ -127,8 +132,10 @@ export function App() {
     showNotification,
     submitTask,
     cancelTask,
+    promoteTaskToAog,
     applyShiftConfig,
     updateWorker,
+
     moveWorker,
     manuallyAssignTask,
     dispatchStats,
@@ -307,7 +314,64 @@ export function App() {
     setPanelTab('CALLS');
   };
 
+  const handleVoiceAction = useCallback((action: VoiceAction) => {
+    switch (action.type) {
+      case 'CREATE_TASK': {
+        const stand = activeStands.find(s => s.id === action.standId || s.label === action.standId) || activeStands[0];
+        const task = buildCallTask({
+          id: `TASK-${Date.now().toString().slice(-5)}`,
+          stand,
+          defectId: action.defectId
+        });
+        if (task) {
+          task.priority = action.priority;
+          submitTask(task);
+          setPanelTab('CALLS');
+          showNotification(
+            `${action.priority === 'AOG' ? '🚨 AOG' : '⚡ Вызов'}: стоянка ${stand.label || stand.id} (${action.defectName})`,
+            4000
+          );
+        }
+        break;
+      }
+
+      case 'PROMOTE_AOG': {
+        let taskToPromote: OtoTask | undefined;
+        if (action.standId) {
+          taskToPromote = tasks.find(t => (t.standId === action.standId || t.standId.endsWith(action.standId!)) && t.status !== 'COMPLETED');
+        }
+        if (!taskToPromote) {
+          taskToPromote = tasks.find(t => t.priority !== 'AOG' && t.status !== 'COMPLETED');
+        }
+        if (taskToPromote) {
+          promoteTaskToAog(taskToPromote.id);
+          showNotification(`🚨 Борт на стоянке ${taskToPromote.standId} переведён в статус AOG`, 4000);
+        } else {
+          showNotification('Нет активных вызовов для перевода в AOG', 4000);
+        }
+        break;
+      }
+      case 'SET_WEATHER':
+        setWeatherMode(action.mode);
+        showNotification(`🌦 Погода изменена: ${action.mode === 'BLIZZARD' ? 'Снегопад' : action.mode === 'RAIN' ? 'Дождь' : 'Ясно'}`, 4000);
+        break;
+      case 'TOGGLE_PAUSE':
+        setIsPaused(action.paused);
+        showNotification(action.paused ? '⏸ Симуляция приостановлена' : '▶️ Симуляция возобновлена', 4000);
+        break;
+      case 'RUN_SCENARIO':
+        runScenario(action.scenarioId);
+        setPanelTab('CALLS');
+        showNotification(`🎬 Запущен сценарий: ${action.scenarioName}`, 4000);
+        break;
+      default:
+        break;
+    }
+  }, [activeStands, submitTask, showNotification, tasks, promoteTaskToAog, setWeatherMode, setIsPaused, runScenario]);
+
+
   const pendingNotifications = crewNotifications.filter(n => n.status === 'SENT').length;
+
 
   return (
     <div className="h-screen w-screen overflow-hidden flex flex-col select-none relative" style={{ background: 'var(--bg)', color: 'var(--text)' }}>
@@ -537,9 +601,19 @@ export function App() {
           onOpenPhone={openPhone}
           shiftRoom={remote ? serverAuth.session?.room ?? null : null}
         />
+
+        {/* Голосовой ассистент смены для начальника смены (слева внизу) */}
+        {role === 'SHIFT_LEAD' && (
+          <VoiceDispatchWidget
+            knownStandIds={activeStands.map(s => s.label || s.id)}
+            onExecuteAction={handleVoiceAction}
+            isShiftLead={true}
+          />
+        )}
       </main>
     </div>
   );
+
 }
 
 export default App;
