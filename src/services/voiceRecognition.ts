@@ -118,6 +118,7 @@ export class VoiceRecognitionSession {
   private recognition: any = null;
   private isListening = false;
   private callbacks: SpeechRecognitionCallbacks;
+  private startRetryTimer: any = null;
 
   constructor(callbacks: SpeechRecognitionCallbacks) {
     this.callbacks = callbacks;
@@ -131,27 +132,31 @@ export class VoiceRecognitionSession {
       return;
     }
 
+    // Полный сброс предыдущего экземпляра перед запуском нового
+    this.abort();
+
     try {
       const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-      this.recognition = new SpeechRecognition();
-      this.recognition.lang = 'ru-RU';
-      this.recognition.continuous = false;
-      this.recognition.interimResults = true;
-      this.recognition.maxAlternatives = 1;
+      const rec = new SpeechRecognition();
+      this.recognition = rec;
+      rec.lang = 'ru-RU';
+      rec.continuous = false;
+      rec.interimResults = true;
+      rec.maxAlternatives = 1;
 
-      this.recognition.onstart = () => {
+      rec.onstart = () => {
         this.isListening = true;
         radioAudio.playMicOpen();
         this.callbacks.onStart();
       };
 
-      this.recognition.onresult = (event: any) => {
+      rec.onresult = (event: any) => {
         let interim = '';
         let final = '';
 
         for (let i = event.resultIndex; i < event.results.length; ++i) {
-          const trans = event.results[i][0].transcript;
-          if (event.results[i].isFinal) {
+          const trans = event.results[i]?.[0]?.transcript || '';
+          if (event.results[i]?.isFinal) {
             final += trans;
           } else {
             interim += trans;
@@ -159,14 +164,19 @@ export class VoiceRecognitionSession {
         }
 
         if (interim) this.callbacks.onInterim(interim);
-        if (final) {
-          this.callbacks.onFinal(final);
+        if (final && final.trim()) {
           this.stop();
+          this.callbacks.onFinal(final.trim());
         }
       };
 
-      this.recognition.onerror = (event: any) => {
+      rec.onerror = (event: any) => {
         const error = event.error;
+        // 'aborted' — штатная отмена сессии браузером при перезапуске, не является ошибкой
+        if (error === 'aborted') {
+          return;
+        }
+        this.isListening = false;
         if (error === 'no-speech') {
           this.callbacks.onError('Речь не обнаружена');
         } else if (error === 'not-allowed') {
@@ -176,22 +186,69 @@ export class VoiceRecognitionSession {
         }
       };
 
-      this.recognition.onend = () => {
+      rec.onend = () => {
         this.isListening = false;
         this.callbacks.onEnd();
       };
 
-      this.recognition.start();
+      const tryStart = () => {
+        try {
+          if (this.recognition === rec) {
+            rec.start();
+          }
+        } catch (startErr: any) {
+          // Если браузер ещё освобождает микрофон после предыдущей сессии,
+          // делаем мягкую попытку запуска через 200мс вместо падения
+          this.startRetryTimer = setTimeout(() => {
+            try {
+              if (this.recognition === rec) {
+                rec.start();
+              }
+            } catch (retryErr: any) {
+              this.isListening = false;
+              this.callbacks.onError(retryErr?.message || 'Не удалось запустить микрофон');
+            }
+          }, 200);
+        }
+      };
+
+      tryStart();
     } catch (err: any) {
+      this.isListening = false;
       this.callbacks.onError(err?.message || 'Не удалось запустить микрофон');
     }
   }
 
   stop() {
-    if (!this.isListening || !this.recognition) return;
-    try {
-      this.recognition.stop();
-    } catch { /* игнорируем */ }
     this.isListening = false;
+    if (this.startRetryTimer) {
+      clearTimeout(this.startRetryTimer);
+      this.startRetryTimer = null;
+    }
+    if (this.recognition) {
+      try {
+        this.recognition.stop();
+      } catch { /* игнорируем */ }
+    }
+  }
+
+  abort() {
+    this.isListening = false;
+    if (this.startRetryTimer) {
+      clearTimeout(this.startRetryTimer);
+      this.startRetryTimer = null;
+    }
+    if (this.recognition) {
+      const old = this.recognition;
+      try {
+        old.onstart = null;
+        old.onresult = null;
+        old.onerror = null;
+        old.onend = null;
+        old.abort();
+      } catch { /* игнорируем */ }
+      this.recognition = null;
+    }
   }
 }
+
