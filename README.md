@@ -1,6 +1,11 @@
 <div align="center">
 
-# LineOps
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/lockup-on-dark.png">
+    <img src="docs/brand/lockup-on-light.png" alt="LineOps" width="340">
+  </picture>
+</h1>
 
 **Умная диспетчеризация оперативного технического обслуживания воздушных судов на перроне**
 
@@ -11,7 +16,7 @@
 ![Vite](https://img.shields.io/badge/Vite-646CFF?style=for-the-badge&logo=vite&logoColor=white)
 ![Tailwind](https://img.shields.io/badge/Tailwind-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-143_passed-success?style=for-the-badge)
+![Tests](https://img.shields.io/badge/tests-256_passed-success?style=for-the-badge)
 
 **[▶ Открыть демо](https://charg3d.ru/lineops/)** · **[Быстрый старт](#быстрый-старт)** · **[Как это работает](#как-это-работает)**
 
@@ -53,7 +58,7 @@
 
 <table>
   <tr>
-    <td align="center" width="25%"><h3>143</h3>автотеста</td>
+    <td align="center" width="25%"><h3>256</h3>автотестов</td>
     <td align="center" width="25%"><h3>14 / 14</h3>контрольных сценариев</td>
     <td align="center" width="25%"><h3>4.16 → 3.42 мин</h3>средний ETA вместо «на глаз»</td>
     <td align="center" width="25%"><h3>≤ 35 мс</h3>расчёт при очереди в 200 заявок</td>
@@ -295,7 +300,7 @@ src/
 ## Тестирование
 
 ```bash
-npm test                                      # 143 автотеста
+npm test                                      # 256 автотестов
 npm run report                                # таблицы контрольных тестов в docs/
 docker compose --profile test run --rm test   # то же в контейнере
 ```
@@ -444,7 +449,7 @@ docker compose --profile server up -d --build   # сайт + сервер, ба�
 | Что происходит при пике | первый вызов забирает ближайшего, второй получает дальнего | не отдаёт единственного близкого сотруднику, когда другой вызов без него не успевает |
 | Бригада по главе ATA | один исполнитель | регламентный состав бригады |
 | Объяснение выбора | в лучшем случае причины отказа | аудит каждого назначения: «выбранный не дольше любого другого доступного» |
-| Проверка | ручной прогон | воспроизводимые сценарии и серии очередей, 143 автотеста |
+| Проверка | ручной прогон | воспроизводимые сценарии и серии очередей, 256 автотестов |
 
 Выигрыш глобального назначения не постоянен, а растёт с нагрузкой (серии по 100 очередей, [подробно](ECONOMICS_AND_BENCHMARKS.md#3-сравнение-стратегий-где-глобальное-назначение-действительно-нужно)): при полной смене разница мала (0.06 мин), при 20 заявках на урезанную смену это 2.4 мин на заявку и +8.5 п.п. выполнения норматива 15 минут, при 25 заявках на малую смену — 3.1 мин и +9.1 п.п.
 
