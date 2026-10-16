@@ -50,8 +50,8 @@ const T = {
   BP0: 1000, BP_STEP: 110,    // буквы: прорисовка контура, затем заливка
   STORY0: 1500,               // мини-сюжет внизу
   TAG: 3050,                  // подпись
-  FLY0: 4500, FLY1: 5200,     // перелёт в шапку
-  TL: 5400                    // длина общей шкалы
+  FLY0: 5400, FLY1: 6100,     // перелёт в шапку; до него ~1.5 с держатся все надписи
+  TL: 6300                    // длина общей шкалы
 };
 const FINAL_FADE = 180;
 
@@ -354,7 +354,7 @@ export const Splash: React.FC<{ onDone: () => void }> = ({ onDone }) => {
     run(tagRef.current, [{ opacity: 0, transform: 'translateY(14px)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 520, delay: T.TAG + 60, easing: 'ease-out' });
     run(hintRef.current, [{ opacity: 0 }, { opacity: 0.5 }], { duration: 600, delay: 900 });
     // Логотипы организаций вверху: тихо появляются и уходят вместе с оформлением
-    run(partnersRef.current, [{ opacity: 0 }, { opacity: 0.55, offset: 0.2 }, { opacity: 0.55, offset: 0.8 }, { opacity: 0 }], { duration: T.FLY0 - 700, delay: 700, easing: 'ease-in-out' });
+    run(partnersRef.current, [{ opacity: 0 }, { opacity: 0.72, offset: 0.12 }, { opacity: 0.72, offset: 1 - 300 / (T.FLY0 - 700) }, { opacity: 0 }], { duration: T.FLY0 - 700, delay: 700, easing: 'ease-in-out' });
 
     // Мини-сюжет внизу
     if (SHOW_STORY && storyRef.current) animateStory(storyRef.current, buildStory(lay.story.w, lay.story.h, lay.st.portrait), run);
@@ -525,10 +525,10 @@ export const Splash: React.FC<{ onDone: () => void }> = ({ onDone }) => {
           </>
         )}
       </svg>
-      <div ref={partnersRef} className="absolute top-8 inset-x-0 flex items-center justify-center gap-8 pointer-events-none" style={{ opacity: 0 }}>
-        <img src={`${import.meta.env.BASE_URL}brand/dvizhenie-pervyh.svg`} alt="Движение первых" style={{ height: lay?.st.portrait ? 96 : 84, filter: 'brightness(0) invert(1)' }} />
+      <div ref={partnersRef} className="absolute top-6 inset-x-0 flex items-center justify-center gap-8 pointer-events-none" style={{ opacity: 0 }}>
+        <img src={`${import.meta.env.BASE_URL}brand/dvizhenie-pervyh.svg`} alt="Движение первых" style={{ height: lay?.st.portrait ? 128 : 120, filter: 'brightness(0) invert(1)' }} />
         <span style={{ width: 1, height: 40, background: '#3a4f70' }} />
-        <img src={`${import.meta.env.BASE_URL}brand/aeroflot.svg`} alt="Аэрофлот" style={{ height: lay?.st.portrait ? 52 : 46, filter: 'brightness(0) invert(1)' }} />
+        <img src={`${import.meta.env.BASE_URL}brand/aeroflot.svg`} alt="Аэрофлот" style={{ height: lay?.st.portrait ? 72 : 66, filter: 'brightness(0) invert(1)' }} />
       </div>
       <div ref={hintRef} className="absolute bottom-5 right-6 text-[12px] tracking-wider" style={{ color: '#5d6c84', fontFamily: "'Martian Mono', ui-monospace, monospace", opacity: 0 }}>
         нажмите, чтобы пропустить
