@@ -1307,12 +1307,15 @@ export class ShiftEngine {
         const failsafeTransitSec = Math.max(60, Math.max(task.maxEtaMinutes || 10, task.partPlan?.readyEtaMin ?? 0) * 60 * 1.5);
         const crewAwaitingAck = task.crew.some(m => workerIdx.get(m.workerId)?.awaitingAck);
         if (currentTransitSec > failsafeTransitSec && !crewAwaitingAck) {
-          // Страховка: бригада не доехала за полторы расчётные ETA — считаем прибывшей
+          // Страховка: бригада не доехала за полторы расчётные ETA — считаем прибывшей (если застряла без маршрута)
           const standObj = this.activeStands.find(s => s.id === task.standId);
           const forced = new Map<string, Worker>();
           task.crew.forEach(member => {
             const w = workerIdx.get(member.workerId);
-            if (w && w.status === 'IN_TRANSIT') {
+            // Сажаем только тех, кто застрял без маршрута. Кто ещё идёт по дороге, дойдёт сам:
+            // принудительное прибытие «через всё поле» телепортировало бы его (до 330 м в «hellish»)
+            const stillWalking = !!w?.pathWaypoints && w.pathWaypoints.length >= 2;
+            if (w && w.status === 'IN_TRANSIT' && !stillWalking) {
               forced.set(w.id, { ...w, x: standObj ? standObj.x : w.x, y: standObj ? standObj.y : w.y, status: 'WORKING_ON_SITE', pathWaypoints: undefined });
             }
           });
