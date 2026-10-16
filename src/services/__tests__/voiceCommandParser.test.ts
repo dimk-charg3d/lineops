@@ -1,0 +1,65 @@
+import { describe, it, expect } from 'vitest';
+import { parseVoiceCommandOffline, extractStandId, extractDefectId } from '../voiceCommandParser';
+
+describe('Voice Command Parser', () => {
+  const SVO_STANDS = ['101', '102', '103', '104', '105', '114', 'D24', 'B12'];
+
+  it('извлекает номера стоянок цифрами и словами', () => {
+    expect(extractStandId('вызов на стоянку 114', SVO_STANDS)).toBe('114');
+    expect(extractStandId('борт на сто пять', SVO_STANDS)).toBe('105');
+    expect(extractStandId('стоянка d24 авария', SVO_STANDS)).toBe('D24');
+    expect(extractStandId('проверь борт 102', SVO_STANDS)).toBe('102');
+  });
+
+  it('определяет дефекты по авиационным ключевым словам', () => {
+    expect(extractDefectId('течь масла двигателя').defectId).toBe('ATA72');
+    expect(extractDefectId('отказ вспомогательной силовой установки ВСУ').defectId).toBe('ATA49');
+    expect(extractDefectId('давление в шинах шасси стойки').defectId).toBe('ATA32');
+    expect(extractDefectId('сбой навигации дисплея авионики').defectId).toBe('ATA34');
+    expect(extractDefectId('проблема с генератором и питанием сети').defectId).toBe('ATA24');
+  });
+
+  it('распознает срочный вызов и AOG', () => {
+    const resAog = parseVoiceCommandOffline('Срочный вызов на стоянку 114 тревога AOG отказ двигателя', SVO_STANDS);
+    expect(resAog.type).toBe('CREATE_TASK');
+    if (resAog.type === 'CREATE_TASK') {
+      expect(resAog.standId).toBe('114');
+      expect(resAog.priority).toBe('AOG');
+      expect(resAog.defectId).toBe('ATA72');
+    }
+
+    const resRoutine = parseVoiceCommandOffline('Плановый осмотр борта на стоянке 103 шасси', SVO_STANDS);
+    expect(resRoutine.type).toBe('CREATE_TASK');
+    if (resRoutine.type === 'CREATE_TASK') {
+      expect(resRoutine.standId).toBe('103');
+      expect(resRoutine.priority).toBe('ROUTINE');
+      expect(resRoutine.defectId).toBe('ATA32');
+    }
+  });
+
+  it('распознает команды погоды', () => {
+    expect(parseVoiceCommandOffline('Включи метель').type).toBe('SET_WEATHER');
+    expect(parseVoiceCommandOffline('Погода дождь').type).toBe('SET_WEATHER');
+    expect(parseVoiceCommandOffline('Погода ясно').type).toBe('SET_WEATHER');
+  });
+
+  it('распознает паузу и запуск симуляции', () => {
+    const p = parseVoiceCommandOffline('пауза');
+    expect(p.type).toBe('TOGGLE_PAUSE');
+    if (p.type === 'TOGGLE_PAUSE') expect(p.paused).toBe(true);
+
+    const play = parseVoiceCommandOffline('продолжить симуляцию');
+    expect(play.type).toBe('TOGGLE_PAUSE');
+    if (play.type === 'TOGGLE_PAUSE') expect(play.paused).toBe(false);
+  });
+
+  it('распознает быстрый запуск сценариев', () => {
+    const s = parseVoiceCommandOffline('Запусти сценарий AOG');
+    expect(s.type).toBe('RUN_SCENARIO');
+    if (s.type === 'RUN_SCENARIO') expect(s.scenarioId).toBe('aog');
+
+    const reset = parseVoiceCommandOffline('Сброс смены');
+    expect(reset.type).toBe('RUN_SCENARIO');
+    if (reset.type === 'RUN_SCENARIO') expect(reset.scenarioId).toBe('reset');
+  });
+});
