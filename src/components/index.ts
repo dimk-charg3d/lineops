@@ -21,3 +21,5 @@ export { TimelineModal } from './TimelineModal';
 export { WorkerCard } from './WorkerCard';
 export { LocationBuilderWorkspace } from './LocationBuilderWorkspace';
 export { CoveragePanel } from './CoveragePanel';
+export { VoiceDispatchWidget } from './VoiceDispatchWidget';
+
