@@ -254,6 +254,7 @@ export const Splash: React.FC<{ onDone: () => void }> = ({ onDone }) => {
   const tagRef = useRef<SVGTextElement>(null);
   const ruleRef = useRef<SVGPathElement>(null);
   const hintRef = useRef<HTMLDivElement>(null);
+  const partnersRef = useRef<HTMLDivElement>(null);
   const chromeRef = useRef<SVGGElement>(null);
   const storyRef = useRef<SVGGElement>(null);
   const letterRefs = useRef<(SVGTextElement | null)[]>([]);
@@ -349,6 +350,8 @@ export const Splash: React.FC<{ onDone: () => void }> = ({ onDone }) => {
     run(sheenRef.current, [{ transform: 'translateX(0)' }, { transform: `translateX(${lay.total + 420}px)` }], { duration: 760, delay: T.TAG, easing: 'cubic-bezier(.4,0,.2,1)' });
     run(tagRef.current, [{ opacity: 0, transform: 'translateY(14px)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 520, delay: T.TAG + 60, easing: 'ease-out' });
     run(hintRef.current, [{ opacity: 0 }, { opacity: 0.5 }], { duration: 600, delay: 900 });
+    // Логотипы организаций вверху: тихо появляются и уходят вместе с оформлением
+    run(partnersRef.current, [{ opacity: 0 }, { opacity: 0.55, offset: 0.2 }, { opacity: 0.55, offset: 0.8 }, { opacity: 0 }], { duration: T.FLY0 - 700, delay: 700, easing: 'ease-in-out' });
 
     // Мини-сюжет внизу
     if (storyRef.current) animateStory(storyRef.current, buildStory(lay.story.w, lay.story.h, lay.st.portrait), run);
@@ -517,6 +520,11 @@ export const Splash: React.FC<{ onDone: () => void }> = ({ onDone }) => {
           </>
         )}
       </svg>
+      <div ref={partnersRef} className="absolute top-5 inset-x-0 flex items-center justify-center gap-6 pointer-events-none" style={{ opacity: 0 }}>
+        <img src={`${import.meta.env.BASE_URL}brand/dvizhenie-pervyh.svg`} alt="Движение первых" style={{ height: lay?.st.portrait ? 56 : 48, filter: 'brightness(0) invert(1)' }} />
+        <span style={{ width: 1, height: 24, background: '#3a4f70' }} />
+        <img src={`${import.meta.env.BASE_URL}brand/aeroflot.svg`} alt="Аэрофлот" style={{ height: lay?.st.portrait ? 30 : 26, filter: 'brightness(0) invert(1)' }} />
+      </div>
       <div ref={hintRef} className="absolute bottom-5 right-6 text-[12px] tracking-wider" style={{ color: '#5d6c84', fontFamily: "'Martian Mono', ui-monospace, monospace", opacity: 0 }}>
         нажмите, чтобы пропустить
       </div>
