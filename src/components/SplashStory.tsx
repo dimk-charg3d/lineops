@@ -97,7 +97,7 @@ export const StoryView: React.FC<{ m: StoryModel }> = ({ m }) => {
     roadD(m.yU), roadD(m.yL),
     `M${m.xc} ${m.yU}V${m.yL}`, `M${m.xm} ${m.yU}V${m.yL}`, `M${m.xr} ${m.yU}V${m.yL}`
   ];
-  const fs = m.portrait ? 17 : 15;
+  const fs = m.portrait ? 15 : 15;
   const label = { fontFamily: MONO, fontSize: 12.5 * q, textAnchor: 'middle' as const };
   return (
     <g>
