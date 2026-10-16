@@ -22,7 +22,7 @@ const req = createRequire(join(root, 'server/package.json'));
 const { chromium } = req(process.env.PLAYWRIGHT || 'playwright');
 const BASE = process.env.BASE || 'http://localhost:5173';
 const FPS = 30;
-const END_MS = 5400;
+const END_MS = 6300;
 const HOLD_MS = 700; // последний кадр держится: шапка с настоящим логотипом
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
