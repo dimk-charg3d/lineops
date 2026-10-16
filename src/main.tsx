@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client'
 import App from './App'
 import EngineerApp from './engineer/EngineerApp'
 import { UpdateBanner } from './components/UpdateBanner'
+import { SplashGate } from './components/Splash'
 import './index.css'
 
 // Приложение инженера (PWA) — тот же сайт по адресу `#/engineer`
@@ -10,7 +11,7 @@ const isEngineer = window.location.hash.startsWith('#/engineer')
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    {isEngineer ? <EngineerApp /> : <App />}
+    {isEngineer ? <EngineerApp /> : <SplashGate><App /></SplashGate>}
     <UpdateBanner />
   </React.StrictMode>,
 )
