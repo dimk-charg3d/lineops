@@ -32,6 +32,9 @@ const SESSION_KEY = 'lineops.splash';
 /** Метка «показать снова после перезагрузки» — ставится по Ctrl+Shift+R */
 const REPLAY_KEY = 'lineops.splash.replay';
 
+/** Мини-сюжет внизу (схема перрона и назначения) временно закомментирован: включается этим флагом */
+const SHOW_STORY = false;
+
 const WORD = 'LineOps';
 const FAMILY = "'Unbounded', 'Golos Text', system-ui, sans-serif";
 
@@ -125,7 +128,7 @@ function layout(widths: number[], st: Stage): Layout {
   if (st.portrait) {
     // Знак над названием, оба по центру
     x0 = (st.W - textW) / 2; total = textW;
-    mx = (st.W - markW) / 2; my = 330;
+    mx = (st.W - markW) / 2; my = 450;
     baseline = my + markH + 40 + F * 0.72;
     top = my; bottom = baseline + F * 0.22;
     let x = x0; for (const w of widths) { xs.push(x); x += w; }
@@ -133,7 +136,7 @@ function layout(widths: number[], st: Stage): Layout {
     const gap = F * 0.36;
     total = markW + gap + textW;
     x0 = (st.W - total) / 2;
-    const cy = 288;
+    const cy = 340;
     mx = x0; my = cy - markH / 2;
     baseline = cy + F * 0.36;
     top = my; bottom = my + markH;
@@ -354,7 +357,7 @@ export const Splash: React.FC<{ onDone: () => void }> = ({ onDone }) => {
     run(partnersRef.current, [{ opacity: 0 }, { opacity: 0.55, offset: 0.2 }, { opacity: 0.55, offset: 0.8 }, { opacity: 0 }], { duration: T.FLY0 - 700, delay: 700, easing: 'ease-in-out' });
 
     // Мини-сюжет внизу
-    if (storyRef.current) animateStory(storyRef.current, buildStory(lay.story.w, lay.story.h, lay.st.portrait), run);
+    if (SHOW_STORY && storyRef.current) animateStory(storyRef.current, buildStory(lay.story.w, lay.story.h, lay.st.portrait), run);
     // Сюжет и оформление гаснут перед перелётом в шапку
     run(storyRef.current, [{ opacity: 1 }, { opacity: 0 }], { duration: 260, delay: T.FLY0 - 160, fill: 'forwards' });
     run(chromeRef.current, [{ opacity: 1 }, { opacity: 0 }], { duration: 320, delay: T.FLY0 - 220, fill: 'forwards' });
@@ -513,17 +516,19 @@ export const Splash: React.FC<{ onDone: () => void }> = ({ onDone }) => {
               </g>
 
               {/* Мини-сюжет: три вызова, подбор и назначение по дорогам */}
-              <g ref={storyRef} transform={`translate(${lay.story.x} ${lay.story.y})`}>
-                <StoryView m={story} />
-              </g>
+              {SHOW_STORY && (
+                <g ref={storyRef} transform={`translate(${lay.story.x} ${lay.story.y})`}>
+                  <StoryView m={story} />
+                </g>
+              )}
             </g>
           </>
         )}
       </svg>
-      <div ref={partnersRef} className="absolute top-5 inset-x-0 flex items-center justify-center gap-6 pointer-events-none" style={{ opacity: 0 }}>
-        <img src={`${import.meta.env.BASE_URL}brand/dvizhenie-pervyh.svg`} alt="Движение первых" style={{ height: lay?.st.portrait ? 56 : 48, filter: 'brightness(0) invert(1)' }} />
-        <span style={{ width: 1, height: 24, background: '#3a4f70' }} />
-        <img src={`${import.meta.env.BASE_URL}brand/aeroflot.svg`} alt="Аэрофлот" style={{ height: lay?.st.portrait ? 30 : 26, filter: 'brightness(0) invert(1)' }} />
+      <div ref={partnersRef} className="absolute top-8 inset-x-0 flex items-center justify-center gap-8 pointer-events-none" style={{ opacity: 0 }}>
+        <img src={`${import.meta.env.BASE_URL}brand/dvizhenie-pervyh.svg`} alt="Движение первых" style={{ height: lay?.st.portrait ? 96 : 84, filter: 'brightness(0) invert(1)' }} />
+        <span style={{ width: 1, height: 40, background: '#3a4f70' }} />
+        <img src={`${import.meta.env.BASE_URL}brand/aeroflot.svg`} alt="Аэрофлот" style={{ height: lay?.st.portrait ? 52 : 46, filter: 'brightness(0) invert(1)' }} />
       </div>
       <div ref={hintRef} className="absolute bottom-5 right-6 text-[12px] tracking-wider" style={{ color: '#5d6c84', fontFamily: "'Martian Mono', ui-monospace, monospace", opacity: 0 }}>
         нажмите, чтобы пропустить
