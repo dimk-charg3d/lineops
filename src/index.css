@@ -287,3 +287,6 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Заставка: настоящий логотип в шапке скрыт, пока знак с заставки не долетит до его места */
+html[data-splash] [data-splash-target] { visibility: hidden; }
