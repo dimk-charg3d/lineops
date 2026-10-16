@@ -22,6 +22,7 @@ import { CrewNotification, OtoTask, Worker } from '../types';
 import { EngineerFeed, selectEngineerView } from './EngineerFeed';
 import { formatSimClock } from '../utils/time';
 import { X } from 'lucide-react';
+import { LogoMark } from './Logo';
 
 interface EngineerPhoneProps {
   workers: Worker[];
@@ -83,7 +84,7 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
         {/* Шапка чата */}
         <div className="px-4 pb-3 border-b" style={{ borderColor: 'var(--border)' }}>
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-full flex items-center justify-center text-white text-[12px] font-bold num shrink-0" style={{ background: 'var(--accent)' }}>LO</div>
+            <div className="w-9 h-9 rounded-full flex items-center justify-center shrink-0" style={{ background: 'var(--surface-2)', color: 'var(--text)' }}><LogoMark height={22} /></div>
             <div className="min-w-0">
               <div className="text-[14px] font-semibold leading-tight">LineOps · вызовы ОТО</div>
               <div className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>корпоративный бот</div>
