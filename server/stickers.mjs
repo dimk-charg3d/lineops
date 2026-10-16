@@ -19,7 +19,7 @@ export const STICKERS = [
   ['late', '⏰']
 ];
 /** Меняется при перерисовке стикеров — тогда набор пересоздаётся под новым именем */
-export const STICKER_VERSION = 1;
+export const STICKER_VERSION = 2;
 
 const dir = new URL('./stickers/', import.meta.url);
 
@@ -32,6 +32,10 @@ export async function ensureStickerSet({ api, store, botUsername, ownerId = proc
     const set = await api.call('getStickerSet', { name });
     set.stickers.forEach((s, i) => { if (STICKERS[i]) ids.set(STICKERS[i][0], s.file_id); });
     store.setMeta('tg_sticker_set', name);
+    // Прежние версии набора (до обновления фирменного стиля) бот создал сам — убирает за собой
+    for (let v = 1; v < STICKER_VERSION; v++) {
+      await api.call('deleteStickerSet', { name: `lineops_v${v}_by_${botUsername}` }).catch(() => {});
+    }
     return true;
   };
 
@@ -44,7 +48,7 @@ export async function ensureStickerSet({ api, store, botUsername, ownerId = proc
       files[`s${i}`] = { data: readFileSync(url), filename: `${key}.webm`, type: 'video/webm' };
       stickers.push({ sticker: `attach://s${i}`, format: 'video', emoji_list: [emoji] });
     });
-    await api.call('createNewStickerSet', { user_id: userId, name, title: 'LineOps · перрон', stickers }, files);
+    await api.call('createNewStickerSet', { user_id: userId, name, title: 'LineOps', stickers }, files);
     await load();
     console.log(`[bot] стикерпак создан: https://t.me/addstickers/${name}`);
   };
