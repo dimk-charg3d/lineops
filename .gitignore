@@ -43,3 +43,4 @@ data/
 server/build/
 docs/presentation_xi/png/
 docs/presentation_xi/__pycache__/
+docs/presentation_xi/out/
