@@ -85,8 +85,8 @@ export function VoiceDispatchWidget({
   }, [execute]);
 
   // Обработка распознанного текста:
-  // Приоритет 1: Всегда Gemini Flash LLM (полный NLU-анализ естественной речи).
-  // Приоритет 2: Офлайн-алгоритм ТОЛЬКО если LLM API недоступен или вернул ошибку.
+  // Приоритет 1: быстрый офлайн-парсер (мгновенно, детерминированно).
+  // Приоритет 2: бесплатная нейросеть — только если парсер не понял фразу.
   const handleParsedText = useCallback(async (text: string) => {
     const action = await resolveVoiceCommand(
       text,
@@ -241,7 +241,7 @@ export function VoiceDispatchWidget({
           </div>
         )}
 
-        {/* Индикатор AI-обработки (Gemini Flash) */}
+        {/* Индикатор AI-обработки (нейросеть) */}
         {isAiThinking && (
           <div className="flex items-center gap-2 bg-zinc-900/95 border border-purple-500/60 rounded-full px-4 py-2 shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-left-2 duration-200">
             <Sparkles className="w-4 h-4 text-purple-400 animate-spin" />
@@ -270,7 +270,7 @@ export function VoiceDispatchWidget({
                 <span>Распознана команда</span>
                 {activeAction.isAiEnhanced && (
                   <span className="ml-1.5 px-2 py-0.5 rounded-full bg-purple-500/20 border border-purple-500/50 text-purple-300 text-[10px] lowercase font-mono font-normal">
-                    ✨ AI Gemini
+                    ✨ AI
                   </span>
                 )}
               </div>
@@ -320,7 +320,7 @@ export function VoiceDispatchWidget({
 function formatActionDescription(action: VoiceAction): string {
   switch (action.type) {
     case 'CREATE_TASK': {
-      const crewStr = action.crewCount ? ` · 👥 ${action.crewCount} чел.` : action.teamsCount ? ` · 👥 ${action.teamsCount} бриг.` : '';
+      const crewStr = action.crew ? ` · 👥 ${action.crew.map(c => `${c.count}×${c.categoryCode}`).join(' + ')} (${action.crew.reduce((n, c) => n + c.count, 0)} чел.)` : action.crewCount ? ` · 👥 ${action.crewCount} чел.` : action.teamsCount ? ` · 👥 ${action.teamsCount} бриг.` : '';
       return `${action.priority === 'AOG' ? '🚨 AOG' : action.priority === 'URGENT' ? '🟠 Срочный вызов' : '⚪ Плановый вызов'} · Стоянка ${action.standId} · ${action.defectName}${crewStr}`;
     }
     case 'BATCH_CREATE_TASKS': {
