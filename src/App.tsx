@@ -332,15 +332,54 @@ export function App() {
         });
         if (task) {
           task.priority = action.priority;
+          if (action.crewCount && action.crewCount > 0) {
+            const b1Count = Math.max(1, Math.ceil(action.crewCount * 0.6));
+            const aCount = Math.max(0, action.crewCount - b1Count);
+            task.requiredCrew = [
+              { categoryCode: 'B1', count: b1Count },
+              ...(aCount > 0 ? [{ categoryCode: 'A' as const, count: aCount }] : [])
+            ];
+          }
           submitTask(task);
           setPanelTab('CALLS');
+          const crewText = action.crewCount ? ` (бригада ${action.crewCount} чел.)` : '';
           showNotification(
-            `${action.priority === 'AOG' ? '🚨 AOG' : '⚡ Вызов'}: стоянка ${stand.label || stand.id} (${action.defectName})`,
+            `${action.priority === 'AOG' ? '🚨 AOG' : '⚡ Вызов'}: стоянка ${stand.label || stand.id} (${action.defectName})${crewText}`,
             4000
           );
         } else {
           showNotification(`Не удалось создать вызов для «${action.defectName}»`, 3000);
         }
+        break;
+      }
+
+      case 'BATCH_CREATE_TASKS': {
+        let createdCount = 0;
+        for (const t of action.tasks) {
+          const stand = activeStands.find(s => s.id === t.standId || s.label === t.standId) || activeStands[0];
+          if (!stand) continue;
+          const taskId = `TASK-${Date.now().toString().slice(-4)}-${Math.floor(Math.random() * 900 + 100)}`;
+          const task = buildCallTask({
+            id: taskId,
+            stand,
+            defectId: t.defectId
+          });
+          if (task) {
+            task.priority = t.priority;
+            if (t.crewCount && t.crewCount > 0) {
+              const b1Count = Math.max(1, Math.ceil(t.crewCount * 0.6));
+              const aCount = Math.max(0, t.crewCount - b1Count);
+              task.requiredCrew = [
+                { categoryCode: 'B1', count: b1Count },
+                ...(aCount > 0 ? [{ categoryCode: 'A' as const, count: aCount }] : [])
+              ];
+            }
+            submitTask(task);
+            createdCount++;
+          }
+        }
+        setPanelTab('CALLS');
+        showNotification(`📦 Создано ${createdCount} вызовов (пакетное распределение)`, 4500);
         break;
       }
 
