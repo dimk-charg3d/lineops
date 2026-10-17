@@ -4,13 +4,62 @@
  * по главе ATA, деталь со склада по умолчанию для неисправности.
  */
 import type { OtoTask, Stand, TaskPriority } from '../types';
-import { DEFECT_TYPES, CrewRequirement } from '../constants';
+import { DEFECT_TYPES, CrewRequirement, DefectType } from '../constants';
 import { PART_BY_DEFECT } from './partsLogistics';
 
 export const SLA_LIMIT_MIN = 15;
 
 /** Неисправности, при которых борт не может вылететь: вызов сразу AOG */
 export const isAogDefect = (id: string) => id === 'ATA72' || id === 'ATA49';
+
+/**
+ * Рассчитывает требуемый состав бригады:
+ * - Если задано точное количество специалистов crewCount (любое 1..10+): распределяет по квалификациям
+ *   (B1/B2 в зависимости от дефекта, плюс Cat-A помощники).
+ * - Если задано число команд/бригад teamsCount (любое 1..5+): масштабирует регламентный состав дефекта.
+ * - По умолчанию: регламентный состав дефекта из DEFECT_TYPES.
+ */
+export function calculateRequiredCrew(opts: {
+  defect: DefectType;
+  crewCount?: number;
+  teamsCount?: number;
+  requiredCrew?: CrewRequirement[];
+}): CrewRequirement[] {
+  if (opts.requiredCrew && opts.requiredCrew.length > 0) {
+    return opts.requiredCrew;
+  }
+
+  const { defect, crewCount, teamsCount } = opts;
+  const teams = typeof teamsCount === 'number' && teamsCount > 0 ? teamsCount : 1;
+
+  if (typeof crewCount === 'number' && crewCount > 0) {
+    const total = crewCount;
+    if (defect.categoryCode === 'B2') {
+      const b2Count = Math.max(1, Math.ceil(total * 0.5));
+      const aCount = Math.max(0, total - b2Count);
+      return [
+        { categoryCode: 'B2', count: b2Count },
+        ...(aCount > 0 ? [{ categoryCode: 'A' as const, count: aCount }] : [])
+      ];
+    } else {
+      const b1Count = Math.max(1, Math.ceil(total * 0.6));
+      const aCount = Math.max(0, total - b1Count);
+      return [
+        { categoryCode: 'B1', count: b1Count },
+        ...(aCount > 0 ? [{ categoryCode: 'A' as const, count: aCount }] : [])
+      ];
+    }
+  }
+
+  if (teams > 1) {
+    return defect.requiredCrew.map(r => ({
+      categoryCode: r.categoryCode,
+      count: r.count * teams
+    }));
+  }
+
+  return defect.requiredCrew as CrewRequirement[];
+}
 
 export function buildCallTask(opts: {
   id: string;
@@ -19,12 +68,22 @@ export function buildCallTask(opts: {
   /** null — как принято для неисправности */
   needPart?: boolean | null;
   partName?: string;
+  crewCount?: number;
+  teamsCount?: number;
+  requiredCrew?: CrewRequirement[];
 }): OtoTask | null {
   const defect = DEFECT_TYPES.find(d => d.id === opts.defectId);
   if (!defect) return null;
   const defaultPart = PART_BY_DEFECT[defect.id];
   const needPart = opts.needPart ?? !!defaultPart;
   const priority: TaskPriority = isAogDefect(defect.id) ? 'AOG' : 'URGENT';
+  const requiredCrew = calculateRequiredCrew({
+    defect,
+    crewCount: opts.crewCount,
+    teamsCount: opts.teamsCount,
+    requiredCrew: opts.requiredCrew
+  });
+
   return {
     id: opts.id,
     standId: opts.stand.id,
@@ -36,7 +95,7 @@ export function buildCallTask(opts: {
     priority,
     status: 'QUEUED',
     part: needPart ? { name: opts.partName ?? defaultPart ?? 'сменный блок (LRU)' } : null,
-    requiredCrew: defect.requiredCrew as CrewRequirement[],
+    requiredCrew,
     crew: [],
     arrivedCount: 0,
     maxEtaMinutes: 0,
@@ -47,3 +106,4 @@ export function buildCallTask(opts: {
     targetWorkSec: 40
   };
 }
+

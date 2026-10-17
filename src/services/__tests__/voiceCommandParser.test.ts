@@ -63,3 +63,50 @@ describe('Voice Command Parser', () => {
     if (reset.type === 'RUN_SCENARIO') expect(reset.scenarioId).toBe('reset');
   });
 });
+
+describe('Voice Command Parser: несколько стоянок и состав бригады (офлайн)', () => {
+  const known = ['STAND_105', 'STAND_114', 'STAND_101', 'STAND_102', 'STAND_103'];
+
+  it('пакетный вызов на две стоянки с разными дефектами', () => {
+    const a = parseVoiceCommandOffline('создай вызовы на 105 двигатель и на 114 шасси', known);
+    expect(a.type).toBe('BATCH_CREATE_TASKS');
+    if (a.type === 'BATCH_CREATE_TASKS') {
+      expect(a.tasks.map(t => [t.standId, t.defectId])).toEqual([['STAND_105', 'ATA72'], ['STAND_114', 'ATA32']]);
+    }
+  });
+
+  it('перечисление стоянок: «стоянки 101, 102 и 103»', () => {
+    const a = parseVoiceCommandOffline('плановый осмотр на стоянки 101, 102 и 103 шасси', known);
+    expect(a.type).toBe('BATCH_CREATE_TASKS');
+    if (a.type === 'BATCH_CREATE_TASKS') {
+      expect(a.tasks.map(t => t.standId)).toEqual(['STAND_101', 'STAND_102', 'STAND_103']);
+      expect(a.tasks.every(t => t.defectId === 'ATA32' && t.priority === 'ROUTINE')).toBe(true);
+    }
+  });
+
+  it('своё число людей у каждой стоянки и общее до перечисления', () => {
+    const a = parseVoiceCommandOffline('вызов на 105 двух человек и на 114 четыре человека', known);
+    expect(a.type).toBe('BATCH_CREATE_TASKS');
+    if (a.type === 'BATCH_CREATE_TASKS') expect(a.tasks.map(t => t.crewCount)).toEqual([2, 4]);
+
+    const b = parseVoiceCommandOffline('отправь 3 человека на 105 и 114', known);
+    expect(b.type).toBe('BATCH_CREATE_TASKS');
+    if (b.type === 'BATCH_CREATE_TASKS') expect(b.tasks.map(t => t.crewCount)).toEqual([3, 3]);
+  });
+
+  it('несколько человек на одну стоянку: число не принимается за номер стоянки', () => {
+    const a = parseVoiceCommandOffline('срочно отправь 5 человек на 114', known);
+    expect(a.type).toBe('CREATE_TASK');
+    if (a.type === 'CREATE_TASK') {
+      expect(a.standId).toBe('STAND_114');
+      expect(a.crewCount).toBe(5);
+    }
+  });
+
+  it('бригады: «две команды», «две команды по 3 человека»', () => {
+    const a = parseVoiceCommandOffline('вызов на 114 две команды', known);
+    if (a.type === 'CREATE_TASK') expect(a.teamsCount).toBe(2); else throw new Error(a.type);
+    const b = parseVoiceCommandOffline('вызов на 114 две команды по 3 человека', known);
+    if (b.type === 'CREATE_TASK') expect(b.crewCount).toBe(6); else throw new Error(b.type);
+  });
+});
