@@ -12,6 +12,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Mic, MicOff, Check, X, Volume2, Sparkles, AlertCircle } from 'lucide-react';
 import { VoiceRecognitionSession, isSpeechRecognitionSupported, radioAudio } from '../services/voiceRecognition';
 import { parseVoiceCommandOffline, VoiceAction } from '../services/voiceCommandParser';
+import { isLlmVoiceEnhancerAvailable, parseVoiceCommandWithLlm } from '../services/voiceLlmEnhancer';
 
 interface VoiceDispatchWidgetProps {
   knownStandIds: string[];
@@ -25,6 +26,7 @@ export function VoiceDispatchWidget({
   isShiftLead = true
 }: VoiceDispatchWidgetProps) {
   const [isListening, setIsListening] = useState(false);
+  const [isAiThinking, setIsAiThinking] = useState(false);
   const [interimText, setInterimText] = useState('');
   const [activeAction, setActiveAction] = useState<VoiceAction | null>(null);
   const [countdown, setCountdown] = useState<number>(3.0);
@@ -59,20 +61,11 @@ export function VoiceDispatchWidget({
     setActiveAction(null);
   }, []);
 
-  // Обработка распознанного текста
-  const handleParsedText = useCallback((text: string) => {
-    const action = parseVoiceCommandOffline(text, knownStandIdsRef.current);
-    if (action.type === 'UNKNOWN') {
-      setErrorMsg(`Не распознано: «${text}»`);
-      radioAudio.playCancel();
-      setTimeout(() => setErrorMsg(null), 3500);
-      return;
-    }
-
+  // Запуск обратного отсчета для подтверждения действия
+  const triggerConfirmation = useCallback((action: VoiceAction) => {
     setActiveAction(action);
     setCountdown(3.0);
 
-    // Таймер обратного отсчета 3 секунды
     if (timerRef.current) {
       clearInterval(timerRef.current);
       timerRef.current = null;
@@ -90,6 +83,36 @@ export function VoiceDispatchWidget({
       }
     }, 50);
   }, [execute]);
+
+  // Обработка распознанного текста (Уровень 1: Offline -> Уровень 2: LLM Fallback)
+  const handleParsedText = useCallback(async (text: string) => {
+    // 1. Быстрый офлайн-парсер (0 мс)
+    const action = parseVoiceCommandOffline(text, knownStandIdsRef.current);
+    if (action.type !== 'UNKNOWN') {
+      triggerConfirmation(action);
+      return;
+    }
+
+    // 2. Интеллектуальный Fallback через LLM (Gemini Flash), если доступен
+    if (isLlmVoiceEnhancerAvailable()) {
+      setIsAiThinking(true);
+      try {
+        const llmAction = await parseVoiceCommandWithLlm(text, knownStandIdsRef.current);
+        setIsAiThinking(false);
+        if (llmAction && llmAction.type !== 'UNKNOWN') {
+          triggerConfirmation(llmAction);
+          return;
+        }
+      } catch {
+        setIsAiThinking(false);
+      }
+    }
+
+    // 3. Не распознано ни офлайн, ни через LLM
+    setErrorMsg(`Не распознано: «${text}»`);
+    radioAudio.playCancel();
+    setTimeout(() => setErrorMsg(null), 3500);
+  }, [triggerConfirmation]);
 
   // Стабильная инициализация сессии распознавания речи (один раз на жизненный цикл)
   useEffect(() => {
@@ -227,6 +250,16 @@ export function VoiceDispatchWidget({
           </div>
         )}
 
+        {/* Индикатор AI-обработки (Gemini Flash) */}
+        {isAiThinking && (
+          <div className="flex items-center gap-2 bg-zinc-900/95 border border-purple-500/60 rounded-full px-4 py-2 shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-left-2 duration-200">
+            <Sparkles className="w-4 h-4 text-purple-400 animate-spin" />
+            <span className="text-xs text-purple-200 font-medium">
+              LineOps AI уточняет команду...
+            </span>
+          </div>
+        )}
+
         {/* Сообщение об ошибке */}
         {errorMsg && (
           <div className="flex items-center gap-2 bg-zinc-900/95 border border-amber-500/50 text-amber-300 rounded-lg px-3 py-2 text-xs shadow-xl backdrop-blur-md">
@@ -242,8 +275,13 @@ export function VoiceDispatchWidget({
           <div className="flex items-start justify-between gap-2 mb-2">
             <div>
               <div className="flex items-center gap-1.5 text-[11px] font-semibold text-cyan-400 uppercase tracking-wider">
-                <Sparkles className="w-3.5 h-3.5" />
+                <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
                 <span>Распознана команда</span>
+                {activeAction.isAiEnhanced && (
+                  <span className="ml-1.5 px-2 py-0.5 rounded-full bg-purple-500/20 border border-purple-500/50 text-purple-300 text-[10px] lowercase font-mono font-normal">
+                    ✨ AI Gemini
+                  </span>
+                )}
               </div>
               <div className="text-sm font-medium text-white mt-0.5">
                 {formatActionDescription(activeAction)}
@@ -290,14 +328,19 @@ export function VoiceDispatchWidget({
 
 function formatActionDescription(action: VoiceAction): string {
   switch (action.type) {
-    case 'CREATE_TASK':
-      return `${action.priority === 'AOG' ? '🚨 AOG' : action.priority === 'URGENT' ? '🟠 Срочный вызов' : '⚪ Плановый вызов'} · Стоянка ${action.standId} · ${action.defectName}`;
+    case 'CREATE_TASK': {
+      const crewStr = action.crewCount ? ` · 👥 ${action.crewCount} чел.` : '';
+      return `${action.priority === 'AOG' ? '🚨 AOG' : action.priority === 'URGENT' ? '🟠 Срочный вызов' : '⚪ Плановый вызов'} · Стоянка ${action.standId} · ${action.defectName}${crewStr}`;
+    }
+    case 'BATCH_CREATE_TASKS': {
+      const standsList = action.tasks.map(t => t.standId.replace('STAND_', '')).join(', ');
+      return `📦 Пакетный вызов (${action.tasks.length} борта): стоянки [${standsList}]`;
+    }
     case 'PROMOTE_AOG':
       return `🚨 Объявить AOG${action.standId ? ` на стоянке ${action.standId}` : ' для текущего борта'}`;
     case 'SET_WEATHER':
       return `🌦 Погода: ${action.mode === 'BLIZZARD' ? 'Снегопад / метель' : action.mode === 'RAIN' ? 'Дождь' : 'Ясно'}`;
     case 'TOGGLE_PAUSE':
-
       return action.paused ? '⏸ Пауза симуляции' : '▶️ Продолжить симуляцию';
     case 'RUN_SCENARIO':
       return `🎬 Сценарий: ${action.scenarioName}`;
