@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseVoiceCommandOffline, extractStandId, extractDefectId } from '../voiceCommandParser';
+import { parseVoiceCommandOffline, extractStandId, extractDefectId, standMatches } from '../voiceCommandParser';
 
 describe('Voice Command Parser', () => {
   const SVO_STANDS = ['101', '102', '103', '104', '105', '114', 'D24', 'B12'];
@@ -108,5 +108,66 @@ describe('Voice Command Parser: несколько стоянок и соста�
     if (a.type === 'CREATE_TASK') expect(a.teamsCount).toBe(2); else throw new Error(a.type);
     const b = parseVoiceCommandOffline('вызов на 114 две команды по 3 человека', known);
     if (b.type === 'CREATE_TASK') expect(b.crewCount).toBe(6); else throw new Error(b.type);
+  });
+});
+
+describe('Voice Command Parser: реальные метки стоянок (St-101, B12, D24)', () => {
+  const labels = ['B10', 'B12', 'D24', 'St-101', 'St-102', 'St-105'];
+  const stands = labels.map(l => ({ id: l.startsWith('St-') ? `STAND_${l.slice(3)}` : `STAND_${l}`, label: l }));
+  const resolve = (id: string) => stands.find(s => standMatches(id, s))?.label;
+
+  it('пакет на цифровые и буквенные стоянки приходит с разрешимыми номерами', () => {
+    const a = parseVoiceCommandOffline('срочный вызов на 101 двигатель и на бэ 12 шасси, на д 24 два человека', labels);
+    expect(a.type).toBe('BATCH_CREATE_TASKS');
+    if (a.type === 'BATCH_CREATE_TASKS') {
+      expect(a.tasks.map(t => resolve(t.standId))).toEqual(['St-101', 'B12', 'D24']);
+      expect(a.tasks.map(t => t.crewCount)).toEqual([undefined, undefined, 2]);
+    }
+  });
+
+  it('«стоянки 101, 102 и 105 по три человека»', () => {
+    const a = parseVoiceCommandOffline('вызов на стоянки 101, 102 и 105 по три человека', labels);
+    expect(a.type).toBe('BATCH_CREATE_TASKS');
+    if (a.type === 'BATCH_CREATE_TASKS') expect(a.tasks.map(t => resolve(t.standId))).toEqual(['St-101', 'St-102', 'St-105']);
+  });
+
+  it('standMatches: id, метка и номер без префикса', () => {
+    expect(standMatches('101', { id: 'STAND_101', label: 'St-101' })).toBe(true);
+    expect(standMatches('b12', { id: 'STAND_B12', label: 'B12' })).toBe(true);
+    expect(standMatches('102', { id: 'STAND_101', label: 'St-101' })).toBe(false);
+  });
+});
+
+describe('Voice Command Parser: фразы начальника смены', () => {
+  const labels = ['B10', 'B12', 'D18', 'D24', 'E38', 'St-101', 'St-105'];
+
+  it('«на е38 движок, на д18 шасси» — две команды', () => {
+    const a = parseVoiceCommandOffline('на е38 движок, на д18 шасси', labels);
+    expect(a.type).toBe('BATCH_CREATE_TASKS');
+    if (a.type === 'BATCH_CREATE_TASKS') {
+      expect(a.tasks.map(t => [t.standId, t.defectId])).toEqual([['E38', 'ATA72'], ['D18', 'ATA32']]);
+    }
+  });
+
+  it('«4 Б1 на е38 и 2 А на е38» — один кастомный вызов из 6 человек', () => {
+    for (const phrase of ['4 Б1 на е38 и 2 А на е38', 'четыре б один на е 38 и две а на е 38', '4 B1 на E38 и 2 A на E38']) {
+      const a = parseVoiceCommandOffline(phrase, labels);
+      expect(a.type, phrase).toBe('CREATE_TASK');
+      if (a.type === 'CREATE_TASK') {
+        expect(a.standId).toBe('E38');
+        expect(a.crew, phrase).toEqual([{ categoryCode: 'B1', count: 4 }, { categoryCode: 'A', count: 2 }]);
+      }
+    }
+  });
+
+  it('состав на несколько стоянок: «на d18 3 Б2, на е38 1 Б1 и 2 А»', () => {
+    const a = parseVoiceCommandOffline('на д18 3 б2, на е38 1 б1 и 2 а', labels);
+    expect(a.type).toBe('BATCH_CREATE_TASKS');
+    if (a.type === 'BATCH_CREATE_TASKS') {
+      expect(a.tasks.map(t => t.crew)).toEqual([
+        [{ categoryCode: 'B2', count: 3 }],
+        [{ categoryCode: 'B1', count: 1 }, { categoryCode: 'A', count: 2 }]
+      ]);
+    }
   });
 });

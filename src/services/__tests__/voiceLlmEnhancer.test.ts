@@ -6,7 +6,7 @@ import {
   resolveVoiceCommand
 } from '../voiceLlmEnhancer';
 
-describe('Voice LLM Enhancer (Gemini Flash)', () => {
+describe('Voice LLM Enhancer (бесплатная нейросеть)', () => {
   const origFetch = global.fetch;
 
   beforeEach(() => {
@@ -19,30 +19,20 @@ describe('Voice LLM Enhancer (Gemini Flash)', () => {
     setCustomApiKey(null);
   });
 
-  it('correctly parses complex natural language command via mocked Gemini response', async () => {
-    const mockGeminiResponse = {
-      candidates: [
-        {
-          content: {
-            parts: [
-              {
-                text: JSON.stringify({
+  it('correctly parses complex natural language command via mocked LLM response', async () => {
+    const mockLlmResponse = {
+      choices: [{ message: { content: JSON.stringify({
                   type: 'CREATE_TASK',
                   standId: '105',
                   defectId: 'ATA72',
                   defectName: 'Течь топлива из правого двигателя',
                   priority: 'AOG'
-                })
-              }
-            ]
-          }
-        }
-      ]
+                }) } }]
     };
 
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => mockGeminiResponse
+      json: async () => mockLlmResponse
     } as Response);
 
     const action = await parseVoiceCommandWithLlm(
@@ -74,30 +64,20 @@ describe('Voice LLM Enhancer (Gemini Flash)', () => {
   });
 
   it('correctly parses custom crewCount for reinforced brigade', async () => {
-    const mockGeminiResponse = {
-      candidates: [
-        {
-          content: {
-            parts: [
-              {
-                text: JSON.stringify({
+    const mockLlmResponse = {
+      choices: [{ message: { content: JSON.stringify({
                   type: 'CREATE_TASK',
                   standId: '114',
                   defectId: 'ATA72',
                   defectName: 'Отказ двигателя',
                   priority: 'URGENT',
                   crewCount: 5
-                })
-              }
-            ]
-          }
-        }
-      ]
+                }) } }]
     };
 
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => mockGeminiResponse
+      json: async () => mockLlmResponse
     } as Response);
 
     const action = await parseVoiceCommandWithLlm(
@@ -113,29 +93,19 @@ describe('Voice LLM Enhancer (Gemini Flash)', () => {
   });
 
   it('correctly parses batch orders across multiple stands', async () => {
-    const mockGeminiResponse = {
-      candidates: [
-        {
-          content: {
-            parts: [
-              {
-                text: JSON.stringify({
+    const mockLlmResponse = {
+      choices: [{ message: { content: JSON.stringify({
                   type: 'BATCH_CREATE_TASKS',
                   tasks: [
                     { standId: '101', defectId: 'ATA32', priority: 'ROUTINE' },
                     { standId: '102', defectId: 'ATA32', priority: 'ROUTINE' }
                   ]
-                })
-              }
-            ]
-          }
-        }
-      ]
+                }) } }]
     };
 
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => mockGeminiResponse
+      json: async () => mockLlmResponse
     } as Response);
 
     const action = await parseVoiceCommandWithLlm(
@@ -156,79 +126,61 @@ describe('Voice LLM Enhancer (Gemini Flash)', () => {
     expect(typeof isLlmVoiceEnhancerAvailable()).toBe('boolean');
   });
 
-  describe('resolveVoiceCommand (LLM first, offline fallback)', () => {
-    it('always prefers LLM if API is available (even for standard keywords)', async () => {
-      const mockGeminiResponse = {
-        candidates: [
-          {
-            content: {
-              parts: [
-                {
-                  text: JSON.stringify({
-                    type: 'CREATE_TASK',
-                    standId: '114',
-                    defectId: 'ATA72',
-                    defectName: 'Отказ двигателя',
-                    priority: 'AOG'
-                  })
-                }
-              ]
-            }
-          }
-        ]
-      };
+  it('шлёт OpenAI-совместимый запрос без ключа и понимает JSON в ```-обёртке с составом по квалификациям', async () => {
+    const body = '```json\n' + JSON.stringify({
+      type: 'CREATE_TASK', standId: 'E38', defectId: 'ATA72', defectName: 'Двигатель', priority: 'URGENT',
+      crew: [{ categoryCode: 'B1', count: 4 }, { categoryCode: 'A', count: 2 }, { categoryCode: 'X', count: 9 }]
+    }) + '\n```';
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ choices: [{ message: { content: body } }] }) } as Response);
 
+    const action = await parseVoiceCommandWithLlm('отправь шестерых на сорок восьмую', ['E38', 'D18']);
+
+    const [url, init] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(String(url)).toContain('pollinations');
+    expect((init as RequestInit).headers).not.toHaveProperty('Authorization');
+    const sent = JSON.parse((init as RequestInit).body as string);
+    expect(sent.messages[0].content).toContain('E38, D18');
+    expect(sent.messages[1]).toEqual({ role: 'user', content: 'отправь шестерых на сорок восьмую' });
+    if (action?.type !== 'CREATE_TASK') throw new Error('ожидался CREATE_TASK');
+    expect(action.standId).toBe('E38');
+    expect(action.crew).toEqual([{ categoryCode: 'B1', count: 4 }, { categoryCode: 'A', count: 2 }]);
+  });
+
+  describe('resolveVoiceCommand (офлайн-парсер первым, нейросеть для непонятного)', () => {
+    it('понятную команду разбирает офлайн, не обращаясь к нейросети', async () => {
+      global.fetch = vi.fn();
+      const thinking: boolean[] = [];
+      const action = await resolveVoiceCommand('на е38 движок, на д18 шасси', ['E38', 'D18'], t => thinking.push(t));
+      expect(action.type).toBe('BATCH_CREATE_TASKS');
+      expect(global.fetch).not.toHaveBeenCalled();
+      expect(thinking).toEqual([]);
+    });
+
+    it('непонятную фразу отдаёт нейросети', async () => {
       global.fetch = vi.fn().mockResolvedValue({
         ok: true,
-        json: async () => mockGeminiResponse
+        json: async () => ({ choices: [{ message: { content: JSON.stringify({ type: 'SET_WEATHER', mode: 'RAIN' }) } }] })
       } as Response);
-
-      const thinkingStates: boolean[] = [];
-      const action = await resolveVoiceCommand(
-        'Срочный вызов на стоянку 114 тревога AOG отказ двигателя',
-        ['STAND_114'],
-        state => thinkingStates.push(state)
-      );
-
-      // LLM должен был вызваться первым, а не офлайн-парсер
+      const thinking: boolean[] = [];
+      const action = await resolveVoiceCommand('кажись, морось начинается', [], t => thinking.push(t));
       expect(global.fetch).toHaveBeenCalledTimes(1);
-      expect(action.type).toBe('CREATE_TASK');
-      expect((action as any).isAiEnhanced).toBe(true);
-      expect(thinkingStates).toEqual([true, false]);
-    });
-
-    it('gracefully falls back to offline algorithm if LLM network fails', async () => {
-      global.fetch = vi.fn().mockRejectedValue(new Error('Connection reset by peer'));
-
-      const thinkingStates: boolean[] = [];
-      const action = await resolveVoiceCommand(
-        'Срочный вызов на стоянку 114 тревога AOG отказ двигателя',
-        ['STAND_114', '114'],
-        state => thinkingStates.push(state)
-      );
-
-      // При ошибке API команда всё равно успешно разобрана через офлайн-алгоритм
-      expect(action.type).toBe('CREATE_TASK');
-      if (action.type === 'CREATE_TASK') {
-        expect(action.standId).toBe('114');
-        expect(action.priority).toBe('AOG');
-        expect(action.defectId).toBe('ATA72');
-      }
-      expect((action as any).isAiEnhanced).toBeUndefined();
-      expect(thinkingStates).toEqual([true, false]);
-    });
-
-    it('falls back to offline algorithm when API key is not configured', async () => {
-      setCustomApiKey('');
-
-      const action = await resolveVoiceCommand('Погода метель', []);
-
       expect(action.type).toBe('SET_WEATHER');
-      if (action.type === 'SET_WEATHER') {
-        expect(action.mode).toBe('BLIZZARD');
-      }
-      expect((action as any).isAiEnhanced).toBeUndefined();
+      expect((action as any).isAiEnhanced).toBe(true);
+      expect(thinking).toEqual([true, false]);
+    });
+
+    it('если нейросеть недоступна — остаётся UNKNOWN, без исключений', async () => {
+      global.fetch = vi.fn().mockRejectedValue(new Error('Connection reset by peer'));
+      const action = await resolveVoiceCommand('кажись, морось начинается', []);
+      expect(action.type).toBe('UNKNOWN');
+    });
+
+    it('нейросеть можно отключить', async () => {
+      setCustomApiKey('');
+      global.fetch = vi.fn();
+      const action = await resolveVoiceCommand('кажись, морось начинается', []);
+      expect(action.type).toBe('UNKNOWN');
+      expect(global.fetch).not.toHaveBeenCalled();
     });
   });
 });
-
