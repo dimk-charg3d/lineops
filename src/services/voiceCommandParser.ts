@@ -12,7 +12,7 @@
  */
 
 import { DEFECT_TYPES } from '../constants';
-import { WeatherMode } from '../types';
+import { WeatherMode, CrewRequirement } from '../types';
 
 export type VoiceAction = (
   | {
@@ -23,6 +23,8 @@ export type VoiceAction = (
       priority: 'ROUTINE' | 'URGENT' | 'AOG';
       crewCount?: number;
       teamsCount?: number;
+      /** Точный состав по квалификациям: «4 Б1 и 2 А» */
+      crew?: CrewRequirement[];
       description: string;
       rawText: string;
     }
@@ -35,6 +37,7 @@ export type VoiceAction = (
         priority: 'ROUTINE' | 'URGENT' | 'AOG';
         crewCount?: number;
         teamsCount?: number;
+        crew?: CrewRequirement[];
       }>;
       description: string;
       rawText: string;
@@ -79,6 +82,16 @@ const NUMBER_WORDS: Record<string, number> = {
   шестьдесят: 60, семьдесят: 70, восемьдесят: 80, девяносто: 90,
   сто: 100, двести: 200
 };
+
+/** Совпадает ли ключ из речи («101», «b12») с идентификатором или меткой стоянки («STAND_101», «St-101», «B12») */
+export function standMatches(key: string, stand: { id: string; label?: string }): boolean {
+  const k = key.toLowerCase().replace(/[^a-zа-я0-9]/g, '');
+  if (!k) return false;
+  return [stand.id, stand.label ?? ''].some(v => {
+    const n = v.toLowerCase().replace(/[^a-zа-я0-9]/g, '');
+    return n === k || n.replace(/^(stand|st)/, '') === k;
+  });
+}
 
 /** Извлекает номер стоянки из фразы (цифрами или словами: «114», «сто четырнадцать», «двадцать один») */
 export function extractStandId(text: string, knownStandIds: string[] = []): string | null {
@@ -202,20 +215,36 @@ export function extractCrewAndTeamsCount(text: string): { crewCount?: number; te
   return { crewCount, teamsCount };
 }
 
-const NOT_A_STAND = '(?!\\d)(?!\\s*(?:' + PEOPLE_RE + '|' + TEAMS_RE + '|минут|мин|секунд))';
+const CAT_RE = '(?:b1|b2|[aа])(?![а-яa-z0-9])(?!\\s+также)';
+const NOT_A_STAND = '(?!\\d)(?!\\s*(?:' + PEOPLE_RE + '|' + TEAMS_RE + '|' + CAT_RE + '|минут|мин|секунд))';
 const STAND_TOKEN = '(?:[a-zа-я]-?)?\\d{1,4}';
+
+const CREW_ITEM = `${COUNT_RE}\\s*(?:${PEOPLE_RE}|${TEAMS_RE}|${CAT_RE})`;
+const CREW_CHAIN = `${CREW_ITEM}(?:\\s*(?:,|и|\\+|плюс)?\\s*${CREW_ITEM})*`;
+
+/** Состав по квалификациям: «4 Б1 и 2 А» -> [{B1, 4}, {A, 2}] */
+export function extractCrewComposition(text: string): CrewRequirement[] | undefined {
+  const norm = text.toLowerCase().replace(/ё/g, 'е');
+  const sum: Record<string, number> = {};
+  for (const m of norm.matchAll(new RegExp(`${COUNT_RE}\\s*(${CAT_RE})`, 'g'))) {
+    const cat = m[2].startsWith('b') ? m[2].toUpperCase() : 'A';
+    sum[cat] = (sum[cat] ?? 0) + parseCount(m[1]);
+  }
+  const out = (['B1', 'B2', 'A'] as const).filter(c => sum[c] > 0).map(c => ({ categoryCode: c, count: sum[c] }));
+  return out.length ? out : undefined;
+}
 
 /**
  * Находит все упоминания стоянок: «на 105», «стоянка 114», «стоянки 101, 102 и 103».
  * Возвращает номера в порядке следования и позицию начала каждого упоминания в тексте.
  */
-export function extractStandMentions(text: string, knownStandIds: string[] = []): Array<{ standId: string; index: number }> {
+export function extractStandMentions(text: string, knownStandIds: string[] = []): Array<{ standId: string; index: number; cont?: boolean }> {
   const norm = text.toLowerCase().replace(/ё/g, 'е');
-  const out: Array<{ standId: string; index: number }> = [];
+  const out: Array<{ standId: string; index: number; cont?: boolean }> = [];
   const toKnown = (c: string) => {
     const up = c.toUpperCase();
     return knownStandIds.find(s => s.toUpperCase() === up)
-      ?? knownStandIds.find(s => s.toUpperCase().endsWith(`_${up}`)) ?? up;
+      ?? knownStandIds.find(s => standMatches(c, { id: s })) ?? up;
   };
 
   const re = new RegExp(`(?:(стоянк[а-я]*|борт[а-я]*|мест[а-я]*|позици[а-я]*|г[еэ]йт[а-я]*)|(?<![а-я])на)\\s+(?:номер\\s+)?(${STAND_TOKEN})${NOT_A_STAND}`, 'g');
@@ -227,7 +256,7 @@ export function extractStandMentions(text: string, knownStandIds: string[] = [])
     list.lastIndex = re.lastIndex;
     let l: RegExpExecArray | null;
     while ((l = list.exec(norm)) !== null) {
-      out.push({ standId: toKnown(l[1]), index: l.index });
+      out.push({ standId: toKnown(l[1]), index: l.index, cont: true });
       list.lastIndex = re.lastIndex = list.lastIndex;
     }
   }
@@ -243,9 +272,16 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
 
   // Фонетическое исправление частых искажений Web Speech API в шуме
   norm = norm
-    .replace(/\b(а\s*ок|а\s*ог|ауг)\b/gi, 'aog')
-    .replace(/\b(д|дэ)\s*(\d+)\b/gi, 'd$2')
-    .replace(/\bдвижок\b/gi, 'двигатель');
+    .replace(/(?<![а-яa-z])(а\s*ок|а\s*ог|ауг)(?![а-яa-z])/gi, 'aog')
+    .replace(/(?<![а-яa-z])(б|бэ|бе)\s*-?\s*(\d{2})(?!\d)/gi, 'b$2')
+    .replace(/(?<![а-яa-z])(цэ|си)\s*-?\s*(\d{2})(?!\d)/gi, 'c$2')
+    .replace(/(?<![а-яa-z])(д|дэ|де)\s*-?\s*(\d{2})(?!\d)/gi, 'd$2')
+    .replace(/(?<![а-яa-z])(е|э|иэ)\s*-?\s*(\d{2})(?!\d)/gi, 'e$2')
+    .replace(/(?<![а-яa-z])(ф|эф)\s*-?\s*(\d{2})(?!\d)/gi, 'f$2')
+    .replace(/(?<![a-z])([bcdef])\s+(\d{2})(?!\d)/gi, '$1$2')
+    .replace(/(?<![а-яa-z])(б|бэ|b)\s*-?\s*(1|один)(?![\d])/gi, 'b1')
+    .replace(/(?<![а-яa-z])(б|бэ|b)\s*-?\s*(2|два)(?![\d])/gi, 'b2')
+    .replace(/движ[ое]к/gi, 'двигатель');
 
   if (!norm) {
     return { type: 'UNKNOWN', rawText: raw, reason: 'Пустая голосовая команда' };
@@ -309,25 +345,44 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
     if (standId) mentions.push({ standId, index: 0 });
   }
   if (mentions.length > 0) {
+    // Группа = упоминание «на 105» вместе с перечислением («на 105 и 114»). Состав, стоящий прямо перед «на …»
+    // («2 А на е38»), относится к следующей группе, остальной — к предыдущей.
+    const heads = mentions.map((mn, i) => ({ mn, i })).filter(({ mn, i }) => i === 0 || !mn.cont);
+    const cuts = heads.map(({ mn }, g) => {
+      if (g === 0) return 0;
+      const prevEnd = heads[g - 1].mn.index;
+      const gap = norm.slice(prevEnd, mn.index);
+      const chain = gap.match(new RegExp(`(${CREW_CHAIN})\\s+$`));
+      return chain ? prevEnd + (chain.index ?? 0) : mn.index;
+    });
+    const texts = cuts.map((c, g) => norm.slice(c, cuts[g + 1] ?? norm.length));
     const preamble = norm.slice(0, mentions[0].index);
-    const segments = mentions.map((mn, i) => norm.slice(mn.index, mentions[i + 1]?.index ?? norm.length));
-    const own = segments.map(seg => extractCrewAndTeamsCount(seg));
-    const anyOwnCrew = own.some(c => c.crewCount || c.teamsCount);
-    const shared = extractCrewAndTeamsCount(anyOwnCrew ? preamble : norm);
-    const sharedDefect = matchDefect(preamble) ?? matchDefect(norm);
+    const crewOf = (t: string) => ({ ...extractCrewAndTeamsCount(t), crew: extractCrewComposition(t) });
+    const own = texts.map(crewOf);
+    const hasCrew = (c: ReturnType<typeof crewOf>) => !!(c.crewCount || c.teamsCount || c.crew);
+    // состав назван один раз до перечисления («3 человека на 105 и на 114») — он общий
+    const sharedByAll = heads.length > 1 && hasCrew(crewOf(preamble)) && !own.slice(1).some(hasCrew);
+    const sharedDefect = matchDefect(preamble);
     const priorityOf = (t: string) => /\baog\b|аог|критическ|тревог|авария/i.test(t) ? 'AOG' as const
       : /срочн|быстр|экстренн/i.test(t) ? 'URGENT' as const : null;
 
-    const tasks: Array<{ standId: string; defectId: string; defectName: string; priority: 'AOG' | 'URGENT' | 'ROUTINE'; crewCount?: number; teamsCount?: number }> = [];
-    mentions.forEach((mn, i) => {
-      if (tasks.some(t => t.standId === mn.standId)) return;
-      const { defectId, defectName } = matchDefect(segments[i]) ?? sharedDefect ?? extractDefectId('');
-      const crew = own[i].crewCount || own[i].teamsCount ? own[i] : shared;
-      tasks.push({
-        standId: mn.standId, defectId, defectName,
-        priority: priorityOf(segments[i]) ?? priority,
-        crewCount: crew.crewCount, teamsCount: crew.teamsCount
-      });
+    type Task = { standId: string; defectId: string; defectName: string; priority: 'AOG' | 'URGENT' | 'ROUTINE'; crewCount?: number; teamsCount?: number; crew?: CrewRequirement[] };
+    const tasks: Task[] = [];
+    heads.forEach(({ mn, i }, g) => {
+      const standIds = [mn.standId, ...mentions.slice(i + 1).filter((x, k) => x.cont && mentions.slice(i + 1, i + 1 + k).every(y => y.cont)).map(x => x.standId)];
+      const { defectId, defectName } = matchDefect(texts[g]) ?? sharedDefect ?? extractDefectId('');
+      const crew = sharedByAll ? own[0] : own[g];
+      for (const standId of standIds) {
+        const task: Task = { standId, defectId, defectName, priority: priorityOf(texts[g]) ?? priority, crewCount: crew.crewCount, teamsCount: crew.teamsCount, crew: crew.crew };
+        const same = tasks.find(t => t.standId === standId);
+        if (!same) { tasks.push(task); continue; }
+        // та же стоянка названа дважды («4 Б1 на е38 и 2 А на е38») — это один вызов с суммарным составом
+        const byCat = new Map<string, number>();
+        for (const r of [...(same.crew ?? []), ...(task.crew ?? [])]) byCat.set(r.categoryCode, (byCat.get(r.categoryCode) ?? 0) + r.count);
+        same.crew = byCat.size ? (['B1', 'B2', 'A'] as const).filter(c => byCat.has(c)).map(c => ({ categoryCode: c, count: byCat.get(c)! })) : undefined;
+        if (task.crewCount) same.crewCount = (same.crewCount ?? 0) + task.crewCount;
+        if (task.teamsCount) same.teamsCount = Math.max(same.teamsCount ?? 0, task.teamsCount);
+      }
     });
 
     if (tasks.length > 1) {

@@ -49,7 +49,7 @@ import {
 } from './components';
 import type { PanelTab } from './components';
 import { buildCallTask } from './services/callFactory';
-import { VoiceAction } from './services/voiceCommandParser';
+import { VoiceAction, standMatches } from './services/voiceCommandParser';
 import { coverageScore, suggestRepositioning, RepositionMove } from './services/coverage';
 
 
@@ -319,9 +319,9 @@ export function App() {
   const handleVoiceAction = useCallback((action: VoiceAction) => {
     switch (action.type) {
       case 'CREATE_TASK': {
-        const stand = activeStands.find(s => s.id === action.standId || s.label === action.standId) || activeStands[0];
+        const stand = activeStands.find(s => standMatches(action.standId, s));
         if (!stand) {
-          showNotification('Стоянка не найдена на перроне', 3000);
+          showNotification(`Стоянка «${action.standId}» не найдена на перроне`, 3000);
           break;
         }
         const taskId = `TASK-${Date.now().toString().slice(-4)}-${Math.floor(Math.random() * 900 + 100)}`;
@@ -330,7 +330,8 @@ export function App() {
           stand,
           defectId: action.defectId,
           crewCount: action.crewCount,
-          teamsCount: action.teamsCount
+          teamsCount: action.teamsCount,
+          requiredCrew: action.crew
         });
         if (task) {
           task.priority = action.priority;
@@ -350,16 +351,18 @@ export function App() {
 
       case 'BATCH_CREATE_TASKS': {
         let createdCount = 0;
+        const missing: string[] = [];
         for (const t of action.tasks) {
-          const stand = activeStands.find(s => s.id === t.standId || s.label === t.standId) || activeStands[0];
-          if (!stand) continue;
+          const stand = activeStands.find(s => standMatches(t.standId, s));
+          if (!stand) { missing.push(t.standId); continue; }
           const taskId = `TASK-${Date.now().toString().slice(-4)}-${Math.floor(Math.random() * 900 + 100)}`;
           const task = buildCallTask({
             id: taskId,
             stand,
             defectId: t.defectId,
             crewCount: t.crewCount,
-            teamsCount: t.teamsCount
+            teamsCount: t.teamsCount,
+            requiredCrew: t.crew
           });
           if (task) {
             task.priority = t.priority;
@@ -368,23 +371,24 @@ export function App() {
           }
         }
         setPanelTab('CALLS');
-        showNotification(`📦 Создано ${createdCount} вызовов (пакетное распределение)`, 4500);
+        showNotification(`📦 Создано ${createdCount} вызовов (пакетное распределение)${missing.length ? `; не найдены стоянки: ${missing.join(', ')}` : ''}`, 4500);
         break;
       }
 
       case 'PROMOTE_AOG': {
         let taskToPromote: OtoTask | undefined;
         if (action.standId) {
-          taskToPromote = tasks.find(t => (t.standId === action.standId || t.standId.endsWith(action.standId!)) && t.status !== 'COMPLETED');
-        }
-        if (!taskToPromote) {
+          // стоянка названа — переводим только её вызов, а не первый попавшийся
+          taskToPromote = tasks.find(t => t.status !== 'COMPLETED'
+            && standMatches(action.standId!, { id: t.standId, label: activeStands.find(s => s.id === t.standId)?.label }));
+        } else {
           taskToPromote = tasks.find(t => t.priority !== 'AOG' && t.status !== 'COMPLETED');
         }
         if (taskToPromote) {
           promoteTaskToAog(taskToPromote.id);
           showNotification(`🚨 Борт на стоянке ${taskToPromote.standId} переведён в статус AOG`, 4000);
         } else {
-          showNotification('Нет активных вызовов для перевода в AOG', 4000);
+          showNotification(action.standId ? `На стоянке ${action.standId} нет активных вызовов для перевода в AOG` : 'Нет активных вызовов для перевода в AOG', 4000);
         }
         break;
       }

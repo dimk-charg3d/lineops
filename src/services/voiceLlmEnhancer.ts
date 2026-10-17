@@ -1,22 +1,29 @@
 /**
  * ============================================================================
- * LLM-NLU ГОЛОСОВОГО ДИСПЕТЧЕРА LINEOPS (Gemini Flash NLU)
+ * LLM-NLU ГОЛОСОВОГО ДИСПЕТЧЕРА LINEOPS (бесплатная нейросеть, без ключа)
  * ----------------------------------------------------------------------------
- * Основной движок распознавания естественной речи диспетчера (Уровень 1).
- * Вызывается ВСЕГДА для извлечения намерений, дефектов, стоянок, приоритетов,
- * пакетных вызовов и нестандартного состава бригад.
- * 
- * Если API недоступен (сбой сети, таймаут, нет ключа, HTTP ошибка) —
- * управление автоматически передается алгоритмическому офлайн-парсеру.
- * 
- * 100% бесплатно: Google AI Studio Free Tier.
+ * Разбирает свободную речь, которую не понял быстрый офлайн-парсер: сленг, пакетные
+ * вызовы, нестандартный состав бригады. Бесплатный OpenAI-совместимый эндпоинт
+ * Pollinations (anonymous tier): ключ и регистрация не нужны.
+ *
+ * Свой провайдер (Groq, OpenRouter, локальный Ollama и т. п.) подключается без правки кода:
+ *   VITE_LLM_ENDPOINT, VITE_LLM_MODEL, VITE_LLM_API_KEY (необязательный).
+ * Если нейросеть недоступна — остаётся офлайн-парсер.
  * ============================================================================
  */
 
 import { DEFECT_TYPES } from '../constants';
-import { VoiceAction, parseVoiceCommandOffline } from './voiceCommandParser';
+import { VoiceAction, parseVoiceCommandOffline, standMatches } from './voiceCommandParser';
+import type { CrewRequirement } from '../types';
 
-const GEMINI_MODEL = 'gemini-flash-latest';
+const DEFAULT_ENDPOINT = 'https://text.pollinations.ai/openai';
+const DEFAULT_MODEL = 'openai-fast';
+const LLM_TIMEOUT_MS = 20000;   // reasoning-модель отвечает за 3–10 с
+
+interface LlmCrewItem {
+  categoryCode: 'B1' | 'B2' | 'A';
+  count: number;
+}
 
 interface LlmTaskPayload {
   standId: string;
@@ -25,6 +32,7 @@ interface LlmTaskPayload {
   priority?: 'AOG' | 'URGENT' | 'ROUTINE' | null;
   crewCount?: number | null;
   teamsCount?: number | null;
+  crew?: LlmCrewItem[] | null;
 }
 
 interface LlmIntentResponse {
@@ -35,6 +43,7 @@ interface LlmIntentResponse {
   priority?: 'AOG' | 'URGENT' | 'ROUTINE' | null;
   crewCount?: number | null;
   teamsCount?: number | null;
+  crew?: LlmCrewItem[] | null;
   tasks?: LlmTaskPayload[] | null;
   mode?: 'BLIZZARD' | 'RAIN' | 'CLEAR' | null;
   paused?: boolean | null;
@@ -43,27 +52,33 @@ interface LlmIntentResponse {
   reason?: string | null;
 }
 
-// Публичный Free-Tier ключ демонстрационного стенда LineOps (Google AI Studio Free Tier)
-const DEFAULT_GEMINI_KEY = 'AQ.Ab8RN6IuUGZuOPkE7_RVullU98aO24mouQzN0LL1A-Xsu05fug';
-
 let customApiKey: string | null = null;
+/** '' — отключить нейросеть (остаётся офлайн-парсер); строка — ключ для своего провайдера; null — по умолчанию */
 export function setCustomApiKey(key: string | null): void {
   customApiKey = key;
 }
 
-/** Проверяет, настроен ли API-ключ Gemini */
-export function isLlmVoiceEnhancerAvailable(): boolean {
-  const key = getApiKey();
-  return Boolean(key && key.trim().length > 10);
+function env(name: string): string | undefined {
+  return (typeof import.meta !== 'undefined' && import.meta.env && (import.meta.env as Record<string, string | undefined>)[name]) || undefined;
 }
 
-function getApiKey(): string | null {
-  if (customApiKey !== null) return customApiKey;
-  return (
-    (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_GEMINI_API_KEY) ||
-    (typeof window !== 'undefined' && (window as unknown as { __LINEOPS_GEMINI_KEY__?: string }).__LINEOPS_GEMINI_KEY__) ||
-    DEFAULT_GEMINI_KEY
-  );
+/** Нейросеть доступна, если её явно не отключили */
+export function isLlmVoiceEnhancerAvailable(): boolean {
+  return customApiKey !== '';
+}
+
+/** Слабые бесплатные модели выдумывают стоянки — отбрасываем всё, чего нет на перроне */
+function isKnownStand(standId: string, knownStandIds: string[]): boolean {
+  return knownStandIds.length === 0 || knownStandIds.some(id => id === standId || standMatches(standId, { id }));
+}
+
+function cleanCrew(crew?: LlmCrewItem[] | null): CrewRequirement[] | undefined {
+  const byCat = new Map<string, number>();
+  for (const r of crew ?? []) {
+    if (!['B1', 'B2', 'A'].includes(r?.categoryCode) || !(r.count > 0)) continue;
+    byCat.set(r.categoryCode, (byCat.get(r.categoryCode) ?? 0) + Math.round(r.count));
+  }
+  return byCat.size ? (['B1', 'B2', 'A'] as const).filter(c => byCat.has(c)).map(c => ({ categoryCode: c, count: byCat.get(c)! })) : undefined;
 }
 
 function normalizeStandId(raw: string, knownStandIds: string[]): string {
@@ -82,19 +97,18 @@ function normalizeDefect(rawDefectId?: string | null, rawDefectName?: string | n
 }
 
 /**
- * Отправляет нераспознанный транскрипт в Gemini Flash для извлечения намерений
+ * Отправляет нераспознанный транскрипт в нейросеть для извлечения намерений
  */
 export async function parseVoiceCommandWithLlm(
   rawText: string,
   knownStandIds: string[] = []
 ): Promise<VoiceAction | null> {
-  const apiKey = getApiKey();
-  if (!apiKey) return null;
+  if (!isLlmVoiceEnhancerAvailable()) return null;
 
   const trimmed = rawText.trim();
   if (!trimmed) return null;
 
-  const systemInstruction = `Ты — NLU-парсер авиационного голосового диспетчера LineOps в аэропорту Шереметьево (SVO).
+  const systemInstruction = (`Ты — NLU-парсер авиационного голосового диспетчера LineOps в аэропорту Шереметьево (SVO).
 Твоя задача — извлечь структурированные параметры команды начальника смены / диспетчера из естественной речи и вернуть JSON.
 Обрати внимание: в микрофон диспетчера попадает шум перрона, поэтому Web Speech API может допускать фонетические ошибки:
 - "а ок", "ауг", "а ог" -> это AOG (Aircraft On Ground, наивысший приоритет)
@@ -135,6 +149,11 @@ export async function parseVoiceCommandWithLlm(
 7. UNKNOWN: если команда не относится к аэропорту или неясна.
    - reason: краткая причина.
 
+Правила: не выдумывай стоянки, дефекты и числа, которых нет в речи. Допустимые стоянки перрона: {{STANDS}}. Верни только JSON, без пояснений.
+Примеры:
+- «на е38 движок, на д18 шасси» -> {"type":"BATCH_CREATE_TASKS","tasks":[{"standId":"E38","defectId":"ATA72","defectName":"Двигатель","priority":"URGENT"},{"standId":"D18","defectId":"ATA32","defectName":"Шасси","priority":"URGENT"}]}
+- «4 Б1 на е38 и 2 А на е38» -> {"type":"CREATE_TASK","standId":"E38","crew":[{"categoryCode":"B1","count":4},{"categoryCode":"A","count":2}]}
+
 Верни строго JSON объект формата:
 {
   "type": "CREATE_TASK" | "BATCH_CREATE_TASKS" | "PROMOTE_AOG" | "SET_WEATHER" | "TOGGLE_PAUSE" | "RUN_SCENARIO" | "UNKNOWN",
@@ -144,6 +163,7 @@ export async function parseVoiceCommandWithLlm(
   "priority": "AOG" | "URGENT" | "ROUTINE" | null,
   "crewCount": number | null,
   "teamsCount": number | null,
+  "crew": [{ "categoryCode": "B1" | "B2" | "A", "count": number }] | null,
   "tasks": [
     {
       "standId": string,
@@ -151,7 +171,8 @@ export async function parseVoiceCommandWithLlm(
       "defectName": string | null,
       "priority": "AOG" | "URGENT" | "ROUTINE" | null,
       "crewCount": number | null,
-      "teamsCount": number | null
+      "teamsCount": number | null,
+      "crew": [{ "categoryCode": "B1" | "B2" | "A", "count": number }] | null
     }
   ] | null,
   "mode": "BLIZZARD" | "RAIN" | "CLEAR" | null,
@@ -159,43 +180,46 @@ export async function parseVoiceCommandWithLlm(
   "scenarioId": string | null,
   "scenarioName": string | null,
   "reason": string | null
-}`;
+}`).replace('{{STANDS}}', knownStandIds.join(', ') || 'любые');
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 3500);
+  const timeoutId = setTimeout(() => controller.abort(), LLM_TIMEOUT_MS);
 
   try {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${apiKey}`;
-    const response = await fetch(url, {
+    const key = customApiKey || env('VITE_LLM_API_KEY');
+    const response = await fetch(env('VITE_LLM_ENDPOINT') || DEFAULT_ENDPOINT, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) },
       signal: controller.signal,
       body: JSON.stringify({
-        contents: [{ parts: [{ text: trimmed }] }],
-        systemInstruction: { parts: [{ text: systemInstruction }] },
-        generationConfig: {
-          responseMimeType: 'application/json',
-          temperature: 0.1
-        }
+        model: env('VITE_LLM_MODEL') || DEFAULT_MODEL,
+        messages: [
+          { role: 'system', content: systemInstruction },
+          { role: 'user', content: trimmed }
+        ],
+        response_format: { type: 'json_object' },
+        temperature: 0.1
       })
     });
 
     clearTimeout(timeoutId);
 
     if (!response.ok) {
-      console.warn('[LineOps LLM] HTTP error from Gemini API:', response.status);
+      console.warn('[LineOps LLM] HTTP error from LLM API:', response.status);
       return null;
     }
 
     const data = await response.json();
-    const candidateText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+    const candidateText: string | undefined = data?.choices?.[0]?.message?.content;
     if (!candidateText) return null;
 
-    const parsed: LlmIntentResponse = JSON.parse(candidateText.trim());
+    // модель может обернуть JSON в ```json ... ```
+    const jsonText = candidateText.trim().replace(/^```(?:json)?\s*|\s*```$/g, '');
+    const parsed: LlmIntentResponse = JSON.parse(jsonText);
 
     // 1. Пакетное создание вызовов (Batch)
     if (parsed.type === 'BATCH_CREATE_TASKS' && parsed.tasks && parsed.tasks.length > 0) {
-      const validTasks = parsed.tasks.map(t => {
+      const validTasks = parsed.tasks.filter(t => t?.standId && isKnownStand(normalizeStandId(t.standId, knownStandIds), knownStandIds)).map(t => {
         const standId = normalizeStandId(t.standId, knownStandIds);
         const { defectId, defectName } = normalizeDefect(t.defectId, t.defectName);
         const priority = t.priority || 'URGENT';
@@ -207,9 +231,12 @@ export async function parseVoiceCommandWithLlm(
           defectName,
           priority,
           crewCount,
-          teamsCount
+          teamsCount,
+          crew: cleanCrew(t.crew)
         };
       });
+
+      if (validTasks.length === 0) return null;
 
       if (validTasks.length === 1) {
         // Если вернулась одна задача, возвращаем как CREATE_TASK
@@ -222,6 +249,7 @@ export async function parseVoiceCommandWithLlm(
           priority: single.priority,
           crewCount: single.crewCount,
           teamsCount: single.teamsCount,
+          crew: single.crew,
           description: `Голосовая команда диспетчера (AI): ${trimmed}`,
           rawText: trimmed,
           isAiEnhanced: true
@@ -240,6 +268,7 @@ export async function parseVoiceCommandWithLlm(
     // 2. Одиночное создание вызова (с поддержкой кастомного размера бригады crewCount)
     if (parsed.type === 'CREATE_TASK' && parsed.standId) {
       const standId = normalizeStandId(parsed.standId, knownStandIds);
+      if (!isKnownStand(standId, knownStandIds)) return null;
       const { defectId, defectName } = normalizeDefect(parsed.defectId, parsed.defectName);
       const priority = parsed.priority || 'URGENT';
       const crewCount = typeof parsed.crewCount === 'number' && parsed.crewCount > 0 ? parsed.crewCount : undefined;
@@ -253,6 +282,7 @@ export async function parseVoiceCommandWithLlm(
         priority,
         crewCount,
         teamsCount,
+        crew: cleanCrew(parsed.crew),
         description: `Голосовая команда диспетчера (AI): ${trimmed}`,
         rawText: trimmed,
         isAiEnhanced: true
@@ -315,30 +345,29 @@ export async function parseVoiceCommandWithLlm(
 
 /**
  * Основная точка входа обработки голосовых команд:
- * 1. ВСЕГДА сначала пытается вызвать Gemini Flash LLM (Уровень 1).
- * 2. Если API недоступен (нет ключа, сбой сети, ошибка HTTP или таймаут) или вернул null/UNKNOWN —
- *    вызывает алгоритмический офлайн-парсер как надежный Fallback (Уровень 2).
+ * 1. Быстрый офлайн-парсер (мгновенно, детерминированно): понимает вызовы на одну и несколько стоянок,
+ *    состав «4 Б1 и 2 А», погоду, паузу, сценарии.
+ * 2. Если офлайн-парсер не понял фразу — нейросеть (свободная речь, сленг).
+ *    Бесплатная модель отвечает за несколько секунд и может ошибаться, поэтому она не стоит перед парсером.
  */
 export async function resolveVoiceCommand(
   text: string,
   knownStandIds: string[] = [],
   onAiThinkingChange?: (thinking: boolean) => void
 ): Promise<VoiceAction> {
+  const offline = parseVoiceCommandOffline(text, knownStandIds);
+  if (offline.type !== 'UNKNOWN') return offline;
+
   if (isLlmVoiceEnhancerAvailable()) {
     onAiThinkingChange?.(true);
     try {
       const llmAction = await parseVoiceCommandWithLlm(text, knownStandIds);
-      if (llmAction && llmAction.type !== 'UNKNOWN') {
-        return llmAction;
-      }
+      if (llmAction && llmAction.type !== 'UNKNOWN') return llmAction;
     } catch (err) {
-      console.warn('[LineOps LLM] Ошибка при вызове Gemini API, переключаемся на офлайн-алгоритм:', err);
+      console.warn('[LineOps LLM] Ошибка при вызове нейросети:', err);
     } finally {
       onAiThinkingChange?.(false);
     }
   }
-
-  // Fallback: алгоритмический парсер
-  return parseVoiceCommandOffline(text, knownStandIds);
+  return offline;
 }
-
