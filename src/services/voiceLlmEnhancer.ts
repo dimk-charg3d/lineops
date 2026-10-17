@@ -1,17 +1,20 @@
 /**
  * ============================================================================
- * LLM-ПОДКРЕПЛЕНИЕ ГОЛОСОВОГО ДИСПЕТЧЕРА LINEOPS (Gemini Flash NLU)
+ * LLM-NLU ГОЛОСОВОГО ДИСПЕТЧЕРА LINEOPS (Gemini Flash NLU)
  * ----------------------------------------------------------------------------
- * Вызывается как Fallback (Уровень 2), когда офлайн-парсер не смог распознать
- * нестандартную разговорную речь, сленг, пакетные команды или кастомный размер
- * бригады.
+ * Основной движок распознавания естественной речи диспетчера (Уровень 1).
+ * Вызывается ВСЕГДА для извлечения намерений, дефектов, стоянок, приоритетов,
+ * пакетных вызовов и нестандартного состава бригад.
  * 
- * 100% бесплатно: Google AI Studio Free Tier (15 запросов в минуту, 1500/день).
+ * Если API недоступен (сбой сети, таймаут, нет ключа, HTTP ошибка) —
+ * управление автоматически передается алгоритмическому офлайн-парсеру.
+ * 
+ * 100% бесплатно: Google AI Studio Free Tier.
  * ============================================================================
  */
 
 import { DEFECT_TYPES } from '../constants';
-import { VoiceAction } from './voiceCommandParser';
+import { VoiceAction, parseVoiceCommandOffline } from './voiceCommandParser';
 
 const GEMINI_MODEL = 'gemini-flash-latest';
 
@@ -299,3 +302,33 @@ export async function parseVoiceCommandWithLlm(
     return null;
   }
 }
+
+/**
+ * Основная точка входа обработки голосовых команд:
+ * 1. ВСЕГДА сначала пытается вызвать Gemini Flash LLM (Уровень 1).
+ * 2. Если API недоступен (нет ключа, сбой сети, ошибка HTTP или таймаут) или вернул null/UNKNOWN —
+ *    вызывает алгоритмический офлайн-парсер как надежный Fallback (Уровень 2).
+ */
+export async function resolveVoiceCommand(
+  text: string,
+  knownStandIds: string[] = [],
+  onAiThinkingChange?: (thinking: boolean) => void
+): Promise<VoiceAction> {
+  if (isLlmVoiceEnhancerAvailable()) {
+    onAiThinkingChange?.(true);
+    try {
+      const llmAction = await parseVoiceCommandWithLlm(text, knownStandIds);
+      if (llmAction && llmAction.type !== 'UNKNOWN') {
+        return llmAction;
+      }
+    } catch (err) {
+      console.warn('[LineOps LLM] Ошибка при вызове Gemini API, переключаемся на офлайн-алгоритм:', err);
+    } finally {
+      onAiThinkingChange?.(false);
+    }
+  }
+
+  // Fallback: алгоритмический парсер
+  return parseVoiceCommandOffline(text, knownStandIds);
+}
+

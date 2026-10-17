@@ -11,8 +11,8 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Mic, MicOff, Check, X, Volume2, Sparkles, AlertCircle } from 'lucide-react';
 import { VoiceRecognitionSession, isSpeechRecognitionSupported, radioAudio } from '../services/voiceRecognition';
-import { parseVoiceCommandOffline, VoiceAction } from '../services/voiceCommandParser';
-import { isLlmVoiceEnhancerAvailable, parseVoiceCommandWithLlm } from '../services/voiceLlmEnhancer';
+import { VoiceAction } from '../services/voiceCommandParser';
+import { resolveVoiceCommand } from '../services/voiceLlmEnhancer';
 
 interface VoiceDispatchWidgetProps {
   knownStandIds: string[];
@@ -84,31 +84,22 @@ export function VoiceDispatchWidget({
     }, 50);
   }, [execute]);
 
-  // Обработка распознанного текста (Уровень 1: Offline -> Уровень 2: LLM Fallback)
+  // Обработка распознанного текста:
+  // Приоритет 1: Всегда Gemini Flash LLM (полный NLU-анализ естественной речи).
+  // Приоритет 2: Офлайн-алгоритм ТОЛЬКО если LLM API недоступен или вернул ошибку.
   const handleParsedText = useCallback(async (text: string) => {
-    // 1. Быстрый офлайн-парсер (0 мс)
-    const action = parseVoiceCommandOffline(text, knownStandIdsRef.current);
-    if (action.type !== 'UNKNOWN') {
+    const action = await resolveVoiceCommand(
+      text,
+      knownStandIdsRef.current,
+      setIsAiThinking
+    );
+
+    if (action && action.type !== 'UNKNOWN') {
       triggerConfirmation(action);
       return;
     }
 
-    // 2. Интеллектуальный Fallback через LLM (Gemini Flash), если доступен
-    if (isLlmVoiceEnhancerAvailable()) {
-      setIsAiThinking(true);
-      try {
-        const llmAction = await parseVoiceCommandWithLlm(text, knownStandIdsRef.current);
-        setIsAiThinking(false);
-        if (llmAction && llmAction.type !== 'UNKNOWN') {
-          triggerConfirmation(llmAction);
-          return;
-        }
-      } catch {
-        setIsAiThinking(false);
-      }
-    }
-
-    // 3. Не распознано ни офлайн, ни через LLM
+    // Не распознано ни через LLM, ни через алгоритм
     setErrorMsg(`Не распознано: «${text}»`);
     radioAudio.playCancel();
     setTimeout(() => setErrorMsg(null), 3500);
