@@ -365,7 +365,7 @@ D.slide('deep', 'сложные случаи', None, f"""
 
 # 10 продукт
 D.slide('night', 'что умеет', None, f"""
-{IMG('assets/art_mindblown.png', 570, 230, 780, 780, 'opacity:.95')}
+{IMG('assets/art_thinker.png', 650, 255, 470, None, 'opacity:1')}
 {T(140, 150, 'Предлагает ' + A('быстрейшего') + '<br>инженера нужного допуска', 40, extra='line-height:1.25')}
 {T(1080, 150, 'Предупреждает, если никто<br>не успевает ' + A('за 15 минут'), 40, extra='line-height:1.25;text-align:right;width:700px')}
 {P('Граф дорог SVO', 'pw', 52, 140, 560)}{P('Допуски по типу ВС', 'pw', 52, 140, 660)}{P('Деталь со склада ЗИП', 'pw', 52, 140, 760)}
@@ -470,28 +470,32 @@ D.slide('paper', 'аналоги', 'и дальше', IMG('assets/dots_knight.pn
 """)
 
 # 15 финал: команда и QR
-CXO, CYO, RXO, RYO = 1310, 590, 510, 430
-def orb(deg, rx=RXO, ry=RYO):
-    return CXO + rx * math.cos(math.radians(deg)), CYO + ry * math.sin(math.radians(deg))
-ORBIT = SVG(f'<ellipse cx="{CXO}" cy="{CYO}" rx="{RXO}" ry="{RYO}" fill="none" stroke="#ECECF2" stroke-width="2" stroke-dasharray="9 11" opacity=".6"/>'
-            f'<ellipse cx="{CXO}" cy="{CYO}" rx="{RXO-120}" ry="{RYO-110}" fill="none" stroke="#8B9CFF" stroke-width="1.5" stroke-dasharray="3 10" opacity=".45"/>'
-            + ''.join(f'<circle cx="{orb(a)[0]:.0f}" cy="{orb(a)[1]:.0f}" r="{r}" fill="#ECECF2" opacity=".8"/>' for a, r in ((-100, 5), (-10, 4), (60, 5), (215, 4), (260, 5))))
-(q1x, q1y), (q2x, q2y), (px_, py_) = orb(-40), orb(142), orb(184)
-(m1x, m1y), (m2x, m2y) = orb(-128), orb(38)
-QS = 280
+QR_SIZE = 290
+QR1_X = 1040
+QR2_X = 1450
+QR_Y = 320
+
 D.slide('night', '', '', f"""
-{IMG('assets/art_earth_night.png', CXO - 290, CYO - 285, 580, None)}
-{ORBIT}
-{P('финал', 'pa', 40, 140, 170)}{P('Лицей № 27 · Брянск', 'pw', 34, 140, 240)}
-{T(140, 330, 'Лицейское<br>Братство', 118, cls='w', extra='line-height:1')}
-{T(140, 610, 'Дмитрий Фастовец', 38)}{T(140, 660, 'архитектура и разработка', 26, cls='mut')}
-{T(140, 730, 'Матвей Глушенков', 38)}{T(140, 780, 'алгоритмика и анализ', 26, cls='mut')}
-{T(140, 850, 'Мария Козлова', 38)}{T(140, 900, 'предметная область и требования', 26, cls='mut')}
-{QR('https://charg3d.ru/lineops/', int(q1x - QS / 2), int(q1y - QS / 2), QS)}{QR('https://github.com/dimk-charg3d/lineops', int(q2x - QS / 2), int(q2y - QS / 2), QS)}
-{P('работающий прод', 'pa', 24, int(q1x - QS / 2), int(q1y - QS / 2) - 44)}{T(int(q1x - QS / 2), int(q1y + QS / 2) + 10, 'charg3d.ru/lineops', 20, cls='mut')}
-{P('исходники', 'pw', 24, int(q2x - QS / 2), int(q2y - QS / 2) - 44)}{T(int(q2x - QS / 2) - 40, int(q2y + QS / 2) + 6, 'github.com/dimk-charg3d/lineops', 20, cls='mut')}
-{IMG('assets/art_sputnik.png', int(m1x) - 270, int(m1y) - 78, 340, None, 'transform:rotate(-5deg)')}
-{PL(int(px_) - 38, int(py_) - 38, 76, 'dash', ACC, rot=188 - 90)}
+{P('финал', 'pa', 36, 140, 150)}{P('Лицей № 27 · Брянск', 'pw', 32, 290, 152)}
+{T(140, 240, 'Лицейское<br>Братство', 108, cls='w', extra='line-height:1.02')}
+{HLINE(140, 480, 700, op=.3)}
+{T(140, 520, 'Дмитрий Фастовец', 36)}{T(140, 565, 'архитектура и разработка', 24, cls='mut')}
+{T(140, 640, 'Матвей Глушенков', 36)}{T(140, 685, 'алгоритмика и анализ', 24, cls='mut')}
+{T(140, 760, 'Мария Козлова', 36)}{T(140, 805, 'предметная область и требования', 24, cls='mut')}
+
+{BRACKETS(QR1_X - 24, QR_Y - 70, QR_SIZE + 48, QR_SIZE + 175, l=24, col=ACC, op=.45)}
+{P('работающий прод', 'pa', 24, QR1_X, QR_Y - 50)}
+{QR('https://charg3d.ru/lineops/', QR1_X, QR_Y, QR_SIZE)}
+{T(QR1_X, QR_Y + QR_SIZE + 18, 'charg3d.ru/lineops', 22, cls='w')}
+{T(QR1_X, QR_Y + QR_SIZE + 50, 'веб-приложение · открытый стенд', 18, cls='mut')}
+
+{BRACKETS(QR2_X - 24, QR_Y - 70, QR_SIZE + 48, QR_SIZE + 175, l=24, col=FG_N, op=.35)}
+{P('исходный код', 'pw', 24, QR2_X, QR_Y - 50)}
+{QR('https://github.com/dimk-charg3d/lineops', QR2_X, QR_Y, QR_SIZE)}
+{T(QR2_X, QR_Y + QR_SIZE + 18, 'github.com/dimk-charg3d/lineops', 20, cls='w')}
+{T(QR2_X, QR_Y + QR_SIZE + 50, 'открытый репозиторий · MIT', 18, cls='mut')}
+
+{PL(1680, 150, 70, 'dash', ACC, rot=45)}
 """)
 
 # ================= приложение =================
@@ -569,11 +573,11 @@ D.slide('paper', 'приложение', 'допуски, геолокация �
 
 # A5 источники и лицензии
 D.slide('night', 'приложение', 'источники и лицензии', f"""
-{IMG('assets/art_ssj.png', 1230, 110, 560, None, 'opacity:.9')}{IMG('assets/art_mindblown.png', 1260, 290, 230, None, 'opacity:.9')}{IMG('assets/art_astronaut.png', 1570, 250, 210, None, 'opacity:.9')}
+{IMG('assets/art_ssj.png', 1230, 110, 560, None, 'opacity:.9')}{IMG('assets/art_thinker.png', 1290, 290, 190, None, 'opacity:.9')}{IMG('assets/art_astronaut.png', 1570, 250, 210, None, 'opacity:.9')}
 {P('данные', 'pa', 34, 140, 170)}
 {T(140, 240, '[1] «Коммерсантъ», 11.07.2025 — kommersant.ru/doc/7873778<br>[2] EUROCONTROL Standard Inputs for Economic Analyses, Cost of delay<br>[3] Airlines for America, U.S. Passenger Carrier Delay Costs<br>[4] INFORM, история внедрения flydubai (данные поставщика)<br>[5] Koornneef H., Verhagen W., Curran R. Aerospace, 2021, 8(6), 154', 26, extra='line-height:1.5')}
 {P('изображения', 'pa', 34, 140, 520)}
-{T(140, 590, 'Superjet 100 в фас: SuperJet International, Wikimedia Commons, CC BY-SA 2.0<br>Эйнштейн (фото): O. J. Turner, 1947, общественное достояние · мозг: «Popular Science Monthly», т. 46, общественное достояние<br>Шахматный конь (фото): MichaelMaggs, Wikimedia Commons, CC BY-SA 2.5 · эмодзи 🤯: Noto Emoji (Google), Apache 2.0<br>Иконки: Simple Icons, CC0 · логотипы «Движения первых» и Аэрофлота — товарные знаки владельцев<br>Земля ночью: DMSP/NASA GSFC, общественное достояние · космонавт — из колоды XI · песочные часы, самолёт, Луна, карта перрона — сделаны командой', 24, extra='line-height:1.55')}
+{T(140, 590, 'Superjet 100 в фас: SuperJet International, Wikimedia Commons, CC BY-SA 2.0<br>Эйнштейн (фото): O. J. Turner, 1947, общественное достояние · мозг: «Popular Science Monthly», т. 46, общественное достояние<br>Шахматный конь (фото): MichaelMaggs, Wikimedia Commons, CC BY-SA 2.5 · «Мыслитель» Родена (гипс, MAMC Страсбург): Wikimedia Commons, общественное достояние<br>Иконки: Simple Icons, CC0 · логотипы «Движения первых» и Аэрофлота — товарные знаки владельцев<br>Земля ночью: DMSP/NASA GSFC, общественное достояние · космонавт — из колоды XI · песочные часы, самолёт, Луна, карта перрона — сделаны командой', 24, extra='line-height:1.55')}
 {T(140, 830, 'Фото обработаны в точечный рисунок и ASCII (производные работы под теми же лицензиями). Шрифт Martian Mono — SIL OFL 1.1.', 22, cls='mut', extra='line-height:1.45;width:1500px')}
 """, no='A5')
 

@@ -22,6 +22,7 @@ export type VoiceAction = (
       defectName: string;
       priority: 'ROUTINE' | 'URGENT' | 'AOG';
       crewCount?: number;
+      teamsCount?: number;
       description: string;
       rawText: string;
     }
@@ -33,6 +34,7 @@ export type VoiceAction = (
         defectName: string;
         priority: 'ROUTINE' | 'URGENT' | 'AOG';
         crewCount?: number;
+        teamsCount?: number;
       }>;
       description: string;
       rawText: string;
@@ -119,8 +121,8 @@ export function extractStandId(text: string, knownStandIds: string[] = []): stri
   return null;
 }
 
-/** Определение дефекта по ключевым словам */
-export function extractDefectId(text: string): { defectId: string; defectName: string } {
+/** Определение дефекта по ключевым словам; null, если в тексте нет ни одного ключевого слова */
+export function matchDefect(text: string): { defectId: string; defectName: string } | null {
   const norm = text.toLowerCase();
 
   // ATA 49: ВСУ / APU (проверяем перед двигателем, так как может быть "вспомогательная силовая установка")
@@ -149,9 +151,87 @@ export function extractDefectId(text: string): { defectId: string; defectName: s
     return { defectId: d.id, defectName: d.name };
   }
 
-  // По умолчанию — дефект двигателя как наиболее частый
+  return null;
+}
+
+/** Дефект по ключевым словам; по умолчанию — двигатель как наиболее частый */
+export function extractDefectId(text: string): { defectId: string; defectName: string } {
+  const found = matchDefect(text);
+  if (found) return found;
   const d = DEFECT_TYPES[0];
   return { defectId: d.id, defectName: d.name };
+}
+
+const COUNT_WORDS: Record<string, number> = {
+  один: 1, одну: 1, одна: 1, одного: 1, одно: 1,
+  два: 2, две: 2, двух: 2, три: 3, трех: 3, четыре: 4, четырех: 4,
+  пять: 5, пяти: 5, шесть: 6, шести: 6, семь: 7, семи: 7,
+  восемь: 8, восьми: 8, девять: 9, девяти: 9, десять: 10, десяти: 10
+};
+const COUNT_RE = `(\\d+|${Object.keys(COUNT_WORDS).join('|')})`;
+const PEOPLE_RE = '(?:человек[а-я]*|чел\\.?|специалист[а-я]*|мастер[а-я]*|инженер[а-я]*|техник[а-я]*)';
+const TEAMS_RE = '(?:команд[а-я]*|бригад[а-я]*)';
+
+const parseCount = (str: string): number => {
+  const s = str.trim().toLowerCase();
+  const d = parseInt(s, 10);
+  return isNaN(d) ? (COUNT_WORDS[s] ?? 1) : d;
+};
+
+/**
+ * Извлекает количество специалистов (людей) и число бригад (команд) из голосовой команды:
+ * «4 человека», «двух специалистов», «2 бригады», «две команды по 3 человека»
+ */
+export function extractCrewAndTeamsCount(text: string): { crewCount?: number; teamsCount?: number } {
+  const norm = text.toLowerCase().replace(/ё/g, 'е');
+  let teamsCount: number | undefined;
+  let crewCount: number | undefined;
+
+  const teamsMatch = norm.match(new RegExp(`${COUNT_RE}\\s*${TEAMS_RE}`));
+  if (teamsMatch) teamsCount = parseCount(teamsMatch[1]);
+
+  const perTeamMatch = norm.match(new RegExp(`по\\s*${COUNT_RE}\\s*${PEOPLE_RE}`));
+  if (perTeamMatch && teamsCount) {
+    crewCount = teamsCount * parseCount(perTeamMatch[1]);
+    teamsCount = undefined; // состав уже посчитан по людям
+  } else {
+    const crewMatch = norm.match(new RegExp(`${COUNT_RE}\\s*${PEOPLE_RE}`));
+    if (crewMatch) crewCount = parseCount(crewMatch[1]);
+  }
+
+  return { crewCount, teamsCount };
+}
+
+const NOT_A_STAND = '(?!\\d)(?!\\s*(?:' + PEOPLE_RE + '|' + TEAMS_RE + '|минут|мин|секунд))';
+const STAND_TOKEN = '(?:[a-zа-я]-?)?\\d{1,4}';
+
+/**
+ * Находит все упоминания стоянок: «на 105», «стоянка 114», «стоянки 101, 102 и 103».
+ * Возвращает номера в порядке следования и позицию начала каждого упоминания в тексте.
+ */
+export function extractStandMentions(text: string, knownStandIds: string[] = []): Array<{ standId: string; index: number }> {
+  const norm = text.toLowerCase().replace(/ё/g, 'е');
+  const out: Array<{ standId: string; index: number }> = [];
+  const toKnown = (c: string) => {
+    const up = c.toUpperCase();
+    return knownStandIds.find(s => s.toUpperCase() === up)
+      ?? knownStandIds.find(s => s.toUpperCase().endsWith(`_${up}`)) ?? up;
+  };
+
+  const re = new RegExp(`(?:(стоянк[а-я]*|борт[а-я]*|мест[а-я]*|позици[а-я]*|г[еэ]йт[а-я]*)|(?<![а-я])на)\\s+(?:номер\\s+)?(${STAND_TOKEN})${NOT_A_STAND}`, 'g');
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(norm)) !== null) {
+    out.push({ standId: toKnown(m[2]), index: m.index });
+    // перечисление: «стоянки 101, 102 и 103», «на 105 и 114»
+    const list = new RegExp(`\\s*(?:,|и|а также|потом)\\s*(${STAND_TOKEN})${NOT_A_STAND}`, 'y');
+    list.lastIndex = re.lastIndex;
+    let l: RegExpExecArray | null;
+    while ((l = list.exec(norm)) !== null) {
+      out.push({ standId: toKnown(l[1]), index: l.index });
+      list.lastIndex = re.lastIndex = list.lastIndex;
+    }
+  }
+  return out;
 }
 
 /**
@@ -190,7 +270,6 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
     return { type: 'SET_WEATHER', mode: 'CLEAR', rawText: raw };
   }
 
-
   // 3. Запуск сценариев или сброс
   if (/сброс|очист.*смен/i.test(norm)) {
     return { type: 'RUN_SCENARIO', scenarioId: 'reset', scenarioName: 'Сброс смены', rawText: raw };
@@ -213,7 +292,6 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
     }
   }
 
-
   // 4. Перевод в AOG существующего борта
   if (/объяви.*aog|переведи.*aog|статус aog|тревог.*aog|аог/i.test(norm) && !/вызов|создай|новый/i.test(norm)) {
     const standId = extractStandId(norm, knownStandIds);
@@ -225,15 +303,44 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
   const isUrgent = /срочн|быстр|экстренн/i.test(norm);
   const priority: 'AOG' | 'URGENT' | 'ROUTINE' = isAog ? 'AOG' : isUrgent ? 'URGENT' : 'ROUTINE';
 
-  const standId = extractStandId(norm, knownStandIds);
-  if (standId) {
-    const { defectId, defectName } = extractDefectId(norm);
+  const mentions = extractStandMentions(norm, knownStandIds);
+  if (mentions.length === 0) {
+    const standId = extractStandId(norm, knownStandIds);
+    if (standId) mentions.push({ standId, index: 0 });
+  }
+  if (mentions.length > 0) {
+    const preamble = norm.slice(0, mentions[0].index);
+    const segments = mentions.map((mn, i) => norm.slice(mn.index, mentions[i + 1]?.index ?? norm.length));
+    const own = segments.map(seg => extractCrewAndTeamsCount(seg));
+    const anyOwnCrew = own.some(c => c.crewCount || c.teamsCount);
+    const shared = extractCrewAndTeamsCount(anyOwnCrew ? preamble : norm);
+    const sharedDefect = matchDefect(preamble) ?? matchDefect(norm);
+    const priorityOf = (t: string) => /\baog\b|аог|критическ|тревог|авария/i.test(t) ? 'AOG' as const
+      : /срочн|быстр|экстренн/i.test(t) ? 'URGENT' as const : null;
+
+    const tasks: Array<{ standId: string; defectId: string; defectName: string; priority: 'AOG' | 'URGENT' | 'ROUTINE'; crewCount?: number; teamsCount?: number }> = [];
+    mentions.forEach((mn, i) => {
+      if (tasks.some(t => t.standId === mn.standId)) return;
+      const { defectId, defectName } = matchDefect(segments[i]) ?? sharedDefect ?? extractDefectId('');
+      const crew = own[i].crewCount || own[i].teamsCount ? own[i] : shared;
+      tasks.push({
+        standId: mn.standId, defectId, defectName,
+        priority: priorityOf(segments[i]) ?? priority,
+        crewCount: crew.crewCount, teamsCount: crew.teamsCount
+      });
+    });
+
+    if (tasks.length > 1) {
+      return {
+        type: 'BATCH_CREATE_TASKS',
+        tasks,
+        description: `Пакетное создание ${tasks.length} вызовов ОТО`,
+        rawText: raw
+      };
+    }
     return {
       type: 'CREATE_TASK',
-      standId,
-      defectId,
-      defectName,
-      priority,
+      ...tasks[0],
       description: `Голосовая команда диспетчера: ${raw}`,
       rawText: raw
     };

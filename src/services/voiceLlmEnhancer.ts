@@ -24,6 +24,7 @@ interface LlmTaskPayload {
   defectName?: string | null;
   priority?: 'AOG' | 'URGENT' | 'ROUTINE' | null;
   crewCount?: number | null;
+  teamsCount?: number | null;
 }
 
 interface LlmIntentResponse {
@@ -33,6 +34,7 @@ interface LlmIntentResponse {
   defectName?: string | null;
   priority?: 'AOG' | 'URGENT' | 'ROUTINE' | null;
   crewCount?: number | null;
+  teamsCount?: number | null;
   tasks?: LlmTaskPayload[] | null;
   mode?: 'BLIZZARD' | 'RAIN' | 'CLEAR' | null;
   paused?: boolean | null;
@@ -111,10 +113,11 @@ export async function parseVoiceCommandWithLlm(
    - defectName: краткое человекочитаемое наименование неисправности на русском.
    - priority: "AOG" (критично, тревога, срыв вылета), "URGENT" (срочно, экстренно, быстро), "ROUTINE" (плановый, обычный).
    - crewCount: целое число требуемых специалистов (1..8), если диспетчер явно запросил нестандартный состав (например: "отправь 5 человек на 114", "усиленная бригада 4 человека"). Иначе null.
+   - teamsCount: целое число бригад/команд (1..5), если сказано «две команды», «3 бригады» без точного числа людей. Иначе null.
 
 2. BATCH_CREATE_TASKS: пакетный вызов на НЕСКОЛЬКО стоянок или дефектов в одной фразе.
    - Используй, если перечислено 2 или более стоянок (например: "создай вызовы на 105 двигатель и на 114 шасси", "плановый осмотр на стоянки 101, 102 и 103").
-   - tasks: массив объектов [{ standId, defectId, defectName, priority, crewCount }].
+   - tasks: массив объектов [{ standId, defectId, defectName, priority, crewCount, teamsCount }]. crewCount/teamsCount у каждой стоянки свои: «на 105 два человека, на 114 четыре» -> 2 и 4.
 
 3. PROMOTE_AOG: перевод борта в статус AOG.
    - standId: номер стоянки (если указан).
@@ -140,13 +143,15 @@ export async function parseVoiceCommandWithLlm(
   "defectName": string | null,
   "priority": "AOG" | "URGENT" | "ROUTINE" | null,
   "crewCount": number | null,
+  "teamsCount": number | null,
   "tasks": [
     {
       "standId": string,
       "defectId": string | null,
       "defectName": string | null,
       "priority": "AOG" | "URGENT" | "ROUTINE" | null,
-      "crewCount": number | null
+      "crewCount": number | null,
+      "teamsCount": number | null
     }
   ] | null,
   "mode": "BLIZZARD" | "RAIN" | "CLEAR" | null,
@@ -195,12 +200,14 @@ export async function parseVoiceCommandWithLlm(
         const { defectId, defectName } = normalizeDefect(t.defectId, t.defectName);
         const priority = t.priority || 'URGENT';
         const crewCount = typeof t.crewCount === 'number' && t.crewCount > 0 ? t.crewCount : undefined;
+        const teamsCount = typeof t.teamsCount === 'number' && t.teamsCount > 0 ? t.teamsCount : undefined;
         return {
           standId,
           defectId,
           defectName,
           priority,
-          crewCount
+          crewCount,
+          teamsCount
         };
       });
 
@@ -214,6 +221,7 @@ export async function parseVoiceCommandWithLlm(
           defectName: single.defectName,
           priority: single.priority,
           crewCount: single.crewCount,
+          teamsCount: single.teamsCount,
           description: `Голосовая команда диспетчера (AI): ${trimmed}`,
           rawText: trimmed,
           isAiEnhanced: true
@@ -235,6 +243,7 @@ export async function parseVoiceCommandWithLlm(
       const { defectId, defectName } = normalizeDefect(parsed.defectId, parsed.defectName);
       const priority = parsed.priority || 'URGENT';
       const crewCount = typeof parsed.crewCount === 'number' && parsed.crewCount > 0 ? parsed.crewCount : undefined;
+      const teamsCount = typeof parsed.teamsCount === 'number' && parsed.teamsCount > 0 ? parsed.teamsCount : undefined;
 
       return {
         type: 'CREATE_TASK',
@@ -243,6 +252,7 @@ export async function parseVoiceCommandWithLlm(
         defectName,
         priority,
         crewCount,
+        teamsCount,
         description: `Голосовая команда диспетчера (AI): ${trimmed}`,
         rawText: trimmed,
         isAiEnhanced: true
