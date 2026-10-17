@@ -14,13 +14,26 @@
 import { DEFECT_TYPES } from '../constants';
 import { WeatherMode } from '../types';
 
-export type VoiceAction =
+export type VoiceAction = (
   | {
       type: 'CREATE_TASK';
       standId: string;
       defectId: string;
       defectName: string;
       priority: 'ROUTINE' | 'URGENT' | 'AOG';
+      crewCount?: number;
+      description: string;
+      rawText: string;
+    }
+  | {
+      type: 'BATCH_CREATE_TASKS';
+      tasks: Array<{
+        standId: string;
+        defectId: string;
+        defectName: string;
+        priority: 'ROUTINE' | 'URGENT' | 'AOG';
+        crewCount?: number;
+      }>;
       description: string;
       rawText: string;
     }
@@ -49,7 +62,10 @@ export type VoiceAction =
       type: 'UNKNOWN';
       rawText: string;
       reason: string;
-    };
+    }
+) & {
+  isAiEnhanced?: boolean;
+};
 
 // Таблица числительных для распознавания номеров стоянок словом
 const NUMBER_WORDS: Record<string, number> = {
@@ -143,7 +159,13 @@ export function extractDefectId(text: string): { defectId: string; defectName: s
  */
 export function parseVoiceCommandOffline(text: string, knownStandIds: string[] = []): VoiceAction {
   const raw = text.trim();
-  const norm = raw.toLowerCase().replace(/ё/g, 'е');
+  let norm = raw.toLowerCase().replace(/ё/g, 'е');
+
+  // Фонетическое исправление частых искажений Web Speech API в шуме
+  norm = norm
+    .replace(/\b(а\s*ок|а\s*ог|ауг)\b/gi, 'aog')
+    .replace(/\b(д|дэ)\s*(\d+)\b/gi, 'd$2')
+    .replace(/\bдвижок\b/gi, 'двигатель');
 
   if (!norm) {
     return { type: 'UNKNOWN', rawText: raw, reason: 'Пустая голосовая команда' };

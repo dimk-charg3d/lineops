@@ -205,7 +205,7 @@ D.slide('night', 'проблема', None, f"""
 
 # 03 вопросы диспетчера → «15 мин»; инженер в воздухозаборнике
 D.slide('night', 'проблема', None, f"""
-{IMG('assets/art_ssj.png', 960, 560, 880, None, 'opacity:.95')}
+{IMG('assets/art_ssj.png', 1030, 560, 860, None, 'opacity:.95')}
 <div class="a" style="left:560px;top:120px;width:800px;padding:14px 20px;background:#ECECF2;color:#0A0A10;border-radius:10px;text-align:center;font-size:36px;line-height:1.25">диспетчер ищет инженера<br>по рации</div>
 {P('кто свободен?', 'pa', 38, 200, 360)}{P('где он сейчас?', 'pa', 38, 780, 320)}{P('есть ли допуск B1?', 'pa', 38, 1300, 380)}
 {ARROWS(['M360 420 V520 H930 V610', 'M940 380 V610', 'M1500 440 V520 H950 V610'], FG)}
@@ -240,8 +240,8 @@ D.slide('paper', 'как назначают сейчас', None, f"""
 {N(597, 390, 1)}{N(1307, 390, 2)}
 {P('≈2 мин', 'pa', 32, 470, 540)}{P('на глаз', 'pa', 32, 1220, 540)}
 {radio}
-{P('эфир рации сейчас', 'pk', 26, 140, 640)}{P('корпоративный бот LineOps', 'pa', 26, 1180, 640)}
-{P('шшш…', 'pg', 26, 140, 835)}{P('«кто рядом с D24?»', 'po', 26, 260, 835)}{P('«повторите»', 'po', 26, 640, 835)}
+{P('эфир рации сейчас', 'pk', 26, 140, 640)}<div class="a" style="left:1180px;width:600px;top:640px;text-align:center">{P('LineOps', 'pa', 26)}</div>
+{P('шшш…', 'pg', 26, 140, 835)}{P('«прием…»', 'po', 26, 260, 835)}{P('«повторите»', 'po', 26, 640, 835)}
 """ + ''.join(P(t, 'pa', 24, a - 10, 835) for (a, b), t in zip(pulses, ('вызов', 'Принял', 'в пути'))) + f"""
 {GB('Сегодня — опрос по рации и выбор «по прямой» на схеме. Бот LineOps присылает вызов с маршрутом сразу нужному инженеру: ответ одной кнопкой, без эфира. Время опроса по рации — допущение, нужен хронометраж.')}
 """, fan=True)
@@ -253,7 +253,7 @@ D.slide('night', 'цель', None, f"""
 {C(175, P('сократить', 'w', 70), 70)}
 {C(290, 'время от вызова до бригады у борта,', 48)}
 {C(375, 'разработав ' + P('систему диспетчеризации ОТО', 'w', 50), 50)}
-{C(470, P('с маршрутами по дорогам SVO', 'w', 46), 46)}
+{C(470, f'<span style="position:relative;display:inline-block">{P("с маршрутами по дорогам SVO", "w", 46)}<span style="position:absolute;left:calc(100% + 20px);top:50%;transform:translateY(-50%) rotate(-4deg);transform-origin:left center;white-space:nowrap;font-size:32px;color:#8B9CFF;font-family:M,monospace;font-stretch:75%;letter-spacing:.01em">*и не только :)</span></span>', 46)}
 {P('диспетчер', 'pw', 44, 160, 700)}{T(160, 780, 'готовое предложение<br>вместо опроса по рации', 28, extra='line-height:1.35;text-shadow:0 0 12px #07080D')}
 {C(620, P('инженер', 'pa', 44), 44)}{C(700, '<span style="background:#07080D;padding:4px 10px">вызов и маршрут<br>сразу на телефоне</span>', 28, extra='line-height:1.5')}
 {P('авиакомпания', 'pw', 44, 1380, 700)}{T(1380, 780, 'меньше минут простоя<br>борта у гейта', 28, extra='line-height:1.35;text-shadow:0 0 12px #07080D')}
