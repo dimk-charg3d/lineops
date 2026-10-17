@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { parseVoiceCommandWithLlm, isLlmVoiceEnhancerAvailable, setCustomApiKey } from '../voiceLlmEnhancer';
+import {
+  parseVoiceCommandWithLlm,
+  isLlmVoiceEnhancerAvailable,
+  setCustomApiKey,
+  resolveVoiceCommand
+} from '../voiceLlmEnhancer';
 
 describe('Voice LLM Enhancer (Gemini Flash)', () => {
   const origFetch = global.fetch;
@@ -150,4 +155,80 @@ describe('Voice LLM Enhancer (Gemini Flash)', () => {
   it('checks availability of LLM enhancer when key is present', () => {
     expect(typeof isLlmVoiceEnhancerAvailable()).toBe('boolean');
   });
+
+  describe('resolveVoiceCommand (LLM first, offline fallback)', () => {
+    it('always prefers LLM if API is available (even for standard keywords)', async () => {
+      const mockGeminiResponse = {
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    type: 'CREATE_TASK',
+                    standId: '114',
+                    defectId: 'ATA72',
+                    defectName: 'Отказ двигателя',
+                    priority: 'AOG'
+                  })
+                }
+              ]
+            }
+          }
+        ]
+      };
+
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => mockGeminiResponse
+      } as Response);
+
+      const thinkingStates: boolean[] = [];
+      const action = await resolveVoiceCommand(
+        'Срочный вызов на стоянку 114 тревога AOG отказ двигателя',
+        ['STAND_114'],
+        state => thinkingStates.push(state)
+      );
+
+      // LLM должен был вызваться первым, а не офлайн-парсер
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+      expect(action.type).toBe('CREATE_TASK');
+      expect((action as any).isAiEnhanced).toBe(true);
+      expect(thinkingStates).toEqual([true, false]);
+    });
+
+    it('gracefully falls back to offline algorithm if LLM network fails', async () => {
+      global.fetch = vi.fn().mockRejectedValue(new Error('Connection reset by peer'));
+
+      const thinkingStates: boolean[] = [];
+      const action = await resolveVoiceCommand(
+        'Срочный вызов на стоянку 114 тревога AOG отказ двигателя',
+        ['STAND_114', '114'],
+        state => thinkingStates.push(state)
+      );
+
+      // При ошибке API команда всё равно успешно разобрана через офлайн-алгоритм
+      expect(action.type).toBe('CREATE_TASK');
+      if (action.type === 'CREATE_TASK') {
+        expect(action.standId).toBe('114');
+        expect(action.priority).toBe('AOG');
+        expect(action.defectId).toBe('ATA72');
+      }
+      expect((action as any).isAiEnhanced).toBeUndefined();
+      expect(thinkingStates).toEqual([true, false]);
+    });
+
+    it('falls back to offline algorithm when API key is not configured', async () => {
+      setCustomApiKey('');
+
+      const action = await resolveVoiceCommand('Погода метель', []);
+
+      expect(action.type).toBe('SET_WEATHER');
+      if (action.type === 'SET_WEATHER') {
+        expect(action.mode).toBe('BLIZZARD');
+      }
+      expect((action as any).isAiEnhanced).toBeUndefined();
+    });
+  });
 });
+
