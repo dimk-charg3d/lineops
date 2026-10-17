@@ -1,15 +1,17 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { parseVoiceCommandWithLlm, isLlmVoiceEnhancerAvailable } from '../voiceLlmEnhancer';
+import { parseVoiceCommandWithLlm, isLlmVoiceEnhancerAvailable, setCustomApiKey } from '../voiceLlmEnhancer';
 
 describe('Voice LLM Enhancer (Gemini Flash)', () => {
   const origFetch = global.fetch;
 
   beforeEach(() => {
     vi.restoreAllMocks();
+    setCustomApiKey(null);
   });
 
   afterEach(() => {
     global.fetch = origFetch;
+    setCustomApiKey(null);
   });
 
   it('correctly parses complex natural language command via mocked Gemini response', async () => {
@@ -56,6 +58,12 @@ describe('Voice LLM Enhancer (Gemini Flash)', () => {
   it('gracefully returns null if network fails or API returns error', async () => {
     global.fetch = vi.fn().mockRejectedValue(new Error('Network error'));
 
+    const action = await parseVoiceCommandWithLlm('вызов на 105', ['STAND_105']);
+    expect(action).toBeNull();
+  });
+
+  it('gracefully returns null if API key is empty', async () => {
+    setCustomApiKey('');
     const action = await parseVoiceCommandWithLlm('вызов на 105', ['STAND_105']);
     expect(action).toBeNull();
   });
