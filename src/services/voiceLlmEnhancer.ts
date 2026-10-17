@@ -38,6 +38,14 @@ interface LlmIntentResponse {
   reason?: string | null;
 }
 
+// Публичный Free-Tier ключ демонстрационного стенда LineOps (Google AI Studio Free Tier)
+const DEFAULT_GEMINI_KEY = 'AQ.Ab8RN6IuUGZuOPkE7_RVullU98aO24mouQzN0LL1A-Xsu05fug';
+
+let customApiKey: string | null = null;
+export function setCustomApiKey(key: string | null): void {
+  customApiKey = key;
+}
+
 /** Проверяет, настроен ли API-ключ Gemini */
 export function isLlmVoiceEnhancerAvailable(): boolean {
   const key = getApiKey();
@@ -45,10 +53,11 @@ export function isLlmVoiceEnhancerAvailable(): boolean {
 }
 
 function getApiKey(): string | null {
+  if (customApiKey !== null) return customApiKey;
   return (
     (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_GEMINI_API_KEY) ||
     (typeof window !== 'undefined' && (window as unknown as { __LINEOPS_GEMINI_KEY__?: string }).__LINEOPS_GEMINI_KEY__) ||
-    null
+    DEFAULT_GEMINI_KEY
   );
 }
 
