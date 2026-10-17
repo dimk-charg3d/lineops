@@ -328,21 +328,16 @@ export function App() {
         const task = buildCallTask({
           id: taskId,
           stand,
-          defectId: action.defectId
+          defectId: action.defectId,
+          crewCount: action.crewCount,
+          teamsCount: action.teamsCount
         });
         if (task) {
           task.priority = action.priority;
-          if (action.crewCount && action.crewCount > 0) {
-            const b1Count = Math.max(1, Math.ceil(action.crewCount * 0.6));
-            const aCount = Math.max(0, action.crewCount - b1Count);
-            task.requiredCrew = [
-              { categoryCode: 'B1', count: b1Count },
-              ...(aCount > 0 ? [{ categoryCode: 'A' as const, count: aCount }] : [])
-            ];
-          }
           submitTask(task);
           setPanelTab('CALLS');
-          const crewText = action.crewCount ? ` (бригада ${action.crewCount} чел.)` : '';
+          const crewTotal = (task.requiredCrew ?? []).reduce((n, r) => n + r.count, 0);
+          const crewText = crewTotal > 1 ? ` (бригада ${crewTotal} чел.)` : '';
           showNotification(
             `${action.priority === 'AOG' ? '🚨 AOG' : '⚡ Вызов'}: стоянка ${stand.label || stand.id} (${action.defectName})${crewText}`,
             4000
@@ -362,18 +357,12 @@ export function App() {
           const task = buildCallTask({
             id: taskId,
             stand,
-            defectId: t.defectId
+            defectId: t.defectId,
+            crewCount: t.crewCount,
+            teamsCount: t.teamsCount
           });
           if (task) {
             task.priority = t.priority;
-            if (t.crewCount && t.crewCount > 0) {
-              const b1Count = Math.max(1, Math.ceil(t.crewCount * 0.6));
-              const aCount = Math.max(0, t.crewCount - b1Count);
-              task.requiredCrew = [
-                { categoryCode: 'B1', count: b1Count },
-                ...(aCount > 0 ? [{ categoryCode: 'A' as const, count: aCount }] : [])
-              ];
-            }
             submitTask(task);
             createdCount++;
           }

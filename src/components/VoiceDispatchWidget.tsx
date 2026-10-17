@@ -320,12 +320,12 @@ export function VoiceDispatchWidget({
 function formatActionDescription(action: VoiceAction): string {
   switch (action.type) {
     case 'CREATE_TASK': {
-      const crewStr = action.crewCount ? ` · 👥 ${action.crewCount} чел.` : '';
+      const crewStr = action.crewCount ? ` · 👥 ${action.crewCount} чел.` : action.teamsCount ? ` · 👥 ${action.teamsCount} бриг.` : '';
       return `${action.priority === 'AOG' ? '🚨 AOG' : action.priority === 'URGENT' ? '🟠 Срочный вызов' : '⚪ Плановый вызов'} · Стоянка ${action.standId} · ${action.defectName}${crewStr}`;
     }
     case 'BATCH_CREATE_TASKS': {
       const standsList = action.tasks.map(t => t.standId.replace('STAND_', '')).join(', ');
-      return `📦 Пакетный вызов (${action.tasks.length} борта): стоянки [${standsList}]`;
+      return `📦 Пакетный вызов (${action.tasks.length} ${action.tasks.length < 5 ? 'борта' : 'бортов'}): стоянки [${standsList}]`;
     }
     case 'PROMOTE_AOG':
       return `🚨 Объявить AOG${action.standId ? ` на стоянке ${action.standId}` : ' для текущего борта'}`;

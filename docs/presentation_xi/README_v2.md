@@ -35,7 +35,7 @@ Playwright по умолчанию берётся из `~/Projects/SmartKIM/node
 | photos/brain.jpg | Popular Science Monthly, т. 46 | общественное достояние |
 | photos/sputnik.jpg | NSSDC / NASA | общественное достояние |
 | photos/earth_night.jpg | DMSP, NASA GSFC | общественное достояние |
-| photos/emoji_mindblown.png | Noto Emoji (Google) | Apache 2.0 |
+| photos/thinker_plaster.jpg | «Мыслитель» О. Родена (гипс), MAMC Страсбург, Rodin-Le Penseur-Strasbourg.jpg, Wikimedia Commons | общественное достояние |
 | photos/licey27_logo.png | licey27.ru (эмблема лицея, 150 px) | знак лицея |
 | photos/astronaut_ffinal.png | из `XI FFINAL.pdf` | — |
 | icons/*.svg | Simple Icons | CC0 |
