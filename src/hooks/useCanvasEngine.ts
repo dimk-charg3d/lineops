@@ -28,7 +28,7 @@ import { getVehiclePool } from '../services/vehiclePool';
 import { nearestRoadPoint } from '../services/dijkstra';
 import { canMoveWorker } from '../utils/workerStatus';
 import type { StandCoverageResult } from '../services/coverage';
-import { aircraftSpec, approachPoint, arrivalFrame, ARRIVAL_MS, drawAircraft } from '../services/aircraftSprite';
+import { aircraftSpec, approachPoint, arrivalFrame, ARRIVAL_MS, departureFrame, DEPART_MS, drawAircraft, parkSpot } from '../services/aircraftSprite';
 import {
   buildCustomScene, buildSvoScene, FIELD_H, FIELD_W, labelCandidates, MapScene, placeLabel, Rect, rectOf, SceneStand, shortAircraft
 } from '../services/mapScene';
@@ -353,8 +353,17 @@ export function useCanvasEngine({
   // Сглаживание: маркеры плывут, а не прыгают между обновлениями
   const workerSmoothRef = useRef<Map<string, { x: number; y: number }>>(new Map());
   const lastFrameTimeRef = useRef<number>(performance.now());
-  // Прилёт самолёта к стоянке при создании вызова: стоянка → момент начала и точка, откуда летит
-  const arrivalsRef = useRef(new Map<string, { start: number; from: { x: number; y: number }; aog: boolean }>());
+  // Самолёт у стоянки: прилетает на вызов, стоит рядом, пока идёт обслуживание, и улетает, когда вызовов не осталось
+  type Aircraft = {
+    phase: 'ARRIVING' | 'PARKED' | 'DEPARTING';
+    start: number;
+    from: { x: number; y: number };
+    u: { x: number; y: number };
+    park: { x: number; y: number };
+    heading: number;
+    aog: boolean;
+  };
+  const aircraftRef = useRef(new Map<string, Aircraft>());
   const seenTaskIdsRef = useRef<Set<string> | null>(null);
 
   const isCustomMode = airfieldMode === 'CUSTOM';
@@ -410,18 +419,44 @@ export function useCanvasEngine({
 
     const workers = workersRef.current;
     const tasks = tasksRef.current;
-    // новые вызовы → самолёт подлетает к стоянке. Задачи, уже бывшие при открытии, и массовую загрузку не анимируем
-    if (seenTaskIdsRef.current === null) {
-      seenTaskIdsRef.current = new Set(tasks.map(t => t.id));
-    } else {
-      const fresh = tasks.filter(t => !seenTaskIdsRef.current!.has(t.id));
-      fresh.forEach(t => seenTaskIdsRef.current!.add(t.id));
+    // --- жизненный цикл самолётов у стоянок ---
+    {
+      const nowMs = performance.now();
       const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-      if (fresh.length > 0 && fresh.length <= 6 && !reduce) {
-        for (const t of fresh) {
-          const st = scene.stands.find(x => x.id === t.standId);
-          if (!st || t.status === 'COMPLETED' || arrivalsRef.current.has(st.id)) continue;
-          arrivalsRef.current.set(st.id, { start: performance.now(), from: approachPoint({ x: st.x, y: st.y }, scene.runways), aog: t.priority === 'AOG' });
+      const active = new Map<string, OtoTask>();                        // стоянка → вызов (приоритетнее AOG)
+      for (const t of tasks) {
+        if (t.status === 'COMPLETED') continue;
+        const cur = active.get(t.standId);
+        if (!cur || (t.priority === 'AOG' && cur.priority !== 'AOG')) active.set(t.standId, t);
+      }
+      const firstFrame = seenTaskIdsRef.current === null;
+      const freshIds = firstFrame ? [] : tasks.filter(t => !seenTaskIdsRef.current!.has(t.id)).map(t => t.id);
+      const seen = seenTaskIdsRef.current ?? (seenTaskIdsRef.current = new Set());
+      tasks.forEach(t => seen.add(t.id));
+      const animate = !reduce && freshIds.length <= 6;
+
+      const spawn = (standId: string, task: OtoTask, arriving: boolean) => {
+        const st = scene.stands.find(x => x.id === standId);
+        if (!st) return;
+        const from = approachPoint({ x: st.x, y: st.y }, scene.runways);
+        const spot = parkSpot(st, from, aircraftSpec(st.aircraftType));
+        aircraftRef.current.set(standId, { phase: arriving ? 'ARRIVING' : 'PARKED', start: nowMs, from, u: spot.u, park: spot.pos, heading: spot.heading, aog: task.priority === 'AOG' });
+      };
+      for (const [standId, task] of active) {
+        const ac = aircraftRef.current.get(standId);
+        if (!ac) spawn(standId, task, animate && freshIds.includes(task.id));   // уже стоящие при открытии — сразу на месте
+        else if (task.priority === 'AOG') ac.aog = true;
+      }
+      for (const [standId, ac] of aircraftRef.current) {
+        if (ac.phase === 'ARRIVING' && nowMs - ac.start >= ARRIVAL_MS) { ac.phase = 'PARKED'; ac.start = nowMs; }
+        if (ac.phase === 'PARKED' && !active.has(standId) && nowMs - ac.start > 1200) {
+          if (reduce) aircraftRef.current.delete(standId);
+          else { ac.phase = 'DEPARTING'; ac.start = nowMs; }
+        }
+        if (ac.phase === 'DEPARTING' && nowMs - ac.start >= DEPART_MS) {
+          aircraftRef.current.delete(standId);
+          const again = active.get(standId);                             // пока улетал, на стоянку пришёл новый вызов
+          if (again) spawn(standId, again, !reduce);
         }
       }
     }
@@ -810,6 +845,66 @@ export function useCanvasEngine({
       ctx.restore();
     }
 
+    const drawAircraftLayer = (layer: 'ground' | 'air') => {
+      for (const [standId, ac] of aircraftRef.current) {
+        const st = scene.stands.find(x => x.id === standId);
+        if (!st) continue;
+        const spec = aircraftSpec(st.aircraftType);
+        const col = ac.aog ? C.aog : C.transit;
+        const elapsed = now - ac.start;
+        let f;
+        if (ac.phase === 'ARRIVING') f = arrivalFrame(elapsed, ac.from, ac.park);
+        else if (ac.phase === 'DEPARTING') f = departureFrame(elapsed, ac.park, ac.u, ac.heading);
+        else f = { x: ac.park.x, y: ac.park.y, heading: ac.heading, scale: 1, alpha: 1, ring: null, progress: 1, done: false };
+        const airborne = f.scale > 1.04;
+        if ((layer === 'air') !== airborne) continue;
+        ctx.save();
+        if (ac.phase === 'ARRIVING') {
+          // след снижения: пунктир от точки появления до самолёта
+          ctx.globalAlpha = 0.55 * f.alpha; ctx.strokeStyle = col; ctx.lineWidth = 1.6 / zs;
+          ctx.setLineDash([5 / zs, 6 / zs]); ctx.lineDashOffset = dashOffset;
+          ctx.beginPath(); ctx.moveTo(ac.from.x, ac.from.y); ctx.lineTo(f.x, f.y); ctx.stroke(); ctx.setLineDash([]);
+          // дым от шин после касания
+          const sinceTouch = (elapsed / ARRIVAL_MS - 0.62) / 0.3;
+          if (sinceTouch > 0 && sinceTouch < 1) {
+            for (let i = 0; i < 4; i++) {
+              const k = sinceTouch - i * 0.12;
+              if (k <= 0 || k >= 1) continue;
+              ctx.globalAlpha = 0.35 * (1 - k);
+              ctx.fillStyle = theme === 'dark' ? '#cbd5e1' : '#64748b';
+              ctx.beginPath();
+              ctx.arc(f.x - Math.cos(f.heading) * (i * 6 + k * 10), f.y - Math.sin(f.heading) * (i * 6 + k * 10), 2 + k * 5, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+        }
+        if (ac.phase === 'DEPARTING' && f.progress > 0) {
+          // инверсионный след на разбеге и взлёте
+          ctx.globalAlpha = 0.5 * Math.min(1, f.alpha) ; ctx.strokeStyle = theme === 'dark' ? '#e2e8f0' : '#64748b'; ctx.lineWidth = 2 / zs;
+          ctx.setLineDash([3 / zs, 5 / zs]); ctx.lineDashOffset = dashOffset;
+          ctx.beginPath(); ctx.moveTo(ac.park.x, ac.park.y); ctx.lineTo(f.x, f.y); ctx.stroke(); ctx.setLineDash([]);
+        }
+        const lift = f.scale - 1;
+        ctx.globalAlpha = 1;
+        if (lift > 0.02) drawAircraft(ctx, spec, f.x + 5 + lift * 14, f.y + 7 + lift * 18, f.heading, 1 + lift * 0.25, { fill: '#000000', stroke: '#000000', alpha: 0.28 * f.alpha / (1 + lift) });
+        drawAircraft(ctx, spec, f.x, f.y, f.heading, f.scale, {
+          fill: theme === 'dark' ? '#e8edf4' : '#f8fafc',
+          stroke: theme === 'dark' ? '#5b6b80' : '#334155',
+          glow: ac.phase === 'PARKED' ? undefined : col,
+          alpha: f.alpha,
+          lightsT: now + standId.length * 137
+        });
+        if (f.ring !== null) {
+          ctx.globalAlpha = 0.7 * (1 - f.ring); ctx.strokeStyle = col; ctx.lineWidth = 2.2 / zs;
+          ctx.beginPath(); ctx.ellipse(ac.park.x, ac.park.y, spec.span * (0.4 + f.ring * 0.9), spec.length * (0.4 + f.ring * 0.9), ac.heading + Math.PI / 2, 0, Math.PI * 2); ctx.stroke();
+        }
+        ctx.restore();
+      }
+    };
+
+    // --- Самолёты на земле: под плашками стоянок ---
+    drawAircraftLayer('ground');
+
     // --- Стоянки ---
     const realNow = Date.now();
     for (const s of scene.stands) {
@@ -892,45 +987,8 @@ export function useCanvasEngine({
       ctx.restore();
     }
 
-    // --- Самолёты, прилетающие к стоянкам ---
-    for (const [standId, a] of arrivalsRef.current) {
-      const st = scene.stands.find(x => x.id === standId);
-      const f = st ? arrivalFrame(now - a.start, a.from, { x: st.x, y: st.y }) : null;
-      if (!st || !f || f.done || now - a.start > ARRIVAL_MS + 200) { arrivalsRef.current.delete(standId); continue; }
-      const col = a.aog ? C.aog : C.transit;
-      const spec = aircraftSpec(st.aircraftType);
-      ctx.save();
-      // след: пунктир от точки появления до самолёта
-      ctx.globalAlpha = 0.55 * f.alpha;
-      ctx.strokeStyle = col;
-      ctx.lineWidth = 1.6 / zs;
-      ctx.setLineDash([5 / zs, 6 / zs]);
-      ctx.lineDashOffset = dashOffset;
-      ctx.beginPath();
-      ctx.moveTo(a.from.x, a.from.y);
-      ctx.lineTo(f.x, f.y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      // тень на земле: смещается и бледнеет с высотой
-      const lift = f.scale - 1;
-      drawAircraft(ctx, spec, f.x + 5 + lift * 14, f.y + 7 + lift * 18, f.heading, 1 + lift * 0.25, { fill: '#000000', stroke: '#000000', alpha: 0.28 * f.alpha / (1 + lift) });
-      drawAircraft(ctx, spec, f.x, f.y, f.heading, f.scale, {
-        fill: theme === 'dark' ? '#e8edf4' : '#f8fafc',
-        stroke: theme === 'dark' ? '#5b6b80' : '#334155',
-        glow: col,
-        alpha: f.alpha
-      });
-      // кольцо на стоянке после касания
-      if (f.ring !== null) {
-        ctx.globalAlpha = 0.7 * (1 - f.ring);
-        ctx.strokeStyle = col;
-        ctx.lineWidth = 2.2 / zs;
-        ctx.beginPath();
-        ctx.ellipse(st.x, st.y, st.w * (0.55 + f.ring * 0.9), st.h * (0.7 + f.ring * 1.0), 0, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
+    // --- Самолёты в воздухе: поверх плашек ---
+    drawAircraftLayer('air');
 
     // --- Шаттлы ЗИП: квадратный маркер, у везущего деталь — остаток пути ---
     // Виден, только пока работает: появляется на складе при выезде и исчезает по возвращении
