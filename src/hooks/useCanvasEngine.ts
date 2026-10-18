@@ -28,7 +28,8 @@ import { getVehiclePool } from '../services/vehiclePool';
 import { nearestRoadPoint } from '../services/dijkstra';
 import { canMoveWorker } from '../utils/workerStatus';
 import type { StandCoverageResult } from '../services/coverage';
-import { aircraftSpec, approachPoint, arrivalFrame, ARRIVAL_MS, choosePark, departureFrame, DEPART_MS, drawAircraft } from '../services/aircraftSprite';
+import { aircraftSpec, choosePark, drawAircraft, runwayHint } from '../services/aircraftSprite';
+import { arrivalDuration, arrivalFrame, buildFlightPlan, departureDuration, departureFrame, FlightFrame, FlightPlan } from '../services/aircraftFlight';
 import {
   buildCustomScene, buildSvoScene, FIELD_H, FIELD_W, labelCandidates, MapScene, placeLabel, Rect, rectOf, SceneStand, shortAircraft
 } from '../services/mapScene';
@@ -360,12 +361,13 @@ export function useCanvasEngine({
   type Aircraft = {
     phase: 'ARRIVING' | 'PARKED' | 'DEPARTING';
     start: number;
-    from: { x: number; y: number };
-    u: { x: number; y: number };
+    plan: FlightPlan;
     park: { x: number; y: number };
     heading: number;
     radius: number;
     aog: boolean;
+    /** Прилетел с анимацией: после остановки на стоянке мигнёт кольцо */
+    arrived: boolean;
   };
   const aircraftRef = useRef(new Map<string, Aircraft>());
   const seenTaskIdsRef = useRef<Set<string> | null>(null);
@@ -455,14 +457,14 @@ export function useCanvasEngine({
           })
         ];
         const circles = scene.terminals.filter(t => t.arc).map(t => ({ x: t.arc!.cx, y: t.arc!.cy, r: t.arc!.r * 0.9 }));
-        const hint = approachPoint({ x: st.x, y: st.y }, scene.runways, 1);
         const choice = choosePark(toBox(st), spec, {
           rects, circles, roads: scene.roads, runways: scene.runways, bounds: scene.bounds,
           occupied: [...aircraftRef.current.values()].map(o => ({ pos: o.park, r: o.radius }))
-        }, { x: hint.x - st.x, y: hint.y - st.y });
+        }, runwayHint({ x: st.x, y: st.y }, scene.runways));
+        const plan = buildFlightPlan({ roads: scene.roads, runways: scene.runways }, { x: st.x, y: st.y }, choice.pos, choice.heading);
         aircraftRef.current.set(standId, {
-          phase: arriving ? 'ARRIVING' : 'PARKED', start: nowMs, from: choice.from, u: choice.u, park: choice.pos,
-          heading: choice.heading, radius: choice.radius, aog: task.priority === 'AOG'
+          phase: arriving ? 'ARRIVING' : 'PARKED', start: nowMs, plan, park: choice.pos,
+          heading: choice.heading, radius: choice.radius, aog: task.priority === 'AOG', arrived: arriving
         });
       };
       for (const [standId, task] of active) {
@@ -471,12 +473,12 @@ export function useCanvasEngine({
         else if (task.priority === 'AOG') ac.aog = true;
       }
       for (const [standId, ac] of aircraftRef.current) {
-        if (ac.phase === 'ARRIVING' && nowMs - ac.start >= ARRIVAL_MS) { ac.phase = 'PARKED'; ac.start = nowMs; }
+        if (ac.phase === 'ARRIVING' && nowMs - ac.start >= arrivalDuration(ac.plan)) { ac.phase = 'PARKED'; ac.start = nowMs; }
         if (ac.phase === 'PARKED' && !active.has(standId) && nowMs - ac.start > 1200) {
           if (reduce) aircraftRef.current.delete(standId);
           else { ac.phase = 'DEPARTING'; ac.start = nowMs; }
         }
-        if (ac.phase === 'DEPARTING' && nowMs - ac.start >= DEPART_MS) {
+        if (ac.phase === 'DEPARTING' && nowMs - ac.start >= departureDuration(ac.plan)) {
           aircraftRef.current.delete(standId);
           const again = active.get(standId);                             // пока улетал, на стоянку пришёл новый вызов
           if (again) spawn(standId, again, !reduce);
@@ -875,51 +877,41 @@ export function useCanvasEngine({
         const spec = aircraftSpec(st.aircraftType);
         const col = ac.aog ? C.aog : C.transit;
         const elapsed = now - ac.start;
-        let f;
-        if (ac.phase === 'ARRIVING') f = arrivalFrame(elapsed, ac.from, ac.park);
-        else if (ac.phase === 'DEPARTING') f = departureFrame(elapsed, ac.park, ac.u, ac.heading, 240);
-        else f = { x: ac.park.x, y: ac.park.y, heading: ac.heading, scale: 1, alpha: 1, ring: null, progress: 1, done: false };
+        const f: FlightFrame = ac.phase === 'ARRIVING' ? arrivalFrame(ac.plan, elapsed)
+          : ac.phase === 'DEPARTING' ? departureFrame(ac.plan, elapsed)
+          : { x: ac.park.x, y: ac.park.y, heading: ac.heading, scale: 1, alpha: 1, done: false, stage: 'TAXI' };
         const airborne = f.scale > 1.04;
         if ((layer === 'air') !== airborne) continue;
         ctx.save();
-        if (ac.phase === 'ARRIVING') {
-          // след снижения: пунктир от точки появления до самолёта
-          ctx.globalAlpha = 0.55 * f.alpha; ctx.strokeStyle = col; ctx.lineWidth = 1.6 / zs;
-          ctx.setLineDash([5 / zs, 6 / zs]); ctx.lineDashOffset = dashOffset;
-          ctx.beginPath(); ctx.moveTo(ac.from.x, ac.from.y); ctx.lineTo(f.x, f.y); ctx.stroke(); ctx.setLineDash([]);
-          // дым от шин после касания
-          const sinceTouch = (elapsed / ARRIVAL_MS - 0.62) / 0.3;
-          if (sinceTouch > 0 && sinceTouch < 1) {
-            for (let i = 0; i < 4; i++) {
-              const k = sinceTouch - i * 0.12;
-              if (k <= 0 || k >= 1) continue;
-              ctx.globalAlpha = 0.35 * (1 - k);
-              ctx.fillStyle = theme === 'dark' ? '#cbd5e1' : '#64748b';
-              ctx.beginPath();
-              ctx.arc(f.x - Math.cos(f.heading) * (i * 6 + k * 10), f.y - Math.sin(f.heading) * (i * 6 + k * 10), 2 + k * 5, 0, Math.PI * 2);
-              ctx.fill();
-            }
+        // дым от шин в момент касания
+        if (ac.phase === 'ARRIVING' && (f.stage === 'ROLL' || (f.stage === 'AIR' && f.scale < 1.15))) {
+          const k = f.stage === 'ROLL' ? Math.min(1, (elapsed - 1900) / 900) : 0;
+          for (let i = 0; i < 5; i++) {
+            const kk = k - i * 0.14;
+            if (kk <= 0 || kk >= 1) continue;
+            ctx.globalAlpha = 0.4 * (1 - kk);
+            ctx.fillStyle = theme === 'dark' ? '#cbd5e1' : '#64748b';
+            ctx.beginPath();
+            ctx.arc(f.x - Math.cos(f.heading) * (4 + i * 7 + kk * 12), f.y - Math.sin(f.heading) * (4 + i * 7 + kk * 12), 1.8 + kk * 5, 0, Math.PI * 2);
+            ctx.fill();
           }
-        }
-        if (ac.phase === 'DEPARTING' && f.progress > 0) {
-          // инверсионный след на разбеге и взлёте
-          ctx.globalAlpha = 0.5 * Math.min(1, f.alpha) ; ctx.strokeStyle = theme === 'dark' ? '#e2e8f0' : '#64748b'; ctx.lineWidth = 2 / zs;
-          ctx.setLineDash([3 / zs, 5 / zs]); ctx.lineDashOffset = dashOffset;
-          ctx.beginPath(); ctx.moveTo(ac.park.x, ac.park.y); ctx.lineTo(f.x, f.y); ctx.stroke(); ctx.setLineDash([]);
         }
         const lift = f.scale - 1;
         ctx.globalAlpha = 1;
         if (lift > 0.02) drawAircraft(ctx, spec, f.x + 5 + lift * 14, f.y + 7 + lift * 18, f.heading, 1 + lift * 0.25, { fill: '#000000', stroke: '#000000', alpha: 0.28 * f.alpha / (1 + lift) });
         drawAircraft(ctx, spec, f.x, f.y, f.heading, f.scale, {
-          fill: theme === 'dark' ? '#e8edf4' : '#f8fafc',
-          stroke: theme === 'dark' ? '#5b6b80' : '#334155',
+          fill: theme === 'dark' ? '#eef2f8' : '#ffffff',
+          stroke: theme === 'dark' ? '#6b7c92' : '#334155',
+          livery: '#1e3a8a',
           glow: ac.phase === 'PARKED' ? undefined : col,
           alpha: f.alpha,
           lightsT: now + standId.length * 137
         });
-        if (f.ring !== null) {
-          ctx.globalAlpha = 0.7 * (1 - f.ring); ctx.strokeStyle = col; ctx.lineWidth = 2.2 / zs;
-          ctx.beginPath(); ctx.ellipse(ac.park.x, ac.park.y, spec.span * (0.4 + f.ring * 0.9), spec.length * (0.4 + f.ring * 0.9), ac.heading + Math.PI / 2, 0, Math.PI * 2); ctx.stroke();
+        // кольцо на стоянке сразу после остановки
+        if (ac.phase === 'PARKED' && ac.arrived && elapsed < 900) {
+          const k = elapsed / 900;
+          ctx.globalAlpha = 0.7 * (1 - k); ctx.strokeStyle = col; ctx.lineWidth = 2.2 / zs;
+          ctx.beginPath(); ctx.ellipse(ac.park.x, ac.park.y, spec.span * (0.4 + k * 0.8), spec.span * (0.4 + k * 0.8), 0, 0, Math.PI * 2); ctx.stroke();
         }
         ctx.restore();
       }
