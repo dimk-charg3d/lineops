@@ -43,7 +43,7 @@ const REAL: Array<[RegExp, { l: number; s: number; engine: number; root: number;
  */
 export function aircraftSpec(type: string | undefined): AircraftSpec {
   const real = REAL.find(([re]) => re.test(type ?? ''))?.[1] ?? REAL[REAL.length - 1][1];
-  const k = 0.70;
+  const k = 0.60;
   return { length: real.l * k, span: real.s * k, engineSize: real.engine, wingRoot: real.root, sweep: real.sweep };
 }
 
@@ -237,4 +237,82 @@ export function departureFrame(elapsedMs: number, park: Pt, u: Pt, heading: numb
     progress: f,
     done: t >= 1
   };
+}
+
+// ---------- выбор места парковки ----------
+
+export interface Box { x: number; y: number; w: number; h: number }
+
+export interface ParkObstacles {
+  /** Плашки стоянок, базы, здания: прямоугольники (x, y — левый верх) */
+  rects: Box[];
+  circles: Array<{ x: number; y: number; r: number }>;
+  /** Дороги (граф): самолёт не должен стоять на них */
+  roads: Array<{ a: Pt; b: Pt }>;
+  runways: Array<{ a: Pt; b: Pt; width: number }>;
+  bounds?: Box;
+  /** Уже стоящие самолёты */
+  occupied: Array<{ pos: Pt; r: number }>;
+}
+
+const distToSegment = (p: Pt, a: Pt, b: Pt) => {
+  const dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy || 1;
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
+  return Math.hypot(p.x - (a.x + dx * t), p.y - (a.y + dy * t));
+};
+const distToBox = (p: Pt, b: Box) => {
+  const dx = Math.max(b.x - p.x, 0, p.x - (b.x + b.w)), dy = Math.max(b.y - p.y, 0, p.y - (b.y + b.h));
+  return Math.hypot(dx, dy);
+};
+
+export interface ParkChoice { pos: Pt; u: Pt; heading: number; from: Pt; radius: number; penalty: number }
+
+/**
+ * Выбирает, с какой стороны стоянки поставить самолёт: перебирает 16 направлений и берёт то, где он
+ * меньше всего налезает на дороги, здания, соседние плашки, ВПП и уже стоящие самолёты.
+ * Слабо предпочитается сторона ближайшей ВПП, чтобы прилёт выглядел естественно.
+ * u — направление от стоянки к самолёту: оттуда он прилетает и туда улетает.
+ */
+export function choosePark(stand: Box & { id?: string }, spec: AircraftSpec, obs: ParkObstacles, runwayHint: Pt | null, flyDistance = 240): ParkChoice {
+  const c0 = { x: stand.x + stand.w / 2, y: stand.y + stand.h / 2 };
+  const R = Math.max(spec.length, spec.span) * 0.42;
+  let best: ParkChoice | null = null;
+  for (let i = 0; i < 16; i++) {
+    const ang = (i / 16) * Math.PI * 2;
+    const u = { x: Math.cos(ang), y: Math.sin(ang) };
+    const offset = Math.abs(u.x) * stand.w / 2 + Math.abs(u.y) * stand.h / 2 + spec.length / 2 + 5;
+    const pos = { x: c0.x + u.x * offset, y: c0.y + u.y * offset };
+    let pen = 0;
+    for (const r of obs.rects) {
+      const d = distToBox(pos, r);
+      if (d < R) pen += 30 + (R - d) * 4;
+    }
+    for (const ci of obs.circles) {
+      const d = Math.hypot(pos.x - ci.x, pos.y - ci.y) - ci.r;
+      if (d < R) pen += 30 + (R - d) * 3;
+    }
+    for (const rd of obs.roads) {
+      const d = distToSegment(pos, rd.a, rd.b);
+      if (d < R * 0.7) pen += 8 + (R * 0.7 - d) * 2.5;                // дорога под самолётом — главная претензия
+    }
+    for (const rw of obs.runways) {
+      const d = distToSegment(pos, rw.a, rw.b) - rw.width / 2;
+      if (d < R) pen += 40 + (R - d) * 4;
+    }
+    for (const o of obs.occupied) {
+      const d = Math.hypot(pos.x - o.pos.x, pos.y - o.pos.y);
+      if (d < R + o.r) pen += 60 + (R + o.r - d) * 3;
+    }
+    if (obs.bounds) {
+      const b = obs.bounds;
+      if (pos.x - R < b.x || pos.y - R < b.y || pos.x + R > b.x + b.w || pos.y + R > b.y + b.h) pen += 50;
+    }
+    if (runwayHint) pen += (1 - (u.x * runwayHint.x + u.y * runwayHint.y)) * 5;
+    // чуть предпочитаем ось «вверх-вниз»: подписи и плашки стоят в рядах
+    pen += Math.abs(Math.sin(ang * 2)) < 0.2 ? 0 : 3;
+    if (!best || pen < best.penalty - 1e-6) {
+      best = { pos, u, heading: Math.atan2(-u.y, -u.x), from: { x: pos.x + u.x * flyDistance, y: pos.y + u.y * flyDistance }, radius: R, penalty: pen };
+    }
+  }
+  return best!;
 }
