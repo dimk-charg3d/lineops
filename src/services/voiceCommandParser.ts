@@ -70,6 +70,8 @@ export type VoiceAction = (
     }
 ) & {
   isAiEnhanced?: boolean;
+  /** Номера стоянок, исправленные по ближайшей существующей: «E28» услышано → «E38» выбрано */
+  corrections?: Array<{ heard: string; standId: string }>;
 };
 
 // Таблица числительных для распознавания номеров стоянок словом
@@ -263,18 +265,61 @@ export function extractStandMentions(text: string, knownStandIds: string[] = [])
   return out;
 }
 
-/**
- * Быстрый офлайн-парсер авиационных голосовых команд
- */
-export function parseVoiceCommandOffline(text: string, knownStandIds: string[] = []): VoiceAction {
-  const raw = text.trim();
-  let norm = raw.toLowerCase().replace(/ё/g, 'е');
+// ---------- числа словами → цифры ----------
+const UNITS: Record<string, number> = {
+  ноль: 0, один: 1, одна: 1, одну: 1, одно: 1, два: 2, две: 2, три: 3, четыре: 4, пять: 5, шесть: 6, семь: 7, восемь: 8, девять: 9,
+  десять: 10, одиннадцать: 11, двенадцать: 12, тринадцать: 13, четырнадцать: 14, пятнадцать: 15, шестнадцать: 16,
+  семнадцать: 17, восемнадцать: 18, девятнадцать: 19
+};
+const TENS: Record<string, number> = { двадцать: 20, тридцать: 30, сорок: 40, пятьдесят: 50, шестьдесят: 60, семьдесят: 70, восемьдесят: 80, девяносто: 90 };
+const HUNDREDS: Record<string, number> = { сто: 100, двести: 200, триста: 300, четыреста: 400, пятьсот: 500 };
+const ORDINAL_IRREGULAR: Record<string, string> = {
+  перв: 'один', втор: 'два', трет: 'три', четверт: 'четыре', седьм: 'семь', восьм: 'восемь', сороков: 'сорок', сот: 'сто'
+};
 
-  // Фонетическое исправление частых искажений Web Speech API в шуме
-  norm = norm
+/** «сто четырнадцатая» → «114», «двадцать четыре» → «24», «пятая» → «5» */
+function wordNumber(w: string): { kind: 'h' | 't' | 'u'; v: number } | null {
+  let word = w;
+  const ord = word.match(/^(.+?)(ая|ую|ой|ый|ое|ого|ых|ья|ью|ьей)$/);
+  if (ord) {
+    const stem = ord[1];
+    word = ORDINAL_IRREGULAR[stem] ?? (stem + 'ь');
+    if (!(word in UNITS) && !(word in TENS) && !(word in HUNDREDS)) word = ORDINAL_IRREGULAR[stem] ?? stem;
+  }
+  if (word in HUNDREDS) return { kind: 'h', v: HUNDREDS[word] };
+  if (word in TENS) return { kind: 't', v: TENS[word] };
+  if (word in UNITS) return { kind: 'u', v: UNITS[word] };
+  return null;
+}
+
+export function numberWordsToDigits(text: string): string {
+  const parts = text.split(/(\s+)/);
+  const out: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const first = parts[i] && !/^\s+$/.test(parts[i]) ? wordNumber(parts[i].replace(/[,.;:!?]+$/, '')) : null;
+    if (!first) { out.push(parts[i]); continue; }
+    // жадно собираем составное число: сотни → десятки → единицы
+    let total = first.v, last = first.kind, j = i;
+    while (j + 2 < parts.length) {
+      const next = wordNumber(parts[j + 2].replace(/[,.;:!?]+$/, ''));
+      if (!next || !/^\s+$/.test(parts[j + 1])) break;
+      const ok = (last === 'h' && (next.kind === 't' || next.kind === 'u')) || (last === 't' && next.kind === 'u' && next.v < 10);
+      if (!ok) break;
+      total += next.v; last = next.kind; j += 2;
+    }
+    const tail = parts[j].match(/[,.;:!?]+$/)?.[0] ?? '';
+    out.push(String(total) + tail);
+    i = j;
+  }
+  return out.join('');
+}
+
+/** Приводит фразу к виду, удобному парсеру: числа цифрами, буквы стоянок латиницей, частые искажения Web Speech API в шуме */
+export function normalizeSpeech(raw: string): string {
+  return numberWordsToDigits(raw.trim().toLowerCase().replace(/ё/g, 'е'))
     .replace(/(?<![а-яa-z])(а\s*ок|а\s*ог|ауг)(?![а-яa-z])/gi, 'aog')
     .replace(/(?<![а-яa-z])(б|бэ|бе)\s*-?\s*(\d{2})(?!\d)/gi, 'b$2')
-    .replace(/(?<![а-яa-z])(цэ|си)\s*-?\s*(\d{2})(?!\d)/gi, 'c$2')
+    .replace(/(?<![а-яa-z])(цэ|си|це)\s*-?\s*(\d{2})(?!\d)/gi, 'c$2')
     .replace(/(?<![а-яa-z])(д|дэ|де)\s*-?\s*(\d{2})(?!\d)/gi, 'd$2')
     .replace(/(?<![а-яa-z])(е|э|иэ)\s*-?\s*(\d{2})(?!\d)/gi, 'e$2')
     .replace(/(?<![а-яa-z])(ф|эф)\s*-?\s*(\d{2})(?!\d)/gi, 'f$2')
@@ -282,6 +327,39 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
     .replace(/(?<![а-яa-z])(б|бэ|b)\s*-?\s*(1|один)(?![\d])/gi, 'b1')
     .replace(/(?<![а-яa-z])(б|бэ|b)\s*-?\s*(2|два)(?![\d])/gi, 'b2')
     .replace(/движ[ое]к/gi, 'двигатель');
+}
+
+// ---------- ближайшая существующая стоянка ----------
+const standCore = (s: string) => s.toLowerCase().replace(/[^a-zа-я0-9]/g, '').replace(/^(stand|st)/, '');
+
+function levenshtein(a: string, b: string): number {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++)
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+
+/** Похожие на услышанный номер стоянки: «E28» → [E38]. Порядок — от ближайшей */
+export function suggestStands(heard: string, knownStandIds: string[], maxDistance = 1): string[] {
+  const k = standCore(heard);
+  if (!k) return [];
+  return knownStandIds
+    .map(id => ({ id, d: levenshtein(k, standCore(id)) }))
+    .filter(x => x.d <= maxDistance && x.d > 0)
+    .sort((x, y) => x.d - y.d)
+    .map(x => x.id);
+}
+
+const isKnownStand = (id: string, known: string[]) => known.some(s => s === id || standMatches(id, { id: s }));
+
+/**
+ * Быстрый офлайн-парсер авиационных голосовых команд
+ */
+export function parseVoiceCommandOffline(text: string, knownStandIds: string[] = []): VoiceAction {
+  const raw = text.trim();
+  const norm = normalizeSpeech(raw);
 
   if (!norm) {
     return { type: 'UNKNOWN', rawText: raw, reason: 'Пустая голосовая команда' };
@@ -385,19 +463,31 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
       }
     });
 
+    // номер, которого нет на перроне («e28»), заменяем единственной похожей стоянкой («E38»); диспетчер увидит поправку в карточке
+    const corrections: Array<{ heard: string; standId: string }> = [];
+    if (knownStandIds.length > 0) {
+      for (const t of tasks) {
+        if (isKnownStand(t.standId, knownStandIds)) continue;
+        const near = suggestStands(t.standId, knownStandIds, 1);
+        if (near.length === 1) { corrections.push({ heard: t.standId, standId: near[0] }); t.standId = near[0]; }
+      }
+    }
+
     if (tasks.length > 1) {
       return {
         type: 'BATCH_CREATE_TASKS',
         tasks,
         description: `Пакетное создание ${tasks.length} вызовов ОТО`,
-        rawText: raw
+        rawText: raw,
+        ...(corrections.length ? { corrections } : {})
       };
     }
     return {
       type: 'CREATE_TASK',
       ...tasks[0],
       description: `Голосовая команда диспетчера: ${raw}`,
-      rawText: raw
+      rawText: raw,
+      ...(corrections.length ? { corrections } : {})
     };
   }
 
@@ -406,4 +496,25 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
     rawText: raw,
     reason: 'Не удалось определить стоянки или тип команды'
   };
+}
+
+/**
+ * Из нескольких гипотез распознавания (Web Speech отдаёт до 3) выбирает ту, которую парсер понял лучше всего:
+ * все стоянки существуют > стоянка исправлена по похожей > стоянки нет в списке > не понято. При равенстве — первая (самая вероятная).
+ */
+export function pickBestTranscript(candidates: string[], knownStandIds: string[] = []): string {
+  const uniq = [...new Set(candidates.map(c => c.trim()).filter(Boolean))];
+  let best = uniq[0] ?? '', bestScore = -1;
+  for (const c of uniq) {
+    const a = parseVoiceCommandOffline(c, knownStandIds);
+    let score = 0;
+    if (a.type !== 'UNKNOWN') {
+      const stands = a.type === 'CREATE_TASK' ? [a.standId] : a.type === 'BATCH_CREATE_TASKS' ? a.tasks.map(t => t.standId) : null;
+      if (!stands || knownStandIds.length === 0) score = 3;
+      else if (stands.every(id => isKnownStand(id, knownStandIds))) score = a.corrections?.length ? 2 : 3;
+      else score = 1;
+    }
+    if (score > bestScore) { best = c; bestScore = score; }
+  }
+  return best;
 }
