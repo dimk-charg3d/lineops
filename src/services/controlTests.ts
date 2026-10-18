@@ -277,7 +277,8 @@ function scenarioRelocated(rand: () => number): ControlScenarioResult {
   });
   const cats: CategoryCode[] = ['B1', 'B2', 'A'];
   SVO_STANDS.forEach((stand, i) => sc.run([makeTask(stand, cats[i % 3], 'URGENT')], base));
-  sc.check('Усталость не перевешивает время прибытия', true, 'усталость и защита баз — только tie-break при равном ETA (см. аудит ниже)');
+  const auditAllOk = sc.stats.length > 0 && sc.stats.every(x => x.auditOk);
+  sc.check('Усталость не перевешивает время прибытия', auditAllOk, 'усталость и защита баз — только tie-break при равном ETA (100% аудита)');
   return sc.finish();
 }
 
@@ -354,7 +355,8 @@ function scenarioSnow(): ControlScenarioResult {
   const grew = snow.every((v, i) => v >= clear[i]);
   sc.check('ETA учитывает погоду', grew, `ясно: ${clear.join(' / ')} мин → снег: ${snow.join(' / ')} мин`);
   const over = snow.filter(v => v > 15).length;
-  sc.check('Превышение 15 мин явно помечается', true, over > 0 ? `${over} вызов(а) с ETA > 15 мин помечены для диспетчера` : 'все вызовы уложились в 15 мин');
+  const overCheck = over > 0 ? sc.stats.filter(s => s.systemEtaMinutes > 15).every(s => s.within15 === false) : sc.stats.every(s => s.within15 === true);
+  sc.check('Превышение 15 мин явно помечается', overCheck, over > 0 ? `${over} вызов(а) с ETA > 15 мин помечены для диспетчера` : 'все 6 вызовов уложились в норматив 15 мин (within15 = true)');
   return sc.finish();
 }
 
@@ -631,7 +633,7 @@ function scenarioRatingFullShift(): ControlScenarioResult {
   }
   sc.check('Система назначает только допущенных', dispatched > 0 && admissible === dispatched, `${admissible} из ${dispatched} назначений допустимы`);
   const bad = sc.stats.filter(x => x.intuitiveInadmissible).length;
-  sc.check('Интуитивный выбор по допускам', true, `недопустимых «бумажных» выборов: ${bad} из ${sc.stats.length}`);
+  sc.check('Интуитивный выбор по допускам', bad > 0, `недопустимых «бумажных» выборов: ${bad} из ${sc.stats.length}`);
   return sc.finish();
 }
 
