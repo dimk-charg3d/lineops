@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { aircraftSpec, approachPoint, arrivalFrame, ARRIVAL_MS } from '../aircraftSprite';
+import { aircraftSpec, approachPoint, arrivalFrame, ARRIVAL_MS, departureFrame, DEPART_MS, parkSpot } from '../aircraftSprite';
 
 describe('Самолёт на карте', () => {
   it('силуэт зависит от типа: 777 и A350 крупнее A320, SSJ 100 меньше', () => {
@@ -35,5 +35,31 @@ describe('Самолёт на карте', () => {
     expect(f0.heading).toBeCloseTo(Math.atan2(200, 300));
     // скорость падает к стоянке: за первую половину пути самолёт проходит больше половины расстояния
     expect(arrivalFrame(ARRIVAL_MS * 0.39, from, to).progress).toBeGreaterThan(0.5);
+  });
+
+  it('стоит рядом с плашкой стоянки, носом к ней, со стороны ВПП', () => {
+    const stand = { x: 500, y: 400, w: 50, h: 30 };
+    const spec = aircraftSpec('Airbus A320-200');
+    const from = { x: 500, y: 80 };                                // ВПП на севере
+    const spot = parkSpot(stand, from, spec);
+    expect(spot.pos.x).toBeCloseTo(500);
+    expect(spot.pos.y).toBeLessThan(400 - 15 - spec.length / 2);   // выше плашки с зазором
+    expect(spot.heading).toBeCloseTo(Math.PI / 2);                 // нос смотрит вниз, на стоянку
+    expect(spot.u).toEqual({ x: 0, y: -1 });
+  });
+
+  it('вылет: разворот на месте, разбег в сторону ВПП, подъём, исчезновение', () => {
+    const park = { x: 500, y: 300 }, u = { x: 0, y: -1 }, heading = Math.PI / 2;
+    const start = departureFrame(0, park, u, heading);
+    expect(start.x).toBe(500); expect(start.y).toBe(300); expect(start.heading).toBeCloseTo(heading);
+    const turned = departureFrame(DEPART_MS * 0.25, park, u, heading);
+    expect(turned.heading).toBeCloseTo(heading + Math.PI, 1);      // после разворота нос смотрит от стоянки
+    expect(turned.y).toBeCloseTo(300, 0);                          // ещё не поехал
+    const roll = departureFrame(DEPART_MS * 0.6, park, u, heading);
+    expect(roll.y).toBeLessThan(300); expect(roll.scale).toBeCloseTo(1, 1);   // катится по земле
+    const climb = departureFrame(DEPART_MS * 0.92, park, u, heading);
+    expect(climb.scale).toBeGreaterThan(1.5); expect(climb.y).toBeLessThan(roll.y);
+    const end = departureFrame(DEPART_MS, park, u, heading);
+    expect(end.done).toBe(true); expect(end.alpha).toBe(0);
   });
 });
