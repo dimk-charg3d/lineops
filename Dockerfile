@@ -14,6 +14,8 @@ RUN npm ci --no-audit --no-fund
 # ── автотесты (docker compose --profile test run --rm test) ─────────────────
 FROM deps AS test
 COPY . .
+# тесты хранилища импортируют pg из server/node_modules
+RUN cd server && npm ci --no-audit --no-fund
 CMD ["npm", "test"]
 
 # ── сборка: tsc + vite build ────────────────────────────────────────────────
