@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { aircraftSpec, approachPoint, arrivalFrame, ARRIVAL_MS, departureFrame, DEPART_MS, parkSpot, choosePark } from '../aircraftSprite';
+import { aircraftSpec, choosePark, runwayHint } from '../aircraftSprite';
+import { LINK_MAX, arrivalDuration, arrivalFrame, buildFlightPlan, departureDuration, departureFrame, makePath, pathAt, smoothPolyline } from '../aircraftFlight';
+import { buildSvoScene } from '../mapScene';
 
-describe('Самолёт на карте', () => {
+describe('Самолёт на карте: силуэт и место', () => {
   it('силуэт зависит от типа: 777 и A350 крупнее A320, SSJ 100 меньше', () => {
     const a320 = aircraftSpec('Airbus A320-200'), b777 = aircraftSpec('Boeing 777-300ER');
     const a350 = aircraftSpec('Airbus A350-900'), ssj = aircraftSpec('Superjet 100'), ms21 = aircraftSpec('МС-21-300');
@@ -11,83 +13,132 @@ describe('Самолёт на карте', () => {
     expect(b777.span).toBeGreaterThan(a320.span);
     expect(ms21.length).toBeGreaterThan(a320.length);
     expect(aircraftSpec('Airbus A321neo').length).toBeGreaterThan(a320.length);
-    expect(aircraftSpec(undefined)).toEqual(a320);                 // неизвестный тип — как A320
+    expect(b777.wide).toBe(true); expect(a320.wide).toBe(false);
+    expect(b777.winglets).toBe(false); expect(a320.winglets).toBe(true);
+    expect(aircraftSpec(undefined)).toEqual(a320);
   });
 
-  it('летит к стоянке со стороны ближайшей ВПП', () => {
-    const from = approachPoint({ x: 500, y: 500 }, [{ a: { x: 0, y: 100 }, b: { x: 1000, y: 100 } }, { a: { x: 0, y: 690 }, b: { x: 1000, y: 690 } }]);
-    expect(from.y).toBeGreaterThan(500);                           // ближайшая ВПП (y=690) южнее стоянки — самолёт приходит с юга
-    expect(Math.hypot(from.x - 500, from.y - 500)).toBeCloseTo(320, 0);
-    const none = approachPoint({ x: 500, y: 500 }, []);
-    expect(none.x).toBeLessThan(500); expect(none.y).toBeLessThan(500);
-  });
-
-  it('кадры прилёта: появляется, снижается, касается стоянки, кольцо, конец', () => {
-    const from = { x: 100, y: 100 }, to = { x: 400, y: 300 };
-    const f0 = arrivalFrame(0, from, to);
-    expect(f0.x).toBe(100); expect(f0.alpha).toBe(0); expect(f0.scale).toBeGreaterThan(2);
-    const mid = arrivalFrame(ARRIVAL_MS * 0.4, from, to);
-    expect(mid.alpha).toBe(1); expect(mid.scale).toBeLessThan(f0.scale); expect(mid.x).toBeGreaterThan(100); expect(mid.ring).toBeNull();
-    const land = arrivalFrame(ARRIVAL_MS * 0.8, from, to);
-    expect(land.x).toBeCloseTo(400, 0); expect(land.y).toBeCloseTo(300, 0); expect(land.scale).toBeCloseTo(1, 1); expect(land.ring).not.toBeNull();
-    const end = arrivalFrame(ARRIVAL_MS, from, to);
-    expect(end.done).toBe(true); expect(end.alpha).toBe(0);
-    expect(f0.heading).toBeCloseTo(Math.atan2(200, 300));
-    // скорость падает к стоянке: за первую половину пути самолёт проходит больше половины расстояния
-    expect(arrivalFrame(ARRIVAL_MS * 0.39, from, to).progress).toBeGreaterThan(0.5);
-  });
-
-  it('стоит рядом с плашкой стоянки, носом к ней, со стороны ВПП', () => {
-    const stand = { x: 500, y: 400, w: 50, h: 30 };
-    const spec = aircraftSpec('Airbus A320-200');
-    const from = { x: 500, y: 80 };                                // ВПП на севере
-    const spot = parkSpot(stand, from, spec);
-    expect(spot.pos.x).toBeCloseTo(500);
-    expect(spot.pos.y).toBeLessThan(400 - 15 - spec.length / 2);   // выше плашки с зазором
-    expect(spot.heading).toBeCloseTo(Math.PI / 2);                 // нос смотрит вниз, на стоянку
-    expect(spot.u).toEqual({ x: 0, y: -1 });
-  });
-
-  it('вылет: разворот на месте, разбег в сторону ВПП, подъём, исчезновение', () => {
-    const park = { x: 500, y: 300 }, u = { x: 0, y: -1 }, heading = Math.PI / 2;
-    const start = departureFrame(0, park, u, heading);
-    expect(start.x).toBe(500); expect(start.y).toBe(300); expect(start.heading).toBeCloseTo(heading);
-    const turned = departureFrame(DEPART_MS * 0.25, park, u, heading);
-    expect(turned.heading).toBeCloseTo(heading + Math.PI, 1);      // после разворота нос смотрит от стоянки
-    expect(turned.y).toBeCloseTo(300, 0);                          // ещё не поехал
-    const roll = departureFrame(DEPART_MS * 0.6, park, u, heading);
-    expect(roll.y).toBeLessThan(300); expect(roll.scale).toBeCloseTo(1, 1);   // катится по земле
-    const climb = departureFrame(DEPART_MS * 0.92, park, u, heading);
-    expect(climb.scale).toBeGreaterThan(1.5); expect(climb.y).toBeLessThan(roll.y);
-    const end = departureFrame(DEPART_MS, park, u, heading);
-    expect(end.done).toBe(true); expect(end.alpha).toBe(0);
+  it('подсказка стороны ВПП', () => {
+    expect(runwayHint({ x: 500, y: 500 }, [{ a: { x: 0, y: 100 }, b: { x: 1000, y: 100 } }, { a: { x: 0, y: 690 }, b: { x: 1000, y: 690 } }])).toEqual({ x: 0, y: 1 });
+    expect(runwayHint({ x: 500, y: 500 }, [])).toBeNull();
   });
 
   describe('выбор места парковки', () => {
-    const stand = { x: 480, y: 380, w: 50, h: 30 };                // центр (505, 395)
+    const stand = { x: 480, y: 380, w: 50, h: 30 };
     const spec = aircraftSpec('Airbus A320-200');
     const empty = { rects: [], circles: [], roads: [], runways: [], occupied: [] };
 
-    it('не встаёт на дорогу: с какой стороны проходит дорога, с той самолёта нет', () => {
-      const road = { a: { x: 300, y: 364 }, b: { x: 700, y: 364 } };   // дорога прямо там, где встал бы самолёт сверху
+    it('не встаёт на дорогу', () => {
+      const road = { a: { x: 300, y: 355 }, b: { x: 700, y: 355 } };
       const c = choosePark(stand, spec, { ...empty, roads: [road] }, { x: 0, y: -1 });
-      expect(c.u.y).toBeGreaterThan(-0.5);                             // не «вверх», на дорогу
-      const free = choosePark(stand, spec, empty, { x: 0, y: -1 });
-      expect(free.u.y).toBeLessThan(-0.9);                             // без помех — со стороны ВПП (вверх)
+      expect(c.u.y).toBeGreaterThan(-0.5);
+      expect(choosePark(stand, spec, empty, { x: 0, y: -1 }).u.y).toBeLessThan(-0.9);
     });
 
-    it('обходит соседей и уже стоящие самолёты, у соседних стоянок направления разные', () => {
+    it('обходит уже стоящие самолёты, нос смотрит на плашку', () => {
       const first = choosePark(stand, spec, empty, { x: 0, y: -1 });
-      const neighbor = { x: 490, y: 380, w: 50, h: 30 };            // стоянка почти вплотную: «верх» уже занят
-      const second = choosePark(neighbor, spec, { ...empty, occupied: [{ pos: first.pos, r: first.radius }] }, { x: 0, y: -1 });
+      const second = choosePark({ x: 490, y: 380, w: 50, h: 30 }, spec, { ...empty, occupied: [{ pos: first.pos, r: first.radius }] }, { x: 0, y: -1 });
       expect(Math.hypot(second.pos.x - first.pos.x, second.pos.y - first.pos.y)).toBeGreaterThan(first.radius + second.radius - 1);
-      expect(second.u).not.toEqual(first.u);
+      expect(first.heading).toBeCloseTo(Math.atan2(-first.u.y, -first.u.x));
     });
+  });
+});
 
-    it('прилёт идёт вдоль выбранной стороны: нос на стоянке смотрит на плашку, точка появления дальше по u', () => {
-      const c = choosePark(stand, spec, empty, { x: 0, y: -1 }, 240);
-      expect(c.heading).toBeCloseTo(Math.atan2(-c.u.y, -c.u.x));
-      expect(Math.hypot(c.from.x - c.pos.x, c.from.y - c.pos.y)).toBeCloseTo(240);
-    });
+describe('Рулёжка, посадка и взлёт', () => {
+  it('ломаная сглаживается, длина и точка на расстоянии считаются верно', () => {
+    const pts = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }];
+    const sm = smoothPolyline(pts);
+    expect(sm.length).toBeGreaterThan(pts.length);
+    const p = makePath(pts, false);
+    expect(p.length).toBeCloseTo(200);
+    expect(pathAt(p, 50).pos).toEqual({ x: 50, y: 0 });
+    expect(pathAt(p, 150).pos.y).toBeCloseTo(50);
+    expect(pathAt(p, 150).heading).toBeCloseTo(Math.PI / 2);
+  });
+
+  const scene = buildSvoScene();
+  const planFor = (id: string) => {
+    const st = scene.stands.find(s => s.id === id)!;
+    const spec = aircraftSpec(st.aircraftType);
+    const park = choosePark({ x: st.x - st.w / 2, y: st.y - st.h / 2, w: st.w, h: st.h }, spec, { rects: [], circles: [], roads: scene.roads, runways: scene.runways, occupied: [] }, runwayHint(st, scene.runways));
+    return { st, park, plan: buildFlightPlan({ roads: scene.roads, runways: scene.runways }, st, park.pos, park.heading) };
+  };
+
+  it('маршрут идёт по дорогам: от съезда с ВПП до места стоянки', () => {
+    for (const id of ['STAND_B10', 'STAND_E38', 'STAND_204', 'STAND_D24']) {
+      const { park, plan } = planFor(id);
+      const pts = plan.taxi.pts;
+      expect(pts[0]).toEqual(plan.exit);                               // начало — съезд с ВПП
+      expect(Math.hypot(pts[pts.length - 1].x - park.pos.x, pts[pts.length - 1].y - park.pos.y)).toBeLessThan(0.01);
+      // съезд лежит на полосе, касание — раньше по ходу посадки
+      const rw = scene.runways.find(r => {
+        const dx = r.b.x - r.a.x, dy = r.b.y - r.a.y, t = ((plan.exit.x - r.a.x) * dx + (plan.exit.y - r.a.y) * dy) / (dx * dx + dy * dy);
+        return Math.hypot(r.a.x + dx * t - plan.exit.x, r.a.y + dy * t - plan.exit.y) < 1;
+      });
+      expect(rw).toBeTruthy();
+      expect(plan.taxi.length).toBeGreaterThan(30);
+      expect(Math.hypot(plan.landDir.x, plan.landDir.y)).toBeCloseTo(1);
+    }
+  });
+
+  it('рулёжка идёт по дорогам, а не напрямик через перрон', () => {
+    const near = (p: { x: number; y: number }) => Math.min(...scene.roads.map(r => {
+      const dx = r.b.x - r.a.x, dy = r.b.y - r.a.y, t = Math.max(0, Math.min(1, ((p.x - r.a.x) * dx + (p.y - r.a.y) * dy) / (dx * dx + dy * dy || 1)));
+      return Math.hypot(r.a.x + dx * t - p.x, r.a.y + dy * t - p.y);
+    }));
+    for (const id of ['STAND_E38', 'STAND_204', 'STAND_D12', 'STAND_F45']) {
+      const { plan } = planFor(id);
+      const total = plan.taxi.length;
+      const pts = plan.taxi.pts.filter((_, i) => plan.taxi.cum[i] > LINK_MAX + 12 && plan.taxi.cum[i] < total - 40);   // без съезда с полосы и заруливания на место
+      const far = Math.max(...pts.map(near));
+      expect(far, id).toBeLessThan(16);                                // сглаживание углов уводит от оси дороги на считанные единицы
+      expect(plan.taxi.length, id).toBeGreaterThan(120);               // а не прямая от ВПП до стоянки
+    }
+  });
+
+  it('у разных стоянок разные маршруты', () => {
+    const a = planFor('STAND_B10').plan, b = planFor('STAND_204').plan;
+    expect(a.taxi.length).not.toBeCloseTo(b.taxi.length, 0);
+  });
+
+  it('прилёт: заход, касание на ВПП, съезд, рулёжка, остановка носом к стоянке', () => {
+    const { park, plan } = planFor('STAND_E38');
+    const f0 = arrivalFrame(plan, 0);
+    expect(f0.stage).toBe('AIR'); expect(f0.alpha).toBe(0); expect(f0.scale).toBeGreaterThan(2);
+    const air = arrivalFrame(plan, 900);
+    expect(air.scale).toBeLessThan(f0.scale); expect(air.alpha).toBe(1);
+    const roll = arrivalFrame(plan, 2500);
+    expect(roll.stage).toBe('ROLL'); expect(roll.scale).toBeCloseTo(1);
+    const taxi = arrivalFrame(plan, 1900 + 1500 + 600);
+    expect(taxi.stage).toBe('TAXI');
+    const end = arrivalFrame(plan, arrivalDuration(plan));
+    expect(end.done).toBe(true);
+    expect(end.x).toBeCloseTo(park.pos.x, 0); expect(end.y).toBeCloseTo(park.pos.y, 0);
+    expect(Math.cos(end.heading - park.heading)).toBeGreaterThan(0.999);
+  });
+
+  it('вылет: разворот, рулёжка в обратную сторону, выравнивание, разбег, взлёт и исчезновение', () => {
+    const { park, plan } = planFor('STAND_E38');
+    const start = departureFrame(plan, 0);
+    expect(start.stage).toBe('TURN'); expect(start.x).toBeCloseTo(park.pos.x); expect(start.heading).toBeCloseTo(park.heading);
+    const turned = departureFrame(plan, 900);
+    expect(turned.stage).toBe('TAXI');
+    const mid = departureFrame(plan, 900 + 1500);
+    expect(mid.stage).toBe('TAXI'); expect(Math.hypot(mid.x - park.pos.x, mid.y - park.pos.y)).toBeGreaterThan(5);
+    const total = departureDuration(plan);
+    const lineup = departureFrame(plan, total - 2800 - 300);
+    expect(lineup.stage).toBe('LINEUP'); expect(lineup.x).toBeCloseTo(plan.exit.x, 0);
+    const roll = departureFrame(plan, total - 2800 * 0.4);
+    expect(roll.stage).toBe('TAKEOFF'); expect(Math.hypot(roll.x - plan.exit.x, roll.y - plan.exit.y)).toBeGreaterThan(20);
+    const climb = departureFrame(plan, total - 200);
+    expect(climb.scale).toBeGreaterThan(1.8);
+    const end = departureFrame(plan, total);
+    expect(end.done).toBe(true); expect(end.alpha).toBeCloseTo(0);
+  });
+
+  it('без дорог и ВПП (свой полигон) план всё равно строится', () => {
+    const plan = buildFlightPlan({ roads: [], runways: [] }, { x: 400, y: 300 }, { x: 400, y: 270 }, Math.PI / 2);
+    expect(plan.taxi.length).toBeGreaterThan(10);
+    expect(arrivalFrame(plan, arrivalDuration(plan)).done).toBe(true);
   });
 });
