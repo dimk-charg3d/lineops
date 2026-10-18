@@ -10,6 +10,31 @@
 name: lineops
 
 services:
+  # База данных PostgreSQL (промышленное хранилище журналов, решений и аудита)
+  #   docker compose --profile db up -d
+  #   docker compose --profile server up -d
+  db:
+    profiles: ["server", "db"]
+    image: postgres:16-alpine
+    container_name: lineops_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-lineops}
+      POSTGRES_USER: ${POSTGRES_USER:-lineops}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lineops_secret}
+    volumes:
+      - lineops_pgdata:/var/lib/postgresql/data
+      - ./server/migrations:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    mem_limit: 256m
+    cpus: 0.5
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-lineops} -d ${POSTGRES_DB:-lineops}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
   web:
     build:
       context: .
@@ -84,3 +109,4 @@ services:
 volumes:
   lineops_node_modules:
   lineops_data:
+  lineops_pgdata:
