@@ -22,7 +22,7 @@ import { QrCode } from './QrCode';
 import { Logo } from './Logo';
 import { botLink, leadStart, TELEGRAM_BOT } from '../utils/telegram';
 import {
-  Sun, Moon, Pause, Play, Presentation, Users, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, ShieldCheck, GanttChart, CloudSun, Menu, Check, Send, Power
+  Sun, Moon, Pause, Play, Presentation, Users, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, ShieldCheck, GanttChart, CloudSun, Menu, Check, Send, Power, Plane
 } from 'lucide-react';
 
 interface HeaderProps {
@@ -35,6 +35,9 @@ interface HeaderProps {
   simClockSec: number;
   theme: ThemeMode;
   onToggleTheme: () => void;
+  /** Самолёты на карте: прилетают на вызов и улетают после обслуживания */
+  showAircraft: boolean;
+  onToggleAircraft: () => void;
   airfieldMode: AirfieldMode;
   onSetAirfieldMode: (mode: AirfieldMode) => void;
   onOpenLocationBuilder: () => void;
@@ -90,6 +93,8 @@ export const Header: React.FC<HeaderProps> = ({
   simClockSec,
   theme,
   onToggleTheme,
+  showAircraft,
+  onToggleAircraft,
   airfieldMode,
   onSetAirfieldMode,
   onOpenLocationBuilder,
@@ -369,6 +374,11 @@ export const Header: React.FC<HeaderProps> = ({
                   )}
                 </>
               )}
+              <button className={menuItem} onClick={onToggleAircraft} role="switch" aria-checked={showAircraft}>
+                <Plane className="w-4 h-4" style={{ color: showAircraft ? 'var(--accent)' : 'var(--text-3)' }} />
+                <span className="flex-1">Самолёты на карте</span>
+                <span className="num text-[11px]" style={{ color: 'var(--text-3)' }}>{showAircraft ? 'вкл' : 'выкл'}</span>
+              </button>
               <button className={menuItem} onClick={onToggleTheme}>
                 {theme === 'dark' ? <Sun className="w-4 h-4" style={{ color: 'var(--text-3)' }} /> : <Moon className="w-4 h-4" style={{ color: 'var(--text-3)' }} />}
                 <span className="flex-1">{theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}</span>

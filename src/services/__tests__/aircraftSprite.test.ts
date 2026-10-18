@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { aircraftSpec, approachPoint, arrivalFrame, ARRIVAL_MS, departureFrame, DEPART_MS, parkSpot } from '../aircraftSprite';
+import { aircraftSpec, approachPoint, arrivalFrame, ARRIVAL_MS, departureFrame, DEPART_MS, parkSpot, choosePark } from '../aircraftSprite';
 
 describe('Самолёт на карте', () => {
   it('силуэт зависит от типа: 777 и A350 крупнее A320, SSJ 100 меньше', () => {
@@ -61,5 +61,33 @@ describe('Самолёт на карте', () => {
     expect(climb.scale).toBeGreaterThan(1.5); expect(climb.y).toBeLessThan(roll.y);
     const end = departureFrame(DEPART_MS, park, u, heading);
     expect(end.done).toBe(true); expect(end.alpha).toBe(0);
+  });
+
+  describe('выбор места парковки', () => {
+    const stand = { x: 480, y: 380, w: 50, h: 30 };                // центр (505, 395)
+    const spec = aircraftSpec('Airbus A320-200');
+    const empty = { rects: [], circles: [], roads: [], runways: [], occupied: [] };
+
+    it('не встаёт на дорогу: с какой стороны проходит дорога, с той самолёта нет', () => {
+      const road = { a: { x: 300, y: 364 }, b: { x: 700, y: 364 } };   // дорога прямо там, где встал бы самолёт сверху
+      const c = choosePark(stand, spec, { ...empty, roads: [road] }, { x: 0, y: -1 });
+      expect(c.u.y).toBeGreaterThan(-0.5);                             // не «вверх», на дорогу
+      const free = choosePark(stand, spec, empty, { x: 0, y: -1 });
+      expect(free.u.y).toBeLessThan(-0.9);                             // без помех — со стороны ВПП (вверх)
+    });
+
+    it('обходит соседей и уже стоящие самолёты, у соседних стоянок направления разные', () => {
+      const first = choosePark(stand, spec, empty, { x: 0, y: -1 });
+      const neighbor = { x: 490, y: 380, w: 50, h: 30 };            // стоянка почти вплотную: «верх» уже занят
+      const second = choosePark(neighbor, spec, { ...empty, occupied: [{ pos: first.pos, r: first.radius }] }, { x: 0, y: -1 });
+      expect(Math.hypot(second.pos.x - first.pos.x, second.pos.y - first.pos.y)).toBeGreaterThan(first.radius + second.radius - 1);
+      expect(second.u).not.toEqual(first.u);
+    });
+
+    it('прилёт идёт вдоль выбранной стороны: нос на стоянке смотрит на плашку, точка появления дальше по u', () => {
+      const c = choosePark(stand, spec, empty, { x: 0, y: -1 }, 240);
+      expect(c.heading).toBeCloseTo(Math.atan2(-c.u.y, -c.u.x));
+      expect(Math.hypot(c.from.x - c.pos.x, c.from.y - c.pos.y)).toBeCloseTo(240);
+    });
   });
 });

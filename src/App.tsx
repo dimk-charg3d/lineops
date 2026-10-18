@@ -60,6 +60,14 @@ const plainText = (msg: string) => msg.replace(/[\p{Extended_Pictographic}]/gu, 
 export function App() {
   const [selectedStandId, setSelectedStandId] = useState<string | null>(SVO_STANDS[0].id);
   const [theme, setTheme] = useState<ThemeMode>('dark');
+  const [showAircraft, setShowAircraft] = useState<boolean>(() => {
+    try { return localStorage.getItem('lineops.aircraft') !== 'off'; } catch { return true; }
+  });
+  const toggleAircraft = () => setShowAircraft(prev => {
+    const next = !prev;
+    try { localStorage.setItem('lineops.aircraft', next ? 'on' : 'off'); } catch { /* режим без хранилища */ }
+    return next;
+  });
   const [panelTab, setPanelTab] = useState<PanelTab>('CALLS');
 
   const [isAnalyticsOpen, setIsAnalyticsOpen] = useState(false);
@@ -489,6 +497,8 @@ export function App() {
         simClockSec={simClockSec}
         theme={theme}
         onToggleTheme={() => setTheme(prev => (prev === 'dark' ? 'light' : 'dark'))}
+        showAircraft={showAircraft}
+        onToggleAircraft={toggleAircraft}
         airfieldMode={airfieldMode}
         onSetAirfieldMode={handleSetAirfieldMode}
         onOpenLocationBuilder={() => setIsLocationBuilderOpen(true)}
@@ -553,6 +563,7 @@ export function App() {
           isDevMode={false}
           showMapSublayer={false}
           showCoverageLayer={showCoverage}
+          showAircraft={showAircraft}
           standCoverages={coverageResult.standCoverages}
           isPhoneOpen={isPhoneOpen}
           onSelectWorker={w => setEditingWorker(w)}
