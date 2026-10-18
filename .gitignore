@@ -30,6 +30,8 @@ yarn-error.log*
 *.pdf
 !docs/Пояснительная_записка_LineOps.pdf
 !docs/Презентация_LineOps.pdf
+!docs/Положение_Инженеры_транспорта_Авиаперевозки.pdf
+!docs/presentation_xi/LineOps_XI_15.pdf
 
 
 # Python caches
