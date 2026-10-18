@@ -28,6 +28,7 @@ services:
       LINEOPS_OPEN_STAND: "${LINEOPS_OPEN_STAND:-}"
       LINEOPS_TELEGRAM_TOKEN: "${LINEOPS_TELEGRAM_TOKEN:-}"
       LINEOPS_TELEGRAM_OWNER: "${LINEOPS_TELEGRAM_OWNER:-}"
+      DATABASE_URL: "${DATABASE_URL:-${LINEOPS_DATABASE_URL:-}}"
     volumes:
       - lineops_data:/data
     healthcheck:
