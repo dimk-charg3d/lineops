@@ -211,3 +211,5 @@ export function openStore(path = ':memory:') {
   };
   return api;
 }
+
+export { openPgStore } from './pgStore.mjs';
