@@ -37,6 +37,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --no-audit --no-fund
+      # зависимости сервера (pg, ws, resvg) стоят в server/: тесты хранилища и переноса импортируют pg оттуда
+      - run: npm ci --prefix server --no-audit --no-fund
       - name: Запуск тестов (SQLite + PostgreSQL)
         run: npm test
         env:
