@@ -28,6 +28,7 @@ import { getVehiclePool } from '../services/vehiclePool';
 import { nearestRoadPoint } from '../services/dijkstra';
 import { canMoveWorker } from '../utils/workerStatus';
 import type { StandCoverageResult } from '../services/coverage';
+import { aircraftSpec, approachPoint, arrivalFrame, ARRIVAL_MS, drawAircraft } from '../services/aircraftSprite';
 import {
   buildCustomScene, buildSvoScene, FIELD_H, FIELD_W, labelCandidates, MapScene, placeLabel, Rect, rectOf, SceneStand, shortAircraft
 } from '../services/mapScene';
@@ -352,6 +353,9 @@ export function useCanvasEngine({
   // Сглаживание: маркеры плывут, а не прыгают между обновлениями
   const workerSmoothRef = useRef<Map<string, { x: number; y: number }>>(new Map());
   const lastFrameTimeRef = useRef<number>(performance.now());
+  // Прилёт самолёта к стоянке при создании вызова: стоянка → момент начала и точка, откуда летит
+  const arrivalsRef = useRef(new Map<string, { start: number; from: { x: number; y: number }; aog: boolean }>());
+  const seenTaskIdsRef = useRef<Set<string> | null>(null);
 
   const isCustomMode = airfieldMode === 'CUSTOM';
 
@@ -406,6 +410,21 @@ export function useCanvasEngine({
 
     const workers = workersRef.current;
     const tasks = tasksRef.current;
+    // новые вызовы → самолёт подлетает к стоянке. Задачи, уже бывшие при открытии, и массовую загрузку не анимируем
+    if (seenTaskIdsRef.current === null) {
+      seenTaskIdsRef.current = new Set(tasks.map(t => t.id));
+    } else {
+      const fresh = tasks.filter(t => !seenTaskIdsRef.current!.has(t.id));
+      fresh.forEach(t => seenTaskIdsRef.current!.add(t.id));
+      const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      if (fresh.length > 0 && fresh.length <= 6 && !reduce) {
+        for (const t of fresh) {
+          const st = scene.stands.find(x => x.id === t.standId);
+          if (!st || t.status === 'COMPLETED' || arrivalsRef.current.has(st.id)) continue;
+          arrivalsRef.current.set(st.id, { start: performance.now(), from: approachPoint({ x: st.x, y: st.y }, scene.runways), aog: t.priority === 'AOG' });
+        }
+      }
+    }
     const T = MAP_THEME[theme];
     const C = STATUS_COLORS[theme];
 
@@ -869,6 +888,46 @@ export function useCanvasEngine({
         ctx.beginPath();
         ctx.roundRect(r.x, barY, Math.max(2, r.w * ratio), 4, 2);
         ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // --- Самолёты, прилетающие к стоянкам ---
+    for (const [standId, a] of arrivalsRef.current) {
+      const st = scene.stands.find(x => x.id === standId);
+      const f = st ? arrivalFrame(now - a.start, a.from, { x: st.x, y: st.y }) : null;
+      if (!st || !f || f.done || now - a.start > ARRIVAL_MS + 200) { arrivalsRef.current.delete(standId); continue; }
+      const col = a.aog ? C.aog : C.transit;
+      const spec = aircraftSpec(st.aircraftType);
+      ctx.save();
+      // след: пунктир от точки появления до самолёта
+      ctx.globalAlpha = 0.55 * f.alpha;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.6 / zs;
+      ctx.setLineDash([5 / zs, 6 / zs]);
+      ctx.lineDashOffset = dashOffset;
+      ctx.beginPath();
+      ctx.moveTo(a.from.x, a.from.y);
+      ctx.lineTo(f.x, f.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // тень на земле: смещается и бледнеет с высотой
+      const lift = f.scale - 1;
+      drawAircraft(ctx, spec, f.x + 5 + lift * 14, f.y + 7 + lift * 18, f.heading, 1 + lift * 0.25, { fill: '#000000', stroke: '#000000', alpha: 0.28 * f.alpha / (1 + lift) });
+      drawAircraft(ctx, spec, f.x, f.y, f.heading, f.scale, {
+        fill: theme === 'dark' ? '#e8edf4' : '#f8fafc',
+        stroke: theme === 'dark' ? '#5b6b80' : '#334155',
+        glow: col,
+        alpha: f.alpha
+      });
+      // кольцо на стоянке после касания
+      if (f.ring !== null) {
+        ctx.globalAlpha = 0.7 * (1 - f.ring);
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 2.2 / zs;
+        ctx.beginPath();
+        ctx.ellipse(st.x, st.y, st.w * (0.55 + f.ring * 0.9), st.h * (0.7 + f.ring * 1.0), 0, 0, Math.PI * 2);
+        ctx.stroke();
       }
       ctx.restore();
     }
