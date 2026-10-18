@@ -32,9 +32,17 @@ const { ShiftEngine, parseMetarWeather } = engineLib;
 const production = process.env.NODE_ENV === 'production';
 const port = Number(process.env.LINEOPS_PORT) || 8787;
 const dbPath = process.env.LINEOPS_DB || './data/lineops.db';
+const databaseUrl = process.env.DATABASE_URL || process.env.LINEOPS_DATABASE_URL;
 
-if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
-const store = openStore(dbPath);
+let store;
+if (databaseUrl) {
+  const { openPgStore } = await import('./pgStore.mjs');
+  store = await openPgStore(databaseUrl);
+  console.log();
+} else {
+  if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
+  store = openStore(dbPath);
+}
 
 const randomSecret = () => randomBytes(9).toString('base64url');
 
