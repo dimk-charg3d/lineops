@@ -316,6 +316,10 @@ export class ShiftHost {
     this.#toDesks({ t: 'presence', engineers: this.engineerIds() });
   }
 
+  broadcastAlert(msg) {
+    this.#toDesks(msg);
+  }
+
   #toDesks(msg) {
     for (const c of this.clients) if (isDesk(c.role)) c.send(msg);
   }
