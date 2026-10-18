@@ -129,7 +129,12 @@
           "200": {
             "description": "Список зафиксированных событий"
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/commands": {
@@ -139,7 +144,30 @@
           "200": {
             "description": "Список команд"
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 100
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 0
+            }
+          }
+        ]
       }
     },
     "/api/decisions": {
@@ -149,7 +177,39 @@
           "200": {
             "description": "История решений алгоритма Куна-Манкреса"
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 100
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 0
+            }
+          },
+          {
+            "name": "task",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Фильтр по ID задачи"
+          }
+        ]
       }
     },
     "/api/weather/metar": {
@@ -159,7 +219,12 @@
           "200": {
             "description": "Погода успешно обновлена"
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/workers": {
@@ -204,6 +269,16 @@
             "description": "Смена не найдена"
           }
         }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "HMAC-SHA256 Token",
+        "description": "Сессионный токен диспетчера или начальника смены"
       }
     }
   }
