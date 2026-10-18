@@ -36,6 +36,8 @@ interface CanvasMapProps {
   showMapSublayer: boolean;
   /** Слой «Готовность»: подсветка стоянок по регламенту SLA */
   showCoverageLayer?: boolean;
+  /** Самолёты у стоянок (меню «Ещё») */
+  showAircraft?: boolean;
   standCoverages?: any[];
   isPhoneOpen?: boolean;
   onSelectWorker?: (worker: Worker) => void;

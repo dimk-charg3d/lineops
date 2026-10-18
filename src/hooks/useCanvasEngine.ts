@@ -28,7 +28,7 @@ import { getVehiclePool } from '../services/vehiclePool';
 import { nearestRoadPoint } from '../services/dijkstra';
 import { canMoveWorker } from '../utils/workerStatus';
 import type { StandCoverageResult } from '../services/coverage';
-import { aircraftSpec, approachPoint, arrivalFrame, ARRIVAL_MS, departureFrame, DEPART_MS, drawAircraft, parkSpot } from '../services/aircraftSprite';
+import { aircraftSpec, approachPoint, arrivalFrame, ARRIVAL_MS, choosePark, departureFrame, DEPART_MS, drawAircraft } from '../services/aircraftSprite';
 import {
   buildCustomScene, buildSvoScene, FIELD_H, FIELD_W, labelCandidates, MapScene, placeLabel, Rect, rectOf, SceneStand, shortAircraft
 } from '../services/mapScene';
@@ -291,6 +291,8 @@ interface UseCanvasEngineProps {
   /** Слой «Готовность»: подсветка стоянок по регламенту SLA (зеленый / желтый / красный) */
   showCoverageLayer?: boolean;
   standCoverages?: StandCoverageResult[];
+  /** Показывать самолёты у стоянок (меню «Ещё») */
+  showAircraft?: boolean;
   trackedWorkerId?: string | null;
   onStopTracking?: () => void;
   onSelectWorker?: (worker: Worker) => void;
@@ -331,6 +333,7 @@ export function useCanvasEngine({
   isDevMode,
   onDevPointClick,
   showCoverageLayer = false,
+  showAircraft = true,
   standCoverages = [],
   trackedWorkerId,
   onStopTracking,
@@ -361,6 +364,7 @@ export function useCanvasEngine({
     u: { x: number; y: number };
     park: { x: number; y: number };
     heading: number;
+    radius: number;
     aog: boolean;
   };
   const aircraftRef = useRef(new Map<string, Aircraft>());
@@ -429,6 +433,7 @@ export function useCanvasEngine({
         const cur = active.get(t.standId);
         if (!cur || (t.priority === 'AOG' && cur.priority !== 'AOG')) active.set(t.standId, t);
       }
+      if (!showAircraft) aircraftRef.current.clear();
       const firstFrame = seenTaskIdsRef.current === null;
       const freshIds = firstFrame ? [] : tasks.filter(t => !seenTaskIdsRef.current!.has(t.id)).map(t => t.id);
       const seen = seenTaskIdsRef.current ?? (seenTaskIdsRef.current = new Set());
@@ -436,11 +441,29 @@ export function useCanvasEngine({
       const animate = !reduce && freshIds.length <= 6;
 
       const spawn = (standId: string, task: OtoTask, arriving: boolean) => {
+        if (!showAircraft) return;
         const st = scene.stands.find(x => x.id === standId);
         if (!st) return;
-        const from = approachPoint({ x: st.x, y: st.y }, scene.runways);
-        const spot = parkSpot(st, from, aircraftSpec(st.aircraftType));
-        aircraftRef.current.set(standId, { phase: arriving ? 'ARRIVING' : 'PARKED', start: nowMs, from, u: spot.u, park: spot.pos, heading: spot.heading, aog: task.priority === 'AOG' });
+        const spec = aircraftSpec(st.aircraftType);
+        const toBox = (o: { x: number; y: number; w: number; h: number }) => rectOf(o);
+        const rects = [
+          ...scene.stands.filter(x => x.id !== standId).map(toBox),
+          ...scene.facilities.map(toBox),
+          ...scene.terminals.filter(t => t.points && t.points.length > 1).map(t => {
+            const xs = t.points!.map(q => q.x), ys = t.points!.map(q => q.y);
+            return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+          })
+        ];
+        const circles = scene.terminals.filter(t => t.arc).map(t => ({ x: t.arc!.cx, y: t.arc!.cy, r: t.arc!.r * 0.9 }));
+        const hint = approachPoint({ x: st.x, y: st.y }, scene.runways, 1);
+        const choice = choosePark(toBox(st), spec, {
+          rects, circles, roads: scene.roads, runways: scene.runways, bounds: scene.bounds,
+          occupied: [...aircraftRef.current.values()].map(o => ({ pos: o.park, r: o.radius }))
+        }, { x: hint.x - st.x, y: hint.y - st.y });
+        aircraftRef.current.set(standId, {
+          phase: arriving ? 'ARRIVING' : 'PARKED', start: nowMs, from: choice.from, u: choice.u, park: choice.pos,
+          heading: choice.heading, radius: choice.radius, aog: task.priority === 'AOG'
+        });
       };
       for (const [standId, task] of active) {
         const ac = aircraftRef.current.get(standId);
@@ -854,7 +877,7 @@ export function useCanvasEngine({
         const elapsed = now - ac.start;
         let f;
         if (ac.phase === 'ARRIVING') f = arrivalFrame(elapsed, ac.from, ac.park);
-        else if (ac.phase === 'DEPARTING') f = departureFrame(elapsed, ac.park, ac.u, ac.heading);
+        else if (ac.phase === 'DEPARTING') f = departureFrame(elapsed, ac.park, ac.u, ac.heading, 240);
         else f = { x: ac.park.x, y: ac.park.y, heading: ac.heading, scale: 1, alpha: 1, ring: null, progress: 1, done: false };
         const airborne = f.scale > 1.04;
         if ((layer === 'air') !== airborne) continue;
@@ -1226,7 +1249,7 @@ export function useCanvasEngine({
       }
       ctx.restore();
     }
-  }, [panOffset, zoomScale, workersRef, tasksRef, couriersRef, selectedStandId, hoveredNodeId, isDragging, pctToLogical, theme, weatherMode, trackedWorkerId, scene, roadPaths, standPts, baseCenters, isCustomMode, showCoverageLayer, standCoverages]);
+  }, [panOffset, zoomScale, workersRef, tasksRef, couriersRef, selectedStandId, hoveredNodeId, isDragging, pctToLogical, theme, weatherMode, trackedWorkerId, scene, roadPaths, standPts, baseCenters, isCustomMode, showCoverageLayer, standCoverages, showAircraft]);
 
   // Колесо: обработчик не пассивный, иначе нельзя отменить прокрутку страницы
   useEffect(() => {
