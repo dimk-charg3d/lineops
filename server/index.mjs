@@ -38,7 +38,7 @@ let store;
 if (databaseUrl) {
   const { openPgStore } = await import('./pgStore.mjs');
   store = await openPgStore(databaseUrl);
-  console.log();
+  console.log('[lineops] подключено к PostgreSQL');
 } else {
   if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
   store = openStore(dbPath);

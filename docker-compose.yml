@@ -24,7 +24,6 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lineops_secret}
     volumes:
       - lineops_pgdata:/var/lib/postgresql/data
-      - ./server/migrations:/docker-entrypoint-initdb.d:ro
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     mem_limit: 256m
@@ -70,7 +69,12 @@ services:
     image: lineops-api:latest
     container_name: lineops_api
     restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+        required: false
     environment:
+      DATABASE_URL: "${DATABASE_URL:-postgres://lineops:lineops_secret@db:5432/lineops}"
       LINEOPS_ENGINEER_PIN: "${LINEOPS_ENGINEER_PIN:-}"
       LINEOPS_DISPATCHER_PASSWORD: "${LINEOPS_DISPATCHER_PASSWORD:-}"
       LINEOPS_CHIEF_PASSWORD: "${LINEOPS_CHIEF_PASSWORD:-}"
