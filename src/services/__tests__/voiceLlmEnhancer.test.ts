@@ -175,6 +175,14 @@ describe('Voice LLM Enhancer (бесплатная нейросеть)', () => {
       expect(action.type).toBe('UNKNOWN');
     });
 
+    it('берёт лучшую гипотезу распознавания, не вызывая нейросеть', async () => {
+      global.fetch = vi.fn();
+      const action = await resolveVoiceCommand('на е 99 движок', ['E38', 'D18'], undefined, ['на е 38 движок']);
+      expect(global.fetch).not.toHaveBeenCalled();
+      expect(action.type).toBe('CREATE_TASK');
+      if (action.type === 'CREATE_TASK') expect(action.standId).toBe('E38');
+    });
+
     it('нейросеть можно отключить', async () => {
       setCustomApiKey('');
       global.fetch = vi.fn();

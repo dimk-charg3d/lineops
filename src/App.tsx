@@ -49,7 +49,7 @@ import {
 } from './components';
 import type { PanelTab } from './components';
 import { buildCallTask } from './services/callFactory';
-import { VoiceAction, standMatches } from './services/voiceCommandParser';
+import { VoiceAction, standMatches, suggestStands } from './services/voiceCommandParser';
 import { coverageScore, suggestRepositioning, RepositionMove } from './services/coverage';
 
 
@@ -321,7 +321,8 @@ export function App() {
       case 'CREATE_TASK': {
         const stand = activeStands.find(s => standMatches(action.standId, s));
         if (!stand) {
-          showNotification(`Стоянка «${action.standId}» не найдена на перроне`, 3000);
+          const near = suggestStands(action.standId, activeStands.map(s => s.label || s.id), 2);
+          showNotification(`Стоянка «${action.standId}» не найдена на перроне${near.length ? `. Похожие: ${near.slice(0, 3).join(', ')}` : ''}`, 4500);
           break;
         }
         const taskId = `TASK-${Date.now().toString().slice(-4)}-${Math.floor(Math.random() * 900 + 100)}`;
@@ -643,7 +644,7 @@ export function App() {
           shiftRoom={remote ? serverAuth.session?.room ?? null : null}
         />
 
-        {/* Голосовой ассистент смены для начальника смены (слева внизу) */}
+        {/* LineOps Copilot: голосовой помощник начальника смены (слева внизу) */}
         {role === 'SHIFT_LEAD' && (
           <VoiceDispatchWidget
             knownStandIds={knownStandIds}

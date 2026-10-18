@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * LLM-NLU ГОЛОСОВОГО ДИСПЕТЧЕРА LINEOPS (бесплатная нейросеть, без ключа)
+ * LINEOPS COPILOT: LLM-разбор свободной речи (бесплатная нейросеть, без ключа)
  * ----------------------------------------------------------------------------
  * Разбирает свободную речь, которую не понял быстрый офлайн-парсер: сленг, пакетные
  * вызовы, нестандартный состав бригады. Бесплатный OpenAI-совместимый эндпоинт
@@ -13,7 +13,7 @@
  */
 
 import { DEFECT_TYPES } from '../constants';
-import { VoiceAction, parseVoiceCommandOffline, standMatches } from './voiceCommandParser';
+import { VoiceAction, parseVoiceCommandOffline, standMatches, pickBestTranscript } from './voiceCommandParser';
 import type { CrewRequirement } from '../types';
 
 const DEFAULT_ENDPOINT = 'https://text.pollinations.ai/openai';
@@ -108,7 +108,7 @@ export async function parseVoiceCommandWithLlm(
   const trimmed = rawText.trim();
   if (!trimmed) return null;
 
-  const systemInstruction = (`Ты — NLU-парсер авиационного голосового диспетчера LineOps в аэропорту Шереметьево (SVO).
+  const systemInstruction = (`Ты — LineOps Copilot, голосовой помощник начальника смены линейного ТО в аэропорту Шереметьево (SVO).
 Твоя задача — извлечь структурированные параметры команды начальника смены / диспетчера из естественной речи и вернуть JSON.
 Обрати внимание: в микрофон диспетчера попадает шум перрона, поэтому Web Speech API может допускать фонетические ошибки:
 - "а ок", "ауг", "а ог" -> это AOG (Aircraft On Ground, наивысший приоритет)
@@ -353,8 +353,11 @@ export async function parseVoiceCommandWithLlm(
 export async function resolveVoiceCommand(
   text: string,
   knownStandIds: string[] = [],
-  onAiThinkingChange?: (thinking: boolean) => void
+  onAiThinkingChange?: (thinking: boolean) => void,
+  alternatives: string[] = []
 ): Promise<VoiceAction> {
+  // из гипотез распознавания берём ту, где все названные стоянки существуют
+  text = pickBestTranscript([text, ...alternatives], knownStandIds);
   const offline = parseVoiceCommandOffline(text, knownStandIds);
   if (offline.type !== 'UNKNOWN') return offline;
 

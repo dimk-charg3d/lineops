@@ -11,7 +11,8 @@
 export interface SpeechRecognitionCallbacks {
   onStart: () => void;
   onInterim: (interimText: string) => void;
-  onFinal: (finalText: string) => void;
+  /** alternatives — остальные гипотезы распознавания (до 3 вместе с основной) */
+  onFinal: (finalText: string, alternatives?: string[]) => void;
   onError: (error: string) => void;
   onEnd: () => void;
 }
@@ -142,7 +143,7 @@ export class VoiceRecognitionSession {
       rec.lang = 'ru-RU';
       rec.continuous = false;
       rec.interimResults = true;
-      rec.maxAlternatives = 1;
+      rec.maxAlternatives = 3;
 
       rec.onstart = () => {
         this.isListening = true;
@@ -153,11 +154,16 @@ export class VoiceRecognitionSession {
       rec.onresult = (event: any) => {
         let interim = '';
         let final = '';
+        const alts: string[] = [];
 
         for (let i = event.resultIndex; i < event.results.length; ++i) {
           const trans = event.results[i]?.[0]?.transcript || '';
           if (event.results[i]?.isFinal) {
             final += trans;
+            for (let k = 1; k < (event.results[i].length || 1); k++) {
+              const alt = event.results[i][k]?.transcript;
+              if (alt && alt.trim()) alts.push(alt.trim());
+            }
           } else {
             interim += trans;
           }
@@ -166,7 +172,7 @@ export class VoiceRecognitionSession {
         if (interim) this.callbacks.onInterim(interim);
         if (final && final.trim()) {
           this.stop();
-          this.callbacks.onFinal(final.trim());
+          this.callbacks.onFinal(final.trim(), alts);
         }
       };
 

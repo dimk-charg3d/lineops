@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * ВИДЖЕТ ГОЛОСОВОГО ДИСПЕТЧЕРА LINEOPS (VoiceDispatchWidget)
+ * LINEOPS COPILOT: голосовой помощник начальника смены (VoiceDispatchWidget)
  * ----------------------------------------------------------------------------
  * Кнопка микрофона в левом нижнем углу экрана для начальника смены.
  * Распознает авиационные команды, показывает превью и таймер 3 секунды с
@@ -87,11 +87,12 @@ export function VoiceDispatchWidget({
   // Обработка распознанного текста:
   // Приоритет 1: быстрый офлайн-парсер (мгновенно, детерминированно).
   // Приоритет 2: бесплатная нейросеть — только если парсер не понял фразу.
-  const handleParsedText = useCallback(async (text: string) => {
+  const handleParsedText = useCallback(async (text: string, alternatives: string[] = []) => {
     const action = await resolveVoiceCommand(
       text,
       knownStandIdsRef.current,
-      setIsAiThinking
+      setIsAiThinking,
+      alternatives
     );
 
     if (action && action.type !== 'UNKNOWN') {
@@ -116,10 +117,10 @@ export function VoiceDispatchWidget({
       onInterim: text => {
         setInterimText(text);
       },
-      onFinal: text => {
+      onFinal: (text, alternatives) => {
         setIsListening(false);
         setInterimText('');
-        handleParsedText(text);
+        handleParsedText(text, alternatives);
       },
       onError: err => {
         setIsListening(false);
@@ -188,7 +189,7 @@ export function VoiceDispatchWidget({
             onClick={toggleMic}
             onMouseEnter={() => setShowHelp(true)}
             onMouseLeave={() => setShowHelp(false)}
-            title={supported ? 'Голосовая команда диспетчера (нажмите и говорите)' : 'Микрофон поддерживается в Chrome'}
+            title={supported ? 'LineOps Copilot: голосовое управление сменой (нажмите и говорите)' : 'Микрофон поддерживается в Chrome'}
             className={`w-12 h-12 rounded-full flex items-center justify-center transition-all duration-300 shadow-xl border ${
               isListening
                 ? 'bg-rose-600 text-white border-rose-400 ring-4 ring-rose-500/40 animate-pulse scale-105'
@@ -215,12 +216,14 @@ export function VoiceDispatchWidget({
             <div className="absolute bottom-14 left-0 w-72 bg-zinc-900/95 backdrop-blur-md border border-zinc-700/80 rounded-xl p-3 shadow-2xl text-xs text-zinc-300 pointer-events-none transition-all">
               <div className="flex items-center gap-1.5 font-semibold text-cyan-400 mb-1.5">
                 <Sparkles className="w-3.5 h-3.5" />
-                <span>Голосовой ассистент смены</span>
+                <span>LineOps Copilot</span>
               </div>
               <p className="text-[11px] text-zinc-400 mb-2 leading-tight">
                 Нажмите микрофон и произнесите команду по перрону:
               </p>
               <ul className="space-y-1 text-[11px] text-zinc-300 font-mono bg-black/40 p-2 rounded border border-zinc-800">
+                <li>• «На е38 движок, на д18 шасси»</li>
+                <li>• «4 Б1 и 2 А на е38» — свой состав</li>
                 <li>• «Срочный вызов на 114, течь масла»</li>
                 <li>• «Борт на 105 объявляю AOG»</li>
                 <li>• «Включи метель» / «Погода ясно»</li>
@@ -246,7 +249,7 @@ export function VoiceDispatchWidget({
           <div className="flex items-center gap-2 bg-zinc-900/95 border border-purple-500/60 rounded-full px-4 py-2 shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-left-2 duration-200">
             <Sparkles className="w-4 h-4 text-purple-400 animate-spin" />
             <span className="text-xs text-purple-200 font-medium">
-              LineOps AI уточняет команду...
+              LineOps Copilot уточняет команду...
             </span>
           </div>
         )}
@@ -270,7 +273,7 @@ export function VoiceDispatchWidget({
                 <span>Распознана команда</span>
                 {activeAction.isAiEnhanced && (
                   <span className="ml-1.5 px-2 py-0.5 rounded-full bg-purple-500/20 border border-purple-500/50 text-purple-300 text-[10px] lowercase font-mono font-normal">
-                    ✨ AI
+                    ✨ Copilot AI
                   </span>
                 )}
               </div>
@@ -318,6 +321,13 @@ export function VoiceDispatchWidget({
 }
 
 function formatActionDescription(action: VoiceAction): string {
+  const fixed = action.type === 'CREATE_TASK' || action.type === 'BATCH_CREATE_TASKS'
+    ? (action.corrections?.length ? ` · услышано «${action.corrections.map(c => c.heard).join(', ')}», принято ${action.corrections.map(c => c.standId).join(', ')}` : '')
+    : '';
+  return formatCore(action) + fixed;
+}
+
+function formatCore(action: VoiceAction): string {
   switch (action.type) {
     case 'CREATE_TASK': {
       const crewStr = action.crew ? ` · 👥 ${action.crew.map(c => `${c.count}×${c.categoryCode}`).join(' + ')} (${action.crew.reduce((n, c) => n + c.count, 0)} чел.)` : action.crewCount ? ` · 👥 ${action.crewCount} чел.` : action.teamsCount ? ` · 👥 ${action.teamsCount} бриг.` : '';
