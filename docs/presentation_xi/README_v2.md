@@ -35,6 +35,7 @@ Playwright по умолчанию берётся из `~/Projects/SmartKIM/node
 | photos/brain.jpg | Popular Science Monthly, т. 46 | общественное достояние |
 | photos/sputnik.jpg | NSSDC / NASA | общественное достояние |
 | photos/earth_night.jpg | DMSP, NASA GSFC | общественное достояние |
+| photos/a320_takeoff_svo.jpg | Sergey Korovkin 84, Aeroflot Airbus A320-200 VP-BLR taking off SVO, Wikimedia Commons | CC BY-SA 4.0 |
 | photos/thinker_plaster.jpg | «Мыслитель» О. Родена (гипс), MAMC Страсбург, Rodin-Le Penseur-Strasbourg.jpg, Wikimedia Commons | общественное достояние |
 | photos/licey27_logo.png | licey27.ru (эмблема лицея, 150 px) | знак лицея |
 | photos/astronaut_ffinal.png | из `XI FFINAL.pdf` | — |

@@ -369,7 +369,7 @@ D.slide('night', 'что умеет', None, f"""
 {T(140, 150, 'Предлагает ' + A('быстрейшего') + '<br>инженера нужного допуска', 40, extra='line-height:1.25')}
 {T(1080, 150, 'Предупреждает, если никто<br>не успевает ' + A('за 15 минут'), 40, extra='line-height:1.25;text-align:right;width:700px')}
 {P('Граф дорог SVO', 'pw', 52, 140, 560)}{P('Допуски по типу ВС', 'pw', 52, 140, 660)}{P('Деталь со склада ЗИП', 'pw', 52, 140, 760)}
-{P('Приложение инженера', 'pa', 52, 1010, 540)}{P('Бот в Telegram', 'pa', 52, 1300, 640)}{P('Голосовой диспетчер', 'pa', 52, 1080, 740)}{P('Тревога AOG', 'pa', 52, 1400, 840)}
+{P('Приложение инженера', 'pa', 52, 1010, 540)}{P('Бот в Telegram', 'pa', 52, 1300, 640)}{P('LineOps Copilot', 'pa', 52, 1080, 740)}{P('Тревога AOG', 'pa', 52, 1400, 840)}
 {SRC('Карта и телефон работают в браузере; сервер смены, бот и приложение инженера — опционально. Голос — для начальника смены', 985)}
 """)
 
@@ -469,28 +469,25 @@ D.slide('paper', 'аналоги', 'и дальше', IMG('assets/dots_knight.pn
 {SRC('LineOps не заменяет MRO-систему: он добавляет оперативный слой «кого отправить прямо сейчас». По открытым описаниям продуктов; «?» — не удалось проверить', 975)}
 """)
 
-# 15 финал: команда и QR
-CXO, CYO, RXO, RYO = 1310, 590, 510, 430
-def orb(deg, rx=RXO, ry=RYO):
-    return CXO + rx * math.cos(math.radians(deg)), CYO + ry * math.sin(math.radians(deg))
-ORBIT = SVG(f'<ellipse cx="{CXO}" cy="{CYO}" rx="{RXO}" ry="{RYO}" fill="none" stroke="#ECECF2" stroke-width="2" stroke-dasharray="9 11" opacity=".6"/>'
-            f'<ellipse cx="{CXO}" cy="{CYO}" rx="{RXO-120}" ry="{RYO-110}" fill="none" stroke="#8B9CFF" stroke-width="1.5" stroke-dasharray="3 10" opacity=".45"/>'
-            + ''.join(f'<circle cx="{orb(a)[0]:.0f}" cy="{orb(a)[1]:.0f}" r="{r}" fill="#ECECF2" opacity=".8"/>' for a, r in ((-100, 5), (-10, 4), (60, 5), (215, 4), (260, 5))))
-(q1x, q1y), (q2x, q2y), (px_, py_) = orb(-40), orb(142), orb(184)
-(m1x, m1y), (m2x, m2y) = orb(-128), orb(38)
-QS = 280
-D.slide('night', '', '', f"""
-{IMG('assets/art_earth_night.png', CXO - 580, CYO - 570, 1160, None)}
-{ORBIT}
-{P('финал', 'pa', 40, 140, 170)}{P('Лицей № 27 · Брянск', 'pw', 34, 140, 240)}
-{T(140, 330, 'Лицейское<br>Братство', 118, cls='w', extra='line-height:1')}
-{T(140, 610, 'Дмитрий Фастовец', 38)}{T(140, 660, 'архитектура и разработка', 26, cls='mut')}
-{T(140, 730, 'Матвей Глушенков', 38)}{T(140, 780, 'алгоритмика и анализ', 26, cls='mut')}
-{T(140, 850, 'Мария Козлова', 38)}{T(140, 900, 'предметная область и требования', 26, cls='mut')}
-{QR('https://charg3d.ru/lineops/', int(q1x - QS / 2), int(q1y - QS / 2), QS)}{QR('https://github.com/dimk-charg3d/lineops', int(q2x - QS / 2), int(q2y - QS / 2), QS)}
-{P('работающий прод', 'pa', 24, int(q1x - QS / 2), int(q1y - QS / 2) - 44)}{T(int(q1x - QS / 2), int(q1y + QS / 2) + 10, 'charg3d.ru/lineops', 20, cls='mut', extra='background:rgba(7,8,13,0.85);padding:2px 8px;border-radius:4px')}
-{P('исходники', 'pw', 24, int(q2x - QS / 2), int(q2y - QS / 2) - 44)}{T(int(q2x - QS / 2) - 40, int(q2y + QS / 2) + 6, 'github.com/dimk-charg3d/lineops', 20, cls='mut', extra='background:rgba(7,8,13,0.85);padding:2px 8px;border-radius:4px')}
-{PL(int(px_) - 38, int(py_) - 38, 76, 'dash', ACC, rot=188 - 90)}
+# 15 финал: сверху Брянск, слева команда, в середине логотип LineOps, справа снизу исходники
+QS = 170
+_lg_w = 1380; _lg_x = 60; _lg_y = 440                         # оригинальный лого (docs/brand/lockup-on-light.png, 1197×297): крупно, слева
+_lg_h = _lg_w * 297 / 1197
+AX = 1540                                                     # правая колонка — авторы
+D.slide('paper', '', '', f"""
+{IMG('assets/bg_takeoff.png', 0, 0, 1920, 1080)}
+{T(0, 70, P('Брянск', 'pa', 64), 64, extra='width:1920px;text-align:center')}
+{T(0, 178, 'Лицей № 27', 34, cls='mut', extra='width:420px;margin-left:750px;text-align:center;letter-spacing:.18em;background:rgba(244,245,241,.9);padding:4px 0;border-radius:6px')}
+{P('исходники', 'pw', 24, 100, 70)}{QR('https://github.com/dimk-charg3d/lineops', 100, 116, QS)}
+{T(100, 296, 'исходный код<br>github.com/dimk-charg3d/lineops', 17, cls='mut', extra='width:400px;line-height:1.3')}
+{P('прод', 'pa', 24, 1650, 70)}{QR('https://charg3d.ru/lineops/', 1650, 116, QS)}
+{T(1520, 296, 'работающий продакшн<br>charg3d.ru/lineops', 17, cls='mut', extra='width:300px;text-align:right;line-height:1.3')}
+{IMG('assets/logo_lineops_orig.png', _lg_x, _lg_y, _lg_w)}
+{T(_lg_x, _lg_y + int(_lg_h) + 30, 'диспетчер линейного ТО · Шереметьево', 32, cls='mut', extra='width:1380px;text-align:center;background:rgba(244,245,241,.88);padding:6px 0;border-radius:6px')}
+{P('команда', 'pa', 30, AX, 400)}
+{T(AX, 480, 'Дмитрий<br>Фастовец', 44, extra='line-height:1.1')}{T(AX, 585, 'архитектура и разработка', 22, cls='mut')}
+{T(AX, 665, 'Матвей<br>Глушенков', 44, extra='line-height:1.1')}{T(AX, 770, 'алгоритмика и анализ', 22, cls='mut')}
+{T(AX, 850, 'Мария<br>Козлова', 44, extra='line-height:1.1')}{T(AX, 955, 'предметная область', 22, cls='mut')}{T(AX, 985, 'и требования', 22, cls='mut')}
 """)
 
 # ================= приложение =================
@@ -571,8 +568,8 @@ D.slide('night', 'приложение', 'источники и лицензии
 {P('данные', 'pa', 34, 140, 170)}
 {T(140, 240, '[1] «Коммерсантъ», 11.07.2025 — kommersant.ru/doc/7873778<br>[2] EUROCONTROL Standard Inputs for Economic Analyses, Cost of delay<br>[3] Airlines for America, U.S. Passenger Carrier Delay Costs<br>[4] INFORM, история внедрения flydubai (данные поставщика)<br>[5] Koornneef H., Verhagen W., Curran R. Aerospace, 2021, 8(6), 154', 26, extra='line-height:1.5')}
 {P('изображения', 'pa', 34, 140, 520)}
-{T(140, 590, 'Superjet 100 в фас: SuperJet International, Wikimedia Commons, CC BY-SA 2.0<br>Эйнштейн (фото): O. J. Turner, 1947, общественное достояние · мозг: «Popular Science Monthly», т. 46, общественное достояние<br>Шахматный конь (фото): MichaelMaggs, Wikimedia Commons, CC BY-SA 2.5 · «Мыслитель» Родена (гипс, MAMC Страсбург): Wikimedia Commons, общественное достояние<br>Иконки: Simple Icons, CC0 · логотипы «Движения первых» и Аэрофлота — товарные знаки владельцев<br>Земля ночью: DMSP/NASA GSFC, общественное достояние · космонавт — из колоды XI · песочные часы, самолёт, Луна, карта перрона — сделаны командой', 24, extra='line-height:1.55')}
-{T(140, 880, 'Фото обработаны в точечный рисунок и ASCII (производные работы под теми же лицензиями). Шрифт Martian Mono — SIL OFL 1.1.', 22, cls='mut', extra='line-height:1.45;width:1500px')}
+{T(140, 590, 'Superjet 100 в фас: SuperJet International, Wikimedia Commons, CC BY-SA 2.0<br>Эйнштейн (фото): O. J. Turner, 1947, общественное достояние · мозг: «Popular Science Monthly», т. 46, общественное достояние<br>Шахматный конь (фото): MichaelMaggs, Wikimedia Commons, CC BY-SA 2.5 · «Мыслитель» Родена (гипс, MAMC Страсбург): Commons, общественное достояние<br>Взлетающий A320 (финал): Sergey Korovkin 84, Wikimedia Commons, CC BY-SA 4.0<br>Иконки: Simple Icons, CC0 · логотипы «Движения первых» и Аэрофлота — товарные знаки владельцев<br>Космонавт — из колоды XI · Земля ночью: DMSP/NASA GSFC, общественное достояние · песочные часы, самолёт, Луна, карта перрона — сделаны командой', 22, extra='line-height:1.5')}
+{T(140, 940, 'Фото обработаны в точечный рисунок и ASCII (производные работы под теми же лицензиями). Шрифт Martian Mono — SIL OFL 1.1.', 22, cls='mut', extra='line-height:1.45;width:1500px')}
 """, no='A5')
 
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseVoiceCommandOffline, extractStandId, extractDefectId, standMatches } from '../voiceCommandParser';
+import { parseVoiceCommandOffline, extractStandId, extractDefectId, standMatches, numberWordsToDigits, suggestStands, pickBestTranscript } from '../voiceCommandParser';
 
 describe('Voice Command Parser', () => {
   const SVO_STANDS = ['101', '102', '103', '104', '105', '114', 'D24', 'B12'];
@@ -169,5 +169,50 @@ describe('Voice Command Parser: фразы начальника смены', () 
         [{ categoryCode: 'B1', count: 1 }, { categoryCode: 'A', count: 2 }]
       ]);
     }
+  });
+});
+
+describe('Voice Command Parser: числа словами, нечёткие стоянки, выбор гипотезы', () => {
+  const labels = ['B10', 'B12', 'D18', 'D24', 'E38', 'St-101', 'St-102', 'St-105'];
+
+  it('числа словами → цифры', () => {
+    expect(numberWordsToDigits('сто четырнадцатая')).toBe('114');
+    expect(numberWordsToDigits('двадцать четыре и три')).toBe('24 и 3');
+    expect(numberWordsToDigits('сто один, сто пять')).toBe('101, 105');
+    expect(numberWordsToDigits('пятая другой стой')).toBe('5 другой стой');
+  });
+
+  it('стоянки словами и буквами по слуху: «бэ двенадцать», «сто пятая», «дэ двадцать четыре»', () => {
+    const a = parseVoiceCommandOffline('вызов на бэ двенадцать шасси и на дэ двадцать четыре двигатель', labels);
+    expect(a.type).toBe('BATCH_CREATE_TASKS');
+    if (a.type === 'BATCH_CREATE_TASKS') expect(a.tasks.map(t => t.standId)).toEqual(['B12', 'D24']);
+
+    const b = parseVoiceCommandOffline('срочно на сто пятую двигатель', labels);
+    if (b.type === 'CREATE_TASK') expect(b.standId).toBe('St-105'); else throw new Error(b.type);
+  });
+
+  it('несуществующая E28 исправляется на единственную похожую E38 и это видно в поправках', () => {
+    const a = parseVoiceCommandOffline('на е28 движок', labels);
+    expect(a.type).toBe('CREATE_TASK');
+    if (a.type === 'CREATE_TASK') {
+      expect(a.standId).toBe('E38');
+      expect(a.corrections).toEqual([{ heard: 'E28', standId: 'E38' }]);
+    }
+  });
+
+  it('неоднозначный номер не угадывается: «100» подходит к 101, 102 и 105', () => {
+    const a = parseVoiceCommandOffline('на 100 движок', labels);
+    expect(a.type).toBe('CREATE_TASK');
+    if (a.type === 'CREATE_TASK') {
+      expect(a.standId).toBe('100');
+      expect(a.corrections).toBeUndefined();
+    }
+    expect(suggestStands('100', labels, 1)).toEqual(['St-101', 'St-102', 'St-105']);
+  });
+
+  it('из нескольких гипотез выбирается та, где стоянка существует', () => {
+    expect(pickBestTranscript(['вызов на е 99 двигатель', 'вызов на е 38 двигатель'], labels)).toBe('вызов на е 38 двигатель');
+    expect(pickBestTranscript(['пауза', 'пауза'], labels)).toBe('пауза');
+    expect(pickBestTranscript(['бла бла', 'погода ясно'], labels)).toBe('погода ясно');
   });
 });
