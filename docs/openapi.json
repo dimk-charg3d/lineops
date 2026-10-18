@@ -1,0 +1,210 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "LineOps Smart Dispatching API",
+    "description": "API системы умной диспетчеризации оперативного технического обслуживания воздушных судов на перроне (ПАО «Аэрофлот», базовый хаб Шереметьево)",
+    "version": "1.0.0"
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8787",
+      "description": "Локальный сервер разработки"
+    }
+  ],
+  "paths": {
+    "/healthz": {
+      "get": {
+        "summary": "Проверка доступности (Liveness probe)",
+        "responses": {
+          "200": {
+            "description": "Сервис готов к приёму запросов",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string",
+                  "example": "ok\n"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/health": {
+      "get": {
+        "summary": "Детальная телеметрия здоровья и активных смен",
+        "responses": {
+          "200": {
+            "description": "Состояние сервера, активных комнат и версии",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/login": {
+      "post": {
+        "summary": "Авторизация диспетчера / начальника смены",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "login": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string"
+                  },
+                  "room": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "login"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Успешная авторизация, выдача JWT/HMAC сессионного токена",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Неверный пароль"
+          },
+          "429": {
+            "description": "Превышен лимит попыток входа"
+          }
+        }
+      }
+    },
+    "/api/rooms": {
+      "post": {
+        "summary": "Создание изолированной смены ОТО",
+        "responses": {
+          "200": {
+            "description": "Смена создана, возвращен токен диспетчера"
+          }
+        }
+      }
+    },
+    "/api/journal": {
+      "get": {
+        "summary": "Журнал аудита системных событий смены",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 100
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Список зафиксированных событий"
+          }
+        }
+      }
+    },
+    "/api/commands": {
+      "get": {
+        "summary": "Журнал команд и действий операторов",
+        "responses": {
+          "200": {
+            "description": "Список команд"
+          }
+        }
+      }
+    },
+    "/api/decisions": {
+      "get": {
+        "summary": "Журнал назначений с математическим аудитом",
+        "responses": {
+          "200": {
+            "description": "История решений алгоритма Куна-Манкреса"
+          }
+        }
+      }
+    },
+    "/api/weather/metar": {
+      "post": {
+        "summary": "Синхронизация погодного профиля по сводке METAR",
+        "responses": {
+          "200": {
+            "description": "Погода успешно обновлена"
+          }
+        }
+      }
+    },
+    "/api/workers": {
+      "get": {
+        "summary": "Список сотрудников активной смены с их текущими координатами и статусами",
+        "parameters": [
+          {
+            "name": "room",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Список специалистов ОТО"
+          },
+          "404": {
+            "description": "Смена закрыта или не найдена"
+          }
+        }
+      }
+    },
+    "/api/rooms/close": {
+      "post": {
+        "summary": "Закрытие текущей смены ОТО диспетчером",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Смена успешно закрыта"
+          },
+          "401": {
+            "description": "Не авторизован"
+          },
+          "404": {
+            "description": "Смена не найдена"
+          }
+        }
+      }
+    }
+  }
+}
