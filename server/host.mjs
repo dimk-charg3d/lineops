@@ -1,3 +1,4 @@
+import { ShiftScheduler } from './scheduler.mjs';
 /**
  * Хост смены: ядро LineOps работает на сервере и является единственным
  * источником истины.
@@ -50,6 +51,7 @@ export class ShiftHost {
     this.clients = new Set();
     this.deskManualAck = new Set();
     this.timers = [];
+    this.scheduler = new ShiftScheduler({ host: this, now: this.now });
     this.lastTick = now();
     this.lastPublish = 0;
     this.lastSnapshot = now();
@@ -87,11 +89,14 @@ export class ShiftHost {
   start(tickMs = 100) {
     this.lastTick = this.now();
     this.timers.push(setInterval(() => this.tick(), tickMs));
+    this.scheduler?.start();
   }
 
   stop() {
+    this.scheduler?.stop();
     for (const t of this.timers) clearInterval(t);
     this.timers = [];
+    this.scheduler = new ShiftScheduler({ host: this, now: this.now });
     this.saveSnapshot();
   }
 
