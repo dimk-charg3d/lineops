@@ -14,6 +14,10 @@
 #   LINEOPS_OPEN_STAND=1         тестовый стенд: у каждой вкладки своя смена без пароля
 #   LINEOPS_TELEGRAM_TOKEN       бот Telegram (тот же токен нельзя опрашивать с двух машин сразу)
 #   LINEOPS_TELEGRAM_OWNER       владелец стикерпака (числовой ID в Telegram)
+#   PostgreSQL (по желанию; пошаговый перенос — docs/DEPLOY_POSTGRES.md):
+#     COMPOSE_PROFILES=pg        поднять сервис db рядом
+#     POSTGRES_PASSWORD          пароль базы (обязателен при профиле pg)
+#     DATABASE_URL               postgres://lineops:<пароль>@db:5432/lineops; без него api остаётся на SQLite
 name: lineops
 
 services:
@@ -31,6 +35,11 @@ services:
       DATABASE_URL: "${DATABASE_URL:-${LINEOPS_DATABASE_URL:-}}"
     volumes:
       - lineops_data:/data
+    # С профилем pg api ждёт базу; без профиля зависимость не требуется и ничего не меняется
+    depends_on:
+      db:
+        condition: service_healthy
+        required: false
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8787/healthz"]
       interval: 10s
@@ -48,6 +57,30 @@ services:
       options:
         max-size: "5m"
         max-file: "3"
+
+  # PostgreSQL для журналов, решений, снимков смен и учётных записей. Опционален: профиль pg.
+  db:
+    profiles: ["pg"]
+    image: postgres:16-alpine
+    container_name: lineops_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: lineops
+      POSTGRES_USER: lineops
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-}"
+    volumes:
+      - lineops_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lineops -d lineops"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    mem_limit: 256m
+    cpus: 0.5
+    security_opt:
+      - no-new-privileges:true
+    logging: *logs
 
   web:
     image: ${LINEOPS_IMAGES:-ghcr.io/dimk-charg3d}/lineops-web:${LINEOPS_TAG:-latest}
@@ -78,3 +111,4 @@ services:
 
 volumes:
   lineops_data:
+  lineops_pgdata:
