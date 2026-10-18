@@ -53,6 +53,8 @@ export interface AircraftStyle {
   /** Цвет подсветки (цвет приоритета вызова) */
   glow?: string;
   alpha?: number;
+  /** Время, мс: включает бортовые огни (мигающий маяк, красный/зелёный на концах крыла) */
+  lightsT?: number;
 }
 
 /**
@@ -125,6 +127,21 @@ export function drawAircraft(ctx: CanvasRenderingContext2D, spec: AircraftSpec, 
   ctx.beginPath();
   ctx.ellipse(nose - L * 0.075, 0, L * 0.022, wf * 0.22, 0, 0, Math.PI * 2);
   ctx.fill();
+
+  // бортовые огни: слева красный, справа зелёный, красный маяк на фюзеляже мигает дважды за период
+  if (style.lightsT !== undefined) {
+    const tipX = nose - L * spec.wingRoot * 0.62 - L * spec.sweep - L * 0.06 - L * 0.04;
+    const dot = (px: number, py: number, color: string, r: number) => {
+      ctx.fillStyle = color; ctx.shadowColor = color; ctx.shadowBlur = 7;
+      ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill();
+    };
+    dot(tipX, -S / 2, '#ff3b3b', 1.25);
+    dot(tipX, S / 2, '#33ff88', 1.25);
+    const ph = style.lightsT % 1400;
+    if (ph < 110 || (ph > 240 && ph < 350)) dot(-L * 0.02, 0, '#ff2d2d', 1.9);
+    const strobe = style.lightsT % 900;
+    if (strobe < 70) { dot(tipX - L * 0.02, -S / 2, '#ffffff', 1.5); dot(tipX - L * 0.02, S / 2, '#ffffff', 1.5); }
+  }
   ctx.restore();
 }
 
@@ -180,6 +197,44 @@ export function arrivalFrame(elapsedMs: number, from: Pt, to: Pt): ArrivalFrame 
     alpha,
     ring: t >= FLY ? (t - FLY) / (1 - FLY) : null,
     progress: e,
+    done: t >= 1
+  };
+}
+
+/**
+ * Где стоит самолёт: рядом с плашкой стоянки, носом к ней, со стороны, откуда прилетел.
+ * u — единичный вектор от стоянки к точке появления, heading — куда смотрит нос на стоянке.
+ */
+export function parkSpot(stand: Pt & { w: number; h: number }, from: Pt, spec: AircraftSpec): { pos: Pt; u: Pt; heading: number } {
+  const dx = from.x - stand.x, dy = from.y - stand.y, d = Math.hypot(dx, dy) || 1;
+  const u = { x: dx / d, y: dy / d };
+  const offset = Math.abs(u.x) * stand.w / 2 + Math.abs(u.y) * stand.h / 2 + spec.length / 2 + 6;
+  return { pos: { x: stand.x + u.x * offset, y: stand.y + u.y * offset }, u, heading: Math.atan2(-u.y, -u.x) };
+}
+
+export const DEPART_MS = 4200;
+
+const smooth = (t: number) => t * t * (3 - 2 * t);
+
+/**
+ * Кадр вылета: разворот на месте, разбег с ускорением в ту сторону, откуда прилетел, подъём носа и взлёт.
+ * Нос на стоянке смотрит на плашку (heading), после разворота — от неё.
+ */
+export function departureFrame(elapsedMs: number, park: Pt, u: Pt, heading: number, distance = 320): ArrivalFrame {
+  const t = Math.max(0, Math.min(1, elapsedMs / DEPART_MS));
+  const TURN = 0.22;
+  const turn = smooth(Math.min(1, t / TURN));
+  const f = t <= TURN ? 0 : (t - TURN) / (1 - TURN);
+  const dist = distance * Math.pow(f, 2.1);                          // ускорение
+  const lift = Math.max(0, (f - 0.5) / 0.5);
+  return {
+    x: park.x + u.x * dist,
+    y: park.y + u.y * dist,
+    heading: heading + Math.PI * turn,
+    scale: 1 + 1.7 * Math.pow(lift, 1.5),
+    alpha: f > 0.82 ? Math.max(0, 1 - (f - 0.82) / 0.18) : 1,
+    ring: null,
+    progress: f,
     done: t >= 1
   };
 }
