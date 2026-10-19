@@ -37,4 +37,18 @@ describe('escalation: эскалация начальнику смены', () =>
     expect(e.reason).toBe('SLA_BREACH');
     expect(e.minutesOver).toBe(2);
   });
+
+  it('нет требуемого спецтранспорта в автопарках — NO_VEHICLE', () => {
+    const e = buildEscalation({
+      slaLimitMinutes: 15,
+      bestEtaMinutes: null,
+      busyQualified: 0,
+      notQualified: 0,
+      noVehicle: true,
+      vehicleLabel: 'Автовышка'
+    })!;
+    expect(e.reason).toBe('NO_VEHICLE');
+    expect(e.level).toBe('SHIFT_LEAD');
+    expect(e.message).toContain('Автовышка');
+  });
 });

@@ -18,7 +18,7 @@ import { Role, can, deniedReason } from '../core/roles';
 import { explainCandidates } from '../services/candidateExplain';
 import React, { useEffect, useMemo, useState } from 'react';
 import { OtoTask, TaskCrewMember, Worker, Stand, CrewNotification, DispatchStat, CategoryCode, TaskPriority, PartPlan } from '../types';
-import { DEFECT_TYPES, CrewRequirement } from '../constants';
+import { DEFECT_TYPES, CrewRequirement, getFaultById, getFaultsByAta, VEHICLE_KIND_LABELS } from '../constants';
 import { buildPredictiveLoadInsights, getVehiclePool } from '../services';
 import { calculateTaskTransitProgressPct, formatCompletedTaskDuration } from '../utils';
 import { formatSimClock } from '../utils/time';
@@ -128,9 +128,10 @@ export const RightPanel = React.memo<RightPanelProps>(({
   const [unassignTarget, setUnassignTarget] = useState<{ taskId: string; workerId: string } | null>(null);
   const [unassignReason, setUnassignReason] = useState<string>(UNASSIGN_REASONS[0]);
   const [defectId, setDefectId] = useState<string>('');
+  const [faultId, setFaultId] = useState<string>('');
   // Нужна ли деталь со склада: null — по умолчанию для неисправности, иначе выбор диспетчера
   const [needPartChoice, setNeedPartChoice] = useState<boolean | null>(null);
-  useEffect(() => { setNeedPartChoice(null); }, [defectId]);
+  useEffect(() => { setNeedPartChoice(null); }, [defectId, faultId]);
   const [shiftFilter, setShiftFilter] = useState<'ALL' | CategoryCode>('ALL');
   const [explainOpen, setExplainOpen] = useState<{ rejected: boolean; busy: boolean; off: boolean }>({ rejected: false, busy: false, off: false });
 
@@ -158,7 +159,7 @@ export const RightPanel = React.memo<RightPanelProps>(({
   }, [selectedStandId, taskIdsKey]);
 
   const buildDraft = (id: string): OtoTask | null =>
-    currentStand ? buildCallTask({ id, stand: currentStand, defectId, needPart, partName }) : null;
+    currentStand ? buildCallTask({ id, stand: currentStand, defectId, faultId: faultId || undefined, needPart, partName }) : null;
 
   // Предложение считает то же ядро назначения, что и реальная отправка
   const preview = useMemo(() => {
@@ -204,6 +205,7 @@ export const RightPanel = React.memo<RightPanelProps>(({
       setExpandedTaskId(task.id);
     }
     setDefectId('');
+    setFaultId('');
     onTabChange('CALLS');
   };
 
@@ -700,22 +702,59 @@ export const RightPanel = React.memo<RightPanelProps>(({
             </section>
 
             <section>
-              <div className="ui-label mb-1.5">2. Неисправность</div>
+              <div className="ui-label mb-1.5">2. Неисправность (каталог ОТО)</div>
               <div className="space-y-1.5">
                 {DEFECT_TYPES.map(def => {
                   const isSel = def.id === defectId;
+                  const faults = getFaultsByAta(def.id);
                   return (
-                    <button
-                      key={def.id}
-                      onClick={() => setDefectId(def.id)}
-                      className="ui-card w-full p-2.5 text-left flex items-center gap-2 cursor-pointer transition-colors"
-                      style={isSel ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)' } : undefined}
-                      aria-pressed={isSel}
-                    >
-                      <span className="text-[13px] font-medium flex-1 min-w-0 truncate" title={def.ataLabel}>{def.name}</span>
-                      {isAogDefect(def.id) && <span className="ui-tag ui-tag-danger" title="Самолёт не может вылететь (Aircraft On Ground) — вызов вне очереди">AOG</span>}
-                      <span className="ui-tag" title={`Бригада по регламенту: ${crewCodes(def.requiredCrew as CrewRequirement[])}`}>{crewText(def.requiredCrew as CrewRequirement[])}</span>
-                    </button>
+                    <div key={def.id} className="space-y-1">
+                      <button
+                        onClick={() => { setDefectId(def.id); setFaultId(''); }}
+                        className="ui-card w-full p-2.5 text-left flex items-center gap-2 cursor-pointer transition-colors"
+                        style={isSel ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)' } : undefined}
+                        aria-pressed={isSel}
+                      >
+                        <span className="text-[13px] font-medium flex-1 min-w-0 truncate" title={def.ataLabel}>{def.name}</span>
+                        {isAogDefect(def.id) && <span className="ui-tag ui-tag-danger" title="Самолёт не может вылететь (Aircraft On Ground) — вызов вне очереди">AOG</span>}
+                        <span className="ui-tag" title={`Бригада по регламенту: ${crewCodes(def.requiredCrew as CrewRequirement[])}`}>{crewText(def.requiredCrew as CrewRequirement[])}</span>
+                      </button>
+                      {isSel && faults.length > 0 && (
+                        <div className="pl-3 pr-1 py-1 space-y-1 border-l-2 ml-2" style={{ borderColor: 'var(--accent)' }}>
+                          <div className="text-[11px] font-medium" style={{ color: 'var(--text-3)' }}>Конкретная неисправность из каталога:</div>
+                          <div className="grid grid-cols-1 gap-1">
+                            {faults.map(f => {
+                              const isFaultSel = f.id === faultId;
+                              return (
+                                <button
+                                  key={f.id}
+                                  type="button"
+                                  onClick={() => setFaultId(isFaultSel ? '' : f.id)}
+                                  className="text-left p-1.5 rounded text-[12px] flex items-center justify-between border cursor-pointer transition-colors"
+                                  style={isFaultSel
+                                    ? { background: 'var(--accent)', color: '#fff', borderColor: 'var(--accent)' }
+                                    : { background: 'var(--surface-2)', borderColor: 'var(--border)' }}
+                                >
+                                  <div className="min-w-0 pr-1 truncate font-medium">
+                                    {f.name}
+                                  </div>
+                                  <div className="flex items-center gap-1 shrink-0 text-[10px]">
+                                    <span className="px-1.5 py-0.5 rounded bg-black/20" title={`Специализация: ${f.specialization}`}>
+                                      {f.specialization.split(' ')[0]}
+                                    </span>
+                                    {f.requiredVehicle && (
+                                      <span className="px-1.5 py-0.5 rounded bg-amber-500/30" title={`Спецтранспорт: ${VEHICLE_KIND_LABELS[f.requiredVehicle]}`}>
+                                        🚜 {VEHICLE_KIND_LABELS[f.requiredVehicle].split(' ')[0]}
+                                      </span>
+                                    )}
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   );
                 })}
               </div>

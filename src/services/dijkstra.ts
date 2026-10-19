@@ -24,6 +24,8 @@ import { Worker, Stand, CategoryCode, TaskCrewMember, Category, WorkerStatus, Ai
 import { SVO_NODES, SVO_EDGES, SVO_FACILITIES, REAL_SVO_FACILITIES, SVO_STANDS, TECHNICIAN_NAMES } from '../constants/index';
 import { computeCustomAirfieldRoute, calculateModularWorkerEta } from './airfieldGraph';
 import { getParkingsWithVehicles, VEHICLE_BOARDING_MIN } from './vehiclePool';
+import type { VehicleKind } from '../types';
+import { VEHICLE_KIND_LABELS } from '../constants/faultCatalog';
 
 // Скорости по умолчанию в зависимости от типа передвижения
 const WEATHER_DEFAULTS = { pedestrianKmH: 4.5, vehicleKmH: 20.0, tunnelVehicleKmH: 40.0 };
@@ -293,7 +295,7 @@ const resolveVertexIndex = (id: string): number => {
 };
 
 // Internal: O(1) distance + O(path length) tunnel detection + node path strictly along SVO_EDGES
-const routeBetween = (startNodeId: string, endId: string) => {
+export const routeBetween = (startNodeId: string, endId: string) => {
   const s = resolveVertexIndex(startNodeId);
   const t = resolveVertexIndex(endId);
   const nodePath: string[] = [GRAPH_VERTEX_IDS[t]];
@@ -546,14 +548,15 @@ export function calculateWorkerToStandEta(
   worker: Worker,
   stand: Stand,
   customElements?: AirportElement[],
-  customConnections?: AirportConnection[]
+  customConnections?: AirportConnection[],
+  requiredVehicle?: VehicleKind
 ): TaskCrewMember {
   const isVehicle = worker.vehicle === 'APRON_VEHICLE';
   const weatherSpeeds = getWeatherSpeeds();
 
   // Custom airport mode routing via dedicated custom engine
   if ((customElements && customElements.length > 0) || (customConnections && customConnections.length > 0)) {
-    return calculateModularWorkerEta(worker, stand, customElements || [], customConnections || []);
+    return calculateModularWorkerEta(worker, stand, customElements || [], customConnections || [], requiredVehicle);
   }
 
   const here = { x: worker.x, y: worker.y };
@@ -575,7 +578,7 @@ export function calculateWorkerToStandEta(
   if (!isVehicle) {
     let best: { eta: number; dist: number; waypoints: { x: number; y: number }[]; label: string; parkingId: string } | null = null;
     const walkMpm = (weatherSpeeds.pedestrianKmH * 1000) / 60;
-    for (const p of getParkingsWithVehicles()) {
+    for (const p of getParkingsWithVehicles(requiredVehicle)) {
       if (GRAPH_INDEX[p.id] === undefined) continue;
       const leg1 = routeFromPoint(here, p.id);
       const leg2 = routeBetween(p.id, stand.id);
@@ -596,7 +599,8 @@ export function calculateWorkerToStandEta(
       }
     }
     const viaEta = best ? Math.max(0.2, Math.round(best.eta * 10) / 10) : Infinity;
-    if (best && viaEta < etaMinutes) {
+    if (best && (requiredVehicle || viaEta < etaMinutes)) {
+      const vKindLabel = requiredVehicle && VEHICLE_KIND_LABELS[requiredVehicle] ? ` (${VEHICLE_KIND_LABELS[requiredVehicle]})` : '';
       return {
         workerId: worker.id,
         workerName: worker.name,
@@ -604,8 +608,9 @@ export function calculateWorkerToStandEta(
         startLocationText: baseObj ? baseObj.code : `База (${worker.baseId})`,
         distanceMeters: Math.round(best.dist),
         vehicle: worker.vehicle,
-        vehicleLabel: `На машине через ${best.label}`,
+        vehicleLabel: `На машине через ${best.label}${vKindLabel}`,
         viaParkingId: best.parkingId,
+        borrowedVehicleKind: requiredVehicle,
         etaMinutes: viaEta,
         waypoints: best.waypoints
       };

@@ -1,105 +1,53 @@
-/**
- * ============================================================================
- * ЯДРО ДИСПЕТЧЕРИЗАЦИИ ОТО («LINEOPS» / PURE DISPATCH ENGINE)
- * ----------------------------------------------------------------------------
- * Центральный математический модуль принятия диспетчерских решений.
- * Реализован в виде чистой функции (без React-состояния), что обеспечивает
- * повторяемость расчетов и покрытие unit-тестами.
- *
- * Целевая функция — ЛЕКСИКОГРАФИЧЕСКАЯ (строгий порядок критериев):
- * 1. Приоритет заявки (AOG > URGENT > ROUTINE) — решает, кому достанется
- *    дефицитный специалист, когда заявок больше, чем свободных людей.
- * 2. Уровень (tier) кандидата:
- *      0 — точная квалификация и прибытие в пределах SLA 15 мин;
- *      1 — более высокая квалификация (B1/B2 на слот Cat A) в пределах SLA;
- *      2 — любой допустимый кандидат, но с превышением SLA.
- *    B1/B2 на простой слот Cat A — резерв: используются, только если ни один
- *    свободный Cat A не успевает в 15 минут.
- * 3. ETA — время прибытия по дорожному графу (включая пересадку на спецтранспорт).
- * 4. Tie-break (только при РАВНОМ ETA): усталость (число вызовов за смену),
- *    защита баз от оголения, текущая загрузка. Вес tie-break ограничен так, что
- *    он никогда не перевешивает разницу ETA в 0.1 мин.
- *
- * Следствие (проверяется контрольными тестами): система никогда не назначает
- * сотрудника, который будет в пути дольше другого доступного кандидата того же
- * уровня квалификации.
- * ============================================================================
- */
-
 import { canServe, evaluateWorker } from './qualification';
-import { Worker, OtoTask, TaskCrewMember, WorkerStatus, CategoryCode, Stand, DispatchStat, TaskPriority, CrewRequirement } from '../types/index';
+import { Worker, OtoTask, TaskCrewMember, WorkerStatus, CategoryCode, Stand, DispatchStat, TaskPriority, CrewRequirement, AirportElement, AirportConnection, VehicleKind } from '../types/index';
 import { hungarianMinCost } from '../services/hungarian';
-import { takeVehicle } from '../services/vehiclePool';
+import { takeVehicle, hasParkingsWithVehicleKind } from '../services/vehiclePool';
+import { VEHICLE_KIND_LABELS } from '../constants/faultCatalog';
+import { buildEscalation } from './escalation';
 
-/** Число-сторож для несовместимых пар */
 const INF = 1e6;
 
-// Весовые коэффициенты лексикографической целевой функции
-/** Разрыв между уровнями кандидатов (tier): больше любого реального ETA */
 const TIER_GAP = 1000;
-/** Бонус приоритета: больше любого разрыва по уровням, меньше INF */
+
 const PRIORITY_BONUS: Record<TaskPriority, number> = { AOG: 20000, URGENT: 8000, ROUTINE: 0 };
-/** Суммарный вес tie-break на всю матрицу: строго меньше шага округления ETA (0.1 мин) */
+
 const TIE_BUDGET = 0.09;
 const FATIGUE_CAP = 5;
 
-/**
- * Определяет регламентный состав бригады по задаче:
- * Если задан requiredCrew главы ATA — берется регламентный состав,
- * иначе — 1 специалист категории задачи.
- */
 const reqOf = (t: OtoTask): CrewRequirement[] =>
   t.requiredCrew && t.requiredCrew.length > 0
     ? t.requiredCrew
     : [{ categoryCode: t.categoryCode, count: 1 }];
 
-/** Суммарное количество человек в требуемом составе бригады */
 const totalSlots = (reqs: CrewRequirement[]): number =>
   reqs.reduce((s, r) => s + r.count, 0);
 
-/** Проверяет корректность рассчитанного маршрута к стоянке */
 const hasUsableRoute = (member: TaskCrewMember): boolean =>
   Number.isFinite(member.etaMinutes) && member.waypoints.length > 0;
 
-/**
- * Проверяет допустимость квалификации:
- * Специальности B1 и B2 строго разделены (механик B1 не может обслуживать авионику B2).
- * На слот линейного техника Cat-A может быть назначен любой инженер (B1, B2 или A).
- */
 const overqualAllowed = (reqCat: CategoryCode, workerCat: CategoryCode): boolean =>
   reqCat === workerCat || reqCat === 'A';
 
-/**
- * Уровень кандидата в лексикографической целевой функции:
- * 0 — точная квалификация в пределах SLA; 1 — старшая квалификация (B1/B2 на Cat A)
- * в пределах SLA; 2 — превышение SLA (любая допустимая квалификация).
- */
 export const candidateTier = (reqCat: CategoryCode, workerCat: CategoryCode, arrivalMin: number, slaLimit: number): number => {
   if (arrivalMin > slaLimit) return 2;
   return reqCat === workerCat ? 0 : 1;
 };
 
-/** Ключ сравнения кандидатов: уровень, затем ETA */
 export const candidateKey = (reqCat: CategoryCode, workerCat: CategoryCode, arrivalMin: number, slaLimit: number): number =>
   candidateTier(reqCat, workerCat, arrivalMin, slaLimit) * TIER_GAP + arrivalMin;
 
-/** Результат проверки назначения «не дольше любого другого доступного» */
 export interface ChoiceAudit {
   ok: boolean;
-  /** ETA выбранного сотрудника */
+
   chosenEta: number;
-  /** ETA лучшего доступного кандидата по правилу уровней */
+
   bestEta: number;
-  /** Имя лучшего доступного кандидата */
+
   bestWorkerName?: string;
-  /** Сколько доступных кандидатов допустимой квалификации было рассмотрено */
+
   candidates: number;
 }
 
-/**
- * Проверяет назначение одиночного слота: выбранный кандидат должен иметь минимальный
- * ключ (уровень, ETA) среди всех доступных допустимых кандидатов.
- */
 export function auditChoice(
   reqCat: CategoryCode,
   slaLimit: number,
@@ -124,42 +72,34 @@ export function auditChoice(
   };
 }
 
-/** Контекст входных данных для расчета плана диспетчеризации */
 export interface DispatcherContext {
-  /** Все текущие задачи симуляции (QUEUED, DISPATCHED, WORKING) */
+
   tasks: OtoTask[];
-  /** Полный список сотрудников смены */
+
   workers: Worker[];
-  /** Карта стоянок перрона по ID */
+
   standById: Map<string, Stand>;
-  /** Функция расчета ETA и путевых точек для конкретного инженера и стоянки */
-  calculateEta: (w: Worker, stand: Stand) => TaskCrewMember;
-  /** Функция поиска ближайшего инженера для baseline оценки */
+
+  calculateEta: (w: Worker, stand: Stand, customElements?: AirportElement[], customConnections?: AirportConnection[], requiredVehicle?: VehicleKind) => TaskCrewMember;
+
   findNaiveNearest: (catCode: CategoryCode, stand: Stand, workers: Worker[], busyIds?: Set<string>) => TaskCrewMember | null;
 }
 
-/** Результат вычисления диспетчерского плана */
 export interface DispatcherOutput {
-  /** Задачи, получившие назначения */
+
   dispatchedTasks: Record<string, OtoTask>;
-  /** Сотрудники, получившие новые назначения */
+
   dispatchedWorkers: Record<string, Worker>;
-  /** Статистические записи диспетчеризации для аналитики ROI */
+
   stats: DispatchStat[];
-  /** Оповещения для оператора */
+
   notifications: string[];
-  /** Причины ожидания для неназначенных задач (Explainable AI) */
+
   waitingReasons: Record<string, string>;
-  /** Флаг наличия изменений в плане */
+
   changed: boolean;
 }
 
-/**
- * SLA-ориентированная сортировка очереди задач:
- * Задачи с наивысшим приоритетом (AOG) идут первыми.
- * Далее задачи ранжируются по запасу времени (slack = оставшееся время до нарушения SLA 15 мин
- * минус минимально достижимый ETA прибытия). Задачи с угрозой срыва SLA обслуживаются первыми.
- */
 export function sortQueuedBySla(
   taskList: OtoTask[],
   workerIdx: Map<string, Worker>,
@@ -198,7 +138,6 @@ export function sortQueuedBySla(
   return scored.sort((a, b) => a.score - b.score).map(s => s.q);
 }
 
-// Pace: traverse the pixel path in EXACTLY the displayed ETA (sim-seconds)
 export function pathSpeedFor(member: TaskCrewMember): number {
   let totalPct = 0;
   for (let i = 0; i < member.waypoints.length - 1; i++) {
@@ -211,34 +150,22 @@ export function pathSpeedFor(member: TaskCrewMember): number {
   return Math.max(0.01, totalPct / etaSimSec);
 }
 
-// GLOBAL optimal matching: build a (task × worker) cost matrix where cost = ETA
-// + fair-share penalty + zone guard + SLA-penalty − priority bonus, then solve
-// the assignment with the Hungarian algorithm (O(n^3)). No free engineer idles
-// while a matching queued call exists, the nearest engineer is never drained by
-// a series, and AOG/URGENT calls win scarce workers. Lookahead: an engineer
-// finishing maintenance counts as an almost-available candidate column; if they
-// win, the call is reserved to them instead of dragging a distant worker across.
 export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
   const { tasks, workers, standById, calculateEta, findNaiveNearest } = ctx;
 
   const queuedAll = tasks.filter(t => t.status === 'QUEUED');
 
-  // Batched mutations applied once after the loops
   const dispatchedTasks: Record<string, OtoTask> = {};
   const dispatchedWorkers: Record<string, Worker> = {};
   const newStats: DispatchStat[] = [];
   const notifications: string[] = [];
+  const waitingReasons: Record<string, string> = {};
 
-  // Naive ("manual") dispatcher ETA per task: the straight-line nearest free
-  // engineer, computed at dispatch time. Lets the ROI widget show a LIVE
-  // system-vs-manual comparison instead of a hardcoded baseline.
   const naiveEtaByTask: Record<string, number> = {};
 
-  // O(1) index over workers
   const workerById = new Map<string, Worker>();
   for (const w of workers) workerById.set(w.id, w);
 
-  // Incremental busy-set + per-worker active load built once
   const busy = new Set<string>();
   const load: Record<string, number> = {};
   for (const t of tasks) {
@@ -250,13 +177,12 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     }
   }
 
-  // Fast memoized ETA cache for this dispatch cycle (avoids thousands of redundant Dijkstra paths)
   const etaMemo = new Map<string, TaskCrewMember>();
-  const fastCalculateEta = (w: Worker, stand: Stand): TaskCrewMember => {
-    const key = `${w.id}_${stand.id}_${Math.round(w.x * 10)}_${Math.round(w.y * 10)}`;
+  const fastCalculateEta = (w: Worker, stand: Stand, reqVeh?: VehicleKind): TaskCrewMember => {
+    const key = `${w.id}_${stand.id}_${Math.round(w.x * 10)}_${Math.round(w.y * 10)}_${reqVeh || ''}`;
     let cached = etaMemo.get(key);
     if (!cached) {
-      cached = calculateEta(w, stand);
+      cached = calculateEta(w, stand, undefined, undefined, reqVeh);
       etaMemo.set(key, cached);
     }
     return cached;
@@ -265,18 +191,20 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
   // Фиксация назначения сотрудника. Если маршрут идет через автопарк, машина
   // списывается из общего пула; если последнюю машину уже забрали в этом же
   // цикле — маршрут пересчитывается с актуальным состоянием пула.
-  const commitWorker = (w: Worker, member: TaskCrewMember, stand: Stand, taskId: string): TaskCrewMember => {
+  const commitWorker = (w: Worker, member: TaskCrewMember, stand: Stand, taskId: string, reqVeh?: VehicleKind): TaskCrewMember => {
     let final = member;
     let vehicle = w.vehicle;
     let borrowedVehicleFrom = w.borrowedVehicleFrom;
+    let borrowedVehicleKind = w.borrowedVehicleKind;
     if (member.viaParkingId) {
-      if (!takeVehicle(member.viaParkingId)) {
-        final = calculateEta(w, stand);
-        if (final.viaParkingId && !takeVehicle(final.viaParkingId)) final = { ...final, viaParkingId: undefined };
+      if (!takeVehicle(member.viaParkingId, reqVeh)) {
+        final = calculateEta(w, stand, undefined, undefined, reqVeh);
+        if (final.viaParkingId && !takeVehicle(final.viaParkingId, reqVeh)) final = { ...final, viaParkingId: undefined };
       }
       if (final.viaParkingId) {
         vehicle = 'APRON_VEHICLE';
         borrowedVehicleFrom = final.viaParkingId;
+        borrowedVehicleKind = reqVeh;
       }
       etaMemo.clear(); // пул изменился — кэш ETA для пеших больше не актуален
     }
@@ -284,6 +212,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       ...w,
       vehicle,
       borrowedVehicleFrom,
+      borrowedVehicleKind,
       status: 'IN_TRANSIT' as WorkerStatus,
       currentTaskId: taskId,
       pathWaypoints: final.waypoints,
@@ -405,7 +334,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       busy.add(w.id);
       load[w.id] = (load[w.id] || 0) + 1;
       // Маршрут и ETA пересчитываются на текущий момент (сотрудник мог сдвинуться)
-      return commitWorker(w, fastCalculateEta(w, targetStand), targetStand, qTask.id);
+      return commitWorker(w, fastCalculateEta(w, targetStand, qTask.requiredVehicle), targetStand, qTask.id, qTask.requiredVehicle);
     });
 
     const maxEtaMinutes = Math.max(...freshMembers.map(m => m.etaMinutes));
@@ -444,7 +373,30 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
   //    maintenance).
   // Cost = ETA × over-qualification + fatigue (rotation fairness) + zone guard
   // + active-load (lookahead) + SLA penalty − priority bonus (see costOf).
-  const autoTasks = ordered.filter(t => t.crew.length === 0);
+  // Проверка наличия требуемого спецтранспорта: если его нигде нет, вызов получает пометку NO_VEHICLE
+  for (const q of queuedAll) {
+    if (q.requiredVehicle && !hasParkingsWithVehicleKind(q.requiredVehicle)) {
+      q.noVehicle = true;
+      const vLabel = VEHICLE_KIND_LABELS[q.requiredVehicle] || q.requiredVehicle;
+      q.escalation = buildEscalation({
+        slaLimitMinutes: q.slaLimitMinutes,
+        bestEtaMinutes: null,
+        busyQualified: 0,
+        notQualified: 0,
+        noVehicle: true,
+        vehicleLabel: vLabel
+      }) ?? undefined;
+      waitingReasons[q.id] = `В автопарках нет свободного спецтранспорта (${vLabel}).`;
+      dispatchedTasks[q.id] = {
+        ...q,
+        noVehicle: true,
+        escalation: q.escalation,
+        waitingReason: waitingReasons[q.id]
+      };
+    }
+  }
+
+  const autoTasks = ordered.filter(t => t.crew.length === 0 && !(t.requiredVehicle && !hasParkingsWithVehicleKind(t.requiredVehicle)));
   if (autoTasks.length > 0) {
     const freeByBase = new Map<string, number>();
     for (const w of workers) {
@@ -529,7 +481,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
         for (let ci = 0; ci < candidates.length; ci++) {
           const { w, delay } = candidates[ci];
           if (!stand || !canServe(w, q.categoryCode, stand.aircraftType)) { row.push(INF); continue; }
-          const member = fastCalculateEta(w, stand);
+          const member = fastCalculateEta(w, stand, q.requiredVehicle);
           etaCache[ti][ci] = member;
           row.push(hasUsableRoute(member)
             ? costOf(delay + member.etaMinutes, w, q, delay, q.categoryCode, matrixTasks.length)
@@ -596,7 +548,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
         for (const w of freePool) {
           if (usedIds.has(w.id)) continue;
           if (!canServe(w, cat, stand.aircraftType)) continue;
-          const m = fastCalculateEta(w, stand);
+          const m = fastCalculateEta(w, stand, q.requiredVehicle);
           if (!hasUsableRoute(m)) continue;
           const eff = candidateKey(cat, w.categoryCode, m.etaMinutes, q.slaLimitMinutes);
           if (!best || eff < best.eff) best = { w, member: m, eff };
@@ -1041,7 +993,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
   // B1"), so the demo shows the intelligence instead of a silent queue. Also
   // attach the naive (manual) dispatcher ETA to each dispatched task for the
   // live system-vs-manual ROI comparison.
-  const waitingReasons: Record<string, string> = {};
+  // waitingReasons declared above
   const freeAfter: Worker[] = [];
   for (const w of workerById.values()) {
     if ((w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING') && !busy.has(w.id)) {

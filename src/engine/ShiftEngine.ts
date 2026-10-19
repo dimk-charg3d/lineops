@@ -56,6 +56,8 @@ import { canMoveWorker } from '../utils/workerStatus';
 import { WEATHER_PROFILES } from '../core/weather';
 import { diffCrewNotifications, applyAutoAck, DECLINE_COOLDOWN_SEC } from '../services/crewNotifications';
 import { Courier, DEFAULT_COURIERS, PART_PICKUP_MIN, SVO_PARTS_STORE_LABEL, partForTask, planPartLogistics, spawnCouriers, speedForPath } from '../services/partsLogistics';
+import { buildCallTask } from '../services/callFactory';
+import type { VehicleKind } from '../types';
 import { calculateDriveVia, calculateWorkerViaPointEta, vertexCoord } from '../services/dijkstra';
 import { partNoteFor } from '../services/crewNotifications';
 
@@ -170,6 +172,7 @@ const ZERO_ROI: RoiMetrics = { completedCount: 0, systemEtaSumMinutes: 0, intuit
 
 export const SCENARIO_NAMES: Record<string, string> = {
   standard: 'Обычный вызов',
+  faultSpecialVehicle: 'Спецтехника по неисправности',
   part: 'Деталь со склада',
   shuttles: 'Шаттлов меньше, чем заявок',
   aogSilent: 'AOG без ответа',
@@ -726,10 +729,10 @@ export class ShiftEngine {
     if (becameFree) this.reconsiderViaPlans();
   }
 
-  private calculateEta = (w: Worker, s: Stand): TaskCrewMember =>
+  private calculateEta = (w: Worker, s: Stand, elements?: AirportElement[], connections?: AirportConnection[], reqVeh?: VehicleKind): TaskCrewMember =>
     this.isCustomMode
-      ? calculateModularWorkerEta(w, s, this.customElements, this.customConnections)
-      : calculateWorkerToStandEta(w, s);
+      ? calculateModularWorkerEta(w, s, this.customElements, this.customConnections, reqVeh)
+      : calculateWorkerToStandEta(w, s, undefined, undefined, reqVeh);
 
   /** «Интуитивный» диспетчер одинаков для обоих режимов: выбор по прямой, ETA — по дорогам */
   private findNaiveNearest = (cat: CategoryCode, s: Stand, wrks: Worker[], busy?: Set<string>) =>
@@ -917,9 +920,10 @@ export class ShiftEngine {
       if (w.id !== workerId) return freed;
       // Отказавшийся ещё не трогался с места: машина из пула возвращается на автопарк
       if (w.borrowedVehicleFrom) {
-        returnVehicle(w.borrowedVehicleFrom);
+        returnVehicle(w.borrowedVehicleFrom, w.borrowedVehicleKind);
         freed.vehicle = 'WALK';
         freed.borrowedVehicleFrom = undefined;
+        freed.borrowedVehicleKind = undefined;
       }
       freed.unavailableUntilSimSec = now + DECLINE_COOLDOWN_SEC;
       freed.dispatchedCount = Math.max(0, (w.dispatchedCount || 1) - 1);
@@ -1059,7 +1063,7 @@ export class ShiftEngine {
 
     const now = this.simClockSec;
     // Отказавшийся останавливается там, где он есть; машину из пула возвращает
-    if (decliner.borrowedVehicleFrom) returnVehicle(decliner.borrowedVehicleFrom);
+    if (decliner.borrowedVehicleFrom) returnVehicle(decliner.borrowedVehicleFrom, decliner.borrowedVehicleKind);
     let m = best.m;
     let vehicle = best.w.vehicle;
     let borrowedVehicleFrom = best.w.borrowedVehicleFrom;
@@ -1261,7 +1265,7 @@ export class ShiftEngine {
       if (!w.borrowedVehicleFrom || !prev || prev.status !== 'RETURNING_TO_BASE' || w.status !== 'FREE_STATIONARY') continue;
       const parking = pool.find(p => p.id === w.borrowedVehicleFrom);
       if (!parking || Math.hypot(parking.x - w.x, parking.y - w.y) > 3) continue;
-      returnVehicle(parking.id);
+      returnVehicle(parking.id, w.borrowedVehicleKind);
       nextWorkers[i] = {
         ...w,
         vehicle: 'WALK',
@@ -1733,6 +1737,19 @@ export class ShiftEngine {
     }
 
     switch (scenarioId) {
+      case 'faultSpecialVehicle': {
+        const stand = this.standById.get(standAt(3, 'STAND_E38')) || this.activeStands[0];
+        const task = buildCallTask({
+          id: `TASK-${Date.now().toString().slice(-4)}`,
+          stand,
+          faultId: 'fault_chip_detector'
+        });
+        if (task) {
+          this.submitTask(task);
+          this.toast(`Сценарий «Спецтехника по неисправности»: вызов на стоянку ${stand.label} с тележкой бороскопа`);
+        }
+        break;
+      }
       case 'standard': {
         this.deficitActive = false;
         this.resetShiftToOptimal(false);

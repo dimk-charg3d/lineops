@@ -186,6 +186,27 @@ export type WorkerStatus =
 export type VehicleType = 'PEDESTRIAN' | 'APRON_VEHICLE' | 'SHUTTLE' | 'WALK';
 
 /**
+ * 6 регламентных специализаций инженеров линейной станции ТОиР
+ */
+export type EngineerSpecialization =
+  | 'инспектор целостности и герметичности'
+  | 'авиатехник'
+  | 'заправка топливо/масло/кислород'
+  | 'обработка замечаний экипажа'
+  | 'техник по двигателям'
+  | 'инженер по авионике';
+
+/**
+ * Типы аэродромного спецтранспорта и мобильных агрегатов
+ */
+export type VehicleKind =
+  | 'FUEL_TRUCK'
+  | 'OIL_TRUCK'
+  | 'LIFT'
+  | 'AVIONICS_TEST_SET'
+  | 'BORESCOPE_CART';
+
+/**
  * Модель сотрудника инженерно-технического персонала (ИТП) ОТО
  */
 export interface Worker {
@@ -229,6 +250,8 @@ export interface Worker {
   isEmergency?: boolean;
   /** Автопарк, с которого взят спецавтомобиль из общего пула (вернуть после работ) */
   borrowedVehicleFrom?: string;
+  /** Тип спецтранспорта, взятого из автопарка */
+  borrowedVehicleKind?: VehicleKind;
   /** Уведомление о вызове отправлено, сотрудник еще не подтвердил — движение не начато */
   awaitingAck?: boolean;
   /** Сотрудник отказался от вызова и недоступен для назначений до этого момента (сим-секунды) */
@@ -304,6 +327,8 @@ export interface TaskCrewMember {
   waypoints: { x: number; y: number }[];
   /** Автопарк, где пеший сотрудник берет спецавтомобиль по пути к ВС */
   viaParkingId?: string;
+  /** Тип спецтранспорта, взятого из автопарка */
+  borrowedVehicleKind?: VehicleKind;
   /** Отметка о фактическом прибытии на место стоянки */
   hasArrived?: boolean;
 }
@@ -372,6 +397,14 @@ export interface OtoTask {
   categoryLabel: string;
   /** Наименование дефекта по главе ATA (например, "ATA 32: Отказ датчика выпуска шасси") */
   defectLabel?: string;
+  /** Идентификатор неисправности из каталога */
+  faultId?: string;
+  /** Специализация инженера по каталогу */
+  specialization?: EngineerSpecialization;
+  /** Требуемый тип спецтранспорта */
+  requiredVehicle?: VehicleKind;
+  /** Флаг отсутствия требуемого спецтранспорта в автопарках */
+  noVehicle?: boolean;
   /** Приоритет заявки: AOG, URGENT или ROUTINE */
   priority: TaskPriority;
   /** Текущий статус заявки */

@@ -1,37 +1,14 @@
-/**
- * ============================================================================
- * МОЖНО ЛИ ПОСЛАТЬ ЭТОГО ЧЕЛОВЕКА НА ЭТОТ БОРТ (QUALIFICATION)
- * ----------------------------------------------------------------------------
- * Все места, где решается, годится ли сотрудник для вызова, спрашивают
- * отсюда: `canServe` — да/нет, `evaluateWorker` — да/нет с причиной отказа.
- *
- * Сотрудник не годится, если хоть одно из трёх не так:
- *   - слот бригады требует B1, а у него B2 (или наоборот); слот Cat A
- *     закрывает любой — техник A, B1 или B2;
- *   - в его отметках нет типа ВС, который стоит на этой стоянке;
- *   - отметка на этот тип просрочена к моменту вызова.
- *
- * Допуск на тип и срок — необязательны: у сотрудника без `ratings` нет ограничений
- * по типам ВС. Это сохраняет совместимость с прежними данными и тестами.
- *
- * Модуль не зависит от React и не знает о симуляции.
- * ============================================================================
- */
-
 import type { CategoryCode, Worker } from '../types/index';
 
-/** Допуск сотрудника на группу типов ВС с общим сроком действия отметки */
 export interface AircraftRating {
-  /** Точные названия типов ВС, на которые есть допуск (как в `Stand.aircraftType`) */
+
   aircraftTypes: string[];
-  /** Дата окончания действия отметки, ISO (YYYY-MM-DD), включительно */
+
   validUntil: string;
 }
 
-/** Условная «сегодняшняя» дата симуляции: нужна для воспроизводимости тестов и отчётов */
 export const SIM_TODAY = '2026-10-12';
 
-/** Подкатегория типа ВС по ФАП-147 (упрощённо) */
 export type AircraftGroup = 'NARROW' | 'WIDE' | 'REGIONAL';
 
 export const AIRCRAFT_GROUP_LABEL: Record<AircraftGroup, string> = {
@@ -40,7 +17,6 @@ export const AIRCRAFT_GROUP_LABEL: Record<AircraftGroup, string> = {
   REGIONAL: 'региональные'
 };
 
-/** Типы ВС, встречающиеся на схемах (SVO и шаблоны полигона), по группам */
 export const AIRCRAFT_TYPES_BY_GROUP: Record<AircraftGroup, string[]> = {
   NARROW: ['Airbus A320-200', 'Airbus A320neo', 'Airbus A321-200', 'Airbus A321neo', 'Boeing 737-800'],
   WIDE: ['Boeing 777-300ER', 'Airbus A330-300', 'Airbus A350-900'],
@@ -52,41 +28,30 @@ for (const group of Object.keys(AIRCRAFT_TYPES_BY_GROUP) as AircraftGroup[]) {
   for (const type of AIRCRAFT_TYPES_BY_GROUP[group]) GROUP_BY_TYPE[type] = group;
 }
 
-/** Группа типа ВС; null для неизвестного типа (тогда допуск по типу не применяется) */
 export function aircraftGroupOf(aircraftType: string | undefined): AircraftGroup | null {
   if (!aircraftType) return null;
   return GROUP_BY_TYPE[aircraftType] ?? null;
 }
 
-/** Код причины отказа в допуске */
 export type DenialCode = 'WRONG_CATEGORY' | 'NO_TYPE_RATING' | 'EXPIRED';
 
 export type QualificationVerdict =
   | { ok: true }
   | { ok: false; code: DenialCode; reason: string };
 
-/**
- * Категория слота: B1 и B2 строго разделены (механик B1 не работает с авионикой B2),
- * на слот линейного техника Cat A допускается любой специалист.
- */
 export function categoryAllows(required: CategoryCode, workerCat: CategoryCode): boolean {
   return required === workerCat || required === 'A';
 }
 
 export interface ServeRequest {
-  /** Категория слота */
+
   cat: CategoryCode;
-  /** Тип ВС на стоянке; пусто — проверка по типу не применяется */
+
   aircraftType?: string;
-  /** Дата вызова ISO; по умолчанию `SIM_TODAY` */
+
   onDate?: string;
 }
 
-/**
- * Полная проверка допуска с причиной отказа.
- * Из нескольких неудач выбирается самая «близкая»: так диспетчер видит, что сотрудник
- * почти подходил (просрочка), а не просто «не подходит».
- */
 export function evaluateWorker(worker: Pick<Worker, 'categoryCode' | 'ratings'>, req: ServeRequest): QualificationVerdict {
   if (!categoryAllows(req.cat, worker.categoryCode)) {
     return { ok: false, code: 'WRONG_CATEGORY', reason: `нет отметки ${req.cat}` };
