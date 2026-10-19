@@ -1,26 +1,13 @@
-/**
- * ============================================================================
- * ПОГОДА НА ПЕРРОНЕ (WEATHER)
- * ----------------------------------------------------------------------------
- * Погода меняет не картинку, а время: скорость пешком и на машине, скорость в
- * тоннеле и длительность работ у борта. Значения — допущения команды на основе
- * здравого смысла перронных работ; их должна подтвердить авиакомпания
- * хронометражем.
- *
- * Режим можно выбрать вручную или взять из реальной сводки METAR аэродрома
- * (UUEE — Шереметьево): parseMetarWeather переводит сводку в режим.
- * ============================================================================
- */
 import type { WeatherMode } from '../types/index';
 
 export interface WeatherProfile {
   label: string;
-  /** Кратко для подсказки: что меняется */
+
   effect: string;
   pedestrianKmH: number;
   vehicleKmH: number;
   tunnelVehicleKmH: number;
-  /** Во сколько раз дольше работы у борта */
+
   workFactor: number;
 }
 
@@ -37,27 +24,23 @@ export const WEATHER_ORDER: WeatherMode[] = ['CLEAR', 'RAIN', 'BLIZZARD', 'ICE',
 
 export interface MetarWeather {
   mode: WeatherMode;
-  /** Почему выбран режим — человеческим языком */
+
   reason: string;
   tempC: number | null;
   visibilityM: number | null;
-  /** Явления погоды из сводки: -RA, SN, FZFG… */
+
   phenomena: string[];
 }
 
-/**
- * Режим погоды по сводке METAR. Приоритет — то, что сильнее всего замедляет
- * работу на перроне: гололёд → снег → туман → дождь → ясно.
- */
 export function parseMetarWeather(raw: string): MetarWeather {
   const tokens = raw.trim().split(/\s+/);
-  // Температура: 08/07, M02/M05
+
   const tempTok = tokens.find(t => /^M?\d{2}\/(M?\d{2})?$/.test(t));
   const tempC = tempTok ? (tempTok.startsWith('M') ? -1 : 1) * parseInt(tempTok.replace(/^M/, '').slice(0, 2), 10) : null;
-  // Видимость в метрах: 9999, 0800; CAVOK — более 10 км
+
   const visTok = tokens.find((t, i) => i > 2 && /^\d{4}$/.test(t));
   const visibilityM = tokens.includes('CAVOK') ? 10000 : visTok ? parseInt(visTok, 10) : null;
-  // Явления: интенсивность/близость + дескриптор + осадки/помехи видимости
+
   const wxRe = /^(\+|-|VC)?(MI|BC|PR|DR|BL|SH|TS|FZ)?(DZ|RA|SN|SG|IC|PL|GR|GS|UP|BR|FG|FU|VA|DU|SA|HZ|PO|SQ|FC|SS|DS)+$/;
   const phenomena = tokens.filter(t => wxRe.test(t) && !/^RE/.test(t));
   const has = (re: RegExp) => phenomena.some(p => re.test(p));
