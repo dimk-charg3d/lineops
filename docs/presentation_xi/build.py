@@ -129,7 +129,8 @@ m_bad = re.search(r'Недопустимых назначений \(по доп�
 LOAD = re.findall(r'^\| (.+?\d+ заявок?) \| 100 \| \*\*([\d.]+)\*\* \| ([\d.]+) \| ([\d.]+) \| ([\d.]+)% / ([\d.]+)% / ([\d.]+)% \|', REPORT, re.M)
 assert len(LOAD) == 4, LOAD
 def ru(v): return str(v).replace('.', ',')
-TESTS_N = int(re.search(r'Tests\s+(\d+) passed', open(os.path.join(HERE, 'tests.txt')).read()).group(1))
+TESTS_N = int(re.search(r'Tests\s+.*?\((\d+)\)', open(os.path.join(HERE, 'tests.txt')).read()).group(1))  # всего, включая пропущенный без PostgreSQL
+TESTS_W = 'тест' if TESTS_N % 10 == 1 and TESTS_N % 100 != 11 else 'теста' if 2 <= TESTS_N % 10 <= 4 and not 12 <= TESTS_N % 100 <= 14 else 'тестов'
 COMMITS = int(subprocess.check_output(['git', '-C', REPO, 'rev-list', '--count', 'HEAD']).decode())
 FIRST = subprocess.check_output(['git', '-C', REPO, 'log', '--reverse', '--format=%ad', '--date=short']).decode().split()[0]
 print('ETA', ETA_INT, ETA_LO, '| faster', FASTER, SAME, SLOWER, '| bad', BAD, BADN, '| max ms', MAXMS, '| tests', TESTS_N, '| commits', COMMITS, FIRST)
@@ -403,9 +404,9 @@ D.slide('paper', 'проверка', 'контрольные тесты', IMG('a
 """ + journal() + f"""
 {T(1230, 120, 'число автотестов с 22.08', 24)}
 """ + growth_chart() + f"""
-{T(1230, 540, str(TESTS_N), 96, cls='w')}{T(1230, 650, 'автотестов', 24)}
+{T(1230, 540, str(TESTS_N), 96, cls='w')}{T(1230, 650, 'авто' + TESTS_W, 24)}
 {T(1500, 540, f'{len(SCEN)}/{len(SCEN)}', 96, cls='w')}{T(1500, 650, 'сценариев', 24)}
-{P('≤ 35 мс', 'pa', 64, 1230, 730)}{T(1230, 815, 'расчёт, очередь 200 заявок<br>регламент &lt; 10 с', 22, extra='line-height:1.3')}
+{P('≤ 60 мс', 'pa', 64, 1230, 730)}{T(1230, 815, 'расчёт, очередь 200 заявок<br>регламент &lt; 10 с', 22, extra='line-height:1.3')}
 {GB('npm run report: сценарии на реальном ядре computeDispatchPlan, seed 20260930. Рост числа тестов — по коммитам: vitest на каждой версии.')}
 """)
 
@@ -506,7 +507,7 @@ D.slide('tint', 'приложение', 'стек и архитектура', f"
 {BOX(1320, 170, 460, 610, 'ядро · чистый TS', ['computeDispatchPlan', 'венгерский алгоритм', 'Дейкстра по графу SVO', 'допуски: категория, тип ВС, срок', 'эскалация · готовность перрона', 'без React и побочных эффектов: тот же код в браузере и на сервере'], 'pk')}
 {ARROWS(['M610 270 H730', 'M610 495 H730', 'M610 695 H730', 'M1200 475 H1320'], INK)}
 {T(618, 236, 'WS', 22, cls='mut')}{T(618, 460, 'WS', 22, cls='mut')}{T(618, 660, 'WS', 22, cls='mut')}
-{P('Docker', 'pk', 26, 140, 830)}{P('CI → GHCR', 'pk', 26, 300, 830)}{P('nginx', 'pk', 26, 500, 830)}{P(f'{TESTS_N} тестов · Vitest', 'pa', 26, 640, 830)}{P('≈29,5 тыс. строк TS', 'pa', 26, 990, 830)}{P(f'{COMMITS} коммитов с {FIRST[8:]}.{FIRST[5:7]}', 'po', 26, 1310, 830)}
+{P('Docker', 'pk', 26, 140, 830)}{P('CI → GHCR', 'pk', 26, 300, 830)}{P('nginx', 'pk', 26, 500, 830)}{P(f'{TESTS_N} {TESTS_W} · Vitest', 'pa', 26, 640, 830)}{P('≈27,8 тыс. строк TS', 'pa', 26, 990, 830)}{P(f'{COMMITS} коммитов с {FIRST[8:]}.{FIRST[5:7]}', 'po', 26, 1310, 830)}
 {GB('Одно ядро в двух местах: без сервера смена идёт во вкладке (демо), с сервером он единственный источник истины. Граница: восстановление — с последнего снимка, до 10 с движения теряется.')}
 """, no='A1')
 
@@ -596,7 +597,7 @@ def HEATMAP(x0, y0, cell=22, gap=5):
         d += dt.timedelta(days=1)
     return SVG(o), (w + 1) * (cell + gap)
 hm, hmw = HEATMAP(140, 200)
-STAGES = [('git push', 'pw'), (f'{TESTS_N} тестов', 'po'), ('образы web + api', 'po'), ('GHCR', 'po'), ('charg3d.ru', 'pa'), ('/healthz ✓', 'pa')]
+STAGES = [('git push', 'pw'), (f'{TESTS_N} {TESTS_W}', 'po'), ('образы web + api', 'po'), ('GHCR', 'po'), ('charg3d.ru', 'pa'), ('/healthz ✓', 'pa')]
 SW = [127, 157, 245, 69, 157, 162]; SX = [140]
 for w in SW[:-1]: SX.append(SX[-1] + w + 50)
 D.slide('night', 'запуск', 'git · CI/CD', IMG('assets/art_astronaut.png', 1380, 90, 470, None, 'opacity:.95') + hm + f"""

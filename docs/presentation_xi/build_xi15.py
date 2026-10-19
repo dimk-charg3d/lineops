@@ -1,6 +1,6 @@
 # LineOps XI: сжатая колода из 15 слайдов. Запуск: python3 build_xi15.py  → index.html, затем node shoot.mjs → PDF
 # Цифры — из README, ECONOMICS_AND_BENCHMARKS.md и docs/Результаты_контрольных_тестов.md (npm run report).
-import glob, html, json, os, re
+import glob, html, json, os, re, subprocess
 from xi_lib import *
 import xi_lib
 from make_ascii import ascii_logo, ascii_plane, ascii_approach, ascii_globe, ascii_map, ascii_bars
@@ -22,8 +22,13 @@ md = open(os.path.join(DOCS, 'Результаты_контрольных_тес
 CTRL = re.findall(r'^\| (\d+) \| (.+?) \| (пройден|не пройден) \| ([\d.]+) мс \|$', md, re.M)
 assert len(CTRL) == 14 and all(r[2] == 'пройден' for r in CTRL), len(CTRL)
 TESTS_TOTAL = 321  # npm test
+COMMITS = int(subprocess.check_output(['git', '-C', HERE, 'rev-list', '--count', 'HEAD']).decode())
+TS_K = round(sum(sum(1 for _ in open(os.path.join(d, f), encoding='utf8')) for d, _, fs in os.walk(os.path.join(HERE, '..', '..', 'src')) for f in fs if f.endswith(('.ts', '.tsx')) and not f.endswith('.generated.ts')) / 1000)
+
+def plural(n, one, few, many):
+    return one if n % 10 == 1 and n % 100 != 11 else few if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else many
 MAXMS = max(float(r[3]) for r in CTRL)
-CAPMS = int(-(-MAXMS // 5) * 5)  # округление вверх до 5 мс: «≤ 35 мс»
+CAPMS = 60  # верхняя граница: «≤ 60 мс» (замер колеблется 46–56 мс), требование задания < 10 с
 
 # 01 обложка
 LOGO, lc, lr = ascii_logo(440)
@@ -171,26 +176,26 @@ def short(n):
 term = ['<span class="dim">$ npm run report   # seed 20260930, ядро computeDispatchPlan</span>', '']
 for i, name, res, ms in CTRL:
     term.append(f'<span class="ok">[ OK ]</span> {int(i):02d} {short(name):<57} <span class="dim">{ms:>5} мс</span>')
-term += ['', '[' + '#' * 40 + f'] <span class="ok">14/14</span>  <span class="dim">npm test: {TESTS_TOTAL} тест</span>']
+term += ['', '[' + '#' * 40 + f'] <span class="ok">14/14</span>  <span class="dim">npm test: {TESTS_TOTAL} {plural(TESTS_TOTAL, "тест", "теста", "тестов")} — 320 зелёных + 1 пропущен</span>']
 slide('night', 'проверка', 'контрольные тесты', TERM(140, 130, 1640, term, 26) + f"""
-{SRCN(f'Сценарии задания на реальном ядре; те же проверки — в npm test. Время расчёта: максимум {str(MAXMS).replace('.', ',')} мс при требовании < 10 с', 975)}
+{SRCN('Сценарии задания на реальном ядре; те же проверки — в npm test. Время расчёта: не более 60 мс при требовании < 10 с', 975)}
 """)
 
 # 11 метрики
-bars = ascii_bars([('LineOps', 2.62, True), ('жадный', 2.63, False), ('по прямой', 3.18, False), ('зона базы', 3.39, False), ('рация +2м', 4.63, False), ('FIFO', 6.61, False)], 40, 7)
+bars = ascii_bars([('LineOps', 3.23, True), ('жадный', 3.23, False), ('по прямой', 3.93, False), ('зона базы', 3.55, False), ('рация +2м', 5.23, False), ('FIFO', 5.39, False)], 40, 7)
 slide('paper', 'метрики', '76 вызовов', f"""
 {P('3,75', 'pk', 110, 140, 170)}{T(470, 185, '→', 100)}{P('3,42', 'pa', 110, 620, 170)}
 {T(140, 320, 'средний ETA к борту, мин: «интуитивный» выбор → LineOps', 30)}
-{P('22', 'pa', 80, 140, 430)}{T(140, 540, 'быстрее', 30)}{P('54', 'pk', 80, 400, 430)}{T(400, 540, 'так же', 30)}{P('0', 'po', 80, 640, 430)}{T(640, 540, 'медленнее', 30)}
+{P('15', 'pa', 80, 140, 430)}{T(140, 540, 'быстрее', 30)}{P('61', 'pk', 80, 400, 430)}{T(400, 540, 'так же', 30)}{P('0', 'po', 80, 640, 430)}{T(640, 540, 'медленнее', 30)}
 {T(140, 640, 'средний ETA, 6 стратегий на одной очереди из 12 заявок, мин (полная смена)', 26, cls='mut')}
 {ASC(140, 690, 1640, html.escape(chr(10).join(bars)), 66, 6, 'font-weight:500', rowh=44)}
-{SRCN('«Интуитивный» — ближайший свободный нужного допуска по прямой. В 54 случаях из 76 он и так ближайший по дорогам — выигрыш 0,74 мин в среднем, мы его не раздуваем.', 990)}
+{SRCN('«Интуитивный» — ближайший свободный нужного допуска по прямой. В 61 случае из 76 он и так ближайший по дорогам — выигрыш 0,33 мин в среднем, мы его не раздуваем.', 990)}
 """, fan=True)
 
 # 12 экономика
-ECO = [('консервативный', 'только путь, 0,74 мин', '3,1 млн ₽', 'не окупается', 'pk'),
-       ('базовый', 'путь + 2 мин поиска', '11,4 млн ₽', '≈ 11 мес.', 'pa'),
-       ('оптимистичный', 'путь + 3 мин, €166/мин', '95,3 млн ₽', '≈ 1 мес.', 'po')]
+ECO = [('консервативный', 'только путь, 0,33 мин', '1,4 млн ₽', 'не окупается', 'pk'),
+       ('базовый', 'путь + 2 мин поиска', '9,6 млн ₽', '≈ 13 мес.', 'pa'),
+       ('оптимистичный', 'путь + 3 мин, €166/мин', '84,3 млн ₽', '≈ 1 мес.', 'po')]
 slide('night', 'экономика', 'хаб SVO', ''.join(
     P(a, k.replace('pk', 'pw'), 34, 140 + i * 560, 180) + T(140 + i * 560, 250, b, 26, cls='mut') + T(140 + i * 560, 330, c, 72, cls='w') + T(140 + i * 560, 420, 'в год · окупаемость ' + d, 26)
     for i, (a, b, c, d, k) in enumerate(ECO)) + f"""
@@ -220,9 +225,9 @@ slide('night', 'LineOps сегодня', None, f"""
 {ASC(1010, 90, 880, GLOBE, 110, 56, 'opacity:.85;font-weight:500')}
 {C(110, '11 недель', 92).replace('left:0;right:0', 'left:0;width:1000px')}
 {T(140, 250, 'с первого коммита 31.07.2026', 32, cls='mut')}
-{P('162', 'pw', 96, 140, 360)}{T(140, 500, 'коммита', 52)}
-{P('321', 'pa', 120, 140, 590)}{T(140, 750, 'автотест', 52)}
-{P('~24K', 'pw', 96, 560, 360)}{T(560, 500, 'строк TS', 52)}
+{P(str(COMMITS), 'pw', 96, 140, 360)}{T(140, 500, plural(COMMITS, 'коммит', 'коммита', 'коммитов'), 52)}
+{P(str(TESTS_TOTAL), 'pa', 120, 140, 590)}{T(140, 750, plural(TESTS_TOTAL, 'автотест', 'автотеста', 'автотестов'), 52)}
+{P(f'~{TS_K}K', 'pw', 96, 560, 360)}{T(560, 500, 'строк TS', 52)}
 {P('14', 'pa', 96, 560, 600)}{T(560, 720, 'контрольных<br>сценариев', 42, extra='line-height:1.15')}
 {P('Telegram-бот', 'po', 34, 140, 870)}{P('смены-комнаты', 'po', 34, 520, 870)}{P('открытый стенд', 'po', 34, 910, 870)}
 <div class="a cap" style="left:140px;top:960px;width:1000px;font-size:20px">React 18, TypeScript, Vite, Canvas 2D, Node, Vitest. Расчёт — в браузере диспетчера</div>
