@@ -11,7 +11,7 @@
  * ============================================================================
  */
 
-import { DEFECT_TYPES } from '../constants';
+import { DEFECT_TYPES, getFaultById } from '../constants';
 import { WeatherMode, CrewRequirement } from '../types';
 
 export type VoiceAction = (
@@ -20,6 +20,7 @@ export type VoiceAction = (
       standId: string;
       defectId: string;
       defectName: string;
+      faultId?: string;
       priority: 'ROUTINE' | 'URGENT' | 'AOG';
       crewCount?: number;
       teamsCount?: number;
@@ -34,6 +35,7 @@ export type VoiceAction = (
         standId: string;
         defectId: string;
         defectName: string;
+        faultId?: string;
         priority: 'ROUTINE' | 'URGENT' | 'AOG';
         crewCount?: number;
         teamsCount?: number;
@@ -137,16 +139,118 @@ export function extractStandId(text: string, knownStandIds: string[] = []): stri
 }
 
 /** Определение дефекта по ключевым словам; null, если в тексте нет ни одного ключевого слова */
-export function matchDefect(text: string): { defectId: string; defectName: string } | null {
+export function matchDefect(text: string): { defectId: string; defectName: string; faultId?: string } | null {
   const norm = text.toLowerCase();
 
-  // ATA 49: ВСУ / APU (проверяем перед двигателем, так как может быть "вспомогательная силовая установка")
+  // --- Каталог неисправностей (наиболее точное соответствие) ---
+  // Стружка в маслофильтре (fault_chip_detector)
+  if (/стружк.*(?:масл.*фильтр|фильтр)|маслофильтр.*стружк|чип.*детектор|chip.*detector/i.test(norm)) {
+    const f = getFaultById('fault_chip_detector')!;
+    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
+  }
+  // Долив масла в двигатель (fault_engine_oil_low)
+  if (/долив.*масл.*двиг|долить.*масл.*двиг|масло.*двигател.*низк|уровень.*масла.*двиг/i.test(norm)) {
+    const f = getFaultById('fault_engine_oil_low')!;
+    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
+  }
+  // Забоина лопатки вентилятора FOD (fault_fan_blade_nick)
+  if (/забоин.*лопатк|поврежден.*лопатк|вент.*лопатк|fod/i.test(norm)) {
+    const f = getFaultById('fault_fan_blade_nick')!;
+    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
+  }
+  // Замки капота двигателя (fault_engine_cowling_latch)
+  if (/замок.*капот|замк.*капот|люфт.*капот/i.test(norm)) {
+    const f = getFaultById('fault_engine_cowling_latch')!;
+    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
+  }
+  // Створки реверса (fault_thrust_reverser)
+  if (/створк.*реверс|датчик.*реверс/i.test(norm)) {
+    const f = getFaultById('fault_thrust_reverser')!;
+    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
+  }
+
+  // Давление в шинах / колесах (fault_tire_pressure)
+  if (/давлен.*шин|давлен.*колес|подкач.*шин|подкач.*колес|спустил.*колес/i.test(norm)) {
+    const f = getFaultById('fault_tire_pressure')!;
+    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
+  }
+  // Износ пакета тормозов (fault_brake_wear)
+  if (/износ.*тормоз|пакет.*тормоз|индикатор.*тормоз/i.test(norm)) {
+    const f = getFaultById('fault_brake_wear')!;
+    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
+  }
+  // Уплотнение створок шасси (fault_gear_door_seal)
+  if (/уплотнен.*створок.*шасси|герметич.*створок.*шасси/i.test(norm)) {
+    const f = getFaultById('fault_gear_door_seal')!;
+    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
+  }
+  // Течь гидравлики стойки шасси (fault_hydraulic_leak_gear)
+  if (/течь.*гидравлик|утечк.*гидравлик/i.test(norm)) {
+    const f = getFaultById('fault_hydraulic_leak_gear')!;
+    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
+  }
+
+  // Низкий уровень масла ВСУ (fault_apu_oil_low)
+  if (/масл.*(?:всу|apu)|уровень.*масл.*(?:всу|apu)/i.test(norm)) {
+    const f = getFaultById('fault_apu_oil_low')!;
+    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
+  }
+  // Срыв запуска ВСУ (fault_apu_start_fail)
+  if (/(?:срыв|сбой|отказ).*запуск.*(?:всу|apu)|(?:всу|apu).*(?:не запускается|не стартует)/i.test(norm)) {
+    const f = getFaultById('fault_apu_start_fail')!;
+    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
+  }
+  // Воздухозаборник ВСУ (fault_apu_inlet_door)
+  if (/воздухозаборник.*(?:всу|apu)|створк.*(?:всу|apu)/i.test(norm)) {
+    const f = getFaultById('fault_apu_inlet_door')!;
+    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
+  }
+
+  // ADIRU / гироскоп (fault_adiru_drift)
+  if (/адиру|adiru|уход.*гироскоп|инерциальн/i.test(norm)) {
+    const f = getFaultById('fault_adiru_drift')!;
+    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
+  }
+  // Мерцание дисплея DU / сбой индикации (fault_display_flicker)
+  if (/сбой.*индикац|мерцан.*диспле|мерцан.*du|сбой.*диспле/i.test(norm)) {
+    const f = getFaultById('fault_display_flicker')!;
+    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
+  }
+  // Радиовысотомер (fault_radio_altimeter)
+  if (/радиовысотомер/i.test(norm)) {
+    const f = getFaultById('fault_radio_altimeter')!;
+    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
+  }
+  // Обогрев трубки ПВД (fault_pitot_heater)
+  if (/обогрев.*пвд|трубк.*пвд|обогрев.*трубк/i.test(norm)) {
+    const f = getFaultById('fault_pitot_heater')!;
+    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
+  }
+
+  // Генератор IDG (fault_idg_oil_temp)
+  if (/перегрев.*idg|генератор.*idg|idg/i.test(norm)) {
+    const f = getFaultById('fault_idg_oil_temp')!;
+    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
+  }
+  // Батареи / АКБ (fault_battery_charger)
+  if (/зарядн.*устройств|аккумулятор|акб/i.test(norm)) {
+    const f = getFaultById('fault_battery_charger')!;
+    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
+  }
+  // Панель централизованной заправки (fault_fuel_refuel_panel)
+  if (/панел.*заправк|заправк.*топлив/i.test(norm)) {
+    const f = getFaultById('fault_fuel_refuel_panel')!;
+    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
+  }
+
+  // --- Старое распознавание по главам ATA (для обратной совместимости) ---
+  // ATA 49: ВСУ / APU
   if (/всу|аварийный всу|apu|вспомогат/i.test(norm)) {
     const d = DEFECT_TYPES.find(x => x.id === 'ATA49')!;
     return { defectId: d.id, defectName: d.name };
   }
   // ATA 72: Двигатель
-  if (/двигател|мотор|силов|турбин|реверс|масл.*двиг/i.test(norm)) {
+  if (/двигател|движок|мотор|силов|турбин|реверс|масл.*двиг/i.test(norm)) {
     const d = DEFECT_TYPES.find(x => x.id === 'ATA72')!;
     return { defectId: d.id, defectName: d.name };
   }
@@ -170,7 +274,7 @@ export function matchDefect(text: string): { defectId: string; defectName: strin
 }
 
 /** Дефект по ключевым словам; по умолчанию — двигатель как наиболее частый */
-export function extractDefectId(text: string): { defectId: string; defectName: string } {
+export function extractDefectId(text: string): { defectId: string; defectName: string; faultId?: string } {
   const found = matchDefect(text);
   if (found) return found;
   const d = DEFECT_TYPES[0];
@@ -444,14 +548,14 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
     const priorityOf = (t: string) => /\baog\b|аог|критическ|тревог|авария/i.test(t) ? 'AOG' as const
       : /срочн|быстр|экстренн/i.test(t) ? 'URGENT' as const : null;
 
-    type Task = { standId: string; defectId: string; defectName: string; priority: 'AOG' | 'URGENT' | 'ROUTINE'; crewCount?: number; teamsCount?: number; crew?: CrewRequirement[] };
+    type Task = { standId: string; defectId: string; defectName: string; faultId?: string; priority: 'AOG' | 'URGENT' | 'ROUTINE'; crewCount?: number; teamsCount?: number; crew?: CrewRequirement[] };
     const tasks: Task[] = [];
     heads.forEach(({ mn, i }, g) => {
       const standIds = [mn.standId, ...mentions.slice(i + 1).filter((x, k) => x.cont && mentions.slice(i + 1, i + 1 + k).every(y => y.cont)).map(x => x.standId)];
-      const { defectId, defectName } = matchDefect(texts[g]) ?? sharedDefect ?? extractDefectId('');
+      const { defectId, defectName, faultId } = matchDefect(texts[g]) ?? sharedDefect ?? extractDefectId('');
       const crew = sharedByAll ? own[0] : own[g];
       for (const standId of standIds) {
-        const task: Task = { standId, defectId, defectName, priority: priorityOf(texts[g]) ?? priority, crewCount: crew.crewCount, teamsCount: crew.teamsCount, crew: crew.crew };
+        const task: Task = { standId, defectId, defectName, faultId, priority: priorityOf(texts[g]) ?? priority, crewCount: crew.crewCount, teamsCount: crew.teamsCount, crew: crew.crew };
         const same = tasks.find(t => t.standId === standId);
         if (!same) { tasks.push(task); continue; }
         // та же стоянка названа дважды («4 Б1 на е38 и 2 А на е38») — это один вызов с суммарным составом

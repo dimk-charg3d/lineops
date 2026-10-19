@@ -283,3 +283,5 @@ export const DEFAULT_CUSTOM_CONNECTIONS = [
   { id: 'L-10', from: 'CUST-PTO-1', to: 'CUST-PARK-1', kind: 'ROAD' as const },
   { id: 'L-11', from: 'CUST-PARK-1', to: 'CUST-HANG-1', kind: 'ROAD' as const }
 ];
+
+export * from './faultCatalog';

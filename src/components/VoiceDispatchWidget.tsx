@@ -223,6 +223,7 @@ export function VoiceDispatchWidget({
               </p>
               <ul className="space-y-1 text-[11px] text-zinc-300 font-mono bg-black/40 p-2 rounded border border-zinc-800">
                 <li>• «На е38 движок, на д18 шасси»</li>
+                <li>• «Вызов на е38, стружка в маслофильтре»</li>
                 <li>• «4 Б1 и 2 А на е38» — свой состав</li>
                 <li>• «Срочный вызов на 114, течь масла»</li>
                 <li>• «Борт на 105 объявляю AOG»</li>

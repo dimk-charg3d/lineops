@@ -338,6 +338,7 @@ export function App() {
           id: taskId,
           stand,
           defectId: action.defectId,
+          faultId: action.faultId,
           crewCount: action.crewCount,
           teamsCount: action.teamsCount,
           requiredCrew: action.crew
@@ -369,6 +370,7 @@ export function App() {
             id: taskId,
             stand,
             defectId: t.defectId,
+            faultId: t.faultId,
             crewCount: t.crewCount,
             teamsCount: t.teamsCount,
             requiredCrew: t.crew

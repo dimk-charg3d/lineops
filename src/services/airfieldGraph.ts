@@ -16,6 +16,8 @@
 
 import { canServe } from '../core/qualification';
 import { getParkingsWithVehicles, VEHICLE_BOARDING_MIN } from './vehiclePool';
+import type { VehicleKind } from '../types';
+import { VEHICLE_KIND_LABELS } from '../constants/faultCatalog';
 import { Stand, Facility, Worker, TaskCrewMember, AirportElement, AirportConnection, CategoryCode } from '../types/index';
 import { SVO_FACILITIES, REAL_SVO_FACILITIES } from '../constants/index';
 import { getWeatherSpeeds } from './dijkstra';
@@ -435,7 +437,8 @@ export function calculateModularWorkerEta(
   worker: Worker,
   stand: Stand,
   elements: AirportElement[],
-  connections: AirportConnection[]
+  connections: AirportConnection[],
+  requiredVehicle?: VehicleKind
 ): TaskCrewMember {
   const ws = getWeatherSpeeds();
   const isVehicle = worker.vehicle === 'APRON_VEHICLE';
@@ -456,7 +459,7 @@ export function calculateModularWorkerEta(
     const walkMpm = (ws.pedestrianKmH * 1000) / 60;
     const driveMpm = (ws.vehicleKmH * 1000) / 60;
     let best: { eta: number; dist: number; waypoints: { x: number; y: number }[]; label: string; id: string } | null = null;
-    for (const p of getParkingsWithVehicles()) {
+    for (const p of getParkingsWithVehicles(requiredVehicle)) {
       const leg1 = computeCustomAirfieldRoute({ x: worker.x, y: worker.y }, { x: p.x, y: p.y }, elements, connections);
       const leg2 = computeCustomAirfieldRoute({ x: p.x, y: p.y }, { x: stand.x, y: stand.y }, elements, connections);
       if (!leg1.reachable || !leg2.reachable) continue;
@@ -467,7 +470,8 @@ export function calculateModularWorkerEta(
       }
     }
     const viaEta = best ? Math.max(0.2, Number(best.eta.toFixed(1))) : Infinity;
-    if (best && route.reachable && viaEta < etaMinutes) {
+    if (best && route.reachable && (requiredVehicle || viaEta < etaMinutes)) {
+      const vKindLabel = requiredVehicle && VEHICLE_KIND_LABELS[requiredVehicle] ? ` (${VEHICLE_KIND_LABELS[requiredVehicle]})` : '';
       return {
         workerId: worker.id,
         workerName: worker.name,
@@ -475,8 +479,9 @@ export function calculateModularWorkerEta(
         startLocationText: startLoc,
         distanceMeters: Math.round(best.dist),
         vehicle: worker.vehicle,
-        vehicleLabel: `На машине через ${best.label}`,
+        vehicleLabel: `На машине через ${best.label}${vKindLabel}`,
         viaParkingId: best.id,
+        borrowedVehicleKind: requiredVehicle,
         etaMinutes: viaEta,
         waypoints: best.waypoints
       };
