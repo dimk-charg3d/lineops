@@ -113,7 +113,7 @@ def ascii_globe(cols=120, rows=62, seed=7):
     return '\n'.join(out)
 
 # ---------- карта перрона из графа прототипа ----------
-SRC = open(os.path.join(HERE, '../../src/constants/index.ts'), encoding='utf8').read()
+SRC = open(os.path.join(HERE, '../../../src/constants/index.ts'), encoding='utf8').read()
 NODES = {m[0]: (int(m[1]), int(m[2]), m[3]) for m in re.findall(r"\{ id: '(\w+)', (?:label|name): '[^']*', (?:code: '[^']*', )?x: (\d+), y: (\d+), type: '(\w+)'", SRC)}
 LABEL = dict(re.findall(r"\{ id: '(STAND_\w+)', label: '([^']*)'", SRC))
 CODE = {'PTO_1': 'ПТО-1', 'PTO_2': 'ПТО-2', 'PARKING_1': 'АП-1', 'PARKING_2': 'АП-2', 'AK_4': 'АК-4', 'AK_1': 'АК-1'}

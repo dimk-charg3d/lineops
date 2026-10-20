@@ -1,25 +1,31 @@
-# Колода LineOps · XI · 15 слайдов + приложение (v2)
+# Сборка колод LineOps · XI
 
-PDF: `LineOps_XI_15_v2.pdf` (20 страниц: 15 слайдов + A1–A5). Эталон стиля — `~/Downloads/LineOps_XI.pdf` и `XI FFINAL.pdf`.
+Здесь генераторы двух колод. Готовые PDF лежат уровнем выше, в `docs/presentation_xi/`.
+
+| Колода | Генератор | PDF |
+|---|---|---|
+| v2 — 15 слайдов + приложение A1–A5 (сдаётся жюри) | `build.py` → `out/index.html` | `../LineOps_XI_15_v2.pdf`, копия — `docs/Презентация_LineOps.pdf` |
+| XI — 15 слайдов, режим «Презентация» в приложении | `build_xi15.py` → `index.html`, `src/pitch/slides.generated.ts` | `../LineOps_XI_15.pdf` |
 
 ## Пересборка
 ```bash
-cd docs/presentation_xi
+cd docs/presentation_xi/build
+# v2
 python3 make_art.py 2>/dev/null; for f in make_art[2-9].py; do python3 $f; done   # арты из photos/ и icons/ → assets/
 python3 build.py                                                                  # → out/index.html
-PLAYWRIGHT_MJS=/путь/к/playwright/index.mjs node xi_skill/shoot.mjs out LineOps_XI_15_v2.pdf
+PLAYWRIGHT_MJS=/путь/к/playwright/index.mjs node xi_skill/shoot.mjs out ../LineOps_XI_15_v2.pdf
+cp ../LineOps_XI_15_v2.pdf ../../Презентация_LineOps.pdf
+# XI
+python3 build_xi15.py                                                             # → index.html и slides.generated.ts
+PLAYWRIGHT=/путь/к/playwright node shoot.mjs && python3 make_pdf.py               # → ../LineOps_XI_15.pdf
 ```
 `xi_skill/` — копия библиотеки стиля XI (`xi.py`, `art.py`, шрифты, `shoot.mjs`), чтобы папка была самодостаточной.
 Playwright по умолчанию берётся из `~/Projects/SmartKIM/node_modules`.
 
 ## Откуда числа
-Все цифры считаются в `build.py` из проекта: `docs/Результаты_контрольных_тестов.md` (`npm run report`), `tests.txt` (`npx vitest run`),
+Все цифры считаются при сборке из проекта: `docs/Результаты_контрольных_тестов.md` (`npm run report`), `tests.txt` (`npx vitest run`),
 `tests_history.json` (прогон vitest на 6 версиях), `ci_runs.json` (`gh api …/actions/runs`), `git` (origin/main).
-Экономика — формула из `ECONOMICS_AND_BENCHMARKS.md`, допущения помечены на слайдах.
-
-## Файлы этой колоды и чужие
-Другая колода (режим «Презентация» в приложении) лежит здесь же: `build_xi15.py`, `xi_lib.py`, `slides.json`, `index.html`, `make_pdf.py`, `make_ascii.py`, `make_qr.mjs`, `shoot.mjs` — их не трогал.
-Моё: `build.py`, `artlib.py`, `make_art2…9.py`, `xi_skill/`, `photos/`, `icons/`, `assets/art_* ascii_* logo_* dots_*`, `ci_runs.json`, `tests*.{json,txt}`, `out/`.
+Экономика — формула из `docs/ECONOMICS_AND_BENCHMARKS.md`, допущения помечены на слайдах.
 
 ## Изображения и лицензии
 | Файл | Источник | Лицензия |

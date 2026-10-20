@@ -21,7 +21,7 @@ print('ok')
 
 # знак LineOps (буква L с самолётом, docs/brand/mark-on-dark.svg): синий и белый шумной точечной печатью
 import subprocess, io
-png = subprocess.check_output(['rsvg-convert', '-w', '500', '../brand/mark-on-dark.svg'])
+png = subprocess.check_output(['rsvg-convert', '-w', '500', '../../brand/mark-on-dark.svg'])
 mk = np.asarray(Image.open(io.BytesIO(png)).convert('RGBA'), float) / 255
 lum = mk[..., :3].mean(axis=2); mal = mk[..., 3]
 bg = lum < .08                                                          # тёмный фон знака → прозрачно

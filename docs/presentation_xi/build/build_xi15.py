@@ -1,11 +1,11 @@
 # LineOps XI: сжатая колода из 15 слайдов. Запуск: python3 build_xi15.py  → index.html, затем node shoot.mjs → PDF
-# Цифры — из README, ECONOMICS_AND_BENCHMARKS.md и docs/Результаты_контрольных_тестов.md (npm run report).
+# Цифры — из README, docs/ECONOMICS_AND_BENCHMARKS.md и docs/Результаты_контрольных_тестов.md (npm run report).
 import glob, html, json, os, re, subprocess
 from xi_lib import *
 import xi_lib
 from make_ascii import ascii_logo, ascii_plane, ascii_approach, ascii_globe, ascii_map, ascii_bars
 
-DOCS = os.path.join(HERE, '..')
+DOCS = os.path.join(HERE, '..', '..')
 CW = 0.6  # ширина знака в долях кегля
 
 def ASC(x, y, w, body, cols, rows, extra='', rowh=None):
@@ -23,7 +23,7 @@ CTRL = re.findall(r'^\| (\d+) \| (.+?) \| (пройден|не пройден) \
 assert len(CTRL) == 14 and all(r[2] == 'пройден' for r in CTRL), len(CTRL)
 TESTS_TOTAL = 321  # npm test
 COMMITS = int(subprocess.check_output(['git', '-C', HERE, 'rev-list', '--count', 'HEAD']).decode())
-TS_K = round(sum(sum(1 for _ in open(os.path.join(d, f), encoding='utf8')) for d, _, fs in os.walk(os.path.join(HERE, '..', '..', 'src')) for f in fs if f.endswith(('.ts', '.tsx')) and not f.endswith('.generated.ts')) / 1000)
+TS_K = round(sum(sum(1 for _ in open(os.path.join(d, f), encoding='utf8')) for d, _, fs in os.walk(os.path.join(HERE, '..', '..', '..', 'src')) for f in fs if f.endswith(('.ts', '.tsx')) and not f.endswith('.generated.ts')) / 1000)
 
 def plural(n, one, few, many):
     return one if n % 10 == 1 and n % 100 != 11 else few if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else many
@@ -273,16 +273,16 @@ app_css = app_css.replace('html,body{background:#000}', 'html,body{background:#0
 body_html = '\n'.join(app_html).replace('src="assets/qr.png"', 'src="@@BASE@@pitch/qr.png"')
 # терминал с результатами: id нужен, чтобы приложение подставило результат живого прогона
 body_html = body_html.replace('<div class="term" style="left:140px;top:130px', '<div class="term" id="live-term" style="left:140px;top:130px')
-ts = ('// Сгенерировано docs/presentation_xi/build_xi15.py — не править руками.\n'
+ts = ('// Сгенерировано docs/presentation_xi/build/build_xi15.py — не править руками.\n'
       '// 10 слайдов колоды LineOps XI для режима «Презентация» в приложении.\n'
       f'export const PITCH_CSS = {json.dumps(app_css, ensure_ascii=False)};\n'
       f'export const PITCH_BODY = {json.dumps(body_html, ensure_ascii=False)};\n'
       f'export const PITCH_COUNT = {len(APP_SLIDES)};\n'
       f'/** Номер слайда с терминалом контрольных тестов (с 0) — на нём доступен живой прогон */\n'
       f'export const PITCH_TESTS_SLIDE = {APP_SLIDES.index(10)};\n')
-dst = os.path.join(HERE, '../../src/pitch'); os.makedirs(dst, exist_ok=True)
+dst = os.path.join(HERE, '../../../src/pitch'); os.makedirs(dst, exist_ok=True)
 open(os.path.join(dst, 'slides.generated.ts'), 'w', encoding='utf8').write(ts)
-pub = os.path.join(HERE, '../../public/pitch'); os.makedirs(pub + '/fonts/martian', exist_ok=True)
+pub = os.path.join(HERE, '../../../public/pitch'); os.makedirs(pub + '/fonts/martian', exist_ok=True)
 import shutil
 for f in ('cyrillic.woff2', 'latin.woff2'): shutil.copy(os.path.join(HERE, 'fonts/martian', f), pub + '/fonts/martian/' + f)
 shutil.copy(os.path.join(HERE, 'assets/qr.png'), pub + '/qr.png')
