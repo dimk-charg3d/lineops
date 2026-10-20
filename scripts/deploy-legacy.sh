@@ -99,7 +99,7 @@ ui_sizes dist/assets 5
 ui_step "Выгрузка"
 ui_run "каталоги на сервере" ssh $SSH_OPTS "$SERVER" "mkdir -p $RELEASE_DIR"
 ui_rsync "dist → $RELEASE_DIR/dist" dist/ "${SERVER}:${RELEASE_DIR}/dist/" -c --delete
-ui_rsync_files "nginx.conf, docker-compose.yml" "${SERVER}:${APP_DIR}/" nginx.conf docker-compose.yml
+ui_rsync_files "nginx.conf, docker-compose.yml" "${SERVER}:${APP_DIR}/" deploy/nginx.conf docker-compose.yml
 ui_rsync "исходники → $APP_DIR" ./ "${SERVER}:${APP_DIR}/" -c --delete \
     --exclude=node_modules --exclude=dist --exclude=.git --exclude=docs \
     --exclude=.env --exclude=/server/data --exclude=.pytest_cache --exclude="/$(basename "$RELEASE_DIR")"

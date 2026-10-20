@@ -1,14 +1,14 @@
 # Общие примитивы колоды LineOps в стиле «XI» (из прототипа 8 окт., с путями под репозиторий)
 # LineOps в стиле «XI»: узкий моно Martian, три вида плашек, один акцент, схемы вместо скриншотов.
 # Карта перрона SVO рисуется из графа в LineOps/src/constants/index.ts, цифры — из README,
-# ECONOMICS_AND_BENCHMARKS.md и docs/Результаты_контрольных_тестов.md.
+# docs/ECONOMICS_AND_BENCHMARKS.md и docs/Результаты_контрольных_тестов.md.
 import math, os, re
 from plane import PATH as PLANE
 HERE = os.path.dirname(os.path.abspath(__file__))
 ACC = '#8B9CFF'; ACC_D = '#4B55D6'; INK = '#0A0A10'; PAPER = '#F4F5F1'; FG_N = '#ECECF2'
 
 # ---------- граф SVO ----------
-SRC = open(os.path.join(HERE, '../../src/constants/index.ts'), encoding='utf8').read()
+SRC = open(os.path.join(HERE, '../../../src/constants/index.ts'), encoding='utf8').read()
 NODES = {m[0]: (int(m[1]), int(m[2]), m[3]) for m in re.findall(r"\{ id: '(\w+)', (?:label|name): '[^']*', (?:code: '[^']*', )?x: (\d+), y: (\d+), type: '(\w+)'", SRC)}
 LABEL = dict(re.findall(r"\{ id: '(STAND_\w+)', label: '([^']*)'", SRC))
 CODE = {'PTO_1': 'ПТО-1', 'PTO_2': 'ПТО-2', 'PARKING_1': 'АП-1', 'PARKING_2': 'АП-2', 'AK_4': 'АК-4', 'AK_1': 'АК-1'}
