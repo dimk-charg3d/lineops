@@ -1,0 +1,235 @@
+/**
+ * ============================================================================
+ * ЖУРНАЛ ТЕХНИЧЕСКОГО ОБСЛУЖИВАНИЯ (TECH LOG)
+ * ----------------------------------------------------------------------------
+ * Записи по образцу технического бортового журнала (Aircraft Technical Log)
+ * и журнала смены линейной станции ТО: на каждый вызов — одна запись.
+ *   - номер записи, бортовой номер и тип ВС, стоянка;
+ *   - глава ATA, описание дефекта, источник, приоритет, возможность отложить
+ *     по MEL;
+ *   - исполнители с табельным номером и категорией свидетельства;
+ *   - хронология: открытие, выезд, отказы и замены, прибытие, начало и конец
+ *     работ; время прибытия против регламента 15 минут;
+ *   - спецтехника и деталь ЗИП;
+ *   - выполненные работы и запись о допуске к эксплуатации (CRS):
+ *     подписывает специалист той категории, которая требуется для дефекта.
+ *
+ * Модуль ничего не хранит: запись собирается из истории вызовов,
+ * уведомлений и состава смены, поэтому журнал одинаков в браузере и при
+ * работе через сервер.
+ * ============================================================================
+ */
+
+import type { CategoryCode, CrewNotification, MelCategory, OtoTask, TaskPriority } from '../types';
+import { ATA_CHAPTER_NAMES, MEL_INTERVAL_LABEL, VEHICLE_KIND_LABELS, getFaultById } from '../constants';
+import { normalizeAircraftType } from '../core/qualification';
+
+export type TechLogStatus = 'OPEN' | 'EN_ROUTE' | 'IN_WORK' | 'CLOSED' | 'CANCELLED';
+
+export const TECH_LOG_STATUS_LABEL: Record<TechLogStatus, string> = {
+  OPEN: 'Открыта',
+  EN_ROUTE: 'Бригада в пути',
+  IN_WORK: 'Работы на борту',
+  CLOSED: 'Закрыта, CRS',
+  CANCELLED: 'Снята'
+};
+
+export interface TechLogSigner {
+  name: string;
+  /** Табельный номер */
+  tabNo: string;
+  category: CategoryCode;
+}
+
+export interface TechLogEvent {
+  atSimSec: number;
+  text: string;
+}
+
+export interface TechLogEntry {
+  /** Номер записи в журнале смены («0007») */
+  recordNo: string;
+  taskId: string;
+  status: TechLogStatus;
+  /** Условный бортовой номер (RA-…): в модели борт определяется стоянкой */
+  registration: string;
+  aircraftType: string;
+  stand: string;
+  /** Глава ATA («32»); null — вызов по группе без конкретной неисправности */
+  ata: string | null;
+  ataName: string | null;
+  defect: string;
+  source: string;
+  priority: TaskPriority;
+  mel?: MelCategory;
+  /** «Можно отложить по MEL, кат. C (10 суток)» или «Отложить нельзя» */
+  melNote: string;
+  openedAtSimSec: number;
+  dispatchedAtSimSec?: number;
+  arrivedAtSimSec?: number;
+  workStartedAtSimSec?: number;
+  closedAtSimSec?: number;
+  /** Минуты от открытия до прибытия всей бригады */
+  arrivalMin: number | null;
+  /** Прибытие в регламент; null — бригада ещё не у борта */
+  withinSla: boolean | null;
+  crew: TechLogSigner[];
+  equipment: string[];
+  part: string | null;
+  /** Выполненные работы — только у закрытой записи */
+  action: string | null;
+  crs: (TechLogSigner & { atSimSec: number; text: string }) | null;
+  events: TechLogEvent[];
+}
+
+const CRS_TEXT = 'Работы выполнены в соответствии с действующей документацией по ТО. ВС к эксплуатации допущено.';
+
+/** Условный бортовой номер по стоянке: одна стоянка — один борт */
+export function registrationFor(standId: string, aircraftType: string): string {
+  let h = 0;
+  for (const ch of standId) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const tail = String(h % 1000).padStart(3, '0');
+  return normalizeAircraftType(aircraftType) === 'Superjet 100' ? `RA-89${tail}` : `RA-73${tail}`;
+}
+
+/** Часы смены «ЧЧ:ММ» */
+export function logClock(sec: number | undefined): string {
+  if (sec == null) return '—';
+  const total = Math.max(0, Math.floor(sec));
+  return `${String(Math.floor(total / 3600)).padStart(2, '0')}:${String(Math.floor((total % 3600) / 60)).padStart(2, '0')}`;
+}
+
+function statusOf(t: OtoTask, activeIds?: ReadonlySet<string>): TechLogStatus {
+  if (t.status === 'COMPLETED') return 'CLOSED';
+  if (activeIds && !activeIds.has(t.id)) return 'CANCELLED';
+  if (t.status === 'WORKING') return 'IN_WORK';
+  if (t.status === 'DISPATCHED') return 'EN_ROUTE';
+  return 'OPEN';
+}
+
+function melNoteOf(priority: TaskPriority, mel?: MelCategory): string {
+  if (mel) return `Можно отложить по MEL, кат. ${mel} (${MEL_INTERVAL_LABEL[mel]})`;
+  return priority === 'ROUTINE' ? 'На вылет не влияет' : 'Отложить нельзя — устранить до вылета';
+}
+
+/** Кто подписывает CRS: специалист категории дефекта, иначе старший по категории */
+function certifierOf(t: OtoTask, crew: TechLogSigner[]): TechLogSigner | null {
+  if (crew.length === 0) return null;
+  const rank: Record<CategoryCode, number> = { B1: 0, B2: 0, A: 1 };
+  return crew.find(m => m.category === t.categoryCode)
+    ?? [...crew].sort((a, b) => rank[a.category] - rank[b.category])[0];
+}
+
+/**
+ * activeIds — вызовы текущей смены; незавершённый вызов вне этого набора снят
+ * (сценарий сменился, смена переконфигурирована) и закрывается без CRS.
+ */
+export function buildTechLog(tasks: OtoTask[], notifications: CrewNotification[] = [], activeIds?: ReadonlySet<string>): TechLogEntry[] {
+  const ordered = [...tasks].sort((a, b) =>
+    (a.createdAtSimSec ?? 0) - (b.createdAtSimSec ?? 0) || a.id.localeCompare(b.id));
+
+  return ordered.map((t, i) => {
+    const fault = t.faultId ? getFaultById(t.faultId) : undefined;
+    const ata = t.ata ?? fault?.ata ?? null;
+    const openedAtSimSec = t.createdAtSimSec ?? 0;
+
+    const crew: TechLogSigner[] = t.crew.map(m => ({ name: m.workerName, tabNo: m.workerId, category: m.categoryCode }));
+
+    const equipment = Array.from(new Set(
+      t.crew.map(m => m.borrowedVehicleKind).filter((k): k is NonNullable<typeof k> => !!k).map(k => VEHICLE_KIND_LABELS[k])
+    ));
+    if (equipment.length === 0 && t.requiredVehicle) equipment.push(VEHICLE_KIND_LABELS[t.requiredVehicle]);
+
+    const arrivalMin = t.arrivedAtSimSec != null ? Math.round(((t.arrivedAtSimSec - openedAtSimSec) / 60) * 10) / 10 : null;
+
+    const events: TechLogEvent[] = [{ atSimSec: openedAtSimSec, text: `Запись открыта: ${t.defectLabel || t.categoryLabel}` }];
+    if (t.escalation) events.push({ atSimSec: openedAtSimSec, text: `Эскалация начальнику смены: ${t.escalation.message}` });
+    // Снятых диспетчером показываем по removedWorkers — с причиной, без дубля из уведомления
+    const removedIds = new Set((t.removedWorkers ?? []).map(r => r.workerId));
+    for (const n of notifications.filter(x => x.taskId === t.id)) {
+      events.push({ atSimSec: n.sentAtSimSec, text: `Наряд ${n.workerName} (${n.categoryCode}), расчётное прибытие ${n.etaMinutes} мин` });
+      if (n.respondedAtSimSec != null && n.status === 'ACCEPTED') events.push({ atSimSec: n.respondedAtSimSec, text: `${n.workerName}: «Принял», выезд` });
+      if (n.respondedAtSimSec != null && (n.status === 'DECLINED' || n.status === 'CANCELLED') && !removedIds.has(n.workerId)) {
+        events.push({ atSimSec: n.respondedAtSimSec, text: `${n.workerName} снят с вызова${n.closeReason ? `: ${n.closeReason}` : ''}` });
+      }
+    }
+    for (const r of t.removedWorkers ?? []) events.push({ atSimSec: r.atSimSec, text: `${r.workerName} снят с вызова: ${r.reason}` });
+    if (t.partPlan && t.partPlan.mode !== 'NONE') events.push({ atSimSec: t.partPlan.plannedAtSimSec, text: `Деталь: ${t.partPlan.explanation}` });
+    if (t.arrivedAtSimSec != null) events.push({ atSimSec: t.arrivedAtSimSec, text: `Бригада у борта через ${arrivalMin} мин — ${arrivalMin! <= t.slaLimitMinutes ? 'в регламенте' : `регламент ${t.slaLimitMinutes} мин нарушен`}` });
+    if (t.workStartedAtSimSec != null) events.push({ atSimSec: t.workStartedAtSimSec, text: 'Начало работ на борту' });
+
+    const status = statusOf(t, activeIds);
+    const closed = status === 'CLOSED';
+    const certifier = closed ? certifierOf(t, crew) : null;
+    const closedAtSimSec = closed ? t.completedAtSimSec : undefined;
+    if (closed && closedAtSimSec != null) {
+      events.push({ atSimSec: closedAtSimSec, text: certifier ? `CRS: ${certifier.name} (${certifier.category})` : 'Работы завершены' });
+    }
+    events.sort((a, b) => a.atSimSec - b.atSimSec);
+
+    const part = t.part?.name ?? null;
+
+    return {
+      recordNo: String(i + 1).padStart(4, '0'),
+      taskId: t.id,
+      status,
+      registration: registrationFor(t.standId, t.aircraftType),
+      aircraftType: t.aircraftType,
+      stand: t.standLabel.replace(/^Стоянка\s*/i, ''),
+      ata,
+      ataName: ata ? ATA_CHAPTER_NAMES[ata] ?? null : null,
+      defect: t.defectLabel || t.categoryLabel,
+      source: fault && (fault.specialization === 'обработка замечаний экипажа' || fault.ata === '05') ? 'Замечание экипажа' : 'Вызов диспетчера ОТО',
+      priority: t.priority,
+      mel: t.mel ?? fault?.mel,
+      melNote: melNoteOf(t.priority, t.mel ?? fault?.mel),
+      openedAtSimSec,
+      dispatchedAtSimSec: t.startedAtSimSec,
+      arrivedAtSimSec: t.arrivedAtSimSec,
+      workStartedAtSimSec: t.workStartedAtSimSec,
+      closedAtSimSec,
+      arrivalMin,
+      withinSla: arrivalMin == null ? null : arrivalMin <= t.slaLimitMinutes,
+      crew,
+      equipment,
+      part,
+      action: closed ? fault?.action ?? 'Неисправность устранена в соответствии с руководством по ТО (AMM).' : null,
+      crs: closed && certifier && closedAtSimSec != null ? { ...certifier, atSimSec: closedAtSimSec, text: CRS_TEXT } : null,
+      events
+    };
+  });
+}
+
+/** Сводка журнала за смену */
+export function techLogSummary(entries: TechLogEntry[]) {
+  const arrived = entries.filter(e => e.arrivalMin != null);
+  return {
+    total: entries.length,
+    closed: entries.filter(e => e.status === 'CLOSED').length,
+    open: entries.filter(e => e.status !== 'CLOSED' && e.status !== 'CANCELLED').length,
+    aog: entries.filter(e => e.priority === 'AOG').length,
+    withinSla: arrived.filter(e => e.withinSla).length,
+    arrived: arrived.length
+  };
+}
+
+const csvCell = (v: string | number | null | undefined): string => {
+  const s = v == null ? '' : String(v);
+  return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+
+/** Выгрузка журнала в CSV (разделитель «;» — открывается в Excel с русской локалью) */
+export function techLogToCsv(entries: TechLogEntry[]): string {
+  const head = ['№', 'Борт', 'Тип ВС', 'Стоянка', 'ATA', 'Дефект', 'Источник', 'Приоритет', 'MEL', 'Открыта', 'Выезд', 'Прибытие', 'Прибытие, мин', 'В регламенте', 'Начало работ', 'Закрыта', 'Бригада', 'Спецтехника', 'Деталь', 'Выполненные работы', 'CRS', 'Статус'];
+  const rows = entries.map(e => [
+    e.recordNo, e.registration, e.aircraftType, e.stand, e.ata ?? '', e.defect, e.source, e.priority, e.melNote,
+    logClock(e.openedAtSimSec), logClock(e.dispatchedAtSimSec), logClock(e.arrivedAtSimSec), e.arrivalMin ?? '',
+    e.withinSla == null ? '' : e.withinSla ? 'да' : 'нет',
+    logClock(e.workStartedAtSimSec), logClock(e.closedAtSimSec),
+    e.crew.map(c => `${c.name} (${c.category}, таб. ${c.tabNo})`).join(', '),
+    e.equipment.join(', '), e.part ?? '', e.action ?? '',
+    e.crs ? `${e.crs.name} (${e.crs.category}) ${logClock(e.crs.atSimSec)}` : '',
+    TECH_LOG_STATUS_LABEL[e.status]
+  ]);
+  return [head, ...rows].map(r => r.map(csvCell).join(';')).join('\r\n');
+}

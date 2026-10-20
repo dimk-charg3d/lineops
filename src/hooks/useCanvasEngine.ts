@@ -121,7 +121,7 @@ const COVERAGE_COLORS = { ok: '#22c55e', warning: '#f59e0b', danger: '#ef4444' }
 /** Подпись автопарка: сколько машин общего пула свободно */
 const parkingPool = (parkingId: string): string | null => {
   const p = getVehiclePool().find(x => x.id === parkingId);
-  return p ? `${p.available}/${p.capacity}` : null;
+  return p && p.capacity > 0 ? `${p.available}/${p.capacity}` : null;
 };
 
 /** Текст с подложкой цвета фона: читается поверх дорог и зданий */

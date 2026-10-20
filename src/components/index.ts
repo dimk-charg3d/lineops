@@ -5,6 +5,7 @@
  * - CanvasMap — интерактивная карта перрона
  * - EngineerPhone — экран сотрудника: уведомление о вызове и подтверждение выезда
  * - AnalyticsModal — контрольные тесты, сравнение стратегий, экономика
+ * - TechLogModal — журнал ТО смены: записи по вызовам и допуск к эксплуатации (CRS)
  * - ShiftConfigModal, WorkerCard, SlaConfirmModal — настройка смены и подтверждения
  * - LocationBuilderWorkspace — редактор собственного полигона
  */
@@ -18,6 +19,7 @@ export { SlaConfirmModal } from './SlaConfirmModal';
 export { ShiftConfigModal } from './ShiftConfigModal';
 export { AnalyticsModal } from './AnalyticsModal';
 export { TimelineModal } from './TimelineModal';
+export { TechLogModal } from './TechLogModal';
 export { WorkerCard } from './WorkerCard';
 export { LocationBuilderWorkspace } from './LocationBuilderWorkspace';
 export { CoveragePanel } from './CoveragePanel';

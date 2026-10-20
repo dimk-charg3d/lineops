@@ -265,7 +265,7 @@ export const DEFAULT_CUSTOM_ELEMENTS = [
   { id: 'CUST-ST-1', kind: 'STAND' as const, label: '101', aircraftType: 'Airbus A320-200', x: 18, y: 38, width: 7, height: 5 },
   { id: 'CUST-ST-2', kind: 'STAND' as const, label: '102', aircraftType: 'Boeing 737-800', x: 28, y: 38, width: 7, height: 5 },
   { id: 'CUST-ST-3', kind: 'STAND' as const, label: '103', aircraftType: 'МС-21-300', x: 40, y: 38, width: 7, height: 5 },
-  { id: 'CUST-ST-4', kind: 'STAND' as const, label: '104', aircraftType: 'SSJ-100', x: 60, y: 38, width: 7, height: 5 },
+  { id: 'CUST-ST-4', kind: 'STAND' as const, label: '104', aircraftType: 'Superjet 100', x: 60, y: 38, width: 7, height: 5 },
   { id: 'CUST-ST-5', kind: 'STAND' as const, label: '105', aircraftType: 'Boeing 777-300ER', x: 72, y: 38, width: 7, height: 5 },
   { id: 'CUST-ST-6', kind: 'STAND' as const, label: '106', aircraftType: 'Airbus A320-200', x: 82, y: 38, width: 7, height: 5 }
 ];

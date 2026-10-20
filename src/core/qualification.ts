@@ -18,7 +18,7 @@ export const AIRCRAFT_GROUP_LABEL: Record<AircraftGroup, string> = {
 };
 
 export const AIRCRAFT_TYPES_BY_GROUP: Record<AircraftGroup, string[]> = {
-  NARROW: ['Airbus A320-200', 'Airbus A320neo', 'Airbus A321-200', 'Airbus A321neo', 'Boeing 737-800'],
+  NARROW: ['Airbus A320-200', 'Airbus A320neo', 'Airbus A321-200', 'Airbus A321neo', 'Boeing 737-800', 'МС-21-300'],
   WIDE: ['Boeing 777-300ER', 'Airbus A330-300', 'Airbus A350-900'],
   REGIONAL: ['Superjet 100']
 };
@@ -28,9 +28,21 @@ for (const group of Object.keys(AIRCRAFT_TYPES_BY_GROUP) as AircraftGroup[]) {
   for (const type of AIRCRAFT_TYPES_BY_GROUP[group]) GROUP_BY_TYPE[type] = group;
 }
 
+/**
+ * Каноническое название типа ВС. Полигоны, сохранённые раньше, и импорт
+ * пишут тип по-разному («SSJ-100», «MC-21-300» латиницей); без приведения
+ * допуск на тип для таких стоянок не проверялся бы вовсе.
+ */
+export function normalizeAircraftType(aircraftType: string): string {
+  const t = aircraftType.trim();
+  if (/^(?:sukhoi\s*)?(?:ssj|superjet)[\s-]*100/i.test(t)) return 'Superjet 100';
+  if (/^[мm][сc][\s-]*21[\s-]*300/i.test(t)) return 'МС-21-300';
+  return t;
+}
+
 export function aircraftGroupOf(aircraftType: string | undefined): AircraftGroup | null {
   if (!aircraftType) return null;
-  return GROUP_BY_TYPE[aircraftType] ?? null;
+  return GROUP_BY_TYPE[normalizeAircraftType(aircraftType)] ?? null;
 }
 
 export type DenialCode = 'WRONG_CATEGORY' | 'NO_TYPE_RATING' | 'EXPIRED';
@@ -61,9 +73,10 @@ export function evaluateWorker(worker: Pick<Worker, 'categoryCode' | 'ratings'>,
   if (!ratings || ratings.length === 0 || !req.aircraftType) return { ok: true };
 
   const onDate = req.onDate ?? SIM_TODAY;
+  const type = normalizeAircraftType(req.aircraftType);
   let expiredOn: string | null = null;
   for (const rating of ratings) {
-    if (!rating.aircraftTypes.includes(req.aircraftType)) continue;
+    if (!rating.aircraftTypes.some(t => normalizeAircraftType(t) === type)) continue;
     if (rating.validUntil >= onDate) return { ok: true };
     if (!expiredOn || rating.validUntil > expiredOn) expiredOn = rating.validUntil;
   }

@@ -25,3 +25,4 @@ export * from './vehiclePool';
 export * from './crewNotifications';
 export * from './airfieldLayout';
 export * from './coverage';
+export * from './techLog';

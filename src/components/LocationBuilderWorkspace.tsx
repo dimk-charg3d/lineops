@@ -32,6 +32,7 @@ import {
   removeElements, road, snapCoord, splitConnection, standRow, standRowCount, walkBand
 } from '../services/builderOps';
 import { IcaoImport } from './IcaoImport';
+import { normalizeAircraftType } from '../core/qualification';
 import {
   MousePointer2, Route, Plane, Wrench, ParkingCircle, Building2, Warehouse, Minus, Undo2, Redo2, Trash2, X,
   Download, Upload, LayoutTemplate, Play, Copy, AlertTriangle, CheckCircle2, AlertCircle, Wand2, Ban, Rows3,
@@ -91,7 +92,7 @@ const KIND_COLOR: Record<AirportElementKind, string> = {
 
 const BAND_COLOR = { ok: '#22c55e', warn: '#f59e0b', bad: '#ef4444', none: 'var(--text-3)' };
 
-const AIRCRAFT_TYPES = ['Airbus A320-200', 'Boeing 737-800', 'Boeing 777-300ER', 'МС-21-300', 'SSJ-100'];
+const AIRCRAFT_TYPES = ['Airbus A320-200', 'Airbus A321neo', 'Boeing 737-800', 'МС-21-300', 'Superjet 100', 'Airbus A330-300', 'Airbus A350-900', 'Boeing 777-300ER'];
 const RESIZABLE: AirportElementKind[] = ['PARKING', 'HANGAR', 'TERMINAL', 'RUNWAY'];
 const SNAP_STEPS = [0, 25, 50, 100];
 const ROW_SPACINGS = [240, 300, 360, 450];
@@ -1277,7 +1278,7 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
               {selected.kind === 'STAND' && (
                 <label className="block">
                   <span className="text-[12px]" style={{ color: 'var(--text-2)' }}>Тип воздушного судна</span>
-                  <select className="ui-input mt-1" value={selected.aircraftType || AIRCRAFT_TYPES[0]} onChange={e => { checkpoint(); updateElement(selected.id, { aircraftType: e.target.value }); }}>
+                  <select className="ui-input mt-1" value={normalizeAircraftType(selected.aircraftType || AIRCRAFT_TYPES[0])} onChange={e => { checkpoint(); updateElement(selected.id, { aircraftType: e.target.value }); }}>
                     {AIRCRAFT_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
                   </select>
                 </label>

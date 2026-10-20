@@ -405,3 +405,25 @@ describe('ядро смены: перетаскивание сотрудника
     expect({ x: after.x, y: after.y, status: after.status }).toEqual(before);
   });
 });
+
+describe('ядро смены: спецтехника и журнал ТО на Шереметьево', () => {
+  it('«Спецтехника по неисправности»: бригада едет на тележке бороскопа, вызов закрывается, в журнале — CRS', async () => {
+    const { buildTechLog } = await import('../../services/techLog');
+    const { engine, run } = makeEngine();
+    engine.dispatch({ type: 'RUN_SCENARIO', scenarioId: 'faultSpecialVehicle' });
+    run(1);
+    const task = () => engine.getState().tasks.find(t => t.faultId === 'fault_chip_detector')!;
+    expect(task().noVehicle).toBeFalsy();
+    expect(task().escalation?.reason).not.toBe('NO_VEHICLE');
+    expect(runUntil(run, () => task().crew.some(m => m.borrowedVehicleKind === 'BORESCOPE_CART'))).toBe(true);
+    expect(runUntil(run, () => task().status === 'COMPLETED', 1200)).toBe(true);
+
+    const t = task();
+    expect(t.arrivedAtSimSec).toBeGreaterThan(t.createdAtSimSec!);
+    expect(t.workStartedAtSimSec).toBeGreaterThanOrEqual(t.arrivedAtSimSec!);
+    const [entry] = buildTechLog([t], engine.getState().notifications);
+    expect(entry.status).toBe('CLOSED');
+    expect(entry.crs?.category).toBe('B1');
+    expect(entry.equipment).toContain('Тележка бороскопа');
+  });
+});

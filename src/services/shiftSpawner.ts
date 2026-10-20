@@ -30,7 +30,7 @@
 
 import { configureVehiclePool, personalVehicleShare } from './vehiclePool';
 import { Worker, Stand, Facility, CategoryCode, Category, WorkerStatus, AirportElement, AirportConnection } from '../types/index';
-import { TECHNICIAN_NAMES, SVO_STANDS, REAL_SVO_FACILITIES } from '../constants/index';
+import { TECHNICIAN_NAMES, SVO_STANDS, REAL_SVO_FACILITIES, SVO_FACILITIES } from '../constants/index';
 import { extractCustomFacilities, extractCustomStands, getCustomPatrolWaypoints } from './airfieldGraph';
 import { getSvoPatrolWaypoints } from './dijkstra';
 import { demoRatingsFor } from '../core/qualification';
@@ -249,11 +249,15 @@ export function spawnAirfieldShift(config: ShiftSpawnerConfig): Worker[] {
     workers.forEach((w, i) => { w.ratings = demoRatingsFor(i); });
   }
 
-  // Все незакрепленные машины встают на автопарки
-  configureVehiclePool(
-    parkBases.map(b => ({ id: b.id, label: b.code || b.name, x: b.x, y: b.y })),
-    vehiclesCount - vehicleAllocated
-  );
+  // Все незакрепленные машины встают на автопарки. В REAL_SVO_FACILITIES
+  // автопарки SVO числятся базами ПТО (смена и бенчмарки посчитаны так), и
+  // свободных служебных машин в пуле нет — но спецтехника стоит на реальных
+  // автопарках Шереметьево, иначе вызовы на неё всегда уходили бы в NO_VEHICLE.
+  const svoGseOnly = parkBases.length === 0 && bases === REAL_SVO_FACILITIES;
+  const poolParkings = svoGseOnly
+    ? SVO_FACILITIES.filter(f => f.type === 'PARKING').map(f => ({ id: f.id, label: f.code, x: f.x, y: f.y }))
+    : parkBases.map(b => ({ id: b.id, label: b.code || b.name, x: b.x, y: b.y }));
+  configureVehiclePool(poolParkings, svoGseOnly ? 0 : vehiclesCount - vehicleAllocated);
 
   return workers;
 }
