@@ -1,9 +1,9 @@
 /**
  * Вызов ОТО из стоянки и неисправности — одинаково для формы диспетчерской и
- * бота начальника смены: приоритет AOG для ВСУ и двигателя, состав бригады
- * по главе ATA, деталь со склада по умолчанию для неисправности.
- * Поддерживает детализированный каталог неисправностей (faultCatalog) со
- * специализацией и требуемым спецтранспортом.
+ * бота начальника смены. Для неисправности из каталога (faultCatalog)
+ * приоритет, состав бригады, категория, глава ATA, спецтранспорт и деталь
+ * берутся из каталога. Вызов по группе DEFECT_TYPES без конкретной
+ * неисправности: AOG для ВСУ и двигателя, состав бригады по группе.
  */
 import type { OtoTask, Stand, TaskPriority } from '../types';
 import { DEFECT_TYPES, CrewRequirement, DefectType, getFaultById } from '../constants';
@@ -11,7 +11,7 @@ import { PART_BY_DEFECT } from './partsLogistics';
 
 export const SLA_LIMIT_MIN = 15;
 
-/** Неисправности, при которых борт не может вылететь: вызов сразу AOG */
+/** Группы DEFECT_TYPES, вызов по которым без конкретной неисправности сразу AOG */
 export const isAogDefect = (id: string) => id === 'ATA72' || id === 'ATA49';
 
 /**
@@ -19,10 +19,10 @@ export const isAogDefect = (id: string) => id === 'ATA72' || id === 'ATA49';
  * - Если задано точное количество специалистов crewCount (любое 1..10+): распределяет по квалификациям
  *   (B1/B2 в зависимости от дефекта, плюс Cat-A помощники).
  * - Если задано число команд/бригад teamsCount (любое 1..5+): масштабирует регламентный состав дефекта.
- * - По умолчанию: регламентный состав дефекта из DEFECT_TYPES.
+ * - По умолчанию: регламентный состав неисправности из каталога или группы DEFECT_TYPES.
  */
 export function calculateRequiredCrew(opts: {
-  defect: DefectType;
+  defect: Pick<DefectType, 'categoryCode' | 'requiredCrew'>;
   crewCount?: number;
   teamsCount?: number;
   requiredCrew?: CrewRequirement[];
@@ -76,20 +76,20 @@ export function buildCallTask(opts: {
   requiredCrew?: CrewRequirement[];
 }): OtoTask | null {
   const fault = opts.faultId ? getFaultById(opts.faultId) : undefined;
-  const effectiveDefectId = opts.defectId || fault?.ataChapter;
+  const effectiveDefectId = fault?.defectId ?? opts.defectId;
   if (!effectiveDefectId) return null;
 
   const defect = DEFECT_TYPES.find(d => d.id === effectiveDefectId);
   if (!defect) return null;
 
-  const defaultPart = fault?.part ? fault.part.name : PART_BY_DEFECT[defect.id];
-  const needPart = opts.needPart ?? (fault ? !!fault.part : !!defaultPart);
-  const priority: TaskPriority = isAogDefect(defect.id) ? 'AOG' : 'URGENT';
+  const defaultPart = fault ? fault.part?.name : PART_BY_DEFECT[defect.id];
+  const needPart = opts.needPart ?? !!defaultPart;
+  const priority: TaskPriority = fault ? fault.priority : isAogDefect(defect.id) ? 'AOG' : 'URGENT';
   const requiredCrew = calculateRequiredCrew({
-    defect,
+    defect: fault ? { categoryCode: fault.category, requiredCrew: fault.requiredCrew } : defect,
     crewCount: opts.crewCount,
     teamsCount: opts.teamsCount,
-    requiredCrew: opts.requiredCrew ?? (fault?.requiredCrew ? fault.requiredCrew : undefined)
+    requiredCrew: opts.requiredCrew
   });
 
   return {
@@ -97,10 +97,12 @@ export function buildCallTask(opts: {
     standId: opts.stand.id,
     standLabel: `Стоянка ${opts.stand.label}`,
     aircraftType: opts.stand.aircraftType,
-    categoryCode: defect.categoryCode,
-    categoryLabel: defect.ataLabel,
+    categoryCode: fault?.category ?? defect.categoryCode,
+    categoryLabel: fault ? `ATA ${fault.ata}` : defect.ataLabel,
     defectLabel: fault ? fault.name : defect.name,
     faultId: fault?.id,
+    ata: fault?.ata,
+    mel: fault?.mel,
     specialization: fault?.specialization,
     requiredVehicle: fault?.requiredVehicle,
     priority,

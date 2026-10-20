@@ -6,7 +6,8 @@ import {
   aircraftGroupOf,
   demoRatingsFor,
   SIM_TODAY,
-  AIRCRAFT_TYPES_BY_GROUP
+  AIRCRAFT_TYPES_BY_GROUP,
+  normalizeAircraftType
 } from '../qualification';
 import type { AircraftRating } from '../qualification';
 
@@ -101,6 +102,21 @@ describe('qualification: справочник типов и демо-допус�
     expect(aircraftGroupOf('Superjet 100')).toBe('REGIONAL');
     expect(aircraftGroupOf('Неизвестный тип')).toBeNull();
     expect(aircraftGroupOf(undefined)).toBeNull();
+  });
+
+  it('разные написания SSJ и МС-21 приводятся к одному типу', () => {
+    expect(normalizeAircraftType('SSJ-100')).toBe('Superjet 100');
+    expect(normalizeAircraftType('Sukhoi Superjet 100')).toBe('Superjet 100');
+    expect(normalizeAircraftType('MC-21-300')).toBe('МС-21-300');
+    expect(aircraftGroupOf('SSJ-100')).toBe('REGIONAL');
+    expect(aircraftGroupOf('МС-21-300')).toBe('NARROW');
+  });
+
+  it('на стоянке «SSJ-100» допуск на тип проверяется (раньше пропускался)', () => {
+    const noSsj = worker('B1', [{ aircraftTypes: [...AIRCRAFT_TYPES_BY_GROUP.NARROW], validUntil: '2027-06-30' }]);
+    const v = evaluateWorker(noSsj, { cat: 'B1', aircraftType: 'SSJ-100' });
+    expect(v.ok).toBe(false);
+    if (!v.ok) expect(v.code).toBe('NO_TYPE_RATING');
   });
 
   it('демо-допуски детерминированы', () => {

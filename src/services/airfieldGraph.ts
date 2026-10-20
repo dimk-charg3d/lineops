@@ -454,8 +454,10 @@ export function calculateModularWorkerEta(
   const facObj = facs.find(f => f.id === worker.baseId);
   const startLoc = facObj ? facObj.code : (worker.dutyStandId ? `Стоянка ${worker.dutyStandId}` : (worker.baseId || 'Полигон'));
 
-  // Пеший сотрудник: вариант «до автопарка пешком → на машине до стоянки»
-  if (!isVehicle) {
+  // Пеший сотрудник: вариант «до автопарка пешком → на машине до стоянки».
+  // Нужна спецтехника — через автопарк едут все, у кого её ещё нет на руках
+  const hasRequired = !!requiredVehicle && !!worker.borrowedVehicleFrom && worker.borrowedVehicleKind === requiredVehicle;
+  if (!isVehicle || (requiredVehicle && !hasRequired)) {
     const walkMpm = (ws.pedestrianKmH * 1000) / 60;
     const driveMpm = (ws.vehicleKmH * 1000) / 60;
     let best: { eta: number; dist: number; waypoints: { x: number; y: number }[]; label: string; id: string } | null = null;
@@ -464,7 +466,7 @@ export function calculateModularWorkerEta(
       const leg2 = computeCustomAirfieldRoute({ x: p.x, y: p.y }, { x: stand.x, y: stand.y }, elements, connections);
       if (!leg1.reachable || !leg2.reachable) continue;
       if (!Number.isFinite(leg1.distanceMeters) || !Number.isFinite(leg2.distanceMeters)) continue;
-      const eta = leg1.distanceMeters / walkMpm + VEHICLE_BOARDING_MIN + leg2.distanceMeters / driveMpm + 0.3;
+      const eta = leg1.distanceMeters / (isVehicle ? driveMpm : walkMpm) + VEHICLE_BOARDING_MIN + leg2.distanceMeters / driveMpm + 0.3;
       if (!best || eta < best.eta) {
         best = { eta, dist: leg1.distanceMeters + leg2.distanceMeters, waypoints: [...leg1.waypoints, ...leg2.waypoints.slice(1)], label: p.label, id: p.id };
       }

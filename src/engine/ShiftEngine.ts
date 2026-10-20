@@ -921,9 +921,10 @@ export class ShiftEngine {
       // Отказавшийся ещё не трогался с места: машина из пула возвращается на автопарк
       if (w.borrowedVehicleFrom) {
         returnVehicle(w.borrowedVehicleFrom, w.borrowedVehicleKind);
-        freed.vehicle = 'WALK';
+        freed.vehicle = w.ownVehicleParked ? 'APRON_VEHICLE' : 'WALK';
         freed.borrowedVehicleFrom = undefined;
         freed.borrowedVehicleKind = undefined;
+        freed.ownVehicleParked = undefined;
       }
       freed.unavailableUntilSimSec = now + DECLINE_COOLDOWN_SEC;
       freed.dispatchedCount = Math.max(0, (w.dispatchedCount || 1) - 1);
@@ -1045,7 +1046,7 @@ export class ShiftEngine {
       if (w.id === decliner.id || busy.has(w.id)) continue;
       if (w.status !== 'FREE_STATIONARY' && w.status !== 'FREE_PATROLLING') continue;
       if (!canServe(w, slot, stand.aircraftType)) continue;
-      const m = this.calculateEta(w, stand);
+      const m = this.calculateEta(w, stand, undefined, undefined, task.requiredVehicle);
       if (!Number.isFinite(m.etaMinutes) || m.waypoints.length === 0) continue;
       // То же правило, что у ядра: на слот A сначала техник A, B1/B2 — только
       // если ни один A не успевает в регламент; дальше — по времени прибытия
@@ -1067,12 +1068,18 @@ export class ShiftEngine {
     let m = best.m;
     let vehicle = best.w.vehicle;
     let borrowedVehicleFrom = best.w.borrowedVehicleFrom;
+    let borrowedVehicleKind = best.w.borrowedVehicleKind;
+    let ownVehicleParked = best.w.ownVehicleParked;
     if (m.viaParkingId) {
-      if (!takeVehicle(m.viaParkingId)) {
-        m = this.calculateEta(best.w, stand);
-        if (m.viaParkingId && !takeVehicle(m.viaParkingId)) m = { ...m, viaParkingId: undefined };
+      if (!takeVehicle(m.viaParkingId, task.requiredVehicle)) {
+        m = this.calculateEta(best.w, stand, undefined, undefined, task.requiredVehicle);
+        if (m.viaParkingId && !takeVehicle(m.viaParkingId, task.requiredVehicle)) m = { ...m, viaParkingId: undefined };
       }
-      if (m.viaParkingId) { vehicle = 'APRON_VEHICLE'; borrowedVehicleFrom = m.viaParkingId; }
+      if (m.viaParkingId) {
+        if (best.w.borrowedVehicleFrom) returnVehicle(best.w.borrowedVehicleFrom, best.w.borrowedVehicleKind);
+        else if (best.w.vehicle === 'APRON_VEHICLE') ownVehicleParked = true;
+        vehicle = 'APRON_VEHICLE'; borrowedVehicleFrom = m.viaParkingId; borrowedVehicleKind = task.requiredVehicle;
+      }
     }
     const replacement = best.w;
     const finalMember = m;
@@ -1084,15 +1091,17 @@ export class ShiftEngine {
           status: w.isPatrolPreference ? 'FREE_PATROLLING' : 'FREE_STATIONARY',
           currentTaskId: undefined, pathWaypoints: undefined, pathSpeedPctPerSimSec: undefined, currentSegmentIndex: undefined,
           awaitingAck: false,
-          vehicle: w.borrowedVehicleFrom ? 'WALK' : w.vehicle,
+          vehicle: w.borrowedVehicleFrom ? (w.ownVehicleParked ? 'APRON_VEHICLE' : 'WALK') : w.vehicle,
           borrowedVehicleFrom: undefined,
+          borrowedVehicleKind: undefined,
+          ownVehicleParked: undefined,
           unavailableUntilSimSec: now + DECLINE_COOLDOWN_SEC,
           dispatchedCount: Math.max(0, (w.dispatchedCount || 1) - 1)
         };
       }
       if (w.id === replacement.id) {
         return {
-          ...w, vehicle, borrowedVehicleFrom,
+          ...w, vehicle, borrowedVehicleFrom, borrowedVehicleKind, ownVehicleParked,
           status: 'IN_TRANSIT' as WorkerStatus,
           currentTaskId: task.id,
           pathWaypoints: finalMember.waypoints,
@@ -1268,8 +1277,10 @@ export class ShiftEngine {
       returnVehicle(parking.id, w.borrowedVehicleKind);
       nextWorkers[i] = {
         ...w,
-        vehicle: 'WALK',
+        vehicle: w.ownVehicleParked ? 'APRON_VEHICLE' : 'WALK',
         borrowedVehicleFrom: undefined,
+        borrowedVehicleKind: undefined,
+        ownVehicleParked: undefined,
         status: w.isPatrolPreference ? 'FREE_PATROLLING' : 'FREE_STATIONARY',
         pathWaypoints: undefined,
         currentSegmentIndex: undefined
@@ -1332,7 +1343,12 @@ export class ShiftEngine {
         elapsedTransitSec = currentTransitSec + dtSec * simSpeed;
       }
 
-      return { ...task, arrivedCount: isAllArrived ? task.crew.length : arrivedCount, elapsedWorkSec, elapsedTransitSec, status };
+      // Отметки для журнала ТО; вызов, вернувшийся в очередь, их теряет
+      const requeued = status === 'QUEUED';
+      const arrivedAtSimSec = requeued ? undefined : task.arrivedAtSimSec ?? (isAllArrived ? this.simClockSec : undefined);
+      const workStartedAtSimSec = requeued ? undefined : task.workStartedAtSimSec ?? (status === 'WORKING' ? this.simClockSec : undefined);
+
+      return { ...task, arrivedCount: isAllArrived ? task.crew.length : arrivedCount, elapsedWorkSec, elapsedTransitSec, status, arrivedAtSimSec, workStartedAtSimSec };
     });
 
     if (completedTaskIds.length === 0) {

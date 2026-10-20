@@ -197,14 +197,28 @@ export type EngineerSpecialization =
   | 'инженер по авионике';
 
 /**
- * Типы аэродромного спецтранспорта и мобильных агрегатов
+ * Типы аэродромного спецтранспорта и мобильных агрегатов (наземное
+ * оборудование ТО, GSE). Первые пять — исходный набор, остальные добавлены
+ * под расширенный каталог неисправностей.
  */
 export type VehicleKind =
   | 'FUEL_TRUCK'
   | 'OIL_TRUCK'
   | 'LIFT'
   | 'AVIONICS_TEST_SET'
-  | 'BORESCOPE_CART';
+  | 'BORESCOPE_CART'
+  | 'GPU'
+  | 'NITROGEN_CART'
+  | 'HYDRAULIC_CART'
+  | 'OXYGEN_CART'
+  | 'WHEEL_CHANGE_TRUCK'
+  | 'AIR_START_UNIT';
+
+/**
+ * Категория отложенного дефекта по перечню минимального оборудования (MEL):
+ * A — срок указан в самом пункте MEL, B — 3 суток, C — 10 суток, D — 120 суток.
+ */
+export type MelCategory = 'A' | 'B' | 'C' | 'D';
 
 /**
  * Модель сотрудника инженерно-технического персонала (ИТП) ОТО
@@ -252,6 +266,8 @@ export interface Worker {
   borrowedVehicleFrom?: string;
   /** Тип спецтранспорта, взятого из автопарка */
   borrowedVehicleKind?: VehicleKind;
+  /** Своя служебная машина оставлена на автопарке, пока сотрудник на спецтехнике */
+  ownVehicleParked?: boolean;
   /** Уведомление о вызове отправлено, сотрудник еще не подтвердил — движение не начато */
   awaitingAck?: boolean;
   /** Сотрудник отказался от вызова и недоступен для назначений до этого момента (сим-секунды) */
@@ -447,8 +463,16 @@ export interface OtoTask {
   createdAtSimSec?: number;
   /** Время выезда бригады по часам симуляции */
   startedAtSimSec?: number;
+  /** Вся бригада у борта (часы симуляции) */
+  arrivedAtSimSec?: number;
+  /** Начало работ на борту: бригада подтвердила вызов и деталь у борта */
+  workStartedAtSimSec?: number;
   /** Время завершения работ по часам симуляции */
   completedAtSimSec?: number;
+  /** Глава ATA неисправности из каталога («32», «79») */
+  ata?: string;
+  /** Категория MEL, если дефект можно отложить; не задано — отложить нельзя */
+  mel?: MelCategory;
   /** Режим экстренной сирены AOG */
   isEmergency?: boolean;
 }

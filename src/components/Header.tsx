@@ -7,7 +7,7 @@
  *   2. Время: пуск/пауза, скорость, часы смены.
  *   3. Что проверяем: предзагруженные сценарии, снегопад.
  *   4. Что происходит: вызовы в работе, в очереди, доля прибытий ≤ 15 минут.
- *   5. Телефон инженера и меню «Ещё»: состав смены, график, проверка
+ *   5. Телефон инженера и меню «Ещё»: состав смены, журнал ТО, график, проверка
  *      алгоритма, погода METAR, тема и роль — то, что нужно не каждую минуту.
  * ============================================================================
  */
@@ -22,7 +22,7 @@ import { QrCode } from './QrCode';
 import { Logo } from './Logo';
 import { botLink, leadStart, TELEGRAM_BOT } from '../utils/telegram';
 import {
-  Sun, Moon, Pause, Play, Presentation, Users, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, ShieldCheck, GanttChart, CloudSun, Menu, Check, Send, Power, Plane
+  Sun, Moon, Pause, Play, Presentation, Users, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, ShieldCheck, GanttChart, CloudSun, Menu, Check, Send, Power, Plane, NotebookText
 } from 'lucide-react';
 
 interface HeaderProps {
@@ -50,6 +50,8 @@ interface HeaderProps {
   onOpenAnalytics: () => void;
   /** Диаграмма Ганта: ожидание, путь и работы по каждой заявке */
   onOpenTimeline?: () => void;
+  /** Журнал ТО смены: записи по вызовам и CRS */
+  onOpenTechLog?: () => void;
   onOpenShiftConfig: () => void;
   workerCount: number;
   isPhoneOpen: boolean;
@@ -105,6 +107,7 @@ export const Header: React.FC<HeaderProps> = ({
   metarBusy,
   onOpenAnalytics,
   onOpenTimeline,
+  onOpenTechLog,
   onOpenShiftConfig,
   workerCount,
   isPhoneOpen,
@@ -336,6 +339,12 @@ export const Header: React.FC<HeaderProps> = ({
                 <span className="flex-1">Состав смены</span>
                 <span className="num" style={{ color: 'var(--text-3)' }}>{workerCount} чел.</span>
               </button>
+              {onOpenTechLog && (
+                <button className={menuItem} onClick={() => { onOpenTechLog(); setIsMoreOpen(false); }} title="Записи по каждому вызову: дефект по ATA, бригада, прибытие, работы и допуск к эксплуатации (CRS)">
+                  <NotebookText className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
+                  <span className="flex-1">Журнал ТО</span>
+                </button>
+              )}
               {onOpenTimeline && (
                 <button className={menuItem} onClick={() => { onOpenTimeline(); setIsMoreOpen(false); }} title="Диаграмма Ганта: ожидание, путь бригады и работы на борту по каждой заявке">
                   <GanttChart className="w-4 h-4" style={{ color: 'var(--text-3)' }} />

@@ -1,7 +1,7 @@
 import { canServe, evaluateWorker } from './qualification';
 import { Worker, OtoTask, TaskCrewMember, WorkerStatus, CategoryCode, Stand, DispatchStat, TaskPriority, CrewRequirement, AirportElement, AirportConnection, VehicleKind } from '../types/index';
 import { hungarianMinCost } from '../services/hungarian';
-import { takeVehicle, hasParkingsWithVehicleKind } from '../services/vehiclePool';
+import { takeVehicle, returnVehicle, hasParkingsWithVehicleKind } from '../services/vehiclePool';
 import { VEHICLE_KIND_LABELS } from '../constants/faultCatalog';
 import { buildEscalation } from './escalation';
 
@@ -196,12 +196,16 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     let vehicle = w.vehicle;
     let borrowedVehicleFrom = w.borrowedVehicleFrom;
     let borrowedVehicleKind = w.borrowedVehicleKind;
+    let ownVehicleParked = w.ownVehicleParked;
     if (member.viaParkingId) {
       if (!takeVehicle(member.viaParkingId, reqVeh)) {
         final = calculateEta(w, stand, undefined, undefined, reqVeh);
         if (final.viaParkingId && !takeVehicle(final.viaParkingId, reqVeh)) final = { ...final, viaParkingId: undefined };
       }
       if (final.viaParkingId) {
+        // Взятое раньше сдаётся на автопарке: в руках одна машина
+        if (w.borrowedVehicleFrom) returnVehicle(w.borrowedVehicleFrom, w.borrowedVehicleKind);
+        else if (w.vehicle === 'APRON_VEHICLE') ownVehicleParked = true;
         vehicle = 'APRON_VEHICLE';
         borrowedVehicleFrom = final.viaParkingId;
         borrowedVehicleKind = reqVeh;
@@ -213,6 +217,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       vehicle,
       borrowedVehicleFrom,
       borrowedVehicleKind,
+      ownVehicleParked,
       status: 'IN_TRANSIT' as WorkerStatus,
       currentTaskId: taskId,
       pathWaypoints: final.waypoints,
@@ -512,7 +517,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
           continue;
         }
 
-        const committed = commitWorker(cand.w, member, targetStand, q.id);
+        const committed = commitWorker(cand.w, member, targetStand, q.id, q.requiredVehicle);
         busy.add(cand.w.id);
         load[cand.w.id] = (load[cand.w.id] || 0) + 1;
 
@@ -543,12 +548,20 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       }
       const usedIds = new Set<string>();
 
-      const pickNearestFor = (cat: CategoryCode, q: OtoTask, stand: Stand): { w: Worker; member: TaskCrewMember; eff: number } | null => {
+      // Спецтехника одна на бригаду: её везёт специалист категории, которая
+      // подписывает допуск (CRS), остальные едут своим ходом
+      const gseCatOf = (q: OtoTask): CategoryCode | null => {
+        if (!q.requiredVehicle) return null;
+        const reqs = reqOf(q);
+        return reqs.some(r => r.categoryCode === q.categoryCode) ? q.categoryCode : reqs[0].categoryCode;
+      };
+
+      const pickNearestFor = (cat: CategoryCode, q: OtoTask, stand: Stand, withGse = false): { w: Worker; member: TaskCrewMember; eff: number } | null => {
         let best: { w: Worker; member: TaskCrewMember; eff: number } | null = null;
         for (const w of freePool) {
           if (usedIds.has(w.id)) continue;
           if (!canServe(w, cat, stand.aircraftType)) continue;
-          const m = fastCalculateEta(w, stand, q.requiredVehicle);
+          const m = fastCalculateEta(w, stand, withGse ? q.requiredVehicle : undefined);
           if (!hasUsableRoute(m)) continue;
           const eff = candidateKey(cat, w.categoryCode, m.etaMinutes, q.slaLimitMinutes);
           if (!best || eff < best.eff) best = { w, member: m, eff };
@@ -566,7 +579,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
         let worstEta = -Infinity;
         let feasible = true;
         for (const r of reqOf(q)) {
-          const p = pickNearestFor(r.categoryCode, q, stand);
+          const p = pickNearestFor(r.categoryCode, q, stand, r.categoryCode === gseCatOf(q));
           if (!p) { feasible = false; break; }
           if (p.eff > worstEta) { worstEta = p.eff; worstCat = r.categoryCode; }
         }
@@ -616,7 +629,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
           for (let ci = 0; ci < cols.length; ci++) {
             const w = cols[ci];
             if (!canServe(w, cat, stand.aircraftType)) { row.push(INF); continue; }
-            const member = fastCalculateEta(w, stand);
+            const member = fastCalculateEta(w, stand, cat === gseCatOf(q) ? q.requiredVehicle : undefined);
             etaCache[ri][ci] = member;
             row.push(hasUsableRoute(member) ? costOf(member.etaMinutes, w, q, 0, cat, group.length) : INF);
           }
@@ -650,11 +663,14 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
 
         const need: Record<CategoryCode, number> = { B1: 0, B2: 0, A: 0 };
         for (const r of reqOf(q)) need[r.categoryCode] += r.count;
-        const picked: { w: Worker; member: TaskCrewMember }[] = [];
+        const picked: { w: Worker; member: TaskCrewMember; gse?: boolean }[] = [];
         const crit = criticalAssignments.get(q.id);
         const critCat = critByTask.get(q.id)?.cat;
+        const gseCat = gseCatOf(q);
+        let gseAssigned = false;
         if (crit && critCat) {
-          picked.push(crit);
+          gseAssigned = critCat === gseCat;
+          picked.push({ ...crit, gse: gseAssigned });
           // Слот, который закрывает критический член, — это критическая КАТЕГОРИЯ
           // (не категория самого работника: B1 может закрыть слот Cat-A с надбавкой).
           need[critCat] -= 1;
@@ -663,10 +679,12 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
         let ok = true;
         for (const cat of cats) {
           for (let k = 0; k < need[cat]; k++) {
-            const p = pickNearestFor(cat, q, stand);
+            const withGse = !gseAssigned && cat === gseCat;
+            const p = pickNearestFor(cat, q, stand, withGse);
             if (!p) { ok = false; break; }
             usedIds.add(p.w.id);
-            picked.push({ w: p.w, member: p.member });
+            if (withGse) gseAssigned = true;
+            picked.push({ w: p.w, member: p.member, gse: withGse });
           }
           if (!ok) break;
         }
@@ -682,7 +700,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
         for (const p of picked) {
           busy.add(p.w.id);
           load[p.w.id] = (load[p.w.id] || 0) + 1;
-          crew.push(commitWorker(p.w, p.member, stand, q.id));
+          crew.push(commitWorker(p.w, p.member, stand, q.id, p.gse ? q.requiredVehicle : undefined));
         }
         const maxEta = Math.max(...crew.map(m => m.etaMinutes));
         const comparison = pushStat(
@@ -749,7 +767,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       if (busy.has(w.id)) continue;
       if (w.status !== 'FREE_STATIONARY' && w.status !== 'FREE_PATROLLING') continue;
       if (w.categoryCode !== slowestMember.categoryCode) continue;
-      const member = fastCalculateEta(w, stand);
+      const member = fastCalculateEta(w, stand, slowestMember.borrowedVehicleKind);
       if (!hasUsableRoute(member)) continue;
       if (member.etaMinutes >= remainingTransit - gainRequired) continue;
       if (!bestMember || member.etaMinutes < bestMember.etaMinutes) {
@@ -762,7 +780,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     // Switch: the free worker takes the task, the old far one stops and idles
     busy.add(bestFree.id);
     load[bestFree.id] = (load[bestFree.id] || 0) + 1;
-    const swapped = commitWorker(bestFree, bestMember, stand, task.id);
+    const swapped = commitWorker(bestFree, bestMember, stand, task.id, slowestMember.borrowedVehicleKind);
 
     const oldWorker = workerById.get(slowestMember.workerId);
     if (oldWorker) {
@@ -844,7 +862,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       if (busy.has(w.id)) continue;
       if (w.status !== 'FREE_STATIONARY' && w.status !== 'FREE_PATROLLING') continue;
       if (!(w.categoryCode === highTask.categoryCode || highTask.categoryCode === 'A')) continue;
-      const member = calculateEta(w, highStand);
+      const member = calculateEta(w, highStand, undefined, undefined, highTask.requiredVehicle);
       if (member.etaMinutes < bestFreeEta) { bestFreeEta = member.etaMinutes; bestFreeMember = member; }
     }
     // Free workers can still meet the SLA → the normal dispatcher is enough.
@@ -866,7 +884,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       if (!victimWorker || victimWorker.status !== 'WORKING_ON_SITE') continue;
       if (!(victimWorker.categoryCode === highTask.categoryCode || highTask.categoryCode === 'A')) continue;
 
-      const member = calculateEta(victimWorker, highStand);
+      const member = calculateEta(victimWorker, highStand, undefined, undefined, highTask.requiredVehicle);
       // Must beat the best free worker by a meaningful margin AND still make SLA
       if (member.etaMinutes > highTask.slaLimitMinutes) continue;
       if (member.etaMinutes >= bestFreeEta) continue;
@@ -880,7 +898,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     const { lowTask, worker, member } = bestVictim;
 
     // CASCADE: reassign the engineer to the critical task
-    const preempted = commitWorker(worker, member, highStand, highTask.id);
+    const preempted = commitWorker(worker, member, highStand, highTask.id, highTask.requiredVehicle);
 
     // High task becomes DISPATCHED with the preempted engineer
     const comparison = pushStat(highTask, preempted.etaMinutes, preempted.distanceMeters, [preempted.workerId], preempted);
@@ -1060,7 +1078,8 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     const alternatives = initialFree
       .filter(w => { const owner = takenBy.get(w.id); return !owner || owner === q.id; })
       .filter(w => canServe(w, q.categoryCode, stand.aircraftType))
-      .map(w => fastCalculateEta(w, stand));
+      // Сравнение на равных: альтернатива тоже заезжает за нужной спецтехникой
+      .map(w => fastCalculateEta(w, stand, member.borrowedVehicleKind));
     const audit = auditChoice(q.categoryCode, q.slaLimitMinutes, member, alternatives);
     stat.auditOk = audit.ok;
     stat.fastestAvailableEta = audit.bestEta;
