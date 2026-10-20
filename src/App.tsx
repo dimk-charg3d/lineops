@@ -41,6 +41,7 @@ import {
   SlaConfirmModal,
   ShiftConfigModal,
   TimelineModal,
+  TechLogModal,
   AnalyticsModal,
   WorkerCard,
   LocationBuilderWorkspace,
@@ -72,6 +73,7 @@ export function App() {
 
   const [isAnalyticsOpen, setIsAnalyticsOpen] = useState(false);
   const [isTimelineOpen, setIsTimelineOpen] = useState(false);
+  const [isTechLogOpen, setIsTechLogOpen] = useState(false);
   const [isShiftModalOpen, setIsShiftModalOpen] = useState(false);
   const [isLocationBuilderOpen, setIsLocationBuilderOpen] = useState(false);
   const [editingWorker, setEditingWorker] = useState<Worker | null>(null);
@@ -166,6 +168,14 @@ export function App() {
     archivedTasks,
     allHistoricalTasks
   } = useSimulationEngine(customElements, customConnections, airfieldMode, remote);
+
+  // Журнал ТО: история смены, поверх неё — актуальное состояние текущих вызовов
+  const techLogTasks = useMemo(() => {
+    const byId = new Map(allHistoricalTasks.map(t => [t.id, t]));
+    tasks.forEach(t => byId.set(t.id, t));
+    return Array.from(byId.values());
+  }, [allHistoricalTasks, tasks]);
+  const activeTaskIds = useMemo(() => new Set(tasks.map(t => t.id)), [tasks]);
 
   const knownStandIds = useMemo(() => activeStands.map(s => s.label || s.id), [activeStands]);
 
@@ -465,6 +475,14 @@ export function App() {
         stands={activeStands}
       />
 
+      <TechLogModal
+        isOpen={isTechLogOpen}
+        onClose={() => setIsTechLogOpen(false)}
+        tasks={techLogTasks}
+        notifications={crewNotifications}
+        activeTaskIds={activeTaskIds}
+      />
+
       <AnalyticsModal
         isOpen={isAnalyticsOpen}
         onClose={() => setIsAnalyticsOpen(false)}
@@ -520,6 +538,7 @@ export function App() {
         } : undefined}
         onOpenAnalytics={() => setIsAnalyticsOpen(true)}
         onOpenTimeline={() => setIsTimelineOpen(true)}
+        onOpenTechLog={() => setIsTechLogOpen(true)}
         onOpenShiftConfig={() => setIsShiftModalOpen(true)}
         role={role}
         onRoleChange={handleRoleChange}

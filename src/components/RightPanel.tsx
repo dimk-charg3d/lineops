@@ -18,15 +18,16 @@ import { Role, can, deniedReason } from '../core/roles';
 import { explainCandidates } from '../services/candidateExplain';
 import React, { useEffect, useMemo, useState } from 'react';
 import { OtoTask, TaskCrewMember, Worker, Stand, CrewNotification, DispatchStat, CategoryCode, TaskPriority, PartPlan } from '../types';
-import { DEFECT_TYPES, CrewRequirement, getFaultById, getFaultsByAta, VEHICLE_KIND_LABELS } from '../constants';
-import { buildPredictiveLoadInsights, getVehiclePool } from '../services';
+import { CrewRequirement, getFaultById, getFaultsBySystem, filterFaults, FAULT_CATALOG, FAULT_SYSTEMS, ATA_CHAPTER_NAMES, MEL_INTERVAL_LABEL, VEHICLE_KIND_LABELS } from '../constants';
+import type { FaultType } from '../constants';
+import { buildPredictiveLoadInsights, getVehiclePool, gseSummary } from '../services';
 import { calculateTaskTransitProgressPct, formatCompletedTaskDuration } from '../utils';
 import { formatSimClock } from '../utils/time';
 import { WORKER_STATUS, CATEGORY_NAME } from '../utils/workerStatus';
 import { phoneFor, employeePageUrl } from '../utils/contact';
-import { Courier, courierStatusText, PART_BY_DEFECT } from '../services/partsLogistics';
+import { Courier, courierStatusText } from '../services/partsLogistics';
 import { buildCallTask } from '../services/callFactory';
-import { ChevronDown, Send, MessageSquare, X, Car, Footprints, AlertTriangle, CheckCircle2, Pencil, UserMinus, ExternalLink } from 'lucide-react';
+import { ChevronDown, ChevronRight, Send, MessageSquare, X, Car, Footprints, AlertTriangle, CheckCircle2, Pencil, UserMinus, ExternalLink } from 'lucide-react';
 
 export type PanelTab = 'CALLS' | 'NEW' | 'SHIFT';
 
@@ -83,7 +84,11 @@ const crewText = (reqs: CrewRequirement[]) => reqs.map(r => {
   return r.count > 1 ? `${r.count} ${plural(r.count, words)}` : words[0];
 }).join(' + ');
 const crewCodes = (reqs: CrewRequirement[]) => reqs.map(r => (r.count > 1 ? `${r.count}×${r.categoryCode}` : r.categoryCode)).join(' + ');
-const isAogDefect = (id: string) => id === 'ATA72' || id === 'ATA49';
+const PRIORITY_HINT: Record<TaskPriority, string> = {
+  AOG: 'Вылет невозможен, отложить нельзя — вызов вне очереди',
+  URGENT: 'Устранить до вылета или отложить по MEL',
+  ROUTINE: 'На вылет не влияет'
+};
 
 const VehicleIcon: React.FC<{ member: TaskCrewMember }> = ({ member }) =>
   member.vehicle === 'APRON_VEHICLE' || member.viaParkingId
@@ -127,19 +132,20 @@ export const RightPanel = React.memo<RightPanelProps>(({
   const [manualWorkerByTask, setManualWorkerByTask] = useState<Record<string, string>>({});
   const [unassignTarget, setUnassignTarget] = useState<{ taskId: string; workerId: string } | null>(null);
   const [unassignReason, setUnassignReason] = useState<string>(UNASSIGN_REASONS[0]);
-  const [defectId, setDefectId] = useState<string>('');
   const [faultId, setFaultId] = useState<string>('');
+  const [systemId, setSystemId] = useState<string>('');
+  const [faultQuery, setFaultQuery] = useState('');
   // Нужна ли деталь со склада: null — по умолчанию для неисправности, иначе выбор диспетчера
   const [needPartChoice, setNeedPartChoice] = useState<boolean | null>(null);
-  useEffect(() => { setNeedPartChoice(null); }, [defectId, faultId]);
+  useEffect(() => { setNeedPartChoice(null); }, [faultId]);
   const [shiftFilter, setShiftFilter] = useState<'ALL' | CategoryCode>('ALL');
   const [explainOpen, setExplainOpen] = useState<{ rejected: boolean; busy: boolean; off: boolean }>({ rejected: false, busy: false, off: false });
 
   const workerById = useMemo(() => new Map(workers.map(w => [w.id, w])), [workers]);
   const currentStand = stands.find(s => s.id === selectedStandId) || stands[0];
-  const selectedDefect = DEFECT_TYPES.find(d => d.id === defectId);
-  const priorityForDefect: TaskPriority = selectedDefect && isAogDefect(selectedDefect.id) ? 'AOG' : 'URGENT';
-  const defaultPartName = selectedDefect ? PART_BY_DEFECT[selectedDefect.id] : undefined;
+  const selectedFault = faultId ? getFaultById(faultId) : undefined;
+  const searchResults = useMemo(() => filterFaults(faultQuery).slice(0, 30), [faultQuery]);
+  const defaultPartName = selectedFault?.part?.name;
   const needPart = needPartChoice ?? !!defaultPartName;
   const partName = defaultPartName ?? 'сменный блок (LRU)';
 
@@ -159,7 +165,7 @@ export const RightPanel = React.memo<RightPanelProps>(({
   }, [selectedStandId, taskIdsKey]);
 
   const buildDraft = (id: string): OtoTask | null =>
-    currentStand ? buildCallTask({ id, stand: currentStand, defectId, faultId: faultId || undefined, needPart, partName }) : null;
+    currentStand && faultId ? buildCallTask({ id, stand: currentStand, faultId, needPart, partName }) : null;
 
   // Предложение считает то же ядро назначения, что и реальная отправка
   const preview = useMemo(() => {
@@ -167,7 +173,7 @@ export const RightPanel = React.memo<RightPanelProps>(({
     const draft = buildDraft('DRAFT');
     return draft ? previewDispatch(draft) : null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, defectId, needPart, currentStand?.id, taskIdsKey, workers.length, Math.floor(simClockSec / 2), previewDispatch]);
+  }, [tab, faultId, needPart, currentStand?.id, taskIdsKey, workers.length, Math.floor(simClockSec / 2), previewDispatch]);
 
   const previewCrew = preview?.crew || [];
   const previewEta = previewCrew.length ? Math.max(...previewCrew.map(m => m.etaMinutes)) : 0;
@@ -175,16 +181,16 @@ export const RightPanel = React.memo<RightPanelProps>(({
 
   // Объяснение отбора: кого и почему система не предложила (по основной категории неисправности)
   const explanation = useMemo(() => {
-    if (tab !== 'NEW' || !selectedDefect || !currentStand) return null;
+    if (tab !== 'NEW' || !selectedFault || !currentStand) return null;
     return explainCandidates({
-      catCode: selectedDefect.categoryCode,
+      catCode: selectedFault.category,
       stand: currentStand,
       workers,
       tasks,
       simClockSec
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, defectId, currentStand?.id, workers, taskIdsKey, Math.floor(simClockSec / 2)]);
+  }, [tab, faultId, currentStand?.id, workers, taskIdsKey, Math.floor(simClockSec / 2)]);
 
   const handleLaunch = () => {
     const task = buildDraft(`TASK-${Date.now().toString().slice(-5)}`);
@@ -204,9 +210,40 @@ export const RightPanel = React.memo<RightPanelProps>(({
       onLaunchTask(task);
       setExpandedTaskId(task.id);
     }
-    setDefectId('');
     setFaultId('');
+    setFaultQuery('');
     onTabChange('CALLS');
+  };
+
+  // Строка каталога: название, глава ATA, приоритет, бригада; у выбранной — подробности
+  const renderFaultRow = (f: FaultType) => {
+    const isSel = f.id === faultId;
+    return (
+      <button
+        key={f.id}
+        type="button"
+        onClick={() => setFaultId(isSel ? '' : f.id)}
+        className="w-full text-left p-2 rounded-lg border cursor-pointer transition-colors"
+        style={isSel ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)' } : { background: 'var(--surface-2)', borderColor: 'var(--border)' }}
+        aria-pressed={isSel}
+      >
+        <div className="flex items-center gap-1.5">
+          <span className="text-[12.5px] font-medium flex-1 min-w-0 truncate" title={f.name}>{f.name}</span>
+          <span className="ui-tag num shrink-0" title={ATA_CHAPTER_NAMES[f.ata]}>ATA {f.ata}</span>
+          {f.priority !== 'URGENT' && (
+            <span className={`ui-tag shrink-0 ${f.priority === 'AOG' ? 'ui-tag-danger' : ''}`} title={PRIORITY_HINT[f.priority]}>{f.priority}</span>
+          )}
+          <span className="ui-tag num shrink-0" title={`Бригада: ${crewText(f.requiredCrew)}`}>{crewCodes(f.requiredCrew)}</span>
+        </div>
+        {isSel && (
+          <div className="mt-1.5 text-[11.5px] leading-snug space-y-0.5" style={{ color: 'var(--text-2)' }}>
+            <div>Бригада: {crewText(f.requiredCrew)} · {f.specialization}</div>
+            <div>Спецтехника: {f.requiredVehicle ? VEHICLE_KIND_LABELS[f.requiredVehicle] : 'не нужна'} · работы ~{Math.round(f.workSec / 60)} мин</div>
+            <div>{PRIORITY_HINT[f.priority]}{f.mel ? ` · MEL кат. ${f.mel} (${MEL_INTERVAL_LABEL[f.mel]})` : ''}</div>
+          </div>
+        )}
+      </button>
+    );
   };
 
   // ---------------------------------------------------------------------------
@@ -500,6 +537,7 @@ export const RightPanel = React.memo<RightPanelProps>(({
   const renderShift = () => {
     const insights = buildPredictiveLoadInsights(tasks, workers);
     const pool = getVehiclePool();
+    const gse = gseSummary();
     const isFree = (w: Worker) => w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING';
     const list = workers
       .filter(w => shiftFilter === 'ALL' || w.categoryCode === shiftFilter)
@@ -541,7 +579,7 @@ export const RightPanel = React.memo<RightPanelProps>(({
           </div>
         )}
 
-        {pool.length > 0 && (
+        {pool.some(p => p.capacity > 0) && (
           <div className="ui-card p-2.5">
             <div className="ui-label mb-1.5">Машины на автопарках</div>
             <div className="space-y-1">
@@ -549,6 +587,20 @@ export const RightPanel = React.memo<RightPanelProps>(({
                 <div key={p.id} className="flex items-center justify-between text-[12.5px]">
                   <span className="flex items-center gap-1.5 truncate"><Car className="w-3.5 h-3.5" style={{ color: 'var(--text-3)' }} />{p.label}</span>
                   <span className="num" style={{ color: p.available === 0 ? 'var(--danger)' : 'var(--text-2)' }}>{p.available} из {p.capacity}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {gse.length > 0 && (
+          <div className="ui-card p-2.5">
+            <div className="ui-label mb-1.5">Спецтехника на автопарках</div>
+            <div className="grid grid-cols-1 gap-x-3 gap-y-0.5">
+              {gse.map(g => (
+                <div key={g.kind} className="flex items-center justify-between gap-2 text-[12px]">
+                  <span className="truncate" style={{ color: 'var(--text-2)' }}>{VEHICLE_KIND_LABELS[g.kind]}</span>
+                  <span className="num shrink-0" style={{ color: g.free === 0 ? 'var(--danger)' : 'var(--text-2)' }}>{g.free} из {g.total}</span>
                 </div>
               ))}
             </div>
@@ -702,65 +754,49 @@ export const RightPanel = React.memo<RightPanelProps>(({
             </section>
 
             <section>
-              <div className="ui-label mb-1.5">2. Неисправность (каталог ОТО)</div>
-              <div className="space-y-1.5">
-                {DEFECT_TYPES.map(def => {
-                  const isSel = def.id === defectId;
-                  const faults = getFaultsByAta(def.id);
-                  return (
-                    <div key={def.id} className="space-y-1">
-                      <button
-                        onClick={() => { setDefectId(def.id); setFaultId(''); }}
-                        className="ui-card w-full p-2.5 text-left flex items-center gap-2 cursor-pointer transition-colors"
-                        style={isSel ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)' } : undefined}
-                        aria-pressed={isSel}
-                      >
-                        <span className="text-[13px] font-medium flex-1 min-w-0 truncate" title={def.ataLabel}>{def.name}</span>
-                        {isAogDefect(def.id) && <span className="ui-tag ui-tag-danger" title="Самолёт не может вылететь (Aircraft On Ground) — вызов вне очереди">AOG</span>}
-                        <span className="ui-tag" title={`Бригада по регламенту: ${crewCodes(def.requiredCrew as CrewRequirement[])}`}>{crewText(def.requiredCrew as CrewRequirement[])}</span>
-                      </button>
-                      {isSel && faults.length > 0 && (
-                        <div className="pl-3 pr-1 py-1 space-y-1 border-l-2 ml-2" style={{ borderColor: 'var(--accent)' }}>
-                          <div className="text-[11px] font-medium" style={{ color: 'var(--text-3)' }}>Конкретная неисправность из каталога:</div>
-                          <div className="grid grid-cols-1 gap-1">
-                            {faults.map(f => {
-                              const isFaultSel = f.id === faultId;
-                              return (
-                                <button
-                                  key={f.id}
-                                  type="button"
-                                  onClick={() => setFaultId(isFaultSel ? '' : f.id)}
-                                  className="text-left p-1.5 rounded text-[12px] flex items-center justify-between border cursor-pointer transition-colors"
-                                  style={isFaultSel
-                                    ? { background: 'var(--accent)', color: '#fff', borderColor: 'var(--accent)' }
-                                    : { background: 'var(--surface-2)', borderColor: 'var(--border)' }}
-                                >
-                                  <div className="min-w-0 pr-1 truncate font-medium">
-                                    {f.name}
-                                  </div>
-                                  <div className="flex items-center gap-1 shrink-0 text-[10px]">
-                                    <span className="px-1.5 py-0.5 rounded bg-black/20" title={`Специализация: ${f.specialization}`}>
-                                      {f.specialization.split(' ')[0]}
-                                    </span>
-                                    {f.requiredVehicle && (
-                                      <span className="px-1.5 py-0.5 rounded bg-amber-500/30" title={`Спецтранспорт: ${VEHICLE_KIND_LABELS[f.requiredVehicle]}`}>
-                                        🚜 {VEHICLE_KIND_LABELS[f.requiredVehicle].split(' ')[0]}
-                                      </span>
-                                    )}
-                                  </div>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
+              <div className="ui-label mb-1.5">2. Неисправность (каталог ОТО · {FAULT_CATALOG.length})</div>
+              <input
+                className="ui-input w-full mb-1.5"
+                placeholder="Поиск: «шин», «ATA 29», «кислород»…"
+                value={faultQuery}
+                onChange={e => setFaultQuery(e.target.value)}
+                aria-label="Поиск по каталогу неисправностей"
+              />
+              {faultQuery.trim() ? (
+                <div className="space-y-1">
+                  {searchResults.length === 0 && (
+                    <div className="text-[12px] p-2" style={{ color: 'var(--text-3)' }}>Ничего не найдено — выберите «Другое» в разделе «Внеплановые осмотры и прочее».</div>
+                  )}
+                  {searchResults.map(renderFaultRow)}
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {FAULT_SYSTEMS.map(sys => {
+                    const faults = getFaultsBySystem(sys.id);
+                    const isOpen = sys.id === systemId;
+                    const hasSelected = !!selectedFault && faults.some(f => f.id === selectedFault.id);
+                    return (
+                      <div key={sys.id} className="space-y-1">
+                        <button
+                          onClick={() => setSystemId(isOpen ? '' : sys.id)}
+                          className="ui-card w-full p-2.5 text-left flex items-center gap-2 cursor-pointer transition-colors"
+                          style={hasSelected ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)' } : undefined}
+                          aria-expanded={isOpen}
+                        >
+                          <ChevronRight className="w-4 h-4 shrink-0 transition-transform" style={{ color: 'var(--text-3)', transform: isOpen ? 'rotate(90deg)' : undefined }} />
+                          <span className="text-[13px] font-medium flex-1 min-w-0 truncate" title={`ATA ${sys.chapters.join(', ')}`}>{sys.name}</span>
+                          {hasSelected && <span className="text-[12px] truncate max-w-[45%]" style={{ color: 'var(--accent-text)' }}>{selectedFault!.name}</span>}
+                          <span className="num text-[12px] shrink-0" style={{ color: 'var(--text-3)' }}>{faults.length}</span>
+                        </button>
+                        {isOpen && <div className="pl-2 space-y-1">{faults.map(renderFaultRow)}</div>}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </section>
 
-            {selectedDefect && (
+            {selectedFault && (
               <label className="flex items-start gap-2.5 ui-card p-2.5 cursor-pointer">
                 <input type="checkbox" className="mt-0.5" checked={needPart} onChange={e => setNeedPartChoice(e.target.checked)} />
                 <span className="text-[12.5px] leading-snug">
@@ -772,7 +808,7 @@ export const RightPanel = React.memo<RightPanelProps>(({
               </label>
             )}
 
-            {selectedDefect && (
+            {selectedFault && (
               <section>
                 <div className="ui-label mb-1.5">3. Предложение системы</div>
                 <div className="ui-card p-3 space-y-2" style={{ borderColor: previewCrew.length === 0 ? 'var(--warn)' : previewWithinSla ? 'var(--ok)' : 'var(--danger)' }}>
@@ -889,9 +925,9 @@ export const RightPanel = React.memo<RightPanelProps>(({
 
       {tab === 'NEW' && (
         <div className="p-3 border-t shrink-0" style={{ borderColor: 'var(--border)' }}>
-          <button className="ui-btn ui-btn-primary w-full" style={{ height: 40 }} onClick={handleLaunch} disabled={!selectedDefect}>
+          <button className="ui-btn ui-btn-primary w-full" style={{ height: 40 }} onClick={handleLaunch} disabled={!selectedFault}>
             <Send className="w-4 h-4" />
-            {!selectedDefect ? 'Выберите неисправность' : previewCrew.length > 0 ? 'Отправить бригаду' : 'Поставить в очередь'}
+            {!selectedFault ? 'Выберите неисправность' : previewCrew.length > 0 ? 'Отправить бригаду' : 'Поставить в очередь'}
           </button>
         </div>
       )}

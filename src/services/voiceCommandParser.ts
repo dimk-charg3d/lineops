@@ -11,7 +11,7 @@
  * ============================================================================
  */
 
-import { DEFECT_TYPES, getFaultById } from '../constants';
+import { DEFECT_TYPES, matchFaultByVoice } from '../constants';
 import { WeatherMode, CrewRequirement } from '../types';
 
 export type VoiceAction = (
@@ -143,105 +143,8 @@ export function matchDefect(text: string): { defectId: string; defectName: strin
   const norm = text.toLowerCase();
 
   // --- Каталог неисправностей (наиболее точное соответствие) ---
-  // Стружка в маслофильтре (fault_chip_detector)
-  if (/стружк.*(?:масл.*фильтр|фильтр)|маслофильтр.*стружк|чип.*детектор|chip.*detector/i.test(norm)) {
-    const f = getFaultById('fault_chip_detector')!;
-    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
-  }
-  // Долив масла в двигатель (fault_engine_oil_low)
-  if (/долив.*масл.*двиг|долить.*масл.*двиг|масло.*двигател.*низк|уровень.*масла.*двиг/i.test(norm)) {
-    const f = getFaultById('fault_engine_oil_low')!;
-    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
-  }
-  // Забоина лопатки вентилятора FOD (fault_fan_blade_nick)
-  if (/забоин.*лопатк|поврежден.*лопатк|вент.*лопатк|fod/i.test(norm)) {
-    const f = getFaultById('fault_fan_blade_nick')!;
-    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
-  }
-  // Замки капота двигателя (fault_engine_cowling_latch)
-  if (/замок.*капот|замк.*капот|люфт.*капот/i.test(norm)) {
-    const f = getFaultById('fault_engine_cowling_latch')!;
-    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
-  }
-  // Створки реверса (fault_thrust_reverser)
-  if (/створк.*реверс|датчик.*реверс/i.test(norm)) {
-    const f = getFaultById('fault_thrust_reverser')!;
-    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
-  }
-
-  // Давление в шинах / колесах (fault_tire_pressure)
-  if (/давлен.*шин|давлен.*колес|подкач.*шин|подкач.*колес|спустил.*колес/i.test(norm)) {
-    const f = getFaultById('fault_tire_pressure')!;
-    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
-  }
-  // Износ пакета тормозов (fault_brake_wear)
-  if (/износ.*тормоз|пакет.*тормоз|индикатор.*тормоз/i.test(norm)) {
-    const f = getFaultById('fault_brake_wear')!;
-    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
-  }
-  // Уплотнение створок шасси (fault_gear_door_seal)
-  if (/уплотнен.*створок.*шасси|герметич.*створок.*шасси/i.test(norm)) {
-    const f = getFaultById('fault_gear_door_seal')!;
-    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
-  }
-  // Течь гидравлики стойки шасси (fault_hydraulic_leak_gear)
-  if (/течь.*гидравлик|утечк.*гидравлик/i.test(norm)) {
-    const f = getFaultById('fault_hydraulic_leak_gear')!;
-    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
-  }
-
-  // Низкий уровень масла ВСУ (fault_apu_oil_low)
-  if (/масл.*(?:всу|apu)|уровень.*масл.*(?:всу|apu)/i.test(norm)) {
-    const f = getFaultById('fault_apu_oil_low')!;
-    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
-  }
-  // Срыв запуска ВСУ (fault_apu_start_fail)
-  if (/(?:срыв|сбой|отказ).*запуск.*(?:всу|apu)|(?:всу|apu).*(?:не запускается|не стартует)/i.test(norm)) {
-    const f = getFaultById('fault_apu_start_fail')!;
-    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
-  }
-  // Воздухозаборник ВСУ (fault_apu_inlet_door)
-  if (/воздухозаборник.*(?:всу|apu)|створк.*(?:всу|apu)/i.test(norm)) {
-    const f = getFaultById('fault_apu_inlet_door')!;
-    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
-  }
-
-  // ADIRU / гироскоп (fault_adiru_drift)
-  if (/адиру|adiru|уход.*гироскоп|инерциальн/i.test(norm)) {
-    const f = getFaultById('fault_adiru_drift')!;
-    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
-  }
-  // Мерцание дисплея DU / сбой индикации (fault_display_flicker)
-  if (/сбой.*индикац|мерцан.*диспле|мерцан.*du|сбой.*диспле/i.test(norm)) {
-    const f = getFaultById('fault_display_flicker')!;
-    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
-  }
-  // Радиовысотомер (fault_radio_altimeter)
-  if (/радиовысотомер/i.test(norm)) {
-    const f = getFaultById('fault_radio_altimeter')!;
-    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
-  }
-  // Обогрев трубки ПВД (fault_pitot_heater)
-  if (/обогрев.*пвд|трубк.*пвд|обогрев.*трубк/i.test(norm)) {
-    const f = getFaultById('fault_pitot_heater')!;
-    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
-  }
-
-  // Генератор IDG (fault_idg_oil_temp)
-  if (/перегрев.*idg|генератор.*idg|idg/i.test(norm)) {
-    const f = getFaultById('fault_idg_oil_temp')!;
-    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
-  }
-  // Батареи / АКБ (fault_battery_charger)
-  if (/зарядн.*устройств|аккумулятор|акб/i.test(norm)) {
-    const f = getFaultById('fault_battery_charger')!;
-    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
-  }
-  // Панель централизованной заправки (fault_fuel_refuel_panel)
-  if (/панел.*заправк|заправк.*топлив/i.test(norm)) {
-    const f = getFaultById('fault_fuel_refuel_panel')!;
-    return { defectId: f.ataChapter, defectName: f.name, faultId: f.id };
-  }
+  const f = matchFaultByVoice(norm);
+  if (f) return { defectId: f.defectId, defectName: f.name, faultId: f.id };
 
   // --- Старое распознавание по главам ATA (для обратной совместимости) ---
   // ATA 49: ВСУ / APU

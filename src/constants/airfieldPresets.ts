@@ -32,7 +32,7 @@ export const AIRFIELD_PRESETS: AirfieldPreset[] = [
       { id: 'CUST-ST-1', kind: 'STAND', label: '101', aircraftType: 'Airbus A320-200', x: 18, y: 38, width: 7, height: 5 },
       { id: 'CUST-ST-2', kind: 'STAND', label: '102', aircraftType: 'Boeing 737-800', x: 28, y: 38, width: 7, height: 5 },
       { id: 'CUST-ST-3', kind: 'STAND', label: '103', aircraftType: 'МС-21-300', x: 40, y: 38, width: 7, height: 5 },
-      { id: 'CUST-ST-4', kind: 'STAND', label: '104', aircraftType: 'SSJ-100', x: 60, y: 38, width: 7, height: 5 },
+      { id: 'CUST-ST-4', kind: 'STAND', label: '104', aircraftType: 'Superjet 100', x: 60, y: 38, width: 7, height: 5 },
       { id: 'CUST-ST-5', kind: 'STAND', label: '105', aircraftType: 'Boeing 777-300ER', x: 72, y: 38, width: 7, height: 5 },
       { id: 'CUST-ST-6', kind: 'STAND', label: '106', aircraftType: 'Airbus A320-200', x: 82, y: 38, width: 7, height: 5 }
     ],
@@ -66,7 +66,7 @@ export const AIRFIELD_PRESETS: AirfieldPreset[] = [
       { id: 'HUB-ST-1', kind: 'STAND', label: 'N01', aircraftType: 'Airbus A320-200', x: 14, y: 34, width: 7, height: 5 },
       { id: 'HUB-ST-2', kind: 'STAND', label: 'N02', aircraftType: 'Boeing 737-800', x: 24, y: 34, width: 7, height: 5 },
       { id: 'HUB-ST-3', kind: 'STAND', label: 'N03', aircraftType: 'МС-21-300', x: 34, y: 34, width: 7, height: 5 },
-      { id: 'HUB-ST-4', kind: 'STAND', label: 'N04', aircraftType: 'SSJ-100', x: 44, y: 34, width: 7, height: 5 },
+      { id: 'HUB-ST-4', kind: 'STAND', label: 'N04', aircraftType: 'Superjet 100', x: 44, y: 34, width: 7, height: 5 },
       { id: 'HUB-ST-5', kind: 'STAND', label: 'S01', aircraftType: 'Boeing 777-300ER', x: 56, y: 34, width: 7, height: 5 },
       { id: 'HUB-ST-6', kind: 'STAND', label: 'S02', aircraftType: 'Airbus A320-200', x: 66, y: 34, width: 7, height: 5 },
       { id: 'HUB-ST-7', kind: 'STAND', label: 'S03', aircraftType: 'Boeing 737-800', x: 76, y: 34, width: 7, height: 5 },
@@ -103,7 +103,7 @@ export const AIRFIELD_PRESETS: AirfieldPreset[] = [
       { id: 'CMP-ST-1', kind: 'STAND', label: 'C1', aircraftType: 'Airbus A320-200', x: 22, y: 36, width: 7, height: 5 },
       { id: 'CMP-ST-2', kind: 'STAND', label: 'C2', aircraftType: 'Boeing 737-800', x: 40, y: 36, width: 7, height: 5 },
       { id: 'CMP-ST-3', kind: 'STAND', label: 'C3', aircraftType: 'МС-21-300', x: 60, y: 36, width: 7, height: 5 },
-      { id: 'CMP-ST-4', kind: 'STAND', label: 'C4', aircraftType: 'SSJ-100', x: 78, y: 36, width: 7, height: 5 }
+      { id: 'CMP-ST-4', kind: 'STAND', label: 'C4', aircraftType: 'Superjet 100', x: 78, y: 36, width: 7, height: 5 }
     ],
     connections: [
       { id: 'CL-1', from: 'CMP-ST-1', to: 'CMP-ST-2', kind: 'ROAD' },
@@ -129,7 +129,7 @@ export const AIRFIELD_PRESETS: AirfieldPreset[] = [
       { id: 'LIN-ST-1', kind: 'STAND', label: 'L01', aircraftType: 'Airbus A320-200', x: 14, y: 32, width: 7, height: 5 },
       { id: 'LIN-ST-2', kind: 'STAND', label: 'L02', aircraftType: 'Boeing 737-800', x: 24, y: 32, width: 7, height: 5 },
       { id: 'LIN-ST-3', kind: 'STAND', label: 'L03', aircraftType: 'МС-21-300', x: 34, y: 32, width: 7, height: 5 },
-      { id: 'LIN-ST-4', kind: 'STAND', label: 'L04', aircraftType: 'SSJ-100', x: 44, y: 32, width: 7, height: 5 },
+      { id: 'LIN-ST-4', kind: 'STAND', label: 'L04', aircraftType: 'Superjet 100', x: 44, y: 32, width: 7, height: 5 },
       { id: 'LIN-ST-5', kind: 'STAND', label: 'L05', aircraftType: 'Airbus A320-200', x: 56, y: 32, width: 7, height: 5 },
       { id: 'LIN-ST-6', kind: 'STAND', label: 'L06', aircraftType: 'Boeing 737-800', x: 66, y: 32, width: 7, height: 5 },
       { id: 'LIN-ST-7', kind: 'STAND', label: 'L07', aircraftType: 'Boeing 777-300ER', x: 76, y: 32, width: 7, height: 5 },
@@ -168,7 +168,7 @@ export const AIRFIELD_PRESETS: AirfieldPreset[] = [
       { id: 'CR-NW2', kind: 'STAND', label: 'NW-2', aircraftType: 'Boeing 737-800', x: 30, y: 30, width: 7, height: 5 },
       { id: 'CR-NE1', kind: 'STAND', label: 'NE-1', aircraftType: 'Boeing 777-300ER', x: 80, y: 24, width: 7, height: 5 },
       { id: 'CR-NE2', kind: 'STAND', label: 'NE-2', aircraftType: 'МС-21-300', x: 70, y: 30, width: 7, height: 5 },
-      { id: 'CR-SW1', kind: 'STAND', label: 'SW-1', aircraftType: 'SSJ-100', x: 20, y: 72, width: 7, height: 5 },
+      { id: 'CR-SW1', kind: 'STAND', label: 'SW-1', aircraftType: 'Superjet 100', x: 20, y: 72, width: 7, height: 5 },
       { id: 'CR-SW2', kind: 'STAND', label: 'SW-2', aircraftType: 'Airbus A320-200', x: 30, y: 66, width: 7, height: 5 },
       { id: 'CR-SE1', kind: 'STAND', label: 'SE-1', aircraftType: 'Boeing 737-800', x: 80, y: 72, width: 7, height: 5 },
       { id: 'CR-SE2', kind: 'STAND', label: 'SE-2', aircraftType: 'МС-21-300', x: 70, y: 66, width: 7, height: 5 }

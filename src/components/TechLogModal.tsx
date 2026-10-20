@@ -1,0 +1,195 @@
+/**
+ * ============================================================================
+ * ЖУРНАЛ ТЕХНИЧЕСКОГО ОБСЛУЖИВАНИЯ СМЕНЫ (TECH LOG MODAL)
+ * ----------------------------------------------------------------------------
+ * Одна строка — одна запись журнала по вызову: борт, глава ATA, дефект,
+ * время прибытия против регламента, статус. В раскрытой записи — бригада,
+ * спецтехника, деталь, хронология, выполненные работы и запись о допуске
+ * к эксплуатации (CRS). Журнал выгружается в CSV.
+ * Записи собирает services/techLog из истории вызовов смены.
+ * ============================================================================
+ */
+
+import React, { useMemo, useState } from 'react';
+import { X, Download, ChevronRight } from 'lucide-react';
+import type { CrewNotification, OtoTask } from '../types';
+import { buildTechLog, logClock, techLogSummary, techLogToCsv, TECH_LOG_STATUS_LABEL, TechLogEntry } from '../services/techLog';
+
+interface TechLogModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  tasks: OtoTask[];
+  notifications: CrewNotification[];
+  /** Вызовы текущей смены: незавершённые вне набора показываются снятыми */
+  activeTaskIds: ReadonlySet<string>;
+}
+
+type Filter = 'ALL' | 'OPEN' | 'CLOSED';
+
+const PRIORITY_TAG: Record<string, string> = { AOG: 'ui-tag-danger', URGENT: 'ui-tag-warn', ROUTINE: '' };
+
+const statusTag = (e: TechLogEntry) =>
+  e.status === 'CLOSED' ? 'ui-tag-ok' : e.status === 'OPEN' ? 'ui-tag-warn' : e.status === 'CANCELLED' ? '' : 'ui-tag-accent';
+
+const Field: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
+  <div className="min-w-0">
+    <div className="ui-label">{label}</div>
+    <div className="text-[12.5px] mt-0.5 leading-snug">{children}</div>
+  </div>
+);
+
+const EntryDetails: React.FC<{ e: TechLogEntry }> = ({ e }) => (
+  <div className="px-3 pb-3 pt-1 space-y-3 text-[12.5px]">
+    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <Field label="Борт">{e.registration} · {e.aircraftType}</Field>
+      <Field label="Источник">{e.source}</Field>
+      <Field label="MEL">{e.melNote}</Field>
+      <Field label="Спецтехника и ЗИП">{[...e.equipment, e.part ? `деталь: ${e.part}` : ''].filter(Boolean).join('; ') || '—'}</Field>
+    </div>
+
+    <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+      <Field label="Открыта"><span className="num">{logClock(e.openedAtSimSec)}</span></Field>
+      <Field label="Выезд"><span className="num">{logClock(e.dispatchedAtSimSec)}</span></Field>
+      <Field label="У борта">
+        <span className="num">{logClock(e.arrivedAtSimSec)}</span>
+        {e.arrivalMin != null && <span className="num" style={{ color: e.withinSla ? 'var(--ok)' : 'var(--danger)' }}> · {e.arrivalMin} мин</span>}
+      </Field>
+      <Field label="Начало работ"><span className="num">{logClock(e.workStartedAtSimSec)}</span></Field>
+      <Field label="Закрыта"><span className="num">{logClock(e.closedAtSimSec)}</span></Field>
+    </div>
+
+    <Field label="Исполнители">
+      {e.crew.length === 0 ? 'не назначены' : e.crew.map(c => `${c.name} (${c.category}, таб. ${c.tabNo})`).join(', ')}
+    </Field>
+
+    <div>
+      <div className="ui-label mb-1">Хронология</div>
+      <ol className="space-y-0.5">
+        {e.events.map((ev, i) => (
+          <li key={i} className="flex gap-2">
+            <span className="num shrink-0" style={{ color: 'var(--text-3)' }}>{logClock(ev.atSimSec)}</span>
+            <span className="min-w-0" style={{ color: 'var(--text-2)' }}>{ev.text}</span>
+          </li>
+        ))}
+      </ol>
+    </div>
+
+    {e.action && <Field label="Выполненные работы">{e.action}</Field>}
+
+    {e.crs ? (
+      <div className="ui-card p-2.5" style={{ borderColor: 'var(--ok)' }}>
+        <div className="ui-label">Допуск к эксплуатации (CRS)</div>
+        <div className="mt-0.5">{e.crs.text}</div>
+        <div className="mt-1 num" style={{ color: 'var(--text-2)' }}>
+          {e.crs.name} · свидетельство {e.crs.category} · таб. {e.crs.tabNo} · {logClock(e.crs.atSimSec)}
+        </div>
+      </div>
+    ) : (
+      <div className="text-[12px]" style={{ color: 'var(--text-3)' }}>
+        {e.status === 'CANCELLED' ? 'Вызов снят при смене сценария или состава смены, CRS не оформлялся.' : 'CRS не оформлен: работы не завершены.'}
+      </div>
+    )}
+  </div>
+);
+
+export const TechLogModal: React.FC<TechLogModalProps> = ({ isOpen, onClose, tasks, notifications, activeTaskIds }) => {
+  const [filter, setFilter] = useState<Filter>('ALL');
+  const [openId, setOpenId] = useState<string | null>(null);
+
+  const entries = useMemo(() => (isOpen ? buildTechLog(tasks, notifications, activeTaskIds) : []), [isOpen, tasks, notifications, activeTaskIds]);
+  const summary = useMemo(() => techLogSummary(entries), [entries]);
+  const shown = useMemo(() => {
+    const done = (e: TechLogEntry) => e.status === 'CLOSED' || e.status === 'CANCELLED';
+    const list = filter === 'ALL' ? entries : entries.filter(e => (filter === 'CLOSED') === done(e));
+    return [...list].reverse();
+  }, [entries, filter]);
+
+  if (!isOpen) return null;
+
+  const exportCsv = () => {
+    // BOM — чтобы Excel распознал UTF-8 и кириллицу
+    const blob = new Blob(['﻿' + techLogToCsv(entries)], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'lineops-tech-log.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 animate-fadeIn" role="dialog" aria-modal="true" onClick={onClose}>
+      <div className="ui-panel w-full max-w-5xl max-h-[92vh] flex flex-col" onClick={ev => ev.stopPropagation()}>
+        <div className="p-4 sm:p-5 flex items-start justify-between gap-3 border-b" style={{ borderColor: 'var(--border)' }}>
+          <div className="min-w-0">
+            <h3 className="text-[16px] font-bold">Журнал ТО смены</h3>
+            <p className="text-[13px] mt-0.5" style={{ color: 'var(--text-3)' }}>
+              Запись на каждый вызов: дефект по ATA, бригада, время прибытия, выполненные работы и допуск к эксплуатации (CRS).
+            </p>
+          </div>
+          <button type="button" className="ui-btn ui-btn-icon shrink-0" onClick={onClose} aria-label="Закрыть"><X className="w-4 h-4" /></button>
+        </div>
+
+        <div className="px-4 sm:px-5 py-3 flex flex-wrap items-center gap-x-4 gap-y-2 border-b text-[13px]" style={{ borderColor: 'var(--border)' }}>
+          <span>Записей <b className="num">{summary.total}</b></span>
+          <span>Закрыто <b className="num">{summary.closed}</b></span>
+          <span>Открыто <b className="num">{summary.open}</b></span>
+          <span>AOG <b className="num">{summary.aog}</b></span>
+          <span>Прибытие ≤ 15 мин <b className="num">{summary.withinSla} из {summary.arrived}</b></span>
+          <div className="flex-1" />
+          <div className="ui-seg">
+            {(['ALL', 'OPEN', 'CLOSED'] as Filter[]).map(f => (
+              <button key={f} type="button" data-active={filter === f} onClick={() => setFilter(f)}>
+                {f === 'ALL' ? 'Все' : f === 'OPEN' ? 'Открытые' : 'Закрытые'}
+              </button>
+            ))}
+          </div>
+          <button type="button" className="ui-btn ui-btn-sm" onClick={exportCsv} disabled={entries.length === 0} title="Выгрузить журнал в CSV для Excel">
+            <Download className="w-3.5 h-3.5" /> CSV
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-2 sm:p-3">
+          {shown.length === 0 ? (
+            <div className="p-6 text-center text-[13px]" style={{ color: 'var(--text-3)' }}>
+              Записей пока нет: создайте вызов или запустите сценарий.
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              {shown.map(e => {
+                const open = openId === e.taskId;
+                return (
+                  <div key={e.taskId} className="ui-card">
+                    <button
+                      type="button"
+                      className="w-full p-2.5 text-left flex items-center gap-2.5 cursor-pointer"
+                      onClick={() => setOpenId(open ? null : e.taskId)}
+                      aria-expanded={open}
+                    >
+                      <ChevronRight className="w-4 h-4 shrink-0 transition-transform" style={{ color: 'var(--text-3)', transform: open ? 'rotate(90deg)' : undefined }} />
+                      <span className="num text-[12px] shrink-0" style={{ color: 'var(--text-3)' }}>№{e.recordNo}</span>
+                      <span className="num text-[12.5px] shrink-0 hidden sm:inline" title="Условный бортовой номер">{e.registration}</span>
+                      <span className="num text-[12.5px] shrink-0">ст. {e.stand}</span>
+                      {e.ata && <span className="ui-tag num shrink-0" title={e.ataName ?? undefined}>ATA {e.ata}</span>}
+                      <span className="text-[13px] font-medium flex-1 min-w-0 truncate">{e.defect}</span>
+                      {e.priority !== 'ROUTINE' && <span className={`ui-tag shrink-0 ${PRIORITY_TAG[e.priority]}`}>{e.priority}</span>}
+                      {e.arrivalMin != null && (
+                        <span className="num text-[12.5px] shrink-0" style={{ color: e.withinSla ? 'var(--ok)' : 'var(--danger)' }} title="Прибытие бригады от открытия записи">
+                          {e.arrivalMin} мин
+                        </span>
+                      )}
+                      <span className={`ui-tag shrink-0 hidden sm:inline-flex ${statusTag(e)}`}>{TECH_LOG_STATUS_LABEL[e.status]}</span>
+                    </button>
+                    {open && <EntryDetails e={e} />}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default TechLogModal;

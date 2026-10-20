@@ -1,77 +1,65 @@
 /**
  * ============================================================================
- * ПУЛ СПЕЦТРАНСПОРТА НА АВТОПАРКАХ (VEHICLE POOL)
+ * ПУЛ МАШИН И СПЕЦТЕХНИКИ НА АВТОПАРКАХ (VEHICLE POOL)
  * ----------------------------------------------------------------------------
- * Часть спецавтомобилей закреплена за сотрудниками, остальные стоят на
- * автопарках (PARKING) и выдаются по вызову. Для пешего сотрудника ETA
- * считается двумя способами, и выбирается быстрейший:
- *   1) пешком по дорожному графу напрямую к стоянке ВС;
- *   2) пешком до автопарка со свободной машиной + посадка + езда до стоянки.
+ * На автопарке два независимых парка:
+ *   - служебные машины (available/capacity): часть машин смены, не закреплённая
+ *     за сотрудниками. Пеший сотрудник может взять машину, если так быстрее:
+ *     пешком до автопарка + посадка + езда до стоянки;
+ *   - спецтехника (kinds): автовышки, КПА, бороскоп, ТЗА, маслозаправщик, АПА,
+ *     азотная, кислородная и гидравлическая установки, машина замены колёс,
+ *     УВЗ. Это наземное оборудование аэропорта, его число не зависит от
+ *     настройки смены.
  *
- * Если для устранения дефекта требуется специализированный спецтранспорт
- * (LIFT, BORESCOPE_CART, AVIONICS_TEST_SET, OIL_TRUCK, FUEL_TRUCK),
- * маршрут строится ТОЛЬКО через автопарк с машиной нужного типа. При
- * отсутствии машины нужного типа вызов помечается NO_VEHICLE и эскалируется
- * начальнику смены.
+ * Если неисправность требует спецтехники, маршрут строится только через
+ * автопарк со свободной единицей нужного вида: инженер едет к борту на ней.
+ * Свободной нет нигде — вызов помечается NO_VEHICLE и эскалируется начальнику
+ * смены.
  * ============================================================================
  */
 
 import type { VehicleKind } from '../types';
 
-/** Автопарк спецтранспорта */
+/** Автопарк: служебные машины и спецтехника */
 export interface VehicleParking {
   id: string;
   label: string;
   x: number;
   y: number;
-  /** Свободные машины на автопарке */
+  /** Свободные служебные машины */
   available: number;
-  /** Всего машин, приписанных к автопарку */
+  /** Всего служебных машин, приписанных к автопарку */
   capacity: number;
-  /** Распределение свободных машин по типам спецтранспорта */
+  /** Свободная спецтехника по видам */
   kinds?: Partial<Record<VehicleKind, number>>;
+  /** Вся спецтехника автопарка по видам (для возврата и подписи «свободно из») */
+  kindsCapacity?: Partial<Record<VehicleKind, number>>;
 }
 
 /** Время получения ключей, инструмента и посадки в машину (мин) */
 export const VEHICLE_BOARDING_MIN = 1.0;
 
-/** Базовое распределение специализированной техники для автопарков Шереметьево */
-export const DEFAULT_SVO_PARKING_KINDS: Record<string, Partial<Record<VehicleKind, number>>> = {
-  PARKING_1: {
-    LIFT: 2,
-    AVIONICS_TEST_SET: 1,
-    OIL_TRUCK: 1,
-    BORESCOPE_CART: 1
-  },
-  PARKING_2: {
-    LIFT: 1,
-    AVIONICS_TEST_SET: 1,
-    FUEL_TRUCK: 1,
-    OIL_TRUCK: 1,
-    BORESCOPE_CART: 1
-  }
-};
+/**
+ * Спецтехника автопарков SVO. Первые позиции — исходный набор (на нём
+ * посчитаны контрольные тесты), остальное — под расширенный каталог.
+ * Для собственного полигона наборы чередуются по автопаркам.
+ */
+export const DEFAULT_PARKING_GSE: Partial<Record<VehicleKind, number>>[] = [
+  { LIFT: 2, AVIONICS_TEST_SET: 1, BORESCOPE_CART: 1, OIL_TRUCK: 1, GPU: 1, NITROGEN_CART: 1, HYDRAULIC_CART: 1, WHEEL_CHANGE_TRUCK: 1 },
+  { LIFT: 1, AVIONICS_TEST_SET: 1, FUEL_TRUCK: 1, OIL_TRUCK: 1, BORESCOPE_CART: 1, GPU: 1, NITROGEN_CART: 1, OXYGEN_CART: 1, AIR_START_UNIT: 1 }
+];
 
-/** Шаблоны типов спецтехники для автопарков при произвольном количестве машин */
-function defaultKindsForCount(parkingId: string, count: number): Partial<Record<VehicleKind, number>> {
-  if (count <= 0) return {};
-  const template: VehicleKind[] = parkingId === 'PARKING_1'
-    ? ['LIFT', 'AVIONICS_TEST_SET', 'BORESCOPE_CART', 'OIL_TRUCK', 'LIFT']
-    : ['LIFT', 'AVIONICS_TEST_SET', 'FUEL_TRUCK', 'OIL_TRUCK', 'BORESCOPE_CART'];
-
-  const res: Partial<Record<VehicleKind, number>> = {};
-  for (let i = 0; i < count; i++) {
-    const kind = template[i % template.length];
-    res[kind] = (res[kind] ?? 0) + 1;
-  }
-  return res;
+function defaultGseFor(parkingId: string, index: number): Partial<Record<VehicleKind, number>> {
+  if (parkingId === 'PARKING_1') return { ...DEFAULT_PARKING_GSE[0] };
+  if (parkingId === 'PARKING_2') return { ...DEFAULT_PARKING_GSE[1] };
+  return { ...DEFAULT_PARKING_GSE[index % DEFAULT_PARKING_GSE.length] };
 }
 
 let parkings: VehicleParking[] = [];
 
 /**
- * Инициализирует пул: машины распределяются по автопаркам поровну.
- * Для автопарков SVO задается разумное распределение типов (kinds).
+ * Инициализирует пул: служебные машины распределяются по автопаркам поровну,
+ * спецтехника — по набору автопарка (или customKinds).
  */
 export function configureVehiclePool(
   list: { id: string; label: string; x: number; y: number }[],
@@ -81,9 +69,7 @@ export function configureVehiclePool(
   const n = list.length;
   parkings = list.map((p, i) => {
     const count = n > 0 ? Math.floor(pooledVehicles / n) + (i < pooledVehicles % n ? 1 : 0) : 0;
-    const kinds = customKinds?.[p.id]
-      ? { ...customKinds[p.id] }
-      : (p.id === 'PARKING_1' || p.id === 'PARKING_2' ? defaultKindsForCount(p.id, count) : undefined);
+    const kinds = customKinds?.[p.id] ? { ...customKinds[p.id] } : defaultGseFor(p.id, i);
 
     return {
       id: p.id,
@@ -92,7 +78,8 @@ export function configureVehiclePool(
       y: p.y,
       available: count,
       capacity: count,
-      kinds
+      kinds,
+      kindsCapacity: { ...kinds }
     };
   });
 }
@@ -101,63 +88,78 @@ export function configureVehiclePool(
 export function getVehiclePool(): VehicleParking[] {
   return parkings.map(p => ({
     ...p,
-    kinds: p.kinds ? { ...p.kinds } : undefined
+    kinds: p.kinds ? { ...p.kinds } : undefined,
+    kindsCapacity: p.kindsCapacity ? { ...p.kindsCapacity } : undefined
   }));
 }
 
 /**
- * Автопарки, где есть хотя бы одна свободная машина.
- * Если указан requiredVehicle — возвращаются только те, где свободна машина данного типа.
+ * Автопарки, где есть свободная служебная машина, а при requiredVehicle —
+ * свободная спецтехника этого вида.
  */
 export function getParkingsWithVehicles(requiredVehicle?: VehicleKind): VehicleParking[] {
   if (!requiredVehicle) {
     return parkings.filter(p => p.available > 0);
   }
-  return parkings.filter(p => p.available > 0 && (p.kinds?.[requiredVehicle] ?? 0) > 0);
+  return parkings.filter(p => (p.kinds?.[requiredVehicle] ?? 0) > 0);
 }
 
 /**
- * Проверяет, доступен ли хотя бы один автомобиль указанного типа на любом из автопарков.
+ * Есть ли свободная спецтехника указанного вида хотя бы на одном автопарке.
  */
 export function hasParkingsWithVehicleKind(kind: VehicleKind): boolean {
-  return parkings.some(p => p.available > 0 && (p.kinds?.[kind] ?? 0) > 0);
+  return parkings.some(p => (p.kinds?.[kind] ?? 0) > 0);
 }
 
 /**
- * Забирает машину с автопарка. Если передан requiredVehicle, списывает единицу этого типа.
- * false — машин (или машин нужного типа) не осталось.
+ * Забирает с автопарка спецтехнику вида requiredVehicle или, без вида,
+ * служебную машину. false — свободных не осталось.
  */
 export function takeVehicle(parkingId: string, requiredVehicle?: VehicleKind): boolean {
   const p = parkings.find(x => x.id === parkingId);
-  if (!p || p.available <= 0) return false;
+  if (!p) return false;
 
   if (requiredVehicle) {
     const current = p.kinds?.[requiredVehicle] ?? 0;
     if (current <= 0) return false;
     p.kinds![requiredVehicle] = current - 1;
-  } else if (p.kinds) {
-    // Без типа: списываем первую доступную единицу из видов, сохраняя согласованность
-    const availableKind = (Object.keys(p.kinds) as VehicleKind[]).find(k => (p.kinds![k] ?? 0) > 0);
-    if (availableKind) {
-      p.kinds[availableKind] = (p.kinds[availableKind] ?? 0) - 1;
-    }
+    return true;
   }
 
+  if (p.available <= 0) return false;
   p.available -= 1;
   return true;
 }
 
 /**
- * Возвращает машину на автопарк (с восстановлением типа, если указан).
+ * Возвращает на автопарк спецтехнику вида vehicleKind или, без вида,
+ * служебную машину.
  */
 export function returnVehicle(parkingId: string, vehicleKind?: VehicleKind) {
   const p = parkings.find(x => x.id === parkingId);
-  if (p && p.available < p.capacity) {
-    p.available += 1;
-    if (vehicleKind && p.kinds) {
-      p.kinds[vehicleKind] = (p.kinds[vehicleKind] ?? 0) + 1;
+  if (!p) return;
+  if (vehicleKind) {
+    if (!p.kinds) return;
+    const cap = p.kindsCapacity?.[vehicleKind];
+    const cur = p.kinds[vehicleKind] ?? 0;
+    if (cap === undefined || cur < cap) p.kinds[vehicleKind] = cur + 1;
+    return;
+  }
+  if (p.available < p.capacity) p.available += 1;
+}
+
+/** Спецтехника всех автопарков: свободно и всего по каждому виду */
+export function gseSummary(): { kind: VehicleKind; free: number; total: number }[] {
+  const acc = new Map<VehicleKind, { free: number; total: number }>();
+  for (const p of parkings) {
+    for (const k of Object.keys(p.kindsCapacity ?? p.kinds ?? {}) as VehicleKind[]) {
+      const row = acc.get(k) ?? { free: 0, total: 0 };
+      row.free += p.kinds?.[k] ?? 0;
+      row.total += p.kindsCapacity?.[k] ?? p.kinds?.[k] ?? 0;
+      acc.set(k, row);
     }
   }
+  return Array.from(acc, ([kind, v]) => ({ kind, ...v }));
 }
 
 /** Снимок пула (для изолированных контрольных тестов) */
@@ -169,7 +171,8 @@ export function snapshotVehiclePool(): VehicleParking[] {
 export function restoreVehiclePool(snapshot: VehicleParking[]) {
   parkings = snapshot.map(p => ({
     ...p,
-    kinds: p.kinds ? { ...p.kinds } : undefined
+    kinds: p.kinds ? { ...p.kinds } : undefined,
+    kindsCapacity: p.kindsCapacity ? { ...p.kindsCapacity } : undefined
   }));
 }
 

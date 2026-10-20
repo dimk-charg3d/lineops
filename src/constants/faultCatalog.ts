@@ -1,267 +1,911 @@
 /**
  * ============================================================================
- * ДЕТАЛЬНЫЙ КАТАЛОГ НЕИСПРАВНОСТЕЙ, СПЕЦИАЛИЗАЦИЙ И СПЕЦТРАНСПОРТА (ОТО)
+ * КАТАЛОГ НЕИСПРАВНОСТЕЙ, СПЕЦИАЛИЗАЦИЙ И СПЕЦТРАНСПОРТА (ОТО)
  * ----------------------------------------------------------------------------
- * Расширение базового перечня глав ATA 100 для оперативного ТО (Line Maintenance).
- * Каждая позиция привязана к стандартной главе ATA (DEFECT_TYPES), что
- * гарантирует 100% обратную совместимость с подбором допусков, составом
- * бригады и логистикой склада ЗИП.
+ * Типовые дефекты оперативного ТО (Line Maintenance) узко- и широкофюзеляжных
+ * ВС по главам ATA iSpec 2200 / Spec 100. Для каждой позиции заданы:
+ *   - глава ATA и система (группа в интерфейсе);
+ *   - приоритет: AOG — вылет невозможен и отложить нельзя, URGENT — устранить
+ *     до вылета или отложить по MEL, ROUTINE — не влияет на вылет;
+ *   - категория MEL, если дефект можно отложить (A/B/C/D);
+ *   - состав бригады по категориям свидетельства (B1/B2/A) и специализация;
+ *   - спецтранспорт, деталь ЗИП и норматив работ;
+ *   - типовые выполненные работы — текст для записи в журнал ТО;
+ *   - фраза для голосового распознавания.
+ *
+ * Категории MEL и составы бригад — обобщение типового MMEL/AMM для
+ * семейства A320 и B737, а не выписка из документации конкретного эксплуатанта.
+ *
+ * Каждая позиция привязана к одной из пяти групп назначения DEFECT_TYPES:
+ * группы используют бенчмарки и случайная генерация вызовов, поэтому
+ * расширение каталога не меняет контрольные метрики.
  * ============================================================================
  */
 
-import type { CategoryCode, CrewRequirement, TaskPart, EngineerSpecialization, VehicleKind } from '../types';
-export type { EngineerSpecialization, VehicleKind };
-import { DEFECT_TYPES } from './index';
-
-
+import type { CategoryCode, CrewRequirement, TaskPart, TaskPriority, EngineerSpecialization, VehicleKind, MelCategory } from '../types';
+export type { EngineerSpecialization, VehicleKind, MelCategory };
 
 export const VEHICLE_KIND_LABELS: Record<VehicleKind, string> = {
   FUEL_TRUCK: 'ТЗА (топливозаправщик)',
   OIL_TRUCK: 'Маслозаправщик',
   LIFT: 'Автовышка (гидроподъёмник)',
   AVIONICS_TEST_SET: 'Лаборатория авионики (КПА)',
-  BORESCOPE_CART: 'Тележка бороскопа'
+  BORESCOPE_CART: 'Тележка бороскопа',
+  GPU: 'АПА (аэродромный источник питания)',
+  NITROGEN_CART: 'Азотозарядная станция',
+  HYDRAULIC_CART: 'Гидроустановка наземная',
+  OXYGEN_CART: 'Кислородозарядная станция',
+  WHEEL_CHANGE_TRUCK: 'Машина замены колёс (домкраты)',
+  AIR_START_UNIT: 'Установка воздушного запуска (УВЗ)'
 };
+
+/** Главы ATA, встречающиеся в каталоге */
+export const ATA_CHAPTER_NAMES: Record<string, string> = {
+  '05': 'Внеплановые осмотры',
+  '21': 'Кондиционирование',
+  '22': 'Автопилот',
+  '23': 'Связь',
+  '24': 'Электроснабжение',
+  '25': 'Оборудование и интерьер',
+  '26': 'Противопожарная защита',
+  '27': 'Управление полётом',
+  '28': 'Топливная система',
+  '29': 'Гидросистема',
+  '30': 'Защита от обледенения и дождя',
+  '31': 'Индикация и регистрация',
+  '32': 'Шасси',
+  '33': 'Освещение',
+  '34': 'Навигация',
+  '35': 'Кислородная система',
+  '36': 'Пневмосистема',
+  '38': 'Водоснабжение и удаление отходов',
+  '49': 'ВСУ',
+  '52': 'Двери',
+  '56': 'Окна',
+  '71': 'Силовая установка',
+  '72': 'Двигатель',
+  '73': 'Топливо и управление двигателем',
+  '74': 'Зажигание',
+  '77': 'Индикация двигателя',
+  '78': 'Реверс тяги',
+  '79': 'Маслосистема двигателя',
+  '80': 'Запуск двигателя'
+};
+
+/** Срок устранения отложенного дефекта по категории MEL */
+export const MEL_INTERVAL_LABEL: Record<MelCategory, string> = {
+  A: 'срок по пункту MEL',
+  B: '3 суток',
+  C: '10 суток',
+  D: '120 суток'
+};
+
+/** Системы ВС — группы каталога в интерфейсе диспетчера */
+export interface FaultSystem {
+  id: string;
+  name: string;
+  chapters: string[];
+}
+
+export const FAULT_SYSTEMS: FaultSystem[] = [
+  { id: 'POWERPLANT', name: 'Двигатели и ВСУ', chapters: ['49', '71', '72', '73', '74', '77', '78', '79', '80'] },
+  { id: 'GEAR', name: 'Шасси, тормоза, гидросистема', chapters: ['29', '32'] },
+  { id: 'AIRFRAME', name: 'Планер и системы ВС', chapters: ['21', '25', '26', '27', '28', '30', '35', '36', '38', '52', '56'] },
+  { id: 'ELECTRICAL', name: 'Электроснабжение и освещение', chapters: ['24', '33'] },
+  { id: 'AVIONICS', name: 'Авионика, связь, навигация', chapters: ['22', '23', '31', '34'] },
+  { id: 'INSPECTION', name: 'Внеплановые осмотры и прочее', chapters: ['05'] }
+];
 
 export interface FaultType {
   id: string;
   name: string;
-  ataChapter: string;
+  /** Глава ATA («32») */
+  ata: string;
+  /** Группа назначения из DEFECT_TYPES (ATA24/32/34/49/72) — для генерации и бенчмарков */
+  defectId: string;
+  /** Категория, чей специалист подписывает допуск к эксплуатации (CRS) */
   category: CategoryCode;
   specialization: EngineerSpecialization;
+  priority: TaskPriority;
+  /** Категория MEL, если дефект можно отложить; не задано — нельзя */
+  mel?: MelCategory;
+  requiredCrew: CrewRequirement[];
   requiredVehicle?: VehicleKind;
-  requiredCrew?: CrewRequirement[];
   workSec: number;
   part?: TaskPart | null;
+  /** Типовые выполненные работы — для записи в журнал ТО */
+  action: string;
+  /** Голосовая фраза (распознавание диспетчерской команды) */
+  voice?: RegExp;
 }
 
-export const FAULT_CATALOG: FaultType[] = [
+// Составы бригад
+const B1: CrewRequirement[] = [{ categoryCode: 'B1', count: 1 }];
+const B2: CrewRequirement[] = [{ categoryCode: 'B2', count: 1 }];
+const A: CrewRequirement[] = [{ categoryCode: 'A', count: 1 }];
+const B1_A: CrewRequirement[] = [{ categoryCode: 'B1', count: 1 }, { categoryCode: 'A', count: 1 }];
+const B2_A: CrewRequirement[] = [{ categoryCode: 'B2', count: 1 }, { categoryCode: 'A', count: 1 }];
+const B1_B2: CrewRequirement[] = [{ categoryCode: 'B1', count: 1 }, { categoryCode: 'B2', count: 1 }];
+const B1x2_A: CrewRequirement[] = [{ categoryCode: 'B1', count: 2 }, { categoryCode: 'A', count: 1 }];
+
+const POWERPLANT_CHAPTERS = new Set(['71', '72', '73', '74', '77', '78', '79', '80']);
+
+/** Группа назначения DEFECT_TYPES по главе и категории */
+function dispatchGroupOf(ata: string, category: CategoryCode): string {
+  if (ata === '49') return 'ATA49';
+  if (POWERPLANT_CHAPTERS.has(ata)) return 'ATA72';
+  if (category === 'B2') return ata === '24' || ata === '33' ? 'ATA24' : 'ATA34';
+  return 'ATA32';
+}
+
+type RawFault = Omit<FaultType, 'defectId'>;
+
+const RAW_CATALOG: RawFault[] = [
   // ---------------------------------------------------------------------------
-  // ATA 72 — Силовая установка (Двигатели)
+  // Двигатели (ATA 71–80)
   // ---------------------------------------------------------------------------
   {
     id: 'fault_chip_detector',
     name: 'Стружка в маслофильтре двигателя',
-    ataChapter: 'ATA72',
-    category: 'B1',
-    specialization: 'техник по двигателям',
-    requiredVehicle: 'BORESCOPE_CART',
-    workSec: 1800,
-    part: { name: 'масляный фильтр и уплотнения' }
+    ata: '79', category: 'B1', specialization: 'техник по двигателям',
+    priority: 'AOG', requiredCrew: B1_A, requiredVehicle: 'BORESCOPE_CART',
+    workSec: 1800, part: { name: 'масляный фильтр и уплотнения' },
+    action: 'Осмотр магнитной пробки, анализ стружки, замена фильтроэлемента. Опробование двигателя, повторный осмотр — стружки нет.',
+    voice: /стружк.*(?:масл.*фильтр|фильтр)|маслофильтр.*стружк|чип.*детектор|chip.*detector/i
   },
   {
     id: 'fault_engine_oil_low',
     name: 'Долив масла в маслосистему двигателя',
-    ataChapter: 'ATA72',
-    category: 'B1',
-    specialization: 'заправка топливо/масло/кислород',
-    requiredVehicle: 'OIL_TRUCK',
-    workSec: 600,
-    part: null
+    ata: '79', category: 'A', specialization: 'заправка топливо/масло/кислород',
+    priority: 'URGENT', requiredCrew: A, requiredVehicle: 'OIL_TRUCK',
+    workSec: 600, part: null,
+    action: 'Долив масла до нормы по указателю уровня, осмотр на течь — течи нет.',
+    voice: /долив.*масл.*двиг|долить.*масл.*двиг|масло.*двигател.*низк|уровень.*масла.*двиг/i
   },
   {
     id: 'fault_fan_blade_nick',
     name: 'Забоина лопатки вентилятора (FOD)',
-    ataChapter: 'ATA72',
-    category: 'B1',
-    specialization: 'инспектор целостности и герметичности',
-    requiredVehicle: 'BORESCOPE_CART',
-    workSec: 1200,
-    part: null
+    ata: '72', category: 'B1', specialization: 'инспектор целостности и герметичности',
+    priority: 'AOG', requiredCrew: B1x2_A, requiredVehicle: 'BORESCOPE_CART',
+    workSec: 1200, part: null,
+    action: 'Замер забоины по пределам AMM, бороскопия первых ступеней компрессора. Забоина в пределах допуска, зачищена.',
+    voice: /забоин.*лопатк|поврежден.*лопатк|вент.*лопатк|fod/i
   },
   {
     id: 'fault_engine_cowling_latch',
     name: 'Люфт замков капота двигателя',
-    ataChapter: 'ATA72',
-    category: 'B1',
-    specialization: 'авиатехник',
-    requiredVehicle: 'LIFT',
-    workSec: 900,
-    part: null
+    ata: '71', category: 'B1', specialization: 'авиатехник',
+    priority: 'URGENT', requiredCrew: B1,
+    workSec: 900, part: null,
+    action: 'Регулировка натяжения замков капота вентилятора, проверка закрытия и фиксации.',
+    voice: /замок.*капот|замк.*капот|люфт.*капот/i
   },
   {
     id: 'fault_thrust_reverser',
     name: 'Отказ датчика створок реверса тяги',
-    ataChapter: 'ATA72',
-    category: 'B1',
-    specialization: 'техник по двигателям',
-    requiredVehicle: 'LIFT',
-    workSec: 1500,
-    part: { name: 'концевой выключатель реверса' }
+    ata: '78', category: 'B1', specialization: 'техник по двигателям',
+    priority: 'URGENT', mel: 'C', requiredCrew: B1_A, requiredVehicle: 'LIFT',
+    workSec: 1500, part: { name: 'концевой выключатель реверса' },
+    action: 'Замена концевого выключателя створки реверса, проверка срабатывания реверса на земле.',
+    voice: /створк.*реверс|датчик.*реверс/i
+  },
+  {
+    id: 'fault_egt_overlimit',
+    name: 'Заброс температуры газов (EGT) при запуске',
+    ata: '77', category: 'B1', specialization: 'техник по двигателям',
+    priority: 'AOG', requiredCrew: B1_B2, requiredVehicle: 'BORESCOPE_CART',
+    workSec: 1800, part: null,
+    action: 'Считывание данных блока управления двигателем, бороскопия горячей части. Заброс в пределах, разрешающих дальнейшую эксплуатацию.',
+    voice: /заброс.*(?:температур|egt)|egt|температур.*газ/i
+  },
+  {
+    id: 'fault_engine_vibration',
+    name: 'Повышенная вибрация двигателя',
+    ata: '77', category: 'B1', specialization: 'техник по двигателям',
+    priority: 'URGENT', requiredCrew: B1_B2,
+    workSec: 1500, part: null,
+    action: 'Осмотр вентилятора и смазка замков лопаток, проверка датчика вибрации. Вибрация в норме на опробовании.',
+    voice: /вибрац.*двиг|двиг.*вибрац|повышенн.*вибрац/i
+  },
+  {
+    id: 'fault_start_valve',
+    name: 'Отказ клапана стартера двигателя',
+    ata: '80', category: 'B1', specialization: 'техник по двигателям',
+    priority: 'URGENT', mel: 'C', requiredCrew: B1_A,
+    workSec: 1500, part: { name: 'клапан воздушного стартера' },
+    action: 'Замена клапана воздушного стартера, проверка запуска двигателя.',
+    voice: /клапан.*стартер|стартер.*клапан|не запускается двигатель/i
+  },
+  {
+    id: 'fault_ignition',
+    name: 'Отказ системы зажигания двигателя (свеча)',
+    ata: '74', category: 'B1', specialization: 'техник по двигателям',
+    priority: 'URGENT', mel: 'C', requiredCrew: B1,
+    workSec: 1200, part: { name: 'свеча зажигания' },
+    action: 'Замена свечи зажигания, проверка обоих каналов зажигания.',
+    voice: /зажиган|свеч/i
+  },
+  {
+    id: 'fault_fuel_filter_clog',
+    name: 'Засорение топливного фильтра двигателя',
+    ata: '73', category: 'B1', specialization: 'техник по двигателям',
+    priority: 'URGENT', requiredCrew: B1,
+    workSec: 1500, part: { name: 'фильтроэлемент топливного фильтра' },
+    action: 'Замена фильтроэлемента топливного фильтра, осмотр на загрязнение, опробование — сигнализация не повторилась.',
+    voice: /топливн.*фильтр|засор.*фильтр/i
   },
 
   // ---------------------------------------------------------------------------
-  // ATA 32 — Шасси и тормозная система
-  // ---------------------------------------------------------------------------
-  {
-    id: 'fault_tire_pressure',
-    name: 'Падение давления в шинах основной стойки',
-    ataChapter: 'ATA32',
-    category: 'B1',
-    specialization: 'авиатехник',
-    workSec: 600,
-    part: null
-  },
-  {
-    id: 'fault_brake_wear',
-    name: 'Предельный износ индикатора пакета тормозов',
-    ataChapter: 'ATA32',
-    category: 'B1',
-    specialization: 'авиатехник',
-    workSec: 1800,
-    part: { name: 'колесно-тормозной агрегат' }
-  },
-  {
-    id: 'fault_gear_door_seal',
-    name: 'Повреждение уплотнения створок шасси',
-    ataChapter: 'ATA32',
-    category: 'B1',
-    specialization: 'инспектор целостности и герметичности',
-    requiredVehicle: 'LIFT',
-    workSec: 900,
-    part: null
-  },
-  {
-    id: 'fault_hydraulic_leak_gear',
-    name: 'Течь гидравлики стойки шасси',
-    ataChapter: 'ATA32',
-    category: 'B1',
-    specialization: 'инспектор целостности и герметичности',
-    workSec: 1200,
-    part: { name: 'комплект уплотнительных колец' }
-  },
-
-  // ---------------------------------------------------------------------------
-  // ATA 49 — Вспомогательная силовая установка (ВСУ / APU)
+  // ВСУ (ATA 49) и пневмосистема (ATA 36)
   // ---------------------------------------------------------------------------
   {
     id: 'fault_apu_oil_low',
     name: 'Низкий уровень масла ВСУ (APU)',
-    ataChapter: 'ATA49',
-    category: 'B1',
-    specialization: 'заправка топливо/масло/кислород',
-    requiredVehicle: 'OIL_TRUCK',
-    workSec: 600,
-    part: null
+    ata: '49', category: 'A', specialization: 'заправка топливо/масло/кислород',
+    priority: 'URGENT', requiredCrew: A, requiredVehicle: 'OIL_TRUCK',
+    workSec: 600, part: null,
+    action: 'Долив масла в бак ВСУ до нормы, осмотр на течь — течи нет.',
+    voice: /масл.*(?:всу|apu)|уровень.*масл.*(?:всу|apu)/i
   },
   {
     id: 'fault_apu_start_fail',
     name: 'Срыв повторного запуска ВСУ',
-    ataChapter: 'ATA49',
-    category: 'B1',
-    specialization: 'техник по двигателям',
-    requiredVehicle: 'LIFT',
-    workSec: 1500,
-    part: { name: 'блок управления зажиганием ВСУ' }
+    ata: '49', category: 'B1', specialization: 'техник по двигателям',
+    priority: 'URGENT', mel: 'C', requiredCrew: B1_A, requiredVehicle: 'LIFT',
+    workSec: 1500, part: { name: 'блок управления зажиганием ВСУ' },
+    action: 'Считывание кодов блока управления ВСУ, замена блока зажигания, три успешных запуска.',
+    voice: /(?:срыв|сбой|отказ).*запуск.*(?:всу|apu)|(?:всу|apu).*(?:не запускается|не стартует)/i
   },
   {
     id: 'fault_apu_inlet_door',
     name: 'Заклинивание створки воздухозаборника ВСУ',
-    ataChapter: 'ATA49',
-    category: 'B1',
-    specialization: 'авиатехник',
-    requiredVehicle: 'LIFT',
-    workSec: 1200,
-    part: null
+    ata: '49', category: 'B1', specialization: 'авиатехник',
+    priority: 'URGENT', mel: 'C', requiredCrew: B1_A, requiredVehicle: 'LIFT',
+    workSec: 1200, part: null,
+    action: 'Осмотр привода створки, очистка и смазка направляющих, проверка открытия и закрытия.',
+    voice: /воздухозаборник.*(?:всу|apu)|створк.*(?:всу|apu)/i
+  },
+  {
+    id: 'fault_apu_bleed',
+    name: 'Отказ отбора воздуха от ВСУ (APU BLEED)',
+    ata: '36', category: 'B1', specialization: 'техник по двигателям',
+    priority: 'URGENT', mel: 'C', requiredCrew: B1, requiredVehicle: 'AIR_START_UNIT',
+    workSec: 1200, part: { name: 'клапан отбора воздуха ВСУ' },
+    action: 'Запуск двигателей от наземной установки воздушного запуска, замена клапана отбора воздуха ВСУ, проверка подачи.',
+    voice: /отбор.*воздух.*(?:всу|apu)|apu bleed/i
+  },
+  {
+    id: 'fault_engine_bleed',
+    name: 'Отказ клапана отбора воздуха от двигателя',
+    ata: '36', category: 'B1', specialization: 'техник по двигателям',
+    priority: 'URGENT', mel: 'C', requiredCrew: B1,
+    workSec: 1500, part: { name: 'клапан регулирования давления отбора' },
+    action: 'Замена клапана регулирования давления, проверка системы отбора на опробовании.',
+    voice: /отбор.*воздух.*двиг|bleed/i
   },
 
   // ---------------------------------------------------------------------------
-  // ATA 34 — Навигация и пилотажные приборы
+  // Шасси и тормоза (ATA 32)
   // ---------------------------------------------------------------------------
   {
-    id: 'fault_adiru_drift',
-    name: 'Уход гироскопа инерциальной системы (ADIRU)',
-    ataChapter: 'ATA34',
-    category: 'B2',
-    specialization: 'инженер по авионике',
-    requiredVehicle: 'AVIONICS_TEST_SET',
-    workSec: 1800,
-    part: { name: 'блок инерциальной навигации (ADIRU)' }
+    id: 'fault_tire_pressure',
+    name: 'Падение давления в шинах основной стойки',
+    ata: '32', category: 'A', specialization: 'авиатехник',
+    priority: 'URGENT', requiredCrew: A, requiredVehicle: 'NITROGEN_CART',
+    workSec: 600, part: null,
+    action: 'Замер давления, дозарядка шин азотом до нормы, осмотр на порезы и утечку — норма.',
+    voice: /давлен.*шин|давлен.*колес|подкач.*шин|подкач.*колес|спустил.*колес/i
   },
   {
-    id: 'fault_display_flicker',
-    name: 'Мерцание пилотажного дисплея (DU) в кабине',
-    ataChapter: 'ATA34',
-    category: 'B2',
-    specialization: 'обработка замечаний экипажа',
-    workSec: 900,
-    part: { name: 'блок дисплея DU' }
+    id: 'fault_brake_wear',
+    name: 'Предельный износ индикатора пакета тормозов',
+    ata: '32', category: 'B1', specialization: 'авиатехник',
+    priority: 'URGENT', requiredCrew: B1_A, requiredVehicle: 'WHEEL_CHANGE_TRUCK',
+    workSec: 1800, part: { name: 'колесно-тормозной агрегат' },
+    action: 'Замена тормоза в сборе с колесом, проверка торможения и герметичности.',
+    voice: /износ.*тормоз|пакет.*тормоз|индикатор.*тормоз/i
   },
   {
-    id: 'fault_radio_altimeter',
-    name: 'Сбой радиовысотомера при заходе',
-    ataChapter: 'ATA34',
-    category: 'B2',
-    specialization: 'инженер по авионике',
-    requiredVehicle: 'AVIONICS_TEST_SET',
-    workSec: 1200,
-    part: null
+    id: 'fault_tire_cut',
+    name: 'Порез протектора шины сверх нормы',
+    ata: '32', category: 'B1', specialization: 'авиатехник',
+    priority: 'AOG', requiredCrew: B1_A, requiredVehicle: 'WHEEL_CHANGE_TRUCK',
+    workSec: 1800, part: { name: 'колесо в сборе с шиной' },
+    action: 'Замена колеса в сборе, затяжка гайки, контровка, проверка давления.',
+    voice: /порез.*(?:шин|протектор)|замен.*колес|износ.*шин/i
   },
+  {
+    id: 'fault_gear_door_seal',
+    name: 'Повреждение уплотнения створок шасси',
+    ata: '32', category: 'B1', specialization: 'инспектор целостности и герметичности',
+    priority: 'ROUTINE', mel: 'D', requiredCrew: B1,
+    workSec: 900, part: null,
+    action: 'Осмотр уплотнения по пределам повреждений, временный ремонт.',
+    voice: /уплотнен.*створок.*шасси|герметич.*створок.*шасси/i
+  },
+  {
+    id: 'fault_hydraulic_leak_gear',
+    name: 'Течь гидравлики стойки шасси',
+    ata: '32', category: 'B1', specialization: 'инспектор целостности и герметичности',
+    priority: 'URGENT', requiredCrew: B1, requiredVehicle: 'HYDRAULIC_CART',
+    workSec: 1200, part: { name: 'комплект уплотнительных колец' },
+    action: 'Замена уплотнений, проверка на герметичность под давлением от наземной гидроустановки — течи нет.',
+    voice: /течь.*гидравлик|утечк.*гидравлик/i
+  },
+  {
+    id: 'fault_strut_servicing',
+    name: 'Просадка амортстойки шасси',
+    ata: '32', category: 'B1', specialization: 'заправка топливо/масло/кислород',
+    priority: 'URGENT', requiredCrew: B1, requiredVehicle: 'NITROGEN_CART',
+    workSec: 1200, part: null,
+    action: 'Замер выхода штока, дозарядка амортстойки азотом по графику AMM.',
+    voice: /просадк.*(?:стойк|аморт)|амортстойк|выход.*шток/i
+  },
+  {
+    id: 'fault_nose_steering',
+    name: 'Отказ управления передней стойкой',
+    ata: '32', category: 'B1', specialization: 'авиатехник',
+    priority: 'AOG', requiredCrew: B1_B2, requiredVehicle: 'HYDRAULIC_CART',
+    workSec: 1800, part: null,
+    action: 'Поиск отказа по кодам блока шасси, проверка управления передней стойкой от наземной гидроустановки.',
+    voice: /передн.*стойк|разворот.*колес|steering/i
+  },
+  {
+    id: 'fault_brake_temp',
+    name: 'Отказ датчика температуры тормоза',
+    ata: '32', category: 'B2', specialization: 'инженер по авионике',
+    priority: 'URGENT', mel: 'C', requiredCrew: B2,
+    workSec: 900, part: { name: 'датчик температуры тормоза' },
+    action: 'Замена датчика температуры тормоза, проверка индикации в кабине.',
+    voice: /температур.*тормоз|перегрев.*тормоз/i
+  },
+  {
+    id: 'fault_antiskid',
+    name: 'Отказ системы антиюза',
+    ata: '32', category: 'B2', specialization: 'инженер по авионике',
+    priority: 'URGENT', mel: 'C', requiredCrew: B2,
+    workSec: 1200, part: { name: 'тахометрический датчик колеса' },
+    action: 'Тест системы торможения, замена тахометрического датчика колеса.',
+    voice: /антиюз|anti.?skid/i
+  },
+  {
+    id: 'fault_gear_proximity',
+    name: 'Сбой датчика положения шасси',
+    ata: '32', category: 'B2', specialization: 'инженер по авионике',
+    priority: 'URGENT', mel: 'C', requiredCrew: B2,
+    workSec: 900, part: { name: 'датчик приближения' },
+    action: 'Регулировка зазора датчика приближения, тест блока управления шасси.',
+    voice: /датчик.*(?:положени|выпуск).*шасси|концевик.*шасси/i
+  },
+
+  // ---------------------------------------------------------------------------
+  // Гидросистема (ATA 29)
+  // ---------------------------------------------------------------------------
+  {
+    id: 'fault_hyd_pump',
+    name: 'Отказ гидронасоса с приводом от двигателя',
+    ata: '29', category: 'B1', specialization: 'авиатехник',
+    priority: 'AOG', requiredCrew: B1_A, requiredVehicle: 'HYDRAULIC_CART',
+    workSec: 1800, part: { name: 'гидронасос двигателя' },
+    action: 'Замена гидронасоса, удаление воздуха из системы, проверка давления и герметичности.',
+    voice: /гидронасос|насос.*гидро/i
+  },
+  {
+    id: 'fault_hyd_low_level',
+    name: 'Низкий уровень жидкости в гидробаке',
+    ata: '29', category: 'A', specialization: 'заправка топливо/масло/кислород',
+    priority: 'URGENT', requiredCrew: A, requiredVehicle: 'HYDRAULIC_CART',
+    workSec: 600, part: null,
+    action: 'Дозаправка гидробака до нормы, осмотр системы на течь — течи нет.',
+    voice: /уровень.*гидро|гидробак|долив.*гидр/i
+  },
+
+  // ---------------------------------------------------------------------------
+  // Управление полётом (ATA 27)
+  // ---------------------------------------------------------------------------
+  {
+    id: 'fault_flaps',
+    name: 'Отказ механизации крыла (закрылки/предкрылки)',
+    ata: '27', category: 'B1', specialization: 'авиатехник',
+    priority: 'AOG', requiredCrew: B1_B2, requiredVehicle: 'LIFT',
+    workSec: 1800, part: null,
+    action: 'Считывание кодов блока управления механизацией, осмотр трансмиссии, проверка выпуска и уборки.',
+    voice: /закрылк|предкрылк|механизац/i
+  },
+  {
+    id: 'fault_spoiler',
+    name: 'Отказ интерцептора',
+    ata: '27', category: 'B2', specialization: 'инженер по авионике',
+    priority: 'URGENT', mel: 'C', requiredCrew: B1_B2, requiredVehicle: 'LIFT',
+    workSec: 1500, part: { name: 'сервопривод интерцептора' },
+    action: 'Замена сервопривода интерцептора, проверка отклонения от органов управления.',
+    voice: /интерцептор|спойлер/i
+  },
+
+  // ---------------------------------------------------------------------------
+  // Топливная система (ATA 28)
+  // ---------------------------------------------------------------------------
+  {
+    id: 'fault_fuel_refuel_panel',
+    name: 'Сбой панели централизованной заправки топливом',
+    ata: '28', category: 'B2', specialization: 'заправка топливо/масло/кислород',
+    priority: 'URGENT', mel: 'C', requiredCrew: B2, requiredVehicle: 'FUEL_TRUCK',
+    workSec: 1200, part: null,
+    action: 'Проверка панели заправки, контрольная заправка с ТЗА, сверка количества топлива.',
+    voice: /панел.*заправк|заправк.*топлив/i
+  },
+  {
+    id: 'fault_fuel_leak',
+    name: 'Течь топлива из-под панели крыла',
+    ata: '28', category: 'B1', specialization: 'инспектор целостности и герметичности',
+    priority: 'AOG', requiredCrew: B1_A,
+    workSec: 1800, part: { name: 'уплотнение лючка топливного бака' },
+    action: 'Классификация течи по AMM, замена уплотнения лючка, проверка на герметичность.',
+    voice: /течь.*топлив|утечк.*топлив|подтекан.*топлив/i
+  },
+  {
+    id: 'fault_fuel_pump',
+    name: 'Отказ подкачивающего насоса топливного бака',
+    ata: '28', category: 'B1', specialization: 'авиатехник',
+    priority: 'URGENT', mel: 'C', requiredCrew: B1_B2,
+    workSec: 1500, part: { name: 'подкачивающий насос' },
+    action: 'Замена подкачивающего насоса, проверка давления и сигнализации.',
+    voice: /подкачива|топливн.*насос/i
+  },
+  {
+    id: 'fault_fuel_quantity',
+    name: 'Сбой индикации количества топлива',
+    ata: '28', category: 'B2', specialization: 'инженер по авионике',
+    priority: 'URGENT', mel: 'C', requiredCrew: B2, requiredVehicle: 'AVIONICS_TEST_SET',
+    workSec: 1200, part: null,
+    action: 'Тест системы измерения топлива, проверка датчиков с КПА, сверка с замером.',
+    voice: /количеств.*топлив|топливомер/i
+  },
+
+  // ---------------------------------------------------------------------------
+  // Кондиционирование (ATA 21)
+  // ---------------------------------------------------------------------------
+  {
+    id: 'fault_pack',
+    name: 'Отказ установки кондиционирования (PACK)',
+    ata: '21', category: 'B1', specialization: 'авиатехник',
+    priority: 'URGENT', mel: 'C', requiredCrew: B1_B2,
+    workSec: 1500, part: { name: 'клапан регулирования расхода' },
+    action: 'Тест системы кондиционирования, замена клапана регулирования расхода.',
+    voice: /кондиционир|pack/i
+  },
+  {
+    id: 'fault_cabin_pressure',
+    name: 'Отказ регулятора давления в кабине',
+    ata: '21', category: 'B2', specialization: 'инженер по авионике',
+    priority: 'URGENT', mel: 'C', requiredCrew: B2, requiredVehicle: 'AVIONICS_TEST_SET',
+    workSec: 1200, part: { name: 'блок регулирования давления' },
+    action: 'Замена блока регулирования давления, тест системы герметизации.',
+    voice: /давлен.*(?:кабин|салон)|герметизац|наддув/i
+  },
+  {
+    id: 'fault_avionics_vent',
+    name: 'Отказ вентиляции отсека авионики',
+    ata: '21', category: 'B2', specialization: 'инженер по авионике',
+    priority: 'AOG', requiredCrew: B2,
+    workSec: 900, part: { name: 'вентилятор охлаждения авионики' },
+    action: 'Замена вентилятора охлаждения, проверка системы вентиляции отсека.',
+    voice: /вентиляц.*авионик|охлажден.*авионик/i
+  },
+
+  // ---------------------------------------------------------------------------
+  // Противопожарная защита (ATA 26)
+  // ---------------------------------------------------------------------------
+  {
+    id: 'fault_fire_loop',
+    name: 'Неисправность контура пожарной сигнализации двигателя',
+    ata: '26', category: 'B2', specialization: 'инженер по авионике',
+    priority: 'URGENT', mel: 'C', requiredCrew: B2, requiredVehicle: 'AVIONICS_TEST_SET',
+    workSec: 1200, part: null,
+    action: 'Проверка сопротивления контура, очистка разъёмов, тест сигнализации — норма.',
+    voice: /пожарн.*сигнал|контур.*пожар|fire.*loop/i
+  },
+  {
+    id: 'fault_extinguisher',
+    name: 'Низкое давление в огнетушителе двигателя',
+    ata: '26', category: 'B1', specialization: 'авиатехник',
+    priority: 'AOG', requiredCrew: B1_B2,
+    workSec: 1500, part: { name: 'баллон огнетушителя' },
+    action: 'Замена баллона огнетушителя, проверка пиропатрона и цепи сигнализации.',
+    voice: /огнетушител/i
+  },
+  {
+    id: 'fault_lav_smoke',
+    name: 'Ложное срабатывание датчика дыма в туалете',
+    ata: '26', category: 'B2', specialization: 'обработка замечаний экипажа',
+    priority: 'URGENT', mel: 'A', requiredCrew: B2,
+    workSec: 900, part: { name: 'датчик дыма' },
+    action: 'Тест датчика дыма, замена датчика, проверка сигнализации в кабине.',
+    voice: /датчик.*дым|дым.*туалет/i
+  },
+
+  // ---------------------------------------------------------------------------
+  // Защита от обледенения и дождя (ATA 30)
+  // ---------------------------------------------------------------------------
   {
     id: 'fault_pitot_heater',
     name: 'Отказ обогрева трубки ПВД',
-    ataChapter: 'ATA34',
-    category: 'B2',
-    specialization: 'инженер по авионике',
-    requiredVehicle: 'LIFT',
-    workSec: 900,
-    part: { name: 'приемник воздушного давления ПВД' }
+    ata: '30', category: 'B2', specialization: 'инженер по авионике',
+    priority: 'AOG', requiredCrew: B2, requiredVehicle: 'LIFT',
+    workSec: 900, part: { name: 'приемник воздушного давления ПВД' },
+    action: 'Замена приёмника воздушного давления, проверка обогрева и герметичности линий.',
+    voice: /обогрев.*пвд|трубк.*пвд|обогрев.*трубк/i
+  },
+  {
+    id: 'fault_window_heat',
+    name: 'Отказ обогрева лобового стекла',
+    ata: '30', category: 'B2', specialization: 'инженер по авионике',
+    priority: 'URGENT', mel: 'C', requiredCrew: B2,
+    workSec: 900, part: { name: 'блок управления обогревом стёкол' },
+    action: 'Замена блока управления обогревом, проверка обогрева стекла.',
+    voice: /обогрев.*стекл/i
+  },
+  {
+    id: 'fault_wing_anti_ice',
+    name: 'Отказ клапана противообледенительной системы крыла',
+    ata: '30', category: 'B1', specialization: 'авиатехник',
+    priority: 'URGENT', mel: 'C', requiredCrew: B1,
+    workSec: 1200, part: { name: 'клапан ПОС крыла' },
+    action: 'Замена клапана ПОС крыла, проверка открытия по сигнализации.',
+    voice: /обледен|(?<![а-яё])пос(?![а-яё])|anti.?ice/i
+  },
+  {
+    id: 'fault_wiper',
+    name: 'Отказ стеклоочистителя кабины экипажа',
+    ata: '30', category: 'B1', specialization: 'обработка замечаний экипажа',
+    priority: 'ROUTINE', mel: 'C', requiredCrew: B1,
+    workSec: 900, part: { name: 'щётка стеклоочистителя' },
+    action: 'Замена щётки и регулировка прижатия, проверка работы на всех режимах.',
+    voice: /стеклоочистител|дворник/i
   },
 
   // ---------------------------------------------------------------------------
-  // ATA 24 — Электроснабжение и бортовая сеть
+  // Кислородная система (ATA 35)
+  // ---------------------------------------------------------------------------
+  {
+    id: 'fault_crew_oxygen',
+    name: 'Низкое давление кислорода экипажа',
+    ata: '35', category: 'B1', specialization: 'заправка топливо/масло/кислород',
+    priority: 'AOG', requiredCrew: B1, requiredVehicle: 'OXYGEN_CART',
+    workSec: 900, part: null,
+    action: 'Дозарядка баллона кислорода экипажа до нормы с поправкой на температуру, проверка на утечку.',
+    voice: /кислород.*экипаж|давлен.*кислород|зарядк.*кислород/i
+  },
+  {
+    id: 'fault_pax_oxygen_mask',
+    name: 'Выпадение кислородной маски пассажира',
+    ata: '35', category: 'A', specialization: 'обработка замечаний экипажа',
+    priority: 'ROUTINE', mel: 'C', requiredCrew: A,
+    workSec: 600, part: null,
+    action: 'Укладка маски, проверка замка контейнера.',
+    voice: /кислородн.*маск|маск.*выпал/i
+  },
+
+  // ---------------------------------------------------------------------------
+  // Двери, окна, интерьер, водоснабжение (ATA 25, 38, 52, 56)
+  // ---------------------------------------------------------------------------
+  {
+    id: 'fault_cargo_door',
+    name: 'Отказ привода грузового люка',
+    ata: '52', category: 'B1', specialization: 'авиатехник',
+    priority: 'AOG', requiredCrew: B1_B2, requiredVehicle: 'HYDRAULIC_CART',
+    workSec: 1800, part: null,
+    action: 'Открытие люка от ручного насоса, поиск отказа в цепи управления, проверка работы привода.',
+    voice: /грузов.*люк|багажн.*люк|cargo/i
+  },
+  {
+    id: 'fault_door_seal',
+    name: 'Повреждение уплотнения пассажирской двери',
+    ata: '52', category: 'B1', specialization: 'инспектор целостности и герметичности',
+    priority: 'URGENT', requiredCrew: B1,
+    workSec: 1200, part: { name: 'уплотнение двери' },
+    action: 'Замена уплотнения двери, проверка закрытия и сигнализации.',
+    voice: /уплотнен.*двер|двер.*свист/i
+  },
+  {
+    id: 'fault_slide_pressure',
+    name: 'Низкое давление в баллоне аварийного трапа',
+    ata: '25', category: 'B1', specialization: 'инспектор целостности и герметичности',
+    priority: 'URGENT', mel: 'A', requiredCrew: B1,
+    workSec: 1500, part: { name: 'надувной трап с баллоном' },
+    action: 'Замена трапа в сборе, проверка давления баллона и взведения.',
+    voice: /трап|аварийн.*выход/i
+  },
+  {
+    id: 'fault_windshield_crack',
+    name: 'Трещина наружного слоя лобового стекла',
+    ata: '56', category: 'B1', specialization: 'инспектор целостности и герметичности',
+    priority: 'URGENT', requiredCrew: B1, requiredVehicle: 'LIFT',
+    workSec: 1200, part: null,
+    action: 'Осмотр трещины по пределам AMM: наружный неконструкционный слой, эксплуатация разрешена, назначен повторный осмотр.',
+    voice: /трещин.*стекл|лобов.*стекл/i
+  },
+  {
+    id: 'fault_pax_seat',
+    name: 'Неисправность пассажирского кресла',
+    ata: '25', category: 'A', specialization: 'обработка замечаний экипажа',
+    priority: 'ROUTINE', mel: 'C', requiredCrew: A,
+    workSec: 600, part: null,
+    action: 'Регулировка механизма откидывания спинки и замка ремня.',
+    voice: /кресл|ремень.*безопас/i
+  },
+  {
+    id: 'fault_galley_oven',
+    name: 'Отказ печи на кухне',
+    ata: '25', category: 'B2', specialization: 'обработка замечаний экипажа',
+    priority: 'ROUTINE', mel: 'D', requiredCrew: B2,
+    workSec: 900, part: null,
+    action: 'Проверка цепи питания кухни, сброс защиты; печь работает.',
+    voice: /печ.*кухн|кухн|galley/i
+  },
+  {
+    id: 'fault_water_leak',
+    name: 'Течь в системе водоснабжения',
+    ata: '38', category: 'B1', specialization: 'авиатехник',
+    priority: 'ROUTINE', mel: 'C', requiredCrew: B1,
+    workSec: 900, part: null,
+    action: 'Подтяжка соединения трубопровода, проверка под давлением — течи нет.',
+    voice: /течь.*вод|водоснабж/i
+  },
+  {
+    id: 'fault_vacuum_toilet',
+    name: 'Отказ вакуумного туалета',
+    ata: '38', category: 'B1', specialization: 'обработка замечаний экипажа',
+    priority: 'ROUTINE', mel: 'C', requiredCrew: B1,
+    workSec: 900, part: null,
+    action: 'Очистка клапана смыва, проверка работы вакуумной системы.',
+    voice: /туалет|унитаз|смыв/i
+  },
+
+  // ---------------------------------------------------------------------------
+  // Электроснабжение (ATA 24) и освещение (ATA 33)
   // ---------------------------------------------------------------------------
   {
     id: 'fault_idg_oil_temp',
     name: 'Перегрев интегрального привод-генератора (IDG)',
-    ataChapter: 'ATA24',
-    category: 'B2',
-    specialization: 'инженер по авионике',
-    requiredVehicle: 'BORESCOPE_CART',
-    workSec: 1500,
-    part: { name: 'привод-генератор IDG' }
+    ata: '24', category: 'B2', specialization: 'инженер по авионике',
+    priority: 'URGENT', mel: 'C', requiredCrew: B1_B2,
+    workSec: 1500, part: { name: 'привод-генератор IDG' },
+    action: 'Проверка уровня масла IDG и кодов блока управления генератором, замена IDG, проверка под нагрузкой.',
+    voice: /перегрев.*idg|генератор.*idg|idg/i
   },
   {
     id: 'fault_battery_charger',
     name: 'Сбой зарядного устройства аккумуляторных батарей',
-    ataChapter: 'ATA24',
-    category: 'B2',
-    specialization: 'инженер по авионике',
-    requiredVehicle: 'AVIONICS_TEST_SET',
-    workSec: 900,
-    part: null
+    ata: '24', category: 'B2', specialization: 'инженер по авионике',
+    priority: 'URGENT', requiredCrew: B2, requiredVehicle: 'AVIONICS_TEST_SET',
+    workSec: 900, part: null,
+    action: 'Тест зарядного устройства с КПА, проверка напряжения батарей — норма.',
+    voice: /зарядн.*устройств|аккумулятор|акб/i
   },
   {
-    id: 'fault_fuel_refuel_panel',
-    name: 'Сбой панели централизованной заправки топливом',
-    ataChapter: 'ATA24',
-    category: 'B2',
-    specialization: 'заправка топливо/масло/кислород',
-    requiredVehicle: 'FUEL_TRUCK',
-    workSec: 1200,
-    part: null
+    id: 'fault_apu_generator',
+    name: 'Отказ генератора ВСУ',
+    ata: '24', category: 'B2', specialization: 'инженер по авионике',
+    priority: 'URGENT', mel: 'C', requiredCrew: B2, requiredVehicle: 'GPU',
+    workSec: 1200, part: { name: 'генератор ВСУ' },
+    action: 'Питание борта от АПА, замена генератора ВСУ, проверка параметров под нагрузкой.',
+    voice: /генератор.*(?:всу|apu)/i
+  },
+  {
+    id: 'fault_ext_power',
+    name: 'Неисправность разъёма наземного питания',
+    ata: '24', category: 'B2', specialization: 'инженер по авионике',
+    priority: 'URGENT', requiredCrew: B2, requiredVehicle: 'GPU',
+    workSec: 900, part: { name: 'разъём наземного питания' },
+    action: 'Замена разъёма, проверка подключения и параметров питания от АПА.',
+    voice: /наземн.*питан|разъ[её]м.*питан|(?<![а-яё])апа(?![а-яё])/i
+  },
+  {
+    id: 'fault_tru',
+    name: 'Отказ выпрямительного блока',
+    ata: '24', category: 'B2', specialization: 'инженер по авионике',
+    priority: 'URGENT', mel: 'C', requiredCrew: B2, requiredVehicle: 'GPU',
+    workSec: 1200, part: { name: 'выпрямительный блок' },
+    action: 'Замена выпрямительного блока, проверка напряжения шин постоянного тока.',
+    voice: /выпрямит/i
+  },
+  {
+    id: 'fault_nav_light',
+    name: 'Не горит аэронавигационный огонь',
+    ata: '33', category: 'A', specialization: 'авиатехник',
+    priority: 'URGENT', requiredCrew: A, requiredVehicle: 'LIFT',
+    workSec: 600, part: { name: 'лампа АНО' },
+    action: 'Замена лампы аэронавигационного огня, проверка работы.',
+    voice: /аэронавигационн|(?<![а-яё])ано(?![а-яё])|навигационн.*огн/i
+  },
+  {
+    id: 'fault_beacon',
+    name: 'Отказ проблескового маяка',
+    ata: '33', category: 'B2', specialization: 'инженер по авионике',
+    priority: 'AOG', requiredCrew: B2, requiredVehicle: 'LIFT',
+    workSec: 900, part: { name: 'проблесковый маяк' },
+    action: 'Замена проблескового маяка, проверка работы.',
+    voice: /маяк/i
+  },
+  {
+    id: 'fault_landing_light',
+    name: 'Отказ посадочной фары',
+    ata: '33', category: 'B2', specialization: 'инженер по авионике',
+    priority: 'ROUTINE', mel: 'C', requiredCrew: B2,
+    workSec: 900, part: { name: 'посадочная фара' },
+    action: 'Замена лампы посадочной фары, проверка выпуска и включения.',
+    voice: /(?<![а-яё])фар[аыу]/i
+  },
+  {
+    id: 'fault_cabin_light',
+    name: 'Отказ освещения секции салона',
+    ata: '33', category: 'B2', specialization: 'обработка замечаний экипажа',
+    priority: 'ROUTINE', mel: 'D', requiredCrew: B2,
+    workSec: 600, part: null,
+    action: 'Проверка цепи, замена балласта светильника.',
+    voice: /освещен.*салон|свет.*салон/i
   },
 
   // ---------------------------------------------------------------------------
-  // Общее / Резерв
+  // Авионика, связь, навигация (ATA 22, 23, 31, 34)
   // ---------------------------------------------------------------------------
+  {
+    id: 'fault_adiru_drift',
+    name: 'Уход гироскопа инерциальной системы (ADIRU)',
+    ata: '34', category: 'B2', specialization: 'инженер по авионике',
+    priority: 'URGENT', mel: 'C', requiredCrew: B2, requiredVehicle: 'AVIONICS_TEST_SET',
+    workSec: 1800, part: { name: 'блок инерциальной навигации (ADIRU)' },
+    action: 'Замена блока инерциальной навигации, выставка и тест системы.',
+    voice: /адиру|adiru|уход.*гироскоп|инерциальн/i
+  },
+  {
+    id: 'fault_display_flicker',
+    name: 'Мерцание пилотажного дисплея (DU) в кабине',
+    ata: '31', category: 'B2', specialization: 'обработка замечаний экипажа',
+    priority: 'URGENT', mel: 'C', requiredCrew: B2,
+    workSec: 900, part: { name: 'блок дисплея DU' },
+    action: 'Перестановка дисплеев для локализации, замена блока DU, тест индикации.',
+    voice: /сбой.*индикац|мерцан.*диспле|мерцан.*du|сбой.*диспле/i
+  },
+  {
+    id: 'fault_radio_altimeter',
+    name: 'Сбой радиовысотомера при заходе',
+    ata: '34', category: 'B2', specialization: 'инженер по авионике',
+    priority: 'URGENT', mel: 'C', requiredCrew: B2, requiredVehicle: 'AVIONICS_TEST_SET',
+    workSec: 1200, part: null,
+    action: 'Проверка антенн и фидеров, тест радиовысотомера с КПА — норма.',
+    voice: /радиовысотомер/i
+  },
+  {
+    id: 'fault_weather_radar',
+    name: 'Отказ метеорадиолокатора',
+    ata: '34', category: 'B2', specialization: 'инженер по авионике',
+    priority: 'URGENT', mel: 'C', requiredCrew: B2_A, requiredVehicle: 'LIFT',
+    workSec: 1500, part: { name: 'приёмопередатчик метеорадара' },
+    action: 'Открытие обтекателя, замена приёмопередатчика метеорадара, тест.',
+    voice: /метеорад|радар/i
+  },
+  {
+    id: 'fault_tcas',
+    name: 'Отказ системы предупреждения столкновений (TCAS)',
+    ata: '34', category: 'B2', specialization: 'инженер по авионике',
+    priority: 'URGENT', mel: 'A', requiredCrew: B2, requiredVehicle: 'AVIONICS_TEST_SET',
+    workSec: 1200, part: { name: 'блок TCAS' },
+    action: 'Замена блока TCAS, тест системы с КПА.',
+    voice: /tcas|предупрежден.*столкновен/i
+  },
+  {
+    id: 'fault_transponder',
+    name: 'Отказ ответчика УВД',
+    ata: '34', category: 'B2', specialization: 'инженер по авионике',
+    priority: 'URGENT', mel: 'C', requiredCrew: B2, requiredVehicle: 'AVIONICS_TEST_SET',
+    workSec: 1200, part: { name: 'ответчик УВД' },
+    action: 'Замена ответчика, проверка режимов с КПА.',
+    voice: /ответчик|транспондер|xpdr/i
+  },
+  {
+    id: 'fault_ils',
+    name: 'Сбой курсо-глиссадного приёмника (ILS)',
+    ata: '34', category: 'B2', specialization: 'инженер по авионике',
+    priority: 'URGENT', mel: 'C', requiredCrew: B2, requiredVehicle: 'AVIONICS_TEST_SET',
+    workSec: 1200, part: null,
+    action: 'Проверка антенны и разъёмов, тест приёмника с КПА — норма.',
+    voice: /ils|курсо.?глиссад|глиссад/i
+  },
+  {
+    id: 'fault_vhf',
+    name: 'Отказ УКВ-радиостанции',
+    ata: '23', category: 'B2', specialization: 'инженер по авионике',
+    priority: 'URGENT', mel: 'C', requiredCrew: B2, requiredVehicle: 'AVIONICS_TEST_SET',
+    workSec: 900, part: { name: 'УКВ-радиостанция' },
+    action: 'Замена радиостанции, проверка связи на всех каналах.',
+    voice: /радиостанц|(?<![а-яё])укв|vhf|(?<![а-яё])связь/i
+  },
+  {
+    id: 'fault_autopilot',
+    name: 'Самопроизвольное отключение автопилота',
+    ata: '22', category: 'B2', specialization: 'обработка замечаний экипажа',
+    priority: 'URGENT', mel: 'C', requiredCrew: B2, requiredVehicle: 'AVIONICS_TEST_SET',
+    workSec: 1500, part: null,
+    action: 'Считывание отказов вычислителя автопилота, тест системы — отказ не подтвердился.',
+    voice: /автопилот/i
+  },
+  {
+    id: 'fault_fdr',
+    name: 'Отказ бортового регистратора полётных данных',
+    ata: '31', category: 'B2', specialization: 'инженер по авионике',
+    priority: 'URGENT', mel: 'A', requiredCrew: B2,
+    workSec: 1200, part: { name: 'регистратор полётных данных' },
+    action: 'Замена регистратора, проверка записи параметров.',
+    voice: /регистратор|черн.*ящик/i
+  },
+
+  // ---------------------------------------------------------------------------
+  // Внеплановые осмотры (ATA 05) и прочее
+  // ---------------------------------------------------------------------------
+  {
+    id: 'fault_bird_strike',
+    name: 'Столкновение с птицей — внеплановый осмотр',
+    ata: '05', category: 'B1', specialization: 'инспектор целостности и герметичности',
+    priority: 'AOG', requiredCrew: B1_A, requiredVehicle: 'BORESCOPE_CART',
+    workSec: 1800, part: null,
+    action: 'Осмотр мест попадания, бороскопия двигателя. Повреждений сверх допуска нет.',
+    voice: /птиц|bird/i
+  },
+  {
+    id: 'fault_hard_landing',
+    name: 'Грубая посадка — внеплановый осмотр',
+    ata: '05', category: 'B1', specialization: 'инспектор целостности и герметичности',
+    priority: 'AOG', requiredCrew: B1_B2, requiredVehicle: 'LIFT',
+    workSec: 2400, part: null,
+    action: 'Анализ перегрузки по данным регистратора, осмотр по первой фазе программы AMM — повреждений нет.',
+    voice: /груб.*посадк|hard.*landing/i
+  },
+  {
+    id: 'fault_lightning_strike',
+    name: 'Попадание молнии — внеплановый осмотр',
+    ata: '05', category: 'B1', specialization: 'инспектор целостности и герметичности',
+    priority: 'AOG', requiredCrew: B1_B2, requiredVehicle: 'LIFT',
+    workSec: 2400, part: null,
+    action: 'Осмотр точек входа и выхода разряда, проверка разрядников и навигационного оборудования — допуск по AMM.',
+    voice: /молни/i
+  },
   {
     id: 'fault_other',
     name: 'Другое (неклассифицированное замечание экипажа)',
-    ataChapter: 'ATA72',
-    category: 'B1',
-    specialization: 'обработка замечаний экипажа',
-    workSec: 600,
-    part: null
+    ata: '05', category: 'B1', specialization: 'обработка замечаний экипажа',
+    priority: 'URGENT', requiredCrew: B1,
+    workSec: 600, part: null,
+    action: 'Проверка по замечанию экипажа, неисправность устранена.'
   }
 ];
+
+export const FAULT_CATALOG: FaultType[] = RAW_CATALOG.map(f => ({ ...f, defectId: dispatchGroupOf(f.ata, f.category) }));
+
+/** Система ВС (группа интерфейса) по главе ATA */
+export function systemOfAta(ata: string): FaultSystem | undefined {
+  return FAULT_SYSTEMS.find(s => s.chapters.includes(ata));
+}
 
 export function getFaultById(id: string): FaultType | undefined {
   return FAULT_CATALOG.find(f => f.id === id);
 }
 
-export function getFaultsByAta(ataChapter: string): FaultType[] {
-  return FAULT_CATALOG.filter(f => f.ataChapter === ataChapter);
+/** Неисправности системы (группы интерфейса) */
+export function getFaultsBySystem(systemId: string): FaultType[] {
+  const sys = FAULT_SYSTEMS.find(s => s.id === systemId);
+  return sys ? FAULT_CATALOG.filter(f => sys.chapters.includes(f.ata)) : [];
+}
+
+/** Неисправности одной главы ATA («32») */
+export function getFaultsByAta(ata: string): FaultType[] {
+  return FAULT_CATALOG.filter(f => f.ata === ata);
+}
+
+/** Неисправность по голосовой фразе; позиции проверяются в порядке каталога */
+export function matchFaultByVoice(text: string): FaultType | undefined {
+  return FAULT_CATALOG.find(f => f.voice?.test(text));
 }
 
 /**
@@ -280,9 +924,19 @@ export function findFaultBySearch(query: string): FaultType | undefined {
   const tokens = q.split(/\s+/).filter(w => w.length > 2).map(w => w.slice(0, 4));
   if (tokens.length > 0) {
     return FAULT_CATALOG.find(f => {
-      const text = (f.name + ' ' + f.id + ' ' + f.specialization).toLowerCase();
+      const text = (f.name + ' ' + f.id + ' ' + f.specialization + ' ATA ' + f.ata).toLowerCase();
       return tokens.every(t => text.includes(t));
     });
   }
   return undefined;
+}
+
+/** Фильтр каталога для строки поиска в интерфейсе */
+export function filterFaults(query: string): FaultType[] {
+  const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return FAULT_CATALOG;
+  return FAULT_CATALOG.filter(f => {
+    const text = `${f.name} ata ${f.ata} ${ATA_CHAPTER_NAMES[f.ata] ?? ''} ${f.specialization}`.toLowerCase();
+    return tokens.every(t => text.includes(t));
+  });
 }

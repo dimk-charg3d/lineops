@@ -575,7 +575,11 @@ export function calculateWorkerToStandEta(
 
   // Пеший сотрудник: сравниваем «пешком напрямую» и «пешком до автопарка →
   // посадка → на машине до стоянки», берем быстрейший вариант.
-  if (!isVehicle) {
+  // Нужна спецтехника — через автопарк едут все, кроме того, у кого она уже
+  // на руках: владелец служебной машины доезжает до автопарка на ней и
+  // пересаживается (машина ждёт его там).
+  const hasRequired = !!requiredVehicle && !!worker.borrowedVehicleFrom && worker.borrowedVehicleKind === requiredVehicle;
+  if (!isVehicle || (requiredVehicle && !hasRequired)) {
     let best: { eta: number; dist: number; waypoints: { x: number; y: number }[]; label: string; parkingId: string } | null = null;
     const walkMpm = (weatherSpeeds.pedestrianKmH * 1000) / 60;
     for (const p of getParkingsWithVehicles(requiredVehicle)) {
@@ -584,7 +588,7 @@ export function calculateWorkerToStandEta(
       const leg2 = routeBetween(p.id, stand.id);
       if (!Number.isFinite(leg1.distanceMeters) || !Number.isFinite(leg2.distanceMeters)) continue;
       const driveKmH = leg2.hasTunnel ? weatherSpeeds.tunnelVehicleKmH : weatherSpeeds.vehicleKmH;
-      const eta = leg1.distanceMeters / walkMpm
+      const eta = (isVehicle ? legMinutes(leg1.distanceMeters, true, leg1.hasTunnel) : leg1.distanceMeters / walkMpm)
         + VEHICLE_BOARDING_MIN
         + leg2.distanceMeters / ((driveKmH * 1000) / 60)
         + (leg2.hasTunnel ? 1.5 : 0.5);

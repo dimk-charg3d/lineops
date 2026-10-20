@@ -1,0 +1,109 @@
+import { describe, it, expect } from 'vitest';
+import { buildTechLog, techLogSummary, techLogToCsv, registrationFor, logClock } from '../techLog';
+import { buildCallTask } from '../callFactory';
+import type { CrewNotification, OtoTask, TaskCrewMember } from '../../types';
+
+const stand = { id: 'STAND_101', label: '101', aircraftType: 'Superjet 100' };
+
+const member = (workerId: string, workerName: string, categoryCode: 'B1' | 'B2' | 'A', extra: Partial<TaskCrewMember> = {}): TaskCrewMember => ({
+  workerId, workerName, categoryCode, startLocationText: 'ПТО-1', distanceMeters: 500, vehicle: 'WALK',
+  vehicleLabel: 'Пешком', etaMinutes: 6, waypoints: [], ...extra
+});
+
+function closedFanTask(): OtoTask {
+  const t = buildCallTask({ id: 'T-1', stand, faultId: 'fault_fan_blade_nick' })!;
+  return {
+    ...t,
+    createdAtSimSec: 600,
+    startedAtSimSec: 620,
+    arrivedAtSimSec: 600 + 9 * 60,
+    workStartedAtSimSec: 600 + 9 * 60,
+    completedAtSimSec: 600 + 30 * 60,
+    status: 'COMPLETED',
+    crew: [
+      member('a-1', 'Техник А. А.', 'A'),
+      member('b1-1', 'Инженер Б. Б.', 'B1', { borrowedVehicleKind: 'BORESCOPE_CART' }),
+      member('b1-2', 'Инженер В. В.', 'B1')
+    ]
+  };
+}
+
+describe('Журнал ТО', () => {
+  it('закрытая запись: CRS подписывает специалист категории дефекта, работы из каталога', () => {
+    const [e] = buildTechLog([closedFanTask()]);
+    expect(e.status).toBe('CLOSED');
+    expect(e.ata).toBe('72');
+    expect(e.ataName).toBe('Двигатель');
+    expect(e.priority).toBe('AOG');
+    expect(e.melNote).toContain('Отложить нельзя');
+    expect(e.crs?.category).toBe('B1');
+    expect(e.crs?.name).toBe('Инженер Б. Б.');
+    expect(e.crs?.text).toContain('ВС к эксплуатации допущено');
+    expect(e.action).toContain('бороскопия');
+    expect(e.equipment).toEqual(['Тележка бороскопа']);
+    expect(e.arrivalMin).toBe(9);
+    expect(e.withinSla).toBe(true);
+    expect(e.registration).toMatch(/^RA-89\d{3}$/);
+  });
+
+  it('открытая запись без бригады: нет CRS и выполненных работ', () => {
+    const t = { ...buildCallTask({ id: 'T-2', stand, faultId: 'fault_adiru_drift' })!, createdAtSimSec: 100 };
+    const [e] = buildTechLog([t]);
+    expect(e.status).toBe('OPEN');
+    expect(e.crs).toBeNull();
+    expect(e.action).toBeNull();
+    expect(e.withinSla).toBeNull();
+    expect(e.melNote).toContain('MEL, кат. C');
+  });
+
+  it('номера записей идут по времени открытия, хронология отсортирована, отказ попадает в журнал', () => {
+    const late = { ...buildCallTask({ id: 'T-late', stand, faultId: 'fault_tire_pressure' })!, createdAtSimSec: 2000 };
+    const fan = closedFanTask();
+    const notes: CrewNotification[] = [{
+      id: 'n1', taskId: 'T-1', workerId: 'x-9', workerName: 'Отказавшийся Г. Г.', categoryCode: 'B1', standLabel: '101',
+      aircraftType: 'Superjet 100', defectLabel: '', priority: 'AOG', etaMinutes: 5, distanceMeters: 300, vehicleLabel: '',
+      startLocationText: '', waypoints: [], status: 'DECLINED', sentAtSimSec: 605, respondedAtSimSec: 615, autoAckAtSimSec: 640,
+      closeReason: 'отказ от вызова'
+    }];
+    const log = buildTechLog([late, fan], notes);
+    expect(log.map(e => e.taskId)).toEqual(['T-1', 'T-late']);
+    expect(log.map(e => e.recordNo)).toEqual(['0001', '0002']);
+    const ev = log[0].events;
+    expect(ev.map(x => x.atSimSec)).toEqual([...ev.map(x => x.atSimSec)].sort((a, b) => a - b));
+    expect(ev.some(x => x.text.includes('Отказавшийся Г. Г. снят с вызова: отказ от вызова'))).toBe(true);
+  });
+
+  it('прибытие позже 15 минут отмечается как нарушение регламента', () => {
+    const t = { ...closedFanTask(), arrivedAtSimSec: 600 + 18 * 60 };
+    const [e] = buildTechLog([t]);
+    expect(e.withinSla).toBe(false);
+    expect(e.events.some(x => x.text.includes('регламент 15 мин нарушен'))).toBe(true);
+    expect(techLogSummary([e])).toMatchObject({ total: 1, closed: 1, withinSla: 0, arrived: 1, aog: 1 });
+  });
+
+  it('CSV: заголовок, одна строка на запись, поля с «;» в кавычках', () => {
+    const csv = techLogToCsv(buildTechLog([closedFanTask()]));
+    const lines = csv.split('\r\n');
+    expect(lines).toHaveLength(2);
+    expect(lines[0].startsWith('№;Борт;Тип ВС')).toBe(true);
+    expect(lines[1]).toContain('Забоина лопатки вентилятора');
+  });
+
+  it('бортовой номер стабилен для стоянки, часы — ЧЧ:ММ', () => {
+    expect(registrationFor('STAND_101', 'Airbus A320-200')).toBe(registrationFor('STAND_101', 'Airbus A320-200'));
+    expect(registrationFor('STAND_101', 'Airbus A320-200')).toMatch(/^RA-73\d{3}$/);
+    expect(logClock(3725)).toBe('01:02');
+    expect(logClock(undefined)).toBe('—');
+  });
+});
+
+describe('Журнал ТО: снятые вызовы', () => {
+  it('незавершённый вызов вне текущей смены — «Снята», без CRS и не считается открытым', () => {
+    const t = { ...buildCallTask({ id: 'T-old', stand, faultId: 'fault_tire_cut' })!, createdAtSimSec: 10 };
+    const done = closedFanTask();
+    const log = buildTechLog([t, done], [], new Set(['T-new']));
+    expect(log.find(e => e.taskId === 'T-old')!.status).toBe('CANCELLED');
+    expect(log.find(e => e.taskId === 'T-1')!.status).toBe('CLOSED');
+    expect(techLogSummary(log).open).toBe(0);
+  });
+});
