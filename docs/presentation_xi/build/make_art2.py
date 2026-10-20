@@ -65,7 +65,7 @@ def stipple_rgba(im, out, sc=2, dens=1.0, split_blue=False, noise=.0):
         o[dot] = (*LIGHTC, 255)
     Image.fromarray(o).resize((al.shape[1] * sc, al.shape[0] * sc), Image.NEAREST).save(out)
 
-lock = Image.open('../brand/lockup-on-dark.png').convert('RGBA')
+lock = Image.open('../../brand/lockup-on-dark.png').convert('RGBA')
 la = np.asarray(lock, float); bgmask = (la[..., :3].max(axis=2) < 40)          # тёмная подложка локапа → прозрачная
 la[..., 3] = np.where(bgmask, 0, la[..., 3]); lock = Image.fromarray(la.astype(np.uint8))
 lock = lock.resize((720, int(720 * lock.size[1] / lock.size[0])), Image.LANCZOS)

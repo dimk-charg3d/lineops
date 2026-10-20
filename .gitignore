@@ -26,12 +26,13 @@ yarn-error.log*
 *.sw?
 
 # Documents and archives
-# (PDF для сдачи лежат в docs/ и presentation/ и добавляются принудительно)
+# (PDF для сдачи лежат в docs/ и добавляются принудительно)
 *.pdf
 !docs/Пояснительная_записка_LineOps.pdf
 !docs/Презентация_LineOps.pdf
 !docs/Положение_Инженеры_транспорта_Авиаперевозки.pdf
 !docs/presentation_xi/LineOps_XI_15.pdf
+!docs/presentation_xi/LineOps_XI_15_v2.pdf
 
 
 # Python caches
@@ -43,9 +44,15 @@ data/
 
 # Собранное ядро для сервера (npm run build:engine)
 server/build/
-docs/presentation_xi/png/
-docs/presentation_xi/__pycache__/
-docs/presentation_xi/out/
+docs/presentation_xi/build/png/
+docs/presentation_xi/build/out/
 
 # R&D Go engine branch
 engine-go/
+
+# Локальные заметки команды (разбор конкурентов) — не для публичного репозитория
+reports/
+research_notes/
+
+# Кэши линтеров
+.ruff_cache/

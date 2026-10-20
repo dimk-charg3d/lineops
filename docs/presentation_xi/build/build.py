@@ -1,12 +1,12 @@
 # LineOps в стиле «XI»: 15 слайдов + приложение A1–A5.
-# Числа берутся из проекта: docs/Результаты_контрольных_тестов.md (npm run report), ECONOMICS_AND_BENCHMARKS.md,
+# Числа берутся из проекта: docs/Результаты_контрольных_тестов.md (npm run report), docs/ECONOMICS_AND_BENCHMARKS.md,
 # git, npm test. Карта перрона рисуется из графа в src/constants/index.ts.
 #   python3 make_art.py && python3 build.py && node ~/.claude/skills/xi-deck/shoot.mjs out ~/Downloads/LineOps_XI_15.pdf
 import sys, os, re, math, subprocess, json
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'xi_skill'))
 from xi import *
 HERE = os.path.dirname(os.path.abspath(__file__))
-REPO = os.path.abspath(os.path.join(HERE, '..', '..'))
+REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
 OUT = os.path.join(HERE, 'out')
 
 # ---------- граф SVO ----------
@@ -135,7 +135,7 @@ COMMITS = int(subprocess.check_output(['git', '-C', REPO, 'rev-list', '--count',
 FIRST = subprocess.check_output(['git', '-C', REPO, 'log', '--reverse', '--format=%ad', '--date=short']).decode().split()[0]
 print('ETA', ETA_INT, ETA_LO, '| faster', FASTER, SAME, SLOWER, '| bad', BAD, BADN, '| max ms', MAXMS, '| tests', TESTS_N, '| commits', COMMITS, FIRST)
 
-# ---------- экономика (формула из ECONOMICS_AND_BENCHMARKS.md, п. 2) ----------
+# ---------- экономика (формула из docs/ECONOMICS_AND_BENCHMARKS.md, п. 2) ----------
 GAIN_PATH = round(float(ETA_INT) - float(ETA_LO), 2)          # выигрыш в пути на вызов, мин (измерено)
 TASKS_DAY = round(160 * 0.055, 1)                             # 160 вылетов/сут × 5,5% с вызовом ОТО (допущение)
 CAPEX, OPEX = 8_500_000, 1_800_000
