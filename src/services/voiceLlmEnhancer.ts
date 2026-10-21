@@ -45,7 +45,7 @@ interface LlmIntentResponse {
   teamsCount?: number | null;
   crew?: LlmCrewItem[] | null;
   tasks?: LlmTaskPayload[] | null;
-  mode?: 'BLIZZARD' | 'RAIN' | 'CLEAR' | null;
+  mode?: 'BLIZZARD' | 'RAIN' | 'CLEAR' | 'ICE' | 'FOG' | null;
   paused?: boolean | null;
   scenarioId?: string | null;
   scenarioName?: string | null;
@@ -114,10 +114,12 @@ export async function parseVoiceCommandWithLlm(
 - "а ок", "ауг", "а ог" -> это AOG (Aircraft On Ground, наивысший приоритет)
 - "д 24", "дэ двадцать четыре" -> это стоянка D24
 - "сто четырнадцатая", "114-я" -> это стоянка 114
+- "стоянка 7", "седьмая" -> это стоянка 7
+- "104", "115", "133" -> это реальные стоянки терминалов B и C Шереметьево
 
 Допустимые типы действий:
 1. CREATE_TASK: одиночный вызов бригады ОТО.
-   - standId: номер или ID стоянки (например "114", "105", "103", "D24").
+   - standId: номер или ID стоянки (например "104", "115", "133", "7", "16", "D24").
    - defectId: один из ["ATA72", "ATA32", "ATA49", "ATA34", "ATA24"]:
      - "ATA72": Двигатель, мотор, турбина, реверс, пилон, масло, стружка в масле, утечка топлива из мотора.
      - "ATA32": Шасси, колеса, стойка, тормоза, пневматик, давление шин, гидравлика выпуска/уборки.
@@ -137,7 +139,7 @@ export async function parseVoiceCommandWithLlm(
    - standId: номер стоянки (если указан).
 
 4. SET_WEATHER:
-   - mode: "BLIZZARD" (снег, метель, буран), "RAIN" (дождь, ливень), "CLEAR" (ясно, солнце).
+   - mode: "BLIZZARD" (снег, метель, буран), "RAIN" (дождь, ливень), "CLEAR" (ясно, солнце), "ICE" (гололед, обледенение, скользкая полоса), "FOG" (туман, нулевая видимость).
 
 5. TOGGLE_PAUSE:
    - paused: true (пауза, стоп, задержи) или false (пуск, продолжить, старт).
@@ -175,7 +177,7 @@ export async function parseVoiceCommandWithLlm(
       "crew": [{ "categoryCode": "B1" | "B2" | "A", "count": number }] | null
     }
   ] | null,
-  "mode": "BLIZZARD" | "RAIN" | "CLEAR" | null,
+  "mode": "BLIZZARD" | "RAIN" | "CLEAR" | "ICE" | "FOG" | null,
   "paused": boolean | null,
   "scenarioId": string | null,
   "scenarioName": string | null,
