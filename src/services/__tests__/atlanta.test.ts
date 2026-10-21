@@ -12,8 +12,9 @@ import { configureVehiclePool } from '../vehiclePool';
 describe('Аэропорт Атланты: модель', () => {
   const stands = KATL_ELEMENTS.filter(e => e.kind === 'STAND');
 
-  it('схема из OSM: гейты T и A–F, не меньше официальных 192', () => {
+  it('схема из OSM: гейты T и A–F, по числу близко к официальным 192', () => {
     expect(stands.length).toBeGreaterThanOrEqual(192);
+    expect(stands.length).toBeLessThanOrEqual(210);
     const byConcourse = new Map<string, number>();
     for (const s of stands) {
       expect(s.label).toMatch(/^[TA-F]\d{1,2}[A-Z]?$/);
@@ -23,11 +24,26 @@ describe('Аэропорт Атланты: модель', () => {
     expect(new Set(stands.map(s => s.label)).size).toBe(stands.length);
   });
 
-  it('базы: ангары Delta TOC-1/2/3 и South Hangar, ПТО по концурсам, четыре автопарка', () => {
+  it('базы: ангары Delta TOC-1/2/3, ПТО по концурсам, пять автопарков', () => {
     const labels = (kind: string) => KATL_ELEMENTS.filter(e => e.kind === kind).map(e => e.label).sort();
-    expect(labels('HANGAR')).toEqual(['Delta South Hangar', 'Delta TOC-1', 'Delta TOC-2', 'Delta TOC-3']);
+    expect(labels('HANGAR')).toEqual(['TOC-1', 'TOC-2', 'TOC-3']);
     expect(labels('DUTY_STATION')).toEqual(['ПТО A', 'ПТО B', 'ПТО C', 'ПТО D', 'ПТО E', 'ПТО F', 'ПТО T']);
-    expect(labels('PARKING')).toHaveLength(4);
+    expect(labels('PARKING')).toHaveLength(5);
+  });
+
+  it('на карте: семь концурсов, терминалы и четыре ВПП, как в жизни', () => {
+    const labels = (kind: string) => KATL_ELEMENTS.filter(e => e.kind === kind).map(e => e.label).sort();
+    expect(labels('TERMINAL')).toEqual(['A', 'B', 'C', 'D', 'E', 'F', 'T', 'Domestic Terminal', 'International Terminal'].sort());
+    expect(labels('RUNWAY')).toHaveLength(4);
+    // концурсы вытянуты с севера на юг, ВПП — с запада на восток
+    for (const t of KATL_ELEMENTS.filter(e => e.kind === 'TERMINAL' && /^[TA-F]$/.test(e.label))) {
+      expect((t.height ?? 0) * 28).toBeGreaterThan((t.width ?? 0) * 40);
+    }
+    // внутренние ВПП по обе стороны от концурсов
+    const ys = KATL_ELEMENTS.filter(e => e.kind === 'RUNWAY').map(e => e.y).sort((a, b) => a - b);
+    const conc = KATL_ELEMENTS.filter(e => e.kind === 'TERMINAL' && e.label === 'C')[0].y;
+    expect(ys.filter(y => y < conc)).toHaveLength(2);
+    expect(ys.filter(y => y > conc)).toHaveLength(2);
   });
 
   it('схема готова к запуску: нет ошибок, у каждой стоянки есть путь от базы, пешком в регламент почти везде', () => {
@@ -36,7 +52,7 @@ describe('Аэропорт Атланты: модель', () => {
     expect(report.issues.filter(i => i.level === 'error')).toEqual([]);
     expect(Object.keys(report.standAccess)).toHaveLength(stands.length);
     const slow = Object.values(report.standAccess).filter(v => v.walkMin > 15).length;
-    expect(slow).toBeLessThanOrEqual(3);
+    expect(slow).toBe(0);
   });
 
   it('все связи ссылаются на существующие объекты, идентификаторы уникальны', () => {
@@ -58,7 +74,7 @@ describe('Аэропорт Атланты: модель', () => {
     expect(m.shift).toEqual(ATL_SHIFT);
     expect(m.shift.b1 + m.shift.b2 + m.shift.catA).toBe(120);
     expect(extractCustomStands(m.elements)).toHaveLength(stands.length);
-    expect(extractCustomFacilities(m.elements).length).toBeGreaterThanOrEqual(15);
+    expect(extractCustomFacilities(m.elements).length).toBe(15);
   });
 });
 
@@ -80,10 +96,10 @@ describe('Аэропорт Атланты: смена', () => {
     expect(task.crew.every(m => m.waypoints.length >= 2)).toBe(true);
   }, 20000);
 
-  it('спецтехника стоит на всех четырёх автопарках', () => {
+  it('спецтехника стоит на всех пяти автопарках', () => {
     const e = new ShiftEngine({ airfieldMode: 'CUSTOM', customElements: KATL_ELEMENTS, customConnections: KATL_CONNECTIONS, shiftCounts: { ...ATL_SHIFT } });
     const pool = e.getState().vehiclePool;
-    expect(pool).toHaveLength(4);
+    expect(pool).toHaveLength(5);
     expect(pool.every(p => Object.values(p.kinds ?? {}).some(n => (n ?? 0) > 0))).toBe(true);
   }, 20000);
 });

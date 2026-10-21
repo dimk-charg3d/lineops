@@ -31,6 +31,8 @@ export interface SceneStand {
   y: number;
   w: number;
   h: number;
+  /** Масштаб плашки: 1 — обычная, меньше — стоянки так тесно, что плашку приходится сжимать */
+  k: number;
 }
 
 export type FacilityKind = 'DUTY' | 'HANGAR' | 'PARKING';
@@ -97,15 +99,27 @@ export function shortAircraft(type: string | undefined): string {
 /** Ширина значка базы по длине подписи (моноширинный шрифт 10.5 px) */
 const codeBoxW = (code: string) => Math.max(30, Math.round(code.length * 6.6 + 14));
 
+/** Расстояние между соседними стоянками, при котором плашка рисуется обычного размера */
+const COMFORT_SPACING = 44;
+
 /**
- * Ширина плашек стоянок: в плотном ряду плашка не шире промежутка до соседа,
- * иначе соседние номера сливаются.
+ * Размер плашек стоянок. В плотном ряду плашка не шире промежутка до соседа,
+ * иначе соседние номера сливаются. Если стоянки стоят вплотную (сотни гейтов
+ * большого аэропорта), плашка целиком уменьшается пропорционально тесному
+ * расстоянию между соседями (пятый перцентиль); при обычной расстановке множитель равен 1.
  */
-function sizeStands(raw: Omit<SceneStand, 'w' | 'h'>[]): SceneStand[] {
-  const H = 34;
+function sizeStands(raw: Omit<SceneStand, 'w' | 'h' | 'k'>[]): SceneStand[] {
+  const nearest = raw
+    .map(s => raw.reduce((m, o) => (o.id !== s.id ? Math.min(m, Math.hypot(o.x - s.x, o.y - s.y)) : m), Infinity))
+    .filter(Number.isFinite)
+    .sort((a, b) => a - b);
+  // Пятая часть стоянок стоит теснее этого расстояния: по ним и подбирается размер
+  const typical = nearest.length ? nearest[Math.floor(nearest.length * 0.2)] : Infinity;
+  const k = Math.max(0.2, Math.min(1, typical / COMFORT_SPACING));
+  const H = 34 * k;
   return raw.map(s => {
-    const gap = raw.reduce((m, o) => (o.id !== s.id && Math.abs(o.y - s.y) < H + 8 ? Math.min(m, Math.abs(o.x - s.x)) : m), Infinity);
-    return { ...s, w: Math.max(38, Math.min(58, gap - 4)), h: H };
+    const gap = raw.reduce((m, o) => (o.id !== s.id && Math.abs(o.y - s.y) < H + 8 * k ? Math.min(m, Math.abs(o.x - s.x)) : m), Infinity);
+    return { ...s, w: Math.max(38 * k, Math.min(58 * k, gap - 4)), h: H, k };
   });
 }
 
