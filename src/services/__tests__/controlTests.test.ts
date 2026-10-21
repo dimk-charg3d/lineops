@@ -34,10 +34,10 @@ describe('Контрольные тесты конкурсного задани�
   // концу ребра, а не к ближайшему узлу на соседней дороге.
   // 21.10.2026 модель Шереметьево пересобрана по OpenStreetMap (39 стоянок, настоящие
   // расстояния по дорогам вместо вписанных руками): ETA стали честными и выросли,
-  // доля прибытий в 15 минут — 96.3% у системы против 95.1% у интуитивного выбора.
+  // доля прибытий в 15 минут — 97% у системы против 95.7% у интуитивного выбора.
   it('цифры сравнения с интуитивным выбором закреплены', () => {
-    expect(report.comparison.intuitiveAvgEta).toBe(5.33);
-    expect(report.comparison.systemAvgEta).toBe(4.95);
+    expect(report.comparison.intuitiveAvgEta).toBe(5.04);
+    expect(report.comparison.systemAvgEta).toBe(4.8);
     expect(report.comparison.sample).toBe(164);
   });
 

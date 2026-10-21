@@ -125,6 +125,15 @@ export function spawnAirfieldShift(config: ShiftSpawnerConfig): Worker[] {
     if (catCode === 'A' && parkBases.length > 0) {
       return parkBases[roleIdx % parkBases.length];
     }
+    // Техники A ходят пешком: без своего техника в комплексе вызов уезжает на другой край
+    // через тоннель. Поэтому они поровну на север и юг (базы в списке идут по комплексам).
+    if (catCode === 'A' && ptoBases.length > 1) {
+      const north = ptoBases.filter(b => b.complex === 'NORTH'), south = ptoBases.filter(b => b.complex !== 'NORTH');
+      if (north.length && south.length) {
+        const half = roleIdx % 2 === 0 ? north : south;
+        return half[Math.floor(roleIdx / 2) % half.length];
+      }
+    }
     if ((catCode === 'B1' || catCode === 'B2') && hangarBases.length > 0 && roleIdx % 3 === 2) {
       return hangarBases[roleIdx % hangarBases.length];
     }
@@ -163,7 +172,7 @@ export function spawnAirfieldShift(config: ShiftSpawnerConfig): Worker[] {
     if (hasVehicle) vehicleAllocated++;
 
     const roleIdx = isPatrol ? patrolIdx : stationIdx;
-    const baseObj = getBaseForRole(catCode, roleIdx);
+    const baseObj = getBaseForRole(catCode, catCode === 'A' ? num : roleIdx);
 
     // Стационарные техники частично выставляются на дежурные стоянки у терминалов
     const posts = BASE_POSTS[baseObj.id] || [];
