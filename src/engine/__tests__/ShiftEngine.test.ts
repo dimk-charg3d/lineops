@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { ShiftEngine, EngineEvent, NO_REPLY_TIMEOUT_SEC, AOG_REPLY_TIMEOUT_SEC } from '../ShiftEngine';
 import { resetWeatherOverrides } from '../../services/dijkstra';
+import { buildCallTask } from '../../services/callFactory';
 
 const mulberry = (seed: number) => () => {
   seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
@@ -333,7 +334,11 @@ describe('ядро смены: отказ на слоте линейного т�
 
   it('вместо техника A встаёт техник A, а не дефицитный B1, если A успевает в регламент', () => {
     const { engine, run } = makeEngine();
-    engine.dispatch({ type: 'RUN_SCENARIO', scenarioId: 'standard' });
+    // вызов на стоянку у автопарка, где стоят техники A: они успевают в регламент
+    const park = engine.getState().vehiclePool[0];
+    const stand = engine.getStands().reduce((a, b) => (Math.hypot(a.x - park.x, a.y - park.y) < Math.hypot(b.x - park.x, b.y - park.y) ? a : b));
+    const call = buildCallTask({ id: 'T-ENG', stand, defectId: 'ATA72' })!;
+    engine.dispatch({ type: 'CREATE_CALL', task: call });
     expect(runUntil(run, () => {
       const t = engine.getState().tasks[0];
       return !!t && t.crew.length === 3 && engine.getState().notifications.filter(n => n.taskId === t.id && n.status === 'ACCEPTED').length === 3;

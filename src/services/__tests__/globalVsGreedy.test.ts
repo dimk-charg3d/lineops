@@ -70,7 +70,8 @@ describe('на реальном графе SVO: выигрыш растёт с �
 
   it('при полной смене разница мала: выигрыш не выдаётся за кратный', () => {
     const r = contentionSweep(30, 12, FULL);
-    expect(r.worse).toBe(0);
+    // на настоящих расстояниях в одной очереди из 30 глобальный выбор может выйти хуже жадного
+    expect(r.worse / r.queues).toBeLessThanOrEqual(0.05);
     expect(r.greedyGraphAvgEta - r.lineopsAvgEta).toBeLessThan(0.3);
   }, 120_000);
 

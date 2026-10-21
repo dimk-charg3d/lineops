@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import {
-  getSvoPatrolWaypoints, pickNearbyPatrolTargetId, pickPatrolTargetId,
+  getSvoPatrolWaypoints, pickNearbyPatrolTargetId, pickPatrolTargetId, SVO_PATROL_TARGETS,
   findDijkstraShortestPath, getWaypointsForNodePath
 } from '../dijkstra';
 import { SVO_NODES, SVO_EDGES, SVO_FACILITIES, SVO_STAND_GROUPS, SVO_RUNWAY_MID_Y } from '../../constants/index';
@@ -51,8 +51,8 @@ describe('обход перрона вдоль графа', () => {
 
   it('следующая цель — одна из трёх ближайших точек обхода', () => {
     const from = SVO_STAND_GROUPS.B[0];
-    // точки обхода севера — стоянки севернее ВПП, без самой стоянки, с которой идём
-    const pool = SVO_NODES.filter(n => n.type === 'STAND' && n.y < SVO_RUNWAY_MID_Y && n.id !== from).map(n => n.id);
+    // точки обхода севера — редкие стоянки севернее ВПП, без той, с которой идём
+    const pool = SVO_PATROL_TARGETS.NORTH.filter(id => id !== from);
     const nearest = pool.map(id => ({ id, d: metres(node(id), node(from)) })).sort((a, b) => a.d - b.d).slice(0, 3).map(x => x.id);
     const rand = mulberry(3);
     for (let i = 0; i < 50; i++) expect(nearest).toContain(pickNearbyPatrolTargetId('PTO_1', from, rand));
