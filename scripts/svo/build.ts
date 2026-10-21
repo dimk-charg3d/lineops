@@ -257,23 +257,19 @@ const main = async () => {
     standsRaw.push({ ref, p, term, dTerm });
   }
 
-  // Спаренные места в OSM стоят в 2–8 м друг от друга — плашки на карте слипаются.
-  // Тесные пары раздвигаются поровну вдоль линии между ними до MIN_GAP_M (сдвиг не больше пары десятков метров).
-  const MIN_GAP_M = 32;
-  const orig = standsRaw.map(st => ({ ...st.p }));
-  for (let pass = 0; pass < 200; pass++) {
-    let moved = false;
-    for (let i = 0; i < standsRaw.length; i++) for (let j = i + 1; j < standsRaw.length; j++) {
-      const a = standsRaw[i].p, b = standsRaw[j].p;
-      const d = dist(a, b);
-      if (d >= MIN_GAP_M) continue;
-      const ux = d > 0.01 ? (b.x - a.x) / d : 1, uy = d > 0.01 ? (b.y - a.y) / d : 0;
-      const push = (MIN_GAP_M - d) / 2 + 0.05;
-      a.x -= ux * push; a.y -= uy * push; b.x += ux * push; b.y += uy * push; moved = true;
-    }
-    if (!moved) break;
+  // Прореживание: в OSM стоянки стоят с шагом 8–50 м (спаренные и «разъёмные» места) — на карте это
+  // сплошная каша плашек. Остаётся примерно каждая вторая: не ближе PITCH_M друг к другу, форма перрона
+  // (терминалы, дороги, ряды стоянок) та же. Выбор по порядку номеров, поэтому он воспроизводим.
+  const PITCH_M = 62;
+  const allStands = standsRaw.length;
+  const kept: typeof standsRaw = [];
+  for (const st of [...standsRaw].sort((a, b) => Number(a.ref) - Number(b.ref))) {
+    if (kept.every(k => dist(k.p, st.p) >= PITCH_M)) kept.push(st);
   }
-  const maxStandShift = Math.round(Math.max(...standsRaw.map((st, i) => dist(st.p, orig[i]))));
+  standsRaw.length = 0;
+  standsRaw.push(...kept);
+  const maxStandShift = 0;
+  void allStands;
 
   // ── сеть: цепочки, упрощение, привязка стоянок и баз ──────────────────────
   // 1) ветки без стоянок и баз отсекаем: оставляем дороги в 450 м от стоянок
@@ -461,7 +457,8 @@ const main = async () => {
  *
  * Источник: OpenStreetMap (© участники OpenStreetMap, лицензия ODbL), выгрузка ${new Date().toISOString().slice(0, 10)}.
  *   - контуры терминалов A–F и ангаров, ВПП 06C/24C и 06R/24L (06L/24R — в 3.8 км западнее, в кадр не входит);
- *   - ${standNodes.length} стоянок с настоящими номерами и местами у терминалов B–F;
+ *   - ${standNodes.length} стоянок с настоящими номерами и местами у терминалов B–F: из ${allStands} подходящих оставлена
+ *     примерно каждая вторая (шаг не меньше ${PITCH_M} м), в OSM отмечено 235 номеров;
  *   - служебные автодороги перрона (highway=service), упрощённые до ${edges.filter(e => e.type === 'ROAD').length} участков;
  *   - межтерминальный тоннель: настоящий, ${Math.round(dist(tn, ts))} м по прямой между порталами.
  * Допущения: типы бортов по стоянкам, ПТО и автопарки (в OSM их нет), назначение
@@ -486,7 +483,7 @@ export const SVO_RUNWAY_MID_Y = ${runwayMidY};
     + `/** Стоянки по терминалам: от ближайших к зданию к дальним */\nexport const SVO_STAND_GROUPS: Record<string, string[]> = ${j(groups)};\n\n`
     + `/** Дежурные стоянки у баз */\nexport const SVO_BASE_POSTS: Record<string, string[]> = ${j(posts)};\n`);
 
-  const stats = { vertices: nodes.length, stands: standNodes.length, edges: edges.length, maxStandShiftM: maxStandShift, roadKm: Math.round(edges.filter(e => e.type === 'ROAD').reduce((s, e) => s + e.distance, 0) / 100) / 10, perTerminal: countByTerm, roadsComponent: best.size, core: core.size, runwayMidY };
+  const stats = { vertices: nodes.length, stands: standNodes.length, edges: edges.length, standsInOsm: allStands, roadKm: Math.round(edges.filter(e => e.type === 'ROAD').reduce((s, e) => s + e.distance, 0) / 100) / 10, perTerminal: countByTerm, roadsComponent: best.size, core: core.size, runwayMidY };
   console.log(JSON.stringify(stats, null, 1));
 };
 main().catch(e => { console.error(e); process.exit(1); });
