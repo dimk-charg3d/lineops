@@ -181,8 +181,8 @@ export function VoiceDispatchWidget({
 
   return (
     <>
-      {/* Кнопка с микрофоном слева внизу */}
-      <div className="fixed bottom-6 left-6 z-40 flex items-center gap-3">
+      {/* Кнопка с микрофоном слева внизу, приподнята над нижней легендой карты */}
+      <div className="fixed bottom-20 left-6 z-40 flex items-center gap-3">
         <div className="relative">
           <button
             type="button"
@@ -190,16 +190,17 @@ export function VoiceDispatchWidget({
             onMouseEnter={() => setShowHelp(true)}
             onMouseLeave={() => setShowHelp(false)}
             title={supported ? 'LineOps Copilot: голосовое управление сменой (нажмите и говорите)' : 'Микрофон поддерживается в Chrome'}
-            className={`w-12 h-12 rounded-full flex items-center justify-center transition-all duration-300 shadow-xl border ${
+            className={`rounded-full flex items-center justify-center transition-all duration-300 shadow-2xl border ${
               isListening
-                ? 'bg-rose-600 text-white border-rose-400 ring-4 ring-rose-500/40 animate-pulse scale-105'
-                : 'bg-zinc-900/90 text-zinc-300 border-zinc-700/80 hover:bg-zinc-800 hover:text-white hover:border-zinc-500'
+                ? 'bg-rose-600 text-white border-rose-400 ring-4 ring-rose-500/50 animate-pulse scale-110 shadow-rose-600/50'
+                : 'bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white border-blue-400/80 shadow-lg shadow-blue-600/40 hover:shadow-blue-500/60 ring-2 ring-blue-400/30 hover:scale-105 active:scale-95'
             }`}
+            style={{ width: '52px', height: '52px' }}
           >
             {isListening ? (
-              <Mic className="w-5 h-5 text-white animate-bounce" />
+              <Mic className="w-6 h-6 text-white animate-bounce" />
             ) : (
-              <Mic className="w-5 h-5 text-cyan-400" />
+              <Mic className="w-6 h-6 text-white drop-shadow-md" />
             )}
           </button>
 
@@ -213,8 +214,8 @@ export function VoiceDispatchWidget({
 
           {/* Всплывающая подсказка с примерами фраз */}
           {showHelp && !isListening && !activeAction && (
-            <div className="absolute bottom-14 left-0 w-72 bg-zinc-900/95 backdrop-blur-md border border-zinc-700/80 rounded-xl p-3 shadow-2xl text-xs text-zinc-300 pointer-events-none transition-all">
-              <div className="flex items-center gap-1.5 font-semibold text-cyan-400 mb-1.5">
+            <div className="absolute bottom-16 left-0 w-72 bg-zinc-900/95 backdrop-blur-md border border-zinc-700/80 rounded-xl p-3 shadow-2xl text-xs text-zinc-300 pointer-events-none transition-all">
+              <div className="flex items-center gap-1.5 font-semibold text-blue-400 mb-1.5">
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>LineOps Copilot</span>
               </div>
@@ -222,12 +223,12 @@ export function VoiceDispatchWidget({
                 Нажмите микрофон и произнесите команду по перрону:
               </p>
               <ul className="space-y-1 text-[11px] text-zinc-300 font-mono bg-black/40 p-2 rounded border border-zinc-800">
-                <li>• «На е38 движок, на д18 шасси»</li>
-                <li>• «Вызов на е38, стружка в маслофильтре»</li>
-                <li>• «4 Б1 и 2 А на е38» — свой состав</li>
-                <li>• «Срочный вызов на 114, течь масла»</li>
-                <li>• «Борт на 105 объявляю AOG»</li>
-                <li>• «Включи метель» / «Погода ясно»</li>
+                <li>• «На 104 движок, на 16 шасси»</li>
+                <li>• «Вызов на 115, стружка в маслофильтре»</li>
+                <li>• «4 Б1 и 2 А на 133» — свой состав</li>
+                <li>• «Срочный вызов на 7, течь масла»</li>
+                <li>• «Борт на 102 объявляю AOG»</li>
+                <li>• «Включи метель» / «Погода туман»</li>
                 <li>• «Пауза» / «Продолжить»</li>
                 <li>• «Сценарий перехват AOG»</li>
               </ul>
@@ -266,11 +267,11 @@ export function VoiceDispatchWidget({
 
       {/* Плашка подтверждения команды (Toast с таймером 3с) */}
       {activeAction && (
-        <div className="fixed bottom-6 left-24 z-50 w-96 bg-zinc-900/95 border border-cyan-500/60 rounded-xl p-3.5 shadow-2xl backdrop-blur-md animate-in slide-in-from-bottom-3 duration-200">
+        <div className="fixed bottom-20 left-24 z-50 w-96 bg-zinc-900/95 border border-blue-500/60 rounded-xl p-3.5 shadow-2xl backdrop-blur-md animate-in slide-in-from-bottom-3 duration-200">
           <div className="flex items-start justify-between gap-2 mb-2">
             <div>
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-cyan-400 uppercase tracking-wider">
-                <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-blue-400 uppercase tracking-wider">
+                <Sparkles className="w-3.5 h-3.5 text-blue-400" />
                 <span>Распознана команда</span>
                 {activeAction.isAiEnhanced && (
                   <span className="ml-1.5 px-2 py-0.5 rounded-full bg-purple-500/20 border border-purple-500/50 text-purple-300 text-[10px] lowercase font-mono font-normal">
@@ -340,8 +341,16 @@ function formatCore(action: VoiceAction): string {
     }
     case 'PROMOTE_AOG':
       return `🚨 Объявить AOG${action.standId ? ` на стоянке ${action.standId}` : ' для текущего борта'}`;
-    case 'SET_WEATHER':
-      return `🌦 Погода: ${action.mode === 'BLIZZARD' ? 'Снегопад / метель' : action.mode === 'RAIN' ? 'Дождь' : 'Ясно'}`;
+    case 'SET_WEATHER': {
+      const wxLabels: Record<string, string> = {
+        CLEAR: 'Ясно',
+        RAIN: 'Дождь',
+        BLIZZARD: 'Снегопад / метель',
+        ICE: 'Гололёд',
+        FOG: 'Туман'
+      };
+      return `🌦 Погода: ${wxLabels[action.mode] || action.mode}`;
+    }
     case 'TOGGLE_PAUSE':
       return action.paused ? '⏸ Пауза симуляции' : '▶️ Продолжить симуляцию';
     case 'RUN_SCENARIO':

@@ -37,10 +37,36 @@ describe('Voice Command Parser', () => {
     }
   });
 
-  it('распознает команды погоды', () => {
-    expect(parseVoiceCommandOffline('Включи метель').type).toBe('SET_WEATHER');
-    expect(parseVoiceCommandOffline('Погода дождь').type).toBe('SET_WEATHER');
-    expect(parseVoiceCommandOffline('Погода ясно').type).toBe('SET_WEATHER');
+  it('распознает команды погоды (все 5 режимов)', () => {
+    const snow = parseVoiceCommandOffline('Включи метель');
+    expect(snow.type).toBe('SET_WEATHER');
+    if (snow.type === 'SET_WEATHER') expect(snow.mode).toBe('BLIZZARD');
+
+    const rain = parseVoiceCommandOffline('Погода дождь');
+    expect(rain.type).toBe('SET_WEATHER');
+    if (rain.type === 'SET_WEATHER') expect(rain.mode).toBe('RAIN');
+
+    const clear = parseVoiceCommandOffline('Погода ясно');
+    expect(clear.type).toBe('SET_WEATHER');
+    if (clear.type === 'SET_WEATHER') expect(clear.mode).toBe('CLEAR');
+
+    const ice = parseVoiceCommandOffline('Внимание, гололед и обледенение полосы');
+    expect(ice.type).toBe('SET_WEATHER');
+    if (ice.type === 'SET_WEATHER') expect(ice.mode).toBe('ICE');
+
+    const fog = parseVoiceCommandOffline('Погода туман, плохая видимость');
+    expect(fog.type).toBe('SET_WEATHER');
+    if (fog.type === 'SET_WEATHER') expect(fog.mode).toBe('FOG');
+  });
+
+  it('распознает стоянки новой карты Шереметьево (1-3 цифры: STAND_7, STAND_16, STAND_104, STAND_133)', () => {
+    const SVO_ACTUAL = ['STAND_7', 'STAND_16', 'STAND_104', 'STAND_115', 'STAND_133', 'STAND_51', 'STAND_2'];
+    expect(extractStandId('срочно на стоянку 7', SVO_ACTUAL)).toBe('STAND_7');
+    expect(extractStandId('борт на седьмой стоянке', SVO_ACTUAL)).toBe('STAND_7');
+    expect(extractStandId('вызов на 104 двигатель', SVO_ACTUAL)).toBe('STAND_104');
+    expect(extractStandId('терминал б 104', SVO_ACTUAL)).toBe('STAND_104');
+    expect(extractStandId('проверь борт на 133', SVO_ACTUAL)).toBe('STAND_133');
+    expect(extractStandId('стоянка 16 шасси', SVO_ACTUAL)).toBe('STAND_16');
   });
 
   it('распознает паузу и запуск симуляции', () => {

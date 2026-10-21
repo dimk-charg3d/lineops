@@ -87,33 +87,35 @@ const NUMBER_WORDS: Record<string, number> = {
   сто: 100, двести: 200
 };
 
-/** Совпадает ли ключ из речи («101», «b12») с идентификатором или меткой стоянки («STAND_101», «St-101», «B12») */
+/** Совпадает ли ключ из речи («101», «b12», «b104») с идентификатором или меткой стоянки («STAND_101», «St-101», «B12») */
 export function standMatches(key: string, stand: { id: string; label?: string }): boolean {
   const k = key.toLowerCase().replace(/[^a-zа-я0-9]/g, '');
   if (!k) return false;
+  const kWithoutLetter = k.replace(/^[bcdef]/, '');
   return [stand.id, stand.label ?? ''].some(v => {
     const n = v.toLowerCase().replace(/[^a-zа-я0-9]/g, '');
-    return n === k || n.replace(/^(stand|st)/, '') === k;
+    const cleanN = n.replace(/^(stand|st)[_-]?/, '');
+    return n === k || cleanN === k || (kWithoutLetter.length > 0 && cleanN === kWithoutLetter);
   });
 }
 
-/** Извлекает номер стоянки из фразы (цифрами или словами: «114», «сто четырнадцать», «двадцать один») */
+/** Извлекает номер стоянки из фразы (цифрами или словами: «114», «сто четырнадцать», «двадцать один», «7») */
 export function extractStandId(text: string, knownStandIds: string[] = []): string | null {
-  const norm = text.toLowerCase().replace(/ё/g, 'е');
+  const norm = normalizeSpeech(text);
 
-  // 1. Прямое совпадение со списком известных стоянок
+  // 1. Прямое совпадение со списком известных стоянок (с учетом префиксов STAND_)
   for (const id of knownStandIds) {
-    const reg = new RegExp(`(?:стоянк[а-я]*|борт[а-я]*|мест[а-я]*|позици[а-я]*)?\\s*\\b${id.toLowerCase()}\\b`, 'i');
+    const clean = id.toLowerCase().replace(/^(stand|st)[_-]?/, '');
+    const reg = new RegExp(`(?:стоянк[а-я]*|борт[а-я]*|мест[а-я]*|позици[а-я]*|г[еэ]йт[а-я]*)?\\s*\\b(${id.toLowerCase()}|${clean})\\b`, 'i');
     if (reg.test(norm)) return id;
   }
 
-  // 2. Поиск префикса стоянки с цифрами (например: «стоянка 114», «борт 24», «112»)
+  // 2. Поиск префикса стоянки с цифрами (например: «стоянка 114», «борт 24», «112», «борт 7»)
   const digitMatch = norm.match(/(?:стоянк[а-я]*|борт[а-я]*|номер|мест[а-я]*|г[еэ]йт[а-я]*)?\s*([a-zа-я]?-?\d{1,4})/i);
   if (digitMatch && digitMatch[1]) {
     const candidate = digitMatch[1].toUpperCase();
-    if (candidate.length >= 2 || /\d/.test(candidate)) {
-      // Проверяем, есть ли такой среди известных или похож на номер
-      const exact = knownStandIds.find(s => s.toUpperCase() === candidate);
+    if (candidate.length >= 1 || /\d/.test(candidate)) {
+      const exact = knownStandIds.find(s => s.toUpperCase() === candidate || standMatches(candidate, { id: s }));
       if (exact) return exact;
       return candidate;
     }
@@ -131,7 +133,7 @@ export function extractStandId(text: string, knownStandIds: string[] = []): stri
   }
   if (foundNum && total > 0) {
     const strVal = String(total);
-    const exact = knownStandIds.find(s => s === strVal || s.endsWith(strVal));
+    const exact = knownStandIds.find(s => s === strVal || s.endsWith(strVal) || standMatches(strVal, { id: s }));
     return exact || strVal;
   }
 
@@ -325,12 +327,12 @@ export function numberWordsToDigits(text: string): string {
 export function normalizeSpeech(raw: string): string {
   return numberWordsToDigits(raw.trim().toLowerCase().replace(/ё/g, 'е'))
     .replace(/(?<![а-яa-z])(а\s*ок|а\s*ог|ауг)(?![а-яa-z])/gi, 'aog')
-    .replace(/(?<![а-яa-z])(б|бэ|бе)\s*-?\s*(\d{2})(?!\d)/gi, 'b$2')
-    .replace(/(?<![а-яa-z])(цэ|си|це)\s*-?\s*(\d{2})(?!\d)/gi, 'c$2')
-    .replace(/(?<![а-яa-z])(д|дэ|де)\s*-?\s*(\d{2})(?!\d)/gi, 'd$2')
-    .replace(/(?<![а-яa-z])(е|э|иэ)\s*-?\s*(\d{2})(?!\d)/gi, 'e$2')
-    .replace(/(?<![а-яa-z])(ф|эф)\s*-?\s*(\d{2})(?!\d)/gi, 'f$2')
-    .replace(/(?<![a-z])([bcdef])\s+(\d{2})(?!\d)/gi, '$1$2')
+    .replace(/(?<![а-яa-z])(?:терминал\s*)?(б|бэ|бе)\s*-?\s*(\d{2,4})(?!\d)/gi, 'b$2')
+    .replace(/(?<![а-яa-z])(?:терминал\s*)?(цэ|си|це)\s*-?\s*(\d{1,4})(?!\d)/gi, 'c$2')
+    .replace(/(?<![а-яa-z])(?:терминал\s*)?(д|дэ|де)\s*-?\s*(\d{1,4})(?!\d)/gi, 'd$2')
+    .replace(/(?<![а-яa-z])(?:терминал\s*)?(е|э|иэ)\s*-?\s*(\d{1,4})(?!\d)/gi, 'e$2')
+    .replace(/(?<![а-яa-z])(?:терминал\s*)?(ф|эф)\s*-?\s*(\d{1,4})(?!\d)/gi, 'f$2')
+    .replace(/(?<![a-z])([bcdef])\s+(\d{1,4})(?!\d)/gi, '$1$2')
     .replace(/(?<![а-яa-z])(б|бэ|b)\s*-?\s*(1|один)(?![\d])/gi, 'b1')
     .replace(/(?<![а-яa-z])(б|бэ|b)\s*-?\s*(2|два)(?![\d])/gi, 'b2')
     .replace(/движ[ое]к/gi, 'двигатель');
@@ -381,6 +383,12 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
   }
 
   // 2. Управление погодой
+  if (/гололед|гололедиц|лед|обледене/i.test(norm)) {
+    return { type: 'SET_WEATHER', mode: 'ICE', rawText: raw };
+  }
+  if (/туман|видимост.*(?:нулев|низк|плох)/i.test(norm)) {
+    return { type: 'SET_WEATHER', mode: 'FOG', rawText: raw };
+  }
   if (/снег|метел|снегопад|буран/i.test(norm)) {
     return { type: 'SET_WEATHER', mode: 'BLIZZARD', rawText: raw };
   }
