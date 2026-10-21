@@ -345,7 +345,7 @@ export function App() {
       setAirfieldMode('CUSTOM');
       setPanelTab('CALLS');
       setPendingShift(atl.shift);
-      showNotification('Аэропорт Атланты (KATL): схема OpenStreetMap, 7 концурсов, 217 гейтов, ангары Delta TOC. Смена расставлена по базам.', 6000);
+      showNotification('Аэропорт Атланты (KATL): схема OpenStreetMap, 7 концурсов, 198 гейтов, ангары Delta TOC. Смена расставлена по базам.', 6000);
     } catch {
       showNotification('Не удалось загрузить модель аэропорта Атланты.', 5000);
     }

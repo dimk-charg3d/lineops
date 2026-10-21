@@ -5,7 +5,7 @@
  * Hartsfield–Jackson Atlanta International: 7 концурсов (T, A–F), 5 ВПП, по
  * данным аэропорта 192 гейта (152 внутренних и 40 международных); хаб Delta:
  * 968 вылетов в сутки летом 2025 (news.delta.com). Техническое обслуживание
- * Delta — Delta TechOps: ангары TOC-1/2/3 на южной стороне пассажирского перрона.
+ * Delta — Delta TechOps: ангары TOC-1/2/3 к востоку от концурса F.
  *
  * Схема перрона — реальная, из OpenStreetMap (см. katl.ts и scripts/atlanta).
  * Схема загружается лениво: в основную сборку она не входит.
@@ -33,7 +33,7 @@ export const ATL_SHIFT = { b1: 66, b2: 36, catA: 18, vehicles: 60, couriers: 0 }
 export const ATL_INFO = {
   icao: 'KATL',
   title: 'Атланта (KATL)',
-  hint: '7 концурсов T, A–F, 217 гейтов на схеме, ангары Delta TOC-1/2/3, 5 ВПП. Схема из OpenStreetMap, смена — оценка'
+  hint: '7 концурсов T, A–F, 198 гейтов, ангары Delta TOC-1/2/3, 4 ВПП. Геометрия из OpenStreetMap, смена — оценка'
 };
 
 export async function loadAtlanta(): Promise<AtlantaModel> {
