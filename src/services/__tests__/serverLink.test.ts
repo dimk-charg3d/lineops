@@ -6,6 +6,7 @@ import { openStore } from '../../../server/store.mjs';
 // @ts-ignore
 import { hashPassword } from '../../../server/auth.mjs';
 import { ShiftEngine } from '../../engine/ShiftEngine';
+import { SVO_STAND_GROUPS } from '../../constants';
 import { apiUrl, wsUrl, probeServer, login, fetchWorkers, fetchJournal, ServerLink, Session } from '../serverLink';
 
 describe('адреса', () => {
@@ -44,7 +45,7 @@ describe('клиент против настоящего сервера', () => 
     }
   };
   const task = {
-    id: 'T-LINK', standId: 'STAND_B12', standLabel: 'Стоянка B12', aircraftType: 'Airbus A320neo', categoryCode: 'B1',
+    id: 'T-LINK', standId: SVO_STAND_GROUPS.B[0], standLabel: `Стоянка ${SVO_STAND_GROUPS.B[0].replace('STAND_', '')}`, aircraftType: 'Airbus A320neo', categoryCode: 'B1',
     categoryLabel: 'ОТО', priority: 'URGENT', status: 'QUEUED', crew: [], arrivedCount: 0, maxEtaMinutes: 12,
     slaLimitMinutes: 15, withinSla: true, createdAt: '', elapsedQueueSec: 0, elapsedWorkSec: 0, targetWorkSec: 40,
     requiredCrew: [{ categoryCode: 'B1', count: 1 }]

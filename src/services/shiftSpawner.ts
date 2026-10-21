@@ -30,7 +30,7 @@
 
 import { configureVehiclePool, personalVehicleShare } from './vehiclePool';
 import { Worker, Stand, Facility, CategoryCode, Category, WorkerStatus, AirportElement, AirportConnection } from '../types/index';
-import { TECHNICIAN_NAMES, SVO_STANDS, REAL_SVO_FACILITIES, SVO_FACILITIES } from '../constants/index';
+import { TECHNICIAN_NAMES, SVO_STANDS, REAL_SVO_FACILITIES, SVO_FACILITIES, SVO_BASE_POSTS } from '../constants/index';
 import { extractCustomFacilities, extractCustomStands, getCustomPatrolWaypoints } from './airfieldGraph';
 import { getSvoPatrolWaypoints } from './dijkstra';
 import { demoRatingsFor } from '../core/qualification';
@@ -134,15 +134,8 @@ export function spawnAirfieldShift(config: ShiftSpawnerConfig): Worker[] {
     return safeBases[roleIdx % safeBases.length];
   };
 
-  /** Посты дежурства на стоянках для ключевых баз Шереметьево */
-  const BASE_POSTS: Record<string, string[]> = {
-    'PTO_1': ['STAND_B10', 'STAND_B12', 'STAND_B14', 'STAND_C21', 'STAND_C25', 'STAND_C27'],
-    'PARKING_1': ['STAND_B12', 'STAND_B14', 'STAND_C21'],
-    'AK_4': ['STAND_101', 'STAND_102', 'STAND_105'],
-    'PTO_2': ['STAND_D12', 'STAND_D14', 'STAND_D18', 'STAND_D24', 'STAND_E38', 'STAND_F45'],
-    'PARKING_2': ['STAND_D14', 'STAND_D18', 'STAND_D24'],
-    'AK_1': ['STAND_201', 'STAND_204', 'STAND_F45']
-  };
+  /** Посты дежурства на стоянках у баз Шереметьево: ближайшие к базе стоянки */
+  const BASE_POSTS = SVO_BASE_POSTS;
 
   let stationIdx = 0;
   let patrolIdx = 0;

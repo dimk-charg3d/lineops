@@ -372,7 +372,8 @@ describe('ядро смены: перетаскивание сотрудника
 
   it('по дороге на базу его можно отправить на вызов', () => {
     const { engine, run } = makeEngine();
-    const stand = engine.getStands()[0];
+    // узкофюзеляжный борт: у первого сотрудника демо-допуск на широкие просрочен
+    const stand = engine.getStands().find(st => st.aircraftType === 'Airbus A320-200')!;
     // Все, кроме одного B1, заняты переводом смены в «одного механика»
     engine.dispatch({ type: 'CONFIGURE_SHIFT', b1: 1, b2: 0, catA: 0, vehicles: 0 });
     const w = engine.getState().workers[0];

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { ShiftEngine } from '../../engine/ShiftEngine';
-import { SVO_STANDS, DEFECT_TYPES } from '../../constants/index';
+import { SVO_STANDS, SVO_STAND_GROUPS as G, DEFECT_TYPES } from '../../constants/index';
 import { PART_BY_DEFECT, partForTask } from '../partsLogistics';
 import { resetWeatherOverrides } from '../dijkstra';
 import type { OtoTask } from '../../types/index';
@@ -57,7 +57,7 @@ describe('логистика детали в ядре смены', () => {
 
   it('один шаттл не везёт две детали сразу', () => {
     const { e } = engineAt();
-    ['STAND_201', 'STAND_204', 'STAND_E38', 'STAND_F45', 'STAND_D24'].forEach((s, i) =>
+    [G.B[G.B.length - 1], G.F[G.F.length - 1], G.E[2], G.F[0], G.D[3]].forEach((s, i) =>
       e.dispatch({ type: 'CREATE_CALL', task: callFor(`C-${i}`, s, 'ATA32') }));
     const st = e.getState();
     const used = st.tasks.filter(t => t.partPlan?.mode === 'COURIER').map(t => t.partPlan!.courierId);
@@ -120,7 +120,7 @@ describe('логистика детали в ядре смены', () => {
     }
     expect(e.getState().couriers.every(c => c.status === 'DELIVERING')).toBe(true);
     // Следующий вызов с деталью — шаттлов нет
-    e.dispatch({ type: 'CREATE_CALL', task: callFor('V-1', 'STAND_B12', 'ATA24') });
+    e.dispatch({ type: 'CREATE_CALL', task: callFor('V-1', G.B[0], 'ATA24') });
     const t = e.getState().tasks.find(x => x.id === 'V-1')!;
     expect(t.partPlan?.mode).toBe('VIA_STORE');
     expect(t.partPlan?.explanation).toMatch(/Свободного шаттла нет/);
@@ -139,7 +139,7 @@ describe('логистика детали в ядре смены', () => {
       i++;
     }
     // Дальняя от складов стоянка: пешком через склад — долго
-    e.dispatch({ type: 'CREATE_CALL', task: callFor('R-1', 'STAND_C21', 'ATA34') });
+    e.dispatch({ type: 'CREATE_CALL', task: callFor('R-1', G.C[0], 'ATA34') });
     const before = e.getState().tasks.find(x => x.id === 'R-1')!.partPlan!;
     expect(before.mode).toBe('VIA_STORE');
 
@@ -167,7 +167,7 @@ describe('логистика детали в ядре смены', () => {
       e.dispatch({ type: 'CREATE_CALL', task: callFor(`B-${i}`, SVO_STANDS[i].id, 'ATA32') });
       i++;
     }
-    e.dispatch({ type: 'CREATE_CALL', task: callFor('R-1', 'STAND_C21', 'ATA34') });
+    e.dispatch({ type: 'CREATE_CALL', task: callFor('R-1', G.C[0], 'ATA34') });
     for (let k = 0; k < 1200; k++) {
       run(0.25);
       const t = e.getState().tasks.find(x => x.id === 'R-1')!;
@@ -185,7 +185,7 @@ describe('логистика детали в ядре смены', () => {
 
   it('снимок смены сохраняет шаттлы и планы доставки', () => {
     const { e } = engineAt();
-    e.dispatch({ type: 'CREATE_CALL', task: callFor('S-1', 'STAND_D24', 'ATA34') });
+    e.dispatch({ type: 'CREATE_CALL', task: callFor('S-1', G.D[3], 'ATA34') });
     const snap = JSON.parse(JSON.stringify(e.snapshot()));
     const r = ShiftEngine.restore(snap);
     expect(r.getState().couriers).toEqual(e.getState().couriers);
@@ -270,7 +270,7 @@ describe('шаттлы ЗИП в составе смены', () => {
   it('без шаттлов деталь несёт инженер через склад', () => {
     const { e } = engineAt();
     e.dispatch({ type: 'CONFIGURE_SHIFT', b1: 22, b2: 12, catA: 6, vehicles: 20, couriers: 0 });
-    e.dispatch({ type: 'CREATE_CALL', task: callFor('N-1', 'STAND_D24', 'ATA34') });
+    e.dispatch({ type: 'CREATE_CALL', task: callFor('N-1', G.D[3], 'ATA34') });
     const p = e.getState().tasks[0].partPlan!;
     expect(p.mode).toBe('VIA_STORE');
     expect(p.explanation).toMatch(/Свободного шаттла нет/);
@@ -318,12 +318,12 @@ describe('сценарии показа и деталь в форме вызов
 
   it('форма вызова: деталь можно включить и выключить, предпросмотр показывает план доставки', () => {
     const { e } = engineAt();
-    const withPart = e.previewDispatch({ ...callFor('D-1', 'STAND_D24', 'ATA72'), part: { name: 'сменный блок (LRU)' } });
+    const withPart = e.previewDispatch({ ...callFor('D-1', G.D[3], 'ATA72'), part: { name: 'сменный блок (LRU)' } });
     expect(withPart.partPlan).toBeDefined();
-    const noPart = e.previewDispatch({ ...callFor('D-2', 'STAND_D24', 'ATA34'), part: null });
+    const noPart = e.previewDispatch({ ...callFor('D-2', G.D[3], 'ATA34'), part: null });
     expect(noPart.partPlan).toBeUndefined();
     // Явное «деталь не нужна» сохраняется при отправке: работы не ждут шаттла
-    e.dispatch({ type: 'CREATE_CALL', task: { ...callFor('D-3', 'STAND_D24', 'ATA34'), part: null } });
+    e.dispatch({ type: 'CREATE_CALL', task: { ...callFor('D-3', G.D[3], 'ATA34'), part: null } });
     expect(e.getState().tasks[0].partPlan).toBeUndefined();
     // Предпросмотр не меняет состояние: шаттлы на складах
     expect(e.getState().couriers.every(c => c.status === 'IDLE')).toBe(true);

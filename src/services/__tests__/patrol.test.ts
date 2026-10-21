@@ -3,7 +3,7 @@ import {
   getSvoPatrolWaypoints, pickNearbyPatrolTargetId, pickPatrolTargetId,
   findDijkstraShortestPath, getWaypointsForNodePath
 } from '../dijkstra';
-import { SVO_NODES, SVO_EDGES, SVO_FACILITIES } from '../../constants/index';
+import { SVO_NODES, SVO_EDGES, SVO_FACILITIES, SVO_STAND_GROUPS, SVO_RUNWAY_MID_Y } from '../../constants/index';
 import { laneOffsetPct } from '../../hooks/useCanvasEngine';
 
 // вершины графа: узлы перрона и объекты (базы, автопарки), как в дорожном графе ядра
@@ -40,7 +40,8 @@ describe('обход перрона вдоль графа', () => {
     vi.spyOn(Math, 'random').mockImplementation(mulberry(7));
     for (const baseId of ['PTO_1', 'PTO_2', 'AK_4', 'AK_1', 'PARKING_1', 'PARKING_2']) {
       for (let i = 0; i < 25; i++) {
-        const start = node(baseId.startsWith('PTO_1') || baseId === 'AK_4' || baseId === 'PARKING_1' ? 'STAND_B12' : 'STAND_D14');
+        const north = ['PTO_1', 'AK_4', 'AK_1', 'PARKING_1'].includes(baseId);
+        const start = node(north ? SVO_STAND_GROUPS.B[0] : SVO_STAND_GROUPS.D[1]);
         const wp = getSvoPatrolWaypoints({ x: start.x, y: start.y }, baseId);
         expect(wp.length).toBeGreaterThanOrEqual(2);
         for (const p of wp) expect(distToGraph(p)).toBeLessThan(1); // метр
@@ -49,8 +50,9 @@ describe('обход перрона вдоль графа', () => {
   });
 
   it('следующая цель — одна из трёх ближайших точек обхода', () => {
-    const from = 'STAND_B12';
-    const pool = ['STAND_B10', 'STAND_B14', 'STAND_C21', 'STAND_C25', 'STAND_C27', 'STAND_101', 'STAND_102', 'STAND_105', 'WAY_AK4', 'WAY_N_WEST', 'WAY_N_MID', 'WAY_N_EAST'];
+    const from = SVO_STAND_GROUPS.B[0];
+    // точки обхода севера — стоянки севернее ВПП, без самой стоянки, с которой идём
+    const pool = SVO_NODES.filter(n => n.type === 'STAND' && n.y < SVO_RUNWAY_MID_Y && n.id !== from).map(n => n.id);
     const nearest = pool.map(id => ({ id, d: metres(node(id), node(from)) })).sort((a, b) => a.d - b.d).slice(0, 3).map(x => x.id);
     const rand = mulberry(3);
     for (let i = 0; i < 50; i++) expect(nearest).toContain(pickNearbyPatrolTargetId('PTO_1', from, rand));
@@ -58,7 +60,7 @@ describe('обход перрона вдоль графа', () => {
 
   it('обход заметно короче прежнего случайного по сектору', () => {
     const rand = mulberry(11);
-    const startId = 'WAY_N_WEST';
+    const startId = SVO_STAND_GROUPS.B[0];
     const start = node(startId);
     let near = 0, old = 0;
     const N = 300;
