@@ -20,9 +20,10 @@
  * ============================================================================
  */
 
-import type { CategoryCode, CrewNotification, MelCategory, OtoTask, TaskPriority } from '../types';
+import type { CategoryCode, CrewNotification, DayPart, MelCategory, OtoTask, TaskPriority } from '../types';
 import { ATA_CHAPTER_NAMES, MEL_INTERVAL_LABEL, VEHICLE_KIND_LABELS, getFaultById } from '../constants';
 import { normalizeAircraftType } from '../core/qualification';
+import { DAY_PART_PROFILES, taskLaborCost } from '../core/dayPart';
 
 export type TechLogStatus = 'OPEN' | 'EN_ROUTE' | 'IN_WORK' | 'CLOSED' | 'CANCELLED';
 
@@ -74,6 +75,14 @@ export interface TechLogEntry {
   /** Прибытие в регламент; null — бригада ещё не у борта */
   withinSla: boolean | null;
   crew: TechLogSigner[];
+  /** Время суток вызова: от него зависит тариф */
+  dayPart: DayPart;
+  /** Человеко-часы в пути и на борту */
+  manHours: number;
+  /** Стоимость труда бригады, ₽ */
+  laborCostRub: number;
+  /** Множитель тарифа времени суток (1 — день, 1.2 — ночь) */
+  laborFactor: number;
   equipment: string[];
   part: string | null;
   /** Выполненные работы — только у закрытой записи */
@@ -168,6 +177,7 @@ export function buildTechLog(tasks: OtoTask[], notifications: CrewNotification[]
     events.sort((a, b) => a.atSimSec - b.atSimSec);
 
     const part = t.part?.name ?? null;
+    const labor = taskLaborCost(t);
 
     return {
       recordNo: String(i + 1).padStart(4, '0'),
@@ -191,6 +201,10 @@ export function buildTechLog(tasks: OtoTask[], notifications: CrewNotification[]
       arrivalMin,
       withinSla: arrivalMin == null ? null : arrivalMin <= t.slaLimitMinutes,
       crew,
+      dayPart: t.dayPart ?? 'DAY',
+      manHours: labor.manHours,
+      laborCostRub: labor.rub,
+      laborFactor: labor.factor,
       equipment,
       part,
       action: closed ? fault?.action ?? 'Неисправность устранена в соответствии с руководством по ТО (AMM).' : null,
@@ -209,7 +223,9 @@ export function techLogSummary(entries: TechLogEntry[]) {
     open: entries.filter(e => e.status !== 'CLOSED' && e.status !== 'CANCELLED').length,
     aog: entries.filter(e => e.priority === 'AOG').length,
     withinSla: arrived.filter(e => e.withinSla).length,
-    arrived: arrived.length
+    arrived: arrived.length,
+    laborCostRub: entries.reduce((s, e) => s + e.laborCostRub, 0),
+    nightCalls: entries.filter(e => e.dayPart === 'NIGHT').length
   };
 }
 
@@ -220,12 +236,13 @@ const csvCell = (v: string | number | null | undefined): string => {
 
 /** Выгрузка журнала в CSV (разделитель «;» — открывается в Excel с русской локалью) */
 export function techLogToCsv(entries: TechLogEntry[]): string {
-  const head = ['№', 'Борт', 'Тип ВС', 'Стоянка', 'ATA', 'Дефект', 'Источник', 'Приоритет', 'MEL', 'Открыта', 'Выезд', 'Прибытие', 'Прибытие, мин', 'В регламенте', 'Начало работ', 'Закрыта', 'Бригада', 'Спецтехника', 'Деталь', 'Выполненные работы', 'CRS', 'Статус'];
+  const head = ['№', 'Борт', 'Тип ВС', 'Стоянка', 'ATA', 'Дефект', 'Источник', 'Приоритет', 'MEL', 'Открыта', 'Выезд', 'Прибытие', 'Прибытие, мин', 'В регламенте', 'Начало работ', 'Закрыта', 'Время суток', 'Чел.-часов', 'Тариф', 'Стоимость труда, ₽', 'Бригада', 'Спецтехника', 'Деталь', 'Выполненные работы', 'CRS', 'Статус'];
   const rows = entries.map(e => [
     e.recordNo, e.registration, e.aircraftType, e.stand, e.ata ?? '', e.defect, e.source, e.priority, e.melNote,
     logClock(e.openedAtSimSec), logClock(e.dispatchedAtSimSec), logClock(e.arrivedAtSimSec), e.arrivalMin ?? '',
     e.withinSla == null ? '' : e.withinSla ? 'да' : 'нет',
     logClock(e.workStartedAtSimSec), logClock(e.closedAtSimSec),
+    DAY_PART_PROFILES[e.dayPart].label, e.manHours, `×${e.laborFactor}`, e.laborCostRub,
     e.crew.map(c => `${c.name} (${c.category}, таб. ${c.tabNo})`).join(', '),
     e.equipment.join(', '), e.part ?? '', e.action ?? '',
     e.crs ? `${e.crs.name} (${e.crs.category}) ${logClock(e.crs.atSimSec)}` : '',

@@ -13,11 +13,12 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
-import { ThemeMode, WeatherMode, AirfieldMode, DispatchStat, OtoTask } from '../types';
+import { ThemeMode, WeatherMode, DayPart, AirfieldMode, DispatchStat, OtoTask } from '../types';
 import { SCENARIOS } from './scenarioList';
 import { formatSimClock } from '../utils/time';
 import { Role, ROLE_LABEL, can, deniedReason } from '../core/roles';
 import { WEATHER_ORDER, WEATHER_PROFILES } from '../core/weather';
+import { DAY_PART_PROFILES, timeOfDay } from '../core/dayPart';
 import { QrCode } from './QrCode';
 import { Logo } from './Logo';
 import { botLink, leadStart, TELEGRAM_BOT } from '../utils/telegram';
@@ -44,6 +45,10 @@ interface HeaderProps {
   onRunScenario: (scenarioId: string) => void;
   weatherMode: WeatherMode;
   onWeatherChange: (mode: WeatherMode) => void;
+  /** День или ночь по часам смены: наступает сам, вручную не переключается */
+  dayPart: DayPart;
+  /** Час суток, с которого стартовала смена */
+  shiftStartHour: number;
   /** Погода по сводке METAR аэродрома — есть только при работе с сервером */
   onMetarWeather?: () => void;
   metarBusy?: boolean;
@@ -103,6 +108,8 @@ export const Header: React.FC<HeaderProps> = ({
   onRunScenario,
   weatherMode,
   onWeatherChange,
+  dayPart,
+  shiftStartHour,
   onMetarWeather,
   metarBusy,
   onOpenAnalytics,
@@ -241,6 +248,13 @@ export const Header: React.FC<HeaderProps> = ({
             {WEATHER_ORDER.map(m => <option key={m} value={m}>{WEATHER_PROFILES[m].label}</option>)}
           </select>
         </div>
+        <span
+          className={`ui-tag num shrink-0 ${dayPart === 'NIGHT' ? 'ui-tag-accent' : ''}`}
+          style={{ height: 32, display: 'inline-flex', alignItems: 'center' }}
+          title={`${DAY_PART_PROFILES[dayPart].label} (${DAY_PART_PROFILES[dayPart].hours}): ${DAY_PART_PROFILES[dayPart].effect}. Время суток сменяется само по часам смены.`}
+        >
+          {timeOfDay(shiftStartHour, simClockSec)} · {DAY_PART_PROFILES[dayPart].label.toLowerCase()}
+        </span>
       </div>
 
       {onToggleCoverage && (

@@ -9,7 +9,7 @@
  */
 
 import React, { useState } from 'react';
-import { Worker, OtoTask, ThemeMode, WeatherMode, AirportElement, AirportConnection, AirfieldMode } from '../types';
+import { Worker, OtoTask, ThemeMode, WeatherMode, DayPart, AirportElement, AirportConnection, AirfieldMode } from '../types';
 import { useCanvasEngine } from '../hooks';
 import type { Courier } from '../services/partsLogistics';
 import { STATUS_COLORS, STATUS_LEGEND } from '../constants/mapPalette';
@@ -32,6 +32,7 @@ interface CanvasMapProps {
   airfieldMode?: AirfieldMode;
   theme: ThemeMode;
   weatherMode?: WeatherMode;
+  dayPart?: DayPart;
   isDevMode: boolean;
   showMapSublayer: boolean;
   /** Слой «Готовность»: подсветка стоянок по регламенту SLA */
