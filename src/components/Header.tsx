@@ -192,14 +192,22 @@ export const Header: React.FC<HeaderProps> = ({
         >
           {isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
         </button>
-        <div className="ui-seg" aria-label="Скорость симуляции" title="Скорость симуляции: во сколько раз быстрее реального времени">
-          {SPEEDS.map(speed => (
-            <button key={speed} data-active={simSpeed === speed} onClick={() => onSimSpeedChange(speed)} className="num" title={`Скорость ×${speed}`}>
-              ×{speed}
-            </button>
-          ))}
-        </div>
-        <div className="num text-[13px] w-[68px]" style={{ color: isPaused ? 'var(--warn)' : 'var(--text-2)' }} title="Время с начала смены">
+        {/* Одна кнопка: ×1 → ×5 → ×20 → ×1 (клавиши 1, 2, 3 — сразу нужная скорость) */}
+        <button
+          className="ui-btn num shrink-0"
+          style={{ minWidth: 48, justifyContent: 'center' }}
+          onClick={() => onSimSpeedChange(SPEEDS[(SPEEDS.indexOf(simSpeed) + 1) % SPEEDS.length])}
+          title={`Скорость симуляции ×${simSpeed}: во сколько раз быстрее реального времени. Нажмите — ×${SPEEDS[(SPEEDS.indexOf(simSpeed) + 1) % SPEEDS.length]} (клавиши 1, 2, 3)`}
+          aria-label={`Скорость ×${simSpeed}`}
+        >
+          ×{simSpeed}
+        </button>
+        {/* Время суток не выносим отдельной плашкой: оно в подсказке к часам смены */}
+        <div
+          className="num text-[13px] w-[68px]"
+          style={{ color: isPaused ? 'var(--warn)' : 'var(--text-2)' }}
+          title={`Время с начала смены. Сейчас ${timeOfDay(shiftStartHour, simClockSec)}, ${DAY_PART_PROFILES[dayPart].label.toLowerCase()} (${DAY_PART_PROFILES[dayPart].hours}): ${DAY_PART_PROFILES[dayPart].effect}. Время суток сменяется само по часам смены.`}
+        >
           {formatSimClock(simClockSec)}
         </div>
       </div>
@@ -248,13 +256,6 @@ export const Header: React.FC<HeaderProps> = ({
             {WEATHER_ORDER.map(m => <option key={m} value={m}>{WEATHER_PROFILES[m].label}</option>)}
           </select>
         </div>
-        <span
-          className={`ui-tag num shrink-0 ${dayPart === 'NIGHT' ? 'ui-tag-accent' : ''}`}
-          style={{ height: 32, display: 'inline-flex', alignItems: 'center' }}
-          title={`${DAY_PART_PROFILES[dayPart].label} (${DAY_PART_PROFILES[dayPart].hours}): ${DAY_PART_PROFILES[dayPart].effect}. Время суток сменяется само по часам смены.`}
-        >
-          {timeOfDay(shiftStartHour, simClockSec)} · {DAY_PART_PROFILES[dayPart].label.toLowerCase()}
-        </span>
       </div>
 
       {onToggleCoverage && (

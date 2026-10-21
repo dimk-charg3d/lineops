@@ -2,6 +2,8 @@
   "name": "lineops-svo",
   "private": true,
   "version": "1.0.0",
+  "author": "charg3d",
+  "description": "LineOps — диспетчеризация оперативного ТО воздушных судов на перроне",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,7 +13,8 @@
     "report": "WRITE_REPORT=1 vitest run src/services/__tests__/controlTests.test.ts",
     "server": "npm run build:engine && node server/index.mjs",
     "dev:server": "npm run build:engine && node --watch server/index.mjs",
-    "build:engine": "vite build --config vite.engine.config.ts"
+    "build:engine": "vite build --config vite.engine.config.ts",
+    "build:offline": "node scripts/offline/build-offline.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.344.0",

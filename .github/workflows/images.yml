@@ -1,5 +1,6 @@
 # Тесты и образы LineOps.
-# Каждый пуш в main: автотесты → сборка образов web и api → публикация в
+# Каждый пуш в main: автотесты → проверка запуска по инструкции (smoke) и сборка
+# образов web и api → публикация в
 # GitHub Container Registry с тегом-хешем коммита (и latest).
 # Сервер ничего не собирает: deploy.sh только скачивает готовые образы.
 name: images
@@ -83,9 +84,52 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.target }}
           cache-to: type=gha,mode=max,scope=${{ matrix.target }}
 
+  # Проверка инструкции запуска: на чистой машине делаем то же, что жюри, —
+  # ./LineOps.sh (Docker), затем открываем сайт, сервер смены и офлайн-версию.
+  smoke:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: ./LineOps.sh — запуск через Docker, как в инструкции
+        run: ./LineOps.sh
+      - name: Сайт, сервер смены и офлайн-версия отвечают
+        run: |
+          set -e
+          curl -fsS http://localhost:8080/healthz
+          curl -fsS http://localhost:8080/ | grep -q '<div id="root">'
+          curl -fsS http://localhost:8080/api/health | tee /dev/stderr | grep -q '"ok":true'
+          curl -fsS -o LineOps.html http://localhost:8080/LineOps.html
+          test "$(stat -c %s LineOps.html)" -gt 1000000
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Офлайн-версия в браузере без сети
+        run: |
+          mkdir -p /tmp/pw && cp scripts/offline/check-offline.mjs /tmp/pw/
+          cd /tmp/pw && npm init -y >/dev/null && npm i --no-audit --no-fund playwright@1.62.1
+          npx playwright install --with-deps chromium
+          mkdir -p shots && node check-offline.mjs "$GITHUB_WORKSPACE/LineOps.html" shots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LineOps-offline
+          path: LineOps.html
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-screenshots
+          path: /tmp/pw/shots
+          if-no-files-found: ignore
+      - name: Журналы контейнеров при сбое
+        if: failure()
+        run: docker compose --profile server logs --tail 80
+      - name: ./LineOps.sh stop
+        if: always()
+        run: ./LineOps.sh stop
+
   deploy:
     name: deploy
-    needs: images
+    needs: [images, smoke]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:

@@ -33,6 +33,7 @@ yarn-error.log*
 !docs/Положение_Инженеры_транспорта_Авиаперевозки.pdf
 !docs/presentation_xi/LineOps_XI_15.pdf
 !docs/presentation_xi/LineOps_XI_15_v2.pdf
+!docs/Инструкция_по_эксплуатации_LineOps.pdf
 
 
 # Python caches
@@ -56,3 +57,7 @@ research_notes/
 
 # Кэши линтеров
 .ruff_cache/
+
+# Офлайн-версия одним файлом (npm run build:offline) и локальный запуск ./LineOps.sh
+dist-offline/
+.lineops-run/
