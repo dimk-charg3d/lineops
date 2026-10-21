@@ -33,6 +33,7 @@ import { ServerLoginModal } from './components/ServerLoginModal';
 import type { ControlTestReport } from './services';
 import { AlgorithmBenchmarkResult } from './services';
 import { loadSavedAirfield, saveAirfield } from './services';
+import { loadAtlanta, type AtlantaModel } from './constants/airports/atlanta';
 import {
   Header,
   CanvasMap,
@@ -108,7 +109,10 @@ export function App() {
   const [airfieldMode, setAirfieldMode] = useState<AirfieldMode>('SVO');
   const [customElements, setCustomElements] = useState<AirportElement[]>(savedAirfield?.elements || DEFAULT_CUSTOM_ELEMENTS);
   const [customConnections, setCustomConnections] = useState<AirportConnection[]>(savedAirfield?.connections || DEFAULT_CUSTOM_CONNECTIONS);
+  // Модель Атланты не затирает собственный полигон в браузере: пока загружена она, автосохранение пропускается
+  const skipAutosave = useRef(false);
   useEffect(() => {
+    if (skipAutosave.current) { skipAutosave.current = false; return; }
     saveAirfield({ elements: customElements, connections: customConnections });
   }, [customElements, customConnections]);
 
@@ -330,6 +334,30 @@ export function App() {
     applyShiftConfig(b1, b2, catA, vehicles, couriers);
   };
 
+  // Аэропорт Атланты: схема и смена грузятся вместе; смена применяется после того, как ядро переключилось на схему
+  const [pendingShift, setPendingShift] = useState<AtlantaModel['shift'] | null>(null);
+  const handleLoadAtlanta = async () => {
+    try {
+      const atl = await loadAtlanta();
+      skipAutosave.current = true;
+      setCustomElements(atl.elements);
+      setCustomConnections(atl.connections);
+      setAirfieldMode('CUSTOM');
+      setPanelTab('CALLS');
+      setPendingShift(atl.shift);
+      showNotification('Аэропорт Атланты (KATL): схема OpenStreetMap, 7 концурсов, 217 гейтов, ангары Delta TOC. Смена расставлена по базам.', 6000);
+    } catch {
+      showNotification('Не удалось загрузить модель аэропорта Атланты.', 5000);
+    }
+  };
+  useEffect(() => {
+    if (!pendingShift || airfieldMode !== 'CUSTOM') return;
+    const s = pendingShift;
+    setPendingShift(null);
+    setShiftCounts(s);
+    applyShiftConfig(s.b1, s.b2, s.catA, s.vehicles, s.couriers);
+  }, [pendingShift, airfieldMode]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const handleSetAirfieldMode = (mode: AirfieldMode) => {
     if (mode === airfieldMode) return;
     setAirfieldMode(mode);
@@ -543,6 +571,7 @@ export function App() {
         onOpenAnalytics={() => setIsAnalyticsOpen(true)}
         onOpenTimeline={() => setIsTimelineOpen(true)}
         onOpenTechLog={() => setIsTechLogOpen(true)}
+        onLoadAtlanta={handleLoadAtlanta}
         onOpenShiftConfig={() => setIsShiftModalOpen(true)}
         role={role}
         onRoleChange={handleRoleChange}
