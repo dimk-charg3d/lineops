@@ -18,8 +18,8 @@ export const AIRCRAFT_GROUP_LABEL: Record<AircraftGroup, string> = {
 };
 
 export const AIRCRAFT_TYPES_BY_GROUP: Record<AircraftGroup, string[]> = {
-  NARROW: ['Airbus A320-200', 'Airbus A320neo', 'Airbus A321-200', 'Airbus A321neo', 'Boeing 737-800', 'МС-21-300'],
-  WIDE: ['Boeing 777-300ER', 'Airbus A330-300', 'Airbus A350-900'],
+  NARROW: ['Airbus A320-200', 'Airbus A320neo', 'Airbus A321-200', 'Airbus A321neo', 'Boeing 737-800', 'МС-21-300', 'Airbus A220-300', 'Boeing 757-200'],
+  WIDE: ['Boeing 777-300ER', 'Airbus A330-300', 'Airbus A350-900', 'Boeing 767-300ER'],
   REGIONAL: ['Superjet 100']
 };
 
