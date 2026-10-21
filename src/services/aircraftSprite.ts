@@ -37,6 +37,9 @@ const REAL: Array<[RegExp, { l: number; s: number; engine: number; root: number;
   [/мс-?21|mc-?21|ms-?21/i, { l: 42.2, s: 35.9, engine: 1.05, root: 0.40, sweep: 0.20, wing: true, wide: false }],
   [/737/i, { l: 39.5, s: 35.8, engine: 1, root: 0.40, sweep: 0.19, wing: true, wide: false }],
   [/superjet|ssj/i, { l: 29.9, s: 27.8, engine: 0.9, root: 0.46, sweep: 0.17, wing: true, wide: false }],
+  [/767/i, { l: 54.9, s: 47.6, engine: 1.3, root: 0.40, sweep: 0.22, wing: false, wide: true }],
+  [/757/i, { l: 47.3, s: 38.1, engine: 1, root: 0.40, sweep: 0.20, wing: false, wide: false }],
+  [/a220/i, { l: 38.7, s: 35.1, engine: 1, root: 0.42, sweep: 0.19, wing: true, wide: false }],
   [/a320/i, { l: 37.6, s: 35.8, engine: 1, root: 0.40, sweep: 0.20, wing: true, wide: false }]
 ];
 

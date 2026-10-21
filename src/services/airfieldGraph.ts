@@ -289,37 +289,114 @@ function attachPointToGraph(point: Point2D, graph: Graph): number {
   const pointIndex = graph.vertices.length;
   graph.vertices.push(bestProjection.point);
   graph.adj.push([]);
+  // Список соседей вершины общий с кэшированным графом — правим его копию
   const addAttachedEdge = (to: number) => {
     const distance = distBetweenMeters(bestProjection!.point, graph.vertices[to]);
     graph.adj[pointIndex].push({ to, dist: distance });
-    graph.adj[to].push({ to: pointIndex, dist: distance });
+    graph.adj[to] = [...graph.adj[to], { to: pointIndex, dist: distance }];
   };
   addAttachedEdge(bestProjection.edge.u);
   addAttachedEdge(bestProjection.edge.v);
   return pointIndex;
 }
 
-function connectPointsAlongOriginalEdges(graph: Graph): void {
-  for (const edge of graph.edges) {
-    const a = graph.vertices[edge.u];
-    const b = graph.vertices[edge.v];
-    const pointsOnEdge = graph.vertices
-      .map((point, index) => ({ index, projection: projectPointOnSegment(point, a, b) }))
-      .filter(item => item.projection.distMeters <= 0.5)
-      .sort((left, right) => left.projection.t - right.projection.t);
+/** Соединяет подряд идущие точки, лежащие на ребре (вершины и присоединённые точки) */
+function linkPointsOnEdge(graph: Graph, edge: { u: number; v: number }): void {
+  const a = graph.vertices[edge.u];
+  const b = graph.vertices[edge.v];
+  const pointsOnEdge = graph.vertices
+    .map((point, index) => ({ index, projection: projectPointOnSegment(point, a, b) }))
+    .filter(item => item.projection.distMeters <= 0.5)
+    .sort((left, right) => left.projection.t - right.projection.t);
 
-    for (let i = 0; i < pointsOnEdge.length - 1; i++) {
-      const from = pointsOnEdge[i].index;
-      const to = pointsOnEdge[i + 1].index;
-      if (from === to) continue;
-      const distance = distBetweenMeters(graph.vertices[from], graph.vertices[to]);
-      if (!graph.adj[from].some(item => item.to === to)) {
-        graph.adj[from].push({ to, dist: distance });
+  for (let i = 0; i < pointsOnEdge.length - 1; i++) {
+    const from = pointsOnEdge[i].index;
+    const to = pointsOnEdge[i + 1].index;
+    if (from === to) continue;
+    const distance = distBetweenMeters(graph.vertices[from], graph.vertices[to]);
+    if (!graph.adj[from].some(item => item.to === to)) {
+      graph.adj[from] = [...graph.adj[from], { to, dist: distance }];
+    }
+    if (!graph.adj[to].some(item => item.to === from)) {
+      graph.adj[to] = [...graph.adj[to], { to: from, dist: distance }];
+    }
+  }
+}
+
+function connectPointsAlongOriginalEdges(graph: Graph, onlyNewFrom = 0): void {
+  for (const edge of graph.edges) {
+    // Для запроса важны только ребра, на которых лежит присоединённая точка
+    if (onlyNewFrom > 0) {
+      const a = graph.vertices[edge.u];
+      const b = graph.vertices[edge.v];
+      let touched = false;
+      for (let i = onlyNewFrom; i < graph.vertices.length && !touched; i++) {
+        touched = projectPointOnSegment(graph.vertices[i], a, b).distMeters <= 0.5;
       }
-      if (!graph.adj[to].some(item => item.to === from)) {
-        graph.adj[to].push({ to: from, dist: distance });
+      if (!touched) continue;
+    }
+    linkPointsOnEdge(graph, edge);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Кэш графа и маршрутов
+// ---------------------------------------------------------------------------
+// Граф перрона строится из схемы и не меняется между запросами: пересечения,
+// вершины и связи считаются один раз на схему (по ссылке на массив связей и
+// массива объектов). Схема в редакторе и в ядре заменяется целиком, а не
+// правится на месте, поэтому новая схема даёт новый граф. Для большого
+// аэропорта (сотни стоянок) это разница между секундами и долями миллисекунды
+// на маршрут. Готовые маршруты тоже кэшируются: неподвижные сотрудники и
+// стоянки повторяются из расчёта в расчёт.
+
+interface GraphCacheEntry { elements: AirportElement[]; graph: Graph; routes: Map<string, RouteResult> }
+const graphCache = new WeakMap<AirportConnection[], GraphCacheEntry>();
+const ROUTE_CACHE_MAX = 8000;
+
+function cachedGraph(elements: AirportElement[], connections: AirportConnection[]): GraphCacheEntry {
+  const hit = graphCache.get(connections);
+  if (hit && hit.elements === elements) return hit;
+  const graph = buildCompleteAirfieldGraph(elements, connections);
+  connectPointsAlongOriginalEdges(graph);
+  const entry: GraphCacheEntry = { elements, graph, routes: new Map() };
+  graphCache.set(connections, entry);
+  return entry;
+}
+
+/** Двоичная куча «вершина — расстояние» для Дейкстры */
+class MinHeap {
+  private items: { v: number; d: number }[] = [];
+  get size() { return this.items.length; }
+  push(v: number, d: number) {
+    const a = this.items;
+    a.push({ v, d });
+    let i = a.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (a[p].d <= a[i].d) break;
+      [a[p], a[i]] = [a[i], a[p]];
+      i = p;
+    }
+  }
+  pop(): { v: number; d: number } {
+    const a = this.items;
+    const top = a[0];
+    const last = a.pop()!;
+    if (a.length > 0) {
+      a[0] = last;
+      let i = 0;
+      for (;;) {
+        const l = 2 * i + 1; const r = l + 1;
+        let m = i;
+        if (l < a.length && a[l].d < a[m].d) m = l;
+        if (r < a.length && a[r].d < a[m].d) m = r;
+        if (m === i) break;
+        [a[m], a[i]] = [a[i], a[m]];
+        i = m;
       }
     }
+    return top;
   }
 }
 
@@ -339,49 +416,54 @@ export function computeCustomAirfieldRoute(
     return { points: pts, waypoints: pts, distanceMeters: Math.max(10, directDist), reachable: false };
   }
 
-  const graph = buildCompleteAirfieldGraph(elements, connections);
-  const { vertices, adj } = graph;
+  const entry = cachedGraph(elements, connections);
+  const base = entry.graph;
 
-  if (graph.edges.length === 0) {
+  if (base.edges.length === 0) {
     return { points: [], waypoints: [], distanceMeters: Infinity, reachable: false };
   }
+
+  const routeKey = `${start.x.toFixed(3)},${start.y.toFixed(3)}>${target.x.toFixed(3)},${target.y.toFixed(3)}`;
+  const cached = entry.routes.get(routeKey);
+  if (cached) return { ...cached, points: cached.points.slice(), waypoints: cached.waypoints.slice() };
+  const remember = (res: RouteResult): RouteResult => {
+    if (entry.routes.size >= ROUTE_CACHE_MAX) entry.routes.clear();
+    entry.routes.set(routeKey, res);
+    return { ...res, points: res.points.slice(), waypoints: res.waypoints.slice() };
+  };
+
+  // Запрос работает с лёгкой копией: общие списки соседей не меняются
+  const graph: Graph = { vertices: base.vertices.slice(), edges: base.edges, adj: base.adj.slice() };
+  const { vertices, adj } = graph;
+  const baseVertexCount = vertices.length;
 
   const startNode = attachPointToGraph(start, graph);
   const targetNode = attachPointToGraph(target, graph);
   if (startNode < 0 || targetNode < 0) {
-    return { points: [], waypoints: [], distanceMeters: Infinity, reachable: false };
+    return remember({ points: [], waypoints: [], distanceMeters: Infinity, reachable: false });
   }
-  connectPointsAlongOriginalEdges(graph);
+  if (vertices.length > baseVertexCount) connectPointsAlongOriginalEdges(graph, baseVertexCount);
 
-  // Dijkstra Shortest Path Search
+  // Dijkstra Shortest Path Search (двоичная куча, остановка на цели)
   const dist = new Array(vertices.length).fill(Infinity);
   const prev = new Array(vertices.length).fill(-1);
-  const visited = new Set<number>();
+  const heap = new MinHeap();
 
   dist[startNode] = 0;
+  heap.push(startNode, 0);
 
-  for (let step = 0; step < vertices.length; step++) {
-    let u = -1;
-    let minU = Infinity;
-    for (let i = 0; i < vertices.length; i++) {
-      if (!visited.has(i) && dist[i] < minU) {
-        minU = dist[i];
-        u = i;
+  while (heap.size > 0) {
+    const { v: u, d } = heap.pop();
+    if (d > dist[u]) continue;
+    if (u === targetNode) break;
+    for (const edge of adj[u]) {
+      const alt = d + edge.dist;
+      if (alt < dist[edge.to]) {
+        dist[edge.to] = alt;
+        prev[edge.to] = u;
+        heap.push(edge.to, alt);
       }
     }
-    if (u === -1 || minU === Infinity) break;
-    if (u === targetNode) break;
-    visited.add(u);
-
-    adj[u].forEach(edge => {
-      if (!visited.has(edge.to)) {
-        const alt = dist[u] + edge.dist;
-        if (alt < dist[edge.to]) {
-          dist[edge.to] = alt;
-          prev[edge.to] = u;
-        }
-      }
-    });
   }
 
   // Reconstruct graph path
@@ -396,7 +478,7 @@ export function computeCustomAirfieldRoute(
   }
 
   if (graphPath.length === 0) {
-    return { points: [], waypoints: [], distanceMeters: Infinity, reachable: false };
+    return remember({ points: [], waypoints: [], distanceMeters: Infinity, reachable: false });
   }
 
   // The endpoints are projected onto the road graph, so every segment after
@@ -413,7 +495,7 @@ export function computeCustomAirfieldRoute(
 
   // Guarantee at least 2 distinct points for linear interpolation
   if (fullPath.length === 1) {
-    return { points: fullPath, waypoints: fullPath, distanceMeters: 0, reachable: true };
+    return remember({ points: fullPath, waypoints: fullPath, distanceMeters: 0, reachable: true });
   }
 
   // Calculate real distance along the road graph
@@ -422,12 +504,12 @@ export function computeCustomAirfieldRoute(
     totalDistanceMeters += distBetweenMeters(fullPath[i], fullPath[i + 1]);
   }
 
-  return {
+  return remember({
     points: fullPath,
     waypoints: fullPath,
     distanceMeters: Math.max(10, totalDistanceMeters),
     reachable: true
-  };
+  });
 }
 
 /**
@@ -539,6 +621,20 @@ export function findNearestFreeCustomWorker(
 }
 
 /**
+ * Открытые дороги для патруля. Массив один на схему: у кэша графа ключ — ссылка
+ * на массив связей, новый массив на каждого сотрудника обнулял бы кэш.
+ */
+const patrolRoadsCache = new WeakMap<AirportConnection[], AirportConnection[]>();
+function patrolRoads(connections: AirportConnection[]): AirportConnection[] {
+  let roads = patrolRoadsCache.get(connections);
+  if (!roads) {
+    roads = connections.filter(c => c.kind === 'ROAD' && !c.closed);
+    patrolRoadsCache.set(connections, roads);
+  }
+  return roads;
+}
+
+/**
  * Generates local sector inspection patrol waypoints for a worker on a custom airfield
  * Strictly limits targets to nearby stands (distance < 20%) within the worker's home base sector.
  * Excludes tunnels during routine patrol so personnel never cross between sectors without task assignment.
@@ -553,7 +649,7 @@ export function getCustomPatrolWaypoints(
 
   // Patrols use only explicitly drawn roads. Other connection types can be
   // valid for assigned tasks, but must not become routine patrol shortcuts.
-  const patrolConnections = connections.filter(c => c.kind === 'ROAD' && !c.closed);
+  const patrolConnections = patrolRoads(connections);
   if (stands.length === 0 || patrolConnections.length === 0) return [];
 
   // Strict local base sector: only stands within 20% distance of the worker's home base
@@ -569,21 +665,17 @@ export function getCustomPatrolWaypoints(
     .map(s => s.stand);
 
   const preferredStands = localSectorStands.length > 0 ? localSectorStands : fallbackStands;
-  const reachable = preferredStands
-    .map(target => ({
-      target,
-      route: computeCustomAirfieldRoute(
-        { x: worker.x, y: worker.y },
-        { x: target.x, y: target.y },
-        elements,
-        patrolConnections
-      )
-    }))
-    .filter(candidate => candidate.route.reachable && candidate.route.waypoints.length >= 2);
+  // Нужны три ближайших достижимых: дальше по списку маршруты не считаем
+  // (на большом аэропорту в секторе сотни стоянок)
+  const patrolCandidates: { target: AirportElement; route: ReturnType<typeof computeCustomAirfieldRoute> }[] = [];
+  for (const target of preferredStands) {
+    if (patrolCandidates.length >= 3) break;
+    const route = computeCustomAirfieldRoute({ x: worker.x, y: worker.y }, { x: target.x, y: target.y }, elements, patrolConnections);
+    if (route.reachable && route.waypoints.length >= 2) patrolCandidates.push({ target, route });
+  }
 
-  if (reachable.length === 0) return [];
+  if (patrolCandidates.length === 0) return [];
 
-  const patrolCandidates = reachable.slice(0, Math.min(3, reachable.length));
   const selected = patrolCandidates[Math.floor(Math.random() * patrolCandidates.length)];
   return selected.route.waypoints;
 }
