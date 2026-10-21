@@ -44,9 +44,8 @@ const REAL: Array<[RegExp, { l: number; s: number; engine: number; root: number;
 ];
 
 /** Силуэт по названию типа («Airbus A320neo», «Superjet 100», «МС-21-300»); неизвестный — как A320 */
-export function aircraftSpec(type: string | undefined): AircraftSpec {
+export function aircraftSpec(type: string | undefined, k = 0.78): AircraftSpec {
   const real = REAL.find(([re]) => re.test(type ?? ''))?.[1] ?? REAL[REAL.length - 1][1];
-  const k = 0.78;
   return { length: real.l * k, span: real.s * k, engineSize: real.engine, wingRoot: real.root, sweep: real.sweep, winglets: real.wing, wide: real.wide };
 }
 
