@@ -336,7 +336,7 @@ describe('ядро смены: отказ на слоте линейного т�
     const { engine, run } = makeEngine();
     // вызов на стоянку у автопарка, где стоят техники A: они успевают в регламент
     const park = engine.getState().vehiclePool[0];
-    const stand = engine.getStands().reduce((a, b) => (Math.hypot(a.x - park.x, a.y - park.y) < Math.hypot(b.x - park.x, b.y - park.y) ? a : b));
+    const stand = engine.getStands().filter(x => x.aircraftType.startsWith('Airbus A320')).reduce((a, b) => (Math.hypot(a.x - park.x, a.y - park.y) < Math.hypot(b.x - park.x, b.y - park.y) ? a : b));
     const call = buildCallTask({ id: 'T-ENG', stand, defectId: 'ATA72' })!;
     engine.dispatch({ type: 'CREATE_CALL', task: call });
     expect(runUntil(run, () => {

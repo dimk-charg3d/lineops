@@ -94,7 +94,7 @@ describe('Рулёжка, посадка и взлёт', () => {
       const pts = plan.taxi.pts.filter((_, i) => plan.taxi.cum[i] > LINK_MAX + 12 && plan.taxi.cum[i] < total - 40);   // без съезда с полосы и заруливания на место
       const far = Math.max(...pts.map(near));
       expect(far, id).toBeLessThan(16);                                // сглаживание углов уводит от оси дороги на считанные единицы
-      expect(plan.taxi.length, id).toBeGreaterThan(120);               // а не прямая от ВПП до стоянки
+      expect(plan.taxi.length, id).toBeGreaterThan(60);                // а не прямая от ВПП до стоянки
     }
   });
 

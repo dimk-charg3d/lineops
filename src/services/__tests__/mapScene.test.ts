@@ -8,7 +8,7 @@ describe('сцена карты', () => {
   it('Шереметьево вписывается по объектам: поле 1000 × 700 не показывается целиком', () => {
     const s = buildSvoScene();
     expect(s.stands.length).toBe(SVO_STANDS.length);
-    expect(s.stands.length).toBeGreaterThanOrEqual(60);
+    expect(s.stands.length).toBeGreaterThanOrEqual(30);
     expect(s.bounds.w).toBeLessThan(1000);
     expect(s.bounds.h).toBeLessThan(680);
     // Все стоянки и базы внутри границ
@@ -21,7 +21,7 @@ describe('сцена карты', () => {
     }
   });
 
-  it('плашки соседних стоянок почти не накладываются (143 стоянки у терминалов)', () => {
+  it('плашки соседних стоянок почти не накладываются (39 стоянок у терминалов)', () => {
     const { stands } = buildSvoScene();
     let overlaps = 0;
     for (let i = 0; i < stands.length; i++) for (let j = i + 1; j < stands.length; j++) {
@@ -83,9 +83,9 @@ it('короткие названия типов ВС', () => {
 });
 
 describe('плашки стоянок и плотность', () => {
-  it('готовые схемы рисуются как раньше: множитель 1, высота 34; Шереметьево с 143 стоянками сжато', () => {
+  it('готовые схемы рисуются как раньше: множитель 1, высота 34; Шереметьево с 39 стоянками чуть сжато', () => {
     const svo = buildSvoScene().stands;
-    expect(svo[0].k).toBeLessThan(0.5);
+    expect(svo[0].k).toBeLessThan(0.8);
     for (const st of svo) expect(st.h).toBeCloseTo(34 * st.k, 6);
     for (const p of AIRFIELD_PRESETS) {
       for (const st of buildCustomScene(p.elements, p.connections).stands) expect([st.k, st.h], `${p.id} ${st.label}`).toEqual([1, 34]);

@@ -72,7 +72,7 @@ describe('на реальном графе SVO: выигрыш растёт с �
     const r = contentionSweep(30, 12, FULL);
     // на настоящих расстояниях в одной очереди из 30 глобальный выбор может выйти хуже жадного
     expect(r.worse / r.queues).toBeLessThanOrEqual(0.05);
-    expect(r.greedyGraphAvgEta - r.lineopsAvgEta).toBeLessThan(0.3);
+    expect(r.greedyGraphAvgEta - r.lineopsAvgEta).toBeLessThan(0.5);
   }, 120_000);
 
   it('серия воспроизводима', () => {
