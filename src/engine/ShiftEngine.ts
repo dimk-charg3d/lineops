@@ -23,7 +23,7 @@
  */
 
 import {
-  Worker, OtoTask, WorkerStatus, TaskPriority, TaskCrewMember, CategoryCode, DispatchStat, WeatherMode,
+  Worker, OtoTask, WorkerStatus, TaskPriority, TaskCrewMember, CategoryCode, DispatchStat, WeatherMode, DayPart,
   AirportElement, AirportConnection, AirfieldMode, Stand, Facility, CrewNotification, PartPlan
 } from '../types/index';
 import { SVO_STANDS, REAL_SVO_FACILITIES, DEFECT_TYPES } from '../constants/index';
@@ -54,6 +54,7 @@ import { runAlgorithmBenchmark, AlgorithmBenchmarkResult } from '../services/alg
 import { formatSimClock } from '../utils/time';
 import { canMoveWorker } from '../utils/workerStatus';
 import { WEATHER_PROFILES } from '../core/weather';
+import { DAY_PART_PROFILES, DEFAULT_SHIFT_START_HOUR, adjustSpeed, dayPartAt, shiftStartFor, timeOfDay } from '../core/dayPart';
 import { diffCrewNotifications, applyAutoAck, DECLINE_COOLDOWN_SEC } from '../services/crewNotifications';
 import { Courier, DEFAULT_COURIERS, PART_PICKUP_MIN, SVO_PARTS_STORE_LABEL, partForTask, planPartLogistics, spawnCouriers, speedForPath } from '../services/partsLogistics';
 import { buildCallTask } from '../services/callFactory';
@@ -105,6 +106,10 @@ export interface EngineState {
   simSpeed: number;
   isPaused: boolean;
   weatherMode: WeatherMode;
+  /** День или ночь по часам смены: наступает сам в 22:00 и 06:00 */
+  dayPart: DayPart;
+  /** Час суток, с которого стартовала смена (часы симуляции = 0) */
+  shiftStartHour: number;
   airfieldMode: AirfieldMode;
   workers: Worker[];
   tasks: OtoTask[];
@@ -162,6 +167,8 @@ export interface EngineOptions {
   customConnections?: AirportConnection[];
   shiftCounts?: ShiftCounts;
   simSpeed?: number;
+  /** Час суток старта смены (по умолчанию 08:00); дальше день и ночь сменяются сами */
+  shiftStartHour?: number;
   /** Часы реального времени (мс) — для отметок времени и ID; подменяются в тестах */
   now?: () => number;
   /** Источник случайности для сценариев и ID; подменяется в тестах */
@@ -172,6 +179,7 @@ const ZERO_ROI: RoiMetrics = { completedCount: 0, systemEtaSumMinutes: 0, intuit
 
 export const SCENARIO_NAMES: Record<string, string> = {
   standard: 'Обычный вызов',
+  night: 'Наступление ночи',
   faultSpecialVehicle: 'Спецтехника по неисправности',
   part: 'Деталь со склада',
   shuttles: 'Шаттлов меньше, чем заявок',
@@ -232,6 +240,10 @@ export class ShiftEngine {
   private simSpeed: number;
   private isPaused = false;
   private weatherMode: WeatherMode = 'CLEAR';
+  private dayPart: DayPart = 'DAY';
+  private shiftStartHour = DEFAULT_SHIFT_START_HOUR;
+  /** Час старта смены при создании ядра: к нему часы возвращаются после сброса */
+  private baseShiftStartHour = DEFAULT_SHIFT_START_HOUR;
   private shiftCounts: ShiftCounts;
   private workers: Worker[];
   private tasks: OtoTask[] = [];
@@ -294,9 +306,12 @@ export class ShiftEngine {
     this.customConnections = opts.customConnections ?? [];
     this.shiftCounts = opts.shiftCounts ?? { b1: 22, b2: 12, catA: 6, vehicles: 20 };
     this.simSpeed = opts.simSpeed ?? 5;
+    this.baseShiftStartHour = this.shiftStartHour = opts.shiftStartHour ?? DEFAULT_SHIFT_START_HOUR;
+    this.dayPart = dayPartAt(this.shiftStartHour, 0);
     this.now = opts.now ?? Date.now;
     this.rand = opts.rand ?? Math.random;
     configureCustomAirport(this.customElements, this.customConnections);
+    this.applyEnvironment();
     this.recomputeAirfield();
     this.workers = this.spawnShift();
     this.couriers = this.spawnCouriersForAirfield();
@@ -318,6 +333,8 @@ export class ShiftEngine {
       simSpeed: this.simSpeed,
       isPaused: this.isPaused,
       weatherMode: this.weatherMode,
+      dayPart: this.dayPart,
+      shiftStartHour: this.shiftStartHour,
       airfieldMode: this.airfieldMode,
       workers: this.workers,
       tasks: this.tasks,
@@ -455,7 +472,11 @@ export class ShiftEngine {
     });
     e.simClockSec = s.simClockSec;
     e.isPaused = s.isPaused;
-    e.weatherMode = s.weatherMode;
+    // Снимки до разделения погоды и времени суток хранили ночь как режим погоды
+    const legacyNight = (s.weatherMode as string) === 'NIGHT';
+    e.weatherMode = legacyNight ? 'CLEAR' : s.weatherMode;
+    e.shiftStartHour = legacyNight ? shiftStartFor(23, s.simClockSec) : (s.shiftStartHour ?? DEFAULT_SHIFT_START_HOUR);
+    e.dayPart = dayPartAt(e.shiftStartHour, s.simClockSec);
     e.workers = s.workers;
     e.tasks = s.tasks;
     e.archivedTasks = s.archivedTasks;
@@ -476,6 +497,7 @@ export class ShiftEngine {
     e.couriers = s.couriers ?? e.couriers;
     e.scenarioSilent = new Set(snap.scenarioSilent ?? []);
     restoreWeatherSpeeds(snap.weatherSpeeds);
+    if (legacyNight) e.applyEnvironment();
     restoreVehiclePool(snap.vehiclePool);
     e.touch();
     return e;
@@ -485,7 +507,10 @@ export class ShiftEngine {
   // Служебное
   // ===========================================================================
 
-  private touch() { this.version++; }
+  private touch() {
+    this.syncDayPart();
+    this.version++;
+  }
 
   private emit(e: EngineEvent) {
     for (const l of this.listeners) l(e);
@@ -751,11 +776,49 @@ export class ShiftEngine {
     this.touch();
   }
 
-  /** Погода меняет скорости пешком, на машине и в тоннеле и длительность работ */
+  /** Погода и время суток вместе задают скорости пешком, на машине и в тоннеле */
+  private applyEnvironment() {
+    const w = WEATHER_PROFILES[this.weatherMode] ?? WEATHER_PROFILES.CLEAR;
+    const d = DAY_PART_PROFILES[this.dayPart];
+    restoreWeatherSpeeds({
+      pedestrianKmH: adjustSpeed(w.pedestrianKmH, d.pedestrianFactor),
+      vehicleKmH: adjustSpeed(w.vehicleKmH, d.vehicleFactor),
+      tunnelVehicleKmH: adjustSpeed(w.tunnelVehicleKmH, d.tunnelFactor)
+    });
+  }
+
   private applyWeather(mode: WeatherMode) {
-    const p = WEATHER_PROFILES[mode] ?? WEATHER_PROFILES.CLEAR;
     this.weatherMode = WEATHER_PROFILES[mode] ? mode : 'CLEAR';
-    restoreWeatherSpeeds({ pedestrianKmH: p.pedestrianKmH, vehicleKmH: p.vehicleKmH, tunnelVehicleKmH: p.tunnelVehicleKmH });
+    this.applyEnvironment();
+  }
+
+  /**
+   * День и ночь сменяют друг друга по часам смены. Скорости новых расчётов и
+   * темп работ меняются сразу; уже назначенные бригады едут по прежнему
+   * маршруту, а оплата с 22:00 идёт по ночному тарифу (см. updateTasks).
+   */
+  private syncDayPart() {
+    const next = dayPartAt(this.shiftStartHour, this.simClockSec);
+    if (next === this.dayPart) return;
+    this.dayPart = next;
+    this.applyEnvironment();
+    const p = DAY_PART_PROFILES[next];
+    this.toast(`${timeOfDay(this.shiftStartHour, this.simClockSec)}: ${p.label.toLowerCase()} (${p.hours}). ${p.effect}.`, 6000);
+  }
+
+  /** Новая смена: часы с нуля, время суток снова как при старте */
+  private restartClock() {
+    this.simClockSec = 0;
+    this.shiftStartHour = this.baseShiftStartHour;
+    this.dayPart = dayPartAt(this.shiftStartHour, 0);
+    this.applyEnvironment();
+  }
+
+  /** Перевести часы смены на время суток hour, не трогая вызовы и бригады */
+  private setTimeOfDay(hour: number) {
+    this.shiftStartHour = shiftStartFor(hour, this.simClockSec);
+    this.dayPart = dayPartAt(this.shiftStartHour, this.simClockSec);
+    this.applyEnvironment();
   }
 
   private setWeather(mode: WeatherMode, source?: string) {
@@ -810,7 +873,7 @@ export class ShiftEngine {
         this.allHistoricalTasks = [];
         this.stats = [];
         this.roi = { ...ZERO_ROI };
-        this.simClockSec = 0;
+        this.restartClock();
         this.scenarioName = 'Оперативный план';
         this.toast(mode === 'CUSTOM' ? 'Свой полигон: смена расставлена по базам.' : 'Шереметьево: смена расставлена по базам.');
       }
@@ -1316,7 +1379,7 @@ export class ShiftEngine {
       if (task.status === 'DISPATCHED' && isAllArrived && !crewAwaitingAckAtArrival && this.partReady(task)) status = 'WORKING';
 
       if (status === 'WORKING') {
-        elapsedWorkSec += (dtSec * simSpeed) / (WEATHER_PROFILES[this.weatherMode]?.workFactor ?? 1);
+        elapsedWorkSec += (dtSec * simSpeed) / ((WEATHER_PROFILES[this.weatherMode]?.workFactor ?? 1) * DAY_PART_PROFILES[this.dayPart].workFactor);
         if (elapsedWorkSec >= (task.targetWorkSec || 40.0)) completedTaskIds.push(task.id);
       } else if (status === 'DISPATCHED') {
         const failsafeTransitSec = Math.max(60, Math.max(task.maxEtaMinutes || 10, task.partPlan?.readyEtaMin ?? 0) * 60 * 1.5);
@@ -1348,7 +1411,12 @@ export class ShiftEngine {
       const arrivedAtSimSec = requeued ? undefined : task.arrivedAtSimSec ?? (isAllArrived ? this.simClockSec : undefined);
       const workStartedAtSimSec = requeued ? undefined : task.workStartedAtSimSec ?? (status === 'WORKING' ? this.simClockSec : undefined);
 
-      return { ...task, arrivedCount: isAllArrived ? task.crew.length : arrivedCount, elapsedWorkSec, elapsedTransitSec, status, arrivedAtSimSec, workStartedAtSimSec };
+      // Оплаченное время: с выезда до конца работ; ночные секунды — по ночному тарифу
+      const paying = status === 'WORKING' || status === 'DISPATCHED';
+      const paidSec = (task.paidSec ?? 0) + (paying ? dtSec * simSpeed : 0);
+      const nightPaidSec = (task.nightPaidSec ?? 0) + (paying && this.dayPart === 'NIGHT' ? dtSec * simSpeed : 0);
+
+      return { ...task, arrivedCount: isAllArrived ? task.crew.length : arrivedCount, elapsedWorkSec, elapsedTransitSec, status, arrivedAtSimSec, workStartedAtSimSec, paidSec, nightPaidSec };
     });
 
     if (completedTaskIds.length === 0) {
@@ -1430,6 +1498,7 @@ export class ShiftEngine {
       status: 'QUEUED',
       createdAt: newTask.createdAt || new Date(this.now()).toLocaleTimeString('ru-RU', { hour12: false }),
       createdAtSimSec: newTask.createdAtSimSec ?? this.simClockSec,
+      dayPart: newTask.dayPart ?? this.dayPart,
       elapsedQueueSec: 0,
       arrivedCount: 0
     };
@@ -1552,12 +1621,12 @@ export class ShiftEngine {
     this.workers = this.spawnShift();
     // Прежних сотрудников больше нет: все задачи возвращаются в очередь
     // с пустой бригадой, и очередь собирается заново из новой смены
-    this.tasks = this.tasks.map(t => ({ ...t, status: 'QUEUED' as const, crew: [], arrivedCount: 0, elapsedTransitSec: 0, elapsedWorkSec: 0, partPlan: undefined }));
+    this.tasks = this.tasks.map(t => ({ ...t, status: 'QUEUED' as const, crew: [], arrivedCount: 0, elapsedTransitSec: 0, elapsedWorkSec: 0, paidSec: 0, nightPaidSec: 0, partPlan: undefined }));
     this.couriers = this.spawnCouriersForAirfield();
     this.touch();
     this.drainQueue();
     this.roi = { ...ZERO_ROI };
-    this.simClockSec = 0;
+    this.restartClock();
     this.toast(`Смена пересчитана! ${b1 + b2 + catA} инженеров, ${vehicles} авто и ${this.couriers.length} шаттла ЗИП распределены по базам.`);
   }
 
@@ -1587,6 +1656,7 @@ export class ShiftEngine {
       withinSla: true,
       createdAt: new Date(this.now()).toLocaleTimeString('ru-RU', { hour12: false }),
       createdAtSimSec: this.simClockSec,
+      dayPart: this.dayPart,
       elapsedQueueSec: 0,
       elapsedWorkSec: 0,
       targetWorkSec: 40
@@ -1600,7 +1670,8 @@ export class ShiftEngine {
       ...this.withPart(task),
       status: 'QUEUED',
       createdAt: task.createdAt || new Date(this.now()).toLocaleTimeString('ru-RU', { hour12: false }),
-      createdAtSimSec: task.createdAtSimSec ?? this.simClockSec
+      createdAtSimSec: task.createdAtSimSec ?? this.simClockSec,
+      dayPart: task.dayPart ?? this.dayPart
     };
     this.tasks = [queued, ...this.tasks];
     this.syncHistoricalTasks(this.tasks);
@@ -1637,6 +1708,7 @@ export class ShiftEngine {
         withinSla: true,
         createdAt: new Date(this.now()).toLocaleTimeString('ru-RU', { hour12: false }),
         createdAtSimSec: this.simClockSec,
+        dayPart: this.dayPart,
         elapsedQueueSec: 0,
         elapsedWorkSec: 0,
         targetWorkSec: 40
@@ -1656,7 +1728,7 @@ export class ShiftEngine {
     this.archiveCurrentTasks();
     this.stats = [];
     this.roi = { ...ZERO_ROI };
-    this.simClockSec = 0;
+    this.restartClock();
     this.stressActive = false;
     this.scheduled = [];
     this.applyWeather('CLEAR');
@@ -1839,6 +1911,14 @@ export class ShiftEngine {
         this.autoCall(standAt(0, 'STAND_D18'), 'B1', 'AOG', 'ATA32');
         this.toast('Сценарий «AOG-дефект»: утечка гидравлики → квалификация B1.');
         break;
+      case 'night': {
+        // За 5 минут до ночи: вызов уходит днём и дорабатывается ночью — виден переход тарифа
+        this.setTimeOfDay(21 + 55 / 60);
+        this.autoCall(standAt(2, 'STAND_C25'), 'B1', 'URGENT', 'ATA32', 1800);
+        this.autoCall(standAt(4, 'STAND_D14'), 'B2', 'URGENT', 'ATA34', 1200);
+        this.toast('Сценарий «Наступление ночи»: на часах 21:55. В 22:00 ночь включится сама: скорости ниже, работы дольше, оплата ×1.2.', 7000);
+        break;
+      }
       case 'snow':
         this.applyWeather('BLIZZARD');
         this.scenarioWeather = true;

@@ -22,7 +22,7 @@
 
 import { useRef, useEffect, useState, useCallback, useMemo } from 'react';
 import type { Courier } from '../services/partsLogistics';
-import { Worker, OtoTask, HoverTooltipData, ThemeMode, WeatherMode, AirportElement, AirportConnection, AirfieldMode } from '../types/index';
+import { Worker, OtoTask, HoverTooltipData, ThemeMode, WeatherMode, DayPart, AirportElement, AirportConnection, AirfieldMode } from '../types/index';
 import { STATUS_COLORS } from '../constants/mapPalette';
 import { getVehiclePool } from '../services/vehiclePool';
 import { nearestRoadPoint } from '../services/dijkstra';
@@ -286,6 +286,7 @@ interface UseCanvasEngineProps {
   airfieldMode?: AirfieldMode;
   theme: ThemeMode;
   weatherMode?: WeatherMode;
+  dayPart?: DayPart;
   isDevMode: boolean;
   onDevPointClick?: (pctX: number, pctY: number) => void;
   showMapSublayer: boolean;
@@ -331,6 +332,7 @@ export function useCanvasEngine({
   airfieldMode = 'SVO',
   theme,
   weatherMode = 'CLEAR',
+  dayPart = 'DAY',
   isDevMode,
   onDevPointClick,
   showCoverageLayer = false,
@@ -1232,16 +1234,21 @@ export function useCanvasEngine({
           ctx.globalAlpha = ((Math.sin(now / 600 + i * 1.7) + 1) / 2) * 0.7;
           ctx.fillRect((i * 97.3) % w, (i * 61.7) % h, 2, 2);
         }
-      } else if (weatherMode === 'NIGHT') {
-        const g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.3, w / 2, h / 2, Math.max(w, h) * 0.7);
-        g.addColorStop(0, 'rgba(3, 7, 18, 0.35)');
-        g.addColorStop(1, 'rgba(2, 6, 23, 0.75)');
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, w, h);
       }
       ctx.restore();
     }
-  }, [panOffset, zoomScale, workersRef, tasksRef, couriersRef, selectedStandId, hoveredNodeId, isDragging, pctToLogical, theme, weatherMode, trackedWorkerId, scene, roadPaths, standPts, baseCenters, isCustomMode, showCoverageLayer, standCoverages, showAircraft]);
+    if (dayPart === 'NIGHT') {
+      ctx.save();
+      const w = ctx.canvas.width;
+      const h = ctx.canvas.height;
+      const g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.3, w / 2, h / 2, Math.max(w, h) * 0.7);
+      g.addColorStop(0, 'rgba(3, 7, 18, 0.35)');
+      g.addColorStop(1, 'rgba(2, 6, 23, 0.75)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
+  }, [panOffset, zoomScale, workersRef, tasksRef, couriersRef, selectedStandId, hoveredNodeId, isDragging, pctToLogical, theme, weatherMode, dayPart, trackedWorkerId, scene, roadPaths, standPts, baseCenters, isCustomMode, showCoverageLayer, standCoverages, showAircraft]);
 
   // Колесо: обработчик не пассивный, иначе нельзя отменить прокрутку страницы
   useEffect(() => {

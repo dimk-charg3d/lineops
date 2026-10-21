@@ -152,6 +152,8 @@ export function App() {
     roiMetrics,
     weatherMode,
     setWeatherMode,
+    dayPart,
+    shiftStartHour,
     runScenario,
     activeScenarioName,
     activeStands,
@@ -528,6 +530,8 @@ export function App() {
         }}
         weatherMode={weatherMode}
         onWeatherChange={setWeatherMode}
+        dayPart={dayPart}
+        shiftStartHour={shiftStartHour}
         metarBusy={metarBusy}
         onMetarWeather={remoteShift.remote && serverAuth.session ? async () => {
           setMetarBusy(true);
@@ -581,6 +585,7 @@ export function App() {
           airfieldMode={airfieldMode}
           theme={theme}
           weatherMode={weatherMode}
+          dayPart={dayPart}
           isDevMode={false}
           showMapSublayer={false}
           showCoverageLayer={showCoverage}

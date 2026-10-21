@@ -872,10 +872,11 @@ export class LineOpsBot {
     const within = s.dispatchStats.length ? Math.round(100 * s.dispatchStats.filter(x => x.within15).length / s.dispatchStats.length) : null;
     const free = { B1: 0, B2: 0, A: 0 };
     for (const w of s.workers) if (w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING') free[w.categoryCode]++;
-    const weather = { CLEAR: 'ясно', RAIN: 'дождь', BLIZZARD: 'метель', ICE: 'гололёд', FOG: 'туман', NIGHT: 'ночь' }[s.weatherMode] || s.weatherMode;
+    const weather = { CLEAR: 'ясно', RAIN: 'дождь', BLIZZARD: 'метель', ICE: 'гололёд', FOG: 'туман' }[s.weatherMode] || s.weatherMode;
+    const dayPart = s.dayPart === 'NIGHT' ? 'ночь' : 'день';
     return this.#send(chat.chatId,
       `📊 <b>Смена · ${clock(s.simClockSec)}</b>${s.isPaused ? ' · ⏸ пауза' : ''}\n` +
-      `🌤 Погода: ${weather}${s.activeScenarioName ? ` · сценарий «${esc(s.activeScenarioName)}»` : ''}\n\n` +
+      `🌤 Погода: ${weather} · ${dayPart}${s.activeScenarioName ? ` · сценарий «${esc(s.activeScenarioName)}»` : ''}\n\n` +
       `🔵 В работе: <b>${active.length}</b>\n🟡 В очереди: <b>${queued.length}</b>\n🔴 AOG: <b>${aog.length}</b>\n` +
       `⏱ Успеваем за 15 мин: <b>${within == null ? '—' : `${within}%`}</b> (${s.dispatchStats.length} назначений)\n\n` +
       `👷 Свободны: ${CATEGORY_PLURAL.B1} <b>${free.B1}</b>, ${CATEGORY_PLURAL.B2} <b>${free.B2}</b>, ${CATEGORY_PLURAL.A} <b>${free.A}</b> из ${s.workers.length}`,

@@ -13,6 +13,7 @@
 import React, { useMemo, useState } from 'react';
 import { X, Download, ChevronRight } from 'lucide-react';
 import type { CrewNotification, OtoTask } from '../types';
+import { DAY_PART_PROFILES } from '../core/dayPart';
 import { buildTechLog, logClock, techLogSummary, techLogToCsv, TECH_LOG_STATUS_LABEL, TechLogEntry } from '../services/techLog';
 
 interface TechLogModalProps {
@@ -30,6 +31,8 @@ const PRIORITY_TAG: Record<string, string> = { AOG: 'ui-tag-danger', URGENT: 'ui
 
 const statusTag = (e: TechLogEntry) =>
   e.status === 'CLOSED' ? 'ui-tag-ok' : e.status === 'OPEN' ? 'ui-tag-warn' : e.status === 'CANCELLED' ? '' : 'ui-tag-accent';
+
+const rub = (v: number) => `${v.toLocaleString('ru-RU')} ₽`;
 
 const Field: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
   <div className="min-w-0">
@@ -56,6 +59,13 @@ const EntryDetails: React.FC<{ e: TechLogEntry }> = ({ e }) => (
       </Field>
       <Field label="Начало работ"><span className="num">{logClock(e.workStartedAtSimSec)}</span></Field>
       <Field label="Закрыта"><span className="num">{logClock(e.closedAtSimSec)}</span></Field>
+    </div>
+
+    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <Field label="Время суток">{e.laborFactor >= 1.2 ? DAY_PART_PROFILES.NIGHT.label : e.laborFactor > 1 ? 'день → ночь (пересёк 22:00)' : DAY_PART_PROFILES.DAY.label}</Field>
+      <Field label="Чел.-часов"><span className="num">{e.manHours}</span></Field>
+      <Field label="Тариф"><span className="num">×{e.laborFactor}</span>{e.laborFactor >= 1.2 ? ' ночной' : e.laborFactor > 1 ? ' день + ночная доплата' : ' обычный'}</Field>
+      <Field label="Стоимость труда"><span className="num">{rub(e.laborCostRub)}</span></Field>
     </div>
 
     <Field label="Исполнители">
@@ -135,6 +145,7 @@ export const TechLogModal: React.FC<TechLogModalProps> = ({ isOpen, onClose, tas
           <span>Закрыто <b className="num">{summary.closed}</b></span>
           <span>Открыто <b className="num">{summary.open}</b></span>
           <span>AOG <b className="num">{summary.aog}</b></span>
+          <span title="Труд бригад в пути и на борту; ночью тариф ×1.2">Стоимость труда <b className="num">{rub(summary.laborCostRub)}</b>{summary.nightCalls > 0 && <span style={{ color: 'var(--text-3)' }}> · ночных вызовов {summary.nightCalls}</span>}</span>
           <span>Прибытие ≤ 15 мин <b className="num">{summary.withinSla} из {summary.arrived}</b></span>
           <div className="flex-1" />
           <div className="ui-seg">
@@ -172,6 +183,7 @@ export const TechLogModal: React.FC<TechLogModalProps> = ({ isOpen, onClose, tas
                       <span className="num text-[12.5px] shrink-0">ст. {e.stand}</span>
                       {e.ata && <span className="ui-tag num shrink-0" title={e.ataName ?? undefined}>ATA {e.ata}</span>}
                       <span className="text-[13px] font-medium flex-1 min-w-0 truncate">{e.defect}</span>
+                      {e.laborFactor > 1 && <span className="ui-tag shrink-0" title={`Ночная оплата, средний тариф ×${e.laborFactor}`}>ночь</span>}
                       {e.priority !== 'ROUTINE' && <span className={`ui-tag shrink-0 ${PRIORITY_TAG[e.priority]}`}>{e.priority}</span>}
                       {e.arrivalMin != null && (
                         <span className="num text-[12.5px] shrink-0" style={{ color: e.withinSla ? 'var(--ok)' : 'var(--danger)' }} title="Прибытие бригады от открытия записи">
