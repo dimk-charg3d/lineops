@@ -403,12 +403,12 @@ const main = async () => {
     }
     // замыкания: ближние пары, у которых путь по дереву вдвое длиннее прямого проезда
     const pairs: [number, number][] = [];
-    for (const a of idx) for (const b of idx) if (a < b && dist(anchors[a], anchors[b]) <= 230) pairs.push([a, b]);
+    for (const a of idx) for (const b of idx) if (a < b && dist(anchors[a], anchors[b]) <= 320) pairs.push([a, b]);
     pairs.sort((x, y) => dist(anchors[x[0]], anchors[x[1]]) - dist(anchors[y[0]], anchors[y[1]]));
     for (const [a, b] of pairs) {
       const direct = Math.abs(termIJ[a].i - termIJ[b].i) + Math.abs(termIJ[a].j - termIJ[b].j);
       const treeLen = latDist(lk(termIJ[a].i, termIJ[a].j)).get(lk(termIJ[b].i, termIJ[b].j)) ?? Infinity;
-      if (direct >= 1 && treeLen > 1.8 * direct + 2) addLat(bestRoute(termIJ[a], termIJ[b]).pts);
+      if (direct >= 1 && treeLen > 1.3 * direct + 2) addLat(bestRoute(termIJ[a], termIJ[b]).pts);
     }
   }
 

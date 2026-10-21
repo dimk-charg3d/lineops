@@ -112,12 +112,12 @@ export function canServe(
  *  - все: узкофюзеляжные и региональные до 2027-06-30;
  *  - каждый 3-й: добавлены широкофюзеляжные;
  *  - каждый 7-й: допуск на широкофюзеляжные просрочен (истёк 2026-09-30);
- *  - каждый 5-й: без допуска на региональные (SSJ).
+ *  - каждый 6-й: без допуска на региональные (SSJ).
  */
 export function demoRatingsFor(index: number): AircraftRating[] {
   const valid = '2027-06-30';
   const narrow = [...AIRCRAFT_TYPES_BY_GROUP.NARROW];
-  const regional = index % 5 === 4 ? [] : [...AIRCRAFT_TYPES_BY_GROUP.REGIONAL];
+  const regional = index % 6 === 5 ? [] : [...AIRCRAFT_TYPES_BY_GROUP.REGIONAL];
   const ratings: AircraftRating[] = [{ aircraftTypes: [...narrow, ...regional], validUntil: valid }];
   if (index % 3 === 0) {
     ratings.push({

@@ -109,7 +109,7 @@ export function shortAircraft(type: string | undefined): string {
 const codeBoxW = (code: string) => Math.max(30, Math.round(code.length * 6.6 + 14));
 
 /** Расстояние между соседними стоянками, при котором плашка рисуется обычного размера */
-const COMFORT_SPACING = 44;
+const COMFORT_SPACING = 66;
 
 /**
  * Размер плашек стоянок. В плотном ряду плашка не шире промежутка до соседа,

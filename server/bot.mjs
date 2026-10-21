@@ -45,6 +45,7 @@ const BTN = {
   calls: '🚨 Вызовы',
   shift: '👷 Смена',
   newCall: '➕ Новый вызов',
+  weather: '🌤 Погода',
   scenarios: '🎬 Сценарии',
   pause: '⏯ Пауза'
 };
@@ -55,7 +56,7 @@ const WORKER_KEYBOARD = {
   is_persistent: true
 };
 const LEAD_KEYBOARD = {
-  keyboard: [[BTN.summary, BTN.calls], [BTN.shift, BTN.newCall], [BTN.scenarios, BTN.pause], [BTN.help, BTN.logout]],
+  keyboard: [[BTN.summary, BTN.calls], [BTN.shift, BTN.newCall], [BTN.weather, BTN.scenarios, BTN.pause], [BTN.help, BTN.logout]],
   resize_keyboard: true,
   is_persistent: true
 };
@@ -599,6 +600,15 @@ export class LineOpsBot {
         card.stage = 'GO';
         await this.#sticker(chatId, 'go');
       }
+      if (task?.partPlan?.mode === 'COURIER' && task.partPlan.delivered && !card.partDeliveredAlert) {
+        card.partDeliveredAlert = true;
+        const partName = task.part?.name || task.partPlan.partName;
+        await this.#send(chatId,
+          `📦 <b>Шаттл доставил деталь к борту!</b>\n` +
+          `Стоянка: <b>${esc(stand(n.standLabel))}</b>\n` +
+          `Деталь: <b>${esc(partName)}</b>`,
+          { reply_markup: { inline_keyboard: [[{ text: '📦 Деталь получил', callback_data: `pr:${task.id}` }]] } });
+      }
       if (me?.status === 'WORKING_ON_SITE' && card.stage !== 'ONSITE') {
         card.stage = 'ONSITE';
         await this.#edit(chatId, card.messageId, { caption: this.#caption(n, me, task, v.simClockSec, '🛠 На месте. Идут работы на борту.') });
@@ -617,7 +627,7 @@ export class LineOpsBot {
       }
       if (card.stage === 'GO' && this.now() - card.editedAt >= LIVE_EDIT_MS) {
         card.editedAt = this.now();
-        await this.#edit(chatId, card.messageId, { caption: this.#caption(n, me, task, v.simClockSec), markup: this.#goKeyboard(n, me) });
+        await this.#edit(chatId, card.messageId, { caption: this.#caption(n, me, task, v.simClockSec), markup: this.#goKeyboard(n, me, task, chat) });
       }
     }
     chat.lastStatus = me?.status ?? null;
@@ -631,7 +641,7 @@ export class LineOpsBot {
     // Прежняя карточка, если осталась, больше не активна
     if (chat.card) { this.#stopAlarm(chat); chat.card = null; }
     await this.#sticker(chatId, n.priority === 'AOG' ? 'aog' : 'call');
-    const markup = n.status === 'SENT' ? this.#replyKeyboard(n) : this.#goKeyboard(n, me);
+    const markup = n.status === 'SENT' ? this.#replyKeyboard(n) : this.#goKeyboard(n, me, task, chat);
     const msg = await this.#sendRoutePhoto(chatId, n, this.#caption(n, me, task, v.simClockSec), markup);
     chat.card = { notifId: n.id, taskId: n.taskId, messageId: msg?.message_id, stage: n.status === 'SENT' ? 'SENT' : 'GO', editedAt: this.now() };
     if (n.priority === 'AOG' && n.status === 'SENT') this.#startAlarm(chat, n);
@@ -641,11 +651,16 @@ export class LineOpsBot {
     return { inline_keyboard: [[{ text: '✅ Принял', callback_data: `a:${n.id}` }, { text: '❌ Не могу', callback_data: `d:${n.id}` }]] };
   }
 
-  #goKeyboard(n, me) {
+  #goKeyboard(n, me, task, chat) {
     const canWithdraw = me && (me.status === 'IN_TRANSIT' || me.status === 'BOARDING_VEHICLE');
+    const rows = [];
     const row = [{ text: '🔄 Обновить', callback_data: `u:${n.id}` }];
     if (canWithdraw) row.push({ text: '🚫 Отказаться', callback_data: `w:${n.id}` });
-    return { inline_keyboard: [row] };
+    rows.push(row);
+    if (task?.partPlan?.delivered && !chat?.partReceivedAck?.has(task.id)) {
+      rows.push([{ text: '📦 Деталь получил', callback_data: `pr:${task.id}` }]);
+    }
+    return { inline_keyboard: rows };
   }
 
   /** Подпись к картинке маршрута: что, где, как ехать, сколько осталось */
@@ -658,7 +673,23 @@ export class LineOpsBot {
       `🧭 ${esc(n.vehicleLabel)} · ${Math.round(n.distanceMeters)} м · ${n.etaMinutes} мин`,
       `📍 Старт: ${esc(n.startLocationText)}`
     ];
-    if (n.partNote) lines.push(`📦 ${esc(n.partNote)}`);
+    if (task?.partPlan && task.partPlan.mode !== 'NONE') {
+      const p = task.partPlan;
+      if (p.mode === 'COURIER') {
+        lines.push(p.delivered
+          ? `📦 Деталь: <b>${esc(p.partName)}</b> доставлена к борту ✅`
+          : `📦 Деталь: <b>${esc(p.partName)}</b> в пути (шаттл ${esc(p.courierLabel || 'ЗИП')}, ~${p.partEtaMin} мин)`);
+      } else if (p.mode === 'VIA_STORE') {
+        const isCarrier = p.carrierWorkerId === me?.id;
+        lines.push(p.delivered
+          ? `📦 Деталь: <b>${esc(p.partName)}</b> получена на складе ✅`
+          : isCarrier
+            ? `📦 Деталь: заберите на складе ЗИП <b>${esc(p.storeLabel || '')}</b> по пути`
+            : `📦 Деталь: везёт ${esc(p.carrierName || 'коллега')} через склад ЗИП`);
+      }
+    } else if (n.partNote) {
+      lines.push(`📦 ${esc(n.partNote)}`);
+    }
     if (deadline != null) lines.push(`⏱ Прибыть до <b>${clock(deadline)}</b> (регламент 15 мин)`);
     if (n.status === 'ACCEPTED' && n.respondedAtSimSec != null && !footer) {
       const arrive = n.respondedAtSimSec + n.etaMinutes * 60;
@@ -722,7 +753,20 @@ export class LineOpsBot {
       if (!n || !chat.card || chat.card.notifId !== id) return;
       const task = v.tasks.find(t => t.id === n.taskId);
       chat.card.editedAt = this.now();
-      return this.#edit(chat.chatId, chat.card.messageId, { caption: this.#caption(n, v.workers[0], task, v.simClockSec), markup: n.status === 'SENT' ? this.#replyKeyboard(n) : this.#goKeyboard(n, v.workers[0]) });
+      return this.#edit(chat.chatId, chat.card.messageId, { caption: this.#caption(n, v.workers[0], task, v.simClockSec), markup: n.status === 'SENT' ? this.#replyKeyboard(n) : this.#goKeyboard(n, v.workers[0], task, chat) });
+    }
+    if (op === 'pr') {
+      if (!chat.partReceivedAck) chat.partReceivedAck = new Set();
+      chat.partReceivedAck.add(id);
+      await answer('✅ Получение детали подтверждено');
+      if (cq.message?.message_id) {
+        await this.api.call('editMessageReplyMarkup', {
+          chat_id: chat.chatId,
+          message_id: cq.message.message_id,
+          reply_markup: { inline_keyboard: [] }
+        }).catch(() => {});
+      }
+      return;
     }
     return answer();
   }
@@ -889,6 +933,7 @@ export class LineOpsBot {
     if (text === BTN.calls || text === '/calls') return this.#enqueue(chatId, () => this.#callsList(chat));
     if (text === BTN.shift || text === '/shift') return this.#enqueue(chatId, () => this.#shiftInfo(chat));
     if (text === BTN.newCall || text === '/new') return this.#enqueue(chatId, () => this.#standPicker(chat));
+    if (text === BTN.weather || text === '/weather') return this.#enqueue(chatId, () => this.#weatherPicker(chat));
     if (text === BTN.scenarios || text === '/scenarios') {
       return this.#enqueue(chatId, () => this.#send(chatId, '🎬 <b>Сценарии проверки</b> — запускаются на всей смене, видно в диспетчерской и у инженеров:', {
         reply_markup: { inline_keyboard: Object.entries(this.lib.SCENARIO_NAMES).map(([id, name]) => [{ text: name, callback_data: `sc:${id}` }]) }
