@@ -84,9 +84,18 @@ export interface MapScene {
   roads: SceneRoad[];
   /** Область, которую нужно показать целиком */
   bounds: Rect;
+  /** Густота стоянок: 1 — обычная расстановка, меньше — сотни стоянок вплотную; от неё зависят размеры значков */
+  k: number;
 }
 
 const toLogical = (p: Pt): Pt => ({ x: (p.x / 100) * FIELD_W, y: (p.y / 100) * FIELD_H });
+
+/**
+ * Размер значков поверх карты (сотрудники, базы, подписи) при густоте стоянок k.
+ * Обычная расстановка — 1; когда стоянки стоят вплотную, значки уменьшаются вместе с плашками,
+ * но не исчезают: нижняя граница 0.35.
+ */
+export const markerDensity = (k: number) => (k >= 1 ? 1 : 0.35 + 0.65 * Math.max(0, (k - 0.2) / 0.8));
 
 /** Короткое название типа ВС для плашки стоянки */
 export function shortAircraft(type: string | undefined): string {
@@ -192,7 +201,7 @@ export function buildSvoScene(): MapScene {
     ...terminals.flatMap(t => (t.points ? [unionRects(t.points.map(p => ({ ...p, w: 0, h: 0 })))!] : []))
   ]));
 
-  return { stands, facilities, terminals: placeTerminalLabels(terminals, stands, facilities), runways, roads, bounds };
+  return { stands, facilities, terminals: placeTerminalLabels(terminals, stands, facilities), runways, roads, bounds, k: stands[0]?.k ?? 1 };
 }
 
 // ---------------------------------------------------------------------------
@@ -258,7 +267,7 @@ export function buildCustomScene(elements: AirportElement[], connections: Airpor
     ...elements.filter(e => e.kind === 'WAYPOINT').map(e => ({ ...toLogical(e), w: 0, h: 0 }))
   ]));
 
-  return { stands, facilities, terminals: placeTerminalLabels(terminals, stands, facilities), runways, roads, bounds };
+  return { stands, facilities, terminals: placeTerminalLabels(terminals, stands, facilities), runways, roads, bounds, k: stands[0]?.k ?? 1 };
 }
 
 // ---------------------------------------------------------------------------

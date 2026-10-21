@@ -31,7 +31,7 @@ import type { StandCoverageResult } from '../services/coverage';
 import { aircraftSpec, choosePark, drawAircraft, runwayHint } from '../services/aircraftSprite';
 import { arrivalDuration, arrivalFrame, buildFlightPlan, departureDuration, departureFrame, FlightFrame, FlightPlan } from '../services/aircraftFlight';
 import {
-  buildCustomScene, buildSvoScene, FIELD_H, FIELD_W, labelCandidates, MapScene, placeLabel, Rect, rectOf, SceneStand, shortAircraft
+  buildCustomScene, buildSvoScene, FIELD_H, FIELD_W, labelCandidates, MapScene, markerDensity, placeLabel, Rect, rectOf, SceneStand, shortAircraft
 } from '../services/mapScene';
 
 // Полифилл для CanvasRenderingContext2D.roundRect (старые браузеры)
@@ -448,7 +448,7 @@ export function useCanvasEngine({
         if (!showAircraft) return;
         const st = scene.stands.find(x => x.id === standId);
         if (!st) return;
-        const spec = aircraftSpec(st.aircraftType);
+        const spec = aircraftSpec(st.aircraftType, Math.max(0.25, 0.78 * scene.k));
         const toBox = (o: { x: number; y: number; w: number; h: number }) => rectOf(o);
         const rects = [
           ...scene.stands.filter(x => x.id !== standId).map(toBox),
@@ -514,7 +514,9 @@ export function useCanvasEngine({
     const dashOffset = -(now / 26) % 20;
 
     const zs = zoomScale;
-    const mk = markerScale(zs);
+    // Густая карта (сотни стоянок): значки сотрудников, баз и подписей мельче, в пропорции со стоянками
+    const md = markerDensity(scene.k);
+    const mk = markerScale(zs) * md;
     ctx.save();
     ctx.translate(panOffset.x, panOffset.y);
     ctx.scale(zs, zs);
@@ -811,10 +813,15 @@ export function useCanvasEngine({
     // --- Базы: пункты ПТО, ангары, автопарки ---
     // Подписи вне значков раскладываются позже, вместе со счётчиками свободных
     const annotations: { anchor: Rect; text: string; color: string; border: string }[] = [];
+    const facK = Math.max(0.45, md);
     for (const f of scene.facilities) {
       const r = rectOf(f);
       const hovered = hoveredNodeId === f.id;
       ctx.save();
+      // Значки баз сжимаются вокруг центра вместе с плотностью стоянок
+      ctx.translate(f.x, f.y);
+      ctx.scale(facK, facK);
+      ctx.translate(-f.x, -f.y);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       if (f.kind === 'PARKING') {
@@ -876,7 +883,7 @@ export function useCanvasEngine({
       for (const [standId, ac] of aircraftRef.current) {
         const st = scene.stands.find(x => x.id === standId);
         if (!st) continue;
-        const spec = aircraftSpec(st.aircraftType);
+        const spec = aircraftSpec(st.aircraftType, Math.max(0.25, 0.78 * scene.k));
         const col = ac.aog ? C.aog : C.transit;
         const elapsed = now - ac.start;
         const f: FlightFrame = ac.phase === 'ARRIVING' ? arrivalFrame(ac.plan, elapsed)
@@ -986,8 +993,10 @@ export function useCanvasEngine({
         ctx.font = `700 ${fs}px "JetBrains Mono", monospace`;
       }
       ctx.fillStyle = stateColor ?? T.standText;
-      ctx.fillText(s.label, s.x, compact ? s.y : s.y - 5 * s.k);
-      if (!compact) {
+      // Номер мельче 4.5 пикселей не прочесть: на общем виде остаются одни плашки, цифры появляются при приближении
+      const readable = fs * zs >= 4.5;
+      if (readable) ctx.fillText(s.label, s.x, compact ? s.y : s.y - 5 * s.k);
+      if (!compact && readable) {
         ctx.font = `600 ${8.5 * s.k}px "Golos Text", sans-serif`;
         ctx.fillStyle = T.standSub;
         ctx.fillText(shortAircraft(s.aircraftType), s.x, s.y + 9 * s.k);
@@ -1387,7 +1396,7 @@ export function useCanvasEngine({
   /** Сотрудник под курсором — по тем же позициям, что на экране */
   const workerAt = (lx: number, ly: number, radius: number): Worker | null => {
     const clusterIdx = buildClusterIndexes(workersRef.current, standPts, baseCenters);
-    const r = radius * markerScale(zoomScale);
+    const r = radius * markerScale(zoomScale) * markerDensity(scene.k);
     for (const worker of workersRef.current) {
       if (worker.status === 'FREE_STATIONARY' && worker.id !== trackedWorkerId && !isParkedAway(worker, baseCenters)) continue;
       const sp = workerSmoothRef.current.get(worker.id) || workerClusterPos(worker, clusterIdx);
@@ -1401,7 +1410,7 @@ export function useCanvasEngine({
     scene.stands.find(s => Math.abs(lx - s.x) <= s.w / 2 + 2 && Math.abs(ly - s.y) <= s.h / 2 + 2) ?? null;
 
   const facilityAt = (lx: number, ly: number) =>
-    scene.facilities.find(f => Math.abs(lx - f.x) <= f.w / 2 + 2 && Math.abs(ly - f.y) <= f.h / 2 + 2) ?? null;
+    scene.facilities.find(f => Math.abs(lx - f.x) <= (f.w / 2) * Math.max(0.45, markerDensity(scene.k)) + 2 && Math.abs(ly - f.y) <= (f.h / 2) * Math.max(0.45, markerDensity(scene.k)) + 2) ?? null;
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     const wd = workerDragRef.current;
