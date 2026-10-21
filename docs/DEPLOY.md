@@ -2,6 +2,8 @@
 
 Назад к [README](../README.md). Перевод на PostgreSQL — [DEPLOY_POSTGRES.md](DEPLOY_POSTGRES.md).
 
+**На своём компьютере проще всего скриптом `LineOps`** (`LineOps.bat`, `LineOps.command`, `./LineOps.sh`): он сам выбирает Docker, Node.js 22.13+ или офлайн-файл. Офлайн-версия одним файлом собирается командой `npm run build:offline` и лежит на стенде: https://charg3d.ru/lineops/LineOps.html. Подробно — [Инструкция по эксплуатации](Инструкция_по_эксплуатации_LineOps.md), раздел 2.
+
 Образ состоит из двух стадий: сборка (`node:24-alpine`, `npm ci`, `tsc` и `vite build`) и раздача (`nginx:1.27-alpine`, только `dist/`). Контейнер запускается с `read_only`, `no-new-privileges`, лимитом памяти и проверкой здоровья по `/healthz`.
 
 За обратным прокси, на подпути (например `/lineops/`), сайт работает без перенастройки: сборка использует относительные пути.

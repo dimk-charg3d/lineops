@@ -1,0 +1,4 @@
+# Скрипты Windows — только с CRLF, иначе cmd теряет метки goto
+*.bat text eol=crlf
+*.sh text eol=lf
+*.command text eol=lf

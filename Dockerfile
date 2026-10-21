@@ -18,13 +18,14 @@ COPY . .
 RUN cd server && npm ci --no-audit --no-fund
 CMD ["npm", "test"]
 
-# ── сборка: tsc + vite build ────────────────────────────────────────────────
-# Версия (хеш коммита) приходит из CI аргументом: .git в образ не копируется
+# ── сборка: tsc + vite build, плюс офлайн-версия одним файлом ───────────────
+# Версия (хеш коммита) приходит из CI аргументом: .git в образ не копируется.
+# LineOps.html кладётся рядом с сайтом: его можно скачать с демо и открыть без сети
 FROM deps AS build
 ARG LINEOPS_VERSION=dev
 ENV LINEOPS_VERSION=$LINEOPS_VERSION
 COPY . .
-RUN npm run build
+RUN npm run build && npm run build:offline && cp dist-offline/LineOps.html dist/LineOps.html
 
 # ── ядро смены для сервера: тот же TypeScript, что в браузере, одним модулем ──
 FROM deps AS engine
@@ -37,6 +38,8 @@ FROM node:24-alpine AS api
 ARG LINEOPS_VERSION=dev
 ARG LINEOPS_BUILT_AT=
 LABEL org.opencontainers.image.title="LineOps API" \
+      org.opencontainers.image.vendor="charg3d" \
+      org.opencontainers.image.authors="charg3d" \
       org.opencontainers.image.source="https://github.com/dimk-charg3d/lineops" \
       org.opencontainers.image.revision="$LINEOPS_VERSION"
 WORKDIR /app
@@ -58,6 +61,8 @@ FROM nginx:1.27-alpine AS web
 ARG LINEOPS_VERSION=dev
 LABEL org.opencontainers.image.title="LineOps" \
       org.opencontainers.image.description="Диспетчеризация оперативного ТО воздушных судов на перроне" \
+      org.opencontainers.image.vendor="charg3d" \
+      org.opencontainers.image.authors="charg3d" \
       org.opencontainers.image.source="https://github.com/dimk-charg3d/lineops" \
       org.opencontainers.image.revision="$LINEOPS_VERSION"
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf

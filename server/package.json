@@ -2,6 +2,8 @@
   "name": "lineops-server",
   "private": true,
   "version": "1.0.0",
+  "author": "charg3d",
+  "description": "LineOps — сервер смены",
   "type": "module",
   "engines": {
     "node": ">=22.13"
