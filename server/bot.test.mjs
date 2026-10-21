@@ -8,6 +8,9 @@ import { renderRouteSvg } from '../src/services/routeImage';
 import { buildCallTask, isAogDefect } from '../src/services/callFactory';
 import { DEFECT_TYPES } from '../src/constants';
 import { resetWeatherOverrides } from '../src/services/dijkstra';
+import { SVO_STAND_GROUPS } from '../src/constants';
+const S1 = SVO_STAND_GROUPS.B[0];
+const S1_LABEL = S1.replace('STAND_', '');
 
 const mulberry = (seed) => () => {
   seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
@@ -64,7 +67,7 @@ const setup = () => {
 };
 
 /** Вызов, который ядро отдаст одному сотруднику (B2, авионика) */
-const call = (id, standId = 'STAND_B12', defectId = 'ATA34') => {
+const call = (id, standId = S1, defectId = 'ATA34') => {
   const stand = new ShiftEngine().getStands().find(s => s.id === standId);
   return buildCallTask({ id, stand, defectId, needPart: false });
 };
@@ -129,7 +132,7 @@ describe('бот: вызов инженеру', () => {
     expect(photo).toBeTruthy();
     expect(photo.files.photo.type).toBe('image/png');
     expect(png).toHaveBeenCalledTimes(1);
-    expect(photo.params.caption).toContain('B12');
+    expect(photo.params.caption).toContain(S1_LABEL);
     expect(JSON.stringify(photo.params.reply_markup)).toContain(`a:${n.id}`);
 
     await press(41, `a:${n.id}`);
@@ -189,10 +192,10 @@ describe('бот: начальник смены', () => {
     const { host, api, advance, msg, press } = setup();
     await msg(81, '/start lead');
     await msg(81, '➕ Новый вызов');
-    expect(JSON.stringify(api.of('sendMessage').at(-1).params.reply_markup)).toContain('ns:STAND_B12');
-    await press(81, 'ns:STAND_B12', 500);
-    await press(81, 'nd:STAND_B12|ATA32', 500);
-    const t = host.engine.getState().tasks.find(x => x.standId === 'STAND_B12');
+    expect(JSON.stringify(api.of('sendMessage').at(-1).params.reply_markup)).toContain(`ns:${S1}`);
+    await press(81, `ns:${S1}`, 500);
+    await press(81, `nd:${S1}|ATA32`, 500);
+    const t = host.engine.getState().tasks.find(x => x.standId === S1);
     expect(t?.defectLabel).toBe('Шасси и тормоза');
     // Команда в журнале — от имени чата начальника
     expect(host.store.listCommands().find(c => c.type === 'CREATE_CALL')?.actor).toBe('tg:81');
@@ -216,7 +219,7 @@ describe('бот: начальник смены', () => {
     const { host, msg, press, qr } = setup();
     const w = host.engine.getState().workers[0];
     await msg(95, qr(w.id));
-    await press(95, 'nd:STAND_B12|ATA32');
+    await press(95, `nd:${S1}|ATA32`);
     expect(host.engine.getState().tasks.length).toBe(0);
   });
 });

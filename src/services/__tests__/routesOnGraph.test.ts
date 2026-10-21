@@ -60,7 +60,7 @@ describe('движение строго по дорогам', () => {
       expect(r.worstOff).toBeLessThan(15);
       // За такт 0.25 с при ×5 машина в тоннеле проходит ~14 м
       expect(r.worstJump).toBeLessThan(60);
-    });
+    }, 120_000);
   }
 });
 

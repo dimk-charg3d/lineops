@@ -30,7 +30,7 @@ import { buildCallTask } from '../callFactory';
 import { computeDispatchPlan } from '../../core/dispatcher';
 import { buildEscalation } from '../../core/escalation';
 import { parseVoiceCommandOffline } from '../voiceCommandParser';
-import { SVO_FACILITIES, SVO_STANDS } from '../../constants';
+import { SVO_FACILITIES, SVO_STANDS, SVO_STAND_GROUPS } from '../../constants';
 import { Worker, Stand } from '../../types';
 import { getWeatherSpeeds } from '../dijkstra';
 
@@ -158,7 +158,7 @@ describe('Каталог неисправностей (FAULT_CATALOG)', () => {
 describe('Спецтранспорт по типам неисправностей (VehiclePool & Dijkstra)', () => {
   const pto2 = SVO_FACILITIES.find(f => f.id === 'PTO_2')!;
   const parking2 = SVO_FACILITIES.find(f => f.id === 'PARKING_2')!;
-  const stand204 = SVO_STANDS.find(s => s.id === 'STAND_204')!;
+  const stand204 = SVO_STANDS.find(s => s.id === SVO_STAND_GROUPS.F[SVO_STAND_GROUPS.F.length - 1])!;
 
   const testWorker: Worker = {
     id: 'w-test-1',

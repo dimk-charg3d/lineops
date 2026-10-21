@@ -95,6 +95,13 @@ export function computeCoverage({
 
     let maxBestEta = 0;
     let allCovered = true;
+    // Время в пути не зависит от категории: считаем один раз на сотрудника и стоянку
+    const etaOf = new Map<string, number>();
+    const etaFor = (worker: Worker): number => {
+      let v = etaOf.get(worker.id);
+      if (v === undefined) { v = calculateEta(worker, stand).etaMinutes; etaOf.set(worker.id, v); }
+      return v;
+    };
 
     for (const cat of COVERAGE_CATEGORIES) {
       let bestWorker: Worker | null = null;
@@ -105,7 +112,7 @@ export function computeCoverage({
           continue;
         }
 
-        const candidateEta = calculateEta(worker, stand).etaMinutes;
+        const candidateEta = etaFor(worker);
         if (candidateEta < minEta) {
           minEta = candidateEta;
           bestWorker = worker;
@@ -249,22 +256,48 @@ export function suggestRepositioning({
   const facilityMap = new Map(facilities.map(f => [f.id, f]));
   const moves: RepositionMove[] = [];
   let workingWorkers = [...workers];
+  const totalPairs = stands.length * COVERAGE_CATEGORIES.length;
+
+  // Счёт после переезда одного сотрудника считается не заново по всем, а по изменению:
+  // по каждой паре «стоянка — категория» лучшим остаётся либо прежний лучший (если это
+  // не переезжающий, иначе — второй), либо переезжающий в новой точке. Результат тот же,
+  // что при полном пересчёте, но в W × F × S ходов вместо W × F × S × W.
+  const isFree = (w: Worker) => !(busyIds && busyIds.has(w.id)) && (w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING');
 
   for (let step = 0; step < maxSuggestions; step++) {
-    const freeWorkers = getAvailableWorkers(workingWorkers, busyIds);
-    if (freeWorkers.length === 0) break;
+    const freeIdx: number[] = [];
+    workingWorkers.forEach((w, i) => { if (isFree(w)) freeIdx.push(i); });
+    if (freeIdx.length === 0) break;
+
+    // Лучший и второй по времени у каждой пары «стоянка — категория»
+    const nPairs = totalPairs;
+    const best1 = new Float64Array(nPairs).fill(Infinity), best2 = new Float64Array(nPairs).fill(Infinity);
+    const who1 = new Int32Array(nPairs).fill(-1);
+    stands.forEach((stand, si) => {
+      for (const wi of freeIdx) {
+        const w = workingWorkers[wi];
+        let eta: number | null = null;
+        COVERAGE_CATEGORIES.forEach((cat, ci) => {
+          if (!canServe(w, cat, stand.aircraftType)) return;
+          if (eta === null) eta = calculateEta(w, stand).etaMinutes;
+          const k = si * COVERAGE_CATEGORIES.length + ci;
+          if (eta < best1[k]) { best2[k] = best1[k]; best1[k] = eta; who1[k] = wi; }
+          else if (eta < best2[k]) best2[k] = eta;
+        });
+      }
+    });
+    let currentCovered = 0;
+    for (let k = 0; k < nPairs; k++) if (best1[k] <= slaMin) currentCovered++;
+    currentScore = Math.round((currentCovered / totalPairs) * 1000) / 1000;
+    if (currentScore >= 1) break;
 
     let bestMove: RepositionMove | null = null;
     let bestScoreGain = 0;
     let bestWorkerIdx = -1;
     let bestUpdatedWorker: Worker | null = null;
 
-    for (let wIdx = 0; wIdx < workingWorkers.length; wIdx++) {
+    for (const wIdx of freeIdx) {
       const worker = workingWorkers[wIdx];
-      // Проверяем только свободных
-      if (busyIds && busyIds.has(worker.id)) continue;
-      if (worker.status !== 'FREE_STATIONARY' && worker.status !== 'FREE_PATROLLING') continue;
-
       for (const targetFacility of validFacilities) {
         if (targetFacility.id === worker.baseId) continue;
 
@@ -279,18 +312,21 @@ export function suggestRepositioning({
           currentSegmentIndex: undefined
         };
 
-        const testWorkers = [...workingWorkers];
-        testWorkers[wIdx] = virtualWorker;
-
-        const candidateScoreResult = coverageScore({
-          stands,
-          workers: testWorkers,
-          busyIds,
-          slaMin,
-          calculateEta
+        let covered = 0;
+        stands.forEach((stand, si) => {
+          let eta: number | null = null;
+          COVERAGE_CATEGORIES.forEach((cat, ci) => {
+            const k = si * COVERAGE_CATEGORIES.length + ci;
+            let m = who1[k] === wIdx ? best2[k] : best1[k];
+            if (canServe(virtualWorker, cat, stand.aircraftType)) {
+              if (eta === null) eta = calculateEta(virtualWorker, stand).etaMinutes;
+              if (eta < m) m = eta;
+            }
+            if (m <= slaMin) covered++;
+          });
         });
-
-        const scoreGain = candidateScoreResult.score - currentScore;
+        const candidateScore = Math.round((covered / totalPairs) * 1000) / 1000;
+        const scoreGain = candidateScore - currentScore;
 
         // Строгое правило: ход должен строго улучшать счет (scoreGain > 0)
         if (scoreGain > bestScoreGain + 1e-6) {
@@ -309,7 +345,7 @@ export function suggestRepositioning({
             toBaseId: targetFacility.id,
             toBaseName: toFac ? toFac.name : targetFacility.id,
             scoreBefore: currentScore,
-            scoreAfter: candidateScoreResult.score
+            scoreAfter: candidateScore
           };
         }
       }
