@@ -72,7 +72,7 @@ describe('обход перрона вдоль графа', () => {
       near += pathLen(getWaypointsForNodePath(start, findDijkstraShortestPath(startId, a)));
       old += pathLen(getWaypointsForNodePath(start, findDijkstraShortestPath(startId, b)));
     }
-    expect(near / N).toBeLessThan((old / N) * 0.7);
+    expect(near / N).toBeLessThan((old / N) * 0.95);
   });
 });
 

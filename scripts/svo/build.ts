@@ -258,9 +258,9 @@ const main = async () => {
   }
 
   // Прореживание: в OSM стоянки стоят с шагом 8–50 м (спаренные и «разъёмные» места) — на карте это
-  // сплошная каша плашек. Остаётся примерно каждая вторая: не ближе PITCH_M друг к другу, форма перрона
+  // сплошная каша плашек. Остаётся примерно каждая четвёртая: не ближе PITCH_M друг к другу, форма перрона
   // (терминалы, дороги, ряды стоянок) та же. Выбор по порядку номеров, поэтому он воспроизводим.
-  const PITCH_M = 62;
+  const PITCH_M = 120;
   const allStands = standsRaw.length;
   const kept: typeof standsRaw = [];
   for (const st of [...standsRaw].sort((a, b) => Number(a.ref) - Number(b.ref))) {
@@ -428,6 +428,53 @@ const main = async () => {
   }
   addEdge(tN, tS, 'TUNNEL');
 
+  // ── чистка сети ────────────────────────────────────────────────────────────
+  // В OSM перрон — густая решётка параллельных проездов. Оставляем только те, по которым идёт хоть
+  // один кратчайший путь между стоянками, базами и порталами тоннеля, и убираем лишние изломы.
+  {
+    const ends = [...standNodes.map(s => s.id), ...facilities.map(f => f.id), tN, tS];
+    const adjE = new Map<string, { to: string; w: number; i: number }[]>();
+    edges.forEach((e, i) => {
+      (adjE.get(e.from) ?? adjE.set(e.from, []).get(e.from)!).push({ to: e.to, w: e.distance, i });
+      (adjE.get(e.to) ?? adjE.set(e.to, []).get(e.to)!).push({ to: e.from, w: e.distance, i });
+    });
+    const used = new Set<number>();
+    for (const src of ends) {
+      const d = new Map<string, number>([[src, 0]]); const via = new Map<string, { from: string; i: number }>();
+      const todo = new Set([src]);
+      while (todo.size) {
+        let u = '', du = Infinity;
+        for (const v of todo) if (d.get(v)! < du) { du = d.get(v)!; u = v; }
+        todo.delete(u);
+        for (const { to, w, i } of adjE.get(u) ?? []) if (du + w < (d.get(to) ?? Infinity)) { d.set(to, du + w); via.set(to, { from: u, i }); todo.add(to); }
+      }
+      for (const t of ends) { let cur = t; while (via.has(cur)) { const h = via.get(cur)!; used.add(h.i); cur = h.from; } }
+    }
+    const before = edges.length;
+    const keepE = edges.filter((_, i) => used.has(i));
+    edges.length = 0; edges.push(...keepE);
+    // лишние изломы: вершина степени 2 почти на прямой между соседями уходит
+    const fixed = new Set(ends);
+    for (let changed = true; changed;) {
+      changed = false;
+      const nb = new Map<string, number[]>();
+      edges.forEach((e, i) => { for (const v of [e.from, e.to]) (nb.get(v) ?? nb.set(v, []).get(v)!).push(i); });
+      for (const [v, ix] of nb) {
+        if (fixed.has(v) || ix.length !== 2 || ix.some(i => edges[i].type !== 'ROAD')) continue;
+        const [a, b] = ix.map(i => (edges[i].from === v ? edges[i].to : edges[i].from));
+        if (a === b || edges.some(e => (e.from === a && e.to === b) || (e.from === b && e.to === a))) continue;
+        if (distToSeg(posOf(v), posOf(a), posOf(b)).d > 9) continue;
+        const i0 = Math.max(...ix), i1 = Math.min(...ix);
+        edges.splice(i0, 1); edges.splice(i1, 1);
+        edges.push({ from: a, to: b, type: 'ROAD', distance: Math.max(1, Math.round(dist(posOf(a), posOf(b)))) });
+        changed = true; break;
+      }
+    }
+    const inEdge = new Set(edges.flatMap(e => [e.from, e.to]));
+    for (let i = nodes.length - 1; i >= 0; i--) if (nodes[i].type === 'WAYPOINT' && !inEdge.has(nodes[i].id)) nodes.splice(i, 1);
+    console.log('prune edges', before, '->', edges.length);
+  }
+
   // ── здания и ВПП ───────────────────────────────────────────────────────────
   const unitPoly = (pts: P[], tol: number) => simplify([...pts, pts[0]], tol).slice(0, -1).map(p => { const u = toU(p); return { x: r1(u.x), y: r1(u.y) }; });
   const TERM_NAMES: Record<string, string> = { A: 'Терминал A', B: 'Терминал B', C: 'Терминал C', D: 'Терминал D', E: 'Терминал E', F: 'Терминал F' };
@@ -458,7 +505,7 @@ const main = async () => {
  * Источник: OpenStreetMap (© участники OpenStreetMap, лицензия ODbL), выгрузка ${new Date().toISOString().slice(0, 10)}.
  *   - контуры терминалов A–F и ангаров, ВПП 06C/24C и 06R/24L (06L/24R — в 3.8 км западнее, в кадр не входит);
  *   - ${standNodes.length} стоянок с настоящими номерами и местами у терминалов B–F: из ${allStands} подходящих оставлена
- *     примерно каждая вторая (шаг не меньше ${PITCH_M} м), в OSM отмечено 235 номеров;
+ *     примерно каждая четвёртая (шаг не меньше ${PITCH_M} м), в OSM отмечено 235 номеров;
  *   - служебные автодороги перрона (highway=service), упрощённые до ${edges.filter(e => e.type === 'ROAD').length} участков;
  *   - межтерминальный тоннель: настоящий, ${Math.round(dist(tn, ts))} м по прямой между порталами.
  * Допущения: типы бортов по стоянкам, ПТО и автопарки (в OSM их нет), назначение
