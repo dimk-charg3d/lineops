@@ -305,7 +305,7 @@ const main = async () => {
         if (!next || usedEdge.has(ek(cur, next))) break;
         usedEdge.add(ek(cur, next)); chain.push(next);
       }
-      polylines.push(simplify(chain.map(k => vpos.get(k)!), 7));
+      polylines.push(simplify(chain.map(k => vpos.get(k)!), 16));
     }
   }
   // замкнутые кольца без развилок
@@ -318,7 +318,7 @@ const main = async () => {
         const next = [...(adj2.get(cur) ?? [])].find(n => core.has(n) && n !== prev && !usedEdge.has(ek(cur, n)));
         if (!next) break; usedEdge.add(ek(cur, next)); chain.push(next);
       }
-      if (chain.length > 3) polylines.push(simplify(chain.map(k => vpos.get(k)!), 7));
+      if (chain.length > 3) polylines.push(simplify(chain.map(k => vpos.get(k)!), 16));
     }
   }
 
@@ -448,7 +448,11 @@ const main = async () => {
         todo.delete(u);
         for (const { to, w, i } of adjE.get(u) ?? []) if (du + w < (d.get(to) ?? Infinity)) { d.set(to, du + w); via.set(to, { from: u, i }); todo.add(to); }
       }
-      for (const t of ends) { let cur = t; while (via.has(cur)) { const h = via.get(cur)!; used.add(h.i); cur = h.from; } }
+      for (const t of ends) {
+        // стоянки связываем только с соседями (до 350 м) и с базами, дальние поездки идут по магистралям
+        const isStandPair = src.startsWith('STAND_') && t.startsWith('STAND_');
+        if (isStandPair && dist(posOf(src), posOf(t)) > 350) continue;
+        let cur = t; while (via.has(cur)) { const h = via.get(cur)!; used.add(h.i); cur = h.from; } }
     }
     const before = edges.length;
     const keepE = edges.filter((_, i) => used.has(i));
@@ -463,7 +467,7 @@ const main = async () => {
         if (fixed.has(v) || ix.length !== 2 || ix.some(i => edges[i].type !== 'ROAD')) continue;
         const [a, b] = ix.map(i => (edges[i].from === v ? edges[i].to : edges[i].from));
         if (a === b || edges.some(e => (e.from === a && e.to === b) || (e.from === b && e.to === a))) continue;
-        if (distToSeg(posOf(v), posOf(a), posOf(b)).d > 9) continue;
+        if (distToSeg(posOf(v), posOf(a), posOf(b)).d > 24) continue;
         const i0 = Math.max(...ix), i1 = Math.min(...ix);
         edges.splice(i0, 1); edges.splice(i1, 1);
         edges.push({ from: a, to: b, type: 'ROAD', distance: Math.max(1, Math.round(dist(posOf(a), posOf(b)))) });
