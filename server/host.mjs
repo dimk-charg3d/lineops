@@ -355,7 +355,7 @@ export class ShiftHost {
       notifications: state.notifications.filter(n => n.workerId === workerId),
       tasks: state.tasks
         .filter(t => t.status !== 'COMPLETED' && t.crew.some(m => m.workerId === workerId))
-        .map(t => ({ id: t.id, status: t.status, priority: t.priority, standLabel: t.standLabel, crew: t.crew.map(m => ({ workerId: m.workerId })), createdAtSimSec: t.createdAtSimSec }))
+        .map(t => ({ id: t.id, status: t.status, priority: t.priority, standLabel: t.standLabel, crew: t.crew.map(m => ({ workerId: m.workerId })), createdAtSimSec: t.createdAtSimSec, part: t.part, partPlan: t.partPlan }))
     };
   }
 }

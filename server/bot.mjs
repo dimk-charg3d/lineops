@@ -965,6 +965,68 @@ export class LineOpsBot {
     });
   }
 
+  #renderArrivalTimeline(t, s) {
+    if (!t.crew.length && !t.partPlan) return '';
+    const nowSec = s.simClockSec;
+    const lines = [];
+
+    const makeBar = (ratio, width = 10) => {
+      const clamped = Math.max(0, Math.min(1, ratio));
+      const filled = Math.round(clamped * width);
+      return '█'.repeat(filled) + '░'.repeat(width - filled);
+    };
+
+    for (const m of t.crew) {
+      const shortName = (m.workerName.split(' ')[0] || m.workerName).padEnd(8).slice(0, 8);
+      if (m.hasArrived) {
+        lines.push(`${shortName} [${makeBar(1)}] На месте`);
+      } else {
+        const n = s.notifications.find(x => x.taskId === t.id && x.workerId === m.workerId && (x.status === 'SENT' || x.status === 'ACCEPTED'));
+        const totalSec = Math.max(1, (m.etaMinutes || 1) * 60);
+        let elapsed = 0;
+        if (n?.respondedAtSimSec != null) {
+          elapsed = Math.max(0, nowSec - n.respondedAtSimSec);
+        } else if (t.createdAtSimSec != null) {
+          elapsed = Math.max(0, (nowSec - t.createdAtSimSec) * 0.3);
+        }
+        const ratio = Math.min(0.95, elapsed / totalSec);
+        const remMin = Math.max(0.1, (totalSec - elapsed) / 60);
+        lines.push(`${shortName} [${makeBar(ratio)}] ~${remMin.toFixed(1)}м`);
+      }
+    }
+
+    if (t.partPlan && t.partPlan.mode !== 'NONE') {
+      const p = t.partPlan;
+      if (p.mode === 'COURIER') {
+        const label = 'Шаттл   ';
+        if (p.delivered) {
+          lines.push(`${label} [${makeBar(1)}] Доставлена`);
+        } else {
+          const totalSec = Math.max(1, (p.partEtaMin || 1) * 60);
+          const elapsed = p.plannedAtSimSec != null ? Math.max(0, nowSec - p.plannedAtSimSec) : 0;
+          const ratio = Math.min(0.95, elapsed / totalSec);
+          const remMin = Math.max(0.1, (totalSec - elapsed) / 60);
+          lines.push(`${label} [${makeBar(ratio)}] ~${remMin.toFixed(1)}м`);
+        }
+      } else if (p.mode === 'VIA_STORE') {
+        const label = 'ЗИП(скл)';
+        if (p.delivered) {
+          lines.push(`${label} [${makeBar(1)}] Получена`);
+        } else {
+          const carrier = t.crew.find(m => m.workerId === p.carrierWorkerId);
+          const totalSec = Math.max(1, (carrier?.etaMinutes || p.partEtaMin || 1) * 60);
+          const elapsed = p.plannedAtSimSec != null ? Math.max(0, nowSec - p.plannedAtSimSec) : 0;
+          const ratio = Math.min(0.95, elapsed / totalSec);
+          const remMin = Math.max(0.1, (totalSec - elapsed) / 60);
+          lines.push(`${label} [${makeBar(ratio)}] ~${remMin.toFixed(1)}м`);
+        }
+      }
+    }
+
+    if (!lines.length) return '';
+    return `<pre>\n${lines.join('\n')}\n</pre>`;
+  }
+
   #taskCard(t, s) {
     const crew = t.crew.length
       ? t.crew.map(m => {
@@ -975,12 +1037,25 @@ export class LineOpsBot {
       }).join('\n')
       : `🟡 Бригада не назначена${t.waitingReason ? `: ${esc(t.waitingReason)}` : ''}`;
     const age = t.createdAtSimSec != null ? s.simClockSec - t.createdAtSimSec : null;
+
+    let partInfo = '';
+    if (t.partPlan && t.partPlan.mode !== 'NONE') {
+      const p = t.partPlan;
+      const statusStr = p.delivered ? '✅ доставлена' : p.mode === 'COURIER' ? `🚚 шаттл (${esc(p.courierLabel || 'ЗИП')}) · ~${p.partEtaMin} мин` : `🏃 через склад ЗИП (${esc(p.storeLabel || '')})`;
+      partInfo = `📦 Деталь: ${esc(t.part?.name || p.partName)} [${statusStr}]\n`;
+    } else if (t.part) {
+      partInfo = `📦 Деталь: ${esc(t.part.name)}\n`;
+    }
+
+    const tui = this.#renderArrivalTimeline(t, s);
+
     return `<b>Стоянка ${esc(stand(t.standLabel))}</b> · ${PRIORITY_TEXT[t.priority] || t.priority}\n` +
       `${esc(t.defectLabel || t.categoryLabel)}\n✈️ ${esc(String(t.aircraftType).split(' (')[0])}\n` +
       (age != null ? `⏱ С момента вызова: ${minSec(age)}${age > 900 ? ' — <b>норматив сорван</b>' : ''}\n` : '') +
-      (t.part ? `📦 Деталь: ${esc(t.part.name)}\n` : '') +
+      partInfo +
       (t.escalation ? `⚠️ Эскалация: нужна ваша реакция\n` : '') +
-      `\n<b>Бригада</b>\n${crew}`;
+      `\n<b>Бригада</b>\n${crew}` +
+      (tui ? `\n\n<b>📊 График прибытия</b>\n${tui}` : '');
   }
 
   #taskButtons(t) {
@@ -1016,10 +1091,105 @@ export class LineOpsBot {
     const stands = this.#host(chat).engine.getStands();
     const rows = [];
     for (let i = 0; i < stands.length; i += 4) rows.push(stands.slice(i, i + 4).map(st => ({ text: st.label, callback_data: `ns:${st.id}` })));
-    const text = '➕ <b>Новый вызов</b>\nШаг 1 из 2 — стоянка:';
+    const text = '➕ <b>Новый вызов</b>\nШаг 1 из 3 — стоянка:';
     return messageId
       ? this.#edit(chatId, messageId, { text, markup: { inline_keyboard: rows } })
       : this.#send(chatId, text, { reply_markup: { inline_keyboard: rows } });
+  }
+
+  #systemPicker(chat, standId, messageId) {
+    const { chatId } = chat;
+    const st = this.#host(chat).engine.getStands().find(x => x.id === standId);
+    if (!st) return;
+    const systems = this.lib.FAULT_SYSTEMS || [];
+    const SYS_ICONS = {
+      POWERPLANT: '🚀',
+      GEAR: '🛞',
+      AIRFRAME: '🛠',
+      ELECTRICAL: '⚡',
+      AVIONICS: '📡',
+      INSPECTION: '🔍'
+    };
+    const rows = systems.map(sys => [{
+      text: `${SYS_ICONS[sys.id] || '✈️'} ${sys.name}`,
+      callback_data: `nsys:${standId}:${sys.id}:0`
+    }]);
+    rows.push([{ text: '↩ Другая стоянка', callback_data: 'nb' }]);
+    const text = `➕ <b>Новый вызов · стоянка ${esc(st.label)}</b> (${esc(String(st.aircraftType).split(' (')[0])})\nШаг 2 из 3 — система ВС:`;
+    return messageId
+      ? this.#edit(chatId, messageId, { text, markup: { inline_keyboard: rows } })
+      : this.#send(chatId, text, { reply_markup: { inline_keyboard: rows } });
+  }
+
+  #faultPicker(chat, standId, sysId, page, messageId) {
+    const { chatId } = chat;
+    const st = this.#host(chat).engine.getStands().find(x => x.id === standId);
+    if (!st) return;
+    const sys = (this.lib.FAULT_SYSTEMS || []).find(s => s.id === sysId) || { name: sysId };
+    const allFaults = this.lib.getFaultsBySystem
+      ? this.lib.getFaultsBySystem(sysId)
+      : (this.lib.FAULT_CATALOG || []).filter(f => sys.chapters?.includes?.(f.ata));
+
+    const PAGE_SIZE = 5;
+    const totalPages = Math.max(1, Math.ceil(allFaults.length / PAGE_SIZE));
+    const p = Math.max(0, Math.min(page, totalPages - 1));
+    const pageFaults = allFaults.slice(p * PAGE_SIZE, (p + 1) * PAGE_SIZE);
+
+    const rows = pageFaults.map(f => [{
+      text: `${f.priority === 'AOG' ? '🔴 ' : f.priority === 'URGENT' ? '🟠 ' : '⚪ '}${f.name}`,
+      callback_data: `nflt:${standId}:${f.id}`
+    }]);
+
+    if (totalPages > 1) {
+      const navRow = [];
+      if (p > 0) navRow.push({ text: '◀️', callback_data: `nsys:${standId}:${sysId}:${p - 1}` });
+      else navRow.push({ text: '·', callback_data: 'noop' });
+      navRow.push({ text: `${p + 1} / ${totalPages}`, callback_data: 'noop' });
+      if (p < totalPages - 1) navRow.push({ text: '▶️', callback_data: `nsys:${standId}:${sysId}:${p + 1}` });
+      else navRow.push({ text: '·', callback_data: 'noop' });
+      rows.push(navRow);
+    }
+
+    rows.push([
+      { text: '↩ К системам', callback_data: `ns:${standId}` },
+      { text: '↩ Стоянки', callback_data: 'nb' }
+    ]);
+
+    const text = `➕ <b>Новый вызов · стоянка ${esc(st.label)}</b>\n` +
+      `Система: <b>${esc(sys.name)}</b>\n` +
+      `Шаг 3 из 3 — неисправность (стр. ${p + 1} из ${totalPages}):`;
+
+    return messageId
+      ? this.#edit(chatId, messageId, { text, markup: { inline_keyboard: rows } })
+      : this.#send(chatId, text, { reply_markup: { inline_keyboard: rows } });
+  }
+
+  #weatherPicker(chat, messageId) {
+    const { chatId } = chat;
+    const s = this.#host(chat).engine.getState();
+    const curMode = s.weatherMode || 'CLEAR';
+    const modes = this.lib.WEATHER_ORDER || ['CLEAR', 'RAIN', 'BLIZZARD', 'ICE', 'FOG'];
+    const profiles = this.lib.WEATHER_PROFILES || {};
+    const keyboard = modes.map(m => {
+      const prof = profiles[m] || { label: m };
+      const active = m === curMode;
+      return [{
+        text: `${active ? '🔘 ' : '⚪️ '}${prof.label}${active ? ' (текущая)' : ''}`,
+        callback_data: `wth:${m}`
+      }];
+    });
+    const curProf = profiles[curMode] || { label: curMode, effect: '' };
+    const descLines = modes.map(m => {
+      const p = profiles[m];
+      return `• <b>${p?.label || m}</b>: ${esc(p?.effect || '')}`;
+    }).join('\n');
+    const text = `🌤 <b>Погода на перроне</b>\n` +
+      `Текущий режим: <b>${esc(curProf.label)}</b> (${esc(curProf.effect)})\n\n` +
+      `<b>Влияние метеоусловий:</b>\n${descLines}\n\n` +
+      `<i>Нажмите, чтобы переключить погоду:</i>`;
+    return messageId
+      ? this.#edit(chatId, messageId, { text, markup: { inline_keyboard: keyboard } })
+      : this.#send(chatId, text, { reply_markup: { inline_keyboard: keyboard } });
   }
 
   async #leadCallback(chat, cq, data, answer) {
@@ -1031,11 +1201,15 @@ export class LineOpsBot {
     const op = sep < 0 ? data : data.slice(0, sep);
     const arg = sep < 0 ? '' : data.slice(sep + 1);
 
+    if (op === 'noop') return answer();
     if (op === 'new') { await answer(); return this.#enqueue(chatId, () => this.#standPicker(chat)); }
     if (op === 'ns') {
       const st = this.#host(chat).engine.getStands().find(x => x.id === arg);
       if (!st) return answer('Нет такой стоянки', true);
       await answer();
+      if (this.lib.FAULT_SYSTEMS && this.lib.FAULT_SYSTEMS.length > 0) {
+        return this.#systemPicker(chat, st.id, mid);
+      }
       return this.#edit(chatId, mid, {
         text: `➕ <b>Новый вызов · стоянка ${esc(st.label)}</b> (${esc(String(st.aircraftType).split(' (')[0])})\nШаг 2 из 2 — неисправность:`,
         markup: { inline_keyboard: [
@@ -1043,6 +1217,32 @@ export class LineOpsBot {
           [{ text: '↩ Другая стоянка', callback_data: 'nb' }]
         ] }
       });
+    }
+    if (op === 'nsys') {
+      const [standId, sysId, pageStr] = arg.split(':');
+      const page = parseInt(pageStr || '0', 10) || 0;
+      await answer();
+      return this.#faultPicker(chat, standId, sysId, page, mid);
+    }
+    if (op === 'nflt') {
+      const [standId, faultId] = arg.split(':');
+      const st = this.#host(chat).engine.getStands().find(x => x.id === standId);
+      const task = st && this.lib.buildCallTask({ id: `TG-${this.now().toString(36)}-${Math.floor(Math.random() * 1e4)}`, stand: st, faultId });
+      if (!task) return answer('Не получилось собрать вызов', true);
+      const err = this.#host(chat).execute(who, { type: 'CREATE_CALL', task });
+      if (err) return answer(`Вызов не создан: ${err}`, true);
+      chat.watch.set(task.id, { reported: false });
+      chat.leadSeen?.tasks.add(task.id);
+      await answer('✅ Вызов создан');
+      return this.#edit(chatId, mid, { text: `✅ <b>Вызов создан</b> · стоянка ${esc(st.label)}\n${esc(task.defectLabel)} · ${PRIORITY_TEXT[task.priority]}\nСистема подбирает бригаду — сообщу, кого назначила.` });
+    }
+    if (op === 'wth') {
+      const mode = arg;
+      const err = this.#host(chat).execute(who, { type: 'SET_WEATHER', mode });
+      if (err) return answer('Не получилось изменить погоду', true);
+      const prof = this.lib.WEATHER_PROFILES?.[mode];
+      await answer(`🌤 Погода: ${prof?.label || mode}`);
+      return this.#weatherPicker(chat, mid);
     }
     if (op === 'nb') { await answer(); return this.#standPicker(chat, mid); }
     if (op === 'nd') {
@@ -1108,6 +1308,7 @@ export async function setupBotProfile(api) {
     { command: 'start', description: 'Войти: ID сотрудника или QR-код' },
     { command: 'status', description: 'Мой статус' },
     { command: 'route', description: 'Маршрут текущего вызова' },
+    { command: 'weather', description: 'Погода на перроне (начальник смены)' },
     { command: 'lead', description: 'Войти как начальник смены' },
     { command: 'help', description: 'Что умеет бот' },
     { command: 'logout', description: 'Выйти' }
