@@ -149,17 +149,6 @@ function padBounds(r: Rect | null, pad = 36): Rect {
 // Шереметьево
 // ---------------------------------------------------------------------------
 
-/** Где подписывать терминалы: в стороне от плашек стоянок и дорог (проценты карты) */
-const SVO_TERMINAL_LABELS: Record<string, { name: string; at: Pt | null }> = {
-  TERM_B: { name: 'Терминал B', at: { x: 27, y: 20.8 } },
-  TERM_C: { name: 'Терминал C', at: { x: 38.5, y: 21.4 } },
-  TERM_C_PIER: { name: 'Пирс C', at: { x: 61, y: 29.6 } },
-  TERM_D_DOME: { name: 'Терминал D', at: { x: 58.5, y: 62.5 } },
-  TERM_D_PIER: { name: 'Пирс D', at: null },
-  TERM_E: { name: 'Терминал E', at: { x: 61, y: 74.2 } },
-  TERM_F: { name: 'Терминал F', at: { x: 70, y: 82.2 } }
-};
-
 export function buildSvoScene(): MapScene {
   const stands = sizeStands(SVO_NODES.filter(n => n.type === 'STAND').map(n => ({
     id: n.id,
@@ -177,18 +166,15 @@ export function buildSvoScene(): MapScene {
   const terminals: SceneTerminal[] = [];
   const runways: SceneRunway[] = [];
   for (const b of SVO_BUILDINGS) {
-    if (b.id.startsWith('RWY') && b.points) {
+    if (b.id.startsWith('RWY')) {
       runways.push({ id: b.id, name: b.name, a: toLogical(b.points[0]), b: toLogical(b.points[1]), width: 14 });
       continue;
     }
-    const meta = SVO_TERMINAL_LABELS[b.id];
-    const labelAt = meta?.at ? toLogical(meta.at) : null;
-    if (b.type === 'ARC' && b.center && b.radius) {
-      const c = toLogical(b.center);
-      terminals.push({ id: b.id, name: meta?.name ?? b.name, arc: { cx: c.x, cy: c.y, r: (b.radius / 100) * FIELD_W, start: b.startAngle!, end: b.endAngle! }, labelAt });
-    } else if (b.points) {
-      terminals.push({ id: b.id, name: meta?.name ?? b.name, points: b.points.map(toLogical), labelAt });
-    }
+    const points = b.points.map(toLogical);
+    // Подписи у терминалов; ангары и мелкие здания — без подписи
+    const isTerminal = b.id.startsWith('TERM_');
+    const labelAt = isTerminal ? { x: points.reduce((sum, q) => sum + q.x, 0) / points.length, y: points.reduce((sum, q) => sum + q.y, 0) / points.length } : null;
+    terminals.push({ id: b.id, name: b.name, points, labelAt });
   }
 
   const pos = new Map<string, Pt>();
@@ -198,12 +184,12 @@ export function buildSvoScene(): MapScene {
     .filter(e => pos.has(e.from) && pos.has(e.to))
     .map(e => ({ a: pos.get(e.from)!, b: pos.get(e.to)!, tunnel: e.type === 'TUNNEL' }));
 
-  // ВПП в границы не входят: они далеко сверху и только ориентир — иначе
-  // схема перрона сжимается ради пустого поля над терминалами
+  // ВПП тянутся за пределы перрона на километры: в границы входят только стоянки, базы и здания,
+  // иначе схема сжимается ради концов полос
   const bounds = padBounds(unionRects([
     ...stands.map(rectOf),
     ...facilities.map(rectOf),
-    ...terminals.flatMap(t => (t.points ? [unionRects(t.points.map(p => ({ ...p, w: 0, h: 0 })))!] : t.arc ? [{ x: t.arc.cx - t.arc.r, y: t.arc.cy - t.arc.r, w: t.arc.r * 2, h: t.arc.r }] : []))
+    ...terminals.flatMap(t => (t.points ? [unionRects(t.points.map(p => ({ ...p, w: 0, h: 0 })))!] : []))
   ]));
 
   return { stands, facilities, terminals: placeTerminalLabels(terminals, stands, facilities), runways, roads, bounds };

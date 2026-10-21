@@ -54,6 +54,7 @@ import { runAlgorithmBenchmark, AlgorithmBenchmarkResult } from '../services/alg
 import { formatSimClock } from '../utils/time';
 import { canMoveWorker } from '../utils/workerStatus';
 import { WEATHER_PROFILES } from '../core/weather';
+import { SVO_STAND_GROUPS } from '../constants';
 import { DAY_PART_PROFILES, DEFAULT_SHIFT_START_HOUR, adjustSpeed, dayPartAt, shiftStartFor, timeOfDay } from '../core/dayPart';
 import { diffCrewNotifications, applyAutoAck, DECLINE_COOLDOWN_SEC } from '../services/crewNotifications';
 import { Courier, DEFAULT_COURIERS, PART_PICKUP_MIN, SVO_PARTS_STORE_LABEL, partForTask, planPartLogistics, spawnCouriers, speedForPath } from '../services/partsLogistics';
@@ -1812,6 +1813,20 @@ export class ShiftEngine {
     const standAt = (idx: number, fallbackId: string) =>
       this.activeStands.length > 0 ? this.activeStands[((idx % this.activeStands.length) + this.activeStands.length) % this.activeStands.length].id : fallbackId;
 
+    // Шереметьево: стоянки сценария выбираются по терминалам (B, C — север; D, E, F — юг),
+    // а не по порядку номеров — иначе все вызовы легли бы на соседние стоянки одного ряда.
+    // На своём полигоне работает прежний выбор по индексу.
+    const svo = !this.isCustomMode;
+    const pick = (group: string, i: number, customIdx: number): string => {
+      const list = SVO_STAND_GROUPS[group];
+      return svo && list?.length ? list[((i % list.length) + list.length) % list.length] : standAt(customIdx, '');
+    };
+    /** Одна из самых дальних от здания стоянок терминала */
+    const far = (group: string, k: number, customIdx: number): string => {
+      const list = SVO_STAND_GROUPS[group];
+      return svo && list?.length ? list[Math.max(0, list.length - 1 - k)] : standAt(customIdx, '');
+    };
+
     this.scenarioName = SCENARIO_NAMES[scenarioId] || 'Оперативный план';
     if (scenarioId !== 'hellish') this.stressActive = false;
     // Сценарии, временно меняющие смену или погоду, не должны «протекать» в следующий
@@ -1826,7 +1841,7 @@ export class ShiftEngine {
 
     switch (scenarioId) {
       case 'faultSpecialVehicle': {
-        const stand = this.standById.get(standAt(3, 'STAND_E38')) || this.activeStands[0];
+        const stand = this.standById.get(pick('E', 2, 3)) || this.activeStands[0];
         const task = buildCallTask({
           id: `TASK-${Date.now().toString().slice(-4)}`,
           stand,
@@ -1841,27 +1856,27 @@ export class ShiftEngine {
       case 'standard': {
         this.deficitActive = false;
         this.resetShiftToOptimal(false);
-        const target = this.activeStands[0];
-        this.autoCall(target ? target.id : 'STAND_D18', 'B1', 'ROUTINE', 'ATA72', 400);
-        this.toast(target ? `Симуляция запущена на ${target.label}.` : 'Стандартная симуляция запущена: вызов направлен на D18.');
+        const target = this.standById.get(pick('C', 0, 0)) ?? this.activeStands[0];
+        if (target) this.autoCall(target.id, 'B1', 'ROUTINE', 'ATA72', 400);
+        this.toast(target ? `Симуляция запущена на ${target.label}.` : 'Стандартная симуляция запущена.');
         break;
       }
       case 'part':
         // Блок навигации на дальнюю стоянку: шаттл везёт деталь, бригада идёт напрямую
-        this.autoCall('STAND_D24', 'B2', 'URGENT', 'ATA34');
+        this.autoCall(far('F', 0, 4), 'B2', 'URGENT', 'ATA34');
         this.toast('Сценарий «Деталь со склада»: ядро выбирает, нести деталь инженеру через склад или везти шаттлом к борту.');
         break;
       case 'shuttles':
         // Четыре замены блока сразу на два шаттла: глобальное распределение и пересмотр на ходу
-        this.autoCall('STAND_B12', 'B1', 'URGENT', 'ATA32');
-        this.autoCall('STAND_C21', 'B2', 'URGENT', 'ATA34');
-        this.autoCall('STAND_D24', 'B2', 'ROUTINE', 'ATA24');
-        this.autoCall('STAND_201', 'B1', 'ROUTINE', 'ATA32');
+        this.autoCall(pick('B', 0, 0), 'B1', 'URGENT', 'ATA32');
+        this.autoCall(pick('C', 0, 1), 'B2', 'URGENT', 'ATA34');
+        this.autoCall(pick('D', 3, 2), 'B2', 'ROUTINE', 'ATA24');
+        this.autoCall(far('B', 0, 3), 'B1', 'ROUTINE', 'ATA32');
         this.toast('Сценарий «Шаттлов меньше, чем заявок»: смотрите, кому достаются шаттлы и как план пересматривается, когда шаттл освобождается.');
         break;
       case 'aogSilent': {
         // AOG, назначенный сотрудник не отвечает: через 30 с вызов уходит другому
-        this.autoCall('STAND_B14', 'B1', 'AOG', 'ATA32');
+        this.autoCall(pick('B', 3, 2), 'B1', 'AOG', 'ATA32');
         const t = this.tasks.find(x => x.priority === 'AOG');
         if (t?.crew[0]) this.scenarioSilent = new Set([t.crew[0].workerId]);
         this.toast('Сценарий «AOG без ответа»: назначенный инженер молчит — через 30 с вызов перейдёт другому, диспетчер получит эскалацию.');
@@ -1881,53 +1896,53 @@ export class ShiftEngine {
         this.applyShiftConfig(3, 1, 0, 2);
         this.shiftCounts = base;
         this.deficitActive = true;
-        this.autoCall(standAt(0, 'STAND_B12'), 'B1', 'AOG', 'ATA32');
-        this.autoCall(standAt(1, 'STAND_D18'), 'B2', 'AOG', 'ATA34', 2000);
-        this.autoCall(standAt(2, 'STAND_F45'), 'B1', 'URGENT', 'ATA72', 4500);
-        this.autoCall(standAt(3, 'STAND_105'), 'B2', 'URGENT', 'ATA24', 7000);
+        this.autoCall(pick('B', 0, 0), 'B1', 'AOG', 'ATA32');
+        this.autoCall(pick('D', 0, 1), 'B2', 'AOG', 'ATA34', 2000);
+        this.autoCall(pick('F', 1, 2), 'B1', 'URGENT', 'ATA72', 4500);
+        this.autoCall(far('C', 0, 3), 'B2', 'URGENT', 'ATA24', 7000);
         this.toast('Сценарий «Кадровый дефицит»: 4 инженера на волну вызовов.');
         break;
       }
       case 'series':
-        this.autoCall(standAt(0, 'STAND_B12'), 'B1', 'ROUTINE', 'ATA72');
-        this.autoCall(standAt(1, 'STAND_B14'), 'B1', 'ROUTINE', 'ATA32', 3000);
-        this.autoCall(standAt(2, 'STAND_C21'), 'B2', 'ROUTINE', 'ATA24', 6000);
-        this.autoCall(standAt(3, 'STAND_C25'), 'B2', 'ROUTINE', 'ATA34', 9000);
+        this.autoCall(pick('B', 0, 0), 'B1', 'ROUTINE', 'ATA72');
+        this.autoCall(pick('B', 5, 1), 'B1', 'ROUTINE', 'ATA32', 3000);
+        this.autoCall(pick('C', 0, 2), 'B2', 'ROUTINE', 'ATA24', 6000);
+        this.autoCall(pick('C', 6, 3), 'B2', 'ROUTINE', 'ATA34', 9000);
         this.toast('Сценарий «Серия вызовов»: 4 плановых вызова с реалистичным интервалом.');
         break;
       case 'aog':
-        this.autoCall(standAt(0, 'STAND_C25'), 'B2', 'ROUTINE', 'ATA34');
-        this.autoCall(standAt(1, 'STAND_D18'), 'B1', 'AOG', 'ATA72', 3500);
-        this.autoCall(standAt(2, 'STAND_F45'), 'A', 'AOG', 'ATA49', 7000);
+        this.autoCall(pick('C', 4, 0), 'B2', 'ROUTINE', 'ATA34');
+        this.autoCall(pick('D', 0, 1), 'B1', 'AOG', 'ATA72', 3500);
+        this.autoCall(pick('F', 0, 2), 'A', 'AOG', 'ATA49', 7000);
         this.toast('Сценарий «AOG»: рутинный вызов + срочные AOG сверху.');
         break;
       case 'remote':
-        this.autoCall(standAt(this.activeStands.length - 1, 'STAND_105'), 'B1', 'URGENT', 'ATA32');
-        this.autoCall(standAt(this.activeStands.length - 2, 'STAND_201'), 'B2', 'URGENT', 'ATA24', 3000);
-        this.autoCall(standAt(this.activeStands.length - 3, 'STAND_204'), 'B1', 'ROUTINE', 'ATA32', 6000);
+        this.autoCall(far('B', 0, this.activeStands.length - 1), 'B1', 'URGENT', 'ATA32');
+        this.autoCall(far('F', 0, this.activeStands.length - 2), 'B2', 'URGENT', 'ATA24', 3000);
+        this.autoCall(far('D', 0, this.activeStands.length - 3), 'B1', 'ROUTINE', 'ATA32', 6000);
         this.toast('Сценарий «Удалённые стоянки»: вызовы в дальние зоны.');
         break;
       case 'aogDefect':
-        this.autoCall(standAt(0, 'STAND_D18'), 'B1', 'AOG', 'ATA32');
+        this.autoCall(pick('D', 0, 0), 'B1', 'AOG', 'ATA32');
         this.toast('Сценарий «AOG-дефект»: утечка гидравлики → квалификация B1.');
         break;
       case 'night': {
         // За 5 минут до ночи: вызов уходит днём и дорабатывается ночью — виден переход тарифа
         this.setTimeOfDay(21 + 55 / 60);
-        this.autoCall(standAt(2, 'STAND_C25'), 'B1', 'URGENT', 'ATA32', 1800);
-        this.autoCall(standAt(4, 'STAND_D14'), 'B2', 'URGENT', 'ATA34', 1200);
+        this.autoCall(pick('C', 2, 2), 'B1', 'URGENT', 'ATA32', 1800);
+        this.autoCall(pick('D', 2, 4), 'B2', 'URGENT', 'ATA34', 1200);
         this.toast('Сценарий «Наступление ночи»: на часах 21:55. В 22:00 ночь включится сама: скорости ниже, работы дольше, оплата ×1.2.', 7000);
         break;
       }
       case 'snow':
         this.applyWeather('BLIZZARD');
         this.scenarioWeather = true;
-        this.autoCall(standAt(0, 'STAND_C21'), 'B2', 'URGENT', 'ATA24');
-        this.autoCall(standAt(1, 'STAND_E38'), 'B1', 'URGENT', 'ATA32', 3000);
+        this.autoCall(pick('C', 0, 0), 'B2', 'URGENT', 'ATA24');
+        this.autoCall(pick('E', 1, 1), 'B1', 'URGENT', 'ATA32', 3000);
         this.toast('Сценарий «Снегопад»: скорость пешком 3.5 км/ч, авто 12 км/ч. ETA вызовов выросли.');
         break;
       case 'slaBreach':
-        this.autoCall(standAt(this.activeStands.length - 1, 'STAND_D24'), 'B2', 'AOG', 'ATA24');
+        this.autoCall(far('F', 0, this.activeStands.length - 1), 'B2', 'AOG', 'ATA24');
         this.toast('CRITICAL_SLA_ALERT: вызов на удаленную стоянку, превышение SLA!');
         break;
       case 'reset':

@@ -6,6 +6,9 @@ import { openStore } from './store.mjs';
 import { createApp } from './app.mjs';
 import { ShiftEngine } from '../src/engine/ShiftEngine';
 import { resetWeatherOverrides } from '../src/services/dijkstra';
+import { SVO_STAND_GROUPS } from '../src/constants';
+const S1 = SVO_STAND_GROUPS.B[0];
+const S1_LABEL = S1.replace('STAND_', '');
 import { parseMetarWeather } from '../src/core/weather';
 
 const mulberry = (seed) => () => {
@@ -16,7 +19,7 @@ const mulberry = (seed) => () => {
 };
 
 const call = (id, over = {}) => ({
-  id, standId: 'STAND_B12', standLabel: 'Стоянка B12', aircraftType: 'Airbus A320neo', categoryCode: 'B1',
+  id, standId: S1, standLabel: `Стоянка ${S1_LABEL}`, aircraftType: 'Airbus A320neo', categoryCode: 'B1',
   categoryLabel: 'ОТО', priority: 'URGENT', status: 'QUEUED', crew: [], arrivedCount: 0, maxEtaMinutes: 12,
   slaLimitMinutes: 15, withinSla: true, createdAt: '', elapsedQueueSec: 0, elapsedWorkSec: 0, targetWorkSec: 40,
   requiredCrew: [{ categoryCode: 'B1', count: 1 }], ...over

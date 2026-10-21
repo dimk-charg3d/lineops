@@ -21,7 +21,7 @@
 
 import { canServe } from '../core/qualification';
 import { Worker, Stand, CategoryCode, TaskCrewMember, Category, WorkerStatus, AirportConnection, AirportElement, Facility } from '../types/index';
-import { SVO_NODES, SVO_EDGES, SVO_FACILITIES, REAL_SVO_FACILITIES, SVO_STANDS, TECHNICIAN_NAMES } from '../constants/index';
+import { SVO_NODES, SVO_EDGES, SVO_FACILITIES, REAL_SVO_FACILITIES, SVO_STANDS, SVO_RUNWAY_MID_Y, TECHNICIAN_NAMES } from '../constants/index';
 import { computeCustomAirfieldRoute, calculateModularWorkerEta } from './airfieldGraph';
 import { getParkingsWithVehicles, VEHICLE_BOARDING_MIN } from './vehiclePool';
 import type { VehicleKind } from '../types';
@@ -150,6 +150,12 @@ const GRAPH_VERTEX_IDS: string[] = [];
 const GRAPH_INDEX: Record<string, number> = {};
 const GRAPH_ADJ: { to: number; distance: number; isTunnel: boolean }[][] = [];
 const TUNNEL_EDGE: Set<string> = new Set();
+/** Ребро по паре вершин (в обе стороны): поиск по списку на сотне стоянок и сотнях рёбер был бы медленным */
+const EDGE_BY_PAIR = new Map<string, (typeof SVO_EDGES)[number]>();
+const pairKey = (a: string, b: string) => `${a}|${b}`;
+SVO_EDGES.forEach(e => { EDGE_BY_PAIR.set(pairKey(e.from, e.to), e); EDGE_BY_PAIR.set(pairKey(e.to, e.from), e); });
+/** Вершины, лежащие на дорогах (концы рёбер) */
+const ROAD_NODE_IDS: string[] = [...new Set(SVO_EDGES.flatMap(e => [e.from, e.to]))];
 
 // Coordinates for an id that may be a node or a facility
 const coordFor = (id: string): { x: number; y: number } => {
@@ -238,10 +244,13 @@ const N = GRAPH_VERTEX_IDS.length;
 // ALL_PAIRS_NEXT[s][t]  = predecessor index of t on the shortest path from s
 const ALL_PAIRS_DIST: number[][] = new Array(N);
 const ALL_PAIRS_NEXT: number[][] = new Array(N);
+// ALL_PAIRS_TUN[s][t] = 1, если кратчайший путь s → t проходит тоннель (без обхода пути)
+const ALL_PAIRS_TUN: Uint8Array[] = new Array(N);
 
 for (let s = 0; s < N; s++) {
   const dist = new Array<number>(N).fill(Infinity);
   const next = new Array<number>(N).fill(-1);
+  const tun = new Uint8Array(N);
   dist[s] = 0;
   const heap = new MinHeap(i => dist[i]);
   heap.push(s);
@@ -253,12 +262,14 @@ for (let s = 0; s < N; s++) {
       if (alt < dist[e.to]) {
         dist[e.to] = alt;
         next[e.to] = u;
+        tun[e.to] = tun[u] | (e.isTunnel ? 1 : 0);
         heap.push(e.to);
       }
     }
   }
   ALL_PAIRS_DIST[s] = dist;
   ALL_PAIRS_NEXT[s] = next;
+  ALL_PAIRS_TUN[s] = tun;
 }
 
 // 1. Find the closest endpoint of a real road edge. Choosing arbitrary nearby
@@ -266,13 +277,8 @@ for (let s = 0; s < N; s++) {
 export function getClosestNodeId(pctX: number, pctY: number): string {
   let minDistanceSq = Infinity;
   let closestId = GRAPH_VERTEX_IDS[0] || SVO_NODES[0].id;
-  const roadNodeIds = new Set<string>();
-  SVO_EDGES.forEach(edge => {
-    roadNodeIds.add(edge.from);
-    roadNodeIds.add(edge.to);
-  });
 
-  for (const id of roadNodeIds) {
+  for (const id of ROAD_NODE_IDS) {
     const coord = NODE_COORD[id];
     if (coord) {
       const dx = coord.x - pctX;
@@ -294,40 +300,32 @@ const resolveVertexIndex = (id: string): number => {
   return GRAPH_INDEX[getClosestNodeId(coordFor(id).x, coordFor(id).y)];
 };
 
-// Internal: O(1) distance + O(path length) tunnel detection + node path strictly along SVO_EDGES
+// Расстояние и признак тоннеля — из таблиц, за O(1). Цепочка вершин пути нужна только
+// тому, кому нужны путевые точки, и строится по первому обращению: расчёт готовности перрона
+// и подбор бригады спрашивают расстояния тысячи раз и путей не просят.
 export const routeBetween = (startNodeId: string, endId: string) => {
   const s = resolveVertexIndex(startNodeId);
   const t = resolveVertexIndex(endId);
-  const nodePath: string[] = [GRAPH_VERTEX_IDS[t]];
-  let distanceMeters = 0;
-  let hasTunnel = false;
-
-  let cur = t;
-  while (cur !== s) {
-    const pred = ALL_PAIRS_NEXT[s][cur];
-    if (pred === -1) {
-      distanceMeters = Infinity;
-      break;
+  const d = ALL_PAIRS_DIST[s][t];
+  let cached: string[] | null = null;
+  return {
+    distanceMeters: Number.isFinite(d) ? d : Infinity,
+    hasTunnel: Number.isFinite(d) && ALL_PAIRS_TUN[s][t] === 1,
+    get nodePath(): string[] {
+      if (!cached) {
+        const path: string[] = [GRAPH_VERTEX_IDS[t]];
+        let cur = t;
+        while (cur !== s) {
+          const pred = ALL_PAIRS_NEXT[s][cur];
+          if (pred === -1) break;
+          path.push(GRAPH_VERTEX_IDS[pred]);
+          cur = pred;
+        }
+        cached = path.reverse();
+      }
+      return cached;
     }
-    if (TUNNEL_EDGE.has(`${pred}|${cur}`)) hasTunnel = true;
-    nodePath.push(GRAPH_VERTEX_IDS[pred]);
-    cur = pred;
-  }
-
-  nodePath.reverse();
-
-  if (distanceMeters !== Infinity) {
-    let acc = 0;
-    for (let i = 0; i < nodePath.length - 1; i++) {
-      const edge = SVO_EDGES.find(
-        e => (e.from === nodePath[i] && e.to === nodePath[i + 1]) || (e.from === nodePath[i + 1] && e.to === nodePath[i])
-      );
-      acc += edge ? edge.distance : 300;
-    }
-    distanceMeters = acc;
-  }
-
-  return { nodePath, distanceMeters, hasTunnel };
+  };
 };
 
 // ============================================================================
@@ -354,27 +352,68 @@ interface GraphAttach {
   isTunnel: boolean;
 }
 
+// Рёбра в метрах и сетка по ним: на сотне стоянок и сотнях рёбер перебор всех рёбер
+// при каждом запросе (а их тысячи на один расчёт готовности) занимал секунды.
+interface EdgeGeo { edge: (typeof SVO_EDGES)[number]; ax: number; ay: number; bx: number; by: number; len2: number }
+const EDGE_GEO: EdgeGeo[] = [];
+const GRID_CELL_M = 150;
+const EDGE_GRID = new Map<number, EdgeGeo[]>();
+const cellKey = (cx: number, cy: number) => cx * 4096 + cy;
+for (const e of SVO_EDGES) {
+  const a = NODE_COORD[e.from];
+  const b = NODE_COORD[e.to];
+  if (!a || !b) continue;
+  const g: EdgeGeo = { edge: e, ax: a.x * M_PER_PCT_X, ay: a.y * M_PER_PCT_Y, bx: b.x * M_PER_PCT_X, by: b.y * M_PER_PCT_Y, len2: 0 };
+  g.len2 = (g.bx - g.ax) ** 2 + (g.by - g.ay) ** 2;
+  EDGE_GEO.push(g);
+  const x0 = Math.floor(Math.min(g.ax, g.bx) / GRID_CELL_M), x1 = Math.floor(Math.max(g.ax, g.bx) / GRID_CELL_M);
+  const y0 = Math.floor(Math.min(g.ay, g.by) / GRID_CELL_M), y1 = Math.floor(Math.max(g.ay, g.by) / GRID_CELL_M);
+  for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) {
+    const k = cellKey(cx, cy);
+    (EDGE_GRID.get(k) ?? EDGE_GRID.set(k, []).get(k)!).push(g);
+  }
+}
+const ATTACH_CACHE = new Map<string, GraphAttach | null>();
+const ATTACH_CACHE_MAX = 30000;
+
 function attachToSvoGraph(p: { x: number; y: number }): GraphAttach | null {
+  const ck = `${p.x.toFixed(3)}|${p.y.toFixed(3)}`;
+  if (ATTACH_CACHE.has(ck)) return ATTACH_CACHE.get(ck)!;
+  const px = p.x * M_PER_PCT_X, py = p.y * M_PER_PCT_Y;
+  const cx0 = Math.floor(px / GRID_CELL_M), cy0 = Math.floor(py / GRID_CELL_M);
   let best: GraphAttach | null = null;
-  for (const e of SVO_EDGES) {
+  const seen = new Set<EdgeGeo>();
+  const visit = (g: EdgeGeo) => {
+    if (seen.has(g)) return;
+    seen.add(g);
+    // Проекция в метрах: у карты разный масштаб по осям
+    const t = g.len2 > 0 ? Math.max(0, Math.min(1, ((px - g.ax) * (g.bx - g.ax) + (py - g.ay) * (g.by - g.ay)) / g.len2)) : 0;
+    const off = Math.hypot(px - (g.ax + t * (g.bx - g.ax)), py - (g.ay + t * (g.by - g.ay)));
+    if (best && off >= best.offMeters) return;
+    const e = g.edge;
     const a = NODE_COORD[e.from];
     const b = NODE_COORD[e.to];
-    if (!a || !b) continue;
-    // Проекция в метрах: у карты разный масштаб по осям
-    const ax = a.x * M_PER_PCT_X, ay = a.y * M_PER_PCT_Y;
-    const bx = b.x * M_PER_PCT_X, by = b.y * M_PER_PCT_Y;
-    const px = p.x * M_PER_PCT_X, py = p.y * M_PER_PCT_Y;
-    const len2 = (bx - ax) ** 2 + (by - ay) ** 2;
-    const t = len2 > 0 ? Math.max(0, Math.min(1, ((px - ax) * (bx - ax) + (py - ay) * (by - ay)) / len2)) : 0;
-    const off = Math.hypot(px - (ax + t * (bx - ax)), py - (ay + t * (by - ay)));
-    if (best && off >= best.offMeters) continue;
     best = {
       proj: { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) },
       offMeters: off,
       ends: [{ id: e.from, meters: e.distance * t }, { id: e.to, meters: e.distance * (1 - t) }],
       isTunnel: e.type === 'TUNNEL'
     };
+  };
+  // Кольца ячеек от точки наружу; остановка, когда ближайшее найденное ребро ближе любой следующей ячейки
+  const maxRing = 60;
+  for (let r = 0; r <= maxRing; r++) {
+    for (let dx = -r; dx <= r; dx++) {
+      for (let dy = -r; dy <= r; dy++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+        const list = EDGE_GRID.get(cellKey(cx0 + dx, cy0 + dy));
+        if (list) for (const g of list) visit(g);
+      }
+    }
+    if (best && (best as GraphAttach).offMeters <= r * GRID_CELL_M) break;
   }
+  if (ATTACH_CACHE.size >= ATTACH_CACHE_MAX) ATTACH_CACHE.clear();
+  ATTACH_CACHE.set(ck, best);
   return best;
 }
 
@@ -401,7 +440,7 @@ export function routeFromPoint(p: { x: number; y: number }, targetId: string): P
   const att = attachToSvoGraph(p);
   if (!att) {
     const r = routeBetween(getClosestNodeId(p.x, p.y), targetId);
-    return { ...r, waypoints: getWaypointsForNodePath(p, r.nodePath) };
+    return { distanceMeters: r.distanceMeters, hasTunnel: r.hasTunnel, nodePath: r.nodePath, waypoints: getWaypointsForNodePath(p, r.nodePath) };
   }
   let best: { r: ReturnType<typeof routeBetween>; total: number; via: number } | null = null;
   for (const end of att.ends) {
@@ -411,23 +450,31 @@ export function routeFromPoint(p: { x: number; y: number }, targetId: string): P
   }
   if (!best) {
     const r = routeBetween(att.ends[0].id, targetId);
-    return { ...r, waypoints: getWaypointsForNodePath(p, r.nodePath) };
+    return { distanceMeters: r.distanceMeters, hasTunnel: r.hasTunnel, nodePath: r.nodePath, waypoints: getWaypointsForNodePath(p, r.nodePath) };
   }
-  const lead: { x: number; y: number }[] = [p];
-  if (att.offMeters > 1) lead.push(att.proj);
-  const points = [...lead];
-  for (const id of best.r.nodePath) {
-    const c = NODE_COORD[id];
-    if (!c) continue;
-    const last = points[points.length - 1];
-    if (Math.hypot(c.x - last.x, c.y - last.y) > 0.01) points.push({ x: c.x, y: c.y });
-  }
-  if (points.length === 1) points.push({ x: p.x + 0.001, y: p.y + 0.001 });
+  const chosen = best;
+  let pointsCache: { x: number; y: number }[] | null = null;
   return {
-    nodePath: best.r.nodePath,
-    distanceMeters: best.total + att.offMeters,
-    hasTunnel: best.r.hasTunnel || (att.isTunnel && best.via > 1),
-    waypoints: points
+    distanceMeters: chosen.total + att.offMeters,
+    hasTunnel: chosen.r.hasTunnel || (att.isTunnel && chosen.via > 1),
+    get nodePath(): string[] { return chosen.r.nodePath; },
+    // Путевые точки строятся по первому обращению (см. routeBetween)
+    get waypoints(): { x: number; y: number }[] {
+      if (!pointsCache) {
+        const lead: { x: number; y: number }[] = [p];
+        if (att.offMeters > 1) lead.push(att.proj);
+        const points = [...lead];
+        for (const id of chosen.r.nodePath) {
+          const c = NODE_COORD[id];
+          if (!c) continue;
+          const last = points[points.length - 1];
+          if (Math.hypot(c.x - last.x, c.y - last.y) > 0.01) points.push({ x: c.x, y: c.y });
+        }
+        if (points.length === 1) points.push({ x: p.x + 0.001, y: p.y + 0.001 });
+        pointsCache = points;
+      }
+      return pointsCache;
+    }
   };
 }
 
@@ -449,9 +496,7 @@ function joinWaypoints(a: { x: number; y: number }[], b: { x: number; y: number 
 // Real-world length (meters) of a single road graph edge between two node ids.
 export function edgeDistanceMeters(nodeIdA: string, nodeIdB: string): number {
   if (nodeIdA === nodeIdB) return 0;
-  const edge = SVO_EDGES.find(
-    e => (e.from === nodeIdA && e.to === nodeIdB) || (e.from === nodeIdB && e.to === nodeIdA)
-  );
+  const edge = EDGE_BY_PAIR.get(pairKey(nodeIdA, nodeIdB));
   if (edge) return edge.distance;
   const a = NODE_COORD[nodeIdA] || { x: 0, y: 0 };
   const b = NODE_COORD[nodeIdB] || { x: 0, y: 0 };
@@ -570,7 +615,6 @@ export function calculateWorkerToStandEta(
   const travelMinutes = distanceMeters / speedMetersPerMin;
   const etaMinutes = Math.max(0.2, Math.round((travelMinutes + penaltyMinutes) * 10) / 10);
 
-  const waypoints = direct.waypoints;
   const baseObj = SVO_FACILITIES.find(f => f.id === worker.baseId);
 
   // Пеший сотрудник: сравниваем «пешком напрямую» и «пешком до автопарка →
@@ -580,7 +624,7 @@ export function calculateWorkerToStandEta(
   // пересаживается (машина ждёт его там).
   const hasRequired = !!requiredVehicle && !!worker.borrowedVehicleFrom && worker.borrowedVehicleKind === requiredVehicle;
   if (!isVehicle || (requiredVehicle && !hasRequired)) {
-    let best: { eta: number; dist: number; waypoints: { x: number; y: number }[]; label: string; parkingId: string } | null = null;
+    let best: { eta: number; dist: number; waypoints: () => { x: number; y: number }[]; label: string; parkingId: string } | null = null;
     const walkMpm = (weatherSpeeds.pedestrianKmH * 1000) / 60;
     for (const p of getParkingsWithVehicles(requiredVehicle)) {
       if (GRAPH_INDEX[p.id] === undefined) continue;
@@ -596,7 +640,7 @@ export function calculateWorkerToStandEta(
         best = {
           eta,
           dist: leg1.distanceMeters + leg2.distanceMeters,
-          waypoints: joinWaypoints(leg1.waypoints, getWaypointsForNodePath(NODE_COORD[p.id], leg2.nodePath).slice(1)),
+          waypoints: () => joinWaypoints(leg1.waypoints, getWaypointsForNodePath(NODE_COORD[p.id], leg2.nodePath).slice(1)),
           label: p.label,
           parkingId: p.id
         };
@@ -605,6 +649,7 @@ export function calculateWorkerToStandEta(
     const viaEta = best ? Math.max(0.2, Math.round(best.eta * 10) / 10) : Infinity;
     if (best && (requiredVehicle || viaEta < etaMinutes)) {
       const vKindLabel = requiredVehicle && VEHICLE_KIND_LABELS[requiredVehicle] ? ` (${VEHICLE_KIND_LABELS[requiredVehicle]})` : '';
+      const waypointsFn = best.waypoints;
       return {
         workerId: worker.id,
         workerName: worker.name,
@@ -616,7 +661,8 @@ export function calculateWorkerToStandEta(
         viaParkingId: best.parkingId,
         borrowedVehicleKind: requiredVehicle,
         etaMinutes: viaEta,
-        waypoints: best.waypoints
+        // Путевые точки — по первому обращению: расчёт готовности перрона их не читает
+        get waypoints() { return waypointsFn(); }
       };
     }
   }
@@ -630,7 +676,7 @@ export function calculateWorkerToStandEta(
     vehicle: worker.vehicle,
     vehicleLabel: isVehicle ? (hasTunnel ? 'Шаттл тоннеля' : 'Спецавтомобиль') : 'Пешком',
     etaMinutes,
-    waypoints
+    get waypoints() { return direct.waypoints; }
   };
 }
 
@@ -799,15 +845,6 @@ export function findNaiveNearestWorkerOfCategory(
   return bestMember;
 }
 
-// Duty posts per base: stationary workers stand guard at the stands of their zone,
-// so even the far apron corners (St-101/102/105, St-201/204, F45, E38) never empty out.
-const BASE_POSTS: Record<string, string[]> = {
-  'PTO_1': ['STAND_B10', 'STAND_B12', 'STAND_B14', 'STAND_C21', 'STAND_C25', 'STAND_C27'],
-  'AK_4': ['STAND_101', 'STAND_102', 'STAND_105'],
-  'PTO_2': ['STAND_D12', 'STAND_D14', 'STAND_D18', 'STAND_D24', 'STAND_E38', 'STAND_F45'],
-  'AK_1': ['STAND_201', 'STAND_204', 'STAND_F45']
-};
-
 /**
  * Обход сектора: следующая точка — одна из ближайших к тому месту, где сотрудник
  * сейчас стоит, маршрут — строго по дорогам от его текущего ребра. Сотрудник,
@@ -823,18 +860,13 @@ export function getSvoPatrolWaypoints(start: { x: number; y: number }, baseId: s
   return routeFromPoint(start, targetId).waypoints;
 }
 
-const NORTH_BASE_IDS = new Set(['PTO_1', 'PARKING_1', 'AK_4']);
-const SOUTH_BASE_IDS = new Set(['PTO_2', 'PARKING_2', 'AK_1']);
+// ВПП лежат между комплексами: север — комплекс B/C и ангары, юг — D/E/F
+const NORTH_BASE_IDS = new Set(['PTO_1', 'PARKING_1', 'AK_4', 'AK_1']);
+const SOUTH_BASE_IDS = new Set(['PTO_2', 'PARKING_2']);
 
-const NORTH_PATROL_TARGETS = [
-  'STAND_B10', 'STAND_B12', 'STAND_B14', 'STAND_C21', 'STAND_C25', 'STAND_C27',
-  'STAND_101', 'STAND_102', 'STAND_105', 'WAY_AK4', 'WAY_N_WEST', 'WAY_N_MID', 'WAY_N_EAST'
-];
-
-const SOUTH_PATROL_TARGETS = [
-  'STAND_D12', 'STAND_D14', 'STAND_D18', 'STAND_D24', 'STAND_E38', 'STAND_F45',
-  'STAND_201', 'STAND_204', 'WAY_S_WEST', 'WAY_S_MID', 'WAY_S_EAST', 'WAY_AK1'
-];
+/** Точки обхода сектора — стоянки своей половины перрона */
+const NORTH_PATROL_TARGETS = SVO_NODES.filter(n => n.type === 'STAND' && n.y < SVO_RUNWAY_MID_Y).map(n => n.id);
+const SOUTH_PATROL_TARGETS = SVO_NODES.filter(n => n.type === 'STAND' && n.y >= SVO_RUNWAY_MID_Y).map(n => n.id);
 
 /** Сколько ближайших точек обхода рассматривается как следующая */
 const PATROL_NEIGHBOURS = 3;

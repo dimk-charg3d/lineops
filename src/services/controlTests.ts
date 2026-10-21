@@ -20,7 +20,7 @@
 
 import { computeDispatchPlan, DispatcherOutput } from '../core/dispatcher';
 import { CategoryCode, OtoTask, Stand, TaskPriority, Worker, DispatchStat } from '../types/index';
-import { SVO_STANDS, DEFECT_TYPES, SVO_FACILITIES } from '../constants/index';
+import { SVO_STANDS, DEFECT_TYPES, SVO_FACILITIES, SVO_STAND_GROUPS } from '../constants/index';
 import {
   calculateWorkerToStandEta,
   findNaiveNearestWorkerOfCategory,
@@ -29,7 +29,7 @@ import {
   getWeatherSpeeds
 } from './dijkstra';
 import { spawnAirfieldShift } from './shiftSpawner';
-import { canServe, AIRCRAFT_TYPES_BY_GROUP, type AircraftRating } from '../core/qualification';
+import { canServe, aircraftGroupOf, AIRCRAFT_TYPES_BY_GROUP, type AircraftRating } from '../core/qualification';
 import { getVehiclePool, snapshotVehiclePool, restoreVehiclePool, configureVehiclePool } from './vehiclePool';
 import { runAlgorithmBenchmark, AlgorithmBenchmarkResult } from './algorithmBenchmark';
 
@@ -102,6 +102,22 @@ export interface ControlTestReport {
 
 const SEED = 20260930;
 const standById = new Map<string, Stand>(SVO_STANDS.map(s => [s.id, s]));
+
+/** Стоянка у терминала: i-я от здания (север — B, C; юг — D, E, F) */
+const grp = (g: string, i: number): Stand => {
+  const ids = SVO_STAND_GROUPS[g];
+  return standById.get(ids[((i % ids.length) + ids.length) % ids.length])!;
+};
+/** Одна из самых дальних от здания стоянок терминала */
+const far = (g: string, k = 0): Stand => {
+  const ids = SVO_STAND_GROUPS[g];
+  return standById.get(ids[Math.max(0, ids.length - 1 - k)])!;
+};
+/** k-я широкофюзеляжная стоянка терминала (по типу борта на ней) */
+const wide = (g: string, k = 0): Stand => {
+  const list = SVO_STAND_GROUPS[g].map(id => standById.get(id)!).filter(st => aircraftGroupOf(st.aircraftType) === 'WIDE');
+  return list[k % list.length];
+};
 const eta = (w: Worker, s: Stand) => calculateWorkerToStandEta(w, s);
 const naive = (cat: CategoryCode, s: Stand, ws: Worker[], busy?: Set<string>) =>
   findNaiveNearestWorkerOfCategory(cat, s, ws, busy || new Set(), eta);
@@ -250,7 +266,7 @@ const qualificationOk = (t: OtoTask): boolean => {
 
 function scenarioSingleCalls(): ControlScenarioResult {
   const sc = new ScenarioRun('single', 'Одиночные вызовы: все стоянки × B1/B2/A',
-    'Полная смена (22 B1, 12 B2, 6 A, 20 машин). По одному вызову на каждую из 17 стоянок для каждой квалификации — 51 независимый расчет.');
+    `Полная смена (22 B1, 12 B2, 6 A, 20 машин). По одному вызову на каждую из ${SVO_STANDS.length} стоянок для каждой квалификации — ${SVO_STANDS.length * 3} независимых расчётов.`);
   let qualBad = 0;
   let total = 0;
   for (const cat of ['B1', 'B2', 'A'] as CategoryCode[]) {
@@ -285,14 +301,14 @@ function scenarioRelocated(rand: () => number): ControlScenarioResult {
 function scenarioSeries(): ControlScenarioResult {
   const sc = new ScenarioRun('series', 'Несколько вызовов подряд',
     'Шесть вызовов поступают друг за другом; после каждого система пересчитывает план с учетом уже занятых сотрудников.');
-  const seq: [string, CategoryCode, TaskPriority][] = [
-    ['STAND_B12', 'B1', 'ROUTINE'], ['STAND_B14', 'B1', 'URGENT'], ['STAND_C21', 'B2', 'ROUTINE'],
-    ['STAND_C25', 'B2', 'URGENT'], ['STAND_D14', 'A', 'ROUTINE'], ['STAND_D18', 'B1', 'AOG']
+  const seq: [Stand, CategoryCode, TaskPriority][] = [
+    [grp('B', 0), 'B1', 'ROUTINE'], [grp('B', 3), 'B1', 'URGENT'], [grp('C', 0), 'B2', 'ROUTINE'],
+    [grp('C', 4), 'B2', 'URGENT'], [grp('D', 1), 'A', 'ROUTINE'], [grp('D', 0), 'B1', 'AOG']
   ];
   let tasks: OtoTask[] = [];
   let workers = shift();
-  for (const [sid, cat, prio] of seq) {
-    tasks = [...tasks, makeTask(standById.get(sid)!, cat, prio)];
+  for (const [stand, cat, prio] of seq) {
+    tasks = [...tasks, makeTask(stand, cat, prio)];
     ({ tasks, workers } = sc.run(tasks, workers));
   }
   const dispatched = tasks.filter(t => t.status === 'DISPATCHED');
@@ -306,7 +322,7 @@ function scenarioSeries(): ControlScenarioResult {
 function scenarioCrew(): ControlScenarioResult {
   const sc = new ScenarioRun('crew', 'Регламентная бригада ATA 72 (2×B1 + A)',
     'Дефект двигателя требует бригаду из трех человек. Заявка отправляется только полным составом, ETA бригады — по последнему прибывающему.');
-  const { tasks } = sc.run([makeTask(standById.get('STAND_D24')!, 'B1', 'AOG', 'ATA72')], shift());
+  const { tasks } = sc.run([makeTask(grp('D', 3), 'B1', 'AOG', 'ATA72')], shift());
   const t = tasks[0];
   const ok = t.status === 'DISPATCHED' && qualificationOk(t);
   sc.check('Бригада собрана полностью и по квалификации', ok, ok ? t.crew.map(m => `${m.workerName} (${m.categoryCode}, ${m.etaMinutes} мин)`).join(' + ') : `статус ${t.status}`);
@@ -317,7 +333,7 @@ function scenarioCrew(): ControlScenarioResult {
 function scenarioDeficit(): ControlScenarioResult {
   const sc = new ScenarioRun('deficit', 'Кадровый дефицит',
     'В смене 3 B1, 1 B2, 0 A. Одновременно поступают три вызова по авионике (B2).');
-  const tasks = ['STAND_C21', 'STAND_D18', 'STAND_E38'].map(id => makeTask(standById.get(id)!, 'B2', 'URGENT', 'ATA24'));
+  const tasks = [grp('C', 0), grp('D', 0), grp('E', 0)].map(st => makeTask(st, 'B2', 'URGENT', 'ATA24'));
   const res = sc.run(tasks, shift(3, 1, 0, 2));
   const dispatched = res.tasks.filter(t => t.status === 'DISPATCHED');
   const waiting = res.tasks.filter(t => t.status === 'QUEUED');
@@ -330,8 +346,8 @@ function scenarioDeficit(): ControlScenarioResult {
 function scenarioAogPriority(): ControlScenarioResult {
   const sc = new ScenarioRun('aog', 'AOG получает дефицитного специалиста',
     'В смене один B1. Одновременно плановый вызов на ближней стоянке и AOG на дальней.');
-  const routine = makeTask(standById.get('STAND_B12')!, 'B1', 'ROUTINE', 'ATA32');
-  const aog = makeTask(standById.get('STAND_D24')!, 'B1', 'AOG', 'ATA32');
+  const routine = makeTask(grp('B', 0), 'B1', 'ROUTINE', 'ATA32');
+  const aog = makeTask(grp('D', 3), 'B1', 'AOG', 'ATA32');
   const res = sc.run([routine, aog], shift(1, 0, 0, 0));
   const aogOut = res.tasks.find(t => t.id === aog.id)!;
   const routineOut = res.tasks.find(t => t.id === routine.id)!;
@@ -343,7 +359,7 @@ function scenarioAogPriority(): ControlScenarioResult {
 function scenarioSnow(): ControlScenarioResult {
   const sc = new ScenarioRun('snow', 'Внештатные условия: снегопад',
     'Скорость пешком 3.5 км/ч, спецавтомобиля 12 км/ч. Сравнение ETA с ясной погодой на тех же вызовах.');
-  const stands = ['STAND_B10', 'STAND_C27', 'STAND_D12', 'STAND_E38', 'STAND_201', 'STAND_102'].map(id => standById.get(id)!);
+  const stands = [grp('B', 1), grp('C', 6), grp('D', 2), grp('E', 2), far('B', 2), far('B', 0)];
   const clearEtas = stands.map(s => plan([makeTask(s, 'B1', 'URGENT')], shift()).out);
   const clear = clearEtas.map(o => Object.values(o.dispatchedTasks)[0]?.maxEtaMinutes ?? 0);
   applyWeatherOverrides(3.5, 12.0);
@@ -362,9 +378,10 @@ function scenarioSnow(): ControlScenarioResult {
 
 function scenarioSlaBreach(): ControlScenarioResult {
   const sc = new ScenarioRun('sla', 'Нет кандидата в пределах 15 минут',
-    'Единственный свободный B2 — пеший, в дальнем южном ангаре; вызов на северную стоянку St-102. Машин нет.');
-  const workers = shift(0, 1, 0, 0).map(w => ({ ...w, x: 82, y: 88, status: 'FREE_STATIONARY' as const, pathWaypoints: undefined, vehicle: 'WALK' as const }));
-  const res = sc.run([makeTask(standById.get('STAND_102')!, 'B2', 'AOG', 'ATA24')], workers);
+    'Единственный свободный B2 — пеший, на дальней южной стоянке; вызов на северную стоянку по ту сторону ВПП. Машин нет.');
+  const home = far('F', 0);
+  const workers = shift(0, 1, 0, 0).map(w => ({ ...w, x: home.x, y: home.y, status: 'FREE_STATIONARY' as const, pathWaypoints: undefined, vehicle: 'WALK' as const }));
+  const res = sc.run([makeTask(far('B', 0), 'B2', 'AOG', 'ATA24')], workers);
   const t = res.tasks[0];
   const stat = sc.stats[0];
   sc.check('Система предлагает быстрейшего и помечает нарушение регламента', t.status === 'DISPATCHED' && t.maxEtaMinutes > 15 && stat?.within15 === false,
@@ -374,10 +391,10 @@ function scenarioSlaBreach(): ControlScenarioResult {
 
 function scenarioVehicles(): ControlScenarioResult {
   const sc = new ScenarioRun('vehicles', 'Спецтранспорт с автопарка',
-    'Пеший B1 у ПТО-2; вызов на дальнюю стоянку St-204. Сравниваются варианты «пешком» и «до автопарка → на машине». Затем пул исчерпывается.');
+    'Пеший B1 у ПТО-2; вызов на дальнюю стоянку южного комплекса. Сравниваются варианты «пешком» и «до автопарка → на машине». Затем пул исчерпывается.');
   const p2 = SVO_FACILITIES.find(f => f.id === 'PTO_2')!;
   const base = shift(1, 0, 0, 0).map(w => ({ ...w, x: p2.x, y: p2.y, status: 'FREE_STATIONARY' as const, pathWaypoints: undefined, vehicle: 'WALK' as const }));
-  const stand = standById.get('STAND_204')!;
+  const stand = far('F', 0);
   configureVehiclePool([], 0);
   const walkEta = eta(base[0], stand).etaMinutes;
   configureVehiclePool(SVO_FACILITIES.filter(f => f.type === 'PARKING').map(f => ({ id: f.id, label: f.code, x: f.x, y: f.y })), 2);
@@ -554,7 +571,7 @@ const placeAt = (w: Worker, stand: Stand): Worker =>
 function scenarioRatingNearestDenied(id: string, name: string, description: string, nearestRatings: AircraftRating[]): ControlScenarioResult {
   const sc = new ScenarioRun(id, name, description);
   sc.withRatings = true;
-  const stand = standById.get('STAND_D24')!; // Airbus A350-900: широкофюзеляжный
+  const stand = wide('D', 0); // широкофюзеляжный борт
   const workers = ratedShift();
   const b1 = workers.filter(w => w.categoryCode === 'B1');
   const qualified = b1[0];
@@ -600,8 +617,8 @@ function scenarioRatingOnlyOne(): ControlScenarioResult {
   const only = b1[0];
   const prepared = workers.map(w => (w.id === only.id ? { ...w, ratings: WIDE_VALID } : w));
   const tasks = [
-    makeTask(standById.get('STAND_D24')!, 'B1', 'URGENT'),
-    makeTask(standById.get('STAND_D18')!, 'B1', 'URGENT')
+    makeTask(wide('D', 0), 'B1', 'URGENT'),
+    makeTask(wide('D', 1), 'B1', 'URGENT')
   ];
   const res = sc.run(tasks, prepared);
   const dispatched = res.tasks.filter(t => t.status === 'DISPATCHED');
@@ -616,7 +633,7 @@ function scenarioRatingOnlyOne(): ControlScenarioResult {
 /** Типовая смена с демо-допусками: сколько «бумажных» выборов оказываются недопустимыми на самом деле */
 function scenarioRatingFullShift(): ControlScenarioResult {
   const sc = new ScenarioRun('rating-shift', 'Допуски в типовой смене: все стоянки × B1/B2/A',
-    'Полная смена с демо-допусками (у части сотрудников нет допуска на широкофюзеляжные и SSJ, у части просрочена отметка). По вызову на каждую из 17 стоянок для каждой квалификации — 51 независимый расчет.');
+    `Полная смена с демо-допусками (у части сотрудников нет допуска на широкофюзеляжные и SSJ, у части просрочена отметка). По вызову на каждую из ${SVO_STANDS.length} стоянок для каждой квалификации — ${SVO_STANDS.length * 3} независимых расчётов.`);
   sc.withRatings = true;
   let dispatched = 0;
   let admissible = 0;
