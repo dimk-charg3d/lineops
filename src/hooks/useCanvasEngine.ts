@@ -175,6 +175,8 @@ interface ClusterIndexes {
   siteSlotIndex: Map<string, number>;
   /** Плашки с подписями (стоянки, базы), координаты 0..100: маркеры сотрудников не должны их закрывать */
   standPts: LabelBox[];
+  /** Размер значков на густой карте (1 — обычная): зазоры и кольца вокруг плашек уменьшаются вместе с ними */
+  md: number;
 }
 
 /** Плашка объекта на карте: центр и полуразмеры в процентах карты */
@@ -188,7 +190,7 @@ const M_PER_PCT_X = 40;
 const M_PER_PCT_Y = 28;
 
 /** Смещение маркера вправо от направления движения по текущему сегменту маршрута (в процентах карты) */
-export function laneOffsetPct(worker: Pick<Worker, 'pathWaypoints' | 'currentSegmentIndex'>): { x: number; y: number } {
+export function laneOffsetPct(worker: Pick<Worker, 'pathWaypoints' | 'currentSegmentIndex'>, scale = 1): { x: number; y: number } {
   const wp = worker.pathWaypoints;
   const i = worker.currentSegmentIndex ?? 0;
   const a = wp?.[i];
@@ -199,13 +201,14 @@ export function laneOffsetPct(worker: Pick<Worker, 'pathWaypoints' | 'currentSeg
   const len = Math.hypot(dxM, dyM);
   if (len < 1e-6) return { x: 0, y: 0 };
   // Правая сторона по ходу на экране (ось Y вниз): поворот вектора на +90°
-  return { x: (-dyM / len) * LANE_OFFSET_M / M_PER_PCT_X, y: (dxM / len) * LANE_OFFSET_M / M_PER_PCT_Y };
+  const lane = LANE_OFFSET_M * scale;
+  return { x: (-dyM / len) * lane / M_PER_PCT_X, y: (dxM / len) * lane / M_PER_PCT_Y };
 }
 
 /** Насколько опустить группу маркеров, чтобы она встала под плашкой объекта (0 — объект не задет) */
-const dropBelowLabel = (x: number, y: number, boxes: LabelBox[]) => {
+const dropBelowLabel = (x: number, y: number, boxes: LabelBox[], scale = 1) => {
   const box = boxes.find(b => Math.abs(b.x - x) < b.hw && Math.abs(b.y - y) < b.hh);
-  return box ? box.y + box.hh + 2.6 - y : 0;
+  return box ? box.y + box.hh + 2.6 * scale - y : 0;
 };
 
 /** Центры баз в процентах карты: по ним видно, что сотрудник стоит не на своей базе */
@@ -218,7 +221,7 @@ function isParkedAway(w: Worker, bases?: BaseCenters): boolean {
   return !!b && Math.hypot(w.x - b.x, w.y - b.y) > 2;
 }
 
-function buildClusterIndexes(workers: Worker[], standPts: LabelBox[] = [], bases?: BaseCenters): ClusterIndexes {
+function buildClusterIndexes(workers: Worker[], standPts: LabelBox[] = [], bases?: BaseCenters, md = 1): ClusterIndexes {
   const baseGroups = new Map<string, Worker[]>();
   const siteGroups = new Map<string, Worker[]>();
 
@@ -246,7 +249,7 @@ function buildClusterIndexes(workers: Worker[], standPts: LabelBox[] = [], bases
     g.sort((a, b) => a.categoryCode.localeCompare(b.categoryCode) || a.id.localeCompare(b.id));
     g.forEach((w, i) => siteSlotIndex.set(w.id, i));
   }
-  return { baseSlotIndex, siteSlotIndex, standPts };
+  return { baseSlotIndex, siteSlotIndex, standPts, md };
 }
 
 // Положение маркера на карте (проценты): строго по физической позиции, со смещениями раскладки
@@ -255,19 +258,19 @@ function workerClusterPos(worker: Worker, idx: ClusterIndexes) {
   const anchorY = worker.y;
 
   // Стоящие на стоянке (дежурство, работы на борту) рисуются под её плашкой
-  const below = dropBelowLabel(anchorX, anchorY, idx.standPts);
+  const below = dropBelowLabel(anchorX, anchorY, idx.standPts, idx.md);
 
   if (worker.status === 'FREE_STATIONARY') {
-    const s = ringSlot(idx.baseSlotIndex.get(worker.id) ?? 0, 0.95);
+    const s = ringSlot(idx.baseSlotIndex.get(worker.id) ?? 0, 0.95 * idx.md);
     return { x: anchorX + s.x, y: anchorY + s.y + below };
   }
   if (worker.status === 'WORKING_ON_SITE') {
-    const s = ringSlot(idx.siteSlotIndex.get(worker.id) ?? 0, 0.95);
+    const s = ringSlot(idx.siteSlotIndex.get(worker.id) ?? 0, 0.95 * idx.md);
     return { x: anchorX + s.x, y: anchorY + s.y + below };
   }
   // Свободные на обходе идут вдоль дороги, чуть правее её оси
   if (worker.status === 'FREE_PATROLLING') {
-    const lane = laneOffsetPct(worker);
+    const lane = laneOffsetPct(worker, idx.md);
     return { x: anchorX + lane.x, y: anchorY + lane.y };
   }
   return { x: anchorX, y: anchorY };
@@ -682,7 +685,7 @@ export function useCanvasEngine({
     }
 
     // --- Сотрудники: положения со сглаживанием ---
-    const clusterIdx = buildClusterIndexes(workers, standPts, baseCenters);
+    const clusterIdx = buildClusterIndexes(workers, standPts, baseCenters, md);
     const drag = workerDragRef.current?.moved ? workerDragRef.current : null;
     // Постоянная времени ~125 мс: перекрывает интервал обновлений с сервера (150 мс)
     const smoothK = 1 - Math.exp(-dtSec * 8);
@@ -1395,7 +1398,7 @@ export function useCanvasEngine({
 
   /** Сотрудник под курсором — по тем же позициям, что на экране */
   const workerAt = (lx: number, ly: number, radius: number): Worker | null => {
-    const clusterIdx = buildClusterIndexes(workersRef.current, standPts, baseCenters);
+    const clusterIdx = buildClusterIndexes(workersRef.current, standPts, baseCenters, markerDensity(scene.k));
     const r = radius * markerScale(zoomScale) * markerDensity(scene.k);
     for (const worker of workersRef.current) {
       if (worker.status === 'FREE_STATIONARY' && worker.id !== trackedWorkerId && !isParkedAway(worker, baseCenters)) continue;

@@ -864,9 +864,24 @@ export function getSvoPatrolWaypoints(start: { x: number; y: number }, baseId: s
 const NORTH_BASE_IDS = new Set(['PTO_1', 'PARKING_1', 'AK_4', 'AK_1']);
 const SOUTH_BASE_IDS = new Set(['PTO_2', 'PARKING_2']);
 
-/** Точки обхода сектора — стоянки своей половины перрона */
-const NORTH_PATROL_TARGETS = SVO_NODES.filter(n => n.type === 'STAND' && n.y < SVO_RUNWAY_MID_Y).map(n => n.id);
-const SOUTH_PATROL_TARGETS = SVO_NODES.filter(n => n.type === 'STAND' && n.y >= SVO_RUNWAY_MID_Y).map(n => n.id);
+/**
+ * Точки обхода: редкие стоянки своей половины перрона, не ближе PATROL_SPACING_M друг к другу.
+ * Если брать все, «одна из трёх ближайших» — это соседние стоянки в двух шагах, и обход превращается
+ * в топтание на месте; с редкими точками он идёт петлёй вдоль ряда.
+ */
+const PATROL_SPACING_M = 220;
+function patrolPoints(north: boolean): string[] {
+  const chosen: { id: string; x: number; y: number }[] = [];
+  const stands = SVO_NODES.filter(n => n.type === 'STAND' && (n.y < SVO_RUNWAY_MID_Y) === north);
+  for (const n of stands) {
+    if (chosen.every(c => Math.hypot((c.x - n.x) * 40, (c.y - n.y) * 28) >= PATROL_SPACING_M)) chosen.push(n);
+  }
+  return chosen.map(c => c.id);
+}
+const NORTH_PATROL_TARGETS = patrolPoints(true);
+const SOUTH_PATROL_TARGETS = patrolPoints(false);
+/** Точки обхода севера и юга (для проверок) */
+export const SVO_PATROL_TARGETS = { NORTH: NORTH_PATROL_TARGETS, SOUTH: SOUTH_PATROL_TARGETS };
 
 /** Сколько ближайших точек обхода рассматривается как следующая */
 const PATROL_NEIGHBOURS = 3;

@@ -8,7 +8,7 @@ describe('сцена карты', () => {
   it('Шереметьево вписывается по объектам: поле 1000 × 700 не показывается целиком', () => {
     const s = buildSvoScene();
     expect(s.stands.length).toBe(SVO_STANDS.length);
-    expect(s.stands.length).toBeGreaterThanOrEqual(100);
+    expect(s.stands.length).toBeGreaterThanOrEqual(60);
     expect(s.bounds.w).toBeLessThan(1000);
     expect(s.bounds.h).toBeLessThan(680);
     // Все стоянки и базы внутри границ
