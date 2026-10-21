@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { buildCustomScene, buildSvoScene, labelCandidates, placeLabel, rectOf, rectsOverlap, shortAircraft, terminalLabelWidth } from '../mapScene';
 import { DEFAULT_CUSTOM_CONNECTIONS, DEFAULT_CUSTOM_ELEMENTS } from '../../constants';
+import { AIRFIELD_PRESETS } from '../../constants/airfieldPresets';
+import { KATL_CONNECTIONS, KATL_ELEMENTS } from '../../constants/airports/katl';
 
 describe('сцена карты', () => {
   it('Шереметьево вписывается по объектам: поле 1000 × 700 не показывается целиком', () => {
@@ -74,4 +76,31 @@ it('короткие названия типов ВС', () => {
   expect(shortAircraft('Airbus A320-200')).toBe('A320-200');
   expect(shortAircraft('Superjet 100')).toBe('SSJ 100');
   expect(shortAircraft(undefined)).toBe('A320');
+});
+
+describe('плашки стоянок и плотность', () => {
+  it('Шереметьево и готовые схемы рисуются как раньше: множитель 1, высота 34', () => {
+    for (const st of buildSvoScene().stands) expect([st.k, st.h]).toEqual([1, 34]);
+    for (const p of AIRFIELD_PRESETS) {
+      for (const st of buildCustomScene(p.elements, p.connections).stands) expect([st.k, st.h], `${p.id} ${st.label}`).toEqual([1, 34]);
+    }
+  });
+
+  it('Атланта: сотни гейтов вплотную — плашки сжаты пропорционально расстоянию до соседей', () => {
+    const { stands } = buildCustomScene(KATL_ELEMENTS, KATL_CONNECTIONS);
+    expect(stands.length).toBeGreaterThanOrEqual(192);
+    const k = stands[0].k;
+    expect(k).toBeLessThan(0.6);
+    expect(k).toBeGreaterThanOrEqual(0.2);
+    for (const st of stands) {
+      expect(st.k).toBe(k);
+      expect(st.h).toBeCloseTo(34 * k, 6);
+    }
+    // плашки не слипаются: на 198 гейтов — единичные касания у концов улиц
+    let overlaps = 0;
+    for (let i = 0; i < stands.length; i++) for (let j = i + 1; j < stands.length; j++) {
+      if (rectsOverlap(rectOf(stands[i]), rectOf(stands[j]))) overlaps++;
+    }
+    expect(overlaps).toBeLessThanOrEqual(8);
+  });
 });

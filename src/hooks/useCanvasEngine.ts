@@ -958,14 +958,14 @@ export function useCanvasEngine({
 
       ctx.fillStyle = T.standBg;
       ctx.beginPath();
-      ctx.roundRect(r.x, r.y, r.w, r.h, 5);
+      ctx.roundRect(r.x, r.y, r.w, r.h, 5 * s.k);
       ctx.fill();
       if (tint) {
         ctx.fillStyle = `${tint}2e`;
         ctx.fill();
       }
       ctx.strokeStyle = isSelected ? T.selected : tint ?? (isHovered ? T.standBorderHover : T.standBorder);
-      ctx.lineWidth = isSelected ? 2.6 : tint || isHovered ? 2 : 1.2;
+      ctx.lineWidth = (isSelected ? 2.6 : tint || isHovered ? 2 : 1.2) * Math.max(0.5, s.k);
       if (isSelected) {
         ctx.shadowColor = T.selected;
         ctx.shadowBlur = 8;
@@ -976,17 +976,22 @@ export function useCanvasEngine({
       // Номер стоянки — крупно; если не помещается, шрифт уменьшается
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      let fs = 14;
+      // Плотные стоянки (k < 1): шрифт и подпись сжимаются вместе с плашкой, тип борта скрывается
+      const compact = s.k < 0.55;
+      let fs = 14 * s.k;
+      const minFs = 9 * s.k;
       ctx.font = `700 ${fs}px "JetBrains Mono", monospace`;
-      while (fs > 9 && ctx.measureText(s.label).width > r.w - 6) {
-        fs -= 1;
+      while (fs > minFs && ctx.measureText(s.label).width > r.w - 6 * s.k) {
+        fs -= 1 * s.k;
         ctx.font = `700 ${fs}px "JetBrains Mono", monospace`;
       }
       ctx.fillStyle = stateColor ?? T.standText;
-      ctx.fillText(s.label, s.x, s.y - 5);
-      ctx.font = '600 8.5px "Golos Text", sans-serif';
-      ctx.fillStyle = T.standSub;
-      ctx.fillText(shortAircraft(s.aircraftType), s.x, s.y + 9);
+      ctx.fillText(s.label, s.x, compact ? s.y : s.y - 5 * s.k);
+      if (!compact) {
+        ctx.font = `600 ${8.5 * s.k}px "Golos Text", sans-serif`;
+        ctx.fillStyle = T.standSub;
+        ctx.fillText(shortAircraft(s.aircraftType), s.x, s.y + 9 * s.k);
+      }
 
       // Прогресс работ у борта
       if (task && task.status === 'WORKING') {
