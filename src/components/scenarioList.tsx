@@ -5,7 +5,7 @@
  */
 
 import React from 'react';
-import { PlayCircle, Package, Truck, Siren, BellOff, Users, Snowflake, Zap, RefreshCcw } from 'lucide-react';
+import { PlayCircle, Package, Truck, Siren, BellOff, Users, Snowflake, Moon, Zap, RefreshCcw } from 'lucide-react';
 
 export interface ScenarioItem {
   id: string;
@@ -52,6 +52,11 @@ export const SCENARIOS: ScenarioItem[] = [
     id: 'deficit', label: 'Мало людей — много вызовов', icon: <Users className="w-4 h-4" />,
     title: '4 инженера на волну из 4 вызовов',
     watch: 'Очередь, причины ожидания, глобальное назначение'
+  },
+  {
+    id: 'night', label: 'Наступление ночи', icon: <Moon className="w-4 h-4" />,
+    title: 'В 21:55 вызов уходит днём, в 22:00 ночь включается сама',
+    watch: 'Скорости и работы замедляются, оплата идёт по ночному тарифу'
   },
   {
     id: 'snow', label: 'Снегопад', icon: <Snowflake className="w-4 h-4" />,

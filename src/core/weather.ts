@@ -16,11 +16,10 @@ export const WEATHER_PROFILES: Record<WeatherMode, WeatherProfile> = {
   RAIN: { label: 'Дождь', effect: 'скорости ниже на 7–15 %, работы на 10 % дольше', pedestrianKmH: 4.2, vehicleKmH: 17, tunnelVehicleKmH: 35, workFactor: 1.1 },
   BLIZZARD: { label: 'Снегопад', effect: 'пешком 3.5 км/ч, на машине 12 км/ч, работы на 30 % дольше', pedestrianKmH: 3.5, vehicleKmH: 12, tunnelVehicleKmH: 25, workFactor: 1.3 },
   ICE: { label: 'Гололёд', effect: 'пешком 3 км/ч, на машине 10 км/ч, работы на 20 % дольше', pedestrianKmH: 3.0, vehicleKmH: 10, tunnelVehicleKmH: 20, workFactor: 1.2 },
-  FOG: { label: 'Туман', effect: 'видимость ниже 1 км: машины 10 км/ч, пешком почти без изменений', pedestrianKmH: 4.3, vehicleKmH: 10, tunnelVehicleKmH: 25, workFactor: 1.0 },
-  NIGHT: { label: 'Ночь', effect: 'машины 15 км/ч, работы при освещении на 15 % дольше', pedestrianKmH: 4.3, vehicleKmH: 15, tunnelVehicleKmH: 35, workFactor: 1.15 }
+  FOG: { label: 'Туман', effect: 'видимость ниже 1 км: машины 10 км/ч, пешком почти без изменений', pedestrianKmH: 4.3, vehicleKmH: 10, tunnelVehicleKmH: 25, workFactor: 1.0 }
 };
 
-export const WEATHER_ORDER: WeatherMode[] = ['CLEAR', 'RAIN', 'BLIZZARD', 'ICE', 'FOG', 'NIGHT'];
+export const WEATHER_ORDER: WeatherMode[] = ['CLEAR', 'RAIN', 'BLIZZARD', 'ICE', 'FOG'];
 
 export interface MetarWeather {
   mode: WeatherMode;

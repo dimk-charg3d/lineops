@@ -29,7 +29,7 @@ const LEAD_ONLY = new Set(['MANUAL_ASSIGN', 'UNASSIGN', 'CONFIGURE_SHIFT']);
 const NOT_JOURNALED = new Set(['SET_MANUAL_ACK']);
 
 const PRIORITIES = new Set(['AOG', 'URGENT', 'ROUTINE']);
-const WEATHER = new Set(['CLEAR', 'RAIN', 'BLIZZARD', 'ICE', 'FOG', 'NIGHT']);
+const WEATHER = new Set(['CLEAR', 'RAIN', 'BLIZZARD', 'ICE', 'FOG']);
 const CATEGORIES = new Set(['B1', 'B2', 'A']);
 
 export class ShiftHost {

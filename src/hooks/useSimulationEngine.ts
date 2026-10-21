@@ -228,6 +228,8 @@ export function useSimulationEngine(
     simClockSec: state.simClockSec,
     weatherMode: state.weatherMode,
     setWeatherMode,
+    dayPart: state.dayPart,
+    shiftStartHour: state.shiftStartHour,
     runScenario,
     activeScenarioName: state.activeScenarioName,
     isStressTestActive: state.isStressTestActive,
