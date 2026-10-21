@@ -55,6 +55,8 @@
 ## Развёртывание
 ### Из коробки
 - Ссылка без установки: https://charg3d.ru/lineops/
+- Офлайн-файл LineOps.html: двойной клик, без интернета
+- Скрипт LineOps (Windows, macOS, Linux): Docker → Node.js → офлайн-файл
 - `docker compose up` — профили `server`, `db`, `test`
 - Без интернета: локальный запуск на ноутбуке
 ### CI/CD (GitHub Actions)
