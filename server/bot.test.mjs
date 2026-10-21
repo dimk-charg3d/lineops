@@ -7,6 +7,8 @@ import { buildSvoScene, buildCustomScene } from '../src/services/mapScene';
 import { renderRouteSvg } from '../src/services/routeImage';
 import { buildCallTask, isAogDefect } from '../src/services/callFactory';
 import { DEFECT_TYPES } from '../src/constants';
+import { FAULT_SYSTEMS, FAULT_CATALOG, getFaultById, getFaultsBySystem } from '../src/constants/faultCatalog';
+import { WEATHER_PROFILES, WEATHER_ORDER } from '../src/core/weather';
 import { resetWeatherOverrides } from '../src/services/dijkstra';
 import { SVO_STAND_GROUPS } from '../src/constants';
 const S1 = SVO_STAND_GROUPS.B[0];
@@ -36,7 +38,10 @@ const fakeApi = () => {
   };
 };
 
-const lib = { renderRouteSvg, buildSvoScene, buildCustomScene, buildCallTask, isAogDefect, DEFECT_TYPES, SCENARIO_NAMES };
+const lib = {
+  renderRouteSvg, buildSvoScene, buildCustomScene, buildCallTask, isAogDefect, DEFECT_TYPES, SCENARIO_NAMES,
+  FAULT_SYSTEMS, FAULT_CATALOG, getFaultById, getFaultsBySystem, WEATHER_PROFILES, WEATHER_ORDER
+};
 
 const setup = () => {
   let clock = 1_760_000_000_000;
@@ -221,6 +226,123 @@ describe('бот: начальник смены', () => {
     await msg(95, qr(w.id));
     await press(95, `nd:${S1}|ATA32`);
     expect(host.engine.getState().tasks.length).toBe(0);
+  });
+
+  it('каталог неисправностей: выбор системы, пагинация по 5 штук и создание вызова', async () => {
+    const { host, api, msg, press } = setup();
+    await msg(82, '/start lead');
+    await msg(82, '➕ Новый вызов');
+    // Шаг 1: выбор стоянки
+    expect(JSON.stringify(api.of('sendMessage').at(-1).params.reply_markup)).toContain(`ns:${S1}`);
+    await press(82, `ns:${S1}`, 500);
+
+    // Шаг 2: список систем FAULT_SYSTEMS
+    const sysMsg = api.calls.filter(c => c.method === 'editMessageText').at(-1);
+    expect(sysMsg.params.text).toContain('Шаг 2 из 3 — система ВС:');
+    expect(JSON.stringify(sysMsg.params.reply_markup)).toContain(`nsys:${S1}:GEAR:0`);
+
+    // Шаг 3: открываем систему GEAR, страница 0
+    await press(82, `nsys:${S1}:GEAR:0`, 500);
+    const page0Msg = api.calls.filter(c => c.method === 'editMessageText').at(-1);
+    expect(page0Msg.params.text).toContain('стр. 1 из');
+    const page0Buttons = page0Msg.params.reply_markup.inline_keyboard.filter(row => row.some(b => b.callback_data?.startsWith('nflt:')));
+    // Ровно 5 штук на странице!
+    expect(page0Buttons.length).toBe(5);
+    // Проверяем наличие кнопки "Вперёд" ▶️
+    expect(JSON.stringify(page0Msg.params.reply_markup)).toContain(`nsys:${S1}:GEAR:1`);
+
+    // Переходим на страницу 1
+    await press(82, `nsys:${S1}:GEAR:1`, 500);
+    const page1Msg = api.calls.filter(c => c.method === 'editMessageText').at(-1);
+    expect(page1Msg.params.text).toContain('стр. 2 из');
+    // На второй странице есть кнопка "Назад" ◀️
+    expect(JSON.stringify(page1Msg.params.reply_markup)).toContain(`nsys:${S1}:GEAR:0`);
+
+    // Выбираем неисправность
+    const fault = getFaultsBySystem('GEAR')[0];
+    await press(82, `nflt:${S1}:${fault.id}`, 500);
+    const t = host.engine.getState().tasks.find(x => x.standId === S1);
+    expect(t?.faultId).toBe(fault.id);
+    expect(t?.defectLabel).toBe(fault.name);
+    expect(t?.priority).toBe(fault.priority);
+  });
+
+  it('управление погодой: кнопка 🌤 Погода, выбор режима и отражение в сводке', async () => {
+    const { host, api, msg, press } = setup();
+    await msg(83, '/start lead');
+    await msg(83, '🌤 Погода');
+    const wxMsg = api.calls.filter(c => c.method === 'sendMessage').at(-1);
+    expect(wxMsg.params.text).toContain('Погода на перроне');
+    expect(JSON.stringify(wxMsg.params.reply_markup)).toContain('wth:CLEAR');
+    expect(JSON.stringify(wxMsg.params.reply_markup)).toContain('wth:BLIZZARD');
+
+    // Переключаем погоду на BLIZZARD
+    await press(83, 'wth:BLIZZARD', 600);
+    expect(host.engine.getState().weatherMode).toBe('BLIZZARD');
+
+    // Проверяем сводку
+    await msg(83, '📊 Сводка');
+    expect(api.texts(83).at(-1)).toMatch(/метель/);
+  });
+
+  it('логистика ЗИП: оповещение инженера о доставке шаттлом, кнопка получения и TUI-график у начальника', async () => {
+    const { host, api, advance, desk, msg, press, qr } = setup();
+    const stand = new ShiftEngine().getStands().find(s => s.id === S1);
+    const task = {
+      ...buildCallTask({ id: 'T-ZIP', stand, defectId: 'ATA34', needPart: true, partName: 'Блок ADIRU' }),
+      partPlan: {
+        mode: 'COURIER',
+        partName: 'Блок ADIRU',
+        courierLabel: 'Шаттл ЗИП-1',
+        partEtaMin: 2,
+        crewEtaMin: 4,
+        readyEtaMin: 4,
+        alternativeEtaMin: null,
+        delivered: false,
+        explanation: 'Шаттл параллельно',
+        plannedAtSimSec: 10
+      }
+    };
+    host.execute(desk, { type: 'CREATE_CALL', task });
+    await advance(300);
+
+    // Начальник открывает карточку вызова — там TUI график
+    await msg(85, '/start lead');
+    await press(85, 't:T-ZIP');
+    const leadCard = api.texts(85).find(t => t?.includes('График прибытия'));
+    expect(leadCard).toBeTruthy();
+    expect(leadCard).toContain('<pre>');
+    expect(leadCard).toContain('Шаттл');
+
+    // Инженер, которому назначен вызов, входит в бот и принимает вызов
+    const notif = host.engine.getState().notifications.find(n => n.taskId === 'T-ZIP');
+    await msg(84, qr(notif.workerId));
+    await press(84, `a:${notif.id}`);
+    await advance(200);
+
+    // Шаттл доставил деталь (имитация в ядре)
+    const curTask = host.engine.getState().tasks.find(x => x.id === 'T-ZIP');
+    curTask.partPlan = {
+      mode: 'COURIER',
+      partName: 'Блок ADIRU',
+      courierLabel: 'Шаттл ЗИП-1',
+      partEtaMin: 2,
+      crewEtaMin: 4,
+      readyEtaMin: 4,
+      alternativeEtaMin: null,
+      delivered: true,
+      explanation: 'Шаттл параллельно',
+      plannedAtSimSec: 10
+    };
+    await advance(300);
+
+    // Инженеру пришел пуш с кнопкой получения детали
+    expect(api.texts(84).some(t => t?.includes('Шаттл доставил деталь к борту!'))).toBe(true);
+
+    // Инженер подтверждает получение детали
+    await press(84, 'pr:T-ZIP', 700);
+    const lastCqAnswer = api.calls.find(c => c.method === 'answerCallbackQuery' && c.params?.text?.includes('Получение детали подтверждено'));
+    expect(lastCqAnswer).toBeTruthy();
   });
 });
 
