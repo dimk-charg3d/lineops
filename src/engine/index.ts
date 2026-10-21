@@ -4,11 +4,13 @@
  */
 export { ShiftEngine, NO_REPLY_TIMEOUT_SEC, AOG_REPLY_TIMEOUT_SEC, SCENARIO_NAMES } from './ShiftEngine';
 export type { EngineCommand, EngineCommandType, EngineEvent, EngineState, EngineSnapshot } from './ShiftEngine';
-export { parseMetarWeather, WEATHER_PROFILES } from '../core/weather';
+export { parseMetarWeather, WEATHER_PROFILES, WEATHER_ORDER } from '../core/weather';
 
 // Для бота: сцена перрона, картинка маршрута и вызов из стоянки и неисправности
 export { buildSvoScene, buildCustomScene } from '../services/mapScene';
 export { renderRouteSvg } from '../services/routeImage';
 export { buildCallTask, isAogDefect } from '../services/callFactory';
 export { DEFECT_TYPES } from '../constants';
+export { FAULT_SYSTEMS, FAULT_CATALOG, VEHICLE_KIND_LABELS, getFaultById, getFaultsBySystem } from '../constants/faultCatalog';
 export { formatSimClock } from '../utils/time';
+
