@@ -11,6 +11,7 @@ const ACCURACY_MIN = 0.95;
 /** Пустая строка — совпало; иначе причина расхождения */
 function diff(a: VoiceAction, e: Expect): string {
   if (a.type !== e.type) return `тип ${a.type}, ожидался ${e.type}`;
+  if (a.type === 'CANCEL_TASKS') return e.stands && JSON.stringify(a.standIds) !== JSON.stringify(e.stands) ? `стоянки ${a.standIds}, ожидались ${e.stands}` : '';
   const task = a.type === 'CREATE_TASK' ? a : null;
   const tasks = a.type === 'BATCH_CREATE_TASKS' ? a.tasks : task ? [task] : [];
   if (e.stands && JSON.stringify(tasks.map(t => t.standId)) !== JSON.stringify(e.stands)) return `стоянки ${tasks.map(t => t.standId)}, ожидались ${e.stands}`;
