@@ -9,8 +9,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
 OUT = os.path.join(HERE, 'out')
 
-# ---------- граф SVO ----------
-SRC_TS = open(os.path.join(REPO, 'src/constants/index.ts'), encoding='utf8').read()
+# ---------- граф SVO (схема перрона на 2026-10-20: в приложении карта с тех пор заменена данными OSM) ----------
+SRC_TS = open(os.path.join(HERE, 'svo_graph_snapshot.ts'), encoding='utf8').read()
 NODES = {m[0]: (int(m[1]), int(m[2]), m[3]) for m in re.findall(r"\{ id: '(\w+)', (?:label|name): '[^']*', (?:code: '[^']*', )?x: (\d+), y: (\d+), type: '(\w+)'", SRC_TS)}
 LABEL = dict(re.findall(r"\{ id: '(STAND_\w+)', label: '([^']*)'", SRC_TS))
 CODE = {'PTO_1': 'ПТО-1', 'PTO_2': 'ПТО-2', 'PARKING_1': 'АП-1', 'PARKING_2': 'АП-2', 'AK_4': 'АК-4', 'AK_1': 'АК-1'}
