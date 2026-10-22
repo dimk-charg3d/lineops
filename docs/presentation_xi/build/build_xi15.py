@@ -21,7 +21,7 @@ def TERM(x, y, w, lines, fs=25):
 md = open(os.path.join(DOCS, 'Результаты_контрольных_тестов.md'), encoding='utf8').read()
 CTRL = re.findall(r'^\| (\d+) \| (.+?) \| (пройден|не пройден) \| ([\d.]+) мс \|$', md, re.M)
 assert len(CTRL) == 14 and all(r[2] == 'пройден' for r in CTRL), len(CTRL)
-TESTS_TOTAL = 321  # npm test
+TESTS_TOTAL = 385  # npm test
 COMMITS = int(subprocess.check_output(['git', '-C', HERE, 'rev-list', '--count', 'HEAD']).decode())
 TS_K = round(sum(sum(1 for _ in open(os.path.join(d, f), encoding='utf8')) for d, _, fs in os.walk(os.path.join(HERE, '..', '..', '..', 'src')) for f in fs if f.endswith(('.ts', '.tsx')) and not f.endswith('.generated.ts')) / 1000)
 
