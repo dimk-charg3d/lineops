@@ -16,7 +16,7 @@
 ![Vite](https://img.shields.io/badge/Vite-646CFF?style=for-the-badge&logo=vite&logoColor=white)
 ![Tailwind](https://img.shields.io/badge/Tailwind-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-391-success?style=for-the-badge)
+![Tests](https://img.shields.io/badge/tests-423-success?style=for-the-badge)
 
 **[▶ Открыть демо](https://charg3d.ru/lineops/)** · **[Офлайн-версия](https://charg3d.ru/lineops/LineOps.html)** · **[Инструкция](docs/Инструкция_по_эксплуатации_LineOps.md)** · **[Быстрый старт](#быстрый-старт)**
 
@@ -57,7 +57,7 @@
 
 <table>
   <tr>
-    <td align="center" width="25%"><h3>391</h3>автотест</td>
+    <td align="center" width="25%"><h3>423</h3>автотест</td>
     <td align="center" width="25%"><h3>14 / 14</h3>контрольных сценариев</td>
     <td align="center" width="25%"><h3>3.75 → 3.42 мин</h3>средний ETA вместо «на глаз»</td>
     <td align="center" width="25%"><h3>≤ 60 мс</h3>расчёт при очереди в 200 заявок</td>
@@ -219,7 +219,7 @@ src/
 ## Тестирование
 
 ```bash
-npm test                                      # 391 автотест (390 проходят, 1 пропущен, нужен PostgreSQL)
+npm test                                      # 423 автотеста (422 проходят, 1 пропущен, нужен PostgreSQL)
 npm run report                                # таблицы контрольных тестов в docs/
 docker compose --profile test run --rm test   # то же в контейнере
 ```

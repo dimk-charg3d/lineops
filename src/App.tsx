@@ -16,7 +16,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Role, can } from './core/roles';
 import { OtoTask, ThemeMode, AirportElement, AirportConnection, AirfieldMode, Worker } from './types';
-import { SVO_STANDS, DEFAULT_CUSTOM_ELEMENTS, DEFAULT_CUSTOM_CONNECTIONS } from './constants';
+import { SVO_STANDS, DEFAULT_CUSTOM_ELEMENTS, DEFAULT_CUSTOM_CONNECTIONS, FAULT_CATALOG } from './constants';
 import { useSimulationEngine } from './hooks';
 import { useEngineerBridge } from './hooks/useEngineerBridge';
 import { useServerAuth } from './hooks/useServerAuth';
@@ -53,7 +53,7 @@ import {
 } from './components';
 import type { PanelTab } from './components';
 import { buildCallTask } from './services/callFactory';
-import { VoiceAction, standMatches, suggestStands } from './services/voiceCommandParser';
+import { VoiceAction, VoiceContextCall, standMatches, suggestStands } from './services/voiceCommandParser';
 import { coverageScore, suggestRepositioning, RepositionMove } from './services/coverage';
 
 
@@ -188,6 +188,20 @@ export function App() {
   const activeTaskIds = useMemo(() => new Set(tasks.map(t => t.id)), [tasks]);
 
   const knownStandIds = useMemo(() => activeStands.map(s => s.label || s.id), [activeStands]);
+  // Три последних вызова для голосовых ссылок: «ещё один на 16», «104 теперь тревога», «отмена»
+  const voiceRecentCalls = useMemo<VoiceContextCall[]>(() => tasks.slice(0, 3).map(task => {
+    const fault = task.faultId ? FAULT_CATALOG.find(f => f.id === task.faultId) : undefined;
+    const ata = /ATA\s*(\d+)/i.exec(task.defectLabel ?? '')?.[1];
+    return {
+      standId: task.standLabel || task.standId,
+      defectId: fault?.defectId ?? (ata ? `ATA${ata}` : 'ATA72'),
+      defectName: fault?.name ?? task.defectLabel ?? 'Неисправность',
+      faultId: task.faultId,
+      priority: task.priority,
+      crew: task.requiredCrew,
+      active: task.status !== 'COMPLETED'
+    };
+  }), [tasks]);
 
   // Смена на сервере: аэродром и схема своего полигона — как у сервера
   useEffect(() => {
@@ -745,6 +759,7 @@ export function App() {
             knownStandIds={knownStandIds}
             onExecuteAction={handleVoiceAction}
             isShiftLead={true}
+            recentCalls={voiceRecentCalls}
           />
         )}
       </main>
