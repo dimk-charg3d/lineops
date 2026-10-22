@@ -430,6 +430,23 @@ export function App() {
         break;
       }
 
+      case 'CANCEL_TASKS': {
+        const cancelled: string[] = [];
+        const none: string[] = [];
+        for (const standId of action.standIds) {
+          const active = tasks.filter(t => t.status !== 'COMPLETED'
+            && standMatches(standId, { id: t.standId, label: activeStands.find(s => s.id === t.standId)?.label }));
+          if (active.length === 0) { none.push(standId.replace('STAND_', '')); continue; }
+          active.forEach(t => cancelTask(t.id));
+          cancelled.push(standId.replace('STAND_', ''));
+        }
+        showNotification(
+          [cancelled.length ? `🛑 Вызов отменён: стоянка ${cancelled.join(', ')}` : '', none.length ? `Нет активного вызова: стоянка ${none.join(', ')}` : ''].filter(Boolean).join('. '),
+          4000
+        );
+        break;
+      }
+
       case 'PROMOTE_AOG': {
         let taskToPromote: OtoTask | undefined;
         if (action.standId) {
@@ -449,7 +466,7 @@ export function App() {
       }
       case 'SET_WEATHER':
         setWeatherMode(action.mode);
-        showNotification(`🌦 Погода изменена: ${action.mode === 'BLIZZARD' ? 'Снегопад' : action.mode === 'RAIN' ? 'Дождь' : 'Ясно'}`, 4000);
+        showNotification(`🌦 Погода изменена: ${({ CLEAR: 'Ясно', RAIN: 'Дождь', BLIZZARD: 'Снегопад', ICE: 'Гололёд', FOG: 'Туман' } as Record<string, string>)[action.mode] ?? action.mode}`, 4000);
         break;
       case 'TOGGLE_PAUSE':
         setIsPaused(action.paused);
@@ -463,7 +480,7 @@ export function App() {
       default:
         break;
     }
-  }, [activeStands, submitTask, showNotification, tasks, promoteTaskToAog, setWeatherMode, setIsPaused, runScenario]);
+  }, [activeStands, submitTask, cancelTask, showNotification, tasks, promoteTaskToAog, setWeatherMode, setIsPaused, runScenario]);
 
 
   const pendingNotifications = crewNotifications.filter(n => n.status === 'SENT').length;
