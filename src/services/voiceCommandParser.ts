@@ -155,17 +155,22 @@ export function matchDefect(text: string): { defectId: string; defectName: strin
     return { defectId: d.id, defectName: d.name };
   }
   // ATA 72: Двигатель
-  if (/двигател|движок|мотор|силов|турбин|реверс|масл.*двиг/i.test(norm)) {
+  if (/двигател|движок|мотор|силов|турбин|реверс|масл/i.test(norm)) {
     const d = DEFECT_TYPES.find(x => x.id === 'ATA72')!;
     return { defectId: d.id, defectName: d.name };
   }
+  // «шина питания» — электрика, а не колесо: проверяем раньше шасси
+  if (/шин[аыу]?\s+(?:питани|электр|генератор|переменн|постоянн)/i.test(norm)) {
+    const d = DEFECT_TYPES.find(x => x.id === 'ATA24')!;
+    return { defectId: d.id, defectName: d.name };
+  }
   // ATA 32: Шасси, колеса, тормоза, гидравлика выпуска
-  if (/шасси|колес|тормоз|стойк|пневматик|давлен.*шин|гидравлик/i.test(norm)) {
+  if (/шасси|колес|тормоз|стойк|пневматик|шин(?:а|ы|у|е|ах|ами)?(?![а-я])|пробит|давлен.*шин|гидравлик/i.test(norm)) {
     const d = DEFECT_TYPES.find(x => x.id === 'ATA32')!;
     return { defectId: d.id, defectName: d.name };
   }
   // ATA 34: Навигация, авионика, радио
-  if (/навигац|авионик|радио|диспле|радар|глубин|tcars|fms|gps/i.test(norm)) {
+  if (/навигац|авионик|радио|диспле|экран|радар|tcas|тикас|fms|gps/i.test(norm)) {
     const d = DEFECT_TYPES.find(x => x.id === 'ATA34')!;
     return { defectId: d.id, defectName: d.name };
   }
@@ -221,6 +226,11 @@ export function extractCrewAndTeamsCount(text: string): { crewCount?: number; te
   } else {
     const crewMatch = norm.match(new RegExp(`${COUNT_RE}\\s*${PEOPLE_RE}`));
     if (crewMatch) crewCount = parseCount(crewMatch[1]);
+    // «отправьте двоих», «троих на 104»
+    else {
+      const group = norm.match(/(?<![а-я])(двоих|троих|четверых|пятерых|шестерых)(?![а-я])/);
+      if (group) crewCount = { двоих: 2, троих: 3, четверых: 4, пятерых: 5, шестерых: 6 }[group[1]];
+    }
   }
 
   return { crewCount, teamsCount };
@@ -361,6 +371,9 @@ export function suggestStands(heard: string, knownStandIds: string[], maxDistanc
     .map(x => x.id);
 }
 
+/** Слова, которыми диспетчер объявляет борт на земле: «срочно» и «тревога» значат AOG, отдельного «средней срочности» на радио нет */
+const AOG_WORDS = /\baog\b|аог|критическ|тревог|авари|срочн|экстренн|немедленн|горим/i;
+
 const isKnownStand = (id: string, known: string[]) => known.some(s => s === id || standMatches(id, { id: s }));
 
 /**
@@ -375,32 +388,37 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
   }
 
   // 1. Управление симуляцией: Пауза / Пуск
-  if (/^(пауза|останови|стоп|остановить|замри)/i.test(norm)) {
+  // «Остановить… срочно на 16 шасси» — вызов, а не пауза
+  const hasStand = extractStandMentions(norm, knownStandIds).length > 0;
+  if (!hasStand && /^(пауза|останови|стоп|остановить|замри)/i.test(norm)) {
     return { type: 'TOGGLE_PAUSE', paused: true, rawText: raw };
   }
-  if (/^(пуск|старт|продолжи|поехали|запуск|возобнови)/i.test(norm)) {
+  if (!hasStand && /^(пуск|старт|продолжи|поехали|запуск|возобнови)/i.test(norm)) {
     return { type: 'TOGGLE_PAUSE', paused: false, rawText: raw };
   }
 
-  // 2. Управление погодой
-  if (/гололед|гололедиц|лед|обледене/i.test(norm)) {
+  // 2. Управление погодой. «Последний вызов на 104» не гололёд: слова ищем с границей слева,
+  // а фраза с вызовом на стоянку считается вызовом, даже если в ней мелькнула погода.
+  const isScenario = /сценар|запусти/i.test(norm);
+  const looksLikeCall = isScenario || extractStandMentions(norm, knownStandIds).length > 0 && /вызов|отправ|создай|осмотр|неисправ|течь|отказ|сбой|срочн|аог|aog|тревог/i.test(norm);
+  if (!looksLikeCall && /(?<![а-я])(?:гололед|обледене|ледян|лед(?![а-я]))/i.test(norm)) {
     return { type: 'SET_WEATHER', mode: 'ICE', rawText: raw };
   }
-  if (/туман|видимост.*(?:нулев|низк|плох)/i.test(norm)) {
+  if (!looksLikeCall && /(?<![а-я])туман|видимост.*(?:нулев|низк|плох)/i.test(norm)) {
     return { type: 'SET_WEATHER', mode: 'FOG', rawText: raw };
   }
-  if (/снег|метел|снегопад|буран/i.test(norm)) {
+  if (!looksLikeCall && /(?<![а-я])(?:снег|метел|буран)/i.test(norm)) {
     return { type: 'SET_WEATHER', mode: 'BLIZZARD', rawText: raw };
   }
-  if (/дожд|ливень|слякоть/i.test(norm)) {
+  if (!looksLikeCall && /(?<![а-я])(?:дожд|ливень|ливн|слякоть)/i.test(norm)) {
     return { type: 'SET_WEATHER', mode: 'RAIN', rawText: raw };
   }
-  if (/ясно|солн|хорош.*погод|чисто/i.test(norm)) {
+  if (!looksLikeCall && /(?<![а-я])(?:ясно|солнечн|хорош\S*\s+погод|чисто(?![а-я]))/i.test(norm)) {
     return { type: 'SET_WEATHER', mode: 'CLEAR', rawText: raw };
   }
 
   // 3. Запуск сценариев или сброс
-  if (/сброс|очист.*смен/i.test(norm)) {
+  if (/(?<![а-я])сброс|очист\S*\s+смен/i.test(norm)) {
     return { type: 'RUN_SCENARIO', scenarioId: 'reset', scenarioName: 'Сброс смены', rawText: raw };
   }
   if (/сценар|запусти/i.test(norm)) {
@@ -422,14 +440,14 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
   }
 
   // 4. Перевод в AOG существующего борта
-  if (/объяви.*aog|переведи.*aog|статус aog|тревог.*aog|аог/i.test(norm) && !/вызов|создай|новый/i.test(norm)) {
+  if (/объяв\S*.*(?:aog|аог)|переведи.*(?:aog|аог)|статус (?:aog|аог)|тревог.*(?:aog|аог)|аог/i.test(norm) && !/вызов|создай|новый/i.test(norm)) {
     const standId = extractStandId(norm, knownStandIds);
     return { type: 'PROMOTE_AOG', standId: standId || undefined, rawText: raw };
   }
 
   // 5. Создание вызова
-  const isAog = /\baog\b|аог|критическ|тревог|авария/i.test(norm);
-  const isUrgent = /срочн|быстр|экстренн/i.test(norm);
+  const isAog = AOG_WORDS.test(norm);
+  const isUrgent = /быстр|поскорее|не\s+откладыв/i.test(norm);
   const priority: 'AOG' | 'URGENT' | 'ROUTINE' = isAog ? 'AOG' : isUrgent ? 'URGENT' : 'ROUTINE';
 
   const mentions = extractStandMentions(norm, knownStandIds);
@@ -456,8 +474,8 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
     // состав назван один раз до перечисления («3 человека на 105 и на 114») — он общий
     const sharedByAll = heads.length > 1 && hasCrew(crewOf(preamble)) && !own.slice(1).some(hasCrew);
     const sharedDefect = matchDefect(preamble);
-    const priorityOf = (t: string) => /\baog\b|аог|критическ|тревог|авария/i.test(t) ? 'AOG' as const
-      : /срочн|быстр|экстренн/i.test(t) ? 'URGENT' as const : null;
+    const priorityOf = (t: string) => AOG_WORDS.test(t) ? 'AOG' as const
+      : /быстр|поскорее|не\s+откладыв/i.test(t) ? 'URGENT' as const : null;
 
     type Task = { standId: string; defectId: string; defectName: string; faultId?: string; priority: 'AOG' | 'URGENT' | 'ROUTINE'; crewCount?: number; teamsCount?: number; crew?: CrewRequirement[] };
     const tasks: Task[] = [];
