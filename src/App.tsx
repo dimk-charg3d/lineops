@@ -29,6 +29,7 @@ const SHIFT_CLOSE_TEXT: Record<string, string> = {
 };
 import { useRemoteShift } from './hooks/useRemoteShift';
 import { requestMetarWeather } from './services/serverLink';
+import { getRegulation, setRegulation } from './services/regulation';
 import { ServerLoginModal } from './components/ServerLoginModal';
 import type { ControlTestReport } from './services';
 import { AlgorithmBenchmarkResult } from './services';
@@ -41,6 +42,7 @@ import {
   EngineerPhone,
   SlaConfirmModal,
   ShiftConfigModal,
+  RegulationModal,
   TimelineModal,
   TechLogModal,
   AnalyticsModal,
@@ -76,6 +78,8 @@ export function App() {
   const [isTimelineOpen, setIsTimelineOpen] = useState(false);
   const [isTechLogOpen, setIsTechLogOpen] = useState(false);
   const [isShiftModalOpen, setIsShiftModalOpen] = useState(false);
+  const [isRegulationOpen, setIsRegulationOpen] = useState(false);
+  const [regulation, setRegulationState] = useState(getRegulation);
   const [isLocationBuilderOpen, setIsLocationBuilderOpen] = useState(false);
   const [editingWorker, setEditingWorker] = useState<Worker | null>(null);
   const [pendingSlaTask, setPendingSlaTask] = useState<OtoTask | null>(null);
@@ -298,10 +302,10 @@ export function App() {
     return coverageScore({
       stands: activeStands,
       workers,
-      slaMin: 15
+      slaMin: regulation.slaMinutes
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showCoverage, activeStands, coverageTick]);
+  }, [showCoverage, activeStands, coverageTick, regulation.slaMinutes]);
 
   const repositionSuggestions = useMemo(() => {
     if (!showCoverage) return [];
@@ -309,11 +313,11 @@ export function App() {
       stands: activeStands,
       workers,
       facilities: activeFacilities,
-      slaMin: 15,
+      slaMin: regulation.slaMinutes,
       maxSuggestions: 3
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showCoverage, activeStands, activeFacilities, coverageTick]);
+  }, [showCoverage, activeStands, activeFacilities, coverageTick, regulation.slaMinutes]);
 
   const handleApplyRepositioning = useCallback((move: RepositionMove) => {
     const targetFac = activeFacilities.find(f => f.id === move.toBaseId);
@@ -482,6 +486,13 @@ export function App() {
         <ServerLoginModal onLogin={serverAuth.login} onClose={() => setIsLoginOpen(false)} />
       )}
 
+      <RegulationModal
+        isOpen={isRegulationOpen}
+        onClose={() => setIsRegulationOpen(false)}
+        current={regulation}
+        onApply={next => setRegulationState(setRegulation(next))}
+      />
+
       <ShiftConfigModal
         isOpen={isShiftModalOpen}
         onClose={() => setIsShiftModalOpen(false)}
@@ -573,6 +584,7 @@ export function App() {
         onOpenTechLog={() => setIsTechLogOpen(true)}
         onLoadAtlanta={handleLoadAtlanta}
         onOpenShiftConfig={() => setIsShiftModalOpen(true)}
+        onOpenRegulation={() => setIsRegulationOpen(true)}
         role={role}
         onRoleChange={handleRoleChange}
         server={serverAuth.available ? {

@@ -8,7 +8,9 @@
 import type { OtoTask, Stand, TaskPriority } from '../types';
 import { DEFECT_TYPES, CrewRequirement, DefectType, getFaultById } from '../constants';
 import { PART_BY_DEFECT } from './partsLogistics';
+import { getRegulation, simulatedWorkSec } from './regulation';
 
+/** Норматив по умолчанию; действующий задаётся в настройках (regulation.ts) */
 export const SLA_LIMIT_MIN = 15;
 
 /** Группы DEFECT_TYPES, вызов по которым без конкретной неисправности сразу AOG */
@@ -113,9 +115,9 @@ export function buildCallTask(opts: {
     arrivedCount: 0,
     maxEtaMinutes: 0,
     withinSla: true,
-    slaLimitMinutes: SLA_LIMIT_MIN,
+    slaLimitMinutes: getRegulation().slaMinutes,
     createdAt: new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }),
     elapsedWorkSec: 0,
-    targetWorkSec: fault?.workSec ?? 40
+    targetWorkSec: fault?.workSec != null ? simulatedWorkSec(fault.workSec) : 40
   };
 }
