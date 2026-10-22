@@ -104,8 +104,14 @@ describe('отмена вызова', () => {
     expect(standsOf('отмена вызова на сто пятнадцатой')).toEqual(['STAND_115']);
   });
 
-  it('без стоянки это не команда, а подсказка', () => {
+  it('без стоянки и без недавнего вызова это не команда', () => {
     const a = parseVoiceCommandOffline('отмена', STANDS);
+    expect(a.type).toBe('UNKNOWN');
+    if (a.type === 'UNKNOWN') expect(a.reason).toContain('нет недавнего вызова');
+  });
+
+  it('«отмена» с посторонним словом подсказывает формат', () => {
+    const a = parseVoiceCommandOffline('отмена полёта эвакуация', STANDS);
     expect(a.type).toBe('UNKNOWN');
     if (a.type === 'UNKNOWN') expect(a.reason).toContain('отмена 104');
   });

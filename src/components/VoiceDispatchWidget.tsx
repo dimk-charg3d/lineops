@@ -9,20 +9,27 @@
  */
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Mic, MicOff, Check, X, Volume2, Sparkles, AlertCircle } from 'lucide-react';
-import { VoiceRecognitionSession, isSpeechRecognitionSupported, radioAudio } from '../services/voiceRecognition';
-import { VoiceAction, resolveVoiceCommand } from '../services/voiceCommandParser';
+import { Mic, MicOff, Check, X, Volume2, Sparkles, AlertCircle, Radio } from 'lucide-react';
+import { VoiceRecognitionSession, WakeWordSession, isSpeechRecognitionSupported, radioAudio } from '../services/voiceRecognition';
+import { VoiceAction, VoiceContextCall, resolveVoiceCommand } from '../services/voiceCommandParser';
+
+const WAKE_STORAGE_KEY = 'lineops.voice.wake';
+const readWakePref = (): boolean => { try { return localStorage.getItem(WAKE_STORAGE_KEY) === '1'; } catch { return false; } };
+const writeWakePref = (on: boolean) => { try { localStorage.setItem(WAKE_STORAGE_KEY, on ? '1' : '0'); } catch { /* без сохранения */ } };
 
 interface VoiceDispatchWidgetProps {
   knownStandIds: string[];
   onExecuteAction: (action: VoiceAction) => void;
   isShiftLead?: boolean;
+  /** Недавние вызовы, новые первыми: на них ссылаются «ещё один на 16», «теперь тревога», «отмена» */
+  recentCalls?: VoiceContextCall[];
 }
 
 export function VoiceDispatchWidget({
   knownStandIds,
   onExecuteAction,
-  isShiftLead = true
+  isShiftLead = true,
+  recentCalls = []
 }: VoiceDispatchWidgetProps) {
   const [isListening, setIsListening] = useState(false);
   const [interimText, setInterimText] = useState('');
@@ -30,6 +37,12 @@ export function VoiceDispatchWidget({
   const [countdown, setCountdown] = useState<number>(3.0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showHelp, setShowHelp] = useState(false);
+  const [wakeEnabled, setWakeEnabled] = useState<boolean>(readWakePref);
+  /** Слово «ЛайнОпс» услышано, ждём команду: идёт анимация */
+  const [awake, setAwake] = useState(false);
+  const wakeRef = useRef<WakeWordSession | null>(null);
+  const recentCallsRef = useRef(recentCalls);
+  recentCallsRef.current = recentCalls;
 
   const timerRef = useRef<any>(null);
   const sessionRef = useRef<VoiceRecognitionSession | null>(null);
@@ -84,7 +97,7 @@ export function VoiceDispatchWidget({
 
   // Обработка распознанного текста: офлайн-парсер, мгновенно и без сети
   const handleParsedText = useCallback((text: string, alternatives: string[] = []) => {
-    const action = resolveVoiceCommand(text, knownStandIdsRef.current, alternatives);
+    const action = resolveVoiceCommand(text, knownStandIdsRef.current, alternatives, { recent: recentCallsRef.current });
 
     if (action.type !== 'UNKNOWN') {
       triggerConfirmation(action);
@@ -133,6 +146,54 @@ export function VoiceDispatchWidget({
     };
   }, [handleParsedText]);
 
+  const handleParsedTextRef = useRef(handleParsedText);
+  handleParsedTextRef.current = handleParsedText;
+
+  // Слово «ЛайнОпс»: непрерывное прослушивание, пока включено и не идёт запись по кнопке (микрофон один)
+  useEffect(() => {
+    if (!wakeEnabled || isListening || !isSpeechRecognitionSupported()) {
+      wakeRef.current?.stop();
+      setAwake(false);
+      return;
+    }
+    if (!wakeRef.current) {
+      wakeRef.current = new WakeWordSession({
+        onWake: () => {
+          setAwake(true);
+          setErrorMsg(null);
+          setInterimText('');
+          radioAudio.playMicOpen();
+        },
+        onCommand: (text, alternatives) => {
+          setAwake(false);
+          handleParsedTextRef.current(text, alternatives);
+        },
+        onTimeout: () => {
+          setAwake(false);
+          setErrorMsg('ЛайнОпс услышан, но команды не было');
+          radioAudio.playCancel();
+          setTimeout(() => setErrorMsg(null), 3500);
+        },
+        onError: err => {
+          setAwake(false);
+          setWakeEnabled(false);
+          writeWakePref(false);
+          setErrorMsg(err);
+          radioAudio.playCancel();
+          setTimeout(() => setErrorMsg(null), 4000);
+        }
+      });
+    }
+    wakeRef.current.start();
+    return () => wakeRef.current?.stop();
+  }, [wakeEnabled, isListening]);
+
+  const toggleWake = () => {
+    const next = !wakeEnabled;
+    setWakeEnabled(next);
+    writeWakePref(next);
+  };
+
   // Клавиатурные сокращения при открытом тосте
   useEffect(() => {
     if (!activeAction) return;
@@ -163,6 +224,7 @@ export function VoiceDispatchWidget({
         return;
       }
       setErrorMsg(null);
+      wakeRef.current?.stop();
       sessionRef.current?.start();
     }
   };
@@ -174,14 +236,29 @@ export function VoiceDispatchWidget({
       {/* Кнопка с микрофоном слева внизу, приподнята над нижней легендой карты */}
       <div className="fixed bottom-20 left-6 z-40 flex items-center gap-3">
         <div className="relative">
+          {/* ЛайнОпс услышан: расходящиеся кольца вокруг микрофона */}
+          {awake && (
+            <>
+              {[0, 0.35, 0.7].map(delay => (
+                <span
+                  key={delay}
+                  aria-hidden
+                  className="lineops-wake-ring absolute inset-0 rounded-full border-2 border-cyan-300 pointer-events-none"
+                  style={{ animationDelay: `${delay}s` }}
+                />
+              ))}
+            </>
+          )}
           <button
             type="button"
             onClick={toggleMic}
             onMouseEnter={() => setShowHelp(true)}
             onMouseLeave={() => setShowHelp(false)}
             title={supported ? 'LineOps Copilot: голосовое управление сменой (нажмите и говорите)' : 'Микрофон поддерживается в Chrome'}
-            className={`rounded-full flex items-center justify-center transition-all duration-300 shadow-2xl border ${
-              isListening
+            className={`relative rounded-full flex items-center justify-center transition-all duration-300 shadow-2xl border ${
+              awake
+                ? 'bg-cyan-500 text-white border-cyan-200 ring-4 ring-cyan-300/60 scale-110 shadow-cyan-400/60'
+                : isListening
                 ? 'bg-rose-600 text-white border-rose-400 ring-4 ring-rose-500/50 animate-pulse scale-110 shadow-rose-600/50'
                 : 'bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white border-blue-400/80 shadow-lg shadow-blue-600/40 hover:shadow-blue-500/60 ring-2 ring-blue-400/30 hover:scale-105 active:scale-95'
             }`}
@@ -216,6 +293,9 @@ export function VoiceDispatchWidget({
                 <li>• «104 течь масла, 16 шасси» — два вызова</li>
                 <li>• «104 течь масла тревога, 16 шасси» — AOG только на 104</li>
                 <li>• «Отмена 104» / «Отмена вызова на 104 и 115»</li>
+                <li>• «Ещё один на 16» / «То же на 115» — копия недавнего вызова</li>
+                <li>• «104 теперь тревога» / «Отмена» (последний вызов)</li>
+                <li>• Скажите «ЛайнОпс» и команду, если включена кнопка с радио</li>
                 <li>• «На 104 движок, на 16 шасси»</li>
                 <li>• «Вызов на 115, стружка в маслофильтре»</li>
                 <li>• «4 Б1 и 2 А на 133» — свой состав</li>
@@ -228,6 +308,37 @@ export function VoiceDispatchWidget({
             </div>
           )}
         </div>
+
+        {/* Переключатель слова-активатора: микрофон открыт постоянно, поэтому включается явно */}
+        {supported && (
+          <button
+            type="button"
+            onClick={toggleWake}
+            aria-pressed={wakeEnabled}
+            title={wakeEnabled
+              ? 'Слушаю слово «ЛайнОпс» (микрофон открыт постоянно). Нажмите, чтобы выключить'
+              : 'Включить активацию голосом: скажите «ЛайнОпс» и команду (микрофон будет открыт постоянно)'}
+            className={`w-9 h-9 rounded-full flex items-center justify-center border transition-colors ${
+              wakeEnabled
+                ? 'bg-emerald-600/90 border-emerald-300/70 text-white ring-2 ring-emerald-400/30'
+                : 'bg-zinc-900/90 border-zinc-700 text-zinc-400 hover:text-white hover:border-zinc-500'
+            }`}
+          >
+            <Radio className="w-4 h-4" />
+          </button>
+        )}
+
+        {/* Услышано слово «ЛайнОпс»: ждём команду */}
+        {awake && !isListening && (
+          <div className="flex items-center gap-2 bg-zinc-900/95 border border-cyan-400/60 rounded-full px-4 py-2 shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-left-2 duration-200">
+            <span className="flex items-end gap-[3px] h-4" aria-hidden>
+              {[0, 0.15, 0.3, 0.1].map(delay => (
+                <span key={delay} className="lineops-wake-bar w-[3px] h-full rounded-sm bg-cyan-300" style={{ animationDelay: `${delay}s` }} />
+              ))}
+            </span>
+            <span className="text-xs text-cyan-100 font-semibold tracking-wide">ЛайнОпс слушает…</span>
+          </div>
+        )}
 
         {/* Облачко живой речи в процессе записи */}
         {isListening && (
