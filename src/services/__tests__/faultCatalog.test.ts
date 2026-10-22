@@ -97,12 +97,14 @@ describe('Каталог неисправностей (FAULT_CATALOG)', () => {
     expect(other.requiredCrew).toEqual([{ categoryCode: 'B1', count: 1 }]);
 
     const fan = buildCallTask({ id: 'T-FAN', stand, faultId: 'fault_fan_blade_nick' })!;
-    expect(fan.priority).toBe('AOG');
+    expect(fan.priority).toBe('URGENT');
+    expect(buildCallTask({ id: 'T-FAN2', stand, faultId: 'fault_fan_blade_nick', aog: true })!.priority).toBe('AOG');
     expect(fan.requiredCrew).toEqual([{ categoryCode: 'B1', count: 2 }, { categoryCode: 'A', count: 1 }]);
 
-    // Вызов по группе без неисправности — прежнее правило
+    // Вызов по группе без неисправности: AOG только по галочке
     const group = buildCallTask({ id: 'T-GRP', stand, defectId: 'ATA72' })!;
-    expect(group.priority).toBe('AOG');
+    expect(group.priority).toBe('URGENT');
+    expect(buildCallTask({ id: 'T-GRP2', stand, defectId: 'ATA72', aog: true })!.priority).toBe('AOG');
     expect(group.requiredCrew).toEqual(DEFECT_TYPES.find(d => d.id === 'ATA72')!.requiredCrew);
   });
 

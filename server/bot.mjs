@@ -1136,7 +1136,7 @@ export class LineOpsBot {
     const pageFaults = allFaults.slice(p * PAGE_SIZE, (p + 1) * PAGE_SIZE);
 
     const rows = pageFaults.map(f => [{
-      text: `${f.priority === 'AOG' ? '🔴 ' : f.priority === 'URGENT' ? '🟠 ' : '⚪ '}${f.name}`,
+      text: `${f.priority === 'ROUTINE' ? '⚪ ' : '🟠 '}${f.name}`,
       callback_data: `nflt:${standId}:${f.id}`
     }]);
 
