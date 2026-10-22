@@ -50,6 +50,12 @@ export type VoiceAction = (
       rawText: string;
     }
   | {
+      /** «отмена 104», «отмена вызова на 104 и 115»: снять активные вызовы на названных стоянках */
+      type: 'CANCEL_TASKS';
+      standIds: string[];
+      rawText: string;
+    }
+  | {
       type: 'SET_WEATHER';
       mode: WeatherMode;
       rawText: string;
@@ -71,7 +77,6 @@ export type VoiceAction = (
       reason: string;
     }
 ) & {
-  isAiEnhanced?: boolean;
   /** Номера стоянок, исправленные по ближайшей существующей: «E28» услышано → «E38» выбрано */
   corrections?: Array<{ heard: string; standId: string }>;
 };
@@ -255,31 +260,82 @@ export function extractCrewComposition(text: string): CrewRequirement[] | undefi
   return out.length ? out : undefined;
 }
 
+/** «б1», «b2»: категория специалиста, а не место: standMatches отбрасывает букву, и «b2» совпало бы со стоянкой 2 */
+const CATEGORY_TOKEN = /^[bб]-?[12]$/i;
+
 /**
- * Находит все упоминания стоянок: «на 105», «стоянка 114», «стоянки 101, 102 и 103».
- * Возвращает номера в порядке следования и позицию начала каждого упоминания в тексте.
+ * Находит все места в фразе. Граница вызова всегда проходит по месту, а не по словам причины,
+ * поэтому разбиение не зависит от размера словаря неисправностей: причина это любой текст между местами.
+ *
+ * Места бывают двух видов:
+ *  - с предлогом или словом-указателем: «на 105», «стоянка 114», «стоянки 101, 102 и 103»;
+ *  - «голые»: «104 течь масла, 16 шасси». Такой номер принимается только если он есть в списке стоянок
+ *    и стоит в начале фразы или после разделителя (запятая, тире, «потом», «далее», «затем»), иначе
+ *    «двигатель 2» или «давление 5» превратились бы в отдельные вызовы.
+ * Возвращает места в порядке следования и позицию начала каждого.
  */
 export function extractStandMentions(text: string, knownStandIds: string[] = []): Array<{ standId: string; index: number; cont?: boolean }> {
   const norm = text.toLowerCase().replace(/ё/g, 'е');
   const out: Array<{ standId: string; index: number; cont?: boolean }> = [];
+  const spans: Array<[number, number]> = [];
   const toKnown = (c: string) => {
     const up = c.toUpperCase();
     return knownStandIds.find(s => s.toUpperCase() === up)
       ?? knownStandIds.find(s => standMatches(c, { id: s })) ?? up;
+  };
+  // перечисление после места: «стоянки 101, 102 и 103», «на 105 и 114»; возвращает позицию конца перечисления
+  const continueList = (from: number): number => {
+    const list = new RegExp(`\\s*(?:,|и|а также|потом)\\s*(${STAND_TOKEN})${NOT_A_STAND}`, 'y');
+    list.lastIndex = from;
+    let end = from;
+    let l: RegExpExecArray | null;
+    while ((l = list.exec(norm)) !== null) {
+      out.push({ standId: toKnown(l[1]), index: l.index, cont: true });
+      end = list.lastIndex;
+    }
+    spans.push([from, end]);
+    return end;
   };
 
   const re = new RegExp(`(?:(стоянк[а-я]*|борт[а-я]*|мест[а-я]*|позици[а-я]*|г[еэ]йт[а-я]*)|(?<![а-я])на)\\s+(?:номер\\s+)?(${STAND_TOKEN})${NOT_A_STAND}`, 'g');
   let m: RegExpExecArray | null;
   while ((m = re.exec(norm)) !== null) {
     out.push({ standId: toKnown(m[2]), index: m.index });
-    // перечисление: «стоянки 101, 102 и 103», «на 105 и 114»
-    const list = new RegExp(`\\s*(?:,|и|а также|потом)\\s*(${STAND_TOKEN})${NOT_A_STAND}`, 'y');
-    list.lastIndex = re.lastIndex;
-    let l: RegExpExecArray | null;
-    while ((l = list.exec(norm)) !== null) {
-      out.push({ standId: toKnown(l[1]), index: l.index, cont: true });
-      list.lastIndex = re.lastIndex = list.lastIndex;
+    spans.push([m.index, re.lastIndex]);
+    re.lastIndex = continueList(re.lastIndex);
+  }
+
+  if (knownStandIds.length > 0) {
+    const START = '^(?:(?:вызов[а-я]*|создай(?:те)?|отправь(?:те)?|новый|срочн[а-я]*|тревог[а-я]*|aog|аог)\\s+){0,3}';
+    const SEP = '[,;:]\\s*|\\s[-–—]\\s+|(?<![а-я])(?:потом|далее|затем|дальше|еще|следующ[а-я]*)\\s+';
+    const bare = new RegExp(`(?:${START}|${SEP})(${STAND_TOKEN})${NOT_A_STAND}`, 'g');
+    while ((m = bare.exec(norm)) !== null) {
+      const at = m.index + m[0].length - m[1].length;
+      const known = knownStandIds.some(s => s.toUpperCase() === m![1].toUpperCase() || standMatches(m![1], { id: s }));
+      if (!known || CATEGORY_TOKEN.test(m[1]) || spans.some(([s, e]) => at >= s && at < e)) continue;
+      out.push({ standId: toKnown(m[1]), index: at });
+      spans.push([at, at + m[1].length]);
+      bare.lastIndex = continueList(at + m[1].length);
     }
+    // Речь без знаков препинания: «104 течь масла тревога 16 шасси». Место без разделителя принимается, если
+    // перед ним уже есть место, номер из двух и более знаков (одна цифра это скорее номер агрегата: «двигатель 2»),
+    // дальше не стоит единица измерения, а слово слева не называет величину («давление 16», «уровень 20»).
+    const first = out.length ? Math.min(...out.map(o => o.index)) : -1;
+    if (first >= 0) {
+      const loose = /(?<=[а-яa-z0-9]\s)((?:[a-zа-я]-?\d{1,4}|\d{2,4}))(?!\d)(?!\s*(?:бар|атм|процент|%|градус|гц|рпм|об|мм|см|метр|кг|литр|узл|вольт|ампер|раз|штук|час|секунд|минут|мин))/g;
+      const QUANTITY = /(?:давлен|уровен|температур|напряжен|скорост|высот|угол|ток|обороты|вес|масс|номер|рейс|№)[а-я]*$/;
+      while ((m = loose.exec(norm)) !== null) {
+        const at = m.index;
+        if (at <= first || spans.some(([s, e]) => at >= s && at < e)) continue;
+        const prev = norm.slice(0, at).trimEnd().split(/\s+/).pop() ?? '';
+        if (QUANTITY.test(prev) || CATEGORY_TOKEN.test(m[1])) continue;
+        if (!knownStandIds.some(s => s.toUpperCase() === m![1].toUpperCase() || standMatches(m![1], { id: s }))) continue;
+        out.push({ standId: toKnown(m[1]), index: at });
+        spans.push([at, at + m[1].length]);
+        loose.lastIndex = continueList(at + m[1].length);
+      }
+    }
+    out.sort((x, y) => x.index - y.index);
   }
   return out;
 }
@@ -372,7 +428,8 @@ export function suggestStands(heard: string, knownStandIds: string[], maxDistanc
 }
 
 /** Слова, которыми диспетчер объявляет борт на земле: «срочно» и «тревога» значат AOG, отдельного «средней срочности» на радио нет */
-const AOG_WORDS = /\baog\b|аог|критическ|тревог|авари|срочн|экстренн|немедленн|горим/i;
+// «аварийн-» в названиях оборудования (аварийное освещение, аварийный трап) это не приоритет, «авария» и «аварийная посадка» остаются
+const AOG_WORDS = /\baog\b|аог|критическ|тревог|авари(?!йн(?:ое|ый|ая|ые|ого|ой|ых|ым|ую)\s+(?!посадк|ситуаци|вызов))|срочн|экстренн|немедленн|горим/i;
 
 const isKnownStand = (id: string, known: string[]) => known.some(s => s === id || standMatches(id, { id: s }));
 
@@ -385,6 +442,27 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
 
   if (!norm) {
     return { type: 'UNKNOWN', rawText: raw, reason: 'Пустая голосовая команда' };
+  }
+
+  // 0. Отмена вызова: «отмена 104», «отмена вызова на 104 и 115». Слово «отмена» только первым в фразе,
+  // чтобы причина вроде «отмена вылета» внутри вызова не снимала вызовы.
+  const cancelHead = norm.match(/^(?:отмена|отмени(?:ть|те)?|отбой)(?![а-я])\s*(?:(?:вызов|заявк|задач|ремонт)[а-я]*\s*)?/);
+  if (cancelHead) {
+    const rest = norm.slice(cancelHead[0].length);
+    const mentions = extractStandMentions(rest, knownStandIds);
+    if (mentions.length === 0) {
+      const single = extractStandId(rest, knownStandIds);
+      if (single) mentions.push({ standId: single, index: 0 });
+    }
+    if (mentions.length === 0) {
+      return { type: 'UNKNOWN', rawText: raw, reason: 'Для отмены назовите стоянку: «отмена 104»' };
+    }
+    const standIds = [...new Set(mentions.map(mn => {
+      if (knownStandIds.length === 0 || isKnownStand(mn.standId, knownStandIds)) return mn.standId;
+      const near = suggestStands(mn.standId, knownStandIds, 1);
+      return near.length === 1 ? near[0] : mn.standId;
+    }))];
+    return { type: 'CANCEL_TASKS', standIds, rawText: raw };
   }
 
   // 1. Управление симуляцией: Пауза / Пуск
@@ -446,10 +524,6 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
   }
 
   // 5. Создание вызова
-  const isAog = AOG_WORDS.test(norm);
-  const isUrgent = /быстр|поскорее|не\s+откладыв/i.test(norm);
-  const priority: 'AOG' | 'URGENT' | 'ROUTINE' = isAog ? 'AOG' : isUrgent ? 'URGENT' : 'ROUTINE';
-
   const mentions = extractStandMentions(norm, knownStandIds);
   if (mentions.length === 0) {
     const standId = extractStandId(norm, knownStandIds);
@@ -476,6 +550,10 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
     const sharedDefect = matchDefect(preamble);
     const priorityOf = (t: string) => AOG_WORDS.test(t) ? 'AOG' as const
       : /быстр|поскорее|не\s+откладыв/i.test(t) ? 'URGENT' as const : null;
+    // Приоритет принадлежит тому вызову, в чьём куске он назван: «104 течь масла тревога 16 шасси» это AOG
+    // только на 104. Общим он бывает в двух случаях: слово стоит до первого места («срочно на 7 … и на 51 …»)
+    // или сказано «оба», «все».
+    const sharedPriority = priorityOf(preamble) ?? (/(?<![а-я])(?:оба|обе|все|всем|всех)(?![а-я])/.test(norm) ? priorityOf(norm) : null);
 
     type Task = { standId: string; defectId: string; defectName: string; faultId?: string; priority: 'AOG' | 'URGENT' | 'ROUTINE'; crewCount?: number; teamsCount?: number; crew?: CrewRequirement[] };
     const tasks: Task[] = [];
@@ -484,7 +562,7 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
       const { defectId, defectName, faultId } = matchDefect(texts[g]) ?? sharedDefect ?? extractDefectId('');
       const crew = sharedByAll ? own[0] : own[g];
       for (const standId of standIds) {
-        const task: Task = { standId, defectId, defectName, faultId, priority: priorityOf(texts[g]) ?? priority, crewCount: crew.crewCount, teamsCount: crew.teamsCount, crew: crew.crew };
+        const task: Task = { standId, defectId, defectName, faultId, priority: priorityOf(texts[g]) ?? sharedPriority ?? 'ROUTINE', crewCount: crew.crewCount, teamsCount: crew.teamsCount, crew: crew.crew };
         const same = tasks.find(t => t.standId === standId);
         if (!same) { tasks.push(task); continue; }
         // та же стоянка названа дважды («4 Б1 на е38 и 2 А на е38») — это один вызов с суммарным составом
@@ -542,7 +620,7 @@ export function pickBestTranscript(candidates: string[], knownStandIds: string[]
     const a = parseVoiceCommandOffline(c, knownStandIds);
     let score = 0;
     if (a.type !== 'UNKNOWN') {
-      const stands = a.type === 'CREATE_TASK' ? [a.standId] : a.type === 'BATCH_CREATE_TASKS' ? a.tasks.map(t => t.standId) : null;
+      const stands = a.type === 'CREATE_TASK' ? [a.standId] : a.type === 'BATCH_CREATE_TASKS' ? a.tasks.map(t => t.standId) : a.type === 'CANCEL_TASKS' ? a.standIds : null;
       if (!stands || knownStandIds.length === 0) score = 3;
       else if (stands.every(id => isKnownStand(id, knownStandIds))) score = a.corrections?.length ? 2 : 3;
       else score = 1;
@@ -550,4 +628,12 @@ export function pickBestTranscript(candidates: string[], knownStandIds: string[]
     if (score > bestScore) { best = c; bestScore = score; }
   }
   return best;
+}
+
+/**
+ * Итоговый разбор фразы: из гипотез распознавания берётся лучшая, дальше работает офлайн-парсер.
+ * Без нейросети и без сети вообще: результат не зависит от внешних сервисов.
+ */
+export function resolveVoiceCommand(text: string, knownStandIds: string[] = [], alternatives: string[] = []): VoiceAction {
+  return parseVoiceCommandOffline(pickBestTranscript([text, ...alternatives], knownStandIds), knownStandIds);
 }
