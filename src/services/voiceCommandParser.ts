@@ -81,6 +81,22 @@ export type VoiceAction = (
   corrections?: Array<{ heard: string; standId: string }>;
 };
 
+/** Недавний вызов, на который можно сослаться голосом: «ещё один на 16», «теперь тревога», «отмена» */
+export interface VoiceContextCall {
+  standId: string;
+  defectId: string;
+  defectName: string;
+  faultId?: string;
+  priority: 'ROUTINE' | 'URGENT' | 'AOG';
+  crew?: CrewRequirement[];
+  /** Вызов ещё не закрыт: его можно повысить или отменить */
+  active: boolean;
+}
+/** Недавние вызовы, новые первыми. Пусто — ссылаться не на что, и фразы «про последний» не распознаются */
+export interface VoiceContext { recent: VoiceContextCall[] }
+
+const NO_RECENT = 'Не распознано: нет недавнего вызова, на который можно сослаться';
+
 // Таблица числительных для распознавания номеров стоянок словом
 const NUMBER_WORDS: Record<string, number> = {
   ноль: 0, один: 1, одна: 1, два: 2, две: 2, три: 3, четыре: 4, пять: 5,
@@ -436,7 +452,7 @@ const isKnownStand = (id: string, known: string[]) => known.some(s => s === id |
 /**
  * Быстрый офлайн-парсер авиационных голосовых команд
  */
-export function parseVoiceCommandOffline(text: string, knownStandIds: string[] = []): VoiceAction {
+export function parseVoiceCommandOffline(text: string, knownStandIds: string[] = [], context?: VoiceContext): VoiceAction {
   const raw = text.trim();
   const norm = normalizeSpeech(raw);
 
@@ -455,7 +471,12 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
       if (single) mentions.push({ standId: single, index: 0 });
     }
     if (mentions.length === 0) {
-      return { type: 'UNKNOWN', rawText: raw, reason: 'Для отмены назовите стоянку: «отмена 104»' };
+      // «отмена», «отмени последний», «отмени его»: последний открытый вызов из контекста
+      const lastRef = rest.trim() === '' || /^(?:последн|предыдущ|его|ее|этот)[а-я]*(?:\s+(?:вызов|заявк)[а-я]*)?$/.test(rest.trim());
+      if (!lastRef) return { type: 'UNKNOWN', rawText: raw, reason: 'Для отмены назовите стоянку: «отмена 104»' };
+      const last = context?.recent.find(c => c.active);
+      if (!last) return { type: 'UNKNOWN', rawText: raw, reason: 'Не распознано: нет недавнего вызова, который можно отменить' };
+      return { type: 'CANCEL_TASKS', standIds: [last.standId], rawText: raw };
     }
     const standIds = [...new Set(mentions.map(mn => {
       if (knownStandIds.length === 0 || isKnownStand(mn.standId, knownStandIds)) return mn.standId;
@@ -463,6 +484,45 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
       return near.length === 1 ? near[0] : mn.standId;
     }))];
     return { type: 'CANCEL_TASKS', standIds, rawText: raw };
+  }
+
+  // 0.1. «Ещё один на 16», «то же на 115», «то же что на 104 на 16»: копия недавнего вызова на другую стоянку.
+  // Причина, приоритет и состав берутся из контекста; без контекста фраза не распознаётся.
+  const clone = norm.match(/(?<![а-я])(?:еще\s+(?:один|одну|одно|1|вызов)|то\s*же(?:\s+самое)?|тоже\s+самое|такой\s+же|такую\s+же|такое\s+же|аналогично|как\s+(?:предыдущ|последн)[а-я]*)(?![а-я])(?!\s*(?:b1|b2|а(?![а-я])|человек|инженер|специалист|техник))/);
+  if (clone) {
+    const from = clone.index ?? 0, to = from + clone[0].length;
+    const mentions = extractStandMentions(norm, knownStandIds).filter(mn => mn.index < from || mn.index > to);
+    if (mentions.length === 0) return { type: 'UNKNOWN', rawText: raw, reason: 'Укажите стоянку: «ещё один на 16»' };
+    if (!context || context.recent.length === 0) return { type: 'UNKNOWN', rawText: raw, reason: NO_RECENT };
+    // «то же что на 104 на 16»: первая стоянка это образец, остальные цели
+    const hasSource = mentions.length >= 2 && /(?:что|как)\s+(?:на|у|в)\s/.test(norm);
+    const source = hasSource ? context.recent.find(c => standMatches(mentions[0].standId, { id: c.standId })) : context.recent[0];
+    if (!source) return { type: 'UNKNOWN', rawText: raw, reason: `Не распознано: среди недавних вызовов нет стоянки ${mentions[0].standId}` };
+    const targets = [...new Set((hasSource ? mentions.slice(1) : mentions).map(mn => mn.standId))];
+    const explicit = AOG_WORDS.test(norm) ? 'AOG' as const : /быстр|поскорее|не\s+откладыв/i.test(norm) ? 'URGENT' as const : null;
+    const tasks = targets.map(standId => ({
+      standId, defectId: source.defectId, defectName: source.defectName, faultId: source.faultId,
+      priority: explicit ?? source.priority, crew: source.crew
+    }));
+    const description = `Копия вызова на стоянке ${source.standId}`;
+    return tasks.length > 1
+      ? { type: 'BATCH_CREATE_TASKS', tasks, description, rawText: raw }
+      : { type: 'CREATE_TASK', ...tasks[0], description, rawText: raw };
+  }
+
+  // 0.2. «104 теперь тревога», «сделай тревогой», «переведи в аог»: повысить существующий вызов.
+  // Причина в фразе означает новый вызов, а не повышение.
+  if (/(?<![а-я])(?:теперь|уже|сделай(?:те)?|переведи(?:те)?|повысь(?:те)?|поменяй(?:те)?|измени(?:те)?)(?![а-я])/.test(norm) && AOG_WORDS.test(norm) && !matchDefect(norm)) {
+    const mentions = extractStandMentions(norm, knownStandIds);
+    if (mentions.length === 0) {
+      const single = /\d/.test(norm) ? extractStandId(norm, knownStandIds) : null;
+      if (single) mentions.push({ standId: single, index: 0 });
+    }
+    if (mentions.length > 1) return { type: 'UNKNOWN', rawText: raw, reason: 'Назовите одну стоянку: «104 теперь тревога»' };
+    if (mentions.length === 1) return { type: 'PROMOTE_AOG', standId: mentions[0].standId, rawText: raw };
+    const last = context?.recent.find(c => c.active);
+    if (!last) return { type: 'UNKNOWN', rawText: raw, reason: 'Не распознано: нет недавнего вызова, который можно повысить' };
+    return { type: 'PROMOTE_AOG', standId: last.standId, rawText: raw };
   }
 
   // 1. Управление симуляцией: Пауза / Пуск
@@ -613,11 +673,11 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
  * Из нескольких гипотез распознавания (Web Speech отдаёт до 3) выбирает ту, которую парсер понял лучше всего:
  * все стоянки существуют > стоянка исправлена по похожей > стоянки нет в списке > не понято. При равенстве — первая (самая вероятная).
  */
-export function pickBestTranscript(candidates: string[], knownStandIds: string[] = []): string {
+export function pickBestTranscript(candidates: string[], knownStandIds: string[] = [], context?: VoiceContext): string {
   const uniq = [...new Set(candidates.map(c => c.trim()).filter(Boolean))];
   let best = uniq[0] ?? '', bestScore = -1;
   for (const c of uniq) {
-    const a = parseVoiceCommandOffline(c, knownStandIds);
+    const a = parseVoiceCommandOffline(c, knownStandIds, context);
     let score = 0;
     if (a.type !== 'UNKNOWN') {
       const stands = a.type === 'CREATE_TASK' ? [a.standId] : a.type === 'BATCH_CREATE_TASKS' ? a.tasks.map(t => t.standId) : a.type === 'CANCEL_TASKS' ? a.standIds : null;
@@ -634,6 +694,6 @@ export function pickBestTranscript(candidates: string[], knownStandIds: string[]
  * Итоговый разбор фразы: из гипотез распознавания берётся лучшая, дальше работает офлайн-парсер.
  * Без нейросети и без сети вообще: результат не зависит от внешних сервисов.
  */
-export function resolveVoiceCommand(text: string, knownStandIds: string[] = [], alternatives: string[] = []): VoiceAction {
-  return parseVoiceCommandOffline(pickBestTranscript([text, ...alternatives], knownStandIds), knownStandIds);
+export function resolveVoiceCommand(text: string, knownStandIds: string[] = [], alternatives: string[] = [], context?: VoiceContext): VoiceAction {
+  return parseVoiceCommandOffline(pickBestTranscript([text, ...alternatives], knownStandIds, context), knownStandIds, context);
 }

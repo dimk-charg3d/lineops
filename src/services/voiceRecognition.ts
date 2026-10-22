@@ -258,3 +258,172 @@ export class VoiceRecognitionSession {
   }
 }
 
+
+// ---------------------------------------------------------------------------
+// Слово-активатор «ЛайнОпс»
+// ---------------------------------------------------------------------------
+
+/** «лайнопс», «лайн опс», «лайн-опс», «line ops» и частые искажения Web Speech («лайн обс», «ляйнопс») */
+const WAKE_RE = /(?<![а-яa-z])(?:ла[йи]н|ляйн|line)\s*-?\s*(?:оп[сc]|об[сc]|ops)(?![а-яa-z])/i;
+
+/**
+ * Если в реплике есть слово «ЛайнОпс», возвращает текст после него (возможно пустой), иначе null.
+ * «ЛайнОпс, 104 течь масла» → «104 течь масла»; «ЛайнОпс» → «».
+ */
+export function textAfterWakeWord(text: string): string | null {
+  const m = WAKE_RE.exec(text);
+  if (!m) return null;
+  return text.slice(m.index + m[0].length).replace(/^[\s,.:;!?-]+/, '').trim();
+}
+
+export interface WakeWordCallbacks {
+  /** Слово услышано: включить анимацию и сигнал */
+  onWake: () => void;
+  /** Команда после слова: в той же реплике или в следующей */
+  onCommand: (text: string, alternatives: string[]) => void;
+  /** Слово было, команды не последовало за отведённое время */
+  onTimeout: () => void;
+  onError: (error: string) => void;
+}
+
+/** Окно ожидания команды после одного лишь «ЛайнОпс», мс */
+export const WAKE_COMMAND_WINDOW_MS = 8000;
+
+/**
+ * Постоянное прослушивание в ожидании слова «ЛайнОпс». Распознавание идёт непрерывно и перезапускается само,
+ * когда браузер его закрывает. Включается пользователем явно: микрофон открыт всё время.
+ * Автомат: ожидание → услышано слово → (команда в той же реплике | команда в следующей | таймаут) → ожидание.
+ */
+export class WakeWordSession {
+  private rec: any = null;
+  private enabled = false;
+  private restartTimer: any = null;
+  private armTimer: any = null;
+  /** Индексы реплик, уже разобранных в этом сеансе распознавания */
+  private woken = new Set<number>();
+  private done = new Set<number>();
+  /** Реплика, в которой услышано слово; ждём её финал */
+  private armedIdx: number | null = null;
+  /** Слово было сказано отдельно: командой станет следующая реплика */
+  private armedNext = false;
+
+  constructor(
+    private cb: WakeWordCallbacks,
+    private factory: () => any = () => {
+      const R = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+      return new R();
+    }
+  ) {}
+
+  get isEnabled() { return this.enabled; }
+
+  start() {
+    if (this.enabled) return;
+    if (!isSpeechRecognitionSupported()) {
+      this.cb.onError('Браузер не поддерживает распознавание речи (используйте Chrome, Chromium, Edge)');
+      return;
+    }
+    this.enabled = true;
+    this.open();
+  }
+
+  stop() {
+    this.enabled = false;
+    this.disarm();
+    clearTimeout(this.restartTimer);
+    this.restartTimer = null;
+    this.close();
+  }
+
+  private close() {
+    const old = this.rec;
+    this.rec = null;
+    if (!old) return;
+    try {
+      old.onresult = old.onerror = old.onend = null;
+      old.abort();
+    } catch { /* уже закрыто */ }
+  }
+
+  private disarm() {
+    clearTimeout(this.armTimer);
+    this.armTimer = null;
+    this.armedIdx = null;
+    this.armedNext = false;
+  }
+
+  private arm() {
+    clearTimeout(this.armTimer);
+    this.armTimer = setTimeout(() => {
+      this.disarm();
+      this.cb.onTimeout();
+    }, WAKE_COMMAND_WINDOW_MS);
+  }
+
+  private open() {
+    this.close();
+    this.woken.clear();
+    this.done.clear();
+    let rec: any;
+    try { rec = this.factory(); } catch (e: any) { this.enabled = false; this.cb.onError(e?.message || 'Не удалось запустить микрофон'); return; }
+    this.rec = rec;
+    rec.lang = 'ru-RU';
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.maxAlternatives = 3;
+    rec.onresult = (e: any) => this.handle(e);
+    rec.onerror = (e: any) => {
+      const err = e?.error;
+      if (err === 'aborted' || err === 'no-speech') return;   // штатно: перезапустится в onend
+      if (err === 'not-allowed' || err === 'service-not-allowed') {
+        this.enabled = false;
+        this.cb.onError('Доступ к микрофону заблокирован в настройках браузера');
+        return;
+      }
+      this.cb.onError(`Ошибка микрофона: ${err}`);
+    };
+    rec.onend = () => {
+      // Chrome закрывает непрерывную сессию по тишине и по времени: открываем заново, пока включено
+      if (!this.enabled || this.rec !== rec) return;
+      this.restartTimer = setTimeout(() => { if (this.enabled) this.open(); }, 300);
+    };
+    try { rec.start(); } catch { this.restartTimer = setTimeout(() => { if (this.enabled) this.open(); }, 500); }
+  }
+
+  private handle(event: any) {
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const res = event.results[i];
+      const text: string = res?.[0]?.transcript ?? '';
+      if (!text) continue;
+
+      // слово услышали уже в промежуточном результате: анимация включается сразу, не дожидаясь конца фразы
+      if (this.armedIdx === null && !this.armedNext && !this.woken.has(i) && textAfterWakeWord(text) !== null) {
+        this.woken.add(i);
+        this.armedIdx = i;
+        this.cb.onWake();
+        this.arm();
+      }
+
+      if (!res.isFinal || this.done.has(i)) continue;
+      this.done.add(i);
+      const alts: string[] = [];
+      for (let k = 1; k < (res.length || 1); k++) if (res[k]?.transcript?.trim()) alts.push(res[k].transcript.trim());
+
+      if (this.armedIdx === i) {
+        const rest = textAfterWakeWord(text) ?? '';
+        if (rest) {
+          this.disarm();
+          this.cb.onCommand(rest, alts.map(a => textAfterWakeWord(a) ?? a).filter(Boolean));
+        } else {
+          // одно слово «ЛайнОпс»: команда придёт следующей репликой
+          this.armedIdx = null;
+          this.armedNext = true;
+          this.arm();
+        }
+      } else if (this.armedNext) {
+        this.disarm();
+        this.cb.onCommand(text.trim(), alts);
+      }
+    }
+  }
+}
