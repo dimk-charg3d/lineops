@@ -684,6 +684,49 @@ export function useCanvasEngine({
       ctx.restore();
     }
 
+    // --- Маршруты всех, кто едет на вызов: под стоянками, чтобы плашки не прятались под линиями ---
+    for (const w of workers) {
+      if (w.status !== 'IN_TRANSIT' || !w.pathWaypoints || w.pathWaypoints.length < 2) continue;
+      const routeColor = w.isEmergency ? C.aog : C.transit;
+      const pts = w.pathWaypoints.map(pt => pctToLogical(pt.x, pt.y));
+      const remaining = [pctToLogical(w.x, w.y), ...pts.slice((w.currentSegmentIndex || 0) + 1)];
+      if (remaining.length < 2) continue;
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      const trace = () => {
+        ctx.beginPath();
+        ctx.moveTo(remaining[0].x, remaining[0].y);
+        for (let i = 1; i < remaining.length; i++) ctx.lineTo(remaining[i].x, remaining[i].y);
+      };
+      ctx.strokeStyle = routeColor;
+      ctx.globalAlpha = 0.22;
+      ctx.lineWidth = 7;
+      trace();
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = 2.6;
+      trace();
+      ctx.stroke();
+      // Бегущие штрихи показывают направление движения
+      ctx.strokeStyle = '#ffffff';
+      ctx.globalAlpha = 0.8;
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([4, 12]);
+      ctx.lineDashOffset = dashOffset * 1.2;
+      trace();
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const target = pts[pts.length - 1];
+      ctx.strokeStyle = routeColor;
+      ctx.globalAlpha = 0.65;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(target.x, target.y, 6 + Math.sin(now / 150) * 2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // --- Сотрудники: положения со сглаживанием ---
     const clusterIdx = buildClusterIndexes(workers, standPts, baseCenters, md);
     const drag = workerDragRef.current?.moved ? workerDragRef.current : null;
@@ -1066,49 +1109,6 @@ export function useCanvasEngine({
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('ЗИП', 0, 0.5);
-      ctx.restore();
-    }
-
-    // --- Маршруты всех, кто едет на вызов ---
-    for (const w of workers) {
-      if (w.status !== 'IN_TRANSIT' || !w.pathWaypoints || w.pathWaypoints.length < 2) continue;
-      const routeColor = w.isEmergency ? C.aog : C.transit;
-      const pts = w.pathWaypoints.map(pt => pctToLogical(pt.x, pt.y));
-      const remaining = [pctToLogical(w.x, w.y), ...pts.slice((w.currentSegmentIndex || 0) + 1)];
-      if (remaining.length < 2) continue;
-      ctx.save();
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      const trace = () => {
-        ctx.beginPath();
-        ctx.moveTo(remaining[0].x, remaining[0].y);
-        for (let i = 1; i < remaining.length; i++) ctx.lineTo(remaining[i].x, remaining[i].y);
-      };
-      ctx.strokeStyle = routeColor;
-      ctx.globalAlpha = 0.22;
-      ctx.lineWidth = 7;
-      trace();
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-      ctx.lineWidth = 2.6;
-      trace();
-      ctx.stroke();
-      // Бегущие штрихи показывают направление движения
-      ctx.strokeStyle = '#ffffff';
-      ctx.globalAlpha = 0.8;
-      ctx.lineWidth = 1.4;
-      ctx.setLineDash([4, 12]);
-      ctx.lineDashOffset = dashOffset * 1.2;
-      trace();
-      ctx.stroke();
-      ctx.setLineDash([]);
-      const target = pts[pts.length - 1];
-      ctx.strokeStyle = routeColor;
-      ctx.globalAlpha = 0.65;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(target.x, target.y, 6 + Math.sin(now / 150) * 2, 0, Math.PI * 2);
-      ctx.stroke();
       ctx.restore();
     }
 
