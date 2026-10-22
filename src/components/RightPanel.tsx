@@ -27,6 +27,7 @@ import { WORKER_STATUS, CATEGORY_NAME } from '../utils/workerStatus';
 import { phoneFor, employeePageUrl } from '../utils/contact';
 import { Courier, courierStatusText } from '../services/partsLogistics';
 import { buildCallTask } from '../services/callFactory';
+import { simulatedWorkSec } from '../services/regulation';
 import { ChevronDown, ChevronRight, Send, MessageSquare, X, Car, Footprints, AlertTriangle, CheckCircle2, Pencil, UserMinus, ExternalLink } from 'lucide-react';
 
 export type PanelTab = 'CALLS' | 'NEW' | 'SHIFT';
@@ -238,7 +239,7 @@ export const RightPanel = React.memo<RightPanelProps>(({
         {isSel && (
           <div className="mt-1.5 text-[11.5px] leading-snug space-y-0.5" style={{ color: 'var(--text-2)' }}>
             <div>Бригада: {crewText(f.requiredCrew)} · {f.specialization}</div>
-            <div>Спецтехника: {f.requiredVehicle ? VEHICLE_KIND_LABELS[f.requiredVehicle] : 'не нужна'} · работы ~{Math.round(f.workSec / 60)} мин</div>
+            <div>Спецтехника: {f.requiredVehicle ? VEHICLE_KIND_LABELS[f.requiredVehicle] : 'не нужна'} · работы ~{Math.max(1, Math.round(simulatedWorkSec(f.workSec) / 60))} мин</div>
             <div>{PRIORITY_HINT[f.priority]}{f.mel ? ` · MEL кат. ${f.mel} (${MEL_INTERVAL_LABEL[f.mel]})` : ''}</div>
           </div>
         )}
