@@ -11,7 +11,7 @@ const member = (workerId: string, workerName: string, categoryCode: 'B1' | 'B2' 
 });
 
 function closedFanTask(): OtoTask {
-  const t = buildCallTask({ id: 'T-1', stand, faultId: 'fault_fan_blade_nick' })!;
+  const t = buildCallTask({ id: 'T-1', stand, faultId: 'fault_fan_blade_nick', aog: true })!;
   return {
     ...t,
     createdAtSimSec: 600,

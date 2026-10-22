@@ -264,7 +264,8 @@ describe('бот: начальник смены', () => {
     const t = host.engine.getState().tasks.find(x => x.standId === S1);
     expect(t?.faultId).toBe(fault.id);
     expect(t?.defectLabel).toBe(fault.name);
-    expect(t?.priority).toBe(fault.priority);
+    // AOG справочник не включает: «часто AOG» создаётся срочным
+    expect(t?.priority).toBe(fault.priority === 'AOG' ? 'URGENT' : fault.priority);
   });
 
   it('управление погодой: кнопка 🌤 Погода, выбор режима и отражение в сводке', async () => {

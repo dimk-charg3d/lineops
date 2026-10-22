@@ -13,7 +13,7 @@ import { getRegulation, simulatedWorkSec } from './regulation';
 /** Норматив по умолчанию; действующий задаётся в настройках (regulation.ts) */
 export const SLA_LIMIT_MIN = 15;
 
-/** Группы DEFECT_TYPES, вызов по которым без конкретной неисправности сразу AOG */
+/** Группы DEFECT_TYPES, по которым AOG бывает чаще всего. Приоритет сам не задаёт: AOG объявляет диспетчер галочкой */
 export const isAogDefect = (id: string) => id === 'ATA72' || id === 'ATA49';
 
 /**
@@ -73,6 +73,8 @@ export function buildCallTask(opts: {
   /** null — как принято для неисправности */
   needPart?: boolean | null;
   partName?: string;
+  /** Борт на земле, вылет под угрозой. Только явное решение диспетчера, из справочника не берётся */
+  aog?: boolean;
   crewCount?: number;
   teamsCount?: number;
   requiredCrew?: CrewRequirement[];
@@ -86,7 +88,9 @@ export function buildCallTask(opts: {
 
   const defaultPart = fault ? fault.part?.name : PART_BY_DEFECT[defect.id];
   const needPart = opts.needPart ?? !!defaultPart;
-  const priority: TaskPriority = fault ? fault.priority : isAogDefect(defect.id) ? 'AOG' : 'URGENT';
+  // Справочник говорит, что неисправность «часто AOG», но объявляет его диспетчер
+  const base: TaskPriority = fault && fault.priority !== 'AOG' ? fault.priority : 'URGENT';
+  const priority: TaskPriority = opts.aog ? 'AOG' : base;
   const requiredCrew = calculateRequiredCrew({
     defect: fault ? { categoryCode: fault.category, requiredCrew: fault.requiredCrew } : defect,
     crewCount: opts.crewCount,
