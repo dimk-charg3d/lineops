@@ -22,9 +22,10 @@ import { DAY_PART_PROFILES, timeOfDay } from '../core/dayPart';
 import { ATL_INFO } from '../constants/airports/atlanta';
 import { QrCode } from './QrCode';
 import { Logo } from './Logo';
+import { getRegulation } from '../services/regulation';
 import { botLink, leadStart, TELEGRAM_BOT } from '../utils/telegram';
 import {
-  Sun, Moon, Pause, Play, Presentation, Users, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, ShieldCheck, GanttChart, CloudSun, Menu, Check, Send, Power, Plane, NotebookText
+  Sun, Moon, Pause, Play, Presentation, Users, Clock, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, ShieldCheck, GanttChart, CloudSun, Menu, Check, Send, Power, Plane, NotebookText
 } from 'lucide-react';
 
 interface HeaderProps {
@@ -61,6 +62,7 @@ interface HeaderProps {
   /** Загрузить модель аэропорта Атланты вместе со сменой */
   onLoadAtlanta?: () => void;
   onOpenShiftConfig: () => void;
+  onOpenRegulation: () => void;
   workerCount: number;
   isPhoneOpen: boolean;
   onTogglePhone: () => void;
@@ -120,6 +122,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenTechLog,
   onLoadAtlanta,
   onOpenShiftConfig,
+  onOpenRegulation,
   workerCount,
   isPhoneOpen,
   onTogglePhone,
@@ -357,6 +360,16 @@ export const Header: React.FC<HeaderProps> = ({
                 <Users className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
                 <span className="flex-1">Состав смены</span>
                 <span className="num" style={{ color: 'var(--text-3)' }}>{workerCount} чел.</span>
+              </button>
+              <button
+                className={menuItem}
+                onClick={() => { onOpenRegulation(); setIsMoreOpen(false); }}
+                disabled={!can(role, 'CONFIGURE_SHIFT')}
+                title={deniedReason(role, 'CONFIGURE_SHIFT') || 'Норматив прибытия бригады и скорость ремонта в симуляции'}
+              >
+                <Clock className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
+                <span className="flex-1">Регламент</span>
+                <span className="num" style={{ color: 'var(--text-3)' }}>{getRegulation().slaMinutes} мин</span>
               </button>
               {onLoadAtlanta && (
                 <button
