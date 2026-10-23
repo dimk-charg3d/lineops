@@ -11,6 +11,7 @@ import {
   type OverpassResponse
 } from '../osmImport';
 import { parseAirfieldJson, exportAirfieldJson } from '../airfieldLayout';
+import { buildCustomScene } from '../mapScene';
 
 const data = fixture as unknown as OverpassResponse;
 
@@ -103,6 +104,56 @@ describe('osmImport: построение схемы из ответа Overpass'
     expect(r.layout.elements.some(e => e.id === 'OSM-900')).toBe(true);
     expect(r.layout.elements.some(e => e.id === 'OSM-901')).toBe(false);
     expect(r.meta.droppedStands).toBe(1);
+  });
+});
+
+describe('osmImport: здания и ВПП под углом', () => {
+  const lat = 55.9702;
+  const lon = 37.4140;
+  const d = 0.0004;
+  const withBuildings: OverpassResponse = {
+    elements: [
+      ...data.elements,
+      { type: 'node', id: 3001, lat: lat + d, lon: lon - d },
+      { type: 'node', id: 3002, lat: lat + d, lon: lon + d },
+      { type: 'node', id: 3003, lat: lat - d, lon: lon + d },
+      { type: 'node', id: 3004, lat: lat - d, lon: lon - d },
+      { type: 'way', id: 3100, nodes: [3001, 3002, 3003, 3004, 3001], tags: { aeroway: 'terminal', building: 'terminal', name: 'Терминал B' } },
+      { type: 'way', id: 3101, nodes: [3001, 3002, 3003, 3004, 3001], tags: { building: 'hangar' } },
+      { type: 'way', id: 3102, nodes: [3001, 3002, 3003], tags: { building: 'terminal' } }
+    ]
+  };
+  const r = buildLayoutFromOverpass(withBuildings, 'UUEE');
+
+  it('запрос просит терминалы и ангары', () => {
+    expect(buildOverpassQuery('UUEE')).toContain('terminal|hangar');
+  });
+
+  it('терминал и ангар становятся контурами; незамкнутая линия пропускается', () => {
+    const term = r.layout.elements.find(e => e.id === 'BLD-3100')!;
+    expect(term.kind).toBe('TERMINAL');
+    expect(term.label).toBe('Терминал B');
+    expect(term.points!.length).toBe(4);
+    expect(r.layout.elements.find(e => e.id === 'BLD-3101')!.label).toBe('');
+    expect(r.layout.elements.some(e => e.id === 'BLD-3102')).toBe(false);
+    expect(r.meta.buildings).toBe(2);
+  });
+
+  it('карта рисует контур здания как у Шереметьево, а ВПП — по двум концам', () => {
+    const scene = buildCustomScene(r.layout.elements, r.layout.connections);
+    const term = scene.terminals.find(t => t.id === 'BLD-3100')!;
+    expect(term.points!.length).toBe(4);
+    expect(term.labelAt).not.toBeNull();
+    expect(scene.terminals.find(t => t.id === 'BLD-3101')!.labelAt).toBeNull();
+    const rwy = r.layout.elements.find(e => e.kind === 'RUNWAY')!;
+    const sr = scene.runways.find(x => x.id === rwy.id)!;
+    expect(Math.round(sr.a.x)).toBe(Math.round((rwy.points![0].x / 100) * 1000));
+    expect(Math.round(sr.b.y)).toBe(Math.round((rwy.points![1].y / 100) * 700));
+  });
+
+  it('контуры переживают сохранение и загрузку файла схемы', () => {
+    const back = parseAirfieldJson(exportAirfieldJson(r.layout));
+    expect(back.layout?.elements.find(e => e.id === 'BLD-3100')?.points?.length).toBe(4);
   });
 });
 

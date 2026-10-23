@@ -233,15 +233,22 @@ export function buildCustomScene(elements: AirportElement[], connections: Airpor
       facilities.push({ id: e.id, kind: 'PARKING', code: e.label || 'Автопарк', name: e.label || 'Автопарк', ...p, ...sizeL(e, 10, 6) });
     } else if (e.kind === 'TERMINAL') {
       const { w, h } = sizeL(e, 18, 8);
+      // Контур из OSM: подпись по центру здания, а не по его описывающему прямоугольнику
+      const outline = e.points && e.points.length >= 3 ? e.points.map(toLogical) : null;
       terminals.push({
         id: e.id,
         name: e.label,
-        points: [{ x: p.x - w / 2, y: p.y - h / 2 }, { x: p.x + w / 2, y: p.y - h / 2 }, { x: p.x + w / 2, y: p.y + h / 2 }, { x: p.x - w / 2, y: p.y + h / 2 }],
-        labelAt: p
+        points: outline ?? [{ x: p.x - w / 2, y: p.y - h / 2 }, { x: p.x + w / 2, y: p.y - h / 2 }, { x: p.x + w / 2, y: p.y + h / 2 }, { x: p.x - w / 2, y: p.y + h / 2 }],
+        labelAt: e.label ? p : null
       });
     } else if (e.kind === 'RUNWAY') {
-      const { w, h } = sizeL(e, 60, 4);
-      runways.push({ id: e.id, name: e.label, a: { x: p.x - w / 2, y: p.y }, b: { x: p.x + w / 2, y: p.y }, width: Math.max(10, h) });
+      if (e.points && e.points.length >= 2) {
+        // Наклонная ВПП по двум концам, как в Шереметьево
+        runways.push({ id: e.id, name: e.label, a: toLogical(e.points[0]), b: toLogical(e.points[e.points.length - 1]), width: 14 });
+      } else {
+        const { w, h } = sizeL(e, 60, 4);
+        runways.push({ id: e.id, name: e.label, a: { x: p.x - w / 2, y: p.y }, b: { x: p.x + w / 2, y: p.y }, width: Math.max(10, h) });
+      }
     }
   }
 
@@ -263,7 +270,7 @@ export function buildCustomScene(elements: AirportElement[], connections: Airpor
     ...stands.map(rectOf),
     ...facilities.map(rectOf),
     ...terminals.flatMap(t => (t.points ? [unionRects(t.points.map(q => ({ ...q, w: 0, h: 0 })))!] : [])),
-    ...runways.map(r => ({ x: Math.min(r.a.x, r.b.x), y: r.a.y - r.width / 2, w: Math.abs(r.b.x - r.a.x), h: r.width })),
+    ...runways.map(r => ({ x: Math.min(r.a.x, r.b.x), y: Math.min(r.a.y, r.b.y) - r.width / 2, w: Math.abs(r.b.x - r.a.x), h: Math.abs(r.b.y - r.a.y) + r.width })),
     ...elements.filter(e => e.kind === 'WAYPOINT').map(e => ({ ...toLogical(e), w: 0, h: 0 }))
   ]));
 
