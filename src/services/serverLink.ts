@@ -188,7 +188,16 @@ export class ServerLink {
 
   constructor(private session: Session, private handlers: LinkHandlers, private base?: string) {
     this.open();
+    if (typeof window !== 'undefined') window.addEventListener('online', this.onOnline);
   }
+
+  /** Телефон снова в сети (сменил вышку, вышел из лифта): не ждать паузы до следующей попытки */
+  private onOnline = () => {
+    if (this.stopped || this.socket) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.attempt = 0;
+    this.open();
+  };
 
   private setStatus(s: LinkStatus) {
     this.status = s;
@@ -244,6 +253,7 @@ export class ServerLink {
 
   close() {
     this.stopped = true;
+    if (typeof window !== 'undefined') window.removeEventListener('online', this.onOnline);
     if (this.timer) clearTimeout(this.timer);
     this.socket?.close();
     this.socket = null;

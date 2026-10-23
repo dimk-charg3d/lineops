@@ -60,4 +60,7 @@ research_notes/
 
 # Офлайн-версия одним файлом (npm run build:offline) и локальный запуск ./LineOps.sh
 dist-offline/
+
+# Android-приложение инженера (npm run build:apk)
+dist-apk/
 .lineops-run/

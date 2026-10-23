@@ -1,0 +1,51 @@
+/**
+ * ============================================================================
+ * ANDROID-ПРИЛОЖЕНИЕ ИНЖЕНЕРА (android/, `npm run build:apk`)
+ * ----------------------------------------------------------------------------
+ * APK — WebView со страницей `#/engineer`. Оболочка добавляет объект
+ * `window.LineOpsNative`: через него страница сообщает о входе в смену и о
+ * новых вызовах, а телефон показывает уведомление с вибрацией даже при
+ * погашенном экране. В обычном браузере объекта нет, и функции ниже ничего
+ * не делают.
+ * ============================================================================
+ */
+import { CrewNotification } from '../types';
+
+interface NativeApi {
+  shift(active: boolean, title: string): void;
+  call(id: string, title: string, text: string, aog: boolean): void;
+  clearCall(): void;
+}
+
+function api(): NativeApi | null {
+  if (typeof window === 'undefined') return null;
+  return (window as unknown as { LineOpsNative?: NativeApi }).LineOpsNative ?? null;
+}
+
+/** Страница открыта в Android-приложении LineOps */
+export function isNativeApp(): boolean {
+  return api() !== null;
+}
+
+/** Вошёл в смену (title — «Имя · категория») или вышел из неё */
+export function nativeShift(active: boolean, title = ''): void {
+  try { api()?.shift(active, title); } catch { /* оболочка без метода */ }
+}
+
+/** Текст уведомления о вызове: заголовок и строка с бортом, неисправностью и временем в пути */
+export function callNotificationText(n: Pick<CrewNotification, 'priority' | 'standLabel' | 'aircraftType' | 'defectLabel' | 'etaMinutes' | 'vehicleLabel'>): { title: string; text: string } {
+  const title = `${n.priority === 'AOG' ? 'AOG · ' : n.priority === 'URGENT' ? 'Срочно · ' : ''}Вызов на стоянку ${n.standLabel}`;
+  const text = [n.aircraftType, n.defectLabel, `${Math.max(1, Math.round(n.etaMinutes))} мин в пути`, n.vehicleLabel].filter(Boolean).join(' · ');
+  return { title, text };
+}
+
+/** Вызов ждёт ответа (уведомление) или ответа больше не ждёт (null — убрать) */
+export function nativeCall(n: CrewNotification | null | undefined): void {
+  const a = api();
+  if (!a) return;
+  try {
+    if (!n) { a.clearCall(); return; }
+    const { title, text } = callNotificationText(n);
+    a.call(n.id, title, text, n.priority === 'AOG');
+  } catch { /* оболочка без метода */ }
+}

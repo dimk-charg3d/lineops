@@ -14,6 +14,7 @@ import type { CrewNotification } from '../types';
 import { RoutePreview } from './EngineerFeed';
 import { AOG_REPLY_TIMEOUT_SEC } from '../core/replyTimeouts';
 import { AlarmSound } from '../services/alarmSound';
+import { isNativeApp } from '../services/nativeShell';
 
 /** Тревога нужна, пока AOG-вызов ждёт ответа этого инженера */
 export function isAogAlarm(n: Pick<CrewNotification, 'status' | 'priority'> | undefined | null): boolean {
@@ -45,6 +46,9 @@ export function useAogAlarmSound(active: boolean) {
   }, [active, enabled]);
 
   useEffect(() => () => soundRef.current?.stop(), []);
+
+  // Android-приложение разрешает звук без нажатия: сирена готова сразу после входа
+  useEffect(() => { if (isNativeApp()) void enable(); }, [enable]);
 
   return { soundEnabled: enabled, enableSound: enable };
 }
