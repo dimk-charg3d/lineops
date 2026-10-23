@@ -1,9 +1,12 @@
 import type { TaskPriority } from '../types/index';
+import { getRegulation } from '../services/regulation';
 
 export const NO_REPLY_TIMEOUT_SEC = 90;
 
 export const AOG_REPLY_TIMEOUT_SEC = 30;
 
+/** Значения по умолчанию выше; диспетчер меняет их в регламенте */
 export function replyTimeoutSec(priority: TaskPriority | undefined): number {
-  return priority === 'AOG' ? AOG_REPLY_TIMEOUT_SEC : NO_REPLY_TIMEOUT_SEC;
+  const reg = getRegulation();
+  return priority === 'AOG' ? reg.aogReplySec : reg.replySec;
 }

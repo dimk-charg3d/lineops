@@ -52,8 +52,6 @@ interface HeaderProps {
   /** Час суток, с которого стартовала смена */
   shiftStartHour: number;
   /** Погода по сводке METAR аэродрома — есть только при работе с сервером */
-  onMetarWeather?: () => void;
-  metarBusy?: boolean;
   onOpenAnalytics: () => void;
   /** Диаграмма Ганта: ожидание, путь и работы по каждой заявке */
   onOpenTimeline?: () => void;
@@ -115,8 +113,6 @@ export const Header: React.FC<HeaderProps> = ({
   onWeatherChange,
   dayPart,
   shiftStartHour,
-  onMetarWeather,
-  metarBusy,
   onOpenAnalytics,
   onOpenTimeline,
   onOpenTechLog,
@@ -365,10 +361,10 @@ export const Header: React.FC<HeaderProps> = ({
                 className={menuItem}
                 onClick={() => { onOpenRegulation(); setIsMoreOpen(false); }}
                 disabled={!can(role, 'CONFIGURE_SHIFT')}
-                title={deniedReason(role, 'CONFIGURE_SHIFT') || 'Норматив прибытия бригады и скорость ремонта в симуляции'}
+                title={deniedReason(role, 'CONFIGURE_SHIFT') || 'Норматив прибытия, приоритет AOG или норматива, ожидание ответа, скорость ремонта'}
               >
                 <Clock className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
-                <span className="flex-1">Регламент</span>
+                <span className="flex-1">Настройки</span>
                 <span className="num" style={{ color: 'var(--text-3)' }}>{getRegulation().slaMinutes} мин</span>
               </button>
               {onLoadAtlanta && (
@@ -404,12 +400,6 @@ export const Header: React.FC<HeaderProps> = ({
                 <span className="flex-1">Презентация</span>
                 <span className="num" style={{ color: 'var(--text-3)' }}>P</span>
               </button>
-              {onMetarWeather && (
-                <button className={menuItem} onClick={() => { onMetarWeather(); setIsMoreOpen(false); }} disabled={metarBusy} title="Взять погоду из свежей сводки METAR Шереметьево (UUEE)">
-                  <CloudSun className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
-                  <span className="flex-1">{metarBusy ? 'Загружаю погоду…' : 'Настоящая погода в Шереметьево'}</span>
-                </button>
-              )}
               {server?.room && (
                 <>
                   <button className={menuItem} onClick={() => setLeadQrOpen(v => !v)} aria-expanded={leadQrOpen}>

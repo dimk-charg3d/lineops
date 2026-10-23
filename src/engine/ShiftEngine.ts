@@ -1052,7 +1052,7 @@ export class ShiftEngine {
           type: 'alert', kind: 'AOG_NO_REPLY', simSec: now, taskId: overdue.taskId,
           workerId: overdue.workerId, workerName: overdue.workerName, standLabel: overdue.standLabel
         });
-        this.toast(`AOG на стоянке ${stand}: ${overdue.workerName} не ответил на тревогу за ${AOG_REPLY_TIMEOUT_SEC} с. Вызов передаётся другому.`, 8000);
+        this.toast(`AOG на стоянке ${stand}: ${overdue.workerName} не ответил на тревогу за ${replyTimeoutSec('AOG')} с. Вызов передаётся другому.`, 8000);
       }
       this.declineAssignment(overdue.taskId, overdue.workerId,
         overdue.priority === 'AOG' ? 'нет ответа на тревогу AOG' : 'нет ответа на уведомление');
