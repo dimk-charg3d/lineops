@@ -148,7 +148,7 @@ export const RightPanel = React.memo<RightPanelProps>(({
   const workerById = useMemo(() => new Map(workers.map(w => [w.id, w])), [workers]);
   const currentStand = stands.find(s => s.id === selectedStandId) || stands[0];
   const selectedFault = faultId ? getFaultById(faultId) : undefined;
-  const searchResults = useMemo(() => filterFaults(faultQuery).slice(0, 30), [faultQuery]);
+  const searchResults = useMemo(() => filterFaults(faultQuery).slice(0, 40), [faultQuery]);
   const defaultPartName = selectedFault?.part?.name;
   const needPart = needPartChoice ?? !!defaultPartName;
   const partName = defaultPartName ?? 'сменный блок (LRU)';
@@ -761,7 +761,7 @@ export const RightPanel = React.memo<RightPanelProps>(({
               <div className="ui-label mb-1.5">2. Неисправность (каталог ОТО · {FAULT_CATALOG.length})</div>
               <input
                 className="ui-input w-full mb-1.5"
-                placeholder="Поиск: «шин», «ATA 29», «кислород»…"
+                placeholder="Поиск: «течь», «не греет», «ATA 29», «дым»…"
                 value={faultQuery}
                 onChange={e => setFaultQuery(e.target.value)}
                 aria-label="Поиск по каталогу неисправностей"
