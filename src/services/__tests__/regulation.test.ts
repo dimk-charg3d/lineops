@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { DEFAULT_REGULATION, getRegulation, resetRegulation, setRegulation, simulatedWorkSec, REGULATION_LIMITS } from '../regulation';
 import { buildCallTask } from '../callFactory';
+import { replyTimeoutSec } from '../../core/replyTimeouts';
 import { SVO_STANDS, getFaultById } from '../../constants';
 
 describe('Регламент смены', () => {
@@ -25,5 +26,24 @@ describe('Регламент смены', () => {
     const t = buildCallTask({ id: 'T1', stand: SVO_STANDS[0], faultId: fault.id })!;
     expect(t.slaLimitMinutes).toBe(20);
     expect(t.targetWorkSec).toBe(fault.workSec / 2);
+  });
+
+  it('приоритет по умолчанию — AOG, неизвестное значение сводится к нему', () => {
+    expect(getRegulation().priorityMode).toBe('AOG_FIRST');
+    setRegulation({ priorityMode: 'SLA_FIRST' });
+    expect(getRegulation().priorityMode).toBe('SLA_FIRST');
+    setRegulation({ priorityMode: 'что-то' as never });
+    expect(getRegulation().priorityMode).toBe('AOG_FIRST');
+  });
+
+  it('время ожидания ответа берётся из настроек и ограничено пределами', () => {
+    expect(replyTimeoutSec('AOG')).toBe(30);
+    expect(replyTimeoutSec('URGENT')).toBe(90);
+    setRegulation({ replySec: 120, aogReplySec: 15 });
+    expect(replyTimeoutSec('AOG')).toBe(15);
+    expect(replyTimeoutSec('ROUTINE')).toBe(120);
+    setRegulation({ replySec: 99999, aogReplySec: 1 });
+    expect(getRegulation().replySec).toBe(REGULATION_LIMITS.replySec.max);
+    expect(getRegulation().aogReplySec).toBe(REGULATION_LIMITS.aogReplySec.min);
   });
 });

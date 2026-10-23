@@ -28,7 +28,6 @@ const SHIFT_CLOSE_TEXT: Record<string, string> = {
   evicted: 'место понадобилось новой смене'
 };
 import { useRemoteShift } from './hooks/useRemoteShift';
-import { requestMetarWeather } from './services/serverLink';
 import { getRegulation, setRegulation } from './services/regulation';
 import { ServerLoginModal } from './components/ServerLoginModal';
 import type { ControlTestReport } from './services';
@@ -124,7 +123,6 @@ export function App() {
   const serverAuth = useServerAuth();
   const [isLoginOpen, setIsLoginOpen] = useState(false);
   const remoteShift = useRemoteShift(serverAuth.session);
-  const [metarBusy, setMetarBusy] = useState(false);
   const remote = remoteShift.remote;
 
   const [shiftCounts, setShiftCounts] = useState({ b1: 22, b2: 12, catA: 6, vehicles: 20, couriers: 2 });
@@ -602,14 +600,6 @@ export function App() {
         onWeatherChange={setWeatherMode}
         dayPart={dayPart}
         shiftStartHour={shiftStartHour}
-        metarBusy={metarBusy}
-        onMetarWeather={remoteShift.remote && serverAuth.session ? async () => {
-          setMetarBusy(true);
-          const r = await requestMetarWeather(serverAuth.session!);
-          setMetarBusy(false);
-          // При успехе сообщение о погоде приходит от сервера само
-          if (!r.ok) showNotification(r.reason, 5000);
-        } : undefined}
         onOpenAnalytics={() => setIsAnalyticsOpen(true)}
         onOpenTimeline={() => setIsTimelineOpen(true)}
         onOpenTechLog={() => setIsTechLogOpen(true)}
