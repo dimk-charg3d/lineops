@@ -90,7 +90,8 @@ export function buildOverpassQuery(icao: string): string {
     '[out:json][timeout:90];',
     `area["aeroway"="aerodrome"]["icao"="${icao}"]->.a;`,
     '(',
-    '  way(area.a)["aeroway"~"^(taxiway|taxilane|parking_position|runway)$"];',
+    '  way(area.a)["aeroway"~"^(taxiway|taxilane|parking_position|runway|terminal|hangar)$"];',
+    '  way(area.a)["building"~"^(terminal|hangar)$"];',
     '  node(area.a)["aeroway"~"^(parking_position|gate)$"];',
     ');',
     '(._;>;);',
@@ -145,6 +146,8 @@ export interface OsmImportMeta {
   edges: number;
   stands: number;
   runways: number;
+  /** Контуры терминалов и ангаров */
+  buildings: number;
   /** Масштаб сжатия: 1 — метры сохранены; < 1 — аэропорт не помещается и сжат */
   scale: number;
   /** Стоянки, которые не удалось подключить к дорогам */
@@ -167,6 +170,16 @@ interface NodeInfo {
 
 const ROUTABLE = new Set(['taxiway', 'taxilane', 'parking_position']);
 const STAND_TAGS = new Set(['parking_position', 'gate']);
+/** Больше зданий на схеме не нужно: подписи и стоянки теряются на фоне мелких построек */
+const MAX_BUILDINGS = 60;
+const MAX_OUTLINE_POINTS = 40;
+/** Здание меньше этого (в единицах карты) на схеме не видно */
+const MIN_BUILDING_UNITS = 0.8;
+
+const isBuildingWay = (w: OverpassElement) => {
+  const t = w.tags ?? {};
+  return ['terminal', 'hangar'].includes(t.aeroway ?? '') || ['terminal', 'hangar'].includes(t.building ?? '');
+};
 
 const metersXY = (lat: number, lon: number, lat0: number, lon0: number) => ({
   mx: (lon - lon0) * 111320 * Math.cos((lat0 * Math.PI) / 180),
@@ -192,6 +205,7 @@ export function buildLayoutFromOverpass(response: OverpassResponse, icao: string
   }
 
   const routableWays = ways.filter(w => ROUTABLE.has(w.tags?.aeroway ?? '') && (w.nodes?.length ?? 0) >= 2);
+  const buildingWays = ways.filter(w => isBuildingWay(w) && (w.nodes?.length ?? 0) >= 4 && w.nodes![0] === w.nodes![w.nodes!.length - 1]);
   const runwayWays = ways.filter(w => w.tags?.aeroway === 'runway' && (w.nodes?.length ?? 0) >= 2);
 
   // Стоянка из узла с тегом или из конца линии parking_position с ref
@@ -335,6 +349,12 @@ export function buildLayoutFromOverpass(response: OverpassResponse, icao: string
       (USABLE_X * METERS_PER_UNIT_X) / Math.max(1, bd.maxX - bd.minX),
       (USABLE_Y * METERS_PER_UNIT_Y) / Math.max(1, bd.maxY - bd.minY)
     );
+  for (const w of buildingWays) {
+    for (const id of w.nodes!) {
+      const n = nodes.get(id);
+      if (n && !pts.has(id)) pts.set(id, metersXY(n.lat, n.lon, lat0, lon0));
+    }
+  }
   const runwayNodeIds = runwayWays.flatMap(w => w.nodes!.filter(id => pts.has(id)));
   const netOnly = boundsOf(involved);
   const withRunways = boundsOf([...involved, ...runwayNodeIds]);
@@ -412,9 +432,43 @@ export function buildLayoutFromOverpass(response: OverpassResponse, icao: string
       x: round1((minX + maxX) / 2),
       y: round1((minY + maxY) / 2),
       width: Math.max(2, round1(maxX - minX)),
-      height: Math.max(2, round1(maxY - minY))
+      height: Math.max(2, round1(maxY - minY)),
+      // Концы полосы: ВПП рисуется под своим углом, а не горизонтальной
+      points: [{ x: round1(xs[0]), y: round1(ys[0]) }, { x: round1(xs[xs.length - 1]), y: round1(ys[ys.length - 1]) }]
     });
     runways++;
+  }
+
+  // Терминалы и ангары: контуры зданий. Терминалы с названием идут первыми, потом по площади
+  const outlineOf = (w: OverpassElement) => {
+    const ring = w.nodes!.slice(0, -1).filter(id => pts.has(id));
+    const step = Math.max(1, Math.ceil(ring.length / MAX_OUTLINE_POINTS));
+    return ring.filter((_, i) => i % step === 0).map(id => ({ x: round1(toUnits(id).x), y: round1(toUnits(id).y) }));
+  };
+  const buildingsOut = buildingWays.map(w => {
+    const outline = outlineOf(w);
+    const xs = outline.map(p => p.x); const ys = outline.map(p => p.y);
+    const box = { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
+    const t = w.tags ?? {};
+    const isTerminal = t.aeroway === 'terminal' || t.building === 'terminal';
+    const name = isTerminal ? (t['name:ru'] || t.name || '') : '';
+    return { w, outline, box, name, area: (box.maxX - box.minX) * (box.maxY - box.minY) };
+  })
+    .filter(b => b.outline.length >= 3 && b.box.maxX >= 0 && b.box.minX <= 100 && b.box.maxY >= 0 && b.box.minY <= 100 &&
+      (b.box.maxX - b.box.minX >= MIN_BUILDING_UNITS || b.box.maxY - b.box.minY >= MIN_BUILDING_UNITS))
+    .sort((a, c) => Number(!!c.name) - Number(!!a.name) || c.area - a.area)
+    .slice(0, MAX_BUILDINGS);
+  for (const b of buildingsOut) {
+    elements.push({
+      id: `BLD-${b.w.id}`,
+      kind: 'TERMINAL',
+      label: b.name,
+      x: round1((b.box.minX + b.box.maxX) / 2),
+      y: round1((b.box.minY + b.box.maxY) / 2),
+      width: Math.max(1, round1(b.box.maxX - b.box.minX)),
+      height: Math.max(1, round1(b.box.maxY - b.box.minY)),
+      points: b.outline
+    });
   }
 
   const connections: AirportConnection[] = [];
@@ -433,6 +487,7 @@ export function buildLayoutFromOverpass(response: OverpassResponse, icao: string
       edges: connections.length,
       stands: standIds.length,
       runways,
+      buildings: buildingsOut.length,
       scale: Math.round(scale * 1000) / 1000,
       droppedStands,
       droppedFragments
