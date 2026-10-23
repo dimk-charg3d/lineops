@@ -35,8 +35,8 @@ import { Worker, Stand } from '../../types';
 import { getWeatherSpeeds } from '../dijkstra';
 
 describe('Каталог неисправностей (FAULT_CATALOG)', () => {
-  it('содержит не меньше 70 позиций по 20+ главам ATA, включая «Другое»', () => {
-    expect(FAULT_CATALOG.length).toBeGreaterThanOrEqual(70);
+  it('содержит не меньше 140 позиций по 20+ главам ATA, включая «Другое»', () => {
+    expect(FAULT_CATALOG.length).toBeGreaterThanOrEqual(140);
     expect(new Set(FAULT_CATALOG.map(f => f.ata)).size).toBeGreaterThanOrEqual(20);
     const other = getFaultById('fault_other');
     expect(other).toBeDefined();
@@ -146,6 +146,24 @@ describe('Каталог неисправностей (FAULT_CATALOG)', () => {
     expect(filterFaults('ata 29').length).toBeGreaterThan(0);
     expect(filterFaults('кислород').map(f => f.id)).toContain('fault_crew_oxygen');
     expect(filterFaults('').length).toBe(FAULT_CATALOG.length);
+  });
+
+  it('фильтр понимает бытовые слова и формы слов: «течь», «течёт», «дымит»', () => {
+    const leak = filterFaults('течь').map(f => f.id);
+    expect(leak).toContain('fault_oil_cooler_leak');
+    expect(leak).toContain('fault_brake_hose_leak');
+    expect(filterFaults('течёт бак').map(f => f.id)).toContain('fault_fuel_drain_valve');
+    expect(filterFaults('дымит').map(f => f.id)).toContain('fault_cabin_burning_smell');
+    expect(filterFaults('не запускается').map(f => f.id)).toContain('fault_starter_failed');
+  });
+
+  it('фильтр ищет по детали, спецтранспорту и работам, а название в выдаче выше', () => {
+    expect(filterFaults('бороскоп').length).toBeGreaterThan(5);
+    expect(filterFaults('огнетушитель').map(f => f.id)).toContain('fault_bottle_pressure');
+    const ranked = filterFaults('масла');
+    const inName = ranked.map(f => f.name.toLowerCase().includes('масл'));
+    expect(inName[0]).toBe(true);
+    expect(inName.join()).toBe([...inName].sort((a, c) => Number(c) - Number(a)).join());
   });
 
   it('поиск по тексту findFaultBySearch находит стружку в маслофильтре и давление в шинах', () => {
