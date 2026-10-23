@@ -6,6 +6,7 @@
 #   ./deploy.sh charg3d.ru --tag d767c33 # выкатить конкретную версию
 #   ./deploy.sh charg3d.ru --rollback    # вернуть предыдущую версию
 #   DEPLOY_PASSWORD=... ./deploy.sh charg3d.ru   # вход по паролю вместо SSH-ключа
+#   LINEOPS_AUTH=логин:пароль ./deploy.sh ...    # если сайт закрыт Basic Auth в nginx
 #
 # Что делает:
 #   1. проверяет, что коммит запушен и CI собрал его образы (если есть gh);
@@ -187,17 +188,18 @@ remote "docker image prune -f >/dev/null 2>&1 || true"
 # ── 4. Проверка снаружи ──────────────────────────────────────────────────────
 ui_step "Проверка"
 HEALTH_URL="${PUBLIC_URL%/}/api/health"
-if ui_health "сайт $PUBLIC_URL" 10 2 curl -fsS -o /dev/null --max-time 10 "$PUBLIC_URL"; then :; else
+CURL_AUTH=(); [ -n "${LINEOPS_AUTH:-}" ] && CURL_AUTH=(-u "$LINEOPS_AUTH")
+if ui_health "сайт $PUBLIC_URL" 10 2 curl -fsS "${CURL_AUTH[@]}" -o /dev/null --max-time 10 "$PUBLIC_URL"; then :; else
     ui_die "сайт не отвечает снаружи: $PUBLIC_URL"
 fi
-LIVE="$(curl -fsS --max-time 10 "$HEALTH_URL" | grep -o '"version":"[^"]*"' | cut -d'"' -f4 || true)"
+LIVE="$(curl -fsS "${CURL_AUTH[@]}" --max-time 10 "$HEALTH_URL" | grep -o '"version":"[^"]*"' | cut -d'"' -f4 || true)"
 if [ "$LIVE" = "$TAG" ] || { [ "$TAG" = latest ] && [ -n "$LIVE" ]; }; then
     ui_ok "сервер смены отвечает, версия $LIVE"
 else
     ui_die "снаружи версия «${LIVE:-нет ответа}», ожидалась $TAG — внешний nginx смотрит не на этот контейнер?"
 fi
 WS_URL="${PUBLIC_URL%/}/ws"
-WS_CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 4 \
+WS_CODE="$(curl -s "${CURL_AUTH[@]}" -o /dev/null -w '%{http_code}' --max-time 4 \
     -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
     -H 'Sec-WebSocket-Key: bGluZW9wcy1kZXBsb3k=' "$WS_URL" || true)"
 if [ "$WS_CODE" = 101 ]; then
