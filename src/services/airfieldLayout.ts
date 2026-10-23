@@ -38,7 +38,13 @@ function isLayout(data: unknown): data is AirfieldLayout {
 /** Приводит схему к безопасному виду: координаты в пределах карты, связи только между существующими объектами */
 function normalize(layout: AirfieldLayout): AirfieldLayout {
   const clamp = (v: number) => Math.max(0, Math.min(100, Math.round(v * 10) / 10));
-  const elements = layout.elements.map(e => ({ ...e, label: String(e.label ?? ''), x: clamp(e.x), y: clamp(e.y) }));
+  const elements = layout.elements.map(e => {
+    const points = Array.isArray(e.points)
+      ? e.points.filter(p => p && Number.isFinite(p.x) && Number.isFinite(p.y)).map(p => ({ x: clamp(p.x), y: clamp(p.y) }))
+      : [];
+    const { points: _drop, ...rest } = e;
+    return { ...rest, label: String(e.label ?? ''), x: clamp(e.x), y: clamp(e.y), ...(points.length >= 2 ? { points } : {}) };
+  });
   const ids = new Set(elements.map(e => e.id));
   const connections = layout.connections
     .filter(c => ids.has(c.from as string) && ids.has(c.to as string) && c.from !== c.to)

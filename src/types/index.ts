@@ -154,6 +154,11 @@ export interface AirportElement {
   aircraftType?: string;
   code?: string;
   complex?: Complex;
+  /**
+   * Контур в процентах карты. У терминала и ангара — многоугольник здания (из OSM),
+   * у ВПП — два конца полосы. Без него рисуется прямоугольник width × height.
+   */
+  points?: { x: number; y: number }[];
 }
 
 /** Тип дорожного соединения перрона */
