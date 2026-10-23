@@ -4,12 +4,19 @@ import { hungarianMinCost } from '../services/hungarian';
 import { takeVehicle, returnVehicle, hasParkingsWithVehicleKind } from '../services/vehiclePool';
 import { VEHICLE_KIND_LABELS } from '../constants/faultCatalog';
 import { buildEscalation } from './escalation';
+import { getRegulation } from '../services/regulation';
 
 const INF = 1e6;
 
 const TIER_GAP = 1000;
 
 const PRIORITY_BONUS: Record<TaskPriority, number> = { AOG: 20000, URGENT: 8000, ROUTINE: 0 };
+
+/** Приоритет меньше шага яруса (TIER_GAP): вызов, который успевает в норматив, не уступает AOG, который не успевает */
+const SLA_FIRST_BONUS: Record<TaskPriority, number> = { AOG: 300, URGENT: 120, ROUTINE: 0 };
+
+const priorityBonus = (p: TaskPriority): number =>
+  (getRegulation().priorityMode === 'SLA_FIRST' ? SLA_FIRST_BONUS : PRIORITY_BONUS)[p];
 
 const TIE_BUDGET = 0.09;
 const FATIGUE_CAP = 5;
@@ -438,7 +445,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       const zone = delay === 0 && (freeByBase.get(w.baseId) || 0) - 1 < 2 ? 1 : 0;
       const activeLoad = delay > 0 ? Math.min(1, (load[w.id] || 0) / 3) : 0;
       const tie = ((fatigue * 0.5 + zone * 0.3 + activeLoad * 0.2) * TIE_BUDGET) / Math.max(1, rows);
-      return candidateKey(reqCat, w.categoryCode, arrival, q.slaLimitMinutes) + tie - PRIORITY_BONUS[q.priority];
+      return candidateKey(reqCat, w.categoryCode, arrival, q.slaLimitMinutes) + tie - priorityBonus(q.priority);
     };
 
     // ---- Step 2a: single-member calls (crew size 1) ----
