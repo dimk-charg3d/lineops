@@ -9,6 +9,8 @@
  *     этот телефон, ответ уходит диспетчеру через сервер;
  *   — сервера нет: данные из диспетчерской вкладки этого же браузера (мост
  *     BroadcastChannel), как в статической сборке.
+ * В Android-приложении (services/nativeShell) — всегда сервер: вызов приходит
+ * уведомлением с вибрацией, даже когда экран погашен.
  * Без диспетчерской на связи показывает последнее известное состояние и
  * предупреждение.
  * ============================================================================
@@ -22,6 +24,7 @@ import { AogAlarm, isAogAlarm, useAogAlarmSound } from '../components/AogAlarm';
 import { CrewNotification } from '../types';
 import { formatSimClock } from '../utils/time';
 import { LogoMark } from '../components/Logo';
+import { isNativeApp, nativeCall, nativeShift } from '../services/nativeShell';
 
 const STORAGE_KEY = 'lineops.engineer.workerId';
 
@@ -78,13 +81,17 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   const [pin, setPin] = useState('');
   const [loginError, setLoginError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Пустой список сотрудников: смены нет или до сервера не достучаться
+  const [unreachable, setUnreachable] = useState(false);
 
   useEffect(() => {
     if (session) return;
     let alive = true;
     const load = async () => {
       const list = room.length === 4 ? await fetchWorkers(undefined, room) : [];
+      const down = list.length === 0 && !(await probeServer(undefined, 5000));
       if (!alive) return;
+      setUnreachable(down);
       setWorkers(list);
       setPickId(prev => (prev && list.some(w => w.id === prev) ? prev : list[0]?.id || ''));
     };
@@ -166,6 +173,13 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   const alarm = isAogAlarm(view?.current as CrewNotification | undefined);
   const { soundEnabled, enableSound } = useAogAlarmSound(alarm);
 
+  // Android-приложение: «на смене» в шторке и уведомление о вызове, ждущем ответа
+  const me = snapshot?.workers[0];
+  const shiftTitle = me ? `${me.name} · ${me.categoryCode}` : '';
+  useEffect(() => { nativeShift(!!session, shiftTitle); }, [session, shiftTitle]);
+  const waiting = view?.current?.status === 'SENT' ? (view.current as CrewNotification) : null;
+  useEffect(() => { nativeCall(waiting); }, [waiting?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (!session) {
     return (
       <Shell title="LineOps · инженер" statusText="Вход в смену" statusOk>
@@ -176,8 +190,10 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
             <input className="ui-input mt-1 num uppercase" maxLength={4} placeholder="K7Q2" value={room} onChange={e => setRoom(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} />
           </label>
           {workers.length === 0 ? (
-            <div className="text-[13px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
-              {room.length === 4
+            <div className="text-[13px] leading-relaxed" style={{ color: unreachable ? 'var(--warn)' : 'var(--text-3)' }}>
+              {unreachable
+                ? 'Нет связи с сервером LineOps. Проверьте интернет: приложение подключится само.'
+                : room.length === 4
                 ? 'Смена с таким кодом не найдена или уже закрыта. Код — в шапке диспетчерской.'
                 : 'Введите код смены — 4 знака в шапке диспетчерской.'}
             </div>
@@ -202,7 +218,6 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
     );
   }
 
-  const me = snapshot?.workers[0];
   return (
     <Shell
       title={me ? `${me.name} · ${me.categoryCode}` : 'LineOps · инженер'}
@@ -374,13 +389,15 @@ const TabEngineer: React.FC = () => {
 // ─── Выбор режима ─────────────────────────────────────────────────────────────
 
 export const EngineerApp: React.FC = () => {
-  const [mode, setMode] = useState<'probing' | 'server' | 'tab'>('probing');
+  // В Android-приложении соседней вкладки с диспетчерской не бывает: только сервер
+  const [mode, setMode] = useState<'probing' | 'server' | 'tab'>(() => (isNativeApp() ? 'server' : 'probing'));
 
   useEffect(() => {
+    if (mode !== 'probing') return;
     let alive = true;
     probeServer().then(h => { if (alive) setMode(h ? 'server' : 'tab'); });
     return () => { alive = false; };
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (mode === 'probing') {
     return (
