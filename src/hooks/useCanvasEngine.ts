@@ -663,8 +663,8 @@ export function useCanvasEngine({
     ctx.restore();
 
     // --- Маршруты бригады выбранного вызова ---
-    const selectedTask = tasks.find(t => t.standId === selectedStandId && t.status !== 'COMPLETED');
-    if (selectedTask && selectedTask.crew.length > 0) {
+    for (const selectedTask of tasks.filter(t => t.standId === selectedStandId && t.status !== 'COMPLETED')) {
+      if (selectedTask.crew.length === 0) continue;
       ctx.save();
       ctx.strokeStyle = selectedTask.priority === 'AOG' ? C.aog : C.transit;
       ctx.globalAlpha = 0.85;
@@ -981,7 +981,10 @@ export function useCanvasEngine({
       const r = rectOf(s);
       const isSelected = selectedStandId === s.id;
       const isHovered = hoveredNodeId === s.id;
-      const task = tasks.find(t => (t.status === 'DISPATCHED' || t.status === 'WORKING') && t.standId === s.id);
+      // Несколько вызовов на стоянке: цвет по самому срочному
+      const task = tasks
+        .filter(t => (t.status === 'DISPATCHED' || t.status === 'WORKING') && t.standId === s.id)
+        .sort((a, c) => (a.priority === 'AOG' ? 0 : 1) - (c.priority === 'AOG' ? 0 : 1))[0];
       const recentDone = !task && tasks.some(t => t.status === 'COMPLETED' && t.standId === s.id && (t as any).completedAtMs && realNow - (t as any).completedAtMs < 5000);
       const stateColor = task
         ? (task.priority === 'AOG' ? C.aog : task.status === 'WORKING' ? C.working : C.transit)

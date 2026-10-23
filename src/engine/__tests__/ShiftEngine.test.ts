@@ -356,6 +356,28 @@ describe('ядро смены: отказ на слоте линейного т�
   });
 });
 
+describe('ядро смены: несколько вызовов на одну стоянку', () => {
+  beforeEach(() => { vi.spyOn(Math, 'random').mockImplementation(mulberry(21)); });
+  afterEach(() => { vi.restoreAllMocks(); resetWeatherOverrides(); });
+
+  it('вызовы независимы: у каждого своя бригада, люди не повторяются, один можно отменить', () => {
+    const { engine, run } = makeEngine();
+    const stand = engine.getStands().find(x => x.aircraftType.startsWith('Airbus A320'))!;
+    const oil = buildCallTask({ id: 'T-OIL', stand, faultId: 'fault_engine_oil_low' })!;
+    const tire = buildCallTask({ id: 'T-TIRE', stand, faultId: 'fault_tire_pressure' })!;
+    engine.dispatch({ type: 'CREATE_CALL', task: oil });
+    engine.dispatch({ type: 'CREATE_CALL', task: tire });
+    expect(runUntil(run, () => engine.getState().tasks.every(t => t.crew.length > 0), 60)).toBe(true);
+    const tasks = engine.getState().tasks;
+    expect(tasks.filter(t => t.standId === stand.id)).toHaveLength(2);
+    const ids = tasks.flatMap(t => t.crew.map(m => m.workerId));
+    expect(new Set(ids).size).toBe(ids.length);
+    engine.dispatch({ type: 'CANCEL_CALL', taskId: 'T-OIL' });
+    const left = engine.getState().tasks.filter(t => t.standId === stand.id && t.status !== 'COMPLETED');
+    expect(left.map(t => t.id)).toContain('T-TIRE');
+  });
+});
+
 describe('ядро смены: перетаскивание сотрудника', () => {
   beforeEach(() => { vi.spyOn(Math, 'random').mockImplementation(mulberry(7)); });
   afterEach(() => { vi.restoreAllMocks(); resetWeatherOverrides(); });
