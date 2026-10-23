@@ -5,6 +5,7 @@ import EngineerApp from './engineer/EngineerApp'
 import { UpdateBanner } from './components/UpdateBanner'
 import { SplashGate } from './components/Splash'
 import { PitchHost } from './pitch/PitchHost'
+import { isNativeApp } from './services/nativeShell'
 import './index.css'
 
 // Приложение инженера (PWA) — тот же сайт по адресу `#/engineer`
@@ -18,8 +19,9 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
   </React.StrictMode>,
 )
 
-// Оболочка приложения кэшируется для работы без сети; только в собранной версии
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+// Оболочка приложения кэшируется для работы без сети; только в собранной версии.
+// В Android-приложении интерфейс и так лежит в APK.
+if (import.meta.env.PROD && 'serviceWorker' in navigator && !isNativeApp()) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js').catch(() => { /* без service worker сайт работает как обычно */ })
   })

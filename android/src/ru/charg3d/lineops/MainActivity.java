@@ -1,0 +1,231 @@
+package ru.charg3d.lineops;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.text.InputType;
+import android.view.WindowManager;
+import android.webkit.HttpAuthHandler;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Приложение инженера LineOps: WebView со страницей `#/engineer`.
+ *
+ * Страница открывается по адресу сервера (assets/server.txt), но сам интерфейс
+ * отдаётся из APK: по сети ходят только api/ и ws. Поэтому приложение
+ * запускается мгновенно и без сети, а на слабом мобильном интернете передаются
+ * лишь вход и вызовы. Адрес сервера общий со страницей, так что запросы к API
+ * идут с того же источника, что и сайт: ни CORS, ни настройки сервера не нужны.
+ */
+public class MainActivity extends Activity {
+    private static final String ASSET_ROOT = "www/";
+    /** Подряд столько автоматических повторов сохранённого пароля сайта — дальше спросим заново */
+    private static final int AUTH_RETRIES = 3;
+
+    private WebView web;
+    private Uri base;
+    private int authAttempts;
+    private long authAttemptsAt;
+    private AlertDialog authDialog;
+    private final List<HttpAuthHandler> authWaiting = new ArrayList<>();
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        // Экран смены не гаснет, пока приложение открыто
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        base = Uri.parse(serverUrl());
+
+        web = new WebView(this);
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        // Сирена AOG звучит без нажатия: на телефоне инженера это и есть смысл тревоги
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        web.setBackgroundColor(0xFF0B1220);
+        web.addJavascriptInterface(new NativeBridge(this), "LineOpsNative");
+        web.setWebViewClient(new Client());
+        setContentView(web);
+
+        if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) {
+            web.loadUrl(base.buildUpon().appendPath("index.html").fragment("/engineer").build().toString());
+        }
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        web.saveState(outState);
+    }
+
+    /** «Назад» сворачивает, а не закрывает: смена и связь с диспетчерской продолжаются */
+    @Override
+    public void onBackPressed() {
+        moveTaskToBack(true);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (authDialog != null) authDialog.dismiss();
+        if (isFinishing()) ShiftService.stop(this);
+        web.destroy();
+        super.onDestroy();
+    }
+
+    private String serverUrl() {
+        String url = "https://charg3d.ru/lineops/";
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(getAssets().open("server.txt"), "UTF-8"))) {
+            String line = r.readLine();
+            if (line != null && !line.trim().isEmpty()) url = line.trim();
+        } catch (IOException ignored) {
+            // без файла — адрес по умолчанию
+        }
+        return url.endsWith("/") ? url : url + "/";
+    }
+
+    /** Путь внутри приложения (index.html, assets/…) или null, если запрос должен уйти в сеть */
+    private String localPath(Uri u) {
+        if (!eq(u.getScheme(), base.getScheme()) || !eq(u.getHost(), base.getHost()) || u.getPort() != base.getPort()) return null;
+        String path = u.getPath() == null ? "/" : u.getPath();
+        String root = base.getPath() == null ? "/" : base.getPath();
+        if (!path.startsWith(root)) return null;
+        String rel = path.substring(root.length());
+        if (rel.isEmpty()) rel = "index.html";
+        if (rel.startsWith("api/") || rel.equals("ws") || rel.contains("..")) return null;
+        return rel;
+    }
+
+    private static boolean eq(String a, String b) {
+        return a == null ? b == null : a.equalsIgnoreCase(b);
+    }
+
+    private static String mime(String path) {
+        String p = path.toLowerCase();
+        if (p.endsWith(".html")) return "text/html";
+        if (p.endsWith(".js") || p.endsWith(".mjs")) return "text/javascript";
+        if (p.endsWith(".css")) return "text/css";
+        if (p.endsWith(".json") || p.endsWith(".webmanifest")) return "application/json";
+        if (p.endsWith(".svg")) return "image/svg+xml";
+        if (p.endsWith(".png")) return "image/png";
+        if (p.endsWith(".jpg") || p.endsWith(".jpeg")) return "image/jpeg";
+        if (p.endsWith(".webp")) return "image/webp";
+        if (p.endsWith(".woff2")) return "font/woff2";
+        if (p.endsWith(".woff")) return "font/woff";
+        if (p.endsWith(".mp3")) return "audio/mpeg";
+        if (p.endsWith(".wav")) return "audio/wav";
+        if (p.endsWith(".mp4")) return "video/mp4";
+        return "application/octet-stream";
+    }
+
+    private class Client extends WebViewClient {
+        @Override
+        public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
+            if (!"GET".equalsIgnoreCase(req.getMethod())) return null;
+            String rel = localPath(req.getUrl());
+            if (rel == null) return null;
+            try {
+                InputStream in = getAssets().open(ASSET_ROOT + rel);
+                String type = mime(rel);
+                boolean text = type.startsWith("text/") || type.equals("application/json") || type.equals("image/svg+xml");
+                return new WebResourceResponse(type, text ? "UTF-8" : null, in);
+            } catch (IOException e) {
+                return null; // файла нет в APK — пусть сервер ответит сам
+            }
+        }
+
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
+            // Чужие ссылки (карты, Telegram) — во внешний браузер, своё — внутри приложения
+            if (localPath(req.getUrl()) != null) return false;
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, req.getUrl()));
+            } catch (Exception ignored) {
+                // нечем открыть
+            }
+            return true;
+        }
+
+        /** Сайт до сдачи закрыт паролем nginx: спросим его один раз и запомним */
+        @Override
+        public void onReceivedHttpAuthRequest(WebView view, HttpAuthHandler handler, String host, String realm) {
+            SharedPreferences p = getSharedPreferences("lineops", Context.MODE_PRIVATE);
+            String user = p.getString("authUser", null);
+            String pass = p.getString("authPass", null);
+            long now = System.currentTimeMillis();
+            if (now - authAttemptsAt > 15_000) authAttempts = 0;
+            if (user != null && pass != null && authAttempts < AUTH_RETRIES && authDialog == null) {
+                authAttempts++;
+                authAttemptsAt = now;
+                handler.proceed(user, pass);
+                return;
+            }
+            askAuth(handler, user);
+        }
+    }
+
+    private void askAuth(HttpAuthHandler handler, String lastUser) {
+        authWaiting.add(handler);
+        if (authDialog != null) return;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (20 * getResources().getDisplayMetrics().density);
+        box.setPadding(pad, pad / 2, pad, 0);
+        final EditText user = new EditText(this);
+        user.setHint("Логин");
+        user.setSingleLine();
+        if (lastUser != null) user.setText(lastUser);
+        final EditText pass = new EditText(this);
+        pass.setHint("Пароль");
+        pass.setSingleLine();
+        pass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        box.addView(user);
+        box.addView(pass);
+        authDialog = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Вход на сервер LineOps")
+                .setMessage(base.getHost() + " закрыт паролем. Введите логин и пароль сайта.")
+                .setView(box)
+                .setCancelable(false)
+                .setPositiveButton("Войти", (d, w) -> {
+                    String u = user.getText().toString().trim();
+                    String pw = pass.getText().toString();
+                    getSharedPreferences("lineops", Context.MODE_PRIVATE).edit().putString("authUser", u).putString("authPass", pw).apply();
+                    authAttempts = 1;
+                    authAttemptsAt = System.currentTimeMillis();
+                    authDialog = null;
+                    for (HttpAuthHandler h : authWaiting) h.proceed(u, pw);
+                    authWaiting.clear();
+                })
+                .setNegativeButton("Отмена", (d, w) -> {
+                    authDialog = null;
+                    for (HttpAuthHandler h : authWaiting) h.cancel();
+                    authWaiting.clear();
+                })
+                .create();
+        authDialog.show();
+    }
+}
