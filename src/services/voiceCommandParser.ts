@@ -617,13 +617,18 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
 
     type Task = { standId: string; defectId: string; defectName: string; faultId?: string; priority: 'AOG' | 'URGENT' | 'ROUTINE'; crewCount?: number; teamsCount?: number; crew?: CrewRequirement[] };
     const tasks: Task[] = [];
+    // Причина названа словами (а не взята по умолчанию): две разные причины на одной стоянке — два независимых вызова
+    const explicit = new Set<Task>();
     heads.forEach(({ mn, i }, g) => {
       const standIds = [mn.standId, ...mentions.slice(i + 1).filter((x, k) => x.cont && mentions.slice(i + 1, i + 1 + k).every(y => y.cont)).map(x => x.standId)];
-      const { defectId, defectName, faultId } = matchDefect(texts[g]) ?? sharedDefect ?? extractDefectId('');
+      const named = matchDefect(texts[g]);
+      const { defectId, defectName, faultId } = named ?? sharedDefect ?? extractDefectId('');
       const crew = sharedByAll ? own[0] : own[g];
       for (const standId of standIds) {
         const task: Task = { standId, defectId, defectName, faultId, priority: priorityOf(texts[g]) ?? sharedPriority ?? 'ROUTINE', crewCount: crew.crewCount, teamsCount: crew.teamsCount, crew: crew.crew };
-        const same = tasks.find(t => t.standId === standId);
+        if (named) explicit.add(task);
+        const sameKey = (t: Task) => (t.faultId ?? t.defectId) === (task.faultId ?? task.defectId);
+        const same = tasks.find(t => t.standId === standId && (!named || !explicit.has(t) || sameKey(t)));
         if (!same) { tasks.push(task); continue; }
         // та же стоянка названа дважды («4 Б1 на е38 и 2 А на е38») — это один вызов с суммарным составом
         const byCat = new Map<string, number>();

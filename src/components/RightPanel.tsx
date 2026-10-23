@@ -159,6 +159,7 @@ export const RightPanel = React.memo<RightPanelProps>(({
   );
   const active = useMemo(() => tasks.filter(t => t.status === 'DISPATCHED' || t.status === 'WORKING'), [tasks]);
   const completed = useMemo(() => tasks.filter(t => t.status === 'COMPLETED'), [tasks]);
+  const selectedStandOpenCalls = useMemo(() => tasks.filter(t => t.status !== 'COMPLETED' && t.standId === selectedStandId).length, [tasks, selectedStandId]);
 
   // Раскрываем карточку вызова, когда диспетчер выбрал его стоянку на карте
   const taskIdsKey = tasks.map(t => t.id).join('|');
@@ -705,6 +706,11 @@ export const RightPanel = React.memo<RightPanelProps>(({
                 <div className="text-[12.5px]" style={{ color: 'var(--text-3)' }}>
                   Сценарий: <span style={{ color: 'var(--text-2)' }}>{activeScenarioName}</span>
                 </div>
+              )}
+              {selectedStandOpenCalls > 0 && (
+                <button className="ui-btn w-full" onClick={() => onTabChange('NEW')} title="Вызовы на одной стоянке независимы: у каждого своя бригада и свой приоритет">
+                  Ещё вызов на эту стоянку ({selectedStandOpenCalls} уже есть)
+                </button>
               )}
               {queued.length > 0 && (
                 <section className="space-y-2">

@@ -175,6 +175,17 @@ describe('Voice Command Parser: фразы начальника смены', () 
     }
   });
 
+  it('две разные причины на одной стоянке — два независимых вызова', () => {
+    const a = parseVoiceCommandOffline('е38 течь масла и е38 шасси', labels);
+    expect(a.type).toBe('BATCH_CREATE_TASKS');
+    if (a.type === 'BATCH_CREATE_TASKS') {
+      expect(a.tasks.map(t => t.standId)).toEqual(['E38', 'E38']);
+      expect(a.tasks.map(t => t.defectId)).toEqual(['ATA72', 'ATA32']);
+    }
+    // та же причина, названная дважды, остаётся одним вызовом
+    expect(parseVoiceCommandOffline('е38 течь масла и е38 течь масла', labels).type).toBe('CREATE_TASK');
+  });
+
   it('«4 Б1 на е38 и 2 А на е38» — один кастомный вызов из 6 человек', () => {
     for (const phrase of ['4 Б1 на е38 и 2 А на е38', 'четыре б один на е 38 и две а на е 38', '4 B1 на E38 и 2 A на E38']) {
       const a = parseVoiceCommandOffline(phrase, labels);
