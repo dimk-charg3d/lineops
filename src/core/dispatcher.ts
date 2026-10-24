@@ -752,16 +752,20 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     const stand = standById.get(task.standId);
     if (!stand) continue;
 
-    // Slowest still-in-transit member = the one we try to replace
+    // Самый дальний из ещё едущих — кандидат на замену. Оставшийся путь
+    // считается от того места, где он сейчас: ETA при выезде и счётчик пути
+    // задачи устаревают (прошлая переброска обнуляет счётчик для всей бригады,
+    // и почти доехавший выглядел бы «в 12 минутах»).
     let slowestMember: TaskCrewMember | null = null;
+    let remainingTransit = -Infinity;
     for (const m of task.crew) {
       const w = workerById.get(m.workerId);
       if (!w || w.status !== 'IN_TRANSIT') continue;
-      if (!slowestMember || m.etaMinutes > slowestMember.etaMinutes) slowestMember = m;
+      const live = fastCalculateEta(w, stand);
+      const left = hasUsableRoute(live) ? live.etaMinutes : Math.max(0, m.etaMinutes - (task.elapsedTransitSec || 0) / 60);
+      if (left > remainingTransit) { remainingTransit = left; slowestMember = m; }
     }
     if (!slowestMember) continue;
-
-    const remainingTransit = Math.max(0, (slowestMember.etaMinutes - (task.elapsedTransitSec || 0) / 60));
 
     // Find the closest FREE worker (matching category) who beats the slowest
     // member's remaining transit by a meaningful margin
@@ -774,6 +778,8 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       if (busy.has(w.id)) continue;
       if (w.status !== 'FREE_STATIONARY' && w.status !== 'FREE_PATROLLING') continue;
       if (w.categoryCode !== slowestMember.categoryCode) continue;
+      // Те же ограничения, что при назначении: допуск на тип ВС этой стоянки
+      if (!canServe(w, slowestMember.categoryCode, stand.aircraftType)) continue;
       const member = fastCalculateEta(w, stand, slowestMember.borrowedVehicleKind);
       if (!hasUsableRoute(member)) continue;
       if (member.etaMinutes >= remainingTransit - gainRequired) continue;
@@ -850,9 +856,26 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
   const PREEMPT_LOW_MAX = 1.5;           // only non-urgent tasks may be yanked
   const PREEMPT_ALMOST_DONE = 0.6;       // never yank a task >60% through its 2-min work
 
+  /** Через сколько минут зарезервированный инженер будет у борта: остаток работ + путь */
+  const reservedArrival = (workerId: string, stand: Stand): number => {
+    const w = workerById.get(workerId);
+    if (!w || w.status !== 'WORKING_ON_SITE') return Infinity;
+    const active = tasks.find(t => t.id === w.currentTaskId && t.status === 'WORKING');
+    const remaining = active ? Math.max(0, ((active.targetWorkSec || 120) - (active.elapsedWorkSec || 0)) / 60) : 0;
+    return remaining + fastCalculateEta(w, stand).etaMinutes;
+  };
+
   for (const highTask of tasks) {
     if (highTask.status !== 'QUEUED') continue;
-    if (dispatchedTasks[highTask.id]) continue; // already handled (dispatch/reserve)
+    const prior = dispatchedTasks[highTask.id];
+    if (prior) {
+      // Уже назначен — каскад не нужен. Резерв «доделает и поедет» тоже годится,
+      // но только если инженер успеет в норматив: иначе критический вызов ждал бы
+      // конца чужих плановых работ, а каскад его бы спас
+      if (!(prior.status === 'QUEUED' && prior.reservedWorkerId)) continue;
+      const stand = standById.get(highTask.standId);
+      if (!stand || reservedArrival(prior.reservedWorkerId, stand) <= highTask.slaLimitMinutes) continue;
+    }
     const highEnough = highTask.priority === 'AOG'
       ? priorityScore(highTask) >= PREEMPT_HIGH_MIN
       : highTask.priority === 'URGENT' && priorityScore(highTask) >= PREEMPT_HIGH_MIN_URGENT;
@@ -868,7 +891,9 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     for (const w of workerById.values()) {
       if (busy.has(w.id)) continue;
       if (w.status !== 'FREE_STATIONARY' && w.status !== 'FREE_PATROLLING') continue;
-      if (!(w.categoryCode === highTask.categoryCode || highTask.categoryCode === 'A')) continue;
+      // Только тот, кого можно назначить (категория и допуск на тип ВС): иначе
+      // свободный без допуска «успевал бы в норматив» и отменял нужный каскад
+      if (!canServe(w, highTask.categoryCode, highStand.aircraftType)) continue;
       const member = calculateEta(w, highStand, undefined, undefined, highTask.requiredVehicle);
       if (member.etaMinutes < bestFreeEta) { bestFreeEta = member.etaMinutes; bestFreeMember = member; }
     }
@@ -889,7 +914,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
 
       const victimWorker = workerById.get(lowTask.crew[0].workerId);
       if (!victimWorker || victimWorker.status !== 'WORKING_ON_SITE') continue;
-      if (!(victimWorker.categoryCode === highTask.categoryCode || highTask.categoryCode === 'A')) continue;
+      if (!canServe(victimWorker, highTask.categoryCode, highStand.aircraftType)) continue;
 
       const member = calculateEta(victimWorker, highStand, undefined, undefined, highTask.requiredVehicle);
       // Must beat the best free worker by a meaningful margin AND still make SLA
@@ -903,6 +928,10 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     if (!bestVictim) continue;
 
     const { lowTask, worker, member } = bestVictim;
+    // Резерв, который заменяет каскад, больше не объявляется
+    for (let i = notifications.length - 1; i >= 0; i--) {
+      if (notifications[i].startsWith(`Задача ${highTask.id} (`) && notifications[i].includes('зарезервирована')) notifications.splice(i, 1);
+    }
 
     // CASCADE: reassign the engineer to the critical task
     const preempted = commitWorker(worker, member, highStand, highTask.id, highTask.requiredVehicle);
