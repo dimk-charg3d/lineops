@@ -42,6 +42,19 @@ const LOGIN_MAX_ATTEMPTS = 10;
 const MAX_BODY = 4096;
 const WS_MAX_PAYLOAD = 2 * 1024 * 1024;
 /**
+ * Защита сокета от потока сообщений. Пределы с большим запасом: обычная работа
+ * — единицы команд в минуту, а сценарий или голос дают короткие пачки.
+ *   — до входа и от инженера — не больше 64 КБ (токен и ответ на вызов — сотни
+ *     байт); большие сообщения (схема аэродрома) — только диспетчерской;
+ *   — частота — «ведро с жетонами»: пачка до burst сразу, дальше perSec в секунду.
+ *     Лишнее отбрасывается с ack {error:'rate_limited'}; кто продолжает
+ *     заваливать (WS_FLOOD_CLOSE отброшенных за 10 с), отключается кодом 1008.
+ */
+const WS_SMALL_PAYLOAD = 64 * 1024;
+const WS_RATE = { desk: { perSec: 30, burst: 300 }, engineer: { perSec: 5, burst: 60 } };
+const WS_FLOOD_CLOSE = 500;
+const WS_FLOOD_WINDOW_MS = 10_000;
+/**
  * Проверка живости соединения. Телефон потерял сеть (лифт, ангар), а TCP об
  * этом не узнаёт минутами: сервер считал бы инженера «в сети» и ждал от него
  * ответа. Каждые HEARTBEAT_MS сервер шлёт ping (браузер отвечает pong сам) и
@@ -456,8 +469,32 @@ export function createApp({
     conns.add(conn);
     ws.on('pong', () => { conn.alive = true; });
 
+    let bucket = null;
+    let dropped = 0;
+    let dropSince = 0;
     ws.on('message', raw => {
       conn.alive = true;
+      const size = raw.length ?? raw.byteLength ?? 0;
+      if (size > WS_SMALL_PAYLOAD && !(client && isDeskRole(client.role))) {
+        metrics.inc('lineops_ws_limited_total', 'Сообщения WebSocket сверх пределов', { reason: 'too_large' });
+        clog.warn('ws_too_large', { bytes: size, authed: !!client });
+        close(1009, 'too_large');
+        return;
+      }
+      if (bucket) {
+        const t = now();
+        bucket.tokens = Math.min(bucket.burst, bucket.tokens + ((t - bucket.at) / 1000) * bucket.perSec);
+        bucket.at = t;
+        if (bucket.tokens < 1) {
+          if (t - dropSince > WS_FLOOD_WINDOW_MS) { dropSince = t; dropped = 0; }
+          if (dropped++ === 0) clog.warn('ws_rate_limited');
+          metrics.inc('lineops_ws_limited_total', 'Сообщения WebSocket сверх пределов', { reason: 'rate' });
+          if (dropped >= WS_FLOOD_CLOSE) { close(1008, 'rate_limited'); return; }
+          try { const m = JSON.parse(raw.toString()); if (m?.t === 'cmd' && m.id !== undefined) send({ t: 'ack', id: m.id, ok: false, error: 'rate_limited' }); } catch { /* мусор */ }
+          return;
+        }
+        bucket.tokens -= 1;
+      }
       let msg;
       try { msg = JSON.parse(raw.toString()); } catch { clog.debug('ws_bad_json'); return; }
       if (!client) {
@@ -480,6 +517,8 @@ export function createApp({
           client = null;
           return;
         }
+        const rate = isDeskRole(client.role) ? WS_RATE.desk : WS_RATE.engineer;
+        bucket = { ...rate, tokens: rate.burst, at: now() };
         send({ t: 'ready', role: client.role, workerId: client.workerId, room: room.code });
         hub.addClient(client);
         clog.info('ws_ready');
@@ -495,7 +534,7 @@ export function createApp({
       const info = closeInfo ?? { code, reason: reason?.toString() || '' };
       metrics.inc('lineops_ws_closed_total', 'Закрытые WebSocket по коду', { code: info.code });
       // Отказ во входе — предупреждение, обычное закрытие вкладки — запись уровня info
-      clog[info.code === 4003 || info.code === 4001 ? 'warn' : 'info']('ws_closed', { code: info.code, reason: info.reason, sec: Math.round((now() - openedAt) / 1000), authed: !!client });
+      clog[[4001, 4003, 1008, 1009].includes(info.code) ? 'warn' : 'info']('ws_closed', { code: info.code, reason: info.reason, sec: Math.round((now() - openedAt) / 1000), authed: !!client });
     });
     ws.on('error', e => { clog.warn('ws_error', { err: e }); ws.close(); });
   });
@@ -503,6 +542,8 @@ export function createApp({
   return {
     rooms,
     metrics,
+    /** Пределы сокета (для тестов и документации) */
+    wsLimits: { smallPayload: WS_SMALL_PAYLOAD, maxPayload: WS_MAX_PAYLOAD, rate: WS_RATE, floodClose: WS_FLOOD_CLOSE },
     /** Таблица маршрутов: по ней тест сверяет OpenAPI */
     routes: ROUTES.map(r => ({ method: r.method, path: r.path, auth: r.auth ?? null })),
     /** Первая открытая смена (для тестов и простых сценариев с одной сменой) */
