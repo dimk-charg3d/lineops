@@ -39,7 +39,8 @@ export const openapiSpec = {
       '1. клиент → `{t:"auth", token}`; за 5 с не прислал — закрытие 4001;',
       '2. сервер → `{t:"ready", role, workerId, room}`, затем `{t:"state"}` (диспетчерская, целиком) или `{t:"snapshot"}` (инженер, только своё);',
       '3. клиент → `{t:"cmd", id, cmd:{type,…}}`, сервер → `{t:"ack", id, ok, error?}`;',
-      '4. коды закрытия: 4001 нет входа, 4003 неверный токен, 4004 сотрудника нет в смене, 4410 смена закрыта.',
+      '4. раз в 15 с сервер шлёт ping и `{t:"hb"}`; нет pong за круг — закрытие (1006). Клиент, не получавший ничего 35 с, переподключается сам;',
+      '5. коды закрытия: 4001 нет входа, 4003 неверный токен, 4004 сотрудника нет в смене, 4410 смена закрыта.',
       '',
       'Команды: CREATE_CALL, CANCEL_CALL, PROMOTE_AOG, RESPOND, WITHDRAW, UPDATE_WORKER, MOVE_WORKER, RUN_SCENARIO, SET_WEATHER, SET_SPEED, SET_PAUSED, SET_MANUAL_ACK, SET_AIRFIELD; только начальник смены — MANUAL_ASSIGN, UNASSIGN, CONFIGURE_SHIFT; инженер — только RESPOND и WITHDRAW по своим вызовам. Отказы: forbidden, shift_lead_only, unknown_command, bad_command, bad_task, unknown_stand, duplicate_task, not_yours, not_pending, not_accepted, bad_speed, bad_weather, bad_shift, engine_error. Каждый отказ записывается в журнал смены (command_rejected).'
     ].join('\n')

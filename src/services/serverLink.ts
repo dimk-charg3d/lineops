@@ -176,6 +176,14 @@ export interface LinkHandlers {
 const DENIED_CODES = new Set([4003, 4004]);
 
 /**
+ * Сервер шлёт {t:'hb'} раз в 15 с. Тишина дольше двух кругов — связь мертва,
+ * хотя браузер ещё считает сокет открытым (сеть пропала без закрытия TCP):
+ * соединение бросается и открывается заново. Проверка включается после
+ * первого hb — со старым сервером без hb ничего не меняется.
+ */
+const HEARTBEAT_STALE_MS = 35_000;
+
+/**
  * WebSocket с переподключением. Пока связи нет, сообщения не копятся:
  * диспетчерская каждую секунду шлёт свежий снимок, старый смысла не имеет.
  */
@@ -184,12 +192,31 @@ export class ServerLink {
   private attempt = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
+  private lastSeen = 0;
+  private serverBeats = false;
+  private watchdog: ReturnType<typeof setInterval>;
+  private staleMs: number;
   status: LinkStatus = 'connecting';
 
-  constructor(private session: Session, private handlers: LinkHandlers, private base?: string) {
+  constructor(private session: Session, private handlers: LinkHandlers, private base?: string, opts: { staleMs?: number } = {}) {
+    this.staleMs = opts.staleMs ?? HEARTBEAT_STALE_MS;
+    this.watchdog = setInterval(this.checkAlive, Math.min(5000, this.staleMs / 3));
     this.open();
     if (typeof window !== 'undefined') window.addEventListener('online', this.onOnline);
   }
+
+  private checkAlive = () => {
+    if (!this.serverBeats || this.status !== 'open' || !this.socket) return;
+    if (Date.now() - this.lastSeen <= this.staleMs) return;
+    // Сокет «открыт», но сервер молчит: закрытия можно ждать минутами — не ждём
+    const dead = this.socket;
+    dead.onclose = dead.onmessage = dead.onerror = null;
+    try { dead.close(); } catch { /* уже закрыт */ }
+    this.socket = null;
+    this.setStatus('closed');
+    this.attempt = 0;
+    this.schedule();
+  };
 
   /** Телефон снова в сети (сменил вышку, вышел из лифта): не ждать паузы до следующей попытки */
   private onOnline = () => {
@@ -215,6 +242,7 @@ export class ServerLink {
       return;
     }
     this.socket = ws;
+    this.lastSeen = Date.now();
     ws.onopen = () => {
       this.attempt = 0;
       ws.send(JSON.stringify({ t: 'auth', token: this.session.token }));
@@ -224,6 +252,8 @@ export class ServerLink {
       try { msg = JSON.parse(String(ev.data)); } catch { return; }
       if (!msg || typeof msg !== 'object') return;
       const m = msg as Record<string, unknown>;
+      this.lastSeen = Date.now();
+      if (m.t === 'hb') { this.serverBeats = true; return; }
       if (m.t === 'ready') this.setStatus('open');
       this.handlers.onMessage(m);
     };
@@ -253,6 +283,7 @@ export class ServerLink {
 
   close() {
     this.stopped = true;
+    clearInterval(this.watchdog);
     if (typeof window !== 'undefined') window.removeEventListener('online', this.onOnline);
     if (this.timer) clearTimeout(this.timer);
     this.socket?.close();
