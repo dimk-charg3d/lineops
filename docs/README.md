@@ -40,7 +40,8 @@
 | [POLYGON.md](POLYGON.md) | Редактор своего полигона и импорт аэропорта по коду ИКАО |
 | [DEPLOY.md](DEPLOY.md) | Docker, CI/CD, деплой на стенд, запуск без интернета |
 | [DEPLOY_POSTGRES.md](DEPLOY_POSTGRES.md) | Перевод продакшена на PostgreSQL, перенос данных из SQLite, откат |
-| [openapi.json](openapi.json) | Спецификация OpenAPI 3.0.3 для HTTP/WebSocket API сервера |
+| [API_AND_LOGGING.md](API_AND_LOGGING.md) | API сервера и журналы: формат ошибок, единая лента смены, журнал работы, метрики, сквозной requestId |
+| [openapi.json](openapi.json) | Спецификация OpenAPI 3.0.3 (копия; сервер отдаёт её на `/api/openapi.json`, страница — `/api/docs`) |
 | [AI_LOG.md](AI_LOG.md) | Журнал использования ИИ по модулям |
 
 ## 4. Медиа и исходники
