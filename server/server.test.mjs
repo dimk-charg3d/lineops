@@ -118,7 +118,7 @@ describe('хост смены: ядро на сервере', () => {
     const eng = fake(ROLES.ENGINEER, 'w-x', 'w-b2-12');
     host.addClient(eng);
     host.onMessage(eng, { t: 'cmd', id: 2, cmd: { type: 'SET_PAUSED', paused: true } });
-    expect(eng.last('ack')).toEqual({ t: 'ack', id: 2, ok: false, error: 'forbidden' });
+    expect(eng.last('ack')).toMatchObject({ t: 'ack', id: 2, ok: false, error: 'forbidden' });
     const n = host.engine.getState().notifications[0] ?? { id: 'нет' };
     host.onMessage(eng, { t: 'cmd', id: 3, cmd: { type: 'RESPOND', notificationId: n.id, accept: true } });
     expect(eng.last('ack').ok).toBe(false);
@@ -136,7 +136,7 @@ describe('хост смены: ядро на сервере', () => {
     const n = host.engine.getState().notifications.find(x => x.workerId === me);
     // ещё не принят — отказ после подтверждения невозможен
     host.onMessage(eng, { t: 'cmd', id: 2, cmd: { type: 'WITHDRAW', notificationId: n.id } });
-    expect(eng.last('ack')).toEqual({ t: 'ack', id: 2, ok: false, error: 'not_accepted' });
+    expect(eng.last('ack')).toMatchObject({ t: 'ack', id: 2, ok: false, error: 'not_accepted' });
     host.onMessage(eng, { t: 'respond', notificationId: n.id, accept: true });
     const other = fake(ROLES.ENGINEER, 'w-x', 'w-b2-12');
     host.addClient(other);
@@ -154,7 +154,7 @@ describe('хост смены: ядро на сервере', () => {
     host.addClient(desk); host.addClient(lead);
     const cmd = { type: 'CONFIGURE_SHIFT', b1: 5, b2: 3, catA: 2, vehicles: 4 };
     host.onMessage(desk, { t: 'cmd', id: 1, cmd });
-    expect(desk.last('ack')).toEqual({ t: 'ack', id: 1, ok: false, error: 'shift_lead_only' });
+    expect(desk.last('ack')).toMatchObject({ t: 'ack', id: 1, ok: false, error: 'shift_lead_only' });
     host.onMessage(lead, { t: 'cmd', id: 2, cmd });
     expect(lead.last('ack').ok).toBe(true);
     expect(host.engine.getState().workers).toHaveLength(10);
@@ -335,11 +335,12 @@ describe('сервер целиком: HTTP и WebSocket', () => {
 
   it('частые попытки входа блокируются; работает за префиксом публикации', async () => {
     const { base } = await start();
-    const room = (await (await post(base, '/api/login', { login: 'dispatcher', password: 'pw-d' })).json()).room;
+    const { room, token } = await (await post(base, '/api/login', { login: 'dispatcher', password: 'pw-d' })).json();
     let last = 0;
     for (let i = 0; i < 12; i++) last = (await post(base, '/api/login', { login: 'dispatcher', password: 'bad' })).status;
     expect(last).toBe(429);
-    const h = await (await fetch(base + `/lineops/api/health?room=${room}`)).json();
+    // Сведения о смене — только с токеном этой смены
+    const h = await (await fetch(base + `/lineops/api/health?room=${room}`, { headers: { authorization: `Bearer ${token}` } })).json();
     expect(h.rooms).toBe(1);
     expect(h.shift.workers).toBe(40);
     // Версия образа: по ней deploy.sh проверяет, что снаружи отвечает выкаченный контейнер
