@@ -1,5 +1,5 @@
 import { describe, it, expect, afterAll, beforeAll } from 'vitest';
-import { openStore, openPgStore } from './store.mjs';
+import { openStore, openPgStore, pageSql } from './store.mjs';
 
 const pgUrl = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
 
@@ -102,3 +102,25 @@ for (const backend of backends) {
     });
   });
 }
+
+describe('SQLite: индексы журнала по смене', () => {
+  it('чтение журнала одной смены идёт по индексу, а не перебором таблицы', async () => {
+    const { mkdtempSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { DatabaseSync } = await import('node:sqlite');
+    const dir = mkdtempSync(join(tmpdir(), 'lineops-idx-'));
+    const file = join(dir, 'db.sqlite');
+    openStore(file).close();
+    const db = new DatabaseSync(file);
+    for (const [table, index] of [['events', 'events_room'], ['commands', 'commands_room'], ['decisions', 'decisions_room']]) {
+      // Тот же SQL, что выполняет хранилище, — с параметрами, как в работе
+      for (const forward of [false, true]) {
+        const plan = db.prepare(`EXPLAIN QUERY PLAN ${pageSql('id', table, { byRoom: true, forward })}`).all().map(r => r.detail).join(' ');
+        expect(plan, `${table} forward=${forward}`).toContain(index);
+      }
+    }
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+});

@@ -19,6 +19,15 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes } from 'node:crypto';
 
+/**
+ * SQL страницы журнала. Фильтр смены — отдельным вариантом запроса, а не
+ * «(? IS NULL OR room = ?)»: с таким условием SQLite не берёт индекс (room, id)
+ * и перебирает таблицу целиком.
+ */
+export function pageSql(cols, table, { byRoom, forward }) {
+  return `SELECT ${cols} FROM ${table} WHERE ${byRoom ? 'room = ? AND ' : ''}id > ? AND id < ? ORDER BY id ${forward ? 'ASC' : 'DESC'} LIMIT ?`;
+}
+
 export function openStore(path = ':memory:') {
   const db = new DatabaseSync(path);
   db.exec(`
@@ -93,7 +102,14 @@ export function openStore(path = ':memory:') {
     const cols = db.prepare(`PRAGMA table_info(${t})`).all().map(c => c.name);
     if (!cols.includes('room')) db.exec(`ALTER TABLE ${t} ADD COLUMN room TEXT`);
   }
-  db.exec('CREATE INDEX IF NOT EXISTS snapshots_room ON snapshots (room, id)');
+  // Журнал читается всегда по одной смене: без индекса (room, id) чтение перебирало бы всю таблицу
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS snapshots_room ON snapshots (room, id);
+    CREATE INDEX IF NOT EXISTS events_room ON events (room, id);
+    CREATE INDEX IF NOT EXISTS commands_room ON commands (room, id);
+    CREATE INDEX IF NOT EXISTS decisions_room ON decisions (room, id);
+    CREATE INDEX IF NOT EXISTS decisions_task_room ON decisions (task_id, room);
+  `);
 
   const getUser = db.prepare('SELECT login, pass_hash AS passHash, role FROM users WHERE login = ?');
   const putUser = db.prepare(
@@ -107,12 +123,13 @@ export function openStore(path = ':memory:') {
    *   before — предыдущие limit записей до before (листание назад).
    */
   const pager = (cols, table) => {
-    const where = `FROM ${table} WHERE id > ? AND id < ? AND (? IS NULL OR room = ?)`;
-    const newest = db.prepare(`SELECT ${cols} ${where} ORDER BY id DESC LIMIT ?`);
-    const forward = db.prepare(`SELECT ${cols} ${where} ORDER BY id ASC LIMIT ?`);
+    const stmt = {};
+    for (const byRoom of [false, true]) for (const forward of [false, true]) stmt[`${byRoom}${forward}`] = db.prepare(pageSql(cols, table, { byRoom, forward }));
     return ({ limit = 100, afterId = 0, beforeId = 0, room = null }) => {
-      const args = [afterId, beforeId > 0 ? beforeId : Number.MAX_SAFE_INTEGER, room, room, Math.min(Math.max(1, limit), 1000)];
-      return afterId > 0 ? forward.all(...args).reverse() : newest.all(...args);
+      const forward = afterId > 0;
+      const args = [afterId, beforeId > 0 ? beforeId : Number.MAX_SAFE_INTEGER, Math.min(Math.max(1, limit), 1000)];
+      const rows = stmt[`${room != null}${forward}`].all(...(room != null ? [room, ...args] : args));
+      return forward ? rows.reverse() : rows;
     };
   };
   const insertEvent = db.prepare('INSERT INTO events (ts, actor, type, data, room) VALUES (?, ?, ?, ?, ?)');
@@ -123,9 +140,9 @@ export function openStore(path = ':memory:') {
     'INSERT INTO decisions (ts, sim_sec, task_id, stand, priority, eta_min, intuitive_eta_min, audit_ok, data, room) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
   );
   const selectDecisions = pager('id, ts, sim_sec AS simSec, task_id AS taskId, stand, priority, eta_min AS etaMin, intuitive_eta_min AS intuitiveEtaMin, audit_ok AS auditOk, data', 'decisions');
-  const selectDecisionsByTask = db.prepare(
-    'SELECT id, ts, sim_sec AS simSec, task_id AS taskId, stand, priority, eta_min AS etaMin, intuitive_eta_min AS intuitiveEtaMin, audit_ok AS auditOk, data FROM decisions WHERE task_id = ? AND (? IS NULL OR room = ?) ORDER BY id'
-  );
+  const decisionCols = 'id, ts, sim_sec AS simSec, task_id AS taskId, stand, priority, eta_min AS etaMin, intuitive_eta_min AS intuitiveEtaMin, audit_ok AS auditOk, data';
+  const decisionsByTask = db.prepare(`SELECT ${decisionCols} FROM decisions WHERE task_id = ? ORDER BY id`);
+  const decisionsByTaskRoom = db.prepare(`SELECT ${decisionCols} FROM decisions WHERE task_id = ? AND room = ? ORDER BY id`);
   const insertSnapshot = db.prepare('INSERT INTO snapshots (ts, sim_sec, data, room) VALUES (?, ?, ?, ?)');
   const latestSnapshot = db.prepare('SELECT id, ts, sim_sec AS simSec, data FROM snapshots WHERE room IS ? ORDER BY id DESC LIMIT 1');
   const pruneSnapshots = db.prepare('DELETE FROM snapshots WHERE room IS ? AND id NOT IN (SELECT id FROM snapshots WHERE room IS ? ORDER BY id DESC LIMIT ?)');
@@ -165,7 +182,7 @@ export function openStore(path = ':memory:') {
         d.intuitiveEtaMin ?? null, d.auditOk == null ? null : d.auditOk ? 1 : 0, JSON.stringify(d.data ?? {}), room);
     },
     listDecisions: ({ taskId, room = null, ...q } = {}) => {
-      const rows = taskId ? selectDecisionsByTask.all(taskId, room, room) : selectDecisions({ ...q, room });
+      const rows = !taskId ? selectDecisions({ ...q, room }) : room != null ? decisionsByTaskRoom.all(taskId, room) : decisionsByTask.all(taskId);
       return rows.map(r => ({ ...r, auditOk: r.auditOk == null ? null : !!r.auditOk, data: JSON.parse(r.data) }));
     },
     /** Снимок смены; хранятся только последние keep штук на смену */
