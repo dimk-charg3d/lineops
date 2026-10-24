@@ -3,7 +3,7 @@
  * слово, переписанное распознавателем в финале, зависший распознаватель.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { textAfterWakeWord, WakeWordSession, WAKE_COMMAND_WINDOW_MS, WAKE_STALL_MS } from '../voiceRecognition';
+import { textAfterWakeWord, WakeWordSession, WAKE_SETTLE_MS, WAKE_STALL_MS } from '../voiceRecognition';
 
 describe('слово «Копилот»', () => {
   it('находится в разных написаниях и искажениях', () => {
@@ -90,13 +90,55 @@ describe('WakeWordSession: устойчивость', () => {
 
   it('длинная команда: окно ожидания продлевается, пока человек говорит', () => {
     rec.emit([{ text: 'копилот', final: false }]);
-    for (let t = 0; t < 3; t++) {
-      vi.advanceTimersByTime(WAKE_COMMAND_WINDOW_MS - 1000);
-      rec.emit([{ text: `копилот на 104 течь масла ${t}`, final: false }]);
+    let said = 'копилот на 104';
+    for (let t = 0; t < 6; t++) {
+      vi.advanceTimersByTime(2000);
+      said += ` слово${t}`;
+      rec.emit([{ text: said, final: false }]);
     }
     expect(cb.onTimeout).not.toHaveBeenCalled();
-    rec.emit([{ text: 'копилот на 104 течь масла из двигателя', final: true }]);
-    expect(cb.onCommand).toHaveBeenCalledWith('на 104 течь масла из двигателя', []);
+    expect(cb.onCommand).not.toHaveBeenCalled();
+    rec.emit([{ text: said + ' конец', final: true }]);
+    expect(cb.onCommand).toHaveBeenCalledTimes(1);
+    expect(cb.onCommand.mock.calls[0][0]).toMatch(/^на 104 .* конец$/);
+  });
+
+  it('браузер не закрывает фразу (шум): команда принимается, когда текст перестал меняться', () => {
+    rec.emit([{ text: 'копилот на 104 течь масла', final: false }]);
+    vi.advanceTimersByTime(WAKE_SETTLE_MS - 100);
+    expect(cb.onCommand).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(200);
+    expect(cb.onCommand).toHaveBeenCalledTimes(1);
+    expect(cb.onCommand).toHaveBeenCalledWith('на 104 течь масла', []);
+    // поздний финал той же фразы не выполняет команду второй раз
+    rec.emit([{ text: 'копилот на 104 течь масла', final: true }]);
+    expect(cb.onCommand).toHaveBeenCalledTimes(1);
+  });
+
+  it('после команды сессия открывается заново, и слово снова слышно в «бесконечной» реплике', () => {
+    const first = rec;
+    rec.emit([{ text: 'копилот пауза', final: false }]);
+    vi.advanceTimersByTime(WAKE_SETTLE_MS + 10);
+    expect(cb.onCommand).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(300);
+    expect(rec).not.toBe(first);
+    expect(first.aborted).toBe(true);
+    rec.emit([{ text: 'копилот продолжить', final: true }]);
+    expect(cb.onCommand).toHaveBeenCalledTimes(2);
+    expect(cb.onCommand).toHaveBeenLastCalledWith('продолжить', []);
+  });
+
+  it('одно слово без продолжения не висит дольше предела', () => {
+    rec.emit([{ text: 'копилот', final: false }]);
+    for (let t = 0; t < 12; t++) { vi.advanceTimersByTime(2000); rec.emit([{ text: 'копилот', final: false }]); }
+    expect(cb.onTimeout).toHaveBeenCalledTimes(1);
+    expect(cb.onCommand).not.toHaveBeenCalled();
+  });
+
+  it('в простое старая сессия меняется на новую', () => {
+    const first = rec;
+    for (let t = 0; t < 7; t++) { vi.advanceTimersByTime(10_000); rec.onerror({ error: 'no-speech' }); }
+    expect(rec).not.toBe(first);
   });
 
   it('повторённое слово в следующей реплике не попадает в команду', () => {
