@@ -833,6 +833,7 @@
             "bearer": []
           }
         ],
+        "description": "Сводка кэшируется на 5 минут (выходит раз в 30). Если сервис погоды не ответил, применяется последняя сводка не старше часа — с `stale: true`.",
         "responses": {
           "200": {
             "description": "OK",
@@ -864,6 +865,17 @@
                     "visibilityM": {
                       "type": "number",
                       "nullable": true
+                    },
+                    "cached": {
+                      "type": "boolean"
+                    },
+                    "stale": {
+                      "type": "boolean",
+                      "description": "Сервис погоды не ответил, применена прежняя сводка"
+                    },
+                    "ageSec": {
+                      "type": "integer",
+                      "description": "Возраст ответа в кэше"
                     }
                   }
                 }

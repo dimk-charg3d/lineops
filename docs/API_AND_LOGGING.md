@@ -42,7 +42,7 @@
 | `POST /api/rooms/close` | диспетчерская | завершить свою смену |
 | `GET /api/journal`, `/api/commands`, `/api/decisions` | диспетчерская | журналы смены по отдельности; `after` — следующие записи без пропусков, `before` — листание назад |
 | `GET /api/timeline` | диспетчерская | единая лента смены, выгрузка CSV и NDJSON |
-| `POST /api/weather/metar` | диспетчерская | погода по свежей сводке METAR |
+| `POST /api/weather/metar` | диспетчерская | погода по свежей сводке METAR: кэш 5 минут, при сбое сервиса погоды — прежняя сводка не старше часа (`stale: true`) |
 | `WS /ws` | по токену | состояние смены в реальном времени и команды |
 
 \* На стенде весь сайт закрыт паролем nginx, поэтому эти адреса снаружи без него не открываются.
@@ -125,6 +125,7 @@ docker compose logs api | jq -c 'select(.msg=="command_rejected") | {actor, type
 | `lineops_commands_total{result,code}` | команды: принятые, отклонённые (по коду отказа), упавшие в ядре |
 | `lineops_commands_by_type_total{type}` | какие команды отдаёт диспетчерская |
 | `lineops_decisions_total{priority,audit}` | решения назначения, сколько не прошли аудит |
+| `lineops_metar_total{source}` | METAR: из кэша, из сети, прежняя сводка, ошибка |
 | `lineops_logins_total{result}` | входы: удачные и неудачные (всплеск неудачных = подбор пароля) |
 | `lineops_ws_connections`, `lineops_ws_closed_total{code}` | подключения и причины отключений |
 | `lineops_rooms_open`, `lineops_clients_online{role}` | открытые смены, диспетчерские и инженеры в сети |

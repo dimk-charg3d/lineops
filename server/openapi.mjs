@@ -171,8 +171,9 @@ export const openapiSpec = {
     '/api/weather/metar': {
       post: {
         tags: ['Смена'], summary: 'Погода смены по свежей сводке METAR Шереметьево', security: desk,
+        description: 'Сводка кэшируется на 5 минут (выходит раз в 30). Если сервис погоды не ответил, применяется последняя сводка не старше часа — с `stale: true`.',
         responses: {
-          200: ok({ type: 'object', properties: { raw: { type: 'string' }, mode: { type: 'string', enum: ['CLEAR', 'RAIN', 'BLIZZARD', 'ICE', 'FOG'] }, reason: { type: 'string' }, tempC: { type: 'number', nullable: true }, visibilityM: { type: 'number', nullable: true } } }),
+          200: ok({ type: 'object', properties: { raw: { type: 'string' }, mode: { type: 'string', enum: ['CLEAR', 'RAIN', 'BLIZZARD', 'ICE', 'FOG'] }, reason: { type: 'string' }, tempC: { type: 'number', nullable: true }, visibilityM: { type: 'number', nullable: true }, cached: { type: 'boolean' }, stale: { type: 'boolean', description: 'Сервис погоды не ответил, применена прежняя сводка' }, ageSec: { type: 'integer', description: 'Возраст ответа в кэше' } } }),
           401: DESK_401, 403: err('Команда отклонена', ['forbidden', 'bad_weather']), 410: err('Смена закрыта', ['room_closed']),
           501: err('Разбор METAR не подключён', ['not_available']), 502: err('Сервис погоды не ответил', ['metar_unavailable'])
         }
