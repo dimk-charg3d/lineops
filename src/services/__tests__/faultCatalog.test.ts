@@ -159,7 +159,7 @@ describe('Каталог неисправностей (FAULT_CATALOG)', () => {
 
   it('фильтр ищет по детали, спецтранспорту и работам, а название в выдаче выше', () => {
     expect(filterFaults('бороскоп').length).toBeGreaterThan(5);
-    expect(filterFaults('огнетушитель').map(f => f.id)).toContain('fault_bottle_pressure');
+    expect(filterFaults('огнетушитель').map(f => f.id)).toContain('fault_extinguisher');
     const ranked = filterFaults('масла');
     const inName = ranked.map(f => f.name.toLowerCase().includes('масл'));
     expect(inName[0]).toBe(true);
