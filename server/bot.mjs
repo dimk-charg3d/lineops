@@ -8,9 +8,11 @@
  * с теми же проверками и журналом.
  *
  * У каждой вкладки диспетчерской своя смена (rooms.mjs) со своим кодом.
- * Вход без пароля (тестовый стенд): QR из карточки сотрудника
- * (t.me/<бот>?start=K7Q2_B1-07), ID смены сообщением (K7Q2-B1-07) или
- * фамилия; начальник смены — QR из меню «Ещё» (K7Q2_LEAD) или код смены.
+ * Вход: QR из карточки сотрудника (t.me/<бот>?start=K7Q2_B1-07), ID смены
+ * сообщением (K7Q2-B1-07), на тестовом стенде ещё и фамилия; начальник
+ * смены — QR из меню «Ещё» (K7Q2_LEAD) или код смены. На тестовом стенде
+ * /lead при единственной смене входит сразу, вне стенда код нужен всегда.
+ * Неверные попытки входа ограничены: перебор кодов смены непрактичен.
  * Смена закрылась — всем её чатам итог смены, кнопки убираются, привязки
  * стираются; ID закрытой смены больше не работают. Пересобрали смену и
  * человека в ней нет — его привязка тоже снимается.
@@ -25,7 +27,7 @@
  *
  * НАЧАЛЬНИК СМЕНЫ
  *   — сводка смены, активные вызовы с действиями (AOG, отмена, маршрут),
- *     свободные по категориям, новый вызов в два нажатия, сценарии, пауза;
+ *     свободные по категориям, новый вызов в три шага, сценарии, пауза;
  *   — сам приходит: AOG, тревога без ответа, эскалации, срыв норматива,
  *     отказы инженеров, затор в очереди.
  * ============================================================================
@@ -81,6 +83,9 @@ const ALARM_MAX = 6;
 const LIVE_EDIT_MS = 8_000;
 /** Сводки начальнику: проверка состояния не чаще */
 const LEAD_SCAN_MS = 1_000;
+/** Неверные попытки входа: столько за окно, дальше вход закрыт до конца окна */
+const LOGIN_MISS_MAX = 5;
+const LOGIN_MISS_WINDOW_MS = 10 * 60_000;
 
 const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const stand = label => String(label || '').replace(/^Стоянка\s*/i, '');
@@ -101,11 +106,12 @@ export class LineOpsBot {
    *   renderPng?: (svg: string) => Uint8Array | Promise<Uint8Array>,
    *   stickers?: { get: (key: string) => string | null },
    *   botUsername?: string,
+   *   openStand?: boolean,
    *   now?: () => number,
    *   log?: (...a: any[]) => void
    * }} deps
    */
-  constructor({ rooms, store, api, lib, renderPng, stickers, botUsername = 'lineops_bot', now = Date.now, log = (...a) => console.warn('[bot]', ...a) }) {
+  constructor({ rooms, store, api, lib, renderPng, stickers, botUsername = 'lineops_bot', openStand = true, now = Date.now, log = (...a) => console.warn('[bot]', ...a) }) {
     this.rooms = rooms;
     // Всё, что бот отправил, запоминается: при выходе из смены чат очищается
     const raw = api;
@@ -124,6 +130,10 @@ export class LineOpsBot {
     this.renderPng = renderPng;
     this.stickers = stickers;
     this.botUsername = botUsername;
+    /** Тестовый стенд: вход по фамилии и /lead без кода при единственной смене */
+    this.openStand = openStand;
+    /** chatId → { count, since } — неверные попытки входа */
+    this.loginMisses = new Map();
     this.now = now;
     this.log = log;
     /** chatId → состояние чата */
@@ -367,16 +377,40 @@ export class LineOpsBot {
       { reply_markup: { remove_keyboard: true } }));
   }
 
+  /** Сколько мс ещё закрыт вход после серии неверных попыток; 0 — открыт */
+  #loginBlockedMs(chatId) {
+    const m = this.loginMisses.get(chatId);
+    if (!m) return 0;
+    const left = m.since + LOGIN_MISS_WINDOW_MS - this.now();
+    if (left <= 0) { this.loginMisses.delete(chatId); return 0; }
+    return m.count >= LOGIN_MISS_MAX ? left : 0;
+  }
+
+  #loginMiss(chatId) {
+    const m = this.loginMisses.get(chatId);
+    if (!m || this.now() - m.since >= LOGIN_MISS_WINDOW_MS) this.loginMisses.set(chatId, { count: 1, since: this.now() });
+    else m.count++;
+  }
+
   async #login(chatId, raw, from) {
     const q = raw.trim();
     const title = [from?.first_name, from?.last_name].filter(Boolean).join(' ') || 'начальник смены';
-    const closed = code => this.#enqueue(chatId, () => this.#send(chatId,
-      `Смена <b>${esc(code)}</b> закрыта или не найдена. Код и QR действующей смены — в диспетчерской.`));
+    const blocked = this.#loginBlockedMs(chatId);
+    if (blocked) {
+      return this.#enqueue(chatId, () => this.#send(chatId,
+        `Слишком много неверных попыток входа. Попробуйте через ${Math.ceil(blocked / 60_000)} мин — или отсканируйте QR-код в диспетчерской.`));
+    }
+    // Неверная попытка: учитывается, отказ уходит в чат
+    const miss = text => {
+      this.#loginMiss(chatId);
+      return this.#enqueue(chatId, () => this.#send(chatId, text));
+    };
+    const closed = code => miss(`Смена <b>${esc(code)}</b> закрыта или не найдена. Код и QR действующей смены — в диспетчерской.`);
 
-    // /lead без кода: если смена одна — в неё, иначе спросить код
+    // /lead без кода: на тестовом стенде с одной сменой — сразу в неё, иначе спросить код
     if (/^(lead|chief|начальник( смены)?)$/i.test(q)) {
       const open = this.rooms.list();
-      if (open.length === 1) return this.#bindLead(chatId, open[0], title);
+      if (this.openStand && open.length === 1) return this.#bindLead(chatId, open[0], title);
       this.leadWaiting = this.leadWaiting || new Set();
       this.leadWaiting.add(chatId);
       return this.#enqueue(chatId, () => this.#send(chatId, open.length
@@ -396,14 +430,14 @@ export class LineOpsBot {
       if (!room) return closed(parsed.room);
       if (parsed.lead) return this.#bindLead(chatId, room, title);
       const w = room.host.engine.getState().workers.find(x => x.id === parsed.workerId);
-      if (!w) return this.#enqueue(chatId, () => this.#send(chatId, `В смене ${room.code} нет сотрудника ${esc(q.toUpperCase())}.`));
+      if (!w) return miss(`В смене ${room.code} нет сотрудника ${esc(q.toUpperCase())}.`);
       return this.#bindWorker(chatId, room, w);
     }
 
-    // Фамилия: ищется во всех открытых сменах
+    // Фамилия: только на тестовом стенде, ищется во всех открытых сменах
     const nq = norm(q);
     let found = [];
-    if (nq.length >= 3) {
+    if (this.openStand && nq.length >= 3) {
       for (const room of this.rooms.list()) {
         const workers = room.host.engine.getState().workers;
         let hit = workers.filter(w => norm(w.name).startsWith(nq) || norm(w.name).split(' ')[0] === nq.split(' ')[0]);
@@ -423,11 +457,11 @@ export class LineOpsBot {
         }]) }
       }));
     }
-    return this.#enqueue(chatId, () => this.#send(chatId,
-      `Не нашёл «${esc(q)}». Пришлите ID из карточки сотрудника (например <code>K7Q2-B1-07</code>) или отсканируйте QR-код.`));
+    return miss(`Не нашёл «${esc(q)}». Пришлите ID из карточки сотрудника (например <code>K7Q2-B1-07</code>) или отсканируйте QR-код.`);
   }
 
   #bindLead(chatId, room, title) {
+    this.loginMisses.delete(chatId);
     this.store.tgLink(chatId, 'LEAD', null, title, this.now(), room.code);
     this.store.addEvent(this.now(), `tg:${chatId}`, 'tg_login', { kind: 'LEAD' }, room.code);
     const chat = this.#attach(chatId, room, 'LEAD', null, title);
@@ -435,6 +469,7 @@ export class LineOpsBot {
   }
 
   #bindWorker(chatId, room, w) {
+    this.loginMisses.delete(chatId);
     this.store.tgLink(chatId, 'WORKER', w.id, w.name, this.now(), room.code);
     this.store.addEvent(this.now(), `tg:${chatId}`, 'tg_login', { kind: 'WORKER', workerId: w.id }, room.code);
     // Тот же сотрудник той же смены в другом чате — отвязать: вызовы приходят в один телефон
@@ -477,7 +512,7 @@ export class LineOpsBot {
       return this.#send(chatId,
         `<b>Начальник смены</b>\n` +
         `${BTN.summary} — что происходит на смене\n${BTN.calls} — активные вызовы, AOG, отмена, маршрут\n` +
-        `${BTN.shift} — кто свободен по категориям\n${BTN.newCall} — стоянка и неисправность, бригаду подберёт система\n` +
+        `${BTN.shift} — кто свободен по категориям\n${BTN.newCall} — стоянка → система ВС → неисправность, бригаду подберёт система\n` +
         `${BTN.scenarios} — готовые ситуации для проверки\n${BTN.pause} — остановить или продолжить время смены\n\n/logout — выйти`,
         { reply_markup: LEAD_KEYBOARD });
     }
@@ -505,6 +540,8 @@ export class LineOpsBot {
     if (!chatId) return answer();
 
     if (data.startsWith('me:')) {
+      // Выбор себя из найденных по фамилии — только там, где вход по фамилии есть
+      if (!this.openStand) return answer();
       const [, code, workerId] = data.split(':');
       const room = this.rooms.get(code);
       const w = room?.host.engine.getState().workers.find(x => x.id === workerId);
@@ -982,13 +1019,13 @@ export class LineOpsBot {
         lines.push(`${shortName} [${makeBar(1)}] На месте`);
       } else {
         const n = s.notifications.find(x => x.taskId === t.id && x.workerId === m.workerId && (x.status === 'SENT' || x.status === 'ACCEPTED'));
-        const totalSec = Math.max(1, (m.etaMinutes || 1) * 60);
-        let elapsed = 0;
-        if (n?.respondedAtSimSec != null) {
-          elapsed = Math.max(0, nowSec - n.respondedAtSimSec);
-        } else if (t.createdAtSimSec != null) {
-          elapsed = Math.max(0, (nowSec - t.createdAtSimSec) * 0.3);
+        // Пока вызов не принят, инженер не выехал — полоса пустая
+        if (n?.status === 'SENT') {
+          lines.push(`${shortName} [${makeBar(0)}] ждёт ответа`);
+          continue;
         }
+        const totalSec = Math.max(1, (m.etaMinutes || 1) * 60);
+        const elapsed = n?.respondedAtSimSec != null ? Math.max(0, nowSec - n.respondedAtSimSec) : 0;
         const ratio = Math.min(0.95, elapsed / totalSec);
         const remMin = Math.max(0.1, (totalSec - elapsed) / 60);
         lines.push(`${shortName} [${makeBar(ratio)}] ~${remMin.toFixed(1)}м`);
@@ -1317,7 +1354,7 @@ export async function setupBotProfile(api) {
   await api.call('setMyDescription', { description:
     'Корпоративный бот LineOps: вызовы оперативного ТО воздушных судов на перроне.\n\n' +
     'Инженеру — вызов с картинкой маршрута, кнопки «Принял» / «Не могу», тревога AOG, статус и допуски.\n' +
-    'Начальнику смены — сводка, вызовы, эскалации и новый вызов в два нажатия.\n\n' +
+    'Начальнику смены — сводка, вызовы, эскалации и новый вызов в три шага.\n\n' +
     'Войти: отсканируйте QR-код в карточке сотрудника или пришлите свой ID.'
   }).catch(() => {});
 }
