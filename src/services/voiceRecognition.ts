@@ -312,8 +312,14 @@ export interface WakeWordCallbacks {
 
 /** Окно ожидания команды после слова, мс; пока человек говорит, оно продлевается */
 export const WAKE_COMMAND_WINDOW_MS = 8000;
+/** Дольше этого после слова команду не ждём, даже если распознаватель всё ещё что-то слышит */
+export const WAKE_MAX_ARMED_MS = 20_000;
+/** Текст после слова не меняется столько времени — команда сказана, не ждём финала от браузера */
+export const WAKE_SETTLE_MS = 2500;
 /** Без единого события от распознавателя столько времени — он завис, открываем заново */
-export const WAKE_STALL_MS = 30_000;
+export const WAKE_STALL_MS = 15_000;
+/** В простое сессия старше этого открывается заново: долгая непрерывная сессия Chrome деградирует */
+export const WAKE_MAX_SESSION_MS = 60_000;
 const RESTART_MS = 250;
 const MAX_BACKOFF_MS = 5000;
 
@@ -325,9 +331,22 @@ const FATAL_ERRORS: Record<string, string> = {
 };
 
 /**
+ * Последние события прослушивания для разбора «почему не отозвался»: в консоли браузера
+ * `copy(__lineopsWake.join('\n'))` копирует их в буфер обмена.
+ */
+export const wakeLog: string[] = [];
+function logWake(event: string) {
+  const t = new Date();
+  wakeLog.push(`${t.toLocaleTimeString('ru-RU', { hour12: false })}.${String(t.getMilliseconds()).padStart(3, '0')} ${event}`);
+  if (wakeLog.length > 80) wakeLog.splice(0, wakeLog.length - 80);
+}
+if (typeof window !== 'undefined') (window as unknown as { __lineopsWake?: string[] }).__lineopsWake = wakeLog;
+
+/**
  * Постоянное прослушивание в ожидании слова «Копилот» или «ЛайнОпс». Распознавание идёт непрерывно
- * и перезапускается само: когда браузер закрывает сессию, при сбое сети (с нарастающей паузой) и
- * если распознаватель завис без событий. Включается пользователем явно: микрофон открыт всё время.
+ * и перезапускается само: когда браузер закрывает сессию, при сбое сети (с нарастающей паузой), если
+ * распознаватель завис без событий, после каждой команды и раз в минуту простоя. Включается
+ * пользователем явно: микрофон открыт всё время.
  * Автомат: ожидание → услышано слово → (команда в той же реплике | команда в следующей | таймаут) → ожидание.
  */
 export class WakeWordSession {
@@ -335,8 +354,12 @@ export class WakeWordSession {
   private enabled = false;
   private restartTimer: any = null;
   private armTimer: any = null;
+  private settleTimer: any = null;
   private stallTimer: any = null;
   private lastEventAt = 0;
+  private lastResultAt = 0;
+  private openedAt = 0;
+  private armedAt = 0;
   private failures = 0;
   /** Индексы реплик, уже разобранных в этом сеансе распознавания */
   private woken = new Set<number>();
@@ -356,6 +379,8 @@ export class WakeWordSession {
 
   get isEnabled() { return this.enabled; }
 
+  private get armed() { return this.armedIdx !== null || this.armedNext; }
+
   start() {
     if (this.enabled) return;
     if (!isSpeechRecognitionSupported()) {
@@ -364,13 +389,13 @@ export class WakeWordSession {
     }
     this.enabled = true;
     this.failures = 0;
+    logWake('включено');
     this.open();
-    this.stallTimer = setInterval(() => {
-      if (this.enabled && this.armedIdx === null && !this.armedNext && Date.now() - this.lastEventAt > WAKE_STALL_MS) this.open();
-    }, WAKE_STALL_MS / 3);
+    this.stallTimer = setInterval(() => this.watchdog(), WAKE_STALL_MS / 3);
   }
 
   stop() {
+    if (this.enabled) logWake('выключено');
     this.enabled = false;
     this.disarm();
     clearTimeout(this.restartTimer);
@@ -378,6 +403,14 @@ export class WakeWordSession {
     clearInterval(this.stallTimer);
     this.stallTimer = null;
     this.close();
+  }
+
+  private watchdog() {
+    if (!this.enabled || this.armed) return;
+    const now = Date.now();
+    if (now - this.lastEventAt > WAKE_STALL_MS) { logWake('завис без событий → заново'); this.open(); return; }
+    // Старую сессию меняем в паузе речи, чтобы не обрезать фразу
+    if (now - this.openedAt > WAKE_MAX_SESSION_MS && now - this.lastResultAt > 2000) { logWake('плановая смена сессии'); this.open(); }
   }
 
   private close() {
@@ -392,17 +425,36 @@ export class WakeWordSession {
 
   private disarm() {
     clearTimeout(this.armTimer);
+    clearTimeout(this.settleTimer);
     this.armTimer = null;
+    this.settleTimer = null;
     this.armedIdx = null;
     this.armedNext = false;
   }
 
   private arm() {
     clearTimeout(this.armTimer);
+    const left = WAKE_MAX_ARMED_MS - (Date.now() - this.armedAt);
     this.armTimer = setTimeout(() => {
+      logWake('команды не было');
       this.disarm();
       this.cb.onTimeout();
-    }, WAKE_COMMAND_WINDOW_MS);
+      this.restartSoon();
+    }, Math.max(0, Math.min(WAKE_COMMAND_WINDOW_MS, left)));
+  }
+
+  private command(text: string, alts: string[]) {
+    logWake(`команда: ${text}`);
+    this.disarm();
+    this.cb.onCommand(text, alts.map(a => textAfterWakeWord(a) ?? a).filter(Boolean));
+    // Свежая сессия: счётчик реплик с нуля, а недоделанная «бесконечная» реплика не мешает следующему слову
+    this.restartSoon();
+  }
+
+  private restartSoon() {
+    if (!this.enabled) return;
+    clearTimeout(this.restartTimer);
+    this.restartTimer = setTimeout(() => { if (this.enabled) this.open(); }, RESTART_MS);
   }
 
   private scheduleOpen() {
@@ -415,12 +467,14 @@ export class WakeWordSession {
   private open() {
     clearTimeout(this.restartTimer);
     this.restartTimer = null;
+    clearTimeout(this.settleTimer);
+    this.settleTimer = null;
     this.close();
     this.woken.clear();
     this.done.clear();
     // Новая сессия не помнит индексы реплик прошлой: ожидание команды из той же реплики переносим на следующую
     if (this.armedIdx !== null) { this.armedIdx = null; this.armedNext = true; }
-    this.lastEventAt = Date.now();
+    this.lastEventAt = this.openedAt = Date.now();
     let rec: any;
     try { rec = this.factory(); } catch (e: any) { this.enabled = false; this.cb.onError(e?.message || 'Не удалось запустить микрофон'); return; }
     this.rec = rec;
@@ -429,11 +483,12 @@ export class WakeWordSession {
     rec.interimResults = true;
     rec.maxAlternatives = 3;
     rec.onstart = () => { this.lastEventAt = Date.now(); };
-    rec.onresult = (e: any) => { this.lastEventAt = Date.now(); this.failures = 0; this.handle(e); };
+    rec.onresult = (e: any) => { this.lastEventAt = this.lastResultAt = Date.now(); this.failures = 0; this.handle(e); };
     rec.onerror = (e: any) => {
       this.lastEventAt = Date.now();
       const err = e?.error;
       if (err === 'aborted' || err === 'no-speech') return;   // штатно: перезапустится в onend
+      logWake(`ошибка ${err}`);
       const fatal = FATAL_ERRORS[err];
       if (fatal) {
         // Браузер сам закроет сессию; onend увидит enabled = false и не перезапустит
@@ -452,49 +507,67 @@ export class WakeWordSession {
       if (!this.enabled || this.rec !== rec) return;
       this.scheduleOpen();
     };
-    try { rec.start(); } catch { this.failures++; this.scheduleOpen(); }
+    try { rec.start(); } catch { logWake('start не удался'); this.failures++; this.scheduleOpen(); }
   }
 
   private handle(event: any) {
     for (let i = event.resultIndex; i < event.results.length; i++) {
       const res = event.results[i];
       const text: string = res?.[0]?.transcript ?? '';
-      if (!text) continue;
+      if (!text || this.done.has(i)) continue;
       const hyps: string[] = [text];
       for (let k = 1; k < (res.length || 1); k++) if (res[k]?.transcript?.trim()) hyps.push(res[k].transcript.trim());
+      const alts = hyps.slice(1);
 
       // слово услышали уже в промежуточном результате (в любой из гипотез): анимация сразу, не дожидаясь конца фразы
-      if (this.armedIdx === null && !this.armedNext && !this.woken.has(i) && wakeRest(hyps) !== null) {
+      if (!this.armed && !this.woken.has(i) && wakeRest(hyps) !== null) {
         this.woken.add(i);
         this.armedIdx = i;
+        this.armedAt = Date.now();
+        logWake(`слово: ${text}`);
         this.cb.onWake();
       }
-      // Пока человек договаривает команду, окно ожидания не истекает
-      if ((this.armedIdx === i || this.armedNext) && !this.done.has(i)) this.arm();
+      // Пока человек договаривает команду, окно ожидания не истекает (но не дольше WAKE_MAX_ARMED_MS)
+      if (this.armedIdx === i || this.armedNext) this.arm();
 
-      if (!res.isFinal || this.done.has(i)) continue;
+      if (!res.isFinal) {
+        // Браузер может долго не закрывать фразу (шум в помещении): команда принимается, когда текст перестал меняться
+        if (this.armedIdx === i || this.armedNext) {
+          clearTimeout(this.settleTimer);
+          this.settleTimer = setTimeout(() => this.settle(i, hyps, this.armedIdx === i), WAKE_SETTLE_MS);
+        }
+        continue;
+      }
       this.done.add(i);
-      const alts = hyps.slice(1);
 
       if (this.armedIdx === i) {
         // В финале распознаватель мог переписать само слово: тогда команда — реплика без первого слова
         const rest = wakeRest(hyps) ?? text.trim().split(/\s+/).slice(1).join(' ');
-        if (rest) {
-          this.disarm();
-          this.cb.onCommand(rest, alts.map(a => textAfterWakeWord(a) ?? a).filter(Boolean));
-        } else {
+        if (rest) this.command(rest, alts);
+        else {
           // одно слово: команда придёт следующей репликой
+          clearTimeout(this.settleTimer);
           this.armedIdx = null;
           this.armedNext = true;
           this.arm();
         }
       } else if (this.armedNext) {
         // «Копилот… Копилот, отмена 104» — повторённое слово в команду не попадает
-        const command = textAfterWakeWord(text) ?? text.trim();
-        if (!command) { this.arm(); continue; }
-        this.disarm();
-        this.cb.onCommand(command, alts.map(a => textAfterWakeWord(a) ?? a).filter(Boolean));
+        const cmd = textAfterWakeWord(text) ?? text.trim();
+        if (cmd) this.command(cmd, alts);
+        else this.arm();
       }
     }
+  }
+
+  /** Промежуточный текст реплики не менялся WAKE_SETTLE_MS: считаем его окончательным */
+  private settle(i: number, hyps: string[], sameUtterance: boolean) {
+    if (!this.enabled || this.done.has(i)) return;
+    if (sameUtterance ? this.armedIdx !== i : !this.armedNext) return;
+    const cmd = sameUtterance ? wakeRest(hyps) : (textAfterWakeWord(hyps[0]) ?? hyps[0].trim());
+    if (!cmd) return;   // пока только само слово — ждём продолжения
+    logWake('фраза без финала, беру как есть');
+    this.done.add(i);
+    this.command(cmd, hyps.slice(1));
   }
 }
