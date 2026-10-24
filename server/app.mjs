@@ -146,6 +146,15 @@ function intParam(url, name, { min, max, fallback }) {
   return Math.min(n, max);
 }
 
+/**
+ * Кэш METAR: сводка выходит раз в 30 минут, поэтому 5 минут держим ответ у себя —
+ * нажатия из всех смен не идут каждый раз на внешний сервис. Одновременные
+ * запросы ждут один и тот же ответ. Сервис погоды не ответил — отдаём последнюю
+ * сводку не старше часа с пометкой stale: погода «час назад» лучше, чем никакой.
+ */
+const METAR_TTL_MS = 5 * 60_000;
+const METAR_STALE_MAX_MS = 60 * 60_000;
+
 /** Свежая сводка METAR Шереметьево (UUEE) с aviationweather.gov */
 async function fetchMetarUUEE() {
   const ctl = new AbortController();
@@ -180,6 +189,32 @@ export function createApp({
   const issue = session => ({ token: signToken(session, tokenSecret, TOKEN_TTL_SEC, now()), ...session });
   const attempts = new Map();
   let wsOpen = 0;
+  let metarCache = null;
+  let metarInflight = null;
+
+  /** @returns {Promise<{ raw: string, ageSec: number, cached: boolean, stale: boolean }>} */
+  const getMetar = async () => {
+    const t = now();
+    if (metarCache && t - metarCache.at < METAR_TTL_MS) {
+      metrics.inc('lineops_metar_total', 'Запросы METAR', { source: 'cache' });
+      return { raw: metarCache.raw, ageSec: Math.round((t - metarCache.at) / 1000), cached: true, stale: false };
+    }
+    try {
+      metarInflight ??= Promise.resolve().then(fetchMetar).finally(() => { metarInflight = null; });
+      const raw = await metarInflight;
+      if (!metarCache || metarCache.raw !== raw || t - metarCache.at >= METAR_TTL_MS) metarCache = { raw, at: now() };
+      metrics.inc('lineops_metar_total', 'Запросы METAR', { source: 'network' });
+      return { raw, ageSec: 0, cached: false, stale: false };
+    } catch (e) {
+      if (metarCache && t - metarCache.at < METAR_STALE_MAX_MS) {
+        metrics.inc('lineops_metar_total', 'Запросы METAR', { source: 'stale' });
+        log.warn('metar_stale', { err: e, ageSec: Math.round((t - metarCache.at) / 1000) });
+        return { raw: metarCache.raw, ageSec: Math.round((t - metarCache.at) / 1000), cached: true, stale: true };
+      }
+      metrics.inc('lineops_metar_total', 'Запросы METAR', { source: 'error' });
+      throw e;
+    }
+  };
 
   metrics.collect(() => {
     const h = rooms.health();
@@ -356,14 +391,15 @@ export function createApp({
         const room = rooms.get(w.room);
         if (!room) throw new HttpError(410, 'room_closed');
         if (!parseMetar) throw new HttpError(501, 'not_available');
-        let raw;
-        try { raw = await fetchMetar(); } catch (e) { throw new HttpError(502, 'metar_unavailable', String(e?.message || e)); }
+        let got;
+        try { got = await getMetar(); } catch (e) { throw new HttpError(502, 'metar_unavailable', String(e?.message || e)); }
+        const { raw } = got;
         const wx = parseMetar(raw);
         // «METAR UUEE 141930Z» — источник погоды для журнала и сообщения диспетчеру
         const stamp = raw.split(/\s+/).slice(0, 3).join(' ');
         const err = room.host.execute(w, { type: 'SET_WEATHER', mode: wx.mode, source: stamp });
         if (err) return { status: 403, body: { error: err, message: `Команда отклонена: ${err}` } };
-        return { raw, mode: wx.mode, reason: wx.reason, tempC: wx.tempC, visibilityM: wx.visibilityM };
+        return { raw, mode: wx.mode, reason: wx.reason, tempC: wx.tempC, visibilityM: wx.visibilityM, cached: got.cached, stale: got.stale, ageSec: got.ageSec };
       }
     }
   ];

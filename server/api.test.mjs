@@ -354,3 +354,45 @@ describe('WebSocket: пределы размера и частоты', () => {
     expect(app.metrics.value('lineops_ws_limited_total', { reason: 'rate' })).toBeGreaterThan(0);
   }, 10_000);
 });
+
+describe('METAR: кэш и запасная сводка', () => {
+  let app;
+  afterEach(async () => { await app?.close(); app = null; resetWeatherOverrides(); });
+
+  it('5 минут из кэша, одновременные запросы — один поход наружу, сбой — прежняя сводка', async () => {
+    const { parseMetarWeather } = await import('../src/core/weather');
+    let clock = 1_800_000_000_000;
+    let calls = 0;
+    let fail = false;
+    const store = openStore();
+    store.putUser('dispatcher', hashPassword('pw'), 'DISPATCHER');
+    app = createApp({
+      store, engineerPin: '1', secret: 's', now: () => clock, parseMetar: parseMetarWeather,
+      fetchMetar: async () => { calls++; await new Promise(r => setTimeout(r, 20)); if (fail) throw new Error('down'); return 'METAR UUEE 150300Z 05007MPS 9999 BKN030 M03/M05 Q1012'; },
+      createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s)
+    });
+    const port = await app.listen(0, '127.0.0.1', { runClock: false });
+    const base = `http://127.0.0.1:${port}`;
+    const { token } = await (await fetch(base + '/api/login', { method: 'POST', body: JSON.stringify({ login: 'dispatcher', password: 'pw' }) })).json();
+    const metar = async () => { const r = await fetch(base + '/api/weather/metar', { method: 'POST', headers: { authorization: `Bearer ${token}` } }); return { status: r.status, body: await r.json() }; };
+
+    const [a, b] = await Promise.all([metar(), metar()]);
+    expect(calls).toBe(1);
+    expect(a.status).toBe(200);
+    expect(b.status).toBe(200);
+    clock += 4 * 60_000;
+    expect((await metar()).body).toMatchObject({ cached: true, stale: false, ageSec: 240 });
+    expect(calls).toBe(1);
+    clock += 2 * 60_000;
+    expect((await metar()).body.cached).toBe(false);
+    expect(calls).toBe(2);
+
+    fail = true;
+    clock += 10 * 60_000;
+    expect((await metar()).body).toMatchObject({ stale: true, cached: true });
+    clock += 2 * 3600_000;
+    const down = await metar();
+    expect(down.status).toBe(502);
+    expect(down.body.error).toBe('metar_unavailable');
+  });
+});
