@@ -944,7 +944,11 @@ export class ShiftEngine {
     this.workers = this.workers.map(w => plan.dispatchedWorkers[w.id] || w);
 
     if (plan.stats.length > 0) {
-      this.stats = [...plan.stats, ...this.stats].slice(0, 100);
+      // Один вызов — одна строка статистики: переброска в пути заменяет прежнее
+      // решение, а не добавляет второе (иначе аналитика считала бы вызов дважды).
+      // В журнал решений уходят все — это история, а не итог
+      const renewed = new Set(plan.stats.map(st => st.taskId));
+      this.stats = [...plan.stats, ...this.stats.filter(st => !renewed.has(st.taskId))].slice(0, 100);
       for (const stat of plan.stats) {
         const task = this.tasks.find(t => t.id === stat.taskId);
         if (task) this.emit({ type: 'decision', simSec: this.simClockSec, stat, task });
