@@ -172,7 +172,9 @@ export class VoiceRecognitionSession {
         if (interim) this.callbacks.onInterim(interim);
         if (final && final.trim()) {
           this.stop();
-          this.callbacks.onFinal(final.trim(), alts);
+          // По кнопке тоже говорят «Копилот, на 104 …»: обращение в команду не входит
+          const strip = (t: string) => textAfterWakeWord(t) || t;
+          this.callbacks.onFinal(strip(final.trim()), alts.map(strip));
         }
       };
 
@@ -260,20 +262,41 @@ export class VoiceRecognitionSession {
 
 
 // ---------------------------------------------------------------------------
-// Слово-активатор «ЛайнОпс»
+// Слова-активаторы «Копилот» и «ЛайнОпс»
 // ---------------------------------------------------------------------------
 
-/** «лайнопс», «лайн опс», «лайн-опс», «line ops» и частые искажения Web Speech («лайн обс», «ляйнопс») */
-const WAKE_RE = /(?<![а-яa-z])(?:ла[йи]н|ляйн|line)\s*-?\s*(?:оп[сc]|об[сc]|ops)(?![а-яa-z])/i;
+/** «лайнопс», «лайн опс», «лайн-опс», «line ops» и частые искажения Web Speech («лайн обс», «ляйнопс», «лайм опс», «лайна пс») */
+const LINEOPS_WORD = String.raw`(?:ла[йи]н|ляйн|лайм|line)\s*-?\s*(?:оп+[сc]?|об[сc]|ops)|лайна\s*пс`;
+/** «копилот», «ко-пилот», «копи лот», «copilot» и искажения («капилот», «копайлот», «коппилот»); «копилота», «копилоту» тоже */
+const COPILOT_WORD = String.raw`к[оа]\s*-?\s*п+(?:и|ай|а)\s*л[оаеэ]т[ауе]?|co\s*-?\s*pilot`;
+const WAKE_RE = new RegExp(String.raw`(?<![а-яёa-z])(?:${LINEOPS_WORD}|${COPILOT_WORD})(?![а-яёa-z])`, 'i');
+const LEADING_WAKE_RE = new RegExp(String.raw`^(?:${LINEOPS_WORD}|${COPILOT_WORD})(?![а-яёa-z])`, 'i');
+const LEADING_PUNCT_RE = /^[\s,.:;!?-]+/;
 
 /**
- * Если в реплике есть слово «ЛайнОпс», возвращает текст после него (возможно пустой), иначе null.
- * «ЛайнОпс, 104 течь масла» → «104 течь масла»; «ЛайнОпс» → «».
+ * Если в реплике есть «Копилот» или «ЛайнОпс», возвращает текст после слова (возможно пустой), иначе null.
+ * «Копилот, 104 течь масла» → «104 течь масла»; «ЛайнОпс Копилот отмена» → «отмена»; «ЛайнОпс» → «».
  */
 export function textAfterWakeWord(text: string): string | null {
   const m = WAKE_RE.exec(text);
   if (!m) return null;
-  return text.slice(m.index + m[0].length).replace(/^[\s,.:;!?-]+/, '').trim();
+  let rest = text.slice(m.index + m[0].length).replace(LEADING_PUNCT_RE, '');
+  // «ЛайнОпс Копилот, …» — полное имя помощника: второе слово тоже не часть команды
+  for (let w = LEADING_WAKE_RE.exec(rest); w; w = LEADING_WAKE_RE.exec(rest)) {
+    rest = rest.slice(w[0].length).replace(LEADING_PUNCT_RE, '');
+  }
+  return rest.trim();
+}
+
+/** Остаток после слова из основной гипотезы или из любой альтернативной; null — слова нет ни в одной */
+function wakeRest(texts: string[]): string | null {
+  let found: string | null = null;
+  for (const t of texts) {
+    const rest = textAfterWakeWord(t);
+    if (rest) return rest;
+    if (rest !== null) found = '';
+  }
+  return found;
 }
 
 export interface WakeWordCallbacks {
@@ -283,15 +306,28 @@ export interface WakeWordCallbacks {
   onCommand: (text: string, alternatives: string[]) => void;
   /** Слово было, команды не последовало за отведённое время */
   onTimeout: () => void;
+  /** Прослушивание невозможно (нет доступа к микрофону, браузер не умеет): оно выключено */
   onError: (error: string) => void;
 }
 
-/** Окно ожидания команды после одного лишь «ЛайнОпс», мс */
+/** Окно ожидания команды после слова, мс; пока человек говорит, оно продлевается */
 export const WAKE_COMMAND_WINDOW_MS = 8000;
+/** Без единого события от распознавателя столько времени — он завис, открываем заново */
+export const WAKE_STALL_MS = 30_000;
+const RESTART_MS = 250;
+const MAX_BACKOFF_MS = 5000;
+
+/** Ошибки, после которых слушать бессмысленно: остальные (сеть, микрофон занят) переживаем перезапуском */
+const FATAL_ERRORS: Record<string, string> = {
+  'not-allowed': 'Доступ к микрофону заблокирован в настройках браузера',
+  'service-not-allowed': 'Доступ к микрофону заблокирован в настройках браузера',
+  'language-not-supported': 'Браузер не распознаёт русскую речь'
+};
 
 /**
- * Постоянное прослушивание в ожидании слова «ЛайнОпс». Распознавание идёт непрерывно и перезапускается само,
- * когда браузер его закрывает. Включается пользователем явно: микрофон открыт всё время.
+ * Постоянное прослушивание в ожидании слова «Копилот» или «ЛайнОпс». Распознавание идёт непрерывно
+ * и перезапускается само: когда браузер закрывает сессию, при сбое сети (с нарастающей паузой) и
+ * если распознаватель завис без событий. Включается пользователем явно: микрофон открыт всё время.
  * Автомат: ожидание → услышано слово → (команда в той же реплике | команда в следующей | таймаут) → ожидание.
  */
 export class WakeWordSession {
@@ -299,6 +335,9 @@ export class WakeWordSession {
   private enabled = false;
   private restartTimer: any = null;
   private armTimer: any = null;
+  private stallTimer: any = null;
+  private lastEventAt = 0;
+  private failures = 0;
   /** Индексы реплик, уже разобранных в этом сеансе распознавания */
   private woken = new Set<number>();
   private done = new Set<number>();
@@ -324,7 +363,11 @@ export class WakeWordSession {
       return;
     }
     this.enabled = true;
+    this.failures = 0;
     this.open();
+    this.stallTimer = setInterval(() => {
+      if (this.enabled && this.armedIdx === null && !this.armedNext && Date.now() - this.lastEventAt > WAKE_STALL_MS) this.open();
+    }, WAKE_STALL_MS / 3);
   }
 
   stop() {
@@ -332,6 +375,8 @@ export class WakeWordSession {
     this.disarm();
     clearTimeout(this.restartTimer);
     this.restartTimer = null;
+    clearInterval(this.stallTimer);
+    this.stallTimer = null;
     this.close();
   }
 
@@ -340,7 +385,7 @@ export class WakeWordSession {
     this.rec = null;
     if (!old) return;
     try {
-      old.onresult = old.onerror = old.onend = null;
+      old.onstart = old.onresult = old.onerror = old.onend = null;
       old.abort();
     } catch { /* уже закрыто */ }
   }
@@ -360,10 +405,22 @@ export class WakeWordSession {
     }, WAKE_COMMAND_WINDOW_MS);
   }
 
+  private scheduleOpen() {
+    clearTimeout(this.restartTimer);
+    // После сбоев пауза растёт (0,25 → 0,5 → 1 → … 5 с), чтобы не долбить упавший сервис распознавания
+    const delay = Math.min(MAX_BACKOFF_MS, RESTART_MS * 2 ** Math.min(this.failures, 5));
+    this.restartTimer = setTimeout(() => { if (this.enabled) this.open(); }, delay);
+  }
+
   private open() {
+    clearTimeout(this.restartTimer);
+    this.restartTimer = null;
     this.close();
     this.woken.clear();
     this.done.clear();
+    // Новая сессия не помнит индексы реплик прошлой: ожидание команды из той же реплики переносим на следующую
+    if (this.armedIdx !== null) { this.armedIdx = null; this.armedNext = true; }
+    this.lastEventAt = Date.now();
     let rec: any;
     try { rec = this.factory(); } catch (e: any) { this.enabled = false; this.cb.onError(e?.message || 'Не удалось запустить микрофон'); return; }
     this.rec = rec;
@@ -371,23 +428,31 @@ export class WakeWordSession {
     rec.continuous = true;
     rec.interimResults = true;
     rec.maxAlternatives = 3;
-    rec.onresult = (e: any) => this.handle(e);
+    rec.onstart = () => { this.lastEventAt = Date.now(); };
+    rec.onresult = (e: any) => { this.lastEventAt = Date.now(); this.failures = 0; this.handle(e); };
     rec.onerror = (e: any) => {
+      this.lastEventAt = Date.now();
       const err = e?.error;
       if (err === 'aborted' || err === 'no-speech') return;   // штатно: перезапустится в onend
-      if (err === 'not-allowed' || err === 'service-not-allowed') {
+      const fatal = FATAL_ERRORS[err];
+      if (fatal) {
+        // Браузер сам закроет сессию; onend увидит enabled = false и не перезапустит
         this.enabled = false;
-        this.cb.onError('Доступ к микрофону заблокирован в настройках браузера');
+        this.disarm();
+        clearInterval(this.stallTimer);
+        this.stallTimer = null;
+        this.cb.onError(fatal);
         return;
       }
-      this.cb.onError(`Ошибка микрофона: ${err}`);
+      // network, audio-capture и прочее: не выключаемся, а пробуем снова с паузой
+      this.failures++;
     };
     rec.onend = () => {
-      // Chrome закрывает непрерывную сессию по тишине и по времени: открываем заново, пока включено
+      // Chrome закрывает непрерывную сессию по тишине, по времени и при сбое: открываем заново, пока включено
       if (!this.enabled || this.rec !== rec) return;
-      this.restartTimer = setTimeout(() => { if (this.enabled) this.open(); }, 300);
+      this.scheduleOpen();
     };
-    try { rec.start(); } catch { this.restartTimer = setTimeout(() => { if (this.enabled) this.open(); }, 500); }
+    try { rec.start(); } catch { this.failures++; this.scheduleOpen(); }
   }
 
   private handle(event: any) {
@@ -395,34 +460,40 @@ export class WakeWordSession {
       const res = event.results[i];
       const text: string = res?.[0]?.transcript ?? '';
       if (!text) continue;
+      const hyps: string[] = [text];
+      for (let k = 1; k < (res.length || 1); k++) if (res[k]?.transcript?.trim()) hyps.push(res[k].transcript.trim());
 
-      // слово услышали уже в промежуточном результате: анимация включается сразу, не дожидаясь конца фразы
-      if (this.armedIdx === null && !this.armedNext && !this.woken.has(i) && textAfterWakeWord(text) !== null) {
+      // слово услышали уже в промежуточном результате (в любой из гипотез): анимация сразу, не дожидаясь конца фразы
+      if (this.armedIdx === null && !this.armedNext && !this.woken.has(i) && wakeRest(hyps) !== null) {
         this.woken.add(i);
         this.armedIdx = i;
         this.cb.onWake();
-        this.arm();
       }
+      // Пока человек договаривает команду, окно ожидания не истекает
+      if ((this.armedIdx === i || this.armedNext) && !this.done.has(i)) this.arm();
 
       if (!res.isFinal || this.done.has(i)) continue;
       this.done.add(i);
-      const alts: string[] = [];
-      for (let k = 1; k < (res.length || 1); k++) if (res[k]?.transcript?.trim()) alts.push(res[k].transcript.trim());
+      const alts = hyps.slice(1);
 
       if (this.armedIdx === i) {
-        const rest = textAfterWakeWord(text) ?? '';
+        // В финале распознаватель мог переписать само слово: тогда команда — реплика без первого слова
+        const rest = wakeRest(hyps) ?? text.trim().split(/\s+/).slice(1).join(' ');
         if (rest) {
           this.disarm();
           this.cb.onCommand(rest, alts.map(a => textAfterWakeWord(a) ?? a).filter(Boolean));
         } else {
-          // одно слово «ЛайнОпс»: команда придёт следующей репликой
+          // одно слово: команда придёт следующей репликой
           this.armedIdx = null;
           this.armedNext = true;
           this.arm();
         }
       } else if (this.armedNext) {
+        // «Копилот… Копилот, отмена 104» — повторённое слово в команду не попадает
+        const command = textAfterWakeWord(text) ?? text.trim();
+        if (!command) { this.arm(); continue; }
         this.disarm();
-        this.cb.onCommand(text.trim(), alts);
+        this.cb.onCommand(command, alts.map(a => textAfterWakeWord(a) ?? a).filter(Boolean));
       }
     }
   }
