@@ -38,7 +38,7 @@ export function VoiceDispatchWidget({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showHelp, setShowHelp] = useState(false);
   const [wakeEnabled, setWakeEnabled] = useState<boolean>(readWakePref);
-  /** Слово «ЛайнОпс» услышано, ждём команду: идёт анимация */
+  /** Слово «Копилот» или «ЛайнОпс» услышано, ждём команду: идёт анимация */
   const [awake, setAwake] = useState(false);
   const wakeRef = useRef<WakeWordSession | null>(null);
   const recentCallsRef = useRef(recentCalls);
@@ -149,7 +149,7 @@ export function VoiceDispatchWidget({
   const handleParsedTextRef = useRef(handleParsedText);
   handleParsedTextRef.current = handleParsedText;
 
-  // Слово «ЛайнОпс»: непрерывное прослушивание, пока включено и не идёт запись по кнопке (микрофон один)
+  // Слова «Копилот» и «ЛайнОпс»: непрерывное прослушивание, пока включено и не идёт запись по кнопке (микрофон один)
   useEffect(() => {
     if (!wakeEnabled || isListening || !isSpeechRecognitionSupported()) {
       wakeRef.current?.stop();
@@ -170,7 +170,7 @@ export function VoiceDispatchWidget({
         },
         onTimeout: () => {
           setAwake(false);
-          setErrorMsg('ЛайнОпс услышан, но команды не было');
+          setErrorMsg('Копилот услышал вас, но команды не было');
           radioAudio.playCancel();
           setTimeout(() => setErrorMsg(null), 3500);
         },
@@ -236,7 +236,7 @@ export function VoiceDispatchWidget({
       {/* Кнопка с микрофоном слева внизу, приподнята над нижней легендой карты */}
       <div className="fixed bottom-20 left-6 z-40 flex items-center gap-3">
         <div className="relative">
-          {/* ЛайнОпс услышан: расходящиеся кольца вокруг микрофона */}
+          {/* Слово услышано: расходящиеся кольца вокруг микрофона */}
           {awake && (
             <>
               {[0, 0.35, 0.7].map(delay => (
@@ -295,7 +295,7 @@ export function VoiceDispatchWidget({
                 <li>• «Отмена 104» / «Отмена вызова на 104 и 115»</li>
                 <li>• «Ещё один на 16» / «То же на 115» — копия недавнего вызова</li>
                 <li>• «104 теперь тревога» / «Отмена» (последний вызов)</li>
-                <li>• Скажите «ЛайнОпс» и команду, если включена кнопка с радио</li>
+                <li>• Скажите «Копилот» (или «ЛайнОпс») и команду, если включена кнопка с радио</li>
                 <li>• «На 104 движок, на 16 шасси»</li>
                 <li>• «Вызов на 115, стружка в маслофильтре»</li>
                 <li>• «4 Б1 и 2 А на 133» — свой состав</li>
@@ -316,8 +316,8 @@ export function VoiceDispatchWidget({
             onClick={toggleWake}
             aria-pressed={wakeEnabled}
             title={wakeEnabled
-              ? 'Слушаю слово «ЛайнОпс» (микрофон открыт постоянно). Нажмите, чтобы выключить'
-              : 'Включить активацию голосом: скажите «ЛайнОпс» и команду (микрофон будет открыт постоянно)'}
+              ? 'Слушаю слово «Копилот» или «ЛайнОпс» (микрофон открыт постоянно). Нажмите, чтобы выключить'
+              : 'Включить активацию голосом: скажите «Копилот» или «ЛайнОпс» и команду (микрофон будет открыт постоянно)'}
             className={`w-9 h-9 rounded-full flex items-center justify-center border transition-colors ${
               wakeEnabled
                 ? 'bg-emerald-600/90 border-emerald-300/70 text-white ring-2 ring-emerald-400/30'
@@ -328,7 +328,7 @@ export function VoiceDispatchWidget({
           </button>
         )}
 
-        {/* Услышано слово «ЛайнОпс»: ждём команду */}
+        {/* Услышано слово-активатор: ждём команду */}
         {awake && !isListening && (
           <div className="flex items-center gap-2 bg-zinc-900/95 border border-cyan-400/60 rounded-full px-4 py-2 shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-left-2 duration-200">
             <span className="flex items-end gap-[3px] h-4" aria-hidden>
@@ -336,7 +336,7 @@ export function VoiceDispatchWidget({
                 <span key={delay} className="lineops-wake-bar w-[3px] h-full rounded-sm bg-cyan-300" style={{ animationDelay: `${delay}s` }} />
               ))}
             </span>
-            <span className="text-xs text-cyan-100 font-semibold tracking-wide">ЛайнОпс слушает…</span>
+            <span className="text-xs text-cyan-100 font-semibold tracking-wide">Копилот слушает…</span>
           </div>
         )}
 
