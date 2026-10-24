@@ -11,7 +11,7 @@
  * ============================================================================
  */
 
-import { DEFECT_TYPES, matchFaultByVoice } from '../constants';
+import { DEFECT_TYPES, defectClassByVoice, matchFaultByVoice } from '../constants';
 import { WeatherMode, CrewRequirement } from '../types';
 
 export type VoiceAction = (
@@ -169,35 +169,10 @@ export function matchDefect(text: string): { defectId: string; defectName: strin
   const f = matchFaultByVoice(norm);
   if (f) return { defectId: f.defectId, defectName: f.name, faultId: f.id };
 
-  // --- Старое распознавание по главам ATA (для обратной совместимости) ---
-  // ATA 49: ВСУ / APU
-  if (/всу|аварийный всу|apu|вспомогат/i.test(norm)) {
-    const d = DEFECT_TYPES.find(x => x.id === 'ATA49')!;
-    return { defectId: d.id, defectName: d.name };
-  }
-  // ATA 72: Двигатель
-  if (/двигател|движок|мотор|силов|турбин|реверс|масл/i.test(norm)) {
-    const d = DEFECT_TYPES.find(x => x.id === 'ATA72')!;
-    return { defectId: d.id, defectName: d.name };
-  }
-  // «шина питания» — электрика, а не колесо: проверяем раньше шасси
-  if (/шин[аыу]?\s+(?:питани|электр|генератор|переменн|постоянн)/i.test(norm)) {
-    const d = DEFECT_TYPES.find(x => x.id === 'ATA24')!;
-    return { defectId: d.id, defectName: d.name };
-  }
-  // ATA 32: Шасси, колеса, тормоза, гидравлика выпуска
-  if (/шасси|колес|тормоз|стойк|пневматик|шин(?:а|ы|у|е|ах|ами)?(?![а-я])|пробит|давлен.*шин|гидравлик/i.test(norm)) {
-    const d = DEFECT_TYPES.find(x => x.id === 'ATA32')!;
-    return { defectId: d.id, defectName: d.name };
-  }
-  // ATA 34: Навигация, авионика, радио
-  if (/навигац|авионик|радио|диспле|экран|радар|tcas|тикас|fms|gps/i.test(norm)) {
-    const d = DEFECT_TYPES.find(x => x.id === 'ATA34')!;
-    return { defectId: d.id, defectName: d.name };
-  }
-  // ATA 24: Электрика, генераторы, сеть
-  if (/электр|генератор|питани|сеть|аккумулятор|шина/i.test(norm)) {
-    const d = DEFECT_TYPES.find(x => x.id === 'ATA24')!;
+  // --- Позиция не определилась: хотя бы класс дефекта по опорным словам ---
+  const cls = defectClassByVoice(norm);
+  if (cls) {
+    const d = DEFECT_TYPES.find(x => x.id === cls)!;
     return { defectId: d.id, defectName: d.name };
   }
 
@@ -449,6 +424,23 @@ const AOG_WORDS = /\baog\b|аог|критическ|тревог|авари(?!�
 
 const isKnownStand = (id: string, known: string[]) => known.some(s => s === id || standMatches(id, { id: s }));
 
+/** Отмена в конце фразы; группа 1 — всё, что до неё */
+const CANCEL_TAIL = /^(.+?)[\s,.]*(?:от\s?мен[а-я]*|отбо[йи]|сними(?:те)?|снять|убери(?:те)?|убрать|удали(?:те)?|удалить)(?:\s+(?:вызов|заявк|задач|ремонт)[а-я]*)?(?:\s+(?:пожалуйста|срочно))?[\s.,!?;:]*$/;
+const STAND_IN_TEXT = /(?<![а-яa-z\d])(?:[a-zа-я]-?)?\d{1,4}(?!\d)/g;
+/** Во фразе только номера стоянок и служебные слова («на», «и», «стоянка», «вызов», «давай») */
+function isOnlyStands(text: string): boolean {
+  return text
+    .replace(STAND_IN_TEXT, ' ')
+    .replace(/(?<![а-яa-z])(?:на|и|в|у|с|со|стоянк[а-я]*|борт[а-я]*|вызов[а-я]*|заявк[а-я]*|мест[а-я]*|номер|да|ну|так|вот|давай|слушай|значит|короче|ладно|эй|алло)(?![а-яa-z])/g, ' ')
+    .replace(/[\s,.;:!?+-]+/g, '') === '';
+}
+/** Неизвестная стоянка с одной ошибкой в номере — ближайшая существующая */
+function nearestKnownStand(standId: string, known: string[]): string {
+  if (known.length === 0 || isKnownStand(standId, known)) return standId;
+  const near = suggestStands(standId, known, 1);
+  return near.length === 1 ? near[0] : standId;
+}
+
 /**
  * Быстрый офлайн-парсер авиационных голосовых команд
  */
@@ -484,6 +476,21 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
       return near.length === 1 ? near[0] : mn.standId;
     }))];
     return { type: 'CANCEL_TASKS', standIds, rawText: raw };
+  }
+
+  // 0.05. Номер впереди: «104 отмена», «на 104 отменить вызов», «104 и 115 отбой». Слово отмены последнее,
+  // а до него только стоянки и служебные слова — «на 104 отмена вылета, течь масла» остаётся вызовом.
+  const cancelTail = norm.match(CANCEL_TAIL);
+  if (cancelTail && isOnlyStands(cancelTail[1])) {
+    // До слова отмены только номера и служебные слова: каждый номер — стоянка
+    const tokens = cancelTail[1].match(STAND_IN_TEXT) ?? [];
+    if (tokens.length > 0) {
+      const standIds = [...new Set(tokens.map(t => {
+        const known = knownStandIds.find(s => s.toUpperCase() === t.toUpperCase() || standMatches(t, { id: s }));
+        return known ?? nearestKnownStand(t.toUpperCase(), knownStandIds);
+      }))];
+      return { type: 'CANCEL_TASKS', standIds, rawText: raw };
+    }
   }
 
   // 0.1. «Ещё один на 16», «то же на 115», «то же что на 104 на 16»: копия недавнего вызова на другую стоянку.

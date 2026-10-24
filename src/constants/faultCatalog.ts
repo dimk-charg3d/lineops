@@ -296,6 +296,7 @@ const RAW_CATALOG: RawFault[] = [
     priority: 'URGENT', requiredCrew: A, requiredVehicle: 'NITROGEN_CART',
     workSec: 600, part: null,
     action: 'Замер давления, дозарядка шин азотом до нормы, осмотр на порезы и утечку — норма.',
+    keywords: 'спустило спущено колесо шина давление подкачать низкое',
     voice: /давлен.*шин|давлен.*колес|подкач.*шин|подкач.*колес|спустил.*колес/i
   },
   {
@@ -314,6 +315,7 @@ const RAW_CATALOG: RawFault[] = [
     priority: 'AOG', requiredCrew: B1_A, requiredVehicle: 'WHEEL_CHANGE_TRUCK',
     workSec: 1800, part: { name: 'колесо в сборе с шиной' },
     action: 'Замена колеса в сборе, затяжка гайки, контровка, проверка давления.',
+    keywords: 'пробита пробило прокол порез разрыв лопнула шина колесо протектор',
     voice: /порез.*(?:шин|протектор)|замен.*колес|износ.*шин/i
   },
   {
@@ -1222,15 +1224,6 @@ const RAW_CATALOG: RawFault[] = [
     keywords: 'дым пожар грузовой отсек сигнал пожарный датчик'
   },
   {
-    id: 'fault_bottle_pressure',
-    name: 'Низкое давление в огнетушителе двигателя',
-    ata: '26', category: 'B1', specialization: 'авиатехник',
-    priority: 'AOG', requiredCrew: B1_A,
-    workSec: 1800, part: { name: 'огнетушитель' },
-    action: 'Замена огнетушителя, проверка электрозапалов и контроль давления.',
-    keywords: 'огнетушитель баллон давление пожарный двигатель'
-  },
-  {
     id: 'fault_aileron_play',
     name: 'Люфт элерона',
     ata: '27', category: 'B1', specialization: 'инспектор целостности и герметичности',
@@ -1579,10 +1572,6 @@ export function getFaultsByAta(ata: string): FaultType[] {
   return FAULT_CATALOG.filter(f => f.ata === ata);
 }
 
-/** Неисправность по голосовой фразе; позиции проверяются в порядке каталога */
-export function matchFaultByVoice(text: string): FaultType | undefined {
-  return FAULT_CATALOG.find(f => f.voice?.test(text));
-}
 
 /**
  * Поиск неисправности по текстовому запросу (название, ключевые слова)
@@ -1634,4 +1623,140 @@ export function filterFaults(query: string): FaultType[] {
     if (tokens.every(t => text.includes(t))) hits.push({ fault, inName: tokens.filter(t => name.includes(t)).length });
   }
   return hits.sort((a, b) => b.inName - a.inName).map(h => h.fault);
+}
+
+// ─── Голосовой поиск по всему каталогу ────────────────────────────────────────
+
+/**
+ * Класс дефекта (один из пяти типовых, DEFECT_TYPES) по опорным словам речи: «двигатель», «шасси»,
+ * «генератор»… Грубо, но надёжно; уточнение до позиции каталога идёт уже внутри класса.
+ * Порядок проверок важен: «шина питания» — электрика, а не колесо.
+ */
+export function defectClassByVoice(text: string): string | null {
+  const norm = normalize(text);
+  if (/всу|аварийный всу|apu|вспомогат/i.test(norm)) return 'ATA49';
+  if (/двигател|движок|мотор|силов|турбин|реверс|масл/i.test(norm)) return 'ATA72';
+  if (/шин[аыу]?\s+(?:питани|электр|генератор|переменн|постоянн)/i.test(norm)) return 'ATA24';
+  if (/шасси|колес|тормоз|стойк|пневматик|шин(?:а|ы|у|е|ах|ами)?(?![а-я])|пробит|давлен.*шин|гидравлик/i.test(norm)) return 'ATA32';
+  if (/навигац|авионик|радио|диспле|экран|радар|tcas|тикас|fms|gps/i.test(norm)) return 'ATA34';
+  if (/электр|генератор|питани|сеть|аккумулятор|шина/i.test(norm)) return 'ATA24';
+  return null;
+}
+
+/** Слова команды, которые ничего не говорят о самой неисправности */
+const VOICE_STOP = new Set([
+  'стоянк', 'стоян', 'борт', 'вызов', 'вызыва', 'заявк', 'задач', 'нужн', 'надо', 'пришлит', 'отправ', 'давай',
+  'срочн', 'тревог', 'критическ', 'немедлен', 'экстрен', 'быстр', 'aog', 'бригад', 'команд', 'человек', 'инжене',
+  'специалис', 'техник', 'мастер', 'отказ', 'неисправ', 'неиспр', 'сбой', 'проблем', 'поломк', 'сломал', 'слома',
+  'ремонт', 'замен', 'чуть', 'опять', 'снова', 'тоже', 'ещ', 'еще', 'там', 'тут', 'это', 'эта', 'этот', 'есть',
+  'очен', 'сильн', 'без', 'для', 'при', 'над', 'под', 'про', 'что', 'как', 'или', 'его', 'уже', 'так', 'вот',
+  'слуша', 'борту', 'горит', 'загор', 'лампа', 'лампоч', 'табло', 'один', 'одна', 'два', 'две', 'три', 'четыр', 'пят', 'шест', 'сем', 'восем', 'девят', 'деся'
+]);
+
+/** Служебное слово: основа начинается с основы из списка («проблема» → «пробле» тоже) */
+const isStopWord = (t: string) => VOICE_STOP.has(t) || [...VOICE_STOP].some(w => w.length >= 4 && (t.startsWith(w) || w.startsWith(t)) && t.length >= 4);
+
+interface VoiceIndex { fault: FaultType; name: string; kw: string; extra: string; all: string }
+let voiceIndex: VoiceIndex[] | null = null;
+function getVoiceIndex(): VoiceIndex[] {
+  if (voiceIndex) return voiceIndex;
+  voiceIndex = FAULT_CATALOG.filter(f => f.id !== 'fault_other').map(fault => {
+    const name = normalize(fault.name);
+    const kw = normalize([fault.keywords, fault.specialization, fault.part?.name].filter(Boolean).join(' '));
+    const extra = normalize([ATA_CHAPTER_NAMES[fault.ata], fault.action].filter(Boolean).join(' '));
+    return { fault, name, kw, extra, all: `${name} ${kw} ${extra}` };
+  });
+  return voiceIndex;
+}
+
+/** Глава, названная прямо: «ATA 29», «ата 29», «глава 29», «двадцать девятая глава» (числа уже цифрами) */
+function spokenChapter(text: string): string | null {
+  const m = text.match(/(?<![а-яa-z])(?:ata|ата)\s*-?\s*(\d{1,2})(?!\d)|(?<![а-яa-z])глав[а-я]*\s*(\d{1,2})(?!\d)|(?<![\d])(\d{1,2})[-\s]*(?:я|ая|ой)?\s*глав/);
+  const n = m && (m[1] || m[2] || m[3]);
+  if (!n) return null;
+  const ata = n.padStart(2, '0');
+  return ATA_CHAPTER_NAMES[ata] ? ata : null;
+}
+
+/**
+ * Неисправность по голосовой фразе среди всех позиций каталога.
+ *  1. Ручной голосовой шаблон позиции (voice), как и раньше, в порядке каталога: шаблоны выверены
+ *     на живой речи и уступают, только если человек почти дословно назвал другую позицию
+ *     или прямо назвал другую главу ATA.
+ *  2. Без шаблона — поиск по всему каталогу. Каждое слово фразы весит тем больше, чем реже оно
+ *     встречается в каталоге («форсунка» почти однозначна, «течь» есть у многих); совпадение в
+ *     названии важнее, чем в ключевых словах, главе ATA или описании работ.
+ * Названная глава («ATA 29») сужает выбор, а без других слов даёт типовую неисправность главы.
+ * undefined — в фразе нет ничего про неисправность.
+ */
+export function matchFaultByVoice(text: string): FaultType | undefined {
+  const norm = normalize(text);
+  const index = getVoiceIndex();
+  const words = norm.split(/[^a-zа-я0-9]+/).filter(t => t.length >= 3 && !/^\d/.test(t) && !/^(?:ata|ата|глав)/.test(t)).map(stem);
+  // Глава названа номером («ATA 49») или своим названием целиком («вспомогательная силовая установка»);
+  // слова названия главы дальше не голосуют за отдельные позиции
+  let chapter = spokenChapter(norm);
+  // Номер главы назван прямо — ищем только в ней; название главы и «ВСУ» лишь подсказка
+  const chapterOnly = chapter;
+  let chapterWords: string[] = [];
+  // «ВСУ», «APU», «вспомогательная (силовая) установка» — глава 49, а не 71 «силовая установка» и не генератор ВСУ из электрики
+  if (!chapter && /(?<![а-яa-z])(?:всу|apu)(?![а-яa-z])|вспомогательн[а-я]*\s+(?:силов[а-я]*\s+)?установк/.test(norm)) {
+    chapter = '49';
+    chapterWords = ['вспомогательн', 'силов', 'установ'];
+  }
+  if (!chapter) {
+    // Самое полное совпадение: «вспомогательная силовая установка» — это 49, а не 71 «силовая установка»
+    for (const [ata, title] of Object.entries(ATA_CHAPTER_NAMES)) {
+      const t = normalize(title).split(/[^a-zа-я0-9]+/).filter(w => w.length >= 4).map(stem);
+      if (t.length >= 2 && t.length > chapterWords.length && t.every(c => words.some(w => w.startsWith(c) || c.startsWith(w)))) { chapter = ata; chapterWords = t; }
+    }
+  }
+  const stems = [...new Set(words.filter(t => t.length >= 3 && !isStopWord(t) && !chapterWords.some(c => t.startsWith(c) || c.startsWith(t))))];
+  // Короткая основа («дым», «всу») — только с начала слова, иначе «без» нашлось бы в «безопасности»
+  const has = (field: string, t: string) => t.length >= 4 ? field.includes(t) : new RegExp(`(?<![а-яa-z])${t}`).test(field);
+  const weights = stems.map(t => {
+    const df = index.filter(x => has(x.all, t)).length;
+    return df === 0 ? 0 : Math.log(1 + index.length / df);
+  });
+  /** Сколько слов названия прозвучало во фразе (служебные вроде «отказ» тоже считаются) и какая это доля */
+  const covered = (x: VoiceIndex) => {
+    const nameStems = x.name.split(/[^a-zа-я0-9]+/).filter(w => w.length >= 3).map(stem);
+    const hit = nameStems.filter(n => words.some(t => n.startsWith(t) || t.startsWith(n))).length;
+    return { hit, share: nameStems.length ? hit / nameStems.length : 0 };
+  };
+  const coverage = (x: VoiceIndex) => covered(x).share;
+
+  // Класс по опорным словам ограничивает выбор: «двигатель трещит» — не «трещина тормозного диска».
+  // Названная глава важнее: она сама говорит, где искать
+  const cls = chapter ? null : defectClassByVoice(norm);
+  let best: { x: VoiceIndex; score: number } | null = null;
+  for (const x of index) {
+    // …но позицию, названную почти дословно, класс не отсекает («отказ датчика давления в шине» — авионика)
+    if (cls && x.fault.defectId !== cls && coverage(x) < 0.75) continue;
+    if (chapterOnly && x.fault.ata !== chapterOnly) continue;
+    let score = 0;
+    stems.forEach((t, i) => {
+      if (!weights[i]) return;
+      if (has(x.name, t)) score += 1.5 * weights[i];
+      else if (has(x.kw, t)) score += weights[i];
+      else if (has(x.extra, t)) score += 0.4 * weights[i];
+    });
+    if (score > 0) score += 2 * coverage(x);
+    if (chapter && x.fault.ata === chapter) score += 3;
+    if (!best || score > best.score) best = { x, score };
+  }
+
+  const templated = FAULT_CATALOG.find(f => f.voice?.test(norm) && (!chapterOnly || f.ata === chapterOnly));
+  if (templated) {
+    // Чужое название покрыто полнее, а при равной доле — большим числом слов (оно конкретнее): «ремень кресла», а не «кресло»
+    const own = index.find(x => x.fault === templated);
+    if (best && best.x.fault !== templated && !best.x.fault.voice) {
+      const b = covered(best.x), o = own ? covered(own) : { hit: 0, share: 0 };
+      if (b.share >= 0.75 && (b.share > o.share || (b.share === o.share && b.hit > o.hit))) return best.x.fault;
+    }
+    if (chapter && templated.ata !== chapter && best?.x.fault.ata === chapter) return best.x.fault;
+    return templated;
+  }
+  // Порог: хотя бы одно содержательное слово в названии или ключевых словах либо названная глава
+  return best && best.score >= 2 ? best.x.fault : undefined;
 }
