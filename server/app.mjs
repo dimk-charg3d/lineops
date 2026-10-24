@@ -27,7 +27,7 @@ import http from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { hashPassword, safeEqual, signToken, verifyPassword, verifyToken } from './auth.mjs';
-import { ROLES } from './host.mjs';
+import { ROLES, COMMAND_ERROR_TEXT } from './host.mjs';
 import { RoomManager } from './rooms.mjs';
 import { parseShiftId } from './ids.mjs';
 import { silentLogger } from './log.mjs';
@@ -39,6 +39,16 @@ const TOKEN_TTL_SEC = 12 * 3600;
 const AUTH_TIMEOUT_MS = 5000;
 const LOGIN_WINDOW_MS = 60_000;
 const LOGIN_MAX_ATTEMPTS = 10;
+/**
+ * Список сотрудников смены открыт без входа (инженер выбирает в нём себя), а
+ * код смены — 4 знака, около миллиона вариантов. Чтобы коды нельзя было
+ * перебрать, у адреса два предела с одного адреса: запросов вообще и промахов
+ * (кодов, под которыми смены нет). Человеку хватает одного-двух запросов; запас —
+ * на смену, которая входит через один Wi-Fi аэропорта (один внешний адрес).
+ * Перебор при 30 промахах за 10 минут — порядка 46 суток на адрес до попадания.
+ */
+const WORKERS_LIMIT = { windowMs: 60_000, max: 120 };
+const WORKERS_MISS_LIMIT = { windowMs: 10 * 60_000, max: 30 };
 const MAX_BODY = 4096;
 const WS_MAX_PAYLOAD = 2 * 1024 * 1024;
 /**
@@ -71,6 +81,7 @@ export const ERROR_TEXT = {
   login_required: 'Стенд закрыт: войдите под учётной записью',
   invalid_credentials: 'Неверный логин или пароль',
   too_many_attempts: 'Слишком много попыток входа, подождите минуту',
+  too_many_requests: 'Слишком много запросов с вашего адреса, подождите несколько минут',
   room_closed: 'Смена уже закрыта',
   no_free_rooms: 'Все места для смен заняты, попробуйте позже',
   bad_json: 'Тело запроса — не JSON',
@@ -187,7 +198,6 @@ export function createApp({
   rooms.restoreAll();
   const isDeskRole = r => r === ROLES.DISPATCHER || r === ROLES.SHIFT_LEAD;
   const issue = session => ({ token: signToken(session, tokenSecret, TOKEN_TTL_SEC, now()), ...session });
-  const attempts = new Map();
   let wsOpen = 0;
   let metarCache = null;
   let metarInflight = null;
@@ -231,15 +241,30 @@ export function createApp({
     ];
   });
 
-  const rateLimited = ip => {
-    const t = now();
-    const list = (attempts.get(ip) || []).filter(x => t - x < LOGIN_WINDOW_MS);
-    list.push(t);
-    attempts.set(ip, list);
-    // Старые адреса не копятся: раз в несколько сотен записей выбрасываются пустые
-    if (attempts.size > 500) for (const [k, v] of attempts) if (!v.some(x => t - x < LOGIN_WINDOW_MS)) attempts.delete(k);
-    return list.length > LOGIN_MAX_ATTEMPTS;
+  /**
+   * Скользящее окно попыток по ключу (адресу). hit — засчитать попытку и узнать,
+   * превышен ли предел; over — только проверить, не засчитывая.
+   */
+  const slidingLimit = ({ windowMs, max }) => {
+    const seen = new Map();
+    const fresh = (key, t) => (seen.get(key) || []).filter(x => t - x < windowMs);
+    return {
+      hit: key => {
+        const t = now();
+        const list = fresh(key, t);
+        list.push(t);
+        seen.set(key, list);
+        // Старые адреса не копятся: раз в несколько сотен записей выбрасываются пустые
+        if (seen.size > 500) for (const [k, v] of seen) if (!v.some(x => t - x < windowMs)) seen.delete(k);
+        return list.length > max;
+      },
+      over: key => fresh(key, now()).length >= max
+    };
   };
+  const loginLimit = slidingLimit({ windowMs: LOGIN_WINDOW_MS, max: LOGIN_MAX_ATTEMPTS });
+  const rateLimited = ip => loginLimit.hit(ip);
+  const workersLimit = slidingLimit(WORKERS_LIMIT);
+  const workersMisses = slidingLimit(WORKERS_MISS_LIMIT);
 
   const bearer = req => {
     const h = req.headers.authorization || '';
@@ -279,8 +304,11 @@ export function createApp({
 
     {
       method: 'GET', path: '/api/health', quiet: true, handler: ctx => {
-        // Версия зашивается в образ при сборке (CI): по ней деплой проверяет, что выкатилось
-        const room = rooms.get(ctx.url.searchParams.get('room'));
+        // Версия зашивается в образ при сборке (CI): по ней деплой проверяет, что выкатилось.
+        // Сведения о смене — только с токеном этой смены: без входа код смены ничего не открывает
+        const w = bearer(ctx.req);
+        const asked = ctx.url.searchParams.get('room');
+        const room = w?.room && asked && String(asked).toUpperCase() === w.room ? rooms.get(w.room) : null;
         return {
           ok: true, openStand, ...rooms.health(),
           ...(room ? { room: room.code, shift: room.host.health().shift } : {}),
@@ -296,8 +324,17 @@ export function createApp({
 
     {
       method: 'GET', path: '/api/workers', handler: ctx => {
+        if (workersMisses.over(ctx.ip) || workersLimit.hit(ctx.ip)) {
+          metrics.inc('lineops_rate_limited_total', 'Запросы сверх предела', { route: '/api/workers' });
+          ctx.log.warn('workers_rate_limited');
+          throw new HttpError(429, 'too_many_requests');
+        }
         const room = rooms.get(ctx.url.searchParams.get('room'));
-        if (!room) throw new HttpError(404, 'room_closed');
+        if (!room) {
+          // Промах — возможный перебор кодов: считается отдельно и строже
+          workersMisses.hit(ctx.ip);
+          throw new HttpError(404, 'room_closed');
+        }
         return room.host.workerList();
       }
     },
@@ -398,7 +435,7 @@ export function createApp({
         // «METAR UUEE 141930Z» — источник погоды для журнала и сообщения диспетчеру
         const stamp = raw.split(/\s+/).slice(0, 3).join(' ');
         const err = room.host.execute(w, { type: 'SET_WEATHER', mode: wx.mode, source: stamp });
-        if (err) return { status: 403, body: { error: err, message: `Команда отклонена: ${err}` } };
+        if (err) return { status: 403, body: { error: err, message: COMMAND_ERROR_TEXT[err] ?? err } };
         return { raw, mode: wx.mode, reason: wx.reason, tempC: wx.tempC, visibilityM: wx.visibilityM, cached: got.cached, stale: got.stale, ageSec: got.ageSec };
       }
     }
@@ -526,7 +563,7 @@ export function createApp({
           if (dropped++ === 0) clog.warn('ws_rate_limited');
           metrics.inc('lineops_ws_limited_total', 'Сообщения WebSocket сверх пределов', { reason: 'rate' });
           if (dropped >= WS_FLOOD_CLOSE) { close(1008, 'rate_limited'); return; }
-          try { const m = JSON.parse(raw.toString()); if (m?.t === 'cmd' && m.id !== undefined) send({ t: 'ack', id: m.id, ok: false, error: 'rate_limited' }); } catch { /* мусор */ }
+          try { const m = JSON.parse(raw.toString()); if (m?.t === 'cmd' && m.id !== undefined) send({ t: 'ack', id: m.id, ok: false, error: 'rate_limited', message: COMMAND_ERROR_TEXT.rate_limited }); } catch { /* мусор */ }
           return;
         }
         bucket.tokens -= 1;

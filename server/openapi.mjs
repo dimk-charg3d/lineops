@@ -38,7 +38,7 @@ export const openapiSpec = {
       '**WebSocket `/ws`** (не описывается OpenAPI):',
       '1. клиент → `{t:"auth", token}`; за 5 с не прислал — закрытие 4001;',
       '2. сервер → `{t:"ready", role, workerId, room}`, затем `{t:"state"}` (диспетчерская, целиком) или `{t:"snapshot"}` (инженер, только своё);',
-      '3. клиент → `{t:"cmd", id, cmd:{type,…}}`, сервер → `{t:"ack", id, ok, error?}`;',
+      '3. клиент → `{t:"cmd", id, cmd:{type,…}}`, сервер → `{t:"ack", id, ok}` или при отказе `{t:"ack", id, ok:false, error:"код", message:"текст по-русски"}`;',
       '4. раз в 15 с сервер шлёт ping и `{t:"hb"}`; нет pong за круг — закрытие (1006). Клиент, не получавший ничего 35 с, переподключается сам;',
       '5. коды закрытия: 4001 нет входа, 4003 неверный токен, 4004 сотрудника нет в смене, 4410 смена закрыта, 1008 поток сообщений, 1009 слишком большое сообщение.',
       '',
@@ -64,7 +64,7 @@ export const openapiSpec = {
     '/api/health': {
       get: {
         tags: ['Служебное'], summary: 'Состояние сервера: смены, подключения, версия',
-        parameters: [{ name: 'room', in: 'query', schema: { type: 'string', example: 'K7Q2' }, description: 'Добавить сведения об этой смене' }],
+        parameters: [{ name: 'room', in: 'query', schema: { type: 'string', example: 'K7Q2' }, description: 'Добавить сведения об этой смене — только с токеном этой же смены (Authorization: Bearer); без него параметр не действует' }],
         responses: { 200: ok(ref('Health')) }
       }
     },
@@ -101,8 +101,9 @@ export const openapiSpec = {
     '/api/workers': {
       get: {
         tags: ['Вход'], summary: 'Сотрудники смены — для экрана входа инженера',
+        description: 'Открыт без входа: инженер выбирает себя из списка. Защита от перебора кодов смены — пределы с одного адреса: 120 запросов в минуту и 30 промахов (несуществующих кодов) за 10 минут.',
         parameters: [{ name: 'room', in: 'query', required: true, schema: { type: 'string', example: 'K7Q2' } }],
-        responses: { 200: ok({ type: 'array', items: ref('WorkerBrief') }), 404: err('Смены нет', ['room_closed']) }
+        responses: { 200: ok({ type: 'array', items: ref('WorkerBrief') }), 404: err('Смены нет', ['room_closed']), 429: err('Предел запросов с адреса', ['too_many_requests']) }
       }
     },
     '/api/login': {

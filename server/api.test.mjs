@@ -396,3 +396,65 @@ describe('METAR: кэш и запасная сводка', () => {
     expect(down.body.error).toBe('metar_unavailable');
   });
 });
+
+describe('перебор кодов смены и сведения о смене без входа', () => {
+  let app;
+  afterEach(async () => { await app?.close(); app = null; resetWeatherOverrides(); });
+  const boot = async () => {
+    app = createApp({ store: openStore(), engineerPin: '1', secret: 's', openStand: true, createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s) });
+    const port = await app.listen(0, '127.0.0.1', { runClock: false });
+    return `http://127.0.0.1:${port}`;
+  };
+
+  it('список сотрудников: человеку хватает, перебор кодов упирается в 429', async () => {
+    const base = await boot();
+    const { room } = await (await fetch(base + '/api/rooms', { method: 'POST' })).json();
+    expect((await fetch(`${base}/api/workers?room=${room}`)).status).toBe(200);
+    // Ошибся кодом пару раз — ничего страшного
+    for (const code of ['AAAA', 'BBBB']) expect((await fetch(`${base}/api/workers?room=${code}`)).status).toBe(404);
+    let limited = 0;
+    for (let i = 0; i < 35; i++) if ((await fetch(`${base}/api/workers?room=Z${String(i).padStart(3, '0')}`)).status === 429) limited++;
+    expect(limited).toBeGreaterThan(0);
+    // После перебора и верный код с этого адреса закрыт: иначе перебор просто продолжился бы
+    const blocked = await fetch(`${base}/api/workers?room=${room}`);
+    expect(blocked.status).toBe(429);
+    expect((await blocked.json()).error).toBe('too_many_requests');
+  });
+
+  it('/api/health?room= без токена этой смены сведений о смене не даёт', async () => {
+    const base = await boot();
+    const a = await (await fetch(base + '/api/rooms', { method: 'POST' })).json();
+    const b = await (await fetch(base + '/api/rooms', { method: 'POST' })).json();
+    expect((await (await fetch(`${base}/api/health?room=${a.room}`)).json()).shift).toBeUndefined();
+    const other = await (await fetch(`${base}/api/health?room=${a.room}`, { headers: { authorization: `Bearer ${b.token}` } })).json();
+    expect(other.shift).toBeUndefined();
+    const own = await (await fetch(`${base}/api/health?room=${a.room}`, { headers: { authorization: `Bearer ${a.token}` } })).json();
+    expect(own).toMatchObject({ room: a.room, shift: { workers: expect.any(Number) } });
+  });
+});
+
+describe('отказы команд: код и текст', () => {
+  it('у каждого кода отказа, который может вернуть сервер, есть текст по-русски', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { COMMAND_ERROR_TEXT } = await import('./host.mjs');
+    const src = readFileSync(new URL('./host.mjs', import.meta.url), 'utf8') + readFileSync(new URL('./app.mjs', import.meta.url), 'utf8');
+    const codes = new Set([...src.matchAll(/return '([a-z_]+)'|'([a-z_]+)' : null|\? null : '([a-z_]+)'|reply\(false, '([a-z_]+)'\)|error: '(rate_limited)'/g)].map(m => m.slice(1).find(Boolean)));
+    expect(codes.size).toBeGreaterThan(10);
+    for (const c of codes) expect(COMMAND_ERROR_TEXT[c], c).toMatch(/[а-я]/i);
+  });
+
+  it('ack с отказом несёт текст, инженер получает его же', async () => {
+    const { ShiftHost, ROLES } = await import('./host.mjs');
+    const host = new ShiftHost({ store: openStore(), createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s) });
+    const got = [];
+    const desk = { role: ROLES.DISPATCHER, login: 'd', send: m => got.push(m) };
+    host.addClient(desk);
+    host.onMessage(desk, { t: 'cmd', id: 7, cmd: { type: 'MANUAL_ASSIGN', taskId: 'x', workerId: 'y' } });
+    expect(got.find(m => m.t === 'ack')).toEqual({ t: 'ack', id: 7, ok: false, error: 'shift_lead_only', message: 'Действие доступно только начальнику смены' });
+    const eng = { role: ROLES.ENGINEER, login: 'w-b1-01', workerId: 'w-b1-01', send: m => got.push(m) };
+    host.addClient(eng);
+    host.onMessage(eng, { t: 'cmd', id: 8, cmd: { type: 'RESPOND', notificationId: 'nope', accept: true } });
+    expect(got.find(m => m.t === 'error')).toEqual({ t: 'error', code: 'not_yours', message: 'Этот вызов назначен другому сотруднику' });
+    host.stop();
+  });
+});

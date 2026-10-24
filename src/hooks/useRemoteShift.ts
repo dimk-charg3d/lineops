@@ -64,7 +64,9 @@ export function useRemoteShift(session: Session | null): RemoteShiftLink {
         } else if (m.t === 'presence' && Array.isArray(m.engineers)) {
           setEngineers(m.engineers.filter((x): x is string => typeof x === 'string'));
         } else if (m.t === 'ack' && m.ok === false && typeof m.error === 'string') {
-          setToast({ message: REJECT_TEXT[m.error] || `Сервер отклонил действие: ${m.error}`, durationMs: 5000, id: ++toastSeq.current });
+          // Текст присылает сервер; свой словарь — на случай прежней версии сервера
+          const text = typeof m.message === 'string' && m.message ? m.message : REJECT_TEXT[m.error] || `Сервер отклонил действие: ${m.error}`;
+          setToast({ message: text, durationMs: 5000, id: ++toastSeq.current });
         }
       }
     });

@@ -32,6 +32,29 @@ const LEAD_ONLY = new Set(['MANUAL_ASSIGN', 'UNASSIGN', 'CONFIGURE_SHIFT']);
 /** Служебные команды, которые не засоряют журнал */
 const NOT_JOURNALED = new Set(['SET_MANUAL_ACK']);
 
+/**
+ * Текст к коду отказа команды. Код — для программы, текст — для человека: он
+ * приходит в ack {ok:false, error, message} и показывается как есть, клиенту
+ * не нужен свой словарь (тот же принцип, что у ошибок HTTP).
+ */
+export const COMMAND_ERROR_TEXT = {
+  bad_command: 'Команда не распознана сервером',
+  forbidden: 'Недостаточно прав для этого действия',
+  unknown_command: 'Сервер не знает такой команды',
+  shift_lead_only: 'Действие доступно только начальнику смены',
+  bad_task: 'В вызове не хватает данных или они неверны',
+  unknown_stand: 'Такой стоянки нет на аэродроме смены',
+  duplicate_task: 'Вызов с таким номером уже есть',
+  not_yours: 'Этот вызов назначен другому сотруднику',
+  not_pending: 'На этот вызов уже есть ответ',
+  not_accepted: 'Отказаться можно только от принятого вызова',
+  bad_speed: 'Скорость — от 0 до 100',
+  bad_weather: 'Неизвестный вид погоды',
+  bad_shift: 'Состав смены: целые числа от 0 до 200',
+  engine_error: 'Сервер не смог выполнить команду',
+  rate_limited: 'Слишком много действий подряд, повторите через секунду'
+};
+
 const PRIORITIES = new Set(['AOG', 'URGENT', 'ROUTINE']);
 const WEATHER = new Set(['CLEAR', 'RAIN', 'BLIZZARD', 'ICE', 'FOG']);
 const CATEGORIES = new Set(['B1', 'B2', 'A']);
@@ -229,7 +252,7 @@ export class ShiftHost {
   }
 
   #command(client, id, cmd) {
-    const reply = (ok, error) => { if (id !== undefined) client.send({ t: 'ack', id, ok, ...(error ? { error } : {}) }); };
+    const reply = (ok, error) => { if (id !== undefined) client.send({ t: 'ack', id, ok, ...(error ? { error, message: COMMAND_ERROR_TEXT[error] ?? error } : {}) }); };
     const error = this.#check(client, cmd);
     if (error) {
       const type = typeof cmd?.type === 'string' ? cmd.type.slice(0, 40) : null;
@@ -237,7 +260,7 @@ export class ShiftHost {
       this.metrics.inc('lineops_commands_total', 'Команды смены: принятые и отклонённые', { result: 'rejected', code: error });
       this.log.warn('command_rejected', { actor: client.login, role: client.role, type, code: error, cmdId: id });
       reply(false, error);
-      if (client.role === ROLES.ENGINEER) client.send({ t: 'error', code: error });
+      if (client.role === ROLES.ENGINEER) client.send({ t: 'error', code: error, message: COMMAND_ERROR_TEXT[error] ?? error });
       return;
     }
 

@@ -121,7 +121,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
             not_accepted: 'Отказаться можно только от принятого вызова',
             not_yours: 'Это не ваш вызов'
           };
-          setNotice(text[String(m.code)] || 'Сервер отклонил действие');
+          setNotice(typeof m.message === 'string' && m.message ? m.message : text[String(m.code)] || 'Сервер отклонил действие');
         }
       }
     });
