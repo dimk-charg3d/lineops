@@ -43,7 +43,7 @@ const lib = {
   FAULT_SYSTEMS, FAULT_CATALOG, getFaultById, getFaultsBySystem, WEATHER_PROFILES, WEATHER_ORDER
 };
 
-const setup = () => {
+const setup = ({ openStand = true } = {}) => {
   let clock = 1_760_000_000_000;
   const store = openStore();
   const rooms = new RoomManager({
@@ -57,7 +57,7 @@ const setup = () => {
   const host = room.host;
   const api = fakeApi();
   const png = vi.fn(() => new Uint8Array([137, 80, 78, 71]));
-  const bot = new LineOpsBot({ rooms, store, api, lib, renderPng: png, stickers: { get: k => `st-${k}` }, now: () => clock, log: () => {} });
+  const bot = new LineOpsBot({ rooms, store, api, lib, renderPng: png, stickers: { get: k => `st-${k}` }, openStand, now: () => clock, log: () => {} });
   const advance = async ms => {
     for (let t = 0; t < ms; t += 100) { clock += 100; for (const r of rooms.list()) r.host.tick(); vi.advanceTimersByTime(100); }
     await bot.flush();
@@ -68,7 +68,9 @@ const setup = () => {
   const press = (chatId, data, messageId = 1, text) => bot.handleUpdate({ callback_query: { id: 'cq', data, message: { chat: { id: chatId }, message_id: messageId, text } } }).then(() => bot.flush());
   /** Ссылка из QR карточки: K7Q2_B1-07 */
   const qr = (workerId, code = room.code) => `/start ${code}_${workerId.replace(/^w-/, '').toUpperCase()}`;
-  return { host, room, rooms, store, api, bot, png, advance, desk, msg, press, qr, now: () => clock };
+  /** Сдвинуть часы без тиков смены — для окон вне симуляции */
+  const skip = ms => { clock += ms; };
+  return { host, room, rooms, store, api, bot, png, advance, skip, desk, msg, press, qr, now: () => clock };
 };
 
 /** Вызов, который ядро отдаст одному сотруднику (B2, авионика) */
@@ -120,6 +122,35 @@ describe('бот: вход', () => {
     const bot2 = new LineOpsBot({ rooms, store, api, lib, now: Date.now, log: () => {} });
     bot2.restore();
     expect(bot2.chats.get(31)?.workerId).toBe(w.id);
+  });
+
+  it('вне тестового стенда: /lead спрашивает код даже при одной смене, по фамилии не входит', async () => {
+    const { host, room, store, api, msg, press } = setup({ openStand: false });
+    await msg(15, '/lead');
+    expect(store.tgLinks()).toHaveLength(0);
+    expect(api.texts(15).at(-1)).toMatch(/код смены/);
+    await msg(15, room.code);
+    expect(store.tgLinks()[0]).toMatchObject({ chatId: 15, kind: 'LEAD', room: room.code });
+
+    const w = host.engine.getState().workers[0];
+    await msg(16, w.name.split(' ')[0]);
+    expect(store.tgLinks().some(l => l.chatId === 16)).toBe(false);
+    expect(api.texts(16).at(-1)).toContain('Не нашёл');
+    // Кнопка выбора себя из списка тоже не входит
+    await press(16, `me:${room.code}:${w.id}`);
+    expect(store.tgLinks().some(l => l.chatId === 16)).toBe(false);
+  });
+
+  it('перебор кодов: после 5 промахов вход закрыт на 10 минут, даже с верным кодом', async () => {
+    const { room, store, api, msg, skip } = setup({ openStand: false });
+    const wrong = room.code === 'ZZZ0' ? 'ZZZ1' : 'ZZZ0';
+    for (let i = 0; i < 5; i++) await msg(17, `${wrong}_LEAD`);
+    await msg(17, `${room.code}_LEAD`);
+    expect(store.tgLinks()).toHaveLength(0);
+    expect(api.texts(17).at(-1)).toMatch(/Слишком много неверных попыток/);
+    skip(10 * 60_000);
+    await msg(17, `${room.code}_LEAD`);
+    expect(store.tgLinks()[0]).toMatchObject({ chatId: 17, kind: 'LEAD' });
   });
 });
 
@@ -193,7 +224,7 @@ describe('бот: начальник смены', () => {
     expect(api.texts(71).some(t => /Новый AOG/.test(t || ''))).toBe(true);
   });
 
-  it('новый вызов в два нажатия: стоянка → неисправность', async () => {
+  it('старый путь без каталога: стоянка → неисправность из DEFECT_TYPES', async () => {
     const { host, api, advance, msg, press } = setup();
     await msg(81, '/start lead');
     await msg(81, '➕ Новый вызов');
@@ -314,6 +345,8 @@ describe('бот: начальник смены', () => {
     expect(leadCard).toBeTruthy();
     expect(leadCard).toContain('<pre>');
     expect(leadCard).toContain('Шаттл');
+    // Инженер ещё не ответил — полоса пустая, без выдуманного движения
+    expect(leadCard).toMatch(/\[░{10}\] ждёт ответа/);
 
     // Инженер, которому назначен вызов, входит в бот и принимает вызов
     const notif = host.engine.getState().notifications.find(n => n.taskId === 'T-ZIP');

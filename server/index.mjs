@@ -121,7 +121,7 @@ log.info('listening', { port: bound, openStand, rooms: app.rooms.list().length, 
 let stopBot = null;
 if (process.env.LINEOPS_TELEGRAM_TOKEN) {
   const { startTelegramBot } = await import('./botMain.mjs');
-  stopBot = await startTelegramBot({ token: process.env.LINEOPS_TELEGRAM_TOKEN, rooms: app.rooms, store, lib: engineLib, log: log.child({ mod: 'bot' }) })
+  stopBot = await startTelegramBot({ token: process.env.LINEOPS_TELEGRAM_TOKEN, rooms: app.rooms, store, lib: engineLib, openStand, log: log.child({ mod: 'bot' }) })
     .catch(e => { log.warn('bot_not_started', { err: e }); return null; });
 }
 
