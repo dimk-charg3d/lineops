@@ -273,3 +273,30 @@ describe('лента и метрики: модули', () => {
     expect(text).toContain('t_count 2');
   });
 });
+
+describe('WebSocket: проверка живости', () => {
+  let app;
+  afterEach(async () => { await app?.close(); app = null; resetWeatherOverrides(); });
+
+  it('клиент без ответа на ping отключается; живой получает hb и остаётся', async () => {
+    const { WebSocket } = await import('ws');
+    const store = openStore();
+    app = createApp({ store, engineerPin: '1', secret: 's', openStand: true, heartbeatMs: 80, createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s) });
+    const port = await app.listen(0, '127.0.0.1', { runClock: false });
+    const { token } = await (await fetch(`http://127.0.0.1:${port}/api/rooms`, { method: 'POST' })).json();
+    const open = autoPong => new Promise(resolve => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { autoPong });
+      const got = [];
+      ws.on('message', m => got.push(JSON.parse(m.toString())));
+      ws.on('open', () => { ws.send(JSON.stringify({ t: 'auth', token })); resolve({ ws, got, closed: new Promise(r => ws.on('close', c => r(c))) }); });
+    });
+    const alive = await open(true);
+    const dead = await open(false);
+    expect(await dead.closed).toBe(1006);
+    await new Promise(r => setTimeout(r, 250));
+    expect(alive.ws.readyState).toBe(1);
+    expect(alive.got.some(m => m.t === 'hb')).toBe(true);
+    expect(app.metrics.value('lineops_ws_dead_total')).toBe(1);
+    alive.ws.close();
+  });
+});

@@ -95,3 +95,25 @@ describe('клиент против настоящего сервера', () => 
     link.close();
   });
 });
+
+describe('клиент: сервер замолчал, а сокет «открыт»', () => {
+  it('после пропуска hb соединение открывается заново', async () => {
+    // @ts-ignore
+    const { WebSocketServer } = await import('ws');
+    const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+    await new Promise(r => wss.on('listening', r));
+    let connections = 0;
+    wss.on('connection', (ws: any) => {
+      connections++;
+      ws.on('message', () => { ws.send(JSON.stringify({ t: 'ready' })); ws.send(JSON.stringify({ t: 'hb' })); /* и тишина */ });
+    });
+    const got: Record<string, unknown>[] = [];
+    const link = new ServerLink({ token: 't', role: 'DISPATCHER', login: 'd' } as Session, { onMessage: m => got.push(m) }, `http://127.0.0.1:${wss.address().port}/`, { staleMs: 200 });
+    const t0 = Date.now();
+    while (connections < 2 && Date.now() - t0 < 4000) await new Promise(r => setTimeout(r, 20));
+    expect(connections).toBeGreaterThanOrEqual(2);
+    expect(got.some(m => m.t === 'hb')).toBe(false); // служебное сообщение не уходит в приложение
+    link.close();
+    await new Promise(r => wss.close(r));
+  });
+});
