@@ -217,6 +217,7 @@ export function createApp({
   const journalQuery = (ctx, w) => ({
     limit: intParam(ctx.url, 'limit', { min: 1, max: 1000, fallback: 100 }),
     afterId: intParam(ctx.url, 'after', { min: 0, max: Number.MAX_SAFE_INTEGER, fallback: 0 }),
+    beforeId: intParam(ctx.url, 'before', { min: 0, max: Number.MAX_SAFE_INTEGER, fallback: 0 }),
     room: w.room
   });
 

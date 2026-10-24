@@ -126,6 +126,15 @@ export async function openPgStore(connectionString, { log } = {}) {
 
   let tempId = Date.now();
 
+  /** Страница журнала, новые первыми; after — следующие после after, before — предыдущие до before */
+  const page = async (cols, table, { limit = 100, afterId = 0, beforeId = 0, room = null }) => {
+    await writeQueue; // Ждём запись отложенных событий перед выборкой
+    const dir = afterId > 0 ? 'ASC' : 'DESC';
+    const q = `SELECT ${cols} FROM ${table} WHERE id > $1 AND id < $2 AND ($3::text IS NULL OR room = $3) ORDER BY id ${dir} LIMIT $4`;
+    const { rows } = await pool.query(q, [afterId, beforeId > 0 ? beforeId : Number.MAX_SAFE_INTEGER, room, Math.min(Math.max(1, limit), 1000)]);
+    return afterId > 0 ? rows.reverse() : rows;
+  };
+
   const api = {
     getUser: login => userCache.get(login) ?? null,
     hasUser: login => userCache.has(login),
@@ -143,10 +152,8 @@ export async function openPgStore(connectionString, { log } = {}) {
         [ts, actor, type, JSON.stringify(data), room]
       ));
     },
-    listEvents: async ({ limit = 100, afterId = 0, room = null } = {}) => {
-      await writeQueue; // Ждём запись отложенных событий перед выборкой
-      const q = 'SELECT id, ts, actor, type, data, room FROM events WHERE id > $1 AND ($2::text IS NULL OR room = $2) ORDER BY id DESC LIMIT $3';
-      const { rows } = await pool.query(q, [afterId, room, Math.min(Math.max(1, limit), 1000)]);
+    listEvents: async (q = {}) => {
+      const rows = await page('id, ts, actor, type, data, room', 'events', q);
       return rows.map(r => ({ ...r, id: Number(r.id), ts: Number(r.ts), data: typeof r.data === 'string' ? JSON.parse(r.data) : r.data }));
     },
 
@@ -156,10 +163,8 @@ export async function openPgStore(connectionString, { log } = {}) {
         [ts, simSec, actor, role, type, JSON.stringify(payload ?? {}), room]
       ));
     },
-    listCommands: async ({ limit = 100, afterId = 0, room = null } = {}) => {
-      await writeQueue;
-      const q = 'SELECT id, ts, sim_sec AS "simSec", actor, role, type, payload, room FROM commands WHERE id > $1 AND ($2::text IS NULL OR room = $2) ORDER BY id DESC LIMIT $3';
-      const { rows } = await pool.query(q, [afterId, room, Math.min(Math.max(1, limit), 1000)]);
+    listCommands: async (q = {}) => {
+      const rows = await page('id, ts, sim_sec AS "simSec", actor, role, type, payload, room', 'commands', q);
       return rows.map(r => ({ ...r, id: Number(r.id), ts: Number(r.ts), payload: typeof r.payload === 'string' ? JSON.parse(r.payload) : r.payload }));
     },
 
@@ -169,13 +174,13 @@ export async function openPgStore(connectionString, { log } = {}) {
         [ts, simSec, d.taskId, d.stand ?? null, d.priority ?? null, d.etaMin ?? null, d.intuitiveEtaMin ?? null, d.auditOk == null ? null : !!d.auditOk, JSON.stringify(d.data ?? {}), room]
       ));
     },
-    listDecisions: async ({ limit = 100, afterId = 0, taskId, room = null } = {}) => {
-      await writeQueue;
-      const q = taskId
-        ? 'SELECT id, ts, sim_sec AS "simSec", task_id AS "taskId", stand, priority, eta_min AS "etaMin", intuitive_eta_min AS "intuitiveEtaMin", audit_ok AS "auditOk", data FROM decisions WHERE task_id = $1 AND ($2::text IS NULL OR room = $2) ORDER BY id'
-        : 'SELECT id, ts, sim_sec AS "simSec", task_id AS "taskId", stand, priority, eta_min AS "etaMin", intuitive_eta_min AS "intuitiveEtaMin", audit_ok AS "auditOk", data FROM decisions WHERE id > $1 AND ($2::text IS NULL OR room = $2) ORDER BY id DESC LIMIT $3';
-      const params = taskId ? [taskId, room] : [afterId, room, Math.min(Math.max(1, limit), 1000)];
-      const { rows } = await pool.query(q, params);
+    listDecisions: async ({ taskId, room = null, ...q } = {}) => {
+      const cols = 'id, ts, sim_sec AS "simSec", task_id AS "taskId", stand, priority, eta_min AS "etaMin", intuitive_eta_min AS "intuitiveEtaMin", audit_ok AS "auditOk", data';
+      let rows;
+      if (taskId) {
+        await writeQueue;
+        ({ rows } = await pool.query(`SELECT ${cols} FROM decisions WHERE task_id = $1 AND ($2::text IS NULL OR room = $2) ORDER BY id`, [taskId, room]));
+      } else rows = await page(cols, 'decisions', { ...q, room });
       return rows.map(r => ({ ...r, id: Number(r.id), ts: Number(r.ts), data: typeof r.data === 'string' ? JSON.parse(r.data) : r.data }));
     },
 

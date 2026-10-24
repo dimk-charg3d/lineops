@@ -42,6 +42,23 @@ for (const backend of backends) {
       expect(events[1].id).toBeGreaterThan(events[2].id);
     });
 
+    it('1a. Страницы журнала: after — следующие без пропусков, before — предыдущие', async () => {
+      const room = `ROOM_PAGE_${Date.now()}`;
+      for (let i = 1; i <= 5; i++) store.addEvent(2000 + i, 'a', `p${i}`, {}, room);
+      const all = await store.listEvents({ room });
+      const id = n => all.find(e => e.type === `p${n}`).id;
+      const types = rows => rows.map(e => e.type);
+      expect(types(await store.listEvents({ room, limit: 2 }))).toEqual(['p5', 'p4']);
+      // Раньше after отдавал самые новые (p5, p4) и p2, p3 терялись
+      expect(types(await store.listEvents({ room, limit: 2, afterId: id(1) }))).toEqual(['p3', 'p2']);
+      expect(types(await store.listEvents({ room, limit: 2, beforeId: id(4) }))).toEqual(['p3', 'p2']);
+      expect(types(await store.listEvents({ room, limit: 10, afterId: id(2), beforeId: id(5) }))).toEqual(['p4', 'p3']);
+      store.addCommand(3000, 1, 'a', 'DISPATCHER', 'X', {}, room);
+      store.addCommand(3001, 2, 'a', 'DISPATCHER', 'Y', {}, room);
+      const cmds = await store.listCommands({ room });
+      expect((await store.listCommands({ room, afterId: cmds[1].id })).map(c => c.type)).toEqual(['Y']);
+    });
+
     it('2. Синхронное сохранение и моментальное получение latestSnapshot', () => {
       const room = `ROOM_SNAP_${Date.now()}`;
       const fakeState = { simClockSec: 42, workers: [{ id: 'W1' }] };
