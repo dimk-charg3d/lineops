@@ -300,3 +300,57 @@ describe('WebSocket: проверка живости', () => {
     alive.ws.close();
   });
 });
+
+describe('WebSocket: пределы размера и частоты', () => {
+  let app;
+  afterEach(async () => { await app?.close(); app = null; resetWeatherOverrides(); });
+
+  const boot = async () => {
+    const { WebSocket } = await import('ws');
+    app = createApp({ store: openStore(), engineerPin: '1', secret: 's', openStand: true, createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s) });
+    const port = await app.listen(0, '127.0.0.1', { runClock: false });
+    const { token } = await (await fetch(`http://127.0.0.1:${port}/api/rooms`, { method: 'POST' })).json();
+    const open = () => new Promise(resolve => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+      const got = [];
+      ws.on('message', m => got.push(JSON.parse(m.toString())));
+      const closed = new Promise(r => ws.on('close', c => r(c)));
+      ws.on('open', () => resolve({ ws, got, closed }));
+    });
+    return { token, open };
+  };
+  const until = async (pred, ms = 3000) => { const t0 = Date.now(); while (!pred() && Date.now() - t0 < ms) await new Promise(r => setTimeout(r, 10)); };
+
+  it('до входа большое сообщение не принимается; диспетчерской — можно', async () => {
+    const { token, open } = await boot();
+    const anon = await open();
+    anon.ws.send(JSON.stringify({ t: 'auth', token, pad: 'x'.repeat(100_000) }));
+    expect(await anon.closed).toBe(1009);
+
+    const desk = await open();
+    desk.ws.send(JSON.stringify({ t: 'auth', token }));
+    await until(() => desk.got.some(m => m.t === 'ready'));
+    desk.ws.send(JSON.stringify({ t: 'ping', pad: 'x'.repeat(500_000) }));
+    await new Promise(r => setTimeout(r, 100));
+    expect(desk.ws.readyState).toBe(1);
+    desk.ws.close();
+  });
+
+  it('поток команд: пачка проходит, лишнее — rate_limited, заваливание — отключение', async () => {
+    const { token, open } = await boot();
+    const { burst } = app.wsLimits.rate.desk;
+    const desk = await open();
+    desk.ws.send(JSON.stringify({ t: 'auth', token }));
+    await until(() => desk.got.some(m => m.t === 'ready'));
+    for (let i = 1; i <= burst + 100; i++) desk.ws.send(JSON.stringify({ t: 'cmd', id: i, cmd: { type: 'SET_PAUSED', paused: i % 2 === 0 } }));
+    await until(() => desk.got.filter(m => m.t === 'ack').length >= burst + 100);
+    const acks = desk.got.filter(m => m.t === 'ack');
+    expect(acks.filter(a => a.ok).length).toBeGreaterThanOrEqual(burst);
+    expect(acks.some(a => a.error === 'rate_limited')).toBe(true);
+    expect(desk.ws.readyState).toBe(1); // пачка — ещё не повод отключать
+
+    for (let i = 0; i < app.wsLimits.floodClose + 200; i++) desk.ws.send('{"t":"ping"}');
+    expect(await desk.closed).toBe(1008);
+    expect(app.metrics.value('lineops_ws_limited_total', { reason: 'rate' })).toBeGreaterThan(0);
+  }, 10_000);
+});
