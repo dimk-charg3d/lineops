@@ -1,0 +1,247 @@
+/**
+ * Спецификация API LineOps (OpenAPI 3.0.3). Отдаётся сервером на
+ * GET /api/openapi.json и страницей /api/docs; docs/openapi.json — её копия,
+ * которую пишет npm run docs:openapi. Тест server/api.test.mjs сверяет пути
+ * и права доступа с таблицей маршрутов app.mjs.
+ */
+
+const ref = name => ({ $ref: `#/components/schemas/${name}` });
+const json = (schema, description = 'OK') => ({ description, content: { 'application/json': { schema } } });
+const err = (description, codes) => ({
+  description: `${description}. Коды: ${codes.join(', ')}`,
+  headers: { 'X-Request-Id': { $ref: '#/components/headers/RequestId' } },
+  content: { 'application/json': { schema: ref('Error') } }
+});
+const ok = (schema, description) => ({ ...json(schema, description), headers: { 'X-Request-Id': { $ref: '#/components/headers/RequestId' } } });
+const desk = [{ bearer: [] }];
+const DESK_401 = err('Нет токена диспетчерской или он просрочен', ['unauthorized']);
+const BAD_QUERY = err('Неверный параметр', ['bad_query']);
+
+const journalParams = [{ $ref: '#/components/parameters/limit' }, { $ref: '#/components/parameters/after' }];
+
+export const openapiSpec = {
+  openapi: '3.0.3',
+  info: {
+    title: 'LineOps API',
+    version: '1.1.0',
+    description: [
+      'API сервера смены LineOps — диспетчеризация оперативного ТО воздушных судов на перроне.',
+      '',
+      '**Смены.** Каждая диспетчерская работает в своей смене с кодом из 4 знаков. Токен входа несёт код смены, и все журналы читаются только своей смены.',
+      '',
+      '**Токен.** `POST /api/login` или `POST /api/rooms` возвращают `token` (HMAC-SHA256, 12 ч). Он передаётся в `Authorization: Bearer …` и в первом сообщении WebSocket.',
+      '',
+      '**Ошибки** всегда одного вида: `{ "error": "код", "message": "текст", "requestId": "…" }`. Код — для программы, текст — для человека, requestId — для поиска в журнале работы сервера.',
+      '',
+      '**X-Request-Id.** Можно прислать свой (6–64 символа `[A-Za-z0-9_.-]`), иначе сервер создаст. Он возвращается в каждом ответе и стоит в строке журнала.',
+      '',
+      '**WebSocket `/ws`** (не описывается OpenAPI):',
+      '1. клиент → `{t:"auth", token}`; за 5 с не прислал — закрытие 4001;',
+      '2. сервер → `{t:"ready", role, workerId, room}`, затем `{t:"state"}` (диспетчерская, целиком) или `{t:"snapshot"}` (инженер, только своё);',
+      '3. клиент → `{t:"cmd", id, cmd:{type,…}}`, сервер → `{t:"ack", id, ok, error?}`;',
+      '4. коды закрытия: 4001 нет входа, 4003 неверный токен, 4004 сотрудника нет в смене, 4410 смена закрыта.',
+      '',
+      'Команды: CREATE_CALL, CANCEL_CALL, PROMOTE_AOG, RESPOND, WITHDRAW, UPDATE_WORKER, MOVE_WORKER, RUN_SCENARIO, SET_WEATHER, SET_SPEED, SET_PAUSED, SET_MANUAL_ACK, SET_AIRFIELD; только начальник смены — MANUAL_ASSIGN, UNASSIGN, CONFIGURE_SHIFT; инженер — только RESPOND и WITHDRAW по своим вызовам. Отказы: forbidden, shift_lead_only, unknown_command, bad_command, bad_task, unknown_stand, duplicate_task, not_yours, not_pending, not_accepted, bad_speed, bad_weather, bad_shift, engine_error. Каждый отказ записывается в журнал смены (command_rejected).'
+    ].join('\n')
+  },
+  servers: [
+    { url: '..', description: 'Этот сервер (относительно адреса спецификации — работает и под /lineops/)' },
+    { url: 'http://localhost:8787', description: 'Локальная разработка (npm run server)' }
+  ],
+  tags: [
+    { name: 'Служебное', description: 'Живость, метрики, описание API' },
+    { name: 'Вход', description: 'Смены и токены' },
+    { name: 'Журнал смены', description: 'Что произошло в смене и кто это сделал (база данных)' },
+    { name: 'Смена', description: 'Действия диспетчерской вне WebSocket' }
+  ],
+  paths: {
+    '/healthz': {
+      get: { tags: ['Служебное'], summary: 'Проверка живости для контейнера', responses: { 200: { description: 'Сервер отвечает', content: { 'text/plain': { schema: { type: 'string', example: 'ok\n' } } } } } }
+    },
+    '/api/health': {
+      get: {
+        tags: ['Служебное'], summary: 'Состояние сервера: смены, подключения, версия',
+        parameters: [{ name: 'room', in: 'query', schema: { type: 'string', example: 'K7Q2' }, description: 'Добавить сведения об этой смене' }],
+        responses: { 200: ok(ref('Health')) }
+      }
+    },
+    '/api/metrics': {
+      get: {
+        tags: ['Служебное'], summary: 'Метрики в формате Prometheus',
+        description: 'HTTP-запросы по маршрутам и кодам, время ответа (гистограмма), команды (принятые / отклонённые по кодам), решения назначения, входы, WebSocket, открытые смены, память процесса. Личных данных и идентификаторов вызовов в метках нет.',
+        responses: { 200: { description: 'Текст Prometheus 0.0.4', content: { 'text/plain': { schema: { type: 'string', example: 'lineops_commands_total{code="",result="ok"} 42\n' } } } } }
+      }
+    },
+    '/api/openapi.json': {
+      get: { tags: ['Служебное'], summary: 'Эта спецификация', responses: { 200: json({ type: 'object' }) } }
+    },
+    '/api/docs': {
+      get: { tags: ['Служебное'], summary: 'Страница с описанием API (Swagger UI)', responses: { 200: { description: 'HTML', content: { 'text/html': { schema: { type: 'string' } } } } } }
+    },
+    '/api/rooms': {
+      post: {
+        tags: ['Вход'], summary: 'Новая смена и вход диспетчером (только открытый стенд)',
+        responses: {
+          200: ok(ref('Session')),
+          403: err('Стенд закрыт', ['login_required']),
+          429: err('Лимит попыток: 10 в минуту с адреса', ['too_many_attempts']),
+          503: err('Нет мест для смены', ['no_free_rooms'])
+        }
+      }
+    },
+    '/api/rooms/close': {
+      post: {
+        tags: ['Вход'], summary: 'Завершить свою смену', security: desk,
+        responses: { 200: ok({ type: 'object', properties: { ok: { type: 'boolean' } } }), 401: DESK_401, 404: err('Смена уже закрыта', ['room_closed']) }
+      }
+    },
+    '/api/workers': {
+      get: {
+        tags: ['Вход'], summary: 'Сотрудники смены — для экрана входа инженера',
+        parameters: [{ name: 'room', in: 'query', required: true, schema: { type: 'string', example: 'K7Q2' } }],
+        responses: { 200: ok({ type: 'array', items: ref('WorkerBrief') }), 404: err('Смены нет', ['room_closed']) }
+      }
+    },
+    '/api/login': {
+      post: {
+        tags: ['Вход'], summary: 'Вход: диспетчер, начальник смены или инженер',
+        description: 'Диспетчер и начальник смены — учётная запись (`dispatcher`, `chief`); без `room` открывается новая смена. Инженер — ID сотрудника смены вида `K7Q2-B1-07` и PIN. Неизвестный логин отвечает так же долго, как неверный пароль.',
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['login'], properties: { login: { type: 'string', maxLength: 64, example: 'K7Q2-B1-07' }, password: { type: 'string' }, room: { type: 'string', example: 'K7Q2' } } } } }
+        },
+        responses: {
+          200: ok(ref('Session')),
+          400: err('Тело не JSON или больше 4 КБ', ['bad_json', 'too_large']),
+          401: err('Неверный логин или пароль', ['invalid_credentials']),
+          410: err('Смена закрыта', ['room_closed']),
+          429: err('Лимит попыток', ['too_many_attempts']),
+          503: err('Нет мест для смены', ['no_free_rooms'])
+        }
+      }
+    },
+    '/api/journal': {
+      get: {
+        tags: ['Журнал смены'], summary: 'Служебные события: входы, подключения, отказы команд, тревоги', security: desk, parameters: journalParams,
+        responses: { 200: ok({ type: 'array', items: ref('Event') }, 'Новые первыми'), 400: BAD_QUERY, 401: DESK_401 }
+      }
+    },
+    '/api/commands': {
+      get: {
+        tags: ['Журнал смены'], summary: 'Журнал принятых команд: кто, когда, что приказал', security: desk, parameters: journalParams,
+        responses: { 200: ok({ type: 'array', items: ref('Command') }, 'Новые первыми'), 400: BAD_QUERY, 401: DESK_401 }
+      }
+    },
+    '/api/decisions': {
+      get: {
+        tags: ['Журнал смены'], summary: 'Решения назначения с аудитом', security: desk,
+        parameters: [...journalParams, { name: 'task', in: 'query', schema: { type: 'string' }, description: 'Все решения по одному вызову, по порядку' }],
+        responses: { 200: ok({ type: 'array', items: ref('Decision') }), 400: BAD_QUERY, 401: DESK_401 }
+      }
+    },
+    '/api/timeline': {
+      get: {
+        tags: ['Журнал смены'], summary: 'Единая лента смены: команды, решения и события по времени',
+        description: 'Три журнала одним списком, новые первыми, с короткой строкой `summary` по-русски. `format=csv` — файл для Excel (разделитель «;»), `format=ndjson` — построчно для загрузки в системы анализа журналов.',
+        security: desk,
+        parameters: [
+          { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 1000, default: 200 } },
+          { name: 'since', in: 'query', schema: { type: 'integer', minimum: 0 }, description: 'Только записи позже этого момента (мс Unix) — для дозагрузки' },
+          { name: 'kinds', in: 'query', schema: { type: 'string', default: 'command,decision,event' }, description: 'Какие журналы включить' },
+          { name: 'actor', in: 'query', schema: { type: 'string' }, description: 'Только действия этого пользователя или сотрудника' },
+          { name: 'format', in: 'query', schema: { type: 'string', enum: ['json', 'csv', 'ndjson'], default: 'json' } }
+        ],
+        responses: {
+          200: {
+            description: 'Лента',
+            headers: { 'X-Request-Id': { $ref: '#/components/headers/RequestId' } },
+            content: {
+              'application/json': { schema: ref('Timeline') },
+              'text/csv': { schema: { type: 'string' } },
+              'application/x-ndjson': { schema: { type: 'string' } }
+            }
+          },
+          400: BAD_QUERY, 401: DESK_401
+        }
+      }
+    },
+    '/api/weather/metar': {
+      post: {
+        tags: ['Смена'], summary: 'Погода смены по свежей сводке METAR Шереметьево', security: desk,
+        responses: {
+          200: ok({ type: 'object', properties: { raw: { type: 'string' }, mode: { type: 'string', enum: ['CLEAR', 'RAIN', 'BLIZZARD', 'ICE', 'FOG'] }, reason: { type: 'string' }, tempC: { type: 'number', nullable: true }, visibilityM: { type: 'number', nullable: true } } }),
+          401: DESK_401, 403: err('Команда отклонена', ['forbidden', 'bad_weather']), 410: err('Смена закрыта', ['room_closed']),
+          501: err('Разбор METAR не подключён', ['not_available']), 502: err('Сервис погоды не ответил', ['metar_unavailable'])
+        }
+      }
+    }
+  },
+  components: {
+    securitySchemes: { bearer: { type: 'http', scheme: 'bearer', bearerFormat: 'HMAC-SHA256', description: 'Токен из /api/login или /api/rooms' } },
+    headers: { RequestId: { description: 'Идентификатор запроса — тот же, что в журнале работы сервера', schema: { type: 'string', example: '3f9a1c2b7d4e8f60' } } },
+    parameters: {
+      limit: { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 1000, default: 100 } },
+      after: { name: 'after', in: 'query', schema: { type: 'integer', minimum: 0, default: 0 }, description: 'Только записи с id больше этого — для дозагрузки' }
+    },
+    schemas: {
+      Error: {
+        type: 'object', required: ['error', 'message', 'requestId'],
+        properties: { error: { type: 'string', example: 'unauthorized' }, message: { type: 'string', example: 'Нужен вход: токен отсутствует, просрочен или не той роли' }, detail: { type: 'string' }, requestId: { type: 'string' } }
+      },
+      Session: {
+        type: 'object', required: ['token', 'role', 'login', 'room'],
+        properties: { token: { type: 'string' }, role: { type: 'string', enum: ['DISPATCHER', 'SHIFT_LEAD', 'ENGINEER'] }, login: { type: 'string' }, room: { type: 'string', example: 'K7Q2' }, workerId: { type: 'string', example: 'w-b1-07' } }
+      },
+      Health: {
+        type: 'object',
+        properties: {
+          ok: { type: 'boolean' }, openStand: { type: 'boolean' }, rooms: { type: 'integer' }, maxRooms: { type: 'integer' }, engineers: { type: 'integer' }, desks: { type: 'integer' },
+          room: { type: 'string' }, shift: { type: 'object', properties: { simClockSec: { type: 'integer' }, workers: { type: 'integer' }, activeCalls: { type: 'integer' } } },
+          uptimeSec: { type: 'integer' }, version: { type: 'string' }, builtAt: { type: 'string', nullable: true }
+        }
+      },
+      WorkerBrief: { type: 'object', properties: { id: { type: 'string' }, name: { type: 'string' }, categoryCode: { type: 'string', enum: ['B1', 'B2', 'A'] } } },
+      Event: {
+        type: 'object',
+        properties: {
+          id: { type: 'integer' }, ts: { type: 'integer', description: 'мс Unix' }, actor: { type: 'string' }, room: { type: 'string' },
+          type: { type: 'string', example: 'command_rejected', description: 'login, login_failed, connect, disconnect, command_rejected, command_failed, aog_no_reply, room_opened, room_closed, shift_started, shift_restored, shift_restore_failed' },
+          data: { type: 'object' }
+        }
+      },
+      Command: {
+        type: 'object',
+        properties: { id: { type: 'integer' }, ts: { type: 'integer' }, simSec: { type: 'number' }, actor: { type: 'string' }, role: { type: 'string' }, type: { type: 'string', example: 'CREATE_CALL' }, payload: { type: 'object' }, room: { type: 'string' } }
+      },
+      Decision: {
+        type: 'object',
+        properties: {
+          id: { type: 'integer' }, ts: { type: 'integer' }, simSec: { type: 'number' }, taskId: { type: 'string' }, stand: { type: 'string' }, priority: { type: 'string' },
+          etaMin: { type: 'number', description: 'Время прибытия бригады по решению системы' }, intuitiveEtaMin: { type: 'number', description: 'То же при выборе «ближайший свободный»' },
+          auditOk: { type: 'boolean', nullable: true }, data: { type: 'object', description: 'Кандидаты, бригада, расчёт' }
+        }
+      },
+      TimelineRow: {
+        type: 'object',
+        properties: {
+          kind: { type: 'string', enum: ['command', 'decision', 'event'] }, id: { type: 'integer' }, ts: { type: 'integer' }, time: { type: 'string', format: 'date-time' },
+          simSec: { type: 'number' }, actor: { type: 'string' }, role: { type: 'string' }, type: { type: 'string' },
+          summary: { type: 'string', example: 'Вызов: Стоянка 104 · AOG · Течь гидросистемы' }, data: { type: 'object' }
+        }
+      },
+      Timeline: { type: 'object', properties: { room: { type: 'string' }, count: { type: 'integer' }, items: { type: 'array', items: ref('TimelineRow') } } }
+    }
+  }
+};
+
+/** Страница /api/docs: Swagger UI, спецификация — соседний адрес (работает и под /lineops/) */
+export const docsPage = `<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LineOps API</title>
+<link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5.17.14/swagger-ui.css">
+<style>body{margin:0}</style></head>
+<body><div id="ui"></div>
+<script src="https://unpkg.com/swagger-ui-dist@5.17.14/swagger-ui-bundle.js"></script>
+<script>SwaggerUIBundle({ url: new URL('openapi.json', location.href).href, dom_id: '#ui', persistAuthorization: true });</script>
+</body></html>
+`;

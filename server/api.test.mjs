@@ -1,0 +1,275 @@
+/**
+ * API и журнал работы: спецификация совпадает с кодом, у каждого ответа есть
+ * requestId, ошибки одного вида, единая лента смены, метрики, строки журнала
+ * без секретов.
+ */
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
+import { hashPassword, signToken } from './auth.mjs';
+import { openStore } from './store.mjs';
+import { createApp, clientIp, ERROR_TEXT } from './app.mjs';
+import { createLogger, redact } from './log.mjs';
+import { Metrics } from './metrics.mjs';
+import { openapiSpec } from './openapi.mjs';
+import { mergeTimeline, timelineCsv } from './timeline.mjs';
+import { ShiftEngine } from '../src/engine/ShiftEngine';
+import { resetWeatherOverrides } from '../src/services/dijkstra';
+import { SVO_STAND_GROUPS } from '../src/constants';
+
+const S1 = SVO_STAND_GROUPS.B[0];
+const call = id => ({
+  id, standId: S1, standLabel: `Стоянка ${S1.replace('STAND_', '')}`, aircraftType: 'Airbus A320neo', categoryCode: 'B1',
+  categoryLabel: 'ОТО', priority: 'URGENT', status: 'QUEUED', crew: [], arrivedCount: 0, maxEtaMinutes: 12,
+  slaLimitMinutes: 15, withinSla: true, createdAt: '', elapsedQueueSec: 0, elapsedWorkSec: 0, targetWorkSec: 40,
+  requiredCrew: [{ categoryCode: 'B1', count: 1 }]
+});
+
+describe('API: спецификация, ошибки, лента, метрики', () => {
+  let app;
+  let lines;
+  beforeEach(() => { lines = []; });
+  afterEach(async () => { vi.restoreAllMocks(); await app?.close(); app = null; resetWeatherOverrides(); });
+
+  const start = async (store = openStore()) => {
+    store.putUser('dispatcher', hashPassword('pw-d'), 'DISPATCHER');
+    app = createApp({
+      store, engineerPin: '4321', secret: 'test-secret', openStand: true,
+      createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s),
+      log: createLogger({ level: 'debug', format: 'json', write: l => lines.push(JSON.parse(l)) })
+    });
+    const port = await app.listen(0, '127.0.0.1', { runClock: false });
+    return { base: `http://127.0.0.1:${port}`, store };
+  };
+  const post = (base, path, body, headers = {}) => fetch(base + path, { method: 'POST', body: JSON.stringify(body), headers });
+  const auth = token => ({ authorization: `Bearer ${token}` });
+  const deskClient = login => ({ role: 'DISPATCHER', login, workerId: null, send() {} });
+
+  it('каждый маршрут описан в OpenAPI, и каждый путь спецификации существует', async () => {
+    await start();
+    const inCode = app.routes.map(r => `${r.method} ${r.path}`).sort();
+    const inSpec = Object.entries(openapiSpec.paths).flatMap(([p, ops]) => Object.keys(ops).map(m => `${m.toUpperCase()} ${p}`)).sort();
+    expect(inSpec).toEqual(inCode);
+    // Закрытые маршруты помечены в спецификации как требующие токена, и наоборот
+    for (const r of app.routes) {
+      const op = openapiSpec.paths[r.path][r.method.toLowerCase()];
+      expect(!!op.security, `${r.method} ${r.path}`).toBe(r.auth === 'desk');
+      if (r.auth === 'desk') expect(op.responses[401], `${r.method} ${r.path}`).toBeDefined();
+    }
+    // Ссылки на схемы не битые
+    const refs = JSON.stringify(openapiSpec).match(/#\/components\/[a-z]+\/[A-Za-z]+/gi);
+    for (const ref of new Set(refs)) {
+      const [, , kind, name] = ref.split('/');
+      expect(openapiSpec.components[kind]?.[name], ref).toBeDefined();
+    }
+  });
+
+  it('спецификация и страница документации отдаются сервером', async () => {
+    const { base } = await start();
+    const spec = await (await fetch(base + '/api/openapi.json')).json();
+    expect(spec.openapi).toBe('3.0.3');
+    expect(spec.paths['/api/timeline']).toBeDefined();
+    const page = await fetch(base + '/lineops/api/docs');
+    expect(page.headers.get('content-type')).toContain('text/html');
+    expect(await page.text()).toContain('swagger-ui');
+  });
+
+  it('requestId: свой принимается, иначе выдаётся; ошибки одного вида', async () => {
+    const { base } = await start();
+    const mine = await fetch(base + '/api/health', { headers: { 'x-request-id': 'nginx-abc123' } });
+    expect(mine.headers.get('x-request-id')).toBe('nginx-abc123');
+    const junk = await fetch(base + '/api/health', { headers: { 'x-request-id': 'bad id; drop' } });
+    expect(junk.headers.get('x-request-id')).toMatch(/^[0-9a-f]{16}$/);
+
+    const nf = await fetch(base + '/api/nope');
+    expect(nf.status).toBe(404);
+    const body = await nf.json();
+    expect(body).toEqual({ error: 'not_found', message: ERROR_TEXT.not_found, requestId: nf.headers.get('x-request-id') });
+
+    const wrongMethod = await fetch(base + '/api/login');
+    expect(wrongMethod.status).toBe(405);
+    expect((await wrongMethod.json()).error).toBe('method_not_allowed');
+
+    const unauth = await fetch(base + '/api/journal');
+    expect(unauth.status).toBe(401);
+    expect((await unauth.json()).message).toMatch(/вход/i);
+
+    const bad = await post(base, '/api/login', 'не json');
+    expect(bad.status).toBe(401); // строка — валидный JSON без логина
+    const broken = await fetch(base + '/api/login', { method: 'POST', body: '{' });
+    expect(broken.status).toBe(400);
+    expect((await broken.json()).error).toBe('bad_json');
+  });
+
+  it('неверные параметры журнала — 400, а не тихая подстановка', async () => {
+    const { base } = await start();
+    const { token } = await (await post(base, '/api/rooms', {})).json();
+    for (const q of ['limit=abc', 'limit=0', 'after=-1', 'limit=1.5']) {
+      const res = await fetch(`${base}/api/journal?${q}`, { headers: auth(token) });
+      expect(res.status, q).toBe(400);
+      expect((await res.json()).error).toBe('bad_query');
+    }
+    expect((await fetch(`${base}/api/journal?limit=5000`, { headers: auth(token) })).status).toBe(200); // большее урезается до 1000
+    expect((await fetch(`${base}/api/timeline?format=xml`, { headers: auth(token) })).status).toBe(400);
+    expect((await fetch(`${base}/api/timeline?kinds=command,secret`, { headers: auth(token) })).status).toBe(400);
+  });
+
+  it('токен без смены журналы не читает (иначе увидел бы все смены)', async () => {
+    const { base } = await start();
+    const old = signToken({ role: 'DISPATCHER', login: 'dispatcher' }, 'test-secret', 60);
+    expect((await fetch(base + '/api/journal', { headers: auth(old) })).status).toBe(401);
+  });
+
+  it('хранилище с асинхронным чтением (PostgreSQL): журнал приходит списком, а не {}', async () => {
+    const store = openStore();
+    const sync = store.listEvents;
+    store.listEvents = async q => sync(q);
+    const { base } = await start(store);
+    const { token } = await (await post(base, '/api/rooms', {})).json();
+    const list = await (await fetch(base + '/api/journal', { headers: auth(token) })).json();
+    expect(Array.isArray(list)).toBe(true);
+    expect(list.some(e => e.type === 'login')).toBe(true);
+  });
+
+  it('единая лента: команда, решение и отказ — по времени, только своей смены', async () => {
+    const { base } = await start();
+    const a = await (await post(base, '/api/rooms', {})).json();
+    const b = await (await post(base, '/api/rooms', {})).json();
+    const host = app.rooms.get(a.room).host;
+    host.onMessage(deskClient('dispatcher'), { t: 'cmd', id: 1, cmd: { type: 'CREATE_CALL', task: call('T1') } });
+    host.onMessage(deskClient('dispatcher'), { t: 'cmd', id: 2, cmd: { type: 'MANUAL_ASSIGN', taskId: 'T1', workerId: 'w' } });
+
+    const res = await fetch(base + '/api/timeline', { headers: auth(a.token) });
+    expect(res.status).toBe(200);
+    const tl = await res.json();
+    expect(tl.room).toBe(a.room);
+    const kinds = new Set(tl.items.map(r => r.kind));
+    expect([...kinds].sort()).toEqual(['command', 'decision', 'event']);
+    const created = tl.items.find(r => r.type === 'CREATE_CALL');
+    expect(created.summary).toContain('Вызов');
+    expect(created.actor).toBe('dispatcher');
+    const rejected = tl.items.find(r => r.type === 'command_rejected');
+    expect(rejected.summary).toBe('Команда MANUAL_ASSIGN отклонена: shift_lead_only');
+    expect(tl.items.find(r => r.kind === 'decision').summary).toMatch(/Назначение T1 .* мин/);
+    // новые первыми
+    for (let i = 1; i < tl.items.length; i++) expect(tl.items[i - 1].ts).toBeGreaterThanOrEqual(tl.items[i].ts);
+
+    const other = await (await fetch(base + '/api/timeline', { headers: auth(b.token) })).json();
+    expect(other.items.some(r => r.type === 'CREATE_CALL' || r.type === 'command_rejected')).toBe(false);
+
+    const onlyCmd = await (await fetch(base + '/api/timeline?kinds=command&actor=dispatcher', { headers: auth(a.token) })).json();
+    expect(onlyCmd.items.every(r => r.kind === 'command')).toBe(true);
+  });
+
+  it('выгрузка ленты: CSV для Excel и NDJSON', async () => {
+    const { base } = await start();
+    const a = await (await post(base, '/api/rooms', {})).json();
+    app.rooms.get(a.room).host.onMessage(deskClient('dispatcher'), { t: 'cmd', id: 1, cmd: { type: 'CREATE_CALL', task: call('T1') } });
+
+    const csv = await fetch(base + '/api/timeline?format=csv', { headers: auth(a.token) });
+    expect(csv.headers.get('content-type')).toContain('text/csv');
+    expect(csv.headers.get('content-disposition')).toMatch(new RegExp(`attachment; filename="lineops-${a.room}-.*\\.csv"`));
+    const bytes = Buffer.from(await csv.arrayBuffer());
+    expect([...bytes.subarray(0, 3)]).toEqual([0xEF, 0xBB, 0xBF]); // BOM: Excel открывает кириллицу без кракозябр
+    const text = bytes.toString('utf8').slice(1);
+    expect(text.split('\r\n')[0]).toBe('time;kind;actor;role;type;sim_sec;summary;data');
+    expect(text).toContain('CREATE_CALL');
+
+    const nd = await (await fetch(base + '/api/timeline?format=ndjson', { headers: auth(a.token) })).text();
+    const rows = nd.trim().split('\n').map(l => JSON.parse(l));
+    expect(rows.some(r => r.type === 'CREATE_CALL')).toBe(true);
+  });
+
+  it('метрики Prometheus: запросы, входы, команды с кодами отказов', async () => {
+    const { base } = await start();
+    const a = await (await post(base, '/api/rooms', {})).json();
+    await post(base, '/api/login', { login: 'dispatcher', password: 'неверный' });
+    const host = app.rooms.get(a.room).host;
+    host.onMessage(deskClient('dispatcher'), { t: 'cmd', id: 1, cmd: { type: 'CREATE_CALL', task: call('T1') } });
+    host.onMessage(deskClient('dispatcher'), { t: 'cmd', id: 2, cmd: { type: 'NO_SUCH' } });
+
+    const res = await fetch(base + '/api/metrics');
+    expect(res.headers.get('content-type')).toContain('text/plain');
+    const m = await res.text();
+    expect(m).toContain('# TYPE lineops_http_requests_total counter');
+    expect(m).toMatch(/lineops_http_requests_total\{method="POST",route="\/api\/rooms",status="200"\} 1/);
+    expect(m).toMatch(/lineops_logins_total\{result="fail"\} 1/);
+    expect(m).toMatch(/lineops_commands_total\{code="unknown_command",result="rejected"\} 1/);
+    expect(m).toMatch(/lineops_commands_by_type_total\{type="CREATE_CALL"\} 1/);
+    expect(m).toMatch(/lineops_decisions_total\{audit="(ok|fail)",priority="URGENT"\} 1/);
+    expect(m).toMatch(/lineops_rooms_open 1/);
+    expect(m).toMatch(/lineops_http_request_duration_seconds_bucket\{route="\/api\/rooms",le="\+Inf"\} 1/);
+    // Неизвестные адреса не плодят метки
+    await fetch(base + '/api/a1'); await fetch(base + '/api/a2');
+    expect(await (await fetch(base + '/api/metrics')).text()).toMatch(/route="unmatched",status="404"\} 2/);
+  });
+
+  it('журнал работы: строка на запрос с requestId и кто вызвал; пароля в журнале нет', async () => {
+    const { base } = await start();
+    const res = await post(base, '/api/login', { login: 'dispatcher', password: 'pw-d' }, { 'x-request-id': 'req-login-1' });
+    await res.json();
+    await post(base, '/api/login', { login: 'dispatcher', password: 'секрет-123' });
+    await new Promise(r => setTimeout(r, 20));
+
+    const http = lines.find(l => l.msg === 'http' && l.reqId === 'req-login-1');
+    expect(http).toMatchObject({ level: 'info', method: 'POST', path: '/api/login', status: 200, actor: 'dispatcher', role: 'DISPATCHER' });
+    expect(typeof http.ms).toBe('number');
+    expect(lines.find(l => l.msg === 'login_failed')).toMatchObject({ level: 'warn', login: 'dispatcher', reason: 'password' });
+    expect(JSON.stringify(lines)).not.toContain('секрет-123');
+    expect(JSON.stringify(lines)).not.toContain('pw-d');
+    expect(lines.find(l => l.msg === 'room_opened')).toBeDefined();
+  });
+});
+
+describe('журнал работы: модуль', () => {
+  it('скрывает секреты, разворачивает ошибки, режет глубину', () => {
+    const r = redact({ login: 'a', password: 'x', token: 't', headers: { authorization: 'Bearer 1' }, pin: '', err: new Error('boom'), deep: { a: { b: { c: { d: { e: 1 } } } } } });
+    expect(r.password).toBe('[скрыто]');
+    expect(r.token).toBe('[скрыто]');
+    expect(r.headers.authorization).toBe('[скрыто]');
+    expect(r.pin).toBe(''); // пустое и так ничего не выдаёт
+    expect(r.err).toMatchObject({ name: 'Error', message: 'boom' });
+    expect(r.deep.a.b.c).toBe('[…]');
+  });
+
+  it('уровень отсекает подробности; child добавляет поля', () => {
+    const out = [];
+    const log = createLogger({ level: 'warn', format: 'json', write: l => out.push(JSON.parse(l)), now: () => 0 });
+    log.info('не попадёт');
+    log.child({ room: 'K7Q2' }).warn('попадёт', { code: 'x' });
+    expect(out).toEqual([{ ts: '1970-01-01T00:00:00.000Z', level: 'warn', msg: 'попадёт', room: 'K7Q2', code: 'x' }]);
+  });
+});
+
+describe('адрес клиента за прокси', () => {
+  const req = (remote, xff) => ({ socket: { remoteAddress: remote }, headers: xff ? { 'x-forwarded-for': xff } : {} });
+  it('прямое подключение — адрес сокета, заголовок не принимается', () => {
+    expect(clientIp(req('203.0.113.5', '1.1.1.1'))).toBe('203.0.113.5');
+  });
+  it('через nginx — последний внешний адрес цепочки; подделка слева не помогает', () => {
+    expect(clientIp(req('172.18.0.3', '198.51.100.7, 172.18.0.1'))).toBe('198.51.100.7');
+    expect(clientIp(req('127.0.0.1', '6.6.6.6, 198.51.100.7'))).toBe('198.51.100.7');
+    expect(clientIp(req('127.0.0.1'))).toBe('127.0.0.1');
+  });
+});
+
+describe('лента и метрики: модули', () => {
+  it('CSV не исполняет формулы и экранирует разделители', () => {
+    const csv = timelineCsv([{ time: 't', kind: 'event', actor: '=HYPERLINK("x")', type: 'login', summary: 'a;b "c"', data: {} }]);
+    expect(csv).toContain(`"'=HYPERLINK(""x"")"`);
+    expect(csv).toContain('"a;b ""c"""');
+  });
+  it('большие массивы в ленте сворачиваются в число', () => {
+    const [row] = mergeTimeline({ commands: [{ id: 1, ts: 1, simSec: 0, actor: 'd', role: 'DISPATCHER', type: 'SET_AIRFIELD', payload: { mode: 'CUSTOM', customElements: new Array(300).fill({}) } }] });
+    expect(row.data.customElements).toBe('[300 элементов]');
+    expect(row.summary).toBe('Схема аэродрома: CUSTOM');
+  });
+  it('гистограмма считает накопительно', () => {
+    const m = new Metrics();
+    m.observe('t', 'h', {}, 0.02, [0.01, 0.05, 1]);
+    m.observe('t', 'h', {}, 0.5, [0.01, 0.05, 1]);
+    const text = m.render();
+    expect(text).toContain('t_bucket{le="0.01"} 0');
+    expect(text).toContain('t_bucket{le="0.05"} 1');
+    expect(text).toContain('t_bucket{le="1"} 2');
+    expect(text).toContain('t_count 2');
+  });
+});

@@ -5,30 +5,34 @@
  * кодом из 4 знаков. Токен входа несёт код смены; всё — команды, журнал,
  * погода, сокет — идёт в свою смену.
  *
- *   GET  /healthz              проверка живости (для контейнера)
- *   GET  /api/health           сервер: смены, подключения, открытый стенд
- *   POST /api/rooms            новая смена и вход диспетчером (открытый стенд)
- *   POST /api/rooms/close      завершить свою смену (диспетчерская)
- *   GET  /api/workers?room=    сотрудники смены — для экрана входа инженера
- *   POST /api/login            {login, password, room?} → {token, role, login, room, workerId?}
- *   GET  /api/journal          служебные события смены (диспетчерская)
- *   GET  /api/commands         журнал команд смены
- *   GET  /api/decisions        решения назначения с аудитом; ?task=ID — по вызову
- *   POST /api/weather/metar    погода смены по свежей сводке METAR (диспетчерская)
- *   WS   /ws                   {t:'auth', token}, затем {t:'cmd', id, cmd} → {t:'ack'};
- *                              сервер присылает {t:'state'} / {t:'snapshot'};
- *                              смена закрыта — {t:'room_closed'} и код 4410
+ * Маршруты собраны в таблицу ROUTES (метод, путь, кто может, обработчик); по ней
+ * же тест сверяет спецификацию OpenAPI (openapi.mjs), поэтому описание API не
+ * расходится с кодом. Полный список — GET /api/openapi.json, страница — /api/docs.
+ *
+ *   WS   /ws   {t:'auth', token}, затем {t:'cmd', id, cmd} → {t:'ack'};
+ *              сервер присылает {t:'state'} / {t:'snapshot'};
+ *              смена закрыта — {t:'room_closed'} и код 4410
+ *
+ * Каждый запрос получает идентификатор (заголовок X-Request-Id; nginx передаёт
+ * свой $request_id): он возвращается в ответе и в теле ошибки и стоит в строке
+ * журнала работы — по нему жалоба «не работает» находится за секунды.
+ * Ошибка всегда одного вида: {error: код, message: текст, requestId}.
  *
  * Инженер входит под ID сотрудника смены (K7Q2-B1-07) и PIN. Диспетчер и
  * начальник смены — под учётными записями; на открытом стенде (openStand) —
  * без пароля.
  */
 import http from 'node:http';
+import { randomBytes } from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { hashPassword, safeEqual, signToken, verifyPassword, verifyToken } from './auth.mjs';
 import { ROLES } from './host.mjs';
 import { RoomManager } from './rooms.mjs';
 import { parseShiftId } from './ids.mjs';
+import { silentLogger } from './log.mjs';
+import { Metrics } from './metrics.mjs';
+import { openapiSpec, docsPage } from './openapi.mjs';
+import { mergeTimeline, timelineCsv } from './timeline.mjs';
 
 const TOKEN_TTL_SEC = 12 * 3600;
 const AUTH_TIMEOUT_MS = 5000;
@@ -36,6 +40,33 @@ const LOGIN_WINDOW_MS = 60_000;
 const LOGIN_MAX_ATTEMPTS = 10;
 const MAX_BODY = 4096;
 const WS_MAX_PAYLOAD = 2 * 1024 * 1024;
+
+/** Текст к коду ошибки: код — для программ, текст — для человека */
+export const ERROR_TEXT = {
+  not_found: 'Такого адреса в API нет',
+  method_not_allowed: 'Этот адрес не принимает такой метод',
+  unauthorized: 'Нужен вход: токен отсутствует, просрочен или не той роли',
+  login_required: 'Стенд закрыт: войдите под учётной записью',
+  invalid_credentials: 'Неверный логин или пароль',
+  too_many_attempts: 'Слишком много попыток входа, подождите минуту',
+  room_closed: 'Смена уже закрыта',
+  no_free_rooms: 'Все места для смен заняты, попробуйте позже',
+  bad_json: 'Тело запроса — не JSON',
+  too_large: 'Тело запроса больше 4 КБ',
+  bad_query: 'Неверный параметр запроса',
+  not_available: 'Функция на этом сервере не включена',
+  metar_unavailable: 'Сводка METAR сейчас недоступна',
+  internal: 'Внутренняя ошибка сервера; сообщите requestId'
+};
+
+class HttpError extends Error {
+  constructor(status, code, detail) {
+    super(code);
+    this.status = status;
+    this.code = code;
+    this.detail = detail;
+  }
+}
 
 /** Адрес без префикса, под которым сайт может быть опубликован (/lineops/api/... → /api/...) */
 function normalizePath(pathname) {
@@ -49,23 +80,50 @@ function readJson(req) {
     const chunks = [];
     req.on('data', c => {
       size += c.length;
-      if (size > MAX_BODY) { reject(new Error('too_large')); req.destroy(); return; }
+      if (size > MAX_BODY) { reject(new HttpError(400, 'too_large')); req.destroy(); return; }
       chunks.push(c);
     });
     req.on('end', () => {
-      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); } catch { reject(new Error('bad_json')); }
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); } catch { reject(new HttpError(400, 'bad_json')); }
     });
     req.on('error', reject);
   });
 }
 
+const PRIVATE_IP = /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$|fc|fd|::ffff:(127|10|192\.168)\.)/i;
+
 /**
- * @param {{
- *   store: any, engineerPin: string, now?: () => number, secret?: string,
- *   createEngine: () => any, restoreEngine: (snapshot: any) => any,
- *   publishMs?: number, snapshotMs?: number
- * }} opts
+ * Адрес человека, а не прокси: за nginx сокет всегда 127.0.0.1 или адрес сети
+ * Docker, и тогда все входы делили бы один лимит попыток. Если запрос пришёл
+ * из внутренней сети, берётся последний внешний адрес из X-Forwarded-For
+ * (справа налево: подделать можно только левую часть цепочки).
  */
+export function clientIp(req) {
+  const remote = req.socket?.remoteAddress || '?';
+  if (!PRIVATE_IP.test(remote)) return remote;
+  const chain = String(req.headers['x-forwarded-for'] || '').split(',').map(s => s.trim()).filter(Boolean);
+  for (let i = chain.length - 1; i >= 0; i--) if (!PRIVATE_IP.test(chain[i])) return chain[i];
+  return chain[0] || remote;
+}
+
+const requestIdOf = req => {
+  const given = req.headers['x-request-id'];
+  return typeof given === 'string' && /^[\w.-]{6,64}$/.test(given) ? given : randomBytes(8).toString('hex');
+};
+
+/** Ответ не JSON (текст, CSV, HTML); обычный объект уходит как JSON */
+const RAW = Symbol('raw');
+const text = (body, type, headers = {}) => ({ [RAW]: true, body, type, headers });
+
+/** Целое из строки запроса в пределах; пусто — по умолчанию; мусор — 400 */
+function intParam(url, name, { min, max, fallback }) {
+  const raw = url.searchParams.get(name);
+  if (raw === null || raw === '') return fallback;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < min) throw new HttpError(400, 'bad_query', `${name}: целое не меньше ${min}`);
+  return Math.min(n, max);
+}
+
 /** Свежая сводка METAR Шереметьево (UUEE) с aviationweather.gov */
 async function fetchMetarUUEE() {
   const ctl = new AbortController();
@@ -81,26 +139,49 @@ async function fetchMetarUUEE() {
   }
 }
 
-export function createApp({ store, engineerPin, openStand = false, now = Date.now, secret, createEngine, restoreEngine, publishMs, snapshotMs, parseMetar, fetchMetar = fetchMetarUUEE, maxRooms, idleMs }) {
+/**
+ * @param {{
+ *   store: any, engineerPin: string, now?: () => number, secret?: string,
+ *   createEngine: () => any, restoreEngine: (snapshot: any) => any,
+ *   publishMs?: number, snapshotMs?: number, log?: any, metrics?: Metrics
+ * }} opts
+ */
+export function createApp({
+  store, engineerPin, openStand = false, now = Date.now, secret, createEngine, restoreEngine, publishMs, snapshotMs,
+  parseMetar, fetchMetar = fetchMetarUUEE, maxRooms, idleMs, log = silentLogger, metrics = new Metrics()
+}) {
   const tokenSecret = secret || store.secret();
-  const rooms = new RoomManager({ store, createEngine, restoreEngine, now, publishMs, snapshotMs, maxRooms, idleMs });
+  const startedAt = now();
+  const rooms = new RoomManager({ store, createEngine, restoreEngine, now, publishMs, snapshotMs, maxRooms, idleMs, log, metrics });
   rooms.restoreAll();
   const isDeskRole = r => r === ROLES.DISPATCHER || r === ROLES.SHIFT_LEAD;
   const issue = session => ({ token: signToken(session, tokenSecret, TOKEN_TTL_SEC, now()), ...session });
   const attempts = new Map();
+  let wsOpen = 0;
+
+  metrics.collect(() => {
+    const h = rooms.health();
+    const mem = process.memoryUsage();
+    return [
+      ['lineops_rooms_open', 'gauge', 'Открытые смены', h.rooms],
+      ['lineops_rooms_max', 'gauge', 'Предел одновременных смен', h.maxRooms],
+      ['lineops_clients_online', 'gauge', 'Подключённые клиенты смен', h.desks, { role: 'desk' }],
+      ['lineops_clients_online', 'gauge', 'Подключённые клиенты смен', h.engineers, { role: 'engineer' }],
+      ['lineops_ws_connections', 'gauge', 'Открытые WebSocket, включая ещё не вошедшие', wsOpen],
+      ['lineops_uptime_seconds', 'gauge', 'Время работы процесса', Math.round((now() - startedAt) / 1000)],
+      ['lineops_process_rss_bytes', 'gauge', 'Память процесса (RSS)', mem.rss],
+      ['lineops_process_heap_used_bytes', 'gauge', 'Занятая куча V8', mem.heapUsed]
+    ];
+  });
 
   const rateLimited = ip => {
     const t = now();
     const list = (attempts.get(ip) || []).filter(x => t - x < LOGIN_WINDOW_MS);
     list.push(t);
     attempts.set(ip, list);
+    // Старые адреса не копятся: раз в несколько сотен записей выбрасываются пустые
+    if (attempts.size > 500) for (const [k, v] of attempts) if (!v.some(x => t - x < LOGIN_WINDOW_MS)) attempts.delete(k);
     return list.length > LOGIN_MAX_ATTEMPTS;
-  };
-
-  const json = (res, status, body) => {
-    const data = JSON.stringify(body);
-    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
-    res.end(data);
   };
 
   const bearer = req => {
@@ -108,81 +189,96 @@ export function createApp({ store, engineerPin, openStand = false, now = Date.no
     return h.startsWith('Bearer ') ? verifyToken(h.slice(7), tokenSecret, now()) : null;
   };
 
-  const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://x');
-    const path = normalizePath(url.pathname);
-    try {
-      if (req.method === 'GET' && path === '/healthz') { res.writeHead(200).end('ok\n'); return; }
-      if (req.method === 'GET' && path === '/api/health') {
+  /** Кто вызывает: desk — диспетчерская своей смены, null — без входа */
+  const who = (ctx, need) => {
+    if (!need) return null;
+    const w = bearer(ctx.req);
+    if (!w || !isDeskRole(w.role) || !w.room) throw new HttpError(401, 'unauthorized');
+    ctx.actor = w;
+    return w;
+  };
+
+  const loginFailed = (ctx, login, reason) => {
+    store.addEvent(now(), login || '?', 'login_failed', { reason, ip: ctx.ip });
+    metrics.inc('lineops_logins_total', 'Попытки входа', { result: 'fail' });
+    ctx.log.warn('login_failed', { login, reason });
+    throw new HttpError(401, 'invalid_credentials');
+  };
+
+  const journalQuery = (ctx, w) => ({
+    limit: intParam(ctx.url, 'limit', { min: 1, max: 1000, fallback: 100 }),
+    afterId: intParam(ctx.url, 'after', { min: 0, max: Number.MAX_SAFE_INTEGER, fallback: 0 }),
+    room: w.room
+  });
+
+  /**
+   * Таблица маршрутов. auth: 'desk' — нужен токен диспетчерской (смена берётся
+   * из токена, чужую смену не прочитать); не указан — открытый адрес.
+   * Обработчик возвращает тело JSON, text(…) или { status, body }.
+   */
+  const ROUTES = [
+    { method: 'GET', path: '/healthz', quiet: true, handler: () => text('ok\n', 'text/plain; charset=utf-8') },
+
+    {
+      method: 'GET', path: '/api/health', quiet: true, handler: ctx => {
         // Версия зашивается в образ при сборке (CI): по ней деплой проверяет, что выкатилось
-        const room = rooms.get(url.searchParams.get('room'));
-        json(res, 200, {
+        const room = rooms.get(ctx.url.searchParams.get('room'));
+        return {
           ok: true, openStand, ...rooms.health(),
           ...(room ? { room: room.code, shift: room.host.health().shift } : {}),
+          uptimeSec: Math.round((now() - startedAt) / 1000),
           version: process.env.LINEOPS_VERSION || 'dev', builtAt: process.env.LINEOPS_BUILT_AT || null
-        });
-        return;
+        };
       }
-      if (req.method === 'GET' && path === '/api/workers') {
-        const room = rooms.get(url.searchParams.get('room'));
-        json(res, room ? 200 : 404, room ? room.host.workerList() : { error: 'room_closed' });
-        return;
+    },
+
+    { method: 'GET', path: '/api/metrics', quiet: true, handler: () => text(metrics.render(), 'text/plain; version=0.0.4; charset=utf-8') },
+    { method: 'GET', path: '/api/openapi.json', quiet: true, handler: () => openapiSpec },
+    { method: 'GET', path: '/api/docs', quiet: true, handler: () => text(docsPage, 'text/html; charset=utf-8') },
+
+    {
+      method: 'GET', path: '/api/workers', handler: ctx => {
+        const room = rooms.get(ctx.url.searchParams.get('room'));
+        if (!room) throw new HttpError(404, 'room_closed');
+        return room.host.workerList();
       }
-      if (req.method === 'POST' && path === '/api/rooms') {
-        if (!openStand) { json(res, 403, { error: 'login_required' }); return; }
-        if (rateLimited(req.socket.remoteAddress || '?')) { json(res, 429, { error: 'too_many_attempts' }); return; }
+    },
+
+    {
+      method: 'POST', path: '/api/rooms', handler: ctx => {
+        if (!openStand) throw new HttpError(403, 'login_required');
+        if (rateLimited(ctx.ip)) throw new HttpError(429, 'too_many_attempts');
         const room = rooms.create();
-        if (!room) { json(res, 503, { error: 'no_free_rooms' }); return; }
-        store.addEvent(now(), 'dispatcher', 'login', { role: ROLES.DISPATCHER, open: true }, room.code);
-        json(res, 200, issue({ role: ROLES.DISPATCHER, login: 'dispatcher', room: room.code }));
-        return;
+        if (!room) throw new HttpError(503, 'no_free_rooms');
+        store.addEvent(now(), 'dispatcher', 'login', { role: ROLES.DISPATCHER, open: true, ip: ctx.ip }, room.code);
+        metrics.inc('lineops_logins_total', 'Попытки входа', { result: 'ok' });
+        ctx.actor = { login: 'dispatcher', role: ROLES.DISPATCHER, room: room.code };
+        return issue({ role: ROLES.DISPATCHER, login: 'dispatcher', room: room.code });
       }
-      if (req.method === 'POST' && path === '/api/rooms/close') {
-        const who = bearer(req);
-        if (!who || !isDeskRole(who.role)) { json(res, 401, { error: 'unauthorized' }); return; }
-        json(res, rooms.close(who.room, 'closed_by_desk') ? 200 : 404, { ok: true });
-        return;
+    },
+
+    {
+      method: 'POST', path: '/api/rooms/close', auth: 'desk', handler: (ctx, w) => {
+        if (!rooms.close(w.room, 'closed_by_desk')) throw new HttpError(404, 'room_closed');
+        return { ok: true };
       }
-      if (req.method === 'GET' && (path === '/api/journal' || path === '/api/commands' || path === '/api/decisions')) {
-        const who = bearer(req);
-        if (!who || !isDeskRole(who.role)) { json(res, 401, { error: 'unauthorized' }); return; }
-        const q = { limit: Number(url.searchParams.get('limit')) || 100, afterId: Number(url.searchParams.get('after')) || 0, room: who.room ?? null };
-        if (path === '/api/journal') json(res, 200, store.listEvents(q));
-        else if (path === '/api/commands') json(res, 200, store.listCommands(q));
-        else json(res, 200, store.listDecisions({ ...q, taskId: url.searchParams.get('task') || undefined }));
-        return;
-      }
-      if (req.method === 'POST' && path === '/api/weather/metar') {
-        const who = bearer(req);
-        if (!who || !isDeskRole(who.role)) { json(res, 401, { error: 'unauthorized' }); return; }
-        const room = rooms.get(who.room);
-        if (!room) { json(res, 410, { error: 'room_closed' }); return; }
-        if (!parseMetar) { json(res, 501, { error: 'not_available' }); return; }
-        let raw;
-        try { raw = await fetchMetar(); } catch (e) { json(res, 502, { error: 'metar_unavailable', detail: String(e?.message || e) }); return; }
-        const w = parseMetar(raw);
-        // «METAR UUEE 141930Z» — источник погоды для журнала и сообщения диспетчеру
-        const stamp = raw.split(/\s+/).slice(0, 3).join(' ');
-        const err = room.host.execute(who, { type: 'SET_WEATHER', mode: w.mode, source: stamp });
-        if (err) { json(res, 403, { error: err }); return; }
-        json(res, 200, { raw, mode: w.mode, reason: w.reason, tempC: w.tempC, visibilityM: w.visibilityM });
-        return;
-      }
-      if (req.method === 'POST' && path === '/api/login') {
-        if (rateLimited(req.socket.remoteAddress || '?')) { json(res, 429, { error: 'too_many_attempts' }); return; }
-        const body = await readJson(req);
-        const login = String(body.login ?? '');
+    },
+
+    {
+      method: 'POST', path: '/api/login', handler: async ctx => {
+        if (rateLimited(ctx.ip)) throw new HttpError(429, 'too_many_attempts');
+        const body = await readJson(ctx.req);
+        const login = String(body.login ?? '').slice(0, 64);
         const password = String(body.password ?? '');
         const user = store.getUser(login);
         let session = null;
         if (user) {
           // Открытый стенд: учётные записи диспетчерской — без пароля
-          if ((openStand && password === '') || verifyPassword(password, user.passHash)) {
-            // В свою смену; без кода — новая
-            const room = rooms.get(body.room) ?? (body.room ? null : rooms.create());
-            if (!room) { json(res, body.room ? 410 : 503, { error: body.room ? 'room_closed' : 'no_free_rooms' }); return; }
-            session = { role: user.role, login, room: room.code };
-          }
+          if (!((openStand && password === '') || verifyPassword(password, user.passHash))) loginFailed(ctx, login, 'password');
+          // В свою смену; без кода — новая
+          const room = rooms.get(body.room) ?? (body.room ? null : rooms.create());
+          if (!room) throw new HttpError(body.room ? 410 : 503, body.room ? 'room_closed' : 'no_free_rooms');
+          session = { role: user.role, login, room: room.code };
         } else {
           // Инженер: K7Q2-B1-07 или прежний w-b1-07 + room
           const parsed = parseShiftId(login);
@@ -193,21 +289,120 @@ export function createApp({ store, engineerPin, openStand = false, now = Date.no
           } else {
             // Неизвестный логин не должен отвечать быстрее неверного пароля
             verifyPassword(password, hashPassword('x'));
+            loginFailed(ctx, login, room ? 'worker_or_pin' : 'room');
           }
         }
-        if (!session) {
-          store.addEvent(now(), login || '?', 'login_failed', {});
-          json(res, 401, { error: 'invalid_credentials' });
-          return;
-        }
-        store.addEvent(now(), session.login, 'login', { role: session.role }, session.room);
-        json(res, 200, issue(session));
-        return;
+        store.addEvent(now(), session.login, 'login', { role: session.role, ip: ctx.ip }, session.room);
+        metrics.inc('lineops_logins_total', 'Попытки входа', { result: 'ok' });
+        ctx.actor = session;
+        return issue(session);
       }
-      json(res, 404, { error: 'not_found' });
+    },
+
+    { method: 'GET', path: '/api/journal', auth: 'desk', handler: async (ctx, w) => store.listEvents(journalQuery(ctx, w)) },
+    { method: 'GET', path: '/api/commands', auth: 'desk', handler: async (ctx, w) => store.listCommands(journalQuery(ctx, w)) },
+    {
+      method: 'GET', path: '/api/decisions', auth: 'desk', handler: async (ctx, w) =>
+        store.listDecisions({ ...journalQuery(ctx, w), taskId: ctx.url.searchParams.get('task') || undefined })
+    },
+
+    {
+      method: 'GET', path: '/api/timeline', auth: 'desk', handler: async (ctx, w) => {
+        const limit = intParam(ctx.url, 'limit', { min: 1, max: 1000, fallback: 200 });
+        const since = intParam(ctx.url, 'since', { min: 0, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+        const kinds = new Set((ctx.url.searchParams.get('kinds') || 'command,decision,event').split(',').map(s => s.trim()));
+        if ([...kinds].some(k => !['command', 'decision', 'event'].includes(k))) throw new HttpError(400, 'bad_query', 'kinds: command, decision, event');
+        const format = ctx.url.searchParams.get('format') || 'json';
+        if (!['json', 'csv', 'ndjson'].includes(format)) throw new HttpError(400, 'bad_query', 'format: json, csv, ndjson');
+        const q = { limit, room: w.room };
+        const [commands, decisions, events] = await Promise.all([
+          kinds.has('command') ? store.listCommands(q) : [],
+          kinds.has('decision') ? store.listDecisions(q) : [],
+          kinds.has('event') ? store.listEvents(q) : []
+        ]);
+        const rows = mergeTimeline({ commands, decisions, events, limit, since, actor: ctx.url.searchParams.get('actor') || null });
+        const file = `lineops-${w.room}-${new Date(now()).toISOString().slice(0, 16).replace(/[:T]/g, '-')}`;
+        if (format === 'csv') return text(timelineCsv(rows), 'text/csv; charset=utf-8', { 'content-disposition': `attachment; filename="${file}.csv"` });
+        if (format === 'ndjson') return text(rows.map(r => JSON.stringify(r)).join('\n') + (rows.length ? '\n' : ''), 'application/x-ndjson; charset=utf-8');
+        return { room: w.room, count: rows.length, items: rows };
+      }
+    },
+
+    {
+      method: 'POST', path: '/api/weather/metar', auth: 'desk', handler: async (ctx, w) => {
+        const room = rooms.get(w.room);
+        if (!room) throw new HttpError(410, 'room_closed');
+        if (!parseMetar) throw new HttpError(501, 'not_available');
+        let raw;
+        try { raw = await fetchMetar(); } catch (e) { throw new HttpError(502, 'metar_unavailable', String(e?.message || e)); }
+        const wx = parseMetar(raw);
+        // «METAR UUEE 141930Z» — источник погоды для журнала и сообщения диспетчеру
+        const stamp = raw.split(/\s+/).slice(0, 3).join(' ');
+        const err = room.host.execute(w, { type: 'SET_WEATHER', mode: wx.mode, source: stamp });
+        if (err) return { status: 403, body: { error: err, message: `Команда отклонена: ${err}` } };
+        return { raw, mode: wx.mode, reason: wx.reason, tempC: wx.tempC, visibilityM: wx.visibilityM };
+      }
+    }
+  ];
+
+  const routeByPath = new Map();
+  for (const r of ROUTES) {
+    if (!routeByPath.has(r.path)) routeByPath.set(r.path, new Map());
+    routeByPath.get(r.path).set(r.method, r);
+  }
+
+  const send = (ctx, status, out) => {
+    const { res } = ctx;
+    const base = { 'x-request-id': ctx.reqId, 'cache-control': 'no-store' };
+    if (out?.[RAW]) {
+      res.writeHead(status, { ...base, 'content-type': out.type, ...out.headers });
+      res.end(out.body);
+      return;
+    }
+    res.writeHead(status, { ...base, 'content-type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(out));
+  };
+
+  const fail = (ctx, status, code, detail) => {
+    ctx.errorCode = code;
+    send(ctx, status, { error: code, message: ERROR_TEXT[code] ?? code, ...(detail ? { detail } : {}), requestId: ctx.reqId });
+  };
+
+  const server = http.createServer(async (req, res) => {
+    const t0 = process.hrtime.bigint();
+    const url = new URL(req.url, 'http://x');
+    const ctx = { req, res, url, reqId: requestIdOf(req), ip: clientIp(req), actor: null, errorCode: null, log: null, route: null };
+    ctx.log = log.child({ reqId: ctx.reqId });
+    const path = normalizePath(url.pathname);
+    const byMethod = routeByPath.get(path);
+    const route = byMethod?.get(req.method) ?? null;
+    ctx.route = route;
+
+    res.on('finish', () => {
+      const sec = Number(process.hrtime.bigint() - t0) / 1e9;
+      const label = route ? route.path : byMethod ? path : 'unmatched';
+      metrics.inc('lineops_http_requests_total', 'HTTP-запросы', { method: req.method, route: label, status: res.statusCode });
+      metrics.observe('lineops_http_request_duration_seconds', 'Время ответа HTTP', { route: label }, sec);
+      const lvl = res.statusCode >= 500 ? 'error' : res.statusCode >= 400 && res.statusCode !== 401 && res.statusCode !== 404 ? 'warn' : route?.quiet ? 'debug' : 'info';
+      ctx.log[lvl]('http', {
+        method: req.method, path, status: res.statusCode, ms: Math.round(sec * 1000 * 10) / 10, ip: ctx.ip,
+        ...(ctx.actor ? { actor: ctx.actor.login, role: ctx.actor.role, room: ctx.actor.room } : {}),
+        ...(ctx.errorCode ? { error: ctx.errorCode } : {})
+      });
+    });
+
+    try {
+      if (!route) throw new HttpError(byMethod ? 405 : 404, byMethod ? 'method_not_allowed' : 'not_found');
+      const w = who(ctx, route.auth);
+      const out = await route.handler(ctx, w);
+      if (out && !out[RAW] && !Array.isArray(out) && typeof out.status === 'number' && 'body' in out) {
+        if (out.status >= 400) ctx.errorCode = out.body.error;
+        send(ctx, out.status, out.status >= 400 ? { ...out.body, requestId: ctx.reqId } : out.body);
+      } else send(ctx, 200, out);
     } catch (e) {
-      const bad = e instanceof Error && (e.message === 'bad_json' || e.message === 'too_large');
-      json(res, bad ? 400 : 500, { error: bad ? e.message : 'internal' });
+      if (e instanceof HttpError) { fail(ctx, e.status, e.code, e.detail); return; }
+      ctx.log.error('http_unhandled', { method: req.method, path, err: e });
+      fail(ctx, 500, 'internal');
     }
   });
 
@@ -217,49 +412,69 @@ export function createApp({ store, engineerPin, openStand = false, now = Date.no
   server.on('upgrade', (req, socket, head) => {
     const path = normalizePath(new URL(req.url, 'http://x').pathname);
     if (path !== '/ws') { socket.destroy(); return; }
-    wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws));
+    wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws, req));
   });
 
-  wss.on('connection', ws => {
+  wss.on('connection', (ws, req) => {
     let client = null;
     let hub = null;
+    const connId = randomBytes(4).toString('hex');
+    const openedAt = now();
+    let clog = log.child({ conn: connId, ip: req ? clientIp(req) : '?' });
+    let closeInfo = null;
+    wsOpen++;
+    metrics.inc('lineops_ws_connections_total', 'Открытые WebSocket за всё время');
     const send = msg => { if (ws.readyState === 1) ws.send(JSON.stringify(msg)); };
-    const authTimer = setTimeout(() => ws.close(4001, 'auth_timeout'), AUTH_TIMEOUT_MS);
+    const close = (code, reason) => { closeInfo = { code, reason }; ws.close(code, reason); };
+    const authTimer = setTimeout(() => close(4001, 'auth_timeout'), AUTH_TIMEOUT_MS);
 
     ws.on('message', raw => {
       let msg;
-      try { msg = JSON.parse(raw.toString()); } catch { return; }
+      try { msg = JSON.parse(raw.toString()); } catch { clog.debug('ws_bad_json'); return; }
       if (!client) {
-        const who = msg?.t === 'auth' ? verifyToken(msg.token, tokenSecret, now()) : null;
-        if (!who) { ws.close(4003, 'unauthorized'); return; }
+        const w = msg?.t === 'auth' ? verifyToken(msg.token, tokenSecret, now()) : null;
+        if (!w) { close(4003, 'unauthorized'); return; }
         clearTimeout(authTimer);
-        const room = rooms.get(who.room);
+        const room = rooms.get(w.room);
+        clog = clog.child({ actor: w.login, role: w.role, room: w.room });
         if (!room) {
           // Смена закрыта — клиент начинает новую (диспетчерская) или входит заново
           send({ t: 'room_closed', reason: 'closed' });
-          ws.close(4410, 'room_closed');
+          close(4410, 'room_closed');
           return;
         }
         hub = room.host;
-        client = { role: who.role, login: who.login, workerId: who.workerId ?? null, send, kick: () => ws.close(4410, 'room_closed') };
+        client = { role: w.role, login: w.login, workerId: w.workerId ?? null, send, kick: () => close(4410, 'room_closed') };
         if (client.role === ROLES.ENGINEER && !hub.hasWorker(client.workerId)) {
           // Смену пересобрали: такого сотрудника больше нет
-          ws.close(4004, 'unknown_worker');
+          close(4004, 'unknown_worker');
           client = null;
           return;
         }
         send({ t: 'ready', role: client.role, workerId: client.workerId, room: room.code });
         hub.addClient(client);
+        clog.info('ws_ready');
         return;
       }
       hub.onMessage(client, msg);
     });
-    ws.on('close', () => { clearTimeout(authTimer); if (client) hub.removeClient(client); });
-    ws.on('error', () => ws.close());
+    ws.on('close', (code, reason) => {
+      clearTimeout(authTimer);
+      wsOpen--;
+      if (client) hub.removeClient(client);
+      const info = closeInfo ?? { code, reason: reason?.toString() || '' };
+      metrics.inc('lineops_ws_closed_total', 'Закрытые WebSocket по коду', { code: info.code });
+      // Отказ во входе — предупреждение, обычное закрытие вкладки — запись уровня info
+      clog[info.code === 4003 || info.code === 4001 ? 'warn' : 'info']('ws_closed', { code: info.code, reason: info.reason, sec: Math.round((now() - openedAt) / 1000), authed: !!client });
+    });
+    ws.on('error', e => { clog.warn('ws_error', { err: e }); ws.close(); });
   });
 
   return {
     rooms,
+    metrics,
+    /** Таблица маршрутов: по ней тест сверяет OpenAPI */
+    routes: ROUTES.map(r => ({ method: r.method, path: r.path, auth: r.auth ?? null })),
     /** Первая открытая смена (для тестов и простых сценариев с одной сменой) */
     get hub() { return rooms.list()[0]?.host ?? null; },
     server,

@@ -1,0 +1,100 @@
+/**
+ * Единая лента смены (GET /api/timeline): команды, решения назначения и
+ * служебные события из трёх таблиц журнала — одним списком по времени, с
+ * короткой строкой по-русски. Хранение остаётся раздельным (у каждой таблицы
+ * свой вид и свои индексы), объединяется только чтение.
+ */
+
+const WEATHER_RU = { CLEAR: 'ясно', RAIN: 'дождь', BLIZZARD: 'метель', ICE: 'гололёд', FOG: 'туман' };
+
+const COMMAND_TEXT = {
+  CREATE_CALL: c => `Вызов: ${c.task?.standLabel ?? c.task?.standId ?? '?'} · ${c.task?.priority ?? ''} · ${c.task?.defectLabel ?? c.task?.categoryCode ?? ''}`.replace(/ · $/, ''),
+  CANCEL_CALL: c => `Отмена вызова ${c.taskId}`,
+  PROMOTE_AOG: c => `Вызов ${c.taskId} повышен до AOG`,
+  RESPOND: c => `${c.accept ? 'Принял' : 'Отказался от'} вызов${c.accept ? '' : 'а'} ${c.notificationId}`,
+  WITHDRAW: c => `Снялся с вызова ${c.notificationId}${c.reason ? `: ${c.reason}` : ''}`,
+  MANUAL_ASSIGN: c => `Ручное назначение ${c.workerId} на ${c.taskId}`,
+  UNASSIGN: c => `Снят ${c.workerId} с ${c.taskId}${c.reason ? `: ${c.reason}` : ''}`,
+  UPDATE_WORKER: c => `Изменён сотрудник ${c.workerId}`,
+  MOVE_WORKER: c => `Сотрудник ${c.workerId} перемещён`,
+  CONFIGURE_SHIFT: c => `Состав смены: B1 ${c.b1}, B2 ${c.b2}, A ${c.catA}, машин ${c.vehicles}`,
+  RUN_SCENARIO: c => `Сценарий ${c.scenarioId}`,
+  SET_WEATHER: c => `Погода: ${WEATHER_RU[c.mode] ?? c.mode}${c.source ? ` (${c.source})` : ''}`,
+  SET_SPEED: c => `Скорость ×${c.speed}`,
+  SET_PAUSED: c => (c.paused ? 'Пауза' : 'Продолжить'),
+  SET_AIRFIELD: c => `Схема аэродрома: ${c.mode}`
+};
+
+const EVENT_TEXT = {
+  login: d => `Вход (${d.role ?? ''})`,
+  login_failed: d => `Неудачный вход${d.reason ? `: ${d.reason}` : ''}`,
+  connect: d => `Подключился (${d.role ?? ''})`,
+  disconnect: d => `Отключился (${d.role ?? ''})`,
+  command_rejected: d => `Команда ${d.type ?? '?'} отклонена: ${d.code}`,
+  command_failed: d => `Команда ${d.type ?? '?'} не выполнена ядром`,
+  aog_no_reply: () => 'AOG: нет ответа инженера',
+  room_opened: () => 'Смена открыта',
+  room_closed: d => `Смена закрыта: ${d.reason ?? ''}`,
+  shift_started: () => 'Смена запущена',
+  shift_restored: d => `Смена восстановлена со снимка (${Math.round(d.simSec ?? 0)} с)`,
+  shift_restore_failed: () => 'Снимок смены не прочитан'
+};
+
+/** Большие массивы (схема аэродрома) в ленте — числом элементов */
+function compact(value, depth = 0) {
+  if (Array.isArray(value)) return value.length > 20 ? `[${value.length} элементов]` : value.map(v => compact(v, depth + 1));
+  if (value && typeof value === 'object' && depth < 4) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, compact(v, depth + 1)]));
+  return value;
+}
+
+const fmt = n => (n == null ? '?' : Math.round(n * 10) / 10);
+
+/** Строка ленты из записи одной из трёх таблиц */
+export function toTimelineRow(kind, r) {
+  const base = { kind, id: r.id, ts: r.ts, time: new Date(r.ts).toISOString() };
+  if (kind === 'command') {
+    const text = COMMAND_TEXT[r.type];
+    return { ...base, simSec: r.simSec, actor: r.actor, role: r.role, type: r.type, summary: text ? text(r.payload ?? {}) : r.type, data: compact(r.payload) };
+  }
+  if (kind === 'decision') {
+    const audit = r.auditOk === false ? ' · аудит: нарушение' : r.auditOk ? ' · аудит пройден' : '';
+    return {
+      ...base, simSec: r.simSec, actor: 'system', type: 'DECISION',
+      summary: `Назначение ${r.taskId} (${r.stand ?? '?'}, ${r.priority ?? '?'}): ${fmt(r.etaMin)} мин, «на глаз» ${fmt(r.intuitiveEtaMin)} мин${audit}`,
+      data: { taskId: r.taskId, stand: r.stand, priority: r.priority, etaMin: r.etaMin, intuitiveEtaMin: r.intuitiveEtaMin, auditOk: r.auditOk, crew: r.data?.crew }
+    };
+  }
+  const text = EVENT_TEXT[r.type];
+  return { ...base, actor: r.actor, type: r.type, summary: text ? text(r.data ?? {}) : r.type, data: compact(r.data) };
+}
+
+/**
+ * Объединить три журнала: новые первыми; при равном времени — сначала событие,
+ * потом команда, потом решение (так они и происходят).
+ */
+export function mergeTimeline({ commands = [], decisions = [], events = [], limit = 200, since = 0, actor = null }) {
+  const order = { decision: 0, command: 1, event: 2 };
+  return [
+    ...commands.map(r => toTimelineRow('command', r)),
+    ...decisions.map(r => toTimelineRow('decision', r)),
+    ...events.map(r => toTimelineRow('event', r))
+  ]
+    .filter(r => r.ts > since && (!actor || r.actor === actor))
+    .sort((a, b) => b.ts - a.ts || order[a.kind] - order[b.kind] || b.id - a.id)
+    .slice(0, limit);
+}
+
+const csvCell = v => {
+  const s = v == null ? '' : typeof v === 'string' ? v : JSON.stringify(v);
+  const cut = s.length > 2000 ? s.slice(0, 2000) + '…' : s;
+  // Формулы Excel не исполняются: ячейка, начинающаяся с = + - @, экранируется апострофом
+  const safe = /^[=+\-@]/.test(cut) ? `'${cut}` : cut;
+  return /[",;\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+};
+
+/** CSV для Excel: BOM, разделитель «;», время ISO */
+export function timelineCsv(rows) {
+  const head = ['time', 'kind', 'actor', 'role', 'type', 'sim_sec', 'summary', 'data'];
+  const lines = rows.map(r => [r.time, r.kind, r.actor, r.role ?? '', r.type, r.simSec == null ? '' : Math.round(r.simSec), r.summary, r.data].map(csvCell).join(';'));
+  return '\uFEFF' + [head.join(';'), ...lines].join('\r\n') + '\r\n';
+}

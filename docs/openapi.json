@@ -1,23 +1,48 @@
 {
   "openapi": "3.0.3",
   "info": {
-    "title": "LineOps Smart Dispatching API",
-    "description": "API системы умной диспетчеризации оперативного технического обслуживания воздушных судов на перроне (ПАО «Аэрофлот», базовый хаб Шереметьево)",
-    "version": "1.0.0"
+    "title": "LineOps API",
+    "version": "1.1.0",
+    "description": "API сервера смены LineOps — диспетчеризация оперативного ТО воздушных судов на перроне.\n\n**Смены.** Каждая диспетчерская работает в своей смене с кодом из 4 знаков. Токен входа несёт код смены, и все журналы читаются только своей смены.\n\n**Токен.** `POST /api/login` или `POST /api/rooms` возвращают `token` (HMAC-SHA256, 12 ч). Он передаётся в `Authorization: Bearer …` и в первом сообщении WebSocket.\n\n**Ошибки** всегда одного вида: `{ \"error\": \"код\", \"message\": \"текст\", \"requestId\": \"…\" }`. Код — для программы, текст — для человека, requestId — для поиска в журнале работы сервера.\n\n**X-Request-Id.** Можно прислать свой (6–64 символа `[A-Za-z0-9_.-]`), иначе сервер создаст. Он возвращается в каждом ответе и стоит в строке журнала.\n\n**WebSocket `/ws`** (не описывается OpenAPI):\n1. клиент → `{t:\"auth\", token}`; за 5 с не прислал — закрытие 4001;\n2. сервер → `{t:\"ready\", role, workerId, room}`, затем `{t:\"state\"}` (диспетчерская, целиком) или `{t:\"snapshot\"}` (инженер, только своё);\n3. клиент → `{t:\"cmd\", id, cmd:{type,…}}`, сервер → `{t:\"ack\", id, ok, error?}`;\n4. коды закрытия: 4001 нет входа, 4003 неверный токен, 4004 сотрудника нет в смене, 4410 смена закрыта.\n\nКоманды: CREATE_CALL, CANCEL_CALL, PROMOTE_AOG, RESPOND, WITHDRAW, UPDATE_WORKER, MOVE_WORKER, RUN_SCENARIO, SET_WEATHER, SET_SPEED, SET_PAUSED, SET_MANUAL_ACK, SET_AIRFIELD; только начальник смены — MANUAL_ASSIGN, UNASSIGN, CONFIGURE_SHIFT; инженер — только RESPOND и WITHDRAW по своим вызовам. Отказы: forbidden, shift_lead_only, unknown_command, bad_command, bad_task, unknown_stand, duplicate_task, not_yours, not_pending, not_accepted, bad_speed, bad_weather, bad_shift, engine_error. Каждый отказ записывается в журнал смены (command_rejected)."
   },
   "servers": [
     {
+      "url": "..",
+      "description": "Этот сервер (относительно адреса спецификации — работает и под /lineops/)"
+    },
+    {
       "url": "http://localhost:8787",
-      "description": "Локальный сервер разработки"
+      "description": "Локальная разработка (npm run server)"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Служебное",
+      "description": "Живость, метрики, описание API"
+    },
+    {
+      "name": "Вход",
+      "description": "Смены и токены"
+    },
+    {
+      "name": "Журнал смены",
+      "description": "Что произошло в смене и кто это сделал (база данных)"
+    },
+    {
+      "name": "Смена",
+      "description": "Действия диспетчерской вне WebSocket"
     }
   ],
   "paths": {
     "/healthz": {
       "get": {
-        "summary": "Проверка доступности (Liveness probe)",
+        "tags": [
+          "Служебное"
+        ],
+        "summary": "Проверка живости для контейнера",
         "responses": {
           "200": {
-            "description": "Сервис готов к приёму запросов",
+            "description": "Сервер отвечает",
             "content": {
               "text/plain": {
                 "schema": {
@@ -32,14 +57,284 @@
     },
     "/api/health": {
       "get": {
-        "summary": "Детальная телеметрия здоровья и активных смен",
+        "tags": [
+          "Служебное"
+        ],
+        "summary": "Состояние сервера: смены, подключения, версия",
+        "parameters": [
+          {
+            "name": "room",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "example": "K7Q2"
+            },
+            "description": "Добавить сведения об этой смене"
+          }
+        ],
         "responses": {
           "200": {
-            "description": "Состояние сервера, активных комнат и версии",
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/metrics": {
+      "get": {
+        "tags": [
+          "Служебное"
+        ],
+        "summary": "Метрики в формате Prometheus",
+        "description": "HTTP-запросы по маршрутам и кодам, время ответа (гистограмма), команды (принятые / отклонённые по кодам), решения назначения, входы, WebSocket, открытые смены, память процесса. Личных данных и идентификаторов вызовов в метках нет.",
+        "responses": {
+          "200": {
+            "description": "Текст Prometheus 0.0.4",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string",
+                  "example": "lineops_commands_total{code=\"\",result=\"ok\"} 42\n"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/openapi.json": {
+      "get": {
+        "tags": [
+          "Служебное"
+        ],
+        "summary": "Эта спецификация",
+        "responses": {
+          "200": {
+            "description": "OK",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/docs": {
+      "get": {
+        "tags": [
+          "Служебное"
+        ],
+        "summary": "Страница с описанием API (Swagger UI)",
+        "responses": {
+          "200": {
+            "description": "HTML",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/rooms": {
+      "post": {
+        "tags": [
+          "Вход"
+        ],
+        "summary": "Новая смена и вход диспетчером (только открытый стенд)",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "403": {
+            "description": "Стенд закрыт. Коды: login_required",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Лимит попыток: 10 в минуту с адреса. Коды: too_many_attempts",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Нет мест для смены. Коды: no_free_rooms",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/rooms/close": {
+      "post": {
+        "tags": [
+          "Вход"
+        ],
+        "summary": "Завершить свою смену",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "description": "Нет токена диспетчерской или он просрочен. Коды: unauthorized",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Смена уже закрыта. Коды: room_closed",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workers": {
+      "get": {
+        "tags": [
+          "Вход"
+        ],
+        "summary": "Сотрудники смены — для экрана входа инженера",
+        "parameters": [
+          {
+            "name": "room",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "K7Q2"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WorkerBrief"
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "404": {
+            "description": "Смены нет. Коды: room_closed",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -49,224 +344,602 @@
     },
     "/api/login": {
       "post": {
-        "summary": "Авторизация диспетчера / начальника смены",
+        "tags": [
+          "Вход"
+        ],
+        "summary": "Вход: диспетчер, начальник смены или инженер",
+        "description": "Диспетчер и начальник смены — учётная запись (`dispatcher`, `chief`); без `room` открывается новая смена. Инженер — ID сотрудника смены вида `K7Q2-B1-07` и PIN. Неизвестный логин отвечает так же долго, как неверный пароль.",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
+                "required": [
+                  "login"
+                ],
                 "properties": {
                   "login": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 64,
+                    "example": "K7Q2-B1-07"
                   },
                   "password": {
                     "type": "string"
                   },
                   "room": {
-                    "type": "string"
+                    "type": "string",
+                    "example": "K7Q2"
                   }
-                },
-                "required": [
-                  "login"
-                ]
+                }
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Успешная авторизация, выдача JWT/HMAC сессионного токена",
+            "description": "OK",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "400": {
+            "description": "Тело не JSON или больше 4 КБ. Коды: bad_json, too_large",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
           },
           "401": {
-            "description": "Неверный пароль"
+            "description": "Неверный логин или пароль. Коды: invalid_credentials",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Смена закрыта. Коды: room_closed",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "429": {
-            "description": "Превышен лимит попыток входа"
-          }
-        }
-      }
-    },
-    "/api/rooms": {
-      "post": {
-        "summary": "Создание изолированной смены ОТО",
-        "responses": {
-          "200": {
-            "description": "Смена создана, возвращен токен диспетчера"
+            "description": "Лимит попыток. Коды: too_many_attempts",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Нет мест для смены. Коды: no_free_rooms",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
     },
     "/api/journal": {
       "get": {
-        "summary": "Журнал аудита системных событий смены",
-        "parameters": [
-          {
-            "name": "limit",
-            "in": "query",
-            "schema": {
-              "type": "integer",
-              "default": 100
-            }
-          },
-          {
-            "name": "after",
-            "in": "query",
-            "schema": {
-              "type": "integer",
-              "default": 0
-            }
-          }
+        "tags": [
+          "Журнал смены"
         ],
-        "responses": {
-          "200": {
-            "description": "Список зафиксированных событий"
-          }
-        },
+        "summary": "Служебные события: входы, подключения, отказы команд, тревоги",
         "security": [
           {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/commands": {
-      "get": {
-        "summary": "Журнал команд и действий операторов",
-        "responses": {
-          "200": {
-            "description": "Список команд"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
+            "bearer": []
           }
         ],
         "parameters": [
           {
-            "name": "limit",
-            "in": "query",
-            "schema": {
-              "type": "integer",
-              "default": 100
-            }
+            "$ref": "#/components/parameters/limit"
           },
           {
-            "name": "after",
-            "in": "query",
-            "schema": {
-              "type": "integer",
-              "default": 0
-            }
-          }
-        ]
-      }
-    },
-    "/api/decisions": {
-      "get": {
-        "summary": "Журнал назначений с математическим аудитом",
-        "responses": {
-          "200": {
-            "description": "История решений алгоритма Куна-Манкреса"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
+            "$ref": "#/components/parameters/after"
           }
         ],
-        "parameters": [
-          {
-            "name": "limit",
-            "in": "query",
-            "schema": {
-              "type": "integer",
-              "default": 100
-            }
-          },
-          {
-            "name": "after",
-            "in": "query",
-            "schema": {
-              "type": "integer",
-              "default": 0
-            }
-          },
-          {
-            "name": "task",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
+        "responses": {
+          "200": {
+            "description": "Новые первыми",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Event"
+                  }
+                }
+              }
             },
-            "description": "Фильтр по ID задачи"
-          }
-        ]
-      }
-    },
-    "/api/weather/metar": {
-      "post": {
-        "summary": "Синхронизация погодного профиля по сводке METAR",
-        "responses": {
-          "200": {
-            "description": "Погода успешно обновлена"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/workers": {
-      "get": {
-        "summary": "Список сотрудников активной смены с их текущими координатами и статусами",
-        "parameters": [
-          {
-            "name": "room",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Список специалистов ОТО"
           },
-          "404": {
-            "description": "Смена закрыта или не найдена"
+          "400": {
+            "description": "Неверный параметр. Коды: bad_query",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет токена диспетчерской или он просрочен. Коды: unauthorized",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
     },
-    "/api/rooms/close": {
-      "post": {
-        "summary": "Закрытие текущей смены ОТО диспетчером",
+    "/api/commands": {
+      "get": {
+        "tags": [
+          "Журнал смены"
+        ],
+        "summary": "Журнал принятых команд: кто, когда, что приказал",
         "security": [
           {
-            "bearerAuth": []
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/limit"
+          },
+          {
+            "$ref": "#/components/parameters/after"
           }
         ],
         "responses": {
           "200": {
-            "description": "Смена успешно закрыта"
+            "description": "Новые первыми",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Command"
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "400": {
+            "description": "Неверный параметр. Коды: bad_query",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "401": {
-            "description": "Не авторизован"
+            "description": "Нет токена диспетчерской или он просрочен. Коды: unauthorized",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/decisions": {
+      "get": {
+        "tags": [
+          "Журнал смены"
+        ],
+        "summary": "Решения назначения с аудитом",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/limit"
           },
-          "404": {
-            "description": "Смена не найдена"
+          {
+            "$ref": "#/components/parameters/after"
+          },
+          {
+            "name": "task",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Все решения по одному вызову, по порядку"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Decision"
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "400": {
+            "description": "Неверный параметр. Коды: bad_query",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет токена диспетчерской или он просрочен. Коды: unauthorized",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/timeline": {
+      "get": {
+        "tags": [
+          "Журнал смены"
+        ],
+        "summary": "Единая лента смены: команды, решения и события по времени",
+        "description": "Три журнала одним списком, новые первыми, с короткой строкой `summary` по-русски. `format=csv` — файл для Excel (разделитель «;»), `format=ndjson` — построчно для загрузки в системы анализа журналов.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 200
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Только записи позже этого момента (мс Unix) — для дозагрузки"
+          },
+          {
+            "name": "kinds",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "default": "command,decision,event"
+            },
+            "description": "Какие журналы включить"
+          },
+          {
+            "name": "actor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Только действия этого пользователя или сотрудника"
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "json",
+                "csv",
+                "ndjson"
+              ],
+              "default": "json"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Лента",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Timeline"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неверный параметр. Коды: bad_query",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет токена диспетчерской или он просрочен. Коды: unauthorized",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/weather/metar": {
+      "post": {
+        "tags": [
+          "Смена"
+        ],
+        "summary": "Погода смены по свежей сводке METAR Шереметьево",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "raw": {
+                      "type": "string"
+                    },
+                    "mode": {
+                      "type": "string",
+                      "enum": [
+                        "CLEAR",
+                        "RAIN",
+                        "BLIZZARD",
+                        "ICE",
+                        "FOG"
+                      ]
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "tempC": {
+                      "type": "number",
+                      "nullable": true
+                    },
+                    "visibilityM": {
+                      "type": "number",
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "description": "Нет токена диспетчерской или он просрочен. Коды: unauthorized",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Команда отклонена. Коды: forbidden, bad_weather",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Смена закрыта. Коды: room_closed",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Разбор METAR не подключён. Коды: not_available",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Сервис погоды не ответил. Коды: metar_unavailable",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -274,11 +947,324 @@
   },
   "components": {
     "securitySchemes": {
-      "bearerAuth": {
+      "bearer": {
         "type": "http",
         "scheme": "bearer",
-        "bearerFormat": "HMAC-SHA256 Token",
-        "description": "Сессионный токен диспетчера или начальника смены"
+        "bearerFormat": "HMAC-SHA256",
+        "description": "Токен из /api/login или /api/rooms"
+      }
+    },
+    "headers": {
+      "RequestId": {
+        "description": "Идентификатор запроса — тот же, что в журнале работы сервера",
+        "schema": {
+          "type": "string",
+          "example": "3f9a1c2b7d4e8f60"
+        }
+      }
+    },
+    "parameters": {
+      "limit": {
+        "name": "limit",
+        "in": "query",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 100
+        }
+      },
+      "after": {
+        "name": "after",
+        "in": "query",
+        "schema": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        },
+        "description": "Только записи с id больше этого — для дозагрузки"
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": [
+          "error",
+          "message",
+          "requestId"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "example": "unauthorized"
+          },
+          "message": {
+            "type": "string",
+            "example": "Нужен вход: токен отсутствует, просрочен или не той роли"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        }
+      },
+      "Session": {
+        "type": "object",
+        "required": [
+          "token",
+          "role",
+          "login",
+          "room"
+        ],
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "DISPATCHER",
+              "SHIFT_LEAD",
+              "ENGINEER"
+            ]
+          },
+          "login": {
+            "type": "string"
+          },
+          "room": {
+            "type": "string",
+            "example": "K7Q2"
+          },
+          "workerId": {
+            "type": "string",
+            "example": "w-b1-07"
+          }
+        }
+      },
+      "Health": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "openStand": {
+            "type": "boolean"
+          },
+          "rooms": {
+            "type": "integer"
+          },
+          "maxRooms": {
+            "type": "integer"
+          },
+          "engineers": {
+            "type": "integer"
+          },
+          "desks": {
+            "type": "integer"
+          },
+          "room": {
+            "type": "string"
+          },
+          "shift": {
+            "type": "object",
+            "properties": {
+              "simClockSec": {
+                "type": "integer"
+              },
+              "workers": {
+                "type": "integer"
+              },
+              "activeCalls": {
+                "type": "integer"
+              }
+            }
+          },
+          "uptimeSec": {
+            "type": "integer"
+          },
+          "version": {
+            "type": "string"
+          },
+          "builtAt": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "WorkerBrief": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "categoryCode": {
+            "type": "string",
+            "enum": [
+              "B1",
+              "B2",
+              "A"
+            ]
+          }
+        }
+      },
+      "Event": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "ts": {
+            "type": "integer",
+            "description": "мс Unix"
+          },
+          "actor": {
+            "type": "string"
+          },
+          "room": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "example": "command_rejected",
+            "description": "login, login_failed, connect, disconnect, command_rejected, command_failed, aog_no_reply, room_opened, room_closed, shift_started, shift_restored, shift_restore_failed"
+          },
+          "data": {
+            "type": "object"
+          }
+        }
+      },
+      "Command": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "ts": {
+            "type": "integer"
+          },
+          "simSec": {
+            "type": "number"
+          },
+          "actor": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "example": "CREATE_CALL"
+          },
+          "payload": {
+            "type": "object"
+          },
+          "room": {
+            "type": "string"
+          }
+        }
+      },
+      "Decision": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "ts": {
+            "type": "integer"
+          },
+          "simSec": {
+            "type": "number"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "stand": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "string"
+          },
+          "etaMin": {
+            "type": "number",
+            "description": "Время прибытия бригады по решению системы"
+          },
+          "intuitiveEtaMin": {
+            "type": "number",
+            "description": "То же при выборе «ближайший свободный»"
+          },
+          "auditOk": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "data": {
+            "type": "object",
+            "description": "Кандидаты, бригада, расчёт"
+          }
+        }
+      },
+      "TimelineRow": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "command",
+              "decision",
+              "event"
+            ]
+          },
+          "id": {
+            "type": "integer"
+          },
+          "ts": {
+            "type": "integer"
+          },
+          "time": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "simSec": {
+            "type": "number"
+          },
+          "actor": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string",
+            "example": "Вызов: Стоянка 104 · AOG · Течь гидросистемы"
+          },
+          "data": {
+            "type": "object"
+          }
+        }
+      },
+      "Timeline": {
+        "type": "object",
+        "properties": {
+          "room": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TimelineRow"
+            }
+          }
+        }
       }
     }
   }

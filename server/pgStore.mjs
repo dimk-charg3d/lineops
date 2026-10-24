@@ -22,7 +22,7 @@ import { randomBytes } from 'node:crypto';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-export async function openPgStore(connectionString) {
+export async function openPgStore(connectionString, { log } = {}) {
   const pool = new pg.Pool({
     connectionString,
     max: 10,
@@ -48,6 +48,7 @@ export async function openPgStore(connectionString) {
     if (!appliedVersions.has(file)) {
       const sql = readFileSync(join(migrationsDir, file), 'utf8');
       await pool.query(sql);
+      log?.info('migration_applied', { file });
       await pool.query('INSERT INTO schema_migrations (version, applied_at) VALUES ($1, $2)', [file, Date.now()]);
     }
   }
@@ -117,7 +118,8 @@ export async function openPgStore(connectionString) {
   let writeQueue = Promise.resolve();
   const enqueue = fn => {
     writeQueue = writeQueue.then(fn).catch(e => {
-      console.error('[pgStore write error]', e);
+      // Запись не прошла — данные журнала потеряны: это ошибка, а не предупреждение
+      if (log) log.error('pg_write_failed', { err: e }); else console.error('[pgStore write error]', e);
     });
     return writeQueue;
   };

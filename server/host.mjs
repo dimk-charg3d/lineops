@@ -1,4 +1,6 @@
 import { ShiftScheduler } from './scheduler.mjs';
+import { silentLogger } from './log.mjs';
+import { noopMetrics } from './metrics.mjs';
 /**
  * Хост смены: ядро LineOps работает на сервере и является единственным
  * источником истины.
@@ -7,7 +9,9 @@ import { ShiftScheduler } from './scheduler.mjs';
  *   — диспетчерские и телефоны инженеров присылают команды и получают
  *     состояние (push по WebSocket, без опроса);
  *   — каждая принятая команда пишется в журнал, каждое решение назначения —
- *     в таблицу решений, раз в несколько секунд сохраняется снимок смены.
+ *     в таблицу решений, раз в несколько секунд сохраняется снимок смены;
+ *   — отклонённая команда тоже остаётся в журнале смены (command_rejected):
+ *     кто, что пытался сделать и почему нельзя.
  *
  * Модуль не знает про сокеты и HTTP: клиент — объект с методом send, а ядро
  * передаётся снаружи (createEngine / restoreEngine). Поэтому правила доступа
@@ -40,11 +44,15 @@ export class ShiftHost {
    *   restoreEngine: (snapshot: any) => any,
    *   now?: () => number,
    *   publishMs?: number,
-   *   snapshotMs?: number
+   *   snapshotMs?: number,
+   *   log?: ReturnType<typeof import('./log.mjs').createLogger>,
+   *   metrics?: import('./metrics.mjs').Metrics
    * }} deps
    */
-  constructor({ store, createEngine, restoreEngine, now = Date.now, publishMs = 150, snapshotMs = 10_000 }) {
+  constructor({ store, createEngine, restoreEngine, now = Date.now, publishMs = 150, snapshotMs = 10_000, log = silentLogger, metrics = noopMetrics }) {
     this.store = store;
+    this.log = log;
+    this.metrics = metrics;
     this.now = now;
     this.publishMs = publishMs;
     this.snapshotMs = snapshotMs;
@@ -64,8 +72,10 @@ export class ShiftHost {
         this.engine = restoreEngine(saved.snapshot);
         this.restoredFrom = { ts: saved.ts, simSec: saved.simSec };
         store.addEvent(now(), 'system', 'shift_restored', this.restoredFrom);
+        log.info('shift_restored', { simSec: Math.round(saved.simSec), snapshotAgeMs: now() - saved.ts });
       } catch (e) {
         store.addEvent(now(), 'system', 'shift_restore_failed', { error: String(e) });
+        log.error('shift_restore_failed', { err: e });
       }
     }
     if (!this.engine) {
@@ -80,6 +90,7 @@ export class ShiftHost {
         // Неотвеченная тревога AOG — в журнал и отдельным сигналом диспетчерским
         const { type, ...data } = e;
         this.store.addEvent(this.now(), 'system', 'aog_no_reply', data);
+        this.log.warn('aog_no_reply', data);
         this.#toDesks({ t: 'alert', ...data });
       }
     });
@@ -221,6 +232,10 @@ export class ShiftHost {
     const reply = (ok, error) => { if (id !== undefined) client.send({ t: 'ack', id, ok, ...(error ? { error } : {}) }); };
     const error = this.#check(client, cmd);
     if (error) {
+      const type = typeof cmd?.type === 'string' ? cmd.type.slice(0, 40) : null;
+      this.store.addEvent(this.now(), client.login, 'command_rejected', { type, code: error, role: client.role });
+      this.metrics.inc('lineops_commands_total', 'Команды смены: принятые и отклонённые', { result: 'rejected', code: error });
+      this.log.warn('command_rejected', { actor: client.login, role: client.role, type, code: error, cmdId: id });
       reply(false, error);
       if (client.role === ROLES.ENGINEER) client.send({ t: 'error', code: error });
       return;
@@ -240,12 +255,17 @@ export class ShiftHost {
       this.engine.dispatch(cmd);
     } catch (e) {
       this.store.addEvent(this.now(), client.login, 'command_failed', { type: cmd.type, error: String(e) });
+      this.metrics.inc('lineops_commands_total', 'Команды смены: принятые и отклонённые', { result: 'failed', code: 'engine_error' });
+      this.log.error('command_failed', { actor: client.login, type: cmd.type, cmdId: id, err: e });
       reply(false, 'engine_error');
       return;
     }
     if (!NOT_JOURNALED.has(cmd.type)) {
       this.store.addCommand(this.now(), state.simClockSec, client.login, client.role, cmd.type, cmd);
     }
+    this.metrics.inc('lineops_commands_total', 'Команды смены: принятые и отклонённые', { result: 'ok', code: '' });
+    this.metrics.inc('lineops_commands_by_type_total', 'Принятые команды по типам', { type: cmd.type });
+    this.log.debug('command', { actor: client.login, role: client.role, type: cmd.type, cmdId: id });
     reply(true);
     // Команда видна всем сразу, не дожидаясь очередного тика
     this.publish();
@@ -326,6 +346,8 @@ export class ShiftHost {
 
   #journalDecision(e) {
     const { stat, task, simSec } = e;
+    this.metrics.inc('lineops_decisions_total', 'Решения назначения', { priority: task.priority, audit: stat.auditOk === false ? 'fail' : 'ok' });
+    this.log.info('decision', { taskId: task.id, stand: task.standLabel, priority: task.priority, etaMin: stat.systemEtaMinutes, auditOk: stat.auditOk, crew: task.crew.length });
     this.store.addDecision(this.now(), simSec, {
       taskId: task.id,
       stand: task.standLabel,
