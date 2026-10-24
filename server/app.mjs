@@ -11,7 +11,8 @@
  *
  *   WS   /ws   {t:'auth', token}, затем {t:'cmd', id, cmd} → {t:'ack'};
  *              сервер присылает {t:'state'} / {t:'snapshot'};
- *              смена закрыта — {t:'room_closed'} и код 4410
+ *              смена закрыта — {t:'room_closed'} и код 4410;
+ *              раз в 15 с — ping и {t:'hb'}, нет ответа — закрытие
  *
  * Каждый запрос получает идентификатор (заголовок X-Request-Id; nginx передаёт
  * свой $request_id): он возвращается в ответе и в теле ошибки и стоит в строке
@@ -40,6 +41,14 @@ const LOGIN_WINDOW_MS = 60_000;
 const LOGIN_MAX_ATTEMPTS = 10;
 const MAX_BODY = 4096;
 const WS_MAX_PAYLOAD = 2 * 1024 * 1024;
+/**
+ * Проверка живости соединения. Телефон потерял сеть (лифт, ангар), а TCP об
+ * этом не узнаёт минутами: сервер считал бы инженера «в сети» и ждал от него
+ * ответа. Каждые HEARTBEAT_MS сервер шлёт ping (браузер отвечает pong сам) и
+ * {t:'hb'} — по нему клиент понимает, что жив сервер. Нет pong за один круг —
+ * соединение закрывается, инженер уходит из «в сети».
+ */
+const HEARTBEAT_MS = 15_000;
 
 /** Текст к коду ошибки: код — для программ, текст — для человека */
 export const ERROR_TEXT = {
@@ -148,7 +157,7 @@ async function fetchMetarUUEE() {
  */
 export function createApp({
   store, engineerPin, openStand = false, now = Date.now, secret, createEngine, restoreEngine, publishMs, snapshotMs,
-  parseMetar, fetchMetar = fetchMetarUUEE, maxRooms, idleMs, log = silentLogger, metrics = new Metrics()
+  parseMetar, fetchMetar = fetchMetarUUEE, maxRooms, idleMs, log = silentLogger, metrics = new Metrics(), heartbeatMs = HEARTBEAT_MS
 }) {
   const tokenSecret = secret || store.secret();
   const startedAt = now();
@@ -415,6 +424,18 @@ export function createApp({
     wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws, req));
   });
 
+  /** @type {Set<{ ws: any, alive: boolean, authed: () => boolean, dead: () => void }>} */
+  const conns = new Set();
+  let heartbeat = null;
+  const beat = () => {
+    for (const c of conns) {
+      if (!c.alive) { c.dead(); continue; }
+      c.alive = false;
+      try { c.ws.ping(); } catch { /* закрывается */ }
+      if (c.authed() && c.ws.readyState === 1) c.ws.send(`{"t":"hb","ts":${now()}}`);
+    }
+  };
+
   wss.on('connection', (ws, req) => {
     let client = null;
     let hub = null;
@@ -427,8 +448,15 @@ export function createApp({
     const send = msg => { if (ws.readyState === 1) ws.send(JSON.stringify(msg)); };
     const close = (code, reason) => { closeInfo = { code, reason }; ws.close(code, reason); };
     const authTimer = setTimeout(() => close(4001, 'auth_timeout'), AUTH_TIMEOUT_MS);
+    const conn = {
+      ws, alive: true, authed: () => !!client,
+      dead: () => { closeInfo = { code: 1006, reason: 'heartbeat_timeout' }; metrics.inc('lineops_ws_dead_total', 'Соединения без ответа на ping'); ws.terminate(); }
+    };
+    conns.add(conn);
+    ws.on('pong', () => { conn.alive = true; });
 
     ws.on('message', raw => {
+      conn.alive = true;
       let msg;
       try { msg = JSON.parse(raw.toString()); } catch { clog.debug('ws_bad_json'); return; }
       if (!client) {
@@ -460,6 +488,7 @@ export function createApp({
     });
     ws.on('close', (code, reason) => {
       clearTimeout(authTimer);
+      conns.delete(conn);
       wsOpen--;
       if (client) hub.removeClient(client);
       const info = closeInfo ?? { code, reason: reason?.toString() || '' };
@@ -481,10 +510,12 @@ export function createApp({
     /** Запуск часов смен и HTTP; в тестах часы можно не запускать и вызывать hub.tick() */
     listen: (port, host = '0.0.0.0', { runClock = true } = {}) => new Promise(resolve => {
       if (runClock) rooms.start();
+      heartbeat = setInterval(beat, heartbeatMs);
       server.listen(port, host, () => resolve(server.address().port));
     }),
     close: () => new Promise(resolve => {
       rooms.stop();
+      clearInterval(heartbeat);
       for (const c of wss.clients) c.terminate();
       wss.close(() => server.close(() => resolve()));
     })
