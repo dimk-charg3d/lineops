@@ -129,9 +129,11 @@ export async function openPgStore(connectionString, { log } = {}) {
   /** Страница журнала, новые первыми; after — следующие после after, before — предыдущие до before */
   const page = async (cols, table, { limit = 100, afterId = 0, beforeId = 0, room = null }) => {
     await writeQueue; // Ждём запись отложенных событий перед выборкой
-    const dir = afterId > 0 ? 'ASC' : 'DESC';
-    const q = `SELECT ${cols} FROM ${table} WHERE id > $1 AND id < $2 AND ($3::text IS NULL OR room = $3) ORDER BY id ${dir} LIMIT $4`;
-    const { rows } = await pool.query(q, [afterId, beforeId > 0 ? beforeId : Number.MAX_SAFE_INTEGER, room, Math.min(Math.max(1, limit), 1000)]);
+    // Фильтр смены — отдельным условием, чтобы планировщик брал индекс (room, id DESC)
+    const byRoom = room != null;
+    const q = `SELECT ${cols} FROM ${table} WHERE ${byRoom ? 'room = $4 AND ' : ''}id > $1 AND id < $2 ORDER BY id ${afterId > 0 ? 'ASC' : 'DESC'} LIMIT $3`;
+    const args = [afterId, beforeId > 0 ? beforeId : Number.MAX_SAFE_INTEGER, Math.min(Math.max(1, limit), 1000)];
+    const { rows } = await pool.query(q, byRoom ? [...args, room] : args);
     return afterId > 0 ? rows.reverse() : rows;
   };
 
@@ -179,7 +181,9 @@ export async function openPgStore(connectionString, { log } = {}) {
       let rows;
       if (taskId) {
         await writeQueue;
-        ({ rows } = await pool.query(`SELECT ${cols} FROM decisions WHERE task_id = $1 AND ($2::text IS NULL OR room = $2) ORDER BY id`, [taskId, room]));
+        ({ rows } = room != null
+          ? await pool.query(`SELECT ${cols} FROM decisions WHERE task_id = $1 AND room = $2 ORDER BY id`, [taskId, room])
+          : await pool.query(`SELECT ${cols} FROM decisions WHERE task_id = $1 ORDER BY id`, [taskId]));
       } else rows = await page(cols, 'decisions', { ...q, room });
       return rows.map(r => ({ ...r, id: Number(r.id), ts: Number(r.ts), data: typeof r.data === 'string' ? JSON.parse(r.data) : r.data }));
     },
