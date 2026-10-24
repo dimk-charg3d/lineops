@@ -17,7 +17,7 @@ const desk = [{ bearer: [] }];
 const DESK_401 = err('Нет токена диспетчерской или он просрочен', ['unauthorized']);
 const BAD_QUERY = err('Неверный параметр', ['bad_query']);
 
-const journalParams = [{ $ref: '#/components/parameters/limit' }, { $ref: '#/components/parameters/after' }];
+const journalParams = [{ $ref: '#/components/parameters/limit' }, { $ref: '#/components/parameters/after' }, { $ref: '#/components/parameters/before' }];
 
 export const openapiSpec = {
   openapi: '3.0.3',
@@ -182,7 +182,8 @@ export const openapiSpec = {
     headers: { RequestId: { description: 'Идентификатор запроса — тот же, что в журнале работы сервера', schema: { type: 'string', example: '3f9a1c2b7d4e8f60' } } },
     parameters: {
       limit: { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 1000, default: 100 } },
-      after: { name: 'after', in: 'query', schema: { type: 'integer', minimum: 0, default: 0 }, description: 'Только записи с id больше этого — для дозагрузки' }
+      after: { name: 'after', in: 'query', schema: { type: 'integer', minimum: 0, default: 0 }, description: 'Дозагрузка: следующие `limit` записей с id больше этого, без пропусков. Продолжать с наибольшим id из ответа' },
+      before: { name: 'before', in: 'query', schema: { type: 'integer', minimum: 0 }, description: 'Листание назад: предыдущие `limit` записей с id меньше этого' }
     },
     schemas: {
       Error: {

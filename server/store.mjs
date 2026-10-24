@@ -100,18 +100,29 @@ export function openStore(path = ':memory:') {
     'INSERT INTO users (login, pass_hash, role) VALUES (?, ?, ?) ON CONFLICT(login) DO UPDATE SET pass_hash = excluded.pass_hash, role = excluded.role'
   );
   const hasUser = db.prepare('SELECT 1 FROM users WHERE login = ?');
+  /**
+   * Страница журнала, новые первыми:
+   *   без after/before — последние limit записей;
+   *   after  — следующие limit записей после after (дозагрузка без пропусков);
+   *   before — предыдущие limit записей до before (листание назад).
+   */
+  const pager = (cols, table) => {
+    const where = `FROM ${table} WHERE id > ? AND id < ? AND (? IS NULL OR room = ?)`;
+    const newest = db.prepare(`SELECT ${cols} ${where} ORDER BY id DESC LIMIT ?`);
+    const forward = db.prepare(`SELECT ${cols} ${where} ORDER BY id ASC LIMIT ?`);
+    return ({ limit = 100, afterId = 0, beforeId = 0, room = null }) => {
+      const args = [afterId, beforeId > 0 ? beforeId : Number.MAX_SAFE_INTEGER, room, room, Math.min(Math.max(1, limit), 1000)];
+      return afterId > 0 ? forward.all(...args).reverse() : newest.all(...args);
+    };
+  };
   const insertEvent = db.prepare('INSERT INTO events (ts, actor, type, data, room) VALUES (?, ?, ?, ?, ?)');
-  const selectEvents = db.prepare(
-    'SELECT id, ts, actor, type, data, room FROM events WHERE id > ? AND (? IS NULL OR room = ?) ORDER BY id DESC LIMIT ?'
-  );
+  const selectEvents = pager('id, ts, actor, type, data, room', 'events');
   const insertCommand = db.prepare('INSERT INTO commands (ts, sim_sec, actor, role, type, payload, room) VALUES (?, ?, ?, ?, ?, ?, ?)');
-  const selectCommands = db.prepare('SELECT id, ts, sim_sec AS simSec, actor, role, type, payload, room FROM commands WHERE id > ? AND (? IS NULL OR room = ?) ORDER BY id DESC LIMIT ?');
+  const selectCommands = pager('id, ts, sim_sec AS simSec, actor, role, type, payload, room', 'commands');
   const insertDecision = db.prepare(
     'INSERT INTO decisions (ts, sim_sec, task_id, stand, priority, eta_min, intuitive_eta_min, audit_ok, data, room) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
   );
-  const selectDecisions = db.prepare(
-    'SELECT id, ts, sim_sec AS simSec, task_id AS taskId, stand, priority, eta_min AS etaMin, intuitive_eta_min AS intuitiveEtaMin, audit_ok AS auditOk, data FROM decisions WHERE id > ? AND (? IS NULL OR room = ?) ORDER BY id DESC LIMIT ?'
-  );
+  const selectDecisions = pager('id, ts, sim_sec AS simSec, task_id AS taskId, stand, priority, eta_min AS etaMin, intuitive_eta_min AS intuitiveEtaMin, audit_ok AS auditOk, data', 'decisions');
   const selectDecisionsByTask = db.prepare(
     'SELECT id, ts, sim_sec AS simSec, task_id AS taskId, stand, priority, eta_min AS etaMin, intuitive_eta_min AS intuitiveEtaMin, audit_ok AS auditOk, data FROM decisions WHERE task_id = ? AND (? IS NULL OR room = ?) ORDER BY id'
   );
@@ -142,21 +153,19 @@ export function openStore(path = ':memory:') {
     hasUser: login => !!hasUser.get(login),
     putUser: (login, passHash, role) => { putUser.run(login, passHash, role); },
     addEvent: (ts, actor, type, data = {}, room = null) => { insertEvent.run(ts, actor, type, JSON.stringify(data), room); },
-    /** Последние события, новые первыми; room — только этой смены */
-    listEvents: ({ limit = 100, afterId = 0, room = null } = {}) =>
-      selectEvents.all(afterId, room, room, Math.min(Math.max(1, limit), 1000)).map(r => ({ ...r, data: JSON.parse(r.data) })),
+    /** События, новые первыми (страницы — см. pager); room — только этой смены */
+    listEvents: (q = {}) => selectEvents(q).map(r => ({ ...r, data: JSON.parse(r.data) })),
     addCommand: (ts, simSec, actor, role, type, payload, room = null) => {
       insertCommand.run(ts, simSec, actor, role, type, JSON.stringify(payload ?? {}), room);
     },
-    /** Последние команды, новые первыми */
-    listCommands: ({ limit = 100, afterId = 0, room = null } = {}) =>
-      selectCommands.all(afterId, room, room, Math.min(Math.max(1, limit), 1000)).map(r => ({ ...r, payload: JSON.parse(r.payload) })),
+    /** Команды, новые первыми */
+    listCommands: (q = {}) => selectCommands(q).map(r => ({ ...r, payload: JSON.parse(r.payload) })),
     addDecision: (ts, simSec, d, room = null) => {
       insertDecision.run(ts, simSec, d.taskId, d.stand ?? null, d.priority ?? null, d.etaMin ?? null,
         d.intuitiveEtaMin ?? null, d.auditOk == null ? null : d.auditOk ? 1 : 0, JSON.stringify(d.data ?? {}), room);
     },
-    listDecisions: ({ limit = 100, afterId = 0, taskId, room = null } = {}) => {
-      const rows = taskId ? selectDecisionsByTask.all(taskId, room, room) : selectDecisions.all(afterId, room, room, Math.min(Math.max(1, limit), 1000));
+    listDecisions: ({ taskId, room = null, ...q } = {}) => {
+      const rows = taskId ? selectDecisionsByTask.all(taskId, room, room) : selectDecisions({ ...q, room });
       return rows.map(r => ({ ...r, auditOk: r.auditOk == null ? null : !!r.auditOk, data: JSON.parse(r.data) }));
     },
     /** Снимок смены; хранятся только последние keep штук на смену */
