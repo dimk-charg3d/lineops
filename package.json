@@ -15,7 +15,8 @@
     "dev:server": "npm run build:engine && node --watch server/index.mjs",
     "build:engine": "vite build --config vite.engine.config.ts",
     "build:offline": "node scripts/offline/build-offline.mjs",
-    "build:apk": "node scripts/apk/build-apk.mjs"
+    "build:apk": "node scripts/apk/build-apk.mjs",
+    "docs:openapi": "node server/tools/write-openapi.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.344.0",

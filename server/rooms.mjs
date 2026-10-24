@@ -14,6 +14,7 @@
  */
 import { ShiftHost } from './host.mjs';
 import { newRoomCode } from './ids.mjs';
+import { silentLogger } from './log.mjs';
 
 export const CLOSE_REASON_TEXT = {
   closed_by_desk: 'диспетчер завершил смену',
@@ -27,11 +28,13 @@ export class RoomManager {
    * @param {{
    *   store: any, createEngine: () => any, restoreEngine: (s: any) => any,
    *   now?: () => number, publishMs?: number, snapshotMs?: number,
-   *   maxRooms?: number, idleMs?: number
+   *   maxRooms?: number, idleMs?: number, log?: any, metrics?: any
    * }} opts
    */
-  constructor({ store, createEngine, restoreEngine, now = Date.now, publishMs, snapshotMs, maxRooms = 5, idleMs = 5 * 60_000 }) {
+  constructor({ store, createEngine, restoreEngine, now = Date.now, publishMs, snapshotMs, maxRooms = 5, idleMs = 5 * 60_000, log = silentLogger, metrics }) {
     this.store = store;
+    this.log = log;
+    this.metrics = metrics;
     this.createEngine = createEngine;
     this.restoreEngine = restoreEngine;
     this.now = now;
@@ -50,7 +53,10 @@ export class RoomManager {
   onOpen(fn) { this.openListeners.add(fn); return () => this.openListeners.delete(fn); }
 
   #host(code) {
-    return new ShiftHost({ store: this.store.scope(code), createEngine: this.createEngine, restoreEngine: this.restoreEngine, now: this.now, ...this.hostOpts });
+    return new ShiftHost({
+      store: this.store.scope(code), createEngine: this.createEngine, restoreEngine: this.restoreEngine, now: this.now, ...this.hostOpts,
+      log: this.log.child({ room: code }), metrics: this.metrics
+    });
   }
 
   /** Поднять открытые смены после перезапуска */
@@ -88,6 +94,7 @@ export class RoomManager {
     const room = { code, host: this.#host(code), createdAt: ts, lastDeskAt: ts };
     this.rooms.set(code, room);
     if (this.running) room.host.start();
+    this.log.info('room_opened', { room: code, rooms: this.rooms.size });
     for (const fn of this.openListeners) fn(room);
     return room;
   }
@@ -97,7 +104,7 @@ export class RoomManager {
     const room = this.get(code);
     if (!room) return false;
     for (const fn of this.closeListeners) {
-      try { fn(room, reason); } catch (e) { console.warn('[rooms]', e); }
+      try { fn(room, reason); } catch (e) { this.log.error('room_close_listener_failed', { room: room.code, err: e }); }
     }
     room.host.closeClients(reason);
     for (const t of room.host.timers) clearInterval(t);
@@ -106,6 +113,7 @@ export class RoomManager {
     const ts = this.now();
     this.store.addEvent(ts, 'system', 'room_closed', { reason, simSec: Math.round(room.host.engine.getState().simClockSec) }, room.code);
     this.store.closeRoom(room.code, ts, reason);
+    this.log.info('room_closed', { room: room.code, reason, lifetimeMin: Math.round((ts - room.createdAt) / 60_000) });
     return true;
   }
 
