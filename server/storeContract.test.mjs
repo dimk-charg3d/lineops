@@ -1,16 +1,23 @@
 import { describe, it, expect, afterAll, beforeAll } from 'vitest';
 import { openStore, openPgStore, pageSql } from './store.mjs';
+import { createSealer } from './seal.mjs';
 
 const pgUrl = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
 
+const sealer = createSealer('c'.repeat(64));
 const backends = [
-  { name: 'SQLite (:memory:)', open: async () => openStore(':memory:') }
+  { name: 'SQLite (:memory:)', open: async () => openStore(':memory:') },
+  { name: 'SQLite (:memory:), данные зашифрованы', open: async () => openStore(':memory:', { sealer }) }
 ];
 
 if (pgUrl) {
   backends.push({
     name: `PostgreSQL (${pgUrl.replace(/:[^:@]+@/, ':****@')})`,
     open: async () => openPgStore(pgUrl)
+  });
+  backends.push({
+    name: 'PostgreSQL, данные зашифрованы',
+    open: async () => openPgStore(pgUrl, { sealer })
   });
 }
 

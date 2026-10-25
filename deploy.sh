@@ -52,10 +52,12 @@ SSH_SOCKET="/tmp/lineops_deploy_ssh_mux.$$"
 SSH_OPTS="-o ControlMaster=auto -o ControlPath=${SSH_SOCKET} -o ControlPersist=600"
 export RSYNC_RSH="ssh $SSH_OPTS"
 ASKPASS_DIR=""
+CURL_AUTHFILE=""
 cleanup() {
     ssh -O exit -o ControlPath="${SSH_SOCKET}" "$SERVER" 2>/dev/null || true
     rm -f "${SSH_SOCKET}" 2>/dev/null || true
     [ -n "$ASKPASS_DIR" ] && rm -rf "$ASKPASS_DIR"
+    [ -n "$CURL_AUTHFILE" ] && rm -f "$CURL_AUTHFILE"
     tui_cleanup_logs
 }
 trap cleanup EXIT
@@ -129,6 +131,7 @@ ui_run "каталог и .env" remote "mkdir -p $APP_DIR && cd $APP_DIR && touc
 remote "cd $APP_DIR && [ -f docker-compose.yml ] && ! grep -q 'ghcr.io' docker-compose.yml && cp docker-compose.yml docker-compose.legacy.yml || true"
 ui_rsync_files "docker-compose.yml" "${SERVER}:${APP_DIR}/docker-compose.yml" deploy/docker-compose.prod.yml
 ui_rsync_files "конфиг nginx" "${SERVER}:${APP_DIR}/nginx-lineops.conf" deploy/nginx-lineops.conf
+ui_rsync_files "пределы nginx" "${SERVER}:${APP_DIR}/nginx-lineops-limits.conf" deploy/nginx-lineops-limits.conf
 
 # Конфиг внешнего nginx кладём всегда (неподключённый ни на что не влияет), а
 # перезагружаем nginx, только если сайт его подключает и nginx -t доволен
@@ -136,10 +139,15 @@ ui_run "nginx: snippets/lineops.conf" remote "set -e
     mkdir -p /etc/nginx/snippets
     [ -f /etc/nginx/snippets/lineops.conf ] && cp /etc/nginx/snippets/lineops.conf /tmp/lineops.conf.bak || rm -f /tmp/lineops.conf.bak
     cp $APP_DIR/nginx-lineops.conf /etc/nginx/snippets/lineops.conf
+    # Зона предела частоты объявляется на уровне http: отдельный файл в conf.d
+    mkdir -p /etc/nginx/conf.d
+    [ -f /etc/nginx/conf.d/lineops-limits.conf ] && cp /etc/nginx/conf.d/lineops-limits.conf /tmp/lineops-limits.conf.bak || rm -f /tmp/lineops-limits.conf.bak
+    cp $APP_DIR/nginx-lineops-limits.conf /etc/nginx/conf.d/lineops-limits.conf
     if grep -rqs 'snippets/lineops.conf' /etc/nginx/sites-enabled /etc/nginx/conf.d /etc/nginx/nginx.conf; then
         if nginx -t; then systemctl reload nginx || nginx -s reload
         else
             [ -f /tmp/lineops.conf.bak ] && cp /tmp/lineops.conf.bak /etc/nginx/snippets/lineops.conf
+            if [ -f /tmp/lineops-limits.conf.bak ]; then cp /tmp/lineops-limits.conf.bak /etc/nginx/conf.d/lineops-limits.conf; else rm -f /etc/nginx/conf.d/lineops-limits.conf; fi
             exit 1
         fi
     fi" || ui_warn "nginx -t не прошёл — работающий nginx не перезагружен, контейнеры выкатываются дальше (вывод выше)"
@@ -188,7 +196,14 @@ remote "docker image prune -f >/dev/null 2>&1 || true"
 # ── 4. Проверка снаружи ──────────────────────────────────────────────────────
 ui_step "Проверка"
 HEALTH_URL="${PUBLIC_URL%/}/api/health"
-CURL_AUTH=(); [ -n "${LINEOPS_AUTH:-}" ] && CURL_AUTH=(-u "$LINEOPS_AUTH")
+# Логин:пароль сайта передаётся curl через файл (права 600), а не в аргументах: аргументы видны в списке процессов
+CURL_AUTH=()
+if [ -n "${LINEOPS_AUTH:-}" ]; then
+    CURL_AUTHFILE="$(mktemp)"; chmod 600 "$CURL_AUTHFILE"
+    _auth="${LINEOPS_AUTH//\\/\\\\}"; _auth="${_auth//\"/\\\"}"
+    printf 'user = "%s"\n' "$_auth" > "$CURL_AUTHFILE"
+    CURL_AUTH=(-K "$CURL_AUTHFILE")
+fi
 if ui_health "сайт $PUBLIC_URL" 10 2 curl -fsS "${CURL_AUTH[@]}" -o /dev/null --max-time 10 "$PUBLIC_URL"; then :; else
     ui_die "сайт не отвечает снаружи: $PUBLIC_URL"
 fi

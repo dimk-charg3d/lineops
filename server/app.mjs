@@ -36,6 +36,10 @@ import { openapiSpec, docsPage } from './openapi.mjs';
 import { mergeTimeline, timelineCsv } from './timeline.mjs';
 
 const TOKEN_TTL_SEC = 12 * 3600;
+/** Токен инженера живёт одну смену: телефон теряют и оставляют чаще, чем диспетчерскую */
+const ENGINEER_TOKEN_TTL_SEC = 8 * 3600;
+/** Отозванные токены (выход из смены) хранятся до своего срока: список короткий */
+const REVOKED_META = 'revoked_tokens';
 const AUTH_TIMEOUT_MS = 5000;
 const LOGIN_WINDOW_MS = 60_000;
 const LOGIN_MAX_ATTEMPTS = 10;
@@ -50,6 +54,13 @@ const LOGIN_MAX_ATTEMPTS = 10;
 const WORKERS_LIMIT = { windowMs: 60_000, max: 120 };
 const WORKERS_MISS_LIMIT = { windowMs: 10 * 60_000, max: 30 };
 const MAX_BODY = 4096;
+/**
+ * Смен с одного адреса. Без этого один человек открывает все места (их 5) и держит их
+ * живыми сокетами: остальные получают «мест нет». Три хватает вкладкам одного эксперта;
+ * жюри за общим Wi-Fi делит эти три смены, но у каждого эксперта своя и она закрывается
+ * сама через 5 минут без диспетчерской.
+ */
+const MAX_ROOMS_PER_IP = 3;
 const WS_MAX_PAYLOAD = 2 * 1024 * 1024;
 /**
  * Защита сокета от потока сообщений. Пределы с большим запасом: обычная работа
@@ -81,6 +92,7 @@ export const ERROR_TEXT = {
   login_required: 'Стенд закрыт: войдите под учётной записью',
   invalid_credentials: 'Неверный логин или пароль',
   too_many_attempts: 'Слишком много попыток входа, подождите минуту',
+  too_many_rooms: 'С вашего адреса уже открыто слишком много смен: закройте лишние вкладки или подождите несколько минут',
   too_many_requests: 'Слишком много запросов с вашего адреса, подождите несколько минут',
   room_closed: 'Смена уже закрыта',
   no_free_rooms: 'Все места для смен заняты, попробуйте позже',
@@ -197,7 +209,22 @@ export function createApp({
   const rooms = new RoomManager({ store, createEngine, restoreEngine, now, publishMs, snapshotMs, maxRooms, idleMs, log, metrics });
   rooms.restoreAll();
   const isDeskRole = r => r === ROLES.DISPATCHER || r === ROLES.SHIFT_LEAD;
-  const issue = session => ({ token: signToken(session, tokenSecret, TOKEN_TTL_SEC, now()), ...session });
+  // Отозванные токены: jti → срок токена (секунды). Переживают перезапуск, пока токен не истёк
+  const revoked = new Map();
+  try {
+    for (const [jti, exp] of JSON.parse(store.getMeta(REVOKED_META) || '[]')) if (exp * 1000 > now()) revoked.set(jti, exp);
+  } catch { /* повреждённый список не должен останавливать сервер */ }
+  const saveRevoked = () => {
+    for (const [jti, exp] of revoked) if (exp * 1000 <= now()) revoked.delete(jti);
+    store.setMeta(REVOKED_META, JSON.stringify([...revoked]));
+  };
+  const isRevoked = payload => !!payload?.jti && revoked.has(payload.jti);
+  /** Соединения по токену: отзыв токена закрывает и открытые сокеты */
+  const socketsByJti = new Map();
+  const issue = session => ({
+    token: signToken({ ...session, jti: randomBytes(8).toString('hex') }, tokenSecret, session.role === ROLES.ENGINEER ? ENGINEER_TOKEN_TTL_SEC : TOKEN_TTL_SEC, now()),
+    ...session
+  });
   let wsOpen = 0;
   let metarCache = null;
   let metarInflight = null;
@@ -266,16 +293,33 @@ export function createApp({
   const workersLimit = slidingLimit(WORKERS_LIMIT);
   const workersMisses = slidingLimit(WORKERS_MISS_LIMIT);
 
+  /** Новая смена с учётом предела на адрес; null — мест нет */
+  const roomOwners = new Map();
+  const createRoomFor = ctx => {
+    for (const code of roomOwners.keys()) if (!rooms.get(code)) roomOwners.delete(code);
+    let mine = 0;
+    for (const ip of roomOwners.values()) if (ip === ctx.ip) mine++;
+    if (mine >= MAX_ROOMS_PER_IP) {
+      metrics.inc('lineops_rate_limited_total', 'Запросы сверх предела', { route: 'rooms_per_ip' });
+      throw new HttpError(429, 'too_many_rooms');
+    }
+    const room = rooms.create();
+    if (room) roomOwners.set(room.code, ctx.ip);
+    return room;
+  };
+
   const bearer = req => {
     const h = req.headers.authorization || '';
-    return h.startsWith('Bearer ') ? verifyToken(h.slice(7), tokenSecret, now()) : null;
+    const w = h.startsWith('Bearer ') ? verifyToken(h.slice(7), tokenSecret, now()) : null;
+    return w && !isRevoked(w) ? w : null;
   };
 
   /** Кто вызывает: desk — диспетчерская своей смены, null — без входа */
   const who = (ctx, need) => {
     if (!need) return null;
     const w = bearer(ctx.req);
-    if (!w || !isDeskRole(w.role) || !w.room) throw new HttpError(401, 'unauthorized');
+    // 'token' — любая роль со сменой (выход), 'desk' — только диспетчерская
+    if (!w || !w.room || (need === 'desk' && !isDeskRole(w.role))) throw new HttpError(401, 'unauthorized');
     ctx.actor = w;
     return w;
   };
@@ -343,7 +387,7 @@ export function createApp({
       method: 'POST', path: '/api/rooms', handler: ctx => {
         if (!openStand) throw new HttpError(403, 'login_required');
         if (rateLimited(ctx.ip)) throw new HttpError(429, 'too_many_attempts');
-        const room = rooms.create();
+        const room = createRoomFor(ctx);
         if (!room) throw new HttpError(503, 'no_free_rooms');
         store.addEvent(now(), 'dispatcher', 'login', { role: ROLES.DISPATCHER, open: true, ip: ctx.ip }, room.code);
         metrics.inc('lineops_logins_total', 'Попытки входа', { result: 'ok' });
@@ -360,6 +404,20 @@ export function createApp({
     },
 
     {
+      method: 'POST', path: '/api/logout', auth: 'token', handler: (ctx, w) => {
+        // Выход отзывает токен на сервере: украденный или забытый на чужом телефоне токен перестаёт работать
+        if (w.jti) {
+          revoked.set(w.jti, w.exp);
+          saveRevoked();
+          for (const close of socketsByJti.get(w.jti) ?? []) close();
+          socketsByJti.delete(w.jti);
+          store.addEvent(now(), w.login, 'logout', { role: w.role }, w.room);
+        }
+        return { ok: true };
+      }
+    },
+
+    {
       method: 'POST', path: '/api/login', handler: async ctx => {
         if (rateLimited(ctx.ip)) throw new HttpError(429, 'too_many_attempts');
         const body = await readJson(ctx.req);
@@ -371,7 +429,7 @@ export function createApp({
           // Открытый стенд: учётные записи диспетчерской — без пароля
           if (!((openStand && password === '') || verifyPassword(password, user.passHash))) loginFailed(ctx, login, 'password');
           // В свою смену; без кода — новая
-          const room = rooms.get(body.room) ?? (body.room ? null : rooms.create());
+          const room = rooms.get(body.room) ?? (body.room ? null : createRoomFor(ctx));
           if (!room) throw new HttpError(body.room ? 410 : 503, body.room ? 'room_closed' : 'no_free_rooms');
           session = { role: user.role, login, room: room.code };
         } else {
@@ -572,7 +630,7 @@ export function createApp({
       try { msg = JSON.parse(raw.toString()); } catch { clog.debug('ws_bad_json'); return; }
       if (!client) {
         const w = msg?.t === 'auth' ? verifyToken(msg.token, tokenSecret, now()) : null;
-        if (!w) { close(4003, 'unauthorized'); return; }
+        if (!w || isRevoked(w)) { close(4003, 'unauthorized'); return; }
         clearTimeout(authTimer);
         const room = rooms.get(w.room);
         clog = clog.child({ actor: w.login, role: w.role, room: w.room });
@@ -584,6 +642,12 @@ export function createApp({
         }
         hub = room.host;
         client = { role: w.role, login: w.login, workerId: w.workerId ?? null, send, kick: () => close(4410, 'room_closed') };
+        if (w.jti) {
+          if (!socketsByJti.has(w.jti)) socketsByJti.set(w.jti, new Set());
+          const closeMe = () => close(4003, 'token_revoked');
+          socketsByJti.get(w.jti).add(closeMe);
+          ws.once('close', () => socketsByJti.get(w.jti)?.delete(closeMe));
+        }
         if (client.role === ROLES.ENGINEER && !hub.hasWorker(client.workerId)) {
           // Смену пересобрали: такого сотрудника больше нет
           close(4004, 'unknown_worker');

@@ -19,10 +19,11 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
+import { createSealer } from './seal.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-export async function openPgStore(connectionString, { log } = {}) {
+export async function openPgStore(connectionString, { log, sealer = createSealer(null) } = {}) {
   const pool = new pg.Pool({
     connectionString,
     max: 10,
@@ -78,7 +79,7 @@ export async function openPgStore(connectionString, { log } = {}) {
   }
 
   const { rows: metaRows } = await pool.query('SELECT key, value FROM meta');
-  for (const m of metaRows) metaCache.set(m.key, m.value);
+  for (const m of metaRows) metaCache.set(m.key, sealer.open(m.value, 'meta.value'));
 
   const { rows: links } = await pool.query('SELECT chat_id, kind, worker_id, title, linked_at, room FROM tg_links');
   for (const l of links) {
@@ -86,7 +87,7 @@ export async function openPgStore(connectionString, { log } = {}) {
       chatId: Number(l.chat_id),
       kind: l.kind,
       workerId: l.worker_id,
-      title: l.title,
+      title: l.title == null ? null : sealer.open(l.title, 'tg_links.title'),
       linkedAt: Number(l.linked_at),
       room: l.room
     });
@@ -110,7 +111,7 @@ export async function openPgStore(connectionString, { log } = {}) {
       id: Number(s.id),
       ts: Number(s.ts),
       simSec: Number(s.sim_sec),
-      snapshot: typeof s.data === 'string' ? JSON.parse(s.data) : s.data
+      snapshot: sealer.openJson(s.data, 'snapshots.data')
     });
   }
 
@@ -151,29 +152,29 @@ export async function openPgStore(connectionString, { log } = {}) {
     addEvent: (ts, actor, type, data = {}, room = null) => {
       enqueue(() => pool.query(
         'INSERT INTO events (ts, actor, type, data, room) VALUES ($1, $2, $3, $4, $5)',
-        [ts, actor, type, JSON.stringify(data), room]
+        [ts, actor, type, sealer.pgJson(sealer.sealJson(data, 'events.data')), room]
       ));
     },
     listEvents: async (q = {}) => {
       const rows = await page('id, ts, actor, type, data, room', 'events', q);
-      return rows.map(r => ({ ...r, id: Number(r.id), ts: Number(r.ts), data: typeof r.data === 'string' ? JSON.parse(r.data) : r.data }));
+      return rows.map(r => ({ ...r, id: Number(r.id), ts: Number(r.ts), data: sealer.openJson(r.data, 'events.data') }));
     },
 
     addCommand: (ts, simSec, actor, role, type, payload, room = null) => {
       enqueue(() => pool.query(
         'INSERT INTO commands (ts, sim_sec, actor, role, type, payload, room) VALUES ($1, $2, $3, $4, $5, $6, $7)',
-        [ts, simSec, actor, role, type, JSON.stringify(payload ?? {}), room]
+        [ts, simSec, actor, role, type, sealer.pgJson(sealer.sealJson(payload ?? {}, 'commands.payload')), room]
       ));
     },
     listCommands: async (q = {}) => {
       const rows = await page('id, ts, sim_sec AS "simSec", actor, role, type, payload, room', 'commands', q);
-      return rows.map(r => ({ ...r, id: Number(r.id), ts: Number(r.ts), payload: typeof r.payload === 'string' ? JSON.parse(r.payload) : r.payload }));
+      return rows.map(r => ({ ...r, id: Number(r.id), ts: Number(r.ts), payload: sealer.openJson(r.payload, 'commands.payload') }));
     },
 
     addDecision: (ts, simSec, d, room = null) => {
       enqueue(() => pool.query(
         'INSERT INTO decisions (ts, sim_sec, task_id, stand, priority, eta_min, intuitive_eta_min, audit_ok, data, room) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)',
-        [ts, simSec, d.taskId, d.stand ?? null, d.priority ?? null, d.etaMin ?? null, d.intuitiveEtaMin ?? null, d.auditOk == null ? null : !!d.auditOk, JSON.stringify(d.data ?? {}), room]
+        [ts, simSec, d.taskId, d.stand ?? null, d.priority ?? null, d.etaMin ?? null, d.intuitiveEtaMin ?? null, d.auditOk == null ? null : !!d.auditOk, sealer.pgJson(sealer.sealJson(d.data ?? {}, 'decisions.data')), room]
       ));
     },
     listDecisions: async ({ taskId, room = null, ...q } = {}) => {
@@ -185,7 +186,7 @@ export async function openPgStore(connectionString, { log } = {}) {
           ? await pool.query(`SELECT ${cols} FROM decisions WHERE task_id = $1 AND room = $2 ORDER BY id`, [taskId, room])
           : await pool.query(`SELECT ${cols} FROM decisions WHERE task_id = $1 ORDER BY id`, [taskId]));
       } else rows = await page(cols, 'decisions', { ...q, room });
-      return rows.map(r => ({ ...r, id: Number(r.id), ts: Number(r.ts), data: typeof r.data === 'string' ? JSON.parse(r.data) : r.data }));
+      return rows.map(r => ({ ...r, id: Number(r.id), ts: Number(r.ts), data: sealer.openJson(r.data, 'decisions.data') }));
     },
 
     // Синхронный возврат снимка для ShiftHost и моментальное обновление кэша
@@ -196,7 +197,7 @@ export async function openPgStore(connectionString, { log } = {}) {
       enqueue(async () => {
         const { rows } = await pool.query(
           'INSERT INTO snapshots (ts, sim_sec, data, room) VALUES ($1, $2, $3, $4) RETURNING id',
-          [ts, simSec, JSON.stringify(snapshot), room]
+          [ts, simSec, sealer.pgJson(sealer.sealJson(snapshot, 'snapshots.data')), room]
         );
         if (rows[0]) snapObj.id = Number(rows[0].id);
         await pool.query(
@@ -250,7 +251,8 @@ export async function openPgStore(connectionString, { log } = {}) {
       if (metaCache.has(key)) return metaCache.get(key);
       const val = String(factory());
       metaCache.set(key, val);
-      enqueue(() => pool.query('INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING', [key, val]));
+      const stored = sealer.seal(val, 'meta.value');
+      enqueue(() => pool.query('INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING', [key, stored]));
       return val;
     },
     getMeta: key => metaCache.get(key) ?? null,
@@ -261,7 +263,8 @@ export async function openPgStore(connectionString, { log } = {}) {
       } else {
         const str = String(value);
         metaCache.set(key, str);
-        enqueue(() => pool.query('INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = $2', [key, str]));
+        const stored = sealer.seal(str, 'meta.value');
+        enqueue(() => pool.query('INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = $2', [key, stored]));
       }
     },
 
@@ -271,7 +274,7 @@ export async function openPgStore(connectionString, { log } = {}) {
       tgLinksCache.set(String(chatId), obj);
       enqueue(() => pool.query(
         'INSERT INTO tg_links (chat_id, kind, worker_id, title, linked_at, room) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (chat_id) DO UPDATE SET kind = $2, worker_id = $3, title = $4, linked_at = $5, room = $6',
-        [chatId, kind, workerId ?? null, title ?? null, ts, room]
+        [chatId, kind, workerId ?? null, title == null ? null : sealer.seal(title, 'tg_links.title'), ts, room]
       ));
     },
     tgUnlink: chatId => {
@@ -302,7 +305,8 @@ export async function openPgStore(connectionString, { log } = {}) {
       if (metaCache.has('token_secret')) return metaCache.get('token_secret');
       const s = randomBytes(32).toString('hex');
       metaCache.set('token_secret', s);
-      enqueue(() => pool.query('INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING', ['token_secret', s]));
+      const stored = sealer.seal(s, 'meta.value');
+      enqueue(() => pool.query('INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING', ['token_secret', stored]));
       return s;
     },
 

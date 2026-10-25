@@ -17,7 +17,8 @@
 import { mkdirSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { dirname } from 'node:path';
-import { hashPassword } from './auth.mjs';
+import { hashPassword, verifyPassword } from './auth.mjs';
+import { createSealer } from './seal.mjs';
 import { existsSync } from 'node:fs';
 import { createApp } from './app.mjs';
 import { openStore } from './store.mjs';
@@ -43,15 +44,19 @@ const port = Number(process.env.LINEOPS_PORT) || 8787;
 const dbPath = process.env.LINEOPS_DB || './data/lineops.db';
 const databaseUrl = process.env.DATABASE_URL || process.env.LINEOPS_DATABASE_URL;
 
+// Шифрование данных в базе: ключ в LINEOPS_DATA_KEY (seal.mjs). Без него данные хранятся открыто
+const sealer = createSealer(process.env.LINEOPS_DATA_KEY);
+if (production && !sealer.enabled) log.warn('LINEOPS_DATA_KEY не задан: снимки смен, журналы, имена и секреты лежат в базе открытым текстом');
+
 let store;
 if (databaseUrl) {
   const { openPgStore } = await import('./pgStore.mjs');
-  store = await openPgStore(databaseUrl, { log: log.child({ mod: 'pg' }) });
-  log.info('store_ready', { kind: 'postgres' });
+  store = await openPgStore(databaseUrl, { log: log.child({ mod: 'pg' }), sealer });
+  log.info('store_ready', { kind: 'postgres', encrypted: sealer.enabled });
 } else {
   if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
-  store = openStore(dbPath);
-  log.info('store_ready', { kind: 'sqlite', path: dbPath });
+  store = openStore(dbPath, { sealer });
+  log.info('store_ready', { kind: 'sqlite', path: dbPath, encrypted: sealer.enabled });
 }
 
 const randomSecret = () => randomBytes(9).toString('base64url');
@@ -121,7 +126,9 @@ log.info('listening', { port: bound, openStand, rooms: app.rooms.list().length, 
 let stopBot = null;
 if (process.env.LINEOPS_TELEGRAM_TOKEN) {
   const { startTelegramBot } = await import('./botMain.mjs');
-  stopBot = await startTelegramBot({ token: process.env.LINEOPS_TELEGRAM_TOKEN, rooms: app.rooms, store, lib: engineLib, openStand, log: log.child({ mod: 'bot' }) })
+  stopBot = await startTelegramBot({ token: process.env.LINEOPS_TELEGRAM_TOKEN, rooms: app.rooms, store, lib: engineLib, openStand, log: log.child({ mod: 'bot' }),
+    // Вне тестового стенда вход в бота требует PIN инженеров и пароль начальника смены, как на сайте
+    auth: { engineerPin: pin, checkLead: password => { const u = store.getUser('chief'); return !!u && verifyPassword(password, u.passHash); } } })
     .catch(e => { log.warn('bot_not_started', { err: e }); return null; });
 }
 

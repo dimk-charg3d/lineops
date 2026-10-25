@@ -106,6 +106,15 @@ export async function createRoom(base?: string): Promise<RoomResult> {
   }
 }
 
+/** Выход: сервер отзывает токен и закрывает его сокеты. Без сети выход всё равно проходит на клиенте, токен истечёт сам */
+export async function logoutRemote(session: Session, base?: string): Promise<void> {
+  try {
+    await fetch(apiUrl('api/logout', base), { method: 'POST', headers: { authorization: `Bearer ${session.token}` }, keepalive: true });
+  } catch {
+    /* сервера нет: токен истечёт сам */
+  }
+}
+
 /** Завершить свою смену: сервер подведёт итоги и отвяжет всех в боте */
 export async function closeRoom(session: Session, base?: string): Promise<boolean> {
   try {

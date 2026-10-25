@@ -175,7 +175,16 @@ public class MainActivity extends Activity {
         public void onReceivedHttpAuthRequest(WebView view, HttpAuthHandler handler, String host, String realm) {
             SharedPreferences p = getSharedPreferences("lineops", Context.MODE_PRIVATE);
             String user = p.getString("authUser", null);
-            String pass = p.getString("authPass", null);
+            String pass = Vault.open(p.getString("authPassEnc", null));
+            // Пароль, сохранённый прежней версией открытым текстом: перекладываем в шифрованный вид и стираем
+            String legacy = p.getString("authPass", null);
+            if (pass == null && legacy != null) {
+                pass = legacy;
+                String enc = Vault.seal(legacy);
+                SharedPreferences.Editor ed = p.edit().remove("authPass");
+                if (enc != null) ed.putString("authPassEnc", enc);
+                ed.apply();
+            }
             long now = System.currentTimeMillis();
             if (now - authAttemptsAt > 15_000) authAttempts = 0;
             if (user != null && pass != null && authAttempts < AUTH_RETRIES && authDialog == null) {
@@ -213,7 +222,11 @@ public class MainActivity extends Activity {
                 .setPositiveButton("Войти", (d, w) -> {
                     String u = user.getText().toString().trim();
                     String pw = pass.getText().toString();
-                    getSharedPreferences("lineops", Context.MODE_PRIVATE).edit().putString("authUser", u).putString("authPass", pw).apply();
+                    // Пароль хранится только зашифрованным; не удалось зашифровать — не сохраняем, спросим снова
+                    String enc = Vault.seal(pw);
+                    SharedPreferences.Editor ed = getSharedPreferences("lineops", Context.MODE_PRIVATE).edit().putString("authUser", u).remove("authPass");
+                    if (enc != null) ed.putString("authPassEnc", enc); else ed.remove("authPassEnc");
+                    ed.apply();
                     authAttempts = 1;
                     authAttemptsAt = System.currentTimeMillis();
                     authDialog = null;

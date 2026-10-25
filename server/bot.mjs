@@ -13,6 +13,8 @@
  * смены — QR из меню «Ещё» (K7Q2_LEAD) или код смены. На тестовом стенде
  * /lead при единственной смене входит сразу, вне стенда код нужен всегда.
  * Неверные попытки входа ограничены: перебор кодов смены непрактичен.
+ * Вне тестового стенда одного ID или кода мало: инженер вводит PIN смены, начальник
+ * смены пароль своей учётной записи (как на сайте). Без настроенных паролей вход закрыт.
  * Смена закрылась — всем её чатам итог смены, кнопки убираются, привязки
  * стираются; ID закрытой смены больше не работают. Пересобрали смену и
  * человека в ней нет — его привязка тоже снимается.
@@ -33,6 +35,7 @@
  * ============================================================================
  */
 import { ROLES } from './host.mjs';
+import { safeEqual } from './auth.mjs';
 import { externalWorkerId, parseShiftId, isRoomCode } from './ids.mjs';
 import { CLOSE_REASON_TEXT } from './rooms.mjs';
 
@@ -86,6 +89,8 @@ const LEAD_SCAN_MS = 1_000;
 /** Неверные попытки входа: столько за окно, дальше вход закрыт до конца окна */
 const LOGIN_MISS_MAX = 5;
 const LOGIN_MISS_WINDOW_MS = 10 * 60_000;
+/** Сколько бот ждёт PIN или пароль после кода */
+const PENDING_MS = 5 * 60_000;
 
 const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const stand = label => String(label || '').replace(/^Стоянка\s*/i, '');
@@ -107,11 +112,12 @@ export class LineOpsBot {
    *   stickers?: { get: (key: string) => string | null },
    *   botUsername?: string,
    *   openStand?: boolean,
+   *   auth?: { engineerPin: string, checkLead: (password: string) => boolean },
    *   now?: () => number,
    *   log?: (...a: any[]) => void
    * }} deps
    */
-  constructor({ rooms, store, api, lib, renderPng, stickers, botUsername = 'lineops_bot', openStand = true, now = Date.now, log = (...a) => console.warn('[bot]', ...a) }) {
+  constructor({ rooms, store, api, lib, renderPng, stickers, botUsername = 'lineops_bot', openStand = true, auth = null, now = Date.now, log = (...a) => console.warn('[bot]', ...a) }) {
     this.rooms = rooms;
     // Всё, что бот отправил, запоминается: при выходе из смены чат очищается
     const raw = api;
@@ -132,6 +138,12 @@ export class LineOpsBot {
     this.botUsername = botUsername;
     /** Тестовый стенд: вход по фамилии и /lead без кода при единственной смене */
     this.openStand = openStand;
+    /** Пароли для входа вне стенда: PIN инженеров и проверка пароля начальника смены */
+    this.auth = auth;
+    /** chatId → вход, ждущий PIN или пароль */
+    this.pending = new Map();
+    /** chatId → номер последнего входящего сообщения (чтобы удалить присланный пароль) */
+    this.lastIncoming = new Map();
     /** chatId → { count, since } — неверные попытки входа */
     this.loginMisses = new Map();
     this.now = now;
@@ -351,6 +363,7 @@ export class LineOpsBot {
     const chatId = m.chat.id;
     const text = m.text.trim();
     this.store.tgTrack(chatId, m.message_id);
+    this.lastIncoming.set(chatId, m.message_id);
     const chat = this.chats.get(chatId);
 
     if (text.startsWith('/start')) {
@@ -400,6 +413,10 @@ export class LineOpsBot {
       return this.#enqueue(chatId, () => this.#send(chatId,
         `Слишком много неверных попыток входа. Попробуйте через ${Math.ceil(blocked / 60_000)} мин — или отсканируйте QR-код в диспетчерской.`));
     }
+    // PIN или пароль после кода смены (вне стенда); новый ID или код отменяет ожидание
+    const pend = this.pending.get(chatId);
+    if (pend && this.now() - pend.at < PENDING_MS && !parseShiftId(q)) return this.#credential(chatId, pend, q, from);
+    this.pending.delete(chatId);
     // Неверная попытка: учитывается, отказ уходит в чат
     const miss = text => {
       this.#loginMiss(chatId);
@@ -420,7 +437,7 @@ export class LineOpsBot {
     if (this.leadWaiting?.has(chatId) && isRoomCode(q)) {
       this.leadWaiting.delete(chatId);
       const room = this.rooms.get(q);
-      return room ? this.#bindLead(chatId, room, title) : closed(q.toUpperCase());
+      return room ? this.#gate(chatId, 'LEAD', room, null, title) : closed(q.toUpperCase());
     }
 
     // ID смены: K7Q2-B1-07, K7Q2_B1-07 (из QR), K7Q2_LEAD
@@ -428,10 +445,10 @@ export class LineOpsBot {
     if (parsed) {
       const room = this.rooms.get(parsed.room);
       if (!room) return closed(parsed.room);
-      if (parsed.lead) return this.#bindLead(chatId, room, title);
+      if (parsed.lead) return this.#gate(chatId, 'LEAD', room, null, title);
       const w = room.host.engine.getState().workers.find(x => x.id === parsed.workerId);
       if (!w) return miss(`В смене ${room.code} нет сотрудника ${esc(q.toUpperCase())}.`);
-      return this.#bindWorker(chatId, room, w);
+      return this.#gate(chatId, 'WORKER', room, w, title);
     }
 
     // Фамилия: только на тестовом стенде, ищется во всех открытых сменах
@@ -458,6 +475,39 @@ export class LineOpsBot {
       }));
     }
     return miss(`Не нашёл «${esc(q)}». Пришлите ID из карточки сотрудника (например <code>K7Q2-B1-07</code>) или отсканируйте QR-код.`);
+  }
+
+  /**
+   * Вход по коду смены. На тестовом стенде сразу; вне его бот просит PIN инженеров
+   * или пароль начальника смены: код виден на экране диспетчерской и в QR, его одного мало.
+   */
+  #gate(chatId, kind, room, w, title) {
+    if (this.openStand) return kind === 'LEAD' ? this.#bindLead(chatId, room, title) : this.#bindWorker(chatId, room, w);
+    if (!this.auth) {
+      return this.#enqueue(chatId, () => this.#send(chatId, 'Вход в бота закрыт: на сервере не заданы PIN и пароли. Обратитесь к администратору стенда.'));
+    }
+    this.pending.set(chatId, { kind, room: room.code, workerId: w?.id ?? null, title, at: this.now() });
+    return this.#enqueue(chatId, () => this.#send(chatId, kind === 'LEAD'
+      ? `Смена <b>${room.code}</b>, начальник смены. Пришлите пароль учётной записи <code>chief</code>. Сообщение с паролем бот удалит.`
+      : `Смена <b>${room.code}</b>, ${esc(w.name)}. Пришлите PIN инженеров. Сообщение с PIN бот удалит.`));
+  }
+
+  async #credential(chatId, pend, text, from) {
+    // Сообщение с секретом не должно оставаться в чате
+    const del = () => this.api.call('deleteMessage', { chat_id: chatId, message_id: this.lastIncoming?.get(chatId) }).catch(() => {});
+    const ok = pend.kind === 'LEAD' ? this.auth?.checkLead(text) === true : this.auth?.engineerPin != null && safeEqual(text, this.auth.engineerPin);
+    await del();
+    const room = this.rooms.get(pend.room);
+    if (!ok) {
+      this.#loginMiss(chatId);
+      this.store.addEvent(this.now(), `tg:${chatId}`, 'tg_login_failed', { kind: pend.kind }, pend.room);
+      return this.#enqueue(chatId, () => this.#send(chatId, 'Неверный PIN или пароль.'));
+    }
+    this.pending.delete(chatId);
+    if (!room) return this.#enqueue(chatId, () => this.#send(chatId, `Смена <b>${esc(pend.room)}</b> уже закрыта.`));
+    if (pend.kind === 'LEAD') return this.#bindLead(chatId, room, pend.title);
+    const w = room.host.engine.getState().workers.find(x => x.id === pend.workerId);
+    return w ? this.#bindWorker(chatId, room, w) : this.#enqueue(chatId, () => this.#send(chatId, 'Сотрудника уже нет в смене.'));
   }
 
   #bindLead(chatId, room, title) {
