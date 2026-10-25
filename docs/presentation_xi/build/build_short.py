@@ -148,74 +148,73 @@ D.slide('night', 'архитектура', 'из чего сделан LineOps',
 {P(str(TEST_N), 'po', 48, 1500, 845)}{T(1500, 915, 'автотестов', 22, cls='mut')}
 """)
 
-# ================= 02 алгоритм: настоящий прогон ядра на графе SVO =================
-RUN = json.load(open(os.path.join(HERE, 'slide_run.json'), encoding='utf8'))
-G = RUN['graph']; NODE = {n['id']: n for n in G['nodes']}
-TASKS = RUN['tasks']; WK = {w['name']: w for w in RUN['workers']}
-pts = [(p['x'], p['y']) for t in TASKS for k in ('lineops', 'greedy') for p in t[k]['waypoints']] + [(t['x'], t['y']) for t in TASKS]
-X0, X1 = min(p[0] for p in pts) - 5, max(p[0] for p in pts) + 5
-Y0, Y1 = min(p[1] for p in pts) - 4, max(p[1] for p in pts) + 4
-MH = 640; MS = MH / ((Y1 - Y0) * 28); MW = (X1 - X0) * 40 * MS          # пиксель на метр, ширина карты
-def MAP2(L, T_, sol):
-    X = lambda x: L + (x - X0) * 40 * MS; Y = lambda y: T_ + (y - Y0) * 28 * MS
-    o = f'<clipPath id="clip{sol}"><rect x="{L}" y="{T_}" width="{MW:.0f}" height="{MH}"/></clipPath><g clip-path="url(#clip{sol})">'
-    o += f'<rect x="{L}" y="{T_}" width="{MW:.0f}" height="{MH}" fill="rgba(236,236,242,.025)"/>'
-    for b in G['buildings']:
-        p = b['points']
-        if len(p) == 2: o += f'<line x1="{X(p[0]["x"]):.0f}" y1="{Y(p[0]["y"]):.0f}" x2="{X(p[1]["x"]):.0f}" y2="{Y(p[1]["y"]):.0f}" stroke="{FG_N}" stroke-width="{45 * MS * 40 / 40:.0f}" opacity=".07"/>'
-        else: o += '<polygon points="' + ' '.join(f'{X(q["x"]):.0f},{Y(q["y"]):.0f}' for q in p) + f'" fill="{FG_N}" fill-opacity=".08" stroke="{FG_N}" stroke-opacity=".35"/>'
-    for e in G['edges']:
-        a, b = NODE.get(e['from']), NODE.get(e['to'])
-        if not a or not b: continue
-        tun = e['type'] == 'TUNNEL'
-        o += f'<line x1="{X(a["x"]):.0f}" y1="{Y(a["y"]):.0f}" x2="{X(b["x"]):.0f}" y2="{Y(b["y"]):.0f}" stroke="{FG_N}" stroke-width="{2.5 if tun else 1.2}" opacity="{.6 if tun else .3}"{" stroke-dasharray=" + chr(34) + "4 6" + chr(34) if tun else ""}/>'
-    col = ACC if sol == 'lineops' else FG_N
-    for t in TASKS:
-        wp = t[sol]['waypoints']
-        o += f'<polyline points="{" ".join(f"{X(p["x"]):.0f},{Y(p["y"]):.0f}" for p in wp)}" fill="none" stroke="{col}" stroke-width="{6 if sol == "lineops" else 4}" stroke-linejoin="round" stroke-linecap="round"{"" if sol == "lineops" else " stroke-dasharray=" + chr(34) + "10 8" + chr(34)}/>'
-    for n, w in WK.items():
-        if any(t[sol]['name'] == n for t in TASKS):
-            o += f'<circle cx="{X(w["x"]):.0f}" cy="{Y(w["y"]):.0f}" r="11" fill="{col}" stroke="#07080D" stroke-width="3"/>'
-    o += '</g>'
-    lab = ''
-    for t in TASKS:
-        lab += GLYPH(PLANE, int(X(t['x'])) - 20, int(Y(t['y'])) - 20, 40, 'fill', FG_N)
-    for n, w in WK.items():
-        if any(t[sol]['name'] == n for t in TASKS):
-            lab += T(int(X(w['x'])) + 14, int(Y(w['y'])) - 30, n.split()[0], 18, extra=f'color:{col}')
-    return SVG(o) + lab, X, Y
-MAPL = [140, 140 + int(MW) + 40]
-mg, Xg, Yg = MAP2(MAPL[0], 200, 'greedy'); ml, Xl, Yl = MAP2(MAPL[1], 200, 'lineops')
-# подписи вызовов на обеих картах
-def TASKLAB(X, Y, t):
-    k = {'AOG': 'pa', 'URGENT': 'pw', 'ROUTINE': 'po'}[t['priority']]
-    return P(f"{t['priority']} · {t['stand']}", k, 16, int(X(t['x'])) + 22, int(Y(t['y'])) - 12)
-labs = ''.join(TASKLAB(Xg, Yg, t) + TASKLAB(Xl, Yl, t) for t in TASKS)
-# тоннель
-tun = [e for e in G['edges'] if e['type'] == 'TUNNEL']
-if tun:
-    a, b = NODE[tun[0]['from']], NODE[tun[0]['to']]
-    labs += T(int(Xl((a['x'] + b['x']) / 2)) + 10, int(Yl((a['y'] + b['y']) / 2)), '<span class="mut">тоннель</span>', 16)
-# справа: ETA по каждому вызову, жадный против LineOps
-BX, BW = MAPL[1] + int(MW) + 60, 1780
-bars = LABEL(BX, 140, 'время до борта, мин')
-VMAX = max(max(t['greedy']['eta'], t['lineops']['eta']) for t in TASKS) * 1.15
-bw = BW - BX - 70
-for i, t in enumerate(TASKS):
-    y = 200 + i * 150
-    bars += P(t['priority'], {'AOG': 'pa', 'URGENT': 'pw', 'ROUTINE': 'po'}[t['priority']], 20, BX, y) + T(BX + 120, y + 2, f"{t['aircraft'].replace('Airbus ', '').replace('Boeing ', '')}", 18, cls='mut')
-    for j, (sol, c) in enumerate((('greedy', 'rgba(236,236,242,.35)'), ('lineops', ACC))):
-        v = t[sol]['eta']
-        bars += f'<div class="a" style="left:{BX}px;top:{y + 40 + j * 36}px;width:{bw * v / VMAX:.0f}px;height:28px;background:{c}"></div>' + T(BX + int(bw * v / VMAX) + 10, y + 42 + j * 36, ru(v), 20)
-    if t['admitted'] < t['freeOfCategory']:
-        bars += T(BX, y + 116, f"допущен {t['admitted']} из {t['freeOfCategory']} свободных {t['cat']}", 17, cls='mut')
-d_aog = round(TASKS[0]['lineops']['eta'] - TASKS[0]['greedy']['eta'], 1)
-d_urg = round(TASKS[1]['greedy']['eta'] - TASKS[1]['lineops']['eta'], 1)
-bars += f'<div class="a" style="left:{BX}px;top:660px;width:{BW - BX}px;border-top:2px solid {FG_N};padding-top:14px;font-size:24px">итого &nbsp;{P(ru(RUN["sumGreedy"]), "pg", 26)} → {P(ru(RUN["sumLineops"]), "pa", 26)} мин</div>'
-D.slide('night', 'алгоритм', 'настоящий расчёт ядра', mg + ml + labs + bars + f"""
-{T(MAPL[0], 150, P('жадный: по очереди', 'pw', 22), 22)}{T(MAPL[1], 150, P('LineOps: вся очередь сразу', 'pa', 22), 22)}
-{T(140, 862, f'Жадный отдал AOG ближайшему пешеходу — и URGENT ждёт машину через тоннель. LineOps отправил на AOG машину (+{ru(d_aog)} мин, всё равно в норме), а пешеход дошёл до URGENT за {ru(TASKS[1]["lineops"]["eta"])} мин (−{ru(d_urg)}).', 22, extra='width:1640px;line-height:1.4')}
-{T(140, 960, f'computeDispatchPlan · граф SVO из OpenStreetMap · расчёт {ru(RUN["calcMs"])} мс · npx vitest slideData (WRITE_SLIDES=1)', 18, cls='mut')}
+# ================= 02 алгоритм: настоящая матрица назначения =================
+MX_ = json.load(open(os.path.join(HERE, 'slide_matrix.json'), encoding='utf8'))
+MW_ = MX_['workers']; MT_ = MX_['tasks']
+PARTS = read('docs/PARTS.md')
+p_ready = re.search(r'средняя готовность \| \*\*([\d.]+) мин\*\* \| ([\d.]+) мин', PARTS).groups()
+p_sla = re.search(r'В пределах 15 минут \| \*\*(\d+) из (\d+)\*\* \| (\d+) из', PARTS).groups()
+idx = {w['id']: k for k, w in enumerate(MW_)}
+CX0_, CY0_, CW_, CH_ = 420, 300, 66, 88
+sv = ''; hv = ''
+# группы столбцов по категориям
+for cat in ('B1', 'B2', 'A'):
+    ks = [k for k, w in enumerate(MW_) if w['cat'] == cat]
+    x0, x1 = CX0_ + ks[0] * CW_, CX0_ + (ks[-1] + 1) * CW_
+    sv += f'<path d="M{x0 + 4} 212 V202 H{x1 - 4} V212" fill="none" stroke="{FG_N}" stroke-width="2" opacity=".6"/>'
+    hv += CENTER((x0 + x1) // 2, 166, x1 - x0, P(cat, 'pw', 20), 20)
+hv += ''.join(CENTER(CX0_ + k * CW_ + CW_ // 2, 232, CW_, f'<span style="font-size:17px">{w["name"].split()[0][:3]}</span>', 17) for k, w in enumerate(MW_))
+for i, t in enumerate(MT_):
+    y = CY0_ + i * CH_
+    hv += P(t['priority'], {'AOG': 'pa', 'URGENT': 'pw', 'ROUTINE': 'po'}[t['priority']], 18, 140, y + 14) + T(250, y + 14, f'Cat {t["cat"]}', 20)
+    hv += T(140, y + 50, f'<span class="mut">{t["aircraft"].replace("Airbus ", "").replace("Boeing ", "")}</span>', 17)
+    for k, c in enumerate(t['cells']):
+        x = CX0_ + k * CW_; cx, cy = x + CW_ / 2, y + CH_ / 2
+        ours, gr = idx[t['lineops']] == k, idx[t['greedy']] == k
+        if not c['ok']:
+            if c['code'] == 'WRONG_CATEGORY':
+                sv += f'<circle cx="{cx:.0f}" cy="{cy:.0f}" r="2.5" fill="{FG_N}" opacity=".25"/>'
+            else:
+                sv += f'<rect x="{x + 4}" y="{y + 4}" width="{CW_ - 8}" height="{CH_ - 8}" fill="url(#hatch)" stroke="{FG_N}" stroke-opacity=".35"/>'
+                sv += f'<text x="{cx:.0f}" y="{cy + 7:.0f}" text-anchor="middle" font-size="20" fill="{FG_N}" opacity=".7">✕</text>'
+            continue
+        e = c['eta']; tier = c['tier']
+        alpha = .1 if tier == 2 else max(.12, min(.95, 1 - e / 16))
+        fill = ACC if ours else ACC
+        sv += f'<rect x="{x + 4}" y="{y + 4}" width="{CW_ - 8}" height="{CH_ - 8}" fill="{fill}" opacity="{1 if ours else alpha:.2f}"/>'
+        if ours: sv += f'<rect x="{x + 2}" y="{y + 2}" width="{CW_ - 4}" height="{CH_ - 4}" fill="none" stroke="{FG_N}" stroke-width="3"/>'
+        if tier == 1: sv += f'<path d="M{x + CW_ - 20} {y + 4} H{x + CW_ - 4} V{y + 20} Z" fill="{FG_N}" opacity=".8"/>'
+        txt = ru(e if e < 100 else round(e))
+        dark_txt = ours or alpha > .55
+        sv += f'<text x="{cx:.0f}" y="{cy + 8:.0f}" text-anchor="middle" font-size="{22 if len(txt) < 5 else 19}" fill="{INK if dark_txt else FG_N}" opacity="{.45 if tier == 2 and not ours else 1}">{txt}</text>'
+        if gr and not ours: sv += f'<circle cx="{cx:.0f}" cy="{cy:.0f}" r="29" fill="none" stroke="{FG_N}" stroke-width="2.5" stroke-dasharray="6 5"/>'
+defs = f'<defs><pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="8" stroke="{FG_N}" stroke-opacity=".22" stroke-width="3"/></pattern></defs>'
+# выноски-номера на ключевых клетках
+def cell_xy(tid_i, wid): return CX0_ + idx[wid] * CW_ + CW_ - 6, CY0_ + tid_i * CH_ + 6
+ti_a330 = next(i for i, t in enumerate(MT_) if 'A330' in t['aircraft']); ti_aogb2 = next(i for i, t in enumerate(MT_) if t['priority'] == 'AOG' and t['cat'] == 'B2'); ti_a = next(i for i, t in enumerate(MT_) if t['cat'] == 'A')
+for no, (ti, wid) in enumerate(((ti_a330, MT_[ti_a330]['lineops']), (ti_aogb2, MT_[ti_aogb2]['lineops']), (ti_a, MT_[ti_a]['lineops'])), 1):
+    x, y = cell_xy(ti, wid); hv += N(int(x) - 14, int(y) - 22, no)
+wname = {w['id']: w['name'].split()[0] for w in MW_}
+def eta_of(ti, wid): return MT_[ti]['cells'][idx[wid]]['eta']
+a330, aogb2, ta = MT_[ti_a330], MT_[ti_aogb2], MT_[ti_a]
+n_adm = sum(1 for c in a330['cells'] if c['ok'])
+notes = [(1, f'На A330 допущены только {n_adm} B2. Жадный отдал {wname[aogb2["greedy"]]}а вызову AOG, и сюда едет {wname[a330["greedy"]]}: {ru(round(eta_of(ti_a330, a330["greedy"])))} мин.'),
+         (2, f'LineOps берёт на AOG {wname[aogb2["lineops"]]}а ({ru(eta_of(ti_aogb2, aogb2["lineops"]))} мин вместо {ru(eta_of(ti_aogb2, aogb2["greedy"]))}): {wname[a330["lineops"]]} нужнее на A330.'),
+         (3, f'На вызов Cat A идёт техник A ({ru(eta_of(ti_a, ta["lineops"]))} мин), а не B1 ({ru(eta_of(ti_a, ta["greedy"]))}): B1 нужны на своих вызовах.')]
+panel = ''.join(f'<div style="display:flex;gap:14px;margin-bottom:26px"><div class="num" style="position:static;flex:none">{no}</div><div style="font-size:19px;line-height:1.45">{txt}</div></div>' for no, txt in notes)
+legend = (f'<span style="display:inline-flex;align-items:center;gap:8px"><span style="width:26px;height:20px;background:{ACC};display:inline-block"></span>быстрее</span>'
+          f'<span style="display:inline-flex;align-items:center;gap:8px"><span style="width:26px;height:20px;background:{ACC};opacity:.2;display:inline-block"></span>дольше</span>'
+          f'<span style="display:inline-flex;align-items:center;gap:8px"><span style="width:24px;height:20px;border:3px solid {FG_N};background:{ACC};display:inline-block"></span>выбор LineOps</span>'
+          f'<span style="display:inline-flex;align-items:center;gap:8px"><span style="width:22px;height:22px;border:2px dashed {FG_N};border-radius:50%;display:inline-block"></span>выбор жадного</span>'
+          f'<span>✕ нет допуска на тип ВС</span><span>· другая категория</span><span style="display:inline-flex;align-items:center;gap:6px"><svg width="16" height="16"><path d="M0 0 H16 V16 Z" fill="{FG_N}"/></svg>старший допуск</span>')
+D.slide('night', 'алгоритм', 'матрица назначения', SVG(defs + sv) + hv + f"""
+{T(140, 120, '<span class="mut">ETA каждого свободного сотрудника до каждого вызова, мин · настоящий прогон ядра, урезанная смена</span>', 19)}
+<div class="a" style="left:1528px;top:300px;width:256px">{panel}</div>
+<div class="a" style="left:140px;top:842px;width:1640px;display:flex;flex-wrap:wrap;gap:10px 30px;font-size:18px;color:var(--mut)">{legend}</div>
+{T(140, 900, P('жадный', 'pg', 26) + f' &nbsp;{ru(MX_["sumGreedy"])} мин &nbsp; → &nbsp;' + P('LineOps', 'pa', 26) + f' &nbsp;{ru(MX_["sumLineops"])} мин', 30)}
+{T(140, 962, f'<span class="mut">{len(MT_)} × {len(MW_)} · венгерский по всей матрице · {ru(MX_["calcMs"])} мс</span>', 19)}
+<div class="a" style="left:1060px;top:894px;width:720px;padding:14px 20px;border:2px solid rgba(236,236,242,.4);font-size:19px;line-height:1.45">
+{P('этап 2 · деталь', 'pw', 19)} шаттл ЗИП или заход на склад — тоже венгерским по всем вызовам: готовность {ru(p_ready[0])} мин против {ru(p_ready[1])} «всегда через склад»</div>
 """)
 
 # ================= 03 метрики: одна картинка «время от вызова» =================

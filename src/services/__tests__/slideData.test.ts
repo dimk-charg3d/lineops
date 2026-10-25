@@ -9,8 +9,8 @@
  */
 import { describe, it, expect } from 'vitest';
 import { writeFileSync } from 'fs';
-import { computeDispatchPlan } from '../../core/dispatcher';
-import { canServe } from '../../core/qualification';
+import { computeDispatchPlan, candidateTier } from '../../core/dispatcher';
+import { canServe, evaluateWorker } from '../../core/qualification';
 import { SVO_STANDS, SVO_NODES, SVO_EDGES, SVO_BUILDINGS, SVO_FACILITIES } from '../../constants/index';
 import { calculateWorkerToStandEta, findNaiveNearestWorkerOfCategory } from '../dijkstra';
 import { spawnAirfieldShift } from '../shiftSpawner';
@@ -114,5 +114,56 @@ describe('данные слайда «алгоритм»', () => {
       sumLineops: Math.round(b.sumOurs * 10) / 10, sumGreedy: Math.round(b.sumGreedy * 10) / 10
     };
     writeFileSync('docs/presentation_xi/build/slide_run.json', JSON.stringify(data));
+  });
+
+  it('большая матрица: шесть вызовов разных категорий × вся свободная урезанная смена', () => {
+    const origRandom = Math.random;
+    type Big = { seed: number; tasks: OtoTask[]; workers: Worker[]; ours: (string | undefined)[]; g: ReturnType<typeof greedy>; gain: number; ms: number; sumOurs: number; sumGreedy: number };
+    let best: Big | null = null;
+    const plan: [TaskPriority, CategoryCode][] = [['AOG', 'B1'], ['URGENT', 'B2'], ['URGENT', 'B1'], ['ROUTINE', 'A'], ['ROUTINE', 'B1'], ['AOG', 'B2']];
+    try {
+      for (let seed = 1; seed <= (process.env.WRITE_SLIDES ? 400 : 20); seed++) {
+        Math.random = rng(seed * 104729);
+        const r = rng(seed);
+        const workers = spawnAirfieldShift({ b1Count: 8, b2Count: 5, catACount: 3, vehiclesCount: 6, isCustomMode: false, withRatings: true });
+        const tasks = plan.map(([p, c], i) => task(i, SVO_STANDS[Math.floor(r() * SVO_STANDS.length)], c, p));
+        if (new Set(tasks.map(t => t.standId)).size < tasks.length) continue;
+        const t0 = performance.now();
+        const out = computeDispatchPlan({ tasks, workers, standById, calculateEta: eta, findNaiveNearest: naive });
+        const ms = performance.now() - t0;
+        const g = greedy(tasks, workers);
+        const ours = tasks.map(t => out.dispatchedTasks[t.id]?.crew[0]?.workerId);
+        if (ours.some(x => !x) || g.some(x => !x.member)) continue;
+        const sumOurs = tasks.reduce((s, t) => s + out.dispatchedTasks[t.id].crew[0].etaMinutes, 0);
+        const sumGreedy = g.reduce((s, x) => s + x.member!.etaMinutes, 0);
+        // очередь, где LineOps укладывает в норматив все вызовы: разница с жадным видна без экстремальных случаев
+        const aogOk = tasks.every(t => out.dispatchedTasks[t.id].crew[0].etaMinutes <= 15);
+        if (aogOk && (!best || sumGreedy - sumOurs > best.gain)) best = { seed, tasks, workers, ours, g, gain: sumGreedy - sumOurs, ms, sumOurs, sumGreedy };
+      }
+    } finally { Math.random = origRandom; }
+    expect(best).not.toBeNull();
+    expect(best!.sumOurs).toBeLessThanOrEqual(best!.sumGreedy + 1e-9);
+    if (!process.env.WRITE_SLIDES) return;
+    const b = best!;
+    const cols = b.workers.filter(free);
+    const data = {
+      seed: b.seed, calcMs: Math.round(b.ms * 10) / 10,
+      sumLineops: Math.round(b.sumOurs * 10) / 10, sumGreedy: Math.round(b.sumGreedy * 10) / 10,
+      workers: cols.map(w => ({ id: w.id, name: w.name, cat: w.categoryCode, vehicle: w.vehicle })),
+      tasks: b.tasks.map((t, i) => {
+        const stand = standById.get(t.standId)!;
+        return {
+          id: t.id, priority: t.priority, cat: t.categoryCode, stand: stand.label, aircraft: t.aircraftType,
+          lineops: b.ours[i], greedy: b.g.find(x => x.taskId === t.id)!.worker!.id,
+          cells: cols.map(w => {
+            const ev = evaluateWorker(w, { cat: t.categoryCode, aircraftType: t.aircraftType });
+            if (!ev.ok) return { ok: false, code: ev.code };
+            const e = eta(w, stand).etaMinutes;
+            return { ok: true, eta: e, tier: candidateTier(t.categoryCode, w.categoryCode, e, 15) };
+          })
+        };
+      })
+    };
+    writeFileSync('docs/presentation_xi/build/slide_matrix.json', JSON.stringify(data));
   });
 });
