@@ -68,110 +68,111 @@ def VTEXT(x, y, h, html, size=22, extra=''):
     return f'<div class="a" style="left:{x}px;top:{y}px;height:{h}px;writing-mode:vertical-rl;transform:rotate(180deg);text-align:center;font-size:{size}px;{extra}">{html}</div>'
 def LABEL(x, y, t, theme='paper'): return T(x, y, t, 20, cls='mut', extra='letter-spacing:.14em;text-transform:uppercase')
 
-# ================= 01 архитектура: схема линий в стиле московского метро =================
+# ================= 01 архитектура: LineOps как самолёт, чертёж =================
 import math, random
 def CENTER(x, y, w, html, size): return T(x - w // 2, y, f'<div style="width:{w}px;text-align:center">{html}</div>', size)
 _R = [(50, 1), (52.6, 4), (54, 10), (54, 37), (66, 44.5), (66, 41.5), (70, 41.5), (70, 47), (95, 59), (95, 64.5),
       (54, 55), (53.4, 79), (66, 88), (66, 92.5), (52.4, 89.5), (50, 97)]
 PLANE = 'M' + ' L'.join(f'{x:g} {y:g}' for x, y in _R + [(100 - x, y) for x, y in reversed(_R[1:-1])]) + ' Z'
-MC = dict(red='#EF161E', green='#2DBE2C', blue='#0078BE', ring='#894E35', orange='#F58631', purple='#8E479C', mono='#9999CC')
-CX, CY, RR = 960, 540, 230
-N_, E_, S_, W_ = (CX, CY - RR), (CX + RR, CY), (CX, CY + RR), (CX - RR, CY)
-LINES = [  # цвет, номер, ломаная, пунктир
-    ('red', '1', [(200, 200), (850, 200), N_, (CX, CY), S_, (960, 890)], False),
-    ('green', '2', [(200, 420), (610, 420), W_, (CX, CY), E_, (1420, 540), (1540, 420), (1760, 420)], False),
-    ('blue', '3', [(200, 680), (590, 680), W_], False),
-    ('orange', '6', [(1760, 190), (1540, 190), E_], False),
-    ('purple', '7', [S_, (1080, 770), (1180, 870), (1760, 870)], False),
-    ('mono', '', [(CX, CY), (680, 820), (200, 820)], True)]
-m = f'<circle cx="{CX}" cy="{CY}" r="{RR}" fill="none" stroke="{MC["ring"]}" stroke-width="16"/>'
-for col, no, pts, dash in LINES:
-    d = 'M' + ' L'.join(f'{x} {y}' for x, y in pts)
-    m += (f'<path d="{d}" fill="none" stroke="{MC[col]}" stroke-width="10" stroke-dasharray="18 10" stroke-linejoin="round"/>' if dash else
-          f'<path d="{d}" fill="none" stroke="{MC[col]}" stroke-width="14" stroke-linejoin="round" stroke-linecap="round"/>')
-def TICK(x, y, col, vert=False):
-    return (f'<line x1="{x}" y1="{y}" x2="{x}" y2="{y - 20}" stroke="{MC[col]}" stroke-width="7"/>' if not vert else
-            f'<line x1="{x}" y1="{y}" x2="{x + 20}" y2="{y}" stroke="{MC[col]}" stroke-width="7"/>')
-def BADGE(x, y, col, no): return f'<circle cx="{x}" cy="{y}" r="20" fill="{MC[col]}"/><text x="{x}" y="{y + 8}" text-anchor="middle" font-size="22" fill="#fff" font-weight="600">{no}</text>' if no else ''
-# обычные станции — засечки, концевые — номер линии
-m += TICK(480, 200, 'red') + TICK(420, 420, 'green') + TICK(420, 680, 'blue') + TICK(1420, 540, 'green') + TICK(1620, 420, 'green')
-m += TICK(1650, 190, 'orange') + TICK(1340, 870, 'purple') + TICK(1550, 870, 'purple') + TICK(460, 820, 'mono')
-m += BADGE(160, 200, 'red', '1') + BADGE(160, 420, 'green', '2') + BADGE(160, 680, 'blue', '3') + BADGE(1800, 420, 'green', '2') + BADGE(1800, 190, 'orange', '6') + BADGE(1800, 870, 'purple', '7') + BADGE(960, 930, 'red', '1')
-# пересадки — белые кружки с чёрной обводкой
-for x, y in (N_, E_, S_, W_):
-    m += f'<circle cx="{x}" cy="{y}" r="19" fill="#fff" stroke="{INK}" stroke-width="6"/>'
-m += f'<circle cx="{CX}" cy="{CY}" r="34" fill="#fff" stroke="{INK}" stroke-width="8"/><circle cx="{CX}" cy="{CY}" r="12" fill="{INK}"/>'
-def ST(x, y, t, size=24, w=None, right=False, bold=False):
-    st = f'font-weight:{500 if bold else 380};white-space:nowrap' + (f';width:{w}px;text-align:right' if right else '')
-    return T(x, y, t, size, extra=st)
-met = (ST(150, 140, 'Начальник смены', 26, bold=True) + ST(400, 140, 'LineOps Copilot') + ST(985, 236, 'Связь', 26, bold=True) + T(985, 268, 'WebSocket · API', 18, cls='mut')
-       + T(735, 448, '<div style="width:200px;text-align:right;line-height:1.05">Ядро<br>назначения</div>', 30, extra='font-weight:500') + T(985, 566, 'допуск · маршрут<br>· назначение', 18, cls='mut', extra='line-height:1.3')
-       + ST(700, 780, 'Журнал', 26, w=230, right=True, bold=True) + T(700, 812, '<div style="width:230px;text-align:right">каждое решение</div>', 18, cls='mut')
-       + ST(990, 900, 'Разбор смены', 24) + ST(500, 506, 'nginx', 26, w=200, right=True, bold=True)
-       + ST(1210, 556, 'Движок смены', 26, bold=True) + T(1210, 590, 'часы · права', 18, cls='mut')
-       + ST(150, 360, 'Диспетчер', 26, bold=True) + ST(360, 360, 'Карта перрона') + ST(1432, 556, 'Telegram-бот') + ST(1520, 360, 'Вызов на телефон')
-       + ST(1530, 446, 'Инженер: «Принял»', 24, w=230, right=True, bold=True)
-       + ST(150, 620, 'Приложение инженера', 26, bold=True) + T(430, 700, 'PWA · APK', 20, cls='mut')
-       + ST(1560, 130, 'Погода METAR') + ST(1530, 216, 'Граф дорог SVO', 24, w=250, right=True, bold=True)
-       + ST(1270, 890, 'Логи') + ST(1490, 890, '/metrics') + ST(1600, 806, '/api/docs', 24, w=180, right=True, bold=True)
-       + ST(400, 840, 'Демо во вкладке') + ST(150, 760, 'LineOps.html', 26, bold=True) + T(150, 790, 'один файл, без сети', 18, cls='mut')
-       + T(1110, 655, P('кольцевая: сервер смены', 'pk', 20, extra=f'background:{MC["ring"]}'), 20))
-legend = ''.join(f'<span style="display:inline-flex;align-items:center;gap:8px;margin-right:26px"><span style="width:34px;height:10px;background:{MC[c]};{"background:repeating-linear-gradient(90deg," + MC[c] + " 0 12px,transparent 12px 18px);" if c == "mono" else ""}display:inline-block"></span>{t}</span>'
-                 for c, t in (('red', 'голос'), ('green', 'вызов'), ('blue', 'инженер'), ('ring', 'сервер'), ('orange', 'данные'), ('purple', 'наблюдение'), ('mono', 'офлайн')))
-D.slide('paper', 'архитектура', 'схема линий LineOps', SVG(m) + met + T(140, 975, legend, 20, cls='mut', extra='white-space:nowrap'))
+FY_, FHH = 545, 70                        # ось и полувысота фюзеляжа, нос вправо
+def mirror(pts): return [(x, 2 * FY_ - y) for x, y in pts]
+def poly(pts, extra=''): return '<polygon points="' + ' '.join(f'{x},{y}' for x, y in pts) + f'" {extra}/>'
+LINE = f'fill="rgba(236,236,242,.04)" stroke="{FG_N}" stroke-width="2.5"'
+WING = [(1130, FY_ - FHH), (930, FY_ - FHH), (790, 170), (875, 170)]
+STAB = [(500, FY_ - FHH + 8), (420, FY_ - FHH + 8), (335, 345), (385, 345)]
+pl = ''
+for w in (WING, mirror(WING), STAB, mirror(STAB)): pl += poly(w, LINE)
+pl += (f'<path d="M330 {FY_ - 40} Q360 {FY_ - FHH} 430 {FY_ - FHH} H1560 Q1650 {FY_ - FHH} 1690 {FY_} Q1650 {FY_ + FHH} 1560 {FY_ + FHH} H430 Q360 {FY_ + FHH} 330 {FY_ + 40} Z" '
+       f'fill="#15183D" stroke="{FG_N}" stroke-width="3"/>')
+for ey in (360, 2 * FY_ - 360):                       # двигатели под крыльями
+    pl += f'<rect x="985" y="{ey - 24}" width="150" height="48" rx="24" fill="#15183D" stroke="{ACC}" stroke-width="3"/>'
+    pl += f'<ellipse cx="1135" cy="{ey}" rx="8" ry="22" fill="{ACC}" opacity=".6"/>'
+    pl += f'<line x1="1060" y1="{ey + (24 if ey < FY_ else -24)}" x2="1040" y2="{FY_ - FHH if ey < FY_ else FY_ + FHH}" stroke="{FG_N}" stroke-width="2" opacity=".5"/>'
+pl += ''.join(f'<path d="M{1600 + k * 18} {FY_ - 30 + k * 2} l14 0 l6 12 l-14 0 Z" fill="{FG_N}" opacity=".8"/>' for k in range(3))   # окна кабины
+for x0, x1, t in ((1290, 1470, 'связь'), (1050, 1270, 'движок смены'), (560, 1030, '')):    # отсеки
+    pl += f'<rect x="{x0}" y="{FY_ - 44}" width="{x1 - x0}" height="88" fill="none" stroke="{FG_N}" stroke-dasharray="6 6" opacity=".55"/>'
+pl += ''.join(f'<circle cx="{x}" cy="{FY_}" r="3" fill="{FG_N}" opacity=".35"/>' for x in range(590, 1020, 26))      # «салон»: ряды точек
+pl += f'<rect x="392" y="{FY_ - 18}" width="70" height="36" fill="{ACC}"/><line x1="392" y1="{FY_}" x2="462" y2="{FY_}" stroke="#15183D" stroke-width="2"/>'
+pl += f'<line x1="1690" y1="{FY_}" x2="1745" y2="{FY_}" stroke="{FG_N}" stroke-width="3"/>'                       # приёмник воздушного давления
+# размерная линия
+# выноски: точка на детали → излом → подпись
+def CALL(px, py, qx, qy, lx, ly, title, sub, k='pw', w=340, right=False, below=False):
+    s = f'<circle cx="{px}" cy="{py}" r="7" fill="{ACC}"/><polyline points="{px},{py} {qx},{qy} {lx},{ly}" fill="none" stroke="{ACC}" stroke-width="2"/>'
+    al = 'right' if right else 'left'; x = lx - w if right else lx
+    top = ly + 12 if below else ly - 104
+    h = T(x, top, f'<div style="width:{w}px;text-align:{al}">{P(title, k, 26)}</div><div class="mut" style="width:{w}px;text-align:{al};font-size:20px;margin-top:8px;line-height:1.3">{sub}</div>', 26)
+    return s, h
+calls = [CALL(850, 250, 700, 200, 640, 200, 'крылья', 'каналы к людям:<br>приложение инженера, бот', w=330, right=True),
+         CALL(427, FY_ - 18, 427, 330, 140, 330, 'самописец', 'журнал: каждая команда<br>и решение записаны', 'pa', w=300),
+         CALL(1610, FY_ - 34, 1610, 250, 1780, 250, 'кабина', 'диспетчер у карты<br>и голос начальника смены', w=360, right=True),
+         CALL(1100, 360, 1180, 330, 1200, 330, 'двигатели', 'ядро назначения — одно<br>и то же во вкладке<br>и на сервере', 'pa', w=380, below=True),
+         CALL(1150, FY_ + 44, 1150, 760, 1200, 760, 'фюзеляж', 'сервер смены: связь,<br>движок, права —<br>в одном корпусе', w=290, below=True),
+         CALL(1745, FY_, 1745, 740, 1745, 740, 'навигация', 'граф дорог SVO,<br>погода METAR', w=260, right=True, below=True),
+         CALL(380, 730, 380, 820, 140, 820, 'оперение', 'nginx: защита и лимиты<br>держат курс', w=300, below=True)]
+svg = SVG(pl + ''.join(c[0] for c in calls))
+stamp = (f'<div class="a" style="left:1440px;top:912px;width:340px;height:96px;border:2px solid {FG_N};display:grid;grid-template-columns:1fr 1fr;font-size:17px">'
+         f'<div style="grid-column:1/3;border-bottom:1px solid {FG_N};padding:6px 10px;font-size:22px">LineOps · общий вид</div>'
+         f'<div style="border-right:1px solid {FG_N};padding:6px 10px" class="mut">лист 1 · 4</div><div style="padding:6px 10px" class="mut">Лицей № 27</div></div>')
+D.slide('deep', 'архитектура', 'LineOps устроен как самолёт', svg + ''.join(c[1] for c in calls)
+        + T(1300, 515, P('связь', 'po', 18), 18) + T(1062, 515, P('движок смены', 'po', 18), 18)
+        + T(640, 975, '<span class="mut">одно ядро — в браузере, на сервере и в офлайн-файле</span>', 22) + stamp)
 
-# ================= 02 алгоритм: три попытки и LineOps =================
-FW, FG2, FY, FH = 380, 40, 180, 600
-FXS = [140 + i * (FW + FG2) for i in range(4)]
-def ENG(x, y, t, on=True, out=False):
-    o = f'<circle cx="{x}" cy="{y}" r="24" fill="{ACC if on and not out else PAPER}" stroke="{INK}" stroke-width="2.5" opacity="{.4 if out else 1}"/>'
-    o += f'<text x="{x}" y="{y + 8}" text-anchor="middle" font-size="20" fill="{INK}" opacity="{.4 if out else 1}">{t}</text>'
-    if out: o += f'<line x1="{x - 22}" y1="{y - 22}" x2="{x + 22}" y2="{y + 22}" stroke="{INK}" stroke-width="3"/><line x1="{x + 22}" y1="{y - 22}" x2="{x - 22}" y2="{y + 22}" stroke="{INK}" stroke-width="3"/>'
+# ================= 02 алгоритм: лестница правил =================
+CW2 = 410; CXS = [150 + i * CW2 for i in range(4)]            # левые края колонок
+def CXc(i): return CXS[i] + CW2 // 2 - 10
+BUS = 500
+def ENG(x, y, t, out=False):
+    o = f'<circle cx="{x}" cy="{y}" r="22" fill="{"none" if out else ACC}" stroke="{FG_N}" stroke-width="2" opacity="{.35 if out else 1}"/>'
+    o += f'<text x="{x}" y="{y + 7}" text-anchor="middle" font-size="18" fill="{FG_N if out else INK}" opacity="{.35 if out else 1}">{t}</text>'
+    if out: o += f'<line x1="{x - 20}" y1="{y - 20}" x2="{x + 20}" y2="{y + 20}" stroke="{FG_N}" stroke-width="3"/><line x1="{x + 20}" y1="{y - 20}" x2="{x - 20}" y2="{y + 20}" stroke="{FG_N}" stroke-width="3"/>'
     return o
-def PLN(x, y, h=64): return GLYPH(PLANE, x - h // 2, y - h // 2, h, 'fill', INK)
-def LBL(x, y, t, k='pk', size=18): return P(t, k, size, x, y)
-FRAMES = [('попытка 1', 'ближайший по прямой', '✕', 'сквозь терминал', 'значит: граф дорог'),
-          ('попытка 2', 'ближайший по дороге', '✕', 'нет допуска', 'значит: сначала допуск'),
-          ('попытка 3', 'по очереди, жадно', '✕', '2 + 9 = 11 мин', 'значит: вся очередь сразу'),
-          ('LineOps', 'всю очередь сразу', '✓', '3 + 2,5 = 5,5 мин', 'венгерский алгоритм')]
-alg = ''
-for i, (fx, (no, name, mark, why, lesson)) in enumerate(zip(FXS, FRAMES)):
-    win = i == 3
-    alg += f'<div class="a" style="left:{fx}px;top:{FY}px;width:{FW}px;height:{FH}px;border:{3 if win else 2}px solid {INK if win else "rgba(10,10,16,.22)"};background:{"rgba(139,156,255,.12)" if win else "rgba(255,255,255,.55)"}"></div>'
-    alg += T(fx + 20, FY + 18, no, 20, cls='mut') + T(fx + 20, FY + 48, name, 28)
-    alg += T(fx + 20, FY + 400, f'<span style="font-size:44px;margin-right:10px;color:{ACC_D if win else INK}">{mark}</span>{why}', 24, extra='white-space:nowrap')
-    alg += P(lesson, 'pa' if win else 'pk', 22, fx + 20, FY + 500)
-alg += ARROWS([f'M{FXS[i] + FW + 6} {FY + 300} H{FXS[i + 1] - 8}' for i in range(3)], INK)
-sc = ''
+def PLN(x, y, h=58): return GLYPH(PLANE, x - h // 2, y - h // 2, h, 'fill', FG_N)
+sc, hp = '', ''
 # 1: прямая сквозь терминал
-x0, y0 = FXS[0], FY + 110
-sc += f'<rect x="{x0 + 150}" y="{y0 + 70}" width="90" height="150" fill="{INK}" fill-opacity=".1" stroke="{INK}" stroke-opacity=".5"/>'
-sc += f'<path d="M{x0 + 60} {y0 + 145} V{y0 + 255} H{x0 + 320} V{y0 + 185}" fill="none" stroke="{INK}" stroke-width="5" stroke-linejoin="round"/>'
-sc += f'<line x1="{x0 + 84}" y1="{y0 + 145}" x2="{x0 + 290}" y2="{y0 + 145}" stroke="{ACC_D}" stroke-width="4" stroke-dasharray="8 7"/>'
-sc += f'<text x="{x0 + 195}" y="{y0 + 160}" text-anchor="middle" font-size="44" fill="{INK}">✕</text>'
-sc += ENG(x0 + 60, y0 + 145, 'B1')
-sc += f'<text x="{x0 + 195}" y="{y0 + 60}" text-anchor="middle" font-size="17" fill="{INK}" opacity=".6">терминал</text>'
-alg += PLN(x0 + 322, y0 + 145)
+x0, y0 = CXS[0] + 30, 170
+sc += f'<rect x="{x0 + 130}" y="{y0 + 40}" width="90" height="150" fill="none" stroke="{FG_N}" stroke-width="2" opacity=".6"/>'
+sc += ''.join(f'<line x1="{x0 + 130}" y1="{y0 + 40 + k * 15}" x2="{x0 + 220}" y2="{y0 + 40 + k * 15 + 30}" stroke="{FG_N}" opacity=".18"/>' for k in range(8))
+sc += f'<path d="M{x0 + 30} {y0 + 115} V{y0 + 230} H{x0 + 320} V{y0 + 145}" fill="none" stroke="{FG_N}" stroke-width="3" opacity=".7"/>'
+sc += f'<line x1="{x0 + 52}" y1="{y0 + 115}" x2="{x0 + 296}" y2="{y0 + 115}" stroke="{ACC}" stroke-width="3" stroke-dasharray="8 7"/>'
+sc += f'<text x="{x0 + 175}" y="{y0 + 130}" text-anchor="middle" font-size="44" fill="{ACC}">✕</text>' + ENG(x0 + 30, y0 + 115, 'B1')
+hp += PLN(x0 + 322, y0 + 115) + T(x0 + 128, y0 + 10, 'терминал', 18, cls='mut')
 # 2: ближайший без допуска
-x0 = FXS[1]
-sc += f'<path d="M{x0 + 70} {y0 + 240} H{x0 + 300} V{y0 + 185}" fill="none" stroke="{INK}" stroke-width="5" stroke-linejoin="round"/>'
-sc += ENG(x0 + 210, y0 + 130, 'A', out=True) + ENG(x0 + 70, y0 + 240, 'B1')
-alg += PLN(x0 + 300, y0 + 140) + LBL(x0 + 262, y0 + 72, 'A350', 'pw') + LBL(x0 + 140, y0 + 160, 'нет допуска', 'po', 17)
+x0 = CXS[1] + 30
+sc += f'<path d="M{x0 + 40} {y0 + 220} H{x0 + 300} V{y0 + 150}" fill="none" stroke="{ACC}" stroke-width="4"/>'
+sc += ENG(x0 + 200, y0 + 105, 'A', out=True) + ENG(x0 + 40, y0 + 220, 'B1')
+hp += PLN(x0 + 300, y0 + 110) + P('A350', 'pw', 18, x0 + 268, y0 + 40) + P('нет допуска', 'po', 17, x0 + 140, y0 + 140)
 # 3 и 4: два вызова
 def PAIR(x0, greedy):
-    a, r, iv, pv = (x0 + 315, y0 + 70), (x0 + 315, y0 + 250), (x0 + 235, y0 + 140), (x0 + 60, y0 + 60)
-    links = [(iv, a, '2 мин', -78, -6), (pv, r, '9 мин', -110, 20)] if greedy else [(pv, a, '3 мин', -40, -40), (iv, r, '2,5 мин', -120, -10)]
+    a, r, iv, pv = (x0 + 310, y0 + 50), (x0 + 310, y0 + 225), (x0 + 225, y0 + 125), (x0 + 50, y0 + 45)
+    links = [(iv, a, '2', -40, -2), (pv, r, '9', -60, 6)] if greedy else [(pv, a, '3', -10, -34), (iv, r, '2,5', -78, 0)]
     o, l = '', ''
     for (x1, y1), (x2, y2), t, dx, dy in links:
-        o += f'<line x1="{x1}" y1="{y1}" x2="{x2 - 28}" y2="{y2}" stroke="{INK if greedy else ACC_D}" stroke-width="5"{"" if not greedy else " stroke-dasharray=" + chr(34) + "9 7" + chr(34)}/>'
-        l += LBL(int((x1 + x2) / 2) + dx, int((y1 + y2) / 2) + dy, t, 'pw' if greedy else 'pa', 17)
+        o += f'<line x1="{x1}" y1="{y1}" x2="{x2 - 26}" y2="{y2}" stroke="{FG_N if greedy else ACC}" stroke-width="{3 if greedy else 5}"{" stroke-dasharray=" + chr(34) + "8 7" + chr(34) if greedy else ""}/>'
+        l += P(t + ' мин', 'pw' if greedy else 'pa', 17, int((x1 + x2) / 2) + dx, int((y1 + y2) / 2) + dy)
     o += ENG(*iv, 'Ив') + ENG(*pv, 'Пе')
-    return o, l + PLN(*a) + PLN(*r) + LBL(a[0] - 34, a[1] - 66, 'AOG', 'pa') + LBL(r[0] - 160, r[1] - 14, 'ROUTINE', 'pk')
-o3, l3 = PAIR(FXS[2], True); o4, l4 = PAIR(FXS[3], False)
-alg = alg + SVG(sc + o3 + o4) + l3 + l4
-alg += CENTER(960, 828, 1640, '<span class="mut" style="margin-right:14px">и порядок важности:</span>' + P('AOG первым', 'pa', 28) + ' &nbsp;›&nbsp; ' + P('успеть за 15 мин', 'pk', 28) + ' &nbsp;›&nbsp; ' + P('быстрее', 'po', 28), 28)
-alg += CENTER(960, 892, 1640, '<span class="mut">младшее правило никогда не перевешивает старшее: AOG успел в обоих случаях</span>', 22)
-D.slide('tint', 'алгоритм', 'почему он такой', alg)
+    return o, l + PLN(*a) + PLN(*r) + P('AOG', 'pa', 17, a[0] - 70, a[1] - 14) + P('ROUTINE', 'pw', 17, r[0] - 120, r[1] - 14)
+for i, g in ((2, True), (3, False)):
+    o, l = PAIR(CXS[i] + 30, g); sc += o; hp += l
+# шина: попытки слева направо
+bus = f'<line x1="150" y1="{BUS}" x2="1770" y2="{BUS}" stroke="{FG_N}" stroke-width="2" stroke-dasharray="10 8" opacity=".6"/>'
+for i in range(4):
+    win = i == 3; x = CXc(i)
+    bus += f'<circle cx="{x}" cy="{BUS}" r="30" fill="{ACC if win else "#07080D"}" stroke="{ACC if win else FG_N}" stroke-width="3"/>'
+    bus += f'<text x="{x}" y="{BUS + 13}" text-anchor="middle" font-size="36" fill="{INK if win else FG_N}">{"✓" if win else "✕"}</text>'
+NAMES = [('ближайший по прямой', 'сквозь терминал не пройти'), ('ближайший по дороге', 'а допуска на A350 нет'),
+         ('жадно, по одному', 'итого 11 мин вместо 5,5'), ('LineOps', '5,5 мин, и AOG успел')]
+txt = ''.join(CENTER(CXc(i), BUS + 46, CW2 - 20, P(n, 'pa' if i == 3 else 'pw', 24), 24) + CENTER(CXc(i), BUS + 92, CW2 - 20, f'<span class="mut">{w}</span>', 20)
+              for i, (n, w) in enumerate(NAMES))
+# лестница правил: каждая неудача оставляет ступень, LineOps стоит на всех
+RULES = ['граф дорог', 'сначала допуск', 'вся очередь сразу · венгерский', 'AOG › 15 мин › быстрее']
+st = ''
+for i, rule in enumerate(RULES):
+    x = CXS[i]; y = 930 - (i + 1) * 62
+    st += f'<div class="a" style="left:{x}px;top:{y}px;width:{1780 - x}px;height:56px;border:2px solid {ACC if i == 3 else FG_N};background:{"rgba(139,156,255,.28)" if i == 3 else "rgba(236,236,242,.07)"};display:flex;align-items:center;padding-left:18px;font-size:24px">{rule}</div>'
+st += ''.join(f'<div class="a" style="left:{CXS[3]}px;top:{930 - (i + 1) * 62 + 2}px;width:{1778 - CXS[3]}px;height:52px;background:rgba(139,156,255,.22)"></div>' for i in range(3))
+st += T(150, 668, 'каждая неудача оставляет правило ↓', 20, cls='mut')
+D.slide('night', 'алгоритм', 'почему он такой', SVG(sc + bus) + hp + txt + st
+        + CENTER(960, 112, 1640, '<span class="mut">три простые идеи ломаются — LineOps собирает то, чему они научили</span>', 22))
 
 # ================= 03 метрики: одна картинка «время от вызова» =================
 TX0, TX1, TMAX = 330, 1740, 30
