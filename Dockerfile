@@ -6,7 +6,8 @@
 #   docker build --target test -t lineops-test .  # прогнать автотесты при сборке
 
 # ── зависимости: слой кэшируется, пока не меняются package*.json ─────────────
-FROM node:24-alpine AS deps
+# Базовые образы закреплены по хэшу: тот же тег завтра не подменит содержимое. Dependabot (docker) обновляет их запросами
+FROM node:24-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53 AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -34,7 +35,7 @@ RUN npm run build:engine
 
 # ── сервер: смена, журнал команд и решений, снимки, вход, телефоны инженеров ──
 # docker build --target api -t lineops-api .
-FROM node:24-alpine AS api
+FROM node:24-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53 AS api
 ARG LINEOPS_VERSION=dev
 ARG LINEOPS_BUILT_AT=
 LABEL org.opencontainers.image.title="LineOps API" \
@@ -57,7 +58,8 @@ HEALTHCHECK --interval=30s --timeout=3s --retries=3 CMD wget -qO- http://127.0.0
 CMD ["node", "server/index.mjs"]
 
 # ── итоговый образ ──────────────────────────────────────────────────────────
-FROM nginx:1.27-alpine AS web
+# nginx без прав root: master-процесс работает от пользователя nginx и слушает 8080
+FROM nginxinc/nginx-unprivileged:1.27-alpine@sha256:65e3e85dbaed8ba248841d9d58a899b6197106c23cb0ff1a132b7bfe0547e4c0 AS web
 ARG LINEOPS_VERSION=dev
 LABEL org.opencontainers.image.title="LineOps" \
       org.opencontainers.image.description="Диспетчеризация оперативного ТО воздушных судов на перроне" \
@@ -68,5 +70,5 @@ LABEL org.opencontainers.image.title="LineOps" \
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
 COPY deploy/security-headers.conf deploy/csp.conf /etc/nginx/snippets/
 COPY --from=build /app/dist /usr/share/nginx/html
-EXPOSE 80
-HEALTHCHECK --interval=30s --timeout=3s --retries=3 CMD wget -qO- http://127.0.0.1/healthz >/dev/null || exit 1
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=3s --retries=3 CMD wget -qO- http://127.0.0.1:8080/healthz >/dev/null || exit 1
