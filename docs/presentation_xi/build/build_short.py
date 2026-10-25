@@ -70,82 +70,61 @@ def CARD(x, y, w, h, tag, lines, kind='pk', theme='paper', acc=False, size=22, s
     return f'<div class="a" style="left:{x}px;top:{y}px;width:{w}px;height:{h}px;border:2px solid {bd};padding:12px 16px;background:{bg}">{head}{body}</div>'
 def VTEXT(x, y, h, html, size=22, extra=''):
     return f'<div class="a" style="left:{x}px;top:{y}px;height:{h}px;writing-mode:vertical-rl;transform:rotate(180deg);text-align:center;font-size:{size}px;{extra}">{html}</div>'
+M_ = lambda t: f'<span class="mut">{t}</span>'
 def LABEL(x, y, t, theme='paper'): return T(x, y, t, 20, cls='mut', extra='letter-spacing:.14em;text-transform:uppercase')
 
-# ================= 01 архитектура: из чего сделан LineOps (реальный код) =================
+# ================= 01 архитектура: схема системы и один настоящий вызов =================
 import math, collections, random
 def CENTER(x, y, w, html, size): return T(x - w // 2, y, f'<div style="width:{w}px;text-align:center">{html}</div>', size)
-def MODULE(f):
-    if '__tests__' in f or '.test.' in f: return 'тесты'
-    for pre, k in (('src/core/', 'ядро'), ('src/engine/', 'движок смены'), ('src/constants/svo', 'граф SVO'), ('src/constants/airports', 'граф SVO'),
-                   ('src/services/voice', 'голос'), ('src/engineer/', 'приложение инженера'), ('server/bot', 'Telegram-бот'), ('server/telegram', 'Telegram-бот'),
-                   ('server/sticker', 'Telegram-бот'), ('server/', 'сервер смены'), ('src/types', 'типы и модели'), ('src/constants', 'типы и модели')):
-        if f.startswith(pre): return k
-    if re.match(r'src/services/(dijkstra|airfield|osm|hungarian|vehiclePool|physics|coverage)', f): return 'маршруты'
-    if f.startswith('src/services/'): return 'сервисы смены'
-    if f.startswith('src/'): return 'диспетчерская'
-    return None
-LOC = collections.Counter()
-for f in git('ls-files').split('\n'):
-    if not re.search(r'\.(ts|tsx|mjs)$', f) or f.startswith(('docs/', 'scripts/')): continue
-    k = MODULE(f)
-    if k:
-        try: LOC[k] += sum(1 for l in open(os.path.join(REPO, f), encoding='utf8') if l.strip())
-        except FileNotFoundError: pass
-LAYER = {'диспетчерская': 'client', 'голос': 'client', 'приложение инженера': 'client', 'Telegram-бот': 'client',
-         'сервер смены': 'server', 'движок смены': 'server', 'сервисы смены': 'server',
-         'ядро': 'core', 'маршруты': 'core', 'граф SVO': 'core', 'типы и модели': 'core', 'тесты': 'test'}
 ROUTES_API = re.findall(r"method: '(GET|POST)', path: '([^']+)'", read('server/app.mjs'))
 TABLES = re.findall(r'CREATE TABLE IF NOT EXISTS (\w+)', read('server/store.mjs'))
 SERVER_DEPS = list(json.loads(read('server/package.json')).get('dependencies', {}))
 TEST_N = sum(len(re.findall(r"\b(?:it|test)(?:\.each\([^)]*\))?\(\s*['\"`]", read(f))) for f in git('ls-files').split('\n') if re.search(r'(__tests__/.*|\.test\.)(ts|tsx|mjs)$', f))
-def squarify(items, x, y, w, h):
-    """items: [(value, key)] по убыванию → [(key, x, y, w, h)]"""
-    out, items = [], list(items)
-    while items:
-        total = sum(v for v, _ in items); vert = w >= h; side = h if vert else w
-        row, best = [], float('inf')
-        for it in items:
-            trial = row + [it]; s = sum(v for v, _ in trial); thick = s / total * (w if vert else h)
-            worst = max(max((v / s * side) / thick, thick / (v / s * side)) for v, _ in trial)
-            if worst > best: break
-            row, best = trial, worst
-        s = sum(v for v, _ in row); thick = s / total * (w if vert else h); off = 0
-        for v, k in row:
-            ln = v / s * side
-            out.append((k, x, y + off, thick, ln) if vert else (k, x + off, y, ln, thick)); off += ln
-        items = items[len(row):]
-        if vert: x += thick; w -= thick
-        else: y += thick; h -= thick
-    return out
-TX, TY, TW, TH = 140, 180, 1000, 600
-tm = ''
-for k, x, y, w, h in squarify(sorted(((v, k) for k, v in LOC.items()), reverse=True), TX, TY, TW, TH):
-    lay = LAYER[k]
-    bg = {'client': 'rgba(236,236,242,.05)', 'server': 'rgba(236,236,242,.16)', 'core': ACC, 'test': 'repeating-linear-gradient(45deg,rgba(236,236,242,.10) 0 6px,transparent 6px 12px)'}[lay]
-    col = INK if lay == 'core' else FG_N
-    small = w < 130 or h < 70
-    label = (f'<div style="font-size:15px;line-height:1;margin-top:-4px">{k}</div>' if w >= 150 else '') if h < 44 else '' if w < 70 else (f'<div style="font-size:{17 if small else 24}px;line-height:1.1">{k}</div>' + ('' if small else f'<div style="font-size:17px;opacity:.65;margin-top:6px">{LOC[k]:,} строк</div>'.replace(',', ' ')))
-    tm += f'<div class="a" style="left:{x + 3:.0f}px;top:{y + 3:.0f}px;width:{w - 6:.0f}px;height:{h - 6:.0f}px;background:{bg};border:2px solid {ACC if lay == "core" else "rgba(236,236,242,.55)"};color:{col};padding:{8 if small else 14}px;overflow:hidden">{label}</div>'
-leg = ''.join(f'<span style="display:inline-flex;align-items:center;gap:8px;margin-right:24px"><span style="width:22px;height:16px;display:inline-block;border:2px solid {b};background:{c}"></span>{t}</span>'
-              for t, c, b in (('клиенты', 'rgba(236,236,242,.05)', FG_N), ('сервер', 'rgba(236,236,242,.16)', FG_N), ('ядро и граф', ACC, ACC), ('тесты', 'repeating-linear-gradient(45deg,rgba(236,236,242,.3) 0 3px,transparent 3px 6px)', FG_N)))
-# только главные: без служебных (healthz, openapi.json, logout, rooms/close)
-KEY_API = [('POST', '/api/login', 'вход, токен смены'), ('WS', '/ws', 'команды и события смены'), ('GET', '/api/timeline', 'журнал смены, CSV'),
-           ('GET', '/api/decisions', 'почему назначен именно он'), ('GET', '/api/metrics', 'метрики Prometheus'), ('GET', '/api/docs', 'OpenAPI, Swagger')]
+LOC_TOTAL = sum(sum(1 for l in open(os.path.join(REPO, f), encoding='utf8') if l.strip()) for f in git('ls-files').split('\n')
+                if re.search(r'\.(ts|tsx|mjs)$', f) and not f.startswith(('docs/', 'scripts/')) and os.path.exists(os.path.join(REPO, f)))
+KEY_API = [('POST', '/api/login', 'вход'), ('WS', '/ws', 'команды и события'), ('GET', '/api/timeline', 'журнал смены'),
+           ('GET', '/api/decisions', 'почему он'), ('GET', '/api/metrics', 'метрики'), ('GET', '/api/docs', 'OpenAPI')]
 assert all(p in {r[1] for r in ROUTES_API} or p == '/ws' for _, p, _ in KEY_API), 'маршрут из KEY_API пропал из server/app.mjs'
-api = ''.join(f'<div style="margin-bottom:20px"><div style="display:flex;align-items:baseline;gap:14px"><span style="width:64px">{P(m, "pa" if m != "GET" else "pw", 18)}</span>'
-              f'<span style="font-size:26px">{p}</span></div><div class="mut" style="font-size:19px;margin:4px 0 0 78px">{d}</div></div>' for m, p, d in KEY_API)
-core_share = round(LOC['ядро'] / sum(LOC.values()) * 100)
-D.slide('night', 'архитектура', 'из чего сделан LineOps', tm + f"""
-{LABEL(140, 140, 'код по модулям: площадь = строки')}{T(640, 136, leg, 18, cls='mut', extra='white-space:nowrap')}
-{LABEL(1200, 140, f'главные API · всего {len(ROUTES_API)} маршрутов')}
-<div class="a" style="left:1200px;top:184px;width:580px">{api}</div>
-{LABEL(1200, 690, f'журнал · {len(TABLES)} таблиц')}
-<div class="a" style="left:1200px;top:728px;width:580px;display:flex;flex-wrap:wrap;gap:8px">{''.join(P(t, 'pa' if t in ('commands', 'decisions', 'events', 'snapshots') else 'po', 18) for t in TABLES)}</div>
-{P(f'{sum(LOC.values()) // 1000} тыс.', 'pa', 48, 140, 845)}{T(140, 915, 'строк TypeScript и JS', 22, cls='mut')}
-{P(f'{core_share}%', 'pw', 48, 560, 845)}{T(560, 915, 'кода — ядро, на нём всё', 22, cls='mut')}
-{P(str(len(SERVER_DEPS)), 'po', 48, 960, 845)}{T(960, 915, 'зависимости сервера: ' + ', '.join(SERVER_DEPS).replace('@resvg/resvg-js', 'resvg'), 22, cls='mut')}
-{P(str(TEST_N), 'po', 48, 1500, 845)}{T(1500, 915, 'автотестов', 22, cls='mut')}
+TR = json.load(open(os.path.join(HERE, 'slide_trace.json'), encoding='utf8'))
+STEP = {s['what']: s['ms'] for s in TR['steps']}
+t_cmd = STEP['WS: CREATE_CALL']
+t_dec = next(json.loads(l['line']) | {'_ms': l['ms']} for l in TR['log'] if '"decision"' in l['line'])['_ms']
+DEC_MS = round(t_dec - t_cmd)
+
+def BOX(x, y, w, h, title, lines, k='pw', acc=False, size=21):
+    bd = ACC if acc else 'rgba(236,236,242,.75)'
+    bg = 'rgba(139,156,255,.12)' if acc else 'rgba(7,8,13,.85)'
+    body = ''.join(f'<div style="font-size:{size}px;line-height:1.4;margin-top:6px">{l}</div>' for l in lines)
+    return f'<div class="a" style="left:{x}px;top:{y}px;width:{w}px;height:{h}px;border:2px solid {bd};background:{bg};padding:14px 18px">{P(title, k, 24)}{body}</div>'
+CL = [('диспетчерская', 'браузер: карта и очередь'), ('инженер', 'телефон: PWA или APK'), ('Telegram-бот', 'вызов и тревога AOG'), ('голос', 'LineOps Copilot')]
+a1 = ''.join(BOX(140, 190 + i * 150, 380, 124, t, [M_(s)], 'pa' if i < 2 else 'pw', acc=i < 2) for i, (t, s) in enumerate(CL))
+api = ''.join(f'<div style="display:flex;align-items:baseline;gap:12px;margin-top:10px"><span style="width:58px">{P(m, "pa" if m != "GET" else "pw", 16)}</span>'
+              f'<span style="font-size:20px;width:190px">{p}</span><span class="mut" style="font-size:17px">{d}</span></div>' for m, p, d in KEY_API)
+a1 += (f'<div class="a" style="left:640px;top:190px;width:470px;height:574px;border:2px solid rgba(236,236,242,.75);background:rgba(7,8,13,.85);padding:16px 20px">'
+       f'{P("сервер смены", "pw", 26)}<div class="mut" style="font-size:18px;margin-top:8px">Node · права проверяет сервер</div>'
+       f'<div class="mut" style="font-size:16px;margin-top:22px;letter-spacing:.12em;text-transform:uppercase">главные API · всего {len(ROUTES_API)}</div>{api}<div class="mut" style="position:absolute;left:20px;right:20px;bottom:18px;font-size:17px;line-height:1.5">пульс WebSocket 15 с · лимиты запросов<br>логи JSON со сквозным requestId</div></div>')
+a1 += BOX(1230, 190, 550, 250, 'ядро назначения', ['допуск → маршрут → вся очередь сразу', M_('тот же код в браузере и на сервере')], 'pa', acc=True)
+a1 += T(1250, 350, P('canServe', 'pw', 18) + ' ' + P('Дейкстра', 'pw', 18) + ' ' + P('венгерский', 'pa', 18), 18) + T(1250, 396, M_(f'матрица {len(MT_)} × {len(MW_)} — {ru(MX_["calcMs"])} мс') if 'MT_' in globals() else M_('очередь 200 заявок — до 60 мс'), 18)
+a1 += BOX(1230, 490, 260, 274, 'журнал', [f'{len(TABLES)} таблиц', M_('каждая команда и решение')])
+a1 += BOX(1520, 490, 260, 274, 'данные', ['граф дорог SVO', M_('OpenStreetMap, допуски, погода')])
+# связи
+a1 += ARROWS(['M526 252 H632', 'M632 402 H534', 'M526 552 H632', 'M526 702 H632', 'M1116 300 H1222', 'M1360 446 V482', 'M1650 482 V446'], FG_N)
+# путь реального вызова: номера на стрелках
+PATH = [(560, 222, 1, 'CREATE_CALL'), (1150, 270, 2, f'+{DEC_MS} мс'), (1312, 452, 3, 'запись'), (560, 372, 4, 'вызов на телефон'), (560, 432, 5, '«Принял»')]
+a1 += SVG(f'<path d="M526 252 H632" stroke="{ACC}" stroke-width="5"/><path d="M1116 300 H1222" stroke="{ACC}" stroke-width="5"/><path d="M1360 446 V482" stroke="{ACC}" stroke-width="5"/><path d="M632 402 H534" stroke="{ACC}" stroke-width="5"/><path d="M546 392 L532 402 L546 412" fill="none" stroke="{ACC}" stroke-width="4"/>')
+a1 += N(556, 206, 1) + N(1146, 254, 2) + N(1377, 440, 3) + N(556, 356, 4)
+STORY = [(1, f'диспетчер создаёт вызов AOG · {TR["task"]["stand"].replace("Стоянка ", "ст. ")} · {TR["task"]["aircraft"].replace("Airbus ", "")}'),
+         (2, f'ядро выбирает {(lambda n: n[0] + ("а" if re.search(r"(ов|ев|ин|ын)$", n[0]) else "") + " " + " ".join(n[1:]))(TR["member"]["name"].split())} (B1, {ru(TR["member"]["eta"])} мин до борта) за {DEC_MS} мс'),
+         (3, 'решение и причина записаны в журнал'),
+         (4, 'вызов с маршрутом — на телефон, инженер жмёт «Принял»')]
+story = ''.join(f'<div style="display:flex;gap:12px;align-items:center;margin-bottom:10px"><span class="num" style="position:static;width:34px;height:34px;font-size:18px;flex:none">{n}</span><span style="font-size:20px">{t}</span></div>' for n, t in STORY)
+D.slide('night', 'архитектура', 'как устроен LineOps', a1 + f"""
+{T(140, 138, M_('кто работает'), 20)}{T(640, 138, M_('сервер'), 20)}{T(1230, 138, M_('ядро, журнал и данные'), 20)}
+<div class="a" style="left:140px;top:800px;width:1100px">{story}</div>
+{T(1300, 806, M_('путь ①–④ — настоящий прогон сервера'), 17)}
+{P(f'{LOC_TOTAL // 1000} тыс.', 'pa', 40, 1300, 846)}{T(1300, 908, M_('строк кода'), 18)}
+{P(str(TEST_N), 'pw', 40, 1500, 846)}{T(1500, 908, M_('автотестов'), 18)}
+{P(str(len(SERVER_DEPS)), 'po', 40, 1690, 846)}{T(1690, 908, M_('зависимости'), 18)}
 """)
 
 # ================= 02 алгоритм: настоящая матрица назначения =================
