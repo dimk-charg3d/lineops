@@ -14,6 +14,8 @@
 #   LINEOPS_OPEN_STAND=1         тестовый стенд: у каждой вкладки своя смена без пароля
 #   LINEOPS_TELEGRAM_TOKEN       бот Telegram (тот же токен нельзя опрашивать с двух машин сразу)
 #   LINEOPS_TELEGRAM_OWNER       владелец стикерпака (числовой ID в Telegram)
+#   LINEOPS_DATA_KEY             ключ шифрования данных в базе: 64 шестнадцатеричных знака (openssl rand -hex 32)
+#                                или фраза от 16 знаков. Потеряете ключ — зашифрованные данные не восстановить
 #   PostgreSQL (по желанию; пошаговый перенос — docs/DEPLOY_POSTGRES.md):
 #     COMPOSE_PROFILES=pg        поднять сервис db рядом
 #     POSTGRES_PASSWORD          пароль базы (обязателен при профиле pg)
@@ -33,6 +35,7 @@ services:
       LINEOPS_OPEN_STAND: "${LINEOPS_OPEN_STAND:-}"
       LINEOPS_TELEGRAM_TOKEN: "${LINEOPS_TELEGRAM_TOKEN:-}"
       LINEOPS_TELEGRAM_OWNER: "${LINEOPS_TELEGRAM_OWNER:-}"
+      LINEOPS_DATA_KEY: "${LINEOPS_DATA_KEY:-}"
       DATABASE_URL: "${DATABASE_URL:-${LINEOPS_DATABASE_URL:-}}"
       LINEOPS_LOG_LEVEL: "${LINEOPS_LOG_LEVEL:-info}"
     volumes:
@@ -93,9 +96,9 @@ services:
       api:
         condition: service_healthy
     ports:
-      - "${LINEOPS_BIND:-127.0.0.1}:${LINEOPS_PORT:-8091}:80"
+      - "${LINEOPS_BIND:-127.0.0.1}:${LINEOPS_PORT:-8091}:8080"
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
       interval: 10s
       timeout: 3s
       retries: 3

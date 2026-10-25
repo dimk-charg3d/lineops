@@ -10,6 +10,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Токену по умолчанию только чтение: запись в реестр включена в задании images отдельно
+permissions:
+  contents: read
+
 concurrency:
   group: images-${{ github.ref }}
   cancel-in-progress: true
@@ -32,14 +36,19 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
           cache: npm
       - run: npm ci --no-audit --no-fund
       # зависимости сервера (pg, ws, resvg) стоят в server/: тесты хранилища и переноса импортируют pg оттуда
       - run: npm ci --prefix server --no-audit --no-fund
+      # Известные уязвимости в зависимостях, которые попадают в образы (dev-пакеты не в счёт)
+      - name: Аудит зависимостей
+        run: |
+          npm audit --omit=dev --audit-level=high
+          npm audit --omit=dev --audit-level=high --prefix server
       - name: Запуск тестов (SQLite + PostgreSQL)
         run: npm test
         env:
@@ -56,20 +65,20 @@ jobs:
       matrix:
         target: [web, api]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Версия и имя образа
         id: meta
         run: |
           echo "version=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
           echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
           echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/lineops-${{ matrix.target }}" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           target: ${{ matrix.target }}
@@ -83,6 +92,20 @@ jobs:
             ${{ steps.meta.outputs.image }}:latest
           cache-from: type=gha,scope=${{ matrix.target }}
           cache-to: type=gha,mode=max,scope=${{ matrix.target }}
+          # Состав образа (SBOM) и подтверждение сборки (provenance) кладутся в реестр рядом с образом
+          sbom: true
+          provenance: mode=max
+      - name: Сканирование образа на известные уязвимости (Trivy)
+        # Пока только отчёт: уязвимость в базовом образе не должна останавливать выкладку.
+        # Чтобы сделать проверку обязательной, поставьте exit-code: '1'
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8 # v0.33.1
+        with:
+          image-ref: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '0'
 
   # Проверка инструкции запуска: на чистой машине делаем то же, что жюри, —
   # ./LineOps.sh (Docker), затем открываем сайт, сервер смены и офлайн-версию.
@@ -90,7 +113,7 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: ./LineOps.sh — запуск через Docker, как в инструкции
         run: ./LineOps.sh
       - name: Сайт, сервер смены и офлайн-версия отвечают
@@ -101,7 +124,7 @@ jobs:
           curl -fsS http://localhost:8080/api/health | tee /dev/stderr | grep -q '"ok":true'
           curl -fsS -o LineOps.html http://localhost:8080/LineOps.html
           test "$(stat -c %s LineOps.html)" -gt 1000000
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
       - name: Офлайн-версия в браузере без сети
@@ -110,11 +133,11 @@ jobs:
           cd /tmp/pw && npm init -y >/dev/null && npm i --no-audit --no-fund playwright@1.62.1
           npx playwright install --with-deps chromium
           mkdir -p shots && node check-offline.mjs "$GITHUB_WORKSPACE/LineOps.html" shots
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: LineOps-offline
           path: LineOps.html
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: smoke-screenshots
@@ -133,17 +156,23 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Проверка секретов авторизации
         id: auth
+        env:
+          HAS_KEY: ${{ secrets.DEPLOY_SSH_KEY != '' }}
+          HAS_PASSWORD: ${{ secrets.DEPLOY_PASSWORD != '' }}
+          HAS_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS != '' }}
         run: |
-          if [ -n "${{ secrets.DEPLOY_SSH_KEY }}" ] || [ -n "${{ secrets.DEPLOY_PASSWORD }}" ]; then
+          if [ "$HAS_KEY" = true ] || [ "$HAS_PASSWORD" = true ]; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
             echo "::warning::Секреты DEPLOY_SSH_KEY или DEPLOY_PASSWORD не найдены. Автодеплой пропущен."
           fi
+          [ "$HAS_KEY" = true ] || echo "::warning::Деплой по паролю: задайте DEPLOY_SSH_KEY (ключ надёжнее пароля)."
+          [ "$HAS_HOSTS" = true ] || echo "::warning::Нет DEPLOY_KNOWN_HOSTS: отпечаток сервера берётся при запуске (ssh-keyscan) и не проверен. Получите его один раз: ssh-keyscan -H charg3d.ru"
 
       - name: Запуск деплоя на сервер
         if: steps.auth.outputs.enabled == 'true'
@@ -151,9 +180,15 @@ jobs:
           SERVER_HOST: ${{ secrets.DEPLOY_HOST || 'charg3d.ru' }}
           DEPLOY_PASSWORD: ${{ secrets.DEPLOY_PASSWORD }}
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
         run: |
-          mkdir -p ~/.ssh
-          ssh-keyscan -H "$SERVER_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          if [ -n "$KNOWN_HOSTS" ]; then
+            # Отпечаток задан заранее: подмена сервера по дороге обнаружится, ssh откажется подключаться
+            printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            ssh-keyscan -H "$SERVER_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+          fi
           if [ -n "$SSH_KEY" ]; then
             eval "$(ssh-agent -s)"
             echo "$SSH_KEY" | tr -d '\r' | ssh-add - >/dev/null 2>&1
@@ -161,4 +196,3 @@ jobs:
           TAG="$(git rev-parse --short=7 HEAD)"
           echo "Выкатываем $TAG на $SERVER_HOST..."
           ./deploy.sh "$SERVER_HOST" --tag "$TAG"
-
