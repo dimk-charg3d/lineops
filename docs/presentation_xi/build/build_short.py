@@ -77,6 +77,26 @@ def KPI(x, y, label, old, new, delta='', col=None, dark=True, w=520):
             f'<div style="display:flex;align-items:center;gap:14px;font-size:44px;white-space:nowrap">'
             f'<span class="p {"pw" if dark else "pk"}" style="font-size:40px">{old}</span>' + (f'<span style="color:{col};font-size:34px">→</span><span style="color:{col}">{new}</span>' if new else '') + '</div>'
             f'<div style="font-size:19px;margin-top:8px"><span class="mut">{label}</span> &nbsp;<span style="color:{col}">{delta}</span></div></div>')
+def CONSTRUCT(col, op=.35, cx=1560, cy=1180, seed=0):
+    """Чертёжные построения: дуги циркуля и лучи из одной точки, как фон разделов XI FFINAL"""
+    o = ''.join(f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="{col}" stroke-width="1.2" opacity="{op}"/>' for r in (520, 860, 1240))
+    o += ''.join(f'<line x1="{cx}" y1="{cy}" x2="{cx + 2400 * math.cos(math.radians(a)):.0f}" y2="{cy + 2400 * math.sin(math.radians(a)):.0f}" stroke="{col}" stroke-width="1" opacity="{op * .8}"/>' for a in (196, 214, 232, 250, 268))
+    o += f'<circle cx="260" cy="-180" r="760" fill="none" stroke="{col}" stroke-width="1.2" opacity="{op * .8}"/>'
+    return SVG(o)
+def PIXELS(col=FG_N, n=1500, seed=3):
+    """Поле крупных пиксельных квадратов полосами, как фон «наше окружение» в XI FFINAL"""
+    rnd = random.Random(seed); o = ''
+    centers = [(rnd.uniform(-100, 2000), rnd.uniform(-100, 1180)) for _ in range(34)]
+    for _ in range(n):
+        cx, cy = rnd.choice(centers); x = cx + rnd.gauss(0, 120) + rnd.gauss(0, 60) * 2; y = cy + rnd.gauss(0, 50) - (x - cx) * .45
+        sz = rnd.choice((6, 8, 10, 12, 14))
+        o += f'<rect x="{x:.0f}" y="{y:.0f}" width="{sz}" height="{sz}" fill="{col}" opacity="{rnd.choice((.07, .12, .18, .28))}"/>'
+    return SVG(o)
+def PHOTO_BG(src, op=.42):
+    """Точечное фото во весь слайд и большой тонкий круг, как «цель» в XI FFINAL"""
+    return (f'<img class="a" src="{src}" style="left:0;top:0;width:1920px;height:1080px;object-fit:cover;opacity:{op};filter:grayscale(1) contrast(1.15)">'
+            + '<div class="a" style="left:0;top:0;width:1920px;height:1080px;background:linear-gradient(180deg,rgba(7,8,13,.15) 0%,rgba(7,8,13,.35) 55%,rgba(7,8,13,.88) 74%)"></div>'
+            + SVG(f'<circle cx="960" cy="560" r="470" fill="none" stroke="{FG_N}" stroke-width="1.4" opacity=".35"/>'))
 M_ = lambda t: f'<span class="mut">{t}</span>'
 def LABEL(x, y, t, theme='paper'): return T(x, y, t, 20, cls='mut', extra='letter-spacing:.14em;text-transform:uppercase')
 
@@ -100,14 +120,14 @@ DEC_MS = round(t_dec - t_cmd)
 
 def BOX(x, y, w, h, title, lines, k='pw', acc=False, size=21):
     bd = ACC if acc else 'rgba(236,236,242,.75)'
-    bg = 'rgba(139,156,255,.12)' if acc else 'rgba(7,8,13,.85)'
+    bg = '#161A33' if acc else 'rgba(7,8,13,.94)'
     body = ''.join(f'<div style="font-size:{size}px;line-height:1.4;margin-top:6px">{l}</div>' for l in lines)
     return f'<div class="a" style="left:{x}px;top:{y}px;width:{w}px;height:{h}px;border:2px solid {bd};background:{bg};padding:14px 18px">{P(title, k, 24)}{body}</div>'
 CL = [('диспетчерская', 'браузер: карта и очередь'), ('инженер', 'телефон: PWA или APK'), ('Telegram-бот', 'вызов и тревога AOG'), ('голос', 'LineOps Copilot')]
 a1 = ''.join(BOX(140, 190 + i * 150, 380, 124, t, [M_(s)], 'pa' if i < 2 else 'pw', acc=i < 2) for i, (t, s) in enumerate(CL))
 api = ''.join(f'<div style="display:flex;align-items:baseline;gap:12px;margin-top:10px"><span style="width:58px">{P(m, "pa" if m != "GET" else "pw", 16)}</span>'
               f'<span style="font-size:20px;width:190px">{p}</span><span class="mut" style="font-size:17px">{d}</span></div>' for m, p, d in KEY_API)
-a1 += (f'<div class="a" style="left:640px;top:190px;width:470px;height:574px;border:2px solid rgba(236,236,242,.75);background:rgba(7,8,13,.85);padding:16px 20px">'
+a1 += (f'<div class="a" style="left:640px;top:190px;width:470px;height:574px;border:2px solid rgba(236,236,242,.75);background:rgba(7,8,13,.94);padding:16px 20px">'
        f'{P("сервер смены", "pw", 26)}<div class="mut" style="font-size:18px;margin-top:8px">Node · права проверяет сервер</div>'
        f'<div class="mut" style="font-size:16px;margin-top:22px;letter-spacing:.12em;text-transform:uppercase">главные API · всего {len(ROUTES_API)}</div>{api}<div class="mut" style="position:absolute;left:20px;right:20px;bottom:18px;font-size:17px;line-height:1.5">пульс WebSocket 15 с · лимиты запросов<br>логи JSON со сквозным requestId</div></div>')
 a1 += BOX(1230, 190, 550, 250, 'ядро назначения', ['допуск → маршрут → вся очередь сразу', M_('тот же код в браузере и на сервере')], 'pa', acc=True)
@@ -125,7 +145,7 @@ STORY = [(1, f'диспетчер создаёт вызов AOG · {TR["task"]["
          (3, 'решение и причина записаны в журнал'),
          (4, 'вызов с маршрутом — на телефон, инженер жмёт «Принял»')]
 story = ''.join(f'<div style="display:flex;gap:12px;align-items:center;margin-bottom:10px"><span class="num" style="position:static;width:34px;height:34px;font-size:18px;flex:none">{n}</span><span style="font-size:20px">{t}</span></div>' for n, t in STORY)
-D.slide('night', 'архитектура', 'как устроен LineOps', IMG('assets/plane_dots.png', 600, 120, 720, None, 'opacity:.10') + a1 + GLYPH(PLANE, 1700, 204, 58, 'fill', ACC, rot=90) + f"""
+D.slide('night', 'архитектура', 'как устроен LineOps', PHOTO_BG('assets/art_apron.png') + a1 + GLYPH(PLANE, 1700, 204, 58, 'fill', ACC, rot=90) + f"""
 {T(140, 138, M_('кто работает'), 20)}{T(640, 138, M_('сервер'), 20)}{T(1230, 138, M_('ядро, журнал и данные'), 20)}
 <div class="a" style="left:140px;top:800px;width:1100px">{story}</div>
 {T(1300, 806, M_('путь ①–④ — настоящий прогон сервера'), 17)}
@@ -157,7 +177,7 @@ for i, (t, q, ls, k) in enumerate(STEPS):
     x = 140 + i * (BW_ + GAP_); acc = k == 'pa'
     body = ''.join(f'<div style="font-size:19px;line-height:1.45;margin-top:4px">{l}</div>' for l in ls)
     sch += (f'<div class="a" style="left:{x}px;top:{SY}px;width:{BW_}px;height:{SH}px;border:2px solid {ACC if acc else "rgba(236,236,242,.7)"};'
-            f'background:{"rgba(139,156,255,.1)" if acc else "rgba(7,8,13,.85)"};padding:14px 18px">'
+            f'background:{"#161A33" if acc else "rgba(7,8,13,.94)"};padding:14px 18px">'
             f'<div style="display:flex;justify-content:space-between;align-items:center">{P(t, k, 24)}<span class="mut" style="font-size:16px">{i + 1}</span></div>'
             f'<div class="mut" style="font-size:17px;margin:6px 0 12px">{q}</div>{body}'
             f'<div style="position:absolute;left:18px;right:12px;bottom:14px;font-size:20px;line-height:1.35">{EX[i]}</div></div>')
@@ -178,7 +198,7 @@ sch += T(140, 516, M_('каждый тик заново: переброска в
 # --- два аналога и сравнение ---
 AY = 606
 def ANALOG(x, w, name, how, fail, val, k='pw'):
-    return (f'<div class="a" style="left:{x}px;top:{AY}px;width:{w}px;height:286px;border:2px solid rgba(236,236,242,.45);padding:18px 20px">'
+    return (f'<div class="a" style="left:{x}px;top:{AY}px;width:{w}px;height:286px;border:2px solid rgba(236,236,242,.45);background:rgba(7,8,13,.94);padding:18px 20px">'
             f'{P(name, k, 24)}<div style="font-size:20px;line-height:1.45;margin-top:14px">{how}</div>'
             f'<div class="mut" style="font-size:19px;line-height:1.45;margin-top:12px">✕ {fail}</div>'
             f'<div style="position:absolute;left:20px;bottom:16px;font-size:20px">{val}</div></div>')
@@ -206,7 +226,7 @@ g += f'<line x1="{gx}" y1="{gy + gh}" x2="{gx + gw}" y2="{gy + gh}" stroke="{FG_
 leg = (f'<span style="display:inline-flex;align-items:center;gap:6px"><span style="width:14px;height:14px;background:#9A9AA6;display:inline-block"></span>по прямой</span>'
        f'<span style="display:inline-flex;align-items:center;gap:6px"><span style="width:14px;height:14px;background:rgba(236,236,242,.75);display:inline-block"></span>жадный</span>'
        f'<span style="display:inline-flex;align-items:center;gap:6px"><span style="width:14px;height:14px;background:{ACC};display:inline-block"></span>LineOps</span>')
-D.slide('night', 'алгоритм', 'как выбирается инженер', IMG('assets/dots_knight.png', 1560, 120, None, 470, 'opacity:.12;filter:invert(1)') + sch + an + SVG(g) + f"""
+D.slide('night', 'алгоритм', 'как выбирается инженер', PIXELS() + sch + an + SVG(g) + f"""
 {KPI(140, 96, 'сумма по очереди, мин', ru(MX_['sumGreedy']), ru(MX_['sumLineops']), f'−{round((1 - MX_["sumLineops"] / MX_["sumGreedy"]) * 100)}%')}{KPI(760, 96, 'малая смена, мин на вызов', ru(round(float(last[2]), 1)), ru(round(float(last[1]), 1)), f'−{round((1 - float(last[1]) / float(last[2])) * 100)}%')}{KPI(1380, 96, 'расчёт всей матрицы', ru(MX_['calcMs']) + ' мс', '', '')}
 {T(140, 562, M_('аналоги: тот же граф и те же допуски, отличается только способ выбора'), 19)}
 {T(1230, AY, M_('средний ETA, мин · 100 очередей на нагрузку'), 17)}
@@ -243,7 +263,7 @@ p_old, p_new = float(P95['Greedy direct baseline']), float(P95['LineOps: global 
 CH3 = (KPI(140, 96, 'время до борта, мин', ru(ETA_INT), ru(ETA_LO), f'−{ru(d_eta)}%', GRN, dark=False)
        + KPI(740, 96, 'успели за 15 мин', ru(SLA_INT) + '%', ru(SLA_LO) + '%', f'+{ru(d_sla)} п.п.', GRN, dark=False)
        + KPI(1340, 96, 'худшие 5% (P95), мин', ru(p_old), ru(p_new), f'−{ru(d_p95)}%', GRN, dark=False))
-D.slide('paper', 'метрики', 'что значит «лучше»', CH3 + '<div class="a" style="left:0;top:84px;width:1920px;height:640px">' + SVG(c) + labels + f"""
+D.slide('paper', 'метрики', 'что значит «лучше»', CONSTRUCT('#1E8E5A', .45) + CH3 + '<div class="a" style="left:0;top:84px;width:1920px;height:640px">' + SVG(c) + labels + f"""
 {P('регламент 15 мин', 'pk', 24, int(TX(15)) - 110, 186)}
 {T(TX0 + 14, 512, 'успели', 22, cls='mut')}{T(int(TX(15)) + 14, 512, 'не успели — пустые точки', 22, cls='mut')}
 {T(int(TX(p95)) - 20, 226, 'хвост: худшие 5%', 22)}
@@ -281,7 +301,7 @@ pipe += ARROWS([f'M316 {PY + 125} H362', f'M676 {PY + 90} H704 V{PY + 40} H732',
                 f'M1076 {PY + 40} H1104 V{PY + 100} H1132', f'M1076 {PY + 225} H1104 V{PY + 150} H1132'], FG_N)
 pipe += ARROWS([f'M1426 {PY + 100} H1470 V{PY + 35} H1522'], ACC) + ARROWS([f'M1426 {PY + 150} H1470 V{PY + 255} H1522'], FG_N)
 pipe += T(1478, PY + 40, 'да', 18, cls='mut') + T(1478, PY + 222, 'нет', 18, cls='mut')
-D.slide('night', 'CI/CD', 'каждый push — запуск', IMG('assets/art_astronaut.png', 1560, 56, 220, None, 'opacity:.9') + hm + pipe + f"""
+D.slide('night', 'CI/CD', 'каждый push — запуск', CONSTRUCT('#9FE3BF', .22, cx=380, cy=1260) + IMG('assets/art_astronaut.png', 1560, 56, 220, None, 'opacity:.9') + hm + pipe + f"""
 {LABEL(140, 150, f'коммиты с {FIRST[8:]}.{FIRST[5:7]}: неделя — столбец, ярче = больше')}
 {T(140 + hmw + 50, 180, str(COMMITS), 120, cls='w')}{T(140 + hmw + 50, 305, 'коммитов', 28)}{T(140 + hmw + 50, 345, f'{NIGHT_N} — после 22:00', 22, cls='mut')}
 {LABEL(140, 420, 'GitHub Actions · images.yml')}
@@ -294,12 +314,12 @@ D.slide('night', 'CI/CD', 'каждый push — запуск', IMG('assets/art_
 D.build(OUT)
 shutil.copytree(os.path.join(HERE, 'assets'), os.path.join(OUT, 'assets'), dirs_exist_ok=True)
 # свой фон у каждого раздела, как в XI FFINAL: синий, чёрный, мятный, тёмно-зелёный
-SEC = ['sec-navy', '', 'sec-mint', 'sec-forest']
+SEC = ['', '', 'sec-mint', 'sec-forest']
 _p = os.path.join(OUT, 'index.html'); _h = open(_p, encoding='utf8').read().split('<section class="s ')
 for i, cls in enumerate(SEC):
     if cls: _h[i + 1] = _h[i + 1].replace('"', ' ' + cls + '"', 1)
 _css = '''.night.sec-navy{background:#0B1033;--g1:rgba(139,156,255,.07);--g2:rgba(139,156,255,.17)}
-.paper.sec-mint{background:#E9F4EE;--g1:rgba(30,142,90,.08);--g2:rgba(30,142,90,.19)}
-.night.sec-forest{background:#08201A;--g1:rgba(127,224,181,.06);--g2:rgba(127,224,181,.16)}
+.paper.sec-mint{background:#F2FAF5;--g1:rgba(30,142,90,.17);--g2:rgba(30,142,90,.42)}
+.night.sec-forest{background:#123524;--g1:rgba(170,235,200,.09);--g2:rgba(170,235,200,.24)}
 </style>'''
 open(_p, 'w', encoding='utf8').write('<section class="s '.join(_h).replace('</style>', _css, 1))
