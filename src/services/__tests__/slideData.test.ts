@@ -106,7 +106,9 @@ describe('данные слайда «алгоритм»', () => {
           id: t.id, priority: t.priority, cat: t.categoryCode, stand: stand.label, standId: stand.id, x: stand.x, y: stand.y,
           aircraft: t.aircraftType, freeOfCategory: freeCat.length,
           admitted: freeCat.filter(w => canServe(w, t.categoryCode, t.aircraftType)).length,
-          lineops: mem(b.ours[i]!), greedy: mem(b.g.find(x => x.taskId === t.id)!.member)
+          lineops: mem(b.ours[i]!), greedy: mem(b.g.find(x => x.taskId === t.id)!.member),
+          // строка матрицы стоимостей: ETA каждого свободного сотрудника нужной категории, null — нет допуска
+          row: freeCat.map(w => ({ id: w.id, name: w.name, eta: canServe(w, t.categoryCode, t.aircraftType) ? eta(w, stand).etaMinutes : null }))
         };
       }),
       sumLineops: Math.round(b.sumOurs * 10) / 10, sumGreedy: Math.round(b.sumGreedy * 10) / 10
