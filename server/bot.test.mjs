@@ -57,7 +57,7 @@ const setup = ({ openStand = true } = {}) => {
   const host = room.host;
   const api = fakeApi();
   const png = vi.fn(() => new Uint8Array([137, 80, 78, 71]));
-  const bot = new LineOpsBot({ rooms, store, api, lib, renderPng: png, stickers: { get: k => `st-${k}` }, openStand, now: () => clock, log: () => {} });
+  const bot = new LineOpsBot({ rooms, store, api, lib, renderPng: png, stickers: { get: k => `st-${k}` }, openStand, auth: { engineerPin: 'pin-1234', checkLead: pw => pw === 'chief-pass' }, now: () => clock, log: () => {} });
   const advance = async ms => {
     for (let t = 0; t < ms; t += 100) { clock += 100; for (const r of rooms.list()) r.host.tick(); vi.advanceTimersByTime(100); }
     await bot.flush();
@@ -130,6 +130,10 @@ describe('бот: вход', () => {
     expect(store.tgLinks()).toHaveLength(0);
     expect(api.texts(15).at(-1)).toMatch(/код смены/);
     await msg(15, room.code);
+    // Одного кода мало: бот просит пароль начальника смены
+    expect(store.tgLinks()).toHaveLength(0);
+    expect(api.texts(15).at(-1)).toMatch(/пароль/);
+    await msg(15, 'chief-pass');
     expect(store.tgLinks()[0]).toMatchObject({ chatId: 15, kind: 'LEAD', room: room.code });
 
     const w = host.engine.getState().workers[0];
@@ -150,7 +154,35 @@ describe('бот: вход', () => {
     expect(api.texts(17).at(-1)).toMatch(/Слишком много неверных попыток/);
     skip(10 * 60_000);
     await msg(17, `${room.code}_LEAD`);
+    await msg(17, 'chief-pass');
     expect(store.tgLinks()[0]).toMatchObject({ chatId: 17, kind: 'LEAD' });
+  });
+
+  it('вне стенда инженер входит по ID и PIN; неверный PIN считается промахом, сообщение с PIN удаляется', async () => {
+    const { host, store, api, msg, qr } = setup({ openStand: false });
+    const w = host.engine.getState().workers[0];
+    await msg(18, qr(w.id));
+    expect(store.tgLinks()).toHaveLength(0);
+    expect(api.texts(18).at(-1)).toMatch(/PIN/);
+    await msg(18, 'не-тот-pin');
+    expect(store.tgLinks()).toHaveLength(0);
+    expect(api.texts(18).at(-1)).toMatch(/Неверный/);
+    await msg(18, 'pin-1234');
+    expect(store.tgLinks()[0]).toMatchObject({ chatId: 18, kind: 'WORKER', workerId: w.id });
+    // обе попытки с PIN удалены из чата
+    expect(api.of('deleteMessage').filter(c => c.params.chat_id === 18).length).toBeGreaterThanOrEqual(2);
+    // события входа в журнале: промах записан
+    expect(host.store.listEvents({ limit: 50, room: host.room }).some(e => e.type === 'tg_login_failed')).toBe(true);
+  });
+
+  it('без настроенных паролей вход вне стенда закрыт полностью', async () => {
+    const { host, rooms, store, api, msg, qr } = setup({ openStand: false });
+    const closed = new LineOpsBot({ rooms, store, api, lib, openStand: false, auth: null, now: Date.now, log: () => {} });
+    const w = host.engine.getState().workers[0];
+    await closed.handleUpdate({ message: { message_id: 1, chat: { id: 19, type: 'private' }, from: { id: 19, first_name: 'Т' }, text: qr(w.id) } });
+    await closed.flush();
+    expect(store.tgLinks()).toHaveLength(0);
+    expect(api.texts(19).at(-1)).toMatch(/закрыт/);
   });
 });
 

@@ -51,8 +51,8 @@ describe('API: спецификация, ошибки, лента, метрик�
     // Закрытые маршруты помечены в спецификации как требующие токена, и наоборот
     for (const r of app.routes) {
       const op = openapiSpec.paths[r.path][r.method.toLowerCase()];
-      expect(!!op.security, `${r.method} ${r.path}`).toBe(r.auth === 'desk');
-      if (r.auth === 'desk') expect(op.responses[401], `${r.method} ${r.path}`).toBeDefined();
+      expect(!!op.security, `${r.method} ${r.path}`).toBe(!!r.auth);
+      if (r.auth) expect(op.responses[401], `${r.method} ${r.path}`).toBeDefined();
     }
     // Ссылки на схемы не битые
     const refs = JSON.stringify(openapiSpec).match(/#\/components\/[a-z]+\/[A-Za-z]+/gi);
@@ -421,6 +421,30 @@ describe('перебор кодов смены и сведения о смене
     expect((await blocked.json()).error).toBe('too_many_requests');
   });
 
+  it('с одного адреса открывается не больше 3 смен, чтобы один человек не занял все места', async () => {
+    const base = await boot();
+    const made = [];
+    for (let i = 0; i < 3; i++) made.push(await (await fetch(base + '/api/rooms', { method: 'POST' })).json());
+    const over = await fetch(base + '/api/rooms', { method: 'POST' });
+    expect(over.status).toBe(429);
+    expect((await over.json()).error).toBe('too_many_rooms');
+    // Закрыл свою смену, значит место освободилось
+    expect((await fetch(base + '/api/rooms/close', { method: 'POST', headers: { authorization: `Bearer ${made[0].token}` } })).status).toBe(200);
+    expect((await fetch(base + '/api/rooms', { method: 'POST' })).status).toBe(200);
+    // Вход без кода смены тоже считается: новая смена создаётся только в пределе
+    const login = await fetch(base + '/api/login', { method: 'POST', body: JSON.stringify({ login: 'dispatcher', password: '' }) });
+    expect([401, 429]).toContain(login.status);
+  });
+
+  it('страница /api/docs подключает скрипт и стиль Swagger только с проверкой целостности (SRI)', async () => {
+    const base = await boot();
+    const html = await (await fetch(base + '/api/docs')).text();
+    for (const tag of html.match(/<(script|link)\b[^>]*(src|href)="https:[^>]*>/g) ?? []) {
+      expect(tag, tag).toMatch(/integrity="sha384-[A-Za-z0-9+/=]{64}"/);
+      expect(tag, tag).toMatch(/crossorigin="anonymous"/);
+    }
+  });
+
   it('/api/health?room= без токена этой смены сведений о смене не даёт', async () => {
     const base = await boot();
     const a = await (await fetch(base + '/api/rooms', { method: 'POST' })).json();
@@ -458,3 +482,121 @@ describe('отказы команд: код и текст', () => {
     host.stop();
   });
 });
+
+describe('конфигурация nginx стенда', () => {
+  it('заголовок Bearer снимает пароль сайта только с адресов, которые сервер не отдаёт без токена', async () => {
+    const { readFileSync } = await import('node:fs');
+    const conf = readFileSync(new URL('../deploy/nginx-lineops.conf', import.meta.url), 'utf8');
+    // Прежняя схема снимала пароль со всего сайта по одному заголовку
+    expect(conf).not.toMatch(/if \(\$http_authorization ~\* "\^Bearer "\) \{ set \$lineops_auth off; \}/);
+    const m = conf.match(/\$uri ~ "\^\/lineops\/api\/\(([^)]+)\)\$"/);
+    expect(m, 'в конфиге нет списка адресов с токеном').toBeTruthy();
+    const open = m[1].split('|').map(p => `/api/${p}`);
+    // Каждый пропущенный адрес действительно закрыт токеном на сервере (в таблице маршрутов)
+    const { createApp } = await import('./app.mjs');
+    const app = createApp({ store: openStore(), engineerPin: '1', secret: 's', createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s) });
+    const guarded = new Set(app.routes.filter(r => r.auth).map(r => r.path));
+    for (const p of open) expect(guarded.has(p), p).toBe(true);
+    // Вход и создание смены ограничены по частоте на nginx, статика и опрос журнала нет
+    const limits = readFileSync(new URL('../deploy/nginx-lineops-limits.conf', import.meta.url), 'utf8');
+    expect(limits).toMatch(/\(login\|rooms\)/);
+    expect(conf).toMatch(/limit_req zone=lineops_gate/);
+    // И наоборот: вход, создание смены, список сотрудников и метрики пароль сайта не теряют
+    for (const p of ['/api/login', '/api/rooms', '/api/workers', '/api/metrics']) expect(open.includes(p), p).toBe(false);
+    await app.close();
+  });
+});
+
+describe('команды диспетчерской: что в теле запроса разрешено', () => {
+  let app;
+  afterEach(async () => { await app?.close(); app = null; resetWeatherOverrides(); });
+  const setup = async () => {
+    app = createApp({ store: openStore(), engineerPin: '1', secret: 's', openStand: true, createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s) });
+    const port = await app.listen(0, '127.0.0.1', { runClock: false });
+    const { room } = await (await fetch(`http://127.0.0.1:${port}/api/rooms`, { method: 'POST' })).json();
+    const host = app.rooms.get(room).host;
+    const acks = [];
+    const desk = { role: 'DISPATCHER', login: 'dispatcher', workerId: null, send: m => { if (m.t === 'ack') acks.push(m); } };
+    const send = cmd => { host.onMessage(desk, { t: 'cmd', id: acks.length + 1, cmd }); return acks.at(-1); };
+    return { host, send, worker: host.engine.getState().workers[0] };
+  };
+
+  it('карточка сотрудника меняет категорию и базу, но не имя, допуски и идентификатор', async () => {
+    const { host, send, worker } = await setup();
+    expect(send({ type: 'UPDATE_WORKER', workerId: worker.id, updates: { baseId: worker.baseId } }).ok).toBe(true);
+    for (const updates of [{ ratings: [] }, { id: 'w-x' }, { name: 'Подмена' }, { currentTaskId: 'T' }, { dispatchedCount: 0 }]) {
+      const ack = send({ type: 'UPDATE_WORKER', workerId: worker.id, updates });
+      expect(ack.ok, JSON.stringify(updates)).toBe(false);
+      expect(ack.error).toBe('bad_worker_update');
+    }
+    expect(send({ type: 'UPDATE_WORKER', workerId: worker.id, updates: { categoryCode: 'ZZ' } }).ok).toBe(false);
+    expect(send({ type: 'UPDATE_WORKER', workerId: 'нет-такого', updates: {} }).ok).toBe(false);
+    expect(host.engine.getState().workers[0].name).toBe(worker.name);
+  });
+
+  it('вызов не принимает готовую бригаду, а схема полигона — неизвестный режим и огромные массивы', async () => {
+    const { host, send, worker } = await setup();
+    const stand = host.engine.getStands()[0];
+    const task = { id: 'SEC-1', standId: stand.id, priority: 'URGENT', categoryCode: 'B1', crew: [{ workerId: worker.id }] };
+    expect(send({ type: 'CREATE_CALL', task }).error).toBe('bad_task');
+    expect(send({ type: 'CREATE_CALL', task: { ...task, crew: [], status: 'COMPLETED' } }).error).toBe('bad_task');
+    expect(send({ type: 'SET_AIRFIELD', mode: 'HACK', customElements: [], customConnections: [] }).ok).toBe(false);
+    expect(send({ type: 'SET_AIRFIELD', mode: 'CUSTOM', customElements: new Array(3001).fill({}), customConnections: [] }).ok).toBe(false);
+  });
+});
+
+describe('выход и отзыв токена', () => {
+  let app;
+  afterEach(async () => { await app?.close(); app = null; resetWeatherOverrides(); });
+  const boot = async (store = openStore()) => {
+    app = createApp({ store, engineerPin: '4321', secret: 's', openStand: true, createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s) });
+    const port = await app.listen(0, '127.0.0.1', { runClock: false });
+    return `http://127.0.0.1:${port}`;
+  };
+  const wsAuth = (base, token) => new Promise(resolve => {
+    const ws = new WebSocket(base.replace('http', 'ws') + '/ws');
+    ws.onopen = () => ws.send(JSON.stringify({ t: 'auth', token }));
+    ws.onmessage = e => { if (JSON.parse(e.data).t === 'ready') resolve({ ws, ok: true }); };
+    ws.onclose = e => resolve({ ws, ok: false, code: e.code });
+  });
+
+  it('после выхода токен не принимается ни по HTTP, ни по сокету, а открытый сокет закрывается', async () => {
+    const base = await boot();
+    const a = await (await fetch(base + '/api/rooms', { method: 'POST' })).json();
+    const h = { authorization: `Bearer ${a.token}` };
+    expect((await fetch(base + '/api/timeline', { headers: h })).status).toBe(200);
+    const live = await wsAuth(base, a.token);
+    expect(live.ok).toBe(true);
+    const closed = new Promise(r => { live.ws.onclose = e => r(e.code); });
+    expect((await fetch(base + '/api/logout', { method: 'POST', headers: h })).status).toBe(200);
+    expect(await closed).toBe(4003);
+    expect((await fetch(base + '/api/timeline', { headers: h })).status).toBe(401);
+    expect((await wsAuth(base, a.token)).ok).toBe(false);
+    // второй вход той же смены не затронут: отозван один токен, а не вся смена
+    const b = await (await fetch(base + '/api/login', { method: 'POST', body: JSON.stringify({ login: 'dispatcher', password: '', room: a.room }) })).json().catch(() => null);
+    if (b?.token) expect((await fetch(base + '/api/timeline', { headers: { authorization: `Bearer ${b.token}` } })).status).toBe(200);
+  });
+
+  it('без токена выход закрыт, отзыв переживает перезапуск сервера, у инженера срок короче', async () => {
+    const store = openStore();
+    let base = await boot(store);
+    expect((await fetch(base + '/api/logout', { method: 'POST' })).status).toBe(401);
+    const a = await (await fetch(base + '/api/rooms', { method: 'POST' })).json();
+    const exp = t => JSON.parse(Buffer.from(t.split('.')[0], 'base64url').toString()).exp;
+    const deskLife = exp(a.token) - Math.floor(Date.now() / 1000);
+    expect(deskLife).toBeGreaterThan(11.9 * 3600);
+    await fetch(base + '/api/logout', { method: 'POST', headers: { authorization: `Bearer ${a.token}` } });
+    await app.close();
+    // новый процесс с той же базой
+    app = createApp({ store, engineerPin: '4321', secret: 's', openStand: true, createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s) });
+    base = `http://127.0.0.1:${await app.listen(0, '127.0.0.1', { runClock: false })}`;
+    expect((await fetch(base + '/api/timeline', { headers: { authorization: `Bearer ${a.token}` } })).status).toBe(401);
+    // инженер: токен на 8 часов
+    const room = app.rooms.create();
+    const w = room.host.engine.getState().workers[0];
+    const login = await (await fetch(base + '/api/login', { method: 'POST', body: JSON.stringify({ login: `${room.code}-${w.id.replace(/^w-/, '').toUpperCase()}`, password: '4321' }) })).json();
+    expect(login.role).toBe('ENGINEER');
+    expect(exp(login.token) - Math.floor(Date.now() / 1000)).toBeLessThan(8.1 * 3600);
+  });
+});
+

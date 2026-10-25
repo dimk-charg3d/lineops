@@ -10,7 +10,7 @@
  * После ручного выхода сама не входит, пока вкладка открыта.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { LoginResult, RoomResult, ServerHealth, Session, closeRoom, createRoom, loadSession, login as apiLogin, probeServer, saveSession } from '../services/serverLink';
+import { LoginResult, RoomResult, ServerHealth, Session, closeRoom, createRoom, loadSession, login as apiLogin, logoutRemote, probeServer, saveSession } from '../services/serverLink';
 
 export interface ServerAuth {
   /** Сервер на связи; null — проверка ещё идёт */
@@ -65,8 +65,9 @@ export function useServerAuth(): ServerAuth {
 
   const logout = useCallback(() => {
     try { sessionStorage.setItem(MANUAL_LOGOUT, '1'); } catch { /* без хранилища */ }
+    if (session) void logoutRemote(session);
     apply(null);
-  }, [apply]);
+  }, [apply, session]);
 
   const newShift = useCallback(async (): Promise<RoomResult> => {
     if (creating.current) return { ok: false, reason: 'offline' };

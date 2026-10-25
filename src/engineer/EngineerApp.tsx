@@ -17,7 +17,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BridgeSnapshot, isSnapshotFresh, openBridgeChannel, parseBridgeMessage } from '../services/engineerBridge';
-import { LinkStatus, ServerLink, Session, WorkerOption, fetchWorkers, login, loadSession, probeServer, saveSession } from '../services/serverLink';
+import { LinkStatus, ServerLink, Session, WorkerOption, fetchWorkers, login, loadSession, logoutRemote, probeServer, saveSession } from '../services/serverLink';
 import { EngineerFeed, selectEngineerView } from '../components/EngineerFeed';
 import { EngineerProfile } from '../components/EngineerProfile';
 import { AogAlarm, isAogAlarm, useAogAlarmSound } from '../components/AogAlarm';
@@ -151,7 +151,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
     setSession(res.session);
   };
 
-  const logout = () => { saveSession(null); setSession(null); setSnapshot(null); setPin(''); };
+  const logout = () => { if (session) void logoutRemote(session); saveSession(null); setSession(null); setSnapshot(null); setPin(''); };
 
   const view = useMemo(
     () => snapshot && session?.workerId
