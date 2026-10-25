@@ -71,6 +71,12 @@ def CARD(x, y, w, h, tag, lines, kind='pk', theme='paper', acc=False, size=22, s
 def VTEXT(x, y, h, html, size=22, extra=''):
     return f'<div class="a" style="left:{x}px;top:{y}px;height:{h}px;writing-mode:vertical-rl;transform:rotate(180deg);text-align:center;font-size:{size}px;{extra}">{html}</div>'
 A_ = lambda t: f'<span class="ac">{t}</span>'
+def KPI(x, y, label, old, new, delta='', col=None, dark=True, w=520):
+    col = col or ACC
+    return (f'<div class="a" style="left:{x}px;top:{y}px;width:{w}px">'
+            f'<div style="display:flex;align-items:center;gap:14px;font-size:44px;white-space:nowrap">'
+            f'<span class="p {"pw" if dark else "pk"}" style="font-size:40px">{old}</span>' + (f'<span style="color:{col};font-size:34px">→</span><span style="color:{col}">{new}</span>' if new else '') + '</div>'
+            f'<div style="font-size:19px;margin-top:8px"><span class="mut">{label}</span> &nbsp;<span style="color:{col}">{delta}</span></div></div>')
 M_ = lambda t: f'<span class="mut">{t}</span>'
 def LABEL(x, y, t, theme='paper'): return T(x, y, t, 20, cls='mut', extra='letter-spacing:.14em;text-transform:uppercase')
 
@@ -119,7 +125,7 @@ STORY = [(1, f'диспетчер создаёт вызов AOG · {TR["task"]["
          (3, 'решение и причина записаны в журнал'),
          (4, 'вызов с маршрутом — на телефон, инженер жмёт «Принял»')]
 story = ''.join(f'<div style="display:flex;gap:12px;align-items:center;margin-bottom:10px"><span class="num" style="position:static;width:34px;height:34px;font-size:18px;flex:none">{n}</span><span style="font-size:20px">{t}</span></div>' for n, t in STORY)
-D.slide('night', 'архитектура', 'как устроен LineOps', a1 + f"""
+D.slide('night', 'архитектура', 'как устроен LineOps', IMG('assets/plane_dots.png', 600, 120, 720, None, 'opacity:.10') + a1 + GLYPH(PLANE, 1700, 204, 58, 'fill', ACC, rot=90) + f"""
 {T(140, 138, M_('кто работает'), 20)}{T(640, 138, M_('сервер'), 20)}{T(1230, 138, M_('ядро, журнал и данные'), 20)}
 <div class="a" style="left:140px;top:800px;width:1100px">{story}</div>
 {T(1300, 806, M_('путь ①–④ — настоящий прогон сервера'), 17)}
@@ -135,7 +141,7 @@ SW = re.findall(r'^\| (.+?\d+ заявок?) \| 100 \| \*\*([\d.]+)\*\* \| ([\d.
 assert len(SW) == 4, SW
 idx = {w['id']: k for k, w in enumerate(MW_)}
 # --- схема: пять шагов ---
-SY, SH = 190, 300
+SY, SH = 214, 284
 STEPS = [('вызовы', 'очередь', [f'{len(MT_)} вызовов', f'{len(MW_)} свободных'], 'pw'),
          ('допуск', 'кто может', ['категория B1/B2/A', 'тип ВС · срок отметки', M_('нельзя → ∞')], 'pw'),
          ('маршрут', 'кто быстрее', ['Дейкстра по графу SVO', 'пешком · машина · тоннель'], 'pw'),
@@ -168,11 +174,11 @@ for i, t in enumerate(MT_):
         mm += f'<rect x="{x + 1}" y="{y + 1}" width="{cs - 2}" height="{cs - 2}" fill="{ACC}" opacity="{a:.2f}"/>'
         if pick: mm += f'<rect x="{x}" y="{y}" width="{cs}" height="{cs}" fill="none" stroke="{FG_N}" stroke-width="2"/>'
 sch += SVG(mm)
-sch += T(140, 512, M_('каждый тик заново: переброска в пути, каскад ради AOG, причины ожидания, аудит «быстрейший доступный»'), 18)
+sch += T(140, 516, M_('каждый тик заново: переброска в пути, каскад ради AOG, причины ожидания, аудит «быстрейший доступный»'), 18)
 # --- два аналога и сравнение ---
-AY = 590
+AY = 606
 def ANALOG(x, w, name, how, fail, val, k='pw'):
-    return (f'<div class="a" style="left:{x}px;top:{AY}px;width:{w}px;height:300px;border:2px solid rgba(236,236,242,.45);padding:18px 20px">'
+    return (f'<div class="a" style="left:{x}px;top:{AY}px;width:{w}px;height:286px;border:2px solid rgba(236,236,242,.45);padding:18px 20px">'
             f'{P(name, k, 24)}<div style="font-size:20px;line-height:1.45;margin-top:14px">{how}</div>'
             f'<div class="mut" style="font-size:19px;line-height:1.45;margin-top:12px">✕ {fail}</div>'
             f'<div style="position:absolute;left:20px;bottom:16px;font-size:20px">{val}</div></div>')
@@ -200,12 +206,12 @@ g += f'<line x1="{gx}" y1="{gy + gh}" x2="{gx + gw}" y2="{gy + gh}" stroke="{FG_
 leg = (f'<span style="display:inline-flex;align-items:center;gap:6px"><span style="width:14px;height:14px;background:#9A9AA6;display:inline-block"></span>по прямой</span>'
        f'<span style="display:inline-flex;align-items:center;gap:6px"><span style="width:14px;height:14px;background:rgba(236,236,242,.75);display:inline-block"></span>жадный</span>'
        f'<span style="display:inline-flex;align-items:center;gap:6px"><span style="width:14px;height:14px;background:{ACC};display:inline-block"></span>LineOps</span>')
-D.slide('night', 'алгоритм', 'как выбирается инженер', sch + an + SVG(g) + f"""
-{T(140, 138, M_('схема ядра computeDispatchPlan · синие — шаги, которых нет у аналогов'), 19)}
-{T(140, 556, M_('аналоги: тот же граф и те же допуски, отличается только способ выбора'), 19)}
+D.slide('night', 'алгоритм', 'как выбирается инженер', IMG('assets/dots_knight.png', 1560, 120, None, 470, 'opacity:.12;filter:invert(1)') + sch + an + SVG(g) + f"""
+{KPI(140, 96, 'сумма по очереди, мин', ru(MX_['sumGreedy']), ru(MX_['sumLineops']), f'−{round((1 - MX_["sumLineops"] / MX_["sumGreedy"]) * 100)}%')}{KPI(760, 96, 'малая смена, мин на вызов', ru(round(float(last[2]), 1)), ru(round(float(last[1]), 1)), f'−{round((1 - float(last[1]) / float(last[2])) * 100)}%')}{KPI(1380, 96, 'расчёт всей матрицы', ru(MX_['calcMs']) + ' мс', '', '')}
+{T(140, 562, M_('аналоги: тот же граф и те же допуски, отличается только способ выбора'), 19)}
 {T(1230, AY, M_('средний ETA, мин · 100 очередей на нагрузку'), 17)}
-<div class="a" style="left:1230px;top:{AY + 314}px;width:550px;display:flex;gap:18px;font-size:16px;color:var(--mut)">{leg}</div>
-{T(140, 950, M_(f'npm run report · граф SVO из OpenStreetMap · в дефиците LineOps быстрее жадного на {ru(round(float(last[2]) - float(last[1]), 1))} мин на вызов'), 18)}
+<div class="a" style="left:1230px;top:{AY + 304}px;width:550px;display:flex;gap:18px;font-size:16px;color:var(--mut)">{leg}</div>
+{T(140, 960, M_(f'npm run report · граф SVO из OpenStreetMap · в дефиците LineOps быстрее жадного на {ru(round(float(last[2]) - float(last[1]), 1))} мин на вызов'), 18)}
 """)
 
 # ================= 03 метрики: одна картинка «время от вызова» =================
@@ -231,19 +237,25 @@ for y, data, col, name, k in ROWS:
 m0, m1 = sum(base) / len(base), sum(ours) / len(ours)
 p95 = base[int(len(base) * .95)]
 c += f'<path d="M{TX(p95):.0f} 282 V270 H{TX(max(base)):.0f} V282" fill="none" stroke="{INK}" stroke-width="2.5"/>'
-D.slide('paper', 'метрики', 'что значит «лучше»', SVG(c) + labels + f"""
+GRN = '#1E8E5A'
+d_eta = round((1 - float(ETA_LO) / float(ETA_INT)) * 100, 1); d_sla = round(float(SLA_LO) - float(SLA_INT), 1)
+p_old, p_new = float(P95['Greedy direct baseline']), float(P95['LineOps: global min-cost']); d_p95 = round((1 - p_new / p_old) * 100, 1)
+CH3 = (KPI(140, 96, 'время до борта, мин', ru(ETA_INT), ru(ETA_LO), f'−{ru(d_eta)}%', GRN, dark=False)
+       + KPI(740, 96, 'успели за 15 мин', ru(SLA_INT) + '%', ru(SLA_LO) + '%', f'+{ru(d_sla)} п.п.', GRN, dark=False)
+       + KPI(1340, 96, 'худшие 5% (P95), мин', ru(p_old), ru(p_new), f'−{ru(d_p95)}%', GRN, dark=False))
+D.slide('paper', 'метрики', 'что значит «лучше»', CH3 + '<div class="a" style="left:0;top:84px;width:1920px;height:640px">' + SVG(c) + labels + f"""
 {P('регламент 15 мин', 'pk', 24, int(TX(15)) - 110, 186)}
 {T(TX0 + 14, 512, 'успели', 22, cls='mut')}{T(int(TX(15)) + 14, 512, 'не успели — пустые точки', 22, cls='mut')}
 {T(int(TX(p95)) - 20, 226, 'хвост: худшие 5%', 22)}
 {T(int(TX(m1)) + 22, 522, '◀ среднее', 20, cls='mut')}
 {T(TX1 - 230, 612, 'минут от вызова', 20, cls='mut')}{T(140, 612, 'схема', 18, cls='mut')}
-""" + ''.join(
-    f'<div class="a" style="left:{140 + i * 420}px;top:690px;width:390px;height:170px;border:2px solid {INK if ok else "rgba(10,10,16,.3)"};background:{"rgba(139,156,255,.18)" if ok else "transparent"};padding:16px 20px">'
+</div>""" + ''.join(
+    f'<div class="a" style="left:{140 + i * 420}px;top:770px;width:390px;height:140px;border:2px solid {INK if ok else "rgba(10,10,16,.3)"};background:{"rgba(30,142,90,.14)" if ok else "transparent"};padding:14px 20px">'
     f'<div style="font-size:30px;{"" if ok else "opacity:.55;text-decoration:line-through"}"><span style="font-size:40px;margin-right:12px">{"✓" if ok else "✕"}</span>{w}</div>'
     f'<div class="mut" style="font-size:21px;margin-top:14px;line-height:1.35">{s}</div></div>'
     for i, (ok, w, s) in enumerate(((False, 'метры', 'машина в 4–5 раз быстрее пешехода'), (False, 'миллисекунды', 'расчёт — не узкое место'),
                                      (True, 'минуты до борта', 'простой самолёта стоит денег'), (True, 'быстрейший', 'проверяем каждое назначение'))))
-  + CENTER(960, 900, 1640, '<span class="mut">все параметры проверены на 48 сменах; где эффекта нет — не заявляем</span>', 22))
+  + CENTER(960, 940, 1640, '<span class="mut">все параметры проверены на 48 сменах; где эффекта нет — не заявляем · чипы — npm run report</span>', 20))
 
 # ================= 04 CI/CD =================
 def HEATMAP(x0, y0, cell=22, gap=5):
@@ -281,3 +293,13 @@ D.slide('night', 'CI/CD', 'каждый push — запуск', IMG('assets/art_
 
 D.build(OUT)
 shutil.copytree(os.path.join(HERE, 'assets'), os.path.join(OUT, 'assets'), dirs_exist_ok=True)
+# свой фон у каждого раздела, как в XI FFINAL: синий, чёрный, мятный, тёмно-зелёный
+SEC = ['sec-navy', '', 'sec-mint', 'sec-forest']
+_p = os.path.join(OUT, 'index.html'); _h = open(_p, encoding='utf8').read().split('<section class="s ')
+for i, cls in enumerate(SEC):
+    if cls: _h[i + 1] = _h[i + 1].replace('"', ' ' + cls + '"', 1)
+_css = '''.night.sec-navy{background:#0B1033;--g1:rgba(139,156,255,.07);--g2:rgba(139,156,255,.17)}
+.paper.sec-mint{background:#E9F4EE;--g1:rgba(30,142,90,.08);--g2:rgba(30,142,90,.19)}
+.night.sec-forest{background:#08201A;--g1:rgba(127,224,181,.06);--g2:rgba(127,224,181,.16)}
+</style>'''
+open(_p, 'w', encoding='utf8').write('<section class="s '.join(_h).replace('</style>', _css, 1))
