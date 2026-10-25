@@ -53,6 +53,10 @@ HOURS = [int(h) for h in git('log', '--format=%ad', '--date=format:%H').split()]
 NIGHT_N = sum(1 for h in HOURS if h >= 22 or h < 5)
 RUNS, RUNS_OK, RUN_S, RUNS_FAIL = json.load(open(os.path.join(HERE, 'ci_runs.json')))  # всего, успешных, среднее время успешного (с), упавших
 
+_R = [(50, 1), (52.6, 4), (54, 10), (54, 37), (66, 44.5), (66, 41.5), (70, 41.5), (70, 47), (95, 59), (95, 64.5),
+      (54, 55), (53.4, 79), (66, 88), (66, 92.5), (52.4, 89.5), (50, 97)]
+PLANE = 'M' + ' L'.join(f'{x:g} {y:g}' for x, y in _R + [(100 - x, y) for x, y in reversed(_R[1:-1])]) + ' Z'
+
 D = Deck('LineOps — защита, 4 слайда')
 
 # ---------- общие элементы ----------
@@ -68,111 +72,146 @@ def VTEXT(x, y, h, html, size=22, extra=''):
     return f'<div class="a" style="left:{x}px;top:{y}px;height:{h}px;writing-mode:vertical-rl;transform:rotate(180deg);text-align:center;font-size:{size}px;{extra}">{html}</div>'
 def LABEL(x, y, t, theme='paper'): return T(x, y, t, 20, cls='mut', extra='letter-spacing:.14em;text-transform:uppercase')
 
-# ================= 01 архитектура: LineOps как самолёт, чертёж =================
-import math, random
+# ================= 01 архитектура: из чего сделан LineOps (реальный код) =================
+import math, collections, random
 def CENTER(x, y, w, html, size): return T(x - w // 2, y, f'<div style="width:{w}px;text-align:center">{html}</div>', size)
-_R = [(50, 1), (52.6, 4), (54, 10), (54, 37), (66, 44.5), (66, 41.5), (70, 41.5), (70, 47), (95, 59), (95, 64.5),
-      (54, 55), (53.4, 79), (66, 88), (66, 92.5), (52.4, 89.5), (50, 97)]
-PLANE = 'M' + ' L'.join(f'{x:g} {y:g}' for x, y in _R + [(100 - x, y) for x, y in reversed(_R[1:-1])]) + ' Z'
-FY_, FHH = 545, 70                        # ось и полувысота фюзеляжа, нос вправо
-def mirror(pts): return [(x, 2 * FY_ - y) for x, y in pts]
-def poly(pts, extra=''): return '<polygon points="' + ' '.join(f'{x},{y}' for x, y in pts) + f'" {extra}/>'
-LINE = f'fill="rgba(236,236,242,.04)" stroke="{FG_N}" stroke-width="2.5"'
-WING = [(1130, FY_ - FHH), (930, FY_ - FHH), (790, 170), (875, 170)]
-STAB = [(500, FY_ - FHH + 8), (420, FY_ - FHH + 8), (335, 345), (385, 345)]
-pl = ''
-for w in (WING, mirror(WING), STAB, mirror(STAB)): pl += poly(w, LINE)
-pl += (f'<path d="M330 {FY_ - 40} Q360 {FY_ - FHH} 430 {FY_ - FHH} H1560 Q1650 {FY_ - FHH} 1690 {FY_} Q1650 {FY_ + FHH} 1560 {FY_ + FHH} H430 Q360 {FY_ + FHH} 330 {FY_ + 40} Z" '
-       f'fill="#15183D" stroke="{FG_N}" stroke-width="3"/>')
-for ey in (360, 2 * FY_ - 360):                       # двигатели под крыльями
-    pl += f'<rect x="985" y="{ey - 24}" width="150" height="48" rx="24" fill="#15183D" stroke="{ACC}" stroke-width="3"/>'
-    pl += f'<ellipse cx="1135" cy="{ey}" rx="8" ry="22" fill="{ACC}" opacity=".6"/>'
-    pl += f'<line x1="1060" y1="{ey + (24 if ey < FY_ else -24)}" x2="1040" y2="{FY_ - FHH if ey < FY_ else FY_ + FHH}" stroke="{FG_N}" stroke-width="2" opacity=".5"/>'
-pl += ''.join(f'<path d="M{1600 + k * 18} {FY_ - 30 + k * 2} l14 0 l6 12 l-14 0 Z" fill="{FG_N}" opacity=".8"/>' for k in range(3))   # окна кабины
-for x0, x1, t in ((1290, 1470, 'связь'), (1050, 1270, 'движок смены'), (560, 1030, '')):    # отсеки
-    pl += f'<rect x="{x0}" y="{FY_ - 44}" width="{x1 - x0}" height="88" fill="none" stroke="{FG_N}" stroke-dasharray="6 6" opacity=".55"/>'
-pl += ''.join(f'<circle cx="{x}" cy="{FY_}" r="3" fill="{FG_N}" opacity=".35"/>' for x in range(590, 1020, 26))      # «салон»: ряды точек
-pl += f'<rect x="392" y="{FY_ - 18}" width="70" height="36" fill="{ACC}"/><line x1="392" y1="{FY_}" x2="462" y2="{FY_}" stroke="#15183D" stroke-width="2"/>'
-pl += f'<line x1="1690" y1="{FY_}" x2="1745" y2="{FY_}" stroke="{FG_N}" stroke-width="3"/>'                       # приёмник воздушного давления
-# размерная линия
-# выноски: точка на детали → излом → подпись
-def CALL(px, py, qx, qy, lx, ly, title, sub, k='pw', w=340, right=False, below=False):
-    s = f'<circle cx="{px}" cy="{py}" r="7" fill="{ACC}"/><polyline points="{px},{py} {qx},{qy} {lx},{ly}" fill="none" stroke="{ACC}" stroke-width="2"/>'
-    al = 'right' if right else 'left'; x = lx - w if right else lx
-    top = ly + 12 if below else ly - 104
-    h = T(x, top, f'<div style="width:{w}px;text-align:{al}">{P(title, k, 26)}</div><div class="mut" style="width:{w}px;text-align:{al};font-size:20px;margin-top:8px;line-height:1.3">{sub}</div>', 26)
-    return s, h
-calls = [CALL(850, 250, 700, 200, 640, 200, 'крылья', 'каналы к людям:<br>приложение инженера, бот', w=330, right=True),
-         CALL(427, FY_ - 18, 427, 330, 140, 330, 'самописец', 'журнал: каждая команда<br>и решение записаны', 'pa', w=300),
-         CALL(1610, FY_ - 34, 1610, 250, 1780, 250, 'кабина', 'диспетчер у карты<br>и голос начальника смены', w=360, right=True),
-         CALL(1100, 360, 1180, 330, 1200, 330, 'двигатели', 'ядро назначения — одно<br>и то же во вкладке<br>и на сервере', 'pa', w=380, below=True),
-         CALL(1150, FY_ + 44, 1150, 760, 1200, 760, 'фюзеляж', 'сервер смены: связь,<br>движок, права —<br>в одном корпусе', w=290, below=True),
-         CALL(1745, FY_, 1745, 740, 1745, 740, 'навигация', 'граф дорог SVO,<br>погода METAR', w=260, right=True, below=True),
-         CALL(380, 730, 380, 820, 140, 820, 'оперение', 'nginx: защита и лимиты<br>держат курс', w=300, below=True)]
-svg = SVG(pl + ''.join(c[0] for c in calls))
-stamp = (f'<div class="a" style="left:1440px;top:912px;width:340px;height:96px;border:2px solid {FG_N};display:grid;grid-template-columns:1fr 1fr;font-size:17px">'
-         f'<div style="grid-column:1/3;border-bottom:1px solid {FG_N};padding:6px 10px;font-size:22px">LineOps · общий вид</div>'
-         f'<div style="border-right:1px solid {FG_N};padding:6px 10px" class="mut">лист 1 · 4</div><div style="padding:6px 10px" class="mut">Лицей № 27</div></div>')
-D.slide('deep', 'архитектура', 'LineOps устроен как самолёт', svg + ''.join(c[1] for c in calls)
-        + T(1300, 515, P('связь', 'po', 18), 18) + T(1062, 515, P('движок смены', 'po', 18), 18)
-        + T(640, 975, '<span class="mut">одно ядро — в браузере, на сервере и в офлайн-файле</span>', 22) + stamp)
+def MODULE(f):
+    if '__tests__' in f or '.test.' in f: return 'тесты'
+    for pre, k in (('src/core/', 'ядро'), ('src/engine/', 'движок смены'), ('src/constants/svo', 'граф SVO'), ('src/constants/airports', 'граф SVO'),
+                   ('src/services/voice', 'голос'), ('src/engineer/', 'приложение инженера'), ('server/bot', 'Telegram-бот'), ('server/telegram', 'Telegram-бот'),
+                   ('server/sticker', 'Telegram-бот'), ('server/', 'сервер смены'), ('src/types', 'типы и модели'), ('src/constants', 'типы и модели')):
+        if f.startswith(pre): return k
+    if re.match(r'src/services/(dijkstra|airfield|osm|hungarian|vehiclePool|physics|coverage)', f): return 'маршруты'
+    if f.startswith('src/services/'): return 'сервисы смены'
+    if f.startswith('src/'): return 'диспетчерская'
+    return None
+LOC = collections.Counter()
+for f in git('ls-files').split('\n'):
+    if not re.search(r'\.(ts|tsx|mjs)$', f) or f.startswith(('docs/', 'scripts/')): continue
+    k = MODULE(f)
+    if k:
+        try: LOC[k] += sum(1 for l in open(os.path.join(REPO, f), encoding='utf8') if l.strip())
+        except FileNotFoundError: pass
+LAYER = {'диспетчерская': 'client', 'голос': 'client', 'приложение инженера': 'client', 'Telegram-бот': 'client',
+         'сервер смены': 'server', 'движок смены': 'server', 'сервисы смены': 'server',
+         'ядро': 'core', 'маршруты': 'core', 'граф SVO': 'core', 'типы и модели': 'core', 'тесты': 'test'}
+ROUTES_API = re.findall(r"method: '(GET|POST)', path: '([^']+)'", read('server/app.mjs'))
+TABLES = re.findall(r'CREATE TABLE IF NOT EXISTS (\w+)', read('server/store.mjs'))
+SERVER_DEPS = list(json.loads(read('server/package.json')).get('dependencies', {}))
+TEST_N = sum(len(re.findall(r"\b(?:it|test)(?:\.each\([^)]*\))?\(\s*['\"`]", read(f))) for f in git('ls-files').split('\n') if re.search(r'(__tests__/.*|\.test\.)(ts|tsx|mjs)$', f))
+def squarify(items, x, y, w, h):
+    """items: [(value, key)] по убыванию → [(key, x, y, w, h)]"""
+    out, items = [], list(items)
+    while items:
+        total = sum(v for v, _ in items); vert = w >= h; side = h if vert else w
+        row, best = [], float('inf')
+        for it in items:
+            trial = row + [it]; s = sum(v for v, _ in trial); thick = s / total * (w if vert else h)
+            worst = max(max((v / s * side) / thick, thick / (v / s * side)) for v, _ in trial)
+            if worst > best: break
+            row, best = trial, worst
+        s = sum(v for v, _ in row); thick = s / total * (w if vert else h); off = 0
+        for v, k in row:
+            ln = v / s * side
+            out.append((k, x, y + off, thick, ln) if vert else (k, x + off, y, ln, thick)); off += ln
+        items = items[len(row):]
+        if vert: x += thick; w -= thick
+        else: y += thick; h -= thick
+    return out
+TX, TY, TW, TH = 140, 180, 1000, 600
+tm = ''
+for k, x, y, w, h in squarify(sorted(((v, k) for k, v in LOC.items()), reverse=True), TX, TY, TW, TH):
+    lay = LAYER[k]
+    bg = {'client': 'rgba(236,236,242,.05)', 'server': 'rgba(236,236,242,.16)', 'core': ACC, 'test': 'repeating-linear-gradient(45deg,rgba(236,236,242,.10) 0 6px,transparent 6px 12px)'}[lay]
+    col = INK if lay == 'core' else FG_N
+    small = w < 130 or h < 70
+    label = (f'<div style="font-size:15px;line-height:1;margin-top:-4px">{k}</div>' if w >= 150 else '') if h < 44 else '' if w < 70 else (f'<div style="font-size:{17 if small else 24}px;line-height:1.1">{k}</div>' + ('' if small else f'<div style="font-size:17px;opacity:.65;margin-top:6px">{LOC[k]:,} строк</div>'.replace(',', ' ')))
+    tm += f'<div class="a" style="left:{x + 3:.0f}px;top:{y + 3:.0f}px;width:{w - 6:.0f}px;height:{h - 6:.0f}px;background:{bg};border:2px solid {ACC if lay == "core" else "rgba(236,236,242,.55)"};color:{col};padding:{8 if small else 14}px;overflow:hidden">{label}</div>'
+leg = ''.join(f'<span style="display:inline-flex;align-items:center;gap:8px;margin-right:24px"><span style="width:22px;height:16px;display:inline-block;border:2px solid {b};background:{c}"></span>{t}</span>'
+              for t, c, b in (('клиенты', 'rgba(236,236,242,.05)', FG_N), ('сервер', 'rgba(236,236,242,.16)', FG_N), ('ядро и граф', ACC, ACC), ('тесты', 'repeating-linear-gradient(45deg,rgba(236,236,242,.3) 0 3px,transparent 3px 6px)', FG_N)))
+api = ''.join(f'<div style="display:flex;gap:12px;line-height:1.55"><span style="width:52px;color:{ACC if m == "POST" else "rgba(236,236,242,.55)"}">{m}</span><span>{p}</span></div>' for m, p in ROUTES_API)
+core_share = round(LOC['ядро'] / sum(LOC.values()) * 100)
+D.slide('night', 'архитектура', 'из чего сделан LineOps', tm + f"""
+{LABEL(140, 140, 'код по модулям: площадь = строки')}{T(640, 136, leg, 18, cls='mut', extra='white-space:nowrap')}
+{LABEL(1200, 140, f'API сервера смены · {len(ROUTES_API)} маршрутов')}
+<div class="a" style="left:1200px;top:180px;width:580px;font-size:19px">{api}</div>
+{LABEL(1200, 640, f'журнал · {len(TABLES)} таблиц')}
+<div class="a" style="left:1200px;top:676px;width:580px;display:flex;flex-wrap:wrap;gap:8px">{''.join(P(t, 'pa' if t in ('commands', 'decisions', 'events', 'snapshots') else 'po', 18) for t in TABLES)}</div>
+{P(f'{sum(LOC.values()) // 1000} тыс.', 'pa', 48, 140, 845)}{T(140, 915, 'строк TypeScript и JS', 22, cls='mut')}
+{P(f'{core_share}%', 'pw', 48, 560, 845)}{T(560, 915, 'кода — ядро, на нём всё', 22, cls='mut')}
+{P(str(len(SERVER_DEPS)), 'po', 48, 960, 845)}{T(960, 915, 'зависимости сервера: ' + ', '.join(SERVER_DEPS).replace('@resvg/resvg-js', 'resvg'), 22, cls='mut')}
+{P(str(TEST_N), 'po', 48, 1500, 845)}{T(1500, 915, 'автотестов', 22, cls='mut')}
+""")
 
-# ================= 02 алгоритм: лестница правил =================
-CW2 = 410; CXS = [150 + i * CW2 for i in range(4)]            # левые края колонок
-def CXc(i): return CXS[i] + CW2 // 2 - 10
-BUS = 500
-def ENG(x, y, t, out=False):
-    o = f'<circle cx="{x}" cy="{y}" r="22" fill="{"none" if out else ACC}" stroke="{FG_N}" stroke-width="2" opacity="{.35 if out else 1}"/>'
-    o += f'<text x="{x}" y="{y + 7}" text-anchor="middle" font-size="18" fill="{FG_N if out else INK}" opacity="{.35 if out else 1}">{t}</text>'
-    if out: o += f'<line x1="{x - 20}" y1="{y - 20}" x2="{x + 20}" y2="{y + 20}" stroke="{FG_N}" stroke-width="3"/><line x1="{x + 20}" y1="{y - 20}" x2="{x - 20}" y2="{y + 20}" stroke="{FG_N}" stroke-width="3"/>'
-    return o
-def PLN(x, y, h=58): return GLYPH(PLANE, x - h // 2, y - h // 2, h, 'fill', FG_N)
-sc, hp = '', ''
-# 1: прямая сквозь терминал
-x0, y0 = CXS[0] + 30, 170
-sc += f'<rect x="{x0 + 130}" y="{y0 + 40}" width="90" height="150" fill="none" stroke="{FG_N}" stroke-width="2" opacity=".6"/>'
-sc += ''.join(f'<line x1="{x0 + 130}" y1="{y0 + 40 + k * 15}" x2="{x0 + 220}" y2="{y0 + 40 + k * 15 + 30}" stroke="{FG_N}" opacity=".18"/>' for k in range(8))
-sc += f'<path d="M{x0 + 30} {y0 + 115} V{y0 + 230} H{x0 + 320} V{y0 + 145}" fill="none" stroke="{FG_N}" stroke-width="3" opacity=".7"/>'
-sc += f'<line x1="{x0 + 52}" y1="{y0 + 115}" x2="{x0 + 296}" y2="{y0 + 115}" stroke="{ACC}" stroke-width="3" stroke-dasharray="8 7"/>'
-sc += f'<text x="{x0 + 175}" y="{y0 + 130}" text-anchor="middle" font-size="44" fill="{ACC}">✕</text>' + ENG(x0 + 30, y0 + 115, 'B1')
-hp += PLN(x0 + 322, y0 + 115) + T(x0 + 128, y0 + 10, 'терминал', 18, cls='mut')
-# 2: ближайший без допуска
-x0 = CXS[1] + 30
-sc += f'<path d="M{x0 + 40} {y0 + 220} H{x0 + 300} V{y0 + 150}" fill="none" stroke="{ACC}" stroke-width="4"/>'
-sc += ENG(x0 + 200, y0 + 105, 'A', out=True) + ENG(x0 + 40, y0 + 220, 'B1')
-hp += PLN(x0 + 300, y0 + 110) + P('A350', 'pw', 18, x0 + 268, y0 + 40) + P('нет допуска', 'po', 17, x0 + 140, y0 + 140)
-# 3 и 4: два вызова
-def PAIR(x0, greedy):
-    a, r, iv, pv = (x0 + 310, y0 + 50), (x0 + 310, y0 + 225), (x0 + 225, y0 + 125), (x0 + 50, y0 + 45)
-    links = [(iv, a, '2', -40, -2), (pv, r, '9', -60, 6)] if greedy else [(pv, a, '3', -10, -34), (iv, r, '2,5', -78, 0)]
-    o, l = '', ''
-    for (x1, y1), (x2, y2), t, dx, dy in links:
-        o += f'<line x1="{x1}" y1="{y1}" x2="{x2 - 26}" y2="{y2}" stroke="{FG_N if greedy else ACC}" stroke-width="{3 if greedy else 5}"{" stroke-dasharray=" + chr(34) + "8 7" + chr(34) if greedy else ""}/>'
-        l += P(t + ' мин', 'pw' if greedy else 'pa', 17, int((x1 + x2) / 2) + dx, int((y1 + y2) / 2) + dy)
-    o += ENG(*iv, 'Ив') + ENG(*pv, 'Пе')
-    return o, l + PLN(*a) + PLN(*r) + P('AOG', 'pa', 17, a[0] - 70, a[1] - 14) + P('ROUTINE', 'pw', 17, r[0] - 120, r[1] - 14)
-for i, g in ((2, True), (3, False)):
-    o, l = PAIR(CXS[i] + 30, g); sc += o; hp += l
-# шина: попытки слева направо
-bus = f'<line x1="150" y1="{BUS}" x2="1770" y2="{BUS}" stroke="{FG_N}" stroke-width="2" stroke-dasharray="10 8" opacity=".6"/>'
-for i in range(4):
-    win = i == 3; x = CXc(i)
-    bus += f'<circle cx="{x}" cy="{BUS}" r="30" fill="{ACC if win else "#07080D"}" stroke="{ACC if win else FG_N}" stroke-width="3"/>'
-    bus += f'<text x="{x}" y="{BUS + 13}" text-anchor="middle" font-size="36" fill="{INK if win else FG_N}">{"✓" if win else "✕"}</text>'
-NAMES = [('ближайший по прямой', 'сквозь терминал не пройти'), ('ближайший по дороге', 'а допуска на A350 нет'),
-         ('жадно, по одному', 'итого 11 мин вместо 5,5'), ('LineOps', '5,5 мин, и AOG успел')]
-txt = ''.join(CENTER(CXc(i), BUS + 46, CW2 - 20, P(n, 'pa' if i == 3 else 'pw', 24), 24) + CENTER(CXc(i), BUS + 92, CW2 - 20, f'<span class="mut">{w}</span>', 20)
-              for i, (n, w) in enumerate(NAMES))
-# лестница правил: каждая неудача оставляет ступень, LineOps стоит на всех
-RULES = ['граф дорог', 'сначала допуск', 'вся очередь сразу · венгерский', 'AOG › 15 мин › быстрее']
-st = ''
-for i, rule in enumerate(RULES):
-    x = CXS[i]; y = 930 - (i + 1) * 62
-    st += f'<div class="a" style="left:{x}px;top:{y}px;width:{1780 - x}px;height:56px;border:2px solid {ACC if i == 3 else FG_N};background:{"rgba(139,156,255,.28)" if i == 3 else "rgba(236,236,242,.07)"};display:flex;align-items:center;padding-left:18px;font-size:24px">{rule}</div>'
-st += ''.join(f'<div class="a" style="left:{CXS[3]}px;top:{930 - (i + 1) * 62 + 2}px;width:{1778 - CXS[3]}px;height:52px;background:rgba(139,156,255,.22)"></div>' for i in range(3))
-st += T(150, 668, 'каждая неудача оставляет правило ↓', 20, cls='mut')
-D.slide('night', 'алгоритм', 'почему он такой', SVG(sc + bus) + hp + txt + st
-        + CENTER(960, 112, 1640, '<span class="mut">три простые идеи ломаются — LineOps собирает то, чему они научили</span>', 22))
+# ================= 02 алгоритм: настоящий прогон ядра на графе SVO =================
+RUN = json.load(open(os.path.join(HERE, 'slide_run.json'), encoding='utf8'))
+G = RUN['graph']; NODE = {n['id']: n for n in G['nodes']}
+TASKS = RUN['tasks']; WK = {w['name']: w for w in RUN['workers']}
+pts = [(p['x'], p['y']) for t in TASKS for k in ('lineops', 'greedy') for p in t[k]['waypoints']] + [(t['x'], t['y']) for t in TASKS]
+X0, X1 = min(p[0] for p in pts) - 5, max(p[0] for p in pts) + 5
+Y0, Y1 = min(p[1] for p in pts) - 4, max(p[1] for p in pts) + 4
+MH = 640; MS = MH / ((Y1 - Y0) * 28); MW = (X1 - X0) * 40 * MS          # пиксель на метр, ширина карты
+def MAP2(L, T_, sol):
+    X = lambda x: L + (x - X0) * 40 * MS; Y = lambda y: T_ + (y - Y0) * 28 * MS
+    o = f'<clipPath id="clip{sol}"><rect x="{L}" y="{T_}" width="{MW:.0f}" height="{MH}"/></clipPath><g clip-path="url(#clip{sol})">'
+    o += f'<rect x="{L}" y="{T_}" width="{MW:.0f}" height="{MH}" fill="rgba(236,236,242,.025)"/>'
+    for b in G['buildings']:
+        p = b['points']
+        if len(p) == 2: o += f'<line x1="{X(p[0]["x"]):.0f}" y1="{Y(p[0]["y"]):.0f}" x2="{X(p[1]["x"]):.0f}" y2="{Y(p[1]["y"]):.0f}" stroke="{FG_N}" stroke-width="{45 * MS * 40 / 40:.0f}" opacity=".07"/>'
+        else: o += '<polygon points="' + ' '.join(f'{X(q["x"]):.0f},{Y(q["y"]):.0f}' for q in p) + f'" fill="{FG_N}" fill-opacity=".08" stroke="{FG_N}" stroke-opacity=".35"/>'
+    for e in G['edges']:
+        a, b = NODE.get(e['from']), NODE.get(e['to'])
+        if not a or not b: continue
+        tun = e['type'] == 'TUNNEL'
+        o += f'<line x1="{X(a["x"]):.0f}" y1="{Y(a["y"]):.0f}" x2="{X(b["x"]):.0f}" y2="{Y(b["y"]):.0f}" stroke="{FG_N}" stroke-width="{2.5 if tun else 1.2}" opacity="{.6 if tun else .3}"{" stroke-dasharray=" + chr(34) + "4 6" + chr(34) if tun else ""}/>'
+    col = ACC if sol == 'lineops' else FG_N
+    for t in TASKS:
+        wp = t[sol]['waypoints']
+        o += f'<polyline points="{" ".join(f"{X(p["x"]):.0f},{Y(p["y"]):.0f}" for p in wp)}" fill="none" stroke="{col}" stroke-width="{6 if sol == "lineops" else 4}" stroke-linejoin="round" stroke-linecap="round"{"" if sol == "lineops" else " stroke-dasharray=" + chr(34) + "10 8" + chr(34)}/>'
+    for n, w in WK.items():
+        if any(t[sol]['name'] == n for t in TASKS):
+            o += f'<circle cx="{X(w["x"]):.0f}" cy="{Y(w["y"]):.0f}" r="11" fill="{col}" stroke="#07080D" stroke-width="3"/>'
+    o += '</g>'
+    lab = ''
+    for t in TASKS:
+        lab += GLYPH(PLANE, int(X(t['x'])) - 20, int(Y(t['y'])) - 20, 40, 'fill', FG_N)
+    for n, w in WK.items():
+        if any(t[sol]['name'] == n for t in TASKS):
+            lab += T(int(X(w['x'])) + 14, int(Y(w['y'])) - 30, n.split()[0], 18, extra=f'color:{col}')
+    return SVG(o) + lab, X, Y
+MAPL = [140, 140 + int(MW) + 40]
+mg, Xg, Yg = MAP2(MAPL[0], 200, 'greedy'); ml, Xl, Yl = MAP2(MAPL[1], 200, 'lineops')
+# подписи вызовов на обеих картах
+def TASKLAB(X, Y, t):
+    k = {'AOG': 'pa', 'URGENT': 'pw', 'ROUTINE': 'po'}[t['priority']]
+    return P(f"{t['priority']} · {t['stand']}", k, 16, int(X(t['x'])) + 22, int(Y(t['y'])) - 12)
+labs = ''.join(TASKLAB(Xg, Yg, t) + TASKLAB(Xl, Yl, t) for t in TASKS)
+# тоннель
+tun = [e for e in G['edges'] if e['type'] == 'TUNNEL']
+if tun:
+    a, b = NODE[tun[0]['from']], NODE[tun[0]['to']]
+    labs += T(int(Xl((a['x'] + b['x']) / 2)) + 10, int(Yl((a['y'] + b['y']) / 2)), '<span class="mut">тоннель</span>', 16)
+# справа: ETA по каждому вызову, жадный против LineOps
+BX, BW = MAPL[1] + int(MW) + 60, 1780
+bars = LABEL(BX, 140, 'время до борта, мин')
+VMAX = max(max(t['greedy']['eta'], t['lineops']['eta']) for t in TASKS) * 1.15
+bw = BW - BX - 70
+for i, t in enumerate(TASKS):
+    y = 200 + i * 150
+    bars += P(t['priority'], {'AOG': 'pa', 'URGENT': 'pw', 'ROUTINE': 'po'}[t['priority']], 20, BX, y) + T(BX + 120, y + 2, f"{t['aircraft'].replace('Airbus ', '').replace('Boeing ', '')}", 18, cls='mut')
+    for j, (sol, c) in enumerate((('greedy', 'rgba(236,236,242,.35)'), ('lineops', ACC))):
+        v = t[sol]['eta']
+        bars += f'<div class="a" style="left:{BX}px;top:{y + 40 + j * 36}px;width:{bw * v / VMAX:.0f}px;height:28px;background:{c}"></div>' + T(BX + int(bw * v / VMAX) + 10, y + 42 + j * 36, ru(v), 20)
+    if t['admitted'] < t['freeOfCategory']:
+        bars += T(BX, y + 116, f"допущен {t['admitted']} из {t['freeOfCategory']} свободных {t['cat']}", 17, cls='mut')
+d_aog = round(TASKS[0]['lineops']['eta'] - TASKS[0]['greedy']['eta'], 1)
+d_urg = round(TASKS[1]['greedy']['eta'] - TASKS[1]['lineops']['eta'], 1)
+bars += f'<div class="a" style="left:{BX}px;top:660px;width:{BW - BX}px;border-top:2px solid {FG_N};padding-top:14px;font-size:24px">итого &nbsp;{P(ru(RUN["sumGreedy"]), "pg", 26)} → {P(ru(RUN["sumLineops"]), "pa", 26)} мин</div>'
+D.slide('night', 'алгоритм', 'настоящий расчёт ядра', mg + ml + labs + bars + f"""
+{T(MAPL[0], 150, P('жадный: по очереди', 'pw', 22), 22)}{T(MAPL[1], 150, P('LineOps: вся очередь сразу', 'pa', 22), 22)}
+{T(140, 862, f'Жадный отдал AOG ближайшему пешеходу — и URGENT ждёт машину через тоннель. LineOps отправил на AOG машину (+{ru(d_aog)} мин, всё равно в норме), а пешеход дошёл до URGENT за {ru(TASKS[1]["lineops"]["eta"])} мин (−{ru(d_urg)}).', 22, extra='width:1640px;line-height:1.4')}
+{T(140, 960, f'computeDispatchPlan · граф SVO из OpenStreetMap · расчёт {ru(RUN["calcMs"])} мс · npx vitest slideData (WRITE_SLIDES=1)', 18, cls='mut')}
+""")
 
 # ================= 03 метрики: одна картинка «время от вызова» =================
 TX0, TX1, TMAX = 330, 1740, 30
