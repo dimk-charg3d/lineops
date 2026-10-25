@@ -5,6 +5,7 @@ import { takeVehicle, returnVehicle, hasParkingsWithVehicleKind } from '../servi
 import { VEHICLE_KIND_LABELS } from '../constants/faultCatalog';
 import { buildEscalation } from './escalation';
 import { getRegulation } from '../services/regulation';
+import { getTuning } from './dispatchTuning';
 
 const INF = 1e6;
 
@@ -37,6 +38,7 @@ const overqualAllowed = (reqCat: CategoryCode, workerCat: CategoryCode): boolean
 
 export const candidateTier = (reqCat: CategoryCode, workerCat: CategoryCode, arrivalMin: number, slaLimit: number): number => {
   if (arrivalMin > slaLimit) return 2;
+  if (!getTuning().preferExactCategory) return 0;
   return reqCat === workerCat ? 0 : 1;
 };
 
@@ -441,7 +443,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     // TIE_BUDGET / rows на строку — сумма tie-break по всей матрице меньше 0.1 мин
     // и не может перевесить реальную разницу ETA.
     const costOf = (arrival: number, w: Worker, q: OtoTask, delay: number, reqCat: CategoryCode, rows: number): number => {
-      const fatigue = Math.min(w.dispatchedCount || 0, FATIGUE_CAP) / FATIGUE_CAP;
+      const fatigue = getTuning().fatigueTieBreak ? Math.min(w.dispatchedCount || 0, FATIGUE_CAP) / FATIGUE_CAP : 0;
       const zone = delay === 0 && (freeByBase.get(w.baseId) || 0) - 1 < 2 ? 1 : 0;
       const activeLoad = delay > 0 ? Math.min(1, (load[w.id] || 0) / 3) : 0;
       const tie = ((fatigue * 0.5 + zone * 0.3 + activeLoad * 0.2) * TIE_BUDGET) / Math.max(1, rows);
@@ -457,7 +459,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
         if (w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING') {
           if (busy.has(w.id)) continue;
           candidates.push({ w, delay: 0, member: null });
-        } else if (w.status === 'WORKING_ON_SITE') {
+        } else if (w.status === 'WORKING_ON_SITE' && getTuning().lookahead) {
           // Lookahead column: engineer finishing maintenance is an almost-free
           // candidate. Cost = remaining work + travel.
           const active = tasks.find(t => t.id === w.currentTaskId && t.status === 'WORKING');
@@ -740,9 +742,8 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
   // when the gain is meaningful (REASSIGN_GAIN_MIN) to avoid churning workers
   // back and forth on every completion — near/over the SLA deadline the
   // threshold tightens so any real improvement is grabbed.
-  const REASSIGN_GAIN_MIN = 2.0; // minutes
-  const REASSIGN_GAIN_MIN_TIGHT = 1.0; // minutes, when already breaching SLA
-  for (const task of tasks) {
+  const { reassignGainMin: REASSIGN_GAIN_MIN, reassignGainTightMin: REASSIGN_GAIN_MIN_TIGHT } = getTuning();
+  for (const task of getTuning().reassign ? tasks : []) {
     if (task.status !== 'DISPATCHED') continue;
     if (dispatchedTasks[task.id]) continue; // just assigned this pass
     if (task.crew.length === 0) continue;
@@ -851,10 +852,11 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     const minutesToDeparture = Math.max(1, (task.slaLimitMinutes || 15) - (task.elapsedQueueSec || 0) / 60);
     return (aircraftWeight(task) * defectSeverity(task)) / minutesToDeparture;
   };
-  const PREEMPT_HIGH_MIN = 5.0;          // AOG calls may preempt
-  const PREEMPT_HIGH_MIN_URGENT = 3.0;   // URGENT may preempt only near the deadline
-  const PREEMPT_LOW_MAX = 1.5;           // only non-urgent tasks may be yanked
-  const PREEMPT_ALMOST_DONE = 0.6;       // never yank a task >60% through its 2-min work
+  // Пороги каскада — см. dispatchTuning.ts и docs/METRICS_RATIONALE.md
+  const {
+    preemptAogScore: PREEMPT_HIGH_MIN, preemptUrgentScore: PREEMPT_HIGH_MIN_URGENT,
+    preemptLowMax: PREEMPT_LOW_MAX, preemptAlmostDone: PREEMPT_ALMOST_DONE
+  } = getTuning();
 
   /** Через сколько минут зарезервированный инженер будет у борта: остаток работ + путь */
   const reservedArrival = (workerId: string, stand: Stand): number => {
@@ -865,7 +867,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     return remaining + fastCalculateEta(w, stand).etaMinutes;
   };
 
-  for (const highTask of tasks) {
+  for (const highTask of getTuning().cascade ? tasks : []) {
     if (highTask.status !== 'QUEUED') continue;
     const prior = dispatchedTasks[highTask.id];
     if (prior) {
@@ -972,9 +974,9 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
   // queue is empty (so it never competes with real dispatch), moves at most a
   // couple engineers per pass, and only when the coverage gap is meaningful.
   const queuedAfter = tasks.filter(t => t.status === 'QUEUED');
-  if (queuedAfter.length === 0) {
+  if (queuedAfter.length === 0 && getTuning().reposition) {
     const STATIONARY_MIN_PER_BASE = 1;  // keep at least this many idle per base
-    const REPOSITION_GAIN_MIN = 6;      // minutes of ETA to justify a move
+    const REPOSITION_GAIN_MIN = getTuning().repositionGainMin;
     const MAX_REPOSITIONS = 2;
 
     // Group FREE_STATIONARY workers by base; skip patrol-preferred (they roam).
