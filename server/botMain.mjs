@@ -43,7 +43,7 @@ async function ensureAvatar(api, store, log) {
   }
 }
 
-export async function startTelegramBot({ token, rooms, store, lib, openStand = false, log = createLogger({ base: { mod: 'bot' } }) }) {
+export async function startTelegramBot({ token, rooms, store, lib, openStand = false, auth = null, log = createLogger({ base: { mod: 'bot' } }) }) {
   const api = createTelegramApi(token);
   const me = await api.call('getMe');
   await setupBotProfile(api);
@@ -53,7 +53,7 @@ export async function startTelegramBot({ token, rooms, store, lib, openStand = f
     return null;
   });
   const bot = new LineOpsBot({
-    rooms, store, api, lib, renderPng: await pngRenderer(log), stickers, botUsername: me.username, openStand,
+    rooms, store, api, lib, renderPng: await pngRenderer(log), stickers, botUsername: me.username, openStand, auth,
     log: (...a) => log.warn('bot', { detail: a.map(x => (x instanceof Error ? x.message : String(x))).join(' ') })
   });
   bot.restore();

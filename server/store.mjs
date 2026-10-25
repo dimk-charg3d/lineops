@@ -18,6 +18,7 @@
  */
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes } from 'node:crypto';
+import { createSealer } from './seal.mjs';
 
 /**
  * SQL страницы журнала. Фильтр смены — отдельным вариантом запроса, а не
@@ -28,7 +29,11 @@ export function pageSql(cols, table, { byRoom, forward }) {
   return `SELECT ${cols} FROM ${table} WHERE ${byRoom ? 'room = ? AND ' : ''}id > ? AND id < ? ORDER BY id ${forward ? 'ASC' : 'DESC'} LIMIT ?`;
 }
 
-export function openStore(path = ':memory:') {
+/**
+ * @param {string} [path]
+ * @param {{ sealer?: ReturnType<typeof createSealer> }} [opts] шифрование данных в базе (seal.mjs); без него данные хранятся открыто
+ */
+export function openStore(path = ':memory:', { sealer = createSealer(null) } = {}) {
   const db = new DatabaseSync(path);
   db.exec(`
     PRAGMA journal_mode = WAL;
@@ -169,30 +174,30 @@ export function openStore(path = ':memory:') {
     getUser: login => getUser.get(login) ?? null,
     hasUser: login => !!hasUser.get(login),
     putUser: (login, passHash, role) => { putUser.run(login, passHash, role); },
-    addEvent: (ts, actor, type, data = {}, room = null) => { insertEvent.run(ts, actor, type, JSON.stringify(data), room); },
+    addEvent: (ts, actor, type, data = {}, room = null) => { insertEvent.run(ts, actor, type, sealer.sealJson(data, 'events.data'), room); },
     /** События, новые первыми (страницы — см. pager); room — только этой смены */
-    listEvents: (q = {}) => selectEvents(q).map(r => ({ ...r, data: JSON.parse(r.data) })),
+    listEvents: (q = {}) => selectEvents(q).map(r => ({ ...r, data: sealer.openJson(r.data, 'events.data') })),
     addCommand: (ts, simSec, actor, role, type, payload, room = null) => {
-      insertCommand.run(ts, simSec, actor, role, type, JSON.stringify(payload ?? {}), room);
+      insertCommand.run(ts, simSec, actor, role, type, sealer.sealJson(payload ?? {}, 'commands.payload'), room);
     },
     /** Команды, новые первыми */
-    listCommands: (q = {}) => selectCommands(q).map(r => ({ ...r, payload: JSON.parse(r.payload) })),
+    listCommands: (q = {}) => selectCommands(q).map(r => ({ ...r, payload: sealer.openJson(r.payload, 'commands.payload') })),
     addDecision: (ts, simSec, d, room = null) => {
       insertDecision.run(ts, simSec, d.taskId, d.stand ?? null, d.priority ?? null, d.etaMin ?? null,
-        d.intuitiveEtaMin ?? null, d.auditOk == null ? null : d.auditOk ? 1 : 0, JSON.stringify(d.data ?? {}), room);
+        d.intuitiveEtaMin ?? null, d.auditOk == null ? null : d.auditOk ? 1 : 0, sealer.sealJson(d.data ?? {}, 'decisions.data'), room);
     },
     listDecisions: ({ taskId, room = null, ...q } = {}) => {
       const rows = !taskId ? selectDecisions({ ...q, room }) : room != null ? decisionsByTaskRoom.all(taskId, room) : decisionsByTask.all(taskId);
-      return rows.map(r => ({ ...r, auditOk: r.auditOk == null ? null : !!r.auditOk, data: JSON.parse(r.data) }));
+      return rows.map(r => ({ ...r, auditOk: r.auditOk == null ? null : !!r.auditOk, data: sealer.openJson(r.data, 'decisions.data') }));
     },
     /** Снимок смены; хранятся только последние keep штук на смену */
     saveSnapshot: (ts, simSec, snapshot, keep = 20, room = null) => {
-      insertSnapshot.run(ts, simSec, JSON.stringify(snapshot), room);
+      insertSnapshot.run(ts, simSec, sealer.sealJson(snapshot, 'snapshots.data'), room);
       pruneSnapshots.run(room, room, keep);
     },
     latestSnapshot: (room = null) => {
       const r = latestSnapshot.get(room);
-      return r ? { id: r.id, ts: r.ts, simSec: r.simSec, snapshot: JSON.parse(r.data) } : null;
+      return r ? { id: r.id, ts: r.ts, simSec: r.simSec, snapshot: sealer.openJson(r.data, 'snapshots.data') } : null;
     },
     /** Смены */
     createRoom: (code, ts) => { putRoom.run(code, ts, ts); },
@@ -214,15 +219,15 @@ export function openStore(path = ':memory:') {
     }),
     /** Значение из таблицы meta; если его нет, создаётся фабрикой и сохраняется */
     meta: (key, factory) => {
-      putMeta.run(key, String(factory()));
-      return getMeta.get(key).value;
+      putMeta.run(key, sealer.seal(String(factory()), 'meta.value'));
+      return sealer.open(getMeta.get(key).value, 'meta.value');
     },
     /** Значение из meta без создания; null — нет */
-    getMeta: key => getMeta.get(key)?.value ?? null,
-    setMeta: (key, value) => { if (value == null) delMeta.run(key); else setMeta.run(key, String(value)); },
+    getMeta: key => { const v = getMeta.get(key)?.value; return v == null ? null : sealer.open(v, 'meta.value'); },
+    setMeta: (key, value) => { if (value == null) delMeta.run(key); else setMeta.run(key, sealer.seal(String(value), 'meta.value')); },
     /** Привязки чатов Telegram */
-    tgLinks: () => allLinks.all(),
-    tgLink: (chatId, kind, workerId, title, ts, room = null) => { putLink.run(chatId, kind, workerId ?? null, title ?? null, ts, room); },
+    tgLinks: () => allLinks.all().map(l => ({ ...l, title: l.title == null ? null : sealer.open(l.title, 'tg_links.title') })),
+    tgLink: (chatId, kind, workerId, title, ts, room = null) => { putLink.run(chatId, kind, workerId ?? null, title == null ? null : sealer.seal(title, 'tg_links.title'), ts, room); },
     tgUnlink: chatId => { delLink.run(chatId); },
     /** Сообщения сессии в чате бота (свои и человека) — для очистки при выходе */
     tgTrack: (chatId, messageId) => { putMsg.run(chatId, messageId); },
@@ -230,8 +235,8 @@ export function openStore(path = ':memory:') {
     tgClearTrail: chatId => { dropMsgs.run(chatId); },
     /** Секрет подписи токенов: создаётся один раз и живёт в базе */
     secret: () => {
-      putMeta.run('token_secret', randomBytes(32).toString('hex'));
-      return getMeta.get('token_secret').value;
+      putMeta.run('token_secret', sealer.seal(randomBytes(32).toString('hex'), 'meta.value'));
+      return sealer.open(getMeta.get('token_secret').value, 'meta.value');
     },
     close: () => db.close()
   };

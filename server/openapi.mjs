@@ -87,7 +87,7 @@ export const openapiSpec = {
         responses: {
           200: ok(ref('Session')),
           403: err('Стенд закрыт', ['login_required']),
-          429: err('Лимит попыток: 10 в минуту с адреса', ['too_many_attempts']),
+          429: err('Лимит попыток: 10 в минуту с адреса; не больше 3 открытых смен с адреса', ['too_many_attempts', 'too_many_rooms']),
           503: err('Нет мест для смены', ['no_free_rooms'])
         }
       }
@@ -96,6 +96,12 @@ export const openapiSpec = {
       post: {
         tags: ['Вход'], summary: 'Завершить свою смену', security: desk,
         responses: { 200: ok({ type: 'object', properties: { ok: { type: 'boolean' } } }), 401: DESK_401, 404: err('Смена уже закрыта', ['room_closed']) }
+      }
+    },
+    '/api/logout': {
+      post: {
+        tags: ['Вход'], summary: 'Выйти: токен перестаёт действовать на сервере, открытые сокеты закрываются (любая роль)', security: desk,
+        responses: { 200: ok({ type: 'object', properties: { ok: { type: 'boolean' } } }), 401: DESK_401 }
       }
     },
     '/api/workers': {
@@ -119,7 +125,7 @@ export const openapiSpec = {
           400: err('Тело не JSON или больше 4 КБ', ['bad_json', 'too_large']),
           401: err('Неверный логин или пароль', ['invalid_credentials']),
           410: err('Смена закрыта', ['room_closed']),
-          429: err('Лимит попыток', ['too_many_attempts']),
+          429: err('Лимит попыток; не больше 3 открытых смен с адреса', ['too_many_attempts', 'too_many_rooms']),
           503: err('Нет мест для смены', ['no_free_rooms'])
         }
       }
@@ -244,10 +250,10 @@ export const openapiSpec = {
 export const docsPage = `<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>LineOps API</title>
-<link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5.17.14/swagger-ui.css">
+<link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5.17.14/swagger-ui.css" integrity="sha384-wxLW6kwyHktdDGr6Pv1zgm/VGJh99lfUbzSn6HNHBENZlCN7W602k9VkGdxuFvPn" crossorigin="anonymous">
 <style>body{margin:0}</style></head>
 <body><div id="ui"></div>
-<script src="https://unpkg.com/swagger-ui-dist@5.17.14/swagger-ui-bundle.js"></script>
+<script src="https://unpkg.com/swagger-ui-dist@5.17.14/swagger-ui-bundle.js" integrity="sha384-wmyclcVGX/WhUkdkATwhaK1X1JtiNrr2EoYJ+diV3vj4v6OC5yCeSu+yW13SYJep" crossorigin="anonymous"></script>
 <script>SwaggerUIBundle({ url: new URL('openapi.json', location.href).href, dom_id: '#ui', persistAuthorization: true });</script>
 </body></html>
 `;

@@ -69,6 +69,8 @@ export async function migrateSqliteToPg({ sqlitePath, pgUrl, dryRun = false, for
           if (v == null) return null;
           if (t.bool?.includes(c)) return !!v;
           if (typeof v === 'bigint') return Number(v);
+          // Зашифрованное значение (seal.mjs) в jsonb идёт как JSON-строка; расшифровывает его сервер своим ключом
+          if (t.jsonb?.includes(c) && typeof v === 'string' && v.startsWith('enc1:')) return JSON.stringify(v);
           return v;
         });
         await client.query(sql, vals);

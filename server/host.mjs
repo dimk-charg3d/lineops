@@ -51,6 +51,7 @@ export const COMMAND_ERROR_TEXT = {
   bad_speed: 'Скорость — от 0 до 100',
   bad_weather: 'Неизвестный вид погоды',
   bad_shift: 'Состав смены: целые числа от 0 до 200',
+  bad_worker_update: 'Это поле сотрудника менять нельзя: диспетчерской доступны категория, база, транспорт и положение',
   engine_error: 'Сервер не смог выполнить команду',
   rate_limited: 'Слишком много действий подряд, повторите через секунду'
 };
@@ -58,6 +59,21 @@ export const COMMAND_ERROR_TEXT = {
 const PRIORITIES = new Set(['AOG', 'URGENT', 'ROUTINE']);
 const WEATHER = new Set(['CLEAR', 'RAIN', 'BLIZZARD', 'ICE', 'FOG']);
 const CATEGORIES = new Set(['B1', 'B2', 'A']);
+/** Поля сотрудника, которые диспетчерская вправе менять (карточка и перестановка дежурных). Остальное — имя, допуски, счётчики, вызов — нет */
+const WORKER_EDITABLE = {
+  categoryCode: v => CATEGORIES.has(v),
+  category: v => typeof v === 'string' && v.length <= 40,
+  baseId: v => typeof v === 'string' && v.length <= 40,
+  vehicle: v => ['PEDESTRIAN', 'APRON_VEHICLE', 'SHUTTLE', 'WALK'].includes(v),
+  status: v => ['FREE_STATIONARY', 'FREE_PATROLLING', 'BOARDING_VEHICLE', 'IN_TRANSIT', 'WORKING_ON_SITE', 'RETURNING_TO_BASE'].includes(v),
+  x: Number.isFinite,
+  y: Number.isFinite,
+  isPatrolPreference: v => typeof v === 'boolean',
+  pathWaypoints: v => v === undefined || (Array.isArray(v) && v.length <= 500),
+  currentSegmentIndex: v => v === undefined || Number.isInteger(v)
+};
+/** Схема своего полигона: разумный предел, чтобы не завалить расчёт маршрутов */
+const AIRFIELD_MAX_ELEMENTS = 3000;
 
 export class ShiftHost {
   /**
@@ -326,8 +342,25 @@ export class ShiftHost {
         if (!this.engine.getStands().some(s => s.id === t.standId)) return 'unknown_stand';
         if (!PRIORITIES.has(t.priority) || !CATEGORIES.has(t.categoryCode)) return 'bad_task';
         if (state.tasks.some(x => x.id === t.id)) return 'duplicate_task';
+        // Бригаду назначает система или начальник смены, а не тело запроса
+        if (Array.isArray(t.crew) && t.crew.length > 0) return 'bad_task';
+        if (t.status !== undefined && t.status !== 'QUEUED') return 'bad_task';
         return null;
       }
+      case 'UPDATE_WORKER': {
+        const u = cmd.updates;
+        if (typeof cmd.workerId !== 'string' || !u || typeof u !== 'object' || Array.isArray(u)) return 'bad_command';
+        if (!state.workers.some(w => w.id === cmd.workerId)) return 'bad_command';
+        for (const [k, v] of Object.entries(u)) {
+          const ok = WORKER_EDITABLE[k];
+          if (!ok || !ok(v)) return 'bad_worker_update';
+        }
+        return null;
+      }
+      case 'SET_AIRFIELD':
+        if (cmd.mode !== 'SVO' && cmd.mode !== 'CUSTOM') return 'bad_command';
+        if (!Array.isArray(cmd.customElements) || !Array.isArray(cmd.customConnections)) return 'bad_command';
+        return cmd.customElements.length > AIRFIELD_MAX_ELEMENTS || cmd.customConnections.length > AIRFIELD_MAX_ELEMENTS ? 'bad_command' : null;
       case 'MOVE_WORKER':
         return typeof cmd.workerId === 'string' && Number.isFinite(cmd.x) && Number.isFinite(cmd.y) ? null : 'bad_command';
       case 'SET_SPEED':
