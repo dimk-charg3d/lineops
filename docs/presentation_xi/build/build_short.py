@@ -97,6 +97,22 @@ def PHOTO_BG(src, op=.42):
     return (f'<img class="a" src="{src}" style="left:0;top:0;width:1920px;height:1080px;object-fit:cover;opacity:{op};filter:grayscale(1) contrast(1.15)">'
             + '<div class="a" style="left:0;top:0;width:1920px;height:1080px;background:linear-gradient(180deg,rgba(7,8,13,.15) 0%,rgba(7,8,13,.35) 55%,rgba(7,8,13,.88) 74%)"></div>'
             + SVG(f'<circle cx="960" cy="560" r="470" fill="none" stroke="{FG_N}" stroke-width="1.4" opacity=".35"/>'))
+def BLUEPRINT_BG():
+    """Чертёжный лист: гигантский контур маскота тонкой линией и метки обреза по углам"""
+    o = f'<g transform="translate(1180 -40) scale(11.5) rotate(90 50 50)"><path d="{PLANE}" fill="none" stroke="{ACC}" stroke-width=".12" opacity=".22"/></g>'
+    o += f'<g transform="translate(1180 -40) scale(11.5) rotate(90 50 50)"><path d="{PLANE}" fill="none" stroke="{ACC}" stroke-width=".05" stroke-dasharray=".6 .6" opacity=".35" transform="translate(1.2 1.2)"/></g>'
+    for x, y, dx, dy in ((70, 70, 1, 1), (1850, 70, -1, 1), (70, 1010, 1, -1), (1850, 1010, -1, -1)):
+        o += f'<path d="M{x} {y + 34 * dy} V{y} H{x + 34 * dx}" fill="none" stroke="{FG_N}" stroke-width="2" opacity=".5"/><circle cx="{x}" cy="{y}" r="5" fill="none" stroke="{FG_N}" opacity=".5"/>'
+    return SVG(o)
+def NUMBERS_BG(values, seed=5):
+    """Фактура «таблица стоимостей»: россыпь настоящих чисел матрицы, едва заметно"""
+    rnd = random.Random(seed); o = ''
+    for row in range(14):
+        for col in range(24):
+            if rnd.random() < .55: continue
+            v = rnd.choice(values)
+            o += f'<text x="{40 + col * 80 + rnd.uniform(-6, 6):.0f}" y="{100 + row * 72:.0f}" font-size="{rnd.choice((18, 22, 28))}" fill="{ACC}" opacity="{rnd.choice((.045, .065, .09))}">{v}</text>'
+    return SVG(o)
 M_ = lambda t: f'<span class="mut">{t}</span>'
 def LABEL(x, y, t, theme='paper'): return T(x, y, t, 20, cls='mut', extra='letter-spacing:.14em;text-transform:uppercase')
 
@@ -145,7 +161,7 @@ STORY = [(1, f'диспетчер создаёт вызов AOG · {TR["task"]["
          (3, 'решение и причина записаны в журнал'),
          (4, 'вызов с маршрутом — на телефон, инженер жмёт «Принял»')]
 story = ''.join(f'<div style="display:flex;gap:12px;align-items:center;margin-bottom:10px"><span class="num" style="position:static;width:34px;height:34px;font-size:18px;flex:none">{n}</span><span style="font-size:20px">{t}</span></div>' for n, t in STORY)
-D.slide('night', 'архитектура', 'как устроен LineOps', a1 + GLYPH(PLANE, 1700, 204, 58, 'fill', ACC, rot=90) + f"""
+D.slide('night', 'архитектура', 'как устроен LineOps', BLUEPRINT_BG() + a1 + GLYPH(PLANE, 1700, 204, 58, 'fill', ACC, rot=90) + f"""
 {T(140, 138, M_('кто работает'), 20)}{T(640, 138, M_('сервер'), 20)}{T(1230, 138, M_('ядро, журнал и данные'), 20)}
 <div class="a" style="left:140px;top:800px;width:1100px">{story}</div>
 {T(1300, 806, M_('путь ①–④ — настоящий прогон сервера'), 17)}
@@ -226,7 +242,7 @@ g += f'<line x1="{gx}" y1="{gy + gh}" x2="{gx + gw}" y2="{gy + gh}" stroke="{FG_
 leg = (f'<span style="display:inline-flex;align-items:center;gap:6px"><span style="width:14px;height:14px;background:#9A9AA6;display:inline-block"></span>по прямой</span>'
        f'<span style="display:inline-flex;align-items:center;gap:6px"><span style="width:14px;height:14px;background:rgba(236,236,242,.75);display:inline-block"></span>жадный</span>'
        f'<span style="display:inline-flex;align-items:center;gap:6px"><span style="width:14px;height:14px;background:{ACC};display:inline-block"></span>LineOps</span>')
-D.slide('night', 'алгоритм', 'как выбирается инженер', sch + an + SVG(g) + f"""
+D.slide('night', 'алгоритм', 'как выбирается инженер', NUMBERS_BG([ru(c['eta']) for t in MT_ for c in t['cells'] if c['ok']] + ['∞'] * 6) + sch + an + SVG(g) + f"""
 {KPI(140, 96, 'сумма по очереди, мин', ru(MX_['sumGreedy']), ru(MX_['sumLineops']), f'−{round((1 - MX_["sumLineops"] / MX_["sumGreedy"]) * 100)}%')}{KPI(760, 96, 'малая смена, мин на вызов', ru(round(float(last[2]), 1)), ru(round(float(last[1]), 1)), f'−{round((1 - float(last[1]) / float(last[2])) * 100)}%')}{KPI(1380, 96, 'расчёт всей матрицы', ru(MX_['calcMs']) + ' мс', '', '')}
 {T(140, 562, M_('аналоги: тот же граф и те же допуски, отличается только способ выбора'), 19)}
 {T(1230, AY, M_('средний ETA, мин · 100 очередей на нагрузку'), 17)}
@@ -301,7 +317,7 @@ pipe += ARROWS([f'M316 {PY + 125} H362', f'M676 {PY + 90} H704 V{PY + 40} H732',
                 f'M1076 {PY + 40} H1104 V{PY + 100} H1132', f'M1076 {PY + 225} H1104 V{PY + 150} H1132'], FG_N)
 pipe += ARROWS([f'M1426 {PY + 100} H1470 V{PY + 35} H1522'], ACC) + ARROWS([f'M1426 {PY + 150} H1470 V{PY + 255} H1522'], FG_N)
 pipe += T(1478, PY + 40, 'да', 18, cls='mut') + T(1478, PY + 222, 'нет', 18, cls='mut')
-D.slide('night', 'CI/CD', 'каждый push — запуск', CONSTRUCT('#9FE3BF', .22, cx=380, cy=1260) + IMG('assets/art_astronaut.png', 1560, 56, 220, None, 'opacity:.9') + hm + pipe + f"""
+D.slide('night', 'CI/CD', 'каждый push — запуск', IMG('assets/art_astronaut.png', 1560, 56, 220, None, 'opacity:.9') + hm + pipe + f"""
 {LABEL(140, 150, f'коммиты с {FIRST[8:]}.{FIRST[5:7]}: неделя — столбец, ярче = больше')}
 {T(140 + hmw + 50, 180, str(COMMITS), 120, cls='w')}{T(140 + hmw + 50, 305, 'коммитов', 28)}{T(140 + hmw + 50, 345, f'{NIGHT_N} — после 22:00', 22, cls='mut')}
 {LABEL(140, 420, 'GitHub Actions · images.yml')}
@@ -314,13 +330,14 @@ D.slide('night', 'CI/CD', 'каждый push — запуск', CONSTRUCT('#9FE3
 D.build(OUT)
 shutil.copytree(os.path.join(HERE, 'assets'), os.path.join(OUT, 'assets'), dirs_exist_ok=True)
 # свой фон у каждого раздела, как в XI FFINAL: синий, чёрный, мятный, тёмно-зелёный
-SEC = ['', 'sec-blue', 'sec-mint', 'sec-forest']
+SEC = ['sec-graphite', 'sec-indigo', 'sec-mint', 'sec-forest']
 _p = os.path.join(OUT, 'index.html'); _h = open(_p, encoding='utf8').read().split('<section class="s ')
 for i, cls in enumerate(SEC):
     if cls: _h[i + 1] = _h[i + 1].replace('"', ' ' + cls + '"', 1)
 _css = '''.night.sec-navy{background:#0B1033;--g1:rgba(139,156,255,.07);--g2:rgba(139,156,255,.17)}
-.night.sec-blue{background:#141C52;--g1:rgba(139,156,255,.10);--g2:rgba(139,156,255,.26)}
+.night.sec-graphite{background:#0E1220;--g1:rgba(139,156,255,.06);--g2:rgba(139,156,255,.15)}
+.night.sec-indigo{background:#0D1035;--g1:rgba(139,156,255,.05);--g2:rgba(139,156,255,.13)}
 .paper.sec-mint{background:#F2FAF5;--g1:rgba(30,142,90,.17);--g2:rgba(30,142,90,.42)}
-.night.sec-forest{background:#123524;--g1:rgba(170,235,200,.09);--g2:rgba(170,235,200,.24)}
+.night.sec-forest{background:#08201A;--g1:rgba(127,224,181,.06);--g2:rgba(127,224,181,.16)}
 </style>'''
 open(_p, 'w', encoding='utf8').write('<section class="s '.join(_h).replace('</style>', _css, 1))
