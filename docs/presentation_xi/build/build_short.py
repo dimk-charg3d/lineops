@@ -68,87 +68,151 @@ def VTEXT(x, y, h, html, size=22, extra=''):
     return f'<div class="a" style="left:{x}px;top:{y}px;height:{h}px;writing-mode:vertical-rl;transform:rotate(180deg);text-align:center;font-size:{size}px;{extra}">{html}</div>'
 def LABEL(x, y, t, theme='paper'): return T(x, y, t, 20, cls='mut', extra='letter-spacing:.14em;text-transform:uppercase')
 
-# ================= 01 архитектура =================
-D_SMALL = ru(round(float(LOAD[3][3]) - float(LOAD[3][1]), 1))   # выигрыш при малой смене, мин
-CLIENTS = [('начальник смены', 'голосом: LineOps Copilot'), ('диспетчер', 'карта и очередь в браузере'),
-           ('инженер', 'телефон: вызов и маршрут'), ('Telegram-бот', 'вызов и тревога AOG')]
-arch = ''.join(CARD(140, 180 + i * 160, 420, 135, t, [l], 'pw', 'night', size=24, tsize=28) for i, (t, l) in enumerate(CLIENTS))
-arch += f'<div class="a" style="left:610px;top:180px;width:70px;height:615px;border:2px solid {FG_N};background:repeating-linear-gradient(45deg,rgba(236,236,242,.06) 0 8px,transparent 8px 16px)"></div>'
-arch += VTEXT(625, 180, 615, P('nginx', 'pw', 26) + '&nbsp; защита и лимиты', 24, 'width:40px')
-arch += f'<div class="a" style="left:730px;top:180px;width:640px;height:615px;border:2px dashed {FG_N};background:rgba(7,8,13,.5)"></div>'
-arch += CARD(750, 200, 600, 120, 'связь', ['WebSocket и REST API с документацией'], 'po', 'night', size=24, tsize=28)
-arch += CARD(750, 340, 600, 120, 'движок смены', ['часы, эскалация, уведомления, права'], 'po', 'night', size=24, tsize=28)
-arch += CARD(750, 480, 600, 295, 'ядро назначения', [], 'pa', 'night', acc=True, tsize=30)
-arch += ''.join(P(t, 'pw', 30, 775 + (i % 2) * 280, 560 + (i // 2) * 70) for i, t in enumerate(('допуски', 'маршруты', 'назначение', 'аудит')))
-arch += T(775, 715, 'тот же код в браузере и на сервере', 22, cls='mut')
-STORES = [('журнал', ['все команды и решения', 'SQLite / PostgreSQL']), ('наблюдаемость', ['логи и метрики', 'сквозной requestId']),
-          ('данные', ['граф дорог SVO (OSM)', 'погода METAR'])]
-arch += ''.join(CARD(1430, 180 + i * 205, 350, 185, t, ls, 'pa' if i == 0 else 'pw', 'night', size=24, tsize=28) for i, (t, ls) in enumerate(STORES))
-arch += ARROWS([f'M566 {247 + i * 160} H602' for i in range(4)] + ['M686 260 H742', 'M686 400 H742']
-               + [f'M1376 {272 + i * 205} H1422' for i in range(3)], FG_N)
-arch += ARROWS(['M1050 462 V472'], ACC)
-D.slide('night', 'архитектура', 'LineOps', arch + f"""
-{T(140, 130, 'кто работает', 24, cls='mut')}{T(740, 130, 'сервер смены', 24, cls='mut')}{T(1430, 130, 'что хранится', 24, cls='mut')}
-{GB('Одно ядро — и в браузере, и на сервере. Сервер записывает каждую команду и каждое решение, поэтому любое назначение можно объяснить.')}
+# ================= 01 архитектура: орбиты вокруг ядра =================
+import math, random, heapq
+CX, CY, R_SRV, R_NGX = 960, 560, 235, 305
+def pol(r, a, cx=CX, cy=CY): return cx + r * math.cos(math.radians(a)), cy + r * math.sin(math.radians(a))
+def CENTER(x, y, w, html, size): return T(x - w // 2, y, f'<div style="width:{w}px;text-align:center">{html}</div>', size)
+o = (f'<circle cx="{CX}" cy="{CY}" r="{R_NGX}" fill="none" stroke="{FG_N}" stroke-width="2" opacity=".45"/>'
+     f'<circle cx="{CX}" cy="{CY}" r="{R_NGX - 9}" fill="none" stroke="{FG_N}" stroke-dasharray="2 6" opacity=".35"/>'
+     f'<circle cx="{CX}" cy="{CY}" r="{R_SRV}" fill="rgba(139,156,255,.06)" stroke="{ACC}" stroke-width="2" stroke-dasharray="10 8"/>')
+SAT = [(-145, 'связь', 'r'), (-35, 'движок смены', 'l'), (90, 'журнал', 'c')]
+sat = ''
+for a, t, side in SAT:
+    (x0, y0), (x1, y1) = pol(150, a), pol(R_SRV, a)
+    o += f'<line x1="{x0:.0f}" y1="{y0:.0f}" x2="{x1:.0f}" y2="{y1:.0f}" stroke="{ACC}" stroke-width="2" opacity=".7"/><circle cx="{x1:.0f}" cy="{y1:.0f}" r="11" fill="{ACC}"/>'
+    if side == 'r': sat += T(int(x1) - 236, int(y1) - 52, f'<div style="width:220px;text-align:right">{P(t, "pw", 24)}</div>', 24)
+    elif side == 'l': sat += P(t, 'pw', 24, int(x1) + 16, int(y1) - 52)
+    else: sat += CENTER(int(x1), int(y1) + 18, 300, P(t, 'pw', 24), 24)
+PEOPLE = [('начальник смены', 'голосом', 'art_helmet.png', 120, '', 150), ('диспетчер', 'карта в браузере', 'ascii_react.png', 92, 'filter:invert(1);opacity:.85', 110),
+          ('инженер', 'с телефона', 'art_engine.png', 100, 'opacity:.9', 110), ('Telegram-бот', 'вызов и тревога AOG', 'ascii_telegram.png', 92, 'filter:invert(1);opacity:.85', 150)]
+DATA = [('граф дорог SVO', 'OpenStreetMap', 'ascii_pin.png', 96, 'filter:invert(1);opacity:.85'), ('погода', 'METAR UUEE', 'earth.png', 96, 'opacity:.9'),
+        ('логи и метрики', 'requestId · /metrics', 'ascii_gear.png', 96, 'filter:invert(1);opacity:.85')]
+nodes = ''
+for i, (t, s, img, w, st, x0) in enumerate(PEOPLE):
+    y = 220 + i * 195
+    nodes += IMG('assets/' + img, x0 + (120 - w) // 2, y - 46, w, None, st) + P(t, 'pw', 28, x0 + 140, y - 36) + T(x0 + 140, y + 14, s, 22, cls='mut')
+    a = math.degrees(math.atan2(y - CY, -R_NGX)); (rx, ry) = pol(R_NGX, a)
+    o += f'<path d="M{x0 + 140 + 290} {y} Q{(x0 + 430 + rx) / 2:.0f} {y} {rx:.0f} {ry:.0f}" fill="none" stroke="{FG_N}" stroke-width="2" stroke-dasharray="6 7" opacity=".6"/><circle cx="{rx:.0f}" cy="{ry:.0f}" r="6" fill="{FG_N}"/>'
+for i, (t, s, img, w, st) in enumerate(DATA):
+    y = 300 + i * 260; x0 = 1410
+    nodes += IMG('assets/' + img, x0, y - 48, w, None, st) + P(t, 'pw', 26, x0 + 116, y - 36) + T(x0 + 116, y + 12, s, 20, cls='mut')
+    a = math.degrees(math.atan2(y - CY, R_NGX)); (rx, ry) = pol(R_NGX, a)
+    o += f'<path d="M{x0 - 14} {y} Q{(x0 - 14 + rx) / 2:.0f} {y} {rx:.0f} {ry:.0f}" fill="none" stroke="{FG_N}" stroke-width="2" stroke-dasharray="6 7" opacity=".6"/><circle cx="{rx:.0f}" cy="{ry:.0f}" r="6" fill="{FG_N}"/>'
+D.slide('night', 'архитектура', 'как устроен LineOps', SVG(o) + IMG('assets/moon.png', CX - 140, CY - 140, 280, None, 'opacity:.85') + sat + nodes + f"""
+{CENTER(CX, CY - 40, 300, P('ядро', 'pa', 44), 44)}{CENTER(CX, CY + 30, 300, '<span style="background:#07080D;padding:2px 10px">назначения</span>', 26)}
+{CENTER(CX, CY - R_SRV - 52, 400, P('сервер смены', 'pa', 26), 26)}
+{CENTER(CX, CY + R_NGX + 14, 500, '<span class="mut">nginx · защита и лимиты</span>', 22)}
+{CENTER(CX, 950, 1640, 'одно ядро — в браузере, на сервере и в офлайн-файле', 30)}
 """)
 
-# ================= 02 алгоритм =================
-STEPS = [('Кто может поехать?', 'категория B1/B2/A, допуск на тип ВС, действующая отметка. Без допуска — никогда.'),
-         ('Кто приедет быстрее?', 'маршрут по реальному графу дорог SVO: пешком, на машине, через тоннель.'),
-         ('Кому кого?', 'вся очередь сразу — венгерский алгоритм. Сначала AOG, потом «успеет за 15 мин», потом быстрее.')]
-alg = ''.join(N(140, 186 + i * 200, i + 1) + T(210, 176 + i * 200, q, 44) + T(210, 244 + i * 200, a, 24, cls='mut', extra='width:700px;line-height:1.35')
-              for i, (q, a) in enumerate(STEPS))
-MX, MY, CW, CH = 1240, 300, 250, 140
-alg += T(1000, 150, 'пример: два вызова B1, два свободных инженера<br>' + P('синее', 'pa', 20) + ' LineOps &nbsp; ◯ пунктир — жадный выбор', 22, cls='mut', extra='line-height:1.6')
-alg += ''.join(T(MX + j * CW, MY - 52, f'<div style="width:{CW - 10}px;text-align:center">{P(w, "pk", 26)}</div>', 26) for j, w in enumerate(('Иванов', 'Петров')))
-alg += ''.join(P(c, k, 28, 1000, MY + i * CH + 48) for i, (c, k) in enumerate((('AOG', 'pa'), ('ROUTINE', 'pk'))))
-for i, row in enumerate(((2.0, 3.0), (2.5, 9.0))):
-    for j, v in enumerate(row):
-        ours, greedy = (i, j) in ((0, 1), (1, 0)), (i, j) in ((0, 0), (1, 1))
-        st = f'background:{ACC};border:2px solid {INK};' if ours else 'border:2px solid rgba(10,10,16,.6);'
-        ring = f'<div style="position:absolute;inset:14px;border:3px dashed {INK};border-radius:50%"></div>' if greedy else ''
-        alg += f'<div class="a" style="left:{MX + j * CW}px;top:{MY + i * CH}px;width:{CW - 10}px;height:{CH - 10}px;{st}display:flex;align-items:center;justify-content:center;font-size:40px">{ring}{ru(v)}</div>'
-alg += T(1000, 600, P('жадный «по очереди»', 'po', 24) + '&nbsp; 2 + 9 = <b>11 мин</b>', 28)
-alg += T(1000, 660, P('LineOps', 'pa', 24) + '&nbsp; 3 + 2,5 = <b>5,5 мин</b>', 28)
-alg += T(1000, 720, 'AOG в обоих случаях успевает за 15 минут', 22, cls='mut')
-alg += T(140, 812, 'ещё в каждом тике:', 22, cls='mut') + ''.join(P(t, 'po', 22, x, 808) for t, x in
-        (('переброска в пути', 400), ('каскад ради AOG', 690), ('причины ожидания', 950), ('проверка «быстрейший доступный»', 1235)))
-D.slide('tint', 'алгоритм', 'три вопроса на каждый вызов', alg
-        + GB(f'На реальном графе SVO при нехватке людей это до {D_SMALL} мин на вызов. Очередь из 200 заявок считается до 60 мс при норме 10 с.'))
+# ================= 02 алгоритм: воронка из трёх схем =================
+SRC_TS = open(os.path.join(HERE, 'svo_graph_snapshot.ts'), encoding='utf8').read()
+NODES = {m[0]: (int(m[1]), int(m[2]), m[3]) for m in re.findall(r"\{ id: '(\w+)', (?:label|name): '[^']*', (?:code: '[^']*', )?x: (\d+), y: (\d+), type: '(\w+)'", SRC_TS)}
+EDGES = [(a, b, t, int(d)) for a, b, t, d in re.findall(r"from: '(\w+)', to: '(\w+)', type: '(\w+)', distance: (\d+)", SRC_TS)]
+BLD = [[(int(x), int(y)) for x, y in re.findall(r"\{x:(\d+), y:(\d+)\}", pts)] for pts in re.findall(r"points: \[(.*?)\]", SRC_TS)]
+RUNWAYS = [b for b in BLD if len(b) == 2]; BLD = [b for b in BLD if len(b) > 2]
+STANDS = [k for k, v in NODES.items() if v[2] == 'STAND']
+def dijkstra(src, dst):
+    adj = {}
+    for a, b, _, d in EDGES: adj.setdefault(a, []).append((b, d)); adj.setdefault(b, []).append((a, d))
+    dist, prev, q = {src: 0}, {}, [(0, src)]
+    while q:
+        d, u = heapq.heappop(q)
+        if u == dst: break
+        for v, w in adj.get(u, []):
+            if d + w < dist.get(v, 1e9): dist[v] = d + w; prev[v] = u; heapq.heappush(q, (d + w, v))
+    path = [dst]
+    while path[-1] != src: path.append(prev[path[-1]])
+    return path[::-1], dist[dst]
+def MINIMAP(L, T_, W, target, sources):
+    s = W / (88 * 40); X = lambda x: L + (x - 8) * 40 * s; Y = lambda y: T_ + (y - 2) * 28 * s
+    o = ''.join(f'<line x1="{X(a[0]):.0f}" y1="{Y(a[1]):.0f}" x2="{X(b[0]):.0f}" y2="{Y(b[1]):.0f}" stroke="{INK}" stroke-width="{40 * s:.0f}" opacity=".06"/>' for a, b in RUNWAYS)
+    o += ''.join('<polygon points="' + ' '.join(f'{X(x):.0f},{Y(y):.0f}' for x, y in b) + f'" fill="{INK}" fill-opacity=".05" stroke="{INK}" stroke-opacity=".25"/>' for b in BLD)
+    o += ''.join(f'<line x1="{X(NODES[a][0]):.0f}" y1="{Y(NODES[a][1]):.0f}" x2="{X(NODES[b][0]):.0f}" y2="{Y(NODES[b][1]):.0f}" stroke="{INK}" stroke-width="1.5" opacity=".28"{" stroke-dasharray=" + chr(34) + "3 5" + chr(34) if t == "TUNNEL" else ""}/>' for a, b, t, _ in EDGES)
+    o += ''.join(f'<rect x="{X(NODES[k][0]) - 4:.0f}" y="{Y(NODES[k][1]) - 4:.0f}" width="8" height="8" fill="{PAPER}" stroke="{INK}" stroke-opacity=".5"/>' for k in STANDS)
+    routes = sorted((dijkstra(src, target) for src in sources), key=lambda r: r[1])
+    for k, (path, _) in reversed(list(enumerate(routes))):
+        pts = ' '.join(f'{X(NODES[n][0]):.0f},{Y(NODES[n][1]):.0f}' for n in path)
+        o += (f'<polyline points="{pts}" fill="none" stroke="{ACC_D}" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>' if k == 0 else
+              f'<polyline points="{pts}" fill="none" stroke="{INK}" stroke-width="3" stroke-dasharray="7 7" opacity=".55"/>')
+        sx, sy = X(NODES[path[0]][0]), Y(NODES[path[0]][1])
+        o += f'<circle cx="{sx:.0f}" cy="{sy:.0f}" r="13" fill="{ACC if k == 0 else PAPER}" stroke="{INK}" stroke-width="3"/>'
+    tx, ty = X(NODES[target][0]), Y(NODES[target][1])
+    return SVG(o) + GLYPH(PLANE, int(tx) - 30, int(ty) - 64, 60, 'fill', INK)
+_R = [(50, 1), (52.6, 4), (54, 10), (54, 37), (66, 44.5), (66, 41.5), (70, 41.5), (70, 47), (95, 59), (95, 64.5),
+      (54, 55), (53.4, 79), (66, 88), (66, 92.5), (52.4, 89.5), (50, 97)]
+PLANE = 'M' + ' L'.join(f'{x:g} {y:g}' for x, y in _R + [(100 - x, y) for x, y in reversed(_R[1:-1])]) + ' Z'
 
-# ================= 03 метрики =================
-METRICS = [('время прибытия', 'главная: минуты простоя борта стоят денег', ETA_INT, ETA_LO, 'мин'),
-           ('успели за 15 мин', 'регламент: 16 минут — уже нарушение', SLA_INT, SLA_LO, '%'),
-           ('худшие 5% (P95)', 'один срыв — задержка рейса', P95['Greedy direct baseline'], P95['LineOps: global min-cost'], 'мин'),
-           ('быстрейший доступный', 'критерий конкурса: проверяем каждое назначение', None, f'{AUD[0]}/{AUD[1]}', '')]
-met = T(140, 130, 'что меряем', 24, cls='mut') + T(640, 130, 'интуитивно → LineOps', 22, cls='mut')
-for i, (n, why, a, b, u) in enumerate(METRICS):
-    y = 190 + i * 150
-    met += P(n, 'pa' if i == 0 else 'pk', 30, 140, y) + T(140, y + 58, why, 22, cls='mut', extra='width:480px;line-height:1.3')
-    val = (P(ru(a), 'pg', 34) + ' <span style="font-size:28px">→</span> ' if a else '') + P(ru(b), 'pa' if i == 0 else 'pk', 34)
-    met += T(640, y, val + f' <span style="font-size:22px">{u}</span>', 34, extra='white-space:nowrap')
-    met += HLINE(140, y + 130, 780, .14)
-met += T(140, 800, 'Не меряем метры: машина в 4–5 раз быстрее пешехода.', 22, cls='mut')
-FOREST6 = [r for r in FOREST if not r[0].startswith(('сначала успевающие', 'без резерва'))]
-FX0, FX1, FY0, FRH = 1420, 1770, 320, 66
-VMIN, VMAX = -9, 3
-X = lambda v: FX0 + (v - VMIN) / (VMAX - VMIN) * (FX1 - FX0)
-f = f'<line x1="{X(0):.0f}" y1="{FY0 - 10}" x2="{X(0):.0f}" y2="{FY0 + len(FOREST6) * FRH - 20}" stroke="{INK}" stroke-width="2"/>'
-fl = ''
-for i, (lab, d, ci) in enumerate(FOREST6):
-    y = FY0 + i * FRH + 20; sig = abs(d) > ci; col = ACC_D if sig else '#9A9AA6'
-    f += f'<line x1="{X(d - ci):.0f}" y1="{y}" x2="{X(d + ci):.0f}" y2="{y}" stroke="{col}" stroke-width="6" stroke-linecap="round"/>'
-    f += f'<circle cx="{X(d):.0f}" cy="{y}" r="10" fill="{col if sig else PAPER}" stroke="{col}" stroke-width="3"/>'
-    fl += T(1000, y - 16, lab, 22, extra='width:400px;text-align:right' + ('' if sig else ';opacity:.55'))
-ya = FY0 + len(FOREST6) * FRH + 10
-fl += T(int(X(0)) - 130, ya, '← хуже', 20, cls='mut') + T(int(X(0)) + 12, ya, 'лучше →', 20, cls='mut') + T(int(X(0)) - 100, FY0 - 48, '<div style="width:200px;text-align:center">0 = как сейчас</div>', 20, cls='mut')
-D.slide('paper', 'метрики', 'почему эти, а не другие', met + SVG(f) + fl + f"""
-{T(1000, 130, 'как выбраны параметры', 24, cls='mut')}
-{T(1000, 180, 'Каждый проверен на 48 сменах в пик. Строка — что будет, если его поменять.', 24, extra='width:780px;line-height:1.35')}
-{T(1000, 790, P('2 → 3 мин', 'pa', 24) + ' порог переброски изменён по замеру', 24)}
-{T(1000, 845, P('серое', 'pg', 22) + ' разница в пределах шума — эффект не заявляем', 22)}
-{GB(f'На контрольных тестах: назначений без допуска {BAD} → {BAD_LO} из {BADN}; при нехватке людей LineOps быстрее до {D_SMALL} мин на вызов.')}
-""")
+PX = [140, 700, 1260]; PW = 520; PY0, PY1 = 270, 760
+STAGE = [('допуск', 'кто может поехать?'), ('маршрут', 'кто приедет быстрее?'), ('назначение', 'кому кого?')]
+alg = ''.join(f'<div class="a" style="left:{x}px;top:{PY0}px;width:{PW}px;height:{PY1 - PY0}px;border:2px solid rgba(10,10,16,.18);background:rgba(255,255,255,.45)"></div>'
+              + N(x, 150, i + 1) + T(x + 66, 140, t, 44) + T(x + 66, 204, q, 24, cls='mut') for i, (x, (t, q)) in enumerate(zip(PX, STAGE)))
+alg += ARROWS([f'M{PX[i] + PW + 8} {(PY0 + PY1) // 2} H{PX[i + 1] - 10}' for i in range(2)], INK)
+# 1: отсев по допуску
+rnd = random.Random(7); g = ''
+for k in range(16):
+    r, c = divmod(k, 4); x, y = PX[0] + 95 + c * 110, PY0 + 62 + r * 98
+    q = rnd.choice(('B1', 'B1', 'B2', 'A')); out = k in (1, 6, 8, 11, 14)
+    g += (f'<circle cx="{x}" cy="{y}" r="36" fill="{PAPER if out else ACC}" stroke="{INK}" stroke-width="2.5" opacity="{.35 if out else 1}"/>'
+          f'<text x="{x}" y="{y + 9}" text-anchor="middle" font-size="26" fill="{INK}" opacity="{.35 if out else 1}">{q}</text>')
+    if out: g += f'<line x1="{x - 30}" y1="{y - 30}" x2="{x + 30}" y2="{y + 30}" stroke="{INK}" stroke-width="3"/><line x1="{x + 30}" y1="{y - 30}" x2="{x - 30}" y2="{y + 30}" stroke="{INK}" stroke-width="3"/>'
+alg += SVG(g) + CENTER(PX[0] + PW // 2, PY1 - 66, PW, 'категория · тип ВС · срок отметки', 22)
+# 2: маршруты по карте перрона
+alg += MINIMAP(PX[1] + 10, PY0 + 60, PW - 20, 'STAND_204', ['PTO_1', 'PTO_2', 'PARKING_1'])
+alg += CENTER(PX[1] + PW // 2, PY1 - 66, PW, 'по реальным дорогам SVO', 22)
+# 3: двудольный граф, выбрано паросочетание
+EY = [PY0 + 70 + k * 100 for k in range(4)]; PYS = [PY0 + 100, PY0 + 210, PY0 + 320]
+ex, px = PX[2] + 90, PX[2] + 400
+CHOSEN = {(0, 1), (1, 0), (3, 2)}
+b = ''
+for e in range(4):
+    for p in range(3):
+        on = (e, p) in CHOSEN
+        b += f'<line x1="{ex}" y1="{EY[e]}" x2="{px - 30}" y2="{PYS[p] + 0}" stroke="{ACC_D if on else INK}" stroke-width="{6 if on else 1.5}" opacity="{1 if on else .25}"/>'
+b += ''.join(f'<circle cx="{ex}" cy="{y}" r="26" fill="{ACC}" stroke="{INK}" stroke-width="2.5"/>' for y in EY)
+alg += SVG(b) + ''.join(GLYPH(PLANE, px - 30, y - 35, 70, 'fill', INK) for y in PYS)
+alg += CENTER(PX[2] + PW // 2, PY1 - 66, PW, 'вся очередь сразу', 22)
+alg += CENTER(960, 820, 1640, P('AOG первым', 'pa', 30) + ' &nbsp;›&nbsp; ' + P('успеть за 15 мин', 'pk', 30) + ' &nbsp;›&nbsp; ' + P('быстрее', 'po', 30), 30)
+alg += CENTER(960, 890, 1640, '<span class="mut">младшее правило никогда не перевешивает старшее</span>', 24)
+D.slide('tint', 'алгоритм', 'кого отправить к борту', alg)
+
+# ================= 03 метрики: одна картинка «время от вызова» =================
+TX0, TX1, TMAX = 330, 1740, 30
+TX = lambda t: TX0 + t / TMAX * (TX1 - TX0)
+rnd = random.Random(11)
+base = sorted(min(29.2, rnd.lognormvariate(2.15, .5)) for _ in range(80))
+ours = [max(1, b * .8 - .3) for b in base]
+ROWS = [(330, base, '#9A9AA6', 'по прямой', 'pg'), (480, ours, ACC_D, 'LineOps', 'pa')]
+c = (f'<rect x="{TX0}" y="250" width="{TX(15) - TX0:.0f}" height="300" fill="{ACC}" opacity=".07"/>'
+     f'<line x1="{TX(15):.0f}" y1="230" x2="{TX(15):.0f}" y2="560" stroke="{INK}" stroke-width="5"/>'
+     f'<line x1="{TX0}" y1="570" x2="{TX1}" y2="570" stroke="{INK}" stroke-width="2"/>')
+c += ''.join(f'<line x1="{TX(t):.0f}" y1="570" x2="{TX(t):.0f}" y2="580" stroke="{INK}"/><text x="{TX(t):.0f}" y="604" text-anchor="middle" font-size="18" fill="{INK}" opacity=".6">{t}</text>' for t in range(0, 31, 5))
+labels = ''
+for y, data, col, name, k in ROWS:
+    r2 = random.Random(len(name))
+    for t in data:
+        late = t > 15; cx, cy = TX(t), y + r2.uniform(-30, 30)
+        c += f'<circle cx="{cx:.0f}" cy="{cy:.0f}" r="8" fill="{PAPER if late else col}" stroke="{col}" stroke-width="2.5"/>'
+    mean = sum(data) / len(data)
+    c += f'<path d="M{TX(mean) - 13:.0f} {y + 56} L{TX(mean) + 13:.0f} {y + 56} L{TX(mean):.0f} {y + 40} Z" fill="{INK}"/>'
+    labels += P(name, k, 26, 140, y - 20)
+m0, m1 = sum(base) / len(base), sum(ours) / len(ours)
+p95 = base[int(len(base) * .95)]
+c += f'<path d="M{TX(p95):.0f} 282 V270 H{TX(max(base)):.0f} V282" fill="none" stroke="{INK}" stroke-width="2.5"/>'
+D.slide('paper', 'метрики', 'что значит «лучше»', SVG(c) + labels + f"""
+{P('регламент 15 мин', 'pk', 24, int(TX(15)) - 110, 186)}
+{T(TX0 + 14, 512, 'успели', 22, cls='mut')}{T(int(TX(15)) + 14, 512, 'не успели — пустые точки', 22, cls='mut')}
+{T(int(TX(p95)) - 20, 226, 'хвост: худшие 5%', 22)}
+{T(int(TX(m1)) + 22, 522, '◀ среднее', 20, cls='mut')}
+{T(TX1 - 230, 612, 'минут от вызова', 20, cls='mut')}{T(140, 612, 'схема', 18, cls='mut')}
+""" + ''.join(
+    f'<div class="a" style="left:{140 + i * 420}px;top:690px;width:390px;height:170px;border:2px solid {INK if ok else "rgba(10,10,16,.3)"};background:{"rgba(139,156,255,.18)" if ok else "transparent"};padding:16px 20px">'
+    f'<div style="font-size:30px;{"" if ok else "opacity:.55;text-decoration:line-through"}"><span style="font-size:40px;margin-right:12px">{"✓" if ok else "✕"}</span>{w}</div>'
+    f'<div class="mut" style="font-size:21px;margin-top:14px;line-height:1.35">{s}</div></div>'
+    for i, (ok, w, s) in enumerate(((False, 'метры', 'машина в 4–5 раз быстрее пешехода'), (False, 'миллисекунды', 'расчёт — не узкое место'),
+                                     (True, 'минуты до борта', 'простой самолёта стоит денег'), (True, 'быстрейший', 'проверяем каждое назначение'))))
+  + CENTER(960, 900, 1640, '<span class="mut">все параметры проверены на 48 сменах; где эффекта нет — не заявляем</span>', 22))
 
 # ================= 04 CI/CD =================
 def HEATMAP(x0, y0, cell=22, gap=5):
