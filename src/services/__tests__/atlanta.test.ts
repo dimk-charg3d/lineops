@@ -93,7 +93,8 @@ describe('Аэропорт Атланты: смена', () => {
     expect(task.crew.length).toBeGreaterThan(0);
     expect(Number.isFinite(task.maxEtaMinutes)).toBe(true);
     expect(task.maxEtaMinutes).toBeLessThanOrEqual(15);
-    expect(task.crew.every(m => m.waypoints.length >= 2)).toBe(true);
+    // маршрут по дорогам; техник, дежурящий на этой самой стоянке, уже на месте — у него одна точка
+    expect(task.crew.every(m => m.waypoints.length >= 2 || (m.waypoints.length === 1 && m.etaMinutes < 1))).toBe(true);
   }, 20000);
 
   it('спецтехника стоит на всех пяти автопарках', () => {
