@@ -118,6 +118,16 @@ const NUMBER_WORDS: Record<string, number> = {
 const HOMOGLYPH: Record<string, string> = { а: 'a', в: 'b', е: 'e', к: 'k', м: 'm', н: 'h', о: 'o', р: 'p', с: 'c', т: 't', х: 'x' };
 const latinLook = (s: string) => s.replace(/[авекмнорстх]/g, ch => HOMOGLYPH[ch]);
 
+/** Ключ стоянки для точного сравнения: «STAND_101» и «101», «А27» и «A27», «67a» и «67A» — одно и то же */
+const standKey = (s: string) => latinLook(s.toLowerCase().replace(/[^a-zа-я0-9]/g, '')).replace(/^(stand|st)/, '');
+
+/** Стоянка из списка по ключу из речи: сначала точное совпадение, потом нестрогое («b12» → «12» у старых меток) */
+export function findStand<T extends { id: string; label?: string }>(key: string, stands: T[]): T | undefined {
+  const k = standKey(key);
+  return stands.find(s => standKey(s.id) === k || standKey(s.label ?? '') === k) ?? stands.find(s => standMatches(key, s));
+}
+const findKnown = (key: string, known: string[]) => findStand(key, known.map(id => ({ id })))?.id;
+
 /** Совпадает ли ключ из речи («101», «b12», «b104», «а27») с идентификатором или меткой стоянки («STAND_101», «St-101», «B12», «A27») */
 export function standMatches(key: string, stand: { id: string; label?: string }): boolean {
   const k = latinLook(key.toLowerCase().replace(/[^a-zа-я0-9]/g, ''));
@@ -146,7 +156,7 @@ export function extractStandId(text: string, knownStandIds: string[] = []): stri
   if (digitMatch && digitMatch[1]) {
     const candidate = digitMatch[1].toUpperCase();
     if (candidate.length >= 1 || /\d/.test(candidate)) {
-      const exact = knownStandIds.find(s => s.toUpperCase() === candidate || standMatches(candidate, { id: s }));
+      const exact = findKnown(candidate, knownStandIds);
       if (exact) return exact;
       return candidate;
     }
@@ -251,7 +261,8 @@ export function extractCrewAndTeamsCount(text: string): { crewCount?: number; te
 // «а» как категория только перед концом, запятой, «и», «на», числом: иначе это союз («на 7 а нет, на 16»)
 const CAT_RE = '(?:b1|b2|[aа](?=\\s*(?:$|[,.;:+]|(?:и|плюс|на|к|в|по|для|b1|b2)(?![а-я])|\\d)))(?![а-яa-z0-9])';
 const NOT_A_STAND = '(?!\\d)(?!\\s*(?:' + PEOPLE_RE + '|' + TEAMS_RE + '|' + ROLE_RE + '|' + CAT_RE + '|минут|мин|секунд|раз(?![а-я])))';
-const STAND_TOKEN = '(?:[a-zа-я]-?)?\\d{1,4}';
+// номер с буквой спереди («b12», «м12») или сзади («67a»: буква латиницей — её ставит spellStandLetters по карте)
+const STAND_TOKEN = '(?:[a-zа-я]-?)?\\d{1,4}(?:[a-z](?![a-zа-я]))?';
 
 const CREW_ITEM = `${COUNT_RE}\\s*(?:${PEOPLE_RE}|${TEAMS_RE}|${ROLE_RE}|${CAT_RE})`;
 const CREW_CHAIN = `${CREW_ITEM}(?:\\s*(?:,|и|\\+|плюс)?\\s*${CREW_ITEM})*`;
@@ -295,8 +306,7 @@ export function extractStandMentions(text: string, knownStandIds: string[] = [])
   const spans: Array<[number, number]> = [];
   const toKnown = (c: string) => {
     const up = c.toUpperCase();
-    return knownStandIds.find(s => s.toUpperCase() === up)
-      ?? knownStandIds.find(s => standMatches(c, { id: s })) ?? up;
+    return findKnown(c, knownStandIds) ?? up;
   };
   // перечисление после места: «стоянки 101, 102 и 103», «на 105 и 114»; возвращает позицию конца перечисления
   const continueList = (from: number): number => {
@@ -340,7 +350,7 @@ export function extractStandMentions(text: string, knownStandIds: string[] = [])
     // дальше не стоит единица измерения, а слово слева не называет величину («давление 16», «уровень 20»).
     const first = out.length ? Math.min(...out.map(o => o.index)) : -1;
     if (first >= 0) {
-      const loose = /(?<=[а-яa-z0-9]\s)((?:[a-zа-я]-?\d{1,4}|\d{2,4}))(?!\d)(?!\s*(?:бар|атм|процент|%|градус|гц|рпм|об|мм|см|метр|кг|литр|узл|вольт|ампер|раз|штук|час|секунд|минут|мин))/g;
+      const loose = /(?<=[а-яa-z0-9]\s)((?:[a-zа-я]-?\d{1,4}|\d{2,4})(?:[a-z](?![a-zа-я]))?)(?!\d)(?!\s*(?:бар|атм|процент|%|градус|гц|рпм|об|мм|см|метр|кг|литр|узл|вольт|ампер|раз|штук|час|секунд|минут|мин))/g;
       const QUANTITY = /(?:давлен|уровен|температур|напряжен|скорост|высот|угол|ток|обороты|вес|масс|номер|рейс|№)[а-я]*$/;
       while ((m = loose.exec(norm)) !== null) {
         const at = m.index;
@@ -441,6 +451,18 @@ function spellStandLetters(text: string, known: string[]): string {
   const plain = new Set(known.filter(s => /^\d+$/.test(s)));
   let out = text;
   for (const label of known) {
+    // «67A» — MARS-вариант места 67: «67 а», «шестьдесят семь а» → «67a»
+    const sfx = label.match(/^(\d{1,4})([a-zа-я])$/i);
+    if (sfx) {
+      const sounds = LETTER_SOUNDS[latinLook(sfx[2].toLowerCase())] ?? sfx[2].toLowerCase();
+      const re = new RegExp(`(?<![а-яa-z\\d])${sfx[1]}(\\s*-?\\s*)(${sounds})(?![а-яa-z\\d])`, 'gi');
+      // «67 а течь» — 67A; «67 а потом 68», «67 а на 68» — союз, место 67
+      out = out.replace(re, (all, gap: string, said: string, at: number, whole: string) =>
+        (/^\s+$/.test(gap) && LETTER_WORDS.has(said.toLowerCase()) && plain.has(sfx[1])
+          && /^\s*(?:[,;]|$|\d|(?:также|потом|затем|еще|на|по|у|к)(?![а-я]))/.test(whole.slice(at + all.length))
+          ? all : latinLook(label.toLowerCase())));
+      continue;
+    }
     const m = label.match(/^([a-zа-я])-?(\d{1,4})$/i);
     if (!m) continue;
     const letter = m[1].toLowerCase(), num = m[2];
@@ -516,7 +538,7 @@ const isKnownStand = (id: string, known: string[]) => known.some(s => s === id |
 
 /** Отмена в конце фразы; группа 1 — всё, что до неё */
 const CANCEL_TAIL = /^(.+?)[\s,.]*(?:от\s?мен[а-я]*|отбо[йи]|отстав[а-я]*|(?:больше\s+)?не\s+нужн[а-я]*|не\s+надо|сними(?:те)?|снять|убери(?:те)?|убрать|удали(?:те)?|удалить)(?:\s+(?:вызов|заявк|задач|ремонт)[а-я]*)?(?:\s+(?:пожалуйста|срочно))?[\s.,!?;:]*$/;
-const STAND_IN_TEXT = /(?<![а-яa-z\d])(?:[a-zа-я]-?)?\d{1,4}(?!\d)/g;
+const STAND_IN_TEXT = /(?<![а-яa-z\d])(?:[a-zа-я]-?)?\d{1,4}(?:[a-z](?![a-zа-я]))?(?!\d)/g;
 /** Во фразе только номера стоянок и служебные слова («на», «и», «стоянка», «вызов», «давай») */
 function isOnlyStands(text: string): boolean {
   return text
@@ -613,7 +635,7 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
     const tokens = cancelTail[1].match(STAND_IN_TEXT) ?? [];
     if (tokens.length > 0) {
       const standIds = [...new Set(tokens.map(t => {
-        const known = knownStandIds.find(s => s.toUpperCase() === t.toUpperCase() || standMatches(t, { id: s }));
+        const known = findKnown(t, knownStandIds);
         return known ?? nearestKnownStand(t.toUpperCase(), knownStandIds);
       }))];
       return { type: 'CANCEL_TASKS', standIds, rawText: raw };

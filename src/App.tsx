@@ -52,7 +52,7 @@ import {
 } from './components';
 import type { PanelTab } from './components';
 import { buildCallTask } from './services/callFactory';
-import { VoiceAction, VoiceContextCall, standMatches, suggestStands } from './services/voiceCommandParser';
+import { VoiceAction, VoiceContextCall, findStand, standMatches, suggestStands } from './services/voiceCommandParser';
 import { buildVoiceRecentCalls } from './services/voiceContext';
 import { coverageScore, suggestRepositioning, RepositionMove } from './services/coverage';
 import { optimizePosting, PostingResult } from './services/posting';
@@ -399,7 +399,7 @@ export function App() {
   const handleVoiceAction = useCallback((action: VoiceAction) => {
     switch (action.type) {
       case 'CREATE_TASK': {
-        const stand = activeStands.find(s => standMatches(action.standId, s));
+        const stand = findStand(action.standId, activeStands);
         if (!stand) {
           const near = suggestStands(action.standId, activeStands.map(s => s.label || s.id), 2);
           showNotification(`Стоянка «${action.standId}» не найдена на перроне${near.length ? `. Похожие: ${near.slice(0, 3).join(', ')}` : ''}`, 4500);
@@ -435,7 +435,7 @@ export function App() {
         let createdCount = 0;
         const missing: string[] = [];
         for (const t of action.tasks) {
-          const stand = activeStands.find(s => standMatches(t.standId, s));
+          const stand = findStand(t.standId, activeStands);
           if (!stand) { missing.push(t.standId); continue; }
           const taskId = `TASK-${Date.now().toString().slice(-4)}-${Math.floor(Math.random() * 900 + 100)}`;
           const task = buildCallTask({
@@ -459,11 +459,16 @@ export function App() {
       }
 
       case 'CANCEL_TASKS': {
+        // «отмена E1» — вызов на E1, а не на 1: стоянка ищется точно, вызовы — по её id
+        const onStand = (key: string, t: OtoTask) => {
+          const st = findStand(key, activeStands);
+          return st ? t.standId === st.id : standMatches(key, { id: t.standId, label: activeStands.find(s => s.id === t.standId)?.label });
+        };
         const cancelled: string[] = [];
         const none: string[] = [];
         for (const standId of action.standIds) {
           const active = tasks.filter(t => t.status !== 'COMPLETED'
-            && standMatches(standId, { id: t.standId, label: activeStands.find(s => s.id === t.standId)?.label }));
+            && onStand(standId, t));
           if (active.length === 0) { none.push(standId.replace('STAND_', '')); continue; }
           active.forEach(t => cancelTask(t.id));
           cancelled.push(standId.replace('STAND_', ''));
@@ -479,8 +484,9 @@ export function App() {
         let taskToPromote: OtoTask | undefined;
         if (action.standId) {
           // стоянка названа — переводим только её вызов, а не первый попавшийся
+          const st = findStand(action.standId, activeStands);
           taskToPromote = tasks.find(t => t.status !== 'COMPLETED'
-            && standMatches(action.standId!, { id: t.standId, label: activeStands.find(s => s.id === t.standId)?.label }));
+            && (st ? t.standId === st.id : standMatches(action.standId!, { id: t.standId, label: activeStands.find(s => s.id === t.standId)?.label })));
         } else {
           taskToPromote = tasks.find(t => t.priority !== 'AOG' && t.status !== 'COMPLETED');
         }

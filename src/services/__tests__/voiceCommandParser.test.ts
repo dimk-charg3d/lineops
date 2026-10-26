@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseVoiceCommandOffline, extractStandId, extractDefectId, standMatches, numberWordsToDigits, suggestStands, pickBestTranscript } from '../voiceCommandParser';
+import { parseVoiceCommandOffline, extractStandId, extractDefectId, findStand, standMatches, numberWordsToDigits, suggestStands, pickBestTranscript } from '../voiceCommandParser';
 
 describe('Voice Command Parser', () => {
   const SVO_STANDS = ['101', '102', '103', '104', '105', '114', 'D24', 'B12'];
@@ -277,6 +277,26 @@ describe('Voice Command Parser: аэропорт из OSM — номера с б
   it('предлог не становится буквой, если такой номер без буквы есть: «в 34» — это 34', () => {
     expect(stand('в 34 замена колеса')).toBe('34');
     expect(stand('на 91 замена колеса')).toBe('91');
+  });
+
+  it('E1 — это E1, а не стоянка 1, даже если 1 тоже есть (Домодедово)', () => {
+    const dme = ['1', '2', 'E1', 'E2', '67', '67A', '68'].map(l => ({ id: `UUDD_${l}`, label: l }));
+    const labels2 = dme.map(s => s.label);
+    const one = (text: string) => {
+      const a = parseVoiceCommandOffline(text, labels2);
+      return a.type === 'CREATE_TASK' ? findStand(a.standId, dme)?.label : a.type;
+    };
+    expect(one('е 1 течь масла')).toBe('E1');
+    expect(one('1 течь масла')).toBe('1');
+    expect(findStand('Е2', dme)?.label).toBe('E2');
+  });
+
+  it('буква после номера — MARS-вариант места: «67 а» — 67A, «67» — 67', () => {
+    const labels2 = ['67', '67A', '68'];
+    const a = parseVoiceCommandOffline('шестьдесят семь а течь масла', labels2);
+    expect(a.type === 'CREATE_TASK' && a.standId.toUpperCase()).toBe('67A');
+    const b = parseVoiceCommandOffline('на 67 течь масла', labels2);
+    expect(b.type === 'CREATE_TASK' && b.standId).toBe('67');
   });
 
   it('отмена и пакет по номерам с буквой', () => {
