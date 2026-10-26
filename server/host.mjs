@@ -69,6 +69,8 @@ const WORKER_EDITABLE = {
   x: Number.isFinite,
   y: Number.isFinite,
   isPatrolPreference: v => typeof v === 'boolean',
+  // Пост на стоянке; null — снять (undefined по сети не доходит)
+  dutyStandId: v => v === null || (typeof v === 'string' && v.length <= 40),
   pathWaypoints: v => v === undefined || (Array.isArray(v) && v.length <= 500),
   currentSegmentIndex: v => v === undefined || Number.isInteger(v)
 };

@@ -263,7 +263,7 @@ export interface Worker {
   /** Оставшееся время сбора инструмента/посадки (в сим-секундах) */
   boardingSecRemaining?: number;
   /** Стоянка патрулирования/дежурства */
-  dutyStandId?: string;
+  dutyStandId?: string | null;
   /** Предпочтение находиться в патруле, а не на базе */
   isPatrolPreference?: boolean;
   /** Перетащен диспетчером и идёт на базу; пока идёт — свободен и может получить вызов */

@@ -17,6 +17,7 @@ import { FAULT_CATALOG } from '../constants';
 import { withTuning, DispatchTuning, DEFAULT_TUNING } from '../core/dispatchTuning';
 import { setRegulation, resetRegulation, PriorityMode } from './regulation';
 import { resetWeatherOverrides } from './dijkstra';
+import { optimizePosting } from './posting';
 
 const mulberry32 = (seed: number) => () => {
   seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
@@ -60,6 +61,8 @@ export interface Config {
   label: string;
   tuning?: Partial<DispatchTuning>;
   priorityMode?: PriorityMode;
+  /** Расставить стационарных дежурных оптимизатором постов до начала смены */
+  posting?: boolean;
 }
 
 /** Одна смена: поток вызовов по seed, настоящий движок, итоги по прибытию */
@@ -73,6 +76,16 @@ export function runShift(load: Load, seed: number, config: Config = { label: 'de
       const rand = mulberry32(seed);
       const e = new ShiftEngine({ now: () => clock, rand: mulberry32(seed + 101), simSpeed: 10, shiftCounts: load.staff });
       const stands = (e as unknown as { activeStands: { id: string; label: string; aircraftType: string }[] }).activeStands;
+      if (config.posting) {
+        const eng = e as unknown as { activeFacilities: Parameters<typeof optimizePosting>[0]['facilities'] };
+        const plan = optimizePosting({ stands: stands as never, workers: e.getState().workers, facilities: eng.activeFacilities });
+        for (const m of plan.moves) {
+          e.dispatch({ type: 'UPDATE_WORKER', workerId: m.workerId, updates: {
+            x: m.to.x, y: m.to.y, status: 'FREE_STATIONARY', pathWaypoints: undefined, currentSegmentIndex: undefined,
+            dutyStandId: m.to.kind === 'STAND' ? m.to.id : null, ...(m.to.kind === 'BASE' ? { baseId: m.to.id } : {})
+          } });
+        }
+      }
       const faults = FAULT_CATALOG.filter(f => f.id !== 'fault_other');
       const calls = new Map<string, { created: number; arrived?: number; aog: boolean }>();
       let reassigns = 0, cascades = 0, repositions = 0;
@@ -167,7 +180,7 @@ function paired(a: ShiftResult[], b: ShiftResult[], k: keyof ShiftResult) {
 export function compare(load: Load, configs: Config[], seeds: number[], base: ShiftResult[]): Comparison[] {
   return configs.map(config => {
     // Выбранная конфигурация — это и есть базовая: не гоняется второй раз
-    const isBase = !config.priorityMode && Object.keys(config.tuning ?? {}).length === 0;
+    const isBase = !config.priorityMode && !config.posting && Object.keys(config.tuning ?? {}).length === 0;
     const runs = isBase ? base : seeds.map(s => runShift(load, s, config));
     return {
       config, load, runs, mean: meanOf(runs),
@@ -230,6 +243,13 @@ export const STUDIES: { id: string; title: string; question: string; configs: Co
     configs: [
       { label: 'ротация (выбрано)', tuning: {} },
       { label: 'без ротации', tuning: { fatigueTieBreak: false } }
+    ]
+  },
+  {
+    id: 'posting', title: 'Расстановка постов на старте смены', question: 'Расставить стационарных дежурных оптимизатором постов (posting.ts) или оставить расстановку по кругу баз?',
+    configs: [
+      { label: 'по кругу баз (как было)', tuning: {} },
+      { label: 'оптимизатор постов', posting: true }
     ]
   },
   {
