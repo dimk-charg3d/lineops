@@ -484,22 +484,6 @@ export function useCanvasEngine({
     return { apron, taxi, context, spur };
   }, [scene]);
 
-  // Самолёт рулит по рулёжкам и заруливает по линии своей стоянки; на своём полигоне — по дорогам
-  const flightRoads = useMemo(() => {
-    if (!scene.marked) return scene.roads;
-    const segs: { a: { x: number; y: number }; b: { x: number; y: number } }[] = [];
-    const verts = scene.taxiways.flat();
-    for (const t of scene.taxiways) for (let i = 1; i < t.length; i++) segs.push({ a: t[i - 1], b: t[i] });
-    for (const st of scene.stands) {
-      if (!st.lead || st.lead.length < 2) continue;
-      for (let i = 1; i < st.lead.length; i++) segs.push({ a: st.lead[i - 1], b: st.lead[i] });
-      let best = verts[0], bd = Infinity;
-      for (const v of verts) { const d = Math.hypot(v.x - st.lead[0].x, v.y - st.lead[0].y); if (d < bd) { bd = d; best = v; } }
-      if (best && bd > 0.5) segs.push({ a: st.lead[0], b: best });
-    }
-    return segs;
-  }, [scene]);
-
   // Плашки стоянок и баз — для раскладки маркеров сотрудников (проценты карты)
   const standPts = useMemo<LabelBox[]>(() => [
     ...scene.stands.map(s => ({ x: (s.x / FIELD_W) * 100, y: (s.y / FIELD_H) * 100, hw: (s.w / 2 / FIELD_W) * 100 + 0.3, hh: (s.h / 2 / FIELD_H) * 100 + 0.3 })),
@@ -552,18 +536,8 @@ export function useCanvasEngine({
         if (!showAircraft) return;
         const st = scene.stands.find(x => x.id === standId);
         if (!st) return;
-        if (scene.marked && st.heading !== undefined) {
-          // Настоящая стоянка: борт встаёт на своё место носом по разметке, в масштабе
-          const spec = aircraftSpec(st.aircraftType, SVO_UNITS_PER_M);
-          const park = { x: st.x, y: st.y };
-          const nose = st.lead?.[st.lead.length - 1] ?? park;
-          const plan = buildFlightPlan({ roads: flightRoads, runways: scene.runways }, nose, park, st.heading);
-          aircraftRef.current.set(standId, {
-            phase: arriving ? 'ARRIVING' : 'PARKED', start: nowMs, plan, park,
-            heading: st.heading, radius: spec.span / 2, aog: task.priority === 'AOG', arrived: arriving
-          });
-          return;
-        }
+        // Настоящий аэродром: вместо борта стоянку с вызовом отмечает яркий кружок (drawMarkedStands)
+        if (scene.marked && st.heading !== undefined) return;
         const spec = aircraftSpec(st.aircraftType, Math.max(0.25, 0.78 * scene.k));
         const toBox = (o: { x: number; y: number; w: number; h: number }) => rectOf(o);
         const rects = [
@@ -1245,26 +1219,34 @@ export function useCanvasEngine({
         ctx.save();
         if (pass === 'ground') {
           // обычная разметка уже в неподвижном слое; поверх — только стоянки с вызовом, выбранная,
-          // наведённая и окрашенные слоем готовности
-          // стоянка с вызовом: пятно своего цвета под бортом — видно с любого приближения
+          // наведённая и окрашенные слоем готовности.
+          // Стоянка с вызовом: мягкий ореол и яркий кружок цвета вызова — видно с любого приближения
           if (task) {
             const rr = Math.max(spec.span * 0.62 + 1.5, 9 / zs);
             const glow = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, rr);
-            glow.addColorStop(0, `${stateColor}55`);
-            glow.addColorStop(0.7, `${stateColor}2e`);
+            glow.addColorStop(0, `${stateColor}66`);
+            glow.addColorStop(0.6, `${stateColor}24`);
             glow.addColorStop(1, `${stateColor}00`);
             ctx.fillStyle = glow;
             ctx.beginPath();
             ctx.arc(s.x, s.y, rr, 0, Math.PI * 2);
             ctx.fill();
+            const core = Math.max(spec.span * 0.22, 4.5 / zs);
+            ctx.fillStyle = stateColor!;
+            ctx.strokeStyle = T.halo;
+            ctx.lineWidth = 1.5 / zs;
+            ctx.beginPath();
+            ctx.arc(s.x, s.y, core, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
           }
-          if (important || coverColor) {
+          if (!task && (important || coverColor)) {
             drawStandMarking(ctx, s, zs, {
               lead: stateColor ?? (isSelected ? T.selected : isHovered ? T.standBorderHover : T.standLead),
               leadWidth: task ? 2.4 : important ? 1.6 : 1,
               ghostFill: stateColor ? `${stateColor}66` : coverColor ? `${coverColor}38` : T.ghostFill,
               ghostStroke: stateColor ?? (isSelected ? T.selected : isHovered ? T.standBorderHover : coverColor ?? T.ghostStroke),
-              ghost: !aircraftRef.current.has(s.id)
+              ghost: !task && !aircraftRef.current.has(s.id)
             });
           }
           // кольцо вызова: сплошное, вокруг — расходящаяся волна; у работающей бригады — дуга прогресса
