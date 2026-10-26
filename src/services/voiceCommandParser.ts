@@ -418,6 +418,16 @@ export function suggestStands(heard: string, knownStandIds: string[], maxDistanc
     .map(x => x.id);
 }
 
+/**
+ * Начало команды отмены. Перед глаголом допускаются слова-вставки («да, отмена 104»), глагол бывает искажён
+ * («отменяй», «от мена») или синонимом: «сними/убери/удали вызов на 104». Синонимы принимаются только рядом
+ * со словом «вызов/заявка/задача», чтобы «убери шум» не стало отменой. Рядом с номером такая фраза никогда
+ * не должна превращаться в новый вызов.
+ */
+const CANCEL_FILLER = '(?:(?:да|ну|так|вот|давай|пожалуйста|слушай|значит|короче|ладно|эй|алло|лайн\\s*-?\\s*опс)\\s+){0,2}';
+const CANCEL_VERB = '(?:от\\s?мен[а-я]*|отбо[йи]|(?:сними(?:те)?|снять|убери(?:те)?|убрать|удали(?:те)?|удалить|сбрось(?:те)?)(?=\\s+(?:[а-я]+\\s+)?(?:вызов|заявк|задач)))';
+const CANCEL_HEAD = new RegExp(`^${CANCEL_FILLER}${CANCEL_VERB}(?![а-я])\\s*(?:(?:вызов|заявк|задач|ремонт)[а-я]*\\s*)?`);
+
 /** Слова, которыми диспетчер объявляет борт на земле: «срочно» и «тревога» значат AOG, отдельного «средней срочности» на радио нет */
 // «аварийн-» в названиях оборудования (аварийное освещение, аварийный трап) это не приоритет, «авария» и «аварийная посадка» остаются
 const AOG_WORDS = /\baog\b|аог|критическ|тревог|авари(?!йн(?:ое|ый|ая|ые|ого|ой|ых|ым|ую)\s+(?!посадк|ситуаци|вызов))|срочн|экстренн|немедленн|горим/i;
@@ -446,7 +456,8 @@ function nearestKnownStand(standId: string, known: string[]): string {
  */
 export function parseVoiceCommandOffline(text: string, knownStandIds: string[] = [], context?: VoiceContext): VoiceAction {
   const raw = text.trim();
-  const norm = normalizeSpeech(raw);
+  // Web Speech иногда ставит точку или запятую в конце: «Отмена.» не должно отличаться от «отмена»
+  const norm = normalizeSpeech(raw).replace(/^[\s.,!?;:]+|[\s.,!?;:]+$/g, '');
 
   if (!norm) {
     return { type: 'UNKNOWN', rawText: raw, reason: 'Пустая голосовая команда' };
@@ -454,7 +465,7 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
 
   // 0. Отмена вызова: «отмена 104», «отмена вызова на 104 и 115». Слово «отмена» только первым в фразе,
   // чтобы причина вроде «отмена вылета» внутри вызова не снимала вызовы.
-  const cancelHead = norm.match(/^(?:отмена|отмени(?:ть|те)?|отбой)(?![а-я])\s*(?:(?:вызов|заявк|задач|ремонт)[а-я]*\s*)?/);
+  const cancelHead = norm.match(CANCEL_HEAD);
   if (cancelHead) {
     const rest = norm.slice(cancelHead[0].length);
     const mentions = extractStandMentions(rest, knownStandIds);

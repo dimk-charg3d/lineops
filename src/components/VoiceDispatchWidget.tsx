@@ -43,6 +43,8 @@ export function VoiceDispatchWidget({
   const wakeRef = useRef<WakeWordSession | null>(null);
   const recentCallsRef = useRef(recentCalls);
   recentCallsRef.current = recentCalls;
+  /** Команда, ожидающая подтверждения: голосом её можно подтвердить или сбросить, пока идёт отсчёт */
+  const activeActionRef = useRef<VoiceAction | null>(null);
 
   const timerRef = useRef<any>(null);
   const sessionRef = useRef<VoiceRecognitionSession | null>(null);
@@ -58,6 +60,7 @@ export function VoiceDispatchWidget({
       timerRef.current = null;
     }
     radioAudio.playRogerBeep();
+    activeActionRef.current = null;
     setActiveAction(null);
     onExecuteActionRef.current(action);
   }, []);
@@ -69,11 +72,13 @@ export function VoiceDispatchWidget({
       timerRef.current = null;
     }
     radioAudio.playCancel();
+    activeActionRef.current = null;
     setActiveAction(null);
   }, []);
 
   // Запуск обратного отсчета для подтверждения действия
   const triggerConfirmation = useCallback((action: VoiceAction) => {
+    activeActionRef.current = action;
     setActiveAction(action);
     setCountdown(3.0);
 
@@ -97,6 +102,16 @@ export function VoiceDispatchWidget({
 
   // Обработка распознанного текста: офлайн-парсер, мгновенно и без сети
   const handleParsedText = useCallback((text: string, alternatives: string[] = []) => {
+    // Пока команда ждёт подтверждения: «нет» и «отмена» сбрасывают её, «да» выполняет сразу.
+    // Любая другая команда не выбрасывает ожидающую молча: та выполняется сразу, и разбор идёт дальше.
+    const pending = activeActionRef.current;
+    if (pending) {
+      const word = text.trim().toLowerCase().replace(/[.,!?;:]+/g, '').trim();
+      if (/^(?:нет|не надо|не нужно|отмена|отмени|отменить|отбой|стоп|сброс)$/.test(word)) { cancel(); return; }
+      if (/^(?:да|подтверждаю|подтверди|подтвердить|давай|выполняй|выполнить|ок|окей|хорошо|верно|поехали)$/.test(word)) { execute(pending); return; }
+      execute(pending);
+    }
+
     const action = resolveVoiceCommand(text, knownStandIdsRef.current, alternatives, { recent: recentCallsRef.current });
 
     if (action.type !== 'UNKNOWN') {
@@ -107,7 +122,7 @@ export function VoiceDispatchWidget({
     setErrorMsg(action.reason ? `${action.reason}. Услышано: «${text}»` : `Не распознано: «${text}»`);
     radioAudio.playCancel();
     setTimeout(() => setErrorMsg(null), 3500);
-  }, [triggerConfirmation]);
+  }, [triggerConfirmation, execute, cancel]);
 
   // Стабильная инициализация сессии распознавания речи (один раз на жизненный цикл)
   useEffect(() => {
