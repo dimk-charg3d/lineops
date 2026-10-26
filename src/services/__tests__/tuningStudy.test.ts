@@ -4,10 +4,11 @@
  * пишет docs/Подбор_параметров.md.
  */
 import { describe, it, expect } from 'vitest';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { runShift, compare, LOADS, STUDIES, Comparison } from '../tuningStudy';
 
 const WRITE = !!process.env.WRITE_STUDY;
+const ONLY = process.env.STUDY_ONLY?.split(',');
 const SEEDS = Array.from({ length: Number(process.env.STUDY_SEEDS) || 48 }, (_, i) => 1000 + i);
 
 describe('подбор параметров: стенд', () => {
@@ -38,7 +39,9 @@ describe('подбор параметров: стенд', () => {
       ''
     ];
     const bases = new Map(LOADS.map(load => [load.id, SEEDS.map(s => runShift(load, s))]));
-    for (const study of STUDIES) {
+    const sections: string[] = [];
+    for (const study of STUDIES.filter(x => !ONLY || ONLY.includes(x.id))) {
+      const head = lines.length;
       lines.push(`## ${study.title}`, '', `*${study.question}*`, '');
       for (const load of LOADS) {
         const base = bases.get(load.id)!;
@@ -52,7 +55,17 @@ describe('подбор параметров: стенд', () => {
         }
         lines.push('');
       }
+      sections.push(lines.splice(head).join('\n'));
     }
-    writeFileSync(new URL('../../../docs/Подбор_параметров.md', import.meta.url), lines.join('\n'));
+    const file = new URL('../../../docs/Подбор_параметров.md', import.meta.url);
+    if (!ONLY) { writeFileSync(file, [...lines, ...sections].join('\n')); return; }
+    // STUDY_ONLY=id1,id2: заменить или добавить только эти разделы в готовом отчёте
+    const parts = readFileSync(file, 'utf8').split(/\n(?=## )/);
+    for (const sec of sections) {
+      const title = sec.split('\n')[0];
+      const at = parts.findIndex(x => x.split('\n')[0] === title);
+      if (at >= 0) parts[at] = sec.trimEnd() + '\n'; else parts.push(sec.trimEnd() + '\n');
+    }
+    writeFileSync(file, parts.join('\n'));
   }, 3_600_000);
 });

@@ -12,12 +12,16 @@
 
 import React from 'react';
 import { CoverageScoreResult, RepositionMove } from '../services/coverage';
+import { PostingResult } from '../services/posting';
 import { ShieldCheck, ShieldAlert, ArrowRight, Check, X } from 'lucide-react';
 
 interface CoveragePanelProps {
   coverageResult: CoverageScoreResult;
   suggestions: RepositionMove[];
   onApplyRepositioning?: (move: RepositionMove) => void;
+  postingPlan?: PostingResult | null;
+  onComputePosting?: () => void;
+  onApplyPosting?: () => void;
   onSelectStand?: (standId: string) => void;
   onClose?: () => void;
 }
@@ -26,6 +30,9 @@ export const CoveragePanel: React.FC<CoveragePanelProps> = ({
   coverageResult,
   suggestions,
   onApplyRepositioning,
+  postingPlan,
+  onComputePosting,
+  onApplyPosting,
   onSelectStand,
   onClose
 }) => {
@@ -136,6 +143,47 @@ export const CoveragePanel: React.FC<CoveragePanelProps> = ({
             </div>
           )}
         </section>
+
+        {/* Оптимальная расстановка всех свободных стационарных дежурных */}
+        {onComputePosting && (
+          <section className="space-y-2">
+            <div className="ui-label">Оптимальная расстановка постов</div>
+            <button className="ui-btn ui-btn-sm w-full" onClick={onComputePosting} title="Подобрать посты всем свободным дежурным на стоянках и базах">
+              Рассчитать
+            </button>
+            {postingPlan && (
+              <div className="ui-card p-2.5 space-y-2 text-[12px]">
+                <div className="flex justify-between num">
+                  <span style={{ color: 'var(--text-3)' }}>Покрытие в регламент</span>
+                  <span>{Math.round(postingPlan.before.share * 100)}% → <strong style={{ color: 'var(--ok)' }}>{Math.round(postingPlan.after.share * 100)}%</strong></span>
+                </div>
+                <div className="flex justify-between num">
+                  <span style={{ color: 'var(--text-3)' }}>Среднее время доезда</span>
+                  <span>{postingPlan.before.meanEta.toFixed(1)} → <strong style={{ color: 'var(--ok)' }}>{postingPlan.after.meanEta.toFixed(1)}</strong> мин</span>
+                </div>
+                {postingPlan.moves.length === 0 ? (
+                  <div className="text-center" style={{ color: 'var(--text-3)' }}>Лучше нынешней расстановки не найдено.</div>
+                ) : (
+                  <>
+                    <div className="max-h-32 overflow-y-auto space-y-0.5">
+                      {postingPlan.moves.map(m => (
+                        <div key={m.workerId} className="flex justify-between gap-2">
+                          <span className="truncate">{m.workerName} <span className="ui-tag">{m.categoryCode}</span></span>
+                          <span className="truncate" style={{ color: 'var(--accent)' }}>{m.to.label}</span>
+                        </div>
+                      ))}
+                    </div>
+                    {onApplyPosting && (
+                      <button className="ui-btn ui-btn-sm ui-btn-primary w-full" onClick={onApplyPosting}>
+                        <Check className="w-3 h-3" /> Расставить ({postingPlan.moves.length})
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Предложения перестановки дежурных */}
         <section className="space-y-2">

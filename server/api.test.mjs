@@ -529,6 +529,9 @@ describe('команды диспетчерской: что в теле запр
       expect(ack.ok, JSON.stringify(updates)).toBe(false);
       expect(ack.error).toBe('bad_worker_update');
     }
+    // Пост на стоянке (расстановка дежурных) разрешён, в том числе снятие через null; чужие типы нет
+    expect(send({ type: 'UPDATE_WORKER', workerId: worker.id, updates: { dutyStandId: null } }).ok).toBe(true);
+    expect(send({ type: 'UPDATE_WORKER', workerId: worker.id, updates: { dutyStandId: 5 } }).ok).toBe(false);
     expect(send({ type: 'UPDATE_WORKER', workerId: worker.id, updates: { categoryCode: 'ZZ' } }).ok).toBe(false);
     expect(send({ type: 'UPDATE_WORKER', workerId: 'нет-такого', updates: {} }).ok).toBe(false);
     expect(host.engine.getState().workers[0].name).toBe(worker.name);
