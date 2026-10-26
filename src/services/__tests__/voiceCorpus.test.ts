@@ -22,6 +22,7 @@ function diff(a: VoiceAction, e: Expect): string {
   if (a.type === 'SET_WEATHER' && e.mode && a.mode !== e.mode) return `погода ${a.mode}, ожидалась ${e.mode}`;
   if (a.type === 'TOGGLE_PAUSE' && e.paused !== undefined && a.paused !== e.paused) return `пауза ${a.paused}`;
   if (a.type === 'RUN_SCENARIO' && e.scenarioId && a.scenarioId !== e.scenarioId) return `сценарий ${a.scenarioId}, ожидался ${e.scenarioId}`;
+  if (a.type === 'SET_SPEED' && e.speed !== undefined && a.speed !== e.speed) return `скорость ${a.speed}, ожидалась ${e.speed}`;
   return '';
 }
 

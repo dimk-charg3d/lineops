@@ -20,6 +20,7 @@ export interface Expect {
   mode?: string;
   paused?: boolean;
   scenarioId?: string;
+  speed?: number | 'faster' | 'slower';
 }
 
 export interface Phrase {
@@ -151,4 +152,60 @@ export const CORPUS: Phrase[] = [
   { group: 'искажения', say: 'на сто восемнадцатой авионика', alts: ['на сто пятнадцатой авионика'], expect: call('115', { defect: 'ATA34' }) },
   { group: 'искажения', say: 'движок на 104', expect: call('104', { defect: 'ATA72' }) },
   { group: 'искажения', say: 'мотор на 7 течёт масло', expect: call('7', { defect: 'ATA72' }) },
+  { group: 'искажения', say: 'один ноль четыре двигатель', expect: call('104', { defect: 'ATA72' }) },
+  { group: 'искажения', say: 'на один один пять шасси', expect: call('115', { defect: 'ATA32' }) },
+  { group: 'искажения', say: 'эй оу джи на 104', expect: call('104', { priority: 'AOG' }) },
+
+  // ---- место с другими предлогами и обозначениями
+  { group: 'место', say: 'по 104 двигатель', expect: call('104', { defect: 'ATA72' }) },
+  { group: 'место', say: 'у 115 течь гидравлики', expect: call('115', { defect: 'ATA32' }) },
+  { group: 'место', say: 'эмэс 104 двигатель', expect: call('104', { defect: 'ATA72' }) },
+  { group: 'место', say: 'на 104-й двигатель', expect: call('104', { defect: 'ATA72' }) },
+  { group: 'место', say: 'с 104 по 115 осмотр', expect: { type: 'UNKNOWN' } },
+
+  // ---- состав словами: механик — B1, авионик / электрик — B2, техник — A
+  { group: 'состав', say: 'два механика и авионщик на 104', expect: call('104', { crew: [{ categoryCode: 'B1', count: 2 }, { categoryCode: 'B2', count: 1 }] }) },
+  { group: 'состав', say: 'на 115 механика и техника', expect: call('115', { crew: [{ categoryCode: 'B1', count: 1 }, { categoryCode: 'A', count: 1 }] }) },
+  { group: 'состав', say: 'два техника на 104', expect: call('104', { crew: [{ categoryCode: 'A', count: 2 }] }) },
+  { group: 'состав', say: 'на 133 авионика', expect: call('133', { defect: 'ATA34' }) },
+  { group: 'состав', say: 'на 2 а шасси', expect: call('2', { defect: 'ATA32' }) },
+
+  // ---- приоритет оборотами речи и с отрицанием
+  { group: 'приоритет', say: 'на 104 оперативно шасси', expect: call('104', { priority: 'URGENT', defect: 'ATA32' }) },
+  { group: 'приоритет', say: 'на 133 борт не выпускаем, генератор', expect: call('133', { priority: 'AOG', defect: 'ATA24' }) },
+  { group: 'приоритет', say: 'на 105 вылет задерживается из-за ВСУ', expect: call('105', { priority: 'AOG', defect: 'ATA49' }) },
+  { group: 'приоритет', say: 'не срочно на 104 двигатель', expect: call('104', { priority: 'ROUTINE', defect: 'ATA72' }) },
+  { group: 'приоритет', say: 'не к спеху, на 7 осмотр', expect: call('7', { priority: 'ROUTINE' }) },
+
+  // ---- поправки на ходу и отказ от сказанного
+  { group: 'поправки', say: 'на сто четыре а нет на сто пять двигатель', expect: call('105', { defect: 'ATA72' }) },
+  { group: 'поправки', say: 'на 104 ой то есть на 115 шасси', expect: call('115', { defect: 'ATA32' }) },
+  { group: 'поправки', say: 'на 104 двигатель ой нет шасси', expect: call('104', { defect: 'ATA32' }) },
+  { group: 'поправки', say: 'на 7 а нет на 16 шасси', expect: call('16', { defect: 'ATA32' }) },
+  { group: 'поправки', say: 'на 104 двигатель нет отмена', expect: { type: 'UNKNOWN' } },
+
+  // ---- отмена другими словами
+  { group: 'отмена', say: 'отбой по 104', expect: { type: 'CANCEL_TASKS', stands: ['STAND_104'] } },
+  { group: 'отмена', say: '104 больше не нужно', expect: { type: 'CANCEL_TASKS', stands: ['STAND_104'] } },
+  { group: 'отмена', say: 'забудь про 133', expect: { type: 'CANCEL_TASKS', stands: ['STAND_133'] } },
+  { group: 'отмена', say: 'не надо на 16', expect: { type: 'CANCEL_TASKS', stands: ['STAND_16'] } },
+  { group: 'отмена', say: 'отставить 104', expect: { type: 'CANCEL_TASKS', stands: ['STAND_104'] } },
+  { group: 'отмена', say: '104 и 105 отбой', expect: { type: 'CANCEL_TASKS', stands: ['STAND_104', 'STAND_105'] } },
+  { group: 'AOG', say: 'по 115 поднимай до тревоги', expect: { type: 'PROMOTE_AOG' } },
+
+  // ---- пауза, скорость, погода живыми словами; «скорость 20» не вызов на стоянку 20
+  { group: 'управление', say: 'поставь на паузу', expect: { type: 'TOGGLE_PAUSE', paused: true } },
+  { group: 'управление', say: 'погоди', expect: { type: 'TOGGLE_PAUSE', paused: true } },
+  { group: 'управление', say: 'сними с паузы', expect: { type: 'TOGGLE_PAUSE', paused: false } },
+  { group: 'управление', say: 'продолжаем', expect: { type: 'TOGGLE_PAUSE', paused: false } },
+  { group: 'скорость', say: 'ускорь в пять раз', expect: { type: 'SET_SPEED', speed: 5 } },
+  { group: 'скорость', say: 'скорость двадцать', expect: { type: 'SET_SPEED', speed: 20 } },
+  { group: 'скорость', say: 'нормальная скорость', expect: { type: 'SET_SPEED', speed: 1 } },
+  { group: 'скорость', say: 'икс двадцать', expect: { type: 'SET_SPEED', speed: 20 } },
+  { group: 'скорость', say: 'помедленнее', expect: { type: 'SET_SPEED', speed: 'slower' } },
+  { group: 'скорость', say: 'на 105 скорость реверса низкая', expect: call('105') },
+  { group: 'погода', say: 'убери туман', expect: { type: 'SET_WEATHER', mode: 'CLEAR' } },
+  { group: 'погода', say: 'снег закончился', expect: { type: 'SET_WEATHER', mode: 'CLEAR' } },
+  { group: 'погода', say: 'стоп снегопад', expect: { type: 'SET_WEATHER', mode: 'CLEAR' } },
+  { group: 'погода', say: 'погода нормальная', expect: { type: 'SET_WEATHER', mode: 'CLEAR' } },
 ];

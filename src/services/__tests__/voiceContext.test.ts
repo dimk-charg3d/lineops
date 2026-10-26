@@ -133,3 +133,37 @@ describe('resolveVoiceCommand с контекстом', () => {
     expect(a.type).toBe('CREATE_TASK');
   });
 });
+
+describe('ссылки на последний вызов другими словами', () => {
+  it('«туда же ещё на 16», «аналогичный на 7», «повтори на 7» копируют последний вызов', () => {
+    for (const [s, stand] of [['туда же ещё на 16', '16'], ['аналогичный на 7', '7'], ['повтори на 7', '7']] as const) {
+      const a = parse(s);
+      expect(a.type, s).toBe('CREATE_TASK');
+      if (a.type === 'CREATE_TASK') expect([a.standId, a.defectId, a.priority], s).toEqual([stand, 'ATA72', 'URGENT']);
+    }
+  });
+
+  it('«отставить», «забудь» снимают последний открытый вызов', () => {
+    for (const s of ['отставить', 'забудь']) {
+      const a = parse(s);
+      expect(a.type, s).toBe('CANCEL_TASKS');
+      if (a.type === 'CANCEL_TASKS') expect(a.standIds, s).toEqual(['104']);
+    }
+  });
+
+  it('«115 тревога» при открытом вызове на 115 повышает его, а не создаёт второй', () => {
+    const a = parse('115 тревога');
+    expect(a.type).toBe('PROMOTE_AOG');
+    if (a.type === 'PROMOTE_AOG') expect(a.standId).toBe('115');
+  });
+
+  it('«16 тревога» без открытого вызова на 16 — новый вызов AOG', () => {
+    const a = parse('16 тревога');
+    expect(a.type).toBe('CREATE_TASK');
+    if (a.type === 'CREATE_TASK') expect([a.standId, a.priority]).toEqual(['16', 'AOG']);
+  });
+
+  it('«новый вызов на 115 тревога» — именно новый вызов, хоть на 115 и есть открытый', () => {
+    expect(parse('новый вызов на 115 тревога').type).toBe('CREATE_TASK');
+  });
+});
