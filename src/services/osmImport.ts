@@ -22,6 +22,7 @@
 
 import type { AirportConnection, AirportElement } from '../types/index';
 import { validateAirfield, type AirfieldLayout, type AirfieldReport } from './airfieldLayout';
+import { buildAirportModel, type AirportModel, type OverpassGeomResponse } from './airportBuilder';
 
 /** Публичные зеркала Overpass: основное регулярно отвечает 429/обрывает соединение */
 export const OVERPASS_MIRRORS = [
@@ -106,11 +107,16 @@ export async function fetchAirportOverpass(icao: string, opts: FetchOptions = {}
   if (!isValidIcao(icao)) {
     throw new OsmImportError('BAD_ICAO', 'Код ИКАО — четыре латинские буквы, например UUEE.');
   }
+  return postOverpass<OverpassResponse>(buildOverpassQuery(icao), `Аэродром ${icao} не найден в OpenStreetMap или в нём нет рулёжек.`, opts);
+}
+
+/** Запрос к Overpass с перебором зеркал и повторами; пустой ответ — NOT_FOUND без опроса остальных зеркал */
+async function postOverpass<T extends { elements: unknown[] }>(query: string, notFound: string, opts: FetchOptions): Promise<T> {
   const doFetch: FetchLike = opts.fetchImpl ?? ((url, init) => fetch(url, init));
   const mirrors = opts.mirrors ?? OVERPASS_MIRRORS;
   const rounds = opts.rounds ?? 2;
   const pauseMs = opts.pauseMs ?? 1500;
-  const body = `data=${encodeURIComponent(buildOverpassQuery(icao))}`;
+  const body = `data=${encodeURIComponent(query)}`;
 
   let lastReason = 'нет ответа';
   for (let round = 1; round <= rounds; round++) {
@@ -122,11 +128,9 @@ export async function fetchAirportOverpass(icao: string, opts: FetchOptions = {}
           body
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const json = (await res.json()) as OverpassResponse;
+        const json = (await res.json()) as T;
         if (!json || !Array.isArray(json.elements)) throw new Error('неожиданный формат ответа');
-        if (json.elements.length === 0) {
-          throw new OsmImportError('NOT_FOUND', `Аэродром ${icao} не найден в OpenStreetMap или в нём нет рулёжек.`);
-        }
+        if (json.elements.length === 0) throw new OsmImportError('NOT_FOUND', notFound);
         return json;
       } catch (err) {
         if (err instanceof OsmImportError) throw err;
@@ -500,4 +504,91 @@ export async function importAirportByIcao(icao: string, opts: FetchOptions = {})
   const code = icao.trim().toUpperCase();
   const response = await fetchAirportOverpass(code, opts);
   return buildLayoutFromOverpass(response, code);
+}
+
+// ============================================================================
+// Аэропорт по коду или названию: модель как у Шереметьево (airportBuilder)
+// ============================================================================
+
+/**
+ * Крупные аэропорты России: ИАТА, внутренний код и название ведут к ИКАО. По ИКАО запрос надёжнее:
+ * у части аэродромов в OSM нет тега iata. Остальные аэропорты мира ищутся по тегам iata / icao как есть.
+ */
+const KNOWN_AIRPORTS: Array<{ icao: string; iata: string; ru?: string; names: string[] }> = [
+  { icao: 'UUEE', iata: 'SVO', ru: 'ШРМ', names: ['шереметьево'] },
+  { icao: 'UUWW', iata: 'VKO', ru: 'ВНК', names: ['внуково'] },
+  { icao: 'UUDD', iata: 'DME', ru: 'ДМД', names: ['домодедово'] },
+  { icao: 'UUBW', iata: 'ZIA', names: ['жуковский'] },
+  { icao: 'ULLI', iata: 'LED', ru: 'ПЛК', names: ['пулково', 'санкт-петербург', 'петербург'] },
+  { icao: 'UWKD', iata: 'KZN', names: ['казань'] },
+  { icao: 'USSS', iata: 'SVX', names: ['кольцово', 'екатеринбург'] },
+  { icao: 'UNNT', iata: 'OVB', names: ['толмачёво', 'толмачево', 'новосибирск'] },
+  { icao: 'URSS', iata: 'AER', names: ['сочи', 'адлер'] },
+  { icao: 'URKK', iata: 'KRR', names: ['пашковский', 'краснодар'] },
+  { icao: 'URRP', iata: 'ROV', names: ['платов', 'ростов'] },
+  { icao: 'UWUU', iata: 'UFA', names: ['уфа'] },
+  { icao: 'UWWW', iata: 'KUF', names: ['курумоч', 'самара'] },
+  { icao: 'UWGG', iata: 'GOJ', names: ['стригино', 'нижний новгород'] },
+  { icao: 'URMM', iata: 'MRV', names: ['минеральные воды'] },
+  { icao: 'UMKK', iata: 'KGD', names: ['храброво', 'калининград'] },
+  { icao: 'UHWW', iata: 'VVO', names: ['владивосток', 'кневичи'] },
+  { icao: 'UHHH', iata: 'KHV', names: ['хабаровск'] },
+  { icao: 'UIII', iata: 'IKT', names: ['иркутск'] },
+  { icao: 'UNKL', iata: 'KJA', names: ['емельяново', 'красноярск'] },
+  { icao: 'USTR', iata: 'TJM', names: ['рощино', 'тюмень'] },
+  { icao: 'USPP', iata: 'PEE', names: ['большое савино', 'пермь'] },
+  { icao: 'USCC', iata: 'CEK', names: ['баландино', 'челябинск'] },
+  { icao: 'UNOO', iata: 'OMS', names: ['омск'] },
+  { icao: 'URML', iata: 'MCX', names: ['уйташ', 'махачкала'] },
+  { icao: 'URKA', iata: 'AAQ', names: ['витязево', 'анапа'] },
+  { icao: 'USRR', iata: 'SGC', names: ['сургут'] },
+  { icao: 'ULMM', iata: 'MMK', names: ['мурманск'] }
+];
+
+export interface AirportCode {
+  tag: 'icao' | 'iata';
+  code: string;
+  /** Как понят ввод: «Внуково → UUWW» */
+  note: string;
+}
+
+/** ИКАО (UUWW), ИАТА (VKO), внутренний код (ВНК) или название (Внуково) → что спросить у Overpass; null — не понято */
+export function resolveAirportCode(input: string): AirportCode | null {
+  const raw = input.trim();
+  const up = raw.toUpperCase();
+  const low = raw.toLowerCase().replace(/^аэропорт\s+/, '').replace(/ё/g, 'е');
+  const known = KNOWN_AIRPORTS.find(a => a.icao === up || a.iata === up || a.ru === up
+    || a.names.some(n => n.replace(/ё/g, 'е') === low || (low.length >= 4 && n.replace(/ё/g, 'е').startsWith(low))));
+  if (known) return { tag: 'icao', code: known.icao, note: `${known.icao} / ${known.iata}` };
+  if (/^[A-Z]{4}$/.test(up)) return { tag: 'icao', code: up, note: up };
+  if (/^[A-Z]{3}$/.test(up)) return { tag: 'iata', code: up, note: up };
+  return null;
+}
+
+/** Запрос как у сборки Шереметьево: всё по аэродрому с геометрией (`out geom`) */
+export function buildAirportGeomQuery(c: AirportCode): string {
+  return [
+    '[out:json][timeout:180];',
+    `wr["aeroway"="aerodrome"]["${c.tag}"="${c.code}"]->.ad;`,
+    '.ad out tags;',
+    '.ad map_to_area->.a;',
+    '(way(area.a)["aeroway"]; node(area.a)["aeroway"~"^(gate|parking_position)$"];',
+    ' way(area.a)["highway"="service"]; way(area.a)["building"]; relation(area.a)["aeroway"]; relation(area.a)["building"];);',
+    'out geom;'
+  ].join('\n');
+}
+
+/** Загрузить аэропорт по коду или названию и построить модель с оформлением и отчётом */
+export async function importAirport(input: string, opts: FetchOptions = {}): Promise<AirportModel> {
+  const code = resolveAirportCode(input);
+  if (!code) throw new OsmImportError('BAD_ICAO', 'Введите код ИКАО (UUWW), ИАТА (VKO) или название аэропорта (Внуково).');
+  const response = await postOverpass<OverpassGeomResponse>(buildAirportGeomQuery(code), `Аэропорт ${code.code} не найден в OpenStreetMap.`, opts);
+  if (!response.elements.some(e => e.tags?.aeroway && e.tags.aeroway !== 'aerodrome')) {
+    throw new OsmImportError('NOT_FOUND', `Аэропорт ${code.code} не найден в OpenStreetMap или на нём не размечены рулёжки и стоянки.`);
+  }
+  try {
+    return buildAirportModel(response, code.code);
+  } catch (err) {
+    throw new OsmImportError('EMPTY_GRAPH', err instanceof Error ? err.message : String(err));
+  }
 }
