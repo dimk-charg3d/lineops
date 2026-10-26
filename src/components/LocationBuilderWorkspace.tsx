@@ -40,13 +40,16 @@ import {
   AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalDistributeCenter,
   AlignVerticalDistributeCenter, Keyboard
 } from 'lucide-react';
+import type { AirfieldDecor } from '../services/airportBuilder';
 
 interface Props {
   initialElements: AirportElement[];
   initialConnections: AirportConnection[];
+  /** Оформление аэродрома из OSM, если схема загружена по коду */
+  initialDecor?: AirfieldDecor;
   onClose: () => void;
   /** Применить схему: полигон становится активным аэродромом, смена расставляется заново */
-  onApply: (elements: AirportElement[], connections: AirportConnection[]) => void;
+  onApply: (elements: AirportElement[], connections: AirportConnection[], decor?: AirfieldDecor) => void;
 }
 
 type Tool = 'SELECT' | 'ROAD' | 'ROW' | 'MEASURE' | AirportElementKind;
@@ -110,8 +113,10 @@ const fmtMeters = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(2)} км` : 
 const walkMin = (m: number) => m / 75;
 const driveMin = (m: number) => m / 333.3;
 
-export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, initialConnections, onClose, onApply }) => {
+export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, initialConnections, initialDecor, onClose, onApply }) => {
   const [layout, setLayout] = useState<Layout>({ elements: initialElements, connections: initialConnections });
+  // Оформление живёт отдельно от правок: правки двигают стоянки, а разметка догоняет их на карте
+  const [decor, setDecor] = useState<AirfieldDecor | undefined>(initialDecor);
   const { elements, connections } = layout;
   const undoRef = useRef<Layout[]>([]);
   const redoRef = useRef<Layout[]>([]);
@@ -404,8 +409,9 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
     setMessage(`Дороги проложены автоматически: ${next.length} участков. Отменить — Ctrl+Z.`);
   };
 
-  const replaceLayout = (next: Layout, note?: string) => {
+  const replaceLayout = (next: Layout, note?: string, nextDecor?: AirfieldDecor) => {
     commit(next);
+    setDecor(nextDecor);
     clearSelection();
     setRoadFromId(null);
     setMeasure(null);
@@ -422,7 +428,7 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
   };
 
   const handleExport = () => {
-    const blob = new Blob([exportAirfieldJson(layout)], { type: 'application/json' });
+    const blob = new Blob([exportAirfieldJson({ ...layout, decor })], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -434,7 +440,7 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
   const handleImport = async (file: File | undefined) => {
     if (!file) return;
     const result = parseAirfieldJson(await file.text());
-    if (result.layout) replaceLayout(result.layout, `Схема загружена: ${result.layout.elements.filter(e => e.kind === 'STAND').length} стоянок.`);
+    if (result.layout) replaceLayout(result.layout, `Схема загружена: ${result.layout.elements.filter(e => e.kind === 'STAND').length} стоянок.`, result.layout.decor);
     else setMessage(result.error || 'Не удалось прочитать файл.');
     if (fileRef.current) fileRef.current.value = '';
   };
@@ -940,10 +946,11 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
           )}
         </div>
         <IcaoImport
-          onImported={result => replaceLayout(
-            result.layout,
-            `Загружено: ${result.meta.name} (${result.meta.icao}) — ${result.meta.stands} стоянок${result.meta.scale < 1 ? `, масштаб сжат до ${Math.round(result.meta.scale * 100)}%` : ''}.`
-          )}
+          onImported={(model, openOnMap) => {
+            const layoutNext = { elements: model.elements, connections: model.connections };
+            replaceLayout(layoutNext, `Загружено: ${model.report.name} (${[model.report.icao, model.report.iata].filter(Boolean).join(' / ')}) — ${model.report.counts.stands} стоянок, ${model.report.counts.roadKm} км дорог.`, model.decor);
+            if (openOnMap) onApply(model.elements, model.connections, model.decor);
+          }}
         />
         <button className="ui-btn" onClick={autoConnect} title="Проложить дороги между всеми объектами автоматически (заменит текущие дороги)">
           <Wand2 className="w-4 h-4" /> <span className="hidden 2xl:inline">Дороги автоматически</span>
@@ -975,7 +982,7 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
         <button
           className="ui-btn ui-btn-primary"
           disabled={!report.ready}
-          onClick={() => onApply(elements, connections)}
+          onClick={() => onApply(elements, connections, decor)}
           title={report.ready ? 'Сделать схему активным аэродромом и расставить смену' : 'Сначала исправьте ошибки схемы (список справа)'}
         >
           <Play className="w-4 h-4" /> Применить и запустить

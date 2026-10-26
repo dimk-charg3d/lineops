@@ -56,6 +56,7 @@ import { VoiceAction, VoiceContextCall, standMatches, suggestStands } from './se
 import { buildVoiceRecentCalls } from './services/voiceContext';
 import { coverageScore, suggestRepositioning, RepositionMove } from './services/coverage';
 import { optimizePosting, PostingResult } from './services/posting';
+import type { AirfieldDecor } from './services/airportBuilder';
 
 
 
@@ -114,12 +115,14 @@ export function App() {
   const [airfieldMode, setAirfieldMode] = useState<AirfieldMode>('SVO');
   const [customElements, setCustomElements] = useState<AirportElement[]>(savedAirfield?.elements || DEFAULT_CUSTOM_ELEMENTS);
   const [customConnections, setCustomConnections] = useState<AirportConnection[]>(savedAirfield?.connections || DEFAULT_CUSTOM_CONNECTIONS);
+  // Оформление аэродрома из OSM (перроны, рулёжки, разметка стоянок): с ним полигон рисуется как Шереметьево
+  const [customDecor, setCustomDecor] = useState<AirfieldDecor | undefined>(savedAirfield?.decor);
   // Модель Атланты не затирает собственный полигон в браузере: пока загружена она, автосохранение пропускается
   const skipAutosave = useRef(false);
   useEffect(() => {
     if (skipAutosave.current) { skipAutosave.current = false; return; }
-    saveAirfield({ elements: customElements, connections: customConnections });
-  }, [customElements, customConnections]);
+    saveAirfield({ elements: customElements, connections: customConnections, decor: customDecor });
+  }, [customElements, customConnections, customDecor]);
 
   // Сервер LineOps: после входа смена идёт там, а эта вкладка её показывает
   const serverAuth = useServerAuth();
@@ -370,6 +373,7 @@ export function App() {
       skipAutosave.current = true;
       setCustomElements(atl.elements);
       setCustomConnections(atl.connections);
+      setCustomDecor(undefined);
       setAirfieldMode('CUSTOM');
       setPanelTab('CALLS');
       setPendingShift(atl.shift);
@@ -615,6 +619,7 @@ export function App() {
         airfieldMode={airfieldMode}
         onSetAirfieldMode={handleSetAirfieldMode}
         onOpenLocationBuilder={() => setIsLocationBuilderOpen(true)}
+        customAirfieldName={customDecor?.name}
         onRunScenario={id => {
           runScenario(id);
           setPanelTab('CALLS');
@@ -667,6 +672,7 @@ export function App() {
           }}
           customElements={customElements}
           customConnections={customConnections}
+          customDecor={customDecor}
           airfieldMode={airfieldMode}
           theme={theme}
           weatherMode={weatherMode}
@@ -701,9 +707,11 @@ export function App() {
             initialElements={customElements}
             initialConnections={customConnections}
             onClose={() => setIsLocationBuilderOpen(false)}
-            onApply={(els, conns) => {
+            initialDecor={customDecor}
+            onApply={(els, conns, decor) => {
               setCustomElements(els);
               setCustomConnections(conns);
+              setCustomDecor(decor);
               setIsLocationBuilderOpen(false);
               // Движок сам расставит смену заново по новой схеме
               setAirfieldMode('CUSTOM');

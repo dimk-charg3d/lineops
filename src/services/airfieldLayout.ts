@@ -11,17 +11,27 @@
  * ============================================================================
  */
 
-import { AirportConnection, AirportElement, AirportElementKind } from '../types';
+import { AirportConnection, AirportConnectionKind, AirportElement, AirportElementKind } from '../types';
 import { distBetweenMeters } from './airfieldGraph';
+import type { AirfieldDecor } from './airportBuilder';
 
 export interface AirfieldLayout {
   elements: AirportElement[];
   connections: AirportConnection[];
+  /** Оформление настоящего аэродрома из OSM: перроны, рулёжки, разметка стоянок (у нарисованной вручную схемы нет) */
+  decor?: AirfieldDecor;
 }
 
 const STORAGE_KEY = 'lineops.customAirfield.v1';
 const FORMAT = 'lineops-airfield';
 const KINDS: AirportElementKind[] = ['TERMINAL', 'HANGAR', 'PARKING', 'RUNWAY', 'STAND', 'DUTY_STATION', 'WAYPOINT'];
+const ROAD_KINDS: AirportConnectionKind[] = ['ROAD', 'TAXIWAY', 'TUNNEL', 'SERVICE'];
+
+/** Оформление похоже на настоящее: списки линий и разметка стоянок */
+function isDecor(d: unknown): d is AirfieldDecor {
+  const x = d as AirfieldDecor;
+  return !!x && Array.isArray(x.aprons) && Array.isArray(x.taxiways) && Array.isArray(x.context) && !!x.stands && typeof x.stands === 'object';
+}
 
 /** Штатные скорости, км/ч (совпадают с моделью перрона) */
 const WALK_KMH = 4.5;
@@ -48,8 +58,8 @@ function normalize(layout: AirfieldLayout): AirfieldLayout {
   const ids = new Set(elements.map(e => e.id));
   const connections = layout.connections
     .filter(c => ids.has(c.from as string) && ids.has(c.to as string) && c.from !== c.to)
-    .map(c => ({ id: c.id, from: c.from, to: c.to, kind: 'ROAD' as const, closed: c.closed ? true : undefined }));
-  return { elements, connections };
+    .map(c => ({ id: c.id, from: c.from, to: c.to, kind: ROAD_KINDS.includes(c.kind) ? c.kind : 'ROAD' as const, closed: c.closed ? true : undefined }));
+  return { elements, connections, ...(isDecor(layout.decor) ? { decor: layout.decor } : {}) };
 }
 
 export function saveAirfield(layout: AirfieldLayout): void {

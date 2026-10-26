@@ -14,6 +14,7 @@
  * ============================================================================
  */
 import type { AirportConnection, AirportElement } from '../types';
+import type { AirfieldDecor } from './airportBuilder';
 import { SVO_APRONS, SVO_BUILDINGS, SVO_CONTEXT_BUILDINGS, SVO_EDGES, SVO_FACILITIES, SVO_NODES, SVO_STAND_GEOMS, SVO_TAXIWAYS } from '../constants';
 
 export const FIELD_W = 1000;
@@ -248,7 +249,18 @@ export function buildSvoScene(): MapScene {
 // Собственный полигон
 // ---------------------------------------------------------------------------
 
-export function buildCustomScene(elements: AirportElement[], connections: AirportConnection[]): MapScene {
+/**
+ * Оформление подходит к схеме: разметка есть хотя бы у половины стоянок. Иначе это оформление
+ * другого аэродрома (схему заменили в редакторе или пришла с сервера смены) — рисовать его нельзя.
+ */
+function decorFits(elements: AirportElement[], decor?: AirfieldDecor): decor is AirfieldDecor {
+  if (!decor) return false;
+  const stands = elements.filter(e => e.kind === 'STAND');
+  return stands.length > 0 && stands.filter(e => decor.stands[e.id]).length >= stands.length / 2;
+}
+
+export function buildCustomScene(elements: AirportElement[], connections: AirportConnection[], decor?: AirfieldDecor): MapScene {
+  if (decorFits(elements, decor)) return buildMarkedCustomScene(elements, connections, decor);
   const byId = new Map(elements.map(e => [e.id, e]));
   const sizeL = (e: AirportElement, dw: number, dh: number) => ({ w: ((e.width || dw) / 100) * FIELD_W, h: ((e.height || dh) / 100) * FIELD_H });
 
@@ -315,6 +327,65 @@ export function buildCustomScene(elements: AirportElement[], connections: Airpor
   ]));
 
   return { stands, facilities, terminals: placeTerminalLabels(terminals, stands, facilities), runways, roads, bounds, k: stands[0]?.k ?? 1, aprons: [], taxiways: [], context: [], marked: false };
+}
+
+/**
+ * Аэродром, загруженный из OpenStreetMap (airportBuilder): рисуется как Шереметьево — стоянки разметкой
+ * в масштабе, перроны, оси рулёжек, здания у перрона. Масштаб тот же: кадр 4000 × 2800 м.
+ * Стоянку, сдвинутую в редакторе, разметка догоняет; новая стоянка без разметки смотрит носом на север.
+ */
+function buildMarkedCustomScene(elements: AirportElement[], connections: AirportConnection[], decor: AirfieldDecor): MapScene {
+  const byId = new Map(elements.map(e => [e.id, e]));
+  const stands: SceneStand[] = elements.filter(e => e.kind === 'STAND').map(e => {
+    const g = decor.stands[e.id];
+    const base = { id: e.id, label: e.label, aircraftType: e.aircraftType || 'Airbus A320-200', ...toLogical(e), w: STAND_HIT * 2, h: STAND_HIT * 2, k: SVO_MARKER_K };
+    if (!g) return { ...base, heading: -Math.PI / 2, lead: [], wide: false };
+    // сдвиг в редакторе больше погрешности округления — линия заруливания едет вместе со стоянкой
+    const moved = Math.abs(e.x - g.x) > 0.3 || Math.abs(e.y - g.y) > 0.3;
+    const dx = moved ? e.x - g.x : 0, dy = moved ? e.y - g.y : 0;
+    return { ...base, heading: g.heading, wide: g.wide, lead: g.lead.map(p => toLogical({ x: p.x + dx, y: p.y + dy })) };
+  });
+
+  const facilities: SceneFacility[] = [];
+  const terminals: SceneTerminal[] = [];
+  const runways: SceneRunway[] = [];
+  for (const e of elements) {
+    const p = toLogical(e);
+    if (e.kind === 'DUTY_STATION' || e.kind === 'HANGAR') {
+      const code = e.code || e.label || (e.kind === 'HANGAR' ? 'Ангар' : 'ПТО');
+      facilities.push({ id: e.id, kind: e.kind === 'HANGAR' ? 'HANGAR' : 'DUTY', code, name: e.label || code, ...p, w: codeBoxW(code), h: 26 });
+    } else if (e.kind === 'PARKING') {
+      facilities.push({ id: e.id, kind: 'PARKING', code: e.label || 'Автопарк', name: e.label || 'Автопарк', ...p, w: 60, h: 26 });
+    } else if (e.kind === 'TERMINAL') {
+      const { w, h } = { w: ((e.width || 18) / 100) * FIELD_W, h: ((e.height || 8) / 100) * FIELD_H };
+      const outline = e.points && e.points.length >= 3 ? e.points.map(toLogical) : null;
+      terminals.push({
+        id: e.id,
+        name: e.label,
+        points: outline ?? [{ x: p.x - w / 2, y: p.y - h / 2 }, { x: p.x + w / 2, y: p.y - h / 2 }, { x: p.x + w / 2, y: p.y + h / 2 }, { x: p.x - w / 2, y: p.y + h / 2 }],
+        labelAt: e.label ? (outline ? { x: outline.reduce((sum, q) => sum + q.x, 0) / outline.length, y: outline.reduce((sum, q) => sum + q.y, 0) / outline.length } : p) : null
+      });
+    } else if (e.kind === 'RUNWAY' && e.points && e.points.length >= 2) {
+      runways.push({ id: e.id, name: e.label, a: toLogical(e.points[0]), b: toLogical(e.points[e.points.length - 1]), width: 15 });
+    }
+  }
+
+  const roads: SceneRoad[] = [];
+  for (const c of connections) {
+    const a = byId.get(c.from as string), b = byId.get(c.to as string);
+    if (!a || !b) continue;
+    roads.push({ a: toLogical(a), b: toLogical(b), closed: c.closed, tunnel: c.kind === 'TUNNEL', ...(a.kind === 'STAND' || b.kind === 'STAND' ? { spur: true } : {}) });
+  }
+
+  // Как у Шереметьево: границы по стоянкам и базам, а не по концам ВПП и дальним зданиям
+  const bounds = padBounds(unionRects([...stands.map(rectOf), ...facilities.map(rectOf)]));
+  return {
+    stands, facilities, terminals: placeTerminalLabels(terminals, stands, facilities), runways, roads, bounds, k: SVO_MARKER_K,
+    aprons: decor.aprons.map(a => a.map(toLogical)),
+    taxiways: decor.taxiways.map(t => t.map(toLogical)),
+    context: decor.context.map(c => c.map(toLogical)),
+    marked: true
+  };
 }
 
 // ---------------------------------------------------------------------------

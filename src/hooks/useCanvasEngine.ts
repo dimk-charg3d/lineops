@@ -28,10 +28,11 @@ import { getVehiclePool } from '../services/vehiclePool';
 import { nearestRoadPoint } from '../services/dijkstra';
 import { canMoveWorker } from '../utils/workerStatus';
 import type { StandCoverageResult } from '../services/coverage';
+import type { AirfieldDecor } from '../services/airportBuilder';
 import { aircraftSpec, choosePark, drawAircraft, runwayHint } from '../services/aircraftSprite';
 import { arrivalDuration, arrivalFrame, buildFlightPlan, departureDuration, departureFrame, FlightFrame, FlightPlan } from '../services/aircraftFlight';
 import {
-  buildCustomScene, buildSvoScene, FIELD_H, FIELD_W, labelCandidates, MapScene, markerDensity, placeLabel, Rect, rectOf, SceneStand, shortAircraft,
+  buildCustomScene, buildSvoScene, FIELD_H, FIELD_W, labelCandidates, MapScene, markerDensity, placeLabel, Rect, rectOf, rectsOverlap, SceneStand, shortAircraft,
   SVO_UNITS_PER_M
 } from '../services/mapScene';
 
@@ -346,6 +347,7 @@ interface UseCanvasEngineProps {
   onOpenStandContext?: (standId: string) => void;
   customElements?: AirportElement[];
   customConnections?: AirportConnection[];
+  customDecor?: AirfieldDecor;
   airfieldMode?: AirfieldMode;
   theme: ThemeMode;
   weatherMode?: WeatherMode;
@@ -398,6 +400,7 @@ export function useCanvasEngine({
   onOpenStandContext,
   customElements = [],
   customConnections = [],
+  customDecor,
   airfieldMode = 'SVO',
   theme,
   weatherMode = 'CLEAR',
@@ -451,8 +454,8 @@ export function useCanvasEngine({
 
   // Сцена меняется только со схемой аэродрома — не на каждом кадре
   const scene = useMemo<MapScene>(
-    () => (isCustomMode ? buildCustomScene(customElements, customConnections) : buildSvoScene()),
-    [isCustomMode, customElements, customConnections]
+    () => (isCustomMode ? buildCustomScene(customElements, customConnections, customDecor) : buildSvoScene()),
+    [isCustomMode, customElements, customConnections, customDecor]
   );
 
   // Дороги одним контуром на каждый стиль: обводка и полотно рисуются раздельно,
@@ -1206,7 +1209,12 @@ export function useCanvasEngine({
      */
     const drawMarkedStands = (pass: 'ground' | 'labels') => {
       const smallLabels = 4.2 * zs >= 6.5;
-      for (const s of scene.stands) {
+      // мелкие номера не налезают друг на друга: номер из OSM важнее безымянного «М…», лишний не рисуется
+      const taken: Rect[] = [];
+      const order = pass === 'labels' && smallLabels
+        ? [...scene.stands].sort((a, b) => Number(/^М\d/.test(a.label)) - Number(/^М\d/.test(b.label)))
+        : scene.stands;
+      for (const s of order) {
         if (s.heading === undefined || !inView(s.x, s.y, 40)) continue;
         const { task, stateColor, coverColor } = standState(s);
         const isSelected = selectedStandId === s.id;
@@ -1297,8 +1305,12 @@ export function useCanvasEngine({
             ctx.fillStyle = stateColor || isSelected ? T.halo : T.standText;
             ctx.fillText(s.label, lx, ly + 0.5 / zs);
           } else if (smallLabels) {
-            ctx.font = '700 4.2px "JetBrains Mono", monospace';
-            haloText(ctx, s.label, lx, ly, T.standNum, T.halo, 1.6);
+            const box = { x: lx - s.label.length * 1.35 - 0.6, y: ly - 2.4, w: s.label.length * 2.7 + 1.2, h: 4.8 };
+            if (!taken.some(r => rectsOverlap(r, box))) {
+              taken.push(box);
+              ctx.font = '700 4.2px "JetBrains Mono", monospace';
+              haloText(ctx, s.label, lx, ly, T.standNum, T.halo, 1.6);
+            }
           }
         }
         ctx.restore();

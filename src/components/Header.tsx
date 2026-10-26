@@ -20,6 +20,7 @@ import { Role, ROLE_LABEL, can, deniedReason } from '../core/roles';
 import { WEATHER_ORDER, WEATHER_PROFILES } from '../core/weather';
 import { DAY_PART_PROFILES, timeOfDay } from '../core/dayPart';
 import { ATL_INFO } from '../constants/airports/atlanta';
+import { SVO_STANDS } from '../constants';
 import { QrCode } from './QrCode';
 import { Logo } from './Logo';
 import { getRegulation } from '../services/regulation';
@@ -44,6 +45,8 @@ interface HeaderProps {
   airfieldMode: AirfieldMode;
   onSetAirfieldMode: (mode: AirfieldMode) => void;
   onOpenLocationBuilder: () => void;
+  /** Название загруженного аэропорта: вместо «Свой полигон» */
+  customAirfieldName?: string;
   onRunScenario: (scenarioId: string) => void;
   weatherMode: WeatherMode;
   onWeatherChange: (mode: WeatherMode) => void;
@@ -108,6 +111,7 @@ export const Header: React.FC<HeaderProps> = ({
   airfieldMode,
   onSetAirfieldMode,
   onOpenLocationBuilder,
+  customAirfieldName,
   onRunScenario,
   weatherMode,
   onWeatherChange,
@@ -169,11 +173,13 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
 
       <div className="ui-seg shrink-0" role="tablist" aria-label="Аэродром">
-        <button data-active={airfieldMode === 'SVO'} onClick={() => onSetAirfieldMode('SVO')} title="Модель перрона Шереметьево: 17 стоянок, 4 базы, 2 автопарка">
+        <button data-active={airfieldMode === 'SVO'} onClick={() => onSetAirfieldMode('SVO')} title={`Модель перрона Шереметьево из OpenStreetMap: ${SVO_STANDS.length} стоянок, служебные дороги и тоннель`}>
           <span className="hidden min-[1600px]:inline">Шереметьево</span><span className="min-[1600px]:hidden">SVO</span>
         </button>
-        <button data-active={airfieldMode === 'CUSTOM'} onClick={() => onSetAirfieldMode('CUSTOM')} title="Собственная схема перрона из редактора">
-          <span className="hidden min-[1600px]:inline">Свой полигон</span><span className="min-[1600px]:hidden">Свой</span>
+        <button data-active={airfieldMode === 'CUSTOM'} onClick={() => onSetAirfieldMode('CUSTOM')} title={customAirfieldName ? `${customAirfieldName}: аэропорт из OpenStreetMap` : 'Собственная схема перрона из редактора'}>
+          {customAirfieldName
+            ? <span className="max-w-[140px] truncate inline-block align-bottom">{customAirfieldName}</span>
+            : <><span className="hidden min-[1600px]:inline">Свой полигон</span><span className="min-[1600px]:hidden">Свой</span></>}
         </button>
       </div>
       {airfieldMode === 'CUSTOM' && (
