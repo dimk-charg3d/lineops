@@ -55,7 +55,10 @@ describe('шаг 3: переброска в пути', () => {
     const bW = at(b, wide, { status: 'WORKING_ON_SITE', ratings: ALL_TYPES, currentTaskId: `T-${wide.id}` });
     const bMember = calculateWorkerToStandEta(bW, wide);
     // Свободный — в нескольких минутах: ближе «12 мин», но дальше настоящего положения A
-    const mid = SVO_STANDS.find(s => { const d = Math.hypot(s.x - wide.x, s.y - wide.y); return d > 8 && d < 20; })!;
+    // (стоянка в стороне, но с коротким путём по дорогам: на полной карте соседняя по прямой может быть за пирсом)
+    const mid = SVO_STANDS.filter(s => { const d = Math.hypot(s.x - wide.x, s.y - wide.y); return d > 8 && d < 20; })
+      .map(s => ({ s, eta: calculateWorkerToStandEta(at(free, s, { status: 'FREE_STATIONARY', ratings: ALL_TYPES }), wide).etaMinutes }))
+      .sort((x, y) => x.eta - y.eta)[0].s;
     const freeW = at(free, mid, { status: 'FREE_STATIONARY', ratings: ALL_TYPES });
     const freeEta = calculateWorkerToStandEta(freeW, wide).etaMinutes;
     expect(freeEta).toBeLessThan(10);

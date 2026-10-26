@@ -14,10 +14,12 @@
  * ============================================================================
  */
 import type { AirportConnection, AirportElement } from '../types';
-import { SVO_BUILDINGS, SVO_EDGES, SVO_FACILITIES, SVO_NODES } from '../constants';
+import { SVO_APRONS, SVO_BUILDINGS, SVO_CONTEXT_BUILDINGS, SVO_EDGES, SVO_FACILITIES, SVO_NODES, SVO_STAND_GEOMS, SVO_TAXIWAYS } from '../constants';
 
 export const FIELD_W = 1000;
 export const FIELD_H = 700;
+/** Шереметьево: поле 4000 × 2800 м на холсте 1000 × 700 — 0,25 логической единицы на метр по обеим осям */
+export const SVO_UNITS_PER_M = FIELD_W / 4000;
 
 export interface Pt { x: number; y: number }
 /** Прямоугольник в логических координатах: левый верхний угол и размер */
@@ -33,6 +35,13 @@ export interface SceneStand {
   h: number;
   /** Масштаб плашки: 1 — обычная, меньше — стоянки так тесно, что плашку приходится сжимать */
   k: number;
+  /**
+   * Разметка настоящей стоянки (Шереметьево): курс носа борта (рад, 0 — восток, по часовой)
+   * и линия заруливания от рулёжки к носу. Такая стоянка рисуется в масштабе, без плашки.
+   */
+  heading?: number;
+  lead?: Pt[];
+  wide?: boolean;
 }
 
 export type FacilityKind = 'DUTY' | 'HANGAR' | 'PARKING';
@@ -74,6 +83,8 @@ export interface SceneRoad {
   b: Pt;
   closed?: boolean;
   tunnel?: boolean;
+  /** Съезд с дороги к борту: рисуется тоньше дорог */
+  spur?: boolean;
 }
 
 export interface MapScene {
@@ -82,6 +93,12 @@ export interface MapScene {
   terminals: SceneTerminal[];
   runways: SceneRunway[];
   roads: SceneRoad[];
+  /** Фон аэродрома: перроны, оси рулёжек, прочие здания у перрона (у своего полигона пусто) */
+  aprons: Pt[][];
+  taxiways: Pt[][];
+  context: Pt[][];
+  /** Стоянки нарисованы разметкой в масштабе, номера и борта — по приближению */
+  marked: boolean;
   /** Область, которую нужно показать целиком */
   bounds: Rect;
   /** Густота стоянок: 1 — обычная расстановка, меньше — сотни стоянок вплотную; от неё зависят размеры значков */
@@ -158,13 +175,27 @@ function padBounds(r: Rect | null, pad = 36): Rect {
 // Шереметьево
 // ---------------------------------------------------------------------------
 
+/** Густота значков на полном Шереметьево: стоянки через 40–60 м, значки сотрудников и баз мельче обычных */
+export const SVO_MARKER_K = 0.6;
+/** Половина зоны клика по стоянке-разметке, логических единиц (≈ полразмаха A320 с запасом) */
+const STAND_HIT = 6;
+
 export function buildSvoScene(): MapScene {
-  const stands = sizeStands(SVO_NODES.filter(n => n.type === 'STAND').map(n => ({
-    id: n.id,
-    label: n.label,
-    aircraftType: n.aircraftType || 'Airbus A320-200',
-    ...toLogical(n)
-  })));
+  // Стоянка — место борта в масштабе: центр самолёта, курс носа и линия заруливания.
+  // Курс в файле посчитан в метрах; на холсте 1000 × 700 масштаб по осям одинаковый (4 м на единицу)
+  const stands: SceneStand[] = SVO_NODES.filter(n => n.type === 'STAND').map(n => {
+    const g = SVO_STAND_GEOMS[n.id];
+    return {
+      id: n.id,
+      label: n.label,
+      aircraftType: n.aircraftType || 'Airbus A320-200',
+      ...toLogical(n),
+      w: STAND_HIT * 2,
+      h: STAND_HIT * 2,
+      k: SVO_MARKER_K,
+      ...(g ? { heading: g.heading, lead: g.lead.map(toLogical), wide: g.wide } : {})
+    };
+  });
 
   const facilities: SceneFacility[] = SVO_FACILITIES.map(f => {
     const p = toLogical(f);
@@ -176,12 +207,12 @@ export function buildSvoScene(): MapScene {
   const runways: SceneRunway[] = [];
   for (const b of SVO_BUILDINGS) {
     if (b.id.startsWith('RWY')) {
-      runways.push({ id: b.id, name: b.name, a: toLogical(b.points[0]), b: toLogical(b.points[1]), width: 14 });
+      runways.push({ id: b.id, name: b.name, a: toLogical(b.points[0]), b: toLogical(b.points[1]), width: 15 });
       continue;
     }
     const points = b.points.map(toLogical);
-    // Подписи у терминалов; ангары и мелкие здания — без подписи
-    const isTerminal = b.id.startsWith('TERM_');
+    // Подписи у терминалов; ангары, мелкие здания и дополнительные контуры терминала — без подписи
+    const isTerminal = b.id.startsWith('TERM_') && !!b.name;
     const labelAt = isTerminal ? { x: points.reduce((sum, q) => sum + q.x, 0) / points.length, y: points.reduce((sum, q) => sum + q.y, 0) / points.length } : null;
     terminals.push({ id: b.id, name: b.name, points, labelAt });
   }
@@ -191,7 +222,10 @@ export function buildSvoScene(): MapScene {
   SVO_FACILITIES.forEach(f => pos.set(f.id, toLogical(f)));
   const roads: SceneRoad[] = SVO_EDGES
     .filter(e => pos.has(e.from) && pos.has(e.to))
-    .map(e => ({ a: pos.get(e.from)!, b: pos.get(e.to)!, tunnel: e.type === 'TUNNEL' }));
+    .map(e => ({
+      a: pos.get(e.from)!, b: pos.get(e.to)!, tunnel: e.type === 'TUNNEL',
+      ...(e.from.startsWith('STAND_') || e.to.startsWith('STAND_') ? { spur: true } : {})
+    }));
 
   // ВПП тянутся за пределы перрона на километры: в границы входят только стоянки, базы и здания,
   // иначе схема сжимается ради концов полос
@@ -201,7 +235,13 @@ export function buildSvoScene(): MapScene {
     ...terminals.flatMap(t => (t.points ? [unionRects(t.points.map(p => ({ ...p, w: 0, h: 0 })))!] : []))
   ]));
 
-  return { stands, facilities, terminals: placeTerminalLabels(terminals, stands, facilities), runways, roads, bounds, k: stands[0]?.k ?? 1 };
+  return {
+    stands, facilities, terminals: placeTerminalLabels(terminals, stands, facilities), runways, roads, bounds, k: SVO_MARKER_K,
+    aprons: SVO_APRONS.map(a => a.map(toLogical)),
+    taxiways: SVO_TAXIWAYS.map(t => t.points.map(toLogical)),
+    context: SVO_CONTEXT_BUILDINGS.map(b => b.map(toLogical)),
+    marked: true
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -274,7 +314,7 @@ export function buildCustomScene(elements: AirportElement[], connections: Airpor
     ...elements.filter(e => e.kind === 'WAYPOINT').map(e => ({ ...toLogical(e), w: 0, h: 0 }))
   ]));
 
-  return { stands, facilities, terminals: placeTerminalLabels(terminals, stands, facilities), runways, roads, bounds, k: stands[0]?.k ?? 1 };
+  return { stands, facilities, terminals: placeTerminalLabels(terminals, stands, facilities), runways, roads, bounds, k: stands[0]?.k ?? 1, aprons: [], taxiways: [], context: [], marked: false };
 }
 
 // ---------------------------------------------------------------------------

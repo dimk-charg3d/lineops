@@ -138,8 +138,8 @@ describe('логистика детали в ядре смены', () => {
       e.dispatch({ type: 'CREATE_CALL', task: callFor(`B-${i}`, SVO_STANDS[i].id, 'ATA32') });
       i++;
     }
-    // Дальняя от складов стоянка: пешком через склад — долго
-    e.dispatch({ type: 'CREATE_CALL', task: callFor('R-1', G.C[0], 'ATA34') });
+    // Дальняя от складов стоянка (пирс терминала C, склады в ангарах по краям): пешком через склад — долго
+    e.dispatch({ type: 'CREATE_CALL', task: callFor('R-1', 'STAND_127', 'ATA34') });
     const before = e.getState().tasks.find(x => x.id === 'R-1')!.partPlan!;
     expect(before.mode).toBe('VIA_STORE');
 

@@ -1,31 +1,32 @@
 /**
  * Сборка модели аэропорта Шереметьево (UUEE) из OpenStreetMap.
  *
- *   npx esbuild scripts/svo/build.ts --bundle --platform=node --format=esm --outfile=/tmp/svo-build.mjs
- *   SVO_CACHE=/tmp/svo node /tmp/svo-build.mjs      # данные из каталога или скачать и положить туда
+ *   node scripts/svo/build.ts                       # из снимка scripts/svo/uuee.osm.json
+ *   SVO_FETCH=1 node scripts/svo/build.ts           # сначала скачать свежий снимок из Overpass
+ *   SVO_PREVIEW=/tmp/svo node scripts/svo/build.ts  # ещё и SVG-схемы для проверки глазами
  *
  * Что берётся из OpenStreetMap как есть (широта/долгота → метры → единицы карты):
- *   - контуры терминалов B, C, D, E, F и A, ангаров;
- *   - ВПП 06C/24C и 06R/24L (06L/24R лежит в 3.8 км западнее и в кадр не входит);
- *   - номера и места стоянок;
- *   - служебные автодороги перрона (highway=service): 52 км в кадре, из них
- *     остаётся связная сеть вокруг стоянок;
- *   - межтерминальный тоннель: 2 км под ВПП.
- * Что допущение: типы бортов по стоянкам; ПТО и автопарки (в OSM их нет);
- * назначение ангаров как баз смены.
+ *   - контуры терминалов, ангаров и прочих зданий у перрона, перроны, рулёжки, ВПП;
+ *   - стоянки: номер и линия заруливания (по ней видно, куда смотрит нос самолёта);
+ *   - служебные дороги перрона (highway=service) и межтерминальный тоннель.
+ * Допущения: типы бортов по стоянкам, места ПТО и автопарков (в OSM их нет),
+ * назначение ангаров как баз смены, проезд тоннелем.
  *
- * Длина каждой дороги считается по координатам, а не вписывается руками.
+ * Сеть дорог строится по правилам и проверяется (раздел «Проверки»): ни одного ребра
+ * через ВПП и сквозь здания, каждая стоянка достижима с каждой базы. Не прошло —
+ * сборка падает и не пишет файл.
  * Данные OpenStreetMap © участники OpenStreetMap, лицензия ODbL.
  */
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 
 const OUT = 'src/constants/svo/uuee.ts';
-const CACHE = process.env.SVO_CACHE;
+const SNAPSHOT = 'scripts/svo/uuee.osm.json';
+const PREVIEW = process.env.SVO_PREVIEW;
 
 // ── проекция ────────────────────────────────────────────────────────────────
+// Кадр 4000 × 2800 м; на холсте 1000 × 700 это 4 м на точку по обеим осям
 const LAT0 = 55.969;
 const LON0 = 37.415;
-/** Центр кадра в метрах от (LAT0, LON0): в поле 4000 × 2800 м умещаются перрон, ВПП и ангары */
 const CX = 60;
 const CY = -410;
 const MPU_X = 40;
@@ -33,65 +34,86 @@ const MPU_Y = 28;
 type P = { x: number; y: number };
 const toM = (lat: number, lon: number): P => ({ x: (lon - LON0) * Math.cos((LAT0 * Math.PI) / 180) * 111320, y: (LAT0 - lat) * 110540 });
 const toU = (p: P): P => ({ x: 50 + (p.x - CX) / MPU_X, y: 50 + (p.y - CY) / MPU_Y });
-const r1 = (v: number) => Math.round(v * 10) / 10;
 const r2 = (v: number) => Math.round(v * 100) / 100;
+const uPt = (p: P) => { const u = toU(p); return { x: r2(u.x), y: r2(u.y) }; };
 const dist = (a: P, b: P) => Math.hypot(a.x - b.x, a.y - b.y);
-const inFrame = (p: P) => p.x >= -1950 && p.x <= 2050 && p.y >= -1850 && p.y <= 1000;
+const inFrame = (p: P) => p.x >= CX - 2000 && p.x <= CX + 2000 && p.y >= CY - 1400 && p.y <= CY + 1400;
 
 // ── загрузка ────────────────────────────────────────────────────────────────
-const MIRRORS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
-async function overpass(query: string): Promise<any> {
-  for (let round = 1; round <= 4; round++) {
-    for (const mirror of MIRRORS) {
+const QUERY = `[out:json][timeout:300];
+area["aeroway"="aerodrome"]["icao"="UUEE"]->.a;
+(way(area.a)["aeroway"]; node(area.a)["aeroway"~"^(gate|parking_position|holding_position)$"];
+ way(area.a)["highway"]; way(area.a)["building"]; relation(area.a)["aeroway"]; relation(area.a)["building"];);
+out geom;`;
+async function fetchSnapshot(): Promise<void> {
+  const mirrors = ['https://overpass-api.de/api/interpreter', 'https://z.overpass-api.de/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
+  for (let round = 0; round < 8; round++) {
+    for (const m of mirrors) {
       try {
-        const res = await fetch(mirror, {
+        const res = await fetch(m, {
           method: 'POST',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'LineOps-build/1.0' },
-          body: `data=${encodeURIComponent(query)}`
+          body: `data=${encodeURIComponent(QUERY)}`,
+          signal: AbortSignal.timeout(320_000)
         });
-        if (res.ok) return await res.json();
+        const text = await res.text();
+        if (res.ok && text.startsWith('{')) { writeFileSync(SNAPSHOT, text); return; }
       } catch { /* следующее зеркало */ }
     }
-    await new Promise(r => setTimeout(r, 12000));
+    await new Promise(r => setTimeout(r, 20_000));
   }
   throw new Error('Overpass недоступен');
 }
-async function load(name: string, query: string): Promise<any> {
-  if (CACHE && existsSync(`${CACHE}/${name}.json`)) return JSON.parse(readFileSync(`${CACHE}/${name}.json`, 'utf8'));
-  const data = await overpass(query);
-  if (CACHE) { mkdirSync(CACHE, { recursive: true }); writeFileSync(`${CACHE}/${name}.json`, JSON.stringify(data)); }
-  return data;
-}
-const AREA = 'area["aeroway"="aerodrome"]["icao"="UUEE"]->.a;';
-const Q_GATES = `[out:json][timeout:180];${AREA}(node(area.a)["aeroway"~"^(gate|parking_position)$"];way(area.a)["aeroway"="parking_position"];);out center tags;`;
-const Q_ROADS = `[out:json][timeout:180];${AREA}(way(area.a)["highway"~"^(service|track|unclassified|tertiary)$"];);out geom tags;`;
-const Q_SHAPES = `[out:json][timeout:120];(way(id:101690525,181738907,123177851,123177863,123177867,123177870,924121006,123545739,642922268,22873253,22873254,585546766););out geom tags;`;
-const Q_TERMS = `[out:json][timeout:120];rel(id:10727419,10741927,19996466,4428816)->.r;(.r;way(r.r););out geom tags;`;
 
 // ── геометрия ───────────────────────────────────────────────────────────────
-/** Упрощение ломаной (Дуглас–Пекер), tol в метрах */
-function simplify(pts: P[], tol: number): P[] {
-  if (pts.length < 3) return pts;
-  const [a, b] = [pts[0], pts[pts.length - 1]];
-  let idx = -1, max = 0;
-  for (let i = 1; i < pts.length - 1; i++) {
-    const d = distToSeg(pts[i], a, b).d;
-    if (d > max) { max = d; idx = i; }
-  }
-  if (max <= tol) return [a, b];
-  return [...simplify(pts.slice(0, idx + 1), tol).slice(0, -1), ...simplify(pts.slice(idx), tol)];
-}
 function distToSeg(p: P, a: P, b: P): { d: number; t: number; q: P } {
   const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
   const t = l2 > 0 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2)) : 0;
   const q = { x: a.x + t * dx, y: a.y + t * dy };
   return { d: dist(p, q), t, q };
 }
+const cross = (o: P, a: P, b: P) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+/** Отрезки пересекаются (касание концами не считается) */
+function segsCross(a: P, b: P, c: P, d: P): boolean {
+  const d1 = cross(c, d, a), d2 = cross(c, d, b), d3 = cross(a, b, c), d4 = cross(a, b, d);
+  return ((d1 > 1e-9 && d2 < -1e-9) || (d1 < -1e-9 && d2 > 1e-9)) && ((d3 > 1e-9 && d4 < -1e-9) || (d3 < -1e-9 && d4 > 1e-9));
+}
+const segSegDist = (a: P, b: P, c: P, d: P) => (segsCross(a, b, c, d) ? 0
+  : Math.min(distToSeg(a, c, d).d, distToSeg(b, c, d).d, distToSeg(c, a, b).d, distToSeg(d, a, b).d));
+function inPoly(p: P, poly: P[]): boolean {
+  let c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    if ((poly[i].y > p.y) !== (poly[j].y > p.y) && p.x < ((poly[j].x - poly[i].x) * (p.y - poly[i].y)) / (poly[j].y - poly[i].y) + poly[i].x) c = !c;
+  }
+  return c;
+}
+const distToPoly = (p: P, poly: P[]) => (inPoly(p, poly) ? 0 : Math.min(...poly.map((q, i) => distToSeg(p, q, poly[(i + 1) % poly.length]).d)));
+/** Отрезок проходит сквозь многоугольник: пересекает его край или лежит внутри */
+function segThroughPoly(a: P, b: P, poly: P[]): boolean {
+  if (inPoly({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, poly)) return true;
+  for (let i = 0; i < poly.length; i++) if (segsCross(a, b, poly[i], poly[(i + 1) % poly.length])) return true;
+  return false;
+}
+function simplify(pts: P[], tol: number): P[] {
+  if (pts.length < 3) return pts;
+  const a = pts[0], b = pts[pts.length - 1];
+  let idx = -1, max = 0;
+  for (let i = 1; i < pts.length - 1; i++) { const d = distToSeg(pts[i], a, b).d; if (d > max) { max = d; idx = i; } }
+  if (max <= tol) return [a, b];
+  return [...simplify(pts.slice(0, idx + 1), tol).slice(0, -1), ...simplify(pts.slice(idx), tol)];
+}
 const area = (pts: P[]) => Math.abs(pts.reduce((s, p, i) => s + p.x * pts[(i + 1) % pts.length].y - pts[(i + 1) % pts.length].x * p.y, 0)) / 2;
-const centroid = (pts: P[]): P => ({ x: pts.reduce((s, p) => s + p.x, 0) / pts.length, y: pts.reduce((s, p) => s + p.y, 0) / pts.length });
-const geomOf = (e: any): P[] => (e.geometry ?? []).map((g: any) => toM(g.lat, g.lon));
-
-/** Складывает кольца из разрозненных линий (внешний контур мультиполигона) */
+function centroid(pts: P[]): P {
+  let a = 0, cx = 0, cy = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], q = pts[(i + 1) % pts.length], f = p.x * q.y - q.x * p.y;
+    a += f; cx += (p.x + q.x) * f; cy += (p.y + q.y) * f;
+  }
+  if (Math.abs(a) < 1e-9) return { x: pts.reduce((s, p) => s + p.x, 0) / pts.length, y: pts.reduce((s, p) => s + p.y, 0) / pts.length };
+  return { x: cx / (3 * a), y: cy / (3 * a) };
+}
+const polyLen = (pts: P[]) => pts.reduce((s, p, i) => (i ? s + dist(pts[i - 1], p) : 0), 0);
+/** Складывает кольца из разрозненных линий внешнего контура мультиполигона */
 function ringsFrom(ways: P[][]): P[][] {
   const key = (p: P) => `${Math.round(p.x * 2)},${Math.round(p.y * 2)}`;
   const pool = ways.filter(w => w.length >= 2).map(w => [...w]);
@@ -102,8 +124,7 @@ function ringsFrom(ways: P[][]): P[][] {
     while (grew && key(ring[0]) !== key(ring[ring.length - 1])) {
       grew = false;
       for (let i = 0; i < pool.length; i++) {
-        const w = pool[i];
-        const head = key(ring[0]), tail = key(ring[ring.length - 1]);
+        const w = pool[i], head = key(ring[0]), tail = key(ring[ring.length - 1]);
         if (key(w[0]) === tail) ring = [...ring, ...w.slice(1)];
         else if (key(w[w.length - 1]) === tail) ring = [...ring, ...[...w].reverse().slice(1)];
         else if (key(w[w.length - 1]) === head) ring = [...w, ...ring.slice(1)];
@@ -117,502 +138,482 @@ function ringsFrom(ways: P[][]): P[][] {
   return rings;
 }
 
-/** Выпуклая оболочка (Эндрю) */
-function hull(points: P[]): P[] {
-  const pts = [...points].sort((a, b) => a.x - b.x || a.y - b.y);
-  const cross = (o: P, a: P, b: P) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
-  const lower: P[] = [];
-  for (const p of pts) { while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop(); lower.push(p); }
-  const upper: P[] = [];
-  for (const p of [...pts].reverse()) { while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop(); upper.push(p); }
-  return [...lower.slice(0, -1), ...upper.slice(0, -1)];
-}
-
-/** Расстояние от точки до многоугольника */
-function distToPoly(p: P, poly: P[]): number {
-  let best = Infinity;
-  for (let i = 0; i < poly.length; i++) best = Math.min(best, distToSeg(p, poly[i], poly[(i + 1) % poly.length]).d);
-  return best;
-}
-
 // ── вывод ───────────────────────────────────────────────────────────────────
-interface Node { id: string; label: string; x: number; y: number; type: 'STAND' | 'WAYPOINT'; aircraftType?: string }
-interface Edge { from: string; to: string; type: 'ROAD' | 'TUNNEL'; distance: number }
+interface OutNode { id: string; label: string; x: number; y: number; type: 'STAND' | 'WAYPOINT'; aircraftType?: string }
+interface OutEdge { from: string; to: string; type: 'ROAD' | 'TUNNEL'; distance: number }
 
-const FLEET: Record<string, string[]> = {
-  B: ['Airbus A320-200', 'Airbus A321-200', 'Superjet 100', 'Boeing 737-800'],
-  C: ['Airbus A321neo', 'Boeing 737-800', 'Airbus A320neo', 'Superjet 100'],
-  D: ['Airbus A330-300', 'Airbus A320-200', 'Boeing 777-300ER', 'Airbus A321-200', 'Airbus A350-900', 'Airbus A320neo'],
-  E: ['Airbus A320-200', 'Airbus A321neo', 'Boeing 737-800', 'Superjet 100'],
-  F: ['Airbus A320neo', 'Boeing 737-800', 'Airbus A321-200', 'МС-21-300']
+/** Борта по терминалам: узкофюзеляжные и широкофюзеляжные (для стоянок, где хватает места) */
+const FLEET: Record<string, { narrow: string[]; wide: string[] }> = {
+  B: { narrow: ['Airbus A320-200', 'Airbus A321-200', 'Superjet 100', 'Boeing 737-800'], wide: ['Airbus A330-300'] },
+  C: { narrow: ['Airbus A321neo', 'Boeing 737-800', 'Airbus A320neo', 'Superjet 100'], wide: ['Airbus A350-900', 'Boeing 777-300ER'] },
+  D: { narrow: ['Airbus A320-200', 'Airbus A321-200', 'Airbus A320neo', 'Superjet 100'], wide: ['Airbus A330-300', 'Boeing 777-300ER', 'Airbus A350-900'] },
+  E: { narrow: ['Airbus A320-200', 'Airbus A321neo', 'Boeing 737-800', 'Superjet 100'], wide: ['Airbus A330-300', 'Boeing 777-300ER'] },
+  F: { narrow: ['Airbus A320neo', 'Boeing 737-800', 'Airbus A321-200', 'МС-21-300'], wide: ['Airbus A350-900', 'Airbus A330-300'] }
 };
+/** Половина длины фюзеляжа: от точки остановки носа до центра борта, м */
+const HALF_NARROW = 19, HALF_WIDE = 33;
+/** Наименьшее расстояние между центрами соседних бортов, м: размах A320 — 35,8 м */
+const MIN_PITCH = 38;
+/** ПТО и автопарк не ближе этого к центру любого борта, м: значок базы не ложится на стоянку */
+const BASE_CLEAR = 110;
 
 const main = async () => {
-  const gatesRaw = await load('uuee_gates', Q_GATES);
-  const roadsRaw = await load('uuee_roads', Q_ROADS);
-  const shapes = await load('uuee_shapes', Q_SHAPES);
-  const termRaw = await load('uuee_terms', Q_TERMS);
-
-  // ── терминалы ─────────────────────────────────────────────────────────────
-  const polyByWay = (id: number) => geomOf(shapes.elements.find((e: any) => e.id === id));
-  const termWays = termRaw.elements.filter((e: any) => e.type === 'way');
-  const termOutline = (relId: number): P[] => {
-    const rel = termRaw.elements.find((e: any) => e.type === 'relation' && e.id === relId);
-    const b = rel.bounds;
-    const lo = toM(b.maxlat, b.minlon), hi = toM(b.minlat, b.maxlon);
-    const inside = termWays.filter((w: any) => {
-      const c = centroid(geomOf(w));
-      return c.x >= lo.x - 5 && c.x <= hi.x + 5 && c.y >= lo.y - 5 && c.y <= hi.y + 5;
-    }).map(geomOf);
-    const closed = inside.filter((g: P[]) => g.length > 3 && dist(g[0], g[g.length - 1]) < 0.5).map((g: P[]) => g.slice(0, -1));
-    const rings = [...closed, ...ringsFrom(inside.filter((g: P[]) => !(g.length > 3 && dist(g[0], g[g.length - 1]) < 0.5)))];
-    if (rings.length) return rings.sort((a, c) => area(c) - area(a))[0];
-    // контур мультиполигона разорван — выпуклая оболочка крупных его линий
-    const pts = inside.filter((g: P[]) => g.length >= 10).flat();
-    return pts.length >= 3 ? hull(pts) : [lo, { x: hi.x, y: lo.y }, hi, { x: lo.x, y: hi.y }];
+  if (process.env.SVO_FETCH || !existsSync(SNAPSHOT)) await fetchSnapshot();
+  const osm = JSON.parse(readFileSync(SNAPSHOT, 'utf8'));
+  const els: any[] = osm.elements;
+  const geomOf = (e: any): P[] => (e.geometry ?? []).map((g: any) => toM(g.lat, g.lon));
+  const closedRing = (g: P[]) => (g.length > 3 && dist(g[0], g[g.length - 1]) < 0.5 ? g.slice(0, -1) : null);
+  const outerRings = (rel: any): P[][] => {
+    const parts = (rel.members ?? []).filter((m: any) => m.type === 'way' && m.role !== 'inner' && m.geometry).map((m: any) => m.geometry.map((g: any) => toM(g.lat, g.lon)));
+    const closed = parts.map(closedRing).filter(Boolean) as P[][];
+    return [...closed, ...ringsFrom(parts.filter((g: P[]) => !closedRing(g)))];
   };
-  const terminals: Record<string, P[]> = {
-    B: termOutline(10727419), C: termOutline(19996466), D: termOutline(10741927), F: termOutline(4428816),
-    E: polyByWay(101690525).slice(0, -1), A: polyByWay(181738907).slice(0, -1)
-  };
-  if (process.env.SVO_DEBUG) for (const [k, v] of Object.entries(terminals)) console.log('TERM', k, v.length, Math.round(area(v)), JSON.stringify(centroid(v), (_, n) => (typeof n === 'number' ? Math.round(n) : n)));
-  const mainTerms = ['B', 'C', 'D', 'E', 'F'];
-  const termCenters = Object.fromEntries(Object.entries(terminals).map(([k, v]) => [k, centroid(v)]));
+  const ways = els.filter(e => e.type === 'way');
+  const tagged = (k: string, v?: string) => (e: any) => e.tags && (v === undefined ? e.tags[k] !== undefined : e.tags[k] === v);
 
-  // ── дороги: связная сеть служебных проездов ──────────────────────────────
-  const KEY = (p: P) => `${Math.round(p.x * 2)},${Math.round(p.y * 2)}`;
+  // ── ВПП, рулёжки, перроны ─────────────────────────────────────────────────
+  const runways = ways.filter(tagged('aeroway', 'runway')).map(w => {
+    const g = geomOf(w);
+    return { ref: String(w.tags.ref ?? ''), a: g[0], b: g[g.length - 1], width: Number(w.tags.width) || 60 };
+  }).filter(r => inFrame({ x: (r.a.x + r.b.x) / 2, y: (r.a.y + r.b.y) / 2 }));
+  /** Дорога не ближе 30 м к краю полосы: перрон не пересекает ВПП, кроме как тоннелем */
+  const nearRunway = (a: P, b: P) => runways.some(r => segSegDist(a, b, r.a, r.b) < r.width / 2 + 30);
+  const runwayMidY = r2(runways.reduce((s, r) => s + toU(r.a).y + toU(r.b).y, 0) / (2 * runways.length));
+
+  // Рулёжки упрощаются кусками между развилками: общая точка двух рулёжек остаётся, сеть не рвётся
+  const twRaw = ways.filter(tagged('aeroway', 'taxiway')).map(w => ({ ref: w.tags.ref as string | undefined, g: geomOf(w) }));
+  const twKey = (p: P) => `${p.x.toFixed(2)},${p.y.toFixed(2)}`;
+  const twUse = new Map<string, number>();
+  for (const t of twRaw) for (const p of t.g) twUse.set(twKey(p), (twUse.get(twKey(p)) ?? 0) + 1);
+  const taxiways = twRaw.map(t => {
+    const out: P[] = [t.g[0]];
+    let from = 0;
+    for (let i = 1; i < t.g.length; i++) {
+      if (i === t.g.length - 1 || (twUse.get(twKey(t.g[i])) ?? 0) > 1) { out.push(...simplify(t.g.slice(from, i + 1), 1.5).slice(1)); from = i; }
+    }
+    return { ref: t.ref, pts: out };
+  }).filter(t => t.pts.some(inFrame));
+  const aprons: P[][] = [
+    ...ways.filter(tagged('aeroway', 'apron')).map(w => closedRing(geomOf(w))).filter(Boolean) as P[][],
+    ...els.filter(e => e.type === 'relation' && e.tags?.aeroway === 'apron').flatMap(outerRings)
+  ].filter(r => r.some(inFrame));
+
+  // ── здания ────────────────────────────────────────────────────────────────
+  const terminals: { id: string; name: string; rings: P[][] }[] = [];
+  for (const e of els.filter(x => x.tags?.aeroway === 'terminal' && x.tags?.name)) {
+    const letter = String(e.tags.name).replace(/^Терминал\s*/, '').trim();
+    const rings = (e.type === 'relation' ? outerRings(e) : [closedRing(geomOf(e))].filter(Boolean) as P[][]).filter(r => area(r) > 300);
+    if (rings.length) terminals.push({ id: `TERM_${letter}`, name: `Терминал ${letter}`, rings });
+  }
+  const termPolys = terminals.flatMap(t => t.rings);
+  if (process.env.SVO_DEBUG) for (const t of terminals) console.log('TERM', t.id, t.rings.length, t.rings.map(r => Math.round(area(r))).join(','));
+  const hangars = ways.filter(w => w.tags?.aeroway === 'hangar' || w.tags?.building === 'hangar')
+    .map(w => ({ id: w.id as number, name: (w.tags.name as string) || 'Ангар', ring: closedRing(geomOf(w)) }))
+    .filter(h => h.ring && h.ring.some(inFrame)) as { id: number; name: string; ring: P[] }[];
+  const hangarIds = new Set(hangars.map(h => h.id));
+  const termWayIds = new Set(els.filter(x => x.tags?.aeroway === 'terminal').map(x => x.id));
+  // Прочие здания у перрона: фон карты и препятствия для дорог
+  const nearApron = (p: P, m: number) => aprons.some(a => distToPoly(p, a) <= m);
+  const others = ways.filter(w => w.tags?.building && !hangarIds.has(w.id) && !termWayIds.has(w.id))
+    .map(w => closedRing(geomOf(w))).filter((r): r is P[] => !!r && r.some(inFrame) && area(r) > 60 && nearApron(centroid(r), 450));
+  const solids = [...termPolys, ...hangars.map(h => h.ring), ...others];
+
+  // ── стоянки: номер, линия заруливания, направление ────────────────────────
+  const twSegs: [P, P][] = taxiways.flatMap(t => t.pts.slice(1).map((p, i) => [t.pts[i], p] as [P, P]));
+  const toTaxiway = (p: P) => Math.min(...twSegs.map(([a, b]) => distToSeg(p, a, b).d));
+  const nearestTerminal = (p: P) => {
+    let best = { id: '', d: Infinity };
+    for (const t of terminals) for (const r of t.rings) { const d = distToPoly(p, r); if (d < best.d) best = { id: t.id.slice(5), d }; }
+    return best;
+  };
+  const ppWays = ways.filter(tagged('aeroway', 'parking_position')).map(w => ({ ref: w.tags.ref as string | undefined, g: geomOf(w) })).filter(w => w.g.length >= 2);
+  type Stand = { ref: string; synthetic?: boolean; nose: P; tail: P; lead: P[]; heading: number; center: P; term: string; wide: boolean; aircraftType: string; id: string };
+  const byRef = new Map<string, { nose: P; tail: P; lead: P[]; synthetic?: boolean }>();
+  /** Нос — конец линии, дальний от рулёжки: борт заруливает с рулёжки */
+  const orient = (g: P[]) => (toTaxiway(g[0]) > toTaxiway(g[g.length - 1]) ? [...g].reverse() : g);
+  for (const w of ppWays) {
+    if (!w.ref || !/^\d{1,3}$/.test(w.ref)) continue;
+    const lead = orient(w.g);
+    const prev = byRef.get(w.ref);
+    if (prev && polyLen(prev.lead) >= polyLen(lead)) continue;
+    byRef.set(w.ref, { lead, tail: lead[0], nose: lead[lead.length - 1] });
+  }
+  // Гейты с номером без своей линии (пирсы терминала B): берём ближайшую безымянную линию
+  const unnamed = ppWays.filter(w => !w.ref).map(w => orient(w.g));
+  const usedUnnamed = new Set<number>();
+  for (const e of els.filter(x => x.type === 'node' && x.tags?.aeroway === 'gate' && /^\d{1,3}$/.test(x.tags?.ref ?? ''))) {
+    if (byRef.has(e.tags.ref)) continue;
+    const gp = toM(e.lat, e.lon);
+    // гейт на стене пирса — контактная стоянка: борт поперёк стены, чужие линии рядом не подходят
+    const atWall = termPolys.some(r => distToPoly(gp, r) < 20);
+    let bi = -1, bd = atWall ? 0 : 55;
+    unnamed.forEach((g, i) => { const d = dist(g[g.length - 1], gp); if (!usedUnnamed.has(i) && d < bd) { bd = d; bi = i; } });
+    if (bi >= 0) {
+      usedUnnamed.add(bi);
+      const lead = unnamed[bi];
+      byRef.set(e.tags.ref, { lead, tail: lead[0], nose: lead[lead.length - 1], synthetic: true });
+      continue;
+    }
+    // Линии нет совсем: контактная стоянка у стены пирса, борт стоит поперёк неё
+    let edge: { q: P; a: P; b: P; ring: P[] } | null = null, ed = 40;
+    // нос в 12 м от стены: там кончается телетрап
+    // стена — самый длинный участок контура рядом с гейтом: короткие выступы телетрапов
+    // идут поперёк пирса и развернули бы борт вдоль него
+    let el0 = 0;
+    for (const r of termPolys) for (let i = 0; i < r.length; i++) {
+      const a = r[i], b = r[(i + 1) % r.length], t = distToSeg(gp, a, b), len = dist(a, b);
+      if (t.d < ed && len > el0) { el0 = len; edge = { q: t.q, a, b, ring: r }; }
+    }
+    if (!edge) continue;
+    const ex = edge.b.x - edge.a.x, ey = edge.b.y - edge.a.y, el = Math.hypot(ex, ey) || 1;
+    let nx = -ey / el, ny = ex / el;
+    if (inPoly({ x: edge.q.x + nx * 3, y: edge.q.y + ny * 3 }, edge.ring)) { nx = -nx; ny = -ny; }
+    // у выступов телетрапов нормаль может смотреть внутрь: борт должен оказаться снаружи
+    if (solids.some(sp => inPoly({ x: edge!.q.x + nx * 31, y: edge!.q.y + ny * 31 }, sp))) { nx = -nx; ny = -ny; }
+    if (solids.some(sp => inPoly({ x: edge!.q.x + nx * 31, y: edge!.q.y + ny * 31 }, sp))) continue;
+    const nose = { x: edge.q.x + nx * 12, y: edge.q.y + ny * 12 };
+    const tail = { x: nose.x + nx * 70, y: nose.y + ny * 70 };
+    byRef.set(e.tags.ref, { lead: [tail, nose], tail, nose, synthetic: true });
+  }
+
+  const standsAll: Stand[] = [];
+  for (const [ref, s] of byRef) {
+    if (!inFrame(s.nose)) continue;
+    const nt = nearestTerminal(s.nose);
+    // пассажирские стоянки терминалов B–F; у A — деловая авиация, не наш перрон
+    if (nt.id === 'A' || !FLEET[nt.id] || nt.d > 900) continue;
+    // направление по последнему участку линии: у изогнутых линий важен заход на место
+    const n = s.lead.length;
+    let k = n - 2;
+    while (k > 0 && dist(s.lead[k], s.nose) < 25) k--;
+    const from = s.lead[k];
+    const dx = s.nose.x - from.x, dy = s.nose.y - from.y, l = Math.hypot(dx, dy) || 1;
+    standsAll.push({ ref, ...s, heading: Math.atan2(dy, dx), center: s.nose, term: nt.id, wide: false, aircraftType: '', id: `STAND_${ref}` });
+    void l;
+  }
+  // Ширококорпусный борт: сосед не ближе 62 м (размах 777 — 65 м, но соседние законцовки разнесены)
+  standsAll.sort((a, b) => Number(a.ref) - Number(b.ref));
+  const kept: Stand[] = [];
+  for (const s of standsAll) {
+    // Две линии одного места (основная и запасная разметка) или выходы на посадку чаще,
+    // чем встанет самолёт: борт с размахом 36 м требует не меньше MIN_PITCH между центрами
+    const c = { x: s.nose.x - Math.cos(s.heading) * HALF_NARROW, y: s.nose.y - Math.sin(s.heading) * HALF_NARROW };
+    // (у размеченных в OSM мест шаг настоящий, проверяются только достроенные от гейтов)
+    if (kept.some(k => dist(k.nose, s.nose) < 12 || ((k.synthetic || s.synthetic) && dist({ x: k.nose.x - Math.cos(k.heading) * HALF_NARROW, y: k.nose.y - Math.sin(k.heading) * HALF_NARROW }, c) < MIN_PITCH))) continue;
+    kept.push(s);
+  }
+  const counter: Record<string, { n: number; w: number }> = {};
+  for (const s of kept) {
+    const nearest = Math.min(...kept.filter(o => o !== s).map(o => dist(o.nose, s.nose)));
+    s.wide = nearest >= 62;
+    const half = s.wide ? HALF_WIDE : HALF_NARROW;
+    s.center = { x: s.nose.x - Math.cos(s.heading) * half, y: s.nose.y - Math.sin(s.heading) * half };
+    const c = counter[s.term] = counter[s.term] ?? { n: 0, w: 0 };
+    const list = s.wide ? FLEET[s.term].wide : FLEET[s.term].narrow;
+    s.aircraftType = list[(s.wide ? c.w++ : c.n++) % list.length];
+  }
+  const stands = kept;
+
+  // ── сеть служебных дорог ──────────────────────────────────────────────────
+  const airside = (p: P) => nearApron(p, 110) || stands.some(s => dist(s.center, p) < 260) || hangars.some(h => distToPoly(p, h.ring) < 200);
   const vpos = new Map<string, P>();
-  const adj = new Map<string, Set<string>>();
-  const link = (a: string, b: string) => { if (a === b) return; (adj.get(a) ?? adj.set(a, new Set()).get(a)!).add(b); (adj.get(b) ?? adj.set(b, new Set()).get(b)!).add(a); };
-  for (const w of roadsRaw.elements) {
-    const t = w.tags ?? {};
-    if (t.highway !== 'service' || t.service === 'parking_aisle' || t.service === 'driveway' || t.access === 'no') continue;
-    const pts = geomOf(w);
-    if (pts.length < 2 || !pts.every(inFrame)) continue;
-    let prev: string | null = null;
-    for (const p of pts) {
-      const k = KEY(p);
-      if (!vpos.has(k)) vpos.set(k, p);
-      if (prev) link(prev, k);
-      prev = k;
-    }
-  }
-  const component = (start: string, adjacency: Map<string, Set<string>>) => {
-    const seen = new Set([start]); const st = [start];
-    while (st.length) { const v = st.pop()!; for (const n of adjacency.get(v) ?? []) if (!seen.has(n)) { seen.add(n); st.push(n); } }
-    return seen;
-  };
-  // Связные части сети: северный и южный комплексы — отдельные крупные части (их соединяет
-  // только тоннель), рядом с ними мелкие куски, оторванные из-за дыр в разметке OSM
-  const comps: string[][] = [];
-  { const visited = new Set<string>();
-    for (const k of adj.keys()) { if (visited.has(k)) continue; const c = [...component(k, adj)]; c.forEach(x => visited.add(x)); comps.push(c); } }
-  comps.sort((x, y) => y.length - x.length);
-  const standHints: P[] = [];
-  for (const e of gatesRaw.elements) {
-    const c = e.center ?? (e.lat !== undefined ? { lat: e.lat, lon: e.lon } : null);
-    if (c && e.tags?.ref && /^\d{1,3}$/.test(e.tags.ref)) standHints.push(toM(c.lat, c.lon));
-  }
-  const compNear = (c: string[]) => standHints.filter(h => c.some((k, i) => i % 4 === 0 && dist(vpos.get(k)!, h) < 150)).length;
-  const relevant = comps.filter(c => c.length >= 20 && compNear(c) >= 1);
-  const best = new Set<string>(relevant[0]);
-  // крупные части (север и юг) остаются раздельными; мелкие пристыковываются к ближайшей крупной
-  const bigTwo = relevant.slice(0, 2);
-  const merged: Set<string>[] = bigTwo.map(c => new Set(c));
-  for (const small of relevant.slice(2)) {
-    let bestPair: [string, string, number] | null = null;
-    for (const k of small) for (const host of merged) for (const h of host) {
-      const d = dist(vpos.get(k)!, vpos.get(h)!);
-      if (!bestPair || d < bestPair[2]) bestPair = [k, h, d];
-    }
-    if (!bestPair || bestPair[2] > 320) continue;   // дальше — не стыкуем, стоянки у такого куска отпадут
-    link(bestPair[0], bestPair[1]);
-    const host = merged.find(m => m.has(bestPair![1]))!;
-    small.forEach(k => host.add(k));
-  }
-  merged.forEach(m => m.forEach(k => best.add(k)));
-
-  // ── стоянки: номер и место ───────────────────────────────────────────────
-  const refPos = new Map<string, P[]>();
-  for (const e of gatesRaw.elements) {
-    const ref = e.tags?.ref;
-    if (!ref || !/^\d{1,3}$/.test(ref)) continue;
-    const c = e.center ?? (e.lat !== undefined ? { lat: e.lat, lon: e.lon } : null);
-    if (!c) continue;
-    const p = toM(c.lat, c.lon);
-    if (!inFrame(p)) continue;
-    refPos.set(ref, [...(refPos.get(ref) ?? []), p]);
-  }
-  const roadPts = [...best].map(k => vpos.get(k)!);
-  const nearRoad = (p: P) => roadPts.reduce((m, q) => Math.min(m, dist(p, q)), Infinity);
-  const standsRaw: { ref: string; p: P; term: string; dTerm: number }[] = [];
-  for (const [ref, ps] of refPos) {
-    const p = ps.sort((a, b) => nearRoad(a) - nearRoad(b))[0];
-    let term = '', dTerm = Infinity;
-    for (const t of [...mainTerms, 'A']) { const d = distToPoly(p, terminals[t]); if (d < dTerm) { dTerm = d; term = t; } }
-    // пассажирские стоянки у терминалов B–F; у A — деловая авиация, не наш перрон
-    if (process.env.SVO_DEBUG && p.y < -700) console.log('NORTHSTAND', ref, term, Math.round(dTerm), 'road', Math.round(nearRoad(p)));
-    if (term === 'A' || dTerm > 700) continue;
-    if (nearRoad(p) > 260) continue;
-    standsRaw.push({ ref, p, term, dTerm });
-  }
-
-  // Прореживание: в OSM стоянки стоят с шагом 8–50 м (спаренные и «разъёмные» места) — на карте это
-  // сплошная каша плашек. Остаётся примерно каждая четвёртая: не ближе PITCH_M друг к другу, форма перрона
-  // (терминалы, дороги, ряды стоянок) та же. Выбор по порядку номеров, поэтому он воспроизводим.
-  const PITCH_M = 120;
-  const allStands = standsRaw.length;
-  const kept: typeof standsRaw = [];
-  for (const st of [...standsRaw].sort((a, b) => Number(a.ref) - Number(b.ref))) {
-    if (kept.every(k => dist(k.p, st.p) >= PITCH_M)) kept.push(st);
-  }
-  standsRaw.length = 0;
-  standsRaw.push(...kept);
-  const maxStandShift = 0;
-  void allStands;
-
-  // ── сеть: схема из прямых проездов ─────────────────────────────────────────
-  // Настоящая сеть OSM — сотни мелких изломов; на экране это клубок. Поэтому дороги строятся схемой:
-  // решётка 30 м, повёрнутая вдоль ВПП (как и сам перрон), все проезды идут только вдоль и поперёк
-  // полос и обходят здания. Стоянки, базы и порталы тоннеля стоят там же, где в OSM; сеть соединяет
-  // их остовным деревом с короткими замыканиями там, где объезд был бы длиннее вдвое.
-  const nodes: Node[] = [];
-  const vIdx = new Map<string, string>();
-  const edges: Edge[] = [];
-  const addWp = (p: P): string => {
-    const k = KEY(p);
-    const hit = vIdx.get(k);
-    if (hit) return hit;
-    const id = `WP_${nodes.filter(n => n.type === 'WAYPOINT').length + 1}`;
-    const u = toU(p);
-    nodes.push({ id, label: '', x: r2(u.x), y: r2(u.y), type: 'WAYPOINT' });
-    vIdx.set(k, id);
-    return id;
-  };
-  const pos = new Map<string, P>(); // метры по id вершины
-  const posOf = (id: string) => pos.get(id)!;
-  const addEdge = (a: string, b: string, type: 'ROAD' | 'TUNNEL' = 'ROAD') => {
+  const adj = new Map<string, Map<string, number>>();
+  const KEY = (p: P) => `${Math.round(p.x)},${Math.round(p.y)}`;
+  const link = (a: string, b: string, w: number) => {
     if (a === b) return;
-    if (edges.some(e => (e.from === a && e.to === b) || (e.from === b && e.to === a))) return;
-    edges.push({ from: a, to: b, type, distance: Math.max(1, Math.round(dist(posOf(a), posOf(b)))) });
+    (adj.get(a) ?? adj.set(a, new Map()).get(a)!).set(b, w);
+    (adj.get(b) ?? adj.set(b, new Map()).get(b)!).set(a, w);
   };
-
-  const LAT = 30;
-  const rwLine = polyByWay(22873253);
-  const rv = { x: rwLine[rwLine.length - 1].x - rwLine[0].x, y: rwLine[rwLine.length - 1].y - rwLine[0].y };
-  const rl = Math.hypot(rv.x, rv.y);
-  const eu = { x: rv.x / rl, y: rv.y / rl }, ev = { x: -eu.y, y: eu.x };
-  const toIJ = (p: P) => ({ i: Math.round((p.x * eu.x + p.y * eu.y) / LAT), j: Math.round((p.x * ev.x + p.y * ev.y) / LAT) });
-  const fromIJ = (i: number, j: number): P => ({ x: (i * eu.x + j * ev.x) * LAT, y: (i * eu.y + j * ev.y) * LAT });
-  const lk = (i: number, j: number) => `${i},${j}`;
-  const hangarPolys = [...['123177863', '123177867', '123177870', '924121006', '123177851'].map(id => polyByWay(Number(id))), polyByWay(123545739)];
-  const solids = [...Object.values(terminals), ...hangarPolys.map(h => h.slice(0, -1))];
-  const inPoly = (p: P, poly: P[]) => {
-    let c = false;
-    for (let a = 0, b = poly.length - 1; a < poly.length; b = a++) {
-      if ((poly[a].y > p.y) !== (poly[b].y > p.y) && p.x < ((poly[b].x - poly[a].x) * (p.y - poly[a].y)) / (poly[b].y - poly[a].y) + poly[a].x) c = !c;
-    }
-    return c;
-  };
-  const solidAt = (i: number, j: number) => { const q = fromIJ(i, j); return solids.some(s => inPoly(q, s)); };
-  /** Свободная от зданий точка решётки, ближайшая к p */
-  const freeNear = (p: P) => {
-    const c = toIJ(p);
-    for (let r = 0; r < 30; r++) for (let di = -r; di <= r; di++) for (let dj = -r; dj <= r; dj++) {
-      if (Math.max(Math.abs(di), Math.abs(dj)) !== r || solidAt(c.i + di, c.j + dj)) continue;
-      return fromIJ(c.i + di, c.j + dj);
-    }
-    return p;
-  };
-
-  const runwayY = (rwLine[0].y + rwLine[rwLine.length - 1].y) / 2;
-  const sideOf = (p: P) => (p.y < runwayY ? 'N' : 'S');
-  const hn = centroid(hangarPolys.slice(0, 5).map(centroid)), ha = centroid(polyByWay(123545739).slice(0, -1));
-  const tunnelPts = geomOf(shapes.elements.find((e: any) => e.id === 585546766));
-  const stN = standsRaw.filter(s => sideOf(s.p) === 'N').map(s => s.p), stS = standsRaw.filter(s => sideOf(s.p) === 'S').map(s => s.p);
-  const cN = centroid(stN), cS = centroid(stS);
-  // проезд идёт не по самим стоянкам, а в 55 м от них — со стороны перрона, от здания терминала
-  const ACCESS_M = 55;
-  const accessOf = (s: { p: P; term: string }): P => {
-    const poly = terminals[s.term];
-    let bq: P | null = null, bd = Infinity;
-    for (let k = 0; k < poly.length; k++) { const r = distToSeg(s.p, poly[k], poly[(k + 1) % poly.length]); if (r.d < bd) { bd = r.d; bq = r.q; } }
-    if (!bq || bd < 1) return s.p;
-    return freeNear({ x: s.p.x + ((s.p.x - bq.x) / bd) * ACCESS_M, y: s.p.y + ((s.p.y - bq.y) / bd) * ACCESS_M });
-  };
-  /** Точка решётки не ближе minM к стоянкам, ближайшая к p: для ПТО и автопарков */
-  const clearNear = (p: P, minM: number, avoid: P[] = []) => {
-    const c = toIJ(p);
-    const all = [...standsRaw.map(s => s.p), ...avoid];
-    for (let r = 0; r < 40; r++) for (let di = -r; di <= r; di++) for (let dj = -r; dj <= r; dj++) {
-      if (Math.max(Math.abs(di), Math.abs(dj)) !== r || solidAt(c.i + di, c.j + dj)) continue;
-      const q = fromIJ(c.i + di, c.j + dj);
-      if (all.every(a => dist(a, q) >= minM)) return q;
-    }
-    return p;
-  };
-  const ptoN = clearNear(cN, 150), parkN = clearNear({ x: cN.x + 160, y: cN.y + 60 }, 150, [ptoN]);
-  const ptoS = clearNear(cS, 150), parkS = clearNear({ x: cS.x + 170, y: cS.y - 60 }, 150, [ptoS]);
-  const anchors: P[] = [
-    ...standsRaw.map(accessOf), hn, ha, tunnelPts[0], tunnelPts[tunnelPts.length - 1], ptoN, parkN, ptoS, parkS
-  ];
-  const solidEdgeAt = (a: { i: number; j: number }) => (solidAt(a.i, a.j) ? 1 : 0);
-  /** Угловой проезд из a в b: сначала вдоль i или вдоль j; возвращает точки решётки и цену (длина + штраф за здания) */
-  const lroute = (a: { i: number; j: number }, b: { i: number; j: number }, iFirst: boolean) => {
-    const pts: { i: number; j: number }[] = [{ ...a }];
-    let { i, j } = a;
-    const stepI = () => { while (i !== b.i) { i += Math.sign(b.i - i); pts.push({ i, j }); } };
-    const stepJ = () => { while (j !== b.j) { j += Math.sign(b.j - j); pts.push({ i, j }); } };
-    if (iFirst) { stepI(); stepJ(); } else { stepJ(); stepI(); }
-    return { pts, cost: pts.length + 8 * pts.reduce((s, q) => s + solidEdgeAt(q), 0) };
-  };
-  const bestRoute = (a: { i: number; j: number }, b: { i: number; j: number }) => {
-    const x = lroute(a, b, true), y = lroute(a, b, false);
-    return y.cost < x.cost ? y : x;
-  };
-
-  const latEdges = new Set<string>();
-  const latAdj = new Map<string, Set<string>>();
-  const addLat = (pts: { i: number; j: number }[]) => {
-    for (let n = 0; n < pts.length - 1; n++) {
-      const a = lk(pts[n].i, pts[n].j), b = lk(pts[n + 1].i, pts[n + 1].j);
-      latEdges.add(a < b ? `${a}|${b}` : `${b}|${a}`);
-      (latAdj.get(a) ?? latAdj.set(a, new Set()).get(a)!).add(b);
-      (latAdj.get(b) ?? latAdj.set(b, new Set()).get(b)!).add(a);
-    }
-  };
-  const latDist = (src: string) => {
-    const d = new Map<string, number>([[src, 0]]); const q = [src];
-    for (let h = 0; h < q.length; h++) for (const n of latAdj.get(q[h]) ?? []) if (!d.has(n)) { d.set(n, d.get(q[h])! + 1); q.push(n); }
-    return d;
-  };
-  const termIJ = anchors.map(toIJ);
-  // остовное дерево отдельно для севера и юга: полосы между комплексами пересекает только тоннель
-  for (const side of ['N', 'S']) {
-    const idx = anchors.map((p, n) => n).filter(n => sideOf(anchors[n]) === side);
-    if (!idx.length) continue;
-    const inTree = new Set([idx[0]]);
-    while (inTree.size < idx.length) {
-      let pick: { a: number; b: number; r: ReturnType<typeof bestRoute> } | null = null;
-      for (const a of inTree) for (const b of idx) {
-        if (inTree.has(b)) continue;
-        const r = bestRoute(termIJ[a], termIJ[b]);
-        if (!pick || r.cost < pick.r.cost) pick = { a, b, r };
-      }
-      addLat(pick!.r.pts); inTree.add(pick!.b);
-    }
-    // замыкания: ближние пары, у которых путь по дереву вдвое длиннее прямого проезда
-    const pairs: [number, number][] = [];
-    for (const a of idx) for (const b of idx) if (a < b && dist(anchors[a], anchors[b]) <= 320) pairs.push([a, b]);
-    pairs.sort((x, y) => dist(anchors[x[0]], anchors[x[1]]) - dist(anchors[y[0]], anchors[y[1]]));
-    for (const [a, b] of pairs) {
-      const direct = Math.abs(termIJ[a].i - termIJ[b].i) + Math.abs(termIJ[a].j - termIJ[b].j);
-      const treeLen = latDist(lk(termIJ[a].i, termIJ[a].j)).get(lk(termIJ[b].i, termIJ[b].j)) ?? Infinity;
-      if (direct >= 1 && treeLen > 1.3 * direct + 2) addLat(bestRoute(termIJ[a], termIJ[b]).pts);
+  const unlink = (a: string, b: string) => { adj.get(a)?.delete(b); adj.get(b)?.delete(a); };
+  const addPoint = (p: P) => { const k = KEY(p); if (!vpos.has(k)) vpos.set(k, p); return k; };
+  const isRoad = (t: any) => t.highway === 'service' && t.service !== 'parking_aisle' && t.service !== 'driveway'
+    && t.access !== 'no' && !t.tunnel && t.covered !== 'yes' && !(Number(t.layer) < 0);
+  const tunnelWay = ways.find(w => w.tags?.highway === 'service' && w.tags?.tunnel === 'yes' && polyLen(geomOf(w)) > 1500);
+  let droppedRunway = 0, droppedSolid = 0;
+  for (const w of ways) {
+    if (!w.tags || !isRoad(w.tags)) continue;
+    const g = geomOf(w);
+    for (let i = 1; i < g.length; i++) {
+      const a = g[i - 1], b = g[i];
+      if (!inFrame(a) || !inFrame(b) || !airside(a) || !airside(b)) continue;
+      if (nearRunway(a, b)) { droppedRunway++; continue; }
+      if (solids.some(s => segThroughPoly(a, b, s))) { droppedSolid++; continue; }
+      link(addPoint(a), addPoint(b), dist(a, b));
     }
   }
 
-  // решётка → граф: вершины только на развилках, концах, углах и у точек привязки
-  const termKeys = new Set(termIJ.map(t => lk(t.i, t.j)));
-  const parse = (k: string) => { const [i, j] = k.split(',').map(Number); return { i, j }; };
-  const isKey = (k: string) => {
-    const ns = [...(latAdj.get(k) ?? [])];
-    if (ns.length !== 2 || termKeys.has(k)) return true;
-    const a = parse(ns[0]), b = parse(ns[1]), c = parse(k);
-    return !((a.i === c.i && b.i === c.i) || (a.j === c.j && b.j === c.j));
-  };
-  const seenLat = new Set<string>();
-  for (const start of latAdj.keys()) {
-    if (!isKey(start)) continue;
-    for (const first of latAdj.get(start)!) {
-      let prev = start, cur = first; const chain = [start];
-      while (!isKey(cur)) { chain.push(cur); const nx = [...latAdj.get(cur)!].find(n => n !== prev)!; prev = cur; cur = nx; }
-      chain.push(cur);
-      const ek2 = chain[0] < cur ? `${chain[0]}|${chain[1]}|${cur}` : `${cur}|${chain[chain.length - 2]}|${chain[0]}`;
-      if (seenLat.has(ek2)) continue; seenLat.add(ek2);
-      const pa = parse(chain[0]), pb = parse(cur);
-      const A = fromIJ(pa.i, pa.j), B = fromIJ(pb.i, pb.j);
-      const ia = addWp(A), ib = addWp(B); pos.set(ia, A); pos.set(ib, B);
-      if (ia !== ib && !edges.some(e => (e.from === ia && e.to === ib) || (e.from === ib && e.to === ia))) {
-        edges.push({ from: ia, to: ib, type: 'ROAD', distance: Math.max(1, (chain.length - 1) * LAT) });
-      }
+  const components = () => {
+    const seen = new Set<string>(); const out: string[][] = [];
+    for (const k of adj.keys()) {
+      if (seen.has(k)) continue;
+      const comp: string[] = []; const st = [k]; seen.add(k);
+      while (st.length) { const v = st.pop()!; comp.push(v); for (const n of adj.get(v)!.keys()) if (!seen.has(n)) { seen.add(n); st.push(n); } }
+      out.push(comp);
     }
+    return out.sort((a, b) => b.length - a.length);
+  };
+  const sideOf = (p: P) => (toU(p).y < runwayMidY ? 'N' : 'S');
+  // Две крупные части — север и юг (между ними только тоннель); мелкие куски у стоянок пристыковываются
+  let comps = components();
+  const mainN = comps.find(c => sideOf(vpos.get(c[0])!) === 'N')!, mainS = comps.find(c => sideOf(vpos.get(c[0])!) === 'S')!;
+  const mainSet = new Set([...mainN, ...mainS]);
+  let joins = 0;
+  for (const c of comps) {
+    if (c === mainN || c === mainS) continue;
+    const pts = c.map(k => vpos.get(k)!);
+    const useful = stands.some(s => pts.some(p => dist(p, s.center) < 150)) || hangars.some(h => pts.some(p => distToPoly(p, h.ring) < 150));
+    if (!useful) { for (const k of c) { for (const n of [...adj.get(k)!.keys()]) unlink(k, n); adj.delete(k); } continue; }
+    let best: { a: string; b: string; d: number } | null = null;
+    for (const a of c) for (const b of mainSet) {
+      const pa = vpos.get(a)!, pb = vpos.get(b)!, d = dist(pa, pb);
+      // длинная стыковка легла бы диагональю через перрон: такой кусок лучше не брать
+      if (d > 60 || (best && d >= best.d) || sideOf(pa) !== sideOf(pb)) continue;
+      if (nearRunway(pa, pb) || solids.some(s => segThroughPoly(pa, pb, s))) continue;
+      best = { a, b, d };
+    }
+    if (best) { link(best.a, best.b, best.d); c.forEach(k => mainSet.add(k)); joins++; }
+    else for (const k of c) { for (const n of [...adj.get(k)!.keys()]) unlink(k, n); adj.delete(k); }
   }
-  const core = new Set(latAdj.keys());
+  for (const k of [...adj.keys()]) if (!mainSet.has(k)) adj.delete(k);
 
-  /** Присоединяет точку к сети: разрезает ближайшее ребро или берёт вершину; возвращает id вершины сети */
-  const attach = (p: P, maxM: number): string | null => {
-    let bestE = -1, bestD = Infinity, bestT = 0, bestQ: P = p;
-    edges.forEach((e, i) => {
-      if (e.type === 'TUNNEL') return;
-      const r = distToSeg(p, posOf(e.from), posOf(e.to));
-      if (r.d < bestD) { bestD = r.d; bestE = i; bestT = r.t; bestQ = r.q; }
-    });
-    if (bestE < 0 || bestD > maxM) return null;
-    const e = edges[bestE];
-    if (bestT < 0.08) return e.from;
-    if (bestT > 0.92) return e.to;
-    const id = addWp(bestQ); pos.set(id, bestQ);
-    edges.splice(bestE, 1);
-    addEdge(e.from, id); addEdge(id, e.to);
-    return id;
+  /** Присоединяет точку к ближайшему отрезку сети (разрезая его); null — нет допустимого съезда */
+  const attach = (p: P, maxM: number, ignore: P[][] = []): { key: string; d: number } | null => {
+    let best: { a: string; b: string; q: P; d: number; t: number } | null = null;
+    for (const [a, ns] of adj) for (const b of ns.keys()) {
+      // только к дорогам: к съезду соседней стоянки или базы цепляться нельзя, путь шёл бы через чужой борт
+      if (a > b || /^[STF]:/.test(a) || /^[STF]:/.test(b)) continue;
+      const pa = vpos.get(a)!, pb = vpos.get(b)!;
+      const r = distToSeg(p, pa, pb);
+      if (r.d > maxM || (best && r.d >= best.d)) continue;
+      if (nearRunway(p, r.q) || solids.some(s => !ignore.includes(s) && segThroughPoly(p, r.q, s))) continue;
+      best = { a, b, q: r.q, d: r.d, t: r.t };
+    }
+    if (!best) return null;
+    const pa = vpos.get(best.a)!, pb = vpos.get(best.b)!;
+    if (dist(best.q, pa) < 3) return { key: best.a, d: dist(p, pa) };
+    if (dist(best.q, pb) < 3) return { key: best.b, d: dist(p, pb) };
+    const k = addPoint(best.q);
+    unlink(best.a, best.b);
+    link(best.a, k, dist(pa, best.q)); link(k, best.b, dist(best.q, pb));
+    return { key: k, d: best.d };
   };
 
   // стоянки
-  const standNodes: { id: string; ref: string; term: string; p: P }[] = [];
-  const sorted = standsRaw.sort((a, b) => Number(a.ref) - Number(b.ref));
-  for (const s of sorted) {
-    const net = attach(s.p, 260);
-    if (!net) continue;
-    const id = `STAND_${s.ref}`;
-    pos.set(id, s.p);
-    standNodes.push({ id, ref: s.ref, term: s.term, p: s.p });
-    addEdge(id, net);
+  const standKey = new Map<string, string>();
+  const connectors: number[] = [];
+  const unattached: string[] = [];
+  for (const s of stands) {
+    const at = attach(s.center, 180);
+    if (!at) { unattached.push(s.ref); continue; }
+    const k = `S:${s.id}`; vpos.set(k, s.center);
+    link(k, at.key, Math.max(1, at.d)); standKey.set(s.id, k); connectors.push(at.d);
   }
-  // типы бортов
-  const countByTerm: Record<string, number> = {};
-  for (const s of standNodes) {
-    const n = countByTerm[s.term] = (countByTerm[s.term] ?? 0) + 1;
-    const u = toU(s.p);
-    nodes.push({ id: s.id, label: s.ref, x: r2(u.x), y: r2(u.y), type: 'STAND', aircraftType: FLEET[s.term][(n - 1) % FLEET[s.term].length] });
+  const placed = stands.filter(s => standKey.has(s.id));
+
+  // тоннель: настоящая трасса, два портала
+  const tg = geomOf(tunnelWay);
+  const portals = [tg[0], tg[tg.length - 1]].sort((a, b) => a.y - b.y); // север выше
+  const tunnelLen = Math.round(polyLen(tg));
+  const portalKey: string[] = [];
+  for (const [i, p] of portals.entries()) {
+    // портал может стоять под краем здания: его собственный контур съезду не мешает
+    const at = attach(p, 400, solids.filter(sp => distToPoly(p, sp) < 25));
+    if (!at) throw new Error(`портал тоннеля не присоединён к сети: ${JSON.stringify(p)}`);
+    const k = `T:${i}`; vpos.set(k, p); link(k, at.key, Math.max(1, at.d)); portalKey.push(k);
   }
 
   // ── базы ───────────────────────────────────────────────────────────────────
-  const northStands = standNodes.filter(s => s.p.y < -700);
-  const southStands = standNodes.filter(s => s.p.y > 0);
-  const hangarsNW = ['123177863', '123177867', '123177870', '924121006', '123177851'].map(id => polyByWay(Number(id)));
-  const nwC = centroid(hangarsNW.map(centroid));
-  const ang1 = centroid(polyByWay(123545739).slice(0, -1));
-  const sumC = (arr: { p: P }[]) => centroid(arr.map(s => s.p));
-  const facilities: { id: string; name: string; code: string; p: P; type: 'DUTY_STATION' | 'PARKING' | 'HANGAR'; net: string }[] = [];
-  const mkBase = (id: string, name: string, code: string, near: P, type: 'DUTY_STATION' | 'PARKING' | 'HANGAR', exclude: string[] = [], place?: P) => {
-    // ближайшая вершина сети (не стоянка), не занятая другой базой
-    const cand = nodes.filter(n => n.type === 'WAYPOINT' && !exclude.includes(n.id) && !facilities.some(f => f.net === n.id))
-      .sort((a, b) => dist(posOf(a.id), near) - dist(posOf(b.id), near))[0];
-    facilities.push({ id, name, code, p: place ?? posOf(cand.id), type, net: cand.id });
+  const dijkstra = (src: string) => {
+    const d = new Map<string, number>([[src, 0]]); const prev = new Map<string, string>();
+    const heap: [number, string][] = [[0, src]];
+    const push = (x: [number, string]) => { heap.push(x); let i = heap.length - 1; while (i > 0) { const pi = (i - 1) >> 1; if (heap[pi][0] <= heap[i][0]) break; [heap[pi], heap[i]] = [heap[i], heap[pi]]; i = pi; } };
+    const pop = () => { const top = heap[0]; const last = heap.pop()!; if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
+    while (heap.length) {
+      const [du, u] = pop();
+      if (du > (d.get(u) ?? Infinity)) continue;
+      // тоннель — отдельное ребро; внутри сети север и юг не связаны
+      for (const [v, w] of adj.get(u) ?? []) { const alt = du + w; if (alt < (d.get(v) ?? Infinity)) { d.set(v, alt); prev.set(v, u); push([alt, v]); } }
+      if (u === portalKey[0] || u === portalKey[1]) {
+        const v = u === portalKey[0] ? portalKey[1] : portalKey[0];
+        const alt = du + tunnelLen;
+        if (alt < (d.get(v) ?? Infinity)) { d.set(v, alt); prev.set(v, u); push([alt, v]); }
+      }
+    }
+    return { d, prev };
   };
-  mkBase('PTO_1', 'ПТО-1 северный комплекс (B/C)', 'ПТО-1', ptoN, 'DUTY_STATION');
-  mkBase('PARKING_1', 'Автопарк спецтехники северного комплекса', 'Автопарк-1', parkN, 'PARKING');
-  mkBase('AK_4', 'Ангарный комплекс (северо-запад)', 'АК-СЗ', nwC, 'HANGAR', [], nwC);
-  mkBase('PTO_2', 'ПТО-2 южный комплекс (D/E/F)', 'ПТО-2', ptoS, 'DUTY_STATION');
-  mkBase('PARKING_2', 'Автопарк спецтехники южного комплекса', 'Автопарк-2', parkS, 'PARKING');
-  mkBase('AK_1', 'Ангары 1 и 2 (северо-восток, у терминала A)', 'АК-СВ', ang1, 'HANGAR', [], ang1);
-  // базы-ангары стоят у зданий и не на дороге: съезд к ближайшей сети
-  for (const f of facilities) {
-    if (f.type === 'HANGAR') {
-      const net = attach(f.p, 700) ?? f.net;
-      pos.set(f.id, f.p);
-      addEdge(f.id, net);
-    } else {
-      pos.set(f.id, f.p);
-      addEdge(f.id, f.net);
+  const roadKeys = () => [...adj.keys()].filter(k => !k.startsWith('S:') && !k.startsWith('T:'));
+  /** Точка дороги с суммой путей до стоянок своей стороны наименьшей, не ближе clear м к бортам */
+  const medianSpot = (side: 'N' | 'S', clear: number, avoid: P[] = []) => {
+    const own = placed.filter(s => sideOf(s.center) === side).map(s => standKey.get(s.id)!);
+    const sums = new Map<string, number>();
+    for (const sk of own) for (const [k, v] of dijkstra(sk).d) sums.set(k, (sums.get(k) ?? 0) + v);
+    let best: string | null = null;
+    for (const k of roadKeys()) {
+      const p = vpos.get(k)!;
+      if (sideOf(p) !== side || !sums.has(k)) continue;
+      if (placed.some(s => dist(s.center, p) < clear) || avoid.some(a => dist(a, p) < 160)) continue;
+      if (!best || sums.get(k)! < sums.get(best)!) best = k;
+    }
+    if (!best) throw new Error(`нет места для базы (${side}): стоянок ${own.length}, вершин ${roadKeys().length}, с суммой ${sums.size}, всего стоянок ${stands.length}, присоединено ${placed.length}`);
+    return best;
+  };
+  type Fac = { id: string; name: string; code: string; type: 'DUTY_STATION' | 'PARKING' | 'HANGAR'; p: P; key: string };
+  const facilities: Fac[] = [];
+  const addFac = (id: string, name: string, code: string, type: Fac['type'], key: string) => {
+    const p = vpos.get(key)!; const fk = `F:${id}`; vpos.set(fk, p); link(fk, key, 1);
+    facilities.push({ id, name, code, type, p, key: fk });
+  };
+  const ptoN = medianSpot('N', BASE_CLEAR); addFac('PTO_1', 'ПТО-1 северный комплекс (B/C)', 'ПТО-1', 'DUTY_STATION', ptoN);
+  addFac('PARKING_1', 'Автопарк спецтехники северного комплекса', 'Автопарк-1', 'PARKING', medianSpot('N', BASE_CLEAR, [vpos.get(ptoN)!]));
+  const ptoS = medianSpot('S', BASE_CLEAR); addFac('PTO_2', 'ПТО-2 южный комплекс (D/E/F)', 'ПТО-2', 'DUTY_STATION', ptoS);
+  addFac('PARKING_2', 'Автопарк спецтехники южного комплекса', 'Автопарк-2', 'PARKING', medianSpot('S', BASE_CLEAR, [vpos.get(ptoS)!]));
+  // ангарные базы: у ворот ангара, съезд к ближайшей дороге
+  const hangarBase = (id: string, name: string, code: string, group: { ring: P[] }[]) => {
+    const c = centroid(group.map(h => centroid(h.ring)));
+    const at = attach(c, 700, group.map(h => h.ring));
+    if (!at) throw new Error(`ангарная база ${id} не присоединена`);
+    const fk = `F:${id}`; vpos.set(fk, c); link(fk, at.key, Math.max(1, at.d));
+    facilities.push({ id, name, code, type: 'HANGAR', p: c, key: fk });
+  };
+  const nwHangars = hangars.filter(h => [123177863, 123177867, 123177870, 924121006, 123177851].includes(h.id));
+  hangarBase('AK_4', 'Ангарный комплекс (северо-запад)', 'АК-СЗ', nwHangars);
+  hangarBase('AK_1', 'Ангары 1 и 2 (северо-восток, у терминала A)', 'АК-СВ', hangars.filter(h => h.id === 123545739));
+
+  // ── чистка: остаются только проезды, по которым идёт хоть один кратчайший путь ──
+  const ends = [...placed.map(s => standKey.get(s.id)!), ...facilities.map(f => f.key), ...portalKey];
+  const used = new Set<string>();
+  const ek = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+  for (const src of ends) {
+    const { prev } = dijkstra(src);
+    for (const t of ends) { let cur = t; while (prev.has(cur)) { const p = prev.get(cur)!; used.add(ek(p, cur)); cur = p; } }
+  }
+  for (const [a, ns] of adj) for (const b of [...ns.keys()]) if (!used.has(ek(a, b))) unlink(a, b);
+  for (const k of [...adj.keys()]) if (adj.get(k)!.size === 0 && !ends.includes(k)) adj.delete(k);
+
+  // ── граф для приложения: вершины на развилках и изломах, цепочки упрощены ──
+  const endSet = new Set(ends);
+  const isKey = (k: string) => endSet.has(k) || adj.get(k)!.size !== 2;
+  const nodes: OutNode[] = [];
+  const edges: OutEdge[] = [];
+  const idOf = new Map<string, string>();
+  let wp = 0;
+  const outId = (k: string): string => {
+    const hit = idOf.get(k); if (hit) return hit;
+    let id: string;
+    if (k.startsWith('S:')) id = k.slice(2);
+    else if (k.startsWith('F:')) id = k.slice(2);
+    else if (k === portalKey[0]) id = 'WAY_TUNNEL_N';
+    else if (k === portalKey[1]) id = 'WAY_TUNNEL_S';
+    else id = `WP_${++wp}`;
+    idOf.set(k, id);
+    if (!k.startsWith('S:') && !k.startsWith('F:')) {
+      const u = uPt(vpos.get(k)!);
+      nodes.push({ id, label: k.startsWith('T:') ? (k === portalKey[0] ? 'Северный портал тоннеля МТК' : 'Южный портал тоннеля МТК') : '', ...u, type: 'WAYPOINT' });
+    }
+    return id;
+  };
+  const seenChain = new Set<string>();
+  for (const start of adj.keys()) {
+    if (!isKey(start)) continue;
+    for (const first of adj.get(start)!.keys()) {
+      if (seenChain.has(ek(start, first))) continue;
+      const chain = [start]; let prev = start, cur = first;
+      seenChain.add(ek(start, first));
+      while (!isKey(cur)) {
+        chain.push(cur);
+        const nx = [...adj.get(cur)!.keys()].find(n => n !== prev)!;
+        seenChain.add(ek(cur, nx)); prev = cur; cur = nx;
+      }
+      chain.push(cur);
+      const pts = chain.map(k => vpos.get(k)!);
+      const keep = new Set(simplify(pts, 2.5));
+      let last = 0, acc = 0;
+      for (let i = 1; i < chain.length; i++) {
+        acc += adj.get(chain[i - 1])!.get(chain[i])!;
+        if (i === chain.length - 1 || keep.has(pts[i])) {
+          edges.push({ from: outId(chain[last]), to: outId(chain[i]), type: 'ROAD', distance: Math.max(1, Math.round(acc)) });
+          last = i; acc = 0;
+        }
+      }
     }
   }
+  edges.push({ from: 'WAY_TUNNEL_N', to: 'WAY_TUNNEL_S', type: 'TUNNEL', distance: tunnelLen });
+  for (const s of placed) nodes.push({ id: s.id, label: s.ref, ...uPt(s.center), type: 'STAND', aircraftType: s.aircraftType });
 
-  // ── тоннель ────────────────────────────────────────────────────────────────
-  const tunnel = geomOf(shapes.elements.find((e: any) => e.id === 585546766));
-  const tn = tunnel[0], ts = tunnel[tunnel.length - 1];
-  const tN = 'WAY_TUNNEL_N', tS = 'WAY_TUNNEL_S';
-  for (const [id, p, label] of [[tN, tn, 'Северный портал тоннеля МТК'], [tS, ts, 'Южный портал тоннеля МТК']] as [string, P, string][]) {
-    const u = toU(p); nodes.push({ id, label, x: r2(u.x), y: r2(u.y), type: 'WAYPOINT' }); pos.set(id, p);
-    const net = attach(p, 600);
-    if (net) addEdge(id, net);
+  // ── Проверки ───────────────────────────────────────────────────────────────
+  const posOf = new Map<string, P>();
+  for (const [k, id] of idOf) posOf.set(id, vpos.get(k)!);
+  const problems: string[] = [];
+  for (const e of edges) {
+    if (e.type === 'TUNNEL') continue;
+    const a = posOf.get(e.from)!, b = posOf.get(e.to)!;
+    if (nearRunway(a, b)) problems.push(`ребро ${e.from}–${e.to} у ВПП`);
+    // база в ангаре и портал под краем терминала стоят внутри своего здания: его контур не в счёт
+    const own = (q: P) => solids.filter(sp => distToPoly(q, sp) < 25);
+    const mine = [...(/^WP_/.test(e.from) ? [] : own(a)), ...(/^WP_/.test(e.to) ? [] : own(b))];
+    if (solids.some(s => !mine.includes(s) && segThroughPoly(a, b, s))) problems.push(`ребро ${e.from}–${e.to} сквозь здание`);
   }
-  addEdge(tN, tS, 'TUNNEL');
-
-  // ── чистка сети ────────────────────────────────────────────────────────────
-  // В OSM перрон — густая решётка параллельных проездов. Оставляем только те, по которым идёт хоть
-  // один кратчайший путь между стоянками, базами и порталами тоннеля, и убираем лишние изломы.
   {
-    const ends = [...standNodes.map(s => s.id), ...facilities.map(f => f.id), tN, tS];
-    const adjE = new Map<string, { to: string; w: number; i: number }[]>();
-    edges.forEach((e, i) => {
-      (adjE.get(e.from) ?? adjE.set(e.from, []).get(e.from)!).push({ to: e.to, w: e.distance, i });
-      (adjE.get(e.to) ?? adjE.set(e.to, []).get(e.to)!).push({ to: e.from, w: e.distance, i });
-    });
-    const used = new Set<number>();
-    for (const src of ends) {
-      const d = new Map<string, number>([[src, 0]]); const via = new Map<string, { from: string; i: number }>();
-      const todo = new Set([src]);
-      while (todo.size) {
-        let u = '', du = Infinity;
-        for (const v of todo) if (d.get(v)! < du) { du = d.get(v)!; u = v; }
-        todo.delete(u);
-        for (const { to, w, i } of adjE.get(u) ?? []) if (du + w < (d.get(to) ?? Infinity)) { d.set(to, du + w); via.set(to, { from: u, i }); todo.add(to); }
-      }
-      for (const t of ends) {
-        // стоянки связываем только с соседями (до 350 м) и с базами, дальние поездки идут по магистралям
-        const isStandPair = src.startsWith('STAND_') && t.startsWith('STAND_');
-        if (isStandPair && dist(posOf(src), posOf(t)) > 350) continue;
-        let cur = t; while (via.has(cur)) { const h = via.get(cur)!; used.add(h.i); cur = h.from; } }
-    }
-    const before = edges.length;
-    const keepE = edges.filter((_, i) => used.has(i));
-    edges.length = 0; edges.push(...keepE);
-    // лишние изломы: вершина степени 2 почти на прямой между соседями уходит
-    const fixed = new Set(ends);
-    for (let changed = true; changed;) {
-      changed = false;
-      const nb = new Map<string, number[]>();
-      edges.forEach((e, i) => { for (const v of [e.from, e.to]) (nb.get(v) ?? nb.set(v, []).get(v)!).push(i); });
-      for (const [v, ix] of nb) {
-        if (fixed.has(v) || ix.length !== 2 || ix.some(i => edges[i].type !== 'ROAD')) continue;
-        const [a, b] = ix.map(i => (edges[i].from === v ? edges[i].to : edges[i].from));
-        if (a === b || edges.some(e => (e.from === a && e.to === b) || (e.from === b && e.to === a))) continue;
-        if (distToSeg(posOf(v), posOf(a), posOf(b)).d > 24) continue;
-        const i0 = Math.max(...ix), i1 = Math.min(...ix);
-        edges.splice(i0, 1); edges.splice(i1, 1);
-        edges.push({ from: a, to: b, type: 'ROAD', distance: Math.max(1, Math.round(dist(posOf(a), posOf(b)))) });
-        changed = true; break;
-      }
-    }
-    const inEdge = new Set(edges.flatMap(e => [e.from, e.to]));
-    for (let i = nodes.length - 1; i >= 0; i--) if (nodes[i].type === 'WAYPOINT' && !inEdge.has(nodes[i].id)) nodes.splice(i, 1);
-    console.log('prune edges', before, '->', edges.length);
+    const g = new Map<string, string[]>();
+    for (const e of edges) { (g.get(e.from) ?? g.set(e.from, []).get(e.from)!).push(e.to); (g.get(e.to) ?? g.set(e.to, []).get(e.to)!).push(e.from); }
+    const seen = new Set(['PTO_1']); const st = ['PTO_1'];
+    while (st.length) for (const n of g.get(st.pop()!) ?? []) if (!seen.has(n)) { seen.add(n); st.push(n); }
+    for (const id of [...placed.map(s => s.id), ...facilities.map(f => f.id)]) if (!seen.has(id)) problems.push(`${id} недостижима с ПТО-1`);
+    const deadEnds = [...g].filter(([id, ns]) => ns.length === 1 && id.startsWith('WP_')).map(([id]) => id);
+    if (deadEnds.length) problems.push(`тупики: ${deadEnds.join(', ')}`);
   }
+  const stats = {
+    standsInOsm: byRef.size, stands: placed.length, unattached, vertices: nodes.length + facilities.length, edges: edges.length,
+    roadKm: Math.round(edges.filter(e => e.type === 'ROAD').reduce((s, e) => s + e.distance, 0) / 100) / 10,
+    connectorMaxM: Math.round(Math.max(...connectors)), joins, droppedRunway, droppedSolid,
+    perTerminal: Object.fromEntries(Object.keys(FLEET).map(t => [t, placed.filter(s => s.term === t).length])),
+    wide: placed.filter(s => s.wide).length
+  };
+  console.log(JSON.stringify(stats, null, 1));
+  if (PREVIEW) writePreview(PREVIEW, { aprons, taxiways, runways, terminals, hangars, others, placed, edges, posOf, problems });
+  if (problems.length) { console.error('ПРОВЕРКИ НЕ ПРОЙДЕНЫ:\n' + problems.join('\n')); process.exit(1); }
 
-  // ── здания и ВПП ───────────────────────────────────────────────────────────
-  const unitPoly = (pts: P[], tol: number) => simplify([...pts, pts[0]], tol).slice(0, -1).map(p => { const u = toU(p); return { x: r1(u.x), y: r1(u.y) }; });
-  const TERM_NAMES: Record<string, string> = { A: 'Терминал A', B: 'Терминал B', C: 'Терминал C', D: 'Терминал D', E: 'Терминал E', F: 'Терминал F' };
-  const buildings: unknown[] = Object.entries(terminals).map(([k, pts]) => ({ id: `TERM_${k}`, name: TERM_NAMES[k], points: unitPoly(pts, 4) }));
-  [...hangarsNW, polyByWay(123545739), polyByWay(642922268)].forEach((h, i) => buildings.push({ id: `HANGAR_${i + 1}`, name: 'Ангар', points: unitPoly(h.slice(0, -1), 3) }));
-  const rwy = (id: number) => { const g = polyByWay(id); const a = toU(g[0]), b = toU(g[g.length - 1]); return [{ x: r1(a.x), y: r1(a.y) }, { x: r1(b.x), y: r1(b.y) }]; };
-  buildings.push({ id: 'RWY_1', name: '06C/24C', points: rwy(22873253) });
-  buildings.push({ id: 'RWY_2', name: '06R/24L', points: rwy(22873254) });
-  const runwayMidY = r1((rwy(22873253)[0].y + rwy(22873253)[1].y + rwy(22873254)[0].y + rwy(22873254)[1].y) / 4);
+  // ── здания и ВПП в единицах карты ─────────────────────────────────────────
+  const unitPoly = (pts: P[], tol: number) => simplify([...pts, pts[0]], tol).slice(0, -1).map(uPt);
+  const buildings: unknown[] = [];
+  for (const t of terminals) t.rings.forEach((r, i) => buildings.push({ id: i ? `${t.id}_${i + 1}` : t.id, name: i ? '' : t.name, points: unitPoly(r, 1) }));
+  hangars.forEach((h, i) => buildings.push({ id: `HANGAR_${i + 1}`, name: h.name, points: unitPoly(h.ring, 1) }));
+  runways.forEach((r, i) => buildings.push({ id: `RWY_${i + 1}`, name: r.ref, points: [uPt(r.a), uPt(r.b)] }));
 
   // ── группы стоянок и посты ─────────────────────────────────────────────────
+  const termCenter = (id: string) => centroid(terminals.find(t => t.id === `TERM_${id}`)!.rings.sort((a, b) => area(b) - area(a))[0]);
   const groups: Record<string, string[]> = {};
-  for (const t of mainTerms) {
-    groups[t] = standNodes.filter(s => s.term === t).sort((a, b) => dist(a.p, termCenters[t]) - dist(b.p, termCenters[t])).map(s => s.id);
-  }
-  const nearestStands = (p: P, n: number) => [...standNodes].sort((a, b) => dist(a.p, p) - dist(b.p, p)).slice(0, n).map(s => s.id);
+  for (const t of Object.keys(FLEET)) groups[t] = placed.filter(s => s.term === t).sort((a, b) => dist(a.center, termCenter(t)) - dist(b.center, termCenter(t))).map(s => s.id);
   const posts: Record<string, string[]> = {};
-  for (const f of facilities) posts[f.id] = nearestStands(f.p, 6);
+  for (const f of facilities) posts[f.id] = [...placed].sort((a, b) => dist(a.center, f.p) - dist(b.center, f.p)).slice(0, 6).map(s => s.id);
+  const geoms: Record<string, unknown> = {};
+  for (const s of placed) geoms[s.id] = { heading: Math.round(s.heading * 1000) / 1000, wide: s.wide, lead: simplify(s.lead, 1).map(uPt) };
 
   // ── файл ───────────────────────────────────────────────────────────────────
   const j = (v: unknown) => JSON.stringify(v);
   const lines = (arr: unknown[]) => arr.map(x => '  ' + j(x)).join(',\n');
-  const facOut = facilities.map(f => { const u = toU(f.p); return { id: f.id, name: f.name, code: f.code, x: r2(u.x), y: r2(u.y), type: f.type }; });
+  const facOut = facilities.map(f => ({ id: f.id, name: f.name, code: f.code, ...uPt(f.p), type: f.type }));
   const header = `/**
  * Аэропорт Шереметьево (UUEE): модель перрона по данным OpenStreetMap.
  * Файл создан скриптом scripts/svo/build.ts, вручную не правится.
  *
- * Источник: OpenStreetMap (© участники OpenStreetMap, лицензия ODbL), выгрузка ${new Date().toISOString().slice(0, 10)}.
- *   - контуры терминалов A–F и ангаров, ВПП 06C/24C и 06R/24L (06L/24R — в 3.8 км западнее, в кадр не входит);
- *   - ${standNodes.length} стоянок с настоящими номерами и местами у терминалов B–F: из ${allStands} подходящих оставлена
- *     примерно каждая четвёртая (шаг не меньше ${PITCH_M} м), в OSM отмечено 235 номеров;
- *   - служебные автодороги перрона (highway=service), упрощённые до ${edges.filter(e => e.type === 'ROAD').length} участков;
- *   - межтерминальный тоннель: настоящий, ${Math.round(dist(tn, ts))} м по прямой между порталами.
- * Допущения: типы бортов по стоянкам, ПТО и автопарки (в OSM их нет), назначение
- * ангаров как баз смены. Длина каждой дороги посчитана по координатам.
- * Масштаб 1: поле 4000 × 2800 м, 1 ед. по X = 40 м, 1 ед. по Y = 28 м, север вверху.
+ * Источник: OpenStreetMap (© участники OpenStreetMap, лицензия ODbL), снимок ${String(osm.osm3s?.timestamp_osm_base ?? '').slice(0, 10)}.
+ *   - ${placed.length} стоянок терминалов B–F с настоящими номерами, местами и направлением заруливания;
+ *   - служебные дороги перрона (highway=service): ${stats.roadKm} км, ${edges.length} участков; съезд к борту до ${stats.connectorMaxM} м;
+ *   - контуры терминалов, ангаров и зданий у перрона, перроны, рулёжки, ВПП ${runways.map(r => r.ref).join(' и ')};
+ *   - межтерминальный тоннель: ${tunnelLen} м по трассе.
+ * Допущения: типы бортов по стоянкам (широкий борт там, где сосед не ближе 62 м),
+ * ПТО и автопарки (в OSM их нет), назначение ангаров как баз смены.
+ * Масштаб: поле 4000 × 2800 м, 1 ед. по X = 40 м, 1 ед. по Y = 28 м, север вверху.
  */
 
 export interface SvoBuilding { id: string; name: string; points: { x: number; y: number }[] }
 export interface SvoFacilityDef { id: string; name: string; code: string; x: number; y: number; type: 'DUTY_STATION' | 'PARKING' | 'HANGAR' }
 export interface SvoNodeDef { id: string; label: string; x: number; y: number; type: 'STAND' | 'WAYPOINT'; aircraftType?: string }
 export interface SvoEdgeDef { from: string; to: string; type: 'ROAD' | 'TUNNEL'; distance: number }
+/** Разметка стоянки: линия заруливания (от рулёжки к носу), курс носа в метрах карты (рад, 0 — восток, по часовой) */
+export interface SvoStandGeom { heading: number; wide: boolean; lead: { x: number; y: number }[] }
+export interface SvoTaxiway { ref?: string; points: { x: number; y: number }[] }
 
 /** Граница севера и юга: ВПП лежат между комплексами B/C и D/E/F */
 export const SVO_RUNWAY_MID_Y = ${runwayMidY};
@@ -620,13 +621,42 @@ export const SVO_RUNWAY_MID_Y = ${runwayMidY};
 `;
   writeFileSync(OUT, header
     + `export const SVO_BUILDINGS: SvoBuilding[] = [\n${lines(buildings)}\n];\n\n`
+    + `/** Прочие здания у перрона: фон карты */\nexport const SVO_CONTEXT_BUILDINGS: { x: number; y: number }[][] = [\n${lines(others.map(o => unitPoly(o, 1)))}\n];\n\n`
+    + `export const SVO_APRONS: { x: number; y: number }[][] = [\n${lines(aprons.map(a => unitPoly(a, 1)))}\n];\n\n`
+    + `export const SVO_TAXIWAYS: SvoTaxiway[] = [\n${lines(taxiways.map(t => ({ ...(t.ref ? { ref: t.ref } : {}), points: t.pts.map(uPt) })))}\n];\n\n`
     + `export const SVO_FACILITY_DEFS: SvoFacilityDef[] = [\n${lines(facOut)}\n];\n\n`
     + `export const SVO_NODE_DEFS: SvoNodeDef[] = [\n${lines(nodes)}\n];\n\n`
     + `export const SVO_EDGE_DEFS: SvoEdgeDef[] = [\n${lines(edges)}\n];\n\n`
+    + `export const SVO_STAND_GEOMS: Record<string, SvoStandGeom> = ${j(geoms)};\n\n`
     + `/** Стоянки по терминалам: от ближайших к зданию к дальним */\nexport const SVO_STAND_GROUPS: Record<string, string[]> = ${j(groups)};\n\n`
     + `/** Дежурные стоянки у баз */\nexport const SVO_BASE_POSTS: Record<string, string[]> = ${j(posts)};\n`);
-
-  const stats = { vertices: nodes.length, stands: standNodes.length, edges: edges.length, standsInOsm: allStands, roadKm: Math.round(edges.filter(e => e.type === 'ROAD').reduce((s, e) => s + e.distance, 0) / 100) / 10, perTerminal: countByTerm, roadsComponent: best.size, core: core.size, runwayMidY };
-  console.log(JSON.stringify(stats, null, 1));
 };
+
+// ── SVG для проверки глазами ────────────────────────────────────────────────
+function writePreview(dir: string, m: any) {
+  mkdirSync(dir, { recursive: true });
+  const path = (pts: P[], close = false) => pts.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join('') + (close ? 'Z' : '');
+  const out: string[] = [];
+  for (const a of m.aprons) out.push(`<path d="${path(a, true)}" fill="#252c36"/>`);
+  for (const t of m.taxiways) out.push(`<path d="${path(t.pts)}" stroke="#3a4250" stroke-width="22" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`);
+  for (const r of m.runways) out.push(`<path d="${path([r.a, r.b])}" stroke="#505866" stroke-width="${r.width}"/>`);
+  for (const o of m.others) out.push(`<path d="${path(o, true)}" fill="#1f242c" stroke="#39404c"/>`);
+  for (const t of m.terminals) for (const r of t.rings) out.push(`<path d="${path(r, true)}" fill="#323a48" stroke="#8b96aa" stroke-width="1.5"/>`);
+  for (const h of m.hangars) out.push(`<path d="${path(h.ring, true)}" fill="#2c3340" stroke="#8b96aa"/>`);
+  for (const s of m.placed) {
+    out.push(`<path d="${path(s.lead)}" stroke="#d9b44a" stroke-width="1.2" fill="none"/>`);
+    out.push(`<circle cx="${s.center.x}" cy="${s.center.y}" r="${s.wide ? 6 : 4}" fill="${s.wide ? '#f08' : '#6cf'}"/><text x="${s.center.x + 5}" y="${s.center.y - 5}" fill="#fff" font-size="10" font-family="monospace">${s.ref}</text>`);
+  }
+  for (const e of m.edges) {
+    const a = m.posOf.get(e.from), b = m.posOf.get(e.to);
+    out.push(`<path d="${path([a, b])}" stroke="${e.type === 'TUNNEL' ? '#888' : e.from.startsWith('STAND_') || e.to.startsWith('STAND_') ? '#7a8' : '#fff'}" stroke-width="${e.type === 'TUNNEL' ? 2 : 2.2}" ${e.type === 'TUNNEL' ? 'stroke-dasharray="12 8"' : ''}/>`);
+  }
+  for (const [id, p] of m.posOf) if (!String(id).startsWith('WP_') && !String(id).startsWith('STAND_')) out.push(`<rect x="${p.x - 7}" y="${p.y - 7}" width="14" height="14" fill="#fa0"/><text x="${p.x + 9}" y="${p.y + 4}" fill="#fa0" font-size="12" font-family="monospace">${id}</text>`);
+  const views: Record<string, number[]> = { all: [-2000, -1820, 4100, 2850], north: [-1300, -1600, 2300, 1050], south: [-1350, -350, 2000, 1150], nw: [-1250, -1350, 900, 600] };
+  for (const [name, vb] of Object.entries(views)) {
+    writeFileSync(`${dir}/svo-${name}.svg`, `<svg xmlns="http://www.w3.org/2000/svg" width="2000" height="${Math.round(2000 * vb[3] / vb[2])}" viewBox="${vb.join(' ')}"><rect x="${vb[0]}" y="${vb[1]}" width="${vb[2]}" height="${vb[3]}" fill="#12161c"/>${out.join('')}</svg>`);
+  }
+  if (m.problems.length) writeFileSync(`${dir}/problems.txt`, m.problems.join('\n'));
+}
+
 main().catch(e => { console.error(e); process.exit(1); });

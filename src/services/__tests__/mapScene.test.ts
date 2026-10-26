@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildCustomScene, buildSvoScene, labelCandidates, placeLabel, rectOf, rectsOverlap, shortAircraft, terminalLabelWidth } from '../mapScene';
+import { buildCustomScene, buildSvoScene, labelCandidates, placeLabel, rectOf, rectsOverlap, shortAircraft, SVO_MARKER_K, terminalLabelWidth } from '../mapScene';
 import { DEFAULT_CUSTOM_CONNECTIONS, DEFAULT_CUSTOM_ELEMENTS, SVO_STANDS } from '../../constants';
 import { AIRFIELD_PRESETS } from '../../constants/airfieldPresets';
 import { KATL_CONNECTIONS, KATL_ELEMENTS } from '../../constants/airports/katl';
@@ -21,14 +21,25 @@ describe('сцена карты', () => {
     }
   });
 
-  it('плашки соседних стоянок почти не накладываются (39 стоянок у терминалов)', () => {
-    const { stands } = buildSvoScene();
-    let overlaps = 0;
-    for (let i = 0; i < stands.length; i++) for (let j = i + 1; j < stands.length; j++) {
-      if (rectsOverlap(rectOf(stands[i]), rectOf(stands[j]))) overlaps++;
+  it('стоянки Шереметьево — разметка в масштабе: курс, линия заруливания к носу, борта не слипаются', () => {
+    const s = buildSvoScene();
+    expect(s.marked).toBe(true);
+    expect(s.aprons.length).toBeGreaterThan(0);
+    expect(s.taxiways.length).toBeGreaterThan(50);
+    for (const st of s.stands) {
+      expect(st.heading, st.label).toBeTypeOf('number');
+      expect(st.lead!.length, st.label).toBeGreaterThanOrEqual(2);
+      // нос — конец линии заруливания, впереди центра борта по курсу на полфюзеляжа (19 или 33 м = 4.75 или 8.25 ед.)
+      const nose = st.lead![st.lead!.length - 1];
+      const d = Math.hypot(nose.x - st.x, nose.y - st.y);
+      expect(d, st.label).toBeGreaterThan(4);
+      expect(d, st.label).toBeLessThan(9);
+      expect(((nose.x - st.x) * Math.cos(st.heading!) + (nose.y - st.y) * Math.sin(st.heading!)) / d, st.label).toBeGreaterThan(0.99);
     }
-    // единичные касания у концов рядов; на общем виде номера всё равно не читаются, а при приближении плашки раздвигаются
-    expect(overlaps).toBeLessThanOrEqual(Math.ceil(stands.length * 0.15));
+    // центры бортов не ближе 12 м (3 ед.): два места одной разметки — одна стоянка
+    for (let i = 0; i < s.stands.length; i++) for (let j = i + 1; j < s.stands.length; j++) {
+      expect(Math.hypot(s.stands[i].x - s.stands[j].x, s.stands[i].y - s.stands[j].y), `${s.stands[i].label}–${s.stands[j].label}`).toBeGreaterThan(3);
+    }
   });
 
   it('подписи терминалов не закрывают стоянки и базы', () => {
@@ -83,10 +94,11 @@ it('короткие названия типов ВС', () => {
 });
 
 describe('плашки стоянок и плотность', () => {
-  it('готовые схемы рисуются как раньше: множитель 1, высота 34; Шереметьево с 39 стоянками чуть сжато', () => {
-    const svo = buildSvoScene().stands;
-    expect(svo[0].k).toBeLessThan(0.8);
-    for (const st of svo) expect(st.h).toBeCloseTo(34 * st.k, 6);
+  it('готовые схемы рисуются как раньше: множитель 1, высота 34; у Шереметьево разметка вместо плашек и значки мельче', () => {
+    const svo = buildSvoScene();
+    expect(svo.marked).toBe(true);
+    expect(svo.k).toBe(SVO_MARKER_K);
+    for (const st of svo.stands) expect(st.k).toBe(SVO_MARKER_K);
     for (const p of AIRFIELD_PRESETS) {
       for (const st of buildCustomScene(p.elements, p.connections).stands) expect([st.k, st.h], `${p.id} ${st.label}`).toEqual([1, 34]);
     }
