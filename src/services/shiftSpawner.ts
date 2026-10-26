@@ -143,16 +143,68 @@ export function spawnAirfieldShift(config: ShiftSpawnerConfig): Worker[] {
     return safeBases[roleIdx % safeBases.length];
   };
 
+  /** Расстояние на карте в метрах: 1 ед. по X — 40 м, по Y — 28 м */
+  const metres = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot((a.x - b.x) * 40, (a.y - b.y) * 28);
+  /** Ближайшая к точке база из списка */
+  const nearestOf = (pool: Facility[], p: { x: number; y: number }) => pool.reduce((best, b) => (metres(b, p) < metres(best, p) ? b : best), pool[0]);
+  /** Зона базы: стоянки, к которым она ближе остальных баз того же списка */
+  const zoneOf = (pool: Facility[], base: Facility) => standsList.filter(st => nearestOf(pool, st) === base);
+  const poolOf = (base: Facility) => (base.type === 'PARKING' ? parkBases : ptoBases.includes(base) ? ptoBases : [base]);
+
   /**
-   * Посты дежурства: шесть ближайших к базе стоянок. У Шереметьево они посчитаны при сборке,
+   * Посты дежурства: шесть стоянок на базу. У Шереметьево они посчитаны при сборке,
    * у своего полигона — здесь: id баз совпадают («PTO_1»), и посты SVO увели бы техника
-   * на стоянку Шереметьево посреди чужой карты
+   * на стоянку Шереметьево посреди чужой карты. Посты разнесены по всей зоне базы (самая дальняя
+   * от базы и уже выбранных постов стоянка — следующий пост), а не собраны у её дверей
    */
   const standIds = new Set(standsList.map(s => s.id));
-  const postsOf = (base: Facility): string[] => !isCustomMode && SVO_BASE_POSTS[base.id]?.every(id => standIds.has(id))
-    ? SVO_BASE_POSTS[base.id]
-    : [...standsList].sort((a, b) => Math.hypot((a.x - base.x) * 40, (a.y - base.y) * 28) - Math.hypot((b.x - base.x) * 40, (b.y - base.y) * 28))
-      .slice(0, 6).map(s => s.id);
+  const postsOf = (base: Facility): string[] => {
+    if (!isCustomMode && SVO_BASE_POSTS[base.id]?.every(id => standIds.has(id))) return SVO_BASE_POSTS[base.id];
+    const zone = zoneOf(poolOf(base), base);
+    const picked: Stand[] = [];
+    while (picked.length < Math.min(6, zone.length)) {
+      const gap = (st: Stand) => Math.min(metres(st, base), ...picked.map(p => metres(st, p)));
+      picked.push(zone.filter(st => !picked.includes(st)).reduce((best, st) => (gap(st) > gap(best) ? st : best)));
+    }
+    return picked.map(st => st.id);
+  };
+
+  /**
+   * Свой полигон: смена делится между базами по числу стоянок в зоне каждой (плавный взвешенный
+   * круговой выбор). Пара «патрульный + дежурный» идёт на одну базу, а машины раздаются по базам
+   * поровну: при общем чередовании индексов патрульные на машинах собирались у одной базы,
+   * и база с вдвое большим числом стоянок получала втрое меньше людей
+   */
+  const customPlan = isCustomMode && ptoBases.length > 0;
+  const roundRobin = (pool: Facility[]) => {
+    const weight = new Map(pool.map(b => [b, zoneOf(pool, b).length || (standsList.length ? 0 : 1)]));
+    const total = [...weight.values()].reduce((a, b) => a + b, 0) || 1;
+    const current = new Map(pool.map(b => [b, 0]));
+    return () => {
+      let pick = pool[0];
+      for (const b of pool) {
+        current.set(b, current.get(b)! + weight.get(b)!);
+        if (current.get(b)! > current.get(pick)!) pick = b;
+      }
+      current.set(pick, current.get(pick)! - total);
+      return pick;
+    };
+  };
+  const nextBase: Partial<Record<CategoryCode, () => Facility>> = customPlan
+    ? { B1: roundRobin(ptoBases), B2: roundRobin(ptoBases), A: roundRobin(parkBases.length > 0 ? parkBases : ptoBases) }
+    : {};
+  const pairBase: Partial<Record<CategoryCode, Facility>> = {};
+  const patrolsAtBase = new Map<string, number>();
+  /** База пары: ангару — каждая шестая пара B1/B2 (тяжёлое ТО), остальным — по зонам стоянок */
+  const customBaseFor = (catCode: CategoryCode, num: number): Facility => {
+    const pairIdx = Math.floor((num - 1) / 2);
+    if (num % 2 === 1 || !pairBase[catCode]) {
+      pairBase[catCode] = (catCode !== 'A' && hangarBases.length > 0 && pairIdx % 6 === 5)
+        ? hangarBases[Math.floor(pairIdx / 6) % hangarBases.length]
+        : nextBase[catCode]!();
+    }
+    return pairBase[catCode]!;
+  };
 
   let stationIdx = 0;
   let patrolIdx = 0;
@@ -172,15 +224,17 @@ export function spawnAirfieldShift(config: ShiftSpawnerConfig): Worker[] {
     if (isPatrol) patrolIdx++;
     else stationIdx++;
 
+    const roleIdx = isPatrol ? patrolIdx : stationIdx;
+    const baseObj = customPlan ? customBaseFor(catCode, num) : getBaseForRole(catCode, catCode === 'A' ? num : roleIdx);
+
     // Распределение спецавтомобилей
     // Закрепленные машины раздаются патрульным (им нужнее мобильность),
     // затем остальным — пока не кончится персональная часть парка.
-    const hasVehicle = (parkBases.length === 0 || (isPatrol && patrolIdx % 2 === 1))
+    // На своём полигоне — через одного патрульного каждой базы, чтобы машины были у всех баз
+    const patrolNo = isPatrol ? (customPlan ? (patrolsAtBase.set(baseObj.id, (patrolsAtBase.get(baseObj.id) ?? 0) + 1).get(baseObj.id)!) : patrolIdx) : 0;
+    const hasVehicle = (parkBases.length === 0 || (isPatrol && patrolNo % 2 === 1))
       && vehicleAllocated < personalVehicles;
     if (hasVehicle) vehicleAllocated++;
-
-    const roleIdx = isPatrol ? patrolIdx : stationIdx;
-    const baseObj = getBaseForRole(catCode, catCode === 'A' ? num : roleIdx);
 
     // Стационарные техники частично выставляются на дежурные стоянки у терминалов
     const posts = postsOf(baseObj);

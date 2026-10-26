@@ -159,6 +159,21 @@ describe('аэропорт из OSM: Внуково (UUWW)', () => {
     }
   });
 
+  it('смена делится между базами по числу стоянок, машины есть у каждой базы (Пулково)', () => {
+    // у ПТО-1 стоянок вдвое больше, чем у ПТО-2: раньше там было вдвое меньше людей, а все машины — у ПТО-2
+    const workers = spawnAirfieldShift({ b1Count: 22, b2Count: 12, catACount: 6, vehiclesCount: 20, customElements: LED.elements, customConnections: LED.connections, isCustomMode: true });
+    const stands = LED.elements.filter(e => e.kind === 'STAND');
+    const ptos = LED.elements.filter(e => e.kind === 'DUTY_STATION');
+    const near = (p: P) => ptos.reduce((a, b) => (Math.hypot((b.x - p.x) * 40, (b.y - p.y) * 28) < Math.hypot((a.x - p.x) * 40, (a.y - p.y) * 28) ? b : a)).id;
+    const standsAt = (id: string) => stands.filter(s => near(s) === id).length;
+    const crewAt = (id: string) => workers.filter(w => w.baseId === id).length;
+    const [big, small] = [...ptos].sort((a, b) => standsAt(b.id) - standsAt(a.id)).map(b => b.id);
+    expect(crewAt(big)).toBeGreaterThan(crewAt(small));
+    for (const id of [big, small]) expect(workers.some(w => w.baseId === id && w.vehicle === 'APRON_VEHICLE'), id).toBe(true);
+    // ангар — тяжёлое ТО, на перроне нужнее: не больше шестой части смены
+    expect(workers.filter(w => w.baseId === 'HANGAR_1').length).toBeLessThanOrEqual(workers.length / 6);
+  });
+
   it('сдвинутая в редакторе стоянка уносит свою разметку', () => {
     const s = VKO.elements.find(e => e.kind === 'STAND')!;
     const moved = VKO.elements.map(e => (e.id === s.id ? { ...e, x: e.x + 2, y: e.y + 1 } : e));
