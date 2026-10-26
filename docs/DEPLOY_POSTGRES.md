@@ -13,39 +13,39 @@
 
 Команды выполняются на сервере в каталоге приложения (рядом с `docker-compose.yml` и `.env`).
 
-1. **Резервная копия SQLite.** Имя тома можно уточнить командой `docker volume ls | grep lineops_data`.
+1. Резервная копия SQLite. Имя тома можно уточнить командой `docker volume ls | grep lineops_data`.
    ```bash
    docker run --rm -v lineops_lineops_data:/data -v "$PWD":/backup alpine \
      cp /data/lineops.db /backup/lineops.db.bak-$(date +%F)
    ```
-2. **Параметры в `.env`:**
+2. Параметры в `.env`:
    ```
    COMPOSE_PROFILES=pg
    POSTGRES_PASSWORD=<длинный случайный пароль>
    DATABASE_URL=postgres://lineops:<тот же пароль>@db:5432/lineops
    ```
    Пароль без символов `@ : / ?` или закодированный в URL.
-3. **Поднять только базу** и дождаться готовности:
+3. Поднять только базу и дождаться готовности:
    ```bash
    docker compose up -d db
    docker compose ps db        # состояние healthy
    ```
-4. **Остановить api**, чтобы данные не менялись во время переноса:
+4. Остановить api, чтобы данные не менялись во время переноса:
    ```bash
    docker compose stop api
    ```
-5. **Пробный прогон** (ничего не пишет, показывает число строк по таблицам):
+5. Пробный прогон (ничего не пишет, показывает число строк по таблицам):
    ```bash
    docker compose run --rm --no-deps api \
      node server/tools/sqlite-to-pg.mjs --sqlite /data/lineops.db --pg "$DATABASE_URL" --dry-run
    ```
-6. **Перенос** (одна транзакция, в конце сверка числа строк; при ошибке в PostgreSQL ничего не остаётся):
+6. Перенос (одна транзакция, в конце сверка числа строк; при ошибке в PostgreSQL ничего не остаётся):
    ```bash
    docker compose run --rm --no-deps api \
      node server/tools/sqlite-to-pg.mjs --sqlite /data/lineops.db --pg "$DATABASE_URL"
    ```
    Если в PostgreSQL уже есть данные, скрипт откажется работать; `--force` очищает таблицы и переносит заново.
-7. **Запуск:**
+7. Запуск:
    ```bash
    docker compose up -d
    docker compose logs api | grep -i postgresql     # «подключено к PostgreSQL»
