@@ -11,7 +11,8 @@
  * Модуль не зависит от DOM — работает и в браузере, и на сервере.
  * ============================================================================
  */
-import { FIELD_H, FIELD_W, MapScene, Pt, rectOf, shortAircraft } from './mapScene';
+import { FIELD_H, FIELD_W, MapScene, Pt, rectOf, shortAircraft, SVO_UNITS_PER_M } from './mapScene';
+import { aircraftSpec } from './aircraftSprite';
 import { BRAND, markInner } from '../brand/mark';
 
 export interface RouteImageInput {
@@ -52,7 +53,13 @@ const C = {
   route: '#38bdf8',
   start: '#22c55e',
   aog: '#ef4444',
-  chip: '#172131'
+  chip: '#172131',
+  apron: '#111821',
+  taxiway: '#18212c',
+  taxiwayLine: 'rgba(234,179,8,0.35)',
+  context: '#0f151c',
+  lead: 'rgba(234,196,110,0.55)',
+  ghost: 'rgba(148,163,184,0.45)'
 };
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -104,6 +111,15 @@ export function renderRouteSvg(input: RouteImageInput): string {
   out.push('</g>');
 
   out.push('<g clip-path="url(#map)">');
+  const poly = (pts: Pt[]) => pts.map((p, i) => `${i ? 'L' : 'M'}${X(p.x)} ${Y(p.y)}`).join('');
+  // Настоящий аэродром: перроны, рулёжки с осевой, здания у перрона
+  if (scene.marked) {
+    out.push(`<path d="${scene.aprons.map(a => poly(a) + 'Z').join('')}" fill="${C.apron}"/>`);
+    const tw = scene.taxiways.map(poly).join('');
+    out.push(`<path d="${tw}" stroke="${C.taxiway}" stroke-width="${s(23 * SVO_UNITS_PER_M)}" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`);
+    out.push(`<path d="${tw}" stroke="${C.taxiwayLine}" stroke-width="1" fill="none"/>`);
+    out.push(`<path d="${scene.context.map(b => poly(b) + 'Z').join('')}" fill="${C.context}"/>`);
+  }
   // ВПП
   for (const r of scene.runways) {
     out.push(`<line x1="${X(r.a.x)}" y1="${Y(r.a.y)}" x2="${X(r.b.x)}" y2="${Y(r.b.y)}" stroke="${C.runway}" stroke-width="${s(r.width)}" stroke-linecap="butt"/>`);
@@ -121,9 +137,12 @@ export function renderRouteSvg(input: RouteImageInput): string {
     }
   }
   // Дороги: обводка и полотно
-  const roads = scene.roads.map(r => `M${X(r.a.x)} ${Y(r.a.y)}L${X(r.b.x)} ${Y(r.b.y)}`).join('');
-  out.push(`<path d="${roads}" stroke="${C.roadCasing}" stroke-width="${s(8)}" stroke-linecap="round" fill="none"/>`);
-  out.push(`<path d="${roads}" stroke="${C.road}" stroke-width="${s(4.6)}" stroke-linecap="round" fill="none"/>`);
+  // (съезды к бортам на настоящем аэродроме — тонким пунктиром, по ним маршрут подходит к самолёту)
+  const roads = scene.roads.filter(r => !r.spur).map(r => `M${X(r.a.x)} ${Y(r.a.y)}L${X(r.b.x)} ${Y(r.b.y)}`).join('');
+  out.push(`<path d="${roads}" stroke="${C.roadCasing}" stroke-width="${s(scene.marked ? 3.6 : 8)}" stroke-linecap="round" fill="none"/>`);
+  out.push(`<path d="${roads}" stroke="${C.road}" stroke-width="${s(scene.marked ? 2.2 : 4.6)}" stroke-linecap="round" fill="none"/>`);
+  const spurs = scene.roads.filter(r => r.spur).map(r => `M${X(r.a.x)} ${Y(r.a.y)}L${X(r.b.x)} ${Y(r.b.y)}`).join('');
+  if (spurs) out.push(`<path d="${spurs}" stroke="${C.road}" stroke-width="1.2" stroke-dasharray="3 3" fill="none"/>`);
   // Подписи терминалов
   for (const t of scene.terminals) {
     if (!t.labelAt || !t.name) continue;
@@ -139,12 +158,34 @@ export function renderRouteSvg(input: RouteImageInput): string {
   }
   // Базы
   for (const fac of scene.facilities) {
-    const r = rectOf(fac);
+    const r = scene.marked ? rectOf({ ...fac, w: fac.w * 0.5, h: fac.h * 0.5 }) : rectOf(fac);
     out.push(`<rect x="${X(r.x)}" y="${Y(r.y)}" width="${s(r.w)}" height="${s(r.h)}" rx="${s(5)}" fill="${C.stand}" stroke="${fac.kind === 'PARKING' ? C.text3 : C.accent}" stroke-width="1.5"${fac.kind === 'PARKING' ? ' stroke-dasharray="5 4"' : ''}/>`);
     out.push(`<text x="${X(fac.x)}" y="${Y(fac.y)}" fill="${C.text2}" font-size="${f(Math.max(11, s(10)))}" font-weight="700" text-anchor="middle" dominant-baseline="middle">${esc(fac.code)}</text>`);
   }
   // Стоянки
   for (const st of scene.stands) {
+    if (scene.marked && st.heading !== undefined) {
+      // разметка: линия заруливания, силуэт борта в масштабе (фюзеляж, крыло, стабилизатор), номер за хвостом
+      const target = st.id === input.standId;
+      const col = target ? (input.aog ? C.aog : C.route) : C.ghost;
+      const sp = aircraftSpec(st.aircraftType, SVO_UNITS_PER_M);
+      const cx = Math.cos(st.heading), sy = Math.sin(st.heading);
+      const at = (along: number, side: number) => `${X(st.x + cx * along - sy * side)} ${Y(st.y + sy * along + cx * side)}`;
+      if (st.lead) out.push(`<path d="${poly(st.lead)}" stroke="${C.lead}" stroke-width="1.2" fill="none"/>`);
+      const L = sp.length / 2, S = sp.span / 2, wing = L * 0.15, tail = -L * 0.85;
+      out.push(`<path d="M${at(L, 0)}L${at(-L, 0)}M${at(wing, -S)}L${at(wing - L * 0.25, 0)}L${at(wing, S)}M${at(tail, -S * 0.35)}L${at(-L, 0)}L${at(tail, S * 0.35)}" stroke="${col}" stroke-width="${target ? 3 : 1.6}" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`);
+      const back = L + 4;
+      const lx = X(st.x - cx * back), ly = Y(st.y - sy * back);
+      if (target) {
+        out.push(`<circle cx="${X(st.x)}" cy="${Y(st.y)}" r="${f(s(sp.span * 0.7))}" fill="none" stroke="${col}" stroke-width="3"/>`);
+        out.push(`<rect x="${f(lx - 26)}" y="${f(ly - 15)}" width="52" height="30" rx="8" fill="${col}"/>`);
+        out.push(`<text x="${lx}" y="${ly + 1}" fill="#06121f" font-size="18" font-weight="800" text-anchor="middle" dominant-baseline="middle">${esc(st.label)}</text>`);
+      } else if (s(4.2) >= 10) {
+        // мелкий масштаб (маршрут через весь аэродром): номера соседей слиплись бы, остаётся только цель
+        out.push(`<text x="${lx}" y="${ly}" fill="${C.text2}" font-size="${f(s(4.2))}" font-weight="700" text-anchor="middle" dominant-baseline="middle">${esc(st.label)}</text>`);
+      }
+      continue;
+    }
     const r = rectOf(st);
     const target = st.id === input.standId;
     const stroke = target ? (input.aog ? C.aog : C.route) : C.standStroke;

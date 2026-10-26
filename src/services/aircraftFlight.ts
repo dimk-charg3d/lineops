@@ -85,17 +85,28 @@ function buildGraph(roads: Array<{ a: Pt; b: Pt; closed?: boolean }>) {
   return { nodes, adj };
 }
 
-/** Кратчайшие расстояния от узла src до всех и предки для восстановления пути */
+/** Кратчайшие расстояния от узла src до всех и предки для восстановления пути (двоичная куча: у Шереметьево тысячи узлов рулёжек) */
 function dijkstra(adj: Edge[][], src: number) {
   const dist = new Array<number>(adj.length).fill(Infinity), prev = new Array<number>(adj.length).fill(-1);
-  const done = new Array<boolean>(adj.length).fill(false);
   dist[src] = 0;
-  for (let k = 0; k < adj.length; k++) {
-    let u = -1;
-    for (let i = 0; i < adj.length; i++) if (!done[i] && (u < 0 || dist[i] < dist[u])) u = i;
-    if (u < 0 || dist[u] === Infinity) break;
-    done[u] = true;
-    for (const e of adj[u]) if (dist[u] + e.w < dist[e.to]) { dist[e.to] = dist[u] + e.w; prev[e.to] = u; }
+  const heap: number[] = [src];
+  const up = (i: number) => { while (i > 0) { const p = (i - 1) >> 1; if (dist[heap[p]] <= dist[heap[i]]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
+  const down = (i: number) => {
+    for (;;) {
+      const l = 2 * i + 1, r = l + 1; let m = i;
+      if (l < heap.length && dist[heap[l]] < dist[heap[m]]) m = l;
+      if (r < heap.length && dist[heap[r]] < dist[heap[m]]) m = r;
+      if (m === i) return;
+      [heap[m], heap[i]] = [heap[i], heap[m]]; i = m;
+    }
+  };
+  const done = new Uint8Array(adj.length);
+  while (heap.length) {
+    const u = heap[0]; const last = heap.pop()!;
+    if (heap.length) { heap[0] = last; down(0); }
+    if (done[u]) continue;
+    done[u] = 1;
+    for (const e of adj[u]) if (dist[u] + e.w < dist[e.to]) { dist[e.to] = dist[u] + e.w; prev[e.to] = u; heap.push(e.to); up(heap.length - 1); }
   }
   return { dist, prev };
 }

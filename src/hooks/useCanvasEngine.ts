@@ -31,7 +31,8 @@ import type { StandCoverageResult } from '../services/coverage';
 import { aircraftSpec, choosePark, drawAircraft, runwayHint } from '../services/aircraftSprite';
 import { arrivalDuration, arrivalFrame, buildFlightPlan, departureDuration, departureFrame, FlightFrame, FlightPlan } from '../services/aircraftFlight';
 import {
-  buildCustomScene, buildSvoScene, FIELD_H, FIELD_W, labelCandidates, MapScene, markerDensity, placeLabel, Rect, rectOf, SceneStand, shortAircraft
+  buildCustomScene, buildSvoScene, FIELD_H, FIELD_W, labelCandidates, MapScene, markerDensity, placeLabel, Rect, rectOf, SceneStand, shortAircraft,
+  SVO_UNITS_PER_M
 } from '../services/mapScene';
 
 // Полифилл для CanvasRenderingContext2D.roundRect (старые браузеры)
@@ -79,7 +80,17 @@ const MAP_THEME = {
     parkingText: '#cbd5e1',
     car: '#334155',
     halo: '#0a0e13',
-    badgeBg: 'rgba(10, 14, 19, 0.92)'
+    badgeBg: 'rgba(10, 14, 19, 0.92)',
+    apron: '#111821',
+    taxiway: '#18212c',
+    taxiwayLine: 'rgba(234, 179, 8, 0.28)',
+    context: '#0f151c',
+    contextStroke: '#1b2430',
+    standLead: 'rgba(234, 196, 110, 0.5)',
+    ghostFill: 'rgba(148, 163, 184, 0.05)',
+    ghostStroke: 'rgba(148, 163, 184, 0.3)',
+    standNum: '#b8c4d4',
+    spur: 'rgba(148, 163, 184, 0.28)'
   },
   light: {
     bg: '#f4f6f9',
@@ -111,7 +122,17 @@ const MAP_THEME = {
     parkingText: '#334155',
     car: '#cbd5e1',
     halo: '#f4f6f9',
-    badgeBg: 'rgba(255, 255, 255, 0.95)'
+    badgeBg: 'rgba(255, 255, 255, 0.95)',
+    apron: '#e7ebf0',
+    taxiway: '#d9dfe7',
+    taxiwayLine: 'rgba(202, 138, 4, 0.4)',
+    context: '#e9edf2',
+    contextStroke: '#d4dbe4',
+    standLead: 'rgba(161, 98, 7, 0.45)',
+    ghostFill: 'rgba(71, 85, 105, 0.05)',
+    ghostStroke: 'rgba(71, 85, 105, 0.32)',
+    standNum: '#334155',
+    spur: 'rgba(100, 116, 139, 0.4)'
   }
 };
 
@@ -145,6 +166,41 @@ function roundedPolygonPath(ctx: CanvasRenderingContext2D, pts: { x: number; y: 
     ctx.arcTo(p.x, p.y, next.x, next.y, radius);
   }
   ctx.closePath();
+}
+
+/**
+ * Разметка стоянки настоящего аэродрома: линия заруливания, стоп-линия у носа и бледный силуэт
+ * своего типа борта (по нему видно, широкий борт или узкий). Толщина линий — около пикселя на экране.
+ */
+function drawStandMarking(
+  ctx: CanvasRenderingContext2D, s: SceneStand, zs: number,
+  o: { lead: string; leadWidth?: number; ghostFill: string; ghostStroke: string; ghost?: boolean }
+) {
+  if (s.heading === undefined) return;
+  const lw = Math.min(0.9, 1 / zs) * (o.leadWidth ?? 1);
+  const cos = Math.cos(s.heading), sin = Math.sin(s.heading);
+  const lead = s.lead ?? [];
+  ctx.save();
+  if (lead.length >= 2) {
+    ctx.strokeStyle = o.lead;
+    ctx.lineWidth = lw;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    lead.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
+    ctx.stroke();
+    const nose = lead[lead.length - 1];
+    ctx.lineWidth = lw * 1.8;
+    ctx.beginPath();
+    ctx.moveTo(nose.x + sin * 2.2, nose.y - cos * 2.2);
+    ctx.lineTo(nose.x - sin * 2.2, nose.y + cos * 2.2);
+    ctx.stroke();
+  }
+  if (o.ghost !== false) {
+    drawAircraft(ctx, aircraftSpec(s.aircraftType, SVO_UNITS_PER_M), s.x, s.y, s.heading, 1, {
+      fill: o.ghostFill, stroke: o.ghostStroke, plain: true, lineScale: Math.min(0.7, 0.8 / zs)
+    });
+  }
+  ctx.restore();
 }
 
 // ============================================================================
@@ -320,6 +376,9 @@ const STATUS_RU: Record<string, string> = {
 };
 const CATEGORY_RU: Record<string, string> = { B1: 'B1 · планер и двигатели', B2: 'B2 · авионика', A: 'A · линейный техник' };
 
+/** Масштаб значков баз: сжимаются вместе с плотностью стоянок; на настоящем аэродроме — вдвое меньше обычного */
+const facilityScale = (scene: MapScene) => (scene.marked ? 0.5 : Math.max(0.45, markerDensity(scene.k)));
+
 /** Масштаб маркеров и плашек: на экране остаются читаемыми при любом приближении */
 const markerScale = (zoom: number) => Math.max(0.75, Math.min(1.8, 1.1 / zoom));
 
@@ -375,6 +434,8 @@ export function useCanvasEngine({
     arrived: boolean;
   };
   const aircraftRef = useRef(new Map<string, Aircraft>());
+  /** Готовый неподвижный фон карты и для какого вида он нарисован (см. drawStaticLayer) */
+  const staticLayerRef = useRef<{ canvas: HTMLCanvasElement; key: string; scene: MapScene; rects: Rect[] } | null>(null);
   const seenTaskIdsRef = useRef<Set<string> | null>(null);
 
   const isCustomMode = airfieldMode === 'CUSTOM';
@@ -392,11 +453,42 @@ export function useCanvasEngine({
     const tunnel = new Path2D();
     const closed = new Path2D();
     for (const r of scene.roads) {
+      if (r.spur) continue;
       const p = r.closed ? closed : r.tunnel ? tunnel : open;
       p.moveTo(r.a.x, r.a.y);
       p.lineTo(r.b.x, r.b.y);
     }
     return { open, tunnel, closed };
+  }, [scene]);
+
+  // Фон настоящего аэродрома: перроны, оси рулёжек, здания у перрона и съезды к бортам
+  const groundPaths = useMemo(() => {
+    const apron = new Path2D(), taxi = new Path2D(), context = new Path2D(), spur = new Path2D();
+    const ring = (path: Path2D, pts: { x: number; y: number }[], close: boolean) => {
+      pts.forEach((q, i) => (i ? path.lineTo(q.x, q.y) : path.moveTo(q.x, q.y)));
+      if (close) path.closePath();
+    };
+    scene.aprons.forEach(a => ring(apron, a, true));
+    scene.taxiways.forEach(t => ring(taxi, t, false));
+    scene.context.forEach(b => ring(context, b, true));
+    for (const r of scene.roads) if (r.spur) { spur.moveTo(r.a.x, r.a.y); spur.lineTo(r.b.x, r.b.y); }
+    return { apron, taxi, context, spur };
+  }, [scene]);
+
+  // Самолёт рулит по рулёжкам и заруливает по линии своей стоянки; на своём полигоне — по дорогам
+  const flightRoads = useMemo(() => {
+    if (!scene.marked) return scene.roads;
+    const segs: { a: { x: number; y: number }; b: { x: number; y: number } }[] = [];
+    const verts = scene.taxiways.flat();
+    for (const t of scene.taxiways) for (let i = 1; i < t.length; i++) segs.push({ a: t[i - 1], b: t[i] });
+    for (const st of scene.stands) {
+      if (!st.lead || st.lead.length < 2) continue;
+      for (let i = 1; i < st.lead.length; i++) segs.push({ a: st.lead[i - 1], b: st.lead[i] });
+      let best = verts[0], bd = Infinity;
+      for (const v of verts) { const d = Math.hypot(v.x - st.lead[0].x, v.y - st.lead[0].y); if (d < bd) { bd = d; best = v; } }
+      if (best && bd > 0.5) segs.push({ a: st.lead[0], b: best });
+    }
+    return segs;
   }, [scene]);
 
   // Плашки стоянок и баз — для раскладки маркеров сотрудников (проценты карты)
@@ -451,6 +543,18 @@ export function useCanvasEngine({
         if (!showAircraft) return;
         const st = scene.stands.find(x => x.id === standId);
         if (!st) return;
+        if (scene.marked && st.heading !== undefined) {
+          // Настоящая стоянка: борт встаёт на своё место носом по разметке, в масштабе
+          const spec = aircraftSpec(st.aircraftType, SVO_UNITS_PER_M);
+          const park = { x: st.x, y: st.y };
+          const nose = st.lead?.[st.lead.length - 1] ?? park;
+          const plan = buildFlightPlan({ roads: flightRoads, runways: scene.runways }, nose, park, st.heading);
+          aircraftRef.current.set(standId, {
+            phase: arriving ? 'ARRIVING' : 'PARKED', start: nowMs, plan, park,
+            heading: st.heading, radius: spec.span / 2, aog: task.priority === 'AOG', arrived: arriving
+          });
+          return;
+        }
         const spec = aircraftSpec(st.aircraftType, Math.max(0.25, 0.78 * scene.k));
         const toBox = (o: { x: number; y: number; w: number; h: number }) => rectOf(o);
         const rects = [
@@ -506,161 +610,225 @@ export function useCanvasEngine({
     canvas.style.width = `${width}px`;
     canvas.style.height = `${height}px`;
 
-    ctx.save();
-    ctx.scale(dpr, dpr);
-    ctx.fillStyle = T.bg;
-    ctx.fillRect(0, 0, width, height);
-
     const now = performance.now();
     const dtSec = Math.min(0.1, (now - lastFrameTimeRef.current) / 1000);
     lastFrameTimeRef.current = now;
     const dashOffset = -(now / 26) % 20;
 
     const zs = zoomScale;
+    // На настоящем аэродроме объекты мелкие: линии маршрутов и подписи держат экранный размер, а не растут с картой
+    const ks = (base: number, screen: number) => (scene.marked ? Math.min(base, screen / zs) : base);
     // Густая карта (сотни стоянок): значки сотрудников, баз и подписей мельче, в пропорции со стоянками
     const md = markerDensity(scene.k);
     const mk = markerScale(zs) * md;
+
+    /**
+     * Неподвижный фон: сетка, перроны, рулёжки, ВПП, здания, дороги, подписи терминалов и разметка
+     * стоянок. Рисуется в отдельный холст только при сдвиге, масштабе, теме или смене схемы,
+     * а каждый кадр копируется одним drawImage: на полном Шереметьево это тысячи сегментов.
+     */
+    const drawStaticLayer = (ctx: CanvasRenderingContext2D): Rect[] => {
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.fillStyle = T.bg;
+      ctx.fillRect(0, 0, width, height);
+      ctx.translate(panOffset.x, panOffset.y);
+      ctx.scale(zs, zs);
+      // --- Сетка поля: 200 × 140 м, едва заметная ---
+      ctx.save();
+      ctx.strokeStyle = T.grid;
+      ctx.lineWidth = 1 / zs;
+      ctx.beginPath();
+      for (let x = 0; x <= FIELD_W; x += 50) { ctx.moveTo(x, 0); ctx.lineTo(x, FIELD_H); }
+      for (let y = 0; y <= FIELD_H; y += 50) { ctx.moveTo(0, y); ctx.lineTo(FIELD_W, y); }
+      ctx.stroke();
+      ctx.restore();
+
+      // --- Перроны, рулёжки, здания у перрона (настоящий аэродром) ---
+      if (scene.marked) {
+        ctx.save();
+        ctx.fillStyle = T.apron;
+        ctx.fill(groundPaths.apron);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        // рулёжка шириной 23 м, по оси — жёлтая линия, как на аэродроме
+        ctx.strokeStyle = T.taxiway;
+        ctx.lineWidth = 23 * SVO_UNITS_PER_M;
+        ctx.stroke(groundPaths.taxi);
+        ctx.strokeStyle = T.taxiwayLine;
+        ctx.lineWidth = Math.min(0.6, 0.9 / zs);
+        ctx.stroke(groundPaths.taxi);
+        ctx.fillStyle = T.context;
+        ctx.strokeStyle = T.contextStroke;
+        ctx.lineWidth = 0.5;
+        ctx.fill(groundPaths.context);
+        ctx.stroke(groundPaths.context);
+        ctx.restore();
+      }
+
+      // --- ВПП ---
+      for (const rw of scene.runways) {
+        const dx = rw.b.x - rw.a.x;
+        const dy = rw.b.y - rw.a.y;
+        const len = Math.hypot(dx, dy);
+        const ang = Math.atan2(dy, dx);
+        const W = rw.width;
+        ctx.save();
+        ctx.translate(rw.a.x, rw.a.y);
+        ctx.rotate(ang);
+        ctx.fillStyle = T.runwayFill;
+        ctx.strokeStyle = T.runwayEdge;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(0, -W / 2, len, W, 2);
+        ctx.fill();
+        ctx.stroke();
+        // Осевая и «зебра» торцов
+        ctx.strokeStyle = T.runwayMark;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([12, 9]);
+        ctx.beginPath();
+        ctx.moveTo(34, 0);
+        ctx.lineTo(len - 34, 0);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = T.runwayMark;
+        const stripes = Math.max(2, Math.floor(W / 3.2));
+        for (let i = 0; i < stripes; i++) {
+          const sy = -W / 2 + 1.5 + i * ((W - 3) / stripes);
+          ctx.fillRect(4, sy, 9, (W - 3) / stripes - 1);
+          ctx.fillRect(len - 13, sy, 9, (W - 3) / stripes - 1);
+        }
+        // Обозначения торцов: «06L» у начала, «24R» у конца
+        const ends = rw.name.match(/(\d{2}[LRC]?)\s*\/\s*(\d{2}[LRC]?)/);
+        ctx.font = '700 9px "JetBrains Mono", monospace';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = T.runwayText;
+        if (ends) {
+          ctx.textAlign = 'left';
+          ctx.fillText(ends[1], 16, 0);
+          ctx.textAlign = 'right';
+          ctx.fillText(ends[2], len - 16, 0);
+        } else {
+          ctx.textAlign = 'center';
+          ctx.fillText(rw.name, len / 2, W / 2 + 9);
+        }
+        ctx.restore();
+      }
+
+      // --- Терминалы ---
+      ctx.save();
+      ctx.fillStyle = T.terminalFill;
+      ctx.strokeStyle = T.terminalStroke;
+      ctx.lineWidth = scene.marked ? 0.8 : 1.2;
+      for (const t of scene.terminals) {
+        ctx.beginPath();
+        if (t.arc) {
+          ctx.arc(t.arc.cx, t.arc.cy, t.arc.r, t.arc.start, t.arc.end);
+          ctx.closePath();
+        } else if (t.points) {
+          roundedPolygonPath(ctx, t.points, 3);
+        }
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // --- Дороги: обводка, полотно, осевая ---
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      // На настоящем аэродроме служебная дорога в масштабе: ~9 м полотна, без осевой
+      ctx.strokeStyle = T.roadCasing;
+      ctx.lineWidth = scene.marked ? 3.6 : 8;
+      ctx.stroke(roadPaths.open);
+      ctx.stroke(roadPaths.tunnel);
+      ctx.strokeStyle = T.roadFill;
+      ctx.lineWidth = scene.marked ? 2.2 : 4.6;
+      ctx.stroke(roadPaths.open);
+      if (scene.marked) {
+        // съезды с дороги к борту: тонкий пунктир
+        ctx.strokeStyle = T.spur;
+        ctx.lineWidth = 0.7;
+        ctx.setLineDash([1.6, 1.6]);
+        ctx.stroke(groundPaths.spur);
+        ctx.setLineDash([]);
+      } else {
+        ctx.strokeStyle = T.roadCenter;
+        ctx.lineWidth = 0.8;
+        ctx.setLineDash([5, 9]);
+        ctx.stroke(roadPaths.open);
+      }
+      // Тоннель: подземный участок — пунктир по тёмному коридору
+      ctx.strokeStyle = T.tunnel;
+      ctx.lineWidth = 3;
+      ctx.setLineDash([9, 7]);
+      ctx.stroke(roadPaths.tunnel);
+      // Перекрытые дороги — оранжевый пунктир: оранжевый на карте значит только «перекрыто»
+      ctx.strokeStyle = T.closed;
+      ctx.lineWidth = 3.2;
+      ctx.setLineDash([4, 6]);
+      ctx.stroke(roadPaths.closed);
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      // Подпись тоннеля вдоль оси
+      for (const r of scene.roads) {
+        if (!r.tunnel) continue;
+        const len = Math.hypot(r.b.x - r.a.x, r.b.y - r.a.y);
+        if (len < 60) continue;
+        let ang = Math.atan2(r.b.y - r.a.y, r.b.x - r.a.x);
+        if (ang > Math.PI / 2) ang -= Math.PI;
+        if (ang < -Math.PI / 2) ang += Math.PI;
+        ctx.save();
+        ctx.translate((r.a.x + r.b.x) / 2, (r.a.y + r.b.y) / 2);
+        ctx.rotate(ang);
+        const tf = ks(9, 11);
+        ctx.font = `600 ${tf}px "Golos Text", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        haloText(ctx, isCustomMode ? 'тоннель' : 'тоннель МТК', 0, -tf * 1.1, T.terminalText, T.halo, (3 * tf) / 9);
+        ctx.restore();
+      }
+
+      // --- Подписи терминалов ---
+      ctx.save();
+      const tfs = ks(12, 14);
+      ctx.font = `600 ${tfs}px "Golos Text", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const terminalLabelRects: Rect[] = [];
+      for (const t of scene.terminals) {
+        if (!t.labelAt || !t.name) continue;
+        haloText(ctx, t.name, t.labelAt.x, t.labelAt.y, T.terminalText, T.halo, (3.5 * tfs) / 12);
+        const tw = ctx.measureText(t.name).width;
+        terminalLabelRects.push({ x: t.labelAt.x - tw / 2, y: t.labelAt.y - tfs * 0.6, w: tw, h: tfs * 1.2 });
+      }
+      ctx.restore();
+
+      // разметка всех стоянок: линия заруливания, стоп-линия, бледный силуэт места
+      if (scene.marked) for (const st of scene.stands) drawStandMarking(ctx, st, zs, { lead: T.standLead, ghostFill: T.ghostFill, ghostStroke: T.ghostStroke });
+      ctx.restore();
+      return terminalLabelRects;
+    };
+    const layerKey = `${targetW}x${targetH}|${dpr}|${zs}|${panOffset.x}|${panOffset.y}|${theme}`;
+    let layer = staticLayerRef.current;
+    if (!layer || layer.key !== layerKey || layer.scene !== scene) {
+      const off = layer?.canvas ?? document.createElement('canvas');
+      off.width = targetW;
+      off.height = targetH;
+      const rects = drawStaticLayer(off.getContext('2d')!);
+      layer = staticLayerRef.current = { canvas: off, key: layerKey, scene, rects };
+    }
+    ctx.drawImage(layer.canvas, 0, 0);
+
+    ctx.save();
+    ctx.scale(dpr, dpr);
     ctx.save();
     ctx.translate(panOffset.x, panOffset.y);
     ctx.scale(zs, zs);
 
-    // --- Сетка поля: 200 × 140 м, едва заметная ---
-    ctx.save();
-    ctx.strokeStyle = T.grid;
-    ctx.lineWidth = 1 / zs;
-    ctx.beginPath();
-    for (let x = 0; x <= FIELD_W; x += 50) { ctx.moveTo(x, 0); ctx.lineTo(x, FIELD_H); }
-    for (let y = 0; y <= FIELD_H; y += 50) { ctx.moveTo(0, y); ctx.lineTo(FIELD_W, y); }
-    ctx.stroke();
-    ctx.restore();
-
-    // --- ВПП ---
-    for (const rw of scene.runways) {
-      const dx = rw.b.x - rw.a.x;
-      const dy = rw.b.y - rw.a.y;
-      const len = Math.hypot(dx, dy);
-      const ang = Math.atan2(dy, dx);
-      const W = rw.width;
-      ctx.save();
-      ctx.translate(rw.a.x, rw.a.y);
-      ctx.rotate(ang);
-      ctx.fillStyle = T.runwayFill;
-      ctx.strokeStyle = T.runwayEdge;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.roundRect(0, -W / 2, len, W, 2);
-      ctx.fill();
-      ctx.stroke();
-      // Осевая и «зебра» торцов
-      ctx.strokeStyle = T.runwayMark;
-      ctx.lineWidth = 1;
-      ctx.setLineDash([12, 9]);
-      ctx.beginPath();
-      ctx.moveTo(34, 0);
-      ctx.lineTo(len - 34, 0);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.fillStyle = T.runwayMark;
-      const stripes = Math.max(2, Math.floor(W / 3.2));
-      for (let i = 0; i < stripes; i++) {
-        const sy = -W / 2 + 1.5 + i * ((W - 3) / stripes);
-        ctx.fillRect(4, sy, 9, (W - 3) / stripes - 1);
-        ctx.fillRect(len - 13, sy, 9, (W - 3) / stripes - 1);
-      }
-      // Обозначения торцов: «06L» у начала, «24R» у конца
-      const ends = rw.name.match(/(\d{2}[LRC]?)\s*\/\s*(\d{2}[LRC]?)/);
-      ctx.font = '700 9px "JetBrains Mono", monospace';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = T.runwayText;
-      if (ends) {
-        ctx.textAlign = 'left';
-        ctx.fillText(ends[1], 16, 0);
-        ctx.textAlign = 'right';
-        ctx.fillText(ends[2], len - 16, 0);
-      } else {
-        ctx.textAlign = 'center';
-        ctx.fillText(rw.name, len / 2, W / 2 + 9);
-      }
-      ctx.restore();
-    }
-
-    // --- Терминалы ---
-    ctx.save();
-    ctx.fillStyle = T.terminalFill;
-    ctx.strokeStyle = T.terminalStroke;
-    ctx.lineWidth = 1.2;
-    for (const t of scene.terminals) {
-      ctx.beginPath();
-      if (t.arc) {
-        ctx.arc(t.arc.cx, t.arc.cy, t.arc.r, t.arc.start, t.arc.end);
-        ctx.closePath();
-      } else if (t.points) {
-        roundedPolygonPath(ctx, t.points, 3);
-      }
-      ctx.fill();
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    // --- Дороги: обводка, полотно, осевая ---
-    ctx.save();
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = T.roadCasing;
-    ctx.lineWidth = 8;
-    ctx.stroke(roadPaths.open);
-    ctx.stroke(roadPaths.tunnel);
-    ctx.strokeStyle = T.roadFill;
-    ctx.lineWidth = 4.6;
-    ctx.stroke(roadPaths.open);
-    ctx.strokeStyle = T.roadCenter;
-    ctx.lineWidth = 0.8;
-    ctx.setLineDash([5, 9]);
-    ctx.stroke(roadPaths.open);
-    // Тоннель: подземный участок — пунктир по тёмному коридору
-    ctx.strokeStyle = T.tunnel;
-    ctx.lineWidth = 3;
-    ctx.setLineDash([9, 7]);
-    ctx.stroke(roadPaths.tunnel);
-    // Перекрытые дороги — оранжевый пунктир: оранжевый на карте значит только «перекрыто»
-    ctx.strokeStyle = T.closed;
-    ctx.lineWidth = 3.2;
-    ctx.setLineDash([4, 6]);
-    ctx.stroke(roadPaths.closed);
-    ctx.setLineDash([]);
-    ctx.restore();
-
-    // Подпись тоннеля вдоль оси
-    for (const r of scene.roads) {
-      if (!r.tunnel) continue;
-      const len = Math.hypot(r.b.x - r.a.x, r.b.y - r.a.y);
-      if (len < 60) continue;
-      let ang = Math.atan2(r.b.y - r.a.y, r.b.x - r.a.x);
-      if (ang > Math.PI / 2) ang -= Math.PI;
-      if (ang < -Math.PI / 2) ang += Math.PI;
-      ctx.save();
-      ctx.translate((r.a.x + r.b.x) / 2, (r.a.y + r.b.y) / 2);
-      ctx.rotate(ang);
-      ctx.font = '600 9px "Golos Text", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      haloText(ctx, isCustomMode ? 'тоннель' : 'тоннель МТК', 0, -10, T.terminalText, T.halo);
-      ctx.restore();
-    }
-
-    // --- Подписи терминалов ---
-    ctx.save();
-    ctx.font = '600 12px "Golos Text", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const terminalLabelRects: Rect[] = [];
-    for (const t of scene.terminals) {
-      if (!t.labelAt || !t.name) continue;
-      haloText(ctx, t.name, t.labelAt.x, t.labelAt.y, T.terminalText, T.halo, 3.5);
-      const tw = ctx.measureText(t.name).width;
-      terminalLabelRects.push({ x: t.labelAt.x - tw / 2, y: t.labelAt.y - 7, w: tw, h: 14 });
-    }
-    ctx.restore();
+    const terminalLabelRects = layer.rects;
 
     // --- Маршруты бригады выбранного вызова ---
     for (const selectedTask of tasks.filter(t => t.standId === selectedStandId && t.status !== 'COMPLETED')) {
@@ -668,8 +836,8 @@ export function useCanvasEngine({
       ctx.save();
       ctx.strokeStyle = selectedTask.priority === 'AOG' ? C.aog : C.transit;
       ctx.globalAlpha = 0.85;
-      ctx.lineWidth = 2.5;
-      ctx.setLineDash([7, 5]);
+      ctx.lineWidth = ks(2.5, 3);
+      ctx.setLineDash([ks(7, 8), ks(5, 6)]);
       for (const member of selectedTask.crew) {
         const route = member.waypoints;
         if (!route || route.length < 2) continue;
@@ -701,28 +869,28 @@ export function useCanvasEngine({
       };
       ctx.strokeStyle = routeColor;
       ctx.globalAlpha = 0.22;
-      ctx.lineWidth = 7;
+      ctx.lineWidth = ks(7, 9);
       trace();
       ctx.stroke();
       ctx.globalAlpha = 1;
-      ctx.lineWidth = 2.6;
+      ctx.lineWidth = ks(2.6, 3.2);
       trace();
       ctx.stroke();
       // Бегущие штрихи показывают направление движения
       ctx.strokeStyle = '#ffffff';
       ctx.globalAlpha = 0.8;
-      ctx.lineWidth = 1.4;
-      ctx.setLineDash([4, 12]);
-      ctx.lineDashOffset = dashOffset * 1.2;
+      ctx.lineWidth = ks(1.4, 1.6);
+      ctx.setLineDash([ks(4, 5), ks(12, 14)]);
+      ctx.lineDashOffset = dashOffset * 1.2 * ks(1, 1.2);
       trace();
       ctx.stroke();
       ctx.setLineDash([]);
       const target = pts[pts.length - 1];
       ctx.strokeStyle = routeColor;
       ctx.globalAlpha = 0.65;
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = ks(1.5, 1.8);
       ctx.beginPath();
-      ctx.arc(target.x, target.y, 6 + Math.sin(now / 150) * 2, 0, Math.PI * 2);
+      ctx.arc(target.x, target.y, ks(6, 8) + Math.sin(now / 150) * ks(2, 2.5), 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
@@ -859,7 +1027,7 @@ export function useCanvasEngine({
     // --- Базы: пункты ПТО, ангары, автопарки ---
     // Подписи вне значков раскладываются позже, вместе со счётчиками свободных
     const annotations: { anchor: Rect; text: string; color: string; border: string }[] = [];
-    const facK = Math.max(0.45, md);
+    const facK = facilityScale(scene);
     for (const f of scene.facilities) {
       const r = rectOf(f);
       const hovered = hoveredNodeId === f.id;
@@ -929,7 +1097,10 @@ export function useCanvasEngine({
       for (const [standId, ac] of aircraftRef.current) {
         const st = scene.stands.find(x => x.id === standId);
         if (!st) continue;
-        const spec = aircraftSpec(st.aircraftType, Math.max(0.25, 0.78 * scene.k));
+        const real = scene.marked && st.heading !== undefined;
+        const spec = aircraftSpec(st.aircraftType, real ? SVO_UNITS_PER_M : Math.max(0.25, 0.78 * scene.k));
+        // у борта в масштабе тень, дым и огни соразмерно меньше
+        const u = real ? 0.3 : 1;
         const col = ac.aog ? C.aog : C.transit;
         const elapsed = now - ac.start;
         const f: FlightFrame = ac.phase === 'ARRIVING' ? arrivalFrame(ac.plan, elapsed)
@@ -947,20 +1118,21 @@ export function useCanvasEngine({
             ctx.globalAlpha = 0.4 * (1 - kk);
             ctx.fillStyle = theme === 'dark' ? '#cbd5e1' : '#64748b';
             ctx.beginPath();
-            ctx.arc(f.x - Math.cos(f.heading) * (4 + i * 7 + kk * 12), f.y - Math.sin(f.heading) * (4 + i * 7 + kk * 12), 1.8 + kk * 5, 0, Math.PI * 2);
+            ctx.arc(f.x - Math.cos(f.heading) * (4 + i * 7 + kk * 12) * u, f.y - Math.sin(f.heading) * (4 + i * 7 + kk * 12) * u, (1.8 + kk * 5) * u, 0, Math.PI * 2);
             ctx.fill();
           }
         }
         const lift = f.scale - 1;
         ctx.globalAlpha = 1;
-        if (lift > 0.02) drawAircraft(ctx, spec, f.x + 5 + lift * 14, f.y + 7 + lift * 18, f.heading, 1 + lift * 0.25, { fill: '#000000', stroke: '#000000', alpha: 0.28 * f.alpha / (1 + lift) });
+        if (lift > 0.02) drawAircraft(ctx, spec, f.x + (5 + lift * 14) * u, f.y + (7 + lift * 18) * u, f.heading, 1 + lift * 0.25, { fill: '#000000', stroke: '#000000', alpha: 0.28 * f.alpha / (1 + lift), lineScale: u });
         drawAircraft(ctx, spec, f.x, f.y, f.heading, f.scale, {
           fill: theme === 'dark' ? '#eef2f8' : '#ffffff',
           stroke: theme === 'dark' ? '#6b7c92' : '#334155',
           livery: '#1e3a8a',
           glow: ac.phase === 'PARKED' ? undefined : col,
           alpha: f.alpha,
-          lightsT: now + standId.length * 137
+          lightsT: now + standId.length * 137,
+          lineScale: u
         });
         // кольцо на стоянке сразу после остановки
         if (ac.phase === 'PARKED' && ac.arrived && elapsed < 900) {
@@ -972,11 +1144,117 @@ export function useCanvasEngine({
       }
     };
 
+    const realNow = Date.now();
+    /** Состояние стоянки: самый срочный вызов, недавнее завершение, цвет слоя готовности */
+    const standState = (s: SceneStand) => {
+      const task = tasks
+        .filter(t => (t.status === 'DISPATCHED' || t.status === 'WORKING') && t.standId === s.id)
+        .sort((a, c) => (a.priority === 'AOG' ? 0 : 1) - (c.priority === 'AOG' ? 0 : 1))[0];
+      const recentDone = !task && tasks.some(t => t.status === 'COMPLETED' && t.standId === s.id && (t as any).completedAtMs && realNow - (t as any).completedAtMs < 5000);
+      const stateColor = task
+        ? (task.priority === 'AOG' ? C.aog : task.status === 'WORKING' ? C.working : C.transit)
+        : recentDone ? C.free : null;
+      let coverColor: string | null = null;
+      if (!stateColor && showCoverageLayer) {
+        const cov = standCoverages.find(c => c.stand.id === s.id);
+        if (cov) coverColor = cov.status === 'ok' ? COVERAGE_COLORS.ok : cov.status === 'warning' ? COVERAGE_COLORS.warning : COVERAGE_COLORS.danger;
+      }
+      return { task, stateColor, coverColor };
+    };
+
+    /**
+     * Стоянки настоящего аэродрома: в масштабе, как разметка на перроне.
+     * 'ground' — линия заруливания, стоп-линия, бледный силуэт места, кольцо вызова (под бортами);
+     * 'labels' — номера: у стоянок с вызовом, выбранной и наведённой — всегда и читаемого размера,
+     * у остальных — когда приближение позволяет прочесть.
+     */
+    const drawMarkedStands = (pass: 'ground' | 'labels') => {
+      for (const s of scene.stands) {
+        if (s.heading === undefined) continue;
+        const { task, stateColor, coverColor } = standState(s);
+        const isSelected = selectedStandId === s.id;
+        const isHovered = hoveredNodeId === s.id;
+        const spec = aircraftSpec(s.aircraftType, SVO_UNITS_PER_M);
+        const cos = Math.cos(s.heading), sin = Math.sin(s.heading);
+        const important = !!task || isSelected || isHovered;
+        ctx.save();
+        if (pass === 'ground') {
+          // обычная разметка уже в неподвижном слое; поверх — только стоянки с вызовом, выбранная,
+          // наведённая и окрашенные слоем готовности
+          if (important || coverColor) {
+            drawStandMarking(ctx, s, zs, {
+              lead: stateColor ?? (isSelected ? T.selected : isHovered ? T.standBorderHover : T.standLead),
+              leadWidth: important ? 1.6 : 1,
+              ghostFill: coverColor ? `${coverColor}38` : T.ghostFill,
+              ghostStroke: isSelected ? T.selected : isHovered ? T.standBorderHover : coverColor ?? T.ghostStroke,
+              ghost: !aircraftRef.current.has(s.id)
+            });
+          }
+          // кольцо вызова: пульсирует, у работающей бригады — дуга прогресса работ
+          if (task || isSelected) {
+            const r = spec.span * 0.62 + 1.5 + Math.sin(now / 180) * 0.6;
+            ctx.strokeStyle = isSelected && !task ? T.selected : stateColor!;
+            ctx.globalAlpha = 0.75;
+            ctx.lineWidth = 1.4 / zs;
+            ctx.setLineDash([3 / zs, 3 / zs]);
+            ctx.lineDashOffset = dashOffset / zs;
+            ctx.beginPath();
+            ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            if (task && task.status === 'WORKING') {
+              const ratio = Math.min(1, Math.max(0, (task.elapsedWorkSec || 0) / (task.targetWorkSec || 40)));
+              ctx.globalAlpha = 1;
+              ctx.lineWidth = 2.4 / zs;
+              ctx.lineCap = 'round';
+              ctx.beginPath();
+              ctx.arc(s.x, s.y, r + 2.4 / zs, -Math.PI / 2, -Math.PI / 2 + Math.max(0.05, ratio) * Math.PI * 2);
+              ctx.stroke();
+            }
+          }
+        } else {
+          // номер — за хвостом борта, на линии заруливания
+          const back = spec.length / 2 + 3.2;
+          const lx = s.x - cos * back, ly = s.y - sin * back;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          if (important) {
+            const fs = 10.5 / zs;
+            ctx.font = `700 ${fs}px "JetBrains Mono", monospace`;
+            const tw = ctx.measureText(s.label).width;
+            const bg = stateColor ?? (isSelected ? T.selected : T.badgeBg);
+            ctx.fillStyle = bg;
+            ctx.strokeStyle = stateColor ?? T.standBorderHover;
+            ctx.lineWidth = 1 / zs;
+            ctx.beginPath();
+            ctx.roundRect(lx - tw / 2 - 4 / zs, ly - fs * 0.75, tw + 8 / zs, fs * 1.5, 4 / zs);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = stateColor || isSelected ? T.halo : T.standText;
+            ctx.fillText(s.label, lx, ly + 0.5 / zs);
+          } else if (4.2 * zs >= 6.5) {
+            ctx.font = '700 4.2px "JetBrains Mono", monospace';
+            haloText(ctx, s.label, lx, ly, T.standNum, T.halo, 1.6);
+            if (2.9 * zs >= 14) {
+              ctx.font = '600 2.9px "Golos Text", sans-serif';
+              haloText(ctx, shortAircraft(s.aircraftType), lx, ly + 4.2, T.standSub, T.halo, 1.2);
+            }
+          }
+        }
+        ctx.restore();
+      }
+    };
+
+    if (scene.marked) {
+      drawMarkedStands('ground');
+      // --- Самолёты на земле: на своих местах, поверх разметки ---
+      drawAircraftLayer('ground');
+      drawMarkedStands('labels');
+    } else {
     // --- Самолёты на земле: под плашками стоянок ---
     drawAircraftLayer('ground');
 
     // --- Стоянки ---
-    const realNow = Date.now();
     for (const s of scene.stands) {
       const r = rectOf(s);
       const isSelected = selectedStandId === s.id;
@@ -1065,6 +1343,7 @@ export function useCanvasEngine({
         ctx.fill();
       }
       ctx.restore();
+    }
     }
 
     // --- Самолёты в воздухе: поверх плашек ---
@@ -1412,11 +1691,19 @@ export function useCanvasEngine({
     return null;
   };
 
-  const standAt = (lx: number, ly: number): SceneStand | null =>
-    scene.stands.find(s => Math.abs(lx - s.x) <= s.w / 2 + 2 && Math.abs(ly - s.y) <= s.h / 2 + 2) ?? null;
+  const standAt = (lx: number, ly: number): SceneStand | null => {
+    if (scene.marked) {
+      // разметка мелкая: ближайшая стоянка в радиусе, который на экране не меньше 10 пикселей
+      const reach = Math.max(6, 10 / zoomScale);
+      let best: SceneStand | null = null, bd = reach;
+      for (const s of scene.stands) { const d = Math.hypot(lx - s.x, ly - s.y); if (d <= bd) { bd = d; best = s; } }
+      return best;
+    }
+    return scene.stands.find(s => Math.abs(lx - s.x) <= s.w / 2 + 2 && Math.abs(ly - s.y) <= s.h / 2 + 2) ?? null;
+  };
 
   const facilityAt = (lx: number, ly: number) =>
-    scene.facilities.find(f => Math.abs(lx - f.x) <= (f.w / 2) * Math.max(0.45, markerDensity(scene.k)) + 2 && Math.abs(ly - f.y) <= (f.h / 2) * Math.max(0.45, markerDensity(scene.k)) + 2) ?? null;
+    scene.facilities.find(f => Math.abs(lx - f.x) <= (f.w / 2) * facilityScale(scene) + 2 && Math.abs(ly - f.y) <= (f.h / 2) * facilityScale(scene) + 2) ?? null;
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     const wd = workerDragRef.current;

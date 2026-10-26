@@ -59,6 +59,10 @@ export interface AircraftStyle {
   alpha?: number;
   /** Время, мс: включает бортовые огни (мигающий маяк, красный/зелёный на концах крыла) */
   lightsT?: number;
+  /** Множитель толщины линий и размера огней: у борта в настоящем масштабе они тоньше */
+  lineScale?: number;
+  /** Только силуэт: без ливреи, закрылков, окон и огней (пустое место на стоянке) */
+  plain?: boolean;
 }
 
 /**
@@ -69,6 +73,8 @@ export function drawAircraft(ctx: CanvasRenderingContext2D, spec: AircraftSpec, 
   const L = spec.length, S = spec.span, wf = L * (spec.wide ? 0.125 : 0.105);
   const nose = L / 2, tail = -L / 2;
   const livery = style.livery ?? '#1e3a8a';
+  const u = style.lineScale ?? 1;
+  const plain = !!style.plain;
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(heading);
@@ -76,7 +82,7 @@ export function drawAircraft(ctx: CanvasRenderingContext2D, spec: AircraftSpec, 
   ctx.globalAlpha = style.alpha ?? 1;
   if (style.glow) { ctx.shadowColor = style.glow; ctx.shadowBlur = 9; }
   ctx.lineJoin = 'round';
-  ctx.lineWidth = 0.8;
+  ctx.lineWidth = 0.8 * u;
   ctx.strokeStyle = style.stroke;
 
   const rootLe = nose - L * spec.wingRoot * 0.62;
@@ -94,7 +100,8 @@ export function drawAircraft(ctx: CanvasRenderingContext2D, spec: AircraftSpec, 
     ctx.lineTo(rootTe, sign * wf * 0.4);
     ctx.closePath();
     ctx.fill(); ctx.stroke();
-    ctx.save(); ctx.shadowBlur = 0; ctx.strokeStyle = style.stroke; ctx.globalAlpha *= 0.55; ctx.lineWidth = 0.5;
+    if (plain) return;
+    ctx.save(); ctx.shadowBlur = 0; ctx.strokeStyle = style.stroke; ctx.globalAlpha *= 0.55; ctx.lineWidth = 0.5 * u;
     ctx.beginPath();
     ctx.moveTo(rootTe + (rootLe - rootTe) * 0.45, sign * wf * 0.45);
     ctx.lineTo(tipTe + (tipLe - tipTe) * 0.45, sign * S * 0.47);
@@ -129,6 +136,7 @@ export function drawAircraft(ctx: CanvasRenderingContext2D, spec: AircraftSpec, 
     ctx.strokeStyle = style.stroke; ctx.fillStyle = style.fill;
     ctx.beginPath(); ctx.moveTo(ex - rx * 0.3, ey - sign * ry * 0.4); ctx.lineTo(ex - rx * 0.3, sign * wf * 0.45); ctx.stroke();
     ctx.beginPath(); ctx.ellipse(ex, ey, rx, ry, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    if (plain) return;
     ctx.save(); ctx.shadowBlur = 0;
     ctx.fillStyle = livery;
     ctx.beginPath(); ctx.ellipse(ex + rx * 0.62, ey, rx * 0.32, ry * 0.72, 0, 0, Math.PI * 2); ctx.fill();
@@ -148,6 +156,12 @@ export function drawAircraft(ctx: CanvasRenderingContext2D, spec: AircraftSpec, 
   body.lineTo(nose - L * 0.17, -wf * 0.5);
   body.quadraticCurveTo(nose - L * 0.055, -wf * 0.5, nose, 0);
   body.closePath();
+  if (plain) {
+    ctx.fillStyle = style.fill;
+    ctx.fill(body); ctx.stroke(body);
+    ctx.restore();
+    return;
+  }
   const g = ctx.createLinearGradient(0, -wf / 2, 0, wf / 2);
   g.addColorStop(0, style.stroke); g.addColorStop(0.3, style.fill); g.addColorStop(0.62, style.fill); g.addColorStop(1, style.stroke);
   ctx.fillStyle = g;
@@ -155,11 +169,11 @@ export function drawAircraft(ctx: CanvasRenderingContext2D, spec: AircraftSpec, 
   ctx.shadowBlur = 0;
 
   // ливрея: хвостовой киль вдоль оси и красный кончик, окна кабины, линия иллюминаторов
-  ctx.strokeStyle = livery; ctx.lineWidth = Math.max(0.9, wf * 0.14); ctx.lineCap = 'round';
+  ctx.strokeStyle = livery; ctx.lineWidth = Math.max(0.9 * u, wf * 0.14); ctx.lineCap = 'round';
   ctx.beginPath(); ctx.moveTo(tail + L * 0.02, 0); ctx.lineTo(tail + L * 0.2, 0); ctx.stroke();
-  ctx.strokeStyle = '#d62839'; ctx.lineWidth = Math.max(0.9, wf * 0.14);
+  ctx.strokeStyle = '#d62839'; ctx.lineWidth = Math.max(0.9 * u, wf * 0.14);
   ctx.beginPath(); ctx.moveTo(tail + L * 0.02, 0); ctx.lineTo(tail + L * 0.06, 0); ctx.stroke();
-  ctx.strokeStyle = style.stroke; ctx.globalAlpha *= 0.5; ctx.lineWidth = 0.45; ctx.setLineDash([0.9, 1.3]);
+  ctx.strokeStyle = style.stroke; ctx.globalAlpha *= 0.5; ctx.lineWidth = 0.45 * u; ctx.setLineDash([0.9 * u, 1.3 * u]);
   for (const sg of [-1, 1]) { ctx.beginPath(); ctx.moveTo(nose - L * 0.2, sg * wf * 0.32); ctx.lineTo(tail + L * 0.26, sg * wf * 0.3); ctx.stroke(); }
   ctx.setLineDash([]); ctx.globalAlpha = style.alpha ?? 1;
   ctx.fillStyle = livery;
@@ -169,8 +183,8 @@ export function drawAircraft(ctx: CanvasRenderingContext2D, spec: AircraftSpec, 
   if (style.lightsT !== undefined) {
     const tipX = tipTe - L * 0.012;
     const dot = (px: number, py: number, color: string, r: number) => {
-      ctx.fillStyle = color; ctx.shadowColor = color; ctx.shadowBlur = 7;
-      ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = color; ctx.shadowColor = color; ctx.shadowBlur = 7 * u;
+      ctx.beginPath(); ctx.arc(px, py, r * u, 0, Math.PI * 2); ctx.fill();
     };
     dot(tipX, -S / 2, '#ff3b3b', 1.2);
     dot(tipX, S / 2, '#33ff88', 1.2);

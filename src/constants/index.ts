@@ -25,8 +25,8 @@ export const SVO_MAP_METERS = {
 
 // Шереметьево: модель из OpenStreetMap (терминалы, ВПП, стоянки, дороги, тоннель).
 // Данные создаёт scripts/svo/build.ts, подробности и допущения — в шапке svo/uuee.ts.
-import { SVO_BUILDINGS, SVO_FACILITY_DEFS, SVO_NODE_DEFS, SVO_EDGE_DEFS, SVO_RUNWAY_MID_Y, SVO_STAND_GROUPS, SVO_BASE_POSTS } from './svo/uuee';
-export { SVO_BUILDINGS, SVO_RUNWAY_MID_Y, SVO_STAND_GROUPS, SVO_BASE_POSTS };
+import { SVO_BUILDINGS, SVO_FACILITY_DEFS, SVO_NODE_DEFS, SVO_EDGE_DEFS, SVO_RUNWAY_MID_Y, SVO_STAND_GROUPS, SVO_BASE_POSTS, SVO_APRONS, SVO_TAXIWAYS, SVO_CONTEXT_BUILDINGS, SVO_STAND_GEOMS } from './svo/uuee';
+export { SVO_BUILDINGS, SVO_RUNWAY_MID_Y, SVO_STAND_GROUPS, SVO_BASE_POSTS, SVO_APRONS, SVO_TAXIWAYS, SVO_CONTEXT_BUILDINGS, SVO_STAND_GEOMS };
 export const SVO_FACILITIES = SVO_FACILITY_DEFS;
 export const SVO_NODES = SVO_NODE_DEFS;
 export const SVO_EDGES = SVO_EDGE_DEFS;
