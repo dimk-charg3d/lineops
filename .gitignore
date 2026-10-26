@@ -47,6 +47,8 @@ data/
 server/build/
 docs/presentation_xi/build/png/
 docs/presentation_xi/build/out/
+docs/presentation_xi/build/out_short/
+docs/presentation_xi/build/out_variants/
 
 # R&D Go engine branch
 engine-go/
