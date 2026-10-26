@@ -6,10 +6,11 @@
 import { describe, expect, it } from 'vitest';
 import vko from '../__fixtures__/UUWW.osm.json';
 import led from '../__fixtures__/ULLI.osm.json';
-import { buildAirportModel, shortTerminalName, type AirportModel, type OverpassGeomResponse } from '../airportBuilder';
+import { buildAirportModel, shortAirportName, shortTerminalName, type AirportModel, type OverpassGeomResponse } from '../airportBuilder';
 import { buildCustomScene } from '../mapScene';
 import { exportAirfieldJson, parseAirfieldJson } from '../airfieldLayout';
 import { buildAirportGeomQuery, importAirport, resolveAirportCode, type FetchLike } from '../osmImport';
+import { spawnAirfieldShift } from '../shiftSpawner';
 
 const VKO = buildAirportModel(vko as unknown as OverpassGeomResponse, 'VKO');
 const LED = buildAirportModel(led as unknown as OverpassGeomResponse, 'LED');
@@ -73,6 +74,24 @@ function checkModel(name: string, model: AirportModel) {
     }
   });
 
+  it(`${name}: борта соседних мест не стоят друг на друге`, () => {
+    // «71A» внутри широкой «71», запасная линия разметки рядом с номером — одно место, а не два
+    for (const a of stands) for (const b of stands) {
+      if (a.id < b.id) expect(Math.hypot((a.x - b.x) * 40, (a.y - b.y) * 28), `${a.label} и ${b.label}`).toBeGreaterThan(20);
+    }
+  });
+
+  it(`${name}: ВПП на карте до торцов и в настоящую ширину, в схеме — в пределах кадра`, () => {
+    const scene = buildCustomScene(model.elements, model.connections, model.decor);
+    for (const e of model.elements.filter(x => x.kind === 'RUNWAY')) {
+      const full = model.decor.runways![e.id];
+      const len = (a: P, b: P) => Math.hypot((a.x - b.x) * 40, (a.y - b.y) * 28);
+      expect(len(full.a, full.b), e.label).toBeGreaterThanOrEqual(len(e.points![0], e.points![1]) - 1);
+      const r = scene.runways.find(x => x.id === e.id)!;
+      expect(r.width).toBeCloseTo(full.width / 4, 5);
+    }
+  });
+
   it(`${name}: карта рисуется как Шереметьево — разметкой, с перронами и рулёжками`, () => {
     const scene = buildCustomScene(model.elements, model.connections, model.decor);
     expect(scene.marked).toBe(true);
@@ -127,6 +146,19 @@ describe('аэропорт из OSM: Внуково (UUWW)', () => {
     expect(buildCustomScene(LED.elements, LED.connections, VKO.decor).marked).toBe(false);
   });
 
+  it('техники на постах стоят на стоянках этого аэропорта, а не на постах Шереметьево', () => {
+    // у баз одинаковые id («PTO_1»): посты Шереметьево ставили техника посреди чужой карты
+    const workers = spawnAirfieldShift({ b1Count: 12, b2Count: 6, catACount: 6, vehiclesCount: 6, customElements: VKO.elements, customConnections: VKO.connections, isCustomMode: true });
+    const byId = new Map(VKO.elements.map(e => [e.id, e]));
+    const posted = workers.filter(w => w.dutyStandId);
+    expect(posted.length).toBeGreaterThan(0);
+    for (const w of posted) {
+      const st = byId.get(w.dutyStandId!);
+      expect(st?.kind, w.dutyStandId!).toBe('STAND');
+      expect([w.x, w.y]).toEqual([st!.x, st!.y]);
+    }
+  });
+
   it('сдвинутая в редакторе стоянка уносит свою разметку', () => {
     const s = VKO.elements.find(e => e.kind === 'STAND')!;
     const moved = VKO.elements.map(e => (e.id === s.id ? { ...e, x: e.x + 2, y: e.y + 1 } : e));
@@ -139,6 +171,11 @@ describe('аэропорт из OSM: Внуково (UUWW)', () => {
 
 describe('аэропорт из OSM: Пулково (ULLI)', () => {
   checkModel('Пулково', LED);
+
+  it('перроны по разные стороны ВПП — у каждого своя база ПТО и автопарк', () => {
+    expect(LED.elements.filter(e => e.kind === 'DUTY_STATION').map(e => e.label)).toEqual(['ПТО-1', 'ПТО-2']);
+    expect(LED.elements.filter(e => e.kind === 'PARKING').length).toBe(2);
+  });
 
   it('стоянки из тупиков рулёжек на перроне пронумерованы М1, М2…', () => {
     const auto = LED.elements.filter(e => e.kind === 'STAND' && /^М\d+$/.test(e.label));
@@ -178,6 +215,13 @@ describe('аэропорт по коду или названию', () => {
   it('аэродром без разметки — понятная ошибка, а не пустая карта', async () => {
     const fetchImpl: FetchLike = async () => ({ ok: true, status: 200, json: async () => ({ elements: [{ type: 'relation', id: 1, tags: { aeroway: 'aerodrome' } }] }) });
     await expect(importAirport('XXXX', { fetchImpl, pauseMs: 0 })).rejects.toThrow(/не найден|не размечены/);
+  });
+
+  it('короткое название аэропорта для шапки', () => {
+    expect(shortAirportName('Международный аэропорт «Кольцово» имени Акинфия Демидова')).toBe('Кольцово');
+    expect(shortAirportName('Аэропорт Внуково')).toBe('Внуково');
+    expect(shortAirportName('Международный аэропорт Сочи имени В. И. Севастьянова')).toBe('Сочи');
+    expect(shortAirportName('UUEE')).toBe('UUEE');
   });
 
   it('короткие подписи терминалов', () => {
