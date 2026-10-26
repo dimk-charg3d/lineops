@@ -114,13 +114,17 @@ const NUMBER_WORDS: Record<string, number> = {
   сто: 100, двести: 200
 };
 
-/** Совпадает ли ключ из речи («101», «b12», «b104») с идентификатором или меткой стоянки («STAND_101», «St-101», «B12») */
+/** Кириллица, похожая на латиницу: Web Speech пишет «А27», а на карте аэропорта из OSM стоянка «A27» */
+const HOMOGLYPH: Record<string, string> = { а: 'a', в: 'b', е: 'e', к: 'k', м: 'm', н: 'h', о: 'o', р: 'p', с: 'c', т: 't', х: 'x' };
+const latinLook = (s: string) => s.replace(/[авекмнорстх]/g, ch => HOMOGLYPH[ch]);
+
+/** Совпадает ли ключ из речи («101», «b12», «b104», «а27») с идентификатором или меткой стоянки («STAND_101», «St-101», «B12», «A27») */
 export function standMatches(key: string, stand: { id: string; label?: string }): boolean {
-  const k = key.toLowerCase().replace(/[^a-zа-я0-9]/g, '');
+  const k = latinLook(key.toLowerCase().replace(/[^a-zа-я0-9]/g, ''));
   if (!k) return false;
   const kWithoutLetter = k.replace(/^[bcdef]/, '');
   return [stand.id, stand.label ?? ''].some(v => {
-    const n = v.toLowerCase().replace(/[^a-zа-я0-9]/g, '');
+    const n = latinLook(v.toLowerCase().replace(/[^a-zа-я0-9]/g, ''));
     const cleanN = n.replace(/^(stand|st)[_-]?/, '');
     return n === k || cleanN === k || (kWithoutLetter.length > 0 && cleanN === kWithoutLetter);
   });
@@ -421,6 +425,33 @@ export function normalizeSpeech(raw: string): string {
     .replace(/движ[ое]к/gi, 'двигатель');
 }
 
+/** Как называют букву стоянки вслух и как её пишет распознавание */
+const LETTER_SOUNDS: Record<string, string> = {
+  a: 'а|a|эй', b: 'б|бэ|бе|b|би|в|вэ', c: 'с|си|цэ|це|c', d: 'д|дэ|де|ди|d', e: 'е|э|e', f: 'ф|эф|f',
+  g: 'г|гэ|джи|g', h: 'н|эн|h|аш|эйч', k: 'к|ка|k', l: 'л|эль|l', m: 'м|эм|m', p: 'п|пэ|p', t: 'т|тэ|t'
+};
+/** Одна буква — она же предлог или союз: «а 27», «в 34», «к 12» — номер с буквой, только если номера без буквы на карте нет */
+const LETTER_WORDS = new Set(['а', 'в', 'с', 'к', 'и', 'о', 'у']);
+
+/**
+ * Номера стоянок с буквой на аэропорте из OSM: «а 27», «эм 12», «б3» → «a27», «м12», «b3» — ровно как на карте.
+ * Работает только по стоянкам карты: у Шереметьево номера без букв, там ничего не меняется
+ */
+function spellStandLetters(text: string, known: string[]): string {
+  const plain = new Set(known.filter(s => /^\d+$/.test(s)));
+  let out = text;
+  for (const label of known) {
+    const m = label.match(/^([a-zа-я])-?(\d{1,4})$/i);
+    if (!m) continue;
+    const letter = m[1].toLowerCase(), num = m[2];
+    const sounds = LETTER_SOUNDS[latinLook(letter)] ?? letter;
+    const re = new RegExp(`(?<![а-яa-z\\d])(${sounds})(\\s*-?\\s*)${num}(?!\\d)`, 'gi');
+    out = out.replace(re, (all, said: string, gap: string) =>
+      (/^\s+$/.test(gap) && LETTER_WORDS.has(said.toLowerCase()) && plain.has(num) ? all : label.toLowerCase()));
+  }
+  return out;
+}
+
 // ---------- ближайшая существующая стоянка ----------
 const standCore = (s: string) => s.toLowerCase().replace(/[^a-zа-я0-9]/g, '').replace(/^(stand|st)/, '');
 
@@ -532,7 +563,7 @@ function nearestKnownStand(standId: string, known: string[]): string {
 export function parseVoiceCommandOffline(text: string, knownStandIds: string[] = [], context?: VoiceContext): VoiceAction {
   const raw = text.trim();
   // Web Speech иногда ставит точку или запятую в конце: «Отмена.» не должно отличаться от «отмена»
-  const said = normalizeSpeech(raw).replace(/^[\s.,!?;:]+|[\s.,!?;:]+$/g, '');
+  const said = spellStandLetters(normalizeSpeech(raw), knownStandIds).replace(/^[\s.,!?;:]+|[\s.,!?;:]+$/g, '');
 
   if (!said) {
     return { type: 'UNKNOWN', rawText: raw, reason: 'Пустая голосовая команда' };

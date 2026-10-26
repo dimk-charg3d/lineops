@@ -253,3 +253,36 @@ describe('Voice Command Parser: числа словами, нечёткие ст
     expect(pickBestTranscript(['бла бла', 'погода ясно'], labels)).toBe('погода ясно');
   });
 });
+
+describe('Voice Command Parser: аэропорт из OSM — номера с буквой (A27, B3, М12)', () => {
+  // Метки как у Внуково из airportBuilder: латиница от терминала, кириллическая «М» у безымянных мест
+  const labels = ['A27', 'A31', 'B1', 'B3', 'М12', 'М40', '34', '91'];
+  const stand = (text: string) => {
+    const a = parseVoiceCommandOffline(text, labels);
+    return a.type === 'CREATE_TASK' ? labels.find(l => standMatches(a.standId, { id: l })) : a.type;
+  };
+
+  it('буква кириллицей, как пишет распознавание: «А27» — это стоянка A27', () => {
+    expect(stand('А27 течь масла')).toBe('A27');
+    expect(standMatches('А27', { id: 'UUWW_A27', label: 'A27' })).toBe(true);
+  });
+
+  it('буква отдельно и названием: «а 27», «эй 27», «эм двенадцать», «бэ три»', () => {
+    expect(stand('а 27 течь масла')).toBe('A27');
+    expect(stand('эй двадцать семь течь масла')).toBe('A27');
+    expect(stand('эм двенадцать замена колеса')).toBe('М12');
+    expect(stand('бэ три не горит лампа')).toBe('B3');
+  });
+
+  it('предлог не становится буквой, если такой номер без буквы есть: «в 34» — это 34', () => {
+    expect(stand('в 34 замена колеса')).toBe('34');
+    expect(stand('на 91 замена колеса')).toBe('91');
+  });
+
+  it('отмена и пакет по номерам с буквой', () => {
+    const c = parseVoiceCommandOffline('отмена а 27', labels);
+    expect(c.type === 'CANCEL_TASKS' && c.standIds.map(id => labels.find(l => standMatches(id, { id: l })))).toEqual(['A27']);
+    const b = parseVoiceCommandOffline('эм сорок и а тридцать один замена колеса', labels);
+    expect(b.type === 'BATCH_CREATE_TASKS' && b.tasks.map(t => labels.find(l => standMatches(t.standId, { id: l })))).toEqual(['М40', 'A31']);
+  });
+});
