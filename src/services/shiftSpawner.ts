@@ -143,8 +143,16 @@ export function spawnAirfieldShift(config: ShiftSpawnerConfig): Worker[] {
     return safeBases[roleIdx % safeBases.length];
   };
 
-  /** Посты дежурства на стоянках у баз Шереметьево: ближайшие к базе стоянки */
-  const BASE_POSTS = SVO_BASE_POSTS;
+  /**
+   * Посты дежурства: шесть ближайших к базе стоянок. У Шереметьево они посчитаны при сборке,
+   * у своего полигона — здесь: id баз совпадают («PTO_1»), и посты SVO увели бы техника
+   * на стоянку Шереметьево посреди чужой карты
+   */
+  const standIds = new Set(standsList.map(s => s.id));
+  const postsOf = (base: Facility): string[] => !isCustomMode && SVO_BASE_POSTS[base.id]?.every(id => standIds.has(id))
+    ? SVO_BASE_POSTS[base.id]
+    : [...standsList].sort((a, b) => Math.hypot((a.x - base.x) * 40, (a.y - base.y) * 28) - Math.hypot((b.x - base.x) * 40, (b.y - base.y) * 28))
+      .slice(0, 6).map(s => s.id);
 
   let stationIdx = 0;
   let patrolIdx = 0;
@@ -175,7 +183,7 @@ export function spawnAirfieldShift(config: ShiftSpawnerConfig): Worker[] {
     const baseObj = getBaseForRole(catCode, catCode === 'A' ? num : roleIdx);
 
     // Стационарные техники частично выставляются на дежурные стоянки у терминалов
-    const posts = BASE_POSTS[baseObj.id] || [];
+    const posts = postsOf(baseObj);
     let dutyStandId: string | undefined = undefined;
     if (!isPatrol) {
       const atBase = (stationPerBase[baseObj.id] = (stationPerBase[baseObj.id] || 0) + 1);
@@ -184,7 +192,7 @@ export function spawnAirfieldShift(config: ShiftSpawnerConfig): Worker[] {
       }
     }
 
-    const dutyStand = dutyStandId ? SVO_STANDS.find(s => s.id === dutyStandId) : undefined;
+    const dutyStand = dutyStandId ? standsList.find(s => s.id === dutyStandId) : undefined;
     const initX = dutyStand ? dutyStand.x : baseObj.x;
     const initY = dutyStand ? dutyStand.y : baseObj.y;
 

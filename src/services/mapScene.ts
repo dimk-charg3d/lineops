@@ -366,7 +366,10 @@ function buildMarkedCustomScene(elements: AirportElement[], connections: Airport
         labelAt: e.label ? (outline ? { x: outline.reduce((sum, q) => sum + q.x, 0) / outline.length, y: outline.reduce((sum, q) => sum + q.y, 0) / outline.length } : p) : null
       });
     } else if (e.kind === 'RUNWAY' && e.points && e.points.length >= 2) {
-      runways.push({ id: e.id, name: e.label, a: toLogical(e.points[0]), b: toLogical(e.points[e.points.length - 1]), width: 15 });
+      // полоса до настоящих торцов и в настоящую ширину; в схеме она обрезана краем кадра
+      const full = decor.runways?.[e.id];
+      if (full) runways.push({ id: e.id, name: e.label, a: toLogical(full.a), b: toLogical(full.b), width: full.width * SVO_UNITS_PER_M });
+      else runways.push({ id: e.id, name: e.label, a: toLogical(e.points[0]), b: toLogical(e.points[e.points.length - 1]), width: 15 });
     }
   }
 

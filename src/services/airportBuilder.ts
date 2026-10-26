@@ -51,6 +51,11 @@ export interface AirfieldDecor {
   taxiways: P[][];
   context: P[][];
   stands: Record<string, DecorStand>;
+  /**
+   * ВПП целиком, с настоящей шириной (м), по id элемента RUNWAY: в схеме полоса обрезана краем кадра
+   * (точки схемы в пределах 0..100), а на карте видна до торцов, как у Шереметьево
+   */
+  runways?: Record<string, { a: P; b: P; width: number }>;
 }
 
 export type CheckLevel = 'ok' | 'warn' | 'error';
@@ -243,6 +248,14 @@ export function shortTerminalName(name: string): string {
   return s.length > 26 ? `${s.slice(0, 25)}…` : s;
 }
 
+/** «Международный аэропорт «Кольцово» имени Акинфия Демидова» → «Кольцово»: название встаёт в шапку */
+export function shortAirportName(name: string): string {
+  const s = name.replace(/\s+/g, ' ').trim();
+  const quoted = s.match(/[«"]([^»"]{2,30})[»"]/);
+  if (quoted) return quoted[1];
+  return s.replace(/^(?:международный\s+)?аэропорт\s+/i, '').replace(/\s+(?:имени|им\.)\s.*$/i, '').trim() || s;
+}
+
 /**
  * Модель аэропорта из выгрузки Overpass (`out geom`). Бросает ошибку, только если
  * строить не из чего (нет стоянок или дорог совсем); всё остальное — пункты отчёта.
@@ -254,7 +267,7 @@ export function buildAirportModel(osm: OverpassGeomResponse, code = ''): Airport
   const at = aerodrome?.tags ?? {};
   const icao = at.icao || (code.length === 4 ? code : '');
   const iata = at.iata || (code.length === 3 ? code : '');
-  const name = (at['name:ru'] || at.name || at['name:en'] || icao || iata || code).replace(/^Аэропорт\s+/, '');
+  const name = shortAirportName(at['name:ru'] || at.name || at['name:en'] || icao || iata || code);
 
   // Проекция: метры от центра всех линий аэродрома
   let lat0 = 0, lon0 = 0, nGeo = 0;
@@ -280,6 +293,16 @@ export function buildAirportModel(osm: OverpassGeomResponse, code = ''): Airport
     return { ref: String(tag(w, 'ref') ?? ''), a: g[0], b: g[g.length - 1], width: Number(tag(w, 'width')) || 60 };
   }).filter(r => r.a && r.b && dist(r.a, r.b) > 300);
   const nearRunway = (a: P, b: P) => runways.some(r => segSegDist(a, b, r.a, r.b) < r.width / 2 + RUNWAY_CLEAR);
+  /**
+   * Дорога пересекает полосу или идёт вдоль неё. За торцом можно: периметровая дорога огибает ВПП
+   * у торца, и только по ней перроны по разные стороны полосы связаны (Сочи)
+   */
+  const acrossRunway = (a: P, b: P) => runways.some(r => {
+    const L = dist(r.a, r.b), cut = Math.min(L / 2 - 1, r.width / 2 + RUNWAY_CLEAR);
+    const ux = (r.b.x - r.a.x) / L, uy = (r.b.y - r.a.y) / L;
+    const ra = { x: r.a.x + ux * cut, y: r.a.y + uy * cut }, rb = { x: r.b.x - ux * cut, y: r.b.y - uy * cut };
+    return segSegDist(a, b, ra, rb) < r.width / 2 + RUNWAY_CLEAR;
+  });
 
   const twRaw = ways.filter(w => tag(w, 'aeroway') === 'taxiway' || tag(w, 'aeroway') === 'taxilane').map(w => geomOf(w)).filter(g => g.length >= 2);
   const twKey = (p: P) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
@@ -430,14 +453,32 @@ export function buildAirportModel(osm: OverpassGeomResponse, code = ''): Airport
     all.push({ ref, nose: s.nose, lead: s.lead, synthetic: s.synthetic, heading: Math.atan2(s.nose.y - from.y, s.nose.x - from.x), center: s.nose, wide: false, aircraftType: '', id: '' });
   }
   const refNum = (r: string) => Number(r.replace(/\D/g, '')) || 0;
-  // места с номером из OSM первыми: безымянная линия рядом с ними — запасная разметка, а не новое место
   const isAuto = (r: string) => /^М\d+$/.test(r);
-  all.sort((a, b) => Number(isAuto(a.ref)) - Number(isAuto(b.ref)) || refNum(a.ref) - refNum(b.ref) || a.ref.localeCompare(b.ref));
+  // Кто важнее, когда места накладываются: линия с номером, затем вариант с буквой («71A» внутри
+  // широкой «71» — MARS), затем номер от гейта без линии, последним — безымянная линия
+  const rank = (s: Stand) => (isAuto(s.ref) ? 3 : s.synthetic ? 2 : /\d[A-Z]$/.test(s.ref) ? 1 : 0);
+  all.sort((a, b) => rank(a) - rank(b) || refNum(a.ref) - refNum(b.ref) || a.ref.localeCompare(b.ref));
   const centerAt = (s: Stand, half: number) => ({ x: s.nose.x - Math.cos(s.heading) * half, y: s.nose.y - Math.sin(s.heading) * half });
+  /**
+   * Борта двух мест накладываются: прямоугольники узкого борта (A320: 38 × 36 м, крылья с допуском —
+   * соседние места бывают теснее размаха) пересекаются. Тогда это одно место с запасной разметкой,
+   * а не два: на карте два силуэта внахлёст, и вызов на «второе» место некуда поставить
+   */
+  const OVER_L = HALF_NARROW, OVER_W = 15;
+  const overlaps = (a: Stand, b: Stand) => {
+    const ca = centerAt(a, HALF_NARROW), cb = centerAt(b, HALF_NARROW);
+    if (dist(ca, cb) > 2 * Math.hypot(OVER_L, OVER_W)) return false;
+    const axes = [a.heading, a.heading + Math.PI / 2, b.heading, b.heading + Math.PI / 2].map(t => ({ x: Math.cos(t), y: Math.sin(t) }));
+    const half = (s: Stand, ax: P) => OVER_L * Math.abs(Math.cos(s.heading) * ax.x + Math.sin(s.heading) * ax.y)
+      + OVER_W * Math.abs(-Math.sin(s.heading) * ax.x + Math.cos(s.heading) * ax.y);
+    return axes.every(ax => Math.abs((cb.x - ca.x) * ax.x + (cb.y - ca.y) * ax.y) < half(a, ax) + half(b, ax));
+  };
   const deduped: Stand[] = [];
   for (const s of all) {
     const c = centerAt(s, HALF_NARROW);
-    if (deduped.some(k => dist(k.nose, s.nose) < 12 || ((k.synthetic || s.synthetic) && dist(centerAt(k, HALF_NARROW), c) < MIN_PITCH))) continue;
+    // два номера из OSM без буквы — два места, даже тесных (веер у пирса, места под региональные борта)
+    if (deduped.some(k => dist(k.nose, s.nose) < 12 || ((rank(k) || rank(s)) && overlaps(k, s))
+      || ((k.synthetic || s.synthetic) && dist(centerAt(k, HALF_NARROW), c) < MIN_PITCH))) continue;
     deduped.push(s);
   }
   for (const s of deduped) {
@@ -511,24 +552,30 @@ export function buildAirportModel(osm: OverpassGeomResponse, code = ''): Airport
   const airside = (p: P) => nearApron(p, 110) || framed.some(s => dist(s.center, p) < 260) || hangars.some(h => distToPoly(p, h.ring) < 200);
   let droppedRunway = 0, droppedSolid = 0;
 
-  const addLines = (lines: Array<{ g: P[]; tunnel: boolean; covered: boolean }>, checkRunway: boolean) => {
-    for (const { g, tunnel, covered } of lines) {
+  const addLines = (lines: Array<{ g: P[]; tunnel: boolean; covered: boolean; closed?: boolean }>, checkRunway: boolean) => {
+    for (const { g, tunnel, covered, closed } of lines) {
       for (let i = 1; i < g.length; i++) {
         const a = g[i - 1], b = g[i];
         if (!inFrame(a) || !inFrame(b)) continue;
-        if (!tunnel && (!airside(a) || !airside(b))) continue;
-        if (checkRunway && !tunnel && nearRunway(a, b)) { droppedRunway++; continue; }
+        if (!tunnel && !closed && (!airside(a) || !airside(b))) continue;
+        if (checkRunway && !tunnel && acrossRunway(a, b)) { droppedRunway++; continue; }
         if (!tunnel && !covered && solids.some(s => segThroughPoly(a, b, s))) { droppedSolid++; continue; }
         link(addPoint(a), addPoint(b), dist(a, b), tunnel);
       }
     }
   };
-  const isRoad = (t: Record<string, string>) => t.highway === 'service' && t.service !== 'parking_aisle' && t.service !== 'driveway' && t.access !== 'no';
+  // Дороги лётного поля в OSM обычно закрыты для посторонних (access=no / private): в Сочи так размечены
+  // и проезды вдоль стоянок, и периметровая дорога вокруг торцов ВПП — по ней перроны и связаны.
+  // Закрытая дорога берётся и вдали от перрона; открытая — только у перронов, это может быть привокзальная площадь.
+  // Проезды (driveway) тоже: в Сочи так размечены и полосы вдоль стоянок, и периметровая дорога
+  const isRoad = (t: Record<string, string>) => t.highway === 'service' && t.service !== 'parking_aisle';
+  const isClosed = (t: Record<string, string>) => t.access === 'no' || t.access === 'private';
   // дороги под навесом и зданиями (covered) не берём: на схеме они шли бы сквозь терминал
   const roadLines = ways.filter(w => w.tags && isRoad(w.tags) && w.tags.covered !== 'yes').map(w => ({
     g: geomOf(w),
     tunnel: w.tags!.tunnel === 'yes' || Number(w.tags!.layer) < 0,
-    covered: w.tags!.covered === 'yes'
+    covered: w.tags!.covered === 'yes',
+    closed: isClosed(w.tags!)
   }));
   addLines(roadLines, true);
 
@@ -654,36 +701,53 @@ export function buildAirportModel(osm: OverpassGeomResponse, code = ''): Airport
   const placed = framed.filter(s => standKey.has(s.id));
   if (placed.length === 0) throw new Error(`У ${name} ни одна стоянка не подключается к дорогам — схему не из чего строить.`);
 
-  // ── базы: ПТО и автопарк в «медиане» стоянок, у большого перрона — по половинам ──
+  // ── базы: ПТО и автопарк в «медиане» стоянок, у большого перрона — по частям ──
   const roadKeys = () => [...adj.keys()].filter(k => !/^[SF]:/.test(k));
-  const xsP = placed.map(s => s.center.x), ysP = placed.map(s => s.center.y);
-  const spread = Math.max(Math.max(...xsP) - Math.min(...xsP), Math.max(...ysP) - Math.min(...ysP));
+  const fromStand = new Map(placed.map(s => [s, dijkstra(adj, standKey.get(s.id)!).d]));
+  /** Путь на машине между стоянками, м */
+  const road = (a: Stand, b: Stand) => fromStand.get(a)!.get(standKey.get(b.id)!) ?? Infinity;
   let groups: Stand[][] = [placed];
-  if (spread > 1800 && placed.length >= 20) {
-    // две половины перрона: k-средних на 2 группы, старт с крайних стоянок
-    let ca = placed[0].center, cb = placed[0].center, far = 0;
-    for (const s of placed) for (const o of placed) { const d = dist(s.center, o.center); if (d > far) { far = d; ca = s.center; cb = o.center; } }
-    for (let it = 0; it < 8; it++) {
-      const A = placed.filter(s => dist(s.center, ca) <= dist(s.center, cb)), B = placed.filter(s => dist(s.center, ca) > dist(s.center, cb));
+  let ma = placed[0], mb = placed[0], far = 0;
+  for (const s of placed) for (const o of placed) { const d = road(s, o); if (d > far && d < Infinity) { far = d; ma = s; mb = o; } }
+  if (far > 2500 && placed.length >= 20) {
+    // две части перрона — по пути на машине (2-медоиды), а не по прямой: перроны по разные стороны ВПП,
+    // связанные только периметром, получают каждый свою базу, как север и юг Шереметьево
+    const medoid = (g: Stand[]) => {
+      let best = g[0], bestSum = Infinity;
+      for (const s of g) { const sum = g.reduce((t, o) => t + road(s, o), 0); if (sum < bestSum) { bestSum = sum; best = s; } }
+      return best;
+    };
+    for (let it = 0; it < 10; it++) {
+      const A = placed.filter(s => road(s, ma) <= road(s, mb)), B = placed.filter(s => road(s, ma) > road(s, mb));
       if (!A.length || !B.length) break;
-      ca = centroid(A.map(s => s.center)); cb = centroid(B.map(s => s.center));
-      groups = [A, B];
+      groups = A.length >= B.length ? [A, B] : [B, A];
+      const na = medoid(A), nb = medoid(B);
+      if (na === ma && nb === mb) break;
+      ma = na; mb = nb;
     }
   }
   const medianSpot = (own: Stand[], avoid: P[]): string | null => {
     const sums = new Map<string, number>();
-    for (const s of own) for (const [k, v] of dijkstra(adj, standKey.get(s.id)!).d) sums.set(k, (sums.get(k) ?? 0) + v);
-    let best: string | null = null;
-    for (const clear of [BASE_CLEAR, 60, 25]) {
+    for (const s of own) for (const [k, v] of fromStand.get(s)!) sums.set(k, (sums.get(k) ?? 0) + v);
+    // лучшее место при каждом отступе от бортов; просторное место берётся, если путь к стоянкам
+    // не дольше чем на 15 %: у одного длинного ряда стоянок оно иначе уехало бы на край ряда
+    const bestAt = (clear: number) => {
+      let best: string | null = null;
       for (const k of roadKeys()) {
         const p = vpos.get(k)!;
         if (!sums.has(k) || placed.some(s => dist(s.center, p) < clear) || avoid.some(a => dist(a, p) < 160)) continue;
         if (solids.some(sp => inPoly(p, sp))) continue;
         if (!best || sums.get(k)! < sums.get(best)!) best = k;
       }
-      if (best) return best;
+      return best;
+    };
+    const tight = bestAt(25);
+    if (!tight) return null;
+    for (const clear of [BASE_CLEAR, 60]) {
+      const k = bestAt(clear);
+      if (k && sums.get(k)! <= sums.get(tight)! * 1.15) return k;
     }
-    return null;
+    return tight;
   };
   type Fac = { id: string; label: string; kind: 'DUTY_STATION' | 'PARKING' | 'HANGAR'; p: P; key: string };
   const facilities: Fac[] = [];
@@ -699,12 +763,14 @@ export function buildAirportModel(osm: OverpassGeomResponse, code = ''): Airport
     if (park) addFac(`PARKING_${i + 1}`, `Автопарк${n}`, 'PARKING', park);
   });
   if (!facilities.some(f => f.kind === 'DUTY_STATION')) throw new Error(`У ${name} не нашлось места для базы смены на дорогах перрона.`);
-  // ангарная база — у самого большого ангара рядом с сетью
-  const bigHangar = [...hangars].filter(h => inFrame(centroid(h.ring))).sort((a, b) => area(b.ring) - area(a.ring))[0];
-  if (bigHangar) {
-    const c = centroid(bigHangar.ring);
-    const a = attach(c, 500, [bigHangar.ring]);
-    if (a) { const fk = 'F:HANGAR_1'; vpos.set(fk, c); link(fk, a.key, Math.max(1, a.d)); facilities.push({ id: 'HANGAR_1', label: 'Ангар', kind: 'HANGAR', p: c, key: fk }); }
+  // ангарная база — у самого большого ангара, к которому есть съезд с сети (ангар за ВПП не подходит)
+  for (const h of [...hangars].filter(x => inFrame(centroid(x.ring))).sort((a, b) => area(b.ring) - area(a.ring))) {
+    const c = centroid(h.ring);
+    const a = attach(c, 400, [h.ring]);
+    if (!a) continue;
+    const fk = 'F:HANGAR_1'; vpos.set(fk, c); link(fk, a.key, Math.max(1, a.d));
+    facilities.push({ id: 'HANGAR_1', label: 'Ангар', kind: 'HANGAR', p: c, key: fk });
+    break;
   }
 
   // ── чистка: остаются только проезды, по которым идёт хоть один кратчайший путь ──
@@ -804,11 +870,14 @@ export function buildAirportModel(osm: OverpassGeomResponse, code = ''): Airport
   });
   // ВПП длиннее кадра обрезается его краем: схема хранит точки в пределах 0..100, иначе полоса повернулась бы
   let rwN = 0;
+  const decorRunways: Record<string, { a: P; b: P; width: number }> = {};
   for (const r of runways) {
     const cut = clipSegment(uPt(r.a), uPt(r.b), 0, 100);
     if (!cut || dist(cut[0], cut[1]) < 3) continue;
     const pts = cut.map(p => ({ x: r2(p.x), y: r2(p.y) }));
-    elements.push({ id: `RWY_${++rwN}`, kind: 'RUNWAY', label: r.ref ? r.ref : 'ВПП', ...bbox(pts), points: pts });
+    const id = `RWY_${++rwN}`;
+    elements.push({ id, kind: 'RUNWAY', label: r.ref ? r.ref : 'ВПП', ...bbox(pts), points: pts });
+    decorRunways[id] = { a: uPt(r.a), b: uPt(r.b), width: Math.max(30, Math.min(80, r.width)) };
   }
 
   const decor: AirfieldDecor = {
@@ -816,7 +885,8 @@ export function buildAirportModel(osm: OverpassGeomResponse, code = ''): Airport
     aprons: aprons.filter(a => near(a, 200)).map(a => uPoly(a, 1)),
     taxiways: taxiways.filter(t => near(t, 200)).map(t => t.map(uPt)),
     context: others.filter(o => near(o, 100)).map(o => uPoly(o, 1)),
-    stands: decorStands
+    stands: decorStands,
+    runways: decorRunways
   };
 
   // ── проверки ───────────────────────────────────────────────────────────────
@@ -826,7 +896,7 @@ export function buildAirportModel(osm: OverpassGeomResponse, code = ''): Airport
   for (const c of connections) {
     if (c.kind === 'TUNNEL') continue;
     const a = pos.get(c.from!)!, b = pos.get(c.to!)!;
-    if (!taxiwayRouting && nearRunway(a, b)) throughRunway++;
+    if (!taxiwayRouting && acrossRunway(a, b)) throughRunway++;
     const own = (q: P) => solids.filter(sp => distToPoly(q, sp) < 25);
     const mine = [...(/^WP_/.test(c.from!) ? [] : own(a)), ...(/^WP_/.test(c.to!) ? [] : own(b))];
     if (solids.some(s => !mine.includes(s) && segThroughPoly(a, b, s))) throughBuilding++;
