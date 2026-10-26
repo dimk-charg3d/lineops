@@ -142,13 +142,17 @@ function ringsFrom(ways: P[][]): P[][] {
 interface OutNode { id: string; label: string; x: number; y: number; type: 'STAND' | 'WAYPOINT'; aircraftType?: string }
 interface OutEdge { from: string; to: string; type: 'ROAD' | 'TUNNEL'; distance: number }
 
-/** Борта по терминалам: узкофюзеляжные и широкофюзеляжные (для стоянок, где хватает места) */
+/**
+ * Борта по терминалам: узкофюзеляжные и широкофюзеляжные (для стоянок, где хватает места).
+ * Только типы, которые «Аэрофлот Техникс» обслуживает в SVO (вакансии hh.ru, 2025); МС-21
+ * не ставим: первые 18 бортов «Аэрофлот» получит в 2027–2028 годах (AK&M, 18.09.2026).
+ */
 const FLEET: Record<string, { narrow: string[]; wide: string[] }> = {
   B: { narrow: ['Airbus A320-200', 'Airbus A321-200', 'Superjet 100', 'Boeing 737-800'], wide: ['Airbus A330-300'] },
   C: { narrow: ['Airbus A321neo', 'Boeing 737-800', 'Airbus A320neo', 'Superjet 100'], wide: ['Airbus A350-900', 'Boeing 777-300ER'] },
   D: { narrow: ['Airbus A320-200', 'Airbus A321-200', 'Airbus A320neo', 'Superjet 100'], wide: ['Airbus A330-300', 'Boeing 777-300ER', 'Airbus A350-900'] },
   E: { narrow: ['Airbus A320-200', 'Airbus A321neo', 'Boeing 737-800', 'Superjet 100'], wide: ['Airbus A330-300', 'Boeing 777-300ER'] },
-  F: { narrow: ['Airbus A320neo', 'Boeing 737-800', 'Airbus A321-200', 'МС-21-300'], wide: ['Airbus A350-900', 'Airbus A330-300'] }
+  F: { narrow: ['Airbus A320neo', 'Boeing 737-800', 'Airbus A321-200', 'Superjet 100'], wide: ['Airbus A350-900', 'Airbus A330-300'] }
 };
 /** Половина длины фюзеляжа: от точки остановки носа до центра борта, м */
 const HALF_NARROW = 19, HALF_WIDE = 33;
