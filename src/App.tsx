@@ -496,6 +496,17 @@ export function App() {
         setIsPaused(action.paused);
         showNotification(action.paused ? '⏸ Симуляция приостановлена' : '▶️ Симуляция возобновлена', 4000);
         break;
+      case 'SET_SPEED': {
+        // те же ступени, что у кнопки скорости в шапке
+        const steps = [1, 5, 20];
+        const at = Math.max(0, steps.indexOf(simSpeed));
+        const next = action.speed === 'faster' ? steps[Math.min(steps.length - 1, at + 1)]
+          : action.speed === 'slower' ? steps[Math.max(0, at - 1)] : action.speed;
+        setSimSpeed(next);
+        setIsPaused(false);
+        showNotification(`⏩ Скорость симуляции ×${next}`, 3000);
+        break;
+      }
       case 'RUN_SCENARIO':
         runScenario(action.scenarioId);
         setPanelTab('CALLS');
@@ -504,7 +515,7 @@ export function App() {
       default:
         break;
     }
-  }, [activeStands, submitTask, cancelTask, showNotification, tasks, promoteTaskToAog, setWeatherMode, setIsPaused, runScenario]);
+  }, [activeStands, submitTask, cancelTask, showNotification, tasks, promoteTaskToAog, setWeatherMode, setIsPaused, runScenario, simSpeed, setSimSpeed]);
 
 
   const pendingNotifications = crewNotifications.filter(n => n.status === 'SENT').length;
