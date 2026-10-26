@@ -183,7 +183,8 @@ export function drawAircraft(ctx: CanvasRenderingContext2D, spec: AircraftSpec, 
   if (style.lightsT !== undefined) {
     const tipX = tipTe - L * 0.012;
     const dot = (px: number, py: number, color: string, r: number) => {
-      ctx.fillStyle = color; ctx.shadowColor = color; ctx.shadowBlur = 7 * u;
+      // у борта в масштабе (u < 1) огни без ореола: размытие дорогое, а на мелком борте его не видно
+      ctx.fillStyle = color; ctx.shadowColor = color; ctx.shadowBlur = u >= 1 ? 7 * u : 0;
       ctx.beginPath(); ctx.arc(px, py, r * u, 0, Math.PI * 2); ctx.fill();
     };
     dot(tipX, -S / 2, '#ff3b3b', 1.2);

@@ -254,11 +254,20 @@ export const RightPanel = React.memo<RightPanelProps>(({
   // ---------------------------------------------------------------------------
   // Карточка вызова
   // ---------------------------------------------------------------------------
+  // Статистика и уведомления по вызовам — одним проходом: журнал уведомлений растёт всю смену,
+  // и перебор его для каждой карточки на каждом такте тормозил панель
+  const statByTask = new Map(dispatchStats.map(s => [s.taskId, s]));
+  const notesByTask = new Map<string, CrewNotification[]>();
+  for (const n of crewNotifications) {
+    if (n.status === 'CANCELLED') continue;
+    const list = notesByTask.get(n.taskId);
+    if (list) list.push(n); else notesByTask.set(n.taskId, [n]);
+  }
   const renderTask = (task: OtoTask) => {
     const isExpanded = expandedTaskId === task.id;
     const isCompleted = task.status === 'COMPLETED';
-    const stat = dispatchStats.find(s => s.taskId === task.id);
-    const notes = crewNotifications.filter(n => n.taskId === task.id && task.crew.some(m => m.workerId === n.workerId) && n.status !== 'CANCELLED');
+    const stat = statByTask.get(task.id);
+    const notes = (notesByTask.get(task.id) ?? []).filter(n => task.crew.some(m => m.workerId === n.workerId));
     const awaiting = task.status === 'DISPATCHED' && task.crew.some(m => workerById.get(m.workerId)?.awaitingAck);
     const departSec = notes.filter(n => n.status === 'ACCEPTED' && n.respondedAtSimSec != null)
       .reduce((max, n) => Math.max(max, n.respondedAtSimSec as number), -1);
