@@ -162,8 +162,12 @@ function roundedPolygonPath(ctx: CanvasRenderingContext2D, pts: { x: number; y: 
   ctx.moveTo((prev.x + pts[0].x) / 2, (prev.y + pts[0].y) / 2);
   for (let i = 0; i < n; i++) {
     const p = pts[i];
+    const before = pts[(i + n - 1) % n];
     const next = pts[(i + 1) % n];
-    ctx.arcTo(p.x, p.y, next.x, next.y, radius);
+    // радиус не больше трети соседних рёбер: иначе на коротких рёбрах (телетрапы) дуга
+    // выходит за ребро и закручивается в петлю
+    const r = Math.min(radius, Math.hypot(p.x - before.x, p.y - before.y) / 3, Math.hypot(next.x - p.x, next.y - p.y) / 3);
+    ctx.arcTo(p.x, p.y, next.x, next.y, r);
   }
   ctx.closePath();
 }
@@ -379,6 +383,9 @@ const CATEGORY_RU: Record<string, string> = { B1: 'B1 · планер и дви�
 /** Масштаб значков баз: сжимаются вместе с плотностью стоянок; на настоящем аэродроме — вдвое меньше обычного */
 const facilityScale = (scene: MapScene) => (scene.marked ? 0.5 : Math.max(0.45, markerDensity(scene.k)));
 
+/** Запас неподвижного слоя за краем экрана, CSS px: на столько карту можно сдвинуть без перерисовки */
+const STATIC_PAD = 320;
+
 /** Масштаб маркеров и плашек: на экране остаются читаемыми при любом приближении */
 const markerScale = (zoom: number) => Math.max(0.75, Math.min(1.8, 1.1 / zoom));
 
@@ -435,7 +442,9 @@ export function useCanvasEngine({
   };
   const aircraftRef = useRef(new Map<string, Aircraft>());
   /** Готовый неподвижный фон карты и для какого вида он нарисован (см. drawStaticLayer) */
-  const staticLayerRef = useRef<{ canvas: HTMLCanvasElement; key: string; scene: MapScene; rects: Rect[] } | null>(null);
+  const staticLayerRef = useRef<{ canvas: HTMLCanvasElement; key: string; scene: MapScene; rects: Rect[]; pan: { x: number; y: number }; zs: number } | null>(null);
+  /** Последний вид карты и когда он менялся: слой перерисовывается, когда вид успокоился */
+  const viewRef = useRef({ zs: 0, x: 0, y: 0, at: 0 });
   const seenTaskIdsRef = useRef<Set<string> | null>(null);
 
   const isCustomMode = airfieldMode === 'CUSTOM';
@@ -627,12 +636,12 @@ export function useCanvasEngine({
      * стоянок. Рисуется в отдельный холст только при сдвиге, масштабе, теме или смене схемы,
      * а каждый кадр копируется одним drawImage: на полном Шереметьево это тысячи сегментов.
      */
-    const drawStaticLayer = (ctx: CanvasRenderingContext2D): Rect[] => {
+    const drawStaticLayer = (ctx: CanvasRenderingContext2D, pan: { x: number; y: number }): Rect[] => {
       ctx.save();
       ctx.scale(dpr, dpr);
       ctx.fillStyle = T.bg;
-      ctx.fillRect(0, 0, width, height);
-      ctx.translate(panOffset.x, panOffset.y);
+      ctx.fillRect(0, 0, width + 2 * STATIC_PAD, height + 2 * STATIC_PAD);
+      ctx.translate(pan.x + STATIC_PAD, pan.y + STATIC_PAD);
       ctx.scale(zs, zs);
       // --- Сетка поля: 200 × 140 м, едва заметная ---
       ctx.save();
@@ -811,16 +820,39 @@ export function useCanvasEngine({
       ctx.restore();
       return terminalLabelRects;
     };
-    const layerKey = `${targetW}x${targetH}|${dpr}|${zs}|${panOffset.x}|${panOffset.y}|${theme}`;
+    // Слой шире экрана на STATIC_PAD с каждой стороны. При перетаскивании он только сдвигается;
+    // пока карту крутят колесом, готовая картинка растягивается, а начисто слой перерисовывается
+    // один раз, когда вид успокоился (растеризация фона — самая дорогая часть кадра)
+    const layerKey = `${targetW}x${targetH}|${dpr}|${theme}`;
+    const view0 = viewRef.current;
+    if (view0.zs !== zs || view0.x !== panOffset.x || view0.y !== panOffset.y) viewRef.current = { zs, x: panOffset.x, y: panOffset.y, at: now };
+    const settled = now - viewRef.current.at > 140;
     let layer = staticLayerRef.current;
-    if (!layer || layer.key !== layerKey || layer.scene !== scene) {
+    const shiftOf = (l: NonNullable<typeof layer>) => ({ x: panOffset.x - l.pan.x, y: panOffset.y - l.pan.y });
+    const stale = !!layer && (layer.zs !== zs || Math.abs(shiftOf(layer).x) > STATIC_PAD || Math.abs(shiftOf(layer).y) > STATIC_PAD);
+    if (!layer || layer.key !== layerKey || layer.scene !== scene || (stale && (settled || layer.zs === zs))) {
       const off = layer?.canvas ?? document.createElement('canvas');
-      off.width = targetW;
-      off.height = targetH;
-      const rects = drawStaticLayer(off.getContext('2d')!);
-      layer = staticLayerRef.current = { canvas: off, key: layerKey, scene, rects };
+      off.width = targetW + Math.round(2 * STATIC_PAD * dpr);
+      off.height = targetH + Math.round(2 * STATIC_PAD * dpr);
+      const pan = { x: panOffset.x, y: panOffset.y };
+      const rects = drawStaticLayer(off.getContext('2d')!, pan);
+      layer = staticLayerRef.current = { canvas: off, key: layerKey, scene, rects, pan, zs };
     }
-    ctx.drawImage(layer.canvas, 0, 0);
+    if (layer.zs === zs) {
+      const sh = shiftOf(layer);
+      ctx.drawImage(layer.canvas, Math.round((sh.x - STATIC_PAD) * dpr), Math.round((sh.y - STATIC_PAD) * dpr));
+    } else {
+      // временно: прежний слой в новом масштабе (экранная точка = pan + логическая × zs)
+      const r = zs / layer.zs;
+      ctx.save();
+      ctx.fillStyle = T.bg;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.scale(dpr, dpr);
+      ctx.translate(panOffset.x - (layer.pan.x + STATIC_PAD) * r, panOffset.y - (layer.pan.y + STATIC_PAD) * r);
+      ctx.scale(r, r);
+      ctx.drawImage(layer.canvas, 0, 0, layer.canvas.width / dpr, layer.canvas.height / dpr);
+      ctx.restore();
+    }
 
     ctx.save();
     ctx.scale(dpr, dpr);
@@ -1095,7 +1127,7 @@ export function useCanvasEngine({
 
     const drawAircraftLayer = (layer: 'ground' | 'air') => {
       for (const [standId, ac] of aircraftRef.current) {
-        const st = scene.stands.find(x => x.id === standId);
+        const st = standById.get(standId);
         if (!st) continue;
         const real = scene.marked && st.heading !== undefined;
         const spec = aircraftSpec(st.aircraftType, real ? SVO_UNITS_PER_M : Math.max(0.25, 0.78 * scene.k));
@@ -1108,6 +1140,9 @@ export function useCanvasEngine({
           : { x: ac.park.x, y: ac.park.y, heading: ac.heading, scale: 1, alpha: 1, done: false, stage: 'TAXI' };
         const airborne = f.scale > 1.04;
         if ((layer === 'air') !== airborne) continue;
+        if (!inView(f.x, f.y, spec.span * f.scale + 20)) continue;
+        // мелкий на экране борт — простым силуэтом: детали и огни всё равно не различить
+        const tiny = spec.length * f.scale * zs < 22;
         ctx.save();
         // дым от шин в момент касания
         if (ac.phase === 'ARRIVING' && (f.stage === 'ROLL' || (f.stage === 'AIR' && f.scale < 1.15))) {
@@ -1124,15 +1159,27 @@ export function useCanvasEngine({
         }
         const lift = f.scale - 1;
         ctx.globalAlpha = 1;
-        if (lift > 0.02) drawAircraft(ctx, spec, f.x + (5 + lift * 14) * u, f.y + (7 + lift * 18) * u, f.heading, 1 + lift * 0.25, { fill: '#000000', stroke: '#000000', alpha: 0.28 * f.alpha / (1 + lift), lineScale: u });
+        if (lift > 0.02) drawAircraft(ctx, spec, f.x + (5 + lift * 14) * u, f.y + (7 + lift * 18) * u, f.heading, 1 + lift * 0.25, { fill: '#000000', stroke: '#000000', alpha: 0.28 * f.alpha / (1 + lift), lineScale: u, plain: true });
+        // подсветка движущегося борта: у борта в масштабе — одно цветное пятно вместо размытия
+        // каждой детали (размытие тени — самая дорогая операция холста)
+        const moving = ac.phase !== 'PARKED';
+        if (moving && real) {
+          ctx.globalAlpha = 0.28 * f.alpha;
+          ctx.fillStyle = col;
+          ctx.beginPath();
+          ctx.arc(f.x, f.y, spec.span * f.scale * 0.6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+        }
         drawAircraft(ctx, spec, f.x, f.y, f.heading, f.scale, {
           fill: theme === 'dark' ? '#eef2f8' : '#ffffff',
           stroke: theme === 'dark' ? '#6b7c92' : '#334155',
           livery: '#1e3a8a',
-          glow: ac.phase === 'PARKED' ? undefined : col,
+          glow: moving && !real ? col : undefined,
           alpha: f.alpha,
-          lightsT: now + standId.length * 137,
-          lineScale: u
+          lightsT: tiny ? undefined : now + standId.length * 137,
+          lineScale: u,
+          plain: tiny
         });
         // кольцо на стоянке сразу после остановки
         if (ac.phase === 'PARKED' && ac.arrived && elapsed < 900) {
@@ -1145,22 +1192,37 @@ export function useCanvasEngine({
     };
 
     const realNow = Date.now();
+    // Вызовы по стоянкам — один проход за кадр, а не перебор всех вызовов для каждой стоянки.
+    // Вызов в очереди тоже виден на карте (жёлтым), но назначенный важнее; среди равных — AOG.
+    const rankTask = (t: OtoTask) => (t.status === 'QUEUED' ? 2 : 0) + (t.priority === 'AOG' ? 0 : 1);
+    const taskByStand = new Map<string, OtoTask>();
+    const doneAt = new Set<string>();
+    for (const t of tasks) {
+      if (t.status === 'DISPATCHED' || t.status === 'WORKING' || t.status === 'QUEUED') {
+        const cur = taskByStand.get(t.standId);
+        if (!cur || rankTask(t) < rankTask(cur)) taskByStand.set(t.standId, t);
+      } else if (t.status === 'COMPLETED' && (t as any).completedAtMs && realNow - (t as any).completedAtMs < 5000) {
+        doneAt.add(t.standId);
+      }
+    }
+    const standById = new Map(scene.stands.map(s => [s.id, s]));
+    const coverByStand = showCoverageLayer ? new Map(standCoverages.map(c => [c.stand.id, c])) : null;
     /** Состояние стоянки: самый срочный вызов, недавнее завершение, цвет слоя готовности */
     const standState = (s: SceneStand) => {
-      const task = tasks
-        .filter(t => (t.status === 'DISPATCHED' || t.status === 'WORKING') && t.standId === s.id)
-        .sort((a, c) => (a.priority === 'AOG' ? 0 : 1) - (c.priority === 'AOG' ? 0 : 1))[0];
-      const recentDone = !task && tasks.some(t => t.status === 'COMPLETED' && t.standId === s.id && (t as any).completedAtMs && realNow - (t as any).completedAtMs < 5000);
+      const task = taskByStand.get(s.id);
       const stateColor = task
-        ? (task.priority === 'AOG' ? C.aog : task.status === 'WORKING' ? C.working : C.transit)
-        : recentDone ? C.free : null;
+        ? (task.priority === 'AOG' ? C.aog : task.status === 'QUEUED' ? C.awaiting : task.status === 'WORKING' ? C.working : C.transit)
+        : doneAt.has(s.id) ? C.free : null;
       let coverColor: string | null = null;
-      if (!stateColor && showCoverageLayer) {
-        const cov = standCoverages.find(c => c.stand.id === s.id);
+      if (!stateColor && coverByStand) {
+        const cov = coverByStand.get(s.id);
         if (cov) coverColor = cov.status === 'ok' ? COVERAGE_COLORS.ok : cov.status === 'warning' ? COVERAGE_COLORS.warning : COVERAGE_COLORS.danger;
       }
       return { task, stateColor, coverColor };
     };
+    // Видимая часть карты в логических координатах: что за краем экрана, не рисуем
+    const view = { x0: -panOffset.x / zs, y0: -panOffset.y / zs, x1: (width - panOffset.x) / zs, y1: (height - panOffset.y) / zs };
+    const inView = (x: number, y: number, m: number) => x > view.x0 - m && x < view.x1 + m && y > view.y0 - m && y < view.y1 + m;
 
     /**
      * Стоянки настоящего аэродрома: в масштабе, как разметка на перроне.
@@ -1169,39 +1231,59 @@ export function useCanvasEngine({
      * у остальных — когда приближение позволяет прочесть.
      */
     const drawMarkedStands = (pass: 'ground' | 'labels') => {
+      const smallLabels = 4.2 * zs >= 6.5;
       for (const s of scene.stands) {
-        if (s.heading === undefined) continue;
+        if (s.heading === undefined || !inView(s.x, s.y, 40)) continue;
         const { task, stateColor, coverColor } = standState(s);
         const isSelected = selectedStandId === s.id;
         const isHovered = hoveredNodeId === s.id;
+        const important = !!task || isSelected || isHovered;
+        // обычная стоянка уже нарисована в неподвижном слое: в кадре её не трогаем
+        if (pass === 'ground' ? !important && !coverColor : !important && !smallLabels) continue;
         const spec = aircraftSpec(s.aircraftType, SVO_UNITS_PER_M);
         const cos = Math.cos(s.heading), sin = Math.sin(s.heading);
-        const important = !!task || isSelected || isHovered;
         ctx.save();
         if (pass === 'ground') {
           // обычная разметка уже в неподвижном слое; поверх — только стоянки с вызовом, выбранная,
           // наведённая и окрашенные слоем готовности
+          // стоянка с вызовом: пятно своего цвета под бортом — видно с любого приближения
+          if (task) {
+            const rr = Math.max(spec.span * 0.62 + 1.5, 9 / zs);
+            const glow = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, rr);
+            glow.addColorStop(0, `${stateColor}55`);
+            glow.addColorStop(0.7, `${stateColor}2e`);
+            glow.addColorStop(1, `${stateColor}00`);
+            ctx.fillStyle = glow;
+            ctx.beginPath();
+            ctx.arc(s.x, s.y, rr, 0, Math.PI * 2);
+            ctx.fill();
+          }
           if (important || coverColor) {
             drawStandMarking(ctx, s, zs, {
               lead: stateColor ?? (isSelected ? T.selected : isHovered ? T.standBorderHover : T.standLead),
-              leadWidth: important ? 1.6 : 1,
-              ghostFill: coverColor ? `${coverColor}38` : T.ghostFill,
-              ghostStroke: isSelected ? T.selected : isHovered ? T.standBorderHover : coverColor ?? T.ghostStroke,
+              leadWidth: task ? 2.4 : important ? 1.6 : 1,
+              ghostFill: stateColor ? `${stateColor}66` : coverColor ? `${coverColor}38` : T.ghostFill,
+              ghostStroke: stateColor ?? (isSelected ? T.selected : isHovered ? T.standBorderHover : coverColor ?? T.ghostStroke),
               ghost: !aircraftRef.current.has(s.id)
             });
           }
-          // кольцо вызова: пульсирует, у работающей бригады — дуга прогресса работ
+          // кольцо вызова: сплошное, вокруг — расходящаяся волна; у работающей бригады — дуга прогресса
           if (task || isSelected) {
-            const r = spec.span * 0.62 + 1.5 + Math.sin(now / 180) * 0.6;
+            const r = Math.max(spec.span * 0.62 + 1.5, 9 / zs);
             ctx.strokeStyle = isSelected && !task ? T.selected : stateColor!;
-            ctx.globalAlpha = 0.75;
-            ctx.lineWidth = 1.4 / zs;
-            ctx.setLineDash([3 / zs, 3 / zs]);
-            ctx.lineDashOffset = dashOffset / zs;
+            if (task) {
+              const k = (now % 1600) / 1600;
+              ctx.globalAlpha = 0.6 * (1 - k);
+              ctx.lineWidth = 2 / zs;
+              ctx.beginPath();
+              ctx.arc(s.x, s.y, r * (1 + k * 0.6), 0, Math.PI * 2);
+              ctx.stroke();
+            }
+            ctx.globalAlpha = 0.95;
+            ctx.lineWidth = 2.2 / zs;
             ctx.beginPath();
             ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
             ctx.stroke();
-            ctx.setLineDash([]);
             if (task && task.status === 'WORKING') {
               const ratio = Math.min(1, Math.max(0, (task.elapsedWorkSec || 0) / (task.targetWorkSec || 40)));
               ctx.globalAlpha = 1;
@@ -1232,13 +1314,9 @@ export function useCanvasEngine({
             ctx.stroke();
             ctx.fillStyle = stateColor || isSelected ? T.halo : T.standText;
             ctx.fillText(s.label, lx, ly + 0.5 / zs);
-          } else if (4.2 * zs >= 6.5) {
+          } else if (smallLabels) {
             ctx.font = '700 4.2px "JetBrains Mono", monospace';
             haloText(ctx, s.label, lx, ly, T.standNum, T.halo, 1.6);
-            if (2.9 * zs >= 14) {
-              ctx.font = '600 2.9px "Golos Text", sans-serif';
-              haloText(ctx, shortAircraft(s.aircraftType), lx, ly + 4.2, T.standSub, T.halo, 1.2);
-            }
           }
         }
         ctx.restore();
