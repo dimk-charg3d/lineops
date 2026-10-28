@@ -11,6 +11,8 @@
 import React from 'react';
 import { CrewNotification, OtoTask, TaskPriority, Worker } from '../types';
 import { buildMessageText } from '../services/crewNotifications';
+import type { MapScene } from '../services/mapScene';
+import { RouteNavigator } from './RouteNavigator';
 import { formatSimClock } from '../utils/time';
 import { Check, Car, Footprints, MapPin, Clock, Route, Package } from 'lucide-react';
 
@@ -99,11 +101,13 @@ interface EngineerFeedProps {
   onWithdraw?: (notificationId: string, reason: string) => void;
   /** Объявить или снять AOG по этому вызову: инженер на месте видит, что с бортом, раньше диспетчера */
   onSetPriority?: (taskId: string, priority: TaskPriority) => void;
+  /** Карта аэродрома под маршрутом навигатора; без неё — сетка */
+  scene?: MapScene | null;
 }
 
 const WITHDRAW_REASONS = ['поломка машины', 'другое срочное поручение', 'плохое самочувствие'];
 
-export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, history, task, simClockSec, onRespond, onWithdraw, onSetPriority }) => {
+export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, history, task, simClockSec, onRespond, onWithdraw, onSetPriority, scene }) => {
   const [confirmWithdraw, setConfirmWithdraw] = React.useState(false);
   const [confirmPriority, setConfirmPriority] = React.useState(false);
   React.useEffect(() => { setConfirmWithdraw(false); }, [current?.id]);
@@ -144,17 +148,19 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
               <div className="text-[13.5px] font-medium">{current.defectLabel}</div>
 
               {(() => {
-                const live = current.status === 'ACCEPTED' && (worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE')
-                  ? remainingRoute(worker)
-                  : null;
+                const inTransit = current.status === 'ACCEPTED' && (worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE');
+                // Действующий путь ядра, если он есть: по нему идёт сотрудник, а не по плану на момент вызова
+                const path = current.status === 'ACCEPTED' && worker.pathWaypoints && worker.pathWaypoints.length >= 2 ? worker.pathWaypoints : current.waypoints;
                 return (
-                  <>
-                    <RoutePreview
-                      waypoints={live ?? current.waypoints}
-                      position={current.status === 'ACCEPTED' && worker.status !== 'WORKING_ON_SITE' ? { x: worker.x, y: worker.y } : undefined}
-                    />
-                    {live && <div className="text-[11px] -mt-1" style={{ color: 'var(--text-3)' }}>Маршрут от вашей точки, обновляется на ходу</div>}
-                  </>
+                  <RouteNavigator
+                    waypoints={path}
+                    position={current.status === 'ACCEPTED' && worker.status !== 'WORKING_ON_SITE' ? { x: worker.x, y: worker.y } : undefined}
+                    destination={current.standLabel}
+                    scene={scene}
+                    moving={inTransit}
+                    distanceMeters={current.distanceMeters}
+                    etaMinutes={current.etaMinutes}
+                  />
                 );
               })()}
 

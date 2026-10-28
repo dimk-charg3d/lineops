@@ -101,6 +101,8 @@ export class ShiftHost {
     this.snapshotMs = snapshotMs;
     this.clients = new Set();
     this.deskManualAck = new Set();
+    // Номер версии полигона: меняется с каждым SET_AIRFIELD, по нему инженер понимает, что карту надо перезагрузить
+    this.airfieldRev = 0;
     this.timers = [];
     this.scheduler = new ShiftScheduler({ host: this, now: this.now });
     this.lastTick = now();
@@ -294,6 +296,7 @@ export class ShiftHost {
       return;
     }
 
+    if (cmd.type === 'SET_AIRFIELD') this.airfieldRev++;
     // Кто меняет приоритет, определяет сервер по роли, а не поле запроса
     if (cmd.type === 'SET_PRIORITY') {
       cmd = { type: 'SET_PRIORITY', taskId: cmd.taskId, priority: cmd.priority, by: isDesk(client.role) ? 'DISPATCHER' : 'ENGINEER', ...(client.workerId ? { workerId: client.workerId } : {}) };
@@ -449,12 +452,20 @@ export class ShiftHost {
    * Что видит инженер: только себя (с текущим маршрутом), свои вызовы и задачи
    * со своим участием. Формат совместим с прежним снимком моста.
    */
+  /** Полигон смены для навигатора инженера: Шереметьево строится в приложении, свой — присылается целиком по запросу */
+  airfieldScene() {
+    const s = this.engine.getState();
+    const custom = s.airfieldMode === 'CUSTOM';
+    return { mode: s.airfieldMode, rev: this.airfieldRev, elements: custom ? s.customElements : [], connections: custom ? s.customConnections : [] };
+  }
+
   #engineerView(workerId, state) {
     const me = state.workers.find(w => w.id === workerId);
     return {
       t: 'snapshot',
       sentAtMs: this.now(),
       simClockSec: state.simClockSec,
+      airfield: { mode: state.airfieldMode, key: `${state.airfieldMode}:${this.airfieldRev}` },
       workers: me ? [{
         id: me.id, name: me.name, categoryCode: me.categoryCode, status: me.status, x: me.x, y: me.y,
         baseId: me.baseId, vehicle: me.vehicle, dispatchedCount: me.dispatchedCount, ratings: me.ratings, homingToBase: me.homingToBase,

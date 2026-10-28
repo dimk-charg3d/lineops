@@ -104,6 +104,17 @@ export const openapiSpec = {
         responses: { 200: ok({ type: 'object', properties: { ok: { type: 'boolean' } } }), 401: DESK_401 }
       }
     },
+    '/api/scene': {
+      get: {
+        tags: ['Смена'], summary: 'Полигон смены для навигатора инженера (любая роль со сменой)',
+        description: 'Для Шереметьево (`mode: SVO`) элементы пусты: карта строится в приложении. Для своего полигона (`CUSTOM`) — элементы и связи, из которых строится схема под маршрутом. `rev` растёт с каждой заменой полигона; тот же ключ приходит инженеру в снимке (`airfield.key`).',
+        security: desk,
+        responses: {
+          200: ok({ type: 'object', properties: { mode: { type: 'string', enum: ['SVO', 'CUSTOM'] }, rev: { type: 'integer' }, elements: { type: 'array', items: { type: 'object' } }, connections: { type: 'array', items: { type: 'object' } } } }),
+          401: DESK_401, 410: err('Смена закрыта', ['room_closed'])
+        }
+      }
+    },
     '/api/workers': {
       get: {
         tags: ['Вход'], summary: 'Сотрудники смены — для экрана входа инженера',
