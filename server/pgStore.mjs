@@ -117,11 +117,19 @@ export async function openPgStore(connectionString, { log, sealer = createSealer
 
   // 4. Последовательная FIFO очередь записи в PostgreSQL
   let writeQueue = Promise.resolve();
+  // Очередь не растёт без предела: если база отстала, новые записи журнала отбрасываются и это видно в журнале работы
+  const MAX_PENDING = 5000;
+  let pending = 0, dropped = 0;
   const enqueue = fn => {
+    if (pending >= MAX_PENDING) {
+      if (++dropped === 1 || dropped % 1000 === 0) log?.error('pg_write_dropped', { pending, dropped });
+      return writeQueue;
+    }
+    pending++;
     writeQueue = writeQueue.then(fn).catch(e => {
       // Запись не прошла — данные журнала потеряны: это ошибка, а не предупреждение
       if (log) log.error('pg_write_failed', { err: e }); else console.error('[pgStore write error]', e);
-    });
+    }).finally(() => { pending--; });
     return writeQueue;
   };
 

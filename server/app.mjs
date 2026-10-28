@@ -290,6 +290,8 @@ export function createApp({
   };
   const loginLimit = slidingLimit({ windowMs: LOGIN_WINDOW_MS, max: LOGIN_MAX_ATTEMPTS });
   const rateLimited = ip => loginLimit.hit(ip);
+  // Неверные PIN инженеров по смене: общий PIN из 4 цифр иначе перебирался бы с разных адресов
+  const pinMisses = slidingLimit({ windowMs: 10 * 60_000, max: 30 });
   const workersLimit = slidingLimit(WORKERS_LIMIT);
   const workersMisses = slidingLimit(WORKERS_MISS_LIMIT);
 
@@ -437,11 +439,13 @@ export function createApp({
           const parsed = parseShiftId(login);
           const room = rooms.get(parsed?.room ?? body.room);
           const workerId = parsed?.workerId ?? login;
+          if (room && pinMisses.over(room.code)) throw new HttpError(429, 'too_many_attempts');
           if (room && room.host.hasWorker(workerId) && safeEqual(password, engineerPin)) {
             session = { role: ROLES.ENGINEER, login: workerId, workerId, room: room.code };
           } else {
             // Неизвестный логин не должен отвечать быстрее неверного пароля
             verifyPassword(password, hashPassword('x'));
+            if (room) pinMisses.hit(room.code);
             loginFailed(ctx, login, room ? 'worker_or_pin' : 'room');
           }
         }
@@ -487,7 +491,7 @@ export function createApp({
         if (!room) throw new HttpError(410, 'room_closed');
         if (!parseMetar) throw new HttpError(501, 'not_available');
         let got;
-        try { got = await getMetar(); } catch (e) { throw new HttpError(502, 'metar_unavailable', String(e?.message || e)); }
+        try { got = await getMetar(); } catch (e) { ctx.log.warn('metar_failed', { err: e }); throw new HttpError(502, 'metar_unavailable'); }
         const { raw } = got;
         const wx = parseMetar(raw);
         // «METAR UUEE 141930Z» — источник погоды для журнала и сообщения диспетчеру
