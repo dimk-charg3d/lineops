@@ -21,7 +21,7 @@ import { LinkStatus, ServerLink, Session, WorkerOption, fetchWorkers, login, loa
 import { EngineerFeed, selectEngineerView } from '../components/EngineerFeed';
 import { EngineerProfile } from '../components/EngineerProfile';
 import { AogAlarm, isAogAlarm, useAogAlarmSound } from '../components/AogAlarm';
-import { CrewNotification } from '../types';
+import { CrewNotification, TaskPriority } from '../types';
 import { formatSimClock } from '../utils/time';
 import { LogoMark } from '../components/Logo';
 import { isNativeApp, nativeCall, nativeShift } from '../services/nativeShell';
@@ -169,6 +169,11 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
     if (!linkRef.current?.send({ t: 'cmd', id: Date.now(), cmd: { type: 'WITHDRAW', notificationId, reason } })) setNotice('Нет связи с сервером, отказ не отправлен');
   }, []);
 
+  // AOG по своему вызову: автора (инженер) и сотрудника сервер ставит сам
+  const setPriority = useCallback((taskId: string, priority: TaskPriority) => {
+    if (!linkRef.current?.send({ t: 'cmd', id: Date.now(), cmd: { type: 'SET_PRIORITY', taskId, priority } })) setNotice('Нет связи с сервером, приоритет не изменён');
+  }, []);
+
   // Тревога AOG: полноэкранный сигнал с сиреной, пока вызов ждёт ответа
   const alarm = isAogAlarm(view?.current as CrewNotification | undefined);
   const { soundEnabled, enableSound } = useAogAlarmSound(alarm);
@@ -251,6 +256,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
           simClockSec={snapshot!.simClockSec}
           onRespond={respond}
           onWithdraw={withdraw}
+          onSetPriority={setPriority}
         />
       ) : (
         <div className="flex-1 flex items-center justify-center text-center px-6 text-[13px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
@@ -322,6 +328,7 @@ const TabEngineer: React.FC = () => {
   const online = isSnapshotFresh(snapshot, now);
   const respond = (notificationId: string, accept: boolean) => channelRef.current?.postMessage({ t: 'respond', notificationId, accept });
   const withdraw = (notificationId: string, reason: string) => channelRef.current?.postMessage({ t: 'withdraw', notificationId, reason });
+  const setPriority = (taskId: string, priority: TaskPriority) => { if (workerId) channelRef.current?.postMessage({ t: 'priority', workerId, taskId, priority }); };
   const alarm = isAogAlarm(view?.current as CrewNotification | undefined);
   const { soundEnabled, enableSound } = useAogAlarmSound(alarm);
 
@@ -369,6 +376,7 @@ const TabEngineer: React.FC = () => {
           simClockSec={snapshot!.simClockSec}
           onRespond={respond}
           onWithdraw={withdraw}
+          onSetPriority={setPriority}
         />
       ) : (
         <div className="flex-1 flex items-center justify-center text-center px-6 text-[13px] leading-relaxed" style={{ color: 'var(--text-3)' }}>

@@ -51,6 +51,8 @@ interface RightPanelProps {
   onCancelTask: (taskId: string) => void;
   /** Снять исполнителя с вызова (бригада в пути) с причиной */
   onUnassign: (taskId: string, workerId: string, reason: string) => void;
+  /** Приоритет вызова в обе стороны; пересчёт очереди и назначений делает ядро */
+  onSetPriority: (taskId: string, priority: TaskPriority) => void;
   role: Role;
   onOpenPhone: (workerId: string) => void;
   onEditWorker: (worker: Worker) => void;
@@ -121,6 +123,7 @@ export const RightPanel = React.memo<RightPanelProps>(({
   onManualAssign,
   onCancelTask,
   onUnassign,
+  onSetPriority,
   role,
   onOpenPhone,
   onEditWorker,
@@ -531,6 +534,27 @@ export const RightPanel = React.memo<RightPanelProps>(({
                     Назначить
                   </button>
                 </div>
+              </div>
+            )}
+
+            {!isCompleted && (
+              <div>
+                <div className="ui-label mb-1">Приоритет</div>
+                <div className="ui-seg">
+                  {(['AOG', 'URGENT', 'ROUTINE'] as TaskPriority[]).map(p => (
+                    <button key={p} type="button" data-active={task.priority === p} onClick={() => { if (task.priority !== p) onSetPriority(task.id, p); }}>
+                      {PRIORITY_LABEL[p]}
+                    </button>
+                  ))}
+                </div>
+                {(() => {
+                  const last = task.priorityLog?.at(-1);
+                  return last ? (
+                    <div className="text-[12px] mt-1" style={{ color: 'var(--text-3)' }}>
+                      {PRIORITY_LABEL[last.to]}: {last.by === 'ENGINEER' ? `инженер${last.workerName ? ` ${last.workerName}` : ''}` : 'диспетчер'}, <span className="num">{formatSimClock(last.atSimSec)}</span>
+                    </div>
+                  ) : null;
+                })()}
               </div>
             )}
 

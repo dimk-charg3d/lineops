@@ -17,7 +17,7 @@
  */
 
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
-import { Worker, OtoTask, WeatherMode, AirportElement, AirportConnection, AirfieldMode, TaskCrewMember, PartPlan } from '../types/index';
+import { Worker, OtoTask, WeatherMode, AirportElement, AirportConnection, AirfieldMode, TaskCrewMember, PartPlan, TaskPriority, PriorityActor } from '../types/index';
 import { ShiftEngine, EngineCommand, EngineState } from '../engine/ShiftEngine';
 import { AlgorithmBenchmarkResult } from '../services/algorithmBenchmark';
 import type { Courier } from '../services/partsLogistics';
@@ -149,6 +149,9 @@ export function useSimulationEngine(
   const submitTask = useCallback((task: OtoTask) => send({ type: 'CREATE_CALL', task }), [send]);
   const cancelTask = useCallback((taskId: string) => send({ type: 'CANCEL_CALL', taskId }), [send]);
   const promoteTaskToAog = useCallback((taskId: string) => send({ type: 'PROMOTE_AOG', taskId }), [send]);
+  /** Смена приоритета в обе стороны; на сервере автора определяет роль, by нужен только локальной смене */
+  const setTaskPriority = useCallback((taskId: string, priority: TaskPriority, by: PriorityActor = 'DISPATCHER', workerId?: string) =>
+    send({ type: 'SET_PRIORITY', taskId, priority, by, workerId }), [send]);
   const applyShiftConfig = useCallback((b1: number, b2: number, catA: number, vehicles: number, couriers?: number) =>
     send({ type: 'CONFIGURE_SHIFT', b1, b2, catA, vehicles, couriers }), [send]);
   const updateWorker = useCallback((workerId: string, updates: Partial<Worker>) => send({ type: 'UPDATE_WORKER', workerId, updates }), [send]);
@@ -219,6 +222,7 @@ export function useSimulationEngine(
     submitTask,
     cancelTask,
     promoteTaskToAog,
+    setTaskPriority,
     applyShiftConfig,
     updateWorker,
     moveWorker,

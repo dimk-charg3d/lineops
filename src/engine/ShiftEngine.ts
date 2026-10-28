@@ -24,7 +24,7 @@
 
 import {
   Worker, OtoTask, WorkerStatus, TaskPriority, TaskCrewMember, CategoryCode, DispatchStat, WeatherMode, DayPart,
-  AirportElement, AirportConnection, AirfieldMode, Stand, Facility, CrewNotification, PartPlan
+  AirportElement, AirportConnection, AirfieldMode, Stand, Facility, CrewNotification, PartPlan, PriorityActor, PriorityChange
 } from '../types/index';
 import { SVO_STANDS, REAL_SVO_FACILITIES, DEFECT_TYPES } from '../constants/index';
 import {
@@ -75,6 +75,11 @@ export type EngineCommand =
   | { type: 'CREATE_CALL'; task: OtoTask; auto?: boolean }
   | { type: 'CANCEL_CALL'; taskId: string }
   | { type: 'PROMOTE_AOG'; taskId: string }
+  /**
+   * Смена приоритета вызова в обе стороны: диспетчер задаёт любой, инженер —
+   * AOG или возврат к прежнему. by и workerId проставляет сервер по роли, а не клиент
+   */
+  | { type: 'SET_PRIORITY'; taskId: string; priority: TaskPriority; by?: PriorityActor; workerId?: string }
   | { type: 'RESPOND'; notificationId: string; accept: boolean }
   /** Инженер уже подтвердил вызов, но не может продолжить: его место занимает ближайший подходящий */
   | { type: 'WITHDRAW'; notificationId: string; reason?: string }
@@ -99,6 +104,7 @@ export type EngineEvent =
   | { type: 'toast'; message: string; durationMs: number }
   | { type: 'decision'; simSec: number; stat: DispatchStat; task: OtoTask }
   | { type: 'alert'; kind: 'AOG_NO_REPLY'; simSec: number; taskId: string; workerId: string; workerName: string; standLabel: string }
+  | { type: 'alert'; kind: 'PRIORITY_CHANGED'; simSec: number; taskId: string; standLabel: string; from: TaskPriority; to: TaskPriority; by: PriorityActor; workerName?: string }
   | { type: 'logistics'; simSec: number; taskId: string; plan: PartPlan };
 
 /** Всё, что показывает интерфейс */
@@ -364,7 +370,8 @@ export class ShiftEngine {
     switch (cmd.type) {
       case 'CREATE_CALL': return cmd.auto ? this.insertTask(cmd.task) : this.submitTask(cmd.task);
       case 'CANCEL_CALL': return this.cancelTask(cmd.taskId);
-      case 'PROMOTE_AOG': return this.promoteTaskToAog(cmd.taskId);
+      case 'PROMOTE_AOG': return this.setTaskPriority(cmd.taskId, 'AOG', 'DISPATCHER');
+      case 'SET_PRIORITY': return this.setTaskPriority(cmd.taskId, cmd.priority, cmd.by ?? 'DISPATCHER', cmd.workerId);
       case 'RESPOND': return this.respondToNotification(cmd.notificationId, cmd.accept);
       case 'WITHDRAW': return this.withdrawFromCall(cmd.notificationId, cmd.reason || 'не может продолжить');
       case 'UNASSIGN': return this.declineAssignment(cmd.taskId, cmd.workerId, cmd.reason, true);
@@ -1547,9 +1554,38 @@ export class ShiftEngine {
     this.drainQueue();
   }
 
-  private promoteTaskToAog(taskId: string) {
-    this.tasks = this.tasks.map(t => t.id === taskId ? { ...t, priority: 'AOG' as TaskPriority } : t);
-    this.toast(`Задача ${taskId} повышена до Высшего Приоритета AOG!`);
+  /**
+   * Смена приоритета вызова. Объявление AOG запоминает прежний приоритет, снятие
+   * возвращает к нему. Дальше всё пересчитывается: уведомления бригады получают
+   * новый приоритет (у AOG окно ответа — заново, тревога на телефоне), очередь
+   * и каскад перехвата разбирают вызов уже с новым весом. Кто и когда менял — в журнале вызова.
+   */
+  private setTaskPriority(taskId: string, priority: TaskPriority, by: PriorityActor, workerId?: string) {
+    const task = this.tasks.find(t => t.id === taskId);
+    if (!task || task.status === 'COMPLETED' || task.priority === priority) return;
+    const now = this.simClockSec;
+    const worker = workerId ? this.workers.find(w => w.id === workerId) : undefined;
+    const from = task.priority;
+    const raised = priority === 'AOG';
+    const change: PriorityChange = { atSimSec: now, from, to: priority, by, ...(by === 'ENGINEER' && worker ? { workerName: worker.name } : {}) };
+
+    this.tasks = this.tasks.map(t => t.id === taskId ? {
+      ...t,
+      priority,
+      basePriority: raised ? t.priority : undefined,
+      priorityLog: [...(t.priorityLog ?? []), change]
+    } : t);
+    this.notifications = this.notifications.map(n =>
+      n.taskId === taskId && (n.status === 'SENT' || n.status === 'ACCEPTED')
+        ? { ...n, priority, ...(raised && n.status === 'SENT' ? { sentAtSimSec: now } : {}) }
+        : n);
+
+    const stand = task.standLabel.replace(/^Стоянка\s*/i, '');
+    const who = by === 'ENGINEER' ? `инженер${worker ? ` ${worker.name}` : ''}` : 'диспетчер';
+    this.emit({ type: 'alert', kind: 'PRIORITY_CHANGED', simSec: now, taskId, standLabel: task.standLabel, from, to: priority, by, workerName: change.workerName });
+    this.toast(raised
+      ? `AOG на стоянке ${stand}: объявил ${who}. Очередь и назначения пересчитаны.`
+      : `AOG на стоянке ${stand} снят (${who}): приоритет ${priority === 'URGENT' ? 'срочный' : 'плановый'}.`, 6000);
     this.touch();
     this.drainQueue();
   }

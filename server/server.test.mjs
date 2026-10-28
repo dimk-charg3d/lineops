@@ -147,6 +147,50 @@ describe('хост смены: ядро на сервере', () => {
     expect(host.engine.getState().tasks[0].crew.some(m => m.workerId === me)).toBe(false);
   });
 
+  it('приоритет: AOG объявляет инженер на своём вызове, снимает к прежнему; чужой вызов и другие уровни ему недоступны', () => {
+    const { host, advance } = setup();
+    const desk = fake(ROLES.DISPATCHER, 'd');
+    host.addClient(desk);
+    host.onMessage(desk, { t: 'cmd', id: 1, cmd: { type: 'CREATE_CALL', task: call('T1') } });
+    const task = () => host.engine.getState().tasks.find(t => t.id === 'T1');
+    const me = task().crew[0].workerId;
+    const eng = fake(ROLES.ENGINEER, me, me);
+    host.addClient(eng);
+    advance(500);
+    const other = fake(ROLES.ENGINEER, 'w-x', 'w-b2-12');
+    host.addClient(other);
+
+    // чужому нельзя; своему — только AOG или возврат, не «плановый» из воздуха
+    host.onMessage(other, { t: 'cmd', id: 2, cmd: { type: 'SET_PRIORITY', taskId: 'T1', priority: 'AOG' } });
+    expect(other.last('ack')).toMatchObject({ ok: false, error: 'not_yours' });
+    host.onMessage(eng, { t: 'cmd', id: 3, cmd: { type: 'SET_PRIORITY', taskId: 'T1', priority: 'ROUTINE' } });
+    expect(eng.last('ack')).toMatchObject({ ok: false, error: 'bad_priority' });
+    host.onMessage(eng, { t: 'cmd', id: 4, cmd: { type: 'SET_PRIORITY', taskId: 'нет', priority: 'AOG' } });
+    expect(eng.last('ack')).toMatchObject({ ok: false, error: 'unknown_task' });
+
+    // объявил: сервер сам ставит автора и сотрудника, подделать нельзя
+    host.onMessage(eng, { t: 'cmd', id: 5, cmd: { type: 'SET_PRIORITY', taskId: 'T1', priority: 'AOG', by: 'DISPATCHER', workerId: 'w-x' } });
+    expect(eng.last('ack')).toEqual({ t: 'ack', id: 5, ok: true });
+    expect(task()).toMatchObject({ priority: 'AOG', basePriority: 'URGENT' });
+    expect(task().priorityLog.at(-1)).toMatchObject({ by: 'ENGINEER', from: 'URGENT', to: 'AOG' });
+    expect(eng.last('snapshot').tasks.find(t => t.id === 'T1')).toMatchObject({ priority: 'AOG', basePriority: 'URGENT', aogBy: 'ENGINEER' });
+
+    // снять можно только к прежнему приоритету
+    host.onMessage(eng, { t: 'cmd', id: 6, cmd: { type: 'SET_PRIORITY', taskId: 'T1', priority: 'ROUTINE' } });
+    expect(eng.last('ack').error).toBe('bad_priority');
+    host.onMessage(eng, { t: 'cmd', id: 7, cmd: { type: 'SET_PRIORITY', taskId: 'T1', priority: 'URGENT' } });
+    expect(eng.last('ack').ok).toBe(true);
+    expect(task().priority).toBe('URGENT');
+
+    // диспетчерская может любой уровень и в обе стороны; автор — DISPATCHER
+    host.onMessage(desk, { t: 'cmd', id: 8, cmd: { type: 'SET_PRIORITY', taskId: 'T1', priority: 'ROUTINE', by: 'ENGINEER' } });
+    expect(desk.last('ack').ok).toBe(true);
+    expect(task().priority).toBe('ROUTINE');
+    expect(task().priorityLog.at(-1).by).toBe('DISPATCHER');
+    host.onMessage(desk, { t: 'cmd', id: 9, cmd: { type: 'SET_PRIORITY', taskId: 'T1', priority: 'СРОЧНО' } });
+    expect(desk.last('ack')).toMatchObject({ ok: false, error: 'bad_command' });
+  });
+
   it('переопределение решения — только начальник смены', () => {
     const { host } = setup();
     const desk = fake(ROLES.DISPATCHER, 'd');

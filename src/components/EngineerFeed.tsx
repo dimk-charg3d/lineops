@@ -9,7 +9,7 @@
  */
 
 import React from 'react';
-import { CrewNotification, OtoTask, Worker } from '../types';
+import { CrewNotification, OtoTask, TaskPriority, Worker } from '../types';
 import { buildMessageText } from '../services/crewNotifications';
 import { formatSimClock } from '../utils/time';
 import { Check, Car, Footprints, MapPin, Clock, Route, Package } from 'lucide-react';
@@ -56,11 +56,11 @@ const STATUS_TEXT: Record<CrewNotification['status'], { label: string; cls: stri
 
 
 /** Текущий вызов сотрудника и недавняя история — без React, чтобы считать и в тестах */
-export function selectEngineerView<W extends { id: string }>(
+export function selectEngineerView<W extends { id: string }, T extends { id: string; status: OtoTask['status']; crew: { workerId: string }[]; createdAtSimSec?: number }>(
   workerId: string | null,
   workers: W[],
   notifications: CrewNotification[],
-  tasks: { id: string; status: OtoTask['status']; crew: { workerId: string }[]; createdAtSimSec?: number }[]
+  tasks: T[]
 ) {
   const worker = workers.find(w => w.id === workerId) || workers[0];
   const mine = notifications.filter(n => n.workerId === worker?.id);
@@ -92,18 +92,24 @@ interface EngineerFeedProps {
   worker: Pick<Worker, 'status' | 'x' | 'y'> & Partial<Pick<Worker, 'pathWaypoints' | 'currentSegmentIndex'>>;
   current?: CrewNotification;
   history: CrewNotification[];
-  task?: Pick<OtoTask, 'createdAtSimSec'>;
+  task?: Pick<OtoTask, 'createdAtSimSec'> & { priority?: TaskPriority; basePriority?: TaskPriority; aogBy?: 'DISPATCHER' | 'ENGINEER' };
   simClockSec: number;
   onRespond: (notificationId: string, accept: boolean) => void;
   /** Отказ после подтверждения: место займёт ближайший подходящий, остальные продолжают путь */
   onWithdraw?: (notificationId: string, reason: string) => void;
+  /** Объявить или снять AOG по этому вызову: инженер на месте видит, что с бортом, раньше диспетчера */
+  onSetPriority?: (taskId: string, priority: TaskPriority) => void;
 }
 
 const WITHDRAW_REASONS = ['поломка машины', 'другое срочное поручение', 'плохое самочувствие'];
 
-export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, history, task, simClockSec, onRespond, onWithdraw }) => {
+export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, history, task, simClockSec, onRespond, onWithdraw, onSetPriority }) => {
   const [confirmWithdraw, setConfirmWithdraw] = React.useState(false);
+  const [confirmPriority, setConfirmPriority] = React.useState(false);
   React.useEffect(() => { setConfirmWithdraw(false); }, [current?.id]);
+  React.useEffect(() => { setConfirmPriority(false); }, [current?.id, current?.priority]);
+  const isAog = current?.priority === 'AOG';
+  const backTo: TaskPriority = task?.basePriority ?? 'URGENT';
   // Отказаться можно, пока едет к борту; у борта уже идут работы
   const canWithdraw = !!onWithdraw && current?.status === 'ACCEPTED' && (worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE');
   const isVehicle = current ? /авто|машин|автопарк/i.test(current.vehicleLabel) : false;
@@ -133,7 +139,7 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
               <div className="flex items-baseline gap-2">
                 <span className="num text-[26px] font-bold leading-none">{current.standLabel}</span>
                 <span className="text-[12.5px]" style={{ color: 'var(--text-2)' }}>{current.aircraftType.split(' (')[0]}</span>
-                {current.priority === 'AOG' && <span className="ui-tag ui-tag-danger ml-auto">AOG</span>}
+                {isAog && <span className="ui-tag ui-tag-danger ml-auto" title={task?.aogBy ? `AOG объявил ${task.aogBy === 'ENGINEER' ? 'инженер' : 'диспетчер'}` : undefined}>AOG</span>}
               </div>
               <div className="text-[13.5px] font-medium">{current.defectLabel}</div>
 
@@ -191,6 +197,28 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                 <div className="rounded-lg px-2.5 py-2 text-[12.5px] font-medium" style={{ background: 'var(--accent-soft)', color: stage.color }}>
                   {stage.text}
                 </div>
+              )}
+
+              {onSetPriority && current.status !== 'DECLINED' && (
+                confirmPriority ? (
+                  <div className="rounded-lg p-2.5 space-y-2" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                    <div className="text-[12px] leading-snug" style={{ color: 'var(--text-2)' }}>
+                      {isAog
+                        ? `Снять AOG? Вызов вернётся к приоритету «${backTo === 'ROUTINE' ? 'плановый' : 'срочный'}», тревога пропадёт.`
+                        : 'Борт не может вылететь? Диспетчер сразу получит тревогу AOG, очередь и назначения пересчитаются.'}
+                    </div>
+                    <div className="flex gap-1.5">
+                      <button className={`ui-btn ui-btn-sm ${isAog ? '' : 'ui-btn-danger'}`} onClick={() => { onSetPriority(current.taskId, isAog ? backTo : 'AOG'); setConfirmPriority(false); }}>
+                        {isAog ? 'Снять AOG' : 'Объявить AOG'}
+                      </button>
+                      <button className="ui-btn ui-btn-sm" onClick={() => setConfirmPriority(false)}>{isAog ? 'Оставить' : 'Отмена'}</button>
+                    </div>
+                  </div>
+                ) : (
+                  <button className={`ui-btn ui-btn-sm w-full ${isAog ? '' : 'ui-btn-danger'}`} onClick={() => setConfirmPriority(true)}>
+                    {isAog ? 'Снять AOG' : 'Объявить AOG'}
+                  </button>
+                )
               )}
 
               {canWithdraw && (

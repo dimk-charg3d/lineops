@@ -18,7 +18,7 @@
  */
 
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { CrewNotification, OtoTask, Worker } from '../types';
+import { CrewNotification, OtoTask, TaskPriority, Worker } from '../types';
 import { EngineerFeed, selectEngineerView } from './EngineerFeed';
 import { formatSimClock } from '../utils/time';
 import { X, GripHorizontal } from 'lucide-react';
@@ -46,6 +46,8 @@ interface EngineerPhoneProps {
   onToggleManualAck: (manual: boolean) => void;
   onRespond: (notificationId: string, accept: boolean) => void;
   onWithdraw?: (notificationId: string, reason: string) => void;
+  /** Объявить или снять AOG от имени этого сотрудника */
+  onSetPriority?: (taskId: string, priority: TaskPriority, workerId: string) => void;
   onClose: () => void;
   /** Слева открыта панель готовности: телефон сдвигается правее неё */
   offsetForPanel?: boolean;
@@ -62,6 +64,7 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
   onToggleManualAck,
   onRespond,
   onWithdraw,
+  onSetPriority,
   onClose,
   offsetForPanel
 }) => {
@@ -161,7 +164,7 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
           </button>
         </div>
 
-        <EngineerFeed worker={worker} current={current} history={history} task={task} simClockSec={simClockSec} onRespond={onRespond} onWithdraw={onWithdraw} />
+        <EngineerFeed worker={worker} current={current} history={history} task={task} simClockSec={simClockSec} onRespond={onRespond} onWithdraw={onWithdraw} onSetPriority={onSetPriority && manualAck ? (taskId, priority) => onSetPriority(taskId, priority, worker.id) : undefined} />
       </div>
     </div>
   );

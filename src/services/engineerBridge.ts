@@ -13,11 +13,11 @@
  *
  * Сообщения:
  *   диспетчерская → инженеру:  snapshot  (раз в секунду и при изменении)
- *   инженер → диспетчерской:   hello / respond / bye / ping
+ *   инженер → диспетчерской:   hello / respond / withdraw / priority / bye / ping
  * ============================================================================
  */
 
-import { CrewNotification, OtoTask, Worker } from '../types';
+import { CrewNotification, OtoTask, TaskPriority, Worker } from '../types';
 
 export const BRIDGE_CHANNEL = 'lineops-bridge';
 /** Снимок старше этого возраста считается потерянной связью */
@@ -31,6 +31,12 @@ export interface BridgeTask {
   status: OtoTask['status'];
   crew: { workerId: string }[];
   createdAtSimSec?: number;
+  /** Приоритет вызова: у AOG на телефоне кнопка «Снять AOG», у остальных — «Объявить AOG» */
+  priority?: TaskPriority;
+  /** К чему вернётся вызов при снятии AOG */
+  basePriority?: TaskPriority;
+  /** Кто объявил AOG: подпись на экране инженера */
+  aogBy?: 'DISPATCHER' | 'ENGINEER';
 }
 
 export interface BridgeSnapshot {
@@ -47,7 +53,9 @@ export type EngineerMessage =
   | { t: 'bye'; workerId: string }
   | { t: 'ping' }
   | { t: 'respond'; notificationId: string; accept: boolean }
-  | { t: 'withdraw'; notificationId: string; reason?: string };
+  | { t: 'withdraw'; notificationId: string; reason?: string }
+  /** Объявить или снять AOG по своему вызову */
+  | { t: 'priority'; workerId: string; taskId: string; priority: TaskPriority };
 
 export type BridgeMessage = BridgeSnapshot | EngineerMessage;
 
@@ -70,7 +78,10 @@ export function buildSnapshot(
     notifications,
     tasks: tasks
       .filter(t => t.status !== 'COMPLETED')
-      .map(t => ({ id: t.id, status: t.status, crew: t.crew.map(m => ({ workerId: m.workerId })), createdAtSimSec: t.createdAtSimSec }))
+      .map(t => ({
+        id: t.id, status: t.status, crew: t.crew.map(m => ({ workerId: m.workerId })), createdAtSimSec: t.createdAtSimSec,
+        priority: t.priority, basePriority: t.basePriority, aogBy: t.priority === 'AOG' ? t.priorityLog?.at(-1)?.by : undefined
+      }))
   };
 }
 
@@ -100,6 +111,10 @@ export function parseBridgeMessage(data: unknown): BridgeMessage | null {
     case 'withdraw':
       return typeof m.notificationId === 'string'
         ? { t: 'withdraw', notificationId: m.notificationId, ...(typeof m.reason === 'string' ? { reason: m.reason } : {}) }
+        : null;
+    case 'priority':
+      return typeof m.workerId === 'string' && typeof m.taskId === 'string' && (m.priority === 'AOG' || m.priority === 'URGENT' || m.priority === 'ROUTINE')
+        ? { t: 'priority', workerId: m.workerId, taskId: m.taskId, priority: m.priority }
         : null;
     default:
       return null;
