@@ -25,7 +25,7 @@ import { CrewNotification, TaskPriority } from '../types';
 import { useEngineerScene } from '../hooks/useEngineerScene';
 import { formatSimClock } from '../utils/time';
 import { LogoMark } from '../components/Logo';
-import { isNativeApp, nativeCall, nativeShift } from '../services/nativeShell';
+import { cancelNotificationText, isNativeApp, nativeCall, nativeNotice, nativeShift } from '../services/nativeShell';
 
 const STORAGE_KEY = 'lineops.engineer.workerId';
 
@@ -186,6 +186,23 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   useEffect(() => { nativeShift(!!session, shiftTitle); }, [session, shiftTitle]);
   const waiting = view?.current?.status === 'SENT' ? (view.current as CrewNotification) : null;
   useEffect(() => { nativeCall(waiting); }, [waiting?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Диспетчер отменил вызов: уведомление на телефоне с причиной, а не тихо исчезнувшая карточка.
+  // Что было отменено до входа или до этого снимка, не повторяется
+  const seenCancelled = useRef<Set<string> | null>(null);
+  useEffect(() => { seenCancelled.current = null; }, [session?.workerId]);
+  useEffect(() => {
+    if (!snapshot) return;
+    const cancelled = snapshot.notifications.filter(n => n.status === 'CANCELLED');
+    if (seenCancelled.current === null) { seenCancelled.current = new Set(cancelled.map(n => n.id)); return; }
+    for (const n of cancelled) {
+      if (seenCancelled.current.has(n.id)) continue;
+      seenCancelled.current.add(n.id);
+      const returning = snapshot.workers[0]?.status === 'RETURNING_TO_BASE';
+      const { title, text } = cancelNotificationText(n, returning);
+      nativeNotice(`cancel-${n.id}`, title, text);
+    }
+  }, [snapshot]);
 
   if (!session) {
     return (

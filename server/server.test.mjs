@@ -191,6 +191,28 @@ describe('хост смены: ядро на сервере', () => {
     expect(desk.last('ack')).toMatchObject({ ok: false, error: 'bad_command' });
   });
 
+  it('отмена вызова: причина чистится и ограничивается, неизвестный вызов отвергается, инженер отменять не может', () => {
+    const { host, advance } = setup();
+    const desk = fake(ROLES.DISPATCHER, 'd');
+    host.addClient(desk);
+    host.onMessage(desk, { t: 'cmd', id: 1, cmd: { type: 'CREATE_CALL', task: call('T1') } });
+    const me = host.engine.getState().tasks[0].crew[0].workerId;
+    const eng = fake(ROLES.ENGINEER, me, me);
+    host.addClient(eng);
+    advance(500);
+    host.onMessage(eng, { t: 'cmd', id: 2, cmd: { type: 'CANCEL_CALL', taskId: 'T1' } });
+    expect(eng.last('ack')).toMatchObject({ ok: false, error: 'forbidden' });
+    host.onMessage(desk, { t: 'cmd', id: 3, cmd: { type: 'CANCEL_CALL', taskId: 'нет' } });
+    expect(desk.last('ack')).toMatchObject({ ok: false, error: 'unknown_task' });
+    host.onMessage(desk, { t: 'cmd', id: 4, cmd: { type: 'CANCEL_CALL', taskId: 'T1', reason: 42 } });
+    expect(desk.last('ack')).toMatchObject({ ok: false, error: 'bad_command' });
+    host.onMessage(desk, { t: 'cmd', id: 5, cmd: { type: 'CANCEL_CALL', taskId: 'T1', reason: `  ложный\u0007 вызов ${'я'.repeat(300)}` } });
+    expect(desk.last('ack').ok).toBe(true);
+    const saved = host.engine.getState().allHistoricalTasks.find(t => t.id === 'T1');
+    expect(saved.cancelReason.length).toBe(120);
+    expect(saved.cancelReason.startsWith('ложный  вызов')).toBe(true);
+  });
+
   it('переопределение решения — только начальник смены', () => {
     const { host } = setup();
     const desk = fake(ROLES.DISPATCHER, 'd');

@@ -48,7 +48,8 @@ interface RightPanelProps {
   onLaunchTask: (task: OtoTask) => void;
   onTriggerSlaAlert: (task: OtoTask) => void;
   onManualAssign: (taskId: string, workerId: string) => void;
-  onCancelTask: (taskId: string) => void;
+  /** Отмена вызова с причиной: её видят инженер, журнал ТО и диаграмма Ганта */
+  onCancelTask: (taskId: string, reason?: string) => void;
   /** Снять исполнителя с вызова (бригада в пути) с причиной */
   onUnassign: (taskId: string, workerId: string, reason: string) => void;
   /** Приоритет вызова в обе стороны; пересчёт очереди и назначений делает ядро */
@@ -63,6 +64,9 @@ interface RightPanelProps {
 }
 
 const SLA_LIMIT = 15.0;
+
+/** Частые причины отмены: выбираются одним нажатием, чтобы подтверждение не замедляло работу */
+const CANCEL_REASONS = ['ложный вызов', 'устранено экипажем', 'борт переставили', 'ошибка диспетчера'];
 
 const PRIORITY_LABEL: Record<TaskPriority, string> = { AOG: 'AOG', URGENT: 'Срочный', ROUTINE: 'Плановый' };
 const PRIORITY_TAG: Record<TaskPriority, string> = { AOG: 'ui-tag-danger', URGENT: 'ui-tag-warn', ROUTINE: '' };
@@ -133,6 +137,7 @@ export const RightPanel = React.memo<RightPanelProps>(({
 }) => {
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
   const [showCompleted, setShowCompleted] = useState(false);
+  const [cancelAsk, setCancelAsk] = useState<string | null>(null);
   const [manualWorkerByTask, setManualWorkerByTask] = useState<Record<string, string>>({});
   const [unassignTarget, setUnassignTarget] = useState<{ taskId: string; workerId: string } | null>(null);
   const [unassignReason, setUnassignReason] = useState<string>(UNASSIGN_REASONS[0]);
@@ -558,11 +563,23 @@ export const RightPanel = React.memo<RightPanelProps>(({
               </div>
             )}
 
-            {!isCompleted && (
-              <button className="ui-btn ui-btn-sm ui-btn-danger" onClick={() => onCancelTask(task.id)}>
+            {!isCompleted && (cancelAsk === task.id ? (
+              <div className="rounded-lg p-2.5 space-y-2" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+                <div className="text-[12px] leading-snug" style={{ color: 'var(--text-2)' }}>
+                  Почему отменяете? {task.crew.length > 0 ? 'Бригада получит сообщение и вернётся на базу.' : 'Вызов уйдёт из очереди.'}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {CANCEL_REASONS.map(r => (
+                    <button key={r} className="ui-btn ui-btn-sm ui-btn-danger" onClick={() => { onCancelTask(task.id, r); setCancelAsk(null); }}>{r}</button>
+                  ))}
+                  <button className="ui-btn ui-btn-sm" onClick={() => setCancelAsk(null)}>Не отменять</button>
+                </div>
+              </div>
+            ) : (
+              <button className="ui-btn ui-btn-sm ui-btn-danger" onClick={() => setCancelAsk(task.id)}>
                 <X className="w-3.5 h-3.5" /> Отменить вызов
               </button>
-            )}
+            ))}
           </div>
         )}
       </div>

@@ -107,3 +107,19 @@ describe('Журнал ТО: снятые вызовы', () => {
     expect(techLogSummary(log).open).toBe(0);
   });
 });
+
+describe('журнал ТО: отменённый вызов', () => {
+  it('остаётся в журнале со статусом «Снята», причиной и одной записью об отмене', () => {
+    const t = { ...closedFanTask(), status: 'WORKING' as const, completedAtSimSec: undefined, cancelledAtSimSec: 900, cancelReason: 'борт переставили' };
+    const n = { id: 'N1', taskId: t.id, workerId: 'w1', workerName: 'Иванов', categoryCode: 'B1', status: 'CANCELLED', sentAtSimSec: 610, respondedAtSimSec: 900, closeReason: 'борт переставили', etaMinutes: 6 } as unknown as CrewNotification;
+    // вызов нет среди активных (отменён) — раньше такой считался «снятым при смене сценария»
+    const [e] = buildTechLog([t], [n], new Set());
+    expect(e.status).toBe('CANCELLED');
+    expect(e.cancelled).toEqual({ atSimSec: 900, reason: 'борт переставили' });
+    expect(e.crs).toBeNull();
+    expect(e.events.filter(x => x.text.startsWith('Вызов отменён диспетчерской')).map(x => x.text)).toEqual(['Вызов отменён диспетчерской: борт переставили']);
+    // уведомление не дублируется отдельной строкой «снят с вызова»
+    expect(e.events.some(x => x.text.includes('снят с вызова'))).toBe(false);
+    expect(techLogToCsv([e])).toContain('борт переставили');
+  });
+});

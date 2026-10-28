@@ -73,7 +73,8 @@ export interface RoiMetrics { completedCount: number; systemEtaSumMinutes: numbe
 export type EngineCommand =
   /** auto — вызов сценария: без сообщения диспетчеру и без снятия паузы */
   | { type: 'CREATE_CALL'; task: OtoTask; auto?: boolean }
-  | { type: 'CANCEL_CALL'; taskId: string }
+  /** reason — почему отменяют: видят инженер на телефоне, журнал ТО и диаграмма Ганта */
+  | { type: 'CANCEL_CALL'; taskId: string; reason?: string }
   | { type: 'PROMOTE_AOG'; taskId: string }
   /**
    * Смена приоритета вызова в обе стороны: диспетчер задаёт любой, инженер —
@@ -369,7 +370,7 @@ export class ShiftEngine {
     this.enter();
     switch (cmd.type) {
       case 'CREATE_CALL': return cmd.auto ? this.insertTask(cmd.task) : this.submitTask(cmd.task);
-      case 'CANCEL_CALL': return this.cancelTask(cmd.taskId);
+      case 'CANCEL_CALL': return this.cancelTask(cmd.taskId, cmd.reason);
       case 'PROMOTE_AOG': return this.setTaskPriority(cmd.taskId, 'AOG', 'DISPATCHER');
       case 'SET_PRIORITY': return this.setTaskPriority(cmd.taskId, cmd.priority, cmd.by ?? 'DISPATCHER', cmd.workerId);
       case 'RESPOND': return this.respondToNotification(cmd.notificationId, cmd.accept);
@@ -1527,9 +1528,22 @@ export class ShiftEngine {
     }
   }
 
-  private cancelTask(taskId: string) {
+  /**
+   * Отмена вызова диспетчерской. Бригада в пути или у борта возвращается на базу,
+   * зарезервированные освобождаются, шаттл с деталью отзывается. Вызов не пропадает
+   * бесследно: его снимок с причиной и временем остаётся в истории смены (журнал ТО,
+   * диаграмма Ганта), а уведомления бригады закрываются с той же причиной.
+   */
+  private cancelTask(taskId: string, reason?: string) {
     const target = this.tasks.find(t => t.id === taskId);
     if (!target) return;
+    const now = this.simClockSec;
+    const why = reason?.trim() || undefined;
+    this.syncHistoricalTasks([{ ...target, cancelledAtSimSec: now, cancelReason: why }]);
+    this.notifications = this.notifications.map(n =>
+      n.taskId === taskId && (n.status === 'SENT' || n.status === 'ACCEPTED')
+        ? { ...n, status: 'CANCELLED' as const, respondedAtSimSec: now, closeReason: why }
+        : n);
     const crewIds = new Set(target.crew.map(c => c.workerId));
     this.workers = this.workers.map(w => {
       if (!crewIds.has(w.id)) return w;
@@ -1549,7 +1563,7 @@ export class ShiftEngine {
     });
     this.tasks = this.tasks.filter(t => t.id !== taskId);
     this.releaseCourierOf(taskId);
-    this.toast(`Задача ${taskId} отменена.`);
+    this.toast(`Задача ${taskId} отменена${why ? `: ${why}` : ''}.`);
     this.touch();
     this.drainQueue();
   }

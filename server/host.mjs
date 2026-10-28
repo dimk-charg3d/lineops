@@ -297,6 +297,8 @@ export class ShiftHost {
     }
 
     if (cmd.type === 'SET_AIRFIELD') this.airfieldRev++;
+    // Причина отмены уходит на телефоны и в журналы: ограничиваем длину и убираем управляющие символы
+    if (cmd.type === 'CANCEL_CALL') cmd = { type: 'CANCEL_CALL', taskId: cmd.taskId, ...(cmd.reason ? { reason: cmd.reason.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 120) } : {}) };
     // Кто меняет приоритет, определяет сервер по роли, а не поле запроса
     if (cmd.type === 'SET_PRIORITY') {
       cmd = { type: 'SET_PRIORITY', taskId: cmd.taskId, priority: cmd.priority, by: isDesk(client.role) ? 'DISPATCHER' : 'ENGINEER', ...(client.workerId ? { workerId: client.workerId } : {}) };
@@ -377,6 +379,9 @@ export class ShiftHost {
         if (t.status !== undefined && t.status !== 'QUEUED') return 'bad_task';
         return null;
       }
+      case 'CANCEL_CALL':
+        if (typeof cmd.taskId !== 'string' || (cmd.reason !== undefined && typeof cmd.reason !== 'string')) return 'bad_command';
+        return state.tasks.some(t => t.id === cmd.taskId) ? null : 'unknown_task';
       case 'SET_PRIORITY':
         if (typeof cmd.taskId !== 'string' || !PRIORITIES.has(cmd.priority)) return 'bad_command';
         return state.tasks.some(t => t.id === cmd.taskId && t.status !== 'COMPLETED') ? null : 'unknown_task';

@@ -88,6 +88,8 @@ export interface TechLogEntry {
   /** Выполненные работы — только у закрытой записи */
   action: string | null;
   crs: (TechLogSigner & { atSimSec: number; text: string }) | null;
+  /** Вызов отменён диспетчерской: когда и почему (причина может быть пустой) */
+  cancelled: { atSimSec: number; reason: string | null } | null;
   events: TechLogEvent[];
 }
 
@@ -110,6 +112,7 @@ export function logClock(sec: number | undefined): string {
 
 function statusOf(t: OtoTask, activeIds?: ReadonlySet<string>): TechLogStatus {
   if (t.status === 'COMPLETED') return 'CLOSED';
+  if (t.cancelledAtSimSec != null) return 'CANCELLED';
   if (activeIds && !activeIds.has(t.id)) return 'CANCELLED';
   if (t.status === 'WORKING') return 'IN_WORK';
   if (t.status === 'DISPATCHED') return 'EN_ROUTE';
@@ -158,7 +161,8 @@ export function buildTechLog(tasks: OtoTask[], notifications: CrewNotification[]
     for (const n of notifications.filter(x => x.taskId === t.id)) {
       events.push({ atSimSec: n.sentAtSimSec, text: `Наряд ${n.workerName} (${n.categoryCode}), расчётное прибытие ${n.etaMinutes} мин` });
       if (n.respondedAtSimSec != null && n.status === 'ACCEPTED') events.push({ atSimSec: n.respondedAtSimSec, text: `${n.workerName}: «Принял», выезд` });
-      if (n.respondedAtSimSec != null && (n.status === 'DECLINED' || n.status === 'CANCELLED') && !removedIds.has(n.workerId)) {
+      // При отмене вызова целиком уведомления отдельными строками не дублируются: ниже одна запись об отмене
+      if (n.respondedAtSimSec != null && (n.status === 'DECLINED' || n.status === 'CANCELLED') && !removedIds.has(n.workerId) && t.cancelledAtSimSec == null) {
         events.push({ atSimSec: n.respondedAtSimSec, text: `${n.workerName} снят с вызова${n.closeReason ? `: ${n.closeReason}` : ''}` });
       }
     }
@@ -167,6 +171,9 @@ export function buildTechLog(tasks: OtoTask[], notifications: CrewNotification[]
     if (t.arrivedAtSimSec != null) events.push({ atSimSec: t.arrivedAtSimSec, text: `Бригада у борта через ${arrivalMin} мин — ${arrivalMin! <= t.slaLimitMinutes ? 'в регламенте' : `регламент ${t.slaLimitMinutes} мин нарушен`}` });
     if (t.workStartedAtSimSec != null) events.push({ atSimSec: t.workStartedAtSimSec, text: 'Начало работ на борту' });
 
+    if (t.cancelledAtSimSec != null) {
+      events.push({ atSimSec: t.cancelledAtSimSec, text: `Вызов отменён диспетчерской${t.cancelReason ? `: ${t.cancelReason}` : ''}` });
+    }
     const status = statusOf(t, activeIds);
     const closed = status === 'CLOSED';
     const certifier = closed ? certifierOf(t, crew) : null;
@@ -209,6 +216,7 @@ export function buildTechLog(tasks: OtoTask[], notifications: CrewNotification[]
       part,
       action: closed ? fault?.action ?? 'Неисправность устранена в соответствии с руководством по ТО (AMM).' : null,
       crs: closed && certifier && closedAtSimSec != null ? { ...certifier, atSimSec: closedAtSimSec, text: CRS_TEXT } : null,
+      cancelled: t.cancelledAtSimSec != null ? { atSimSec: t.cancelledAtSimSec, reason: t.cancelReason ?? null } : null,
       events
     };
   });
@@ -236,7 +244,7 @@ const csvCell = (v: string | number | null | undefined): string => {
 
 /** Выгрузка журнала в CSV (разделитель «;» — открывается в Excel с русской локалью) */
 export function techLogToCsv(entries: TechLogEntry[]): string {
-  const head = ['№', 'Борт', 'Тип ВС', 'Стоянка', 'ATA', 'Дефект', 'Источник', 'Приоритет', 'MEL', 'Открыта', 'Выезд', 'Прибытие', 'Прибытие, мин', 'В регламенте', 'Начало работ', 'Закрыта', 'Время суток', 'Чел.-часов', 'Тариф', 'Стоимость труда, ₽', 'Бригада', 'Спецтехника', 'Деталь', 'Выполненные работы', 'CRS', 'Статус'];
+  const head = ['№', 'Борт', 'Тип ВС', 'Стоянка', 'ATA', 'Дефект', 'Источник', 'Приоритет', 'MEL', 'Открыта', 'Выезд', 'Прибытие', 'Прибытие, мин', 'В регламенте', 'Начало работ', 'Закрыта', 'Время суток', 'Чел.-часов', 'Тариф', 'Стоимость труда, ₽', 'Бригада', 'Спецтехника', 'Деталь', 'Выполненные работы', 'CRS', 'Статус', 'Причина отмены'];
   const rows = entries.map(e => [
     e.recordNo, e.registration, e.aircraftType, e.stand, e.ata ?? '', e.defect, e.source, e.priority, e.melNote,
     logClock(e.openedAtSimSec), logClock(e.dispatchedAtSimSec), logClock(e.arrivedAtSimSec), e.arrivalMin ?? '',
@@ -246,7 +254,7 @@ export function techLogToCsv(entries: TechLogEntry[]): string {
     e.crew.map(c => `${c.name} (${c.category}, таб. ${c.tabNo})`).join(', '),
     e.equipment.join(', '), e.part ?? '', e.action ?? '',
     e.crs ? `${e.crs.name} (${e.crs.category}) ${logClock(e.crs.atSimSec)}` : '',
-    TECH_LOG_STATUS_LABEL[e.status]
+    TECH_LOG_STATUS_LABEL[e.status], e.cancelled?.reason ?? ''
   ]);
   return [head, ...rows].map(r => r.map(csvCell).join(';')).join('\r\n');
 }

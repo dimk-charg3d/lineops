@@ -450,6 +450,9 @@ export interface OtoTask {
   basePriority?: TaskPriority;
   /** Журнал смены приоритета: кто и когда объявил или снял AOG */
   priorityLog?: PriorityChange[];
+  /** Вызов отменён диспетчерской: когда (часы симуляции) и почему. Запись остаётся в истории смены */
+  cancelledAtSimSec?: number;
+  cancelReason?: string;
   /** Текущий статус заявки */
   status: 'QUEUED' | 'DISPATCHED' | 'WORKING' | 'COMPLETED';
   /** Регламентный состав бригады, требуемый под данную задачу */

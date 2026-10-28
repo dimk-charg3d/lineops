@@ -528,3 +528,52 @@ describe('ядро смены: приоритет вызова в обе сто�
     expect(t.priorityLog![0].by).toBe('DISPATCHER');
   });
 });
+
+describe('ядро смены: отмена вызова', () => {
+  beforeEach(() => { vi.spyOn(Math, 'random').mockImplementation(mulberry(7)); });
+  afterEach(() => { vi.restoreAllMocks(); resetWeatherOverrides(); });
+
+  const started = () => {
+    const ctx = makeEngine();
+    ctx.engine.dispatch({ type: 'RUN_SCENARIO', scenarioId: 'series' });
+    ctx.engine.dispatch({ type: 'SET_PAUSED', paused: false });
+    const task = ctx.engine.getState().tasks[0];
+    const human = task.crew[0].workerId;
+    ctx.engine.dispatch({ type: 'SET_MANUAL_ACK', workerIds: [human] });
+    ctx.run(1);
+    return { ...ctx, task, human };
+  };
+
+  it('отмена с причиной: вызов уходит из активных, но остаётся в истории с причиной и временем', () => {
+    const { engine, task, human } = started();
+    engine.dispatch({ type: 'CANCEL_CALL', taskId: task.id, reason: 'ложный вызов' });
+    const s = engine.getState();
+    expect(s.tasks.some(t => t.id === task.id)).toBe(false);
+    const saved = s.allHistoricalTasks.find(t => t.id === task.id)!;
+    expect(saved.cancelReason).toBe('ложный вызов');
+    expect(saved.cancelledAtSimSec).toBeCloseTo(s.simClockSec, 5);
+    // уведомление сотрудника закрыто с той же причиной, а не молчит
+    const n = s.notifications.find(x => x.taskId === task.id && x.workerId === human)!;
+    expect(n).toMatchObject({ status: 'CANCELLED', closeReason: 'ложный вызов' });
+  });
+
+  it('бригада в пути идёт на базу, свободные остаются свободными; без причины тоже работает', () => {
+    const { engine, task } = started();
+    engine.dispatch({ type: 'RESPOND', notificationId: engine.getState().notifications.find(n => n.taskId === task.id)!.id, accept: true });
+    engine.dispatch({ type: 'CANCEL_CALL', taskId: task.id });
+    const s = engine.getState();
+    for (const m of task.crew) {
+      const w = s.workers.find(x => x.id === m.workerId)!;
+      expect(w.currentTaskId).toBeUndefined();
+    }
+    expect(s.allHistoricalTasks.find(t => t.id === task.id)!.cancelReason).toBeUndefined();
+  });
+
+  it('отмена несуществующего и повторная — без последствий', () => {
+    const { engine, task } = started();
+    engine.dispatch({ type: 'CANCEL_CALL', taskId: 'нет-такого', reason: 'x' });
+    engine.dispatch({ type: 'CANCEL_CALL', taskId: task.id, reason: 'первая' });
+    engine.dispatch({ type: 'CANCEL_CALL', taskId: task.id, reason: 'вторая' });
+    expect(engine.getState().allHistoricalTasks.find(t => t.id === task.id)!.cancelReason).toBe('первая');
+  });
+});

@@ -57,6 +57,15 @@ const STATUS_TEXT: Record<CrewNotification['status'], { label: string; cls: stri
 };
 
 
+/**
+ * Свежий вызов, снятый диспетчером (отмена или снятие с вызова), о котором сотрудник
+ * ещё не прочитал: баннер висит до «Понял» или 10 минут смены. Без него карточка
+ * просто пропала бы с экрана.
+ */
+export function recentCancellation(history: CrewNotification[], dismissed: ReadonlySet<string>, simClockSec: number, windowSec = 600): CrewNotification | undefined {
+  return history.find(n => n.status === 'CANCELLED' && n.respondedAtSimSec != null && simClockSec - n.respondedAtSimSec <= windowSec && !dismissed.has(n.id));
+}
+
 /** Текущий вызов сотрудника и недавняя история — без React, чтобы считать и в тестах */
 export function selectEngineerView<W extends { id: string }, T extends { id: string; status: OtoTask['status']; crew: { workerId: string }[]; createdAtSimSec?: number }>(
   workerId: string | null,
@@ -110,6 +119,8 @@ const WITHDRAW_REASONS = ['поломка машины', 'другое сроч�
 export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, history, task, simClockSec, onRespond, onWithdraw, onSetPriority, scene }) => {
   const [confirmWithdraw, setConfirmWithdraw] = React.useState(false);
   const [confirmPriority, setConfirmPriority] = React.useState(false);
+  const [dismissedCancels, setDismissedCancels] = React.useState<ReadonlySet<string>>(new Set());
+  const cancelled = recentCancellation(history, dismissedCancels, simClockSec);
   React.useEffect(() => { setConfirmWithdraw(false); }, [current?.id]);
   React.useEffect(() => { setConfirmPriority(false); }, [current?.id, current?.priority]);
   const isAog = current?.priority === 'AOG';
@@ -133,6 +144,15 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
 
   return (
         <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3 space-y-3" style={{ background: 'var(--surface-2)' }}>
+          {cancelled && (
+            <div className="rounded-xl p-3 space-y-1.5" role="alert" style={{ background: 'var(--danger-soft)', border: '1px solid var(--danger)' }}>
+              <div className="text-[13.5px] font-semibold" style={{ color: 'var(--danger)' }}>Вызов на стоянку {cancelled.standLabel} снят диспетчером</div>
+              <div className="text-[12.5px] leading-snug" style={{ color: 'var(--text-2)' }}>
+                {cancelled.closeReason ? `Причина: ${cancelled.closeReason}. ` : ''}{worker.status === 'RETURNING_TO_BASE' ? 'Возвращайтесь на базу.' : 'Дальнейших действий не требуется.'}
+              </div>
+              <button className="ui-btn ui-btn-sm" onClick={() => setDismissedCancels(prev => new Set(prev).add(cancelled.id))}>Понял</button>
+            </div>
+          )}
           {current ? (
             <div className="rounded-2xl rounded-tl-md p-3 space-y-2.5" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
               <div className="flex items-center justify-between">
@@ -263,7 +283,7 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
               {history.map(n => (
                 <div key={n.id} className="flex items-center gap-2 rounded-xl px-2.5 py-2 text-[12px]" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
                   <span className="num font-semibold">{n.standLabel}</span>
-                  <span className="truncate flex-1" style={{ color: 'var(--text-3)' }}>{n.defectLabel}</span>
+                  <span className="truncate flex-1" style={{ color: 'var(--text-3)' }} title={n.closeReason}>{n.defectLabel}{n.status === 'CANCELLED' && n.closeReason ? ` · ${n.closeReason}` : ''}</span>
                   <span className={`ui-tag ${STATUS_TEXT[n.status].cls}`}>
                     {n.status === 'DECLINED' && n.closeReason?.startsWith('нет ответа') ? 'нет ответа' : STATUS_TEXT[n.status].label}
                   </span>

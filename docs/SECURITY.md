@@ -102,7 +102,7 @@
 
 ```bash
 npm audit --omit=dev                 # зависимости
-npm test                             # 629 тестов, среди них server/*.test.mjs
+npm test                             # 639 тестов, среди них server/*.test.mjs
 curl -s -o /dev/null -w '%{http_code}\n' -H 'Authorization: Bearer x' -X POST https://<стенд>/lineops/api/rooms
                                      # на закрытом стенде ожидается 401
 ```

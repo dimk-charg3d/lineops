@@ -106,3 +106,32 @@ describe('ganttModel: строки, сводка и выгрузка', () => {
     expect(lines[1].split(';')[0]).toBe('A');
   });
 });
+
+describe('ganttModel: отменённый вызов', () => {
+  it('фазы обрываются на моменте отмены, прогноза нет, норматив не нарушен, причина сохранена', () => {
+    const t = task({ status: 'DISPATCHED', createdAtSimSec: 0, startedAtSimSec: 0, maxEtaMinutes: 5, cancelledAtSimSec: 120, cancelReason: 'ложный вызов' });
+    const b = buildBar(t, 5000); // «сейчас» сильно позже отмены
+    expect(b.segments.map(s => [s.phase, s.start, s.end, s.planned])).toEqual([['TRANSIT', 0, 120, false]]);
+    expect(b.cancelled).toEqual({ atSec: 120, reason: 'ложный вызов' });
+    expect(b.arrivalSec).toBeNull();
+    expect(b.breached).toBe(false);
+    expect(b.endSec).toBe(120);
+  });
+
+  it('в очереди: ожидание до отмены, а не до текущего момента', () => {
+    const b = buildBar(task({ status: 'QUEUED', createdAtSimSec: 100, cancelledAtSimSec: 400 }), 9000);
+    expect(b.segments).toEqual([{ phase: 'QUEUE', start: 100, end: 400, planned: false }]);
+    expect(b.breached).toBe(false);
+  });
+
+  it('сводка и CSV: отменённый не считается ни активным, ни открытым', () => {
+    const done = task({ id: 'D', createdAtSimSec: 0, startedAtSimSec: 0, arrivedAtSimSec: 200, workStartedAtSimSec: 200, completedAtSimSec: 800 });
+    const gone = task({ id: 'G', status: 'WORKING', createdAtSimSec: 0, startedAtSimSec: 0, arrivedAtSimSec: 200, workStartedAtSimSec: 200, cancelledAtSimSec: 400, cancelReason: 'устранено экипажем' });
+    const bars = buildBars([done, gone], 1000);
+    expect(summarize(bars)).toMatchObject({ total: 2, completed: 1, active: 0, queued: 0, cancelled: 1, breached: 0 });
+    const csv = toCsv(bars, id => id, sec => `t${sec}`);
+    expect(csv).toContain('Отмена');
+    expect(csv).toContain('CANCELLED');
+    expect(csv).toContain('t400: устранено экипажем');
+  });
+});
