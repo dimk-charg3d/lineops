@@ -98,6 +98,7 @@ const HelpPanel: React.FC = () => (
       <ul className="space-y-1">
         <li><b style={{ color: 'var(--text)' }}>Сплошная полоса</b> — уже случилось. <b style={{ color: 'var(--text)' }}>Штриховка</b> — прогноз по ETA и нормативу работ, он сдвигается с каждым тиком.</li>
         <li><b style={{ color: 'var(--text)' }}>Красная черта</b> — срок прибытия по регламенту (15 минут от вызова). Если бригада пришла позже, строка отмечена как нарушение.</li>
+        <li><b style={{ color: 'var(--text)' }}>Серый крестик</b> — вызов отменён диспетчерской: фазы обрываются на этот момент, прогноза нет, причина в подробностях.</li>
         <li><b style={{ color: 'var(--text)' }}>Синяя линия</b> — «сейчас» по часам смены. Время на шкале — часы симуляции.</li>
         <li><b style={{ color: 'var(--text)' }}>Вид «Стоянки»:</b> вызовы на одной стоянке, идущие одновременно, ложатся на разные дорожки. <b style={{ color: 'var(--text)' }}>Вид «Сотрудники»:</b> очередь не считается, «Занят» — суммарное время в пути, на борту и в работах.</li>
         <li>Клик по полосе открывает подробности вызова. Колесо мыши с Shift прокручивает время, кнопки лупы меняют масштаб.</li>
@@ -119,6 +120,7 @@ const Detail: React.FC<{ bar: GanttBar; standLabel: string; onClose: () => void 
             <span className="truncate">{t.defectLabel || t.categoryLabel}</span>
             {t.priority !== 'ROUTINE' && <span className={`ui-tag ${t.priority === 'AOG' ? 'ui-tag-danger' : 'ui-tag-warn'}`}>{t.priority}</span>}
             {bar.breached && <span className="ui-tag ui-tag-danger">норматив нарушен</span>}
+            {bar.cancelled && <span className="ui-tag">отменён</span>}
           </div>
           <div className="mt-2 grid gap-x-6 gap-y-1 sm:grid-cols-2 lg:grid-cols-4">
             <div>Создан <b className="num">{clockSec(bar.createdSec)}</b></div>
@@ -135,6 +137,11 @@ const Detail: React.FC<{ bar: GanttBar; standLabel: string; onClose: () => void 
               )}
             </div>
           </div>
+          {bar.cancelled && (
+            <div className="mt-2" style={{ color: 'var(--text-2)' }}>
+              Отменён диспетчерской в <b className="num">{clockSec(bar.cancelled.atSec)}</b>{bar.cancelled.reason ? `: ${bar.cancelled.reason}` : ''}. Дальше прогноза нет.
+            </div>
+          )}
           <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
             {bar.segments.map((s, i) => (
               <span key={i} className="inline-flex items-center gap-1.5">
@@ -175,7 +182,7 @@ export const TimelineModal: React.FC<TimelineModalProps> = ({ isOpen, onClose, t
   }, [tasks, archivedTasks, simClockSec]);
 
   const bars = useMemo(() => allBars.filter(b =>
-    filter === 'ALL' ? true : filter === 'BREACHED' ? b.breached : b.task.status !== 'COMPLETED'), [allBars, filter]);
+    filter === 'ALL' ? true : filter === 'BREACHED' ? b.breached : b.task.status !== 'COMPLETED' && !b.cancelled), [allBars, filter]);
 
   const rows = useMemo(() => buildRows(bars, view, labelOf), [bars, view, standLabels]); // eslint-disable-line react-hooks/exhaustive-deps
   const summary = useMemo(() => summarize(allBars), [allBars]);
@@ -238,6 +245,15 @@ export const TimelineModal: React.FC<TimelineModalProps> = ({ isOpen, onClose, t
             }}
           />
         ))}
+        {item.bar.cancelled && rowView !== 'CREW' && (
+          <span
+            className="absolute pointer-events-none flex items-center justify-center rounded-full"
+            title={`Вызов отменён в ${clockSec(item.bar.cancelled.atSec)}${item.bar.cancelled.reason ? `: ${item.bar.cancelled.reason}` : ''}`}
+            style={{ left: x(item.bar.cancelled.atSec) - 8, top: top + 1, width: 16, height: 16, background: 'var(--text-2)', color: 'var(--surface)' }}
+          >
+            <X className="w-3 h-3" />
+          </span>
+        )}
         {rowView !== 'CREW' && (
           <span
             className="absolute pointer-events-none"
@@ -268,6 +284,7 @@ export const TimelineModal: React.FC<TimelineModalProps> = ({ isOpen, onClose, t
           <Stat label="В очереди" value={summary.queued} />
           <Stat label="В работе" value={summary.active} />
           <Stat label="Завершено" value={summary.completed} />
+          {summary.cancelled > 0 && <Stat label="Отменено" value={summary.cancelled} />}
           <Stat label="Норматив нарушен" value={summary.breached} tone={summary.breached > 0 ? 'danger' : undefined} />
           <span title="От создания вызова до прибытия всей бригады, по фактическим прибытиям">
             Прибытие в среднем <b className="num">{summary.avgArrivalMin != null ? `${summary.avgArrivalMin.toFixed(1)} мин` : '—'}</b>

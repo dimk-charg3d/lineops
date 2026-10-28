@@ -96,7 +96,9 @@ const EntryDetails: React.FC<{ e: TechLogEntry }> = ({ e }) => (
       </div>
     ) : (
       <div className="text-[12px]" style={{ color: 'var(--text-3)' }}>
-        {e.status === 'CANCELLED' ? 'Вызов снят при смене сценария или состава смены, CRS не оформлялся.' : 'CRS не оформлен: работы не завершены.'}
+        {e.cancelled
+          ? `Вызов отменён диспетчерской в ${logClock(e.cancelled.atSimSec)}${e.cancelled.reason ? `: ${e.cancelled.reason}` : ''}. CRS не оформлялся.`
+          : e.status === 'CANCELLED' ? 'Вызов снят при смене сценария или состава смены, CRS не оформлялся.' : 'CRS не оформлен: работы не завершены.'}
       </div>
     )}
   </div>

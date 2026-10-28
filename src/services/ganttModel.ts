@@ -41,12 +41,17 @@ export interface GanttBar {
   breached: boolean;
   startSec: number;
   endSec: number;
+  /** Вызов отменён диспетчерской: на этот момент фазы обрываются, прогноза нет */
+  cancelled?: { atSec: number; reason: string | null };
 }
 
 /** Работы короче этого не считаем ожиданием на борту */
 const MIN_WAIT_SEC = 10;
 
-export function buildBar(task: OtoTask, nowSec: number): GanttBar {
+export function buildBar(task: OtoTask, nowSecIn: number): GanttBar {
+  // Отменённый вызов «живёт» до момента отмены: всё до него — факт, после ничего нет
+  const cancelAt = task.cancelledAtSimSec;
+  const nowSec = cancelAt != null ? cancelAt : nowSecIn;
   const created = task.createdAtSimSec ?? task.startedAtSimSec ?? 0;
   const deadline = created + (task.slaLimitMinutes || 15) * 60;
   const segs: GanttSegment[] = [];
@@ -112,11 +117,20 @@ export function buildBar(task: OtoTask, nowSec: number): GanttBar {
     push('WORK', Math.max(created, done - workSec), done);
   }
 
-  const startSec = segs.length ? Math.min(created, segs[0].start) : created;
-  const endSec = segs.length ? Math.max(...segs.map(s => s.end)) : created;
-  const breached = arrivalSec != null ? arrivalSec > deadline : task.status === 'QUEUED' && nowSec > deadline;
+  if (cancelAt != null) {
+    // Прогноз после отмены не имеет смысла; прибытие, которого не было, не считается
+    for (let i = segs.length - 1; i >= 0; i--) if (segs[i].planned) segs.splice(i, 1);
+    if (arrivalPlanned) { arrivalSec = null; arrivalPlanned = false; }
+  }
 
-  return { task, segments: segs, createdSec: created, deadlineSec: deadline, arrivalSec, arrivalPlanned, breached, startSec, endSec };
+  const startSec = segs.length ? Math.min(created, segs[0].start) : created;
+  const endSec = cancelAt != null ? Math.max(cancelAt, ...segs.map(s => s.end)) : segs.length ? Math.max(...segs.map(s => s.end)) : created;
+  const breached = cancelAt != null ? false : arrivalSec != null ? arrivalSec > deadline : task.status === 'QUEUED' && nowSec > deadline;
+
+  return {
+    task, segments: segs, createdSec: created, deadlineSec: deadline, arrivalSec, arrivalPlanned, breached, startSec, endSec,
+    ...(cancelAt != null ? { cancelled: { atSec: cancelAt, reason: task.cancelReason ?? null } } : {})
+  };
 }
 
 export function buildBars(tasks: OtoTask[], nowSec: number): GanttBar[] {
@@ -209,6 +223,8 @@ export interface GanttSummary {
   active: number;
   completed: number;
   queued: number;
+  /** Отменены диспетчерской: в остальные счётчики не входят */
+  cancelled: number;
   breached: number;
   /** Среднее и максимум от создания до прибытия бригады, мин */
   avgArrivalMin: number | null;
@@ -221,11 +237,13 @@ export function summarize(bars: GanttBar[]): GanttSummary {
   const arrivals = bars.filter(b => b.arrivalSec != null && !b.arrivalPlanned).map(b => (b.arrivalSec! - b.createdSec) / 60);
   const queues = bars.map(b => b.segments.filter(s => s.phase === 'QUEUE').reduce((n, s) => n + (s.end - s.start), 0) / 60);
   const avg = (a: number[]) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+  const live = bars.filter(b => !b.cancelled);
   return {
     total: bars.length,
-    active: bars.filter(b => b.task.status === 'DISPATCHED' || b.task.status === 'WORKING').length,
-    completed: bars.filter(b => b.task.status === 'COMPLETED').length,
-    queued: bars.filter(b => b.task.status === 'QUEUED').length,
+    active: live.filter(b => b.task.status === 'DISPATCHED' || b.task.status === 'WORKING').length,
+    completed: live.filter(b => b.task.status === 'COMPLETED').length,
+    queued: live.filter(b => b.task.status === 'QUEUED').length,
+    cancelled: bars.length - live.length,
     breached: bars.filter(b => b.breached).length,
     avgArrivalMin: avg(arrivals),
     maxArrivalMin: arrivals.length ? Math.max(...arrivals) : null,
@@ -237,16 +255,17 @@ const fmt = (s: number | null | undefined, clock: (sec: number) => string) => (s
 
 /** Расписание в CSV (разделитель «;», UTF-8 с BOM — открывается в Excel) */
 export function toCsv(bars: GanttBar[], standLabel: (id: string) => string, clock: (sec: number) => string): string {
-  const head = ['Вызов', 'Стоянка', 'Неисправность', 'Приоритет', 'Статус', 'Создан', 'Выезд', 'Прибытие', 'Начало работ', 'Конец работ', 'Ожидание в очереди, мин', 'До прибытия, мин', 'Норматив, мин', 'Норматив нарушен', 'Бригада'];
+  const head = ['Вызов', 'Стоянка', 'Неисправность', 'Приоритет', 'Статус', 'Создан', 'Выезд', 'Прибытие', 'Начало работ', 'Конец работ', 'Ожидание в очереди, мин', 'До прибытия, мин', 'Норматив, мин', 'Норматив нарушен', 'Бригада', 'Отмена'];
   const rows = bars.map(b => {
     const t = b.task;
     const queue = b.segments.filter(s => s.phase === 'QUEUE').reduce((n, s) => n + (s.end - s.start), 0) / 60;
     return [
-      t.id, standLabel(t.standId), t.defectLabel || t.categoryLabel, t.priority, t.status,
+      t.id, standLabel(t.standId), t.defectLabel || t.categoryLabel, t.priority, b.cancelled ? 'CANCELLED' : t.status,
       fmt(b.createdSec, clock), fmt(t.startedAtSimSec, clock), fmt(b.arrivalPlanned ? null : b.arrivalSec, clock),
       fmt(t.workStartedAtSimSec, clock), fmt(t.completedAtSimSec, clock),
       queue.toFixed(1), b.arrivalSec != null && !b.arrivalPlanned ? ((b.arrivalSec - b.createdSec) / 60).toFixed(1) : '',
-      String(t.slaLimitMinutes), b.breached ? 'да' : 'нет', t.crew.map(m => m.workerName).join(', ')
+      String(t.slaLimitMinutes), b.breached ? 'да' : 'нет', t.crew.map(m => m.workerName).join(', '),
+      b.cancelled ? `${clock(b.cancelled.atSec)}${b.cancelled.reason ? `: ${b.cancelled.reason}` : ''}` : ''
     ];
   });
   const esc = (v: string) => (/[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);

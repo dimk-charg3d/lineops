@@ -147,7 +147,7 @@ export function useSimulationEngine(
     send({ type: 'SET_PAUSED', paused: value });
   }, [send, state.isPaused]);
   const submitTask = useCallback((task: OtoTask) => send({ type: 'CREATE_CALL', task }), [send]);
-  const cancelTask = useCallback((taskId: string) => send({ type: 'CANCEL_CALL', taskId }), [send]);
+  const cancelTask = useCallback((taskId: string, reason?: string) => send({ type: 'CANCEL_CALL', taskId, ...(reason ? { reason } : {}) }), [send]);
   const promoteTaskToAog = useCallback((taskId: string) => send({ type: 'PROMOTE_AOG', taskId }), [send]);
   /** Смена приоритета в обе стороны; на сервере автора определяет роль, by нужен только локальной смене */
   const setTaskPriority = useCallback((taskId: string, priority: TaskPriority, by: PriorityActor = 'DISPATCHER', workerId?: string) =>

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { buildSnapshot, isSnapshotFresh, parseBridgeMessage, BRIDGE_STALE_MS } from '../engineerBridge';
-import { selectEngineerView } from '../../components/EngineerFeed';
+import { selectEngineerView, recentCancellation } from '../../components/EngineerFeed';
 import type { CrewNotification, OtoTask, Worker } from '../../types';
 
 const worker = (id: string): Worker => ({ id, name: `Иванов ${id}`, categoryCode: 'B1', status: 'FREE_STATIONARY', x: 1, y: 2 } as unknown as Worker);
@@ -66,5 +66,19 @@ describe('мост: приоритет вызова', () => {
       .toEqual({ t: 'priority', workerId: 'W1', taskId: 'T1', priority: 'AOG' });
     expect(parseBridgeMessage({ t: 'priority', workerId: 'W1', taskId: 'T1', priority: 'СРОЧНО' })).toBeNull();
     expect(parseBridgeMessage({ t: 'priority', taskId: 'T1', priority: 'AOG' })).toBeNull();
+  });
+});
+
+describe('баннер о снятом вызове', () => {
+  const cancelled = (over: Partial<CrewNotification> = {}) => note({ id: 'N9', status: 'CANCELLED', respondedAtSimSec: 100, closeReason: 'ложный вызов', ...over });
+
+  it('показывается для свежего снятия, пока не нажато «Понял»', () => {
+    expect(recentCancellation([cancelled()], new Set(), 130)?.id).toBe('N9');
+    expect(recentCancellation([cancelled()], new Set(['N9']), 130)).toBeUndefined();
+  });
+
+  it('старше 10 минут смены, принятые и отказанные баннера не дают', () => {
+    expect(recentCancellation([cancelled()], new Set(), 100 + 601)).toBeUndefined();
+    expect(recentCancellation([note({ status: 'ACCEPTED', respondedAtSimSec: 100 }), note({ id: 'N2', status: 'DECLINED', respondedAtSimSec: 100 })], new Set(), 110)).toBeUndefined();
   });
 });

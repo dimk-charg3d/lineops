@@ -39,6 +39,19 @@ export function callNotificationText(n: Pick<CrewNotification, 'priority' | 'sta
   return { title, text };
 }
 
+/** Текст уведомления о снятии вызова диспетчером (отмена вызова или снятие с него): почему и что делать */
+export function cancelNotificationText(n: Pick<CrewNotification, 'standLabel' | 'closeReason'>, returning = true): { title: string; text: string } {
+  return {
+    title: `Вызов на стоянку ${n.standLabel} снят диспетчером`,
+    text: [n.closeReason ? `Причина: ${n.closeReason}` : '', returning ? 'Возвращайтесь на базу' : ''].filter(Boolean).join('. ') || 'Дальнейших действий не требуется'
+  };
+}
+
+/** Разовое уведомление с вибрацией (не тревога): например, отмена вызова */
+export function nativeNotice(id: string, title: string, text: string): void {
+  try { api()?.call(id, title, text, false); } catch { /* оболочка без метода */ }
+}
+
 /** Вызов ждёт ответа (уведомление) или ответа больше не ждёт (null — убрать) */
 export function nativeCall(n: CrewNotification | null | undefined): void {
   const a = api();
