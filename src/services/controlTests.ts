@@ -488,7 +488,7 @@ export interface ContentionSweep {
 export function sweepsToMarkdown(rows: { title: string; sweep: ContentionSweep }[]): string {
   const head = '| Нагрузка | Очередей | ETA LineOps, мин | ETA жадный по графу, мин | ETA по прямой, мин | SLA ≤ 15 мин: LineOps / граф / прямая | LineOps лучше / равно / хуже | Макс. выигрыш, мин |\n|---|---|---|---|---|---|---|---|';
   const body = rows.map(({ title, sweep: x }) =>
-    `| ${title} | ${x.queues} | **${x.lineopsAvgEta}** | ${x.greedyGraphAvgEta} | ${x.greedyDirectAvgEta} | ${x.lineopsSlaPct}% / ${x.greedyGraphSlaPct}% / ${x.greedyDirectSlaPct}% | ${x.better} / ${x.equal} / ${x.worse} | ${x.bestGainMin} |`
+    `| ${title} | ${x.queues} | ${x.lineopsAvgEta} | ${x.greedyGraphAvgEta} | ${x.greedyDirectAvgEta} | ${x.lineopsSlaPct}% / ${x.greedyGraphSlaPct}% / ${x.greedyDirectSlaPct}% | ${x.better} / ${x.equal} / ${x.worse} | ${x.bestGainMin} |`
   );
   return [
     '## Выигрыш глобального назначения при росте нагрузки',
@@ -728,7 +728,8 @@ export function controlReportToMarkdown(r: ControlTestReport): string {
   lines.push('');
   for (const [i, s] of r.scenarios.entries()) {
     lines.push(`## ${i + 1}. ${s.name}`, '', s.description, '');
-    s.checks.forEach(c => lines.push(`- ${c.pass ? '[пройдено]' : '[НЕ ПРОЙДЕНО]'} **${c.name}** — ${c.details}`));
+    lines.push('| Проверка | Результат | Детали |', '|---|---|---|');
+    s.checks.forEach(c => lines.push(`| ${c.name} | ${c.pass ? 'пройдена' : 'не пройдена'} | ${c.details} |`));
     if (s.rows.length > 0 && s.rows.length <= 12) {
       lines.push('', '| Заявка | Стоянка | Требуется | Приоритет | Назначен | ETA, мин | Транспорт | Лучший доступный, мин | Интуитивный, мин |', '|---|---|---|---|---|---|---|---|---|');
       s.rows.forEach(x => lines.push(`| ${x.task} | ${x.stand} | ${x.required} | ${x.priority} | ${x.crew} | ${x.etaMinutes} | ${x.transport} | ${x.fastestAvailableEta ?? '—'} | ${x.intuitiveEtaMinutes ?? '—'} |`));
@@ -737,7 +738,7 @@ export function controlReportToMarkdown(r: ControlTestReport): string {
   }
   const c = r.comparison;
   lines.push('## Сравнение с «интуитивным» выбором диспетчера', '');
-  lines.push(`Интуитивный выбор — ближайший свободный сотрудник нужной квалификации **по прямой на схеме**; едет он все равно по дорогам. Выборка: ${c.sample} одиночных назначений из сценариев 1–3, 5, 6.`, '');
+  lines.push(`Интуитивный выбор — ближайший свободный сотрудник нужной квалификации по прямой на схеме; едет он все равно по дорогам. Выборка: ${c.sample} одиночных назначений из сценариев 1–3, 5, 6.`, '');
   lines.push('| Показатель | Интуитивный выбор | LineOps |', '|---|---|---|');
   lines.push(`| Средний ETA, мин | ${c.intuitiveAvgEta} | ${c.systemAvgEta} |`);
   lines.push(`| Прибытие ≤ 15 мин | ${c.intuitiveSlaPct}% | ${c.systemSlaPct}% |`);
