@@ -82,6 +82,19 @@ export type DayPart = 'DAY' | 'NIGHT';
  */
 export type TaskPriority = 'AOG' | 'URGENT' | 'ROUTINE';
 
+/** Кто менял приоритет вызова: диспетчерская или инженер, назначенный на вызов */
+export type PriorityActor = 'DISPATCHER' | 'ENGINEER';
+
+/** Строка журнала приоритета: кто, когда и с какого на какой перевёл вызов */
+export interface PriorityChange {
+  atSimSec: number;
+  from: TaskPriority;
+  to: TaskPriority;
+  by: PriorityActor;
+  /** Инженер, объявивший или снявший AOG */
+  workerName?: string;
+}
+
 /**
  * Регламентный состав бригады:
  * Указывает количество специалистов определенной квалификации (B1, B2, A),
@@ -433,6 +446,10 @@ export interface OtoTask {
   noVehicle?: boolean;
   /** Приоритет заявки: AOG, URGENT или ROUTINE */
   priority: TaskPriority;
+  /** Приоритет до объявления AOG: «снять AOG» возвращает вызов к нему */
+  basePriority?: TaskPriority;
+  /** Журнал смены приоритета: кто и когда объявил или снял AOG */
+  priorityLog?: PriorityChange[];
   /** Текущий статус заявки */
   status: 'QUEUED' | 'DISPATCHED' | 'WORKING' | 'COMPLETED';
   /** Регламентный состав бригады, требуемый под данную задачу */

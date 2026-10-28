@@ -154,6 +154,7 @@ export function App() {
     submitTask,
     cancelTask,
     promoteTaskToAog,
+    setTaskPriority,
     applyShiftConfig,
     updateWorker,
 
@@ -214,7 +215,8 @@ export function App() {
   }, [activeStands, selectedStandId]);
 
   // Приложение инженера (#/engineer) в соседней вкладке: снимок наружу, ответы внутрь
-  const bridge = useEngineerBridge({ workers, tasks, notifications: crewNotifications, simClockSec, onRespond: respondToNotification, onWithdraw: withdrawFromCall });
+  const bridge = useEngineerBridge({ workers, tasks, notifications: crewNotifications, simClockSec, onRespond: respondToNotification, onWithdraw: withdrawFromCall,
+    onSetPriority: (taskId, priority, workerId) => setTaskPriority(taskId, priority, 'ENGINEER', workerId) });
 
   // Смена на сервере закрыта (кнопкой, по простою, вытеснена) или вход устарел:
   // забыть её — на открытом стенде новая начнётся сама — и сказать диспетчеру
@@ -741,6 +743,7 @@ export function App() {
           onManualAssign={manuallyAssignTask}
           onCancelTask={cancelTask}
           onUnassign={unassignWorker}
+          onSetPriority={(taskId, priority) => setTaskPriority(taskId, priority, 'DISPATCHER')}
           role={role}
           onOpenPhone={openPhone}
           onEditWorker={setEditingWorker}
@@ -761,6 +764,7 @@ export function App() {
             onToggleManualAck={setPhoneManualAck}
             onRespond={respondToNotification}
             onWithdraw={withdrawFromCall}
+            onSetPriority={(taskId, priority, workerId) => setTaskPriority(taskId, priority, 'ENGINEER', workerId)}
             onClose={() => setIsPhoneOpen(false)}
             offsetForPanel={showCoverage}
           />

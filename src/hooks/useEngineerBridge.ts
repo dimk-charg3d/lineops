@@ -8,7 +8,7 @@
  * подтверждает вызов за него автоматически.
  */
 import { useEffect, useRef, useState } from 'react';
-import { CrewNotification, OtoTask, Worker } from '../types';
+import { CrewNotification, OtoTask, TaskPriority, Worker } from '../types';
 import { buildSnapshot, openBridgeChannel, parseBridgeMessage } from '../services/engineerBridge';
 
 interface Params {
@@ -19,6 +19,8 @@ interface Params {
   onRespond: (notificationId: string, accept: boolean) => void;
   /** Отказ после подтверждения из приложения инженера */
   onWithdraw?: (notificationId: string, reason?: string) => void;
+  /** AOG объявлен или снят из приложения инженера: workerId — кто именно */
+  onSetPriority?: (taskId: string, priority: TaskPriority, workerId: string) => void;
 }
 
 export interface EngineerBridgeState {
@@ -26,15 +28,17 @@ export interface EngineerBridgeState {
   connectedWorkerIds: string[];
 }
 
-export function useEngineerBridge({ workers, tasks, notifications, simClockSec, onRespond, onWithdraw }: Params): EngineerBridgeState {
+export function useEngineerBridge({ workers, tasks, notifications, simClockSec, onRespond, onWithdraw, onSetPriority }: Params): EngineerBridgeState {
   const [tabIds, setTabIds] = useState<string[]>([]);
   const channelRef = useRef<BroadcastChannel | null>(null);
   const latest = useRef({ workers, tasks, notifications, simClockSec });
   const respondRef = useRef(onRespond);
   const withdrawRef = useRef(onWithdraw);
+  const priorityRef = useRef(onSetPriority);
   latest.current = { workers, tasks, notifications, simClockSec };
   respondRef.current = onRespond;
   withdrawRef.current = onWithdraw;
+  priorityRef.current = onSetPriority;
 
   const publish = () => {
     const { workers: w, tasks: t, notifications: n, simClockSec: c } = latest.current;
@@ -55,6 +59,7 @@ export function useEngineerBridge({ workers, tasks, notifications, simClockSec, 
       else if (msg.t === 'ping') publishRef.current();
       else if (msg.t === 'respond') respondRef.current(msg.notificationId, msg.accept);
       else if (msg.t === 'withdraw') withdrawRef.current?.(msg.notificationId, msg.reason);
+      else if (msg.t === 'priority') priorityRef.current?.(msg.taskId, msg.priority, msg.workerId);
     };
     const timer = window.setInterval(() => publishRef.current(), 1000);
     return () => { window.clearInterval(timer); ch.close(); channelRef.current = null; };

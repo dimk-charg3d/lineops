@@ -24,7 +24,7 @@ const isDesk = role => role === ROLES.DISPATCHER || role === ROLES.SHIFT_LEAD;
 
 /** Команды диспетчерской; начальнику смены дополнительно — LEAD_ONLY */
 const DESK_COMMANDS = new Set([
-  'CREATE_CALL', 'CANCEL_CALL', 'PROMOTE_AOG', 'RESPOND', 'WITHDRAW', 'UPDATE_WORKER', 'MOVE_WORKER',
+  'CREATE_CALL', 'CANCEL_CALL', 'PROMOTE_AOG', 'SET_PRIORITY', 'RESPOND', 'WITHDRAW', 'UPDATE_WORKER', 'MOVE_WORKER',
   'RUN_SCENARIO', 'SET_WEATHER', 'SET_SPEED', 'SET_PAUSED', 'SET_MANUAL_ACK', 'SET_AIRFIELD'
 ]);
 /** Переопределение решения системы — только начальник смены (как core/roles) */
@@ -48,6 +48,8 @@ export const COMMAND_ERROR_TEXT = {
   not_yours: 'Этот вызов назначен другому сотруднику',
   not_pending: 'На этот вызов уже есть ответ',
   not_accepted: 'Отказаться можно только от принятого вызова',
+  unknown_task: 'Такого вызова нет или он уже завершён',
+  bad_priority: 'Инженер может объявить AOG по своему вызову или вернуть прежний приоритет',
   bad_speed: 'Скорость — от 0 до 100',
   bad_weather: 'Неизвестный вид погоды',
   bad_shift: 'Состав смены: целые числа от 0 до 200',
@@ -128,10 +130,11 @@ export class ShiftHost {
       if (e.type === 'toast') this.#toDesks({ t: 'toast', message: e.message, durationMs: e.durationMs });
       else if (e.type === 'decision') this.#journalDecision(e);
       else if (e.type === 'alert') {
-        // Неотвеченная тревога AOG — в журнал и отдельным сигналом диспетчерским
+        // Неотвеченная тревога AOG и смена приоритета — в журнал и отдельным сигналом диспетчерским
         const { type, ...data } = e;
-        this.store.addEvent(this.now(), 'system', 'aog_no_reply', data);
-        this.log.warn('aog_no_reply', data);
+        const name = e.kind === 'AOG_NO_REPLY' ? 'aog_no_reply' : 'priority_changed';
+        this.store.addEvent(this.now(), 'system', name, data);
+        this.log.warn(name, data);
         this.#toDesks({ t: 'alert', ...data });
       }
     });
@@ -291,6 +294,11 @@ export class ShiftHost {
       return;
     }
 
+    // Кто меняет приоритет, определяет сервер по роли, а не поле запроса
+    if (cmd.type === 'SET_PRIORITY') {
+      cmd = { type: 'SET_PRIORITY', taskId: cmd.taskId, priority: cmd.priority, by: isDesk(client.role) ? 'DISPATCHER' : 'ENGINEER', ...(client.workerId ? { workerId: client.workerId } : {}) };
+    }
+
     const state = this.engine.getState();
     try {
       this.engine.dispatch(cmd);
@@ -318,6 +326,7 @@ export class ShiftHost {
     const state = this.engine.getState();
 
     if (client.role === ROLES.ENGINEER) {
+      if (cmd.type === 'SET_PRIORITY') return this.#checkEngineerPriority(client, cmd, state);
       if (cmd.type !== 'RESPOND' && cmd.type !== 'WITHDRAW') return 'forbidden';
       if (typeof cmd.notificationId !== 'string') return 'bad_command';
       if (cmd.type === 'RESPOND' && typeof cmd.accept !== 'boolean') return 'bad_command';
@@ -335,6 +344,22 @@ export class ShiftHost {
     return this.#validate(cmd, state);
   }
 
+  /**
+   * AOG объявляет и снимает тот, кто на вызове: инженер своего вызова (назначен
+   * в бригаду или ждёт его ответа). Другие приоритеты — только диспетчерской.
+   */
+  #checkEngineerPriority(client, cmd, state) {
+    if (typeof cmd.taskId !== 'string' || !PRIORITIES.has(cmd.priority)) return 'bad_command';
+    const task = state.tasks.find(t => t.id === cmd.taskId);
+    if (!task || task.status === 'COMPLETED') return 'unknown_task';
+    const mine = task.crew.some(m => m.workerId === client.workerId)
+      || state.notifications.some(n => n.taskId === task.id && n.workerId === client.workerId && (n.status === 'SENT' || n.status === 'ACCEPTED'));
+    if (!mine) return 'not_yours';
+    // Туда: любой не-AOG вызов становится AOG. Обратно: только к приоритету, который был до AOG
+    if (task.priority !== 'AOG') return cmd.priority === 'AOG' ? null : 'bad_priority';
+    return cmd.priority === (task.basePriority ?? 'URGENT') ? null : 'bad_priority';
+  }
+
   /** Проверка содержимого: ядро не должно получать задачу на несуществующую стоянку */
   #validate(cmd, state) {
     switch (cmd.type) {
@@ -349,6 +374,9 @@ export class ShiftHost {
         if (t.status !== undefined && t.status !== 'QUEUED') return 'bad_task';
         return null;
       }
+      case 'SET_PRIORITY':
+        if (typeof cmd.taskId !== 'string' || !PRIORITIES.has(cmd.priority)) return 'bad_command';
+        return state.tasks.some(t => t.id === cmd.taskId && t.status !== 'COMPLETED') ? null : 'unknown_task';
       case 'UPDATE_WORKER': {
         const u = cmd.updates;
         if (typeof cmd.workerId !== 'string' || !u || typeof u !== 'object' || Array.isArray(u)) return 'bad_command';
@@ -435,7 +463,7 @@ export class ShiftHost {
       notifications: state.notifications.filter(n => n.workerId === workerId),
       tasks: state.tasks
         .filter(t => t.status !== 'COMPLETED' && t.crew.some(m => m.workerId === workerId))
-        .map(t => ({ id: t.id, status: t.status, priority: t.priority, standLabel: t.standLabel, crew: t.crew.map(m => ({ workerId: m.workerId })), createdAtSimSec: t.createdAtSimSec, part: t.part, partPlan: t.partPlan }))
+        .map(t => ({ id: t.id, status: t.status, priority: t.priority, basePriority: t.basePriority, aogBy: t.priority === 'AOG' ? t.priorityLog?.at(-1)?.by : undefined, standLabel: t.standLabel, crew: t.crew.map(m => ({ workerId: m.workerId })), createdAtSimSec: t.createdAtSimSec, part: t.part, partPlan: t.partPlan }))
     };
   }
 }

@@ -50,3 +50,21 @@ describe('мост диспетчерская ↔ инженер', () => {
     expect(cancelled.current).toBeUndefined();
   });
 });
+
+describe('мост: приоритет вызова', () => {
+  it('снимок для инженера несёт приоритет, исходный приоритет и кто объявил AOG', () => {
+    const aog = task({ priority: 'AOG', basePriority: 'ROUTINE', priorityLog: [{ atSimSec: 5, from: 'ROUTINE', to: 'AOG', by: 'ENGINEER', workerName: 'Иванов W1' }] });
+    const [t] = buildSnapshot([worker('W1')], [aog], [note({})], 42, 1000).tasks;
+    expect(t).toMatchObject({ priority: 'AOG', basePriority: 'ROUTINE', aogBy: 'ENGINEER' });
+    // у вызова без AOG автора нет
+    const [plain] = buildSnapshot([worker('W1')], [task({ priority: 'URGENT' })], [note({})], 42, 1000).tasks;
+    expect(plain.aogBy).toBeUndefined();
+  });
+
+  it('сообщение priority разбирается, мусор и чужие уровни отбрасываются', () => {
+    expect(parseBridgeMessage({ t: 'priority', workerId: 'W1', taskId: 'T1', priority: 'AOG' }))
+      .toEqual({ t: 'priority', workerId: 'W1', taskId: 'T1', priority: 'AOG' });
+    expect(parseBridgeMessage({ t: 'priority', workerId: 'W1', taskId: 'T1', priority: 'СРОЧНО' })).toBeNull();
+    expect(parseBridgeMessage({ t: 'priority', taskId: 'T1', priority: 'AOG' })).toBeNull();
+  });
+});
