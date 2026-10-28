@@ -572,8 +572,6 @@ export function App() {
         onClose={() => setIsTimelineOpen(false)}
         tasks={tasks}
         archivedTasks={allHistoricalTasks.length > 0 ? allHistoricalTasks : archivedTasks}
-        workers={workers}
-        theme={theme}
         simClockSec={simClockSec}
         stands={activeStands}
       />
