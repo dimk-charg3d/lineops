@@ -525,10 +525,10 @@ export const Splash: React.FC<{ onDone: () => void }> = ({ onDone }) => {
           </>
         )}
       </svg>
-      <div ref={partnersRef} className="absolute top-6 inset-x-0 flex items-center justify-center gap-8 pointer-events-none" style={{ opacity: 0 }}>
-        <img src={`${import.meta.env.BASE_URL}brand/dvizhenie-pervyh.svg`} alt="Движение первых" style={{ height: lay?.st.portrait ? 128 : 120, filter: 'brightness(0) invert(1)' }} />
-        <span style={{ width: 1, height: 40, background: '#3a4f70' }} />
-        <img src={`${import.meta.env.BASE_URL}brand/aeroflot.svg`} alt="Аэрофлот" style={{ height: lay?.st.portrait ? 72 : 66, filter: 'brightness(0) invert(1)' }} />
+      <div ref={partnersRef} className="absolute top-6 inset-x-0 px-4 flex items-center justify-center gap-4 sm:gap-8 pointer-events-none" style={{ opacity: 0 }}>
+        <img src={`${import.meta.env.BASE_URL}brand/dvizhenie-pervyh.svg`} alt="Движение первых" style={{ height: lay?.st.portrait ? 128 : 120, maxWidth: '22%', objectFit: 'contain', filter: 'brightness(0) invert(1)' }} />
+        <span className="shrink-0" style={{ width: 1, height: 40, background: '#3a4f70' }} />
+        <img src={`${import.meta.env.BASE_URL}brand/aeroflot.svg`} alt="Аэрофлот" style={{ height: lay?.st.portrait ? 72 : 66, maxWidth: '58%', objectFit: 'contain', filter: 'brightness(0) invert(1)' }} />
       </div>
       <div ref={hintRef} className="absolute bottom-5 right-6 text-[12px] tracking-wider" style={{ color: '#5d6c84', fontFamily: "'Martian Mono', ui-monospace, monospace", opacity: 0 }}>
         нажмите, чтобы пропустить
