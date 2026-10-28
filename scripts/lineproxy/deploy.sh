@@ -33,4 +33,4 @@ npm run --silent build:proxy
 REMOTE_DIR="$(ssh "${SSH_OPTS[@]}" "$TARGET" 'mktemp -d /tmp/lineproxy.XXXXXX')"
 scp "${SSH_OPTS[@]}" -q dist-proxy/lineproxy.mjs scripts/lineproxy/install.sh "$TARGET:$REMOTE_DIR/"
 echo "== установка на $TARGET"
-ssh "${SSH_OPTS[@]}" -t "$TARGET" "bash $REMOTE_DIR/install.sh $(printf '%q ' "${ARGS[@]}"); rm -rf $REMOTE_DIR"
+ssh "${SSH_OPTS[@]}" -t "$TARGET" "LINEPROXY_QUIET=1 bash $REMOTE_DIR/install.sh $(printf '%q ' "${ARGS[@]}"); rm -rf $REMOTE_DIR"

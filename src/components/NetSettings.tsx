@@ -100,16 +100,16 @@ export const NetSettings: React.FC<{ onClose: () => void }> = ({ onClose }) => {
         </div>
 
         <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center justify-between gap-2">
             <div className="ui-seg">
               <button type="button" data-active={mode === 'auto'} onClick={() => net.setMode('auto', null)}>Авто</button>
               <button type="button" data-active={mode === 'pinned'} disabled={list.length === 0} onClick={() => net.setMode('pinned', net.active?.id ?? list[0]?.id ?? null)}>Закреплён</button>
             </div>
-            <span className="text-[12px] flex-1" style={{ color: 'var(--text-3)' }}>
-              {mode === 'auto' ? 'первый живой по списку, порядок — приоритет' : 'только выбранный маршрут'}
-            </span>
             <button className="ui-btn ui-btn-sm" onClick={() => void net.checkAll()}><RefreshCw className="w-3.5 h-3.5" /> Проверить все</button>
           </div>
+          <p className="text-[12px] -mt-1" style={{ color: 'var(--text-3)' }}>
+            {mode === 'auto' ? 'Авто: первый живой маршрут по списку, порядок списка — приоритет.' : 'Закреплён: используется только выбранный маршрут.'}
+          </p>
 
           {list.length === 0 ? (
             <div className="ui-card p-4 text-[13px] leading-relaxed" style={{ color: 'var(--text-2)' }}>

@@ -1,4 +1,7 @@
 import { defineConfig } from 'vite';
+import path from 'node:path';
+
+const empty = path.resolve(__dirname, 'server/proxy/empty.mjs');
 
 /**
  * Сборка узла LineProxy: один файл без зависимостей, который кладётся на VPS.
@@ -6,7 +9,9 @@ import { defineConfig } from 'vite';
  */
 export default defineConfig({
   publicDir: false,
-  ssr: { noExternal: true, external: ['bufferutil', 'utf-8-validate'] },
+  // Нативные ускорители ws в одном файле не нужны: заглушка + отключение через env (server/proxy/env.mjs)
+  resolve: { alias: { bufferutil: empty, 'utf-8-validate': empty } },
+  ssr: { noExternal: true },
   build: {
     ssr: 'server/proxy/cli.mjs',
     outDir: 'dist-proxy',
