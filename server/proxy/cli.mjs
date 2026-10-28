@@ -4,13 +4,14 @@
  *
  *   node lineproxy.mjs init --host 203.0.113.7 --upstream http://127.0.0.1:8091/ [--port 8443] [--name "VPS"]
  *   node lineproxy.mjs run                      # запуск (читает lineproxy.json рядом)
- *   node lineproxy.mjs link [имя-ключа]         # показать ссылку-приглашение и QR
+ *   node lineproxy.mjs link [имя-ключа] [--raw] # показать ссылку-приглашение и QR (--raw: только ссылка одной строкой)
  *   node lineproxy.mjs newkey "Телефон жюри"    # ещё один ключ: отдельно от основного, отзывается отдельно
  *   node lineproxy.mjs revoke "Телефон жюри"    # отозвать ключ (узел перечитает файл при перезапуске)
  *
  * Ссылка-приглашение lineproxy://адрес:порт?k=… добавляется в приложение
  * (Настройки → Серверы): вручную, по QR или из буфера.
  */
+import './env.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import qrcode from 'qrcode-generator';
@@ -53,9 +54,15 @@ function qrText(text) {
   return lines.join('\n');
 }
 
-function showInvite(cfg, keyName) {
+const linkOf = (cfg, keyName) => {
   const k = cfg.keys.find(x => x.name === keyName) ?? cfg.keys[0];
-  const link = formatLink({ host: cfg.publicHost, port: cfg.publicPort ?? cfg.port, tls: !!cfg.tls, key: pskFromText(k.key), name: cfg.name ?? '' });
+  return { k, link: formatLink({ host: cfg.publicHost, port: cfg.publicPort ?? cfg.port, tls: !!cfg.tls, key: pskFromText(k.key), name: cfg.name ?? '' }) };
+};
+
+function showInvite(cfg, keyName) {
+  // --quiet: ключ не печатается (установка из скрипта, вывод которого не должен нести секрет)
+  if (args.includes('--quiet')) { console.log(`Ключ «${linkOf(cfg, keyName).k.name}» создан. Показать: lineproxy link`); return; }
+  const { k, link } = linkOf(cfg, keyName);
   console.log(`\nСсылка-приглашение (ключ «${k.name}»):\n\n  ${link}\n`);
   console.log(qrText(link));
   console.log('\nДобавьте её в приложении: Настройки → Серверы → Добавить. Ссылка = пароль к узлу: не публикуйте её.\n');
@@ -81,7 +88,10 @@ switch (cmd) {
     break;
   }
   case 'link': {
-    showInvite(load(), args[0]);
+    const name = args.find(a => !a.startsWith('--') && a !== flag('config'));
+    // --raw: одна строка со ссылкой, чтобы положить её в файл, а не на экран
+    if (args.includes('--raw')) console.log(linkOf(load(), name).link);
+    else showInvite(load(), name);
     break;
   }
   case 'newkey': {

@@ -18,6 +18,7 @@
  * соединения один повтор на следующий. Неверный или чужой ключ — молчание.
  * ============================================================================
  */
+import './env.mjs';
 import http from 'node:http';
 import https from 'node:https';
 import { WebSocketServer, WebSocket } from 'ws';

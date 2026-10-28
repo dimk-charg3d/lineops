@@ -4,17 +4,18 @@
 # VPS достаёт его обратным SSH-туннелем. Телефоны жюри подключаются к узлу (любая
 # сеть), узел ходит в 127.0.0.1:8091 на VPS, а там — ваш ноутбук.
 #
-#   ./scripts/lineproxy/demo-tunnel.sh root@203.0.113.7 [локальный_порт=8091]
+#   ./scripts/lineproxy/demo-tunnel.sh root@203.0.113.7 [локальный_порт=8091] [порт_на_VPS=18091]
 #
 # Туннель сам переподнимается при обрыве. Остановка — Ctrl+C. Вход по ключу.
 # ==============================================================================
 set -euo pipefail
 TARGET="${1:?укажите user@адрес VPS}"
 PORT="${2:-8091}"
-echo "Туннель: 127.0.0.1:$PORT на VPS -> этот компьютер. Ctrl+C — остановить."
+REMOTE="${3:-18091}"
+echo "Туннель: 127.0.0.1:$REMOTE на VPS -> этот компьютер (порт $PORT). Ctrl+C — остановить."
 while true; do
   ssh -N -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
-      -R "127.0.0.1:$PORT:127.0.0.1:$PORT" "$TARGET" || true
+      -R "127.0.0.1:$REMOTE:127.0.0.1:$PORT" "$TARGET" || true
   echo "туннель оборвался, переподключаюсь через 3 с…"
   sleep 3
 done
