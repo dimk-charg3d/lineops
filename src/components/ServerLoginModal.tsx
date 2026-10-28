@@ -3,7 +3,8 @@
  * После входа роль задаёт сервер, а не переключатель в шапке.
  */
 import React, { useState } from 'react';
-import { X } from 'lucide-react';
+import { X, Settings } from 'lucide-react';
+import { NetSettings } from './NetSettings';
 import { LoginResult } from '../services/serverLink';
 import { Logo } from './Logo';
 
@@ -23,6 +24,7 @@ export const ServerLoginModal: React.FC<Props> = ({ onLogin, onClose }) => {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [netOpen, setNetOpen] = useState(false);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -57,7 +59,9 @@ export const ServerLoginModal: React.FC<Props> = ({ onLogin, onClose }) => {
         </label>
         {error && <div className="text-[12.5px] mb-3" style={{ color: 'var(--danger, #e5484d)' }} role="alert">{error}</div>}
         <button type="submit" className="ui-btn ui-btn-primary w-full" disabled={busy || !password}>{busy ? 'Вход…' : 'Войти'}</button>
+        <button type="button" className="ui-btn ui-btn-sm w-full mt-2" onClick={() => setNetOpen(true)}><Settings size={14} /> Серверы и связь</button>
       </form>
+      {netOpen && <NetSettings onClose={() => setNetOpen(false)} />}
     </div>
   );
 };

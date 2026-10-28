@@ -25,6 +25,8 @@ import { CrewNotification, TaskPriority } from '../types';
 import { useEngineerScene } from '../hooks/useEngineerScene';
 import { formatSimClock } from '../utils/time';
 import { LogoMark } from '../components/Logo';
+import { NetSettings } from '../components/NetSettings';
+import { Settings } from 'lucide-react';
 import { cancelNotificationText, isNativeApp, nativeCall, nativeNotice, nativeShift } from '../services/nativeShell';
 
 const STORAGE_KEY = 'lineops.engineer.workerId';
@@ -44,7 +46,9 @@ function readInitialWorkerId(): string | null {
   try { return localStorage.getItem(STORAGE_KEY); } catch { return null; }
 }
 
-const Shell: React.FC<{ title: string; statusText: string; statusOk: boolean; clock?: number; children: React.ReactNode }> = ({ title, statusText, statusOk, clock, children }) => (
+const Shell: React.FC<{ title: string; statusText: string; statusOk: boolean; clock?: number; children: React.ReactNode }> = ({ title, statusText, statusOk, clock, children }) => {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  return (
   // На телефоне страница занимает весь экран, на широком мониторе — колонка телефонной ширины
   <div className="h-screen w-screen flex justify-center overflow-hidden" style={{ background: 'var(--surface-2)', color: 'var(--text)' }}>
     <div className="w-full max-w-[520px] h-full flex flex-col overflow-hidden md:border-x" style={{ borderColor: 'var(--border)' }}>
@@ -56,12 +60,15 @@ const Shell: React.FC<{ title: string; statusText: string; statusOk: boolean; cl
             <div className="text-[11.5px]" style={{ color: statusOk ? 'var(--ok)' : 'var(--warn)' }}>{statusText}</div>
           </div>
           {clock !== undefined && <span className="num text-[12px]" style={{ color: 'var(--text-3)' }}>{formatSimClock(clock)}</span>}
+          <button type="button" className="ui-btn ui-btn-icon shrink-0" onClick={() => setSettingsOpen(true)} aria-label="Серверы и связь" title="Серверы и связь"><Settings className="w-4 h-4" /></button>
         </div>
       </div>
       {children}
+      {settingsOpen && <NetSettings onClose={() => setSettingsOpen(false)} />}
     </div>
   </div>
-);
+  );
+};
 
 // ─── Режим сервера ────────────────────────────────────────────────────────────
 

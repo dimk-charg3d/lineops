@@ -6,10 +6,14 @@ import { UpdateBanner } from './components/UpdateBanner'
 import { SplashGate } from './components/Splash'
 import { PitchHost } from './pitch/PitchHost'
 import { isNativeApp } from './services/nativeShell'
+import { net } from './services/net'
 import './index.css'
 
 // Приложение инженера (PWA) — тот же сайт по адресу `#/engineer`
 const isEngineer = window.location.hash.startsWith('#/engineer')
+
+// Маршруты «из коробки» (если сборка их содержит) — до первого обращения к серверу
+void net.seedDefaults()
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
