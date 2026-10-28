@@ -16,6 +16,8 @@ interface Params {
   tasks: OtoTask[];
   notifications: CrewNotification[];
   simClockSec: number;
+  /** Аэродром смены: приложение инженера в соседней вкладке рисует под маршрутом Шереметьево, у своего полигона — сетку */
+  airfieldMode?: 'SVO' | 'CUSTOM';
   onRespond: (notificationId: string, accept: boolean) => void;
   /** Отказ после подтверждения из приложения инженера */
   onWithdraw?: (notificationId: string, reason?: string) => void;
@@ -28,21 +30,21 @@ export interface EngineerBridgeState {
   connectedWorkerIds: string[];
 }
 
-export function useEngineerBridge({ workers, tasks, notifications, simClockSec, onRespond, onWithdraw, onSetPriority }: Params): EngineerBridgeState {
+export function useEngineerBridge({ workers, tasks, notifications, simClockSec, airfieldMode, onRespond, onWithdraw, onSetPriority }: Params): EngineerBridgeState {
   const [tabIds, setTabIds] = useState<string[]>([]);
   const channelRef = useRef<BroadcastChannel | null>(null);
-  const latest = useRef({ workers, tasks, notifications, simClockSec });
+  const latest = useRef({ workers, tasks, notifications, simClockSec, airfieldMode });
   const respondRef = useRef(onRespond);
   const withdrawRef = useRef(onWithdraw);
   const priorityRef = useRef(onSetPriority);
-  latest.current = { workers, tasks, notifications, simClockSec };
+  latest.current = { workers, tasks, notifications, simClockSec, airfieldMode };
   respondRef.current = onRespond;
   withdrawRef.current = onWithdraw;
   priorityRef.current = onSetPriority;
 
   const publish = () => {
-    const { workers: w, tasks: t, notifications: n, simClockSec: c } = latest.current;
-    try { channelRef.current?.postMessage(buildSnapshot(w, t, n, c, Date.now())); } catch { /* канал закрыт */ }
+    const { workers: w, tasks: t, notifications: n, simClockSec: c, airfieldMode: a } = latest.current;
+    try { channelRef.current?.postMessage(buildSnapshot(w, t, n, c, Date.now(), a)); } catch { /* канал закрыт */ }
   };
   const publishRef = useRef(publish);
   publishRef.current = publish;

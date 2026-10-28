@@ -23,6 +23,7 @@ import { EngineerFeed, selectEngineerView } from './EngineerFeed';
 import { formatSimClock } from '../utils/time';
 import { X, GripHorizontal } from 'lucide-react';
 import { LogoMark } from './Logo';
+import type { MapScene } from '../services/mapScene';
 
 const POS_KEY = 'lineops.phonePos';
 type Pos = { x: number; y: number };
@@ -48,6 +49,8 @@ interface EngineerPhoneProps {
   onWithdraw?: (notificationId: string, reason: string) => void;
   /** Объявить или снять AOG от имени этого сотрудника */
   onSetPriority?: (taskId: string, priority: TaskPriority, workerId: string) => void;
+  /** Карта аэродрома под маршрутом навигатора */
+  scene?: MapScene | null;
   onClose: () => void;
   /** Слева открыта панель готовности: телефон сдвигается правее неё */
   offsetForPanel?: boolean;
@@ -65,6 +68,7 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
   onRespond,
   onWithdraw,
   onSetPriority,
+  scene,
   onClose,
   offsetForPanel
 }) => {
@@ -164,7 +168,7 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
           </button>
         </div>
 
-        <EngineerFeed worker={worker} current={current} history={history} task={task} simClockSec={simClockSec} onRespond={onRespond} onWithdraw={onWithdraw} onSetPriority={onSetPriority && manualAck ? (taskId, priority) => onSetPriority(taskId, priority, worker.id) : undefined} />
+        <EngineerFeed worker={worker} current={current} history={history} task={task} simClockSec={simClockSec} onRespond={onRespond} onWithdraw={onWithdraw} scene={scene} onSetPriority={onSetPriority && manualAck ? (taskId, priority) => onSetPriority(taskId, priority, worker.id) : undefined} />
       </div>
     </div>
   );

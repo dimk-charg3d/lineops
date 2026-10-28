@@ -22,6 +22,7 @@ import { EngineerFeed, selectEngineerView } from '../components/EngineerFeed';
 import { EngineerProfile } from '../components/EngineerProfile';
 import { AogAlarm, isAogAlarm, useAogAlarmSound } from '../components/AogAlarm';
 import { CrewNotification, TaskPriority } from '../types';
+import { useEngineerScene } from '../hooks/useEngineerScene';
 import { formatSimClock } from '../utils/time';
 import { LogoMark } from '../components/Logo';
 import { isNativeApp, nativeCall, nativeShift } from '../services/nativeShell';
@@ -153,6 +154,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
 
   const logout = () => { if (session) void logoutRemote(session); saveSession(null); setSession(null); setSnapshot(null); setPin(''); };
 
+  const scene = useEngineerScene(snapshot?.airfield, session);
   const view = useMemo(
     () => snapshot && session?.workerId
       ? selectEngineerView(session.workerId, snapshot.workers, snapshot.notifications, snapshot.tasks)
@@ -257,6 +259,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
           onRespond={respond}
           onWithdraw={withdraw}
           onSetPriority={setPriority}
+          scene={scene}
         />
       ) : (
         <div className="flex-1 flex items-center justify-center text-center px-6 text-[13px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
@@ -321,6 +324,7 @@ const TabEngineer: React.FC = () => {
     ch?.postMessage({ t: 'hello', workerId: id });
   };
 
+  const scene = useEngineerScene(snapshot?.airfield, null);
   const view = useMemo(
     () => snapshot ? selectEngineerView(workerId, snapshot.workers, snapshot.notifications, snapshot.tasks) : null,
     [snapshot, workerId]
@@ -377,6 +381,7 @@ const TabEngineer: React.FC = () => {
           onRespond={respond}
           onWithdraw={withdraw}
           onSetPriority={setPriority}
+          scene={scene}
         />
       ) : (
         <div className="flex-1 flex items-center justify-center text-center px-6 text-[13px] leading-relaxed" style={{ color: 'var(--text-3)' }}>

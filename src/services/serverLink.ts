@@ -12,6 +12,8 @@
  * ============================================================================
  */
 
+import type { AirportElement, AirportConnection } from '../types';
+
 export type ServerRole = 'DISPATCHER' | 'SHIFT_LEAD' | 'ENGINEER';
 
 export interface Session {
@@ -131,6 +133,23 @@ export async function fetchWorkers(base?: string, room?: string): Promise<Worker
     return res.ok ? ((await res.json()) as WorkerOption[]) : [];
   } catch {
     return [];
+  }
+}
+
+/** Полигон смены: для CUSTOM — элементы и связи, из которых строится карта навигатора */
+export interface RoomScene {
+  mode: 'SVO' | 'CUSTOM';
+  rev: number;
+  elements: AirportElement[];
+  connections: AirportConnection[];
+}
+
+export async function fetchScene(session: Session, base?: string): Promise<RoomScene | null> {
+  try {
+    const res = await fetch(apiUrl('api/scene', base), { headers: { authorization: `Bearer ${session.token}` }, cache: 'no-store' });
+    return res.ok ? ((await res.json()) as RoomScene) : null;
+  } catch {
+    return null;
   }
 }
 

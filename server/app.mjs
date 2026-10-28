@@ -406,6 +406,14 @@ export function createApp({
     },
 
     {
+      // Карта для навигатора инженера: свой полигон смены; для Шереметьево — только признак
+      method: 'GET', path: '/api/scene', auth: 'token', handler: (ctx, w) => {
+        const room = rooms.get(w.room);
+        if (!room) throw new HttpError(410, 'room_closed');
+        return room.host.airfieldScene();
+      }
+    },
+    {
       method: 'POST', path: '/api/logout', auth: 'token', handler: (ctx, w) => {
         // Выход отзывает токен на сервере: украденный или забытый на чужом телефоне токен перестаёт работать
         if (w.jti) {

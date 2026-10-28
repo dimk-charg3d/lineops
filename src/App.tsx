@@ -14,6 +14,7 @@
  */
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { buildCustomScene, buildSvoScene } from './services/mapScene';
 import { Role, can } from './core/roles';
 import { OtoTask, ThemeMode, AirportElement, AirportConnection, AirfieldMode, Worker } from './types';
 import { SVO_STANDS, DEFAULT_CUSTOM_ELEMENTS, DEFAULT_CUSTOM_CONNECTIONS } from './constants';
@@ -215,7 +216,7 @@ export function App() {
   }, [activeStands, selectedStandId]);
 
   // Приложение инженера (#/engineer) в соседней вкладке: снимок наружу, ответы внутрь
-  const bridge = useEngineerBridge({ workers, tasks, notifications: crewNotifications, simClockSec, onRespond: respondToNotification, onWithdraw: withdrawFromCall,
+  const bridge = useEngineerBridge({ workers, tasks, notifications: crewNotifications, simClockSec, airfieldMode, onRespond: respondToNotification, onWithdraw: withdrawFromCall,
     onSetPriority: (taskId, priority, workerId) => setTaskPriority(taskId, priority, 'ENGINEER', workerId) });
 
   // Смена на сервере закрыта (кнопкой, по простою, вытеснена) или вход устарел:
@@ -255,6 +256,12 @@ export function App() {
     setManualAckWorkerIds(ids);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connectedKey, isPhoneOpen, phoneManualAck, phoneWorkerId, setManualAckWorkerIds]);
+
+  // Карта под маршрутом на экране телефона строится, только пока телефон открыт
+  const phoneScene = useMemo(
+    () => (isPhoneOpen ? (airfieldMode === 'CUSTOM' ? buildCustomScene(customElements, customConnections) : buildSvoScene()) : null),
+    [isPhoneOpen, airfieldMode, customElements, customConnections]
+  );
 
   // Телефон не должен показывать сотрудника, которого уже нет в смене
   useEffect(() => {
@@ -765,6 +772,7 @@ export function App() {
             onRespond={respondToNotification}
             onWithdraw={withdrawFromCall}
             onSetPriority={(taskId, priority, workerId) => setTaskPriority(taskId, priority, 'ENGINEER', workerId)}
+            scene={phoneScene}
             onClose={() => setIsPhoneOpen(false)}
             offsetForPanel={showCoverage}
           />

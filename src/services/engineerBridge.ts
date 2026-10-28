@@ -46,6 +46,8 @@ export interface BridgeSnapshot {
   workers: BridgeWorker[];
   notifications: CrewNotification[];
   tasks: BridgeTask[];
+  /** Какой аэродром у смены: от него зависит карта под маршрутом */
+  airfield?: { mode: 'SVO' | 'CUSTOM'; key: string };
 }
 
 export type EngineerMessage =
@@ -65,12 +67,14 @@ export function buildSnapshot(
   tasks: OtoTask[],
   notifications: CrewNotification[],
   simClockSec: number,
-  nowMs: number
+  nowMs: number,
+  airfieldMode?: 'SVO' | 'CUSTOM'
 ): BridgeSnapshot {
   return {
     t: 'snapshot',
     sentAtMs: nowMs,
     simClockSec,
+    ...(airfieldMode ? { airfield: { mode: airfieldMode, key: airfieldMode } } : {}),
     workers: workers.map(w => ({
       id: w.id, name: w.name, categoryCode: w.categoryCode, status: w.status, x: w.x, y: w.y,
       baseId: w.baseId, vehicle: w.vehicle, dispatchedCount: w.dispatchedCount, ratings: w.ratings
