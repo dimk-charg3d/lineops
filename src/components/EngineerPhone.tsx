@@ -17,12 +17,22 @@
  * ============================================================================
  */
 
-import React, { useMemo } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { CrewNotification, OtoTask, Worker } from '../types';
 import { EngineerFeed, selectEngineerView } from './EngineerFeed';
 import { formatSimClock } from '../utils/time';
-import { X } from 'lucide-react';
+import { X, GripHorizontal } from 'lucide-react';
 import { LogoMark } from './Logo';
+
+const POS_KEY = 'lineops.phonePos';
+type Pos = { x: number; y: number };
+
+const loadPos = (): Pos | null => {
+  try {
+    const p = JSON.parse(localStorage.getItem(POS_KEY) || 'null');
+    return p && Number.isFinite(p.x) && Number.isFinite(p.y) ? p : null;
+  } catch { return null; }
+};
 
 interface EngineerPhoneProps {
   workers: Worker[];
@@ -60,10 +70,46 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
     [workerId, workers, notifications, tasks]
   );
 
+  // Положение задаёт пользователь, пока не тянул — телефон стоит в левом нижнем углу
+  const [pos, setPos] = useState<Pos | null>(loadPos);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ dx: number; dy: number } | null>(null);
+
+  /** Положение внутри родителя: телефон не уходит за границы области карты */
+  const clamp = useCallback((x: number, y: number): Pos => {
+    const box = boxRef.current, host = box?.offsetParent as HTMLElement | null;
+    if (!box || !host) return { x, y };
+    return {
+      x: Math.min(Math.max(0, x), Math.max(0, host.clientWidth - box.offsetWidth)),
+      y: Math.min(Math.max(0, y), Math.max(0, host.clientHeight - box.offsetHeight))
+    };
+  }, []);
+
+  const startDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('button')) return;
+    const box = boxRef.current;
+    if (!box) return;
+    drag.current = { dx: e.clientX - box.offsetLeft, dy: e.clientY - box.offsetTop };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const moveDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (drag.current) setPos(clamp(e.clientX - drag.current.dx, e.clientY - drag.current.dy));
+  };
+  const endDrag = () => {
+    if (!drag.current) return;
+    drag.current = null;
+    if (pos) localStorage.setItem(POS_KEY, JSON.stringify(pos));
+  };
+  const resetPos = () => { setPos(null); localStorage.removeItem(POS_KEY); };
+
   if (!worker) return null;
 
   return (
-    <div className="absolute bottom-3 z-30 w-[320px]" style={{ left: offsetForPanel ? 384 : 12, maxHeight: 'calc(100% - 68px)' }}>
+    <div
+      ref={boxRef}
+      className={`absolute z-30 w-[320px] ${pos ? '' : 'bottom-3'}`}
+      style={pos ? { left: pos.x, top: pos.y } : { left: offsetForPanel ? 384 : 12, maxHeight: 'calc(100% - 68px)' }}
+    >
       <div
         className="flex flex-col overflow-hidden"
         style={{
@@ -74,10 +120,16 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
           boxShadow: 'var(--shadow)'
         }}
       >
-        {/* Строка состояния телефона */}
-        <div className="flex items-center justify-between px-5 pt-2.5 pb-1 text-[11px] num" style={{ color: 'var(--text-3)' }}>
+        {/* Строка состояния телефона: за неё телефон двигают, двойной клик возвращает на место */}
+        <div
+          className="flex items-center justify-between px-5 pt-2.5 pb-1 text-[11px] num select-none"
+          style={{ color: 'var(--text-3)', cursor: 'grab', touchAction: 'none' }}
+          onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}
+          onDoubleClick={resetPos}
+          title="Потяните, чтобы переместить телефон; двойной клик — вернуть на место"
+        >
           <span>{formatSimClock(simClockSec).slice(0, 5)}</span>
-          <span className="w-16 h-1.5 rounded-full" style={{ background: 'var(--border-strong)' }} />
+          <GripHorizontal className="w-5 h-4" aria-hidden />
           <button onClick={onClose} className="cursor-pointer" title="Закрыть телефон" aria-label="Закрыть телефон"><X className="w-4 h-4" /></button>
         </div>
 
@@ -102,10 +154,10 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
           </label>
           <button
             className="ui-btn ui-btn-sm mt-2 w-full"
-            onClick={() => window.open(`${window.location.pathname}#/engineer?w=${encodeURIComponent(worker.id)}`, '_blank', 'width=420,height=800')}
-            title="Откроет приложение инженера в отдельном окне: оно получает вызовы от этой диспетчерской"
+            onClick={() => window.open(`${window.location.pathname}#/engineer?w=${encodeURIComponent(worker.id)}`, '_blank')}
+            title="Откроет приложение инженера в отдельной вкладке: оно получает вызовы от этой диспетчерской"
           >
-            Открыть как приложение инженера ↗
+            Открыть в новой вкладке
           </button>
         </div>
 
