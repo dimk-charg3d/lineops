@@ -6,6 +6,7 @@
 //
 //   npm run build:apk
 //   LINEOPS_URL=http://192.168.1.10:8091/ npm run build:apk   — свой сервер
+//   scripts/apk/endpoints.local.json (или LINEOPS_ENDPOINTS_FILE) — список маршрутов «из коробки», формат в docs/LINEPROXY.md
 //
 // Нужны JDK и Android SDK (build-tools и platforms), Gradle не нужен. SDK
 // ищется в ANDROID_HOME, ANDROID_SDK_ROOT или ~/Android/Sdk.
@@ -80,6 +81,12 @@ await build({
 // Офлайн-кэш браузера и картинки для презентации приложению инженера не нужны
 for (const extra of ['sw.js', 'pitch', 'svo.png', 'SVO.png']) fs.rmSync(path.join(www, extra), { recursive: true, force: true });
 fs.writeFileSync(path.join(assets, 'server.txt'), SERVER_URL + '\n');
+// Маршруты «из коробки» (Настройки → Серверы): прямые адреса и узлы LineProxy. Файл с ключами в git не попадает
+const ENDPOINTS_FILE = process.env.LINEOPS_ENDPOINTS_FILE || path.join(ROOT, 'scripts/apk/endpoints.local.json');
+if (fs.existsSync(ENDPOINTS_FILE)) {
+  fs.copyFileSync(ENDPOINTS_FILE, path.join(www, 'endpoints.json'));
+  console.log(`Маршруты из ${path.relative(ROOT, ENDPOINTS_FILE)}: ${JSON.parse(fs.readFileSync(ENDPOINTS_FILE, 'utf8')).endpoints?.length ?? 0}`);
+}
 
 // 2. Ресурсы Android и значок из иконки сайта
 fs.cpSync(path.join(SRC, 'res'), res, { recursive: true });

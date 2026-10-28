@@ -13,6 +13,7 @@
  */
 
 import type { AirportElement, AirportConnection } from '../types';
+import { net, type SocketLike } from './net';
 
 export type ServerRole = 'DISPATCHER' | 'SHIFT_LEAD' | 'ENGINEER';
 
@@ -51,6 +52,14 @@ export function apiUrl(path: string, base: string = pageBase()): string {
   return new URL(path, base).toString();
 }
 
+/**
+ * Запрос к серверу смены. С явным base — прямо по нему, как раньше; без него — по маршруту из
+ * настроек приложения (прямой адрес или узел LineProxy) с переключением при сбое
+ */
+export function apiFetch(path: string, base: string | undefined, init?: RequestInit): Promise<Response> {
+  return base ? fetch(apiUrl(path, base), init) : net.fetch(path, init);
+}
+
 export function wsUrl(base: string = pageBase()): string {
   const u = new URL('ws', base);
   u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -65,7 +74,7 @@ export async function probeServer(base?: string, timeoutMs = 1500): Promise<Serv
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs);
   try {
-    const res = await fetch(apiUrl('api/health', base), { signal: ctl.signal, cache: 'no-store' });
+    const res = await apiFetch('api/health', base, { signal: ctl.signal, cache: 'no-store' });
     if (!res.ok) return null;
     const body = await res.json();
     return body && body.ok === true ? (body as ServerHealth) : null;
@@ -81,7 +90,7 @@ export type LoginResult = { ok: true; session: Session } | { ok: false; reason: 
 /** Вход; room — в эту смену (без него диспетчерская начинает новую) */
 export async function login(loginName: string, password: string, base?: string, room?: string): Promise<LoginResult> {
   try {
-    const res = await fetch(apiUrl('api/login', base), {
+    const res = await apiFetch('api/login', base, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ login: loginName, password, ...(room ? { room } : {}) })
@@ -99,7 +108,7 @@ export type RoomResult = { ok: true; session: Session } | { ok: false; reason: '
 /** Открытый стенд: новая смена на сервере и вход в неё диспетчером */
 export async function createRoom(base?: string): Promise<RoomResult> {
   try {
-    const res = await fetch(apiUrl('api/rooms', base), { method: 'POST' });
+    const res = await apiFetch('api/rooms', base, { method: 'POST' });
     if (res.status === 503) return { ok: false, reason: 'no_free_rooms' };
     if (!res.ok) return { ok: false, reason: 'forbidden' };
     return { ok: true, session: (await res.json()) as Session };
@@ -111,7 +120,7 @@ export async function createRoom(base?: string): Promise<RoomResult> {
 /** Выход: сервер отзывает токен и закрывает его сокеты. Без сети выход всё равно проходит на клиенте, токен истечёт сам */
 export async function logoutRemote(session: Session, base?: string): Promise<void> {
   try {
-    await fetch(apiUrl('api/logout', base), { method: 'POST', headers: { authorization: `Bearer ${session.token}` }, keepalive: true });
+    await apiFetch('api/logout', base, { method: 'POST', headers: { authorization: `Bearer ${session.token}` }, keepalive: true });
   } catch {
     /* сервера нет: токен истечёт сам */
   }
@@ -120,7 +129,7 @@ export async function logoutRemote(session: Session, base?: string): Promise<voi
 /** Завершить свою смену: сервер подведёт итоги и отвяжет всех в боте */
 export async function closeRoom(session: Session, base?: string): Promise<boolean> {
   try {
-    const res = await fetch(apiUrl('api/rooms/close', base), { method: 'POST', headers: { authorization: `Bearer ${session.token}` } });
+    const res = await apiFetch('api/rooms/close', base, { method: 'POST', headers: { authorization: `Bearer ${session.token}` } });
     return res.ok;
   } catch {
     return false;
@@ -129,7 +138,7 @@ export async function closeRoom(session: Session, base?: string): Promise<boolea
 
 export async function fetchWorkers(base?: string, room?: string): Promise<WorkerOption[]> {
   try {
-    const res = await fetch(`${apiUrl('api/workers', base)}${room ? `?room=${encodeURIComponent(room)}` : ''}`, { cache: 'no-store' });
+    const res = await apiFetch(`api/workers${room ? `?room=${encodeURIComponent(room)}` : ''}`, base, { cache: 'no-store' });
     return res.ok ? ((await res.json()) as WorkerOption[]) : [];
   } catch {
     return [];
@@ -146,7 +155,7 @@ export interface RoomScene {
 
 export async function fetchScene(session: Session, base?: string): Promise<RoomScene | null> {
   try {
-    const res = await fetch(apiUrl('api/scene', base), { headers: { authorization: `Bearer ${session.token}` }, cache: 'no-store' });
+    const res = await apiFetch('api/scene', base, { headers: { authorization: `Bearer ${session.token}` }, cache: 'no-store' });
     return res.ok ? ((await res.json()) as RoomScene) : null;
   } catch {
     return null;
@@ -163,7 +172,7 @@ export interface JournalEvent {
 
 export async function fetchJournal(session: Session, limit = 100, base?: string): Promise<JournalEvent[]> {
   try {
-    const res = await fetch(`${apiUrl('api/journal', base)}?limit=${limit}`, {
+    const res = await apiFetch(`api/journal?limit=${limit}`, base, {
       headers: { authorization: `Bearer ${session.token}` },
       cache: 'no-store'
     });
@@ -216,7 +225,7 @@ const HEARTBEAT_STALE_MS = 35_000;
  * диспетчерская каждую секунду шлёт свежий снимок, старый смысла не имеет.
  */
 export class ServerLink {
-  private socket: WebSocket | null = null;
+  private socket: SocketLike | null = null;
   private attempt = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
@@ -262,9 +271,10 @@ export class ServerLink {
   private open() {
     if (this.stopped) return;
     this.setStatus('connecting');
-    let ws: WebSocket;
+    let ws: SocketLike;
     try {
-      ws = new WebSocket(wsUrl(this.base));
+      // С явным адресом — напрямую; иначе по маршруту из настроек (прямой или через узел LineProxy)
+      ws = this.base ? (new WebSocket(wsUrl(this.base)) as unknown as SocketLike) : net.openSocket(wsUrl);
     } catch {
       this.schedule();
       return;
@@ -291,6 +301,8 @@ export class ServerLink {
       if (DENIED_CODES.has(ev.code)) { this.setStatus('denied'); return; }
       if (ev.code === 4410) { this.setStatus('room_closed'); return; }
       this.setStatus('closed');
+      // Сокет оборвался сам (не отказ в доступе и не закрытие смены): возможно, маршрут умер — выбрать другой
+      if (!this.base && ev.code === 1006) net.reportSocketFailure();
       this.schedule();
     };
     ws.onerror = () => { /* за ошибкой всегда следует close */ };
@@ -324,7 +336,7 @@ export type MetarResult = { ok: true; mode: string; reason: string; raw: string 
 /** Погода смены по свежей сводке METAR аэродрома (через сервер) */
 export async function requestMetarWeather(session: Session, base?: string): Promise<MetarResult> {
   try {
-    const res = await fetch(apiUrl('api/weather/metar', base), { method: 'POST', headers: { authorization: `Bearer ${session.token}` } });
+    const res = await apiFetch('api/weather/metar', base, { method: 'POST', headers: { authorization: `Bearer ${session.token}` } });
     const body = await res.json().catch(() => ({}));
     if (res.ok) return { ok: true, mode: body.mode, reason: body.reason, raw: body.raw };
     return { ok: false, reason: res.status === 502 ? 'Сводка METAR сейчас недоступна' : res.status === 401 ? 'Нужен вход диспетчера' : `Ошибка сервера (${res.status})` };
