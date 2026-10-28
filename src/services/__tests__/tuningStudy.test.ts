@@ -42,11 +42,11 @@ describe('подбор параметров: стенд', () => {
     const sections: string[] = [];
     for (const study of STUDIES.filter(x => !ONLY || ONLY.includes(x.id))) {
       const head = lines.length;
-      lines.push(`## ${study.title}`, '', `*${study.question}*`, '');
+      lines.push(`## ${study.title}`, '', study.question, '');
       for (const load of LOADS) {
         const base = bases.get(load.id)!;
         const rows: Comparison[] = compare(load, study.configs, SEEDS, base);
-        lines.push(`**${load.label}**`, '',
+        lines.push(`${load.label}:`, '',
           '| Вариант | ≤ 15 мин, % | Δ к выбранному, п.п. | Среднее прибытие, мин | Δ, мин | P95, мин | AOG ≤ 15 мин, % | Переброски / каскады / перестановки за смену | Неравномерность нагрузки |',
           '|---|---|---|---|---|---|---|---|---|');
         for (const r of rows) {
