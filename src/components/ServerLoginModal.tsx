@@ -31,9 +31,19 @@ const REASON_TEXT: Record<string, string> = {
   too_many_rooms: 'Сейчас открыто слишком много смен с вашей сети: закройте лишние вкладки или подождите несколько минут'
 };
 
+/** Кто входил с этого устройства: последние логины, первым — самый свежий. Пароли не хранятся */
+const RECENT_KEY = 'lineops.recentLogins';
+const loadRecent = (): string[] => {
+  try { return (JSON.parse(localStorage.getItem(RECENT_KEY) || '[]') as unknown[]).filter((x): x is string => typeof x === 'string').slice(0, 5); } catch { return []; }
+};
+const rememberLogin = (name: string) => {
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify([name, ...loadRecent().filter(x => x !== name)].slice(0, 5))); } catch { /* без хранилища */ }
+};
+
 export const ServerLoginModal: React.FC<Props> = ({ onLogin, onRegister, onClose }) => {
+  const [recent] = useState(loadRecent);
   const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [login, setLogin] = useState('');
+  const [login, setLogin] = useState(() => recent[0] ?? '');
   const [password, setPassword] = useState('');
   const [repeat, setRepeat] = useState('');
   const [room, setRoom] = useState('');
@@ -51,7 +61,7 @@ export const ServerLoginModal: React.FC<Props> = ({ onLogin, onRegister, onClose
       ? await onRegister!(login.trim(), password)
       : await onLogin(login.trim(), password, room.length === 4 ? room : undefined);
     setBusy(false);
-    if (res.ok) onClose();
+    if (res.ok) { rememberLogin(registering ? login.trim().toLowerCase() : login.trim()); onClose(); }
     else setError(REASON_TEXT[res.reason] || (registering ? 'Не удалось зарегистрироваться' : 'Не удалось войти'));
   };
 
@@ -86,18 +96,26 @@ export const ServerLoginModal: React.FC<Props> = ({ onLogin, onRegister, onClose
             spellCheck={false}
             placeholder={registering ? 'ivanov' : 'ваш логин, dispatcher или chief'}
             list={registering ? undefined : 'lineops-builtin-logins'}
-            autoFocus
+            autoFocus={!login}
           />
           {!registering && (
             <datalist id="lineops-builtin-logins">
+              {recent.filter(r => r !== 'dispatcher' && r !== 'chief').map(r => <option key={r} value={r}>входили с этого устройства</option>)}
               <option value="dispatcher">диспетчер (общая учётная запись)</option>
               <option value="chief">начальник смены</option>
             </datalist>
           )}
+          {!registering && recent.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 mt-1.5" aria-label="Входили с этого устройства">
+              {recent.map(r => (
+                <button key={r} type="button" className={`ui-btn ui-btn-sm ${r === login ? 'ui-btn-active' : ''}`} onClick={() => { setLogin(r); setError(null); }}>{r}</button>
+              ))}
+            </div>
+          )}
         </label>
         <label className="block mb-3">
           <span className="ui-label">Пароль</span>
-          <input className="ui-input mt-1" type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete={registering ? 'new-password' : 'current-password'} />
+          <input className="ui-input mt-1" type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete={registering ? 'new-password' : 'current-password'} autoFocus={!!login} />
         </label>
         {registering ? (
           <label className="block mb-3">
