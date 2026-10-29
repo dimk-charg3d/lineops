@@ -37,6 +37,8 @@ export interface ServerHealth {
   engineers: number;
   /** Тестовый стенд: диспетчерская входит без пароля и подключается сама */
   openStand?: boolean;
+  /** Можно завести свою учётную запись (POST api/register) */
+  registration?: boolean;
   /** Открытых смен и предел */
   rooms?: number;
   maxRooms?: number;
@@ -89,7 +91,7 @@ export async function probeServer(base?: string, timeoutMs = 1500): Promise<Serv
   }
 }
 
-export type LoginResult = { ok: true; session: Session } | { ok: false; reason: 'invalid' | 'too_many' | 'offline' | 'room_closed' };
+export type LoginResult = { ok: true; session: Session } | { ok: false; reason: 'invalid' | 'too_many' | 'offline' | 'room_closed' | 'login_taken' | 'bad_login' | 'weak_password' | 'registration_closed' | 'no_free_rooms' };
 
 /** Вход; room — в эту смену (без него диспетчерская начинает новую, а с resume — прошлую, если её стоит продолжить) */
 export async function login(loginName: string, password: string, base?: string, room?: string, resume?: string): Promise<LoginResult> {
@@ -104,6 +106,24 @@ export async function login(loginName: string, password: string, base?: string, 
     if (res.status === 410) return { ok: false, reason: 'room_closed' };
     if (!res.ok) return { ok: false, reason: 'invalid' };
     return { ok: true, session: (await res.json()) as Session };
+  } catch {
+    return { ok: false, reason: 'offline' };
+  }
+}
+
+/** Регистрация своей учётной записи диспетчера; сразу вход в новую свою смену */
+export async function register(loginName: string, password: string, base?: string): Promise<LoginResult> {
+  try {
+    const res = await apiFetch('api/register', base, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ login: loginName, password })
+    });
+    if (res.ok) return { ok: true, session: (await res.json()) as Session };
+    const code = await res.json().then((b: { error?: string }) => b?.error).catch(() => undefined);
+    if (res.status === 429) return { ok: false, reason: 'too_many' };
+    if (code === 'login_taken' || code === 'bad_login' || code === 'weak_password' || code === 'registration_closed' || code === 'no_free_rooms') return { ok: false, reason: code };
+    return { ok: false, reason: 'invalid' };
   } catch {
     return { ok: false, reason: 'offline' };
   }

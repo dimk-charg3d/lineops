@@ -104,6 +104,8 @@ export function openStore(path = ':memory:', { sealer = createSealer(null) } = {
   `);
   // Архив смен: итоги закрытой смены (сводка) хранятся рядом с самой сменой
   if (!db.prepare('PRAGMA table_info(rooms)').all().some(c => c.name === 'summary')) db.exec('ALTER TABLE rooms ADD COLUMN summary TEXT');
+  // Регистрация: у смены есть владелец — тот, кто её открыл; архив показывает ему его смены
+  if (!db.prepare('PRAGMA table_info(rooms)').all().some(c => c.name === 'owner')) db.exec('ALTER TABLE rooms ADD COLUMN owner TEXT');
   // Миграция прежних баз: колонка смены в журналах, снимках и привязках
   for (const t of ['events', 'commands', 'decisions', 'snapshots', 'tg_links']) {
     const cols = db.prepare(`PRAGMA table_info(${t})`).all().map(c => c.name);
@@ -169,13 +171,15 @@ export function openStore(path = ':memory:', { sealer = createSealer(null) } = {
   const putMsg = db.prepare('INSERT OR IGNORE INTO tg_msgs (chat_id, message_id) VALUES (?, ?)');
   const chatMsgs = db.prepare('SELECT message_id AS id FROM tg_msgs WHERE chat_id = ? ORDER BY message_id');
   const dropMsgs = db.prepare('DELETE FROM tg_msgs WHERE chat_id = ?');
-  const putRoom = db.prepare('INSERT INTO rooms (code, created_at, last_desk_at) VALUES (?, ?, ?)');
+  const putRoom = db.prepare('INSERT INTO rooms (code, created_at, last_desk_at, owner) VALUES (?, ?, ?, ?)');
   const touchRoom = db.prepare('UPDATE rooms SET last_desk_at = ? WHERE code = ?');
   const closeRoom = db.prepare('UPDATE rooms SET closed_at = ?, close_reason = ?, summary = ? WHERE code = ? AND closed_at IS NULL');
-  const closedRooms = db.prepare('SELECT code, created_at AS createdAt, last_desk_at AS lastDeskAt, closed_at AS closedAt, close_reason AS closeReason, summary FROM rooms WHERE closed_at IS NOT NULL ORDER BY closed_at DESC LIMIT ?');
+  const ROOM_COLS = 'code, created_at AS createdAt, last_desk_at AS lastDeskAt, closed_at AS closedAt, close_reason AS closeReason, summary, owner';
+  const closedRooms = db.prepare(`SELECT ${ROOM_COLS} FROM rooms WHERE closed_at IS NOT NULL ORDER BY closed_at DESC LIMIT ?`);
+  const closedRoomsOf = db.prepare(`SELECT ${ROOM_COLS} FROM rooms WHERE closed_at IS NOT NULL AND owner IS ? ORDER BY closed_at DESC LIMIT ?`);
   const staleClosed = db.prepare('SELECT code FROM rooms WHERE closed_at IS NOT NULL ORDER BY closed_at DESC LIMIT -1 OFFSET ?');
-  const openRooms = db.prepare('SELECT code, created_at AS createdAt, last_desk_at AS lastDeskAt FROM rooms WHERE closed_at IS NULL ORDER BY created_at');
-  const getRoom = db.prepare('SELECT code, created_at AS createdAt, last_desk_at AS lastDeskAt, closed_at AS closedAt, close_reason AS closeReason, summary FROM rooms WHERE code = ?');
+  const openRooms = db.prepare('SELECT code, created_at AS createdAt, last_desk_at AS lastDeskAt, owner FROM rooms WHERE closed_at IS NULL ORDER BY created_at');
+  const getRoom = db.prepare(`SELECT ${ROOM_COLS} FROM rooms WHERE code = ?`);
   const withSummary = r => (r ? { ...r, summary: r.summary == null ? null : sealer.openJson(r.summary, 'rooms.summary') } : null);
 
   const api = {
@@ -208,7 +212,8 @@ export function openStore(path = ':memory:', { sealer = createSealer(null) } = {
       return r ? { id: r.id, ts: r.ts, simSec: r.simSec, snapshot: sealer.openJson(r.data, 'snapshots.data') } : null;
     },
     /** Смены */
-    createRoom: (code, ts) => { putRoom.run(code, ts, ts); },
+    /** owner — логин того, кто открыл смену (null — открытый стенд или служебная) */
+    createRoom: (code, ts, owner = null) => { putRoom.run(code, ts, ts, owner); },
     touchRoom: (code, ts) => { touchRoom.run(ts, code); },
     /** summary — итоги смены для архива; снимки смены, кроме последнего, не нужны */
     closeRoom: (code, ts, reason, summary = null) => {
@@ -216,7 +221,10 @@ export function openStore(path = ':memory:', { sealer = createSealer(null) } = {
       keepLastSnapshot.run(code, code);
     },
     /** Закрытые смены, новые первыми */
-    closedRooms: (limit = 50) => closedRooms.all(Math.min(Math.max(1, limit), 500)).map(withSummary),
+    /** owner задан — только его смены (undefined — все) */
+    closedRooms: (limit = 50, owner) => (owner === undefined
+      ? closedRooms.all(Math.min(Math.max(1, limit), 500))
+      : closedRoomsOf.all(owner, Math.min(Math.max(1, limit), 500))).map(withSummary),
     /** Удалить смену целиком: журналы, снимок и саму запись */
     purgeRoom: code => { for (const s of dropRoomRows) s.run(code); dropRoom.run(code); },
     /** В архиве остаются keep последних закрытых смен; возвращает коды удалённых */

@@ -67,7 +67,7 @@ export async function openPgStore(connectionString, { log, sealer = createSealer
   const { rows: users } = await pool.query('SELECT login, pass_hash, role FROM users');
   for (const u of users) userCache.set(u.login, { login: u.login, passHash: u.pass_hash, role: u.role });
 
-  const { rows: rms } = await pool.query('SELECT code, created_at, last_desk_at, closed_at, close_reason, summary FROM rooms');
+  const { rows: rms } = await pool.query('SELECT code, created_at, last_desk_at, closed_at, close_reason, summary, owner FROM rooms');
   for (const r of rms) {
     roomCache.set(r.code, {
       code: r.code,
@@ -75,7 +75,8 @@ export async function openPgStore(connectionString, { log, sealer = createSealer
       lastDeskAt: Number(r.last_desk_at),
       closedAt: r.closed_at ? Number(r.closed_at) : null,
       closeReason: r.close_reason,
-      summary: r.summary == null ? null : sealer.openJson(r.summary, 'rooms.summary')
+      summary: r.summary == null ? null : sealer.openJson(r.summary, 'rooms.summary'),
+      owner: r.owner ?? null
     });
   }
 
@@ -219,11 +220,11 @@ export async function openPgStore(connectionString, { log, sealer = createSealer
       return snapshotCache.get(roomKey(room)) ?? null;
     },
 
-    createRoom: (code, ts) => {
-      roomCache.set(code, { code, createdAt: ts, lastDeskAt: ts, closedAt: null, closeReason: null, summary: null });
+    createRoom: (code, ts, owner = null) => {
+      roomCache.set(code, { code, createdAt: ts, lastDeskAt: ts, closedAt: null, closeReason: null, summary: null, owner });
       enqueue(() => pool.query(
-        'INSERT INTO rooms (code, created_at, last_desk_at) VALUES ($1, $2, $3)',
-        [code, ts, ts]
+        'INSERT INTO rooms (code, created_at, last_desk_at, owner) VALUES ($1, $2, $3, $4)',
+        [code, ts, ts, owner]
       ));
     },
     touchRoom: (code, ts) => {
@@ -246,8 +247,8 @@ export async function openPgStore(connectionString, { log, sealer = createSealer
       });
     },
     /** Закрытые смены, новые первыми */
-    closedRooms: (limit = 50) => Array.from(roomCache.values())
-      .filter(r => r.closedAt !== null)
+    closedRooms: (limit = 50, owner) => Array.from(roomCache.values())
+      .filter(r => r.closedAt !== null && (owner === undefined || r.owner === owner))
       .sort((a, b) => b.closedAt - a.closedAt)
       .slice(0, Math.min(Math.max(1, limit), 500)),
     /** Удалить смену целиком: журналы, снимок и саму запись */

@@ -61,6 +61,11 @@ const MAX_BODY = 4096;
  * сама через 5 минут без диспетчерской.
  */
 const MAX_ROOMS_PER_IP = 3;
+/** Логин регистрации: латиница в нижнем регистре, цифры, точка, дефис, подчёркивание */
+const LOGIN_RE = /^[a-z][a-z0-9._-]{2,31}$/;
+/** Служебные имена: встроенные учётные записи и то, что легко спутать с ними */
+const RESERVED_LOGINS = new Set(['dispatcher', 'chief', 'admin', 'root', 'system', 'lineops', 'engineer', 'support', 'api']);
+const REGISTER_MAX = 10;
 const WS_MAX_PAYLOAD = 2 * 1024 * 1024;
 /**
  * Защита сокета от потока сообщений. Пределы с большим запасом: обычная работа
@@ -101,6 +106,12 @@ export const ERROR_TEXT = {
   bad_query: 'Неверный параметр запроса',
   not_available: 'Функция на этом сервере не включена',
   metar_unavailable: 'Сводка METAR сейчас недоступна',
+  registration_closed: 'Регистрация на этом сервере выключена',
+  login_taken: 'Такой логин уже занят',
+  bad_login: 'Логин: 3–32 знака — латинские буквы, цифры, точка, дефис, подчёркивание',
+  weak_password: 'Пароль: не короче 8 знаков, не совпадает с логином',
+  too_many_registrations: 'С вашего адреса уже зарегистрировано много учётных записей, попробуйте позже',
+  forbidden: 'Эта смена принадлежит другому пользователю',
   internal: 'Внутренняя ошибка сервера; сообщите requestId'
 };
 
@@ -202,7 +213,8 @@ async function fetchMetarUUEE() {
  */
 export function createApp({
   store, engineerPin, openStand = false, now = Date.now, secret, createEngine, restoreEngine, publishMs, snapshotMs,
-  parseMetar, fetchMetar = fetchMetarUUEE, maxRooms, idleMs, archiveKeep, log = silentLogger, metrics = new Metrics(), heartbeatMs = HEARTBEAT_MS
+  parseMetar, fetchMetar = fetchMetarUUEE, maxRooms, idleMs, archiveKeep, log = silentLogger, metrics = new Metrics(), heartbeatMs = HEARTBEAT_MS,
+  registration = true
 }) {
   const tokenSecret = secret || store.secret();
   const startedAt = now();
@@ -294,6 +306,16 @@ export function createApp({
   const pinMisses = slidingLimit({ windowMs: 10 * 60_000, max: 30 });
   const workersLimit = slidingLimit(WORKERS_LIMIT);
   const workersMisses = slidingLimit(WORKERS_MISS_LIMIT);
+  // Регистрация: не больше REGISTER_MAX учётных записей с адреса за час — от массового заведения ботами
+  const registerLimit = slidingLimit({ windowMs: 60 * 60_000, max: REGISTER_MAX });
+
+  /**
+   * Владелец смены. Встроенная учётная запись dispatcher и открытый стенд — общие (null):
+   * их смены видят все, кто входит так же. Зарегистрированный пользователь — владелец своих смен
+   */
+  const ownerOf = w => (w.login === 'dispatcher' || !w.login ? null : w.login);
+  /** Начальник смены видит все смены; остальные — только свои */
+  const canSeeRoom = (w, r) => w.role === ROLES.SHIFT_LEAD || (r.owner ?? null) === ownerOf(w);
 
   /** Новая смена с учётом предела на адрес; null — мест нет */
   const roomOwners = new Map();
@@ -315,17 +337,19 @@ export function createApp({
    * Ещё идущая — туда же; закрытая прерванной (не кнопкой «Завершить»), недавно и с вызовами — продолжается
    * с итогового состояния в новой смене; иначе начинается новая.
    */
-  const pickRoomFor = (ctx, resumeHint) => {
+  const pickRoomFor = (ctx, resumeHint, owner = null) => {
     const hint = String(resumeHint ?? '').toUpperCase().slice(0, 8);
     if (hint) {
       const live = rooms.get(hint);
       if (live) return { room: live, resumed: 'live', from: hint };
-      if (rooms.resumable(hint)) {
-        const room = createRoomFor(ctx, { fromArchive: hint });
+      // Продолжить закрытую можно только свою: чужой код из памяти браузера не открывает чужой архив
+      const src = rooms.resumable(hint);
+      if (src && (src.owner ?? null) === owner) {
+        const room = createRoomFor(ctx, { fromArchive: hint, owner });
         if (room) return { room, resumed: 'archive', from: hint };
       }
     }
-    return { room: createRoomFor(ctx), resumed: null, from: null };
+    return { room: createRoomFor(ctx, { owner }), resumed: null, from: null };
   };
   const resumedFields = r => (r.resumed ? { resumed: r.resumed, resumedFrom: r.from } : {});
 
@@ -423,7 +447,7 @@ export function createApp({
         const asked = ctx.url.searchParams.get('room');
         const room = w?.room && asked && String(asked).toUpperCase() === w.room ? rooms.get(w.room) : null;
         return {
-          ok: true, openStand, ...rooms.health(),
+          ok: true, openStand, registration, ...rooms.health(),
           ...(room ? { room: room.code, shift: room.host.health().shift } : {}),
           uptimeSec: Math.round((now() - startedAt) / 1000),
           version: process.env.LINEOPS_VERSION || 'dev', builtAt: process.env.LINEOPS_BUILT_AT || null
@@ -478,29 +502,30 @@ export function createApp({
     // ── Архив смен: закрытые смены с итогами, лентой, выгрузкой и продолжением ──────────
     {
       // Без code — список закрытых смен (новые первыми); с code — одна смена: итоги и вызовы
-      method: 'GET', path: '/api/shifts', auth: 'desk', handler: ctx => {
+      method: 'GET', path: '/api/shifts', auth: 'desk', handler: (ctx, w) => {
         const code = ctx.url.searchParams.get('code');
-        if (!code) return store.closedRooms(intParam(ctx.url, 'limit', { min: 1, max: 100, fallback: 30 })).map(archiveItem);
+        const limit = intParam(ctx.url, 'limit', { min: 1, max: 100, fallback: 30 });
+        if (!code) return store.closedRooms(limit, w.role === ROLES.SHIFT_LEAD ? undefined : ownerOf(w)).map(archiveItem);
         const r = store.getRoom(code.toUpperCase());
-        if (!r || r.closedAt == null) throw new HttpError(404, 'not_found');
+        if (!r || r.closedAt == null || !canSeeRoom(w, r)) throw new HttpError(404, 'not_found');
         const snap = store.latestSnapshot(r.code);
         return { ...archiveItem(r), resumable: !!snap, tasks: snap ? taskRows(snap.snapshot) : [] };
       }
     },
     {
-      method: 'GET', path: '/api/shifts/timeline', auth: 'desk', handler: async ctx => {
+      method: 'GET', path: '/api/shifts/timeline', auth: 'desk', handler: async (ctx, w) => {
         const code = String(ctx.url.searchParams.get('code') ?? '').toUpperCase();
         const r = store.getRoom(code);
-        if (!r || r.closedAt == null) throw new HttpError(404, 'not_found');
+        if (!r || r.closedAt == null || !canSeeRoom(w, r)) throw new HttpError(404, 'not_found');
         return timelineFor(ctx, r.code);
       }
     },
     {
       // Вся смена одним файлом: итоги, вызовы, события, команды, решения алгоритма
-      method: 'GET', path: '/api/shifts/export', auth: 'desk', handler: async ctx => {
+      method: 'GET', path: '/api/shifts/export', auth: 'desk', handler: async (ctx, w) => {
         const code = String(ctx.url.searchParams.get('code') ?? '').toUpperCase();
         const r = store.getRoom(code);
-        if (!r || r.closedAt == null) throw new HttpError(404, 'not_found');
+        if (!r || r.closedAt == null || !canSeeRoom(w, r)) throw new HttpError(404, 'not_found');
         const snap = store.latestSnapshot(r.code);
         const bundle = {
           format: 'lineops-shift-archive', version: 1, exportedAt: now(), shift: archiveItem(r),
@@ -518,8 +543,8 @@ export function createApp({
         const body = await readJson(ctx.req);
         const code = String(body.code ?? '').toUpperCase();
         const src = store.getRoom(code);
-        if (!src || src.closedAt == null || !store.latestSnapshot(code)) throw new HttpError(404, 'not_found');
-        const room = createRoomFor(ctx, { fromArchive: code });
+        if (!src || src.closedAt == null || !store.latestSnapshot(code) || !canSeeRoom(w, src)) throw new HttpError(404, 'not_found');
+        const room = createRoomFor(ctx, { fromArchive: code, owner: ownerOf(w) });
         if (!room) throw new HttpError(503, 'no_free_rooms');
         store.addEvent(now(), w.login, 'shift_resumed', { from: code }, room.code);
         ctx.actor = { login: w.login, role: w.role, room: room.code };
@@ -550,22 +575,45 @@ export function createApp({
     },
 
     {
+      // Регистрация: своя учётная запись диспетчера — свои смены, свой архив. Сразу входит в новую смену
+      method: 'POST', path: '/api/register', handler: async ctx => {
+        if (!registration) throw new HttpError(403, 'registration_closed');
+        if (rateLimited(ctx.ip)) throw new HttpError(429, 'too_many_attempts');
+        const body = await readJson(ctx.req);
+        const login = String(body.login ?? '').trim().toLowerCase();
+        const password = String(body.password ?? '');
+        if (!LOGIN_RE.test(login) || RESERVED_LOGINS.has(login) || parseShiftId(login)) throw new HttpError(400, 'bad_login');
+        if (password.length < 8 || password.length > 200 || password.toLowerCase() === login) throw new HttpError(400, 'weak_password');
+        if (store.hasUser(login)) throw new HttpError(409, 'login_taken');
+        if (registerLimit.hit(ctx.ip)) throw new HttpError(429, 'too_many_registrations');
+        store.putUser(login, hashPassword(password), ROLES.DISPATCHER);
+        const picked = pickRoomFor(ctx, null, login);
+        if (!picked.room) throw new HttpError(503, 'no_free_rooms');
+        const session = { role: ROLES.DISPATCHER, login, room: picked.room.code };
+        store.addEvent(now(), login, 'registered', { ip: ctx.ip }, session.room);
+        metrics.inc('lineops_registrations_total', 'Регистрации пользователей');
+        ctx.actor = session;
+        return { ...issue(session), registered: true };
+      }
+    },
+
+    {
       method: 'POST', path: '/api/login', handler: async ctx => {
         if (rateLimited(ctx.ip)) throw new HttpError(429, 'too_many_attempts');
         const body = await readJson(ctx.req);
         const login = String(body.login ?? '').slice(0, 64);
         const password = String(body.password ?? '');
-        const user = store.getUser(login);
+        const user = store.getUser(login) ?? store.getUser(login.toLowerCase());
         let session = null;
         let picked = null;
         if (user) {
           // Открытый стенд: учётные записи диспетчерской — без пароля
           if (!((openStand && password === '') || verifyPassword(password, user.passHash))) loginFailed(ctx, login, 'password');
           // В свою смену; без кода — новая
-          picked = body.room ? { room: rooms.get(body.room) ?? null, resumed: null, from: null } : pickRoomFor(ctx, body.resume);
+          picked = body.room ? { room: rooms.get(body.room) ?? null, resumed: null, from: null } : pickRoomFor(ctx, body.resume, ownerOf({ login: user.login }));
           const room = picked.room;
           if (!room) throw new HttpError(body.room ? 410 : 503, body.room ? 'room_closed' : 'no_free_rooms');
-          session = { role: user.role, login, room: room.code };
+          session = { role: user.role, login: user.login, room: room.code };
         } else {
           // Инженер: K7Q2-B1-07 или прежний w-b1-07 + room
           const parsed = parseShiftId(login);
