@@ -67,14 +67,15 @@ export async function openPgStore(connectionString, { log, sealer = createSealer
   const { rows: users } = await pool.query('SELECT login, pass_hash, role FROM users');
   for (const u of users) userCache.set(u.login, { login: u.login, passHash: u.pass_hash, role: u.role });
 
-  const { rows: rms } = await pool.query('SELECT code, created_at, last_desk_at, closed_at, close_reason FROM rooms');
+  const { rows: rms } = await pool.query('SELECT code, created_at, last_desk_at, closed_at, close_reason, summary FROM rooms');
   for (const r of rms) {
     roomCache.set(r.code, {
       code: r.code,
       createdAt: Number(r.created_at),
       lastDeskAt: Number(r.last_desk_at),
       closedAt: r.closed_at ? Number(r.closed_at) : null,
-      closeReason: r.close_reason
+      closeReason: r.close_reason,
+      summary: r.summary == null ? null : sealer.openJson(r.summary, 'rooms.summary')
     });
   }
 
@@ -219,7 +220,7 @@ export async function openPgStore(connectionString, { log, sealer = createSealer
     },
 
     createRoom: (code, ts) => {
-      roomCache.set(code, { code, createdAt: ts, lastDeskAt: ts, closedAt: null, closeReason: null });
+      roomCache.set(code, { code, createdAt: ts, lastDeskAt: ts, closedAt: null, closeReason: null, summary: null });
       enqueue(() => pool.query(
         'INSERT INTO rooms (code, created_at, last_desk_at) VALUES ($1, $2, $3)',
         [code, ts, ts]
@@ -230,15 +231,39 @@ export async function openPgStore(connectionString, { log, sealer = createSealer
       if (r) r.lastDeskAt = ts;
       enqueue(() => pool.query('UPDATE rooms SET last_desk_at = $1 WHERE code = $2', [ts, code]));
     },
-    closeRoom: (code, ts, reason) => {
+    /** summary — итоги смены для архива; снимки смены, кроме последнего, не нужны */
+    closeRoom: (code, ts, reason, summary = null) => {
       const r = roomCache.get(code);
-      if (r) { r.closedAt = ts; r.closeReason = reason; }
-      snapshotCache.delete(roomKey(code));
+      if (r) { r.closedAt = ts; r.closeReason = reason; r.summary = summary; }
+      // Итоговое состояние остаётся в кэше и в базе: по нему смену можно открыть и продолжить
 
       enqueue(async () => {
-        await pool.query('UPDATE rooms SET closed_at = $1, close_reason = $2 WHERE code = $3 AND closed_at IS NULL', [ts, reason, code]);
-        await pool.query('DELETE FROM snapshots WHERE room = $1', [code]);
+        await pool.query(
+          'UPDATE rooms SET closed_at = $1, close_reason = $2, summary = $3 WHERE code = $4 AND closed_at IS NULL',
+          [ts, reason, summary == null ? null : sealer.pgJson(sealer.sealJson(summary, 'rooms.summary')), code]
+        );
+        await pool.query('DELETE FROM snapshots WHERE room = $1 AND id NOT IN (SELECT id FROM snapshots WHERE room = $1 ORDER BY id DESC LIMIT 1)', [code]);
       });
+    },
+    /** Закрытые смены, новые первыми */
+    closedRooms: (limit = 50) => Array.from(roomCache.values())
+      .filter(r => r.closedAt !== null)
+      .sort((a, b) => b.closedAt - a.closedAt)
+      .slice(0, Math.min(Math.max(1, limit), 500)),
+    /** Удалить смену целиком: журналы, снимок и саму запись */
+    purgeRoom: code => {
+      roomCache.delete(code);
+      snapshotCache.delete(roomKey(code));
+      enqueue(async () => {
+        for (const t of ['events', 'commands', 'decisions', 'snapshots']) await pool.query(`DELETE FROM ${t} WHERE room = $1`, [code]);
+        await pool.query('DELETE FROM rooms WHERE code = $1', [code]);
+      });
+    },
+    /** В архиве остаются keep последних закрытых смен; возвращает коды удалённых */
+    pruneClosedRooms: (keep = 100) => {
+      const gone = Array.from(roomCache.values()).filter(r => r.closedAt !== null).sort((a, b) => b.closedAt - a.closedAt).slice(keep).map(r => r.code);
+      for (const code of gone) api.purgeRoom(code);
+      return gone;
     },
     openRooms: () => Array.from(roomCache.values()).filter(r => r.closedAt === null),
     getRoom: code => roomCache.get(code) ?? null,

@@ -15,6 +15,7 @@
 import { ShiftHost } from './host.mjs';
 import { newRoomCode } from './ids.mjs';
 import { silentLogger } from './log.mjs';
+import { summarizeShift, isResumable } from './shiftSummary.mjs';
 
 export const CLOSE_REASON_TEXT = {
   closed_by_desk: 'диспетчер завершил смену',
@@ -31,7 +32,7 @@ export class RoomManager {
    *   maxRooms?: number, idleMs?: number, log?: any, metrics?: any
    * }} opts
    */
-  constructor({ store, createEngine, restoreEngine, now = Date.now, publishMs, snapshotMs, maxRooms = 5, idleMs = 5 * 60_000, log = silentLogger, metrics }) {
+  constructor({ store, createEngine, restoreEngine, now = Date.now, publishMs, snapshotMs, maxRooms = 5, idleMs = 5 * 60_000, archiveKeep = 100, log = silentLogger, metrics }) {
     this.store = store;
     this.log = log;
     this.metrics = metrics;
@@ -41,6 +42,8 @@ export class RoomManager {
     this.hostOpts = { publishMs, snapshotMs };
     this.maxRooms = maxRooms;
     this.idleMs = idleMs;
+    /** Сколько закрытых смен хранится в архиве; старшие удаляются целиком */
+    this.archiveKeep = archiveKeep;
     /** @type {Map<string, { code: string, host: ShiftHost, createdAt: number, lastDeskAt: number }>} */
     this.rooms = new Map();
     this.closeListeners = new Set();
@@ -80,8 +83,11 @@ export class RoomManager {
     return [...room.host.clients].filter(c => (c.role === 'DISPATCHER' || c.role === 'SHIFT_LEAD') && !String(c.login).startsWith('tg:')).length;
   }
 
-  /** Новая смена; null — мест нет и вытеснить некого */
-  create() {
+  /**
+   * Новая смена; null — мест нет и вытеснить некого.
+   * fromArchive — код закрытой смены: новая начинается с её итогового состояния (продолжение)
+   */
+  create({ fromArchive = null } = {}) {
     if (this.rooms.size >= this.maxRooms) {
       const idle = this.list().filter(r => this.deskCount(r) === 0).sort((a, b) => a.lastDeskAt - b.lastDeskAt)[0];
       if (!idle) return null;
@@ -90,7 +96,12 @@ export class RoomManager {
     const code = newRoomCode(new Set([...this.rooms.keys(), ...this.store.openRooms().map(r => r.code)]));
     const ts = this.now();
     this.store.createRoom(code, ts);
-    this.store.addEvent(ts, 'system', 'room_opened', {}, code);
+    // Продолжение: итоговое состояние архивной смены кладётся в снимок новой до того, как хост её поднимет
+    if (fromArchive) {
+      const snap = this.store.latestSnapshot(fromArchive);
+      if (snap) this.store.saveSnapshot(ts, snap.simSec, snap.snapshot, 20, code);
+    }
+    this.store.addEvent(ts, 'system', 'room_opened', fromArchive ? { resumedFrom: fromArchive } : {}, code);
     const room = { code, host: this.#host(code), createdAt: ts, lastDeskAt: ts };
     this.rooms.set(code, room);
     if (this.running) room.host.start();
@@ -106,15 +117,40 @@ export class RoomManager {
     for (const fn of this.closeListeners) {
       try { fn(room, reason); } catch (e) { this.log.error('room_close_listener_failed', { room: room.code, err: e }); }
     }
+    // Итоговое состояние и сводка — для архива: по ним смену можно просмотреть и продолжить
+    let summary = null;
+    try {
+      room.host.saveSnapshot();
+      summary = summarizeShift(room.host.engine.getState(), { createdAt: room.createdAt, closedAt: this.now(), reason, ...room.host.archiveInfo() });
+    } catch (e) { this.log.error('shift_summary_failed', { room: room.code, err: e }); }
     room.host.closeClients(reason);
     for (const t of room.host.timers) clearInterval(t);
     room.host.timers = [];
     this.rooms.delete(room.code);
     const ts = this.now();
     this.store.addEvent(ts, 'system', 'room_closed', { reason, simSec: Math.round(room.host.engine.getState().simClockSec) }, room.code);
-    this.store.closeRoom(room.code, ts, reason);
+    this.store.closeRoom(room.code, ts, reason, summary);
+    for (const gone of this.store.pruneClosedRooms(this.archiveKeep) ?? []) this.log.info('archive_pruned', { room: gone });
     this.log.info('room_closed', { room: room.code, reason, lifetimeMin: Math.round((ts - room.createdAt) / 60_000) });
     return true;
+  }
+
+  /**
+   * Продолжить закрытую смену: новая смена начинается с её итогового состояния.
+   * Нет такой смены, нет снимка или нет мест — null.
+   */
+  resume(code) {
+    const src = this.store.getRoom(String(code ?? '').toUpperCase());
+    if (!src || src.closedAt == null || !this.store.latestSnapshot(src.code)) return null;
+    const room = this.create({ fromArchive: src.code });
+    if (room) this.log.info('room_resumed', { room: room.code, from: src.code });
+    return room;
+  }
+
+  /** Закрытая смена, которую по умолчанию стоит продолжить этому рабочему месту (код смены из его памяти) */
+  resumable(code) {
+    const src = this.store.getRoom(String(code ?? '').toUpperCase());
+    return isResumable(src, this.now()) ? src : null;
   }
 
   /** Простой: диспетчерская открыта — смена жива; нет дольше idleMs — закрыть */

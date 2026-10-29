@@ -19,6 +19,7 @@ import { computeStandHeat, heatWeights } from './services/standHeat';
 import { schemeArchive, layoutHash, type SchemeMeta } from './services/schemeArchive';
 import type { AirfieldLayout } from './services/airfieldLayout';
 import { SchemeArchiveModal } from './components/SchemeArchiveModal';
+import { ShiftArchiveModal } from './components/ShiftArchiveModal';
 import { Role, can } from './core/roles';
 import { OtoTask, ThemeMode, AirportElement, AirportConnection, AirfieldMode, Worker } from './types';
 import { SVO_STANDS, DEFAULT_CUSTOM_ELEMENTS, DEFAULT_CUSTOM_CONNECTIONS } from './constants';
@@ -92,6 +93,7 @@ export function App() {
   const [isAnalyticsOpen, setIsAnalyticsOpen] = useState(false);
   const [isTimelineOpen, setIsTimelineOpen] = useState(false);
   const [isSchemesOpen, setIsSchemesOpen] = useState(false);
+  const [isShiftArchiveOpen, setIsShiftArchiveOpen] = useState(false);
   const [isTechLogOpen, setIsTechLogOpen] = useState(false);
   const [isShiftModalOpen, setIsShiftModalOpen] = useState(false);
   const [isRegulationOpen, setIsRegulationOpen] = useState(false);
@@ -264,6 +266,17 @@ export function App() {
   const bridge = useEngineerBridge({ workers, tasks, notifications: crewNotifications, simClockSec, airfieldMode, onRespond: respondToNotification, onWithdraw: withdrawFromCall,
     onSetPriority: (taskId, priority, workerId) => setTaskPriority(taskId, priority, 'ENGINEER', workerId) });
 
+  // Вход начат как продолжение прошлой смены: сказать об этом один раз
+  useEffect(() => {
+    const r = serverAuth.resumed;
+    if (!r) return;
+    serverAuth.clearResumed();
+    showNotification(r.kind === 'live'
+      ? `Открыта идущая смена ${r.from}: вызовы и назначения на месте.`
+      : `Продолжена прошлая смена ${r.from}: новая смена ${serverAuth.session?.room ?? ''} началась с её состояния. Чтобы начать с нуля, завершите смену («Ещё» → «Завершить смену»).`, 8000);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serverAuth.resumed]);
+
   // Смена на сервере закрыта (кнопкой, по простою, вытеснена) или вход устарел:
   // забыть её — на открытом стенде новая начнётся сама — и сказать диспетчеру
   const closedNotice = useRef<{ room?: string; reason: string | null } | null>(null);
@@ -281,6 +294,8 @@ export function App() {
     const room = serverAuth.session?.room;
     if (!n || !room || room === n.room) return;
     closedNotice.current = null;
+    // Эту же смену продолжили в новой: об этом скажет сообщение о продолжении, «закрыта, начата новая» было бы неверным
+    if (serverAuth.session?.resumedFrom === n.room) return;
     const why = n.reason ? SHIFT_CLOSE_TEXT[n.reason] ?? '' : '';
     showNotification(n.room ? `Смена ${n.room} закрыта${why ? ` — ${why}` : ''}. Начата новая смена ${room}: люди в боте входят по новым QR.` : `Начата смена ${room}.`, 7000);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -620,6 +635,16 @@ export function App() {
         stands={activeStands}
       />
 
+      {isShiftArchiveOpen && serverAuth.session && (
+        <ShiftArchiveModal
+          session={serverAuth.session}
+          onClose={() => setIsShiftArchiveOpen(false)}
+          onResumed={s => { serverAuth.adoptSession(s); showNotification(`Продолжена смена ${s.resumedFrom}: новая смена ${s.room} с её состоянием. Инженеры входят по новому коду.`, 7000); }}
+          resumePrevious={serverAuth.resumePrevious}
+          onResumePreferenceChange={serverAuth.setResumePrevious}
+        />
+      )}
+
       {isSchemesOpen && (
         <SchemeArchiveModal
           onClose={() => setIsSchemesOpen(false)}
@@ -705,6 +730,7 @@ export function App() {
           } : undefined,
           status: remoteShift.status,
           desks: remoteShift.desks,
+          onOpenArchive: serverAuth.session && serverAuth.session.role !== 'ENGINEER' ? () => setIsShiftArchiveOpen(true) : undefined,
           onJoin: serverAuth.health?.openStand ? async (code: string) => {
             const res = await serverAuth.joinShift(code);
             if (res.ok) return null;

@@ -24,6 +24,10 @@ export interface Session {
   workerId?: string | null;
   /** Код смены (симуляции) на сервере: K7Q2. У каждой вкладки диспетчерской своя */
   room?: string;
+  /** Смена начата как продолжение прошлой: открыта идущая (live) или поднята из архива (archive) */
+  resumed?: 'live' | 'archive';
+  /** Код прошлой смены, которую продолжили */
+  resumedFrom?: string;
 }
 
 export interface ServerHealth {
@@ -87,13 +91,13 @@ export async function probeServer(base?: string, timeoutMs = 1500): Promise<Serv
 
 export type LoginResult = { ok: true; session: Session } | { ok: false; reason: 'invalid' | 'too_many' | 'offline' | 'room_closed' };
 
-/** Вход; room — в эту смену (без него диспетчерская начинает новую) */
-export async function login(loginName: string, password: string, base?: string, room?: string): Promise<LoginResult> {
+/** Вход; room — в эту смену (без него диспетчерская начинает новую, а с resume — прошлую, если её стоит продолжить) */
+export async function login(loginName: string, password: string, base?: string, room?: string, resume?: string): Promise<LoginResult> {
   try {
     const res = await apiFetch('api/login', base, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ login: loginName, password, ...(room ? { room } : {}) })
+      body: JSON.stringify({ login: loginName, password, ...(room ? { room } : {}), ...(!room && resume ? { resume } : {}) })
     });
     if (res.status === 429) return { ok: false, reason: 'too_many' };
     // Код смены неверный или смена уже закрыта — отдельная причина: подключающийся должен понять, что дело в коде, а не в пароле
@@ -107,16 +111,122 @@ export async function login(loginName: string, password: string, base?: string, 
 
 export type RoomResult = { ok: true; session: Session } | { ok: false; reason: 'no_free_rooms' | 'forbidden' | 'offline' };
 
-/** Открытый стенд: новая смена на сервере и вход в неё диспетчером */
-export async function createRoom(base?: string): Promise<RoomResult> {
+/** Открытый стенд: новая смена на сервере и вход в неё диспетчером; resume — код прошлой смены этого места */
+export async function createRoom(base?: string, resume?: string): Promise<RoomResult> {
   try {
-    const res = await apiFetch('api/rooms', base, { method: 'POST' });
+    const res = await apiFetch('api/rooms', base, { method: 'POST', ...(resume ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ resume }) } : {}) });
     if (res.status === 503) return { ok: false, reason: 'no_free_rooms' };
     if (!res.ok) return { ok: false, reason: 'forbidden' };
     return { ok: true, session: (await res.json()) as Session };
   } catch {
     return { ok: false, reason: 'offline' };
   }
+}
+
+// ── Память рабочего места: какую смену вело, продолжать ли прошлую ─────────────────────
+
+const LAST_ROOM_KEY = 'lineops.lastRoom.v1';
+const RESUME_KEY = 'lineops.resumePrevious';
+
+/** Код смены, которую это место вело последней (переживает закрытие вкладки: по нему находится «прошлая смена») */
+export function loadLastRoom(): string | null {
+  try { return localStorage.getItem(LAST_ROOM_KEY) || null; } catch { return null; }
+}
+export function saveLastRoom(code: string | null): void {
+  try { if (code) localStorage.setItem(LAST_ROOM_KEY, code); else localStorage.removeItem(LAST_ROOM_KEY); } catch { /* без хранилища */ }
+}
+/** При запуске продолжать прошлую смену, если её прервали: по умолчанию да */
+export function loadResumePreference(): boolean {
+  try { return localStorage.getItem(RESUME_KEY) !== '0'; } catch { return true; }
+}
+export function saveResumePreference(on: boolean): void {
+  try { localStorage.setItem(RESUME_KEY, on ? '1' : '0'); } catch { /* без хранилища */ }
+}
+
+// ── Архив смен ─────────────────────────────────────────────────────────────────────────
+
+export interface ShiftSummary {
+  durationMin: number;
+  simMin: number;
+  airfield: { mode: 'SVO' | 'CUSTOM'; stands: number };
+  tasks: { total: number; completed: number; cancelled: number; open: number; aog: number; urgent: number; routine: number };
+  sla: { arrived: number; within: number; pct: number | null; avgArrivalMin: number | null; maxArrivalMin: number | null };
+  algorithm: { decisions: number; avgSystemEtaMin: number | null; avgIntuitiveEtaMin: number | null; savedMin: number };
+  topDefects: { name: string; count: number }[];
+  crew: { b1: number; b2: number; a: number; total: number };
+  people: { desks: string[]; engineers: number };
+  closedReason: string;
+}
+
+export interface ArchivedShift {
+  code: string;
+  createdAt: number;
+  closedAt: number;
+  closeReason: string;
+  summary: ShiftSummary | null;
+}
+
+export interface ArchivedTask {
+  id: string;
+  stand: string;
+  defect: string;
+  priority: 'AOG' | 'URGENT' | 'ROUTINE';
+  status: 'QUEUED' | 'DISPATCHED' | 'WORKING' | 'COMPLETED' | 'CANCELLED';
+  createdAtSimSec: number | null;
+  arrivedAtSimSec: number | null;
+  completedAtSimSec: number | null;
+  cancelledAtSimSec: number | null;
+  cancelReason: string | null;
+  crew: string[];
+  slaLimitMinutes: number;
+}
+
+export interface TimelineRow { kind: 'command' | 'decision' | 'event'; id: number; ts: number; time: string; summary: string; actor?: string; role?: string }
+
+const authHeaders = (session: Session) => ({ authorization: `Bearer ${session.token}` });
+
+/** Закрытые смены, новые первыми */
+export async function fetchShifts(session: Session, limit = 30, base?: string): Promise<ArchivedShift[]> {
+  try {
+    const res = await apiFetch(`api/shifts?limit=${limit}`, base, { headers: authHeaders(session), cache: 'no-store' });
+    return res.ok ? ((await res.json()) as ArchivedShift[]) : [];
+  } catch { return []; }
+}
+
+export async function fetchShift(session: Session, code: string, base?: string): Promise<(ArchivedShift & { resumable: boolean; tasks: ArchivedTask[] }) | null> {
+  try {
+    const res = await apiFetch(`api/shifts?code=${encodeURIComponent(code)}`, base, { headers: authHeaders(session), cache: 'no-store' });
+    return res.ok ? await res.json() : null;
+  } catch { return null; }
+}
+
+export async function fetchShiftTimeline(session: Session, code: string, limit = 400, base?: string): Promise<TimelineRow[]> {
+  try {
+    const res = await apiFetch(`api/shifts/timeline?code=${encodeURIComponent(code)}&limit=${limit}`, base, { headers: authHeaders(session), cache: 'no-store' });
+    return res.ok ? ((await res.json()).items as TimelineRow[]) : [];
+  } catch { return []; }
+}
+
+/** Файл архивной смены: export — вся смена json, csv — лента событий */
+export async function fetchShiftFile(session: Session, code: string, kind: 'export' | 'csv', base?: string): Promise<Blob | null> {
+  try {
+    const path = kind === 'export' ? `api/shifts/export?code=${encodeURIComponent(code)}` : `api/shifts/timeline?code=${encodeURIComponent(code)}&format=csv&limit=1000`;
+    const res = await apiFetch(path, base, { headers: authHeaders(session), cache: 'no-store' });
+    return res.ok ? await res.blob() : null;
+  } catch { return null; }
+}
+
+export type ResumeResult = { ok: true; session: Session } | { ok: false; reason: 'not_found' | 'no_free_rooms' | 'offline' };
+
+/** Продолжить закрытую смену: новая смена начинается с её итогового состояния */
+export async function resumeShift(session: Session, code: string, base?: string): Promise<ResumeResult> {
+  try {
+    const res = await apiFetch('api/shifts/resume', base, { method: 'POST', headers: { ...authHeaders(session), 'content-type': 'application/json' }, body: JSON.stringify({ code }) });
+    if (res.status === 404) return { ok: false, reason: 'not_found' };
+    if (res.status === 503) return { ok: false, reason: 'no_free_rooms' };
+    if (!res.ok) return { ok: false, reason: 'offline' };
+    return { ok: true, session: (await res.json()) as Session };
+  } catch { return { ok: false, reason: 'offline' }; }
 }
 
 /** Выход: сервер отзывает токен и закрывает его сокеты. Без сети выход всё равно проходит на клиенте, токен истечёт сам */

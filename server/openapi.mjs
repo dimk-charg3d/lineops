@@ -84,6 +84,8 @@ export const openapiSpec = {
     '/api/rooms': {
       post: {
         tags: ['Вход'], summary: 'Новая смена и вход диспетчером (только открытый стенд)',
+        description: 'Необязательное тело `{resume: "K7Q2"}` — код смены, которую вело это рабочее место: идущая смена открывается снова, а прерванная (вкладку закрыли, сервер остановили, смену вытеснили; не кнопкой «Завершить») и недавняя (до суток), в которой были вызовы, продолжается с итогового состояния в новой смене. В ответе `resumed` (`live` или `archive`) и `resumedFrom`.',
+        requestBody: { required: false, content: { 'application/json': { schema: { type: 'object', properties: { resume: { type: 'string', example: 'K7Q2' } } } } } },
         responses: {
           200: ok(ref('Session')),
           403: err('Стенд закрыт', ['login_required']),
@@ -158,6 +160,52 @@ export const openapiSpec = {
         tags: ['Журнал смены'], summary: 'Решения назначения с аудитом', security: desk,
         parameters: [...journalParams, { name: 'task', in: 'query', schema: { type: 'string' }, description: 'Все решения по одному вызову, по порядку' }],
         responses: { 200: ok({ type: 'array', items: ref('Decision') }), 400: BAD_QUERY, 401: DESK_401 }
+      }
+    },
+    '/api/shifts': {
+      get: {
+        tags: ['Архив смен'], summary: 'Закрытые смены с итогами; с code — одна смена с вызовами',
+        description: 'Без `code`: закрытые смены, новые первыми, с итогами (вызовы, AOG, отмены, норматив, экономия алгоритма, кто был за пультом). С `code`: итоги и список вызовов смены из её итогового состояния. Хранится последних 100 смен (`LINEOPS_ARCHIVE_KEEP`), старшие удаляются целиком вместе с журналами.',
+        security: desk,
+        parameters: [
+          { name: 'code', in: 'query', schema: { type: 'string', example: 'K7Q2' }, description: 'Код закрытой смены' },
+          { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100, default: 30 } }
+        ],
+        responses: { 200: ok({ type: 'object' }), 401: DESK_401, 404: err('Такой закрытой смены нет', ['not_found']) }
+      }
+    },
+    '/api/shifts/timeline': {
+      get: {
+        tags: ['Архив смен'], summary: 'Лента закрытой смены: команды, решения и события',
+        description: 'То же, что `/api/timeline`, но для смены из архива. `format=csv|ndjson|json`.',
+        security: desk,
+        parameters: [
+          { name: 'code', in: 'query', required: true, schema: { type: 'string' } },
+          { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 1000, default: 200 } },
+          { name: 'since', in: 'query', schema: { type: 'integer', minimum: 0 } },
+          { name: 'kinds', in: 'query', schema: { type: 'string', default: 'command,decision,event' } },
+          { name: 'actor', in: 'query', schema: { type: 'string' } },
+          { name: 'format', in: 'query', schema: { type: 'string', enum: ['json', 'csv', 'ndjson'], default: 'json' } }
+        ],
+        responses: { 200: ok({ type: 'object' }), 401: DESK_401, 404: err('Такой закрытой смены нет', ['not_found']) }
+      }
+    },
+    '/api/shifts/export': {
+      get: {
+        tags: ['Архив смен'], summary: 'Вся закрытая смена одним файлом',
+        description: 'JSON `lineops-shift-archive`: итоги, вызовы, события, команды и решения алгоритма (до 20 000 записей каждого журнала).',
+        security: desk,
+        parameters: [{ name: 'code', in: 'query', required: true, schema: { type: 'string' } }],
+        responses: { 200: ok({ type: 'object' }), 401: DESK_401, 404: err('Такой закрытой смены нет', ['not_found']) }
+      }
+    },
+    '/api/shifts/resume': {
+      post: {
+        tags: ['Архив смен'], summary: 'Продолжить закрытую смену в новой',
+        description: 'Новая смена (с новым кодом) начинается с итогового состояния закрытой: вызовы, сотрудники, часы. Инженеры входят по новому коду. В журнал новой смены пишется `shift_resumed`.',
+        security: desk,
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['code'], properties: { code: { type: 'string', example: 'K7Q2' } } } } } },
+        responses: { 200: ok(ref('Session')), 401: DESK_401, 404: err('Такой закрытой смены нет или у неё нет итогового состояния', ['not_found']), 503: err('Нет мест для смены', ['no_free_rooms']) }
       }
     },
     '/api/timeline': {

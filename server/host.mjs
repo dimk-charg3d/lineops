@@ -101,6 +101,9 @@ export class ShiftHost {
     this.snapshotMs = snapshotMs;
     this.clients = new Set();
     this.deskManualAck = new Set();
+    // Кто побывал в смене (для итогов архива): логины диспетчерских и сотрудники-инженеры
+    this.seenDesks = new Set();
+    this.seenEngineers = new Set();
     // Номер версии полигона: меняется с каждым SET_AIRFIELD, по нему инженер понимает, что карту надо перезагрузить
     this.airfieldRev = 0;
     this.timers = [];
@@ -207,6 +210,11 @@ export class ShiftHost {
     return [...byKey.values()].sort((a, b) => a.role.localeCompare(b.role) || a.login.localeCompare(b.login));
   }
 
+  /** Для итогов архива: кто за пультом бывал и сколько инженеров подключалось */
+  archiveInfo() {
+    return { desks: [...this.seenDesks].sort(), engineers: this.seenEngineers.size };
+  }
+
   engineerIds() {
     return [...new Set([...this.clients].filter(c => c.role === ROLES.ENGINEER).map(c => c.workerId))];
   }
@@ -223,6 +231,8 @@ export class ShiftHost {
 
   addClient(client) {
     this.clients.add(client);
+    if (isDesk(client.role) && !String(client.login).startsWith('tg:')) this.seenDesks.add(client.login);
+    else if (client.role === ROLES.ENGINEER && client.workerId) this.seenEngineers.add(client.workerId);
     this.store.addEvent(this.now(), client.login, 'connect', { role: client.role, workerId: client.workerId ?? null });
     const state = this.engine.getState();
     if (isDesk(client.role)) {

@@ -25,7 +25,7 @@ import { Logo } from './Logo';
 import { getRegulation } from '../services/regulation';
 import { botLink, leadStart, TELEGRAM_BOT } from '../utils/telegram';
 import {
-  Sun, Moon, Pause, Play, Presentation, Users, Clock, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, ShieldCheck, GanttChart, CloudSun, Menu, Check, Send, Power, Plane, NotebookText, Archive, Flame
+  Sun, Moon, Pause, Play, Presentation, Users, Clock, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, ShieldCheck, GanttChart, CloudSun, Menu, Check, Send, Power, Plane, NotebookText, Archive, History, Flame
 } from 'lucide-react';
 
 interface HeaderProps {
@@ -90,6 +90,8 @@ interface HeaderProps {
     openStand?: boolean;
     /** Кто сейчас за пультом этой смены (несколько человек могут вести одну смену) */
     desks?: { login: string; role: string; count: number }[];
+    /** Архив закрытых смен: итоги, события, продолжение */
+    onOpenArchive?: () => void;
     /** Присоединиться к идущей смене по коду; возвращает текст ошибки или null, если вошли */
     onJoin?: (code: string) => Promise<string | null>;
     /** Смена уже ведётся в другой диспетчерской */
@@ -410,6 +412,12 @@ export const Header: React.FC<HeaderProps> = ({
                 <span className="flex-1">Презентация</span>
                 <span className="num" style={{ color: 'var(--text-3)' }}>P</span>
               </button>
+              {server?.onOpenArchive && (
+                <button className={menuItem} onClick={() => { server.onOpenArchive!(); setIsMoreOpen(false); }} title="Закрытые смены целиком: итоги, вызовы, все события; выгрузка и продолжение">
+                  <History className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
+                  <span className="flex-1">Архив смен</span>
+                </button>
+              )}
               {server?.onJoin && (
                 <form
                   className="mx-2.5 my-1.5 p-2.5 rounded-lg space-y-1.5"

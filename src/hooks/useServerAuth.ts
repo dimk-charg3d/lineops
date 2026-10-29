@@ -10,7 +10,7 @@
  * После ручного выхода сама не входит, пока вкладка открыта.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { LoginResult, RoomResult, ServerHealth, Session, closeRoom, createRoom, loadSession, login as apiLogin, logoutRemote, probeServer, saveSession } from '../services/serverLink';
+import { LoginResult, RoomResult, ServerHealth, Session, closeRoom, createRoom, loadLastRoom, loadResumePreference, loadSession, login as apiLogin, logoutRemote, probeServer, saveLastRoom, saveResumePreference, saveSession } from '../services/serverLink';
 
 export interface ServerAuth {
   /** Сервер на связи; null — проверка ещё идёт */
@@ -31,6 +31,14 @@ export interface ServerAuth {
   roomError: string | null;
   /** Присоединиться к уже идущей смене по её коду (несколько диспетчерских ведут одну смену) */
   joinShift: (code: string, name?: string, password?: string) => Promise<LoginResult>;
+  /** Вход начат как продолжение прошлой смены: сказать об этом диспетчеру один раз */
+  resumed: { from: string; kind: 'live' | 'archive' } | null;
+  clearResumed: () => void;
+  /** При запуске продолжать прошлую смену, если её прервали (по умолчанию да) */
+  resumePrevious: boolean;
+  setResumePrevious: (on: boolean) => void;
+  /** Принять сессию, полученную не входом (например, после «Продолжить смену» из архива) */
+  adoptSession: (session: Session) => void;
 }
 
 const MANUAL_LOGOUT = 'lineops.manualLogout';
@@ -43,6 +51,10 @@ export function useServerAuth(): ServerAuth {
   const [session, setSession] = useState<Session | null>(() => loadSession());
   const [roomError, setRoomError] = useState<string | null>(null);
   const creating = useRef(false);
+  const [resumed, setResumed] = useState<ServerAuth['resumed']>(null);
+  const [resumePrevious, setResumePreviousState] = useState<boolean>(loadResumePreference);
+  const resumePrevRef = useRef(resumePrevious);
+  resumePrevRef.current = resumePrevious;
 
   useEffect(() => {
     let alive = true;
@@ -57,10 +69,17 @@ export function useServerAuth(): ServerAuth {
     return () => { alive = false; window.clearInterval(timer); };
   }, []);
 
-  const apply = useCallback((s: Session | null) => { saveSession(s); setSession(s); }, []);
+  // Прошлая смена этого места: её код запоминается, по нему сервер находит, что продолжить
+  const apply = useCallback((s: Session | null) => {
+    saveSession(s);
+    setSession(s);
+    if (s?.room) saveLastRoom(s.room);
+    if (s?.resumed && s.resumedFrom) setResumed({ from: s.resumedFrom, kind: s.resumed });
+  }, []);
+  const hint = () => (resumePrevRef.current ? loadLastRoom() ?? undefined : undefined);
 
   const login = useCallback(async (name: string, password: string): Promise<LoginResult> => {
-    const res = await apiLogin(name, password, undefined, session?.room);
+    const res = await apiLogin(name, password, undefined, session?.room, session?.room ? undefined : hint());
     if (res.ok) apply(res.session);
     return res;
   }, [apply, session?.room]);
@@ -82,7 +101,7 @@ export function useServerAuth(): ServerAuth {
     if (creating.current) return { ok: false, reason: 'offline' };
     creating.current = true;
     clearManualLogout();
-    const res = await createRoom();
+    const res = await createRoom(undefined, hint());
     creating.current = false;
     if (res.ok) { setRoomError(null); apply(res.session); }
     else {
@@ -103,6 +122,8 @@ export function useServerAuth(): ServerAuth {
 
   const endShift = useCallback(async () => {
     if (session) await closeRoom(session);
+    // Завершили сами — следующая смена начинается заново, а не с этой
+    saveLastRoom(null);
     apply(null);
   }, [session, apply]);
 
@@ -114,5 +135,9 @@ export function useServerAuth(): ServerAuth {
     newShift();
   }, [open, hasDeskSession, newShift]);
 
-  return { available, health, session, login, logout, switchRole, newShift, joinShift, endShift, dropSession, roomError };
+  const clearResumed = useCallback(() => setResumed(null), []);
+  const setResumePrevious = useCallback((on: boolean) => { saveResumePreference(on); setResumePreviousState(on); }, []);
+  const adoptSession = useCallback((s: Session) => { clearManualLogout(); apply(s); }, [apply]);
+
+  return { available, health, session, login, logout, switchRole, newShift, joinShift, endShift, dropSession, roomError, resumed, clearResumed, resumePrevious, setResumePrevious, adoptSession };
 }
