@@ -20,7 +20,7 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, ArrowUpLeft, ArrowUpRight, CornerUpLeft, CornerUpRight, Flag, Undo2 } from 'lucide-react';
+import { ArrowUp, ArrowUpLeft, ArrowUpRight, CornerUpLeft, CornerUpRight, Flag, Minus, Plus, Undo2 } from 'lucide-react';
 import type { MapScene } from '../services/mapScene';
 import {
   Pt, buildRoute, routeKey, projectOnRoute, pointAt, headingAt, findManeuvers, nextStep, instruction, formatDistance,
@@ -36,6 +36,10 @@ const K_FOLLOW = 1.4;
 /** Метров на логическую единицу сцены */
 const M_PER_UNIT = 4;
 const STAND_LABEL_RADIUS_M = 140;
+/** Масштаб, который задаёт сам инженер (кнопки, щипок, колесо): множитель к масштабу камеры */
+const ZOOM_MIN = 0.35;
+const ZOOM_MAX = 6;
+const clampZoom = (z: number) => Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z));
 
 interface RouteNavigatorProps {
   /** Маршрут вызова целиком, проценты поля */
@@ -88,6 +92,40 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({ waypoints, posit
   const live = useRef({
     s: 0, sTarget: 0, tSnap: 0, v: 0, head: 0, blend: 0, cam: { x: 0, y: 0, k: K_FOLLOW }, ready: false, shownStep: '' as string, shownLeft: -1
   });
+  // Масштаб инженера живёт вне React: кадр читает его каждый раз, перерисовка не нужна
+  const zoom = useRef(1);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const zoomBy = (f: number) => { zoom.current = clampZoom(zoom.current * f); };
+
+  // Щипок двумя пальцами и колесо мыши: страница при этом не масштабируется и не прокручивается
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    const pts = new Map<number, { x: number; y: number }>();
+    let pinch = 0;
+    const gap = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+    const down = (e: PointerEvent) => { pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (pts.size === 2) pinch = gap(); };
+    const move = (e: PointerEvent) => {
+      if (!pts.has(e.pointerId)) return;
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pts.size === 2 && pinch > 0) { const g = gap(); if (g > 0) { zoomBy(g / pinch); pinch = g; } }
+    };
+    const up = (e: PointerEvent) => { pts.delete(e.pointerId); pinch = pts.size === 2 ? gap() : 0; };
+    const wheel = (e: WheelEvent) => { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15); };
+    el.addEventListener('pointerdown', down);
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+    el.addEventListener('wheel', wheel, { passive: false });
+    return () => {
+      el.removeEventListener('pointerdown', down);
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', up);
+      el.removeEventListener('pointercancel', up);
+      el.removeEventListener('wheel', wheel);
+    };
+  }, []);
+
   const input = useRef({ route, maneuvers, moving, overview, destination });
   input.current = { route, maneuvers, moving, overview, destination };
 
@@ -144,7 +182,7 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({ waypoints, posit
       const b = L.blend;
       const camX = ovCam.x + (me.x - ovCam.x) * b;
       const camY = ovCam.y + (me.y - ovCam.y) * b;
-      const k = ovCam.k + (K_FOLLOW - ovCam.k) * b;
+      const k = (ovCam.k + (K_FOLLOW - ovCam.k) * b) * zoom.current;
       const rot = -L.head * b; // разворот карты: путь вперёд — вверх
       const ax = W / 2 + (ANCHOR.x - W / 2) * b;
       const ay = H / 2 + 16 + (ANCHOR.y - (H / 2 + 16)) * b;
@@ -197,7 +235,7 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({ waypoints, posit
   const leftMin = speedMpm > 0 ? left / speedMpm : null;
 
   return (
-    <div className="rounded-xl overflow-hidden relative select-none" style={{ background: 'var(--surface-3)', border: '1px solid var(--border)' }}>
+    <div ref={boxRef} className="rounded-xl overflow-hidden relative select-none" style={{ background: 'var(--surface-3)', border: '1px solid var(--border)', touchAction: 'none' }}>
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full block" role="img" aria-label={`Навигатор до стоянки ${destination}`}>
         <g ref={worldRef}>
           {!scene && <Grid route={route} />}
@@ -249,6 +287,12 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({ waypoints, posit
             Осталось <span className="num">{formatDistance(left)}</span>{leftMin != null && <> · ≈ <span className="num">{leftMin < 1 ? '< 1' : Math.round(leftMin)}</span> мин</>}
           </div>
         </div>
+      </div>
+
+      {/* Масштаб: кнопки для одной руки в перчатке; щипок и колесо тоже работают */}
+      <div className="absolute bottom-2 left-2 flex flex-col gap-1">
+        <button type="button" className="ui-btn ui-btn-icon" onClick={() => zoomBy(1.4)} aria-label="Приблизить карту"><Plus className="w-4 h-4" /></button>
+        <button type="button" className="ui-btn ui-btn-icon" onClick={() => zoomBy(1 / 1.4)} aria-label="Отдалить карту"><Minus className="w-4 h-4" /></button>
       </div>
 
       {moving && (
