@@ -46,7 +46,7 @@ include snippets/lineops.conf;            # файл кладёт deploy.sh (dep
 ## Без интернета (ноутбук на защите)
 
 ```bash
-docker compose --profile server up -d --build   # сайт + сервер на http://localhost:8080
+./scripts/up.sh                                 # сайт + сервер + каталог аэропортов: http://localhost/lineops/ (Compose необязателен)
 ```
 
-Телефоны инженеров подключаются к ноутбуку по локальной сети (например, через раздачу Wi-Fi с телефона): `http://<ip-ноутбука>:8080`.
+Телефоны инженеров подключаются к ноутбуку по локальной сети (например, через раздачу Wi-Fi с телефона): запустите с `LINEOPS_BIND=0.0.0.0` и откройте `http://<ip-ноутбука>/lineops/#/engineer`. Каталог аэропортов выкачайте заранее (`npm run airports:fetch`) и собирайте с `--cached`.
