@@ -32,6 +32,7 @@ import type { AirfieldDecor } from '../services/airportBuilder';
 import { aircraftSpec, choosePark, drawAircraft, runwayHint } from '../services/aircraftSprite';
 import { arrivalDuration, arrivalFrame, buildFlightPlan, departureDuration, departureFrame, FlightFrame, FlightPlan } from '../services/aircraftFlight';
 import { AirTraffic, StandSlot, TRAFFIC_TIME_SCALE } from '../services/airTraffic';
+import { computeStandHeat, heatRgba } from '../services/standHeat';
 import {
   buildCustomScene, buildSvoScene, FIELD_H, FIELD_W, labelCandidates, MapScene, markerDensity, placeLabel, Rect, rectOf, rectsOverlap, SceneStand, shortAircraft,
   SVO_UNITS_PER_M
@@ -361,6 +362,8 @@ interface UseCanvasEngineProps {
   standCoverages?: StandCoverageResult[];
   /** Показывать самолёты у стоянок (меню «Ещё») */
   showAircraft?: boolean;
+  /** Слой «Тепловая карта»: где вызовы вероятнее всего (по размеру бортов, плотности и близости к полосе) */
+  showHeatLayer?: boolean;
   trackedWorkerId?: string | null;
   onStopTracking?: () => void;
   onSelectWorker?: (worker: Worker) => void;
@@ -410,6 +413,7 @@ export function useCanvasEngine({
   onDevPointClick,
   showCoverageLayer = false,
   showAircraft = true,
+  showHeatLayer = false,
   standCoverages = [],
   trackedWorkerId,
   onStopTracking,
@@ -445,6 +449,8 @@ export function useCanvasEngine({
     arrived: boolean;
   };
   const aircraftRef = useRef(new Map<string, Aircraft>());
+  /** Поле жара сцены, нарисованное в маленький холст: на карту растягивается со сглаживанием */
+  const heatImageRef = useRef<{ scene: MapScene; canvas: HTMLCanvasElement | null; heat: Record<string, number> } | null>(null);
   /** Поток рейсов: самолёты заходят на посадку, рулят, стоят, выстраиваются на взлёт независимо от вызовов */
   const trafficRef = useRef<{ scene: MapScene; sim: AirTraffic; lastMs: number } | null>(null);
   /** Готовый неподвижный фон карты и для какого вида он нарисован (см. drawStaticLayer) */
@@ -1408,6 +1414,36 @@ export function useCanvasEngine({
       }
     };
 
+    // --- Тепловая карта: поле жара под стоянками ---
+    if (showHeatLayer && scene.stands.length > 0) {
+      let hi = heatImageRef.current;
+      if (!hi || hi.scene !== scene) {
+        const asStands = scene.stands.map(st => ({ id: st.id, label: st.label, complex: 'NORTH' as never, x: st.x / FIELD_W * 100, y: st.y / FIELD_H * 100, aircraftType: st.aircraftType }));
+        const rw = scene.runways.map(r => ({ a: { x: r.a.x / FIELD_W * 100, y: r.a.y / FIELD_H * 100 }, b: { x: r.b.x / FIELD_W * 100, y: r.b.y / FIELD_H * 100 } }));
+        const heat = computeStandHeat(asStands, rw, 96, 67);
+        const cv = document.createElement('canvas');
+        cv.width = heat.field.cols; cv.height = heat.field.rows;
+        const cx = cv.getContext('2d');
+        if (cx) {
+          const img = cx.createImageData(cv.width, cv.height);
+          heat.field.cells.forEach((v, i) => {
+            const [r, g, b, a] = heatRgba(v, 0.62);
+            img.data[i * 4] = r; img.data[i * 4 + 1] = g; img.data[i * 4 + 2] = b; img.data[i * 4 + 3] = Math.round(a * 255 * (v < 0.04 ? v / 0.04 : 1));
+          });
+          cx.putImageData(img, 0, 0);
+        }
+        hi = { scene, canvas: cx ? cv : null, heat: heat.byStand };
+        heatImageRef.current = hi;
+      }
+      if (hi.canvas) {
+        ctx.save();
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(hi.canvas, 0, 0, FIELD_W, FIELD_H);
+        ctx.restore();
+      }
+    }
+
     if (scene.marked) {
       drawMarkedStands('ground');
       // --- Самолёты на земле: на своих местах, поверх разметки ---
@@ -1713,7 +1749,7 @@ export function useCanvasEngine({
       ctx.fillRect(0, 0, w, h);
       ctx.restore();
     }
-  }, [panOffset, zoomScale, workersRef, tasksRef, couriersRef, selectedStandId, hoveredNodeId, isDragging, pctToLogical, theme, weatherMode, dayPart, trackedWorkerId, scene, roadPaths, standPts, baseCenters, isCustomMode, showCoverageLayer, standCoverages, showAircraft]);
+  }, [panOffset, zoomScale, workersRef, tasksRef, couriersRef, selectedStandId, hoveredNodeId, isDragging, pctToLogical, theme, weatherMode, dayPart, trackedWorkerId, scene, roadPaths, standPts, baseCenters, isCustomMode, showCoverageLayer, standCoverages, showAircraft, showHeatLayer]);
 
   // Колесо: обработчик не пассивный, иначе нельзя отменить прокрутку страницы
   useEffect(() => {

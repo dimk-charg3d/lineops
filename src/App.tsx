@@ -15,6 +15,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { buildCustomScene, buildSvoScene } from './services/mapScene';
+import { computeStandHeat, heatWeights } from './services/standHeat';
 import { schemeArchive, layoutHash, type SchemeMeta } from './services/schemeArchive';
 import type { AirfieldLayout } from './services/airfieldLayout';
 import { SchemeArchiveModal } from './components/SchemeArchiveModal';
@@ -75,6 +76,15 @@ export function App() {
   const toggleAircraft = () => setShowAircraft(prev => {
     const next = !prev;
     try { localStorage.setItem('lineops.aircraft', next ? 'on' : 'off'); } catch { /* режим без хранилища */ }
+    return next;
+  });
+  // Тепловая карта стоянок: где вызовы вероятнее всего; по умолчанию выключена
+  const [showHeat, setShowHeat] = useState<boolean>(() => {
+    try { return localStorage.getItem('lineops.heat') === 'on'; } catch { return false; }
+  });
+  const toggleHeat = () => setShowHeat(prev => {
+    const next = !prev;
+    try { localStorage.setItem('lineops.heat', next ? 'on' : 'off'); } catch { /* режим без хранилища */ }
     return next;
   });
   const [panelTab, setPanelTab] = useState<PanelTab>('CALLS');
@@ -371,7 +381,8 @@ export function App() {
   // Расстановка всех стационарных дежурных сразу: считается по кнопке, а не каждый кадр
   const [postingPlan, setPostingPlan] = useState<PostingResult | null>(null);
   const handleComputePosting = useCallback(() => {
-    setPostingPlan(optimizePosting({ stands: activeStands, workers, facilities: activeFacilities, slaMin: regulation.slaMinutes }));
+    // дежурных ставят с учётом жара: горячие стоянки важнее холодных
+    setPostingPlan(optimizePosting({ stands: activeStands, workers, facilities: activeFacilities, slaMin: regulation.slaMinutes, weights: heatWeights(computeStandHeat(activeStands, [], 0, 0)) }));
   }, [activeStands, workers, activeFacilities, regulation.slaMinutes]);
   const handleApplyPosting = useCallback(() => {
     if (!postingPlan) return;
@@ -661,6 +672,8 @@ export function App() {
         onToggleTheme={() => setTheme(prev => (prev === 'dark' ? 'light' : 'dark'))}
         showAircraft={showAircraft}
         onToggleAircraft={toggleAircraft}
+        showHeat={showHeat}
+        onToggleHeat={toggleHeat}
         airfieldMode={airfieldMode}
         onSetAirfieldMode={handleSetAirfieldMode}
         onOpenLocationBuilder={() => setIsLocationBuilderOpen(true)}
@@ -732,6 +745,7 @@ export function App() {
           showMapSublayer={false}
           showCoverageLayer={showCoverage}
           showAircraft={showAircraft}
+          showHeatLayer={showHeat}
           standCoverages={coverageResult.standCoverages}
           isPhoneOpen={isPhoneOpen}
           onSelectWorker={w => setEditingWorker(w)}

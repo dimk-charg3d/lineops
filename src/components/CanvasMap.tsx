@@ -42,6 +42,8 @@ interface CanvasMapProps {
   showCoverageLayer?: boolean;
   /** Самолёты у стоянок (меню «Ещё») */
   showAircraft?: boolean;
+  /** Тепловая карта стоянок */
+  showHeatLayer?: boolean;
   standCoverages?: any[];
   isPhoneOpen?: boolean;
   onSelectWorker?: (worker: Worker) => void;

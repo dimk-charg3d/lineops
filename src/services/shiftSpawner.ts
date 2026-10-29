@@ -34,6 +34,7 @@ import { TECHNICIAN_NAMES, SVO_STANDS, REAL_SVO_FACILITIES, SVO_FACILITIES, SVO_
 import { extractCustomFacilities, extractCustomStands, getCustomPatrolWaypoints } from './airfieldGraph';
 import { getSvoPatrolWaypoints } from './dijkstra';
 import { demoRatingsFor } from '../core/qualification';
+import { computeStandHeat, heatWeight } from './standHeat';
 
 /** Параметры конфигурации генерации смены ИТП */
 export interface ShiftSpawnerConfig {
@@ -149,6 +150,9 @@ export function spawnAirfieldShift(config: ShiftSpawnerConfig): Worker[] {
   const nearestOf = (pool: Facility[], p: { x: number; y: number }) => pool.reduce((best, b) => (metres(b, p) < metres(best, p) ? b : best), pool[0]);
   /** Зона базы: стоянки, к которым она ближе остальных баз того же списка */
   const zoneOf = (pool: Facility[], base: Facility) => standsList.filter(st => nearestOf(pool, st) === base);
+  /** Жар стоянок: горячая зона получает больше людей, а посты встают ближе к горячим стоянкам */
+  const heat = computeStandHeat(standsList, [], 0, 0).byStand;
+  const zoneLoad = (pool: Facility[], base: Facility) => zoneOf(pool, base).reduce((sum, st) => sum + heatWeight(heat[st.id] ?? 0), 0);
   const poolOf = (base: Facility) => (base.type === 'PARKING' ? parkBases : ptoBases.includes(base) ? ptoBases : [base]);
 
   /**
@@ -163,7 +167,8 @@ export function spawnAirfieldShift(config: ShiftSpawnerConfig): Worker[] {
     const zone = zoneOf(poolOf(base), base);
     const picked: Stand[] = [];
     while (picked.length < Math.min(6, zone.length)) {
-      const gap = (st: Stand) => Math.min(metres(st, base), ...picked.map(p => metres(st, p)));
+      // самая дальняя от базы и постов стоянка, но горячим стоянкам зачёт: пост лучше у них, чем на отшибе
+      const gap = (st: Stand) => Math.min(metres(st, base), ...picked.map(p => metres(st, p))) * (0.6 + 0.8 * (heat[st.id] ?? 0));
       picked.push(zone.filter(st => !picked.includes(st)).reduce((best, st) => (gap(st) > gap(best) ? st : best)));
     }
     return picked.map(st => st.id);
@@ -177,7 +182,7 @@ export function spawnAirfieldShift(config: ShiftSpawnerConfig): Worker[] {
    */
   const customPlan = isCustomMode && ptoBases.length > 0;
   const roundRobin = (pool: Facility[]) => {
-    const weight = new Map(pool.map(b => [b, zoneOf(pool, b).length || (standsList.length ? 0 : 1)]));
+    const weight = new Map(pool.map(b => [b, zoneLoad(pool, b) || (standsList.length ? 0 : 1)]));
     const total = [...weight.values()].reduce((a, b) => a + b, 0) || 1;
     const current = new Map(pool.map(b => [b, 0]));
     return () => {
