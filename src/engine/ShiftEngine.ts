@@ -168,6 +168,7 @@ export interface EngineSnapshot {
   weatherSpeeds: ReturnType<typeof getWeatherSpeeds>;
   vehiclePool: VehicleParking[];
   scenarioSilent?: string[];
+  demo?: DemoState | null;
 }
 
 export interface EngineOptions {
@@ -186,7 +187,17 @@ export interface EngineOptions {
 
 const ZERO_ROI: RoiMetrics = { completedCount: 0, systemEtaSumMinutes: 0, intuitiveEtaSumMinutes: 0 };
 
+/** Шаг сценария «Показ с телефоном» */
+export interface DemoState {
+  stage: 'WAIT_PHONE' | 'CALL' | 'PAUSE_AOG' | 'AOG' | 'PAUSE_CANCEL' | 'CANCEL';
+  /** С какого момента модели шаг идёт (у паузы — когда она кончается) */
+  since: number;
+  workerId?: string;
+  taskId?: string;
+}
+
 export const SCENARIO_NAMES: Record<string, string> = {
+  phoneDemo: 'Показ с телефоном',
   standard: 'Обычный вызов',
   night: 'Наступление ночи',
   faultSpecialVehicle: 'Спецтехника по неисправности',
@@ -277,6 +288,8 @@ export class ShiftEngine {
   private couriers: Courier[] = [];
   /** Сценарий «AOG без ответа»: эти сотрудники не подтверждают вызов сами */
   private scenarioSilent = new Set<string>();
+  /** Сценарий «Показ с телефоном»: какой шаг идёт, чей телефон, какой вызов ждём */
+  private demo: DemoState | null = null;
 
   /** Растёт при каждом изменении — хост решает, когда публиковать */
   version = 0;
@@ -465,7 +478,8 @@ export class ShiftEngine {
       modeSnapshots: this.modeSnapshots,
       weatherSpeeds: getWeatherSpeeds(),
       vehiclePool: snapshotVehiclePool(),
-      scenarioSilent: [...this.scenarioSilent]
+      scenarioSilent: [...this.scenarioSilent],
+      demo: this.demo
     } satisfies EngineSnapshot));
   }
 
@@ -506,6 +520,7 @@ export class ShiftEngine {
     e.modeSnapshots = snap.modeSnapshots;
     e.couriers = s.couriers ?? e.couriers;
     e.scenarioSilent = new Set(snap.scenarioSilent ?? []);
+    e.demo = snap.demo ?? null;
     restoreWeatherSpeeds(snap.weatherSpeeds);
     if (legacyNight) e.applyEnvironment();
     restoreVehiclePool(snap.vehiclePool);
@@ -1215,6 +1230,7 @@ export class ShiftEngine {
       this.simClockSec += dtSec * this.simSpeed;
       this.runScheduled();
       this.stressGenerator();
+      this.demoTick();
       this.moveWorkers(dtSec);
       this.moveCouriers(dtSec);
       this.updateTasks(dtSec);
@@ -1235,6 +1251,116 @@ export class ShiftEngine {
     if (due.length === 0) return;
     this.scheduled = this.scheduled.filter(s => s.atSimSec > this.simClockSec);
     for (const s of due) this.dispatch(s.command);
+  }
+
+  // ===========================================================================
+  // Сценарий «Показ с телефоном»
+  // ===========================================================================
+
+  /** Инженер с телефоном: подключённый, свободный; без телефона показ ждёт */
+  private demoWorker(): Worker | undefined {
+    const free = (w: Worker) => w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING' || w.status === 'RETURNING_TO_BASE';
+    const preferred = this.demo?.workerId ? this.workers.find(w => w.id === this.demo!.workerId && this.manualAck.has(w.id)) : undefined;
+    return preferred ?? this.workers.find(w => this.manualAck.has(w.id) && free(w));
+  }
+
+  /**
+   * Стоянка для показа: ближайшая к инженеру с телефоном по времени пути, где он и в работе был бы
+   * первым кандидатом (никто свободный его категории не быстрее). Вызов назначается ему сразу,
+   * как ручным назначением диспетчера: на показе вызов должен прийти именно на этот телефон
+   */
+  private demoStandFor(w: Worker): Stand | undefined {
+    const busy = new Set(this.tasks.filter(t => t.status !== 'COMPLETED').map(t => t.standId));
+    const rivals = this.workers.filter(o => o.id !== w.id && o.categoryCode === w.categoryCode
+      && (o.status === 'FREE_STATIONARY' || o.status === 'FREE_PATROLLING'));
+    const options = this.activeStands
+      .filter(s => !busy.has(s.id))
+      .map(s => ({ s, eta: this.calculateEta(w, s).etaMinutes }))
+      .filter(o => Number.isFinite(o.eta) && o.eta >= 2)
+      .sort((a, b) => a.eta - b.eta)
+      .slice(0, 25);
+    for (const o of options) {
+      if (rivals.every(r => this.calculateEta(r, o.s).etaMinutes > o.eta + 0.5)) return o.s;
+    }
+    return options[0]?.s;
+  }
+
+  /** Неисправность по категории инженера: одной его квалификации хватает */
+  private demoCall(w: Worker, priority: TaskPriority): string | undefined {
+    const stand = this.demoStandFor(w);
+    if (!stand) return undefined;
+    const defect = w.categoryCode === 'B1' ? 'ATA32' : w.categoryCode === 'B2' ? 'ATA34' : undefined;
+    return this.enqueueAutoTask(stand.id, w.categoryCode, priority, defect, w.id);
+  }
+
+  /** Шаги показа: каждый начинается, когда инженер закончил предыдущий (или отказался) */
+  private demoTick() {
+    const d = this.demo;
+    if (!d) return;
+    const now = this.simClockSec;
+    const taskOf = (id?: string) => (id ? this.tasks.find(t => t.id === id) : undefined);
+    const mine = (id?: string) => {
+      const t = taskOf(id);
+      return !!t && t.status !== 'COMPLETED' && t.crew.some(m => m.workerId === d.workerId);
+    };
+    const noteOf = (id?: string) => this.notifications.find(n => n.taskId === id && n.workerId === d.workerId);
+    const next = (stage: DemoState['stage'], pause = 20) => { this.demo = { ...d, stage, since: now + pause, taskId: undefined }; };
+
+    switch (d.stage) {
+      case 'WAIT_PHONE': {
+        const w = this.demoWorker();
+        if (!w) {
+          // напоминание раз в минуту модели, пока телефон не подключён
+          if (now - d.since > 60) { this.demo = { ...d, since: now }; this.toast('Показ ждёт телефон инженера: приложение → код смены → вход.', 6000); }
+          return;
+        }
+        const id = this.demoCall(w, 'URGENT');
+        if (!id) return;
+        this.demo = { stage: 'CALL', since: now, workerId: w.id, taskId: id };
+        this.toast(`Показ, шаг 1 из 3: вызов на стоянку ${taskOf(id)?.standLabel.replace(/^Стоянка\s*/, '') ?? ''} пришёл на телефон — ${w.name}. Нажмите «Принял», дальше маршрут и работы у борта.`, 9000);
+        return;
+      }
+      case 'CALL':
+        if (!mine(d.taskId)) {
+          const t = taskOf(d.taskId);
+          if (t && t.status !== 'COMPLETED') this.toast(`Отказ принят: вызов ушёл ${t.crew.map(m => m.workerName).join(', ') || 'в очередь'} — так же, как в работе.`, 7000);
+          next('PAUSE_AOG');
+        }
+        return;
+      case 'PAUSE_AOG': {
+        if (now < d.since) return;
+        const w = this.demoWorker();
+        if (!w) return;
+        const id = this.demoCall(w, 'AOG');
+        if (!id) return;
+        this.demo = { stage: 'AOG', since: now, workerId: w.id, taskId: id };
+        this.toast('Показ, шаг 2 из 3: AOG — борт не может вылететь. На телефоне сирена и таймер: без ответа за 30 с вызов уйдёт другому.', 9000);
+        return;
+      }
+      case 'AOG':
+        if (!mine(d.taskId)) next('PAUSE_CANCEL');
+        return;
+      case 'PAUSE_CANCEL': {
+        if (now < d.since) return;
+        const w = this.demoWorker();
+        if (!w) return;
+        const id = this.demoCall(w, 'ROUTINE');
+        if (!id) return;
+        this.demo = { stage: 'CANCEL', since: now, workerId: w.id, taskId: id };
+        this.toast('Показ, шаг 3 из 3: плановый вызов. Примите его — через полминуты диспетчер его снимет.', 8000);
+        return;
+      }
+      case 'CANCEL': {
+        const n = noteOf(d.taskId);
+        if (!mine(d.taskId)) { this.demo = null; this.toast('Показ завершён.', 5000); return; }
+        if (n?.status === 'ACCEPTED' && n.respondedAtSimSec != null && now - n.respondedAtSimSec >= 30) {
+          this.cancelTask(d.taskId!, 'борт переставили на другую стоянку');
+          this.demo = null;
+          this.toast('Показ завершён: вызов снят диспетчером — на телефоне причина отмены, инженер возвращается на базу.', 8000);
+        }
+        return;
+      }
+    }
   }
 
   private heatCache: { stands: Stand[]; heat: Record<string, number> } | null = null;
@@ -1618,7 +1744,7 @@ export class ShiftEngine {
     this.drainQueue();
   }
 
-  private manuallyAssignTask(taskId: string, workerId: string) {
+  private manuallyAssignTask(taskId: string, workerId: string, quiet = false) {
     const task = this.tasks.find(t => t.id === taskId);
     const worker = this.workers.find(w => w.id === workerId);
     const stand = task ? this.standById.get(task.standId) : undefined;
@@ -1648,7 +1774,9 @@ export class ShiftEngine {
       waitingReason: undefined,
       startedAtSimSec: task.startedAtSimSec ?? this.simClockSec
     } : t);
-    this.toast(`Ручное назначение: ${worker.name} направлен на ${task.standLabel}.`);
+    // Деталь к вызову: тот же план доставки, что после назначения ядром — иначе работы не начались бы
+    this.planLogistics();
+    if (!quiet) this.toast(`Ручное назначение: ${worker.name} направлен на ${task.standLabel}.`);
     this.touch();
   }
 
@@ -1703,7 +1831,7 @@ export class ShiftEngine {
     return `${prefix}-${this.now().toString().slice(-6)}-${Math.floor(this.rand() * 90 + 10)}`;
   }
 
-  private enqueueAutoTask(standId: string, categoryCode: CategoryCode, priority: TaskPriority, defectId?: string) {
+  private enqueueAutoTask(standId: string, categoryCode: CategoryCode, priority: TaskPriority, defectId?: string, assignTo?: string): string | undefined {
     const stand = this.activeStands.find(s => s.id === standId) || this.activeStands[0];
     if (!stand) return;
     const defect = DEFECT_TYPES.find(d => d.id === defectId);
@@ -1730,11 +1858,12 @@ export class ShiftEngine {
       elapsedWorkSec: 0,
       targetWorkSec: 40
     };
-    this.insertTask(task);
+    this.insertTask(task, assignTo);
+    return task.id;
   }
 
   /** Вставка вызова в очередь и немедленное назначение */
-  private insertTask(task: OtoTask) {
+  private insertTask(task: OtoTask, assignTo?: string) {
     const queued: OtoTask = {
       ...this.withPart(task),
       status: 'QUEUED',
@@ -1745,6 +1874,8 @@ export class ShiftEngine {
     this.tasks = [queued, ...this.tasks];
     this.syncHistoricalTasks(this.tasks);
     this.touch();
+    // Показ: вызов сразу назначается выбранному сотруднику, как ручное назначение диспетчером
+    if (assignTo) this.manuallyAssignTask(queued.id, assignTo, true);
     this.drainQueue();
   }
 
@@ -1897,6 +2028,7 @@ export class ShiftEngine {
 
     this.scenarioName = SCENARIO_NAMES[scenarioId] || 'Оперативный план';
     if (scenarioId !== 'hellish') this.stressActive = false;
+    this.demo = null;
     // Сценарии, временно меняющие смену или погоду, не должны «протекать» в следующий
     if (this.deficitActive && scenarioId !== 'deficit' && scenarioId !== 'reset' && scenarioId !== 'standard') {
       this.deficitActive = false;
@@ -1908,6 +2040,13 @@ export class ShiftEngine {
     }
 
     switch (scenarioId) {
+      case 'phoneDemo':
+        // Без потока вызовов: один инженер с телефоном проходит путь вызова по шагам, следующий шаг — когда он закончил прошлый
+        this.deficitActive = false;
+        this.resetShiftToOptimal(false);
+        this.demo = { stage: 'WAIT_PHONE', since: this.simClockSec };
+        this.toast('Показ с телефоном: откройте приложение инженера, войдите по коду смены — первый вызов придёт на этот телефон.', 8000);
+        break;
       case 'faultSpecialVehicle': {
         const stand = this.standById.get(pick('E', 2, 3)) || this.activeStands[0];
         const task = buildCallTask({
