@@ -26,7 +26,7 @@ import { Logo } from './Logo';
 import { getRegulation } from '../services/regulation';
 import { botLink, leadStart, TELEGRAM_BOT } from '../utils/telegram';
 import {
-  Sun, Moon, Pause, Play, Presentation, Users, Clock, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, ShieldCheck, GanttChart, CloudSun, Menu, Check, Send, Power, Plane, NotebookText
+  Sun, Moon, Pause, Play, Presentation, Users, Clock, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, ShieldCheck, GanttChart, CloudSun, Menu, Check, Send, Power, Plane, NotebookText, Archive
 } from 'lucide-react';
 
 interface HeaderProps {
@@ -58,6 +58,8 @@ interface HeaderProps {
   onOpenAnalytics: () => void;
   /** Диаграмма Ганта: ожидание, путь и работы по каждой заявке */
   onOpenTimeline?: () => void;
+  /** Архив схем полигона: прежние версии и схема по умолчанию */
+  onOpenSchemes?: () => void;
   /** Журнал ТО смены: записи по вызовам и CRS */
   onOpenTechLog?: () => void;
   /** Загрузить модель аэропорта Атланты вместе со сменой */
@@ -87,6 +89,10 @@ interface HeaderProps {
     onEndShift?: () => void;
     /** Тестовый стенд: вход без пароля, роль переключается входом под другой учётной записью */
     openStand?: boolean;
+    /** Кто сейчас за пультом этой смены (несколько человек могут вести одну смену) */
+    desks?: { login: string; role: string; count: number }[];
+    /** Присоединиться к идущей смене по коду; возвращает текст ошибки или null, если вошли */
+    onJoin?: (code: string) => Promise<string | null>;
     /** Смена уже ведётся в другой диспетчерской */
     notHost: boolean;
     onLoginClick: () => void;
@@ -119,6 +125,7 @@ export const Header: React.FC<HeaderProps> = ({
   shiftStartHour,
   onOpenAnalytics,
   onOpenTimeline,
+  onOpenSchemes,
   onOpenTechLog,
   onLoadAtlanta,
   onOpenShiftConfig,
@@ -138,6 +145,9 @@ export const Header: React.FC<HeaderProps> = ({
   const [isMoreOpen, setIsMoreOpen] = useState(false);
   const [leadQrOpen, setLeadQrOpen] = useState(false);
   const [confirmEnd, setConfirmEnd] = useState(false);
+  const [joinCode, setJoinCode] = useState('');
+  const [joinError, setJoinError] = useState<string | null>(null);
+  const [joinBusy, setJoinBusy] = useState(false);
   useEffect(() => { if (!isMoreOpen) { setLeadQrOpen(false); setConfirmEnd(false); } }, [isMoreOpen]);
   const moreRef = useRef<HTMLDivElement>(null);
 
@@ -318,7 +328,7 @@ export const Header: React.FC<HeaderProps> = ({
                 className="inline-block w-2 h-2 rounded-full"
                 style={{ background: server.notHost ? 'var(--warn)' : server.status === 'open' ? 'var(--ok)' : 'var(--text-3)' }}
               />
-              <span className="hidden min-[1280px]:inline">{server.room ? <>Смена <span className="num font-semibold">{server.room}</span></> : server.openStand ? 'Смена на сервере' : server.user}{server.notHost ? ' · ведёт другая' : server.status === 'open' ? '' : ' · нет связи'}</span>
+              <span className="hidden min-[1280px]:inline">{server.room ? <>Смена <span className="num font-semibold">{server.room}</span></> : server.openStand ? 'Смена на сервере' : server.user}{server.notHost ? ' · ведёт другая' : server.status === 'open' ? '' : ' · нет связи'}{(() => { const n = (server.desks ?? []).reduce((s, d) => s + d.count, 0); return n > 1 ? <span title={(server.desks ?? []).map(d => `${d.role === 'SHIFT_LEAD' ? 'начальник смены' : 'диспетчер'} ${d.login}${d.count > 1 ? ` ×${d.count}` : ''}`).join(', ')}> · за пультом {n}</span> : null; })()}</span>
             </button>
           ) : (
             <button className="ui-btn" onClick={server.onLoginClick} title={server.roomError || 'Войти на сервер: роли, журнал смены, вызовы на телефоны инженеров'}>
@@ -391,6 +401,12 @@ export const Header: React.FC<HeaderProps> = ({
                   <span className="flex-1">Журнал ТО</span>
                 </button>
               )}
+              {onOpenSchemes && (
+                <button className={menuItem} onClick={() => { onOpenSchemes(); setIsMoreOpen(false); }} title="Архив схем полигона: прежние версии, нарисованные и загруженные аэропорты. Последняя открытая откроется при запуске">
+                  <Archive className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
+                  <span className="flex-1">Схемы полигона</span>
+                </button>
+              )}
               {onOpenTimeline && (
                 <button className={menuItem} onClick={() => { onOpenTimeline(); setIsMoreOpen(false); }} title="Диаграмма Ганта: ожидание, путь бригады и работы на борту по каждой заявке">
                   <GanttChart className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
@@ -406,6 +422,27 @@ export const Header: React.FC<HeaderProps> = ({
                 <span className="flex-1">Презентация</span>
                 <span className="num" style={{ color: 'var(--text-3)' }}>P</span>
               </button>
+              {server?.onJoin && (
+                <form
+                  className="mx-2.5 my-1.5 p-2.5 rounded-lg space-y-1.5"
+                  style={{ background: 'var(--surface-2)' }}
+                  onSubmit={async e => {
+                    e.preventDefault();
+                    setJoinBusy(true); setJoinError(null);
+                    const err = await server.onJoin!(joinCode);
+                    setJoinBusy(false);
+                    if (err) setJoinError(err); else { setJoinCode(''); setIsMoreOpen(false); }
+                  }}
+                >
+                  <div className="ui-label">Присоединиться к смене</div>
+                  <div className="flex gap-2">
+                    <input className="ui-input num uppercase" maxLength={4} placeholder="K7Q2" value={joinCode} onChange={e => setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} aria-label="Код смены" />
+                    <button type="submit" className="ui-btn ui-btn-sm shrink-0" disabled={joinBusy || joinCode.length !== 4}>{joinBusy ? '…' : 'Войти'}</button>
+                  </div>
+                  {joinError && <div className="text-[12px]" style={{ color: 'var(--danger)' }}>{joinError}</div>}
+                  <div className="text-[11.5px] leading-snug" style={{ color: 'var(--text-3)' }}>Вызовы, назначения и схема у всех за пультом общие.</div>
+                </form>
+              )}
               {server?.room && (
                 <>
                   <button className={menuItem} onClick={() => setLeadQrOpen(v => !v)} aria-expanded={leadQrOpen}>

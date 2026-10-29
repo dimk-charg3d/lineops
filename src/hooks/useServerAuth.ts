@@ -29,6 +29,8 @@ export interface ServerAuth {
   dropSession: () => void;
   /** Почему не удалось начать смену: на сервере нет мест */
   roomError: string | null;
+  /** Присоединиться к уже идущей смене по её коду (несколько диспетчерских ведут одну смену) */
+  joinShift: (code: string, name?: string, password?: string) => Promise<LoginResult>;
 }
 
 const MANUAL_LOGOUT = 'lineops.manualLogout';
@@ -62,6 +64,13 @@ export function useServerAuth(): ServerAuth {
     if (res.ok) apply(res.session);
     return res;
   }, [apply, session?.room]);
+
+  const joinShift = useCallback(async (code: string, name = 'dispatcher', password = ''): Promise<LoginResult> => {
+    clearManualLogout();
+    const res = await apiLogin(name, password, undefined, code.trim().toUpperCase());
+    if (res.ok) { setRoomError(null); apply(res.session); }
+    return res;
+  }, [apply]);
 
   const logout = useCallback(() => {
     try { sessionStorage.setItem(MANUAL_LOGOUT, '1'); } catch { /* без хранилища */ }
@@ -105,5 +114,5 @@ export function useServerAuth(): ServerAuth {
     newShift();
   }, [open, hasDeskSession, newShift]);
 
-  return { available, health, session, login, logout, switchRole, newShift, endShift, dropSession, roomError };
+  return { available, health, session, login, logout, switchRole, newShift, joinShift, endShift, dropSession, roomError };
 }

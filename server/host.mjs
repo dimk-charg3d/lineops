@@ -196,6 +196,17 @@ export class ShiftHost {
     return this.engine.getState().workers.map(w => ({ id: w.id, name: w.name, categoryCode: w.categoryCode }));
   }
 
+  /** Кто за пультом: логин и роль без дубликатов с числом подключений (диспетчерские видят друг друга) */
+  deskList() {
+    const byKey = new Map();
+    for (const c of this.clients) {
+      if (!isDesk(c.role)) continue;
+      const k = `${c.role}:${c.login}`;
+      byKey.set(k, { login: c.login, role: c.role, count: (byKey.get(k)?.count ?? 0) + 1 });
+    }
+    return [...byKey.values()].sort((a, b) => a.role.localeCompare(b.role) || a.login.localeCompare(b.login));
+  }
+
   engineerIds() {
     return [...new Set([...this.clients].filter(c => c.role === ROLES.ENGINEER).map(c => c.workerId))];
   }
@@ -216,7 +227,8 @@ export class ShiftHost {
     const state = this.engine.getState();
     if (isDesk(client.role)) {
       client.send({ t: 'state', rev: this.revision, state });
-      client.send({ t: 'presence', engineers: this.engineerIds() });
+      client.send({ t: 'presence', engineers: this.engineerIds(), desks: this.deskList() });
+      this.#presenceToDesks();
     } else if (client.role === ROLES.ENGINEER) {
       client.send({ t: 'host', online: true });
       client.send(this.#engineerView(client.workerId, state));
@@ -239,6 +251,8 @@ export class ShiftHost {
     this.store.addEvent(this.now(), client.login, 'disconnect', { role: client.role, workerId: client.workerId ?? null });
     if (client.role === ROLES.ENGINEER) {
       this.#syncManualAck();
+      this.#presenceToDesks();
+    } else if (isDesk(client.role)) {
       this.#presenceToDesks();
     }
   }
@@ -427,7 +441,7 @@ export class ShiftHost {
   }
 
   #presenceToDesks() {
-    this.#toDesks({ t: 'presence', engineers: this.engineerIds() });
+    this.#toDesks({ t: 'presence', engineers: this.engineerIds(), desks: this.deskList() });
   }
 
   broadcastAlert(msg) {
