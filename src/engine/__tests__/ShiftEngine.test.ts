@@ -1,3 +1,4 @@
+import type { CrewNotification } from '../../types';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { ShiftEngine, EngineEvent, NO_REPLY_TIMEOUT_SEC, AOG_REPLY_TIMEOUT_SEC } from '../ShiftEngine';
 import { resetWeatherOverrides } from '../../services/dijkstra';
@@ -473,10 +474,12 @@ describe('ядро смены: приоритет вызова в обе сто�
   };
   const taskOf = (e: ShiftEngine, id: string) => e.getState().tasks.find(t => t.id === id)!;
   const noteOf = (e: ShiftEngine, id: string, worker: string) => e.getState().notifications.find(n => n.taskId === id && n.workerId === worker)!;
+  const accept = (e: ShiftEngine, id: string, worker: string) => e.dispatch({ type: 'RESPOND', notificationId: noteOf(e, id, worker).id, accept: true });
 
   it('инженер объявляет AOG: приоритет вызова и его уведомления меняются, прежний запоминается, диспетчер видит кто', () => {
     const { engine, events, task, human } = routineWithHuman();
     expect(task.priority).toBe('ROUTINE');
+    accept(engine, task.id, human);
     engine.dispatch({ type: 'SET_PRIORITY', taskId: task.id, priority: 'AOG', by: 'ENGINEER', workerId: human });
 
     const t = taskOf(engine, task.id);
@@ -490,6 +493,7 @@ describe('ядро смены: приоритет вызова в обе сто�
 
   it('снятие AOG возвращает прежний приоритет; диспетчер делает то же в обратную сторону', () => {
     const { engine, task, human } = routineWithHuman();
+    accept(engine, task.id, human);
     engine.dispatch({ type: 'SET_PRIORITY', taskId: task.id, priority: 'AOG', by: 'DISPATCHER' });
     expect(taskOf(engine, task.id).priority).toBe('AOG');
     // инженер снимает тревогу, которую объявил диспетчер
@@ -505,7 +509,7 @@ describe('ядро смены: приоритет вызова в обе сто�
     const { engine, run, task, human } = routineWithHuman();
     run(3); // с тиком подготовки — 20 сим-секунд молчания по плановому вызову (лимит 90)
     expect(noteOf(engine, task.id, human).status).toBe('SENT');
-    engine.dispatch({ type: 'SET_PRIORITY', taskId: task.id, priority: 'AOG', by: 'ENGINEER', workerId: human });
+    engine.dispatch({ type: 'SET_PRIORITY', taskId: task.id, priority: 'AOG', by: 'DISPATCHER' });
     run(4); // ещё 20: от старой отметки это уже 40 > 30, от нового окна — 20
     expect(taskOf(engine, task.id).crew.some(m => m.workerId === human)).toBe(true);
     run(4); // 40 > 30 от объявления: тревога без ответа передана другому
@@ -518,6 +522,42 @@ describe('ядро смены: приоритет вызова в обе сто�
     engine.dispatch({ type: 'SET_PRIORITY', taskId: 'нет-такого', priority: 'AOG', by: 'DISPATCHER' });
     expect(taskOf(engine, task.id).priorityLog).toBeUndefined();
     expect(events.some(e => e.type === 'alert')).toBe(false);
+  });
+
+  it('AOG объявляет только принявший вызов: до «Принял» команда инженера ничего не меняет', () => {
+    const { engine, events, task, human } = routineWithHuman();
+    expect(noteOf(engine, task.id, human).status).toBe('SENT');
+    engine.dispatch({ type: 'SET_PRIORITY', taskId: task.id, priority: 'AOG', by: 'ENGINEER', workerId: human });
+    expect(taskOf(engine, task.id).priority).toBe('ROUTINE');
+    expect(events.some(e => e.type === 'alert')).toBe(false);
+  });
+
+  it('объявленный инженером AOG — это AOG везде: вызов, уведомления бригады; тревога у остальных, у объявившего нет', () => {
+    const { engine, task, human } = routineWithHuman();
+    accept(engine, task.id, human);
+    // второй из бригады, тоже принявший вызов (как если бы бригада была из двух)
+    const other = engine.getState().workers.find(w => w.id !== human)!;
+    const mine = noteOf(engine, task.id, human);
+    (engine as unknown as { notifications: CrewNotification[] }).notifications.push({ ...mine, id: 'N-OTHER', workerId: other.id, workerName: other.name, status: 'ACCEPTED' });
+    engine.dispatch({ type: 'SET_PRIORITY', taskId: task.id, priority: 'AOG', by: 'ENGINEER', workerId: human });
+    expect(taskOf(engine, task.id).priority).toBe('AOG');
+    const st = engine.getState();
+    const otherNote = st.notifications.find(n => n.id === 'N-OTHER')!;
+    expect(otherNote.priority).toBe('AOG');
+    expect(otherNote.aogRaisedAtSimSec).toBeDefined();
+    expect(otherNote.aogRaisedBy).toBe(engine.getState().workers.find(w => w.id === human)!.name);
+    const own = noteOf(engine, task.id, human);
+    expect(own.priority).toBe('AOG');
+    expect(own.aogRaisedAtSimSec).toBeUndefined();
+  });
+
+  it('отказ от вызова: вызов сразу уходит другому сотруднику', () => {
+    const { engine, run, task, human } = routineWithHuman();
+    engine.dispatch({ type: 'RESPOND', notificationId: noteOf(engine, task.id, human).id, accept: false });
+    run(2);
+    const t = taskOf(engine, task.id);
+    expect(t.crew.some(m => m.workerId === human)).toBe(false);
+    expect(t.crew.length).toBeGreaterThan(0);
   });
 
   it('прежняя команда PROMOTE_AOG работает как объявление AOG диспетчером', () => {

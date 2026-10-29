@@ -163,6 +163,14 @@ describe('хост смены: ядро на сервере', () => {
     // чужому нельзя; своему — только AOG или возврат, не «плановый» из воздуха
     host.onMessage(other, { t: 'cmd', id: 2, cmd: { type: 'SET_PRIORITY', taskId: 'T1', priority: 'AOG' } });
     expect(other.last('ack')).toMatchObject({ ok: false, error: 'not_yours' });
+    // до «Принял» — нельзя: непринятый вызов ещё может уйти другому
+    const note = () => host.engine.getState().notifications.find(n => n.taskId === 'T1' && n.workerId === me);
+    if (note().status === 'SENT') {
+      host.onMessage(eng, { t: 'cmd', id: 20, cmd: { type: 'SET_PRIORITY', taskId: 'T1', priority: 'AOG' } });
+      expect(eng.last('ack')).toMatchObject({ ok: false, error: 'not_accepted' });
+      host.onMessage(eng, { t: 'cmd', id: 21, cmd: { type: 'RESPOND', notificationId: note().id, accept: true } });
+    }
+    expect(note().status).toBe('ACCEPTED');
     host.onMessage(eng, { t: 'cmd', id: 3, cmd: { type: 'SET_PRIORITY', taskId: 'T1', priority: 'ROUTINE' } });
     expect(eng.last('ack')).toMatchObject({ ok: false, error: 'bad_priority' });
     host.onMessage(eng, { t: 'cmd', id: 4, cmd: { type: 'SET_PRIORITY', taskId: 'нет', priority: 'AOG' } });

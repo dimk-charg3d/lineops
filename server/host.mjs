@@ -40,6 +40,7 @@ const NOT_JOURNALED = new Set(['SET_MANUAL_ACK']);
 export const COMMAND_ERROR_TEXT = {
   bad_command: 'Команда не распознана сервером',
   forbidden: 'Недостаточно прав для этого действия',
+  not_accepted: 'Сначала примите вызов: объявить AOG может только принявший его инженер',
   unknown_command: 'Сервер не знает такой команды',
   shift_lead_only: 'Действие доступно только начальнику смены',
   bad_task: 'В вызове не хватает данных или они неверны',
@@ -381,9 +382,9 @@ export class ShiftHost {
     if (typeof cmd.taskId !== 'string' || !PRIORITIES.has(cmd.priority)) return 'bad_command';
     const task = state.tasks.find(t => t.id === cmd.taskId);
     if (!task || task.status === 'COMPLETED') return 'unknown_task';
-    const mine = task.crew.some(m => m.workerId === client.workerId)
-      || state.notifications.some(n => n.taskId === task.id && n.workerId === client.workerId && (n.status === 'SENT' || n.status === 'ACCEPTED'));
-    if (!mine) return 'not_yours';
+    // Приоритет меняет только тот, кто вызов принял: непринятый вызов ещё может уйти другому
+    const accepted = state.notifications.some(n => n.taskId === task.id && n.workerId === client.workerId && n.status === 'ACCEPTED');
+    if (!accepted) return task.crew.some(m => m.workerId === client.workerId) ? 'not_accepted' : 'not_yours';
     // Туда: любой не-AOG вызов становится AOG. Обратно: только к приоритету, который был до AOG
     if (task.priority !== 'AOG') return cmd.priority === 'AOG' ? null : 'bad_priority';
     return cmd.priority === (task.basePriority ?? 'URGENT') ? null : 'bad_priority';

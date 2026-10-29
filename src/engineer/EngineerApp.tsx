@@ -22,7 +22,7 @@ import { BridgeSnapshot, isSnapshotFresh, openBridgeChannel, parseBridgeMessage 
 import { LinkStatus, ServerLink, Session, WorkerOption, fetchWorkers, login, loadSession, logoutRemote, probeServer, saveSession } from '../services/serverLink';
 import { EngineerFeed, selectEngineerView } from '../components/EngineerFeed';
 import { EngineerProfile } from '../components/EngineerProfile';
-import { AogAlarm, isAogAlarm, useAogAlarmSound } from '../components/AogAlarm';
+import { AogAlarm, AogRaisedBanner, aogNoticeKey, isAogAlarm, isAogRaisedNotice, useAogAlarmSound, useAogNoticeAcks } from '../components/AogAlarm';
 import { CrewNotification, TaskPriority } from '../types';
 import { useEngineerScene } from '../hooks/useEngineerScene';
 import { formatSimClock } from '../utils/time';
@@ -185,9 +185,12 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
     if (!linkRef.current?.send({ t: 'cmd', id: Date.now(), cmd: { type: 'SET_PRIORITY', taskId, priority } })) setNotice('Нет связи с сервером, приоритет не изменён');
   }, []);
 
-  // Тревога AOG: полноэкранный сигнал с сиреной, пока вызов ждёт ответа
+  // Тревога AOG: полноэкранный сигнал с сиреной, пока вызов ждёт ответа;
+  // и сирена с баннером, если принятый вызов стал AOG по объявлению другого (у объявившего её нет)
   const alarm = isAogAlarm(view?.current as CrewNotification | undefined);
-  const { soundEnabled, enableSound } = useAogAlarmSound(alarm);
+  const { acks, ack } = useAogNoticeAcks();
+  const raised = isAogRaisedNotice(view?.current as CrewNotification | undefined, acks);
+  const { soundEnabled, enableSound } = useAogAlarmSound(alarm || raised);
 
   // Android-приложение: «на смене» в шторке и уведомление о вызове, ждущем ответа
   const me = snapshot?.workers[0];
@@ -264,6 +267,9 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
           <span style={{ color: 'var(--text-3)' }}>Звук тревоги AOG выключен: браузер включает его только после нажатия</span>
           <button className="ui-btn ui-btn-sm ml-auto shrink-0" onClick={enableSound}>Включить</button>
         </div>
+      )}
+      {raised && view?.current && (
+        <AogRaisedBanner notification={view.current as CrewNotification} onAck={() => ack(aogNoticeKey(view.current as CrewNotification))} />
       )}
       {alarm && view?.current && snapshot && (
         <AogAlarm
@@ -360,7 +366,9 @@ const TabEngineer: React.FC = () => {
   const withdraw = (notificationId: string, reason: string) => channelRef.current?.postMessage({ t: 'withdraw', notificationId, reason });
   const setPriority = (taskId: string, priority: TaskPriority) => { if (workerId) channelRef.current?.postMessage({ t: 'priority', workerId, taskId, priority }); };
   const alarm = isAogAlarm(view?.current as CrewNotification | undefined);
-  const { soundEnabled, enableSound } = useAogAlarmSound(alarm);
+  const { acks, ack } = useAogNoticeAcks();
+  const raised = isAogRaisedNotice(view?.current as CrewNotification | undefined, acks);
+  const { soundEnabled, enableSound } = useAogAlarmSound(alarm || raised);
 
   return (
     <Shell
@@ -386,6 +394,9 @@ const TabEngineer: React.FC = () => {
           <span style={{ color: 'var(--text-3)' }}>Звук тревоги AOG выключен: браузер включает его только после нажатия</span>
           <button className="ui-btn ui-btn-sm ml-auto shrink-0" onClick={enableSound}>Включить</button>
         </div>
+      )}
+      {raised && view?.current && (
+        <AogRaisedBanner notification={view.current as CrewNotification} onAck={() => ack(aogNoticeKey(view.current as CrewNotification))} />
       )}
       {alarm && view?.current && snapshot && (
         <AogAlarm

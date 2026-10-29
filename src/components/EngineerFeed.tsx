@@ -225,7 +225,8 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                 </div>
               )}
 
-              {onSetPriority && current.status !== 'DECLINED' && (
+              {/* AOG объявляет только принявший вызов: непринятый ещё может уйти другому */}
+              {onSetPriority && current.status === 'ACCEPTED' && (
                 confirmPriority ? (
                   <div className="rounded-lg p-2.5 space-y-2" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
                     <div className="text-[12px] leading-snug" style={{ color: 'var(--text-2)' }}>
