@@ -25,7 +25,7 @@ import { Logo } from './Logo';
 import { getRegulation } from '../services/regulation';
 import { botLink, leadStart, TELEGRAM_BOT } from '../utils/telegram';
 import {
-  Sun, Moon, Pause, Play, Presentation, Users, Clock, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, ShieldCheck, GanttChart, CloudSun, Menu, Check, Send, Power, Plane, NotebookText, Archive
+  Sun, Moon, Pause, Play, Presentation, Users, Clock, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, ShieldCheck, GanttChart, CloudSun, Menu, Check, Send, Power, Plane, NotebookText, Archive, Flame
 } from 'lucide-react';
 
 interface HeaderProps {
