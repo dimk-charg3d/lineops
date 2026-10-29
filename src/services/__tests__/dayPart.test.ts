@@ -116,10 +116,10 @@ describe('день и ночь в ядре смены: наступают сам
     for (let t = 0; t < simSec / 5; t += 1) e.advance(1);
   };
 
-  it('смена в 08:00 начинается днём; дневные скорости', () => {
+  it('смена в 06:00 начинается днём; дневные скорости', () => {
     const e = new ShiftEngine();
     expect(e.getState().dayPart).toBe('DAY');
-    expect(e.getState().shiftStartHour).toBe(8);
+    expect(e.getState().shiftStartHour).toBe(6);
     expect(getWeatherSpeeds()).toEqual({ pedestrianKmH: 4.5, vehicleKmH: 20, tunnelVehicleKmH: 40 });
   });
 
@@ -192,7 +192,7 @@ describe('день и ночь в ядре смены: наступают сам
     expect(e.getState().dayPart).toBe('NIGHT');
     e.dispatch({ type: 'RUN_SCENARIO', scenarioId: 'reset' });
     const st = e.getState();
-    expect([st.dayPart, st.shiftStartHour, st.simClockSec]).toEqual(['DAY', 8, 0]);
+    expect([st.dayPart, st.shiftStartHour, st.simClockSec]).toEqual(['DAY', 6, 0]);
     expect(getWeatherSpeeds().vehicleKmH).toBe(20);
   });
 
@@ -209,5 +209,15 @@ describe('день и ночь в ядре смены: наступают сам
     const restored = ShiftEngine.restore(legacy).getState();
     expect([restored.weatherMode, restored.dayPart]).toEqual(['CLEAR', 'NIGHT']);
     expect(getWeatherSpeeds().vehicleKmH).toBe(15);
+  });
+});
+
+describe('часы на экране показывают время суток', () => {
+  it('formatSimClock прибавляет час старта смены и переходит через полночь', async () => {
+    const { formatSimClock } = await import('../../utils/time');
+    expect(formatSimClock(0, 6)).toBe('06:00:00');
+    expect(formatSimClock(90, 6)).toBe('06:01:30');
+    expect(formatSimClock(19 * 3600, 6)).toBe('01:00:00');
+    expect(formatSimClock(15, 0)).toBe('00:00:15');
   });
 });

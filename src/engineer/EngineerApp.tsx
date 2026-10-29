@@ -15,6 +15,8 @@
  * предупреждение.
  * ============================================================================
  */
+import { setClockOrigin } from '../utils/time';
+import { DEFAULT_SHIFT_START_HOUR } from '../core/dayPart';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BridgeSnapshot, isSnapshotFresh, openBridgeChannel, parseBridgeMessage } from '../services/engineerBridge';
 import { LinkStatus, ServerLink, Session, WorkerOption, fetchWorkers, login, loadSession, logoutRemote, probeServer, saveSession } from '../services/serverLink';
@@ -424,6 +426,9 @@ const TabEngineer: React.FC = () => {
 };
 
 // ─── Выбор режима ─────────────────────────────────────────────────────────────
+
+// Приложение инженера не знает час старта смены и берёт стандартный
+setClockOrigin(DEFAULT_SHIFT_START_HOUR);
 
 export const EngineerApp: React.FC = () => {
   // В Android-приложении соседней вкладки с диспетчерской не бывает: только сервер
