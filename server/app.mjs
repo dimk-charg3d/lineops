@@ -61,6 +61,8 @@ const MAX_BODY = 4096;
  * сама через 5 минут без диспетчерской.
  */
 const MAX_ROOMS_PER_IP = 3;
+/** Открытых смен у одного зарегистрированного пользователя */
+const MAX_ROOMS_PER_USER = 2;
 /** Логин регистрации: латиница в нижнем регистре, цифры, точка, дефис, подчёркивание */
 const LOGIN_RE = /^[a-z][a-z0-9._-]{2,31}$/;
 /** Служебные имена: встроенные учётные записи и то, что легко спутать с ними */
@@ -97,7 +99,7 @@ export const ERROR_TEXT = {
   login_required: 'Стенд закрыт: войдите под учётной записью',
   invalid_credentials: 'Неверный логин или пароль',
   too_many_attempts: 'Слишком много попыток входа, подождите минуту',
-  too_many_rooms: 'С вашего адреса уже открыто слишком много смен: закройте лишние вкладки или подождите несколько минут',
+  too_many_rooms: 'Открыто слишком много смен: закройте лишние вкладки или подождите несколько минут',
   too_many_requests: 'Слишком много запросов с вашего адреса, подождите несколько минут',
   room_closed: 'Смена уже закрыта',
   no_free_rooms: 'Все места для смен заняты, попробуйте позже',
@@ -321,9 +323,12 @@ export function createApp({
   const roomOwners = new Map();
   const createRoomFor = (ctx, opts) => {
     for (const code of roomOwners.keys()) if (!rooms.get(code)) roomOwners.delete(code);
+    // У зарегистрированного пользователя предел свой, а не общий на адрес: из одного офиса
+    // или через одну мобильную сеть работают многие. Без учётной записи — предел на адрес
     let mine = 0;
-    for (const ip of roomOwners.values()) if (ip === ctx.ip) mine++;
-    if (mine >= MAX_ROOMS_PER_IP) {
+    if (opts?.owner) { for (const r of rooms.list()) if (r.owner === opts.owner) mine++; }
+    else for (const ip of roomOwners.values()) if (ip === ctx.ip) mine++;
+    if (mine >= (opts?.owner ? MAX_ROOMS_PER_USER : MAX_ROOMS_PER_IP)) {
       metrics.inc('lineops_rate_limited_total', 'Запросы сверх предела', { route: 'rooms_per_ip' });
       throw new HttpError(429, 'too_many_rooms');
     }
@@ -348,6 +353,11 @@ export function createApp({
         const room = createRoomFor(ctx, { fromArchive: hint, owner });
         if (room) return { room, resumed: 'archive', from: hint };
       }
+    }
+    // Зарегистрированный пользователь со второго устройства или после перезагрузки — в свою идущую смену, а не в новую
+    if (owner) {
+      const live = rooms.list().filter(r => r.owner === owner).sort((x, y) => y.lastDeskAt - x.lastDeskAt)[0];
+      if (live) return { room: live, resumed: 'live', from: live.code };
     }
     return { room: createRoomFor(ctx, { owner }), resumed: null, from: null };
   };
@@ -586,9 +596,10 @@ export function createApp({
         if (password.length < 8 || password.length > 200 || password.toLowerCase() === login) throw new HttpError(400, 'weak_password');
         if (store.hasUser(login)) throw new HttpError(409, 'login_taken');
         if (registerLimit.hit(ctx.ip)) throw new HttpError(429, 'too_many_registrations');
-        store.putUser(login, hashPassword(password), ROLES.DISPATCHER);
+        // Сначала смена, потом учётная запись: не открылась смена — логин не занят, можно повторить
         const picked = pickRoomFor(ctx, null, login);
         if (!picked.room) throw new HttpError(503, 'no_free_rooms');
+        store.putUser(login, hashPassword(password), ROLES.DISPATCHER);
         const session = { role: ROLES.DISPATCHER, login, room: picked.room.code };
         store.addEvent(now(), login, 'registered', { ip: ctx.ip }, session.room);
         metrics.inc('lineops_registrations_total', 'Регистрации пользователей');

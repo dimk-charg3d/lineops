@@ -27,7 +27,8 @@ const REASON_TEXT: Record<string, string> = {
   bad_login: 'Логин: 3–32 знака — латинские буквы, цифры, точка, дефис, подчёркивание; начинается с буквы',
   weak_password: 'Пароль: не короче 8 знаков и не совпадает с логином',
   registration_closed: 'Регистрация на этом сервере выключена',
-  no_free_rooms: 'Все места для смен заняты, попробуйте позже'
+  no_free_rooms: 'Все места для смен заняты, попробуйте позже',
+  too_many_rooms: 'Сейчас открыто слишком много смен с вашей сети: закройте лишние вкладки или подождите несколько минут'
 };
 
 export const ServerLoginModal: React.FC<Props> = ({ onLogin, onRegister, onClose }) => {
