@@ -21,9 +21,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BridgeSnapshot, isSnapshotFresh, openBridgeChannel, parseBridgeMessage } from '../services/engineerBridge';
 import { LinkStatus, ServerLink, Session, WorkerOption, fetchWorkers, login, loadSession, logoutRemote, probeServer, saveSession } from '../services/serverLink';
 import { EngineerFeed, selectEngineerView } from '../components/EngineerFeed';
-import { EngineerProfile } from '../components/EngineerProfile';
+import { CATEGORY_WORD, EngineerProfile } from '../components/EngineerProfile';
 import { AogAlarm, AogRaisedBanner, aogNoticeKey, isAogAlarm, isAogRaisedNotice, useAogAlarmSound, useAogNoticeAcks } from '../components/AogAlarm';
-import { CrewNotification, TaskPriority } from '../types';
+import { CategoryCode, CrewNotification, TaskPriority } from '../types';
 import { useEngineerScene } from '../hooks/useEngineerScene';
 import { formatSimClock } from '../utils/time';
 import { LogoMark } from '../components/Logo';
@@ -195,7 +195,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
 
   // Android-приложение: «на смене» в шторке и уведомление о вызове, ждущем ответа
   const me = snapshot?.workers[0];
-  const shiftTitle = me ? `${me.name} · ${me.categoryCode}` : '';
+  const shiftTitle = me ? `${me.name} · ${CATEGORY_WORD[me.categoryCode]}` : '';
   useEffect(() => { nativeShift(!!session, shiftTitle); }, [session, shiftTitle]);
   const waiting = view?.current?.status === 'SENT' ? (view.current as CrewNotification) : null;
   useEffect(() => { nativeCall(waiting); }, [waiting?.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -239,7 +239,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
               <label className="block">
                 <span className="ui-label">Кто вы</span>
                 <select className="ui-input mt-1" value={pickId} onChange={e => setPickId(e.target.value)}>
-                  {workers.map(w => <option key={w.id} value={w.id}>{w.name} · {w.categoryCode}</option>)}
+                  {workers.map(w => <option key={w.id} value={w.id}>{w.name} · {CATEGORY_WORD[w.categoryCode as CategoryCode] ?? w.categoryCode}</option>)}
                 </select>
               </label>
               <label className="block">
@@ -257,7 +257,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
 
   return (
     <Shell
-      title={me ? `${me.name} · ${me.categoryCode}` : 'LineOps · инженер'}
+      title={me ? `${me.name} · ${CATEGORY_WORD[me.categoryCode]}` : 'LineOps · инженер'}
       statusText={online ? 'диспетчерская на связи' : status !== 'open' ? 'нет связи с сервером' : !hostOnline ? 'диспетчерская не на связи' : 'ожидание диспетчерской…'}
       statusOk={online}
       clock={snapshot?.simClockSec}
@@ -384,7 +384,7 @@ const TabEngineer: React.FC = () => {
           <label className="block">
             <span className="ui-label">Кто вы</span>
             <select className="ui-input mt-1" value={view?.worker?.id || ''} onChange={e => selectWorker(e.target.value)}>
-              {snapshot.workers.map(w => <option key={w.id} value={w.id}>{w.name} · {w.categoryCode}</option>)}
+              {snapshot.workers.map(w => <option key={w.id} value={w.id}>{w.name} · {CATEGORY_WORD[w.categoryCode]}</option>)}
             </select>
           </label>
         </div>
