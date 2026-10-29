@@ -3,7 +3,7 @@
  * АРХИВ СХЕМ ПОЛИГОНА (SCHEME ARCHIVE MODAL)
  * ----------------------------------------------------------------------------
  * Все схемы, которые применялись в приложении: нарисованные в редакторе,
- * аэропорты из OpenStreetMap, модель Атланты, загруженные из файла. У каждой
+ * аэропорты из OpenStreetMap, загруженные из файла. У каждой
  * миниатюра, число стоянок и версия. Открыть можно любую, в том числе прежнюю
  * версию правленой схемы. Схема, открытая последней, при запуске приложения
  * открывается по умолчанию. Хранение и правила — services/schemeArchive.
@@ -106,7 +106,7 @@ export const SchemeArchiveModal: React.FC<Props> = ({ onClose, onOpen, activeHas
             <div className="p-6 text-center text-[13px]" style={{ color: 'var(--text-3)' }}>Загрузка архива…</div>
           ) : items.length === 0 ? (
             <div className="p-6 text-center text-[13px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
-              Архив пуст. Схема появится здесь, когда вы примените её в редакторе, загрузите аэропорт или модель Атланты.
+              Архив пуст. Схема появится здесь, когда вы примените её в редакторе, или загрузите аэропорт.
             </div>
           ) : items.map(m => {
             const isActive = !!activeHash && m.hash === activeHash;
@@ -129,7 +129,7 @@ export const SchemeArchiveModal: React.FC<Props> = ({ onClose, onOpen, activeHas
                     </div>
                   )}
                   <div className="text-[12px] mt-0.5" style={{ color: 'var(--text-3)' }}>
-                    {SCHEME_KIND_LABEL[m.kind]} · <span className="num">{m.stats.stands}</span> {pluralRu(m.stats.stands, 'стоянка', 'стоянки', 'стоянок')} · {m.stats.bases} {pluralRu(m.stats.bases, 'база', 'базы', 'баз')} · {when(m.lastUsedAt)} · {mb(m.bytes)}
+                    {SCHEME_KIND_LABEL[m.kind] ?? SCHEME_KIND_LABEL.CUSTOM} · <span className="num">{m.stats.stands}</span> {pluralRu(m.stats.stands, 'стоянка', 'стоянки', 'стоянок')} · {m.stats.bases} {pluralRu(m.stats.bases, 'база', 'базы', 'баз')} · {when(m.lastUsedAt)} · {mb(m.bytes)}
                   </div>
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                     <button className="ui-btn ui-btn-sm ui-btn-primary" onClick={() => void open(m)}><FolderOpen className="w-3.5 h-3.5" /> Открыть</button>

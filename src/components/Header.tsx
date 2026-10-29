@@ -19,7 +19,6 @@ import { formatSimClock } from '../utils/time';
 import { Role, ROLE_LABEL, can, deniedReason } from '../core/roles';
 import { WEATHER_ORDER, WEATHER_PROFILES } from '../core/weather';
 import { DAY_PART_PROFILES, timeOfDay } from '../core/dayPart';
-import { ATL_INFO } from '../constants/airports/atlanta';
 import { SVO_STANDS } from '../constants';
 import { QrCode } from './QrCode';
 import { Logo } from './Logo';
@@ -62,8 +61,6 @@ interface HeaderProps {
   onOpenSchemes?: () => void;
   /** Журнал ТО смены: записи по вызовам и CRS */
   onOpenTechLog?: () => void;
-  /** Загрузить модель аэропорта Атланты вместе со сменой */
-  onLoadAtlanta?: () => void;
   onOpenShiftConfig: () => void;
   onOpenRegulation: () => void;
   workerCount: number;
@@ -127,7 +124,6 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenTimeline,
   onOpenSchemes,
   onOpenTechLog,
-  onLoadAtlanta,
   onOpenShiftConfig,
   onOpenRegulation,
   workerCount,
@@ -383,18 +379,6 @@ export const Header: React.FC<HeaderProps> = ({
                 <span className="flex-1">Настройки</span>
                 <span className="num" style={{ color: 'var(--text-3)' }}>{getRegulation().slaMinutes} мин</span>
               </button>
-              {onLoadAtlanta && (
-                <button
-                  className={menuItem}
-                  onClick={() => { onLoadAtlanta(); setIsMoreOpen(false); }}
-                  disabled={!can(role, 'CONFIGURE_SHIFT')}
-                  title={deniedReason(role, 'CONFIGURE_SHIFT') || ATL_INFO.hint}
-                >
-                  <Plane className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
-                  <span className="flex-1">Аэропорт Атланты</span>
-                  <span className="num" style={{ color: 'var(--text-3)' }}>KATL</span>
-                </button>
-              )}
               {onOpenTechLog && (
                 <button className={menuItem} onClick={() => { onOpenTechLog(); setIsMoreOpen(false); }} title="Записи по каждому вызову: дефект по ATA, бригада, прибытие, работы и допуск к эксплуатации (CRS)">
                   <NotebookText className="w-4 h-4" style={{ color: 'var(--text-3)' }} />

@@ -37,7 +37,6 @@ import { ServerLoginModal } from './components/ServerLoginModal';
 import type { ControlTestReport } from './services';
 import { AlgorithmBenchmarkResult } from './services';
 import { loadSavedAirfield, saveAirfield } from './services';
-import { loadAtlanta, type AtlantaModel } from './constants/airports/atlanta';
 import {
   Header,
   CanvasMap,
@@ -122,10 +121,7 @@ export function App() {
   const [customConnections, setCustomConnections] = useState<AirportConnection[]>(savedAirfield?.connections || DEFAULT_CUSTOM_CONNECTIONS);
   // Оформление аэродрома из OSM (перроны, рулёжки, разметка стоянок): с ним полигон рисуется как Шереметьево
   const [customDecor, setCustomDecor] = useState<AirfieldDecor | undefined>(savedAirfield?.decor);
-  // Модель Атланты не затирает собственный полигон в браузере: пока загружена она, автосохранение пропускается
-  const skipAutosave = useRef(false);
   useEffect(() => {
-    if (skipAutosave.current) { skipAutosave.current = false; return; }
     saveAirfield({ elements: customElements, connections: customConnections, decor: customDecor });
   }, [customElements, customConnections, customDecor]);
 
@@ -148,7 +144,7 @@ export function App() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Применённая схема уходит в архив: с версией, не затирая прежние */
-  const archiveScheme = (layout: AirfieldLayout, kind: 'CUSTOM' | 'OSM' | 'KATL', name?: string) => {
+  const archiveScheme = (layout: AirfieldLayout, kind: 'CUSTOM' | 'OSM', name?: string) => {
     void schemeArchive().archive(layout, { kind, name }).catch(() => { /* архив недоступен — схема всё равно применена */ });
   };
 
@@ -412,32 +408,6 @@ export function App() {
     setShiftCounts({ b1, b2, catA, vehicles, couriers });
     applyShiftConfig(b1, b2, catA, vehicles, couriers);
   };
-
-  // Аэропорт Атланты: схема и смена грузятся вместе; смена применяется после того, как ядро переключилось на схему
-  const [pendingShift, setPendingShift] = useState<AtlantaModel['shift'] | null>(null);
-  const handleLoadAtlanta = async () => {
-    try {
-      const atl = await loadAtlanta();
-      skipAutosave.current = true;
-      setCustomElements(atl.elements);
-      setCustomConnections(atl.connections);
-      setCustomDecor(undefined);
-      setAirfieldMode('CUSTOM');
-      setPanelTab('CALLS');
-      setPendingShift(atl.shift);
-      archiveScheme({ elements: atl.elements, connections: atl.connections }, 'KATL', 'Атланта (KATL)');
-      showNotification('Аэропорт Атланты (KATL): схема OpenStreetMap, 7 концурсов, 198 гейтов, ангары Delta TOC. Смена расставлена по базам.', 6000);
-    } catch {
-      showNotification('Не удалось загрузить модель аэропорта Атланты.', 5000);
-    }
-  };
-  useEffect(() => {
-    if (!pendingShift || airfieldMode !== 'CUSTOM') return;
-    const s = pendingShift;
-    setPendingShift(null);
-    setShiftCounts(s);
-    applyShiftConfig(s.b1, s.b2, s.catA, s.vehicles, s.couriers);
-  }, [pendingShift, airfieldMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSetAirfieldMode = (mode: AirfieldMode) => {
     if (mode === airfieldMode) return;
@@ -707,7 +677,6 @@ export function App() {
         onOpenTimeline={() => setIsTimelineOpen(true)}
         onOpenSchemes={() => setIsSchemesOpen(true)}
         onOpenTechLog={() => setIsTechLogOpen(true)}
-        onLoadAtlanta={handleLoadAtlanta}
         onOpenShiftConfig={() => setIsShiftModalOpen(true)}
         onOpenRegulation={() => setIsRegulationOpen(true)}
         role={role}

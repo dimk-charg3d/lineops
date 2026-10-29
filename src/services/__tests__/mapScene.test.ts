@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildCustomScene, buildSvoScene, labelCandidates, placeLabel, rectOf, rectsOverlap, shortAircraft, SVO_MARKER_K, terminalLabelWidth } from '../mapScene';
 import { DEFAULT_CUSTOM_CONNECTIONS, DEFAULT_CUSTOM_ELEMENTS, SVO_STANDS } from '../../constants';
 import { AIRFIELD_PRESETS } from '../../constants/airfieldPresets';
-import { KATL_CONNECTIONS, KATL_ELEMENTS } from '../../constants/airports/katl';
+import type { AirportConnection, AirportElement } from '../../types';
 
 describe('сцена карты', () => {
   it('Шереметьево вписывается по объектам: поле 1000 × 700 не показывается целиком', () => {
@@ -104,9 +104,15 @@ describe('плашки стоянок и плотность', () => {
     }
   });
 
-  it('Атланта: сотни гейтов вплотную — плашки сжаты пропорционально расстоянию до соседей', () => {
-    const { stands } = buildCustomScene(KATL_ELEMENTS, KATL_CONNECTIONS);
-    expect(stands.length).toBeGreaterThanOrEqual(192);
+  it('сотни стоянок вплотную (крупный хаб): плашки сжаты пропорционально расстоянию до соседей', () => {
+    // 7 улиц по 28 гейтов с шагом 3,2 % поля — густота настоящего крупного аэропорта
+    const elements = [{ id: 'DS1', kind: 'DUTY_STATION', x: 5, y: 5, label: 'ПТО' }] as AirportElement[];
+    for (let row = 0; row < 7; row++) {
+      for (let i = 0; i < 28; i++) elements.push({ id: `G${row}-${i}`, kind: 'STAND', x: 6 + i * 3.2, y: 14 + row * 11, label: `${row}${i}` } as AirportElement);
+    }
+    const connections = elements.slice(1).map((e, i) => ({ id: `C${i}`, from: 'DS1', to: e.id, kind: 'ROAD' })) as AirportConnection[];
+    const { stands } = buildCustomScene(elements, connections);
+    expect(stands.length).toBe(196);
     const k = stands[0].k;
     expect(k).toBeLessThan(0.6);
     expect(k).toBeGreaterThanOrEqual(0.2);
@@ -114,7 +120,7 @@ describe('плашки стоянок и плотность', () => {
       expect(st.k).toBe(k);
       expect(st.h).toBeCloseTo(34 * k, 6);
     }
-    // плашки не слипаются: на 198 гейтов — единичные касания у концов улиц
+    // плашки не слипаются
     let overlaps = 0;
     for (let i = 0; i < stands.length; i++) for (let j = i + 1; j < stands.length; j++) {
       if (rectsOverlap(rectOf(stands[i]), rectOf(stands[j]))) overlaps++;
