@@ -495,6 +495,7 @@ export class ShiftHost {
       t: 'snapshot',
       sentAtMs: this.now(),
       simClockSec: state.simClockSec,
+      shiftStartHour: state.shiftStartHour,
       airfield: { mode: state.airfieldMode, key: `${state.airfieldMode}:${this.airfieldRev}` },
       workers: me ? [{
         id: me.id, name: me.name, categoryCode: me.categoryCode, status: me.status, x: me.x, y: me.y,

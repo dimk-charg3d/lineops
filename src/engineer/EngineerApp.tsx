@@ -77,6 +77,7 @@ const Shell: React.FC<{ title: string; statusText: string; statusOk: boolean; cl
 const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   const [session, setSession] = useState<Session | null>(initial);
   const [snapshot, setSnapshot] = useState<BridgeSnapshot | null>(null);
+  syncClock(snapshot);
   const [lastMsgAt, setLastMsgAt] = useState(0);
   const [hostOnline, setHostOnline] = useState(true);
   const [status, setStatus] = useState<LinkStatus>('connecting');
@@ -315,6 +316,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
 
 const TabEngineer: React.FC = () => {
   const [snapshot, setSnapshot] = useState<BridgeSnapshot | null>(null);
+  syncClock(snapshot);
   const [workerId, setWorkerId] = useState<string | null>(readInitialWorkerId);
   const [now, setNow] = useState(() => Date.now());
   const channelRef = useRef<BroadcastChannel | null>(null);
@@ -438,8 +440,10 @@ const TabEngineer: React.FC = () => {
 
 // ─── Выбор режима ─────────────────────────────────────────────────────────────
 
-// Приложение инженера не знает час старта смены и берёт стандартный
+// Пока снимок смены не пришёл — стандартный час старта; дальше — из снимка (syncClock)
 setClockOrigin(DEFAULT_SHIFT_START_HOUR);
+/** Часы телефона по часу старта смены из снимка: те же, что в диспетчерской */
+const syncClock = (snap: { shiftStartHour?: number } | null | undefined) => setClockOrigin(snap?.shiftStartHour ?? DEFAULT_SHIFT_START_HOUR);
 
 export const EngineerApp: React.FC = () => {
   // В Android-приложении соседней вкладки с диспетчерской не бывает: только сервер

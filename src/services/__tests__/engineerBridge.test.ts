@@ -81,4 +81,9 @@ describe('баннер о снятом вызове', () => {
     expect(recentCancellation([cancelled()], new Set(), 100 + 601)).toBeUndefined();
     expect(recentCancellation([note({ status: 'ACCEPTED', respondedAtSimSec: 100 }), note({ id: 'N2', status: 'DECLINED', respondedAtSimSec: 100 })], new Set(), 110)).toBeUndefined();
   });
+
+  it('снимок несёт час старта смены: часы на телефоне совпадают с диспетчерской', () => {
+    expect(buildSnapshot([], [], [], 0, 1000, 'SVO', 6).shiftStartHour).toBe(6);
+    expect('shiftStartHour' in buildSnapshot([], [], [], 0, 1000)).toBe(false);
+  });
 });
