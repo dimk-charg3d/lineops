@@ -91,7 +91,7 @@ export async function probeServer(base?: string, timeoutMs = 1500): Promise<Serv
   }
 }
 
-export type LoginResult = { ok: true; session: Session } | { ok: false; reason: 'invalid' | 'too_many' | 'offline' | 'room_closed' | 'login_taken' | 'bad_login' | 'weak_password' | 'registration_closed' | 'no_free_rooms' };
+export type LoginResult = { ok: true; session: Session } | { ok: false; reason: 'invalid' | 'too_many' | 'offline' | 'room_closed' | 'login_taken' | 'bad_login' | 'weak_password' | 'registration_closed' | 'no_free_rooms' | 'too_many_rooms' };
 
 /** Вход; room — в эту смену (без него диспетчерская начинает новую, а с resume — прошлую, если её стоит продолжить) */
 export async function login(loginName: string, password: string, base?: string, room?: string, resume?: string): Promise<LoginResult> {
@@ -121,6 +121,7 @@ export async function register(loginName: string, password: string, base?: strin
     });
     if (res.ok) return { ok: true, session: (await res.json()) as Session };
     const code = await res.json().then((b: { error?: string }) => b?.error).catch(() => undefined);
+    if (code === 'too_many_rooms') return { ok: false, reason: 'too_many_rooms' };
     if (res.status === 429) return { ok: false, reason: 'too_many' };
     if (code === 'login_taken' || code === 'bad_login' || code === 'weak_password' || code === 'registration_closed' || code === 'no_free_rooms') return { ok: false, reason: code };
     return { ok: false, reason: 'invalid' };

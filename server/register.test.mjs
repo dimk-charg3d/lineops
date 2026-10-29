@@ -91,4 +91,28 @@ describe('регистрация пользователей', () => {
     expect(r.status).toBe(403);
     expect((await r.json()).error).toBe('registration_closed');
   });
+
+  it('с одного адреса регистрируется много людей: предел смен считается на пользователя, а не на адрес', async () => {
+    const base = await start();
+    for (const u of ['u1', 'u2', 'u3', 'u4', 'u5']) {
+      const r = await post(base, '/api/register', { login: `user.${u}`, password: 'secret-123' });
+      expect(r.status, u).toBe(200);
+    }
+  });
+
+  it('повторный вход возвращает в свою идущую смену, а не открывает новую', async () => {
+    const base = await start();
+    const a = await (await post(base, '/api/register', { login: 'alpha', password: 'secret-123' })).json();
+    const b = await (await post(base, '/api/login', { login: 'alpha', password: 'secret-123' })).json();
+    expect(b.room).toBe(a.room);
+  });
+
+  it('не открылась смена — логин остаётся свободным', async () => {
+    const base = await start({ maxRooms: 1 });
+    const busy = await (await post(base, '/api/register', { login: 'first', password: 'secret-123' })).json();
+    app.rooms.get(busy.room).host.addClient({ role: 'DISPATCHER', login: 'first', workerId: null, send() {} });
+    const r = await post(base, '/api/register', { login: 'second', password: 'secret-123' });
+    expect(r.status).toBe(503);
+    expect(store.hasUser('second')).toBe(false);
+  });
 });

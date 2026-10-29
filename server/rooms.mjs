@@ -67,7 +67,7 @@ export class RoomManager {
     for (const r of this.store.openRooms()) {
       if (this.rooms.has(r.code)) continue;
       // Время простоя считается заново: пока сервер лежал, диспетчер не мог вернуться
-      const room = { code: r.code, host: this.#host(r.code), createdAt: r.createdAt, lastDeskAt: this.now() };
+      const room = { code: r.code, host: this.#host(r.code), createdAt: r.createdAt, lastDeskAt: this.now(), owner: r.owner ?? null };
       this.rooms.set(r.code, room);
     }
   }
