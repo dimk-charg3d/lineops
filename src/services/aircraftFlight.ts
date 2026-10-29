@@ -111,6 +111,14 @@ function dijkstra(adj: Edge[][], src: number) {
   return { dist, prev };
 }
 
+/** Граф дорог строится один раз на массив дорог сцены: потоку рейсов нужен план на каждую стоянку */
+const graphCache = new WeakMap<object, ReturnType<typeof buildGraph>>();
+function graphOf(roads: Array<{ a: Pt; b: Pt; closed?: boolean }>) {
+  let g = graphCache.get(roads);
+  if (!g) { g = buildGraph(roads); graphCache.set(roads, g); }
+  return g;
+}
+
 const projectOnSegment = (p: Pt, a: Pt, b: Pt) => {
   const dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy || 1;
   const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
@@ -132,6 +140,10 @@ export interface FlightPlan {
   /** Куда уходит самолёт после отрыва */
   takeoffEnd: Pt;
   parkHeading: number;
+  /** Полоса, на которую рассчитан план: индекс в scene.runways, -1 — полос нет */
+  rw: number;
+  /** Ширина этой полосы: рулёжка ждёт перед ней на таком расстоянии от оси */
+  rwWidth: number;
 }
 
 export interface FlightScene {
@@ -144,7 +156,7 @@ export interface FlightScene {
  * Если дорог или ВПП нет (свой полигон без них), рулёжка — прямая от края карты к месту стоянки.
  */
 export function buildFlightPlan(scene: FlightScene, stand: Pt, park: Pt, parkHeading: number): FlightPlan {
-  const { nodes, adj } = buildGraph(scene.roads);
+  const { nodes, adj } = graphOf(scene.roads);
   let standNode = -1, bd = Infinity;
   nodes.forEach((n, i) => { const d = Math.hypot(n.x - stand.x, n.y - stand.y); if (d < bd) { bd = d; standNode = i; } });
 
@@ -171,7 +183,7 @@ export function buildFlightPlan(scene: FlightScene, stand: Pt, park: Pt, parkHea
   let roadPts: Pt[];
   let q: Pt;
   let rwVec: Pt = { x: 1, y: 0 };
-  let rwLen = 600, tAlong = 150;
+  let rwLen = 600, tAlong = 150, rwIndex = -1, rwWidth = 12;
   if (best && standNode >= 0) {
     const b = best as { rw: number; node: number; q: Pt; t: number; cost: number };
     const { prev } = dijkstra(adj, standNode);
@@ -180,6 +192,8 @@ export function buildFlightPlan(scene: FlightScene, stand: Pt, park: Pt, parkHea
     roadPts = chain.map(i => nodes[i]);
     q = b.q;
     const rw = scene.runways[b.rw];
+    rwIndex = b.rw;
+    rwWidth = rw.width;
     rwLen = Math.hypot(rw.b.x - rw.a.x, rw.b.y - rw.a.y) || 1;
     rwVec = { x: (rw.b.x - rw.a.x) / rwLen, y: (rw.b.y - rw.a.y) / rwLen };
     tAlong = b.t * rwLen;
@@ -209,7 +223,7 @@ export function buildFlightPlan(scene: FlightScene, stand: Pt, park: Pt, parkHea
   const takeoffSign = aheadIfLand >= 160 ? landSign : -landSign;
   const takeoffDir = { x: rwVec.x * takeoffSign, y: rwVec.y * takeoffSign };
   const takeoffEnd = { x: q.x + takeoffDir.x * 340, y: q.y + takeoffDir.y * 340 };
-  return { approach, touchdown, exit: q, landDir, takeoffDir, taxi, takeoffEnd, parkHeading };
+  return { approach, touchdown, exit: q, landDir, takeoffDir, taxi, takeoffEnd, parkHeading, rw: rwIndex, rwWidth };
 }
 
 // ---------- кадры ----------
