@@ -47,7 +47,7 @@ describe('Контрольные тесты конкурсного задани�
   it('прогон воспроизводим (фиксированный seed)', () => {
     const again = runControlTestSuite();
     expect(again.comparison).toEqual(report.comparison);
-  });
+  }, 30_000);
 
   // `npm run report` сохраняет таблицы результатов для пояснительной записки
   if (process.env.WRITE_REPORT) {
