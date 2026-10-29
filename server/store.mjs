@@ -102,6 +102,8 @@ export function openStore(path = ':memory:', { sealer = createSealer(null) } = {
       close_reason TEXT
     );
   `);
+  // Архив смен: итоги закрытой смены (сводка) хранятся рядом с самой сменой
+  if (!db.prepare('PRAGMA table_info(rooms)').all().some(c => c.name === 'summary')) db.exec('ALTER TABLE rooms ADD COLUMN summary TEXT');
   // Миграция прежних баз: колонка смены в журналах, снимках и привязках
   for (const t of ['events', 'commands', 'decisions', 'snapshots', 'tg_links']) {
     const cols = db.prepare(`PRAGMA table_info(${t})`).all().map(c => c.name);
@@ -151,7 +153,10 @@ export function openStore(path = ':memory:', { sealer = createSealer(null) } = {
   const insertSnapshot = db.prepare('INSERT INTO snapshots (ts, sim_sec, data, room) VALUES (?, ?, ?, ?)');
   const latestSnapshot = db.prepare('SELECT id, ts, sim_sec AS simSec, data FROM snapshots WHERE room IS ? ORDER BY id DESC LIMIT 1');
   const pruneSnapshots = db.prepare('DELETE FROM snapshots WHERE room IS ? AND id NOT IN (SELECT id FROM snapshots WHERE room IS ? ORDER BY id DESC LIMIT ?)');
-  const dropSnapshots = db.prepare('DELETE FROM snapshots WHERE room = ?');
+  // Закрытая смена остаётся в архиве: от снимков хранится только последний (итоговое состояние)
+  const keepLastSnapshot = db.prepare('DELETE FROM snapshots WHERE room = ? AND id NOT IN (SELECT id FROM snapshots WHERE room = ? ORDER BY id DESC LIMIT 1)');
+  const dropRoomRows = ['events', 'commands', 'decisions', 'snapshots'].map(t => db.prepare(`DELETE FROM ${t} WHERE room = ?`));
+  const dropRoom = db.prepare('DELETE FROM rooms WHERE code = ?');
   const getMeta = db.prepare('SELECT value FROM meta WHERE key = ?');
   const putMeta = db.prepare('INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)');
   const setMeta = db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
@@ -166,9 +171,12 @@ export function openStore(path = ':memory:', { sealer = createSealer(null) } = {
   const dropMsgs = db.prepare('DELETE FROM tg_msgs WHERE chat_id = ?');
   const putRoom = db.prepare('INSERT INTO rooms (code, created_at, last_desk_at) VALUES (?, ?, ?)');
   const touchRoom = db.prepare('UPDATE rooms SET last_desk_at = ? WHERE code = ?');
-  const closeRoom = db.prepare('UPDATE rooms SET closed_at = ?, close_reason = ? WHERE code = ? AND closed_at IS NULL');
+  const closeRoom = db.prepare('UPDATE rooms SET closed_at = ?, close_reason = ?, summary = ? WHERE code = ? AND closed_at IS NULL');
+  const closedRooms = db.prepare('SELECT code, created_at AS createdAt, last_desk_at AS lastDeskAt, closed_at AS closedAt, close_reason AS closeReason, summary FROM rooms WHERE closed_at IS NOT NULL ORDER BY closed_at DESC LIMIT ?');
+  const staleClosed = db.prepare('SELECT code FROM rooms WHERE closed_at IS NOT NULL ORDER BY closed_at DESC LIMIT -1 OFFSET ?');
   const openRooms = db.prepare('SELECT code, created_at AS createdAt, last_desk_at AS lastDeskAt FROM rooms WHERE closed_at IS NULL ORDER BY created_at');
-  const getRoom = db.prepare('SELECT code, created_at AS createdAt, last_desk_at AS lastDeskAt, closed_at AS closedAt, close_reason AS closeReason FROM rooms WHERE code = ?');
+  const getRoom = db.prepare('SELECT code, created_at AS createdAt, last_desk_at AS lastDeskAt, closed_at AS closedAt, close_reason AS closeReason, summary FROM rooms WHERE code = ?');
+  const withSummary = r => (r ? { ...r, summary: r.summary == null ? null : sealer.openJson(r.summary, 'rooms.summary') } : null);
 
   const api = {
     getUser: login => getUser.get(login) ?? null,
@@ -202,9 +210,23 @@ export function openStore(path = ':memory:', { sealer = createSealer(null) } = {
     /** Смены */
     createRoom: (code, ts) => { putRoom.run(code, ts, ts); },
     touchRoom: (code, ts) => { touchRoom.run(ts, code); },
-    closeRoom: (code, ts, reason) => { closeRoom.run(ts, reason, code); dropSnapshots.run(code); },
+    /** summary — итоги смены для архива; снимки смены, кроме последнего, не нужны */
+    closeRoom: (code, ts, reason, summary = null) => {
+      closeRoom.run(ts, reason, summary == null ? null : sealer.sealJson(summary, 'rooms.summary'), code);
+      keepLastSnapshot.run(code, code);
+    },
+    /** Закрытые смены, новые первыми */
+    closedRooms: (limit = 50) => closedRooms.all(Math.min(Math.max(1, limit), 500)).map(withSummary),
+    /** Удалить смену целиком: журналы, снимок и саму запись */
+    purgeRoom: code => { for (const s of dropRoomRows) s.run(code); dropRoom.run(code); },
+    /** В архиве остаются keep последних закрытых смен; возвращает коды удалённых */
+    pruneClosedRooms: (keep = 100) => {
+      const gone = staleClosed.all(keep).map(r => r.code);
+      for (const code of gone) { for (const s of dropRoomRows) s.run(code); dropRoom.run(code); }
+      return gone;
+    },
     openRooms: () => openRooms.all(),
-    getRoom: code => getRoom.get(code) ?? null,
+    getRoom: code => withSummary(getRoom.get(code) ?? null),
     /** Те же функции журнала и снимков, привязанные к одной смене (для хоста смены) */
     scope: room => ({
       ...api,

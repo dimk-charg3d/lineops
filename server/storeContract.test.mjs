@@ -94,6 +94,46 @@ for (const backend of backends) {
       expect(room.closeReason).toBe('shift_ended');
     });
 
+    it('3a. Архив смен: закрытая смена хранит итоги и итоговый снимок, журналы остаются; лишние смены вычищаются целиком', async () => {
+      const tag = `ARC${Date.now() % 1e7}`;
+      const codes = [`${tag}A`, `${tag}B`, `${tag}C`];
+      for (const [i, code] of codes.entries()) {
+        store.createRoom(code, 10_000 + i);
+        store.addEvent(10_001 + i, 'system', 'room_opened', {}, code);
+        store.addCommand(10_002 + i, 1, 'd', 'DISPATCHER', 'CREATE_CALL', { n: i }, code);
+        store.saveSnapshot(10_003 + i, 1, { step: 1, room: code }, 20, code);
+        store.saveSnapshot(10_004 + i, 2, { step: 2, room: code }, 20, code);
+        store.saveSnapshot(10_005 + i, 3, { step: 3, room: code }, 20, code);
+        store.closeRoom(code, 20_000 + i * 1000, 'idle', { tasks: { total: i + 1 }, text: 'итоги' });
+      }
+      // итоги и причина закрытия — в закрытой смене, видны сразу
+      expect(store.getRoom(codes[1]).summary).toEqual({ tasks: { total: 2 }, text: 'итоги' });
+      // от снимков остался только последний: итоговое состояние, по которому смену можно открыть
+      expect(store.latestSnapshot(codes[0]).snapshot).toEqual({ step: 3, room: codes[0] });
+      // архив: закрытые, новые первыми, с итогами
+      const mine = store.closedRooms(500).filter(r => codes.includes(r.code));
+      expect(mine.map(r => r.code)).toEqual([codes[2], codes[1], codes[0]]);
+      expect(mine[0]).toMatchObject({ closeReason: 'idle', summary: { tasks: { total: 3 } } });
+      // журналы закрытой смены остаются и читаются
+      expect((await store.listEvents({ room: codes[0] })).length).toBe(1);
+      expect((await store.listCommands({ room: codes[0] })).length).toBe(1);
+      // открытые смены в архив не попадают
+      const live = `${tag}L`;
+      store.createRoom(live, 30_000);
+      expect(store.closedRooms(500).some(r => r.code === live)).toBe(false);
+      // вычистка: оставить N последних закрытых; удалённая смена пропадает вместе с журналами и снимком
+      const all = store.closedRooms(500);
+      const keep = all.length - 1; // выкинуть самую старую закрытую смену во всей базе
+      const gone = await store.pruneClosedRooms(keep);
+      expect(gone.length).toBe(1);
+      expect(store.getRoom(gone[0])).toBeFalsy();
+      expect(store.latestSnapshot(gone[0])).toBeNull();
+      expect((await store.listEvents({ room: gone[0] })).length).toBe(0);
+      store.closeRoom(live, 31_000, 'closed_by_desk');
+      await store.purgeRoom(live);
+      expect(store.getRoom(live)).toBeFalsy();
+    });
+
     it('4. Синхронный трекинг сообщений Telegram (tgTrack -> tgTrail)', () => {
       const chatId = Math.floor(Math.random() * 1000000);
       store.tgTrack(chatId, 101);

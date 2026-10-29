@@ -202,11 +202,11 @@ async function fetchMetarUUEE() {
  */
 export function createApp({
   store, engineerPin, openStand = false, now = Date.now, secret, createEngine, restoreEngine, publishMs, snapshotMs,
-  parseMetar, fetchMetar = fetchMetarUUEE, maxRooms, idleMs, log = silentLogger, metrics = new Metrics(), heartbeatMs = HEARTBEAT_MS
+  parseMetar, fetchMetar = fetchMetarUUEE, maxRooms, idleMs, archiveKeep, log = silentLogger, metrics = new Metrics(), heartbeatMs = HEARTBEAT_MS
 }) {
   const tokenSecret = secret || store.secret();
   const startedAt = now();
-  const rooms = new RoomManager({ store, createEngine, restoreEngine, now, publishMs, snapshotMs, maxRooms, idleMs, log, metrics });
+  const rooms = new RoomManager({ store, createEngine, restoreEngine, now, publishMs, snapshotMs, maxRooms, idleMs, archiveKeep, log, metrics });
   rooms.restoreAll();
   const isDeskRole = r => r === ROLES.DISPATCHER || r === ROLES.SHIFT_LEAD;
   // Отозванные токены: jti → срок токена (секунды). Переживают перезапуск, пока токен не истёк
@@ -297,7 +297,7 @@ export function createApp({
 
   /** Новая смена с учётом предела на адрес; null — мест нет */
   const roomOwners = new Map();
-  const createRoomFor = ctx => {
+  const createRoomFor = (ctx, opts) => {
     for (const code of roomOwners.keys()) if (!rooms.get(code)) roomOwners.delete(code);
     let mine = 0;
     for (const ip of roomOwners.values()) if (ip === ctx.ip) mine++;
@@ -305,9 +305,76 @@ export function createApp({
       metrics.inc('lineops_rate_limited_total', 'Запросы сверх предела', { route: 'rooms_per_ip' });
       throw new HttpError(429, 'too_many_rooms');
     }
-    const room = rooms.create();
+    const room = rooms.create(opts);
     if (room) roomOwners.set(room.code, ctx.ip);
     return room;
+  };
+
+  /**
+   * Смена для рабочего места, которое просит «продолжить прошлую» (resume — код смены, которую оно вело).
+   * Ещё идущая — туда же; закрытая прерванной (не кнопкой «Завершить»), недавно и с вызовами — продолжается
+   * с итогового состояния в новой смене; иначе начинается новая.
+   */
+  const pickRoomFor = (ctx, resumeHint) => {
+    const hint = String(resumeHint ?? '').toUpperCase().slice(0, 8);
+    if (hint) {
+      const live = rooms.get(hint);
+      if (live) return { room: live, resumed: 'live', from: hint };
+      if (rooms.resumable(hint)) {
+        const room = createRoomFor(ctx, { fromArchive: hint });
+        if (room) return { room, resumed: 'archive', from: hint };
+      }
+    }
+    return { room: createRoomFor(ctx), resumed: null, from: null };
+  };
+  const resumedFields = r => (r.resumed ? { resumed: r.resumed, resumedFrom: r.from } : {});
+
+  /** Страница ленты одной смены (идущей или из архива) */
+  const pageAll = async (list, room, cap = 20_000) => {
+    const out = [];
+    let before = 0;
+    for (;;) {
+      const rows = await list({ room, limit: 1000, ...(before ? { beforeId: before } : {}) });
+      if (!rows.length) break;
+      out.push(...rows);
+      before = rows[rows.length - 1].id;
+      if (out.length >= cap || rows.length < 1000) break;
+    }
+    return out.reverse();
+  };
+
+  /** Единая лента смены (команды, решения, события) в json, csv или ndjson */
+  const timelineFor = async (ctx, room) => {
+    const limit = intParam(ctx.url, 'limit', { min: 1, max: 1000, fallback: 200 });
+    const since = intParam(ctx.url, 'since', { min: 0, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+    const kinds = new Set((ctx.url.searchParams.get('kinds') || 'command,decision,event').split(',').map(s => s.trim()));
+    if ([...kinds].some(k => !['command', 'decision', 'event'].includes(k))) throw new HttpError(400, 'bad_query', 'kinds: command, decision, event');
+    const format = ctx.url.searchParams.get('format') || 'json';
+    if (!['json', 'csv', 'ndjson'].includes(format)) throw new HttpError(400, 'bad_query', 'format: json, csv, ndjson');
+    const q = { limit, room };
+    const [commands, decisions, events] = await Promise.all([
+      kinds.has('command') ? store.listCommands(q) : [],
+      kinds.has('decision') ? store.listDecisions(q) : [],
+      kinds.has('event') ? store.listEvents(q) : []
+    ]);
+    const rows = mergeTimeline({ commands, decisions, events, limit, since, actor: ctx.url.searchParams.get('actor') || null });
+    const file = `lineops-${room}-${new Date(now()).toISOString().slice(0, 16).replace(/[:T]/g, '-')}`;
+    if (format === 'csv') return text(timelineCsv(rows), 'text/csv; charset=utf-8', { 'content-disposition': `attachment; filename="${file}.csv"` });
+    if (format === 'ndjson') return text(rows.map(r => JSON.stringify(r)).join('\n') + (rows.length ? '\n' : ''), 'application/x-ndjson; charset=utf-8');
+    return { room, count: rows.length, items: rows };
+  };
+  const archiveItem = r => ({ code: r.code, createdAt: r.createdAt, closedAt: r.closedAt, closeReason: r.closeReason, summary: r.summary ?? null });
+  /** Вызовы смены из её итогового снимка: коротко, без маршрутов и служебных полей */
+  const taskRows = snap => {
+    const st = snap?.state ?? {};
+    const byId = new Map();
+    for (const t of [...(st.archivedTasks ?? []), ...(st.allHistoricalTasks ?? []), ...(st.tasks ?? [])]) byId.set(t.id, t);
+    return [...byId.values()].slice(0, 500).map(t => ({
+      id: t.id, stand: String(t.standLabel ?? '').replace(/^Стоянка\s*/i, ''), defect: t.defectLabel || t.categoryLabel || '', priority: t.priority,
+      status: t.cancelledAtSimSec != null ? 'CANCELLED' : t.status, createdAtSimSec: t.createdAtSimSec ?? null, arrivedAtSimSec: t.arrivedAtSimSec ?? null,
+      completedAtSimSec: t.completedAtSimSec ?? null, cancelledAtSimSec: t.cancelledAtSimSec ?? null, cancelReason: t.cancelReason ?? null,
+      crew: (t.crew ?? []).map(m => m.workerName), slaLimitMinutes: t.slaLimitMinutes ?? 15
+    })).sort((a, b) => (a.createdAtSimSec ?? 0) - (b.createdAtSimSec ?? 0));
   };
 
   const bearer = req => {
@@ -386,15 +453,18 @@ export function createApp({
     },
 
     {
-      method: 'POST', path: '/api/rooms', handler: ctx => {
+      method: 'POST', path: '/api/rooms', handler: async ctx => {
         if (!openStand) throw new HttpError(403, 'login_required');
         if (rateLimited(ctx.ip)) throw new HttpError(429, 'too_many_attempts');
-        const room = createRoomFor(ctx);
+        // Необязательное тело {resume: код смены, которую это место вело}: продолжить прошлую вместо новой
+        const body = await readJson(ctx.req).catch(() => ({}));
+        const picked = pickRoomFor(ctx, body?.resume);
+        const room = picked.room;
         if (!room) throw new HttpError(503, 'no_free_rooms');
         store.addEvent(now(), 'dispatcher', 'login', { role: ROLES.DISPATCHER, open: true, ip: ctx.ip }, room.code);
         metrics.inc('lineops_logins_total', 'Попытки входа', { result: 'ok' });
         ctx.actor = { login: 'dispatcher', role: ROLES.DISPATCHER, room: room.code };
-        return issue({ role: ROLES.DISPATCHER, login: 'dispatcher', room: room.code });
+        return { ...issue({ role: ROLES.DISPATCHER, login: 'dispatcher', room: room.code }), ...resumedFields(picked) };
       }
     },
 
@@ -402,6 +472,58 @@ export function createApp({
       method: 'POST', path: '/api/rooms/close', auth: 'desk', handler: (ctx, w) => {
         if (!rooms.close(w.room, 'closed_by_desk')) throw new HttpError(404, 'room_closed');
         return { ok: true };
+      }
+    },
+
+    // ── Архив смен: закрытые смены с итогами, лентой, выгрузкой и продолжением ──────────
+    {
+      // Без code — список закрытых смен (новые первыми); с code — одна смена: итоги и вызовы
+      method: 'GET', path: '/api/shifts', auth: 'desk', handler: ctx => {
+        const code = ctx.url.searchParams.get('code');
+        if (!code) return store.closedRooms(intParam(ctx.url, 'limit', { min: 1, max: 100, fallback: 30 })).map(archiveItem);
+        const r = store.getRoom(code.toUpperCase());
+        if (!r || r.closedAt == null) throw new HttpError(404, 'not_found');
+        const snap = store.latestSnapshot(r.code);
+        return { ...archiveItem(r), resumable: !!snap, tasks: snap ? taskRows(snap.snapshot) : [] };
+      }
+    },
+    {
+      method: 'GET', path: '/api/shifts/timeline', auth: 'desk', handler: async ctx => {
+        const code = String(ctx.url.searchParams.get('code') ?? '').toUpperCase();
+        const r = store.getRoom(code);
+        if (!r || r.closedAt == null) throw new HttpError(404, 'not_found');
+        return timelineFor(ctx, r.code);
+      }
+    },
+    {
+      // Вся смена одним файлом: итоги, вызовы, события, команды, решения алгоритма
+      method: 'GET', path: '/api/shifts/export', auth: 'desk', handler: async ctx => {
+        const code = String(ctx.url.searchParams.get('code') ?? '').toUpperCase();
+        const r = store.getRoom(code);
+        if (!r || r.closedAt == null) throw new HttpError(404, 'not_found');
+        const snap = store.latestSnapshot(r.code);
+        const bundle = {
+          format: 'lineops-shift-archive', version: 1, exportedAt: now(), shift: archiveItem(r),
+          tasks: snap ? taskRows(snap.snapshot) : [],
+          events: await pageAll(store.listEvents, r.code),
+          commands: await pageAll(store.listCommands, r.code),
+          decisions: await pageAll(store.listDecisions, r.code)
+        };
+        return text(JSON.stringify(bundle), 'application/json; charset=utf-8', { 'content-disposition': `attachment; filename="lineops-shift-${r.code}.json"` });
+      }
+    },
+    {
+      // Продолжить закрытую смену: новая смена начинается с её итогового состояния
+      method: 'POST', path: '/api/shifts/resume', auth: 'desk', handler: async (ctx, w) => {
+        const body = await readJson(ctx.req);
+        const code = String(body.code ?? '').toUpperCase();
+        const src = store.getRoom(code);
+        if (!src || src.closedAt == null || !store.latestSnapshot(code)) throw new HttpError(404, 'not_found');
+        const room = createRoomFor(ctx, { fromArchive: code });
+        if (!room) throw new HttpError(503, 'no_free_rooms');
+        store.addEvent(now(), w.login, 'shift_resumed', { from: code }, room.code);
+        ctx.actor = { login: w.login, role: w.role, room: room.code };
+        return { ...issue({ role: w.role, login: w.login, room: room.code }), resumed: 'archive', resumedFrom: code };
       }
     },
 
@@ -435,11 +557,13 @@ export function createApp({
         const password = String(body.password ?? '');
         const user = store.getUser(login);
         let session = null;
+        let picked = null;
         if (user) {
           // Открытый стенд: учётные записи диспетчерской — без пароля
           if (!((openStand && password === '') || verifyPassword(password, user.passHash))) loginFailed(ctx, login, 'password');
           // В свою смену; без кода — новая
-          const room = rooms.get(body.room) ?? (body.room ? null : createRoomFor(ctx));
+          picked = body.room ? { room: rooms.get(body.room) ?? null, resumed: null, from: null } : pickRoomFor(ctx, body.resume);
+          const room = picked.room;
           if (!room) throw new HttpError(body.room ? 410 : 503, body.room ? 'room_closed' : 'no_free_rooms');
           session = { role: user.role, login, room: room.code };
         } else {
@@ -460,7 +584,7 @@ export function createApp({
         store.addEvent(now(), session.login, 'login', { role: session.role, ip: ctx.ip }, session.room);
         metrics.inc('lineops_logins_total', 'Попытки входа', { result: 'ok' });
         ctx.actor = session;
-        return issue(session);
+        return { ...issue(session), ...(picked ? resumedFields(picked) : {}) };
       }
     },
 
@@ -471,27 +595,7 @@ export function createApp({
         store.listDecisions({ ...journalQuery(ctx, w), taskId: ctx.url.searchParams.get('task') || undefined })
     },
 
-    {
-      method: 'GET', path: '/api/timeline', auth: 'desk', handler: async (ctx, w) => {
-        const limit = intParam(ctx.url, 'limit', { min: 1, max: 1000, fallback: 200 });
-        const since = intParam(ctx.url, 'since', { min: 0, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
-        const kinds = new Set((ctx.url.searchParams.get('kinds') || 'command,decision,event').split(',').map(s => s.trim()));
-        if ([...kinds].some(k => !['command', 'decision', 'event'].includes(k))) throw new HttpError(400, 'bad_query', 'kinds: command, decision, event');
-        const format = ctx.url.searchParams.get('format') || 'json';
-        if (!['json', 'csv', 'ndjson'].includes(format)) throw new HttpError(400, 'bad_query', 'format: json, csv, ndjson');
-        const q = { limit, room: w.room };
-        const [commands, decisions, events] = await Promise.all([
-          kinds.has('command') ? store.listCommands(q) : [],
-          kinds.has('decision') ? store.listDecisions(q) : [],
-          kinds.has('event') ? store.listEvents(q) : []
-        ]);
-        const rows = mergeTimeline({ commands, decisions, events, limit, since, actor: ctx.url.searchParams.get('actor') || null });
-        const file = `lineops-${w.room}-${new Date(now()).toISOString().slice(0, 16).replace(/[:T]/g, '-')}`;
-        if (format === 'csv') return text(timelineCsv(rows), 'text/csv; charset=utf-8', { 'content-disposition': `attachment; filename="${file}.csv"` });
-        if (format === 'ndjson') return text(rows.map(r => JSON.stringify(r)).join('\n') + (rows.length ? '\n' : ''), 'application/x-ndjson; charset=utf-8');
-        return { room: w.room, count: rows.length, items: rows };
-      }
-    },
+    { method: 'GET', path: '/api/timeline', auth: 'desk', handler: async (ctx, w) => timelineFor(ctx, w.room) },
 
     {
       method: 'POST', path: '/api/weather/metar', auth: 'desk', handler: async (ctx, w) => {

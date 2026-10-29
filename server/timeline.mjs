@@ -9,7 +9,8 @@ const WEATHER_RU = { CLEAR: 'ясно', RAIN: 'дождь', BLIZZARD: 'мете�
 
 const COMMAND_TEXT = {
   CREATE_CALL: c => `Вызов: ${c.task?.standLabel ?? c.task?.standId ?? '?'} · ${c.task?.priority ?? ''} · ${c.task?.defectLabel ?? c.task?.categoryCode ?? ''}`.replace(/ · $/, ''),
-  CANCEL_CALL: c => `Отмена вызова ${c.taskId}`,
+  CANCEL_CALL: c => `Отмена вызова ${c.taskId}${c.reason ? `: ${c.reason}` : ''}`,
+  SET_PRIORITY: c => `Приоритет вызова ${c.taskId}: ${c.priority}${c.by === 'ENGINEER' ? ' (инженер)' : ''}`,
   PROMOTE_AOG: c => `Вызов ${c.taskId} повышен до AOG`,
   RESPOND: c => `${c.accept ? 'Принял' : 'Отказался от'} вызов${c.accept ? '' : 'а'} ${c.notificationId}`,
   WITHDRAW: c => `Снялся с вызова ${c.notificationId}${c.reason ? `: ${c.reason}` : ''}`,
@@ -33,6 +34,8 @@ const EVENT_TEXT = {
   command_rejected: d => `Команда ${d.type ?? '?'} отклонена: ${d.code}`,
   command_failed: d => `Команда ${d.type ?? '?'} не выполнена ядром`,
   aog_no_reply: () => 'AOG: нет ответа инженера',
+  priority_changed: d => `Приоритет вызова ${d.taskId}: ${d.from} → ${d.to}${d.by === 'ENGINEER' ? ` (инженер${d.workerName ? ` ${d.workerName}` : ''})` : ' (диспетчер)'}`,
+  shift_resumed: d => `Смена продолжена с закрытой ${d.from}`,
   room_opened: () => 'Смена открыта',
   room_closed: d => `Смена закрыта: ${d.reason ?? ''}`,
   shift_started: () => 'Смена запущена',

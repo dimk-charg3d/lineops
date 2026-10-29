@@ -8,6 +8,8 @@
  *   LINEOPS_OPEN_STAND        1 — тестовый стенд: диспетчерская входит без пароля и сайт
  *                             сразу показывает смену сервера (по умолчанию: да, кроме production)
  *   LINEOPS_TELEGRAM_TOKEN    токен бота Telegram (@BotFather); без него бот не запускается
+ *   LINEOPS_ARCHIVE_KEEP      сколько закрытых смен хранится в архиве (100); старшие удаляются целиком
+ *   LINEOPS_IDLE_MS           через сколько мс без диспетчерской смена закрывается сама (300000)
  *   LINEOPS_LOG_LEVEL         debug | info | warn | error — подробность журнала работы (info)
  *   LINEOPS_LOG_FORMAT        json | pretty (в терминале pretty, в контейнере json)
  *
@@ -116,6 +118,8 @@ const app = createApp({
   createEngine: () => new ShiftEngine(),
   restoreEngine: snap => ShiftEngine.restore(snap),
   parseMetar: parseMetarWeather,
+  archiveKeep: Number(process.env.LINEOPS_ARCHIVE_KEEP) || undefined,
+  idleMs: Number(process.env.LINEOPS_IDLE_MS) || undefined,
   log,
   metrics: new Metrics()
 });
