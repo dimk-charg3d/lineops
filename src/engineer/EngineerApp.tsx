@@ -34,6 +34,7 @@ import { cancelNotificationText, isNativeApp, nativeCall, nativeNotice, nativeSh
 const STORAGE_KEY = 'lineops.engineer.workerId';
 
 const ROOM_KEY = 'lineops.engineer.room';
+const PIN_KEY = 'lineops.engineer.pin';
 
 /** Код смены на сервере: из ссылки (?room=K7Q2) или запомненный */
 function readInitialRoom(): string {
@@ -89,7 +90,8 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   // У каждой диспетчерской своя смена: сотрудники и вход — в смене с этим кодом
   const [room, setRoom] = useState<string>(readInitialRoom);
   const [pickId, setPickId] = useState<string>(() => readInitialWorkerId() || '');
-  const [pin, setPin] = useState('');
+  // PIN смены запоминается на телефоне вместе с кодом смены и сотрудником: вход в одно нажатие
+  const [pin, setPin] = useState(() => { try { return localStorage.getItem(PIN_KEY) || ''; } catch { return ''; } });
   const [loginError, setLoginError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Пустой список сотрудников: смены нет или до сервера не достучаться
@@ -156,7 +158,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
       setLoginError(res.reason === 'too_many' ? 'Слишком много попыток, подождите минуту' : res.reason === 'offline' ? 'Сервер не отвечает' : 'Неверный PIN');
       return;
     }
-    try { localStorage.setItem(STORAGE_KEY, pickId); localStorage.setItem(ROOM_KEY, room); } catch { /* без хранилища */ }
+    try { localStorage.setItem(STORAGE_KEY, pickId); localStorage.setItem(ROOM_KEY, room); localStorage.setItem(PIN_KEY, pin); } catch { /* без хранилища */ }
     saveSession(res.session);
     setNotice(null);
     setSession(res.session);
