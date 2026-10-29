@@ -263,7 +263,7 @@ export function App() {
   }, [activeStands, selectedStandId]);
 
   // Приложение инженера (#/engineer) в соседней вкладке: снимок наружу, ответы внутрь
-  const bridge = useEngineerBridge({ workers, tasks, notifications: crewNotifications, simClockSec, airfieldMode, onRespond: respondToNotification, onWithdraw: withdrawFromCall,
+  const bridge = useEngineerBridge({ workers, tasks, notifications: crewNotifications, simClockSec, shiftStartHour, airfieldMode, onRespond: respondToNotification, onWithdraw: withdrawFromCall,
     onSetPriority: (taskId, priority, workerId) => setTaskPriority(taskId, priority, 'ENGINEER', workerId) });
 
   // Вход начат как продолжение прошлой смены: сказать об этом один раз

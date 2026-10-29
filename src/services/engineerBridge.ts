@@ -43,6 +43,8 @@ export interface BridgeSnapshot {
   t: 'snapshot';
   sentAtMs: number;
   simClockSec: number;
+  /** Час суток старта смены: телефон показывает те же часы, что диспетчерская */
+  shiftStartHour?: number;
   workers: BridgeWorker[];
   notifications: CrewNotification[];
   tasks: BridgeTask[];
@@ -68,12 +70,14 @@ export function buildSnapshot(
   notifications: CrewNotification[],
   simClockSec: number,
   nowMs: number,
-  airfieldMode?: 'SVO' | 'CUSTOM'
+  airfieldMode?: 'SVO' | 'CUSTOM',
+  shiftStartHour?: number
 ): BridgeSnapshot {
   return {
     t: 'snapshot',
     sentAtMs: nowMs,
     simClockSec,
+    ...(shiftStartHour != null ? { shiftStartHour } : {}),
     ...(airfieldMode ? { airfield: { mode: airfieldMode, key: airfieldMode } } : {}),
     workers: workers.map(w => ({
       id: w.id, name: w.name, categoryCode: w.categoryCode, status: w.status, x: w.x, y: w.y,
