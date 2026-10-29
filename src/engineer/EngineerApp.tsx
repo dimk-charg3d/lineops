@@ -100,11 +100,14 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   useEffect(() => {
     if (session) return;
     let alive = true;
+    // Через VPN и мобильную сеть ответ иногда идёт секунды: «нет связи» — только после двух неудач подряд
+    let misses = 0;
     const load = async () => {
       const list = room.length === 4 ? await fetchWorkers(undefined, room) : [];
-      const down = list.length === 0 && !(await probeServer(undefined, 5000));
+      const down = list.length === 0 && !(await probeServer(undefined, 10000));
       if (!alive) return;
-      setUnreachable(down);
+      misses = down ? misses + 1 : 0;
+      setUnreachable(misses >= 2);
       setWorkers(list);
       setPickId(prev => (prev && list.some(w => w.id === prev) ? prev : list[0]?.id || ''));
     };
