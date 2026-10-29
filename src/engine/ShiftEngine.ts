@@ -1070,7 +1070,7 @@ export class ShiftEngine {
     const acked = applyAutoAck(diff.notifications, now, manual);
     this.notifications = acked.notifications;
 
-    // Нет ответа дольше допустимого (AOG — 30 с, иначе 90 с) — вызов передаётся
+    // Нет ответа дольше допустимого (AOG — 60 с, иначе 180 с; меняется в регламенте) — вызов передаётся
     // другому сотруднику; неотвеченный AOG дополнительно эскалируется диспетчеру
     const overdue = this.notifications.find(n => n.status === 'SENT' && now - n.sentAtSimSec > replyTimeoutSec(n.priority));
     if (overdue) {
@@ -1334,7 +1334,7 @@ export class ShiftEngine {
         const id = this.demoCall(w, 'AOG');
         if (!id) return;
         this.demo = { stage: 'AOG', since: now, workerId: w.id, taskId: id };
-        this.toast('Показ, шаг 2 из 3: AOG — борт не может вылететь. На телефоне сирена и таймер: без ответа за 30 с вызов уйдёт другому.', 9000);
+        this.toast('Показ, шаг 2 из 3: AOG — борт не может вылететь. На телефоне сирена и таймер: без ответа за 60 с вызов уйдёт другому.', 9000);
         return;
       }
       case 'AOG':
@@ -2082,11 +2082,11 @@ export class ShiftEngine {
         this.toast('Сценарий «Шаттлов меньше, чем заявок»: смотрите, кому достаются шаттлы и как план пересматривается, когда шаттл освобождается.');
         break;
       case 'aogSilent': {
-        // AOG, назначенный сотрудник не отвечает: через 30 с вызов уходит другому
+        // AOG, назначенный сотрудник не отвечает: через 60 с вызов уходит другому
         this.autoCall(pick('B', 3, 2), 'B1', 'AOG', 'ATA32');
         const t = this.tasks.find(x => x.priority === 'AOG');
         if (t?.crew[0]) this.scenarioSilent = new Set([t.crew[0].workerId]);
-        this.toast('Сценарий «AOG без ответа»: назначенный инженер молчит — через 30 с вызов перейдёт другому, диспетчер получит эскалацию.');
+        this.toast('Сценарий «AOG без ответа»: назначенный инженер молчит — через 60 с вызов перейдёт другому, диспетчер получит эскалацию.');
         break;
       }
       case 'hellish':

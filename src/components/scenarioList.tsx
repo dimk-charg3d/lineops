@@ -41,7 +41,7 @@ export const SCENARIOS: ScenarioItem[] = [
   {
     id: 'aogSilent', label: 'AOG без ответа', icon: <BellOff className="w-4 h-4" />,
     title: 'Назначенный на AOG инженер молчит',
-    watch: 'Через 30 с вызов уходит другому, эскалация диспетчеру'
+    watch: 'Через 60 с вызов уходит другому, эскалация диспетчеру'
   },
   {
     id: 'deficit', label: 'Мало людей — много вызовов', icon: <Users className="w-4 h-4" />,

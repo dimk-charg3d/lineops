@@ -103,8 +103,8 @@ describe('ядро смены: жизненный цикл вызова', () => 
     expect(task.priority).toBe('ROUTINE');
     const human = task.crew[0].workerId;
     engine.dispatch({ type: 'SET_MANUAL_ACK', workerIds: [human] });
-    // 90 сим-секунд при скорости ×5 — 18 реальных
-    run(25);
+    // 180 сим-секунд при скорости ×5 — 36 реальных
+    run(45);
     const t = engine.getState().tasks.find(x => x.id === task.id)!;
     expect(t.crew.some(m => m.workerId === human)).toBe(false);
   });
@@ -116,8 +116,8 @@ describe('ядро смены: жизненный цикл вызова', () => 
     expect(task.priority).toBe('AOG');
     const human = task.crew[0].workerId;
     engine.dispatch({ type: 'SET_MANUAL_ACK', workerIds: [human] });
-    // 30 сим-секунд при ×5 — 6 реальных; с запасом 8
-    run(8);
+    // 60 сим-секунд при ×5 — 12 реальных; с запасом 14
+    run(14);
     const t = engine.getState().tasks.find(x => x.id === task.id)!;
     expect(t.crew.some(m => m.workerId === human)).toBe(false);
     const alert = events.find(e => e.type === 'alert');
@@ -507,12 +507,12 @@ describe('ядро смены: приоритет вызова в обе сто�
 
   it('окно ответа AOG отсчитывается заново с объявления: не отвечавший 20 с не теряет вызов сразу', () => {
     const { engine, run, task, human } = routineWithHuman();
-    run(3); // с тиком подготовки — 20 сим-секунд молчания по плановому вызову (лимит 90)
+    run(9); // с тиком подготовки — 50 сим-секунд молчания по плановому вызову (лимит 180)
     expect(noteOf(engine, task.id, human).status).toBe('SENT');
     engine.dispatch({ type: 'SET_PRIORITY', taskId: task.id, priority: 'AOG', by: 'DISPATCHER' });
-    run(4); // ещё 20: от старой отметки это уже 40 > 30, от нового окна — 20
+    run(6); // ещё 30: от старой отметки это уже 80 > 60, от нового окна — 30
     expect(taskOf(engine, task.id).crew.some(m => m.workerId === human)).toBe(true);
-    run(4); // 40 > 30 от объявления: тревога без ответа передана другому
+    run(8); // 70 > 60 от объявления: тревога без ответа передана другому
     expect(taskOf(engine, task.id).crew.some(m => m.workerId === human)).toBe(false);
   });
 
