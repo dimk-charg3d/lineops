@@ -36,6 +36,24 @@ const REPLAY_KEY = 'lineops.splash.replay';
 const SHOW_STORY = false;
 
 const WORD = 'LineOps';
+
+/** Табло вылетов: каждая буква названия сначала перелистывается, как в аэропортовом табло, и встаёт на место */
+const FLAP_POOL = 'ABCDEGHKMNOPRSTUXZ0123456789';
+const FLAP_COUNT = 6;
+const FLAP_MS = 72;
+const FLAP_LEAD = FLAP_COUNT * FLAP_MS + 40;
+/** Набор «листков» для буквы i: детерминированный, без повторов подряд и без самой буквы */
+function flapGlyphs(i: number): string[] {
+  const out: string[] = [];
+  let seed = 7919 * (i + 3);
+  const final = WORD[i].toUpperCase();
+  while (out.length < FLAP_COUNT) {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    const g = FLAP_POOL[seed % FLAP_POOL.length];
+    if (g !== out[out.length - 1] && g !== final) out.push(g);
+  }
+  return out;
+}
 const FAMILY = "'Unbounded', 'Golos Text', system-ui, sans-serif";
 
 // Расписание, мс
@@ -261,6 +279,7 @@ export const Splash: React.FC<{ onDone: () => void }> = ({ onDone }) => {
   const chromeRef = useRef<SVGGElement>(null);
   const storyRef = useRef<SVGGElement>(null);
   const letterRefs = useRef<(SVGTextElement | null)[]>([]);
+  const flapRefs = useRef<(SVGTextElement | null)[][]>([]);
   const guideRefs = useRef<(SVGPathElement | null)[]>([]);
   const tickRefs = useRef<(SVGPathElement | null)[]>([]);
   const closing = useRef(false);
@@ -338,6 +357,19 @@ export const Splash: React.FC<{ onDone: () => void }> = ({ onDone }) => {
     run(planeRef.current, geo.plane, { duration: T.TL, easing: 'linear' });
     run(glowRef.current, geo.glowKeys, { duration: T.TL, easing: 'linear' });
     run(coreRef.current, geo.coreKeys, { duration: T.TL, easing: 'linear' });
+
+    // Табло: перед тем как буква прорисуется, на её месте перелистываются «листки»
+    flapRefs.current.forEach((row, i) => row.forEach((el, k) => run(el, [
+      { opacity: 1, transform: 'scaleY(1)', offset: 0 },
+      { opacity: 1, transform: 'scaleY(.12)', offset: 0.82 },
+      { opacity: 0, transform: 'scaleY(.12)', offset: 1 }
+    ], { duration: FLAP_MS, delay: T.BP0 + i * T.BP_STEP - FLAP_LEAD + k * FLAP_MS, easing: 'ease-in', fill: 'none' })));
+    // Буква встаёт на место с лёгким толчком
+    letterRefs.current.forEach((el, i) => run(el, [
+      { transform: 'translateY(-9px)', offset: 0 },
+      { transform: 'translateY(2px)', offset: 0.6 },
+      { transform: 'translateY(0)', offset: 1 }
+    ], { duration: 360, delay: T.BP0 + i * T.BP_STEP + 640, easing: 'ease-out' }));
 
     // Название собирается из чертежа: контур прорисовывается, затем заливка
     letterRefs.current.forEach((el, i) => run(el, [
@@ -472,6 +504,22 @@ export const Splash: React.FC<{ onDone: () => void }> = ({ onDone }) => {
                   <g fill="none" stroke="#3a5a95" strokeWidth="1.4" strokeDasharray="1" strokeLinecap="round">
                     {guideYs.map((y, i) => <path key={i} ref={el => { guideRefs.current[i] = el; }} d={`M${gx0} ${y}H${gx1}`} pathLength={1} opacity={0} />)}
                   </g>
+                  {/* Листки табло: листаются до того, как буква прорисуется */}
+                  {[...WORD].map((_, i) => flapGlyphs(i).map((g, k) => (
+                    <text
+                      key={`f${i}-${k}`}
+                      ref={el => { (flapRefs.current[i] ||= [])[k] = el; }}
+                      x={lay.xs[i] + lay.widths[i] / 2}
+                      y={lay.baseline}
+                      textAnchor="middle"
+                      fontFamily={FAMILY}
+                      fontWeight={600}
+                      fontSize={lay.F}
+                      fill="#9fb6e6"
+                      opacity={0}
+                      style={{ transformBox: 'fill-box', transformOrigin: 'center' }}
+                    >{g}</text>
+                  )))}
                   {[...WORD].map((ch, i) => (
                     <text
                       key={i}
