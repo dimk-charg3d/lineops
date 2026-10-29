@@ -305,13 +305,13 @@ describe('сценарии показа и деталь в форме вызов
     expect(st.tasks.some(t => t.partPlan?.mode === 'VIA_STORE')).toBe(true);
   });
 
-  it('«AOG без ответа»: через 30 с эскалация и другой исполнитель', () => {
+  it('«AOG без ответа»: через 60 с эскалация и другой исполнитель', () => {
     const { e, run } = engineAt();
     const events: string[] = [];
     e.on(ev => { if (ev.type === 'alert') events.push(ev.kind); });
     e.dispatch({ type: 'RUN_SCENARIO', scenarioId: 'aogSilent' });
     const first = e.getState().tasks[0].crew[0].workerId;
-    run(8);
+    run(14);
     expect(events).toContain('AOG_NO_REPLY');
     expect(e.getState().tasks[0].crew.some(m => m.workerId === first)).toBe(false);
   });

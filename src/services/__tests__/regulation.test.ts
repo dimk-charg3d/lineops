@@ -37,8 +37,8 @@ describe('Регламент смены', () => {
   });
 
   it('время ожидания ответа берётся из настроек и ограничено пределами', () => {
-    expect(replyTimeoutSec('AOG')).toBe(30);
-    expect(replyTimeoutSec('URGENT')).toBe(90);
+    expect(replyTimeoutSec('AOG')).toBe(60);
+    expect(replyTimeoutSec('URGENT')).toBe(180);
     setRegulation({ replySec: 120, aogReplySec: 15 });
     expect(replyTimeoutSec('AOG')).toBe(15);
     expect(replyTimeoutSec('ROUTINE')).toBe(120);

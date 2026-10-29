@@ -23,7 +23,7 @@ export interface Regulation {
   repairSpeedup: number;
 }
 
-export const DEFAULT_REGULATION: Regulation = { slaMinutes: 15, priorityMode: 'AOG_FIRST', replySec: 90, aogReplySec: 30, repairSpeedup: 4 };
+export const DEFAULT_REGULATION: Regulation = { slaMinutes: 15, priorityMode: 'AOG_FIRST', replySec: 180, aogReplySec: 60, repairSpeedup: 4 };
 export const REGULATION_LIMITS = {
   slaMinutes: { min: 5, max: 60 },
   replySec: { min: 20, max: 300 },
