@@ -85,7 +85,7 @@ export async function probeServer(base?: string, timeoutMs = 1500): Promise<Serv
   }
 }
 
-export type LoginResult = { ok: true; session: Session } | { ok: false; reason: 'invalid' | 'too_many' | 'offline' };
+export type LoginResult = { ok: true; session: Session } | { ok: false; reason: 'invalid' | 'too_many' | 'offline' | 'room_closed' };
 
 /** Вход; room — в эту смену (без него диспетчерская начинает новую) */
 export async function login(loginName: string, password: string, base?: string, room?: string): Promise<LoginResult> {
@@ -96,6 +96,8 @@ export async function login(loginName: string, password: string, base?: string, 
       body: JSON.stringify({ login: loginName, password, ...(room ? { room } : {}) })
     });
     if (res.status === 429) return { ok: false, reason: 'too_many' };
+    // Код смены неверный или смена уже закрыта — отдельная причина: подключающийся должен понять, что дело в коде, а не в пароле
+    if (res.status === 410) return { ok: false, reason: 'room_closed' };
     if (!res.ok) return { ok: false, reason: 'invalid' };
     return { ok: true, session: (await res.json()) as Session };
   } catch {

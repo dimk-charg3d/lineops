@@ -24,6 +24,8 @@ export interface RemoteShiftLink {
   status: LinkStatus | null;
   /** Инженеры, подключённые к серверу со своих телефонов */
   engineers: string[];
+  /** Кто сейчас за пультом смены: логин, роль и число подключений (несколько человек могут вести одну смену) */
+  desks: { login: string; role: string; count: number }[];
   /** Смена закрыта на сервере: почему (closed_by_desk, idle, evicted…) */
   closedReason: string | null;
 }
@@ -33,6 +35,7 @@ export function useRemoteShift(session: Session | null): RemoteShiftLink {
   const [revision, setRevision] = useState(0);
   const [status, setStatus] = useState<LinkStatus | null>(null);
   const [engineers, setEngineers] = useState<string[]>([]);
+  const [desks, setDesks] = useState<{ login: string; role: string; count: number }[]>([]);
   const [toast, setToast] = useState<RemoteShift['toast']>(null);
   const [closedReason, setClosedReason] = useState<string | null>(null);
   const linkRef = useRef<ServerLink | null>(null);
@@ -45,6 +48,7 @@ export function useRemoteShift(session: Session | null): RemoteShiftLink {
     setState(null);
     setStatus(null);
     setEngineers([]);
+    setDesks([]);
     setClosedReason(null);
     if (!session || !isDesk) return;
     const link = new ServerLink(session, {
@@ -63,6 +67,11 @@ export function useRemoteShift(session: Session | null): RemoteShiftLink {
           setToast({ message: m.message, durationMs: typeof m.durationMs === 'number' ? m.durationMs : 4000, id: ++toastSeq.current });
         } else if (m.t === 'presence' && Array.isArray(m.engineers)) {
           setEngineers(m.engineers.filter((x): x is string => typeof x === 'string'));
+          if (Array.isArray(m.desks)) {
+            setDesks((m.desks as { login?: unknown; role?: unknown; count?: unknown }[])
+              .filter(d => typeof d?.login === 'string' && typeof d?.role === 'string')
+              .map(d => ({ login: String(d.login), role: String(d.role), count: Number(d.count) || 1 })));
+          }
         } else if (m.t === 'ack' && m.ok === false && typeof m.error === 'string') {
           // Текст присылает сервер; свой словарь — на случай прежней версии сервера
           const text = typeof m.message === 'string' && m.message ? m.message : REJECT_TEXT[m.error] || `Сервер отклонил действие: ${m.error}`;
@@ -87,5 +96,5 @@ export function useRemoteShift(session: Session | null): RemoteShiftLink {
     };
   }, [state, status, revision, toast]);
 
-  return { remote, status, engineers, closedReason };
+  return { remote, status, engineers, desks, closedReason };
 }

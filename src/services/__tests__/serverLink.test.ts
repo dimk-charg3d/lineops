@@ -87,6 +87,43 @@ describe('клиент против настоящего сервера', () => 
     eng.close();
   });
 
+  it('несколько диспетчерских в одной смене: общие вызовы, видят друг друга, код закрытой смены даёт понятную причину', async () => {
+    const base = await start();
+    const d1 = await login('dispatcher', 'pw', base);
+    if (!d1.ok) throw new Error('вход 1 не удался');
+    const room = d1.session.room!;
+    // второй человек входит в ТУ ЖЕ смену по коду
+    const d2 = await login('dispatcher', 'pw', base, room);
+    if (!d2.ok) throw new Error('вход 2 не удался');
+    expect(d2.session.room).toBe(room);
+
+    const got1: Record<string, any>[] = [], got2: Record<string, any>[] = [];
+    const l1 = new ServerLink(d1.session, { onMessage: m => got1.push(m) }, base);
+    const l2 = new ServerLink(d2.session, { onMessage: m => got2.push(m) }, base);
+    await until(() => l1.status === 'open' && l2.status === 'open');
+
+    // каждый видит, что за пультом двое
+    const deskCount = (got: Record<string, any>[]) => [...got].reverse().find(m => m.t === 'presence' && m.desks)?.desks?.reduce((n: number, d: any) => n + d.count, 0);
+    await until(() => deskCount(got1) === 2 && deskCount(got2) === 2);
+
+    // вызов, созданный первым, сразу виден второму; отмена второго снимает его у первого
+    l1.send({ t: 'cmd', id: 1, cmd: { type: 'CREATE_CALL', task } });
+    await until(() => got2.some(m => m.t === 'state' && m.state.tasks.some((t: any) => t.id === 'T-LINK')));
+    l2.send({ t: 'cmd', id: 2, cmd: { type: 'CANCEL_CALL', taskId: 'T-LINK', reason: 'ложный вызов' } });
+    await until(() => got1.some(m => m.t === 'state' && m.state.allHistoricalTasks.some((t: any) => t.id === 'T-LINK' && t.cancelReason === 'ложный вызов')));
+    // повторная отмена тем же вызовом первым — отказ с понятным кодом, а не молчание
+    l1.send({ t: 'cmd', id: 3, cmd: { type: 'CANCEL_CALL', taskId: 'T-LINK' } });
+    await until(() => got1.some(m => m.t === 'ack' && m.id === 3 && m.ok === false && m.error === 'unknown_task'));
+
+    // второй вышел — первый видит, что остался один
+    l2.close();
+    await until(() => deskCount(got1) === 1);
+
+    // несуществующая смена: отдельная причина, а не «неверный пароль»
+    expect(await login('dispatcher', 'pw', base, 'ZZZZ')).toEqual({ ok: false, reason: 'room_closed' });
+    l1.close();
+  });
+
   it('отозванный/чужой токен: статус denied и никаких переподключений', async () => {
     const base = await start();
     let status = '';

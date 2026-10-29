@@ -9,19 +9,22 @@ import { LoginResult } from '../services/serverLink';
 import { Logo } from './Logo';
 
 interface Props {
-  onLogin: (login: string, password: string) => Promise<LoginResult>;
+  /** room — присоединиться к идущей смене по коду, без него вход начинает свою */
+  onLogin: (login: string, password: string, room?: string) => Promise<LoginResult>;
   onClose: () => void;
 }
 
 const REASON_TEXT: Record<string, string> = {
   invalid: 'Неверный логин или пароль',
   too_many: 'Слишком много попыток, подождите минуту',
-  offline: 'Сервер не отвечает'
+  offline: 'Сервер не отвечает',
+  room_closed: 'Смены с таким кодом нет или она уже закрыта'
 };
 
 export const ServerLoginModal: React.FC<Props> = ({ onLogin, onClose }) => {
   const [login, setLogin] = useState('dispatcher');
   const [password, setPassword] = useState('');
+  const [room, setRoom] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [netOpen, setNetOpen] = useState(false);
@@ -30,7 +33,7 @@ export const ServerLoginModal: React.FC<Props> = ({ onLogin, onClose }) => {
     e.preventDefault();
     setBusy(true);
     setError(null);
-    const res = await onLogin(login.trim(), password);
+    const res = await onLogin(login.trim(), password, room.length === 4 ? room : undefined);
     setBusy(false);
     if (res.ok) onClose();
     else setError(REASON_TEXT[res.reason] || 'Не удалось войти');
@@ -56,6 +59,11 @@ export const ServerLoginModal: React.FC<Props> = ({ onLogin, onClose }) => {
         <label className="block mb-3">
           <span className="ui-label">Пароль</span>
           <input className="ui-input mt-1" type="password" autoFocus value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" />
+        </label>
+        <label className="block mb-3">
+          <span className="ui-label">Код смены (необязательно)</span>
+          <input className="ui-input num uppercase mt-1" maxLength={4} placeholder="K7Q2" value={room} onChange={e => setRoom(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} />
+          <span className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>Если смена уже идёт у коллеги, введите её код: вызовы и назначения общие. Без кода начнётся своя смена.</span>
         </label>
         {error && <div className="text-[12.5px] mb-3" style={{ color: 'var(--danger, #e5484d)' }} role="alert">{error}</div>}
         <button type="submit" className="ui-btn ui-btn-primary w-full" disabled={busy || !password}>{busy ? 'Вход…' : 'Войти'}</button>

@@ -15,6 +15,9 @@
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { buildCustomScene, buildSvoScene } from './services/mapScene';
+import { schemeArchive, layoutHash, type SchemeMeta } from './services/schemeArchive';
+import type { AirfieldLayout } from './services/airfieldLayout';
+import { SchemeArchiveModal } from './components/SchemeArchiveModal';
 import { Role, can } from './core/roles';
 import { OtoTask, ThemeMode, AirportElement, AirportConnection, AirfieldMode, Worker } from './types';
 import { SVO_STANDS, DEFAULT_CUSTOM_ELEMENTS, DEFAULT_CUSTOM_CONNECTIONS } from './constants';
@@ -79,6 +82,7 @@ export function App() {
 
   const [isAnalyticsOpen, setIsAnalyticsOpen] = useState(false);
   const [isTimelineOpen, setIsTimelineOpen] = useState(false);
+  const [isSchemesOpen, setIsSchemesOpen] = useState(false);
   const [isTechLogOpen, setIsTechLogOpen] = useState(false);
   const [isShiftModalOpen, setIsShiftModalOpen] = useState(false);
   const [isRegulationOpen, setIsRegulationOpen] = useState(false);
@@ -124,6 +128,29 @@ export function App() {
     if (skipAutosave.current) { skipAutosave.current = false; return; }
     saveAirfield({ elements: customElements, connections: customConnections, decor: customDecor });
   }, [customElements, customConnections, customDecor]);
+
+  // Архив схем: прежнее автосохранение переносится в архив, а схема, открытая последней, открывается при запуске
+  const defaultSchemeLoaded = useRef(false);
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const archive = schemeArchive();
+      await archive.importLegacy(savedAirfield);
+      const last = await archive.loadDefault();
+      if (!alive || !last) return;
+      defaultSchemeLoaded.current = true;
+      setCustomElements(last.layout.elements);
+      setCustomConnections(last.layout.connections);
+      setCustomDecor(last.layout.decor);
+      setAirfieldMode('CUSTOM');
+    })().catch(() => { /* архив недоступен — приложение стартует с Шереметьево, как раньше */ });
+    return () => { alive = false; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** Применённая схема уходит в архив: с версией, не затирая прежние */
+  const archiveScheme = (layout: AirfieldLayout, kind: 'CUSTOM' | 'OSM' | 'KATL', name?: string) => {
+    void schemeArchive().archive(layout, { kind, name }).catch(() => { /* архив недоступен — схема всё равно применена */ });
+  };
 
   // Сервер LineOps: после входа смена идёт там, а эта вкладка её показывает
   const serverAuth = useServerAuth();
@@ -197,9 +224,21 @@ export function App() {
   const voiceRecentCalls = useMemo<VoiceContextCall[]>(() => buildVoiceRecentCalls(tasks, activeStands), [tasks, activeStands]);
 
   // Смена на сервере: аэродром и схема своего полигона — как у сервера
+  // Новая пустая смена на сервере получает схему по умолчанию (прошлую из архива), а не Шереметьево:
+  // к идущей смене с вызовами это не относится — её схема общая, её меняют только командой
+  const defaultedRoom = useRef<string | null>(null);
   useEffect(() => {
     if (!remote) return;
     const s = remote.state;
+    const room = serverAuth.session?.room ?? '';
+    const isDesk = serverAuth.session?.role === 'DISPATCHER' || serverAuth.session?.role === 'SHIFT_LEAD';
+    if (isDesk && defaultSchemeLoaded.current && defaultedRoom.current !== room) {
+      defaultedRoom.current = room;
+      if (s.airfieldMode === 'SVO' && s.tasks.length === 0 && s.archivedTasks.length === 0 && s.simClockSec < 600) {
+        remote.send({ type: 'SET_AIRFIELD', mode: 'CUSTOM', customElements, customConnections });
+        return;
+      }
+    }
     if (s.airfieldMode !== airfieldMode) setAirfieldMode(s.airfieldMode);
     if (s.airfieldMode === 'CUSTOM') {
       if (JSON.stringify(s.customElements) !== JSON.stringify(customElements)) setCustomElements(s.customElements);
@@ -386,6 +425,7 @@ export function App() {
       setAirfieldMode('CUSTOM');
       setPanelTab('CALLS');
       setPendingShift(atl.shift);
+      archiveScheme({ elements: atl.elements, connections: atl.connections }, 'KATL', 'Атланта (KATL)');
       showNotification('Аэропорт Атланты (KATL): схема OpenStreetMap, 7 концурсов, 198 гейтов, ангары Delta TOC. Смена расставлена по базам.', 6000);
     } catch {
       showNotification('Не удалось загрузить модель аэропорта Атланты.', 5000);
@@ -403,6 +443,20 @@ export function App() {
     if (mode === airfieldMode) return;
     setAirfieldMode(mode);
     setPanelTab('CALLS');
+    // Что открыто сейчас — то и откроется при запуске: Шереметьево или текущая своя схема
+    if (mode === 'SVO') schemeArchive().setLast({ mode: 'SVO' });
+    else archiveScheme({ elements: customElements, connections: customConnections, decor: customDecor }, customDecor ? 'OSM' : 'CUSTOM');
+  };
+
+  /** Открыть схему из архива: переключиться на неё, как после «Применить» в редакторе */
+  const handleOpenArchivedScheme = (layout: AirfieldLayout, meta: SchemeMeta) => {
+    setCustomElements(layout.elements);
+    setCustomConnections(layout.connections);
+    setCustomDecor(layout.decor);
+    setAirfieldMode('CUSTOM');
+    setPanelTab('CALLS');
+    setIsSchemesOpen(false);
+    showNotification(`Открыта схема «${meta.name}»${meta.version > 1 ? ` (версия ${meta.version})` : ''}`, 4000);
   };
 
   const handleVoiceAction = useCallback((action: VoiceAction) => {
@@ -554,7 +608,7 @@ export function App() {
       />
 
       {isLoginOpen && (
-        <ServerLoginModal onLogin={serverAuth.login} onClose={() => setIsLoginOpen(false)} />
+        <ServerLoginModal onLogin={(l, p, r) => (r ? serverAuth.joinShift(r, l, p) : serverAuth.login(l, p))} onClose={() => setIsLoginOpen(false)} />
       )}
 
       <RegulationModal
@@ -584,6 +638,14 @@ export function App() {
         simClockSec={simClockSec}
         stands={activeStands}
       />
+
+      {isSchemesOpen && (
+        <SchemeArchiveModal
+          onClose={() => setIsSchemesOpen(false)}
+          onOpen={handleOpenArchivedScheme}
+          activeHash={airfieldMode === 'CUSTOM' ? layoutHash({ elements: customElements, connections: customConnections, decor: customDecor }) : undefined}
+        />
+      )}
 
       <TechLogModal
         isOpen={isTechLogOpen}
@@ -643,6 +705,7 @@ export function App() {
         shiftStartHour={shiftStartHour}
         onOpenAnalytics={() => setIsAnalyticsOpen(true)}
         onOpenTimeline={() => setIsTimelineOpen(true)}
+        onOpenSchemes={() => setIsSchemesOpen(true)}
         onOpenTechLog={() => setIsTechLogOpen(true)}
         onLoadAtlanta={handleLoadAtlanta}
         onOpenShiftConfig={() => setIsShiftModalOpen(true)}
@@ -659,6 +722,12 @@ export function App() {
             serverAuth.endShift();
           } : undefined,
           status: remoteShift.status,
+          desks: remoteShift.desks,
+          onJoin: serverAuth.health?.openStand ? async (code: string) => {
+            const res = await serverAuth.joinShift(code);
+            if (res.ok) return null;
+            return res.reason === 'room_closed' ? 'Смены с таким кодом нет или она уже закрыта' : res.reason === 'too_many' ? 'Слишком много попыток, подождите минуту' : res.reason === 'offline' ? 'Сервер не отвечает' : 'Не удалось присоединиться';
+          } : undefined,
           notHost: false,
           onLoginClick: () => setIsLoginOpen(true),
           onLogout: serverAuth.logout
@@ -725,6 +794,7 @@ export function App() {
               setCustomElements(els);
               setCustomConnections(conns);
               setCustomDecor(decor);
+              archiveScheme({ elements: els, connections: conns, decor }, decor ? 'OSM' : 'CUSTOM');
               setIsLocationBuilderOpen(false);
               // Движок сам расставит смену заново по новой схеме
               setAirfieldMode('CUSTOM');
