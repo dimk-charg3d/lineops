@@ -15,6 +15,19 @@ describe('textAfterWakeWord', () => {
     expect(textAfterWakeWord('лайн обс на 7 движок')).toBe('на 7 движок');
   });
 
+  it('новые искажения слова тоже находятся', () => {
+    expect(textAfterWakeWord('копелот пауза')).toBe('пауза');
+    expect(textAfterWakeWord('капилод на 16 шасси')).toBe('на 16 шасси');
+    expect(textAfterWakeWord('компилот отмена 104')).toBe('отмена 104');
+    expect(textAfterWakeWord('ко пайлот продолжить')).toBe('продолжить');
+    expect(textAfterWakeWord('co-pilot пауза')).toBe('пауза');
+    expect(textAfterWakeWord('kopilot пауза')).toBe('пауза');
+    expect(textAfterWakeWord('лаин опс пауза')).toBe('пауза');
+    expect(textAfterWakeWord('лэйн опс пауза')).toBe('пауза');
+    expect(textAfterWakeWord('line ops пауза')).toBe('пауза');
+    expect(textAfterWakeWord('лайнэпс 104 течь')).toBe('104 течь');
+  });
+
   it('не срабатывает на обычную речь', () => {
     for (const s of ['на 104 течь масла', 'лайнер опсовый', 'пауза', 'политика опс', 'обслуживание лайнера']) {
       expect(textAfterWakeWord(s), s).toBeNull();

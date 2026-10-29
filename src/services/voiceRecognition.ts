@@ -266,9 +266,9 @@ export class VoiceRecognitionSession {
 // ---------------------------------------------------------------------------
 
 /** «лайнопс», «лайн опс», «лайн-опс», «line ops» и частые искажения Web Speech («лайн обс», «ляйнопс», «лайм опс», «лайна пс») */
-const LINEOPS_WORD = String.raw`(?:ла[йи]н|ляйн|лайм|line)\s*-?\s*(?:оп+[сc]?|об[сc]|ops)|лайна\s*пс`;
+const LINEOPS_WORD = String.raw`(?:ла[йи]н|ляйн|лайм|лаин|лэйн|лайнэ|line|lane|lain)\s*-?\s*(?:[оэ]п+[сcз]?|о?[бп][сcз]|ops?|aps?|oops)|лайна\s*пс|лайн[оэ]п[сз]`;
 /** «копилот», «ко-пилот», «копи лот», «copilot» и искажения («капилот», «копайлот», «коппилот»); «копилота», «копилоту» тоже */
-const COPILOT_WORD = String.raw`к[оа]\s*-?\s*п+(?:и|ай|а)\s*л[оаеэ]т[ауе]?|co\s*-?\s*pilot`;
+const COPILOT_WORD = String.raw`[кк][оае]\s*-?\s*п+(?:и|ай|а|е|ы|о)\s*-?\s*л[оаеэ][тд][ауеом]{0,2}|ком+\s*-?\s*пи\s*-?\s*л[оаеэ][тд][ауе]?|(?:co|ko|cop)\s*-?\s*pilot|ко+\s*-?\s*пай\s*-?\s*лат`;
 const WAKE_RE = new RegExp(String.raw`(?<![а-яёa-z])(?:${LINEOPS_WORD}|${COPILOT_WORD})(?![а-яёa-z])`, 'i');
 const LEADING_WAKE_RE = new RegExp(String.raw`^(?:${LINEOPS_WORD}|${COPILOT_WORD})(?![а-яёa-z])`, 'i');
 const LEADING_PUNCT_RE = /^[\s,.:;!?-]+/;
