@@ -1,0 +1,151 @@
+import { describe, it, expect } from 'vitest';
+import { AirTraffic, StandSlot, Flight } from '../airTraffic';
+import { buildFlightPlan } from '../aircraftFlight';
+
+/** Игрушечный аэродром: полоса сверху, рулёжка вниз к перрону, ряд стоянок вдоль перронной дороги */
+function toyAirport(standCount = 8) {
+  const roads = [
+    { a: { x: 300, y: 112 }, b: { x: 300, y: 300 } },
+    { a: { x: 300, y: 300 }, b: { x: 900, y: 300 } },
+    { a: { x: 700, y: 300 }, b: { x: 700, y: 112 } }
+  ];
+  const runways = [{ a: { x: 100, y: 100 }, b: { x: 900, y: 100 }, width: 12 }];
+  const stands = Array.from({ length: standCount }, (_, i) => ({ id: `S${i}`, x: 380 + i * 55, y: 335 }));
+  const slotFor = (id: string): StandSlot | null => {
+    const st = stands.find(s => s.id === id);
+    if (!st) return null;
+    const park = { x: st.x, y: 318 };
+    return { id, type: 'Airbus A320', park, heading: Math.PI / 2, plan: buildFlightPlan({ roads, runways }, st, park, Math.PI / 2) };
+  };
+  return { stands, slotFor };
+}
+
+function seeded(seed: number) {
+  let s = seed >>> 0;
+  return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+}
+
+describe('поток рейсов: самолёты живут независимо от вызовов', () => {
+  it('рейсы садятся, встают на стоянки, выруливают и улетают', () => {
+    const { stands, slotFor } = toyAirport();
+    const t = new AirTraffic(stands.map(s => s.id), slotFor, { upm: 0.78, rand: seeded(7), seedParked: 2 });
+    const seen = new Set<string>();
+    let departed = 0;
+    const phases = new Map<number, string>();
+    for (let i = 0; i < 4000; i++) {
+      t.step(0.5);
+      for (const f of t.flights) {
+        seen.add(f.phase);
+        if (phases.get(f.id) === 'TAKEOFF' && f.phase === 'GONE') departed++;
+        phases.set(f.id, f.phase);
+      }
+    }
+    for (const p of ['AIR', 'ROLL', 'TAXI_IN', 'PARKED', 'TURN', 'TAXI_OUT', 'HOLD', 'LINEUP', 'TAKEOFF']) expect(seen.has(p), p).toBe(true);
+    expect(phases.size).toBeGreaterThan(10);
+    // улетевшие исчезают из потока, а не копятся
+    expect(t.flights.length).toBeLessThanOrEqual(12);
+    expect(departed + [...phases.values()].filter(p => p === 'TAKEOFF').length).toBeGreaterThan(0);
+  });
+
+  it('на полосе одновременно только один борт; посадка не пересекается со взлётом', () => {
+    const { stands, slotFor } = toyAirport();
+    const t = new AirTraffic(stands.map(s => s.id), slotFor, { upm: 0.78, rand: seeded(11), arrivalEvery: [6, 14], seedParked: 4 });
+    let worst = 0;
+    for (let i = 0; i < 6000; i++) {
+      t.step(0.5);
+      const onRunway = t.flights.filter(f =>
+        f.phase === 'ROLL' || f.phase === 'LINEUP' ||
+        (f.phase === 'TAKEOFF' && f.scale < 1.05) ||
+        (f.phase === 'AIR' && f.scale < 1.15 && f.alpha === 1 && Math.abs(f.y - 100) < 14));
+      worst = Math.max(worst, onRunway.length);
+      expect(onRunway.length, `t=${t.time}`).toBeLessThanOrEqual(1);
+    }
+    expect(worst).toBe(1);
+  });
+
+  it('на заходе выстраивается цепочка бортов с интервалом, перед полосой — очередь на взлёт', () => {
+    const { stands, slotFor } = toyAirport(10);
+    const t = new AirTraffic(stands.map(s => s.id), slotFor, { upm: 0.78, rand: seeded(3), arrivalEvery: [4, 9], seedParked: 8, dwell: [20, 40], maxFlights: 14 });
+    let maxAir = 0, maxHold = 0;
+    for (let i = 0; i < 8000; i++) {
+      t.step(0.5);
+      const c = t.counts();
+      maxAir = Math.max(maxAir, c.AIR);
+      maxHold = Math.max(maxHold, c.HOLD);
+    }
+    expect(maxAir).toBeGreaterThanOrEqual(2);
+    expect(maxHold).toBeGreaterThanOrEqual(2);
+  });
+
+  it('борта на земле не въезжают друг в друга: попутные держат дистанцию, на слиянии младший уступает', () => {
+    const { stands, slotFor } = toyAirport(10);
+    const t = new AirTraffic(stands.map(s => s.id), slotFor, { upm: 0.78, rand: seeded(5), arrivalEvery: [5, 10], seedParked: 6, dwell: [20, 50], maxFlights: 14 });
+    let pairs = 0, overlaps = 0;
+    const moving = (f: Flight) => f.phase === 'TAXI_IN' || f.phase === 'TAXI_OUT' || f.phase === 'HOLD';
+    for (let i = 0; i < 8000; i++) {
+      t.step(0.5);
+      const fl = t.flights.filter(moving);
+      for (let a = 0; a < fl.length; a++) for (let b = a + 1; b < fl.length; b++) {
+        const r = Math.hypot(fl[a].x - fl[b].x, fl[a].y - fl[b].y) / ((fl[a].length + fl[b].length) / 2);
+        pairs++;
+        if (r < 0.3) overlaps++;
+      }
+    }
+    // борта наезжают друг на друга считанные кадры из тысяч (встречные на разъезде идут по своим сторонам)
+    expect(overlaps / pairs).toBeLessThan(0.003);
+  });
+
+  it('занятая вызовом стоянка не освобождается и не выбирается под новый рейс', () => {
+    const { stands, slotFor } = toyAirport(4);
+    const busy = new Set(['S0']);
+    const t = new AirTraffic(stands.map(s => s.id), slotFor, { upm: 0.78, rand: seeded(21), seedParked: 4, dwell: [5, 10] });
+    for (let i = 0; i < 4000; i++) {
+      t.step(0.5, id => busy.has(id));
+      if (t.parkedAt('S0')) busy.add('S0');
+    }
+    // борт на S0 (если встал до вызова) остаётся на месте; новых на S0 нет
+    const onS0 = t.flights.filter(f => f.standId === 'S0');
+    expect(onS0.every(f => f.phase === 'PARKED')).toBe(true);
+  });
+
+  it('без полосы потока нет', () => {
+    const slotFor = (id: string): StandSlot | null => ({ id, type: 'A320', park: { x: 1, y: 1 }, heading: 0, plan: buildFlightPlan({ roads: [], runways: [] }, { x: 1, y: 1 }, { x: 1, y: 1 }, 0) });
+    const t = new AirTraffic(['A'], slotFor, { upm: 1, rand: seeded(1) });
+    for (let i = 0; i < 200; i++) t.step(1);
+    expect(t.flights.length).toBe(0);
+  });
+});
+
+describe('поток рейсов на карте Шереметьево', () => {
+  it('рейсы доходят до стоянок и взлетают по настоящим рулёжкам', async () => {
+    const { buildSvoScene, SVO_UNITS_PER_M } = await import('../mapScene');
+    const { aircraftSpec } = await import('../aircraftSprite');
+    const scene = buildSvoScene();
+    const slotFor = (id: string): StandSlot | null => {
+      const st = scene.stands.find(x => x.id === id);
+      if (!st || st.heading === undefined) return null;
+      const spec = aircraftSpec(st.aircraftType, SVO_UNITS_PER_M);
+      const tip = st.lead && st.lead.length ? st.lead[st.lead.length - 1] : { x: st.x, y: st.y };
+      const park = { x: tip.x - Math.cos(st.heading) * spec.length * 0.5, y: tip.y - Math.sin(st.heading) * spec.length * 0.5 };
+      return { id, type: st.aircraftType, plan: buildFlightPlan({ roads: scene.roads, runways: scene.runways }, { x: st.x, y: st.y }, park, st.heading), park, heading: st.heading };
+    };
+    const t = new AirTraffic(scene.stands.map(s => s.id), slotFor, { upm: SVO_UNITS_PER_M, rand: seeded(42), maxFlights: 16, seedParked: 10 });
+    const last = new Map<number, string>();
+    let landed = 0, departed = 0;
+    for (let i = 0; i < 3600; i++) {          // час модели
+      t.step(1);
+      // улетевший борт сразу выпадает из потока: считаем тех, кто пропал на взлёте
+      const alive = new Set(t.flights.map(f => f.id));
+      for (const [id, ph] of last) if (!alive.has(id)) { if (ph === 'TAKEOFF') departed++; last.delete(id); }
+      for (const f of t.flights) {
+        const prev = last.get(f.id);
+        if (prev === 'ROLL' && f.phase === 'TAXI_IN') landed++;
+        last.set(f.id, f.phase);
+        expect(Number.isFinite(f.x) && Number.isFinite(f.y) && Number.isFinite(f.heading)).toBe(true);
+      }
+    }
+    expect(landed).toBeGreaterThan(5);
+    expect(t.counts().PARKED).toBeGreaterThan(0);
+    expect(departed).toBeGreaterThan(8);
+  }, 60000);
+});

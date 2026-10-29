@@ -31,6 +31,7 @@ import type { StandCoverageResult } from '../services/coverage';
 import type { AirfieldDecor } from '../services/airportBuilder';
 import { aircraftSpec, choosePark, drawAircraft, runwayHint } from '../services/aircraftSprite';
 import { arrivalDuration, arrivalFrame, buildFlightPlan, departureDuration, departureFrame, FlightFrame, FlightPlan } from '../services/aircraftFlight';
+import { AirTraffic, StandSlot, TRAFFIC_TIME_SCALE } from '../services/airTraffic';
 import {
   buildCustomScene, buildSvoScene, FIELD_H, FIELD_W, labelCandidates, MapScene, markerDensity, placeLabel, Rect, rectOf, rectsOverlap, SceneStand, shortAircraft,
   SVO_UNITS_PER_M
@@ -444,6 +445,8 @@ export function useCanvasEngine({
     arrived: boolean;
   };
   const aircraftRef = useRef(new Map<string, Aircraft>());
+  /** Поток рейсов: самолёты заходят на посадку, рулят, стоят, выстраиваются на взлёт независимо от вызовов */
+  const trafficRef = useRef<{ scene: MapScene; sim: AirTraffic; lastMs: number } | null>(null);
   /** Готовый неподвижный фон карты и для какого вида он нарисован (см. drawStaticLayer) */
   const staticLayerRef = useRef<{ canvas: HTMLCanvasElement; key: string; scene: MapScene; rects: Rect[]; pan: { x: number; y: number }; zs: number } | null>(null);
   /** Последний вид карты и когда он менялся: слой перерисовывается, когда вид успокоился */
@@ -535,16 +538,18 @@ export function useCanvasEngine({
       tasks.forEach(t => seen.add(t.id));
       const animate = !reduce && freshIds.length <= 6;
 
-      const spawn = (standId: string, task: OtoTask, arriving: boolean) => {
-        if (!showAircraft) return;
-        const st = scene.stands.find(x => x.id === standId);
-        if (!st) return;
-        // Настоящий аэродром: вместо борта стоянку с вызовом отмечает яркий кружок (drawMarkedStands)
-        if (scene.marked && st.heading !== undefined) return;
-        const spec = aircraftSpec(st.aircraftType, Math.max(0.25, 0.78 * scene.k));
+      /** Место борта у стоянки и план его полёта; на настоящей стоянке борт ставится носом на конец линии заруливания */
+      const computePark = (st: SceneStand, occupied: Array<{ pos: { x: number; y: number }; r: number }>) => {
+        const real = scene.marked && st.heading !== undefined;
+        const spec = aircraftSpec(st.aircraftType, real ? SVO_UNITS_PER_M : Math.max(0.25, 0.78 * scene.k));
+        if (real) {
+          const tip = st.lead && st.lead.length ? st.lead[st.lead.length - 1] : { x: st.x, y: st.y };
+          const pos = { x: tip.x - Math.cos(st.heading!) * spec.length * 0.5, y: tip.y - Math.sin(st.heading!) * spec.length * 0.5 };
+          return { pos, heading: st.heading!, radius: spec.length * 0.5, plan: buildFlightPlan({ roads: scene.roads, runways: scene.runways }, { x: st.x, y: st.y }, pos, st.heading!) };
+        }
         const toBox = (o: { x: number; y: number; w: number; h: number }) => rectOf(o);
         const rects = [
-          ...scene.stands.filter(x => x.id !== standId).map(toBox),
+          ...scene.stands.filter(x => x.id !== st.id).map(toBox),
           ...scene.facilities.map(toBox),
           ...scene.terminals.filter(t => t.points && t.points.length > 1).map(t => {
             const xs = t.points!.map(q => q.x), ys = t.points!.map(q => q.y);
@@ -553,10 +558,44 @@ export function useCanvasEngine({
         ];
         const circles = scene.terminals.filter(t => t.arc).map(t => ({ x: t.arc!.cx, y: t.arc!.cy, r: t.arc!.r * 0.9 }));
         const choice = choosePark(toBox(st), spec, {
-          rects, circles, roads: scene.roads, runways: scene.runways, bounds: scene.bounds,
-          occupied: [...aircraftRef.current.values()].map(o => ({ pos: o.park, r: o.radius }))
+          rects, circles, roads: scene.roads, runways: scene.runways, bounds: scene.bounds, occupied
         }, runwayHint({ x: st.x, y: st.y }, scene.runways));
-        const plan = buildFlightPlan({ roads: scene.roads, runways: scene.runways }, { x: st.x, y: st.y }, choice.pos, choice.heading);
+        return { pos: choice.pos, heading: choice.heading, radius: choice.radius, plan: buildFlightPlan({ roads: scene.roads, runways: scene.runways }, { x: st.x, y: st.y }, choice.pos, choice.heading) };
+      };
+
+      // --- поток рейсов: живёт сам по себе, вызовы его не запускают ---
+      if (showAircraft && scene.runways.length > 0) {
+        let tr = trafficRef.current;
+        if (!tr || tr.scene !== scene) {
+          const slotFor = (standId: string): StandSlot | null => {
+            const st = scene.stands.find(x => x.id === standId);
+            if (!st) return null;
+            const c = computePark(st, []);
+            return { id: standId, type: st.aircraftType, plan: c.plan, park: c.pos, heading: c.heading };
+          };
+          tr = {
+            scene, lastMs: nowMs,
+            sim: new AirTraffic(scene.stands.map(x => x.id), slotFor, {
+              upm: scene.marked ? SVO_UNITS_PER_M : Math.max(0.25, 0.78 * scene.k),
+              maxFlights: scene.marked ? 16 : Math.max(4, Math.min(9, Math.round(scene.stands.length * 0.6))),
+              seedParked: scene.marked ? 10 : Math.max(2, Math.round(scene.stands.length * 0.25))
+            })
+          };
+          trafficRef.current = tr;
+        }
+        const dtTraffic = Math.min(0.1, Math.max(0, (nowMs - tr.lastMs) / 1000));
+        tr.lastMs = nowMs;
+        if (!reduce) tr.sim.step(dtTraffic * TRAFFIC_TIME_SCALE, id => active.has(id) || aircraftRef.current.has(id));
+      } else trafficRef.current = null;
+
+      const spawn = (standId: string, task: OtoTask, arriving: boolean) => {
+        if (!showAircraft) return;
+        const st = scene.stands.find(x => x.id === standId);
+        if (!st) return;
+        // Настоящий аэродром: вместо борта стоянку с вызовом отмечает яркий кружок (drawMarkedStands)
+        if (scene.marked && st.heading !== undefined) return;
+        const choice = computePark(st, [...aircraftRef.current.values()].map(o => ({ pos: o.park, r: o.radius })));
+        const plan = choice.plan;
         aircraftRef.current.set(standId, {
           phase: arriving ? 'ARRIVING' : 'PARKED', start: nowMs, plan, park: choice.pos,
           heading: choice.heading, radius: choice.radius, aog: task.priority === 'AOG', arrived: arriving
@@ -564,8 +603,10 @@ export function useCanvasEngine({
       };
       for (const [standId, task] of active) {
         const ac = aircraftRef.current.get(standId);
-        if (!ac) spawn(standId, task, animate && freshIds.includes(task.id));   // уже стоящие при открытии — сразу на месте
-        else if (task.priority === 'AOG') ac.aog = true;
+        // Если на стоянке уже стоит борт потока, обслуживают его: второй самолёт не рисуем
+        if (!ac) {
+          if (!trafficRef.current?.sim.occupies(standId)) spawn(standId, task, animate && freshIds.includes(task.id));   // уже стоящие при открытии — сразу на месте
+        } else if (task.priority === 'AOG') ac.aog = true;
       }
       for (const [standId, ac] of aircraftRef.current) {
         if (ac.phase === 'ARRIVING' && nowMs - ac.start >= arrivalDuration(ac.plan)) { ac.phase = 'PARKED'; ac.start = nowMs; }
@@ -1168,6 +1209,56 @@ export function useCanvasEngine({
       }
     };
 
+    /** Борта потока рейсов: тот же силуэт, что у самолётов с вызовами, но без цвета приоритета */
+    const drawTrafficLayer = (layer: 'ground' | 'air') => {
+      const sim = trafficRef.current?.sim;
+      if (!sim) return;
+      const k = scene.marked ? SVO_UNITS_PER_M : Math.max(0.25, 0.78 * scene.k);
+      const u = scene.marked ? 0.3 : 1;
+      for (const f of sim.flights) {
+        if (f.phase === 'GONE') continue;
+        const spec = aircraftSpec(f.type, k);
+        const airborne = f.scale > 1.04;
+        if ((layer === 'air') !== airborne) continue;
+        if (!inView(f.x, f.y, spec.span * f.scale + 20)) continue;
+        const tiny = spec.length * f.scale * zs < 22;
+        const moving = f.phase !== 'PARKED';
+        const lift = f.scale - 1;
+        ctx.save();
+        // дым шин в первые секунды пробега
+        if (f.phase === 'ROLL' && f.alpha === 1) {
+          ctx.globalAlpha = 0.35;
+          ctx.fillStyle = theme === 'dark' ? '#cbd5e1' : '#64748b';
+          for (let i = 0; i < 4; i++) {
+            ctx.beginPath();
+            ctx.arc(f.x - Math.cos(f.heading) * (3 + i * 5) * u, f.y - Math.sin(f.heading) * (3 + i * 5) * u, (1.6 + i * 0.9) * u, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        ctx.globalAlpha = 1;
+        if (lift > 0.02) drawAircraft(ctx, spec, f.x + (5 + lift * 14) * u, f.y + (7 + lift * 18) * u, f.heading, 1 + lift * 0.25, { fill: '#000000', stroke: '#000000', alpha: 0.28 * f.alpha / (1 + lift), lineScale: u, plain: true });
+        // идущий борт слегка подсвечен: на общем плане его видно среди стоящих
+        if (moving && !airborne) {
+          ctx.globalAlpha = 0.2 * f.alpha;
+          ctx.fillStyle = theme === 'dark' ? '#7dd3fc' : '#0284c7';
+          ctx.beginPath();
+          ctx.arc(f.x, f.y, spec.span * 0.62, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+        }
+        drawAircraft(ctx, spec, f.x, f.y, f.heading, f.scale, {
+          fill: theme === 'dark' ? '#eef2f8' : '#ffffff',
+          stroke: theme === 'dark' ? '#6b7c92' : '#334155',
+          livery: '#1e3a8a',
+          alpha: f.alpha,
+          lightsT: tiny ? undefined : now + f.id * 211,
+          lineScale: u,
+          plain: tiny
+        });
+        ctx.restore();
+      }
+    };
+
     const realNow = Date.now();
     // Вызовы по стоянкам — один проход за кадр, а не перебор всех вызовов для каждой стоянки.
     // Вызов в очереди тоже виден на карте (жёлтым), но назначенный важнее; среди равных — AOG.
@@ -1321,10 +1412,12 @@ export function useCanvasEngine({
       drawMarkedStands('ground');
       // --- Самолёты на земле: на своих местах, поверх разметки ---
       drawAircraftLayer('ground');
+      drawTrafficLayer('ground');
       drawMarkedStands('labels');
     } else {
     // --- Самолёты на земле: под плашками стоянок ---
     drawAircraftLayer('ground');
+    drawTrafficLayer('ground');
 
     // --- Стоянки ---
     for (const s of scene.stands) {
@@ -1419,6 +1512,7 @@ export function useCanvasEngine({
     }
 
     // --- Самолёты в воздухе: поверх плашек ---
+    drawTrafficLayer('air');
     drawAircraftLayer('air');
 
     // --- Шаттлы ЗИП: квадратный маркер, у везущего деталь — остаток пути ---
