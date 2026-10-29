@@ -23,6 +23,7 @@
 import type { AirportConnection, AirportElement } from '../types/index';
 import { validateAirfield, type AirfieldLayout, type AirfieldReport } from './airfieldLayout';
 import { buildAirportModel, type AirportModel, type OverpassGeomResponse } from './airportBuilder';
+import { loadLocalAirport, type LocalFetch } from './airportCatalog';
 
 /** Публичные зеркала Overpass: основное регулярно отвечает 429/обрывает соединение */
 export const OVERPASS_MIRRORS = [
@@ -565,6 +566,21 @@ export function resolveAirportCode(input: string): AirportCode | null {
   return null;
 }
 
+/** Снимок аэропорта по коду ИКАО для каталога: тот же запрос и проверки, что у импорта, но без построения схемы */
+export async function fetchAirportSnapshot(icao: string, opts: FetchOptions = {}): Promise<OverpassGeomResponse> {
+  const code: AirportCode = { tag: 'icao', code: icao, note: icao };
+  const response = await postOverpass<OverpassGeomResponse>(buildAirportGeomQuery(code), `Аэропорт ${icao} не найден в OpenStreetMap.`, opts);
+  if (!response.elements.some(e => e.tags?.aeroway && e.tags.aeroway !== 'aerodrome')) {
+    throw new OsmImportError('NOT_FOUND', `У аэропорта ${icao} в OpenStreetMap не размечены рулёжки и стоянки.`);
+  }
+  return response;
+}
+
+/** Список аэродромов России с кодом ИКАО для каталога */
+export async function fetchRussiaAerodromes(query: string, opts: FetchOptions = {}): Promise<{ elements: unknown[] }> {
+  return postOverpass<{ elements: unknown[] }>(query, 'Список аэродромов не получен.', opts);
+}
+
 /** Запрос как у сборки Шереметьево: всё по аэродрому с геометрией (`out geom`) */
 export function buildAirportGeomQuery(c: AirportCode): string {
   return [
@@ -579,9 +595,16 @@ export function buildAirportGeomQuery(c: AirportCode): string {
 }
 
 /** Загрузить аэропорт по коду или названию и построить модель с оформлением и отчётом */
-export async function importAirport(input: string, opts: FetchOptions = {}): Promise<AirportModel> {
+export async function importAirport(input: string, opts: FetchOptions & { localFetch?: LocalFetch } = {}): Promise<AirportModel> {
   const code = resolveAirportCode(input);
   if (!code) throw new OsmImportError('BAD_ICAO', 'Введите код ИКАО (UUWW), ИАТА (VKO) или название аэропорта (Внуково).');
+  // Сначала каталог, выкачанный заранее вместе с сайтом: без сети и без нагрузки на Overpass
+  const local = code.tag === 'icao' ? await loadLocalAirport(code.code, opts.localFetch) : null;
+  if (local && local.elements.some(e => e.tags?.aeroway && e.tags.aeroway !== 'aerodrome')) {
+    try {
+      return buildAirportModel(local, code.code);
+    } catch { /* снимок негодный — идём в сеть */ }
+  }
   const response = await postOverpass<OverpassGeomResponse>(buildAirportGeomQuery(code), `Аэропорт ${code.code} не найден в OpenStreetMap.`, opts);
   if (!response.elements.some(e => e.tags?.aeroway && e.tags.aeroway !== 'aerodrome')) {
     throw new OsmImportError('NOT_FOUND', `Аэропорт ${code.code} не найден в OpenStreetMap или на нём не размечены рулёжки и стоянки.`);

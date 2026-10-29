@@ -68,3 +68,7 @@ dist-apk/
 .lineops-run/
 dist-proxy/
 scripts/apk/endpoints.local.json
+
+# Каталог аэропортов России из OSM (npm run airports:fetch; в образе собирается при сборке)
+public/airports/
+scripts/airports/build/

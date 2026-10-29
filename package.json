@@ -18,7 +18,8 @@
     "build:proxy": "vite build --config vite.proxy.config.ts",
     "build:offline": "node scripts/offline/build-offline.mjs",
     "build:apk": "node scripts/apk/build-apk.mjs",
-    "docs:openapi": "node server/tools/write-openapi.mjs"
+    "docs:openapi": "node server/tools/write-openapi.mjs",
+    "airports:fetch": "vite build --config vite.airports.config.ts && node scripts/airports/build/fetch.mjs"
   },
   "dependencies": {
     "@noble/ciphers": "^2.4.0",
