@@ -23,6 +23,7 @@ import { AlgorithmBenchmarkResult } from '../services/algorithmBenchmark';
 import type { Courier } from '../services/partsLogistics';
 import { runControlTestSuite, ControlTestReport } from '../services/controlTests';
 import type { DispatchStat } from '../types/index';
+import { setClockOrigin } from '../utils/time';
 
 export type { DispatchStat };
 
@@ -53,6 +54,8 @@ export function useSimulationEngine(
 
   const [localState, setLocalState] = useState<EngineState>(() => engine.getState());
   const state = remote ? remote.state : localState;
+  // Часы на экране показывают время суток: смена стартует не в 00:00
+  setClockOrigin(state.shiftStartHour);
 
   const workersRef = useRef<Worker[]>(state.workers);
   const tasksRef = useRef<OtoTask[]>(state.tasks);

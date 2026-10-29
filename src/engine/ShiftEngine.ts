@@ -679,7 +679,7 @@ export class ShiftEngine {
         courierId: b.c.id, courierLabel: b.c.label,
         partEtaMin: b.partEta, crewEtaMin: Math.round(Math.max(direct.etaMinutes, othersMax) * 10) / 10,
         readyEtaMin: ready, alternativeEtaMin: was, delivered: false, plannedAtSimSec: this.simClockSec, replanned: true,
-        explanation: `Перепланировано в ${formatSimClock(this.simClockSec)}: освободился ${b.c.label}. «${plan.partName}» он привезёт со склада ЗИП ${storeLabel} через ${b.partEta} мин, ` +
+        explanation: `Перепланировано в ${formatSimClock(this.simClockSec, this.shiftStartHour)}: освободился ${b.c.label}. «${plan.partName}» он привезёт со склада ЗИП ${storeLabel} через ${b.partEta} мин, ` +
           `${carrier.name} идёт к борту напрямую. Готовность ${ready} мин вместо ${was}.`
       };
       this.workers = this.workers.map(w => w.id === carrier.id
@@ -1450,7 +1450,7 @@ export class ShiftEngine {
       if (!doneTask) return;
       this.standCooldowns.set(doneTask.standId, completedAtSim);
       const durMin = doneTask.startedAtSimSec != null ? ((completedAtSim - doneTask.startedAtSimSec) / 60).toFixed(1) : null;
-      this.toast(`ТО завершено на стоянке ${doneTask.standLabel} (${formatSimClock(completedAtSim)}). ${durMin ? `Цикл задачи: ${durMin} мин. ` : ''}Инженеры освобождены.`);
+      this.toast(`ТО завершено на стоянке ${doneTask.standLabel} (${formatSimClock(completedAtSim, this.shiftStartHour)}). ${durMin ? `Цикл задачи: ${durMin} мин. ` : ''}Инженеры освобождены.`);
       this.roi = {
         completedCount: this.roi.completedCount + 1,
         systemEtaSumMinutes: this.roi.systemEtaSumMinutes + (doneTask.maxEtaMinutes || 0),

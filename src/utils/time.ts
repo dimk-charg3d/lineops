@@ -9,13 +9,23 @@
  */
 
 /**
- * Форматирует секунды виртуальных часов симуляции в вид HH:MM:SS.
- * 
- * @param sec Время в секундах
- * @returns Строка в формате HH:MM:SS (например, "02:15:40")
+ * Час суток, с которого идёт отсчёт часов на экране. Смена стартует не в 00:00,
+ * а в заданный час (по умолчанию 06:00), поэтому интерфейс прибавляет его ко
+ * времени симуляции. Движок передаёт свой час явно, сервер держит несколько смен.
  */
-export const formatSimClock = (sec: number): string => {
-  const total = Math.max(0, Math.floor(sec));
+let displayOriginHour = 0;
+export const setClockOrigin = (hour: number): void => { displayOriginHour = Number.isFinite(hour) ? hour : 0; };
+
+/**
+ * Форматирует секунды виртуальных часов симуляции в вид HH:MM:SS.
+ *
+ * @param sec Время в секундах от старта смены
+ * @param originHour Час суток старта смены; по умолчанию — заданный setClockOrigin
+ * @returns Строка в формате HH:MM:SS (например, "08:15:40")
+ */
+export const formatSimClock = (sec: number, originHour: number = displayOriginHour): string => {
+  const DAY = 24 * 3600;
+  const total = (Math.floor(Math.max(0, sec) + originHour * 3600) % DAY + DAY) % DAY;
   const h = Math.floor(total / 3600);
   const m = Math.floor((total % 3600) / 60);
   const s = total % 60;
