@@ -484,26 +484,16 @@ describe('отказы команд: код и текст', () => {
 });
 
 describe('конфигурация nginx стенда', () => {
-  it('заголовок Bearer снимает пароль сайта только с адресов, которые сервер не отдаёт без токена', async () => {
+  it('сайт открыт без пароля nginx: вход, создание смены и регистрация ограничены по частоте, метрики — только с самой машины', async () => {
     const { readFileSync } = await import('node:fs');
     const conf = readFileSync(new URL('../deploy/nginx-lineops.conf', import.meta.url), 'utf8');
-    // Прежняя схема снимала пароль со всего сайта по одному заголовку
-    expect(conf).not.toMatch(/if \(\$http_authorization ~\* "\^Bearer "\) \{ set \$lineops_auth off; \}/);
-    const m = conf.match(/\$uri ~ "\^\/lineops\/api\/\(([^)]+)\)\$"/);
-    expect(m, 'в конфиге нет списка адресов с токеном').toBeTruthy();
-    const open = m[1].split('|').map(p => `/api/${p}`);
-    // Каждый пропущенный адрес действительно закрыт токеном на сервере (в таблице маршрутов)
-    const { createApp } = await import('./app.mjs');
-    const app = createApp({ store: openStore(), engineerPin: '1', secret: 's', createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s) });
-    const guarded = new Set(app.routes.filter(r => r.auth).map(r => r.path));
-    for (const p of open) expect(guarded.has(p), p).toBe(true);
-    // Вход и создание смены ограничены по частоте на nginx, статика и опрос журнала нет
+    // Вход и регистрация — на сервере LineOps; пароля nginx (basic auth) нет, иначе телефоны и регистрация упираются в 401
+    expect(conf).not.toMatch(/^\s*auth_basic\b/m);
     const limits = readFileSync(new URL('../deploy/nginx-lineops-limits.conf', import.meta.url), 'utf8');
-    expect(limits).toMatch(/\(login\|rooms\)/);
+    expect(limits).toMatch(/\(login\|rooms\|register\)/);
     expect(conf).toMatch(/limit_req zone=lineops_gate/);
-    // И наоборот: вход, создание смены, список сотрудников и метрики пароль сайта не теряют
-    for (const p of ['/api/login', '/api/rooms', '/api/workers', '/api/metrics']) expect(open.includes(p), p).toBe(false);
-    await app.close();
+    // Метрики Prometheus наружу не отдаются
+    expect(conf).toMatch(/location = \/lineops\/api\/metrics \{[^}]*deny all;/s);
   });
 });
 
