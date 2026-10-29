@@ -484,11 +484,17 @@ describe('отказы команд: код и текст', () => {
 });
 
 describe('конфигурация nginx стенда', () => {
-  it('сайт открыт без пароля nginx: вход, создание смены и регистрация ограничены по частоте, метрики — только с самой машины', async () => {
+  it('пароль nginx только на страницах: API, сокет и APK открыты, вход и регистрация ограничены по частоте, метрики — только с самой машины', async () => {
     const { readFileSync } = await import('node:fs');
     const conf = readFileSync(new URL('../deploy/nginx-lineops.conf', import.meta.url), 'utf8');
-    // Вход и регистрация — на сервере LineOps; пароля nginx (basic auth) нет, иначе телефоны и регистрация упираются в 401
-    expect(conf).not.toMatch(/^\s*auth_basic\b/m);
+    const block = re => conf.match(re)?.[0] ?? '';
+    // Страницы закрыты от посторонних, а приложение инженера и регистрация ходят в API без 401
+    expect(block(/^location \/lineops\/ \{[^}]*\}/ms)).toMatch(/^\s*auth_basic "/m);
+    for (const re of [/location \/lineops\/api\/ \{[^}]*\}/s, /location = \/lineops\/ws \{[^}]*\}/s, /location = \/lineops\/LineOps\.apk \{[^}]*\}/s]) {
+      expect(block(re)).not.toBe('');
+      expect(block(re)).not.toMatch(/^\s*auth_basic\b/m);
+    }
+    expect(block(/location \/lineops\/api\/ \{[^}]*\}/s)).toMatch(/limit_req zone=lineops_gate/);
     const limits = readFileSync(new URL('../deploy/nginx-lineops-limits.conf', import.meta.url), 'utf8');
     expect(limits).toMatch(/\(login\|rooms\|register\)/);
     expect(conf).toMatch(/limit_req zone=lineops_gate/);
