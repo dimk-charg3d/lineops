@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { computeStandHeat, heatWeights, sizeFactor, heatColor } from '../standHeat';
+import { callCounts, computeStandHeat, heatWeights, sizeFactor, heatColor } from '../standHeat';
 import type { Stand } from '../../types';
 import { SVO_STANDS } from '../../constants';
 
@@ -74,5 +74,32 @@ describe('люди расставляются по жару', () => {
     const workers = spawnAirfieldShift({ b1Count: 12, b2Count: 6, catACount: 6, vehiclesCount: 4, customElements: elements, customConnections: [], isCustomMode: true });
     const at = (id: string) => workers.filter(w => w.baseId === id).length;
     expect(at('PTO_2')).toBeGreaterThan(at('PTO_1'));
+  });
+});
+
+describe('тепловая карта по настоящим вызовам', () => {
+  const row = Array.from({ length: 6 }, (_, i) => st(`R${i}`, 30 + i * 1.2, 40));
+  const far = st('FAR', 85, 85);
+
+  it('частые вызовы на дальней стоянке делают её самой горячей, хотя модель считала её холодной', () => {
+    const model = computeStandHeat([...row, far]);
+    expect(model.byStand.FAR).toBeLessThan(model.byStand.R3);
+    const real = computeStandHeat([...row, far], [], 0, 0, { FAR: 40 });
+    expect(real.byStand.FAR).toBe(1);
+    expect(real.byStand.FAR).toBeGreaterThan(real.byStand.R3);
+    expect(real.observedCalls).toBe(40);
+    expect(real.observedWeight).toBeGreaterThan(0.75);
+  });
+
+  it('мало вызовов — модель ещё весит много; вызовы на неизвестных стоянках не считаются', () => {
+    const few = computeStandHeat([...row, far], [], 0, 0, { FAR: 1, NOPE: 50 });
+    expect(few.observedCalls).toBe(1);
+    expect(few.observedWeight).toBeLessThan(0.1);
+  });
+
+  it('счёт вызовов: AOG весит вдвое, ложные вызовы не считаются', () => {
+    expect(callCounts([
+      { standId: 'A' }, { standId: 'A', priority: 'AOG' }, { standId: 'B', cancelReason: 'ложный вызов' }, { standId: 'B', cancelReason: 'борт переставили' }
+    ])).toEqual({ A: 3, B: 1 });
   });
 });

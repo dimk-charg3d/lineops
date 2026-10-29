@@ -11,6 +11,11 @@
  *     одиночная удалённая стоянка — реже (ядро Гаусса по соседям с учётом размера);
  *   - близость к полосе: короткая рулёжка — больше оборотов за смену.
  *
+ * Когда в смене есть настоящие вызовы, жар строится по ним: сколько вызовов было на
+ * стоянке и рядом (AOG весит вдвое), сглаженно тем же ядром. Модель остаётся
+ * начальным приближением и уступает данным по мере того, как вызовов становится больше:
+ * при 10 вызовах — поровну, при 50 — данные весят больше 80 %.
+ *
  * По жару расставляются люди: базы получают сотрудников пропорционально жару
  * зоны, а не числу стоянок, посты дежурства смещаются к горячим стоянкам,
  * генератор потока вызовов чаще выбирает горячие стоянки, а расстановка по
@@ -28,6 +33,9 @@ export const MPU_Y = 28;
 export interface HeatRunway { a: { x: number; y: number }; b: { x: number; y: number } }
 
 export interface StandHeat {
+  /** Сколько настоящих вызовов учтено (0 — только модель) и их доля в жаре */
+  observedCalls: number;
+  observedWeight: number;
   /** Жар стоянки, 0..1; у самой «горячей» — 1 */
   byStand: Record<string, number>;
   /** Поле жара для карты: ячейки cols × rows по кадру 0..100 %, значения 0..1 */
@@ -65,7 +73,20 @@ function bandwidth(stands: Stand[]): number {
   return Math.max(120, Math.min(600, nn[Math.floor(nn.length / 2)] * 3));
 }
 
-export function computeStandHeat(stands: Stand[], runways: HeatRunway[] = [], gridCols = 64, gridRows = 45): StandHeat {
+/** Вызовы по стоянкам для жара: AOG весит вдвое; отменённые как ложные не считаются */
+export function callCounts(tasks: Array<{ standId: string; priority?: string; cancelReason?: string }>): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const t of tasks) {
+    if (t.cancelReason && /ложн|ошибк/i.test(t.cancelReason)) continue;
+    out[t.standId] = (out[t.standId] ?? 0) + (t.priority === 'AOG' ? 2 : 1);
+  }
+  return out;
+}
+
+/** Сколько вызовов нужно, чтобы данные весили столько же, сколько модель */
+const OBSERVED_HALF = 10;
+
+export function computeStandHeat(stands: Stand[], runways: HeatRunway[] = [], gridCols = 64, gridRows = 45, observed: Record<string, number> = {}): StandHeat {
   const h = bandwidth(stands);
   const k = 1 / (2 * h * h);
   const dens = stands.map(s => {
@@ -84,8 +105,29 @@ export function computeStandHeat(stands: Stand[], runways: HeatRunway[] = [], gr
     return sizeFactor(s.aircraftType) * (0.45 + 0.55 * dens[i] / maxDens) * runwayFactor;
   });
   const maxRaw = Math.max(...raw, 1e-9);
+  const model = raw.map(r => r / maxRaw);
+  // Настоящие вызовы: сглаживаются тем же ядром (вызов на стоянке греет и соседей) и смешиваются с моделью
+  const ids = new Set(stands.map(s => s.id));
+  const observedCalls = Object.entries(observed).reduce((a, [id, n]) => a + (ids.has(id) ? n : 0), 0);
+  const observedWeight = observedCalls / (observedCalls + OBSERVED_HALF);
+  let mixed = model;
+  if (observedCalls > 0) {
+    const seen = stands.map(s => {
+      let sum = 0;
+      for (const o of stands) {
+        const n = observed[o.id];
+        if (!n) continue;
+        const d = metres(s, o);
+        if (d < 3 * h) sum += n * Math.exp(-d * d * k);
+      }
+      return sum;
+    });
+    const maxSeen = Math.max(...seen, 1e-9);
+    mixed = model.map((m, i) => (1 - observedWeight) * m + observedWeight * (seen[i] / maxSeen));
+  }
+  const maxMixed = Math.max(...mixed, 1e-9);
   const byStand: Record<string, number> = {};
-  stands.forEach((s, i) => { byStand[s.id] = raw[i] / maxRaw; });
+  stands.forEach((s, i) => { byStand[s.id] = mixed[i] / maxMixed; });
 
   // поле для карты: те же стоянки, то же ядро, значения нормируются по максимуму
   const cells = new Float32Array(Math.max(0, gridCols * gridRows));
@@ -104,7 +146,7 @@ export function computeStandHeat(stands: Stand[], runways: HeatRunway[] = [], gr
     }
   }
   for (let i = 0; i < cells.length; i++) cells[i] /= top;
-  return { byStand, field: { cols: gridCols, rows: gridRows, cells }, bandwidthM: h };
+  return { observedCalls, observedWeight, byStand, field: { cols: gridCols, rows: gridRows, cells }, bandwidthM: h };
 }
 
 /** Вес стоянки для оптимизаторов: самая холодная ≈ 0.6, самая горячая — 2 */

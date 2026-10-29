@@ -52,7 +52,7 @@ import { canServe } from '../core/qualification';
 import { computeDispatchPlan, pathSpeedFor, candidateKey } from '../core/dispatcher';
 import { runAlgorithmBenchmark, AlgorithmBenchmarkResult } from '../services/algorithmBenchmark';
 import { formatSimClock } from '../utils/time';
-import { computeStandHeat, heatWeight } from '../services/standHeat';
+import { callCounts, computeStandHeat, heatWeight } from '../services/standHeat';
 import { canMoveWorker } from '../utils/workerStatus';
 import { WEATHER_PROFILES } from '../core/weather';
 import { SVO_STAND_GROUPS } from '../constants';
@@ -1380,11 +1380,12 @@ export class ShiftEngine {
     }
   }
 
-  private heatCache: { stands: Stand[]; heat: Record<string, number> } | null = null;
-  /** Жар стоянок текущего аэродрома; считается один раз на набор стоянок */
+  private heatCache: { stands: Stand[]; calls: number; heat: Record<string, number> } | null = null;
+  /** Жар стоянок текущего аэродрома: модель плюс настоящие вызовы смены; пересчёт — когда вызовов стало больше */
   private standHeat(): Record<string, number> {
-    if (!this.heatCache || this.heatCache.stands !== this.activeStands) {
-      this.heatCache = { stands: this.activeStands, heat: computeStandHeat(this.activeStands, [], 0, 0).byStand };
+    const calls = this.allHistoricalTasks.length;
+    if (!this.heatCache || this.heatCache.stands !== this.activeStands || this.heatCache.calls !== calls) {
+      this.heatCache = { stands: this.activeStands, calls, heat: computeStandHeat(this.activeStands, [], 0, 0, callCounts(this.allHistoricalTasks)).byStand };
     }
     return this.heatCache.heat;
   }
