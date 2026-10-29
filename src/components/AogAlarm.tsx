@@ -21,6 +21,17 @@ export function isAogAlarm(n: Pick<CrewNotification, 'status' | 'priority'> | un
   return !!n && n.status === 'SENT' && n.priority === 'AOG';
 }
 
+/** Ключ пометки «вызов стал AOG»: по нему тревога снимается кнопкой «Понял» и не звучит снова */
+export const aogNoticeKey = (n: Pick<CrewNotification, 'id' | 'aogRaisedAtSimSec'>) => `${n.id}@${n.aogRaisedAtSimSec}`;
+
+/** Принятый вызов стал AOG по объявлению другого — тревога, пока инженер не нажал «Понял» */
+export function isAogRaisedNotice(
+  n: Pick<CrewNotification, 'id' | 'status' | 'priority' | 'aogRaisedAtSimSec'> | undefined | null,
+  acknowledged: ReadonlySet<string>
+): boolean {
+  return !!n && n.status === 'ACCEPTED' && n.priority === 'AOG' && n.aogRaisedAtSimSec != null && !acknowledged.has(aogNoticeKey(n));
+}
+
 /** Сколько сим-секунд осталось до передачи вызова другому (не меньше нуля) */
 export function aogSecondsLeft(n: Pick<CrewNotification, 'sentAtSimSec'>, simClockSec: number): number {
   return Math.max(0, Math.ceil(AOG_REPLY_TIMEOUT_SEC - (simClockSec - n.sentAtSimSec)));
@@ -133,3 +144,32 @@ export const AogAlarm: React.FC<Props> = ({ notification: n, simClockSec, positi
     </div>
   );
 };
+
+const ACKS_KEY = 'lineops.aogAcks';
+
+/** Какие пометки «стал AOG» инженер уже подтвердил: помнится на устройстве, чтобы тревога не возвращалась */
+export function useAogNoticeAcks() {
+  const [acks, setAcks] = useState<ReadonlySet<string>>(() => {
+    try { return new Set(JSON.parse(localStorage.getItem(ACKS_KEY) || '[]') as string[]); } catch { return new Set(); }
+  });
+  const ack = useCallback((key: string) => {
+    setAcks(prev => {
+      const next = new Set(prev).add(key);
+      try { localStorage.setItem(ACKS_KEY, JSON.stringify([...next].slice(-50))); } catch { /* без хранилища */ }
+      return next;
+    });
+  }, []);
+  return { acks, ack };
+}
+
+/** Баннер у инженера: его принятый вызов стал AOG по объявлению другого. Тревога звучит, пока не нажато «Понял» */
+export const AogRaisedBanner: React.FC<{ notification: CrewNotification; onAck: () => void }> = ({ notification, onAck }) => (
+  <div className="mx-3 mt-3 rounded-xl p-3 space-y-2" role="alert" style={{ background: 'var(--danger-soft)', border: '2px solid var(--danger)' }}>
+    <div className="text-[14px] font-bold" style={{ color: 'var(--danger)' }}>AOG · стоянка {notification.standLabel.replace(/^Стоянка\s*/i, '')}</div>
+    <div className="text-[12.5px] leading-snug" style={{ color: 'var(--text-2)' }}>
+      Ваш вызов стал AOG: борт не может вылететь. Объявил {notification.aogRaisedBy ?? 'диспетчер'}.
+    </div>
+    <button className="ui-btn ui-btn-danger w-full" onClick={onAck}>Понял</button>
+  </div>
+);
+

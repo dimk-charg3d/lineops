@@ -1585,6 +1585,8 @@ export class ShiftEngine {
   private setTaskPriority(taskId: string, priority: TaskPriority, by: PriorityActor, workerId?: string) {
     const task = this.tasks.find(t => t.id === taskId);
     if (!task || task.status === 'COMPLETED' || task.priority === priority) return;
+    // Инженер меняет приоритет только на вызове, который принял
+    if (by === 'ENGINEER' && !this.notifications.some(n => n.taskId === taskId && n.workerId === workerId && n.status === 'ACCEPTED')) return;
     const now = this.simClockSec;
     const worker = workerId ? this.workers.find(w => w.id === workerId) : undefined;
     const from = task.priority;
@@ -1597,10 +1599,14 @@ export class ShiftEngine {
       basePriority: raised ? t.priority : undefined,
       priorityLog: [...(t.priorityLog ?? []), change]
     } : t);
-    this.notifications = this.notifications.map(n =>
-      n.taskId === taskId && (n.status === 'SENT' || n.status === 'ACCEPTED')
-        ? { ...n, priority, ...(raised && n.status === 'SENT' ? { sentAtSimSec: now } : {}) }
-        : n);
+    const raisedBy = by === 'ENGINEER' ? (worker?.name ?? 'инженер') : 'диспетчер';
+    this.notifications = this.notifications.map(n => {
+      if (n.taskId !== taskId || (n.status !== 'SENT' && n.status !== 'ACCEPTED')) return n;
+      if (!raised) return { ...n, priority, aogRaisedAtSimSec: undefined, aogRaisedBy: undefined };
+      // Принявшим вызов — пометка «стал AOG» (по ней звучит тревога); объявившему инженеру — нет
+      const notice = n.status === 'ACCEPTED' && n.workerId !== workerId ? { aogRaisedAtSimSec: now, aogRaisedBy: raisedBy } : {};
+      return { ...n, priority, ...(n.status === 'SENT' ? { sentAtSimSec: now } : {}), ...notice };
+    });
 
     const stand = task.standLabel.replace(/^Стоянка\s*/i, '');
     const who = by === 'ENGINEER' ? `инженер${worker ? ` ${worker.name}` : ''}` : 'диспетчер';
