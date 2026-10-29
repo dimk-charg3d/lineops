@@ -125,10 +125,28 @@ export const openapiSpec = {
         responses: { 200: ok({ type: 'array', items: ref('WorkerBrief') }), 404: err('Смены нет', ['room_closed']), 429: err('Предел запросов с адреса', ['too_many_requests']) }
       }
     },
+    '/api/register': {
+      post: {
+        tags: ['Вход'], summary: 'Регистрация: своя учётная запись диспетчера',
+        description: 'Новый пользователь сразу входит в новую смену. Его смены и архив видны только ему (и начальнику смены); подключиться к чужой идущей смене можно по её коду. Выключается `LINEOPS_REGISTRATION=0`. Логин: 3–32 знака, латиница в нижнем регистре, цифры, `.`, `-`, `_`; пароль не короче 8 знаков. С одного адреса — не больше 10 регистраций в час.',
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['login', 'password'], properties: { login: { type: 'string', example: 'ivanov' }, password: { type: 'string', minLength: 8 } } } } }
+        },
+        responses: {
+          200: ok(ref('Session')),
+          400: err('Неподходящий логин или пароль', ['bad_login', 'weak_password', 'bad_json']),
+          403: err('Регистрация выключена', ['registration_closed']),
+          409: err('Логин занят', ['login_taken']),
+          429: err('Предел попыток или регистраций с адреса', ['too_many_attempts', 'too_many_registrations', 'too_many_rooms']),
+          503: err('Нет мест для смены', ['no_free_rooms'])
+        }
+      }
+    },
     '/api/login': {
       post: {
         tags: ['Вход'], summary: 'Вход: диспетчер, начальник смены или инженер',
-        description: 'Диспетчер и начальник смены — учётная запись (`dispatcher`, `chief`); без `room` открывается новая смена. Инженер — ID сотрудника смены вида `K7Q2-B1-07` и PIN. Неизвестный логин отвечает так же долго, как неверный пароль.',
+        description: 'Диспетчер и начальник смены — учётная запись (`dispatcher`, `chief` или зарегистрированная через `/api/register`); без `room` открывается новая смена (у зарегистрированного — своя). Инженер — ID сотрудника смены вида `K7Q2-B1-07` и PIN. Неизвестный логин отвечает так же долго, как неверный пароль.',
         requestBody: {
           required: true,
           content: { 'application/json': { schema: { type: 'object', required: ['login'], properties: { login: { type: 'string', maxLength: 64, example: 'K7Q2-B1-07' }, password: { type: 'string' }, room: { type: 'string', example: 'K7Q2' } } } } }

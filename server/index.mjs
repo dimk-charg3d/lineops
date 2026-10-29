@@ -5,6 +5,7 @@
  *   LINEOPS_DB                файл SQLite (./data/lineops.db)
  *   LINEOPS_ENGINEER_PIN      PIN смены для входа инженеров
  *   LINEOPS_DISPATCHER_PASSWORD, LINEOPS_CHIEF_PASSWORD   пароли учётных записей
+ *   LINEOPS_REGISTRATION      0 — выключить регистрацию своих учётных записей (по умолчанию включена)
  *   LINEOPS_OPEN_STAND        1 — тестовый стенд: диспетчерская входит без пароля и сайт
  *                             сразу показывает смену сервера (по умолчанию: да, кроме production)
  *   LINEOPS_TELEGRAM_TOKEN    токен бота Telegram (@BotFather); без него бот не запускается
@@ -115,6 +116,8 @@ const app = createApp({
   store,
   engineerPin: pin,
   openStand,
+  // Регистрация своих учётных записей диспетчера; LINEOPS_REGISTRATION=0 — выключить (закрытый стенд)
+  registration: process.env.LINEOPS_REGISTRATION !== '0',
   createEngine: () => new ShiftEngine(),
   restoreEngine: snap => ShiftEngine.restore(snap),
   parseMetar: parseMetarWeather,

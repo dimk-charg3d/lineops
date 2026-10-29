@@ -10,7 +10,7 @@
  * После ручного выхода сама не входит, пока вкладка открыта.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { LoginResult, RoomResult, ServerHealth, Session, closeRoom, createRoom, loadLastRoom, loadResumePreference, loadSession, login as apiLogin, logoutRemote, probeServer, saveLastRoom, saveResumePreference, saveSession } from '../services/serverLink';
+import { LoginResult, RoomResult, ServerHealth, Session, closeRoom, createRoom, loadLastRoom, loadResumePreference, loadSession, login as apiLogin, register as apiRegister, logoutRemote, probeServer, saveLastRoom, saveResumePreference, saveSession } from '../services/serverLink';
 
 export interface ServerAuth {
   /** Сервер на связи; null — проверка ещё идёт */
@@ -18,6 +18,8 @@ export interface ServerAuth {
   health: ServerHealth | null;
   session: Session | null;
   login: (login: string, password: string) => Promise<LoginResult>;
+  /** Регистрация своей учётной записи: сразу вход в новую свою смену */
+  register: (login: string, password: string) => Promise<LoginResult>;
   logout: () => void;
   /** Открытый стенд: войти в ту же смену под другой ролью без пароля */
   switchRole: (role: 'DISPATCHER' | 'SHIFT_LEAD') => Promise<LoginResult>;
@@ -84,6 +86,13 @@ export function useServerAuth(): ServerAuth {
     return res;
   }, [apply, session?.room]);
 
+  const register = useCallback(async (name: string, password: string): Promise<LoginResult> => {
+    clearManualLogout();
+    const res = await apiRegister(name, password);
+    if (res.ok) { setRoomError(null); apply(res.session); }
+    return res;
+  }, [apply]);
+
   const joinShift = useCallback(async (code: string, name = 'dispatcher', password = ''): Promise<LoginResult> => {
     clearManualLogout();
     const res = await apiLogin(name, password, undefined, code.trim().toUpperCase());
@@ -139,5 +148,5 @@ export function useServerAuth(): ServerAuth {
   const setResumePrevious = useCallback((on: boolean) => { saveResumePreference(on); setResumePreviousState(on); }, []);
   const adoptSession = useCallback((s: Session) => { clearManualLogout(); apply(s); }, [apply]);
 
-  return { available, health, session, login, logout, switchRole, newShift, joinShift, endShift, dropSession, roomError, resumed, clearResumed, resumePrevious, setResumePrevious, adoptSession };
+  return { available, health, session, login, register, logout, switchRole, newShift, joinShift, endShift, dropSession, roomError, resumed, clearResumed, resumePrevious, setResumePrevious, adoptSession };
 }

@@ -87,7 +87,7 @@ export class RoomManager {
    * Новая смена; null — мест нет и вытеснить некого.
    * fromArchive — код закрытой смены: новая начинается с её итогового состояния (продолжение)
    */
-  create({ fromArchive = null } = {}) {
+  create({ fromArchive = null, owner = null } = {}) {
     if (this.rooms.size >= this.maxRooms) {
       const idle = this.list().filter(r => this.deskCount(r) === 0).sort((a, b) => a.lastDeskAt - b.lastDeskAt)[0];
       if (!idle) return null;
@@ -95,14 +95,14 @@ export class RoomManager {
     }
     const code = newRoomCode(new Set([...this.rooms.keys(), ...this.store.openRooms().map(r => r.code)]));
     const ts = this.now();
-    this.store.createRoom(code, ts);
+    this.store.createRoom(code, ts, owner);
     // Продолжение: итоговое состояние архивной смены кладётся в снимок новой до того, как хост её поднимет
     if (fromArchive) {
       const snap = this.store.latestSnapshot(fromArchive);
       if (snap) this.store.saveSnapshot(ts, snap.simSec, snap.snapshot, 20, code);
     }
     this.store.addEvent(ts, 'system', 'room_opened', fromArchive ? { resumedFrom: fromArchive } : {}, code);
-    const room = { code, host: this.#host(code), createdAt: ts, lastDeskAt: ts };
+    const room = { code, host: this.#host(code), createdAt: ts, lastDeskAt: ts, owner };
     this.rooms.set(code, room);
     if (this.running) room.host.start();
     this.log.info('room_opened', { room: code, rooms: this.rooms.size });

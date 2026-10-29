@@ -604,7 +604,11 @@ export function App() {
       />
 
       {isLoginOpen && (
-        <ServerLoginModal onLogin={(l, p, r) => (r ? serverAuth.joinShift(r, l, p) : serverAuth.login(l, p))} onClose={() => setIsLoginOpen(false)} />
+        <ServerLoginModal
+          onLogin={(l, p, r) => (r ? serverAuth.joinShift(r, l, p) : serverAuth.login(l, p))}
+          onRegister={serverAuth.health?.registration ? serverAuth.register : undefined}
+          onClose={() => setIsLoginOpen(false)}
+        />
       )}
 
       <RegulationModal
