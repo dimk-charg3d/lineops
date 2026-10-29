@@ -77,6 +77,8 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # Каталог аэропортов в CI не выкачивается: это сотни запросов к общему Overpass на каждый push.
+      # Стенд грузит аэропорты из сети по запросу, локальный стенд (scripts/up.sh) — из каталога
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
@@ -86,6 +88,7 @@ jobs:
           build-args: |
             LINEOPS_VERSION=${{ steps.meta.outputs.version }}
             LINEOPS_BUILT_AT=${{ steps.meta.outputs.built }}
+            LINEOPS_AIRPORTS=none
           tags: |
             ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}
             ${{ steps.meta.outputs.image }}:latest
