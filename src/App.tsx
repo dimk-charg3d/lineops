@@ -876,15 +876,12 @@ export function App() {
           shiftRoom={remote ? serverAuth.session?.room ?? null : null}
         />
 
-        {/* LineOps Copilot: голосовой помощник начальника смены (слева внизу) */}
-        {role === 'SHIFT_LEAD' && (
-          <VoiceDispatchWidget
-            knownStandIds={knownStandIds}
-            onExecuteAction={handleVoiceAction}
-            isShiftLead={true}
-            recentCalls={voiceRecentCalls}
-          />
-        )}
+        {/* LineOps Copilot: голосовой помощник за любым пультом (слева внизу); его команды сервер разрешает и диспетчеру */}
+        <VoiceDispatchWidget
+          knownStandIds={knownStandIds}
+          onExecuteAction={handleVoiceAction}
+          recentCalls={voiceRecentCalls}
+        />
       </main>
     </div>
   );

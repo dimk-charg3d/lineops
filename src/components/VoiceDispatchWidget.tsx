@@ -1,8 +1,8 @@
 /**
  * ============================================================================
- * LINEOPS COPILOT: голосовой помощник начальника смены (VoiceDispatchWidget)
+ * LINEOPS COPILOT: голосовой помощник диспетчера и начальника смены (VoiceDispatchWidget)
  * ----------------------------------------------------------------------------
- * Кнопка микрофона в левом нижнем углу экрана для начальника смены.
+ * Кнопка микрофона в левом нижнем углу экрана за любым пультом.
  * Распознает авиационные команды, показывает превью и таймер 3 секунды с
  * возможностью мгновенного подтверждения или отмены.
  * ============================================================================
@@ -20,7 +20,6 @@ const writeWakePref = (on: boolean) => { try { localStorage.setItem(WAKE_STORAGE
 interface VoiceDispatchWidgetProps {
   knownStandIds: string[];
   onExecuteAction: (action: VoiceAction) => void;
-  isShiftLead?: boolean;
   /** Недавние вызовы, новые первыми: на них ссылаются «ещё один на 16», «теперь тревога», «отмена» */
   recentCalls?: VoiceContextCall[];
 }
@@ -28,7 +27,6 @@ interface VoiceDispatchWidgetProps {
 export function VoiceDispatchWidget({
   knownStandIds,
   onExecuteAction,
-  isShiftLead = true,
   recentCalls = []
 }: VoiceDispatchWidgetProps) {
   const [isListening, setIsListening] = useState(false);
