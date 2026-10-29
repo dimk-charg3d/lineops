@@ -198,6 +198,7 @@ export interface DemoState {
 
 export const SCENARIO_NAMES: Record<string, string> = {
   phoneDemo: 'Показ с телефоном',
+  stop: 'Базовый режим',
   standard: 'Обычный вызов',
   night: 'Наступление ночи',
   faultSpecialVehicle: 'Спецтехника по неисправности',
@@ -1293,6 +1294,22 @@ export class ShiftEngine {
     return this.enqueueAutoTask(stand.id, w.categoryCode, priority, defect, w.id);
   }
 
+  /**
+   * Остановить сценарий: поток вызовов, шаги показа и отложенные вызовы прекращаются, урезанная смена
+   * возвращается к полной. Уже созданные вызовы остаются — их доводят до конца как обычные
+   */
+  private stopScenario() {
+    const was = this.scenarioName;
+    this.stressActive = false;
+    this.demo = null;
+    this.scheduled = [];
+    this.scenarioSilent = new Set();
+    if (this.deficitActive) { this.deficitActive = false; this.resetShiftToOptimal(false); }
+    this.scenarioName = SCENARIO_NAMES.reset;
+    this.toast(was && was !== SCENARIO_NAMES.reset ? `Сценарий «${was}» остановлен. Начатые вызовы доводятся до конца.` : 'Сценарий не запущен.', 5000);
+    this.touch();
+  }
+
   /** Шаги показа: каждый начинается, когда инженер закончил предыдущий (или отказался) */
   private demoTick() {
     const d = this.demo;
@@ -2004,6 +2021,7 @@ export class ShiftEngine {
   }
 
   private runScenario(scenarioId: string) {
+    if (scenarioId === 'stop') return this.stopScenario();
     // Сценарий, запущенный на паузе, выглядел бы зависшим: часы стоят, никто не едет
     this.isPaused = false;
     this.archiveCurrentTasks();

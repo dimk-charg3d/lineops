@@ -5,7 +5,7 @@
  */
 
 import React from 'react';
-import { PlayCircle, Truck, BellOff, Users, Moon, Zap, RefreshCcw, Smartphone } from 'lucide-react';
+import { PlayCircle, Truck, BellOff, Users, Moon, Zap, RefreshCcw, Smartphone, Square } from 'lucide-react';
 
 export interface ScenarioItem {
   id: string;
@@ -57,6 +57,11 @@ export const SCENARIOS: ScenarioItem[] = [
     id: 'hellish', label: 'Поток вызовов', icon: <Zap className="w-4 h-4" />,
     title: 'Непрерывный поток на все стоянки',
     watch: 'Устойчивость: очередь не растёт бесконечно'
+  },
+  {
+    id: 'stop', label: 'Остановить сценарий', icon: <Square className="w-4 h-4" />,
+    title: 'Поток вызовов и шаги показа прекращаются, начатые вызовы доводятся до конца',
+    watch: 'Голосом: «Копилот, стоп сценарий»'
   },
   {
     id: 'reset', label: 'Сброс смены', icon: <RefreshCcw className="w-4 h-4" />,

@@ -691,6 +691,10 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
   // 1. Управление симуляцией: Пауза / Пуск
   // «Остановить… срочно на 16 шасси» — вызов, а не пауза
   const hasStand = extractStandMentions(norm, knownStandIds).length > 0;
+  // Остановить сценарий голосом: «стоп сценарий», «убери поток», «закончи показ» — раньше паузы, иначе «стоп» остановил бы время
+  if (/(?<![а-я])(?:стоп|останови(?:те)?|выключи(?:те)?|убери(?:те)?|закончи(?:те)?|заверши(?:те)?|прекрати(?:те)?|отключи(?:те)?|хватит)\s+(?:эт[а-я]*\s+)?(?:сценари|показ|поток|демонстрац)/i.test(norm)) {
+    return { type: 'RUN_SCENARIO', scenarioId: 'stop', scenarioName: 'Остановить сценарий', rawText: raw };
+  }
   if (!hasStand && PAUSE_HEAD.test(norm)) {
     return { type: 'TOGGLE_PAUSE', paused: true, rawText: raw };
   }
