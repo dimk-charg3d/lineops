@@ -18,7 +18,7 @@
  */
 import { exportAirfieldJson, parseAirfieldJson, type AirfieldLayout } from './airfieldLayout';
 
-export type SchemeKind = 'CUSTOM' | 'OSM' | 'KATL' | 'IMPORT';
+export type SchemeKind = 'CUSTOM' | 'OSM' | 'IMPORT';
 
 /** Склонение по числу: 1 стоянка, 2 стоянки, 5 стоянок */
 export const pluralRu = (n: number, one: string, few: string, many: string): string => {
@@ -29,7 +29,6 @@ export const pluralRu = (n: number, one: string, few: string, many: string): str
 export const SCHEME_KIND_LABEL: Record<SchemeKind, string> = {
   CUSTOM: 'Нарисована в редакторе',
   OSM: 'Аэропорт из OpenStreetMap',
-  KATL: 'Модель Атланты',
   IMPORT: 'Загружена из файла'
 };
 
