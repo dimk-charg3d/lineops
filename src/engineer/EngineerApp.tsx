@@ -49,15 +49,23 @@ function readInitialWorkerId(): string | null {
   try { return localStorage.getItem(STORAGE_KEY); } catch { return null; }
 }
 
-const Shell: React.FC<{ title: string; statusText: string; statusOk: boolean; clock?: number; children: React.ReactNode }> = ({ title, statusText, statusOk, clock, children }) => {
+/** profile — карточка сотрудника: открывается нажатием на логотип, на экране вызова её нет */
+const Shell: React.FC<{ title: string; statusText: string; statusOk: boolean; clock?: number; profile?: React.ReactNode; children: React.ReactNode }> = ({ title, statusText, statusOk, clock, profile, children }) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   return (
   // На телефоне страница занимает весь экран, на широком мониторе — колонка телефонной ширины
   <div className="h-screen w-screen flex justify-center overflow-hidden" style={{ background: 'var(--surface-2)', color: 'var(--text)' }}>
     <div className="w-full max-w-[520px] h-full flex flex-col overflow-hidden md:border-x" style={{ borderColor: 'var(--border)' }}>
       <div className="px-4 pt-3 pb-3 border-b" style={{ borderColor: 'var(--border)', background: 'var(--surface)' }}>
         <div className="flex items-center gap-2.5">
-          <span className="shrink-0" style={{ color: 'var(--text)' }}><LogoMark height={34} /></span>
+          {profile ? (
+            <button type="button" className="shrink-0 rounded-lg" style={{ color: 'var(--text)', outline: profileOpen ? '2px solid var(--accent)' : undefined }} onClick={() => setProfileOpen(v => !v)} aria-expanded={profileOpen} aria-label="Мои данные" title="Мои данные">
+              <LogoMark height={34} />
+            </button>
+          ) : (
+            <span className="shrink-0" style={{ color: 'var(--text)' }}><LogoMark height={34} /></span>
+          )}
           <div className="min-w-0 flex-1">
             <div className="text-[15px] font-semibold leading-tight">{title}</div>
             <div className="text-[11.5px]" style={{ color: statusOk ? 'var(--ok)' : 'var(--warn)' }}>{statusText}</div>
@@ -66,6 +74,7 @@ const Shell: React.FC<{ title: string; statusText: string; statusOk: boolean; cl
           <button type="button" className="ui-btn ui-btn-icon shrink-0" onClick={() => setSettingsOpen(true)} aria-label="Серверы и связь" title="Серверы и связь"><Settings className="w-4 h-4" /></button>
         </div>
       </div>
+      {profile && profileOpen && <div onClick={() => setProfileOpen(false)}>{profile}</div>}
       {children}
       {settingsOpen && <NetSettings onClose={() => setSettingsOpen(false)} />}
     </div>
@@ -266,8 +275,8 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
       statusText={online ? 'диспетчерская на связи' : status !== 'open' ? 'нет связи с сервером' : !hostOnline ? 'диспетчерская не на связи' : 'ожидание диспетчерской…'}
       statusOk={online}
       clock={snapshot?.simClockSec}
+      profile={view?.worker ? <EngineerProfile worker={view.worker} /> : undefined}
     >
-      {view?.worker && <EngineerProfile worker={view.worker} />}
       {view?.worker && !soundEnabled && (
         <div className="px-4 py-2 flex items-center gap-2 text-[12px] border-b" style={{ borderColor: 'var(--border)', background: 'var(--surface)' }}>
           <span style={{ color: 'var(--text-3)' }}>Звук тревоги AOG выключен: браузер включает его только после нажатия</span>
@@ -383,6 +392,7 @@ const TabEngineer: React.FC = () => {
       statusText={online ? 'диспетчерская на связи' : snapshot ? 'нет связи с диспетчерской' : 'ожидание диспетчерской…'}
       statusOk={online}
       clock={snapshot?.simClockSec}
+      profile={view?.worker ? <EngineerProfile worker={view.worker} /> : undefined}
     >
       {snapshot && (
         <div className="px-4 pt-2 pb-3 border-b" style={{ borderColor: 'var(--border)', background: 'var(--surface)' }}>
@@ -395,7 +405,6 @@ const TabEngineer: React.FC = () => {
         </div>
       )}
 
-      {view?.worker && <EngineerProfile worker={view.worker} />}
       {view?.worker && !soundEnabled && (
         <div className="px-4 py-2 flex items-center gap-2 text-[12px] border-b" style={{ borderColor: 'var(--border)', background: 'var(--surface)' }}>
           <span style={{ color: 'var(--text-3)' }}>Звук тревоги AOG выключен: браузер включает его только после нажатия</span>
