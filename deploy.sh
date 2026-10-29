@@ -143,7 +143,7 @@ ui_run "nginx: snippets/lineops.conf" remote "set -e
     mkdir -p /etc/nginx/conf.d
     [ -f /etc/nginx/conf.d/lineops-limits.conf ] && cp /etc/nginx/conf.d/lineops-limits.conf /tmp/lineops-limits.conf.bak || rm -f /tmp/lineops-limits.conf.bak
     cp $APP_DIR/nginx-lineops-limits.conf /etc/nginx/conf.d/lineops-limits.conf
-    if grep -rqs 'snippets/lineops.conf' /etc/nginx/sites-enabled /etc/nginx/conf.d /etc/nginx/nginx.conf; then
+    if grep -rqs 'snippets/lineops.conf' /etc/nginx/sites-enabled /etc/nginx/conf.d /etc/nginx/charg3d.d /etc/nginx/nginx.conf; then
         if nginx -t; then systemctl reload nginx || nginx -s reload
         else
             [ -f /tmp/lineops.conf.bak ] && cp /tmp/lineops.conf.bak /etc/nginx/snippets/lineops.conf
@@ -151,7 +151,7 @@ ui_run "nginx: snippets/lineops.conf" remote "set -e
             exit 1
         fi
     fi" || ui_warn "nginx -t не прошёл — работающий nginx не перезагружен, контейнеры выкатываются дальше (вывод выше)"
-NGINX_STATE="$(remote "grep -rqs 'snippets/lineops.conf' /etc/nginx/sites-enabled /etc/nginx/conf.d /etc/nginx/nginx.conf && echo included || echo missing")"
+NGINX_STATE="$(remote "grep -rqs 'snippets/lineops.conf' /etc/nginx/sites-enabled /etc/nginx/conf.d /etc/nginx/charg3d.d /etc/nginx/nginx.conf && echo included || echo missing")"
 [ "$NGINX_STATE" = included ] \
     || ui_warn "сайт пока не подключает конфиг: в server { } charg3d.ru замените location /lineops/ на include snippets/lineops.conf;"
 
