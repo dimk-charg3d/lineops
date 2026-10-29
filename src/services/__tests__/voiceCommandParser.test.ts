@@ -80,9 +80,13 @@ describe('Voice Command Parser', () => {
   });
 
   it('распознает быстрый запуск сценариев', () => {
-    const s = parseVoiceCommandOffline('Запусти сценарий AOG');
+    const s = parseVoiceCommandOffline('Запусти сценарий дефицит');
     expect(s.type).toBe('RUN_SCENARIO');
-    if (s.type === 'RUN_SCENARIO') expect(s.scenarioId).toBe('aog');
+    if (s.type === 'RUN_SCENARIO') expect(s.scenarioId).toBe('deficit');
+
+    // Погода — не сценарий: «сценарий снегопад» включает погоду
+    const snow = parseVoiceCommandOffline('Запусти сценарий снегопад');
+    expect(snow.type).toBe('SET_WEATHER');
 
     const reset = parseVoiceCommandOffline('Сброс смены');
     expect(reset.type).toBe('RUN_SCENARIO');

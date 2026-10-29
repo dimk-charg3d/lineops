@@ -1,11 +1,11 @@
 /**
  * Сценарии для показа: каждый демонстрирует одну возможность системы и
- * подписан, на что смотреть. Каждый стартует из базового состояния смены и
- * погоды (см. runScenario в engine/ShiftEngine).
+ * подписан, на что смотреть. Каждый стартует из базового состояния смены.
+ * Погоду в сценарии не кладём: её включают в шапке на любой симуляции.
  */
 
 import React from 'react';
-import { PlayCircle, Package, Truck, Siren, BellOff, Users, Snowflake, Moon, Zap, RefreshCcw } from 'lucide-react';
+import { PlayCircle, Truck, BellOff, Users, Moon, Zap, RefreshCcw } from 'lucide-react';
 
 export interface ScenarioItem {
   id: string;
@@ -29,19 +29,9 @@ export const SCENARIOS: ScenarioItem[] = [
     watch: 'Инженер идёт на автопарк за спецтехникой нужного типа, затем едет к борту'
   },
   {
-    id: 'part', label: 'Деталь со склада', icon: <Package className="w-4 h-4" />,
-    title: 'Замена блока навигации на дальней стоянке D24',
-    watch: 'Пунктир шаттла ЗИП, блок «Деталь» в карточке: почему шаттл, а не склад'
-  },
-  {
     id: 'shuttles', label: 'Шаттлов меньше, чем заявок', icon: <Truck className="w-4 h-4" />,
     title: 'Четыре замены блока сразу на два шаттла',
     watch: 'Кому достались шаттлы, кто идёт через склад, «Перепланировано» после доставки'
-  },
-  {
-    id: 'aog', label: 'Перехват AOG', icon: <Siren className="w-4 h-4" />,
-    title: 'Плановый вызов, затем два AOG',
-    watch: 'AOG забирает дефицитных специалистов первым'
   },
   {
     id: 'aogSilent', label: 'AOG без ответа', icon: <BellOff className="w-4 h-4" />,
@@ -57,11 +47,6 @@ export const SCENARIOS: ScenarioItem[] = [
     id: 'night', label: 'Наступление ночи', icon: <Moon className="w-4 h-4" />,
     title: 'В 21:55 вызов уходит днём, в 22:00 ночь включается сама',
     watch: 'Скорости и работы замедляются, оплата идёт по ночному тарифу'
-  },
-  {
-    id: 'snow', label: 'Снегопад', icon: <Snowflake className="w-4 h-4" />,
-    title: 'Скорости падают, работы дольше',
-    watch: 'Рост времени прибытия и превышения норматива'
   },
   {
     id: 'hellish', label: 'Поток вызовов', icon: <Zap className="w-4 h-4" />,
