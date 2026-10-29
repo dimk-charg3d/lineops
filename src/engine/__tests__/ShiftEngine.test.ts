@@ -617,3 +617,45 @@ describe('ядро смены: отмена вызова', () => {
     expect(engine.getState().allHistoricalTasks.find(t => t.id === task.id)!.cancelReason).toBe('первая');
   });
 });
+
+describe('сценарий «Показ с телефоном»', () => {
+  afterEach(() => { resetWeatherOverrides(); });
+
+  it('три шага на подключённый телефон: срочный вызов, AOG, отмена диспетчером; без потока вызовов', () => {
+    const { engine, events, run } = makeEngine();
+    engine.dispatch({ type: 'RUN_SCENARIO', scenarioId: 'phoneDemo' });
+    run(2);
+    // телефона нет — вызовов нет, показ ждёт
+    expect(engine.getState().tasks.filter(t => t.status !== 'COMPLETED')).toHaveLength(0);
+
+    const phone = engine.getState().workers.find(w => w.categoryCode === 'B1')!.id;
+    engine.dispatch({ type: 'SET_MANUAL_ACK', workerIds: [phone] });
+    const open = () => engine.getState().tasks.filter(t => t.status !== 'COMPLETED');
+    const myNote = () => engine.getState().notifications.find(n => n.workerId === phone && n.status === 'SENT');
+    const answer = () => { const n = myNote(); if (n) engine.dispatch({ type: 'RESPOND', notificationId: n.id, accept: true }); return !!n; };
+
+    // шаг 1: срочный вызов — система сама выбирает инженера с телефоном
+    expect(runUntil(run, () => !!myNote(), 30)).toBe(true);
+    expect(open()).toHaveLength(1);
+    expect(open()[0]).toMatchObject({ priority: 'URGENT' });
+    answer();
+    expect(runUntil(run, () => open().length === 0, 900)).toBe(true);
+
+    // шаг 2: AOG после паузы — тоже на него
+    expect(runUntil(run, () => !!myNote(), 120)).toBe(true);
+    expect(myNote()!.priority).toBe('AOG');
+    answer();
+    expect(runUntil(run, () => open().length === 0, 900)).toBe(true);
+
+    // шаг 3: плановый вызов, через полминуты после «Принял» диспетчер снимает его с причиной
+    expect(runUntil(run, () => !!myNote(), 120)).toBe(true);
+    expect(myNote()!.priority).toBe('ROUTINE');
+    answer();
+    expect(runUntil(run, () => engine.getState().notifications.some(n => n.workerId === phone && n.status === 'CANCELLED'), 120)).toBe(true);
+    const cancelled = engine.getState().notifications.find(n => n.workerId === phone && n.status === 'CANCELLED')!;
+    expect(cancelled.closeReason).toContain('переставили');
+    expect(events.some(e => e.type === 'toast' && e.message.startsWith('Показ завершён'))).toBe(true);
+    // всего три вызова за показ
+    expect(engine.getState().allHistoricalTasks.length).toBe(3);
+  }, 60000);
+});

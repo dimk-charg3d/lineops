@@ -748,6 +748,9 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
     if (/поток|нагрузк|аврал|шквал|час\s+пик|пиков|напряженн|завал/i.test(norm)) {
       return { type: 'RUN_SCENARIO', scenarioId: 'hellish', scenarioName: 'Поток вызовов', rawText: raw };
     }
+    if (/телефон|показ|демонстрац/i.test(norm)) {
+      return { type: 'RUN_SCENARIO', scenarioId: 'phoneDemo', scenarioName: 'Показ с телефоном', rawText: raw };
+    }
     if (/ночь|ночн|темнот/i.test(norm)) {
       return { type: 'RUN_SCENARIO', scenarioId: 'night', scenarioName: 'Наступление ночи', rawText: raw };
     }

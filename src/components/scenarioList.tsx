@@ -5,7 +5,7 @@
  */
 
 import React from 'react';
-import { PlayCircle, Truck, BellOff, Users, Moon, Zap, RefreshCcw } from 'lucide-react';
+import { PlayCircle, Truck, BellOff, Users, Moon, Zap, RefreshCcw, Smartphone } from 'lucide-react';
 
 export interface ScenarioItem {
   id: string;
@@ -18,6 +18,11 @@ export interface ScenarioItem {
 }
 
 export const SCENARIOS: ScenarioItem[] = [
+  {
+    id: 'phoneDemo', label: 'Показ с телефоном', icon: <Smartphone className="w-4 h-4" />,
+    title: 'Три вызова по очереди на подключённый телефон: срочный, AOG, затем отмена диспетчером',
+    watch: 'Телефон: «Принял» → маршрут → работы; сирена AOG с таймером; баннер отмены с причиной. Следующий шаг — когда закончен прошлый'
+  },
   {
     id: 'standard', label: 'Обычный вызов', icon: <PlayCircle className="w-4 h-4" />,
     title: 'Отказ двигателя (ATA 72): бригада 2×B1 + A по главе ATA',
