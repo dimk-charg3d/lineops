@@ -32,7 +32,7 @@ import type { AirfieldDecor } from '../services/airportBuilder';
 import { aircraftSpec, choosePark, drawAircraft, runwayHint } from '../services/aircraftSprite';
 import { arrivalDuration, arrivalFrame, buildFlightPlan, departureDuration, departureFrame, FlightFrame, FlightPlan } from '../services/aircraftFlight';
 import { AirTraffic, StandSlot, TRAFFIC_TIME_SCALE } from '../services/airTraffic';
-import { computeStandHeat, heatRgba } from '../services/standHeat';
+import { callCounts, computeStandHeat, heatRgba } from '../services/standHeat';
 import {
   buildCustomScene, buildSvoScene, FIELD_H, FIELD_W, labelCandidates, MapScene, markerDensity, placeLabel, Rect, rectOf, rectsOverlap, SceneStand, shortAircraft,
   SVO_UNITS_PER_M
@@ -450,7 +450,7 @@ export function useCanvasEngine({
   };
   const aircraftRef = useRef(new Map<string, Aircraft>());
   /** Поле жара сцены, нарисованное в маленький холст: на карту растягивается со сглаживанием */
-  const heatImageRef = useRef<{ scene: MapScene; canvas: HTMLCanvasElement | null; heat: Record<string, number> } | null>(null);
+  const heatImageRef = useRef<{ scene: MapScene; key: string; canvas: HTMLCanvasElement | null; heat: Record<string, number>; calls: number } | null>(null);
   /** Поток рейсов: самолёты заходят на посадку, рулят, стоят, выстраиваются на взлёт независимо от вызовов */
   const trafficRef = useRef<{ scene: MapScene; sim: AirTraffic; lastMs: number } | null>(null);
   /** Готовый неподвижный фон карты и для какого вида он нарисован (см. drawStaticLayer) */
@@ -1417,10 +1417,13 @@ export function useCanvasEngine({
     // --- Тепловая карта: поле жара под стоянками ---
     if (showHeatLayer && scene.stands.length > 0) {
       let hi = heatImageRef.current;
-      if (!hi || hi.scene !== scene) {
+      // Жар по настоящим вызовам смены: поле пересобирается, когда их стало больше (раз на вызов, не на кадр)
+      const counts = callCounts(tasksRef.current);
+      const key = Object.entries(counts).map(([k, v]) => `${k}:${v}`).sort().join(',');
+      if (!hi || hi.scene !== scene || hi.key !== key) {
         const asStands = scene.stands.map(st => ({ id: st.id, label: st.label, complex: 'NORTH' as never, x: st.x / FIELD_W * 100, y: st.y / FIELD_H * 100, aircraftType: st.aircraftType }));
         const rw = scene.runways.map(r => ({ a: { x: r.a.x / FIELD_W * 100, y: r.a.y / FIELD_H * 100 }, b: { x: r.b.x / FIELD_W * 100, y: r.b.y / FIELD_H * 100 } }));
-        const heat = computeStandHeat(asStands, rw, 96, 67);
+        const heat = computeStandHeat(asStands, rw, 96, 67, counts);
         const cv = document.createElement('canvas');
         cv.width = heat.field.cols; cv.height = heat.field.rows;
         const cx = cv.getContext('2d');
@@ -1432,7 +1435,7 @@ export function useCanvasEngine({
           });
           cx.putImageData(img, 0, 0);
         }
-        hi = { scene, canvas: cx ? cv : null, heat: heat.byStand };
+        hi = { scene, key, canvas: cx ? cv : null, heat: heat.byStand, calls: heat.observedCalls };
         heatImageRef.current = hi;
       }
       if (hi.canvas) {

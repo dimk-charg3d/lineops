@@ -15,7 +15,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { buildCustomScene, buildSvoScene } from './services/mapScene';
-import { computeStandHeat, heatWeights } from './services/standHeat';
+import { callCounts, computeStandHeat, heatWeights } from './services/standHeat';
 import { schemeArchive, layoutHash, type SchemeMeta } from './services/schemeArchive';
 import type { AirfieldLayout } from './services/airfieldLayout';
 import { SchemeArchiveModal } from './components/SchemeArchiveModal';
@@ -397,8 +397,8 @@ export function App() {
   const [postingPlan, setPostingPlan] = useState<PostingResult | null>(null);
   const handleComputePosting = useCallback(() => {
     // дежурных ставят с учётом жара: горячие стоянки важнее холодных
-    setPostingPlan(optimizePosting({ stands: activeStands, workers, facilities: activeFacilities, slaMin: regulation.slaMinutes, weights: heatWeights(computeStandHeat(activeStands, [], 0, 0)) }));
-  }, [activeStands, workers, activeFacilities, regulation.slaMinutes]);
+    setPostingPlan(optimizePosting({ stands: activeStands, workers, facilities: activeFacilities, slaMin: regulation.slaMinutes, weights: heatWeights(computeStandHeat(activeStands, [], 0, 0, callCounts(tasks))) }));
+  }, [activeStands, workers, activeFacilities, regulation.slaMinutes, tasks]);
   const handleApplyPosting = useCallback(() => {
     if (!postingPlan) return;
     for (const m of postingPlan.moves) {
