@@ -738,14 +738,9 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
     return { type: 'RUN_SCENARIO', scenarioId: 'reset', scenarioName: 'Сброс смены', rawText: raw };
   }
   if (/сценар|запусти/i.test(norm)) {
-    if (/aog|аог|перехват/i.test(norm)) {
-      return { type: 'RUN_SCENARIO', scenarioId: 'aog', scenarioName: 'Перехват AOG', rawText: raw };
-    }
-    if (/детал|склад|запчаст|шаттл/i.test(norm)) {
-      return { type: 'RUN_SCENARIO', scenarioId: 'part', scenarioName: 'Деталь со склада', rawText: raw };
-    }
-    if (/снег|метел/i.test(norm)) {
-      return { type: 'RUN_SCENARIO', scenarioId: 'snow', scenarioName: 'Снегопад', rawText: raw };
+    // Погода — не сценарий: она включается в шапке на любой симуляции, голосом тоже
+    if (/снег|метел|буран/i.test(norm)) {
+      return { type: 'SET_WEATHER', mode: 'BLIZZARD', rawText: raw };
     }
     if (/дефицит|мало люд/i.test(norm)) {
       return { type: 'RUN_SCENARIO', scenarioId: 'deficit', scenarioName: 'Дефицит персонала', rawText: raw };

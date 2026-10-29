@@ -65,6 +65,10 @@ interface RightPanelProps {
 
 const SLA_LIMIT = 15.0;
 
+/** Сколько рядов стоянок видно сразу; остальные раскрываются списком */
+const STAND_ROWS = 3;
+const STAND_COLS = 5;
+
 /** Частые причины отмены: выбираются одним нажатием, чтобы подтверждение не замедляло работу */
 const CANCEL_REASONS = ['ложный вызов', 'устранено экипажем', 'борт переставили', 'ошибка диспетчера'];
 
@@ -144,6 +148,9 @@ export const RightPanel = React.memo<RightPanelProps>(({
   const [faultId, setFaultId] = useState<string>('');
   const [systemId, setSystemId] = useState<string>('');
   const [faultQuery, setFaultQuery] = useState('');
+  // Стоянки: на виду три ряда, остальные в выпадающем списке с поиском
+  const [standsOpen, setStandsOpen] = useState(false);
+  const [standQuery, setStandQuery] = useState('');
   // Нужна ли деталь со склада: null — по умолчанию для неисправности, иначе выбор диспетчера
   const [needPartChoice, setNeedPartChoice] = useState<boolean | null>(null);
   useEffect(() => { setNeedPartChoice(null); }, [faultId]);
@@ -791,8 +798,16 @@ export const RightPanel = React.memo<RightPanelProps>(({
           <div className="space-y-4">
             <section>
               <div className="ui-label mb-1.5">1. Стоянка</div>
-              <div className="grid grid-cols-5 gap-1.5">
-                {stands.map(st => {
+              {(() => {
+                const VISIBLE = STAND_ROWS * STAND_COLS;
+                // Выбранная стоянка всегда на виду, даже если она за пределами первых рядов
+                const head = stands.slice(0, VISIBLE);
+                const shown = head.some(st => st.id === currentStand.id) ? head : [...head.slice(0, VISIBLE - 1), currentStand];
+                const rest = stands.filter(st => !shown.some(h => h.id === st.id));
+                const q = standQuery.trim().toLowerCase();
+                const restFiltered = q ? rest.filter(st => st.label.toLowerCase().includes(q) || st.aircraftType.toLowerCase().includes(q)) : rest;
+                const restBusy = rest.filter(st => tasks.some(t => t.status !== 'COMPLETED' && t.standId === st.id)).length;
+                const standButton = (st: Stand) => {
                   const busy = tasks.some(t => t.status !== 'COMPLETED' && t.standId === st.id);
                   return (
                     <button
@@ -806,8 +821,40 @@ export const RightPanel = React.memo<RightPanelProps>(({
                       {busy && <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full" style={{ background: 'var(--warn)' }} />}
                     </button>
                   );
-                })}
-              </div>
+                };
+                return (
+                  <>
+                    <div className="grid grid-cols-5 gap-1.5">{shown.map(standButton)}</div>
+                    {rest.length > 0 && (
+                      <div className="mt-1.5">
+                        <button
+                          className="ui-btn ui-btn-sm w-full flex items-center justify-between"
+                          onClick={() => setStandsOpen(v => !v)}
+                          aria-expanded={standsOpen}
+                        >
+                          <span>Все стоянки · ещё {rest.length}{restBusy > 0 ? ` (с вызовами: ${restBusy})` : ''}</span>
+                          <ChevronDown className={`w-3.5 h-3.5 transition-transform ${standsOpen ? 'rotate-180' : ''}`} />
+                        </button>
+                        {standsOpen && (
+                          <div className="ui-card p-2 mt-1.5 space-y-1.5">
+                            <input
+                              className="ui-input w-full"
+                              placeholder="Номер или тип ВС: «A27», «320»…"
+                              value={standQuery}
+                              onChange={e => setStandQuery(e.target.value)}
+                              aria-label="Поиск стоянки"
+                            />
+                            <div className="grid grid-cols-5 gap-1.5 overflow-y-auto" style={{ maxHeight: 168 }}>
+                              {restFiltered.map(standButton)}
+                            </div>
+                            {restFiltered.length === 0 && <div className="text-[12px]" style={{ color: 'var(--text-3)' }}>Такой стоянки нет</div>}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
               <div className="mt-1.5 text-[12px]" style={{ color: 'var(--text-3)' }}>
                 {currentStand.aircraftType} · стоянку можно выбрать кликом по карте
               </div>

@@ -116,8 +116,7 @@ export const CORPUS: Phrase[] = [
   { group: 'управление', say: 'стоп', expect: { type: 'TOGGLE_PAUSE', paused: true } },
   { group: 'управление', say: 'продолжить', expect: { type: 'TOGGLE_PAUSE', paused: false } },
   { group: 'управление', say: 'поехали', expect: { type: 'TOGGLE_PAUSE', paused: false } },
-  { group: 'управление', say: 'сценарий перехват аог', expect: { type: 'RUN_SCENARIO', scenarioId: 'aog' } },
-  { group: 'управление', say: 'запусти сценарий снегопад', expect: { type: 'RUN_SCENARIO', scenarioId: 'snow' } },
+  { group: 'управление', say: 'запусти сценарий снегопад', expect: { type: 'SET_WEATHER', mode: 'BLIZZARD' } },
   { group: 'управление', say: 'сценарий мало людей', expect: { type: 'RUN_SCENARIO', scenarioId: 'deficit' } },
   { group: 'управление', say: 'сброс смены', expect: { type: 'RUN_SCENARIO', scenarioId: 'reset' } },
 

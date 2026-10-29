@@ -1486,15 +1486,8 @@ export class ShiftEngine {
     });
     this.workers = this.workers.map(w => freed.get(w.id) || w);
 
-    // Скользящий журнал завершённых задач: самые старые сверх лимита отбрасываются
-    const MAX_COMPLETED_LOG = 25;
-    const completedOnes = completedTasks.filter(t => t.status === 'COMPLETED');
-    if (completedOnes.length > MAX_COMPLETED_LOG) {
-      const drop = new Set(completedOnes.slice(0, completedOnes.length - MAX_COMPLETED_LOG).map(t => t.id));
-      this.tasks = completedTasks.filter(t => !drop.has(t.id));
-    } else {
-      this.tasks = completedTasks;
-    }
+    // Журнал завершённых вызовов хранит все вызовы смены: без лимита, чтобы архив был полным
+    this.tasks = completedTasks;
     this.syncHistoricalTasks(this.tasks);
     this.drainQueue();
   }
