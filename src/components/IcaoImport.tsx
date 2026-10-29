@@ -12,10 +12,11 @@
  * ============================================================================
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertCircle, AlertTriangle, CheckCircle2, Globe2, Loader2, Map as MapIcon, PencilRuler } from 'lucide-react';
 import { importAirport, OsmImportError, resolveAirportCode } from '../services/osmImport';
 import { buildAirportModel, type AirportModel, type OverpassGeomResponse } from '../services/airportBuilder';
+import { loadAirportIndex, type CatalogAirport } from '../services/airportCatalog';
 
 interface IcaoImportProps {
   /** Модель построена: openOnMap — сразу сделать аэродромом смены, иначе положить в редактор */
@@ -37,6 +38,14 @@ export const IcaoImport: React.FC<IcaoImportProps> = ({ onImported }) => {
   const [loading, setLoading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [model, setModel] = useState<AirportModel | null>(null);
+  // Каталог аэропортов России, выкачанный вместе с сайтом: выпадающий список работает без сети
+  const [catalog, setCatalog] = useState<CatalogAirport[] | null>(null);
+  useEffect(() => {
+    if (!open || catalog) return;
+    let alive = true;
+    loadAirportIndex().then(idx => { if (alive) setCatalog(idx ? idx.airports.filter(a => a.mapped) : []); });
+    return () => { alive = false; };
+  }, [open, catalog]);
 
   const load = async (input = code) => {
     const resolved = resolveAirportCode(input);
@@ -45,7 +54,8 @@ export const IcaoImport: React.FC<IcaoImportProps> = ({ onImported }) => {
       return;
     }
     setCode(input);
-    setLoading(`Загружаем ${resolved.note} из OpenStreetMap — до минуты…`);
+    const cached = catalog?.some(a => a.icao === resolved.code);
+    setLoading(cached ? `Строим ${resolved.note} из каталога…` : `Загружаем ${resolved.note} из OpenStreetMap — до минуты…`);
     setError(null);
     setModel(null);
     try {
@@ -121,6 +131,21 @@ export const IcaoImport: React.FC<IcaoImportProps> = ({ onImported }) => {
               Пример без сети
             </button>
           </div>
+          {catalog && catalog.length > 0 && (
+            <select
+              className="ui-input w-full"
+              value=""
+              disabled={!!loading}
+              onChange={e => { if (e.target.value) void load(e.target.value); }}
+              aria-label="Аэропорты России из каталога"
+              title="Снимки OSM выкачаны вместе с сайтом: схема строится без интернета"
+            >
+              <option value="">Аэропорты России · {catalog.length} в каталоге, без сети</option>
+              {catalog.map(a => (
+                <option key={a.icao} value={a.icao}>{a.name} — {a.icao}{a.iata ? ` / ${a.iata}` : ''} · {a.stands} ст.</option>
+              ))}
+            </select>
+          )}
           {loading && <div className="text-[12px] flex items-center gap-1.5" style={{ color: 'var(--text-2)' }}><Loader2 className="w-3.5 h-3.5 animate-spin" />{loading}</div>}
           {error && <div className="text-[12px]" style={{ color: 'var(--danger)' }}>{error}</div>}
 
