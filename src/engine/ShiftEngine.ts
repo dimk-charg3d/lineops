@@ -52,6 +52,7 @@ import { canServe } from '../core/qualification';
 import { computeDispatchPlan, pathSpeedFor, candidateKey } from '../core/dispatcher';
 import { runAlgorithmBenchmark, AlgorithmBenchmarkResult } from '../services/algorithmBenchmark';
 import { formatSimClock } from '../utils/time';
+import { computeStandHeat, heatWeight } from '../services/standHeat';
 import { canMoveWorker } from '../utils/workerStatus';
 import { WEATHER_PROFILES } from '../core/weather';
 import { SVO_STAND_GROUPS } from '../constants';
@@ -1236,6 +1237,15 @@ export class ShiftEngine {
     for (const s of due) this.dispatch(s.command);
   }
 
+  private heatCache: { stands: Stand[]; heat: Record<string, number> } | null = null;
+  /** Жар стоянок текущего аэродрома; считается один раз на набор стоянок */
+  private standHeat(): Record<string, number> {
+    if (!this.heatCache || this.heatCache.stands !== this.activeStands) {
+      this.heatCache = { stands: this.activeStands, heat: computeStandHeat(this.activeStands, [], 0, 0).byStand };
+    }
+    return this.heatCache.heat;
+  }
+
   /** Постоянный поток вызовов в сценарии «Экстремальная нагрузка» (2–4 активные заявки) */
   private stressGenerator() {
     if (!this.stressActive || this.simClockSec - this.lastStressSpawnSimSec < 8.0) return;
@@ -1252,7 +1262,12 @@ export class ShiftEngine {
     const candidates = available.length > 0 ? available : this.activeStands.filter(s => !activeStandIds.has(s.id));
     if (candidates.length === 0) return;
     const pick = <T,>(arr: T[]) => arr[Math.floor(this.rand() * arr.length)];
-    const stand = pick(candidates);
+    // Горячие стоянки (густой ряд у пирса, широкофюзеляжные, у полосы) вызывают чаще
+    const heat = this.standHeat();
+    const weights = candidates.map(c => heatWeight(heat[c.id] ?? 0));
+    let roll = this.rand() * weights.reduce((a, b) => a + b, 0);
+    let stand = candidates[candidates.length - 1];
+    for (let i = 0; i < candidates.length; i++) { roll -= weights[i]; if (roll <= 0) { stand = candidates[i]; break; } }
     const defect = pick(DEFECT_TYPES);
     const priority = pick<TaskPriority>(['AOG', 'URGENT', 'ROUTINE', 'ROUTINE']);
     const cat = pick<CategoryCode>(['B1', 'B2', 'A']);

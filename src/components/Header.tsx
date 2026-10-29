@@ -41,6 +41,8 @@ interface HeaderProps {
   /** Самолёты на карте: прилетают на вызов и улетают после обслуживания */
   showAircraft: boolean;
   onToggleAircraft: () => void;
+  showHeat: boolean;
+  onToggleHeat: () => void;
   airfieldMode: AirfieldMode;
   onSetAirfieldMode: (mode: AirfieldMode) => void;
   onOpenLocationBuilder: () => void;
@@ -111,6 +113,8 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleTheme,
   showAircraft,
   onToggleAircraft,
+  showHeat,
+  onToggleHeat,
   airfieldMode,
   onSetAirfieldMode,
   onOpenLocationBuilder,
@@ -448,6 +452,11 @@ export const Header: React.FC<HeaderProps> = ({
                 <Plane className="w-4 h-4" style={{ color: showAircraft ? 'var(--accent)' : 'var(--text-3)' }} />
                 <span className="flex-1">Самолёты на карте</span>
                 <span className="num text-[11px]" style={{ color: 'var(--text-3)' }}>{showAircraft ? 'вкл' : 'выкл'}</span>
+              </button>
+              <button className={menuItem} onClick={onToggleHeat} role="switch" aria-checked={showHeat} title="Где вызовы вероятнее всего: размер бортов, плотность стоянок, близость к полосе. По этой карте расставляются люди">
+                <Flame className="w-4 h-4" style={{ color: showHeat ? 'var(--accent)' : 'var(--text-3)' }} />
+                <span className="flex-1">Тепловая карта стоянок</span>
+                <span className="num text-[11px]" style={{ color: 'var(--text-3)' }}>{showHeat ? 'вкл' : 'выкл'}</span>
               </button>
               <button className={menuItem} onClick={onToggleTheme}>
                 {theme === 'dark' ? <Sun className="w-4 h-4" style={{ color: 'var(--text-3)' }} /> : <Moon className="w-4 h-4" style={{ color: 'var(--text-3)' }} />}
