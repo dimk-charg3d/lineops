@@ -244,4 +244,9 @@ export const CORPUS: Phrase[] = [
   { group: 'управление', say: 'запусти сценарий спецтехника', expect: { type: 'RUN_SCENARIO', scenarioId: 'faultSpecialVehicle' } },
   { group: 'управление', say: 'запусти сценарий инженер молчит', expect: { type: 'RUN_SCENARIO', scenarioId: 'aogSilent' } },
   { group: 'управление', say: 'запусти сценарий показ с телефоном', expect: { type: 'RUN_SCENARIO', scenarioId: 'phoneDemo' } },
+  { group: 'управление', say: 'стоп сценарий', expect: { type: 'RUN_SCENARIO', scenarioId: 'stop' } },
+  { group: 'управление', say: 'копилот убери поток', expect: { type: 'RUN_SCENARIO', scenarioId: 'stop' } },
+  { group: 'управление', say: 'закончи показ', expect: { type: 'RUN_SCENARIO', scenarioId: 'stop' } },
+  { group: 'управление', say: 'выключи сценарий', expect: { type: 'RUN_SCENARIO', scenarioId: 'stop' } },
+  { group: 'управление', say: 'запусти поток вызовов', expect: { type: 'RUN_SCENARIO', scenarioId: 'hellish' } },
 ];

@@ -659,3 +659,22 @@ describe('сценарий «Показ с телефоном»', () => {
     expect(engine.getState().allHistoricalTasks.length).toBe(3);
   }, 60000);
 });
+
+describe('остановка сценария', () => {
+  afterEach(() => { resetWeatherOverrides(); });
+  it('«стоп» прекращает поток вызовов, но начатые вызовы остаются', () => {
+    const { engine, events, run } = makeEngine();
+    engine.dispatch({ type: 'RUN_SCENARIO', scenarioId: 'hellish' });
+    run(20);
+    const before = engine.getState().allHistoricalTasks.length;
+    expect(before).toBeGreaterThan(0);
+    const open = engine.getState().tasks.filter(t => t.status !== 'COMPLETED').map(t => t.id);
+    engine.dispatch({ type: 'RUN_SCENARIO', scenarioId: 'stop' });
+    expect(engine.getState().isStressTestActive).toBe(false);
+    // начатые вызовы на месте
+    expect(engine.getState().tasks.map(t => t.id)).toEqual(expect.arrayContaining(open));
+    run(60);
+    expect(engine.getState().allHistoricalTasks.length).toBe(before);
+    expect(events.some(e => e.type === 'toast' && e.message.includes('остановлен'))).toBe(true);
+  });
+});
