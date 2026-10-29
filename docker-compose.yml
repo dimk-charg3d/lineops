@@ -1,12 +1,15 @@
-# LineOps: запуск одной командой
+# LineOps: запуск одной командой — сайт и сервер смены вместе
 #
-#   docker compose up -d --build        # сайт на http://localhost:8080
+#   ./scripts/up.sh                      # то же с проверками и выбором свободного порта
+#   docker compose up -d --build         # http://localhost/lineops/  (и http://localhost/)
+#   docker compose --profile db up -d    # плюс PostgreSQL (иначе сервер хранит журнал в SQLite)
 #   docker compose --profile test run --rm test    # автотесты
-#   docker compose --profile server up -d --build   # то же плюс сервер (вход, журнал, телефоны)
-#   docker compose --profile dev up     # режим разработки с горячей перезагрузкой, :5173
+#   docker compose --profile dev up      # режим разработки с горячей перезагрузкой, :5173
 #
-# Порт и адрес привязки меняются переменными окружения или файлом .env
-# (образец — .env.example).
+# В образ сайта при сборке выкачивается каталог аэропортов России из OSM
+# (LINEOPS_AIRPORTS=none — без каталога). Порт и адрес привязки — переменными
+# окружения или файлом .env (образец — .env.example). По умолчанию стенд слушает
+# только этот компьютер (127.0.0.1) и пускает в диспетчерскую без пароля.
 name: lineops
 
 services:
@@ -38,11 +41,17 @@ services:
     build:
       context: .
       target: web
+      args:
+        LINEOPS_AIRPORTS: "${LINEOPS_AIRPORTS:-all}"
     image: lineops-web:latest
     container_name: lineops_web
     restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_started
+        required: false
     ports:
-      - "${LINEOPS_BIND:-0.0.0.0}:${LINEOPS_PORT:-8080}:8080"
+      - "${LINEOPS_BIND:-127.0.0.1}:${LINEOPS_PORT:-80}:8080"
     mem_limit: 64m
     cpus: 0.5
     read_only: true
@@ -58,11 +67,9 @@ services:
         max-size: "5m"
         max-file: "3"
 
-  # Сервер: вход по паролю, журнал смены, доставка вызовов на телефоны инженеров.
-  # Необязателен: web работает и без него.
-  #   docker compose --profile server up -d --build
+  # Сервер: вход, журнал смены, доставка вызовов на телефоны инженеров, архив смен.
+  # Поднимается вместе с сайтом; сайт без него тоже работает (режим без сервера).
   api:
-    profiles: ["server"]
     build:
       context: .
       target: api
@@ -74,11 +81,13 @@ services:
         condition: service_healthy
         required: false
     environment:
-      DATABASE_URL: "${DATABASE_URL:-postgres://lineops:lineops_secret@db:5432/lineops}"
+      # Пусто — SQLite в томе lineops_data; с профилем db: postgres://lineops:lineops_secret@db:5432/lineops
+      DATABASE_URL: "${DATABASE_URL:-}"
       LINEOPS_ENGINEER_PIN: "${LINEOPS_ENGINEER_PIN:-}"
       LINEOPS_DISPATCHER_PASSWORD: "${LINEOPS_DISPATCHER_PASSWORD:-}"
       LINEOPS_CHIEF_PASSWORD: "${LINEOPS_CHIEF_PASSWORD:-}"
-      LINEOPS_OPEN_STAND: "${LINEOPS_OPEN_STAND:-}"
+      # Локальный стенд: диспетчерская без пароля. Для сервера в сети — 0 и пароли выше
+      LINEOPS_OPEN_STAND: "${LINEOPS_OPEN_STAND:-1}"
       # Корпоративный бот в Telegram: без токена не запускается
       LINEOPS_TELEGRAM_TOKEN: "${LINEOPS_TELEGRAM_TOKEN:-}"
       LINEOPS_TELEGRAM_OWNER: "${LINEOPS_TELEGRAM_OWNER:-}"

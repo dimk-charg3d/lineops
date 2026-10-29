@@ -110,21 +110,30 @@ cd lineops
 ./LineOps.sh stop     # остановить
 ```
 
-Скрипт сам выбирает способ: Docker (сайт и сервер смены в контейнерах) → Node.js 22.13+ (то же без Docker) → офлайн-файл или демо, если нет ни того ни другого. Сайт открывается на http://localhost:8080, телефоны инженеров в той же сети: `http://<IP компьютера>:8080/#/engineer`. Бот в Telegram локально не включается, ему нужен токен (`LINEOPS_TELEGRAM_TOKEN`); всё остальное работает без него.
+Скрипт сам выбирает способ: Docker (сайт, сервер смены и каталог аэропортов России в контейнерах, через `scripts/up.sh`) → Node.js 22.13+ (то же без Docker) → офлайн-файл или демо, если нет ни того ни другого. В Docker сайт открывается на http://localhost/lineops/ (если порт 80 занят — на 8080), приложение инженера: `http://localhost/lineops/#/engineer`. Бот в Telegram локально не включается, ему нужен токен (`LINEOPS_TELEGRAM_TOKEN`); всё остальное работает без него.
 
 ### Docker вручную
 
 ```bash
-docker compose up -d --build                      # только сайт: http://localhost:8080
-docker compose --profile server up -d --build     # сайт и сервер смены
+./scripts/up.sh                                   # сайт + сервер смены + каталог аэропортов: http://localhost/lineops/
+./scripts/up.sh --cached                          # каталог только из public/airports, без сети при сборке
+./scripts/up.sh --fast                            # без каталога аэропортов
+./scripts/up.sh --pg                              # с PostgreSQL вместо SQLite
+./scripts/up.sh stop | status | logs
+docker compose up -d --build                      # то же без проверок (нужен плагин compose; up.sh обходится и без него)
 docker compose --profile test run --rm test       # автотесты в контейнере
 docker compose --profile dev up                   # разработка с горячей перезагрузкой, :5173
+npm run airports:fetch                            # выкачать снимки OSM всех российских аэропортов в public/airports
 ```
+
+Каталог аэропортов: 460 аэродромов России с кодом ИКАО из OpenStreetMap; у кого размечены рулёжки и стоянки, тот попадает в выпадающий список «Аэропорт по коду» в редакторе полигона и строится без интернета. Выкачивание идёт по одному запросу с паузой (Overpass — общий сервис), прерванное продолжается с места обрыва.
 
 | Переменная | По умолчанию | Назначение |
 |---|---|---|
-| `LINEOPS_PORT` | `8080` | Порт на хосте |
-| `LINEOPS_BIND` | `0.0.0.0` | Адрес привязки. `127.0.0.1`: только с этой машины (за обратным прокси) |
+| `LINEOPS_PORT` | `80` | Порт на хосте (`scripts/up.sh` возьмёт 8080, если 80 занят) |
+| `LINEOPS_BIND` | `127.0.0.1` | Адрес привязки. `0.0.0.0`: открыть для телефонов в локальной сети (тогда задайте пароли) |
+| `LINEOPS_AIRPORTS` | `all` | Каталог аэропортов в образе: `all`, `cached` (только выкачанное), `none` |
+| `LINEOPS_OPEN_STAND` | `1` | Локальный стенд: диспетчерская без пароля |
 | `LINEOPS_DEV_PORT` | `5173` | Порт режима разработки |
 
 Переменные задаются в окружении или в файле `.env` (образец: [`.env.example`](.env.example)).
@@ -215,8 +224,8 @@ docker compose --profile test run --rm test   # то же в контейнер�
 ## Развёртывание
 
 - Демо без установки: https://charg3d.ru/lineops/
-- Локально: `docker compose up -d --build` → http://localhost:8080 (см. [Быстрый старт](#быстрый-старт)).
-- Без интернета на защите: `docker compose --profile server up -d --build`: сайт и сервер на ноутбуке, телефоны инженеров подключаются по локальной сети.
+- Локально: `./scripts/up.sh` → http://localhost/lineops/ (см. [Быстрый старт](#быстрый-старт)).
+- Без интернета на защите: `./scripts/up.sh --cached` с выкачанным заранее каталогом; для телефонов инженеров в локальной сети — `LINEOPS_BIND=0.0.0.0` и пароли.
 - Стенд: каждый push в `main` прогоняет тесты, собирает образы `lineops-web` и `lineops-api` в GitHub Container Registry и сам выкатывает их на сервер (`deploy.sh`, проверка `/api/health`, откат при сбое).
 
 Подробно: [DEPLOY.md](docs/DEPLOY.md), перевод на PostgreSQL: [DEPLOY_POSTGRES.md](docs/DEPLOY_POSTGRES.md).

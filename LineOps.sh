@@ -6,7 +6,8 @@
 #   ./LineOps.sh stop     остановить
 #
 # Выбирает способ сам, по порядку:
-#   1. Docker   — сайт и сервер смены в контейнерах: http://localhost:8080
+#   1. Docker   — сайт, сервер смены и каталог аэропортов: http://localhost/lineops/
+#                 (через scripts/up.sh; если порт 80 занят — 8080)
 #   2. Node.js  — то же без Docker (нужен Node.js 22.13+), сборка займёт минуту
 #   3. ничего   — открывает офлайн-версию LineOps.html (если лежит рядом)
 #                 или демо https://charg3d.ru/lineops/
@@ -44,7 +45,7 @@ wait_http() {
 COMPOSE=()
 if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then COMPOSE=(docker compose)
 elif command -v docker-compose >/dev/null 2>&1; then COMPOSE=(docker-compose); fi
-have_docker() { [ ${#COMPOSE[@]} -gt 0 ] && docker info >/dev/null 2>&1; }
+have_docker() { command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; }
 
 node_ok() {
     command -v node >/dev/null 2>&1 || return 1
@@ -52,7 +53,7 @@ node_ok() {
 }
 
 stop_all() {
-    if have_docker; then "${COMPOSE[@]}" --profile server down >/dev/null 2>&1 || true; fi
+    if have_docker; then ./scripts/up.sh stop >/dev/null 2>&1 || true; fi
     if [ -d "$RUN_DIR" ]; then
         for f in "$RUN_DIR"/*.pid; do [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null || true; done
         rm -rf "$RUN_DIR"
@@ -65,14 +66,11 @@ if [ "${1:-}" = "stop" ]; then stop_all; exit 0; fi
 # ── 1. Docker ────────────────────────────────────────────────────────────────
 if have_docker; then
     say "Docker найден: собираю и запускаю сайт и сервер смены (первый раз — несколько минут)…"
-    LINEOPS_OPEN_STAND="${LINEOPS_OPEN_STAND:-1}" "${COMPOSE[@]}" --profile server up -d --build
-    if wait_http "${URL}healthz"; then
-        wait_http "${URL}api/health" || warn "Сервер смены не ответил (${COMPOSE[*]} logs api): сайт работает в режиме без сервера."
-        say "Готово: $URL   (остановить: ./LineOps.sh stop)"
-        say "Телефоны инженеров в той же сети: http://<IP этого компьютера>:${PORT}/#/engineer"
-        open_url "$URL"; exit 0
+    if ./scripts/up.sh; then
+        port=$(docker port lineops_web 8080 2>/dev/null | head -1 | sed 's/.*://')
+        open_url "http://localhost${port:+:$port}/lineops/"; exit 0
     fi
-    warn "Сайт не ответил за 2 минуты: ${COMPOSE[*]} logs. Пробую без Docker…"
+    warn "Docker не поднял сайт: ./scripts/up.sh logs. Пробую без Docker…"
 fi
 
 # ── 2. Node.js ───────────────────────────────────────────────────────────────
