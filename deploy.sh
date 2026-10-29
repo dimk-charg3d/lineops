@@ -204,7 +204,13 @@ if [ -n "${LINEOPS_AUTH:-}" ]; then
     printf 'user = "%s"\n' "$_auth" > "$CURL_AUTHFILE"
     CURL_AUTH=(-K "$CURL_AUTHFILE")
 fi
-if ui_health "сайт $PUBLIC_URL" 10 2 curl -fsS "${CURL_AUTH[@]}" -o /dev/null --max-time 10 "$PUBLIC_URL"; then :; else
+# Без LINEOPS_AUTH страница под паролем nginx отвечает 401 — это тоже «сайт жив»; версию проверит открытый API
+site_up() {
+    local code
+    code="$(curl -s "${CURL_AUTH[@]}" -o /dev/null -w '%{http_code}' --max-time 10 "$PUBLIC_URL" || true)"
+    [ "$code" = 200 ] || { [ "$code" = 401 ] && [ ${#CURL_AUTH[@]} -eq 0 ]; }
+}
+if ui_health "сайт $PUBLIC_URL" 10 2 site_up; then :; else
     ui_die "сайт не отвечает снаружи: $PUBLIC_URL"
 fi
 LIVE="$(curl -fsS "${CURL_AUTH[@]}" --max-time 10 "$HEALTH_URL" | grep -o '"version":"[^"]*"' | cut -d'"' -f4 || true)"
