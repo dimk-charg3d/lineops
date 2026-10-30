@@ -3,8 +3,10 @@ import React from 'react';
 import { TaskCrewMember, TaskPriority } from '../../types';
 import { CrewRequirement } from '../../constants';
 import { Car, Footprints } from 'lucide-react';
+import { getRegulation } from '../../services/regulation';
 
-export const SLA_LIMIT = 15.0;
+/** Действующий норматив прибытия для новых вызовов (регламент смены) */
+export const slaLimit = (): number => getRegulation().slaMinutes;
 
 /** Сколько рядов стоянок видно сразу; остальные раскрываются списком */
 export const STAND_ROWS = 3;

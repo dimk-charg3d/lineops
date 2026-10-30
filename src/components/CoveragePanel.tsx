@@ -14,6 +14,7 @@ import React from 'react';
 import { CoverageScoreResult, RepositionMove } from '../services/coverage';
 import { PostingResult } from '../services/posting';
 import { ShieldCheck, ShieldAlert, ArrowRight, Check, X } from 'lucide-react';
+import { getRegulation } from '../services/regulation';
 
 interface CoveragePanelProps {
   coverageResult: CoverageScoreResult;
@@ -61,7 +62,7 @@ export const CoveragePanel: React.FC<CoveragePanelProps> = ({
           <div>
             <div className="text-[14px] font-bold">Готовность перрона</div>
             <div className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>
-              Регламент прибытия ≤ 15 мин
+              Регламент прибытия ≤ {getRegulation().slaMinutes} мин
             </div>
           </div>
         </div>
@@ -115,7 +116,7 @@ export const CoveragePanel: React.FC<CoveragePanelProps> = ({
                 color: 'var(--ok)'
               }}
             >
-              Все стоянки закрыты дежурными в 15 минут!
+              Все стоянки закрыты дежурными в {getRegulation().slaMinutes} мин!
             </div>
           ) : (
             <div className="max-h-40 overflow-y-auto space-y-1 pr-1">

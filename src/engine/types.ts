@@ -7,6 +7,7 @@ import type { getWeatherSpeeds } from '../services/dijkstra';
 import type { VehicleParking } from '../services/vehiclePool';
 import type { Courier } from '../services/partsLogistics';
 import type { NewWorkerInput, Roster } from './roster';
+import type { Regulation } from '../services/regulation';
 
 export interface ShiftCounts { b1: number; b2: number; catA: number; vehicles: number; /** Шаттлы ЗИП */ couriers?: number }
 export interface RoiMetrics { completedCount: number; systemEtaSumMinutes: number; intuitiveEtaSumMinutes: number }
@@ -36,6 +37,8 @@ export type EngineCommand =
   | { type: 'ADD_WORKER'; worker: NewWorkerInput }
   /** Снять сотрудника со смены (только свободного) */
   | { type: 'REMOVE_WORKER'; workerId: string }
+  /** Изменить регламент смены: норматив, приоритет, ожидание ответа, правила назначения (только изменённые поля) */
+  | { type: 'SET_REGULATION'; regulation: Partial<Regulation> }
   | { type: 'RUN_SCENARIO'; scenarioId: string }
   /** source — откуда погода: «METAR UUEE 141930Z …»; без него — выбрана вручную */
   | { type: 'SET_WEATHER'; mode: WeatherMode; source?: string }
@@ -85,6 +88,8 @@ export interface EngineState {
   customConnections: AirportConnection[];
   /** Шаттлы ЗИП: везут детали со склада к бортам */
   couriers: Courier[];
+  /** Действующий регламент смены: у каждой смены свой, диспетчерская показывает его в «Параметрах» */
+  regulation: Regulation;
 }
 
 export interface AirfieldSnapshot {

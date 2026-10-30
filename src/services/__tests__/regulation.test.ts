@@ -1,5 +1,12 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { DEFAULT_REGULATION, getRegulation, resetRegulation, setRegulation, simulatedWorkSec, REGULATION_LIMITS } from '../regulation';
+import {
+  DEFAULT_REGULATION, getRegulation, resetRegulation, setRegulation, simulatedWorkSec, REGULATION_LIMITS, REGULATION_PARAMS,
+  normalizeRegulation, describeRegulationChanges, regulationDiff, withRegulation
+} from '../regulation';
+import { getTuning, withTuning } from '../../core/dispatchTuning';
+import { ShiftEngine } from '../../engine/ShiftEngine';
+import { VEHICLE_BOARDING_MIN } from '../vehiclePool';
+import { PART_PICKUP_MIN, partPickupMin } from '../partsLogistics';
 import { buildCallTask } from '../callFactory';
 import { replyTimeoutSec } from '../../core/replyTimeouts';
 import { SVO_STANDS, getFaultById } from '../../constants';
@@ -45,5 +52,81 @@ describe('Регламент смены', () => {
     setRegulation({ replySec: 99999, aogReplySec: 1 });
     expect(getRegulation().replySec).toBe(REGULATION_LIMITS.replySec.max);
     expect(getRegulation().aogReplySec).toBe(REGULATION_LIMITS.aogReplySec.min);
+  });
+});
+
+describe('Параметры смены: реестр и ядро', () => {
+  beforeEach(() => { resetRegulation(); });
+
+  it('у каждого параметра реестра есть значение по умолчанию в пределах, неизвестное отбрасывается', () => {
+    for (const p of REGULATION_PARAMS) {
+      expect(DEFAULT_REGULATION[p.key], p.key).not.toBeUndefined();
+      if (p.kind === 'number') {
+        expect(DEFAULT_REGULATION[p.key] as number).toBeGreaterThanOrEqual(p.min);
+        expect(DEFAULT_REGULATION[p.key] as number).toBeLessThanOrEqual(p.max);
+      }
+    }
+    const r = normalizeRegulation({ reassignGainMin: 2.74, reassign: 'да' as never, hack: 1 } as never);
+    expect(r.reassignGainMin).toBe(2.5);
+    expect(r.reassign).toBe(true);
+    expect((r as unknown as Record<string, unknown>).hack).toBeUndefined();
+  });
+
+  it('правила назначения из регламента попадают в ядро назначения; замер withTuning — поверх', () => {
+    setRegulation({ reassign: false, repositionGainMin: 9 });
+    expect(getTuning()).toMatchObject({ reassign: false, repositionGainMin: 9 });
+    withTuning({ reassign: true }, () => {
+      // Ядро смены включает свой регламент — замер при этом не теряется
+      new ShiftEngine({ now: () => 0, rand: () => 0.5 }).getState();
+      expect(getTuning().reassign).toBe(true);
+    });
+    expect(getTuning().reassign).toBe(false);
+  });
+
+  it('изменения описываются по-русски', () => {
+    const next = normalizeRegulation({ ...DEFAULT_REGULATION, slaMinutes: 20, priorityMode: 'SLA_FIRST', cascade: false });
+    expect(describeRegulationChanges(DEFAULT_REGULATION, next)).toEqual([
+      'Норматив прибытия бригады: 15 → 20 мин',
+      'Что важнее при нехватке людей: Сначала AOG → Сначала норматив',
+      'Критичный вызов снимает с плановой работы: вкл. → выкл.'
+    ]);
+    expect(regulationDiff(DEFAULT_REGULATION, next)).toEqual({ slaMinutes: 20, priorityMode: 'SLA_FIRST', cascade: false });
+  });
+
+  it('регламент у ядра смены: две смены — два регламента, снимок его хранит, очередь пересматривается', () => {
+    const a = new ShiftEngine({ now: () => 0, rand: () => 0.5 });
+    const b = new ShiftEngine({ now: () => 0, rand: () => 0.5 });
+    const toasts: string[] = [];
+    a.on(e => { if (e.type === 'toast') toasts.push(e.message); });
+    a.dispatch({ type: 'SET_REGULATION', regulation: { slaMinutes: 25, declineCooldownMin: 0 } });
+    expect(toasts.at(-1)).toMatch(/Норматив прибытия бригады: 15 → 25 мин/);
+    expect(a.getState().regulation.slaMinutes).toBe(25);
+    expect(b.getState().regulation.slaMinutes).toBe(15);
+    // Обращение к ядру делает его регламент действующим: новый вызов получает его норматив
+    expect(getRegulation().slaMinutes).toBe(15);
+    a.getState();
+    expect(getRegulation().slaMinutes).toBe(25);
+    const restored = ShiftEngine.restore(a.snapshot());
+    b.getState();
+    expect(restored.getState().regulation).toMatchObject({ slaMinutes: 25, declineCooldownMin: 0 });
+    // Повтор того же — без уведомления
+    const n = toasts.length;
+    a.dispatch({ type: 'SET_REGULATION', regulation: { slaMinutes: 25 } });
+    expect(toasts).toHaveLength(n);
+  });
+
+  it('по умолчанию пересадка и получение детали — прежние справочные значения; действующие — из регламента', () => {
+    expect(DEFAULT_REGULATION.vehicleBoardingMin).toBe(VEHICLE_BOARDING_MIN);
+    expect(DEFAULT_REGULATION.partPickupMin).toBe(PART_PICKUP_MIN);
+    setRegulation({ vehicleBoardingMin: 3, partPickupMin: 4 });
+    expect(partPickupMin()).toBe(4);
+  });
+
+  it('контрольные тесты идут по регламенту задания, после — снова выбранный', () => {
+    setRegulation({ slaMinutes: 30, cascade: false });
+    const seen = withRegulation(DEFAULT_REGULATION, () => [getRegulation().slaMinutes, getTuning().cascade]);
+    expect(seen).toEqual([15, true]);
+    expect(getRegulation().slaMinutes).toBe(30);
+    expect(getTuning().cascade).toBe(false);
   });
 });

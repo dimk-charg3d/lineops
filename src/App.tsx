@@ -34,7 +34,6 @@ const SHIFT_CLOSE_TEXT: Record<string, string> = {
   evicted: 'место понадобилось новой смене'
 };
 import { useRemoteShift } from './hooks/useRemoteShift';
-import { getRegulation, setRegulation } from './services/regulation';
 import { ServerLoginModal } from './components/ServerLoginModal';
 import type { ControlTestReport } from './services';
 import { AlgorithmBenchmarkResult } from './services';
@@ -97,7 +96,6 @@ export function App() {
   const [isTechLogOpen, setIsTechLogOpen] = useState(false);
   const [isShiftModalOpen, setIsShiftModalOpen] = useState(false);
   const [isRegulationOpen, setIsRegulationOpen] = useState(false);
-  const [regulation, setRegulationState] = useState(getRegulation);
   const [isLocationBuilderOpen, setIsLocationBuilderOpen] = useState(false);
   const [editingWorker, setEditingWorker] = useState<Worker | null>(null);
   const [pendingSlaTask, setPendingSlaTask] = useState<OtoTask | null>(null);
@@ -195,6 +193,8 @@ export function App() {
     updateWorker,
     addWorker,
     removeWorker,
+    regulation,
+    applyRegulation,
 
     moveWorker,
     manuallyAssignTask,
@@ -617,7 +617,7 @@ export function App() {
         isOpen={isRegulationOpen}
         onClose={() => setIsRegulationOpen(false)}
         current={regulation}
-        onApply={next => setRegulationState(setRegulation(next))}
+        onApply={applyRegulation}
       />
 
       <ShiftConfigModal

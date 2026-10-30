@@ -303,8 +303,8 @@ export const Header: React.FC<HeaderProps> = ({
           <span>в очереди</span>
           <span className="num text-[15px] font-semibold" style={{ color: queued > 0 ? 'var(--warn)' : 'var(--text)' }}>{queued}</span>
         </div>
-        <div className="flex items-baseline gap-1.5" title="Доля вызовов, на которые бригада прибывает не позднее регламентных 15 минут">
-          <span>успеваем за 15 мин</span>
+        <div className="flex items-baseline gap-1.5" title={`Доля вызовов, на которые бригада прибывает не позднее норматива (${getRegulation().slaMinutes} мин)`}>
+          <span>успеваем за {getRegulation().slaMinutes} мин</span>
           <span className="num text-[15px] font-semibold" style={{ color: within == null ? 'var(--text-3)' : within === 100 ? 'var(--ok)' : 'var(--warn)' }}>
             {within == null ? '—' : `${within}%`}
           </span>
@@ -379,11 +379,11 @@ export const Header: React.FC<HeaderProps> = ({
                 className={menuItem}
                 onClick={() => { onOpenRegulation(); setIsMoreOpen(false); }}
                 disabled={!can(role, 'CONFIGURE_SHIFT')}
-                title={deniedReason(role, 'CONFIGURE_SHIFT') || 'Норматив прибытия, приоритет AOG или норматива, ожидание ответа, скорость ремонта'}
+                title={deniedReason(role, 'CONFIGURE_SHIFT') || 'Регламент и константы: норматив прибытия, AOG или норматив, ожидание ответа, правила назначения, слагаемые времени прибытия'}
               >
                 <Clock className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
-                <span className="flex-1">Настройки</span>
-                <span className="num" style={{ color: 'var(--text-3)' }}>{getRegulation().slaMinutes} мин</span>
+                <span className="flex-1">Параметры смены</span>
+                <span className="num" style={{ color: 'var(--text-3)' }}>{getRegulation().slaMinutes} мин · {getRegulation().priorityMode === 'AOG_FIRST' ? 'AOG' : 'норм.'}</span>
               </button>
               {onOpenTechLog && (
                 <button className={menuItem} onClick={() => { onOpenTechLog(); setIsMoreOpen(false); }} title="Записи по каждому вызову: дефект по ATA, бригада, прибытие, работы и допуск к эксплуатации (CRS)">

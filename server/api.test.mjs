@@ -500,6 +500,33 @@ describe('отказы команд: код и текст', () => {
     expect(host.engine.getState().workers.find(w => w.id === 'w-b2-51')).toMatchObject({ fullName: 'Соколова Анна', position: 'Инженер по ТО ВС (авионика)' });
     host.stop();
   });
+
+  it('регламент меняет только начальник смены; у каждой смены свой, в журнале — что изменено', async () => {
+    const { ShiftHost, ROLES } = await import('./host.mjs');
+    const store = openStore();
+    const make = () => new ShiftHost({ store, createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s) });
+    const host = make();
+    const other = make();
+    const acks = [];
+    const desk = { role: ROLES.DISPATCHER, login: 'd', send: m => { if (m.t === 'ack') acks.push(m); } };
+    const lead = { role: ROLES.SHIFT_LEAD, login: 'l', send: m => { if (m.t === 'ack') acks.push(m); } };
+    host.addClient(desk);
+    host.addClient(lead);
+    host.onMessage(desk, { t: 'cmd', id: 1, cmd: { type: 'SET_REGULATION', regulation: { slaMinutes: 20 } } });
+    host.onMessage(lead, { t: 'cmd', id: 2, cmd: { type: 'SET_REGULATION', regulation: { slaMinutes: '<b>' } } });
+    host.onMessage(lead, { t: 'cmd', id: 3, cmd: { type: 'SET_REGULATION', regulation: [] } });
+    host.onMessage(lead, { t: 'cmd', id: 4, cmd: { type: 'SET_REGULATION', regulation: { slaMinutes: 20, priorityMode: 'SLA_FIRST', reassign: false } } });
+    expect(acks.find(a => a.id === 1)).toMatchObject({ ok: false, error: 'shift_lead_only' });
+    expect(acks.find(a => a.id === 2)).toMatchObject({ ok: false, error: 'bad_regulation' });
+    expect(acks.find(a => a.id === 3)).toMatchObject({ ok: false, error: 'bad_regulation' });
+    expect(acks.find(a => a.id === 4)).toMatchObject({ ok: true });
+    expect(host.engine.getState().regulation).toMatchObject({ slaMinutes: 20, priorityMode: 'SLA_FIRST', reassign: false });
+    // Соседняя смена на том же сервере живёт по своему регламенту
+    expect(other.engine.getState().regulation).toMatchObject({ slaMinutes: 15, priorityMode: 'AOG_FIRST', reassign: true });
+    expect(mergeTimeline({ commands: [{ id: 1, ts: 1, type: 'SET_REGULATION', payload: { type: 'SET_REGULATION', regulation: { slaMinutes: 20 } } }] })[0].summary).toBe('Регламент: slaMinutes = 20');
+    host.stop();
+    other.stop();
+  });
 });
 
 describe('конфигурация nginx стенда', () => {

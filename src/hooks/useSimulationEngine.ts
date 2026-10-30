@@ -25,6 +25,7 @@ import type { Courier } from '../services/partsLogistics';
 import { runControlTestSuite, ControlTestReport } from '../services/controlTests';
 import type { DispatchStat } from '../types/index';
 import { setClockOrigin } from '../utils/time';
+import { Regulation, DEFAULT_REGULATION, activateRegulation, getRegulation, regulationDiff, setRegulation, withRegulation } from '../services/regulation';
 
 export type { DispatchStat };
 
@@ -169,6 +170,17 @@ export function useSimulationEngine(
   const withdrawFromCall = useCallback((notificationId: string, reason?: string) => send({ type: 'WITHDRAW', notificationId, reason }), [send]);
   const unassignWorker = useCallback((taskId: string, workerId: string, reason: string) => send({ type: 'UNASSIGN', taskId, workerId, reason }), [send]);
 
+  // Регламент — у ядра смены. С сервером действует серверный: по нему и форма вызова считает норматив
+  const regulation = state.regulation ?? getRegulation();
+  useEffect(() => { if (remote && state.regulation) activateRegulation(state.regulation); }, [remote, state.regulation]);
+  const applyRegulation = useCallback((next: Regulation) => {
+    const diff = regulationDiff(regulation, next);
+    if (Object.keys(diff).length === 0) return;
+    // Без сервера выбор запоминается в браузере и откроется при следующем запуске
+    if (!remote) setRegulation(next);
+    send({ type: 'SET_REGULATION', regulation: diff });
+  }, [regulation, remote, send]);
+
   const manualKey = useRef('');
   const setManualAckWorkerIds = useCallback((ids: readonly string[]) => {
     const key = [...ids].sort().join('|');
@@ -204,8 +216,8 @@ export function useSimulationEngine(
     return engineRef.current!.runBenchmark();
   }, [syncLocalCopy]);
 
-  // Контрольные тесты задания: реальное ядро на графе SVO, изолированно от смены
-  const runControlTests = useCallback((): ControlTestReport => runControlTestSuite(), []);
+  // Контрольные тесты задания: реальное ядро на графе SVO, изолированно от смены и по регламенту задания
+  const runControlTests = useCallback((): ControlTestReport => withRegulation(DEFAULT_REGULATION, runControlTestSuite), []);
 
   const activeStands = useMemo(() => engine.getStands(), [engine, state.airfieldMode, customElements]); // eslint-disable-line react-hooks/exhaustive-deps
   const activeFacilities = useMemo(() => engine.getFacilities(), [engine, state.airfieldMode, customElements]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -234,6 +246,8 @@ export function useSimulationEngine(
     moveWorker,
     addWorker,
     removeWorker,
+    regulation,
+    applyRegulation,
     manuallyAssignTask,
     dispatchStats: state.dispatchStats,
     roiMetrics: state.roiMetrics,

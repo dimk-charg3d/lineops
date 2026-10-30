@@ -13,7 +13,7 @@ import { calculateDriveVia, calculateWorkerViaPointEta, vertexCoord } from '../s
 import { pathSpeedFor } from '../core/dispatcher';
 import { formatSimClock } from '../utils/time';
 import { partNoteFor } from '../services/crewNotifications';
-import { Courier, PART_PICKUP_MIN, SVO_PARTS_STORE_LABEL, partForTask, planPartLogistics, speedForPath } from '../services/partsLogistics';
+import { Courier, partPickupMin, SVO_PARTS_STORE_LABEL, partForTask, planPartLogistics, speedForPath } from '../services/partsLogistics';
 import type { EngineEvent } from './types';
 
 /** Что логистике видно из смены и что ей можно менять */
@@ -93,7 +93,7 @@ export class PartsDesk {
         const r = ch.courierRoute;
         this.host.couriers = this.host.couriers.map(c => c.id === plan.courierId
           ? { ...c, status: 'DELIVERING', taskId: ch.taskId, pathWaypoints: r.waypoints, currentSegmentIndex: 0,
-              speedPctPerSimSec: speedForPath(r.waypoints, r.driveMinutes), loadSecRemaining: PART_PICKUP_MIN * 60 }
+              speedPctPerSimSec: speedForPath(r.waypoints, r.driveMinutes), loadSecRemaining: partPickupMin() * 60 }
           : c);
       }
       this.host.emit({ type: 'logistics', simSec: this.host.simClockSec, taskId: ch.taskId, plan });
@@ -128,7 +128,7 @@ export class PartsDesk {
 
       const elapsedMin = (this.host.simClockSec - plan.plannedAtSimSec) / 60;
       const othersMax = Math.max(0, ...t.crew.filter(m => m.workerId !== carrier.id).map(m => m.etaMinutes - elapsedMin));
-      const viaNow = calculateWorkerViaPointEta(carrier, plan.storeId!, stand, PART_PICKUP_MIN)?.etaMinutes ?? Infinity;
+      const viaNow = calculateWorkerViaPointEta(carrier, plan.storeId!, stand, partPickupMin())?.etaMinutes ?? Infinity;
       const readyVia = Math.max(viaNow, othersMax);
       const direct = this.host.calculateEta(carrier, stand);
       if (!Number.isFinite(direct.etaMinutes) || direct.waypoints.length === 0) continue;
@@ -137,7 +137,7 @@ export class PartsDesk {
       for (const c of free) {
         const route = calculateDriveVia({ x: c.x, y: c.y }, c.storeId, stand.id);
         if (!route) continue;
-        const partEta = Math.round((route.minutes + PART_PICKUP_MIN) * 10) / 10;
+        const partEta = Math.round((route.minutes + partPickupMin()) * 10) / 10;
         const ready = Math.max(direct.etaMinutes, othersMax, partEta);
         if (!best || ready < best.ready) best = { c, partEta, ready, route };
       }
@@ -172,7 +172,7 @@ export class PartsDesk {
           : n);
       this.host.couriers = this.host.couriers.map(c => c.id === b.c.id
         ? { ...c, status: 'DELIVERING', taskId: t.id, pathWaypoints: b.route.waypoints, currentSegmentIndex: 0,
-            speedPctPerSimSec: speedForPath(b.route.waypoints, b.route.minutes), loadSecRemaining: PART_PICKUP_MIN * 60 }
+            speedPctPerSimSec: speedForPath(b.route.waypoints, b.route.minutes), loadSecRemaining: partPickupMin() * 60 }
         : c);
       free = free.filter(c => c.id !== b.c.id);
       this.host.emit({ type: 'logistics', simSec: this.host.simClockSec, taskId: t.id, plan: newPlan });

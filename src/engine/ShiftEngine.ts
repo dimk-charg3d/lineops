@@ -58,7 +58,7 @@ import { formatSimClock } from '../utils/time';
 import { canMoveWorker } from '../utils/workerStatus';
 import { WEATHER_PROFILES } from '../core/weather';
 import { DAY_PART_PROFILES, DEFAULT_SHIFT_START_HOUR, adjustSpeed, dayPartAt, shiftStartFor, timeOfDay } from '../core/dayPart';
-import { diffCrewNotifications, applyAutoAck, DECLINE_COOLDOWN_SEC } from '../services/crewNotifications';
+import { diffCrewNotifications, applyAutoAck } from '../services/crewNotifications';
 import { Courier, DEFAULT_COURIERS, planPartLogistics, spawnCouriers } from '../services/partsLogistics';
 import type { VehicleKind } from '../types';
 
@@ -69,6 +69,7 @@ import {
 import { followPath, sameLayout, startFromHere } from './motion';
 import { ScenarioDirector, ScenarioHost } from './scenarios';
 import { PartsDesk, PartsHost } from './partsDesk';
+import { getRegulation, activateRegulation, normalizeRegulation, describeRegulationChanges, Regulation } from '../services/regulation';
 import { applyRoster, buildHire, canRemove, NewWorkerInput, Roster, validateNewWorker } from './roster';
 export { NO_REPLY_TIMEOUT_SEC, AOG_REPLY_TIMEOUT_SEC };
 export * from './types';
@@ -120,6 +121,8 @@ export class ShiftEngine {
   private couriers: Courier[] = [];
   /** Принятые и снятые сверх сгенерированной смены (roster.ts) */
   private roster: Roster = { added: [], removed: [] };
+  /** Регламент этой смены: при каждом обращении к ядру становится действующим (на сервере смен несколько) */
+  private regulation: Regulation = getRegulation();
 
   /** Растёт при каждом изменении — хост решает, когда публиковать */
   version = 0;
@@ -138,6 +141,7 @@ export class ShiftEngine {
   private readonly parts = new PartsDesk(this.partsHost());
 
   private enter() {
+    activateRegulation(this.regulation);
     if (activeEngine === this) return;
     activeEngine?.saveContext();
     activeEngine = this;
@@ -158,6 +162,7 @@ export class ShiftEngine {
       resetWeatherOverrides();
     }
     activeEngine = this;
+    activateRegulation(this.regulation);
     this.airfieldMode = opts.airfieldMode ?? 'SVO';
     this.customElements = opts.customElements ?? [];
     this.customConnections = opts.customConnections ?? [];
@@ -208,7 +213,8 @@ export class ShiftEngine {
       weatherSpeeds: getWeatherSpeeds(),
       customElements: this.customElements,
       customConnections: this.customConnections,
-      couriers: this.couriers
+      couriers: this.couriers,
+      regulation: this.regulation
     };
   }
 
@@ -231,6 +237,7 @@ export class ShiftEngine {
       case 'CONFIGURE_SHIFT': return this.applyShiftConfig(cmd.b1, cmd.b2, cmd.catA, cmd.vehicles, cmd.couriers);
       case 'ADD_WORKER': return this.addWorker(cmd.worker);
       case 'REMOVE_WORKER': return this.removeWorker(cmd.workerId);
+      case 'SET_REGULATION': return this.setRegulation(cmd.regulation);
       case 'RUN_SCENARIO': return this.scenarios.runScenario(cmd.scenarioId);
       case 'SET_WEATHER': return this.setWeather(cmd.mode, cmd.source);
       case 'SET_SPEED': this.simSpeed = Math.max(0, Math.min(100, cmd.speed)); return this.touch();
@@ -360,6 +367,8 @@ export class ShiftEngine {
     e.scenarios.scenarioSilent = new Set(snap.scenarioSilent ?? []);
     e.scenarios.demo = snap.demo ?? null;
     e.roster = snap.roster ?? { added: [], removed: [] };
+    // Снимки до регламента у ядра: действуют значения по умолчанию сервера
+    if (s.regulation) { e.regulation = normalizeRegulation(s.regulation); activateRegulation(e.regulation); }
     restoreWeatherSpeeds(snap.weatherSpeeds);
     if (legacyNight) e.applyEnvironment();
     restoreVehiclePool(snap.vehiclePool);
@@ -628,7 +637,7 @@ export class ShiftEngine {
 
   /**
    * Сотрудник отказался от вызова или не ответил: он снимается с задачи и на
-   * DECLINE_COOLDOWN_SEC выбывает из подбора, задача возвращается в очередь,
+   * паузу после отказа (регламент) выбывает из подбора, задача возвращается в очередь,
    * ядро назначения сразу подбирает замену.
    */
   private declineAssignment(taskId: string, workerId: string, reason: string, byDispatcher = false) {
@@ -658,7 +667,7 @@ export class ShiftEngine {
         freed.borrowedVehicleKind = undefined;
         freed.ownVehicleParked = undefined;
       }
-      freed.unavailableUntilSimSec = now + DECLINE_COOLDOWN_SEC;
+      freed.unavailableUntilSimSec = now + this.regulation.declineCooldownMin * 60;
       freed.dispatchedCount = Math.max(0, (w.dispatchedCount || 1) - 1);
       return freed;
     });
@@ -755,7 +764,7 @@ export class ShiftEngine {
    * (поломка, другое поручение). Бригада не пересобирается: остальные
    * продолжают путь, а на его место встаёт ближайший свободный сотрудник
    * нужной квалификации с допуском на этот тип ВС. Отказавшийся на
-   * DECLINE_COOLDOWN_SEC выбывает из подбора. Работы у борта уже идут —
+   * паузу после отказа (регламент) выбывает из подбора. Работы у борта уже идут —
    * отказ не принимается.
    */
   private withdrawFromCall(notificationId: string, reason: string) {
@@ -828,7 +837,7 @@ export class ShiftEngine {
           borrowedVehicleFrom: undefined,
           borrowedVehicleKind: undefined,
           ownVehicleParked: undefined,
-          unavailableUntilSimSec: now + DECLINE_COOLDOWN_SEC,
+          unavailableUntilSimSec: now + this.regulation.declineCooldownMin * 60,
           dispatchedCount: Math.max(0, (w.dispatchedCount || 1) - 1)
         };
       }
@@ -1320,6 +1329,22 @@ export class ShiftEngine {
     this.roster = { ...this.roster, added: [...this.roster.added, hire], removed: this.roster.removed.filter(id => id !== hire.id) };
     const base = this.activeFacilities.find(f => f.id === hire.baseId);
     this.toast(`На смену принят ${hire.fullName ?? hire.name} (${hire.categoryCode}, ${hire.position}) — ${base?.code ?? hire.baseId}.`);
+    this.touch();
+    this.drainQueue();
+  }
+
+  /**
+   * Новый регламент: норматив и длительность ремонта — для новых вызовов, правила
+   * назначения и ожидание ответа — со следующего цикла подбора. Очередь сразу
+   * пересматривается: при другом приоритете или нормативе ждущие могут уйти в работу.
+   */
+  private setRegulation(next: Partial<Regulation>) {
+    const prev = this.regulation;
+    this.regulation = normalizeRegulation({ ...prev, ...next });
+    activateRegulation(this.regulation);
+    const changes = describeRegulationChanges(prev, this.regulation);
+    if (changes.length === 0) return;
+    this.toast(`Регламент изменён. ${changes.join('; ')}.`, 6000);
     this.touch();
     this.drainQueue();
   }

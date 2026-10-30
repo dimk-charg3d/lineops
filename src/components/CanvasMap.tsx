@@ -14,6 +14,7 @@ import { useCanvasEngine } from '../hooks';
 import type { Courier } from '../services/partsLogistics';
 import { STATUS_COLORS, STATUS_LEGEND } from '../constants/mapPalette';
 import type { AirfieldDecor } from '../services/airportBuilder';
+import { getRegulation } from '../services/regulation';
 
 /** Ширина рабочей панели и телефона вместе с отступами — карта вписывается между ними */
 const RIGHT_PANEL_INSET = 404;
@@ -56,10 +57,11 @@ interface CanvasMapProps {
   onCancelPick?: () => void;
 }
 
-const COVERAGE_LEGEND: { color: string; label: string }[] = [
-  { color: '#22c55e', label: 'Покрыто (≤12 мин)' },
-  { color: '#f59e0b', label: 'На грани (12–15 мин)' },
-  { color: '#ef4444', label: 'Не успевают (>15 мин)' }
+/** Легенда покрытия по действующему нормативу: «на грани» — последние 3 минуты (как в services/coverage) */
+const coverageLegend = (sla: number): { color: string; label: string }[] => [
+  { color: '#22c55e', label: `Покрыто (≤${sla - 3} мин)` },
+  { color: '#f59e0b', label: `На грани (${sla - 3}–${sla} мин)` },
+  { color: '#ef4444', label: `Не успевают (>${sla} мин)` }
 ];
 
 const TOOLTIP_KIND: Record<string, string> = { WORKER: 'Сотрудник', STAND: 'Стоянка', FACILITY: 'База' };
@@ -127,7 +129,7 @@ export const CanvasMap: React.FC<CanvasMapProps> = (props) => {
       {!isPhoneOpen && (
         <div className="ui-panel absolute bottom-3 left-3 z-10 px-3 py-2.5 flex items-center gap-4 text-[12px]" style={{ color: 'var(--text-2)' }}>
           {(props.showCoverageLayer
-            ? COVERAGE_LEGEND
+            ? coverageLegend(getRegulation().slaMinutes)
             : STATUS_LEGEND.map(l => ({ color: STATUS_COLORS[props.theme][l.key], label: l.label, square: l.square }))
           ).map((item: { color: string; label: string; square?: boolean }) => (
             <span key={item.label} className="flex items-center gap-1.5 whitespace-nowrap">

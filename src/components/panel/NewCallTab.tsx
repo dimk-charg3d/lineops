@@ -4,7 +4,7 @@ import { Stand } from '../../types';
 import { getFaultsBySystem, FAULT_CATALOG, FAULT_SYSTEMS } from '../../constants';
 import { formatSimClock } from '../../utils/time';
 import { ChevronDown, ChevronRight, AlertTriangle } from 'lucide-react';
-import { SLA_LIMIT, STAND_ROWS, STAND_COLS, cleanLabel, fmtMin, VehicleIcon } from './helpers';
+import { slaLimit, STAND_ROWS, STAND_COLS, cleanLabel, fmtMin, VehicleIcon } from './helpers';
 import { renderFaultRow } from './faultRow';
 import type { PanelModel } from './model';
 
@@ -159,7 +159,7 @@ export function renderNewCall(m: PanelModel) {
                         <span className="truncate">{cleanLabel(m.vehicleLabel)} · {Math.round(m.distanceMeters)} м</span>
                       </div>
                     </div>
-                    <span className="num text-[13px] font-semibold" style={{ color: m.etaMinutes <= SLA_LIMIT ? 'var(--text)' : 'var(--danger)' }}>{fmtMin(m.etaMinutes)}</span>
+                    <span className="num text-[13px] font-semibold" style={{ color: m.etaMinutes <= slaLimit() ? 'var(--text)' : 'var(--danger)' }}>{fmtMin(m.etaMinutes)}</span>
                   </div>
                 ))}
                 {preview?.partPlan && (
@@ -175,7 +175,7 @@ export function renderNewCall(m: PanelModel) {
                 <div className="pt-2 border-t flex items-center justify-between text-[12.5px]" style={{ borderColor: 'var(--border)' }}>
                   <span style={{ color: 'var(--text-2)' }}>Прибытие бригады</span>
                   <span className="num font-semibold" style={{ color: previewWithinSla ? 'var(--ok)' : 'var(--danger)' }}>
-                    {fmtMin(previewEta)} · {previewWithinSla ? 'в регламенте' : 'сверх 15 мин'}
+                    {fmtMin(previewEta)} · {previewWithinSla ? 'в регламенте' : `сверх ${slaLimit()} мин`}
                   </span>
                 </div>
               </>
