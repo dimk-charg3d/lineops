@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { buildEscalation } from '../../core/escalation';
 import { Role } from '../../core/roles';
 import { explainCandidates } from '../../services/candidateExplain';
-import { OtoTask, TaskCrewMember, Worker, Stand, CrewNotification, DispatchStat, CategoryCode, TaskPriority, PartPlan } from '../../types';
+import { OtoTask, TaskCrewMember, Worker, Stand, Facility, CrewNotification, DispatchStat, CategoryCode, TaskPriority, PartPlan } from '../../types';
+import type { NewWorkerInput } from '../../engine/roster';
 import { getFaultById, filterFaults } from '../../constants';
 import { Courier } from '../../services/partsLogistics';
 import { buildCallTask } from '../../services/callFactory';
@@ -35,14 +36,26 @@ export interface RightPanelProps {
   role: Role;
   onOpenPhone: (workerId: string) => void;
   onEditWorker: (worker: Worker) => void;
+  /** Базы смены (ПТО, ангары) — куда можно поставить принятого */
+  facilities?: Facility[];
+  /** Принять сотрудника на смену по анкете */
+  onAddWorker?: (worker: NewWorkerInput) => void;
+  /** Снять свободного сотрудника со смены */
+  onRemoveWorker?: (workerId: string) => void;
   onRunScenario: (scenarioId: string) => void;
   activeScenarioName: string;
   /** Предложение ядра назначения для черновика заявки (без изменения состояния) */
   previewDispatch: (task: OtoTask) => { crew: TaskCrewMember[]; waitingReason?: string; partPlan?: PartPlan };
 }
 
+/** Пустая анкета: категория B1, пешком, допуск на все типы ВС */
+export const emptyHire = (baseId = ''): NewWorkerInput => ({
+  lastName: '', firstName: '', middleName: '', position: '', phone: '',
+  categoryCode: 'B1', baseId, vehicle: 'WALK', aircraftGroups: ['NARROW', 'WIDE', 'REGIONAL']
+});
+
 export function usePanelModel(p: RightPanelProps) {
-  const { couriers = [], tab, onTabChange, selectedStandId, onSelectStand, stands, workers, tasks, dispatchStats, crewNotifications, simClockSec, onLaunchTask, onTriggerSlaAlert, onManualAssign, onCancelTask, onUnassign, onSetPriority, role, onOpenPhone, onEditWorker, onRunScenario, activeScenarioName, previewDispatch } = p;
+  const { couriers = [], tab, onTabChange, selectedStandId, onSelectStand, stands, workers, tasks, dispatchStats, crewNotifications, simClockSec, onLaunchTask, onTriggerSlaAlert, onManualAssign, onCancelTask, onUnassign, onSetPriority, role, onOpenPhone, onEditWorker, facilities = [], onRunScenario, activeScenarioName, previewDispatch } = p;
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
   const [showCompleted, setShowCompleted] = useState(false);
   const [cancelAsk, setCancelAsk] = useState<string | null>(null);
@@ -61,6 +74,12 @@ export function usePanelModel(p: RightPanelProps) {
   // AOG объявляет диспетчер галочкой; справочник его не включает
   const [aog, setAog] = useState(false);
   useEffect(() => { setAog(false); }, [faultId]);
+  // Вкладка «Смена»: поиск, база, приём на смену, снятие
+  const [shiftQuery, setShiftQuery] = useState('');
+  const [shiftBase, setShiftBase] = useState<string>('ALL');
+  const [hireOpen, setHireOpen] = useState(false);
+  const [hireDraft, setHireDraft] = useState<NewWorkerInput>(() => emptyHire());
+  const [removeAsk, setRemoveAsk] = useState<string | null>(null);
   const [shiftFilter, setShiftFilter] = useState<'ALL' | CategoryCode>('ALL');
   const [explainOpen, setExplainOpen] = useState<{ rejected: boolean; busy: boolean; off: boolean }>({ rejected: false, busy: false, off: false });
 
@@ -149,7 +168,7 @@ export function usePanelModel(p: RightPanelProps) {
     if (list) list.push(n); else notesByTask.set(n.taskId, [n]);
   }
 
-  return { ...p, couriers, expandedTaskId, setExpandedTaskId, showCompleted, setShowCompleted, cancelAsk, setCancelAsk, manualWorkerByTask, setManualWorkerByTask, unassignTarget, setUnassignTarget, unassignReason, setUnassignReason, faultId, setFaultId, systemId, setSystemId, faultQuery, setFaultQuery, standsOpen, setStandsOpen, standQuery, setStandQuery, needPartChoice, setNeedPartChoice, aog, setAog, shiftFilter, setShiftFilter, explainOpen, setExplainOpen, workerById, currentStand, selectedFault, searchResults, defaultPartName, needPart, partName, queued, active, completed, selectedStandOpenCalls, taskIdsKey, buildDraft, preview, previewCrew, previewEta, previewWithinSla, explanation, handleLaunch, statByTask, notesByTask };
+  return { ...p, couriers, facilities, shiftQuery, setShiftQuery, shiftBase, setShiftBase, hireOpen, setHireOpen, hireDraft, setHireDraft, removeAsk, setRemoveAsk, expandedTaskId, setExpandedTaskId, showCompleted, setShowCompleted, cancelAsk, setCancelAsk, manualWorkerByTask, setManualWorkerByTask, unassignTarget, setUnassignTarget, unassignReason, setUnassignReason, faultId, setFaultId, systemId, setSystemId, faultQuery, setFaultQuery, standsOpen, setStandsOpen, standQuery, setStandQuery, needPartChoice, setNeedPartChoice, aog, setAog, shiftFilter, setShiftFilter, explainOpen, setExplainOpen, workerById, currentStand, selectedFault, searchResults, defaultPartName, needPart, partName, queued, active, completed, selectedStandOpenCalls, taskIdsKey, buildDraft, preview, previewCrew, previewEta, previewWithinSla, explanation, handleLaunch, statByTask, notesByTask };
 }
 
 export type PanelModel = ReturnType<typeof usePanelModel>;

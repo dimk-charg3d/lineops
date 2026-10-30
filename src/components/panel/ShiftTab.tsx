@@ -1,24 +1,69 @@
-/** Вкладка «Смена»: кто где, квалификация и транспорт, машины на автопарках, прогноз нагрузки */
+/**
+ * Вкладка «Смена»: кто на смене и чем занят, приём и снятие сотрудников, транспорт.
+ * Сверху — дефицит по категориям и сводка по состояниям; затем список людей с поиском
+ * и фильтрами; ниже — шаттлы ЗИП, машины и спецтехника на автопарках.
+ */
 import React from 'react';
-import { Worker } from '../../types';
+import { CategoryCode, Worker } from '../../types';
 import { VEHICLE_KIND_LABELS } from '../../constants';
 import { buildPredictiveLoadInsights, getVehiclePool, gseSummary } from '../../services';
 import { WORKER_STATUS, CATEGORY_NAME } from '../../utils/workerStatus';
 import { phoneFor, employeePageUrl } from '../../utils/contact';
 import { courierStatusText } from '../../services/partsLogistics';
-import { MessageSquare, Car, Pencil, ExternalLink } from 'lucide-react';
+import { AIRCRAFT_GROUP_LABEL, AircraftGroup } from '../../core/qualification';
+import { canRemove, DEFAULT_POSITION, POSITION_SUGGESTIONS, validateNewWorker } from '../../engine/roster';
+import { MessageSquare, Car, Pencil, ExternalLink, UserPlus, UserMinus, Search, X } from 'lucide-react';
 import { shortStand } from './helpers';
+import { emptyHire } from './model';
 import type { PanelModel } from './model';
 
+const CATEGORIES: CategoryCode[] = ['B1', 'B2', 'A'];
+const GROUPS: AircraftGroup[] = ['NARROW', 'WIDE', 'REGIONAL'];
+
+/** Сводка по состояниям: сколько людей в каждом */
+const STATE_GROUPS: { label: string; color: string; match: (w: Worker, now: number) => boolean }[] = [
+  { label: 'на базе', color: 'var(--ok)', match: w => w.status === 'FREE_STATIONARY' && !w.awaitingAck },
+  { label: 'на обходе', color: 'var(--ok)', match: w => w.status === 'FREE_PATROLLING' && !w.awaitingAck },
+  { label: 'ждут ответа', color: 'var(--warn)', match: w => !!w.awaitingAck },
+  { label: 'в пути', color: 'var(--accent)', match: w => (w.status === 'IN_TRANSIT' || w.status === 'BOARDING_VEHICLE') && !w.awaitingAck },
+  { label: 'у борта', color: 'var(--accent)', match: w => w.status === 'WORKING_ON_SITE' },
+  { label: 'возвращаются', color: 'var(--text-3)', match: w => w.status === 'RETURNING_TO_BASE' },
+  { label: 'отказались', color: 'var(--danger)', match: (w, now) => !!w.unavailableUntilSimSec && w.unavailableUntilSimSec > now }
+];
+
 export function renderShift(m: PanelModel) {
-  const { couriers, workers, tasks, simClockSec, onOpenPhone, onEditWorker, shiftFilter, setShiftFilter, active } = m;
+  const {
+    couriers, workers, tasks, simClockSec, onOpenPhone, onEditWorker, shiftFilter, setShiftFilter, facilities,
+    onAddWorker, onRemoveWorker, shiftQuery, setShiftQuery, shiftBase, setShiftBase, hireOpen, setHireOpen,
+    hireDraft, setHireDraft, removeAsk, setRemoveAsk
+  } = m;
   const insights = buildPredictiveLoadInsights(tasks, workers);
   const pool = getVehiclePool();
   const gse = gseSummary();
+  const bases = facilities.filter(f => f.type !== 'PARKING');
+  const baseCode = (id: string) => facilities.find(f => f.id === id)?.code ?? id;
   const isFree = (w: Worker) => w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING';
+  const q = shiftQuery.trim().toLowerCase();
   const list = workers
     .filter(w => shiftFilter === 'ALL' || w.categoryCode === shiftFilter)
+    .filter(w => shiftBase === 'ALL' || w.baseId === shiftBase)
+    .filter(w => !q || [w.name, w.fullName, w.position, w.phone || phoneFor(w.id), w.id].some(v => v?.toLowerCase().includes(q)))
     .sort((a, b) => Number(isFree(a)) - Number(isFree(b)) || a.categoryCode.localeCompare(b.categoryCode) || a.name.localeCompare(b.name));
+
+  // Анкета приёма: та же проверка, что в ядре, — ошибка видна до отправки
+  const draft = { ...hireDraft, baseId: hireDraft.baseId || bases[0]?.id || '' };
+  const hireError = validateNewWorker(draft, facilities);
+  const setField = <K extends keyof typeof draft>(k: K, v: (typeof draft)[K]) => setHireDraft({ ...draft, [k]: v });
+  const toggleGroup = (g: AircraftGroup) => {
+    const cur = draft.aircraftGroups ?? GROUPS;
+    setField('aircraftGroups', cur.includes(g) ? cur.filter(x => x !== g) : [...cur, g]);
+  };
+  const submitHire = () => {
+    if (hireError || !onAddWorker) return;
+    onAddWorker(draft);
+    setHireDraft(emptyHire(draft.baseId));
+    setHireOpen(false);
+  };
 
   return (
     <div className="space-y-3">
@@ -40,6 +85,207 @@ export function renderShift(m: PanelModel) {
           );
         })}
       </div>
+
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[12px]" aria-label="Сводка по состояниям">
+        {STATE_GROUPS.map(g => {
+          const n = workers.filter(w => g.match(w, simClockSec)).length;
+          return n > 0 ? (
+            <span key={g.label} className="flex items-center gap-1.5" style={{ color: 'var(--text-2)' }}>
+              <span className="w-2 h-2 rounded-full" style={{ background: g.color }} />
+              {g.label} <span className="num font-semibold">{n}</span>
+            </span>
+          ) : null;
+        })}
+      </div>
+
+      <div className="flex items-center justify-between gap-2">
+        <div className="ui-label">Сотрудники · {list.length}{list.length !== workers.length ? ` из ${workers.length}` : ''}</div>
+        {onAddWorker && (
+          <button className={`ui-btn ui-btn-sm ${hireOpen ? 'ui-btn-active' : ''}`} onClick={() => setHireOpen(!hireOpen)} aria-expanded={hireOpen}>
+            <UserPlus className="w-3.5 h-3.5" /> Принять на смену
+          </button>
+        )}
+      </div>
+
+      {hireOpen && onAddWorker && (
+        <form className="ui-card p-2.5 space-y-2" onSubmit={e => { e.preventDefault(); submitHire(); }} aria-label="Приём на смену">
+          <div className="grid grid-cols-2 gap-2">
+            <label className="col-span-2">
+              <span className="ui-label">Фамилия</span>
+              <input className="ui-input mt-1" value={draft.lastName} onChange={e => setField('lastName', e.target.value)} autoFocus placeholder="Иванов" />
+            </label>
+            <label>
+              <span className="ui-label">Имя</span>
+              <input className="ui-input mt-1" value={draft.firstName} onChange={e => setField('firstName', e.target.value)} placeholder="Иван" />
+            </label>
+            <label>
+              <span className="ui-label">Отчество</span>
+              <input className="ui-input mt-1" value={draft.middleName ?? ''} onChange={e => setField('middleName', e.target.value)} placeholder="необязательно" />
+            </label>
+          </div>
+
+          <div>
+            <span className="ui-label">Категория допуска</span>
+            <div className="ui-seg w-full mt-1">
+              {CATEGORIES.map(c => (
+                <button key={c} type="button" className="flex-1 num" data-active={draft.categoryCode === c} onClick={() => setField('categoryCode', c)} title={CATEGORY_NAME[c]}>{c}</button>
+              ))}
+            </div>
+          </div>
+
+          <label className="block">
+            <span className="ui-label">Должность</span>
+            <input className="ui-input mt-1" value={draft.position ?? ''} onChange={e => setField('position', e.target.value)} list="lineops-positions" placeholder={DEFAULT_POSITION[draft.categoryCode]} />
+            <datalist id="lineops-positions">
+              {POSITION_SUGGESTIONS[draft.categoryCode].map(p => <option key={p} value={p} />)}
+            </datalist>
+          </label>
+
+          <div className="grid grid-cols-2 gap-2">
+            <label>
+              <span className="ui-label">База</span>
+              <select className="ui-input mt-1" value={draft.baseId} onChange={e => setField('baseId', e.target.value)}>
+                {bases.map(b => <option key={b.id} value={b.id}>{b.code} — {b.name}</option>)}
+              </select>
+            </label>
+            <label>
+              <span className="ui-label">Транспорт</span>
+              <select className="ui-input mt-1" value={draft.vehicle} onChange={e => setField('vehicle', e.target.value as 'WALK' | 'APRON_VEHICLE')}>
+                <option value="WALK">Пешком (машина из автопарка)</option>
+                <option value="APRON_VEHICLE">Служебная машина</option>
+              </select>
+            </label>
+          </div>
+
+          <label className="block">
+            <span className="ui-label">Телефон</span>
+            <input className="ui-input mt-1 num" value={draft.phone ?? ''} onChange={e => setField('phone', e.target.value)} inputMode="tel" placeholder="необязательно, +7 9XX XXX-XX-XX" />
+          </label>
+
+          <div>
+            <span className="ui-label">Допуски на типы ВС</span>
+            <div className="flex flex-wrap gap-1.5 mt-1">
+              {GROUPS.map(g => {
+                const on = (draft.aircraftGroups ?? GROUPS).includes(g);
+                return (
+                  <button key={g} type="button" className={`ui-btn ui-btn-sm ${on ? 'ui-btn-active' : ''}`} aria-pressed={on} onClick={() => toggleGroup(g)}>{AIRCRAFT_GROUP_LABEL[g]}</button>
+                );
+              })}
+            </div>
+            {(draft.aircraftGroups ?? GROUPS).length < 3 && (
+              <label className="flex items-center gap-2 mt-1.5 text-[12px]" style={{ color: 'var(--text-3)' }}>
+                отметки действуют до
+                <input type="date" className="ui-input num" style={{ width: 150 }} value={draft.ratingsValidUntil ?? '2027-06-30'} onChange={e => setField('ratingsValidUntil', e.target.value)} />
+              </label>
+            )}
+          </div>
+
+          {hireError && (draft.lastName || draft.firstName) && <div className="text-[12px]" style={{ color: 'var(--danger)' }} role="alert">{hireError}</div>}
+          <div className="flex gap-2">
+            <button type="submit" className="ui-btn ui-btn-primary flex-1" disabled={!!hireError}>Принять</button>
+            <button type="button" className="ui-btn" onClick={() => setHireOpen(false)}>Отмена</button>
+          </div>
+          <div className="text-[11.5px] leading-snug" style={{ color: 'var(--text-3)' }}>
+            Встанет на базу свободным и сразу может получить вызов из очереди. Табельный номер присвоится сам; войти в приложение инженера можно по коду смены.
+          </div>
+        </form>
+      )}
+
+      <div className="space-y-1.5">
+        <div className="relative">
+          <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-3)' }} />
+          <input className="ui-input" style={{ paddingLeft: 28 }} value={shiftQuery} onChange={e => setShiftQuery(e.target.value)} placeholder="ФИО, должность, телефон, табельный" aria-label="Поиск сотрудника" />
+          {shiftQuery && (
+            <button className="absolute right-2 top-1/2 -translate-y-1/2" onClick={() => setShiftQuery('')} aria-label="Очистить поиск"><X className="w-3.5 h-3.5" /></button>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="ui-seg">
+            {(['ALL', ...CATEGORIES] as const).map(f => (
+              <button key={f} data-active={shiftFilter === f} onClick={() => setShiftFilter(f)} className={f === 'ALL' ? '' : 'num'}>
+                {f === 'ALL' ? 'Все' : f}
+              </button>
+            ))}
+          </div>
+          <select className="ui-input flex-1 min-w-0" value={shiftBase} onChange={e => setShiftBase(e.target.value)} aria-label="База">
+            <option value="ALL">Все базы</option>
+            {bases.map(b => <option key={b.id} value={b.id}>{b.code}</option>)}
+          </select>
+        </div>
+      </div>
+
+      <div className="space-y-1">
+        {list.length === 0 && <div className="text-[12.5px] px-2 py-3" style={{ color: 'var(--text-3)' }}>Никого не нашлось</div>}
+        {list.map(w => {
+          const unavailable = !!w.unavailableUntilSimSec && w.unavailableUntilSimSec > simClockSec;
+          const st = unavailable
+            ? { label: 'Отказался от вызова, недоступен', color: 'var(--danger)' }
+            : w.awaitingAck
+              ? { label: 'Получил вызов, не ответил', color: 'var(--warn)' }
+              : WORKER_STATUS[w.status];
+          const task = w.currentTaskId ? tasks.find(t => t.id === w.currentTaskId) : undefined;
+          const removable = canRemove(w);
+          return (
+            <div key={w.id} className="rounded-lg px-2 py-1.5 hover:bg-[var(--surface-2)]">
+              <div className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full shrink-0" style={{ background: st.color }} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[13px] font-medium truncate" title={w.fullName ?? w.name}>{w.name}</span>
+                    <span className="ui-tag num">{w.categoryCode}</span>
+                    {w.vehicle === 'APRON_VEHICLE' && <Car className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-3)' }} />}
+                  </div>
+                  <div className="text-[11.5px] truncate" style={{ color: 'var(--text-2)' }}>
+                    {w.position ?? DEFAULT_POSITION[w.categoryCode]} · {baseCode(w.baseId)}
+                  </div>
+                  <div className="text-[11.5px] truncate" style={{ color: 'var(--text-3)' }}>
+                    {st.label}{task ? ` · стоянка ${shortStand(task.standLabel)}` : ''}
+                  </div>
+                  <div className="num text-[11px] truncate" style={{ color: 'var(--text-3)' }}>{w.phone || phoneFor(w.id)}</div>
+                </div>
+                <a
+                  className="ui-btn ui-btn-sm ui-btn-icon"
+                  style={{ width: 28 }}
+                  href={employeePageUrl(w.id)}
+                  target="_blank"
+                  rel="noopener"
+                  title="Личная страница сотрудника: уведомления, профиль, допуски. Ссылку можно открыть на телефоне"
+                  aria-label={`Страница сотрудника: ${w.name}`}
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+                <button className="ui-btn ui-btn-sm ui-btn-icon" style={{ width: 28 }} onClick={() => onOpenPhone(w.id)} title="Телефон сотрудника" aria-label={`Телефон: ${w.name}`}>
+                  <MessageSquare className="w-3.5 h-3.5" />
+                </button>
+                <button className="ui-btn ui-btn-sm ui-btn-icon" style={{ width: 28 }} onClick={() => onEditWorker(w)} title="ФИО, должность, телефон, квалификация, база" aria-label={`Изменить: ${w.name}`}>
+                  <Pencil className="w-3.5 h-3.5" />
+                </button>
+                {onRemoveWorker && (
+                  <button
+                    className="ui-btn ui-btn-sm ui-btn-icon"
+                    style={{ width: 28 }}
+                    onClick={() => setRemoveAsk(removeAsk === w.id ? null : w.id)}
+                    disabled={!removable}
+                    title={removable ? 'Снять со смены' : 'Сейчас на вызове: сначала снимите с вызова'}
+                    aria-label={`Снять со смены: ${w.name}`}
+                  >
+                    <UserMinus className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              {removeAsk === w.id && onRemoveWorker && (
+                <div className="flex items-center gap-2 mt-1.5 pl-4 text-[12px]">
+                  <span className="flex-1" style={{ color: 'var(--text-2)' }}>Снять {w.name} со смены?</span>
+                  <button className="ui-btn ui-btn-sm" style={{ color: 'var(--danger)' }} onClick={() => { onRemoveWorker(w.id); setRemoveAsk(null); }}>Снять</button>
+                  <button className="ui-btn ui-btn-sm" onClick={() => setRemoveAsk(null)}>Нет</button>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {(couriers.length > 0 || pool.some(p => p.capacity > 0) || gse.length > 0) && <div className="ui-label pt-1">Транспорт и спецтехника</div>}
 
       {couriers.length > 0 && (
         <div className="ui-card p-2.5">
@@ -83,62 +329,6 @@ export function renderShift(m: PanelModel) {
           </div>
         </div>
       )}
-
-      <div className="flex items-center justify-between">
-        <div className="ui-label">Сотрудники · {list.length}</div>
-        <div className="ui-seg">
-          {(['ALL', 'B1', 'B2', 'A'] as const).map(f => (
-            <button key={f} data-active={shiftFilter === f} onClick={() => setShiftFilter(f)} className={f === 'ALL' ? '' : 'num'}>
-              {f === 'ALL' ? 'Все' : f}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="space-y-1">
-        {list.map(w => {
-          const unavailable = !!w.unavailableUntilSimSec && w.unavailableUntilSimSec > simClockSec;
-          const st = unavailable
-            ? { label: 'Отказался от вызова, недоступен', color: 'var(--danger)' }
-            : w.awaitingAck
-              ? { label: 'Получил вызов, не ответил', color: 'var(--warn)' }
-              : WORKER_STATUS[w.status];
-          const task = w.currentTaskId ? tasks.find(t => t.id === w.currentTaskId) : undefined;
-          return (
-            <div key={w.id} className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-[var(--surface-2)]">
-              <span className="w-2 h-2 rounded-full shrink-0" style={{ background: st.color }} />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[13px] font-medium truncate">{w.name}</span>
-                  <span className="ui-tag num">{w.categoryCode}</span>
-                  {w.vehicle === 'APRON_VEHICLE' && <Car className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-3)' }} />}
-                </div>
-                <div className="text-[11.5px] truncate" style={{ color: 'var(--text-3)' }}>
-                  {st.label}{task ? ` · стоянка ${shortStand(task.standLabel)}` : ''}
-                </div>
-                <div className="num text-[11px] truncate" style={{ color: 'var(--text-3)' }}>{phoneFor(w.id)}</div>
-              </div>
-              <a
-                className="ui-btn ui-btn-sm ui-btn-icon"
-                style={{ width: 28 }}
-                href={employeePageUrl(w.id)}
-                target="_blank"
-                rel="noopener"
-                title="Личная страница сотрудника: уведомления, профиль, допуски. Ссылку можно открыть на телефоне"
-                aria-label={`Страница сотрудника: ${w.name}`}
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-              <button className="ui-btn ui-btn-sm ui-btn-icon" style={{ width: 28 }} onClick={() => onOpenPhone(w.id)} title="Телефон сотрудника" aria-label={`Телефон: ${w.name}`}>
-                <MessageSquare className="w-3.5 h-3.5" />
-              </button>
-              <button className="ui-btn ui-btn-sm ui-btn-icon" style={{ width: 28 }} onClick={() => onEditWorker(w)} title="Изменить квалификацию, базу или переместить" aria-label={`Изменить: ${w.name}`}>
-                <Pencil className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          );
-        })}
-      </div>
     </div>
   );
 }

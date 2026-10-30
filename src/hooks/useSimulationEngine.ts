@@ -19,6 +19,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { Worker, OtoTask, WeatherMode, AirportElement, AirportConnection, AirfieldMode, TaskCrewMember, PartPlan, TaskPriority, PriorityActor } from '../types/index';
 import { ShiftEngine, EngineCommand, EngineState } from '../engine/ShiftEngine';
+import type { NewWorkerInput } from '../engine/roster';
 import { AlgorithmBenchmarkResult } from '../services/algorithmBenchmark';
 import type { Courier } from '../services/partsLogistics';
 import { runControlTestSuite, ControlTestReport } from '../services/controlTests';
@@ -159,6 +160,8 @@ export function useSimulationEngine(
     send({ type: 'CONFIGURE_SHIFT', b1, b2, catA, vehicles, couriers }), [send]);
   const updateWorker = useCallback((workerId: string, updates: Partial<Worker>) => send({ type: 'UPDATE_WORKER', workerId, updates }), [send]);
   const moveWorker = useCallback((workerId: string, x: number, y: number) => send({ type: 'MOVE_WORKER', workerId, x, y }), [send]);
+  const addWorker = useCallback((worker: NewWorkerInput) => send({ type: 'ADD_WORKER', worker }), [send]);
+  const removeWorker = useCallback((workerId: string) => send({ type: 'REMOVE_WORKER', workerId }), [send]);
   const manuallyAssignTask = useCallback((taskId: string, workerId: string) => send({ type: 'MANUAL_ASSIGN', taskId, workerId }), [send]);
   const setWeatherMode = useCallback((mode: WeatherMode) => send({ type: 'SET_WEATHER', mode }), [send]);
   const runScenario = useCallback((scenarioId: string) => send({ type: 'RUN_SCENARIO', scenarioId }), [send]);
@@ -229,6 +232,8 @@ export function useSimulationEngine(
     applyShiftConfig,
     updateWorker,
     moveWorker,
+    addWorker,
+    removeWorker,
     manuallyAssignTask,
     dispatchStats: state.dispatchStats,
     roiMetrics: state.roiMetrics,

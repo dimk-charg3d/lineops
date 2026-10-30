@@ -36,6 +36,12 @@ export const EngineerProfile: React.FC<{ worker: BridgeWorker }> = ({ worker }) 
         <span className="w-2 h-2 rounded-full shrink-0" style={{ background: st.color }} />
         <span className="font-medium">{st.label}</span>
       </div>
+      {(worker.fullName || worker.position) && (
+        <div className="text-[12.5px] leading-snug">
+          {worker.fullName && <div className="font-semibold">{worker.fullName}</div>}
+          {worker.position && <div style={{ color: 'var(--text-3)' }}>{worker.position}</div>}
+        </div>
+      )}
 
       <dl className="grid grid-cols-3 gap-2 text-[11.5px]">
         <div>

@@ -193,6 +193,8 @@ export function App() {
     setTaskPriority,
     applyShiftConfig,
     updateWorker,
+    addWorker,
+    removeWorker,
 
     moveWorker,
     manuallyAssignTask,
@@ -837,6 +839,9 @@ export function App() {
           role={role}
           onOpenPhone={openPhone}
           onEditWorker={setEditingWorker}
+          facilities={activeFacilities}
+          onAddWorker={addWorker}
+          onRemoveWorker={removeWorker}
           onRunScenario={runScenario}
           activeScenarioName={activeScenarioName}
           previewDispatch={previewDispatch}
