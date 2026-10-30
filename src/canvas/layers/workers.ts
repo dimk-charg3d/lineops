@@ -78,7 +78,7 @@ export function drawWorker(f: Frame, worker: Worker, pos: { x: number; y: number
     ctx.stroke();
     ctx.shadowBlur = 0;
     if (worker.status === 'IN_TRANSIT' && !worker.awaitingAck) {
-      ctx.font = '800 9px "Golos Text", sans-serif';
+      ctx.font = '800 9px "OpenGost Type A", sans-serif';
       ctx.textAlign = 'center';
       haloText(ctx, 'AOG', 0, -pr - 5, C.aog, T.halo);
     }
@@ -111,13 +111,13 @@ export function drawWorker(f: Frame, worker: Worker, pos: { x: number; y: number
     ctx.beginPath();
     ctx.arc(-9, -4.5, 1.6 + beacon * 1.1, 0, Math.PI * 2);
     ctx.fill();
-    ctx.font = '800 9px "JetBrains Mono", monospace';
+    ctx.font = '800 9px "OpenGost Type A", monospace';
     ctx.fillText(crewCount > 1 ? `×${crewCount}` : worker.categoryCode, -1.5, 0.5);
     if (worker.awaitingAck) {
-      ctx.font = '600 9px "Golos Text", sans-serif';
+      ctx.font = '600 9px "OpenGost Type A", sans-serif';
       haloText(ctx, 'ждёт ответа', 0, -15, color, T.halo);
     } else if (worker.status === 'BOARDING_VEHICLE') {
-      ctx.font = '600 9px "Golos Text", sans-serif';
+      ctx.font = '600 9px "OpenGost Type A", sans-serif';
       haloText(ctx, `посадка ${Math.ceil(worker.boardingSecRemaining || 30)} с`, 0, -15, color, T.halo);
     }
   } else {
@@ -140,10 +140,10 @@ export function drawWorker(f: Frame, worker: Worker, pos: { x: number; y: number
     ctx.arc(0, 0, R - 2.4, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = color;
-    ctx.font = `700 ${isBusy ? 9 : 8}px "JetBrains Mono", monospace`;
+    ctx.font = `700 ${isBusy ? 9 : 8}px "OpenGost Type A", monospace`;
     ctx.fillText(worker.categoryCode, 0, 0.5);
     if (worker.awaitingAck) {
-      ctx.font = '600 9px "Golos Text", sans-serif';
+      ctx.font = '600 9px "OpenGost Type A", sans-serif';
       haloText(ctx, 'ждёт ответа', 0, -R - 7, color, T.halo);
     }
   }

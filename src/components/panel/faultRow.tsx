@@ -14,8 +14,8 @@ export function renderFaultRow(m: PanelModel, f: FaultType) {
       key={f.id}
       type="button"
       onClick={() => setFaultId(isSel ? '' : f.id)}
-      className="w-full text-left p-2 rounded-lg border cursor-pointer transition-colors"
-      style={isSel ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)' } : { background: 'var(--surface-2)', borderColor: 'var(--border)' }}
+      className="w-full text-left px-2 py-1.5 border-b cursor-pointer transition-colors hover:bg-[var(--surface-2)]"
+      style={isSel ? { borderColor: 'var(--border)', background: 'var(--accent-soft)', boxShadow: 'inset 2px 0 0 var(--accent)' } : { borderColor: 'var(--border)' }}
       aria-pressed={isSel}
     >
       <div className="flex items-center gap-1.5">

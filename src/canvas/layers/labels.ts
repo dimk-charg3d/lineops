@@ -33,7 +33,7 @@ export function drawBaseLabels(f: Frame, o: { workers: Worker[]; annotations: An
     ...terminalLabelRects
   ];
   ctx.save();
-  ctx.font = '600 9.5px "Golos Text", sans-serif';
+  ctx.font = '600 9.5px "OpenGost Type A", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (const a of annotations) {

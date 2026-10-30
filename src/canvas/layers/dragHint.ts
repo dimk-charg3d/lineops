@@ -25,7 +25,7 @@ export function drawDragHint(f: Frame, drag: { lx: number; ly: number } | null, 
       ctx.fill();
       ctx.translate(drag.lx, drag.ly);
       ctx.scale(mk, mk);
-      ctx.font = '600 10px "Golos Text", sans-serif';
+      ctx.font = '600 10px "OpenGost Type A", sans-serif';
       ctx.textAlign = 'center';
       haloText(ctx, `до дороги ${Math.round(road.offMeters)} м`, 0, 22, C.free, T.halo);
       ctx.restore();

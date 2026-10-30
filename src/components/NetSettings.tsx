@@ -122,7 +122,7 @@ export const NetSettings: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             <div className="ui-label">Добавить маршрут</div>
             <textarea
               className="ui-input"
-              style={{ height: 76, paddingTop: 8, resize: 'none', fontFamily: "'JetBrains Mono', monospace", fontSize: 12 }}
+              style={{ height: 76, paddingTop: 8, resize: 'none', fontFamily: "'OpenGost Type A', monospace", fontSize: 12 }}
               placeholder="lineproxy://203.0.113.7:8443?k=…   или   http://192.168.0.5:8091/"
               value={text}
               onChange={e => setText(e.target.value)}

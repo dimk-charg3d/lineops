@@ -12,14 +12,14 @@ export function BeforeAfterTab({ m }: { m: AnalyticsModel }) {
       /* ================================================================= */
       <div className="space-y-5">
         {/* Action Toolbar to trigger real benchmark */}
-        <div className="flex items-center justify-between bg-slate-900/40 p-3 rounded-2xl border border-slate-800">
+        <div className="flex items-center justify-between py-3 border-t border-[color:var(--border)]">
           <div className="flex items-center space-x-2 text-xs text-gray-300">
             <Sparkles className="w-4 h-4 text-sky-400" />
             <span>Эмпирический замер на реальном дорожном графе Шереметьево (SVO)</span>
           </div>
           <button
             onClick={onRunBenchmark}
-            className="flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-sky-500/20 cursor-pointer"
+            className="ui-btn ui-btn-primary flex items-center gap-1.5 cursor-pointer"
           >
             <Play className="w-3.5 h-3.5 fill-white" />
             <span>Пересчитать бенчмарк в реальном времени</span>
@@ -29,7 +29,7 @@ export function BeforeAfterTab({ m }: { m: AnalyticsModel }) {
         {/* Visual Process Comparison: Before vs After */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {/* BEFORE: Traditional Manual / Radio */}
-          <div className="p-5 rounded-2xl border bg-rose-500/5 border-rose-500/30 space-y-4">
+          <div className="py-3 space-y-4 border-t border-[color:var(--border)]">
             <div className="flex items-center justify-between border-b border-rose-500/20 pb-3">
               <div className="flex items-center space-x-2 text-rose-400 font-black text-base uppercase">
                 <X className="w-5 h-5" />
@@ -57,15 +57,15 @@ export function BeforeAfterTab({ m }: { m: AnalyticsModel }) {
               </div>
             </div>
 
-            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-center">
+            <div className="py-3 text-center border-t border-[color:var(--border)]">
               <div className="text-[10px] uppercase text-rose-300 font-bold">Средний ETA «интуитивного» выбора</div>
-              <div className="text-2xl font-black text-rose-400 mt-0.5">{cmp ? `${cmp.intuitiveAvgEta} мин` : '—'}</div>
+              <div className="text-2xl font-semibold num mt-0.5">{cmp ? `${cmp.intuitiveAvgEta} мин` : '—'}</div>
               <div className="text-[10px] text-gray-500">ближайший по прямой на схеме; ≤ 15 мин: {cmp ? `${cmp.intuitiveSlaPct}%` : '—'}</div>
             </div>
           </div>
 
           {/* AFTER: LineOps Pure Engine */}
-          <div className="p-5 rounded-2xl border bg-emerald-500/10 border-emerald-500/40 space-y-4">
+          <div className="py-3 space-y-4 border-t border-[color:var(--border)]">
             <div className="flex items-center justify-between border-b border-emerald-500/20 pb-3">
               <div className="flex items-center space-x-2 text-emerald-400 font-black text-base uppercase">
                 <CheckCircle className="w-5 h-5" />
@@ -93,16 +93,16 @@ export function BeforeAfterTab({ m }: { m: AnalyticsModel }) {
               </div>
             </div>
 
-            <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-center">
+            <div className="py-3 text-center border-t border-[color:var(--border)]">
               <div className="text-[10px] uppercase text-emerald-300 font-bold">Средний ETA LineOps</div>
-              <div className="text-2xl font-black text-emerald-400 mt-0.5">{cmp ? `${cmp.systemAvgEta} мин` : '—'}</div>
+              <div className="text-2xl font-semibold num mt-0.5">{cmp ? `${cmp.systemAvgEta} мин` : '—'}</div>
               <div className="text-[10px] text-gray-400">по дорожному графу; ≤ 15 мин: {cmp ? `${cmp.systemSlaPct}%` : '—'}</div>
             </div>
           </div>
         </div>
 
         {/* Comprehensive Metrics Before vs After Table */}
-        <div className="p-4 rounded-2xl border bg-slate-100/70 dark:bg-[#101724] border-slate-300 dark:border-[#1e2a3a] space-y-3">
+        <div className="py-3 dark:border-[#1e2a3a] space-y-3 border-t border-[color:var(--border)]">
           <h3 className="font-extrabold text-sm text-slate-900 dark:text-white flex items-center gap-2">
             <BarChart3 className="w-4 h-4 text-sky-400" />
             Сводная таблица измеримых улучшений (KPI Before vs After)
@@ -155,28 +155,28 @@ export function BeforeAfterTab({ m }: { m: AnalyticsModel }) {
         </div>
 
         {/* Why LineOps is Architecturally Superior to Analogs */}
-        <div className="p-4 rounded-2xl border bg-slate-100/50 dark:bg-[#101724]/50 border-slate-300 dark:border-[#1e2a3a] space-y-3">
+        <div className="py-3 dark:border-[#1e2a3a] space-y-3 border-t border-[color:var(--border)]">
           <h3 className="font-extrabold text-sm text-slate-900 dark:text-white flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-amber-400" />
             Почему LineOps превосходит существующие аналоги рынка?
           </h3>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-            <div className="p-3 rounded-xl bg-slate-900/30 border border-slate-800 space-y-1.5">
+            <div className="py-3 space-y-1.5 border-t border-[color:var(--border)]">
               <div className="font-bold text-sky-400">1. Против SAP / Maximo</div>
               <p className="text-gray-400 leading-relaxed text-[11px]">
                 Тяжелые ERP ведут учет нарядов, но <b>не имеют карты перрона в реальном времени</b> и не умеют рассчитывать физический ETA инженера по графу дорог с учетом тоннелей SVO.
               </p>
             </div>
 
-            <div className="p-3 rounded-xl bg-slate-900/30 border border-slate-800 space-y-1.5">
+            <div className="py-3 space-y-1.5 border-t border-[color:var(--border)]">
               <div className="font-bold text-purple-400">2. Против SITA Airport Ops</div>
               <p className="text-gray-400 leading-relaxed text-[11px]">
                 SITA решает общеаэропортовые задачи (стойки, гейты), но <b>не оптимизирует сложные квалификационные составы</b> линейного ТО по ATA Spec 100 и категории B1/B2/A.
               </p>
             </div>
 
-            <div className="p-3 rounded-xl bg-slate-900/30 border border-slate-800 space-y-1.5">
+            <div className="py-3 space-y-1.5 border-t border-[color:var(--border)]">
               <div className="font-bold text-emerald-400">3. Против Greedy систем</div>
               <p className="text-gray-400 leading-relaxed text-[11px]">
                 Локально-жадные алгоритмы захватывают первого попавшегося сотрудника. LineOps <b>решает глобальную матрицу назначений</b>, предотвращая кадровый коллапс.

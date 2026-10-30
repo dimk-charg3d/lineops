@@ -30,7 +30,7 @@ export function drawFacilities(f: Frame, hoveredNodeId: string | null): Annotati
       ctx.stroke();
       ctx.setLineDash([]);
       const pool = parkingPool(f.id);
-      ctx.font = '700 10px "Golos Text", sans-serif';
+      ctx.font = '700 10px "OpenGost Type A", sans-serif';
       const labelW = ctx.measureText(f.code).width;
       const inside = r.h >= 42 && r.w >= labelW + 14;
       // Машины рядом: значки показывают, что здесь берут транспорт
@@ -47,7 +47,7 @@ export function drawFacilities(f: Frame, hoveredNodeId: string | null): Annotati
         ctx.fillStyle = T.parkingText;
         ctx.fillText(f.code, f.x, r.y + 11);
         if (pool) {
-          ctx.font = '600 9px "JetBrains Mono", monospace';
+          ctx.font = '600 9px "OpenGost Type A", monospace';
           ctx.fillText(`машин ${pool}`, f.x, r.y + r.h - 9);
         }
       } else {
@@ -67,7 +67,7 @@ export function drawFacilities(f: Frame, hoveredNodeId: string | null): Annotati
       ctx.lineWidth = hovered ? 2.4 : 1.6;
       ctx.stroke();
       const big = r.h >= 40;
-      ctx.font = big ? '700 12px "Golos Text", sans-serif' : '700 10.5px "JetBrains Mono", monospace';
+      ctx.font = big ? '700 12px "OpenGost Type A", sans-serif' : '700 10.5px "OpenGost Type A", monospace';
       ctx.fillStyle = isHangar ? T.hangarText : T.duty;
       ctx.fillText(f.code, f.x, f.y + 0.5);
     }

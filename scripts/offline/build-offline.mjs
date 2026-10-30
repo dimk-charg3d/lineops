@@ -17,7 +17,6 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const OUT = path.join(ROOT, 'dist-offline');
-const FONTS = path.join(ROOT, 'scripts/offline/fonts');
 
 const dataUri = (file, mime) => `data:${mime};base64,${fs.readFileSync(file).toString('base64')}`;
 const pub = (p) => path.join(ROOT, 'public', p);
@@ -60,23 +59,16 @@ for (const [from, to] of PUBLIC_ASSETS) {
   js = js.split(from).join(to);
 }
 
-// Шрифты интерфейса вместо Google Fonts
-const fontFaces = [
-  `@font-face{font-family:'Golos Text';src:url(${dataUri(path.join(FONTS, 'GolosText.ttf'), 'font/ttf')}) format('truetype');font-weight:400 900;font-display:swap}`,
-  `@font-face{font-family:'JetBrains Mono';src:url(${dataUri(path.join(FONTS, 'JetBrainsMono.ttf'), 'font/ttf')}) format('truetype');font-weight:100 800;font-display:swap}`,
-  `@font-face{font-family:'Unbounded';src:url(${dataUri(path.join(FONTS, 'Unbounded-600-latin.woff2'), 'font/woff2')}) format('woff2');font-weight:600;font-display:swap}`,
-].join('\n');
+// Шрифты встроены в CSS сборки (src/fonts.css) — assetsInlineLimit превращает их в data:-адреса
 
 html = html
-  .replace(/\s*<link rel="preconnect"[^>]*>/g, '')
-  .replace(/\s*<link href="https:\/\/fonts\.googleapis\.com[^>]*>/g, '')
   .replace(/\s*<link rel="manifest"[^>]*>/, '')
   .replace(/\s*<link rel="apple-touch-icon"[^>]*>/, '')
   .replace(/\s*<link rel="icon" type="image\/png"[^>]*>/, '')
   .replace('href="./favicon.svg"', `href="${dataUri(pub('favicon.svg'), 'image/svg+xml')}"`)
   .replace('<meta charset="UTF-8" />', '<meta charset="UTF-8" />\n    <meta name="author" content="charg3d" />\n    <meta name="generator" content="LineOps offline build" />')
   // Заменитель-функция: в минифицированном коде встречаются «$&» и «$`», строка их бы подставила
-  .replace('</head>', () => `  <style>\n${fontFaces}\n${css}\n  </style>\n  </head>`)
+  .replace('</head>', () => `  <style>\n${css}\n  </style>\n  </head>`)
   // «</script» внутри кода закрыл бы тег раньше времени
   .replace('</body>', () => `  <script type="module">${js.replace(/<\/script/gi, '<\\/script')}</script>\n  </body>`);
 
