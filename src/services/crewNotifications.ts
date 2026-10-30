@@ -19,8 +19,9 @@
  */
 
 import { CrewNotification, OtoTask, TaskCrewMember } from '../types';
+import { getRegulation } from './regulation';
 
-/** Сколько сим-секунд симулированный сотрудник «читает» уведомление до подтверждения */
+/** Сколько сим-секунд симулированный сотрудник «читает» уведомление до подтверждения (по умолчанию; действующее — в регламенте) */
 export const AUTO_ACK_MIN_SEC = 4;
 export const AUTO_ACK_MAX_SEC = 12;
 
@@ -35,7 +36,8 @@ export function autoAckDelaySec(taskId: string, workerId: string): number {
   let h = 0;
   const key = `${taskId}:${workerId}`;
   for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
-  return AUTO_ACK_MIN_SEC + (h % (AUTO_ACK_MAX_SEC - AUTO_ACK_MIN_SEC + 1));
+  const { autoAckMinSec: lo, autoAckMaxSec: hi } = getRegulation();
+  return lo + (h % (hi - lo + 1));
 }
 
 const isLive = (t: OtoTask) => t.status === 'DISPATCHED' || t.status === 'WORKING';

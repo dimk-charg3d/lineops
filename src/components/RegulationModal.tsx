@@ -181,7 +181,7 @@ export const RegulationModal: React.FC<RegulationModalProps> = ({ isOpen, onClos
           ))}
         </div>
 
-        <div className="grid grid-cols-4 gap-1" role="tablist" aria-label="Разделы параметров">
+        <div className="grid grid-cols-5 gap-1" role="tablist" aria-label="Разделы параметров">
           {REGULATION_GROUPS.map(g => {
             const n = nonDefault(g.id);
             return (

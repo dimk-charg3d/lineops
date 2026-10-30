@@ -501,7 +501,7 @@ describe('отказы команд: код и текст', () => {
     host.stop();
   });
 
-  it('регламент меняет только начальник смены; у каждой смены свой, в журнале — что изменено', async () => {
+  it('регламент меняют диспетчер и начальник смены; у каждой смены свой, в журнале — что изменено', async () => {
     const { ShiftHost, ROLES } = await import('./host.mjs');
     const store = openStore();
     const make = () => new ShiftHost({ store, createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s) });
@@ -512,11 +512,11 @@ describe('отказы команд: код и текст', () => {
     const lead = { role: ROLES.SHIFT_LEAD, login: 'l', send: m => { if (m.t === 'ack') acks.push(m); } };
     host.addClient(desk);
     host.addClient(lead);
-    host.onMessage(desk, { t: 'cmd', id: 1, cmd: { type: 'SET_REGULATION', regulation: { slaMinutes: 20 } } });
+    host.onMessage(desk, { t: 'cmd', id: 1, cmd: { type: 'SET_REGULATION', regulation: { slaMinutes: 25 } } });
     host.onMessage(lead, { t: 'cmd', id: 2, cmd: { type: 'SET_REGULATION', regulation: { slaMinutes: '<b>' } } });
     host.onMessage(lead, { t: 'cmd', id: 3, cmd: { type: 'SET_REGULATION', regulation: [] } });
     host.onMessage(lead, { t: 'cmd', id: 4, cmd: { type: 'SET_REGULATION', regulation: { slaMinutes: 20, priorityMode: 'SLA_FIRST', reassign: false } } });
-    expect(acks.find(a => a.id === 1)).toMatchObject({ ok: false, error: 'shift_lead_only' });
+    expect(acks.find(a => a.id === 1)).toMatchObject({ ok: true });
     expect(acks.find(a => a.id === 2)).toMatchObject({ ok: false, error: 'bad_regulation' });
     expect(acks.find(a => a.id === 3)).toMatchObject({ ok: false, error: 'bad_regulation' });
     expect(acks.find(a => a.id === 4)).toMatchObject({ ok: true });

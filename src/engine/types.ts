@@ -100,6 +100,10 @@ export interface AirfieldSnapshot {
   roiMetrics: RoiMetrics;
   simClockSec: number;
   scenarioName: string;
+  /** Смена аэропорта целиком: вызовы в архиве, принятые и снятые, численность (снимки до разделения смен — без них) */
+  archivedTasks?: OtoTask[];
+  roster?: Roster;
+  shiftCounts?: ShiftCounts;
 }
 
 /** Полный снимок для сохранения и восстановления (в том числе глобальных частей) */
@@ -114,7 +118,10 @@ export interface EngineSnapshot {
   deficitActive: boolean;
   scenarioWeather: boolean;
   scheduled: { atSimSec: number; command: EngineCommand }[];
-  modeSnapshots: { SVO?: AirfieldSnapshot; CUSTOM?: AirfieldSnapshot };
+  /** Смены покинутых аэропортов: ключ — 'SVO' или отпечаток схемы своего полигона (engine/airports.ts) */
+  airports?: Record<string, AirfieldSnapshot>;
+  /** Снимки до смен по аэропортам: Шереметьево и один свой полигон */
+  modeSnapshots?: { SVO?: AirfieldSnapshot; CUSTOM?: AirfieldSnapshot };
   weatherSpeeds: ReturnType<typeof getWeatherSpeeds>;
   vehiclePool: VehicleParking[];
   scenarioSilent?: string[];

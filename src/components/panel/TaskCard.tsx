@@ -8,6 +8,7 @@ import { calculateTaskTransitProgressPct, formatCompletedTaskDuration } from '..
 import { formatSimClock } from '../../utils/time';
 import { ChevronDown, MessageSquare, X, AlertTriangle, UserMinus } from 'lucide-react';
 import { slaLimit, CANCEL_REASONS, PRIORITY_LABEL, PRIORITY_TAG, shortStand, shortAircraft, cleanLabel, fmtMin, VehicleIcon, UNASSIGN_REASONS } from './helpers';
+import { getRegulation } from '../../services/regulation';
 import type { PanelModel } from './model';
 
 export function renderTask(m: PanelModel, task: OtoTask) {
@@ -24,7 +25,7 @@ export function renderTask(m: PanelModel, task: OtoTask) {
   // Норматив вызова — тот, что действовал при его создании
   const taskSla = task.slaLimitMinutes || slaLimit();
   const slaRemaining = taskSla - queueMin - (task.maxEtaMinutes || 0);
-  const slaState = slaRemaining <= 0 ? 'breach' : slaRemaining <= 5 ? 'warning' : 'ok';
+  const slaState = slaRemaining <= 0 ? 'breach' : slaRemaining <= getRegulation().slaWarnMin ? 'warning' : 'ok';
   const slaColor = slaState === 'breach' ? 'var(--danger)' : slaState === 'warning' ? 'var(--warn)' : 'var(--ok)';
 
   const transitPct = calculateTaskTransitProgressPct(task, workers);

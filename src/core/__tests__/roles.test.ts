@@ -13,10 +13,13 @@ describe('роли диспетчерской', () => {
     expect(can('DISPATCHER', 'CANCEL_CALL')).toBe(true);
   });
 
-  it('диспетчер не переопределяет решение системы, не снимает исполнителя и не настраивает смену', () => {
+  it('диспетчер не переопределяет решение системы и не снимает исполнителя', () => {
     expect(can('DISPATCHER', 'MANUAL_ASSIGN')).toBe(false);
     expect(can('DISPATCHER', 'UNASSIGN_WORKER')).toBe(false);
-    expect(can('DISPATCHER', 'CONFIGURE_SHIFT')).toBe(false);
+  });
+
+  it('диспетчер настраивает смену: состав и параметры', () => {
+    expect(can('DISPATCHER', 'CONFIGURE_SHIFT')).toBe(true);
   });
 
   it('причина отказа есть ровно там, где действие запрещено', () => {

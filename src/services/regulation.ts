@@ -3,8 +3,9 @@
  * - норматив прибытия бригады к борту (по заданию 15 минут) и что важнее при нехватке людей;
  * - сколько ждать ответа инженера, сколько отказавшийся не получает вызовов;
  * - правила ядра назначения: переброска в пути, каскад для AOG, точная квалификация, ротация, резерв, перестановка;
- * - пересадка на машину и получение детали на складе (входят в расчёт времени прибытия);
- * - во сколько раз сжат ремонт в симуляции (на борту 10–30 минут — в демо столько не ждут).
+ * - скорости пешком и на машине, пересадка на машину и получение детали на складе (входят в расчёт времени прибытия);
+ * - во сколько раз сжат ремонт в симуляции и как быстро отвечают симулированные инженеры;
+ * - экономика: ставки по категориям, ночная надбавка, стоимость минуты простоя борта.
  *
  * Все параметры описаны одним реестром REGULATION_PARAMS: по нему проверяются значения,
  * строится окно настроек и пишется журнал изменений. Норматив и длительность ремонта
@@ -24,27 +25,44 @@ export interface Regulation extends DispatchTuning {
   /** Норматив прибытия бригады, мин */
   slaMinutes: number;
   priorityMode: PriorityMode;
+  /** За сколько минут до норматива карточка вызова желтеет, мин */
+  slaWarnMin: number;
   /** Сколько ждать ответа на обычный вызов до передачи другому, с */
   replySec: number;
   /** То же для AOG, с */
   aogReplySec: number;
   /** Сколько отказавшийся от вызова не получает новых, мин */
   declineCooldownMin: number;
+  /** Симулированный инженер (без телефона) отвечает на вызов через столько секунд: от и до */
+  autoAckMinSec: number;
+  autoAckMaxSec: number;
+  /** Скорость пешком и на машине по перрону днём в ясную погоду, км/ч; погода и ночь меняют её в той же пропорции */
+  walkKmH: number;
+  vehicleKmH: number;
   /** Пересадка на машину в автопарке, мин */
   vehicleBoardingMin: number;
   /** Получение детали на складе, мин */
   partPickupMin: number;
   /** Ремонт на борту идёт в столько раз быстрее справочной длительности */
   repairSpeedup: number;
+  /** Часовая ставка с налогами и накладными, ₽/ч */
+  rateB1Rub: number;
+  rateB2Rub: number;
+  rateARub: number;
+  /** Ночная надбавка (22:00–06:00), % — по ТК РФ не ниже 20 */
+  nightSurchargePct: number;
+  /** Стоимость минуты простоя борта, ₽ */
+  downtimeRubPerMin: number;
 }
 
-export type RegulationGroup = 'RULES' | 'REPLIES' | 'ASSIGN' | 'MOVE';
+export type RegulationGroup = 'RULES' | 'REPLIES' | 'ASSIGN' | 'MOVE' | 'ECONOMY';
 
 export const REGULATION_GROUPS: { id: RegulationGroup; label: string; hint: string }[] = [
   { id: 'RULES', label: 'Регламент', hint: 'Норматив прибытия и что важнее при нехватке людей' },
   { id: 'REPLIES', label: 'Ответы', hint: 'Сколько ждать ответа инженера и что делать после отказа' },
   { id: 'ASSIGN', label: 'Назначение', hint: 'Правила, по которым ядро подбирает бригаду' },
-  { id: 'MOVE', label: 'Время и симуляция', hint: 'Из чего складывается время прибытия и как быстро идёт ремонт' }
+  { id: 'MOVE', label: 'Время', hint: 'Из чего складывается время прибытия и как быстро идёт ремонт в симуляции' },
+  { id: 'ECONOMY', label: 'Экономика', hint: 'Ставки, ночная надбавка и цена простоя: по ним журнал ТО и аналитика считают рубли' }
 ];
 
 interface ParamBase<K extends keyof Regulation> {
@@ -69,6 +87,8 @@ export const REGULATION_PARAMS: RegulationParam[] = [
       { id: 'AOG_FIRST', label: 'Сначала AOG', hint: 'Борт на земле получает людей первым, даже если норматив уже не выдержать.' },
       { id: 'SLA_FIRST', label: 'Сначала норматив', hint: 'Первыми обслуживаются вызовы, которые успевают в норматив. AOG выигрывает только при равных шансах.' }
     ] },
+  { key: 'slaWarnMin', group: 'RULES', kind: 'number', min: 1, max: 15, step: 1, unit: 'мин', label: 'Предупреждать заранее',
+    hint: 'Карточка вызова желтеет, когда до норматива остаётся столько минут.' },
   { key: 'cascade', group: 'RULES', kind: 'bool', label: 'Критичный вызов снимает с плановой работы',
     hint: 'Если иначе к AOG или срочному вызову не успеть, инженера снимают с некритичной работы, которая ещё далека от завершения.' },
   { key: 'preemptAogScore', group: 'RULES', kind: 'number', min: 1, max: 20, step: 0.5, unit: '', requires: 'cascade', label: 'Порог критичности AOG для снятия',
@@ -87,6 +107,10 @@ export const REGULATION_PARAMS: RegulationParam[] = [
     hint: 'Для AOG ждут меньше, а неотвеченная тревога уходит диспетчеру.' },
   { key: 'declineCooldownMin', group: 'REPLIES', kind: 'number', min: 0, max: 30, step: 1, unit: 'мин', label: 'Пауза после отказа',
     hint: 'Сколько отказавшийся от вызова не получает новых. 0 — сразу снова в подборе.' },
+  { key: 'autoAckMinSec', group: 'REPLIES', kind: 'number', min: 1, max: 120, step: 1, unit: 'с', label: 'Симуляция: ответ инженера не раньше',
+    hint: 'Инженеры без телефона в симуляции «читают» вызов и подтверждают его. Подключённые с телефона отвечают сами.' },
+  { key: 'autoAckMaxSec', group: 'REPLIES', kind: 'number', min: 1, max: 240, step: 1, unit: 'с', label: 'Симуляция: ответ инженера не позже',
+    hint: 'Больше ожидания ответа — и вызов будет уходить другому, как с живым неотвечающим инженером.' },
 
   // --- Назначение -----------------------------------------------------------------------
   { key: 'preferExactCategory', group: 'ASSIGN', kind: 'bool', label: 'Сначала точная квалификация',
@@ -107,24 +131,48 @@ export const REGULATION_PARAMS: RegulationParam[] = [
     hint: 'Только если до зоны от ближайшего свободного дальше этого.' },
 
   // --- Время и симуляция ------------------------------------------------------------------
+  { key: 'walkKmH', group: 'MOVE', kind: 'number', min: 3, max: 7, step: 0.1, unit: 'км/ч', label: 'Скорость пешком',
+    hint: 'Днём в ясную погоду. Дождь, снег, гололёд и ночь снижают её в прежней пропорции.' },
+  { key: 'vehicleKmH', group: 'MOVE', kind: 'number', min: 10, max: 40, step: 1, unit: 'км/ч', label: 'Скорость машины по перрону',
+    hint: 'Ограничение на перроне днём в ясную погоду; в тоннеле — вдвое быстрее, погода снижает так же.' },
   { key: 'vehicleBoardingMin', group: 'MOVE', kind: 'number', min: 0, max: 5, step: 0.5, unit: 'мин', label: 'Пересадка на машину',
     hint: 'Получить ключи и выехать из автопарка. Добавляется к пути через автопарк.' },
   { key: 'partPickupMin', group: 'MOVE', kind: 'number', min: 0, max: 10, step: 0.5, unit: 'мин', label: 'Получение детали на складе',
     hint: 'Добавляется к пути через склад, когда для ремонта нужна запчасть.' },
   { key: 'repairSpeedup', group: 'MOVE', kind: 'number', min: 1, max: 20, step: 1, unit: '×', label: 'Скорость ремонта в симуляции',
-    hint: 'Работа на борту по справочнику идёт 10–30 минут. Здесь она сжимается, чтобы не ждать в демонстрации.' }
+    hint: 'Работа на борту по справочнику идёт 10–30 минут. Здесь она сжимается, чтобы не ждать в демонстрации.' },
+
+  // --- Экономика ------------------------------------------------------------------------
+  { key: 'rateB1Rub', group: 'ECONOMY', kind: 'number', min: 300, max: 5000, step: 50, unit: '₽/ч', label: 'Ставка инженера B1',
+    hint: 'С налогами и накладными. Допущение: авиакомпания подставляет свою тарифную сетку.' },
+  { key: 'rateB2Rub', group: 'ECONOMY', kind: 'number', min: 300, max: 5000, step: 50, unit: '₽/ч', label: 'Ставка инженера B2', hint: 'То же для авионики.' },
+  { key: 'rateARub', group: 'ECONOMY', kind: 'number', min: 300, max: 5000, step: 50, unit: '₽/ч', label: 'Ставка техника A', hint: 'То же для линейного техника.' },
+  { key: 'nightSurchargePct', group: 'ECONOMY', kind: 'number', min: 20, max: 100, step: 5, unit: '%', label: 'Ночная надбавка',
+    hint: 'С 22:00 до 06:00. ТК РФ ст. 154 и ПП РФ № 554: не ниже 20 %.' },
+  { key: 'downtimeRubPerMin', group: 'ECONOMY', kind: 'number', min: 500, max: 50000, step: 25, unit: '₽/мин', label: 'Минута простоя борта',
+    hint: 'По ней аналитика переводит сэкономленные минуты в рубли. По умолчанию €45 × 95 ₽ — короткая тактическая задержка.' }
 ];
 
 export const DEFAULT_REGULATION: Regulation = {
   ...DEFAULT_TUNING,
   slaMinutes: 15,
   priorityMode: 'AOG_FIRST',
+  slaWarnMin: 5,
   replySec: 180,
   aogReplySec: 60,
   declineCooldownMin: 5,
+  autoAckMinSec: 4,
+  autoAckMaxSec: 12,
+  walkKmH: 4.5,
+  vehicleKmH: 20,
   vehicleBoardingMin: 1,
   partPickupMin: 1,
-  repairSpeedup: 4
+  repairSpeedup: 4,
+  rateB1Rub: 1100,
+  rateB2Rub: 1100,
+  rateARub: 800,
+  nightSurchargePct: 20,
+  downtimeRubPerMin: 45 * 95
 };
 
 /** Пределы числовых параметров: { slaMinutes: { min, max }, … } */
@@ -147,6 +195,8 @@ export function normalizeRegulation(r: Partial<Regulation> | null | undefined): 
     else if (p.kind === 'bool') { if (typeof v === 'boolean') out[p.key] = v; }
     else if (p.options.some(o => o.id === v)) out[p.key] = v;
   }
+  // «Не позже» не раньше, чем «не раньше»
+  if ((out.autoAckMaxSec as number) < (out.autoAckMinSec as number)) out.autoAckMaxSec = out.autoAckMinSec;
   return out as unknown as Regulation;
 }
 

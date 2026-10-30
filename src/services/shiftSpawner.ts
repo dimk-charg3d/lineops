@@ -35,6 +35,7 @@ import { extractCustomFacilities, extractCustomStands, getCustomPatrolWaypoints 
 import { getSvoPatrolWaypoints } from './dijkstra';
 import { demoRatingsFor } from '../core/qualification';
 import { computeStandHeat, heatWeight } from './standHeat';
+import { phoneFor } from '../utils/contact';
 
 /** Параметры конфигурации генерации смены ИТП */
 export interface ShiftSpawnerConfig {
@@ -62,6 +63,56 @@ export interface ShiftSpawnerConfig {
    * ограничений по типам ВС нет.
    */
   withRatings?: boolean;
+  /**
+   * Чья смена: у каждого аэропорта свои люди (engine/airports.ts). 'SVO' или не
+   * задано — смена Шереметьево (TECHNICIAN_NAMES), иначе фамилии выбираются по
+   * отпечатку аэропорта и не совпадают со сменой Шереметьево.
+   */
+  crewSeed?: string;
+}
+
+/** Фамилии смен других аэропортов: ни одна не совпадает со сменой Шереметьево */
+const OTHER_SURNAMES = [
+  'Белов', 'Голубев', 'Тарасов', 'Беляев', 'Комаров', 'Виноградов', 'Богданов', 'Филиппов', 'Марков', 'Герасимов',
+  'Баранов', 'Медведев', 'Антонов', 'Жуков', 'Ковалев', 'Ершов', 'Мельников', 'Щербаков', 'Тимофеев', 'Осипов',
+  'Калинин', 'Афанасьев', 'Абрамов', 'Гаврилов', 'Пономарев', 'Белоусов', 'Медведков', 'Титов', 'Кудрявцев', 'Быков',
+  'Шубин', 'Карпов', 'Власов', 'Ефимов', 'Логинов', 'Широков', 'Субботин', 'Денисов', 'Громов', 'Фомин',
+  'Давыдов', 'Мартынов', 'Журавлев', 'Панов', 'Носков', 'Зуев', 'Блинов', 'Колесников', 'Карасев', 'Суханов',
+  'Миронов', 'Ширяев', 'Лазарев', 'Чернов', 'Гордеев', 'Рябов', 'Жданов', 'Третьяков', 'Савин', 'Котов'
+];
+const INITIALS = 'АБВГДЕИКЛМНОПРСТФЮЯ';
+
+/** Детерминированный ГПСЧ по строке: одна и та же смена у одного аэропорта при каждом запуске */
+function seeded(seed: string): () => number {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 16777619) >>> 0;
+  return () => {
+    h = (h + 0x6d2b79f5) >>> 0;
+    let t = h;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Фамилии смены аэропорта: «Белов А. К.», без повторов */
+export function crewNames(seed: string | undefined, count: number): string[] {
+  if (!seed || seed === 'SVO') {
+    return Array.from({ length: count }, (_, i) => TECHNICIAN_NAMES[i % TECHNICIAN_NAMES.length]
+      + (i >= TECHNICIAN_NAMES.length ? ` (${Math.floor(i / TECHNICIAN_NAMES.length) + 1})` : ''));
+  }
+  const rnd = seeded(seed);
+  const pick = <T,>(xs: readonly T[] | string) => xs[Math.floor(rnd() * xs.length)];
+  const names: string[] = [];
+  const used = new Set<string>();
+  for (let i = 0; names.length < count; i++) {
+    let name = `${pick(OTHER_SURNAMES)} ${pick(INITIALS)}. ${pick(INITIALS)}.`;
+    if (i > count * 20) name += ` (${names.length + 1})`;
+    if (used.has(name)) continue;
+    used.add(name);
+    names.push(name);
+  }
+  return names;
 }
 
 /**
@@ -81,11 +132,13 @@ export function spawnAirfieldShift(config: ShiftSpawnerConfig): Worker[] {
     customFacilities,
     customStands,
     isCustomMode = false,
-    withRatings = false
+    withRatings = false,
+    crewSeed
   } = config;
 
   const workers: Worker[] = [];
   let nameIdx = 0;
+  const names = crewNames(crewSeed, b1Count + b2Count + catACount);
 
   // Определение актуального перечня баз инфраструктуры
   const bases: Facility[] = (customFacilities && customFacilities.length > 0)
@@ -255,9 +308,7 @@ export function spawnAirfieldShift(config: ShiftSpawnerConfig): Worker[] {
     const initX = dutyStand ? dutyStand.x : baseObj.x;
     const initY = dutyStand ? dutyStand.y : baseObj.y;
 
-    const name = TECHNICIAN_NAMES[nameIdx % TECHNICIAN_NAMES.length]
-      + (nameIdx >= TECHNICIAN_NAMES.length ? ` (${Math.floor(nameIdx / TECHNICIAN_NAMES.length) + 1})` : '');
-    nameIdx++;
+    const name = names[nameIdx++];
 
     const tempWorker: Worker = {
       id: `w-${prefix}-${num.toString().padStart(2, '0')}`,
@@ -271,7 +322,9 @@ export function spawnAirfieldShift(config: ShiftSpawnerConfig): Worker[] {
       dutyStandId,
       vehicle: hasVehicle ? 'APRON_VEHICLE' : 'WALK',
       isPatrolPreference: isPatrol,
-      dispatchedCount: 0
+      dispatchedCount: 0,
+      // Номер по табельному у Шереметьево; у смены другого аэропорта — свои номера
+      ...(crewSeed && crewSeed !== 'SVO' ? { phone: phoneFor(`${crewSeed}:${prefix}-${num}`) } : {})
     };
 
     // Построение маршрута для патрулирующих специалистов

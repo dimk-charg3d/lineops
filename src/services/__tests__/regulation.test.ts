@@ -7,6 +7,8 @@ import { getTuning, withTuning } from '../../core/dispatchTuning';
 import { ShiftEngine } from '../../engine/ShiftEngine';
 import { VEHICLE_BOARDING_MIN } from '../vehiclePool';
 import { PART_PICKUP_MIN, partPickupMin } from '../partsLogistics';
+import { autoAckDelaySec } from '../crewNotifications';
+import { taskLaborCost } from '../../core/dayPart';
 import { buildCallTask } from '../callFactory';
 import { replyTimeoutSec } from '../../core/replyTimeouts';
 import { SVO_STANDS, getFaultById } from '../../constants';
@@ -128,5 +130,39 @@ describe('Параметры смены: реестр и ядро', () => {
     expect(seen).toEqual([15, true]);
     expect(getRegulation().slaMinutes).toBe(30);
     expect(getTuning().cascade).toBe(false);
+  });
+});
+
+describe('Параметры смены: скорости, ответы, экономика', () => {
+  beforeEach(() => { resetRegulation(); });
+
+  it('значения по умолчанию проходят проверку без изменений (шаги и пределы согласованы)', () => {
+    expect(normalizeRegulation(DEFAULT_REGULATION)).toEqual(DEFAULT_REGULATION);
+  });
+
+  it('«ответ не позже» не меньше «не раньше»; задержка симулированного ответа в этих пределах', () => {
+    expect(normalizeRegulation({ autoAckMinSec: 30, autoAckMaxSec: 10 }).autoAckMaxSec).toBe(30);
+    setRegulation({ autoAckMinSec: 20, autoAckMaxSec: 25 });
+    for (const id of ['T1', 'T2', 'T3', 'T4']) {
+      const d = autoAckDelaySec(id, 'w-b1-01');
+      expect(d).toBeGreaterThanOrEqual(20);
+      expect(d).toBeLessThanOrEqual(25);
+    }
+  });
+
+  it('скорость пешком и на машине из регламента — для ясного дня; ночь и погода меняют её в той же пропорции', () => {
+    const e = new ShiftEngine({ now: () => 0, rand: () => 0.5 });
+    expect(e.getState().weatherSpeeds.pedestrianKmH).toBe(4.5);
+    e.dispatch({ type: 'SET_REGULATION', regulation: { walkKmH: 5.4, vehicleKmH: 30 } });
+    expect(e.getState().weatherSpeeds).toMatchObject({ pedestrianKmH: 5.4, vehicleKmH: 30, tunnelVehicleKmH: 60 });
+    e.dispatch({ type: 'SET_WEATHER', mode: 'ICE' });
+    expect(e.getState().weatherSpeeds.pedestrianKmH).toBe(3.6);
+  });
+
+  it('стоимость труда по ставкам и ночной надбавке регламента', () => {
+    const task = { crew: [{ categoryCode: 'B1' }], paidSec: 3600, nightPaidSec: 3600, dayPart: 'NIGHT' } as Parameters<typeof taskLaborCost>[0];
+    expect(taskLaborCost(task)).toMatchObject({ dayRub: 1100, rub: 1320 });
+    setRegulation({ rateB1Rub: 2000, nightSurchargePct: 50 });
+    expect(taskLaborCost(task)).toMatchObject({ dayRub: 2000, rub: 3000 });
   });
 });

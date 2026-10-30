@@ -164,7 +164,6 @@ export function App() {
   const remoteShift = useRemoteShift(serverAuth.session);
   const remote = remoteShift.remote;
 
-  const [shiftCounts, setShiftCounts] = useState({ b1: 22, b2: 12, catA: 6, vehicles: 20, couriers: 2 });
   const [controlReport, setControlReport] = useState<ControlTestReport | null>(null);
   const [benchmarkResults, setBenchmarkResults] = useState<AlgorithmBenchmarkResult[]>([]);
 
@@ -195,6 +194,7 @@ export function App() {
     removeWorker,
     regulation,
     applyRegulation,
+    shiftCounts,
 
     moveWorker,
     manuallyAssignTask,
@@ -433,7 +433,6 @@ export function App() {
   }, [activeFacilities, updateWorker]);
 
   const handleApplyShiftConfig = (b1: number, b2: number, catA: number, vehicles: number, couriers: number) => {
-    setShiftCounts({ b1, b2, catA, vehicles, couriers });
     applyShiftConfig(b1, b2, catA, vehicles, couriers);
   };
 
@@ -628,7 +627,7 @@ export function App() {
         currentB2={shiftCounts.b2}
         currentCatA={shiftCounts.catA}
         currentVehicles={shiftCounts.vehicles}
-        currentCouriers={shiftCounts.couriers}
+        currentCouriers={shiftCounts.couriers ?? 2}
         theme={theme}
       />
 
