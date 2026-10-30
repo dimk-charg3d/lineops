@@ -69,6 +69,7 @@ import {
 import { followPath, sameLayout, startFromHere } from './motion';
 import { ScenarioDirector, ScenarioHost } from './scenarios';
 import { PartsDesk, PartsHost } from './partsDesk';
+import { applyRoster, buildHire, canRemove, NewWorkerInput, Roster, validateNewWorker } from './roster';
 export { NO_REPLY_TIMEOUT_SEC, AOG_REPLY_TIMEOUT_SEC };
 export * from './types';
 
@@ -117,6 +118,8 @@ export class ShiftEngine {
   /** Накопленное реальное время для сверки уведомлений раз в 100 мс */
   private notifyAccumSec = 0;
   private couriers: Courier[] = [];
+  /** Принятые и снятые сверх сгенерированной смены (roster.ts) */
+  private roster: Roster = { added: [], removed: [] };
 
   /** Растёт при каждом изменении — хост решает, когда публиковать */
   version = 0;
@@ -226,6 +229,8 @@ export class ShiftEngine {
       case 'UPDATE_WORKER': return this.updateWorker(cmd.workerId, cmd.updates);
       case 'MOVE_WORKER': return this.moveWorker(cmd.workerId, cmd.x, cmd.y);
       case 'CONFIGURE_SHIFT': return this.applyShiftConfig(cmd.b1, cmd.b2, cmd.catA, cmd.vehicles, cmd.couriers);
+      case 'ADD_WORKER': return this.addWorker(cmd.worker);
+      case 'REMOVE_WORKER': return this.removeWorker(cmd.workerId);
       case 'RUN_SCENARIO': return this.scenarios.runScenario(cmd.scenarioId);
       case 'SET_WEATHER': return this.setWeather(cmd.mode, cmd.source);
       case 'SET_SPEED': this.simSpeed = Math.max(0, Math.min(100, cmd.speed)); return this.touch();
@@ -311,7 +316,8 @@ export class ShiftEngine {
       weatherSpeeds: getWeatherSpeeds(),
       vehiclePool: snapshotVehiclePool(),
       scenarioSilent: [...this.scenarios.scenarioSilent],
-      demo: this.scenarios.demo
+      demo: this.scenarios.demo,
+      roster: this.roster
     } satisfies EngineSnapshot));
   }
 
@@ -353,6 +359,7 @@ export class ShiftEngine {
     e.couriers = s.couriers ?? e.couriers;
     e.scenarios.scenarioSilent = new Set(snap.scenarioSilent ?? []);
     e.scenarios.demo = snap.demo ?? null;
+    e.roster = snap.roster ?? { added: [], removed: [] };
     restoreWeatherSpeeds(snap.weatherSpeeds);
     if (legacyNight) e.applyEnvironment();
     restoreVehiclePool(snap.vehiclePool);
@@ -392,7 +399,7 @@ export class ShiftEngine {
   }
 
   private spawnShift(counts: ShiftCounts = this.shiftCounts): Worker[] {
-    return spawnAirfieldShift({
+    return applyRoster(spawnAirfieldShift({
       withRatings: true,
       b1Count: counts.b1,
       b2Count: counts.b2,
@@ -403,7 +410,7 @@ export class ShiftEngine {
       customFacilities: this.activeFacilities,
       customStands: this.activeStands,
       isCustomMode: this.isCustomMode
-    });
+    }), this.roster, this.activeFacilities);
   }
 
   /** Шаттлы ЗИП есть только на Шереметьево: склады своего полигона не размечены */
@@ -1290,7 +1297,45 @@ export class ShiftEngine {
 
   private updateWorker(workerId: string, updates: Partial<Worker>) {
     this.workers = this.workers.map(w => w.id === workerId ? { ...w, ...updates } : w);
+    // Принятый вручную: анкета в составе тоже меняется, иначе после пересборки смены правка пропала бы
+    const { name, fullName, position, phone, categoryCode, category, baseId, vehicle } = updates;
+    const profile = Object.fromEntries(Object.entries({ name, fullName, position, phone, categoryCode, category, baseId, vehicle }).filter(([, v]) => v !== undefined));
+    this.roster = { ...this.roster, added: this.roster.added.map(w => (w.id === workerId ? { ...w, ...profile } : w)) };
     this.toast(`Параметры специалиста ${workerId} сохранены.`);
+    this.touch();
+  }
+
+  /** Принять на смену по анкете: встаёт на свою базу свободным и сразу может получить вызов из очереди */
+  private addWorker(input: NewWorkerInput) {
+    const error = validateNewWorker(input, this.activeFacilities);
+    if (error) { this.toast(`Сотрудник не принят: ${error}`, 6000); return; }
+    let hire: Worker;
+    try {
+      hire = buildHire(input, this.activeFacilities, this.workers.map(w => w.id));
+    } catch (e) {
+      this.toast(`Сотрудник не принят: ${(e as Error).message}`, 6000);
+      return;
+    }
+    this.workers = [...this.workers, hire];
+    this.roster = { ...this.roster, added: [...this.roster.added, hire], removed: this.roster.removed.filter(id => id !== hire.id) };
+    const base = this.activeFacilities.find(f => f.id === hire.baseId);
+    this.toast(`На смену принят ${hire.fullName ?? hire.name} (${hire.categoryCode}, ${hire.position}) — ${base?.code ?? hire.baseId}.`);
+    this.touch();
+    this.drainQueue();
+  }
+
+  /** Снять со смены: только свободного — у занятого есть вызов, его сначала снимают с вызова */
+  private removeWorker(workerId: string) {
+    const w = this.workers.find(x => x.id === workerId);
+    if (!w) return;
+    if (!canRemove(w)) { this.toast(`${w.name} сейчас на вызове: сначала снимите его с вызова, затем со смены.`, 6000); return; }
+    this.workers = this.workers.filter(x => x.id !== workerId);
+    const added = this.roster.added.some(x => x.id === workerId);
+    this.roster = added
+      ? { ...this.roster, added: this.roster.added.filter(x => x.id !== workerId) }
+      : { ...this.roster, removed: [...this.roster.removed, workerId] };
+    if (this.manualAck.has(workerId)) this.manualAck = new Set([...this.manualAck].filter(id => id !== workerId));
+    this.toast(`${w.fullName ?? w.name} снят со смены.`);
     this.touch();
   }
 

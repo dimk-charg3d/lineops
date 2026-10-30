@@ -25,7 +25,7 @@ export const BRIDGE_STALE_MS = 5000;
 
 /** Что страница сотрудника знает о нём: профиль без маршрутов и служебных полей симуляции */
 export type BridgeWorker = Pick<Worker, 'id' | 'name' | 'categoryCode' | 'status' | 'x' | 'y'> &
-  Partial<Pick<Worker, 'baseId' | 'vehicle' | 'dispatchedCount' | 'ratings' | 'pathWaypoints' | 'currentSegmentIndex'>>;
+  Partial<Pick<Worker, 'baseId' | 'vehicle' | 'dispatchedCount' | 'ratings' | 'pathWaypoints' | 'currentSegmentIndex' | 'fullName' | 'position'>>;
 export interface BridgeTask {
   id: string;
   status: OtoTask['status'];
@@ -81,7 +81,8 @@ export function buildSnapshot(
     ...(airfieldMode ? { airfield: { mode: airfieldMode, key: airfieldMode } } : {}),
     workers: workers.map(w => ({
       id: w.id, name: w.name, categoryCode: w.categoryCode, status: w.status, x: w.x, y: w.y,
-      baseId: w.baseId, vehicle: w.vehicle, dispatchedCount: w.dispatchedCount, ratings: w.ratings
+      baseId: w.baseId, vehicle: w.vehicle, dispatchedCount: w.dispatchedCount, ratings: w.ratings,
+      ...(w.fullName ? { fullName: w.fullName } : {}), ...(w.position ? { position: w.position } : {})
     })),
     notifications,
     tasks: tasks

@@ -24,7 +24,7 @@ const isDesk = role => role === ROLES.DISPATCHER || role === ROLES.SHIFT_LEAD;
 
 /** Команды диспетчерской; начальнику смены дополнительно — LEAD_ONLY */
 const DESK_COMMANDS = new Set([
-  'CREATE_CALL', 'CANCEL_CALL', 'PROMOTE_AOG', 'SET_PRIORITY', 'RESPOND', 'WITHDRAW', 'UPDATE_WORKER', 'MOVE_WORKER',
+  'CREATE_CALL', 'CANCEL_CALL', 'PROMOTE_AOG', 'SET_PRIORITY', 'RESPOND', 'WITHDRAW', 'UPDATE_WORKER', 'MOVE_WORKER', 'ADD_WORKER', 'REMOVE_WORKER',
   'RUN_SCENARIO', 'SET_WEATHER', 'SET_SPEED', 'SET_PAUSED', 'SET_MANUAL_ACK', 'SET_AIRFIELD'
 ]);
 /** Переопределение решения системы — только начальник смены (как core/roles) */
@@ -54,7 +54,9 @@ export const COMMAND_ERROR_TEXT = {
   bad_speed: 'Скорость — от 0 до 100',
   bad_weather: 'Неизвестный вид погоды',
   bad_shift: 'Состав смены: целые числа от 0 до 200',
-  bad_worker_update: 'Это поле сотрудника менять нельзя: диспетчерской доступны категория, база, транспорт и положение',
+  bad_worker_update: 'Это поле сотрудника менять нельзя: диспетчерской доступны ФИО, должность, телефон, категория, база, транспорт и положение',
+  bad_worker: 'Анкета сотрудника заполнена неверно: фамилия и имя буквами, категория B1, B2 или A, база, транспорт',
+  unknown_worker: 'Такого сотрудника на смене нет',
   engine_error: 'Сервер не смог выполнить команду',
   rate_limited: 'Слишком много действий подряд, повторите через секунду'
 };
@@ -62,8 +64,18 @@ export const COMMAND_ERROR_TEXT = {
 const PRIORITIES = new Set(['AOG', 'URGENT', 'ROUTINE']);
 const WEATHER = new Set(['CLEAR', 'RAIN', 'BLIZZARD', 'ICE', 'FOG']);
 const CATEGORIES = new Set(['B1', 'B2', 'A']);
-/** Поля сотрудника, которые диспетчерская вправе менять (карточка и перестановка дежурных). Остальное — имя, допуски, счётчики, вызов — нет */
+/** Поля сотрудника, которые диспетчерская вправе менять (карточка и перестановка дежурных). Остальное — номер, допуски, счётчики, вызов — нет */
+const PERSON_NAME = v => typeof v === 'string' && /^[A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё' -]{0,39}$/.test(v.trim());
+/** Текст без разметки и управляющих символов: он уходит в журнал, карточки и бота */
+const OPTIONAL_TEXT = max => v => v === undefined || (typeof v === 'string' && v.length <= max && !/[<>\u0000-\u001f]/.test(v));
+/** Подпись и ФИО: буквы, пробелы, точки, дефисы, апостроф */
+const NAME_TEXT = max => v => typeof v === 'string' && new RegExp(`^[A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё .'-]{0,${max - 1}}$`).test(v.trim());
+const PHONE = v => v === undefined || v === '' || (typeof v === 'string' && /^\+?[\d\s()-]{6,20}$/.test(v.trim()));
 const WORKER_EDITABLE = {
+  name: NAME_TEXT(60),
+  fullName: v => v === undefined || NAME_TEXT(120)(v),
+  position: OPTIONAL_TEXT(60),
+  phone: PHONE,
   categoryCode: v => CATEGORIES.has(v),
   category: v => typeof v === 'string' && v.length <= 40,
   baseId: v => typeof v === 'string' && v.length <= 40,
@@ -424,6 +436,22 @@ export class ShiftHost {
         if (cmd.mode !== 'SVO' && cmd.mode !== 'CUSTOM') return 'bad_command';
         if (!Array.isArray(cmd.customElements) || !Array.isArray(cmd.customConnections)) return 'bad_command';
         return cmd.customElements.length > AIRFIELD_MAX_ELEMENTS || cmd.customConnections.length > AIRFIELD_MAX_ELEMENTS ? 'bad_command' : null;
+      case 'ADD_WORKER': {
+        const w = cmd.worker;
+        if (!w || typeof w !== 'object' || Array.isArray(w)) return 'bad_worker';
+        const groups = w.aircraftGroups;
+        const ok = PERSON_NAME(w.lastName) && PERSON_NAME(w.firstName)
+          && (w.middleName === undefined || w.middleName === '' || PERSON_NAME(w.middleName))
+          && CATEGORIES.has(w.categoryCode) && typeof w.baseId === 'string' && w.baseId.length <= 40
+          && (w.vehicle === 'WALK' || w.vehicle === 'APRON_VEHICLE')
+          && PHONE(w.phone) && OPTIONAL_TEXT(60)(w.position)
+          && (groups === undefined || (Array.isArray(groups) && groups.length <= 3 && groups.every(g => ['NARROW', 'WIDE', 'REGIONAL'].includes(g))))
+          && (w.ratingsValidUntil === undefined || /^\d{4}-\d{2}-\d{2}$/.test(w.ratingsValidUntil));
+        return ok ? null : 'bad_worker';
+      }
+      case 'REMOVE_WORKER':
+        if (typeof cmd.workerId !== 'string') return 'bad_command';
+        return state.workers.some(w => w.id === cmd.workerId) ? null : 'unknown_worker';
       case 'MOVE_WORKER':
         return typeof cmd.workerId === 'string' && Number.isFinite(cmd.x) && Number.isFinite(cmd.y) ? null : 'bad_command';
       case 'SET_SPEED':
@@ -498,7 +526,7 @@ export class ShiftHost {
       shiftStartHour: state.shiftStartHour,
       airfield: { mode: state.airfieldMode, key: `${state.airfieldMode}:${this.airfieldRev}` },
       workers: me ? [{
-        id: me.id, name: me.name, categoryCode: me.categoryCode, status: me.status, x: me.x, y: me.y,
+        id: me.id, name: me.name, fullName: me.fullName, position: me.position, categoryCode: me.categoryCode, status: me.status, x: me.x, y: me.y,
         baseId: me.baseId, vehicle: me.vehicle, dispatchedCount: me.dispatchedCount, ratings: me.ratings, homingToBase: me.homingToBase,
         pathWaypoints: me.pathWaypoints, currentSegmentIndex: me.currentSegmentIndex
       }] : [],

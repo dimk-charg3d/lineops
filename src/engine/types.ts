@@ -6,6 +6,7 @@ import {
 import type { getWeatherSpeeds } from '../services/dijkstra';
 import type { VehicleParking } from '../services/vehiclePool';
 import type { Courier } from '../services/partsLogistics';
+import type { NewWorkerInput, Roster } from './roster';
 
 export interface ShiftCounts { b1: number; b2: number; catA: number; vehicles: number; /** Шаттлы ЗИП */ couriers?: number }
 export interface RoiMetrics { completedCount: number; systemEtaSumMinutes: number; intuitiveEtaSumMinutes: number }
@@ -31,6 +32,10 @@ export type EngineCommand =
   /** Диспетчер перетащил свободного сотрудника: он идёт оттуда на базу, оставаясь доступным для вызовов */
   | { type: 'MOVE_WORKER'; workerId: string; x: number; y: number }
   | { type: 'CONFIGURE_SHIFT'; b1: number; b2: number; catA: number; vehicles: number; couriers?: number }
+  /** Принять сотрудника на смену по анкете: ФИО, должность, категория, база, транспорт, телефон */
+  | { type: 'ADD_WORKER'; worker: NewWorkerInput }
+  /** Снять сотрудника со смены (только свободного) */
+  | { type: 'REMOVE_WORKER'; workerId: string }
   | { type: 'RUN_SCENARIO'; scenarioId: string }
   /** source — откуда погода: «METAR UUEE 141930Z …»; без него — выбрана вручную */
   | { type: 'SET_WEATHER'; mode: WeatherMode; source?: string }
@@ -109,6 +114,8 @@ export interface EngineSnapshot {
   vehiclePool: VehicleParking[];
   scenarioSilent?: string[];
   demo?: DemoState | null;
+  /** Принятые и снятые сверх сгенерированной смены */
+  roster?: Roster;
 }
 
 export interface EngineOptions {

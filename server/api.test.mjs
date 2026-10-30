@@ -481,6 +481,25 @@ describe('отказы команд: код и текст', () => {
     expect(got.find(m => m.t === 'error')).toEqual({ t: 'error', code: 'not_yours', message: 'Этот вызов назначен другому сотруднику' });
     host.stop();
   });
+
+  it('приём и снятие со смены: анкета проверяется на сервере, принятый появляется в смене', async () => {
+    const { ShiftHost, ROLES } = await import('./host.mjs');
+    const host = new ShiftHost({ store: openStore(), createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s) });
+    const acks = [];
+    const desk = { role: ROLES.DISPATCHER, login: 'd', send: m => { if (m.t === 'ack') acks.push(m); } };
+    host.addClient(desk);
+    const worker = { lastName: 'Соколова', firstName: 'Анна', categoryCode: 'B2', baseId: 'PTO_1', vehicle: 'WALK', phone: '+7 916 123-45-67', position: 'Инженер по ТО ВС (авионика)' };
+    host.onMessage(desk, { t: 'cmd', id: 1, cmd: { type: 'ADD_WORKER', worker: { ...worker, lastName: '<script>' } } });
+    host.onMessage(desk, { t: 'cmd', id: 2, cmd: { type: 'ADD_WORKER', worker: { ...worker, categoryCode: 'C' } } });
+    host.onMessage(desk, { t: 'cmd', id: 3, cmd: { type: 'ADD_WORKER', worker } });
+    host.onMessage(desk, { t: 'cmd', id: 4, cmd: { type: 'REMOVE_WORKER', workerId: 'w-nobody' } });
+    expect(acks.find(a => a.id === 1)).toMatchObject({ ok: false, error: 'bad_worker' });
+    expect(acks.find(a => a.id === 2)).toMatchObject({ ok: false, error: 'bad_worker' });
+    expect(acks.find(a => a.id === 3)).toMatchObject({ ok: true });
+    expect(acks.find(a => a.id === 4)).toMatchObject({ ok: false, error: 'unknown_worker' });
+    expect(host.engine.getState().workers.find(w => w.id === 'w-b2-51')).toMatchObject({ fullName: 'Соколова Анна', position: 'Инженер по ТО ВС (авионика)' });
+    host.stop();
+  });
 });
 
 describe('конфигурация nginx стенда', () => {
@@ -517,10 +536,16 @@ describe('команды диспетчерской: что в теле запр
     return { host, send, worker: host.engine.getState().workers[0] };
   };
 
-  it('карточка сотрудника меняет категорию и базу, но не имя, допуски и идентификатор', async () => {
+  it('карточка сотрудника меняет ФИО, должность, телефон, категорию и базу, но не номер, допуски и счётчики', async () => {
     const { host, send, worker } = await setup();
     expect(send({ type: 'UPDATE_WORKER', workerId: worker.id, updates: { baseId: worker.baseId } }).ok).toBe(true);
-    for (const updates of [{ ratings: [] }, { id: 'w-x' }, { name: 'Подмена' }, { currentTaskId: 'T' }, { dispatchedCount: 0 }]) {
+    // ФИО, должность и телефон — да, но без разметки и мусора
+    expect(send({ type: 'UPDATE_WORKER', workerId: worker.id, updates: { name: 'Иванов И. И.', fullName: 'Иванов Иван Иванович', position: 'Сменный инженер ПТО', phone: '+7 916 123-45-67' } }).ok).toBe(true);
+    for (const updates of [{ name: '<img src=x>' }, { name: '' }, { fullName: 'Иванов<script>' }, { position: '<b>начальник</b>' }, { phone: 'позвоните мне' }]) {
+      expect(send({ type: 'UPDATE_WORKER', workerId: worker.id, updates }).error, JSON.stringify(updates)).toBe('bad_worker_update');
+    }
+    expect(host.engine.getState().workers.find(w => w.id === worker.id)).toMatchObject({ name: 'Иванов И. И.', position: 'Сменный инженер ПТО' });
+    for (const updates of [{ ratings: [] }, { id: 'w-x' }, { currentTaskId: 'T' }, { dispatchedCount: 0 }]) {
       const ack = send({ type: 'UPDATE_WORKER', workerId: worker.id, updates });
       expect(ack.ok, JSON.stringify(updates)).toBe(false);
       expect(ack.error).toBe('bad_worker_update');
@@ -530,7 +555,7 @@ describe('команды диспетчерской: что в теле запр
     expect(send({ type: 'UPDATE_WORKER', workerId: worker.id, updates: { dutyStandId: 5 } }).ok).toBe(false);
     expect(send({ type: 'UPDATE_WORKER', workerId: worker.id, updates: { categoryCode: 'ZZ' } }).ok).toBe(false);
     expect(send({ type: 'UPDATE_WORKER', workerId: 'нет-такого', updates: {} }).ok).toBe(false);
-    expect(host.engine.getState().workers[0].name).toBe(worker.name);
+    expect(host.engine.getState().workers.find(w => w.id === worker.id)?.id).toBe(worker.id);
   });
 
   it('вызов не принимает готовую бригаду, а схема полигона — неизвестный режим и огромные массивы', async () => {
