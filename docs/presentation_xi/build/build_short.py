@@ -1,7 +1,7 @@
 # LineOps · XI, короткая колода на 4 слайда к защите с демонстрацией продукта:
 # архитектура, алгоритм, метрики, CI/CD. Остальное показывает живое демо.
-# Числа берутся при сборке: docs/Результаты_контрольных_тестов.md (npm run report),
-# docs/Подбор_параметров.md (npm run study), git, ci_runs.json (gh run list).
+# Числа берутся при сборке: docs/contest/Результаты_контрольных_тестов.md (npm run report),
+# docs/economics/Подбор_параметров.md (npm run study), git, ci_runs.json (gh run list).
 #   python3 build_short.py && node xi_skill/shoot.mjs out_short ../LineOps_XI_4.pdf
 import sys, os, re, json, shutil, subprocess, datetime as dt
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'xi_skill'))
@@ -13,7 +13,7 @@ def ru(v): return str(v).replace('.', ',')
 def read(p): return open(os.path.join(REPO, p), encoding='utf8').read()
 
 # ---------- данные: контрольные тесты ----------
-REPORT = read('docs/Результаты_контрольных_тестов.md')
+REPORT = read('docs/contest/Результаты_контрольных_тестов.md')
 SCEN = re.findall(r'^\| (\d+) \| (.+?) \| (.+?) \| (.+?) \|$', REPORT, re.M)
 assert len(SCEN) == 14 and all(c.strip() == 'пройден' for _, _, c, _ in SCEN), SCEN
 m = re.search(r'\| Средний ETA, мин \| ([\d.]+) \| ([\d.]+) \|', REPORT); ETA_INT, ETA_LO = m.group(1), m.group(2)
@@ -26,7 +26,7 @@ assert len(LOAD) == 4 and len(P95) == 2, (LOAD, P95)
 MAX_GAIN = max(float(r[4]) for r in LOAD)
 
 # ---------- данные: подбор параметров, пик при нехватке людей ----------
-STUDY = read('docs/Подбор_параметров.md')
+STUDY = read('docs/economics/Подбор_параметров.md')
 PEAK = {}
 for sec in STUDY.split('\n## ')[1:]:
     name = sec.split('\n')[0]

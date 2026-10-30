@@ -4,7 +4,7 @@
 
 | Колода | Генератор | PDF |
 |---|---|---|
-| v2 — 15 слайдов + приложение A1–A5 (сдаётся жюри) | `build.py` → `out/index.html` | `../LineOps_XI_15_v2.pdf`, копия — `docs/Презентация_LineOps.pdf` |
+| v2 — 15 слайдов + приложение A1–A5 (сдаётся жюри) | `build.py` → `out/index.html` | `../LineOps_XI_15_v2.pdf`, копия — `docs/contest/Презентация_LineOps.pdf` |
 | XI — 15 слайдов, режим «Презентация» в приложении | `build_xi15.py` → `index.html`, `src/pitch/slides.generated.ts` | `../LineOps_XI_15.pdf` |
 
 ## Пересборка
@@ -23,9 +23,9 @@ PLAYWRIGHT=/путь/к/playwright node shoot.mjs && python3 make_pdf.py        
 Playwright по умолчанию берётся из `~/Projects/SmartKIM/node_modules`.
 
 ## Откуда числа
-Все цифры считаются при сборке из проекта: `docs/Результаты_контрольных_тестов.md` (`npm run report`), `tests.txt` (`npx vitest run`),
+Все цифры считаются при сборке из проекта: `docs/contest/Результаты_контрольных_тестов.md` (`npm run report`), `tests.txt` (`npx vitest run`),
 `tests_history.json` (прогон vitest на 6 версиях), `ci_runs.json` (`gh api …/actions/runs`), `git` (origin/main).
-Экономика — формула из `docs/ECONOMICS_AND_BENCHMARKS.md`, допущения помечены на слайдах.
+Экономика — формула из `docs/economics/ECONOMICS_AND_BENCHMARKS.md`, допущения помечены на слайдах.
 
 ## Изображения и лицензии
 | Файл | Источник | Лицензия |

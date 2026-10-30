@@ -1,6 +1,6 @@
 # Свой полигон и импорт по ИКАО
 
-Назад к [README](../README.md).
+Назад к [README](../../README.md).
 
 Редактор (`src/components/LocationBuilderWorkspace.tsx`) показывает, что решение не привязано к одному аэропорту:
 

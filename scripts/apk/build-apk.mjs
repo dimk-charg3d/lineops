@@ -6,7 +6,7 @@
 //
 //   npm run build:apk
 //   LINEOPS_URL=http://192.168.1.10:8091/ npm run build:apk   — свой сервер
-//   scripts/apk/endpoints.local.json (или LINEOPS_ENDPOINTS_FILE) — список маршрутов «из коробки», формат в docs/LINEPROXY.md
+//   scripts/apk/endpoints.local.json (или LINEOPS_ENDPOINTS_FILE) — список маршрутов «из коробки», формат в docs/tech/LINEPROXY.md
 //
 // Нужны JDK и Android SDK (build-tools и platforms), Gradle не нужен. SDK
 // ищется в ANDROID_HOME, ANDROID_SDK_ROOT или ~/Android/Sdk.
