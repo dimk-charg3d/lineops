@@ -1,0 +1,58 @@
+/** Вкладка «Вызовы»: очередь, в работе, завершённые */
+import React from 'react';
+import { ChevronDown, CheckCircle2 } from 'lucide-react';
+import { renderTask } from './TaskCard';
+import type { PanelModel } from './model';
+
+export function renderCalls(m: PanelModel) {
+  const { onTabChange, tasks, onRunScenario, activeScenarioName, showCompleted, setShowCompleted, queued, active, completed, selectedStandOpenCalls } = m;
+  return (
+    tasks.length === 0 ? (
+      <div className="h-full flex flex-col items-center justify-center text-center px-6 gap-3">
+        <CheckCircle2 className="w-8 h-8" style={{ color: 'var(--text-3)' }} />
+        <div className="text-[14px] font-semibold">Активных вызовов нет</div>
+        <div className="text-[13px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
+          Нажмите на стоянку на карте или создайте вызов вручную. Готовые ситуации — в меню «Сценарии».
+        </div>
+        <div className="flex gap-2">
+          <button className="ui-btn ui-btn-primary" onClick={() => onTabChange('NEW')}>Новый вызов</button>
+          <button className="ui-btn" onClick={() => onRunScenario('series')} title="4 вызова подряд с интервалом">Сценарий «Серия вызовов»</button>
+        </div>
+      </div>
+    ) : (
+      <div className="space-y-4">
+        {activeScenarioName !== 'Оперативный план' && (
+          <div className="text-[12.5px]" style={{ color: 'var(--text-3)' }}>
+            Сценарий: <span style={{ color: 'var(--text-2)' }}>{activeScenarioName}</span>
+          </div>
+        )}
+        {selectedStandOpenCalls > 0 && (
+          <button className="ui-btn w-full" onClick={() => onTabChange('NEW')} title="Вызовы на одной стоянке независимы: у каждого своя бригада и свой приоритет">
+            Ещё вызов на эту стоянку ({selectedStandOpenCalls} уже есть)
+          </button>
+        )}
+        {queued.length > 0 && (
+          <section className="space-y-2">
+            <div className="ui-label flex items-center justify-between"><span>В очереди</span><span className="num">{queued.length}</span></div>
+            {queued.map(t => renderTask(m, t))}
+          </section>
+        )}
+        {active.length > 0 && (
+          <section className="space-y-2">
+            <div className="ui-label flex items-center justify-between"><span>В работе</span><span className="num">{active.length}</span></div>
+            {active.map(t => renderTask(m, t))}
+          </section>
+        )}
+        {completed.length > 0 && (
+          <section className="space-y-2">
+            <button className="ui-label w-full flex items-center justify-between cursor-pointer" onClick={() => setShowCompleted(v => !v)} aria-expanded={showCompleted}>
+              <span>Завершены</span>
+              <span className="flex items-center gap-1 num">{completed.length}<ChevronDown className={`w-3.5 h-3.5 transition-transform ${showCompleted ? 'rotate-180' : ''}`} /></span>
+            </button>
+            {showCompleted && completed.map(t => renderTask(m, t))}
+          </section>
+        )}
+      </div>
+    )
+  );
+}
