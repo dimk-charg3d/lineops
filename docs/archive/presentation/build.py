@@ -460,7 +460,7 @@ g = ''.join(f'''<div class="card" style="gap:8px;padding:26px">{icon_tile(ic, 56
 <p class="t" style="font-size:20px">{d}</p></div>''' for ic, t, v, u, d in uniq)
 slide(f'<div style="flex:1;display:grid;grid-template-columns:repeat(3,1fr);gap:20px">{g}</div>',
       tag='Сверх задания', title='Чего нет у аналогов — и что это даёт', kind='dark',
-      foot='Цифры — npm test и docs/Результаты_контрольных_тестов.md, граф SVO, фиксированный seed',
+      foot='Цифры — npm test и docs/contest/Результаты_контрольных_тестов.md, граф SVO, фиксированный seed',
       notes='То, чего нет ни у одного из решений, которые мы нашли. Деталь со склада: шаттл везёт блок параллельно с бригадой — готовность к работам 4,9 минуты вместо 11,8. Когда людей не хватает, глобальное назначение даёт 5 минут против 8. Тревога AOG на телефоне, отказ в пути с заменой одного человека, сервер смены с журналом, погода по реальной сводке.')
 
 # =============================================================== 24. ХАРАКТЕРИСТИКИ
@@ -546,7 +546,7 @@ tests = [('Одиночные вызовы', '17 стоянок × B1/B2/A — 5
 g = ''.join(f'''<div class="card" style="gap:8px;padding:24px"><div style="display:flex;justify-content:space-between;align-items:center"><p class="mono" style="font-size:24px;font-weight:800;color:{A1}">#{k+1}</p><span class="pill ok">✓ пройден</span></div>
 <h3 style="font-size:24px">{t}</h3><p class="t" style="font-size:19px">{d}</p></div>''' for k, (t, d, m) in enumerate(tests))
 slide(f'<div style="flex:1;display:grid;grid-template-columns:repeat(5,1fr);gap:16px">{g}</div>', tag='Контрольные тесты', title='14 сценариев на реальном ядре — все пройдены',
-      foot='docs/Результаты_контрольных_тестов.md · то же доступно в приложении: «Тесты» → «Контрольные тесты»',
+      foot='docs/contest/Результаты_контрольных_тестов.md · то же доступно в приложении: «Тесты» → «Контрольные тесты»',
       notes='Четырнадцать контрольных сценариев, все на реальном ядре и на графе SVO, включая четыре про допуски. Все пройдены. Жюри может запустить их сами кнопкой в приложении.')
 
 # =============================================================== 31. СЕРИЯ ВЫЗОВОВ

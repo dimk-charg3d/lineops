@@ -1,5 +1,5 @@
 # LineOps XI: сжатая колода из 15 слайдов. Запуск: python3 build_xi15.py  → index.html, затем node shoot.mjs → PDF
-# Цифры — из README, docs/ECONOMICS_AND_BENCHMARKS.md и docs/Результаты_контрольных_тестов.md (npm run report).
+# Цифры — из README, docs/economics/ECONOMICS_AND_BENCHMARKS.md и docs/contest/Результаты_контрольных_тестов.md (npm run report).
 import glob, html, json, os, re, subprocess
 from xi_lib import *
 import xi_lib
@@ -18,7 +18,7 @@ def TERM(x, y, w, lines, fs=25):
     return f'<div class="term" style="left:{x}px;top:{y}px;width:{w}px;font-size:{fs}px">{chr(10).join(lines)}</div>'
 
 # ---------- данные ----------
-md = open(os.path.join(DOCS, 'Результаты_контрольных_тестов.md'), encoding='utf8').read()
+md = open(os.path.join(DOCS, 'contest', 'Результаты_контрольных_тестов.md'), encoding='utf8').read()
 CTRL = re.findall(r'^\| (\d+) \| (.+?) \| (пройден|не пройден) \| ([\d.]+) мс \|$', md, re.M)
 assert len(CTRL) == 14 and all(r[2] == 'пройден' for r in CTRL), len(CTRL)
 TESTS_TOTAL = 385  # npm test

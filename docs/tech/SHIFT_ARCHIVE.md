@@ -41,6 +41,6 @@
 
 ## API
 
-`GET /api/shifts` (список), `GET /api/shifts?code=` (смена с вызовами), `GET /api/shifts/timeline?code=` (лента, `format=json|csv|ndjson`), `GET /api/shifts/export?code=` (файл), `POST /api/shifts/resume {code}` (продолжить). Вход: `POST /api/rooms` и `POST /api/login` принимают `resume: "K7Q2"`; в ответе `resumed` (`live` или `archive`) и `resumedFrom`. Подробно: `docs/openapi.json`.
+`GET /api/shifts` (список), `GET /api/shifts?code=` (смена с вызовами), `GET /api/shifts/timeline?code=` (лента, `format=json|csv|ndjson`), `GET /api/shifts/export?code=` (файл), `POST /api/shifts/resume {code}` (продолжить). Вход: `POST /api/rooms` и `POST /api/login` принимают `resume: "K7Q2"`; в ответе `resumed` (`live` или `archive`) и `resumedFrom`. Подробно: `docs/tech/openapi.json`.
 
 Код: `server/shiftSummary.mjs`, `server/rooms.mjs` (`resume`, закрытие с итогами), `server/store.mjs` и `server/pgStore.mjs` (`closeRoom`, `closedRooms`, `purgeRoom`, `pruneClosedRooms`), `src/components/ShiftArchiveModal.tsx`, `src/hooks/useServerAuth.ts`. Тесты: `server/archive.test.mjs` (итоги, HTTP, продолжение, вытеснение), `server/storeContract.test.mjs` (обе базы), `src/services/__tests__/shiftArchiveClient.test.ts`.

@@ -1,8 +1,8 @@
 # Развёртывание
 
-Назад к [README](../README.md). Перевод на PostgreSQL: [DEPLOY_POSTGRES.md](DEPLOY_POSTGRES.md).
+Назад к [README](../../README.md). Перевод на PostgreSQL: [DEPLOY_POSTGRES.md](DEPLOY_POSTGRES.md).
 
-На своём компьютере проще всего скриптом `LineOps` (`LineOps.bat`, `LineOps.command`, `./LineOps.sh`): он сам выбирает Docker, Node.js 22.13+ или офлайн-файл. Офлайн-версия одним файлом собирается командой `npm run build:offline` и лежит на стенде: https://charg3d.ru/lineops/LineOps.html. Подробно — [Инструкция по эксплуатации](Инструкция_по_эксплуатации_LineOps.md), раздел 2.
+На своём компьютере проще всего скриптом `LineOps` (`LineOps.bat`, `LineOps.command`, `./LineOps.sh`): он сам выбирает Docker, Node.js 22.13+ или офлайн-файл. Офлайн-версия одним файлом собирается командой `npm run build:offline` и лежит на стенде: https://charg3d.ru/lineops/LineOps.html. Подробно — [Инструкция по эксплуатации](../guide/Инструкция_по_эксплуатации_LineOps.md), раздел 2.
 
 Образ состоит из двух стадий: сборка (`node:24-alpine`, `npm ci`, `tsc` и `vite build`) и раздача (`nginxinc/nginx-unprivileged:1.27-alpine`, только `dist/`, порт 8080 внутри контейнера, без root; оба базовых образа закреплены по хэшу). Контейнер запускается с `read_only`, `no-new-privileges`, лимитом памяти и проверкой здоровья по `/healthz`.
 
@@ -25,7 +25,7 @@ git push                                  # CI: тесты → образы ghcr
 
 `deploy.sh` дожидается CI, кладёт на сервер `deploy/docker-compose.prod.yml` и конфиг nginx, скачивает образы и перезапускает контейнеры. Затем ждёт проверки здоровья обоих (если не дождался, сам возвращает прежнюю версию) и проверяет снаружи: версия в `/api/health` совпадает, WebSocket отвечает `101`. Пароли и PIN лежат в `.env` на сервере и деплоем не перезаписываются; база смены — в томе `lineops_data`, переживает обновления. Для перевода продакшена на PostgreSQL см. [инструкцию по миграции](DEPLOY_POSTGRES.md).
 
-База данных. По умолчанию сервер хранит журналы, решения и снимки смен в SQLite (том `lineops_data`). PostgreSQL включается переменной `DATABASE_URL` и профилем `pg` в `deploy/docker-compose.prod.yml`; готовый скрипт переноса данных и откат описаны в [docs/DEPLOY_POSTGRES.md](DEPLOY_POSTGRES.md).
+База данных. По умолчанию сервер хранит журналы, решения и снимки смен в SQLite (том `lineops_data`). PostgreSQL включается переменной `DATABASE_URL` и профилем `pg` в `deploy/docker-compose.prod.yml`; готовый скрипт переноса данных и откат описаны в [docs/tech/DEPLOY_POSTGRES.md](DEPLOY_POSTGRES.md).
 
 Один раз на сервере:
 

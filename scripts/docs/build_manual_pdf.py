@@ -1,4 +1,4 @@
-"""PDF инструкции по эксплуатации: docs/Инструкция_по_эксплуатации_LineOps.md → .pdf рядом.
+"""PDF инструкции по эксплуатации: docs/guide/Инструкция_по_эксплуатации_LineOps.md → .pdf рядом.
 
     python3 scripts/docs/build_manual_pdf.py
 
@@ -14,8 +14,8 @@ from markdown.extensions.toc import slugify_unicode
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 DOCS = os.path.join(ROOT, 'docs')
-SRC = os.path.join(DOCS, 'Инструкция_по_эксплуатации_LineOps.md')
-OUT = os.path.join(DOCS, 'Инструкция_по_эксплуатации_LineOps.pdf')
+SRC = os.path.join(DOCS, 'guide', 'Инструкция_по_эксплуатации_LineOps.md')
+OUT = os.path.join(DOCS, 'guide', 'Инструкция_по_эксплуатации_LineOps.pdf')
 
 CSS = """
 @page { size: A4; margin: 16mm 15mm 18mm; }
@@ -43,7 +43,7 @@ body = markdown.markdown(text, extensions=['tables', 'fenced_code', 'toc'],
                          extension_configs={'toc': {'slugify': slugify_unicode}})
 html = f"""<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta name="author" content="charg3d"><title>LineOps — инструкция по эксплуатации</title>
-<base href="file://{DOCS}/"><style>{CSS}</style></head><body>{body}</body></html>"""
+<base href="file://{os.path.dirname(SRC)}/"><style>{CSS}</style></head><body>{body}</body></html>"""
 
 with tempfile.NamedTemporaryFile('w', suffix='.html', delete=False, encoding='utf-8') as f:
     f.write(html)

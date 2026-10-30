@@ -53,7 +53,7 @@ describe('Контрольные тесты конкурсного задани�
   if (process.env.WRITE_REPORT) {
     it('сохраняет отчет', { timeout: 120_000 }, () => {
       const sweeps = SWEEP_CASES.map(c => ({ title: c.title, sweep: contentionSweep(c.queues, c.size, c.staff) }));
-      writeFileSync('docs/Результаты_контрольных_тестов.md', controlReportToMarkdown(report) + '\n' + sweepsToMarkdown(sweeps));
+      writeFileSync('docs/contest/Результаты_контрольных_тестов.md', controlReportToMarkdown(report) + '\n' + sweepsToMarkdown(sweeps));
     });
   }
 });

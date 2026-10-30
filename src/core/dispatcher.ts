@@ -852,7 +852,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     const minutesToDeparture = Math.max(1, (task.slaLimitMinutes || 15) - (task.elapsedQueueSec || 0) / 60);
     return (aircraftWeight(task) * defectSeverity(task)) / minutesToDeparture;
   };
-  // Пороги каскада — см. dispatchTuning.ts и docs/METRICS_RATIONALE.md
+  // Пороги каскада — см. dispatchTuning.ts и docs/economics/METRICS_RATIONALE.md
   const {
     preemptAogScore: PREEMPT_HIGH_MIN, preemptUrgentScore: PREEMPT_HIGH_MIN_URGENT,
     preemptLowMax: PREEMPT_LOW_MAX, preemptAlmostDone: PREEMPT_ALMOST_DONE

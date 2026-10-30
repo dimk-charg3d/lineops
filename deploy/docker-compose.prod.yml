@@ -16,7 +16,7 @@
 #   LINEOPS_TELEGRAM_OWNER       владелец стикерпака (числовой ID в Telegram)
 #   LINEOPS_DATA_KEY             ключ шифрования данных в базе: 64 шестнадцатеричных знака (openssl rand -hex 32)
 #                                или фраза от 16 знаков. Потеряете ключ — зашифрованные данные не восстановить
-#   PostgreSQL (по желанию; пошаговый перенос — docs/DEPLOY_POSTGRES.md):
+#   PostgreSQL (по желанию; пошаговый перенос — docs/tech/DEPLOY_POSTGRES.md):
 #     COMPOSE_PROFILES=pg        поднять сервис db рядом
 #     POSTGRES_PASSWORD          пароль базы (обязателен при профиле pg)
 #     DATABASE_URL               postgres://lineops:<пароль>@db:5432/lineops; без него api остаётся на SQLite

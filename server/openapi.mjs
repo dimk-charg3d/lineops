@@ -1,6 +1,6 @@
 /**
  * Спецификация API LineOps (OpenAPI 3.0.3). Отдаётся сервером на
- * GET /api/openapi.json и страницей /api/docs; docs/openapi.json — её копия,
+ * GET /api/openapi.json и страницей /api/docs; docs/tech/openapi.json — её копия,
  * которую пишет npm run docs:openapi. Тест server/api.test.mjs сверяет пути
  * и права доступа с таблицей маршрутов app.mjs.
  */

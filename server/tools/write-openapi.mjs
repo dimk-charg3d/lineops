@@ -6,6 +6,6 @@
 import { writeFileSync } from 'node:fs';
 import { openapiSpec } from '../openapi.mjs';
 
-const out = new URL('../../docs/openapi.json', import.meta.url);
+const out = new URL('../../docs/tech/openapi.json', import.meta.url);
 writeFileSync(out, JSON.stringify(openapiSpec, null, 2) + '\n');
-console.log(`записано: docs/openapi.json, путей: ${Object.keys(openapiSpec.paths).length}`);
+console.log(`записано: docs/tech/openapi.json, путей: ${Object.keys(openapiSpec.paths).length}`);

@@ -1,7 +1,7 @@
 # Общие примитивы колоды LineOps в стиле «XI» (из прототипа 8 окт., с путями под репозиторий)
 # LineOps в стиле «XI»: узкий моно Martian, три вида плашек, один акцент, схемы вместо скриншотов.
 # Карта перрона SVO рисуется из графа в LineOps/src/constants/index.ts, цифры — из README,
-# docs/ECONOMICS_AND_BENCHMARKS.md и docs/Результаты_контрольных_тестов.md.
+# docs/economics/ECONOMICS_AND_BENCHMARKS.md и docs/contest/Результаты_контрольных_тестов.md.
 import math, os, re
 from plane import PATH as PLANE
 HERE = os.path.dirname(os.path.abspath(__file__))

@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Локальный сервер LineOps на Vite с горячей перезагрузкой.
-#   ./dev.sh [порт]        — http://localhost:порт (по умолчанию 5173)
-#   ./dev.sh 3000 --open   — открыть в браузере
-#   ./dev.sh --host        — доступ по локальной сети (0.0.0.0)
-#   ./dev.sh --test        — сначала vitest
-#   ./dev.sh --build       — сначала tsc + production-сборка и размеры бандла
-#   ./dev.sh --install     — принудительно npm install
-#   ./dev.sh --clean       — очистить dist/ и кэш vite
+#   ./scripts/dev.sh [порт]        — http://localhost:порт (по умолчанию 5173)
+#   ./scripts/dev.sh 3000 --open   — открыть в браузере
+#   ./scripts/dev.sh --host        — доступ по локальной сети (0.0.0.0)
+#   ./scripts/dev.sh --test        — сначала vitest
+#   ./scripts/dev.sh --build       — сначала tsc + production-сборка и размеры бандла
+#   ./scripts/dev.sh --install     — принудительно npm install
+#   ./scripts/dev.sh --clean       — очистить dist/ и кэш vite
 # Остановка — Ctrl+C. Базы данных нет: приложение целиком на клиенте.
 set -euo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 ROOT="$PWD"
 # shellcheck source=scripts/tui.sh
 source scripts/tui.sh

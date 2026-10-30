@@ -13,7 +13,7 @@
 #                 или демо https://charg3d.ru/lineops/
 #
 # Бот в Telegram локально не запускается: для него нужен токен
-# (LINEOPS_TELEGRAM_TOKEN, см. docs/ENGINEER_APP_AND_BOT.md). Без бота работает
+# (LINEOPS_TELEGRAM_TOKEN, см. docs/tech/ENGINEER_APP_AND_BOT.md). Без бота работает
 # всё остальное, вызовы инженерам приходят в приложение инженера.
 # ==============================================================================
 set -euo pipefail

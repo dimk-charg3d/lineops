@@ -1,6 +1,6 @@
 .claude
 deploy.sh
-dev.sh
+scripts/dev.sh
 dist
 docs
 .env

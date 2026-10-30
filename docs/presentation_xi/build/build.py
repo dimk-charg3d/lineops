@@ -1,5 +1,5 @@
 # LineOps в стиле «XI»: 15 слайдов + приложение A1–A5.
-# Числа берутся из проекта: docs/Результаты_контрольных_тестов.md (npm run report), docs/ECONOMICS_AND_BENCHMARKS.md,
+# Числа берутся из проекта: docs/contest/Результаты_контрольных_тестов.md (npm run report), docs/economics/ECONOMICS_AND_BENCHMARKS.md,
 # git, npm test. Карта перрона рисуется из графа в src/constants/index.ts.
 #   python3 make_art.py && python3 build.py && node ~/.claude/skills/xi-deck/shoot.mjs out ~/Downloads/LineOps_XI_15.pdf
 import sys, os, re, math, subprocess, json
@@ -119,7 +119,7 @@ def AMAP(L, T_, W, cw=12, ch=20, route=(), dark=False, fs=18):
     return SVG(o), pos, (L, T_, cols * cw, rows * ch)
 
 # ---------- данные отчёта ----------
-REPORT = open(os.path.join(REPO, 'docs/Результаты_контрольных_тестов.md'), encoding='utf8').read()
+REPORT = open(os.path.join(REPO, 'docs/contest/Результаты_контрольных_тестов.md'), encoding='utf8').read()
 SCEN = [(int(a), b.strip(), c.strip(), d.strip()) for a, b, c, d in re.findall(r'^\| (\d+) \| (.+?) \| (.+?) \| (.+?) \|$', REPORT, re.M)]
 assert len(SCEN) == 14 and all(c == 'пройден' for _, _, c, _ in SCEN), SCEN
 MAXMS = max(float(d.split()[0]) for *_, d in SCEN)
@@ -135,7 +135,7 @@ COMMITS = int(subprocess.check_output(['git', '-C', REPO, 'rev-list', '--count',
 FIRST = subprocess.check_output(['git', '-C', REPO, 'log', '--reverse', '--format=%ad', '--date=short']).decode().split()[0]
 print('ETA', ETA_INT, ETA_LO, '| faster', FASTER, SAME, SLOWER, '| bad', BAD, BADN, '| max ms', MAXMS, '| tests', TESTS_N, '| commits', COMMITS, FIRST)
 
-# ---------- экономика (формула из docs/ECONOMICS_AND_BENCHMARKS.md, п. 2) ----------
+# ---------- экономика (формула из docs/economics/ECONOMICS_AND_BENCHMARKS.md, п. 2) ----------
 GAIN_PATH = round(float(ETA_INT) - float(ETA_LO), 2)          # выигрыш в пути на вызов, мин (измерено)
 TASKS_DAY = round(160 * 0.055, 1)                             # 160 вылетов/сут × 5,5% с вызовом ОТО (допущение)
 CAPEX, OPEX = 8_500_000, 1_800_000
@@ -520,7 +520,7 @@ D.slide('paper', 'приложение', '14 контрольных сценар
     + f'<div class="a" style="left:1330px;top:{184 + (n - 1) * 56}px;width:{max(6, _ms(ms) / 34.6 * 230):.0f}px;height:26px;background:{ACC if n > 10 else INK}"></div>'
     + P('пройден', 'pk', 22, 1580, 182 + (n - 1) * 56) + T(1730, 178 + (n - 1) * 56, ms.split()[0].replace('.', ','), 27)
     + HLINE(140, 226 + (n - 1) * 56, 1640, .12)
-    for n, name, _, ms in SCEN) + SRC('npm run report (seed 20260930) · docs/Результаты_контрольных_тестов.md · 01–10 — задание, 11–14 — допуски на тип ВС (добавлены командой)', 985), no='A2')
+    for n, name, _, ms in SCEN) + SRC('npm run report (seed 20260930) · docs/contest/Результаты_контрольных_тестов.md · 01–10 — задание, 11–14 — допуски на тип ВС (добавлены командой)', 985), no='A2')
 
 # A3 методика экономики
 ECO_TXT = [f'{ru(v[0])} мин/сут · ' + f'{v[1]/1e6:.1f}'.replace('.', ',') + ' млн ₽/год · ' + (f'≈ {ru(v[2])} мес.' if v[2] else 'не окупается') for _, _, v, _ in ECO]
