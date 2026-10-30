@@ -12,10 +12,10 @@ export const ROLE_LABEL: Record<Role, string> = {
   SHIFT_LEAD: 'Начальник смены'
 };
 
+/** Переопределение решения системы — за начальником смены; настройки (состав, параметры) доступны и диспетчеру */
 const SHIFT_LEAD_ONLY: ReadonlySet<RoleAction> = new Set<RoleAction>([
   'MANUAL_ASSIGN',
-  'UNASSIGN_WORKER',
-  'CONFIGURE_SHIFT'
+  'UNASSIGN_WORKER'
 ]);
 
 export function can(role: Role, action: RoleAction): boolean {

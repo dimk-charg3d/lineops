@@ -6,7 +6,7 @@ import { useState, useEffect } from 'react';
 import { ThemeMode, DispatchStat, Worker, OtoTask } from '../../types';
 import type { AlgorithmBenchmarkResult, ControlTestReport } from '../../services';
 import { buildPredictiveLoadInsights } from '../../services';
-import { AIRCRAFT_DOWNTIME_COST_PER_MIN } from '../../constants';
+import { getRegulation } from '../../services/regulation';
 import { ANALOGS, SolutionAnalog } from './analogs';
 
 /** Свойства аналитического модального окна */
@@ -32,7 +32,7 @@ export function useAnalyticsModel(p: AnalyticsModalProps) {
   // Custom scaling calculator inputs
   const [dailyFlights, setDailyFlights] = useState<number>(160);
   const [defectRatePct, setDefectRatePct] = useState<number>(5.5);
-  const [customDowntimeCost, setCustomDowntimeCost] = useState<number>(AIRCRAFT_DOWNTIME_COST_PER_MIN);
+  const [customDowntimeCost, setCustomDowntimeCost] = useState<number>(() => getRegulation().downtimeRubPerMin);
   // Допущение: время ручного поиска и согласования сотрудника диспетчером (мин).
   // Не измерено в прототипе — требует хронометража смены ОТО.
   const [manualDecisionMin, setManualDecisionMin] = useState<number>(2.0);
@@ -74,7 +74,7 @@ export function useAnalyticsModel(p: AnalyticsModalProps) {
     : `контрольные тесты (${cmp!.sample} назначений)`;
   // Полный выигрыш = путь (измерено) + ручной поиск/согласование (допущение)
   const avgSavedPerTask = travelSavedPerTask + manualDecisionMin;
-  const preventedLossRub = Math.round(savedMinTotal * AIRCRAFT_DOWNTIME_COST_PER_MIN);
+  const preventedLossRub = Math.round(savedMinTotal * getRegulation().downtimeRubPerMin);
   const auditedStats = dispatchStats.filter(stat => stat.auditOk !== undefined);
   const auditOkCount = auditedStats.filter(stat => stat.auditOk).length;
   const sessionSlaPct = dispatchStats.length > 0

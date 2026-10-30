@@ -70,6 +70,7 @@ import { followPath, sameLayout, startFromHere } from './motion';
 import { ScenarioDirector, ScenarioHost } from './scenarios';
 import { PartsDesk, PartsHost } from './partsDesk';
 import { getRegulation, activateRegulation, normalizeRegulation, describeRegulationChanges, Regulation } from '../services/regulation';
+import { airportKeyOf, rememberAirport } from './airports';
 import { applyRoster, buildHire, canRemove, NewWorkerInput, Roster, validateNewWorker } from './roster';
 export { NO_REPLY_TIMEOUT_SEC, AOG_REPLY_TIMEOUT_SEC };
 export * from './types';
@@ -115,7 +116,10 @@ export class ShiftEngine {
   private scenarioName = 'Оперативный план';
   private standCooldowns = new Map<string, number>();
   private manualAck: ReadonlySet<string> = new Set();
-  private modeSnapshots: { SVO?: AirfieldSnapshot; CUSTOM?: AirfieldSnapshot } = {};
+  /** Смены покинутых аэропортов (engine/airports.ts): вернулись — смена та же */
+  private airports: Record<string, AirfieldSnapshot> = {};
+  /** Какой аэропорт сейчас: 'SVO' или отпечаток схемы своего полигона */
+  private airportKey = 'SVO';
   /** Накопленное реальное время для сверки уведомлений раз в 100 мс */
   private notifyAccumSec = 0;
   private couriers: Courier[] = [];
@@ -166,6 +170,7 @@ export class ShiftEngine {
     this.airfieldMode = opts.airfieldMode ?? 'SVO';
     this.customElements = opts.customElements ?? [];
     this.customConnections = opts.customConnections ?? [];
+    this.airportKey = airportKeyOf(this.airfieldMode, this.customElements, this.customConnections);
     this.shiftCounts = opts.shiftCounts ?? { b1: 22, b2: 12, catA: 6, vehicles: 20 };
     this.simSpeed = opts.simSpeed ?? 5;
     this.baseShiftStartHour = this.shiftStartHour = opts.shiftStartHour ?? DEFAULT_SHIFT_START_HOUR;
@@ -319,7 +324,7 @@ export class ShiftEngine {
       deficitActive: this.scenarios.deficitActive,
       scenarioWeather: this.scenarios.scenarioWeather,
       scheduled: this.scenarios.scheduled,
-      modeSnapshots: this.modeSnapshots,
+      airports: this.airports,
       weatherSpeeds: getWeatherSpeeds(),
       vehiclePool: snapshotVehiclePool(),
       scenarioSilent: [...this.scenarios.scenarioSilent],
@@ -362,7 +367,10 @@ export class ShiftEngine {
     e.scenarios.deficitActive = snap.deficitActive;
     e.scenarios.scenarioWeather = snap.scenarioWeather;
     e.scenarios.scheduled = snap.scheduled;
-    e.modeSnapshots = snap.modeSnapshots;
+    e.airports = snap.airports ?? Object.fromEntries([
+      ...(snap.modeSnapshots?.SVO ? [['SVO', snap.modeSnapshots.SVO]] : []),
+      ...(snap.modeSnapshots?.CUSTOM ? [[airportKeyOf('CUSTOM', snap.customElements, snap.customConnections), snap.modeSnapshots.CUSTOM]] : [])
+    ]);
     e.couriers = s.couriers ?? e.couriers;
     e.scenarios.scenarioSilent = new Set(snap.scenarioSilent ?? []);
     e.scenarios.demo = snap.demo ?? null;
@@ -418,7 +426,8 @@ export class ShiftEngine {
       customConnections: this.customConnections,
       customFacilities: this.activeFacilities,
       customStands: this.activeStands,
-      isCustomMode: this.isCustomMode
+      isCustomMode: this.isCustomMode,
+      crewSeed: this.airportKey
     }), this.roster, this.activeFacilities);
   }
 
@@ -454,10 +463,13 @@ export class ShiftEngine {
   private applyEnvironment() {
     const w = WEATHER_PROFILES[this.weatherMode] ?? WEATHER_PROFILES.CLEAR;
     const d = DAY_PART_PROFILES[this.dayPart];
+    // Скорости регламента — для ясного дня; погода и ночь меняют их в той же пропорции
+    const walk = this.regulation.walkKmH / WEATHER_PROFILES.CLEAR.pedestrianKmH;
+    const drive = this.regulation.vehicleKmH / WEATHER_PROFILES.CLEAR.vehicleKmH;
     restoreWeatherSpeeds({
-      pedestrianKmH: adjustSpeed(w.pedestrianKmH, d.pedestrianFactor),
-      vehicleKmH: adjustSpeed(w.vehicleKmH, d.vehicleFactor),
-      tunnelVehicleKmH: adjustSpeed(w.tunnelVehicleKmH, d.tunnelFactor)
+      pedestrianKmH: adjustSpeed(w.pedestrianKmH, d.pedestrianFactor * walk),
+      vehicleKmH: adjustSpeed(w.vehicleKmH, d.vehicleFactor * drive),
+      tunnelVehicleKmH: adjustSpeed(w.tunnelVehicleKmH, d.tunnelFactor * drive)
     });
   }
 
@@ -506,70 +518,77 @@ export class ShiftEngine {
   // Полигон: смена аэродрома и правка схемы
   // ===========================================================================
 
+  /**
+   * Смена аэродрома или схемы. У каждого аэропорта своя смена (engine/airports.ts):
+   * покидаемый запоминается целиком, на знакомый возвращается его смена, на новом
+   * выходит новая — со своими людьми. Перекрытие дороги аэропорт не меняет: та же
+   * смена, маршруты новых вызовов строятся в объезд.
+   */
   private setAirfield(mode: AirfieldMode, elements: AirportElement[], connections: AirportConnection[]) {
     const modeChanged = mode !== this.airfieldMode;
     const layoutChanged = !sameLayout(elements, this.customElements) || !sameLayout(connections, this.customConnections);
     if (!modeChanged && !layoutChanged) return;
 
-    const prevMode = this.airfieldMode;
     this.customElements = elements;
     this.customConnections = connections;
     configureCustomAirport(elements, connections);
+    const key = airportKeyOf(mode, elements, connections);
 
-    if (modeChanged) {
-      // 1. Снимок покидаемого режима
-      this.modeSnapshots[prevMode] = {
-        workers: [...this.workers],
-        tasks: [...this.tasks],
-        allHistoricalTasks: [...this.allHistoricalTasks],
-        stats: [...this.stats],
-        roiMetrics: { ...this.roi },
-        simClockSec: this.simClockSec,
-        scenarioName: this.scenarioName
-      };
+    if (key === this.airportKey) {
       this.airfieldMode = mode;
       this.recomputeAirfield();
+      this.touch();
+      return;
+    }
 
-      // 2. Восстановление целевого режима или новая расстановка смены
-      const saved = this.modeSnapshots[mode];
-      if (saved) {
-        this.workers = saved.workers;
-        this.tasks = saved.tasks;
-        this.allHistoricalTasks = saved.allHistoricalTasks;
-        this.stats = saved.stats;
-        this.roi = saved.roiMetrics;
-        this.simClockSec = saved.simClockSec;
-        this.scenarioName = saved.scenarioName;
-        this.toast(mode === 'CUSTOM' ? 'Свой полигон: состояние восстановлено.' : 'Шереметьево: состояние восстановлено.');
-      } else {
-        this.workers = this.spawnShift();
-        this.tasks = [];
-        this.allHistoricalTasks = [];
-        this.stats = [];
-        this.roi = { ...ZERO_ROI };
-        this.restartClock();
-        this.scenarioName = 'Оперативный план';
-        this.toast(mode === 'CUSTOM' ? 'Свой полигон: смена расставлена по базам.' : 'Шереметьево: смена расставлена по базам.');
-      }
-      this.couriers = this.spawnCouriersForAirfield();
-      // Журнал уведомлений относится к прежней карте
-      this.notifications = [];
-      this.lastSeenTasks = this.tasks;
+    // 1. Смена покидаемого аэропорта — целиком
+    this.airports = rememberAirport(this.airports, this.airportKey, {
+      workers: [...this.workers],
+      tasks: [...this.tasks],
+      archivedTasks: [...this.archivedTasks],
+      allHistoricalTasks: [...this.allHistoricalTasks],
+      stats: [...this.stats],
+      roiMetrics: { ...this.roi },
+      simClockSec: this.simClockSec,
+      scenarioName: this.scenarioName,
+      roster: this.roster,
+      shiftCounts: this.shiftCounts
+    });
+    this.airfieldMode = mode;
+    this.airportKey = key;
+    this.recomputeAirfield();
+
+    // 2. Смена этого аэропорта: знакомого — прежняя, нового — новая со своими людьми
+    const saved = this.airports[key];
+    const where = mode === 'CUSTOM' ? 'Свой аэропорт' : 'Шереметьево';
+    if (saved) {
+      this.workers = saved.workers;
+      this.tasks = saved.tasks;
+      this.archivedTasks = saved.archivedTasks ?? [];
+      this.allHistoricalTasks = saved.allHistoricalTasks;
+      this.stats = saved.stats;
+      this.roi = saved.roiMetrics;
+      this.simClockSec = saved.simClockSec;
+      this.scenarioName = saved.scenarioName;
+      this.roster = saved.roster ?? { added: [], removed: [] };
+      if (saved.shiftCounts) this.shiftCounts = saved.shiftCounts;
+      this.toast(`${where}: смена этого аэропорта на месте — ${this.workers.length} чел., вызовов в работе ${this.tasks.length}.`);
     } else {
-      this.recomputeAirfield();
+      this.roster = { added: [], removed: [] };
+      this.workers = this.spawnShift();
+      this.tasks = [];
+      this.archivedTasks = [];
+      this.allHistoricalTasks = [];
+      this.stats = [];
+      this.roi = { ...ZERO_ROI };
+      this.restartClock();
+      this.scenarioName = 'Оперативный план';
+      this.toast(`${where}: своя смена — ${this.workers.length} чел., расставлены по базам.`);
     }
-
-    // Схема своего полигона изменена: прежние позиции, маршруты и вызовы
-    // относятся к старой схеме, поэтому смена расставляется заново
-    if (layoutChanged) {
-      this.modeSnapshots.CUSTOM = undefined;
-      if (this.airfieldMode === 'CUSTOM') {
-        this.resetShiftToOptimal(false);
-        this.archivedTasks = [];
-        this.scenarioName = 'Оперативный план';
-        this.toast('Схема полигона применена: смена расставлена по базам.');
-      }
-    }
+    this.couriers = this.spawnCouriersForAirfield();
+    // Журнал уведомлений относится к прежней карте
+    this.notifications = [];
+    this.lastSeenTasks = this.tasks;
     this.touch();
   }
 
@@ -1344,6 +1363,7 @@ export class ShiftEngine {
     activateRegulation(this.regulation);
     const changes = describeRegulationChanges(prev, this.regulation);
     if (changes.length === 0) return;
+    if (prev.walkKmH !== this.regulation.walkKmH || prev.vehicleKmH !== this.regulation.vehicleKmH) this.applyEnvironment();
     this.toast(`Регламент изменён. ${changes.join('; ')}.`, 6000);
     this.touch();
     this.drainQueue();

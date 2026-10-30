@@ -22,6 +22,7 @@
  */
 
 import type { CategoryCode, DayPart, OtoTask } from '../types/index';
+import { getRegulation } from '../services/regulation';
 
 export interface DayPartProfile {
   label: string;
@@ -95,6 +96,12 @@ export function shiftStartFor(hour: number, simClockSec: number): number {
  */
 export const HOURLY_RATE_RUB: Record<CategoryCode, number> = { B1: 1100, B2: 1100, A: 800 };
 
+/** Действующие ставки и ночной множитель — из регламента смены (по умолчанию — значения выше и ×1.2) */
+export function laborRates(): { rate: Record<CategoryCode, number>; nightFactor: number } {
+  const r = getRegulation();
+  return { rate: { B1: r.rateB1Rub, B2: r.rateB2Rub, A: r.rateARub }, nightFactor: 1 + r.nightSurchargePct / 100 };
+}
+
 export const LABOR_RATE_SOURCE = 'ТК РФ ст. 96, 154 и ПП РФ № 554: ночью оплата не ниже +20 %; ставки по категориям — допущение';
 
 /** Скорость с поправкой на время суток, км/ч, до сотых — чтобы не копить ошибку округления */
@@ -128,8 +135,9 @@ export function taskLaborCost(
   const nightSec = legacy ? (task.dayPart === 'NIGHT' ? paidSec : 0) : Math.min(task.nightPaidSec ?? 0, paidSec);
   const hours = paidSec / 3600;
   const nightShare = paidSec > 0 ? nightSec / paidSec : task.dayPart === 'NIGHT' ? 1 : 0;
-  const factor = 1 + (DAY_PART_PROFILES.NIGHT.laborFactor - 1) * nightShare;
-  const dayRub = task.crew.reduce((sum, m) => sum + hours * HOURLY_RATE_RUB[m.categoryCode], 0);
+  const { rate, nightFactor } = laborRates();
+  const factor = 1 + (nightFactor - 1) * nightShare;
+  const dayRub = task.crew.reduce((sum, m) => sum + hours * rate[m.categoryCode], 0);
   return {
     manHours: Math.round(hours * task.crew.length * 100) / 100,
     factor: Math.round(factor * 1000) / 1000,

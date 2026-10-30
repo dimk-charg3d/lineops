@@ -226,12 +226,15 @@ describe('хост смены: ядро на сервере', () => {
     const desk = fake(ROLES.DISPATCHER, 'd');
     const lead = fake(ROLES.SHIFT_LEAD, 'chief');
     host.addClient(desk); host.addClient(lead);
-    const cmd = { type: 'CONFIGURE_SHIFT', b1: 5, b2: 3, catA: 2, vehicles: 4 };
-    host.onMessage(desk, { t: 'cmd', id: 1, cmd });
+    host.onMessage(desk, { t: 'cmd', id: 1, cmd: { type: 'MANUAL_ASSIGN', taskId: 'x', workerId: 'y' } });
     expect(desk.last('ack')).toMatchObject({ t: 'ack', id: 1, ok: false, error: 'shift_lead_only' });
-    host.onMessage(lead, { t: 'cmd', id: 2, cmd });
+    // Настройки смены — и диспетчеру, и начальнику
+    const cmd = { type: 'CONFIGURE_SHIFT', b1: 5, b2: 3, catA: 2, vehicles: 4 };
+    host.onMessage(desk, { t: 'cmd', id: 2, cmd });
+    expect(desk.last('ack').ok).toBe(true);
+    host.onMessage(lead, { t: 'cmd', id: 3, cmd: { ...cmd, b1: 4 } });
     expect(lead.last('ack').ok).toBe(true);
-    expect(host.engine.getState().workers).toHaveLength(10);
+    expect(host.engine.getState().workers).toHaveLength(9);
   });
 
   it('вызов на несуществующую стоянку и повтор ID отклоняются, ядро не трогается', () => {

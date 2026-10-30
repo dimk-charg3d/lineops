@@ -248,6 +248,8 @@ export function useSimulationEngine(
     removeWorker,
     regulation,
     applyRegulation,
+    /** Численность смены этого аэропорта: у каждого аэропорта своя */
+    shiftCounts: state.shiftCounts,
     manuallyAssignTask,
     dispatchStats: state.dispatchStats,
     roiMetrics: state.roiMetrics,
