@@ -27,9 +27,11 @@ import type { OtoTask, PartPlan, Stand, TaskCrewMember, TaskPart, Worker } from 
 import { DEFECT_TYPES } from '../constants/index';
 import { calculateDriveVia, calculateWorkerViaPointEta, vertexCoord } from './dijkstra';
 import { hungarianMinCost } from './hungarian';
+import { getRegulation } from './regulation';
 
-/** Получение детали на складе: выдача, оформление, погрузка, мин */
+/** Получение детали на складе: выдача, оформление, погрузка, мин (по умолчанию; действующее — в регламенте) */
 export const PART_PICKUP_MIN = 1.0;
+export const partPickupMin = (): number => getRegulation().partPickupMin;
 
 export interface PartsStore { id: string; label: string }
 
@@ -154,7 +156,7 @@ export function planPartLogistics(
       if (!w || m.viaParkingId) return;
       const othersMax = Math.max(0, ...etas.filter((_, j) => j !== idx));
       for (const s of stores) {
-        const r = calculateWorkerViaPointEta(w, s.id, stand, PART_PICKUP_MIN);
+        const r = calculateWorkerViaPointEta(w, s.id, stand, partPickupMin());
         if (!r) continue;
         const readiness = Math.max(r.etaMinutes, othersMax);
         if (!bestVia || readiness < bestVia.readiness) bestVia = { readiness, member: r, store: s, worker: w };
@@ -168,7 +170,7 @@ export function planPartLogistics(
       if (!store) return null;
       const route = calculateDriveVia({ x: c.x, y: c.y }, c.storeId, stand.id);
       if (!route) return null;
-      const partEta = round1(route.minutes + PART_PICKUP_MIN);
+      const partEta = round1(route.minutes + partPickupMin());
       return { readiness: Math.max(crewMax, partEta), partEta, courier: c, store, waypoints: route.waypoints, driveMinutes: route.minutes };
     }));
   });

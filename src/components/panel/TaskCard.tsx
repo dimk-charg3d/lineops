@@ -7,7 +7,7 @@ import { TaskPriority, OtoTask } from '../../types';
 import { calculateTaskTransitProgressPct, formatCompletedTaskDuration } from '../../utils';
 import { formatSimClock } from '../../utils/time';
 import { ChevronDown, MessageSquare, X, AlertTriangle, UserMinus } from 'lucide-react';
-import { SLA_LIMIT, CANCEL_REASONS, PRIORITY_LABEL, PRIORITY_TAG, shortStand, shortAircraft, cleanLabel, fmtMin, VehicleIcon, UNASSIGN_REASONS } from './helpers';
+import { slaLimit, CANCEL_REASONS, PRIORITY_LABEL, PRIORITY_TAG, shortStand, shortAircraft, cleanLabel, fmtMin, VehicleIcon, UNASSIGN_REASONS } from './helpers';
 import type { PanelModel } from './model';
 
 export function renderTask(m: PanelModel, task: OtoTask) {
@@ -21,7 +21,9 @@ export function renderTask(m: PanelModel, task: OtoTask) {
     .reduce((max, n) => Math.max(max, n.respondedAtSimSec as number), -1);
 
   const queueMin = (task.elapsedQueueSec || 0) / 60;
-  const slaRemaining = SLA_LIMIT - queueMin - (task.maxEtaMinutes || 0);
+  // Норматив вызова — тот, что действовал при его создании
+  const taskSla = task.slaLimitMinutes || slaLimit();
+  const slaRemaining = taskSla - queueMin - (task.maxEtaMinutes || 0);
   const slaState = slaRemaining <= 0 ? 'breach' : slaRemaining <= 5 ? 'warning' : 'ok';
   const slaColor = slaState === 'breach' ? 'var(--danger)' : slaState === 'warning' ? 'var(--warn)' : 'var(--ok)';
 
@@ -161,7 +163,7 @@ export function renderTask(m: PanelModel, task: OtoTask) {
                         {ack && <span className="shrink-0" style={{ color: ack.color }}>· {ack.text}</span>}
                       </div>
                     </div>
-                    <span className="num text-[13px] font-semibold shrink-0" style={{ color: member.etaMinutes <= SLA_LIMIT ? 'var(--text)' : 'var(--danger)' }}>
+                    <span className="num text-[13px] font-semibold shrink-0" style={{ color: member.etaMinutes <= taskSla ? 'var(--text)' : 'var(--danger)' }}>
                       {fmtMin(member.etaMinutes)}
                     </span>
                     {task.status === 'DISPATCHED' && (

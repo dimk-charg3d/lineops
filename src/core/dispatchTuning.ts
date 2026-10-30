@@ -6,7 +6,8 @@
  * в docs/economics/METRICS_RATIONALE.md. Значения по умолчанию — то, что выбрано по
  * этим таблицам; здесь же записано, почему.
  *
- * withTuning меняет параметры на время одного прогона (только для замеров).
+ * Действующие значения задаёт регламент смены: начальник смены меняет их в
+ * «Параметрах». withTuning меняет параметры на время одного прогона (только для замеров).
  */
 export interface DispatchTuning {
   /**
@@ -65,13 +66,24 @@ export const DEFAULT_TUNING: DispatchTuning = {
   repositionGainMin: 6
 };
 
-let current: DispatchTuning = { ...DEFAULT_TUNING };
+/** Действующие параметры — из регламента смены (services/regulation.ts) */
+let base: DispatchTuning = { ...DEFAULT_TUNING };
+/** Изменения на время замера (withTuning) — поверх регламента, кто бы его ни включил */
+let override: Partial<DispatchTuning> = {};
+let current: DispatchTuning = base;
 
 export const getTuning = (): DispatchTuning => current;
 
+/** Регламент смены передаёт сюда свои правила назначения */
+export function setBaseTuning(t: DispatchTuning): void {
+  base = t;
+  current = { ...base, ...override };
+}
+
 /** Прогон с изменёнными параметрами; после — прежние, даже при ошибке */
 export function withTuning<T>(over: Partial<DispatchTuning>, fn: () => T): T {
-  const saved = current;
-  current = { ...saved, ...over };
-  try { return fn(); } finally { current = saved; }
+  const saved = override;
+  override = { ...saved, ...over };
+  current = { ...base, ...override };
+  try { return fn(); } finally { override = saved; current = { ...base, ...override }; }
 }

@@ -23,7 +23,8 @@ import { canServe } from '../core/qualification';
 import { Worker, Stand, CategoryCode, TaskCrewMember, Category, WorkerStatus, AirportConnection, AirportElement, Facility } from '../types/index';
 import { SVO_NODES, SVO_EDGES, SVO_FACILITIES, REAL_SVO_FACILITIES, SVO_STANDS, SVO_RUNWAY_MID_Y, TECHNICIAN_NAMES } from '../constants/index';
 import { computeCustomAirfieldRoute, calculateModularWorkerEta } from './airfieldGraph';
-import { getParkingsWithVehicles, VEHICLE_BOARDING_MIN } from './vehiclePool';
+import { getParkingsWithVehicles } from './vehiclePool';
+import { getRegulation } from './regulation';
 import type { VehicleKind } from '../types';
 import { VEHICLE_KIND_LABELS } from '../constants/faultCatalog';
 
@@ -633,7 +634,7 @@ export function calculateWorkerToStandEta(
       if (!Number.isFinite(leg1.distanceMeters) || !Number.isFinite(leg2.distanceMeters)) continue;
       const driveKmH = leg2.hasTunnel ? weatherSpeeds.tunnelVehicleKmH : weatherSpeeds.vehicleKmH;
       const eta = (isVehicle ? legMinutes(leg1.distanceMeters, true, leg1.hasTunnel) : leg1.distanceMeters / walkMpm)
-        + VEHICLE_BOARDING_MIN
+        + getRegulation().vehicleBoardingMin
         + leg2.distanceMeters / ((driveKmH * 1000) / 60)
         + (leg2.hasTunnel ? 1.5 : 0.5);
       if (!best || eta < best.eta) {

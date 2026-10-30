@@ -1,17 +1,26 @@
 /**
- * Регламент смены, который диспетчер может менять в настройках:
- * - норматив прибытия бригады к борту (по заданию 15 минут);
- * - что важнее при нехватке людей: AOG или уложиться в норматив;
- * - сколько ждать ответа инженера на обычный вызов и на AOG;
+ * Регламент смены — параметры, которые начальник смены меняет в «Параметрах»:
+ * - норматив прибытия бригады к борту (по заданию 15 минут) и что важнее при нехватке людей;
+ * - сколько ждать ответа инженера, сколько отказавшийся не получает вызовов;
+ * - правила ядра назначения: переброска в пути, каскад для AOG, точная квалификация, ротация, резерв, перестановка;
+ * - пересадка на машину и получение детали на складе (входят в расчёт времени прибытия);
  * - во сколько раз сжат ремонт в симуляции (на борту 10–30 минут — в демо столько не ждут).
- * Значения берутся при создании вызова, поэтому уже идущие работы не пересчитываются.
- * Хранится в localStorage; без него (сервер, тесты) действуют значения по умолчанию.
+ *
+ * Все параметры описаны одним реестром REGULATION_PARAMS: по нему проверяются значения,
+ * строится окно настроек и пишется журнал изменений. Норматив и длительность ремонта
+ * берутся при создании вызова, поэтому уже идущие работы не пересчитываются; правила
+ * назначения действуют со следующего цикла подбора.
+ *
+ * Действующий регламент — у ядра смены (ShiftEngine хранит свой и включает его при
+ * каждом обращении), поэтому на сервере у каждой смены свой. В браузере последний
+ * выбранный регламент хранится в localStorage; без него действуют значения по умолчанию.
  */
+import { DEFAULT_TUNING, DispatchTuning, setBaseTuning } from '../core/dispatchTuning';
 
 /** AOG_FIRST — борт на земле обслуживается первым, даже если норматив не выдержать; SLA_FIRST — сначала вызовы, которые успевают в норматив */
 export type PriorityMode = 'AOG_FIRST' | 'SLA_FIRST';
 
-export interface Regulation {
+export interface Regulation extends DispatchTuning {
   /** Норматив прибытия бригады, мин */
   slaMinutes: number;
   priorityMode: PriorityMode;
@@ -19,38 +28,154 @@ export interface Regulation {
   replySec: number;
   /** То же для AOG, с */
   aogReplySec: number;
+  /** Сколько отказавшийся от вызова не получает новых, мин */
+  declineCooldownMin: number;
+  /** Пересадка на машину в автопарке, мин */
+  vehicleBoardingMin: number;
+  /** Получение детали на складе, мин */
+  partPickupMin: number;
   /** Ремонт на борту идёт в столько раз быстрее справочной длительности */
   repairSpeedup: number;
 }
 
-export const DEFAULT_REGULATION: Regulation = { slaMinutes: 15, priorityMode: 'AOG_FIRST', replySec: 180, aogReplySec: 60, repairSpeedup: 4 };
-export const REGULATION_LIMITS = {
-  slaMinutes: { min: 5, max: 60 },
-  replySec: { min: 20, max: 300 },
-  aogReplySec: { min: 10, max: 120 },
-  repairSpeedup: { min: 1, max: 20 }
+export type RegulationGroup = 'RULES' | 'REPLIES' | 'ASSIGN' | 'MOVE';
+
+export const REGULATION_GROUPS: { id: RegulationGroup; label: string; hint: string }[] = [
+  { id: 'RULES', label: 'Регламент', hint: 'Норматив прибытия и что важнее при нехватке людей' },
+  { id: 'REPLIES', label: 'Ответы', hint: 'Сколько ждать ответа инженера и что делать после отказа' },
+  { id: 'ASSIGN', label: 'Назначение', hint: 'Правила, по которым ядро подбирает бригаду' },
+  { id: 'MOVE', label: 'Время и симуляция', hint: 'Из чего складывается время прибытия и как быстро идёт ремонт' }
+];
+
+interface ParamBase<K extends keyof Regulation> {
+  key: K;
+  group: RegulationGroup;
+  label: string;
+  hint: string;
+  /** Параметр имеет смысл, только когда включён этот переключатель */
+  requires?: keyof Regulation;
+}
+export type NumberParam = ParamBase<keyof Regulation> & { kind: 'number'; min: number; max: number; step: number; unit: string };
+export type BoolParam = ParamBase<keyof Regulation> & { kind: 'bool' };
+export type ChoiceParam = ParamBase<keyof Regulation> & { kind: 'choice'; options: { id: string; label: string; hint: string }[] };
+export type RegulationParam = NumberParam | BoolParam | ChoiceParam;
+
+export const REGULATION_PARAMS: RegulationParam[] = [
+  // --- Регламент ---------------------------------------------------------------------
+  { key: 'slaMinutes', group: 'RULES', kind: 'number', min: 5, max: 60, step: 1, unit: 'мин', label: 'Норматив прибытия бригады',
+    hint: 'По заданию 15 минут. Если никто не успевает, вызов уходит начальнику смены.' },
+  { key: 'priorityMode', group: 'RULES', kind: 'choice', label: 'Что важнее при нехватке людей', hint: '',
+    options: [
+      { id: 'AOG_FIRST', label: 'Сначала AOG', hint: 'Борт на земле получает людей первым, даже если норматив уже не выдержать.' },
+      { id: 'SLA_FIRST', label: 'Сначала норматив', hint: 'Первыми обслуживаются вызовы, которые успевают в норматив. AOG выигрывает только при равных шансах.' }
+    ] },
+  { key: 'cascade', group: 'RULES', kind: 'bool', label: 'Критичный вызов снимает с плановой работы',
+    hint: 'Если иначе к AOG или срочному вызову не успеть, инженера снимают с некритичной работы, которая ещё далека от завершения.' },
+  { key: 'preemptAogScore', group: 'RULES', kind: 'number', min: 1, max: 20, step: 0.5, unit: '', requires: 'cascade', label: 'Порог критичности AOG для снятия',
+    hint: 'Критичность = вес типа ВС × тяжесть неисправности / минут до вылета. Ниже порог — снимают чаще.' },
+  { key: 'preemptUrgentScore', group: 'RULES', kind: 'number', min: 1, max: 20, step: 0.5, unit: '', requires: 'cascade', label: 'Порог для срочного вызова',
+    hint: 'То же для срочного вызова (не AOG). Ниже порог — срочные снимают людей чаще.' },
+  { key: 'preemptLowMax', group: 'RULES', kind: 'number', min: 0.5, max: 5, step: 0.5, unit: '', requires: 'cascade', label: 'Какую работу можно прервать',
+    hint: 'Снимают только с работы, критичность которой не выше этого значения.' },
+  { key: 'preemptAlmostDone', group: 'RULES', kind: 'number', min: 0.1, max: 1, step: 0.05, unit: '', requires: 'cascade', label: 'Не прерывать почти законченное',
+    hint: 'Доля выполненной работы, после которой инженера уже не снимают: 0,6 — больше чем на 60%.' },
+
+  // --- Ответы инженеров ---------------------------------------------------------------
+  { key: 'replySec', group: 'REPLIES', kind: 'number', min: 20, max: 300, step: 5, unit: 'с', label: 'Ожидание ответа на обычный вызов',
+    hint: 'Если инженер не ответил за это время, вызов передаётся другому.' },
+  { key: 'aogReplySec', group: 'REPLIES', kind: 'number', min: 10, max: 120, step: 5, unit: 'с', label: 'Ожидание ответа на AOG',
+    hint: 'Для AOG ждут меньше, а неотвеченная тревога уходит диспетчеру.' },
+  { key: 'declineCooldownMin', group: 'REPLIES', kind: 'number', min: 0, max: 30, step: 1, unit: 'мин', label: 'Пауза после отказа',
+    hint: 'Сколько отказавшийся от вызова не получает новых. 0 — сразу снова в подборе.' },
+
+  // --- Назначение -----------------------------------------------------------------------
+  { key: 'preferExactCategory', group: 'ASSIGN', kind: 'bool', label: 'Сначала точная квалификация',
+    hint: 'На вызов Cat A идёт техник A, а инженер B1/B2 — только если техника, успевающего в норматив, нет.' },
+  { key: 'fatigueTieBreak', group: 'ASSIGN', kind: 'bool', label: 'Ротация при равном времени',
+    hint: 'Если двое успевают одинаково, вызов получает тот, у кого за смену меньше вызовов.' },
+  { key: 'lookahead', group: 'ASSIGN', kind: 'bool', label: 'Резерв за заканчивающим рядом',
+    hint: 'Инженер, который вот-вот закончит у соседнего борта, может взять вызов: «доделает и пойдёт».' },
+  { key: 'reassign', group: 'ASSIGN', kind: 'bool', label: 'Переброска в пути',
+    hint: 'Освободившийся инженер забирает вызов у едущего, если приедет заметно быстрее.' },
+  { key: 'reassignGainMin', group: 'ASSIGN', kind: 'number', min: 0.5, max: 10, step: 0.5, unit: 'мин', requires: 'reassign', label: 'Выигрыш для переброски',
+    hint: 'Меньше — инженеров дёргают ради секунд, больше — теряется настоящий выигрыш. Замер: 3 минуты.' },
+  { key: 'reassignGainTightMin', group: 'ASSIGN', kind: 'number', min: 0.5, max: 10, step: 0.5, unit: 'мин', requires: 'reassign', label: 'Выигрыш, когда норматив под угрозой',
+    hint: 'Если едущий уже не успевает, перебрасывают и ради меньшего выигрыша.' },
+  { key: 'reposition', group: 'ASSIGN', kind: 'bool', label: 'Перестановка в простое',
+    hint: 'Свободных инженеров переставляют ближе к стоянкам, до которых сейчас никто не успевает.' },
+  { key: 'repositionGainMin', group: 'ASSIGN', kind: 'number', min: 1, max: 20, step: 1, unit: 'мин', requires: 'reposition', label: 'Когда переставлять',
+    hint: 'Только если до зоны от ближайшего свободного дальше этого.' },
+
+  // --- Время и симуляция ------------------------------------------------------------------
+  { key: 'vehicleBoardingMin', group: 'MOVE', kind: 'number', min: 0, max: 5, step: 0.5, unit: 'мин', label: 'Пересадка на машину',
+    hint: 'Получить ключи и выехать из автопарка. Добавляется к пути через автопарк.' },
+  { key: 'partPickupMin', group: 'MOVE', kind: 'number', min: 0, max: 10, step: 0.5, unit: 'мин', label: 'Получение детали на складе',
+    hint: 'Добавляется к пути через склад, когда для ремонта нужна запчасть.' },
+  { key: 'repairSpeedup', group: 'MOVE', kind: 'number', min: 1, max: 20, step: 1, unit: '×', label: 'Скорость ремонта в симуляции',
+    hint: 'Работа на борту по справочнику идёт 10–30 минут. Здесь она сжимается, чтобы не ждать в демонстрации.' }
+];
+
+export const DEFAULT_REGULATION: Regulation = {
+  ...DEFAULT_TUNING,
+  slaMinutes: 15,
+  priorityMode: 'AOG_FIRST',
+  replySec: 180,
+  aogReplySec: 60,
+  declineCooldownMin: 5,
+  vehicleBoardingMin: 1,
+  partPickupMin: 1,
+  repairSpeedup: 4
 };
 
+/** Пределы числовых параметров: { slaMinutes: { min, max }, … } */
+export const REGULATION_LIMITS = Object.fromEntries(
+  REGULATION_PARAMS.filter((p): p is NumberParam => p.kind === 'number').map(p => [p.key, { min: p.min, max: p.max }])
+) as Record<string, { min: number; max: number }>;
+
 const STORAGE_KEY = 'lineops.regulation';
-let current: Regulation = load();
 
-const clamp = (v: unknown, lim: { min: number; max: number }, fallback: number) =>
-  typeof v === 'number' && Number.isFinite(v) ? Math.min(lim.max, Math.max(lim.min, Math.round(v))) : fallback;
+const snap = (v: number, p: NumberParam) =>
+  Number((Math.round(Math.min(p.max, Math.max(p.min, v)) / p.step) * p.step).toFixed(3));
 
-function normalize(r: Partial<Regulation>): Regulation {
-  return {
-    slaMinutes: clamp(r.slaMinutes, REGULATION_LIMITS.slaMinutes, DEFAULT_REGULATION.slaMinutes),
-    priorityMode: r.priorityMode === 'SLA_FIRST' ? 'SLA_FIRST' : 'AOG_FIRST',
-    replySec: clamp(r.replySec, REGULATION_LIMITS.replySec, DEFAULT_REGULATION.replySec),
-    aogReplySec: clamp(r.aogReplySec, REGULATION_LIMITS.aogReplySec, DEFAULT_REGULATION.aogReplySec),
-    repairSpeedup: clamp(r.repairSpeedup, REGULATION_LIMITS.repairSpeedup, DEFAULT_REGULATION.repairSpeedup)
-  };
+/** Любой ввод → допустимый регламент: неизвестное отброшено, числа в пределах и с шагом, остальное по умолчанию */
+export function normalizeRegulation(r: Partial<Regulation> | null | undefined): Regulation {
+  const src = (r && typeof r === 'object' ? r : {}) as Record<string, unknown>;
+  const out = { ...DEFAULT_REGULATION } as Record<string, unknown>;
+  for (const p of REGULATION_PARAMS) {
+    const v = src[p.key];
+    if (p.kind === 'number') { if (typeof v === 'number' && Number.isFinite(v)) out[p.key] = snap(v, p); }
+    else if (p.kind === 'bool') { if (typeof v === 'boolean') out[p.key] = v; }
+    else if (p.options.some(o => o.id === v)) out[p.key] = v;
+  }
+  return out as unknown as Regulation;
 }
+
+/** Что изменилось — по-русски, для уведомления и журнала: «Норматив прибытия бригады: 15 → 20 мин» */
+export function describeRegulationChanges(prev: Regulation, next: Regulation): string[] {
+  const show = (p: RegulationParam, v: unknown) =>
+    p.kind === 'bool' ? (v ? 'вкл.' : 'выкл.')
+      : p.kind === 'choice' ? (p.options.find(o => o.id === v)?.label ?? String(v))
+        : String(v).replace('.', ',');
+  return REGULATION_PARAMS
+    .filter(p => prev[p.key] !== next[p.key])
+    .map(p => `${p.label}: ${show(p, prev[p.key])} → ${show(p, next[p.key])}${p.kind === 'number' && p.unit ? ` ${p.unit}` : ''}`);
+}
+
+/** Только отличающиеся поля — так команда серверу и журнал короче */
+export function regulationDiff(prev: Regulation, next: Regulation): Partial<Regulation> {
+  return Object.fromEntries(REGULATION_PARAMS.filter(p => prev[p.key] !== next[p.key]).map(p => [p.key, next[p.key]])) as Partial<Regulation>;
+}
+
+const tuningOf = (r: Regulation): DispatchTuning =>
+  Object.fromEntries(Object.keys(DEFAULT_TUNING).map(k => [k, r[k as keyof DispatchTuning]])) as unknown as DispatchTuning;
+
+let current: Regulation = load();
+setBaseTuning(tuningOf(current));
 
 function load(): Regulation {
   try {
     const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
-    return normalize(raw ? JSON.parse(raw) : {});
+    return normalizeRegulation(raw ? JSON.parse(raw) : {});
   } catch {
     return { ...DEFAULT_REGULATION };
   }
@@ -60,10 +185,25 @@ export function getRegulation(): Regulation {
   return current;
 }
 
+/** Включить регламент без сохранения: так ядро смены делает действующим свой */
+export function activateRegulation(r: Regulation): void {
+  if (r === current) return;
+  current = r;
+  setBaseTuning(tuningOf(r));
+}
+
+/** Изменить и запомнить в браузере (последний выбранный регламент откроется при следующем запуске) */
 export function setRegulation(next: Partial<Regulation>): Regulation {
-  current = normalize({ ...current, ...next });
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(current)); } catch { /* приватный режим */ }
+  activateRegulation(normalizeRegulation({ ...current, ...next }));
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(current)); } catch { /* приватный режим, сервер */ }
   return current;
+}
+
+/** Прогон по заданному регламенту (контрольные тесты задания — всегда по заданию); после — прежний */
+export function withRegulation<T>(r: Regulation, fn: () => T): T {
+  const saved = current;
+  activateRegulation(r);
+  try { return fn(); } finally { activateRegulation(saved); }
 }
 
 export function resetRegulation(): Regulation {

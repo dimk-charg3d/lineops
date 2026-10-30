@@ -36,7 +36,7 @@ export interface VehicleParking {
   kindsCapacity?: Partial<Record<VehicleKind, number>>;
 }
 
-/** Время получения ключей, инструмента и посадки в машину (мин) */
+/** Время получения ключей, инструмента и посадки в машину, мин (по умолчанию; действующее — в регламенте) */
 export const VEHICLE_BOARDING_MIN = 1.0;
 
 /**

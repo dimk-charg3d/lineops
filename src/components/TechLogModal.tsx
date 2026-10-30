@@ -148,7 +148,7 @@ export const TechLogModal: React.FC<TechLogModalProps> = ({ isOpen, onClose, tas
           <span>Открыто <b className="num">{summary.open}</b></span>
           <span>AOG <b className="num">{summary.aog}</b></span>
           <span title="Труд бригад в пути и на борту; ночью тариф ×1.2">Стоимость труда <b className="num">{rub(summary.laborCostRub)}</b>{summary.nightCalls > 0 && <span style={{ color: 'var(--text-3)' }}> · ночных вызовов {summary.nightCalls}</span>}</span>
-          <span>Прибытие ≤ 15 мин <b className="num">{summary.withinSla} из {summary.arrived}</b></span>
+          <span title="Норматив — тот, что действовал при создании вызова">Прибытие в норматив <b className="num">{summary.withinSla} из {summary.arrived}</b></span>
           <div className="flex-1" />
           <div className="ui-seg">
             {(['ALL', 'OPEN', 'CLOSED'] as Filter[]).map(f => (

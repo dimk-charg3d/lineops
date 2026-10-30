@@ -24,7 +24,7 @@ import { CrewNotification, OtoTask, TaskCrewMember } from '../types';
 export const AUTO_ACK_MIN_SEC = 4;
 export const AUTO_ACK_MAX_SEC = 12;
 
-/** На сколько сим-секунд сотрудник выбывает из подбора после отказа */
+/** На сколько сим-секунд сотрудник выбывает из подбора после отказа (по умолчанию; действующее — в регламенте) */
 export const DECLINE_COOLDOWN_SEC = 300;
 
 /** Максимум хранимых уведомлений (старые вытесняются) */

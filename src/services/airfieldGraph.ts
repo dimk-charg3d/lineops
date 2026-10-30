@@ -15,7 +15,8 @@
  */
 
 import { canServe } from '../core/qualification';
-import { getParkingsWithVehicles, VEHICLE_BOARDING_MIN } from './vehiclePool';
+import { getParkingsWithVehicles } from './vehiclePool';
+import { getRegulation } from './regulation';
 import type { VehicleKind } from '../types';
 import { VEHICLE_KIND_LABELS } from '../constants/faultCatalog';
 import { Stand, Facility, Worker, TaskCrewMember, AirportElement, AirportConnection, CategoryCode } from '../types/index';
@@ -548,7 +549,7 @@ export function calculateModularWorkerEta(
       const leg2 = computeCustomAirfieldRoute({ x: p.x, y: p.y }, { x: stand.x, y: stand.y }, elements, connections);
       if (!leg1.reachable || !leg2.reachable) continue;
       if (!Number.isFinite(leg1.distanceMeters) || !Number.isFinite(leg2.distanceMeters)) continue;
-      const eta = leg1.distanceMeters / (isVehicle ? driveMpm : walkMpm) + VEHICLE_BOARDING_MIN + leg2.distanceMeters / driveMpm + 0.3;
+      const eta = leg1.distanceMeters / (isVehicle ? driveMpm : walkMpm) + getRegulation().vehicleBoardingMin + leg2.distanceMeters / driveMpm + 0.3;
       if (!best || eta < best.eta) {
         best = { eta, dist: leg1.distanceMeters + leg2.distanceMeters, waypoints: [...leg1.waypoints, ...leg2.waypoints.slice(1)], label: p.label, id: p.id };
       }

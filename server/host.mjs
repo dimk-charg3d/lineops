@@ -28,7 +28,7 @@ const DESK_COMMANDS = new Set([
   'RUN_SCENARIO', 'SET_WEATHER', 'SET_SPEED', 'SET_PAUSED', 'SET_MANUAL_ACK', 'SET_AIRFIELD'
 ]);
 /** Переопределение решения системы — только начальник смены (как core/roles) */
-const LEAD_ONLY = new Set(['MANUAL_ASSIGN', 'UNASSIGN', 'CONFIGURE_SHIFT']);
+const LEAD_ONLY = new Set(['MANUAL_ASSIGN', 'UNASSIGN', 'CONFIGURE_SHIFT', 'SET_REGULATION']);
 /** Служебные команды, которые не засоряют журнал */
 const NOT_JOURNALED = new Set(['SET_MANUAL_ACK']);
 
@@ -57,6 +57,7 @@ export const COMMAND_ERROR_TEXT = {
   bad_worker_update: 'Это поле сотрудника менять нельзя: диспетчерской доступны ФИО, должность, телефон, категория, база, транспорт и положение',
   bad_worker: 'Анкета сотрудника заполнена неверно: фамилия и имя буквами, категория B1, B2 или A, база, транспорт',
   unknown_worker: 'Такого сотрудника на смене нет',
+  bad_regulation: 'Параметры регламента: имя параметра и число, да/нет или вариант из списка',
   engine_error: 'Сервер не смог выполнить команду',
   rate_limited: 'Слишком много действий подряд, повторите через секунду'
 };
@@ -448,6 +449,15 @@ export class ShiftHost {
           && (groups === undefined || (Array.isArray(groups) && groups.length <= 3 && groups.every(g => ['NARROW', 'WIDE', 'REGIONAL'].includes(g))))
           && (w.ratingsValidUntil === undefined || /^\d{4}-\d{2}-\d{2}$/.test(w.ratingsValidUntil));
         return ok ? null : 'bad_worker';
+      }
+      case 'SET_REGULATION': {
+        // Пределы и шаги ядро приводит само (normalizeRegulation); здесь — только форма
+        const r = cmd.regulation;
+        if (!r || typeof r !== 'object' || Array.isArray(r)) return 'bad_regulation';
+        const entries = Object.entries(r);
+        const ok = entries.length > 0 && entries.length <= 40 && entries.every(([k, v]) => /^[a-zA-Z]{1,40}$/.test(k)
+          && ((typeof v === 'number' && Number.isFinite(v)) || typeof v === 'boolean' || (typeof v === 'string' && /^[A-Z_]{1,20}$/.test(v))));
+        return ok ? null : 'bad_regulation';
       }
       case 'REMOVE_WORKER':
         if (typeof cmd.workerId !== 'string') return 'bad_command';

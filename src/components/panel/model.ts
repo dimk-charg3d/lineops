@@ -8,7 +8,7 @@ import type { NewWorkerInput } from '../../engine/roster';
 import { getFaultById, filterFaults } from '../../constants';
 import { Courier } from '../../services/partsLogistics';
 import { buildCallTask } from '../../services/callFactory';
-import { SLA_LIMIT, PRIORITY_RANK, UNASSIGN_REASONS } from './helpers';
+import { slaLimit, PRIORITY_RANK, UNASSIGN_REASONS } from './helpers';
 import type { PanelTab } from '../RightPanel';
 
 export interface RightPanelProps {
@@ -120,7 +120,7 @@ export function usePanelModel(p: RightPanelProps) {
 
   const previewCrew = preview?.crew || [];
   const previewEta = previewCrew.length ? Math.max(...previewCrew.map(m => m.etaMinutes)) : 0;
-  const previewWithinSla = previewCrew.length > 0 && previewEta <= SLA_LIMIT;
+  const previewWithinSla = previewCrew.length > 0 && previewEta <= slaLimit();
 
   // Объяснение отбора: кого и почему система не предложила (по основной категории неисправности)
   const explanation = useMemo(() => {
@@ -142,7 +142,7 @@ export function usePanelModel(p: RightPanelProps) {
     task.withinSla = previewWithinSla || previewCrew.length === 0;
     // Если регламент недостижим или допущенных нет — фиксируем эскалацию начальнику смены
     task.escalation = buildEscalation({
-      slaLimitMinutes: SLA_LIMIT,
+      slaLimitMinutes: slaLimit(),
       bestEtaMinutes: previewCrew.length ? previewEta : null,
       busyQualified: explanation?.busyQualified.length ?? 0,
       notQualified: explanation?.rejected.length ?? 0
