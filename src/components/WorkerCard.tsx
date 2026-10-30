@@ -19,6 +19,7 @@ import { SVO_FACILITIES } from '../constants';
 import { X, Smartphone, Copy, Check, Send, ChevronDown, Phone } from 'lucide-react';
 import { CATEGORY_NAME, VEHICLE_LABEL, WORKER_STATUS } from '../utils/workerStatus';
 import { phoneFor, telHref } from '../utils/contact';
+import { DEFAULT_POSITION, POSITION_SUGGESTIONS, shortName } from '../engine/roster';
 import { botLink, externalWorkerId, TELEGRAM_BOT, workerStart } from '../utils/telegram';
 import { formatSimClock } from '../utils/time';
 import { SIM_TODAY } from '../core/qualification';
@@ -103,6 +104,9 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
   const availableFacilities = useMemo(() => (facilities && facilities.length > 0 ? facilities : SVO_FACILITIES), [facilities]);
 
   const [categoryCode, setCategoryCode] = useState<CategoryCode>('B1');
+  const [fullName, setFullName] = useState('');
+  const [position, setPosition] = useState('');
+  const [phoneInput, setPhoneInput] = useState('');
   const [baseId, setBaseId] = useState('');
   const [hasVehicle, setHasVehicle] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
@@ -112,6 +116,9 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
   useEffect(() => {
     if (!worker) return;
     setCategoryCode(worker.categoryCode);
+    setFullName(worker.fullName ?? worker.name);
+    setPosition(worker.position ?? DEFAULT_POSITION[worker.categoryCode]);
+    setPhoneInput(worker.phone ?? '');
     setBaseId(worker.baseId);
     setHasVehicle(worker.vehicle === 'APRON_VEHICLE');
     setEditOpen(false);
@@ -132,12 +139,17 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
   const waypoints = liveRoute ?? note?.waypoints ?? null;
   const shiftId = shiftRoom ? externalWorkerId(shiftRoom, worker.id) : null;
   const link = shiftRoom ? botLink(workerStart(shiftRoom, worker.id)) : null;
-  const phone = phoneFor(worker.id);
+  const phone = worker.phone || phoneFor(worker.id);
   const standOf = (label?: string) => (label || '').replace(/^Стоянка\s*/i, '');
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    // «Иванов Иван Иванович» → на карте «Иванов И. И.»; одно слово остаётся как есть
+    const parts = fullName.replace(/\s+/g, ' ').trim().split(' ');
     const updates: Partial<Worker> = {
+      ...(parts[0] ? { fullName: parts.join(' '), name: parts.length > 1 ? shortName(parts[0], parts[1], parts[2]) : parts[0] } : {}),
+      position: position.trim() || DEFAULT_POSITION[categoryCode],
+      phone: phoneInput.trim(),
       categoryCode,
       category: CATEGORY.find(c => c.code === categoryCode)!.category,
       baseId
@@ -161,7 +173,8 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
             {initials(worker.name)}
           </div>
           <div className="min-w-0 flex-1">
-            <h3 className="text-[17px] font-bold truncate">{worker.name}</h3>
+            <h3 className="text-[17px] font-bold truncate" title={worker.id}>{worker.fullName ?? worker.name}</h3>
+            <div className="text-[12.5px] truncate" style={{ color: 'var(--text-3)' }}>{worker.position ?? DEFAULT_POSITION[worker.categoryCode]}</div>
             <div className="text-[13px] mt-0.5 flex items-center gap-1.5 flex-wrap" style={{ color: 'var(--text-2)' }}>
               <span className="inline-block w-2 h-2 rounded-full" style={{ background: st.color }} />
               <span>{statusLabel(worker, st.label, stands)}</span>
@@ -245,7 +258,7 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
               </div>
               <div className="flex gap-2 pt-0.5">
                 <a className="ui-btn ui-btn-sm" href={link} target="_blank" rel="noreferrer">Открыть бота</a>
-                <a className="ui-btn ui-btn-sm num" href={telHref(phone)} title="Служебный номер"><Phone className="w-3.5 h-3.5" />{phone}</a>
+                <a className="ui-btn ui-btn-sm num" href={telHref(phone)} title={worker.phone ? 'Рабочий телефон' : 'Служебный номер (демонстрация)'}><Phone className="w-3.5 h-3.5" />{phone}</a>
               </div>
             </div>
           </section>
@@ -281,6 +294,23 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
           </button>
           {editOpen && (
             <form className="mt-2.5 space-y-3" onSubmit={handleSave}>
+              <label className="block">
+                <span className="ui-label">ФИО полностью</span>
+                <input className="ui-input mt-1.5" value={fullName} onChange={e => setFullName(e.target.value)} placeholder="Иванов Иван Иванович" maxLength={120} />
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block">
+                  <span className="ui-label">Должность</span>
+                  <input className="ui-input mt-1.5" value={position} onChange={e => setPosition(e.target.value)} list="lineops-card-positions" maxLength={60} />
+                  <datalist id="lineops-card-positions">
+                    {POSITION_SUGGESTIONS[categoryCode].map(p => <option key={p} value={p} />)}
+                  </datalist>
+                </label>
+                <label className="block">
+                  <span className="ui-label">Телефон</span>
+                  <input className="ui-input mt-1.5 num" value={phoneInput} onChange={e => setPhoneInput(e.target.value)} inputMode="tel" placeholder={phoneFor(worker.id)} maxLength={20} />
+                </label>
+              </div>
               <div className="grid grid-cols-3 gap-2">
                 {CATEGORY.map(c => (
                   <button
