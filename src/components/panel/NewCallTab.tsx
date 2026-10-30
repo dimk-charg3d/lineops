@@ -1,0 +1,257 @@
+/** Вкладка «Новый вызов»: стоянка, неисправность из каталога, предложение системы и объяснение отбора */
+import React from 'react';
+import { Stand } from '../../types';
+import { getFaultsBySystem, FAULT_CATALOG, FAULT_SYSTEMS } from '../../constants';
+import { formatSimClock } from '../../utils/time';
+import { ChevronDown, ChevronRight, AlertTriangle } from 'lucide-react';
+import { SLA_LIMIT, STAND_ROWS, STAND_COLS, cleanLabel, fmtMin, VehicleIcon } from './helpers';
+import { renderFaultRow } from './faultRow';
+import type { PanelModel } from './model';
+
+export function renderNewCall(m: PanelModel) {
+  const { onSelectStand, stands, tasks, systemId, setSystemId, faultQuery, setFaultQuery, standsOpen, setStandsOpen, standQuery, setStandQuery, setNeedPartChoice, aog, setAog, explainOpen, setExplainOpen, currentStand, selectedFault, searchResults, defaultPartName, needPart, partName, active, preview, previewCrew, previewEta, previewWithinSla, explanation } = m;
+  return (
+    <div className="space-y-4">
+      <section>
+        <div className="ui-label mb-1.5">1. Стоянка</div>
+        {(() => {
+          const VISIBLE = STAND_ROWS * STAND_COLS;
+          // Выбранная стоянка всегда на виду, даже если она за пределами первых рядов
+          const head = stands.slice(0, VISIBLE);
+          const shown = head.some(st => st.id === currentStand.id) ? head : [...head.slice(0, VISIBLE - 1), currentStand];
+          const rest = stands.filter(st => !shown.some(h => h.id === st.id));
+          const q = standQuery.trim().toLowerCase();
+          const restFiltered = q ? rest.filter(st => st.label.toLowerCase().includes(q) || st.aircraftType.toLowerCase().includes(q)) : rest;
+          const restBusy = rest.filter(st => tasks.some(t => t.status !== 'COMPLETED' && t.standId === st.id)).length;
+          const standButton = (st: Stand) => {
+            const busy = tasks.some(t => t.status !== 'COMPLETED' && t.standId === st.id);
+            return (
+              <button
+                key={st.id}
+                onClick={() => onSelectStand(st.id)}
+                title={`${st.aircraftType}${busy ? ' · на стоянке уже есть вызов' : ''}`}
+                className={`ui-btn ui-btn-sm num relative ${st.id === currentStand.id ? 'ui-btn-active' : ''}`}
+                style={{ padding: '0 4px' }}
+              >
+                {st.label}
+                {busy && <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full" style={{ background: 'var(--warn)' }} />}
+              </button>
+            );
+          };
+          return (
+            <>
+              <div className="grid grid-cols-5 gap-1.5">{shown.map(standButton)}</div>
+              {rest.length > 0 && (
+                <div className="mt-1.5">
+                  <button
+                    className="ui-btn ui-btn-sm w-full flex items-center justify-between"
+                    onClick={() => setStandsOpen(v => !v)}
+                    aria-expanded={standsOpen}
+                  >
+                    <span>Все стоянки · ещё {rest.length}{restBusy > 0 ? ` (с вызовами: ${restBusy})` : ''}</span>
+                    <ChevronDown className={`w-3.5 h-3.5 transition-transform ${standsOpen ? 'rotate-180' : ''}`} />
+                  </button>
+                  {standsOpen && (
+                    <div className="ui-card p-2 mt-1.5 space-y-1.5">
+                      <input
+                        className="ui-input w-full"
+                        placeholder="Номер или тип ВС: «A27», «320»…"
+                        value={standQuery}
+                        onChange={e => setStandQuery(e.target.value)}
+                        aria-label="Поиск стоянки"
+                      />
+                      <div className="grid grid-cols-5 gap-1.5 overflow-y-auto" style={{ maxHeight: 168 }}>
+                        {restFiltered.map(standButton)}
+                      </div>
+                      {restFiltered.length === 0 && <div className="text-[12px]" style={{ color: 'var(--text-3)' }}>Такой стоянки нет</div>}
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          );
+        })()}
+        <div className="mt-1.5 text-[12px]" style={{ color: 'var(--text-3)' }}>
+          {currentStand.aircraftType} · стоянку можно выбрать кликом по карте
+        </div>
+      </section>
+
+      <section>
+        <div className="ui-label mb-1.5">2. Неисправность (каталог ОТО · {FAULT_CATALOG.length})</div>
+        <input
+          className="ui-input w-full mb-1.5"
+          placeholder="Поиск: «течь», «не греет», «ATA 29», «дым»…"
+          value={faultQuery}
+          onChange={e => setFaultQuery(e.target.value)}
+          aria-label="Поиск по каталогу неисправностей"
+        />
+        {faultQuery.trim() ? (
+          <div className="space-y-1">
+            {searchResults.length === 0 && (
+              <div className="text-[12px] p-2" style={{ color: 'var(--text-3)' }}>Ничего не найдено — выберите «Другое» в разделе «Внеплановые осмотры и прочее».</div>
+            )}
+            {searchResults.map(f => renderFaultRow(m, f))}
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            {FAULT_SYSTEMS.map(sys => {
+              const faults = getFaultsBySystem(sys.id);
+              const isOpen = sys.id === systemId;
+              const hasSelected = !!selectedFault && faults.some(f => f.id === selectedFault.id);
+              return (
+                <div key={sys.id} className="space-y-1">
+                  <button
+                    onClick={() => setSystemId(isOpen ? '' : sys.id)}
+                    className="ui-card w-full p-2.5 text-left flex items-center gap-2 cursor-pointer transition-colors"
+                    style={hasSelected ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)' } : undefined}
+                    aria-expanded={isOpen}
+                  >
+                    <ChevronRight className="w-4 h-4 shrink-0 transition-transform" style={{ color: 'var(--text-3)', transform: isOpen ? 'rotate(90deg)' : undefined }} />
+                    <span className="text-[13px] font-medium flex-1 min-w-0 truncate" title={`ATA ${sys.chapters.join(', ')}`}>{sys.name}</span>
+                    {hasSelected && <span className="text-[12px] truncate max-w-[45%]" style={{ color: 'var(--accent-text)' }}>{selectedFault!.name}</span>}
+                    <span className="num text-[12px] shrink-0" style={{ color: 'var(--text-3)' }}>{faults.length}</span>
+                  </button>
+                  {isOpen && <div className="pl-2 space-y-1">{faults.map(f => renderFaultRow(m, f))}</div>}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {selectedFault && (
+        <label className="flex items-start gap-2.5 ui-card p-2.5 cursor-pointer">
+          <input type="checkbox" className="mt-0.5" checked={needPart} onChange={e => setNeedPartChoice(e.target.checked)} />
+          <span className="text-[12.5px] leading-snug">
+            <span className="font-medium">Нужна деталь со склада ЗИП</span>
+            <span className="block" style={{ color: 'var(--text-3)' }}>
+              {partName}{defaultPartName ? ' — обычно нужна при этой неисправности' : ''}
+            </span>
+          </span>
+        </label>
+      )}
+
+      {selectedFault && (
+        <label className="flex items-start gap-2.5 ui-card p-2.5 cursor-pointer" style={aog ? { borderColor: 'var(--danger)' } : undefined}>
+          <input type="checkbox" className="mt-0.5" checked={aog} onChange={e => setAog(e.target.checked)} />
+          <span className="text-[12.5px] leading-snug">
+            <span className="font-medium">AOG — борт не может вылететь</span>
+            <span className="block" style={{ color: 'var(--text-3)' }}>
+              {selectedFault.priority === 'AOG' ? 'Эта неисправность часто приводит к AOG. ' : ''}Вызов получит высший приоритет и тревогу
+            </span>
+          </span>
+        </label>
+      )}
+
+      {selectedFault && (
+        <section>
+          <div className="ui-label mb-1.5">3. Предложение системы</div>
+          <div className="ui-card p-3 space-y-2" style={{ borderColor: previewCrew.length === 0 ? 'var(--warn)' : previewWithinSla ? 'var(--ok)' : 'var(--danger)' }}>
+            {previewCrew.length > 0 ? (
+              <>
+                {previewCrew.map(m => (
+                  <div key={m.workerId} className="flex items-center gap-2">
+                    <span className="ui-tag ui-tag-accent num">{m.categoryCode}</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[13px] font-medium truncate">{m.workerName}</div>
+                      <div className="flex items-center gap-1 text-[11.5px]" style={{ color: 'var(--text-3)' }}>
+                        <VehicleIcon member={m} />
+                        <span className="truncate">{cleanLabel(m.vehicleLabel)} · {Math.round(m.distanceMeters)} м</span>
+                      </div>
+                    </div>
+                    <span className="num text-[13px] font-semibold" style={{ color: m.etaMinutes <= SLA_LIMIT ? 'var(--text)' : 'var(--danger)' }}>{fmtMin(m.etaMinutes)}</span>
+                  </div>
+                ))}
+                {preview?.partPlan && (
+                  <div className="pt-2 border-t text-[12px] leading-snug" style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }}>
+                    <span className="font-medium" style={{ color: 'var(--text)' }}>
+                      Деталь: {preview.partPlan.mode === 'COURIER' ? `${preview.partPlan.courierLabel}, у борта через ${fmtMin(preview.partPlan.partEtaMin)}`
+                        : preview.partPlan.mode === 'VIA_STORE' ? `${preview.partPlan.carrierName} через склад ЗИП ${preview.partPlan.storeLabel}`
+                        : 'маршрута к складу нет'}
+                    </span>
+                    <span className="block" style={{ color: 'var(--text-3)' }}>Готовность к работам {fmtMin(preview.partPlan.readyEtaMin)}{preview.partPlan.alternativeEtaMin != null ? ` (другой вариант — ${fmtMin(preview.partPlan.alternativeEtaMin)})` : ''}</span>
+                  </div>
+                )}
+                <div className="pt-2 border-t flex items-center justify-between text-[12.5px]" style={{ borderColor: 'var(--border)' }}>
+                  <span style={{ color: 'var(--text-2)' }}>Прибытие бригады</span>
+                  <span className="num font-semibold" style={{ color: previewWithinSla ? 'var(--ok)' : 'var(--danger)' }}>
+                    {fmtMin(previewEta)} · {previewWithinSla ? 'в регламенте' : 'сверх 15 мин'}
+                  </span>
+                </div>
+              </>
+            ) : (
+              <div className="flex items-start gap-2 text-[12.5px] leading-snug" style={{ color: 'var(--warn)' }}>
+                <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+                <span>{cleanLabel(preview?.waitingReason || 'Свободных специалистов нужной квалификации нет.')} Вызов встанет в очередь.</span>
+              </div>
+            )}
+          </div>
+
+          {explanation && (
+            <div className="mt-2 space-y-1.5">
+              {([
+                { key: 'rejected' as const, title: 'Нет допуска (тип ВС, срок отметки)', count: explanation.rejected.filter(r => r.code !== 'WRONG_CATEGORY').length },
+                { key: 'busy' as const, title: 'Заняты, допуск есть', count: explanation.busyQualified.length },
+                { key: 'off' as const, title: 'Недоступны', count: explanation.offDuty.length }
+              ]).map(group => (
+                <div key={group.key} className="ui-card">
+                  <button
+                    className="w-full flex items-center justify-between px-3 py-2 text-[12.5px] cursor-pointer"
+                    style={{ color: group.count > 0 ? 'var(--text-2)' : 'var(--text-3)' }}
+                    onClick={() => setExplainOpen(o => ({ ...o, [group.key]: !o[group.key] }))}
+                    aria-expanded={explainOpen[group.key]}
+                    disabled={group.count === 0}
+                  >
+                    <span>{group.title} ({group.count})</span>
+                    <ChevronDown className={`w-3.5 h-3.5 transition-transform ${explainOpen[group.key] ? 'rotate-180' : ''}`} />
+                  </button>
+                  {explainOpen[group.key] && group.count > 0 && (
+                    <div className="px-3 pb-2 space-y-1.5 border-t pt-2" style={{ borderColor: 'var(--border)' }}>
+                      {group.key === 'rejected' && explanation.rejected.filter(r => r.code !== 'WRONG_CATEGORY').map(r => (
+                        <div key={r.workerId} className="flex items-start gap-2 text-[12px]">
+                          <span className="ui-tag num">{r.categoryCode}</span>
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate" style={{ color: 'var(--text)' }}>{r.workerName}</div>
+                            <div style={{ color: r.code === 'EXPIRED' ? 'var(--warn)' : 'var(--text-3)' }}>{r.reason}</div>
+                          </div>
+                        </div>
+                      ))}
+                      {group.key === 'rejected' && (
+                        <div className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>
+                          Ещё {explanation.rejected.filter(r => r.code === 'WRONG_CATEGORY').length} специалистов другой категории — не рассматриваются.
+                        </div>
+                      )}
+                      {group.key === 'busy' && explanation.busyQualified.map(b => (
+                        <div key={b.workerId} className="flex items-start gap-2 text-[12px]">
+                          <span className="ui-tag num">{b.categoryCode}</span>
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate" style={{ color: 'var(--text)' }}>{b.workerName}</div>
+                            <div style={{ color: 'var(--text-3)' }}>
+                              {b.standLabel ? `${b.standLabel} · ` : ''}
+                              {b.busyUntilSimSec !== undefined
+                                ? `освободится ≈ ${formatSimClock(b.busyUntilSimSec)} (по окончании работ)`
+                                : 'время освобождения неизвестно'}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                      {group.key === 'off' && explanation.offDuty.map(o => (
+                        <div key={o.workerId} className="flex items-start gap-2 text-[12px]">
+                          <span className="ui-tag num">{o.categoryCode}</span>
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate" style={{ color: 'var(--text)' }}>{o.workerName}</div>
+                            <div style={{ color: 'var(--text-3)' }}>недоступен до {formatSimClock(o.unavailableUntilSimSec)}</div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}
