@@ -1,0 +1,523 @@
+/**
+ * ============================================================================
+ * СЦЕНАРИИ СМЕНЫ
+ * ----------------------------------------------------------------------------
+ * Готовые ситуации для проверки и показа: обычный вызов, серия, AOG, дефицит
+ * людей, снегопад, ночь, поток вызовов, «Показ с телефоном» по шагам.
+ * Сценарий только создаёт вызовы и меняет условия — назначает их то же ядро,
+ * что и в работе. С ядром смены сценарии говорят через ScenarioHost.
+ * ============================================================================
+ */
+import { Worker, OtoTask, TaskPriority, TaskCrewMember, CategoryCode, WeatherMode, DayPart, Stand, CrewNotification } from '../types/index';
+import { DEFECT_TYPES, SVO_STAND_GROUPS } from '../constants/index';
+import { callCounts, computeStandHeat, heatWeight } from '../services/standHeat';
+import { buildCallTask } from '../services/callFactory';
+import { DemoState, EngineCommand, SCENARIO_NAMES, ShiftCounts } from './types';
+
+/** Что сценариям нужно от ядра смены: состояние для чтения и действия, которые проходят через ядро */
+export interface ScenarioHost {
+  readonly simClockSec: number;
+  readonly simSpeed: number;
+  tasks: OtoTask[];
+  readonly workers: Worker[];
+  readonly notifications: CrewNotification[];
+  readonly manualAck: ReadonlySet<string>;
+  readonly activeStands: Stand[];
+  readonly standById: Map<string, Stand>;
+  readonly isCustomMode: boolean;
+  readonly allHistoricalTasks: OtoTask[];
+  readonly standCooldowns: Map<string, number>;
+  readonly dayPart: DayPart;
+  scenarioName: string;
+  shiftCounts: ShiftCounts;
+  isPaused: boolean;
+  now(): number;
+  rand(): number;
+  toast(message: string, durationMs?: number): void;
+  touch(): void;
+  dispatch(cmd: EngineCommand): void;
+  calculateEta(w: Worker, s: Stand): TaskCrewMember;
+  submitTask(task: OtoTask): void;
+  insertTask(task: OtoTask, assignTo?: string): void;
+  cancelTask(taskId: string, reason?: string): void;
+  archiveCurrentTasks(): void;
+  resetShiftToOptimal(showToast: boolean): void;
+  applyWeather(mode: WeatherMode): void;
+  applyShiftConfig(b1: number, b2: number, catA: number, vehicles: number, couriers?: number): void;
+  setTimeOfDay(hour: number): void;
+  syncHistoricalTasks(list: OtoTask[]): void;
+  drainQueue(): void;
+}
+
+export class ScenarioDirector {
+  /** Поток вызовов «Экстремальная нагрузка» включён */
+  stressActive = false;
+  lastStressSpawnSimSec = 0;
+  /** Идёт урезанная смена сценария «Кадровый дефицит» */
+  deficitActive = false;
+  /** Погоду включил сценарий: следующий сценарий вернёт ясно */
+  scenarioWeather = false;
+  /** Действия сценариев, отложенные по симуляционному времени */
+  scheduled: { atSimSec: number; command: EngineCommand }[] = [];
+  /** Сценарий «AOG без ответа»: эти сотрудники не подтверждают вызов сами */
+  scenarioSilent = new Set<string>();
+  /** Сценарий «Показ с телефоном»: какой шаг идёт, чей телефон, какой вызов ждём */
+  demo: DemoState | null = null;
+
+  constructor(private readonly host: ScenarioHost) {}
+
+  /** Поток вызовов и отложенные вызовы прекращаются (сброс смены) */
+  clearFlow() {
+    this.stressActive = false;
+    this.scheduled = [];
+  }
+
+  runScheduled() {
+    if (this.scheduled.length === 0) return;
+    const due = this.scheduled.filter(s => s.atSimSec <= this.host.simClockSec);
+    if (due.length === 0) return;
+    this.scheduled = this.scheduled.filter(s => s.atSimSec > this.host.simClockSec);
+    for (const s of due) this.host.dispatch(s.command);
+  }
+
+  // ===========================================================================
+  // Сценарий «Показ с телефоном»
+  // ===========================================================================
+
+  /** Инженер с телефоном: подключённый, свободный; без телефона показ ждёт */
+  private demoWorker(): Worker | undefined {
+    const free = (w: Worker) => w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING' || w.status === 'RETURNING_TO_BASE';
+    const preferred = this.demo?.workerId ? this.host.workers.find(w => w.id === this.demo!.workerId && this.host.manualAck.has(w.id)) : undefined;
+    return preferred ?? this.host.workers.find(w => this.host.manualAck.has(w.id) && free(w));
+  }
+
+  /**
+   * Стоянка для показа: ближайшая к инженеру с телефоном по времени пути, где он и в работе был бы
+   * первым кандидатом (никто свободный его категории не быстрее). Вызов назначается ему сразу,
+   * как ручным назначением диспетчера: на показе вызов должен прийти именно на этот телефон
+   */
+  private demoStandFor(w: Worker): Stand | undefined {
+    const busy = new Set(this.host.tasks.filter(t => t.status !== 'COMPLETED').map(t => t.standId));
+    const rivals = this.host.workers.filter(o => o.id !== w.id && o.categoryCode === w.categoryCode
+      && (o.status === 'FREE_STATIONARY' || o.status === 'FREE_PATROLLING'));
+    const options = this.host.activeStands
+      .filter(s => !busy.has(s.id))
+      .map(s => ({ s, eta: this.host.calculateEta(w, s).etaMinutes }))
+      .filter(o => Number.isFinite(o.eta) && o.eta >= 2)
+      .sort((a, b) => a.eta - b.eta)
+      .slice(0, 25);
+    for (const o of options) {
+      if (rivals.every(r => this.host.calculateEta(r, o.s).etaMinutes > o.eta + 0.5)) return o.s;
+    }
+    return options[0]?.s;
+  }
+
+  /** Неисправность по категории инженера: одной его квалификации хватает */
+  private demoCall(w: Worker, priority: TaskPriority): string | undefined {
+    const stand = this.demoStandFor(w);
+    if (!stand) return undefined;
+    const defect = w.categoryCode === 'B1' ? 'ATA32' : w.categoryCode === 'B2' ? 'ATA34' : undefined;
+    return this.enqueueAutoTask(stand.id, w.categoryCode, priority, defect, w.id);
+  }
+
+  /**
+   * Остановить сценарий: поток вызовов, шаги показа и отложенные вызовы прекращаются, урезанная смена
+   * возвращается к полной. Уже созданные вызовы остаются — их доводят до конца как обычные
+   */
+  private stopScenario() {
+    const was = this.host.scenarioName;
+    this.stressActive = false;
+    this.demo = null;
+    this.scheduled = [];
+    this.scenarioSilent = new Set();
+    if (this.deficitActive) { this.deficitActive = false; this.host.resetShiftToOptimal(false); }
+    this.host.scenarioName = SCENARIO_NAMES.reset;
+    this.host.toast(was && was !== SCENARIO_NAMES.reset ? `Сценарий «${was}» остановлен. Начатые вызовы доводятся до конца.` : 'Сценарий не запущен.', 5000);
+    this.host.touch();
+  }
+
+  /** Шаги показа: каждый начинается, когда инженер закончил предыдущий (или отказался) */
+  demoTick() {
+    const d = this.demo;
+    if (!d) return;
+    const now = this.host.simClockSec;
+    const taskOf = (id?: string) => (id ? this.host.tasks.find(t => t.id === id) : undefined);
+    const mine = (id?: string) => {
+      const t = taskOf(id);
+      return !!t && t.status !== 'COMPLETED' && t.crew.some(m => m.workerId === d.workerId);
+    };
+    const noteOf = (id?: string) => this.host.notifications.find(n => n.taskId === id && n.workerId === d.workerId);
+    const next = (stage: DemoState['stage'], pause = 20) => { this.demo = { ...d, stage, since: now + pause, taskId: undefined }; };
+
+    switch (d.stage) {
+      case 'WAIT_PHONE': {
+        const w = this.demoWorker();
+        if (!w) {
+          // напоминание раз в минуту модели, пока телефон не подключён
+          if (now - d.since > 60) { this.demo = { ...d, since: now }; this.host.toast('Показ ждёт телефон инженера: приложение → код смены → вход.', 6000); }
+          return;
+        }
+        const id = this.demoCall(w, 'URGENT');
+        if (!id) return;
+        this.demo = { stage: 'CALL', since: now, workerId: w.id, taskId: id };
+        this.host.toast(`Показ, шаг 1 из 3: вызов на стоянку ${taskOf(id)?.standLabel.replace(/^Стоянка\s*/, '') ?? ''} пришёл на телефон — ${w.name}. Нажмите «Принял», дальше маршрут и работы у борта.`, 9000);
+        return;
+      }
+      case 'CALL':
+        if (!mine(d.taskId)) {
+          const t = taskOf(d.taskId);
+          if (t && t.status !== 'COMPLETED') this.host.toast(`Отказ принят: вызов ушёл ${t.crew.map(m => m.workerName).join(', ') || 'в очередь'} — так же, как в работе.`, 7000);
+          next('PAUSE_AOG');
+        }
+        return;
+      case 'PAUSE_AOG': {
+        if (now < d.since) return;
+        const w = this.demoWorker();
+        if (!w) return;
+        const id = this.demoCall(w, 'AOG');
+        if (!id) return;
+        this.demo = { stage: 'AOG', since: now, workerId: w.id, taskId: id };
+        this.host.toast('Показ, шаг 2 из 3: AOG — борт не может вылететь. На телефоне сирена и таймер: без ответа за 60 с вызов уйдёт другому.', 9000);
+        return;
+      }
+      case 'AOG':
+        if (!mine(d.taskId)) next('PAUSE_CANCEL');
+        return;
+      case 'PAUSE_CANCEL': {
+        if (now < d.since) return;
+        const w = this.demoWorker();
+        if (!w) return;
+        const id = this.demoCall(w, 'ROUTINE');
+        if (!id) return;
+        this.demo = { stage: 'CANCEL', since: now, workerId: w.id, taskId: id };
+        this.host.toast('Показ, шаг 3 из 3: плановый вызов. Примите его — через полминуты диспетчер его снимет.', 8000);
+        return;
+      }
+      case 'CANCEL': {
+        const n = noteOf(d.taskId);
+        if (!mine(d.taskId)) { this.demo = null; this.host.toast('Показ завершён.', 5000); return; }
+        if (n?.status === 'ACCEPTED' && n.respondedAtSimSec != null && now - n.respondedAtSimSec >= 30) {
+          this.host.cancelTask(d.taskId!, 'борт переставили на другую стоянку');
+          this.demo = null;
+          this.host.toast('Показ завершён: вызов снят диспетчером — на телефоне причина отмены, инженер возвращается на базу.', 8000);
+        }
+        return;
+      }
+    }
+  }
+
+  private heatCache: { stands: Stand[]; calls: number; heat: Record<string, number> } | null = null;
+  /** Жар стоянок текущего аэродрома: модель плюс настоящие вызовы смены; пересчёт — когда вызовов стало больше */
+  private standHeat(): Record<string, number> {
+    const calls = this.host.allHistoricalTasks.length;
+    if (!this.heatCache || this.heatCache.stands !== this.host.activeStands || this.heatCache.calls !== calls) {
+      this.heatCache = { stands: this.host.activeStands, calls, heat: computeStandHeat(this.host.activeStands, [], 0, 0, callCounts(this.host.allHistoricalTasks)).byStand };
+    }
+    return this.heatCache.heat;
+  }
+
+  /** Постоянный поток вызовов в сценарии «Экстремальная нагрузка» (2–4 активные заявки) */
+  stressGenerator() {
+    if (!this.stressActive || this.host.simClockSec - this.lastStressSpawnSimSec < 8.0) return;
+    const queued = this.host.tasks.filter(t => t.status === 'QUEUED');
+    if (queued.length >= 3) return;
+    this.lastStressSpawnSimSec = this.host.simClockSec;
+    const activeStandIds = new Set(this.host.tasks.filter(t => t.status !== 'COMPLETED').map(t => t.standId));
+    const available = this.host.activeStands.filter(s => {
+      if (activeStandIds.has(s.id)) return false;
+      const lastDone = this.host.standCooldowns.get(s.id) || 0;
+      // Реалистичный интервал: не раньше 45 сим-секунд после прошлых работ на этой стоянке
+      return (this.host.simClockSec - lastDone) >= 45;
+    });
+    const candidates = available.length > 0 ? available : this.host.activeStands.filter(s => !activeStandIds.has(s.id));
+    if (candidates.length === 0) return;
+    const pick = <T,>(arr: T[]) => arr[Math.floor(this.host.rand() * arr.length)];
+    // Горячие стоянки (густой ряд у пирса, широкофюзеляжные, у полосы) вызывают чаще
+    const heat = this.standHeat();
+    const weights = candidates.map(c => heatWeight(heat[c.id] ?? 0));
+    let roll = this.host.rand() * weights.reduce((a, b) => a + b, 0);
+    let stand = candidates[candidates.length - 1];
+    for (let i = 0; i < candidates.length; i++) { roll -= weights[i]; if (roll <= 0) { stand = candidates[i]; break; } }
+    const defect = pick(DEFECT_TYPES);
+    const priority = pick<TaskPriority>(['AOG', 'URGENT', 'ROUTINE', 'ROUTINE']);
+    const cat = pick<CategoryCode>(['B1', 'B2', 'A']);
+    this.enqueueAutoTask(stand.id, cat, priority, defect.id);
+  }
+
+  private nextTaskId(prefix: string) {
+    return `${prefix}-${this.host.now().toString().slice(-6)}-${Math.floor(this.host.rand() * 90 + 10)}`;
+  }
+
+  private enqueueAutoTask(standId: string, categoryCode: CategoryCode, priority: TaskPriority, defectId?: string, assignTo?: string): string | undefined {
+    const stand = this.host.activeStands.find(s => s.id === standId) || this.host.activeStands[0];
+    if (!stand) return;
+    const defect = DEFECT_TYPES.find(d => d.id === defectId);
+    const task: OtoTask = {
+      id: this.nextTaskId('T'),
+      standId: stand.id,
+      standLabel: `Стоянка ${stand.label}`,
+      aircraftType: `${stand.aircraftType} (Рейс SU-${1000 + Math.floor(this.host.rand() * 900)})`,
+      categoryCode,
+      categoryLabel: defect ? `ОТО · ${defect.name}` : `ОТО (${priority})`,
+      defectLabel: defect?.name,
+      priority,
+      status: 'QUEUED',
+      crew: [],
+      requiredCrew: defect ? defect.requiredCrew : [{ categoryCode, count: 1 }],
+      arrivedCount: 0,
+      maxEtaMinutes: 12.0,
+      slaLimitMinutes: 15.0,
+      withinSla: true,
+      createdAt: new Date(this.host.now()).toLocaleTimeString('ru-RU', { hour12: false }),
+      createdAtSimSec: this.host.simClockSec,
+      dayPart: this.host.dayPart,
+      elapsedQueueSec: 0,
+      elapsedWorkSec: 0,
+      targetWorkSec: 40
+    };
+    this.host.insertTask(task, assignTo);
+    return task.id;
+  }
+
+  private triggerStressTest() {
+    if (this.host.activeStands.length === 0) {
+      this.host.toast('Стресс-тест невозможен: на полигоне нет стоянок.');
+      return;
+    }
+    // Каждая стоянка, но не меньше 10 вызовов для маленьких полигонов
+    const count = Math.max(10, this.host.activeStands.length);
+    const priorities: TaskPriority[] = ['AOG', 'AOG', 'URGENT', 'URGENT', 'URGENT', 'ROUTINE', 'ROUTINE', 'ROUTINE', 'ROUTINE', 'ROUTINE'];
+    const stamp = this.host.now().toString().slice(-6);
+    const created: OtoTask[] = [];
+    for (let idx = 0; idx < count; idx++) {
+      const stand = this.host.activeStands[idx % this.host.activeStands.length];
+      const priority = priorities[idx % priorities.length];
+      created.push({
+        id: `STRESS-${stamp}-${idx + 1}`,
+        standId: stand.id,
+        standLabel: `Стоянка ${stand.label}`,
+        aircraftType: `${stand.aircraftType} (Рейс SU-${1000 + idx})`,
+        categoryCode: idx % 2 === 0 ? 'B1' : 'B2',
+        categoryLabel: `ОТО (${priority})`,
+        priority,
+        status: 'QUEUED',
+        crew: [],
+        arrivedCount: 0,
+        maxEtaMinutes: 12.0,
+        slaLimitMinutes: 15.0,
+        withinSla: true,
+        createdAt: new Date(this.host.now()).toLocaleTimeString('ru-RU', { hour12: false }),
+        createdAtSimSec: this.host.simClockSec,
+        dayPart: this.host.dayPart,
+        elapsedQueueSec: 0,
+        elapsedWorkSec: 0,
+        targetWorkSec: 40
+      });
+    }
+    this.host.tasks = [...created, ...this.host.tasks];
+    this.host.syncHistoricalTasks(this.host.tasks);
+    this.host.touch();
+    this.host.drainQueue();
+    this.host.toast(`СТРЕСС-ТЕСТ: Сгенерировано ${created.length} вызовов на ${this.host.activeStands.length} стоянках! Персонал выехал по приоритету AOG > URGENT > ROUTINE.`);
+  }
+
+  /** Отложить действие сценария на delayMs (в реальном времени при текущей скорости) */
+  private later(delayMs: number, command: EngineCommand) {
+    this.scheduled.push({ atSimSec: this.host.simClockSec + (delayMs / 1000) * Math.max(1, this.host.simSpeed), command });
+  }
+
+  /** Вызов сценария как команда: попадает в журнал так же, как ручной вызов */
+  private autoCall(standId: string, cat: CategoryCode, priority: TaskPriority, defectId: string, delayMs = 0) {
+    if (delayMs === 0) return this.enqueueAutoTask(standId, cat, priority, defectId);
+    const stand = this.host.activeStands.find(s => s.id === standId) || this.host.activeStands[0];
+    if (!stand) return;
+    const defect = DEFECT_TYPES.find(d => d.id === defectId);
+    // Отложенный вызов хранится как готовая задача: снимок смены его переживёт
+    this.later(delayMs, {
+      type: 'CREATE_CALL',
+      auto: true,
+      task: {
+        id: this.nextTaskId('T'),
+        standId: stand.id,
+        standLabel: `Стоянка ${stand.label}`,
+        aircraftType: `${stand.aircraftType} (Рейс SU-${1000 + Math.floor(this.host.rand() * 900)})`,
+        categoryCode: cat,
+        categoryLabel: defect ? `ОТО · ${defect.name}` : `ОТО (${priority})`,
+        defectLabel: defect?.name,
+        priority,
+        status: 'QUEUED',
+        crew: [],
+        requiredCrew: defect ? defect.requiredCrew : [{ categoryCode: cat, count: 1 }],
+        arrivedCount: 0,
+        maxEtaMinutes: 12.0,
+        slaLimitMinutes: 15.0,
+        withinSla: true,
+        createdAt: '',
+        elapsedQueueSec: 0,
+        elapsedWorkSec: 0,
+        targetWorkSec: 40
+      }
+    });
+  }
+
+  runScenario(scenarioId: string) {
+    if (scenarioId === 'stop') return this.stopScenario();
+    // Сценарий, запущенный на паузе, выглядел бы зависшим: часы стоят, никто не едет
+    this.host.isPaused = false;
+    this.host.archiveCurrentTasks();
+    this.scheduled = [];
+    this.scenarioSilent = new Set();
+    const standAt = (idx: number, fallbackId: string) =>
+      this.host.activeStands.length > 0 ? this.host.activeStands[((idx % this.host.activeStands.length) + this.host.activeStands.length) % this.host.activeStands.length].id : fallbackId;
+
+    // Шереметьево: стоянки сценария выбираются по терминалам (B, C — север; D, E, F — юг),
+    // а не по порядку номеров — иначе все вызовы легли бы на соседние стоянки одного ряда.
+    // На своём полигоне работает прежний выбор по индексу.
+    const svo = !this.host.isCustomMode;
+    const pick = (group: string, i: number, customIdx: number): string => {
+      const list = SVO_STAND_GROUPS[group];
+      return svo && list?.length ? list[((i % list.length) + list.length) % list.length] : standAt(customIdx, '');
+    };
+    /** Одна из самых дальних от здания стоянок терминала */
+    const far = (group: string, k: number, customIdx: number): string => {
+      const list = SVO_STAND_GROUPS[group];
+      return svo && list?.length ? list[Math.max(0, list.length - 1 - k)] : standAt(customIdx, '');
+    };
+
+    this.host.scenarioName = SCENARIO_NAMES[scenarioId] || 'Оперативный план';
+    if (scenarioId !== 'hellish') this.stressActive = false;
+    this.demo = null;
+    // Сценарии, временно меняющие смену или погоду, не должны «протекать» в следующий
+    if (this.deficitActive && scenarioId !== 'deficit' && scenarioId !== 'reset' && scenarioId !== 'standard') {
+      this.deficitActive = false;
+      this.host.resetShiftToOptimal(false);
+    }
+    if (this.scenarioWeather && scenarioId !== 'snow') {
+      this.scenarioWeather = false;
+      this.host.applyWeather('CLEAR');
+    }
+
+    switch (scenarioId) {
+      case 'phoneDemo':
+        // Без потока вызовов: один инженер с телефоном проходит путь вызова по шагам, следующий шаг — когда он закончил прошлый
+        this.deficitActive = false;
+        this.host.resetShiftToOptimal(false);
+        this.demo = { stage: 'WAIT_PHONE', since: this.host.simClockSec };
+        this.host.toast('Показ с телефоном: откройте приложение инженера, войдите по коду смены — первый вызов придёт на этот телефон.', 8000);
+        break;
+      case 'faultSpecialVehicle': {
+        const stand = this.host.standById.get(pick('E', 2, 3)) || this.host.activeStands[0];
+        const task = buildCallTask({
+          id: `TASK-${Date.now().toString().slice(-4)}`,
+          stand,
+          faultId: 'fault_chip_detector'
+        });
+        if (task) {
+          this.host.submitTask(task);
+          this.host.toast(`Сценарий «Спецтехника по неисправности»: вызов на стоянку ${stand.label} с тележкой бороскопа`);
+        }
+        break;
+      }
+      case 'standard': {
+        this.deficitActive = false;
+        this.host.resetShiftToOptimal(false);
+        const target = this.host.standById.get(pick('C', 0, 0)) ?? this.host.activeStands[0];
+        if (target) this.autoCall(target.id, 'B1', 'ROUTINE', 'ATA72', 400);
+        this.host.toast(target ? `Симуляция запущена на ${target.label}.` : 'Стандартная симуляция запущена.');
+        break;
+      }
+      case 'part':
+        // Блок навигации на дальнюю стоянку: шаттл везёт деталь, бригада идёт напрямую
+        this.autoCall(far('F', 0, 4), 'B2', 'URGENT', 'ATA34');
+        this.host.toast('Сценарий «Деталь со склада»: ядро выбирает, нести деталь инженеру через склад или везти шаттлом к борту.');
+        break;
+      case 'shuttles':
+        // Четыре замены блока сразу на два шаттла: глобальное распределение и пересмотр на ходу
+        this.autoCall(pick('B', 0, 0), 'B1', 'URGENT', 'ATA32');
+        this.autoCall(pick('C', 0, 1), 'B2', 'URGENT', 'ATA34');
+        this.autoCall(pick('D', 3, 2), 'B2', 'ROUTINE', 'ATA24');
+        this.autoCall(far('B', 0, 3), 'B1', 'ROUTINE', 'ATA32');
+        this.host.toast('Сценарий «Шаттлов меньше, чем заявок»: смотрите, кому достаются шаттлы и как план пересматривается, когда шаттл освобождается.');
+        break;
+      case 'aogSilent': {
+        // AOG, назначенный сотрудник не отвечает: через 60 с вызов уходит другому
+        this.autoCall(pick('B', 3, 2), 'B1', 'AOG', 'ATA32');
+        const t = this.host.tasks.find(x => x.priority === 'AOG');
+        if (t?.crew[0]) this.scenarioSilent = new Set([t.crew[0].workerId]);
+        this.host.toast('Сценарий «AOG без ответа»: назначенный инженер молчит — через 60 с вызов перейдёт другому, диспетчер получит эскалацию.');
+        break;
+      }
+      case 'hellish':
+        this.stressActive = true;
+        this.triggerStressTest();
+        this.host.toast('ПОСТЕПЕННЫЙ СТРЕСС-ТЕСТ: Симулятор автоматически поддерживает задачи в очереди с реалистичными интервалами!');
+        break;
+      case 'peak':
+        this.triggerStressTest();
+        break;
+      case 'deficit': {
+        // Временная урезанная смена; базовая численность сохраняется
+        const base = { ...this.host.shiftCounts };
+        this.host.applyShiftConfig(3, 1, 0, 2);
+        this.host.shiftCounts = base;
+        this.deficitActive = true;
+        this.autoCall(pick('B', 0, 0), 'B1', 'AOG', 'ATA32');
+        this.autoCall(pick('D', 0, 1), 'B2', 'AOG', 'ATA34', 2000);
+        this.autoCall(pick('F', 1, 2), 'B1', 'URGENT', 'ATA72', 4500);
+        this.autoCall(far('C', 0, 3), 'B2', 'URGENT', 'ATA24', 7000);
+        this.host.toast('Сценарий «Кадровый дефицит»: 4 инженера на волну вызовов.');
+        break;
+      }
+      case 'series':
+        this.autoCall(pick('B', 0, 0), 'B1', 'ROUTINE', 'ATA72');
+        this.autoCall(pick('B', 5, 1), 'B1', 'ROUTINE', 'ATA32', 3000);
+        this.autoCall(pick('C', 0, 2), 'B2', 'ROUTINE', 'ATA24', 6000);
+        this.autoCall(pick('C', 6, 3), 'B2', 'ROUTINE', 'ATA34', 9000);
+        this.host.toast('Сценарий «Серия вызовов»: 4 плановых вызова с реалистичным интервалом.');
+        break;
+      case 'aog':
+        this.autoCall(pick('C', 4, 0), 'B2', 'ROUTINE', 'ATA34');
+        this.autoCall(pick('D', 0, 1), 'B1', 'AOG', 'ATA72', 3500);
+        this.autoCall(pick('F', 0, 2), 'A', 'AOG', 'ATA49', 7000);
+        this.host.toast('Сценарий «AOG»: рутинный вызов + срочные AOG сверху.');
+        break;
+      case 'remote':
+        this.autoCall(far('B', 0, this.host.activeStands.length - 1), 'B1', 'URGENT', 'ATA32');
+        this.autoCall(far('F', 0, this.host.activeStands.length - 2), 'B2', 'URGENT', 'ATA24', 3000);
+        this.autoCall(far('D', 0, this.host.activeStands.length - 3), 'B1', 'ROUTINE', 'ATA32', 6000);
+        this.host.toast('Сценарий «Удалённые стоянки»: вызовы в дальние зоны.');
+        break;
+      case 'aogDefect':
+        this.autoCall(pick('D', 0, 0), 'B1', 'AOG', 'ATA32');
+        this.host.toast('Сценарий «AOG-дефект»: утечка гидравлики → квалификация B1.');
+        break;
+      case 'night': {
+        // За 5 минут до ночи: вызов уходит днём и дорабатывается ночью — виден переход тарифа
+        this.host.setTimeOfDay(21 + 55 / 60);
+        this.autoCall(pick('C', 2, 2), 'B1', 'URGENT', 'ATA32', 1800);
+        this.autoCall(pick('D', 2, 4), 'B2', 'URGENT', 'ATA34', 1200);
+        this.host.toast('Сценарий «Наступление ночи»: на часах 21:55. В 22:00 ночь включится сама: скорости ниже, работы дольше, оплата ×1.2.', 7000);
+        break;
+      }
+      case 'snow':
+        this.host.applyWeather('BLIZZARD');
+        this.scenarioWeather = true;
+        this.autoCall(pick('C', 0, 0), 'B2', 'URGENT', 'ATA24');
+        this.autoCall(pick('E', 1, 1), 'B1', 'URGENT', 'ATA32', 3000);
+        this.host.toast('Сценарий «Снегопад»: скорость пешком 3.5 км/ч, авто 12 км/ч. ETA вызовов выросли.');
+        break;
+      case 'slaBreach':
+        this.autoCall(far('F', 0, this.host.activeStands.length - 1), 'B2', 'AOG', 'ATA24');
+        this.host.toast('CRITICAL_SLA_ALERT: вызов на удаленную стоянку, превышение SLA!');
+        break;
+      case 'reset':
+        this.deficitActive = false;
+        this.host.resetShiftToOptimal(true);
+        this.host.applyWeather('CLEAR');
+        break;
+      default:
+        break;
+    }
+    this.host.touch();
+  }
+}

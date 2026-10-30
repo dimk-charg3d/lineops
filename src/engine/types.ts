@@ -1,0 +1,158 @@
+/** Типы ядра смены: команды, события, состояние для интерфейса, снимок для сохранения, параметры */
+import {
+  Worker, OtoTask, TaskPriority, DispatchStat, WeatherMode, DayPart,
+  AirportElement, AirportConnection, AirfieldMode, CrewNotification, PartPlan, PriorityActor
+} from '../types/index';
+import type { getWeatherSpeeds } from '../services/dijkstra';
+import type { VehicleParking } from '../services/vehiclePool';
+import type { Courier } from '../services/partsLogistics';
+
+export interface ShiftCounts { b1: number; b2: number; catA: number; vehicles: number; /** Шаттлы ЗИП */ couriers?: number }
+export interface RoiMetrics { completedCount: number; systemEtaSumMinutes: number; intuitiveEtaSumMinutes: number }
+
+/** Команды смены: всё, что может изменить состояние, проходит через dispatch */
+export type EngineCommand =
+  /** auto — вызов сценария: без сообщения диспетчеру и без снятия паузы */
+  | { type: 'CREATE_CALL'; task: OtoTask; auto?: boolean }
+  /** reason — почему отменяют: видят инженер на телефоне, журнал ТО и диаграмма Ганта */
+  | { type: 'CANCEL_CALL'; taskId: string; reason?: string }
+  | { type: 'PROMOTE_AOG'; taskId: string }
+  /**
+   * Смена приоритета вызова в обе стороны: диспетчер задаёт любой, инженер —
+   * AOG или возврат к прежнему. by и workerId проставляет сервер по роли, а не клиент
+   */
+  | { type: 'SET_PRIORITY'; taskId: string; priority: TaskPriority; by?: PriorityActor; workerId?: string }
+  | { type: 'RESPOND'; notificationId: string; accept: boolean }
+  /** Инженер уже подтвердил вызов, но не может продолжить: его место занимает ближайший подходящий */
+  | { type: 'WITHDRAW'; notificationId: string; reason?: string }
+  | { type: 'UNASSIGN'; taskId: string; workerId: string; reason: string }
+  | { type: 'MANUAL_ASSIGN'; taskId: string; workerId: string }
+  | { type: 'UPDATE_WORKER'; workerId: string; updates: Partial<Worker> }
+  /** Диспетчер перетащил свободного сотрудника: он идёт оттуда на базу, оставаясь доступным для вызовов */
+  | { type: 'MOVE_WORKER'; workerId: string; x: number; y: number }
+  | { type: 'CONFIGURE_SHIFT'; b1: number; b2: number; catA: number; vehicles: number; couriers?: number }
+  | { type: 'RUN_SCENARIO'; scenarioId: string }
+  /** source — откуда погода: «METAR UUEE 141930Z …»; без него — выбрана вручную */
+  | { type: 'SET_WEATHER'; mode: WeatherMode; source?: string }
+  | { type: 'SET_SPEED'; speed: number }
+  | { type: 'SET_PAUSED'; paused: boolean }
+  | { type: 'SET_MANUAL_ACK'; workerIds: string[] }
+  | { type: 'SET_AIRFIELD'; mode: AirfieldMode; customElements: AirportElement[]; customConnections: AirportConnection[] };
+
+export type EngineCommandType = EngineCommand['type'];
+
+/** События наружу: сообщения диспетчеру, решения назначения и тревоги для журнала */
+export type EngineEvent =
+  | { type: 'toast'; message: string; durationMs: number }
+  | { type: 'decision'; simSec: number; stat: DispatchStat; task: OtoTask }
+  | { type: 'alert'; kind: 'AOG_NO_REPLY'; simSec: number; taskId: string; workerId: string; workerName: string; standLabel: string }
+  | { type: 'alert'; kind: 'PRIORITY_CHANGED'; simSec: number; taskId: string; standLabel: string; from: TaskPriority; to: TaskPriority; by: PriorityActor; workerName?: string }
+  | { type: 'logistics'; simSec: number; taskId: string; plan: PartPlan };
+
+/** Всё, что показывает интерфейс */
+export interface EngineState {
+  simClockSec: number;
+  simSpeed: number;
+  isPaused: boolean;
+  weatherMode: WeatherMode;
+  /** День или ночь по часам смены: наступает сам в 22:00 и 06:00 */
+  dayPart: DayPart;
+  /** Час суток, с которого стартовала смена (часы симуляции = 0) */
+  shiftStartHour: number;
+  airfieldMode: AirfieldMode;
+  workers: Worker[];
+  tasks: OtoTask[];
+  archivedTasks: OtoTask[];
+  allHistoricalTasks: OtoTask[];
+  notifications: CrewNotification[];
+  dispatchStats: DispatchStat[];
+  roiMetrics: RoiMetrics;
+  activeScenarioName: string;
+  isStressTestActive: boolean;
+  manualAckWorkerIds: string[];
+  shiftCounts: ShiftCounts;
+  /** Пул машин на автопарках: нужен клиенту, чтобы предпросмотр совпадал с решением */
+  vehiclePool: VehicleParking[];
+  /** Действующие скорости (погода) — по той же причине */
+  weatherSpeeds: ReturnType<typeof getWeatherSpeeds>;
+  /** Схема своего полигона: диспетчерская на сервере видит ту же карту */
+  customElements: AirportElement[];
+  customConnections: AirportConnection[];
+  /** Шаттлы ЗИП: везут детали со склада к бортам */
+  couriers: Courier[];
+}
+
+export interface AirfieldSnapshot {
+  workers: Worker[];
+  tasks: OtoTask[];
+  allHistoricalTasks: OtoTask[];
+  stats: DispatchStat[];
+  roiMetrics: RoiMetrics;
+  simClockSec: number;
+  scenarioName: string;
+}
+
+/** Полный снимок для сохранения и восстановления (в том числе глобальных частей) */
+export interface EngineSnapshot {
+  v: 1;
+  state: EngineState;
+  customElements: AirportElement[];
+  customConnections: AirportConnection[];
+  lastSeenTasks: OtoTask[];
+  lastStressSpawnSimSec: number;
+  standCooldowns: [string, number][];
+  deficitActive: boolean;
+  scenarioWeather: boolean;
+  scheduled: { atSimSec: number; command: EngineCommand }[];
+  modeSnapshots: { SVO?: AirfieldSnapshot; CUSTOM?: AirfieldSnapshot };
+  weatherSpeeds: ReturnType<typeof getWeatherSpeeds>;
+  vehiclePool: VehicleParking[];
+  scenarioSilent?: string[];
+  demo?: DemoState | null;
+}
+
+export interface EngineOptions {
+  airfieldMode?: AirfieldMode;
+  customElements?: AirportElement[];
+  customConnections?: AirportConnection[];
+  shiftCounts?: ShiftCounts;
+  simSpeed?: number;
+  /** Час суток старта смены (по умолчанию 08:00); дальше день и ночь сменяются сами */
+  shiftStartHour?: number;
+  /** Часы реального времени (мс) — для отметок времени и ID; подменяются в тестах */
+  now?: () => number;
+  /** Источник случайности для сценариев и ID; подменяется в тестах */
+  rand?: () => number;
+}
+
+export const ZERO_ROI: RoiMetrics = { completedCount: 0, systemEtaSumMinutes: 0, intuitiveEtaSumMinutes: 0 };
+
+/** Шаг сценария «Показ с телефоном» */
+export interface DemoState {
+  stage: 'WAIT_PHONE' | 'CALL' | 'PAUSE_AOG' | 'AOG' | 'PAUSE_CANCEL' | 'CANCEL';
+  /** С какого момента модели шаг идёт (у паузы — когда она кончается) */
+  since: number;
+  workerId?: string;
+  taskId?: string;
+}
+
+export const SCENARIO_NAMES: Record<string, string> = {
+  phoneDemo: 'Показ с телефоном',
+  stop: 'Базовый режим',
+  standard: 'Обычный вызов',
+  night: 'Наступление ночи',
+  faultSpecialVehicle: 'Спецтехника по неисправности',
+  part: 'Деталь со склада',
+  shuttles: 'Шаттлов меньше, чем заявок',
+  aogSilent: 'AOG без ответа',
+  series: 'Серия вызовов',
+  peak: 'Час пик (10 бортов)',
+  hellish: 'Экстремальная нагрузка',
+  aog: 'Перехват AOG',
+  deficit: 'Кадровый дефицит',
+  snow: 'Снегопад',
+  remote: 'Удалённые стоянки',
+  slaBreach: 'Превышение SLA',
+  aogDefect: 'AOG-дефект',
+  reset: 'Базовый режим'
+};
