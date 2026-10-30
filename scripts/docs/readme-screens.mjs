@@ -17,7 +17,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const req = createRequire(join(root, 'server/package.json'));
 const { chromium } = req(process.env.PLAYWRIGHT || 'playwright');
 const BASE = process.env.BASE || 'http://localhost:5179';
-const OUT = join(root, 'docs/img');
+const OUT = process.env.OUT_DIR || join(root, 'docs/img');
 mkdirSync(OUT, { recursive: true });
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
@@ -60,7 +60,7 @@ async function shot(page, name, clip) {
   await page.mouse.move(0, 0);
   await page.waitForTimeout(400);
   await page.screenshot({ path: join(OUT, `screen_${name}.png`), clip });
-  console.log(`docs/img/screen_${name}.png`);
+  console.log(join(OUT, `screen_${name}.png`));
 }
 
 const SHOTS = {

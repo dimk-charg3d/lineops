@@ -4,7 +4,7 @@ import {
   findDijkstraShortestPath, getWaypointsForNodePath
 } from '../dijkstra';
 import { SVO_NODES, SVO_EDGES, SVO_FACILITIES, SVO_STAND_GROUPS, SVO_RUNWAY_MID_Y } from '../../constants/index';
-import { laneOffsetPct } from '../../hooks/useCanvasEngine';
+import { laneOffsetPct } from '../../canvas/workerLayout';
 
 // вершины графа: узлы перрона и объекты (базы, автопарки), как в дорожном графе ядра
 const node = (id: string) => (SVO_NODES.find(n => n.id === id) ?? SVO_FACILITIES.find(f => f.id === id))!;
