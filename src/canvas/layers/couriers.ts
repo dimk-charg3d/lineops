@@ -40,7 +40,7 @@ export function drawCouriers(f: Frame, couriers: Courier[]) {
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = busy ? '#1f0a24' : C.parts;
-    ctx.font = 'bold 8px "OpenGost Type A", sans-serif';
+    ctx.font = 'bold 8px "Montserrat Alternates", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('ЗИП', 0, 0.5);
