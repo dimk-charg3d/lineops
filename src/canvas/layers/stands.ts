@@ -136,7 +136,7 @@ export function drawMarkedStands(f: Frame, pass: 'ground' | 'labels', o: { stand
       ctx.textBaseline = 'middle';
       if (important) {
         const fs = 10.5 / zs;
-        ctx.font = `700 ${fs}px "OpenGost Type A", monospace`;
+        ctx.font = `700 ${fs}px "Montserrat Alternates", sans-serif`;
         const tw = ctx.measureText(s.label).width;
         const bg = stateColor ?? (isSelected ? T.selected : T.badgeBg);
         ctx.fillStyle = bg;
@@ -152,7 +152,7 @@ export function drawMarkedStands(f: Frame, pass: 'ground' | 'labels', o: { stand
         const box = { x: lx - s.label.length * 1.35 - 0.6, y: ly - 2.4, w: s.label.length * 2.7 + 1.2, h: 4.8 };
         if (!taken.some(r => rectsOverlap(r, box))) {
           taken.push(box);
-          ctx.font = '700 4.2px "OpenGost Type A", monospace';
+          ctx.font = '700 4.2px "Montserrat Alternates", sans-serif';
           haloText(ctx, s.label, lx, ly, T.standNum, T.halo, 1.6);
         }
       }
@@ -224,17 +224,17 @@ export function drawSchematicStands(f: Frame, o: { tasks: OtoTask[]; selectedSta
     const compact = s.k < 0.55;
     let fs = 14 * s.k;
     const minFs = 9 * s.k;
-    ctx.font = `700 ${fs}px "OpenGost Type A", monospace`;
+    ctx.font = `700 ${fs}px "Montserrat Alternates", sans-serif`;
     while (fs > minFs && ctx.measureText(s.label).width > r.w - 6 * s.k) {
       fs -= 1 * s.k;
-      ctx.font = `700 ${fs}px "OpenGost Type A", monospace`;
+      ctx.font = `700 ${fs}px "Montserrat Alternates", sans-serif`;
     }
     ctx.fillStyle = stateColor ?? T.standText;
     // Номер мельче 4.5 пикселей не прочесть: на общем виде остаются одни плашки, цифры появляются при приближении
     const readable = fs * zs >= 4.5;
     if (readable) ctx.fillText(s.label, s.x, compact ? s.y : s.y - 5 * s.k);
     if (!compact && readable) {
-      ctx.font = `600 ${8.5 * s.k}px "OpenGost Type A", sans-serif`;
+      ctx.font = `600 ${8.5 * s.k}px "Montserrat Alternates", sans-serif`;
       ctx.fillStyle = T.standSub;
       ctx.fillText(shortAircraft(s.aircraftType), s.x, s.y + 9 * s.k);
     }

@@ -2,9 +2,7 @@
  * Шрифты LineOps — свои, без Google Fonts: работают в APK и офлайн-версии без сети
  * и не отдают сторонним сервисам адрес закрытого стенда.
  *
- *   Montserrat Alternates — интерфейс (OFL, @fontsource);
- *   OpenGost Type A       — «авионика»: числа, время, коды стоянок и бортов, подписи на карте
- *                           (ГОСТ 2.304-81, OFL, codeberg.org/nadevko/opengostfonts — см. assets/fonts/OpenGost-OFL.txt);
+ *   Montserrat Alternates — весь интерфейс, числа и подписи карты (OFL, @fontsource);
  *   Unbounded 600         — только название LineOps (OFL, @fontsource).
  */
 @import '@fontsource/montserrat-alternates/cyrillic-400.css';
@@ -18,14 +16,3 @@
 @import '@fontsource/montserrat-alternates/cyrillic-800.css';
 @import '@fontsource/montserrat-alternates/latin-800.css';
 @import '@fontsource/unbounded/latin-600.css';
-
-/* Одно начертание: полужирное браузер дорисовывает сам. Знаки ГОСТ мельче при том же кегле —
-   size-adjust выравнивает их с текстом интерфейса */
-@font-face {
-  font-family: 'OpenGost Type A';
-  src: url('./assets/fonts/OpenGostTypeA-Regular.woff2') format('woff2');
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-  size-adjust: 128%;
-}

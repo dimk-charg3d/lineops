@@ -34,7 +34,7 @@ export default {
         }
       },
       fontFamily: {
-        mono: ['OpenGost Type A', 'ui-monospace', 'monospace'],
+        mono: ['Montserrat Alternates', 'system-ui', 'sans-serif'],
         sans: ['Montserrat Alternates', 'system-ui', 'sans-serif']
       }
     },

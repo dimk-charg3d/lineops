@@ -140,10 +140,10 @@ export function useCanvasEngine({
   const trafficRef = useRef<TrafficState>(null);
   /** Готовый неподвижный фон карты и для какого вида он нарисован (см. drawStaticLayer) */
   const staticLayerRef = useRef<{ canvas: HTMLCanvasElement; key: string; scene: MapScene; rects: Rect[]; pan: { x: number; y: number }; zs: number } | null>(null);
-  // Подписи карты набраны ГОСТ-шрифтом: пока он грузится, фон рисуется запасным, после загрузки — заново
+  // Подписи карты набраны шрифтом интерфейса: пока он грузится, фон рисуется запасным, после загрузки — заново
   const fontEpochRef = useRef(0);
   useEffect(() => {
-    void document.fonts?.load('700 10px "OpenGost Type A"').then(() => { fontEpochRef.current++; }).catch(() => { /* остаётся запасной */ });
+    void document.fonts?.load('700 10px "Montserrat Alternates"').then(() => { fontEpochRef.current++; }).catch(() => { /* остаётся запасной */ });
   }, []);
   /** Последний вид карты и когда он менялся: слой перерисовывается, когда вид успокоился */
   const viewRef = useRef({ zs: 0, x: 0, y: 0, at: 0 });

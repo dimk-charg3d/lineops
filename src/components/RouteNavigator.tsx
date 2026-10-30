@@ -245,7 +245,7 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({ waypoints, posit
             {standsNear.map(st => (
               <g key={st.id} transform={`translate(${st.x * M_PER_UNIT} ${st.y * M_PER_UNIT})`}>
                 <g style={{ transform: 'rotate(var(--nav-rot, 0deg)) scale(var(--nav-k, 1))' }}>
-                  <text textAnchor="middle" dominantBaseline="central" fontSize="9" fontWeight="600" fill="var(--text-3)" fontFamily="'OpenGost Type A', ui-monospace, monospace" style={{ paintOrder: 'stroke' }} stroke="var(--surface-3)" strokeWidth="3">
+                  <text textAnchor="middle" dominantBaseline="central" fontSize="9" fontWeight="600" fill="var(--text-3)" fontFamily="'Montserrat Alternates', system-ui, sans-serif" style={{ paintOrder: 'stroke' }} stroke="var(--surface-3)" strokeWidth="3">
                     {st.label}
                   </text>
                 </g>
