@@ -10,7 +10,7 @@ export function ControlTab({ m }: { m: AnalyticsModel }) {
       /* TAB 5: CONTROL TESTS (реальное ядро, фиксированный seed)           */
       /* ================================================================= */
       <div className="space-y-4">
-        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 bg-slate-900/40 p-3 rounded-2xl border border-slate-800">
+        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 py-3 border-t border-[color:var(--border)]">
           <div className="text-xs text-gray-300 space-y-1">
             <div className="font-bold text-slate-900 dark:text-white">Контрольные сценарии задания на графе SVO</div>
             <div className="text-gray-500">
@@ -20,7 +20,7 @@ export function ControlTab({ m }: { m: AnalyticsModel }) {
           </div>
           <button
             onClick={onRunControlTests}
-            className="flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-lime-500 to-emerald-600 text-white rounded-xl text-xs font-bold shadow-md cursor-pointer shrink-0"
+            className="ui-btn ui-btn-primary flex items-center gap-1.5 cursor-pointer shrink-0"
           >
             <Play className="w-3.5 h-3.5 fill-white" />
             <span>Запустить контрольные тесты</span>
@@ -29,33 +29,33 @@ export function ControlTab({ m }: { m: AnalyticsModel }) {
 
         {controlReport && (
           <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-xs">
-            <div className="p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10">
+            <div className="py-3 border-t border-[color:var(--border)]">
               <div className="text-gray-400 uppercase font-bold text-[10px]">Сценариев пройдено</div>
-              <div className="text-xl font-black text-emerald-400">{controlReport.scenarios.filter(sc => sc.pass).length} / {controlReport.scenarios.length}</div>
+              <div className="text-xl font-semibold num">{controlReport.scenarios.filter(sc => sc.pass).length} / {controlReport.scenarios.length}</div>
             </div>
-            <div className="p-3 rounded-xl border border-sky-500/30 bg-sky-500/10">
+            <div className="py-3 border-t border-[color:var(--border)]">
               <div className="text-gray-400 uppercase font-bold text-[10px]">Быстрейший доступный</div>
-              <div className="text-xl font-black text-sky-400">{controlReport.comparison.auditPassPct}%</div>
+              <div className="text-xl font-semibold num">{controlReport.comparison.auditPassPct}%</div>
             </div>
-            <div className="p-3 rounded-xl border border-amber-500/30 bg-amber-500/10">
+            <div className="py-3 border-t border-[color:var(--border)]">
               <div className="text-gray-400 uppercase font-bold text-[10px]">ETA: интуитивно → LineOps</div>
-              <div className="text-xl font-black text-amber-400">{controlReport.comparison.intuitiveAvgEta} → {controlReport.comparison.systemAvgEta} мин</div>
+              <div className="text-xl font-semibold num">{controlReport.comparison.intuitiveAvgEta} → {controlReport.comparison.systemAvgEta} мин</div>
             </div>
-            <div className="p-3 rounded-xl border border-purple-500/30 bg-purple-500/10">
+            <div className="py-3 border-t border-[color:var(--border)]">
               <div className="text-gray-400 uppercase font-bold text-[10px]">Макс. время расчета</div>
-              <div className="text-xl font-black text-purple-400">{maxPlanMs} мс</div>
+              <div className="text-xl font-semibold num">{maxPlanMs} мс</div>
             </div>
             {controlReport.admissibility.sample > 0 && (
-              <div className="p-3 rounded-xl border border-rose-500/30 bg-rose-500/10" title="Выборы «интуитивного» диспетчера без допуска на тип ВС или с просроченной отметкой">
+              <div className="py-3 border-t border-[color:var(--border)]" title="Выборы «интуитивного» диспетчера без допуска на тип ВС или с просроченной отметкой">
                 <div className="text-gray-400 uppercase font-bold text-[10px]">Недопустимых выборов</div>
-                <div className="text-xl font-black text-rose-400">{controlReport.admissibility.intuitiveInadmissible} из {controlReport.admissibility.sample} → 0</div>
+                <div className="text-xl font-semibold num">{controlReport.admissibility.intuitiveInadmissible} из {controlReport.admissibility.sample} → 0</div>
               </div>
             )}
           </div>
         )}
 
         {controlReport?.scenarios.map((sc, i) => (
-          <div key={sc.id} className={`p-4 rounded-2xl border space-y-2 ${sc.pass ? 'border-emerald-500/30 bg-emerald-500/5' : 'border-rose-500/40 bg-rose-500/10'}`}>
+          <div key={sc.id} className="py-3 space-y-2 border-t border-[color:var(--border)]" style={sc.pass ? undefined : { boxShadow: 'inset 2px 0 0 var(--danger)', paddingLeft: 10 }}>
             <div className="flex items-center justify-between gap-2">
               <div className="font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
                 {sc.pass ? <CheckCircle2 className="w-4 h-4 text-emerald-400" /> : <XCircle className="w-4 h-4 text-rose-400" />}

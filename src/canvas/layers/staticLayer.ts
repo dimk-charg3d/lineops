@@ -95,7 +95,7 @@ export function drawStaticLayer(
     }
     // Обозначения торцов: «06L» у начала, «24R» у конца
     const ends = rw.name.match(/(\d{2}[LRC]?)\s*\/\s*(\d{2}[LRC]?)/);
-    ctx.font = '700 9px "JetBrains Mono", monospace';
+    ctx.font = '700 9px "OpenGost Type A", monospace';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = T.runwayText;
     if (ends) {
@@ -178,7 +178,7 @@ export function drawStaticLayer(
     ctx.translate((r.a.x + r.b.x) / 2, (r.a.y + r.b.y) / 2);
     ctx.rotate(ang);
     const tf = ks(9, 11);
-    ctx.font = `600 ${tf}px "Golos Text", sans-serif`;
+    ctx.font = `600 ${tf}px "OpenGost Type A", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     haloText(ctx, isCustomMode ? 'тоннель' : 'тоннель МТК', 0, -tf * 1.1, T.terminalText, T.halo, (3 * tf) / 9);
@@ -188,7 +188,7 @@ export function drawStaticLayer(
   // --- Подписи терминалов ---
   ctx.save();
   const tfs = ks(12, 14);
-  ctx.font = `600 ${tfs}px "Golos Text", sans-serif`;
+  ctx.font = `600 ${tfs}px "OpenGost Type A", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   const terminalLabelRects: Rect[] = [];

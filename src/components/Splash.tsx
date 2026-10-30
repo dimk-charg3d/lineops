@@ -36,7 +36,7 @@ const REPLAY_KEY = 'lineops.splash.replay';
 const SHOW_STORY = false;
 
 const WORD = 'LineOps';
-const FAMILY = "'Unbounded', 'Golos Text', system-ui, sans-serif";
+const FAMILY = "'Unbounded', 'Montserrat Alternates', system-ui, sans-serif";
 
 // Расписание, мс
 const T = {
@@ -453,7 +453,7 @@ export const Splash: React.FC<{ onDone: () => void }> = ({ onDone }) => {
                     {ticks.map((d, i) => <path key={i} ref={el => { tickRefs.current[i] = el; }} d={d} pathLength={1} strokeDasharray="1" />)}
                   </g>
                   <path ref={ruleRef} d={`M${lay.x0} ${ruleY}H${lay.x0 + lay.total}M${lay.x0} ${ruleY - 8}V${ruleY + 8}M${lay.x0 + lay.total} ${ruleY - 8}V${ruleY + 8}`} fill="none" stroke="#22324d" strokeWidth="2.2" pathLength={1} strokeDasharray="1" strokeLinecap="round" />
-                  <text ref={tagRef} x={lay.st.W / 2} y={ruleY + (lay.st.portrait ? 50 : 64)} textAnchor="middle" fontFamily="'Golos Text', system-ui, sans-serif" fontSize={lay.st.portrait ? 24 : 28} fill="#8da0bf" letterSpacing=".6" opacity={0}>
+                  <text ref={tagRef} x={lay.st.W / 2} y={ruleY + (lay.st.portrait ? 50 : 64)} textAnchor="middle" fontFamily="'Montserrat Alternates', system-ui, sans-serif" fontSize={lay.st.portrait ? 24 : 28} fill="#8da0bf" letterSpacing=".6" opacity={0}>
                     Диспетчеризация оперативного ТО на перроне
                   </text>
                 </g>

@@ -140,6 +140,11 @@ export function useCanvasEngine({
   const trafficRef = useRef<TrafficState>(null);
   /** Готовый неподвижный фон карты и для какого вида он нарисован (см. drawStaticLayer) */
   const staticLayerRef = useRef<{ canvas: HTMLCanvasElement; key: string; scene: MapScene; rects: Rect[]; pan: { x: number; y: number }; zs: number } | null>(null);
+  // Подписи карты набраны ГОСТ-шрифтом: пока он грузится, фон рисуется запасным, после загрузки — заново
+  const fontEpochRef = useRef(0);
+  useEffect(() => {
+    void document.fonts?.load('700 10px "OpenGost Type A"').then(() => { fontEpochRef.current++; }).catch(() => { /* остаётся запасной */ });
+  }, []);
   /** Последний вид карты и когда он менялся: слой перерисовывается, когда вид успокоился */
   const viewRef = useRef({ zs: 0, x: 0, y: 0, at: 0 });
   const seenTaskIdsRef = useRef<Set<string> | null>(null);
@@ -244,7 +249,7 @@ export function useCanvasEngine({
     // Слой шире экрана на STATIC_PAD с каждой стороны. При перетаскивании он только сдвигается;
     // пока карту крутят колесом, готовая картинка растягивается, а начисто слой перерисовывается
     // один раз, когда вид успокоился (растеризация фона — самая дорогая часть кадра)
-    const layerKey = `${targetW}x${targetH}|${dpr}|${theme}`;
+    const layerKey = `${targetW}x${targetH}|${dpr}|${theme}|${fontEpochRef.current}`;
     const view0 = viewRef.current;
     if (view0.zs !== zs || view0.x !== panOffset.x || view0.y !== panOffset.y) viewRef.current = { zs, x: panOffset.x, y: panOffset.y, at: now };
     const settled = now - viewRef.current.at > 140;

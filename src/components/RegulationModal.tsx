@@ -185,7 +185,7 @@ export const RegulationModal: React.FC<RegulationModalProps> = ({ isOpen, onClos
           })}
         </div>
 
-        <div className="ui-card p-3.5 space-y-4 overflow-y-auto" style={{ minHeight: 0 }} role="tabpanel">
+        <div className="space-y-4 overflow-y-auto pr-1" style={{ minHeight: 0 }} role="tabpanel">
           <div className="text-[12.5px]" style={{ color: 'var(--text-3)' }}>{groupInfo.hint}</div>
           {params.map((p, i) => (
             <div key={p.key} className={i > 0 ? 'border-t pt-3.5' : ''} style={{ borderColor: 'var(--border)' }}>

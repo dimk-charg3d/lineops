@@ -21,17 +21,13 @@ export function AnalogsTab({ m }: { m: AnalyticsModel }) {
                 <button
                   key={analog.id}
                   onClick={() => setSelectedAnalogId(analog.id)}
-                  className={`p-3 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between space-y-2 ${
-                    isSelected
-                      ? 'bg-sky-500/15 border-sky-500 ring-2 ring-sky-500/40 shadow-lg text-white'
-                      : 'bg-slate-100/60 dark:bg-[#101724] border-slate-300 dark:border-[#1e2a3a] text-gray-400 hover:border-sky-500/50'
-                  }`}
+                  className={`ui-btn ${isSelected ? 'ui-btn-active' : ''} !h-auto py-2 text-left flex flex-col items-stretch justify-between space-y-2`}
                 >
                   <div className="flex items-center space-x-2 font-bold text-xs text-slate-900 dark:text-white truncate">
                     {analog.icon}
                     <span className="truncate">{analog.shortTitle}</span>
                   </div>
-                  <div className="text-[10px] font-bold pt-1 border-t border-slate-200 dark:border-[#1a2433] text-sky-400">
+                  <div className="text-[10px] font-bold pt-1 border-t border-slate-200 dark:border-[#1a2433] text-[color:var(--text-2)]">
                     Сравнительный профиль
                   </div>
                 </button>
@@ -40,13 +36,13 @@ export function AnalogsTab({ m }: { m: AnalyticsModel }) {
           </div>
         </div>
 
-        <div className="p-4 rounded-2xl border bg-slate-100/70 dark:bg-[#101724] border-slate-300 dark:border-[#1e2a3a] space-y-3">
+        <div className="py-3 dark:border-[#1e2a3a] space-y-3 border-t border-[color:var(--border)]">
           <div className="flex items-center justify-between border-b pb-2 border-slate-200 dark:border-[#1e2a3a]">
             <div className="flex items-center space-x-2 font-extrabold text-base text-slate-900 dark:text-white">
               {selectedAnalog.icon}
               <span>{selectedAnalog.title}</span>
             </div>
-            <span className="px-2.5 py-1 rounded-lg text-xs font-extrabold bg-sky-500/20 text-sky-400 border border-sky-500/30">
+            <span className="ui-tag ui-tag-accent">
               Сопоставление возможностей
             </span>
           </div>
@@ -55,11 +51,11 @@ export function AnalogsTab({ m }: { m: AnalyticsModel }) {
             {selectedAnalog.description}
           </p>
           <div className="text-[11px] text-gray-500 border-t border-slate-200 dark:border-[#1e2a3a] pt-2">
-            Источник / способ проверки: <span className="text-sky-400">{selectedAnalog.source}</span>
+            Источник / способ проверки: <span className="text-[color:var(--text-2)]">{selectedAnalog.source}</span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
-            <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-1">
+            <div className="py-3 space-y-1 border-t border-[color:var(--border)]">
               <span className="font-bold text-xs text-emerald-400 uppercase"> Преимущества:</span>
               <ul className="text-xs text-slate-700 dark:text-gray-300 space-y-1 list-disc pl-4 font-medium">
                 {selectedAnalog.pros.map((pro, i) => (
@@ -68,8 +64,8 @@ export function AnalogsTab({ m }: { m: AnalyticsModel }) {
               </ul>
             </div>
 
-            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-1">
-              <span className="font-bold text-xs text-amber-400 uppercase"> Особенности и ограничения:</span>
+            <div className="py-3 space-y-1 border-t border-[color:var(--border)]">
+              <span className="font-bold text-xs text-[color:var(--text-2)] uppercase"> Особенности и ограничения:</span>
               <ul className="text-xs text-slate-700 dark:text-gray-300 space-y-1 list-disc pl-4 font-medium">
                 {selectedAnalog.cons.map((con, i) => (
                   <li key={i}>{con}</li>
@@ -79,10 +75,10 @@ export function AnalogsTab({ m }: { m: AnalyticsModel }) {
           </div>
         </div>
 
-        <div className="p-4 rounded-2xl border bg-slate-100/50 dark:bg-[#101724]/50 border-slate-300 dark:border-[#1e2a3a] space-y-3">
+        <div className="py-3 dark:border-[#1e2a3a] space-y-3 border-t border-[color:var(--border)]">
           <div className="flex justify-between items-center text-xs font-bold uppercase text-gray-400">
             <span>Матрица возможностей аналогов</span>
-            <span className="text-sky-400">Без неподтверждённых KPI</span>
+            <span className="text-[color:var(--text-2)]">Без неподтверждённых KPI</span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-4 gap-2 text-[11px]">
@@ -110,7 +106,7 @@ export function AnalogsTab({ m }: { m: AnalyticsModel }) {
                 ['workload', 'Загрузка'],
                 ['sla', 'SLA 15 минут']
               ] as const).map(([key, label]) => (
-                <tr key={key} className="border-t border-slate-200 dark:border-[#1b2635]"><td className="py-1.5 pr-3 text-gray-400">{label}</td>{ANALOGS.map(analog => { const status = analog.features[key]; return <td key={analog.id} className={`py-1.5 pr-2 font-bold ${status === 'YES' ? 'text-emerald-400' : status === 'PARTIAL' ? 'text-amber-400' : status === 'NO' ? 'text-rose-400' : 'text-gray-500'}`}>{status === 'YES' ? 'Да' : status === 'PARTIAL' ? 'Частично' : status === 'NO' ? 'Нет' : 'Не подтверждено'}</td>; })}</tr>
+                <tr key={key} className="border-t border-slate-200 dark:border-[#1b2635]"><td className="py-1.5 pr-3 text-gray-400">{label}</td>{ANALOGS.map(analog => { const status = analog.features[key]; return <td key={analog.id} className={`py-1.5 pr-2 font-bold ${status === 'YES' ? 'text-emerald-400' : status === 'PARTIAL' ? 'text-[color:var(--text-2)]' : status === 'NO' ? 'text-rose-400' : 'text-gray-500'}`}>{status === 'YES' ? 'Да' : status === 'PARTIAL' ? 'Частично' : status === 'NO' ? 'Нет' : 'Не подтверждено'}</td>; })}</tr>
               ))}</tbody>
             </table>
           </div>

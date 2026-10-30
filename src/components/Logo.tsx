@@ -7,7 +7,7 @@
  * берут цвет текста темы: белые на тёмной, тёмные на светлой.
  *
  * Название набирается Unbounded 600; если шрифт не загрузился (нет сети),
- * его заменяет жирный Golos Text.
+ * его заменяет жирный Montserrat Alternates.
  * ============================================================================
  */
 import React, { useId } from 'react';
@@ -45,7 +45,7 @@ export const LogoMark: React.FC<MarkProps> = ({ height = 28, className, title })
   );
 };
 
-export const WORDMARK_FONT = "'Unbounded', 'Golos Text', system-ui, sans-serif";
+export const WORDMARK_FONT = "'Unbounded', 'Montserrat Alternates', system-ui, sans-serif";
 
 /** «Line» цветом текста, «Ops» синим */
 export const Wordmark: React.FC<{ size?: number; className?: string }> = ({ size = 20, className }) => (

@@ -33,7 +33,7 @@ await desk.goto(url + '?splash=0');
 await desk.waitForTimeout(3000);
 check((await desk.evaluate(() => document.body.innerText)).includes('Шереметьево'), 'диспетчерская открылась');
 const fonts = await desk.evaluate(async () => { await document.fonts.ready; return [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family); });
-check(fonts.includes('Golos Text') && fonts.includes('JetBrains Mono'), `шрифты встроены (${[...new Set(fonts)].join(', ')})`);
+check(fonts.includes('Montserrat Alternates') && fonts.includes('OpenGost Type A'), `шрифты встроены (${[...new Set(fonts)].join(', ')})`);
 
 await desk.getByText('Сценарии', { exact: true }).first().click();
 await desk.getByText('5. Перехват AOG').click();

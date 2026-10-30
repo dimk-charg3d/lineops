@@ -86,7 +86,7 @@ export function renderNewCall(m: PanelModel) {
           aria-label="Поиск по каталогу неисправностей"
         />
         {faultQuery.trim() ? (
-          <div className="space-y-1">
+          <div>
             {searchResults.length === 0 && (
               <div className="text-[12px] p-2" style={{ color: 'var(--text-3)' }}>Ничего не найдено — выберите «Другое» в разделе «Внеплановые осмотры и прочее».</div>
             )}
@@ -111,7 +111,7 @@ export function renderNewCall(m: PanelModel) {
                     {hasSelected && <span className="text-[12px] truncate max-w-[45%]" style={{ color: 'var(--accent-text)' }}>{selectedFault!.name}</span>}
                     <span className="num text-[12px] shrink-0" style={{ color: 'var(--text-3)' }}>{faults.length}</span>
                   </button>
-                  {isOpen && <div className="pl-2 space-y-1">{faults.map(f => renderFaultRow(m, f))}</div>}
+                  {isOpen && <div className="pl-2">{faults.map(f => renderFaultRow(m, f))}</div>}
                 </div>
               );
             })}
