@@ -23,13 +23,6 @@ interface RegulationModalProps {
   onApply: (next: Regulation) => void;
 }
 
-/** Готовые наборы: от значений по заданию, меняют только перечисленное */
-const PRESETS: { id: string; label: string; hint: string; values: Partial<Regulation> }[] = [
-  { id: 'DEFAULT', label: 'По заданию', hint: 'Норматив 15 минут, AOG первым, правила назначения по замерам.', values: {} },
-  { id: 'SLA', label: 'Строго норматив', hint: 'Сначала вызовы, которые успевают в норматив; AOG не снимает людей с работ.', values: { priorityMode: 'SLA_FIRST', cascade: false } },
-  { id: 'CALM', label: 'Без лишних перебросок', hint: 'Назначенный едет до конца, свободных не переставляют: меньше дёрганий людей.', values: { reassign: false, reposition: false } }
-];
-
 const fmt = (v: number) => String(v).replace('.', ',');
 
 const NumberField: React.FC<{ p: NumberParam; value: number; disabled: boolean; onChange: (v: number) => void }> = ({ p, value, disabled, onChange }) => {
@@ -170,15 +163,6 @@ export const RegulationModal: React.FC<RegulationModalProps> = ({ isOpen, onClos
             <p className="text-[13px] mt-0.5" style={{ color: 'var(--text-3)' }}>Действуют для новых вызовов и следующего подбора. Идущие работы не пересчитываются.</p>
           </div>
           <button type="button" className="ui-btn ui-btn-icon" onClick={onClose} aria-label="Закрыть"><X className="w-4 h-4" /></button>
-        </div>
-
-        <div className="flex flex-wrap gap-1.5" aria-label="Готовые наборы">
-          {PRESETS.map(pr => (
-            <button key={pr.id} type="button" className="ui-btn" style={{ height: 30 }} title={pr.hint}
-              onClick={() => setDraft(normalizeRegulation({ ...DEFAULT_REGULATION, ...pr.values }))}>
-              {pr.label}
-            </button>
-          ))}
         </div>
 
         <div className="grid grid-cols-5 gap-1" role="tablist" aria-label="Разделы параметров">
