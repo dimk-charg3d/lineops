@@ -678,6 +678,8 @@ export function App() {
         controlReport={controlReport}
         onRunControlTests={() => setControlReport(runControlTests())}
         theme={theme}
+        currentAlgorithm={regulation.algorithm}
+        onSetAlgorithm={algorithm => applyRegulation({ ...regulation, algorithm })}
       />
 
       {/* Служебное сообщение системы */}

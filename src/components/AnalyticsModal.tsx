@@ -23,17 +23,19 @@ import { BeforeAfterTab } from './analytics/BeforeAfterTab';
 import { AlgorithmsTab } from './analytics/AlgorithmsTab';
 import { ControlTab } from './analytics/ControlTab';
 import { AnalogsTab } from './analytics/AnalogsTab';
+import { MethodTab } from './analytics/MethodTab';
 export type { SolutionAnalog } from './analytics/analogs';
 
-type AnalyticsTab = 'CONTROL' | 'ALGORITHMS' | 'BEFORE_AFTER' | 'ECONOMICS' | 'ANALOGS';
+type AnalyticsTab = 'CONTROL' | 'ALGORITHMS' | 'BEFORE_AFTER' | 'ECONOMICS' | 'ANALOGS' | 'METHOD';
 
 /** Порядок вкладок — от проверяемого к расчетному: сначала то, что можно воспроизвести */
 const TABS: { id: AnalyticsTab; label: string }[] = [
   { id: 'CONTROL', label: 'Контрольные тесты' },
-  { id: 'ALGORITHMS', label: 'Сравнение стратегий' },
+  { id: 'ALGORITHMS', label: 'Алгоритмы' },
   { id: 'BEFORE_AFTER', label: 'До и после' },
   { id: 'ECONOMICS', label: 'Экономика' },
-  { id: 'ANALOGS', label: 'Аналоги' }
+  { id: 'ANALOGS', label: 'Аналоги' },
+  { id: 'METHOD', label: 'Как считаем' }
 ];
 
 export const AnalyticsModal: React.FC<AnalyticsModalProps> = props => {
@@ -67,15 +69,17 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = props => {
           : activeTab === 'BEFORE_AFTER' ? <BeforeAfterTab m={m} />
           : activeTab === 'ALGORITHMS' ? <AlgorithmsTab m={m} />
           : activeTab === 'CONTROL' ? <ControlTab m={m} />
+          : activeTab === 'METHOD' ? <MethodTab m={m} onOpen={setActiveTab} />
           : <AnalogsTab m={m} />}
 
         {/* Footer */}
         <div className="pt-2 border-t border-slate-200 dark:border-[#1e2a3a] flex justify-end">
           <button
             onClick={onClose}
-            className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white font-bold text-sm uppercase tracking-wider cursor-pointer shadow-lg shadow-sky-500/20"
+            className="ui-btn"
+            style={{ height: 36 }}
           >
-            Закрыть Аналитику
+            Закрыть
           </button>
         </div>
       </div>
