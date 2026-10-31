@@ -35,6 +35,7 @@
 import { computeDispatchPlan, DispatcherContext, candidateTier } from '../core/dispatcher';
 import { CategoryCode, OtoTask, Stand, TaskCrewMember, Worker } from '../types/index';
 import { snapshotVehiclePool, restoreVehiclePool } from './vehiclePool';
+import { getRegulation, withRegulation } from './regulation';
 
 /** Результаты сравнительного бенчмарка для одного алгоритма */
 export interface AlgorithmBenchmarkResult {
@@ -298,7 +299,8 @@ export function runAlgorithmBenchmark(context: BenchmarkContext): AlgorithmBench
   // Бенчмарк не должен менять состояние симуляции: пул машин восстанавливается
   const poolSnapshot = snapshotVehiclePool();
   const optimalStarted = performance.now();
-  const optimal = computeDispatchPlan(evalContext);
+  // Флагман сравнивается всегда в своём виде, какой бы алгоритм ни выбрали рабочим в смене
+  const optimal = withRegulation({ ...getRegulation(), algorithm: 'GLOBAL' }, () => computeDispatchPlan(evalContext));
   restoreVehiclePool(poolSnapshot);
   const optimalAssignments: Assignment[] = Object.values(optimal.dispatchedTasks)
     .map(task => {

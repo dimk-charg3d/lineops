@@ -125,7 +125,7 @@ export const RegulationModal: React.FC<RegulationModalProps> = ({ isOpen, onClos
     return (
       <div key={p.key} className="space-y-2">
         <div className="text-[13.5px] font-medium">{p.label}</div>
-        <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${p.options.length}, 1fr)` }} role="radiogroup" aria-label={p.label}>
+        <div className="grid gap-1.5" style={{ gridTemplateColumns: p.options.length > 3 ? 'repeat(auto-fit, minmax(96px, 1fr))' : `repeat(${p.options.length}, 1fr)` }} role="radiogroup" aria-label={p.label}>
           {p.options.map(o => (
             <button
               key={o.id}

@@ -166,3 +166,41 @@ describe('Параметры смены: скорости, ответы, эко�
     expect(taskLaborCost(task)).toMatchObject({ dayRub: 2000, rub: 3000 });
   });
 });
+
+describe('Алгоритм назначения', () => {
+  beforeEach(() => { resetRegulation(); });
+
+  it('по умолчанию — LineOps; неизвестное значение сводится к нему', () => {
+    expect(getRegulation().algorithm).toBe('GLOBAL');
+    setRegulation({ algorithm: 'FIFO' });
+    expect(getRegulation().algorithm).toBe('FIFO');
+    setRegulation({ algorithm: 'что-то' as never });
+    expect(getRegulation().algorithm).toBe('GLOBAL');
+  });
+
+  it('каждый алгоритм раздаёт без повторов; оптимальный не хуже жадного по сумме', async () => {
+    const { solveAssignment } = await import('../../core/assignment');
+    // Жадный отдаёт первому вызову ближайшего (1) и оставляет второму 10; оптимум — 2 + 2
+    const cost = [[1, 2], [2, 10]];
+    const sum = (a: number[]) => a.reduce((t, c, r) => t + cost[r][c], 0);
+    const greedy = solveAssignment(cost, 'GREEDY');
+    const best = solveAssignment(cost, 'GLOBAL');
+    expect(new Set(greedy).size).toBe(2);
+    expect(sum(best)).toBeLessThan(sum(greedy));
+    // FIFO: порядок раздачи задаётся вызывающим
+    expect(solveAssignment(cost, 'FIFO', [1, 0])).toEqual([1, 0]);
+  });
+
+  it('живая смена работает под любым алгоритмом: вызов назначен допущенному свободному', () => {
+    for (const algorithm of ['GLOBAL', 'GREEDY', 'DIRECT', 'ZONE', 'FIFO'] as const) {
+      const e = new ShiftEngine({ now: () => 0, rand: () => 0.5 });
+      e.dispatch({ type: 'SET_REGULATION', regulation: { algorithm } });
+      const stand = e.getStands()[3];
+      const t = buildCallTask({ id: `T-${algorithm}`, stand, faultId: getFaultById('fault_chip_detector')!.id })!;
+      e.dispatch({ type: 'CREATE_CALL', task: t });
+      const task = e.getState().tasks.find(x => x.id === t.id)!;
+      expect(task.status, algorithm).toBe('DISPATCHED');
+      expect(task.crew.length, algorithm).toBeGreaterThan(0);
+    }
+  });
+});
