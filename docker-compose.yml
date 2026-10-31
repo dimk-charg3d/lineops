@@ -1,6 +1,6 @@
 # LineOps: запуск одной командой — сайт и сервер смены вместе
 #
-#   ./scripts/up.sh                      # то же с проверками и выбором свободного порта
+#   ./LineOps.sh start                   # то же с проверками, выбором порта и установкой Docker
 #   docker compose up -d --build         # http://localhost/lineops/  (и http://localhost/)
 #   docker compose --profile db up -d    # плюс PostgreSQL (иначе сервер хранит журнал в SQLite)
 #   docker compose --profile test run --rm test    # автотесты

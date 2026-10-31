@@ -1,31 +1,56 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# LineOps — запуск на своём компьютере (Linux, macOS). Издатель: charg3d.
+# LineOps на своём компьютере — одна команда (Linux, macOS). Издатель: charg3d.
 #
-#   ./LineOps.sh          запустить и открыть в браузере
-#   ./LineOps.sh stop     остановить
+#   ./LineOps.sh                 в терминале — меню; иначе — запуск
+#   ./LineOps.sh start           собрать и запустить → http://localhost/lineops/
+#   ./LineOps.sh start --stt     плюс голос копилота без интернета (Whisper на этой машине)
+#   ./LineOps.sh start --pg      PostgreSQL вместо SQLite
+#   ./LineOps.sh start --cached  каталог аэропортов только из public/airports, без сети при сборке
+#   ./LineOps.sh start --fast    без каталога аэропортов (аэропорты — из OpenStreetMap по запросу)
+#   ./LineOps.sh start --node    без Docker, на Node.js 22.13+
+#   ./LineOps.sh stop | status | logs
+#   --yes                        не спрашивать: ставить недостающее и запускать
 #
-# Выбирает способ сам, по порядку:
-#   1. Docker   — сайт, сервер смены и каталог аэропортов: http://localhost/lineops/
-#                 (через scripts/up.sh; если порт 80 занят — 8080)
-#   2. Node.js  — то же без Docker (нужен Node.js 22.13+), сборка займёт минуту
-#   3. ничего   — открывает офлайн-версию LineOps.html (если лежит рядом)
-#                 или демо https://charg3d.ru/lineops/
-#
-# Бот в Telegram локально не запускается: для него нужен токен
-# (LINEOPS_TELEGRAM_TOKEN, см. docs/tech/ENGINEER_APP_AND_BOT.md). Без бота работает
-# всё остальное, вызовы инженерам приходят в приложение инженера.
+# Порядок: Docker (нет — предложит поставить) → Node.js 22.13+ → офлайн-файл или демо.
+# Порт: LINEOPS_PORT, иначе 80, а если занят — первый свободный из 8080, 8081, 8090.
+# Бот в Telegram — переменными LINEOPS_TELEGRAM_TOKEN и LINEOPS_TELEGRAM_OWNER (.env).
 # ==============================================================================
 set -euo pipefail
 cd "$(dirname "$0")"
 
-PORT="${LINEOPS_PORT:-8080}"
-URL="http://localhost:${PORT}/"
 DEMO="https://charg3d.ru/lineops/"
 RUN_DIR=".lineops-run"
+STT_PORT="${STT_PORT:-8178}"
+STT_DIR="${STT_DIR:-$HOME/.local/share/lineops-stt}"
+VERSION="$(git rev-parse --short HEAD 2>/dev/null || echo dev)"
 
 say()  { printf '\033[1;34m[LineOps]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[LineOps]\033[0m %s\n' "$*"; }
+die()  { printf '\033[1;31m[LineOps]\033[0m %s\n' "$*" >&2; exit 1; }
+
+# ── Разбор параметров ────────────────────────────────────────────────────────
+CMD=""; YES="${LINEOPS_YES:-}"; STT=""; NODE_ONLY=""; PROFILES=(); AIRPORTS="${LINEOPS_AIRPORTS:-all}"
+for a in "$@"; do
+    case "$a" in
+        start|stop|status|logs) CMD="$a" ;;
+        --stt) STT=1 ;;
+        --pg) PROFILES+=(--profile db); export DATABASE_URL="${DATABASE_URL:-postgres://lineops:${POSTGRES_PASSWORD:-lineops_secret}@db:5432/lineops}" ;;
+        --cached) AIRPORTS=cached ;;
+        --fast) AIRPORTS=none ;;
+        --node) NODE_ONLY=1 ;;
+        --yes|-y) YES=1 ;;
+        -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+        *) die "Неизвестный параметр: $a (см. --help)" ;;
+    esac
+done
+
+ask() {
+    [ -n "$YES" ] && return 0
+    [ -t 0 ] || return 1
+    local a; read -r -p "$(printf '\033[1;34m[LineOps]\033[0m %s [Д/н] ' "$1")" a || return 1
+    [[ -z "$a" || "$a" =~ ^[YyДд] ]]
+}
 
 open_url() {
     if command -v xdg-open >/dev/null 2>&1; then xdg-open "$1" >/dev/null 2>&1 &
@@ -34,47 +59,190 @@ open_url() {
 }
 
 wait_http() {
-    for _ in $(seq 1 120); do
+    for _ in $(seq 1 "${2:-120}"); do
         curl -fsS -o /dev/null "$1" 2>/dev/null && return 0
         sleep 1
     done
     return 1
 }
 
-# Docker Compose: плагин «docker compose» или отдельная утилита «docker-compose»
-COMPOSE=()
-if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then COMPOSE=(docker compose)
-elif command -v docker-compose >/dev/null 2>&1; then COMPOSE=(docker-compose); fi
-have_docker() { command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; }
+# ── Установка недостающего (с вашего согласия) ───────────────────────────────
+OS="$(uname -s)"
+DISTRO=""
+if [ -r /etc/os-release ]; then . /etc/os-release; DISTRO=" ${ID:-} ${ID_LIKE:-} "; fi
+is_distro() { [[ "$DISTRO" == *" $1 "* ]]; }
+
+pkg_install() {   # pkg_install <arch> <debian> <fedora> <brew>
+    if [ "$OS" = Darwin ]; then
+        command -v brew >/dev/null 2>&1 || { warn "Нужен Homebrew: https://brew.sh"; return 1; }
+        # shellcheck disable=SC2086
+        brew install $4
+    elif is_distro arch; then sudo pacman -S --needed --noconfirm $1
+    elif is_distro debian || is_distro ubuntu; then sudo apt-get update -qq && sudo apt-get install -y $2
+    elif is_distro fedora || is_distro rhel; then sudo dnf install -y $3
+    else warn "Не знаю, как ставить пакеты в этой системе: поставьте вручную ($2)."; return 1; fi
+}
+
+install_docker() {
+    if [ "$OS" = Darwin ]; then
+        command -v brew >/dev/null 2>&1 || { warn "Поставьте Docker Desktop: https://docs.docker.com/desktop/setup/install/mac-install/"; return 1; }
+        brew install --cask docker && open -a Docker
+    elif is_distro arch; then
+        sudo pacman -S --needed --noconfirm docker docker-compose docker-buildx
+    else
+        # Официальный скрипт Docker для Debian, Ubuntu, Fedora, CentOS, RHEL
+        curl -fsSL https://get.docker.com | sudo sh
+    fi
+    if [ "$OS" != Darwin ]; then
+        sudo systemctl enable --now docker
+        sudo usermod -aG docker "$USER" || true
+        warn "Вы добавлены в группу docker: без sudo она заработает после повторного входа в систему."
+    fi
+}
+
+# docker без sudo — если пользователь в группе; сразу после установки — через sudo
+DK=(docker)
+docker_ready() {
+    command -v docker >/dev/null 2>&1 || return 1
+    if docker info >/dev/null 2>&1; then DK=(docker); return 0; fi
+    if [ "$OS" != Darwin ] && sudo -n docker info >/dev/null 2>&1; then DK=(sudo docker); return 0; fi
+    return 1
+}
+
+ensure_docker() {
+    docker_ready && return 0
+    if command -v docker >/dev/null 2>&1; then
+        if [ "$OS" = Darwin ]; then
+            ask "Docker установлен, но не запущен. Запустить Docker Desktop?" || return 1
+            open -a Docker
+        else
+            ask "Docker установлен, но служба не запущена. Запустить (sudo systemctl start docker)?" || return 1
+            sudo systemctl start docker
+            docker info >/dev/null 2>&1 || DK=(sudo docker)
+        fi
+    else
+        ask "Docker не найден. Поставить его (так проще всего: сайт, сервер и каталог в контейнерах)?" || return 1
+        install_docker || return 1
+        [ "$OS" = Darwin ] || DK=(sudo docker)
+    fi
+    say "Жду, пока Docker поднимется…"
+    for _ in $(seq 1 90); do "${DK[@]}" info >/dev/null 2>&1 && return 0; sleep 2; done
+    warn "Docker не ответил за 3 минуты."
+    return 1
+}
 
 node_ok() {
     command -v node >/dev/null 2>&1 || return 1
     node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=13)?0:1)'
 }
 
-stop_all() {
-    if have_docker; then ./scripts/up.sh stop >/dev/null 2>&1 || true; fi
-    if [ -d "$RUN_DIR" ]; then
-        for f in "$RUN_DIR"/*.pid; do [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null || true; done
-        rm -rf "$RUN_DIR"
-    fi
-    say "Остановлено."
+ensure_node() {
+    node_ok && return 0
+    command -v node >/dev/null 2>&1 && warn "Node.js $(node -v) слишком старый, нужен 22.13 или новее."
+    ask "Поставить Node.js?" || return 1
+    if [ "$OS" = Darwin ] || is_distro arch || is_distro fedora; then pkg_install "nodejs npm" "" "nodejs npm" node || return 1
+    else warn "В apt Node.js часто старый: поставьте 22+ с https://nodejs.org (или через nvm) и запустите снова."; return 1; fi
+    node_ok
 }
 
-if [ "${1:-}" = "stop" ]; then stop_all; exit 0; fi
-
-# ── 1. Docker ────────────────────────────────────────────────────────────────
-if have_docker; then
-    say "Docker найден: собираю и запускаю сайт и сервер смены (первый раз — несколько минут)…"
-    if ./scripts/up.sh; then
-        port=$(docker port lineops_web 8080 2>/dev/null | head -1 | sed 's/.*://')
-        open_url "http://localhost${port:+:$port}/lineops/"; exit 0
+# ── Голос копилота без облака: whisper.cpp на этой машине (scripts/stt) ──────
+stt_running() { [ -f "$RUN_DIR/stt.pid" ] && kill -0 "$(cat "$RUN_DIR/stt.pid")" 2>/dev/null; }
+stt_stop() { if stt_running; then kill "$(cat "$RUN_DIR/stt.pid")" 2>/dev/null || true; fi; rm -f "$RUN_DIR/stt.pid"; }
+stt_start() {
+    if stt_running; then say "Голос копилота уже слушает на 127.0.0.1:$STT_PORT."; return 0; fi
+    if [ ! -x "$STT_DIR/whisper.cpp/build/bin/whisper-server" ]; then
+        local miss=()
+        for b in git cmake c++ ffmpeg; do command -v "$b" >/dev/null 2>&1 || miss+=("$b"); done
+        if [ ${#miss[@]} -gt 0 ]; then
+            ask "Для Whisper не хватает: ${miss[*]}. Поставить?" || { warn "Голос копилота — через браузер."; return 0; }
+            pkg_install "git cmake gcc ffmpeg" "git cmake build-essential ffmpeg" "git cmake gcc-c++ ffmpeg-free" "cmake ffmpeg" || return 0
+        fi
+        ask "Собрать whisper.cpp и скачать модель распознавания (~190 МБ, несколько минут)?" || { warn "Голос копилота — через браузер."; return 0; }
+        scripts/stt/setup.sh || { warn "Whisper не собрался: голос копилота — через браузер."; return 0; }
     fi
-    warn "Docker не поднял сайт: ./scripts/up.sh logs. Пробую без Docker…"
-fi
+    mkdir -p "$RUN_DIR"
+    nohup scripts/stt/run.sh >"$RUN_DIR/stt.log" 2>&1 &
+    echo $! >"$RUN_DIR/stt.pid"
+    if wait_http "http://127.0.0.1:$STT_PORT/" 30; then say "Голос копилота: на этой машине (Whisper), без интернета."
+    else warn "Whisper не поднялся (tail $RUN_DIR/stt.log): голос копилота — через браузер."; fi
+}
 
-# ── 2. Node.js ───────────────────────────────────────────────────────────────
-if node_ok; then
+# ── Docker: сайт и сервер смены в контейнерах ────────────────────────────────
+COMPOSE=()
+compose_detect() {
+    if "${DK[@]}" compose version >/dev/null 2>&1; then COMPOSE=("${DK[@]}" compose)
+    elif command -v docker-compose >/dev/null 2>&1; then COMPOSE=(docker-compose); [ "${DK[0]}" = sudo ] && COMPOSE=(sudo docker-compose)
+    else COMPOSE=(); fi
+}
+
+# Без Compose: те же два контейнера, сеть и том, что в docker-compose.yml
+plain() {
+    case "$1" in
+        stop) "${DK[@]}" rm -f lineops_web lineops_api >/dev/null 2>&1 || true ;;
+        status) "${DK[@]}" ps -a --filter name=lineops_ ;;
+        logs) "${DK[@]}" logs --tail 50 lineops_api; exec "${DK[@]}" logs -f --tail 50 lineops_web ;;
+        up)
+            [ ${#PROFILES[@]} -eq 0 ] || die "PostgreSQL (--pg) поднимается только через Docker Compose."
+            "${DK[@]}" network inspect lineops >/dev/null 2>&1 || "${DK[@]}" network create lineops >/dev/null
+            "${DK[@]}" volume inspect lineops_data >/dev/null 2>&1 || "${DK[@]}" volume create lineops_data >/dev/null
+            "${DK[@]}" build --target api --build-arg LINEOPS_VERSION="$VERSION" -t lineops-api:latest .
+            "${DK[@]}" build --target web --build-arg LINEOPS_VERSION="$VERSION" --build-arg LINEOPS_AIRPORTS="$AIRPORTS" -t lineops-web:latest .
+            "${DK[@]}" rm -f lineops_web lineops_api >/dev/null 2>&1 || true
+            "${DK[@]}" run -d --name lineops_api --network lineops --network-alias api --restart unless-stopped \
+                --read-only --security-opt no-new-privileges:true --memory 256m -v lineops_data:/data \
+                -e LINEOPS_OPEN_STAND="${LINEOPS_OPEN_STAND:-1}" -e DATABASE_URL="${DATABASE_URL:-}" \
+                -e LINEOPS_ENGINEER_PIN="${LINEOPS_ENGINEER_PIN:-}" -e LINEOPS_DISPATCHER_PASSWORD="${LINEOPS_DISPATCHER_PASSWORD:-}" \
+                -e LINEOPS_CHIEF_PASSWORD="${LINEOPS_CHIEF_PASSWORD:-}" -e LINEOPS_DATA_KEY="${LINEOPS_DATA_KEY:-}" \
+                -e LINEOPS_TELEGRAM_TOKEN="${LINEOPS_TELEGRAM_TOKEN:-}" -e LINEOPS_TELEGRAM_OWNER="${LINEOPS_TELEGRAM_OWNER:-}" \
+                lineops-api:latest >/dev/null
+            "${DK[@]}" run -d --name lineops_web --network lineops --restart unless-stopped \
+                --read-only --tmpfs /var/cache/nginx --tmpfs /var/run --tmpfs /tmp --security-opt no-new-privileges:true --memory 64m \
+                -p "${LINEOPS_BIND:-127.0.0.1}:${PORT}:8080" lineops-web:latest >/dev/null ;;
+    esac
+}
+
+pick_port() {
+    port_busy() { (exec 3<>"/dev/tcp/127.0.0.1/$1") >/dev/null 2>&1; }
+    ours() { "${DK[@]}" ps --format '{{.Names}} {{.Ports}}' 2>/dev/null | grep -q "^lineops_web .*:$1->"; }
+    if [ -n "${LINEOPS_PORT:-}" ]; then PORT="$LINEOPS_PORT"; return; fi
+    PORT=""
+    for p in 80 8080 8081 8090; do
+        if ! port_busy "$p" || ours "$p"; then PORT="$p"; break; fi
+    done
+    [ -n "$PORT" ] || die "Порты 80, 8080, 8081, 8090 заняты: задайте LINEOPS_PORT=<порт>."
+    [ "$PORT" = 80 ] || warn "Порт 80 занят — сайт будет на $PORT."
+}
+
+run_docker() {
+    compose_detect
+    [ ${#COMPOSE[@]} -gt 0 ] || warn "Docker Compose не найден — запускаю контейнеры напрямую."
+    pick_port
+    export LINEOPS_PORT="$PORT" LINEOPS_AIRPORTS="$AIRPORTS"
+    if [ "$AIRPORTS" != none ]; then
+        have=$(ls public/airports/*.json 2>/dev/null | grep -cv -e index.json -e list.json || true)
+        if [ "${have:-0}" -gt 0 ]; then say "Каталог аэропортов: уже выкачано $have, недостающие докачаются при сборке."
+        else say "Каталог аэропортов выкачивается при сборке (около часа в первый раз; --fast — без него)."; fi
+    fi
+    say "Собираю и запускаю сайт и сервер смены${PROFILES:+ с PostgreSQL} (первый раз — несколько минут)…"
+    if [ ${#COMPOSE[@]} -gt 0 ]; then
+        "${COMPOSE[@]}" "${PROFILES[@]}" build --build-arg LINEOPS_VERSION="$VERSION"
+        "${COMPOSE[@]}" "${PROFILES[@]}" up -d
+    else
+        plain up
+    fi
+    BASE="http://localhost:${PORT}"; [ "$PORT" = 80 ] && BASE="http://localhost"
+    URL="$BASE/lineops/"
+    wait_http "$URL" 90 || { warn "Сайт не ответил за полторы минуты: ./LineOps.sh logs"; return 1; }
+    # Сервер смены стартует медленнее сайта: даём ему до 30 секунд
+    if wait_http "$BASE/lineops/api/health" 30; then API="сервер смены отвечает"
+    else API="сервер смены не ответил (./LineOps.sh logs) — сайт работает без него"; fi
+    return 0
+}
+
+# ── Node.js: то же без Docker ────────────────────────────────────────────────
+run_node() {
+    PORT="${LINEOPS_PORT:-8080}"
+    URL="http://localhost:${PORT}/"
     say "Node.js $(node -v): ставлю зависимости и собираю (около минуты)…"
     [ -d node_modules ] || npm ci --no-audit --no-fund
     [ -d server/node_modules ] || (cd server && npm ci --no-audit --no-fund)
@@ -84,25 +252,95 @@ if node_ok; then
     # Сервер слушает 8787: на этот адрес vite preview проксирует /api и /ws
     LINEOPS_PORT=8787 LINEOPS_OPEN_STAND="${LINEOPS_OPEN_STAND:-1}" nohup npm run server >"$RUN_DIR/server.log" 2>&1 &
     echo $! >"$RUN_DIR/server.pid"
+    # Все адреса: телефоны инженеров в той же сети открывают сайт по адресу ноутбука
     nohup npx vite preview --host 0.0.0.0 --port "$PORT" --strictPort >"$RUN_DIR/web.log" 2>&1 &
     echo $! >"$RUN_DIR/web.pid"
-    if wait_http "$URL"; then
-        wait_http "${URL}api/health" || warn "Сервер смены не ответил (см. $RUN_DIR/server.log): сайт работает в режиме без сервера."
-        say "Готово: $URL   (остановить: ./LineOps.sh stop, журналы — в $RUN_DIR/)"
-        open_url "$URL"; exit 0
+    wait_http "$URL" || { warn "Сайт не ответил: см. $RUN_DIR/web.log"; return 1; }
+    if wait_http "${URL}api/health" 30; then API="сервер смены отвечает"
+    else API="сервер смены не ответил (см. $RUN_DIR/server.log) — сайт работает без него"; fi
+    return 0
+}
+
+# ── Команды ──────────────────────────────────────────────────────────────────
+stop_all() {
+    stt_stop
+    if docker_ready; then
+        compose_detect
+        if [ ${#COMPOSE[@]} -gt 0 ]; then "${COMPOSE[@]}" --profile db down >/dev/null 2>&1 || true; else plain stop; fi
     fi
-    warn "Сайт не ответил: см. $RUN_DIR/web.log"
-elif command -v node >/dev/null 2>&1; then
-    warn "Node.js $(node -v) слишком старый, нужен 22.13 или новее."
+    for f in "$RUN_DIR"/server.pid "$RUN_DIR"/web.pid; do [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null || true; rm -f "$f"; done
+    say "Остановлено."
+}
+
+status_all() {
+    if docker_ready; then
+        compose_detect
+        if [ ${#COMPOSE[@]} -gt 0 ]; then "${COMPOSE[@]}" --profile db ps; else plain status; fi
+    fi
+    [ -f "$RUN_DIR/web.pid" ] && kill -0 "$(cat "$RUN_DIR/web.pid")" 2>/dev/null && say "Режим Node.js: работает (журналы — $RUN_DIR/)"
+    if stt_running; then say "Голос копилота: Whisper на 127.0.0.1:$STT_PORT"; else say "Голос копилота: через браузер (Whisper не запущен)"; fi
+}
+
+logs_all() {
+    if docker_ready; then
+        compose_detect
+        if [ ${#COMPOSE[@]} -gt 0 ]; then exec "${COMPOSE[@]}" --profile db logs -f --tail 100; else plain logs; fi
+    fi
+    exec tail -n 100 -f "$RUN_DIR"/*.log
+}
+
+open_offline() {
+    for f in LineOps.html dist-offline/LineOps.html dist/LineOps.html; do
+        if [ -f "$f" ]; then say "Открываю офлайн-версию $f — без установки и без интернета."; open_url "file://$PWD/$f"; return 0; fi
+    done
+    warn "Офлайн-файла рядом нет. Скачайте: ${DEMO}LineOps.html — и откройте двойным кликом."
+    open_url "$DEMO"
+}
+
+start_all() {
+    API=""; URL=""
+    if [ -z "$NODE_ONLY" ] && ensure_docker && run_docker; then MODE="Docker"
+    elif ensure_node && run_node; then MODE="Node.js"
+    else
+        warn "Без Docker и Node.js запустить сервер не получится."
+        open_offline; exit 0
+    fi
+    [ -n "$STT" ] && stt_start
+    say "Готово ($MODE): $URL"
+    say "  $API"
+    say "  приложение инженера: ${URL}#/engineer"
+    if stt_running; then say "  голос копилота: на этой машине (Whisper), без интернета"
+    else say "  голос копилота: через браузер (без интернета — ./LineOps.sh start --stt)"; fi
+    say "  остановить: ./LineOps.sh stop   состояние: ./LineOps.sh status   журналы: ./LineOps.sh logs"
+    open_url "$URL"
+}
+
+# Без команды в терминале — меню; без терминала (двойной клик в файловом менеджере) — запуск
+if [ -z "$CMD" ]; then
+    if [ -t 0 ] && [ -z "$YES" ]; then
+        printf '\n  \033[1mLineOps\033[0m — что сделать?\n\n'
+        printf '    1) Запустить                                  (Enter)\n'
+        printf '    2) Запустить с голосом без интернета (Whisper)\n'
+        printf '    3) Остановить\n'
+        printf '    4) Состояние\n'
+        printf '    5) Открыть офлайн-версию (без установки)\n\n'
+        read -r -p "  Выбор: " choice || choice=1
+        case "${choice:-1}" in
+            1) CMD=start ;;
+            2) CMD=start; STT=1 ;;
+            3) CMD=stop ;;
+            4) CMD=status ;;
+            5) open_offline; exit 0 ;;
+            *) die "Нет такого пункта: $choice" ;;
+        esac
+    else
+        CMD=start
+    fi
 fi
 
-# ── 3. Без Docker и Node.js ──────────────────────────────────────────────────
-for f in LineOps.html dist-offline/LineOps.html; do
-    if [ -f "$f" ]; then
-        say "Открываю офлайн-версию $f — работает без установки и без интернета."
-        open_url "file://$PWD/$f"; exit 0
-    fi
-done
-warn "Нет Docker и Node.js 22.13+. Открываю демо: $DEMO"
-warn "Офлайн-версия одним файлом: ${DEMO}LineOps.html (сохраните и откройте двойным кликом)."
-open_url "$DEMO"
+case "$CMD" in
+    start) start_all ;;
+    stop) stop_all ;;
+    status) status_all ;;
+    logs) logs_all ;;
+esac

@@ -1,85 +1,282 @@
 @echo off
 rem ==========================================================================
-rem LineOps - запуск на своём компьютере (Windows). Издатель: charg3d.
+rem LineOps на своём компьютере - одна команда (Windows). Издатель: charg3d.
 rem
-rem   LineOps.bat          запустить и открыть в браузере
-rem   LineOps.bat stop     остановить
+rem   LineOps.bat                  меню
+rem   LineOps.bat start            собрать и запустить: http://localhost/lineops/
+rem   LineOps.bat start --stt      плюс голос копилота без интернета - Whisper на этом компьютере
+rem   LineOps.bat start --pg       PostgreSQL вместо SQLite
+rem   LineOps.bat start --cached   каталог аэропортов только из public\airports, без сети при сборке
+rem   LineOps.bat start --fast     без каталога аэропортов
+rem   LineOps.bat start --node     без Docker, на Node.js 22.13+
+rem   LineOps.bat stop / status / logs
+rem   --yes                        не спрашивать: ставить недостающее и запускать
 rem
-rem Выбирает способ сам, по порядку:
-rem   1. Docker Desktop - сайт и сервер смены: http://localhost:8080
-rem   2. Node.js 22.13+ - то же без Docker, сборка займёт минуту
-rem   3. ничего         - офлайн-версия LineOps.html (если лежит рядом)
-rem                       или демо https://charg3d.ru/lineops/
-rem
-rem Бот в Telegram локально не запускается: нужен токен LINEOPS_TELEGRAM_TOKEN
-rem (см. docs\ENGINEER_APP_AND_BOT.md). Остальное работает без него.
+rem Порядок: Docker Desktop - нет, предложит поставить через winget - Node.js 22.13+ -
+rem офлайн-файл LineOps.html или демо https://charg3d.ru/lineops/
+rem Порт: LINEOPS_PORT, иначе 80, а если занят - 8080, 8081 или 8090.
+rem Бот в Telegram - переменными LINEOPS_TELEGRAM_TOKEN и LINEOPS_TELEGRAM_OWNER.
 rem ==========================================================================
 chcp 65001 >nul
-setlocal EnableExtensions EnableDelayedExpansion
+setlocal EnableExtensions
 title LineOps - charg3d
 cd /d "%~dp0"
 
-if "%LINEOPS_PORT%"=="" set "LINEOPS_PORT=8080"
-set "URL=http://localhost:%LINEOPS_PORT%/"
 set "DEMO=https://charg3d.ru/lineops/"
+set "RUN_DIR=.lineops-run"
 if "%LINEOPS_OPEN_STAND%"=="" set "LINEOPS_OPEN_STAND=1"
+if "%STT_PORT%"=="" set "STT_PORT=8178"
+if "%STT_MODEL%"=="" set "STT_MODEL=small-q5_1"
+if "%STT_DIR%"=="" set "STT_DIR=%LOCALAPPDATA%\lineops-stt"
+rem Готовая сборка whisper.cpp для Windows x64 (8,5 МБ) из сборок на GitHub; другой адрес - переменной STT_ZIP_URL
+if "%STT_ZIP_URL%"=="" set "STT_ZIP_URL=https://github.com/ggml-org/whisper.cpp/releases/download/b5454/whisper-bin-x64.zip"
 
-if /i "%~1"=="stop" goto :stop
+rem ---- Параметры -----------------------------------------------------------
+set "CMD="
+set "STT="
+set "PG="
+set "NODE_ONLY="
+if "%LINEOPS_AIRPORTS%"=="" set "LINEOPS_AIRPORTS=all"
+:args
+if "%~1"=="" goto :args_done
+if /i "%~1"=="start" set "CMD=start"
+if /i "%~1"=="stop" set "CMD=stop"
+if /i "%~1"=="status" set "CMD=status"
+if /i "%~1"=="logs" set "CMD=logs"
+if /i "%~1"=="--stt" set "STT=1"
+if /i "%~1"=="--pg" set "PG=1"
+if /i "%~1"=="--cached" set "LINEOPS_AIRPORTS=cached"
+if /i "%~1"=="--fast" set "LINEOPS_AIRPORTS=none"
+if /i "%~1"=="--node" set "NODE_ONLY=1"
+if /i "%~1"=="--yes" set "LINEOPS_YES=1"
+if /i "%~1"=="-y" set "LINEOPS_YES=1"
+shift
+goto :args
+:args_done
+
+if defined PG (
+  set "PROFILE=--profile db"
+  if "%DATABASE_URL%"=="" set "DATABASE_URL=postgres://lineops:lineops_secret@db:5432/lineops"
+) else (
+  set "PROFILE="
+)
+
+if not "%CMD%"=="" goto :run
+if "%LINEOPS_YES%"=="1" (set "CMD=start" & goto :run)
+echo.
+echo   LineOps - что сделать?
+echo.
+echo     1  Запустить                                   [Enter]
+echo     2  Запустить с голосом без интернета - Whisper
+echo     3  Остановить
+echo     4  Состояние
+echo     5  Открыть офлайн-версию без установки
+echo.
+set "CH=1"
+set /p "CH=  Выбор: "
+if "%CH%"=="1" set "CMD=start"
+if "%CH%"=="2" (set "CMD=start" & set "STT=1")
+if "%CH%"=="3" set "CMD=stop"
+if "%CH%"=="4" set "CMD=status"
+if "%CH%"=="5" goto :offline
+if "%CMD%"=="" (echo [LineOps] Нет такого пункта. & goto :end)
+
+:run
+if /i "%CMD%"=="stop" goto :stop
+if /i "%CMD%"=="status" goto :status
+if /i "%CMD%"=="logs" goto :logs
 
 rem ---- 1. Docker -----------------------------------------------------------
-set "COMPOSE=docker compose"
-docker compose version >nul 2>&1 || set "COMPOSE=docker-compose"
-%COMPOSE% version >nul 2>&1 || goto :node
-docker info >nul 2>&1 || (echo [LineOps] Docker установлен, но не запущен. Запустите Docker Desktop или продолжим без него. & goto :node)
-echo [LineOps] Docker найден: собираю и запускаю сайт и сервер смены (первый раз - несколько минут)...
-%COMPOSE% --profile server up -d --build || goto :node
-call :wait "%URL%healthz" || (echo [LineOps] Сайт не ответил: %COMPOSE% logs. Пробую без Docker... & goto :node)
-call :wait "%URL%api/health" || echo [LineOps] Сервер смены не ответил (%COMPOSE% logs api): сайт работает в режиме без сервера.
-echo [LineOps] Готово: %URL%   (остановить: LineOps.bat stop)
-echo [LineOps] Телефоны инженеров в той же сети: http://^<IP этого компьютера^>:%LINEOPS_PORT%/#/engineer
-start "" "%URL%"
-goto :eof
+if defined NODE_ONLY goto :node
+where docker >nul 2>&1 || call :offer_docker
+where docker >nul 2>&1 || goto :node
+docker info >nul 2>&1 || call :start_docker
+docker info >nul 2>&1 || (echo [LineOps] Docker не запущен - продолжаю без него. & goto :node)
+call :compose_detect || (echo [LineOps] Нет Docker Compose - продолжаю без Docker. & goto :node)
+call :pick_port
+set "BASE=http://localhost:%LINEOPS_PORT%"
+if "%LINEOPS_PORT%"=="80" set "BASE=http://localhost"
+set "URL=%BASE%/lineops/"
+echo [LineOps] Собираю и запускаю сайт и сервер смены, первый раз - несколько минут...
+%COMPOSE% %PROFILE% up -d --build || (echo [LineOps] Docker не поднял сайт - пробую без него. & goto :node)
+call :wait "%URL%" 120 || (echo [LineOps] Сайт не ответил: LineOps.bat logs. Пробую без Docker... & goto :node)
+set "API=сервер смены отвечает"
+call :wait "%BASE%/lineops/api/health" 30 || set "API=сервер смены не ответил - LineOps.bat logs; сайт работает без него"
+set "MODE=Docker"
+goto :started
 
 rem ---- 2. Node.js ----------------------------------------------------------
 :node
+where node >nul 2>&1 || call :offer_node
 where node >nul 2>&1 || goto :fallback
 node -e "const [a,b]=process.versions.node.split('.').map(Number);process.exit(a>22||(a===22&&b>=13)?0:1)" || (echo [LineOps] Node.js слишком старый, нужен 22.13 или новее. & goto :fallback)
-echo [LineOps] Node.js найден: ставлю зависимости и собираю (около минуты)...
+if "%LINEOPS_PORT%"=="" set "LINEOPS_PORT=8080"
+set "URL=http://localhost:%LINEOPS_PORT%/"
+echo [LineOps] Node.js найден: ставлю зависимости и собираю, около минуты...
 if not exist node_modules call npm ci --no-audit --no-fund || goto :fallback
 if not exist server\node_modules (pushd server & call npm ci --no-audit --no-fund & popd)
 call npm run build || goto :fallback
 call npm run build:offline >nul && copy /y dist-offline\LineOps.html dist\LineOps.html >nul
-if not exist .lineops-run mkdir .lineops-run
+if not exist %RUN_DIR% mkdir %RUN_DIR%
 rem Сервер слушает 8787: на этот адрес vite preview проксирует /api и /ws
-start "LineOps server" /min cmd /c "set LINEOPS_PORT=8787&& npm run server > .lineops-run\server.log 2>&1"
-start "LineOps web" /min cmd /c "npx vite preview --host 0.0.0.0 --port %LINEOPS_PORT% --strictPort > .lineops-run\web.log 2>&1"
-call :wait "%URL%" || (echo [LineOps] Сайт не ответил: см. .lineops-run\web.log & goto :fallback)
-call :wait "%URL%api/health" || echo [LineOps] Сервер смены не ответил (см. .lineops-run\server.log): сайт работает в режиме без сервера.
-echo [LineOps] Готово: %URL%   (остановить: LineOps.bat stop или закрыть окна LineOps server и LineOps web)
+start "LineOps server" /min cmd /c "set LINEOPS_PORT=8787&& npm run server > %RUN_DIR%\server.log 2>&1"
+start "LineOps web" /min cmd /c "npx vite preview --host 0.0.0.0 --port %LINEOPS_PORT% --strictPort > %RUN_DIR%\web.log 2>&1"
+call :wait "%URL%" 120 || (echo [LineOps] Сайт не ответил: см. %RUN_DIR%\web.log & goto :fallback)
+set "API=сервер смены отвечает"
+call :wait "%URL%api/health" 30 || set "API=сервер смены не ответил - см. %RUN_DIR%\server.log; сайт работает без него"
+set "MODE=Node.js"
+goto :started
+
+:started
+if defined STT call :stt_start
+echo [LineOps] Готово, %MODE%: %URL%
+echo [LineOps]   %API%
+echo [LineOps]   приложение инженера: %URL%#/engineer
+call :stt_running && (echo [LineOps]   голос копилота: на этом компьютере - Whisper, без интернета) || (echo [LineOps]   голос копилота: через браузер; без интернета - LineOps.bat start --stt)
+echo [LineOps]   остановить: LineOps.bat stop   состояние: LineOps.bat status   журналы: LineOps.bat logs
 start "" "%URL%"
-goto :eof
+goto :end
 
 rem ---- 3. Без Docker и Node.js ---------------------------------------------
 :fallback
-if exist LineOps.html (echo [LineOps] Открываю офлайн-версию LineOps.html - без установки и без интернета. & start "" "%CD%\LineOps.html" & goto :eof)
-if exist dist-offline\LineOps.html (echo [LineOps] Открываю офлайн-версию dist-offline\LineOps.html. & start "" "%CD%\dist-offline\LineOps.html" & goto :eof)
-echo [LineOps] Нет Docker и Node.js 22.13+. Открываю демо: %DEMO%
-echo [LineOps] Офлайн-версия одним файлом: %DEMO%LineOps.html (сохраните и откройте двойным кликом).
+echo [LineOps] Без Docker и Node.js сервер не запустить.
+:offline
+if exist LineOps.html (echo [LineOps] Открываю офлайн-версию LineOps.html - без установки и без интернета. & start "" "%CD%\LineOps.html" & goto :end)
+if exist dist-offline\LineOps.html (echo [LineOps] Открываю офлайн-версию dist-offline\LineOps.html. & start "" "%CD%\dist-offline\LineOps.html" & goto :end)
+if exist dist\LineOps.html (echo [LineOps] Открываю офлайн-версию dist\LineOps.html. & start "" "%CD%\dist\LineOps.html" & goto :end)
+echo [LineOps] Офлайн-файла рядом нет. Скачайте %DEMO%LineOps.html и откройте двойным кликом.
 start "" "%DEMO%"
-goto :eof
+goto :end
 
+rem ---- Остановить, состояние, журналы --------------------------------------
 :stop
-docker compose --profile server down >nul 2>&1
-docker-compose --profile server down >nul 2>&1
+call :stt_stop
+call :compose_detect && %COMPOSE% --profile db down >nul 2>&1
 taskkill /fi "WINDOWTITLE eq LineOps server*" /t /f >nul 2>&1
 taskkill /fi "WINDOWTITLE eq LineOps web*" /t /f >nul 2>&1
 echo [LineOps] Остановлено.
-goto :eof
+goto :end
 
-rem Ждёт ответа по адресу до 2 минут
+:status
+call :compose_detect && %COMPOSE% --profile db ps
+tasklist /v /fi "WINDOWTITLE eq LineOps web*" 2>nul | find /i "LineOps" >nul && echo [LineOps] Режим Node.js: работает, журналы - %RUN_DIR%\
+call :stt_running && (echo [LineOps] Голос копилота: Whisper на 127.0.0.1:%STT_PORT%) || (echo [LineOps] Голос копилота: через браузер, Whisper не запущен)
+goto :end
+
+:logs
+call :compose_detect && (%COMPOSE% --profile db logs -f --tail 100 & goto :end)
+for %%f in (%RUN_DIR%\*.log) do (echo ==== %%f & type "%%f")
+goto :end
+
+rem ---- Docker --------------------------------------------------------------
+:compose_detect
+set "COMPOSE=docker compose"
+docker compose version >nul 2>&1 && exit /b 0
+set "COMPOSE=docker-compose"
+docker-compose version >nul 2>&1 && exit /b 0
+exit /b 1
+
+rem Порт: LINEOPS_PORT, иначе 80, а если занят - 8080, 8081, 8090
+:pick_port
+if not "%LINEOPS_PORT%"=="" exit /b 0
+for %%p in (80 8080 8081 8090) do (
+  netstat -ano | findstr /r /c:":%%p .*LISTENING" >nul || (set "LINEOPS_PORT=%%p" & exit /b 0)
+  docker ps --format "{{.Names}} {{.Ports}}" 2>nul | findstr /c:"lineops_web" | findstr /c:":%%p->" >nul && (set "LINEOPS_PORT=%%p" & exit /b 0)
+)
+set "LINEOPS_PORT=8090"
+exit /b 0
+
+rem ---- Голос копилота без облака: готовая сборка whisper.cpp ----------------
+:stt_running
+curl -fsS -o nul "http://127.0.0.1:%STT_PORT%/" >nul 2>&1
+exit /b %errorlevel%
+
+:stt_stop
+taskkill /fi "WINDOWTITLE eq LineOps STT*" /t /f >nul 2>&1
+exit /b 0
+
+:stt_start
+call :stt_running && exit /b 0
+set "STT_EXE="
+call :stt_find
+if not defined STT_EXE (
+  call :ask "Скачать Whisper для Windows - готовую сборку whisper.cpp, 8,5 МБ?" || exit /b 0
+  if not exist "%STT_DIR%" mkdir "%STT_DIR%"
+  curl -fL -o "%STT_DIR%\whisper.zip" "%STT_ZIP_URL%" || (echo [LineOps] Не скачалось - голос копилота через браузер. & exit /b 0)
+  tar -xf "%STT_DIR%\whisper.zip" -C "%STT_DIR%" || (echo [LineOps] Не распаковалось - голос копилота через браузер. & exit /b 0)
+  del "%STT_DIR%\whisper.zip"
+  call :stt_find
+)
+if not defined STT_EXE (echo [LineOps] В сборке нет сервера распознавания - голос копилота через браузер. & exit /b 0)
+if not exist "%STT_DIR%\ggml-%STT_MODEL%.bin" (
+  call :ask "Скачать модель распознавания %STT_MODEL%, около 190 МБ?" || exit /b 0
+  curl -fL -o "%STT_DIR%\ggml-%STT_MODEL%.bin" "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-%STT_MODEL%.bin" || (echo [LineOps] Модель не скачалась. & exit /b 0)
+)
+rem Копилот присылает запись в webm: whisper-server переводит её в wav через ffmpeg
+where ffmpeg >nul 2>&1 || call :offer_ffmpeg
+where ffmpeg >nul 2>&1 || (echo [LineOps] Без ffmpeg Whisper не прочитает запись - голос копилота через браузер. & exit /b 0)
+if not exist %RUN_DIR% mkdir %RUN_DIR%
+start "LineOps STT" /min cmd /c ""%STT_EXE%" --host 127.0.0.1 --port %STT_PORT% -m "%STT_DIR%\ggml-%STT_MODEL%.bin" -l ru -t 8 --convert --no-timestamps > %RUN_DIR%\stt.log 2>&1"
+call :wait "http://127.0.0.1:%STT_PORT%/" 30 || echo [LineOps] Whisper не поднялся - см. %RUN_DIR%\stt.log; голос копилота через браузер.
+exit /b 0
+
+rem Сервер распознавания в сборке: whisper-server.exe, в старых сборках - server.exe
+:stt_find
+set "STT_EXE="
+for /f "delims=" %%f in ('dir /s /b "%STT_DIR%\whisper-server.exe" "%STT_DIR%\server.exe" 2^>nul') do if not defined STT_EXE set "STT_EXE=%%f"
+exit /b 0
+
+rem ---- Установка недостающего - только с согласия ---------------------------
+:ask
+if "%LINEOPS_YES%"=="1" exit /b 0
+choice /c YN /n /m "[LineOps] %~1 [Y/N] "
+if errorlevel 2 exit /b 1
+exit /b 0
+
+:offer_docker
+where winget >nul 2>&1 || (echo [LineOps] Docker не найден. Поставьте Docker Desktop: https://docs.docker.com/desktop/setup/install/windows-install/ & exit /b 1)
+call :ask "Docker не найден. Поставить Docker Desktop - так проще всего?" || exit /b 1
+winget install -e --id Docker.DockerDesktop --accept-package-agreements --accept-source-agreements || exit /b 1
+echo [LineOps] Docker Desktop установлен. Windows может попросить перезагрузку; затем запустите LineOps.bat снова.
+set "PATH=%PATH%;%ProgramFiles%\Docker\Docker\resources\bin"
+call :start_docker
+exit /b 0
+
+:start_docker
+if not exist "%ProgramFiles%\Docker\Docker\Docker Desktop.exe" exit /b 1
+call :ask "Docker Desktop не запущен. Запустить?" || exit /b 1
+start "" "%ProgramFiles%\Docker\Docker\Docker Desktop.exe"
+echo [LineOps] Жду, пока Docker поднимется, до 3 минут...
+for /l %%i in (1,1,90) do (
+  docker info >nul 2>&1 && exit /b 0
+  timeout /t 2 /nobreak >nul
+)
+exit /b 1
+
+:offer_node
+where winget >nul 2>&1 || exit /b 1
+call :ask "Нет ни Docker, ни Node.js. Поставить Node.js LTS?" || exit /b 1
+winget install -e --id OpenJS.NodeJS.LTS --accept-package-agreements --accept-source-agreements || exit /b 1
+rem Новый PATH виден только новым окнам: подхватываем путь установки сами
+set "PATH=%PATH%;%ProgramFiles%\nodejs"
+exit /b 0
+
+:offer_ffmpeg
+where winget >nul 2>&1 || exit /b 1
+call :ask "Для Whisper нужен ffmpeg. Поставить?" || exit /b 1
+winget install -e --id Gyan.FFmpeg --accept-package-agreements --accept-source-agreements || exit /b 1
+echo [LineOps] ffmpeg установлен; если Whisper его не увидит - запустите LineOps.bat в новом окне.
+for /f "delims=" %%d in ('dir /s /b /ad "%LOCALAPPDATA%\Microsoft\WinGet\Packages\Gyan.FFmpeg*" 2^>nul') do if exist "%%d\bin\ffmpeg.exe" set "PATH=%PATH%;%%d\bin"
+for /f "delims=" %%f in ('dir /s /b "%LOCALAPPDATA%\Microsoft\WinGet\Packages\ffmpeg.exe" 2^>nul') do set "PATH=%PATH%;%%~dpf"
+exit /b 0
+
+rem Ждёт ответа по адресу: %1 - адрес, %2 - секунд
 :wait
-for /l %%i in (1,1,120) do (
+for /l %%i in (1,1,%~2) do (
   curl -fsS -o nul "%~1" >nul 2>&1 && exit /b 0
   timeout /t 1 /nobreak >nul
 )
 exit /b 1
+
+:end
+endlocal

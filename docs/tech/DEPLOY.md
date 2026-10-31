@@ -7,13 +7,13 @@
 | # | Способ | Команда | Что получается | Нужно |
 |---|---|---|---|---|
 | 1 | Демо в интернете | https://charg3d.ru/lineops/ | готовый стенд: сайт, сервер смены, APK, каталог аэропортов | браузер (пока стенд закрыт паролем) |
-| 2 | Двойной клик | `LineOps.bat` (Windows), `LineOps.command` (macOS), `./LineOps.sh` (Linux) | сам выбирает: Docker → Node.js → офлайн-файл или демо | Docker или Node.js 22.13+ |
-| 3 | Docker одной командой | `./scripts/up.sh` | сайт и сервер смены на http://localhost/lineops/ | Docker |
-|   | — без сети при сборке | `./scripts/up.sh --cached` | каталог аэропортов только из `public/airports` | |
-|   | — быстро, без каталога | `./scripts/up.sh --fast` | аэропорты грузятся из OpenStreetMap по запросу | |
-|   | — с PostgreSQL | `./scripts/up.sh --pg` | база PostgreSQL вместо SQLite | Docker Compose |
-|   | — голос без облака | `./scripts/up.sh --stt` | плюс Whisper на этой машине ([LOCAL_STT.md](LOCAL_STT.md)) | cmake, C++, ffmpeg |
-|   | — управление | `./scripts/up.sh stop`, `status`, `logs` | | |
+| 2 | Двойной клик | `LineOps.bat` (Windows), `LineOps.command` (macOS), `./LineOps.sh` (Linux) | меню; Docker → Node.js → офлайн-файл; недостающее предлагает поставить | ничего: Docker или Node.js скрипт предложит сам |
+| 3 | Одной командой | `./LineOps.sh start` (Windows: `LineOps.bat start`, те же параметры) | сайт и сервер смены на http://localhost/lineops/ | Docker (поставит с вашего согласия) |
+|   | — без сети при сборке | `./LineOps.sh start --cached` | каталог аэропортов только из `public/airports` | |
+|   | — быстро, без каталога | `./LineOps.sh start --fast` | аэропорты грузятся из OpenStreetMap по запросу | |
+|   | — с PostgreSQL | `./LineOps.sh start --pg` | база PostgreSQL вместо SQLite | Docker Compose |
+|   | — голос без облака | `./LineOps.sh start --stt` | плюс Whisper на этой машине ([LOCAL_STT.md](LOCAL_STT.md)) | cmake, C++, ffmpeg (поставит сам) |
+|   | — управление | `./LineOps.sh stop`, `status`, `logs` | | |
 | 4 | Docker Compose вручную | `docker compose up -d --build` | то же, настройки — в `.env` (образец `.env.example`) | Docker Compose |
 | 5 | Без Docker (Node.js) | `npm ci && (cd server && npm ci) && npm run build && npm run server` + `npx vite preview` | сервер на 8787, сайт на 4173 | Node.js 22.13+ |
 | 6 | Разработка | `./scripts/dev.sh` и в соседнем окне `npm run server` | горячая перезагрузка, `/api` и `/ws` проксируются на 8787 | Node.js |
@@ -73,7 +73,7 @@ include snippets/lineops.conf;            # файл кладёт deploy.sh (dep
 ## Без интернета (ноутбук на защите)
 
 ```bash
-./scripts/up.sh                                 # сайт + сервер + каталог аэропортов: http://localhost/lineops/ (Compose необязателен)
+./LineOps.sh start                              # сайт + сервер + каталог аэропортов: http://localhost/lineops/ (Compose необязателен)
 ```
 
 Телефоны инженеров подключаются к ноутбуку по локальной сети (например, через раздачу Wi-Fi с телефона): запустите с `LINEOPS_BIND=0.0.0.0` и откройте `http://<ip-ноутбука>/lineops/#/engineer`. Каталог аэропортов выкачайте заранее (`npm run airports:fetch`) и собирайте с `--cached`.
