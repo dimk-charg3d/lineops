@@ -18,7 +18,7 @@ docs/presentation_xi/build/out_variants/
 public/airports/
 scripts/airports/build/
 
-# Запуск на этой машине: база сервера, процессы ./LineOps.sh и ./scripts/up.sh --stt
+# Запуск на этой машине: база сервера, процессы ./LineOps.sh (Node.js, Whisper)
 data/
 .lineops-run/
 

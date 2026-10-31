@@ -111,21 +111,23 @@
 ```bash
 git clone https://github.com/dimk-charg3d/lineops.git
 cd lineops
-./LineOps.sh          # Windows: LineOps.bat, macOS: двойной клик по LineOps.command
+./LineOps.sh          # меню; Windows: LineOps.bat, macOS: двойной клик по LineOps.command
+./LineOps.sh start    # сразу запустить; --stt — плюс голос копилота без интернета
 ./LineOps.sh stop     # остановить
 ```
 
-Скрипт сам выбирает способ: Docker (сайт, сервер смены и каталог аэропортов России в контейнерах, через `scripts/up.sh`) → Node.js 22.13+ (то же без Docker) → офлайн-файл или демо, если нет ни того ни другого. В Docker сайт открывается на http://localhost/lineops/ (если порт 80 занят — на 8080), приложение инженера: `http://localhost/lineops/#/engineer`. Бот в Telegram локально не включается, ему нужен токен (`LINEOPS_TELEGRAM_TOKEN`); всё остальное работает без него.
+Скрипт сам выбирает способ: Docker (сайт, сервер смены и каталог аэропортов России в контейнерах) → Node.js 22.13+ (то же без Docker) → офлайн-файл или демо. Чего не хватает — Docker, Node.js, пакетов для Whisper, — предлагает поставить и ставит только с вашего согласия (`--yes` — не спрашивать). В Docker сайт открывается на http://localhost/lineops/ (если порт 80 занят — на 8080), приложение инженера: `http://localhost/lineops/#/engineer`. Бот в Telegram локально не включается, ему нужен токен (`LINEOPS_TELEGRAM_TOKEN`); всё остальное работает без него.
 
 ### Docker вручную
 
 ```bash
-./scripts/up.sh                                   # сайт + сервер смены + каталог аэропортов: http://localhost/lineops/
-./scripts/up.sh --cached                          # каталог только из public/airports, без сети при сборке
-./scripts/up.sh --fast                            # без каталога аэропортов
-./scripts/up.sh --pg                              # с PostgreSQL вместо SQLite
-./scripts/up.sh stop | status | logs
-docker compose up -d --build                      # то же без проверок (нужен плагин compose; up.sh обходится и без него)
+./LineOps.sh start                                # сайт + сервер смены + каталог аэропортов: http://localhost/lineops/
+./LineOps.sh start --cached                       # каталог только из public/airports, без сети при сборке
+./LineOps.sh start --fast                         # без каталога аэропортов
+./LineOps.sh start --pg                           # с PostgreSQL вместо SQLite
+./LineOps.sh start --stt                          # плюс голос копилота без интернета (Whisper)
+./LineOps.sh stop | status | logs
+docker compose up -d --build                      # то же без проверок (нужен плагин compose; LineOps.sh обходится и без него)
 docker compose --profile test run --rm test       # автотесты в контейнере
 docker compose --profile dev up                   # разработка с горячей перезагрузкой, :5173
 npm run airports:fetch                            # выкачать снимки OSM всех российских аэропортов в public/airports
@@ -135,7 +137,7 @@ npm run airports:fetch                            # выкачать снимк�
 
 | Переменная | По умолчанию | Назначение |
 |---|---|---|
-| `LINEOPS_PORT` | `80` | Порт на хосте (`scripts/up.sh` возьмёт 8080, если 80 занят) |
+| `LINEOPS_PORT` | `80` | Порт на хосте (`./LineOps.sh` возьмёт 8080, если 80 занят) |
 | `LINEOPS_BIND` | `127.0.0.1` | Адрес привязки. `0.0.0.0`: открыть для телефонов в локальной сети (тогда задайте пароли) |
 | `LINEOPS_AIRPORTS` | `all` | Каталог аэропортов в образе: `all`, `cached` (только выкачанное), `none` |
 | `LINEOPS_OPEN_STAND` | `1` | Локальный стенд: диспетчерская без пароля |
@@ -233,8 +235,8 @@ npm run test:go                               # ядро на Go: go vet и те
 ## Развёртывание
 
 - Демо без установки: https://charg3d.ru/lineops/
-- Локально: `./scripts/up.sh` → http://localhost/lineops/ (см. [Быстрый старт](#быстрый-старт)).
-- Без интернета на защите: `./scripts/up.sh --cached` с выкачанным заранее каталогом; для телефонов инженеров в локальной сети — `LINEOPS_BIND=0.0.0.0` и пароли.
+- Локально: `./LineOps.sh start` → http://localhost/lineops/ (см. [Быстрый старт](#быстрый-старт)).
+- Без интернета на защите: `./LineOps.sh start --cached` с выкачанным заранее каталогом; для телефонов инженеров в локальной сети — `LINEOPS_BIND=0.0.0.0` и пароли.
 - Стенд: каждый push в `main` прогоняет тесты, собирает образы `lineops-web` и `lineops-api` в GitHub Container Registry и сам выкатывает их на сервер (`deploy/deploy.sh`, проверка `/api/health`, откат при сбое).
 
 Подробно: [DEPLOY.md](docs/tech/DEPLOY.md), перевод на PostgreSQL: [DEPLOY_POSTGRES.md](docs/tech/DEPLOY_POSTGRES.md).
