@@ -118,6 +118,10 @@ export const REGULATION_PARAMS: RegulationParam[] = [
   // --- Назначение -----------------------------------------------------------------------
   { key: 'algorithm', group: 'ASSIGN', kind: 'choice', label: 'Алгоритм назначения', hint: '',
     options: ASSIGN_ALGORITHMS.map(a => ({ id: a.id, label: a.id === 'GLOBAL' ? 'LineOps' : a.title.split(':')[0], hint: `${a.short} ${a.weaknesses}` })) },
+  { key: 'queueAwareSla', group: 'ASSIGN', kind: 'bool', label: 'Учитывать, сколько вызов уже ждёт',
+    hint: 'Успевает ли кандидат, считается от остатка норматива: вызов ждёт 10 минут, инженер в 7 — это уже опоздание, а не «успевает».' },
+  { key: 'overdueWeight', group: 'ASSIGN', kind: 'number', min: 0, max: 2, step: 0.05, unit: '', label: 'Штраф за опоздание',
+    hint: 'Когда норматив не успеть, опоздание дорожает квадратично: система делит его между вызовами, а не оставляет один вызов надолго. 0 — выключено.' },
   { key: 'preferExactCategory', group: 'ASSIGN', kind: 'bool', label: 'Сначала точная квалификация',
     hint: 'На вызов Cat A идёт техник A, а инженер B1/B2 — только если техника, успевающего в норматив, нет.' },
   { key: 'fatigueTieBreak', group: 'ASSIGN', kind: 'bool', label: 'Ротация при равном времени',

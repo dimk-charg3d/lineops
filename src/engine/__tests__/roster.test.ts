@@ -133,3 +133,23 @@ describe('состав смены: приём и снятие сотрудник
     expect(restored.getState().workers.some(w => w.id === 'w-b2-51')).toBe(true);
   });
 });
+
+describe('время ожидания вызова', () => {
+  it('в очереди растёт от вызова, с назначением замирает', () => {
+    const { engine, run } = makeEngine();
+    engine.dispatch({ type: 'CONFIGURE_SHIFT', b1: 2, b2: 0, catA: 0, vehicles: 0 });
+    const stand = engine.getStands()[0];
+    engine.dispatch({ type: 'CREATE_CALL', task: {
+      id: 'T-W', standId: stand.id, standLabel: `Стоянка ${stand.label}`, aircraftType: stand.aircraftType, categoryCode: 'B2', categoryLabel: 'ОТО',
+      priority: 'URGENT', status: 'QUEUED', crew: [], requiredCrew: [{ categoryCode: 'B2', count: 1 }], arrivedCount: 0, maxEtaMinutes: 0,
+      slaLimitMinutes: 15, withinSla: true, createdAt: '', elapsedQueueSec: 0, elapsedWorkSec: 0, targetWorkSec: 40
+    } });
+    run(20);
+    const waited = engine.getState().tasks.find(t => t.id === 'T-W')!.elapsedQueueSec!;
+    expect(waited).toBeGreaterThan(60);
+    engine.dispatch({ type: 'ADD_WORKER', worker: hire() });
+    expect(engine.getState().tasks.find(t => t.id === 'T-W')!.status).toBe('DISPATCHED');
+    run(10);
+    expect(engine.getState().tasks.find(t => t.id === 'T-W')!.elapsedQueueSec).toBe(waited);
+  });
+});

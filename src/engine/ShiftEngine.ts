@@ -1080,6 +1080,9 @@ export class ShiftEngine {
 
       // Отметки для журнала ТО; вызов, вернувшийся в очередь, их теряет
       const requeued = status === 'QUEUED';
+      // Сколько вызов прождал без бригады: норматив идёт от вызова, поэтому и после отказа
+      // (возврат в очередь) счёт продолжается от создания; с назначением замирает
+      const elapsedQueueSec = requeued && task.createdAtSimSec != null ? Math.max(0, this.simClockSec - task.createdAtSimSec) : task.elapsedQueueSec;
       const arrivedAtSimSec = requeued ? undefined : task.arrivedAtSimSec ?? (isAllArrived ? this.simClockSec : undefined);
       const workStartedAtSimSec = requeued ? undefined : task.workStartedAtSimSec ?? (status === 'WORKING' ? this.simClockSec : undefined);
 
@@ -1088,7 +1091,7 @@ export class ShiftEngine {
       const paidSec = (task.paidSec ?? 0) + (paying ? dtSec * simSpeed : 0);
       const nightPaidSec = (task.nightPaidSec ?? 0) + (paying && this.dayPart === 'NIGHT' ? dtSec * simSpeed : 0);
 
-      return { ...task, arrivedCount: isAllArrived ? task.crew.length : arrivedCount, elapsedWorkSec, elapsedTransitSec, status, arrivedAtSimSec, workStartedAtSimSec, paidSec, nightPaidSec };
+      return { ...task, arrivedCount: isAllArrived ? task.crew.length : arrivedCount, elapsedWorkSec, elapsedTransitSec, elapsedQueueSec, status, arrivedAtSimSec, workStartedAtSimSec, paidSec, nightPaidSec };
     });
 
     if (completedTaskIds.length === 0) {

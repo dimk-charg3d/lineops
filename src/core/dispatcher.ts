@@ -262,9 +262,17 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     }
     return zoneCache.get(stand.id) ?? null;
   };
+  /** Норматив для яруса: весь или его остаток за вычетом прождённого (тюнинг queueAwareSla) */
+  const limitOf = (q: OtoTask): number =>
+    getTuning().queueAwareSla ? q.slaLimitMinutes - (q.elapsedQueueSec || 0) / 60 : q.slaLimitMinutes;
   const slotKey = (reqCat: CategoryCode, w: Worker, arrival: number, q: OtoTask, stand: Stand, delay: number): number => {
-    const tier = candidateTier(reqCat, w.categoryCode, arrival, q.slaLimitMinutes);
+    const limit = limitOf(q);
+    const tier = candidateTier(reqCat, w.categoryCode, arrival, limit);
     let metric = arrival;
+    // Опоздание сверх норматива дорожает квадратично: оптимум делит его между вызовами
+    const late = arrival - limit;
+    const overdue = getTuning().overdueWeight;
+    if (overdue > 0 && late > 0) metric += overdue * late * late;
     if (algorithm === 'DIRECT') metric = Math.hypot(w.x - stand.x, w.y - stand.y) + delay;
     else if (algorithm === 'ZONE') { const z = zoneOf(stand); metric = arrival + (z && w.baseId !== z ? 500 : 0); }
     else if (algorithm === 'FIFO') metric = workerRank.get(w.id) ?? 0;
@@ -1154,7 +1162,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       .filter(w => canServe(w, q.categoryCode, stand.aircraftType))
       // Сравнение на равных: альтернатива тоже заезжает за нужной спецтехникой
       .map(w => fastCalculateEta(w, stand, member.borrowedVehicleKind));
-    const audit = auditChoice(q.categoryCode, q.slaLimitMinutes, member, alternatives);
+    const audit = auditChoice(q.categoryCode, limitOf(q), member, alternatives);
     stat.auditOk = audit.ok;
     stat.fastestAvailableEta = audit.bestEta;
     stat.candidateCount = audit.candidates;

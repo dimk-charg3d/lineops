@@ -255,6 +255,15 @@ export const STUDIES: { id: string; title: string; question: string; configs: Co
     ]
   },
   {
+    id: 'queue', title: 'Остаток норматива и штраф за опоздание', question: 'Считать «успевает ли» от остатка норматива (с учётом прождённого) и штрафовать опоздание квадратично?',
+    configs: [
+      { label: 'выключено (выбрано)', tuning: {} },
+      { label: 'остаток норматива', tuning: { queueAwareSla: true } },
+      { label: 'штраф 0.5', tuning: { overdueWeight: 0.5 } },
+      { label: 'оба', tuning: { queueAwareSla: true, overdueWeight: 0.5 } }
+    ]
+  },
+  {
     id: 'reposition', title: 'Перестановка в простое', question: 'Переставлять свободных инженеров к стоянкам без прикрытия, когда очереди нет?',
     configs: [
       { label: 'выключена', tuning: { reposition: false } },
