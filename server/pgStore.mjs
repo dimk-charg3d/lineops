@@ -232,6 +232,12 @@ export async function openPgStore(connectionString, { log, sealer = createSealer
       if (r) r.lastDeskAt = ts;
       enqueue(() => pool.query('UPDATE rooms SET last_desk_at = $1 WHERE code = $2', [ts, code]));
     },
+    /** Закрытая смена снова идёт под тем же кодом: снимки и журнал у неё прежние */
+    reopenRoom: (code, ts) => {
+      const r = roomCache.get(code);
+      if (r) { r.closedAt = null; r.closeReason = null; r.summary = null; r.lastDeskAt = ts; }
+      enqueue(() => pool.query('UPDATE rooms SET closed_at = NULL, close_reason = NULL, summary = NULL, last_desk_at = $1 WHERE code = $2', [ts, code]));
+    },
     /** summary — итоги смены для архива; снимки смены, кроме последнего, не нужны */
     closeRoom: (code, ts, reason, summary = null) => {
       const r = roomCache.get(code);

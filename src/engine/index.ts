@@ -3,6 +3,8 @@
  * (npm run build:engine) и не тянет React и DOM.
  */
 export { ShiftEngine, NO_REPLY_TIMEOUT_SEC, AOG_REPLY_TIMEOUT_SEC, SCENARIO_NAMES } from './ShiftEngine';
+// Ключ аэропорта: у каждого аэропорта своя смена со своим кодом (/api/rooms/airport)
+export { airportKeyOf } from './airports';
 export type { EngineCommand, EngineCommandType, EngineEvent, EngineState, EngineSnapshot } from './ShiftEngine';
 export { parseMetarWeather, WEATHER_PROFILES, WEATHER_ORDER } from '../core/weather';
 

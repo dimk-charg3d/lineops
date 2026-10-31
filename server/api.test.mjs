@@ -633,7 +633,8 @@ describe('выход и отзыв токена', () => {
     let base = await boot(store);
     expect((await fetch(base + '/api/logout', { method: 'POST' })).status).toBe(401);
     const a = await (await fetch(base + '/api/rooms', { method: 'POST' })).json();
-    const exp = t => JSON.parse(Buffer.from(t.split('.')[0], 'base64url').toString()).exp;
+    // JWT: заголовок.нагрузка.подпись — срок в нагрузке
+    const exp = t => JSON.parse(Buffer.from(t.split('.')[1], 'base64url').toString()).exp;
     const deskLife = exp(a.token) - Math.floor(Date.now() / 1000);
     expect(deskLife).toBeGreaterThan(11.9 * 3600);
     await fetch(base + '/api/logout', { method: 'POST', headers: { authorization: `Bearer ${a.token}` } });

@@ -120,6 +120,7 @@ const app = createApp({
   registration: process.env.LINEOPS_REGISTRATION !== '0',
   createEngine: () => new ShiftEngine(),
   restoreEngine: snap => ShiftEngine.restore(snap),
+  airportKeyOf: engineLib.airportKeyOf,
   parseMetar: parseMetarWeather,
   archiveKeep: Number(process.env.LINEOPS_ARCHIVE_KEEP) || undefined,
   idleMs: Number(process.env.LINEOPS_IDLE_MS) || undefined,

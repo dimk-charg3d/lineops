@@ -106,6 +106,33 @@ export const openapiSpec = {
         responses: { 200: ok({ type: 'object', properties: { ok: { type: 'boolean' } } }), 401: DESK_401 }
       }
     },
+    '/api/refresh': {
+      post: {
+        tags: ['Вход'], summary: 'Продлить вход: новая пара токенов по токену продления',
+        description: 'Тело `{refreshToken}`. Токен продления одноразовый (при продлении отзывается), живёт 30 дней у диспетчерской и 12 часов у инженера. Смена закрылась сама (простой, переход на другой аэропорт) — поднимается под тем же кодом; закрыта кнопкой «Завершить смену» — 410.',
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['refreshToken'], properties: { refreshToken: { type: 'string' } } } } } },
+        responses: {
+          200: ok(ref('Session')),
+          401: err('Токен продления неверен, просрочен или уже использован', ['unauthorized']),
+          410: err('Смену не поднять', ['room_closed', 'unknown_worker']),
+          429: err('Лимит попыток', ['too_many_attempts'])
+        }
+      }
+    },
+    '/api/rooms/airport': {
+      post: {
+        tags: ['Вход'], summary: 'Смена аэропорта: у каждого аэропорта свой код смены', security: desk,
+        description: 'Тело `{key, hint}`: ключ аэропорта (`SVO` или `CUSTOM:…` — отпечаток схемы) и код, который клиент помнит за этим аэропортом. Возвращается идущая смена этого аэропорта, закрытая сама — под тем же кодом (`airport.how: reopened`), иначе новая (`created`; схему клиент присылает командой SET_AIRFIELD). Прежняя смена закрывается, как только от неё отключаются, и ждёт возвращения.',
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['key'], properties: { key: { type: 'string', example: 'SVO' }, hint: { type: 'string', example: 'K7Q2' } } } } } },
+        responses: {
+          200: ok(ref('Session')),
+          400: err('Неверный ключ аэропорта', ['bad_airport']),
+          401: DESK_401,
+          429: err('Не больше 2 смен на пользователя и 3 на адрес', ['too_many_rooms']),
+          503: err('Нет мест для смены', ['no_free_rooms'])
+        }
+      }
+    },
     '/api/scene': {
       get: {
         tags: ['Смена'], summary: 'Полигон смены для навигатора инженера (любая роль со сменой)',

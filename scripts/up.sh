@@ -6,6 +6,7 @@
 #   ./scripts/up.sh --cached     каталог аэропортов только из public/airports, без сети при сборке
 #   ./scripts/up.sh --fast       без каталога аэропортов (LINEOPS_AIRPORTS=none)
 #   ./scripts/up.sh --pg         с PostgreSQL вместо SQLite
+#   ./scripts/up.sh --stt        плюс распознавание речи копилота на этой машине (Whisper, без облака)
 #   ./scripts/up.sh stop|status|logs
 #
 # Порт: LINEOPS_PORT, иначе 80, а если он занят — первый свободный из 8080, 8081, 8090.
@@ -16,6 +17,27 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 say()  { printf '\033[1;34m[LineOps]\033[0m %s\n' "$*"; }
+# Распознавание речи копилота (scripts/stt): процесс на этой машине, не в Docker — ему нужны все ядра
+STT_PID=.lineops-run/stt.pid
+STT_LOG=.lineops-run/stt.log
+stt_running() { [ -f "$STT_PID" ] && kill -0 "$(cat "$STT_PID")" 2>/dev/null; }
+stt_stop() { if stt_running; then kill "$(cat "$STT_PID")" 2>/dev/null || true; fi; rm -f "$STT_PID"; }
+stt_start() {
+    if stt_running; then say "Распознавание речи уже запущено (127.0.0.1:${STT_PORT:-8178})."; return; fi
+    [ -x "${STT_DIR:-$HOME/.local/share/lineops-stt}/whisper.cpp/build/bin/whisper-server" ] || {
+        say "Whisper ещё не установлен: собираю whisper.cpp и скачиваю модель (один раз, несколько минут)…"
+        scripts/stt/setup.sh
+    }
+    mkdir -p .lineops-run
+    nohup scripts/stt/run.sh >"$STT_LOG" 2>&1 &
+    echo $! >"$STT_PID"
+    for _ in $(seq 1 30); do
+        curl -fsS -o /dev/null "http://127.0.0.1:${STT_PORT:-8178}/" 2>/dev/null && { say "Распознавание речи: 127.0.0.1:${STT_PORT:-8178} (журнал — $STT_LOG)"; return; }
+        stt_running || break
+        sleep 1
+    done
+    warn "Распознавание речи не поднялось: tail $STT_LOG. Копилот будет слушать через браузер."
+}
 warn() { printf '\033[1;33m[LineOps]\033[0m %s\n' "$*"; }
 die()  { printf '\033[1;31m[LineOps]\033[0m %s\n' "$*" >&2; exit 1; }
 
@@ -57,17 +79,21 @@ plain() {
 PROFILES=()
 AIRPORTS="${LINEOPS_AIRPORTS:-all}"
 CMD=up
+STT="${LINEOPS_STT:-}"
 for a in "$@"; do
     case "$a" in
         --fast) AIRPORTS=none ;;
         --cached) AIRPORTS=cached ;;
+        --stt) STT=1 ;;
         --pg) PROFILES+=(--profile db); export DATABASE_URL="${DATABASE_URL:-postgres://lineops:${POSTGRES_PASSWORD:-lineops_secret}@db:5432/lineops}" ;;
         stop|status|logs) CMD="$a" ;;
-        -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
         *) die "Неизвестный параметр: $a (см. --help)" ;;
     esac
 done
 
+[ "$CMD" = stop ] && stt_stop
+[ "$CMD" = status ] && { if stt_running; then say "Распознавание речи: работает (127.0.0.1:${STT_PORT:-8178})"; else say "Распознавание речи: не запущено (--stt)"; fi; }
 if [ ${#COMPOSE[@]} -eq 0 ] && [ "$CMD" != up ]; then plain "$CMD"; exit 0; fi
 case "$CMD" in
     stop)   "${COMPOSE[@]}" --profile db down; say "Остановлено."; exit 0 ;;
@@ -114,8 +140,11 @@ if curl -fsS -o /dev/null "$BASE/lineops/api/health" 2>/dev/null; then api="се
 else api="сервер смены не ответил (./scripts/up.sh logs) — сайт работает без него"; fi
 airports=$(curl -fsS "$BASE/lineops/airports/index.json" 2>/dev/null | grep -o '"mapped":true' | wc -l || true)
 
+[ -n "$STT" ] && stt_start
 say "Готово: $BASE/lineops/"
 say "  $api"
 say "  каталог аэропортов России: ${airports:-0} со схемой (редактор полигона → «Аэропорт по коду»)"
 say "  приложение инженера: $BASE/lineops/#/engineer"
+if stt_running; then say "  голос копилота: на этой машине (Whisper), без интернета"
+else say "  голос копилота: через браузер (для работы без сети — ./scripts/up.sh --stt)"; fi
 say "  остановить: ./scripts/up.sh stop   журналы: ./scripts/up.sh logs"

@@ -50,12 +50,17 @@ describe('архив смен: клиент против настоящего с
     const code = a.session.room!;
     app.rooms.close(code, 'idle');
 
-    // новая смена с подсказкой «прошлая — эта»: продолжается с вызовом
-    const b = await createRoom(base, code);
-    if (!b.ok) throw new Error('вторая смена не началась');
-    expect(b.session).toMatchObject({ resumed: 'archive', resumedFrom: code });
+    // подсказка «прошлая — эта»: смена поднимается под тем же кодом, вызов на месте
+    const resumed = await createRoom(base, code);
+    if (!resumed.ok) throw new Error('смена не поднялась');
+    expect(resumed.session).toMatchObject({ resumed: 'archive', resumedFrom: code, room: code });
+    expect(app.rooms.get(code).host.engine.getState().tasks.map((t: any) => t.id)).toContain('T-CLIENT-ARC');
+
+    // завершили кнопкой: смена в архиве; смотрит её диспетчер из новой смены
+    app.rooms.close(code, 'closed_by_desk');
+    const b = await createRoom(base);
+    if (!b.ok) throw new Error('новая смена не началась');
     expect(b.session.room).not.toBe(code);
-    expect(app.rooms.get(b.session.room).host.engine.getState().tasks.map((t: any) => t.id)).toContain('T-CLIENT-ARC');
 
     // архив: список, одна смена с вызовами, лента, файлы
     const list = await fetchShifts(b.session, 10, base);

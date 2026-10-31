@@ -355,6 +355,209 @@
         }
       }
     },
+    "/api/refresh": {
+      "post": {
+        "tags": [
+          "Вход"
+        ],
+        "summary": "Продлить вход: новая пара токенов по токену продления",
+        "description": "Тело `{refreshToken}`. Токен продления одноразовый (при продлении отзывается), живёт 30 дней у диспетчерской и 12 часов у инженера. Смена закрылась сама (простой, переход на другой аэропорт) — поднимается под тем же кодом; закрыта кнопкой «Завершить смену» — 410.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "refreshToken"
+                ],
+                "properties": {
+                  "refreshToken": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "description": "Токен продления неверен, просрочен или уже использован. Коды: unauthorized",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Смену не поднять. Коды: room_closed, unknown_worker",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Лимит попыток. Коды: too_many_attempts",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/rooms/airport": {
+      "post": {
+        "tags": [
+          "Вход"
+        ],
+        "summary": "Смена аэропорта: у каждого аэропорта свой код смены",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "description": "Тело `{key, hint}`: ключ аэропорта (`SVO` или `CUSTOM:…` — отпечаток схемы) и код, который клиент помнит за этим аэропортом. Возвращается идущая смена этого аэропорта, закрытая сама — под тем же кодом (`airport.how: reopened`), иначе новая (`created`; схему клиент присылает командой SET_AIRFIELD). Прежняя смена закрывается, как только от неё отключаются, и ждёт возвращения.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "key"
+                ],
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "example": "SVO"
+                  },
+                  "hint": {
+                    "type": "string",
+                    "example": "K7Q2"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "400": {
+            "description": "Неверный ключ аэропорта. Коды: bad_airport",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет токена диспетчерской или он просрочен. Коды: unauthorized",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Не больше 2 смен на пользователя и 3 на адрес. Коды: too_many_rooms",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Нет мест для смены. Коды: no_free_rooms",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/scene": {
       "get": {
         "tags": [

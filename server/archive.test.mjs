@@ -188,13 +188,15 @@ describe('архив смен через HTTP', () => {
     expect((await post(base, '/api/rooms', { resume: '???' })).status).toBe(200);
   });
 
-  it('вход по паролю тоже умеет «продолжить прошлую»; со своим кодом идёт в эту смену, а не в архив', async () => {
+  it('вход по паролю тоже умеет «продолжить прошлую»: смена поднимается под тем же кодом', async () => {
     const base = await start();
     const a = await shiftWithCalls(base, 'idle');
-    const l = await (await post(base, '/api/login', { login: 'dispatcher', password: 'pw', resume: a.room })).json();
-    expect(l).toMatchObject({ resumed: 'archive', resumedFrom: a.room });
-    // закрытая смена по явному коду — как и раньше, отказ
+    // закрытая смена по явному коду — отказ: явный код только для идущей
     expect((await post(base, '/api/login', { login: 'dispatcher', password: 'pw', room: a.room })).status).toBe(410);
+    const l = await (await post(base, '/api/login', { login: 'dispatcher', password: 'pw', resume: a.room })).json();
+    expect(l).toMatchObject({ resumed: 'archive', resumedFrom: a.room, room: a.room });
+    // теперь она снова идёт — в неё можно войти по коду
+    expect((await post(base, '/api/login', { login: 'dispatcher', password: 'pw', room: a.room })).status).toBe(200);
   });
 
   it('в архиве остаётся не больше archiveKeep смен: старшие удаляются целиком', async () => {

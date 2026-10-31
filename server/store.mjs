@@ -174,6 +174,7 @@ export function openStore(path = ':memory:', { sealer = createSealer(null) } = {
   const putRoom = db.prepare('INSERT INTO rooms (code, created_at, last_desk_at, owner) VALUES (?, ?, ?, ?)');
   const touchRoom = db.prepare('UPDATE rooms SET last_desk_at = ? WHERE code = ?');
   const closeRoom = db.prepare('UPDATE rooms SET closed_at = ?, close_reason = ?, summary = ? WHERE code = ? AND closed_at IS NULL');
+  const reopenRoom = db.prepare('UPDATE rooms SET closed_at = NULL, close_reason = NULL, summary = NULL, last_desk_at = ? WHERE code = ?');
   const ROOM_COLS = 'code, created_at AS createdAt, last_desk_at AS lastDeskAt, closed_at AS closedAt, close_reason AS closeReason, summary, owner';
   const closedRooms = db.prepare(`SELECT ${ROOM_COLS} FROM rooms WHERE closed_at IS NOT NULL ORDER BY closed_at DESC LIMIT ?`);
   const closedRoomsOf = db.prepare(`SELECT ${ROOM_COLS} FROM rooms WHERE closed_at IS NOT NULL AND owner IS ? ORDER BY closed_at DESC LIMIT ?`);
@@ -215,6 +216,8 @@ export function openStore(path = ':memory:', { sealer = createSealer(null) } = {
     /** owner — логин того, кто открыл смену (null — открытый стенд или служебная) */
     createRoom: (code, ts, owner = null) => { putRoom.run(code, ts, ts, owner); },
     touchRoom: (code, ts) => { touchRoom.run(ts, code); },
+    /** Закрытая смена снова идёт под тем же кодом: снимки и журнал у неё прежние */
+    reopenRoom: (code, ts) => { reopenRoom.run(ts, code); },
     /** summary — итоги смены для архива; снимки смены, кроме последнего, не нужны */
     closeRoom: (code, ts, reason, summary = null) => {
       closeRoom.run(ts, reason, summary == null ? null : sealer.sealJson(summary, 'rooms.summary'), code);
