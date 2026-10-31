@@ -13,6 +13,7 @@
 
 import { DEFECT_TYPES, defectClassByVoice, matchFaultByVoice } from '../constants';
 import { WeatherMode, CrewRequirement } from '../types';
+import { resolveAirportCode } from './osmImport';
 
 export type VoiceAction = (
   | {
@@ -77,6 +78,16 @@ export type VoiceAction = (
       scenarioName: string;
       rawText: string;
     }
+  /** «открой параметры»: окно параметров смены */
+  | { type: 'OPEN_SETTINGS'; rawText: string }
+  /** «закрой окно»: закрыть открытые окна поверх карты */
+  | { type: 'CLOSE_WINDOWS'; rawText: string }
+  /** «вернись в Шереметьево» */
+  | { type: 'OPEN_SVO'; rawText: string }
+  /** «открой свой полигон»: последняя своя схема */
+  | { type: 'OPEN_CUSTOM'; rawText: string }
+  /** «открой аэропорт Пулково», «перейди в Казань»: аэропорт из каталога России (query — как сказано) */
+  | { type: 'OPEN_AIRPORT'; query: string; rawText: string }
   | {
       type: 'UNKNOWN';
       rawText: string;
@@ -435,6 +446,43 @@ export function normalizeSpeech(raw: string): string {
     .replace(/движ[ое]к/gi, 'двигатель');
 }
 
+// ---------------------------------------------------------------------------
+// Навигация голосом: окна и аэропорты
+// ---------------------------------------------------------------------------
+const OPEN_VERB = '(?:открой(?:те)?|открыть|покажи(?:те)?|загрузи(?:те)?|перейди(?:те)?|переключи(?:сь|те)?|вернись|вернуться|верни(?:те)?|давай|иди)';
+const NAV_SETTINGS = new RegExp(`(?<![а-я])${OPEN_VERB}\\s+(?:окно\\s+)?(?:параметр|настройк|регламент|константы)`);
+const NAV_CLOSE = /(?<![а-я])(?:закрой(?:те)?|закрыть|сверни(?:те)?)\s+(?:вс[её]|окн|параметр|настройк|аналитик|журнал|меню)|^(?:закрой(?:те)?|закрыть)$/;
+const NAV_SVO = new RegExp(`(?<![а-я])${OPEN_VERB}\\s+(?:(?:в|на)\\s+)?(?:аэропорт[а-я]*\\s+)?шереметьев`);
+const NAV_CUSTOM = new RegExp(`(?<![а-я])${OPEN_VERB}\\s+(?:(?:в|на)\\s+)?(?:сво[йеи]|наш|мой)[а-я]*\\s+(?:полигон|аэродром|аэропорт|схем)`);
+const NAV_AIRPORT = new RegExp(`(?<![а-я])${OPEN_VERB}\\s+(?:(?:в|на)\\s+)?(?:аэропорт|аэродром)[а-я]*\\s+(.+)$`);
+const NAV_SHORT = new RegExp(`(?<![а-я])${OPEN_VERB}\\s+(?:(?:в|на)\\s+)?([а-я-]{4,}(?:\\s[а-я-]{4,})?)$`);
+
+/** Название как сказано → код ИКАО: «Казани», «Пулкове», «в Сочи» — по основе слова */
+export function resolveSpokenAirport(query: string): string | null {
+  const q = query.toLowerCase().replace(/ё/g, 'е').trim();
+  const stem = q.replace(/[аеиоуыюяь]{1,2}$/, '');
+  return resolveAirportCode(q)?.code ?? (stem.length >= 4 ? resolveAirportCode(stem)?.code : undefined) ?? null;
+}
+
+/** Окна и аэропорты: «открой параметры», «закрой окно», «перейди в Шереметьево», «открой аэропорт Пулково» */
+export type NavAction =
+  | { type: 'OPEN_SETTINGS' } | { type: 'CLOSE_WINDOWS' } | { type: 'OPEN_SVO' } | { type: 'OPEN_CUSTOM' }
+  | { type: 'OPEN_AIRPORT'; query: string };
+
+export function parseNavigation(said: string): NavAction | null {
+  const t = said.toLowerCase().replace(/ё/g, 'е').replace(/[.,!?;:]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (NAV_SETTINGS.test(t)) return { type: 'OPEN_SETTINGS' };
+  if (NAV_CLOSE.test(t)) return { type: 'CLOSE_WINDOWS' };
+  if (NAV_SVO.test(t)) return { type: 'OPEN_SVO' };
+  if (NAV_CUSTOM.test(t)) return { type: 'OPEN_CUSTOM' };
+  const m = t.match(NAV_AIRPORT);
+  if (m && m[1].trim()) return { type: 'OPEN_AIRPORT', query: m[1].trim() };
+  // Без слова «аэропорт» — только известные: «открой Пулково», «перейди в Казань»
+  const short = t.match(NAV_SHORT);
+  if (short && resolveSpokenAirport(short[1])) return { type: 'OPEN_AIRPORT', query: short[1] };
+  return null;
+}
+
 /** Как называют букву стоянки вслух и как её пишет распознавание */
 const LETTER_SOUNDS: Record<string, string> = {
   a: 'а|a|эй', b: 'б|бэ|бе|b|би|в|вэ', c: 'с|си|цэ|це|c', d: 'д|дэ|де|ди|d', e: 'е|э|e', f: 'ф|эф|f',
@@ -595,6 +643,10 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
     return { type: 'UNKNOWN', rawText: raw, reason: 'Команда отменена голосом: ничего не сделано' };
   }
   const norm = applyCorrections(said, knownStandIds);
+
+  // Навигация: окна и аэропорты. Без номера стоянки — иначе «открой вызов на 104» ушёл бы сюда
+  const nav = parseNavigation(said);
+  if (nav && extractStandMentions(said, knownStandIds).length === 0) return { ...nav, rawText: raw } as VoiceAction;
 
   // Погоду убрали: «убери туман», «снег закончился», «погода нормальная». Раньше отмены: «отмени снегопад» не про вызов
   if (WX_CLEAR.test(norm) && extractStandMentions(norm, knownStandIds).length === 0) {

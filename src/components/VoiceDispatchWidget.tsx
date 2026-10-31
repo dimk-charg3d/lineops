@@ -14,6 +14,11 @@ import { VoiceRecognitionSession, WakeWordSession, isSpeechRecognitionSupported,
 import { VoiceAction, VoiceContextCall, resolveVoiceCommand } from '../services/voiceCommandParser';
 
 const WAKE_STORAGE_KEY = 'lineops.voice.wake';
+
+/** Команды без отсчёта подтверждения: ничего не меняют необратимо */
+const INSTANT_TYPES = new Set<VoiceAction['type']>(['OPEN_SETTINGS', 'CLOSE_WINDOWS', 'OPEN_SVO', 'OPEN_CUSTOM', 'OPEN_AIRPORT', 'TOGGLE_PAUSE', 'SET_SPEED', 'SET_WEATHER']);
+const isInstant = (a: VoiceAction): boolean =>
+  INSTANT_TYPES.has(a.type) || (a.type === 'RUN_SCENARIO' && a.scenarioId !== 'reset');
 const readWakePref = (): boolean => { try { return localStorage.getItem(WAKE_STORAGE_KEY) === '1'; } catch { return false; } };
 const writeWakePref = (on: boolean) => { try { localStorage.setItem(WAKE_STORAGE_KEY, on ? '1' : '0'); } catch { /* без сохранения */ } };
 
@@ -113,7 +118,9 @@ export function VoiceDispatchWidget({
     const action = resolveVoiceCommand(text, knownStandIdsRef.current, alternatives, { recent: recentCallsRef.current });
 
     if (action.type !== 'UNKNOWN') {
-      triggerConfirmation(action);
+      // Безобидное (окна, аэропорт, пауза, скорость, погода, сценарий) — сразу; вызовы, отмена и сброс смены — с отсчётом
+      if (isInstant(action)) execute(action);
+      else triggerConfirmation(action);
       return;
     }
 
@@ -318,6 +325,9 @@ export function VoiceDispatchWidget({
                 <li>• «Включи метель» / «Убери туман»</li>
                 <li>• «Пауза» / «Продолжаем» / «Скорость двадцать»</li>
                 <li>• «Сценарий перехват AOG»</li>
+                <li>• «Открой параметры» / «Закрой окно»</li>
+                <li>• «Открой аэропорт Пулково» / «Перейди в Казань» / «Вернись в Шереметьево»</li>
+                <li>• «Открой свой полигон»</li>
               </ul>
             </div>
           )}
