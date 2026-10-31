@@ -56,7 +56,9 @@ import {
 } from './components';
 import type { PanelTab } from './components';
 import { buildCallTask } from './services/callFactory';
-import { VoiceAction, VoiceContextCall, findStand, standMatches, suggestStands } from './services/voiceCommandParser';
+import { VoiceAction, VoiceContextCall, findStand, standMatches, suggestStands, resolveSpokenAirport } from './services/voiceCommandParser';
+import { importAirport, OsmImportError } from './services/osmImport';
+import { loadAirportIndex, searchAirports } from './services/airportCatalog';
 import { buildVoiceRecentCalls } from './services/voiceContext';
 import { coverageScore, suggestRepositioning, RepositionMove } from './services/coverage';
 import { optimizePosting, PostingResult } from './services/posting';
@@ -456,8 +458,62 @@ export function App() {
     showNotification(`Открыта схема «${meta.name}»${meta.version > 1 ? ` (версия ${meta.version})` : ''}`, 4000);
   };
 
+  /**
+   * Аэропорт по названию, как его сказали: известные — по коду, остальные — поиском по каталогу
+   * России (он лежит рядом с сайтом, поэтому открывается сразу, без OpenStreetMap)
+   */
+  const openAirportByName = useCallback(async (query: string) => {
+    let code = resolveSpokenAirport(query);
+    let name = query;
+    if (!code) {
+      const list = (await loadAirportIndex())?.airports.filter(a => a.mapped) ?? [];
+      const stem = query.replace(/[аеиоуыюяь]{1,2}$/, '');
+      const hit = searchAirports(list, query)[0] ?? (stem.length >= 4 ? searchAirports(list, stem)[0] : undefined);
+      if (hit) { code = hit.icao; name = hit.name; }
+    }
+    if (!code) { showNotification(`Аэропорт «${query}» не найден в каталоге`, 4000); return; }
+    showNotification(`✈ Открываю ${name}…`, 2500);
+    try {
+      const model = await importAirport(code);
+      setCustomElements(model.elements);
+      setCustomConnections(model.connections);
+      setCustomDecor(model.decor);
+      archiveScheme({ elements: model.elements, connections: model.connections, decor: model.decor }, 'OSM', model.report.name);
+      setIsLocationBuilderOpen(false);
+      setAirfieldMode('CUSTOM');
+      setPanelTab('CALLS');
+      showNotification(`✈ ${model.report.name}: ${model.report.counts.stands} стоянок`, 4000);
+    } catch (err) {
+      showNotification(err instanceof OsmImportError ? err.message : 'Не удалось открыть аэропорт', 5000);
+    }
+  }, [showNotification]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const handleVoiceAction = useCallback((action: VoiceAction) => {
     switch (action.type) {
+      case 'OPEN_SETTINGS':
+        setIsRegulationOpen(true);
+        break;
+      case 'CLOSE_WINDOWS':
+        setIsRegulationOpen(false);
+        setIsAnalyticsOpen(false);
+        setIsTimelineOpen(false);
+        setIsSchemesOpen(false);
+        setIsShiftArchiveOpen(false);
+        setIsTechLogOpen(false);
+        setIsShiftModalOpen(false);
+        setEditingWorker(null);
+        break;
+      case 'OPEN_SVO':
+        handleSetAirfieldMode('SVO');
+        setIsLocationBuilderOpen(false);
+        break;
+      case 'OPEN_CUSTOM':
+        handleSetAirfieldMode('CUSTOM');
+        setIsLocationBuilderOpen(false);
+        break;
+      case 'OPEN_AIRPORT':
+        void openAirportByName(action.query);
+        break;
       case 'CREATE_TASK': {
         const stand = findStand(action.standId, activeStands);
         if (!stand) {
@@ -585,7 +641,7 @@ export function App() {
       default:
         break;
     }
-  }, [activeStands, submitTask, cancelTask, showNotification, tasks, promoteTaskToAog, setWeatherMode, setIsPaused, runScenario, simSpeed, setSimSpeed]);
+  }, [activeStands, submitTask, cancelTask, showNotification, tasks, promoteTaskToAog, setWeatherMode, setIsPaused, runScenario, simSpeed, setSimSpeed, openAirportByName]); // eslint-disable-line react-hooks/exhaustive-deps
 
 
   const pendingNotifications = crewNotifications.filter(n => n.status === 'SENT').length;
