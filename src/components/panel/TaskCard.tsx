@@ -21,10 +21,14 @@ export function renderTask(m: PanelModel, task: OtoTask) {
   const departSec = notes.filter(n => n.status === 'ACCEPTED' && n.respondedAtSimSec != null)
     .reduce((max, n) => Math.max(max, n.respondedAtSimSec as number), -1);
 
-  const queueMin = (task.elapsedQueueSec || 0) / 60;
-  // Норматив вызова — тот, что действовал при его создании
+  // Норматив вызова — тот, что действовал при его создании; отсчёт идёт от вызова
   const taskSla = task.slaLimitMinutes || slaLimit();
-  const slaRemaining = taskSla - queueMin - (task.maxEtaMinutes || 0);
+  // Сколько вызов прождал без бригады: в очереди — по часам смены (растёт), после назначения — замершее
+  const queueMin = task.status === 'QUEUED' && task.createdAtSimSec != null
+    ? Math.max(0, simClockSec - task.createdAtSimSec) / 60
+    : (task.elapsedQueueSec || 0) / 60;
+  // Запас: в очереди — сколько ещё можно ждать; у назначенного — норматив − прождал − время в пути
+  const slaRemaining = task.status === 'QUEUED' ? taskSla - queueMin : taskSla - queueMin - (task.maxEtaMinutes || 0);
   const slaState = slaRemaining <= 0 ? 'breach' : slaRemaining <= getRegulation().slaWarnMin ? 'warning' : 'ok';
   const slaColor = slaState === 'breach' ? 'var(--danger)' : slaState === 'warning' ? 'var(--warn)' : 'var(--ok)';
 
@@ -100,9 +104,14 @@ export function renderTask(m: PanelModel, task: OtoTask) {
 
         <div className="mt-1.5 flex items-center justify-between gap-2 text-[12px]">
           <span style={{ color: awaiting ? 'var(--warn)' : 'var(--text-2)' }}>{statusText}</span>
-          {!isCompleted && task.status !== 'WORKING' && task.crew.length > 0 && (
-            <span className="num shrink-0" style={{ color: slaColor }} title="Запас до регламентных 15 минут">
-              {slaState === 'breach' ? `+${fmtMin(Math.abs(slaRemaining))} сверх 15` : `запас ${fmtMin(slaRemaining)}`}
+          {task.status === 'QUEUED' && (
+            <span className="num shrink-0" style={{ color: slaColor }} title={`Ждёт бригаду с момента вызова; норматив ${taskSla} мин от вызова`}>
+              ждёт {fmtMin(queueMin)}{slaState === 'breach' ? ' · норматив сорван' : ` · осталось ${fmtMin(slaRemaining)}`}
+            </span>
+          )}
+          {!isCompleted && task.status === 'DISPATCHED' && task.crew.length > 0 && (
+            <span className="num shrink-0" style={{ color: slaColor }} title={`Прогноз: прождал ${fmtMin(queueMin)} + в пути ${fmtMin(task.maxEtaMinutes || 0)} против норматива ${taskSla} мин`}>
+              {slaState === 'breach' ? `+${fmtMin(Math.abs(slaRemaining))} сверх ${taskSla}` : `запас ${fmtMin(slaRemaining)}`}
             </span>
           )}
         </div>
@@ -124,10 +133,14 @@ export function renderTask(m: PanelModel, task: OtoTask) {
       {isExpanded && (
         <div className="px-3 pb-3 space-y-3 border-t" style={{ borderColor: 'var(--border)' }}>
           {/* Хронология: вызов → убытие → прибытие */}
-          <div className="grid grid-cols-3 gap-2 pt-3 text-[12px]">
+          <div className="grid grid-cols-4 gap-2 pt-3 text-[12px]">
             <div>
               <div className="ui-label">Вызов</div>
               <div className="num mt-0.5">{task.createdAtSimSec != null ? formatSimClock(task.createdAtSimSec) : '—'}</div>
+            </div>
+            <div title="Сколько вызов ждал бригаду: от вызова до назначения (в очереди — растёт)">
+              <div className="ui-label">Без бригады</div>
+              <div className="num mt-0.5">{fmtMin(queueMin)}</div>
             </div>
             <div>
               <div className="ui-label">Убытие</div>

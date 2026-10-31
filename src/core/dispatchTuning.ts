@@ -48,6 +48,18 @@ export interface DispatchTuning {
   reposition: boolean;
   /** Перестановка только если зона дальше этого (мин) от ближайшего свободного */
   repositionGainMin: number;
+  /**
+   * Ярус «успевает в норматив» считается от остатка норматива: норматив минус
+   * сколько вызов уже прождал бригаду. Иначе вызов, ждущий 10 минут, с инженером
+   * в 7 минутах считается успевающим (7 < 15), хотя прибытие будет на 17-й минуте.
+   */
+  queueAwareSla: boolean;
+  /**
+   * Штраф за опоздание: среди тех, кто норматив уже не успевает, стоимость растёт
+   * как квадрат опоздания × вес. Оптимум тогда делит опоздание между вызовами, а не
+   * оставляет один вызов на 40 минут ради суммы. 0 — штрафа нет, минимизируется сумма.
+   */
+  overdueWeight: number;
 }
 
 export const DEFAULT_TUNING: DispatchTuning = {
@@ -63,7 +75,9 @@ export const DEFAULT_TUNING: DispatchTuning = {
   fatigueTieBreak: true,
   lookahead: true,
   reposition: true,
-  repositionGainMin: 6
+  repositionGainMin: 6,
+  queueAwareSla: false,
+  overdueWeight: 0
 };
 
 /** Действующие параметры — из регламента смены (services/regulation.ts) */
