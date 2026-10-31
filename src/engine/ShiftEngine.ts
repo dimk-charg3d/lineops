@@ -281,7 +281,8 @@ export class ShiftEngine {
         workers: this.dispatchableWorkers(),
         standById: this.standById,
         calculateEta: this.calculateEta,
-        findNaiveNearest: this.findNaiveNearest
+        findNaiveNearest: this.findNaiveNearest,
+        facilities: this.activeFacilities
       });
       const out = plan.dispatchedTasks[task.id];
       if (!out || out.status !== 'DISPATCHED') return { crew: [], waitingReason: plan.waitingReasons[task.id] };
@@ -617,7 +618,8 @@ export class ShiftEngine {
       workers: this.dispatchableWorkers(),
       standById: this.standById,
       calculateEta: this.calculateEta,
-      findNaiveNearest: this.findNaiveNearest
+      findNaiveNearest: this.findNaiveNearest,
+      facilities: this.activeFacilities
     });
 
     if (!plan.changed && Object.keys(plan.waitingReasons).length === 0) return;

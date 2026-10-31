@@ -17,6 +17,7 @@
  * выбранный регламент хранится в localStorage; без него действуют значения по умолчанию.
  */
 import { DEFAULT_TUNING, DispatchTuning, setBaseTuning } from '../core/dispatchTuning';
+import { ASSIGN_ALGORITHMS, AssignAlgorithm } from '../core/assignment';
 
 /** AOG_FIRST — борт на земле обслуживается первым, даже если норматив не выдержать; SLA_FIRST — сначала вызовы, которые успевают в норматив */
 export type PriorityMode = 'AOG_FIRST' | 'SLA_FIRST';
@@ -25,6 +26,8 @@ export interface Regulation extends DispatchTuning {
   /** Норматив прибытия бригады, мин */
   slaMinutes: number;
   priorityMode: PriorityMode;
+  /** Алгоритм назначения бригад (core/assignment.ts); сравнение алгоритмов — «Проверка алгоритма» */
+  algorithm: AssignAlgorithm;
   /** За сколько минут до норматива карточка вызова желтеет, мин */
   slaWarnMin: number;
   /** Сколько ждать ответа на обычный вызов до передачи другому, с */
@@ -113,6 +116,8 @@ export const REGULATION_PARAMS: RegulationParam[] = [
     hint: 'Больше ожидания ответа — и вызов будет уходить другому, как с живым неотвечающим инженером.' },
 
   // --- Назначение -----------------------------------------------------------------------
+  { key: 'algorithm', group: 'ASSIGN', kind: 'choice', label: 'Алгоритм назначения', hint: '',
+    options: ASSIGN_ALGORITHMS.map(a => ({ id: a.id, label: a.id === 'GLOBAL' ? 'LineOps' : a.title.split(':')[0], hint: `${a.short} ${a.weaknesses}` })) },
   { key: 'preferExactCategory', group: 'ASSIGN', kind: 'bool', label: 'Сначала точная квалификация',
     hint: 'На вызов Cat A идёт техник A, а инженер B1/B2 — только если техника, успевающего в норматив, нет.' },
   { key: 'fatigueTieBreak', group: 'ASSIGN', kind: 'bool', label: 'Ротация при равном времени',
@@ -157,6 +162,7 @@ export const DEFAULT_REGULATION: Regulation = {
   ...DEFAULT_TUNING,
   slaMinutes: 15,
   priorityMode: 'AOG_FIRST',
+  algorithm: 'GLOBAL',
   slaWarnMin: 5,
   replySec: 180,
   aogReplySec: 60,

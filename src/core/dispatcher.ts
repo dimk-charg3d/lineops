@@ -1,6 +1,6 @@
 import { canServe, evaluateWorker } from './qualification';
 import { Worker, OtoTask, TaskCrewMember, WorkerStatus, CategoryCode, Stand, DispatchStat, TaskPriority, CrewRequirement, AirportElement, AirportConnection, VehicleKind } from '../types/index';
-import { hungarianMinCost } from '../services/hungarian';
+import { solveAssignment } from './assignment';
 import { takeVehicle, returnVehicle, hasParkingsWithVehicleKind } from '../services/vehiclePool';
 import { VEHICLE_KIND_LABELS } from '../constants/faultCatalog';
 import { buildEscalation } from './escalation';
@@ -92,6 +92,9 @@ export interface DispatcherContext {
   calculateEta: (w: Worker, stand: Stand, customElements?: AirportElement[], customConnections?: AirportConnection[], requiredVehicle?: VehicleKind) => TaskCrewMember;
 
   findNaiveNearest: (catCode: CategoryCode, stand: Stand, workers: Worker[], busyIds?: Set<string>) => TaskCrewMember | null;
+
+  /** Базы аэродрома: по ним определяется зона стоянки для алгоритма «Зоны ответственности» */
+  facilities?: { id: string; x: number; y: number }[];
 }
 
 export interface DispatcherOutput {
@@ -239,6 +242,39 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
 
   // Item 1: SLA-aware ordering (AOG first, then by slack-to-deadline)
   const ordered = sortQueuedBySla(queuedAll, workerById, busy, standById, fastCalculateEta);
+
+  // ---- Выбранный алгоритм (регламент: algorithm, см. core/assignment.ts) ----
+  // Ярус кандидата (успевает в норматив, точная квалификация) общий для всех алгоритмов;
+  // алгоритм определяет, по чему сравнивать внутри яруса и как раздавать (оптимум или по очереди)
+  const algorithm = getRegulation().algorithm;
+  const workerRank = new Map(workers.map(w => w.id).sort().map((id, i) => [id, i] as const));
+  const zoneCache = new Map<string, string | null>();
+  const zoneOf = (stand: Stand): string | null => {
+    if (!ctx.facilities || ctx.facilities.length === 0) return null;
+    if (!zoneCache.has(stand.id)) {
+      let best: string | null = null;
+      let bestD = Infinity;
+      for (const f of ctx.facilities) {
+        const d = Math.hypot(f.x - stand.x, f.y - stand.y);
+        if (d < bestD) { bestD = d; best = f.id; }
+      }
+      zoneCache.set(stand.id, best);
+    }
+    return zoneCache.get(stand.id) ?? null;
+  };
+  const slotKey = (reqCat: CategoryCode, w: Worker, arrival: number, q: OtoTask, stand: Stand, delay: number): number => {
+    const tier = candidateTier(reqCat, w.categoryCode, arrival, q.slaLimitMinutes);
+    let metric = arrival;
+    if (algorithm === 'DIRECT') metric = Math.hypot(w.x - stand.x, w.y - stand.y) + delay;
+    else if (algorithm === 'ZONE') { const z = zoneOf(stand); metric = arrival + (z && w.baseId !== z ? 500 : 0); }
+    else if (algorithm === 'FIFO') metric = workerRank.get(w.id) ?? 0;
+    return tier * TIER_GAP + metric;
+  };
+  /** Порядок раздачи для последовательных алгоритмов: FIFO — по давности вызова, остальные — как в матрице (по срочности) */
+  const rowOrderFor = (rowTasks: OtoTask[]): number[] | undefined =>
+    algorithm === 'FIFO'
+      ? rowTasks.map((_, i) => i).sort((a, b) => (rowTasks[b].elapsedQueueSec || 0) - (rowTasks[a].elapsedQueueSec || 0))
+      : undefined;
 
   // Свободные на начало цикла сотрудники — база для аудита «не дольше любого
   // другого доступного кандидата».
@@ -442,12 +478,12 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     // tie-break (усталость, защита баз, загрузка) с весом не более
     // TIE_BUDGET / rows на строку — сумма tie-break по всей матрице меньше 0.1 мин
     // и не может перевесить реальную разницу ETA.
-    const costOf = (arrival: number, w: Worker, q: OtoTask, delay: number, reqCat: CategoryCode, rows: number): number => {
+    const costOf = (arrival: number, w: Worker, q: OtoTask, delay: number, reqCat: CategoryCode, rows: number, stand: Stand): number => {
       const fatigue = getTuning().fatigueTieBreak ? Math.min(w.dispatchedCount || 0, FATIGUE_CAP) / FATIGUE_CAP : 0;
       const zone = delay === 0 && (freeByBase.get(w.baseId) || 0) - 1 < 2 ? 1 : 0;
       const activeLoad = delay > 0 ? Math.min(1, (load[w.id] || 0) / 3) : 0;
       const tie = ((fatigue * 0.5 + zone * 0.3 + activeLoad * 0.2) * TIE_BUDGET) / Math.max(1, rows);
-      return candidateKey(reqCat, w.categoryCode, arrival, q.slaLimitMinutes) + tie - priorityBonus(q.priority);
+      return slotKey(reqCat, w, arrival, q, stand, delay) + tie - priorityBonus(q.priority);
     };
 
     // ---- Step 2a: single-member calls (crew size 1) ----
@@ -498,13 +534,13 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
           const member = fastCalculateEta(w, stand, q.requiredVehicle);
           etaCache[ti][ci] = member;
           row.push(hasUsableRoute(member)
-            ? costOf(delay + member.etaMinutes, w, q, delay, q.categoryCode, matrixTasks.length)
+            ? costOf(delay + member.etaMinutes, w, q, delay, q.categoryCode, matrixTasks.length, stand)
             : INF);
         }
         costMatrix.push(row);
       }
 
-      const { assignment } = hungarianMinCost(costMatrix);
+      const assignment = solveAssignment(costMatrix, algorithm, rowOrderFor(matrixTasks.map(m => m.task)));
       for (let ti = 0; ti < assignment.length; ti++) {
         const ci = assignment[ti];
         if (ci < 0 || ci >= candidates.length) continue;
@@ -572,7 +608,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
           if (!canServe(w, cat, stand.aircraftType)) continue;
           const m = fastCalculateEta(w, stand, withGse ? q.requiredVehicle : undefined);
           if (!hasUsableRoute(m)) continue;
-          const eff = candidateKey(cat, w.categoryCode, m.etaMinutes, q.slaLimitMinutes);
+          const eff = slotKey(cat, w, m.etaMinutes, q, stand, 0);
           if (!best || eff < best.eff) best = { w, member: m, eff };
         }
         return best;
@@ -640,11 +676,11 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
             if (!canServe(w, cat, stand.aircraftType)) { row.push(INF); continue; }
             const member = fastCalculateEta(w, stand, cat === gseCatOf(q) ? q.requiredVehicle : undefined);
             etaCache[ri][ci] = member;
-            row.push(hasUsableRoute(member) ? costOf(member.etaMinutes, w, q, 0, cat, group.length) : INF);
+            row.push(hasUsableRoute(member) ? costOf(member.etaMinutes, w, q, 0, cat, group.length, stand) : INF);
           }
           costMatrix.push(row);
         }
-        const { assignment } = hungarianMinCost(costMatrix);
+        const assignment = solveAssignment(costMatrix, algorithm, rowOrderFor(group));
         for (let ri = 0; ri < assignment.length; ri++) {
           const ci = assignment[ri];
           if (ci < 0 || ci >= cols.length) continue;
