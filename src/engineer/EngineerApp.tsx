@@ -131,9 +131,9 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
       onStatus: s => {
         setStatus(s);
         // Сервер не принял токен (просрочен, смена пересобрана): вернуться к входу
-        if (s === 'denied') { saveSession(null); setSession(null); setSnapshot(null); setNotice('Сессия закончилась, войдите снова'); }
+        if (s === 'denied') { saveSession(null, 'engineer'); setSession(null); setSnapshot(null); setNotice('Сессия закончилась, войдите снова'); }
         // Смену закрыли в диспетчерской: её ID больше не действуют
-        if (s === 'room_closed') { saveSession(null); setSession(null); setSnapshot(null); setRoom(''); setNotice('Смена закрыта. Войдите в новую по её коду.'); }
+        if (s === 'room_closed') { saveSession(null, 'engineer'); setSession(null); setSnapshot(null); setRoom(''); setNotice('Смена закрыта. Войдите в новую по её коду.'); }
       },
       onMessage: m => {
         setLastMsgAt(Date.now());
@@ -171,12 +171,12 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
       return;
     }
     try { localStorage.setItem(STORAGE_KEY, pickId); localStorage.setItem(ROOM_KEY, room); localStorage.setItem(PIN_KEY, pin); } catch { /* без хранилища */ }
-    saveSession(res.session);
+    saveSession(res.session, 'engineer');
     setNotice(null);
     setSession(res.session);
   };
 
-  const logout = () => { if (session) void logoutRemote(session); saveSession(null); setSession(null); setSnapshot(null); setPin(''); };
+  const logout = () => { if (session) void logoutRemote(session); saveSession(null, 'engineer'); setSession(null); setSnapshot(null); setPin(''); };
 
   const scene = useEngineerScene(snapshot?.airfield, session);
   const view = useMemo(
@@ -478,7 +478,7 @@ export const EngineerApp: React.FC = () => {
     );
   }
   if (mode === 'tab') return <TabEngineer />;
-  const saved = loadSession();
+  const saved = loadSession('engineer');
   return <ServerEngineer initial={saved && saved.role === 'ENGINEER' ? saved : null} />;
 };
 

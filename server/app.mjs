@@ -38,6 +38,15 @@ import { mergeTimeline, timelineCsv } from './timeline.mjs';
 const TOKEN_TTL_SEC = 12 * 3600;
 /** Токен инженера живёт одну смену: телефон теряют и оставляют чаще, чем диспетчерскую */
 const ENGINEER_TOKEN_TTL_SEC = 8 * 3600;
+/**
+ * Токен продления (typ: refresh): по нему клиент сам получает новую пару до истечения рабочего.
+ * Диспетчерская не вылетает из смены посреди работы; инженер — одну смену, как и раньше.
+ * Каждый токен продления одноразовый: при продлении старый отзывается.
+ */
+const REFRESH_TTL_SEC = 30 * 24 * 3600;
+const ENGINEER_REFRESH_TTL_SEC = 12 * 3600;
+/** Ключ аэропорта: SVO или отпечаток схемы своего полигона (engine/airports.ts) */
+const AIRPORT_KEY_RE = /^(SVO|CUSTOM:[a-z0-9]{1,13})$/;
 /** Отозванные токены (выход из смены) хранятся до своего срока: список короткий */
 const REVOKED_META = 'revoked_tokens';
 const AUTH_TIMEOUT_MS = 5000;
@@ -216,7 +225,9 @@ async function fetchMetarUUEE() {
 export function createApp({
   store, engineerPin, openStand = false, now = Date.now, secret, createEngine, restoreEngine, publishMs, snapshotMs,
   parseMetar, fetchMetar = fetchMetarUUEE, maxRooms, idleMs, archiveKeep, log = silentLogger, metrics = new Metrics(), heartbeatMs = HEARTBEAT_MS,
-  registration = true
+  registration = true,
+  /** (mode, elements, connections) → ключ аэропорта; без него смены по аэропортам не различаются */
+  airportKeyOf = null
 }) {
   const tokenSecret = secret || store.secret();
   const startedAt = now();
@@ -235,10 +246,21 @@ export function createApp({
   const isRevoked = payload => !!payload?.jti && revoked.has(payload.jti);
   /** Соединения по токену: отзыв токена закрывает и открытые сокеты */
   const socketsByJti = new Map();
-  const issue = session => ({
-    token: signToken({ ...session, jti: randomBytes(8).toString('hex') }, tokenSecret, session.role === ROLES.ENGINEER ? ENGINEER_TOKEN_TTL_SEC : TOKEN_TTL_SEC, now()),
-    ...session
-  });
+  const issue = session => {
+    const engineer = session.role === ROLES.ENGINEER;
+    return {
+      token: signToken({ ...session, sub: session.login, jti: randomBytes(8).toString('hex') }, tokenSecret, engineer ? ENGINEER_TOKEN_TTL_SEC : TOKEN_TTL_SEC, now()),
+      refreshToken: signToken({ ...session, sub: session.login, typ: 'refresh', jti: randomBytes(8).toString('hex') }, tokenSecret, engineer ? ENGINEER_REFRESH_TTL_SEC : REFRESH_TTL_SEC, now()),
+      ...session
+    };
+  };
+  const revoke = payload => {
+    if (!payload?.jti) return;
+    revoked.set(payload.jti, payload.exp);
+    saveRevoked();
+    for (const close of socketsByJti.get(payload.jti) ?? []) close();
+    socketsByJti.delete(payload.jti);
+  };
   let wsOpen = 0;
   let metarCache = null;
   let metarInflight = null;
@@ -325,9 +347,10 @@ export function createApp({
     for (const code of roomOwners.keys()) if (!rooms.get(code)) roomOwners.delete(code);
     // У зарегистрированного пользователя предел свой, а не общий на адрес: из одного офиса
     // или через одну мобильную сеть работают многие. Без учётной записи — предел на адрес
+    // Смены покинутых аэропортов (parked) не считаются: они закроются, как только от них отключатся
     let mine = 0;
-    if (opts?.owner) { for (const r of rooms.list()) if (r.owner === opts.owner) mine++; }
-    else for (const ip of roomOwners.values()) if (ip === ctx.ip) mine++;
+    if (opts?.owner) { for (const r of rooms.list()) if (r.owner === opts.owner && !r.parked) mine++; }
+    else for (const [code, ip] of roomOwners) if (ip === ctx.ip && !rooms.get(code)?.parked) mine++;
     if (mine >= (opts?.owner ? MAX_ROOMS_PER_USER : MAX_ROOMS_PER_IP)) {
       metrics.inc('lineops_rate_limited_total', 'Запросы сверх предела', { route: 'rooms_per_ip' });
       throw new HttpError(429, 'too_many_rooms');
@@ -347,10 +370,11 @@ export function createApp({
     if (hint) {
       const live = rooms.get(hint);
       if (live) return { room: live, resumed: 'live', from: hint };
-      // Продолжить закрытую можно только свою: чужой код из памяти браузера не открывает чужой архив
+      // Продолжить закрытую можно только свою: чужой код из памяти браузера не открывает чужой архив.
+      // Сначала под тем же кодом (у аэропорта свой код), иначе — новой сменой с её состояния
       const src = rooms.resumable(hint);
       if (src && (src.owner ?? null) === owner) {
-        const room = createRoomFor(ctx, { fromArchive: hint, owner });
+        const room = rooms.reopen(hint) ?? createRoomFor(ctx, { fromArchive: hint, owner });
         if (room) return { room, resumed: 'archive', from: hint };
       }
     }
@@ -414,7 +438,8 @@ export function createApp({
   const bearer = req => {
     const h = req.headers.authorization || '';
     const w = h.startsWith('Bearer ') ? verifyToken(h.slice(7), tokenSecret, now()) : null;
-    return w && !isRevoked(w) ? w : null;
+    // Токен продления годится только для /api/refresh
+    return w && w.typ !== 'refresh' && !isRevoked(w) ? w : null;
   };
 
   /** Кто вызывает: desk — диспетчерская своей смены, null — без входа */
@@ -571,16 +596,94 @@ export function createApp({
       }
     },
     {
-      method: 'POST', path: '/api/logout', auth: 'token', handler: (ctx, w) => {
-        // Выход отзывает токен на сервере: украденный или забытый на чужом телефоне токен перестаёт работать
+      method: 'POST', path: '/api/logout', auth: 'token', handler: async (ctx, w) => {
+        // Выход отзывает токены на сервере: украденный или забытый на чужом телефоне токен перестаёт работать
+        const body = await readJson(ctx.req).catch(() => ({}));
+        const refresh = verifyToken(body?.refreshToken, tokenSecret, now());
+        if (refresh?.typ === 'refresh' && refresh.sub === w.sub) revoke(refresh);
         if (w.jti) {
-          revoked.set(w.jti, w.exp);
-          saveRevoked();
-          for (const close of socketsByJti.get(w.jti) ?? []) close();
-          socketsByJti.delete(w.jti);
+          revoke(w);
           store.addEvent(now(), w.login, 'logout', { role: w.role }, w.room);
         }
         return { ok: true };
+      }
+    },
+
+    {
+      // Продление входа: по токену продления — новая пара. Смена закрылась сама (простой, ушли на
+      // другой аэропорт) — поднимается под тем же кодом; закрыта кнопкой — 410, нужна новая
+      method: 'POST', path: '/api/refresh', handler: async ctx => {
+        if (rateLimited(ctx.ip)) throw new HttpError(429, 'too_many_attempts');
+        const body = await readJson(ctx.req);
+        const r = verifyToken(body?.refreshToken, tokenSecret, now());
+        if (!r || r.typ !== 'refresh' || isRevoked(r) || !r.room) throw new HttpError(401, 'unauthorized');
+        let room = rooms.get(r.room);
+        if (!room && isDeskRole(r.role)) {
+          const src = store.getRoom(r.room);
+          if (src && (src.owner ?? null) === ownerOf(r)) room = rooms.reopen(r.room);
+        }
+        if (!room) throw new HttpError(410, 'room_closed');
+        if (r.role === ROLES.ENGINEER && !room.host.hasWorker(r.workerId)) throw new HttpError(410, 'unknown_worker');
+        revoke(r);
+        const session = { role: r.role, login: r.login, room: room.code, ...(r.workerId ? { workerId: r.workerId } : {}) };
+        ctx.actor = session;
+        return issue(session);
+      }
+    },
+
+    {
+      /**
+       * У каждого аэропорта своя смена со своим кодом: Шереметьево — K7Q2, Внуково — M3PA; вернулись
+       * в Шереметьево — снова K7Q2. Тело: { key: ключ аэропорта, hint: код, который клиент помнит за ним }.
+       * Ищется идущая смена этого аэропорта (по подсказке, у зарегистрированного — среди своих), затем
+       * закрытая сама — поднимается под тем же кодом; иначе новая (схему клиент пришлёт по сокету).
+       * Прежняя смена закроется, как только от неё отключатся, и будет ждать возвращения.
+       */
+      method: 'POST', path: '/api/rooms/airport', auth: 'desk', handler: async (ctx, w) => {
+        if (!airportKeyOf) throw new HttpError(501, 'not_supported');
+        const body = await readJson(ctx.req);
+        const key = String(body.key ?? '');
+        if (!AIRPORT_KEY_RE.test(key)) throw new HttpError(400, 'bad_airport');
+        const hint = String(body.hint ?? '').toUpperCase().slice(0, 8);
+        const owner = ownerOf(w);
+        const mine = r => (r.owner ?? null) === owner;
+        const keyOfState = (st, els, conns) => airportKeyOf(st?.airfieldMode ?? 'SVO', els ?? st?.customElements ?? [], conns ?? st?.customConnections ?? []);
+        const keyOfLive = r => keyOfState(r.host.engine.getState());
+        const current = rooms.get(w.room);
+        let target = null;
+        let how = 'same';
+        if (current && keyOfLive(current) === key) target = current;
+        if (!target && hint) {
+          const live = rooms.get(hint);
+          if (live && mine(live) && keyOfLive(live) === key) { target = live; how = 'live'; }
+        }
+        // Свои идущие — только у зарегистрированного: без учётной записи смены разных людей не различить
+        if (!target && owner) {
+          target = rooms.list().find(r => mine(r) && r !== current && keyOfLive(r) === key) ?? null;
+          if (target) how = 'live';
+        }
+        if (!target) {
+          const candidates = [...new Set([hint, ...(owner ? store.closedRooms(30, owner).map(r => r.code) : [])].filter(Boolean))];
+          for (const code of candidates) {
+            const src = store.getRoom(code);
+            if (!src || src.closedAt == null || !mine(src) || src.closeReason === 'closed_by_desk') continue;
+            const snap = store.latestSnapshot(code);
+            if (!snap || keyOfState(snap.snapshot?.state, snap.snapshot?.customElements, snap.snapshot?.customConnections) !== key) continue;
+            target = rooms.reopen(code);
+            if (target) { how = 'reopened'; break; }
+          }
+        }
+        if (!target) {
+          target = createRoomFor(ctx, { owner });
+          if (!target) throw new HttpError(503, 'no_free_rooms');
+          how = 'created';
+        }
+        target.parked = false;
+        if (current && current !== target) current.parked = true;
+        store.addEvent(now(), w.login, 'airport_switch', { from: w.room, key, how }, target.code);
+        const session = { role: w.role, login: w.login, room: target.code };
+        ctx.actor = session;
+        return { ...issue(session), airport: { key, how } };
       }
     },
 
@@ -805,7 +908,7 @@ export function createApp({
       try { msg = JSON.parse(raw.toString()); } catch { clog.debug('ws_bad_json'); return; }
       if (!client) {
         const w = msg?.t === 'auth' ? verifyToken(msg.token, tokenSecret, now()) : null;
-        if (!w || isRevoked(w)) { close(4003, 'unauthorized'); return; }
+        if (!w || w.typ === 'refresh' || isRevoked(w)) { close(4003, 'unauthorized'); return; }
         clearTimeout(authTimer);
         const room = rooms.get(w.room);
         clog = clog.child({ actor: w.login, role: w.role, room: w.room });

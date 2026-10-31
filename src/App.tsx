@@ -22,6 +22,8 @@ import { SchemeArchiveModal } from './components/SchemeArchiveModal';
 import { ShiftArchiveModal } from './components/ShiftArchiveModal';
 import { Role, can } from './core/roles';
 import { OtoTask, ThemeMode, AirportElement, AirportConnection, AirfieldMode, Worker } from './types';
+import { airportKeyOf } from './engine/airports';
+import { loadAirportRooms, saveAirportRoom, switchAirportRoom } from './services/serverLink';
 import { SVO_STANDS, DEFAULT_CUSTOM_ELEMENTS, DEFAULT_CUSTOM_CONNECTIONS } from './constants';
 import { useSimulationEngine } from './hooks';
 import { useEngineerBridge } from './hooks/useEngineerBridge';
@@ -31,7 +33,8 @@ import { useServerAuth } from './hooks/useServerAuth';
 const SHIFT_CLOSE_TEXT: Record<string, string> = {
   closed_by_desk: 'вы её завершили',
   idle: 'диспетчерская долго была закрыта',
-  evicted: 'место понадобилось новой смене'
+  evicted: 'место понадобилось новой смене',
+  parked: 'вы перешли на другой аэропорт — смена ждёт под тем же кодом'
 };
 import { useRemoteShift } from './hooks/useRemoteShift';
 import { ServerLoginModal } from './components/ServerLoginModal';
@@ -173,6 +176,39 @@ export function App() {
     document.documentElement.classList.toggle('dark', theme === 'dark');
   }, [theme]);
 
+  // С сервером у каждого аэропорта своя смена со своим кодом: другой аэропорт — другая смена, а не
+  // другая схема в той же. Возврат — в тот же код (сервер поднимает смену с того места, где её оставили)
+  const switchingAirport = useRef(false);
+  const pendingAirfield = useRef<{ room: string; mode: AirfieldMode; elements: AirportElement[]; connections: AirportConnection[] } | null>(null);
+  const notifyRef = useRef<(message: string, durationMs?: number) => void>(() => undefined);
+  const handleRemoteAirport = (mode: AirfieldMode, elements: AirportElement[], connections: AirportConnection[]): boolean => {
+    const s = serverAuth.session;
+    if (!remote || !s?.room || (s.role !== 'DISPATCHER' && s.role !== 'SHIFT_LEAD')) return false;
+    const st = remote.state;
+    const want = airportKeyOf(mode, elements, connections);
+    const have = airportKeyOf(st.airfieldMode, st.customElements ?? [], st.customConnections ?? []);
+    // Тот же аэропорт (перекрыли дорогу, поправили схему) — команда в эту же смену
+    if (want === have) return false;
+    if (switchingAirport.current) return true;
+    switchingAirport.current = true;
+    saveAirportRoom(s.login, have, s.room);
+    void switchAirportRoom(s, want, loadAirportRooms(s.login)[want]).then(r => {
+      switchingAirport.current = false;
+      if (!r.ok) {
+        notifyRef.current(r.reason === 'too_many_rooms' ? 'Открыто слишком много смен: завершите ненужную («Ещё» → «Завершить смену»)' : 'Не удалось открыть смену этого аэропорта', 5000);
+        return;
+      }
+      const room = r.session.room ?? '';
+      saveAirportRoom(s.login, want, room);
+      // Новая смена начинается с Шереметьево: схему своего аэропорта она получит командой сразу после подключения
+      if (r.how === 'created' && mode === 'CUSTOM') pendingAirfield.current = { room, mode, elements, connections };
+      serverAuth.adoptSession(r.session);
+      const how = { same: 'тот же аэропорт', live: 'смена этого аэропорта идёт', reopened: 'смена этого аэропорта поднята с того места, где вы её оставили', created: 'новая смена этого аэропорта' }[r.how];
+      notifyRef.current(`Смена ${room}: ${how}`, 4500);
+    });
+    return true;
+  };
+
   const {
     workers,
     tasks,
@@ -221,7 +257,8 @@ export function App() {
     setManualAckWorkerIds,
     archivedTasks,
     allHistoricalTasks
-  } = useSimulationEngine(customElements, customConnections, airfieldMode, remote);
+  } = useSimulationEngine(customElements, customConnections, airfieldMode, remote, handleRemoteAirport);
+  notifyRef.current = showNotification;
 
   // Журнал ТО: история смены, поверх неё — актуальное состояние текущих вызовов
   const techLogTasks = useMemo(() => {
@@ -241,8 +278,16 @@ export function App() {
   const defaultedRoom = useRef<string | null>(null);
   useEffect(() => {
     if (!remote) return;
+    // Идёт переход на смену другого аэропорта: прежняя смена не должна вернуть свою схему на экран
+    if (switchingAirport.current) return;
     const s = remote.state;
     const room = serverAuth.session?.room ?? '';
+    const pending = pendingAirfield.current;
+    if (pending && pending.room === room) {
+      pendingAirfield.current = null;
+      remote.send({ type: 'SET_AIRFIELD', mode: pending.mode, customElements: pending.elements, customConnections: pending.connections });
+      return;
+    }
     const isDesk = serverAuth.session?.role === 'DISPATCHER' || serverAuth.session?.role === 'SHIFT_LEAD';
     if (isDesk && defaultSchemeLoaded.current && defaultedRoom.current !== room) {
       defaultedRoom.current = room;
@@ -286,11 +331,18 @@ export function App() {
   const closedNotice = useRef<{ room?: string; reason: string | null } | null>(null);
   useEffect(() => {
     if (remoteShift.status !== 'room_closed' && remoteShift.status !== 'denied') return;
-    // Завершили кнопкой — сообщение уже записано, не затирать
-    if (!closedNotice.current && serverAuth.session?.room) {
-      closedNotice.current = { room: serverAuth.session.room, reason: remoteShift.status === 'room_closed' ? remoteShift.closedReason : null };
-    }
-    serverAuth.dropSession();
+    let alive = true;
+    // Сначала продлить вход: смена, закрывшаяся сама (простой, уход на другой аэропорт), поднимается
+    // под тем же кодом, просроченный токен меняется на новый — диспетчер не вылетает
+    void serverAuth.recover().then(ok => {
+      if (!alive || ok) return;
+      // Завершили кнопкой — сообщение уже записано, не затирать
+      if (!closedNotice.current && serverAuth.session?.room) {
+        closedNotice.current = { room: serverAuth.session.room, reason: remoteShift.status === 'room_closed' ? remoteShift.closedReason : null };
+      }
+      serverAuth.dropSession();
+    });
+    return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remoteShift.status]);
   useEffect(() => {

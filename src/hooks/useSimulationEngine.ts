@@ -46,7 +46,12 @@ export function useSimulationEngine(
   customElements: AirportElement[] = [],
   customConnections: AirportConnection[] = [],
   airfieldMode: AirfieldMode = 'SVO',
-  remote: RemoteShift | null = null
+  remote: RemoteShift | null = null,
+  /**
+   * С сервером: другой аэропорт — это другая смена (свой код). Вернуть true — переход взят на себя
+   * (смену переключит вызывающий), и команда SET_AIRFIELD в текущую смену не уходит
+   */
+  onRemoteAirportChange?: (mode: AirfieldMode, elements: AirportElement[], connections: AirportConnection[]) => boolean
 ) {
   // Ядро в этой вкладке: при работе с сервером служит для предпросмотра и
   // бенчмарка на копии серверного состояния
@@ -99,6 +104,7 @@ export function useSimulationEngine(
 
   // Схема и режим аэродрома
   useEffect(() => {
+    if (remote && onRemoteAirportChange?.(airfieldMode, customElements, customConnections)) return;
     send({ type: 'SET_AIRFIELD', mode: airfieldMode, customElements, customConnections });
   }, [airfieldMode, customElements, customConnections]); // eslint-disable-line react-hooks/exhaustive-deps
 

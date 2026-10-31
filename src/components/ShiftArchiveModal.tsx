@@ -32,6 +32,7 @@ const REASON_LABEL: Record<string, string> = {
   closed_by_desk: 'завершена диспетчером',
   idle: 'вкладку закрыли',
   evicted: 'место понадобилось другой смене',
+  parked: 'перешли на другой аэропорт',
   shutdown: 'сервер остановлен'
 };
 const PRIORITY_TAG: Record<string, string> = { AOG: 'ui-tag-danger', URGENT: 'ui-tag-warn', ROUTINE: '' };

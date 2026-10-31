@@ -3,11 +3,13 @@
  * кодом, своими людьми и своим журналом. Ядра изолированы (ShiftEngine.enter),
  * поэтому смены живут в одном процессе и не мешают друг другу.
  *
- * Жизненный цикл: create → (работа) → close(reason). Закрывается:
+ * Жизненный цикл: create → (работа) → close(reason) → reopen (тот же код). Закрывается:
  *   — по кнопке «Завершить смену» (closed_by_desk);
  *   — без открытой диспетчерской дольше idleMs (idle, 5 минут): вкладку закрыли —
  *     смена закрывается сама; перезагрузка страницы её не теряет;
- *   — когда нужна новая смена, а мест нет: вытесняется самая давно брошенная (evicted).
+ *   — когда нужна новая смена, а мест нет: вытесняется самая давно брошенная (evicted);
+ *   — диспетчер ушёл на другой аэропорт (parked), как только у смены не осталось диспетчерских.
+ * Закрытая не кнопкой смена поднимается обратно под тем же кодом (reopen): у аэропорта свой код.
  * При закрытии слушатели (бот) получают смену ещё живой — чтобы подвести
  * итоги, — затем клиенты отключаются, снимки удаляются, в журнале остаётся запись.
  * После перезапуска сервера открытые смены поднимаются из снимков.
@@ -21,6 +23,7 @@ export const CLOSE_REASON_TEXT = {
   closed_by_desk: 'диспетчер завершил смену',
   idle: 'вкладку диспетчерской закрыли больше 5 минут назад',
   evicted: 'место понадобилось новой смене',
+  parked: 'диспетчер перешёл на другой аэропорт: смена ждёт его возвращения',
   shutdown: 'сервер остановлен'
 };
 
@@ -87,12 +90,17 @@ export class RoomManager {
    * Новая смена; null — мест нет и вытеснить некого.
    * fromArchive — код закрытой смены: новая начинается с её итогового состояния (продолжение)
    */
+  /** Освободить место под смену: закрыть самую давно брошенную; false — все заняты */
+  #makeRoom() {
+    if (this.rooms.size < this.maxRooms) return true;
+    const idle = this.list().filter(r => this.deskCount(r) === 0).sort((a, b) => a.lastDeskAt - b.lastDeskAt)[0];
+    if (!idle) return false;
+    this.close(idle.code, 'evicted');
+    return true;
+  }
+
   create({ fromArchive = null, owner = null } = {}) {
-    if (this.rooms.size >= this.maxRooms) {
-      const idle = this.list().filter(r => this.deskCount(r) === 0).sort((a, b) => a.lastDeskAt - b.lastDeskAt)[0];
-      if (!idle) return null;
-      this.close(idle.code, 'evicted');
-    }
+    if (!this.#makeRoom()) return null;
     const code = newRoomCode(new Set([...this.rooms.keys(), ...this.store.openRooms().map(r => r.code)]));
     const ts = this.now();
     this.store.createRoom(code, ts, owner);
@@ -147,6 +155,26 @@ export class RoomManager {
     return room;
   }
 
+  /**
+   * Поднять закрытую смену под тем же кодом: с последнего снимка, с теми же людьми и вызовами.
+   * Закрытая кнопкой «Завершить смену», без снимка или без мест — null.
+   */
+  reopen(code) {
+    const src = this.store.getRoom(String(code ?? '').toUpperCase());
+    if (!src || src.closedAt == null || src.closeReason === 'closed_by_desk') return null;
+    if (this.rooms.has(src.code) || !this.store.latestSnapshot(src.code)) return null;
+    if (!this.#makeRoom()) return null;
+    const ts = this.now();
+    this.store.reopenRoom(src.code, ts);
+    this.store.addEvent(ts, 'system', 'room_reopened', { closedAt: src.closedAt, reason: src.closeReason }, src.code);
+    const room = { code: src.code, host: this.#host(src.code), createdAt: src.createdAt, lastDeskAt: ts, owner: src.owner ?? null };
+    this.rooms.set(src.code, room);
+    if (this.running) room.host.start();
+    this.log.info('room_reopened', { room: src.code, rooms: this.rooms.size });
+    for (const fn of this.openListeners) fn(room);
+    return room;
+  }
+
   /** Закрытая смена, которую по умолчанию стоит продолжить этому рабочему месту (код смены из его памяти) */
   resumable(code) {
     const src = this.store.getRoom(String(code ?? '').toUpperCase());
@@ -160,6 +188,9 @@ export class RoomManager {
       if (this.deskCount(room) > 0) {
         if (now - room.lastDeskAt > 60_000) this.store.touchRoom(room.code, now);
         room.lastDeskAt = now;
+      } else if (room.parked) {
+        // Диспетчер ушёл на другой аэропорт: смена сохраняется и ждёт его под тем же кодом
+        this.close(room.code, 'parked');
       } else if (now - room.lastDeskAt > this.idleMs) {
         this.close(room.code, 'idle');
       }

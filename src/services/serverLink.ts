@@ -18,7 +18,10 @@ import { net, type SocketLike } from './net';
 export type ServerRole = 'DISPATCHER' | 'SHIFT_LEAD' | 'ENGINEER';
 
 export interface Session {
+  /** JWT для работы (12 ч у диспетчерской, 8 ч у инженера) */
   token: string;
+  /** Одноразовый JWT продления (30 дней у диспетчерской): по нему вход продлевается сам, не вылетая */
+  refreshToken?: string;
   role: ServerRole;
   login: string;
   workerId?: string | null;
@@ -251,10 +254,87 @@ export async function resumeShift(session: Session, code: string, base?: string)
   } catch { return { ok: false, reason: 'offline' }; }
 }
 
-/** Выход: сервер отзывает токен и закрывает его сокеты. Без сети выход всё равно проходит на клиенте, токен истечёт сам */
+/** Срок рабочего токена (мс от эпохи); null — не прочитать */
+export function tokenExpiresAt(token: string): number | null {
+  try {
+    const parts = token.split('.');
+    // JWT — заголовок.нагрузка.подпись; прежний вид — нагрузка.подпись
+    const body = parts.length === 3 ? parts[1] : parts[0];
+    const json = JSON.parse(atob(body.replace(/-/g, '+').replace(/_/g, '/')));
+    return typeof json.exp === 'number' ? json.exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
+export type RefreshResult = { ok: true; session: Session } | { ok: false; reason: 'expired' | 'room_closed' | 'offline' };
+
+/** Продлить вход: новая пара токенов; смена, закрывшаяся сама, поднимается под тем же кодом */
+export async function refreshSession(session: Session, base?: string): Promise<RefreshResult> {
+  if (!session.refreshToken) return { ok: false, reason: 'expired' };
+  try {
+    const res = await apiFetch('api/refresh', base, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ refreshToken: session.refreshToken })
+    });
+    if (res.status === 410) return { ok: false, reason: 'room_closed' };
+    if (!res.ok) return { ok: false, reason: res.status === 429 || res.status >= 500 ? 'offline' : 'expired' };
+    return { ok: true, session: (await res.json()) as Session };
+  } catch {
+    return { ok: false, reason: 'offline' };
+  }
+}
+
+export type AirportRoomResult =
+  | { ok: true; session: Session; how: 'same' | 'live' | 'reopened' | 'created' }
+  | { ok: false; reason: 'too_many_rooms' | 'no_free_rooms' | 'unsupported' | 'offline' | 'denied' };
+
+/**
+ * Смена аэропорта: у каждого аэропорта свой код смены. key — ключ аэропорта (engine/airports.ts),
+ * hint — код, который это место помнит за ним. created — смена новая: схему надо прислать командой.
+ */
+export async function switchAirportRoom(session: Session, key: string, hint?: string, base?: string): Promise<AirportRoomResult> {
+  try {
+    const res = await apiFetch('api/rooms/airport', base, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${session.token}` },
+      body: JSON.stringify({ key, ...(hint ? { hint } : {}) })
+    });
+    if (res.status === 501) return { ok: false, reason: 'unsupported' };
+    if (res.status === 503) return { ok: false, reason: 'no_free_rooms' };
+    if (res.status === 429) return { ok: false, reason: 'too_many_rooms' };
+    if (!res.ok) return { ok: false, reason: 'denied' };
+    const body = (await res.json()) as Session & { airport: { how: 'same' | 'live' | 'reopened' | 'created' } };
+    const { airport, ...next } = body;
+    return { ok: true, session: next, how: airport.how };
+  } catch {
+    return { ok: false, reason: 'offline' };
+  }
+}
+
+/** Какой код смены это место помнит за каждым аэропортом — у каждого пользователя свой список */
+const airportRoomsKey = (login: string) => `lineops.airportRooms.v1:${login}`;
+export function loadAirportRooms(login: string): Record<string, string> {
+  try { return JSON.parse(localStorage.getItem(airportRoomsKey(login)) || '{}') as Record<string, string>; } catch { return {}; }
+}
+export function saveAirportRoom(login: string, key: string, room: string): void {
+  try {
+    const map = loadAirportRooms(login);
+    map[key] = room;
+    localStorage.setItem(airportRoomsKey(login), JSON.stringify(map));
+  } catch { /* без хранилища */ }
+}
+
+/** Выход: сервер отзывает оба токена и закрывает их сокеты. Без сети выход всё равно проходит на клиенте, токены истекут сами */
 export async function logoutRemote(session: Session, base?: string): Promise<void> {
   try {
-    await apiFetch('api/logout', base, { method: 'POST', headers: { authorization: `Bearer ${session.token}` }, keepalive: true });
+    await apiFetch('api/logout', base, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${session.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify(session.refreshToken ? { refreshToken: session.refreshToken } : {}),
+      keepalive: true
+    });
   } catch {
     /* сервера нет: токен истечёт сам */
   }
@@ -316,10 +396,15 @@ export async function fetchJournal(session: Session, limit = 100, base?: string)
   }
 }
 
-/** Сессия переживает перезагрузку страницы, но не закрытие вкладки */
-export function loadSession(): Session | null {
+/**
+ * Сессия переживает закрытие вкладки и перезапуск браузера (вход продлевается сам токеном продления).
+ * У приложения инженера свой ключ: открытый рядом телефон не затирает вход диспетчерской.
+ */
+const sessionKey = (scope: 'desk' | 'engineer') => (scope === 'desk' ? SESSION_KEY : `${SESSION_KEY}.engineer`);
+export function loadSession(scope: 'desk' | 'engineer' = 'desk'): Session | null {
   try {
-    const raw = sessionStorage.getItem(SESSION_KEY);
+    // Раньше сессия жила только во вкладке (sessionStorage): переносим, чтобы выкатка никого не выкинула
+    const raw = localStorage.getItem(sessionKey(scope)) ?? sessionStorage.getItem(SESSION_KEY);
     if (!raw) return null;
     const s = JSON.parse(raw) as Session;
     return s && typeof s.token === 'string' && typeof s.role === 'string' ? s : null;
@@ -328,10 +413,11 @@ export function loadSession(): Session | null {
   }
 }
 
-export function saveSession(session: Session | null): void {
+export function saveSession(session: Session | null, scope: 'desk' | 'engineer' = 'desk'): void {
   try {
-    if (session) sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
-    else sessionStorage.removeItem(SESSION_KEY);
+    if (session) localStorage.setItem(sessionKey(scope), JSON.stringify(session));
+    else localStorage.removeItem(sessionKey(scope));
+    sessionStorage.removeItem(SESSION_KEY);
   } catch { /* режим без хранилища */ }
 }
 
