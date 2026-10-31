@@ -1,6 +1,6 @@
 # LineOps · XI, короткая колода на 4 слайда в манере Biogaz / XI FFINAL: мало элементов, но крупных,
 # облако пикселей на фоне, чипы, серая плашка-вывод. Данные те же, что в build_short.py (берутся оттуда при сборке).
-#   python3 build_xi_short.py && node xi_skill/shoot.mjs out_xi ../LineOps_XI_4_v2.pdf
+#   python3 make_clouds.py && python3 build_xi_short.py && node xi_skill/shoot.mjs out_xi ../LineOps_XI_4.pdf
 import sys, os, re, json, shutil, math, random
 HERE = os.path.dirname(os.path.abspath(__file__))
 src = open(os.path.join(HERE, 'build_short.py'), encoding='utf8').read()
