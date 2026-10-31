@@ -10,7 +10,8 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Mic, MicOff, Check, X, Volume2, Sparkles, AlertCircle, Radio } from 'lucide-react';
-import { VoiceRecognitionSession, WakeWordSession, isSpeechRecognitionSupported, radioAudio } from '../services/voiceRecognition';
+import { VoiceRecognitionSession, WakeWordSession, isSpeechRecognitionSupported, radioAudio, SpeechRecognitionCallbacks } from '../services/voiceRecognition';
+import { WhisperSession, isWhisperAvailable } from '../services/whisperStt';
 import { VoiceAction, VoiceContextCall, resolveVoiceCommand } from '../services/voiceCommandParser';
 
 const WAKE_STORAGE_KEY = 'lineops.voice.wake';
@@ -51,6 +52,11 @@ export function VoiceDispatchWidget({
 
   const timerRef = useRef<any>(null);
   const sessionRef = useRef<VoiceRecognitionSession | null>(null);
+  /** Распознавание на этой машине (whisper.cpp): если запущено, кнопка микрофона идёт через него, без облака */
+  const whisperRef = useRef<WhisperSession | null>(null);
+  const [localStt, setLocalStt] = useState(false);
+  const activeEngineRef = useRef<'browser' | 'local'>('browser');
+  useEffect(() => { void isWhisperAvailable().then(setLocalStt); }, []);
   const knownStandIdsRef = useRef<string[]>(knownStandIds);
   knownStandIdsRef.current = knownStandIds;
   const onExecuteActionRef = useRef(onExecuteAction);
@@ -131,7 +137,7 @@ export function VoiceDispatchWidget({
 
   // Стабильная инициализация сессии распознавания речи (один раз на жизненный цикл)
   useEffect(() => {
-    sessionRef.current = new VoiceRecognitionSession({
+    const callbacks: SpeechRecognitionCallbacks = {
       onStart: () => {
         setIsListening(true);
         setErrorMsg(null);
@@ -155,10 +161,13 @@ export function VoiceDispatchWidget({
       onEnd: () => {
         setIsListening(false);
       }
-    });
+    };
+    sessionRef.current = new VoiceRecognitionSession(callbacks);
+    whisperRef.current = new WhisperSession(callbacks);
 
     return () => {
       sessionRef.current?.abort();
+      whisperRef.current?.abort();
       if (timerRef.current) {
         clearInterval(timerRef.current);
         timerRef.current = null;
@@ -236,20 +245,31 @@ export function VoiceDispatchWidget({
     }
 
     if (isListening) {
-      sessionRef.current?.stop();
-    } else {
+      if (activeEngineRef.current === 'local') whisperRef.current?.stop();
+      else sessionRef.current?.stop();
+      return;
+    }
+    setErrorMsg(null);
+    wakeRef.current?.stop();
+    // Сначала своя машина (без облака), без неё — браузер
+    void isWhisperAvailable().then(local => {
+      setLocalStt(local);
+      if (local) {
+        activeEngineRef.current = 'local';
+        void whisperRef.current?.start();
+        return;
+      }
       if (!isSpeechRecognitionSupported()) {
-        setErrorMsg('Распознавание речи работает в браузерах Chrome / Chromium / Edge');
+        setErrorMsg('Распознавание речи: запустите scripts/stt/run.sh или откройте сайт в Chrome');
         setTimeout(() => setErrorMsg(null), 4000);
         return;
       }
-      setErrorMsg(null);
-      wakeRef.current?.stop();
+      activeEngineRef.current = 'browser';
       sessionRef.current?.start();
-    }
+    });
   };
 
-  const supported = isSpeechRecognitionSupported();
+  const supported = localStt || isSpeechRecognitionSupported();
 
   return (
     <>
@@ -328,6 +348,9 @@ export function VoiceDispatchWidget({
                 <li>• «Открой параметры» / «Закрой окно»</li>
                 <li>• «Открой аэропорт Пулково» / «Перейди в Казань» / «Вернись в Шереметьево»</li>
                 <li>• «Открой свой полигон»</li>
+                <li className="pt-1" style={{ color: localStt ? '#86efac' : undefined }}>
+                  Распознавание: {localStt ? 'на этом компьютере (Whisper), без интернета' : 'браузер (облако Google); для работы без сети — scripts/stt/run.sh'}
+                </li>
               </ul>
             </div>
           )}

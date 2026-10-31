@@ -1,10 +1,11 @@
 # Сборка колод LineOps · XI
 
-Здесь генераторы двух колод. Готовые PDF лежат уровнем выше, в `docs/presentation_xi/`.
+Здесь генераторы колод. Готовые PDF лежат уровнем выше, в `docs/presentation_xi/`.
 
 | Колода | Генератор | PDF |
 |---|---|---|
 | v2 — 15 слайдов + приложение A1–A5 (сдаётся жюри) | `build.py` → `out/index.html` | `../LineOps_XI_15_v2.pdf`, копия — `docs/contest/Презентация_LineOps.pdf` |
+| **Защита — 4 слайда (основная для выступления)** | `make_clouds.py` (фоны), затем `build_xi_short.py` → `out_xi/index.html`; цифры считает `build_short.py` | `../LineOps_XI_4.pdf` |
 | XI — 15 слайдов, режим «Презентация» в приложении | `build_xi15.py` → `index.html`, `src/pitch/slides.generated.ts` | `../LineOps_XI_15.pdf` |
 
 ## Пересборка
