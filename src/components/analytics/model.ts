@@ -8,6 +8,7 @@ import type { AlgorithmBenchmarkResult, ControlTestReport } from '../../services
 import { buildPredictiveLoadInsights } from '../../services';
 import { getRegulation } from '../../services/regulation';
 import { ANALOGS, SolutionAnalog } from './analogs';
+import type { AssignAlgorithm } from '../../core/assignment';
 
 /** Свойства аналитического модального окна */
 export interface AnalyticsModalProps {
@@ -23,6 +24,9 @@ export interface AnalyticsModalProps {
   controlReport: ControlTestReport | null;
   onRunControlTests: () => void;
   theme: ThemeMode;
+  /** Рабочий алгоритм смены и как его сменить (регламент) */
+  currentAlgorithm: AssignAlgorithm;
+  onSetAlgorithm: (a: AssignAlgorithm) => void;
 }
 
 export function useAnalyticsModel(p: AnalyticsModalProps) {

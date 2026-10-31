@@ -15,7 +15,7 @@ import { ShiftEngine } from '../engine/ShiftEngine';
 import { buildCallTask } from './callFactory';
 import { FAULT_CATALOG } from '../constants';
 import { withTuning, DispatchTuning, DEFAULT_TUNING } from '../core/dispatchTuning';
-import { setRegulation, resetRegulation, PriorityMode } from './regulation';
+import { DEFAULT_REGULATION, Regulation, withRegulation, PriorityMode } from './regulation';
 import { resetWeatherOverrides } from './dijkstra';
 import { optimizePosting } from './posting';
 
@@ -63,15 +63,18 @@ export interface Config {
   priorityMode?: PriorityMode;
   /** Расставить стационарных дежурных оптимизатором постов до начала смены */
   posting?: boolean;
+  /** Прочее из регламента (алгоритм назначения и т. п.); остальное — по заданию (DEFAULT_REGULATION) */
+  regulation?: Partial<Regulation>;
 }
 
 /** Одна смена: поток вызовов по seed, настоящий движок, итоги по прибытию */
 export function runShift(load: Load, seed: number, config: Config = { label: 'default' }): ShiftResult {
   const realRandom = Math.random;
   Math.random = mulberry32(seed * 7919 + 1);
-  if (config.priorityMode) setRegulation({ priorityMode: config.priorityMode });
+  // Регламент прогона — по заданию плюс изменения конфигурации; сохранённый выбор пользователя не трогается
+  const regulation: Regulation = { ...DEFAULT_REGULATION, ...config.regulation, ...(config.priorityMode ? { priorityMode: config.priorityMode } : {}) };
   try {
-    return withTuning(config.tuning ?? {}, () => {
+    return withRegulation(regulation, () => withTuning(config.tuning ?? {}, () => {
       let clock = 1_800_000_000_000;
       const rand = mulberry32(seed);
       const e = new ShiftEngine({ now: () => clock, rand: mulberry32(seed + 101), simSpeed: 10, shiftCounts: load.staff });
@@ -140,10 +143,9 @@ export function runShift(load: Load, seed: number, config: Config = { label: 'de
         reassigns, cascades, repositions,
         loadCv: mean > 0 ? sd / mean : 0
       };
-    });
+    }));
   } finally {
     Math.random = realRandom;
-    if (config.priorityMode) resetRegulation();
     resetWeatherOverrides();
   }
 }
@@ -160,7 +162,7 @@ export interface Comparison {
 
 const KEYS = ['calls', 'served', 'slaPct', 'meanArrival', 'p95Arrival', 'aogSlaPct', 'aogMeanArrival', 'reassigns', 'cascades', 'repositions', 'loadCv'] as const;
 
-function meanOf(runs: ShiftResult[]): ShiftResult {
+export function meanOf(runs: ShiftResult[]): ShiftResult {
   const out = {} as ShiftResult;
   for (const k of KEYS) {
     const xs = runs.map(r => r[k]).filter(v => Number.isFinite(v));
@@ -169,7 +171,7 @@ function meanOf(runs: ShiftResult[]): ShiftResult {
   return out;
 }
 
-function paired(a: ShiftResult[], b: ShiftResult[], k: keyof ShiftResult) {
+export function paired(a: ShiftResult[], b: ShiftResult[], k: keyof ShiftResult) {
   const d = a.map((r, i) => r[k] - b[i][k]).filter(v => Number.isFinite(v));
   if (d.length < 2) return { mean: NaN, ci: NaN };
   const m = d.reduce((x, y) => x + y, 0) / d.length;
@@ -180,7 +182,7 @@ function paired(a: ShiftResult[], b: ShiftResult[], k: keyof ShiftResult) {
 export function compare(load: Load, configs: Config[], seeds: number[], base: ShiftResult[]): Comparison[] {
   return configs.map(config => {
     // Выбранная конфигурация — это и есть базовая: не гоняется второй раз
-    const isBase = !config.priorityMode && !config.posting && Object.keys(config.tuning ?? {}).length === 0;
+    const isBase = !config.priorityMode && !config.posting && Object.keys(config.tuning ?? {}).length === 0 && Object.keys(config.regulation ?? {}).length === 0;
     const runs = isBase ? base : seeds.map(s => runShift(load, s, config));
     return {
       config, load, runs, mean: meanOf(runs),
