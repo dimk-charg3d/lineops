@@ -2,6 +2,33 @@
 
 Назад к [README](../../README.md). Перевод на PostgreSQL: [DEPLOY_POSTGRES.md](DEPLOY_POSTGRES.md).
 
+## Все способы
+
+| # | Способ | Команда | Что получается | Нужно |
+|---|---|---|---|---|
+| 1 | Демо в интернете | https://charg3d.ru/lineops/ | готовый стенд: сайт, сервер смены, APK, каталог аэропортов | браузер (пока стенд закрыт паролем) |
+| 2 | Двойной клик | `LineOps.bat` (Windows), `LineOps.command` (macOS), `./LineOps.sh` (Linux) | сам выбирает: Docker → Node.js → офлайн-файл или демо | Docker или Node.js 22.13+ |
+| 3 | Docker одной командой | `./scripts/up.sh` | сайт и сервер смены на http://localhost/lineops/ | Docker |
+|   | — без сети при сборке | `./scripts/up.sh --cached` | каталог аэропортов только из `public/airports` | |
+|   | — быстро, без каталога | `./scripts/up.sh --fast` | аэропорты грузятся из OpenStreetMap по запросу | |
+|   | — с PostgreSQL | `./scripts/up.sh --pg` | база PostgreSQL вместо SQLite | Docker Compose |
+|   | — голос без облака | `./scripts/up.sh --stt` | плюс Whisper на этой машине ([LOCAL_STT.md](LOCAL_STT.md)) | cmake, C++, ffmpeg |
+|   | — управление | `./scripts/up.sh stop`, `status`, `logs` | | |
+| 4 | Docker Compose вручную | `docker compose up -d --build` | то же, настройки — в `.env` (образец `.env.example`) | Docker Compose |
+| 5 | Без Docker (Node.js) | `npm ci && (cd server && npm ci) && npm run build && npm run server` + `npx vite preview` | сервер на 8787, сайт на 4173 | Node.js 22.13+ |
+| 6 | Разработка | `./scripts/dev.sh` и в соседнем окне `npm run server` | горячая перезагрузка, `/api` и `/ws` проксируются на 8787 | Node.js |
+| 7 | Офлайн одним файлом | `npm run build:offline` → `dist-offline/LineOps.html` | открывается двойным кликом, без сервера и интернета | Node.js для сборки; готовый — https://charg3d.ru/lineops/LineOps.html |
+| 8 | Стенд через CI | `git push` в `main` | тесты → образы в GitHub Container Registry → выкатка → проверка версии | секреты `DEPLOY_*` в GitHub |
+| 9 | Стенд вручную | `deploy/deploy.sh charg3d.ru [--tag хэш \| --rollback]` | выкатка готовых образов, откат при неудаче | SSH-ключ к серверу |
+| 10 | Стенд без CI | `deploy/deploy-legacy.sh <хост> [--with-server]` | сборка образов на сервере (медленнее) | SSH |
+| 11 | Приложение инженера (Android) | `LINEOPS_URL=http://<адрес>:8443/ npm run build:apk` | `dist-apk/LineOps.apk`; на стенд — `scp … /srv/apps/lineops/static/` | Android SDK |
+| 12 | Туннель для телефонов (LineProxy) | `./scripts/lineproxy/deploy.sh root@<VPS> --upstream <сервер>` | шифрованный канал телефонов к серверу смены ([LINEPROXY.md](LINEPROXY.md)) | VPS с SSH-ключом |
+| 13 | Каталог аэропортов России | `npm run airports:fetch`, на стенд — `scripts/airports/publish.sh <хост>` | 165 аэропортов открываются сразу, без OpenStreetMap | сеть (Overpass) |
+| 14 | Бот в Telegram | `LINEOPS_TELEGRAM_TOKEN=… LINEOPS_TELEGRAM_OWNER=…` к любому способу с сервером | вызовы инженерам и итоги смены в Telegram ([ENGINEER_APP_AND_BOT.md](ENGINEER_APP_AND_BOT.md)) | токен бота |
+| 15 | Ядро на Go отдельно | `cd engine-go && go run ./cmd/lineops-engine` | HTTP/WebSocket на 127.0.0.1:8092 ([engine-go/README.md](../../engine-go/README.md)) | Go 1.26+ |
+
+Основные переменные сервера (образец — `.env.example`): `LINEOPS_OPEN_STAND` — вход без пароля, `LINEOPS_DISPATCHER_PASSWORD` и `LINEOPS_CHIEF_PASSWORD`, `LINEOPS_ENGINEER_PIN`, `LINEOPS_DATA_KEY` — шифрование данных в базе, `DATABASE_URL` — PostgreSQL, `LINEOPS_REGISTRATION=0` — без регистрации.
+
 На своём компьютере проще всего скриптом `LineOps` (`LineOps.bat`, `LineOps.command`, `./LineOps.sh`): он сам выбирает Docker, Node.js 22.13+ или офлайн-файл. Офлайн-версия одним файлом собирается командой `npm run build:offline` и лежит на стенде: https://charg3d.ru/lineops/LineOps.html. Подробно — [Инструкция по эксплуатации](../guide/Инструкция_по_эксплуатации_LineOps.md), раздел 2.
 
 Образ состоит из двух стадий: сборка (`node:24-alpine`, `npm ci`, `tsc` и `vite build`) и раздача (`nginxinc/nginx-unprivileged:1.27-alpine`, только `dist/`, порт 8080 внутри контейнера, без root; оба базовых образа закреплены по хэшу). Контейнер запускается с `read_only`, `no-new-privileges`, лимитом памяти и проверкой здоровья по `/healthz`.
@@ -18,9 +45,9 @@ LINEOPS_BIND=127.0.0.1 LINEOPS_PORT=8091 docker compose up -d --build
 
 ```bash
 git push                                  # CI: тесты → образы ghcr.io/dimk-charg3d/lineops-{web,api}:<хеш>
-./deploy.sh charg3d.ru                    # выкатить текущий коммит
-./deploy.sh charg3d.ru --tag d767c33      # выкатить конкретную версию
-./deploy.sh charg3d.ru --rollback         # вернуть предыдущую
+deploy/deploy.sh charg3d.ru                    # выкатить текущий коммит
+deploy/deploy.sh charg3d.ru --tag d767c33      # выкатить конкретную версию
+deploy/deploy.sh charg3d.ru --rollback         # вернуть предыдущую
 ```
 
 `deploy.sh` дожидается CI, кладёт на сервер `deploy/docker-compose.prod.yml` и конфиг nginx, скачивает образы и перезапускает контейнеры. Затем ждёт проверки здоровья обоих (если не дождался, сам возвращает прежнюю версию) и проверяет снаружи: версия в `/api/health` совпадает, WebSocket отвечает `101`. Пароли и PIN лежат в `.env` на сервере и деплоем не перезаписываются; база смены — в томе `lineops_data`, переживает обновления. Для перевода продакшена на PostgreSQL см. [инструкцию по миграции](DEPLOY_POSTGRES.md).
@@ -35,7 +62,7 @@ docker login ghcr.io -u <логин GitHub>    # токен с правом read
 include snippets/lineops.conf;            # файл кладёт deploy.sh (deploy/nginx-lineops.conf)
 ```
 
-Запасной путь без CI и реестра — `scripts/deploy-legacy.sh` (сборка образов на сервере, медленнее).
+Запасной путь без CI и реестра — `deploy/deploy-legacy.sh` (сборка образов на сервере, медленнее).
 
 Ключ шифрования базы. Сгенерируйте один раз `openssl rand -hex 32`, впишите в `.env` на сервере как `LINEOPS_DATA_KEY` и сохраните копию отдельно от базы: потеряете ключ, зашифрованное не прочитать. Новые записи шифруются сразу, старые из SQLite шифрует `LINEOPS_DATA_KEY=… node server/tools/seal-existing.mjs --sqlite /data/lineops.db` (сначала остановите api и сделайте копию тома). Подробнее и границы защиты: [SECURITY.md](SECURITY.md).
 

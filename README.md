@@ -235,7 +235,7 @@ npm run test:go                               # ядро на Go: go vet и те
 - Демо без установки: https://charg3d.ru/lineops/
 - Локально: `./scripts/up.sh` → http://localhost/lineops/ (см. [Быстрый старт](#быстрый-старт)).
 - Без интернета на защите: `./scripts/up.sh --cached` с выкачанным заранее каталогом; для телефонов инженеров в локальной сети — `LINEOPS_BIND=0.0.0.0` и пароли.
-- Стенд: каждый push в `main` прогоняет тесты, собирает образы `lineops-web` и `lineops-api` в GitHub Container Registry и сам выкатывает их на сервер (`deploy.sh`, проверка `/api/health`, откат при сбое).
+- Стенд: каждый push в `main` прогоняет тесты, собирает образы `lineops-web` и `lineops-api` в GitHub Container Registry и сам выкатывает их на сервер (`deploy/deploy.sh`, проверка `/api/health`, откат при сбое).
 
 Подробно: [DEPLOY.md](docs/tech/DEPLOY.md), перевод на PostgreSQL: [DEPLOY_POSTGRES.md](docs/tech/DEPLOY_POSTGRES.md).
 

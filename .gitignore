@@ -1,49 +1,11 @@
-# Dependencies
+# Зависимости
 node_modules/
 
-# Production build
+# Сборки: сайт, офлайн-файл, APK, LineProxy, ядро для сервера, слайды
 dist/
-
-# Logs
-*.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-
-# Environment variables
-.env
-.env.local
-.env.*.local
-
-# IDE and OS files
-.DS_Store
-.idea/
-.vscode/
-*.suo
-*.ntvs*
-*.njsproj
-*.sln
-*.sw?
-
-# Documents and archives
-# (PDF для сдачи лежат в docs/ и добавляются принудительно)
-*.pdf
-!docs/Пояснительная_записка_LineOps.pdf
-!docs/Презентация_LineOps.pdf
-!docs/Положение_Инженеры_транспорта_Авиаперевозки.pdf
-!docs/presentation_xi/LineOps_XI_15.pdf
-!docs/presentation_xi/LineOps_XI_15_v2.pdf
-!docs/Инструкция_по_эксплуатации_LineOps.pdf
-
-
-# Python caches
-__pycache__/
-.pytest_cache/
-
-# База сервера
-data/
-
-# Собранное ядро для сервера (npm run build:engine)
+dist-offline/
+dist-apk/
+dist-proxy/
 server/build/
 docs/presentation_xi/build/png/
 docs/presentation_xi/build/out/
@@ -51,23 +13,39 @@ docs/presentation_xi/build/out_short/
 docs/presentation_xi/build/out_xi/
 docs/presentation_xi/build/out_variants/
 
+# Каталог аэропортов России из OSM: npm run airports:fetch → public/airports,
+# на сервер — scripts/airports/publish.sh (в git не входит, 19 МБ)
+public/airports/
+scripts/airports/build/
 
-# Локальные заметки команды — не для публичного репозитория
+# Запуск на этой машине: база сервера, процессы ./LineOps.sh и ./scripts/up.sh --stt
+data/
+.lineops-run/
+
+# Секреты и адреса стенда
+.env
+.env.local
+.env.*.local
+scripts/apk/endpoints.local.json
+
+# PDF — только документы для сдачи (лежат в docs/)
+*.pdf
+!docs/contest/*.pdf
+!docs/guide/*.pdf
+!docs/presentation_xi/*.pdf
+
+# Локальные заметки — не для репозитория
 reports/
 research_notes/
 
-# Кэши линтеров
+# Журналы, кэши, редакторы, ОС
+*.log
+npm-debug.log*
+__pycache__/
+.pytest_cache/
 .ruff_cache/
-
-# Офлайн-версия одним файлом (npm run build:offline) и локальный запуск ./LineOps.sh
-dist-offline/
-
-# Android-приложение инженера (npm run build:apk)
-dist-apk/
-.lineops-run/
-dist-proxy/
-scripts/apk/endpoints.local.json
-
-# Каталог аэропортов России из OSM (npm run airports:fetch; в образе собирается при сборке)
-public/airports/
-scripts/airports/build/
+.claude/
+.DS_Store
+.idea/
+.vscode/
+*.sw?

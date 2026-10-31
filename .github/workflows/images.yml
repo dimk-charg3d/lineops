@@ -173,4 +173,4 @@ jobs:
           fi
           TAG="$(git rev-parse --short=7 HEAD)"
           echo "Выкатываем $TAG на $SERVER_HOST..."
-          ./deploy.sh "$SERVER_HOST" --tag "$TAG"
+          deploy/deploy.sh "$SERVER_HOST" --tag "$TAG"

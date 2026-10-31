@@ -2,11 +2,11 @@
 # ==============================================================================
 # Деплой LineOps: готовые образы из GitHub Container Registry, сборки на сервере нет.
 #
-#   ./deploy.sh charg3d.ru               # выкатить текущий коммит (его образы собрал CI)
-#   ./deploy.sh charg3d.ru --tag d767c33 # выкатить конкретную версию
-#   ./deploy.sh charg3d.ru --rollback    # вернуть предыдущую версию
-#   DEPLOY_PASSWORD=... ./deploy.sh charg3d.ru   # вход по паролю вместо SSH-ключа
-#   LINEOPS_AUTH=логин:пароль ./deploy.sh ...    # если сайт закрыт Basic Auth в nginx
+#   deploy/deploy.sh charg3d.ru               # выкатить текущий коммит (его образы собрал CI)
+#   deploy/deploy.sh charg3d.ru --tag d767c33 # выкатить конкретную версию
+#   deploy/deploy.sh charg3d.ru --rollback    # вернуть предыдущую версию
+#   DEPLOY_PASSWORD=... deploy/deploy.sh charg3d.ru   # вход по паролю вместо SSH-ключа
+#   LINEOPS_AUTH=логин:пароль deploy/deploy.sh ...    # если сайт закрыт Basic Auth в nginx
 #
 # Что делает:
 #   1. проверяет, что коммит запушен и CI собрал его образы (если есть gh);
@@ -19,10 +19,10 @@
 #   docker login ghcr.io -u <логин GitHub>   (токен с правом read:packages)
 #   в конфиге сайта nginx: include snippets/lineops.conf;   (см. deploy/nginx-lineops.conf)
 #
-# Запасной путь без CI — scripts/deploy-legacy.sh (сборка на сервере).
+# Запасной путь без CI — deploy/deploy-legacy.sh (сборка на сервере).
 # ==============================================================================
 set -euo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 # shellcheck source=scripts/tui.sh
 source scripts/tui.sh
 
@@ -39,12 +39,12 @@ while [ $# -gt 0 ]; do
         --tag) TAG="${2:-}"; shift ;;
         --rollback) ROLLBACK=true ;;
         -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
-        -*) ui_die "неизвестный флаг $1 (см. ./deploy.sh --help)" ;;
+        -*) ui_die "неизвестный флаг $1 (см. deploy/deploy.sh --help)" ;;
         *) [ -z "$SERVER" ] && SERVER="$1" || PASSWORD="$1" ;;
     esac
     shift
 done
-[ -n "$SERVER" ] || ui_die "укажите сервер: ./deploy.sh charg3d.ru"
+[ -n "$SERVER" ] || ui_die "укажите сервер: deploy/deploy.sh charg3d.ru"
 [[ "$SERVER" == *@* ]] || SERVER="root@${SERVER}"
 
 # ── вход: один SSH-канал на весь деплой ──────────────────────────────────────
@@ -110,7 +110,7 @@ if [ -n "$PASSWORD" ]; then
     rm -rf "$ASKPASS_DIR"; ASKPASS_DIR=""
 else
     ssh $SSH_OPTS -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -fN "$SERVER" </dev/null \
-        || ui_die "не удалось войти на $SERVER по ключу — DEPLOY_PASSWORD=... ./deploy.sh $SERVER"
+        || ui_die "не удалось войти на $SERVER по ключу — DEPLOY_PASSWORD=... deploy/deploy.sh $SERVER"
 fi
 
 CURRENT="$(remote "cat $APP_DIR/.lineops_tag 2>/dev/null || true")"
@@ -233,5 +233,5 @@ fi
 ui_summary "Готово"
 ui_kv "Сайт" "$PUBLIC_URL"
 ui_kv "Версия" "$TAG"
-[ -n "$CURRENT" ] && [ "$CURRENT" != "$TAG" ] && ui_kv "Откат" "./deploy.sh ${SERVER#root@} --rollback  (→ $CURRENT)"
+[ -n "$CURRENT" ] && [ "$CURRENT" != "$TAG" ] && ui_kv "Откат" "deploy/deploy.sh ${SERVER#root@} --rollback  (→ $CURRENT)"
 exit 0

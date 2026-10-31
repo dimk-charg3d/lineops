@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # ЗАПАСНОЙ деплой LineOps: сборка образов на сервере, без CI и реестра.
-# Основной путь — ./deploy.sh (готовые образы из GitHub Container Registry).
+# Основной путь — deploy/deploy.sh (готовые образы из GitHub Container Registry).
 # Этот скрипт кладёт на сервер свой docker-compose.yml; вернуться к основному
-# пути — просто запустить ./deploy.sh, он положит compose для готовых образов.
-#   scripts/deploy-legacy.sh <ip> <пароль>              # сборка, выгрузка и пересборка контейнера lineops_web
-#   scripts/deploy-legacy.sh <ip> <пароль> --no-build   # выкатить готовую папку dist
-#   scripts/deploy-legacy.sh <ip> --with-server         # плюс контейнер lineops_api (вход, журнал, телефоны);
+# пути — просто запустить deploy/deploy.sh, он положит compose для готовых образов.
+#   deploy/deploy-legacy.sh <ip> <пароль>              # сборка, выгрузка и пересборка контейнера lineops_web
+#   deploy/deploy-legacy.sh <ip> <пароль> --no-build   # выкатить готовую папку dist
+#   deploy/deploy-legacy.sh <ip> --with-server         # плюс контейнер lineops_api (вход, журнал, телефоны);
 #                                          # пароли и PIN берутся из $APP_DIR/.env на сервере
-#   scripts/deploy-legacy.sh user@host <пароль>         # другой пользователь (по умолчанию root)
-#   scripts/deploy-legacy.sh <ip>                       # без пароля: вход по SSH-ключу
+#   deploy/deploy-legacy.sh user@host <пароль>         # другой пользователь (по умолчанию root)
+#   deploy/deploy-legacy.sh <ip>                       # без пароля: вход по SSH-ключу
 #
 # Пароль, переданный аргументом, остаётся в истории команд оболочки и виден в
 # списке процессов, пока идёт деплой. Чтобы не светить его, передайте через
-# переменную: DEPLOY_PASSWORD=... ./deploy.sh <ip> — или настройте вход по ключу.
+# переменную: DEPLOY_PASSWORD=... deploy/deploy.sh <ip> — или настройте вход по ключу.
 # ==============================================================================
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -39,7 +39,7 @@ for arg in "$@"; do
 done
 [ "${#POSITIONAL[@]}" -ge 1 ] && SERVER="${POSITIONAL[0]}"
 [ "${#POSITIONAL[@]}" -ge 2 ] && PASSWORD="${POSITIONAL[1]}"
-[ -n "$SERVER" ] || ui_die "укажите сервер: ./deploy.sh <ip> <пароль>"
+[ -n "$SERVER" ] || ui_die "укажите сервер: deploy/deploy.sh <ip> <пароль>"
 [[ "$SERVER" == *@* ]] || SERVER="root@${SERVER}"
 
 # Один SSH-канал на весь деплой: пароль/ключ запрашивается ровно один раз
@@ -76,7 +76,7 @@ if [ -n "$PASSWORD" ]; then
     rm -rf "$ASKPASS_DIR"; ASKPASS_DIR=""
 else
     ssh $SSH_OPTS -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -fN "$SERVER" </dev/null \
-        || ui_die "не удалось войти на $SERVER по ключу — передайте пароль: ./deploy.sh <ip> <пароль>"
+        || ui_die "не удалось войти на $SERVER по ключу — передайте пароль: deploy/deploy.sh <ip> <пароль>"
 fi
 if [ "$DO_BUILD" = true ]; then ui_plan 4; else ui_plan 3; fi
 
