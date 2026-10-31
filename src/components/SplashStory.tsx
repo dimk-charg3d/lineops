@@ -7,7 +7,7 @@ import React from 'react';
 type Pt = [number, number];
 type Run = (el: Element | null | undefined, keys: Keyframe[], opts: KeyframeAnimationOptions) => void;
 
-const MONO = "'Martian Mono', ui-monospace, monospace";
+const MONO = "'Montserrat Alternates', system-ui, sans-serif";
 
 interface Call { kind: 'up' | 'lo'; i: number; label: string; aog?: boolean }
 interface Eng { x: number; y: number }

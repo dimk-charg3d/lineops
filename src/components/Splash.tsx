@@ -530,7 +530,7 @@ export const Splash: React.FC<{ onDone: () => void }> = ({ onDone }) => {
         <span className="shrink-0" style={{ width: 1, height: 40, background: '#3a4f70' }} />
         <img src={`${import.meta.env.BASE_URL}brand/aeroflot.svg`} alt="Аэрофлот" style={{ height: lay?.st.portrait ? 72 : 66, maxWidth: '58%', objectFit: 'contain', filter: 'brightness(0) invert(1)' }} />
       </div>
-      <div ref={hintRef} className="absolute bottom-5 right-6 text-[12px] tracking-wider" style={{ color: '#5d6c84', fontFamily: "'Martian Mono', ui-monospace, monospace", opacity: 0 }}>
+      <div ref={hintRef} className="absolute bottom-5 right-6 text-[12px] tracking-wider" style={{ color: '#5d6c84', fontFamily: "'Montserrat Alternates', system-ui, sans-serif", opacity: 0 }}>
         нажмите, чтобы пропустить
       </div>
     </div>
