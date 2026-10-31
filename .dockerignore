@@ -1,5 +1,5 @@
 .claude
-deploy.sh
+deploy/*.sh
 scripts/dev.sh
 dist
 docs

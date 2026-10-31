@@ -7,7 +7,8 @@
 #   ./scripts/dev.sh --build       — сначала tsc + production-сборка и размеры бандла
 #   ./scripts/dev.sh --install     — принудительно npm install
 #   ./scripts/dev.sh --clean       — очистить dist/ и кэш vite
-# Остановка — Ctrl+C. Базы данных нет: приложение целиком на клиенте.
+# Остановка — Ctrl+C. Сервер смены (вход, телефоны инженеров, журнал) — отдельно: npm run server;
+# без него сайт работает целиком в браузере. /api и /ws проксируются на 127.0.0.1:8787 (vite.config.ts).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
