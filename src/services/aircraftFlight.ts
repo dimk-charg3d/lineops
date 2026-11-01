@@ -2,14 +2,16 @@
  * ============================================================================
  * ПРИЛЁТ И ВЫЛЕТ САМОЛЁТА ПО РУЛЁЖНЫМ ДОРОЖКАМ
  * ----------------------------------------------------------------------------
- * Прилёт: заход на ВПП → касание → пробег до съезда → рулёжка по дорогам карты до стоянки.
+ * Прилёт: заход на ВПП → касание → пробег до съезда → рулёжка до стоянки.
  * Вылет: разворот на стоянке → рулёжка до ВПП → выравнивание → разбег и взлёт.
  *
- * Маршрут строится по тем же дорогам, что и перемещение бригад (граф сцены),
+ * Маршрут — по осевым рулёжек и линии заруливания стоянки (taxiNetwork.ts), если они
+ * есть на карте (Шереметьево); на схеме и своём полигоне — по дорогам сцены, как бригады,
  * плюс прямой съезд с ближайшего узла на ВПП. Всё здесь — чистые функции:
  * план полёта считается один раз на стоянку, кадр — функция времени (легко тестировать).
  * ============================================================================
  */
+import { taxiNetwork } from './taxiNetwork';
 
 export interface Pt { x: number; y: number }
 
@@ -69,10 +71,11 @@ function buildGraph(roads: Array<{ a: Pt; b: Pt; closed?: boolean }>) {
   const idx = new Map<string, number>();
   const nodes: Pt[] = [];
   const adj: Edge[][] = [];
+  // точки ближе четверти единицы — один узел; координаты не округляются, иначе осевые рулёжек идут ступеньками
   const node = (p: Pt) => {
-    const key = `${Math.round(p.x)},${Math.round(p.y)}`;
+    const key = `${Math.round(p.x * 4)},${Math.round(p.y * 4)}`;
     let i = idx.get(key);
-    if (i === undefined) { i = nodes.length; idx.set(key, i); nodes.push({ x: Math.round(p.x), y: Math.round(p.y) }); adj.push([]); }
+    if (i === undefined) { i = nodes.length; idx.set(key, i); nodes.push({ x: p.x, y: p.y }); adj.push([]); }
     return i;
   };
   for (const r of roads) {
@@ -126,6 +129,7 @@ const projectOnSegment = (p: Pt, a: Pt, b: Pt) => {
 };
 
 export const LINK_MAX = 70;                 // самый длинный съезд с полосы на ближайшую дорогу, логических единиц
+const TAXI_LINK_MAX = 4;                    // по рулёжкам: узел на оси полосы (≈ 16 м на Шереметьево)
 
 export interface FlightPlan {
   /** Заход: точка в воздухе, касание, съезд с ВПП */
@@ -149,6 +153,23 @@ export interface FlightPlan {
 export interface FlightScene {
   roads: Array<{ a: Pt; b: Pt; closed?: boolean }>;
   runways: Array<{ a: Pt; b: Pt; width: number }>;
+  /** Осевые рулёжек: если есть, борта рулят по ним, а не по дорогам */
+  taxiways?: Pt[][];
+  /** Линии заруливания стоянок: от рулёжки к месту борта */
+  leads?: Pt[][];
+}
+
+/** Стыковка рулёжек и линий заруливания, логических единиц (на Шереметьево 0,25 ед./м: 5 м и 60 м) */
+const TAXI_SNAP = 1.25;
+const LEAD_SNAP = 15;
+
+/** Сеть рулёжек строится один раз на сцену */
+const taxiCache = new WeakMap<object, Array<{ a: Pt; b: Pt }>>();
+function pathsOf(scene: FlightScene): Array<{ a: Pt; b: Pt; closed?: boolean }> {
+  if (!scene.taxiways?.length) return scene.roads;
+  let net = taxiCache.get(scene.taxiways);
+  if (!net) { net = taxiNetwork(scene.taxiways, TAXI_SNAP, scene.leads ?? [], LEAD_SNAP); taxiCache.set(scene.taxiways, net); }
+  return net;
 }
 
 /**
@@ -156,7 +177,7 @@ export interface FlightScene {
  * Если дорог или ВПП нет (свой полигон без них), рулёжка — прямая от края карты к месту стоянки.
  */
 export function buildFlightPlan(scene: FlightScene, stand: Pt, park: Pt, parkHeading: number): FlightPlan {
-  const { nodes, adj } = graphOf(scene.roads);
+  const { nodes, adj } = graphOf(pathsOf(scene));
   let standNode = -1, bd = Infinity;
   nodes.forEach((n, i) => { const d = Math.hypot(n.x - stand.x, n.y - stand.y); if (d < bd) { bd = d; standNode = i; } });
 
@@ -165,7 +186,9 @@ export function buildFlightPlan(scene: FlightScene, stand: Pt, park: Pt, parkHea
   let best: { rw: number; node: number; q: Pt; t: number; cost: number } | null = null;
   if (standNode >= 0 && scene.runways.length) {
     const { dist } = dijkstra(adj, standNode);
-    for (const pass of [{ max: LINK_MAX, k: 1.3 }, { max: Infinity, k: 8 }]) {
+    // рулёжки доходят до самой полосы: съезд — с узла на ней, а не напрямую по траве с параллельной
+    const linkMax = scene.taxiways?.length ? TAXI_LINK_MAX : LINK_MAX;
+    for (const pass of [{ max: linkMax, k: 1.3 }, { max: Infinity, k: 8 }]) {
       scene.runways.forEach((rw, r) => {
         nodes.forEach((n, i) => {
           if (!isFinite(dist[i])) return;
