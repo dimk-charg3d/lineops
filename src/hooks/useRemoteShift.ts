@@ -1,7 +1,9 @@
 /**
  * Смена на сервере: диспетчерская получает состояние ядра по WebSocket
- * (push, без опроса) и отправляет команды. Пока связи нет или вход не
- * выполнен, remote === null и интерфейс работает с ядром в этой вкладке.
+ * (push, без опроса) и отправляет команды. Без входа remote === null и
+ * интерфейс работает с ядром в этой вкладке. Связь пропала посреди смены —
+ * смена продолжается на сервере: экран держит последнее состояние с пометкой
+ * (lostAt), команды не уходят, а не выполняются в локальном ядре.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { EngineCommand, EngineState } from '../engine/ShiftEngine';
@@ -28,6 +30,10 @@ export interface RemoteShiftLink {
   desks: { login: string; role: string; count: number }[];
   /** Смена закрыта на сервере: почему (closed_by_desk, idle, evicted…) */
   closedReason: string | null;
+  /** С какого момента на экране последнее полученное состояние, а связи нет; null — связь есть */
+  lostAt: number | null;
+  /** Вход в смену есть, а её состояния ещё нет: подключаемся */
+  waiting: boolean;
 }
 
 export function useRemoteShift(session: Session | null): RemoteShiftLink {
@@ -38,6 +44,8 @@ export function useRemoteShift(session: Session | null): RemoteShiftLink {
   const [desks, setDesks] = useState<{ login: string; role: string; count: number }[]>([]);
   const [toast, setToast] = useState<RemoteShift['toast']>(null);
   const [closedReason, setClosedReason] = useState<string | null>(null);
+  const [lostAt, setLostAt] = useState<number | null>(null);
+  const roomRef = useRef<string | undefined>(undefined);
   const linkRef = useRef<ServerLink | null>(null);
   const seq = useRef(0);
   const toastSeq = useRef(0);
@@ -45,7 +53,10 @@ export function useRemoteShift(session: Session | null): RemoteShiftLink {
   const isDesk = !!session && DESK_ROLES.has(session.role);
 
   useEffect(() => {
-    setState(null);
+    // Продление входа в той же смене не должно сбрасывать экран; другая смена — другое состояние
+    if (roomRef.current !== session?.room) setState(null);
+    roomRef.current = session?.room;
+    setLostAt(null);
     setStatus(null);
     setEngineers([]);
     setDesks([]);
@@ -54,8 +65,9 @@ export function useRemoteShift(session: Session | null): RemoteShiftLink {
     const link = new ServerLink(session, {
       onStatus: s => {
         setStatus(s);
-        // Без связи показывать устаревшую смену как живую нельзя
-        if (s !== 'open') setState(null);
+        setLostAt(prev => (s === 'open' ? null : prev ?? Date.now()));
+        // Смены больше нет или вход не принят: показывать нечего. При обрыве экран держит последнее состояние
+        if (s === 'denied' || s === 'room_closed') setState(null);
       },
       onMessage: m => {
         if (m.t === 'room_closed') {
@@ -86,7 +98,7 @@ export function useRemoteShift(session: Session | null): RemoteShiftLink {
   }, [session?.token, isDesk]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const remote = useMemo<RemoteShift | null>(() => {
-    if (!state || status !== 'open') return null;
+    if (!state) return null;
     return {
       state,
       revision,
@@ -98,5 +110,5 @@ export function useRemoteShift(session: Session | null): RemoteShiftLink {
     };
   }, [state, status, revision, toast]);
 
-  return { remote, status, engineers, desks, closedReason };
+  return { remote, status, engineers, desks, closedReason, lostAt: state ? lostAt : null, waiting: isDesk && !state };
 }
