@@ -36,6 +36,18 @@ export interface RemoteShiftLink {
   waiting: boolean;
 }
 
+/** Сервер шлёт каждый маршрут один раз, у бригады вызова: сотруднику и уведомлению он возвращается здесь */
+function restoreRoutes(state: EngineState & { routesCompact?: boolean }): EngineState {
+  if (!state.routesCompact) return state;
+  const routes = new Map<string, { x: number; y: number }[]>();
+  for (const t of state.tasks) for (const m of t.crew) if (m.waypoints?.length) routes.set(m.workerId, m.waypoints);
+  return {
+    ...state,
+    workers: state.workers.map(w => ((w as { pathFromCrew?: boolean }).pathFromCrew ? { ...w, pathWaypoints: routes.get(w.id) } : w)),
+    notifications: state.notifications.map(n => (n.waypoints?.length ? n : { ...n, waypoints: routes.get(n.workerId) ?? [] }))
+  };
+}
+
 export function useRemoteShift(session: Session | null): RemoteShiftLink {
   const [state, setState] = useState<EngineState | null>(null);
   const [revision, setRevision] = useState(0);
@@ -74,7 +86,7 @@ export function useRemoteShift(session: Session | null): RemoteShiftLink {
           setClosedReason(typeof m.reason === 'string' ? m.reason : 'closed');
         } else if (m.t === 'state' && m.state) {
           // История и схема полигона приходят не в каждом снимке (server/host.mjs): между ними — прежние
-          const next = m.state as EngineState;
+          const next = restoreRoutes(m.state as EngineState);
           setState(prev => (!prev ? next : {
             ...next,
             allHistoricalTasks: next.allHistoricalTasks ?? prev.allHistoricalTasks,
@@ -84,6 +96,20 @@ export function useRemoteShift(session: Session | null): RemoteShiftLink {
           }));
           setRevision(typeof m.rev === 'number' ? m.rev : r => r + 1);
           // Снимок получен: сервер шлёт следующий только после этого, поэтому при слабой связи очередь не копится
+          if (typeof m.rev === 'number') linkRef.current?.send({ t: 'seen', rev: m.rev });
+        } else if (m.t === 'tick') {
+          // Короткий такт между снимками: часы, координаты и ход работ (server/host.mjs)
+          const w = new Map((m.w as [string, number, number, number | null][]).map(x => [x[0], x]));
+          const k = new Map((m.k as [string, number, number, number][]).map(x => [x[0], x]));
+          const c = new Map((m.c as [string, number, number][]).map(x => [x[0], x]));
+          setState(prev => prev && {
+            ...prev,
+            simClockSec: m.sim as number,
+            workers: prev.workers.map(x => { const v = w.get(x.id); return v ? { ...x, x: v[1], y: v[2], currentSegmentIndex: v[3] ?? undefined } : x; }),
+            tasks: prev.tasks.map(x => { const v = k.get(x.id); return v ? { ...x, elapsedQueueSec: v[1], elapsedTransitSec: v[2], elapsedWorkSec: v[3] } : x; }),
+            couriers: prev.couriers?.map(x => { const v = c.get(x.id); return v ? { ...x, x: v[1], y: v[2] } : x; })
+          });
+          setRevision(typeof m.rev === 'number' ? m.rev : r => r + 1);
           if (typeof m.rev === 'number') linkRef.current?.send({ t: 'seen', rev: m.rev });
         } else if (m.t === 'toast' && typeof m.message === 'string') {
           setToast({ message: m.message, durationMs: typeof m.durationMs === 'number' ? m.durationMs : 4000, id: ++toastSeq.current });

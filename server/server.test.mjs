@@ -175,6 +175,43 @@ describe('хост смены: ядро на сервере', () => {
     expect(count()).toBeGreaterThan(c0 + 1);
   });
 
+  it('между изменениями — короткие такты с координатами; новый вызов — сразу полный снимок', () => {
+    const { host, advance } = setup();
+    const desk = fake(ROLES.DISPATCHER, 'd');
+    host.addClient(desk);
+    host.onMessage(desk, { t: 'cmd', id: 1, cmd: { type: 'CREATE_CALL', task: call('T1') } });
+    const ack = () => { const last = [...desk.got].reverse().find(m => m.t === 'state' || m.t === 'tick'); host.onMessage(desk, { t: 'seen', rev: last.rev }); };
+    ack();
+    const from = desk.got.length;
+    for (let i = 0; i < 12; i++) { advance(300); ack(); }
+    const sent = desk.got.slice(from);
+    const ticks = sent.filter(m => m.t === 'tick');
+    expect(ticks.length).toBeGreaterThan(sent.filter(m => m.t === 'state').length);
+    expect(JSON.stringify(ticks[0]).length).toBeLessThan(4000);
+    const before = desk.got.length;
+    host.onMessage(desk, { t: 'cmd', id: 2, cmd: { type: 'CREATE_CALL', task: call('T2') } });
+    expect(desk.got.slice(before).find(m => m.t === 'state').state.tasks.map(t => t.id)).toContain('T2');
+  });
+
+  it('маршрут в снимке один раз: у бригады есть, у сотрудника и уведомления восстанавливается клиентом', () => {
+    const { host, advance } = setup();
+    const desk = fake(ROLES.DISPATCHER, 'd');
+    host.addClient(desk);
+    host.onMessage(desk, { t: 'cmd', id: 1, cmd: { type: 'CREATE_CALL', task: call('T1') } });
+    host.onMessage(desk, { t: 'seen', rev: desk.last('state').rev });
+    host.onMessage(desk, { t: 'cmd', id: 2, cmd: { type: 'SET_SPEED', speed: 6 } });
+    advance(300);
+    const st = desk.last('state').state;
+    const t = st.tasks.find(x => x.id === 'T1');
+    const me = t.crew[0].workerId;
+    expect(st.routesCompact).toBe(true);
+    expect(t.crew[0].waypoints.length).toBeGreaterThan(0);
+    const w = st.workers.find(x => x.id === me);
+    expect(w.pathFromCrew).toBe(true);
+    expect(w.pathWaypoints).toBeUndefined();
+    expect(st.notifications.filter(n => n.workerId === me).every(n => !n.waypoints?.length)).toBe(true);
+  });
+
   it('старый клиент без подтверждений получает снимки как раньше', () => {
     const { host, advance } = setup();
     const desk = fake(ROLES.DISPATCHER, 'd');
