@@ -50,6 +50,8 @@ const AIRPORT_KEY_RE = /^(SVO|CUSTOM:[a-z0-9]{1,13})$/;
 /** Отозванные токены (выход из смены) хранятся до своего срока: список короткий */
 const REVOKED_META = 'revoked_tokens';
 const AUTH_TIMEOUT_MS = 5000;
+/** Сколько неотправленного может лежать в сокете, прежде чем снимки смены клиенту пропускаются */
+const WS_BACKLOG_BYTES = 64 * 1024;
 const LOGIN_WINDOW_MS = 60_000;
 const LOGIN_MAX_ATTEMPTS = 10;
 /**
@@ -919,7 +921,7 @@ export function createApp({
           return;
         }
         hub = room.host;
-        client = { role: w.role, login: w.login, workerId: w.workerId ?? null, send, kick: () => close(4410, 'room_closed') };
+        client = { role: w.role, login: w.login, workerId: w.workerId ?? null, send, kick: () => close(4410, 'room_closed'), congested: () => ws.bufferedAmount > WS_BACKLOG_BYTES };
         if (w.jti) {
           if (!socketsByJti.has(w.jti)) socketsByJti.set(w.jti, new Set());
           const closeMe = () => close(4003, 'token_revoked');
