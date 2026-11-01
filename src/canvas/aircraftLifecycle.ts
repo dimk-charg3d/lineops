@@ -5,6 +5,7 @@
 import type { MutableRefObject } from 'react';
 import { OtoTask } from '../types/index';
 import { aircraftSpec, choosePark, runwayHint } from '../services/aircraftSprite';
+import { normalizeAircraftType } from '../core/qualification';
 import { arrivalDuration, buildFlightPlan, departureDuration, FlightPlan } from '../services/aircraftFlight';
 import { AirTraffic, StandSlot, TRAFFIC_TIME_SCALE, TrafficObstacle } from '../services/airTraffic';
 import { MapScene, rectOf, SceneStand, SVO_UNITS_PER_M } from '../services/mapScene';
@@ -84,9 +85,10 @@ export function updateAircraft(o: {
   if (showAircraft && scene.runways.length > 0) {
     let tr = trafficRef.current;
     if (!tr || tr.scene !== scene) {
-      const slotFor = (standId: string): StandSlot | null => {
-        const st = scene.stands.find(x => x.id === standId);
-        if (!st) return null;
+      const slotFor = (standId: string, aircraftType?: string): StandSlot | null => {
+        const found = scene.stands.find(x => x.id === standId);
+        if (!found) return null;
+        const st = aircraftType ? { ...found, aircraftType } : found;
         const c = computePark(st, []);
         return { id: standId, type: st.aircraftType, plan: c.plan, park: c.pos, heading: c.heading };
       };
@@ -107,7 +109,8 @@ export function updateAircraft(o: {
     for (const [standId, task] of active) {
       if (tr.served.has(task.id)) continue;
       tr.served.add(task.id);
-      tr.sim.request(standId, false);
+      // Тип борта — из вызова: он не закреплён за стоянкой
+      tr.sim.request(standId, false, normalizeAircraftType(task.aircraftType));
     }
     tr.sim.setObstacles(o.obstacles ?? []);
     const dtTraffic = Math.min(0.1, Math.max(0, (nowMs - tr.lastMs) / 1000));

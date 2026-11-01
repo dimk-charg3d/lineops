@@ -897,7 +897,7 @@ export class ShiftEngine {
     for (const w of this.dispatchableWorkers()) {
       if (w.id === decliner.id || busy.has(w.id)) continue;
       if (w.status !== 'FREE_STATIONARY' && w.status !== 'FREE_PATROLLING') continue;
-      if (!canServe(w, slot, stand.aircraftType)) continue;
+      if (!canServe(w, slot, task.aircraftType || stand.aircraftType)) continue;
       const m = this.calculateEta(w, stand, undefined, undefined, task.requiredVehicle);
       if (!Number.isFinite(m.etaMinutes) || m.waypoints.length === 0) continue;
       // То же правило, что у ядра: на слот A сначала техник A, B1/B2 — только

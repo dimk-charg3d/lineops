@@ -451,6 +451,8 @@ export interface OtoTask {
   standLabel: string;
   /** Тип воздушного судна */
   aircraftType: string;
+  /** Бортовой номер: борт не привязан к стоянке, номер и тип указываются в вызове */
+  tailNumber?: string;
   /** Основная категория дефекта */
   categoryCode: CategoryCode;
   /** Текстовое название категории (например, "B1 — Двигатели и планер") */

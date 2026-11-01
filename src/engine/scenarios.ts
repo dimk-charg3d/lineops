@@ -8,6 +8,7 @@
  * что и в работе. С ядром смены сценарии говорят через ScenarioHost.
  * ============================================================================
  */
+import { siblingAircraftType } from '../core/qualification';
 import { Worker, OtoTask, TaskPriority, TaskCrewMember, CategoryCode, WeatherMode, DayPart, Stand, CrewNotification } from '../types/index';
 import { DEFECT_TYPES, SVO_STAND_GROUPS } from '../constants/index';
 import { callCounts, computeStandHeat, heatWeight } from '../services/standHeat';
@@ -256,7 +257,7 @@ export class ScenarioDirector {
       id: this.nextTaskId('T'),
       standId: stand.id,
       standLabel: `Стоянка ${stand.label}`,
-      aircraftType: `${stand.aircraftType} (Рейс SU-${1000 + Math.floor(this.host.rand() * 900)})`,
+      aircraftType: `${siblingAircraftType(stand.aircraftType, this.host.rand)} (Рейс SU-${1000 + Math.floor(this.host.rand() * 900)})`,
       categoryCode,
       categoryLabel: defect ? `ОТО · ${defect.name}` : `ОТО (${priority})`,
       defectLabel: defect?.name,
@@ -296,7 +297,7 @@ export class ScenarioDirector {
         id: `STRESS-${stamp}-${idx + 1}`,
         standId: stand.id,
         standLabel: `Стоянка ${stand.label}`,
-        aircraftType: `${stand.aircraftType} (Рейс SU-${1000 + idx})`,
+        aircraftType: `${siblingAircraftType(stand.aircraftType, this.host.rand)} (Рейс SU-${1000 + idx})`,
         categoryCode: idx % 2 === 0 ? 'B1' : 'B2',
         categoryLabel: `ОТО (${priority})`,
         priority,
@@ -340,7 +341,7 @@ export class ScenarioDirector {
         id: this.nextTaskId('T'),
         standId: stand.id,
         standLabel: `Стоянка ${stand.label}`,
-        aircraftType: `${stand.aircraftType} (Рейс SU-${1000 + Math.floor(this.host.rand() * 900)})`,
+        aircraftType: `${siblingAircraftType(stand.aircraftType, this.host.rand)} (Рейс SU-${1000 + Math.floor(this.host.rand() * 900)})`,
         categoryCode: cat,
         categoryLabel: defect ? `ОТО · ${defect.name}` : `ОТО (${priority})`,
         defectLabel: defect?.name,

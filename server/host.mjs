@@ -436,6 +436,7 @@ export class ShiftHost {
         // Бригаду назначает система или начальник смены, а не тело запроса
         if (Array.isArray(t.crew) && t.crew.length > 0) return 'bad_task';
         if (t.status !== undefined && t.status !== 'QUEUED') return 'bad_task';
+        if (t.tailNumber !== undefined && (typeof t.tailNumber !== 'string' || !/^[A-Za-zА-Яа-я0-9-]{2,12}$/.test(t.tailNumber))) return 'bad_task';
         return null;
       }
       case 'CANCEL_CALL':

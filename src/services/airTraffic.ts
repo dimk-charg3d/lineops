@@ -161,7 +161,7 @@ export class AirTraffic {
 
   constructor(
     private readonly standIds: string[],
-    private readonly slotFor: (standId: string) => StandSlot | null,
+    private readonly slotFor: (standId: string, aircraftType?: string) => StandSlot | null,
     opts: TrafficOptions
   ) {
     this.rand = opts.rand ?? Math.random;
@@ -178,12 +178,12 @@ export class AirTraffic {
    * сразу стоит на месте (вызов уже был, когда открыли карту). Борт уже там или
    * едет туда — ничего не делает. false — стоянку не обслужить (нет плана или полосы).
    */
-  request(standId: string, arriving: boolean): boolean {
+  request(standId: string, arriving: boolean, aircraftType?: string): boolean {
     const here = this.flights.find(f => f.standId === standId && (f.phase === 'AIR' || f.phase === 'ROLL' || f.phase === 'TAXI_IN' || f.phase === 'PARKED' || f.phase === 'TURN'));
     // разворачивался под вылет, а на стоянку пришёл новый вызов — остаётся
     if (here?.phase === 'TURN') { here.phase = 'PARKED'; here.back = null; here.timer = this.dwell[0]; }
     if (here) return true;
-    const slot = this.slot(standId);
+    const slot = this.slot(standId, aircraftType);
     if (!slot || slot.plan.rw < 0) return false;
     if (!arriving) {
       const f = this.make(slot, 'PARKED');
@@ -224,9 +224,11 @@ export class AirTraffic {
     return c;
   }
 
-  private slot(standId: string): StandSlot | null {
-    if (!this.slotOf.has(standId)) this.slotOf.set(standId, this.slotFor(standId));
-    return this.slotOf.get(standId)!;
+  /** Место борта зависит от типа: нос на конце линии заруливания, а длина у всех своя */
+  private slot(standId: string, aircraftType?: string): StandSlot | null {
+    const key = aircraftType ? `${standId}|${aircraftType}` : standId;
+    if (!this.slotOf.has(key)) this.slotOf.set(key, this.slotFor(standId, aircraftType));
+    return this.slotOf.get(key)!;
   }
 
   // ---------- окна полосы ----------

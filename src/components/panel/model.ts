@@ -8,6 +8,8 @@ import type { NewWorkerInput } from '../../engine/roster';
 import { getFaultById, filterFaults } from '../../constants';
 import { Courier } from '../../services/partsLogistics';
 import { buildCallTask } from '../../services/callFactory';
+import { normalizeAircraftType } from '../../core/qualification';
+import { registrationFor } from '../../services/techLog';
 import { slaLimit, PRIORITY_RANK, UNASSIGN_REASONS } from './helpers';
 import type { PanelTab } from '../RightPanel';
 
@@ -108,8 +110,19 @@ export function usePanelModel(p: RightPanelProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedStandId, taskIdsKey]);
 
+  // Борт не закреплён за стоянкой: диспетчер указывает, какой здесь стоит. На стоянке с открытым вызовом борт уже известен
+  const standOpenCall = tasks.find(t => t.status !== 'COMPLETED' && t.standId === currentStand?.id);
+  const [aircraftChoice, setAircraftChoice] = useState<{ standId: string; type: string; tail: string } | null>(null);
+  const choice = aircraftChoice?.standId === currentStand?.id ? aircraftChoice : null;
+  const draftAircraft = standOpenCall ? normalizeAircraftType(standOpenCall.aircraftType) : choice?.type || (currentStand ? normalizeAircraftType(currentStand.aircraftType) : '');
+  const draftTailDefault = currentStand ? registrationFor(currentStand.id, draftAircraft) : '';
+  const draftTailInput = standOpenCall?.tailNumber ?? choice?.tail ?? '';
+  const draftTail = draftTailInput.length >= 2 ? draftTailInput : draftTailDefault;
+  const setDraftAircraft = (type: string) => currentStand && setAircraftChoice({ standId: currentStand.id, type, tail: choice?.tail ?? '' });
+  const setDraftTail = (tail: string) => currentStand && setAircraftChoice({ standId: currentStand.id, type: draftAircraft, tail });
+
   const buildDraft = (id: string): OtoTask | null =>
-    currentStand && faultId ? buildCallTask({ id, stand: currentStand, faultId, needPart, partName, aog }) : null;
+    currentStand && faultId ? buildCallTask({ id, stand: currentStand, aircraftType: draftAircraft, tailNumber: draftTail, faultId, needPart, partName, aog }) : null;
 
   // Предложение считает то же ядро назначения, что и реальная отправка
   const preview = useMemo(() => {
@@ -117,7 +130,7 @@ export function usePanelModel(p: RightPanelProps) {
     const draft = buildDraft('DRAFT');
     return draft ? previewDispatch(draft) : null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, faultId, needPart, aog, currentStand?.id, taskIdsKey, workers.length, Math.floor(simClockSec / 2), previewDispatch]);
+  }, [tab, faultId, needPart, aog, currentStand?.id, draftAircraft, taskIdsKey, workers.length, Math.floor(simClockSec / 2), previewDispatch]);
 
   const previewCrew = preview?.crew || [];
   const previewEta = previewCrew.length ? Math.max(...previewCrew.map(m => m.etaMinutes)) : 0;
@@ -128,13 +141,13 @@ export function usePanelModel(p: RightPanelProps) {
     if (tab !== 'NEW' || !selectedFault || !currentStand) return null;
     return explainCandidates({
       catCode: selectedFault.category,
-      stand: currentStand,
+      stand: { aircraftType: draftAircraft },
       workers,
       tasks,
       simClockSec
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, faultId, currentStand?.id, workers, taskIdsKey, Math.floor(simClockSec / 2)]);
+  }, [tab, faultId, currentStand?.id, draftAircraft, workers, taskIdsKey, Math.floor(simClockSec / 2)]);
 
   const handleLaunch = () => {
     const task = buildDraft(`TASK-${Date.now().toString().slice(-5)}`);
@@ -169,7 +182,7 @@ export function usePanelModel(p: RightPanelProps) {
     if (list) list.push(n); else notesByTask.set(n.taskId, [n]);
   }
 
-  return { ...p, couriers, facilities, shiftQuery, setShiftQuery, shiftBase, setShiftBase, hireOpen, setHireOpen, hireDraft, setHireDraft, removeAsk, setRemoveAsk, expandedTaskId, setExpandedTaskId, showCompleted, setShowCompleted, cancelAsk, setCancelAsk, manualWorkerByTask, setManualWorkerByTask, unassignTarget, setUnassignTarget, unassignReason, setUnassignReason, faultId, setFaultId, systemId, setSystemId, faultQuery, setFaultQuery, standsOpen, setStandsOpen, standQuery, setStandQuery, needPartChoice, setNeedPartChoice, aog, setAog, shiftFilter, setShiftFilter, explainOpen, setExplainOpen, workerById, currentStand, selectedFault, searchResults, defaultPartName, needPart, partName, queued, active, completed, selectedStandOpenCalls, taskIdsKey, buildDraft, preview, previewCrew, previewEta, previewWithinSla, explanation, handleLaunch, statByTask, notesByTask };
+  return { ...p, standOpenCall, draftAircraft, draftTailInput, draftTailDefault, setDraftAircraft, setDraftTail, couriers, facilities, shiftQuery, setShiftQuery, shiftBase, setShiftBase, hireOpen, setHireOpen, hireDraft, setHireDraft, removeAsk, setRemoveAsk, expandedTaskId, setExpandedTaskId, showCompleted, setShowCompleted, cancelAsk, setCancelAsk, manualWorkerByTask, setManualWorkerByTask, unassignTarget, setUnassignTarget, unassignReason, setUnassignReason, faultId, setFaultId, systemId, setSystemId, faultQuery, setFaultQuery, standsOpen, setStandsOpen, standQuery, setStandQuery, needPartChoice, setNeedPartChoice, aog, setAog, shiftFilter, setShiftFilter, explainOpen, setExplainOpen, workerById, currentStand, selectedFault, searchResults, defaultPartName, needPart, partName, queued, active, completed, selectedStandOpenCalls, taskIdsKey, buildDraft, preview, previewCrew, previewEta, previewWithinSla, explanation, handleLaunch, statByTask, notesByTask };
 }
 
 export type PanelModel = ReturnType<typeof usePanelModel>;

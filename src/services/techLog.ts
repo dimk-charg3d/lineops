@@ -95,7 +95,7 @@ export interface TechLogEntry {
 
 const CRS_TEXT = 'Работы выполнены в соответствии с действующей документацией по ТО. ВС к эксплуатации допущено.';
 
-/** Условный бортовой номер по стоянке: одна стоянка — один борт */
+/** Условный бортовой номер, если в вызове номер не указан */
 export function registrationFor(standId: string, aircraftType: string): string {
   let h = 0;
   for (const ch of standId) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
@@ -190,7 +190,7 @@ export function buildTechLog(tasks: OtoTask[], notifications: CrewNotification[]
       recordNo: String(i + 1).padStart(4, '0'),
       taskId: t.id,
       status,
-      registration: registrationFor(t.standId, t.aircraftType),
+      registration: t.tailNumber ?? registrationFor(t.standId, t.aircraftType),
       aircraftType: t.aircraftType,
       stand: t.standLabel.replace(/^Стоянка\s*/i, ''),
       ata,

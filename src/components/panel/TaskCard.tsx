@@ -89,7 +89,7 @@ export function renderTask(m: PanelModel, task: OtoTask) {
       >
         <div className="flex items-center gap-2">
           <span className="num text-[17px] font-bold leading-none">{shortStand(task.standLabel)}</span>
-          <span className="text-[12px] truncate" style={{ color: 'var(--text-3)' }}>{shortAircraft(task.aircraftType)}</span>
+          <span className="text-[12px] truncate" style={{ color: 'var(--text-3)' }}>{task.tailNumber ? `${task.tailNumber} · ` : ''}{shortAircraft(task.aircraftType)}</span>
           <span className="flex-1" />
           {isCompleted
             ? <span className="ui-tag ui-tag-ok">Готово</span>
