@@ -39,8 +39,8 @@ describe('Контрольные тесты конкурсного задани�
   // Назначений в выборке 484; прямая «на глаз» сильнее расходится с дорогами: 7.2 мин против 4.87,
   // в 15 минут 93.6% против 98.8%. Документы с прежними цифрами пересчитываются отдельно.
   it('цифры сравнения с интуитивным выбором закреплены', () => {
-    expect(report.comparison.intuitiveAvgEta).toBe(7.2);
-    expect(report.comparison.systemAvgEta).toBe(4.87);
+    expect(report.comparison.intuitiveAvgEta).toBe(6.82);
+    expect(report.comparison.systemAvgEta).toBe(3.85);
     expect(report.comparison.sample).toBe(484);
   });
 

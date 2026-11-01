@@ -33,16 +33,6 @@ export function drawFacilities(f: Frame, hoveredNodeId: string | null): Annotati
       ctx.font = '700 10px "Montserrat Alternates", sans-serif';
       const labelW = ctx.measureText(f.code).width;
       const inside = r.h >= 42 && r.w >= labelW + 14;
-      // Машины рядом: значки показывают, что здесь берут транспорт
-      const cars = Math.max(1, Math.min(5, Math.floor((r.w - 8) / 20)));
-      const carY = inside ? f.y + 6 : f.y;
-      for (let i = 0; i < cars; i++) {
-        const cx = f.x + (i - (cars - 1) / 2) * 19;
-        ctx.fillStyle = T.car;
-        ctx.beginPath();
-        ctx.roundRect(cx - 7, carY - 4.5, 14, 9, 2);
-        ctx.fill();
-      }
       if (inside) {
         ctx.fillStyle = T.parkingText;
         ctx.fillText(f.code, f.x, r.y + 11);

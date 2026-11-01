@@ -1,7 +1,7 @@
 import { canServe, evaluateWorker, normalizeAircraftType } from './qualification';
 import { Worker, OtoTask, TaskCrewMember, WorkerStatus, CategoryCode, Stand, DispatchStat, TaskPriority, CrewRequirement, AirportElement, AirportConnection, VehicleKind } from '../types/index';
 import { solveAssignment } from './assignment';
-import { takeVehicle, returnVehicle, hasParkingsWithVehicleKind } from '../services/vehiclePool';
+import { takeVehicle, returnVehicle, hasParkingsWithVehicleKind, vehicleLeft } from '../services/vehiclePool';
 import { nextVehicleNo } from '../services/vehicleRoster';
 import { VEHICLE_KIND_LABELS } from '../constants/faultCatalog';
 import { buildEscalation } from './escalation';
@@ -518,7 +518,13 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
 
     // ---- Step 2a: single-member calls (crew size 1) ----
     const singleTasks = autoTasks.filter(t => totalSlots(reqOf(t)) === 1);
-    if (singleTasks.length > 0) {
+    // Машин в пуле меньше, чем пеших: матрица этого не видит, каждый считает «машина достанется мне».
+    // Поэтому круги: машины забирают первые, остальные вызовы решаются заново уже с тем, что осталось.
+    // Без этого проигравший шёл пешком, и при нехватке машин глобальный выбор был хуже жадного
+    const reservedNow = new Set<string>();
+    let pendingSingles = singleTasks;
+    for (let round = 0; round < 12 && pendingSingles.length > 0; round++) {
+      const deferred: OtoTask[] = [];
       interface CandidateCol { w: Worker; delay: number; member: TaskCrewMember | null; }
       const candidates: CandidateCol[] = [];
       for (const w of workerById.values()) {
@@ -529,7 +535,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
           // Lookahead column: engineer finishing maintenance is an almost-free
           // candidate. Cost = remaining work + travel.
           const active = tasks.find(t => t.id === w.currentTaskId && t.status === 'WORKING');
-          if (!active) continue;
+          if (!active || reservedNow.has(w.id)) continue;
           const remainingSimMin = Math.max(0, ((active.targetWorkSec || 120) - (active.elapsedWorkSec || 0)) / 60);
           candidates.push({ w, delay: remainingSimMin, member: null });
         }
@@ -540,7 +546,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       // row breaks the Hungarian core loop (j1 = -1 → p[-1] → crash). It simply
       // stays QUEUED until staff appears.
       const matrixTasks: { task: OtoTask; eligible: number[] }[] = [];
-      for (const q of singleTasks) {
+      for (const q of pendingSingles) {
         const stand = standById.get(q.standId);
         if (!stand) continue;
         const eligible: number[] = [];
@@ -586,11 +592,15 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
           // Lookahead wins → reserve the call for the engineer who is about to finish
           if (dispatchedTasks[q.id]) continue;
           dispatchedTasks[q.id] = { ...q, reservedWorkerId: cand.w.id };
+          reservedNow.add(cand.w.id);
           if (!reservation.has(q.id)) {
             notifications.push(`Задача ${q.id} (${q.priority}) зарезервирована за ${cand.w.name} — закончит ТО и выедет сразу, не возвращаясь в базу.`);
           }
           continue;
         }
+
+        // Машину на этот маршрут уже забрали в этом круге: вызов решается заново
+        if (member.viaParkingId && !vehicleLeft(member.viaParkingId, q.requiredVehicle)) { deferred.push(q); continue; }
 
         const committed = commitWorker(cand.w, member, targetStand, q.id, q.requiredVehicle);
         busy.add(cand.w.id);
@@ -608,6 +618,9 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
           reservedWorkerId: undefined
         };
       }
+      // Без единого назначения за круг дальше считать незачем: вызовы ждут следующего шага
+      if (deferred.length === pendingSingles.length) break;
+      pendingSingles = deferred;
     }
 
     // ---- Step 2b: multi-member crews via critical-slot Hungarian + fill ----

@@ -34,7 +34,7 @@
 
 import { computeDispatchPlan, DispatcherContext, candidateTier } from '../core/dispatcher';
 import { CategoryCode, OtoTask, Stand, TaskCrewMember, Worker } from '../types/index';
-import { snapshotVehiclePool, restoreVehiclePool } from './vehiclePool';
+import { snapshotVehiclePool, restoreVehiclePool, takeVehicle } from './vehiclePool';
 import { getRegulation, withRegulation } from './regulation';
 
 /** Результаты сравнительного бенчмарка для одного алгоритма */
@@ -156,6 +156,8 @@ const runSimplePolicy = (
 ): Assignment[] => {
   const free = workers.filter(isFree).slice();
   const assignments: Assignment[] = [];
+  // Правила для всех одни: взятая машина из пула уходит, следующему её уже не посчитать
+  const poolBefore = snapshotVehiclePool();
   const queue = policy === 'FIFO' ? tasks.filter(task => task.status === 'QUEUED') : orderedTasks(tasks);
 
   for (const task of queue) {
@@ -227,6 +229,7 @@ const runSimplePolicy = (
             : a.sortKey - b.sortKey;
         })[0];
 
+        if (picked.member.viaParkingId) takeVehicle(picked.member.viaParkingId);
         selectedWorkers.push(picked.worker);
         selectedMembers.push(picked.member);
       }
@@ -240,6 +243,7 @@ const runSimplePolicy = (
       if (index >= 0) free.splice(index, 1);
     });
   }
+  restoreVehiclePool(poolBefore);
   return assignments;
 };
 

@@ -392,7 +392,8 @@ describe('ядро смены: перетаскивание сотрудника
     expect(moved.status).toBe('FREE_PATROLLING');
     expect(moved.homingToBase).toBe(true);
     expect(moved.pathWaypoints![0]).toEqual({ x: 50, y: 60 });
-    expect(runUntil(run, () => engine.getState().workers.find(x => x.id === w.id)!.status === 'FREE_STATIONARY')).toBe(true);
+    // машины у него нет, идёт пешком: путь неблизкий
+    expect(runUntil(run, () => engine.getState().workers.find(x => x.id === w.id)!.status === 'FREE_STATIONARY', 3000)).toBe(true);
     const home = engine.getState().workers.find(x => x.id === w.id)!;
     expect(Math.hypot(home.x - base.x, home.y - base.y)).toBeLessThan(1);
     expect(home.homingToBase).toBeUndefined();

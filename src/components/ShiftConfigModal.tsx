@@ -98,7 +98,7 @@ export const ShiftConfigModal: React.FC<ShiftConfigModalProps> = ({
           <Stepper label="B2" hint="Авионика и электрооборудование" value={b2} max={60} onChange={setB2} />
           <Stepper label="A" hint="Линейные техники" value={catA} max={60} onChange={setCatA} />
           <div className="border-t pt-3.5" style={{ borderColor: 'var(--border)' }}>
-            <Stepper label="Спецавтомобили" hint="Половина закреплена, остальные на автопарках" value={vehicles} max={50} onChange={setVehicles} />
+            <Stepper label="Спецавтомобили" hint="Стоят на автопарках, инженер берёт машину по вызову" value={vehicles} max={50} onChange={setVehicles} />
           </div>
           <Stepper label="Шаттлы ЗИП" hint="Везут детали со складов к бортам, пока бригада идёт напрямую" value={couriers} max={10} onChange={setCouriers} />
         </div>

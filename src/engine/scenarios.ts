@@ -115,6 +115,8 @@ export class ScenarioDirector {
 
   /** Неисправность по категории инженера: одной его квалификации хватает */
   private demoCall(w: Worker, priority: TaskPriority): string | undefined {
+    // Ещё сдаёт машину на автопарк: назначить его нельзя, вызов ушёл бы другому. Показ ждёт
+    if (w.status !== 'FREE_STATIONARY' && w.status !== 'FREE_PATROLLING') return undefined;
     const stand = this.demoStandFor(w);
     if (!stand) return undefined;
     const defect = w.categoryCode === 'B1' ? 'ATA32' : w.categoryCode === 'B2' ? 'ATA34' : undefined;
