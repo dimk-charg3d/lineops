@@ -152,11 +152,11 @@ export function planPartLogistics(
     let bestVia: ViaOption | null = null;
     task.crew.forEach((m, idx) => {
       const w = crewWorkers.find(x => x.id === m.workerId);
-      // Сотрудник, пересаживающийся на машину из пула, уже идёт сложным маршрутом
-      if (!w || m.viaParkingId) return;
+      if (!w) return;
       const othersMax = Math.max(0, ...etas.filter((_, j) => j !== idx));
       for (const s of stores) {
-        const r = calculateWorkerViaPointEta(w, s.id, stand, partPickupMin());
+        // Едет на машине из пула: сначала автопарк, потом склад
+        const r = calculateWorkerViaPointEta(w, s.id, stand, partPickupMin(), m.viaParkingId);
         if (!r) continue;
         const readiness = Math.max(r.etaMinutes, othersMax);
         if (!bestVia || readiness < bestVia.readiness) bestVia = { readiness, member: r, store: s, worker: w };

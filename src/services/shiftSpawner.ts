@@ -168,9 +168,9 @@ export function spawnAirfieldShift(config: ShiftSpawnerConfig): Worker[] {
   const parkBases = safeBases.filter(b => b.type === 'PARKING');
   const hangarBases = safeBases.filter(b => b.type === 'HANGAR' || b.type === 'HANGAR_BASE');
 
-  // Парк спецтранспорта: половина машин закреплена за сотрудниками, остальные
-  // стоят на автопарках и выдаются по вызову (см. vehiclePool.ts).
-  const personalVehicles = personalVehicleShare(vehiclesCount, parkBases.length > 0);
+  // Парк спецтранспорта: машины стоят на автопарках и выдаются по вызову (см. vehiclePool.ts).
+  // На Шереметьево автопарки в списке баз смены не числятся, но они есть (SVO_FACILITIES)
+  const personalVehicles = personalVehicleShare(vehiclesCount, parkBases.length > 0 || bases === REAL_SVO_FACILITIES);
 
   /**
    * Подбирает оптимальную базу в зависимости от специальности сотрудника
@@ -371,15 +371,13 @@ export function spawnAirfieldShift(config: ShiftSpawnerConfig): Worker[] {
     workers.forEach((w, i) => { w.ratings = demoRatingsFor(i); });
   }
 
-  // Все незакрепленные машины встают на автопарки. В REAL_SVO_FACILITIES
-  // автопарки SVO числятся базами ПТО (смена и бенчмарки посчитаны так), и
-  // свободных служебных машин в пуле нет — но спецтехника стоит на реальных
-  // автопарках Шереметьево, иначе вызовы на неё всегда уходили бы в NO_VEHICLE.
+  // Все незакреплённые машины встают на автопарки. В REAL_SVO_FACILITIES автопарков
+  // среди баз нет, поэтому служебные машины и спецтехника встают на настоящие автопарки Шереметьево.
   const svoGseOnly = parkBases.length === 0 && bases === REAL_SVO_FACILITIES;
   const poolParkings = svoGseOnly
     ? SVO_FACILITIES.filter(f => f.type === 'PARKING').map(f => ({ id: f.id, label: f.code, x: f.x, y: f.y }))
     : parkBases.map(b => ({ id: b.id, label: b.code || b.name, x: b.x, y: b.y }));
-  configureVehiclePool(poolParkings, svoGseOnly ? 0 : vehiclesCount - vehicleAllocated);
+  configureVehiclePool(poolParkings, vehiclesCount - vehicleAllocated);
 
   return workers;
 }

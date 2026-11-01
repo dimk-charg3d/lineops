@@ -5,6 +5,7 @@ import { calculateWorkerToStandEta, isPhantomStand, resetWeatherOverrides, route
 import { buildCallTask } from '../../services/callFactory';
 import { getFaultById, SVO_STANDS, SVO_TAXIWAYS } from '../../constants';
 import { resetRegulation } from '../../services/regulation';
+import { restoreVehiclePool, snapshotVehiclePool } from '../../services/vehiclePool';
 import type { Worker } from '../../types';
 
 // Середина рулёжки G2 и середина полосы 06C/24C
@@ -49,8 +50,11 @@ describe('борт вне стоянки', () => {
     const car = calculateWorkerToStandEta(worker(), stand);
     expect(Number.isFinite(car.etaMinutes)).toBe(true);
     expect(car.vehicleLabel).toMatch(/разрешению/);
-    // пешего на рулёжку не пускают: свободной машины в автопарках нет (все за людьми) —
-    // его вывозит машина сопровождения, и это дольше, чем ехать на своей
+    // пешего на рулёжку не пускают: он берёт машину на автопарке
+    expect(calculateWorkerToStandEta(worker({ vehicle: 'WALK' }), stand).vehicleLabel).toMatch(/Автопарк/);
+    // свободной машины нет — его вывозит машина сопровождения, и это дольше, чем ехать на своей
+    const pool = snapshotVehiclePool();
+    restoreVehiclePool(pool.map(p => ({ ...p, available: 0 })));
     const walker = calculateWorkerToStandEta(worker({ vehicle: 'WALK' }), stand);
     expect(walker.vehicleLabel).toMatch(/сопровождения/);
     expect(walker.etaMinutes).toBeGreaterThan(car.etaMinutes);
@@ -58,6 +62,7 @@ describe('борт вне стоянки', () => {
     e.dispatch({ type: 'SET_REGULATION', regulation: { escortWaitMin: 16 } });
     e.getState();
     expect(calculateWorkerToStandEta(worker({ vehicle: 'WALK' }), stand).etaMinutes - walker.etaMinutes).toBeCloseTo(10, 0);
+    restoreVehiclePool(pool);
     e.dispatch({ type: 'SET_REGULATION', regulation: { escortWaitMin: 6 } });
     e.getState();
     // разрешение дольше — прибытие позже ровно на разницу

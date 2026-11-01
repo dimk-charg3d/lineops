@@ -614,8 +614,35 @@ function legMinutes(distanceMeters: number, isVehicle: boolean, hasTunnel: boole
  * способом передвижения, плюс время получения детали на складе.
  * null — маршрута нет.
  */
-export function calculateWorkerViaPointEta(worker: Worker, viaId: string, stand: Stand, pickupMinutes: number): TaskCrewMember | null {
+export function calculateWorkerViaPointEta(worker: Worker, viaId: string, stand: Stand, pickupMinutes: number, parkingId?: string): TaskCrewMember | null {
   if (GRAPH_INDEX[viaId] === undefined) return null;
+  // Машина из пула: до автопарка своим ходом, посадка, дальше за рулём — на склад и к борту
+  if (parkingId && GRAPH_INDEX[parkingId] !== undefined) {
+    const toPark = routeFromPoint({ x: worker.x, y: worker.y }, parkingId);
+    const toStore = routeBetween(parkingId, viaId);
+    const toStand = routeBetween(viaId, stand.id);
+    if (!Number.isFinite(toPark.distanceMeters) || !Number.isFinite(toStore.distanceMeters) || !Number.isFinite(toStand.distanceMeters)) return null;
+    const walked = worker.ownVehicleParked
+      ? legMinutes(toPark.distanceMeters, true, toPark.hasTunnel)
+      : toPark.distanceMeters / ((getWeatherSpeeds().pedestrianKmH * walkFactorOf(worker) * 1000) / 60);
+    const eta = walked + getRegulation().vehicleBoardingMin
+      + legMinutes(toStore.distanceMeters, true, toStore.hasTunnel)
+      + pickupMinutes
+      + legMinutes(toStand.distanceMeters, true, toStand.hasTunnel);
+    const base = SVO_FACILITIES.find(f => f.id === worker.baseId);
+    return {
+      workerId: worker.id,
+      workerName: worker.name,
+      categoryCode: worker.categoryCode,
+      startLocationText: base ? base.code : `База (${worker.baseId})`,
+      distanceMeters: Math.round(toPark.distanceMeters + toStore.distanceMeters + toStand.distanceMeters),
+      vehicle: 'APRON_VEHICLE',
+      vehicleLabel: 'На машине через склад ЗИП',
+      viaParkingId: parkingId,
+      etaMinutes: Math.max(0.2, Math.round(eta * 10) / 10),
+      waypoints: joinWaypoints(joinWaypoints(toPark.waypoints, getWaypointsForNodePath(NODE_COORD[parkingId], toStore.nodePath).slice(1)), getWaypointsForNodePath(NODE_COORD[viaId], toStand.nodePath).slice(1))
+    };
+  }
   const leg1 = routeFromPoint({ x: worker.x, y: worker.y }, viaId);
   const leg2 = routeBetween(viaId, stand.id);
   if (!Number.isFinite(leg1.distanceMeters) || !Number.isFinite(leg2.distanceMeters)) return null;
