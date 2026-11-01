@@ -300,6 +300,8 @@ export interface Worker {
   borrowedVehicleFrom?: string;
   /** Тип спецтранспорта, взятого из автопарка */
   borrowedVehicleKind?: VehicleKind;
+  /** Номер взятой машины на автопарке: по нему позывной (services/vehicleRoster) */
+  borrowedVehicleNo?: number;
   /** Своя служебная машина оставлена на автопарке, пока сотрудник на спецтехнике */
   ownVehicleParked?: boolean;
   /** Уведомление о вызове отправлено, сотрудник еще не подтвердил — движение не начато */

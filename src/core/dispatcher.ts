@@ -2,6 +2,7 @@ import { canServe, evaluateWorker, normalizeAircraftType } from './qualification
 import { Worker, OtoTask, TaskCrewMember, WorkerStatus, CategoryCode, Stand, DispatchStat, TaskPriority, CrewRequirement, AirportElement, AirportConnection, VehicleKind } from '../types/index';
 import { solveAssignment } from './assignment';
 import { takeVehicle, returnVehicle, hasParkingsWithVehicleKind } from '../services/vehiclePool';
+import { nextVehicleNo } from '../services/vehicleRoster';
 import { VEHICLE_KIND_LABELS } from '../constants/faultCatalog';
 import { buildEscalation } from './escalation';
 import { getRegulation } from '../services/regulation';
@@ -226,6 +227,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     let vehicle = w.vehicle;
     let borrowedVehicleFrom = w.borrowedVehicleFrom;
     let borrowedVehicleKind = w.borrowedVehicleKind;
+    let borrowedVehicleNo = w.borrowedVehicleNo;
     let ownVehicleParked = w.ownVehicleParked;
     if (member.viaParkingId) {
       if (!takeVehicle(member.viaParkingId, reqVeh)) {
@@ -239,6 +241,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
         vehicle = 'APRON_VEHICLE';
         borrowedVehicleFrom = final.viaParkingId;
         borrowedVehicleKind = reqVeh;
+        borrowedVehicleNo = nextVehicleNo(workers.map(x => dispatchedWorkers[x.id] ?? x).filter(x => x.id !== w.id), final.viaParkingId, reqVeh);
       }
       etaMemo.clear(); // пул изменился — кэш ETA для пеших больше не актуален
     }
@@ -247,6 +250,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       vehicle,
       borrowedVehicleFrom,
       borrowedVehicleKind,
+      borrowedVehicleNo,
       ownVehicleParked,
       status: 'IN_TRANSIT' as WorkerStatus,
       currentTaskId: taskId,

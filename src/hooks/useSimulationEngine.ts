@@ -19,6 +19,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { Worker, OtoTask, WeatherMode, AirportElement, AirportConnection, AirfieldMode, TaskCrewMember, PartPlan, TaskPriority, PriorityActor } from '../types/index';
 import { ShiftEngine, EngineCommand, EngineState } from '../engine/ShiftEngine';
+import { restoreVehiclePool } from '../services/vehiclePool';
 import type { NewWorkerInput } from '../engine/roster';
 import { AlgorithmBenchmarkResult } from '../services/algorithmBenchmark';
 import type { Courier } from '../services/partsLogistics';
@@ -71,6 +72,8 @@ export function useSimulationEngine(
     workersRef.current = remote.state.workers;
     tasksRef.current = remote.state.tasks;
     couriersRef.current = remote.state.couriers ?? [];
+    // Подписи автопарков и список машин читают пул отсюда: он должен быть серверным, а не локальным
+    restoreVehiclePool(remote.state.vehiclePool);
   }
 
   const [notificationBanner, setNotificationBanner] = useState<string | null>(null);

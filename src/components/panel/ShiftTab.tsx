@@ -7,6 +7,7 @@ import React from 'react';
 import { CategoryCode, Worker } from '../../types';
 import { VEHICLE_KIND_LABELS } from '../../constants';
 import { buildPredictiveLoadInsights, getVehiclePool, gseSummary } from '../../services';
+import { buildVehicleRoster } from '../../services/vehicleRoster';
 import { WORKER_STATUS, CATEGORY_NAME } from '../../utils/workerStatus';
 import { phoneFor, employeePageUrl } from '../../utils/contact';
 import { courierStatusText } from '../../services/partsLogistics';
@@ -41,6 +42,8 @@ export function renderShift(m: PanelModel) {
   const insights = buildPredictiveLoadInsights(tasks, workers);
   const pool = getVehiclePool();
   const gse = gseSummary();
+  const roster = buildVehicleRoster(pool, workers);
+  const holderOf = (id?: string) => (id ? workers.find(w => w.id === id) : undefined);
   const bases = facilities.filter(f => f.type !== 'PARKING');
   const baseCode = (id: string) => facilities.find(f => f.id === id)?.code ?? id;
   const isFree = (w: Worker) => w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING';
@@ -214,6 +217,25 @@ export function renderShift(m: PanelModel) {
           </select>
         </div>
       </div>
+
+      <details className="ui-card text-[12.5px]">
+        <summary className="cursor-pointer px-3 py-2 ui-label">Транспорт · {roster.length} · свободно {roster.filter(v => !v.holderId).length}</summary>
+        <div className="px-3 pb-2 space-y-1 border-t pt-2 max-h-64 overflow-y-auto" style={{ borderColor: 'var(--border)' }}>
+          {roster.map(v => {
+            const holder = holderOf(v.holderId);
+            const trip = holder?.currentTaskId ? tasks.find(t => t.id === holder.currentTaskId) : undefined;
+            return (
+              <div key={v.callsign} className="flex items-baseline gap-2">
+                <span className="num font-semibold shrink-0" style={{ width: 52 }}>{v.callsign}</span>
+                <span className="flex-1 min-w-0 truncate" title={v.label} style={{ color: 'var(--text-2)' }}>{v.label}</span>
+                <span className="shrink-0 truncate" style={{ maxWidth: 130, color: holder ? 'var(--accent)' : 'var(--text-3)' }} title={holder ? `${holder.name}${trip ? `, ${trip.standLabel}` : ''}` : v.parkingLabel}>
+                  {holder ? `${holder.name}${trip ? ` → ${trip.standLabel.replace(/^Стоянка\s*/i, '')}` : ''}` : v.parkingLabel}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </details>
 
       <div className="space-y-1">
         {list.length === 0 && <div className="text-[12.5px] px-2 py-3" style={{ color: 'var(--text-3)' }}>Никого не нашлось</div>}

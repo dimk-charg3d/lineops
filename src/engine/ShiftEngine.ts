@@ -50,6 +50,7 @@ import {
   computeCustomAirfieldRoute
 } from '../services/airfieldGraph';
 import { spawnAirfieldShift } from '../services/shiftSpawner';
+import { nextVehicleNo } from '../services/vehicleRoster';
 import { getVehiclePool, returnVehicle, snapshotVehiclePool, restoreVehiclePool, takeVehicle, VehicleParking } from '../services/vehiclePool';
 import { canServe } from '../core/qualification';
 import { computeDispatchPlan, pathSpeedFor, candidateKey } from '../core/dispatcher';
@@ -920,6 +921,7 @@ export class ShiftEngine {
     let m = best.m;
     let vehicle = best.w.vehicle;
     let borrowedVehicleFrom = best.w.borrowedVehicleFrom;
+    let borrowedVehicleNo = best.w.borrowedVehicleNo;
     let borrowedVehicleKind = best.w.borrowedVehicleKind;
     let ownVehicleParked = best.w.ownVehicleParked;
     if (m.viaParkingId) {
@@ -930,7 +932,7 @@ export class ShiftEngine {
       if (m.viaParkingId) {
         if (best.w.borrowedVehicleFrom) returnVehicle(best.w.borrowedVehicleFrom, best.w.borrowedVehicleKind);
         else if (best.w.vehicle === 'APRON_VEHICLE') ownVehicleParked = true;
-        vehicle = 'APRON_VEHICLE'; borrowedVehicleFrom = m.viaParkingId; borrowedVehicleKind = task.requiredVehicle;
+        vehicle = 'APRON_VEHICLE'; borrowedVehicleFrom = m.viaParkingId; borrowedVehicleKind = task.requiredVehicle; borrowedVehicleNo = nextVehicleNo(this.workers.filter(x => x.id !== best!.w.id), m.viaParkingId, task.requiredVehicle);
       }
     }
     const replacement = best.w;
@@ -953,7 +955,7 @@ export class ShiftEngine {
       }
       if (w.id === replacement.id) {
         return {
-          ...w, vehicle, borrowedVehicleFrom, borrowedVehicleKind, ownVehicleParked,
+          ...w, vehicle, borrowedVehicleFrom, borrowedVehicleKind, borrowedVehicleNo, ownVehicleParked,
           status: 'IN_TRANSIT' as WorkerStatus,
           currentTaskId: task.id,
           pathWaypoints: finalMember.waypoints,
