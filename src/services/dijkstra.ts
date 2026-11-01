@@ -685,7 +685,7 @@ export function calculateWorkerToStandEta(
 
   const penaltyMinutes = isVehicle ? (hasTunnel ? 1.5 : 0.5) : 0;
   const travelMinutes = distanceMeters / speedMetersPerMin;
-  // Пешком на лётное поле не пускают: без машины до фантома пути нет
+  // Пешком на лётное поле не пускают: до фантома — только через автопарк или с машиной сопровождения
   const etaMinutes = phantom && !isVehicle
     ? Infinity
     : Math.max(0.2, Math.round((travelMinutes + penaltyMinutes + airside(direct.airsideMeters)) * 10) / 10);
@@ -739,6 +739,23 @@ export function calculateWorkerToStandEta(
         etaMinutes: viaEta,
         // Путевые точки — по первому обращению: расчёт готовности перрона их не читает
         get waypoints() { return waypointsFn(); }
+      };
+    }
+    // Свободных машин нет: пешего к борту на лётном поле вывозит машина сопровождения
+    // аэродромной службы — подача, дальше тот же путь, что у машины
+    if (phantom && !isVehicle && !best && Number.isFinite(distanceMeters)) {
+      const driveKmH = hasTunnel ? weatherSpeeds.tunnelVehicleKmH : weatherSpeeds.vehicleKmH;
+      const eta = getRegulation().escortWaitMin + distanceMeters / ((driveKmH * 1000) / 60) + (hasTunnel ? 1.5 : 0.5) + airside(direct.airsideMeters);
+      return {
+        workerId: worker.id,
+        workerName: worker.name,
+        categoryCode: worker.categoryCode,
+        startLocationText: baseObj ? baseObj.code : `База (${worker.baseId})`,
+        distanceMeters: Math.round(distanceMeters),
+        vehicle: worker.vehicle,
+        vehicleLabel: `Машина сопровождения${clearanceMinutes(phantom.zone) > 0 ? ' · выезд по разрешению' : ''}`,
+        etaMinutes: Math.max(0.2, Math.round(eta * 10) / 10),
+        get waypoints() { return direct.waypoints; }
       };
     }
   }

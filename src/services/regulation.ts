@@ -52,6 +52,8 @@ export interface Regulation extends DispatchTuning {
   runwayClearanceMin: number;
   /** Скорость машины по лётному полю от служебной дороги до борта вне стоянки, км/ч */
   airsideKmH: number;
+  /** Пешему инженеру без свободной машины пула — машина сопровождения аэродромной службы: подача, мин */
+  escortWaitMin: number;
   /** Скорость буксировки борта тягачом, км/ч */
   towKmH: number;
   /** Ремонт на борту идёт в столько раз быстрее справочной длительности */
@@ -162,6 +164,8 @@ export const REGULATION_PARAMS: RegulationParam[] = [
     hint: 'Выезд на полосу — по разрешению диспетчера старта; полосу сначала освобождают от взлётов и посадок.' },
   { key: 'airsideKmH', group: 'MOVE', kind: 'number', min: 5, max: 30, step: 1, unit: 'км/ч', label: 'Скорость по лётному полю',
     hint: 'Последний отрезок от служебной дороги до борта вне стоянки: только на машине, медленнее, чем по дороге.' },
+  { key: 'escortWaitMin', group: 'MOVE', kind: 'number', min: 0, max: 30, step: 1, unit: 'мин', label: 'Подача машины сопровождения',
+    hint: 'Пешком на лётное поле не пускают. Если у инженера нет машины и в автопарках свободных нет — его вывозит машина сопровождения аэродромной службы; столько ждать её подачи.' },
   { key: 'towKmH', group: 'MOVE', kind: 'number', min: 2, max: 15, step: 1, unit: 'км/ч', label: 'Скорость буксировки',
     hint: 'С какой скоростью тягач тащит борт с рулёжки на стоянку: по ней считается, что быстрее — чинить на месте или буксировать.' },
   { key: 'repairSpeedup', group: 'MOVE', kind: 'number', min: 1, max: 20, step: 1, unit: '×', label: 'Скорость ремонта в симуляции',
@@ -196,6 +200,7 @@ export const DEFAULT_REGULATION: Regulation = {
   taxiClearanceMin: 2,
   runwayClearanceMin: 5,
   airsideKmH: 15,
+  escortWaitMin: 6,
   towKmH: 5,
   repairSpeedup: 4,
   rateB1Rub: 1100,
