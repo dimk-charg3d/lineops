@@ -95,7 +95,7 @@ let activeEngine: ShiftEngine | null = null;
  * В работе остаются открытые и последние COMPLETED_KEEP закрытых, в истории — последние
  * HISTORY_MAX; маршруты бригад закрытых вызовов не нужны никому и не хранятся.
  */
-const COMPLETED_KEEP = 100;
+const COMPLETED_KEEP = 30;
 const HISTORY_MAX = 1000;
 const withoutRoutes = (t: OtoTask): OtoTask => (t.crew.some(c => c.waypoints?.length)
   ? { ...t, crew: t.crew.map(c => (c.waypoints?.length ? { ...c, waypoints: [] } : c)) }

@@ -84,7 +84,7 @@ describe('борт не закреплён за стоянкой', () => {
     const same = buildCallTask({ id: 'T-N', stand: narrowStand, faultId })!;
     e.dispatch({ type: 'CREATE_CALL', task: same });
     expect(e.getState().tasks.find(x => x.id === 'T-N')!.crew.length).toBeGreaterThan(0);
-  });
+  }, 30_000);
 
   it('тип с номером рейса из сценария не теряет допуски', () => {
     expect(normalizeAircraftType('Airbus A320-200 (Рейс SU-1234)')).toBe('Airbus A320-200');

@@ -110,7 +110,7 @@ describe('клиент против настоящего сервера', () => 
     l1.send({ t: 'cmd', id: 1, cmd: { type: 'CREATE_CALL', task } });
     await until(() => got2.some(m => m.t === 'state' && m.state.tasks.some((t: any) => t.id === 'T-LINK')));
     l2.send({ t: 'cmd', id: 2, cmd: { type: 'CANCEL_CALL', taskId: 'T-LINK', reason: 'ложный вызов' } });
-    await until(() => got1.some(m => m.t === 'state' && m.state.allHistoricalTasks?.some((t: any) => t.id === 'T-LINK' && t.cancelReason === 'ложный вызов')));
+    await until(() => got1.some(m => m.t === 'state' && m.state.allHistoricalTasks?.some((t: any) => t.id === 'T-LINK' && t.cancelReason === 'ложный вызов')), 8000);
     // повторная отмена тем же вызовом первым — отказ с понятным кодом, а не молчание
     l1.send({ t: 'cmd', id: 3, cmd: { type: 'CANCEL_CALL', taskId: 'T-LINK' } });
     await until(() => got1.some(m => m.t === 'ack' && m.id === 3 && m.ok === false && m.error === 'unknown_task'));

@@ -73,10 +73,18 @@ export function useRemoteShift(session: Session | null): RemoteShiftLink {
         if (m.t === 'room_closed') {
           setClosedReason(typeof m.reason === 'string' ? m.reason : 'closed');
         } else if (m.t === 'state' && m.state) {
-          // История смены приходит не в каждом снимке (server/host.mjs): между ними — прежняя
+          // История и схема полигона приходят не в каждом снимке (server/host.mjs): между ними — прежние
           const next = m.state as EngineState;
-          setState(prev => (next.allHistoricalTasks || !prev ? next : { ...next, allHistoricalTasks: prev.allHistoricalTasks, archivedTasks: prev.archivedTasks }));
+          setState(prev => (!prev ? next : {
+            ...next,
+            allHistoricalTasks: next.allHistoricalTasks ?? prev.allHistoricalTasks,
+            archivedTasks: next.archivedTasks ?? prev.archivedTasks,
+            customElements: next.customElements ?? prev.customElements,
+            customConnections: next.customConnections ?? prev.customConnections
+          }));
           setRevision(typeof m.rev === 'number' ? m.rev : r => r + 1);
+          // Снимок получен: сервер шлёт следующий только после этого, поэтому при слабой связи очередь не копится
+          if (typeof m.rev === 'number') linkRef.current?.send({ t: 'seen', rev: m.rev });
         } else if (m.t === 'toast' && typeof m.message === 'string') {
           setToast({ message: m.message, durationMs: typeof m.durationMs === 'number' ? m.durationMs : 4000, id: ++toastSeq.current });
         } else if (m.t === 'presence' && Array.isArray(m.engineers)) {

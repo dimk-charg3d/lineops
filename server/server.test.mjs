@@ -109,20 +109,80 @@ describe('хост смены: ядро на сервере', () => {
     expect(host.engine.getState().tasks.find(t => t.id === 'P2').overrideReason).toBe('причина');
   });
 
-  it('история смены уходит диспетчерской при новом вызове и раз в 5 с, а не в каждом снимке', () => {
+  it('тяжёлые части снимка: история не чаще раза в 3 с, схема и маршруты закрытых уведомлений — только когда нужны', () => {
+    const { host, advance } = setup();
+    const desk = fake(ROLES.DISPATCHER, 'd');
+    host.addClient(desk);
+    expect(desk.last('state').state.allHistoricalTasks).toBeDefined();    // первый снимок — целиком
+    expect(desk.last('state').state.customElements).toBeDefined();
+    host.onMessage(desk, { t: 'cmd', id: 1, cmd: { type: 'CREATE_CALL', task: call('T1') } });
+    const states = () => desk.got.filter(m => m.t === 'state');
+    expect(states().at(-1).state.tasks.map(t => t.id)).toContain('T1');   // сам вызов виден сразу
+    expect(states().at(-1).state.customElements).toBeUndefined();
+    const from = states().length;
+    advance(2000);
+    expect(states().slice(from).filter(m => m.state.allHistoricalTasks)).toHaveLength(0);
+    advance(1500);
+    const withHistory = states().slice(from).filter(m => m.state.allHistoricalTasks);
+    expect(withHistory).toHaveLength(1);                                  // новый вызов дошёл до истории
+    expect(withHistory[0].state.allHistoricalTasks.map(t => t.id)).toContain('T1');
+    const later = states().length;
+    advance(10_000);
+    expect(states().slice(later).filter(m => m.state.allHistoricalTasks)).toHaveLength(0);   // без перемен тяжёлого не шлём
+  });
+
+  it('клиенту с медленной связью снимки не копятся: пропускаем, а догнал — сразу свежий, даже на паузе', () => {
+    const { host, advance } = setup();
+    const slow = fake(ROLES.DISPATCHER, 's');
+    const fast = fake(ROLES.DISPATCHER, 'f');
+    let backlog = false;
+    slow.congested = () => backlog;
+    host.addClient(slow);
+    host.addClient(fast);
+    host.onMessage(fast, { t: 'cmd', id: 1, cmd: { type: 'CREATE_CALL', task: call('T1') } });
+    advance(500);
+    const count = c => c.got.filter(m => m.t === 'state').length;
+    const [s0, f0] = [count(slow), count(fast)];
+    backlog = true;
+    advance(2000);
+    expect(count(slow)).toBe(s0);
+    expect(count(fast)).toBeGreaterThan(f0);
+    host.onMessage(fast, { t: 'cmd', id: 2, cmd: { type: 'SET_PAUSED', paused: true } });
+    advance(500);
+    backlog = false;
+    advance(500);
+    expect(count(slow)).toBe(s0 + 1);
+    expect(slow.last('state').state.isPaused).toBe(true);
+  });
+
+  it('клиент подтверждает снимки: следующий уходит только после подтверждения, потерянное не останавливает экран', () => {
     const { host, advance } = setup();
     const desk = fake(ROLES.DISPATCHER, 'd');
     host.addClient(desk);
     host.onMessage(desk, { t: 'cmd', id: 1, cmd: { type: 'CREATE_CALL', task: call('T1') } });
-    const states = () => desk.got.filter(m => m.t === 'state');
-    expect(states().at(-1).state.allHistoricalTasks.map(t => t.id)).toContain('T1');   // новый вызов — сразу
-    const from = states().length;
-    advance(3000);
-    const quiet = states().slice(from);
-    expect(quiet.length).toBeGreaterThan(3);
-    expect(quiet.filter(m => m.state.allHistoricalTasks).length).toBeLessThanOrEqual(1);
-    advance(3000);
-    expect(states().slice(from).filter(m => m.state.allHistoricalTasks).length).toBeGreaterThanOrEqual(1);
+    const count = () => desk.got.filter(m => m.t === 'state').length;
+    const seenLast = () => host.onMessage(desk, { t: 'seen', rev: desk.last('state').rev });
+    seenLast();
+    advance(300);
+    const c0 = count();
+    expect(c0).toBeGreaterThan(1);
+    advance(2000);                                  // подтверждения нет: новых снимков нет
+    expect(count()).toBe(c0);
+    seenLast();
+    advance(300);
+    expect(count()).toBe(c0 + 1);                   // подтвердил — сразу свежий
+    advance(6000);                                  // ответ потерялся: через 5 с снимок всё равно уходит
+    expect(count()).toBeGreaterThan(c0 + 1);
+  });
+
+  it('старый клиент без подтверждений получает снимки как раньше', () => {
+    const { host, advance } = setup();
+    const desk = fake(ROLES.DISPATCHER, 'd');
+    host.addClient(desk);
+    host.onMessage(desk, { t: 'cmd', id: 1, cmd: { type: 'CREATE_CALL', task: call('T1') } });
+    const before = desk.got.filter(m => m.t === 'state').length;
+    advance(2000);
+    expect(desk.got.filter(m => m.t === 'state').length).toBeGreaterThan(before + 3);
   });
 
   it('подключённый инженер отвечает сам: автоподтверждения нет, «Принял» проходит', () => {

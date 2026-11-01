@@ -21,8 +21,23 @@ import { noopMetrics } from './metrics.mjs';
 export const ROLES = { DISPATCHER: 'DISPATCHER', SHIFT_LEAD: 'SHIFT_LEAD', ENGINEER: 'ENGINEER' };
 
 const isDesk = role => role === ROLES.DISPATCHER || role === ROLES.SHIFT_LEAD;
-/** Как часто история смены уходит диспетчерским, даже если число вызовов в ней не менялось */
-const HISTORY_EVERY_MS = 5000;
+/**
+ * История смены (до 1000 вызовов, ~1,5 МБ) — самая тяжёлая часть снимка. Изменившаяся уходит не чаще
+ * раза в HISTORY_MIN_MS (под потоком вызовов она меняется постоянно), неизменившаяся — раз в HISTORY_EVERY_MS.
+ * Текущие вызовы всё равно идут в каждом снимке в tasks, поэтому экран от этого не отстаёт.
+ */
+const HISTORY_MIN_MS = 3000;
+const HISTORY_EVERY_MS = 30_000;
+/** Без подтверждения снимка дольше этого шлём следующий: потерявшийся ответ не должен остановить экран */
+const ACK_WAIT_MS = 5000;
+const SLOW_ACK_MS = 500;
+/** Маршрут нужен только по живому уведомлению; журнал закрытых — это 120 записей по сотне точек */
+const lightNote = n => (n.status === 'SENT' || n.status === 'ACCEPTED' || !n.waypoints?.length ? n : { ...n, waypoints: [] });
+const historySigOf = state => {
+  let closed = 0;
+  for (const t of state.allHistoricalTasks ?? []) if (t.status === 'COMPLETED' || t.cancelledAtSimSec != null) closed++;
+  return `${state.allHistoricalTasks?.length ?? 0}:${closed}`;
+};
 
 /** Команды диспетчерской; начальнику смены дополнительно — LEAD_ONLY */
 const DESK_COMMANDS = new Set([
@@ -136,8 +151,7 @@ export class ShiftHost {
     this.lastPublish = 0;
     this.lastSnapshot = now();
     this.publishedVersion = -1;
-    this.historySig = '';
-    this.historyAt = 0;
+    this.skippedPublish = false;
     this.revision = 0;
 
     const saved = store.latestSnapshot();
@@ -191,7 +205,8 @@ export class ShiftHost {
     const now = this.now();
     this.engine.advance((now - this.lastTick) / 1000);
     this.lastTick = now;
-    if (now - this.lastPublish >= this.publishMs && this.engine.version !== this.publishedVersion) this.publish();
+    // Отстающий клиент пропустил снимок: он получит свежий, как только догонит, даже если смена стоит на паузе
+    if (now - this.lastPublish >= this.publishMs && (this.engine.version !== this.publishedVersion || this.skippedPublish)) this.publish();
     if (now - this.lastSnapshot >= this.snapshotMs) this.saveSnapshot();
   }
 
@@ -206,19 +221,36 @@ export class ShiftHost {
     this.publishedVersion = this.engine.version;
     this.revision++;
     const state = this.engine.getState();
-    // История смены — самая тяжёлая часть снимка: шлём её, когда вызов в ней появился,
-    // закрылся или отменён, и не реже раза в HISTORY_EVERY_MS; в остальных снимках её нет,
-    // клиент держит прежнюю
-    let closed = 0;
-    for (const t of state.allHistoricalTasks ?? []) if (t.status === 'COMPLETED' || t.cancelledAtSimSec != null) closed++;
-    const sig = `${state.allHistoricalTasks?.length ?? 0}:${closed}`;
-    const withHistory = sig !== this.historySig || this.lastPublish - this.historyAt >= HISTORY_EVERY_MS;
-    if (withHistory) { this.historySig = sig; this.historyAt = this.lastPublish; }
-    const deskState = withHistory ? state : { ...state, allHistoricalTasks: undefined, archivedTasks: undefined };
+    const sig = historySigOf(state);
+    const light = { ...state, allHistoricalTasks: undefined, archivedTasks: undefined, customElements: undefined, customConnections: undefined, notifications: state.notifications.map(lightNote) };
+    const at = this.lastPublish;
+    this.skippedPublish = false;
     for (const c of this.clients) {
-      if (isDesk(c.role)) c.send({ t: 'state', rev: this.revision, state: deskState });
+      // Снимок полный, поэтому очередь не нужна: клиенту с медленной связью отправляем следующий, свежий.
+      // Иначе сообщения копятся по дороге (буферы TCP, nginx) и он видит всё более старую смену.
+      // Буфера сокета для этого мало: он пуст, пока очередь ниже, поэтому клиент подтверждает снимки ({t:'seen'})
+      if (c.congested?.() || (isDesk(c.role) && c.seenRev !== undefined && c.seenRev < c.sentRev && at - c.sentAt < ACK_WAIT_MS)) { this.skippedPublish = true; continue; }
+      if (isDesk(c.role)) {
+        c.sentRev = this.revision;
+        c.sentAt = at;
+        c.send({ t: 'state', rev: this.revision, state: this.#deskState(c, state, light, sig, at) });
+      }
       else if (c.role === ROLES.ENGINEER) c.send(this.#engineerView(c.workerId, state));
     }
+  }
+
+  /** Снимок диспетчерской: тяжёлые части — только те, что у этого клиента устарели */
+  #deskState(c, state, light, sig, at) {
+    const sinceHistory = at - (c.historyAt ?? -Infinity);
+    // Слабая связь: снимок идёт дольше SLOW_ACK_MS — история только раз в HISTORY_EVERY_MS, сама она и давала разрывы по 3 с
+    const slow = (c.ackMs ?? 0) > SLOW_ACK_MS;
+    const withHistory = sinceHistory >= HISTORY_EVERY_MS || (c.historySig !== sig && !slow && sinceHistory >= HISTORY_MIN_MS);
+    const withScheme = c.schemeRef !== state.customElements || c.connectionsRef !== state.customConnections;
+    if (!withHistory && !withScheme) return light;
+    const out = { ...light };
+    if (withHistory) { out.allHistoricalTasks = state.allHistoricalTasks; out.archivedTasks = state.archivedTasks; c.historySig = sig; c.historyAt = at; }
+    if (withScheme) { out.customElements = state.customElements; out.customConnections = state.customConnections; c.schemeRef = state.customElements; c.connectionsRef = state.customConnections; }
+    return out;
   }
 
   // ---------------------------------------------------------------------------
@@ -271,6 +303,8 @@ export class ShiftHost {
     this.store.addEvent(this.now(), client.login, 'connect', { role: client.role, workerId: client.workerId ?? null });
     const state = this.engine.getState();
     if (isDesk(client.role)) {
+      // Первый снимок — целиком
+      Object.assign(client, { historySig: historySigOf(state), historyAt: this.now(), schemeRef: state.customElements, connectionsRef: state.customConnections, sentRev: this.revision, sentAt: this.now() });
       client.send({ t: 'state', rev: this.revision, state });
       client.send({ t: 'presence', engineers: this.engineerIds(), desks: this.deskList() });
       this.#presenceToDesks();
@@ -305,6 +339,13 @@ export class ShiftHost {
   /** Сообщение от клиента, уже прошедшего вход */
   onMessage(client, msg) {
     if (!msg || typeof msg !== 'object') return;
+    if (msg.t === 'seen') {
+      if (Number.isFinite(msg.rev)) {
+        if (msg.rev === client.sentRev) client.ackMs = this.now() - client.sentAt;
+        client.seenRev = msg.rev;
+      }
+      return;
+    }
     if (msg.t === 'ping') {
       if (client.role === ROLES.ENGINEER) client.send(this.#engineerView(client.workerId, this.engine.getState()));
       return;
