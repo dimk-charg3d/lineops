@@ -1,4 +1,4 @@
-import { canServe, evaluateWorker, normalizeAircraftType } from './qualification';
+import { canServe, categoryAllows, evaluateWorker, normalizeAircraftType } from './qualification';
 import { Worker, OtoTask, TaskCrewMember, WorkerStatus, CategoryCode, Stand, DispatchStat, TaskPriority, CrewRequirement, AirportElement, AirportConnection, VehicleKind } from '../types/index';
 import { solveAssignment } from './assignment';
 import { takeVehicle, returnVehicle, hasParkingsWithVehicleKind, vehicleLeft } from '../services/vehiclePool';
@@ -34,8 +34,7 @@ const totalSlots = (reqs: CrewRequirement[]): number =>
 const hasUsableRoute = (member: TaskCrewMember): boolean =>
   Number.isFinite(member.etaMinutes) && member.waypoints.length > 0;
 
-const overqualAllowed = (reqCat: CategoryCode, workerCat: CategoryCode): boolean =>
-  reqCat === workerCat || reqCat === 'A';
+const overqualAllowed = categoryAllows;
 
 export const candidateTier = (reqCat: CategoryCode, workerCat: CategoryCode, arrivalMin: number, slaLimit: number): number => {
   if (arrivalMin > slaLimit) return 2;
@@ -1166,8 +1165,8 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
         ? Math.min(...exact.map(w => calculateEta(w, stand).etaMinutes))
         : Infinity;
       if (r.categoryCode === 'A' && avail < r.count) {
-        // B1/B2 могут закрыть слот Cat-A с надбавкой за переквалификацию
-        avail += freeAfter.filter(w => w.categoryCode !== 'A').length;
+        // Слот Cat-A может закрыть B1: его отметка включает полномочия A
+        avail += freeAfter.filter(w => w.categoryCode === 'B1').length;
       }
       if (avail < r.count) {
         const short = r.count - avail;

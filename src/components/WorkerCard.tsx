@@ -22,7 +22,7 @@ import { phoneFor, telHref } from '../utils/contact';
 import { DEFAULT_POSITION, POSITION_SUGGESTIONS, shortName } from '../engine/roster';
 import { botLink, externalWorkerId, TELEGRAM_BOT, workerStart } from '../utils/telegram';
 import { formatSimClock } from '../utils/time';
-import { AIRCRAFT_GROUP_LABEL, AIRCRAFT_TYPES_BY_GROUP, AircraftGroup, AircraftRating, SIM_TODAY } from '../core/qualification';
+import { AIRCRAFT_GROUP_LABEL, AIRCRAFT_TYPES_BY_GROUP, AircraftGroup, AircraftRating, licenseMark, SIM_TODAY } from '../core/qualification';
 import { getRegulation } from '../services/regulation';
 import { RoutePreview, remainingRoute } from './EngineerFeed';
 import { ratingTitle } from './EngineerProfile';
@@ -209,7 +209,7 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
             <div className="text-[13px] mt-0.5 flex items-center gap-1.5 flex-wrap" style={{ color: 'var(--text-2)' }}>
               <span className="inline-block w-2 h-2 rounded-full" style={{ background: st.color }} />
               <span>{statusLabel(worker, st.label, stands)}</span>
-              <span style={{ color: 'var(--text-3)' }}>· {CATEGORY_NAME[worker.categoryCode]}</span>
+              <span style={{ color: 'var(--text-3)' }}>· {CATEGORY_NAME[worker.categoryCode]}, отметка <span className="num">{licenseMark(worker.categoryCode)}</span></span>
             </div>
           </div>
           <div className="flex gap-2 shrink-0">
@@ -361,7 +361,7 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
                     aria-pressed={categoryCode === c.code}
                   >
                     <div className="text-[13px] font-semibold">{c.name}</div>
-                    <div className="num text-[11px]" style={{ color: 'var(--text-3)' }}>{c.code}</div>
+                    <div className="num text-[11px]" style={{ color: 'var(--text-3)' }}>{licenseMark(c.code)}</div>
                   </button>
                 ))}
               </div>

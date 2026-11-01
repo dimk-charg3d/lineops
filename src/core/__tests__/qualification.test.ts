@@ -23,9 +23,9 @@ describe('qualification: категория слота', () => {
     expect(categoryAllows('B1', 'B1')).toBe(true);
   });
 
-  it('на слот Cat A годится любой специалист', () => {
+  it('на слот Cat A годятся A и B1, но не B2 (полномочия A включает только отметка B1)', () => {
     expect(categoryAllows('A', 'B1')).toBe(true);
-    expect(categoryAllows('A', 'B2')).toBe(true);
+    expect(categoryAllows('A', 'B2')).toBe(false);
     expect(categoryAllows('A', 'A')).toBe(true);
   });
 
@@ -51,7 +51,7 @@ describe('qualification: допуск на тип ВС', () => {
     expect(v.ok).toBe(false);
     if (!v.ok) {
       expect(v.code).toBe('NO_TYPE_RATING');
-      expect(v.reason).toBe(`отметка B1 есть, но без допуска на ${A350}`);
+      expect(v.reason).toBe(`отметка B1.1 есть, но без допуска на ${A350}`);
     }
   });
 
@@ -61,7 +61,7 @@ describe('qualification: допуск на тип ВС', () => {
     expect(v.ok).toBe(false);
     if (!v.ok) {
       expect(v.code).toBe('EXPIRED');
-      expect(v.reason).toBe(`отметка B1 на ${A350} истекла 2026-09-30`);
+      expect(v.reason).toBe(`отметка B1.1 на ${A350} истекла 2026-09-30`);
     }
   });
 

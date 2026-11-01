@@ -938,12 +938,12 @@ export function findNaiveNearestWorkerOfCategory(
   busyIds?: Set<string>,
   etaFn: (w: Worker, s: Stand) => TaskCrewMember = calculateWorkerToStandEta
 ): TaskCrewMember | null {
-  // Диспетчер ищет специалиста нужной категории; B1/B2 на слот Cat A — только
+  // Диспетчер ищет специалиста нужной категории; B1 на слот Cat A — только
   // если свободных Cat A нет (то же правило квалификации, что и у системы).
   const isFreeW = (w: Worker) => !busyIds?.has(w.id) && (w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING');
   const hasExact = allWorkers.some(w => w.categoryCode === catCode && isFreeW(w));
   const matches = (w: Worker) =>
-    w.categoryCode === catCode || (catCode === 'A' && !hasExact);
+    w.categoryCode === catCode || (catCode === 'A' && w.categoryCode === 'B1' && !hasExact);
 
   let bestMember: TaskCrewMember | null = null;
   let bestStraightDist = Infinity;

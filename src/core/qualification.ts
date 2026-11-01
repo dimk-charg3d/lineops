@@ -60,9 +60,16 @@ export type QualificationVerdict =
   | { ok: true }
   | { ok: false; code: DenialCode; reason: string };
 
+/** Кто закрывает работу: своя отметка; отметка B1 включает полномочия A, B2 — нет (приказ Минтранса № 236, п. 127–128) */
 export function categoryAllows(required: CategoryCode, workerCat: CategoryCode): boolean {
-  return required === workerCat || required === 'A';
+  return required === workerCat || (required === 'A' && workerCat === 'B1');
 }
+
+/**
+ * Отметка в свидетельстве полностью: A и B1 делятся по типу ВС (п. 130–135), B2 — нет.
+ * Парк в модели — самолёты с газотурбинными двигателями, это первая группа: A1 и B1.1.
+ */
+export const licenseMark = (cat: CategoryCode): string => (cat === 'A' ? 'A1' : cat === 'B1' ? 'B1.1' : cat);
 
 export interface ServeRequest {
 
@@ -75,7 +82,7 @@ export interface ServeRequest {
 
 export function evaluateWorker(worker: Pick<Worker, 'categoryCode' | 'ratings'>, req: ServeRequest): QualificationVerdict {
   if (!categoryAllows(req.cat, worker.categoryCode)) {
-    return { ok: false, code: 'WRONG_CATEGORY', reason: `нет отметки ${req.cat}` };
+    return { ok: false, code: 'WRONG_CATEGORY', reason: `нет отметки ${licenseMark(req.cat)}` };
   }
   const ratings = worker.ratings;
   // Нет данных о допусках или тип ВС неизвестен — ограничений нет.
@@ -93,13 +100,13 @@ export function evaluateWorker(worker: Pick<Worker, 'categoryCode' | 'ratings'>,
     return {
       ok: false,
       code: 'EXPIRED',
-      reason: `отметка ${worker.categoryCode} на ${req.aircraftType} истекла ${expiredOn}`
+      reason: `отметка ${licenseMark(worker.categoryCode)} на ${req.aircraftType} истекла ${expiredOn}`
     };
   }
   return {
     ok: false,
     code: 'NO_TYPE_RATING',
-    reason: `отметка ${worker.categoryCode} есть, но без допуска на ${req.aircraftType}`
+    reason: `отметка ${licenseMark(worker.categoryCode)} есть, но без допуска на ${req.aircraftType}`
   };
 }
 

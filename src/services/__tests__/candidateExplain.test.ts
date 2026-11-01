@@ -43,7 +43,7 @@ describe('explainCandidates', () => {
     const r = explainCandidates({ catCode: 'B1', stand: STAND, workers: [w], tasks: [], simClockSec: 0 });
     expect(r.rejected).toHaveLength(1);
     expect(r.rejected[0].code).toBe('EXPIRED');
-    expect(r.rejected[0].reason).toBe('отметка B1 на Boeing 777-300ER истекла 2026-09-30');
+    expect(r.rejected[0].reason).toBe('отметка B1.1 на Boeing 777-300ER истекла 2026-09-30');
   });
 
   it('отсутствие допуска на тип ВС даёт NO_TYPE_RATING', () => {

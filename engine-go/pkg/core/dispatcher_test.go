@@ -165,7 +165,7 @@ func TestOverqualAllowed(t *testing.T) {
 	cases := []struct {
 		req, worker CategoryCode
 		ok          bool
-	}{{CatB1, CatB1, true}, {CatB1, CatB2, false}, {CatB2, CatB1, false}, {CatA, CatB1, true}, {CatA, CatB2, true}, {CatB1, CatA, false}}
+	}{{CatB1, CatB1, true}, {CatB1, CatB2, false}, {CatB2, CatB1, false}, {CatA, CatB1, true}, {CatA, CatB2, false}, {CatB1, CatA, false}}
 	for _, c := range cases {
 		if OverqualAllowed(c.req, c.worker) != c.ok {
 			t.Errorf("%s на слот %s: ожидалось %v", c.worker, c.req, c.ok)
