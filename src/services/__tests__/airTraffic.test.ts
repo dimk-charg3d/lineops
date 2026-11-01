@@ -116,6 +116,36 @@ describe('поток рейсов: самолёты живут независи�
   });
 });
 
+describe('рейсы только под вызовы (карта)', () => {
+  it('без вызова бортов нет; вызов — борт садится и рулит на стоянку, стоит, пока вызов открыт, потом улетает', () => {
+    const { stands, slotFor } = toyAirport();
+    const t = new AirTraffic(stands.map(s => s.id), slotFor, { upm: 0.78, rand: seeded(4), auto: false, dwell: [3, 5] });
+    for (let i = 0; i < 400; i++) t.step(0.5);
+    expect(t.flights).toHaveLength(0);
+
+    const open = new Set(['S3']);
+    expect(t.request('S3', true)).toBe(true);
+    expect(t.request('S3', true)).toBe(true);           // повторный вызов на ту же стоянку — тот же борт
+    expect(t.flights).toHaveLength(1);
+    expect(t.flights[0].phase).toBe('AIR');
+    for (let i = 0; i < 2000 && t.flights[0]?.phase !== 'PARKED'; i++) t.step(0.5, id => open.has(id));
+    expect(t.flights[0].phase).toBe('PARKED');
+    for (let i = 0; i < 400; i++) t.step(0.5, id => open.has(id));
+    expect(t.flights[0].phase).toBe('PARKED');          // вызов открыт — стоит
+
+    open.delete('S3');
+    for (let i = 0; i < 4000 && t.flights.length; i++) t.step(0.5, id => open.has(id));
+    expect(t.flights).toHaveLength(0);                  // вырулил и улетел, новых нет
+  });
+
+  it('вызов, бывший до открытия карты: борт сразу на стоянке', () => {
+    const { stands, slotFor } = toyAirport();
+    const t = new AirTraffic(stands.map(s => s.id), slotFor, { upm: 0.78, rand: seeded(4), auto: false });
+    t.request('S1', false);
+    expect(t.parkedAt('S1')).toBeDefined();
+  });
+});
+
 describe('поток рейсов на карте Шереметьево', () => {
   it('рейсы доходят до стоянок и взлетают по настоящим рулёжкам', async () => {
     const { buildSvoScene, SVO_UNITS_PER_M } = await import('../mapScene');
