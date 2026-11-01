@@ -179,7 +179,9 @@ export class AirTraffic {
    * едет туда — ничего не делает. false — стоянку не обслужить (нет плана или полосы).
    */
   request(standId: string, arriving: boolean): boolean {
-    const here = this.flights.find(f => f.standId === standId && (f.phase === 'AIR' || f.phase === 'ROLL' || f.phase === 'TAXI_IN' || f.phase === 'PARKED'));
+    const here = this.flights.find(f => f.standId === standId && (f.phase === 'AIR' || f.phase === 'ROLL' || f.phase === 'TAXI_IN' || f.phase === 'PARKED' || f.phase === 'TURN'));
+    // разворачивался под вылет, а на стоянку пришёл новый вызов — остаётся
+    if (here?.phase === 'TURN') { here.phase = 'PARKED'; here.back = null; here.timer = this.dwell[0]; }
     if (here) return true;
     const slot = this.slot(standId);
     if (!slot || slot.plan.rw < 0) return false;
@@ -226,8 +228,6 @@ export class AirTraffic {
     if (!this.slotOf.has(standId)) this.slotOf.set(standId, this.slotFor(standId));
     return this.slotOf.get(standId)!;
   }
-
-  private radiusOf(f: State) { return f.length * 0.5; }
 
   // ---------- окна полосы ----------
 

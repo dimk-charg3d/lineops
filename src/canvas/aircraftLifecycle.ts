@@ -22,9 +22,8 @@ export type Aircraft = {
   arrived: boolean;
 };
 
-/** Поток рейсов сцены и время его последнего шага */
-/** Поток рейсов сцены; served — вызовы, под которые борт уже вызван, started — первый кадр позади */
-export type TrafficState = { scene: MapScene; sim: AirTraffic; lastMs: number; served: Set<string>; started?: boolean } | null;
+/** Поток рейсов сцены и время его последнего шага; served — вызовы, под которые борт уже поставлен */
+export type TrafficState = { scene: MapScene; sim: AirTraffic; lastMs: number; served: Set<string> } | null;
 
 export function updateAircraft(o: {
   tasks: OtoTask[];
@@ -103,13 +102,12 @@ export function updateAircraft(o: {
       };
       trafficRef.current = tr;
     }
-    // Новый вызов — борт заходит на посадку; вызовы, бывшие до открытия карты, — борт уже стоит
-    const fresh = !tr.started;
-    tr.started = true;
+    // Вызов назначен — борт сразу стоит на стоянке: заход на посадку занял бы минуты,
+    // и бригада могла бы закончить раньше, чем он зарулит
     for (const [standId, task] of active) {
       if (tr.served.has(task.id)) continue;
       tr.served.add(task.id);
-      tr.sim.request(standId, !fresh && animate && freshIds.includes(task.id));
+      tr.sim.request(standId, false);
     }
     tr.sim.setObstacles(o.obstacles ?? []);
     const dtTraffic = Math.min(0.1, Math.max(0, (nowMs - tr.lastMs) / 1000));

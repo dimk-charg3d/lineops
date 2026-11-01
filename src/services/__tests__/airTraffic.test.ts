@@ -144,6 +144,17 @@ describe('рейсы только под вызовы (карта)', () => {
     t.request('S1', false);
     expect(t.parkedAt('S1')).toBeDefined();
   });
+
+  it('новый вызов, пока борт разворачивается под вылет, — борт остаётся, второго нет', () => {
+    const { stands, slotFor } = toyAirport();
+    const t = new AirTraffic(stands.map(s => s.id), slotFor, { upm: 0.78, rand: seeded(4), auto: false, dwell: [1, 1] });
+    t.request('S2', false);
+    for (let i = 0; i < 20 && t.flights[0].phase === 'PARKED'; i++) t.step(0.2, () => false);
+    expect(t.flights[0].phase).toBe('TURN');
+    t.request('S2', false);
+    expect(t.flights).toHaveLength(1);
+    expect(t.flights[0].phase).toBe('PARKED');
+  });
 });
 
 describe('поток рейсов на карте Шереметьево', () => {
