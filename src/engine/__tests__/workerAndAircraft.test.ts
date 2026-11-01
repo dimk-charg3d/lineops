@@ -4,7 +4,7 @@ import { buildCallTask } from '../../services/callFactory';
 import { SVO_STANDS } from '../../constants';
 import { filterFaults } from '../../constants/faultCatalog';
 import { calculateWorkerToStandEta, resetWeatherOverrides } from '../../services/dijkstra';
-import { evaluateWorker } from '../../core/qualification';
+import { aircraftGroupOf, evaluateWorker, normalizeAircraftType, siblingAircraftType } from '../../core/qualification';
 import { explainCandidates } from '../../services/candidateExplain';
 import type { Worker } from '../../types';
 
@@ -64,5 +64,33 @@ describe('сотрудник: смена, допуски, своя скорос�
     const s = e.getState();
     const res = explainCandidates({ catCode: w.categoryCode, stand: { aircraftType: 'Superjet 100' }, workers: s.workers, tasks: s.tasks, simClockSec: s.simClockSec });
     expect(res.offDuty.find(o => o.workerId === w.id)?.offShift).toBe(true);
+  });
+});
+
+describe('борт не закреплён за стоянкой', () => {
+  const narrowStand = SVO_STANDS.find(s => !/777|A330|A350|767/.test(s.aircraftType))!;
+
+  it('допуски проверяются по борту из вызова, а не по типу стоянки', () => {
+    const e = engine();
+    for (const w of e.getState().workers) {
+      e.dispatch({ type: 'UPDATE_WORKER', workerId: w.id, updates: { ratings: [{ aircraftTypes: [narrowStand.aircraftType], validUntil: '2030-01-01' }] } });
+    }
+    const wide = buildCallTask({ id: 'T-W', stand: narrowStand, aircraftType: 'Boeing 777-300ER', tailNumber: 'RA-73001', faultId })!;
+    e.dispatch({ type: 'CREATE_CALL', task: wide });
+    const t = e.getState().tasks.find(x => x.id === 'T-W')!;
+    expect(t.tailNumber).toBe('RA-73001');
+    expect(t.status).toBe('QUEUED');                  // на 777 допуска ни у кого нет
+    e.dispatch({ type: 'CANCEL_CALL', taskId: 'T-W' });
+    const same = buildCallTask({ id: 'T-N', stand: narrowStand, faultId })!;
+    e.dispatch({ type: 'CREATE_CALL', task: same });
+    expect(e.getState().tasks.find(x => x.id === 'T-N')!.crew.length).toBeGreaterThan(0);
+  });
+
+  it('тип с номером рейса из сценария не теряет допуски', () => {
+    expect(normalizeAircraftType('Airbus A320-200 (Рейс SU-1234)')).toBe('Airbus A320-200');
+  });
+
+  it('другой борт того же класса: широкий остаётся широким', () => {
+    for (let i = 0; i < 20; i++) expect(aircraftGroupOf(siblingAircraftType('Boeing 777-300ER', () => i / 20))).toBe('WIDE');
   });
 });

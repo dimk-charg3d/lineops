@@ -1,4 +1,4 @@
-import { canServe, evaluateWorker } from './qualification';
+import { canServe, evaluateWorker, normalizeAircraftType } from './qualification';
 import { Worker, OtoTask, TaskCrewMember, WorkerStatus, CategoryCode, Stand, DispatchStat, TaskPriority, CrewRequirement, AirportElement, AirportConnection, VehicleKind } from '../types/index';
 import { solveAssignment } from './assignment';
 import { takeVehicle, returnVehicle, hasParkingsWithVehicleKind } from '../services/vehiclePool';
@@ -162,8 +162,26 @@ export function pathSpeedFor(member: TaskCrewMember): number {
   return Math.max(0.01, totalPct / etaSimSec);
 }
 
+/**
+ * Борт не закреплён за стоянкой: на время вызова стоянка несёт тип того борта, что на ней стоит.
+ * Так допуски проверяются по настоящему типу во всех ветках назначения.
+ */
+function withCallAircraft(stands: Map<string, Stand>, tasks: OtoTask[]): Map<string, Stand> {
+  let out: Map<string, Stand> | null = null;
+  for (const t of tasks) {
+    if (t.status === 'COMPLETED' || !t.aircraftType) continue;
+    const st = stands.get(t.standId);
+    const type = normalizeAircraftType(t.aircraftType);
+    if (!st || normalizeAircraftType(st.aircraftType) === type) continue;
+    out ??= new Map(stands);
+    out.set(t.standId, { ...st, aircraftType: type });
+  }
+  return out ?? stands;
+}
+
 export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
-  const { tasks, workers, standById, calculateEta, findNaiveNearest } = ctx;
+  const { tasks, workers, calculateEta, findNaiveNearest } = ctx;
+  const standById = withCallAircraft(ctx.standById, tasks);
 
   const queuedAll = tasks.filter(t => t.status === 'QUEUED');
 

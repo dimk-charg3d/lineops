@@ -68,6 +68,9 @@ export function calculateRequiredCrew(opts: {
 export function buildCallTask(opts: {
   id: string;
   stand: Pick<Stand, 'id' | 'label' | 'aircraftType' | 'offStand'>;
+  /** Какой борт стоит здесь сейчас; без него — обычный для этой стоянки тип */
+  aircraftType?: string;
+  tailNumber?: string;
   defectId?: string;
   faultId?: string;
   /** null — как принято для неисправности */
@@ -102,7 +105,8 @@ export function buildCallTask(opts: {
     id: opts.id,
     standId: opts.stand.id,
     standLabel: opts.stand.offStand ? opts.stand.label : `Стоянка ${opts.stand.label}`,
-    aircraftType: opts.stand.aircraftType,
+    aircraftType: opts.aircraftType ?? opts.stand.aircraftType,
+    ...(opts.tailNumber ? { tailNumber: opts.tailNumber } : {}),
     categoryCode: fault?.category ?? defect.categoryCode,
     categoryLabel: fault ? `ATA ${fault.ata}` : defect.ataLabel,
     defectLabel: fault ? fault.name : defect.name,

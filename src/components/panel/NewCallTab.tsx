@@ -3,13 +3,16 @@ import React from 'react';
 import { Stand } from '../../types';
 import { getFaultsBySystem, FAULT_CATALOG, FAULT_SYSTEMS } from '../../constants';
 import { formatSimClock } from '../../utils/time';
+import { AIRCRAFT_TYPES_BY_GROUP } from '../../core/qualification';
 import { ChevronDown, ChevronRight, AlertTriangle } from 'lucide-react';
 import { slaLimit, STAND_ROWS, STAND_COLS, cleanLabel, fmtMin, VehicleIcon } from './helpers';
 import { renderFaultRow } from './faultRow';
 import type { PanelModel } from './model';
 
+const AIRCRAFT_LIST = [...AIRCRAFT_TYPES_BY_GROUP.NARROW, ...AIRCRAFT_TYPES_BY_GROUP.REGIONAL, ...AIRCRAFT_TYPES_BY_GROUP.WIDE];
+
 export function renderNewCall(m: PanelModel) {
-  const { onSelectStand, stands, tasks, systemId, setSystemId, faultQuery, setFaultQuery, standsOpen, setStandsOpen, standQuery, setStandQuery, setNeedPartChoice, aog, setAog, explainOpen, setExplainOpen, currentStand, selectedFault, searchResults, defaultPartName, needPart, partName, active, preview, previewCrew, previewEta, previewWithinSla, explanation } = m;
+  const { standOpenCall, draftAircraft, draftTailInput, draftTailDefault, setDraftAircraft, setDraftTail, onSelectStand, stands, tasks, systemId, setSystemId, faultQuery, setFaultQuery, standsOpen, setStandsOpen, standQuery, setStandQuery, setNeedPartChoice, aog, setAog, explainOpen, setExplainOpen, currentStand, selectedFault, searchResults, defaultPartName, needPart, partName, active, preview, previewCrew, previewEta, previewWithinSla, explanation } = m;
   return (
     <div className="space-y-4">
       <section>
@@ -71,9 +74,20 @@ export function renderNewCall(m: PanelModel) {
             </>
           );
         })()}
-        <div className="mt-1.5 text-[12px]" style={{ color: 'var(--text-3)' }}>
-          {currentStand.aircraftType} · стоянку можно выбрать кликом по карте
+        <div className="mt-2 grid grid-cols-[1fr_108px] gap-2">
+          <label className="block min-w-0">
+            <span className="ui-label">Борт на стоянке</span>
+            <select className="ui-input mt-1 w-full" value={draftAircraft} disabled={!!standOpenCall} onChange={e => setDraftAircraft(e.target.value)} aria-label="Тип воздушного судна" title={standOpenCall ? 'На стоянке открыт вызов: борт уже указан' : undefined}>
+              {!AIRCRAFT_LIST.includes(draftAircraft) && <option value={draftAircraft}>{draftAircraft}</option>}
+              {AIRCRAFT_LIST.map(t => <option key={t} value={t}>{t}</option>)}
+            </select>
+          </label>
+          <label className="block min-w-0">
+            <span className="ui-label">Номер</span>
+            <input className="ui-input mt-1 w-full num" value={draftTailInput} placeholder={draftTailDefault} disabled={!!standOpenCall} maxLength={12} onChange={e => setDraftTail(e.target.value.replace(/[^A-Za-zА-Яа-я0-9-]/g, ''))} aria-label="Бортовой номер" />
+          </label>
         </div>
+        <div className="mt-1.5 text-[12px]" style={{ color: 'var(--text-3)' }}>Стоянку можно выбрать кликом по карте</div>
       </section>
 
       <section>

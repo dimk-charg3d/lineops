@@ -41,6 +41,14 @@ export function normalizeAircraftType(aircraftType: string): string {
   return t;
 }
 
+/** Другой борт того же класса: стоянка принимает любой тип своего размера */
+export function siblingAircraftType(aircraftType: string, rand: () => number): string {
+  const group = aircraftGroupOf(aircraftType);
+  if (!group) return aircraftType;
+  const list = AIRCRAFT_TYPES_BY_GROUP[group];
+  return list[Math.floor(rand() * list.length)] ?? aircraftType;
+}
+
 export function aircraftGroupOf(aircraftType: string | undefined): AircraftGroup | null {
   if (!aircraftType) return null;
   return GROUP_BY_TYPE[normalizeAircraftType(aircraftType)] ?? null;
