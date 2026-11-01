@@ -25,6 +25,7 @@ import { SVO_NODES, SVO_EDGES, SVO_FACILITIES, REAL_SVO_FACILITIES, SVO_STANDS, 
 import { computeCustomAirfieldRoute, calculateModularWorkerEta } from './airfieldGraph';
 import { getParkingsWithVehicles } from './vehiclePool';
 import { getRegulation } from './regulation';
+import { clearanceMinutes, OffStandZone } from './offStand';
 import type { VehicleKind } from '../types';
 import { VEHICLE_KIND_LABELS } from '../constants/faultCatalog';
 
@@ -304,7 +305,9 @@ const resolveVertexIndex = (id: string): number => {
 // Расстояние и признак тоннеля — из таблиц, за O(1). Цепочка вершин пути нужна только
 // тому, кому нужны путевые точки, и строится по первому обращению: расчёт готовности перрона
 // и подбор бригады спрашивают расстояния тысячи раз и путей не просят.
-export const routeBetween = (startNodeId: string, endId: string) => {
+export const routeBetween = (startNodeId: string, endId: string): { distanceMeters: number; hasTunnel: boolean; readonly nodePath: string[]; airsideMeters?: number } => {
+  const phantom = PHANTOMS.get(endId);
+  if (phantom) return routeToPhantom(startNodeId, endId, phantom);
   const s = resolveVertexIndex(startNodeId);
   const t = resolveVertexIndex(endId);
   const d = ALL_PAIRS_DIST[s][t];
@@ -427,6 +430,68 @@ export function nearestRoadPoint(p: { x: number; y: number }): { x: number; y: n
   return att ? { x: att.proj.x, y: att.proj.y, offMeters: att.offMeters } : null;
 }
 
+// ============================================================================
+// ФАНТОМНЫЕ СТОЯНКИ: борт встал вне стоянки (services/offStand.ts)
+// ----------------------------------------------------------------------------
+// Виртуальная точка назначения: граф дорог и таблицы кратчайших путей не
+// меняются. Путь до фантома — по таблице до одного из концов ближайшего участка
+// служебной дороги, по участку до проекции точки и последний отрезок по лётному
+// полю до борта. Последний отрезок — только на машине, со своей скоростью и
+// ожиданием разрешения на выезд (регламент: taxiClearanceMin, runwayClearanceMin,
+// airsideKmH). Две операции по таблице на сотрудника — так же быстро, как до стоянки.
+// ============================================================================
+
+interface Phantom { x: number; y: number; zone: OffStandZone; att: GraphAttach | null }
+const PHANTOMS = new Map<string, Phantom>();
+
+/** Поставить фантом: точка вызова, встроенная в аэродром без изменения графа */
+export function registerPhantom(id: string, x: number, y: number, zone: OffStandZone): void {
+  const att = attachToSvoGraph({ x, y });
+  PHANTOMS.set(id, { x, y, zone, att });
+  NODE_COORD[id] = { x, y };
+  if (att) NODE_COORD[`${id}#road`] = att.proj;
+}
+
+export function unregisterPhantom(id: string): void {
+  PHANTOMS.delete(id);
+  delete NODE_COORD[id];
+  delete NODE_COORD[`${id}#road`];
+}
+
+export const isPhantomStand = (id: string): boolean => PHANTOMS.has(id);
+
+/**
+ * Добавка ко времени езды до фантома: разрешение на выезд и последний отрезок по
+ * лётному полю медленнее, чем по дороге (в общем расстоянии он посчитан по дороге)
+ */
+function phantomExtraMinutes(ph: Phantom, airsideMeters: number, roadKmH: number): number {
+  const airsideKmH = Math.min(getRegulation().airsideKmH, roadKmH);
+  const slower = airsideMeters / ((airsideKmH * 1000) / 60) - airsideMeters / ((roadKmH * 1000) / 60);
+  return clearanceMinutes(ph.zone) + Math.max(0, slower);
+}
+
+function routeToPhantom(startNodeId: string, id: string, ph: Phantom) {
+  const att = ph.att;
+  if (!att) {
+    const r = routeBetween(startNodeId, getClosestNodeId(ph.x, ph.y));
+    return { distanceMeters: r.distanceMeters, hasTunnel: r.hasTunnel, airsideMeters: 0, get nodePath() { return [...r.nodePath, id]; } };
+  }
+  let best: { r: ReturnType<typeof routeBetween>; total: number } | null = null;
+  for (const end of att.ends) {
+    const r = routeBetween(startNodeId, end.id);
+    const total = r.distanceMeters + end.meters;
+    if (Number.isFinite(total) && (!best || total < best.total)) best = { r, total };
+  }
+  if (!best) return { distanceMeters: Infinity, hasTunnel: false, airsideMeters: 0, nodePath: [] as string[] };
+  const chosen = best;
+  return {
+    distanceMeters: chosen.total + att.offMeters,
+    hasTunnel: chosen.r.hasTunnel,
+    airsideMeters: att.offMeters,
+    get nodePath(): string[] { return [...chosen.r.nodePath, `${id}#road`, id]; }
+  };
+}
+
 export interface PointRoute {
   nodePath: string[];
   /** С учётом пути по текущему ребру и выхода на дорогу */
@@ -434,6 +499,8 @@ export interface PointRoute {
   hasTunnel: boolean;
   /** Путевые точки: исходная точка, выход на дорогу, узлы графа */
   waypoints: { x: number; y: number }[];
+  /** До фантома (борт вне стоянки): последний отрезок по лётному полю, м */
+  airsideMeters?: number;
 }
 
 /** Кратчайший маршрут из произвольной точки до вершины графа — строго по дорогам */
@@ -458,6 +525,7 @@ export function routeFromPoint(p: { x: number; y: number }, targetId: string): P
   return {
     distanceMeters: chosen.total + att.offMeters,
     hasTunnel: chosen.r.hasTunnel || (att.isTunnel && chosen.via > 1),
+    airsideMeters: chosen.r.airsideMeters,
     get nodePath(): string[] { return chosen.r.nodePath; },
     // Путевые точки строятся по первому обращению (см. routeBetween)
     get waypoints(): { x: number; y: number }[] {
@@ -608,13 +676,19 @@ export function calculateWorkerToStandEta(
   const here = { x: worker.x, y: worker.y };
   const direct = routeFromPoint(here, stand.id);
   const { distanceMeters, hasTunnel } = direct;
+  // Борт вне стоянки: последний отрезок — только на машине, по разрешению и медленнее
+  const phantom = PHANTOMS.get(stand.id);
+  const airside = (meters: number | undefined) => (phantom ? phantomExtraMinutes(phantom, meters ?? 0, weatherSpeeds.vehicleKmH) : 0);
 
   const speedKmH = isVehicle ? (hasTunnel ? weatherSpeeds.tunnelVehicleKmH : weatherSpeeds.vehicleKmH) : weatherSpeeds.pedestrianKmH;
   const speedMetersPerMin = (speedKmH * 1000) / 60;
 
   const penaltyMinutes = isVehicle ? (hasTunnel ? 1.5 : 0.5) : 0;
   const travelMinutes = distanceMeters / speedMetersPerMin;
-  const etaMinutes = Math.max(0.2, Math.round((travelMinutes + penaltyMinutes) * 10) / 10);
+  // Пешком на лётное поле не пускают: без машины до фантома пути нет
+  const etaMinutes = phantom && !isVehicle
+    ? Infinity
+    : Math.max(0.2, Math.round((travelMinutes + penaltyMinutes + airside(direct.airsideMeters)) * 10) / 10);
 
   const baseObj = SVO_FACILITIES.find(f => f.id === worker.baseId);
 
@@ -636,7 +710,8 @@ export function calculateWorkerToStandEta(
       const eta = (isVehicle ? legMinutes(leg1.distanceMeters, true, leg1.hasTunnel) : leg1.distanceMeters / walkMpm)
         + getRegulation().vehicleBoardingMin
         + leg2.distanceMeters / ((driveKmH * 1000) / 60)
-        + (leg2.hasTunnel ? 1.5 : 0.5);
+        + (leg2.hasTunnel ? 1.5 : 0.5)
+        + airside(leg2.airsideMeters);
       if (!best || eta < best.eta) {
         best = {
           eta,
@@ -648,7 +723,7 @@ export function calculateWorkerToStandEta(
       }
     }
     const viaEta = best ? Math.max(0.2, Math.round(best.eta * 10) / 10) : Infinity;
-    if (best && (requiredVehicle || viaEta < etaMinutes)) {
+    if (best && (requiredVehicle || phantom || viaEta < etaMinutes)) {
       const vKindLabel = requiredVehicle && VEHICLE_KIND_LABELS[requiredVehicle] ? ` (${VEHICLE_KIND_LABELS[requiredVehicle]})` : '';
       const waypointsFn = best.waypoints;
       return {
@@ -658,7 +733,7 @@ export function calculateWorkerToStandEta(
         startLocationText: baseObj ? baseObj.code : `База (${worker.baseId})`,
         distanceMeters: Math.round(best.dist),
         vehicle: worker.vehicle,
-        vehicleLabel: `На машине через ${best.label}${vKindLabel}`,
+        vehicleLabel: `На машине через ${best.label}${vKindLabel}${phantom && clearanceMinutes(phantom.zone) > 0 ? ' · выезд по разрешению' : ''}`,
         viaParkingId: best.parkingId,
         borrowedVehicleKind: requiredVehicle,
         etaMinutes: viaEta,
@@ -675,9 +750,9 @@ export function calculateWorkerToStandEta(
     startLocationText: baseObj ? baseObj.code : `База (${worker.baseId})`,
     distanceMeters: Math.round(distanceMeters),
     vehicle: worker.vehicle,
-    vehicleLabel: isVehicle ? (hasTunnel ? 'Шаттл тоннеля' : 'Спецавтомобиль') : 'Пешком',
+    vehicleLabel: isVehicle ? `${hasTunnel ? 'Шаттл тоннеля' : 'Спецавтомобиль'}${phantom && clearanceMinutes(phantom.zone) > 0 ? ' · выезд по разрешению' : ''}` : 'Пешком',
     etaMinutes,
-    get waypoints() { return direct.waypoints; }
+    get waypoints() { return Number.isFinite(etaMinutes) ? direct.waypoints : []; }
   };
 }
 
@@ -838,8 +913,11 @@ export function findNaiveNearestWorkerOfCategory(
     const straightDist = Math.hypot(dx, dy);
 
     if (straightDist < bestStraightDist) {
+      // Кто вообще не доберётся (пешком на рулёжку к борту вне стоянки), не в счёт
+      const member = etaFn(worker, targetStand);
+      if (!Number.isFinite(member.etaMinutes)) continue;
       bestStraightDist = straightDist;
-      bestMember = etaFn(worker, targetStand);
+      bestMember = member;
     }
   }
 

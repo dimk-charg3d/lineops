@@ -73,7 +73,8 @@ export function usePanelModel(p: RightPanelProps) {
   useEffect(() => { setNeedPartChoice(null); }, [faultId]);
   // AOG объявляет диспетчер галочкой; справочник его не включает
   const [aog, setAog] = useState(false);
-  useEffect(() => { setAog(false); }, [faultId]);
+  // Борт на полосе или рулёжке — AOG сразу: он перекрывает движение
+  useEffect(() => { setAog(!!stands.find(s => s.id === selectedStandId)?.offStand?.clearance); }, [faultId, selectedStandId]); // eslint-disable-line react-hooks/exhaustive-deps
   // Вкладка «Смена»: поиск, база, приём на смену, снятие
   const [shiftQuery, setShiftQuery] = useState('');
   const [shiftBase, setShiftBase] = useState<string>('ALL');

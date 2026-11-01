@@ -23,6 +23,8 @@ import { ShiftArchiveModal } from './components/ShiftArchiveModal';
 import { Role, can } from './core/roles';
 import { OtoTask, ThemeMode, AirportElement, AirportConnection, AirfieldMode, Worker } from './types';
 import { airportKeyOf } from './engine/airports';
+import { OffStandPrompt, OffStandPromptState } from './components/OffStandPrompt';
+import { classifySvoPoint, customPlace } from './services/offStand';
 import { loadAirportRooms, saveAirportRoom, switchAirportRoom } from './services/serverLink';
 import { SVO_STANDS, DEFAULT_CUSTOM_ELEMENTS, DEFAULT_CUSTOM_CONNECTIONS } from './constants';
 import { useSimulationEngine } from './hooks';
@@ -230,6 +232,8 @@ export function App() {
     updateWorker,
     addWorker,
     removeWorker,
+    placePhantom,
+    removePhantom,
     regulation,
     applyRegulation,
     shiftCounts,
@@ -271,6 +275,20 @@ export function App() {
   const knownStandIds = useMemo(() => activeStands.map(s => s.label || s.id), [activeStands]);
   // Три последних вызова для голосовых ссылок: «ещё один на 16», «104 теперь тревога», «отмена»
   const voiceRecentCalls = useMemo<VoiceContextCall[]>(() => buildVoiceRecentCalls(tasks, activeStands), [tasks, activeStands]);
+
+  // Борт вне стоянки (services/offStand.ts): предложение по клику на пустое поле и фантомные стоянки
+  const [fieldPrompt, setFieldPrompt] = useState<OffStandPromptState | null>(null);
+  const phantomStands = useMemo(() => activeStands.filter(s => s.offStand), [activeStands]);
+  const realStands = useMemo(() => activeStands.filter(s => !s.offStand), [activeStands]);
+  // Фантом, поставленный под вызов, но вызов ещё не создан: передумали — убрать
+  const draftPhantom = useRef<string | null>(null);
+  useEffect(() => {
+    const id = draftPhantom.current;
+    if (!id) return;
+    if (tasks.some(t => t.standId === id)) { draftPhantom.current = null; return; }
+    if (selectedStandId !== id || panelTab !== 'NEW') { removePhantom(id); draftPhantom.current = null; }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedStandId, panelTab, tasks]);
 
   // Смена на сервере: аэродром и схема своего полигона — как у сервера
   // Новая пустая смена на сервере получает схему по умолчанию (прошлую из архива), а не Шереметьево:
@@ -430,7 +448,7 @@ export function App() {
   const coverageResult = useMemo(() => {
     if (!showCoverage) return { score: 1, coveredCount: 0, totalCount: 0, uncoveredPairs: [], standCoverages: [] };
     return coverageScore({
-      stands: activeStands,
+      stands: realStands,
       workers,
       slaMin: regulation.slaMinutes
     });
@@ -440,7 +458,7 @@ export function App() {
   const repositionSuggestions = useMemo(() => {
     if (!showCoverage) return [];
     return suggestRepositioning({
-      stands: activeStands,
+      stands: realStands,
       workers,
       facilities: activeFacilities,
       slaMin: regulation.slaMinutes,
@@ -453,7 +471,7 @@ export function App() {
   const [postingPlan, setPostingPlan] = useState<PostingResult | null>(null);
   const handleComputePosting = useCallback(() => {
     // дежурных ставят с учётом жара: горячие стоянки важнее холодных
-    setPostingPlan(optimizePosting({ stands: activeStands, workers, facilities: activeFacilities, slaMin: regulation.slaMinutes, weights: heatWeights(computeStandHeat(activeStands, [], 0, 0, callCounts(tasks))) }));
+    setPostingPlan(optimizePosting({ stands: realStands, workers, facilities: activeFacilities, slaMin: regulation.slaMinutes, weights: heatWeights(computeStandHeat(realStands, [], 0, 0, callCounts(tasks))) }));
   }, [activeStands, workers, activeFacilities, regulation.slaMinutes, tasks]);
   const handleApplyPosting = useCallback(() => {
     if (!postingPlan) return;
@@ -891,7 +909,24 @@ export function App() {
           isPhoneOpen={isPhoneOpen}
           onSelectWorker={w => setEditingWorker(w)}
           onMoveWorker={(w, x, y) => moveWorker(w.id, x, y)}
+          phantoms={phantomStands}
+          onFieldClick={(x, y, screen) => setFieldPrompt({ x, y, screen, place: airfieldMode === 'CUSTOM' ? customPlace() : classifySvoPoint(x, y) })}
         />
+
+        {fieldPrompt && (
+          <OffStandPrompt
+            prompt={fieldPrompt}
+            onCancel={() => setFieldPrompt(null)}
+            onConfirm={aircraftType => {
+              const id = `PH-${Date.now().toString(36).toUpperCase()}${Math.floor(Math.random() * 36).toString(36).toUpperCase()}`;
+              placePhantom(id, fieldPrompt.x, fieldPrompt.y, aircraftType);
+              draftPhantom.current = id;
+              setFieldPrompt(null);
+              setSelectedStandId(id);
+              setPanelTab('NEW');
+            }}
+          />
+        )}
 
         {showCoverage && (
           <CoveragePanel

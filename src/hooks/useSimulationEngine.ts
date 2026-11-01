@@ -169,6 +169,8 @@ export function useSimulationEngine(
   const moveWorker = useCallback((workerId: string, x: number, y: number) => send({ type: 'MOVE_WORKER', workerId, x, y }), [send]);
   const addWorker = useCallback((worker: NewWorkerInput) => send({ type: 'ADD_WORKER', worker }), [send]);
   const removeWorker = useCallback((workerId: string) => send({ type: 'REMOVE_WORKER', workerId }), [send]);
+  const placePhantom = useCallback((id: string, x: number, y: number, aircraftType: string) => send({ type: 'PLACE_PHANTOM', id, x, y, aircraftType }), [send]);
+  const removePhantom = useCallback((id: string) => send({ type: 'REMOVE_PHANTOM', id }), [send]);
   const manuallyAssignTask = useCallback((taskId: string, workerId: string) => send({ type: 'MANUAL_ASSIGN', taskId, workerId }), [send]);
   const setWeatherMode = useCallback((mode: WeatherMode) => send({ type: 'SET_WEATHER', mode }), [send]);
   const runScenario = useCallback((scenarioId: string) => send({ type: 'RUN_SCENARIO', scenarioId }), [send]);
@@ -225,7 +227,12 @@ export function useSimulationEngine(
   // Контрольные тесты задания: реальное ядро на графе SVO, изолированно от смены и по регламенту задания
   const runControlTests = useCallback((): ControlTestReport => withRegulation(DEFAULT_REGULATION, runControlTestSuite), []);
 
-  const activeStands = useMemo(() => engine.getStands(), [engine, state.airfieldMode, customElements]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Стоянки аэродрома и фантомные (борт вне стоянки): фантомы — из состояния смены, в том числе серверной
+  const phantoms = state.phantoms ?? [];
+  const activeStands = useMemo(
+    () => [...engine.getStands().filter(s => !s.offStand), ...phantoms],
+    [engine, state.airfieldMode, customElements, phantoms] // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const activeFacilities = useMemo(() => engine.getFacilities(), [engine, state.airfieldMode, customElements]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return {
@@ -252,6 +259,8 @@ export function useSimulationEngine(
     moveWorker,
     addWorker,
     removeWorker,
+    placePhantom,
+    removePhantom,
     regulation,
     applyRegulation,
     /** Численность смены этого аэропорта: у каждого аэропорта своя */

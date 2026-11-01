@@ -1,7 +1,7 @@
 /** Типы ядра смены: команды, события, состояние для интерфейса, снимок для сохранения, параметры */
 import {
   Worker, OtoTask, TaskPriority, DispatchStat, WeatherMode, DayPart,
-  AirportElement, AirportConnection, AirfieldMode, CrewNotification, PartPlan, PriorityActor
+  AirportElement, AirportConnection, AirfieldMode, CrewNotification, PartPlan, PriorityActor, Stand
 } from '../types/index';
 import type { getWeatherSpeeds } from '../services/dijkstra';
 import type { VehicleParking } from '../services/vehiclePool';
@@ -37,6 +37,10 @@ export type EngineCommand =
   | { type: 'ADD_WORKER'; worker: NewWorkerInput }
   /** Снять сотрудника со смены (только свободного) */
   | { type: 'REMOVE_WORKER'; workerId: string }
+  /** Борт вне стоянки: поставить фантомную стоянку в точке поля (x, y — проценты карты) */
+  | { type: 'PLACE_PHANTOM'; id: string; x: number; y: number; aircraftType: string }
+  /** Убрать фантом, на котором нет открытого вызова (диспетчер передумал) */
+  | { type: 'REMOVE_PHANTOM'; id: string }
   /** Изменить регламент смены: норматив, приоритет, ожидание ответа, правила назначения (только изменённые поля) */
   | { type: 'SET_REGULATION'; regulation: Partial<Regulation> }
   | { type: 'RUN_SCENARIO'; scenarioId: string }
@@ -90,6 +94,8 @@ export interface EngineState {
   couriers: Courier[];
   /** Действующий регламент смены: у каждой смены свой, диспетчерская показывает его в «Параметрах» */
   regulation: Regulation;
+  /** Фантомные стоянки: борты, вставшие вне стоянки (рулёжка, полоса, перрон) */
+  phantoms: Stand[];
 }
 
 export interface AirfieldSnapshot {
