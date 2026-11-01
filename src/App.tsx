@@ -217,6 +217,7 @@ export function App() {
     workersRef,
     tasksRef,
     couriersRef,
+    simClockRef,
     couriers,
     simSpeed,
     setSimSpeed,
@@ -895,6 +896,7 @@ export function App() {
         <CanvasMap
           workersRef={workersRef}
           couriersRef={couriersRef}
+          simClockRef={simClockRef}
           tasksRef={tasksRef}
           selectedStandId={selectedStandId}
           onSelectStand={standId => {

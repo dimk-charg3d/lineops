@@ -68,6 +68,8 @@ export function useSimulationEngine(
   const workersRef = useRef<Worker[]>(state.workers);
   const tasksRef = useRef<OtoTask[]>(state.tasks);
   const couriersRef = useRef<Courier[]>(state.couriers);
+  const simClockRef = useRef<{ sim: number; rate: number } | null>(null);
+  simClockRef.current = remote ? { sim: remote.state.simClockSec, rate: remote.state.isPaused ? 0 : remote.state.simSpeed } : null;
   if (remote) {
     workersRef.current = remote.state.workers;
     tasksRef.current = remote.state.tasks;
@@ -246,6 +248,7 @@ export function useSimulationEngine(
     workersRef,
     tasksRef,
     couriersRef,
+    simClockRef,
     couriers: state.couriers,
     simSpeed: state.simSpeed,
     setSimSpeed,

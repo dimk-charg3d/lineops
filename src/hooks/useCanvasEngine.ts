@@ -47,12 +47,15 @@ import { drawVehicles } from '../canvas/layers/vehicles';
 import { drawBaseLabels } from '../canvas/layers/labels';
 import { drawDragHint } from '../canvas/layers/dragHint';
 import { drawWeather } from '../canvas/layers/weather';
+import { predictCouriers, predictWorkers, SimClockTracker } from '../canvas/motionPredict';
 
 interface UseCanvasEngineProps {
   workersRef: React.MutableRefObject<Worker[]>;
   /** Шаттлы ЗИП: рисуются поверх дорог, у везущего деталь — остаток пути */
   couriersRef?: React.MutableRefObject<Courier[]>;
   tasksRef: React.MutableRefObject<OtoTask[]>;
+  /** Смена на сервере: часы последнего сообщения и их ход. Между сообщениями маркеры идут по маршруту сами */
+  simClockRef?: React.MutableRefObject<{ sim: number; rate: number } | null>;
   selectedStandId: string | null;
   onSelectStand: (standId: string) => void;
   onOpenStandContext?: (standId: string) => void;
@@ -103,6 +106,7 @@ export function useCanvasEngine({
   workersRef,
   couriersRef,
   tasksRef,
+  simClockRef,
   selectedStandId,
   onSelectStand,
   onOpenStandContext,
@@ -146,6 +150,7 @@ export function useCanvasEngine({
 
   // Сглаживание: маркеры плывут, а не прыгают между обновлениями
   const workerSmoothRef = useRef<Map<string, { x: number; y: number }>>(new Map());
+  const simTrackerRef = useRef(new SimClockTracker());
   const lastFrameTimeRef = useRef<number>(performance.now());
   const aircraftRef = useRef(new Map<string, Aircraft>());
   /** Поле жара сцены, нарисованное в маленький холст: на карту растягивается со сглаживанием */
@@ -229,7 +234,9 @@ export function useCanvasEngine({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const workers = workersRef.current;
+    const clock = simClockRef?.current;
+    const aheadSim = clock ? simTrackerRef.current.ahead(clock.sim, clock.rate, performance.now()) : 0;
+    const workers = predictWorkers(workersRef.current, aheadSim);
     const tasks = tasksRef.current;
     // Борты вне стоянки для потока: на рулёжке — препятствие радиусом с полосу движения, на полосе — она закрыта
     const obstacles = phantomsRef.current.filter(p => p.offStand?.zone === 'RUNWAY' || p.offStand?.zone === 'TAXIWAY').map(p => {
@@ -351,7 +358,7 @@ export function useCanvasEngine({
     drawAircraftLayer(f, 'air', aircraftRef.current, standById);
 
     drawVehicles(f, workers);
-    drawCouriers(f, couriersRef?.current ?? []);
+    drawCouriers(f, predictCouriers(couriersRef?.current ?? [], aheadSim));
     drawBaseLabels(f, { workers, annotations, terminalLabelRects: layer.rects, trackedWorkerId, dragWorkerId: drag?.workerId, baseCenters });
     if (drag && !isCustomMode) drawDragHint(f, drag, isCustomMode);
 

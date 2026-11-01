@@ -26,6 +26,7 @@ interface CanvasMapProps {
   workersRef: React.MutableRefObject<Worker[]>;
   /** Шаттлы ЗИП */
   couriersRef?: React.MutableRefObject<Courier[]>;
+  simClockRef?: React.MutableRefObject<{ sim: number; rate: number } | null>;
   tasksRef: React.MutableRefObject<OtoTask[]>;
   selectedStandId: string | null;
   onSelectStand: (standId: string) => void;
