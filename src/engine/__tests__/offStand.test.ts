@@ -49,11 +49,17 @@ describe('борт вне стоянки', () => {
     const car = calculateWorkerToStandEta(worker(), stand);
     expect(Number.isFinite(car.etaMinutes)).toBe(true);
     expect(car.vehicleLabel).toMatch(/разрешению/);
-    // пешего на рулёжку не пускают: свободной машины в автопарках нет (все за людьми) — пути нет,
-    // и на вызов поедет тот, у кого машина
+    // пешего на рулёжку не пускают: свободной машины в автопарках нет (все за людьми) —
+    // его вывозит машина сопровождения, и это дольше, чем ехать на своей
     const walker = calculateWorkerToStandEta(worker({ vehicle: 'WALK' }), stand);
-    expect(walker.etaMinutes).toBe(Infinity);
-    expect(walker.waypoints).toHaveLength(0);
+    expect(walker.vehicleLabel).toMatch(/сопровождения/);
+    expect(walker.etaMinutes).toBeGreaterThan(car.etaMinutes);
+    expect(walker.waypoints.length).toBeGreaterThan(1);
+    e.dispatch({ type: 'SET_REGULATION', regulation: { escortWaitMin: 16 } });
+    e.getState();
+    expect(calculateWorkerToStandEta(worker({ vehicle: 'WALK' }), stand).etaMinutes - walker.etaMinutes).toBeCloseTo(10, 0);
+    e.dispatch({ type: 'SET_REGULATION', regulation: { escortWaitMin: 6 } });
+    e.getState();
     // разрешение дольше — прибытие позже ровно на разницу
     e.dispatch({ type: 'SET_REGULATION', regulation: { taxiClearanceMin: 10 } });
     e.getState();

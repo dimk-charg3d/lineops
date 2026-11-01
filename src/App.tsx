@@ -280,15 +280,8 @@ export function App() {
   const [fieldPrompt, setFieldPrompt] = useState<OffStandPromptState | null>(null);
   const phantomStands = useMemo(() => activeStands.filter(s => s.offStand), [activeStands]);
   const realStands = useMemo(() => activeStands.filter(s => !s.offStand), [activeStands]);
-  // Фантом, поставленный под вызов, но вызов ещё не создан: передумали — убрать
-  const draftPhantom = useRef<string | null>(null);
-  useEffect(() => {
-    const id = draftPhantom.current;
-    if (!id) return;
-    if (tasks.some(t => t.standId === id)) { draftPhantom.current = null; return; }
-    if (selectedStandId !== id || panelTab !== 'NEW') { removePhantom(id); draftPhantom.current = null; }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedStandId, panelTab, tasks]);
+  // Фантом только что поставлен: со смены на сервере он придёт не сразу — выбор на нём не сбрасывать
+  const awaitedStand = useRef<string | null>(null);
 
   // Смена на сервере: аэродром и схема своего полигона — как у сервера
   // Новая пустая смена на сервере получает схему по умолчанию (прошлую из архива), а не Шереметьево:
@@ -324,6 +317,10 @@ export function App() {
 
   // Выбранная стоянка должна существовать на текущем аэродроме
   useEffect(() => {
+    if (selectedStandId && selectedStandId === awaitedStand.current) {
+      if (activeStands.some(s => s.id === selectedStandId)) awaitedStand.current = null;
+      return;
+    }
     if (activeStands.length > 0 && !activeStands.some(s => s.id === selectedStandId)) {
       setSelectedStandId(activeStands[0].id);
     }
@@ -917,13 +914,24 @@ export function App() {
           <OffStandPrompt
             prompt={fieldPrompt}
             onCancel={() => setFieldPrompt(null)}
-            onConfirm={aircraftType => {
+            onConfirm={(aircraftType, faultId) => {
               const id = `PH-${Date.now().toString(36).toUpperCase()}${Math.floor(Math.random() * 36).toString(36).toUpperCase()}`;
+              const { place } = fieldPrompt;
+              // Фантом и вызов уходят одной парой команд: ядро (своё или на сервере) выполняет их по порядку
               placePhantom(id, fieldPrompt.x, fieldPrompt.y, aircraftType);
-              draftPhantom.current = id;
+              const task = buildCallTask({
+                id: `TASK-${Date.now().toString().slice(-4)}-${Math.floor(Math.random() * 900 + 100)}`,
+                stand: { id, label: place.label, aircraftType, offStand: place },
+                faultId,
+                // на полосе и рулёжке борт стоит и всех держит — AOG; на перроне — как принято для неисправности
+                ...(place.clearance ? { aog: true } : {})
+              });
+              if (task) submitTask(task);
+              else removePhantom(id);
               setFieldPrompt(null);
+              awaitedStand.current = id;
               setSelectedStandId(id);
-              setPanelTab('NEW');
+              setPanelTab('CALLS');
             }}
           />
         )}
