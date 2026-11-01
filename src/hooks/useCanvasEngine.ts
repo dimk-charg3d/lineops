@@ -357,7 +357,7 @@ export function useCanvasEngine({
     drawTrafficLayer(f, 'air', traffic);
     drawAircraftLayer(f, 'air', aircraftRef.current, standById);
 
-    drawVehicles(f, workers);
+    drawVehicles(f, workers, hoveredNodeId);
     drawCouriers(f, predictCouriers(couriersRef?.current ?? [], aheadSim));
     drawBaseLabels(f, { workers, annotations, terminalLabelRects: layer.rects, trackedWorkerId, dragWorkerId: drag?.workerId, baseCenters });
     if (drag && !isCustomMode) drawDragHint(f, drag, isCustomMode);
