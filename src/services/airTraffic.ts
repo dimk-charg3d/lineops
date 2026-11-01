@@ -1,11 +1,12 @@
 /**
  * ============================================================================
- * ПОТОК РЕЙСОВ: САМОЛЁТЫ, КОТОРЫЕ ЖИВУТ НЕЗАВИСИМО ОТ ВЫЗОВОВ
+ * ПОТОК РЕЙСОВ: ЗАХОД, РУЛЁЖКА, СТОЯНКА, ОЧЕРЕДЬ И ВЗЛЁТ
  * ----------------------------------------------------------------------------
- * Аэропорт живёт своей жизнью: рейсы заходят на посадку, садятся, рулят по
- * дорогам карты на свободные стоянки, стоят под обслуживанием, выруливают,
- * ждут перед полосой в очереди и взлетают. Вызовы ТО на это не влияют и сами
- * ничего здесь не запускают — модуль знает только карту и стоянки.
+ * Рейсы заходят на посадку, садятся, рулят на стоянку, стоят, выруливают, ждут
+ * перед полосой в очереди и взлетают. На карте (auto: false) борт появляется
+ * только под вызов: request() сажает его на стоянку вызова, а улетает он, когда
+ * вызов закрыт (blocked в step). С auto: true поток живёт сам — случайные рейсы
+ * на свободные стоянки (так проверяются очереди и полоса в тестах).
  *
  * Как устроена очередь:
  *   - полоса занимается во времени: каждая посадка и каждый взлёт резервируют
@@ -56,6 +57,8 @@ export interface TrafficOptions {
   seedParked?: number;
   /** Сколько борт стоит на стоянке, с модели: [мин, макс] */
   dwell?: [number, number];
+  /** Свои рейсы на случайные стоянки; false — борта только по request() */
+  auto?: boolean;
 }
 
 export interface Flight {
@@ -151,6 +154,7 @@ export class AirTraffic {
   private readonly slotOf = new Map<string, StandSlot | null>();
   private seeded = false;
   private readonly seedParked: number;
+  private readonly auto: boolean;
   private obstacles: TrafficObstacle[] = [];
   private closedRunways = new Set<number>();
   private impact: ObstacleImpact = { waiting: 0, delaySec: 0 };
@@ -166,6 +170,27 @@ export class AirTraffic {
     this.every = opts.arrivalEvery ?? [14, 34];
     this.dwell = opts.dwell ?? [70, 170];
     this.seedParked = opts.seedParked ?? 5;
+    this.auto = opts.auto ?? true;
+  }
+
+  /**
+   * Борт под вызов на стоянке: arriving — заходит на посадку и рулит на неё, иначе
+   * сразу стоит на месте (вызов уже был, когда открыли карту). Борт уже там или
+   * едет туда — ничего не делает. false — стоянку не обслужить (нет плана или полосы).
+   */
+  request(standId: string, arriving: boolean): boolean {
+    const here = this.flights.find(f => f.standId === standId && (f.phase === 'AIR' || f.phase === 'ROLL' || f.phase === 'TAXI_IN' || f.phase === 'PARKED'));
+    if (here) return true;
+    const slot = this.slot(standId);
+    if (!slot || slot.plan.rw < 0) return false;
+    if (!arriving) {
+      const f = this.make(slot, 'PARKED');
+      f.timer = this.dwell[0] + this.rand() * (this.dwell[1] - this.dwell[0]);
+      this.flights.push(f);
+      return true;
+    }
+    this.flights.push(this.scheduleArrival(slot));
+    return true;
   }
 
   /** Борты вне стоянки: препятствия на рулёжках и закрытые полосы. Пустой список — всё открыто */
@@ -273,9 +298,16 @@ export class AirTraffic {
     if (this.flights.some(f => f.phase === 'HOLD' && this.time - f.holdSince > DEP_STARVE)) return;
     const slot = this.pickStand(blocked);
     if (!slot) return;
-    const plan = slot.plan;
     // Полоса закрыта бортом вне стоянки — на неё никого не заводим
-    if (this.closedRunways.has(plan.rw)) return;
+    if (this.closedRunways.has(slot.plan.rw)) return;
+    const f = this.scheduleArrival(slot);
+    if (f.tTouch - this.time > MAX_LEAD) { this.wins(f.rw).splice(this.wins(f.rw).findIndex(w => w.id === f.id), 1); return; }
+    this.flights.push(f);
+  }
+
+  /** Заход на стоянку: ближайшее касание, при котором окно полосы не пересекается с чужими */
+  private scheduleArrival(slot: StandSlot): State {
+    const plan = slot.plan;
     const tAir = this.tAir(plan), tRoll = this.tRoll(plan);
     // ближайшее касание, при котором окно полосы не пересекается с чужими
     let t = this.time + tAir + 6;
@@ -284,12 +316,11 @@ export class AirTraffic {
       if (!clash) break;
       t = clash.to + 10;
     }
-    if (t - this.time > MAX_LEAD) return;
     const f = this.make(slot, 'AIR');
     f.tTouch = t;
     this.reserve(plan.rw, t - 10, t + tRoll + 3, f.id);
     this.place(f);
-    this.flights.push(f);
+    return f;
   }
 
   // ---------- кадр борта по его состоянию ----------
@@ -459,12 +490,12 @@ export class AirTraffic {
   step(dt: number, blocked: (standId: string) => boolean = () => false): void {
     if (!(dt > 0)) return;
     dt = Math.min(dt, 5);
-    if (!this.seeded) { this.seeded = true; this.seed(blocked); }
+    if (this.auto && !this.seeded) { this.seeded = true; this.seed(blocked); }
     this.time += dt;
     const upm = this.upm;
 
     this.spawnIn -= dt;
-    if (this.spawnIn <= 0) {
+    if (this.auto && this.spawnIn <= 0) {
       this.spawnArrival(blocked);
       this.spawnIn = this.every[0] + this.rand() * (this.every[1] - this.every[0]);
     }

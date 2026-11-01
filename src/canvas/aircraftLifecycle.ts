@@ -23,7 +23,8 @@ export type Aircraft = {
 };
 
 /** Поток рейсов сцены и время его последнего шага */
-export type TrafficState = { scene: MapScene; sim: AirTraffic; lastMs: number } | null;
+/** Поток рейсов сцены; served — вызовы, под которые борт уже вызван, started — первый кадр позади */
+export type TrafficState = { scene: MapScene; sim: AirTraffic; lastMs: number; served: Set<string>; started?: boolean } | null;
 
 export function updateAircraft(o: {
   tasks: OtoTask[];
@@ -80,7 +81,7 @@ export function updateAircraft(o: {
     return { pos: choice.pos, heading: choice.heading, radius: choice.radius, plan: buildFlightPlan(flightScene, { x: st.x, y: st.y }, choice.pos, choice.heading) };
   };
 
-  // --- поток рейсов: живёт сам по себе, вызовы его не запускают ---
+  // --- рейсы под вызовы: борт прилетает на стоянку вызова и улетает, когда вызов закрыт ---
   if (showAircraft && scene.runways.length > 0) {
     let tr = trafficRef.current;
     if (!tr || tr.scene !== scene) {
@@ -94,17 +95,31 @@ export function updateAircraft(o: {
         scene, lastMs: nowMs,
         sim: new AirTraffic(scene.stands.map(x => x.id), slotFor, {
           upm: scene.marked ? SVO_UNITS_PER_M : Math.max(0.25, 0.78 * scene.k),
-          maxFlights: scene.marked ? 16 : Math.max(4, Math.min(9, Math.round(scene.stands.length * 0.6))),
-          seedParked: scene.marked ? 10 : Math.max(2, Math.round(scene.stands.length * 0.25))
-        })
+          auto: false,
+          // вызов закрыт — борт стоит ещё немного и выруливает
+          dwell: [6, 12]
+        }),
+        served: new Set()
       };
       trafficRef.current = tr;
+    }
+    // Новый вызов — борт заходит на посадку; вызовы, бывшие до открытия карты, — борт уже стоит
+    const fresh = !tr.started;
+    tr.started = true;
+    for (const [standId, task] of active) {
+      if (tr.served.has(task.id)) continue;
+      tr.served.add(task.id);
+      tr.sim.request(standId, !fresh && animate && freshIds.includes(task.id));
     }
     tr.sim.setObstacles(o.obstacles ?? []);
     const dtTraffic = Math.min(0.1, Math.max(0, (nowMs - tr.lastMs) / 1000));
     tr.lastMs = nowMs;
-    if (!reduce) tr.sim.step(dtTraffic * TRAFFIC_TIME_SCALE, id => active.has(id) || aircraftRef.current.has(id));
-  } else trafficRef.current = null;
+    tr.sim.step(dtTraffic * TRAFFIC_TIME_SCALE, id => active.has(id));
+    // Борта рисует поток; отдельные самолёты вызовов — только там, где полос нет
+    aircraftRef.current.clear();
+    return;
+  }
+  trafficRef.current = null;
 
   const spawn = (standId: string, task: OtoTask, arriving: boolean) => {
     if (!showAircraft) return;
@@ -121,10 +136,9 @@ export function updateAircraft(o: {
   };
   for (const [standId, task] of active) {
     const ac = aircraftRef.current.get(standId);
-    // Если на стоянке уже стоит борт потока, обслуживают его: второй самолёт не рисуем
-    if (!ac) {
-      if (!trafficRef.current?.sim.occupies(standId)) spawn(standId, task, animate && freshIds.includes(task.id));   // уже стоящие при открытии — сразу на месте
-    } else if (task.priority === 'AOG') ac.aog = true;
+    // уже стоящие при открытии — сразу на месте
+    if (!ac) spawn(standId, task, animate && freshIds.includes(task.id));
+    else if (task.priority === 'AOG') ac.aog = true;
   }
   for (const [standId, ac] of aircraftRef.current) {
     if (ac.phase === 'ARRIVING' && nowMs - ac.start >= arrivalDuration(ac.plan)) { ac.phase = 'PARKED'; ac.start = nowMs; }
