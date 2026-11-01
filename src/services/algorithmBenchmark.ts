@@ -32,6 +32,7 @@
  * ============================================================================
  */
 
+import { categoryAllows } from '../core/qualification';
 import { computeDispatchPlan, DispatcherContext, candidateTier } from '../core/dispatcher';
 import { CategoryCode, OtoTask, Stand, TaskCrewMember, Worker } from '../types/index';
 import { snapshotVehiclePool, restoreVehiclePool, takeVehicle } from './vehiclePool';
@@ -179,7 +180,7 @@ const runSimplePolicy = (
       for (let slot = 0; slot < requirement.count; slot++) {
         const candidates = free
           .filter(worker => !selectedWorkers.some(selected => selected.id === worker.id))
-          .filter(worker => requirement.categoryCode === 'A' || worker.categoryCode === requirement.categoryCode)
+          .filter(worker => categoryAllows(requirement.categoryCode, worker.categoryCode))
           .map(worker => {
             const rawMember = calculateEta(worker, stand);
             let adjustedEta = rawMember.etaMinutes;
@@ -211,7 +212,7 @@ const runSimplePolicy = (
         }
 
         // Общее для всех стратегий правило квалификации: на слот Cat A сначала
-        // Cat A; B1/B2 — только если ни один Cat A не успевает в 15 минут.
+        // Cat A; B1 — только если ни один Cat A не успевает в 15 минут.
         // Дальше — критерий выбора конкретной стратегии.
         const tierOf = (c: { worker: Worker; member: TaskCrewMember }) =>
           candidateTier(requirement.categoryCode, c.worker.categoryCode, c.member.etaMinutes, task.slaLimitMinutes);

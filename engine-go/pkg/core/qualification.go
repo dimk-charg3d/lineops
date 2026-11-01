@@ -13,7 +13,7 @@ const (
 // B1 и B2 строго разделены (механик не чинит авионику и наоборот).
 // На слот Cat-A может быть назначен любой инженер (B1, B2 или A).
 func OverqualAllowed(reqCat, workerCat CategoryCode) bool {
-	return reqCat == workerCat || reqCat == CatA
+	return reqCat == workerCat || (reqCat == CatA && workerCat == CatB1)
 }
 
 // HasTypeQualification проверяет наличие допуска на тип воздушного судна

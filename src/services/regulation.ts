@@ -133,7 +133,7 @@ export const REGULATION_PARAMS: RegulationParam[] = [
   { key: 'overdueWeight', group: 'ASSIGN', kind: 'number', min: 0, max: 2, step: 0.05, unit: '', label: 'Штраф за опоздание',
     hint: 'Когда норматив не успеть, опоздание дорожает квадратично: система делит его между вызовами, а не оставляет один вызов надолго. 0 — выключено.' },
   { key: 'preferExactCategory', group: 'ASSIGN', kind: 'bool', label: 'Сначала точная квалификация',
-    hint: 'На вызов Cat A идёт техник A, а инженер B1/B2 — только если техника, успевающего в норматив, нет.' },
+    hint: 'На вызов Cat A идёт техник A, а инженер B1 — только если техника, успевающего в норматив, нет.' },
   { key: 'fatigueTieBreak', group: 'ASSIGN', kind: 'bool', label: 'Ротация при равном времени',
     hint: 'Если двое успевают одинаково, вызов получает тот, у кого за смену меньше вызовов.' },
   { key: 'lookahead', group: 'ASSIGN', kind: 'bool', label: 'Резерв за заканчивающим рядом',
