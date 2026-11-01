@@ -27,7 +27,7 @@ import { STATUS_COLORS } from '../constants/mapPalette';
 import { canMoveWorker } from '../utils/workerStatus';
 import type { StandCoverageResult } from '../services/coverage';
 import type { AirfieldDecor } from '../services/airportBuilder';
-import { buildCustomScene, buildSvoScene, FIELD_H, FIELD_W, MapScene, markerDensity, Rect, rectOf, SceneStand } from '../services/mapScene';
+import { buildCustomScene, buildSvoScene, FIELD_H, FIELD_W, MapScene, markerDensity, Rect, rectOf, SceneStand, SVO_UNITS_PER_M } from '../services/mapScene';
 import { MAP_THEME } from '../canvas/theme';
 import { parkingPool } from '../canvas/primitives';
 import { BaseCenters, buildClusterIndexes, isParkedAway, LabelBox, workerClusterPos } from '../canvas/workerLayout';
@@ -40,6 +40,7 @@ import { drawFacilities } from '../canvas/layers/facilities';
 import { drawAircraftLayer, drawTrafficLayer } from '../canvas/layers/aircraft';
 import { drawMarkedStands, drawSchematicStands, standStates } from '../canvas/layers/stands';
 import { drawPhantoms, phantomScene } from '../canvas/layers/phantoms';
+import { getRegulation } from '../services/regulation';
 import { drawHeat, HeatImage } from '../canvas/layers/heat';
 import { drawCouriers } from '../canvas/layers/couriers';
 import { drawBaseLabels } from '../canvas/layers/labels';
@@ -229,7 +230,13 @@ export function useCanvasEngine({
 
     const workers = workersRef.current;
     const tasks = tasksRef.current;
-    updateAircraft({ tasks, scene, showAircraft, aircraftRef, seenTaskIdsRef, trafficRef });
+    // Борты вне стоянки для потока: на рулёжке — препятствие радиусом с полосу движения, на полосе — она закрыта
+    const obstacles = phantomsRef.current.filter(p => p.offStand?.zone === 'RUNWAY' || p.offStand?.zone === 'TAXIWAY').map(p => {
+      const at = pctToLogical(p.x, p.y);
+      const rw = p.offStand!.zone === 'RUNWAY' ? scene.runways.findIndex(r => r.name === p.offStand!.ref) : -1;
+      return { x: at.x, y: at.y, radius: scene.marked ? 30 * SVO_UNITS_PER_M : 12, ...(rw >= 0 ? { runway: rw } : {}) };
+    });
+    updateAircraft({ tasks, scene, showAircraft, aircraftRef, seenTaskIdsRef, trafficRef, obstacles });
     const T = MAP_THEME[theme];
     const C = STATUS_COLORS[theme];
 
@@ -336,7 +343,7 @@ export function useCanvasEngine({
       drawSchematicStands(f, { tasks, selectedStandId, hoveredNodeId, coverages, realNow });
     }
     // Борты вне стоянки: пустые мигающие места поверх разметки
-    drawPhantoms(f, phantomsRef.current.map(p => phantomScene(p, pctToLogical)), { tasks, selectedStandId });
+    drawPhantoms(f, phantomsRef.current.map(p => phantomScene(p, pctToLogical)), { tasks, selectedStandId, impact: traffic?.obstacleImpact() ?? null, rubPerMin: getRegulation().downtimeRubPerMin });
 
     // Самолёты в воздухе: поверх плашек
     drawTrafficLayer(f, 'air', traffic);

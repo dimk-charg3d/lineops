@@ -6,7 +6,7 @@ import type { MutableRefObject } from 'react';
 import { OtoTask } from '../types/index';
 import { aircraftSpec, choosePark, runwayHint } from '../services/aircraftSprite';
 import { arrivalDuration, buildFlightPlan, departureDuration, FlightPlan } from '../services/aircraftFlight';
-import { AirTraffic, StandSlot, TRAFFIC_TIME_SCALE } from '../services/airTraffic';
+import { AirTraffic, StandSlot, TRAFFIC_TIME_SCALE, TrafficObstacle } from '../services/airTraffic';
 import { MapScene, rectOf, SceneStand, SVO_UNITS_PER_M } from '../services/mapScene';
 
 // Самолёт у стоянки: прилетает на вызов, стоит рядом, пока идёт обслуживание, и улетает, когда вызовов не осталось
@@ -32,6 +32,8 @@ export function updateAircraft(o: {
   aircraftRef: MutableRefObject<Map<string, Aircraft>>;
   seenTaskIdsRef: MutableRefObject<Set<string> | null>;
   trafficRef: MutableRefObject<TrafficState>;
+  /** Борты вне стоянки: на рулёжке — препятствие, на полосе — полоса закрыта */
+  obstacles?: TrafficObstacle[];
 }) {
   const { tasks, scene, showAircraft, aircraftRef, seenTaskIdsRef, trafficRef } = o;
   const nowMs = performance.now();
@@ -94,6 +96,7 @@ export function updateAircraft(o: {
       };
       trafficRef.current = tr;
     }
+    tr.sim.setObstacles(o.obstacles ?? []);
     const dtTraffic = Math.min(0.1, Math.max(0, (nowMs - tr.lastMs) / 1000));
     tr.lastMs = nowMs;
     if (!reduce) tr.sim.step(dtTraffic * TRAFFIC_TIME_SCALE, id => active.has(id) || aircraftRef.current.has(id));

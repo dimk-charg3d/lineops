@@ -76,7 +76,19 @@ export interface Flight {
   blocked: boolean;
   /** Сколько секунд модели борт стоит в очереди перед полосой */
   holdWait: number;
+  /** Упёрся в борт, вставший вне стоянки (препятствие на рулёжке) */
+  stuck: boolean;
 }
+
+/**
+ * Борт вне стоянки для потока (services/offStand.ts): точка, которую не объехать.
+ * На рулёжке — препятствие по курсу, за ним встаёт очередь; runway — номер полосы
+ * сцены: полоса закрыта, заходящие держатся в зоне ожидания, вылетающие ждут.
+ */
+export interface TrafficObstacle { x: number; y: number; radius: number; runway?: number }
+
+/** Во что обходится препятствие прямо сейчас: сколько бортов ждут и сколько уже прождали (с модели) */
+export interface ObstacleImpact { waiting: number; delaySec: number }
 
 interface State extends Flight {
   slot: StandSlot;
@@ -139,6 +151,9 @@ export class AirTraffic {
   private readonly slotOf = new Map<string, StandSlot | null>();
   private seeded = false;
   private readonly seedParked: number;
+  private obstacles: TrafficObstacle[] = [];
+  private closedRunways = new Set<number>();
+  private impact: ObstacleImpact = { waiting: 0, delaySec: 0 };
 
   constructor(
     private readonly standIds: string[],
@@ -151,6 +166,18 @@ export class AirTraffic {
     this.every = opts.arrivalEvery ?? [14, 34];
     this.dwell = opts.dwell ?? [70, 170];
     this.seedParked = opts.seedParked ?? 5;
+  }
+
+  /** Борты вне стоянки: препятствия на рулёжках и закрытые полосы. Пустой список — всё открыто */
+  setObstacles(list: TrafficObstacle[]): void {
+    this.obstacles = list;
+    this.closedRunways = new Set(list.filter(o => o.runway !== undefined).map(o => o.runway!));
+    if (list.length === 0) this.impact = { waiting: 0, delaySec: 0 };
+  }
+
+  /** Сколько бортов ждут из-за бортов вне стоянки и сколько секунд модели уже прождали все вместе */
+  obstacleImpact(): ObstacleImpact {
+    return this.impact;
   }
 
   /** Борт, стоящий на стоянке: вызов ТО на этой стоянке обслуживает именно его */
@@ -225,7 +252,7 @@ export class AirTraffic {
     const code = CODES[Math.floor(this.rand() * CODES.length)];
     return {
       id, callsign: `${code}${String(100 + Math.floor(this.rand() * 8900))}`, standId: slot.id, type: slot.type, phase,
-      x: slot.park.x, y: slot.park.y, heading: slot.heading, scale: 1, alpha: 1, length: spec.length, blocked: false, holdWait: 0,
+      x: slot.park.x, y: slot.park.y, heading: slot.heading, scale: 1, alpha: 1, length: spec.length, blocked: false, holdWait: 0, stuck: false,
       slot, rw: slot.plan.rw, tTouch: 0, dist: 0, speed: 0, timer: 0, back: null, holdSince: 0, blockedFor: 0, ignoreUntil: 0, grantedAt: 0, course: slot.heading, blockedBy: null
     };
   }
@@ -247,6 +274,8 @@ export class AirTraffic {
     const slot = this.pickStand(blocked);
     if (!slot) return;
     const plan = slot.plan;
+    // Полоса закрыта бортом вне стоянки — на неё никого не заводим
+    if (this.closedRunways.has(plan.rw)) return;
     const tAir = this.tAir(plan), tRoll = this.tRoll(plan);
     // ближайшее касание, при котором окно полосы не пересекается с чужими
     let t = this.time + tAir + 6;
@@ -412,7 +441,7 @@ export class AirTraffic {
     for (const o of this.flights) {
       if (o === f) continue;
       if (o.phase !== 'TAXI_IN' && o.phase !== 'TAXI_OUT' && o.phase !== 'HOLD' && o.phase !== 'LINEUP' && o.phase !== 'TURN') continue;
-      if (ignoring && o.phase !== 'HOLD' && o.phase !== 'LINEUP') continue;
+      if (ignoring && o.phase !== 'HOLD' && o.phase !== 'LINEUP' && !o.stuck) continue;
       if (sees(f, o)) {
         // нос к носу: уступает тот, кто позже родился
         if (sees(o, f) && o.phase !== 'HOLD' && f.id < o.id) continue;
@@ -442,6 +471,7 @@ export class AirTraffic {
 
     for (const f of this.flights) this.advance(f, dt, blocked, upm);
     this.grantTakeoffs();
+    this.countImpact(dt);
     for (let i = this.flights.length - 1; i >= 0; i--) if (this.flights[i].phase === 'GONE') this.flights.splice(i, 1);
     for (const [, w] of this.windows) for (let i = w.length - 1; i >= 0; i--) if (w[i].to < this.time - 5) w.splice(i, 1);
   }
@@ -451,6 +481,8 @@ export class AirTraffic {
     if (f.phase !== 'TAXI_IN' && f.phase !== 'TAXI_OUT') { f.blockedBy = null; f.blocked = false; }
     switch (f.phase) {
       case 'AIR':
+        // Полоса закрыта — борт держится в зоне ожидания: касание отодвигается
+        if (this.closedRunways.has(f.rw)) { f.tTouch += dt; break; }
         if (this.time >= f.tTouch) { f.phase = 'ROLL'; f.dist = 0; f.speed = V_APPROACH * upm; }
         break;
       case 'ROLL': {
@@ -507,10 +539,13 @@ export class AirTraffic {
     const vmax = V_TAXI * upm;
     const left = Math.max(0, stop - f.dist);
     let target = Math.min(vmax, Math.sqrt(2 * A_DEC * upm * left) + 0.2 * upm);
-    const blocker = this.ahead(f);
-    f.blocked = !!blocker;
+    // Борт вне стоянки впереди: его не объехать, стоим, пока его не уберут
+    const wall = this.obstacleAhead(f);
+    const blocker = wall ? null : this.ahead(f);
+    f.stuck = wall;
+    f.blocked = wall || !!blocker;
     f.blockedBy = blocker;
-    if (blocker) { target = 0; f.blockedFor += dt; } else f.blockedFor = 0;
+    if (wall) { target = 0; f.blockedFor = 0; } else if (blocker) { target = 0; f.blockedFor += dt; } else f.blockedFor = 0;
     // Очередь перед полосой ждёт сколько нужно. Проверку отключаем на время, только если борты заперли
     // друг друга по кругу (слияние дорог), либо ждём того, кто сам не едет и в очереди на полосу не стоит
     if (blocker && f.blockedFor > 12) {
@@ -519,11 +554,41 @@ export class AirTraffic {
         if (root.blockedBy === f) { cycle = true; break; }
         root = root.blockedBy;
       }
-      const queueing = root.phase === 'HOLD' || root.phase === 'LINEUP';
+      // Очередь за бортом вне стоянки — тоже настоящая: ждём, сквозь него не проезжаем
+      const queueing = root.phase === 'HOLD' || root.phase === 'LINEUP' || root.stuck;
       if (cycle || (!queueing && f.blockedFor > 40)) { f.ignoreUntil = this.time + 8; f.blockedFor = 0; }
     }
     f.speed = approach(f.speed, target, A_ACC * upm, A_DEC * upm, dt);
     f.dist = Math.min(stop, f.dist + f.speed * dt);
+  }
+
+  /** Препятствие по курсу ближе, чем на длину борта: остановиться перед ним */
+  private obstacleAhead(f: State): boolean {
+    for (const o of this.obstacles) {
+      if (o.runway !== undefined) continue;
+      const dx = o.x - f.x, dy = o.y - f.y;
+      if (Math.hypot(dx, dy) > o.radius + f.length * 0.6 + 3) continue;
+      const fwd = dx * Math.cos(f.course) + dy * Math.sin(f.course);
+      const lat = Math.abs(-dx * Math.sin(f.course) + dy * Math.cos(f.course));
+      if (fwd > 0 && lat < o.radius + f.length * 0.2) return true;
+    }
+    return false;
+  }
+
+  /** Кто ждёт из-за бортов вне стоянки: упёршиеся, очередь за ними, держащиеся в воздухе и ждущие закрытую полосу */
+  private countImpact(dt: number) {
+    if (this.obstacles.length === 0) return;
+    const rootStuck = (f: State) => {
+      let r: State | null = f;
+      for (let i = 0; i < 16 && r; i++) { if (r.stuck) return true; r = r.blockedBy; }
+      return false;
+    };
+    let waiting = 0;
+    for (const f of this.flights) {
+      const closed = this.closedRunways.has(f.rw);
+      if ((f.blocked && rootStuck(f)) || (closed && (f.phase === 'AIR' || f.phase === 'HOLD'))) waiting++;
+    }
+    this.impact = { waiting, delaySec: this.impact.delaySec + waiting * dt };
   }
 
   /** Взлёт получает первый в очереди, когда окно полосы свободно от посадок */
@@ -535,6 +600,7 @@ export class AirTraffic {
       if (!cur || f.holdSince < cur.holdSince) heads.set(f.rw, f);
     }
     for (const [rw, f] of heads) {
+      if (this.closedRunways.has(rw)) continue;
       const need = T_LINEUP + T_TAKEOFF * LIFT_AT + 4;
       if (!this.free(rw, this.time, this.time + need)) continue;
       this.reserve(rw, this.time, this.time + need, f.id);

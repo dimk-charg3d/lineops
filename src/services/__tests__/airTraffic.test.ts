@@ -149,3 +149,52 @@ describe('поток рейсов на карте Шереметьево', () =>
     expect(departed).toBeGreaterThan(8);
   }, 60000);
 });
+
+describe('борт вне стоянки в потоке', () => {
+  it('на рулёжке — препятствие: борта упираются, за ними очередь, простой копится; убрали — поехали', () => {
+    const { stands, slotFor } = toyAirport();
+    const t = new AirTraffic(stands.map(s => s.id), slotFor, { upm: 0.78, rand: seeded(5), arrivalEvery: [6, 12], seedParked: 2 });
+    for (let i = 0; i < 200; i++) t.step(0.5);
+    // рулёжка от полосы к перрону: x = 300, y 112…300
+    t.setObstacles([{ x: 300, y: 210, radius: 10 }]);
+    let maxWaiting = 0, sawStuck = false, passed = false;
+    for (let i = 0; i < 3000; i++) {
+      t.step(0.5);
+      maxWaiting = Math.max(maxWaiting, t.obstacleImpact().waiting);
+      for (const f of t.flights) {
+        if (f.stuck) sawStuck = true;
+        // никто не проезжает сквозь препятствие
+        if (f.phase === 'TAXI_IN' && Math.abs(f.x - 300) < 4 && Math.abs(f.y - 210) < 4) passed = true;
+      }
+    }
+    expect(sawStuck).toBe(true);
+    expect(passed).toBe(false);
+    expect(maxWaiting).toBeGreaterThanOrEqual(1);
+    expect(t.obstacleImpact().delaySec).toBeGreaterThan(60);
+    t.setObstacles([]);
+    expect(t.obstacleImpact()).toEqual({ waiting: 0, delaySec: 0 });
+    for (let i = 0; i < 400; i++) t.step(0.5);
+    expect(t.flights.some(f => f.stuck)).toBe(false);
+  });
+
+  it('на полосе — полоса закрыта: ни посадок, ни взлётов, заходящие держатся в воздухе', () => {
+    const { stands, slotFor } = toyAirport();
+    const t = new AirTraffic(stands.map(s => s.id), slotFor, { upm: 0.78, rand: seeded(9), arrivalEvery: [6, 12], seedParked: 4, dwell: [20, 40] });
+    for (let i = 0; i < 200; i++) t.step(0.5);
+    t.setObstacles([{ x: 500, y: 100, radius: 10, runway: 0 }]);
+    // кто уже на полосе — докатывает; дальше новые на неё не выходят
+    for (let i = 0; i < 120; i++) t.step(0.5);
+    let started = 0;
+    const prev = new Map(t.flights.map(f => [f.id, f.phase]));
+    for (let i = 0; i < 2000; i++) {
+      t.step(0.5);
+      for (const f of t.flights) {
+        const was = prev.get(f.id);
+        if ((f.phase === 'ROLL' && was !== 'ROLL') || (f.phase === 'LINEUP' && was !== 'LINEUP')) started++;
+        prev.set(f.id, f.phase);
+      }
+    }
+    expect(started).toBe(0);
+    expect(t.obstacleImpact().waiting).toBeGreaterThan(0);
+  });
+});
