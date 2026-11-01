@@ -66,15 +66,94 @@ export interface AircraftStyle {
 }
 
 /**
+ * Контур борта сверху одной линией: нос, фюзеляж, крыло с гондолой и изломом задней кромки, стабилизатор,
+ * хвостовой конус. Пропорции — как у настоящих типов (длина, размах, стреловидность, число двигателей 2).
+ */
+const silhouettes = new Map<string, { path: Path2D; wf: number; tipX: number }>();
+function silhouetteOf(spec: AircraftSpec) {
+  const key = `${spec.length}|${spec.span}|${spec.engineSize}|${spec.wingRoot}|${spec.sweep}|${spec.wide}|${spec.winglets}`;
+  const hit = silhouettes.get(key);
+  if (hit) return hit;
+  const L = spec.length, S = spec.span;
+  const nose = L / 2, tail = -L / 2;
+  const wf = L * (spec.wide ? 0.092 : 0.105);          // ширина фюзеляжа
+  const hw = wf / 2;
+  const half: Pt[] = [];
+  const add = (px: number, py: number) => half.push({ x: px, y: py });
+
+  // нос: скруглённая оживальная часть
+  const noseLen = L * 0.1;
+  for (let i = 1; i <= 10; i++) {
+    const t = i / 10;
+    add(nose - noseLen * t, hw * Math.pow(Math.sin((t * Math.PI) / 2), 0.62));
+  }
+
+  // передняя кромка крыла с гондолой двигателя
+  const rootLe = nose - L * (spec.wingRoot - 0.05);
+  const tipLe = rootLe - L * spec.sweep * 1.2;
+  const semi = S / 2;
+  const leX = (py: number) => rootLe + ((py - hw) / (semi - hw)) * (tipLe - rootLe);
+  // зализ: кромка плавно отходит от фюзеляжа
+  add(rootLe + L * 0.045, hw);
+  add(rootLe + L * 0.012, hw + L * 0.006);
+  add(leX(hw + L * 0.03), hw + L * 0.03);
+  const ey = S * (spec.wide ? 0.165 : 0.16);           // ось двигателя
+  const er = L * (spec.wide ? 0.023 : 0.027) * Math.min(1.1, Math.sqrt(spec.engineSize));
+  const eLen = L * (spec.wide ? 0.05 : 0.062);         // на сколько гондола выходит вперёд кромки
+  const eBase = leX(ey);
+  add(leX(ey - er * 0.8), ey - er * 0.8);
+  // гондола: цилиндр со скруглённым воздухозаборником
+  for (let i = 0; i <= 8; i++) {
+    const a = -Math.PI / 2 + (i / 8) * Math.PI;
+    add(eBase + eLen - er * 0.55 + Math.cos(a) * er * 0.55, ey + Math.sin(a) * er);
+  }
+  add(leX(ey + er * 0.8), ey + er * 0.8);
+
+  // законцовка и задняя кромка: излом на трети размаха
+  const tipChord = L * 0.03;
+  const tipX = tipLe - tipChord;
+  add(tipLe, semi);
+  add(tipX, semi);
+  const rootChord = L * 0.19;
+  const kinkY = hw + (semi - hw) * 0.33;
+  add(leX(kinkY) - L * 0.085, kinkY);
+  add(rootLe - rootChord + L * 0.012, hw + L * 0.012);
+  add(rootLe - rootChord - L * 0.012, hw);
+
+  // фюзеляж сужается к хвосту, стабилизатор
+  const coneStart = tail + L * 0.31;
+  add(coneStart, hw * 0.97);
+  const stabRootLe = tail + L * 0.175, stabRootTe = tail + L * 0.055;
+  const coneY = (px: number) => {
+    const t = Math.max(0, Math.min(1, (coneStart - px) / (coneStart - tail)));
+    return hw * (1 - t * t * 0.86);
+  };
+  add(stabRootLe, coneY(stabRootLe));
+  const stabSemi = S * 0.17;
+  add(stabRootLe - L * 0.1, stabSemi);
+  add(stabRootLe - L * 0.135, stabSemi);
+  add(stabRootTe, coneY(stabRootTe));
+  add(tail, hw * 0.14);
+
+  const path = new Path2D();
+  path.moveTo(nose, 0);
+  for (const p of half) path.lineTo(p.x, p.y);
+  for (let i = half.length - 1; i >= 0; i--) path.lineTo(half[i].x, -half[i].y);
+  path.closePath();
+  const out = { path, wf, tipX };
+  silhouettes.set(key, out);
+  return out;
+}
+
+/**
  * Рисует самолёт сверху: нос смотрит вдоль heading (радианы, 0 — вправо).
  * (x, y) — центр фюзеляжа, scale — высота полёта (1 — на земле).
  */
-export function drawAircraft(ctx: CanvasRenderingContext2D, spec: AircraftSpec, x: number, y: number, heading: number, scale: number, style: AircraftStyle): void {
-  const L = spec.length, S = spec.span, wf = L * (spec.wide ? 0.125 : 0.105);
+export function drawAircraft(ctx: CanvasRenderingContext2D, spec: AircraftSpec, x: number, y: number, heading: number, scale: number, style: AircraftStyle) {
+  const L = spec.length, S = spec.span;
+  const { path, wf, tipX } = silhouetteOf(spec);
   const nose = L / 2, tail = -L / 2;
-  const livery = style.livery ?? '#1e3a8a';
   const u = style.lineScale ?? 1;
-  const plain = !!style.plain;
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(heading);
@@ -82,106 +161,29 @@ export function drawAircraft(ctx: CanvasRenderingContext2D, spec: AircraftSpec, 
   ctx.globalAlpha = style.alpha ?? 1;
   if (style.glow) { ctx.shadowColor = style.glow; ctx.shadowBlur = 9; }
   ctx.lineJoin = 'round';
-  ctx.lineWidth = 0.8 * u;
+  ctx.lineWidth = 0.6 * u;
   ctx.strokeStyle = style.stroke;
-
-  const rootLe = nose - L * spec.wingRoot * 0.62;
-  const rootTe = rootLe - L * 0.17;
-  const tipLe = rootLe - L * spec.sweep - L * 0.06;
-  const tipTe = tipLe - L * 0.085;
-
-  // крылья: заливка и линии закрылков / элеронов
-  const wing = (sign: 1 | -1) => {
-    ctx.fillStyle = style.fill;
-    ctx.beginPath();
-    ctx.moveTo(rootLe, sign * wf * 0.4);
-    ctx.lineTo(tipLe, sign * S / 2);
-    ctx.lineTo(tipTe, sign * S / 2);
-    ctx.lineTo(rootTe, sign * wf * 0.4);
-    ctx.closePath();
-    ctx.fill(); ctx.stroke();
-    if (plain) return;
-    ctx.save(); ctx.shadowBlur = 0; ctx.strokeStyle = style.stroke; ctx.globalAlpha *= 0.55; ctx.lineWidth = 0.5 * u;
-    ctx.beginPath();
-    ctx.moveTo(rootTe + (rootLe - rootTe) * 0.45, sign * wf * 0.45);
-    ctx.lineTo(tipTe + (tipLe - tipTe) * 0.45, sign * S * 0.47);
-    ctx.stroke();
-    ctx.restore();
-    if (spec.winglets) {                                     // винглет: небольшой загиб на конце
-      ctx.fillStyle = livery;
-      ctx.beginPath();
-      ctx.moveTo(tipLe, sign * S / 2);
-      ctx.lineTo(tipLe - L * 0.045, sign * (S / 2 + L * 0.03));
-      ctx.lineTo(tipTe - L * 0.01, sign * S / 2);
-      ctx.closePath();
-      ctx.fill();
-    }
-  };
-  const tailplane = (sign: 1 | -1) => {
-    const le = tail + L * 0.13, te = tail + L * 0.04;
-    ctx.fillStyle = style.fill;
-    ctx.beginPath();
-    ctx.moveTo(le, sign * wf * 0.3);
-    ctx.lineTo(te - L * 0.03, sign * S * 0.2);
-    ctx.lineTo(te - L * 0.08, sign * S * 0.2);
-    ctx.lineTo(te, sign * wf * 0.3);
-    ctx.closePath();
-    ctx.fill(); ctx.stroke();
-  };
-  wing(1); wing(-1); tailplane(1); tailplane(-1);
-
-  // двигатели: гондола, тёмный воздухозаборник и пилон
-  const engine = (sign: 1 | -1) => {
-    const ex = rootLe - L * 0.03, ey = sign * S * (spec.wide ? 0.19 : 0.21), rx = L * 0.075 * spec.engineSize, ry = wf * 0.5 * spec.engineSize;
-    ctx.strokeStyle = style.stroke; ctx.fillStyle = style.fill;
-    ctx.beginPath(); ctx.moveTo(ex - rx * 0.3, ey - sign * ry * 0.4); ctx.lineTo(ex - rx * 0.3, sign * wf * 0.45); ctx.stroke();
-    ctx.beginPath(); ctx.ellipse(ex, ey, rx, ry, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    if (plain) return;
-    ctx.save(); ctx.shadowBlur = 0;
-    ctx.fillStyle = livery;
-    ctx.beginPath(); ctx.ellipse(ex + rx * 0.62, ey, rx * 0.32, ry * 0.72, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.restore();
-  };
-  engine(1); engine(-1);
-
-  // фюзеляж: заострённый нос, конус к хвосту, светлый верх со смещённым бликом
-  ctx.shadowBlur = style.glow ? 9 : 0;
-  const body = new Path2D();
-  body.moveTo(nose, 0);
-  body.quadraticCurveTo(nose - L * 0.055, wf * 0.5, nose - L * 0.17, wf * 0.5);
-  body.lineTo(tail + L * 0.23, wf * 0.46);
-  body.quadraticCurveTo(tail + L * 0.06, wf * 0.3, tail, wf * 0.07);
-  body.lineTo(tail, -wf * 0.07);
-  body.quadraticCurveTo(tail + L * 0.06, -wf * 0.3, tail + L * 0.23, -wf * 0.46);
-  body.lineTo(nose - L * 0.17, -wf * 0.5);
-  body.quadraticCurveTo(nose - L * 0.055, -wf * 0.5, nose, 0);
-  body.closePath();
-  if (plain) {
-    ctx.fillStyle = style.fill;
-    ctx.fill(body); ctx.stroke(body);
-    ctx.restore();
-    return;
-  }
-  const g = ctx.createLinearGradient(0, -wf / 2, 0, wf / 2);
-  g.addColorStop(0, style.stroke); g.addColorStop(0.3, style.fill); g.addColorStop(0.62, style.fill); g.addColorStop(1, style.stroke);
-  ctx.fillStyle = g;
-  ctx.fill(body); ctx.stroke(body);
+  ctx.fillStyle = style.fill;
+  // Один контур на весь борт: крыло, оперение и гондолы не разделены линиями
+  ctx.fill(path);
+  ctx.stroke(path);
   ctx.shadowBlur = 0;
+  if (style.plain) { ctx.restore(); return; }
 
-  // ливрея: хвостовой киль вдоль оси и красный кончик, окна кабины, линия иллюминаторов
-  ctx.strokeStyle = livery; ctx.lineWidth = Math.max(0.9 * u, wf * 0.14); ctx.lineCap = 'round';
-  ctx.beginPath(); ctx.moveTo(tail + L * 0.02, 0); ctx.lineTo(tail + L * 0.2, 0); ctx.stroke();
-  ctx.strokeStyle = '#d62839'; ctx.lineWidth = Math.max(0.9 * u, wf * 0.14);
-  ctx.beginPath(); ctx.moveTo(tail + L * 0.02, 0); ctx.lineTo(tail + L * 0.06, 0); ctx.stroke();
-  ctx.strokeStyle = style.stroke; ctx.globalAlpha *= 0.5; ctx.lineWidth = 0.45 * u; ctx.setLineDash([0.9 * u, 1.3 * u]);
-  for (const sg of [-1, 1]) { ctx.beginPath(); ctx.moveTo(nose - L * 0.2, sg * wf * 0.32); ctx.lineTo(tail + L * 0.26, sg * wf * 0.3); ctx.stroke(); }
-  ctx.setLineDash([]); ctx.globalAlpha = style.alpha ?? 1;
-  ctx.fillStyle = livery;
-  ctx.beginPath(); ctx.ellipse(nose - L * 0.075, 0, L * 0.024, wf * 0.24, 0, 0, Math.PI * 2); ctx.fill();
+  // ливрея: только киль вдоль оси и остекление кабины
+  ctx.fillStyle = style.livery ?? '#1e3a8a';
+  ctx.beginPath();
+  ctx.moveTo(tail + L * 0.17, 0);
+  ctx.lineTo(tail + L * 0.012, wf * 0.07);
+  ctx.lineTo(tail + L * 0.012, -wf * 0.07);
+  ctx.closePath();
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(nose - L * 0.062, 0, L * 0.012, wf * 0.27, 0, 0, Math.PI * 2);
+  ctx.fill();
 
   // бортовые огни: слева красный, справа зелёный, красный маяк мигает дважды за период, белые стробы
   if (style.lightsT !== undefined) {
-    const tipX = tipTe - L * 0.012;
     const dot = (px: number, py: number, color: string, r: number) => {
       // у борта в масштабе (u < 1) огни без ореола: размытие дорогое, а на мелком борте его не видно
       ctx.fillStyle = color; ctx.shadowColor = color; ctx.shadowBlur = u >= 1 ? 7 * u : 0;
