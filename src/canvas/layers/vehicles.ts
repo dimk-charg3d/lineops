@@ -1,6 +1,6 @@
 /**
- * Машины автопарков: каждая свободная видна у своего автопарка значком машины, вблизи — с позывным.
- * Взятая машина исчезает отсюда и едет вместе с сотрудником (drawWorker).
+ * Машины автопарка: при наведении на автопарк рядом с ним видна каждая свободная машина с позывным.
+ * Всё время их не рисуем: 38 значков закрывали карту. Весь транспорт смены — в панели «Смена».
  */
 import { rectOf } from '../../services/mapScene';
 import { buildVehicleRoster } from '../../services/vehicleRoster';
@@ -9,8 +9,6 @@ import { haloText } from '../primitives';
 import type { Worker } from '../../types';
 import type { Frame } from '../frame';
 
-/** С какого приближения читаются позывные */
-const LABELS_FROM_ZOOM = 1.5;
 const COLS = 5;
 const GSE_COLOR = '#2dd4bf';
 
@@ -26,31 +24,28 @@ function drawCar(ctx: CanvasRenderingContext2D, x: number, y: number, w: number,
   ctx.fillRect(x + w * 0.12, y - h * 0.32, w * 0.16, h * 0.64);
 }
 
-export function drawVehicles(f: Frame, workers: Worker[]) {
+export function drawVehicles(f: Frame, workers: Worker[], hoveredNodeId: string | null) {
   const { ctx, T, scene, zs } = f;
+  const fac = hoveredNodeId ? scene.facilities.find(x => x.id === hoveredNodeId && x.kind === 'PARKING') : undefined;
+  if (!fac) return;
   const free = buildVehicleRoster(getVehiclePool(), workers).filter(v => v.parkingId && !v.holderId);
-  if (free.length === 0) return;
   // Размер держит экранную величину: при приближении машины не растут вместе с картой
   const k = 1 / Math.max(0.5, zs);
-  const labels = zs >= LABELS_FROM_ZOOM;
   const w = 13 * k, h = 7 * k;
-  const stepX = (labels ? 36 : 16) * k, stepY = (labels ? 20 : 11) * k;
+  const stepX = 36 * k, stepY = 20 * k;
   ctx.save();
   ctx.font = `600 ${8.5 * k}px "Montserrat Alternates", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
-  for (const fac of scene.facilities) {
-    if (fac.kind !== 'PARKING') continue;
-    const here = free.filter(v => v.parkingId === fac.id);
-    const r = rectOf(fac);
-    const left = fac.x - ((Math.min(COLS, here.length) - 1) * stepX) / 2;
-    here.forEach((v, i) => {
-      const x = left + (i % COLS) * stepX;
-      const y = r.y + r.h + 8 * k + Math.floor(i / COLS) * stepY;
-      // Служебная машина светлая, спецтехника своего цвета: статусные цвета легенды здесь заняты
-      drawCar(ctx, x, y, w, h, v.kind ? GSE_COLOR : T.parkingText, T.bg);
-      if (labels) haloText(ctx, v.callsign, x, y + h * 0.75, T.parkingText, T.bg, 2.5 * k);
-    });
-  }
+  const here = free.filter(v => v.parkingId === fac.id);
+  const r = rectOf(fac);
+  const left = fac.x - ((Math.min(COLS, here.length) - 1) * stepX) / 2;
+  here.forEach((v, i) => {
+    const x = left + (i % COLS) * stepX;
+    const y = r.y + r.h + 8 * k + Math.floor(i / COLS) * stepY;
+    // Служебная машина светлая, спецтехника своего цвета: статусные цвета легенды здесь заняты
+    drawCar(ctx, x, y, w, h, v.kind ? GSE_COLOR : T.parkingText, T.bg);
+    haloText(ctx, v.callsign, x, y + h * 0.75, T.parkingText, T.bg, 2.5 * k);
+  });
   ctx.restore();
 }

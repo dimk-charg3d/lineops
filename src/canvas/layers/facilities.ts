@@ -29,7 +29,8 @@ export function drawFacilities(f: Frame, hoveredNodeId: string | null): Annotati
       ctx.fill();
       ctx.stroke();
       ctx.setLineDash([]);
-      const pool = parkingPool(f.id);
+      // Сколько машин — только при наведении: на общем виде подпись не нужна
+      const pool = hovered ? parkingPool(f.id) : null;
       ctx.font = '700 10px "Montserrat Alternates", sans-serif';
       const labelW = ctx.measureText(f.code).width;
       const inside = r.h >= 42 && r.w >= labelW + 14;
