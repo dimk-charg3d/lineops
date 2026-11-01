@@ -61,7 +61,9 @@ export function useRemoteShift(session: Session | null): RemoteShiftLink {
         if (m.t === 'room_closed') {
           setClosedReason(typeof m.reason === 'string' ? m.reason : 'closed');
         } else if (m.t === 'state' && m.state) {
-          setState(m.state as EngineState);
+          // История смены приходит не в каждом снимке (server/host.mjs): между ними — прежняя
+          const next = m.state as EngineState;
+          setState(prev => (next.allHistoricalTasks || !prev ? next : { ...next, allHistoricalTasks: prev.allHistoricalTasks, archivedTasks: prev.archivedTasks }));
           setRevision(typeof m.rev === 'number' ? m.rev : r => r + 1);
         } else if (m.t === 'toast' && typeof m.message === 'string') {
           setToast({ message: m.message, durationMs: typeof m.durationMs === 'number' ? m.durationMs : 4000, id: ++toastSeq.current });

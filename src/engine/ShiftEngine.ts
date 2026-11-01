@@ -87,6 +87,21 @@ export * from './types';
  */
 let activeEngine: ShiftEngine | null = null;
 
+/**
+ * История смены уходит клиентам в каждом снимке состояния (несколько раз в секунду),
+ * поэтому в ней только последние HISTORY_MAX вызовов и без маршрутов бригад: точки
+ * маршрута — почти весь вес вызова. Без этого смена за сутки модельного времени
+ * раздувала состояние до сотен мегабайт и сервер падал по памяти.
+ */
+const HISTORY_MAX = 1000;
+function compactHistory(list: OtoTask[] | undefined): OtoTask[] {
+  if (!list) return [];
+  const tail = list.length > HISTORY_MAX ? list.slice(-HISTORY_MAX) : list;
+  return tail.map(t => (t.crew.some(c => c.waypoints?.length)
+    ? { ...t, crew: t.crew.map(c => (c.waypoints?.length ? { ...c, waypoints: [] } : c)) }
+    : t));
+}
+
 
 export class ShiftEngine {
   // --- конфигурация полигона
@@ -362,8 +377,9 @@ export class ShiftEngine {
     e.dayPart = dayPartAt(e.shiftStartHour, s.simClockSec);
     e.workers = s.workers;
     e.tasks = s.tasks;
-    e.archivedTasks = s.archivedTasks;
-    e.allHistoricalTasks = s.allHistoricalTasks;
+    // старые снимки могли разрастись: история сжимается и при подъёме смены
+    e.archivedTasks = compactHistory(s.archivedTasks);
+    e.allHistoricalTasks = compactHistory(s.allHistoricalTasks);
     e.notifications = s.notifications;
     e.stats = s.dispatchStats;
     e.roi = s.roiMetrics;
@@ -380,6 +396,10 @@ export class ShiftEngine {
       ...(snap.modeSnapshots?.SVO ? [['SVO', snap.modeSnapshots.SVO]] : []),
       ...(snap.modeSnapshots?.CUSTOM ? [[airportKeyOf('CUSTOM', snap.customElements, snap.customConnections), snap.modeSnapshots.CUSTOM]] : [])
     ]);
+    for (const a of Object.values(e.airports)) {
+      a.archivedTasks = compactHistory(a.archivedTasks);
+      a.allHistoricalTasks = compactHistory(a.allHistoricalTasks);
+    }
     e.couriers = s.couriers ?? e.couriers;
     e.scenarios.scenarioSilent = new Set(snap.scenarioSilent ?? []);
     e.scenarios.demo = snap.demo ?? null;
@@ -626,8 +646,8 @@ export class ShiftEngine {
     if (saved) {
       this.workers = saved.workers;
       this.tasks = saved.tasks;
-      this.archivedTasks = saved.archivedTasks ?? [];
-      this.allHistoricalTasks = saved.allHistoricalTasks;
+      this.archivedTasks = compactHistory(saved.archivedTasks);
+      this.allHistoricalTasks = compactHistory(saved.allHistoricalTasks);
       this.stats = saved.stats;
       this.roi = saved.roiMetrics;
       this.simClockSec = saved.simClockSec;
@@ -1210,7 +1230,7 @@ export class ShiftEngine {
     });
     this.workers = this.workers.map(w => freed.get(w.id) || w);
 
-    // Журнал завершённых вызовов хранит все вызовы смены: без лимита, чтобы архив был полным
+    // Журнал вызовов смены: последние HISTORY_MAX (compactHistory)
     this.tasks = completedTasks;
     this.syncHistoricalTasks(this.tasks);
     this.drainQueue();
@@ -1573,7 +1593,7 @@ export class ShiftEngine {
     const map = new Map<string, OtoTask>();
     this.allHistoricalTasks.forEach(t => map.set(t.id, t));
     list.forEach(t => map.set(t.id, t));
-    this.allHistoricalTasks = Array.from(map.values());
+    this.allHistoricalTasks = compactHistory(Array.from(map.values()));
   }
 
   private archiveCurrentTasks() {
@@ -1582,7 +1602,7 @@ export class ShiftEngine {
     const aMap = new Map<string, OtoTask>();
     this.archivedTasks.forEach(t => aMap.set(t.id, t));
     this.tasks.forEach(t => aMap.set(t.id, t));
-    this.archivedTasks = Array.from(aMap.values());
+    this.archivedTasks = compactHistory(Array.from(aMap.values()));
     // Все сотрудники сразу свободны и готовы к вызовам нового сценария
     this.workers = this.workers.map(w => ({
       ...w,

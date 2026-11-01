@@ -38,6 +38,8 @@ services:
       LINEOPS_DATA_KEY: "${LINEOPS_DATA_KEY:-}"
       DATABASE_URL: "${DATABASE_URL:-${LINEOPS_DATABASE_URL:-}}"
       LINEOPS_LOG_LEVEL: "${LINEOPS_LOG_LEVEL:-info}"
+      # Куча V8 меньше предела контейнера: сборщик мусора срабатывает раньше, чем ядро убьёт процесс
+      NODE_OPTIONS: "--max-old-space-size=176"
     volumes:
       - lineops_data:/data
     # С профилем pg api ждёт базу; без профиля зависимость не требуется и ничего не меняется

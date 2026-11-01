@@ -95,6 +95,22 @@ describe('хост смены: ядро на сервере', () => {
     expect(eng.last('host')).toEqual({ t: 'host', online: true });
   });
 
+  it('история смены уходит диспетчерской при новом вызове и раз в 5 с, а не в каждом снимке', () => {
+    const { host, advance } = setup();
+    const desk = fake(ROLES.DISPATCHER, 'd');
+    host.addClient(desk);
+    host.onMessage(desk, { t: 'cmd', id: 1, cmd: { type: 'CREATE_CALL', task: call('T1') } });
+    const states = () => desk.got.filter(m => m.t === 'state');
+    expect(states().at(-1).state.allHistoricalTasks.map(t => t.id)).toContain('T1');   // новый вызов — сразу
+    const from = states().length;
+    advance(3000);
+    const quiet = states().slice(from);
+    expect(quiet.length).toBeGreaterThan(3);
+    expect(quiet.filter(m => m.state.allHistoricalTasks).length).toBeLessThanOrEqual(1);
+    advance(3000);
+    expect(states().slice(from).filter(m => m.state.allHistoricalTasks).length).toBeGreaterThanOrEqual(1);
+  });
+
   it('подключённый инженер отвечает сам: автоподтверждения нет, «Принял» проходит', () => {
     const { host, advance } = setup();
     const desk = fake(ROLES.DISPATCHER, 'd');
