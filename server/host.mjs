@@ -25,7 +25,8 @@ const isDesk = role => role === ROLES.DISPATCHER || role === ROLES.SHIFT_LEAD;
 /** Команды диспетчерской; начальнику смены дополнительно — LEAD_ONLY */
 const DESK_COMMANDS = new Set([
   'CREATE_CALL', 'CANCEL_CALL', 'PROMOTE_AOG', 'SET_PRIORITY', 'RESPOND', 'WITHDRAW', 'UPDATE_WORKER', 'MOVE_WORKER', 'ADD_WORKER', 'REMOVE_WORKER',
-  'RUN_SCENARIO', 'SET_WEATHER', 'SET_SPEED', 'SET_PAUSED', 'SET_MANUAL_ACK', 'SET_AIRFIELD', 'CONFIGURE_SHIFT', 'SET_REGULATION'
+  'RUN_SCENARIO', 'SET_WEATHER', 'SET_SPEED', 'SET_PAUSED', 'SET_MANUAL_ACK', 'SET_AIRFIELD', 'CONFIGURE_SHIFT', 'SET_REGULATION',
+  'PLACE_PHANTOM', 'REMOVE_PHANTOM'
 ]);
 /** Переопределение решения системы — только начальник смены (как core/roles) */
 const LEAD_ONLY = new Set(['MANUAL_ASSIGN', 'UNASSIGN']);
@@ -57,6 +58,7 @@ export const COMMAND_ERROR_TEXT = {
   bad_worker_update: 'Это поле сотрудника менять нельзя: диспетчерской доступны ФИО, должность, телефон, категория, база, транспорт и положение',
   bad_worker: 'Анкета сотрудника заполнена неверно: фамилия и имя буквами, категория B1, B2 или A, база, транспорт',
   unknown_worker: 'Такого сотрудника на смене нет',
+  bad_phantom: 'Борт вне стоянки: точка внутри аэродрома, код PH-… и тип ВС',
   bad_regulation: 'Параметры регламента: имя параметра и число, да/нет или вариант из списка',
   engine_error: 'Сервер не смог выполнить команду',
   rate_limited: 'Слишком много действий подряд, повторите через секунду'
@@ -459,6 +461,16 @@ export class ShiftHost {
           && ((typeof v === 'number' && Number.isFinite(v)) || typeof v === 'boolean' || (typeof v === 'string' && /^[A-Z_]{1,20}$/.test(v))));
         return ok ? null : 'bad_regulation';
       }
+      case 'PLACE_PHANTOM': {
+        // Борт вне стоянки: точка на поле (проценты карты), свой код и тип ВС
+        const ok = typeof cmd.id === 'string' && /^PH-[A-Z0-9]{2,16}$/.test(cmd.id)
+          && [cmd.x, cmd.y].every(v => Number.isFinite(v) && v >= 0 && v <= 100)
+          && typeof cmd.aircraftType === 'string' && cmd.aircraftType.length > 0 && cmd.aircraftType.length <= 60 && !/[<>]/.test(cmd.aircraftType);
+        if (!ok) return 'bad_phantom';
+        return state.phantoms.length >= 20 && !state.phantoms.some(p => p.id === cmd.id) ? 'bad_phantom' : null;
+      }
+      case 'REMOVE_PHANTOM':
+        return typeof cmd.id === 'string' && /^PH-[A-Z0-9]{2,16}$/.test(cmd.id) ? null : 'bad_phantom';
       case 'REMOVE_WORKER':
         if (typeof cmd.workerId !== 'string') return 'bad_command';
         return state.workers.some(w => w.id === cmd.workerId) ? null : 'unknown_worker';

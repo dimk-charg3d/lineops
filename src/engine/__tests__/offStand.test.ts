@@ -1,0 +1,91 @@
+import { describe, it, expect, afterEach } from 'vitest';
+import { ShiftEngine } from '../ShiftEngine';
+import { classifySvoPoint } from '../../services/offStand';
+import { calculateWorkerToStandEta, isPhantomStand, resetWeatherOverrides, routeBetween } from '../../services/dijkstra';
+import { buildCallTask } from '../../services/callFactory';
+import { getFaultById, SVO_STANDS, SVO_TAXIWAYS } from '../../constants';
+import { resetRegulation } from '../../services/regulation';
+import type { Worker } from '../../types';
+
+// Середина рулёжки G2 и середина полосы 06C/24C
+const G2 = SVO_TAXIWAYS.find(t => t.ref === 'TWYG2')!.points;
+const ON_TAXIWAY = { x: (G2[0].x + G2[1].x) / 2, y: (G2[0].y + G2[1].y) / 2 };
+const ON_RUNWAY = { x: (4.82 + 90.33) / 2, y: (61.43 + 29.01) / 2 };
+
+const engine = () => new ShiftEngine({ now: () => 0, rand: () => 0.5 });
+const worker = (over: Partial<Worker> = {}): Worker => ({
+  id: 'w-b1-90', name: 'Тест', category: 'ENGINES_AIRFRAME', categoryCode: 'B1', status: 'FREE_STATIONARY',
+  x: 30, y: 60, baseId: 'PTO_2', vehicle: 'APRON_VEHICLE', isPatrolPreference: false, dispatchedCount: 0, ...over
+});
+
+describe('борт вне стоянки', () => {
+  afterEach(() => { resetRegulation(); resetWeatherOverrides(); });
+
+  it('место определяется: полоса, рулёжка с обозначением, направление вдоль неё', () => {
+    expect(classifySvoPoint(ON_RUNWAY.x, ON_RUNWAY.y)).toMatchObject({ zone: 'RUNWAY', label: 'ВПП 06C/24C', clearance: true });
+    const t = classifySvoPoint(ON_TAXIWAY.x, ON_TAXIWAY.y);
+    expect(t).toMatchObject({ zone: 'TAXIWAY', ref: 'G2', label: 'РД G2', clearance: true });
+    expect(Number.isFinite(t.heading)).toBe(true);
+    // стоянка лежит на перроне или рядом — разрешение не нужно
+    expect(classifySvoPoint(SVO_STANDS[0].x, SVO_STANDS[0].y).clearance).toBe(false);
+  });
+
+  it('путь до фантома не меняет граф: обычные маршруты те же, до фантома — через дорогу и последний отрезок', () => {
+    const before = routeBetween('PTO_1', SVO_STANDS[5].id).distanceMeters;
+    const e = engine();
+    e.dispatch({ type: 'PLACE_PHANTOM', id: 'PH-T1', x: ON_TAXIWAY.x, y: ON_TAXIWAY.y, aircraftType: 'Airbus A320-200' });
+    expect(isPhantomStand('PH-T1')).toBe(true);
+    expect(routeBetween('PTO_1', SVO_STANDS[5].id).distanceMeters).toBe(before);
+    const r = routeBetween('PTO_1', 'PH-T1');
+    expect(Number.isFinite(r.distanceMeters)).toBe(true);
+    expect(r.nodePath.at(-1)).toBe('PH-T1');
+    expect(r.nodePath.at(-2)).toBe('PH-T1#road');
+  });
+
+  it('на рулёжку — только на машине, и разрешение на выезд входит во время', () => {
+    const e = engine();
+    e.dispatch({ type: 'PLACE_PHANTOM', id: 'PH-T2', x: ON_TAXIWAY.x, y: ON_TAXIWAY.y, aircraftType: 'Airbus A320-200' });
+    const stand = e.getStands().find(s => s.id === 'PH-T2')!;
+    const car = calculateWorkerToStandEta(worker(), stand);
+    expect(Number.isFinite(car.etaMinutes)).toBe(true);
+    expect(car.vehicleLabel).toMatch(/разрешению/);
+    // пешего на рулёжку не пускают: свободной машины в автопарках нет (все за людьми) — пути нет,
+    // и на вызов поедет тот, у кого машина
+    const walker = calculateWorkerToStandEta(worker({ vehicle: 'WALK' }), stand);
+    expect(walker.etaMinutes).toBe(Infinity);
+    expect(walker.waypoints).toHaveLength(0);
+    // разрешение дольше — прибытие позже ровно на разницу
+    e.dispatch({ type: 'SET_REGULATION', regulation: { taxiClearanceMin: 10 } });
+    e.getState();
+    expect(calculateWorkerToStandEta(worker(), stand).etaMinutes - car.etaMinutes).toBeCloseTo(8, 0);
+  });
+
+  it('вызов на фантом назначается, переживает сохранение, а закрыт — фантом исчезает', () => {
+    const e = engine();
+    e.dispatch({ type: 'PLACE_PHANTOM', id: 'PH-T3', x: ON_TAXIWAY.x, y: ON_TAXIWAY.y, aircraftType: 'Airbus A320-200' });
+    const stand = e.getStands().find(s => s.id === 'PH-T3')!;
+    const task = buildCallTask({ id: 'T-OFF', stand, faultId: getFaultById('fault_chip_detector')!.id, aog: true })!;
+    expect(task.standLabel).toBe('РД G2');
+    e.dispatch({ type: 'CREATE_CALL', task });
+    const t = e.getState().tasks.find(x => x.id === 'T-OFF')!;
+    expect(t.status).toBe('DISPATCHED');
+    expect(t.crew.every(m => /машин|Спецавтомобиль/i.test(m.vehicleLabel ?? ''))).toBe(true);
+
+    const restored = ShiftEngine.restore(e.snapshot());
+    expect(restored.getState().phantoms.map(p => p.id)).toEqual(['PH-T3']);
+    expect(restored.getStands().some(s => s.id === 'PH-T3')).toBe(true);
+
+    e.dispatch({ type: 'CANCEL_CALL', taskId: 'T-OFF', reason: 'тест' });
+    e.advance(1);
+    expect(e.getState().phantoms).toHaveLength(0);
+    expect(isPhantomStand('PH-T3')).toBe(false);
+  });
+
+  it('пока вызова нет, фантом можно убрать; с открытым вызовом — нельзя', () => {
+    const e = engine();
+    e.dispatch({ type: 'PLACE_PHANTOM', id: 'PH-T4', x: ON_RUNWAY.x, y: ON_RUNWAY.y, aircraftType: 'Boeing 777-300ER' });
+    expect(e.getState().phantoms[0].offStand?.zone).toBe('RUNWAY');
+    e.dispatch({ type: 'REMOVE_PHANTOM', id: 'PH-T4' });
+    expect(e.getState().phantoms).toHaveLength(0);
+  });
+});

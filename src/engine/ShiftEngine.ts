@@ -30,7 +30,7 @@ import {
   Worker, OtoTask, WorkerStatus, TaskPriority, TaskCrewMember, CategoryCode, DispatchStat, WeatherMode, DayPart,
   AirportElement, AirportConnection, AirfieldMode, Stand, Facility, CrewNotification, PartPlan, PriorityActor, PriorityChange
 } from '../types/index';
-import { SVO_STANDS, REAL_SVO_FACILITIES } from '../constants/index';
+import { SVO_STANDS, REAL_SVO_FACILITIES, SVO_RUNWAY_MID_Y } from '../constants/index';
 import {
   getSvoPatrolWaypoints,
   svoWaypointsFrom,
@@ -71,6 +71,8 @@ import { ScenarioDirector, ScenarioHost } from './scenarios';
 import { PartsDesk, PartsHost } from './partsDesk';
 import { getRegulation, activateRegulation, normalizeRegulation, describeRegulationChanges, Regulation } from '../services/regulation';
 import { airportKeyOf, rememberAirport } from './airports';
+import { classifySvoPoint, customPlace } from '../services/offStand';
+import { registerPhantom, unregisterPhantom } from '../services/dijkstra';
 import { applyRoster, buildHire, canRemove, NewWorkerInput, Roster, validateNewWorker } from './roster';
 export { NO_REPLY_TIMEOUT_SEC, AOG_REPLY_TIMEOUT_SEC };
 export * from './types';
@@ -120,6 +122,8 @@ export class ShiftEngine {
   private airports: Record<string, AirfieldSnapshot> = {};
   /** Какой аэропорт сейчас: 'SVO' или отпечаток схемы своего полигона */
   private airportKey = 'SVO';
+  /** Фантомные стоянки: борты, вставшие вне стоянки (services/offStand.ts) */
+  private phantoms: Stand[] = [];
   /** Накопленное реальное время для сверки уведомлений раз в 100 мс */
   private notifyAccumSec = 0;
   private couriers: Courier[] = [];
@@ -219,11 +223,13 @@ export class ShiftEngine {
       customElements: this.customElements,
       customConnections: this.customConnections,
       couriers: this.couriers,
-      regulation: this.regulation
+      regulation: this.regulation,
+      phantoms: this.phantoms
     };
   }
 
-  getStands(): Stand[] { return this.activeStands; }
+  /** Стоянки аэродрома и фантомные (борт вне стоянки): на любую из них можно создать вызов */
+  getStands(): Stand[] { return this.phantoms.length ? [...this.activeStands, ...this.phantoms] : this.activeStands; }
   getFacilities(): Facility[] { return this.activeFacilities; }
 
   dispatch(cmd: EngineCommand): void {
@@ -243,6 +249,8 @@ export class ShiftEngine {
       case 'ADD_WORKER': return this.addWorker(cmd.worker);
       case 'REMOVE_WORKER': return this.removeWorker(cmd.workerId);
       case 'SET_REGULATION': return this.setRegulation(cmd.regulation);
+      case 'PLACE_PHANTOM': return this.placePhantom(cmd.id, cmd.x, cmd.y, cmd.aircraftType);
+      case 'REMOVE_PHANTOM': return this.removePhantom(cmd.id);
       case 'RUN_SCENARIO': return this.scenarios.runScenario(cmd.scenarioId);
       case 'SET_WEATHER': return this.setWeather(cmd.mode, cmd.source);
       case 'SET_SPEED': this.simSpeed = Math.max(0, Math.min(100, cmd.speed)); return this.touch();
@@ -376,6 +384,12 @@ export class ShiftEngine {
     e.scenarios.scenarioSilent = new Set(snap.scenarioSilent ?? []);
     e.scenarios.demo = snap.demo ?? null;
     e.roster = snap.roster ?? { added: [], removed: [] };
+    // Фантомы снова встраиваются в расчёт пути (на Шереметьево)
+    e.phantoms = s.phantoms ?? [];
+    for (const p of e.phantoms) {
+      if (e.airfieldMode !== 'CUSTOM' && p.offStand) registerPhantom(p.id, p.x, p.y, p.offStand.zone);
+      e.standById.set(p.id, p);
+    }
     // Снимки до регламента у ядра: действуют значения по умолчанию сервера
     if (s.regulation) { e.regulation = normalizeRegulation(s.regulation); activateRegulation(e.regulation); }
     restoreWeatherSpeeds(snap.weatherSpeeds);
@@ -413,7 +427,52 @@ export class ShiftEngine {
       this.activeStands = SVO_STANDS;
       this.activeFacilities = REAL_SVO_FACILITIES;
     }
-    this.standById = new Map(this.activeStands.map(s => [s.id, s]));
+    this.standById = new Map([...this.activeStands, ...this.phantoms].map(s => [s.id, s]));
+  }
+
+  // ===========================================================================
+  // Борт вне стоянки: фантомные стоянки
+  // ===========================================================================
+
+  /**
+   * Фантом в точке поля: что за место (полоса, рулёжка, перрон), подпись и направление.
+   * На Шереметьево точка встраивается в расчёт пути (dijkstra.registerPhantom); свой
+   * полигон считает путь по координатам, ему регистрация не нужна.
+   */
+  private placePhantom(id: string, x: number, y: number, aircraftType: string) {
+    const place = this.isCustomMode ? customPlace() : classifySvoPoint(x, y);
+    const stand: Stand = {
+      id, label: place.label, x, y, aircraftType,
+      complex: y < SVO_RUNWAY_MID_Y ? 'NORTH' : 'SOUTH',
+      offStand: place
+    };
+    this.phantoms = [...this.phantoms.filter(p => p.id !== id), stand];
+    if (!this.isCustomMode) registerPhantom(id, x, y, place.zone);
+    this.standById.set(id, stand);
+    this.touch();
+  }
+
+  /** Убрать фантом: только если на нём нет открытого вызова */
+  private removePhantom(id: string) {
+    if (this.tasks.some(t => t.standId === id && t.status !== 'COMPLETED')) return;
+    this.phantoms = this.phantoms.filter(p => p.id !== id);
+    unregisterPhantom(id);
+    this.standById.delete(id);
+    this.touch();
+  }
+
+  /** Вызов на фантоме закрыт (завершён или отменён) — фантом исчезает вместе с ним */
+  private prunePhantoms() {
+    if (this.phantoms.length === 0) return;
+    const open = new Set(this.tasks.filter(t => t.status !== 'COMPLETED').map(t => t.standId));
+    const done = new Set([...this.archivedTasks, ...this.allHistoricalTasks].map(t => t.standId));
+    for (const p of this.phantoms) if (!open.has(p.id) && done.has(p.id)) this.removePhantom(p.id);
+  }
+
+  /** Сменился аэродром: фантомы прежнего к новому не относятся */
+  private clearPhantoms() {
+    for (const p of this.phantoms) unregisterPhantom(p.id);
+    this.phantoms = [];
   }
 
   private spawnShift(counts: ShiftCounts = this.shiftCounts): Worker[] {
@@ -542,6 +601,8 @@ export class ShiftEngine {
       return;
     }
 
+    // Фантомы (борт вне стоянки) относятся к покидаемому аэродрому
+    this.clearPhantoms();
     // 1. Смена покидаемого аэропорта — целиком
     this.airports = rememberAirport(this.airports, this.airportKey, {
       workers: [...this.workers],
@@ -905,6 +966,7 @@ export class ShiftEngine {
       this.moveWorkers(dtSec);
       this.parts.moveCouriers(dtSec);
       this.updateTasks(dtSec);
+      this.prunePhantoms();
       this.touch();
     }
     // Уведомления сверяются и на паузе: вызов, созданный на паузе, сразу
@@ -1177,7 +1239,8 @@ export class ShiftEngine {
 
     const check = this.tasks.find(t => t.id === newTask.id);
     if (check && check.status === 'DISPATCHED') {
-      this.toast(`Задача ${check.id} (${check.priority}) запущена! Инженеры выехали на стоянку ${check.standLabel}.`);
+      const where = this.standById.get(check.standId)?.offStand ? `к борту вне стоянки: ${check.standLabel}` : `на стоянку ${check.standLabel}`;
+      this.toast(`Задача ${check.id} (${check.priority}) запущена! Инженеры выехали ${where}.`);
     } else {
       this.toast(`Задача ${newTask.id} (${newTask.priority}) поставлена в Приоритетную Очередь (Ожидание кадров).`);
     }

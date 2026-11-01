@@ -21,6 +21,8 @@ const COMMAND_TEXT = {
   ADD_WORKER: c => `Принят на смену: ${[c.worker?.lastName, c.worker?.firstName, c.worker?.middleName].filter(Boolean).join(' ')} (${c.worker?.categoryCode ?? '?'}${c.worker?.position ? `, ${c.worker.position}` : ''})`,
   REMOVE_WORKER: c => `Снят со смены ${c.workerId}`,
   SET_REGULATION: c => `Регламент: ${Object.entries(c.regulation ?? {}).map(([k, v]) => `${k} = ${v}`).join(', ')}`,
+  PLACE_PHANTOM: c => `Борт вне стоянки: точка ${Math.round(c.x * 10) / 10}, ${Math.round(c.y * 10) / 10} (${c.aircraftType ?? '?'})`,
+  REMOVE_PHANTOM: c => `Убрана точка борта вне стоянки ${c.id}`,
   CONFIGURE_SHIFT: c => `Состав смены: B1 ${c.b1}, B2 ${c.b2}, A ${c.catA}, машин ${c.vehicles}`,
   RUN_SCENARIO: c => `Сценарий ${c.scenarioId}`,
   SET_WEATHER: c => `Погода: ${WEATHER_RU[c.mode] ?? c.mode}${c.source ? ` (${c.source})` : ''}`,

@@ -46,6 +46,14 @@ export interface Regulation extends DispatchTuning {
   vehicleBoardingMin: number;
   /** Получение детали на складе, мин */
   partPickupMin: number;
+  /** Борт вне стоянки: ожидание разрешения на выезд на рулёжку (диспетчер руления), мин */
+  taxiClearanceMin: number;
+  /** То же на полосу (диспетчер старта), мин */
+  runwayClearanceMin: number;
+  /** Скорость машины по лётному полю от служебной дороги до борта вне стоянки, км/ч */
+  airsideKmH: number;
+  /** Скорость буксировки борта тягачом, км/ч */
+  towKmH: number;
   /** Ремонт на борту идёт в столько раз быстрее справочной длительности */
   repairSpeedup: number;
   /** Часовая ставка с налогами и накладными, ₽/ч */
@@ -148,6 +156,14 @@ export const REGULATION_PARAMS: RegulationParam[] = [
     hint: 'Получить ключи и выехать из автопарка. Добавляется к пути через автопарк.' },
   { key: 'partPickupMin', group: 'MOVE', kind: 'number', min: 0, max: 10, step: 0.5, unit: 'мин', label: 'Получение детали на складе',
     hint: 'Добавляется к пути через склад, когда для ремонта нужна запчасть.' },
+  { key: 'taxiClearanceMin', group: 'MOVE', kind: 'number', min: 0, max: 15, step: 0.5, unit: 'мин', label: 'Борт на рулёжке: ждать разрешения',
+    hint: 'Выезд на рулёжку к борту вне стоянки — только по разрешению диспетчера руления. Это время входит в прибытие бригады.' },
+  { key: 'runwayClearanceMin', group: 'MOVE', kind: 'number', min: 0, max: 20, step: 0.5, unit: 'мин', label: 'Борт на полосе: ждать разрешения',
+    hint: 'Выезд на полосу — по разрешению диспетчера старта; полосу сначала освобождают от взлётов и посадок.' },
+  { key: 'airsideKmH', group: 'MOVE', kind: 'number', min: 5, max: 30, step: 1, unit: 'км/ч', label: 'Скорость по лётному полю',
+    hint: 'Последний отрезок от служебной дороги до борта вне стоянки: только на машине, медленнее, чем по дороге.' },
+  { key: 'towKmH', group: 'MOVE', kind: 'number', min: 2, max: 15, step: 1, unit: 'км/ч', label: 'Скорость буксировки',
+    hint: 'С какой скоростью тягач тащит борт с рулёжки на стоянку: по ней считается, что быстрее — чинить на месте или буксировать.' },
   { key: 'repairSpeedup', group: 'MOVE', kind: 'number', min: 1, max: 20, step: 1, unit: '×', label: 'Скорость ремонта в симуляции',
     hint: 'Работа на борту по справочнику идёт 10–30 минут. Здесь она сжимается, чтобы не ждать в демонстрации.' },
 
@@ -177,6 +193,10 @@ export const DEFAULT_REGULATION: Regulation = {
   vehicleKmH: 20,
   vehicleBoardingMin: 1,
   partPickupMin: 1,
+  taxiClearanceMin: 2,
+  runwayClearanceMin: 5,
+  airsideKmH: 15,
+  towKmH: 5,
   repairSpeedup: 4,
   rateB1Rub: 1100,
   rateB2Rub: 1100,

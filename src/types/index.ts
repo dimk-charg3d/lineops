@@ -147,6 +147,11 @@ export interface Stand {
   airline?: string;
   /** Статус стоянки: IDLE — свободна, HAS_TASK — назначена заявка на ТО */
   status?: 'IDLE' | 'HAS_TASK';
+  /**
+   * Фантомная стоянка: борт встал вне стоянки (полоса, рулёжка, перрон), см. services/offStand.ts.
+   * Точка встраивается в аэродром без изменения графа и исчезает, когда вызов на ней закрыт.
+   */
+  offStand?: { zone: 'RUNWAY' | 'TAXIWAY' | 'APRON' | 'FIELD'; ref?: string; label: string; heading: number; clearance: boolean };
 }
 
 /** Режим аэродрома: SVO (реальное Шереметьево) или CUSTOM (пользовательский полигон) */

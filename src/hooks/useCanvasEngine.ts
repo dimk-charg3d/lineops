@@ -22,7 +22,7 @@
 
 import { useRef, useEffect, useState, useCallback, useMemo } from 'react';
 import type { Courier } from '../services/partsLogistics';
-import { Worker, OtoTask, HoverTooltipData, ThemeMode, WeatherMode, DayPart, AirportElement, AirportConnection, AirfieldMode } from '../types/index';
+import { Worker, OtoTask, HoverTooltipData, ThemeMode, WeatherMode, DayPart, AirportElement, AirportConnection, AirfieldMode, Stand } from '../types/index';
 import { STATUS_COLORS } from '../constants/mapPalette';
 import { canMoveWorker } from '../utils/workerStatus';
 import type { StandCoverageResult } from '../services/coverage';
@@ -39,6 +39,7 @@ import { drawWorker, placeWorkers } from '../canvas/layers/workers';
 import { drawFacilities } from '../canvas/layers/facilities';
 import { drawAircraftLayer, drawTrafficLayer } from '../canvas/layers/aircraft';
 import { drawMarkedStands, drawSchematicStands, standStates } from '../canvas/layers/stands';
+import { drawPhantoms, phantomScene } from '../canvas/layers/phantoms';
 import { drawHeat, HeatImage } from '../canvas/layers/heat';
 import { drawCouriers } from '../canvas/layers/couriers';
 import { drawBaseLabels } from '../canvas/layers/labels';
@@ -79,6 +80,10 @@ interface UseCanvasEngineProps {
   onPickPoint?: (x: number, y: number) => void;
   /** Ширина плавающих панелей поверх карты слева и справа: карта вписывается в свободную область */
   viewInsets?: { left: number; right: number };
+  /** Фантомные стоянки: борты, вставшие вне стоянки (services/offStand.ts) */
+  phantoms?: Stand[];
+  /** Клик по пустому месту поля (проценты карты и точка экрана): предложение «борт вне стоянки» */
+  onFieldClick?: (x: number, y: number, screen: { x: number; y: number }) => void;
 }
 
 const FACILITY_SUBTITLE = { DUTY: 'Пункт дежурства ПТО', HANGAR: 'Ангарный комплекс', PARKING: 'Автопарк спецтехники' };
@@ -117,9 +122,16 @@ export function useCanvasEngine({
   onSelectWorker,
   onMoveWorker,
   onPickPoint,
-  viewInsets
+  viewInsets,
+  phantoms = [],
+  onFieldClick
 }: UseCanvasEngineProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  // Фантомы — через ref: кадр рисуется без пересоздания функции отрисовки
+  const phantomsRef = useRef<Stand[]>(phantoms);
+  phantomsRef.current = phantoms;
+  /** Где нажали мышь: клик после перетаскивания карты — не клик по полю */
+  const downAtRef = useRef<{ x: number; y: number } | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   const [zoomScale, setZoomScale] = useState<number>(1.0);
@@ -323,6 +335,8 @@ export function useCanvasEngine({
       drawTrafficLayer(f, 'ground', traffic);
       drawSchematicStands(f, { tasks, selectedStandId, hoveredNodeId, coverages, realNow });
     }
+    // Борты вне стоянки: пустые мигающие места поверх разметки
+    drawPhantoms(f, phantomsRef.current.map(p => phantomScene(p, pctToLogical)), { tasks, selectedStandId });
 
     // Самолёты в воздухе: поверх плашек
     drawTrafficLayer(f, 'air', traffic);
@@ -458,6 +472,7 @@ export function useCanvasEngine({
 
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
+    downAtRef.current = { x: e.clientX, y: e.clientY };
     if (trackedWorkerId && onStopTracking) onStopTracking();
     // Свободный сотрудник под курсором или на базе под курсором — тащим его, а не карту
     if (onMoveWorker && !onPickPoint && containerRef.current) {
@@ -633,10 +648,26 @@ export function useCanvasEngine({
       onSelectWorker?.(worker);
       return;
     }
+    // Фантом (борт вне стоянки) — раньше стоянок: он поверх разметки
+    const reach = Math.max(10, 16 / zoomScale);
+    const phantom = phantomsRef.current
+      .map(p => ({ p, at: pctToLogical(p.x, p.y) }))
+      .find(({ at }) => Math.hypot(lx - at.x, ly - at.y) <= reach);
+    if (phantom) {
+      onSelectStand(phantom.p.id);
+      return;
+    }
     const stand = standAt(lx, ly);
     if (stand) {
       onSelectStand(stand.id);
       onOpenStandContext?.(stand.id);
+      return;
+    }
+    // Пустое место поля, и карту не тянули: предложить «борт вне стоянки»
+    const down = downAtRef.current;
+    const panned = down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5;
+    if (onFieldClick && !panned && !facilityAt(lx, ly)) {
+      onFieldClick(Math.max(0, Math.min(100, (lx / FIELD_W) * 100)), Math.max(0, Math.min(100, (ly / FIELD_H) * 100)), { x: e.clientX, y: e.clientY });
     }
   };
 

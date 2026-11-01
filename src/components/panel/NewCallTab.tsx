@@ -29,11 +29,11 @@ export function renderNewCall(m: PanelModel) {
               <button
                 key={st.id}
                 onClick={() => onSelectStand(st.id)}
-                title={`${st.aircraftType}${busy ? ' · на стоянке уже есть вызов' : ''}`}
+                title={`${st.offStand ? `Борт вне стоянки: ${st.label} · ` : ''}${st.aircraftType}${busy ? ' · на стоянке уже есть вызов' : ''}`}
                 className={`ui-btn ui-btn-sm num relative ${st.id === currentStand.id ? 'ui-btn-active' : ''}`}
-                style={{ padding: '0 4px' }}
+                style={{ padding: '0 4px', ...(st.offStand ? { color: 'var(--danger)' } : {}) }}
               >
-                {st.label}
+                {st.offStand ? (st.offStand.ref ?? st.offStand.label) : st.label}
                 {busy && <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full" style={{ background: 'var(--warn)' }} />}
               </button>
             );

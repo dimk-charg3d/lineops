@@ -9,7 +9,7 @@
  */
 
 import React, { useState } from 'react';
-import { Worker, OtoTask, ThemeMode, WeatherMode, DayPart, AirportElement, AirportConnection, AirfieldMode } from '../types';
+import { Worker, OtoTask, ThemeMode, WeatherMode, DayPart, AirportElement, AirportConnection, AirfieldMode, Stand } from '../types';
 import { useCanvasEngine } from '../hooks';
 import type { Courier } from '../services/partsLogistics';
 import { STATUS_COLORS, STATUS_LEGEND } from '../constants/mapPalette';
@@ -55,6 +55,10 @@ interface CanvasMapProps {
   /** Подсказка поверх карты в режиме указания точки */
   pickHint?: string;
   onCancelPick?: () => void;
+  /** Фантомные стоянки: борты вне стоянки */
+  phantoms?: Stand[];
+  /** Клик по пустому месту поля: предложение «борт вне стоянки» */
+  onFieldClick?: (x: number, y: number, screen: { x: number; y: number }) => void;
 }
 
 /** Легенда покрытия по действующему нормативу: «на грани» — последние 3 минуты (как в services/coverage) */

@@ -9,11 +9,14 @@ import { formatSimClock } from '../../utils/time';
 import { ChevronDown, MessageSquare, X, AlertTriangle, UserMinus } from 'lucide-react';
 import { slaLimit, CANCEL_REASONS, PRIORITY_LABEL, PRIORITY_TAG, shortStand, shortAircraft, cleanLabel, fmtMin, VehicleIcon, UNASSIGN_REASONS } from './helpers';
 import { getRegulation } from '../../services/regulation';
+import { CLEARANCE_BY, clearanceMinutes } from '../../services/offStand';
 import type { PanelModel } from './model';
 
 export function renderTask(m: PanelModel, task: OtoTask) {
   const { onSelectStand, workers, simClockSec, onManualAssign, onCancelTask, onUnassign, onSetPriority, role, onOpenPhone, expandedTaskId, setExpandedTaskId, cancelAsk, setCancelAsk, manualWorkerByTask, setManualWorkerByTask, unassignTarget, setUnassignTarget, unassignReason, setUnassignReason, workerById, active, statByTask, notesByTask } = m;
   const isExpanded = expandedTaskId === task.id;
+  // Борт вне стоянки (фантом): где он и кто разрешает выезд к нему
+  const offStand = m.stands.find(st => st.id === task.standId)?.offStand;
   const isCompleted = task.status === 'COMPLETED';
   const stat = statByTask.get(task.id);
   const notes = (notesByTask.get(task.id) ?? []).filter(n => task.crew.some(m => m.workerId === n.workerId));
@@ -95,6 +98,12 @@ export function renderTask(m: PanelModel, task: OtoTask) {
         </div>
 
         <div className="mt-1.5 text-[13px] font-medium truncate">{task.defectLabel || task.categoryLabel}</div>
+
+        {offStand && (
+          <div className="mt-1 text-[12px] leading-snug" style={{ color: 'var(--danger)' }}>
+            Борт вне стоянки{offStand.clearance ? ` · выезд по разрешению ${CLEARANCE_BY[offStand.zone]}, в расчёте ~${String(clearanceMinutes(offStand.zone)).replace('.', ',')} мин` : ''}
+          </div>
+        )}
 
         {task.escalation && !isCompleted && (task.escalation.reason === 'SLA_BREACH' || task.status === 'QUEUED') && (
           <div className="mt-1.5 text-[12px] font-medium" style={{ color: 'var(--danger)' }} title={task.escalation.message}>
