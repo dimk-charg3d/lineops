@@ -1,7 +1,7 @@
 /** Типы ядра смены: команды, события, состояние для интерфейса, снимок для сохранения, параметры */
 import {
   Worker, OtoTask, TaskPriority, DispatchStat, WeatherMode, DayPart,
-  AirportElement, AirportConnection, AirfieldMode, CrewNotification, PartPlan, PriorityActor, Stand
+  AirportElement, AirportConnection, AirfieldMode, CategoryCode, CrewNotification, PartPlan, PriorityActor, Stand
 } from '../types/index';
 import type { getWeatherSpeeds } from '../services/dijkstra';
 import type { VehicleParking } from '../services/vehiclePool';
@@ -28,7 +28,7 @@ export type EngineCommand =
   /** Инженер уже подтвердил вызов, но не может продолжить: его место занимает ближайший подходящий */
   | { type: 'WITHDRAW'; notificationId: string; reason?: string }
   | { type: 'UNASSIGN'; taskId: string; workerId: string; reason: string }
-  | { type: 'MANUAL_ASSIGN'; taskId: string; workerId: string }
+  | { type: 'MANUAL_ASSIGN'; taskId: string; workerId: string; reason?: string }
   | { type: 'UPDATE_WORKER'; workerId: string; updates: Partial<Worker> }
   /** Диспетчер перетащил свободного сотрудника: он идёт оттуда на базу, оставаясь доступным для вызовов */
   | { type: 'MOVE_WORKER'; workerId: string; x: number; y: number }
@@ -181,3 +181,12 @@ export const SCENARIO_NAMES: Record<string, string> = {
   aogDefect: 'AOG-дефект',
   reset: 'Базовый режим'
 };
+
+/** Кандидат на вызов в форме диспетчера: кто свободен, с допуском, и за сколько доберётся */
+export interface DispatchCandidate {
+  workerId: string;
+  workerName: string;
+  categoryCode: CategoryCode;
+  etaMinutes: number;
+  vehicleLabel: string;
+}

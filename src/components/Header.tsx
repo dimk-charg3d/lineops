@@ -361,7 +361,7 @@ export const Header: React.FC<HeaderProps> = ({
           >
             <Menu className="w-4 h-4" />
             <span>Ещё</span>
-            {role !== 'DISPATCHER' && <span className="ui-tag">{ROLE_LABEL[role]}</span>}
+            {role !== 'DISPATCHER' && <span className="hidden min-[1720px]:block"><span className="ui-tag">{ROLE_LABEL[role]}</span></span>}
           </button>
           {isMoreOpen && (
             <div className="ui-panel absolute top-full right-0 mt-2 w-[300px] p-1.5 z-50">

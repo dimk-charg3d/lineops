@@ -404,6 +404,8 @@ export class ShiftHost {
 
     if (!isDesk(client.role)) return 'forbidden';
     if (LEAD_ONLY.has(cmd.type)) return client.role === ROLES.SHIFT_LEAD ? this.#validate(cmd, state) : 'shift_lead_only';
+    // Выбрать человека вместо предложения системы вправе только начальник смены
+    if (cmd.type === 'CREATE_CALL' && cmd.task?.pinnedWorkerId !== undefined && client.role !== ROLES.SHIFT_LEAD) return 'shift_lead_only';
     if (!DESK_COMMANDS.has(cmd.type)) return 'unknown_command';
     return this.#validate(cmd, state);
   }

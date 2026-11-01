@@ -13,7 +13,7 @@ import { CLEARANCE_BY, clearanceMinutes } from '../../services/offStand';
 import type { PanelModel } from './model';
 
 export function renderTask(m: PanelModel, task: OtoTask) {
-  const { onSelectStand, workers, simClockSec, onManualAssign, onCancelTask, onUnassign, onSetPriority, role, onOpenPhone, expandedTaskId, setExpandedTaskId, cancelAsk, setCancelAsk, manualWorkerByTask, setManualWorkerByTask, unassignTarget, setUnassignTarget, unassignReason, setUnassignReason, workerById, active, statByTask, notesByTask } = m;
+  const { manualReasonByTask, setManualReasonByTask, onSelectStand, workers, simClockSec, onManualAssign, onCancelTask, onUnassign, onSetPriority, role, onOpenPhone, expandedTaskId, setExpandedTaskId, cancelAsk, setCancelAsk, manualWorkerByTask, setManualWorkerByTask, unassignTarget, setUnassignTarget, unassignReason, setUnassignReason, workerById, active, statByTask, notesByTask } = m;
   const isExpanded = expandedTaskId === task.id;
   // Борт вне стоянки (фантом): где он и кто разрешает выезд к нему
   const offStand = m.stands.find(st => st.id === task.standId)?.offStand;
@@ -265,8 +265,15 @@ export function renderTask(m: PanelModel, task: OtoTask) {
             </div>
           )}
 
+          {task.overrideReason && (
+            <div className="text-[12px] leading-relaxed" style={{ color: 'var(--text-2)' }}>
+              <div className="ui-label mb-1">Назначен вручную</div>
+              {task.overrideReason}
+            </div>
+          )}
+
           {/* Обоснование назначения */}
-          {task.crew.length > 0 && (
+          {task.crew.length > 0 && !task.overrideReason && (
             <div className="text-[12px] leading-relaxed" style={{ color: 'var(--text-2)' }}>
               <div className="ui-label mb-1">Почему они</div>
               {stat && stat.candidateCount != null && stat.fastestAvailableEta != null ? (
@@ -300,10 +307,11 @@ export function renderTask(m: PanelModel, task: OtoTask) {
                   <option value="">Выбрать специалиста</option>
                   {manualCandidates.map(w => <option key={w.id} value={w.id}>{w.name} · {w.categoryCode}</option>)}
                 </select>
-                <button className="ui-btn" disabled={!manualWorkerByTask[task.id]} onClick={() => onManualAssign(task.id, manualWorkerByTask[task.id])}>
+                <button className="ui-btn" disabled={!manualWorkerByTask[task.id] || (manualReasonByTask[task.id] ?? '').trim().length < 3} onClick={() => onManualAssign(task.id, manualWorkerByTask[task.id], manualReasonByTask[task.id].trim())}>
                   Назначить
                 </button>
               </div>
+              <input className="ui-input mt-1.5 w-full" value={manualReasonByTask[task.id] ?? ''} maxLength={200} onChange={e => setManualReasonByTask(prev => ({ ...prev, [task.id]: e.target.value }))} placeholder="Причина (в журнал)" aria-label="Причина ручного назначения" />
             </div>
           )}
 

@@ -810,6 +810,8 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
   // threshold tightens so any real improvement is grabbed.
   const { reassignGainMin: REASSIGN_GAIN_MIN, reassignGainTightMin: REASSIGN_GAIN_MIN_TIGHT } = getTuning();
   for (const task of getTuning().reassign ? tasks : []) {
+    // Человека выбрал начальник смены с причиной: система его не подменяет
+    if (task.overrideReason) continue;
     if (task.status !== 'DISPATCHED') continue;
     if (dispatchedTasks[task.id]) continue; // just assigned this pass
     if (task.crew.length === 0) continue;
@@ -975,6 +977,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       if (lowTask.status !== 'WORKING') continue;
       if (lowTask.priority === 'AOG') continue;
       if (lowTask.crew.length !== 1) continue; // multi-engineer crews are not yanked
+      if (lowTask.overrideReason) continue;
       if (priorityScore(lowTask) > PREEMPT_LOW_MAX) continue;
       // Don't yank someone who is almost done with maintenance (wasteful)
       const progress = (lowTask.elapsedWorkSec || 0) / (lowTask.targetWorkSec || 120);
@@ -1164,9 +1167,23 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
         missing.push(msg);
       }
     }
-    waitingReasons[q.id] = missing.length > 0
+    // Прогноз: кто с допуском освободится раньше всех и когда он будет у борта
+    let forecast = '';
+    let soonest = Infinity;
+    for (const w of workerById.values()) {
+      if (w.status !== 'WORKING_ON_SITE' || !canServe(w, q.categoryCode, stand.aircraftType)) continue;
+      const active = tasks.find(t => t.id === w.currentTaskId && t.status === 'WORKING');
+      if (!active) continue;
+      const left = Math.max(0, ((active.targetWorkSec || 120) - (active.elapsedWorkSec || 0)) / 60);
+      const arrive = left + fastCalculateEta(w, stand, q.requiredVehicle).etaMinutes;
+      if (arrive < soonest) {
+        soonest = arrive;
+        forecast = ` Прогноз: ${w.name} освободится через ${Math.ceil(left)} мин, у борта через ≈${Math.ceil(arrive)} мин.`;
+      }
+    }
+    waitingReasons[q.id] = (missing.length > 0
       ? `Ждём бригаду: ${missing.join('; ')}.`
-      : 'Ожидание: все свободные специалисты нужных категорий уже задействованы на других вызовах.';
+      : 'Ожидание: все свободные специалисты нужных категорий уже задействованы на других вызовах.') + forecast;
   }
 
   // ---- Step 7: аудит одиночных назначений ----
