@@ -21,6 +21,8 @@ import { noopMetrics } from './metrics.mjs';
 export const ROLES = { DISPATCHER: 'DISPATCHER', SHIFT_LEAD: 'SHIFT_LEAD', ENGINEER: 'ENGINEER' };
 
 const isDesk = role => role === ROLES.DISPATCHER || role === ROLES.SHIFT_LEAD;
+/** Как часто история смены уходит диспетчерским, даже если число вызовов в ней не менялось */
+const HISTORY_EVERY_MS = 5000;
 
 /** Команды диспетчерской; начальнику смены дополнительно — LEAD_ONLY */
 const DESK_COMMANDS = new Set([
@@ -128,6 +130,8 @@ export class ShiftHost {
     this.lastPublish = 0;
     this.lastSnapshot = now();
     this.publishedVersion = -1;
+    this.historySig = '';
+    this.historyAt = 0;
     this.revision = 0;
 
     const saved = store.latestSnapshot();
@@ -196,8 +200,17 @@ export class ShiftHost {
     this.publishedVersion = this.engine.version;
     this.revision++;
     const state = this.engine.getState();
+    // История смены — самая тяжёлая часть снимка: шлём её, когда вызов в ней появился,
+    // закрылся или отменён, и не реже раза в HISTORY_EVERY_MS; в остальных снимках её нет,
+    // клиент держит прежнюю
+    let closed = 0;
+    for (const t of state.allHistoricalTasks ?? []) if (t.status === 'COMPLETED' || t.cancelledAtSimSec != null) closed++;
+    const sig = `${state.allHistoricalTasks?.length ?? 0}:${closed}`;
+    const withHistory = sig !== this.historySig || this.lastPublish - this.historyAt >= HISTORY_EVERY_MS;
+    if (withHistory) { this.historySig = sig; this.historyAt = this.lastPublish; }
+    const deskState = withHistory ? state : { ...state, allHistoricalTasks: undefined, archivedTasks: undefined };
     for (const c of this.clients) {
-      if (isDesk(c.role)) c.send({ t: 'state', rev: this.revision, state });
+      if (isDesk(c.role)) c.send({ t: 'state', rev: this.revision, state: deskState });
       else if (c.role === ROLES.ENGINEER) c.send(this.#engineerView(c.workerId, state));
     }
   }
