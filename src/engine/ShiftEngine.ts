@@ -88,20 +88,27 @@ export * from './types';
 let activeEngine: ShiftEngine | null = null;
 
 /**
- * История смены уходит клиентам в каждом снимке состояния (несколько раз в секунду),
- * поэтому в ней только последние HISTORY_MAX вызовов и без маршрутов бригад: точки
- * маршрута — почти весь вес вызова. Без этого смена за сутки модельного времени
- * раздувала состояние до сотен мегабайт и сервер падал по памяти.
+ * Состояние смены уходит клиентам несколько раз в секунду и каждые 10 с пишется снимком,
+ * поэтому закрытые вызовы в нём не копятся: длинная смена иначе выбирает память сервера.
+ * В работе остаются открытые и последние COMPLETED_KEEP закрытых, в истории — последние
+ * HISTORY_MAX; маршруты бригад закрытых вызовов не нужны никому и не хранятся.
  */
+const COMPLETED_KEEP = 100;
 const HISTORY_MAX = 1000;
+const withoutRoutes = (t: OtoTask): OtoTask => (t.crew.some(c => c.waypoints?.length)
+  ? { ...t, crew: t.crew.map(c => (c.waypoints?.length ? { ...c, waypoints: [] } : c)) }
+  : t);
 function compactHistory(list: OtoTask[] | undefined): OtoTask[] {
   if (!list) return [];
-  const tail = list.length > HISTORY_MAX ? list.slice(-HISTORY_MAX) : list;
-  return tail.map(t => (t.crew.some(c => c.waypoints?.length)
-    ? { ...t, crew: t.crew.map(c => (c.waypoints?.length ? { ...c, waypoints: [] } : c)) }
-    : t));
+  return (list.length > HISTORY_MAX ? list.slice(-HISTORY_MAX) : list).map(withoutRoutes);
 }
-
+function trimCompleted(list: OtoTask[]): OtoTask[] {
+  const done = list.filter(t => t.status === 'COMPLETED');
+  const latest = done.length > COMPLETED_KEEP
+    ? new Set(done.sort((a, b) => (b.completedAtSimSec ?? 0) - (a.completedAtSimSec ?? 0)).slice(0, COMPLETED_KEEP).map(t => t.id))
+    : null;
+  return list.filter(t => t.status !== 'COMPLETED' || !latest || latest.has(t.id)).map(t => (t.status === 'COMPLETED' ? withoutRoutes(t) : t));
+}
 
 export class ShiftEngine {
   // --- конфигурация полигона
@@ -376,8 +383,8 @@ export class ShiftEngine {
     e.shiftStartHour = legacyNight ? shiftStartFor(23, s.simClockSec) : (s.shiftStartHour ?? DEFAULT_SHIFT_START_HOUR);
     e.dayPart = dayPartAt(e.shiftStartHour, s.simClockSec);
     e.workers = s.workers;
-    e.tasks = s.tasks;
-    // старые снимки могли разрастись: история сжимается и при подъёме смены
+    // старые снимки могли разрастись: при подъёме смены они ужимаются
+    e.tasks = trimCompleted(s.tasks);
     e.archivedTasks = compactHistory(s.archivedTasks);
     e.allHistoricalTasks = compactHistory(s.allHistoricalTasks);
     e.notifications = s.notifications;
@@ -386,7 +393,7 @@ export class ShiftEngine {
     e.scenarioName = s.activeScenarioName;
     e.scenarios.stressActive = s.isStressTestActive;
     e.manualAck = new Set(s.manualAckWorkerIds);
-    e.lastSeenTasks = snap.lastSeenTasks;
+    e.lastSeenTasks = trimCompleted(snap.lastSeenTasks);
     e.scenarios.lastStressSpawnSimSec = snap.lastStressSpawnSimSec;
     e.standCooldowns = new Map(snap.standCooldowns);
     e.scenarios.deficitActive = snap.deficitActive;
@@ -397,6 +404,7 @@ export class ShiftEngine {
       ...(snap.modeSnapshots?.CUSTOM ? [[airportKeyOf('CUSTOM', snap.customElements, snap.customConnections), snap.modeSnapshots.CUSTOM]] : [])
     ]);
     for (const a of Object.values(e.airports)) {
+      a.tasks = trimCompleted(a.tasks);
       a.archivedTasks = compactHistory(a.archivedTasks);
       a.allHistoricalTasks = compactHistory(a.allHistoricalTasks);
     }
@@ -1230,9 +1238,9 @@ export class ShiftEngine {
     });
     this.workers = this.workers.map(w => freed.get(w.id) || w);
 
-    // Журнал вызовов смены: последние HISTORY_MAX (compactHistory)
-    this.tasks = completedTasks;
-    this.syncHistoricalTasks(this.tasks);
+    // Сначала в историю, потом из работы: закрытые вызовы, вышедшие за предел, остаются в истории
+    this.syncHistoricalTasks(completedTasks);
+    this.tasks = trimCompleted(completedTasks);
     this.drainQueue();
   }
 

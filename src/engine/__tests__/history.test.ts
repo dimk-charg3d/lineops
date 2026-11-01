@@ -16,12 +16,30 @@ describe('история смены не разрастается', () => {
     const snap = new ShiftEngine({ now: () => 0, rand: () => 0.5 }).snapshot();
     snap.state.allHistoricalTasks = bloated(3000);
     snap.state.archivedTasks = bloated(3000);
+    snap.state.tasks = bloated(3000);
+    snap.lastSeenTasks = snap.state.tasks;
     const before = JSON.stringify(snap).length;
     const e = ShiftEngine.restore(snap, { now: () => 0, rand: () => 0.5 });
     const s = e.getState();
     expect(s.allHistoricalTasks).toHaveLength(1000);
     expect(s.allHistoricalTasks[999].id).toBe('T-2999');            // свежие остаются
     expect(s.allHistoricalTasks.every(t => t.crew.every(c => c.waypoints.length === 0))).toBe(true);
+    expect(s.tasks).toHaveLength(100);                               // в работе — только последние закрытые
+    expect(s.tasks.every(t => t.crew.every(c => c.waypoints.length === 0))).toBe(true);
     expect(JSON.stringify(e.snapshot()).length).toBeLessThan(before / 10);
+  });
+
+  it('идущая смена: закрытые вызовы не копятся в работе, история их хранит', () => {
+    let clock = 0;
+    const e = new ShiftEngine({ now: () => clock, rand: () => 0.5, simSpeed: 5 });
+    const snap = e.snapshot();
+    const closed = bloated(150).map((t, i) => ({ ...t, completedAtSimSec: i }));
+    snap.state.tasks = closed;
+    snap.state.allHistoricalTasks = closed;
+    const r = ShiftEngine.restore(snap, { now: () => clock, rand: () => 0.5 });
+    expect(r.getState().tasks).toHaveLength(100);
+    expect(r.getState().tasks.map(t => t.id)).toContain('T-149');   // оставлены самые свежие
+    expect(r.getState().tasks.map(t => t.id)).not.toContain('T-0');
+    expect(r.getState().allHistoricalTasks).toHaveLength(150);       // а в истории — все
   });
 });
