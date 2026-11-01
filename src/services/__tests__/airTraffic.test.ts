@@ -127,7 +127,8 @@ describe('поток рейсов на карте Шереметьево', () =>
       const spec = aircraftSpec(st.aircraftType, SVO_UNITS_PER_M);
       const tip = st.lead && st.lead.length ? st.lead[st.lead.length - 1] : { x: st.x, y: st.y };
       const park = { x: tip.x - Math.cos(st.heading) * spec.length * 0.5, y: tip.y - Math.sin(st.heading) * spec.length * 0.5 };
-      return { id, type: st.aircraftType, plan: buildFlightPlan({ roads: scene.roads, runways: scene.runways }, { x: st.x, y: st.y }, park, st.heading), park, heading: st.heading };
+      const leads = scene.stands.filter(x => x.lead && x.lead.length >= 2).map(x => x.lead!);
+      return { id, type: st.aircraftType, plan: buildFlightPlan({ roads: scene.roads, runways: scene.runways, taxiways: scene.taxiways, leads }, tip, park, st.heading), park, heading: st.heading };
     };
     const t = new AirTraffic(scene.stands.map(s => s.id), slotFor, { upm: SVO_UNITS_PER_M, rand: seeded(42), maxFlights: 16, seedParked: 10 });
     const last = new Map<number, string>();
@@ -147,6 +148,40 @@ describe('поток рейсов на карте Шереметьево', () =>
     expect(landed).toBeGreaterThan(5);
     expect(t.counts().PARKED).toBeGreaterThan(0);
     expect(departed).toBeGreaterThan(8);
+  }, 60000);
+});
+
+describe('рулёжка по осевым Шереметьево', () => {
+  it('путь каждой стоянки — по рулёжкам и линии заруливания, а не через перрон и газоны', async () => {
+    const { buildSvoScene, SVO_UNITS_PER_M } = await import('../mapScene');
+    const scene = buildSvoScene();
+    const leads = scene.stands.filter(x => x.lead && x.lead.length >= 2).map(x => x.lead!);
+    const lines = [...scene.taxiways, ...leads];
+    const off = (p: { x: number; y: number }) => {
+      let d = Infinity;
+      for (const l of lines) for (let k = 1; k < l.length; k++) {
+        const a = l[k - 1], b = l[k], dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy || 1;
+        const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2));
+        d = Math.min(d, Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy));
+      }
+      return d / SVO_UNITS_PER_M;
+    };
+    let worst = 0, apron = 0, checked = 0;
+    for (const st of scene.stands) {
+      if (!st.lead || st.lead.length < 2) continue;
+      const tip = st.lead[st.lead.length - 1];
+      const plan = buildFlightPlan({ roads: scene.roads, runways: scene.runways, taxiways: scene.taxiways, leads }, tip, tip, st.heading ?? 0);
+      expect(plan.rw, st.id).toBeGreaterThanOrEqual(0);
+      // съезд с полосы не в счёт; последние точки — подъезд по перрону к началу линии заруливания
+      const pts = plan.taxi.pts;
+      pts.slice(3, -6).forEach(p => { worst = Math.max(worst, off(p)); });
+      pts.slice(-6, -1).forEach(p => { apron = Math.max(apron, off(p)); });
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(100);
+    // сглаживание углов срезает повороты — до 25 м от осевой; к линии заруливания — не дальше 60 м по перрону
+    expect(worst).toBeLessThan(25);
+    expect(apron).toBeLessThan(60);
   }, 60000);
 });
 

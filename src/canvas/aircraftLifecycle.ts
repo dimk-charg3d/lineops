@@ -51,6 +51,10 @@ export function updateAircraft(o: {
   tasks.forEach(t => seen.add(t.id));
   const animate = !reduce && freshIds.length <= 6;
 
+  // На настоящем аэродроме борта рулят по осевым рулёжек и заруливают по линии стоянки
+  const flightScene = scene.marked
+    ? { roads: scene.roads, runways: scene.runways, taxiways: scene.taxiways, leads: leadsOf(scene) }
+    : { roads: scene.roads, runways: scene.runways };
   /** Место борта у стоянки и план его полёта; на настоящей стоянке борт ставится носом на конец линии заруливания */
   const computePark = (st: SceneStand, occupied: Array<{ pos: { x: number; y: number }; r: number }>) => {
     const real = scene.marked && st.heading !== undefined;
@@ -58,7 +62,7 @@ export function updateAircraft(o: {
     if (real) {
       const tip = st.lead && st.lead.length ? st.lead[st.lead.length - 1] : { x: st.x, y: st.y };
       const pos = { x: tip.x - Math.cos(st.heading!) * spec.length * 0.5, y: tip.y - Math.sin(st.heading!) * spec.length * 0.5 };
-      return { pos, heading: st.heading!, radius: spec.length * 0.5, plan: buildFlightPlan({ roads: scene.roads, runways: scene.runways }, { x: st.x, y: st.y }, pos, st.heading!) };
+      return { pos, heading: st.heading!, radius: spec.length * 0.5, plan: buildFlightPlan(flightScene, tip, pos, st.heading!) };
     }
     const toBox = (o: { x: number; y: number; w: number; h: number }) => rectOf(o);
     const rects = [
@@ -73,7 +77,7 @@ export function updateAircraft(o: {
     const choice = choosePark(toBox(st), spec, {
       rects, circles, roads: scene.roads, runways: scene.runways, bounds: scene.bounds, occupied
     }, runwayHint({ x: st.x, y: st.y }, scene.runways));
-    return { pos: choice.pos, heading: choice.heading, radius: choice.radius, plan: buildFlightPlan({ roads: scene.roads, runways: scene.runways }, { x: st.x, y: st.y }, choice.pos, choice.heading) };
+    return { pos: choice.pos, heading: choice.heading, radius: choice.radius, plan: buildFlightPlan(flightScene, { x: st.x, y: st.y }, choice.pos, choice.heading) };
   };
 
   // --- поток рейсов: живёт сам по себе, вызовы его не запускают ---
@@ -134,4 +138,12 @@ export function updateAircraft(o: {
       if (again) spawn(standId, again, !reduce);
     }
   }
+}
+
+/** Линии заруливания стоянок сцены: одна сеть на сцену, а не на каждый кадр */
+const leadsCache = new WeakMap<MapScene, Array<Array<{ x: number; y: number }>>>();
+function leadsOf(scene: MapScene) {
+  let l = leadsCache.get(scene);
+  if (!l) { l = scene.stands.filter(s => s.lead && s.lead.length >= 2).map(s => s.lead!); leadsCache.set(scene, l); }
+  return l;
 }
