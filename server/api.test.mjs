@@ -563,7 +563,7 @@ describe('команды диспетчерской: что в теле запр
     return { host, send, worker: host.engine.getState().workers[0] };
   };
 
-  it('карточка сотрудника меняет ФИО, должность, телефон, категорию и базу, но не номер, допуски и счётчики', async () => {
+  it('карточка сотрудника меняет ФИО, должность, телефон, категорию, допуски и базу, но не номер и счётчики, и не снимает проверку допусков', async () => {
     const { host, send, worker } = await setup();
     expect(send({ type: 'UPDATE_WORKER', workerId: worker.id, updates: { baseId: worker.baseId } }).ok).toBe(true);
     // ФИО, должность и телефон — да, но без разметки и мусора

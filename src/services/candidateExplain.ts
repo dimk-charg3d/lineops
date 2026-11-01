@@ -53,6 +53,8 @@ export interface OffDutyCandidate {
   workerName: string;
   categoryCode: CategoryCode;
   unavailableUntilSimSec: number;
+  /** Снят со смены: срока нет */
+  offShift?: boolean;
 }
 
 export interface CandidateExplanation {
@@ -102,6 +104,11 @@ export function explainCandidates(input: ExplainCandidatesInput): CandidateExpla
         code: verdict.code,
         reason: verdict.reason
       });
+      continue;
+    }
+
+    if (w.offShift) {
+      offDuty.push({ workerId: w.id, workerName: w.name, categoryCode: w.categoryCode, unavailableUntilSimSec: Number.MAX_SAFE_INTEGER, offShift: true });
       continue;
     }
 

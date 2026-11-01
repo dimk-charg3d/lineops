@@ -22,13 +22,14 @@ const GROUPS: AircraftGroup[] = ['NARROW', 'WIDE', 'REGIONAL'];
 
 /** Сводка по состояниям: сколько людей в каждом */
 const STATE_GROUPS: { label: string; color: string; match: (w: Worker, now: number) => boolean }[] = [
-  { label: 'на базе', color: 'var(--ok)', match: w => w.status === 'FREE_STATIONARY' && !w.awaitingAck },
+  { label: 'на базе', color: 'var(--ok)', match: w => w.status === 'FREE_STATIONARY' && !w.awaitingAck && !w.offShift },
   { label: 'на обходе', color: 'var(--ok)', match: w => w.status === 'FREE_PATROLLING' && !w.awaitingAck },
   { label: 'ждут ответа', color: 'var(--warn)', match: w => !!w.awaitingAck },
   { label: 'в пути', color: 'var(--accent)', match: w => (w.status === 'IN_TRANSIT' || w.status === 'BOARDING_VEHICLE') && !w.awaitingAck },
   { label: 'у борта', color: 'var(--accent)', match: w => w.status === 'WORKING_ON_SITE' },
   { label: 'возвращаются', color: 'var(--text-3)', match: w => w.status === 'RETURNING_TO_BASE' },
-  { label: 'отказались', color: 'var(--danger)', match: (w, now) => !!w.unavailableUntilSimSec && w.unavailableUntilSimSec > now }
+  { label: 'отказались', color: 'var(--danger)', match: (w, now) => !!w.unavailableUntilSimSec && w.unavailableUntilSimSec > now },
+  { label: 'не на смене', color: 'var(--text-3)', match: w => !!w.offShift }
 ];
 
 export function renderShift(m: PanelModel) {
@@ -218,7 +219,9 @@ export function renderShift(m: PanelModel) {
         {list.length === 0 && <div className="text-[12.5px] px-2 py-3" style={{ color: 'var(--text-3)' }}>Никого не нашлось</div>}
         {list.map(w => {
           const unavailable = !!w.unavailableUntilSimSec && w.unavailableUntilSimSec > simClockSec;
-          const st = unavailable
+          const st = w.offShift
+            ? { label: 'Не на смене', color: 'var(--text-3)' }
+            : unavailable
             ? { label: 'Отказался от вызова, недоступен', color: 'var(--danger)' }
             : w.awaitingAck
               ? { label: 'Получил вызов, не ответил', color: 'var(--warn)' }

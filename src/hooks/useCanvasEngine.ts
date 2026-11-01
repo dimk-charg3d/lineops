@@ -603,7 +603,7 @@ export function useCanvasEngine({
       const fac = facilityAt(lx, ly);
       if (fac) {
         foundNodeId = fac.id;
-        const free = workersRef.current.filter(w => w.baseId === fac.id && w.status === 'FREE_STATIONARY').length;
+        const free = workersRef.current.filter(w => w.baseId === fac.id && w.status === 'FREE_STATIONARY' && !w.offShift).length;
         const pool = fac.kind === 'PARKING' ? parkingPool(fac.id) : null;
         foundHit = {
           type: 'FACILITY',

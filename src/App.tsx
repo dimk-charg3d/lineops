@@ -446,7 +446,7 @@ export function App() {
     if (!showCoverage) return { score: 1, coveredCount: 0, totalCount: 0, uncoveredPairs: [], standCoverages: [] };
     return coverageScore({
       stands: realStands,
-      workers,
+      workers: workers.filter(w => !w.offShift),
       slaMin: regulation.slaMinutes
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -456,7 +456,7 @@ export function App() {
     if (!showCoverage) return [];
     return suggestRepositioning({
       stands: realStands,
-      workers,
+      workers: workers.filter(w => !w.offShift),
       facilities: activeFacilities,
       slaMin: regulation.slaMinutes,
       maxSuggestions: 3
@@ -468,7 +468,7 @@ export function App() {
   const [postingPlan, setPostingPlan] = useState<PostingResult | null>(null);
   const handleComputePosting = useCallback(() => {
     // дежурных ставят с учётом жара: горячие стоянки важнее холодных
-    setPostingPlan(optimizePosting({ stands: realStands, workers, facilities: activeFacilities, slaMin: regulation.slaMinutes, weights: heatWeights(computeStandHeat(realStands, [], 0, 0, callCounts(tasks))) }));
+    setPostingPlan(optimizePosting({ stands: realStands, workers: workers.filter(w => !w.offShift), facilities: activeFacilities, slaMin: regulation.slaMinutes, weights: heatWeights(computeStandHeat(realStands, [], 0, 0, callCounts(tasks))) }));
   }, [activeStands, workers, activeFacilities, regulation.slaMinutes, tasks]);
   const handleApplyPosting = useCallback(() => {
     if (!postingPlan) return;
