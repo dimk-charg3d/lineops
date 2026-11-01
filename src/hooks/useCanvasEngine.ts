@@ -43,6 +43,7 @@ import { drawPhantoms, phantomScene } from '../canvas/layers/phantoms';
 import { getRegulation } from '../services/regulation';
 import { drawHeat, HeatImage } from '../canvas/layers/heat';
 import { drawCouriers } from '../canvas/layers/couriers';
+import { drawVehicles } from '../canvas/layers/vehicles';
 import { drawBaseLabels } from '../canvas/layers/labels';
 import { drawDragHint } from '../canvas/layers/dragHint';
 import { drawWeather } from '../canvas/layers/weather';
@@ -349,6 +350,7 @@ export function useCanvasEngine({
     drawTrafficLayer(f, 'air', traffic);
     drawAircraftLayer(f, 'air', aircraftRef.current, standById);
 
+    drawVehicles(f, workers);
     drawCouriers(f, couriersRef?.current ?? []);
     drawBaseLabels(f, { workers, annotations, terminalLabelRects: layer.rects, trackedWorkerId, dragWorkerId: drag?.workerId, baseCenters });
     if (drag && !isCustomMode) drawDragHint(f, drag, isCustomMode);

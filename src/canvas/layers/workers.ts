@@ -1,4 +1,5 @@
 /** Сотрудники на карте: где рисовать (со сглаживанием) и как — по состоянию, транспорту и AOG */
+import { workerCallsign } from '../../services/vehicleRoster';
 import { OtoTask, Worker } from '../../types/index';
 import { FIELD_H, FIELD_W } from '../../services/mapScene';
 import { haloText } from '../primitives';
@@ -102,6 +103,15 @@ export function drawWorker(f: Frame, worker: Worker, pos: { x: number; y: number
     ctx.roundRect(-14, -7.5, 28, 15, 4);
     ctx.fill();
     ctx.stroke();
+    // Позывной над машиной — вблизи, на общем виде он только мешал бы
+    const sign = f.zs >= 1.5 ? workerCallsign(worker) : null;
+    if (sign) {
+      ctx.save();
+      ctx.shadowBlur = 0;
+      ctx.font = '700 8px "Montserrat Alternates", sans-serif';
+      haloText(ctx, sign, 0, -13, color, T.bg, 2.5);
+      ctx.restore();
+    }
     ctx.shadowBlur = 0;
     ctx.fillStyle = `${color}55`;
     ctx.beginPath();
