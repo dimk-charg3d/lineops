@@ -879,6 +879,19 @@ export function App() {
       />
 
       <main className="flex-1 w-full relative overflow-hidden">
+        {remoteShift.lostAt !== null && (
+          <div className="ui-panel absolute top-3 left-1/2 -translate-x-1/2 z-30 px-4 py-2 text-[13px] font-medium max-w-[640px] text-center" role="alert" style={{ borderColor: 'var(--danger)' }}>
+            <span style={{ color: 'var(--danger)' }}>Нет связи с сервером.</span> Смена идёт там, на экране — данные на <span className="num">{new Date(remoteShift.lostAt).toLocaleTimeString('ru-RU', { hour12: false })}</span>. Команды не отправляются, переподключаемся…
+          </div>
+        )}
+        {remoteShift.waiting && (
+          <div className="absolute inset-0 z-30 flex items-center justify-center" style={{ background: 'color-mix(in srgb, var(--bg, #0b0f14) 75%, transparent)' }} role="status">
+            <div className="ui-panel px-5 py-4 text-[13.5px] text-center space-y-3">
+              <div>Подключаемся к смене на сервере…</div>
+              <button type="button" className="ui-btn" onClick={serverAuth.logout}>Работать без сервера</button>
+            </div>
+          </div>
+        )}
         <CanvasMap
           workersRef={workersRef}
           couriersRef={couriersRef}
