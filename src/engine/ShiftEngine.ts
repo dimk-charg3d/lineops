@@ -1281,6 +1281,7 @@ export class ShiftEngine {
     });
     this.tasks = this.tasks.filter(t => t.id !== taskId);
     this.parts.releaseCourierOf(taskId);
+    this.prunePhantoms();                                            // и на паузе: фантом уходит вместе с вызовом
     this.toast(`Задача ${taskId} отменена${why ? `: ${why}` : ''}.`);
     this.touch();
     this.drainQueue();

@@ -330,7 +330,7 @@ export function useCanvasEngine({
     const traffic = trafficRef.current?.sim;
     if (scene.marked) {
       const standState = standStates(tasks, C, coverages, realNow);
-      const marking = { standState, selectedStandId, hoveredNodeId, hasAircraft: (id: string) => aircraftRef.current.has(id) };
+      const marking = { standState, selectedStandId, hoveredNodeId, hasAircraft: (id: string) => aircraftRef.current.has(id) || !!traffic?.occupies(id) };
       drawMarkedStands(f, 'ground', marking);
       // Самолёты на земле: на своих местах, поверх разметки
       drawAircraftLayer(f, 'ground', aircraftRef.current, standById);
