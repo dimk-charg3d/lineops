@@ -8,6 +8,7 @@ import type { NewWorkerInput } from '../../engine/roster';
 import { getFaultById, filterFaults } from '../../constants';
 import { Courier } from '../../services/partsLogistics';
 import { buildCallTask } from '../../services/callFactory';
+import type { DispatchCandidate } from '../../engine/types';
 import { normalizeAircraftType } from '../../core/qualification';
 import { registrationFor } from '../../services/techLog';
 import { slaLimit, PRIORITY_RANK, UNASSIGN_REASONS } from './helpers';
@@ -28,7 +29,7 @@ export interface RightPanelProps {
   simClockSec: number;
   onLaunchTask: (task: OtoTask) => void;
   onTriggerSlaAlert: (task: OtoTask) => void;
-  onManualAssign: (taskId: string, workerId: string) => void;
+  onManualAssign: (taskId: string, workerId: string, reason?: string) => void;
   /** Отмена вызова с причиной: её видят инженер, журнал ТО и диаграмма Ганта */
   onCancelTask: (taskId: string, reason?: string) => void;
   /** Снять исполнителя с вызова (бригада в пути) с причиной */
@@ -47,7 +48,7 @@ export interface RightPanelProps {
   onRunScenario: (scenarioId: string) => void;
   activeScenarioName: string;
   /** Предложение ядра назначения для черновика заявки (без изменения состояния) */
-  previewDispatch: (task: OtoTask) => { crew: TaskCrewMember[]; waitingReason?: string; partPlan?: PartPlan };
+  previewDispatch: (task: OtoTask) => { crew: TaskCrewMember[]; waitingReason?: string; partPlan?: PartPlan; candidates?: DispatchCandidate[] };
 }
 
 /** Пустая анкета: категория B1, пешком, допуск на все типы ВС */
@@ -62,6 +63,7 @@ export function usePanelModel(p: RightPanelProps) {
   const [showCompleted, setShowCompleted] = useState(false);
   const [cancelAsk, setCancelAsk] = useState<string | null>(null);
   const [manualWorkerByTask, setManualWorkerByTask] = useState<Record<string, string>>({});
+  const [manualReasonByTask, setManualReasonByTask] = useState<Record<string, string>>({});
   const [unassignTarget, setUnassignTarget] = useState<{ taskId: string; workerId: string } | null>(null);
   const [unassignReason, setUnassignReason] = useState<string>(UNASSIGN_REASONS[0]);
   const [faultId, setFaultId] = useState<string>('');
@@ -133,6 +135,13 @@ export function usePanelModel(p: RightPanelProps) {
   }, [tab, faultId, needPart, aog, currentStand?.id, draftAircraft, taskIdsKey, workers.length, Math.floor(simClockSec / 2), previewDispatch]);
 
   const previewCrew = preview?.crew || [];
+  // Начальник смены выбрал не предложенного: человек, причина, и сброс при смене вызова
+  const [pick, setPick] = useState<{ workerId: string; reason: string } | null>(null);
+  useEffect(() => { setPick(null); }, [faultId, currentStand?.id, draftAircraft]);
+  const candidates = preview?.candidates ?? [];
+  const recommendedId = previewCrew[0]?.workerId;
+  const picked = pick && pick.workerId !== recommendedId ? candidates.find(c => c.workerId === pick.workerId) ?? null : null;
+  const pickReady = !picked || pick!.reason.trim().length >= 3;
   const previewEta = previewCrew.length ? Math.max(...previewCrew.map(m => m.etaMinutes)) : 0;
   const previewWithinSla = previewCrew.length > 0 && previewEta <= slaLimit();
 
@@ -151,9 +160,10 @@ export function usePanelModel(p: RightPanelProps) {
 
   const handleLaunch = () => {
     const task = buildDraft(`TASK-${Date.now().toString().slice(-5)}`);
-    if (!task) return;
-    task.maxEtaMinutes = previewEta;
-    task.withinSla = previewWithinSla || previewCrew.length === 0;
+    if (!task || !pickReady) return;
+    task.maxEtaMinutes = picked ? picked.etaMinutes : previewEta;
+    task.withinSla = picked ? picked.etaMinutes <= slaLimit() : previewWithinSla || previewCrew.length === 0;
+    if (picked) { task.pinnedWorkerId = picked.workerId; task.overrideReason = pick!.reason.trim(); }
     // Если регламент недостижим или допущенных нет — фиксируем эскалацию начальнику смены
     task.escalation = buildEscalation({
       slaLimitMinutes: slaLimit(),
@@ -182,7 +192,7 @@ export function usePanelModel(p: RightPanelProps) {
     if (list) list.push(n); else notesByTask.set(n.taskId, [n]);
   }
 
-  return { ...p, standOpenCall, draftAircraft, draftTailInput, draftTailDefault, setDraftAircraft, setDraftTail, couriers, facilities, shiftQuery, setShiftQuery, shiftBase, setShiftBase, hireOpen, setHireOpen, hireDraft, setHireDraft, removeAsk, setRemoveAsk, expandedTaskId, setExpandedTaskId, showCompleted, setShowCompleted, cancelAsk, setCancelAsk, manualWorkerByTask, setManualWorkerByTask, unassignTarget, setUnassignTarget, unassignReason, setUnassignReason, faultId, setFaultId, systemId, setSystemId, faultQuery, setFaultQuery, standsOpen, setStandsOpen, standQuery, setStandQuery, needPartChoice, setNeedPartChoice, aog, setAog, shiftFilter, setShiftFilter, explainOpen, setExplainOpen, workerById, currentStand, selectedFault, searchResults, defaultPartName, needPart, partName, queued, active, completed, selectedStandOpenCalls, taskIdsKey, buildDraft, preview, previewCrew, previewEta, previewWithinSla, explanation, handleLaunch, statByTask, notesByTask };
+  return { ...p, manualReasonByTask, setManualReasonByTask, candidates, recommendedId, pick, setPick, picked, pickReady, standOpenCall, draftAircraft, draftTailInput, draftTailDefault, setDraftAircraft, setDraftTail, couriers, facilities, shiftQuery, setShiftQuery, shiftBase, setShiftBase, hireOpen, setHireOpen, hireDraft, setHireDraft, removeAsk, setRemoveAsk, expandedTaskId, setExpandedTaskId, showCompleted, setShowCompleted, cancelAsk, setCancelAsk, manualWorkerByTask, setManualWorkerByTask, unassignTarget, setUnassignTarget, unassignReason, setUnassignReason, faultId, setFaultId, systemId, setSystemId, faultQuery, setFaultQuery, standsOpen, setStandsOpen, standQuery, setStandQuery, needPartChoice, setNeedPartChoice, aog, setAog, shiftFilter, setShiftFilter, explainOpen, setExplainOpen, workerById, currentStand, selectedFault, searchResults, defaultPartName, needPart, partName, queued, active, completed, selectedStandOpenCalls, taskIdsKey, buildDraft, preview, previewCrew, previewEta, previewWithinSla, explanation, handleLaunch, statByTask, notesByTask };
 }
 
 export type PanelModel = ReturnType<typeof usePanelModel>;

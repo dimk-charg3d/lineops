@@ -3,6 +3,7 @@ import React from 'react';
 import { Stand } from '../../types';
 import { getFaultsBySystem, FAULT_CATALOG, FAULT_SYSTEMS } from '../../constants';
 import { formatSimClock } from '../../utils/time';
+import { can, deniedReason } from '../../core/roles';
 import { AIRCRAFT_TYPES_BY_GROUP } from '../../core/qualification';
 import { ChevronDown, ChevronRight, AlertTriangle } from 'lucide-react';
 import { slaLimit, STAND_ROWS, STAND_COLS, cleanLabel, fmtMin, VehicleIcon } from './helpers';
@@ -12,7 +13,7 @@ import type { PanelModel } from './model';
 const AIRCRAFT_LIST = [...AIRCRAFT_TYPES_BY_GROUP.NARROW, ...AIRCRAFT_TYPES_BY_GROUP.REGIONAL, ...AIRCRAFT_TYPES_BY_GROUP.WIDE];
 
 export function renderNewCall(m: PanelModel) {
-  const { standOpenCall, draftAircraft, draftTailInput, draftTailDefault, setDraftAircraft, setDraftTail, onSelectStand, stands, tasks, systemId, setSystemId, faultQuery, setFaultQuery, standsOpen, setStandsOpen, standQuery, setStandQuery, setNeedPartChoice, aog, setAog, explainOpen, setExplainOpen, currentStand, selectedFault, searchResults, defaultPartName, needPart, partName, active, preview, previewCrew, previewEta, previewWithinSla, explanation } = m;
+  const { role, candidates, recommendedId, pick, setPick, picked, pickReady, standOpenCall, draftAircraft, draftTailInput, draftTailDefault, setDraftAircraft, setDraftTail, onSelectStand, stands, tasks, systemId, setSystemId, faultQuery, setFaultQuery, standsOpen, setStandsOpen, standQuery, setStandQuery, setNeedPartChoice, aog, setAog, explainOpen, setExplainOpen, currentStand, selectedFault, searchResults, defaultPartName, needPart, partName, active, preview, previewCrew, previewEta, previewWithinSla, explanation } = m;
   return (
     <div className="space-y-4">
       <section>
@@ -200,6 +201,37 @@ export function renderNewCall(m: PanelModel) {
               </div>
             )}
           </div>
+
+          {candidates.length > 1 && (
+            <details className="ui-card mt-2">
+              <summary className="cursor-pointer px-3 py-2 text-[12.5px]" style={{ color: 'var(--text-2)' }}>Свободны с допуском ({candidates.length}) · по времени</summary>
+              <div className="px-3 pb-2 pt-2 border-t space-y-1" style={{ borderColor: 'var(--border)' }}>
+                {candidates.map(c => {
+                  const active = picked ? c.workerId === picked.workerId : c.workerId === recommendedId;
+                  const row = (
+                    <>
+                      <span className="ui-tag num">{c.categoryCode}</span>
+                      <span className="flex-1 min-w-0 truncate text-left" style={{ color: 'var(--text)' }}>{c.workerName}{c.workerId === recommendedId ? ' · предложен' : ''}</span>
+                      <span className="truncate text-[11.5px]" style={{ color: 'var(--text-3)', maxWidth: 90 }}>{cleanLabel(c.vehicleLabel)}</span>
+                      <span className="num font-semibold shrink-0" style={{ color: c.etaMinutes <= slaLimit() ? 'var(--text)' : 'var(--danger)' }}>{fmtMin(c.etaMinutes)}</span>
+                    </>
+                  );
+                  return can(role, 'MANUAL_ASSIGN') ? (
+                    <button key={c.workerId} type="button" className="w-full flex items-center gap-2 text-[12px] rounded-md px-1.5 py-1 hover:bg-[var(--surface-2)]" style={active ? { background: 'var(--accent-soft)' } : undefined} aria-pressed={active} onClick={() => setPick({ workerId: c.workerId, reason: pick?.reason ?? '' })}>{row}</button>
+                  ) : (
+                    <div key={c.workerId} className="flex items-center gap-2 text-[12px] px-1.5 py-1">{row}</div>
+                  );
+                })}
+                {!can(role, 'MANUAL_ASSIGN') && <div className="text-[11.5px] pt-1" style={{ color: 'var(--text-3)' }}>{deniedReason(role, 'MANUAL_ASSIGN')}</div>}
+                {picked && (
+                  <label className="block pt-1.5">
+                    <span className="ui-label">Почему не предложенный (в журнал)</span>
+                    <input className="ui-input mt-1 w-full" value={pick!.reason} maxLength={200} onChange={e => setPick({ workerId: picked.workerId, reason: e.target.value })} placeholder="Например: знает этот борт, уже на смежной стоянке" autoFocus />
+                  </label>
+                )}
+              </div>
+            </details>
+          )}
 
           {explanation && (
             <div className="mt-2 space-y-1.5">

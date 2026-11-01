@@ -65,7 +65,8 @@ import type { VehicleKind } from '../types';
 
 import { NO_REPLY_TIMEOUT_SEC, AOG_REPLY_TIMEOUT_SEC, replyTimeoutSec } from '../core/replyTimeouts';
 import {
-  AirfieldSnapshot, EngineCommand, EngineEvent, EngineOptions, EngineSnapshot, EngineState, RoiMetrics, ShiftCounts, ZERO_ROI
+  AirfieldSnapshot, EngineCommand, EngineEvent, EngineOptions, EngineSnapshot, EngineState, RoiMetrics, ShiftCounts, ZERO_ROI,
+  DispatchCandidate
 } from './types';
 import { followPath, sameLayout, startFromHere } from './motion';
 import { ScenarioDirector, ScenarioHost } from './scenarios';
@@ -265,7 +266,7 @@ export class ShiftEngine {
       case 'RESPOND': return this.respondToNotification(cmd.notificationId, cmd.accept);
       case 'WITHDRAW': return this.withdrawFromCall(cmd.notificationId, cmd.reason || 'не может продолжить');
       case 'UNASSIGN': return this.declineAssignment(cmd.taskId, cmd.workerId, cmd.reason, true);
-      case 'MANUAL_ASSIGN': return this.manuallyAssignTask(cmd.taskId, cmd.workerId);
+      case 'MANUAL_ASSIGN': return this.manuallyAssignTask(cmd.taskId, cmd.workerId, false, cmd.reason);
       case 'UPDATE_WORKER': return this.updateWorker(cmd.workerId, cmd.updates);
       case 'MOVE_WORKER': return this.moveWorker(cmd.workerId, cmd.x, cmd.y);
       case 'CONFIGURE_SHIFT': return this.applyShiftConfig(cmd.b1, cmd.b2, cmd.catA, cmd.vehicles, cmd.couriers);
@@ -302,11 +303,13 @@ export class ShiftEngine {
    * Предпросмотр предложения для формы вызова: то же ядро назначения и тот же
    * выбор доставки детали, что и при реальной отправке; состояние не меняется.
    */
-  previewDispatch(task: OtoTask): { crew: TaskCrewMember[]; waitingReason?: string; partPlan?: PartPlan } {
+  previewDispatch(task: OtoTask): { crew: TaskCrewMember[]; waitingReason?: string; partPlan?: PartPlan; candidates?: DispatchCandidate[] } {
     this.enter();
     const poolSnapshot = snapshotVehiclePool();
     try {
       const draft = this.parts.withPart(task);
+      const candidates = this.candidatesFor(task);
+      const base = candidates ? { candidates } : {};
       const plan = computeDispatchPlan({
         tasks: [...this.tasks, { ...draft, crew: [], status: 'QUEUED' }],
         workers: this.dispatchableWorkers(),
@@ -316,18 +319,34 @@ export class ShiftEngine {
         facilities: this.activeFacilities
       });
       const out = plan.dispatchedTasks[task.id];
-      if (!out || out.status !== 'DISPATCHED') return { crew: [], waitingReason: plan.waitingReasons[task.id] };
-      if (!draft.part) return { crew: out.crew };
+      if (!out || out.status !== 'DISPATCHED') return { ...base, crew: [], waitingReason: plan.waitingReasons[task.id] };
+      if (!draft.part) return { ...base, crew: out.crew };
       const stand = this.standById.get(out.standId);
       const byId = new Map(this.workers.map(w => [w.id, w]));
       const [choice] = stand
         ? planPartLogistics([{ task: { ...out, part: draft.part }, stand, crewWorkers: out.crew.map(m => byId.get(m.workerId)).filter((w): w is Worker => !!w) }], this.couriers, this.simClockSec)
         : [];
       const crew = choice?.carrierMember ? out.crew.map(m => (m.workerId === choice.carrierMember!.workerId ? choice.carrierMember! : m)) : out.crew;
-      return { crew, partPlan: choice?.plan };
+      return { ...base, crew, partPlan: choice?.plan };
     } finally {
       restoreVehiclePool(poolSnapshot);
     }
+  }
+
+  /** Все свободные с допуском на этот борт по времени прибытия; у бригады из нескольких человек состав подбирает ядро */
+  private candidatesFor(task: OtoTask): DispatchCandidate[] | undefined {
+    const slots = task.requiredCrew?.reduce((n, r) => n + r.count, 0) ?? 1;
+    const stand = this.standById.get(task.standId);
+    if (slots !== 1 || !stand) return undefined;
+    const out: DispatchCandidate[] = [];
+    for (const w of this.dispatchableWorkers()) {
+      if (w.status !== 'FREE_STATIONARY' && w.status !== 'FREE_PATROLLING') continue;
+      if (!canServe(w, task.categoryCode, task.aircraftType || stand.aircraftType)) continue;
+      const m = this.calculateEta(w, stand, undefined, undefined, task.requiredVehicle);
+      if (!Number.isFinite(m.etaMinutes) || m.waypoints.length === 0) continue;
+      out.push({ workerId: w.id, workerName: w.name, categoryCode: w.categoryCode, etaMinutes: m.etaMinutes, vehicleLabel: m.vehicleLabel });
+    }
+    return out.sort((a, b) => a.etaMinutes - b.etaMinutes);
   }
 
   runBenchmark(): AlgorithmBenchmarkResult[] {
@@ -720,7 +739,7 @@ export class ShiftEngine {
       const dt = plan.dispatchedTasks[t.id];
       if (dt) {
         const startedAtSimSec = dt.status === 'DISPATCHED' && !dt.startedAtSimSec ? this.simClockSec : dt.startedAtSimSec;
-        return { ...dt, startedAtSimSec, waitingReason: dt.status === 'DISPATCHED' ? undefined : dt.waitingReason };
+        return { ...dt, startedAtSimSec, waitingReason: dt.status === 'DISPATCHED' ? undefined : plan.waitingReasons[t.id] ?? dt.waitingReason };
       }
       const wr = plan.waitingReasons[t.id];
       return wr ? { ...t, waitingReason: wr } : t;
@@ -1262,9 +1281,12 @@ export class ShiftEngine {
       elapsedQueueSec: 0,
       arrivedCount: 0
     };
-    this.tasks = [queued, ...this.tasks];
+    const { pinnedWorkerId: pinned, ...stored } = queued;
+    this.tasks = [stored, ...this.tasks];
     this.syncHistoricalTasks(this.tasks);
     this.touch();
+    // Начальник смены выбрал человека сам; занят или ушёл — вызов разбирает ядро как обычно
+    if (pinned) this.manuallyAssignTask(stored.id, pinned, true, stored.overrideReason);
     this.drainQueue();
 
     const check = this.tasks.find(t => t.id === newTask.id);
@@ -1359,7 +1381,7 @@ export class ShiftEngine {
     this.drainQueue();
   }
 
-  private manuallyAssignTask(taskId: string, workerId: string, quiet = false) {
+  private manuallyAssignTask(taskId: string, workerId: string, quiet = false, reason?: string) {
     const task = this.tasks.find(t => t.id === taskId);
     const worker = this.workers.find(w => w.id === workerId);
     const stand = task ? this.standById.get(task.standId) : undefined;
@@ -1367,13 +1389,24 @@ export class ShiftEngine {
     if (worker.status !== 'FREE_STATIONARY' && worker.status !== 'FREE_PATROLLING') return;
     if (worker.offShift) return;
 
-    const member = this.calculateEta(worker, stand);
+    const member = this.calculateEta(worker, stand, undefined, undefined, task.requiredVehicle);
     if (!Number.isFinite(member.etaMinutes) || member.waypoints.length === 0) {
       this.toast(`Для задачи ${task.id} нет доступного маршрута до ${task.standLabel}.`);
       return;
     }
+    // Маршрут через автопарк: машина берётся из пула и получает позывной, как при назначении ядром
+    let carried: Partial<Worker> = {};
+    if (member.viaParkingId && takeVehicle(member.viaParkingId, task.requiredVehicle)) {
+      if (worker.borrowedVehicleFrom) returnVehicle(worker.borrowedVehicleFrom, worker.borrowedVehicleKind);
+      carried = {
+        vehicle: 'APRON_VEHICLE', borrowedVehicleFrom: member.viaParkingId, borrowedVehicleKind: task.requiredVehicle,
+        borrowedVehicleNo: nextVehicleNo(this.workers.filter(x => x.id !== workerId), member.viaParkingId, task.requiredVehicle),
+        ownVehicleParked: worker.borrowedVehicleFrom ? worker.ownVehicleParked : worker.vehicle === 'APRON_VEHICLE'
+      };
+    }
     this.workers = this.workers.map(w => w.id === workerId ? {
       ...worker,
+      ...carried,
       status: 'IN_TRANSIT' as const,
       currentTaskId: task.id,
       pathWaypoints: member.waypoints,
@@ -1388,6 +1421,7 @@ export class ShiftEngine {
       arrivedCount: 0,
       maxEtaMinutes: member.etaMinutes,
       waitingReason: undefined,
+      ...(reason ? { overrideReason: reason } : {}),
       startedAtSimSec: task.startedAtSimSec ?? this.simClockSec
     } : t);
     // Деталь к вызову: тот же план доставки, что после назначения ядром — иначе работы не начались бы

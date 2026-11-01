@@ -95,6 +95,20 @@ describe('хост смены: ядро на сервере', () => {
     expect(eng.last('host')).toEqual({ t: 'host', online: true });
   });
 
+  it('выбрать человека вместо предложения системы может только начальник смены', () => {
+    const { host } = setup();
+    const desk = fake(ROLES.DISPATCHER, 'd');
+    const lead = fake(ROLES.SHIFT_LEAD, 'c');
+    host.addClient(desk);
+    host.addClient(lead);
+    const free = host.engine.getState().workers.find(w => w.categoryCode === call('X').categoryCode).id;
+    host.onMessage(desk, { t: 'cmd', id: 1, cmd: { type: 'CREATE_CALL', task: { ...call('P1'), pinnedWorkerId: free, overrideReason: 'причина' } } });
+    expect(desk.last('ack')).toMatchObject({ ok: false, error: 'shift_lead_only' });
+    host.onMessage(lead, { t: 'cmd', id: 2, cmd: { type: 'CREATE_CALL', task: { ...call('P2'), pinnedWorkerId: free, overrideReason: 'причина' } } });
+    expect(lead.last('ack')).toMatchObject({ ok: true });
+    expect(host.engine.getState().tasks.find(t => t.id === 'P2').overrideReason).toBe('причина');
+  });
+
   it('история смены уходит диспетчерской при новом вызове и раз в 5 с, а не в каждом снимке', () => {
     const { host, advance } = setup();
     const desk = fake(ROLES.DISPATCHER, 'd');

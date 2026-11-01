@@ -174,7 +174,7 @@ export function useSimulationEngine(
   const removeWorker = useCallback((workerId: string) => send({ type: 'REMOVE_WORKER', workerId }), [send]);
   const placePhantom = useCallback((id: string, x: number, y: number, aircraftType: string) => send({ type: 'PLACE_PHANTOM', id, x, y, aircraftType }), [send]);
   const removePhantom = useCallback((id: string) => send({ type: 'REMOVE_PHANTOM', id }), [send]);
-  const manuallyAssignTask = useCallback((taskId: string, workerId: string) => send({ type: 'MANUAL_ASSIGN', taskId, workerId }), [send]);
+  const manuallyAssignTask = useCallback((taskId: string, workerId: string, reason?: string) => send({ type: 'MANUAL_ASSIGN', taskId, workerId, ...(reason ? { reason } : {}) }), [send]);
   const setWeatherMode = useCallback((mode: WeatherMode) => send({ type: 'SET_WEATHER', mode }), [send]);
   const runScenario = useCallback((scenarioId: string) => send({ type: 'RUN_SCENARIO', scenarioId }), [send]);
   const respondToNotification = useCallback((notificationId: string, accept: boolean) => send({ type: 'RESPOND', notificationId, accept }), [send]);
@@ -217,7 +217,7 @@ export function useSimulationEngine(
     });
   }, [remote, engine]);
 
-  const previewDispatch = useCallback((task: OtoTask): { crew: TaskCrewMember[]; waitingReason?: string; partPlan?: PartPlan } => {
+  const previewDispatch = useCallback((task: OtoTask): ReturnType<ShiftEngine['previewDispatch']> => {
     syncLocalCopy();
     return engineRef.current!.previewDispatch(task);
   }, [syncLocalCopy]);

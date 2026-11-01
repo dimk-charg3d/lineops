@@ -23,7 +23,7 @@ export type PanelTab = 'CALLS' | 'NEW' | 'SHIFT';
 
 export const RightPanel = React.memo<RightPanelProps>(props => {
   const m = usePanelModel(props);
-  const { tab, onTabChange, role, currentStand, selectedFault, queued, active, previewCrew, handleLaunch } = m;
+  const { tab, onTabChange, role, currentStand, selectedFault, queued, active, previewCrew, handleLaunch, pickReady } = m;
 
   // ---------------------------------------------------------------------------
   // Разметка панели: вкладки — в panel/, состояние и расчёты — в panel/model.ts
@@ -50,7 +50,7 @@ export const RightPanel = React.memo<RightPanelProps>(props => {
 
       {tab === 'NEW' && (
         <div className="p-3 border-t shrink-0" style={{ borderColor: 'var(--border)' }}>
-          <button className="ui-btn ui-btn-primary w-full" style={{ height: 40 }} onClick={handleLaunch} disabled={!selectedFault}>
+          <button className="ui-btn ui-btn-primary w-full" style={{ height: 40 }} onClick={handleLaunch} disabled={!selectedFault || !pickReady} title={!pickReady ? 'Укажите причину ручного выбора' : undefined}>
             <Send className="w-4 h-4" />
             {!selectedFault ? 'Выберите неисправность' : previewCrew.length > 0 ? 'Отправить бригаду' : 'Поставить в очередь'}
           </button>
