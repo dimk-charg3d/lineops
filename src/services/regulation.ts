@@ -298,3 +298,6 @@ export function resetRegulation(): Regulation {
 /** Справочная длительность работ → длительность в симуляции */
 export const simulatedWorkSec = (catalogSec: number, reg: Regulation = current) =>
   Math.max(10, Math.round(catalogSec / reg.repairSpeedup));
+
+/** Во сколько раз сотрудник ходит быстрее регламента: своя скорость из карточки или 1 */
+export const walkFactorOf = (w: { walkKmH?: number }): number => (w.walkKmH ? w.walkKmH / getRegulation().walkKmH : 1);

@@ -63,6 +63,7 @@ export function drawWorker(f: Frame, worker: Worker, pos: { x: number; y: number
   const isBusy = worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE' || worker.status === 'WORKING_ON_SITE';
 
   ctx.save();
+  if (worker.offShift) ctx.globalAlpha = 0.35;   // не на смене: виден, но не в работе
   ctx.translate(pos.x, pos.y);
   ctx.scale(mk, mk);
 

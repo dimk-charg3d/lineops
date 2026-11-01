@@ -69,7 +69,7 @@ import {
 import { followPath, sameLayout, startFromHere } from './motion';
 import { ScenarioDirector, ScenarioHost } from './scenarios';
 import { PartsDesk, PartsHost } from './partsDesk';
-import { getRegulation, activateRegulation, normalizeRegulation, describeRegulationChanges, Regulation } from '../services/regulation';
+import { getRegulation, activateRegulation, normalizeRegulation, describeRegulationChanges, Regulation, walkFactorOf } from '../services/regulation';
 import { airportKeyOf, rememberAirport } from './airports';
 import { classifySvoPoint, customPlace } from '../services/offStand';
 import { registerPhantom, unregisterPhantom } from '../services/dijkstra';
@@ -536,7 +536,7 @@ export class ShiftEngine {
 
   /** Сотрудники, доступные ядру назначения (без отказавшихся от вызова) */
   private dispatchableWorkers() {
-    return this.workers.filter(w => !(w.unavailableUntilSimSec && w.unavailableUntilSimSec > this.simClockSec));
+    return this.workers.filter(w => !w.offShift && !(w.unavailableUntilSimSec && w.unavailableUntilSimSec > this.simClockSec));
   }
 
   private setManualAck(ids: readonly string[]) {
@@ -1047,7 +1047,7 @@ export class ShiftEngine {
 
         // Разгон и торможение спецмашины
         const ws = getWeatherSpeeds();
-        const fallbackSpeedKmH = worker.vehicle === 'APRON_VEHICLE' ? ws.vehicleKmH : ws.pedestrianKmH;
+        const fallbackSpeedKmH = worker.vehicle === 'APRON_VEHICLE' ? ws.vehicleKmH : ws.pedestrianKmH * walkFactorOf(worker);
         let accelFactor = 1.0;
         if (worker.vehicle === 'APRON_VEHICLE') {
           const isFirstSeg = currIdx === 0;
@@ -1083,7 +1083,7 @@ export class ShiftEngine {
           return { ...worker, homingToBase: undefined, pathWaypoints: startFromHere(worker.x, worker.y, waypoints), currentSegmentIndex: 0 };
         }
         const ws = getWeatherSpeeds();
-        const speedMetersPerSec = worker.vehicle === 'APRON_VEHICLE' ? ws.vehicleKmH / 3.6 : ws.pedestrianKmH / 3.6;
+        const speedMetersPerSec = worker.vehicle === 'APRON_VEHICLE' ? ws.vehicleKmH / 3.6 : (ws.pedestrianKmH * walkFactorOf(worker)) / 3.6;
         const moved = followPath(worker.x, worker.y, worker.pathWaypoints, worker.currentSegmentIndex || 0, (speedMetersPerSec / 4000) * 100 * simSpeed * dtSec);
         return { ...worker, x: moved.x, y: moved.y, currentSegmentIndex: moved.idx };
       }
@@ -1363,6 +1363,7 @@ export class ShiftEngine {
     const stand = task ? this.standById.get(task.standId) : undefined;
     if (!task || !worker || !stand || task.status !== 'QUEUED') return;
     if (worker.status !== 'FREE_STATIONARY' && worker.status !== 'FREE_PATROLLING') return;
+    if (worker.offShift) return;
 
     const member = this.calculateEta(worker, stand);
     if (!Number.isFinite(member.etaMinutes) || member.waypoints.length === 0) {
@@ -1421,13 +1422,25 @@ export class ShiftEngine {
   }
 
   private updateWorker(workerId: string, updates: Partial<Worker>) {
-    this.workers = this.workers.map(w => w.id === workerId ? { ...w, ...updates } : w);
+    // Снять со смены можно только того, кто не на вызове; патрульный останавливается, вернувшись — идёт дальше
+    if (updates.offShift && this.workers.find(w => w.id === workerId)?.currentTaskId) {
+      this.toast('Сотрудник на вызове: снять со смены можно, когда он освободится.');
+      return;
+    }
+    const shiftMove = (w: Worker): Partial<Worker> => {
+      if (updates.offShift === undefined || updates.offShift === !!w.offShift) return {};
+      if (updates.offShift) return w.status === 'FREE_PATROLLING' ? { status: 'FREE_STATIONARY', homingToBase: undefined, pathWaypoints: undefined, pathSpeedPctPerSimSec: undefined, currentSegmentIndex: undefined } : {};
+      return w.isPatrolPreference && w.status === 'FREE_STATIONARY' ? { status: 'FREE_PATROLLING' } : {};
+    };
+    this.workers = this.workers.map(w => w.id === workerId ? { ...w, ...updates, ...shiftMove(w) } : w);
     // Принятый вручную: анкета в составе тоже меняется, иначе после пересборки смены правка пропала бы
-    const { name, fullName, position, phone, categoryCode, category, baseId, vehicle } = updates;
-    const profile = Object.fromEntries(Object.entries({ name, fullName, position, phone, categoryCode, category, baseId, vehicle }).filter(([, v]) => v !== undefined));
+    const { name, fullName, position, phone, categoryCode, category, baseId, vehicle, ratings, walkKmH } = updates;
+    const profile = Object.fromEntries(Object.entries({ name, fullName, position, phone, categoryCode, category, baseId, vehicle, ratings, walkKmH }).filter(([, v]) => v !== undefined));
     this.roster = { ...this.roster, added: this.roster.added.map(w => (w.id === workerId ? { ...w, ...profile } : w)) };
     this.toast(`Параметры специалиста ${workerId} сохранены.`);
     this.touch();
+    // Вернулся на смену или получил допуск: вызов из очереди может уйти к нему сразу
+    if (updates.offShift === false || updates.ratings) this.drainQueue();
   }
 
   /** Принять на смену по анкете: встаёт на свою базу свободным и сразу может получить вызов из очереди */

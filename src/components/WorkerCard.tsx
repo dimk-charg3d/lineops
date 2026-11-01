@@ -22,7 +22,8 @@ import { phoneFor, telHref } from '../utils/contact';
 import { DEFAULT_POSITION, POSITION_SUGGESTIONS, shortName } from '../engine/roster';
 import { botLink, externalWorkerId, TELEGRAM_BOT, workerStart } from '../utils/telegram';
 import { formatSimClock } from '../utils/time';
-import { SIM_TODAY } from '../core/qualification';
+import { AIRCRAFT_GROUP_LABEL, AIRCRAFT_TYPES_BY_GROUP, AircraftGroup, AircraftRating, SIM_TODAY } from '../core/qualification';
+import { getRegulation } from '../services/regulation';
 import { RoutePreview, remainingRoute } from './EngineerFeed';
 import { ratingTitle } from './EngineerProfile';
 import { QrCode } from './QrCode';
@@ -50,6 +51,20 @@ const CATEGORY: { code: CategoryCode; name: string; category: Worker['category']
 ];
 
 const fmtDate = (iso: string) => iso.split('-').reverse().join('.');
+
+const GROUPS = Object.keys(AIRCRAFT_TYPES_BY_GROUP) as AircraftGroup[];
+type RatingDraft = Record<AircraftGroup, { on: boolean; until: string }>;
+/** Допуски сотрудника по группам ВС: группа отмечена, если допуск есть хотя бы на один её тип; срок — самый поздний */
+function ratingDraftOf(ratings: AircraftRating[] | undefined): RatingDraft {
+  const out = {} as RatingDraft;
+  for (const g of GROUPS) {
+    const dates = (ratings ?? []).filter(r => r.aircraftTypes.some(t => AIRCRAFT_TYPES_BY_GROUP[g].includes(t))).map(r => r.validUntil).sort();
+    out[g] = { on: dates.length > 0, until: dates.at(-1) ?? '2027-10-12' };
+  }
+  return out;
+}
+const ratingsFromDraft = (d: RatingDraft): AircraftRating[] =>
+  GROUPS.filter(g => d[g].on).map(g => ({ aircraftTypes: AIRCRAFT_TYPES_BY_GROUP[g], validUntil: d[g].until }));
 const initials = (name: string) => name.split(/\s+/).slice(0, 2).map(p => p[0] || '').join('').toUpperCase();
 
 /** Этап маршрута на полосе времени */
@@ -109,6 +124,8 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
   const [phoneInput, setPhoneInput] = useState('');
   const [baseId, setBaseId] = useState('');
   const [hasVehicle, setHasVehicle] = useState(false);
+  const [ratingDraft, setRatingDraft] = useState<RatingDraft>(() => ratingDraftOf(undefined));
+  const [walkInput, setWalkInput] = useState('');
   const [editOpen, setEditOpen] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -121,6 +138,8 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
     setPhoneInput(worker.phone ?? '');
     setBaseId(worker.baseId);
     setHasVehicle(worker.vehicle === 'APRON_VEHICLE');
+    setRatingDraft(ratingDraftOf(worker.ratings));
+    setWalkInput(worker.walkKmH ? String(worker.walkKmH) : '');
     setEditOpen(false);
     setCopied(false);
     // Форма заполняется при открытии карточки, а не на каждый тик симуляции
@@ -142,6 +161,15 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
   const phone = worker.phone || phoneFor(worker.id);
   const standOf = (label?: string) => (label || '').replace(/^Стоянка\s*/i, '');
 
+  const ratingsChanged = GROUPS.some(g => {
+    const was = ratingDraftOf(worker.ratings)[g], now = ratingDraft[g];
+    return was.on !== now.on || (now.on && was.until !== now.until);
+  });
+  // Пустой список значит «ограничений нет», поэтому снять все допуски разом нельзя
+  const ratingsValid = !ratingsChanged || GROUPS.some(g => ratingDraft[g].on);
+  const walkNumber = Number(walkInput.replace(',', '.'));
+  const walkValid = walkInput.trim() === '' || (walkNumber >= 2 && walkNumber <= 8);
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     // «Иванов Иван Иванович» → на карте «Иванов И. И.»; одно слово остаётся как есть
@@ -156,6 +184,9 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
     };
     // Машина из общего пула остается за сотрудником до возврата на автопарк
     if (!isBusy && !worker.borrowedVehicleFrom) updates.vehicle = hasVehicle ? 'APRON_VEHICLE' : 'WALK';
+    // Допуски пишутся, только если их меняли: иначе точечный набор заменился бы группами
+    if (ratingsChanged) updates.ratings = ratingsFromDraft(ratingDraft);
+    updates.walkKmH = walkValid ? Number(walkInput.replace(',', '.')) || 0 : worker.walkKmH ?? 0;
     onSaveWorker(worker.id, updates);
     onClose();
   };
@@ -269,6 +300,14 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
           </section>
         )}
 
+        {/* Выход на смену */}
+        <div className="flex items-center gap-2 text-[13px]">
+          <span className="flex-1" style={{ color: worker.offShift ? 'var(--warn)' : 'var(--text-2)' }}>{worker.offShift ? 'Не на смене: вызовы не получает' : 'На смене'}</span>
+          <button type="button" className="ui-btn ui-btn-sm" disabled={!worker.offShift && !!worker.currentTaskId} title={!worker.offShift && worker.currentTaskId ? 'Сотрудник на вызове' : undefined} onClick={() => onSaveWorker(worker.id, { offShift: !worker.offShift })}>
+            {worker.offShift ? 'Вернуть на смену' : 'Снять со смены'}
+          </button>
+        </div>
+
         {/* Допуски */}
         <details className="text-[12.5px]">
           <summary className="cursor-pointer ui-label">Допуски на типы ВС{worker.ratings ? ` · ${worker.ratings.length}` : ''}</summary>
@@ -290,7 +329,7 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
         {/* Правка */}
         <div>
           <button type="button" className="ui-label flex items-center gap-1 cursor-pointer" onClick={() => setEditOpen(v => !v)} aria-expanded={editOpen}>
-            Изменить квалификацию и базу <ChevronDown className="w-3.5 h-3.5" style={{ transform: editOpen ? 'rotate(180deg)' : undefined }} />
+            Изменить квалификацию, допуски и базу <ChevronDown className="w-3.5 h-3.5" style={{ transform: editOpen ? 'rotate(180deg)' : undefined }} />
           </button>
           {editOpen && (
             <form className="mt-2.5 space-y-3" onSubmit={handleSave}>
@@ -326,6 +365,26 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
                   </button>
                 ))}
               </div>
+              <div>
+                <span className="ui-label">Допуски на типы ВС</span>
+                <div className="mt-1.5 space-y-1.5">
+                  {GROUPS.map(g => (
+                    <div key={g} className="flex items-center gap-2 text-[13px]">
+                      <label className="flex-1 flex items-center gap-2 cursor-pointer">
+                        <input type="checkbox" checked={ratingDraft[g].on} onChange={e => setRatingDraft(d => ({ ...d, [g]: { ...d[g], on: e.target.checked } }))} />
+                        <span>{AIRCRAFT_GROUP_LABEL[g]}</span>
+                      </label>
+                      <input type="date" className="ui-input" style={{ width: 150 }} aria-label={`Допуск до: ${AIRCRAFT_GROUP_LABEL[g]}`} disabled={!ratingDraft[g].on} value={ratingDraft[g].until} onChange={e => setRatingDraft(d => ({ ...d, [g]: { ...d[g], until: e.target.value || d[g].until } }))} />
+                    </div>
+                  ))}
+                </div>
+                {!ratingsValid && <div className="text-[12px] mt-1" style={{ color: 'var(--danger)' }}>Нужен хотя бы один допуск.</div>}
+              </div>
+              <label className="block">
+                <span className="ui-label">Своя скорость пешком, км/ч</span>
+                <input className="ui-input mt-1.5" inputMode="decimal" value={walkInput} onChange={e => setWalkInput(e.target.value)} placeholder={`как в регламенте: ${getRegulation().walkKmH}`} aria-label="Своя скорость пешком" />
+                {!walkValid && <span className="block text-[12px] mt-1" style={{ color: 'var(--danger)' }}>От 2 до 8 км/ч или пусто.</span>}
+              </label>
               <label className="block">
                 <span className="ui-label">База приписки</span>
                 <select className="ui-input mt-1.5" value={baseId} onChange={e => setBaseId(e.target.value)}>
@@ -343,7 +402,7 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
               </div>
               <div className="flex gap-2">
                 <button type="button" className="ui-btn flex-1" onClick={() => setEditOpen(false)}>Отмена</button>
-                <button type="submit" className="ui-btn ui-btn-primary flex-1">Сохранить</button>
+                <button type="submit" className="ui-btn ui-btn-primary flex-1" disabled={!ratingsValid || !walkValid}>Сохранить</button>
               </div>
             </form>
           )}

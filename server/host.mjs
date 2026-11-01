@@ -69,7 +69,7 @@ export const COMMAND_ERROR_TEXT = {
 const PRIORITIES = new Set(['AOG', 'URGENT', 'ROUTINE']);
 const WEATHER = new Set(['CLEAR', 'RAIN', 'BLIZZARD', 'ICE', 'FOG']);
 const CATEGORIES = new Set(['B1', 'B2', 'A']);
-/** Поля сотрудника, которые диспетчерская вправе менять (карточка и перестановка дежурных). Остальное — номер, допуски, счётчики, вызов — нет */
+/** Поля сотрудника, которые диспетчерская вправе менять (карточка и перестановка дежурных). Остальное — номер, счётчики, вызов — нет */
 const PERSON_NAME = v => typeof v === 'string' && /^[A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё' -]{0,39}$/.test(v.trim());
 /** Текст без разметки и управляющих символов: он уходит в журнал, карточки и бота */
 const OPTIONAL_TEXT = max => v => v === undefined || (typeof v === 'string' && v.length <= max && !/[<>\u0000-\u001f]/.test(v));
@@ -89,6 +89,12 @@ const WORKER_EDITABLE = {
   x: Number.isFinite,
   y: Number.isFinite,
   isPatrolPreference: v => typeof v === 'boolean',
+  offShift: v => typeof v === 'boolean',
+  // Своя скорость пешком: 0 — как в регламенте
+  walkKmH: v => v === 0 || (Number.isFinite(v) && v >= 2 && v <= 8),
+  // Пустой список значит «ограничений нет»: так снять проверку допусков нельзя
+  ratings: v => Array.isArray(v) && v.length >= 1 && v.length <= 6 && v.every(r => r && Array.isArray(r.aircraftTypes) && r.aircraftTypes.length <= 20
+    && r.aircraftTypes.every(t => typeof t === 'string' && t.length <= 40) && typeof r.validUntil === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.validUntil)),
   // Пост на стоянке; null — снять (undefined по сети не доходит)
   dutyStandId: v => v === null || (typeof v === 'string' && v.length <= 40),
   pathWaypoints: v => v === undefined || (Array.isArray(v) && v.length <= 500),

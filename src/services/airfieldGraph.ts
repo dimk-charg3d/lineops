@@ -16,7 +16,7 @@
 
 import { canServe } from '../core/qualification';
 import { getParkingsWithVehicles } from './vehiclePool';
-import { getRegulation } from './regulation';
+import { getRegulation, walkFactorOf } from './regulation';
 import type { VehicleKind } from '../types';
 import { VEHICLE_KIND_LABELS } from '../constants/faultCatalog';
 import { Stand, Facility, Worker, TaskCrewMember, AirportElement, AirportConnection, CategoryCode } from '../types/index';
@@ -525,7 +525,8 @@ export function calculateModularWorkerEta(
 ): TaskCrewMember {
   const ws = getWeatherSpeeds();
   const isVehicle = worker.vehicle === 'APRON_VEHICLE';
-  const speedKmH = isVehicle ? ws.vehicleKmH : ws.pedestrianKmH;
+  const walkKmH = ws.pedestrianKmH * walkFactorOf(worker);
+  const speedKmH = isVehicle ? ws.vehicleKmH : walkKmH;
   const speedMetersPerMin = (speedKmH * 1000) / 60;
 
   const route = computeCustomAirfieldRoute({ x: worker.x, y: worker.y }, { x: stand.x, y: stand.y }, elements, connections);
@@ -541,7 +542,7 @@ export function calculateModularWorkerEta(
   // Нужна спецтехника — через автопарк едут все, у кого её ещё нет на руках
   const hasRequired = !!requiredVehicle && !!worker.borrowedVehicleFrom && worker.borrowedVehicleKind === requiredVehicle;
   if (!isVehicle || (requiredVehicle && !hasRequired)) {
-    const walkMpm = (ws.pedestrianKmH * 1000) / 60;
+    const walkMpm = (walkKmH * 1000) / 60;
     const driveMpm = (ws.vehicleKmH * 1000) / 60;
     let best: { eta: number; dist: number; waypoints: { x: number; y: number }[]; label: string; id: string } | null = null;
     for (const p of getParkingsWithVehicles(requiredVehicle)) {

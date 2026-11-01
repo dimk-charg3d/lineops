@@ -65,7 +65,7 @@ export function renderTask(m: PanelModel, task: OtoTask) {
   const requiredSlots = task.requiredCrew?.reduce((sum, r) => sum + r.count, 0) || 1;
   const manualCandidates = task.status === 'QUEUED' && requiredSlots === 1
     ? workers.filter(w =>
-        canServe(w, task.categoryCode, task.aircraftType) &&
+        !w.offShift && canServe(w, task.categoryCode, task.aircraftType) &&
         (w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING') &&
         !(w.unavailableUntilSimSec && w.unavailableUntilSimSec > simClockSec))
     : [];

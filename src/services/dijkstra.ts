@@ -24,7 +24,7 @@ import { Worker, Stand, CategoryCode, TaskCrewMember, Category, WorkerStatus, Ai
 import { SVO_NODES, SVO_EDGES, SVO_FACILITIES, REAL_SVO_FACILITIES, SVO_STANDS, SVO_RUNWAY_MID_Y, TECHNICIAN_NAMES } from '../constants/index';
 import { computeCustomAirfieldRoute, calculateModularWorkerEta } from './airfieldGraph';
 import { getParkingsWithVehicles } from './vehiclePool';
-import { getRegulation } from './regulation';
+import { getRegulation, walkFactorOf } from './regulation';
 import { clearanceMinutes, OffStandZone } from './offStand';
 import type { VehicleKind } from '../types';
 import { VEHICLE_KIND_LABELS } from '../constants/faultCatalog';
@@ -680,7 +680,8 @@ export function calculateWorkerToStandEta(
   const phantom = PHANTOMS.get(stand.id);
   const airside = (meters: number | undefined) => (phantom ? phantomExtraMinutes(phantom, meters ?? 0, weatherSpeeds.vehicleKmH) : 0);
 
-  const speedKmH = isVehicle ? (hasTunnel ? weatherSpeeds.tunnelVehicleKmH : weatherSpeeds.vehicleKmH) : weatherSpeeds.pedestrianKmH;
+  const walkKmH = weatherSpeeds.pedestrianKmH * walkFactorOf(worker);
+  const speedKmH = isVehicle ? (hasTunnel ? weatherSpeeds.tunnelVehicleKmH : weatherSpeeds.vehicleKmH) : walkKmH;
   const speedMetersPerMin = (speedKmH * 1000) / 60;
 
   const penaltyMinutes = isVehicle ? (hasTunnel ? 1.5 : 0.5) : 0;
@@ -700,7 +701,7 @@ export function calculateWorkerToStandEta(
   const hasRequired = !!requiredVehicle && !!worker.borrowedVehicleFrom && worker.borrowedVehicleKind === requiredVehicle;
   if (!isVehicle || (requiredVehicle && !hasRequired)) {
     let best: { eta: number; dist: number; waypoints: () => { x: number; y: number }[]; label: string; parkingId: string } | null = null;
-    const walkMpm = (weatherSpeeds.pedestrianKmH * 1000) / 60;
+    const walkMpm = (walkKmH * 1000) / 60;
     for (const p of getParkingsWithVehicles(requiredVehicle)) {
       if (GRAPH_INDEX[p.id] === undefined) continue;
       const leg1 = routeFromPoint(here, p.id);

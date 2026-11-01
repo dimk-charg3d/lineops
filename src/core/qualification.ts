@@ -34,7 +34,8 @@ for (const group of Object.keys(AIRCRAFT_TYPES_BY_GROUP) as AircraftGroup[]) {
  * допуск на тип для таких стоянок не проверялся бы вовсе.
  */
 export function normalizeAircraftType(aircraftType: string): string {
-  const t = aircraftType.trim();
+  // Сценарии дописывают рейс: «Airbus A320-200 (Рейс SU-1234)» — без отсечения такой тип не совпал бы ни с одним допуском
+  const t = aircraftType.replace(/\s*\(.*\)\s*$/, '').trim();
   if (/^(?:sukhoi\s*)?(?:ssj|superjet)[\s-]*100/i.test(t)) return 'Superjet 100';
   if (/^[мm][сc][\s-]*21[\s-]*300/i.test(t)) return 'МС-21-300';
   return t;

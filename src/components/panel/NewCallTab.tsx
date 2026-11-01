@@ -240,7 +240,7 @@ export function renderNewCall(m: PanelModel) {
                           <span className="ui-tag num">{o.categoryCode}</span>
                           <div className="min-w-0 flex-1">
                             <div className="truncate" style={{ color: 'var(--text)' }}>{o.workerName}</div>
-                            <div style={{ color: 'var(--text-3)' }}>недоступен до {formatSimClock(o.unavailableUntilSimSec)}</div>
+                            <div style={{ color: 'var(--text-3)' }}>{o.offShift ? 'не на смене' : `недоступен до ${formatSimClock(o.unavailableUntilSimSec)}`}</div>
                           </div>
                         </div>
                       ))}

@@ -14,7 +14,7 @@ export function drawBaseLabels(f: Frame, o: { workers: Worker[]; annotations: An
   const { workers, annotations, terminalLabelRects, trackedWorkerId, baseCenters } = o;
   const baseCounts = new Map<string, { x: number; y: number; counts: Record<string, number> }>();
   for (const w of workers) {
-    if (w.status !== 'FREE_STATIONARY' || w.id === trackedWorkerId || w.id === o.dragWorkerId || isParkedAway(w, baseCenters)) continue;
+    if (w.status !== 'FREE_STATIONARY' || w.offShift || w.id === trackedWorkerId || w.id === o.dragWorkerId || isParkedAway(w, baseCenters)) continue;
     const g = baseCounts.get(w.baseId) ?? { x: w.x, y: w.y, counts: {} };
     g.counts[w.categoryCode] = (g.counts[w.categoryCode] ?? 0) + 1;
     baseCounts.set(w.baseId, g);
