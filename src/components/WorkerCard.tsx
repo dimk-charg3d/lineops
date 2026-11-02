@@ -240,6 +240,14 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
             <dt style={{ color: 'var(--text-3)' }}>Транспорт</dt>
             <dd className="font-semibold">{VEHICLE_LABEL[worker.vehicle]}</dd>
           </div>
+          {worker.gps && (
+            <div className="ui-card px-2.5 py-2">
+              <dt style={{ color: 'var(--text-3)' }}>Геопозиция</dt>
+              <dd className="font-semibold" style={{ color: worker.gps.live ? 'var(--ok)' : 'var(--danger)' }}>
+                {worker.gps.live ? `${worker.gps.relative ? 'Условная' : 'GPS'} · ±${Math.round(worker.gps.accuracyM)} м` : 'Сигнал потерян: по маршруту'}
+              </dd>
+            </div>
+          )}
           <div className="ui-card px-2.5 py-2">
             <dt style={{ color: 'var(--text-3)' }}>Вызовов за смену</dt>
             <dd className="num font-semibold">{worker.dispatchedCount || 0}</dd>

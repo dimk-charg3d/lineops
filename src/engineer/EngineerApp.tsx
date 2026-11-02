@@ -26,6 +26,7 @@ import { AogAlarm, AogRaisedBanner, aogNoticeKey, isAogAlarm, isAogRaisedNotice,
 import { CategoryCode, CrewNotification, TaskPriority } from '../types';
 import { useEngineerScene } from '../hooks/useEngineerScene';
 import { formatSimClock } from '../utils/time';
+import { GpsMapper, GpsProblem, watchGps } from '../services/gpsTracker';
 import { CommandQueue, QueuedCommand, withPendingAnswers } from '../services/commandQueue';
 import { LogoMark } from '../components/Logo';
 import { NetSettings } from '../components/NetSettings';
@@ -35,6 +36,13 @@ import { cancelNotificationText, isNativeApp, nativeCall, nativeNotice, nativeSh
 const STORAGE_KEY = 'lineops.engineer.workerId';
 
 const ROOM_KEY = 'lineops.engineer.room';
+const GPS_PROBLEM_TEXT: Record<GpsProblem, string> = {
+  denied: 'Нет разрешения на геопозицию',
+  off: 'На телефоне выключена геолокация',
+  lost: 'Сигнал GPS потерян: позиция считается по маршруту',
+  insecure: 'В браузере геопозиция работает только по HTTPS. Откройте защищённый адрес или приложение LineOps',
+  none: 'Телефон не отдаёт геопозицию'
+};
 const SNAPSHOT_KEY = 'lineops.engineer.snapshot';
 const PIN_KEY = 'lineops.engineer.pin';
 
@@ -228,6 +236,28 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   // AOG по своему вызову: автора (инженер) и сотрудника сервер ставит сам
   const setPriority = useCallback((taskId: string, priority: TaskPriority) => act({ type: 'SET_PRIORITY', taskId, priority }), [act]);
 
+  // GPS — по выбору инженера: разрешение спрашивает браузер, точки уходят, только пока есть связь
+  const [gpsOn, setGpsOn] = useState(false);
+  const [gpsState, setGpsState] = useState<string | null>(null);
+  const meRef = useRef<{ x: number; y: number } | null>(null);
+  const gpsWorker = snapshot?.workers.find(w => w.id === session?.workerId);
+  meRef.current = gpsWorker ? { x: gpsWorker.x, y: gpsWorker.y } : null;
+  useEffect(() => {
+    if (!gpsOn) { setGpsState(null); return; }
+    const mapper = new GpsMapper();
+    return watchGps(
+      (lat, lon, accuracy) => {
+        if (!meRef.current) return;
+        const fix = mapper.map(lat, lon, accuracy, meRef.current);
+        linkRef.current?.send({ t: 'gps', ...fix });
+        setGpsState(fix.relative
+          ? `Вы вне аэродрома: движение показано от текущей точки на карте · ±${Math.round(fix.accuracyM)} м`
+          : `GPS работает · ±${Math.round(fix.accuracyM)} м`);
+      },
+      p => setGpsState(GPS_PROBLEM_TEXT[p])
+    );
+  }, [gpsOn]);
+
   // Тревога AOG: полноэкранный сигнал с сиреной, пока вызов ждёт ответа;
   // и сирена с баннером, если принятый вызов стал AOG по объявлению другого (у объявившего её нет)
   const alarm = isAogAlarm(view?.current as CrewNotification | undefined);
@@ -347,7 +377,9 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
           <button className="underline" onClick={() => setNotice(null)}>ок</button>
         </div>
       )}
+      {gpsState && <div className="px-4 py-1.5 text-[12px] border-t" aria-live="polite" style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }}>{gpsState}</div>}
       <div className="px-4 py-2 border-t flex justify-end" style={{ borderColor: 'var(--border)' }}>
+        <button className="text-[12px] underline mr-3" style={{ color: 'var(--text-3)' }} onClick={() => setGpsOn(on => !on)}>{gpsOn ? 'Выключить GPS' : 'Включить GPS'}</button>
         <button className="text-[12px] underline" style={{ color: 'var(--text-3)' }} onClick={logout}>Выйти из смены</button>
       </div>
     </Shell>

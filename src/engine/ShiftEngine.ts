@@ -112,12 +112,19 @@ function trimCompleted(list: OtoTask[]): OtoTask[] {
   return list.filter(t => t.status !== 'COMPLETED' || !latest || latest.has(t.id)).map(t => (t.status === 'COMPLETED' ? withoutRoutes(t) : t));
 }
 
+/** Без новых точек дольше этого сигнал считается потерянным */
+const GPS_LOST_MS = 30_000;
+/** Телефон ближе этого к концу маршрута: инженер прибыл */
+const GPS_ARRIVED_M = 40;
+
 export class ShiftEngine {
   // --- конфигурация полигона
   private airfieldMode: AirfieldMode;
   private customElements: AirportElement[];
   private customConnections: AirportConnection[];
   private requests: DefectRequest[] = [];
+  /** Последние точки с телефонов: в снимок не идут, после перезапуска свежих точек всё равно нет */
+  private gpsFixes = new Map<string, { x: number; y: number; accuracyM: number; relative?: boolean; at: number }>();
   private activeStands: Stand[] = SVO_STANDS;
   private activeFacilities: Facility[] = REAL_SVO_FACILITIES;
   private standById = new Map<string, Stand>();
@@ -262,6 +269,7 @@ export class ShiftEngine {
     this.enter();
     switch (cmd.type) {
       case 'CREATE_CALL': return cmd.auto ? this.insertTask(cmd.task) : this.submitTask(cmd.task);
+      case 'GPS_FIX': return this.gpsFix(cmd);
       case 'SUBMIT_REQUEST': return this.submitRequest(cmd.request);
       case 'ACCEPT_REQUEST': return this.acceptRequest(cmd.requestId, cmd.task);
       case 'REJECT_REQUEST': return this.rejectRequest(cmd.requestId, cmd.reason);
@@ -1036,9 +1044,48 @@ export class ShiftEngine {
 
 
   /** Движение сотрудников: посадка, путь по графу, возврат, обход сектора */
+  private gpsFix(cmd: { workerId: string; x: number; y: number; accuracyM: number; relative?: boolean }) {
+    if (!this.workers.some(w => w.id === cmd.workerId)) return;
+    this.gpsFixes.set(cmd.workerId, { x: cmd.x, y: cmd.y, accuracyM: cmd.accuracyM, relative: cmd.relative, at: this.now() });
+  }
+
+  /**
+   * Инженер с живым GPS стоит там, где телефон: движение по маршруту не считается, остаток пути
+   * идёт от его точки. Рядом с концом маршрута остаётся только конец — дальше обычное прибытие.
+   * Сигнала нет дольше GPS_LOST_MS: движение считается по маршруту, как у всех. settled — двигать больше не надо.
+   */
+  private followGps(worker: Worker): { worker: Worker; settled: boolean } {
+    const fix = this.gpsFixes.get(worker.id);
+    if (!fix) return { worker, settled: false };
+    if (this.now() - fix.at > GPS_LOST_MS) {
+      return { worker: worker.gps?.live ? { ...worker, gps: { ...worker.gps, live: false } } : worker, settled: false };
+    }
+    const placed: Worker = { ...worker, x: fix.x, y: fix.y, gps: { live: true, accuracyM: fix.accuracyM, ...(fix.relative ? { relative: true } : {}) } };
+    if (worker.status === 'BOARDING_VEHICLE') return { worker: placed, settled: false };
+    if (worker.status !== 'IN_TRANSIT' && worker.status !== 'RETURNING_TO_BASE') return { worker: placed, settled: true };
+    const path = worker.pathWaypoints ?? [];
+    if (path.length < 2) return { worker: placed, settled: false };
+    const end = path[path.length - 1];
+    if (Math.hypot((end.x - fix.x) * 40, (end.y - fix.y) * 28) <= GPS_ARRIVED_M) {
+      return worker.awaitingAck ? { worker: placed, settled: true } : { worker: { ...placed, pathWaypoints: [end] }, settled: false };
+    }
+    // Остаток пути — от ближайшего к телефону участка маршрута
+    let nearest = 1, best = Infinity;
+    for (let i = 1; i < path.length; i++) {
+      const a = path[i - 1], b = path[i], dx = b.x - a.x, dy = b.y - a.y;
+      const t = Math.max(0, Math.min(1, ((fix.x - a.x) * dx + (fix.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+      const d = Math.hypot(a.x + t * dx - fix.x, a.y + t * dy - fix.y);
+      if (d < best) { best = d; nearest = i; }
+    }
+    return { worker: { ...placed, pathWaypoints: [{ x: fix.x, y: fix.y }, ...path.slice(nearest)], currentSegmentIndex: 0 }, settled: true };
+  }
+
   private moveWorkers(dtSec: number) {
     const simSpeed = this.simSpeed;
-    const nextWorkers = this.workers.map((worker): Worker => {
+    const nextWorkers = this.workers.map((original): Worker => {
+      const followed = this.followGps(original);
+      if (followed.settled) return followed.worker;
+      const worker = followed.worker;
       // Уведомление отправлено, но сотрудник ещё не подтвердил выезд — стоит на месте
       if (worker.awaitingAck && (worker.status === 'BOARDING_VEHICLE' || worker.status === 'IN_TRANSIT')) return worker;
 

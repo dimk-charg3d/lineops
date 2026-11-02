@@ -312,6 +312,8 @@ export interface Worker {
   currentTaskId?: string;
   /** Массив путевых точек запланированного маршрута по графу */
   pathWaypoints?: { x: number; y: number }[];
+  /** Геопозиция с телефона. live — точки идут; иначе позиция досчитывается по маршруту */
+  gps?: { live: boolean; accuracyM: number; relative?: boolean };
   /** Скорость перемещения (% пройденного пути за 1 сим-секунду) */
   pathSpeedPctPerSimSec?: number;
   /** Индекс текущего преодолеваемого сегмента маршрута */
