@@ -17,111 +17,28 @@ import { courierStatusText } from '../services/partsLogistics';
 import { formatSimClock } from '../utils/time';
 import { TASK_STATUS_LABEL, workerStatusLabel } from './labels';
 import type { MapFocus } from './focus';
+import { Panel, Stat } from './ui';
 
 const shortStand = (label: string) => label.replace(/^Стоянка\s*/i, '');
+type SlaVerdict = 'ok' | 'late' | 'pending';
+/** Уложился ли вызов в норматив: по факту прибытия бригады; не прибывшая сверх нормы — уже просрочка. */
+const slaVerdict = (t: OtoTask, nowSec: number): SlaVerdict => {
+  const created = t.createdAtSimSec ?? 0;
+  const limitSec = t.slaLimitMinutes * 60;
+  if (t.arrivedAtSimSec != null) return t.arrivedAtSimSec - created <= limitSec ? 'ok' : 'late';
+  return nowSec - created > limitSec ? 'late' : 'pending';
+};
 const fmtMin = (min: number) => `${Math.max(0, Math.round(min * 10) / 10).toString().replace('.', ',')} мин`;
 
-const Card: React.FC<{
-  title: string;
-  icon?: React.ReactNode;
-  right?: React.ReactNode;
-  children: React.ReactNode;
-  tone?: 'danger' | 'warn';
-  className?: string;
-}> = ({ title, icon, right, children, tone, className = '' }) => (
-  <section
-    className={`p-6 min-w-0 rounded-2xl border transition-all ${className}`}
-    style={{
-      background: 'var(--surface)',
-      borderColor: tone === 'danger' ? 'var(--danger)' : tone === 'warn' ? 'var(--warn)' : 'var(--border)',
-      boxShadow: tone === 'danger' ? '0 0 0 1px var(--danger), var(--shadow)' : tone === 'warn' ? '0 0 0 1px var(--warn), var(--shadow)' : 'var(--shadow)',
-    }}
-  >
-    <div className="flex items-center gap-3 mb-4 pb-2.5 border-b" style={{ borderColor: 'var(--border)' }}>
-      {icon && (
-        <span
-          className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
-          style={{
-            background: tone === 'danger' ? 'var(--danger-soft)' : tone === 'warn' ? 'var(--warn-soft)' : 'var(--surface-2)',
-            color: tone === 'danger' ? 'var(--danger)' : tone === 'warn' ? 'var(--warn)' : 'var(--accent)',
-          }}
-        >
-          {icon}
-        </span>
-      )}
-      <h2 className="text-[15px] font-bold text-[var(--text)] tracking-tight flex-1">{title}</h2>
-      {right}
-    </div>
-    {children}
-  </section>
-);
-
-const Stat: React.FC<{ value: React.ReactNode; label: string; tone?: 'danger' | 'warn' | 'ok' }> = ({ value, label, tone }) => (
-  <div
-    className="min-w-0 p-4 rounded-xl border flex flex-col justify-between transition-all"
-    style={{
-      background: 'var(--surface-2)',
-      borderColor: tone === 'danger' ? 'rgba(210, 52, 47, 0.35)' : tone === 'warn' ? 'rgba(183, 121, 31, 0.35)' : 'var(--border)',
-    }}
-  >
-    <div
-      className="num text-[34px] font-extrabold leading-none tracking-tight"
-      style={{
-        color: tone === 'danger' ? 'var(--danger)' : tone === 'warn' ? 'var(--warn)' : tone === 'ok' ? 'var(--ok)' : 'var(--text)',
-      }}
-    >
-      {value}
-    </div>
-    <div className="text-[13px] font-medium mt-2 leading-snug" style={{ color: 'var(--text-2)' }}>
-      {label}
-    </div>
-  </div>
-);
-
 const TaskButton: React.FC<{ task: OtoTask; onClick: () => void }> = ({ task, onClick }) => (
-  <button
-    type="button"
-    className="w-full text-left rounded-xl p-3 border transition-all cursor-pointer hover:border-[var(--accent)]"
-    style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}
-    onClick={onClick}
-    title="Открыть вызов на карте"
-  >
-    <div className="flex items-baseline gap-2.5">
-      <span className="num text-[14px] font-bold text-[var(--text)]">{task.id}</span>
-      <span className="ui-tag num">{shortStand(task.standLabel)}</span>
-      {task.priority !== 'ROUTINE' && (
-        <span className={`ui-tag ${task.priority === 'AOG' ? 'ui-tag-danger' : 'ui-tag-warn'}`}>
-          {task.priority}
-        </span>
-      )}
-      <span className="ml-auto text-[13px] font-medium" style={{ color: 'var(--text-3)' }}>
-        {TASK_STATUS_LABEL[task.status] ?? task.status}
-      </span>
-    </div>
-    <div className="text-[14px] truncate mt-1.5 font-medium" style={{ color: 'var(--text-2)' }}>
-      {task.defectLabel || task.categoryLabel}
-    </div>
-  </button>
-);
-
-const WorkerButton: React.FC<{ worker: Worker; onClick?: () => void }> = ({ worker, onClick }) => (
-  <button
-    type="button"
-    className="w-full text-left rounded-xl p-3 border transition-all cursor-pointer hover:border-[var(--accent)]"
-    style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}
-    onClick={onClick}
-    title="Показать на карте"
-  >
+  <button type="button" className="w-full text-left rounded-lg px-2 py-1.5 hover:bg-[var(--surface-2)]" onClick={onClick} title="Открыть вызов на карте">
     <div className="flex items-baseline gap-2">
-      <span className="text-[14px] font-semibold truncate text-[var(--text)]">{worker.name}</span>
-      <span className="ui-tag num font-bold">{worker.categoryCode}</span>
-      <span className="ml-auto text-[13px] num font-medium" style={{ color: worker.awaitingAck ? 'var(--warn)' : 'var(--text-3)' }}>
-        {worker.status}
-      </span>
+      <span className="num text-[13px] font-semibold">{task.id}</span>
+      <span className="ui-tag num">{shortStand(task.standLabel)}</span>
+      {task.priority !== 'ROUTINE' && <span className={`ui-tag ${task.priority === 'AOG' ? 'ui-tag-danger' : 'ui-tag-warn'}`}>{task.priority}</span>}
+      <span className="ml-auto text-[11.5px]" style={{ color: 'var(--text-3)' }}>{TASK_STATUS_LABEL[task.status] ?? task.status}</span>
     </div>
-    <div className="text-[13px] truncate mt-1" style={{ color: 'var(--text-3)' }}>
-      {worker.position || worker.id}
-    </div>
+    <div className="text-[12.5px] truncate mt-0.5" style={{ color: 'var(--text-2)' }}>{task.defectLabel || task.categoryLabel}</div>
   </button>
 );
 
@@ -159,11 +76,11 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, stands, risks, an
   };
 
   return (
-    <div className="grid gap-6" style={{ gridTemplateColumns: 'minmax(0, 1.45fr) minmax(340px, 1fr)' }}>
-      <div className="space-y-6 min-w-0">
+    <div className="grid gap-3" style={{ gridTemplateColumns: 'minmax(0, 1.45fr) minmax(340px, 1fr)' }}>
+      <div className="space-y-3 min-w-0">
         {/* 1. Сводные оперативные показатели смены */}
-        <Card title="Смена сейчас" icon={<Clock className="w-5 h-5" />}>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <Panel title="Смена сейчас" icon={<Clock className="w-4 h-4" />}>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-4">
             <Stat value={open.length} label="открытых вызовов" />
             <Stat value={byStatus('QUEUED').length} label="ждут бригаду" tone={byStatus('QUEUED').length > 0 ? 'warn' : undefined} />
             <Stat value={byStatus('DISPATCHED').length} label="бригады в пути" />
@@ -173,12 +90,12 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, stands, risks, an
             <Stat value={newRequests.length} label="сообщений ждут разбора" tone={newRequests.length > 0 ? 'warn' : undefined} />
             <Stat value={anomalies.length} label="аномалий" tone={anomalies.length > 0 ? 'warn' : 'ok'} />
           </div>
-        </Card>
+        </Panel>
 
         {/* 2. Графическая аналитика: Динамика SLA и утилизация */}
-        <div className="grid gap-6 lg:grid-cols-2 min-w-0">
+        <div className="grid gap-3 lg:grid-cols-2 min-w-0">
           {/* График динамики соблюдения норматива SLA (≤ 15 мин) */}
-          <Card
+          <Panel
             title="Динамика соблюдения норматива SLA (15 мин)"
             icon={<Clock className="w-4 h-4" />}
             right={
@@ -197,10 +114,14 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, stands, risks, an
                 const endSec = (h + 1) * 3600;
                 const inSlice = tasks.filter(t => (t.createdAtSimSec ?? 0) >= startSec && (t.createdAtSimSec ?? 0) < endSec);
                 const count = inSlice.length;
-                const onTime = inSlice.filter(t => t.withinSla || (t.maxEtaMinutes ?? 0) <= 15).length;
-                const sla = count > 0 ? Math.round((onTime / count) * 100) : 100;
-                return { hour: h + 1, count, onTime, sla };
+                const verdicts = inSlice.map(t => slaVerdict(t, simClockSec)).filter(v => v !== 'pending');
+                const onTime = verdicts.filter(v => v === 'ok').length;
+                // Час без оценённых вызовов не рисуем: «100%» там означало бы, что проверять было нечего
+                const sla = verdicts.length > 0 ? Math.round((onTime / verdicts.length) * 100) : null;
+                return { hour: h + 1, count, sla };
               });
+              const judged = tasks.map(t => slaVerdict(t, simClockSec)).filter(v => v !== 'pending');
+              const totalSla = judged.length > 0 ? Math.round((judged.filter(v => v === 'ok').length / judged.length) * 100) : null;
               const maxCount = Math.max(5, ...slices.map(s => s.count));
 
               // SVG размеры
@@ -215,7 +136,13 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, stands, risks, an
               const getYCount = (val: number) => padY + chartH - (val / maxCount) * chartH;
               const getYSla = (val: number) => padY + chartH - (val / 100) * chartH;
 
-              const slaPoints = slices.map((s, i) => `${getX(i)},${getYSla(s.sla)}`).join(' ');
+              const slaSegments: string[] = [];
+              let run: string[] = [];
+              slices.forEach((s, i) => {
+                if (s.sla == null) { if (run.length) slaSegments.push(run.join(' ')); run = []; return; }
+                run.push(`${getX(i)},${getYSla(s.sla)}`);
+              });
+              if (run.length) slaSegments.push(run.join(' '));
 
               return (
                 <div className="space-y-2">
@@ -259,15 +186,18 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, stands, risks, an
                       })}
 
                       {/* Линия SLA */}
-                      <polyline
-                        fill="none"
-                        stroke="var(--ok)"
-                        strokeWidth={2}
-                        strokeLinejoin="round"
-                        strokeLinecap="round"
-                        points={slaPoints}
-                      />
-                      {slices.map((s, i) => (
+                      {slaSegments.map((pts, i) => (
+                        <polyline
+                          key={`l-${i}`}
+                          fill="none"
+                          stroke="var(--ok)"
+                          strokeWidth={2}
+                          strokeLinejoin="round"
+                          strokeLinecap="round"
+                          points={pts}
+                        />
+                      ))}
+                      {slices.map((s, i) => s.sla == null ? null : (
                         <circle
                           key={`c-${s.hour}`}
                           cx={getX(i)}
@@ -282,21 +212,19 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, stands, risks, an
                   </div>
                   <div className="flex items-center justify-between text-[13px] pt-1 border-t" style={{ borderColor: 'var(--border)' }}>
                     <span style={{ color: 'var(--text-3)' }}>Текущий средний SLA:</span>
-                    <span className="num font-bold" style={{ color: 'var(--ok)' }}>
-                      {tasks.length > 0
-                        ? `${Math.round((tasks.filter(t => t.withinSla || (t.maxEtaMinutes ?? 0) <= 15).length / tasks.length) * 100)}%`
-                        : '100%'}
+                    <span className="num font-bold" style={{ color: totalSla == null ? 'var(--text-3)' : totalSla < 95 ? 'var(--danger)' : 'var(--ok)' }}>
+                      {totalSla == null ? '—' : `${totalSla}%`}
                     </span>
                   </div>
                 </div>
               );
             })()}
-          </Card>
+          </Panel>
 
           {/* Гистограмма распределения времени прибытия (ETA) */}
-          <Card title="Распределение времени прибытия (ETA)" icon={<Clock className="w-4 h-4" />}>
+          <Panel title="Распределение времени прибытия (ETA)" icon={<Clock className="w-4 h-4" />}>
             {(() => {
-              const withEta = tasks.filter(t => (t.maxEtaMinutes ?? 0) > 0 || t.status !== 'QUEUED');
+              const withEta = tasks.filter(t => t.crew.length > 0);
               const total = Math.max(1, withEta.length);
               const bExpress = withEta.filter(t => (t.maxEtaMinutes ?? 0) < 5).length;
               const bOpt = withEta.filter(t => (t.maxEtaMinutes ?? 0) >= 5 && (t.maxEtaMinutes ?? 0) < 10).length;
@@ -344,71 +272,24 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, stands, risks, an
                 </div>
               );
             })()}
-          </Card>
+          </Panel>
         </div>
 
-        {/* 3. Инфографика: Загрузка квалификаций B1 / B2 / Cat A */}
-        <Card title="Баланс квалификаций и утилизация смены" icon={<Users className="w-4 h-4" />}>
-          <div className="grid gap-3 md:grid-cols-3">
-            {(['B1', 'B2', 'A'] as const).map(cat => {
-              const catWorkers = workers.filter(w => !w.offShift && w.categoryCode === cat);
-              const total = catWorkers.length;
-              const working = catWorkers.filter(w => w.status === 'WORKING_ON_SITE').length;
-              const transitCat = catWorkers.filter(w => w.status === 'IN_TRANSIT' || w.status === 'BOARDING_VEHICLE').length;
-              const freeCat = catWorkers.filter(w => w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING').length;
-              const busy = working + transitCat;
-              const utilPct = total > 0 ? Math.round((busy / total) * 100) : 0;
-
-              const title = cat === 'B1' ? 'B1 · Планер и ДУ' : cat === 'B2' ? 'B2 · Авионика' : 'Cat A · Линейные техники';
-
-              return (
-                <div key={cat} className="p-2.5 rounded-lg border space-y-2" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[14px] font-bold">{title}</span>
-                    <span className="ui-tag num font-bold" style={{ color: utilPct >= 80 ? 'var(--danger)' : utilPct >= 50 ? 'var(--warn)' : 'var(--ok)' }}>
-                      {utilPct}%
-                    </span>
-                  </div>
-                  <div className="flex items-baseline gap-1 text-[28px] font-bold num">
-                    <span>{busy}</span>
-                    <span className="text-[14px] font-normal" style={{ color: 'var(--text-3)' }}>из {total} заняты</span>
-                  </div>
-                  {/* Прогресс-бар с сегментами */}
-                  <div className="w-full h-2 rounded-full overflow-hidden flex" style={{ background: 'var(--surface-3)' }}>
-                    {total > 0 && (
-                      <>
-                        <div style={{ width: `${(working / total) * 100}%`, background: 'var(--st-work)' }} title={`На борту: ${working}`} />
-                        <div style={{ width: `${(transitCat / total) * 100}%`, background: 'var(--st-transit)' }} title={`В пути: ${transitCat}`} />
-                        <div style={{ width: `${(freeCat / total) * 100}%`, background: 'var(--st-free)' }} title={`Свободны: ${freeCat}`} />
-                      </>
-                    )}
-                  </div>
-                  <div className="grid grid-cols-3 gap-1 text-[13px] pt-1" style={{ color: 'var(--text-3)' }}>
-                    <div>Свободно: <b className="num" style={{ color: 'var(--ok)' }}>{freeCat}</b></div>
-                    <div>В пути: <b className="num" style={{ color: 'var(--text-2)' }}>{transitCat}</b></div>
-                    <div>У борта: <b className="num" style={{ color: 'var(--text-2)' }}>{working}</b></div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </Card>
-
         <div className="grid gap-3 lg:grid-cols-2 min-w-0">
-          <Card title={`AOG · ${aog.length}`} icon={<AlertTriangle className="w-4 h-4" />} tone={aog.length > 0 ? 'danger' : undefined}>
-            {aog.length === 0 && <div className="text-[14px]" style={{ color: 'var(--text-3)' }}>AOG нет. Диспетчер объявляет AOG сам — кабинет только показывает.</div>}
+          <Panel title={`AOG · ${aog.length}`} icon={<AlertTriangle className="w-4 h-4" />} tone={aog.length > 0 ? 'danger' : undefined}>
+            {aog.length === 0 && <div className="text-[13px]" style={{ color: 'var(--text-3)' }}>AOG нет. Диспетчер объявляет AOG сам — кабинет только показывает.</div>}
             <div className="space-y-1">
               {aog.map(t => <TaskButton key={t.id} task={t} onClick={() => goMap(t.id)} />)}
             </div>
-          </Card>
+          </Panel>
 
-          <Card title={`Риск норматива · ${risks.length}`} icon={<Clock className="w-4 h-4" />} tone={risks.length > 0 ? 'danger' : undefined}>
-            {risks.length === 0 && <div className="text-[14px]" style={{ color: 'var(--text-3)' }}>Все открытые вызовы успевают в норму.</div>}
+          <Panel title={`Риск норматива · ${risks.length}`} icon={<Clock className="w-4 h-4" />} tone={risks.length > 0 ? 'danger' : undefined}>
+            {risks.length === 0 && <div className="text-[13px]" style={{ color: 'var(--text-3)' }}>Все открытые вызовы успевают в норму.</div>}
             <div className="space-y-1">
               {risks.slice(0, 8).map(r => (
                 <button key={r.taskId} type="button" className="w-full text-left rounded-lg px-2 py-1.5 hover:bg-[var(--surface-2)]" onClick={() => goMap(r.taskId)}>
                   <div className="flex items-baseline gap-2">
-                    <span className="num text-[14px] font-semibold">{r.taskId}</span>
+                    <span className="num text-[13px] font-semibold">{r.taskId}</span>
                     <span className="ui-tag num">{shortStand(r.standLabel)}</span>
                     <span className="ml-auto num text-[13px]" style={{ color: r.lateMin > 0 ? 'var(--danger)' : 'var(--warn)' }}>
                       {r.lateMin > 0 ? `опоздание ${fmtMin(r.lateMin)}` : `запас ${fmtMin(r.slaLeftMin)}`}
@@ -418,42 +299,42 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, stands, risks, an
                 </button>
               ))}
             </div>
-          </Card>
+          </Panel>
 
-          <Card title={`Сообщения извне · ${newRequests.length}`} icon={<Radio className="w-4 h-4" />} tone={newRequests.length > 0 ? 'warn' : undefined}>
-            {newRequests.length === 0 && <div className="text-[14px]" style={{ color: 'var(--text-3)' }}>Новых сообщений нет.</div>}
+          <Panel title={`Сообщения извне · ${newRequests.length}`} icon={<Radio className="w-4 h-4" />} tone={newRequests.length > 0 ? 'warn' : undefined}>
+            {newRequests.length === 0 && <div className="text-[13px]" style={{ color: 'var(--text-3)' }}>Новых сообщений нет.</div>}
             <div className="space-y-1.5">
               {newRequests.map(r => (
                 <div key={r.id} className="rounded-lg px-2 py-1.5" style={{ background: 'var(--danger-soft)' }}>
                   <div className="flex items-baseline gap-2">
-                    <span className="num text-[14px] font-semibold">{r.id}</span>
+                    <span className="num text-[13px] font-semibold">{r.id}</span>
                     <span className="ui-tag num">{shortStand(r.standLabel)}</span>
                     <span className="ml-auto text-[13px]" style={{ color: 'var(--text-3)' }}>{r.source}</span>
                   </div>
-                  <div className="text-[14px] mt-0.5">{r.text}</div>
+                  <div className="text-[13px] mt-0.5">{r.text}</div>
                   <button type="button" className="ui-btn ui-btn-sm mt-1.5" onClick={() => goMap(undefined)}>Открыть карту</button>
                 </div>
               ))}
             </div>
-          </Card>
+          </Panel>
 
-          <Card title={`Ждут разбора · ${escalations.length}`} icon={<Wrench className="w-4 h-4" />} tone={escalations.length > 0 ? 'warn' : undefined}>
-            {escalations.length === 0 && <div className="text-[14px]" style={{ color: 'var(--text-3)' }}>Эскалаций нет.</div>}
+          <Panel title={`Ждут разбора · ${escalations.length}`} icon={<Wrench className="w-4 h-4" />} tone={escalations.length > 0 ? 'warn' : undefined}>
+            {escalations.length === 0 && <div className="text-[13px]" style={{ color: 'var(--text-3)' }}>Эскалаций нет.</div>}
             <div className="space-y-1">
               {escalations.map(t => (
                 <button key={t.id} type="button" className="w-full text-left rounded-lg px-2 py-1.5 hover:bg-[var(--surface-2)]" onClick={() => onDebug(t.id)}>
                   <div className="flex items-baseline gap-2">
-                    <span className="num text-[14px] font-semibold">{t.id}</span>
+                    <span className="num text-[13px] font-semibold">{t.id}</span>
                     <span className="text-[13px] truncate" style={{ color: 'var(--text-2)' }}>{t.escalation?.message}</span>
                     <ArrowUpRight className="w-3.5 h-3.5 ml-auto" />
                   </div>
                 </button>
               ))}
             </div>
-          </Card>
+          </Panel>
         </div>
 
-        <Card title="Вызовы по состояниям" icon={<Wrench className="w-4 h-4" />}>
+        <Panel title="Вызовы по состояниям" icon={<Wrench className="w-4 h-4" />}>
           <div className="grid gap-3 md:grid-cols-3">
             {([['QUEUED', 'Ждут бригаду'], ['DISPATCHED', 'В пути'], ['WORKING', 'На борту']] as const).map(([s, label]) => (
               <div key={s} className="min-w-0">
@@ -465,11 +346,11 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, stands, risks, an
               </div>
             ))}
           </div>
-        </Card>
+        </Panel>
       </div>
 
-      <div className="space-y-6 min-w-0">
-        <Card title="Люди" icon={<Users className="w-5 h-5" />} right={<button className="ui-btn" style={{ height: 32, padding: '0 12px', fontSize: 13, borderRadius: 8 }} onClick={() => goMap()}>На карту</button>}>
+      <div className="space-y-3 min-w-0">
+        <Panel title="Люди" icon={<Users className="w-4 h-4" />} right={<button className="ui-btn ui-btn-sm" onClick={() => goMap()}>На карту</button>}>
           <div className="grid grid-cols-3 gap-x-3 gap-y-3">
             <Stat value={free.length} label="свободны" tone="ok" />
             <Stat value={transit.length} label="в пути" />
@@ -480,23 +361,23 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, stands, risks, an
           </div>
           <div className="mt-3 space-y-1">
             {workers.filter(w => w.awaitingAck).slice(0, 5).map(w => (
-              <div key={w.id} className="flex items-center gap-2 text-[14px]" style={{ color: 'var(--warn)' }}>
+              <div key={w.id} className="flex items-center gap-2 text-[13px]" style={{ color: 'var(--warn)' }}>
                 <PhoneOff className="w-3.5 h-3.5" />
                 <span className="truncate">{w.name}</span>
                 <span className="ml-auto num">{w.currentTaskId ?? '—'}</span>
               </div>
             ))}
             {gpsLost.slice(0, 4).map(w => (
-              <div key={w.id} className="flex items-center gap-2 text-[14px]" style={{ color: 'var(--text-3)' }}>
+              <div key={w.id} className="flex items-center gap-2 text-[13px]" style={{ color: 'var(--text-3)' }}>
                 <MapPin className="w-3.5 h-3.5" />
                 <span className="truncate">GPS: {w.name}</span>
                 <span className="ml-auto">по маршруту</span>
               </div>
             ))}
           </div>
-        </Card>
+        </Panel>
 
-        <Card title="Транспорт и детали" icon={<Car className="w-4 h-4" />}>
+        <Panel title="Транспорт и детали" icon={<Car className="w-4 h-4" />}>
           <div className="grid grid-cols-2 gap-2">
             <Stat value={`${roster.filter(v => !v.holderId).length}/${roster.length}`} label="машин свободно" />
             <Stat value={couriers?.filter(c => c.status === 'IDLE').length ?? 0} label="шаттлов на складах" />
@@ -526,20 +407,20 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, stands, risks, an
               </div>
             ))}
           </div>
-        </Card>
+        </Panel>
 
-        <Card title="Аномалии" icon={<AlertTriangle className="w-4 h-4" />} tone={anomalies.length ? 'warn' : undefined} right={<span className="text-[13px]" style={{ color: 'var(--text-3)' }}>{formatSimClock(simClockSec, state.shiftStartHour)}</span>}>
-          {anomalies.length === 0 && <div className="text-[14px]" style={{ color: 'var(--text-3)' }}>По текущим данным аномалий нет.</div>}
+        <Panel title="Аномалии" icon={<AlertTriangle className="w-4 h-4" />} tone={anomalies.length ? 'warn' : undefined} right={<span className="text-[13px]" style={{ color: 'var(--text-3)' }}>{formatSimClock(simClockSec, state.shiftStartHour)}</span>}>
+          {anomalies.length === 0 && <div className="text-[13px]" style={{ color: 'var(--text-3)' }}>По текущим данным аномалий нет.</div>}
           <div className="space-y-1.5 max-h-56 overflow-y-auto">
             {anomalies.slice(0, 8).map(a => (
               <button key={a.id} type="button" className="w-full text-left rounded-lg px-2 py-1.5 hover:bg-[var(--surface-2)]" onClick={() => a.taskId ? goMap(a.taskId) : a.workerId ? goMap(undefined, a.workerId) : undefined}>
-                <div className="text-[14px] font-medium" style={{ color: a.tone === 'danger' ? 'var(--danger)' : 'var(--warn)' }}>{a.title}</div>
+                <div className="text-[13px] font-medium" style={{ color: a.tone === 'danger' ? 'var(--danger)' : 'var(--warn)' }}>{a.title}</div>
                 <div className="text-[13px]" style={{ color: 'var(--text-3)' }}>{a.detail}</div>
                 {a.action && <div className="text-[13px] mt-0.5" style={{ color: 'var(--text-2)' }}>{a.action}</div>}
               </button>
             ))}
           </div>
-        </Card>
+        </Panel>
       </div>
     </div>
   );

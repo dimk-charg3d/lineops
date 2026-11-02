@@ -8,7 +8,7 @@
  * ============================================================================
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Bug, LayoutDashboard, LogIn, Radio, RefreshCw, Users, WifiOff, ArrowLeftRight } from 'lucide-react';
+import { BookOpen, Bug, LayoutDashboard, LogIn, RefreshCw, Users, WifiOff, ArrowLeftRight } from 'lucide-react';
 import { useServerAuth } from '../hooks/useServerAuth';
 import { useRemoteShift } from '../hooks/useRemoteShift';
 import { fetchTimeline, type TimelineRow } from '../services/serverLink';
@@ -24,6 +24,7 @@ import { MonitorTab } from './MonitorTab';
 import { DebugTab } from './DebugTab';
 import { CatalogTab } from './CatalogTab';
 import { CrewTab } from './CrewTab';
+import { Logo } from '../components/Logo';
 
 type Tab = 'MONITOR' | 'DEBUG' | 'CATALOG' | 'CREW';
 const TAB_LABEL: Record<Tab, string> = { MONITOR: 'Мониторинг', DEBUG: 'Разбор', CATALOG: 'Каталог', CREW: 'Смена' };
@@ -201,115 +202,52 @@ export const ShiftLeadApp: React.FC = () => {
   }
 
   const command = (cmd: EngineCommand) => remote?.send(cmd);
+  const escalated = state.tasks.filter(x => x.escalation && x.status !== 'COMPLETED').length;
 
   return (
-    <div className="min-h-screen flex flex-col" style={{ background: 'var(--bg)', color: 'var(--text)' }}>
-      <header className="border-b px-6 py-3.5 flex items-center justify-between gap-4 flex-wrap shrink-0 sticky top-0 z-40 backdrop-blur-md" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
-        <div className="flex items-center gap-3.5 min-w-0">
-          <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 shadow-sm" style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}>
-            <Radio className="w-5 h-5" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="text-[16px] font-bold tracking-tight text-[var(--text)]">Кабинет начальника смены</span>
-              <span className="px-1.5 py-0.5 rounded text-[11px] font-bold tracking-wide uppercase" style={{ background: 'var(--surface-3)', color: 'var(--text-2)' }}>SVO</span>
-            </div>
-            <div className="text-[13px] font-medium flex items-center gap-2 mt-0.5" style={{ color: 'var(--text-2)' }}>
-              <span>Смена <b className="num text-[var(--text)]">{session?.room}</b></span>
-              <span style={{ color: 'var(--border-strong)' }}>•</span>
-              <span className="num font-semibold flex items-center gap-1.5" style={{ color: 'var(--text)' }}>
-                <span className="w-2 h-2 rounded-full animate-pulse" style={{ background: state.isPaused ? 'var(--warn)' : 'var(--ok)' }} />
-                {formatSimClock(state.simClockSec, state.shiftStartHour)}
-              </span>
-            </div>
-          </div>
+    <div className="h-screen flex flex-col" style={{ background: 'var(--bg)', color: 'var(--text)' }}>
+      <header className="h-14 shrink-0 px-3 flex items-center gap-2.5 relative z-40 border-b" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
+        <div className="shrink-0 flex items-center" style={{ color: 'var(--text)' }} title="LineOps · кабинет начальника смены">
+          <span className="min-[1400px]:hidden"><Logo height={30} withName={false} /></span>
+          <span className="hidden min-[1400px]:inline-flex"><Logo height={30} caption="начальник смены" /></span>
         </div>
+        <div className="w-px h-6 shrink-0" style={{ background: 'var(--border)' }} />
 
-        <nav className="p-1 rounded-2xl border flex items-center gap-1.5 shadow-sm max-w-full overflow-x-auto" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }} role="tablist" aria-label="Разделы кабинета">
+        <div className="ui-seg shrink-0 max-w-full overflow-x-auto" role="tablist" aria-label="Разделы кабинета">
           {(Object.keys(TAB_LABEL) as Tab[]).map(t => {
-            const isActive = tab === t;
-            let badge: React.ReactNode = null;
-            if (t === 'MONITOR' && anomalyResult.anomalies.length > 0) {
-              badge = <span className="px-1.5 py-0.5 rounded-full text-[11px] font-bold num" style={{ background: 'var(--warn-soft)', color: 'var(--warn)' }}>{anomalyResult.anomalies.length}</span>;
-            } else if (t === 'DEBUG' && state.tasks.filter(x => x.escalation && x.status !== 'COMPLETED').length > 0) {
-              badge = <span className="px-1.5 py-0.5 rounded-full text-[11px] font-bold num" style={{ background: 'var(--warn-soft)', color: 'var(--warn)' }}>{state.tasks.filter(x => x.escalation && x.status !== 'COMPLETED').length}</span>;
-            } else if (t === 'CREW') {
-              badge = <span className="px-1.5 py-0.5 rounded-full text-[11px] font-bold num" style={{ background: 'var(--surface-3)', color: 'var(--text-2)' }}>{state.workers.filter(w => !w.offShift).length}</span>;
-            }
+            const badge = t === 'MONITOR' ? anomalyResult.anomalies.length : t === 'DEBUG' ? escalated : 0;
             return (
-              <button
-                key={t}
-                onClick={() => setTab(t)}
-                className={`px-4 py-2 rounded-xl text-[14px] font-medium flex items-center gap-2 transition-all cursor-pointer border ${
-                  isActive ? 'shadow-sm font-semibold' : 'border-transparent hover:text-[var(--text)] hover:bg-[var(--surface)]'
-                }`}
-                style={
-                  isActive
-                    ? { background: 'var(--surface)', color: 'var(--text)', borderColor: 'var(--border)' }
-                    : { color: 'var(--text-2)' }
-                }
-                role="tab"
-                aria-selected={isActive}
-              >
-                <span className="w-4 h-4 flex items-center justify-center">{TAB_ICON[t]}</span>
-                <span>{TAB_LABEL[t]}</span>
-                {badge}
+              <button key={t} data-active={tab === t} onClick={() => setTab(t)} className="flex items-center gap-1.5" role="tab" aria-selected={tab === t}>
+                {TAB_ICON[t]} {TAB_LABEL[t]}
+                {badge > 0 && <span className="ui-tag ui-tag-warn num" style={{ height: 18, padding: '0 5px' }}>{badge}</span>}
               </button>
             );
           })}
-        </nav>
+        </div>
 
-        <div className="flex items-center gap-2.5 text-[13px]">
-          <span
-            className="px-3 py-1.5 rounded-xl border font-medium flex items-center gap-2"
-            style={{
-              borderColor: remoteShift.lostAt ? 'var(--danger)' : 'var(--border)',
-              background: remoteShift.lostAt ? 'var(--danger-soft)' : 'var(--surface-2)',
-              color: remoteShift.lostAt ? 'var(--danger)' : 'var(--ok)'
-            }}
-          >
-            <span className="w-2 h-2 rounded-full shrink-0" style={{ background: remoteShift.lostAt ? 'var(--danger)' : 'var(--ok)' }} />
-            {remoteShift.lostAt ? 'нет связи' : 'сервер на связи'}
-          </span>
-          <span className="px-3 py-1.5 rounded-xl border num font-semibold" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}>
-            {state.isPaused ? 'пауза' : `×${state.simSpeed}`}
-          </span>
-          <button
-            className="ui-btn"
-            style={{ height: 38, padding: '0 14px', borderRadius: 12, fontWeight: 600 }}
-            onClick={() => void switchToDispatcher({})}
-            disabled={roleBusy}
-            title="Остаться тем же аккаунтом и сменой, перейти на экран диспетчера"
-          >
-            <ArrowLeftRight className="w-4 h-4" /> {roleBusy ? 'Переключаю…' : 'В диспетчерскую'}
+        <div className="flex-1" />
+
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="text-[12px] hidden md:inline" style={{ color: 'var(--text-3)' }}>Смена <b className="num" style={{ color: 'var(--text)' }}>{session?.room}</b></span>
+          <span className="ui-tag num" title="Часы смены">{formatSimClock(state.simClockSec, state.shiftStartHour)}</span>
+          <span className="ui-tag num">{state.isPaused ? 'пауза' : `×${state.simSpeed}`}</span>
+          <span className={`ui-tag ${remoteShift.lostAt ? 'ui-tag-danger' : 'ui-tag-ok'}`}>{remoteShift.lostAt ? 'нет связи' : 'сервер на связи'}</span>
+          <button className="ui-btn" onClick={() => void switchToDispatcher({})} disabled={roleBusy} title="Остаться тем же аккаунтом и сменой, перейти на экран диспетчера">
+            <ArrowLeftRight className="w-4 h-4" /> {roleBusy ? 'Переключаю…' : 'Диспетчерская'}
           </button>
-          <button
-            className="ui-btn"
-            style={{ height: 38, padding: '0 14px', borderRadius: 12, color: 'var(--text-3)' }}
-            onClick={auth.logout}
-          >
-            Выйти
-          </button>
+          <button className="ui-btn" onClick={auth.logout}>Выйти</button>
         </div>
       </header>
 
-      {roleError && (
-        <div className="max-w-[1700px] w-full mx-auto px-6 pt-4">
-          <div className="p-4 rounded-xl border text-[13.5px] font-medium" style={{ borderColor: 'var(--danger)', background: 'var(--danger-soft)', color: 'var(--danger)' }}>
-            {roleError}
-          </div>
-        </div>
-      )}
+      {roleError && <div className="px-3 pt-3"><div className="ui-panel px-3 py-2 text-[12.5px]" style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}>{roleError}</div></div>}
 
       {remote?.toast && (
-        <div className="max-w-[1700px] w-full mx-auto px-6 pt-4">
-          <div className="p-4 rounded-xl border text-[13.5px]" style={{ borderColor: 'var(--accent)', background: 'var(--accent-soft)', color: 'var(--accent-text)' }}>
-            {remote.toast.message}
-          </div>
+        <div className="px-3 pt-3">
+          <div className="ui-panel px-3 py-2 text-[12.5px]" style={{ borderColor: 'var(--accent)' }}>{remote.toast.message}</div>
         </div>
       )}
 
-      <main className="flex-1 min-h-0 overflow-y-auto p-6 max-w-[1700px] w-full mx-auto">
+      <main className="flex-1 min-h-0 overflow-y-auto p-3">
         {tab === 'MONITOR' && (
           <MonitorTab
             state={state}
