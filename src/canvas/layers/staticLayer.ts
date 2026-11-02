@@ -11,7 +11,7 @@ import type { MapTheme } from '../theme';
 
 export interface StaticPaths {
   roads: { open: Path2D; tunnel: Path2D; closed: Path2D };
-  ground: { apron: Path2D; taxi: Path2D; context: Path2D; spur: Path2D; zones: Path2D };
+  ground: { apron: Path2D; taxi: Path2D; context: Path2D; spur: Path2D };
 }
 
 /** Рисует фон в ctx со сдвигом pan; возвращает прямоугольники подписей терминалов (для раскладки других подписей) */
@@ -42,30 +42,19 @@ export function drawStaticLayer(
   // --- Перроны, рулёжки, здания у перрона (настоящий аэродром) ---
   if (scene.marked) {
     ctx.save();
-    // Официальная схема: газон и сплошное покрытие, как на чертеже; рулёжки уже входят в покрытие
-    if (scene.scheme) {
-      ctx.fillStyle = T.schemeGrass;
-      ctx.fillRect(-FIELD_W, -FIELD_H, FIELD_W * 3, FIELD_H * 3);
-    }
-    ctx.fillStyle = scene.scheme ? T.schemeAsphalt : T.apron;
+    ctx.fillStyle = T.apron;
     ctx.fill(groundPaths.apron);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    if (!scene.scheme) {
-      // рулёжка шириной 23 м, по оси — жёлтая линия, как на аэродроме
-      ctx.strokeStyle = T.taxiway;
-      ctx.lineWidth = 23 * SVO_UNITS_PER_M;
-      ctx.stroke(groundPaths.taxi);
-    }
-    ctx.strokeStyle = scene.scheme ? T.schemeTaxiLine : T.taxiwayLine;
+    // рулёжка шириной 23 м, по оси — жёлтая линия, как на аэродроме
+    ctx.strokeStyle = T.taxiway;
+    ctx.lineWidth = 23 * SVO_UNITS_PER_M;
+    ctx.stroke(groundPaths.taxi);
+    ctx.strokeStyle = T.taxiwayLine;
     ctx.lineWidth = hairline(zs);
     ctx.stroke(groundPaths.taxi);
-    if (scene.scheme) {
-      ctx.strokeStyle = T.schemeZone;
-      ctx.stroke(groundPaths.zones);
-    }
-    ctx.fillStyle = scene.scheme ? T.schemeContext : T.context;
-    ctx.strokeStyle = scene.scheme ? T.schemeRoofStroke : T.contextStroke;
+    ctx.fillStyle = T.context;
+    ctx.strokeStyle = T.contextStroke;
     ctx.lineWidth = 0.5;
     ctx.fill(groundPaths.context);
     ctx.stroke(groundPaths.context);
@@ -124,8 +113,8 @@ export function drawStaticLayer(
 
   // --- Терминалы ---
   ctx.save();
-  ctx.fillStyle = scene.scheme ? T.schemeRoof : T.terminalFill;
-  ctx.strokeStyle = scene.scheme ? T.schemeRoofStroke : T.terminalStroke;
+  ctx.fillStyle = T.terminalFill;
+  ctx.strokeStyle = T.terminalStroke;
   ctx.lineWidth = scene.marked ? 0.8 : 1.2;
   for (const t of scene.terminals) {
     ctx.beginPath();
@@ -139,19 +128,6 @@ export function drawStaticLayer(
     ctx.stroke();
   }
   ctx.restore();
-
-  // --- Подписи со схемы: рулёжки крупным планом, объекты ещё ближе; размер на экране постоянный ---
-  if (scene.scheme) {
-    ctx.save();
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    for (const l of scene.scheme.labels) {
-      if (zs < (l.kind === 'taxi' ? 1.3 : 1.8)) continue;
-      ctx.font = `${l.kind === 'taxi' ? 700 : 600} ${(l.kind === 'taxi' ? 10 : 9.5) / zs}px "Montserrat Alternates", sans-serif`;
-      haloText(ctx, l.text, l.x, l.y, l.kind === 'taxi' ? T.schemeTaxiText : T.schemePlaceText, T.bg, 2.5 / zs);
-    }
-    ctx.restore();
-  }
 
   // --- Дороги: обводка, полотно, осевая ---
   ctx.save();

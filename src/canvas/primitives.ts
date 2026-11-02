@@ -50,21 +50,6 @@ export function roundedPolygonPath(ctx: CanvasRenderingContext2D, pts: { x: numb
   ctx.closePath();
 }
 
-/** На карте линия заруливания только у самой стоянки, ед.: дальше она идёт по рулёжке, а маршруту нужна вся */
-const LEAD_DRAW = 24;
-function lastStretch(pts: { x: number; y: number }[], max: number) {
-  let left = max;
-  for (let i = pts.length - 1; i > 0; i--) {
-    const a = pts[i - 1], b = pts[i], d = Math.hypot(b.x - a.x, b.y - a.y);
-    if (d >= left) {
-      const t = left / (d || 1);
-      return [{ x: b.x + (a.x - b.x) * t, y: b.y + (a.y - b.y) * t }, ...pts.slice(i)];
-    }
-    left -= d;
-  }
-  return pts;
-}
-
 /**
  * Разметка стоянки настоящего аэродрома: линия заруливания, стоп-линия у носа и бледный силуэт
  * своего типа борта (по нему видно, широкий борт или узкий). Толщина линий — около пикселя на экране.
@@ -77,7 +62,7 @@ export function drawStandMarking(
   const lw = hairline(zs) * (o.leadWidth ?? 1);
   const cos = Math.cos(s.heading), sin = Math.sin(s.heading);
   // Линия заруливания — сглаженная и всегда не тоньше пикселя: на зуме не рассыпается на штрихи
-  const lead = roundPolyline(lastStretch(s.lead ?? [], LEAD_DRAW), 0.25);
+  const lead = roundPolyline(s.lead ?? [], 0.25);
   ctx.save();
   if (lead.length >= 2) {
     ctx.strokeStyle = o.lead;

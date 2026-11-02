@@ -190,7 +190,7 @@ const main = async () => {
   const runwayMidY = r2(runways.reduce((s, r) => s + toU(r.a).y + toU(r.b).y, 0) / (2 * runways.length));
 
   // Рулёжки упрощаются кусками между развилками: общая точка двух рулёжек остаётся, сеть не рвётся
-  const twRaw = ways.filter(tagged('aeroway', 'taxiway')).map(w => ({ ref: w.tags.ref as string | undefined, stitched: w.tags.stitched === 'yes', g: geomOf(w) }));
+  const twRaw = ways.filter(tagged('aeroway', 'taxiway')).map(w => ({ ref: w.tags.ref as string | undefined, g: geomOf(w) }));
   const twKey = (p: P) => `${p.x.toFixed(2)},${p.y.toFixed(2)}`;
   const twUse = new Map<string, number>();
   for (const t of twRaw) for (const p of t.g) twUse.set(twKey(p), (twUse.get(twKey(p)) ?? 0) + 1);
@@ -200,7 +200,7 @@ const main = async () => {
     for (let i = 1; i < t.g.length; i++) {
       if (i === t.g.length - 1 || (twUse.get(twKey(t.g[i])) ?? 0) > 1) { out.push(...simplify(t.g.slice(from, i + 1), 1.5).slice(1)); from = i; }
     }
-    return { ref: t.ref, stitched: t.stitched, pts: out };
+    return { ref: t.ref, pts: out };
   }).filter(t => t.pts.some(inFrame));
   const aprons: P[][] = [
     ...ways.filter(tagged('aeroway', 'apron')).map(w => closedRing(geomOf(w))).filter(Boolean) as P[][],
@@ -487,23 +487,9 @@ const main = async () => {
     facilities.push({ id, name, code, type, p, key: fk });
   };
   const ptoN = medianSpot('N', BASE_CLEAR); addFac('PTO_1', 'ПТО-1 северный комплекс (B/C)', 'ПТО-1', 'DUTY_STATION', ptoN);
-  // На схеме площадки автотранспорта размечены: автопарк там, а не там, где удобно сети
-  const siteFac = (id: string, name: string, code: string, sites: number[][], base: string) => {
-    // Ближайшая к базе смены: пеший инженер идёт за машиной от неё, а значки не должны лечь друг на друга
-    const from = vpos.get(base)!;
-    const near = sites.map(s => ({ x: s[0], y: s[1] })).filter(s => dist(s, from) >= 60).sort((a, b) => dist(a, from) - dist(b, from));
-    const p = near.find(s => attach(s, 300));
-    if (!p) throw new Error(`нет площадки для ${id}`);
-    const at = attach(p, 300);
-    if (!at) throw new Error(`площадка ${id} не присоединена к дорогам`);
-    const fk = `F:${id}`; vpos.set(fk, p); link(fk, at.key, Math.max(1, at.d));
-    facilities.push({ id, name, code, type: 'PARKING', p, key: fk });
-  };
-  if (OFFICIAL) siteFac('PARKING_1', 'Автопарк: площадки автотранспорта у северного перрона', 'Автопарк-1', osm.parking.N, ptoN);
-  else addFac('PARKING_1', 'Автопарк спецтехники северного комплекса', 'Автопарк-1', 'PARKING', medianSpot('N', BASE_CLEAR, [vpos.get(ptoN)!]));
+  addFac('PARKING_1', 'Автопарк спецтехники северного комплекса', 'Автопарк-1', 'PARKING', medianSpot('N', BASE_CLEAR, [vpos.get(ptoN)!]));
   const ptoS = medianSpot('S', BASE_CLEAR); addFac('PTO_2', 'ПТО-2 южный комплекс (D/E/F)', 'ПТО-2', 'DUTY_STATION', ptoS);
-  if (OFFICIAL) siteFac('PARKING_2', 'Автопарк: площадки автотранспорта у южного перрона', 'Автопарк-2', osm.parking.S, ptoS);
-  else addFac('PARKING_2', 'Автопарк спецтехники южного комплекса', 'Автопарк-2', 'PARKING', medianSpot('S', BASE_CLEAR, [vpos.get(ptoS)!]));
+  addFac('PARKING_2', 'Автопарк спецтехники южного комплекса', 'Автопарк-2', 'PARKING', medianSpot('S', BASE_CLEAR, [vpos.get(ptoS)!]));
   // ангарные базы: у ворот ангара, съезд к ближайшей дороге
   const hangarBase = (id: string, name: string, code: string, group: { ring: P[] }[]) => {
     const c = centroid(group.map(h => centroid(h.ring)));
@@ -630,9 +616,9 @@ const main = async () => {
   // На карте рисуются оси рулёжек. Обрывки, линии у самых стоянок (у них своя разметка) и всё,
   // что проходит по газону (сшивка сети), нужны только маршрутам: иначе схема превращается в паутину.
   const paved = (p: P) => aprons.some(a => inPoly(p, a));
-  const hiddenTaxi = (t: { pts: P[]; stitched: boolean }) => {
-    const mid = t.pts[Math.floor(t.pts.length / 2)];
-    return t.stitched || polyLen(t.pts) < 45 || stands.some(s => dist(mid, s.nose) < 75) || !paved(mid);
+  const hiddenTaxi = (pts: P[]) => {
+    const mid = pts[Math.floor(pts.length / 2)];
+    return polyLen(pts) < 45 || stands.some(s => dist(mid, s.nose) < 75) || !paved(mid);
   };
 
   // ── группы стоянок и посты ─────────────────────────────────────────────────
@@ -656,9 +642,8 @@ const main = async () => {
  *   - ${placed.length} стоянок терминалов B–F: номера, стоп-метки и линии заруливания со схемы;
  *   - служебные дороги по оси проезжей части (слой «Перронная дорога»): ${stats.roadKm} км, ${edges.length} участков; съезд к борту до ${stats.connectorMaxM} м;
  *   - контуры терминалов, ангаров и зданий, покрытия, рулёжки, ВПП ${runways.map(r => r.ref).join(' и ')}.
- * Из вариантов одного места (145, 146 или 145А) на карте простые номера; буквенный — если не ложится на уже взятое.
- * Автопарки — на площадках автотранспорта со схемы (тип 6, все операторы), ближайших к ПТО.
- * Допущения: типы бортов по стоянкам; ПТО (на схеме их нет, ставятся в середину сети дорог); назначение ангаров как баз смены;
+ * Допущения: типы бортов по стоянкам; из вариантов одного места (145, 146 или 145А) на карте один набор — широкий вариант
+ * на каждой третьей такой группе; ПТО и автопарки (на схеме их нет, ставятся в середину сети дорог); назначение ангаров как баз смены;
  * трасса тоннеля под ВПП (${tunnelLen} м) — из OpenStreetMap, перенесена на схему по совпадающим стоянкам.
  * Запасная модель из OpenStreetMap лежит рядом, в uuee_osm.ts.
  * Масштаб: поле 4000 × 2800 м, 1 ед. по X = 40 м, 1 ед. по Y = 28 м; ориентация как на схеме: ВПП горизонтально, север отклонён от верха примерно на 15°.
@@ -693,12 +678,10 @@ export const SVO_RUNWAY_MID_Y = ${runwayMidY};
 `;
   writeFileSync(OUT, header
     + (OFFICIAL ? `/** Широта и долгота → единицы карты: подобие OpenStreetMap → схема, посчитанное по совпадающим стоянкам */\nexport const SVO_GEO = ${j({ lat0: LAT0, lon0: LON0, k: osm.geo.k, c: osm.geo.c, cx: CX, cy: CY })};\n\n` : '')
-    + (OFFICIAL ? `/** Подписи со схемы: рулёжки и опорные объекты */\nexport const SVO_MAP_LABELS: { text: string; x: number; y: number; kind: 'taxi' | 'place' | 'terminal' }[] = ${j(osm.labels.filter((l: any) => inFrame(toM(l.y, l.x))).map((l: any) => ({ text: l.text, ...uPt(toM(l.y, l.x)), kind: l.kind })))};\n\n`
-      + `/** Зоны стоянок: контуры слоя «Маркировка МС ВС» */\nexport const SVO_STAND_ZONES: { x: number; y: number }[][] = ${j(ways.filter(tagged('stand_zone', 'yes')).map(w => closedRing(geomOf(w))).filter((r): r is P[] => !!r && r.some(inFrame)).map(r => unitPoly(r, 1)))};\n\n` : '')
     + `export const SVO_BUILDINGS: SvoBuilding[] = [\n${lines(buildings)}\n];\n\n`
     + `/** Прочие здания у перрона: фон карты */\nexport const SVO_CONTEXT_BUILDINGS: { x: number; y: number }[][] = [\n${lines(others.map(o => unitPoly(o, 1)))}\n];\n\n`
     + `export const SVO_APRONS: { x: number; y: number }[][] = [\n${lines(aprons.map(a => unitPoly(a, 1)))}\n];\n\n`
-    + `export const SVO_TAXIWAYS: SvoTaxiway[] = [\n${lines(taxiways.map(t => ({ ...(t.ref ? { ref: t.ref } : {}), points: t.pts.map(uPt), ...(OFFICIAL && hiddenTaxi(t) ? { hidden: true } : {}) })))}\n];\n\n`
+    + `export const SVO_TAXIWAYS: SvoTaxiway[] = [\n${lines(taxiways.map(t => ({ ...(t.ref ? { ref: t.ref } : {}), points: t.pts.map(uPt), ...(OFFICIAL && hiddenTaxi(t.pts) ? { hidden: true } : {}) })))}\n];\n\n`
     + `export const SVO_FACILITY_DEFS: SvoFacilityDef[] = [\n${lines(facOut)}\n];\n\n`
     + `export const SVO_NODE_DEFS: SvoNodeDef[] = [\n${lines(nodes)}\n];\n\n`
     + `export const SVO_EDGE_DEFS: SvoEdgeDef[] = [\n${lines(edges)}\n];\n\n`
