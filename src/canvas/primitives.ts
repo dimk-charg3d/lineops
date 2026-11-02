@@ -2,6 +2,7 @@
 import { getVehiclePool } from '../services/vehiclePool';
 import { aircraftSpec, drawAircraft } from '../services/aircraftSprite';
 import { SceneStand, SVO_UNITS_PER_M } from '../services/mapScene';
+import { hairline, roundPolyline } from './geometry';
 
 // Полифилл для CanvasRenderingContext2D.roundRect (старые браузеры)
 if (typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D.prototype.roundRect) {
@@ -58,9 +59,10 @@ export function drawStandMarking(
   o: { lead: string; leadWidth?: number; ghostFill: string; ghostStroke: string; ghost?: boolean }
 ) {
   if (s.heading === undefined) return;
-  const lw = Math.min(0.9, 1 / zs) * (o.leadWidth ?? 1);
+  const lw = hairline(zs) * (o.leadWidth ?? 1);
   const cos = Math.cos(s.heading), sin = Math.sin(s.heading);
-  const lead = s.lead ?? [];
+  // Линия заруливания — сглаженная и всегда не тоньше пикселя: на зуме не рассыпается на штрихи
+  const lead = roundPolyline(s.lead ?? [], 0.25);
   ctx.save();
   if (lead.length >= 2) {
     ctx.strokeStyle = o.lead;

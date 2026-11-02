@@ -5,6 +5,7 @@
  */
 import { FIELD_H, FIELD_W, MapScene, Rect, SVO_UNITS_PER_M } from '../../services/mapScene';
 import { drawStandMarking, haloText, roundedPolygonPath } from '../primitives';
+import { hairline, screenDash } from '../geometry';
 import { STATIC_PAD } from '../frame';
 import type { MapTheme } from '../theme';
 
@@ -50,7 +51,7 @@ export function drawStaticLayer(
     ctx.lineWidth = 23 * SVO_UNITS_PER_M;
     ctx.stroke(groundPaths.taxi);
     ctx.strokeStyle = T.taxiwayLine;
-    ctx.lineWidth = Math.min(0.6, 0.9 / zs);
+    ctx.lineWidth = hairline(zs);
     ctx.stroke(groundPaths.taxi);
     ctx.fillStyle = T.context;
     ctx.strokeStyle = T.contextStroke;
@@ -144,7 +145,8 @@ export function drawStaticLayer(
     // съезды с дороги к борту: тонкий пунктир
     ctx.strokeStyle = T.spur;
     ctx.lineWidth = 0.7;
-    ctx.setLineDash([1.6, 1.6]);
+    ctx.lineCap = 'butt';
+    ctx.setLineDash(screenDash([3, 3], zs));
     ctx.stroke(groundPaths.spur);
     ctx.setLineDash([]);
   } else {
@@ -156,12 +158,14 @@ export function drawStaticLayer(
   // Тоннель: подземный участок — пунктир по тёмному коридору
   ctx.strokeStyle = T.tunnel;
   ctx.lineWidth = 3;
-  ctx.setLineDash([9, 7]);
+  // Торцы пунктира прямые: круглые наконечники при экранном шаге съедают промежутки
+  ctx.lineCap = 'butt';
+  ctx.setLineDash(screenDash([22, 12], zs));
   ctx.stroke(roadPaths.tunnel);
   // Перекрытые дороги — оранжевый пунктир: оранжевый на карте значит только «перекрыто»
   ctx.strokeStyle = T.closed;
   ctx.lineWidth = 3.2;
-  ctx.setLineDash([4, 6]);
+  ctx.setLineDash(screenDash([4, 6], zs));
   ctx.stroke(roadPaths.closed);
   ctx.setLineDash([]);
   ctx.restore();
