@@ -199,7 +199,7 @@ export const SCENARIO_NAMES: Record<string, string> = {
   aogSilent: 'AOG без ответа',
   series: 'Серия вызовов',
   peak: 'Час пик (10 бортов)',
-  hellish: 'Экстремальная нагрузка',
+  hellish: 'Поток вызовов',
   aog: 'Перехват AOG',
   deficit: 'Кадровый дефицит',
   snow: 'Снегопад',

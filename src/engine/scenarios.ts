@@ -50,10 +50,28 @@ export interface ScenarioHost {
   drainQueue(): void;
 }
 
+/**
+ * Режим «Поток вызовов»: не все стоянки сразу, а ровный реалистичный поток.
+ * Одновременно открыто не больше FLOW_MAX_OPEN вызовов; целевой уровень плавает
+ * вокруг FLOW_CENTER, как волна рейсов, поэтому медиана числа открытых вызовов
+ * держится около 6–7, а пики доходят до десяти.
+ */
+export const FLOW_MAX_OPEN = 10;
+export const FLOW_MIN_OPEN = 4;
+export const FLOW_CENTER = 6;
+/** Сколько вызовов приходит сразу при запуске, дальше поток наращивается сам */
+export const FLOW_START_CALLS = 4;
+/** Доли приоритетов в потоке: AOG редок (как в расчёте экономики — 10%) */
+const FLOW_PRIORITY_MIX: [TaskPriority, number][] = [['AOG', 0.1], ['URGENT', 0.3], ['ROUTINE', 0.6]];
+
 export class ScenarioDirector {
-  /** Поток вызовов «Экстремальная нагрузка» включён */
+  /** Поток вызовов включён */
   stressActive = false;
   lastStressSpawnSimSec = 0;
+  /** Целевое число одновременно открытых вызовов; плавает от FLOW_MIN_OPEN до FLOW_MAX_OPEN */
+  flowLevel = Math.round(FLOW_CENTER);
+  private nextFlowLevelAtSimSec = 0;
+  private nextFlowSpawnAtSimSec = 0;
   /** Идёт урезанная смена сценария «Кадровый дефицит» */
   deficitActive = false;
   /** Погоду включил сценарий: следующий сценарий вернёт ясно */
@@ -219,32 +237,50 @@ export class ScenarioDirector {
     return this.heatCache.heat;
   }
 
-  /** Постоянный поток вызовов в сценарии «Экстремальная нагрузка» (2–4 активные заявки) */
+  /**
+   * Поток вызовов: держит число открытых вызовов у целевого уровня, который
+   * медленно плавает (4–10). Новый вызов приходит не чаще, чем раз в 6–20 сим-секунд,
+   * на стоянку без открытых работ.
+   */
   stressGenerator() {
-    if (!this.stressActive || this.host.simClockSec - this.lastStressSpawnSimSec < 8.0) return;
-    const queued = this.host.tasks.filter(t => t.status === 'QUEUED');
-    if (queued.length >= 3) return;
-    this.lastStressSpawnSimSec = this.host.simClockSec;
+    if (!this.stressActive) return;
+    const now = this.host.simClockSec;
+    const rand = this.host.rand;
+    if (now >= this.nextFlowLevelAtSimSec) {
+      // Возврат к центру плюс случайный шаг: уровень гуляет, но не уходит в крайности
+      const step = (rand() + rand() - 1) * 3;
+      this.flowLevel = Math.max(FLOW_MIN_OPEN, Math.min(FLOW_MAX_OPEN, Math.round(this.flowLevel + (FLOW_CENTER - this.flowLevel) * 0.4 + step)));
+      this.nextFlowLevelAtSimSec = now + 120 + rand() * 180;
+    }
+    if (now < this.nextFlowSpawnAtSimSec) return;
+    const open = this.host.tasks.filter(t => t.status !== 'COMPLETED').length;
+    if (open >= Math.min(this.flowLevel, FLOW_MAX_OPEN)) return;
+    if (this.spawnFlowCall()) {
+      this.lastStressSpawnSimSec = now;
+      this.nextFlowSpawnAtSimSec = now + 6 + rand() * 14;
+    }
+  }
+
+  /** Один вызов потока: горячие стоянки вызывают чаще, занятые и «остывающие» — реже */
+  private spawnFlowCall(): boolean {
     const activeStandIds = new Set(this.host.tasks.filter(t => t.status !== 'COMPLETED').map(t => t.standId));
-    const available = this.host.activeStands.filter(s => {
-      if (activeStandIds.has(s.id)) return false;
-      const lastDone = this.host.standCooldowns.get(s.id) || 0;
-      // Реалистичный интервал: не раньше 45 сим-секунд после прошлых работ на этой стоянке
-      return (this.host.simClockSec - lastDone) >= 45;
-    });
-    const candidates = available.length > 0 ? available : this.host.activeStands.filter(s => !activeStandIds.has(s.id));
-    if (candidates.length === 0) return;
-    const pick = <T,>(arr: T[]) => arr[Math.floor(this.host.rand() * arr.length)];
-    // Горячие стоянки (густой ряд у пирса, широкофюзеляжные, у полосы) вызывают чаще
+    const free = this.host.activeStands.filter(s => !activeStandIds.has(s.id));
+    // Реалистичный интервал: не раньше 45 сим-секунд после прошлых работ на этой стоянке
+    const rested = free.filter(s => (this.host.simClockSec - (this.host.standCooldowns.get(s.id) || 0)) >= 45);
+    const candidates = rested.length > 0 ? rested : free;
+    if (candidates.length === 0) return false;
+    const rand = this.host.rand;
+    const pick = <T,>(arr: T[]) => arr[Math.floor(rand() * arr.length)];
     const heat = this.standHeat();
     const weights = candidates.map(c => heatWeight(heat[c.id] ?? 0));
-    let roll = this.host.rand() * weights.reduce((a, b) => a + b, 0);
+    let roll = rand() * weights.reduce((a, b) => a + b, 0);
     let stand = candidates[candidates.length - 1];
     for (let i = 0; i < candidates.length; i++) { roll -= weights[i]; if (roll <= 0) { stand = candidates[i]; break; } }
+    let pr = rand();
+    const priority = (FLOW_PRIORITY_MIX.find(([, share]) => (pr -= share) < 0) ?? FLOW_PRIORITY_MIX[FLOW_PRIORITY_MIX.length - 1])[0];
     const defect = pick(DEFECT_TYPES);
-    const priority = pick<TaskPriority>(['AOG', 'URGENT', 'ROUTINE', 'ROUTINE']);
     const cat = pick<CategoryCode>(['B1', 'B2', 'A']);
-    this.enqueueAutoTask(stand.id, cat, priority, defect.id);
+    return this.enqueueAutoTask(stand.id, cat, priority, defect.id) != null;
   }
 
   private nextTaskId(prefix: string) {
@@ -456,11 +492,17 @@ export class ScenarioDirector {
         this.host.toast('Сценарий «AOG без ответа»: назначенный инженер молчит — через 60 с вызов перейдёт другому, диспетчер получит эскалацию.');
         break;
       }
-      case 'hellish':
+      case 'hellish': {
+        // Не все стоянки сразу: несколько вызовов на старте, дальше поток наращивается сам
         this.stressActive = true;
-        this.triggerStressTest();
-        this.host.toast('ПОСТЕПЕННЫЙ СТРЕСС-ТЕСТ: Симулятор автоматически поддерживает задачи в очереди с реалистичными интервалами!');
+        this.flowLevel = Math.round(FLOW_CENTER);
+        this.nextFlowLevelAtSimSec = this.host.simClockSec + 120 + this.host.rand() * 180;
+        this.nextFlowSpawnAtSimSec = this.host.simClockSec;
+        for (let i = 0; i < FLOW_START_CALLS; i++) this.spawnFlowCall();
+        this.nextFlowSpawnAtSimSec = this.host.simClockSec + 6 + this.host.rand() * 14;
+        this.host.toast(`Поток вызовов: до ${FLOW_MAX_OPEN} одновременно, обычно 6–7. Вызовы приходят сами; «Остановить сценарий» прекращает поток.`);
         break;
+      }
       case 'peak':
         this.triggerStressTest();
         break;
