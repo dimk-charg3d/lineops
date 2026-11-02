@@ -74,6 +74,22 @@ describe('каталог неисправностей как данные сме
     expect(state.faultCatalog.custom[0]).toMatchObject({ id: 'custom_old', name: 'Старый тип', category: 'A' });
   });
 
+  it('едущую бригаду можно усилить свободным исполнителем', () => {
+    const e = engine();
+    const task = buildCallTask({ id: 'T-MORE', stand: e.getStands()[0], faultId: 'fault_engine_cowling_latch' })!;
+    e.dispatch({ type: 'CREATE_CALL', task });
+    const before = e.getState().tasks.find(t => t.id === 'T-MORE')!;
+    expect(before.status).toBe('DISPATCHED');
+    const busy = new Set(before.crew.map(m => m.workerId));
+    const free = e.getState().workers.find(w => !busy.has(w.id) && !w.offShift && (w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING'))!;
+    e.dispatch({ type: 'MANUAL_ASSIGN', taskId: 'T-MORE', workerId: free.id, reason: 'усиление' });
+    const after = e.getState().tasks.find(t => t.id === 'T-MORE')!;
+    expect(after.status).toBe('DISPATCHED');
+    expect(after.crew).toHaveLength(before.crew.length + 1);
+    expect(after.crew.some(m => m.workerId === free.id)).toBe(true);
+    expect(e.getState().workers.find(w => w.id === free.id)?.currentTaskId).toBe('T-MORE');
+  });
+
   it('состав идущего вызова меняется только явно; работы у борта не пересобираются молча', () => {
     const e = engine();
     const task = buildCallTask({ id: 'T-RUN', stand: e.getStands()[0], faultId: 'fault_chip_detector' })!;

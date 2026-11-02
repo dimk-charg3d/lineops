@@ -211,10 +211,10 @@ export const DebugTab: React.FC<DebugTabProps> = ({ state, stands, timeline, loa
                       </button>
                     ))}
                   </div>
-                  {selected.status === 'QUEUED' && (
+                  {(selected.status === 'QUEUED' || selected.status === 'DISPATCHED') && (
                     <div className="flex items-center gap-2">
                       <select className="ui-input flex-1" value={assignId} onChange={e => setAssignId(e.target.value)}>
-                        <option value="">назначить свободного исполнителя…</option>
+                        <option value="">{selected.status === 'DISPATCHED' ? 'усилить бригаду свободным…' : 'назначить свободного исполнителя…'}</option>
                         {freeWorkers.map(w => <option key={w.id} value={w.id}>{w.name} · {w.categoryCode}</option>)}
                       </select>
                       <button className="ui-btn ui-btn-sm" disabled={!assignId} onClick={() => { send({ type: 'MANUAL_ASSIGN', taskId: selected.id, workerId: assignId, reason: 'ручной выбор начальника смены' }); setAssignId(''); }}>Назначить</button>
