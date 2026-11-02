@@ -1589,7 +1589,11 @@ export class ShiftEngine {
     const task = this.tasks.find(t => t.id === taskId);
     const worker = this.workers.find(w => w.id === workerId);
     const stand = task ? this.standById.get(task.standId) : undefined;
-    if (!task || !worker || !stand || task.status !== 'QUEUED') return;
+    if (!task || !worker || !stand) return;
+    // В очередь — назначить бригаду, в путь — усилить едущую бригаду ещё одним исполнителем
+    const running = task.status === 'DISPATCHED';
+    if (!running && task.status !== 'QUEUED') return;
+    if (task.crew.some(m => m.workerId === workerId)) return;
     if (worker.status !== 'FREE_STATIONARY' && worker.status !== 'FREE_PATROLLING') return;
     if (worker.offShift) return;
 
@@ -1618,19 +1622,22 @@ export class ShiftEngine {
       currentSegmentIndex: 0,
       dispatchedCount: (worker.dispatchedCount || 0) + 1
     } : w);
+    const crew = running ? [...task.crew, member] : [member];
     this.tasks = this.tasks.map(t => t.id === taskId ? {
       ...task,
       status: 'DISPATCHED' as const,
-      crew: [member],
-      arrivedCount: 0,
-      maxEtaMinutes: member.etaMinutes,
+      crew,
+      arrivedCount: running ? task.arrivedCount : 0,
+      maxEtaMinutes: Math.max(...crew.map(m => m.etaMinutes)),
       waitingReason: undefined,
       ...(reason ? { overrideReason: reason } : {}),
       startedAtSimSec: task.startedAtSimSec ?? this.simClockSec
     } : t);
     // Деталь к вызову: тот же план доставки, что после назначения ядром — иначе работы не начались бы
     this.parts.planLogistics();
-    if (!quiet) this.toast(`Ручное назначение: ${worker.name} направлен на ${task.standLabel}.`);
+    if (!quiet) this.toast(running
+      ? `Ручное усиление: ${worker.name} направлен на ${task.standLabel}, бригада — ${crew.length} чел.`
+      : `Ручное назначение: ${worker.name} направлен на ${task.standLabel}.`);
     this.touch();
   }
 
