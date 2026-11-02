@@ -226,6 +226,9 @@ export function App() {
     notificationBanner,
     showNotification,
     submitTask,
+    requests,
+    acceptRequest,
+    rejectRequest,
     cancelTask,
     promoteTaskToAog,
     setTaskPriority,
@@ -998,6 +1001,10 @@ export function App() {
           crewNotifications={crewNotifications}
           simClockSec={simClockSec}
           onLaunchTask={submitTask}
+          requests={requests}
+          reportRoom={serverAuth.session?.room}
+          onAcceptRequest={acceptRequest}
+          onRejectRequest={rejectRequest}
           onTriggerSlaAlert={setPendingSlaTask}
           onManualAssign={manuallyAssignTask}
           onCancelTask={cancelTask}

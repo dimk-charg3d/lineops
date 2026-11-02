@@ -133,7 +133,7 @@ const B1x2_A: CrewRequirement[] = [{ categoryCode: 'B1', count: 2 }, { categoryC
 const POWERPLANT_CHAPTERS = new Set(['71', '72', '73', '74', '77', '78', '79', '80']);
 
 /** Группа назначения DEFECT_TYPES по главе и категории */
-function dispatchGroupOf(ata: string, category: CategoryCode): string {
+export function dispatchGroupOf(ata: string, category: CategoryCode): string {
   if (ata === '49') return 'ATA49';
   if (POWERPLANT_CHAPTERS.has(ata)) return 'ATA72';
   if (category === 'B2') return ata === '24' || ata === '33' ? 'ATA24' : 'ATA34';
@@ -1632,6 +1632,26 @@ export function filterFaults(query: string): FaultType[] {
  * «генератор»… Грубо, но надёжно; уточнение до позиции каталога идёт уже внутри класса.
  * Порядок проверок важен: «шина питания» — электрика, а не колесо.
  */
+/**
+ * Подсказка диспетчеру к описанию своими словами: в отличие от строки поиска, совпасть должно
+ * не каждое слово («на посадке потекло масло у второго двигателя»). Редкое слово значит больше частого:
+ * «гидрожидкость» говорит о системе, а «течь» встречается во многих главах.
+ */
+/** Слова заявки, которые говорят об обстановке, а не о неисправности */
+const REPORT_NOISE = /^(стоянк|стоян|самолет|борт|заметил|осмотр|посадк|вылет|рейс)/;
+
+export function suggestFaults(text: string, limit = 3): FaultType[] {
+  const score = new Map<string, { fault: FaultType; weight: number }>();
+  for (const word of normalize(text).split(/[^a-zа-я0-9]+/).filter(w => w.length >= 4 && !REPORT_NOISE.test(w))) {
+    const found = filterFaults(word);
+    for (const fault of found) {
+      const e = score.get(fault.id), weight = 1 / found.length;
+      if (e) e.weight += weight; else score.set(fault.id, { fault, weight });
+    }
+  }
+  return [...score.values()].sort((a, b) => b.weight - a.weight).slice(0, limit).map(e => e.fault);
+}
+
 export function defectClassByVoice(text: string): string | null {
   const norm = normalize(text);
   // ВСУ: «в с у», «апу», «эй пи ю», «вспомогательная силовая установка»

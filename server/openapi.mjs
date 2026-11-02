@@ -144,6 +144,31 @@ export const openapiSpec = {
         }
       }
     },
+    '/api/requests': {
+      post: {
+        tags: ['Вход'], summary: 'Заявка о неисправности извне: пилот, экипаж, наземная служба, система авиакомпании',
+        description: 'Открыт по коду смены. Заявка попадает в разбор диспетчерской: вызов создаёт диспетчер, инженера и AOG назначить этим запросом нельзя.',
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['room', 'source', 'standId', 'text'], properties: {
+          room: { type: 'string', example: 'K7Q2' }, source: { type: 'string', enum: ['PILOT', 'CABIN_CREW', 'GROUND_STAFF', 'OCC'] }, standId: { type: 'string' },
+          text: { type: 'string', description: 'Описание своими словами, 3–500 символов' }, reporter: { type: 'string' }, tailNumber: { type: 'string' }, flight: { type: 'string' }
+        } } } } },
+        responses: { 200: ok({ type: 'object', properties: { id: { type: 'string' } } }), 400: err('Неверные данные', ['bad_text', 'bad_source', 'unknown_stand', 'bad_tail']), 404: err('Смены нет', ['room_closed']), 429: err('Слишком много запросов', ['too_many_requests']) }
+      }
+    },
+    '/api/requests/form': {
+      get: {
+        tags: ['Вход'], summary: 'Стоянки смены для формы заявки',
+        parameters: [{ name: 'room', in: 'query', required: true, schema: { type: 'string' } }],
+        responses: { 200: ok({ type: 'object', properties: { stands: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, label: { type: 'string' } } } } } }), 404: err('Смены нет', ['room_closed']), 429: err('Слишком много запросов', ['too_many_requests']) }
+      }
+    },
+    '/api/requests/status': {
+      get: {
+        tags: ['Вход'], summary: 'Что стало с заявкой: разобрана ли, назначен ли инженер',
+        parameters: [{ name: 'room', in: 'query', required: true, schema: { type: 'string' } }, { name: 'id', in: 'query', required: true, schema: { type: 'string' } }],
+        responses: { 200: ok({ type: 'object', properties: { id: { type: 'string' }, status: { type: 'string', enum: ['NEW', 'ACCEPTED', 'REJECTED'] }, rejectReason: { type: 'string' }, call: { type: 'object', properties: { status: { type: 'string' }, engineerAssigned: { type: 'boolean' } } } } }), 404: err('Нет смены или заявки', ['room_closed', 'unknown_request']), 429: err('Слишком много запросов', ['too_many_requests']) }
+      }
+    },
     '/api/workers': {
       get: {
         tags: ['Вход'], summary: 'Сотрудники смены — для экрана входа инженера',

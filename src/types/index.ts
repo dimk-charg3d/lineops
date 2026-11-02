@@ -157,6 +157,38 @@ export interface Stand {
 /** Режим аэродрома: SVO (реальное Шереметьево) или CUSTOM (пользовательский полигон) */
 export type AirfieldMode = 'SVO' | 'CUSTOM';
 
+/** Кто сообщил о неисправности снаружи диспетчерской */
+export type RequestSource = 'PILOT' | 'CABIN_CREW' | 'GROUND_STAFF' | 'OCC';
+
+export const REQUEST_SOURCE_LABEL: Record<RequestSource, string> = {
+  PILOT: 'Пилот',
+  CABIN_CREW: 'Бортпроводник',
+  GROUND_STAFF: 'Наземная служба',
+  OCC: 'Центр управления полётами'
+};
+
+/**
+ * Заявка о неисправности: пилот или другой сотрудник сообщает, диспетчерская разбирает.
+ * Заявка не назначает инженера: вызов из неё создаёт диспетчер, а AOG объявляет инженер после осмотра.
+ */
+export interface DefectRequest {
+  id: string;
+  source: RequestSource;
+  reporter?: string;
+  standId: string;
+  standLabel: string;
+  tailNumber?: string;
+  flight?: string;
+  /** Описание своими словами: закрытого списка у заявителя нет */
+  text: string;
+  reportedAtSimSec: number;
+  status: 'NEW' | 'ACCEPTED' | 'REJECTED';
+  decidedAtSimSec?: number;
+  /** Вызов, созданный из заявки */
+  taskId?: string;
+  rejectReason?: string;
+}
+
 /** Тип графического элемента в конструкторе полигона */
 export type AirportElementKind = 'TERMINAL' | 'HANGAR' | 'PARKING' | 'RUNWAY' | 'STAND' | 'DUTY_STATION' | 'WAYPOINT';
 
@@ -441,6 +473,8 @@ export interface PartPlan {
  * Заявка на оперативное техническое обслуживание (ОТО) воздушного судна
  */
 export interface OtoTask {
+  /** Заявка, из которой создан вызов */
+  requestId?: string;
   /** Уникальный номер заявки (например, "TASK-1042") */
   id: string;
   /** Деталь со склада ЗИП, без которой работы не начать; null — диспетчер указал, что не нужна */

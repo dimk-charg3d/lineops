@@ -332,6 +332,13 @@ export function createApp({
   const pinMisses = slidingLimit({ windowMs: 10 * 60_000, max: 30 });
   const workersLimit = slidingLimit(WORKERS_LIMIT);
   const workersMisses = slidingLimit(WORKERS_MISS_LIMIT);
+  /** Смена для заявки извне: без входа, поэтому предел запросов и промахов по коду как у /api/workers */
+  const reportRoom = (ctx, code) => {
+    if (workersMisses.over(ctx.ip) || workersLimit.hit(ctx.ip)) throw new HttpError(429, 'too_many_requests');
+    const room = rooms.get(code);
+    if (!room) { workersMisses.hit(ctx.ip); throw new HttpError(404, 'room_closed'); }
+    return room;
+  };
   // Регистрация: не больше REGISTER_MAX учётных записей с адреса за час — от массового заведения ботами
   const registerLimit = slidingLimit({ windowMs: 60 * 60_000, max: REGISTER_MAX });
 
@@ -510,6 +517,24 @@ export function createApp({
           throw new HttpError(404, 'room_closed');
         }
         return room.host.workerList();
+      }
+    },
+
+    // Заявки извне: пилот с планшета или система авиакомпании. Код смены — как у списка сотрудников, с той же защитой от перебора
+    { method: 'GET', path: '/api/requests/form', handler: ctx => reportRoom(ctx, ctx.url.searchParams.get('room')).host.requestForm() },
+    {
+      method: 'POST', path: '/api/requests', handler: async ctx => {
+        const body = await readJson(ctx.req);
+        const result = reportRoom(ctx, body?.room).host.submitRequest(body);
+        if (result.error) throw new HttpError(400, result.error);
+        return result;
+      }
+    },
+    {
+      method: 'GET', path: '/api/requests/status', handler: ctx => {
+        const status = reportRoom(ctx, ctx.url.searchParams.get('room')).host.requestStatus(ctx.url.searchParams.get('id'));
+        if (!status) throw new HttpError(404, 'unknown_request');
+        return status;
       }
     },
 

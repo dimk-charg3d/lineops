@@ -8,6 +8,8 @@ import { AIRCRAFT_TYPES_BY_GROUP } from '../../core/qualification';
 import { ChevronDown, ChevronRight, AlertTriangle } from 'lucide-react';
 import { slaLimit, STAND_ROWS, STAND_COLS, cleanLabel, fmtMin, VehicleIcon } from './helpers';
 import { renderFaultRow } from './faultRow';
+import { buildCallTask } from '../../services/callFactory';
+import { FreeTextCall } from './RequestsSection';
 import type { PanelModel } from './model';
 
 const AIRCRAFT_LIST = [...AIRCRAFT_TYPES_BY_GROUP.NARROW, ...AIRCRAFT_TYPES_BY_GROUP.REGIONAL, ...AIRCRAFT_TYPES_BY_GROUP.WIDE];
@@ -102,6 +104,15 @@ export function renderNewCall(m: PanelModel) {
         />
         {faultQuery.trim() ? (
           <div>
+            {searchResults.length === 0 && m.currentStand && (
+              <FreeTextCall
+                text={faultQuery.trim()}
+                onCreate={freeText => {
+                  const task = buildCallTask({ id: `T-${Date.now().toString(36)}`, stand: m.currentStand!, aircraftType: m.draftAircraft, tailNumber: m.draftTailInput.length >= 2 ? m.draftTailInput : m.draftTailDefault, freeText });
+                  if (task) { m.onLaunchTask(task); setFaultQuery(''); m.onTabChange('CALLS'); }
+                }}
+              />
+            )}
             {searchResults.length === 0 && (
               <div className="text-[12px] p-2" style={{ color: 'var(--text-3)' }}>Ничего не найдено — выберите «Другое» в разделе «Внеплановые осмотры и прочее».</div>
             )}

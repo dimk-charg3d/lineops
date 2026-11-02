@@ -163,6 +163,8 @@ export function useSimulationEngine(
     send({ type: 'SET_PAUSED', paused: value });
   }, [send, state.isPaused]);
   const submitTask = useCallback((task: OtoTask) => send({ type: 'CREATE_CALL', task }), [send]);
+  const acceptRequest = useCallback((requestId: string, task: OtoTask) => send({ type: 'ACCEPT_REQUEST', requestId, task }), [send]);
+  const rejectRequest = useCallback((requestId: string, reason: string) => send({ type: 'REJECT_REQUEST', requestId, reason }), [send]);
   const cancelTask = useCallback((taskId: string, reason?: string) => send({ type: 'CANCEL_CALL', taskId, ...(reason ? { reason } : {}) }), [send]);
   const promoteTaskToAog = useCallback((taskId: string) => send({ type: 'PROMOTE_AOG', taskId }), [send]);
   /** Смена приоритета в обе стороны; на сервере автора определяет роль, by нужен только локальной смене */
@@ -257,6 +259,9 @@ export function useSimulationEngine(
     notificationBanner,
     showNotification,
     submitTask,
+    requests: state.requests ?? [],
+    acceptRequest,
+    rejectRequest,
     cancelTask,
     promoteTaskToAog,
     setTaskPriority,

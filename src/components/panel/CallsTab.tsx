@@ -2,12 +2,16 @@
 import React from 'react';
 import { ChevronDown, CheckCircle2 } from 'lucide-react';
 import { renderTask } from './TaskCard';
+import { RequestsSection } from './RequestsSection';
 import type { PanelModel } from './model';
 
 export function renderCalls(m: PanelModel) {
   const { onTabChange, tasks, onRunScenario, activeScenarioName, showCompleted, setShowCompleted, queued, active, completed, selectedStandOpenCalls } = m;
+  const requests = (
+    <RequestsSection requests={m.requests} stands={m.stands} room={m.reportRoom} onAccept={m.onAcceptRequest} onReject={m.onRejectRequest} />
+  );
   return (
-    tasks.length === 0 ? (
+    tasks.length === 0 && !m.requests.some(r => r.status === 'NEW') ? (
       <div className="h-full flex flex-col items-center justify-center text-center px-6 gap-3">
         <CheckCircle2 className="w-8 h-8" style={{ color: 'var(--text-3)' }} />
         <div className="text-[14px] font-semibold">Активных вызовов нет</div>
@@ -21,6 +25,7 @@ export function renderCalls(m: PanelModel) {
       </div>
     ) : (
       <div className="space-y-4">
+        {requests}
         {activeScenarioName !== 'Оперативный план' && (
           <div className="text-[12.5px]" style={{ color: 'var(--text-3)' }}>
             Сценарий: <span style={{ color: 'var(--text-2)' }}>{activeScenarioName}</span>

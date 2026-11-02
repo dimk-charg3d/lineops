@@ -5,8 +5,9 @@
  * берутся из каталога. Вызов по группе DEFECT_TYPES без конкретной
  * неисправности: срочный, состав бригады по группе. AOG справочник не включает: его отмечает диспетчер (опция aog).
  */
-import type { OtoTask, Stand, TaskPriority } from '../types';
+import type { CategoryCode, OtoTask, Stand, TaskPriority } from '../types';
 import { DEFECT_TYPES, CrewRequirement, DefectType, getFaultById } from '../constants';
+import { dispatchGroupOf } from '../constants/faultCatalog';
 import { PART_BY_DEFECT } from './partsLogistics';
 import { getRegulation, simulatedWorkSec } from './regulation';
 
@@ -73,6 +74,8 @@ export function buildCallTask(opts: {
   tailNumber?: string;
   defectId?: string;
   faultId?: string;
+  /** Неисправности нет в каталоге: своё описание, глава ATA и категория допуска */
+  freeText?: { name: string; ata: string; categoryCode: CategoryCode };
   /** null — как принято для неисправности */
   needPart?: boolean | null;
   partName?: string;
@@ -83,13 +86,14 @@ export function buildCallTask(opts: {
   requiredCrew?: CrewRequirement[];
 }): OtoTask | null {
   const fault = opts.faultId ? getFaultById(opts.faultId) : undefined;
-  const effectiveDefectId = fault?.defectId ?? opts.defectId;
+  const free = fault ? undefined : opts.freeText;
+  const effectiveDefectId = fault?.defectId ?? (free ? dispatchGroupOf(free.ata, free.categoryCode) : opts.defectId);
   if (!effectiveDefectId) return null;
 
   const defect = DEFECT_TYPES.find(d => d.id === effectiveDefectId);
   if (!defect) return null;
 
-  const defaultPart = fault ? fault.part?.name : PART_BY_DEFECT[defect.id];
+  const defaultPart = fault ? fault.part?.name : free ? undefined : PART_BY_DEFECT[defect.id];
   const needPart = opts.needPart ?? !!defaultPart;
   // Справочник говорит, что неисправность «часто AOG», но объявляет его диспетчер
   const base: TaskPriority = fault && fault.priority !== 'AOG' ? fault.priority : 'URGENT';
@@ -98,7 +102,7 @@ export function buildCallTask(opts: {
     defect: fault ? { categoryCode: fault.category, requiredCrew: fault.requiredCrew } : defect,
     crewCount: opts.crewCount,
     teamsCount: opts.teamsCount,
-    requiredCrew: opts.requiredCrew
+    requiredCrew: opts.requiredCrew ?? (free ? [{ categoryCode: free.categoryCode, count: 1 }] : undefined)
   });
 
   return {
@@ -107,11 +111,11 @@ export function buildCallTask(opts: {
     standLabel: opts.stand.offStand ? opts.stand.label : `Стоянка ${opts.stand.label}`,
     aircraftType: opts.aircraftType ?? opts.stand.aircraftType,
     ...(opts.tailNumber ? { tailNumber: opts.tailNumber } : {}),
-    categoryCode: fault?.category ?? defect.categoryCode,
-    categoryLabel: fault ? `ATA ${fault.ata}` : defect.ataLabel,
-    defectLabel: fault ? fault.name : defect.name,
+    categoryCode: fault?.category ?? free?.categoryCode ?? defect.categoryCode,
+    categoryLabel: fault ? `ATA ${fault.ata}` : free ? `ATA ${free.ata}` : defect.ataLabel,
+    defectLabel: fault ? fault.name : free ? free.name : defect.name,
     faultId: fault?.id,
-    ata: fault?.ata,
+    ata: fault?.ata ?? free?.ata,
     mel: fault?.mel,
     specialization: fault?.specialization,
     requiredVehicle: fault?.requiredVehicle,
