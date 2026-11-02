@@ -5,7 +5,9 @@ export type RoleAction =
   | 'CANCEL_CALL'
   | 'MANUAL_ASSIGN'
   | 'UNASSIGN_WORKER'
-  | 'CONFIGURE_SHIFT';
+  | 'CONFIGURE_SHIFT'
+  | 'EDIT_FAULT_CATALOG'
+  | 'EDIT_TASK_CREW';
 
 export const ROLE_LABEL: Record<Role, string> = {
   DISPATCHER: 'Диспетчер',
@@ -15,7 +17,10 @@ export const ROLE_LABEL: Record<Role, string> = {
 /** Переопределение решения системы — за начальником смены; настройки (состав, параметры) доступны и диспетчеру */
 const SHIFT_LEAD_ONLY: ReadonlySet<RoleAction> = new Set<RoleAction>([
   'MANUAL_ASSIGN',
-  'UNASSIGN_WORKER'
+  'UNASSIGN_WORKER',
+  // Каталог и состав идущего вызова меняют только из кабинета начальника смены
+  'EDIT_FAULT_CATALOG',
+  'EDIT_TASK_CREW'
 ]);
 
 export function can(role: Role, action: RoleAction): boolean {

@@ -34,6 +34,14 @@ export interface Regulation extends DispatchTuning {
   replySec: number;
   /** То же для AOG, с */
   aogReplySec: number;
+  /** Кабинет начальника: с какого момента вызов в очереди считается застрявшим, мин */
+  anomalyQueueMin: number;
+  /** Кабинет начальника: сколько ждать ответа, прежде чем показать «инженер не отвечает», с */
+  anomalyReplySec: number;
+  /** Кабинет начальника: сколько секунд остаток пути не должен уменьшаться */
+  anomalyRouteStallSec: number;
+  /** Кабинет начальника: сколько секунд без точки GPS считать сигнал потерянным */
+  anomalyGpsLostSec: number;
   /** Сколько отказавшийся от вызова не получает новых, мин */
   declineCooldownMin: number;
   /** Симулированный инженер (без телефона) отвечает на вызов через столько секунд: от и до */
@@ -118,6 +126,14 @@ export const REGULATION_PARAMS: RegulationParam[] = [
     hint: 'Если инженер не ответил за это время, вызов передаётся другому.' },
   { key: 'aogReplySec', group: 'REPLIES', kind: 'number', min: 10, max: 120, step: 5, unit: 'с', label: 'Ожидание ответа на AOG',
     hint: 'Для AOG ждут меньше, а неотвеченная тревога уходит диспетчеру.' },
+  { key: 'anomalyQueueMin', group: 'REPLIES', kind: 'number', min: 3, max: 60, step: 1, unit: 'мин', label: 'Аномалия: вызов в очереди',
+    hint: 'Кабинет начальника показывает вызов как застрявший, если он ждёт бригаду дольше этого времени.' },
+  { key: 'anomalyReplySec', group: 'REPLIES', kind: 'number', min: 20, max: 300, step: 10, unit: 'с', label: 'Аномалия: инженер не отвечает',
+    hint: 'Порог для панели аномалий; само передача вызова другому остаётся по «Ожиданию ответа».' },
+  { key: 'anomalyRouteStallSec', group: 'REPLIES', kind: 'number', min: 20, max: 600, step: 10, unit: 'с', label: 'Аномалия: остаток пути не тает',
+    hint: 'Сколько секунд расчётный остаток пути должен стоять на месте, чтобы кабинет показал застой.' },
+  { key: 'anomalyGpsLostSec', group: 'REPLIES', kind: 'number', min: 15, max: 300, step: 5, unit: 'с', label: 'Аномалия: GPS потерян',
+    hint: 'Сколько секунд без свежей точки телефона считать сигнал потерянным.' },
   { key: 'declineCooldownMin', group: 'REPLIES', kind: 'number', min: 0, max: 30, step: 1, unit: 'мин', label: 'Пауза после отказа',
     hint: 'Сколько отказавшийся от вызова не получает новых. 0 — сразу снова в подборе.' },
   { key: 'autoAckMinSec', group: 'REPLIES', kind: 'number', min: 1, max: 120, step: 1, unit: 'с', label: 'Симуляция: ответ инженера не раньше',
@@ -190,6 +206,10 @@ export const DEFAULT_REGULATION: Regulation = {
   slaWarnMin: 5,
   replySec: 180,
   aogReplySec: 60,
+  anomalyQueueMin: 10,
+  anomalyReplySec: 60,
+  anomalyRouteStallSec: 60,
+  anomalyGpsLostSec: 45,
   declineCooldownMin: 5,
   autoAckMinSec: 4,
   autoAckMaxSec: 12,

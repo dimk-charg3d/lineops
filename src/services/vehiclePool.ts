@@ -173,6 +173,29 @@ export function snapshotVehiclePool(): VehicleParking[] {
   return getVehiclePool();
 }
 
+/**
+ * Изменить вместимость автопарков, не трогая занятые машины. Меньше занятых
+ * единиц поставить нельзя: свободных станет ноль, но рейс не отбираем.
+ */
+export function setVehicleParkShape(shape: { id: string; capacity?: number; kinds?: Partial<Record<VehicleKind, number>> }[]): void {
+  const byId = new Map(shape.map(s => [s.id, s]));
+  parkings = parkings.map(p => {
+    const want = byId.get(p.id);
+    if (!want) return p;
+    const borrowed = Math.max(0, p.capacity - p.available);
+    const capacity = Math.max(borrowed, Math.min(200, Math.round(want.capacity ?? p.capacity)));
+    const kindsCapacity = { ...(p.kindsCapacity ?? {}) };
+    const kinds = { ...(p.kinds ?? {}) };
+    for (const [kind, raw] of Object.entries(want.kinds ?? {}) as [VehicleKind, number][]) {
+      const used = Math.max(0, (kindsCapacity[kind] ?? 0) - (kinds[kind] ?? 0));
+      const cap = Math.max(used, Math.min(100, Math.round(raw)));
+      kindsCapacity[kind] = cap;
+      kinds[kind] = cap - used;
+    }
+    return { ...p, capacity, available: capacity - borrowed, kinds, kindsCapacity };
+  });
+}
+
 /** Восстановление пула из снимка (обратно совместимо со старыми снимками без kinds) */
 export function restoreVehiclePool(snapshot: VehicleParking[]) {
   parkings = snapshot.map(p => ({

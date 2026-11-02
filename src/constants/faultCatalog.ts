@@ -121,6 +121,43 @@ export interface FaultType {
   voice?: RegExp;
 }
 
+/**
+ * Правка позиции каталога. Пустое поле не меняется; null у необязательного
+ * поля убирает его (спецтехника, MEL), null у part — «деталь не нужна».
+ */
+export interface FaultPatch {
+  name?: string;
+  ata?: string;
+  category?: CategoryCode;
+  priority?: TaskPriority;
+  mel?: MelCategory | null;
+  requiredCrew?: CrewRequirement[];
+  requiredVehicle?: VehicleKind | null;
+  workSec?: number;
+  part?: TaskPart | null;
+  action?: string;
+  keywords?: string;
+  specialization?: EngineerSpecialization;
+  /** Скрыть позицию в форме вызова, не удаляя её из каталога */
+  hidden?: boolean;
+}
+
+/** Позиция каталога без голосового шаблона: её можно сохранить в снимке смены */
+export type FaultCatalogEntry = Omit<FaultType, 'defectId' | 'voice'>;
+
+/**
+ * Каталог смены: базовые позиции остаются в коде, изменения и добавленные типы
+ * лежат в состоянии смены. На сервере у каждой смены свой каталог.
+ */
+export interface FaultCatalogState {
+  /** id базовой позиции → изменённые поля */
+  overrides: Record<string, FaultPatch>;
+  /** Типы, добавленные начальником смены */
+  custom: FaultCatalogEntry[];
+}
+
+export const EMPTY_FAULT_CATALOG: FaultCatalogState = { overrides: {}, custom: [] };
+
 // Составы бригад
 const B1: CrewRequirement[] = [{ categoryCode: 'B1', count: 1 }];
 const B2: CrewRequirement[] = [{ categoryCode: 'B2', count: 1 }];
@@ -1557,31 +1594,208 @@ export function systemOfAta(ata: string): FaultSystem | undefined {
   return FAULT_SYSTEMS.find(s => s.chapters.includes(ata));
 }
 
-/** Типы, добавленные диспетчерской за смену: приходят с состоянием смены и ищутся наравне с каталогом */
-let customFaults: FaultType[] = [];
-const allFaults = () => (customFaults.length ? [...FAULT_CATALOG, ...customFaults] : FAULT_CATALOG);
+const BASE_FAULT_IDS = new Set(FAULT_CATALOG.map(f => f.id));
+const CATEGORY_CODES: CategoryCode[] = ['B1', 'B2', 'A'];
+const PRIORITIES: TaskPriority[] = ['AOG', 'URGENT', 'ROUTINE'];
+const MEL_CODES: MelCategory[] = ['A', 'B', 'C', 'D'];
 
+const copyCrew = (list: CrewRequirement[]): CrewRequirement[] =>
+  list.map(r => ({ categoryCode: r.categoryCode, count: r.count }));
+
+/** Правка из состояния смены → допустимый вид; мусор отбрасывается, а не ломает каталог */
+function cleanPatch(raw: FaultPatch | null | undefined): FaultPatch {
+  const src = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const out: FaultPatch = {};
+  if (typeof src.name === 'string' && src.name.trim()) out.name = src.name.trim().slice(0, 200);
+  if (typeof src.ata === 'string' && /^\d{2}$/.test(src.ata)) out.ata = src.ata;
+  if (CATEGORY_CODES.includes(src.category as CategoryCode)) out.category = src.category as CategoryCode;
+  if (PRIORITIES.includes(src.priority as TaskPriority)) out.priority = src.priority as TaskPriority;
+  if (src.mel === null) out.mel = null;
+  else if (MEL_CODES.includes(src.mel as MelCategory)) out.mel = src.mel as MelCategory;
+  if (Array.isArray(src.requiredCrew)) {
+    const crew = (src.requiredCrew as unknown[])
+      .filter((r): r is CrewRequirement => !!r && typeof r === 'object'
+        && CATEGORY_CODES.includes((r as CrewRequirement).categoryCode)
+        && Number.isInteger((r as CrewRequirement).count)
+        && (r as CrewRequirement).count >= 1 && (r as CrewRequirement).count <= 20)
+      .map(r => ({ categoryCode: r.categoryCode, count: r.count }));
+    if (crew.length > 0) out.requiredCrew = crew;
+  }
+  if (src.requiredVehicle === null) out.requiredVehicle = null;
+  else if (typeof src.requiredVehicle === 'string' && VEHICLE_KIND_LABELS[src.requiredVehicle as VehicleKind]) {
+    out.requiredVehicle = src.requiredVehicle as VehicleKind;
+  }
+  if (typeof src.workSec === 'number' && Number.isFinite(src.workSec)) out.workSec = Math.max(10, Math.min(8 * 3600, Math.round(src.workSec)));
+  if (src.part === null) out.part = null;
+  else if (src.part && typeof src.part === 'object' && typeof (src.part as TaskPart).name === 'string') {
+    out.part = { ...(src.part as TaskPart), name: String((src.part as TaskPart).name).trim().slice(0, 200) };
+  }
+  if (typeof src.action === 'string') out.action = src.action.slice(0, 1000);
+  if (typeof src.keywords === 'string') out.keywords = src.keywords.slice(0, 500);
+  if (typeof src.specialization === 'string') out.specialization = src.specialization.slice(0, 80) as EngineerSpecialization;
+  if (typeof src.hidden === 'boolean') out.hidden = src.hidden;
+  return out;
+}
+
+/** Полная позиция добавленного типа: недостающее берётся у «Другое» */
+function cleanEntry(raw: Partial<FaultCatalogEntry> | null | undefined): FaultCatalogEntry | null {
+  const src = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  if (typeof src.id !== 'string' || !/^[A-Za-z0-9_-]{3,64}$/.test(src.id)) return null;
+  if (typeof src.name !== 'string' || src.name.trim().length < 3) return null;
+  if (typeof src.ata !== 'string' || !/^\d{2}$/.test(src.ata)) return null;
+  if (!CATEGORY_CODES.includes(src.category as CategoryCode)) return null;
+  const crew = Array.isArray(src.requiredCrew) ? cleanPatch({ requiredCrew: src.requiredCrew as CrewRequirement[] }).requiredCrew : undefined;
+  return {
+    id: src.id,
+    name: src.name.trim().slice(0, 200),
+    ata: src.ata,
+    category: src.category as CategoryCode,
+    specialization: (typeof src.specialization === 'string' ? src.specialization.slice(0, 80) : 'авиатехник') as EngineerSpecialization,
+    priority: PRIORITIES.includes(src.priority as TaskPriority) ? src.priority as TaskPriority : 'URGENT',
+    ...(MEL_CODES.includes(src.mel as MelCategory) ? { mel: src.mel as MelCategory } : {}),
+    requiredCrew: crew ?? [{ categoryCode: src.category as CategoryCode, count: 1 }],
+    ...(typeof src.requiredVehicle === 'string' && VEHICLE_KIND_LABELS[src.requiredVehicle as VehicleKind] ? { requiredVehicle: src.requiredVehicle as VehicleKind } : {}),
+    workSec: typeof src.workSec === 'number' && Number.isFinite(src.workSec) ? Math.max(10, Math.min(8 * 3600, Math.round(src.workSec))) : 600,
+    part: src.part && typeof src.part === 'object' && typeof (src.part as TaskPart).name === 'string'
+      ? { ...(src.part as TaskPart), name: String((src.part as TaskPart).name).slice(0, 200) }
+      : null,
+    action: typeof src.action === 'string' && src.action.trim() ? src.action.slice(0, 1000) : 'Проверка по замечанию, неисправность устранена.',
+    ...(typeof src.keywords === 'string' ? { keywords: src.keywords.slice(0, 500) } : {})
+  };
+}
+
+/** Любое состояние снимка → каталог смены; старые снимки без поля поднимаются пустыми */
+export function normalizeFaultCatalog(raw: Partial<FaultCatalogState> | null | undefined): FaultCatalogState {
+  const src = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const overrides: Record<string, FaultPatch> = {};
+  const srcOverrides = src.overrides && typeof src.overrides === 'object' && !Array.isArray(src.overrides) ? src.overrides as Record<string, FaultPatch> : {};
+  for (const [id, patch] of Object.entries(srcOverrides)) {
+    if (!BASE_FAULT_IDS.has(id)) continue;
+    const clean = cleanPatch(patch);
+    if (Object.keys(clean).length > 0) overrides[id] = clean;
+  }
+  const seen = new Set<string>();
+  const custom: FaultCatalogEntry[] = [];
+  for (const item of Array.isArray(src.custom) ? src.custom : []) {
+    const entry = cleanEntry(item as Partial<FaultCatalogEntry>);
+    if (!entry || BASE_FAULT_IDS.has(entry.id) || seen.has(entry.id)) continue;
+    seen.add(entry.id);
+    custom.push(entry);
+  }
+  return { overrides, custom };
+}
+
+/** Действующая позиция: базовая с правкой или добавленная */
+function applyPatch(base: FaultCatalogEntry, patch: FaultPatch): FaultCatalogEntry {
+  const { mel, requiredVehicle, part, requiredCrew, ...rest } = patch;
+  const out: FaultCatalogEntry = {
+    ...base,
+    ...rest,
+    requiredCrew: requiredCrew ? copyCrew(requiredCrew) : copyCrew(base.requiredCrew)
+  };
+  if (part !== undefined) out.part = part;
+  if (requiredVehicle !== undefined) {
+    if (requiredVehicle === null) delete out.requiredVehicle;
+    else out.requiredVehicle = requiredVehicle;
+  }
+  if (mel !== undefined) {
+    if (mel === null) delete out.mel;
+    else out.mel = mel;
+  }
+  return out;
+}
+
+/** Базовые позиции + добавленные, с правками смены; скрытые не попадают */
+export function faultsOf(catalog?: Partial<FaultCatalogState> | null): FaultType[] {
+  return faultsForAdmin(catalog).filter(r => !r.hidden).map(r => r.fault);
+}
+
+export interface FaultAdminRow {
+  fault: FaultType;
+  hidden: boolean;
+  source: 'BASE' | 'CUSTOM';
+  overridden: boolean;
+}
+
+/** Все позиции для редактора каталога, включая скрытые: иначе скрытую не вернуть */
+export function faultsForAdmin(catalog?: Partial<FaultCatalogState> | null): FaultAdminRow[] {
+  const state = catalog === undefined ? currentCatalog : normalizeFaultCatalog(catalog);
+  const out: FaultAdminRow[] = [];
+  for (const base of FAULT_CATALOG) {
+    const patch = state.overrides[base.id];
+    const entry = patch ? applyPatch(base, patch) : base;
+    out.push({
+      fault: { ...entry, defectId: dispatchGroupOf(entry.ata, entry.category) },
+      hidden: patch?.hidden === true,
+      source: 'BASE',
+      overridden: !!patch
+    });
+  }
+  for (const custom of state.custom) {
+    out.push({
+      fault: { ...custom, defectId: dispatchGroupOf(custom.ata, custom.category) },
+      hidden: false,
+      source: 'CUSTOM',
+      overridden: false
+    });
+  }
+  return out;
+}
+
+let currentCatalog: FaultCatalogState = { overrides: {}, custom: [] };
+const allFaults = () => faultsOf(currentCatalog);
+
+/** Клиентская смена включила свой каталог: правки приходят в состоянии и действуют на форму и голос */
+export function setFaultCatalog(catalog: Partial<FaultCatalogState> | null | undefined): void {
+  currentCatalog = normalizeFaultCatalog(catalog);
+  voiceIndex = null;
+}
+
+/** Совместимость с прежними вызовами: список добавленных типов без правок */
 export function setCustomFaults(list: CustomFaultType[]): void {
-  const other = FAULT_CATALOG.find(f => f.id === 'fault_other')!;
-  customFaults = list.map(c => ({
-    ...other, id: c.id, name: c.name, ata: c.ata, category: c.category, defectId: dispatchGroupOf(c.ata, c.category),
-    requiredCrew: [{ categoryCode: c.category, count: 1 }], keywords: 'добавлено диспетчером'
-  }));
+  setFaultCatalog({
+    overrides: {},
+    custom: list.map(c => cleanEntry({
+      id: c.id, name: c.name, ata: c.ata, category: c.category,
+      requiredCrew: [{ categoryCode: c.category, count: 1 }], keywords: 'добавлено диспетчером'
+    })).filter((x): x is FaultCatalogEntry => !!x)
+  });
 }
 
-export function getFaultById(id: string): FaultType | undefined {
-  return allFaults().find(f => f.id === id);
+export function getFaultById(id: string, catalog?: Partial<FaultCatalogState> | null): FaultType | undefined {
+  return faultsOf(catalog).find(f => f.id === id);
 }
 
-/** Неисправности системы (группы интерфейса) */
-export function getFaultsBySystem(systemId: string): FaultType[] {
+/** Неисправности системы (группы интерфейса); catalog — для серверной смены без общих переменных */
+export function getFaultsBySystem(systemId: string, catalog?: Partial<FaultCatalogState> | null): FaultType[] {
   const sys = FAULT_SYSTEMS.find(s => s.id === systemId);
-  return sys ? allFaults().filter(f => sys.chapters.includes(f.ata)) : [];
+  return sys ? faultsOf(catalog).filter(f => sys.chapters.includes(f.ata)) : [];
 }
 
 /** Неисправности одной главы ATA («32») */
-export function getFaultsByAta(ata: string): FaultType[] {
-  return allFaults().filter(f => f.ata === ata);
+export function getFaultsByAta(ata: string, catalog?: Partial<FaultCatalogState> | null): FaultType[] {
+  return faultsOf(catalog).filter(f => f.ata === ata);
+}
+
+/** Что именно изменено в базовой позиции: для журнала и кнопки «сбросить» */
+export function faultOverrideOf(catalog: Partial<FaultCatalogState> | null | undefined, id: string): FaultPatch | undefined {
+  return normalizeFaultCatalog(catalog).overrides[id];
+}
+
+/** Применить правку к каталогу, не трогая базовый код */
+export function patchFaultCatalog(
+  catalog: Partial<FaultCatalogState> | null | undefined,
+  id: string,
+  patch: FaultPatch
+): FaultCatalogState {
+  const state = normalizeFaultCatalog(catalog);
+  const clean = cleanPatch(patch);
+  if (BASE_FAULT_IDS.has(id)) {
+    state.overrides[id] = cleanPatch({ ...state.overrides[id], ...clean });
+  } else {
+    state.custom = state.custom.map(f => (f.id === id ? applyPatch(f, clean) : f));
+  }
+  return state;
 }
 
 
@@ -1695,7 +1909,7 @@ interface VoiceIndex { fault: FaultType; name: string; kw: string; extra: string
 let voiceIndex: VoiceIndex[] | null = null;
 function getVoiceIndex(): VoiceIndex[] {
   if (voiceIndex) return voiceIndex;
-  voiceIndex = FAULT_CATALOG.filter(f => f.id !== 'fault_other').map(fault => {
+  voiceIndex = allFaults().filter(f => f.id !== 'fault_other').map(fault => {
     const name = normalize(fault.name);
     const kw = normalize([fault.keywords, fault.specialization, fault.part?.name].filter(Boolean).join(' '));
     const extra = normalize([ATA_CHAPTER_NAMES[fault.ata], fault.action].filter(Boolean).join(' '));

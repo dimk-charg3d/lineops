@@ -1,8 +1,9 @@
 /** Типы ядра смены: команды, события, состояние для интерфейса, снимок для сохранения, параметры */
 import {
   Worker, OtoTask, TaskPriority, DispatchStat, WeatherMode, DayPart,
-  DefectRequest, CustomFaultType, AirportElement, AirportConnection, AirfieldMode, CategoryCode, CrewNotification, PartPlan, PriorityActor, Stand
+  DefectRequest, CustomFaultType, AirportElement, AirportConnection, AirfieldMode, CategoryCode, CrewNotification, PartPlan, PriorityActor, Stand, CrewRequirement, VehicleKind
 } from '../types/index';
+import type { FaultCatalogEntry, FaultCatalogState, FaultPatch } from '../constants/faultCatalog';
 import type { getWeatherSpeeds } from '../services/dijkstra';
 import type { VehicleParking } from '../services/vehiclePool';
 import type { Courier } from '../services/partsLogistics';
@@ -40,6 +41,8 @@ export type EngineCommand =
   /** Диспетчер перетащил свободного сотрудника: он идёт оттуда на базу, оставаясь доступным для вызовов */
   | { type: 'MOVE_WORKER'; workerId: string; x: number; y: number }
   | { type: 'CONFIGURE_SHIFT'; b1: number; b2: number; catA: number; vehicles: number; couriers?: number }
+  /** Парк по автопаркам: служебные машины и спецтехника по видам, не трогая занятые */
+  | { type: 'SET_VEHICLE_PARK'; parkings: { id: string; capacity?: number; kinds?: Partial<Record<VehicleKind, number>> }[] }
   /** Принять сотрудника на смену по анкете: ФИО, должность, категория, база, транспорт, телефон */
   | { type: 'ADD_WORKER'; worker: NewWorkerInput }
   /** Снять сотрудника со смены (только свободного) */
@@ -50,6 +53,14 @@ export type EngineCommand =
   | { type: 'REMOVE_PHANTOM'; id: string }
   /** Изменить регламент смены: норматив, приоритет, ожидание ответа, правила назначения (только изменённые поля) */
   | { type: 'SET_REGULATION'; regulation: Partial<Regulation> }
+  /** Каталог этой смены: правка позиции действует на новые вызовы, идущие не пересчитываются */
+  | { type: 'SET_FAULT_CATALOG'; faultId: string; patch: FaultPatch; reason?: string }
+  | { type: 'ADD_FAULT'; fault: FaultCatalogEntry; reason?: string }
+  | { type: 'REMOVE_FAULT'; faultId: string; reason?: string }
+  /** Без faultId — сбросить весь каталог к исходному */
+  | { type: 'RESET_FAULT_CATALOG'; faultId?: string; reason?: string }
+  /** Состав бригады идущего вызова: меняет требования; пересборка — только явно */
+  | { type: 'SET_TASK_REQUIRED_CREW'; taskId: string; requiredCrew: CrewRequirement[]; rebuild?: boolean; reason?: string }
   | { type: 'RUN_SCENARIO'; scenarioId: string }
   /** source — откуда погода: «METAR UUEE 141930Z …»; без него — выбрана вручную */
   | { type: 'SET_WEATHER'; mode: WeatherMode; source?: string }
@@ -105,7 +116,10 @@ export interface EngineState {
   phantoms: Stand[];
   /** Заявки извне: новые ждут разбора диспетчерской */
   requests: DefectRequest[];
+  /** Добавленные типы — прежнее поле для старых экранов и снимков */
   customFaults: CustomFaultType[];
+  /** Правки и добавления каталога этой смены: на сервере у каждой смены свои */
+  faultCatalog: FaultCatalogState;
 }
 
 export interface AirfieldSnapshot {
