@@ -11,6 +11,7 @@ import type { TimelineRow } from '../services/serverLink';
 import { explainCandidates } from '../services/candidateExplain';
 import { shortStand } from '../components/panel/helpers';
 import { formatSimClock } from '../utils/time';
+import { Inset, Panel } from './ui';
 import { PRIORITY_LABEL, TASK_STATUS_LABEL, workerStatusLabel } from './labels';
 
 export interface DebugTabProps {
@@ -31,34 +32,7 @@ const JOURNAL_LABEL: Record<JournalFilter, string> = {
 
 const fmt = (v: number | null | undefined) => (v == null ? '—' : `${Math.round(v * 10) / 10}`.replace('.', ','));
 
-const Card: React.FC<{
-  title: string;
-  icon: React.ReactNode;
-  right?: React.ReactNode;
-  children: React.ReactNode;
-  className?: string;
-  style?: React.CSSProperties;
-}> = ({ title, icon, right, children, className = '', style }) => (
-  <section
-    className={`p-6 min-w-0 rounded-2xl border shadow-sm ${className}`}
-    style={{ background: 'var(--surface)', borderColor: 'var(--border)', ...style }}
-  >
-    <div className="flex items-center gap-3 mb-4 pb-2.5 border-b" style={{ borderColor: 'var(--border)' }}>
-      <span className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0" style={{ background: 'var(--surface-2)', color: 'var(--accent)' }}>
-        {icon}
-      </span>
-      <h2 className="text-[15px] font-bold text-[var(--text)] tracking-tight flex-1">{title}</h2>
-      {right}
-    </div>
-    {children}
-  </section>
-);
-
-const Label: React.FC<{ children: React.ReactNode; className?: string }> = ({ children, className = '' }) => (
-  <div className={`text-[12px] font-bold uppercase tracking-wide mb-2 ${className}`} style={{ color: 'var(--text-3)' }}>
-    {children}
-  </div>
-);
+const Label: React.FC<{ children: React.ReactNode }> = ({ children }) => <div className="ui-label mb-1.5">{children}</div>;
 
 export const DebugTab: React.FC<DebugTabProps> = ({ state, stands, timeline, loading, onRefresh, initialTaskId, send }) => {
   const [taskId, setTaskId] = useState<string | null>(initialTaskId ?? state.tasks[0]?.id ?? null);
@@ -106,32 +80,32 @@ export const DebugTab: React.FC<DebugTabProps> = ({ state, stands, timeline, loa
   const priorityHistory = selected?.priorityLog ?? [];
 
   return (
-    <div className="grid gap-6" style={{ gridTemplateColumns: 'minmax(0, 1.25fr) minmax(360px, 1fr)' }}>
-      <div className="space-y-6 min-w-0">
-        <Card
+    <div className="grid gap-3" style={{ gridTemplateColumns: 'minmax(0, 1.25fr) minmax(360px, 1fr)' }}>
+      <div className="space-y-3 min-w-0">
+        <Panel
           title="Разбор вызова"
           icon={<Bug className="w-4 h-4" />}
           right={
-            <select className="ui-input" style={{ width: 280, height: 36, borderRadius: 10 }} value={selected?.id ?? ''} onChange={e => setTaskId(e.target.value)} aria-label="Вызов">
+            <select className="ui-input" style={{ width: 280 }} value={selected?.id ?? ''} onChange={e => setTaskId(e.target.value)} aria-label="Вызов">
               {tasks.map(t => <option key={t.id} value={t.id}>{t.id} · {shortStand(t.standLabel)} · {t.defectLabel || t.categoryLabel}</option>)}
             </select>
           }
         >
-          {!selected && <div className="text-[14px]" style={{ color: 'var(--text-3)' }}>В смене пока нет вызовов.</div>}
+          {!selected && <div className="text-[13px]" style={{ color: 'var(--text-3)' }}>В смене пока нет вызовов.</div>}
           {selected && (
-            <div className="space-y-5">
+            <div className="space-y-4">
               <div className="flex flex-wrap items-center gap-2 pb-4 border-b" style={{ borderColor: 'var(--border)' }}>
-                <b className="num text-[20px] font-extrabold tracking-tight">{selected.id}</b>
+                <b className="num text-[16px] font-bold">{selected.id}</b>
                 <span className="ui-tag num">{shortStand(selected.standLabel)}</span>
                 <span className={`ui-tag ${selected.priority === 'AOG' ? 'ui-tag-danger' : selected.priority === 'URGENT' ? 'ui-tag-warn' : ''}`}>{PRIORITY_LABEL[selected.priority]}</span>
                 <span className="ui-tag">{TASK_STATUS_LABEL[selected.status]}</span>
-                <span className="text-[14px] font-medium" style={{ color: 'var(--text-2)' }}>{selected.defectLabel || selected.categoryLabel}</span>
+                <span className="text-[13px] font-medium" style={{ color: 'var(--text-2)' }}>{selected.defectLabel || selected.categoryLabel}</span>
                 <span className="ml-auto num text-[13px]" style={{ color: 'var(--text-3)' }}>
                   создан {formatSimClock(selected.createdAtSimSec ?? 0, state.shiftStartHour)}
                 </span>
               </div>
 
-              <div className="grid gap-x-5 gap-y-2 text-[13.5px] sm:grid-cols-2">
+              <div className="grid gap-x-5 gap-y-2 text-[13px] sm:grid-cols-2">
                 <div>Норматив: <b className="num">{selected.slaLimitMinutes} мин</b></div>
                 <div>Ожидание в очереди: <b className="num">{fmt((selected.elapsedQueueSec ?? 0) / 60)} мин</b></div>
                 <div>В пути: <b className="num">{fmt((selected.elapsedTransitSec ?? 0) / 60)} мин</b></div>
@@ -141,24 +115,24 @@ export const DebugTab: React.FC<DebugTabProps> = ({ state, stands, timeline, loa
               </div>
 
               {selected.waitingReason && (
-                <div className="rounded-xl px-4 py-3 text-[13.5px] border" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text-2)' }}>
+                <Inset>
                   <b>Причина ожидания:</b> {selected.waitingReason}
-                </div>
+                </Inset>
               )}
               {selected.escalation && (
-                <div className="rounded-xl px-4 py-3 text-[13.5px] border" style={{ background: 'var(--warn-soft)', borderColor: 'var(--warn)', color: 'var(--warn)' }}>
+                <Inset tone="warn">
                   <b>Эскалация:</b> {selected.escalation.message}
-                </div>
+                </Inset>
               )}
 
               <div>
                 <Label>Кого выбрали</Label>
-                {selected.crew.length === 0 && <div className="text-[13.5px]" style={{ color: 'var(--text-3)' }}>Бригада ещё не назначена.</div>}
+                {selected.crew.length === 0 && <div className="text-[13px]" style={{ color: 'var(--text-3)' }}>Бригада ещё не назначена.</div>}
                 <div className="space-y-1.5">
                   {selected.crew.map(m => {
                     const w = workerById.get(m.workerId);
                     return (
-                      <div key={m.workerId} className="flex items-baseline gap-2.5 text-[13.5px] rounded-xl px-3 py-2 border" style={{ background: 'var(--accent-soft)', borderColor: 'var(--border)' }}>
+                      <div key={m.workerId} className="flex items-baseline gap-2.5 text-[13px] rounded-lg px-3 py-2" style={{ background: 'var(--accent-soft)' }}>
                         <span className="font-semibold">{m.workerName}</span>
                         <span className="ui-tag num">{m.categoryCode}</span>
                         <span style={{ color: 'var(--text-2)' }}>{m.vehicleLabel}</span>
@@ -172,9 +146,9 @@ export const DebugTab: React.FC<DebugTabProps> = ({ state, stands, timeline, loa
 
               <div>
                 <Label>Почему выбран этот</Label>
-                {!stat && <div className="text-[13.5px]" style={{ color: 'var(--text-3)' }}>В журнале решений по этому вызову записи нет — объяснять нечего.</div>}
+                {!stat && <div className="text-[13px]" style={{ color: 'var(--text-3)' }}>В журнале решений по этому вызову записи нет — объяснять нечего.</div>}
                 {stat && (
-                  <div className="grid gap-x-5 gap-y-2 text-[13.5px] rounded-xl px-4 py-3 border" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
+                  <div className="grid gap-x-5 gap-y-1.5 text-[13px] rounded-lg px-3 py-2.5" style={{ background: 'var(--surface-2)' }}>
                     <div>Прибытие системы: <b className="num">{fmt(stat.systemEtaMinutes)} мин</b></div>
                     <div>«На глаз»: <b className="num">{fmt(stat.intuitiveEtaMinutes)} мин</b></div>
                     <div>Рассмотрено доступных: <b className="num">{stat.candidateCount ?? '—'}</b></div>
@@ -187,11 +161,11 @@ export const DebugTab: React.FC<DebugTabProps> = ({ state, stands, timeline, loa
 
               <div>
                 <Label>Кого рассматривали и почему не выбрали</Label>
-                {explanations.length === 0 && <div className="text-[13.5px]" style={{ color: 'var(--text-3)' }}>Нет данных о стоянке и слотах.</div>}
+                {explanations.length === 0 && <div className="text-[13px]" style={{ color: 'var(--text-3)' }}>Нет данных о стоянке и слотах.</div>}
                 <div className="space-y-2">
                   {explanations.map(({ slot, rejected, busyQualified, offDuty }) => (
-                    <div key={slot.categoryCode} className="rounded-xl p-3.5 border" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
-                      <div className="text-[13.5px] font-bold mb-2">Слот {slot.categoryCode} × {slot.count}</div>
+                    <div key={slot.categoryCode} className="rounded-lg p-3.5 border" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
+                      <div className="text-[13px] font-bold mb-2">Слот {slot.categoryCode} × {slot.count}</div>
                       <div className="grid gap-x-4 gap-y-1 text-[12.5px] sm:grid-cols-2">
                         <div><b style={{ color: 'var(--ok)' }}>Годятся:</b>{' '}
                           {state.workers.filter(w => !rejected.some(r => r.workerId === w.id) && !offDuty.some(o => o.workerId === w.id) && !busyQualified.some(b => b.workerId === w.id)).map(w => w.name).join(', ') || 'никого'}
@@ -212,13 +186,13 @@ export const DebugTab: React.FC<DebugTabProps> = ({ state, stands, timeline, loa
               </div>
 
               {canEdit && (
-                <div className="rounded-xl p-4 space-y-3.5 border" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
-                  <div className="text-[13px] font-bold uppercase tracking-wide" style={{ color: 'var(--text-2)' }}>Изменить идущий вызов</div>
+                <div className="rounded-lg p-3 space-y-3" style={{ background: 'var(--surface-2)' }}>
+                  <div className="ui-label">Изменить идущий вызов</div>
                   <div className="text-[12.5px] leading-snug" style={{ color: 'var(--text-3)' }}>Изменения — только этого вызова. Новые требования не пересчитывают работы у борта, пока вы явно не пересоберёте бригаду.</div>
                   <div className="flex flex-wrap items-end gap-2.5">
                     {(['B1', 'B2', 'A'] as const).map(c => (
                       <label key={c} className="text-[12px] font-semibold" style={{ color: 'var(--text-3)' }}>{c}
-                        <input className="ui-input num mt-1" style={{ width: 66, height: 34 }} type="number" min={0} max={20} value={crewDraft[c] ?? 0}
+                        <input className="ui-input num mt-1" style={{ width: 62 }} type="number" min={0} max={20} value={crewDraft[c] ?? 0}
                           onChange={e => setCrewDraft({ ...crewDraft, [c]: Math.max(0, Math.min(20, Number(e.target.value) || 0)) })} />
                       </label>
                     ))}
@@ -242,7 +216,7 @@ export const DebugTab: React.FC<DebugTabProps> = ({ state, stands, timeline, loa
                   </div>
                   {(selected.status === 'QUEUED' || selected.status === 'DISPATCHED') && (
                     <div className="flex items-center gap-2">
-                      <select className="ui-input flex-1" style={{ height: 34 }} value={assignId} onChange={e => setAssignId(e.target.value)}>
+                      <select className="ui-input flex-1" value={assignId} onChange={e => setAssignId(e.target.value)}>
                         <option value="">{selected.status === 'DISPATCHED' ? 'усилить бригаду свободным…' : 'назначить свободного исполнителя…'}</option>
                         {freeWorkers.map(w => <option key={w.id} value={w.id}>{w.name} · {w.categoryCode}</option>)}
                       </select>
@@ -261,7 +235,7 @@ export const DebugTab: React.FC<DebugTabProps> = ({ state, stands, timeline, loa
                     </div>
                   )}
                   <div className="flex items-center gap-2">
-                    <input className="ui-input flex-1" style={{ height: 34 }} value={cancelWhy} onChange={e => setCancelWhy(e.target.value)} placeholder="причина отмены (необязательно)" />
+                    <input className="ui-input flex-1" value={cancelWhy} onChange={e => setCancelWhy(e.target.value)} placeholder="причина отмены (необязательно)" />
                     <button className="ui-btn ui-btn-danger" onClick={() => send({ type: 'CANCEL_CALL', taskId: selected.id, ...(cancelWhy.trim() ? { reason: cancelWhy.trim() } : {}) })}>Отменить вызов</button>
                   </div>
                 </div>
@@ -269,7 +243,7 @@ export const DebugTab: React.FC<DebugTabProps> = ({ state, stands, timeline, loa
 
               <div>
                 <Label>История приоритета</Label>
-                {priorityHistory.length === 0 && <div className="text-[13.5px]" style={{ color: 'var(--text-3)' }}>Приоритет не менялся.</div>}
+                {priorityHistory.length === 0 && <div className="text-[13px]" style={{ color: 'var(--text-3)' }}>Приоритет не менялся.</div>}
                 <div className="space-y-1 text-[13px]">
                   {priorityHistory.map((p, i) => (
                     <div key={i} className="flex items-baseline gap-2">
@@ -281,7 +255,7 @@ export const DebugTab: React.FC<DebugTabProps> = ({ state, stands, timeline, loa
                 </div>
                 {(selected.removedWorkers ?? []).length > 0 && (
                   <>
-                    <div className="text-[12px] font-bold uppercase tracking-wide mt-3 mb-1.5" style={{ color: 'var(--text-3)' }}>Снятые исполнители</div>
+                    <div className="ui-label mt-3 mb-1.5">Снятые исполнители</div>
                     {selected.removedWorkers!.map((r, i) => (
                       <div key={i} className="text-[13px]" style={{ color: 'var(--text-2)' }}>
                         {formatSimClock(r.atSimSec, state.shiftStartHour)} · {r.workerName}: {r.reason}
@@ -292,15 +266,15 @@ export const DebugTab: React.FC<DebugTabProps> = ({ state, stands, timeline, loa
               </div>
             </div>
           )}
-        </Card>
+        </Panel>
       </div>
 
-      <Card
+      <Panel
         title="Лента журнала"
         icon={<History className="w-4 h-4" />}
-        className="flex flex-col"
-        style={{ maxHeight: 'calc(100vh - 130px)' }}
-        right={<button className="ui-btn" style={{ height: 34 }} onClick={onRefresh} disabled={loading}>{loading ? 'Обновляю…' : 'Обновить'}</button>}
+        style={{ maxHeight: 'calc(100vh - 100px)' }}
+        bodyClassName="flex-1 min-h-0 flex flex-col"
+        right={<button className="ui-btn" onClick={onRefresh} disabled={loading}>{loading ? 'Обновляю…' : 'Обновить'}</button>}
       >
         <div className="flex items-center gap-2 mb-3">
           <div className="ui-seg flex-1">
@@ -311,14 +285,14 @@ export const DebugTab: React.FC<DebugTabProps> = ({ state, stands, timeline, loa
         </div>
         <div className="relative mb-3">
           <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-3)' }} />
-          <input className="ui-input" style={{ paddingLeft: 34, height: 38, borderRadius: 10 }} value={query} onChange={e => setQuery(e.target.value)} placeholder="Кто, что, вызов" aria-label="Поиск по журналу" />
+          <input className="ui-input" style={{ paddingLeft: 32 }} value={query} onChange={e => setQuery(e.target.value)} placeholder="Кто, что, вызов" aria-label="Поиск по журналу" />
         </div>
-        {rows.length === 0 && <div className="text-[13.5px]" style={{ color: 'var(--text-3)' }}>Записей нет. Журнал сервера хранит команды и решения этой смены.</div>}
+        {rows.length === 0 && <div className="text-[13px]" style={{ color: 'var(--text-3)' }}>Записей нет. Журнал сервера хранит команды и решения этой смены.</div>}
         <div className="space-y-1.5 overflow-y-auto min-h-0 pr-1">
           {rows.map(r => {
             const rejected = r.type === 'command_rejected';
             return (
-              <div key={`${r.kind}:${r.id}`} className="rounded-xl px-3 py-2.5 border" style={{ background: rejected ? 'var(--danger-soft)' : 'var(--surface-2)', borderColor: rejected ? 'var(--danger)' : 'var(--border)' }}>
+              <div key={`${r.kind}:${r.id}`} className="rounded-lg px-3 py-2" style={{ background: rejected ? 'var(--danger-soft)' : 'var(--surface-2)' }}>
                 <div className="flex items-baseline gap-2">
                   <span className="num text-[12px]" style={{ color: 'var(--text-3)' }}>{new Date(r.ts).toLocaleTimeString('ru-RU', { hour12: false })}</span>
                   <span className="ui-tag">{r.kind === 'decision' ? 'решение' : r.kind === 'command' ? 'команда' : 'событие'}</span>
@@ -330,7 +304,7 @@ export const DebugTab: React.FC<DebugTabProps> = ({ state, stands, timeline, loa
             );
           })}
         </div>
-      </Card>
+      </Panel>
     </div>
   );
 };
