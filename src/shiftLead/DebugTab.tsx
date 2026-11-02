@@ -32,6 +32,14 @@ const JOURNAL_LABEL: Record<JournalFilter, string> = {
 
 const fmt = (v: number | null | undefined) => (v == null ? '—' : `${Math.round(v * 10) / 10}`.replace('.', ','));
 
+/** Факт о вызове: подпись над значением. */
+const Fact: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
+  <div className="rounded-lg px-3 py-2 min-w-0" style={{ background: 'var(--surface-2)' }}>
+    <div className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>{label}</div>
+    <div className="num text-[14px] font-semibold mt-0.5 truncate">{children}</div>
+  </div>
+);
+
 const Label: React.FC<{ children: React.ReactNode }> = ({ children }) => <div className="ui-label mb-1.5">{children}</div>;
 
 export const DebugTab: React.FC<DebugTabProps> = ({ state, stands, timeline, loading, onRefresh, initialTaskId, send }) => {
@@ -105,13 +113,13 @@ export const DebugTab: React.FC<DebugTabProps> = ({ state, stands, timeline, loa
                 </span>
               </div>
 
-              <div className="grid gap-x-5 gap-y-2 text-[13px] sm:grid-cols-2">
-                <div>Норматив: <b className="num">{selected.slaLimitMinutes} мин</b></div>
-                <div>Ожидание в очереди: <b className="num">{fmt((selected.elapsedQueueSec ?? 0) / 60)} мин</b></div>
-                <div>В пути: <b className="num">{fmt((selected.elapsedTransitSec ?? 0) / 60)} мин</b></div>
-                <div>Работы: <b className="num">{fmt((selected.elapsedWorkSec ?? 0) / 60)} / {fmt(selected.targetWorkSec / 60)} мин</b></div>
-                <div>Состав по вызову: <b>{slots.map(s => `${s.categoryCode}×${s.count}`).join(' + ') || '—'}</b></div>
-                <div>Назначено: <b>{selected.crew.length} чел.</b></div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                <Fact label="Норматив">{selected.slaLimitMinutes} мин</Fact>
+                <Fact label="Ожидание в очереди">{fmt((selected.elapsedQueueSec ?? 0) / 60)} мин</Fact>
+                <Fact label="В пути">{fmt((selected.elapsedTransitSec ?? 0) / 60)} мин</Fact>
+                <Fact label="Работы">{fmt((selected.elapsedWorkSec ?? 0) / 60)} <span className="font-normal text-[12px]" style={{ color: 'var(--text-3)' }}>/ {fmt(selected.targetWorkSec / 60)} мин</span></Fact>
+                <Fact label="Состав по вызову">{slots.map(s => `${s.categoryCode}×${s.count}`).join(' + ') || '—'}</Fact>
+                <Fact label="Назначено">{selected.crew.length} чел.</Fact>
               </div>
 
               {selected.waitingReason && (
