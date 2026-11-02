@@ -652,3 +652,51 @@ describe('выход и отзыв токена', () => {
   });
 });
 
+
+describe('заявка извне: пилот сообщает, диспетчер разбирает', () => {
+  let app;
+  afterEach(async () => { await app?.close(); app = null; resetWeatherOverrides(); });
+  const boot = async () => {
+    app = createApp({ store: openStore(), engineerPin: '1', secret: 's', openStand: true, createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s) });
+    const port = await app.listen(0, '127.0.0.1', { runClock: false });
+    const base = `http://127.0.0.1:${port}`;
+    const { room, token } = await (await fetch(base + '/api/rooms', { method: 'POST' })).json();
+    const { stands } = await (await fetch(`${base}/api/requests/form?room=${room}`)).json();
+    return { base, room, token, stand: stands[0] };
+  };
+  const post = (base, body) => fetch(base + '/api/requests', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+  it('заявка принимается без входа и ждёт разбора; статус виден заявителю', async () => {
+    const { base, room, stand } = await boot();
+    const res = await post(base, { room, source: 'PILOT', standId: stand.id, text: 'Запах гари в кабине', tailNumber: 'RA-73001', crew: [{ workerId: 'x' }], priority: 'AOG' });
+    expect(res.status).toBe(200);
+    const { id } = await res.json();
+    const status = await (await fetch(`${base}/api/requests/status?room=${room}&id=${id}`)).json();
+    expect(status).toEqual({ id, status: 'NEW' });
+  });
+
+  it('вся цепочка: заявка → диспетчер создаёт вызов → заявитель видит назначение; заявитель больше ничего не может', async () => {
+    const { ShiftHost } = await import('./host.mjs');
+    const host = new ShiftHost({ store: openStore(), createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s) });
+    const stand = host.requestForm().stands[0];
+    const { id } = host.submitRequest({ source: 'PILOT', standId: stand.id, text: 'Течь гидрожидкости' });
+    const desk = { role: 'DISPATCHER', login: 'desk' };
+    const task = { id: 'T-1', standId: stand.id, standLabel: stand.label, aircraftType: 'Airbus A320-200', priority: 'URGENT', categoryCode: 'B1', categoryLabel: 'ATA 29', defectLabel: 'Течь', requiredCrew: [{ categoryCode: 'B1', count: 1 }], crew: [], status: 'QUEUED', arrivedCount: 0, maxEtaMinutes: 0, withinSla: true, slaLimitMinutes: 15, createdAt: '12:00', elapsedWorkSec: 0, targetWorkSec: 40, part: null };
+    // Заявитель не создаёт вызов и не решает судьбу заявки
+    expect(host.execute({ role: 'REPORTER', login: 'p' }, { type: 'CREATE_CALL', task })).toBe('forbidden');
+    expect(host.execute({ role: 'REPORTER', login: 'p' }, { type: 'ACCEPT_REQUEST', requestId: id, task })).toBe('forbidden');
+    expect(host.execute(desk, { type: 'ACCEPT_REQUEST', requestId: id, task })).toBeNull();
+    expect(host.requestStatus(id)).toMatchObject({ status: 'ACCEPTED', call: { engineerAssigned: true } });
+    // Разобранную заявку повторно не разобрать
+    expect(host.execute(desk, { type: 'REJECT_REQUEST', requestId: id, reason: 'x' })).toBe('unknown_request');
+  });
+
+  it('неверная заявка отклоняется кодом, чужой код смены — 404', async () => {
+    const { base, room, stand } = await boot();
+    const codes = async b => { const r = await post(base, b); return [r.status, (await r.json()).error]; };
+    expect(await codes({ room, source: 'PILOT', standId: stand.id, text: '' })).toEqual([400, 'bad_text']);
+    expect(await codes({ room, source: 'BOSS', standId: stand.id, text: 'течь' })).toEqual([400, 'bad_source']);
+    expect(await codes({ room, source: 'PILOT', standId: 'NOPE', text: 'течь' })).toEqual([400, 'unknown_stand']);
+    expect(await codes({ room: 'ZZZZ', source: 'PILOT', standId: stand.id, text: 'течь' })).toEqual([404, 'room_closed']);
+  });
+});

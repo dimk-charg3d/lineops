@@ -2,6 +2,7 @@ import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App'
 import EngineerApp from './engineer/EngineerApp'
+import ReportApp from './report/ReportApp'
 import { UpdateBanner } from './components/UpdateBanner'
 import { SplashGate } from './components/Splash'
 import { PitchHost } from './pitch/PitchHost'
@@ -11,15 +12,17 @@ import './index.css'
 
 // Приложение инженера (PWA) — тот же сайт по адресу `#/engineer`
 const isEngineer = window.location.hash.startsWith('#/engineer')
+// Заявка о неисправности от пилота или другого сотрудника — `#/report?room=K7Q2`
+const isReport = window.location.hash.startsWith('#/report')
 
 // Маршруты «из коробки» (если сборка их содержит) — до первого обращения к серверу
 void net.seedDefaults()
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    {isEngineer ? <EngineerApp /> : <SplashGate><App /></SplashGate>}
+    {isReport ? <ReportApp /> : isEngineer ? <EngineerApp /> : <SplashGate><App /></SplashGate>}
     <UpdateBanner />
-    {!isEngineer && <PitchHost />}
+    {!isEngineer && !isReport && <PitchHost />}
   </React.StrictMode>,
 )
 

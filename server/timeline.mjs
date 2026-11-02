@@ -9,6 +9,9 @@ const WEATHER_RU = { CLEAR: 'ясно', RAIN: 'дождь', BLIZZARD: 'мете�
 
 const COMMAND_TEXT = {
   CREATE_CALL: c => `Вызов: ${c.task?.standLabel ?? c.task?.standId ?? '?'} · ${c.task?.priority ?? ''} · ${c.task?.defectLabel ?? c.task?.categoryCode ?? ''}`.replace(/ · $/, ''),
+  SUBMIT_REQUEST: c => `Заявка (${c.request?.source ?? '?'}): ${c.request?.standLabel ?? '?'} · ${c.request?.text ?? ''}`,
+  ACCEPT_REQUEST: c => `Заявка ${c.requestId} принята, вызов ${c.task?.id ?? '?'}`,
+  REJECT_REQUEST: c => `Заявка ${c.requestId} отклонена: ${c.reason ?? ''}`,
   CANCEL_CALL: c => `Отмена вызова ${c.taskId}${c.reason ? `: ${c.reason}` : ''}`,
   SET_PRIORITY: c => `Приоритет вызова ${c.taskId}: ${c.priority}${c.by === 'ENGINEER' ? ' (инженер)' : ''}`,
   PROMOTE_AOG: c => `Вызов ${c.taskId} повышен до AOG`,

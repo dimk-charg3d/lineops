@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { buildEscalation } from '../../core/escalation';
 import { Role } from '../../core/roles';
 import { explainCandidates } from '../../services/candidateExplain';
-import { OtoTask, TaskCrewMember, Worker, Stand, Facility, CrewNotification, DispatchStat, CategoryCode, TaskPriority, PartPlan } from '../../types';
+import { DefectRequest, OtoTask, TaskCrewMember, Worker, Stand, Facility, CrewNotification, DispatchStat, CategoryCode, TaskPriority, PartPlan } from '../../types';
 import type { NewWorkerInput } from '../../engine/roster';
 import { getFaultById, filterFaults } from '../../constants';
 import { Courier } from '../../services/partsLogistics';
@@ -28,6 +28,12 @@ export interface RightPanelProps {
   crewNotifications: CrewNotification[];
   simClockSec: number;
   onLaunchTask: (task: OtoTask) => void;
+  /** Заявки извне и их разбор: вызов создаёт диспетчер */
+  requests: DefectRequest[];
+  /** Код смены для ссылки экипажу; без сервера заявку снаружи не подать */
+  reportRoom?: string;
+  onAcceptRequest: (requestId: string, task: OtoTask) => void;
+  onRejectRequest: (requestId: string, reason: string) => void;
   onTriggerSlaAlert: (task: OtoTask) => void;
   onManualAssign: (taskId: string, workerId: string, reason?: string) => void;
   /** Отмена вызова с причиной: её видят инженер, журнал ТО и диаграмма Ганта */

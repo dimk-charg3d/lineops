@@ -28,7 +28,7 @@
 
 import {
   Worker, OtoTask, WorkerStatus, TaskPriority, TaskCrewMember, CategoryCode, DispatchStat, WeatherMode, DayPart,
-  AirportElement, AirportConnection, AirfieldMode, Stand, Facility, CrewNotification, PartPlan, PriorityActor, PriorityChange
+  DefectRequest, AirportElement, AirportConnection, AirfieldMode, Stand, Facility, CrewNotification, PartPlan, PriorityActor, PriorityChange
 } from '../types/index';
 import { SVO_STANDS, REAL_SVO_FACILITIES, SVO_RUNWAY_MID_Y } from '../constants/index';
 import {
@@ -117,6 +117,7 @@ export class ShiftEngine {
   private airfieldMode: AirfieldMode;
   private customElements: AirportElement[];
   private customConnections: AirportConnection[];
+  private requests: DefectRequest[] = [];
   private activeStands: Stand[] = SVO_STANDS;
   private activeFacilities: Facility[] = REAL_SVO_FACILITIES;
   private standById = new Map<string, Stand>();
@@ -248,7 +249,8 @@ export class ShiftEngine {
       customConnections: this.customConnections,
       couriers: this.couriers,
       regulation: this.regulation,
-      phantoms: this.phantoms
+      phantoms: this.phantoms,
+      requests: this.requests
     };
   }
 
@@ -260,6 +262,9 @@ export class ShiftEngine {
     this.enter();
     switch (cmd.type) {
       case 'CREATE_CALL': return cmd.auto ? this.insertTask(cmd.task) : this.submitTask(cmd.task);
+      case 'SUBMIT_REQUEST': return this.submitRequest(cmd.request);
+      case 'ACCEPT_REQUEST': return this.acceptRequest(cmd.requestId, cmd.task);
+      case 'REJECT_REQUEST': return this.rejectRequest(cmd.requestId, cmd.reason);
       case 'CANCEL_CALL': return this.cancelTask(cmd.taskId, cmd.reason);
       case 'PROMOTE_AOG': return this.setTaskPriority(cmd.taskId, 'AOG', 'DISPATCHER');
       case 'SET_PRIORITY': return this.setTaskPriority(cmd.taskId, cmd.priority, cmd.by ?? 'DISPATCHER', cmd.workerId);
@@ -403,6 +408,7 @@ export class ShiftEngine {
     e.shiftStartHour = legacyNight ? shiftStartFor(23, s.simClockSec) : (s.shiftStartHour ?? DEFAULT_SHIFT_START_HOUR);
     e.dayPart = dayPartAt(e.shiftStartHour, s.simClockSec);
     e.workers = s.workers;
+    e.requests = s.requests ?? [];
     // старые снимки могли разрастись: при подъёме смены они ужимаются
     e.tasks = trimCompleted(s.tasks);
     e.archivedTasks = compactHistory(s.archivedTasks);
@@ -1268,6 +1274,26 @@ export class ShiftEngine {
   // ===========================================================================
   // Действия диспетчерской
   // ===========================================================================
+
+  private submitRequest(request: Omit<DefectRequest, 'status' | 'reportedAtSimSec'>) {
+    if (this.requests.some(r => r.id === request.id)) return;
+    this.requests = [{ ...request, status: 'NEW', reportedAtSimSec: this.simClockSec }, ...this.requests];
+    this.touch();
+  }
+
+  private decideRequest(requestId: string, decision: Pick<DefectRequest, 'status' | 'taskId' | 'rejectReason'>): boolean {
+    const known = this.requests.some(r => r.id === requestId && r.status === 'NEW');
+    if (known) this.requests = this.requests.map(r => (r.id === requestId ? { ...r, ...decision, decidedAtSimSec: this.simClockSec } : r));
+    return known;
+  }
+
+  private acceptRequest(requestId: string, task: OtoTask) {
+    if (this.decideRequest(requestId, { status: 'ACCEPTED', taskId: task.id })) this.submitTask({ ...task, requestId });
+  }
+
+  private rejectRequest(requestId: string, reason: string) {
+    if (this.decideRequest(requestId, { status: 'REJECTED', rejectReason: reason })) this.touch();
+  }
 
   private submitTask(newTask: OtoTask) {
     // Новый вызов снимает паузу — иначе уведомление не будет подтверждено и бригада не тронется

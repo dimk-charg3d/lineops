@@ -88,12 +88,16 @@ const historySigOf = state => {
 const DESK_COMMANDS = new Set([
   'CREATE_CALL', 'CANCEL_CALL', 'PROMOTE_AOG', 'SET_PRIORITY', 'RESPOND', 'WITHDRAW', 'UPDATE_WORKER', 'MOVE_WORKER', 'ADD_WORKER', 'REMOVE_WORKER',
   'RUN_SCENARIO', 'SET_WEATHER', 'SET_SPEED', 'SET_PAUSED', 'SET_MANUAL_ACK', 'SET_AIRFIELD', 'CONFIGURE_SHIFT', 'SET_REGULATION',
-  'PLACE_PHANTOM', 'REMOVE_PHANTOM'
+  'PLACE_PHANTOM', 'REMOVE_PHANTOM', 'ACCEPT_REQUEST', 'REJECT_REQUEST'
 ]);
 /** Переопределение решения системы — только начальник смены (как core/roles) */
 const LEAD_ONLY = new Set(['MANUAL_ASSIGN', 'UNASSIGN']);
 /** Служебные команды, которые не засоряют журнал */
 const NOT_JOURNALED = new Set(['SET_MANUAL_ACK']);
+/** Заявитель извне (пилот, бортпроводник, система авиакомпании): может только подать заявку */
+export const REPORTER = 'REPORTER';
+const REQUEST_SOURCES = new Set(['PILOT', 'CABIN_CREW', 'GROUND_STAFF', 'OCC']);
+const cleanText = (v, max) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max) : '');
 
 /**
  * Текст к коду отказа команды. Код — для программы, текст — для человека: он
@@ -106,6 +110,7 @@ export const COMMAND_ERROR_TEXT = {
   not_accepted: 'Сначала примите вызов: объявить AOG может только принявший его инженер',
   unknown_command: 'Сервер не знает такой команды',
   shift_lead_only: 'Действие доступно только начальнику смены',
+  unknown_request: 'Заявка уже разобрана или её нет',
   bad_task: 'В вызове не хватает данных или они неверны',
   unknown_stand: 'Такой стоянки нет на аэродроме смены',
   duplicate_task: 'Вызов с таким номером уже есть',
@@ -322,6 +327,45 @@ export class ShiftHost {
   }
 
   /** Сотрудники смены для экрана входа инженера: только то, что нужно, чтобы выбрать себя */
+  /** Что нужно форме заявки: стоянки смены. Открыто по коду смены, как список сотрудников */
+  requestForm() {
+    return { stands: this.engine.getStands().map(s => ({ id: s.id, label: s.label })) };
+  }
+
+  /**
+   * Заявка извне. Попадает только в разбор диспетчерской: вызов создаёт диспетчер,
+   * поэтому тело запроса не может ни назначить инженера, ни объявить AOG.
+   * @returns {{id: string}|{error: string}}
+   */
+  submitRequest(body) {
+    const text = cleanText(body?.text, 500);
+    if (text.length < 3) return { error: 'bad_text' };
+    if (!REQUEST_SOURCES.has(body?.source)) return { error: 'bad_source' };
+    const stand = this.engine.getStands().find(s => s.id === body?.standId);
+    if (!stand) return { error: 'unknown_stand' };
+    const tail = cleanText(body?.tailNumber, 12);
+    if (tail && !/^[A-Za-zА-Яа-я0-9-]{2,12}$/.test(tail)) return { error: 'bad_tail' };
+    const reporter = cleanText(body?.reporter, 60), flight = cleanText(body?.flight, 12);
+    const id = `REQ-${this.now().toString(36)}-${(this.requestSeq = (this.requestSeq ?? 0) + 1)}`;
+    const error = this.execute({ role: REPORTER, login: reporter || body.source }, {
+      type: 'SUBMIT_REQUEST',
+      request: { id, source: body.source, standId: stand.id, standLabel: stand.label, text, ...(reporter ? { reporter } : {}), ...(tail ? { tailNumber: tail } : {}), ...(flight ? { flight } : {}) }
+    });
+    return error ? { error } : { id };
+  }
+
+  /** Что видит заявитель: разбор и назначен ли инженер, без фамилий и внутренней кухни */
+  requestStatus(id) {
+    const state = this.engine.getState();
+    const r = state.requests.find(x => x.id === id);
+    if (!r) return null;
+    const task = r.taskId ? [...state.tasks, ...state.allHistoricalTasks].find(t => t.id === r.taskId) : undefined;
+    return {
+      id: r.id, status: r.status, ...(r.rejectReason ? { rejectReason: r.rejectReason } : {}),
+      ...(task ? { call: { status: task.status, engineerAssigned: task.crew.length > 0 } } : {})
+    };
+  }
+
   workerList() {
     return this.engine.getState().workers.map(w => ({ id: w.id, name: w.name, categoryCode: w.categoryCode }));
   }
@@ -492,6 +536,7 @@ export class ShiftHost {
     if (!cmd || typeof cmd !== 'object' || typeof cmd.type !== 'string') return 'bad_command';
     const state = this.engine.getState();
 
+    if (client.role === REPORTER) return cmd.type === 'SUBMIT_REQUEST' ? null : 'forbidden';
     if (client.role === ROLES.ENGINEER) {
       if (cmd.type === 'SET_PRIORITY') return this.#checkEngineerPriority(client, cmd, state);
       if (cmd.type !== 'RESPOND' && cmd.type !== 'WITHDRAW') return 'forbidden';
@@ -544,6 +589,13 @@ export class ShiftHost {
         if (t.tailNumber !== undefined && (typeof t.tailNumber !== 'string' || !/^[A-Za-zА-Яа-я0-9-]{2,12}$/.test(t.tailNumber))) return 'bad_task';
         return null;
       }
+      case 'ACCEPT_REQUEST':
+        if (typeof cmd.requestId !== 'string') return 'bad_command';
+        if (!state.requests.some(r => r.id === cmd.requestId && r.status === 'NEW')) return 'unknown_request';
+        return this.#validate({ type: 'CREATE_CALL', task: cmd.task }, state);
+      case 'REJECT_REQUEST':
+        if (typeof cmd.requestId !== 'string' || typeof cmd.reason !== 'string' || !cmd.reason.trim()) return 'bad_command';
+        return state.requests.some(r => r.id === cmd.requestId && r.status === 'NEW') ? null : 'unknown_request';
       case 'CANCEL_CALL':
         if (typeof cmd.taskId !== 'string' || (cmd.reason !== undefined && typeof cmd.reason !== 'string')) return 'bad_command';
         return state.tasks.some(t => t.id === cmd.taskId) ? null : 'unknown_task';

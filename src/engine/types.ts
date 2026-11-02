@@ -1,7 +1,7 @@
 /** Типы ядра смены: команды, события, состояние для интерфейса, снимок для сохранения, параметры */
 import {
   Worker, OtoTask, TaskPriority, DispatchStat, WeatherMode, DayPart,
-  AirportElement, AirportConnection, AirfieldMode, CategoryCode, CrewNotification, PartPlan, PriorityActor, Stand
+  DefectRequest, AirportElement, AirportConnection, AirfieldMode, CategoryCode, CrewNotification, PartPlan, PriorityActor, Stand
 } from '../types/index';
 import type { getWeatherSpeeds } from '../services/dijkstra';
 import type { VehicleParking } from '../services/vehiclePool';
@@ -16,6 +16,11 @@ export interface RoiMetrics { completedCount: number; systemEtaSumMinutes: numbe
 export type EngineCommand =
   /** auto — вызов сценария: без сообщения диспетчеру и без снятия паузы */
   | { type: 'CREATE_CALL'; task: OtoTask; auto?: boolean }
+  /** Заявка извне попадает в разбор диспетчерской, вызова и инженера ещё нет */
+  | { type: 'SUBMIT_REQUEST'; request: Omit<DefectRequest, 'status' | 'reportedAtSimSec'> }
+  /** Диспетчер разобрал заявку и создал по ней вызов */
+  | { type: 'ACCEPT_REQUEST'; requestId: string; task: OtoTask }
+  | { type: 'REJECT_REQUEST'; requestId: string; reason: string }
   /** reason — почему отменяют: видят инженер на телефоне, журнал ТО и диаграмма Ганта */
   | { type: 'CANCEL_CALL'; taskId: string; reason?: string }
   | { type: 'PROMOTE_AOG'; taskId: string }
@@ -96,6 +101,8 @@ export interface EngineState {
   regulation: Regulation;
   /** Фантомные стоянки: борты, вставшие вне стоянки (рулёжка, полоса, перрон) */
   phantoms: Stand[];
+  /** Заявки извне: новые ждут разбора диспетчерской */
+  requests: DefectRequest[];
 }
 
 export interface AirfieldSnapshot {
