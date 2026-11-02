@@ -3,15 +3,18 @@ import { ShiftEngine } from '../ShiftEngine';
 import { classifySvoPoint } from '../../services/offStand';
 import { calculateWorkerToStandEta, isPhantomStand, resetWeatherOverrides, routeBetween } from '../../services/dijkstra';
 import { buildCallTask } from '../../services/callFactory';
-import { getFaultById, SVO_STANDS, SVO_TAXIWAYS } from '../../constants';
+import { getFaultById, SVO_BUILDINGS, SVO_STANDS, SVO_TAXIWAYS } from '../../constants';
 import { resetRegulation } from '../../services/regulation';
 import { restoreVehiclePool, snapshotVehiclePool } from '../../services/vehiclePool';
 import type { Worker } from '../../types';
 
-// Середина рулёжки G2 и середина полосы 06C/24C
-const G2 = SVO_TAXIWAYS.find(t => t.ref === 'TWYG2')!.points;
-const ON_TAXIWAY = { x: (G2[0].x + G2[1].x) / 2, y: (G2[0].y + G2[1].y) / 2 };
-const ON_RUNWAY = { x: (4.82 + 90.33) / 2, y: (61.43 + 29.01) / 2 };
+// Середина названной рулёжки вдали от стоянок и середина полосы 06C/24C
+const segLen = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot((a.x - b.x) * 40, (a.y - b.y) * 28);
+const NAMED = SVO_TAXIWAYS.filter(t => t.ref && t.points.length >= 2).map(t => ({ ref: t.ref!, a: t.points[0], b: t.points[1], len: segLen(t.points[0], t.points[1]) }))
+  .sort((p, q) => q.len - p.len)[0];
+const ON_TAXIWAY = { x: (NAMED.a.x + NAMED.b.x) / 2, y: (NAMED.a.y + NAMED.b.y) / 2 };
+const RWY = SVO_BUILDINGS.find(b => b.name === '06C/24C')!.points;
+const ON_RUNWAY = { x: (RWY[0].x + RWY[1].x) / 2, y: (RWY[0].y + RWY[1].y) / 2 };
 
 const engine = () => new ShiftEngine({ now: () => 0, rand: () => 0.5 });
 const worker = (over: Partial<Worker> = {}): Worker => ({
@@ -25,7 +28,7 @@ describe('борт вне стоянки', () => {
   it('место определяется: полоса, рулёжка с обозначением, направление вдоль неё', () => {
     expect(classifySvoPoint(ON_RUNWAY.x, ON_RUNWAY.y)).toMatchObject({ zone: 'RUNWAY', label: 'ВПП 06C/24C', clearance: true });
     const t = classifySvoPoint(ON_TAXIWAY.x, ON_TAXIWAY.y);
-    expect(t).toMatchObject({ zone: 'TAXIWAY', ref: 'G2', label: 'РД G2', clearance: true });
+    expect(t).toMatchObject({ zone: 'TAXIWAY', ref: NAMED.ref, label: `РД ${NAMED.ref}`, clearance: true });
     expect(Number.isFinite(t.heading)).toBe(true);
     // стоянка лежит на перроне или рядом — разрешение не нужно
     expect(classifySvoPoint(SVO_STANDS[0].x, SVO_STANDS[0].y).clearance).toBe(false);
@@ -76,7 +79,7 @@ describe('борт вне стоянки', () => {
     e.dispatch({ type: 'PLACE_PHANTOM', id: 'PH-T3', x: ON_TAXIWAY.x, y: ON_TAXIWAY.y, aircraftType: 'Airbus A320-200' });
     const stand = e.getStands().find(s => s.id === 'PH-T3')!;
     const task = buildCallTask({ id: 'T-OFF', stand, faultId: getFaultById('fault_chip_detector')!.id, aog: true })!;
-    expect(task.standLabel).toBe('РД G2');
+    expect(task.standLabel).toBe(`РД ${NAMED.ref}`);
     e.dispatch({ type: 'CREATE_CALL', task });
     const t = e.getState().tasks.find(x => x.id === 'T-OFF')!;
     expect(t.status).toBe('DISPATCHED');

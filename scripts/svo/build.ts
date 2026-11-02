@@ -1,10 +1,14 @@
 /**
- * Сборка модели аэропорта Шереметьево (UUEE) из OpenStreetMap.
+ * Сборка модели аэропорта Шереметьево (UUEE). Источника два:
+ *   официальная схема АО «МАШ» (scripts/svo/official.json, его пишет extract_official.py) → src/constants/svo/uuee.ts;
+ *   OpenStreetMap (SVO_SOURCE=osm, снимок scripts/svo/uuee.osm.json) → src/constants/svo/uuee_osm.ts, запасная модель.
  *
- *   node scripts/svo/build.ts                       # из снимка scripts/svo/uuee.osm.json
- *   SVO_FETCH=1 node scripts/svo/build.ts           # сначала скачать свежий снимок из Overpass
- *   SVO_PREVIEW=/tmp/svo node scripts/svo/build.ts  # ещё и SVG-схемы для проверки глазами
+ *   node scripts/svo/build.ts                                     # официальная схема
+ *   SVO_SOURCE=osm node scripts/svo/build.ts                      # модель из снимка OSM
+ *   SVO_SOURCE=osm SVO_FETCH=1 node scripts/svo/build.ts          # сначала скачать свежий снимок из Overpass
+ *   SVO_PREVIEW=/tmp/svo node scripts/svo/build.ts                # ещё и SVG-схемы для проверки глазами
  *
+ * Ниже — как устроена сборка из OSM; снимок официальной схемы имеет тот же вид, только вместо широты и долготы метры.
  * Что берётся из OpenStreetMap как есть (широта/долгота → метры → единицы карты):
  *   - контуры терминалов, ангаров и прочих зданий у перрона, перроны, рулёжки, ВПП;
  *   - стоянки: номер и линия заруливания (по ней видно, куда смотрит нос самолёта);
@@ -19,20 +23,21 @@
  */
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 
-const OUT = 'src/constants/svo/uuee.ts';
-const SNAPSHOT = 'scripts/svo/uuee.osm.json';
+const OFFICIAL = process.env.SVO_SOURCE !== 'osm';
+const OUT = OFFICIAL ? 'src/constants/svo/uuee.ts' : 'src/constants/svo/uuee_osm.ts';
+const SNAPSHOT = OFFICIAL ? 'scripts/svo/official.json' : 'scripts/svo/uuee.osm.json';
 const PREVIEW = process.env.SVO_PREVIEW;
 
 // ── проекция ────────────────────────────────────────────────────────────────
 // Кадр 4000 × 2800 м; на холсте 1000 × 700 это 4 м на точку по обеим осям
 const LAT0 = 55.969;
 const LON0 = 37.415;
-const CX = 60;
-const CY = -410;
+const CX = OFFICIAL ? 6445 : 60;
+const CY = OFFICIAL ? -3065 : -410;
 const MPU_X = 40;
 const MPU_Y = 28;
 type P = { x: number; y: number };
-const toM = (lat: number, lon: number): P => ({ x: (lon - LON0) * Math.cos((LAT0 * Math.PI) / 180) * 111320, y: (LAT0 - lat) * 110540 });
+const toM = (lat: number, lon: number): P => (OFFICIAL ? { x: lon, y: lat } : ({ x: (lon - LON0) * Math.cos((LAT0 * Math.PI) / 180) * 111320, y: (LAT0 - lat) * 110540 }));
 const toU = (p: P): P => ({ x: 50 + (p.x - CX) / MPU_X, y: 50 + (p.y - CY) / MPU_Y });
 const r2 = (v: number) => Math.round(v * 100) / 100;
 const uPt = (p: P) => { const u = toU(p); return { x: r2(u.x), y: r2(u.y) }; };
@@ -159,10 +164,10 @@ const HALF_NARROW = 19, HALF_WIDE = 33;
 /** Наименьшее расстояние между центрами соседних бортов, м: размах A320 — 35,8 м */
 const MIN_PITCH = 38;
 /** ПТО и автопарк не ближе этого к центру любого борта, м: значок базы не ложится на стоянку */
-const BASE_CLEAR = 110;
+const BASE_CLEAR = OFFICIAL ? 70 : 110; // на схеме стоянки плотнее: со 110 м автопарк уезжал на край перрона
 
 const main = async () => {
-  if (process.env.SVO_FETCH || !existsSync(SNAPSHOT)) await fetchSnapshot();
+  if (!OFFICIAL && (process.env.SVO_FETCH || !existsSync(SNAPSHOT))) await fetchSnapshot();
   const osm = JSON.parse(readFileSync(SNAPSHOT, 'utf8'));
   const els: any[] = osm.elements;
   const geomOf = (e: any): P[] => (e.geometry ?? []).map((g: any) => toM(g.lat, g.lon));
@@ -207,7 +212,10 @@ const main = async () => {
   for (const e of els.filter(x => x.tags?.aeroway === 'terminal' && x.tags?.name)) {
     const letter = String(e.tags.name).replace(/^Терминал\s*/, '').trim();
     const rings = (e.type === 'relation' ? outerRings(e) : [closedRing(geomOf(e))].filter(Boolean) as P[][]).filter(r => area(r) > 300);
-    if (rings.length) terminals.push({ id: `TERM_${letter}`, name: `Терминал ${letter}`, rings });
+    // на схеме терминал — несколько отдельных кровель с одним именем
+    const known = terminals.find(t => t.id === `TERM_${letter}`);
+    if (known) known.rings.push(...rings);
+    else if (rings.length) terminals.push({ id: `TERM_${letter}`, name: `Терминал ${letter}`, rings });
   }
   const termPolys = terminals.flatMap(t => t.rings);
   if (process.env.SVO_DEBUG) for (const t of terminals) console.log('TERM', t.id, t.rings.length, t.rings.map(r => Math.round(area(r))).join(','));
@@ -234,9 +242,9 @@ const main = async () => {
   type Stand = { ref: string; synthetic?: boolean; nose: P; tail: P; lead: P[]; heading: number; center: P; term: string; wide: boolean; aircraftType: string; id: string };
   const byRef = new Map<string, { nose: P; tail: P; lead: P[]; synthetic?: boolean }>();
   /** Нос — конец линии, дальний от рулёжки: борт заруливает с рулёжки */
-  const orient = (g: P[]) => (toTaxiway(g[0]) > toTaxiway(g[g.length - 1]) ? [...g].reverse() : g);
+  const orient = (g: P[]) => (OFFICIAL ? g : toTaxiway(g[0]) > toTaxiway(g[g.length - 1]) ? [...g].reverse() : g);
   for (const w of ppWays) {
-    if (!w.ref || !/^\d{1,3}$/.test(w.ref)) continue;
+    if (!w.ref || !(OFFICIAL ? /^\d{1,3}[A-Z]?$/ : /^\d{1,3}$/).test(w.ref)) continue;
     const lead = orient(w.g);
     const prev = byRef.get(w.ref);
     if (prev && polyLen(prev.lead) >= polyLen(lead)) continue;
@@ -296,7 +304,7 @@ const main = async () => {
     void l;
   }
   // Ширококорпусный борт: сосед не ближе 62 м (размах 777 — 65 м, но соседние законцовки разнесены)
-  standsAll.sort((a, b) => Number(a.ref) - Number(b.ref));
+  standsAll.sort((a, b) => parseInt(a.ref) - parseInt(b.ref) || a.ref.localeCompare(b.ref));
   const kept: Stand[] = [];
   for (const s of standsAll) {
     // Две линии одного места (основная и запасная разметка) или выходы на посадку чаще,
@@ -316,7 +324,17 @@ const main = async () => {
     const list = s.wide ? FLEET[s.term].wide : FLEET[s.term].narrow;
     s.aircraftType = list[(s.wide ? c.w++ : c.n++) % list.length];
   }
-  const stands = kept;
+  // На изгибе перрона центры соседних длинных бортов сходятся: такие места считаются узкими (центр ближе к носу),
+  // если и тогда борта ложатся друг на друга — остаётся меньший номер
+  const centerAt = (s: Stand, half: number) => ({ x: s.nose.x - Math.cos(s.heading) * half, y: s.nose.y - Math.sin(s.heading) * half });
+  const stands = OFFICIAL ? kept.filter((s, i) => {
+    for (const o of kept.slice(0, i)) {
+      if (dist(s.center, o.center) >= 14) continue;
+      for (const x of [s, o]) if (x.wide) { x.wide = false; x.center = centerAt(x, HALF_NARROW); x.aircraftType = FLEET[x.term].narrow[0]; }
+      if (dist(s.center, o.center) < 14) return false;
+    }
+    return true;
+  }) : kept;
 
   // ── сеть служебных дорог ──────────────────────────────────────────────────
   const airside = (p: P) => nearApron(p, 110) || stands.some(s => dist(s.center, p) < 260) || hangars.some(h => distToPoly(p, h.ring) < 200);
@@ -341,7 +359,8 @@ const main = async () => {
       const a = g[i - 1], b = g[i];
       if (!inFrame(a) || !inFrame(b) || !airside(a) || !airside(b)) continue;
       if (nearRunway(a, b)) { droppedRunway++; continue; }
-      if (solids.some(s => segThroughPoly(a, b, s))) { droppedSolid++; continue; }
+      // дороги схемы — документ: там, где ось проходит под галереей или телетрапом, она проходит и в жизни
+      if (!OFFICIAL && solids.some(s => segThroughPoly(a, b, s))) { droppedSolid++; continue; }
       link(addPoint(a), addPoint(b), dist(a, b));
     }
   }
@@ -479,9 +498,16 @@ const main = async () => {
     const fk = `F:${id}`; vpos.set(fk, c); link(fk, at.key, Math.max(1, at.d));
     facilities.push({ id, name, code, type: 'HANGAR', p: c, key: fk });
   };
-  const nwHangars = hangars.filter(h => [123177863, 123177867, 123177870, 924121006, 123177851].includes(h.id));
-  hangarBase('AK_4', 'Ангарный комплекс (северо-запад)', 'АК-СЗ', nwHangars);
-  hangarBase('AK_1', 'Ангары 1 и 2 (северо-восток, у терминала A)', 'АК-СВ', hangars.filter(h => h.id === 123545739));
+  if (OFFICIAL) {
+    // Ангар № 5 — база техников по памятке «Аэрофлот Техникс» (маршрут от КПП-12 и выхода 1D терминала D)
+    hangarBase('AK_4', 'Ангарный комплекс (северо-запад)', 'АК-СЗ', hangars.filter(h => h.name === 'Ангар' && sideOf(centroid(h.ring)) === 'N'));
+    hangarBase('AK_1', 'Ангар (северо-восток)', 'АК-СВ', hangars.filter(h => h.name === 'АНГАР'));
+    hangarBase('AK_5', 'Ангар № 5 (юго-запад, у терминала D)', 'Ангар № 5', hangars.filter(h => h.name === 'Ангар №5'));
+  } else {
+    const nwHangars = hangars.filter(h => [123177863, 123177867, 123177870, 924121006, 123177851].includes(h.id));
+    hangarBase('AK_4', 'Ангарный комплекс (северо-запад)', 'АК-СЗ', nwHangars);
+    hangarBase('AK_1', 'Ангары 1 и 2 (северо-восток, у терминала A)', 'АК-СВ', hangars.filter(h => h.id === 123545739));
+  }
 
   // ── чистка: остаются только проезды, по которым идёт хоть один кратчайший путь ──
   const ends = [...placed.map(s => standKey.get(s.id)!), ...facilities.map(f => f.key), ...portalKey];
@@ -555,6 +581,8 @@ const main = async () => {
     // база в ангаре и портал под краем терминала стоят внутри своего здания: его контур не в счёт
     const own = (q: P) => solids.filter(sp => distToPoly(q, sp) < 25);
     const mine = [...(/^WP_/.test(e.from) ? [] : own(a)), ...(/^WP_/.test(e.to) ? [] : own(b))];
+    // у официальной схемы проверяются только съезды к стоянкам и базам: дороги взяты из документа
+    if (OFFICIAL && /^WP_/.test(e.from) && /^WP_/.test(e.to)) continue;
     if (solids.some(s => !mine.includes(s) && segThroughPoly(a, b, s))) problems.push(`ребро ${e.from}–${e.to} сквозь здание`);
   }
   {
@@ -575,6 +603,7 @@ const main = async () => {
   };
   console.log(JSON.stringify(stats, null, 1));
   if (PREVIEW) writePreview(PREVIEW, { aprons, taxiways, runways, terminals, hangars, others, placed, edges, posOf, problems });
+  if (problems.length && process.env.SVO_DEBUG) console.error(JSON.stringify(problems.map(t => { const m = t.match(/ребро (\S+)–(\S+) /); return m ? [t, posOf.get(m[1]), posOf.get(m[2])] : t; })));
   if (problems.length) { console.error('ПРОВЕРКИ НЕ ПРОЙДЕНЫ:\n' + problems.join('\n')); process.exit(1); }
 
   // ── здания и ВПП в единицах карты ─────────────────────────────────────────
@@ -583,6 +612,14 @@ const main = async () => {
   for (const t of terminals) t.rings.forEach((r, i) => buildings.push({ id: i ? `${t.id}_${i + 1}` : t.id, name: i ? '' : t.name, points: unitPoly(r, 1) }));
   hangars.forEach((h, i) => buildings.push({ id: `HANGAR_${i + 1}`, name: h.name, points: unitPoly(h.ring, 1) }));
   runways.forEach((r, i) => buildings.push({ id: `RWY_${i + 1}`, name: r.ref, points: [uPt(r.a), uPt(r.b)] }));
+
+  // На карте рисуются оси рулёжек. Обрывки, линии у самых стоянок (у них своя разметка) и всё,
+  // что проходит по газону (сшивка сети), нужны только маршрутам: иначе схема превращается в паутину.
+  const paved = (p: P) => aprons.some(a => inPoly(p, a));
+  const hiddenTaxi = (pts: P[]) => {
+    const mid = pts[Math.floor(pts.length / 2)];
+    return polyLen(pts) < 45 || stands.some(s => dist(mid, s.nose) < 75) || !paved(mid);
+  };
 
   // ── группы стоянок и посты ─────────────────────────────────────────────────
   const termCenter = (id: string) => centroid(terminals.find(t => t.id === `TERM_${id}`)!.rings.sort((a, b) => area(b) - area(a))[0]);
@@ -597,9 +634,24 @@ const main = async () => {
   const j = (v: unknown) => JSON.stringify(v);
   const lines = (arr: unknown[]) => arr.map(x => '  ' + j(x)).join(',\n');
   const facOut = facilities.map(f => ({ id: f.id, name: f.name, code: f.code, ...uPt(f.p), type: f.type }));
-  const header = `/**
- * Аэропорт Шереметьево (UUEE): модель перрона по данным OpenStreetMap.
- * Файл создан скриптом scripts/svo/build.ts, вручную не правится.
+  const intro = OFFICIAL ? `/**
+ * Аэропорт Шереметьево (UUEE): модель перрона по официальной схеме расстановки и организации движения
+ * ВС, спецтранспорта и средств механизации (распоряжение АО «МАШ» от 14.01.2025 № 4-02, М 1:1000).
+ * Файл создан скриптами scripts/svo/extract_official.py и build.ts, вручную не правится.
+ *
+ *   - ${placed.length} стоянок терминалов B–F: номера, стоп-метки и линии заруливания со схемы;
+ *   - служебные дороги по оси проезжей части (слой «Перронная дорога»): ${stats.roadKm} км, ${edges.length} участков; съезд к борту до ${stats.connectorMaxM} м;
+ *   - контуры терминалов, ангаров и зданий, покрытия, рулёжки, ВПП ${runways.map(r => r.ref).join(' и ')}.
+ * Допущения: типы бортов по стоянкам; из вариантов одного места (145, 146 или 145А) на карте один набор — широкий вариант
+ * на каждой третьей такой группе; ПТО и автопарки (на схеме их нет, ставятся в середину сети дорог); назначение ангаров как баз смены;
+ * трасса тоннеля под ВПП (${tunnelLen} м) — из OpenStreetMap, перенесена на схему по совпадающим стоянкам.
+ * Запасная модель из OpenStreetMap лежит рядом, в uuee_osm.ts.
+ * Масштаб: поле 4000 × 2800 м, 1 ед. по X = 40 м, 1 ед. по Y = 28 м; ориентация как на схеме: ВПП горизонтально, север отклонён от верха примерно на 15°.
+ */
+
+` : `/**
+ * Аэропорт Шереметьево (UUEE): запасная модель перрона по данным OpenStreetMap, открывается кнопкой в шапке.
+ * Файл создан скриптом scripts/svo/build.ts (SVO_SOURCE=osm), вручную не правится.
  *
  * Источник: OpenStreetMap (© участники OpenStreetMap, лицензия ODbL), снимок ${String(osm.osm3s?.timestamp_osm_base ?? '').slice(0, 10)}.
  *   - ${placed.length} стоянок терминалов B–F с настоящими номерами, местами и направлением заруливания;
@@ -611,23 +663,25 @@ const main = async () => {
  * Масштаб: поле 4000 × 2800 м, 1 ед. по X = 40 м, 1 ед. по Y = 28 м, север вверху.
  */
 
-export interface SvoBuilding { id: string; name: string; points: { x: number; y: number }[] }
+`;
+  const header = intro + `export interface SvoBuilding { id: string; name: string; points: { x: number; y: number }[] }
 export interface SvoFacilityDef { id: string; name: string; code: string; x: number; y: number; type: 'DUTY_STATION' | 'PARKING' | 'HANGAR' }
 export interface SvoNodeDef { id: string; label: string; x: number; y: number; type: 'STAND' | 'WAYPOINT'; aircraftType?: string }
 export interface SvoEdgeDef { from: string; to: string; type: 'ROAD' | 'TUNNEL'; distance: number }
 /** Разметка стоянки: линия заруливания (от рулёжки к носу), курс носа в метрах карты (рад, 0 — восток, по часовой) */
 export interface SvoStandGeom { heading: number; wide: boolean; lead: { x: number; y: number }[] }
-export interface SvoTaxiway { ref?: string; points: { x: number; y: number }[] }
+export interface SvoTaxiway { ref?: string; points: { x: number; y: number }[]; /** Только для маршрутов: на карте эту линию не рисуем */ hidden?: boolean }
 
 /** Граница севера и юга: ВПП лежат между комплексами B/C и D/E/F */
 export const SVO_RUNWAY_MID_Y = ${runwayMidY};
 
 `;
   writeFileSync(OUT, header
+    + (OFFICIAL ? `/** Широта и долгота → единицы карты: подобие OpenStreetMap → схема, посчитанное по совпадающим стоянкам */\nexport const SVO_GEO = ${j({ lat0: LAT0, lon0: LON0, k: osm.geo.k, c: osm.geo.c, cx: CX, cy: CY })};\n\n` : '')
     + `export const SVO_BUILDINGS: SvoBuilding[] = [\n${lines(buildings)}\n];\n\n`
     + `/** Прочие здания у перрона: фон карты */\nexport const SVO_CONTEXT_BUILDINGS: { x: number; y: number }[][] = [\n${lines(others.map(o => unitPoly(o, 1)))}\n];\n\n`
     + `export const SVO_APRONS: { x: number; y: number }[][] = [\n${lines(aprons.map(a => unitPoly(a, 1)))}\n];\n\n`
-    + `export const SVO_TAXIWAYS: SvoTaxiway[] = [\n${lines(taxiways.map(t => ({ ...(t.ref ? { ref: t.ref } : {}), points: t.pts.map(uPt) })))}\n];\n\n`
+    + `export const SVO_TAXIWAYS: SvoTaxiway[] = [\n${lines(taxiways.map(t => ({ ...(t.ref ? { ref: t.ref } : {}), points: t.pts.map(uPt), ...(OFFICIAL && hiddenTaxi(t.pts) ? { hidden: true } : {}) })))}\n];\n\n`
     + `export const SVO_FACILITY_DEFS: SvoFacilityDef[] = [\n${lines(facOut)}\n];\n\n`
     + `export const SVO_NODE_DEFS: SvoNodeDef[] = [\n${lines(nodes)}\n];\n\n`
     + `export const SVO_EDGE_DEFS: SvoEdgeDef[] = [\n${lines(edges)}\n];\n\n`

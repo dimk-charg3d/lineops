@@ -68,6 +68,7 @@ import { getRegulation } from './services/regulation';
 import { VoiceAction, VoiceContextCall, findStand, standMatches, suggestStands, resolveSpokenAirport } from './services/voiceCommandParser';
 import { importAirport, OsmImportError } from './services/osmImport';
 import { loadAirportIndex, searchAirports } from './services/airportCatalog';
+import { loadSvoOsmModel, SVO_OSM_NAME } from './services/svoOsmModel';
 import { buildVoiceRecentCalls } from './services/voiceContext';
 import { coverageScore, suggestRepositioning, RepositionMove } from './services/coverage';
 import { optimizePosting, PostingResult } from './services/posting';
@@ -526,6 +527,21 @@ export function App() {
     else archiveScheme({ elements: customElements, connections: customConnections, decor: customDecor }, customDecor ? 'OSM' : 'CUSTOM');
   };
 
+  /** Запасная модель Шереметьево из OpenStreetMap: открывается как любой другой аэропорт, со своей сменой */
+  const handleOpenSvoOsm = async () => {
+    try {
+      const model = await loadSvoOsmModel();
+      setCustomElements(model.elements);
+      setCustomConnections(model.connections);
+      setCustomDecor(model.decor);
+      archiveScheme({ elements: model.elements, connections: model.connections, decor: model.decor }, 'OSM', SVO_OSM_NAME);
+      setAirfieldMode('CUSTOM');
+      setPanelTab('CALLS');
+    } catch {
+      showNotification('Не удалось открыть запасную модель Шереметьево', 5000);
+    }
+  };
+
   /** Открыть схему из архива: переключиться на неё, как после «Применить» в редакторе */
   const handleOpenArchivedScheme = (layout: AirfieldLayout, meta: SchemeMeta) => {
     setCustomElements(layout.elements);
@@ -847,6 +863,7 @@ export function App() {
         onOpenIntegration={() => setIsIntegrationOpen(true)}
         onOpenLocationBuilder={() => setIsLocationBuilderOpen(true)}
         customAirfieldName={customDecor?.name}
+        onOpenSvoOsm={handleOpenSvoOsm}
         onRunScenario={id => {
           runScenario(id);
           setPanelTab('CALLS');

@@ -30,7 +30,7 @@ import {
   Worker, OtoTask, WorkerStatus, TaskPriority, TaskCrewMember, CategoryCode, DispatchStat, WeatherMode, DayPart,
   DefectRequest, CustomFaultType, AirportElement, AirportConnection, AirfieldMode, Stand, Facility, CrewNotification, PartPlan, PriorityActor, PriorityChange
 } from '../types/index';
-import { SVO_STANDS, REAL_SVO_FACILITIES, SVO_RUNWAY_MID_Y } from '../constants/index';
+import { SVO_STANDS, REAL_SVO_FACILITIES, SVO_RUNWAY_MID_Y, SVO_SCHEME } from '../constants/index';
 import {
   getSvoPatrolWaypoints,
   svoWaypointsFrom,
@@ -382,6 +382,7 @@ export class ShiftEngine {
     this.enter();
     return JSON.parse(JSON.stringify({
       v: 1,
+      svoScheme: SVO_SCHEME,
       state: this.getState(),
       customElements: this.customElements,
       customConnections: this.customConnections,
@@ -403,6 +404,13 @@ export class ShiftEngine {
   /** Восстановление смены из снимка (после перезапуска сервера) */
   static restore(snap: EngineSnapshot, opts: Pick<EngineOptions, 'now' | 'rand'> = {}): ShiftEngine {
     const s = snap.state;
+    // Смена на прежней модели Шереметьево: стоянки и люди на другой карте, начинается новая.
+    // Своя схема от модели не зависит, но запомненная при ней смена Шереметьево — зависит.
+    if (snap.svoScheme !== SVO_SCHEME) {
+      if (s.airfieldMode === 'SVO') return new ShiftEngine({ shiftCounts: s.shiftCounts, simSpeed: s.simSpeed, ...opts });
+      if (snap.airports) { const { SVO: _stale, ...rest } = snap.airports; snap = { ...snap, airports: rest }; }
+      if (snap.modeSnapshots) snap = { ...snap, modeSnapshots: { CUSTOM: snap.modeSnapshots.CUSTOM } };
+    }
     const e = new ShiftEngine({
       airfieldMode: s.airfieldMode,
       customElements: snap.customElements,

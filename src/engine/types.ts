@@ -127,6 +127,8 @@ export interface AirfieldSnapshot {
 /** Полный снимок для сохранения и восстановления (в том числе глобальных частей) */
 export interface EngineSnapshot {
   v: 1;
+  /** Какая модель Шереметьево была в ядре (SVO_SCHEME): координаты смены относятся к ней. Нет — модель из OpenStreetMap */
+  svoScheme?: string;
   state: EngineState;
   customElements: AirportElement[];
   customConnections: AirportConnection[];

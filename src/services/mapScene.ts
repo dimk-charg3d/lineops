@@ -97,6 +97,8 @@ export interface MapScene {
   /** Фон аэродрома: перроны, оси рулёжек, прочие здания у перрона (у своего полигона пусто) */
   aprons: Pt[][];
   taxiways: Pt[][];
+  /** Что рисовать на карте, если не все оси: сеть для маршрутов полнее, чем нужно глазу */
+  taxiLines?: Pt[][];
   context: Pt[][];
   /** Стоянки нарисованы разметкой в масштабе, номера и борта — по приближению */
   marked: boolean;
@@ -240,6 +242,7 @@ export function buildSvoScene(): MapScene {
     stands, facilities, terminals: placeTerminalLabels(terminals, stands, facilities), runways, roads, bounds, k: SVO_MARKER_K,
     aprons: SVO_APRONS.map(a => a.map(toLogical)),
     taxiways: SVO_TAXIWAYS.map(t => t.points.map(toLogical)),
+    taxiLines: SVO_TAXIWAYS.filter(t => !t.hidden).map(t => t.points.map(toLogical)),
     context: SVO_CONTEXT_BUILDINGS.map(b => b.map(toLogical)),
     marked: true
   };

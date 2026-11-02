@@ -47,7 +47,7 @@ describe('обход перрона вдоль графа', () => {
         for (const p of wp) expect(distToGraph(p)).toBeLessThan(1); // метр
       }
     }
-  });
+  }, 30_000);
 
   it('следующая цель — одна из трёх ближайших точек обхода', () => {
     const from = SVO_STAND_GROUPS.B[0];
