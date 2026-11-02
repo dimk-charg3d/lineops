@@ -10,7 +10,7 @@
  * После ручного выхода сама не входит, пока вкладка открыта.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { LoginResult, RoomResult, ServerHealth, Session, closeRoom, createRoom, refreshSession, tokenExpiresAt, loadLastRoom, loadResumePreference, loadSession, login as apiLogin, register as apiRegister, logoutRemote, probeServer, saveLastRoom, saveResumePreference, saveSession } from '../services/serverLink';
+import { LoginResult, RoomResult, ServerHealth, Session, closeRoom, createRoom, refreshSession, tokenExpiresAt, loadLastRoom, loadResumePreference, loadSession, login as apiLogin, register as apiRegister, logoutRemote, probeServer, saveLastRoom, saveResumePreference, saveSession, switchSessionRole } from '../services/serverLink';
 
 export interface ServerAuth {
   /** Сервер на связи; null — проверка ещё идёт */
@@ -21,7 +21,7 @@ export interface ServerAuth {
   /** Регистрация своей учётной записи: сразу вход в новую свою смену */
   register: (login: string, password: string) => Promise<LoginResult>;
   logout: () => void;
-  /** Открытый стенд: войти в ту же смену под другой ролью без пароля */
+  /** Сменить рабочее место в той же смене: диспетчер ↔ начальник, без повторного пароля */
   switchRole: (role: 'DISPATCHER' | 'SHIFT_LEAD') => Promise<LoginResult>;
   /** Открытый стенд: начать новую смену (прежняя закрыта) */
   newShift: () => Promise<RoomResult>;
@@ -124,10 +124,17 @@ export function useServerAuth(): ServerAuth {
 
   const switchRole = useCallback(async (role: 'DISPATCHER' | 'SHIFT_LEAD') => {
     clearManualLogout();
+    // С сервером роль — режим того же аккаунта и той же смены. Без смены (открытый
+    // стенд ещё не создал её) остаётся прежний путь входа под встроенной учётной записью.
+    if (session?.room) {
+      const res = await switchSessionRole(session, role);
+      if (res.ok) apply(res.session);
+      return res;
+    }
     const res = await apiLogin(role === 'SHIFT_LEAD' ? 'chief' : 'dispatcher', '', undefined, session?.room);
     if (res.ok) apply(res.session);
     return res;
-  }, [apply, session?.room]);
+  }, [apply, session]);
 
   const dropSession = useCallback(() => apply(null), [apply]);
 

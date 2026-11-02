@@ -106,6 +106,25 @@ export const openapiSpec = {
         responses: { 200: ok({ type: 'object', properties: { ok: { type: 'boolean' } } }), 401: DESK_401 }
       }
     },
+    '/api/role': {
+      post: {
+        tags: ['Вход'], summary: 'Переключить рабочее место: диспетчер ↔ начальник смены', security: desk,
+        description: 'Один аккаунт и одна смена, меняется только роль токена. Доступно и зарегистрированным пользователям, и встроенным учётным записям. Тело `{role, refreshToken?}`: роль `DISPATCHER` для экрана диспетчера или `SHIFT_LEAD` для кабинета. Старая пара токенов отзывается; возвращается новая пара с той же сменой.',
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['role'], properties: {
+            role: { type: 'string', enum: ['DISPATCHER', 'SHIFT_LEAD'] },
+            refreshToken: { type: 'string', description: 'Прежний токен продления: сервер отзовёт его вместе с рабочим' }
+          } } } }
+        },
+        responses: {
+          200: ok(ref('Session')),
+          400: err('Неверная роль', ['bad_role', 'bad_json', 'too_large']),
+          401: DESK_401,
+          410: err('Смена уже закрыта', ['room_closed'])
+        }
+      }
+    },
     '/api/refresh': {
       post: {
         tags: ['Вход'], summary: 'Продлить вход: новая пара токенов по токену продления',
@@ -198,7 +217,7 @@ export const openapiSpec = {
     '/api/login': {
       post: {
         tags: ['Вход'], summary: 'Вход: диспетчер, начальник смены или инженер',
-        description: 'Диспетчер и начальник смены — учётная запись (`dispatcher`, `chief` или зарегистрированная через `/api/register`); без `room` открывается новая смена (у зарегистрированного — своя). Инженер — ID сотрудника смены вида `K7Q2-B1-07` и PIN. Неизвестный логин отвечает так же долго, как неверный пароль.',
+        description: 'Диспетчер и начальник смены — учётная запись (`dispatcher`, `chief` или зарегистрированная через `/api/register`); без `room` открывается новая смена (у зарегистрированного — своя). После входа роль рабочего места переключается через `/api/role`: тот же аккаунт и та же смена, разные интерфейсы. Инженер — ID сотрудника смены вида `K7Q2-B1-07` и PIN. Неизвестный логин отвечает так же долго, как неверный пароль.',
         requestBody: {
           required: true,
           content: { 'application/json': { schema: { type: 'object', required: ['login'], properties: { login: { type: 'string', maxLength: 64, example: 'K7Q2-B1-07' }, password: { type: 'string' }, room: { type: 'string', example: 'K7Q2' } } } } }

@@ -16,7 +16,7 @@ import { buildVehicleRoster } from '../services/vehicleRoster';
 import { courierStatusText } from '../services/partsLogistics';
 import { formatSimClock } from '../utils/time';
 import { TASK_STATUS_LABEL, workerStatusLabel } from './labels';
-import { requestMapFocus } from './focus';
+import type { MapFocus } from './focus';
 
 const shortStand = (label: string) => label.replace(/^Стоянка\s*/i, '');
 const fmtMin = (min: number) => `${Math.max(0, Math.round(min * 10) / 10).toString().replace('.', ',')} мин`;
@@ -69,9 +69,10 @@ export interface MonitorTabProps {
   anomalies: ShiftAnomaly[];
   connectedEngineers: string[];
   onDebug: (taskId: string) => void;
+  onMap: (focus: MapFocus) => void;
 }
 
-export const MonitorTab: React.FC<MonitorTabProps> = ({ state, stands, risks, anomalies, connectedEngineers, onDebug }) => {
+export const MonitorTab: React.FC<MonitorTabProps> = ({ state, stands, risks, anomalies, connectedEngineers, onDebug, onMap }) => {
   const { tasks, workers, simClockSec, requests, notifications, couriers } = state;
   const open = tasks.filter(t => t.status !== 'COMPLETED');
   const byStatus = (s: OtoTask['status']) => open.filter(t => t.status === s);
@@ -91,7 +92,7 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, stands, risks, an
   const phoneOffline = workers.filter(w => !w.offShift && !connected.has(w.id));
   const goMap = (taskId?: string, workerId?: string) => {
     const t = taskId ? tasks.find(x => x.id === taskId) : undefined;
-    requestMapFocus({ ...(t ? { standId: t.standId, taskId: t.id } : {}), ...(workerId ? { workerId } : {}) });
+    onMap({ ...(t ? { standId: t.standId, taskId: t.id } : {}), ...(workerId ? { workerId } : {}) });
   };
 
   return (

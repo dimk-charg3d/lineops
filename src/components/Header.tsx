@@ -324,6 +324,16 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* 5. Телефон инженера, вход на сервер и всё остальное — в меню */}
       <div className="flex items-center gap-2 shrink-0">
+        {role === 'DISPATCHER' && server?.room && (
+          <button
+            className="ui-btn ui-btn-sm"
+            onClick={() => onRoleChange('SHIFT_LEAD')}
+            title="Тот же аккаунт и та же смена — открыть кабинет начальника смены"
+          >
+            <LayoutDashboard className="w-3.5 h-3.5" />
+            <span className="hidden min-[1500px]:inline">Кабинет</span>
+          </button>
+        )}
         {server && (
           server.user ? (
             <button
@@ -513,20 +523,25 @@ export const Header: React.FC<HeaderProps> = ({
                 </a>
               )}
               <div className="ui-label px-2.5 pt-1 pb-1">
-                {server?.user && !server.openStand ? 'Роль задаёт сервер по учётной записи' : 'Кто работает за этим местом'}
+                Кем работаю в этой смене
               </div>
               {(Object.keys(ROLE_LABEL) as Role[]).map(r => (
                 <button
                   key={r}
                   className={menuItem}
                   onClick={() => onRoleChange(r)}
-                  disabled={!!server?.user && !server.openStand}
-                  title={r === 'SHIFT_LEAD' ? 'Может назначить исполнителя вручную вопреки системе и снять его с вызова' : undefined}
+                  title={r === 'SHIFT_LEAD'
+                    ? 'Свой кабинет: мониторинг, разбор решений, каталог и смены'
+                    : 'Свой экран: карта, новые вызовы и назначения'}
                 >
                   <Check className="w-4 h-4" style={{ color: 'var(--accent-text)', visibility: role === r ? 'visible' : 'hidden' }} />
                   <span className="flex-1">{ROLE_LABEL[r]}</span>
+                  <span className="text-[11px]" style={{ color: 'var(--text-3)' }}>{r === 'SHIFT_LEAD' ? 'кабинет' : 'пульт'}</span>
                 </button>
               ))}
+              <div className="px-2.5 pb-1 text-[11px] leading-snug" style={{ color: 'var(--text-3)' }}>
+                Аккаунт и смена те же. Роль можно менять в любую сторону, пароль не нужен.
+              </div>
             </div>
           )}
         </div>

@@ -61,7 +61,7 @@ import {
 } from './components';
 import type { PanelTab } from './components';
 import { buildCallTask } from './services/callFactory';
-import { takeMapFocus } from './shiftLead/focus';
+import { takeMapFocus, openRoleUi } from './shiftLead/focus';
 import { slaRisks } from './services/slaRisk';
 import { SlaRiskBanner } from './components/SlaRiskBanner';
 import { IntegrationModal } from './components/IntegrationModal';
@@ -123,13 +123,8 @@ export function App() {
   });
   const roleRef = useRef<Role>(role);
   roleRef.current = role;
-  const handleRoleChange = (next: Role) => {
-    // Открытый стенд: роль — это вход на сервер под другой учётной записью
-    if (serverAuth.health?.openStand && serverAuth.session?.room) { serverAuth.switchRole(next); return; }
-    setRole(next);
-    try { localStorage.setItem('lineops.role', next); } catch { /* режим без хранилища */ }
-    if (!can(next, 'CONFIGURE_SHIFT')) setIsShiftModalOpen(false);
-  };
+  // Переключение роли отзывает старый токен и закрывает его сокет: это не потеря связи
+  const switchingRole = useRef(false);
   // Слой готовности перрона и автоперестановки
   const [showCoverage, setShowCoverage] = useState(false);
 
@@ -275,6 +270,31 @@ export function App() {
   } = useSimulationEngine(customElements, customConnections, airfieldMode, remote, handleRemoteAirport);
   notifyRef.current = showNotification;
 
+  // Роль на сервере — режим того же аккаунта, а не отдельный вход: переключаем токен
+  // и уходим в интерфейс выбранной роли. Без сервера остаётся локальный выбор.
+  const handleRoleChange = async (next: Role) => {
+    if (next === role) return;
+    if (serverAuth.session?.room) {
+      switchingRole.current = true;
+      const res = await serverAuth.switchRole(next);
+      if (!res.ok) {
+        switchingRole.current = false;
+        showNotification(res.reason === 'offline' ? 'Сервер не отвечает: роль не переключена.' : 'Не удалось переключить рабочее место.', 5000);
+        return;
+      }
+      return;
+    }
+    setRole(next);
+    try { localStorage.setItem('lineops.role', next); } catch { /* режим без хранилища */ }
+    if (!can(next, 'CONFIGURE_SHIFT')) setIsShiftModalOpen(false);
+  };
+
+  // На сервере интерфейс диспетчера — только для роли диспетчера. Начальник,
+  // открывший корень, попадает в свой кабинет; без сервера маршрут свободный.
+  useEffect(() => {
+    if (serverAuth.session?.role === 'SHIFT_LEAD') openRoleUi('SHIFT_LEAD');
+  }, [serverAuth.session?.role]);
+
   // Журнал ТО: история смены, поверх неё — актуальное состояние текущих вызовов
   const techLogTasks = useMemo(() => {
     const byId = new Map(allHistoricalTasks.map(t => [t.id, t]));
@@ -374,6 +394,7 @@ export function App() {
   const closedNotice = useRef<{ room?: string; reason: string | null } | null>(null);
   useEffect(() => {
     if (remoteShift.status !== 'room_closed' && remoteShift.status !== 'denied') return;
+    if (switchingRole.current) return;
     let alive = true;
     // Сначала продлить вход: смена, закрывшаяся сама (простой, уход на другой аэропорт), поднимается
     // под тем же кодом, просроченный токен меняется на новый — диспетчер не вылетает
@@ -403,7 +424,10 @@ export function App() {
   // С сервера роль приходит вместе со входом и не переключается вручную
   useEffect(() => {
     const r = serverAuth.session?.role;
-    if (r === 'DISPATCHER' || r === 'SHIFT_LEAD') setRole(r);
+    if (r === 'DISPATCHER' || r === 'SHIFT_LEAD') {
+      setRole(r);
+      try { localStorage.setItem('lineops.role', r); } catch { /* режим без хранилища */ }
+    }
   }, [serverAuth.session?.role]);
 
   // Сотрудники, за которых отвечает человек: автоподтверждение для них отключается
