@@ -30,6 +30,7 @@ import type { AirfieldDecor } from '../services/airportBuilder';
 import { buildCustomScene, buildSvoScene, FIELD_H, FIELD_W, MapScene, markerDensity, Rect, rectOf, SceneStand, SVO_UNITS_PER_M } from '../services/mapScene';
 import { MAP_THEME } from '../canvas/theme';
 import { parkingPool } from '../canvas/primitives';
+import { roundPolyline, chainSegments } from '../canvas/geometry';
 import { BaseCenters, buildClusterIndexes, isParkedAway, LabelBox, workerClusterPos } from '../canvas/workerLayout';
 import { facilityScale, Frame, markerScale, STATIC_PAD } from '../canvas/frame';
 import { Aircraft, TrafficState, updateAircraft } from '../canvas/aircraftLifecycle';
@@ -91,6 +92,10 @@ interface UseCanvasEngineProps {
   onFieldClick?: (x: number, y: number, screen: { x: number; y: number }) => void;
 }
 
+/** Радиус скругления оси рулёжки в единицах карты (около 20 м): углы на схеме становятся дугами */
+const TAXIWAY_CORNER = 0.5;
+/** Скругление поворотов служебной дороги: меньше, чем у рулёжки — дорога узкая */
+const ROAD_CORNER = 0.35;
 const FACILITY_SUBTITLE = { DUTY: 'Пункт дежурства ПТО', HANGAR: 'Ангарный комплекс', PARKING: 'Автопарк спецтехники' };
 const STATUS_RU: Record<string, string> = {
   FREE_STATIONARY: 'Свободен, на базе',
@@ -177,16 +182,22 @@ export function useCanvasEngine({
   );
 
   // Дороги одним контуром на каждый стиль: обводка и полотно рисуются раздельно,
-  // поэтому перекрёстки получаются чистыми без отдельных скруглений
+  // поэтому перекрёстки получаются чистыми без отдельных скруглений.
+  // Сегменты сначала сшиваются по общим концам: иначе круглая шапка каждого отрезка
+  // даёт бугор на кромке дороги, и полотно выглядит рваным.
   const roadPaths = useMemo(() => {
     const open = new Path2D();
     const tunnel = new Path2D();
     const closed = new Path2D();
-    for (const r of scene.roads) {
-      if (r.spur) continue;
-      const p = r.closed ? closed : r.tunnel ? tunnel : open;
-      p.moveTo(r.a.x, r.a.y);
-      p.lineTo(r.b.x, r.b.y);
+    const groups = [
+      { path: open, roads: scene.roads.filter(r => !r.spur && !r.closed && !r.tunnel) },
+      { path: tunnel, roads: scene.roads.filter(r => !r.spur && r.tunnel && !r.closed) },
+      { path: closed, roads: scene.roads.filter(r => !r.spur && r.closed) }
+    ];
+    for (const { path, roads } of groups) {
+      for (const chain of chainSegments(roads)) {
+        roundPolyline(chain, ROAD_CORNER).forEach((q, i) => (i ? path.lineTo(q.x, q.y) : path.moveTo(q.x, q.y)));
+      }
     }
     return { open, tunnel, closed };
   }, [scene]);
@@ -199,7 +210,8 @@ export function useCanvasEngine({
       if (close) path.closePath();
     };
     scene.aprons.forEach(a => ring(apron, a, true));
-    (scene.taxiLines ?? scene.taxiways).forEach(t => ring(taxi, t, false));
+    // Оси рулёжек — сглаженные: на схеме точки идут по кривой, а не по углам
+    (scene.taxiLines ?? scene.taxiways).forEach(t => ring(taxi, roundPolyline(t, TAXIWAY_CORNER), false));
     scene.context.forEach(b => ring(context, b, true));
     for (const r of scene.roads) if (r.spur) { spur.moveTo(r.a.x, r.a.y); spur.lineTo(r.b.x, r.b.y); }
     return { apron, taxi, context, spur };
