@@ -22,7 +22,7 @@
  * ============================================================================
  */
 
-import type { CategoryCode, CrewRequirement, TaskPart, TaskPriority, EngineerSpecialization, VehicleKind, MelCategory } from '../types';
+import type { CustomFaultType, CategoryCode, CrewRequirement, TaskPart, TaskPriority, EngineerSpecialization, VehicleKind, MelCategory } from '../types';
 export type { EngineerSpecialization, VehicleKind, MelCategory };
 
 export const VEHICLE_KIND_LABELS: Record<VehicleKind, string> = {
@@ -1557,19 +1557,31 @@ export function systemOfAta(ata: string): FaultSystem | undefined {
   return FAULT_SYSTEMS.find(s => s.chapters.includes(ata));
 }
 
+/** Типы, добавленные диспетчерской за смену: приходят с состоянием смены и ищутся наравне с каталогом */
+let customFaults: FaultType[] = [];
+const allFaults = () => (customFaults.length ? [...FAULT_CATALOG, ...customFaults] : FAULT_CATALOG);
+
+export function setCustomFaults(list: CustomFaultType[]): void {
+  const other = FAULT_CATALOG.find(f => f.id === 'fault_other')!;
+  customFaults = list.map(c => ({
+    ...other, id: c.id, name: c.name, ata: c.ata, category: c.category, defectId: dispatchGroupOf(c.ata, c.category),
+    requiredCrew: [{ categoryCode: c.category, count: 1 }], keywords: 'добавлено диспетчером'
+  }));
+}
+
 export function getFaultById(id: string): FaultType | undefined {
-  return FAULT_CATALOG.find(f => f.id === id);
+  return allFaults().find(f => f.id === id);
 }
 
 /** Неисправности системы (группы интерфейса) */
 export function getFaultsBySystem(systemId: string): FaultType[] {
   const sys = FAULT_SYSTEMS.find(s => s.id === systemId);
-  return sys ? FAULT_CATALOG.filter(f => sys.chapters.includes(f.ata)) : [];
+  return sys ? allFaults().filter(f => sys.chapters.includes(f.ata)) : [];
 }
 
 /** Неисправности одной главы ATA («32») */
 export function getFaultsByAta(ata: string): FaultType[] {
-  return FAULT_CATALOG.filter(f => f.ata === ata);
+  return allFaults().filter(f => f.ata === ata);
 }
 
 
@@ -1579,7 +1591,7 @@ export function getFaultsByAta(ata: string): FaultType[] {
 export function findFaultBySearch(query: string): FaultType | undefined {
   const q = query.trim().toLowerCase();
   if (!q) return undefined;
-  const exact = FAULT_CATALOG.find(f =>
+  const exact = allFaults().find(f =>
     f.name.toLowerCase().includes(q) ||
     f.id.toLowerCase().includes(q) ||
     f.specialization.toLowerCase().includes(q)
@@ -1588,7 +1600,7 @@ export function findFaultBySearch(query: string): FaultType | undefined {
 
   const tokens = q.split(/\s+/).filter(w => w.length > 2).map(w => w.slice(0, 4));
   if (tokens.length > 0) {
-    return FAULT_CATALOG.find(f => {
+    return allFaults().find(f => {
       const text = (f.name + ' ' + f.id + ' ' + f.specialization + ' ATA ' + f.ata).toLowerCase();
       return tokens.every(t => text.includes(t));
     });
@@ -1612,9 +1624,9 @@ function stem(token: string): string {
  */
 export function filterFaults(query: string): FaultType[] {
   const tokens = normalize(query).trim().split(/\s+/).filter(Boolean).map(stem);
-  if (tokens.length === 0) return FAULT_CATALOG;
+  if (tokens.length === 0) return allFaults();
   const hits: { fault: FaultType; inName: number }[] = [];
-  for (const fault of FAULT_CATALOG) {
+  for (const fault of allFaults()) {
     const name = normalize(fault.name);
     const text = normalize([
       fault.name, 'ata', fault.ata, ATA_CHAPTER_NAMES[fault.ata], fault.specialization,

@@ -157,6 +157,9 @@ export interface Stand {
 /** Режим аэродрома: SVO (реальное Шереметьево) или CUSTOM (пользовательский полигон) */
 export type AirfieldMode = 'SVO' | 'CUSTOM';
 
+/** Тип неисправности, добавленный диспетчерской: каталог закрытым не бывает */
+export interface CustomFaultType { id: string; name: string; ata: string; category: CategoryCode }
+
 /** Кто сообщил о неисправности снаружи диспетчерской */
 export type RequestSource = 'PILOT' | 'CABIN_CREW' | 'GROUND_STAFF' | 'OCC';
 

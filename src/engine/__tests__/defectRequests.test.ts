@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ShiftEngine } from '../ShiftEngine';
-import { suggestFaults, FAULT_CATALOG } from '../../constants/faultCatalog';
+import { suggestFaults, FAULT_CATALOG, filterFaults, setCustomFaults } from '../../constants/faultCatalog';
 import { buildCallTask } from '../../services/callFactory';
 
 const engine = () => new ShiftEngine({ now: () => 0, rand: () => 0.5 });
@@ -63,5 +63,24 @@ describe('неисправность вне каталога', () => {
     const hits = suggestFaults('на стоянке заметили течь гидрожидкости под крылом');
     expect(hits[0].ata).toBe('29');
     expect(suggestFaults('')).toEqual([]);
+  });
+});
+
+describe('новый тип неисправности', () => {
+  it('добавляется один раз, ищется в каталоге и подставляется в вызов', () => {
+    const e = engine();
+    e.dispatch({ type: 'ADD_FAULT_TYPE', name: 'Стук в районе грузового люка', ata: '52', category: 'B1' });
+    e.dispatch({ type: 'ADD_FAULT_TYPE', name: 'стук в районе грузового люка ', ata: '52', category: 'B1' });
+    const list = e.getState().customFaults;
+    expect(list).toHaveLength(1);
+    setCustomFaults(list);
+    try {
+      expect(filterFaults('грузового люка стук')[0].id).toBe(list[0].id);
+      const task = buildCallTask({ id: 'C', stand: e.getStands()[0], faultId: list[0].id })!;
+      expect(task).toMatchObject({ defectLabel: 'Стук в районе грузового люка', ata: '52', categoryCode: 'B1', requiredCrew: [{ categoryCode: 'B1', count: 1 }] });
+      expect(ShiftEngine.restore(e.snapshot()).getState().customFaults).toEqual(list);
+    } finally {
+      setCustomFaults([]);
+    }
   });
 });

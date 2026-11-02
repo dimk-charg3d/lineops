@@ -108,6 +108,7 @@ export function renderNewCall(m: PanelModel) {
             {searchResults.length === 0 && m.currentStand && (
               <FreeTextCall
                 text={faultQuery.trim()}
+                onAddType={m.onAddFaultType}
                 onCreate={freeText => {
                   const task = buildCallTask({ id: `T-${Date.now().toString(36)}`, stand: m.currentStand!, aircraftType: m.draftAircraft, tailNumber: m.draftTailInput.length >= 2 ? m.draftTailInput : m.draftTailDefault, freeText });
                   if (task) { m.onLaunchTask(task); setFaultQuery(''); m.onTabChange('CALLS'); }

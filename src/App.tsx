@@ -63,6 +63,7 @@ import type { PanelTab } from './components';
 import { buildCallTask } from './services/callFactory';
 import { slaRisks } from './services/slaRisk';
 import { SlaRiskBanner } from './components/SlaRiskBanner';
+import { IntegrationModal } from './components/IntegrationModal';
 import { getRegulation } from './services/regulation';
 import { VoiceAction, VoiceContextCall, findStand, standMatches, suggestStands, resolveSpokenAirport } from './services/voiceCommandParser';
 import { importAirport, OsmImportError } from './services/osmImport';
@@ -106,6 +107,7 @@ export function App() {
   const [isTechLogOpen, setIsTechLogOpen] = useState(false);
   const [isShiftModalOpen, setIsShiftModalOpen] = useState(false);
   const [isRegulationOpen, setIsRegulationOpen] = useState(false);
+  const [isIntegrationOpen, setIsIntegrationOpen] = useState(false);
   const [isLocationBuilderOpen, setIsLocationBuilderOpen] = useState(false);
   const [editingWorker, setEditingWorker] = useState<Worker | null>(null);
   const [pendingSlaTask, setPendingSlaTask] = useState<OtoTask | null>(null);
@@ -231,6 +233,7 @@ export function App() {
     submitTask,
     requests,
     acceptRequest,
+    addFaultType,
     rejectRequest,
     cancelTask,
     promoteTaskToAog,
@@ -744,6 +747,7 @@ export function App() {
         />
       )}
 
+      <IntegrationModal isOpen={isIntegrationOpen} room={serverAuth.session?.room} onClose={() => setIsIntegrationOpen(false)} />
       <RegulationModal
         isOpen={isRegulationOpen}
         onClose={() => setIsRegulationOpen(false)}
@@ -840,6 +844,7 @@ export function App() {
         onToggleHeat={toggleHeat}
         airfieldMode={airfieldMode}
         onSetAirfieldMode={handleSetAirfieldMode}
+        onOpenIntegration={() => setIsIntegrationOpen(true)}
         onOpenLocationBuilder={() => setIsLocationBuilderOpen(true)}
         customAirfieldName={customDecor?.name}
         onRunScenario={id => {
@@ -1010,6 +1015,7 @@ export function App() {
           requests={requests}
           reportRoom={serverAuth.session?.room}
           onAcceptRequest={acceptRequest}
+          onAddFaultType={addFaultType}
           onRejectRequest={rejectRequest}
           onTriggerSlaAlert={setPendingSlaTask}
           onManualAssign={manuallyAssignTask}
