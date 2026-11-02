@@ -90,7 +90,7 @@ const historySigOf = state => {
 const DESK_COMMANDS = new Set([
   'CREATE_CALL', 'CANCEL_CALL', 'PROMOTE_AOG', 'SET_PRIORITY', 'RESPOND', 'WITHDRAW', 'UPDATE_WORKER', 'MOVE_WORKER', 'ADD_WORKER', 'REMOVE_WORKER',
   'RUN_SCENARIO', 'SET_WEATHER', 'SET_SPEED', 'SET_PAUSED', 'SET_MANUAL_ACK', 'SET_AIRFIELD', 'CONFIGURE_SHIFT', 'SET_REGULATION',
-  'PLACE_PHANTOM', 'REMOVE_PHANTOM', 'ACCEPT_REQUEST', 'REJECT_REQUEST', 'ADD_FAULT_TYPE'
+  'PLACE_PHANTOM', 'REMOVE_PHANTOM', 'REJECT_REQUEST', 'ADD_FAULT_TYPE'
 ]);
 /** Переопределение решения системы — только начальник смены (как core/roles) */
 const LEAD_ONLY = new Set(['MANUAL_ASSIGN', 'UNASSIGN']);
@@ -613,6 +613,7 @@ export class ShiftHost {
         if (!this.engine.getStands().some(s => s.id === t.standId)) return 'unknown_stand';
         if (!PRIORITIES.has(t.priority) || !CATEGORIES.has(t.categoryCode)) return 'bad_task';
         if (state.tasks.some(x => x.id === t.id)) return 'duplicate_task';
+        if (t.requestId !== undefined && !state.requests.some(r => r.id === t.requestId && r.status === 'NEW')) return 'unknown_request';
         // Бригаду назначает система или начальник смены, а не тело запроса
         if (Array.isArray(t.crew) && t.crew.length > 0) return 'bad_task';
         if (t.status !== undefined && t.status !== 'QUEUED') return 'bad_task';
@@ -622,10 +623,6 @@ export class ShiftHost {
       case 'ADD_FAULT_TYPE':
         if (typeof cmd.name !== 'string' || cmd.name.trim().length < 3 || cmd.name.length > 200) return 'bad_command';
         return typeof cmd.ata === 'string' && /^\d{2}$/.test(cmd.ata) && CATEGORIES.has(cmd.category) ? null : 'bad_command';
-      case 'ACCEPT_REQUEST':
-        if (typeof cmd.requestId !== 'string') return 'bad_command';
-        if (!state.requests.some(r => r.id === cmd.requestId && r.status === 'NEW')) return 'unknown_request';
-        return this.#validate({ type: 'CREATE_CALL', task: cmd.task }, state);
       case 'REJECT_REQUEST':
         if (typeof cmd.requestId !== 'string' || typeof cmd.reason !== 'string' || !cmd.reason.trim()) return 'bad_command';
         return state.requests.some(r => r.id === cmd.requestId && r.status === 'NEW') ? null : 'unknown_request';

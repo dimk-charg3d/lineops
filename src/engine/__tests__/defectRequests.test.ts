@@ -25,8 +25,8 @@ describe('заявка о неисправности извне', () => {
     const e = engine();
     const stand = submit(e);
     const task = buildCallTask({ id: 'T1', stand, faultId: FAULT_CATALOG[0].id })!;
-    e.dispatch({ type: 'ACCEPT_REQUEST', requestId: 'R1', task });
-    e.dispatch({ type: 'ACCEPT_REQUEST', requestId: 'R1', task: { ...task, id: 'T2' } });
+    e.dispatch({ type: 'CREATE_CALL', task: { ...task, requestId: 'R1' } });
+    e.dispatch({ type: 'CREATE_CALL', task: { ...task, id: 'T2', requestId: 'R1' } });
     const s = e.getState();
     expect(s.requests[0]).toMatchObject({ status: 'ACCEPTED', taskId: 'T1' });
     expect(s.tasks.map(t => t.id)).toEqual(['T1']);

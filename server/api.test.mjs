@@ -726,11 +726,13 @@ describe('заявка извне: пилот сообщает, диспетче
     const task = { id: 'T-1', standId: stand.id, standLabel: stand.label, aircraftType: 'Airbus A320-200', priority: 'URGENT', categoryCode: 'B1', categoryLabel: 'ATA 29', defectLabel: 'Течь', requiredCrew: [{ categoryCode: 'B1', count: 1 }], crew: [], status: 'QUEUED', arrivedCount: 0, maxEtaMinutes: 0, withinSla: true, slaLimitMinutes: 15, createdAt: '12:00', elapsedWorkSec: 0, targetWorkSec: 40, part: null };
     // Заявитель не создаёт вызов и не решает судьбу заявки
     expect(host.execute({ role: 'REPORTER', login: 'p' }, { type: 'CREATE_CALL', task })).toBe('forbidden');
-    expect(host.execute({ role: 'REPORTER', login: 'p' }, { type: 'ACCEPT_REQUEST', requestId: id, task })).toBe('forbidden');
-    expect(host.execute(desk, { type: 'ACCEPT_REQUEST', requestId: id, task })).toBeNull();
+    expect(host.execute({ role: 'REPORTER', login: 'p' }, { type: 'REJECT_REQUEST', requestId: id, reason: 'x' })).toBe('forbidden');
+    // Принятие — обычный вызов со ссылкой на заявку
+    expect(host.execute(desk, { type: 'CREATE_CALL', task: { ...task, requestId: id } })).toBeNull();
     expect(host.requestStatus(id)).toMatchObject({ status: 'ACCEPTED', call: { engineerAssigned: true } });
     // Разобранную заявку повторно не разобрать
     expect(host.execute(desk, { type: 'REJECT_REQUEST', requestId: id, reason: 'x' })).toBe('unknown_request');
+    expect(host.execute(desk, { type: 'CREATE_CALL', task: { ...task, id: 'T-2', requestId: id } })).toBe('unknown_request');
   });
 
   it('неверная заявка отклоняется кодом, чужой код смены — 404', async () => {

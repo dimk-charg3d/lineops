@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Сообщить о неисправности</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px 16px; background: #0b1220; color: #e8edf4; font: 16px/1.4 system-ui, sans-serif; }
+  main { max-width: 440px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  p { margin: 0 0 18px; color: #9aa7b8; font-size: 14px; }
+  label { display: block; margin-bottom: 14px; font-size: 14px; color: #b6c1cf; }
+  input, select, textarea { display: block; width: 100%; margin-top: 6px; padding: 12px; border: 1px solid #2c3a4e; border-radius: 10px; background: #141e2e; color: inherit; font: inherit; }
+  button { width: 100%; padding: 14px; border: 0; border-radius: 10px; background: #2f6fed; color: #fff; font: 600 16px system-ui, sans-serif; }
+  button:disabled { opacity: .5; }
+  #error { color: #ff7b72; font-size: 14px; margin-bottom: 12px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Сообщить о неисправности</h1>
+  <p>Сообщение уйдёт в диспетчерскую. Инженера назначает диспетчер.</p>
+  <form id="form">
+    <label id="roomField" hidden>Код смены<input id="room" autocapitalize="characters" maxlength="8"></label>
+    <label>Кто сообщает
+      <select id="source">
+        <option value="PILOT">Пилот</option>
+        <option value="CABIN_CREW">Бортпроводник</option>
+        <option value="GROUND_STAFF">Наземная служба</option>
+      </select>
+    </label>
+    <label>Стоянка<select id="stand" required><option value="">Загружаем…</option></select></label>
+    <label>Борт (если знаете)<input id="tail" maxlength="12" placeholder="RA-73001"></label>
+    <label>Что случилось<textarea id="text" rows="4" maxlength="500" required placeholder="Своими словами"></textarea></label>
+    <div id="error" role="alert" hidden></div>
+    <button id="send" type="submit">Отправить</button>
+  </form>
+  <section id="done" hidden>
+    <p id="status" aria-live="polite"></p>
+    <button id="again" type="button">Новое сообщение</button>
+  </section>
+</main>
+<script src="report.js"></script>
+</body>
+</html>

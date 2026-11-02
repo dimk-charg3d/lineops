@@ -6,6 +6,7 @@ import { explainCandidates } from '../../services/candidateExplain';
 import { DefectRequest, OtoTask, TaskCrewMember, Worker, Stand, Facility, CrewNotification, DispatchStat, CategoryCode, TaskPriority, PartPlan } from '../../types';
 import type { NewWorkerInput } from '../../engine/roster';
 import { getFaultById, filterFaults } from '../../constants';
+import { suggestFaults } from '../../constants/faultCatalog';
 import { Courier } from '../../services/partsLogistics';
 import { buildCallTask } from '../../services/callFactory';
 import type { DispatchCandidate } from '../../engine/types';
@@ -32,7 +33,6 @@ export interface RightPanelProps {
   requests: DefectRequest[];
   /** Код смены для ссылки экипажу; без сервера заявку снаружи не подать */
   reportRoom?: string;
-  onAcceptRequest: (requestId: string, task: OtoTask) => void;
   onRejectRequest: (requestId: string, reason: string) => void;
   onAddFaultType: (name: string, ata: string, category: CategoryCode) => void;
   onTriggerSlaAlert: (task: OtoTask) => void;
@@ -130,6 +130,20 @@ export function usePanelModel(p: RightPanelProps) {
   const setDraftAircraft = (type: string) => currentStand && setAircraftChoice({ standId: currentStand.id, type, tail: choice?.tail ?? '' });
   const setDraftTail = (tail: string) => currentStand && setAircraftChoice({ standId: currentStand.id, type: draftAircraft, tail });
 
+  // «Принять» в плашке: обычная регистрация вызова со стоянкой и бортом из сообщения
+  const [activeRequest, setActiveRequest] = useState<DefectRequest | null>(null);
+  const startRequest = (r: DefectRequest) => {
+    const stand = stands.find(s => s.id === r.standId);
+    if (!stand) return;
+    onSelectStand(stand.id);
+    setAircraftChoice({ standId: stand.id, type: stand.aircraftType, tail: r.tailNumber ?? '' });
+    setFaultId('');
+    setFaultQuery('');
+    setActiveRequest(r);
+    onTabChange('NEW');
+  };
+  const requestSuggestions = useMemo(() => (activeRequest ? suggestFaults(activeRequest.text, 4) : []), [activeRequest]);
+
   const buildDraft = (id: string): OtoTask | null =>
     currentStand && faultId ? buildCallTask({ id, stand: currentStand, aircraftType: draftAircraft, tailNumber: draftTail, faultId, needPart, partName, aog }) : null;
 
@@ -168,6 +182,7 @@ export function usePanelModel(p: RightPanelProps) {
   const handleLaunch = () => {
     const task = buildDraft(`TASK-${Date.now().toString().slice(-5)}`);
     if (!task || !pickReady) return;
+    if (activeRequest) { task.requestId = activeRequest.id; setActiveRequest(null); }
     task.maxEtaMinutes = picked ? picked.etaMinutes : previewEta;
     task.withinSla = picked ? picked.etaMinutes <= slaLimit() : previewWithinSla || previewCrew.length === 0;
     if (picked) { task.pinnedWorkerId = picked.workerId; task.overrideReason = pick!.reason.trim(); }
@@ -199,7 +214,7 @@ export function usePanelModel(p: RightPanelProps) {
     if (list) list.push(n); else notesByTask.set(n.taskId, [n]);
   }
 
-  return { ...p, manualReasonByTask, setManualReasonByTask, candidates, recommendedId, pick, setPick, picked, pickReady, standOpenCall, draftAircraft, draftTailInput, draftTailDefault, setDraftAircraft, setDraftTail, couriers, facilities, shiftQuery, setShiftQuery, shiftBase, setShiftBase, hireOpen, setHireOpen, hireDraft, setHireDraft, removeAsk, setRemoveAsk, expandedTaskId, setExpandedTaskId, showCompleted, setShowCompleted, cancelAsk, setCancelAsk, manualWorkerByTask, setManualWorkerByTask, unassignTarget, setUnassignTarget, unassignReason, setUnassignReason, faultId, setFaultId, systemId, setSystemId, faultQuery, setFaultQuery, standsOpen, setStandsOpen, standQuery, setStandQuery, needPartChoice, setNeedPartChoice, aog, setAog, shiftFilter, setShiftFilter, explainOpen, setExplainOpen, workerById, currentStand, selectedFault, searchResults, defaultPartName, needPart, partName, queued, active, completed, selectedStandOpenCalls, taskIdsKey, buildDraft, preview, previewCrew, previewEta, previewWithinSla, explanation, handleLaunch, statByTask, notesByTask };
+  return { ...p, activeRequest, setActiveRequest, startRequest, requestSuggestions, manualReasonByTask, setManualReasonByTask, candidates, recommendedId, pick, setPick, picked, pickReady, standOpenCall, draftAircraft, draftTailInput, draftTailDefault, setDraftAircraft, setDraftTail, couriers, facilities, shiftQuery, setShiftQuery, shiftBase, setShiftBase, hireOpen, setHireOpen, hireDraft, setHireDraft, removeAsk, setRemoveAsk, expandedTaskId, setExpandedTaskId, showCompleted, setShowCompleted, cancelAsk, setCancelAsk, manualWorkerByTask, setManualWorkerByTask, unassignTarget, setUnassignTarget, unassignReason, setUnassignReason, faultId, setFaultId, systemId, setSystemId, faultQuery, setFaultQuery, standsOpen, setStandsOpen, standQuery, setStandQuery, needPartChoice, setNeedPartChoice, aog, setAog, shiftFilter, setShiftFilter, explainOpen, setExplainOpen, workerById, currentStand, selectedFault, searchResults, defaultPartName, needPart, partName, queued, active, completed, selectedStandOpenCalls, taskIdsKey, buildDraft, preview, previewCrew, previewEta, previewWithinSla, explanation, handleLaunch, statByTask, notesByTask };
 }
 
 export type PanelModel = ReturnType<typeof usePanelModel>;

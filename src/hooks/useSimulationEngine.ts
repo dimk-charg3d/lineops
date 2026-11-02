@@ -164,7 +164,6 @@ export function useSimulationEngine(
     send({ type: 'SET_PAUSED', paused: value });
   }, [send, state.isPaused]);
   const submitTask = useCallback((task: OtoTask) => send({ type: 'CREATE_CALL', task }), [send]);
-  const acceptRequest = useCallback((requestId: string, task: OtoTask) => send({ type: 'ACCEPT_REQUEST', requestId, task }), [send]);
   const rejectRequest = useCallback((requestId: string, reason: string) => send({ type: 'REJECT_REQUEST', requestId, reason }), [send]);
   const addFaultType = useCallback((name: string, ata: string, category: CategoryCode) => send({ type: 'ADD_FAULT_TYPE', name, ata, category }), [send]);
   useEffect(() => { setCustomFaults(state.customFaults ?? []); }, [state.customFaults]);
@@ -263,7 +262,6 @@ export function useSimulationEngine(
     showNotification,
     submitTask,
     requests: state.requests ?? [],
-    acceptRequest,
     addFaultType,
     rejectRequest,
     cancelTask,
