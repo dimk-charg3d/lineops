@@ -10,6 +10,7 @@ import { slaLimit, STAND_ROWS, STAND_COLS, cleanLabel, fmtMin, VehicleIcon } fro
 import { renderFaultRow } from './faultRow';
 import { buildCallTask } from '../../services/callFactory';
 import { FreeTextCall } from './RequestsSection';
+import { AssignmentTable, assignmentRows } from './AssignmentTable';
 import type { PanelModel } from './model';
 
 const AIRCRAFT_LIST = [...AIRCRAFT_TYPES_BY_GROUP.NARROW, ...AIRCRAFT_TYPES_BY_GROUP.REGIONAL, ...AIRCRAFT_TYPES_BY_GROUP.WIDE];
@@ -243,6 +244,8 @@ export function renderNewCall(m: PanelModel) {
               </div>
             </details>
           )}
+
+          <AssignmentTable rows={assignmentRows(candidates ?? [], recommendedId, slaLimit(), explanation)} />
 
           {explanation && (
             <div className="mt-2 space-y-1.5">
