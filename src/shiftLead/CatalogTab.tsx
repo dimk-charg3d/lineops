@@ -66,9 +66,9 @@ const entryOf = (id: string, d: Draft): FaultCatalogEntry => ({
 
 const Field: React.FC<{ label: string; hint?: string; children: React.ReactNode }> = ({ label, hint, children }) => (
   <label className="block min-w-0">
-    <span className="ui-label">{label}</span>
-    <div className="mt-1">{children}</div>
-    {hint && <span className="block text-[11px] mt-1" style={{ color: 'var(--text-3)' }}>{hint}</span>}
+    <span className="block text-[13px] font-semibold text-[var(--text)] mb-1.5">{label}</span>
+    <div>{children}</div>
+    {hint && <span className="block text-[12px] mt-1.5 font-normal" style={{ color: 'var(--text-3)' }}>{hint}</span>}
   </label>
 );
 
@@ -119,79 +119,79 @@ export const CatalogTab: React.FC<CatalogTabProps> = ({ catalog, send }) => {
   );
 
   return (
-    <div className="grid gap-3" style={{ gridTemplateColumns: 'minmax(280px, 360px) minmax(0, 1fr)' }}>
-      <section className="ui-card p-3 min-w-0 flex flex-col" style={{ maxHeight: 'calc(100vh - 150px)' }}>
-        <div className="flex items-center gap-2 mb-2">
-          <h2 className="text-[12px] font-semibold uppercase tracking-wide flex-1" style={{ color: 'var(--text-2)' }}>Каталог · {rows.length}</h2>
+    <div className="grid gap-6" style={{ gridTemplateColumns: 'minmax(320px, 380px) minmax(0, 1fr)' }}>
+      <section className="p-5 min-w-0 rounded-2xl border flex flex-col shadow-sm" style={{ background: 'var(--surface)', borderColor: 'var(--border)', maxHeight: 'calc(100vh - 130px)' }}>
+        <div className="flex items-center gap-2 mb-3 pb-2 border-b" style={{ borderColor: 'var(--border)' }}>
+          <h2 className="text-[15px] font-bold tracking-tight flex-1 text-[var(--text)]">Каталог работ · {rows.length}</h2>
           <button className="ui-btn ui-btn-sm" onClick={() => setAdding(v => !v)} title="Добавить тип неисправности">
-            {adding ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />} Тип
+            {adding ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />} Добавить
           </button>
         </div>
-        <div className="relative mb-2">
-          <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-3)' }} />
-          <input className="ui-input" style={{ paddingLeft: 28 }} value={query} onChange={e => setQuery(e.target.value)} placeholder="Название, ATA, ключевое слово" aria-label="Поиск по каталогу" />
+        <div className="relative mb-3">
+          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-3)' }} />
+          <input className="ui-input" style={{ paddingLeft: 34, height: 38, borderRadius: 10 }} value={query} onChange={e => setQuery(e.target.value)} placeholder="Поиск по названию, ATA, ключевому слову" aria-label="Поиск по каталогу" />
         </div>
-        <div className="space-y-1 overflow-y-auto min-h-0">
+        <div className="space-y-1.5 overflow-y-auto min-h-0 pr-1">
           {list.map(r => (
             <button
               key={r.fault.id}
               type="button"
-              className={`w-full text-left rounded-lg px-2 py-1.5 hover:bg-[var(--surface-2)] ${r.fault.id === selected.fault.id ? 'ui-btn-active' : ''}`}
+              className={`w-full text-left rounded-xl p-3 border transition-all cursor-pointer ${r.fault.id === selected.fault.id ? 'border-[var(--accent)] bg-[var(--surface-2)] shadow-sm' : 'border-[var(--border)] hover:bg-[var(--surface-2)]'}`}
               onClick={() => setSelectedId(r.fault.id)}
               style={r.hidden ? { opacity: 0.55 } : undefined}
             >
-              <div className="flex items-baseline gap-1.5">
-                <span className="num text-[11px] font-semibold" style={{ color: 'var(--text-3)' }}>ATA {r.fault.ata}</span>
+              <div className="flex items-baseline gap-2">
+                <span className="num text-[12px] font-bold" style={{ color: 'var(--text-3)' }}>ATA {r.fault.ata}</span>
                 <span className={`ui-tag ${r.fault.priority === 'AOG' ? 'ui-tag-danger' : r.fault.priority === 'URGENT' ? 'ui-tag-warn' : ''}`}>{PRIORITY_LABEL[r.fault.priority]}</span>
                 {r.source === 'CUSTOM' && <span className="ui-tag ui-tag-accent">свой</span>}
                 {r.overridden && <span className="ui-tag">изменён</span>}
                 {r.hidden && <span className="ui-tag ui-tag-danger">скрыт</span>}
               </div>
-              <div className="text-[12.5px] font-medium leading-snug mt-0.5">{r.fault.name}</div>
-              <div className="text-[11px]" style={{ color: 'var(--text-3)' }}>{r.fault.requiredCrew.map(c => `${c.categoryCode}×${c.count}`).join(' + ')} · {Math.round(r.fault.workSec / 60)} мин</div>
+              <div className="text-[14px] font-semibold leading-snug mt-1 text-[var(--text)]">{r.fault.name}</div>
+              <div className="text-[12.5px] mt-0.5" style={{ color: 'var(--text-3)' }}>{r.fault.requiredCrew.map(c => `${c.categoryCode}×${c.count}`).join(' + ')} · {Math.round(r.fault.workSec / 60)} мин</div>
             </button>
           ))}
-          {list.length === 0 && <div className="text-[12px] px-1 py-3" style={{ color: 'var(--text-3)' }}>Ничего не нашлось.</div>}
+          {list.length === 0 && <div className="text-[13px] px-2 py-4" style={{ color: 'var(--text-3)' }}>Ничего не нашлось.</div>}
         </div>
-        <div className="pt-2 mt-2 border-t flex gap-2" style={{ borderColor: 'var(--border)' }}>
+        <div className="pt-3 mt-3 border-t flex gap-2" style={{ borderColor: 'var(--border)' }}>
           <button className="ui-btn ui-btn-sm flex-1" onClick={() => setConfirmReset(true)} title="Вернуть все позиции к исходным">Сбросить каталог</button>
           <button className="ui-btn ui-btn-sm" onClick={() => setSelectedId(rows[0]?.fault.id ?? '')} title="Выбрать первую позицию">В начало</button>
         </div>
         {confirmReset && (
-          <div className="rounded-lg p-2 mt-2 text-[12px]" style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}>
+          <div className="rounded-xl p-3 mt-3 text-[13px] border" style={{ background: 'var(--danger-soft)', borderColor: 'var(--danger)', color: 'var(--danger)' }}>
             Сбросить весь каталог этой смены к исходному? Добавленные типы исчезнут.
             <div className="flex gap-2 mt-2">
-              <button className="ui-btn ui-btn-sm" style={{ color: 'var(--danger)' }} onClick={() => { send({ type: 'RESET_FAULT_CATALOG' }); setConfirmReset(false); }}>Сбросить</button>
+              <button className="ui-btn ui-btn-sm ui-btn-danger" onClick={() => { send({ type: 'RESET_FAULT_CATALOG' }); setConfirmReset(false); }}>Сбросить</button>
               <button className="ui-btn ui-btn-sm" onClick={() => setConfirmReset(false)}>Отмена</button>
             </div>
           </div>
         )}
       </section>
 
-      <section className="ui-card p-3 min-w-0 overflow-y-auto" style={{ maxHeight: 'calc(100vh - 150px)' }}>
-        <div className="flex items-start gap-2 mb-3">
+      <section className="p-6 min-w-0 rounded-2xl border overflow-y-auto shadow-sm" style={{ background: 'var(--surface)', borderColor: 'var(--border)', maxHeight: 'calc(100vh - 130px)' }}>
+        <div className="flex items-start gap-3 mb-4 pb-3 border-b" style={{ borderColor: 'var(--border)' }}>
           <div className="min-w-0 flex-1">
-            <h2 className="text-[14px] font-bold truncate">{selected.fault.name}</h2>
-            <div className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>
+            <h2 className="text-[18px] font-bold text-[var(--text)] tracking-tight truncate">{selected.fault.name}</h2>
+            <div className="text-[13px] font-medium mt-0.5" style={{ color: 'var(--text-3)' }}>
               {selected.fault.id}{selected.source === 'BASE' ? ' · базовая позиция' : ' · добавлено в этой смене'}{selected.overridden ? ' · изменена' : ''}
             </div>
           </div>
           {selected.source === 'BASE' ? (
-            <button className="ui-btn ui-btn-sm" onClick={() => send({ type: 'REMOVE_FAULT', faultId: selected.fault.id })} title="Скрыть позицию в форме вызова">
-              <Trash2 className="w-3.5 h-3.5" /> Скрыть
+            <button className="ui-btn" style={{ height: 34 }} onClick={() => send({ type: 'REMOVE_FAULT', faultId: selected.fault.id })} title="Скрыть позицию в форме вызова">
+              <Trash2 className="w-4 h-4" /> Скрыть
             </button>
           ) : (
-            <button className="ui-btn ui-btn-sm" style={{ color: 'var(--danger)' }} onClick={() => send({ type: 'REMOVE_FAULT', faultId: selected.fault.id })}>
-              <Trash2 className="w-3.5 h-3.5" /> Удалить
+            <button className="ui-btn ui-btn-danger" style={{ height: 34 }} onClick={() => send({ type: 'REMOVE_FAULT', faultId: selected.fault.id })}>
+              <Trash2 className="w-4 h-4" /> Удалить
             </button>
           )}
           {(selected.overridden || selected.source === 'CUSTOM') && (
-            <button className="ui-btn ui-btn-sm" onClick={() => send({ type: 'RESET_FAULT_CATALOG', faultId: selected.fault.id })} title="Вернуть исходные значения">
-              <RotateCcw className="w-3.5 h-3.5" />
+            <button className="ui-btn" style={{ height: 34 }} onClick={() => send({ type: 'RESET_FAULT_CATALOG', faultId: selected.fault.id })} title="Вернуть исходные значения">
+              <RotateCcw className="w-4 h-4" /> Сбросить
             </button>
           )}
           {selected.hidden && (
-            <button className="ui-btn ui-btn-sm" onClick={() => send({ type: 'SET_FAULT_CATALOG', faultId: selected.fault.id, patch: { hidden: false } })}>
+            <button className="ui-btn" style={{ height: 34 }} onClick={() => send({ type: 'SET_FAULT_CATALOG', faultId: selected.fault.id, patch: { hidden: false } })}>
               Вернуть
             </button>
           )}
