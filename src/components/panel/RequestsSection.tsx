@@ -6,9 +6,12 @@ import { buildCallTask } from '../../services/callFactory';
 import { CategoryCode, DefectRequest, OtoTask, REQUEST_SOURCE_LABEL, Stand } from '../../types';
 
 interface FreeFault { name: string; ata: string; categoryCode: CategoryCode }
+type AddType = (name: string, ata: string, category: CategoryCode) => void;
 
 /** Неисправности нет в каталоге: диспетчер задаёт главу ATA и допуск, назначение идёт как обычно */
-const FreeFaultFields: React.FC<{ name: string; action: string; onCreate: (fault: FreeFault) => void; disabled?: boolean; extra?: React.ReactNode }> = ({ name, action, onCreate, disabled, extra }) => {
+const FreeFaultFields: React.FC<{ name: string; action: string; onCreate: (fault: FreeFault) => void; onAddType: AddType; disabled?: boolean; extra?: React.ReactNode }> = ({ name, action, onCreate, onAddType, disabled, extra }) => {
+  const [typeName, setTypeName] = useState('');
+  const [asType, setAsType] = useState(false);
   const [ata, setAta] = useState('05');
   const [category, setCategory] = useState<CategoryCode>('B1');
   return (
@@ -19,18 +22,23 @@ const FreeFaultFields: React.FC<{ name: string; action: string; onCreate: (fault
       <select className="ui-input w-full" value={category} onChange={e => setCategory(e.target.value as CategoryCode)} aria-label="Категория допуска">
         {(['A', 'B1', 'B2'] as CategoryCode[]).map(c => <option key={c} value={c}>Допуск {c}</option>)}
       </select>
+      <label className="flex items-center gap-2 text-[12.5px]">
+        <input type="checkbox" checked={asType} onChange={e => setAsType(e.target.checked)} />
+        Добавить в каталог как новый тип
+      </label>
+      {asType && <input className="ui-input w-full" value={typeName} maxLength={120} onChange={e => setTypeName(e.target.value)} placeholder={`Название типа: ${name.slice(0, 40)}`} aria-label="Название нового типа" />}
       <div className="flex gap-1.5">
-        <button className="ui-btn ui-btn-primary flex-1" disabled={disabled} onClick={() => onCreate({ name, ata, categoryCode: category })}>{action}</button>
+        <button className="ui-btn ui-btn-primary flex-1" disabled={disabled} onClick={() => { if (asType) onAddType(typeName.trim() || name, ata, category); onCreate({ name, ata, categoryCode: category }); }}>{action}</button>
         {extra}
       </div>
     </div>
   );
 };
 
-export const FreeTextCall: React.FC<{ text: string; onCreate: (fault: FreeFault) => void }> = ({ text, onCreate }) => (
+export const FreeTextCall: React.FC<{ text: string; onCreate: (fault: FreeFault) => void; onAddType: AddType }> = ({ text, onCreate, onAddType }) => (
   <div className="ui-card p-2.5 space-y-1.5">
     <div className="text-[13px]">«{text}»</div>
-    <FreeFaultFields name={text} action="Создать вызов с этим описанием" onCreate={onCreate} />
+    <FreeFaultFields name={text} action="Создать вызов с этим описанием" onCreate={onCreate} onAddType={onAddType} />
   </div>
 );
 
@@ -39,9 +47,10 @@ interface RequestCardProps {
   stand?: Stand;
   onAccept: (requestId: string, task: OtoTask) => void;
   onReject: (requestId: string, reason: string) => void;
+  onAddType: AddType;
 }
 
-const RequestCard: React.FC<RequestCardProps> = ({ request: r, stand, onAccept, onReject }) => {
+const RequestCard: React.FC<RequestCardProps> = ({ request: r, stand, onAccept, onReject, onAddType }) => {
   const suggestions = useMemo(() => suggestFaults(r.text), [r.text]);
   const [mode, setMode] = useState<'CHOOSE' | 'FREE' | 'REJECT'>('CHOOSE');
   const [reason, setReason] = useState('');
@@ -79,6 +88,7 @@ const RequestCard: React.FC<RequestCardProps> = ({ request: r, stand, onAccept, 
           action="Создать вызов"
           disabled={!stand}
           onCreate={freeText => accept({ freeText })}
+          onAddType={onAddType}
           extra={<button className="ui-btn" onClick={() => setMode('CHOOSE')}>Назад</button>}
         />
       )}
@@ -103,9 +113,10 @@ interface RequestsSectionProps {
   room?: string;
   onAccept: RequestCardProps['onAccept'];
   onReject: RequestCardProps['onReject'];
+  onAddType: AddType;
 }
 
-export const RequestsSection: React.FC<RequestsSectionProps> = ({ requests, stands, room, onAccept, onReject }) => {
+export const RequestsSection: React.FC<RequestsSectionProps> = ({ requests, stands, room, onAccept, onReject, onAddType }) => {
   const [copied, setCopied] = useState(false);
   const fresh = requests.filter(r => r.status === 'NEW');
   if (!room && fresh.length === 0) return null;
@@ -116,7 +127,7 @@ export const RequestsSection: React.FC<RequestsSectionProps> = ({ requests, stan
       <div className="ui-label flex items-center justify-between">
         <span>Заявки на разбор</span><span className="num">{fresh.length}</span>
       </div>
-      {fresh.map(r => <RequestCard key={r.id} request={r} stand={stands.find(s => s.id === r.standId)} onAccept={onAccept} onReject={onReject} />)}
+      {fresh.map(r => <RequestCard key={r.id} request={r} stand={stands.find(s => s.id === r.standId)} onAccept={onAccept} onReject={onReject} onAddType={onAddType} />)}
       {room && (
         <button className="ui-btn w-full" onClick={copy} title={link}>
           <Link2 className="w-4 h-4" />{copied ? 'Ссылка скопирована' : 'Ссылка для экипажа'}

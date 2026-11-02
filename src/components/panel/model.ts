@@ -34,6 +34,7 @@ export interface RightPanelProps {
   reportRoom?: string;
   onAcceptRequest: (requestId: string, task: OtoTask) => void;
   onRejectRequest: (requestId: string, reason: string) => void;
+  onAddFaultType: (name: string, ata: string, category: CategoryCode) => void;
   onTriggerSlaAlert: (task: OtoTask) => void;
   onManualAssign: (taskId: string, workerId: string, reason?: string) => void;
   /** Отмена вызова с причиной: её видят инженер, журнал ТО и диаграмма Ганта */

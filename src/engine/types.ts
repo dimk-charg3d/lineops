@@ -1,7 +1,7 @@
 /** Типы ядра смены: команды, события, состояние для интерфейса, снимок для сохранения, параметры */
 import {
   Worker, OtoTask, TaskPriority, DispatchStat, WeatherMode, DayPart,
-  DefectRequest, AirportElement, AirportConnection, AirfieldMode, CategoryCode, CrewNotification, PartPlan, PriorityActor, Stand
+  DefectRequest, CustomFaultType, AirportElement, AirportConnection, AirfieldMode, CategoryCode, CrewNotification, PartPlan, PriorityActor, Stand
 } from '../types/index';
 import type { getWeatherSpeeds } from '../services/dijkstra';
 import type { VehicleParking } from '../services/vehiclePool';
@@ -19,6 +19,8 @@ export type EngineCommand =
   /** Заявка извне попадает в разбор диспетчерской, вызова и инженера ещё нет */
   /** Точка с телефона инженера в единицах карты: на сервере только про свой телефон */
   | { type: 'GPS_FIX'; workerId: string; x: number; y: number; accuracyM: number; relative?: boolean }
+  /** Новый тип неисправности: дальше ищется в каталоге этой смены */
+  | { type: 'ADD_FAULT_TYPE'; name: string; ata: string; category: CategoryCode }
   | { type: 'SUBMIT_REQUEST'; request: Omit<DefectRequest, 'status' | 'reportedAtSimSec'> }
   /** Диспетчер разобрал заявку и создал по ней вызов */
   | { type: 'ACCEPT_REQUEST'; requestId: string; task: OtoTask }
@@ -105,6 +107,7 @@ export interface EngineState {
   phantoms: Stand[];
   /** Заявки извне: новые ждут разбора диспетчерской */
   requests: DefectRequest[];
+  customFaults: CustomFaultType[];
 }
 
 export interface AirfieldSnapshot {
@@ -173,6 +176,7 @@ export interface DemoState {
 export const SCENARIO_NAMES: Record<string, string> = {
   phoneDemo: 'Показ с телефоном',
   stop: 'Базовый режим',
+  pilotRequest: 'Заявка от пилота',
   standard: 'Обычный вызов',
   night: 'Наступление ночи',
   faultSpecialVehicle: 'Спецтехника по неисправности',

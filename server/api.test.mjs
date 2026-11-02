@@ -671,6 +671,30 @@ describe('действия из очереди телефона', () => {
   });
 });
 
+describe('снимок диспетчерской', () => {
+  it('заявка и потеря GPS, пришедшие не командой, доходят до экрана полным снимком', async () => {
+    const { ShiftHost } = await import('./host.mjs');
+    let t = 1_000_000;
+    const host = new ShiftHost({ store: openStore(), now: () => t, createEngine: () => new ShiftEngine({ now: () => t }), restoreEngine: s => ShiftEngine.restore(s) });
+    const seen = [];
+    const desk = { role: 'DISPATCHER', login: 'd', send: m => seen.push(m) };
+    host.addClient(desk);
+    const stand = host.requestForm().stands[0];
+    const lastState = () => seen.filter(m => m.t === 'state').at(-1)?.state;
+    t += 60_000; host.publish();
+    seen.length = 0;
+    host.engine.dispatch({ type: 'SUBMIT_REQUEST', request: { id: 'R-S', source: 'PILOT', standId: stand.id, standLabel: stand.label, text: 'течь' } });
+    t += 1000; host.publish();
+    expect(lastState()?.requests?.map(r => r.id)).toEqual(['R-S']);
+    host.onMessage(desk, { t: 'seen', rev: host.revision });
+    const wid = host.workerList()[0].id;
+    host.engine.dispatch({ type: 'GPS_FIX', workerId: wid, x: 10, y: 10, accuracyM: 5 });
+    host.engine.advance(0.1);
+    t += 1000; seen.length = 0; host.publish();
+    expect(lastState()?.workers.find(w => w.id === wid).gps?.live).toBe(true);
+  });
+});
+
 describe('заявка извне: пилот сообщает, диспетчер разбирает', () => {
   let app;
   afterEach(async () => { await app?.close(); app = null; resetWeatherOverrides(); });

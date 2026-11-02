@@ -25,8 +25,7 @@ import { Logo } from './Logo';
 import { getRegulation } from '../services/regulation';
 import { botLink, leadStart, TELEGRAM_BOT } from '../utils/telegram';
 import {
-  Sun, Moon, Pause, Play, Presentation, Users, Clock, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, ShieldCheck, GanttChart, CloudSun, Menu, Check, Send, Power, Plane, NotebookText, Archive, History, Flame
-} from 'lucide-react';
+  Sun, Moon, Pause, Play, Presentation, Users, Clock, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, ShieldCheck, GanttChart, CloudSun, Menu, Check, Send, Power, Plane, NotebookText, Archive, History, Flame, Link2 } from 'lucide-react';
 
 interface HeaderProps {
   tasks: OtoTask[];
@@ -65,6 +64,7 @@ interface HeaderProps {
   onOpenTechLog?: () => void;
   onOpenShiftConfig: () => void;
   onOpenRegulation: () => void;
+  onOpenIntegration: () => void;
   workerCount: number;
   isPhoneOpen: boolean;
   onTogglePhone: () => void;
@@ -132,6 +132,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenTechLog,
   onOpenShiftConfig,
   onOpenRegulation,
+  onOpenIntegration,
   workerCount,
   isPhoneOpen,
   onTogglePhone,
@@ -374,6 +375,10 @@ export const Header: React.FC<HeaderProps> = ({
                 <Users className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
                 <span className="flex-1">Состав смены</span>
                 <span className="num" style={{ color: 'var(--text-3)' }}>{workerCount} чел.</span>
+              </button>
+              <button className={menuItem} onClick={() => { onOpenIntegration(); setIsMoreOpen(false); }} title="Что LineOps принимает от внешних систем и что отдаёт">
+                <Link2 className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
+                <span className="flex-1">Интеграция</span>
               </button>
               <button
                 className={menuItem}

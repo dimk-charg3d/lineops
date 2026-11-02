@@ -28,7 +28,7 @@
 
 import {
   Worker, OtoTask, WorkerStatus, TaskPriority, TaskCrewMember, CategoryCode, DispatchStat, WeatherMode, DayPart,
-  DefectRequest, AirportElement, AirportConnection, AirfieldMode, Stand, Facility, CrewNotification, PartPlan, PriorityActor, PriorityChange
+  DefectRequest, CustomFaultType, AirportElement, AirportConnection, AirfieldMode, Stand, Facility, CrewNotification, PartPlan, PriorityActor, PriorityChange
 } from '../types/index';
 import { SVO_STANDS, REAL_SVO_FACILITIES, SVO_RUNWAY_MID_Y } from '../constants/index';
 import {
@@ -123,6 +123,7 @@ export class ShiftEngine {
   private customElements: AirportElement[];
   private customConnections: AirportConnection[];
   private requests: DefectRequest[] = [];
+  private customFaults: CustomFaultType[] = [];
   /** Последние точки с телефонов: в снимок не идут, после перезапуска свежих точек всё равно нет */
   private gpsFixes = new Map<string, { x: number; y: number; accuracyM: number; relative?: boolean; at: number }>();
   private activeStands: Stand[] = SVO_STANDS;
@@ -257,7 +258,8 @@ export class ShiftEngine {
       couriers: this.couriers,
       regulation: this.regulation,
       phantoms: this.phantoms,
-      requests: this.requests
+      requests: this.requests,
+      customFaults: this.customFaults
     };
   }
 
@@ -270,6 +272,7 @@ export class ShiftEngine {
     switch (cmd.type) {
       case 'CREATE_CALL': return cmd.auto ? this.insertTask(cmd.task) : this.submitTask(cmd.task);
       case 'GPS_FIX': return this.gpsFix(cmd);
+      case 'ADD_FAULT_TYPE': return this.addFaultType(cmd.name, cmd.ata, cmd.category);
       case 'SUBMIT_REQUEST': return this.submitRequest(cmd.request);
       case 'ACCEPT_REQUEST': return this.acceptRequest(cmd.requestId, cmd.task);
       case 'REJECT_REQUEST': return this.rejectRequest(cmd.requestId, cmd.reason);
@@ -417,6 +420,7 @@ export class ShiftEngine {
     e.dayPart = dayPartAt(e.shiftStartHour, s.simClockSec);
     e.workers = s.workers;
     e.requests = s.requests ?? [];
+    e.customFaults = s.customFaults ?? [];
     // старые снимки могли разрастись: при подъёме смены они ужимаются
     e.tasks = trimCompleted(s.tasks);
     e.archivedTasks = compactHistory(s.archivedTasks);
@@ -1321,6 +1325,13 @@ export class ShiftEngine {
   // ===========================================================================
   // Действия диспетчерской
   // ===========================================================================
+
+  private addFaultType(name: string, ata: string, category: CategoryCode) {
+    const same = (a: string) => a.trim().toLowerCase();
+    if (this.customFaults.some(f => same(f.name) === same(name))) return;
+    this.customFaults = [...this.customFaults, { id: `custom_${this.customFaults.length + 1}`, name: name.trim(), ata, category }];
+    this.touch();
+  }
 
   private submitRequest(request: Omit<DefectRequest, 'status' | 'reportedAtSimSec'>) {
     if (this.requests.some(r => r.id === request.id)) return;

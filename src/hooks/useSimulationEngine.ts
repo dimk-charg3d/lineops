@@ -17,7 +17,8 @@
  */
 
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
-import { Worker, OtoTask, WeatherMode, AirportElement, AirportConnection, AirfieldMode, TaskCrewMember, PartPlan, TaskPriority, PriorityActor } from '../types/index';
+import { setCustomFaults } from '../constants/faultCatalog';
+import { CategoryCode, Worker, OtoTask, WeatherMode, AirportElement, AirportConnection, AirfieldMode, TaskCrewMember, PartPlan, TaskPriority, PriorityActor } from '../types/index';
 import { ShiftEngine, EngineCommand, EngineState } from '../engine/ShiftEngine';
 import { restoreVehiclePool } from '../services/vehiclePool';
 import type { NewWorkerInput } from '../engine/roster';
@@ -165,6 +166,8 @@ export function useSimulationEngine(
   const submitTask = useCallback((task: OtoTask) => send({ type: 'CREATE_CALL', task }), [send]);
   const acceptRequest = useCallback((requestId: string, task: OtoTask) => send({ type: 'ACCEPT_REQUEST', requestId, task }), [send]);
   const rejectRequest = useCallback((requestId: string, reason: string) => send({ type: 'REJECT_REQUEST', requestId, reason }), [send]);
+  const addFaultType = useCallback((name: string, ata: string, category: CategoryCode) => send({ type: 'ADD_FAULT_TYPE', name, ata, category }), [send]);
+  useEffect(() => { setCustomFaults(state.customFaults ?? []); }, [state.customFaults]);
   const cancelTask = useCallback((taskId: string, reason?: string) => send({ type: 'CANCEL_CALL', taskId, ...(reason ? { reason } : {}) }), [send]);
   const promoteTaskToAog = useCallback((taskId: string) => send({ type: 'PROMOTE_AOG', taskId }), [send]);
   /** Смена приоритета в обе стороны; на сервере автора определяет роль, by нужен только локальной смене */
@@ -261,6 +264,7 @@ export function useSimulationEngine(
     submitTask,
     requests: state.requests ?? [],
     acceptRequest,
+    addFaultType,
     rejectRequest,
     cancelTask,
     promoteTaskToAog,

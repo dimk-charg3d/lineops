@@ -421,6 +421,12 @@ export class ScenarioDirector {
         }
         break;
       }
+      case 'pilotRequest': {
+        // Цепочка из регламента: заявку подаёт пилот, разбирает диспетчер, AOG объявляет инженер после осмотра
+        const stand = this.host.activeStands[Math.floor(this.host.rand() * this.host.activeStands.length)];
+        if (stand) this.later(1500, { type: 'SUBMIT_REQUEST', request: { id: this.nextTaskId('REQ'), source: 'PILOT', reporter: 'КВС', standId: stand.id, standLabel: stand.label, flight: 'SU1402', text: 'При предполётной подготовке течь гидрожидкости под левым крылом, давление в норме' } });
+        break;
+      }
       case 'standard': {
         this.deficitActive = false;
         this.host.resetShiftToOptimal(false);
