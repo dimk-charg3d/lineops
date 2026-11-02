@@ -204,42 +204,112 @@ export const ShiftLeadApp: React.FC = () => {
 
   return (
     <div className="min-h-screen flex flex-col" style={{ background: 'var(--bg)', color: 'var(--text)' }}>
-      <header className="ui-panel border-x-0 border-t-0 rounded-none px-4 py-2.5 flex items-center gap-3 flex-wrap shrink-0" style={{ borderColor: 'var(--border)' }}>
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: 'var(--accent-soft)', color: 'var(--accent-text)' }}><Radio className="w-4 h-4" /></div>
+      <header className="border-b px-6 py-3.5 flex items-center justify-between gap-4 flex-wrap shrink-0 sticky top-0 z-40 backdrop-blur-md" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 shadow-sm" style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}>
+            <Radio className="w-5 h-5" />
+          </div>
           <div className="min-w-0">
-            <div className="text-[14px] font-bold leading-tight">Кабинет начальника смены</div>
-            <div className="text-[11px] num" style={{ color: 'var(--text-3)' }}>Смена {session?.room} · {formatSimClock(state.simClockSec, state.shiftStartHour)}</div>
+            <div className="flex items-center gap-2">
+              <span className="text-[16px] font-bold tracking-tight text-[var(--text)]">Кабинет начальника смены</span>
+              <span className="px-1.5 py-0.5 rounded text-[11px] font-bold tracking-wide uppercase" style={{ background: 'var(--surface-3)', color: 'var(--text-2)' }}>SVO</span>
+            </div>
+            <div className="text-[13px] font-medium flex items-center gap-2 mt-0.5" style={{ color: 'var(--text-2)' }}>
+              <span>Смена <b className="num text-[var(--text)]">{session?.room}</b></span>
+              <span style={{ color: 'var(--border-strong)' }}>•</span>
+              <span className="num font-semibold flex items-center gap-1.5" style={{ color: 'var(--text)' }}>
+                <span className="w-2 h-2 rounded-full animate-pulse" style={{ background: state.isPaused ? 'var(--warn)' : 'var(--ok)' }} />
+                {formatSimClock(state.simClockSec, state.shiftStartHour)}
+              </span>
+            </div>
           </div>
         </div>
-        <div className="ui-seg ml-2" role="tablist" aria-label="Разделы кабинета">
-          {(Object.keys(TAB_LABEL) as Tab[]).map(t => (
-            <button key={t} data-active={tab === t} onClick={() => setTab(t)} className="flex items-center gap-1.5" role="tab" aria-selected={tab === t}>
-              {TAB_ICON[t]} {TAB_LABEL[t]}
-            </button>
-          ))}
-        </div>
-        <div className="ml-auto flex items-center gap-2 text-[12px]">
-          <span className="ui-tag" style={{ color: remoteShift.lostAt ? 'var(--danger)' : 'var(--ok)' }}>
+
+        <nav className="p-1 rounded-2xl border flex items-center gap-1.5 shadow-sm max-w-full overflow-x-auto" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }} role="tablist" aria-label="Разделы кабинета">
+          {(Object.keys(TAB_LABEL) as Tab[]).map(t => {
+            const isActive = tab === t;
+            let badge: React.ReactNode = null;
+            if (t === 'MONITOR' && anomalyResult.anomalies.length > 0) {
+              badge = <span className="px-1.5 py-0.5 rounded-full text-[11px] font-bold num" style={{ background: 'var(--warn-soft)', color: 'var(--warn)' }}>{anomalyResult.anomalies.length}</span>;
+            } else if (t === 'DEBUG' && state.tasks.filter(x => x.escalation && x.status !== 'COMPLETED').length > 0) {
+              badge = <span className="px-1.5 py-0.5 rounded-full text-[11px] font-bold num" style={{ background: 'var(--warn-soft)', color: 'var(--warn)' }}>{state.tasks.filter(x => x.escalation && x.status !== 'COMPLETED').length}</span>;
+            } else if (t === 'CREW') {
+              badge = <span className="px-1.5 py-0.5 rounded-full text-[11px] font-bold num" style={{ background: 'var(--surface-3)', color: 'var(--text-2)' }}>{state.workers.filter(w => !w.offShift).length}</span>;
+            }
+            return (
+              <button
+                key={t}
+                onClick={() => setTab(t)}
+                className={`px-4 py-2 rounded-xl text-[14px] font-medium flex items-center gap-2 transition-all cursor-pointer border ${
+                  isActive ? 'shadow-sm font-semibold' : 'border-transparent hover:text-[var(--text)] hover:bg-[var(--surface)]'
+                }`}
+                style={
+                  isActive
+                    ? { background: 'var(--surface)', color: 'var(--text)', borderColor: 'var(--border)' }
+                    : { color: 'var(--text-2)' }
+                }
+                role="tab"
+                aria-selected={isActive}
+              >
+                <span className="w-4 h-4 flex items-center justify-center">{TAB_ICON[t]}</span>
+                <span>{TAB_LABEL[t]}</span>
+                {badge}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="flex items-center gap-2.5 text-[13px]">
+          <span
+            className="px-3 py-1.5 rounded-xl border font-medium flex items-center gap-2"
+            style={{
+              borderColor: remoteShift.lostAt ? 'var(--danger)' : 'var(--border)',
+              background: remoteShift.lostAt ? 'var(--danger-soft)' : 'var(--surface-2)',
+              color: remoteShift.lostAt ? 'var(--danger)' : 'var(--ok)'
+            }}
+          >
+            <span className="w-2 h-2 rounded-full shrink-0" style={{ background: remoteShift.lostAt ? 'var(--danger)' : 'var(--ok)' }} />
             {remoteShift.lostAt ? 'нет связи' : 'сервер на связи'}
           </span>
-          <span className="ui-tag">{state.isPaused ? 'пауза' : `×${state.simSpeed}`}</span>
-          <button className="ui-btn ui-btn-sm" onClick={() => void switchToDispatcher({})} disabled={roleBusy} title="Остаться тем же аккаунтом и сменой, перейти на экран диспетчера">
-            <ArrowLeftRight className="w-3.5 h-3.5" /> {roleBusy ? 'Переключаю…' : 'Диспетчерская'}
+          <span className="px-3 py-1.5 rounded-xl border num font-semibold" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }}>
+            {state.isPaused ? 'пауза' : `×${state.simSpeed}`}
+          </span>
+          <button
+            className="ui-btn"
+            style={{ height: 38, padding: '0 14px', borderRadius: 12, fontWeight: 600 }}
+            onClick={() => void switchToDispatcher({})}
+            disabled={roleBusy}
+            title="Остаться тем же аккаунтом и сменой, перейти на экран диспетчера"
+          >
+            <ArrowLeftRight className="w-4 h-4" /> {roleBusy ? 'Переключаю…' : 'В диспетчерскую'}
           </button>
-          <button className="ui-btn ui-btn-sm" onClick={auth.logout}>Выйти</button>
+          <button
+            className="ui-btn"
+            style={{ height: 38, padding: '0 14px', borderRadius: 12, color: 'var(--text-3)' }}
+            onClick={auth.logout}
+          >
+            Выйти
+          </button>
         </div>
       </header>
 
-      {roleError && <div className="px-4 pt-2"><div className="ui-card px-3 py-2 text-[12.5px]" style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}>{roleError}</div></div>}
-
-      {remote?.toast && (
-        <div className="px-4 pt-2">
-          <div className="ui-card px-3 py-2 text-[12.5px]" style={{ borderColor: 'var(--accent)' }}>{remote.toast.message}</div>
+      {roleError && (
+        <div className="max-w-[1700px] w-full mx-auto px-6 pt-4">
+          <div className="p-4 rounded-xl border text-[13.5px] font-medium" style={{ borderColor: 'var(--danger)', background: 'var(--danger-soft)', color: 'var(--danger)' }}>
+            {roleError}
+          </div>
         </div>
       )}
 
-      <main className="flex-1 min-h-0 overflow-y-auto p-3">
+      {remote?.toast && (
+        <div className="max-w-[1700px] w-full mx-auto px-6 pt-4">
+          <div className="p-4 rounded-xl border text-[13.5px]" style={{ borderColor: 'var(--accent)', background: 'var(--accent-soft)', color: 'var(--accent-text)' }}>
+            {remote.toast.message}
+          </div>
+        </div>
+      )}
+
+      <main className="flex-1 min-h-0 overflow-y-auto p-6 max-w-[1700px] w-full mx-auto">
         {tab === 'MONITOR' && (
           <MonitorTab
             state={state}

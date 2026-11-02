@@ -64,66 +64,68 @@ export const CrewTab: React.FC<CrewTabProps> = ({ workers, facilities, regulatio
   };
 
   return (
-    <div className="grid gap-3" style={{ gridTemplateColumns: 'minmax(0, 1.4fr) minmax(320px, 1fr)' }}>
-      <div className="space-y-3 min-w-0">
-        <section className="ui-card p-3">
-          <div className="flex items-center gap-2 mb-2">
-            <h2 className="text-[12px] font-semibold uppercase tracking-wide flex-1" style={{ color: 'var(--text-2)' }}>Сотрудники · {workers.length}</h2>
-            <button className={`ui-btn ui-btn-sm ${hireOpen ? 'ui-btn-active' : ''}`} onClick={() => setHireOpen(v => !v)}><UserPlus className="w-3.5 h-3.5" /> Принять</button>
+    <div className="grid gap-6" style={{ gridTemplateColumns: 'minmax(0, 1.4fr) minmax(360px, 1fr)' }}>
+      <div className="space-y-6 min-w-0">
+        <section className="rounded-2xl border p-6 shadow-sm" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
+          <div className="flex items-center gap-2 mb-4 pb-2.5 border-b" style={{ borderColor: 'var(--border)' }}>
+            <h2 className="text-[15px] font-bold tracking-tight text-[var(--text)] flex-1">Сотрудники на смене · {workers.length}</h2>
+            <button className={`ui-btn ${hireOpen ? 'ui-btn-active' : ''}`} style={{ height: 34, borderRadius: 10 }} onClick={() => setHireOpen(v => !v)}>
+              <UserPlus className="w-4 h-4" /> Принять
+            </button>
           </div>
 
           {hireOpen && (
-            <form className="rounded-lg p-2.5 mb-2 space-y-2" style={{ background: 'var(--surface-2)' }} onSubmit={e => { e.preventDefault(); if (!hireError) { send({ type: 'ADD_WORKER', worker: { ...hire, baseId: hire.baseId || bases[0]?.id || '' } }); setHire(emptyHire(hire.baseId || bases[0]?.id || '')); setHireOpen(false); } }}>
-              <div className="grid grid-cols-2 gap-2">
-                <input className="ui-input" placeholder="Фамилия" value={hire.lastName} onChange={e => setHire({ ...hire, lastName: e.target.value })} />
-                <input className="ui-input" placeholder="Имя" value={hire.firstName} onChange={e => setHire({ ...hire, firstName: e.target.value })} />
+            <form className="rounded-xl p-4 mb-4 space-y-3 border" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }} onSubmit={e => { e.preventDefault(); if (!hireError) { send({ type: 'ADD_WORKER', worker: { ...hire, baseId: hire.baseId || bases[0]?.id || '' } }); setHire(emptyHire(hire.baseId || bases[0]?.id || '')); setHireOpen(false); } }}>
+              <div className="grid grid-cols-2 gap-3">
+                <input className="ui-input" style={{ height: 38 }} placeholder="Фамилия" value={hire.lastName} onChange={e => setHire({ ...hire, lastName: e.target.value })} />
+                <input className="ui-input" style={{ height: 38 }} placeholder="Имя" value={hire.firstName} onChange={e => setHire({ ...hire, firstName: e.target.value })} />
                 <div className="ui-seg w-full">{CATEGORIES.map(c => <button key={c} type="button" data-active={hire.categoryCode === c} onClick={() => setHire({ ...hire, categoryCode: c })} className="flex-1 num">{c}</button>)}</div>
-                <select className="ui-input" value={hire.baseId} onChange={e => setHire({ ...hire, baseId: e.target.value })}>{bases.map(b => <option key={b.id} value={b.id}>{b.code}</option>)}</select>
-                <select className="ui-input" value={hire.vehicle} onChange={e => setHire({ ...hire, vehicle: e.target.value as 'WALK' | 'APRON_VEHICLE' })}>
+                <select className="ui-input" style={{ height: 38 }} value={hire.baseId} onChange={e => setHire({ ...hire, baseId: e.target.value })}>{bases.map(b => <option key={b.id} value={b.id}>{b.code}</option>)}</select>
+                <select className="ui-input" style={{ height: 38 }} value={hire.vehicle} onChange={e => setHire({ ...hire, vehicle: e.target.value as 'WALK' | 'APRON_VEHICLE' })}>
                   <option value="WALK">Пешком</option><option value="APRON_VEHICLE">Служебная машина</option>
                 </select>
-                <input className="ui-input num" placeholder="Телефон" value={hire.phone ?? ''} onChange={e => setHire({ ...hire, phone: e.target.value })} />
+                <input className="ui-input num" style={{ height: 38 }} placeholder="Телефон" value={hire.phone ?? ''} onChange={e => setHire({ ...hire, phone: e.target.value })} />
               </div>
-              {hireError && (hire.lastName || hire.firstName) && <div className="text-[11.5px]" style={{ color: 'var(--danger)' }}>{hireError}</div>}
-              <div className="flex gap-2">
-                <button className="ui-btn ui-btn-primary flex-1" type="submit" disabled={!!hireError}>Принять на смену</button>
-                <button className="ui-btn" type="button" onClick={() => setHireOpen(false)}>Отмена</button>
+              {hireError && (hire.lastName || hire.firstName) && <div className="text-[12.5px] font-medium" style={{ color: 'var(--danger)' }}>{hireError}</div>}
+              <div className="flex gap-2 pt-1">
+                <button className="ui-btn ui-btn-primary flex-1" style={{ height: 38, borderRadius: 10 }} type="submit" disabled={!!hireError}>Принять на смену</button>
+                <button className="ui-btn" style={{ height: 38, borderRadius: 10 }} type="button" onClick={() => setHireOpen(false)}>Отмена</button>
               </div>
             </form>
           )}
 
-          <div className="space-y-1 max-h-[calc(100vh-300px)] overflow-y-auto">
+          <div className="space-y-2 max-h-[calc(100vh-270px)] overflow-y-auto pr-1">
             {workers.map(w => {
               const st = w.offShift ? { label: 'не на смене', color: 'var(--text-3)' } : w.awaitingAck ? { label: 'не ответил', color: 'var(--warn)' } : WORKER_STATUS[w.status];
               return (
-                <div key={w.id} className="rounded-lg px-2 py-1.5 hover:bg-[var(--surface-2)]">
-                  <div className="flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full shrink-0" style={{ background: st.color }} />
+                <div key={w.id} className="rounded-xl p-3 border transition-all hover:bg-[var(--surface-2)]" style={{ borderColor: 'var(--border)' }}>
+                  <div className="flex items-center gap-3">
+                    <span className="w-2.5 h-2.5 rounded-full shrink-0 shadow-sm" style={{ background: st.color }} />
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-baseline gap-1.5">
-                        <span className="text-[13px] font-medium truncate">{w.name}</span>
-                        <span className="ui-tag num">{w.categoryCode}</span>
-                        {!w.offShift && !connected.has(w.id) && <span className="ui-tag" title="Нет подключения телефона к серверу">телефон не в сети</span>}
+                      <div className="flex items-baseline gap-2">
+                        <span className="text-[14px] font-semibold text-[var(--text)] truncate">{w.name}</span>
+                        <span className="ui-tag num font-bold">{w.categoryCode}</span>
+                        {!w.offShift && !connected.has(w.id) && <span className="ui-tag ui-tag-warn" title="Нет подключения телефона к серверу">телефон не в сети</span>}
                       </div>
-                      <div className="text-[11.5px] truncate" style={{ color: 'var(--text-3)' }}>
+                      <div className="text-[12.5px] truncate mt-0.5" style={{ color: 'var(--text-3)' }}>
                         {w.position ?? DEFAULT_POSITION[w.categoryCode]} · {facilities.find(f => f.id === w.baseId)?.code ?? w.baseId} · {st.label}
-                        {w.currentTaskId ? ` · ${w.currentTaskId}` : ''}
+                        {w.currentTaskId ? ` · вызов ${w.currentTaskId}` : ''}
                       </div>
                     </div>
-                    <button className="ui-btn ui-btn-sm ui-btn-icon" style={{ width: 28 }} onClick={() => beginEdit(w)} title="Изменить сотрудника"><Pencil className="w-3.5 h-3.5" /></button>
-                    <button className="ui-btn ui-btn-sm ui-btn-icon" style={{ width: 28 }} disabled={!!w.currentTaskId} title={w.currentTaskId ? 'Сначала снимите с вызова' : 'Снять со смены'} onClick={() => send({ type: 'REMOVE_WORKER', workerId: w.id })}><UserMinus className="w-3.5 h-3.5" /></button>
+                    <button className="ui-btn ui-btn-sm ui-btn-icon" style={{ width: 32, height: 32, borderRadius: 8 }} onClick={() => beginEdit(w)} title="Изменить сотрудника"><Pencil className="w-3.5 h-3.5" /></button>
+                    <button className="ui-btn ui-btn-sm ui-btn-icon" style={{ width: 32, height: 32, borderRadius: 8 }} disabled={!!w.currentTaskId} title={w.currentTaskId ? 'Сначала снимите с вызова' : 'Снять со смены'} onClick={() => send({ type: 'REMOVE_WORKER', workerId: w.id })}><UserMinus className="w-3.5 h-3.5" /></button>
                   </div>
                   {editing?.id === w.id && edit && (
-                    <div className="mt-2 rounded-lg p-2 space-y-2" style={{ background: 'var(--surface-2)' }}>
-                      <div className="grid grid-cols-2 gap-2">
-                        <input className="ui-input" value={edit.name} onChange={e => setEdit({ ...edit, name: e.target.value })} aria-label="ФИО" />
-                        <input className="ui-input num" value={edit.phone} onChange={e => setEdit({ ...edit, phone: e.target.value })} aria-label="Телефон" />
+                    <div className="mt-3 rounded-xl p-3 space-y-3 border" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
+                      <div className="grid grid-cols-2 gap-3">
+                        <input className="ui-input" style={{ height: 38 }} value={edit.name} onChange={e => setEdit({ ...edit, name: e.target.value })} aria-label="ФИО" />
+                        <input className="ui-input num" style={{ height: 38 }} value={edit.phone} onChange={e => setEdit({ ...edit, phone: e.target.value })} aria-label="Телефон" />
                         <div className="ui-seg w-full">{CATEGORIES.map(c => <button key={c} type="button" data-active={edit.categoryCode === c} onClick={() => setEdit({ ...edit, categoryCode: c })} className="flex-1 num">{c}</button>)}</div>
-                        <label className="flex items-center gap-2 text-[12px]"><input type="checkbox" checked={edit.offShift} onChange={e => setEdit({ ...edit, offShift: e.target.checked })} /> не на смене</label>
+                        <label className="flex items-center gap-2 text-[13px] font-medium"><input type="checkbox" checked={edit.offShift} onChange={e => setEdit({ ...edit, offShift: e.target.checked })} /> не на смене</label>
                       </div>
                       <div className="flex gap-2">
-                        <button className="ui-btn ui-btn-sm ui-btn-primary" onClick={saveEdit}>Сохранить</button>
-                        <button className="ui-btn ui-btn-sm" onClick={() => { setEditing(null); setEdit(null); }}>Отмена</button>
+                        <button className="ui-btn ui-btn-sm ui-btn-primary" style={{ height: 34, borderRadius: 8 }} onClick={saveEdit}>Сохранить</button>
+                        <button className="ui-btn ui-btn-sm" style={{ height: 34, borderRadius: 8 }} onClick={() => { setEditing(null); setEdit(null); }}>Отмена</button>
                       </div>
                     </div>
                   )}
@@ -134,20 +136,20 @@ export const CrewTab: React.FC<CrewTabProps> = ({ workers, facilities, regulatio
         </section>
       </div>
 
-      <div className="space-y-3 min-w-0">
-        <section className="ui-card p-3">
-          <div className="flex items-center gap-2 mb-2">
-            <Settings2 className="w-4 h-4" style={{ color: 'var(--text-2)' }} />
-            <h2 className="text-[12px] font-semibold uppercase tracking-wide" style={{ color: 'var(--text-2)' }}>Численность и парк</h2>
+      <div className="space-y-6 min-w-0">
+        <section className="rounded-2xl border p-6 shadow-sm" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
+          <div className="flex items-center gap-2 mb-3 pb-2.5 border-b" style={{ borderColor: 'var(--border)' }}>
+            <Settings2 className="w-5 h-5" style={{ color: 'var(--accent)' }} />
+            <h2 className="text-[15px] font-bold text-[var(--text)] tracking-tight">Численность и автопарк</h2>
           </div>
           <div className="grid grid-cols-2 gap-2">
             {([['b1', 'B1'], ['b2', 'B2'], ['catA', 'A'], ['vehicles', 'машины']] as const).map(([k, label]) => (
-              <label key={k} className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>{label}
-                <input className="ui-input num mt-1" type="number" min={0} max={200} value={counts[k]} onChange={e => setCounts({ ...counts, [k]: Math.max(0, Math.min(200, Number(e.target.value) || 0)) })} />
+              <label key={k} className="text-[12px] font-semibold" style={{ color: 'var(--text-3)' }}>{label}
+                <input className="ui-input num mt-1" style={{ height: 36 }} type="number" min={0} max={200} value={counts[k]} onChange={e => setCounts({ ...counts, [k]: Math.max(0, Math.min(200, Number(e.target.value) || 0)) })} />
               </label>
             ))}
           </div>
-          <div className="text-[11.5px] mt-2" style={{ color: 'var(--danger)' }}>Пересборка смены снимет текущие бригады: все вызовы вернутся в очередь.</div>
+          <div className="text-[12.5px] mt-2.5" style={{ color: 'var(--danger)' }}>Пересборка смены снимет текущие бригады: все вызовы вернутся в очередь.</div>
           {!confirmConfig ? (
             <button className="ui-btn w-full mt-2" onClick={() => setConfirmConfig(true)}>Пересобрать смену</button>
           ) : (
@@ -158,66 +160,66 @@ export const CrewTab: React.FC<CrewTabProps> = ({ workers, facilities, regulatio
           )}
         </section>
 
-        <section className="ui-card p-3">
-          <div className="flex items-center gap-2 mb-2">
-            <h2 className="text-[12px] font-semibold uppercase tracking-wide flex-1" style={{ color: 'var(--text-2)' }}>Регламент</h2>
+        <section className="rounded-2xl border p-6 shadow-sm" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
+          <div className="flex items-center gap-2 mb-3 pb-2.5 border-b" style={{ borderColor: 'var(--border)' }}>
+            <h2 className="text-[15px] font-bold text-[var(--text)] tracking-tight flex-1">Регламент и нормативы</h2>
             <button className="ui-btn ui-btn-sm" onClick={() => setRegOpen(true)}><Pencil className="w-3.5 h-3.5" /> Изменить</button>
           </div>
-          <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[12px]">
-            <div>Норматив: <b className="num">{regulation.slaMinutes} мин</b></div>
-            <div>Ожидание: <b className="num">{regulation.replySec} с</b></div>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-[13.5px]">
+            <div>Норматив SLA: <b className="num text-[var(--ok)]">{regulation.slaMinutes} мин</b></div>
+            <div>Ожидание ответа: <b className="num">{regulation.replySec} с</b></div>
             <div>Порог очереди: <b className="num">{regulation.anomalyQueueMin} мин</b></div>
-            <div>Порог ответа: <b className="num">{regulation.anomalyReplySec} с</b></div>
-            <div>Застой пути: <b className="num">{regulation.anomalyRouteStallSec} с</b></div>
-            <div>GPS: <b className="num">{regulation.anomalyGpsLostSec} с</b></div>
+            <div>Порог реакции: <b className="num">{regulation.anomalyReplySec} с</b></div>
+            <div>Застой в пути: <b className="num">{regulation.anomalyRouteStallSec} с</b></div>
+            <div>Потеря GPS: <b className="num">{regulation.anomalyGpsLostSec} с</b></div>
           </div>
         </section>
 
-        <section className="ui-card p-3">
-          <div className="flex items-center gap-2 mb-2">
-            <h2 className="text-[12px] font-semibold uppercase tracking-wide flex-1" style={{ color: 'var(--text-2)' }}>Автопарки</h2>
+        <section className="rounded-2xl border p-6 shadow-sm" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
+          <div className="flex items-center gap-2 mb-3 pb-2.5 border-b" style={{ borderColor: 'var(--border)' }}>
+            <h2 className="text-[15px] font-bold text-[var(--text)] tracking-tight flex-1">Автопарки и спецтехника</h2>
             <button className="ui-btn ui-btn-sm" onClick={() => send({ type: 'SET_VEHICLE_PARK', parkings: park.map(p => ({ id: p.id, capacity: p.capacity, kinds: p.kinds })) })}>Сохранить парк</button>
           </div>
-          <div className="space-y-2 max-h-72 overflow-y-auto">
+          <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
             {park.map((p, pi) => (
-              <details key={p.id} className="rounded-lg p-2" style={{ background: 'var(--surface-2)' }}>
-                <summary className="cursor-pointer flex items-baseline gap-2 text-[12px]">
-                  <span className="truncate font-medium">{p.label}</span>
-                  <span className="num ml-auto" style={{ color: 'var(--text-3)' }}>{p.capacity} машин</span>
+              <details key={p.id} className="rounded-xl p-3 border" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
+                <summary className="cursor-pointer flex items-baseline gap-2 text-[13.5px] font-semibold text-[var(--text)]">
+                  <span className="truncate">{p.label}</span>
+                  <span className="num ml-auto font-normal" style={{ color: 'var(--text-3)' }}>{p.capacity} машин</span>
                 </summary>
-                <div className="mt-2 grid grid-cols-2 gap-2">
-                  <label className="text-[11px]" style={{ color: 'var(--text-3)' }}>служебные машины
+                <div className="mt-3 grid grid-cols-2 gap-3">
+                  <label className="text-[12px] font-medium" style={{ color: 'var(--text-3)' }}>служебные машины
                     <input className="ui-input num mt-1" type="number" min={0} max={200} value={p.capacity}
                       onChange={e => setPark(prev => prev.map((x, i) => i === pi ? { ...x, capacity: Math.max(0, Math.min(200, Number(e.target.value) || 0)) } : x))} />
                   </label>
                   {(Object.keys(VEHICLE_KIND_LABELS) as VehicleKind[]).map(k => {
                     return (
-                      <label key={k} className="text-[11px]" style={{ color: 'var(--text-3)' }}>{VEHICLE_KIND_LABELS[k]}
+                      <label key={k} className="text-[12px] font-medium" style={{ color: 'var(--text-3)' }}>{VEHICLE_KIND_LABELS[k]}
                         <input className="ui-input num mt-1" type="number" min={0} max={100} value={p.kinds[k] ?? 0}
                           onChange={e => setPark(prev => prev.map((x, i) => i === pi ? { ...x, kinds: { ...x.kinds, [k]: Math.max(0, Math.min(100, Number(e.target.value) || 0)) } } : x))} />
                       </label>
                     );
                   })}
                 </div>
-                {!hasKinds(p.kinds) && <div className="text-[11px] mt-1" style={{ color: 'var(--text-3)' }}>Все виды на нуле.</div>}
+                {!hasKinds(p.kinds) && <div className="text-[12px] mt-1.5" style={{ color: 'var(--text-3)' }}>Все виды на нуле.</div>}
               </details>
             ))}
             {gse.map(g => (
-              <div key={`total-${g.kind}`} className="flex items-baseline gap-2 text-[11.5px]">
-                <span className="truncate" style={{ color: 'var(--text-2)' }}>{VEHICLE_KIND_LABELS[g.kind]}</span>
-                <span className="num ml-auto" style={{ color: g.free === 0 ? 'var(--danger)' : 'var(--text-3)' }}>свободно {g.free} из {g.total}</span>
+              <div key={`total-${g.kind}`} className="flex items-baseline gap-2 text-[13px] pt-1">
+                <span className="truncate font-medium" style={{ color: 'var(--text-2)' }}>{VEHICLE_KIND_LABELS[g.kind]}</span>
+                <span className="num ml-auto font-semibold" style={{ color: g.free === 0 ? 'var(--danger)' : 'var(--text-3)' }}>свободно {g.free} из {g.total}</span>
               </div>
             ))}
           </div>
-          <div className="text-[11px] mt-2" style={{ color: 'var(--text-3)' }}>Меньше занятых машин поставить нельзя: рейс не отбирается. Служебные машины меняются и численностью смены.</div>
+          <div className="text-[12px] mt-3" style={{ color: 'var(--text-3)' }}>Меньше занятых машин поставить нельзя: рейс не отбирается. Служебные машины меняются и численностью смены.</div>
         </section>
 
-        <section className="ui-card p-3">
+        <section className="rounded-2xl border p-4 shadow-sm" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
           <div className="flex items-center gap-2 mb-1">
-            <RotateCcw className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
-            <span className="text-[12px] font-medium">Смена идёт</span>
+            <RotateCcw className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+            <span className="text-[13px] font-semibold text-[var(--text)]">Смена активна</span>
           </div>
-          <div className="text-[12px]" style={{ color: 'var(--text-3)' }}>{formatSimClock(simClockSec, 0)} с начала. Настройки каталога и состава не пересчитывают идущие работы молча.</div>
+          <div className="text-[13px]" style={{ color: 'var(--text-3)' }}>{formatSimClock(simClockSec, 0)} с начала. Настройки каталога и состава не пересчитывают идущие работы молча.</div>
         </section>
       </div>
 
