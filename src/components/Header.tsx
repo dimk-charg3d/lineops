@@ -20,6 +20,7 @@ import { Role, ROLE_LABEL, can, deniedReason } from '../core/roles';
 import { WEATHER_ORDER, WEATHER_PROFILES } from '../core/weather';
 import { DAY_PART_PROFILES, timeOfDay } from '../core/dayPart';
 import { SVO_STANDS } from '../constants';
+import { SVO_OSM_NAME } from '../services/svoOsmModel';
 import { QrCode } from './QrCode';
 import { Logo } from './Logo';
 import { getRegulation } from '../services/regulation';
@@ -47,6 +48,8 @@ interface HeaderProps {
   onOpenLocationBuilder: () => void;
   /** Название загруженного аэропорта: вместо «Свой полигон» */
   customAirfieldName?: string;
+  /** Открыть запасную модель Шереметьево из OpenStreetMap */
+  onOpenSvoOsm: () => void;
   onRunScenario: (scenarioId: string) => void;
   weatherMode: WeatherMode;
   onWeatherChange: (mode: WeatherMode) => void;
@@ -121,6 +124,7 @@ export const Header: React.FC<HeaderProps> = ({
   onSetAirfieldMode,
   onOpenLocationBuilder,
   customAirfieldName,
+  onOpenSvoOsm,
   onRunScenario,
   weatherMode,
   onWeatherChange,
@@ -143,6 +147,7 @@ export const Header: React.FC<HeaderProps> = ({
   onRoleChange,
   server
 }) => {
+  const svoOsmOpen = airfieldMode === 'CUSTOM' && customAirfieldName === SVO_OSM_NAME;
   const [isScenarioOpen, setIsScenarioOpen] = useState(false);
   const scenarioRef = useRef<HTMLDivElement>(null);
   const [isMoreOpen, setIsMoreOpen] = useState(false);
@@ -186,11 +191,14 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
 
       <div className="ui-seg shrink-0" role="tablist" aria-label="Аэродром">
-        <button data-active={airfieldMode === 'SVO'} onClick={() => onSetAirfieldMode('SVO')} title={`Модель перрона Шереметьево из OpenStreetMap: ${SVO_STANDS.length} стоянок, служебные дороги и тоннель`}>
+        <button data-active={airfieldMode === 'SVO'} onClick={() => onSetAirfieldMode('SVO')} title={`Перрон Шереметьево по официальной схеме АО «МАШ» № 4-02: ${SVO_STANDS.length} стоянок, служебные дороги и тоннель`}>
           <span className="hidden min-[1600px]:inline">Шереметьево</span><span className="min-[1600px]:hidden">SVO</span>
         </button>
-        <button data-active={airfieldMode === 'CUSTOM'} onClick={() => onSetAirfieldMode('CUSTOM')} title={customAirfieldName ? `${customAirfieldName}: аэропорт из OpenStreetMap` : 'Собственная схема перрона из редактора'}>
-          {customAirfieldName
+        <button data-active={svoOsmOpen} onClick={onOpenSvoOsm} title="Запасная модель перрона Шереметьево из OpenStreetMap: своя смена, отдельно от основной схемы">
+          SVO · OSM
+        </button>
+        <button data-active={airfieldMode === 'CUSTOM' && !svoOsmOpen} onClick={() => onSetAirfieldMode('CUSTOM')} title={customAirfieldName && !svoOsmOpen ? `${customAirfieldName}: аэропорт из OpenStreetMap` : 'Собственная схема перрона из редактора'}>
+          {customAirfieldName && !svoOsmOpen
             ? <span className="max-w-[140px] truncate inline-block align-bottom">{customAirfieldName}</span>
             : <><span className="hidden min-[1600px]:inline">Свой полигон</span><span className="min-[1600px]:hidden">Свой</span></>}
         </button>

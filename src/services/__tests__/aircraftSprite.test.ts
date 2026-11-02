@@ -83,18 +83,20 @@ describe('Рулёжка, посадка и взлёт', () => {
     }
   });
 
-  it('рулёжка идёт по дорогам, а не напрямик через перрон', () => {
-    const near = (p: { x: number; y: number }) => Math.min(...scene.roads.map(r => {
-      const dx = r.b.x - r.a.x, dy = r.b.y - r.a.y, t = Math.max(0, Math.min(1, ((p.x - r.a.x) * dx + (p.y - r.a.y) * dy) / (dx * dx + dy * dy || 1)));
-      return Math.hypot(r.a.x + dx * t - p.x, r.a.y + dy * t - p.y);
-    }));
+  it('рулёжка идёт по осям, а не напрямик через перрон', () => {
+    const leads = scene.stands.filter(x => x.lead && x.lead.length >= 2).map(x => x.lead!);
+    const axes = [...scene.taxiways, ...leads, ...scene.roads.map(r => [r.a, r.b])];
+    const near = (p: { x: number; y: number }) => Math.min(...axes.flatMap(l => l.slice(1).map((b, i) => {
+      const a = l[i], dx = b.x - a.x, dy = b.y - a.y, t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+      return Math.hypot(a.x + dx * t - p.x, a.y + dy * t - p.y);
+    })));
     for (const id of [G.E[2], G.F[G.F.length - 1], G.D[2], G.F[0]]) {
-      const { plan } = planFor(id);
+      const { st, park } = planFor(id);
+      const plan = buildFlightPlan({ roads: scene.roads, runways: scene.runways, taxiways: scene.taxiways, leads }, st, park.pos, park.heading);
       const total = plan.taxi.length;
       const pts = plan.taxi.pts.filter((_, i) => plan.taxi.cum[i] > LINK_MAX + 12 && plan.taxi.cum[i] < total - 40);   // без съезда с полосы и заруливания на место
-      const far = Math.max(...pts.map(near));
-      expect(far, id).toBeLessThan(16);                                // сглаживание углов уводит от оси дороги на считанные единицы
-      expect(plan.taxi.length, id).toBeGreaterThan(60);                // а не прямая от ВПП до стоянки
+      expect(Math.max(...pts.map(near)), id).toBeLessThan(16);         // сглаживание углов уводит от оси на считанные единицы
+      expect(total, id).toBeGreaterThan(60);                           // а не прямая от ВПП до стоянки
     }
   });
 

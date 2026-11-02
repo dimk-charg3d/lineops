@@ -23,8 +23,10 @@ export const SVO_MAP_METERS = {
 };
 
 
-// Шереметьево: модель из OpenStreetMap (терминалы, ВПП, стоянки, дороги, тоннель).
-// Данные создаёт scripts/svo/build.ts, подробности и допущения — в шапке svo/uuee.ts.
+// Шереметьево: модель по официальной схеме АО «МАШ» (терминалы, ВПП, стоянки, дороги, тоннель).
+// Данные создают scripts/svo/extract_official.py и build.ts, подробности и допущения — в шапке svo/uuee.ts.
+/** Версия модели: смена, сохранённая на другой модели, не восстанавливается — её координаты к этой карте не относятся */
+export const SVO_SCHEME = 'mash-4-02-2025';
 import { SVO_BUILDINGS, SVO_FACILITY_DEFS, SVO_NODE_DEFS, SVO_EDGE_DEFS, SVO_RUNWAY_MID_Y, SVO_STAND_GROUPS, SVO_BASE_POSTS, SVO_APRONS, SVO_TAXIWAYS, SVO_CONTEXT_BUILDINGS, SVO_STAND_GEOMS } from './svo/uuee';
 export { SVO_BUILDINGS, SVO_RUNWAY_MID_Y, SVO_STAND_GROUPS, SVO_BASE_POSTS, SVO_APRONS, SVO_TAXIWAYS, SVO_CONTEXT_BUILDINGS, SVO_STAND_GEOMS };
 export const SVO_FACILITIES = SVO_FACILITY_DEFS;

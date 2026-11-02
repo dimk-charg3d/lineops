@@ -199,7 +199,7 @@ export function useCanvasEngine({
       if (close) path.closePath();
     };
     scene.aprons.forEach(a => ring(apron, a, true));
-    scene.taxiways.forEach(t => ring(taxi, t, false));
+    (scene.taxiLines ?? scene.taxiways).forEach(t => ring(taxi, t, false));
     scene.context.forEach(b => ring(context, b, true));
     for (const r of scene.roads) if (r.spur) { spur.moveTo(r.a.x, r.a.y); spur.lineTo(r.b.x, r.b.y); }
     return { apron, taxi, context, spur };

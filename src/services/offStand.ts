@@ -16,7 +16,7 @@
  * Сколько ждать разрешения и с какой скоростью ехать последний отрезок — в
  * «Параметрах смены» (регламент), а не в коде.
  */
-import { SVO_APRONS, SVO_BUILDINGS, SVO_TAXIWAYS } from '../constants';
+import { SVO_APRONS, SVO_BUILDINGS, SVO_STANDS, SVO_TAXIWAYS } from '../constants';
 import { getRegulation } from './regulation';
 
 export type OffStandZone = 'RUNWAY' | 'TAXIWAY' | 'APRON' | 'FIELD';
@@ -66,6 +66,9 @@ function inPolygon(x: number, y: number, poly: { x: number; y: number }[]): bool
   return inside;
 }
 
+/** Ближе этого к центру борта — место самой стоянки, м */
+const STAND_REACH_M = 35;
+
 const taxiwayRef = (ref?: string) => (ref ? ref.replace(/^TWY/i, '') : undefined);
 
 /** Что за место у точки (x, y в процентах карты) на аэродроме Шереметьево */
@@ -77,6 +80,8 @@ export function classifySvoPoint(x: number, y: number): OffStandPlace {
     const s = segDist(px, py, b.points[0], b.points[1]);
     if (s.d <= RUNWAY_HALF_M) return { zone: 'RUNWAY', ref: b.name, label: `ВПП ${b.name}`, heading: s.heading, clearance: true };
   }
+  // На схеме среди осей есть и линии заруливания: у самой стоянки это не рулёжка, а её место
+  const onStand = SVO_STANDS.some(s => Math.hypot(s.x * MX - px, s.y * MY - py) <= STAND_REACH_M);
   let best: { d: number; heading: number; ref?: string } | null = null;
   for (const t of SVO_TAXIWAYS) {
     for (let i = 1; i < t.points.length; i++) {
@@ -84,7 +89,7 @@ export function classifySvoPoint(x: number, y: number): OffStandPlace {
       if (!best || s.d < best.d) best = { d: s.d, heading: s.heading, ref: taxiwayRef(t.ref) };
     }
   }
-  if (best && best.d <= TAXIWAY_HALF_M) {
+  if (best && best.d <= TAXIWAY_HALF_M && !onStand) {
     return { zone: 'TAXIWAY', ref: best.ref, label: best.ref ? `РД ${best.ref}` : 'Рулёжка', heading: best.heading, clearance: true };
   }
   const heading = best?.heading ?? 0;

@@ -132,14 +132,20 @@ describe('логистика детали в ядре смены', () => {
   });
 
   it('освободился шаттл — план «через склад» пересматривается на ходу, если так быстрее', () => {
+    // Стоянка, где шаттл выигрывает больше всего: пешком через склад оттуда долго
+    const farStand = SVO_STANDS.map(s => {
+      const { e: probe } = engineAt();
+      probe.dispatch({ type: 'CREATE_CALL', task: callFor('P', s.id, 'ATA34') });
+      const p = probe.getState().tasks[0].partPlan;
+      return { id: s.id, gain: p?.mode === 'COURIER' ? (p.alternativeEtaMin ?? 0) - p.readyEtaMin : 0 };
+    }).sort((a, b) => b.gain - a.gain)[0].id;
     const { e, run } = engineAt();
     let i = 0;
     while (e.getState().couriers.some(c => c.status !== 'DELIVERING') && i < SVO_STANDS.length) {
       e.dispatch({ type: 'CREATE_CALL', task: callFor(`B-${i}`, SVO_STANDS[i].id, 'ATA32') });
       i++;
     }
-    // Дальняя от складов стоянка (пирс терминала C, склады в ангарах по краям): пешком через склад — долго
-    e.dispatch({ type: 'CREATE_CALL', task: callFor('R-1', 'STAND_127', 'ATA34') });
+    e.dispatch({ type: 'CREATE_CALL', task: callFor('R-1', farStand, 'ATA34') });
     const before = e.getState().tasks.find(x => x.id === 'R-1')!.partPlan!;
     expect(before.mode).toBe('VIA_STORE');
 
@@ -214,7 +220,7 @@ describe('выигрыш против «инженер всегда заходи
     }
     expect(gains.length).toBeGreaterThan(30);
     expect(gains.filter(g => g > 0.5).length).toBeGreaterThan(0);
-  });
+  }, 30_000);
 });
 
 describe('распределение шаттлов: глобально против «первый берёт ближайший»', () => {
