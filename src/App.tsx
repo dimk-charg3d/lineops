@@ -61,6 +61,9 @@ import {
 } from './components';
 import type { PanelTab } from './components';
 import { buildCallTask } from './services/callFactory';
+import { slaRisks } from './services/slaRisk';
+import { SlaRiskBanner } from './components/SlaRiskBanner';
+import { getRegulation } from './services/regulation';
 import { VoiceAction, VoiceContextCall, findStand, standMatches, suggestStands, resolveSpokenAirport } from './services/voiceCommandParser';
 import { importAirport, OsmImportError } from './services/osmImport';
 import { loadAirportIndex, searchAirports } from './services/airportCatalog';
@@ -331,6 +334,8 @@ export function App() {
   }, [activeStands, selectedStandId]);
 
   // Приложение инженера (#/engineer) в соседней вкладке: снимок наружу, ответы внутрь
+  const risks = useMemo(() => slaRisks(tasks, workers, simClockSec, getRegulation().slaWarnMin), [tasks, workers, simClockSec]);
+
   const bridge = useEngineerBridge({ workers, tasks, notifications: crewNotifications, simClockSec, shiftStartHour, airfieldMode, onRespond: respondToNotification, onWithdraw: withdrawFromCall,
     onSetPriority: (taskId, priority, workerId) => setTaskPriority(taskId, priority, 'ENGINEER', workerId) });
 
@@ -883,6 +888,7 @@ export function App() {
       />
 
       <main className="flex-1 w-full relative overflow-hidden">
+        <SlaRiskBanner risks={risks} onSelect={standId => { setSelectedStandId(standId); setPanelTab('CALLS'); }} />
         {remoteShift.lostAt !== null && (
           <div className="ui-panel absolute top-3 left-1/2 -translate-x-1/2 z-30 px-4 py-2 text-[13px] font-medium max-w-[640px] text-center" role="alert" style={{ borderColor: 'var(--danger)' }}>
             <span style={{ color: 'var(--danger)' }}>Нет связи с сервером.</span> Смена идёт там, на экране — данные на <span className="num">{new Date(remoteShift.lostAt).toLocaleTimeString('ru-RU', { hour12: false })}</span>. Команды не отправляются, переподключаемся…
