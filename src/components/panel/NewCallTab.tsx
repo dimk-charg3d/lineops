@@ -1,6 +1,6 @@
 /** Вкладка «Новый вызов»: стоянка, неисправность из каталога, предложение системы и объяснение отбора */
 import React from 'react';
-import { Stand } from '../../types';
+import { CategoryCode, REQUEST_SOURCE_LABEL, Stand } from '../../types';
 import { getFaultsBySystem, FAULT_CATALOG, FAULT_SYSTEMS } from '../../constants';
 import { formatSimClock } from '../../utils/time';
 import { can, deniedReason } from '../../core/roles';
@@ -16,6 +16,15 @@ import type { PanelModel } from './model';
 const AIRCRAFT_LIST = [...AIRCRAFT_TYPES_BY_GROUP.NARROW, ...AIRCRAFT_TYPES_BY_GROUP.REGIONAL, ...AIRCRAFT_TYPES_BY_GROUP.WIDE];
 
 export function renderNewCall(m: PanelModel) {
+  // Вызов со своим описанием, в том числе по сообщению извне
+  const launchFree = (freeText: { name: string; ata: string; categoryCode: CategoryCode }) => {
+    const task = m.currentStand && buildCallTask({ id: `T-${Date.now().toString(36)}`, stand: m.currentStand, aircraftType: m.draftAircraft, tailNumber: m.draftTailInput.length >= 2 ? m.draftTailInput : m.draftTailDefault, freeText });
+    if (!task) return;
+    if (m.activeRequest) { task.requestId = m.activeRequest.id; m.setActiveRequest(null); }
+    m.onLaunchTask(task);
+    m.setFaultQuery('');
+    m.onTabChange('CALLS');
+  };
   const { role, candidates, recommendedId, pick, setPick, picked, pickReady, standOpenCall, draftAircraft, draftTailInput, draftTailDefault, setDraftAircraft, setDraftTail, onSelectStand, stands, tasks, systemId, setSystemId, faultQuery, setFaultQuery, standsOpen, setStandsOpen, standQuery, setStandQuery, setNeedPartChoice, aog, setAog, explainOpen, setExplainOpen, currentStand, selectedFault, searchResults, defaultPartName, needPart, partName, active, preview, previewCrew, previewEta, previewWithinSla, explanation } = m;
   return (
     <div className="space-y-4">
@@ -95,6 +104,15 @@ export function renderNewCall(m: PanelModel) {
       </section>
 
       <section>
+        {m.activeRequest && (
+          <div role="status" className="rounded-lg p-2.5 mb-2 space-y-2" style={{ border: '1px solid var(--danger)', background: 'color-mix(in srgb, var(--danger) 12%, transparent)' }}>
+            <div className="text-[12.5px] font-semibold" style={{ color: 'var(--danger)' }}>По сообщению извне: {REQUEST_SOURCE_LABEL[m.activeRequest.source]}</div>
+            <div className="text-[13.5px]">{m.activeRequest.text}</div>
+            {m.requestSuggestions.map(f => renderFaultRow(m, f))}
+            {!selectedFault && <FreeTextCall text={m.activeRequest.text} onAddType={m.onAddFaultType} onCreate={launchFree} />}
+            <button className="ui-btn w-full" onClick={() => { m.setActiveRequest(null); m.onTabChange('CALLS'); }}>Вернуться к сообщению</button>
+          </div>
+        )}
         <div className="ui-label mb-1.5">2. Неисправность (каталог ОТО · {FAULT_CATALOG.length})</div>
         <input
           className="ui-input w-full mb-1.5"
@@ -110,8 +128,7 @@ export function renderNewCall(m: PanelModel) {
                 text={faultQuery.trim()}
                 onAddType={m.onAddFaultType}
                 onCreate={freeText => {
-                  const task = buildCallTask({ id: `T-${Date.now().toString(36)}`, stand: m.currentStand!, aircraftType: m.draftAircraft, tailNumber: m.draftTailInput.length >= 2 ? m.draftTailInput : m.draftTailDefault, freeText });
-                  if (task) { m.onLaunchTask(task); setFaultQuery(''); m.onTabChange('CALLS'); }
+                  launchFree(freeText);
                 }}
               />
             )}

@@ -22,8 +22,6 @@ export type EngineCommand =
   /** Новый тип неисправности: дальше ищется в каталоге этой смены */
   | { type: 'ADD_FAULT_TYPE'; name: string; ata: string; category: CategoryCode }
   | { type: 'SUBMIT_REQUEST'; request: Omit<DefectRequest, 'status' | 'reportedAtSimSec'> }
-  /** Диспетчер разобрал заявку и создал по ней вызов */
-  | { type: 'ACCEPT_REQUEST'; requestId: string; task: OtoTask }
   | { type: 'REJECT_REQUEST'; requestId: string; reason: string }
   /** reason — почему отменяют: видят инженер на телефоне, журнал ТО и диаграмма Ганта */
   | { type: 'CANCEL_CALL'; taskId: string; reason?: string }

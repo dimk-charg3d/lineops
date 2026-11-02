@@ -274,7 +274,6 @@ export class ShiftEngine {
       case 'GPS_FIX': return this.gpsFix(cmd);
       case 'ADD_FAULT_TYPE': return this.addFaultType(cmd.name, cmd.ata, cmd.category);
       case 'SUBMIT_REQUEST': return this.submitRequest(cmd.request);
-      case 'ACCEPT_REQUEST': return this.acceptRequest(cmd.requestId, cmd.task);
       case 'REJECT_REQUEST': return this.rejectRequest(cmd.requestId, cmd.reason);
       case 'CANCEL_CALL': return this.cancelTask(cmd.taskId, cmd.reason);
       case 'PROMOTE_AOG': return this.setTaskPriority(cmd.taskId, 'AOG', 'DISPATCHER');
@@ -1353,15 +1352,13 @@ export class ShiftEngine {
     return known;
   }
 
-  private acceptRequest(requestId: string, task: OtoTask) {
-    if (this.decideRequest(requestId, { status: 'ACCEPTED', taskId: task.id })) this.submitTask({ ...task, requestId });
-  }
-
   private rejectRequest(requestId: string, reason: string) {
     if (this.decideRequest(requestId, { status: 'REJECTED', rejectReason: reason })) this.touch();
   }
 
   private submitTask(newTask: OtoTask) {
+    // Вызов по заявке создаётся один раз: разобранную заявку повторно не принять
+    if (newTask.requestId && !this.decideRequest(newTask.requestId, { status: 'ACCEPTED', taskId: newTask.id })) return;
     // Новый вызов снимает паузу — иначе уведомление не будет подтверждено и бригада не тронется
     this.isPaused = false;
     const queued: OtoTask = {

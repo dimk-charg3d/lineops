@@ -233,7 +233,6 @@ export function App() {
     showNotification,
     submitTask,
     requests,
-    acceptRequest,
     addFaultType,
     rejectRequest,
     cancelTask,
@@ -1031,7 +1030,6 @@ export function App() {
           onLaunchTask={submitTask}
           requests={requests}
           reportRoom={serverAuth.session?.room}
-          onAcceptRequest={acceptRequest}
           onAddFaultType={addFaultType}
           onRejectRequest={rejectRequest}
           onTriggerSlaAlert={setPendingSlaTask}
