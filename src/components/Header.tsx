@@ -26,7 +26,7 @@ import { Logo } from './Logo';
 import { getRegulation } from '../services/regulation';
 import { botLink, leadStart, TELEGRAM_BOT } from '../utils/telegram';
 import {
-  Sun, Moon, Pause, Play, Presentation, Users, Clock, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, ShieldCheck, GanttChart, CloudSun, Menu, Check, Send, Power, Plane, NotebookText, Archive, History, Flame, Link2 } from 'lucide-react';
+  Sun, Moon, Pause, Play, Presentation, Users, Clock, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, ShieldCheck, GanttChart, CloudSun, Menu, Check, Send, Power, Plane, NotebookText, Archive, History, Flame, Link2, LayoutDashboard } from 'lucide-react';
 
 interface HeaderProps {
   tasks: OtoTask[];
@@ -505,6 +505,13 @@ export const Header: React.FC<HeaderProps> = ({
               )}
 
               <div className="my-1.5 h-px" style={{ background: 'var(--border)' }} />
+              {role === 'SHIFT_LEAD' && (
+                <a className={menuItem} href="#/shift-lead" target="_blank" rel="noopener" title="Отдельный полноэкранный пульт: мониторинг, разбор решений, каталог и смена">
+                  <LayoutDashboard className="w-4 h-4" />
+                  <span className="flex-1">Кабинет начальника смены</span>
+                  <span className="ui-tag">отдельно</span>
+                </a>
+              )}
               <div className="ui-label px-2.5 pt-1 pb-1">
                 {server?.user && !server.openStand ? 'Роль задаёт сервер по учётной записи' : 'Кто работает за этим местом'}
               </div>
