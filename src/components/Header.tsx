@@ -194,11 +194,8 @@ export const Header: React.FC<HeaderProps> = ({
         <button data-active={airfieldMode === 'SVO'} onClick={() => onSetAirfieldMode('SVO')} title={`Перрон Шереметьево по официальной схеме АО «МАШ» № 4-02: ${SVO_STANDS.length} стоянок, служебные дороги и тоннель`}>
           <span className="hidden min-[1600px]:inline">Шереметьево</span><span className="min-[1600px]:hidden">SVO</span>
         </button>
-        <button data-active={svoOsmOpen} onClick={onOpenSvoOsm} title="Запасная модель перрона Шереметьево из OpenStreetMap: своя смена, отдельно от основной схемы">
-          SVO · OSM
-        </button>
-        <button data-active={airfieldMode === 'CUSTOM' && !svoOsmOpen} onClick={() => onSetAirfieldMode('CUSTOM')} title={customAirfieldName && !svoOsmOpen ? `${customAirfieldName}: аэропорт из OpenStreetMap` : 'Собственная схема перрона из редактора'}>
-          {customAirfieldName && !svoOsmOpen
+        <button data-active={airfieldMode === 'CUSTOM'} onClick={() => onSetAirfieldMode('CUSTOM')} title={customAirfieldName ? `${customAirfieldName}: аэропорт из OpenStreetMap` : 'Собственная схема перрона из редактора'}>
+          {customAirfieldName
             ? <span className="max-w-[140px] truncate inline-block align-bottom">{customAirfieldName}</span>
             : <><span className="hidden min-[1600px]:inline">Свой полигон</span><span className="min-[1600px]:hidden">Свой</span></>}
         </button>
@@ -324,16 +321,6 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* 5. Телефон инженера, вход на сервер и всё остальное — в меню */}
       <div className="flex items-center gap-2 shrink-0">
-        {role === 'DISPATCHER' && server?.room && (
-          <button
-            className="ui-btn ui-btn-sm"
-            onClick={() => onRoleChange('SHIFT_LEAD')}
-            title="Тот же аккаунт и та же смена — открыть кабинет начальника смены"
-          >
-            <LayoutDashboard className="w-3.5 h-3.5" />
-            <span className="hidden min-[1500px]:inline">Кабинет</span>
-          </button>
-        )}
         {server && (
           server.user ? (
             <button
@@ -515,13 +502,22 @@ export const Header: React.FC<HeaderProps> = ({
               )}
 
               <div className="my-1.5 h-px" style={{ background: 'var(--border)' }} />
-              {role === 'SHIFT_LEAD' && (
-                <a className={menuItem} href="#/shift-lead" target="_blank" rel="noopener" title="Отдельный полноэкранный пульт: мониторинг, разбор решений, каталог и смена">
-                  <LayoutDashboard className="w-4 h-4" />
-                  <span className="flex-1">Кабинет начальника смены</span>
-                  <span className="ui-tag">отдельно</span>
-                </a>
-              )}
+              <button
+                className={menuItem}
+                onClick={() => {
+                  setIsMoreOpen(false);
+                  if (server?.room && role !== 'SHIFT_LEAD') {
+                    onRoleChange('SHIFT_LEAD');
+                  } else {
+                    window.open('#/shift-lead', '_blank');
+                  }
+                }}
+                title="Отдельный пульт начальника смены: оперативный мониторинг, аналитические графики, каталог и смена"
+              >
+                <LayoutDashboard className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+                <span className="flex-1 font-medium">Кабинет начальника смены</span>
+                <span className="ui-tag">{role === 'SHIFT_LEAD' ? 'открыть' : 'войти'}</span>
+              </button>
               <div className="ui-label px-2.5 pt-1 pb-1">
                 Кем работаю в этой смене
               </div>
