@@ -61,6 +61,7 @@ import {
 } from './components';
 import type { PanelTab } from './components';
 import { buildCallTask } from './services/callFactory';
+import { takeMapFocus } from './shiftLead/focus';
 import { slaRisks } from './services/slaRisk';
 import { SlaRiskBanner } from './components/SlaRiskBanner';
 import { IntegrationModal } from './components/IntegrationModal';
@@ -335,6 +336,21 @@ export function App() {
       setSelectedStandId(activeStands[0].id);
     }
   }, [activeStands, selectedStandId]);
+
+  // Переход из кабинета начальника: подсветить вызов или сотрудника на карте
+  useEffect(() => {
+    const focus = takeMapFocus();
+    if (!focus) return;
+    if (focus.standId && activeStands.some(s => s.id === focus.standId)) {
+      setSelectedStandId(focus.standId);
+      setPanelTab('CALLS');
+    }
+    if (focus.workerId) {
+      const w = workers.find(x => x.id === focus.workerId);
+      if (w) setEditingWorker(w);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workers.length, activeStands.length]);
 
   // Приложение инженера (#/engineer) в соседней вкладке: снимок наружу, ответы внутрь
   const risks = useMemo(() => slaRisks(tasks, workers, simClockSec, getRegulation().slaWarnMin), [tasks, workers, simClockSec]);
