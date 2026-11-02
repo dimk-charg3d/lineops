@@ -116,7 +116,7 @@ export function renderNewCall(m: PanelModel) {
               />
             )}
             {searchResults.length === 0 && (
-              <div className="text-[12px] p-2" style={{ color: 'var(--text-3)' }}>Ничего не найдено — выберите «Другое» в разделе «Внеплановые осмотры и прочее».</div>
+              <div className="text-[12px] p-2" style={{ color: 'var(--text-3)' }}>В каталоге не найдено. Можно создать вызов с этим описанием или выбрать «Другое» в разделе «Внеплановые осмотры и прочее».</div>
             )}
             {searchResults.map(f => renderFaultRow(m, f))}
           </div>
