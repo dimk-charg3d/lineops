@@ -15,7 +15,7 @@
  */
 import type { AirportConnection, AirportElement } from '../types';
 import type { AirfieldDecor } from './airportBuilder';
-import { SVO_APRONS, SVO_BUILDINGS, SVO_CONTEXT_BUILDINGS, SVO_EDGES, SVO_FACILITIES, SVO_NODES, SVO_STAND_GEOMS, SVO_TAXIWAYS } from '../constants';
+import { SVO_APRONS, SVO_BUILDINGS, SVO_CONTEXT_BUILDINGS, SVO_EDGES, SVO_FACILITIES, SVO_NODES, SVO_STAND_GEOMS, SVO_TAXIWAYS, SVO_MAP_LABELS, SVO_STAND_ZONES } from '../constants';
 
 export const FIELD_W = 1000;
 export const FIELD_H = 700;
@@ -99,6 +99,8 @@ export interface MapScene {
   taxiways: Pt[][];
   /** Что рисовать на карте, если не все оси: сеть для маршрутов полнее, чем нужно глазу */
   taxiLines?: Pt[][];
+  /** Официальная схема: зоны стоянок и подписи с чертежа, цвета как на нём */
+  scheme?: { zones: Pt[][]; labels: { text: string; x: number; y: number; kind: 'taxi' | 'place' | 'terminal' }[] };
   context: Pt[][];
   /** Стоянки нарисованы разметкой в масштабе, номера и борта — по приближению */
   marked: boolean;
@@ -202,7 +204,7 @@ export function buildSvoScene(): MapScene {
 
   const facilities: SceneFacility[] = SVO_FACILITIES.map(f => {
     const p = toLogical(f);
-    if (f.type === 'PARKING') return { id: f.id, kind: 'PARKING', code: f.code, name: f.name, ...p, w: 60, h: 26 };
+    if (f.type === 'PARKING') return { id: f.id, kind: 'PARKING', code: f.code, name: f.name, ...p, w: 26, h: 14 };
     return { id: f.id, kind: f.type === 'HANGAR' ? 'HANGAR' : 'DUTY', code: f.code, name: f.name, ...p, w: codeBoxW(f.code), h: 26 };
   });
 
@@ -217,7 +219,9 @@ export function buildSvoScene(): MapScene {
     // Подписи у терминалов; ангары, мелкие здания и дополнительные контуры терминала — без подписи
     const isTerminal = b.id.startsWith('TERM_') && !!b.name;
     const labelAt = isTerminal ? { x: points.reduce((sum, q) => sum + q.x, 0) / points.length, y: points.reduce((sum, q) => sum + q.y, 0) / points.length } : null;
-    terminals.push({ id: b.id, name: b.name, points, labelAt });
+    // Подпись терминала начинаем искать там же, где она на схеме: на его кровле
+    const onScheme = SVO_MAP_LABELS.find(l => l.kind === 'terminal' && l.text === b.name);
+    terminals.push({ id: b.id, name: b.name, points, labelAt: labelAt && onScheme ? toLogical(onScheme) : labelAt });
   }
 
   const pos = new Map<string, Pt>();
@@ -243,6 +247,7 @@ export function buildSvoScene(): MapScene {
     aprons: SVO_APRONS.map(a => a.map(toLogical)),
     taxiways: SVO_TAXIWAYS.map(t => t.points.map(toLogical)),
     taxiLines: SVO_TAXIWAYS.filter(t => !t.hidden).map(t => t.points.map(toLogical)),
+    scheme: { zones: SVO_STAND_ZONES.map(z => z.map(toLogical)), labels: SVO_MAP_LABELS.filter(l => l.kind !== 'terminal').map(l => ({ ...l, ...toLogical(l) })) },
     context: SVO_CONTEXT_BUILDINGS.map(b => b.map(toLogical)),
     marked: true
   };

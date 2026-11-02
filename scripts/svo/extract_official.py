@@ -25,7 +25,7 @@ from collections import defaultdict
 
 import pymupdf
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
-from shapely.ops import linemerge, unary_union
+from shapely.ops import linemerge, polygonize, unary_union
 
 K = 200 / 64.45
 PDF = sys.argv[1]
@@ -262,34 +262,12 @@ for s_ in stands.values():
         s_['lead'] = [(s_['stop'][0] + dx / l0 * 70, s_['stop'][1] + dy / l0 * 70), s_['stop']]
 print('стоянок на чертеже', len(stands), 'без метки:', sorted(set(missed)), 'курс от соседа:', sorted(set(no_line)))
 
-# Варианты одного места. «145» и «146» — узкие борта, «145А» — широкий на их месте (MARS).
-# Чертёж перечисляет все варианты; на карте у места один вариант: простые номера, а на каждой третьей
-# такой группе — широкий: выбор расстановки на смену, а не свойство схемы.
+# Варианты одного места. «145» и «146» — узкие борта, «145А» — широкий на их месте (MARS): занять можно что-то одно.
+# На карту идут все простые номера схемы; буквенный — если не ложится на уже взятое (места только с буквой: 105А, 10W, 44С).
 base_num = lambda r: int(re.match(r'\d+', r)[0])
-plain = {r for r in stands if re.fullmatch(r'\d+', r)}
-letter_a = sorted((r for r in stands if re.fullmatch(r'\d+A', r)), key=base_num)
-chosen = set(plain)
-replaced = set()  # номера, уступившие место широкому варианту: их мелкие варианты на карту уже не идут
-mars_i = 0
-for r in letter_a:
-    s = stands[r]
-    rivals = [p for p in chosen if math.dist(stands[p]['stop'], s['stop']) < 45]
-    if not rivals:
-        if all(math.dist(stands[q]['stop'], s['stop']) >= 30 for q in chosen):
-            chosen.add(r)  # место только с буквой (105А): других вариантов на карте нет
-        continue
-    if mars_i % 3 == 0:
-        chosen -= set(rivals)
-        chosen.add(r)
-        replaced |= {base_num(p) for p in rivals}
-    mars_i += 1
-# места только с буквами (10W/10E): первый из пары, чтобы борта не легли друг на друга
-for r in sorted(stands, key=lambda r: (base_num(r), r)):
-    if r in chosen or re.fullmatch(r'\d+A', r) or base_num(r) in replaced:
-        continue
-    if base_num(r) in {base_num(q) for q in chosen}:
-        continue
-    if all(math.dist(stands[q]['stop'], stands[r]['stop']) >= 30 for q in chosen):
+chosen = {r for r in stands if re.fullmatch(r'\d+', r)}
+for r in sorted((r for r in stands if r not in chosen), key=lambda r: (base_num(r), r)):
+    if all(math.dist(stands[q]['stop'], stands[r]['stop']) >= 38 for q in chosen):
         chosen.add(r)
 print('на карту', len(chosen), 'из', len(stands))
 
@@ -610,6 +588,7 @@ def taxi_components():
     return sorted(out.values(), key=lambda c: -sum(LineString(taxi[i]).length for i in c))
 
 
+drawn_taxi = unary_union([LineString(t) for t in taxi])  # только то, что есть на чертеже
 for _ in range(12):
     parts = taxi_components()
     if len(parts) == 1:
@@ -687,6 +666,46 @@ tunnel = [k * osm_m(g) + c0 for g in tw['geometry']]
 tunnel = [(z.real, z.imag) for z in tunnel]
 print('тоннель', [round(v) for v in tunnel[0] + tunnel[-1]], 'длина', round(sum(math.dist(tunnel[i - 1], tunnel[i]) for i in range(1, len(tunnel)))))
 
+# ── площадки автотранспорта: тип 6 в таблице схемы, у оператора «г» — все операторы ─────────────────────────
+marks_txt = [t for t in texts if t['color'] == '009595']
+letters = [t for t in marks_txt if re.fullmatch(r'[а-я]', t['t'])]
+sites = []
+for t in marks_txt:
+    if t['t'] == '6' and letters:
+        l0 = min(letters, key=lambda q: math.dist((q['x'], q['y']), (t['x'], t['y'])))
+        if l0['t'] == 'г' and math.dist((l0['x'], l0['y']), (t['x'], t['y'])) < 16 and in_frame((t['x'], t['y'])):
+            sites.append((t['x'], t['y']))
+rw_mid = sum(r['a'][1] for r in RWY) / len(RWY)
+stops = [stands[r]['stop'] for r in chosen]
+parking = {}
+for side, here in (('N', lambda p: p[1] < rw_mid), ('S', lambda p: p[1] > rw_mid)):
+    # все настоящие площадки у стоянок своей стороны: какую взять, решает сборка, когда известны базы
+    cand = [p for p in sites if here(p) and min(math.dist(p, q) for q in stops) < 200 and all(b.distance(Point(p)) > 12 for b in bld)]
+    parking[side] = cand
+print('площадки автотранспорта', len(sites), {k: len(p) for k, p in parking.items()})
+
+# ── зоны стоянок: красные контуры слоя «Маркировка МС ВС» ───────────────────
+zone_lines = [LineString(s_) for d in layer('Маркировка МС ВС') for s_ in strokes(d) if math.dist(*s_) > 0.05]
+zones = [z.simplify(0.8) for z in polygonize(unary_union(zone_lines)) if 500 < z.area < 30000 and in_frame(z.centroid.coords[0])]
+print('зон стоянок', len(zones))
+
+# ── подписи со схемы: рулёжки и опорные объекты ─────────────────────────────
+labels, seen_labels = [], set()
+for t in texts:
+    if not in_frame((t['x'], t['y'])) or t['size'] < 3:
+        continue
+    kind = None
+    if t['color'] in ('ff0000', 'ffff00') and re.fullmatch(r'(РД-\S+|МРД-\S+|[A-Z]\d{0,2})', t['t']):
+        kind = 'taxi'
+    elif re.fullmatch(r'(КПП-\S+|САСС-\d+|Ангар(\s*№\s*\d+)?|АНГАР(-\d+)?|Станция МТП|Паркинг|Грузовой|NW Technic)', t['t']):
+        kind = 'place'
+    key = (t['t'], round(t['x'] / 150), round(t['y'] / 150))
+    if kind and key not in seen_labels:
+        seen_labels.add(key)
+        labels.append({'text': t['t'], 'x': t['x'], 'y': t['y'], 'kind': kind})
+labels += [{'text': f'Терминал {l}', 'x': p[0], 'y': p[1], 'kind': 'terminal'} for l, p in term_pos.items()]
+print('подписей', len(labels))
+
 # ── снимок в виде ответа Overpass ───────────────────────────────────────────
 el = []
 nid = [1000]
@@ -704,8 +723,13 @@ def way(tags, pts):
 closed = lambda pg: list(pg.exterior.coords)
 for r in RWY:
     way({'aeroway': 'runway', 'ref': r['ref'], 'width': str(r['width'])}, [r['a'], r['b']])
+def stitched(t):
+    # Соединение из сшивки: длинный участок, которого нет на чертеже. Для маршрутов нужен, на карте не рисуется
+    return any(math.dist(a, b) > 8 and drawn_taxi.distance(Point((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)) > 1.5 for a, b in zip(t, t[1:]))
+
+
 for i, t in enumerate(taxi):
-    way({'aeroway': 'taxiway', **({'ref': taxi_ref[i]} if i in taxi_ref else {})}, t)
+    way({'aeroway': 'taxiway', **({'ref': taxi_ref[i]} if i in taxi_ref else {}), **({'stitched': 'yes'} if stitched(t) else {})}, t)
 for a in aprons:
     way({'aeroway': 'apron'}, a + [a[0]])
 for l, rs in term_rings.items():
@@ -722,9 +746,11 @@ for ref in sorted(chosen, key=lambda r: (base_num(r), r)):
 for c in chains:
     way({'highway': 'service'}, c)
 way({'highway': 'service', 'tunnel': 'yes'}, tunnel)
+for z in zones:
+    way({'stand_zone': 'yes'}, closed(z))
 
 with open(OUT, 'w', encoding='utf8') as f:
-    json.dump({'source': 'Схема расстановки и организации движения ВС, АО «МАШ», № 4-02 от 14.01.2025', 'geo': {'k': [k.real, k.imag], 'c': [c0.real, c0.imag]}, 'elements': el}, f, ensure_ascii=False)
+    json.dump({'source': 'Схема расстановки и организации движения ВС, АО «МАШ», № 4-02 от 14.01.2025', 'geo': {'k': [k.real, k.imag], 'c': [c0.real, c0.imag]}, 'parking': parking, 'labels': labels, 'elements': el}, f, ensure_ascii=False)
 print('записан', OUT, 'элементов', len(el))
 
 # ── превью ──────────────────────────────────────────────────────────────────
