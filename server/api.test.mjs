@@ -653,6 +653,24 @@ describe('выход и отзыв токена', () => {
 });
 
 
+describe('действия из очереди телефона', () => {
+  it('повтор с тем же номером не выполняется второй раз и получает тот же ответ', async () => {
+    const { ShiftHost } = await import('./host.mjs');
+    const host = new ShiftHost({ store: openStore(), createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s) });
+    const acks = [];
+    const desk = { role: 'DISPATCHER', login: 'd', send: m => { if (m.t === 'ack') acks.push(m); } };
+    const taskId = 'T-Q';
+    const standId = host.requestForm().stands[0].id;
+    const cmd = { type: 'CREATE_CALL', task: { id: taskId, standId, standLabel: 's', aircraftType: 'Airbus A320-200', priority: 'URGENT', categoryCode: 'B1', categoryLabel: 'ATA 29', defectLabel: 'x', requiredCrew: [{ categoryCode: 'B1', count: 1 }], crew: [], status: 'QUEUED', arrivedCount: 0, maxEtaMinutes: 0, withinSla: true, slaLimitMinutes: 15, createdAt: '', elapsedWorkSec: 0, targetWorkSec: 40, part: null } };
+    host.onMessage(desk, { t: 'cmd', id: 1, cid: 'c1', cmd });
+    host.onMessage(desk, { t: 'cmd', id: 2, cid: 'c1', cmd });
+    expect(acks.map(a => [a.cid, a.ok])).toEqual([['c1', true], ['c1', true]]);
+    // Без номера та же команда была бы отклонена как дубль: значит, повтор не дошёл до ядра
+    host.onMessage(desk, { t: 'cmd', id: 3, cmd });
+    expect(acks[2]).toMatchObject({ ok: false, error: 'duplicate_task' });
+  });
+});
+
 describe('заявка извне: пилот сообщает, диспетчер разбирает', () => {
   let app;
   afterEach(async () => { await app?.close(); app = null; resetWeatherOverrides(); });
