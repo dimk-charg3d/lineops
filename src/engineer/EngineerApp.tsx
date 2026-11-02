@@ -26,6 +26,7 @@ import { AogAlarm, AogRaisedBanner, aogNoticeKey, isAogAlarm, isAogRaisedNotice,
 import { CategoryCode, CrewNotification, TaskPriority } from '../types';
 import { useEngineerScene } from '../hooks/useEngineerScene';
 import { formatSimClock } from '../utils/time';
+import { CommandQueue, QueuedCommand, withPendingAnswers } from '../services/commandQueue';
 import { LogoMark } from '../components/Logo';
 import { NetSettings } from '../components/NetSettings';
 import { Settings } from 'lucide-react';
@@ -34,6 +35,7 @@ import { cancelNotificationText, isNativeApp, nativeCall, nativeNotice, nativeSh
 const STORAGE_KEY = 'lineops.engineer.workerId';
 
 const ROOM_KEY = 'lineops.engineer.room';
+const SNAPSHOT_KEY = 'lineops.engineer.snapshot';
 const PIN_KEY = 'lineops.engineer.pin';
 
 /** Код смены на сервере: из ссылки (?room=K7Q2) или запомненный */
@@ -86,7 +88,18 @@ const Shell: React.FC<{ title: string; statusText: string; statusOk: boolean; cl
 
 const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   const [session, setSession] = useState<Session | null>(initial);
-  const [snapshot, setSnapshot] = useState<BridgeSnapshot | null>(null);
+  // Последний снимок хранится на телефоне: перезапуск без связи не оставляет инженера без вызова и маршрута
+  const [snapshot, setSnapshot] = useState<BridgeSnapshot | null>(() => {
+    if (!initial) return null;
+    try { return JSON.parse(localStorage.getItem(`${SNAPSHOT_KEY}.${initial.room}.${initial.workerId}`) ?? 'null'); } catch { return null; }
+  });
+  useEffect(() => {
+    if (!snapshot || !session) return;
+    const t = window.setTimeout(() => {
+      try { localStorage.setItem(`${SNAPSHOT_KEY}.${session.room}.${session.workerId}`, JSON.stringify(snapshot)); } catch { /* хранилище недоступно или полно */ }
+    }, 3000);
+    return () => window.clearTimeout(t);
+  }, [snapshot, session]);
   syncClock(snapshot);
   const [lastMsgAt, setLastMsgAt] = useState(0);
   const [hostOnline, setHostOnline] = useState(true);
@@ -94,6 +107,17 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   const [now, setNow] = useState(() => Date.now());
   const [notice, setNotice] = useState<string | null>(null);
   const linkRef = useRef<ServerLink | null>(null);
+  // Ответы инженера сначала сохраняются на телефоне: связь на перроне пропадает
+  const queue = useMemo(() => {
+    let storage: Storage | null = null;
+    try { storage = localStorage; } catch { /* без хранилища очередь живёт до закрытия вкладки */ }
+    return new CommandQueue(`lineops.outbox.${session?.room ?? ''}.${session?.workerId ?? ''}`, storage);
+  }, [session?.room, session?.workerId]);
+  const [queued, setQueued] = useState(queue.pending);
+  const flushQueue = useCallback(() => {
+    if (linkRef.current) queue.flush(m => linkRef.current!.send(m));
+    setQueued([...queue.pending]);
+  }, [queue]);
 
   const [workers, setWorkers] = useState<WorkerOption[]>([]);
   // У каждой диспетчерской своя смена: сотрудники и вход — в смене с этим кодом
@@ -130,6 +154,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
     const link = new ServerLink(session, {
       onStatus: s => {
         setStatus(s);
+        if (s === 'open') flushQueue(); else queue.linkLost();
         // Сервер не принял токен (просрочен, смена пересобрана): вернуться к входу
         if (s === 'denied') { saveSession(null, 'engineer'); setSession(null); setSnapshot(null); setNotice('Сессия закончилась, войдите снова'); }
         // Смену закрыли в диспетчерской: её ID больше не действуют
@@ -137,6 +162,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
       },
       onMessage: m => {
         setLastMsgAt(Date.now());
+        if (m.t === 'ack' && typeof m.cid === 'string') { queue.ack(m.cid); flushQueue(); }
         if (m.t === 'snapshot') { setSnapshot(m as unknown as BridgeSnapshot); setHostOnline(true); }
         else if (m.t === 'host') setHostOnline(m.online !== false);
         else if (m.t === 'error') {
@@ -151,8 +177,10 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
       }
     });
     linkRef.current = link;
-    return () => { link.close(); linkRef.current = null; };
-  }, [session]);
+    // Подтверждение могло потеряться: первое действие в очереди отправляется снова
+    const retry = window.setInterval(flushQueue, 2000);
+    return () => { window.clearInterval(retry); link.close(); linkRef.current = null; };
+  }, [session, queue, flushQueue]);
 
   useEffect(() => {
     const t = window.setInterval(() => setNow(Date.now()), 1000);
@@ -181,24 +209,24 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   const scene = useEngineerScene(snapshot?.airfield, session);
   const view = useMemo(
     () => snapshot && session?.workerId
-      ? selectEngineerView(session.workerId, snapshot.workers, snapshot.notifications, snapshot.tasks)
+      ? selectEngineerView(session.workerId, snapshot.workers, withPendingAnswers(snapshot.notifications, queued), snapshot.tasks)
       : null,
-    [snapshot, session?.workerId]
+    [snapshot, session?.workerId, queued]
   );
   // Свежесть считается по времени прихода сообщения: часы телефона и сервера могут расходиться
   const online = status === 'open' && hostOnline && lastMsgAt > 0 && now - lastMsgAt <= 5000;
-  const respond = useCallback((notificationId: string, accept: boolean) => {
-    if (!linkRef.current?.send({ t: 'respond', notificationId, accept })) setNotice('Нет связи с сервером, ответ не отправлен');
-  }, []);
+  const act = useCallback((cmd: QueuedCommand['cmd']) => {
+    queue.enqueue(cmd);
+    flushQueue();
+    if (!linkRef.current || status !== 'open') setNotice('Нет связи: действие сохранено на телефоне и уйдёт, когда связь появится');
+  }, [queue, flushQueue, status]);
 
-  const withdraw = useCallback((notificationId: string, reason: string) => {
-    if (!linkRef.current?.send({ t: 'cmd', id: Date.now(), cmd: { type: 'WITHDRAW', notificationId, reason } })) setNotice('Нет связи с сервером, отказ не отправлен');
-  }, []);
+  const respond = useCallback((notificationId: string, accept: boolean) => act({ type: 'RESPOND', notificationId, accept }), [act]);
+
+  const withdraw = useCallback((notificationId: string, reason: string) => act({ type: 'WITHDRAW', notificationId, reason }), [act]);
 
   // AOG по своему вызову: автора (инженер) и сотрудника сервер ставит сам
-  const setPriority = useCallback((taskId: string, priority: TaskPriority) => {
-    if (!linkRef.current?.send({ t: 'cmd', id: Date.now(), cmd: { type: 'SET_PRIORITY', taskId, priority } })) setNotice('Нет связи с сервером, приоритет не изменён');
-  }, []);
+  const setPriority = useCallback((taskId: string, priority: TaskPriority) => act({ type: 'SET_PRIORITY', taskId, priority }), [act]);
 
   // Тревога AOG: полноэкранный сигнал с сиреной, пока вызов ждёт ответа;
   // и сирена с баннером, если принятый вызов стал AOG по объявлению другого (у объявившего её нет)
@@ -272,7 +300,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   return (
     <Shell
       title={me ? `${me.name} · ${CATEGORY_WORD[me.categoryCode]}` : 'LineOps · инженер'}
-      statusText={online ? 'диспетчерская на связи' : status !== 'open' ? 'нет связи с сервером' : !hostOnline ? 'диспетчерская не на связи' : 'ожидание диспетчерской…'}
+      statusText={`${online ? 'диспетчерская на связи' : status !== 'open' ? 'нет связи с сервером' : !hostOnline ? 'диспетчерская не на связи' : 'ожидание диспетчерской…'}${queued.length ? ` · ждут отправки: ${queued.length}` : ''}`}
       statusOk={online}
       clock={snapshot?.simClockSec}
       profile={view?.worker ? <EngineerProfile worker={view.worker} /> : undefined}

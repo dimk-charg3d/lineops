@@ -94,6 +94,8 @@ const DESK_COMMANDS = new Set([
 const LEAD_ONLY = new Set(['MANUAL_ASSIGN', 'UNASSIGN']);
 /** Служебные команды, которые не засоряют журнал */
 const NOT_JOURNALED = new Set(['SET_MANUAL_ACK']);
+/** Сколько последних номеров действий из очередей телефонов помнит смена */
+const HANDLED_CIDS_MAX = 2000;
 /** Заявитель извне (пилот, бортпроводник, система авиакомпании): может только подать заявку */
 export const REPORTER = 'REPORTER';
 const REQUEST_SOURCES = new Set(['PILOT', 'CABIN_CREW', 'GROUND_STAFF', 'OCC']);
@@ -181,6 +183,9 @@ export class ShiftHost {
    *   metrics?: import('./metrics.mjs').Metrics
    * }} deps
    */
+  /** Итоги действий с номером (cid): повтор после обрыва связи получает тот же ответ */
+  handledCids = new Map();
+
   constructor({ store, createEngine, restoreEngine, now = Date.now, publishMs = 150, snapshotMs = 10_000, log = silentLogger, metrics = noopMetrics }) {
     this.store = store;
     this.log = log;
@@ -459,7 +464,12 @@ export class ShiftHost {
       this.#command(client, undefined, { type: 'RESPOND', notificationId: msg.notificationId, accept: msg.accept });
       return;
     }
-    if (msg.t === 'cmd') this.#command(client, msg.id, msg.cmd);
+    if (msg.t === 'cmd') {
+      // Действие из очереди телефона могло уже выполниться, а подтверждение потеряться: второй раз не выполняем
+      const done = typeof msg.cid === 'string' ? this.handledCids.get(msg.cid) : undefined;
+      if (done) client.send({ t: 'ack', id: msg.id, cid: msg.cid, ...done });
+      else this.#command(client, msg.id, msg.cmd, typeof msg.cid === 'string' ? msg.cid.slice(0, 40) : undefined);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -478,8 +488,15 @@ export class ShiftHost {
     return result;
   }
 
-  #command(client, id, cmd) {
-    const reply = (ok, error) => { if (id !== undefined) client.send({ t: 'ack', id, ok, ...(error ? { error, message: COMMAND_ERROR_TEXT[error] ?? error } : {}) }); };
+  #command(client, id, cmd, cid) {
+    const reply = (ok, error) => {
+      const body = { ok, ...(error ? { error, message: COMMAND_ERROR_TEXT[error] ?? error } : {}) };
+      if (cid) {
+        this.handledCids.set(cid, body);
+        if (this.handledCids.size > HANDLED_CIDS_MAX) this.handledCids.delete(this.handledCids.keys().next().value);
+      }
+      if (id !== undefined) client.send({ t: 'ack', id, ...(cid ? { cid } : {}), ...body });
+    };
     const error = this.#check(client, cmd);
     if (error) {
       const type = typeof cmd?.type === 'string' ? cmd.type.slice(0, 40) : null;
