@@ -7,9 +7,10 @@
  */
 import type { CategoryCode, OtoTask, Stand, TaskPriority } from '../types';
 import { DEFECT_TYPES, CrewRequirement, DefectType, getFaultById } from '../constants';
+import type { FaultCatalogState } from '../constants/faultCatalog';
 import { dispatchGroupOf } from '../constants/faultCatalog';
 import { PART_BY_DEFECT } from './partsLogistics';
-import { getRegulation, simulatedWorkSec } from './regulation';
+import { getRegulation, simulatedWorkSec, type Regulation } from './regulation';
 
 /** Норматив по умолчанию; действующий задаётся в настройках (regulation.ts) */
 export const SLA_LIMIT_MIN = 15;
@@ -84,8 +85,12 @@ export function buildCallTask(opts: {
   crewCount?: number;
   teamsCount?: number;
   requiredCrew?: CrewRequirement[];
+  /** Каталог смены: на сервере у бота смен несколько, общий модульный каталог не годится */
+  catalog?: Partial<FaultCatalogState> | null;
+  /** Регламент смены: от него норматив прибытия и сжатие работ */
+  regulation?: Regulation;
 }): OtoTask | null {
-  const fault = opts.faultId ? getFaultById(opts.faultId) : undefined;
+  const fault = opts.faultId ? getFaultById(opts.faultId, opts.catalog) : undefined;
   const free = fault ? undefined : opts.freeText;
   const effectiveDefectId = fault?.defectId ?? (free ? dispatchGroupOf(free.ata, free.categoryCode) : opts.defectId);
   if (!effectiveDefectId) return null;
@@ -104,6 +109,7 @@ export function buildCallTask(opts: {
     teamsCount: opts.teamsCount,
     requiredCrew: opts.requiredCrew ?? (free ? [{ categoryCode: free.categoryCode, count: 1 }] : undefined)
   });
+  const regulation = opts.regulation ?? getRegulation();
 
   return {
     id: opts.id,
@@ -127,9 +133,9 @@ export function buildCallTask(opts: {
     arrivedCount: 0,
     maxEtaMinutes: 0,
     withinSla: true,
-    slaLimitMinutes: getRegulation().slaMinutes,
+    slaLimitMinutes: regulation.slaMinutes,
     createdAt: new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }),
     elapsedWorkSec: 0,
-    targetWorkSec: fault?.workSec != null ? simulatedWorkSec(fault.workSec) : 40
+    targetWorkSec: fault?.workSec != null ? simulatedWorkSec(fault.workSec, regulation) : 40
   };
 }

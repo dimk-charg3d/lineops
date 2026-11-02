@@ -1214,7 +1214,7 @@ export class LineOpsBot {
     if (!st) return;
     const sys = (this.lib.FAULT_SYSTEMS || []).find(s => s.id === sysId) || { name: sysId };
     const allFaults = this.lib.getFaultsBySystem
-      ? this.lib.getFaultsBySystem(sysId)
+      ? this.lib.getFaultsBySystem(sysId, this.#host(chat).engine.getState().faultCatalog)
       : (this.lib.FAULT_CATALOG || []).filter(f => sys.chapters?.includes?.(f.ata));
 
     const PAGE_SIZE = 5;
@@ -1314,7 +1314,7 @@ export class LineOpsBot {
     if (op === 'nflt') {
       const [standId, faultId] = arg.split(':');
       const st = this.#host(chat).engine.getStands().find(x => x.id === standId);
-      const task = st && this.lib.buildCallTask({ id: `TG-${this.now().toString(36)}-${Math.floor(Math.random() * 1e4)}`, stand: st, faultId });
+      const task = st && this.lib.buildCallTask({ id: `TG-${this.now().toString(36)}-${Math.floor(Math.random() * 1e4)}`, stand: st, faultId, catalog: s.faultCatalog, regulation: s.regulation });
       if (!task) return answer('Не получилось собрать вызов', true);
       const err = this.#host(chat).execute(who, { type: 'CREATE_CALL', task });
       if (err) return answer(`Вызов не создан: ${err}`, true);
@@ -1335,7 +1335,7 @@ export class LineOpsBot {
     if (op === 'nd') {
       const [standId, defectId] = arg.split('|');
       const st = this.#host(chat).engine.getStands().find(x => x.id === standId);
-      const task = st && this.lib.buildCallTask({ id: `TG-${this.now().toString(36)}-${Math.floor(Math.random() * 1e4)}`, stand: st, defectId });
+      const task = st && this.lib.buildCallTask({ id: `TG-${this.now().toString(36)}-${Math.floor(Math.random() * 1e4)}`, stand: st, defectId, catalog: s.faultCatalog, regulation: s.regulation });
       if (!task) return answer('Не получилось собрать вызов', true);
       const err = this.#host(chat).execute(who, { type: 'CREATE_CALL', task });
       if (err) return answer(`Вызов не создан: ${err}`, true);

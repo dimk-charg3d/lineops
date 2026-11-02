@@ -206,7 +206,7 @@ export interface ArchivedTask {
   slaLimitMinutes: number;
 }
 
-export interface TimelineRow { kind: 'command' | 'decision' | 'event'; id: number; ts: number; time: string; summary: string; actor?: string; role?: string }
+export interface TimelineRow { kind: 'command' | 'decision' | 'event'; id: number; ts: number; time: string; summary: string; actor?: string; role?: string; type?: string }
 
 const authHeaders = (session: Session) => ({ authorization: `Bearer ${session.token}` });
 
@@ -382,6 +382,25 @@ export interface JournalEvent {
   actor: string;
   type: string;
   data: Record<string, unknown>;
+}
+
+/** Единая лента смены: команды, решения и служебные события */
+export async function fetchTimeline(
+  session: Session,
+  opts: { limit?: number; kinds?: ('command' | 'decision' | 'event')[] } = {},
+  base?: string
+): Promise<TimelineRow[]> {
+  const limit = opts.limit ?? 200;
+  const kinds = (opts.kinds ?? ['command', 'decision', 'event']).join(',');
+  try {
+    const res = await apiFetch(`api/timeline?limit=${limit}&kinds=${encodeURIComponent(kinds)}`, base, {
+      headers: { authorization: `Bearer ${session.token}` },
+      cache: 'no-store'
+    });
+    return res.ok ? (((await res.json()) as { items?: TimelineRow[] }).items ?? []) : [];
+  } catch {
+    return [];
+  }
 }
 
 export async function fetchJournal(session: Session, limit = 100, base?: string): Promise<JournalEvent[]> {

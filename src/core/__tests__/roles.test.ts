@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { can, deniedReason, Role, RoleAction } from '../roles';
 
-const ALL: RoleAction[] = ['CREATE_CALL', 'CANCEL_CALL', 'MANUAL_ASSIGN', 'UNASSIGN_WORKER', 'CONFIGURE_SHIFT'];
+const ALL: RoleAction[] = ['CREATE_CALL', 'CANCEL_CALL', 'MANUAL_ASSIGN', 'UNASSIGN_WORKER', 'CONFIGURE_SHIFT', 'EDIT_FAULT_CATALOG', 'EDIT_TASK_CREW'];
 
 describe('роли диспетчерской', () => {
   it('начальник смены может всё', () => {
@@ -16,6 +16,13 @@ describe('роли диспетчерской', () => {
   it('диспетчер не переопределяет решение системы и не снимает исполнителя', () => {
     expect(can('DISPATCHER', 'MANUAL_ASSIGN')).toBe(false);
     expect(can('DISPATCHER', 'UNASSIGN_WORKER')).toBe(false);
+  });
+
+  it('каталог и состав идущего вызова — только у начальника смены', () => {
+    expect(can('DISPATCHER', 'EDIT_FAULT_CATALOG')).toBe(false);
+    expect(can('DISPATCHER', 'EDIT_TASK_CREW')).toBe(false);
+    expect(can('SHIFT_LEAD', 'EDIT_FAULT_CATALOG')).toBe(true);
+    expect(can('SHIFT_LEAD', 'EDIT_TASK_CREW')).toBe(true);
   });
 
   it('диспетчер настраивает смену: состав и параметры', () => {

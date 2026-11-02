@@ -28,7 +28,7 @@
 
 import {
   Worker, OtoTask, WorkerStatus, TaskPriority, TaskCrewMember, CategoryCode, DispatchStat, WeatherMode, DayPart,
-  DefectRequest, CustomFaultType, AirportElement, AirportConnection, AirfieldMode, Stand, Facility, CrewNotification, PartPlan, PriorityActor, PriorityChange
+  DefectRequest, CustomFaultType, AirportElement, AirportConnection, AirfieldMode, Stand, Facility, CrewNotification, PartPlan, PriorityActor, PriorityChange, CrewRequirement
 } from '../types/index';
 import { SVO_STANDS, REAL_SVO_FACILITIES, SVO_RUNWAY_MID_Y, SVO_SCHEME } from '../constants/index';
 import {
@@ -51,7 +51,7 @@ import {
 } from '../services/airfieldGraph';
 import { spawnAirfieldShift } from '../services/shiftSpawner';
 import { nextVehicleNo } from '../services/vehicleRoster';
-import { getVehiclePool, returnVehicle, snapshotVehiclePool, restoreVehiclePool, takeVehicle, VehicleParking } from '../services/vehiclePool';
+import { getVehiclePool, returnVehicle, snapshotVehiclePool, restoreVehiclePool, setVehicleParkShape, takeVehicle, VehicleParking } from '../services/vehiclePool';
 import { canServe } from '../core/qualification';
 import { computeDispatchPlan, pathSpeedFor, candidateKey } from '../core/dispatcher';
 import { runAlgorithmBenchmark, AlgorithmBenchmarkResult } from '../services/algorithmBenchmark';
@@ -72,6 +72,7 @@ import { followPath, sameLayout, startFromHere } from './motion';
 import { ScenarioDirector, ScenarioHost } from './scenarios';
 import { PartsDesk, PartsHost } from './partsDesk';
 import { getRegulation, activateRegulation, normalizeRegulation, describeRegulationChanges, Regulation, walkFactorOf } from '../services/regulation';
+import { FAULT_CATALOG, FaultCatalogEntry, FaultCatalogState, FaultPatch, normalizeFaultCatalog, patchFaultCatalog } from '../constants/faultCatalog';
 import { airportKeyOf, rememberAirport } from './airports';
 import { classifySvoPoint, customPlace } from '../services/offStand';
 import { registerPhantom, unregisterPhantom } from '../services/dijkstra';
@@ -116,6 +117,8 @@ function trimCompleted(list: OtoTask[]): OtoTask[] {
 const GPS_LOST_MS = 30_000;
 /** Телефон ближе этого к концу маршрута: инженер прибыл */
 const GPS_ARRIVED_M = 40;
+/** id базовых позиций: по ним отличаем правку от добавленного типа */
+const FAULT_IDS = new Set(FAULT_CATALOG.map(f => f.id));
 
 export class ShiftEngine {
   // --- конфигурация полигона
@@ -123,7 +126,8 @@ export class ShiftEngine {
   private customElements: AirportElement[];
   private customConnections: AirportConnection[];
   private requests: DefectRequest[] = [];
-  private customFaults: CustomFaultType[] = [];
+  /** Каталог смены: правки базовых позиций и добавленные типы (constants/faultCatalog) */
+  private faultCatalog: FaultCatalogState = { overrides: {}, custom: [] };
   /** Последние точки с телефонов: в снимок не идут, после перезапуска свежих точек всё равно нет */
   private gpsFixes = new Map<string, { x: number; y: number; accuracyM: number; relative?: boolean; at: number }>();
   private activeStands: Stand[] = SVO_STANDS;
@@ -259,7 +263,8 @@ export class ShiftEngine {
       regulation: this.regulation,
       phantoms: this.phantoms,
       requests: this.requests,
-      customFaults: this.customFaults
+      customFaults: this.faultCatalog.custom.map(f => ({ id: f.id, name: f.name, ata: f.ata, category: f.category })),
+      faultCatalog: this.faultCatalog
     };
   }
 
@@ -285,9 +290,15 @@ export class ShiftEngine {
       case 'UPDATE_WORKER': return this.updateWorker(cmd.workerId, cmd.updates);
       case 'MOVE_WORKER': return this.moveWorker(cmd.workerId, cmd.x, cmd.y);
       case 'CONFIGURE_SHIFT': return this.applyShiftConfig(cmd.b1, cmd.b2, cmd.catA, cmd.vehicles, cmd.couriers);
+      case 'SET_VEHICLE_PARK': return this.setVehiclePark(cmd.parkings);
       case 'ADD_WORKER': return this.addWorker(cmd.worker);
       case 'REMOVE_WORKER': return this.removeWorker(cmd.workerId);
       case 'SET_REGULATION': return this.setRegulation(cmd.regulation);
+      case 'SET_FAULT_CATALOG': return this.setFaultCatalog(cmd.faultId, cmd.patch);
+      case 'ADD_FAULT': return this.addCatalogFault(cmd.fault);
+      case 'REMOVE_FAULT': return this.removeCatalogFault(cmd.faultId);
+      case 'RESET_FAULT_CATALOG': return this.resetFaultCatalog(cmd.faultId);
+      case 'SET_TASK_REQUIRED_CREW': return this.setTaskRequiredCrew(cmd.taskId, cmd.requiredCrew, cmd.rebuild === true, cmd.reason);
       case 'PLACE_PHANTOM': return this.placePhantom(cmd.id, cmd.x, cmd.y, cmd.aircraftType);
       case 'REMOVE_PHANTOM': return this.removePhantom(cmd.id);
       case 'RUN_SCENARIO': return this.scenarios.runScenario(cmd.scenarioId);
@@ -427,7 +438,10 @@ export class ShiftEngine {
     e.dayPart = dayPartAt(e.shiftStartHour, s.simClockSec);
     e.workers = s.workers;
     e.requests = s.requests ?? [];
-    e.customFaults = s.customFaults ?? [];
+    // Новое поле каталога; старый снимок хранил только добавленные типы
+    e.faultCatalog = s.faultCatalog
+      ? normalizeFaultCatalog(s.faultCatalog)
+      : normalizeFaultCatalog({ custom: (s.customFaults ?? []).map(c => ({ ...c, requiredCrew: [{ categoryCode: c.category, count: 1 }], priority: 'URGENT', specialization: 'авиатехник', workSec: 600, part: null, action: 'Проверка по замечанию, неисправность устранена.' })) });
     // старые снимки могли разрастись: при подъёме смены они ужимаются
     e.tasks = trimCompleted(s.tasks);
     e.archivedTasks = compactHistory(s.archivedTasks);
@@ -1333,11 +1347,112 @@ export class ShiftEngine {
   // Действия диспетчерской
   // ===========================================================================
 
+  // ===========================================================================
+  // Каталог неисправностей смены
+  // ===========================================================================
+
+  /** Совместимость: прежняя команда «добавить тип» пишет в каталог смены */
   private addFaultType(name: string, ata: string, category: CategoryCode) {
-    const same = (a: string) => a.trim().toLowerCase();
-    if (this.customFaults.some(f => same(f.name) === same(name))) return;
-    this.customFaults = [...this.customFaults, { id: `custom_${this.customFaults.length + 1}`, name: name.trim(), ata, category }];
+    let n = this.faultCatalog.custom.length + 1;
+    while (this.faultCatalog.custom.some(f => f.id === `custom_${n}`)) n++;
+    this.addCatalogFault({
+      id: `custom_${n}`, name, ata, category,
+      specialization: 'авиатехник', priority: 'URGENT',
+      requiredCrew: [{ categoryCode: category, count: 1 }],
+      workSec: 600, part: null, action: 'Проверка по замечанию, неисправность устранена.',
+      keywords: 'добавлено начальником смены'
+    });
+  }
+
+  /** Правка действует на новые вызовы; уже созданные хранят свой состав и норматив */
+  private setFaultCatalog(faultId: string, patch: FaultPatch) {
+    if (!faultId || !patch || typeof patch !== 'object') return;
+    const known = this.faultCatalog.overrides[faultId] !== undefined || this.faultCatalog.custom.some(f => f.id === faultId)
+      || FAULT_IDS.has(faultId);
+    if (!known) return;
+    this.faultCatalog = patchFaultCatalog(this.faultCatalog, faultId, patch);
     this.touch();
+  }
+
+  private addCatalogFault(input: FaultCatalogEntry) {
+    if (!input || typeof input !== 'object') return;
+    const clean = normalizeFaultCatalog({ overrides: {}, custom: [input] }).custom[0];
+    if (!clean) return;
+    if (FAULT_IDS.has(clean.id) || this.faultCatalog.custom.some(f => f.id === clean.id)) return;
+    if (this.faultCatalog.custom.some(f => f.name.trim().toLowerCase() === clean.name.trim().toLowerCase())) return;
+    this.faultCatalog = { ...this.faultCatalog, custom: [...this.faultCatalog.custom, clean] };
+    this.touch();
+  }
+
+  /** Скрыть базовую позицию; добавленную — убрать совсем */
+  private removeCatalogFault(faultId: string) {
+    if (this.faultCatalog.custom.some(f => f.id === faultId)) {
+      this.faultCatalog = { ...this.faultCatalog, custom: this.faultCatalog.custom.filter(f => f.id !== faultId) };
+    } else if (FAULT_IDS.has(faultId)) {
+      this.faultCatalog = patchFaultCatalog(this.faultCatalog, faultId, { hidden: true });
+    } else return;
+    this.touch();
+  }
+
+  /** Сброс одной позиции или всего каталога к исходному */
+  private resetFaultCatalog(faultId?: string) {
+    if (!faultId) {
+      this.faultCatalog = { overrides: {}, custom: [] };
+    } else if (this.faultCatalog.custom.some(f => f.id === faultId)) {
+      this.faultCatalog = { ...this.faultCatalog, custom: this.faultCatalog.custom.filter(f => f.id !== faultId) };
+    } else if (this.faultCatalog.overrides[faultId]) {
+      const { [faultId]: _drop, ...overrides } = this.faultCatalog.overrides;
+      this.faultCatalog = { ...this.faultCatalog, overrides };
+    } else return;
+    this.touch();
+  }
+
+  /**
+   * Состав бригады идущего вызова. Требования меняются у этого вызова; если
+   * начальник явно просит пересобрать и бригада ещё едет, она снимается и
+   * подбирается заново. Работы у борта не прерываются молча.
+   */
+  private setTaskRequiredCrew(taskId: string, requiredCrew: CrewRequirement[], rebuild: boolean, reason?: string) {
+    const task = this.tasks.find(t => t.id === taskId);
+    if (!task || requiredCrew.length === 0) return;
+    const crew = requiredCrew.map(r => ({ categoryCode: r.categoryCode, count: Math.max(1, Math.min(20, Math.round(r.count))) }));
+    const total = crew.reduce((n, r) => n + r.count, 0);
+    const why = reason?.trim() ? `: ${reason.trim().slice(0, 120)}` : '';
+
+    if (rebuild && task.status === 'DISPATCHED') {
+      const ids = new Set(task.crew.map(m => m.workerId));
+      this.workers = this.workers.map(w => ids.has(w.id) ? {
+        ...w,
+        status: w.isPatrolPreference ? 'FREE_PATROLLING' as const : 'FREE_STATIONARY' as const,
+        currentTaskId: undefined, pathWaypoints: undefined, pathSpeedPctPerSimSec: undefined, currentSegmentIndex: undefined, awaitingAck: false
+      } : w);
+      this.notifications = this.notifications.map(n => n.taskId === taskId && (n.status === 'SENT' || n.status === 'ACCEPTED')
+        ? { ...n, status: 'CANCELLED' as const, respondedAtSimSec: this.simClockSec, closeReason: 'пересборка бригады начальником смены' }
+        : n);
+      this.tasks = this.tasks.map(t => t.id === taskId ? {
+        ...t, status: 'QUEUED' as const, crew: [], arrivedCount: 0, elapsedTransitSec: 0, maxEtaMinutes: 0,
+        requiredCrew: crew, waitingReason: `Бригада пересобирается по новому составу (${total} чел.)${why}.`,
+        removedWorkers: [...(t.removedWorkers ?? []), ...t.crew.map(m => ({ workerId: m.workerId, workerName: m.workerName, reason: `пересборка бригады${why}`, atSimSec: this.simClockSec }))]
+      } : t);
+      this.parts.releaseCourierOf(taskId);
+      this.toast(`Бригада вызова ${taskId} снята и пересобирается: ${total} чел.${why}.`, 6000);
+      this.touch();
+      this.drainQueue();
+      return;
+    }
+
+    this.tasks = this.tasks.map(t => t.id === taskId ? {
+      ...t,
+      requiredCrew: crew,
+      waitingReason: t.status === 'QUEUED'
+        ? `Состав бригады изменён начальником смены: ${total} чел.${why}. Идёт подбор.`
+        : t.status === 'WORKING'
+          ? `Требования к бригаде изменены (${total} чел.)${why}; работы у борта продолжают текущие исполнители.`
+          : `Требования изменены (${total} чел.)${why}; бригада в пути продолжает по прежнему расчёту.`
+    } : t);
+    this.toast(`Состав вызова ${taskId}: ${total} чел.${task.status === 'QUEUED' ? ' — очередь пересматривается.' : ' — текущая бригада не пересчитывается.'}`, 5000);
+    this.touch();
+    if (task.status === 'QUEUED') this.drainQueue();
   }
 
   private submitRequest(request: Omit<DefectRequest, 'status' | 'reportedAtSimSec'>) {
@@ -1633,6 +1748,14 @@ export class ShiftEngine {
     this.toast(`Смена пересчитана! ${b1 + b2 + catA} инженеров, ${vehicles} авто и ${this.couriers.length} шаттла ЗИП распределены по базам.`);
   }
 
+
+  /** Парк смены: новые вместимости, занятые машины остаются в рейсах */
+  private setVehiclePark(parkings: { id: string; capacity?: number; kinds?: Partial<Record<VehicleKind, number>> }[]) {
+    if (!Array.isArray(parkings) || parkings.length === 0) return;
+    setVehicleParkShape(parkings);
+    this.toast('Парк смены обновлён: свободные машины и спецтехника пересчитаны по автопаркам.', 5000);
+    this.touch();
+  }
 
   /** Что логистике ЗИП видно из смены и что ей можно менять */
   private partsHost(): PartsHost {

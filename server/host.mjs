@@ -40,13 +40,21 @@ const lightNote = n => (n.status === 'SENT' || n.status === 'ACCEPTED' || !n.way
  */
 const structureSigOf = state => [
   state.simSpeed, state.isPaused, state.weatherMode, state.dayPart, state.airfieldMode, state.activeScenarioName,
-  state.tasks.map(t => `${t.id}:${t.status}:${t.priority}:${t.arrivedCount}:${t.crew.map(m => m.workerId).join()}:${t.waitingReason?.length ?? 0}:${t.partPlan?.mode ?? ''}:${t.partPlan?.delivered ?? ''}`).join('|'),
+  state.tasks.map(t => `${t.id}:${t.status}:${t.priority}:${t.arrivedCount}:${t.crew.map(m => m.workerId).join()}:${(t.requiredCrew ?? []).map(r => `${r.categoryCode}${r.count}`).join()}:${t.targetWorkSec ?? ''}:${t.waitingReason?.length ?? 0}:${t.partPlan?.mode ?? ''}:${t.partPlan?.delivered ?? ''}`).join('|'),
   state.workers.map(w => `${w.status}:${w.vehicle}:${w.currentTaskId ?? ''}:${w.awaitingAck ? 1 : 0}:${w.offShift ? 1 : 0}:${w.gps ? (w.gps.live ? 'G' : 'g') : ''}`).join('|'),
   state.notifications.map(n => n.status[0]).join(''),
   (state.couriers ?? []).map(c => c.status).join(),
   (state.requests ?? []).map(r => `${r.id}:${r.status}`).join(),
-  (state.customFaults ?? []).length
+  faultCatalogSig(state.faultCatalog, state.customFaults)
 ].join('#');
+/** Правки каталога без полного JSON: смена состава бригады и скрытие тоже меняют подпись */
+const faultCatalogSig = (catalog, legacy) => {
+  if (!catalog) return `legacy:${(legacy ?? []).length}`;
+  const overrides = Object.entries(catalog.overrides ?? {}).map(([id, p]) =>
+    `${id}:${p.name ?? ''}:${p.ata ?? ''}:${p.category ?? ''}:${p.priority ?? ''}:${p.requiredVehicle === null ? '-' : p.requiredVehicle ?? ''}:${p.workSec ?? ''}:${p.part?.name ?? (p.part === null ? '-' : '')}:${p.mel ?? ''}:${p.keywords?.length ?? ''}:${p.hidden ? 1 : 0}:${(p.requiredCrew ?? []).map(r => `${r.categoryCode}${r.count}`).join('')}`).join(',');
+  const custom = (catalog.custom ?? []).map(f => `${f.id}:${f.name}:${f.ata}:${f.category}:${f.priority}:${f.workSec}:${f.requiredVehicle ?? ''}:${(f.requiredCrew ?? []).map(r => `${r.categoryCode}${r.count}`).join('')}`).join(',');
+  return `${overrides}|${custom}`;
+};
 /**
  * Путь сотрудника на вызове и путь в его уведомлении — те же точки, что у него в бригаде вызова:
  * в снимке остаётся одна копия, клиент восстанавливает остальные (useRemoteShift, restoreRoutes)
@@ -93,7 +101,7 @@ const DESK_COMMANDS = new Set([
   'PLACE_PHANTOM', 'REMOVE_PHANTOM', 'REJECT_REQUEST', 'ADD_FAULT_TYPE'
 ]);
 /** Переопределение решения системы — только начальник смены (как core/roles) */
-const LEAD_ONLY = new Set(['MANUAL_ASSIGN', 'UNASSIGN']);
+const LEAD_ONLY = new Set(['MANUAL_ASSIGN', 'UNASSIGN', 'SET_FAULT_CATALOG', 'ADD_FAULT', 'REMOVE_FAULT', 'RESET_FAULT_CATALOG', 'SET_TASK_REQUIRED_CREW', 'SET_VEHICLE_PARK']);
 /** Служебные команды, которые не засоряют журнал */
 const NOT_JOURNALED = new Set(['SET_MANUAL_ACK']);
 /** Сколько последних номеров действий из очередей телефонов помнит смена */
@@ -132,6 +140,8 @@ export const COMMAND_ERROR_TEXT = {
   unknown_worker: 'Такого сотрудника на смене нет',
   bad_phantom: 'Борт вне стоянки: точка внутри аэродрома, код PH-… и тип ВС',
   bad_regulation: 'Параметры регламента: имя параметра и число, да/нет или вариант из списка',
+  bad_fault: 'Каталог: неверный id, глава ATA, категория, состав бригады, спецтехника или норматив работ',
+  bad_task_crew: 'Состав бригады вызова: категории B1, B2, A и целое число от 1 до 20',
   engine_error: 'Сервер не смог выполнить команду',
   rate_limited: 'Слишком много действий подряд, повторите через секунду'
 };
@@ -139,6 +149,9 @@ export const COMMAND_ERROR_TEXT = {
 const PRIORITIES = new Set(['AOG', 'URGENT', 'ROUTINE']);
 const WEATHER = new Set(['CLEAR', 'RAIN', 'BLIZZARD', 'ICE', 'FOG']);
 const CATEGORIES = new Set(['B1', 'B2', 'A']);
+const MEL_CATEGORIES = new Set(['A', 'B', 'C', 'D']);
+const VEHICLE_KINDS = new Set(['FUEL_TRUCK', 'OIL_TRUCK', 'LIFT', 'AVIONICS_TEST_SET', 'BORESCOPE_CART', 'GPU', 'NITROGEN_CART', 'HYDRAULIC_CART', 'OXYGEN_CART', 'WHEEL_CHANGE_TRUCK', 'AIR_START_UNIT']);
+const FAULT_PATCH_KEYS = new Set(['name', 'ata', 'category', 'priority', 'mel', 'requiredCrew', 'requiredVehicle', 'workSec', 'part', 'action', 'keywords', 'specialization', 'hidden']);
 /** Поля сотрудника, которые диспетчерская вправе менять (карточка и перестановка дежурных). Остальное — номер, счётчики, вызов — нет */
 const PERSON_NAME = v => typeof v === 'string' && /^[A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё' -]{0,39}$/.test(v.trim());
 /** Текст без разметки и управляющих символов: он уходит в журнал, карточки и бота */
@@ -668,6 +681,54 @@ export class ShiftHost {
           && ((typeof v === 'number' && Number.isFinite(v)) || typeof v === 'boolean' || (typeof v === 'string' && /^[A-Z_]{1,20}$/.test(v))));
         return ok ? null : 'bad_regulation';
       }
+      case 'SET_FAULT_CATALOG': {
+        if (typeof cmd.faultId !== 'string' || !/^[A-Za-z0-9_-]{3,64}$/.test(cmd.faultId)) return 'bad_fault';
+        const p = cmd.patch;
+        if (!p || typeof p !== 'object' || Array.isArray(p)) return 'bad_fault';
+        const entries = Object.entries(p);
+        if (entries.length === 0 || entries.length > FAULT_PATCH_KEYS.size) return 'bad_fault';
+        for (const [k, v] of entries) {
+          if (!FAULT_PATCH_KEYS.has(k)) return 'bad_fault';
+          if (k === 'name' && !(typeof v === 'string' && v.trim().length >= 3 && v.length <= 200)) return 'bad_fault';
+          if (k === 'ata' && !(typeof v === 'string' && /^\d{2}$/.test(v))) return 'bad_fault';
+          if (k === 'category' && !CATEGORIES.has(v)) return 'bad_fault';
+          if (k === 'priority' && !PRIORITIES.has(v)) return 'bad_fault';
+          if (k === 'mel' && !(v === null || MEL_CATEGORIES.has(v))) return 'bad_fault';
+          if (k === 'requiredVehicle' && !(v === null || VEHICLE_KINDS.has(v))) return 'bad_fault';
+          if (k === 'workSec' && !(Number.isInteger(v) && v >= 10 && v <= 8 * 3600)) return 'bad_fault';
+          if (k === 'hidden' && typeof v !== 'boolean') return 'bad_fault';
+          if ((k === 'action' || k === 'keywords') && !(typeof v === 'string' && v.length <= 1000 && !/[<>\u0000-\u001f]/.test(v))) return 'bad_fault';
+          if (k === 'specialization' && !(typeof v === 'string' && v.length <= 80 && !/[<>\u0000-\u001f]/.test(v))) return 'bad_fault';
+          if (k === 'part' && !(v === null || (v && typeof v === 'object' && typeof v.name === 'string' && v.name.trim().length > 0 && v.name.length <= 200))) return 'bad_fault';
+          if (k === 'requiredCrew' && !this.#validCrew(v)) return 'bad_fault';
+        }
+        return null;
+      }
+      case 'ADD_FAULT': {
+        const f = cmd.fault;
+        if (!f || typeof f !== 'object' || Array.isArray(f)) return 'bad_fault';
+        if (typeof f.id !== 'string' || !/^[A-Za-z0-9_-]{3,64}$/.test(f.id)) return 'bad_fault';
+        if (typeof f.name !== 'string' || f.name.trim().length < 3 || f.name.length > 200) return 'bad_fault';
+        if (typeof f.ata !== 'string' || !/^\d{2}$/.test(f.ata)) return 'bad_fault';
+        if (!CATEGORIES.has(f.category) || !PRIORITIES.has(f.priority)) return 'bad_fault';
+        if (!this.#validCrew(f.requiredCrew)) return 'bad_fault';
+        if (!(Number.isInteger(f.workSec) && f.workSec >= 10 && f.workSec <= 8 * 3600)) return 'bad_fault';
+        if (f.requiredVehicle !== undefined && !VEHICLE_KINDS.has(f.requiredVehicle)) return 'bad_fault';
+        if (f.mel !== undefined && !MEL_CATEGORIES.has(f.mel)) return 'bad_fault';
+        if (f.part != null && !(typeof f.part === 'object' && typeof f.part.name === 'string' && f.part.name.length <= 200)) return 'bad_fault';
+        if (f.action !== undefined && !(typeof f.action === 'string' && f.action.length <= 1000 && !/[<>\u0000-\u001f]/.test(f.action))) return 'bad_fault';
+        if (f.keywords !== undefined && !(typeof f.keywords === 'string' && f.keywords.length <= 500 && !/[<>\u0000-\u001f]/.test(f.keywords))) return 'bad_fault';
+        return state.faultCatalog?.custom?.some(x => x.id === f.id) ? 'bad_fault' : null;
+      }
+      case 'REMOVE_FAULT':
+      case 'RESET_FAULT_CATALOG':
+        return cmd.faultId === undefined ? (cmd.type === 'RESET_FAULT_CATALOG' ? null : 'bad_fault')
+          : (typeof cmd.faultId === 'string' && /^[A-Za-z0-9_-]{3,64}$/.test(cmd.faultId) ? null : 'bad_fault');
+      case 'SET_TASK_REQUIRED_CREW':
+        if (typeof cmd.taskId !== 'string' || !state.tasks.some(t => t.id === cmd.taskId && t.status !== 'COMPLETED')) return 'unknown_task';
+        if (!this.#validCrew(cmd.requiredCrew)) return 'bad_task_crew';
+        if (cmd.rebuild !== undefined && typeof cmd.rebuild !== 'boolean') return 'bad_task_crew';
+        return cmd.reason === undefined || (typeof cmd.reason === 'string' && cmd.reason.length <= 120 && !/[<>\u0000-\u001f]/.test(cmd.reason)) ? null : 'bad_task_crew';
       case 'PLACE_PHANTOM': {
         // Борт вне стоянки: точка на поле (проценты карты), свой код и тип ВС
         const ok = typeof cmd.id === 'string' && /^PH-[A-Z0-9]{2,16}$/.test(cmd.id)
@@ -694,6 +755,20 @@ export class ShiftHost {
         if (cmd.couriers !== undefined && !(Number.isInteger(cmd.couriers) && cmd.couriers >= 0 && cmd.couriers <= 20)) return 'bad_shift';
         return n.every(x => Number.isInteger(x) && x >= 0 && x <= 200) ? null : 'bad_shift';
       }
+      case 'SET_VEHICLE_PARK': {
+        if (!Array.isArray(cmd.parkings) || cmd.parkings.length === 0 || cmd.parkings.length > 20) return 'bad_shift';
+        for (const p of cmd.parkings) {
+          if (!p || typeof p !== 'object' || typeof p.id !== 'string' || p.id.length > 40) return 'bad_shift';
+          if (p.capacity !== undefined && !(Number.isInteger(p.capacity) && p.capacity >= 0 && p.capacity <= 200)) return 'bad_shift';
+          if (p.kinds !== undefined) {
+            if (!p.kinds || typeof p.kinds !== 'object' || Array.isArray(p.kinds)) return 'bad_shift';
+            for (const [k, v] of Object.entries(p.kinds)) {
+              if (!VEHICLE_KINDS.has(k) || !(Number.isInteger(v) && v >= 0 && v <= 100)) return 'bad_shift';
+            }
+          }
+        }
+        return null;
+      }
       case 'RESPOND':
         return typeof cmd.notificationId === 'string' && typeof cmd.accept === 'boolean' ? null : 'bad_command';
       case 'SET_WEATHER':
@@ -701,6 +776,12 @@ export class ShiftHost {
       default:
         return null;
     }
+  }
+
+  /** Состав бригады из команды: 1–10 строк, категории известны, число целое 1–20 */
+  #validCrew(v) {
+    return Array.isArray(v) && v.length > 0 && v.length <= 10 && v.every(r => r && typeof r === 'object'
+      && CATEGORIES.has(r.categoryCode) && Number.isInteger(r.count) && r.count >= 1 && r.count <= 20);
   }
 
   #syncManualAck() {
