@@ -4,21 +4,21 @@
   {
    "x": 17.25,
    "y": 19.23,
-   "standId": "STAND_73",
+   "standId": "STAND_95",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 38.7,
-   "distanceMeters": 6390,
+   "eta": 34.9,
+   "distanceMeters": 3891,
    "viaParkingId": "PARKING_1"
   },
   {
    "x": 17.25,
    "y": 19.23,
-   "standId": "STAND_73",
+   "standId": "STAND_95",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 9.9,
-   "distanceMeters": 5607
+   "eta": 11.5,
+   "distanceMeters": 3664
   },
   {
    "x": 57.8,
@@ -26,8 +26,9 @@
    "standId": "STAND_39",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 16.4,
-   "distanceMeters": 1232
+   "eta": 15.6,
+   "distanceMeters": 1318,
+   "viaParkingId": "PARKING_2"
   },
   {
    "x": 57.8,
@@ -35,65 +36,65 @@
    "standId": "STAND_39",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 4.2,
-   "distanceMeters": 1232
+   "eta": 4.3,
+   "distanceMeters": 1259
   },
   {
    "x": 31.37,
    "y": 49.08,
-   "standId": "STAND_64C",
+   "standId": "STAND_66",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 29.1,
-   "distanceMeters": 3100,
+   "eta": 29.3,
+   "distanceMeters": 2545,
    "viaParkingId": "PARKING_2"
   },
   {
    "x": 31.37,
    "y": 49.08,
-   "standId": "STAND_64C",
+   "standId": "STAND_66",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 5.5,
-   "distanceMeters": 2655
+   "eta": 5.2,
+   "distanceMeters": 2486
   },
   {
    "x": 32.27,
    "y": 62.44,
-   "standId": "STAND_119",
+   "standId": "STAND_123",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 13.5,
-   "distanceMeters": 3628,
+   "eta": 12.7,
+   "distanceMeters": 3638,
    "viaParkingId": "PARKING_2"
   },
   {
    "x": 32.27,
    "y": 62.44,
-   "standId": "STAND_119",
+   "standId": "STAND_123",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 6.7,
-   "distanceMeters": 3461
+   "eta": 6.5,
+   "distanceMeters": 3363
   },
   {
    "x": 23.68,
    "y": 55.72,
-   "standId": "STAND_107B",
+   "standId": "STAND_110B",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 16.1,
-   "distanceMeters": 4102,
+   "eta": 20.6,
+   "distanceMeters": 4698,
    "viaParkingId": "PARKING_2"
   },
   {
    "x": 23.68,
    "y": 55.72,
-   "standId": "STAND_107B",
+   "standId": "STAND_110B",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 7.5,
-   "distanceMeters": 4020
+   "eta": 7.7,
+   "distanceMeters": 4135
   },
   {
    "x": 61.92,
@@ -101,8 +102,8 @@
    "standId": "STAND_190",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 14.1,
-   "distanceMeters": 2084,
+   "eta": 13.3,
+   "distanceMeters": 1914,
    "viaParkingId": "PARKING_1"
   },
   {
@@ -112,455 +113,453 @@
    "vehicle": true,
    "weather": "CLEAR",
    "eta": 6.2,
-   "distanceMeters": 1910
+   "distanceMeters": 1912
   },
   {
    "x": 62.66,
    "y": 76.2,
-   "standId": "STAND_64C",
+   "standId": "STAND_66",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 10.1,
-   "distanceMeters": 756
+   "eta": 8.8,
+   "distanceMeters": 662
   },
   {
    "x": 62.66,
    "y": 76.2,
-   "standId": "STAND_64C",
+   "standId": "STAND_66",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 2.8,
-   "distanceMeters": 756
+   "eta": 2.5,
+   "distanceMeters": 662
   },
   {
    "x": 78.79,
    "y": 38.59,
-   "standId": "STAND_96",
+   "standId": "STAND_101",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 10.1,
-   "distanceMeters": 755
+   "eta": 6.8,
+   "distanceMeters": 514
   },
   {
    "x": 78.79,
    "y": 38.59,
-   "standId": "STAND_96",
+   "standId": "STAND_101",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 2.8,
-   "distanceMeters": 755
+   "eta": 2,
+   "distanceMeters": 514
   },
   {
    "x": 63.97,
    "y": 36.32,
-   "standId": "STAND_64C",
+   "standId": "STAND_65",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 17.7,
-   "distanceMeters": 4546,
+   "eta": 17.3,
+   "distanceMeters": 4426,
    "viaParkingId": "PARKING_1"
   },
   {
    "x": 63.97,
    "y": 36.32,
-   "standId": "STAND_64C",
+   "standId": "STAND_65",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 8.2,
-   "distanceMeters": 4452
+   "eta": 8,
+   "distanceMeters": 4309
   },
   {
    "x": 32.21,
    "y": 24.91,
-   "standId": "STAND_49",
+   "standId": "STAND_52",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 20.4,
-   "distanceMeters": 4185,
+   "eta": 18.7,
+   "distanceMeters": 4232,
    "viaParkingId": "PARKING_1"
   },
   {
    "x": 32.21,
    "y": 24.91,
-   "standId": "STAND_49",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 7,
-   "distanceMeters": 3691
-  },
-  {
-   "x": 60.1,
-   "y": 56.03,
-   "standId": "STAND_96",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 33.6,
-   "distanceMeters": 5694,
-   "viaParkingId": "PARKING_2"
-  },
-  {
-   "x": 60.1,
-   "y": 56.03,
-   "standId": "STAND_96",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 9.4,
-   "distanceMeters": 5249
-  },
-  {
-   "x": 46.16,
-   "y": 54.58,
-   "standId": "STAND_25",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 24.8,
-   "distanceMeters": 1862
-  },
-  {
-   "x": 46.16,
-   "y": 54.58,
-   "standId": "STAND_25",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 4.3,
-   "distanceMeters": 1862
-  },
-  {
-   "x": 63.95,
-   "y": 40.91,
-   "standId": "STAND_67A",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 19.1,
-   "distanceMeters": 4577,
-   "viaParkingId": "PARKING_1"
-  },
-  {
-   "x": 63.95,
-   "y": 40.91,
-   "standId": "STAND_67A",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 8.2,
-   "distanceMeters": 4483
-  },
-  {
-   "x": 56.36,
-   "y": 33.82,
-   "standId": "STAND_139",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 8.3,
-   "distanceMeters": 833,
-   "viaParkingId": "PARKING_1"
-  },
-  {
-   "x": 56.36,
-   "y": 33.82,
-   "standId": "STAND_139",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 2.6,
-   "distanceMeters": 684
-  },
-  {
-   "x": 31.15,
-   "y": 81.62,
-   "standId": "STAND_102",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 14.1,
-   "distanceMeters": 4204,
-   "viaParkingId": "PARKING_2"
-  },
-  {
-   "x": 31.15,
-   "y": 81.62,
-   "standId": "STAND_102",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 6.5,
-   "distanceMeters": 3328
-  },
-  {
-   "x": 67.33,
-   "y": 56.57,
-   "standId": "STAND_18",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 28.5,
-   "distanceMeters": 2359,
-   "viaParkingId": "PARKING_2"
-  },
-  {
-   "x": 67.33,
-   "y": 56.57,
-   "standId": "STAND_18",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 7.6,
-   "distanceMeters": 2357
-  },
-  {
-   "x": 41.6,
-   "y": 62.76,
-   "standId": "STAND_19",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 13.4,
-   "distanceMeters": 1095,
-   "viaParkingId": "PARKING_2"
-  },
-  {
-   "x": 41.6,
-   "y": 62.76,
-   "standId": "STAND_19",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 3.8,
-   "distanceMeters": 1093
-  },
-  {
-   "x": 52.09,
-   "y": 44.31,
-   "standId": "STAND_29",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 14,
-   "distanceMeters": 3401,
-   "viaParkingId": "PARKING_1"
-  },
-  {
-   "x": 52.09,
-   "y": 44.31,
-   "standId": "STAND_29",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 6.4,
-   "distanceMeters": 3278
-  },
-  {
-   "x": 22.97,
-   "y": 72.52,
-   "standId": "STAND_30",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 4.6,
-   "distanceMeters": 440,
-   "viaParkingId": "PARKING_2"
-  },
-  {
-   "x": 22.97,
-   "y": 72.52,
-   "standId": "STAND_30",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 1.8,
-   "distanceMeters": 438
-  },
-  {
-   "x": 39.04,
-   "y": 48.33,
-   "standId": "STAND_49",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 24.9,
-   "distanceMeters": 1866
-  },
-  {
-   "x": 39.04,
-   "y": 48.33,
-   "standId": "STAND_49",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 4.3,
-   "distanceMeters": 1866
-  },
-  {
-   "x": 43.67,
-   "y": 48.59,
-   "standId": "STAND_120",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 22,
-   "distanceMeters": 1849,
-   "viaParkingId": "PARKING_1"
-  },
-  {
-   "x": 43.67,
-   "y": 48.59,
-   "standId": "STAND_120",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 4.2,
-   "distanceMeters": 1767
-  },
-  {
-   "x": 34.2,
-   "y": 21.24,
-   "standId": "STAND_190",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 9.8,
-   "distanceMeters": 739
-  },
-  {
-   "x": 34.2,
-   "y": 21.24,
-   "standId": "STAND_190",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 2.7,
-   "distanceMeters": 739
-  },
-  {
-   "x": 76.09,
-   "y": 44.69,
-   "standId": "STAND_135",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 21.2,
-   "distanceMeters": 1747,
-   "viaParkingId": "PARKING_1"
-  },
-  {
-   "x": 76.09,
-   "y": 44.69,
-   "standId": "STAND_135",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 5.4,
-   "distanceMeters": 1642
-  },
-  {
-   "x": 13.14,
-   "y": 13.71,
-   "standId": "STAND_149",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 21.7,
-   "distanceMeters": 1625
-  },
-  {
-   "x": 13.14,
-   "y": 13.71,
-   "standId": "STAND_149",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 5.4,
-   "distanceMeters": 1625
-  },
-  {
-   "x": 47.63,
-   "y": 63.55,
-   "standId": "STAND_5",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 17.8,
-   "distanceMeters": 1794,
-   "viaParkingId": "PARKING_2"
-  },
-  {
-   "x": 47.63,
-   "y": 63.55,
-   "standId": "STAND_5",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 5.4,
-   "distanceMeters": 1628
-  },
-  {
-   "x": 79.6,
-   "y": 54.31,
-   "standId": "STAND_117",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 26.9,
-   "distanceMeters": 2017
-  },
-  {
-   "x": 79.6,
-   "y": 54.31,
-   "standId": "STAND_117",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 6.6,
-   "distanceMeters": 2017
-  },
-  {
-   "x": 51.26,
-   "y": 61.99,
-   "standId": "STAND_11E",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 21,
-   "distanceMeters": 2212,
-   "viaParkingId": "PARKING_2"
-  },
-  {
-   "x": 51.26,
-   "y": 61.99,
-   "standId": "STAND_11E",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 7.1,
-   "distanceMeters": 2210
-  },
-  {
-   "x": 38.84,
-   "y": 81.87,
-   "standId": "STAND_174",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 18.8,
-   "distanceMeters": 4805,
-   "viaParkingId": "PARKING_2"
-  },
-  {
-   "x": 38.84,
-   "y": 81.87,
-   "standId": "STAND_174",
+   "standId": "STAND_52",
    "vehicle": true,
    "weather": "CLEAR",
    "eta": 7.3,
    "distanceMeters": 3839
   },
   {
-   "x": 25.67,
-   "y": 40.23,
-   "standId": "STAND_69",
+   "x": 60.1,
+   "y": 56.03,
+   "standId": "STAND_101",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 34.2,
-   "distanceMeters": 5795,
+   "eta": 26.4,
+   "distanceMeters": 5328,
+   "viaParkingId": "PARKING_2"
+  },
+  {
+   "x": 60.1,
+   "y": 56.03,
+   "standId": "STAND_101",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 9.4,
+   "distanceMeters": 5269
+  },
+  {
+   "x": 46.16,
+   "y": 54.58,
+   "standId": "STAND_26",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 22.9,
+   "distanceMeters": 1720
+  },
+  {
+   "x": 46.16,
+   "y": 54.58,
+   "standId": "STAND_26",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 4.1,
+   "distanceMeters": 1720
+  },
+  {
+   "x": 63.95,
+   "y": 40.91,
+   "standId": "STAND_68A",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 19,
+   "distanceMeters": 4676,
+   "viaParkingId": "PARKING_1"
+  },
+  {
+   "x": 63.95,
+   "y": 40.91,
+   "standId": "STAND_68A",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 8.3,
+   "distanceMeters": 4559
+  },
+  {
+   "x": 56.36,
+   "y": 33.82,
+   "standId": "STAND_143",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 7.4,
+   "distanceMeters": 712,
+   "viaParkingId": "PARKING_1"
+  },
+  {
+   "x": 56.36,
+   "y": 33.82,
+   "standId": "STAND_143",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 2.6,
+   "distanceMeters": 710
+  },
+  {
+   "x": 31.15,
+   "y": 81.62,
+   "standId": "STAND_104A",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 16.9,
+   "distanceMeters": 4640,
+   "viaParkingId": "PARKING_2"
+  },
+  {
+   "x": 31.15,
+   "y": 81.62,
+   "standId": "STAND_104A",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 6.6,
+   "distanceMeters": 3402
+  },
+  {
+   "x": 67.33,
+   "y": 56.57,
+   "standId": "STAND_19A",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 22.3,
+   "distanceMeters": 2254,
+   "viaParkingId": "PARKING_2"
+  },
+  {
+   "x": 67.33,
+   "y": 56.57,
+   "standId": "STAND_19A",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 7.3,
+   "distanceMeters": 2252
+  },
+  {
+   "x": 41.6,
+   "y": 62.76,
+   "standId": "STAND_19A",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 7.7,
+   "distanceMeters": 1160,
+   "viaParkingId": "PARKING_2"
+  },
+  {
+   "x": 41.6,
+   "y": 62.76,
+   "standId": "STAND_19A",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 4,
+   "distanceMeters": 1158
+  },
+  {
+   "x": 52.09,
+   "y": 44.31,
+   "standId": "STAND_29A",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 13.2,
+   "distanceMeters": 3318,
+   "viaParkingId": "PARKING_1"
+  },
+  {
+   "x": 52.09,
+   "y": 44.31,
+   "standId": "STAND_29A",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 6.3,
+   "distanceMeters": 3201
+  },
+  {
+   "x": 22.97,
+   "y": 72.52,
+   "standId": "STAND_31",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 7.2,
+   "distanceMeters": 538
+  },
+  {
+   "x": 22.97,
+   "y": 72.52,
+   "standId": "STAND_31",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 2.1,
+   "distanceMeters": 538
+  },
+  {
+   "x": 39.04,
+   "y": 48.33,
+   "standId": "STAND_51",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 26.1,
+   "distanceMeters": 1957
+  },
+  {
+   "x": 39.04,
+   "y": 48.33,
+   "standId": "STAND_51",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 4.4,
+   "distanceMeters": 1957
+  },
+  {
+   "x": 43.67,
+   "y": 48.59,
+   "standId": "STAND_123",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 20.8,
+   "distanceMeters": 1561
+  },
+  {
+   "x": 43.67,
+   "y": 48.59,
+   "standId": "STAND_123",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 3.8,
+   "distanceMeters": 1561
+  },
+  {
+   "x": 34.2,
+   "y": 21.24,
+   "standId": "STAND_190",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 9.9,
+   "distanceMeters": 740
+  },
+  {
+   "x": 34.2,
+   "y": 21.24,
+   "standId": "STAND_190",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 2.7,
+   "distanceMeters": 740
+  },
+  {
+   "x": 76.09,
+   "y": 44.69,
+   "standId": "STAND_139A",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 20.8,
+   "distanceMeters": 1693,
+   "viaParkingId": "PARKING_1"
+  },
+  {
+   "x": 76.09,
+   "y": 44.69,
+   "standId": "STAND_139A",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 5.6,
+   "distanceMeters": 1691
+  },
+  {
+   "x": 13.14,
+   "y": 13.71,
+   "standId": "STAND_162A",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 18.4,
+   "distanceMeters": 1380
+  },
+  {
+   "x": 13.14,
+   "y": 13.71,
+   "standId": "STAND_162A",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 4.6,
+   "distanceMeters": 1380
+  },
+  {
+   "x": 47.63,
+   "y": 63.55,
+   "standId": "STAND_4",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 11.5,
+   "distanceMeters": 1674,
+   "viaParkingId": "PARKING_2"
+  },
+  {
+   "x": 47.63,
+   "y": 63.55,
+   "standId": "STAND_4",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 5.5,
+   "distanceMeters": 1672
+  },
+  {
+   "x": 79.6,
+   "y": 54.31,
+   "standId": "STAND_121",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 23.8,
+   "distanceMeters": 1785
+  },
+  {
+   "x": 79.6,
+   "y": 54.31,
+   "standId": "STAND_121",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 5.9,
+   "distanceMeters": 1785
+  },
+  {
+   "x": 51.26,
+   "y": 61.99,
+   "standId": "STAND_11E",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 15.1,
+   "distanceMeters": 2215,
+   "viaParkingId": "PARKING_2"
+  },
+  {
+   "x": 51.26,
+   "y": 61.99,
+   "standId": "STAND_11E",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 7.1,
+   "distanceMeters": 2213
+  },
+  {
+   "x": 38.84,
+   "y": 81.87,
+   "standId": "STAND_176",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 21.3,
+   "distanceMeters": 5045,
+   "viaParkingId": "PARKING_2"
+  },
+  {
+   "x": 38.84,
+   "y": 81.87,
+   "standId": "STAND_176",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 7.1,
+   "distanceMeters": 3717
+  },
+  {
+   "x": 25.67,
+   "y": 40.23,
+   "standId": "STAND_73",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 32.7,
+   "distanceMeters": 5980,
    "viaParkingId": "PARKING_1"
   },
   {
    "x": 25.67,
    "y": 40.23,
-   "standId": "STAND_69",
+   "standId": "STAND_73",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 9.5,
-   "distanceMeters": 5301
+   "eta": 9.9,
+   "distanceMeters": 5587
   },
   {
    "x": 16.01,
    "y": 60.5,
-   "standId": "STAND_24",
+   "standId": "STAND_25",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 7.9,
-   "distanceMeters": 592
+   "eta": 8.6,
+   "distanceMeters": 643
   },
   {
    "x": 16.01,
    "y": 60.5,
-   "standId": "STAND_24",
+   "standId": "STAND_25",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 2.3,
-   "distanceMeters": 592
+   "eta": 2.4,
+   "distanceMeters": 643
   },
   {
    "x": 31.91,
@@ -568,8 +567,8 @@
    "standId": "STAND_13E",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 22.6,
-   "distanceMeters": 4583,
+   "eta": 20.7,
+   "distanceMeters": 4480,
    "viaParkingId": "PARKING_1"
   },
   {
@@ -579,380 +578,380 @@
    "vehicle": true,
    "weather": "CLEAR",
    "eta": 7.3,
-   "distanceMeters": 3862
+   "distanceMeters": 3860
   },
   {
    "x": 14.5,
    "y": 36.41,
-   "standId": "STAND_111A",
+   "standId": "STAND_114",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 29.1,
-   "distanceMeters": 2752,
+   "eta": 26.5,
+   "distanceMeters": 2434,
    "viaParkingId": "PARKING_1"
   },
   {
    "x": 14.5,
    "y": 36.41,
-   "standId": "STAND_111A",
+   "standId": "STAND_114",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 8.2,
-   "distanceMeters": 2578
+   "eta": 7.5,
+   "distanceMeters": 2335
   },
   {
    "x": 17.89,
    "y": 45.63,
-   "standId": "STAND_166",
+   "standId": "STAND_169",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 17,
-   "distanceMeters": 1272
+   "eta": 18,
+   "distanceMeters": 1348
   },
   {
    "x": 17.89,
    "y": 45.63,
-   "standId": "STAND_166",
+   "standId": "STAND_169",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 4.5,
+   "distanceMeters": 1348
+  },
+  {
+   "x": 43.37,
+   "y": 36.17,
+   "standId": "STAND_181",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 19.9,
+   "distanceMeters": 2264,
+   "viaParkingId": "PARKING_1"
+  },
+  {
+   "x": 43.37,
+   "y": 36.17,
+   "standId": "STAND_181",
    "vehicle": true,
    "weather": "CLEAR",
    "eta": 4.3,
-   "distanceMeters": 1272
+   "distanceMeters": 1871
   },
   {
-   "x": 43.37,
-   "y": 36.17,
-   "standId": "STAND_178",
+   "x": 19.64,
+   "y": 62.63,
+   "standId": "STAND_24",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 19.1,
-   "distanceMeters": 2162,
+   "eta": 5.3,
+   "distanceMeters": 394
+  },
+  {
+   "x": 19.64,
+   "y": 62.63,
+   "standId": "STAND_24",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 1.7,
+   "distanceMeters": 394
+  },
+  {
+   "x": 35.28,
+   "y": 22.22,
+   "standId": "STAND_134",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 8.7,
+   "distanceMeters": 655
+  },
+  {
+   "x": 35.28,
+   "y": 22.22,
+   "standId": "STAND_134",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 2.5,
+   "distanceMeters": 655
+  },
+  {
+   "x": 73.37,
+   "y": 77.82,
+   "standId": "STAND_136",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 26.9,
+   "distanceMeters": 4575,
+   "viaParkingId": "PARKING_2"
+  },
+  {
+   "x": 73.37,
+   "y": 77.82,
+   "standId": "STAND_136",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 8.3,
+   "distanceMeters": 4516
+  },
+  {
+   "x": 35.71,
+   "y": 45.47,
+   "standId": "STAND_107A",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 26,
+   "distanceMeters": 2400,
    "viaParkingId": "PARKING_1"
   },
   {
-   "x": 43.37,
-   "y": 36.17,
-   "standId": "STAND_178",
+   "x": 35.71,
+   "y": 45.47,
+   "standId": "STAND_107A",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 4.9,
+   "distanceMeters": 2283
+  },
+  {
+   "x": 53.48,
+   "y": 71.23,
+   "standId": "STAND_164",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 17.3,
+   "distanceMeters": 4303,
+   "viaParkingId": "PARKING_2"
+  },
+  {
+   "x": 53.48,
+   "y": 71.23,
+   "standId": "STAND_164",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 7.9,
+   "distanceMeters": 4244
+  },
+  {
+   "x": 76.6,
+   "y": 64.47,
+   "standId": "STAND_181",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 28.9,
+   "distanceMeters": 5469,
+   "viaParkingId": "PARKING_2"
+  },
+  {
+   "x": 76.6,
+   "y": 64.47,
+   "standId": "STAND_181",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 9.6,
+   "distanceMeters": 5410
+  },
+  {
+   "x": 29.58,
+   "y": 17.33,
+   "standId": "STAND_47",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 23.4,
+   "distanceMeters": 4294,
+   "viaParkingId": "PARKING_1"
+  },
+  {
+   "x": 29.58,
+   "y": 17.33,
+   "standId": "STAND_47",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 7.4,
+   "distanceMeters": 3901
+  },
+  {
+   "x": 46.87,
+   "y": 47.44,
+   "standId": "STAND_141",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 22.3,
+   "distanceMeters": 1673
+  },
+  {
+   "x": 46.87,
+   "y": 47.44,
+   "standId": "STAND_141",
    "vehicle": true,
    "weather": "CLEAR",
    "eta": 4,
-   "distanceMeters": 1668
+   "distanceMeters": 1673
   },
   {
-   "x": 19.64,
-   "y": 62.63,
-   "standId": "STAND_23",
+   "x": 30.6,
+   "y": 31.29,
+   "standId": "STAND_149",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 5.9,
-   "distanceMeters": 439
+   "eta": 13,
+   "distanceMeters": 979
   },
   {
-   "x": 19.64,
-   "y": 62.63,
-   "standId": "STAND_23",
+   "x": 30.6,
+   "y": 31.29,
+   "standId": "STAND_149",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 1.8,
-   "distanceMeters": 439
+   "eta": 3.4,
+   "distanceMeters": 979
   },
   {
-   "x": 35.28,
-   "y": 22.22,
-   "standId": "STAND_130",
+   "x": 38.52,
+   "y": 49.41,
+   "standId": "STAND_169",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 12.5,
-   "distanceMeters": 938
+   "eta": 25.5,
+   "distanceMeters": 1915
   },
   {
-   "x": 35.28,
-   "y": 22.22,
-   "standId": "STAND_130",
+   "x": 38.52,
+   "y": 49.41,
+   "standId": "STAND_169",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 4.4,
+   "distanceMeters": 1915
+  },
+  {
+   "x": 67.42,
+   "y": 47.41,
+   "standId": "STAND_168",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 21.2,
+   "distanceMeters": 2175,
+   "viaParkingId": "PARKING_1"
+  },
+  {
+   "x": 67.42,
+   "y": 47.41,
+   "standId": "STAND_168",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 7,
+   "distanceMeters": 2173
+  },
+  {
+   "x": 75.03,
+   "y": 26.75,
+   "standId": "STAND_31",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 22.8,
+   "distanceMeters": 3960,
+   "viaParkingId": "PARKING_1"
+  },
+  {
+   "x": 75.03,
+   "y": 26.75,
+   "standId": "STAND_31",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 7,
+   "distanceMeters": 3643
+  },
+  {
+   "x": 51.68,
+   "y": 20.39,
+   "standId": "STAND_107A",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 10,
+   "distanceMeters": 1205,
+   "viaParkingId": "PARKING_1"
+  },
+  {
+   "x": 51.68,
+   "y": 20.39,
+   "standId": "STAND_107A",
    "vehicle": true,
    "weather": "CLEAR",
    "eta": 3.3,
    "distanceMeters": 938
   },
   {
-   "x": 73.37,
-   "y": 77.82,
-   "standId": "STAND_133",
+   "x": 75.71,
+   "y": 21.23,
+   "standId": "STAND_36",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 34,
-   "distanceMeters": 4781,
-   "viaParkingId": "PARKING_2"
-  },
-  {
-   "x": 73.37,
-   "y": 77.82,
-   "standId": "STAND_133",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 8,
-   "distanceMeters": 4336
-  },
-  {
-   "x": 35.71,
-   "y": 45.47,
-   "standId": "STAND_104D",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 26.4,
-   "distanceMeters": 2687,
+   "eta": 29.2,
+   "distanceMeters": 4334,
    "viaParkingId": "PARKING_1"
   },
   {
-   "x": 35.71,
-   "y": 45.47,
-   "standId": "STAND_104D",
+   "x": 75.71,
+   "y": 21.23,
+   "standId": "STAND_36",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 7.3,
+   "distanceMeters": 3885
+  },
+  {
+   "x": 38.97,
+   "y": 52.96,
+   "standId": "STAND_104",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 26.5,
+   "distanceMeters": 2707,
+   "viaParkingId": "PARKING_1"
+  },
+  {
+   "x": 38.97,
+   "y": 52.96,
+   "standId": "STAND_104",
    "vehicle": true,
    "weather": "CLEAR",
    "eta": 5.4,
-   "distanceMeters": 2593
-  },
-  {
-   "x": 53.48,
-   "y": 71.23,
-   "standId": "STAND_149",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 23.7,
-   "distanceMeters": 4166,
-   "viaParkingId": "PARKING_2"
-  },
-  {
-   "x": 53.48,
-   "y": 71.23,
-   "standId": "STAND_149",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 7.1,
-   "distanceMeters": 3721
-  },
-  {
-   "x": 76.6,
-   "y": 64.47,
-   "standId": "STAND_178",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 35.9,
-   "distanceMeters": 5652,
-   "viaParkingId": "PARKING_2"
-  },
-  {
-   "x": 76.6,
-   "y": 64.47,
-   "standId": "STAND_178",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 9.3,
-   "distanceMeters": 5207
-  },
-  {
-   "x": 29.58,
-   "y": 17.33,
-   "standId": "STAND_44C",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 25.5,
-   "distanceMeters": 4546,
-   "viaParkingId": "PARKING_1"
-  },
-  {
-   "x": 29.58,
-   "y": 17.33,
-   "standId": "STAND_44C",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 7.6,
-   "distanceMeters": 4052
-  },
-  {
-   "x": 46.87,
-   "y": 47.44,
-   "standId": "STAND_136",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 19.3,
-   "distanceMeters": 1444
-  },
-  {
-   "x": 46.87,
-   "y": 47.44,
-   "standId": "STAND_136",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 3.7,
-   "distanceMeters": 1444
-  },
-  {
-   "x": 30.6,
-   "y": 31.29,
-   "standId": "STAND_145",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 9.8,
-   "distanceMeters": 733
-  },
-  {
-   "x": 30.6,
-   "y": 31.29,
-   "standId": "STAND_145",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 2.7,
-   "distanceMeters": 733
-  },
-  {
-   "x": 38.52,
-   "y": 49.41,
-   "standId": "STAND_165",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 23.5,
-   "distanceMeters": 1765
-  },
-  {
-   "x": 38.52,
-   "y": 49.41,
-   "standId": "STAND_165",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 4.1,
-   "distanceMeters": 1765
-  },
-  {
-   "x": 67.42,
-   "y": 47.41,
-   "standId": "STAND_165",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 21.6,
-   "distanceMeters": 2242,
-   "viaParkingId": "PARKING_1"
-  },
-  {
-   "x": 67.42,
-   "y": 47.41,
-   "standId": "STAND_165",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 6.7,
-   "distanceMeters": 2068
-  },
-  {
-   "x": 75.03,
-   "y": 26.75,
-   "standId": "STAND_30",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 23.2,
-   "distanceMeters": 4017,
-   "viaParkingId": "PARKING_1"
-  },
-  {
-   "x": 75.03,
-   "y": 26.75,
-   "standId": "STAND_30",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 7.1,
-   "distanceMeters": 3723
-  },
-  {
-   "x": 51.68,
-   "y": 20.39,
-   "standId": "STAND_104D",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 8.4,
-   "distanceMeters": 1342,
-   "viaParkingId": "PARKING_1"
-  },
-  {
-   "x": 51.68,
-   "y": 20.39,
-   "standId": "STAND_104D",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 4.2,
-   "distanceMeters": 1248
-  },
-  {
-   "x": 75.71,
-   "y": 21.23,
-   "standId": "STAND_37",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 29.5,
-   "distanceMeters": 4359,
-   "viaParkingId": "PARKING_1"
-  },
-  {
-   "x": 75.71,
-   "y": 21.23,
-   "standId": "STAND_37",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 7.4,
-   "distanceMeters": 3934
-  },
-  {
-   "x": 38.97,
-   "y": 52.96,
-   "standId": "STAND_102",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 25.9,
-   "distanceMeters": 2683,
-   "viaParkingId": "PARKING_1"
-  },
-  {
-   "x": 38.97,
-   "y": 52.96,
-   "standId": "STAND_102",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 5.1,
-   "distanceMeters": 2389
+   "distanceMeters": 2590
   },
   {
    "x": 78.13,
    "y": 52.99,
-   "standId": "STAND_103",
+   "standId": "STAND_104A",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 13.2,
-   "distanceMeters": 992
+   "eta": 23.3,
+   "distanceMeters": 1751
   },
   {
    "x": 78.13,
    "y": 52.99,
-   "standId": "STAND_103",
+   "standId": "STAND_104A",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 3.5,
-   "distanceMeters": 992
+   "eta": 5.8,
+   "distanceMeters": 1751
   },
   {
    "x": 59.18,
    "y": 68.64,
-   "standId": "STAND_168",
+   "standId": "STAND_171",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 26.3,
-   "distanceMeters": 4698,
+   "eta": 19.7,
+   "distanceMeters": 4753,
    "viaParkingId": "PARKING_2"
   },
   {
    "x": 59.18,
    "y": 68.64,
-   "standId": "STAND_168",
+   "standId": "STAND_171",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 7.9,
-   "distanceMeters": 4253
+   "eta": 8.5,
+   "distanceMeters": 4694
   },
   {
    "x": 19.32,
@@ -960,8 +959,8 @@
    "standId": "STAND_192",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 19.8,
-   "distanceMeters": 4831,
+   "eta": 25.3,
+   "distanceMeters": 5409,
    "viaParkingId": "PARKING_2"
   },
   {
@@ -971,120 +970,120 @@
    "vehicle": true,
    "weather": "CLEAR",
    "eta": 8.7,
-   "distanceMeters": 4815
+   "distanceMeters": 4821
   },
   {
    "x": 17.37,
    "y": 79.38,
-   "standId": "STAND_15",
+   "standId": "STAND_16",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 5.3,
-   "distanceMeters": 398
+   "eta": 3.8,
+   "distanceMeters": 281
   },
   {
    "x": 17.37,
    "y": 79.38,
-   "standId": "STAND_15",
+   "standId": "STAND_16",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 1.7,
-   "distanceMeters": 398
+   "eta": 1.3,
+   "distanceMeters": 281
   },
   {
    "x": 19.86,
    "y": 25.38,
-   "standId": "STAND_104A",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 24.6,
-   "distanceMeters": 2499,
-   "viaParkingId": "PARKING_1"
-  },
-  {
-   "x": 19.86,
-   "y": 25.38,
-   "standId": "STAND_104A",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 7.5,
-   "distanceMeters": 2325
-  },
-  {
-   "x": 66.16,
-   "y": 39.8,
-   "standId": "STAND_134",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 16.8,
-   "distanceMeters": 1553,
-   "viaParkingId": "PARKING_1"
-  },
-  {
-   "x": 66.16,
-   "y": 39.8,
-   "standId": "STAND_134",
-   "vehicle": true,
-   "weather": "CLEAR",
-   "eta": 4.8,
-   "distanceMeters": 1433
-  },
-  {
-   "x": 70.36,
-   "y": 14.69,
-   "standId": "STAND_7",
+   "standId": "STAND_106W",
    "vehicle": false,
    "weather": "CLEAR",
    "eta": 21.1,
-   "distanceMeters": 4333,
+   "distanceMeters": 1860,
+   "viaParkingId": "PARKING_1"
+  },
+  {
+   "x": 19.86,
+   "y": 25.38,
+   "standId": "STAND_106W",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 6.1,
+   "distanceMeters": 1858
+  },
+  {
+   "x": 66.16,
+   "y": 39.8,
+   "standId": "STAND_137",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 15.5,
+   "distanceMeters": 1199,
+   "viaParkingId": "PARKING_1"
+  },
+  {
+   "x": 66.16,
+   "y": 39.8,
+   "standId": "STAND_137",
+   "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 4.1,
+   "distanceMeters": 1197
+  },
+  {
+   "x": 70.36,
+   "y": 14.69,
+   "standId": "STAND_6",
+   "vehicle": false,
+   "weather": "CLEAR",
+   "eta": 25.5,
+   "distanceMeters": 4973,
    "viaParkingId": "PARKING_1"
   },
   {
    "x": 70.36,
    "y": 14.69,
-   "standId": "STAND_7",
+   "standId": "STAND_6",
    "vehicle": true,
+   "weather": "CLEAR",
+   "eta": 7.7,
+   "distanceMeters": 4100
+  },
+  {
+   "x": 54.56,
+   "y": 31.87,
+   "standId": "STAND_149",
+   "vehicle": false,
    "weather": "CLEAR",
    "eta": 7.2,
-   "distanceMeters": 3797
-  },
-  {
-   "x": 54.56,
-   "y": 31.87,
-   "standId": "STAND_145",
-   "vehicle": false,
-   "weather": "CLEAR",
-   "eta": 7.6,
-   "distanceMeters": 855,
+   "distanceMeters": 887,
    "viaParkingId": "PARKING_1"
   },
   {
    "x": 54.56,
    "y": 31.87,
-   "standId": "STAND_145",
+   "standId": "STAND_149",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 2.6,
-   "distanceMeters": 706
+   "eta": 3.2,
+   "distanceMeters": 885
   },
   {
    "x": 34.55,
    "y": 29.99,
-   "standId": "STAND_46",
+   "standId": "STAND_49",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 20.3,
-   "distanceMeters": 3958,
+   "eta": 18.7,
+   "distanceMeters": 4098,
    "viaParkingId": "PARKING_1"
   },
   {
    "x": 34.55,
    "y": 29.99,
-   "standId": "STAND_46",
+   "standId": "STAND_49",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 6.7,
-   "distanceMeters": 3477
+   "eta": 7.1,
+   "distanceMeters": 3718
   },
   {
    "x": 72.99,
@@ -1092,8 +1091,8 @@
    "standId": "STAND_3",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 29.7,
-   "distanceMeters": 2684,
+   "eta": 23.4,
+   "distanceMeters": 2521,
    "viaParkingId": "PARKING_2"
   },
   {
@@ -1103,212 +1102,214 @@
    "vehicle": true,
    "weather": "CLEAR",
    "eta": 8.1,
-   "distanceMeters": 2518
+   "distanceMeters": 2519
   },
   {
    "x": 30.04,
    "y": 37.41,
-   "standId": "STAND_117",
+   "standId": "STAND_121",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 20.8,
-   "distanceMeters": 1698,
+   "eta": 18.8,
+   "distanceMeters": 1565,
    "viaParkingId": "PARKING_1"
   },
   {
    "x": 30.04,
    "y": 37.41,
-   "standId": "STAND_117",
+   "standId": "STAND_121",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 5.5,
-   "distanceMeters": 1671
+   "eta": 5.2,
+   "distanceMeters": 1563
   },
   {
    "x": 55.61,
    "y": 70.5,
-   "standId": "STAND_13W",
+   "standId": "STAND_15",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 30.7,
-   "distanceMeters": 1827,
+   "eta": 22.8,
+   "distanceMeters": 1837,
    "viaParkingId": "PARKING_2"
   },
   {
    "x": 55.61,
    "y": 70.5,
-   "standId": "STAND_13W",
+   "standId": "STAND_15",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 11.4,
-   "distanceMeters": 1825
+   "eta": 11.5,
+   "distanceMeters": 1835
   },
   {
    "x": 37.37,
    "y": 25.37,
-   "standId": "STAND_34",
+   "standId": "STAND_35",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 25.7,
-   "distanceMeters": 3364,
+   "eta": 23.2,
+   "distanceMeters": 3368,
    "viaParkingId": "PARKING_1"
   },
   {
    "x": 37.37,
    "y": 25.37,
-   "standId": "STAND_34",
+   "standId": "STAND_35",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 10.2,
-   "distanceMeters": 2887
+   "eta": 10.5,
+   "distanceMeters": 2993
   },
   {
    "x": 39.19,
    "y": 48.18,
-   "standId": "STAND_144",
+   "standId": "STAND_149",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 34.5,
-   "distanceMeters": 1726
+   "eta": 28.8,
+   "distanceMeters": 1439
   },
   {
    "x": 39.19,
    "y": 48.18,
-   "standId": "STAND_144",
+   "standId": "STAND_149",
+   "vehicle": true,
+   "weather": "ICE",
+   "eta": 5.8,
+   "distanceMeters": 1439
+  },
+  {
+   "x": 72.65,
+   "y": 69.93,
+   "standId": "STAND_107A",
+   "vehicle": false,
+   "weather": "ICE",
+   "eta": 41.3,
+   "distanceMeters": 5160,
+   "viaParkingId": "PARKING_2"
+  },
+  {
+   "x": 72.65,
+   "y": 69.93,
+   "standId": "STAND_107A",
+   "vehicle": true,
+   "weather": "ICE",
+   "eta": 16.8,
+   "distanceMeters": 5101
+  },
+  {
+   "x": 78.3,
+   "y": 74.41,
+   "standId": "STAND_48",
+   "vehicle": false,
+   "weather": "ICE",
+   "eta": 41.1,
+   "distanceMeters": 2813,
+   "viaParkingId": "PARKING_2"
+  },
+  {
+   "x": 78.3,
+   "y": 74.41,
+   "standId": "STAND_48",
+   "vehicle": true,
+   "weather": "ICE",
+   "eta": 17,
+   "distanceMeters": 2754
+  },
+  {
+   "x": 55.76,
+   "y": 37.34,
+   "standId": "STAND_97",
+   "vehicle": false,
+   "weather": "ICE",
+   "eta": 17.5,
+   "distanceMeters": 1643,
+   "viaParkingId": "PARKING_1"
+  },
+  {
+   "x": 55.76,
+   "y": 37.34,
+   "standId": "STAND_97",
    "vehicle": true,
    "weather": "ICE",
    "eta": 6.7,
-   "distanceMeters": 1726
+   "distanceMeters": 1033
   },
   {
-   "x": 72.65,
-   "y": 69.93,
-   "standId": "STAND_105A",
+   "x": 49.78,
+   "y": 66.26,
+   "standId": "STAND_173",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 51.8,
-   "distanceMeters": 5448,
+   "eta": 25.3,
+   "distanceMeters": 4773,
    "viaParkingId": "PARKING_2"
   },
   {
-   "x": 72.65,
-   "y": 69.93,
-   "standId": "STAND_105A",
+   "x": 49.78,
+   "y": 66.26,
+   "standId": "STAND_173",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 16.5,
-   "distanceMeters": 5003
+   "eta": 15.6,
+   "distanceMeters": 4714
   },
   {
-   "x": 78.3,
-   "y": 74.41,
-   "standId": "STAND_46",
+   "x": 33.38,
+   "y": 38.76,
+   "standId": "STAND_172",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 36.2,
-   "distanceMeters": 1810
+   "eta": 33.2,
+   "distanceMeters": 1660
   },
   {
-   "x": 78.3,
-   "y": 74.41,
-   "standId": "STAND_46",
+   "x": 33.38,
+   "y": 38.76,
+   "standId": "STAND_172",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 11.4,
-   "distanceMeters": 1810
+   "eta": 10.5,
+   "distanceMeters": 1660
   },
   {
-   "x": 55.76,
-   "y": 37.34,
-   "standId": "STAND_95",
+   "x": 44.02,
+   "y": 44.3,
+   "standId": "STAND_171",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 22.2,
-   "distanceMeters": 2299,
+   "eta": 35.2,
+   "distanceMeters": 2464,
    "viaParkingId": "PARKING_1"
   },
   {
-   "x": 55.76,
-   "y": 37.34,
-   "standId": "STAND_95",
-   "vehicle": true,
-   "weather": "ICE",
-   "eta": 10.2,
-   "distanceMeters": 1614
-  },
-  {
-   "x": 49.78,
-   "y": 66.26,
-   "standId": "STAND_170",
-   "vehicle": false,
-   "weather": "ICE",
-   "eta": 34.5,
-   "distanceMeters": 4654,
-   "viaParkingId": "PARKING_2"
-  },
-  {
-   "x": 49.78,
-   "y": 66.26,
-   "standId": "STAND_170",
-   "vehicle": true,
-   "weather": "ICE",
-   "eta": 14.1,
-   "distanceMeters": 4209
-  },
-  {
-   "x": 33.38,
-   "y": 38.76,
-   "standId": "STAND_169",
-   "vehicle": false,
-   "weather": "ICE",
-   "eta": 12.7,
-   "distanceMeters": 635
-  },
-  {
-   "x": 33.38,
-   "y": 38.76,
-   "standId": "STAND_169",
-   "vehicle": true,
-   "weather": "ICE",
-   "eta": 4.3,
-   "distanceMeters": 635
-  },
-  {
    "x": 44.02,
    "y": 44.3,
-   "standId": "STAND_167",
-   "vehicle": false,
-   "weather": "ICE",
-   "eta": 31.7,
-   "distanceMeters": 1583
-  },
-  {
-   "x": 44.02,
-   "y": 44.3,
-   "standId": "STAND_167",
+   "standId": "STAND_171",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 6.3,
-   "distanceMeters": 1583
+   "eta": 7.7,
+   "distanceMeters": 2071
   },
   {
    "x": 17.57,
    "y": 75.61,
-   "standId": "STAND_146",
+   "standId": "STAND_162",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 22.5,
-   "distanceMeters": 3635,
+   "eta": 35.1,
+   "distanceMeters": 4619,
    "viaParkingId": "PARKING_2"
   },
   {
    "x": 17.57,
    "y": 75.61,
-   "standId": "STAND_146",
+   "standId": "STAND_162",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 12.4,
-   "distanceMeters": 3619
+   "eta": 13.1,
+   "distanceMeters": 3852
   },
   {
    "x": 54.84,
@@ -1316,8 +1317,8 @@
    "standId": "STAND_13E",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 26.9,
-   "distanceMeters": 4168,
+   "eta": 26,
+   "distanceMeters": 4161,
    "viaParkingId": "PARKING_1"
   },
   {
@@ -1327,139 +1328,138 @@
    "vehicle": true,
    "weather": "ICE",
    "eta": 13.6,
-   "distanceMeters": 4045
+   "distanceMeters": 4044
   },
   {
    "x": 29.48,
    "y": 50.49,
-   "standId": "STAND_17",
+   "standId": "STAND_18",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 39.3,
-   "distanceMeters": 2198,
-   "viaParkingId": "PARKING_2"
+   "eta": 43.5,
+   "distanceMeters": 2175
   },
   {
    "x": 29.48,
    "y": 50.49,
-   "standId": "STAND_17",
+   "standId": "STAND_18",
    "vehicle": true,
    "weather": "ICE",
    "eta": 8,
-   "distanceMeters": 2182
+   "distanceMeters": 2175
   },
   {
    "x": 39.1,
    "y": 30.61,
-   "standId": "STAND_53",
+   "standId": "STAND_55",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 27,
-   "distanceMeters": 4132,
+   "eta": 21.4,
+   "distanceMeters": 3983,
    "viaParkingId": "PARKING_1"
   },
   {
    "x": 39.1,
    "y": 30.61,
-   "standId": "STAND_53",
+   "standId": "STAND_55",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 12.8,
-   "distanceMeters": 3770
+   "eta": 13.1,
+   "distanceMeters": 3875
   },
   {
    "x": 48.27,
    "y": 76.92,
-   "standId": "STAND_109A",
+   "standId": "STAND_111A",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 38.3,
-   "distanceMeters": 4941,
+   "eta": 27.6,
+   "distanceMeters": 4587,
    "viaParkingId": "PARKING_2"
   },
   {
    "x": 48.27,
    "y": 76.92,
-   "standId": "STAND_109A",
+   "standId": "STAND_111A",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 15,
-   "distanceMeters": 4496
+   "eta": 15.1,
+   "distanceMeters": 4528
   },
   {
    "x": 27.48,
    "y": 32.41,
-   "standId": "STAND_96",
+   "standId": "STAND_101",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 35.8,
-   "distanceMeters": 2626,
+   "eta": 31.8,
+   "distanceMeters": 2304,
    "viaParkingId": "PARKING_1"
   },
   {
    "x": 27.48,
    "y": 32.41,
-   "standId": "STAND_96",
+   "standId": "STAND_101",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 15.2,
-   "distanceMeters": 2452
+   "eta": 14.3,
+   "distanceMeters": 2302
   },
   {
    "x": 26.99,
    "y": 33.27,
-   "standId": "STAND_50",
+   "standId": "STAND_52",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 39.3,
-   "distanceMeters": 4584,
+   "eta": 36.8,
+   "distanceMeters": 4600,
    "viaParkingId": "PARKING_1"
   },
   {
    "x": 26.99,
    "y": 33.27,
-   "standId": "STAND_50",
+   "standId": "STAND_52",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 13.8,
-   "distanceMeters": 4090
+   "eta": 14.1,
+   "distanceMeters": 4207
   },
   {
    "x": 67.99,
    "y": 42.37,
-   "standId": "STAND_143",
+   "standId": "STAND_147A",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 29,
-   "distanceMeters": 1835,
+   "eta": 27.9,
+   "distanceMeters": 1710,
    "viaParkingId": "PARKING_1"
   },
   {
    "x": 67.99,
    "y": 42.37,
-   "standId": "STAND_143",
+   "standId": "STAND_147A",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 9.5,
-   "distanceMeters": 1501
+   "eta": 10.7,
+   "distanceMeters": 1708
   },
   {
    "x": 42.51,
    "y": 79.21,
-   "standId": "STAND_46",
+   "standId": "STAND_49",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 22.8,
-   "distanceMeters": 1142
+   "eta": 18.3,
+   "distanceMeters": 917
   },
   {
    "x": 42.51,
    "y": 79.21,
-   "standId": "STAND_46",
+   "standId": "STAND_49",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 7.4,
-   "distanceMeters": 1142
+   "eta": 6,
+   "distanceMeters": 917
   },
   {
    "x": 31.23,
@@ -1485,8 +1485,8 @@
    "standId": "STAND_39",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 21.2,
-   "distanceMeters": 1403,
+   "eta": 27.7,
+   "distanceMeters": 1543,
    "viaParkingId": "PARKING_2"
   },
   {
@@ -1496,7 +1496,7 @@
    "vehicle": true,
    "weather": "ICE",
    "eta": 8.9,
-   "distanceMeters": 1401
+   "distanceMeters": 1402
   },
   {
    "x": 31.15,
@@ -1504,8 +1504,8 @@
    "standId": "STAND_13E",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 33.1,
-   "distanceMeters": 4480,
+   "eta": 30.3,
+   "distanceMeters": 4377,
    "viaParkingId": "PARKING_1"
   },
   {
@@ -1515,101 +1515,101 @@
    "vehicle": true,
    "weather": "ICE",
    "eta": 13.5,
-   "distanceMeters": 3986
+   "distanceMeters": 3984
   },
   {
    "x": 42.17,
    "y": 19.51,
-   "standId": "STAND_172",
+   "standId": "STAND_174",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 26.8,
-   "distanceMeters": 1340
+   "eta": 24.8,
+   "distanceMeters": 1239
   },
   {
    "x": 42.17,
    "y": 19.51,
-   "standId": "STAND_172",
+   "standId": "STAND_174",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 8.5,
-   "distanceMeters": 1340
+   "eta": 7.9,
+   "distanceMeters": 1239
   },
   {
    "x": 61,
    "y": 41.97,
-   "standId": "STAND_173",
+   "standId": "STAND_175",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 29,
-   "distanceMeters": 2724,
+   "eta": 27.4,
+   "distanceMeters": 2519,
    "viaParkingId": "PARKING_1"
   },
   {
    "x": 61,
    "y": 41.97,
-   "standId": "STAND_173",
+   "standId": "STAND_175",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 15.8,
-   "distanceMeters": 2550
+   "eta": 15.6,
+   "distanceMeters": 2517
   },
   {
    "x": 13.27,
    "y": 36.94,
-   "standId": "STAND_109A",
+   "standId": "STAND_112B",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 45,
-   "distanceMeters": 2772,
+   "eta": 41.6,
+   "distanceMeters": 2573,
    "viaParkingId": "PARKING_1"
   },
   {
    "x": 13.27,
    "y": 36.94,
-   "standId": "STAND_109A",
+   "standId": "STAND_112B",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 16.1,
-   "distanceMeters": 2598
+   "eta": 15.9,
+   "distanceMeters": 2571
   },
   {
    "x": 62.29,
    "y": 50.56,
-   "standId": "STAND_6",
+   "standId": "STAND_5",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 46.4,
-   "distanceMeters": 2718,
+   "eta": 37.8,
+   "distanceMeters": 2618,
    "viaParkingId": "PARKING_2"
   },
   {
    "x": 62.29,
    "y": 50.56,
-   "standId": "STAND_6",
+   "standId": "STAND_5",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 15.8,
-   "distanceMeters": 2552
+   "eta": 16.2,
+   "distanceMeters": 2616
   },
   {
    "x": 38.62,
    "y": 31.47,
-   "standId": "STAND_30",
+   "standId": "STAND_31",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 25.3,
-   "distanceMeters": 3504,
+   "eta": 18.9,
+   "distanceMeters": 3152,
    "viaParkingId": "PARKING_1"
   },
   {
    "x": 38.62,
    "y": 31.47,
-   "standId": "STAND_30",
+   "standId": "STAND_31",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 11,
-   "distanceMeters": 3175
+   "eta": 10.8,
+   "distanceMeters": 3093
   },
   {
    "x": 21.23,
@@ -1632,58 +1632,58 @@
   {
    "x": 54.25,
    "y": 48.87,
-   "standId": "STAND_122",
+   "standId": "STAND_126A",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 10,
-   "distanceMeters": 502
+   "eta": 15.4,
+   "distanceMeters": 768
   },
   {
    "x": 54.25,
    "y": 48.87,
-   "standId": "STAND_122",
+   "standId": "STAND_126A",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 3.5,
-   "distanceMeters": 502
+   "eta": 5.1,
+   "distanceMeters": 768
   },
   {
    "x": 20.52,
    "y": 77.73,
-   "standId": "STAND_54",
+   "standId": "STAND_56",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 15,
-   "distanceMeters": 1357,
+   "eta": 23.8,
+   "distanceMeters": 1499,
    "viaParkingId": "PARKING_2"
   },
   {
    "x": 20.52,
    "y": 77.73,
-   "standId": "STAND_54",
+   "standId": "STAND_56",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 8.6,
-   "distanceMeters": 1355
+   "eta": 9.5,
+   "distanceMeters": 1497
   },
   {
    "x": 34.64,
    "y": 77.86,
-   "standId": "STAND_170",
+   "standId": "STAND_173",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 22.6,
-   "distanceMeters": 4059,
+   "eta": 23.3,
+   "distanceMeters": 4675,
    "viaParkingId": "PARKING_2"
   },
   {
    "x": 34.64,
    "y": 77.86,
-   "standId": "STAND_170",
+   "standId": "STAND_173",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 11.6,
-   "distanceMeters": 3380
+   "eta": 13.2,
+   "distanceMeters": 3884
   },
   {
    "x": 71.13,
@@ -1691,8 +1691,8 @@
    "standId": "STAND_36",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 34.1,
-   "distanceMeters": 3777,
+   "eta": 33.8,
+   "distanceMeters": 3800,
    "viaParkingId": "PARKING_1"
   },
   {
@@ -1707,21 +1707,21 @@
   {
    "x": 49.65,
    "y": 43.95,
-   "standId": "STAND_73B",
+   "standId": "STAND_96",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 42.9,
-   "distanceMeters": 5409,
+   "eta": 38.5,
+   "distanceMeters": 2745,
    "viaParkingId": "PARKING_1"
   },
   {
    "x": 49.65,
    "y": 43.95,
-   "standId": "STAND_73B",
+   "standId": "STAND_96",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 10.8,
-   "distanceMeters": 3107
+   "eta": 8.3,
+   "distanceMeters": 2257
   },
   {
    "x": 27.08,
@@ -1729,8 +1729,8 @@
    "standId": "STAND_12E",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 44,
-   "distanceMeters": 5021,
+   "eta": 41.1,
+   "distanceMeters": 4918,
    "viaParkingId": "PARKING_1"
   },
   {
@@ -1740,64 +1740,62 @@
    "vehicle": true,
    "weather": "ICE",
    "eta": 14.2,
-   "distanceMeters": 4238
+   "distanceMeters": 4236
   },
   {
    "x": 22.38,
    "y": 82.24,
-   "standId": "STAND_42C",
+   "standId": "STAND_44A",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 13.2,
-   "distanceMeters": 931,
-   "viaParkingId": "PARKING_2"
+   "eta": 18,
+   "distanceMeters": 902
   },
   {
    "x": 22.38,
    "y": 82.24,
-   "standId": "STAND_42C",
+   "standId": "STAND_44A",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 6.1,
-   "distanceMeters": 929
+   "eta": 5.9,
+   "distanceMeters": 902
   },
   {
    "x": 27.21,
    "y": 78.41,
-   "standId": "STAND_10E",
+   "standId": "STAND_9A",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 10.7,
-   "distanceMeters": 909,
-   "viaParkingId": "PARKING_2"
+   "eta": 15.2,
+   "distanceMeters": 758
   },
   {
    "x": 27.21,
    "y": 78.41,
-   "standId": "STAND_10E",
+   "standId": "STAND_9A",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 5.7,
-   "distanceMeters": 873
+   "eta": 5,
+   "distanceMeters": 758
   },
   {
    "x": 49.9,
    "y": 14.26,
-   "standId": "STAND_49",
+   "standId": "STAND_51",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 22.5,
-   "distanceMeters": 3722,
+   "eta": 23.9,
+   "distanceMeters": 3905,
    "viaParkingId": "PARKING_1"
   },
   {
    "x": 49.9,
    "y": 14.26,
-   "standId": "STAND_49",
+   "standId": "STAND_51",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 10,
-   "distanceMeters": 2842
+   "eta": 10.3,
+   "distanceMeters": 2933
   },
   {
    "x": 71.3,
@@ -1805,8 +1803,8 @@
    "standId": "STAND_3",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 37.9,
-   "distanceMeters": 4888,
+   "eta": 37.6,
+   "distanceMeters": 4910,
    "viaParkingId": "PARKING_1"
   },
   {
@@ -1816,43 +1814,43 @@
    "vehicle": true,
    "weather": "ICE",
    "eta": 15.7,
-   "distanceMeters": 4737
+   "distanceMeters": 4736
   },
   {
    "x": 20.13,
    "y": 39.09,
-   "standId": "STAND_170",
+   "standId": "STAND_173",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 18.9,
-   "distanceMeters": 945
+   "eta": 43,
+   "distanceMeters": 2152
   },
   {
    "x": 20.13,
    "y": 39.09,
-   "standId": "STAND_170",
+   "standId": "STAND_173",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 6.2,
-   "distanceMeters": 945
+   "eta": 13.4,
+   "distanceMeters": 2152
   },
   {
    "x": 12.5,
    "y": 12.97,
-   "standId": "STAND_170",
+   "standId": "STAND_173",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 33.5,
-   "distanceMeters": 1677
+   "eta": 15.9,
+   "distanceMeters": 796
   },
   {
    "x": 12.5,
    "y": 12.97,
-   "standId": "STAND_170",
+   "standId": "STAND_173",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 10.6,
-   "distanceMeters": 1677
+   "eta": 5.3,
+   "distanceMeters": 796
   },
   {
    "x": 61.73,
@@ -1860,8 +1858,8 @@
    "standId": "STAND_12E",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 26.1,
-   "distanceMeters": 4127,
+   "eta": 32,
+   "distanceMeters": 4463,
    "viaParkingId": "PARKING_1"
   },
   {
@@ -1871,120 +1869,121 @@
    "vehicle": true,
    "weather": "ICE",
    "eta": 12.3,
-   "distanceMeters": 3591
+   "distanceMeters": 3590
   },
   {
    "x": 77.7,
    "y": 56.07,
-   "standId": "STAND_29",
+   "standId": "STAND_29A",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 48.1,
-   "distanceMeters": 2460,
+   "eta": 39.6,
+   "distanceMeters": 2365,
    "viaParkingId": "PARKING_2"
   },
   {
    "x": 77.7,
    "y": 56.07,
-   "standId": "STAND_29",
+   "standId": "STAND_29A",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 15.1,
-   "distanceMeters": 2431
+   "eta": 14.6,
+   "distanceMeters": 2343
   },
   {
    "x": 35.1,
    "y": 70.93,
-   "standId": "STAND_113",
+   "standId": "STAND_117A",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 28.8,
-   "distanceMeters": 3741,
+   "eta": 34.1,
+   "distanceMeters": 4488,
    "viaParkingId": "PARKING_2"
   },
   {
    "x": 35.1,
    "y": 70.93,
-   "standId": "STAND_113",
+   "standId": "STAND_117A",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 7.5,
-   "distanceMeters": 1992
+   "eta": 8.6,
+   "distanceMeters": 2377
   },
   {
    "x": 42,
    "y": 35.25,
-   "standId": "STAND_29",
+   "standId": "STAND_29A",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 23.9,
-   "distanceMeters": 3501,
+   "eta": 17.4,
+   "distanceMeters": 3153,
    "viaParkingId": "PARKING_1"
   },
   {
    "x": 42,
    "y": 35.25,
-   "standId": "STAND_29",
+   "standId": "STAND_29A",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 11.1,
-   "distanceMeters": 3208
+   "eta": 10.9,
+   "distanceMeters": 3130
   },
   {
    "x": 42.02,
    "y": 70.88,
-   "standId": "STAND_43C",
+   "standId": "STAND_46",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 12.9,
-   "distanceMeters": 646
+   "eta": 7.2,
+   "distanceMeters": 457,
+   "viaParkingId": "PARKING_2"
   },
   {
    "x": 42.02,
    "y": 70.88,
-   "standId": "STAND_43C",
+   "standId": "STAND_46",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 4.4,
-   "distanceMeters": 646
+   "eta": 2.9,
+   "distanceMeters": 398
   },
   {
    "x": 16.75,
    "y": 52.16,
-   "standId": "STAND_166",
+   "standId": "STAND_169",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 31,
-   "distanceMeters": 4156,
+   "eta": 39.8,
+   "distanceMeters": 4837,
    "viaParkingId": "PARKING_2"
   },
   {
    "x": 16.75,
    "y": 52.16,
-   "standId": "STAND_166",
+   "standId": "STAND_169",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 13.9,
-   "distanceMeters": 4140
+   "eta": 14.2,
+   "distanceMeters": 4249
   },
   {
    "x": 13.59,
    "y": 46.5,
-   "standId": "STAND_66",
+   "standId": "STAND_67A",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 55.3,
-   "distanceMeters": 5758,
+   "eta": 52.7,
+   "distanceMeters": 5743,
    "viaParkingId": "PARKING_1"
   },
   {
    "x": 13.59,
    "y": 46.5,
-   "standId": "STAND_66",
+   "standId": "STAND_67A",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 17.3,
-   "distanceMeters": 5264
+   "eta": 17.5,
+   "distanceMeters": 5350
   },
   {
    "x": 44.23,
@@ -1992,8 +1991,8 @@
    "standId": "STAND_187",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 44.1,
-   "distanceMeters": 2914,
+   "eta": 44.2,
+   "distanceMeters": 2812,
    "viaParkingId": "PARKING_1"
   },
   {
@@ -2003,7 +2002,7 @@
    "vehicle": true,
    "weather": "ICE",
    "eta": 8.8,
-   "distanceMeters": 2420
+   "distanceMeters": 2419
   },
   {
    "x": 57.16,
@@ -2011,8 +2010,8 @@
    "standId": "STAND_36",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 18.4,
-   "distanceMeters": 2991,
+   "eta": 20.1,
+   "distanceMeters": 3116,
    "viaParkingId": "PARKING_1"
   },
   {
@@ -2027,115 +2026,115 @@
   {
    "x": 30.93,
    "y": 62.64,
-   "standId": "STAND_169",
+   "standId": "STAND_172",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 20.6,
-   "distanceMeters": 3728,
+   "eta": 24.4,
+   "distanceMeters": 4768,
    "viaParkingId": "PARKING_2"
   },
   {
    "x": 30.93,
    "y": 62.64,
-   "standId": "STAND_169",
+   "standId": "STAND_172",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 12.2,
-   "distanceMeters": 3561
+   "eta": 14.6,
+   "distanceMeters": 4381
   },
   {
    "x": 53.11,
    "y": 47.78,
-   "standId": "STAND_64",
+   "standId": "STAND_65",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 27.3,
-   "distanceMeters": 4431,
+   "eta": 26.2,
+   "distanceMeters": 4365,
    "viaParkingId": "PARKING_1"
   },
   {
    "x": 53.11,
    "y": 47.78,
-   "standId": "STAND_64",
+   "standId": "STAND_65",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 14.4,
-   "distanceMeters": 4308
+   "eta": 14.2,
+   "distanceMeters": 4248
   },
   {
    "x": 33.86,
    "y": 20.89,
-   "standId": "STAND_53",
+   "standId": "STAND_55",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 33,
-   "distanceMeters": 4433,
+   "eta": 30.5,
+   "distanceMeters": 4437,
    "viaParkingId": "PARKING_1"
   },
   {
    "x": 33.86,
    "y": 20.89,
-   "standId": "STAND_53",
+   "standId": "STAND_55",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 12.6,
-   "distanceMeters": 3706
+   "eta": 12.9,
+   "distanceMeters": 3811
   },
   {
    "x": 46.71,
    "y": 26.51,
-   "standId": "STAND_96",
+   "standId": "STAND_101",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 24.1,
-   "distanceMeters": 2038,
+   "eta": 23.9,
+   "distanceMeters": 1910,
    "viaParkingId": "PARKING_1"
   },
   {
    "x": 46.71,
    "y": 26.51,
-   "standId": "STAND_96",
+   "standId": "STAND_101",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 6.2,
-   "distanceMeters": 1573
+   "eta": 6.3,
+   "distanceMeters": 1593
   },
   {
    "x": 32.6,
    "y": 53.63,
-   "standId": "STAND_144",
+   "standId": "STAND_149",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 43.2,
-   "distanceMeters": 2158
+   "eta": 37.4,
+   "distanceMeters": 1871
   },
   {
    "x": 32.6,
    "y": 53.63,
-   "standId": "STAND_144",
+   "standId": "STAND_149",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 8,
-   "distanceMeters": 2158
+   "eta": 7.1,
+   "distanceMeters": 1871
   },
   {
    "x": 19.43,
    "y": 26.51,
-   "standId": "STAND_13E",
+   "standId": "STAND_15",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 42.8,
-   "distanceMeters": 4961,
+   "eta": 40,
+   "distanceMeters": 4859,
    "viaParkingId": "PARKING_1"
   },
   {
    "x": 19.43,
    "y": 26.51,
-   "standId": "STAND_13E",
+   "standId": "STAND_15",
    "vehicle": true,
    "weather": "ICE",
    "eta": 14.9,
-   "distanceMeters": 4467
+   "distanceMeters": 4466
   },
   {
    "x": 54.3,
@@ -2143,8 +2142,8 @@
    "standId": "STAND_189",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 17,
-   "distanceMeters": 1622,
+   "eta": 15,
+   "distanceMeters": 1422,
    "viaParkingId": "PARKING_1"
   },
   {
@@ -2154,102 +2153,102 @@
    "vehicle": true,
    "weather": "ICE",
    "eta": 9,
-   "distanceMeters": 1419
+   "distanceMeters": 1420
   },
   {
    "x": 57.34,
    "y": 49.94,
-   "standId": "STAND_137",
+   "standId": "STAND_142",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 53.5,
-   "distanceMeters": 5033,
+   "eta": 43.5,
+   "distanceMeters": 4911,
    "viaParkingId": "PARKING_2"
   },
   {
    "x": 57.34,
    "y": 49.94,
-   "standId": "STAND_137",
+   "standId": "STAND_142",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 15.3,
-   "distanceMeters": 4588
+   "eta": 16.1,
+   "distanceMeters": 4852
   },
   {
    "x": 53.59,
    "y": 61.8,
-   "standId": "STAND_12W",
+   "standId": "STAND_13E",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 31.6,
-   "distanceMeters": 1889,
+   "eta": 23.6,
+   "distanceMeters": 1877,
    "viaParkingId": "PARKING_2"
   },
   {
    "x": 53.59,
    "y": 61.8,
-   "standId": "STAND_12W",
+   "standId": "STAND_13E",
    "vehicle": true,
    "weather": "ICE",
    "eta": 11.8,
-   "distanceMeters": 1887
+   "distanceMeters": 1875
   },
   {
    "x": 58.91,
    "y": 30.19,
-   "standId": "STAND_149",
+   "standId": "STAND_164",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 17.5,
-   "distanceMeters": 1283,
+   "eta": 17.8,
+   "distanceMeters": 1388,
    "viaParkingId": "PARKING_1"
   },
   {
    "x": 58.91,
    "y": 30.19,
-   "standId": "STAND_149",
+   "standId": "STAND_164",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 7.5,
-   "distanceMeters": 1163
+   "eta": 8.8,
+   "distanceMeters": 1386
   },
   {
    "x": 53.22,
    "y": 21.08,
-   "standId": "STAND_65",
+   "standId": "STAND_67A",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 19.4,
-   "distanceMeters": 3986,
+   "eta": 25.6,
+   "distanceMeters": 4385,
    "viaParkingId": "PARKING_1"
   },
   {
    "x": 53.22,
    "y": 21.08,
-   "standId": "STAND_65",
+   "standId": "STAND_67A",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 12.2,
-   "distanceMeters": 3580
+   "eta": 12.4,
+   "distanceMeters": 3642
   },
   {
    "x": 25.13,
    "y": 70.29,
-   "standId": "STAND_109B",
+   "standId": "STAND_113",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 15,
-   "distanceMeters": 3669,
+   "eta": 24.7,
+   "distanceMeters": 3692,
    "viaParkingId": "PARKING_2"
   },
   {
    "x": 25.13,
    "y": 70.29,
-   "standId": "STAND_109B",
+   "standId": "STAND_113",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 12.5,
-   "distanceMeters": 3653
+   "eta": 10.3,
+   "distanceMeters": 2925
   }
  ]
 }

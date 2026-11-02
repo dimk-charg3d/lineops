@@ -204,7 +204,7 @@ export function useCanvasEngine({
 
   // Фон настоящего аэродрома: перроны, оси рулёжек, здания у перрона и съезды к бортам
   const groundPaths = useMemo(() => {
-    const apron = new Path2D(), taxi = new Path2D(), context = new Path2D(), spur = new Path2D(), zones = new Path2D();
+    const apron = new Path2D(), taxi = new Path2D(), context = new Path2D(), spur = new Path2D();
     const ring = (path: Path2D, pts: { x: number; y: number }[], close: boolean) => {
       pts.forEach((q, i) => (i ? path.lineTo(q.x, q.y) : path.moveTo(q.x, q.y)));
       if (close) path.closePath();
@@ -213,9 +213,8 @@ export function useCanvasEngine({
     // Оси рулёжек — сглаженные: на схеме точки идут по кривой, а не по углам
     (scene.taxiLines ?? scene.taxiways).forEach(t => ring(taxi, roundPolyline(t, TAXIWAY_CORNER), false));
     scene.context.forEach(b => ring(context, b, true));
-    scene.scheme?.zones.forEach(z => ring(zones, z, true));
     for (const r of scene.roads) if (r.spur) { spur.moveTo(r.a.x, r.a.y); spur.lineTo(r.b.x, r.b.y); }
-    return { apron, taxi, context, spur, zones };
+    return { apron, taxi, context, spur };
   }, [scene]);
 
   // Плашки стоянок и баз — для раскладки маркеров сотрудников (проценты карты)

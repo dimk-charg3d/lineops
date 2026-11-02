@@ -394,9 +394,8 @@ function scenarioVehicles(): ControlScenarioResult {
     'Пеший B1 у ПТО-2; вызов на дальнюю стоянку южного комплекса. Сравниваются варианты «пешком» и «до автопарка → на машине». Затем пул исчерпывается.');
   const p2 = SVO_FACILITIES.find(f => f.id === 'PTO_2')!;
   const base = shift(1, 0, 0, 0).map(w => ({ ...w, x: p2.x, y: p2.y, status: 'FREE_STATIONARY' as const, pathWaypoints: undefined, vehicle: 'WALK' as const }));
+  const stand = far('F', 0);
   configureVehiclePool([], 0);
-  // Дальняя пешком стоянка южного комплекса: откуда машина заведомо выгоднее
-  const stand = SVO_STANDS.filter(s => s.complex === 'SOUTH').reduce((a, b) => (eta(base[0], b).etaMinutes > eta(base[0], a).etaMinutes ? b : a));
   const walkEta = eta(base[0], stand).etaMinutes;
   configureVehiclePool(SVO_FACILITIES.filter(f => f.type === 'PARKING').map(f => ({ id: f.id, label: f.code, x: f.x, y: f.y })), 2);
   const before = getVehiclePool().reduce((s, p) => s + p.available, 0);
