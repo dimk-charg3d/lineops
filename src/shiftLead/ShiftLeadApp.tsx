@@ -8,7 +8,7 @@
  * ============================================================================
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Bug, LayoutDashboard, LogIn, Radio, RefreshCw, Users, WifiOff } from 'lucide-react';
+import { BookOpen, Bug, LayoutDashboard, LogIn, Radio, RefreshCw, Users, WifiOff, ArrowLeftRight } from 'lucide-react';
 import { useServerAuth } from '../hooks/useServerAuth';
 import { useRemoteShift } from '../hooks/useRemoteShift';
 import { fetchTimeline, type TimelineRow } from '../services/serverLink';
@@ -19,6 +19,7 @@ import { REAL_SVO_FACILITIES, SVO_STANDS } from '../constants';
 import { restoreVehiclePool } from '../services/vehiclePool';
 import type { EngineCommand } from '../engine/ShiftEngine';
 import { formatSimClock } from '../utils/time';
+import { openRoleUi, setMapFocus, type MapFocus } from './focus';
 import { MonitorTab } from './MonitorTab';
 import { DebugTab } from './DebugTab';
 import { CatalogTab } from './CatalogTab';
@@ -59,11 +60,31 @@ const LoginPanel: React.FC<{ onLogin: (login: string, password: string) => Promi
           <LogIn className="w-4 h-4" /> {busy ? 'Вхожу…' : auth.health?.openStand ? 'Открытый стенд: вхожу сам…' : 'Войти'}
         </button>
         {auth.health?.openStand && <div className="text-[12px] text-center" style={{ color: 'var(--text-3)' }}>На открытом стенде вход под начальником смены выполняется автоматически.</div>}
-        <a className="ui-btn w-full justify-center" href={window.location.pathname + window.location.search}>Вернуться к диспетчерской</a>
+        <a className="ui-btn w-full justify-center" href={window.location.pathname + window.location.search} onClick={e => { e.preventDefault(); openRoleUi('DISPATCHER'); }}>Вернуться к диспетчерской</a>
       </form>
     </div>
   );
 };
+
+const RoleSwitchPanel: React.FC<{ busy: boolean; error: string | null; onSwitch: () => void; onLogout: () => void }> = ({ busy, error, onSwitch, onLogout }) => (
+  <div className="min-h-screen flex items-center justify-center p-6" style={{ background: 'var(--bg)', color: 'var(--text)' }}>
+    <div className="ui-panel w-full max-w-md p-5 space-y-4">
+      <div>
+        <div className="ui-label">LineOps · рабочее место</div>
+        <h1 className="text-[20px] font-bold mt-1">Вы вошли как диспетчер</h1>
+        <p className="text-[12.5px] mt-1" style={{ color: 'var(--text-3)' }}>Аккаунт и смена останутся теми же. В кабинете начальника — мониторинг, разбор решений, каталог и настройки смены.</p>
+      </div>
+      {error && <div className="text-[12.5px]" style={{ color: 'var(--danger)' }} role="alert">{error}</div>}
+      <button className="ui-btn ui-btn-primary w-full" style={{ height: 40 }} onClick={onSwitch} disabled={busy}>
+        <LayoutDashboard className="w-4 h-4" /> {busy ? 'Переключаю…' : 'Открыть кабинет начальника'}
+      </button>
+      <div className="flex gap-2">
+        <a className="ui-btn flex-1 justify-center" href={`${window.location.pathname}${window.location.search}`} onClick={e => { e.preventDefault(); openRoleUi('DISPATCHER'); }}>Остаться диспетчером</a>
+        <button className="ui-btn" onClick={onLogout}>Выйти</button>
+      </div>
+    </div>
+  </div>
+);
 
 export const ShiftLeadApp: React.FC = () => {
   const auth = useServerAuth();
@@ -71,6 +92,8 @@ export const ShiftLeadApp: React.FC = () => {
   const [debugTaskId, setDebugTaskId] = useState<string | null>(null);
   const [timeline, setTimeline] = useState<TimelineRow[]>([]);
   const [timelineLoading, setTimelineLoading] = useState(false);
+  const [roleBusy, setRoleBusy] = useState(false);
+  const [roleError, setRoleError] = useState<string | null>(null);
   const triedOpenStand = useRef(false);
 
   useEffect(() => {
@@ -84,6 +107,22 @@ export const ShiftLeadApp: React.FC = () => {
   const remote = remoteShift.remote;
   const state = remote?.state;
   const session = auth.session;
+
+  const switchToLead = useCallback(async () => {
+    setRoleBusy(true); setRoleError(null);
+    const res = await auth.switchRole('SHIFT_LEAD');
+    setRoleBusy(false);
+    if (!res.ok) setRoleError(res.reason === 'offline' ? 'Сервер не отвечает.' : res.reason === 'room_closed' ? 'Смена уже закрыта.' : 'Не удалось переключить рабочее место.');
+  }, [auth.switchRole]);
+
+  const switchToDispatcher = useCallback(async (focus?: MapFocus) => {
+    if (focus) setMapFocus(focus);
+    setRoleBusy(true); setRoleError(null);
+    const res = await auth.switchRole('DISPATCHER');
+    setRoleBusy(false);
+    if (res.ok) openRoleUi('DISPATCHER');
+    else setRoleError(res.reason === 'offline' ? 'Сервер не отвечает.' : res.reason === 'room_closed' ? 'Смена уже закрыта.' : 'Не удалось переключить рабочее место.');
+  }, [auth.switchRole]);
 
   // Кабинет читает пул машин из модуля, как и диспетчерская: он приходит в состоянии
   useEffect(() => {
@@ -143,6 +182,9 @@ export const ShiftLeadApp: React.FC = () => {
 
   if (!isLead) {
     if (auth.available === null) return <div className="min-h-screen flex items-center justify-center" style={{ background: 'var(--bg)', color: 'var(--text-3)' }}>Проверяю сервер…</div>;
+    if (auth.session?.role === 'DISPATCHER') {
+      return <RoleSwitchPanel busy={roleBusy} error={roleError} onSwitch={() => void switchToLead()} onLogout={auth.logout} />;
+    }
     return <LoginPanel auth={auth} onLogin={auth.login} />;
   }
 
@@ -182,10 +224,14 @@ export const ShiftLeadApp: React.FC = () => {
             {remoteShift.lostAt ? 'нет связи' : 'сервер на связи'}
           </span>
           <span className="ui-tag">{state.isPaused ? 'пауза' : `×${state.simSpeed}`}</span>
-          <a className="ui-btn ui-btn-sm" href={window.location.pathname + window.location.search}>На карту</a>
+          <button className="ui-btn ui-btn-sm" onClick={() => void switchToDispatcher({})} disabled={roleBusy} title="Остаться тем же аккаунтом и сменой, перейти на экран диспетчера">
+            <ArrowLeftRight className="w-3.5 h-3.5" /> {roleBusy ? 'Переключаю…' : 'Диспетчерская'}
+          </button>
           <button className="ui-btn ui-btn-sm" onClick={auth.logout}>Выйти</button>
         </div>
       </header>
+
+      {roleError && <div className="px-4 pt-2"><div className="ui-card px-3 py-2 text-[12.5px]" style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}>{roleError}</div></div>}
 
       {remote?.toast && (
         <div className="px-4 pt-2">
@@ -202,6 +248,7 @@ export const ShiftLeadApp: React.FC = () => {
             anomalies={anomalyResult.anomalies}
             connectedEngineers={remoteShift.engineers}
             onDebug={taskId => { setDebugTaskId(taskId); setTab('DEBUG'); }}
+            onMap={focus => void switchToDispatcher(focus)}
           />
         )}
         {tab === 'DEBUG' && <DebugTab state={state} stands={stands} timeline={timeline} loading={timelineLoading} onRefresh={loadTimeline} initialTaskId={debugTaskId} send={command} />}

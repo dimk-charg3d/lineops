@@ -11,10 +11,19 @@ export interface MapFocus {
 
 const KEY = 'lineops.mapFocus.v1';
 
-export function requestMapFocus(focus: MapFocus): void {
+/** Запомнить, что подсветить на карте; переход делает вызывающий после смены роли */
+export function setMapFocus(focus: MapFocus): void {
   try { localStorage.setItem(KEY, JSON.stringify(focus)); } catch { /* без хранилища */ }
-  // Кабинет живёт по hash-маршруту; основное место — тот же адрес без hash
-  window.location.href = `${window.location.pathname}${window.location.search}`;
+}
+
+/**
+ * Перейти в интерфейс выбранной роли. Hash-маршрут сам по себе не перезагружает
+ * документ, поэтому после смены адреса явно перезагружаем вкладку.
+ */
+export function openRoleUi(role: 'DISPATCHER' | 'SHIFT_LEAD'): void {
+  if (role === 'SHIFT_LEAD') window.location.hash = '#/shift-lead';
+  else window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+  window.location.reload();
 }
 
 export function takeMapFocus(): MapFocus | null {

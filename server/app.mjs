@@ -123,6 +123,7 @@ export const ERROR_TEXT = {
   login_taken: 'Такой логин уже занят',
   bad_login: 'Логин: 3–32 знака — латинские буквы, цифры, точка, дефис, подчёркивание',
   weak_password: 'Пароль: не короче 8 знаков, не совпадает с логином',
+  bad_role: 'Роль рабочего места: DISPATCHER или SHIFT_LEAD',
   too_many_registrations: 'С вашего адреса уже зарегистрировано много учётных записей, попробуйте позже',
   forbidden: 'Эта смена принадлежит другому пользователю',
   internal: 'Внутренняя ошибка сервера; сообщите requestId'
@@ -344,11 +345,13 @@ export function createApp({
 
   /**
    * Владелец смены. Встроенная учётная запись dispatcher и открытый стенд — общие (null):
-   * их смены видят все, кто входит так же. Зарегистрированный пользователь — владелец своих смен
+   * их смены видят все, кто входит так же. Зарегистрированный пользователь — владелец своих смен.
+   * Встроенный chief — старший стенда и видит архив всех смен; зарегистрированный начальник
+   * смены остаётся владельцем своих.
    */
   const ownerOf = w => (w.login === 'dispatcher' || !w.login ? null : w.login);
-  /** Начальник смены видит все смены; остальные — только свои */
-  const canSeeRoom = (w, r) => w.role === ROLES.SHIFT_LEAD || (r.owner ?? null) === ownerOf(w);
+  /** Начальник смены видит все смены только у встроенной учётной записи chief; остальные — свои */
+  const canSeeRoom = (w, r) => w.login === 'chief' || (r.owner ?? null) === ownerOf(w);
 
   /** Новая смена с учётом предела на адрес; null — мест нет */
   const roomOwners = new Map();
@@ -567,7 +570,7 @@ export function createApp({
       method: 'GET', path: '/api/shifts', auth: 'desk', handler: (ctx, w) => {
         const code = ctx.url.searchParams.get('code');
         const limit = intParam(ctx.url, 'limit', { min: 1, max: 100, fallback: 30 });
-        if (!code) return store.closedRooms(limit, w.role === ROLES.SHIFT_LEAD ? undefined : ownerOf(w)).map(archiveItem);
+        if (!code) return store.closedRooms(limit, w.login === 'chief' ? undefined : ownerOf(w)).map(archiveItem);
         const r = store.getRoom(code.toUpperCase());
         if (!r || r.closedAt == null || !canSeeRoom(w, r)) throw new HttpError(404, 'not_found');
         const snap = store.latestSnapshot(r.code);
@@ -633,6 +636,28 @@ export function createApp({
           store.addEvent(now(), w.login, 'logout', { role: w.role }, w.room);
         }
         return { ok: true };
+      }
+    },
+
+    {
+      /**
+       * Переключение рабочего места: зарегистрированный человек равен сам себе и
+       * выбирает, кем работать в этой смене — диспетчером или начальником.
+       * Смена, логин и права владельца не меняются; меняется только роль токена.
+       * Старая пара токенов отзывается, чтобы прежний режим не остался открытым.
+       */
+      method: 'POST', path: '/api/role', auth: 'desk', handler: async (ctx, w) => {
+        const body = await readJson(ctx.req);
+        const role = body?.role;
+        if (role !== ROLES.DISPATCHER && role !== ROLES.SHIFT_LEAD) throw new HttpError(400, 'bad_role');
+        if (!rooms.get(w.room)) throw new HttpError(410, 'room_closed');
+        const refresh = verifyToken(body?.refreshToken, tokenSecret, now());
+        if (refresh?.typ === 'refresh' && refresh.sub === w.sub) revoke(refresh);
+        const session = { role, login: w.login, room: w.room };
+        revoke(w);
+        store.addEvent(now(), w.login, 'role_switched', { from: w.role, to: role }, w.room);
+        ctx.actor = session;
+        return issue(session);
       }
     },
 

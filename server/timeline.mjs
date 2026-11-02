@@ -42,6 +42,7 @@ const COMMAND_TEXT = {
 const EVENT_TEXT = {
   login: d => `Вход (${d.role ?? ''})`,
   login_failed: d => `Неудачный вход${d.reason ? `: ${d.reason}` : ''}`,
+  role_switched: d => `Рабочее место: ${d.from === 'SHIFT_LEAD' ? 'начальник смены' : 'диспетчер'} → ${d.to === 'SHIFT_LEAD' ? 'начальник смены' : 'диспетчер'}`,
   connect: d => `Подключился (${d.role ?? ''})`,
   disconnect: d => `Отключился (${d.role ?? ''})`,
   command_rejected: d => `Команда ${d.type ?? '?'} отклонена: ${d.code}`,

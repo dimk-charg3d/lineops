@@ -115,6 +115,27 @@ export async function login(loginName: string, password: string, base?: string, 
   }
 }
 
+/**
+ * Сменить рабочее место, оставаясь тем же человеком и в той же смене.
+ * Сервер отзывает прежнюю пару токенов и выдаёт новую с выбранной ролью.
+ */
+export async function switchSessionRole(session: Session, role: 'DISPATCHER' | 'SHIFT_LEAD', base?: string): Promise<LoginResult> {
+  try {
+    const res = await apiFetch('api/role', base, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${session.token}` },
+      body: JSON.stringify({ role, ...(session.refreshToken ? { refreshToken: session.refreshToken } : {}) })
+    });
+    if (res.status === 401) return { ok: false, reason: 'invalid' };
+    if (res.status === 410) return { ok: false, reason: 'room_closed' };
+    if (res.status === 429) return { ok: false, reason: 'too_many' };
+    if (!res.ok) return { ok: false, reason: 'invalid' };
+    return { ok: true, session: (await res.json()) as Session };
+  } catch {
+    return { ok: false, reason: 'offline' };
+  }
+}
+
 /** Регистрация своей учётной записи диспетчера; сразу вход в новую свою смену */
 export async function register(loginName: string, password: string, base?: string): Promise<LoginResult> {
   try {
