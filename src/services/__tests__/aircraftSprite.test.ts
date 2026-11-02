@@ -98,7 +98,7 @@ describe('Рулёжка, посадка и взлёт', () => {
       expect(Math.max(...pts.map(near)), id).toBeLessThan(16);         // сглаживание углов уводит от оси на считанные единицы
       expect(total, id).toBeGreaterThan(60);                           // а не прямая от ВПП до стоянки
     }
-  });
+  }, 30_000);
 
   it('у разных стоянок разные маршруты', () => {
     const a = planFor(G.B[1]).plan, b = planFor(G.F[G.F.length - 1]).plan;

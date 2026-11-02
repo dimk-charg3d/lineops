@@ -128,3 +128,12 @@ export function workerClusterPos(worker: Worker, idx: ClusterIndexes) {
   }
   return { x: anchorX, y: anchorY };
 }
+
+const CATEGORY_ORDER: Record<string, number> = { B1: 0, B2: 1, A: 2 };
+
+/** Кто сейчас на базе: те же люди, что в плашке «свободно N»; сначала B1 и B2, затем A */
+export function workersAtBase(workers: Worker[], baseId: string, baseCenters: BaseCenters): Worker[] {
+  return workers
+    .filter(w => w.baseId === baseId && w.status === 'FREE_STATIONARY' && !w.offShift && !isParkedAway(w, baseCenters))
+    .sort((a, b) => (CATEGORY_ORDER[a.categoryCode] ?? 3) - (CATEGORY_ORDER[b.categoryCode] ?? 3) || a.name.localeCompare(b.name, 'ru'));
+}
