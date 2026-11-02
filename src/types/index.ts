@@ -587,6 +587,8 @@ export interface HoverTooltipData {
   title: string;
   subtitle: string;
   details: { label: string; value: string }[];
+  /** Кто сейчас на этой базе; пустой список — на базе никого */
+  people?: { name: string; code: string }[];
   x: number;
   y: number;
 }

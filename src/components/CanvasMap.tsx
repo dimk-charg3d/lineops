@@ -69,6 +69,9 @@ const coverageLegend = (sla: number): { color: string; label: string }[] => [
   { color: '#ef4444', label: `Не успевают (>${sla} мин)` }
 ];
 
+/** Сколько людей показывать в подсказке базы: остальные — в панели */
+const TOOLTIP_PEOPLE = 10;
+
 const TOOLTIP_KIND: Record<string, string> = { WORKER: 'Сотрудник', STAND: 'Стоянка', FACILITY: 'База' };
 
 export const CanvasMap: React.FC<CanvasMapProps> = (props) => {
@@ -151,7 +154,8 @@ export const CanvasMap: React.FC<CanvasMapProps> = (props) => {
           className="ui-panel fixed z-50 pointer-events-none p-3 min-w-[240px] max-w-[320px] text-[12.5px]"
           style={{
             left: `${Math.min(window.innerWidth - 340, hoverTooltip.x + 18)}px`,
-            top: `${Math.min(window.innerHeight - 220, hoverTooltip.y + 18)}px`
+            // Список людей выше обычной подсказки: не должен уйти за низ экрана
+            top: `${Math.min(window.innerHeight - 220 - Math.min(hoverTooltip.people?.length ?? 0, TOOLTIP_PEOPLE) * 22, hoverTooltip.y + 18)}px`
           }}
         >
           <div className="flex items-center justify-between gap-3">
@@ -167,6 +171,23 @@ export const CanvasMap: React.FC<CanvasMapProps> = (props) => {
               </div>
             ))}
           </div>
+          {hoverTooltip.people && (
+            <div className="mt-2">
+              <div className="ui-label mb-1">Сейчас на базе · <span className="num">{hoverTooltip.people.length}</span></div>
+              {hoverTooltip.people.length === 0 && <div style={{ color: 'var(--text-3)' }}>Никого</div>}
+              <div className="space-y-0.5">
+                {hoverTooltip.people.slice(0, TOOLTIP_PEOPLE).map((p, idx) => (
+                  <div key={idx} className="flex items-baseline gap-2">
+                    <span className="ui-tag num shrink-0">{p.code}</span>
+                    <span className="truncate">{p.name}</span>
+                  </div>
+                ))}
+              </div>
+              {hoverTooltip.people.length > TOOLTIP_PEOPLE && (
+                <div className="mt-1" style={{ color: 'var(--text-3)' }}>И ещё {hoverTooltip.people.length - TOOLTIP_PEOPLE}: все во вкладке «Смена»</div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

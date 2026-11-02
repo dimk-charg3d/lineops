@@ -31,7 +31,7 @@ import { buildCustomScene, buildSvoScene, FIELD_H, FIELD_W, MapScene, markerDens
 import { MAP_THEME } from '../canvas/theme';
 import { parkingPool } from '../canvas/primitives';
 import { roundPolyline, chainSegments } from '../canvas/geometry';
-import { BaseCenters, buildClusterIndexes, isParkedAway, LabelBox, workerClusterPos } from '../canvas/workerLayout';
+import { BaseCenters, buildClusterIndexes, isParkedAway, LabelBox, workerClusterPos, workersAtBase } from '../canvas/workerLayout';
 import { facilityScale, Frame, markerScale, STATIC_PAD } from '../canvas/frame';
 import { Aircraft, TrafficState, updateAircraft } from '../canvas/aircraftLifecycle';
 import { drawStaticLayer } from '../canvas/layers/staticLayer';
@@ -624,13 +624,14 @@ export function useCanvasEngine({
       const fac = facilityAt(lx, ly);
       if (fac) {
         foundNodeId = fac.id;
-        const free = workersRef.current.filter(w => w.baseId === fac.id && w.status === 'FREE_STATIONARY' && !w.offShift).length;
+        const here = workersAtBase(workersRef.current, fac.id, baseCenters);
         const pool = fac.kind === 'PARKING' ? parkingPool(fac.id) : null;
         foundHit = {
           type: 'FACILITY',
           title: fac.name,
           subtitle: FACILITY_SUBTITLE[fac.kind],
-          details: pool ? [{ label: 'Свободно машин:', value: pool }] : [{ label: 'Свободных на базе:', value: String(free) }],
+          details: pool ? [{ label: 'Свободно машин:', value: pool }] : [],
+          ...(fac.kind === 'PARKING' ? {} : { people: here.map(w => ({ name: w.name, code: w.categoryCode })) }),
           x: e.clientX,
           y: e.clientY
         };
