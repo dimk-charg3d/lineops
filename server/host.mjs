@@ -96,6 +96,7 @@ const LEAD_ONLY = new Set(['MANUAL_ASSIGN', 'UNASSIGN']);
 const NOT_JOURNALED = new Set(['SET_MANUAL_ACK']);
 /** Сколько последних номеров действий из очередей телефонов помнит смена */
 const HANDLED_CIDS_MAX = 2000;
+const GPS_MIN_INTERVAL_MS = 900;
 /** Заявитель извне (пилот, бортпроводник, система авиакомпании): может только подать заявку */
 export const REPORTER = 'REPORTER';
 const REQUEST_SOURCES = new Set(['PILOT', 'CABIN_CREW', 'GROUND_STAFF', 'OCC']);
@@ -462,6 +463,16 @@ export class ShiftHost {
     // Прежний протокол приложения инженера: ответ на вызов
     if (msg.t === 'respond') {
       this.#command(client, undefined, { type: 'RESPOND', notificationId: msg.notificationId, accept: msg.accept });
+      return;
+    }
+    // Точка с телефона идёт часто и только про себя: мимо журнала и немедленной рассылки
+    if (msg.t === 'gps') {
+      if (client.role !== ROLES.ENGINEER || !client.workerId) return;
+      if (this.now() - (client.gpsAt ?? 0) < GPS_MIN_INTERVAL_MS) return;
+      const { x, y, accuracyM, relative } = msg;
+      if (![x, y, accuracyM].every(Number.isFinite) || x < 0 || x > 100 || y < 0 || y > 100 || accuracyM < 0) return;
+      client.gpsAt = this.now();
+      this.engine.dispatch({ type: 'GPS_FIX', workerId: client.workerId, x, y, accuracyM, relative: relative === true });
       return;
     }
     if (msg.t === 'cmd') {

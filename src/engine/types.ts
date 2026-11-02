@@ -17,6 +17,8 @@ export type EngineCommand =
   /** auto — вызов сценария: без сообщения диспетчеру и без снятия паузы */
   | { type: 'CREATE_CALL'; task: OtoTask; auto?: boolean }
   /** Заявка извне попадает в разбор диспетчерской, вызова и инженера ещё нет */
+  /** Точка с телефона инженера в единицах карты: на сервере только про свой телефон */
+  | { type: 'GPS_FIX'; workerId: string; x: number; y: number; accuracyM: number; relative?: boolean }
   | { type: 'SUBMIT_REQUEST'; request: Omit<DefectRequest, 'status' | 'reportedAtSimSec'> }
   /** Диспетчер разобрал заявку и создал по ней вызов */
   | { type: 'ACCEPT_REQUEST'; requestId: string; task: OtoTask }

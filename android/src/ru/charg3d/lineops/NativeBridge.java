@@ -10,8 +10,11 @@ import android.webkit.JavascriptInterface;
 public class NativeBridge {
     private final Context ctx;
 
-    NativeBridge(Context ctx) {
-        this.ctx = ctx.getApplicationContext();
+    private final MainActivity activity;
+
+    NativeBridge(MainActivity activity) {
+        this.activity = activity;
+        this.ctx = activity.getApplicationContext();
     }
 
     /** Инженер вошёл в смену или вышел из неё */
@@ -31,6 +34,17 @@ public class NativeBridge {
     @JavascriptInterface
     public void clearCall() {
         ShiftService.clearCall(ctx);
+    }
+
+    /** Сайт идёт по HTTP, WebView геопозицию ему не отдаст: точки берутся здесь и передаются странице */
+    @JavascriptInterface
+    public void startGps() {
+        activity.runOnUiThread(activity::startGps);
+    }
+
+    @JavascriptInterface
+    public void stopGps() {
+        activity.runOnUiThread(activity::stopGps);
     }
 
     @JavascriptInterface

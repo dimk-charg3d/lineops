@@ -7,6 +7,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -140,6 +143,52 @@ public class MainActivity extends Activity {
         if (p.endsWith(".wav")) return "audio/wav";
         if (p.endsWith(".mp4")) return "video/mp4";
         return "application/octet-stream";
+    }
+
+    private static final int REQUEST_GPS = 2;
+    private LocationListener gpsListener;
+    private boolean gpsWanted;
+
+    void startGps() {
+        gpsWanted = true;
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, REQUEST_GPS);
+            return;
+        }
+        if (gpsListener != null) return;
+        LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+        gpsListener = new LocationListener() {
+            @Override public void onLocationChanged(Location l) {
+                web.evaluateJavascript("window.__lineopsGps&&window.__lineopsGps(" + l.getLatitude() + "," + l.getLongitude() + "," + l.getAccuracy() + ")", null);
+            }
+            @Override public void onStatusChanged(String provider, int status, Bundle extras) { }
+            @Override public void onProviderEnabled(String provider) { }
+            @Override public void onProviderDisabled(String provider) { gpsProblem("off"); }
+        };
+        try {
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0, gpsListener);
+            if (!lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) gpsProblem("off");
+        } catch (RuntimeException e) {
+            gpsProblem("off");
+        }
+    }
+
+    void stopGps() {
+        gpsWanted = false;
+        if (gpsListener == null) return;
+        ((LocationManager) getSystemService(Context.LOCATION_SERVICE)).removeUpdates(gpsListener);
+        gpsListener = null;
+    }
+
+    private void gpsProblem(String code) {
+        web.evaluateJavascript("window.__lineopsGpsProblem&&window.__lineopsGpsProblem('" + code + "')", null);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        if (requestCode != REQUEST_GPS || !gpsWanted) return;
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) startGps();
+        else gpsProblem("denied");
     }
 
     private class Client extends WebViewClient {
