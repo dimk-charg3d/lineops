@@ -288,12 +288,19 @@ export class ShiftHost {
   /** Ход времени, публикация состояния и периодический снимок */
   tick() {
     const now = this.now();
-    this.engine.advance((now - this.lastTick) / 1000);
+    const dt = (now - this.lastTick) / 1000;
     this.lastTick = now;
-    this.feed.observe(this.engine.getState(), () => this.engine.slaRisks(), () => this.engine.shiftAnomalies());
-    // Отстающий клиент пропустил снимок: он получит свежий, как только догонит, даже если смена стоит на паузе
-    if (now - this.lastPublish >= this.publishMs && (this.engine.version !== this.publishedVersion || this.skippedPublish)) this.publish();
-    if (now - this.lastSnapshot >= this.snapshotMs) this.saveSnapshot();
+    try {
+      this.engine.advance(dt);
+      this.feed.observe(this.engine.getState(), () => this.engine.slaRisks(), () => this.engine.shiftAnomalies());
+      // Отстающий клиент пропустил снимок: он получит свежий, как только догонит, даже если смена стоит на паузе
+      if (now - this.lastPublish >= this.publishMs && (this.engine.version !== this.publishedVersion || this.skippedPublish)) this.publish();
+      if (now - this.lastSnapshot >= this.snapshotMs) this.saveSnapshot();
+    } catch (err) {
+      this.log.error('shift_tick_failed', { err });
+      try { this.store.addEvent(now, 'system', 'tick_failed', { error: String(err?.message ?? err) }); } catch { /* если база недоступна */ }
+      try { this.metrics.inc('lineops_tick_errors_total', 'Ошибки в такте смены'); } catch { /* метрики */ }
+    }
   }
 
   saveSnapshot() {

@@ -631,6 +631,14 @@ describe('сервер целиком: HTTP и WebSocket', () => {
     expect((await post(base, '/api/rooms', {})).status).toBe(503);
   });
 
+  it('сбой в такте изолируется: не выбрасывает ошибку и сохраняет событие', () => {
+    const { host } = setup();
+    host.engine.advance = () => { throw new Error('sim_crash'); };
+    expect(() => host.tick()).not.toThrow();
+    const events = host.store.listEvents();
+    expect(events.some(e => e.type === 'tick_failed' && e.data?.error?.includes('sim_crash'))).toBe(true);
+  });
+
   it('смены переживают перезапуск сервера', async () => {
     const store = openStore();
     const mk = () => createApp({ store, engineerPin: '1', secret: 's', openStand: true,
