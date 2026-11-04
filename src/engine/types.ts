@@ -6,7 +6,7 @@ import {
 import type { FaultCatalogEntry, FaultCatalogState, FaultPatch } from '../constants/faultCatalog';
 import type { getWeatherSpeeds } from '../services/dijkstra';
 import type { VehicleParking } from '../services/vehiclePool';
-import type { Courier } from '../services/partsLogistics';
+import type { Courier, PartsStock } from '../services/partsLogistics';
 import type { NewWorkerInput, Roster } from './roster';
 import type { Regulation } from '../services/regulation';
 
@@ -60,6 +60,8 @@ export type EngineCommand =
   /** Без faultId — сбросить весь каталог к исходному */
   | { type: 'RESET_FAULT_CATALOG'; faultId?: string; reason?: string }
   /** Состав бригады идущего вызова: меняет требования; пересборка — только явно */
+  /** Складская система сообщила свободные остатки */
+  | { type: 'SET_PARTS_STOCK'; items: { storeId: string; partName: string; qty: number }[] }
   | { type: 'SET_TASK_REQUIRED_CREW'; taskId: string; requiredCrew: CrewRequirement[]; rebuild?: boolean; reason?: string }
   | { type: 'RUN_SCENARIO'; scenarioId: string }
   /** source — откуда погода: «METAR UUEE 141930Z …»; без него — выбрана вручную */
@@ -110,6 +112,8 @@ export interface EngineState {
   customConnections: AirportConnection[];
   /** Шаттлы ЗИП: везут детали со склада к бортам */
   couriers: Courier[];
+  /** Остатки складов ЗИП */
+  partsStock?: PartsStock;
   /** Действующий регламент смены: у каждой смены свой, диспетчерская показывает его в «Параметрах» */
   regulation: Regulation;
   /** Фантомные стоянки: борты, вставшие вне стоянки (рулёжка, полоса, перрон) */

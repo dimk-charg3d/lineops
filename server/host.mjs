@@ -1,3 +1,4 @@
+import { EventFeed } from './integration/feed.mjs';
 import { ShiftScheduler } from './scheduler.mjs';
 import { silentLogger } from './log.mjs';
 import { noopMetrics } from './metrics.mjs';
@@ -43,7 +44,8 @@ const structureSigOf = state => [
   state.tasks.map(t => `${t.id}:${t.status}:${t.priority}:${t.arrivedCount}:${t.crew.map(m => m.workerId).join()}:${(t.requiredCrew ?? []).map(r => `${r.categoryCode}${r.count}`).join()}:${t.targetWorkSec ?? ''}:${t.waitingReason?.length ?? 0}:${t.partPlan?.mode ?? ''}:${t.partPlan?.delivered ?? ''}`).join('|'),
   state.workers.map(w => `${w.status}:${w.vehicle}:${w.currentTaskId ?? ''}:${w.awaitingAck ? 1 : 0}:${w.offShift ? 1 : 0}:${w.gps ? (w.gps.live ? 'G' : 'g') : ''}`).join('|'),
   state.notifications.map(n => n.status[0]).join(''),
-  (state.couriers ?? []).map(c => c.status).join(),
+  (state.couriers ?? []).map(c => `${c.status}:${c.taskId ?? ''}`).join(),
+  JSON.stringify(state.partsStock ?? null),
   (state.requests ?? []).map(r => `${r.id}:${r.status}`).join(),
   faultCatalogSig(state.faultCatalog, state.customFaults)
 ].join('#');
@@ -77,11 +79,12 @@ function compactRoutes(light) {
   };
 }
 const r3 = v => Math.round(v * 1000) / 1000;
-const tickOf = (state, rev) => ({
+export const tickOf = (state, rev) => ({
   t: 'tick', rev, sim: state.simClockSec,
   w: state.workers.map(w => [w.id, r3(w.x), r3(w.y), w.currentSegmentIndex ?? null]),
   k: state.tasks.filter(t => t.status !== 'COMPLETED').map(t => [t.id, Math.round(t.elapsedQueueSec ?? 0), Math.round(t.elapsedTransitSec ?? 0), Math.round(t.elapsedWorkSec ?? 0)]),
-  c: (state.couriers ?? []).map(c => [c.id, r3(c.x), r3(c.y)])
+  // Номер отрезка и остаток погрузки обязательны: без них клиент считает ход от старых данных и маркер скачет назад
+  c: (state.couriers ?? []).map(c => [c.id, r3(c.x), r3(c.y), c.currentSegmentIndex ?? null, Math.round((c.loadSecRemaining ?? 0) * 10) / 10])
 });
 /** Полный снимок: при изменении — не чаще этих интервалов (обычная связь / слабая), и в любом случае раз в FULL_EVERY_MS */
 const FULL_MIN_MS = 250;
@@ -98,7 +101,7 @@ const historySigOf = state => {
 const DESK_COMMANDS = new Set([
   'CREATE_CALL', 'CANCEL_CALL', 'PROMOTE_AOG', 'SET_PRIORITY', 'RESPOND', 'WITHDRAW', 'UPDATE_WORKER', 'MOVE_WORKER', 'ADD_WORKER', 'REMOVE_WORKER',
   'RUN_SCENARIO', 'SET_WEATHER', 'SET_SPEED', 'SET_PAUSED', 'SET_MANUAL_ACK', 'SET_AIRFIELD', 'CONFIGURE_SHIFT', 'SET_REGULATION',
-  'PLACE_PHANTOM', 'REMOVE_PHANTOM', 'REJECT_REQUEST', 'ADD_FAULT_TYPE'
+  'PLACE_PHANTOM', 'REMOVE_PHANTOM', 'REJECT_REQUEST', 'ADD_FAULT_TYPE', 'SET_PARTS_STOCK'
 ]);
 /** Переопределение решения системы — только начальник смены (как core/roles) */
 const LEAD_ONLY = new Set(['MANUAL_ASSIGN', 'UNASSIGN', 'SET_FAULT_CATALOG', 'ADD_FAULT', 'REMOVE_FAULT', 'RESET_FAULT_CATALOG', 'SET_TASK_REQUIRED_CREW', 'SET_VEHICLE_PARK']);
@@ -119,6 +122,10 @@ const cleanText = (v, max) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f
  */
 export const COMMAND_ERROR_TEXT = {
   bad_command: 'Команда не распознана сервером',
+  bad_position: 'Точка: нужны workerId и координаты x, y или lat, lon',
+  unknown_worker: 'Такого сотрудника нет в смене',
+  no_georeference: 'У этого полигона нет привязки к широте и долготе: передайте x, y',
+  outside_map: 'Точка вне карты аэродрома',
   forbidden: 'Недостаточно прав для этого действия',
   not_accepted: 'Сначала примите вызов: объявить AOG может только принявший его инженер',
   unknown_command: 'Сервер не знает такой команды',
@@ -202,7 +209,7 @@ export class ShiftHost {
   /** Итоги действий с номером (cid): повтор после обрыва связи получает тот же ответ */
   handledCids = new Map();
 
-  constructor({ store, createEngine, restoreEngine, now = Date.now, publishMs = 150, snapshotMs = 10_000, log = silentLogger, metrics = noopMetrics }) {
+  constructor({ store, createEngine, restoreEngine, now = Date.now, publishMs = 150, snapshotMs = 10_000, log = silentLogger, onEvent, metrics = noopMetrics }) {
     this.store = store;
     this.log = log;
     this.metrics = metrics;
@@ -218,6 +225,8 @@ export class ShiftHost {
     this.airfieldRev = 0;
     this.timers = [];
     this.scheduler = new ShiftScheduler({ host: this, now: this.now });
+    /** Лента событий для внешних систем (/api/v1/events и вебхуки) */
+    this.feed = new EventFeed({ now: this.now, onEvent });
     this.lastTick = now();
     this.lastPublish = 0;
     this.lastSnapshot = now();
@@ -276,6 +285,7 @@ export class ShiftHost {
     const now = this.now();
     this.engine.advance((now - this.lastTick) / 1000);
     this.lastTick = now;
+    this.feed.observe(this.engine.getState(), () => this.engine.slaRisks());
     // Отстающий клиент пропустил снимок: он получит свежий, как только догонит, даже если смена стоит на паузе
     if (now - this.lastPublish >= this.publishMs && (this.engine.version !== this.publishedVersion || this.skippedPublish)) this.publish();
     if (now - this.lastSnapshot >= this.snapshotMs) this.saveSnapshot();
@@ -385,6 +395,22 @@ export class ShiftHost {
       id: r.id, status: r.status, ...(r.rejectReason ? { rejectReason: r.rejectReason } : {}),
       ...(task ? { call: { status: task.status, engineerAssigned: task.crew.length > 0 } } : {})
     };
+  }
+
+  /**
+   * Точка из внешнего трекера: {workerId, x, y} в единицах карты или {workerId, lat, lon}.
+   * Сигнал пропал — ядро само переводит сотрудника на расчётное движение по маршруту.
+   * @returns {string|null} код ошибки
+   */
+  positionFix(p) {
+    if (!p || typeof p.workerId !== 'string') return 'bad_position';
+    if (!this.engine.getState().workers.some(w => w.id === p.workerId)) return 'unknown_worker';
+    const accuracyM = Number.isFinite(p.accuracyM) && p.accuracyM >= 0 ? p.accuracyM : 10;
+    const point = Number.isFinite(p.lat) && Number.isFinite(p.lon) ? this.engine.geoToMap(p.lat, p.lon) : p;
+    if (!point) return 'no_georeference';
+    if (![point.x, point.y].every(Number.isFinite) || point.x < 0 || point.x > 100 || point.y < 0 || point.y > 100) return 'outside_map';
+    this.engine.dispatch({ type: 'GPS_FIX', workerId: p.workerId, x: point.x, y: point.y, accuracyM });
+    return null;
   }
 
   workerList() {
@@ -633,6 +659,9 @@ export class ShiftHost {
         if (t.tailNumber !== undefined && (typeof t.tailNumber !== 'string' || !/^[A-Za-zА-Яа-я0-9-]{2,12}$/.test(t.tailNumber))) return 'bad_task';
         return null;
       }
+      case 'SET_PARTS_STOCK':
+        if (!Array.isArray(cmd.items) || cmd.items.length === 0 || cmd.items.length > 500) return 'bad_command';
+        return cmd.items.every(i => i && typeof i.storeId === 'string' && i.storeId.length <= 40 && typeof i.partName === 'string' && i.partName.trim().length > 0 && i.partName.length <= 200 && Number.isInteger(i.qty) && i.qty >= 0 && i.qty <= 100000) ? null : 'bad_command';
       case 'ADD_FAULT_TYPE':
         if (typeof cmd.name !== 'string' || cmd.name.trim().length < 3 || cmd.name.length > 200) return 'bad_command';
         return typeof cmd.ata === 'string' && /^\d{2}$/.test(cmd.ata) && CATEGORIES.has(cmd.category) ? null : 'bad_command';
