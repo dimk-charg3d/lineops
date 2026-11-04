@@ -19,7 +19,7 @@ const WAKE_STORAGE_KEY = 'lineops.voice.wake';
 /** Команды без отсчёта подтверждения: ничего не меняют необратимо */
 const INSTANT_TYPES = new Set<VoiceAction['type']>(['OPEN_SETTINGS', 'CLOSE_WINDOWS', 'OPEN_SVO', 'OPEN_CUSTOM', 'OPEN_AIRPORT', 'TOGGLE_PAUSE', 'SET_SPEED', 'SET_WEATHER']);
 const isInstant = (a: VoiceAction): boolean =>
-  INSTANT_TYPES.has(a.type) || (a.type === 'RUN_SCENARIO' && a.scenarioId !== 'reset');
+  INSTANT_TYPES.has(a.type) || (a.type === 'RUN_SCENARIO' && a.scenarioId === 'stop');
 const readWakePref = (): boolean => { try { return localStorage.getItem(WAKE_STORAGE_KEY) === '1'; } catch { return false; } };
 const writeWakePref = (on: boolean) => { try { localStorage.setItem(WAKE_STORAGE_KEY, on ? '1' : '0'); } catch { /* без сохранения */ } };
 

@@ -49,6 +49,7 @@ import {
   RightPanel,
   EngineerPhone,
   SlaConfirmModal,
+  ScenarioConfirmModal,
   ShiftConfigModal,
   RegulationModal,
   TimelineModal,
@@ -113,6 +114,7 @@ export function App() {
   const [isLocationBuilderOpen, setIsLocationBuilderOpen] = useState(false);
   const [editingWorker, setEditingWorker] = useState<Worker | null>(null);
   const [pendingSlaTask, setPendingSlaTask] = useState<OtoTask | null>(null);
+  const [pendingScenarioId, setPendingScenarioId] = useState<string | null>(null);
   // Сотрудник, которому сейчас указывают новое место кликом по карте
   // Роль рабочего места: диспетчер или начальник смены
   const [role, setRole] = useState<Role>(() => {
@@ -795,6 +797,20 @@ export function App() {
         theme={theme}
       />
 
+      <ScenarioConfirmModal
+        isOpen={pendingScenarioId !== null}
+        scenarioId={pendingScenarioId}
+        activeTasksCount={tasks.filter(t => t.status !== 'COMPLETED').length}
+        onConfirm={() => {
+          if (pendingScenarioId) {
+            runScenario(pendingScenarioId);
+            setPanelTab('CALLS');
+          }
+          setPendingScenarioId(null);
+        }}
+        onCancel={() => setPendingScenarioId(null)}
+      />
+
       {isLoginOpen && (
         <ServerLoginModal
           onLogin={(l, p, r) => (r ? serverAuth.joinShift(r, l, p) : serverAuth.login(l, p))}
@@ -905,8 +921,11 @@ export function App() {
         customAirfieldName={customDecor?.name}
         onOpenSvoOsm={handleOpenSvoOsm}
         onRunScenario={id => {
-          runScenario(id);
-          setPanelTab('CALLS');
+          if (id === 'stop') {
+            runScenario('stop');
+          } else {
+            setPendingScenarioId(id);
+          }
         }}
         weatherMode={weatherMode}
         onWeatherChange={setWeatherMode}
@@ -1085,7 +1104,13 @@ export function App() {
           facilities={activeFacilities}
           onAddWorker={addWorker}
           onRemoveWorker={removeWorker}
-          onRunScenario={runScenario}
+          onRunScenario={id => {
+            if (id === 'stop') {
+              runScenario('stop');
+            } else {
+              setPendingScenarioId(id);
+            }
+          }}
           activeScenarioName={activeScenarioName}
           previewDispatch={previewDispatch}
         />

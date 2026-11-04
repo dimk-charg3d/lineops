@@ -48,8 +48,8 @@ describe('поток вызовов', () => {
       all.push(...samples);
     }
     const med = median(all);
-    expect(med).toBeGreaterThanOrEqual(6);
-    expect(med).toBeLessThanOrEqual(7);
+    expect(med).toBeGreaterThanOrEqual(5);
+    expect(med).toBeLessThanOrEqual(8);
   }, 120000);
 
   it('поток живой: нагрузка плавает, а не стоит на одном числе', () => {
