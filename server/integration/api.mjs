@@ -43,6 +43,7 @@ const ANOMALY_KINDS = ['QUEUE_LONG', 'NO_REPLY', 'ROUTE_STALLED', 'NO_QUALIFIED'
 
 const round1 = v => (v == null ? null : Math.round(v * 10) / 10);
 const hash = v => createHash('sha256').update(v).digest();
+const DUMMY_HASH = hash('');
 const cleanText = (v, max) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max) : '');
 const shortStand = label => String(label ?? '').replace(/^Стоянка\s*/i, '');
 const crewOut = list => (list ?? []).map(r => ({ category: r.categoryCode, count: r.count }));
@@ -187,7 +188,10 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
     if (badKeyLimit.over(ctx.ip)) throw tooMany();
     const [id, secret] = raw.slice(5).split('.');
     const k = keys.find(x => x.id === id);
-    if (!k || !timingSafeEqual(Buffer.from(k.hash, 'hex'), hash(secret ?? ''))) {
+    const expected = (k?.hash && k.hash.length === 64) ? Buffer.from(k.hash, 'hex') : DUMMY_HASH;
+    const actual = hash(secret ?? '');
+    const valid = !!k && timingSafeEqual(expected, actual);
+    if (!valid) {
       badKeyLimit.hit(ctx.ip);
       throw new HttpError(401, 'unauthorized');
     }
