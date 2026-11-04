@@ -45,6 +45,7 @@ const GPS_PROBLEM_TEXT: Record<GpsProblem, string> = {
 };
 const SNAPSHOT_KEY = 'lineops.engineer.snapshot';
 const PIN_KEY = 'lineops.engineer.pin';
+try { localStorage.removeItem(PIN_KEY); } catch { /* без хранилища */ }
 
 /** Код смены на сервере: из ссылки (?room=K7Q2) или запомненный */
 function readInitialRoom(): string {
@@ -216,7 +217,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
     setSession(res.session);
   };
 
-  const logout = () => { if (session) void logoutRemote(session); saveSession(null, 'engineer'); setSession(null); setSnapshot(null); setPin(''); };
+  const logout = () => { if (session) void logoutRemote(session); saveSession(null, 'engineer'); try { localStorage.removeItem(PIN_KEY); } catch { /* без хранилища */ } setSession(null); setSnapshot(null); setPin(''); };
 
   const scene = useEngineerScene(snapshot?.airfield, session);
   const view = useMemo(

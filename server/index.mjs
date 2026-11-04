@@ -19,7 +19,7 @@
  * (образ api) — случайные, один раз печатаются в лог.
  */
 import { mkdirSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 import { dirname } from 'node:path';
 import { hashPassword, verifyPassword } from './auth.mjs';
 import { createSealer } from './seal.mjs';
@@ -106,7 +106,7 @@ if (pinCred.value !== null) pin = pinCred.value;
 else {
   // PIN не хранится в открытом виде нигде, кроме таблицы meta этой же базы
   let created = false;
-  pin = store.meta('engineer_pin', () => { created = true; return randomSecret(); });
+  pin = store.meta('engineer_pin', () => { created = true; return String(randomInt(100000, 1000000)); });
   if (created) log.warn(`PIN инженеров сгенерирован: ${pin} (задайте LINEOPS_ENGINEER_PIN, чтобы выбрать свой)`);
 }
 
