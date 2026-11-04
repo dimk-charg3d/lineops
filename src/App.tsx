@@ -17,6 +17,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { buildCustomScene, buildSvoScene } from './services/mapScene';
 import { callCounts, computeStandHeat, heatWeights } from './services/standHeat';
 import { schemeArchive, layoutHash, type SchemeMeta } from './services/schemeArchive';
+import { scenarioNeedsConfirm } from './components/scenarioList';
 import type { AirfieldLayout } from './services/airfieldLayout';
 import { SchemeArchiveModal } from './components/SchemeArchiveModal';
 import { ShiftArchiveModal } from './components/ShiftArchiveModal';
@@ -560,6 +561,13 @@ export function App() {
     applyShiftConfig(b1, b2, catA, vehicles, couriers);
   };
 
+  const openCallsCount = tasks.filter(t => t.status !== 'COMPLETED').length;
+  const requestScenario = (id: string) => {
+    if (scenarioNeedsConfirm(id, openCallsCount)) { setPendingScenarioId(id); return; }
+    runScenario(id);
+    setPanelTab('CALLS');
+  };
+
   const handleSetAirfieldMode = (mode: AirfieldMode) => {
     if (mode === airfieldMode) return;
     setAirfieldMode(mode);
@@ -800,7 +808,7 @@ export function App() {
       <ScenarioConfirmModal
         isOpen={pendingScenarioId !== null}
         scenarioId={pendingScenarioId}
-        activeTasksCount={tasks.filter(t => t.status !== 'COMPLETED').length}
+        activeTasksCount={openCallsCount}
         onConfirm={() => {
           if (pendingScenarioId) {
             runScenario(pendingScenarioId);
@@ -920,13 +928,7 @@ export function App() {
         onOpenLocationBuilder={() => setIsLocationBuilderOpen(true)}
         customAirfieldName={customDecor?.name}
         onOpenSvoOsm={handleOpenSvoOsm}
-        onRunScenario={id => {
-          if (id === 'stop') {
-            runScenario('stop');
-          } else {
-            setPendingScenarioId(id);
-          }
-        }}
+        onRunScenario={requestScenario}
         weatherMode={weatherMode}
         onWeatherChange={setWeatherMode}
         dayPart={dayPart}
@@ -1104,13 +1106,7 @@ export function App() {
           facilities={activeFacilities}
           onAddWorker={addWorker}
           onRemoveWorker={removeWorker}
-          onRunScenario={id => {
-            if (id === 'stop') {
-              runScenario('stop');
-            } else {
-              setPendingScenarioId(id);
-            }
-          }}
+          onRunScenario={requestScenario}
           activeScenarioName={activeScenarioName}
           previewDispatch={previewDispatch}
         />

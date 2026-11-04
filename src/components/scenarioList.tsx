@@ -17,6 +17,24 @@ export interface ScenarioItem {
   icon: React.ReactNode;
 }
 
+/** Запускается кнопкой на пустой панели вызовов, в меню сценариев её нет */
+const SERIES_SCENARIO = { id: 'series', label: 'Серия вызовов', title: '4 плановых вызова с реалистичным интервалом', watch: '' };
+
+/** Название и описание сценария для окна подтверждения */
+export function describeScenario(id: string): Pick<ScenarioItem, 'id' | 'label' | 'title' | 'watch'> {
+  if (id === SERIES_SCENARIO.id) return SERIES_SCENARIO;
+  return SCENARIOS.find(s => s.id === id) ?? { id, label: 'Сценарий', title: 'Запуск сценария для показа', watch: '' };
+}
+
+/**
+ * Любой сценарий, кроме остановки, снимает открытые вызовы (ScenarioDirector.runScenario).
+ * Спрашиваем, только когда есть что терять; сброс смены меняет ещё и людей с погодой — спрашиваем всегда.
+ */
+export function scenarioNeedsConfirm(id: string, openCalls: number): boolean {
+  if (id === 'stop') return false;
+  return id === 'reset' || openCalls > 0;
+}
+
 export const SCENARIOS: ScenarioItem[] = [
   {
     id: 'phoneDemo', label: 'Показ с телефоном', icon: <Smartphone className="w-4 h-4" />,
