@@ -165,19 +165,24 @@ if not exist "dist-proxy\lineproxy.mjs" call npm run --silent build:proxy
 if not exist "dist-proxy\lineproxy.mjs" (echo [LineOps] Сборка LineProxy не удалась. & exit /b 0)
 if not exist %RUN_DIR% mkdir %RUN_DIR%
 set "LP_CFG=%RUN_DIR%\lineproxy.json"
+rem Узел всегда перезапускается: настройки он читает только при старте, а сервер и адрес могли смениться
+taskkill /fi "WINDOWTITLE eq LineOps proxy*" /t /f >nul 2>&1
+rem Сайт на Node.js только раздаёт страницы, сервер смены слушает отдельно
+set "LP_UP=%URL%"
+if "%MODE%"=="Node.js" set "LP_UP=http://127.0.0.1:8787/"
 rem Адрес берётся при каждом запуске: на другой сети QR должен вести на новый адрес
 set "LP_HOST=%LINEPROXY_HOST%"
-if "%LP_HOST%"=="" for /f "usebackq delims=" %%a in (`powershell -NoProfile -Command "(Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway } | Select-Object -First 1).IPv4Address.IPAddress"`) do set "LP_HOST=%%a"
+if "%LP_HOST%"=="" for /f "usebackq delims=" %%a in (`powershell -NoProfile -Command "(Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.IPv4Address.IPAddress -notlike '198.18.*' } | Select-Object -First 1).IPv4Address.IPAddress"`) do set "LP_HOST=%%a"
 if "%LP_HOST%"=="" (echo [LineOps] Адрес в сети не определён: телефоны не подключатся. Задайте LINEPROXY_HOST. & set "LP_HOST=127.0.0.1")
 if exist "%LP_CFG%" goto :lineproxy_sync
-node dist-proxy\lineproxy.mjs init --config "%LP_CFG%" --host %LP_HOST% --port %LINEPROXY_PORT% --upstream "%URL%" --name "LineOps Local" --quiet >nul 2>&1 || (echo [LineOps] Не удалось создать конфиг LineProxy. & exit /b 0)
+node dist-proxy\lineproxy.mjs init --config "%LP_CFG%" --host %LP_HOST% --port %LINEPROXY_PORT% --upstream "%LP_UP%" --name "LineOps Local" --quiet >nul 2>&1 || (echo [LineOps] Не удалось создать конфиг LineProxy. & exit /b 0)
 goto :lineproxy_run
 :lineproxy_sync
-node scripts\lineproxy\sync-config.mjs "%LP_CFG%" %LP_HOST% "%URL%" || echo [LineOps] Конфиг LineProxy не обновлён: QR может вести на старый адрес.
+node scripts\lineproxy\sync-config.mjs "%LP_CFG%" %LP_HOST% "%LP_UP%" %LINEPROXY_PORT% || echo [LineOps] Конфиг LineProxy не обновлён: QR может вести на старый адрес.
 :lineproxy_run
 start "LineOps proxy" /min cmd /c "node dist-proxy\lineproxy.mjs run --config %LP_CFG% > %RUN_DIR%\lineproxy.log 2>&1"
 call :wait "http://127.0.0.1:%LINEPROXY_PORT%/lp/health" 15 || (echo [LineOps] LineProxy не ответил - см. %RUN_DIR%\lineproxy.log & exit /b 0)
-echo [LineOps] LineProxy туннель: порт %LINEPROXY_PORT%, сервер %URL%
+echo [LineOps] LineProxy туннель: порт %LINEPROXY_PORT%, адрес для телефонов %LP_HOST%, сервер %LP_UP%
 node dist-proxy\lineproxy.mjs link --config "%LP_CFG%"
 exit /b 0
 
