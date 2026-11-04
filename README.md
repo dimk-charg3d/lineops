@@ -184,6 +184,8 @@ npm run server          # сервер смены на :8787 (npm run dev про
 
 Подробно: [алгоритм](docs/mindmap/ALGORITHM.md), [каталог неисправностей и предметная область](docs/mindmap/THEMATICS.md), [техническое описание](docs/tech/TECHNICAL.md), [логистика ЗИП](docs/tech/PARTS.md), [приложение инженера и бот](docs/tech/ENGINEER_APP_AND_BOT.md), [сервер смены](docs/tech/SERVER.md), [свой полигон и импорт по ИКАО](docs/tech/POLYGON.md).
 
+Подключение внешних систем к идущей смене: [интеграционный API](docs/tech/INTEGRATION.md) с ключами, событиями и вебхуками; показ одной командой `npm run demo:integration`.
+
 ## Архитектура
 
 ```

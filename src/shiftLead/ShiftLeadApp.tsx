@@ -8,7 +8,7 @@
  * ============================================================================
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Bug, LayoutDashboard, LogIn, RefreshCw, Users, WifiOff, ArrowLeftRight } from 'lucide-react';
+import { BookOpen, Bug, LayoutDashboard, LogIn, Plug, RefreshCw, Users, WifiOff, ArrowLeftRight } from 'lucide-react';
 import { useServerAuth } from '../hooks/useServerAuth';
 import { useRemoteShift } from '../hooks/useRemoteShift';
 import { fetchTimeline, type TimelineRow } from '../services/serverLink';
@@ -24,14 +24,16 @@ import { MonitorTab } from './MonitorTab';
 import { DebugTab } from './DebugTab';
 import { CatalogTab } from './CatalogTab';
 import { CrewTab } from './CrewTab';
+import { IntegrationsTab } from './IntegrationsTab';
 import { Logo } from '../components/Logo';
 
-type Tab = 'MONITOR' | 'DEBUG' | 'CATALOG' | 'CREW';
-const TAB_LABEL: Record<Tab, string> = { MONITOR: 'Мониторинг', DEBUG: 'Разбор', CATALOG: 'Каталог', CREW: 'Смена' };
+type Tab = 'MONITOR' | 'DEBUG' | 'CATALOG' | 'CREW' | 'INTEGRATIONS';
+const TAB_LABEL: Record<Tab, string> = { MONITOR: 'Мониторинг', DEBUG: 'Разбор', CATALOG: 'Каталог', CREW: 'Смена', INTEGRATIONS: 'Интеграции' };
 const TAB_ICON: Record<Tab, React.ReactNode> = {
   MONITOR: <LayoutDashboard className="w-4 h-4" />,
   DEBUG: <Bug className="w-4 h-4" />,
   CATALOG: <BookOpen className="w-4 h-4" />,
+  INTEGRATIONS: <Plug className="w-4 h-4" />,
   CREW: <Users className="w-4 h-4" />
 };
 
@@ -261,6 +263,7 @@ export const ShiftLeadApp: React.FC = () => {
         )}
         {tab === 'DEBUG' && <DebugTab state={state} stands={stands} timeline={timeline} loading={timelineLoading} onRefresh={loadTimeline} initialTaskId={debugTaskId} send={command} />}
         {tab === 'CATALOG' && <CatalogTab catalog={state.faultCatalog ?? { overrides: {}, custom: [] }} send={command} />}
+        {tab === 'INTEGRATIONS' && session && <IntegrationsTab session={session} />}
         {tab === 'CREW' && (
           <CrewTab
             workers={state.workers}

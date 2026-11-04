@@ -204,7 +204,7 @@ export class PartsDesk {
         mode: 'COURIER', partName: plan.partName, storeId: plan.storeId, storeLabel: plan.storeLabel,
         courierId: b.c.id, courierLabel: b.c.label, partEtaMin: partEta, crewEtaMin: Math.round(crewLeft * 10) / 10,
         readyEtaMin: ready, alternativeEtaMin: null, delivered: false, plannedAtSimSec: this.host.simClockSec, replanned: true,
-        explanation: `Освободился ${b.c.label}: «${plan.partName}» он привезёт со склада ${plan.storeLabel} через ${partEta} мин.`
+        explanation: `«${plan.partName}» привезёт ${b.c.label} со склада ${plan.storeLabel} через ${partEta} мин.`
       });
       free = free.filter(c => c.id !== b.c.id);
     }
