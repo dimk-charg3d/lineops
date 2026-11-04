@@ -639,6 +639,27 @@ describe('сервер целиком: HTTP и WebSocket', () => {
     expect(events.some(e => e.type === 'tick_failed' && e.data?.error?.includes('sim_crash'))).toBe(true);
   });
 
+  it('сбой в ленте feed изолирован и не останавливает публикацию и снимки', () => {
+    const { host, advance } = setup();
+    host.feed.observe = () => { throw new Error('feed_crash'); };
+    let published = false;
+    let snapshotted = false;
+    host.publish = () => { published = true; };
+    host.saveSnapshot = () => { snapshotted = true; };
+    advance(15000);
+    expect(published).toBe(true);
+    expect(snapshotted).toBe(true);
+  });
+
+  it('частые ошибки такта троттлятся: журнал не забивается', () => {
+    const { host, advance } = setup();
+    host.engine.advance = () => { throw new Error('repeated_crash'); };
+    advance(60000);
+    const events = host.store.listEvents().filter(e => e.type === 'tick_failed');
+    expect(events.length).toBeLessThanOrEqual(2);
+    expect(events.length).toBeGreaterThanOrEqual(1);
+  });
+
   it('смены переживают перезапуск сервера', async () => {
     const store = openStore();
     const mk = () => createApp({ store, engineerPin: '1', secret: 's', openStand: true,
