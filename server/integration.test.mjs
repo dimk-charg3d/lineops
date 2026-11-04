@@ -1,18 +1,19 @@
-/** Интеграционный API: подключение к идущей смене, права, идемпотентность, события, вебхуки, старые адреса не задеты */
+/** Интеграционный API глазами потребителя в авиакомпании: свои номера, настоящее время, ключ переживает смены */
 import { createHmac } from 'node:crypto';
 import { describe, it, expect, afterEach } from 'vitest';
-import { hashPassword } from './auth.mjs';
 import { openStore } from './store.mjs';
 import { createApp } from './app.mjs';
 import { isPrivateAddress } from './integration/webhooks.mjs';
 import { ShiftEngine } from '../src/engine/ShiftEngine';
 import { resetWeatherOverrides } from '../src/services/dijkstra';
-import { SVO_STAND_GROUPS } from '../src/constants';
+import { SVO_STAND_GROUPS, SVO_STANDS } from '../src/constants';
 import { FAULT_CATALOG } from '../src/constants/faultCatalog';
+import { latLonToMap, mapToLatLon } from '../src/constants/svo/geo';
 
-const STAND = SVO_STAND_GROUPS.B[0];
+const STAND = SVO_STANDS.find(s => s.id === SVO_STAND_GROUPS.B[0]).label;
 const FAULT = FAULT_CATALOG.find(f => f.part === null).id;
 const PART_FAULT = FAULT_CATALOG.find(f => f.part?.name);
+const call = (extra = {}) => ({ stand: STAND, faultId: FAULT, ...extra });
 
 describe('интеграционный API /api/v1', () => {
   let app, base, lead, room, sent;
@@ -23,210 +24,380 @@ describe('интеграционный API /api/v1', () => {
     return { status: res.status, headers: res.headers, json: await res.json().catch(() => null) };
   };
   const start = async (opts = {}) => {
-    const store = openStore();
-    store.putUser('chief', hashPassword('pw'), 'SHIFT_LEAD');
     sent = [];
     app = createApp({
-      store, engineerPin: '4321', secret: 's', openStand: true,
+      store: openStore(), engineerPin: '4321', secret: 's', openStand: true,
       createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s),
-      webhookFetch: async (url, init) => { sent.push({ url, init }); return { status: opts.hookStatus ?? 200 }; },
+      webhookFetch: async (url, init) => { sent.push({ url, init }); return { status: 200 }; },
       allowPrivateWebhooks: true, ...opts
     });
-    const port = await app.listen(0, '127.0.0.1', { runClock: false });
-    base = `http://127.0.0.1:${port}`;
+    base = `http://127.0.0.1:${await app.listen(0, '127.0.0.1', { runClock: false })}`;
     const desk = await (await fetch(`${base}/api/rooms`, { method: 'POST', body: '{}' })).json();
     room = desk.room;
     lead = (await req('POST', '/api/role', { token: desk.token, body: { role: 'SHIFT_LEAD' } })).json.token;
-    return desk.token;
   };
-  const issue = async (scopes, name = 'ЦУП') => (await req('POST', '/api/v1/keys', { token: lead, body: { name, scopes } })).json.key;
+  const issue = async (scopes, name = 'ЦУП', extra = {}) => (await req('POST', '/api/v1/keys', { token: lead, body: { name, scopes, ...extra } })).json.key;
   const hub = () => app.rooms.get(room).host;
+  const finishAll = () => { for (let i = 0; i < 3; i++) hub().tick(); };
 
-  it('ключ видит идущую смену и создаёт вызов; система сразу назначает, в журнале автор — ключ', async () => {
+  it('первые шаги: кто я и справочники, без кода смены', async () => {
+    await start();
+    const key = await issue(['calls:write'], 'ЦУП', { expiresInDays: 30 });
+    const me = (await req('GET', '/api/v1/me', { token: key })).json;
+    expect(me).toMatchObject({ name: 'ЦУП', kind: 'key', airport: 'UUEE' });
+    expect(me.scopes).toContain('calls:write');
+    expect(Date.parse(me.expiresAt)).toBeGreaterThan(Date.now());
+    const refs = (await req('GET', '/api/v1/reference', { token: key })).json;
+    expect(refs.callStates).toContain('WAITING_PART');
+    expect(refs.stores.map(s => s.label)).toContain('АК-СЗ');
+    expect(refs.eventTypes).toContain('sla.risk');
+    expect(refs.faultSystems.length).toBeGreaterThan(3);
+  });
+
+  it('вызов создаётся на языке авиакомпании и читается без модельного времени', async () => {
     await start();
     const key = await issue(['calls:write']);
-    expect(key).toMatch(/^lops_/);
-    expect((await req('GET', '/api/v1/shift', { token: key })).json.room).toBe(room);
-    const r = await req('POST', '/api/v1/calls', { token: key, body: { standId: STAND, faultId: FAULT, externalRef: 'KUPOL-77', tailNumber: 'RA-73001' } });
+    const r = await req('POST', '/api/v1/calls', { token: key, body: call({ externalRef: 'KUPOL-77', tail: 'RA-73001', flight: 'SU1234' }) });
     expect(r.status).toBe(201);
-    expect(r.json.externalRef).toBe('KUPOL-77');
-    expect(r.json.status).toBe('DISPATCHED');
-    expect(r.json.crew.length).toBeGreaterThan(0);
-    expect((await req('GET', `/api/v1/calls/${r.json.id}`, { token: key })).json.id).toBe(r.json.id);
-    const decision = (await req('GET', `/api/v1/calls/${r.json.id}/decision`, { token: key })).json;
-    expect(decision.audit.auditOk).toBe(true);
-    const cmds = await app.rooms.get(room).host.store.listCommands({ limit: 10 });
+    expect(r.json).toMatchObject({ externalRef: 'KUPOL-77', stand: STAND, aircraft: { tail: 'RA-73001', flight: 'SU1234' } });
+    expect(['AWAITING_ACCEPT', 'EN_ROUTE']).toContain(r.json.state);
+    expect(r.json.sla.state).toBe('ON_TRACK');
+    expect(Date.parse(r.json.sla.deadlineAt)).toBeGreaterThan(Date.now());
+    expect(Date.parse(r.json.times.reportedAt)).toBeLessThanOrEqual(Date.now() + 1000);
+    expect(JSON.stringify(r.json)).not.toMatch(/SimSec/);
+    const cmds = await hub().store.listCommands({ limit: 10 });
     expect(cmds.some(c => c.type === 'CREATE_CALL' && c.actor === 'api:ЦУП')).toBe(true);
+    expect(hub().engine.getState().tasks.some(t => t.id === r.json.id)).toBe(true);
   });
 
-  it('вызов, созданный через API, виден на пульте: то же ядро', async () => {
+  it('вызов находится по своему номеру, борту и стоянке; повтор номера не создаёт дубль', async () => {
     await start();
     const key = await issue(['calls:write']);
-    const { json } = await req('POST', '/api/v1/calls', { token: key, body: { standId: STAND, faultId: FAULT } });
-    expect(hub().engine.getState().tasks.some(t => t.id === json.id)).toBe(true);
+    const a = await req('POST', '/api/v1/calls', { token: key, body: call({ externalRef: 'Z-1', tail: 'RA-73002' }) });
+    const again = await req('POST', '/api/v1/calls', { token: key, body: call({ externalRef: 'Z-1', tail: 'RA-73002' }) });
+    expect(again.status).toBe(200);
+    expect(again.json.id).toBe(a.json.id);
+    expect(again.headers.get('idempotency-replayed')).toBe('true');
+    expect(hub().engine.getState().tasks).toHaveLength(1);
+    for (const q of ['externalRef=Z-1', 'tail=RA-73002', `stand=${encodeURIComponent(STAND)}`]) {
+      expect((await req('GET', `/api/v1/calls?${q}`, { token: key })).json.items.map(c => c.id), q).toEqual([a.json.id]);
+    }
+    expect((await req('GET', '/api/v1/calls?externalRef=NO', { token: key })).json.items).toEqual([]);
+    expect((await req('GET', '/api/v1/calls?state=МУСОР', { token: key })).status).toBe(400);
   });
 
-  it('права: без ключа 401, неверный ключ 401, без scope 403, чужая смена не видна', async () => {
+  it('норматив идёт от сообщения экипажа, а не от запроса к API', async () => {
     await start();
-    expect((await req('GET', '/api/v1/shift')).status).toBe(401);
-    expect((await req('GET', '/api/v1/shift', { token: 'lops_abc.def' })).status).toBe(401);
+    const key = await issue(['calls:write']);
+    hub().engine.dispatch({ type: 'SET_SPEED', speed: 1 });
+    for (let i = 0; i < 1300; i++) hub().engine.advance(1);
+    const reportedAt = new Date(Date.now() - 20 * 60_000).toISOString();
+    const preview = (await req('POST', '/api/v1/calls/preview', { token: key, body: call({ reportedAt }) })).json;
+    expect(preview.sla.leftMin).toBeLessThan(0);
+    expect(preview.sla.willMeet).toBe(false);
+    const r = await req('POST', '/api/v1/calls', { token: key, body: call({ reportedAt }) });
+    expect(r.status).toBe(201);
+    expect(r.json.sla.state).toBe('BREACHED');
+    expect(Math.abs(Date.parse(r.json.times.reportedAt) - Date.parse(reportedAt))).toBeLessThan(5000);
+    const alerts = (await req('GET', '/api/v1/alerts', { token: key })).json.items;
+    expect(alerts.find(a => a.callId === r.json.id)).toMatchObject({ kind: 'SLA_BREACHED', severity: 'red' });
+    for (const bad of ['вчера', new Date(Date.now() + 3600_000).toISOString(), new Date(Date.now() - 2 * 86_400_000).toISOString()]) {
+      expect((await req('POST', '/api/v1/calls', { token: key, body: call({ reportedAt: bad }) })).json.error, bad).toBe('bad_reported_at');
+    }
+  }, 60000);
+
+  it('сообщение поступило до начала смены: от норматива осталось столько, сколько есть на самом деле', async () => {
+    await start();
+    const key = await issue(['calls:write']);
+    hub().engine.dispatch({ type: 'SET_SPEED', speed: 1 });
+    const reportedAt = new Date(Date.now() - 12 * 60_000).toISOString();
+    const preview = (await req('POST', '/api/v1/calls/preview', { token: key, body: call({ reportedAt }) })).json;
+    expect(preview.sla.leftMin).toBeCloseTo(3, 0);
+    const r = await req('POST', '/api/v1/calls', { token: key, body: call({ reportedAt }) });
+    expect(r.json.sla.leftMin).toBeCloseTo(3, 0);
+    expect(Math.abs(Date.parse(r.json.times.reportedAt) - Date.parse(reportedAt))).toBeLessThan(5000);
+    for (let i = 0; i < 20; i++) { hub().engine.advance(1); }
+    expect((await req('GET', `/api/v1/calls/${r.json.id}`, { token: key })).status).toBe(200);
+  });
+
+  it('ключ переживает смену: закрытие кнопкой открывает новую, ключ и вебхук переходят на неё', async () => {
+    await start();
+    const key = await issue(['calls:write', 'webhooks']);
+    const hook = (await req('POST', '/api/v1/webhooks', { token: key, body: { url: 'http://occ.local/h' } })).json;
+    const before = (await req('GET', '/api/v1/me', { token: key })).json.shift;
+    expect(app.rooms.close(before, 'closed_by_desk')).toBe(true);
+    const after = await req('GET', '/api/v1/me', { token: key });
+    expect(after.status).toBe(200);
+    expect(after.json.shift).not.toBe(before);
+    const created = await req('POST', '/api/v1/calls', { token: key, body: call() });
+    expect(created.status).toBe(201);
+    room = after.json.shift;
+    expect((await req('GET', '/api/v1/webhooks', { token: key })).json.items.map(h => h.id)).toEqual([hook.id]);
+    hub().tick();
+    await req('POST', '/api/v1/calls', { token: key, body: { ...call(), stand: SVO_STANDS[5].label } });
+    hub().tick();
+    await new Promise(r => setTimeout(r, 30));
+    expect(sent.length).toBeGreaterThan(0);
+  });
+
+  it('смена, закрытая по простою, поднимается под тем же кодом с теми же вызовами', async () => {
+    await start();
+    const key = await issue(['calls:write']);
+    const { json } = await req('POST', '/api/v1/calls', { token: key, body: call({ externalRef: 'KEEP' }) });
+    hub().saveSnapshot();
+    app.rooms.close(room, 'idle');
+    const found = await req('GET', '/api/v1/calls?externalRef=KEEP', { token: key });
+    expect(found.json.items.map(c => c.id)).toEqual([json.id]);
+    expect((await req('GET', '/api/v1/me', { token: key })).json.shift).toBe(room);
+  });
+
+  it('жизненный цикл: у борта, в работе, система ТОиР закрывает; отмена читается и повторяется', async () => {
+    await start();
+    const key = await issue(['calls:write']);
+    const { json: c } = await req('POST', '/api/v1/calls', { token: key, body: call({ externalRef: 'L-1' }) });
+    expect((await req('POST', `/api/v1/calls/${c.id}/complete`, { token: key, body: {} })).status).toBe(409);
+    const e = hub().engine;
+    const ack = () => { for (const n of e.getState().notifications) if (n.taskId === c.id && n.status === 'SENT') e.dispatch({ type: 'RESPOND', notificationId: n.id, accept: true }); };
+    let state;
+    const seen = new Set();
+    e.dispatch({ type: 'SET_SPEED', speed: 20 });
+    for (let i = 0; i < 2000; i++) {
+      ack();
+      e.advance(0.5);
+      state = (await req('GET', `/api/v1/calls/${c.id}`, { token: key })).json.state;
+      seen.add(state);
+      if (state === 'IN_WORK') break;
+    }
+    expect(state).toBe('IN_WORK');
+    expect(seen.has('EN_ROUTE')).toBe(true);
+    const done = await req('POST', `/api/v1/calls/${c.id}/complete`, { token: key, body: { reference: 'CRS-5' } });
+    expect(done.status).toBe(202);
+    e.advance(0.1);
+    const closed = (await req('GET', `/api/v1/calls/${c.id}`, { token: key })).json;
+    expect(closed.state).toBe('COMPLETED');
+    expect(closed.sla.state).toMatch(/MET|BREACHED/);
+    expect(Date.parse(closed.times.completedAt)).toBeGreaterThan(0);
+
+    const { json: x } = await req('POST', '/api/v1/calls', { token: key, body: { ...call(), stand: SVO_STANDS[7].label } });
+    expect((await req('POST', `/api/v1/calls/${x.id}/cancel`, { token: key, body: { reason: 'борт убран' } })).status).toBe(200);
+    expect((await req('POST', `/api/v1/calls/${x.id}/cancel`, { token: key, body: {} })).status).toBe(200);
+    const gone = (await req('GET', `/api/v1/calls/${x.id}`, { token: key })).json;
+    expect(gone).toMatchObject({ state: 'CANCELLED', cancelReason: 'борт убран', sla: { state: 'NOT_APPLICABLE' } });
+    expect((await req('GET', '/api/v1/calls?state=CANCELLED', { token: key })).json.items.map(k => k.id)).toEqual([x.id]);
+    expect((await req('GET', '/api/v1/calls', { token: key })).json.items.map(k => k.id)).not.toContain(x.id);
+  }, 60000);
+
+  it('заявка: пилот сообщает, диспетчерская принимает одним запросом, норматив от сообщения', async () => {
+    await start();
+    const crew = await issue(['requests:write']);
+    const occ = await issue(['calls:write', 'requests:write'], 'Диспетчерская');
+    const r = await req('POST', '/api/v1/requests', { token: crew, body: { source: 'PILOT', stand: STAND, text: 'Течь масла у второго двигателя', tail: 'RA-73005', flight: 'SU100' } });
+    expect(r.status).toBe(201);
+    expect(r.json).toMatchObject({ state: 'NEW', stand: STAND, tail: 'RA-73005' });
+    expect(hub().engine.getState().tasks).toHaveLength(0);
+    expect((await req('POST', `/api/v1/requests/${r.json.id}/accept`, { token: crew, body: { faultId: FAULT } })).status).toBe(403);
+    const accepted = await req('POST', `/api/v1/requests/${r.json.id}/accept`, { token: occ, body: { faultId: FAULT, externalRef: 'OCC-9' } });
+    expect(accepted.status).toBe(201);
+    expect(accepted.json).toMatchObject({ requestId: r.json.id, externalRef: 'OCC-9', aircraft: { tail: 'RA-73005', flight: 'SU100' } });
+    expect((await req('GET', `/api/v1/requests/${r.json.id}`, { token: crew })).json).toMatchObject({ state: 'ACCEPTED', callId: accepted.json.id });
+    expect((await req('POST', `/api/v1/requests/${r.json.id}/accept`, { token: occ, body: { faultId: FAULT } })).status).toBe(404);
+  });
+
+  it('права: ключ, истёкший ключ, замена секрета, чужая смена', async () => {
+    await start();
+    expect((await req('GET', '/api/v1/me')).status).toBe(401);
+    expect((await req('GET', '/api/v1/me', { token: 'lops_abc.def' })).status).toBe(401);
     const reader = await issue(['read']);
-    const denied = await req('POST', '/api/v1/calls', { token: reader, body: { standId: STAND, faultId: FAULT } });
+    const denied = await req('POST', '/api/v1/calls', { token: reader, body: call() });
     expect(denied.status).toBe(403);
-    expect(denied.json.error).toBe('insufficient_scope');
+    expect(denied.json).toMatchObject({ error: 'insufficient_scope', detail: 'calls:write' });
     expect(denied.json.requestId).toBeTruthy();
-    // Выпускать ключи ключом и диспетчером нельзя
-    const other = await (await fetch(`${base}/api/rooms`, { method: 'POST', body: '{}' })).json();
-    expect(other.room).not.toBe(room);
     expect((await req('POST', '/api/v1/keys', { token: reader, body: { name: 'x1' } })).status).toBe(403);
-    expect((await req('POST', '/api/v1/keys', { token: other.token, body: { name: 'x1' } })).status).toBe(403);
-    // Ключ другой смены не видит вызов этой и не может его отменить
+    expect((await req('POST', '/api/v1/keys', { token: lead, body: { name: 'x1', expiresInDays: 0 } })).json.error).toBe('bad_key_expiry');
+
+    const { items } = (await req('GET', '/api/v1/keys', { token: lead })).json;
+    expect(JSON.stringify(items)).not.toContain(reader.split('.')[1]);
+    expect(app.rooms.store.getMeta('integration_keys')).not.toContain(reader.split('.')[1]);
+    const rotated = (await req('POST', `/api/v1/keys/${items[0].id}/rotate`, { token: lead })).json.key;
+    expect((await req('GET', '/api/v1/me', { token: reader })).status).toBe(401);
+    expect((await req('GET', '/api/v1/me', { token: rotated })).status).toBe(200);
+    expect((await req('DELETE', `/api/v1/keys/${items[0].id}`, { token: lead })).status).toBe(200);
+    expect((await req('GET', '/api/v1/me', { token: rotated })).status).toBe(401);
+
     const key = await issue(['calls:write']);
-    const { json: call } = await req('POST', '/api/v1/calls', { token: key, body: { standId: STAND, faultId: FAULT } });
+    const { json: c } = await req('POST', '/api/v1/calls', { token: key, body: call() });
+    const other = await (await fetch(`${base}/api/rooms`, { method: 'POST', body: '{}' })).json();
+    expect((await req('POST', '/api/v1/keys', { token: other.token, body: { name: 'x1' } })).status).toBe(403);
     const otherLead = (await req('POST', '/api/role', { token: other.token, body: { role: 'SHIFT_LEAD' } })).json.token;
     const otherKey = (await req('POST', '/api/v1/keys', { token: otherLead, body: { name: 'Другая', scopes: ['calls:write'] } })).json.key;
-    expect((await req('GET', `/api/v1/calls/${call.id}`, { token: otherKey })).status).toBe(404);
-    expect((await req('POST', `/api/v1/calls/${call.id}/cancel`, { token: otherKey, body: {} })).status).toBe(404);
-    expect(hub().engine.getState().tasks.some(t => t.id === call.id)).toBe(true);
+    expect((await req('GET', `/api/v1/calls/${c.id}`, { token: otherKey })).status).toBe(404);
+    expect((await req('POST', `/api/v1/calls/${c.id}/cancel`, { token: otherKey, body: {} })).status).toBe(404);
   });
 
-  it('отозванный ключ перестаёт работать; ключ не хранится открыто', async () => {
-    await start();
-    const key = await issue(['read']);
-    const { keys } = (await req('GET', '/api/v1/keys', { token: lead })).json;
-    expect(JSON.stringify(keys)).not.toContain(key.split('.')[1]);
-    expect(app.rooms.store.getMeta('integration_keys')).not.toContain(key.split('.')[1]);
-    expect((await req('DELETE', `/api/v1/keys/${keys[0].id}`, { token: lead })).status).toBe(200);
-    expect((await req('GET', '/api/v1/shift', { token: key })).status).toBe(401);
-  });
+  it('истёкший ключ отказывает, предел запросов сообщает, когда повторить', async () => {
+    let t = Date.now();
+    await start({ now: () => t });
+    const key = await issue(['read'], 'Срочный', { expiresInDays: 1 });
+    expect((await req('GET', '/api/v1/me', { token: key })).status).toBe(200);
+    for (let i = 0; i < 600; i++) await req('GET', '/api/v1/me', { token: key });
+    const limited = await req('GET', '/api/v1/me', { token: key });
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get('retry-after')).toBe('60');
+    t += 2 * 86_400_000;
+    const expired = await req('GET', '/api/v1/me', { token: key });
+    expect(expired.status).toBe(401);
+    expect(expired.json.error).toBe('key_expired');
+  }, 30000);
 
-  it('повтор с тем же Idempotency-Key не создаёт второй вызов, даже одновременный', async () => {
+  it('повтор с Idempotency-Key выполняется один раз, даже одновременно', async () => {
     await start();
     const key = await issue(['calls:write']);
-    const send = () => req('POST', '/api/v1/calls', { token: key, headers: { 'idempotency-key': 'offline-1' }, body: { standId: STAND, faultId: FAULT } });
+    const send = () => req('POST', '/api/v1/calls', { token: key, headers: { 'idempotency-key': 'offline-1' }, body: call() });
     const [a, b] = await Promise.all([send(), send()]);
     const c = await send();
-    expect(a.json.id).toBe(b.json.id);
-    expect(a.json.id).toBe(c.json.id);
-    expect(c.status).toBe(201);
+    expect(new Set([a.json.id, b.json.id, c.json.id]).size).toBe(1);
     expect(c.headers.get('idempotency-replayed')).toBe('true');
     expect(hub().engine.getState().tasks).toHaveLength(1);
   });
 
-  it('AOG объявляет не внешняя система: без override отказ, с override можно', async () => {
+  it('AOG объявляет не внешняя система: без override отказ', async () => {
     await start();
     const key = await issue(['calls:write']);
-    expect((await req('POST', '/api/v1/calls', { token: key, body: { standId: STAND, faultId: FAULT, aog: true } })).json.error).toBe('aog_by_engineer');
-    const { json } = await req('POST', '/api/v1/calls', { token: key, body: { standId: STAND, faultId: FAULT } });
+    expect((await req('POST', '/api/v1/calls', { token: key, body: call({ aog: true }) })).json.error).toBe('aog_by_engineer');
+    const { json } = await req('POST', '/api/v1/calls', { token: key, body: call() });
     expect((await req('POST', `/api/v1/calls/${json.id}/priority`, { token: key, body: { priority: 'AOG' } })).status).toBe(403);
-    const lead2 = await issue(['calls:write', 'override'], 'Начальник');
-    expect((await req('POST', `/api/v1/calls/${json.id}/priority`, { token: lead2, body: { priority: 'AOG' } })).status).toBe(200);
+    const chief = await issue(['calls:write', 'override'], 'Начальник');
+    expect((await req('POST', `/api/v1/calls/${json.id}/priority`, { token: chief, body: { priority: 'AOG' } })).status).toBe(200);
     expect((await req('GET', `/api/v1/calls/${json.id}`, { token: key })).json.priority).toBe('AOG');
   });
 
-  it('неисправность своими словами: неоднозначно — варианты, новая — с главой и категорией; поиск по бытовым словам', async () => {
+  it('неисправность своими словами: неоднозначно — варианты, новая — с главой и категорией', async () => {
     await start();
     const key = await issue(['calls:write']);
-    const vague = await req('POST', '/api/v1/calls/preview', { token: key, body: { standId: STAND, text: 'течь гидравлики' } });
+    const vague = await req('POST', '/api/v1/calls/preview', { token: key, body: { stand: STAND, faultText: 'течь гидравлики' } });
     expect(vague.status).toBe(422);
     expect(vague.json.detail.suggestions.length).toBeGreaterThan(0);
-    const fresh = await req('POST', '/api/v1/calls', { token: key, body: { standId: STAND, text: 'Нестандартный дефект обтекателя', ata: '53', category: 'B1' } });
-    expect(fresh.status).toBe(201);
+    const fresh = await req('POST', '/api/v1/calls', { token: key, body: { stand: STAND, faultText: 'Нестандартный дефект обтекателя', ata: '53', category: 'B1' } });
     expect(fresh.json.fault).toMatchObject({ name: 'Нестандартный дефект обтекателя', ata: '53', category: 'B1' });
-    const found = await req('GET', `/api/v1/faults?q=${encodeURIComponent('течь')}&limit=5`, { token: key });
-    expect(found.json.faults.length).toBeGreaterThan(0);
+    const page = (await req('GET', `/api/v1/faults?q=${encodeURIComponent('течь')}&limit=2`, { token: key })).json;
+    expect(page.items).toHaveLength(2);
+    expect(page.total).toBeGreaterThan(2);
+    expect(page.nextCursor).toBe('2');
+    expect((await req('GET', `/api/v1/faults?q=${encodeURIComponent('течь')}&limit=2&cursor=2`, { token: key })).json.items[0].id).not.toBe(page.items[0].id);
+    expect((await req('POST', '/api/v1/calls', { token: key, body: { stand: 'нет', faultId: FAULT } })).json.error).toBe('unknown_stand');
   });
 
-  it('предпросмотр ничего не меняет в смене', async () => {
+  it('предпросмотр ничего не меняет', async () => {
     await start();
     const key = await issue(['read']);
-    const r = await req('POST', '/api/v1/calls/preview', { token: key, body: { standId: STAND, faultId: FAULT } });
-    expect(r.status).toBe(200);
-    expect(r.json.wouldAssign.length).toBeGreaterThan(0);
-    expect(typeof r.json.withinSla).toBe('boolean');
+    const r = await req('POST', '/api/v1/calls/preview', { token: key, body: call() });
+    expect(r.json.crew.length).toBeGreaterThan(0);
+    expect(typeof r.json.sla.willMeet).toBe('boolean');
     expect(hub().engine.getState().tasks).toHaveLength(0);
   });
 
-  it('заявка извне попадает в разбор и не назначает инженера', async () => {
-    await start();
-    const key = await issue(['requests:write']);
-    const r = await req('POST', '/api/v1/requests', { token: key, body: { source: 'PILOT', standId: STAND, text: 'Течь масла у второго двигателя' } });
-    expect(r.status).toBe(201);
-    expect((await req('GET', `/api/v1/requests/${r.json.id}`, { token: key })).json.status).toBe('NEW');
-    expect(hub().engine.getState().tasks).toHaveLength(0);
-    expect((await req('POST', `/api/v1/requests/${r.json.id}/reject`, { token: key, body: { reason: 'Дубликат' } })).status).toBe(200);
-    expect((await req('GET', `/api/v1/requests/${r.json.id}`, { token: key })).json.status).toBe('REJECTED');
-  });
-
-  it('GPS из трекера: принятые и отклонённые точки, сотрудник встаёт в точку', async () => {
+  it('сотрудник по табельному номеру: допуски, GPS с координатами и устаревшие точки', async () => {
     await start();
     const key = await issue(['workers:write']);
-    const { workers } = (await req('GET', '/api/v1/workers', { token: key })).json;
-    const w = workers[0].id;
-    const r = await req('POST', '/api/v1/workers/positions', { token: key, body: { positions: [{ workerId: w, x: 40, y: 50 }, { workerId: 'нет', x: 1, y: 1 }, { workerId: w, x: 400, y: 1 }, { workerId: w, lat: 10, lon: 10 }] } });
-    expect(r.json.accepted).toBe(1);
-    expect(r.json.rejected.map(x => x.error)).toEqual(['unknown_worker', 'outside_map', 'outside_map']);
+    const { items } = (await req('GET', '/api/v1/workers', { token: key })).json;
+    const w = items.find(x => x.state === 'AVAILABLE');
+    expect(w.ratings.length).toBeGreaterThan(0);
+    expect(w.position.source).toBe('MODEL');
+    expect(Math.abs(w.position.lat - 55.97)).toBeLessThan(0.2);
+    const patched = await req('PATCH', `/api/v1/workers/${w.id}`, { token: key, body: { employeeNumber: 'T-1007' } });
+    expect(patched.json.employeeNumber).toBe('T-1007');
+    expect((await req('PATCH', '/api/v1/workers/T-1007', { token: key, body: { offShift: true } })).json.state).toBe('OFF_SHIFT');
+    await req('PATCH', '/api/v1/workers/T-1007', { token: key, body: { offShift: false } });
+    expect((await req('PATCH', '/api/v1/workers/НЕТ', { token: key, body: { offShift: true } })).status).toBe(404);
+
+    const here = mapToLatLon(40, 50);
+    const r = await req('POST', '/api/v1/workers/positions', { token: key, body: { positions: [
+      { worker: 'T-1007', ...here, at: new Date().toISOString() },
+      { worker: 'нет', x: 1, y: 1 },
+      { worker: 'T-1007', x: 400, y: 1 },
+      { worker: 'T-1007', lat: 10, lon: 10 },
+      { worker: 'T-1007', ...here, at: new Date(Date.now() - 600_000).toISOString() }
+    ] } });
+    expect(r.json.applied).toBe(1);
+    expect(r.json.rejected.map(x => x.error)).toEqual(['unknown_worker', 'outside_map', 'outside_map', 'stale_fix']);
     hub().tick();
-    const now = (await req('GET', '/api/v1/workers', { token: key })).json.workers.find(x => x.id === w);
-    expect(now.x).toBeCloseTo(40, 1);
-    expect(now.gps.live).toBe(true);
+    const now = (await req('GET', '/api/v1/workers', { token: key })).json.items.find(x => x.id === w.id);
+    expect(now.position).toMatchObject({ source: 'GPS' });
+    expect(now.position.x).toBeCloseTo(40, 1);
   });
 
-  it('склад сообщает остатки: заявка, ждавшая поставку, получает деталь', async () => {
+  it('координаты: прямое и обратное преобразование сходятся', () => {
+    const { lat, lon } = mapToLatLon(33.3, 66.6);
+    const back = latLonToMap(lat, lon);
+    expect(back.x).toBeCloseTo(33.3, 6);
+    expect(back.y).toBeCloseTo(66.6, 6);
+  });
+
+  it('склад: коды складов как на карте, плохие строки не мешают, расхождение названий видно', async () => {
     await start();
     const key = await issue(['calls:write', 'parts:write']);
     const name = PART_FAULT.part.name;
-    const items = q => ['AK_4', 'AK_1'].map(storeId => ({ storeId, partName: name, qty: q }));
-    expect((await req('PUT', '/api/v1/parts/stock', { token: key, body: { items: items(0) } })).status).toBe(200);
-    const { json: call } = await req('POST', '/api/v1/calls', { token: key, body: { standId: STAND, faultId: PART_FAULT.id } });
-    expect(call.part.mode).toBe('ORDER');
-    const alerts = (await req('GET', '/api/v1/alerts', { token: key })).json.alerts;
-    expect(alerts.some(a => a.kind === 'PART_NOT_IN_STOCK' && a.callId === call.id)).toBe(true);
+    const items = q => ['АК-СЗ', 'AK_1'].map(store => ({ store, partName: name, qty: q }));
+    const bad = await req('PUT', '/api/v1/parts/stock', { token: key, body: { items: [...items(0), { store: 'МИМО', partName: name, qty: 1 }, { store: 'АК-СЗ', partName: name, qty: -1 }, { store: 'АК-СЗ', partName: 'Деталь не из каталога', qty: 3 }] } });
+    expect(bad.json.applied).toBe(3);
+    expect(bad.json.rejected.map(r => r.error)).toEqual(['unknown_store', 'bad_qty']);
+    expect(bad.json.notInCatalog).toEqual(['Деталь не из каталога']);
+    const { json: c } = await req('POST', '/api/v1/calls', { token: key, body: { stand: STAND, faultId: PART_FAULT.id } });
+    expect(c.part.delivery).toBe('ORDER');
+    expect((await req('GET', '/api/v1/alerts', { token: key })).json.items.find(a => a.callId === c.id).kind).toBe('PART_NOT_IN_STOCK');
     await req('PUT', '/api/v1/parts/stock', { token: key, body: { items: items(2) } });
-    const after = (await req('GET', `/api/v1/calls/${call.id}`, { token: key })).json;
-    expect(after.part.mode).toBe('COURIER');
-    const parts = (await req('GET', `/api/v1/parts?q=${encodeURIComponent(name)}`, { token: key })).json;
-    expect(parts.stock[0].qty.AK_4 + parts.stock[0].qty.AK_1).toBe(3);
-    expect((await req('PUT', '/api/v1/parts/stock', { token: key, body: { items: [{ storeId: 'AK_4', partName: name, qty: -1 }] } })).status).toBe(400);
+    expect((await req('GET', `/api/v1/calls/${c.id}`, { token: key })).json.part.delivery).toBe('COURIER');
+    const parts = (await req('GET', '/api/v1/parts', { token: key })).json;
+    expect(parts.stock.length).toBeGreaterThan(20);
+    expect(parts.stock.find(p => p.partName === name).qty.AK_1).toBe(2);
   });
 
-  it('лента событий идёт по курсору и видит изменения с пульта', async () => {
+  it('лента: курсор, длинный опрос, потеря событий; смена с пульта тоже видна', async () => {
     await start();
     const key = await issue(['calls:write']);
-    hub().tick();
-    const { json: call } = await req('POST', '/api/v1/calls', { token: key, body: { standId: STAND, faultId: FAULT, externalRef: 'R-1' } });
-    hub().tick();
+    finishAll();
+    const { json: c } = await req('POST', '/api/v1/calls', { token: key, body: call({ externalRef: 'R-1' }) });
+    finishAll();
     const first = (await req('GET', '/api/v1/events', { token: key })).json;
-    const types = first.events.map(e => e.type);
-    expect(types).toContain('call.created');
-    expect(types).toContain('call.assigned');
-    expect(first.events.find(e => e.type === 'call.created').data.externalRef).toBe('R-1');
-    expect((await req('GET', `/api/v1/events?after=${first.cursor}`, { token: key })).json.events).toEqual([]);
-    hub().execute({ role: 'DISPATCHER', login: 'd' }, { type: 'CANCEL_CALL', taskId: call.id, reason: 'с пульта' });
+    expect(first.items.map(e => e.type)).toEqual(expect.arrayContaining(['call.created', 'call.assigned']));
+    expect(first.items.find(e => e.type === 'call.created').data.externalRef).toBe('R-1');
+    expect(first.resync).toBeUndefined();
+    expect((await req('GET', `/api/v1/events?cursor=${first.nextCursor}`, { token: key })).json.items).toEqual([]);
+
+    const t0 = Date.now();
+    const pending = req('GET', `/api/v1/events?cursor=${first.nextCursor}&wait=5`, { token: key });
+    await new Promise(r => setTimeout(r, 300));
+    hub().execute({ role: 'DISPATCHER', login: 'd' }, { type: 'CANCEL_CALL', taskId: c.id, reason: 'с пульта' });
     hub().tick();
-    expect((await req('GET', `/api/v1/events?after=${first.cursor}`, { token: key })).json.events.map(e => e.type)).toContain('call.cancelled');
+    const woke = (await pending).json;
+    expect(Date.now() - t0).toBeLessThan(3000);
+    expect(woke.items.find(e => e.type === 'call.cancelled').data).toMatchObject({ callId: c.id, externalRef: 'R-1' });
+
+    const empty = Date.now();
+    expect((await req('GET', `/api/v1/events?cursor=${woke.nextCursor}&wait=1`, { token: key })).json.items).toEqual([]);
+    expect(Date.now() - empty).toBeGreaterThanOrEqual(900);
+    expect((await req('GET', '/api/v1/events?cursor=5', { token: key })).json.resync).toBe(true);
+    expect((await req('GET', '/api/v1/events?wait=99', { token: key })).status).toBe(200);
   });
 
-  it('вебхук: событие подписано, чужая смена не получает, отказ получателя не ломает смену', async () => {
+  it('вебхук подписан и несёт ваш номер заявки; внутренняя сеть закрыта без разрешения', async () => {
     await start();
     const hook = await req('POST', '/api/v1/webhooks', { token: lead, body: { url: 'http://occ.local/hook', events: ['call.created'] } });
-    expect(hook.status).toBe(201);
-    expect((await req('GET', '/api/v1/webhooks', { token: lead })).json.webhooks[0].secret).toBeUndefined();
+    expect((await req('GET', '/api/v1/webhooks', { token: lead })).json.items[0].secret).toBeUndefined();
     const key = await issue(['calls:write']);
     hub().tick();
-    await req('POST', '/api/v1/calls', { token: key, body: { standId: STAND, faultId: FAULT } });
+    await req('POST', '/api/v1/calls', { token: key, body: call({ externalRef: 'H-1' }) });
     hub().tick();
     await new Promise(r => setTimeout(r, 30));
     expect(sent).toHaveLength(1);
     const { init } = sent[0];
     const expected = createHmac('sha256', hook.json.secret).update(`${init.headers['x-lineops-timestamp']}.${init.body}`).digest('hex');
     expect(init.headers['x-lineops-signature']).toBe(`sha256=${expected}`);
-    expect(JSON.parse(init.body).type).toBe('call.created');
-    const test = await req('POST', `/api/v1/webhooks/${hook.json.id}/test`, { token: lead });
-    expect(test.json.delivered).toBe(true);
+    expect(JSON.parse(init.body)).toMatchObject({ type: 'call.created', data: { externalRef: 'H-1' } });
+    expect((await req('POST', `/api/v1/webhooks/${hook.json.id}/test`, { token: lead })).json.delivered).toBe(true);
   });
 
-  it('вебхук во внутреннюю сеть без разрешения не создаётся', async () => {
+  it('адреса внутренней сети для вебхуков запрещены', async () => {
     await start({ allowPrivateWebhooks: false });
     for (const url of ['http://127.0.0.1/x', 'http://localhost/x', 'http://192.168.1.5/x', 'http://[::1]/x', 'ftp://a.b/x', 'http://u:p@8.8.8.8/x']) {
       expect((await req('POST', '/api/v1/webhooks', { token: lead, body: { url } })).status, url).toBe(400);
@@ -236,7 +407,7 @@ describe('интеграционный API /api/v1', () => {
   });
 
   it('API держит смену живой, хотя пульт закрыт', async () => {
-    let t = 1_760_000_000_000;
+    let t = Date.now();
     await start({ now: () => t, idleMs: 60_000 });
     const key = await issue(['read']);
     t += 50_000;
@@ -244,16 +415,299 @@ describe('интеграционный API /api/v1', () => {
     t += 50_000;
     app.rooms.sweep();
     expect(app.rooms.get(room)).toBeTruthy();
-    t += 70_000;
-    app.rooms.sweep();
-    expect(app.rooms.get(room)).toBeFalsy();
-    expect((await req('GET', '/api/v1/shift', { token: key })).status).toBe(410);
+  });
+
+  // ── Ответы инженера с внешнего устройства ──────────────────────────────────────────
+  const onDevice = async key => {
+    for (const w of (await req('GET', '/api/v1/workers', { token: key })).json.items) await req('PATCH', `/api/v1/workers/${w.id}`, { token: key, body: { respondsViaApi: true } });
+  };
+
+  it('планшет инженера: вызов ждёт ответа, принятие видно в вызове и в ленте', async () => {
+    await start();
+    const key = await issue(['calls:write', 'crew:write', 'workers:write']);
+    finishAll();
+    await onDevice(key);
+    const c = (await req('POST', '/api/v1/calls', { token: key, body: call() })).json;
+    expect(c.state).toBe('AWAITING_ACCEPT');
+    const worker = c.crew[0].workerId;
+    expect(c.crew[0].response).toBe('PENDING');
+    // Модель за него не отвечает
+    for (let i = 0; i < 300; i++) hub().tick();
+    expect((await req('GET', `/api/v1/calls/${c.id}`, { token: key })).json.crew[0].response).toBe('PENDING');
+
+    const accepted = await req('POST', `/api/v1/calls/${c.id}/crew/${worker}/accept`, { token: key, body: {} });
+    expect(accepted.status).toBe(200);
+    expect(accepted.json.state).toBe('EN_ROUTE');
+    expect(accepted.json.crew[0].response).toBe('ACCEPTED');
+    expect((await req('POST', `/api/v1/calls/${c.id}/crew/${worker}/accept`, { token: key, body: {} })).status).toBe(409);
+    hub().tick();
+    const types = (await req('GET', '/api/v1/events?limit=500', { token: key })).json.items.map(e => e.type);
+    expect(types).toContain('call.crew_accepted');
+    expect((await req('GET', `/api/v1/calls?worker=${worker}`, { token: key })).json.total).toBe(1);
+  });
+
+  it('отказ передаёт вызов другому; чужой вызов принять нельзя; без права crew:write нельзя', async () => {
+    await start();
+    const key = await issue(['calls:write', 'crew:write', 'workers:write']);
+    finishAll();
+    await onDevice(key);
+    const c = (await req('POST', '/api/v1/calls', { token: key, body: call() })).json;
+    const first = c.crew[0].workerId;
+    const stranger = (await req('GET', '/api/v1/workers?state=AVAILABLE', { token: key })).json.items.find(w => w.id !== first).id;
+    expect((await req('POST', `/api/v1/calls/${c.id}/crew/${stranger}/accept`, { token: key, body: {} })).status).toBe(409);
+    expect((await req('POST', `/api/v1/calls/${c.id}/crew/нет/accept`, { token: key, body: {} })).status).toBe(404);
+    const reader = await issue(['calls:write'], 'Только вызовы');
+    expect((await req('POST', `/api/v1/calls/${c.id}/crew/${first}/accept`, { token: reader, body: {} })).status).toBe(403);
+
+    const declined = await req('POST', `/api/v1/calls/${c.id}/crew/${first}/decline`, { token: key, body: {} });
+    expect(declined.status).toBe(200);
+    expect(declined.json.crew.map(m => m.workerId)).not.toContain(first);
+    hub().tick();
+    expect((await req('GET', '/api/v1/events?limit=500', { token: key })).json.items.map(e => e.type)).toContain('call.crew_declined');
+  });
+
+  it('инженер принял и не может продолжить: встаёт другой; AOG объявляет только принявший', async () => {
+    await start();
+    const key = await issue(['calls:write', 'crew:write', 'workers:write']);
+    await onDevice(key);
+    const c = (await req('POST', '/api/v1/calls', { token: key, body: call() })).json;
+    const worker = c.crew[0].workerId;
+    expect((await req('POST', `/api/v1/calls/${c.id}/crew/${worker}/aog`, { token: key, body: { aog: true } })).status).toBe(409);
+    await req('POST', `/api/v1/calls/${c.id}/crew/${worker}/accept`, { token: key, body: {} });
+    expect((await req('POST', `/api/v1/calls/${c.id}/crew/${worker}/aog`, { token: key, body: {} })).status).toBe(400);
+    const aog = await req('POST', `/api/v1/calls/${c.id}/crew/${worker}/aog`, { token: key, body: { aog: true } });
+    expect(aog.json.priority).toBe('AOG');
+    expect((await req('POST', `/api/v1/calls/${c.id}/crew/${worker}/aog`, { token: key, body: { aog: false } })).json.priority).toBe('URGENT');
+
+    const out = await req('POST', `/api/v1/calls/${c.id}/crew/${worker}/withdraw`, { token: key, body: { reason: 'поломка машины' } });
+    expect(out.status).toBe(200);
+    expect(out.json.crew.map(m => m.workerId)).not.toContain(worker);
+  });
+
+  it('снять с вызова: только с override и только пока не начаты работы', async () => {
+    await start();
+    const key = await issue(['calls:write', 'override']);
+    const plain = await issue(['calls:write'], 'Без override');
+    const c = (await req('POST', '/api/v1/calls', { token: key, body: call() })).json;
+    const worker = c.crew[0].workerId;
+    expect((await req('POST', `/api/v1/calls/${c.id}/crew/${worker}/remove`, { token: plain, body: { reason: 'ошибка назначения' } })).status).toBe(403);
+    expect((await req('POST', `/api/v1/calls/${c.id}/crew/${worker}/remove`, { token: key, body: {} })).status).toBe(400);
+    const stranger = (await req('GET', '/api/v1/workers?state=AVAILABLE', { token: key })).json.items.find(w => w.id !== worker).id;
+    expect((await req('POST', `/api/v1/calls/${c.id}/crew/${stranger}/remove`, { token: key, body: { reason: 'ошибка назначения' } })).status).toBe(409);
+    const r = await req('POST', `/api/v1/calls/${c.id}/crew/${worker}/remove`, { token: key, body: { reason: 'ошибка назначения' } });
+    expect(r.status).toBe(200);
+    expect(r.json.crew.map(m => m.workerId)).not.toContain(worker);
+  });
+
+  it('состав бригады вызова меняет начальник смены', async () => {
+    await start();
+    const key = await issue(['calls:write', 'override']);
+    const c = (await req('POST', '/api/v1/calls', { token: key, body: call() })).json;
+    const r = await req('PUT', `/api/v1/calls/${c.id}/required-crew`, { token: key, body: { requiredCrew: [{ category: 'B1', count: 1 }, { category: 'A', count: 1 }], reason: 'по осмотру' } });
+    expect(r.status).toBe(200);
+    expect(r.json.requiredCrew).toEqual([{ category: 'B1', count: 1 }, { category: 'A', count: 1 }]);
+    expect((await req('PUT', `/api/v1/calls/${c.id}/required-crew`, { token: key, body: { requiredCrew: [{ category: 'Z', count: 1 }] } })).status).toBe(400);
+  });
+
+  it('действие возвращает изменённый объект', async () => {
+    await start();
+    const key = await issue(['calls:write', 'requests:write']);
+    finishAll();
+    const c = (await req('POST', '/api/v1/calls', { token: key, body: call() })).json;
+    hub().tick();
+    expect((await req('POST', `/api/v1/calls/${c.id}/priority`, { token: key, body: { priority: 'ROUTINE' } })).json).toMatchObject({ id: c.id, priority: 'ROUTINE' });
+    const cancelled = await req('POST', `/api/v1/calls/${c.id}/cancel`, { token: key, body: { reason: 'борт убыл' } });
+    expect(cancelled.json).toMatchObject({ id: c.id, state: 'CANCELLED', cancelReason: 'борт убыл' });
+    expect((await req('POST', `/api/v1/calls/${c.id}/cancel`, { token: key, body: {} })).json.state).toBe('CANCELLED');
+    const r = (await req('POST', '/api/v1/requests', { token: key, body: { source: 'OCC', stand: STAND, text: 'Проверить обтекатель' } })).json;
+    expect((await req('POST', `/api/v1/requests/${r.id}/reject`, { token: key, body: { reason: 'дубль' } })).json).toMatchObject({ id: r.id, state: 'REJECTED', rejectReason: 'дубль' });
+    hub().tick();
+    const events = (await req('GET', '/api/v1/events?limit=500', { token: key })).json.items;
+    expect(events.map(e => e.type)).toContain('request.rejected');
+    // Модельное время наружу не выходит, стоянка — номером, как в вызове
+    expect(JSON.stringify(events)).not.toMatch(/simSec|standLabel/);
+    expect(events.find(e => e.type === 'call.created').data.stand).toBe(c.stand);
+  });
+
+  // ── Штат ───────────────────────────────────────────────────────────────────────────
+  it('кадровая система: приём по анкете, повтор не создаёт второго, снятие со смены', async () => {
+    await start();
+    const key = await issue(['calls:write', 'workers:write']);
+    const baseId = (await req('GET', '/api/v1/reference', { token: key })).json.bases[0].id;
+    const form = { lastName: 'Петров', firstName: 'Иван', employeeNumber: '10452', category: 'B1', baseId, respondsViaApi: true };
+    const hired = await req('POST', '/api/v1/workers', { token: key, body: form });
+    expect(hired.status).toBe(201);
+    expect(hired.json).toMatchObject({ employeeNumber: '10452', category: 'B1', state: 'AVAILABLE', respondsViaApi: true });
+    const total = (await req('GET', '/api/v1/workers', { token: key })).json.total;
+    const again = await req('POST', '/api/v1/workers', { token: key, body: form });
+    expect(again.status).toBe(200);
+    expect(again.json.id).toBe(hired.json.id);
+    expect((await req('GET', '/api/v1/workers', { token: key })).json.total).toBe(total);
+    expect((await req('GET', '/api/v1/workers/10452', { token: key })).json.id).toBe(hired.json.id);
+
+    expect((await req('POST', '/api/v1/workers', { token: key, body: { ...form, employeeNumber: '10453', baseId: 'нет такой' } })).status).toBe(400);
+    expect((await req('POST', '/api/v1/workers', { token: key, body: { firstName: 'Иван' } })).status).toBe(400);
+    expect((await req('GET', '/api/v1/workers', { token: key })).json.total).toBe(total);
+
+    expect((await req('DELETE', '/api/v1/workers/10452', { token: key })).json).toEqual({ id: hired.json.id, removed: true });
+    expect((await req('GET', '/api/v1/workers/10452', { token: key })).status).toBe(404);
+    expect((await req('DELETE', '/api/v1/workers/10452', { token: key })).status).toBe(404);
+  });
+
+  it('сотрудника на вызове нельзя снять со смены: это видно в ответе, а не молча игнорируется', async () => {
+    await start();
+    const key = await issue(['calls:write', 'workers:write']);
+    const c = (await req('POST', '/api/v1/calls', { token: key, body: call() })).json;
+    const busy = c.crew[0].workerId;
+    expect((await req('DELETE', `/api/v1/workers/${busy}`, { token: key })).status).toBe(409);
+    expect((await req('PATCH', `/api/v1/workers/${busy}`, { token: key, body: { offShift: true } })).status).toBe(409);
+  });
+
+  // ── Регламент, парк, погода, итоги ─────────────────────────────────────────────────
+  it('регламент: чтение с описанием, правка, неизвестный параметр, право shift:write', async () => {
+    await start();
+    const key = await issue(['shift:write']);
+    const reader = await issue(['read'], 'Панель');
+    const got = (await req('GET', '/api/v1/regulation', { token: reader })).json;
+    expect(got.values.slaMinutes).toBe(15);
+    expect(got.params.find(p => p.key === 'slaMinutes')).toMatchObject({ kind: 'number', min: 5, max: 60 });
+    expect((await req('PATCH', '/api/v1/regulation', { token: reader, body: { slaMinutes: 20 } })).status).toBe(403);
+    expect((await req('PATCH', '/api/v1/regulation', { token: key, body: { slaMinutes: 20 } })).json.values.slaMinutes).toBe(20);
+    expect((await req('PATCH', '/api/v1/regulation', { token: key, body: { slaMinutes: 9999 } })).json.values.slaMinutes).toBe(60);
+    const bad = await req('PATCH', '/api/v1/regulation', { token: key, body: { nope: 1 } });
+    expect(bad.status).toBe(400);
+    expect(bad.json.detail.unknown).toEqual(['nope']);
+  });
+
+  it('автопарки, погода и итоги смены', async () => {
+    await start();
+    const key = await issue(['shift:write', 'calls:write']);
+    const parks = (await req('GET', '/api/v1/vehicle-parks', { token: key })).json;
+    expect(parks.total).toBeGreaterThan(0);
+    const id = parks.items[0].id;
+    const changed = await req('PATCH', '/api/v1/vehicle-parks', { token: key, body: { items: [{ id, capacity: parks.items[0].capacity + 2 }] } });
+    expect(changed.status).toBe(200);
+    expect(changed.json.items.find(p => p.id === id).capacity).toBe(parks.items[0].capacity + 2);
+    expect((await req('PATCH', '/api/v1/vehicle-parks', { token: key, body: { items: [{ id: 'нет', capacity: 1 }] } })).status).toBe(400);
+    expect((await req('PUT', '/api/v1/shift/weather', { token: key, body: { mode: 'FOG', source: 'АМСГ' } })).status).toBe(200);
+    expect((await req('GET', '/api/v1/shift', { token: key })).json.weather).toBe('FOG');
+    expect((await req('PUT', '/api/v1/shift/weather', { token: key, body: { mode: 'SUN' } })).status).toBe(400);
+    await req('POST', '/api/v1/calls', { token: key, body: call() });
+    const report = await req('GET', '/api/v1/shift/report', { token: key });
+    expect(report.status).toBe(200);
+    expect(report.json.shift).toBe(room);
+    expect(report.json.calls.total).toBe(1);
+    expect(report.json.closedReason).toBeUndefined();
+  });
+
+  // ── Борт вне стоянки ───────────────────────────────────────────────────────────────
+  it('борт вне стоянки: точка по координатам, вызов на неё, удалить можно только без вызова', async () => {
+    await start();
+    const key = await issue(['calls:write']);
+    const { lat, lon } = mapToLatLon(50, 50);
+    const point = await req('POST', '/api/v1/stands/off-stand', { token: key, body: { lat, lon, aircraftType: 'Airbus A320neo' } });
+    expect(point.status).toBe(201);
+    expect(point.json).toMatchObject({ offStand: true, openCallId: null });
+    expect((await req('POST', '/api/v1/stands/off-stand', { token: key, body: { lat: 10, lon: 10, aircraftType: 'A320' } })).status).toBe(400);
+    expect((await req('GET', '/api/v1/stands?limit=1000', { token: key })).json.items.some(s => s.id === point.json.id)).toBe(true);
+
+    const c = await req('POST', '/api/v1/calls', { token: key, body: call({ stand: point.json.id }) });
+    expect(c.status).toBe(201);
+    expect((await req('DELETE', `/api/v1/stands/off-stand/${point.json.id}`, { token: key })).status).toBe(409);
+    await req('POST', `/api/v1/calls/${c.json.id}/cancel`, { token: key, body: {} });
+    const free = await req('POST', '/api/v1/stands/off-stand', { token: key, body: { lat, lon, aircraftType: 'A320' } });
+    expect((await req('DELETE', `/api/v1/stands/off-stand/${free.json.id}`, { token: key })).json.removed).toBe(true);
+    expect((await req('DELETE', `/api/v1/stands/off-stand/${free.json.id}`, { token: key })).status).toBe(404);
+    // Обычную стоянку так не удалить
+    expect((await req('DELETE', `/api/v1/stands/off-stand/${SVO_STAND_GROUPS.B[0]}`, { token: key })).status).toBe(404);
+  });
+
+  // ── Каталог ────────────────────────────────────────────────────────────────────────
+  it('каталог: позиция целиком, правка, удаление, право catalog:write', async () => {
+    await start();
+    const key = await issue(['catalog:write']);
+    const reader = await issue(['read'], 'Панель');
+    const body = { id: 'AFL-2901', name: 'Отказ насоса гидросистемы', ata: '29', category: 'B1', requiredCrew: [{ category: 'B1', count: 2 }], workSec: 1200, part: 'насос гидросистемы' };
+    expect((await req('POST', '/api/v1/faults', { token: reader, body })).status).toBe(403);
+    const made = await req('POST', '/api/v1/faults', { token: key, body });
+    expect(made.status).toBe(201);
+    expect(made.json).toMatchObject({ id: 'AFL-2901', requiredCrew: [{ category: 'B1', count: 2 }], part: 'насос гидросистемы', workSec: 1200 });
+    expect((await req('POST', '/api/v1/faults', { token: key, body })).status).toBe(409);
+    expect((await req('POST', '/api/v1/faults', { token: key, body: { name: 'Короткое описание неисправности', ata: 'xx', category: 'B1' } })).status).toBe(400);
+    expect((await req('GET', '/api/v1/faults/AFL-2901', { token: reader })).json.name).toBe(body.name);
+    expect((await req('GET', '/api/v1/faults?ata=29&q=насос', { token: reader })).json.items.map(f => f.id)).toContain('AFL-2901');
+    expect((await req('PATCH', '/api/v1/faults/AFL-2901', { token: key, body: { workSec: 900, part: null } })).json).toMatchObject({ workSec: 900, part: null });
+    expect((await req('PATCH', '/api/v1/faults/нет', { token: key, body: { workSec: 900 } })).status).toBe(404);
+    expect((await req('DELETE', '/api/v1/faults/AFL-2901', { token: key })).json.removed).toBe(true);
+    expect((await req('GET', '/api/v1/faults/AFL-2901', { token: reader })).status).toBe(404);
+    // Базовая позиция скрывается у этой смены
+    expect((await req('DELETE', `/api/v1/faults/${FAULT}`, { token: key })).status).toBe(200);
+    expect((await req('GET', `/api/v1/faults/${FAULT}`, { token: reader })).status).toBe(404);
+  });
+
+  it('загрузка своего каталога: новые добавляются, известные обновляются, плохие строки не мешают', async () => {
+    await start();
+    const key = await issue(['catalog:write']);
+    const items = [
+      { id: 'AFL-1', name: 'Первая позиция каталога', ata: '21', category: 'B2' },
+      { id: 'AFL-2', name: 'Вторая позиция каталога', ata: '32', category: 'B1', workSec: 600 },
+      { id: 'bad id!', name: 'Плохой код позиции', ata: '32', category: 'B1' },
+      { name: 'Строка без кода позиции', ata: '32', category: 'B1' }
+    ];
+    const first = (await req('POST', '/api/v1/faults/import', { token: key, body: { items } })).json;
+    expect(first).toMatchObject({ applied: 2, created: 2, updated: 0 });
+    expect(first.rejected.map(r => r.index)).toEqual([2, 3]);
+    const second = (await req('POST', '/api/v1/faults/import', { token: key, body: { items: [{ id: 'AFL-2', name: 'Вторая позиция каталога', ata: '32', category: 'B1', workSec: 700 }] } })).json;
+    expect(second).toMatchObject({ applied: 1, created: 0, updated: 1, rejected: [] });
+    expect((await req('GET', '/api/v1/faults/AFL-2', { token: key })).json.workSec).toBe(700);
+    expect((await req('POST', '/api/v1/faults/import', { token: key, body: { items: [] } })).status).toBe(400);
+  });
+
+  // ── Журнал и архив ─────────────────────────────────────────────────────────────────
+  it('журнал идущей смены: автор — имя ключа, время ISO, право audit:read', async () => {
+    await start();
+    const key = await issue(['calls:write', 'audit:read'], 'Система ТОиР');
+    const plain = await issue(['calls:write'], 'Без журнала');
+    await req('POST', '/api/v1/calls', { token: plain, body: call() });
+    expect((await req('GET', '/api/v1/shift/journal', { token: plain })).status).toBe(403);
+    const rows = (await req('GET', '/api/v1/shift/journal?kinds=command', { token: key })).json;
+    expect(rows.total).toBeGreaterThan(0);
+    expect(rows.items[0].actor).toBe('api:Без журнала');
+    expect(Date.parse(rows.items[0].at)).toBeGreaterThan(0);
+    expect(rows.items[0].text).toMatch(/Вызов/);
+    expect(JSON.stringify(rows)).not.toMatch(/simSec|SimSec/);
+    expect((await req('GET', `/api/v1/shift/journal?since=${encodeURIComponent(new Date(Date.now() + 60_000).toISOString())}`, { token: key })).json.total).toBe(0);
+    expect((await req('GET', '/api/v1/shift/journal?since=вчера', { token: key })).status).toBe(400);
+    const csv = await fetch(`${base}/api/v1/shift/journal?format=csv`, { headers: { authorization: `Bearer ${key}` } });
+    expect(csv.headers.get('content-type')).toMatch(/csv/);
+  });
+
+  it('архив: закрытая смена с вызовами в том же виде, журнал; чужую не прочитать', async () => {
+    await start();
+    const key = await issue(['calls:write', 'audit:read']);
+    const c = (await req('POST', '/api/v1/calls', { token: key, body: call({ externalRef: 'АРХИВ-1' }) })).json;
+    const closed = room;
+    expect(app.rooms.close(closed, 'closed_by_desk')).toBe(true);
+
+    const list = (await req('GET', '/api/v1/shifts', { token: key })).json;
+    expect(list.items.map(s => s.code)).toContain(closed);
+    expect(Date.parse(list.items.find(s => s.code === closed).closedAt)).toBeGreaterThan(0);
+    expect(list.items.find(s => s.code === closed).report.calls.total).toBe(1);
+    const one = (await req('GET', `/api/v1/shifts/${closed}`, { token: key })).json;
+    const old = one.calls.find(x => x.id === c.id);
+    expect(old).toMatchObject({ externalRef: 'АРХИВ-1', priority: c.priority, stand: c.stand });
+    expect(old.state).toBeTruthy();
+    expect(Math.abs(Date.parse(old.times.reportedAt) - Date.now())).toBeLessThan(60_000);
+    expect(JSON.stringify(one)).not.toMatch(/SimSec/);
+    expect((await req('GET', `/api/v1/shifts/${closed}/journal`, { token: key })).json.total).toBeGreaterThan(0);
+    expect((await req('GET', '/api/v1/shifts/ZZZZ', { token: key })).status).toBe(404);
   });
 
   it('прежние адреса работают как раньше', async () => {
     await start();
-    expect((await req('GET', `/api/requests/form?room=${room}`)).status).toBe(200);
-    expect((await req('POST', '/api/requests', { body: { room, source: 'PILOT', standId: STAND, text: 'Течь масла' } })).status).toBe(200);
+    const form = await req('GET', `/api/requests/form?room=${room}`);
+    expect(form.status).toBe(200);
+    expect((await req('POST', '/api/requests', { body: { room, source: 'PILOT', standId: form.json.stands[0].id, text: 'Течь масла' } })).status).toBe(200);
     expect((await req('GET', '/api/v1/нет', { token: lead })).status).toBe(404);
     expect((await req('PUT', '/api/v1/shift', { token: lead })).status).toBe(405);
     expect((await req('GET', '/api/v1/calls/%E0%A4%A', { token: lead })).status).toBe(404);

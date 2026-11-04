@@ -1,66 +1,161 @@
 /**
- * Интеграционный API /api/v1: то же, что умеет пульт, для внешних систем — центра управления
- * полётами, системы ТОиР, склада, трекеров GPS, планшета экипажа. Все изменения идут теми же
- * командами ядра, с теми же проверками и записью в журнал (кто — api:<имя ключа>), что и из интерфейса.
+ * Интеграционный API /api/v1. Написан с позиции потребителя в авиакомпании: ЦУП, система ТОиР,
+ * склад, трекеры. Отсюда правила:
  *
- * Ключ доступа выпускает начальник смены и задаёт его права (scopes). В базе — только хэш.
- * AOG через API объявить нельзя без права override: по регламенту его ставит инженер после осмотра.
+ *  - свои идентификаторы: номер заявки (externalRef), бортовой номер, номер стоянки, табельный номер;
+ *  - настоящее время ISO 8601; модельные секунды наружу не выходят;
+ *  - ключ принадлежит аэропорту и переживает смены: код смены внешней системе не нужен;
+ *  - понятный жизненный цикл вызова и состояние норматива одним полем;
+ *  - норматив считается от момента сообщения экипажа (reportedAt), а не от запроса к API;
+ *  - повтор безопасен: номер заявки и Idempotency-Key не создают второй вызов;
+ *  - корпоративная сеть может не пропускать входящие: кроме вебхуков есть длинный опрос;
+ *  - единый вид: действие возвращает изменённый объект, список — { items, total, nextCursor },
+ *    пакет — { applied, rejected }. Ядро молча пропускает невозможное, поэтому API проверяет
+ *    результат и отвечает кодом, а не делает вид, что всё получилось.
+ *
+ * Все изменения идут теми же командами ядра, с теми же проверками и записью в журнал
+ * (автор — api:<имя ключа>), что и действия с пульта. AOG через API только с правом override:
+ * по словам эксперта на вебинаре, его устанавливает инженер после осмотра.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { summarizeShift } from '../shiftSummary.mjs';
+import { VEHICLE_KINDS } from '../host.mjs';
 import { EventFeed } from './feed.mjs';
 import { isPrivateAddress, sign, WebhookSender, WEBHOOK_EVENTS } from './webhooks.mjs';
 
 export { EventFeed, isPrivateAddress, sign, WEBHOOK_EVENTS };
 
-export const SCOPES = ['read', 'calls:write', 'requests:write', 'workers:write', 'parts:write', 'webhooks', 'override'];
-const DISPATCHER_SCOPES = new Set(['read', 'calls:write', 'requests:write', 'workers:write', 'parts:write']);
+export const SCOPES = ['read', 'calls:write', 'crew:write', 'requests:write', 'workers:write', 'parts:write', 'catalog:write', 'shift:write', 'audit:read', 'webhooks', 'override'];
+export const CALL_STATES = ['NEW', 'AWAITING_ACCEPT', 'EN_ROUTE', 'ON_SITE', 'WAITING_PART', 'IN_WORK', 'COMPLETED', 'CANCELLED'];
+/** По токену диспетчера доступно то же, что на его пульте; остальное — начальнику смены */
+const DISPATCHER_SCOPES = new Set(['read', 'calls:write', 'requests:write', 'workers:write', 'parts:write', 'audit:read']);
 const MAX_KEYS = 20;
 const MAX_HOOKS = 10;
 const IDEM_KEEP = 2000;
 const IDEM_TTL_MS = 24 * 3600_000;
 const LARGE_BODY = 256 * 1024;
-const COMMAND_STATUS = { unknown_task: 404, unknown_request: 404, forbidden: 403, shift_lead_only: 403 };
+const MAX_WAIT_SEC = 30;
+/** Сообщение экипажа может быть старше запроса к API, но не на сутки */
+const MAX_REPORT_AGE_MS = 24 * 3600_000;
+const COMMAND_STATUS = { unknown_task: 404, unknown_request: 404, unknown_worker: 404, forbidden: 403, shift_lead_only: 403, not_in_work: 409, not_pending: 409, not_accepted: 409, not_yours: 409, bad_priority: 409 };
+const WEATHER_MODES = ['CLEAR', 'RAIN', 'BLIZZARD', 'ICE', 'FOG'];
 
 const round1 = v => (v == null ? null : Math.round(v * 10) / 10);
 const hash = v => createHash('sha256').update(v).digest();
 const cleanText = (v, max) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max) : '');
+const shortStand = label => String(label ?? '').replace(/^Стоянка\s*/i, '');
+const crewOut = list => (list ?? []).map(r => ({ category: r.categoryCode, count: r.count }));
+const crewIn = list => (Array.isArray(list) ? list.map(r => ({ categoryCode: r?.category, count: r?.count })) : list);
+/** В журнале лежат команды как есть: модельные секунды наружу не выходят */
+const withoutSimTime = v => (Array.isArray(v) ? v.map(withoutSimTime) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([k]) => !/SimSec$/.test(k)).map(([k, x]) => [k, withoutSimTime(x)])) : v);
+/** Список без страниц отвечает так же, как постраничный */
+const listOf = items => ({ items, total: items.length, nextCursor: null });
+const CREW_RESPONSE = { SENT: 'PENDING', ACCEPTED: 'ACCEPTED' };
 
-/** Что вызов значит для внешней системы: без внутренних полей ядра и маршрутов */
-export function callView(t, sim, risk) {
+/** Часы смены → настоящее время. Учебная смена может идти быстрее: тогда время пересчитано по текущей скорости */
+const clockOf = (state, nowMs) => {
+  const rate = state.simSpeed > 0 ? state.simSpeed : 1;
+  return {
+    iso: sim => (sim == null ? null : new Date(nowMs - ((state.simClockSec - sim) * 1000) / rate).toISOString()),
+    /** Через сколько настоящих миллисекунд пройдёт minutes минут смены */
+    inMin: minutes => (minutes == null ? null : new Date(nowMs + (minutes * 60_000) / rate).toISOString()),
+    simFor: ms => state.simClockSec - ((nowMs - ms) / 1000) * rate
+  };
+};
+
+/** Единственное поле, которого достаточно внешней системе: что с вызовом сейчас */
+function callState(t, notifications) {
+  if (t.cancelledAtSimSec != null) return 'CANCELLED';
+  if (t.status === 'COMPLETED') return 'COMPLETED';
+  if (t.status === 'WORKING') return 'IN_WORK';
+  if (t.status === 'QUEUED' || t.crew.length === 0) return 'NEW';
+  if (t.arrivedCount >= t.crew.length) {
+    const p = t.partPlan;
+    return p && !p.delivered && p.mode !== 'VIA_STORE' && p.mode !== 'NONE' ? 'WAITING_PART' : 'ON_SITE';
+  }
+  const accepted = t.crew.every(m => notifications.some(n => n.taskId === t.id && n.workerId === m.workerId && n.status === 'ACCEPTED'));
+  return accepted ? 'EN_ROUTE' : 'AWAITING_ACCEPT';
+}
+
+function slaView(t, sim, clock, risk) {
+  const limit = t.slaLimitMinutes;
+  const created = t.createdAtSimSec;
+  const deadlineAt = created == null || !limit ? null : clock.iso(created + limit * 60);
+  const arrivedAt = t.arrivedAtSimSec;
+  if (t.cancelledAtSimSec != null) return { limitMin: limit, deadlineAt, state: 'NOT_APPLICABLE' };
+  if (arrivedAt != null && created != null) {
+    const took = (arrivedAt - created) / 60;
+    return { limitMin: limit, deadlineAt, state: took <= limit ? 'MET' : 'BREACHED', arrivedAfterMin: round1(took) };
+  }
+  const leftMin = created == null ? null : round1(limit - (sim - created) / 60);
+  const state = leftMin != null && leftMin < 0 ? 'BREACHED' : risk ? 'AT_RISK' : 'ON_TRACK';
+  return { limitMin: limit, deadlineAt, state, leftMin, ...(risk ? { expectedLateMin: round1(risk.lateMin) } : {}) };
+}
+
+/** Вызов для внешней системы: без маршрутов и внутренних полей ядра */
+export function callView(t, state, clock, risk) {
+  const sim = state.simClockSec;
   const p = t.partPlan;
-  const arrived = t.crew.length > 0 && t.arrivedCount >= t.crew.length;
+  const notifications = state.notifications ?? [];
+  const cs = callState(t, notifications);
+  const enRoute = cs === 'AWAITING_ACCEPT' || cs === 'EN_ROUTE';
+  const startSim = t.startedAtSimSec;
+  const numberOf = id => state.workers?.find(w => w.id === id)?.employeeNumber;
+  const responseOf = id => {
+    const notice = notifications.findLast(n => n.taskId === t.id && n.workerId === id);
+    // Уведомление появится на ближайшем такте, а бригада уже назначена
+    return notice ? CREW_RESPONSE[notice.status] : cs === 'AWAITING_ACCEPT' ? 'PENDING' : undefined;
+  };
   return {
     id: t.id,
     ...(t.externalRef ? { externalRef: t.externalRef } : {}),
     ...(t.requestId ? { requestId: t.requestId } : {}),
-    status: t.status,
+    state: cs,
     priority: t.priority,
-    stand: { id: t.standId, label: t.standLabel },
-    aircraft: { type: t.aircraftType, ...(t.tailNumber ? { tail: t.tailNumber } : {}) },
+    stand: shortStand(t.standLabel),
+    standId: t.standId,
+    aircraft: { type: t.aircraftType, ...(t.tailNumber ? { tail: t.tailNumber } : {}), ...(t.flight ? { flight: t.flight } : {}) },
     fault: { ...(t.faultId ? { id: t.faultId } : {}), name: t.defectLabel ?? t.categoryLabel, ...(t.ata ? { ata: t.ata } : {}), category: t.categoryCode },
-    requiredCrew: t.requiredCrew ?? [],
-    crew: t.crew.map(m => ({ workerId: m.workerId, name: m.workerName, category: m.categoryCode, etaMin: m.etaMinutes, distanceM: m.distanceMeters, transport: m.vehicleLabel })),
-    sla: {
-      limitMin: t.slaLimitMinutes,
-      leftMin: t.createdAtSimSec == null || arrived ? null : round1(t.slaLimitMinutes - (sim - t.createdAtSimSec) / 60),
-      met: arrived && t.arrivedAtSimSec != null && t.createdAtSimSec != null ? (t.arrivedAtSimSec - t.createdAtSimSec) / 60 <= t.slaLimitMinutes : null,
-      risk: risk ? { etaLeftMin: round1(risk.etaLeftMin), lateMin: round1(risk.lateMin) } : null
-    },
-    ...(t.part ? { part: { name: t.part.name, ...(p ? { mode: p.mode, storeId: p.storeId, storeLabel: p.storeLabel, courierId: p.courierId, carrierWorkerId: p.carrierWorkerId, etaMin: p.partEtaMin, readyEtaMin: p.readyEtaMin, delivered: p.delivered, explanation: p.explanation } : { mode: null }) } } : {}),
+    sla: slaView(t, sim, clock, risk),
+    crew: t.crew.map(m => ({ workerId: m.workerId, ...(numberOf(m.workerId) ? { employeeNumber: numberOf(m.workerId) } : {}), name: m.workerName, category: m.categoryCode, ...(responseOf(m.workerId) ? { response: responseOf(m.workerId) } : {}), etaMin: m.etaMinutes, ...(enRoute && startSim != null ? { etaAt: clock.iso(startSim + m.etaMinutes * 60) } : {}), distanceM: m.distanceMeters, transport: m.vehicleLabel })),
+    requiredCrew: crewOut(t.requiredCrew),
+    ...(t.part ? { part: { name: t.part.name, ...(p ? { delivery: p.mode, ...(p.storeLabel ? { store: p.storeLabel } : {}), ...(p.courierId ? { shuttle: p.courierId } : {}), ...(p.carrierWorkerId ? { carriedBy: p.carrierWorkerId } : {}), etaMin: p.partEtaMin, delivered: p.delivered, explanation: p.explanation } : { delivery: null }) } } : {}),
     ...(t.waitingReason ? { waitingReason: t.waitingReason } : {}),
-    createdAtSimSec: t.createdAtSimSec ?? null,
-    ...(t.cancelledAtSimSec != null ? { cancelledAtSimSec: t.cancelledAtSimSec } : {})
+    times: {
+      reportedAt: clock.iso(t.createdAtSimSec),
+      ...(t.arrivedAtSimSec != null ? { arrivedAt: clock.iso(t.arrivedAtSimSec) } : {}),
+      ...(t.workStartedAtSimSec != null ? { workStartedAt: clock.iso(t.workStartedAtSimSec) } : {}),
+      ...(t.completedAtSimSec != null ? { completedAt: clock.iso(t.completedAtSimSec) } : {}),
+      ...(t.cancelledAtSimSec != null ? { cancelledAt: clock.iso(t.cancelledAtSimSec) } : {})
+    },
+    ...(t.cancelReason ? { cancelReason: t.cancelReason } : {})
   };
 }
 
-const workerView = w => ({
-  id: w.id, name: w.fullName ?? w.name, category: w.categoryCode, status: w.status, offShift: !!w.offShift, currentCallId: w.currentTaskId ?? null,
-  baseId: w.baseId, vehicle: w.vehicle, x: round3(w.x), y: round3(w.y), ...(w.gps ? { gps: { live: !!w.gps.live, accuracyM: w.gps.accuracyM } } : {})
+const WORKER_STATE = { FREE_STATIONARY: 'AVAILABLE', FREE_PATROLLING: 'AVAILABLE', BOARDING_VEHICLE: 'EN_ROUTE', IN_TRANSIT: 'EN_ROUTE', WORKING_ON_SITE: 'ON_SITE', RETURNING_TO_BASE: 'RETURNING' };
+const workerView = (w, engine) => ({
+  id: w.id,
+  ...(w.employeeNumber ? { employeeNumber: w.employeeNumber } : {}),
+  name: w.fullName ?? w.name,
+  category: w.categoryCode,
+  ratings: w.ratings ?? [],
+  state: w.offShift ? 'OFF_SHIFT' : WORKER_STATE[w.status] ?? w.status,
+  currentCallId: w.currentTaskId ?? null,
+  baseId: w.baseId,
+  transport: w.vehicle,
+  respondsViaApi: !!w.externalAck,
+  position: { ...(engine.mapToGeo(w.x, w.y) ?? {}), x: Math.round(w.x * 1000) / 1000, y: Math.round(w.y * 1000) / 1000, source: w.gps?.live ? 'GPS' : 'MODEL', ...(w.gps?.live ? { accuracyM: w.gps.accuracyM } : {}) }
 });
-const round3 = v => Math.round(v * 1000) / 1000;
 
-export function createIntegration({ store, rooms, now, log, metrics, HttpError, readJson, slidingLimit, intParam, commandText, fetchImpl, allowPrivateWebhooks }) {
-  // Ключи и вебхуки живут в служебной таблице: переживают перезапуск сервера и повторное открытие смены
+const page = (ctx, intParam, list) => {
+  const limit = intParam(ctx.url, 'limit', { min: 1, max: 1000, fallback: 200 });
+  const offset = intParam(ctx.url, 'cursor', { min: 0, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+  const items = list.slice(offset, offset + limit);
+  return { items, total: list.length, nextCursor: offset + limit < list.length ? String(offset + limit) : null };
+};
+
+export function createIntegration({ store, rooms, now, log, metrics, HttpError, readJson, slidingLimit, intParam, fetchImpl, allowPrivateWebhooks, airportKeyOf, archive }) {
+  // Ключи и вебхуки живут в служебной таблице: переживают перезапуск сервера и смену смен
   const loadList = key => { try { return JSON.parse(store.getMeta(key) || '[]'); } catch { return []; } };
   const keys = loadList('integration_keys');
   const saveKeys = () => store.setMeta('integration_keys', JSON.stringify(keys));
@@ -69,40 +164,43 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
   const keyLimit = slidingLimit({ windowMs: 60_000, max: 600 });
   const badKeyLimit = slidingLimit({ windowMs: 60_000, max: 30 });
   const idem = new Map();
+  let closing = false;
   const sender = new WebhookSender({ now, log, metrics, fetchImpl, allowPrivate: allowPrivateWebhooks, onChange: saveHooks });
 
   rooms.onEvent = (code, event) => {
     for (const h of hooks) {
       if (h.room !== code || h.disabled) continue;
-      if (h.events.includes(event.type) || h.events.includes('*')) sender.deliver(h, { ...event, room: code });
+      if (h.events.includes(event.type) || h.events.includes('*')) sender.deliver(h, { ...event, shift: code });
     }
   };
 
-  /** Ключ, разобранный из заголовка; неверный — 401 с ограничением перебора */
+  const tooMany = () => { const e = new HttpError(429, 'too_many_requests'); e.retryAfterSec = 60; return e; };
+
+  /** Ключ из заголовка; неверный или просроченный — 401, с ограничением перебора */
   const keyFrom = ctx => {
     const raw = (ctx.req.headers.authorization || '').slice(7);
     if (!raw.startsWith('lops_')) return null;
-    if (badKeyLimit.over(ctx.ip)) throw new HttpError(429, 'too_many_requests');
+    if (badKeyLimit.over(ctx.ip)) throw tooMany();
     const [id, secret] = raw.slice(5).split('.');
     const k = keys.find(x => x.id === id);
-    const given = hash(secret ?? '');
-    if (!k || !timingSafeEqual(Buffer.from(k.hash, 'hex'), given)) {
+    if (!k || !timingSafeEqual(Buffer.from(k.hash, 'hex'), hash(secret ?? ''))) {
       badKeyLimit.hit(ctx.ip);
       throw new HttpError(401, 'unauthorized');
     }
-    if (keyLimit.hit(k.id)) throw new HttpError(429, 'too_many_requests');
+    if (k.expiresAt && now() >= k.expiresAt) throw new HttpError(401, 'key_expired');
+    if (keyLimit.hit(k.id)) throw tooMany();
     // Отметка об использовании — не чаще раза в минуту: это запись в базу
     if (now() - (k.lastUsedAt ?? 0) > 60_000) { k.lastUsedAt = now(); saveKeys(); }
     return k;
   };
 
-  /** Кто вызывает: ключ интеграции или токен диспетчерской своей смены. Роль определяет те же проверки, что на пульте */
+  /** Кто вызывает: ключ или токен диспетчерской своей смены. Роль определяет те же проверки, что на пульте */
   const authorize = (ctx, scope, tokenPayload) => {
     const k = keyFrom(ctx);
     if (k) {
       if (scope === 'manage') throw new HttpError(403, 'shift_lead_only');
       if (!k.scopes.includes(scope)) throw new HttpError(403, 'insufficient_scope', scope);
-      return { login: `api:${k.name}`, role: k.scopes.includes('override') ? 'SHIFT_LEAD' : 'DISPATCHER', room: k.room, keyId: k.id };
+      return { login: `api:${k.name}`, role: k.scopes.includes('override') ? 'SHIFT_LEAD' : 'DISPATCHER', room: k.room, keyId: k.id, key: k };
     }
     const w = tokenPayload;
     if (!w?.room || (w.role !== 'DISPATCHER' && w.role !== 'SHIFT_LEAD')) throw new HttpError(401, 'unauthorized');
@@ -110,9 +208,36 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
     return w;
   };
 
+  const airportOf = room => {
+    const s = room.host.engine.getState();
+    return s.airfieldMode === 'SVO' ? 'UUEE' : (airportKeyOf?.(s.airfieldMode, s.customElements ?? [], s.customConnections ?? []) ?? 'CUSTOM');
+  };
+
+  /**
+   * Смена для ключа. Ключ принадлежит аэропорту: прежняя смена закрылась — поднимаем её или открываем новую
+   * того же владельца, а ключ и вебхуки переходят на неё. Внешняя система этого не замечает.
+   */
+  const shiftForKey = k => {
+    const live = rooms.get(k.room);
+    if (live) return live;
+    let room = rooms.reopen(k.room);
+    if (!room) room = rooms.list().find(r => (r.owner ?? null) === (k.owner ?? null) && airportOf(r) === k.airport) ?? null;
+    // Новую смену можно открыть только на Шереметьево: схема своего полигона хранится в закрытой смене
+    if (!room && k.airport === 'UUEE') room = rooms.create({ owner: k.owner ?? null });
+    if (!room) throw new HttpError(k.airport === 'UUEE' ? 503 : 410, k.airport === 'UUEE' ? 'no_free_rooms' : 'room_closed');
+    const old = k.room;
+    for (const x of keys) if (x.room === old && x.airport === k.airport) x.room = room.code;
+    for (const h of hooks) if (h.room === old) h.room = room.code;
+    saveKeys();
+    saveHooks();
+    log.info('integration_shift_moved', { key: k.id, room: room.code });
+    return room;
+  };
+
   const roomOf = w => {
-    const room = rooms.get(w.room);
+    const room = w.key ? shiftForKey(w.key) : rooms.get(w.room);
     if (!room) throw new HttpError(410, 'room_closed');
+    if (w.key) w.room = room.code;
     // Интеграция работает — смена не закрывается по простою, даже если пульт никто не держит открытым
     room.lastDeskAt = now();
     return room;
@@ -120,24 +245,29 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
 
   const exec = (room, w, cmd) => {
     const err = room.host.execute(w, cmd);
-    if (err) throw new HttpError(COMMAND_STATUS[err] ?? 400, err, commandText[err]);
+    if (err) throw new HttpError(COMMAND_STATUS[err] ?? 400, err);
   };
 
   const risksFor = room => new Map(room.host.engine.slaRisks().map(r => [r.taskId, r]));
-  const findCall = (state, id) => state.tasks.find(t => t.id === id) ?? state.allHistoricalTasks?.find(t => t.id === id);
+  const allCalls = s => [...new Map([...s.allHistoricalTasks, ...s.tasks].map(t => [t.id, t])).values()];
+  const findCall = (s, id) => s.tasks.find(t => t.id === id) ?? s.allHistoricalTasks.find(t => t.id === id);
+  const viewOf = (room, t) => {
+    const s = room.host.engine.getState();
+    return callView(t, s, clockOf(s, now()), risksFor(room).get(t.id));
+  };
 
-  /** Обёртка POST: повтор с тем же Idempotency-Key возвращает первый ответ, а не создаёт вызов второй раз (слабая связь на перроне) */
+  /** Обёртка POST: повтор с тем же Idempotency-Key возвращает первый ответ, а не выполняется второй раз */
   const idempotent = fn => async (ctx, w) => {
     const raw = ctx.req.headers['idempotency-key'];
     if (raw === undefined) return fn(ctx, w);
     if (typeof raw !== 'string' || !/^[\w.:-]{6,80}$/.test(raw)) throw new HttpError(400, 'bad_idempotency_key');
-    const key = `${w.room}|${w.keyId ?? w.login}|${ctx.route.path}|${ctx.params?.id ?? ''}|${raw}`;
+    const key = `${w.keyId ?? w.login}|${ctx.route.path}|${Object.values(ctx.params ?? {}).join('/')}|${raw}`;
     const seen = idem.get(key);
     if (seen && now() - seen.at < IDEM_TTL_MS) {
       ctx.res.setHeader('idempotency-replayed', 'true');
       return seen.result;
     }
-    // В таблице лежит обещание: повтор, пришедший раньше ответа на первый запрос, ждёт его, а не создаёт второй вызов.
+    // В таблице лежит обещание: повтор, пришедший раньше ответа на первый запрос, ждёт его.
     // Отказ не запоминается: исправленный запрос с тем же ключом выполняется
     const result = fn(ctx, w);
     idem.set(key, { at: now(), result });
@@ -145,87 +275,315 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
     try { return await result; } catch (e) { idem.delete(key); throw e; }
   };
 
-  const json = (ctx, max) => readJson(ctx.req, max);
+  /** Решения начальника смены: право уже проверено по ключу */
+  const asLead = w => ({ ...w, role: 'SHIFT_LEAD' });
+  /** Действие за инженера с внешнего устройства: те же проверки, что у его телефона */
+  const asEngineer = (w, workerId) => ({ login: w.login, role: 'ENGINEER', workerId });
 
-  /** Вызов из запроса: стоянка, неисправность из каталога или своими словами, борт. Сборка — та же, что у формы */
-  const draftOf = (room, w, body, id) => {
-    const stand = room.host.engine.getStands().find(s => s.id === body?.standId || s.label === body?.standLabel);
-    if (!stand) throw new HttpError(400, 'unknown_stand');
-    if (body.aog === true) throw new HttpError(400, 'aog_by_engineer');
+  const openCallOf = (room, id) => {
+    const t = room.host.engine.getState().tasks.find(x => x.id === id);
+    if (!t) throw new HttpError(404, 'unknown_task');
+    return t;
+  };
+  /** Вызов и сотрудник из адреса /calls/{id}/crew/{worker}; ответ инженера — последний по этому вызову */
+  const crewContext = (ctx, w) => {
+    const room = roomOf(w);
+    const call = openCallOf(room, ctx.params.id);
+    const workerId = workerIdOf(room, ctx.params.worker);
+    if (!workerId) throw new HttpError(404, 'unknown_worker');
+    room.host.engine.flushNotifications();
+    const notice = room.host.engine.getState().notifications.findLast(n => n.taskId === call.id && n.workerId === workerId);
+    return { room, call, workerId, notice };
+  };
+  const callAfter = (room, id) => {
+    const t = findCall(room.host.engine.getState(), id);
+    if (!t) throw new HttpError(404, 'unknown_task');
+    return viewOf(room, t);
+  };
+  const workerAfter = (room, id) => workerView(room.host.engine.getState().workers.find(x => x.id === id), room.host.engine);
+  const faultsOf = room => room.host.engine.searchFaults('', 5000);
+  const faultView = f => ({ ...f, requiredCrew: crewOut(f.requiredCrew) });
+
+  /** Поля позиции каталога на языке API → поля ядра; только присланные */
+  const faultFields = body => {
+    const out = {};
+    for (const k of ['name', 'ata', 'category', 'priority', 'mel', 'requiredVehicle', 'workSec', 'action', 'keywords', 'specialization']) if (body?.[k] !== undefined) out[k] = body[k];
+    if (body?.oftenAog === true) out.priority = 'AOG';
+    if (body?.requiredCrew !== undefined) out.requiredCrew = crewIn(body.requiredCrew);
+    if (body?.part !== undefined) out.part = body.part === null ? null : { name: body.part };
+    return out;
+  };
+  const addFault = (room, w, body) => {
+    const id = body?.id ?? `ext-${randomBytes(4).toString('hex')}`;
+    const f = faultFields(body);
+    const name = cleanText(f.name, 200).toLowerCase();
+    if (faultsOf(room).some(x => x.id === id || x.name.trim().toLowerCase() === name)) throw new HttpError(409, 'fault_exists', id);
+    exec(room, asLead(w), { type: 'ADD_FAULT', fault: {
+      priority: 'URGENT', specialization: 'авиатехник', requiredCrew: [{ categoryCode: f.category, count: 1 }], workSec: 600, part: null,
+      action: 'Проверка по замечанию, неисправность устранена.', keywords: '', ...f, id
+    } });
+    const added = faultsOf(room).find(x => x.id === id);
+    if (!added) throw new HttpError(400, 'bad_fault');
+    return added;
+  };
+  const patchFault = (room, w, id, body) => {
+    if (!faultsOf(room).some(x => x.id === id)) throw new HttpError(404, 'unknown_fault');
+    exec(room, asLead(w), { type: 'SET_FAULT_CATALOG', faultId: id, patch: faultFields(body) });
+    return faultsOf(room).find(x => x.id === id);
+  };
+
+  /** Закрытая смена из архива: своя или, для ключа, того же владельца */
+  const closedShift = (w, code) => {
+    const r = store.getRoom(String(code).toUpperCase());
+    const visible = r && r.closedAt != null && (w.key ? (r.owner ?? null) === (w.key.owner ?? null) : archive.canSee(w, r));
+    if (!visible) throw new HttpError(404, 'not_found');
+    return r;
+  };
+  /** Журнал смены: время ISO, без модельного времени; since принимает и ISO 8601 */
+  const journalOf = async (ctx, code) => {
+    const since = ctx.url.searchParams.get('since');
+    if (since && !/^\d+$/.test(since)) {
+      const at = Date.parse(since);
+      if (!Number.isFinite(at)) throw new HttpError(400, 'bad_query', 'since');
+      ctx.url.searchParams.set('since', String(at));
+    }
+    const out = await archive.journal(ctx, code);
+    if (!Array.isArray(out?.items)) return out; // csv и ndjson отдаются как есть
+    return listOf(out.items.map(({ ts, time: _t, simSec: _s, summary, data, ...row }) => ({ at: new Date(ts).toISOString(), text: summary, ...row, ...(data ? { data: withoutSimTime(data) } : {}) })));
+  };
+
+  /** Итоги смены на языке API: идущая и закрытая отвечают одинаково */
+  const reportOf = summary => {
+    if (!summary) return null;
+    const { tasks, closedReason: _c, version: _v, ...rest } = summary;
+    return { calls: tasks, ...rest };
+  };
+  const closedView = r => {
+    const { createdAt, closedAt, summary, ...rest } = archive.item(r);
+    return { ...rest, createdAt: new Date(createdAt).toISOString(), closedAt: new Date(closedAt).toISOString(), report: reportOf(summary) };
+  };
+
+  const json = (ctx, max) => readJson(ctx.req, max);
+  const standOf = (room, v) => {
+    const text = cleanText(v, 40);
+    const stand = room.host.engine.getStands().find(s => s.id === text || s.label === text);
+    if (!stand) throw new HttpError(400, 'unknown_stand', text || undefined);
+    return stand;
+  };
+  const workerIdOf = (room, v) => {
+    const list = room.host.engine.getState().workers;
+    return list.find(w => w.id === v)?.id ?? list.find(w => w.employeeNumber === v)?.id ?? null;
+  };
+
+  const standView = (room, s, openCallId) => ({ id: s.id, stand: shortStand(s.label), aircraftType: s.aircraftType ?? null, ...(room.host.engine.mapToGeo(s.x, s.y) ?? {}), ...(s.offStand ? { offStand: true } : {}), openCallId: openCallId ?? null });
+
+  /** Вызов из запроса. Сборка — та же, что у формы диспетчера */
+  const draftOf = (room, body, id) => {
+    if (body?.aog === true) throw new HttpError(400, 'aog_by_engineer');
+    const stand = standOf(room, body?.stand);
+    let createdAtSimSec;
+    if (body.reportedAt !== undefined) {
+      const at = Date.parse(body.reportedAt);
+      if (!Number.isFinite(at) || at > now() + 60_000 || now() - at > MAX_REPORT_AGE_MS) throw new HttpError(400, 'bad_reported_at');
+      const s = room.host.engine.getState();
+      // Сообщение могло поступить и до начала смены: время не прижимается к нулю, иначе норматив окажется длиннее настоящего
+      createdAtSimSec = Math.min(s.simClockSec, clockOf(s, now()).simFor(at));
+    }
     const built = room.host.engine.buildExternalCall({
       id, stand,
       faultId: typeof body.faultId === 'string' ? body.faultId : undefined,
-      text: cleanText(body.text, 300) || undefined,
+      text: cleanText(body.faultText, 300) || undefined,
       ata: typeof body.ata === 'string' ? body.ata : undefined,
       category: typeof body.category === 'string' ? body.category : undefined,
-      tailNumber: cleanText(body.tailNumber, 12) || undefined,
+      tailNumber: cleanText(body.tail, 12) || undefined,
       aircraftType: cleanText(body.aircraftType, 60) || undefined,
       needPart: typeof body.needPart === 'boolean' ? body.needPart : undefined,
-      partName: cleanText(body.partName, 200) || undefined
+      partName: cleanText(body.partName, 200) || undefined,
+      createdAtSimSec
     });
     if (built.error) throw new HttpError(422, built.error, built.suggestions ? { suggestions: built.suggestions } : undefined);
-    return built.task;
+    const flight = cleanText(body.flight, 12);
+    return { ...built.task, ...(flight ? { flight } : {}) };
   };
+  const newCallId = () => `EXT-${now().toString(36).toUpperCase()}-${randomBytes(2).toString('hex')}`;
+
+  const createCall = (room, w, body, extra = {}) => {
+    const externalRef = cleanText(body?.externalRef, 80);
+    const task = draftOf(room, body, newCallId());
+    exec(room, w, { type: 'CREATE_CALL', task: { ...task, ...(externalRef ? { externalRef } : {}), ...extra } });
+    return { status: 201, body: viewOf(room, room.host.engine.getState().tasks.find(t => t.id === task.id)) };
+  };
+
+  const requestView = (r, s) => {
+    const clock = clockOf(s, now());
+    const call = r.taskId ? findCall(s, r.taskId) : undefined;
+    return {
+      id: r.id, state: r.status, source: r.source, stand: shortStand(r.standLabel), standId: r.standId, text: r.text,
+      ...(r.tailNumber ? { tail: r.tailNumber } : {}), ...(r.flight ? { flight: r.flight } : {}), ...(r.reporter ? { reporter: r.reporter } : {}),
+      reportedAt: clock.iso(r.reportedAtSimSec), ...(r.rejectReason ? { rejectReason: r.rejectReason } : {}),
+      ...(r.taskId ? { callId: r.taskId } : {}), ...(call ? { callState: callState(call, s.notifications) } : {})
+    };
+  };
+
+  /** Новые события или ожидание их до wait секунд. Обрыв соединения или остановка сервера прекращают ожидание */
+  const waitForEvents = (ctx, room, after, limit, waitSec) => new Promise(resolve => {
+    const deadline = Date.now() + waitSec * 1000;
+    let gone = false;
+    ctx.req.once('close', () => { gone = true; });
+    const check = () => {
+      const events = room.host.feed.since(after, limit);
+      if (events.length > 0 || gone || closing || Date.now() >= deadline) return resolve(events);
+      setTimeout(check, 200).unref?.();
+    };
+    check();
+  });
 
   const R = (method, path, scope, handler) => ({ method, path, auth: `api:${scope}`, handler });
 
   const routes = [
+    R('GET', '/api/v1/me', 'read', (_, w) => {
+      const room = roomOf(w);
+      return {
+        name: w.key?.name ?? w.login, kind: w.key ? 'key' : 'token', scopes: w.key?.scopes ?? (w.role === 'SHIFT_LEAD' ? SCOPES : [...DISPATCHER_SCOPES]),
+        airport: airportOf(room), shift: room.code, ...(w.key?.expiresAt ? { expiresAt: new Date(w.key.expiresAt).toISOString() } : {})
+      };
+    }),
+
+    R('GET', '/api/v1/reference', 'read', (_, w) => ({
+      ...roomOf(w).host.engine.referenceData(),
+      callStates: CALL_STATES, priorities: ['AOG', 'URGENT', 'ROUTINE'], categories: ['A', 'B1', 'B2'], slaStates: ['ON_TRACK', 'AT_RISK', 'MET', 'BREACHED', 'NOT_APPLICABLE'],
+      partDelivery: ['COURIER', 'VIA_STORE', 'QUEUED', 'ORDER', 'NONE'], requestSources: ['PILOT', 'CABIN_CREW', 'GROUND_STAFF', 'OCC'], eventTypes: WEBHOOK_EVENTS, scopes: SCOPES,
+      crewResponses: ['PENDING', 'ACCEPTED'], workerStates: ['AVAILABLE', 'EN_ROUTE', 'ON_SITE', 'RETURNING', 'OFF_SHIFT'], weatherModes: WEATHER_MODES, vehicleKinds: [...VEHICLE_KINDS]
+    })),
+
     R('GET', '/api/v1/shift', 'read', (_, w) => {
       const room = roomOf(w);
       const s = room.host.engine.getState();
       const open = s.tasks.filter(t => t.status !== 'COMPLETED');
+      const risks = room.host.engine.slaRisks();
       return {
-        room: room.code, mode: s.airfieldMode, scenario: s.activeScenarioName, paused: s.isPaused, simSpeed: s.simSpeed, simClockSec: s.simClockSec,
-        shiftStartHour: s.shiftStartHour, weather: s.weatherMode, slaMinutes: s.regulation.slaMinutes,
-        calls: { open: open.length, queued: open.filter(t => t.status === 'QUEUED').length, dispatched: open.filter(t => t.status === 'DISPATCHED').length, working: open.filter(t => t.status === 'WORKING').length, aog: open.filter(t => t.priority === 'AOG').length },
-        workers: { total: s.workers.length, free: s.workers.filter(x => !x.offShift && (x.status === 'FREE_STATIONARY' || x.status === 'FREE_PATROLLING')).length, offShift: s.workers.filter(x => x.offShift).length },
+        airport: airportOf(room), shift: room.code, time: new Date(now()).toISOString(), slaMinutes: s.regulation.slaMinutes, weather: s.weatherMode,
+        simulation: { speed: s.simSpeed, paused: s.isPaused, scenario: s.activeScenarioName },
+        calls: { open: open.length, aog: open.filter(t => t.priority === 'AOG').length, atRisk: risks.filter(r => r.lateMin > 0 && r.slaLeftMin >= 0).length, breached: risks.filter(r => r.slaLeftMin < 0).length },
+        workers: { total: s.workers.length, available: s.workers.filter(x => !x.offShift && (x.status === 'FREE_STATIONARY' || x.status === 'FREE_PATROLLING')).length, offShift: s.workers.filter(x => x.offShift).length },
         shuttles: { total: s.couriers.length, free: s.couriers.filter(c => c.status === 'IDLE' || c.status === 'RETURNING').length }
       };
     }),
 
+    R('GET', '/api/v1/shift/report', 'read', (_, w) => {
+      const room = roomOf(w);
+      return { shift: room.code, ...reportOf(summarizeShift(room.host.engine.getState(), { createdAt: room.createdAt, closedAt: now(), ...room.host.archiveInfo() })) };
+    }),
+
+    R('PUT', '/api/v1/shift/weather', 'shift:write', async (ctx, w) => {
+      const room = roomOf(w);
+      const body = await json(ctx);
+      const source = cleanText(body?.source, 120);
+      exec(room, w, { type: 'SET_WEATHER', mode: body?.mode, ...(source ? { source } : {}) });
+      return { mode: body.mode, ...(source ? { source } : {}) };
+    }),
+
+    R('GET', '/api/v1/shift/journal', 'audit:read', async (ctx, w) => journalOf(ctx, roomOf(w).code)),
+
+    R('GET', '/api/v1/regulation', 'read', (_, w) => {
+      const room = roomOf(w);
+      return { values: room.host.engine.getState().regulation, params: room.host.engine.regulationParams() };
+    }),
+
+    R('PATCH', '/api/v1/regulation', 'shift:write', async (ctx, w) => {
+      const room = roomOf(w);
+      const body = await json(ctx);
+      const params = room.host.engine.regulationParams();
+      const unknown = Object.keys(body ?? {}).filter(k => !params.some(p => p.key === k));
+      if (unknown.length) throw new HttpError(400, 'bad_regulation', { unknown });
+      exec(room, w, { type: 'SET_REGULATION', regulation: body });
+      // Значение вне пределов приводится к ближайшему допустимому: в ответе то, что действует
+      return { values: room.host.engine.getState().regulation, params };
+    }),
+
+    R('GET', '/api/v1/vehicle-parks', 'read', (ctx, w) => {
+      const room = roomOf(w);
+      return listOf(room.host.engine.getState().vehiclePool.map(p => ({ id: p.id, label: p.label, ...(room.host.engine.mapToGeo(p.x, p.y) ?? {}), available: p.available, capacity: p.capacity, kinds: p.kinds ?? {}, kindsCapacity: p.kindsCapacity ?? {} })));
+    }),
+
+    R('PATCH', '/api/v1/vehicle-parks', 'shift:write', async (ctx, w) => {
+      const room = roomOf(w);
+      const body = await json(ctx);
+      const known = room.host.engine.getState().vehiclePool;
+      const missing = (Array.isArray(body?.items) ? body.items : []).find(p => !known.some(k => k.id === p?.id));
+      if (missing) throw new HttpError(400, 'unknown_parking', missing.id);
+      exec(room, asLead(w), { type: 'SET_VEHICLE_PARK', parkings: body?.items });
+      return listOf(room.host.engine.getState().vehiclePool.map(p => ({ id: p.id, label: p.label, available: p.available, capacity: p.capacity, kinds: p.kinds ?? {}, kindsCapacity: p.kindsCapacity ?? {} })));
+    }),
+
+    R('GET', '/api/v1/shifts', 'audit:read', (ctx, w) => {
+      const limit = intParam(ctx.url, 'limit', { min: 1, max: 100, fallback: 30 });
+      const owner = w.key ? (w.key.owner ?? null) : w.login === 'chief' ? undefined : archive.ownerOf(w);
+      return listOf(store.closedRooms(limit, owner).map(closedView));
+    }),
+
+    R('GET', '/api/v1/shifts/{code}', 'audit:read', (ctx, w) => {
+      const r = closedShift(w, ctx.params.code);
+      const snap = store.latestSnapshot(r.code);
+      const st = snap?.snapshot?.state;
+      const clock = st ? clockOf({ simClockSec: st.simClockSec, simSpeed: st.simSpeed }, snap.ts) : null;
+      const calls = st ? [...new Map([...(st.archivedTasks ?? []), ...(st.allHistoricalTasks ?? []), ...(st.tasks ?? [])].map(t => [t.id, t])).values()].slice(0, 500) : [];
+      return { ...closedView(r), calls: calls.map(t => callView({ ...t, crew: t.crew ?? [] }, st, clock)) };
+    }),
+
+    R('GET', '/api/v1/shifts/{code}/journal', 'audit:read', async (ctx, w) => journalOf(ctx, closedShift(w, ctx.params.code).code)),
+
     R('GET', '/api/v1/calls', 'read', (ctx, w) => {
       const room = roomOf(w);
       const s = room.host.engine.getState();
-      const filter = ctx.url.searchParams.get('status') || 'open';
-      if (!['open', 'all', 'QUEUED', 'DISPATCHED', 'WORKING', 'COMPLETED'].includes(filter)) throw new HttpError(400, 'bad_query', 'status');
-      const limit = intParam(ctx.url, 'limit', { min: 1, max: 1000, fallback: 200 });
+      const q = ctx.url.searchParams;
+      const wanted = (q.get('state') || 'open').split(',');
+      for (const x of wanted) if (x !== 'open' && x !== 'all' && !CALL_STATES.includes(x)) throw new HttpError(400, 'bad_query', 'state');
+      const clock = clockOf(s, now());
       const risks = risksFor(room);
-      const pool = filter === 'all' || filter === 'COMPLETED' ? [...new Map([...s.allHistoricalTasks, ...s.tasks].map(t => [t.id, t])).values()] : s.tasks;
-      const picked = pool.filter(t => (filter === 'open' ? t.status !== 'COMPLETED' : filter === 'all' || t.status === filter));
-      return { calls: picked.slice(0, limit).map(t => callView(t, s.simClockSec, risks.get(t.id))) };
+      const tail = q.get('tail'), stand = q.get('stand'), ref = q.get('externalRef'), priority = q.get('priority');
+      const worker = q.get('worker') ? workerIdOf(room, q.get('worker')) ?? '-' : null;
+      const list = allCalls(s).map(t => ({ t, cs: callState(t, s.notifications) })).filter(({ t, cs }) =>
+        (wanted.includes('all') || wanted.includes(cs) || (wanted.includes('open') && cs !== 'COMPLETED' && cs !== 'CANCELLED'))
+        && (!tail || t.tailNumber === tail) && (!stand || shortStand(t.standLabel) === stand || t.standId === stand)
+        && (!ref || t.externalRef === ref) && (!priority || t.priority === priority) && (!worker || t.crew.some(m => m.workerId === worker)));
+      const p = page(ctx, intParam, list);
+      return { ...p, items: p.items.map(({ t }) => callView(t, s, clock, risks.get(t.id))) };
     }),
 
     R('POST', '/api/v1/calls', 'calls:write', idempotent(async (ctx, w) => {
       const room = roomOf(w);
       const body = await json(ctx);
-      const externalRef = cleanText(body?.externalRef, 80);
-      const requestId = typeof body?.requestId === 'string' ? body.requestId : undefined;
-      const task = draftOf(room, w, body, `EXT-${now().toString(36).toUpperCase()}-${randomBytes(2).toString('hex')}`);
-      exec(room, w, { type: 'CREATE_CALL', task: { ...task, ...(externalRef ? { externalRef } : {}), ...(requestId ? { requestId } : {}) } });
-      const s = room.host.engine.getState();
-      return { status: 201, body: callView(s.tasks.find(t => t.id === task.id), s.simClockSec, risksFor(room).get(task.id)) };
+      // Свой номер заявки — естественная защита от дубля, она не зависит от памяти сервера: повтор получает тот же вызов
+      const ref = cleanText(body?.externalRef, 80);
+      const same = ref ? allCalls(room.host.engine.getState()).find(t => t.externalRef === ref && t.cancelledAtSimSec == null) : null;
+      if (same) { ctx.res.setHeader('idempotency-replayed', 'true'); return viewOf(room, same); }
+      return createCall(room, w, body);
     })),
 
     R('POST', '/api/v1/calls/preview', 'read', async (ctx, w) => {
       const room = roomOf(w);
-      const task = draftOf(room, w, await json(ctx), 'PREVIEW');
+      const task = draftOf(room, await json(ctx), 'PREVIEW');
       const p = room.host.engine.previewDispatch(task);
       const eta = p.crew.length ? Math.max(...p.crew.map(m => m.etaMinutes)) : null;
+      const s = room.host.engine.getState();
+      // С момента сообщения уже прошло время: успеть надо в то, что осталось от норматива
+      const slaLeftMin = round1(task.slaLimitMinutes - Math.max(0, s.simClockSec - task.createdAtSimSec) / 60);
       return {
-        wouldAssign: p.crew.map(m => ({ workerId: m.workerId, name: m.workerName, category: m.categoryCode, etaMin: m.etaMinutes, transport: m.vehicleLabel })),
-        etaMin: eta, withinSla: eta == null ? null : eta <= task.slaLimitMinutes, slaMinutes: task.slaLimitMinutes,
+        crew: p.crew.map(m => ({ workerId: m.workerId, name: m.workerName, category: m.categoryCode, etaMin: m.etaMinutes, transport: m.vehicleLabel })),
+        etaMin: eta,
+        sla: { limitMin: task.slaLimitMinutes, leftMin: slaLeftMin, willMeet: eta == null ? null : eta <= slaLeftMin },
         ...(p.waitingReason ? { waitingReason: p.waitingReason } : {}),
-        ...(p.partPlan ? { part: { name: p.partPlan.partName, mode: p.partPlan.mode, storeId: p.partPlan.storeId, etaMin: p.partPlan.partEtaMin, readyEtaMin: p.partPlan.readyEtaMin, explanation: p.partPlan.explanation } } : {}),
+        ...(p.partPlan ? { part: { name: p.partPlan.partName, delivery: p.partPlan.mode, ...(p.partPlan.storeLabel ? { store: p.partPlan.storeLabel } : {}), etaMin: p.partPlan.partEtaMin, explanation: p.partPlan.explanation } } : {}),
         fault: { ...(task.faultId ? { id: task.faultId } : {}), name: task.defectLabel, ...(task.ata ? { ata: task.ata } : {}), category: task.categoryCode }
       };
     }),
 
     R('GET', '/api/v1/calls/{id}', 'read', (ctx, w) => {
       const room = roomOf(w);
-      const s = room.host.engine.getState();
-      const t = findCall(s, ctx.params.id);
+      const t = findCall(room.host.engine.getState(), ctx.params.id);
       if (!t) throw new HttpError(404, 'unknown_task');
-      return callView(t, s.simClockSec, risksFor(room).get(t.id));
+      return viewOf(room, t);
     }),
 
     R('GET', '/api/v1/calls/{id}/decision', 'read', (ctx, w) => {
@@ -234,27 +592,28 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
       const t = findCall(s, ctx.params.id);
       if (!t) throw new HttpError(404, 'unknown_task');
       const stat = s.dispatchStats.find(x => x.taskId === t.id);
+      const open = t.status === 'QUEUED' || t.status === 'DISPATCHED';
       return {
         callId: t.id, priority: t.priority,
         assigned: t.crew.map(m => ({ workerId: m.workerId, name: m.workerName, etaMin: m.etaMinutes, transport: m.vehicleLabel })),
         ...(t.overrideReason ? { manualOverride: t.overrideReason } : {}),
         ...(t.waitingReason ? { waitingReason: t.waitingReason } : {}),
         removed: t.removedWorkers ?? [],
-        ...(stat ? { audit: {
-          candidates: stat.candidateCount ?? null, fastestAvailableEtaMin: stat.fastestAvailableEta ?? null, auditOk: stat.auditOk ?? null,
-          systemEtaMin: stat.systemEtaMinutes, intuitiveEtaMin: stat.intuitiveEtaMinutes, savedMin: stat.savedMinutes, withinSla: stat.within15
-        } } : {}),
+        ...(stat ? { audit: { candidates: stat.candidateCount ?? null, fastestAvailableEtaMin: stat.fastestAvailableEta ?? null, passed: stat.auditOk ?? null, systemEtaMin: stat.systemEtaMinutes, intuitiveEtaMin: stat.intuitiveEtaMinutes, savedMin: stat.savedMinutes, withinSla: stat.within15 } } : {}),
         ...(t.partPlan ? { partDecision: t.partPlan.explanation } : {}),
         // Кто свободен и с допуском прямо сейчас, по времени прибытия
-        availableNow: t.status === 'QUEUED' || t.status === 'DISPATCHED' ? (room.host.engine.previewDispatch({ ...t, id: 'PREVIEW', crew: [], status: 'QUEUED' }).candidates ?? []).map(c => ({ workerId: c.workerId, name: c.workerName, category: c.categoryCode, etaMin: c.etaMinutes, transport: c.vehicleLabel })) : []
+        availableNow: open ? (room.host.engine.previewDispatch({ ...t, id: 'PREVIEW', crew: [], status: 'QUEUED' }).candidates ?? []).map(c => ({ workerId: c.workerId, name: c.workerName, category: c.categoryCode, etaMin: c.etaMinutes, transport: c.vehicleLabel })) : []
       };
     }),
 
     R('POST', '/api/v1/calls/{id}/cancel', 'calls:write', idempotent(async (ctx, w) => {
       const room = roomOf(w);
       const body = await json(ctx);
+      const s = room.host.engine.getState();
+      // Отменить уже отменённое — не ошибка: запрос мог быть повторён после обрыва связи
+      if (!s.tasks.some(t => t.id === ctx.params.id) && findCall(s, ctx.params.id)?.cancelledAtSimSec != null) return callAfter(room, ctx.params.id);
       exec(room, w, { type: 'CANCEL_CALL', taskId: ctx.params.id, reason: cleanText(body?.reason, 120) || 'отмена внешней системой' });
-      return { ok: true };
+      return callAfter(room, ctx.params.id);
     })),
 
     R('POST', '/api/v1/calls/{id}/priority', 'calls:write', idempotent(async (ctx, w) => {
@@ -262,32 +621,144 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
       const body = await json(ctx);
       if (body?.priority === 'AOG' && w.role !== 'SHIFT_LEAD') throw new HttpError(403, 'aog_by_engineer');
       exec(room, w, { type: 'SET_PRIORITY', taskId: ctx.params.id, priority: body?.priority });
-      return { ok: true };
+      return callAfter(room, ctx.params.id);
     })),
 
     R('POST', '/api/v1/calls/{id}/assign', 'override', idempotent(async (ctx, w) => {
       const room = roomOf(w);
       const body = await json(ctx);
       const reason = cleanText(body?.reason, 200);
-      if (typeof body?.workerId !== 'string' || reason.length < 3) throw new HttpError(400, 'bad_assignment');
-      exec(room, { ...w, role: 'SHIFT_LEAD' }, { type: 'MANUAL_ASSIGN', taskId: ctx.params.id, workerId: body.workerId, reason });
-      return { ok: true };
+      const workerId = workerIdOf(room, body?.worker);
+      if (!workerId || reason.length < 3) throw new HttpError(400, 'bad_assignment');
+      exec(room, asLead(w), { type: 'MANUAL_ASSIGN', taskId: ctx.params.id, workerId, reason });
+      return callAfter(room, ctx.params.id);
     })),
 
-    R('GET', '/api/v1/workers', 'read', (_, w) => ({ workers: roomOf(w).host.engine.getState().workers.map(workerView) })),
+    R('POST', '/api/v1/calls/{id}/complete', 'calls:write', idempotent(async (ctx, w) => {
+      const room = roomOf(w);
+      const body = await json(ctx);
+      exec(room, w, { type: 'FINISH_WORK', taskId: ctx.params.id, ...(cleanText(body?.reference, 80) ? { reference: cleanText(body.reference, 80) } : {}) });
+      return { status: 202, body: callAfter(room, ctx.params.id) };
+    })),
+
+    R('PUT', '/api/v1/calls/{id}/required-crew', 'override', async (ctx, w) => {
+      const room = roomOf(w);
+      const body = await json(ctx);
+      const reason = cleanText(body?.reason, 120);
+      exec(room, asLead(w), { type: 'SET_TASK_REQUIRED_CREW', taskId: ctx.params.id, requiredCrew: crewIn(body?.requiredCrew), ...(typeof body?.rebuild === 'boolean' ? { rebuild: body.rebuild } : {}), ...(reason ? { reason } : {}) });
+      return callAfter(room, ctx.params.id);
+    }),
+
+    // Ответы инженера с внешнего устройства: адресуем вызовом и сотрудником, а не служебным уведомлением
+    R('POST', '/api/v1/calls/{id}/crew/{worker}/accept', 'crew:write', idempotent(async (ctx, w) => {
+      const { room, call, workerId, notice } = crewContext(ctx, w);
+      if (!notice) throw new HttpError(409, 'not_yours');
+      exec(room, asEngineer(w, workerId), { type: 'RESPOND', notificationId: notice.id, accept: true });
+      return callAfter(room, call.id);
+    })),
+
+    R('POST', '/api/v1/calls/{id}/crew/{worker}/decline', 'crew:write', idempotent(async (ctx, w) => {
+      const { room, call, workerId, notice } = crewContext(ctx, w);
+      if (!notice) throw new HttpError(409, 'not_yours');
+      exec(room, asEngineer(w, workerId), { type: 'RESPOND', notificationId: notice.id, accept: false });
+      return callAfter(room, call.id);
+    })),
+
+    R('POST', '/api/v1/calls/{id}/crew/{worker}/withdraw', 'crew:write', idempotent(async (ctx, w) => {
+      const { room, call, workerId, notice } = crewContext(ctx, w);
+      if (!notice) throw new HttpError(409, 'not_yours');
+      const body = await json(ctx);
+      const reason = cleanText(body?.reason, 120);
+      exec(room, asEngineer(w, workerId), { type: 'WITHDRAW', notificationId: notice.id, ...(reason ? { reason } : {}) });
+      return callAfter(room, call.id);
+    })),
+
+    // AOG объявляет инженер после осмотра: только тот, кто принял этот вызов
+    R('POST', '/api/v1/calls/{id}/crew/{worker}/aog', 'crew:write', idempotent(async (ctx, w) => {
+      const { room, call, workerId } = crewContext(ctx, w);
+      const body = await json(ctx);
+      if (typeof body?.aog !== 'boolean') throw new HttpError(400, 'bad_aog');
+      exec(room, asEngineer(w, workerId), { type: 'SET_PRIORITY', taskId: call.id, priority: body.aog ? 'AOG' : call.basePriority ?? 'URGENT' });
+      return callAfter(room, call.id);
+    })),
+
+    R('POST', '/api/v1/calls/{id}/crew/{worker}/remove', 'override', idempotent(async (ctx, w) => {
+      const { room, call, workerId } = crewContext(ctx, w);
+      const body = await json(ctx);
+      const reason = cleanText(body?.reason, 200);
+      if (reason.length < 3) throw new HttpError(400, 'bad_assignment');
+      // Ядро молча пропустит снятие с начатых работ, поэтому проверяем здесь
+      if (call.status !== 'DISPATCHED' || !call.crew.some(m => m.workerId === workerId)) throw new HttpError(409, 'crew_not_removable');
+      exec(room, asLead(w), { type: 'UNASSIGN', taskId: call.id, workerId, reason });
+      return callAfter(room, call.id);
+    })),
+
+    R('GET', '/api/v1/workers', 'read', (ctx, w) => {
+      const room = roomOf(w);
+      const q = ctx.url.searchParams;
+      const state = q.get('state'), category = q.get('category');
+      const views = room.host.engine.getState().workers.map(x => workerView(x, room.host.engine)).filter(x => (!state || x.state === state) && (!category || x.category === category));
+      return page(ctx, intParam, views);
+    }),
+
+    R('POST', '/api/v1/workers', 'workers:write', idempotent(async (ctx, w) => {
+      const room = roomOf(w);
+      const body = await json(ctx);
+      const number = body?.employeeNumber;
+      if (number !== undefined && !(typeof number === 'string' && /^[\w./-]{1,30}$/.test(number))) throw new HttpError(400, 'bad_worker');
+      // Кадровая система может прислать сотрудника повторно: табельный номер защищает от дубля
+      const known = number ? workerIdOf(room, number) : null;
+      if (known) { ctx.res.setHeader('idempotency-replayed', 'true'); return workerAfter(room, known); }
+      const before = new Set(room.host.engine.getState().workers.map(x => x.id));
+      exec(room, w, { type: 'ADD_WORKER', worker: {
+        lastName: body?.lastName, firstName: body?.firstName, ...(body?.middleName ? { middleName: body.middleName } : {}), categoryCode: body?.category, baseId: body?.baseId,
+        vehicle: body?.transport ?? 'WALK', ...(body?.phone ? { phone: body.phone } : {}), ...(body?.position ? { position: body.position } : {}),
+        ...(body?.aircraftGroups ? { aircraftGroups: body.aircraftGroups } : {}), ...(body?.ratingsValidUntil ? { ratingsValidUntil: body.ratingsValidUntil } : {})
+      } });
+      const hired = room.host.engine.getState().workers.find(x => !before.has(x.id));
+      if (!hired) throw new HttpError(400, 'bad_worker'); // ядро отклонило анкету: например, нет такой базы
+      const extra = { ...(number ? { employeeNumber: number } : {}), ...(body?.respondsViaApi === true ? { externalAck: true } : {}) };
+      if (Object.keys(extra).length) exec(room, w, { type: 'UPDATE_WORKER', workerId: hired.id, updates: extra });
+      if (extra.externalAck) room.host.refreshManualAck();
+      return { status: 201, body: workerAfter(room, hired.id) };
+    })),
+
+    R('GET', '/api/v1/workers/{id}', 'read', (ctx, w) => {
+      const room = roomOf(w);
+      const id = workerIdOf(room, ctx.params.id);
+      if (!id) throw new HttpError(404, 'unknown_worker');
+      return workerAfter(room, id);
+    }),
+
+    R('DELETE', '/api/v1/workers/{id}', 'workers:write', (ctx, w) => {
+      const room = roomOf(w);
+      const id = workerIdOf(room, ctx.params.id);
+      if (!id) throw new HttpError(404, 'unknown_worker');
+      exec(room, w, { type: 'REMOVE_WORKER', workerId: id });
+      if (room.host.engine.getState().workers.some(x => x.id === id)) throw new HttpError(409, 'worker_busy');
+      return { id, removed: true };
+    }),
 
     R('PATCH', '/api/v1/workers/{id}', 'workers:write', async (ctx, w) => {
       const room = roomOf(w);
       const body = await json(ctx);
+      const id = workerIdOf(room, ctx.params.id);
+      if (!id) throw new HttpError(404, 'unknown_worker');
       const updates = {};
+      if (body?.employeeNumber !== undefined) updates.employeeNumber = body.employeeNumber;
       if (body?.category !== undefined) updates.categoryCode = body.category;
+      if (body?.ratings !== undefined) updates.ratings = body.ratings;
       if (body?.baseId !== undefined) updates.baseId = body.baseId;
-      if (body?.vehicle !== undefined) updates.vehicle = body.vehicle;
+      if (body?.transport !== undefined) updates.vehicle = body.transport;
       if (body?.offShift !== undefined) updates.offShift = body.offShift;
       if (body?.phone !== undefined) updates.phone = body.phone;
+      if (body?.respondsViaApi !== undefined) updates.externalAck = body.respondsViaApi;
       if (Object.keys(updates).length === 0) throw new HttpError(400, 'bad_worker_update');
-      exec(room, w, { type: 'UPDATE_WORKER', workerId: ctx.params.id, updates });
-      return workerView(room.host.engine.getState().workers.find(x => x.id === ctx.params.id));
+      exec(room, w, { type: 'UPDATE_WORKER', workerId: id, updates });
+      // Ядро не снимает со смены того, кто на вызове, и молча оставляет как есть
+      if (updates.offShift === true && !room.host.engine.getState().workers.find(x => x.id === id).offShift) throw new HttpError(409, 'worker_busy');
+      if (updates.externalAck !== undefined) room.host.refreshManualAck();
+      return workerAfter(room, id);
     }),
 
     R('POST', '/api/v1/workers/positions', 'workers:write', async (ctx, w) => {
@@ -295,52 +766,133 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
       const body = await json(ctx, LARGE_BODY);
       if (!Array.isArray(body?.positions) || body.positions.length === 0 || body.positions.length > 500) throw new HttpError(400, 'bad_positions');
       const rejected = [];
-      let accepted = 0;
-      for (const p of body.positions) {
-        const err = room.host.positionFix(p);
-        if (err) rejected.push({ workerId: p?.workerId ?? null, error: err }); else accepted++;
-      }
-      return { accepted, rejected };
+      let applied = 0;
+      body.positions.forEach((p, index) => {
+        const workerId = typeof p?.worker === 'string' ? workerIdOf(room, p.worker) : null;
+        const err = workerId ? room.host.positionFix({ ...p, workerId }) : 'unknown_worker';
+        if (err) rejected.push({ index, worker: p?.worker ?? null, error: err }); else applied++;
+      });
+      return { applied, rejected };
     }),
 
-    R('GET', '/api/v1/stands', 'read', (_, w) => {
+    R('GET', '/api/v1/stands', 'read', (ctx, w) => {
       const room = roomOf(w);
       const open = new Map(room.host.engine.getState().tasks.filter(t => t.status !== 'COMPLETED').map(t => [t.standId, t.id]));
-      return { stands: room.host.engine.getStands().map(s => ({ id: s.id, label: s.label, aircraftType: s.aircraftType ?? null, x: s.x, y: s.y, openCallId: open.get(s.id) ?? null })) };
+      const p = page(ctx, intParam, room.host.engine.getStands());
+      return { ...p, items: p.items.map(s => standView(room, s, open.get(s.id))) };
+    }),
+
+    // Борт вне стоянки (рулёжка, полоса): временная точка, в вызове она указывается как обычная стоянка
+    R('POST', '/api/v1/stands/off-stand', 'calls:write', idempotent(async (ctx, w) => {
+      const room = roomOf(w);
+      const body = await json(ctx);
+      const point = Number.isFinite(body?.lat) && Number.isFinite(body?.lon) ? room.host.engine.geoToMap(body.lat, body.lon) : body;
+      if (!point) throw new HttpError(400, 'no_georeference');
+      if (![point.x, point.y].every(Number.isFinite) || point.x < 0 || point.x > 100 || point.y < 0 || point.y > 100) throw new HttpError(400, 'outside_map');
+      const id = `PH-${randomBytes(4).toString('hex').toUpperCase()}`;
+      exec(room, w, { type: 'PLACE_PHANTOM', id, x: point.x, y: point.y, aircraftType: cleanText(body.aircraftType, 60) });
+      return { status: 201, body: standView(room, room.host.engine.getStands().find(s => s.id === id)) };
+    })),
+
+    R('DELETE', '/api/v1/stands/off-stand/{id}', 'calls:write', (ctx, w) => {
+      const room = roomOf(w);
+      const id = ctx.params.id;
+      if (!room.host.engine.getStands().some(s => s.id === id && s.offStand)) throw new HttpError(404, 'unknown_stand');
+      if (room.host.engine.getState().tasks.some(t => t.standId === id && t.status !== 'COMPLETED')) throw new HttpError(409, 'stand_has_call');
+      exec(room, w, { type: 'REMOVE_PHANTOM', id });
+      return { id, removed: true };
     }),
 
     R('GET', '/api/v1/faults', 'read', (ctx, w) => {
-      const limit = intParam(ctx.url, 'limit', { min: 1, max: 500, fallback: 50 });
-      return { faults: roomOf(w).host.engine.searchFaults(cleanText(ctx.url.searchParams.get('q'), 200), limit) };
+      const q = ctx.url.searchParams;
+      const ata = q.get('ata'), category = q.get('category');
+      const all = roomOf(w).host.engine.searchFaults(cleanText(q.get('q'), 200), 5000).filter(f => (!ata || f.ata === ata) && (!category || f.category === category));
+      const p = page(ctx, intParam, all);
+      return { ...p, items: p.items.map(faultView) };
     }),
 
-    R('POST', '/api/v1/faults', 'calls:write', async (ctx, w) => {
+    R('POST', '/api/v1/faults', 'catalog:write', idempotent(async (ctx, w) => {
       const room = roomOf(w);
-      const body = await json(ctx);
-      exec(room, w, { type: 'ADD_FAULT_TYPE', name: cleanText(body?.name, 200), ata: body?.ata, category: body?.category });
-      return { status: 201, body: { ok: true } };
+      return { status: 201, body: faultView(addFault(room, w, await json(ctx))) };
+    })),
+
+    // Загрузка своего каталога: новые позиции добавляются, известные по id обновляются. Повтор безопасен
+    R('POST', '/api/v1/faults/import', 'catalog:write', async (ctx, w) => {
+      const room = roomOf(w);
+      const body = await json(ctx, LARGE_BODY);
+      if (!Array.isArray(body?.items) || body.items.length === 0 || body.items.length > 500) throw new HttpError(400, 'bad_fault');
+      let created = 0, updated = 0;
+      const rejected = [];
+      body.items.forEach((item, index) => {
+        try {
+          if (typeof item?.id !== 'string') throw new HttpError(400, 'bad_fault');
+          if (faultsOf(room).some(f => f.id === item.id)) { const { id: _id, ...fields } = item; patchFault(room, w, item.id, fields); updated++; } else { addFault(room, w, item); created++; }
+        } catch (e) {
+          if (!(e instanceof HttpError)) throw e;
+          rejected.push({ index, id: item?.id ?? null, error: e.code });
+        }
+      });
+      return { applied: created + updated, created, updated, rejected };
     }),
 
-    R('GET', '/api/v1/requests', 'read', (_, w) => ({ requests: roomOf(w).host.engine.getState().requests })),
+    R('GET', '/api/v1/faults/{id}', 'read', (ctx, w) => {
+      const f = faultsOf(roomOf(w)).find(x => x.id === ctx.params.id);
+      if (!f) throw new HttpError(404, 'unknown_fault');
+      return faultView(f);
+    }),
+
+    R('PATCH', '/api/v1/faults/{id}', 'catalog:write', async (ctx, w) => {
+      const room = roomOf(w);
+      return faultView(patchFault(room, w, ctx.params.id, await json(ctx)));
+    }),
+
+    R('DELETE', '/api/v1/faults/{id}', 'catalog:write', (ctx, w) => {
+      const room = roomOf(w);
+      if (!faultsOf(room).some(x => x.id === ctx.params.id)) throw new HttpError(404, 'unknown_fault');
+      exec(room, asLead(w), { type: 'REMOVE_FAULT', faultId: ctx.params.id });
+      return { id: ctx.params.id, removed: true };
+    }),
+
+    R('GET', '/api/v1/requests', 'read', (ctx, w) => {
+      const s = roomOf(w).host.engine.getState();
+      const state = ctx.url.searchParams.get('state');
+      const p = page(ctx, intParam, s.requests.filter(r => !state || r.status === state));
+      return { ...p, items: p.items.map(r => requestView(r, s)) };
+    }),
 
     R('POST', '/api/v1/requests', 'requests:write', idempotent(async (ctx, w) => {
       const room = roomOf(w);
-      const result = room.host.submitRequest(await json(ctx));
+      const body = await json(ctx);
+      const stand = standOf(room, body?.stand);
+      const result = room.host.submitRequest({ source: body.source, standId: stand.id, text: body.text, reporter: body.reporter, tailNumber: body.tail, flight: body.flight });
       if (result.error) throw new HttpError(400, result.error);
-      return { status: 201, body: result };
+      const s = room.host.engine.getState();
+      return { status: 201, body: requestView(s.requests.find(r => r.id === result.id), s) };
     })),
 
     R('GET', '/api/v1/requests/{id}', 'read', (ctx, w) => {
-      const status = roomOf(w).host.requestStatus(ctx.params.id);
-      if (!status) throw new HttpError(404, 'unknown_request');
-      return status;
+      const s = roomOf(w).host.engine.getState();
+      const r = s.requests.find(x => x.id === ctx.params.id);
+      if (!r) throw new HttpError(404, 'unknown_request');
+      return requestView(r, s);
     }),
+
+    R('POST', '/api/v1/requests/{id}/accept', 'calls:write', idempotent(async (ctx, w) => {
+      const room = roomOf(w);
+      const body = await json(ctx);
+      const s = room.host.engine.getState();
+      const r = s.requests.find(x => x.id === ctx.params.id);
+      if (!r) throw new HttpError(404, 'unknown_request');
+      const reportedAt = clockOf(s, now()).iso(r.reportedAtSimSec);
+      return createCall(room, w, { stand: r.standId, tail: r.tailNumber, flight: r.flight, reportedAt, ...body }, { requestId: r.id });
+    })),
 
     R('POST', '/api/v1/requests/{id}/reject', 'requests:write', idempotent(async (ctx, w) => {
       const room = roomOf(w);
       const body = await json(ctx);
       exec(room, w, { type: 'REJECT_REQUEST', requestId: ctx.params.id, reason: cleanText(body?.reason, 200) });
-      return { ok: true };
+      const s = room.host.engine.getState();
+      return requestView(s.requests.find(r => r.id === ctx.params.id), s);
     })),
 
     R('GET', '/api/v1/parts', 'read', (ctx, w) => roomOf(w).host.engine.partsOverview(cleanText(ctx.url.searchParams.get('q'), 200))),
@@ -348,46 +900,71 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
     R('PUT', '/api/v1/parts/stock', 'parts:write', async (ctx, w) => {
       const room = roomOf(w);
       const body = await json(ctx, LARGE_BODY);
-      exec(room, w, { type: 'SET_PARTS_STOCK', items: body?.items });
-      return { ok: true };
+      if (!Array.isArray(body?.items) || body.items.length === 0 || body.items.length > 500) throw new HttpError(400, 'bad_stock');
+      const { stores } = room.host.engine.referenceData();
+      const known = new Set(room.host.engine.partsOverview('').stock.map(x => x.partName));
+      const items = [], rejected = [], notInCatalog = new Set();
+      body.items.forEach((i, index) => {
+        const store = stores.find(s => s.id === i?.store || s.label === i?.store);
+        const partName = cleanText(i?.partName, 200);
+        if (!store) rejected.push({ index, error: 'unknown_store' });
+        else if (!partName) rejected.push({ index, error: 'bad_part' });
+        else if (!Number.isInteger(i.qty) || i.qty < 0 || i.qty > 100000) rejected.push({ index, error: 'bad_qty' });
+        else {
+          items.push({ storeId: store.id, partName, qty: i.qty });
+          if (!known.has(partName)) notInCatalog.add(partName);
+        }
+      });
+      if (items.length > 0) exec(room, w, { type: 'SET_PARTS_STOCK', items });
+      // Деталь не из каталога принимается, но о ней сообщаем: возможно, названия у систем расходятся
+      return { applied: items.length, rejected, notInCatalog: [...notInCatalog] };
     }),
 
     R('GET', '/api/v1/alerts', 'read', (_, w) => {
       const room = roomOf(w);
       const s = room.host.engine.getState();
-      const sla = room.host.engine.slaRisks().map(r => ({
-        kind: r.slaLeftMin < 0 ? 'SLA_BREACHED' : r.lateMin > 0 ? 'SLA_RISK' : 'SLA_NO_CREW', severity: r.slaLeftMin < 0 || r.lateMin > 0 ? 'red' : 'amber',
-        callId: r.taskId, standLabel: r.standLabel, priority: r.priority, slaLeftMin: round1(r.slaLeftMin), etaLeftMin: round1(r.etaLeftMin), lateMin: round1(r.lateMin)
-      }));
+      const clock = clockOf(s, now());
+      const sla = room.host.engine.slaRisks().map(r => {
+        const t = s.tasks.find(x => x.id === r.taskId);
+        const breached = r.slaLeftMin < 0, late = r.lateMin > 0;
+        return {
+          kind: breached ? 'SLA_BREACHED' : late ? 'SLA_RISK' : 'SLA_NO_CREW', severity: breached || late ? 'red' : 'amber', callId: r.taskId, ...(t?.externalRef ? { externalRef: t.externalRef } : {}),
+          stand: shortStand(r.standLabel), priority: r.priority, deadlineAt: clock.inMin(r.slaLeftMin), leftMin: round1(r.slaLeftMin), etaLeftMin: round1(r.etaLeftMin), lateMin: round1(r.lateMin),
+          message: breached ? `Норматив нарушен, стоянка ${shortStand(r.standLabel)}` : late ? `Инженер не успевает на ${round1(r.lateMin)} мин, стоянка ${shortStand(r.standLabel)}` : `Нет свободного инженера, стоянка ${shortStand(r.standLabel)}, осталось ${round1(r.slaLeftMin)} мин`
+        };
+      });
       const parts = s.tasks.filter(t => t.partPlan && !t.partPlan.delivered && (t.partPlan.mode === 'ORDER' || t.partPlan.mode === 'QUEUED')).map(t => ({
-        kind: t.partPlan.mode === 'ORDER' ? 'PART_NOT_IN_STOCK' : 'PART_WAITS_SHUTTLE', severity: t.priority === 'AOG' ? 'red' : 'amber',
-        callId: t.id, standLabel: t.standLabel, priority: t.priority, part: t.partPlan.partName, etaMin: t.partPlan.partEtaMin
+        kind: t.partPlan.mode === 'ORDER' ? 'PART_NOT_IN_STOCK' : 'PART_WAITS_SHUTTLE', severity: t.priority === 'AOG' ? 'red' : 'amber', callId: t.id, ...(t.externalRef ? { externalRef: t.externalRef } : {}),
+        stand: shortStand(t.standLabel), priority: t.priority, part: t.partPlan.partName, etaMin: t.partPlan.partEtaMin, message: t.partPlan.explanation
       }));
-      return { alerts: [...sla, ...parts] };
+      return listOf([...sla, ...parts]);
     }),
 
-    R('GET', '/api/v1/events', 'read', (ctx, w) => {
+    R('GET', '/api/v1/events', 'read', async (ctx, w) => {
       const room = roomOf(w);
-      const after = intParam(ctx.url, 'after', { min: 0, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+      const after = intParam(ctx.url, 'cursor', { min: 0, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
       const limit = intParam(ctx.url, 'limit', { min: 1, max: 500, fallback: 100 });
-      const events = room.host.feed.since(after, limit);
-      return { events, cursor: events.at(-1)?.id ?? after };
+      const wait = intParam(ctx.url, 'wait', { min: 0, max: MAX_WAIT_SEC, fallback: 0 });
+      const lost = room.host.feed.lost(after);
+      const items = lost || wait === 0 ? room.host.feed.since(after, limit) : await waitForEvents(ctx, room, after, limit, wait);
+      return { items, nextCursor: String(items.at(-1)?.id ?? after), ...(lost ? { resync: true } : {}) };
     }),
 
-    R('GET', '/api/v1/webhooks', 'webhooks', (_, w) => ({
-      webhooks: hooks.filter(h => h.room === w.room).map(({ secret, ...h }) => h), events: WEBHOOK_EVENTS
-    })),
+    R('GET', '/api/v1/webhooks', 'webhooks', (_, w) => {
+      const room = roomOf(w);
+      return { ...listOf(hooks.filter(h => h.room === room.code).map(({ secret, room: _r, ...h }) => h)), eventTypes: WEBHOOK_EVENTS };
+    }),
 
     R('POST', '/api/v1/webhooks', 'webhooks', async (ctx, w) => {
       const body = await json(ctx);
-      roomOf(w);
-      if (hooks.filter(h => h.room === w.room).length >= MAX_HOOKS) throw new HttpError(409, 'too_many_webhooks');
+      const room = roomOf(w);
+      if (hooks.filter(h => h.room === room.code).length >= MAX_HOOKS) throw new HttpError(409, 'too_many_webhooks');
       const url = typeof body?.url === 'string' ? body.url.trim().slice(0, 500) : '';
       const blocked = await sender.checkUrl(url);
       if (blocked) throw new HttpError(400, blocked);
       const events = Array.isArray(body?.events) && body.events.length ? body.events : ['*'];
       if (!events.every(e => e === '*' || WEBHOOK_EVENTS.includes(e))) throw new HttpError(400, 'bad_webhook_events');
-      const hook = { id: randomBytes(6).toString('hex'), room: w.room, url, events, secret: randomBytes(24).toString('hex'), createdAt: now(), failures: 0 };
+      const hook = { id: randomBytes(6).toString('hex'), room: room.code, url, events, secret: randomBytes(24).toString('hex'), createdAt: now(), failures: 0 };
       hooks.push(hook);
       saveHooks();
       // Секрет показывается один раз
@@ -395,40 +972,55 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
     }),
 
     R('DELETE', '/api/v1/webhooks/{id}', 'webhooks', (ctx, w) => {
-      const i = hooks.findIndex(h => h.id === ctx.params.id && h.room === w.room);
+      const room = roomOf(w);
+      const i = hooks.findIndex(h => h.id === ctx.params.id && h.room === room.code);
       if (i < 0) throw new HttpError(404, 'unknown_webhook');
       hooks.splice(i, 1);
       saveHooks();
-      return { ok: true };
+      return { id: ctx.params.id, removed: true };
     }),
 
     R('POST', '/api/v1/webhooks/{id}/test', 'webhooks', async (ctx, w) => {
-      const hook = hooks.find(h => h.id === ctx.params.id && h.room === w.room);
+      const room = roomOf(w);
+      const hook = hooks.find(h => h.id === ctx.params.id && h.room === room.code);
       if (!hook) throw new HttpError(404, 'unknown_webhook');
       hook.disabled = false;
-      await sender.deliver(hook, { id: now() * 1000, type: 'ping', at: new Date(now()).toISOString(), room: w.room, data: {} }, RETRY_RUN_ONCE);
+      await sender.deliver(hook, { id: now() * 1000, type: 'ping', at: new Date(now()).toISOString(), shift: room.code, data: {} }, RETRY_RUN_ONCE);
       return { delivered: !hook.lastError, status: hook.lastStatus ?? null, error: hook.lastError ?? null };
     }),
 
     R('GET', '/api/v1/keys', 'manage', (_, w) => ({
-      keys: keys.filter(k => k.room === w.room).map(({ hash: _h, ...k }) => k), scopes: SCOPES
+      ...listOf(keys.filter(k => k.room === w.room).map(({ hash: _h, room: _r, owner: _o, ...k }) => ({ ...k, createdAt: new Date(k.createdAt).toISOString(), ...(k.lastUsedAt ? { lastUsedAt: new Date(k.lastUsedAt).toISOString() } : {}), ...(k.expiresAt ? { expiresAt: new Date(k.expiresAt).toISOString() } : {}) }))),
+      scopes: SCOPES
     })),
 
     R('POST', '/api/v1/keys', 'manage', async (ctx, w) => {
       const body = await json(ctx);
-      roomOf(w);
+      const room = roomOf(w);
       const name = cleanText(body?.name, 60);
       if (name.length < 2) throw new HttpError(400, 'bad_key_name');
       const scopes = Array.isArray(body?.scopes) && body.scopes.length ? [...new Set(['read', ...body.scopes])] : ['read'];
       if (!scopes.every(s => SCOPES.includes(s))) throw new HttpError(400, 'bad_scope');
-      if (keys.filter(k => k.room === w.room).length >= MAX_KEYS) throw new HttpError(409, 'too_many_keys');
+      const days = body?.expiresInDays;
+      if (days !== undefined && !(Number.isInteger(days) && days >= 1 && days <= 3650)) throw new HttpError(400, 'bad_key_expiry');
+      if (keys.filter(k => k.room === room.code).length >= MAX_KEYS) throw new HttpError(409, 'too_many_keys');
       const id = randomBytes(6).toString('hex');
       const secret = randomBytes(24).toString('base64url');
-      keys.push({ id, name, room: w.room, scopes, hash: hash(secret).toString('hex'), createdAt: now(), createdBy: w.login });
+      keys.push({ id, name, room: room.code, airport: airportOf(room), owner: room.owner ?? null, scopes, hash: hash(secret).toString('hex'), createdAt: now(), createdBy: w.login, ...(days ? { expiresAt: now() + days * 86_400_000 } : {}) });
       saveKeys();
-      store.addEvent(now(), w.login, 'api_key_created', { id, name, scopes }, w.room);
+      store.addEvent(now(), w.login, 'api_key_created', { id, name, scopes }, room.code);
       // Сам ключ показывается один раз: в базе только хэш
       return { status: 201, body: { id, name, scopes, key: `lops_${id}.${secret}` } };
+    }),
+
+    R('POST', '/api/v1/keys/{id}/rotate', 'manage', (ctx, w) => {
+      const k = keys.find(x => x.id === ctx.params.id && x.room === w.room);
+      if (!k) throw new HttpError(404, 'unknown_key');
+      const secret = randomBytes(24).toString('base64url');
+      k.hash = hash(secret).toString('hex');
+      saveKeys();
+      store.addEvent(now(), w.login, 'api_key_rotated', { id: k.id, name: k.name }, w.room);
+      return { id: k.id, name: k.name, scopes: k.scopes, key: `lops_${k.id}.${secret}` };
     }),
 
     R('DELETE', '/api/v1/keys/{id}', 'manage', (ctx, w) => {
@@ -437,11 +1029,11 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
       const [k] = keys.splice(i, 1);
       saveKeys();
       store.addEvent(now(), w.login, 'api_key_revoked', { id: k.id, name: k.name }, w.room);
-      return { ok: true };
+      return { id: k.id, removed: true };
     })
   ];
 
-  return { routes, authorize, close: () => sender.close() };
+  return { routes, authorize, close: () => { closing = true; sender.close(); } };
 }
 
 /** Проверка вебхука — одна попытка: ответ нужен сразу, повторов не ждём */

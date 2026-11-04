@@ -60,6 +60,8 @@ export type EngineCommand =
   /** Без faultId — сбросить весь каталог к исходному */
   | { type: 'RESET_FAULT_CATALOG'; faultId?: string; reason?: string }
   /** Состав бригады идущего вызова: меняет требования; пересборка — только явно */
+  /** Система ТОиР сообщила, что работы по вызову закончены */
+  | { type: 'FINISH_WORK'; taskId: string; reference?: string }
   /** Складская система сообщила свободные остатки */
   | { type: 'SET_PARTS_STOCK'; items: { storeId: string; partName: string; qty: number }[] }
   | { type: 'SET_TASK_REQUIRED_CREW'; taskId: string; requiredCrew: CrewRequirement[]; rebuild?: boolean; reason?: string }

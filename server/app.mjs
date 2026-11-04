@@ -117,7 +117,19 @@ export const ERROR_TEXT = {
   fault_required: 'Укажите faultId из каталога или описание неисправности text',
   fault_unresolved: 'По описанию неисправность не определена: выберите позицию из suggestions или передайте ata и category',
   unknown_fault: 'Такой позиции нет в каталоге',
-  bad_assignment: 'Нужны workerId и причина не короче 3 символов',
+  bad_assignment: 'Нужны worker (id или табельный номер) и причина не короче 3 символов',
+  key_expired: 'Срок действия ключа истёк',
+  bad_key_expiry: 'expiresInDays: целое от 1 до 3650',
+  bad_reported_at: 'reportedAt: время ISO 8601, не из будущего и не старше суток',
+  bad_stock: 'items: непустой список до 500 позиций',
+  not_in_work: 'Вызов сейчас не в работе: закрыть можно только начатые работы',
+  crew_not_removable: 'Снять можно только того, кто в бригаде и ещё не начал работы у борта',
+  worker_busy: 'Сотрудник на вызове: сначала снимите его с вызова',
+  fault_exists: 'Такая позиция каталога уже есть',
+  stand_has_call: 'На этой точке открыт вызов: сначала закройте или отмените его',
+  unknown_parking: 'Такого автопарка нет',
+  bad_aog: 'aog: true объявляет AOG, false возвращает прежний приоритет',
+  unknown_worker: 'Такого сотрудника нет в смене',
   bad_positions: 'positions: непустой список до 500 точек',
   bad_key_name: 'Имя ключа: не короче 2 символов',
   bad_scope: 'Неизвестное право доступа',
@@ -858,8 +870,9 @@ export function createApp({
   ];
 
   const integration = createIntegration({
-    store, rooms, now, log, metrics, HttpError, readJson, slidingLimit, intParam, commandText: COMMAND_ERROR_TEXT,
-    fetchImpl: webhookFetch, allowPrivateWebhooks
+    store, rooms, now, log, metrics, HttpError, readJson, slidingLimit, intParam, 
+    fetchImpl: webhookFetch, allowPrivateWebhooks, airportKeyOf,
+    archive: { item: archiveItem, canSee: canSeeRoom, ownerOf, journal: timelineFor }
   });
   ROUTES.push(...integration.routes);
 
@@ -897,7 +910,7 @@ export function createApp({
 
   const fail = (ctx, status, code, detail) => {
     ctx.errorCode = code;
-    send(ctx, status, { error: code, message: ERROR_TEXT[code] ?? code, ...(detail ? { detail } : {}), requestId: ctx.reqId });
+    send(ctx, status, { error: code, message: ERROR_TEXT[code] ?? COMMAND_ERROR_TEXT[code] ?? code, ...(detail ? { detail } : {}), requestId: ctx.reqId });
   };
 
   const server = http.createServer(async (req, res) => {
@@ -935,7 +948,7 @@ export function createApp({
         send(ctx, out.status, out.status >= 400 ? { ...out.body, requestId: ctx.reqId } : out.body);
       } else send(ctx, 200, out);
     } catch (e) {
-      if (e instanceof HttpError) { fail(ctx, e.status, e.code, e.detail); return; }
+      if (e instanceof HttpError) { if (e.retryAfterSec) res.setHeader('retry-after', String(e.retryAfterSec)); fail(ctx, e.status, e.code, e.detail); return; }
       ctx.log.error('http_unhandled', { method: req.method, path, err: e });
       fail(ctx, 500, 'internal');
     }
