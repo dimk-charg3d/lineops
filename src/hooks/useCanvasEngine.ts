@@ -43,7 +43,7 @@ import { drawMarkedStands, drawSchematicStands, standStates } from '../canvas/la
 import { drawPhantoms, phantomScene } from '../canvas/layers/phantoms';
 import { getRegulation } from '../services/regulation';
 import { drawHeat, HeatImage } from '../canvas/layers/heat';
-import { drawCouriers } from '../canvas/layers/couriers';
+import { drawCouriers, drawPartsStores, smoothCouriers } from '../canvas/layers/couriers';
 import { drawVehicles } from '../canvas/layers/vehicles';
 import { drawBaseLabels } from '../canvas/layers/labels';
 import { drawDragHint } from '../canvas/layers/dragHint';
@@ -156,6 +156,7 @@ export function useCanvasEngine({
   // Сглаживание: маркеры плывут, а не прыгают между обновлениями
   const workerSmoothRef = useRef<Map<string, { x: number; y: number }>>(new Map());
   const simTrackerRef = useRef(new SimClockTracker());
+  const courierSmoothRef = useRef(new Map<string, { x: number; y: number }>());
   const lastFrameTimeRef = useRef<number>(performance.now());
   const aircraftRef = useRef(new Map<string, Aircraft>());
   /** Поле жара сцены, нарисованное в маленький холст: на карту растягивается со сглаживанием */
@@ -370,7 +371,8 @@ export function useCanvasEngine({
     drawAircraftLayer(f, 'air', aircraftRef.current, standById);
 
     drawVehicles(f, workers, hoveredNodeId);
-    drawCouriers(f, predictCouriers(couriersRef?.current ?? [], aheadSim));
+    drawPartsStores(f, couriersRef?.current ?? []);
+    drawCouriers(f, smoothCouriers(predictCouriers(couriersRef?.current ?? [], aheadSim), courierSmoothRef.current, dtSec));
     drawBaseLabels(f, { workers, annotations, terminalLabelRects: layer.rects, trackedWorkerId, dragWorkerId: drag?.workerId, baseCenters });
     if (drag && !isCustomMode) drawDragHint(f, drag, isCustomMode);
 

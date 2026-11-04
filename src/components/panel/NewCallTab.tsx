@@ -11,6 +11,7 @@ import { renderFaultRow } from './faultRow';
 import { buildCallTask } from '../../services/callFactory';
 import { FreeTextCall } from './RequestsSection';
 import { AssignmentTable, assignmentRows } from './AssignmentTable';
+import { stockLine } from '../../services/partsLogistics';
 import type { PanelModel } from './model';
 
 const AIRCRAFT_LIST = [...AIRCRAFT_TYPES_BY_GROUP.NARROW, ...AIRCRAFT_TYPES_BY_GROUP.REGIONAL, ...AIRCRAFT_TYPES_BY_GROUP.WIDE];
@@ -171,6 +172,7 @@ export function renderNewCall(m: PanelModel) {
             <span className="font-medium">Нужна деталь со склада ЗИП</span>
             <span className="block" style={{ color: 'var(--text-3)' }}>
               {partName}{defaultPartName ? ' — обычно нужна при этой неисправности' : ''}
+              {(m.couriers?.length ?? 0) > 0 && <span className="block num">Свободно на складах: {stockLine(m.partsStock, partName)}</span>}
             </span>
           </span>
         </label>
@@ -212,6 +214,8 @@ export function renderNewCall(m: PanelModel) {
                     <span className="font-medium" style={{ color: 'var(--text)' }}>
                       Деталь: {preview.partPlan.mode === 'COURIER' ? `${preview.partPlan.courierLabel}, у борта через ${fmtMin(preview.partPlan.partEtaMin)}`
                         : preview.partPlan.mode === 'VIA_STORE' ? `${preview.partPlan.carrierName} через склад ЗИП ${preview.partPlan.storeLabel}`
+                        : preview.partPlan.mode === 'QUEUED' ? `первый свободный шаттл, ориентир ${fmtMin(preview.partPlan.partEtaMin)}`
+                        : preview.partPlan.mode === 'ORDER' ? `нет на складах, поставка ${fmtMin(preview.partPlan.partEtaMin)}`
                         : 'маршрута к складу нет'}
                     </span>
                     <span className="block" style={{ color: 'var(--text-3)' }}>Готовность к работам {fmtMin(preview.partPlan.readyEtaMin)}{preview.partPlan.alternativeEtaMin != null ? ` (другой вариант — ${fmtMin(preview.partPlan.alternativeEtaMin)})` : ''}</span>
