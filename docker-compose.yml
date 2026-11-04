@@ -88,6 +88,7 @@ services:
       LINEOPS_CHIEF_PASSWORD: "${LINEOPS_CHIEF_PASSWORD:-}"
       # Локальный стенд: диспетчерская без пароля. Для сервера в сети — 0 и пароли выше
       LINEOPS_OPEN_STAND: "${LINEOPS_OPEN_STAND:-1}"
+      LINEOPS_WEBHOOK_ALLOW_PRIVATE: "${LINEOPS_WEBHOOK_ALLOW_PRIVATE:-0}"
       # Корпоративный бот в Telegram: без токена не запускается
       LINEOPS_TELEGRAM_TOKEN: "${LINEOPS_TELEGRAM_TOKEN:-}"
       LINEOPS_TELEGRAM_OWNER: "${LINEOPS_TELEGRAM_OWNER:-}"
