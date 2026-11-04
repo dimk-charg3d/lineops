@@ -87,4 +87,4 @@ step('10. Лента событий: всё это внешняя система
 await new Promise(r => setTimeout(r, 1500));
 const { events } = (await api('GET', '/api/v1/events?limit=500')).json;
 for (const e of events.slice(-14)) console.log(`${e.at.slice(11, 19)}  ${e.type.padEnd(22)} ${e.data.standLabel ?? ''} ${e.data.mode ?? ''}`);
-console.log('\nГотово: откройте пульт и кабинет начальника смены, вызовы и шаттлы уже там.');
+console.log(room ? `\nГотово. Демо создало свою смену ${room}: чтобы видеть всё на экране, выпустите ключ в кабинете и запустите с KEY=…` : '\nГотово: вызовы и шаттлы уже на пульте и в кабинете начальника смены.');
