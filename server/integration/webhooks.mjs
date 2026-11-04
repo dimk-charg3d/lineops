@@ -18,11 +18,28 @@ const DISABLE_AFTER = 20;
 
 /** Адрес из внутренней сети: туда сервер по чужой просьбе не ходит (иначе вебхук становится сканером внутренней сети) */
 export function isPrivateAddress(ip) {
-  const a = ip.toLowerCase().replace(/^::ffff:/, '');
+  let a = ip.toLowerCase();
+  if (a.startsWith('::ffff:')) {
+    const rest = a.slice(7);
+    if (rest.includes('.')) {
+      a = rest;
+    } else {
+      const parts = rest.split(':');
+      if (parts.length === 2) {
+        const hi = parseInt(parts[0], 16);
+        const lo = parseInt(parts[1], 16);
+        if (Number.isInteger(hi) && Number.isInteger(lo) && hi >= 0 && hi <= 0xffff && lo >= 0 && lo <= 0xffff) {
+          a = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+        }
+      }
+    }
+  }
   if (isIP(a) === 6) return a === '::1' || a === '::' || /^f[cd]/.test(a) || /^fe[89ab]/.test(a);
   const p = a.split('.').map(Number);
-  return p[0] === 0 || p[0] === 10 || p[0] === 127 || (p[0] === 100 && p[1] >= 64 && p[1] <= 127) || (p[0] === 169 && p[1] === 254)
-    || (p[0] === 172 && p[1] >= 16 && p[1] <= 31) || (p[0] === 192 && p[1] === 168) || p[0] >= 224;
+  return p.length === 4 && p.every(n => Number.isInteger(n) && n >= 0 && n <= 255) && (
+    p[0] === 0 || p[0] === 10 || p[0] === 127 || (p[0] === 100 && p[1] >= 64 && p[1] <= 127) || (p[0] === 169 && p[1] === 254)
+    || (p[0] === 172 && p[1] >= 16 && p[1] <= 31) || (p[0] === 192 && p[1] === 168) || p[0] >= 224
+  );
 }
 
 export const sign = (secret, timestamp, body) => `sha256=${createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex')}`;
