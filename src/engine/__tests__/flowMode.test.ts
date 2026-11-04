@@ -19,6 +19,17 @@ const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); retu
 
 /** Прогон потока: число открытых вызовов каждые 10 сим-секунд */
 const runFlow = (seed: number, simMinutes: number) => {
+  // Часть маршрутов ядра (объезды, патруль) берёт Math.random напрямую: без подмены один и тот же seed давал разные прогоны
+  const realRandom = Math.random;
+  Math.random = mulberry(seed + 1000);
+  try {
+    return runFlowSeeded(seed, simMinutes);
+  } finally {
+    Math.random = realRandom;
+  }
+};
+
+const runFlowSeeded = (seed: number, simMinutes: number) => {
   let clock = 1_760_000_000_000;
   const engine = new ShiftEngine({ now: () => clock, rand: mulberry(seed), simSpeed: 5 });
   engine.dispatch({ type: 'RUN_SCENARIO', scenarioId: 'hellish' });
@@ -48,8 +59,8 @@ describe('поток вызовов', () => {
       all.push(...samples);
     }
     const med = median(all);
-    expect(med).toBeGreaterThanOrEqual(5);
-    expect(med).toBeLessThanOrEqual(8);
+    expect(med).toBeGreaterThanOrEqual(6);
+    expect(med).toBeLessThanOrEqual(7);
   }, 120000);
 
   it('поток живой: нагрузка плавает, а не стоит на одном числе', () => {
@@ -59,9 +70,9 @@ describe('поток вызовов', () => {
   }, 60000);
 
   it('AOG в потоке редки: порядка десятой доли', () => {
-    const { engine } = runFlow(3, 90);
-    const all = engine.getState().allHistoricalTasks;
-    expect(all.length).toBeGreaterThan(30);
+    // Доля считается по трём прогонам: на 30–40 вызовах одного прогона 20% выпадают и при честных 10%
+    const all = [1, 2, 3].flatMap(seed => runFlow(seed, 90).engine.getState().allHistoricalTasks);
+    expect(all.length).toBeGreaterThan(60);
     expect(all.filter(t => t.priority === 'AOG').length / all.length).toBeLessThan(0.2);
-  }, 60000);
+  }, 120000);
 });
