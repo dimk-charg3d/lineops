@@ -10,6 +10,7 @@ import { ChevronDown, MessageSquare, X, AlertTriangle, UserMinus } from 'lucide-
 import { slaLimit, CANCEL_REASONS, PRIORITY_LABEL, PRIORITY_TAG, shortStand, shortAircraft, cleanLabel, fmtMin, VehicleIcon, UNASSIGN_REASONS } from './helpers';
 import { getRegulation } from '../../services/regulation';
 import { CLEARANCE_BY, clearanceMinutes } from '../../services/offStand';
+import { stockLine } from '../../services/partsLogistics';
 import type { PanelModel } from './model';
 
 export function renderTask(m: PanelModel, task: OtoTask) {
@@ -47,8 +48,10 @@ export function renderTask(m: PanelModel, task: OtoTask) {
     statusText = 'Уведомление отправлено, ждем подтверждения';
     barColor = 'var(--warn)';
   } else if (task.status === 'DISPATCHED' && task.crew.length > 0 && task.arrivedCount >= task.crew.length
-    && task.partPlan?.mode === 'COURIER' && !task.partPlan.delivered) {
-    statusText = `Бригада у борта · ждём деталь (${task.partPlan.courierLabel})`;
+    && task.partPlan && task.partPlan.mode !== 'VIA_STORE' && task.partPlan.mode !== 'NONE' && !task.partPlan.delivered) {
+    statusText = task.partPlan.mode === 'ORDER' ? 'Бригада у борта · ждём поставку детали'
+      : task.partPlan.mode === 'QUEUED' ? 'Бригада у борта · ждём свободный шаттл'
+      : `Бригада у борта · ждём деталь (${task.partPlan.courierLabel})`;
     barPct = 100;
     barColor = 'var(--warn)';
   } else if (task.status === 'DISPATCHED') {
@@ -252,9 +255,11 @@ export function renderTask(m: PanelModel, task: OtoTask) {
               <div className="flex items-center justify-between mb-1">
                 <span className="ui-label">Деталь · {task.part.name}</span>
                 {task.partPlan && (
-                  <span className={`ui-tag ${task.partPlan.delivered ? 'ui-tag-ok' : 'ui-tag-warn'}`}>
-                    {task.partPlan.mode === 'COURIER'
-                      ? (task.partPlan.delivered ? 'у борта' : `шаттл · ${task.partPlan.partEtaMin} мин`)
+                  <span className={`ui-tag ${task.partPlan.delivered && task.partPlan.mode !== 'NONE' ? 'ui-tag-ok' : 'ui-tag-warn'}`}>
+                    {task.partPlan.delivered && task.partPlan.mode !== 'NONE' ? 'у борта'
+                      : task.partPlan.mode === 'COURIER' ? `шаттл · ${task.partPlan.partEtaMin} мин`
+                      : task.partPlan.mode === 'QUEUED' ? 'ждём шаттл'
+                      : task.partPlan.mode === 'ORDER' ? 'нет на складах'
                       : task.partPlan.mode === 'VIA_STORE' ? 'инженер через склад' : 'нет маршрута'}
                   </span>
                 )}
@@ -262,6 +267,9 @@ export function renderTask(m: PanelModel, task: OtoTask) {
               {task.partPlan
                 ? task.partPlan.explanation
                 : 'План доставки составится, когда будет назначена бригада.'}
+              {(m.couriers?.length ?? 0) > 0 && (
+                <div className="mt-1 num" style={{ color: 'var(--text-3)' }}>Свободно на складах: {stockLine(m.partsStock, task.part.name)}</div>
+              )}
             </div>
           )}
 

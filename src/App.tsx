@@ -221,6 +221,7 @@ export function App() {
     couriersRef,
     simClockRef,
     couriers,
+    partsStock,
     simSpeed,
     setSimSpeed,
     isPaused,
@@ -1057,6 +1058,7 @@ export function App() {
 
         <RightPanel
           couriers={couriers}
+          partsStock={partsStock}
           tab={panelTab}
           onTabChange={setPanelTab}
           selectedStandId={selectedStandId}

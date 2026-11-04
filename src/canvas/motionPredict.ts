@@ -3,7 +3,7 @@
  * а на ×20 машина за это время уходит далеко: без расчёта маркер стоит, потом догоняет рывком.
  * Здесь маркер идёт дальше по своему маршруту с той же скоростью, что и в ядре.
  */
-import type { Courier } from '../services/partsLogistics';
+import { stepCourier, type Courier } from '../services/partsLogistics';
 import type { Worker } from '../types';
 import { followPath } from '../engine/motion';
 import { getWeatherSpeeds } from '../services/dijkstra';
@@ -68,12 +68,8 @@ export function predictWorkers(workers: Worker[], aheadSim: number): Worker[] {
   });
 }
 
-/** То же для шаттлов ЗИП; на погрузке шаттл стоит, а часть времени смены могла уйти на её конец — это мелочь на один такт */
+/** То же для шаттлов ЗИП: то же правило шага, что в ядре, включая остановку на складе и погрузку */
 export function predictCouriers(couriers: Courier[], aheadSim: number): Courier[] {
   if (aheadSim <= 0) return couriers;
-  return couriers.map(c => {
-    if (c.status === 'IDLE' || !c.pathWaypoints || (c.loadSecRemaining ?? 0) > 0) return c;
-    const m = followPath(c.x, c.y, c.pathWaypoints, c.currentSegmentIndex ?? 0, (c.speedPctPerSimSec ?? 0.05) * aheadSim);
-    return { ...c, x: m.x, y: m.y, currentSegmentIndex: m.idx };
-  });
+  return couriers.map(c => stepCourier(c, aheadSim));
 }

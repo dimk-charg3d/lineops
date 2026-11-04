@@ -119,8 +119,12 @@ describe('логистика детали в ядре смены', () => {
       i++;
     }
     expect(e.getState().couriers.every(c => c.status === 'DELIVERING')).toBe(true);
-    // Следующий вызов с деталью — шаттлов нет
-    e.dispatch({ type: 'CREATE_CALL', task: callFor('V-1', G.B[0], 'ATA24') });
+    // Следующий вызов с деталью — шаттлов нет. Берём стоянку, откуда заход на склад не срывает норматив
+    const near = SVO_STANDS.find(s => {
+      const f = e.getState().workers;
+      return f.length > 0 && e.previewDispatch(callFor('Q', s.id, 'ATA24')).partPlan?.mode === 'VIA_STORE';
+    })!;
+    e.dispatch({ type: 'CREATE_CALL', task: callFor('V-1', near.id, 'ATA24') });
     const t = e.getState().tasks.find(x => x.id === 'V-1')!;
     expect(t.partPlan?.mode).toBe('VIA_STORE');
     expect(t.partPlan?.explanation).toMatch(/Свободного шаттла нет/);
@@ -132,28 +136,31 @@ describe('логистика детали в ядре смены', () => {
   });
 
   it('освободился шаттл — план «через склад» пересматривается на ходу, если так быстрее', () => {
-    // Стоянка, где шаттл выигрывает больше всего: пешком через склад оттуда долго
-    const farStand = SVO_STANDS.map(s => {
+    // Стоянка, где при занятых шаттлах инженер идёт через склад и успевает, а шаттл выиграл бы больше всего
+    const busyAll = (e: ShiftEngine) => {
+      let i = 0;
+      while (e.getState().couriers.some(c => c.status !== 'DELIVERING') && i < SVO_STANDS.length) {
+        e.dispatch({ type: 'CREATE_CALL', task: callFor(`B-${i}`, SVO_STANDS[i].id, 'ATA32') });
+        i++;
+      }
+    };
+    const stand = SVO_STANDS.filter((_, n) => n % 3 === 0).map(s => {
       const { e: probe } = engineAt();
+      busyAll(probe);
       probe.dispatch({ type: 'CREATE_CALL', task: callFor('P', s.id, 'ATA34') });
-      const p = probe.getState().tasks[0].partPlan;
-      return { id: s.id, gain: p?.mode === 'COURIER' ? (p.alternativeEtaMin ?? 0) - p.readyEtaMin : 0 };
-    }).sort((a, b) => b.gain - a.gain)[0].id;
+      const t = probe.getState().tasks.find(x => x.id === 'P');
+      return { id: s.id, mode: t?.partPlan?.mode, ready: t?.partPlan?.readyEtaMin ?? 0 };
+    }).filter(x => x.mode === 'VIA_STORE').sort((a, b) => b.ready - a.ready)[0].id;
     const { e, run } = engineAt();
-    let i = 0;
-    while (e.getState().couriers.some(c => c.status !== 'DELIVERING') && i < SVO_STANDS.length) {
-      e.dispatch({ type: 'CREATE_CALL', task: callFor(`B-${i}`, SVO_STANDS[i].id, 'ATA32') });
-      i++;
-    }
-    e.dispatch({ type: 'CREATE_CALL', task: callFor('R-1', farStand, 'ATA34') });
+    busyAll(e);
+    e.dispatch({ type: 'CREATE_CALL', task: callFor('R-1', stand, 'ATA34') });
     const before = e.getState().tasks.find(x => x.id === 'R-1')!.partPlan!;
     expect(before.mode).toBe('VIA_STORE');
 
-    let after = before;
-    for (let k = 0; k < 600 && after.mode === 'VIA_STORE'; k++) {
-      run(0.5);
-      after = e.getState().tasks.find(x => x.id === 'R-1')!.partPlan!;
-    }
+    // Вызов, занимавший шаттл, отменён, пока инженер ещё идёт к складу
+    run(0.25);
+    for (const c of e.getState().couriers) if (c.taskId) e.dispatch({ type: 'CANCEL_CALL', taskId: c.taskId });
+    const after = e.getState().tasks.find(x => x.id === 'R-1')!.partPlan!;
     expect(after.mode).toBe('COURIER');
     expect(after.replanned).toBe(true);
     expect(after.explanation).toMatch(/^Перепланировано/);
@@ -247,8 +254,11 @@ describe('распределение шаттлов: глобально прот
         crewWorkers: t.crew.map(m => byId.get(m.workerId)!).filter(Boolean)
       }));
       if (inputs.length < 3) continue;
+      // Цель распределения: сначала не сорвать норматив прибытия из-за склада, потом быстрее начать работы.
+      // QUEUED — случай, когда заход на склад сорвал бы норматив, поэтому в цене он идёт со штрафом
       const total = (strategy: 'global' | 'greedy') =>
-        planPartLogistics(inputs, spawnCouriers(), 0, undefined, strategy).reduce((a, c) => a + c.plan.readyEtaMin, 0);
+        planPartLogistics(inputs, spawnCouriers(), 0, undefined, strategy)
+          .reduce((a, c) => a + (c.plan.mode === 'QUEUED' ? 10_000 + (c.plan.alternativeEtaMin ?? 0) : c.plan.readyEtaMin), 0);
       const g = total('global');
       const gr = total('greedy');
       if (gr - g > 0.05) better++;

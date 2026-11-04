@@ -7,7 +7,7 @@ import { DefectRequest, OtoTask, TaskCrewMember, Worker, Stand, Facility, CrewNo
 import type { NewWorkerInput } from '../../engine/roster';
 import { getFaultById, filterFaults } from '../../constants';
 import { suggestFaults } from '../../constants/faultCatalog';
-import { Courier } from '../../services/partsLogistics';
+import { Courier, PartsStock } from '../../services/partsLogistics';
 import { buildCallTask } from '../../services/callFactory';
 import type { DispatchCandidate } from '../../engine/types';
 import { normalizeAircraftType } from '../../core/qualification';
@@ -18,6 +18,8 @@ import type { PanelTab } from '../RightPanel';
 export interface RightPanelProps {
   /** Шаттлы ЗИП смены */
   couriers?: Courier[];
+  /** Остатки складов ЗИП */
+  partsStock?: PartsStock;
   tab: PanelTab;
   onTabChange: (tab: PanelTab) => void;
   selectedStandId: string | null;
