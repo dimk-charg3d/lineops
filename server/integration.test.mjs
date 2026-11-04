@@ -399,11 +399,18 @@ describe('интеграционный API /api/v1', () => {
 
   it('адреса внутренней сети для вебхуков запрещены', async () => {
     await start({ allowPrivateWebhooks: false });
-    for (const url of ['http://127.0.0.1/x', 'http://localhost/x', 'http://192.168.1.5/x', 'http://[::1]/x', 'ftp://a.b/x', 'http://u:p@8.8.8.8/x']) {
+    for (const url of [
+      'http://127.0.0.1/x', 'http://localhost/x', 'http://192.168.1.5/x', 'http://[::1]/x',
+      'http://[::ffff:127.0.0.1]/x', 'http://[::ffff:a9fe:a9fe]/x', 'ftp://a.b/x', 'http://u:p@8.8.8.8/x'
+    ]) {
       expect((await req('POST', '/api/v1/webhooks', { token: lead, body: { url } })).status, url).toBe(400);
     }
-    for (const ip of ['10.0.0.1', '172.16.0.1', '169.254.169.254', '::ffff:127.0.0.1', 'fe80::1', 'fd00::1']) expect(isPrivateAddress(ip), ip).toBe(true);
+    for (const ip of ['10.0.0.1', '172.16.0.1', '169.254.169.254', '::ffff:127.0.0.1', '::ffff:7f00:1', '::ffff:a9fe:a9fe', 'fe80::1', 'fd00::1']) {
+      expect(isPrivateAddress(ip), ip).toBe(true);
+    }
     expect(isPrivateAddress('8.8.8.8')).toBe(false);
+    expect(isPrivateAddress('::ffff:8.8.8.8')).toBe(false);
+    expect(isPrivateAddress('::ffff:0808:0808')).toBe(false);
   });
 
   it('API держит смену живой, хотя пульт закрыт', async () => {
