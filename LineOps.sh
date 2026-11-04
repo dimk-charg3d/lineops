@@ -5,6 +5,7 @@
 #   ./LineOps.sh                 в терминале — меню; иначе — запуск
 #   ./LineOps.sh start           собрать и запустить → http://localhost/lineops/
 #   ./LineOps.sh start --lineprx плюс узел LineProxy (QR и шифрованный туннель для телефонов)
+#   ./LineOps.sh start --relay=root@VPS  то же из любой сети: через VPS (один раз: scripts/lineproxy/relay-setup.sh)
 #   ./LineOps.sh start --stt     плюс голос копилота без интернета (Whisper на этой машине)
 #   ./LineOps.sh start --pg      PostgreSQL вместо SQLite
 #   ./LineOps.sh start --cached  каталог аэропортов только из public/airports, без сети при сборке
@@ -25,6 +26,9 @@ RUN_DIR=".lineops-run"
 STT_PORT="${STT_PORT:-8178}"
 STT_DIR="${STT_DIR:-$HOME/.local/share/lineops-stt}"
 LINEPROXY_PORT="${LINEPROXY_PORT:-8443}"
+RELAY="${LINEOPS_RELAY:-}"
+RELAY_PUBLIC_PORT="${RELAY_PUBLIC_PORT:-8444}"
+RELAY_TUNNEL_PORT="${RELAY_TUNNEL_PORT:-18443}"
 VERSION="$(git rev-parse --short HEAD 2>/dev/null || echo dev)"
 
 say()  { printf '\033[1;34m[LineOps]\033[0m %s\n' "$*"; }
@@ -38,12 +42,13 @@ for a in "$@"; do
         start|stop|status|logs) CMD="$a" ;;
         --stt) STT=1 ;;
         --lineprx|--lineproxy) LINEPRX=1 ;;
+        --relay=*) RELAY="${a#--relay=}"; LINEPRX=1 ;;
         --pg) PROFILES+=(--profile db); export DATABASE_URL="${DATABASE_URL:-postgres://lineops:${POSTGRES_PASSWORD:-lineops_secret}@db:5432/lineops}" ;;
         --cached) AIRPORTS=cached ;;
         --fast) AIRPORTS=none ;;
         --node) NODE_ONLY=1 ;;
         --yes|-y) YES=1 ;;
-        -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
         *) die "Неизвестный параметр: $a (см. --help)" ;;
     esac
 done
@@ -238,6 +243,34 @@ lineproxy_start() {
     node dist-proxy/lineproxy.mjs link --config "$lp_cfg"
 }
 
+# ── Разные сети: порт на VPS → обратный SSH-туннель → узел LineProxy на этой машине ──
+relay_pids() { pgrep -f "^ssh -N .*-R 127\.0\.0\.1:$RELAY_TUNNEL_PORT:127\.0\.0\.1:" 2>/dev/null || true; }
+relay_running() { [ -n "$(relay_pids)" ]; }
+relay_stop() {
+    if [ -f "$RUN_DIR/relay.pid" ]; then kill "$(cat "$RUN_DIR/relay.pid")" 2>/dev/null || true; fi
+    rm -f "$RUN_DIR/relay.pid"
+    local pids; pids="$(relay_pids)"
+    # shellcheck disable=SC2086
+    [ -z "$pids" ] || kill $pids 2>/dev/null || true
+}
+relay_start() {
+    lineproxy_running || { warn "Туннель через VPS не запущен: LineProxy не работает."; return 0; }
+    relay_stop
+    local host="${RELAY#*@}"
+    nohup bash -c 'while true; do
+        ssh -N -o BatchMode=yes -o ConnectTimeout=15 -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -R "127.0.0.1:$1:127.0.0.1:$2" "$3"
+        sleep 3
+    done' lineops-relay "$RELAY_TUNNEL_PORT" "$LINEPROXY_PORT" "$RELAY" >"$RUN_DIR/relay.log" 2>&1 &
+    echo $! >"$RUN_DIR/relay.pid"
+    # Проверка снаружи: тот же путь, что у телефона в другой сети
+    if wait_http "http://$host:$RELAY_PUBLIC_PORT/lp/health" 20; then
+        say "Из любой сети: $host:$RELAY_PUBLIC_PORT → эта машина"
+        node dist-proxy/lineproxy.mjs link --config "$RUN_DIR/lineproxy.json" --host "$host" --port "$RELAY_PUBLIC_PORT"
+    else
+        warn "VPS $host:$RELAY_PUBLIC_PORT не отвечает. Проверьте вход по ключу и настройку: scripts/lineproxy/relay-setup.sh $RELAY (журнал: $RUN_DIR/relay.log)"
+    fi
+}
+
 # ── Docker: сайт и сервер смены в контейнерах ────────────────────────────────
 COMPOSE=()
 compose_detect() {
@@ -344,6 +377,7 @@ run_node() {
 
 # ── Команды ──────────────────────────────────────────────────────────────────
 stop_all() {
+    relay_stop
     lineproxy_stop
     stt_stop
     if docker_ready; then
@@ -362,6 +396,7 @@ status_all() {
     [ -f "$RUN_DIR/web.pid" ] && kill -0 "$(cat "$RUN_DIR/web.pid")" 2>/dev/null && say "Режим Node.js: работает (журналы — $RUN_DIR/)"
     if stt_running; then say "Голос копилота: Whisper на 127.0.0.1:$STT_PORT"; else say "Голос копилота: через браузер (Whisper не запущен)"; fi
     if lineproxy_running; then say "LineProxy туннель: работает на порту $LINEPROXY_PORT"; else say "LineProxy туннель: выключен"; fi
+    if relay_running; then say "Туннель через VPS: работает"; fi
 }
 
 logs_all() {
@@ -390,6 +425,7 @@ start_all() {
     fi
     [ -n "$STT" ] && stt_start
     [ -n "$LINEPRX" ] && lineproxy_start
+    [ -n "$RELAY" ] && relay_start
     say "Готово ($MODE): $URL"
     say "  $API"
     say "  приложение инженера: ${URL}#/engineer"
