@@ -16,6 +16,7 @@ export { RightPanel } from './RightPanel';
 export type { PanelTab } from './RightPanel';
 export { EngineerPhone } from './EngineerPhone';
 export { SlaConfirmModal } from './SlaConfirmModal';
+export { ScenarioConfirmModal } from './ScenarioConfirmModal';
 export { ShiftConfigModal } from './ShiftConfigModal';
 export { RegulationModal } from './RegulationModal';
 export { AnalyticsModal } from './AnalyticsModal';
