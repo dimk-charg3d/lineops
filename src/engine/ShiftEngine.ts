@@ -72,10 +72,10 @@ import { followPath, sameLayout, startFromHere } from './motion';
 import { ScenarioDirector, ScenarioHost } from './scenarios';
 import { PartsDesk, PartsHost } from './partsDesk';
 import { SlaRisk, slaRisks } from '../services/slaRisk';
-import { latLonToMap } from '../constants/svo/geo';
+import { latLonToMap, mapToLatLon } from '../constants/svo/geo';
 import { buildCallTask } from '../services/callFactory';
-import { EMPTY_FAULT_CATALOG, filterFaults, faultsOf, getFaultById, setFaultCatalog, suggestFaults } from '../constants/faultCatalog';
-import { getRegulation, activateRegulation, normalizeRegulation, describeRegulationChanges, Regulation, walkFactorOf } from '../services/regulation';
+import { EMPTY_FAULT_CATALOG, FAULT_SYSTEMS, filterFaults, faultsOf, getFaultById, setFaultCatalog, suggestFaults } from '../constants/faultCatalog';
+import { getRegulation, activateRegulation, normalizeRegulation, describeRegulationChanges, Regulation, REGULATION_PARAMS, walkFactorOf } from '../services/regulation';
 import { FAULT_CATALOG, FaultCatalogEntry, FaultCatalogState, FaultPatch, normalizeFaultCatalog, patchFaultCatalog } from '../constants/faultCatalog';
 import { airportKeyOf, rememberAirport } from './airports';
 import { classifySvoPoint, customPlace } from '../services/offStand';
@@ -302,6 +302,7 @@ export class ShiftEngine {
       case 'REMOVE_WORKER': return this.removeWorker(cmd.workerId);
       case 'SET_REGULATION': return this.setRegulation(cmd.regulation);
       case 'SET_PARTS_STOCK': return this.parts.setStock(cmd.items);
+      case 'FINISH_WORK': return this.finishWork(cmd.taskId);
       case 'SET_FAULT_CATALOG': return this.setFaultCatalog(cmd.faultId, cmd.patch);
       case 'ADD_FAULT': return this.addCatalogFault(cmd.fault);
       case 'REMOVE_FAULT': return this.removeCatalogFault(cmd.faultId);
@@ -382,6 +383,41 @@ export class ShiftEngine {
     return this.isCustomMode ? null : latLonToMap(lat, lon);
   }
 
+  /** Единицы карты → широта и долгота; у своего полигона привязки нет */
+  mapToGeo(x: number, y: number): { lat: number; lon: number } | null {
+    return this.isCustomMode ? null : mapToLatLon(x, y);
+  }
+
+  /** Работы закончены раньше расчётного времени: вызов закроется на ближайшем такте обычным путём */
+  private finishWork(taskId: string) {
+    this.tasks = this.tasks.map(t => (t.id === taskId && t.status === 'WORKING' ? { ...t, elapsedWorkSec: t.targetWorkSec || 40 } : t));
+    this.touch();
+  }
+
+  /** Справочники для настройки внешней системы */
+  referenceData() {
+    return {
+      faultSystems: FAULT_SYSTEMS.map(s => ({ id: s.id, name: s.name, ataChapters: s.chapters })),
+      stores: this.isCustomMode ? [] : SVO_PARTS_STORES.map(s => ({ id: s.id, label: s.label })),
+      bases: this.activeFacilities.map(f => ({ id: f.id, code: f.code, name: f.name, type: f.type }))
+    };
+  }
+
+  /** Уведомления бригаде создаются на такте; внешний ответ может прийти раньше него */
+  flushNotifications() {
+    this.enter();
+    this.syncCrewNotifications();
+  }
+
+  /** Параметры регламента для внешней системы: что можно менять и в каких пределах */
+  regulationParams() {
+    return REGULATION_PARAMS.map(p => ({
+      key: p.key, kind: p.kind, label: p.label,
+      ...(p.kind === 'number' ? { min: p.min, max: p.max, step: p.step, unit: p.unit } : {}),
+      ...(p.kind === 'choice' ? { options: p.options.map(o => ({ id: o.id, label: o.label })) } : {})
+    }));
+  }
+
   /** Поиск по каталогу смены, в том числе по бытовым словам */
   searchFaults(q: string, limit: number) {
     this.enter();
@@ -395,7 +431,7 @@ export class ShiftEngine {
    * Вызов для внешней системы: неисправность из каталога, своими словами или новая (глава ATA и категория).
    * Описание определяется, только если подсказка однозначна: иначе система переспрашивает, а не гадает с допуском.
    */
-  buildExternalCall(i: { id: string; stand: Stand; faultId?: string; text?: string; ata?: string; category?: string; tailNumber?: string; aircraftType?: string; needPart?: boolean; partName?: string }): { task: OtoTask } | { error: string; suggestions?: { id: string; name: string; ata: string; category: string }[] } {
+  buildExternalCall(i: { id: string; stand: Stand; faultId?: string; text?: string; ata?: string; category?: string; tailNumber?: string; aircraftType?: string; needPart?: boolean; partName?: string; createdAtSimSec?: number }): { task: OtoTask } | { error: string; suggestions?: { id: string; name: string; ata: string; category: string }[] } {
     this.enter();
     return this.withCatalog(() => this.draftExternalCall(i));
   }
@@ -408,7 +444,7 @@ export class ShiftEngine {
 
   private draftExternalCall(i: Parameters<ShiftEngine['buildExternalCall']>[0]): ReturnType<ShiftEngine['buildExternalCall']> {
     const base = { id: i.id, stand: i.stand, aircraftType: i.aircraftType, tailNumber: i.tailNumber, needPart: i.needPart ?? null, partName: i.partName, catalog: this.faultCatalog, regulation: this.regulation };
-    const finish = (t: OtoTask | null) => (t ? { task: { ...t, createdAtSimSec: this.simClockSec } } : { error: 'fault_unresolved' });
+    const finish = (t: OtoTask | null) => (t ? { task: { ...t, createdAtSimSec: i.createdAtSimSec ?? this.simClockSec } } : { error: 'fault_unresolved' });
     if (i.faultId) {
       if (!getFaultById(i.faultId, this.faultCatalog)) return { error: 'unknown_fault' };
       return finish(buildCallTask({ ...base, faultId: i.faultId }));
@@ -423,18 +459,21 @@ export class ShiftEngine {
     return { error: 'fault_unresolved', suggestions };
   }
 
-  /** Склады, шаттлы и детали открытых заявок; q — остаток по названию детали */
+  /** Склады, шаттлы и детали: вся номенклатура каталога с остатками; q — отбор по названию */
   partsOverview(q: string) {
     const stock = this.partsStock;
+    const match = (n: string) => !q || n.toLowerCase().includes(q.toLowerCase());
     const names = new Set<string>();
-    if (q) for (const f of faultsOf(this.faultCatalog)) if (f.part?.name?.toLowerCase().includes(q.toLowerCase())) names.add(f.part.name);
-    for (const s of Object.values(stock.overrides)) for (const n of Object.keys(s)) if (!q || n.toLowerCase().includes(q.toLowerCase())) names.add(n);
-    for (const t of this.tasks) if (t.part && (!q || t.part.name.toLowerCase().includes(q.toLowerCase()))) names.add(t.part.name);
+    if (!this.isCustomMode) {
+      for (const f of faultsOf(this.faultCatalog)) if (f.part?.name && match(f.part.name)) names.add(f.part.name);
+      for (const s of Object.values(stock.overrides)) for (const n of Object.keys(s)) if (match(n)) names.add(n);
+      for (const t of this.tasks) if (t.part && match(t.part.name)) names.add(t.part.name);
+    }
     return {
       stores: this.isCustomMode ? [] : SVO_PARTS_STORES.map(s => ({ id: s.id, label: s.label })),
       stock: [...names].sort().map(name => ({ partName: name, qty: Object.fromEntries(SVO_PARTS_STORES.map(s => [s.id, stockQty(stock, s.id, name)])) })),
-      shuttles: this.couriers.map(c => ({ id: c.id, status: c.status, phase: courierPhase(c), homeStoreId: c.storeId, callId: c.taskId ?? null, cargo: c.cargo ?? null, x: Math.round(c.x * 1000) / 1000, y: Math.round(c.y * 1000) / 1000 })),
-      waiting: this.tasks.filter(t => t.partPlan && !t.partPlan.delivered).map(t => ({ callId: t.id, standLabel: t.standLabel, partName: t.partPlan!.partName, mode: t.partPlan!.mode, etaMin: t.partPlan!.partEtaMin }))
+      shuttles: this.couriers.map(c => ({ id: c.id, status: c.status, phase: courierPhase(c), homeStoreId: c.storeId, callId: c.taskId ?? null, cargo: c.cargo ?? null })),
+      waiting: this.tasks.filter(t => t.partPlan && !t.partPlan.delivered).map(t => ({ callId: t.id, externalRef: t.externalRef ?? null, standLabel: t.standLabel, partName: t.partPlan!.partName, mode: t.partPlan!.mode, etaMin: t.partPlan!.partEtaMin }))
     };
   }
 
@@ -1563,7 +1602,8 @@ export class ShiftEngine {
       createdAt: newTask.createdAt || new Date(this.now()).toLocaleTimeString('ru-RU', { hour12: false }),
       createdAtSimSec: newTask.createdAtSimSec ?? this.simClockSec,
       dayPart: newTask.dayPart ?? this.dayPart,
-      elapsedQueueSec: 0,
+      // Сообщение экипажа могло поступить раньше: норматив идёт от него
+      elapsedQueueSec: newTask.createdAtSimSec != null ? Math.max(0, this.simClockSec - newTask.createdAtSimSec) : 0,
       arrivedCount: 0
     };
     const { pinnedWorkerId: pinned, ...stored } = queued;

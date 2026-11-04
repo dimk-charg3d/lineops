@@ -7,17 +7,19 @@ import { KeyRound, Radio, Webhook } from 'lucide-react';
 import { apiFetch, type Session } from '../services/serverLink';
 import { Inset, Panel } from './ui';
 
-interface ApiKey { id: string; name: string; scopes: string[]; lastUsedAt?: number }
+interface ApiKey { id: string; name: string; scopes: string[]; lastUsedAt?: string; expiresAt?: string }
 interface Hook { id: string; url: string; events: string[]; disabled?: boolean; lastStatus?: number; lastError?: string | null }
-interface FeedEvent { id: number; type: string; at: string; data: { standLabel?: string; callId?: string; part?: string } }
+interface FeedEvent { id: number; type: string; at: string; data: { stand?: string; callId?: string; part?: string } }
 
 const SCOPE_LABEL: Record<string, string> = {
-  'calls:write': 'вызовы', 'requests:write': 'заявки', 'workers:write': 'сотрудники и GPS', 'parts:write': 'склад ЗИП', webhooks: 'вебхуки', override: 'решения начальника (AOG, ручное назначение)'
+  'calls:write': 'вызовы', 'requests:write': 'заявки', 'workers:write': 'сотрудники и GPS', 'parts:write': 'склад ЗИП',
+  'crew:write': 'ответы инженеров', 'catalog:write': 'каталог неисправностей', 'shift:write': 'регламент и парк', 'audit:read': 'журнал и архив', webhooks: 'вебхуки', override: 'решения начальника (AOG, ручное назначение)'
 };
 const EVENT_LABEL: Record<string, string> = {
   'call.created': 'Вызов создан', 'call.assigned': 'Назначена бригада', 'call.crew_arrived': 'Бригада у борта', 'call.work_started': 'Работы начаты', 'call.completed': 'Вызов закрыт',
   'call.cancelled': 'Вызов отменён', 'call.priority_changed': 'Сменился приоритет', 'sla.risk': 'Риск норматива', 'sla.breached': 'Норматив нарушен', 'part.planned': 'План доставки детали',
-  'part.delivered': 'Деталь у борта', 'request.created': 'Заявка извне'
+  'part.delivered': 'Деталь у борта', 'request.created': 'Заявка извне', 'request.accepted': 'Заявка принята', 'request.rejected': 'Заявка отклонена',
+  'call.crew_accepted': 'Инженер принял вызов', 'call.crew_declined': 'Инженер отказался'
 };
 
 export const IntegrationsTab: React.FC<{ session: Session }> = ({ session }) => {
@@ -42,9 +44,9 @@ export const IntegrationsTab: React.FC<{ session: Session }> = ({ session }) => 
   const reload = useCallback(async () => {
     try {
       const [k, h, e] = await Promise.all([call('keys'), call('webhooks'), call('events?limit=500')]);
-      setKeys(k.keys);
-      setHooks(h.webhooks);
-      setEvents(e.events.slice(-12).reverse());
+      setKeys(k.items);
+      setHooks(h.items);
+      setEvents(e.items.slice(-12).reverse());
       setError(null);
     } catch (e) { setError((e as Error).message); }
   }, [call]);
@@ -86,7 +88,7 @@ export const IntegrationsTab: React.FC<{ session: Session }> = ({ session }) => 
           </div>
           <button className="ui-btn ui-btn-sm" disabled={name.trim().length < 2}>Выпустить ключ</button>
         </form>
-        {keys.length === 0 && <div className="text-[12.5px]" style={{ color: 'var(--text-3)' }}>Ключей нет. Чтение смены доступно любому ключу.</div>}
+        {keys.length === 0 && <div className="text-[12.5px]" style={{ color: 'var(--text-3)' }}>Ключей нет. Ключ принадлежит аэропорту и продолжает работать в следующих сменах. Чтение доступно любому ключу.</div>}
         <div className="space-y-1.5">
           {keys.map(k => (
             <div key={k.id} className="flex items-center gap-2 text-[12.5px]">
@@ -94,6 +96,7 @@ export const IntegrationsTab: React.FC<{ session: Session }> = ({ session }) => 
               <span className="truncate flex-1" style={{ color: 'var(--text-3)' }} title={k.scopes.join(', ')}>
                 {k.lastUsedAt ? `обращался ${new Date(k.lastUsedAt).toLocaleTimeString('ru-RU')}` : 'ещё не обращался'}
               </span>
+              <button className="ui-btn ui-btn-sm" onClick={() => act(async () => { const r = await call(`keys/${k.id}/rotate`, 'POST'); setSecret({ label: `Новый ключ «${k.name}», старый больше не действует`, value: r.key }); })}>Заменить</button>
               <button className="ui-btn ui-btn-sm" onClick={() => act(() => call(`keys/${k.id}`, 'DELETE'))}>Отозвать</button>
             </div>
           ))}
@@ -112,7 +115,7 @@ export const IntegrationsTab: React.FC<{ session: Session }> = ({ session }) => 
           <input className="ui-input flex-1 min-w-0" placeholder="https://адрес-системы/hook" value={url} onChange={e => setUrl(e.target.value)} />
           <button className="ui-btn ui-btn-sm shrink-0" disabled={!url.trim()}>Добавить</button>
         </form>
-        {hooks.length === 0 && <div className="text-[12.5px]" style={{ color: 'var(--text-3)' }}>Адресов нет. Внешняя система может и сама читать ленту событий.</div>}
+        {hooks.length === 0 && <div className="text-[12.5px]" style={{ color: 'var(--text-3)' }}>Адресов нет. Если сеть не пропускает входящие запросы, система может сама читать ленту событий.</div>}
         <div className="space-y-1.5">
           {hooks.map(h => (
             <div key={h.id} className="flex items-center gap-2 text-[12.5px]">
@@ -133,7 +136,7 @@ export const IntegrationsTab: React.FC<{ session: Session }> = ({ session }) => 
               <div key={e.id} className="flex items-center gap-3 text-[12.5px]">
                 <span className="num shrink-0" style={{ color: 'var(--text-3)' }}>{new Date(e.at).toLocaleTimeString('ru-RU')}</span>
                 <span className="shrink-0">{EVENT_LABEL[e.type] ?? e.type}</span>
-                <span className="truncate" style={{ color: 'var(--text-3)' }}>{[e.data.standLabel, e.data.part].filter(Boolean).join(' · ')}</span>
+                <span className="truncate" style={{ color: 'var(--text-3)' }}>{[e.data.stand, e.data.part].filter(Boolean).join(' · ')}</span>
               </div>
             ))}
           </div>

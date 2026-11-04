@@ -101,7 +101,7 @@ const historySigOf = state => {
 const DESK_COMMANDS = new Set([
   'CREATE_CALL', 'CANCEL_CALL', 'PROMOTE_AOG', 'SET_PRIORITY', 'RESPOND', 'WITHDRAW', 'UPDATE_WORKER', 'MOVE_WORKER', 'ADD_WORKER', 'REMOVE_WORKER',
   'RUN_SCENARIO', 'SET_WEATHER', 'SET_SPEED', 'SET_PAUSED', 'SET_MANUAL_ACK', 'SET_AIRFIELD', 'CONFIGURE_SHIFT', 'SET_REGULATION',
-  'PLACE_PHANTOM', 'REMOVE_PHANTOM', 'REJECT_REQUEST', 'ADD_FAULT_TYPE', 'SET_PARTS_STOCK'
+  'PLACE_PHANTOM', 'REMOVE_PHANTOM', 'REJECT_REQUEST', 'ADD_FAULT_TYPE', 'SET_PARTS_STOCK', 'FINISH_WORK'
 ]);
 /** Переопределение решения системы — только начальник смены (как core/roles) */
 const LEAD_ONLY = new Set(['MANUAL_ASSIGN', 'UNASSIGN', 'SET_FAULT_CATALOG', 'ADD_FAULT', 'REMOVE_FAULT', 'RESET_FAULT_CATALOG', 'SET_TASK_REQUIRED_CREW', 'SET_VEHICLE_PARK']);
@@ -122,6 +122,8 @@ const cleanText = (v, max) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f
  */
 export const COMMAND_ERROR_TEXT = {
   bad_command: 'Команда не распознана сервером',
+  not_in_work: 'Вызов сейчас не в работе: закрыть можно только начатые работы',
+  stale_fix: 'Точка устарела: старше 5 минут',
   bad_position: 'Точка: нужны workerId и координаты x, y или lat, lon',
   unknown_worker: 'Такого сотрудника нет в смене',
   no_georeference: 'У этого полигона нет привязки к широте и долготе: передайте x, y',
@@ -157,7 +159,7 @@ const PRIORITIES = new Set(['AOG', 'URGENT', 'ROUTINE']);
 const WEATHER = new Set(['CLEAR', 'RAIN', 'BLIZZARD', 'ICE', 'FOG']);
 const CATEGORIES = new Set(['B1', 'B2', 'A']);
 const MEL_CATEGORIES = new Set(['A', 'B', 'C', 'D']);
-const VEHICLE_KINDS = new Set(['FUEL_TRUCK', 'OIL_TRUCK', 'LIFT', 'AVIONICS_TEST_SET', 'BORESCOPE_CART', 'GPU', 'NITROGEN_CART', 'HYDRAULIC_CART', 'OXYGEN_CART', 'WHEEL_CHANGE_TRUCK', 'AIR_START_UNIT']);
+export const VEHICLE_KINDS = new Set(['FUEL_TRUCK', 'OIL_TRUCK', 'LIFT', 'AVIONICS_TEST_SET', 'BORESCOPE_CART', 'GPU', 'NITROGEN_CART', 'HYDRAULIC_CART', 'OXYGEN_CART', 'WHEEL_CHANGE_TRUCK', 'AIR_START_UNIT']);
 const FAULT_PATCH_KEYS = new Set(['name', 'ata', 'category', 'priority', 'mel', 'requiredCrew', 'requiredVehicle', 'workSec', 'part', 'action', 'keywords', 'specialization', 'hidden']);
 /** Поля сотрудника, которые диспетчерская вправе менять (карточка и перестановка дежурных). Остальное — номер, счётчики, вызов — нет */
 const PERSON_NAME = v => typeof v === 'string' && /^[A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё' -]{0,39}$/.test(v.trim());
@@ -167,6 +169,7 @@ const OPTIONAL_TEXT = max => v => v === undefined || (typeof v === 'string' && v
 const NAME_TEXT = max => v => typeof v === 'string' && new RegExp(`^[A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё .'-]{0,${max - 1}}$`).test(v.trim());
 const PHONE = v => v === undefined || v === '' || (typeof v === 'string' && /^\+?[\d\s()-]{6,20}$/.test(v.trim()));
 const WORKER_EDITABLE = {
+  employeeNumber: v => typeof v === 'string' && /^[\w./-]{1,30}$/.test(v),
   name: NAME_TEXT(60),
   fullName: v => v === undefined || NAME_TEXT(120)(v),
   position: OPTIONAL_TEXT(60),
@@ -180,6 +183,8 @@ const WORKER_EDITABLE = {
   y: Number.isFinite,
   isPatrolPreference: v => typeof v === 'boolean',
   offShift: v => typeof v === 'boolean',
+  // На вызовы отвечает внешнее устройство через API: ядро не отвечает за сотрудника само
+  externalAck: v => typeof v === 'boolean',
   // Своя скорость пешком: 0 — как в регламенте
   walkKmH: v => v === 0 || (Number.isFinite(v) && v >= 2 && v <= 8),
   // Пустой список значит «ограничений нет»: так снять проверку допусков нельзя
@@ -398,13 +403,18 @@ export class ShiftHost {
   }
 
   /**
-   * Точка из внешнего трекера: {workerId, x, y} в единицах карты или {workerId, lat, lon}.
+   * Точка из внешнего трекера: {workerId, lat, lon} или {workerId, x, y} в единицах карты, at — время измерения.
    * Сигнал пропал — ядро само переводит сотрудника на расчётное движение по маршруту.
    * @returns {string|null} код ошибки
    */
   positionFix(p) {
     if (!p || typeof p.workerId !== 'string') return 'bad_position';
     if (!this.engine.getState().workers.some(w => w.id === p.workerId)) return 'unknown_worker';
+    if (p.at !== undefined) {
+      const at = Date.parse(p.at);
+      if (!Number.isFinite(at)) return 'bad_position';
+      if (this.now() - at > 5 * 60_000) return 'stale_fix';
+    }
     const accuracyM = Number.isFinite(p.accuracyM) && p.accuracyM >= 0 ? p.accuracyM : 10;
     const point = Number.isFinite(p.lat) && Number.isFinite(p.lon) ? this.engine.geoToMap(p.lat, p.lon) : p;
     if (!point) return 'no_georeference';
@@ -659,6 +669,12 @@ export class ShiftHost {
         if (t.tailNumber !== undefined && (typeof t.tailNumber !== 'string' || !/^[A-Za-zА-Яа-я0-9-]{2,12}$/.test(t.tailNumber))) return 'bad_task';
         return null;
       }
+      case 'FINISH_WORK': {
+        if (typeof cmd.taskId !== 'string') return 'bad_command';
+        const t = state.tasks.find(x => x.id === cmd.taskId);
+        if (!t) return 'unknown_task';
+        return t.status === 'WORKING' ? null : 'not_in_work';
+      }
       case 'SET_PARTS_STOCK':
         if (!Array.isArray(cmd.items) || cmd.items.length === 0 || cmd.items.length > 500) return 'bad_command';
         return cmd.items.every(i => i && typeof i.storeId === 'string' && i.storeId.length <= 40 && typeof i.partName === 'string' && i.partName.trim().length > 0 && i.partName.length <= 200 && Number.isInteger(i.qty) && i.qty >= 0 && i.qty <= 100000) ? null : 'bad_command';
@@ -813,8 +829,12 @@ export class ShiftHost {
       && CATEGORIES.has(r.categoryCode) && Number.isInteger(r.count) && r.count >= 1 && r.count <= 20);
   }
 
+  /** Кто отвечает на вызовы сам: телефон инженера, пульт или внешнее устройство через API */
+  refreshManualAck() { this.#syncManualAck(); }
+
   #syncManualAck() {
-    const ids = [...new Set([...this.deskManualAck, ...this.engineerIds()])];
+    const external = this.engine.getState().workers.filter(w => w.externalAck).map(w => w.id);
+    const ids = [...new Set([...this.deskManualAck, ...this.engineerIds(), ...external])];
     this.engine.dispatch({ type: 'SET_MANUAL_ACK', workerIds: ids });
   }
 

@@ -16,15 +16,17 @@ export class EventFeed {
     this.now = now;
     this.onEvent = onEvent;
     this.seq = now() * 1000;
+    this.startSeq = this.seq;
     this.events = [];
     this.calls = null;
-    this.requests = new Set();
+    this.requests = new Map();
+    this.responses = new Map();
     this.riskAt = -Infinity;
     this.riskState = new Map();
   }
 
-  #emit(type, data, simSec) {
-    const e = { id: ++this.seq, type, at: new Date(this.now()).toISOString(), simSec, data };
+  #emit(type, data) {
+    const e = { id: ++this.seq, type, at: new Date(this.now()).toISOString(), data };
     this.events.push(e);
     if (this.events.length > KEEP) this.events.splice(0, this.events.length - KEEP);
     this.onEvent?.(e);
@@ -32,34 +34,46 @@ export class EventFeed {
 
   /** Сравнить с прошлым состоянием. Первый вызов только запоминает: прошлое не рассылается как новости */
   observe(state, risksOf) {
-    const sim = state.simClockSec;
     const first = this.calls === null;
     const prev = this.calls ?? new Map();
     const next = new Map();
 
     for (const t of state.tasks) {
       const plan = t.partPlan;
-      const seen = { status: t.status, priority: t.priority, crew: t.crew.map(m => m.workerId).join(), arrived: t.arrivedCount >= t.crew.length && t.crew.length > 0, partMode: plan?.mode, delivered: !!plan?.delivered };
+      const seen = { externalRef: t.externalRef, standLabel: t.standLabel, status: t.status, priority: t.priority, crew: t.crew.map(m => m.workerId).join(), arrived: t.arrivedCount >= t.crew.length && t.crew.length > 0, partMode: plan?.mode, delivered: !!plan?.delivered };
       next.set(t.id, seen);
       if (first) continue;
       const p = prev.get(t.id);
-      const ref = { callId: t.id, externalRef: t.externalRef, standId: t.standId, standLabel: t.standLabel, priority: t.priority };
-      if (!p) this.#emit('call.created', { ...ref, defect: t.defectLabel ?? t.categoryLabel, status: t.status }, sim);
-      if (seen.crew && seen.crew !== p?.crew) this.#emit('call.assigned', { ...ref, crew: t.crew.map(m => ({ workerId: m.workerId, name: m.workerName, etaMin: m.etaMinutes })), etaMin: t.maxEtaMinutes }, sim);
-      if (seen.arrived && !p?.arrived) this.#emit('call.crew_arrived', ref, sim);
-      if (t.status === 'WORKING' && p?.status !== 'WORKING') this.#emit('call.work_started', ref, sim);
-      if (t.status === 'COMPLETED' && p?.status !== 'COMPLETED') this.#emit('call.completed', ref, sim);
-      if (p && p.priority !== t.priority) this.#emit('call.priority_changed', { ...ref, from: p.priority, to: t.priority }, sim);
-      if (plan && plan.mode !== p?.partMode) this.#emit('part.planned', { ...ref, part: plan.partName, mode: plan.mode, storeId: plan.storeId, etaMin: plan.partEtaMin, explanation: plan.explanation }, sim);
-      if (plan?.delivered && !p?.delivered && plan.mode !== 'NONE') this.#emit('part.delivered', { ...ref, part: plan.partName }, sim);
+      const ref = { callId: t.id, externalRef: t.externalRef, stand: shortStand(t.standLabel), standId: t.standId, tail: t.tailNumber, flight: t.flight, priority: t.priority };
+      if (!p) this.#emit('call.created', { ...ref, fault: t.defectLabel ?? t.categoryLabel });
+      if (seen.crew && seen.crew !== p?.crew) this.#emit('call.assigned', { ...ref, crew: t.crew.map(m => ({ workerId: m.workerId, name: m.workerName, etaMin: m.etaMinutes })), etaMin: t.maxEtaMinutes });
+      if (seen.arrived && !p?.arrived) this.#emit('call.crew_arrived', ref);
+      if (t.status === 'WORKING' && p?.status !== 'WORKING') this.#emit('call.work_started', ref);
+      if (t.status === 'COMPLETED' && p?.status !== 'COMPLETED') this.#emit('call.completed', ref);
+      if (p && p.priority !== t.priority) this.#emit('call.priority_changed', { ...ref, from: p.priority, to: t.priority });
+      if (plan && plan.mode !== p?.partMode) this.#emit('part.planned', { ...ref, part: plan.partName, delivery: plan.mode, store: plan.storeLabel, etaMin: plan.partEtaMin, explanation: plan.explanation });
+      if (plan?.delivered && !p?.delivered && plan.mode !== 'NONE') this.#emit('part.delivered', { ...ref, part: plan.partName });
     }
-    if (!first) for (const [id, p] of prev) if (!next.has(id) && p.status !== 'COMPLETED') this.#emit('call.cancelled', { callId: id }, sim);
+    if (!first) for (const [id, p] of prev) if (!next.has(id) && p.status !== 'COMPLETED') this.#emit('call.cancelled', { callId: id, externalRef: p.externalRef, stand: shortStand(p.standLabel) });
     this.calls = next;
 
+    const responses = new Map();
+    for (const n of state.notifications ?? []) {
+      responses.set(n.id, n.status);
+      if (first || this.responses.get(n.id) === n.status) continue;
+      const type = n.status === 'ACCEPTED' ? 'call.crew_accepted' : n.status === 'DECLINED' ? 'call.crew_declined' : null;
+      if (type) this.#emit(type, { callId: n.taskId, stand: shortStand(n.standLabel), workerId: n.workerId, name: n.workerName });
+    }
+    this.responses = responses;
+
     for (const r of state.requests ?? []) {
-      if (this.requests.has(r.id)) continue;
-      this.requests.add(r.id);
-      if (!first) this.#emit('request.created', { requestId: r.id, source: r.source, standId: r.standId, text: r.text }, sim);
+      const was = this.requests.get(r.id);
+      this.requests.set(r.id, r.status);
+      if (first || was === r.status) continue;
+      const ref = { requestId: r.id, stand: shortStand(r.standLabel), standId: r.standId };
+      if (was === undefined) this.#emit('request.created', { ...ref, source: r.source, text: r.text });
+      if (r.status === 'ACCEPTED') this.#emit('request.accepted', { ...ref, callId: r.taskId });
+      if (r.status === 'REJECTED') this.#emit('request.rejected', { ...ref, reason: r.rejectReason });
     }
 
     if (risksOf && this.now() - this.riskAt >= RISK_EVERY_MS) {
@@ -70,7 +84,7 @@ export class EventFeed {
         if (!level) continue;
         active.set(r.taskId, level);
         if (!first && this.riskState.get(r.taskId) !== level) {
-          this.#emit(level, { callId: r.taskId, standId: r.standId, standLabel: r.standLabel, priority: r.priority, slaLeftMin: round1(r.slaLeftMin), etaLeftMin: r.etaLeftMin == null ? null : round1(r.etaLeftMin), lateMin: round1(r.lateMin) }, sim);
+          this.#emit(level, { callId: r.taskId, stand: shortStand(r.standLabel), standId: r.standId, priority: r.priority, leftMin: round1(r.slaLeftMin), etaLeftMin: r.etaLeftMin == null ? null : round1(r.etaLeftMin), lateMin: round1(r.lateMin) });
         }
       }
       this.riskState = active;
@@ -82,6 +96,12 @@ export class EventFeed {
     const from = this.events.findIndex(e => e.id > after);
     return from < 0 ? [] : this.events.slice(from, from + limit);
   }
+
+  /** Клиент отстал больше, чем хранит лента, или сервер перезапускался: часть событий потеряна, нужно сверить состояние */
+  lost(after) {
+    return after > 0 && (this.events.length === 0 ? after < this.startSeq : after < this.events[0].id - 1) && after !== this.seq;
+  }
 }
 
+const shortStand = label => String(label ?? '').replace(/^Стоянка\s*/i, '');
 const round1 = v => Math.round(v * 10) / 10;
