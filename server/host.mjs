@@ -197,6 +197,14 @@ const WORKER_EDITABLE = {
 };
 /** Схема своего полигона: разумный предел, чтобы не завалить расчёт маршрутов */
 const AIRFIELD_MAX_ELEMENTS = 3000;
+/** Сбой такта пишется в журнал и показывается диспетчеру не чаще раза в минуту на каждую часть такта */
+const TICK_ERROR_REPORT_MS = 60_000;
+const TICK_ERROR_TEXT = {
+  engine: 'Сбой расчёта смены: данные на экране могут быть неточными',
+  feed: 'Сбой ленты событий API: смена идёт, внешние системы могут не получить события',
+  publish: 'Сбой обновления экрана: данные могут отставать',
+  snapshot: 'Сбой сохранения смены: последние изменения могут не сохраниться при перезапуске'
+};
 
 export class ShiftHost {
   /**
@@ -285,57 +293,58 @@ export class ShiftHost {
     this.saveSnapshot();
   }
 
+  /** Сбой части такта: одна запись в минуту на каждую часть, иначе постоянный сбой забьёт журнал */
   #reportTickError(scope, err, now) {
-    this.tickErrors = (this.tickErrors ?? 0) + 1;
-    try { this.metrics.inc('lineops_tick_errors_total', 'Ошибки в такте смены'); } catch { /* метрики */ }
-    if (now - (this.lastTickErrorAt ?? 0) >= 60_000) {
-      this.lastTickErrorAt = now;
-      const count = this.tickErrors;
-      this.tickErrors = 0;
-      this.log.error('shift_tick_failed', { scope, err, count });
-      try {
-        this.store.addEvent(now, 'system', 'tick_failed', {
-          scope,
-          error: String(err?.message ?? err),
-          count,
-        });
-      } catch { /* если база недоступна */ }
-      try {
-        this.#toDesks({
-          t: 'toast',
-          message: scope === 'engine'
-            ? 'Предупреждение: сбой моделирования смены'
-            : 'Предупреждение: сбой фоновой интеграции ленты событий',
-          durationMs: 5000,
-        });
-      } catch { /* отправка */ }
-    }
+    try { this.metrics.inc('lineops_tick_errors_total', 'Ошибки в такте смены', { scope }); } catch { /* метрики */ }
+    this.tickFaults ??= new Map();
+    const fault = this.tickFaults.get(scope) ?? { at: -Infinity, count: 0 };
+    this.tickFaults.set(scope, fault);
+    fault.count++;
+    if (now - fault.at < TICK_ERROR_REPORT_MS) return;
+    const count = fault.count;
+    fault.at = now;
+    fault.count = 0;
+    this.log.error('shift_tick_failed', { scope, err, count });
+    try { this.store.addEvent(now, 'system', 'tick_failed', { scope, error: String(err?.message ?? err), count }); } catch { /* база недоступна */ }
+    try { this.#toDesks({ t: 'toast', message: TICK_ERROR_TEXT[scope], durationMs: 8000 }); } catch { /* клиенты недоступны */ }
   }
 
-  /** Ход времени, публикация состояния и периодический снимок */
+  /** Ход времени, публикация состояния и периодический снимок. Сбой одной части не роняет сервер и соседние смены */
   tick() {
     const now = this.now();
     const dt = (now - this.lastTick) / 1000;
     this.lastTick = now;
 
+    let engineOk = true;
     try {
       this.engine.advance(dt);
     } catch (err) {
+      engineOk = false;
       this.#reportTickError('engine', err, now);
     }
 
-    try {
-      this.feed.observe(this.engine.getState(), () => this.engine.slaRisks(), () => this.engine.shiftAnomalies());
-    } catch (err) {
-      this.#reportTickError('feed', err, now);
+    // После сбоя движка состояние могло остаться недосчитанным: лента его не читает, снимок не вытесняет прежние, исправные
+    if (engineOk) {
+      try {
+        this.feed.observe(this.engine.getState(), () => this.engine.slaRisks(), () => this.engine.shiftAnomalies());
+      } catch (err) {
+        this.#reportTickError('feed', err, now);
+      }
     }
 
     try {
       // Отстающий клиент пропустил снимок: он получит свежий, как только догонит, даже если смена стоит на паузе
       if (now - this.lastPublish >= this.publishMs && (this.engine.version !== this.publishedVersion || this.skippedPublish)) this.publish();
-      if (now - this.lastSnapshot >= this.snapshotMs) this.saveSnapshot();
     } catch (err) {
       this.#reportTickError('publish', err, now);
+    }
+
+    if (engineOk && now - this.lastSnapshot >= this.snapshotMs) {
+      try {
+        this.saveSnapshot();
+      } catch (err) {
+        this.#reportTickError('snapshot', err, now);
+      }
     }
   }
 
