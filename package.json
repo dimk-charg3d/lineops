@@ -21,6 +21,7 @@
     "screens": "node scripts/docs/readme-screens.mjs",
     "test:go": "cd engine-go && go vet ./... && go test -race -count=1 ./...",
     "docs:openapi": "node server/tools/write-openapi.mjs",
+    "demo:integration": "node scripts/integration/demo.mjs",
     "airports:fetch": "vite build --config vite.airports.config.ts && node scripts/airports/build/fetch.mjs"
   },
   "dependencies": {
