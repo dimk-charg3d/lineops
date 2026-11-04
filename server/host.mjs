@@ -1,3 +1,4 @@
+import { EventFeed } from './integration/feed.mjs';
 import { ShiftScheduler } from './scheduler.mjs';
 import { silentLogger } from './log.mjs';
 import { noopMetrics } from './metrics.mjs';
@@ -121,6 +122,10 @@ const cleanText = (v, max) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f
  */
 export const COMMAND_ERROR_TEXT = {
   bad_command: 'Команда не распознана сервером',
+  bad_position: 'Точка: нужны workerId и координаты x, y или lat, lon',
+  unknown_worker: 'Такого сотрудника нет в смене',
+  no_georeference: 'У этого полигона нет привязки к широте и долготе: передайте x, y',
+  outside_map: 'Точка вне карты аэродрома',
   forbidden: 'Недостаточно прав для этого действия',
   not_accepted: 'Сначала примите вызов: объявить AOG может только принявший его инженер',
   unknown_command: 'Сервер не знает такой команды',
@@ -204,7 +209,7 @@ export class ShiftHost {
   /** Итоги действий с номером (cid): повтор после обрыва связи получает тот же ответ */
   handledCids = new Map();
 
-  constructor({ store, createEngine, restoreEngine, now = Date.now, publishMs = 150, snapshotMs = 10_000, log = silentLogger, metrics = noopMetrics }) {
+  constructor({ store, createEngine, restoreEngine, now = Date.now, publishMs = 150, snapshotMs = 10_000, log = silentLogger, onEvent, metrics = noopMetrics }) {
     this.store = store;
     this.log = log;
     this.metrics = metrics;
@@ -220,6 +225,8 @@ export class ShiftHost {
     this.airfieldRev = 0;
     this.timers = [];
     this.scheduler = new ShiftScheduler({ host: this, now: this.now });
+    /** Лента событий для внешних систем (/api/v1/events и вебхуки) */
+    this.feed = new EventFeed({ now: this.now, onEvent });
     this.lastTick = now();
     this.lastPublish = 0;
     this.lastSnapshot = now();
@@ -278,6 +285,7 @@ export class ShiftHost {
     const now = this.now();
     this.engine.advance((now - this.lastTick) / 1000);
     this.lastTick = now;
+    this.feed.observe(this.engine.getState(), () => this.engine.slaRisks());
     // Отстающий клиент пропустил снимок: он получит свежий, как только догонит, даже если смена стоит на паузе
     if (now - this.lastPublish >= this.publishMs && (this.engine.version !== this.publishedVersion || this.skippedPublish)) this.publish();
     if (now - this.lastSnapshot >= this.snapshotMs) this.saveSnapshot();
@@ -387,6 +395,22 @@ export class ShiftHost {
       id: r.id, status: r.status, ...(r.rejectReason ? { rejectReason: r.rejectReason } : {}),
       ...(task ? { call: { status: task.status, engineerAssigned: task.crew.length > 0 } } : {})
     };
+  }
+
+  /**
+   * Точка из внешнего трекера: {workerId, x, y} в единицах карты или {workerId, lat, lon}.
+   * Сигнал пропал — ядро само переводит сотрудника на расчётное движение по маршруту.
+   * @returns {string|null} код ошибки
+   */
+  positionFix(p) {
+    if (!p || typeof p.workerId !== 'string') return 'bad_position';
+    if (!this.engine.getState().workers.some(w => w.id === p.workerId)) return 'unknown_worker';
+    const accuracyM = Number.isFinite(p.accuracyM) && p.accuracyM >= 0 ? p.accuracyM : 10;
+    const point = Number.isFinite(p.lat) && Number.isFinite(p.lon) ? this.engine.geoToMap(p.lat, p.lon) : p;
+    if (!point) return 'no_georeference';
+    if (![point.x, point.y].every(Number.isFinite) || point.x < 0 || point.x > 100 || point.y < 0 || point.y > 100) return 'outside_map';
+    this.engine.dispatch({ type: 'GPS_FIX', workerId: p.workerId, x: point.x, y: point.y, accuracyM });
+    return null;
   }
 
   workerList() {

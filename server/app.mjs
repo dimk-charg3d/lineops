@@ -24,6 +24,7 @@
  * без пароля.
  */
 import http from 'node:http';
+import { createIntegration } from './integration/api.mjs';
 import { randomBytes } from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { hashPassword, safeEqual, signToken, verifyPassword, verifyToken } from './auth.mjs';
@@ -105,6 +106,27 @@ const HEARTBEAT_MS = 15_000;
 /** Текст к коду ошибки: код — для программ, текст — для человека */
 export const ERROR_TEXT = {
   not_found: 'Такого адреса в API нет',
+  insufficient_scope: 'У ключа нет права на это действие',
+  bad_idempotency_key: 'Idempotency-Key: 6–80 символов [A-Za-z0-9_.:-]',
+  unknown_stand: 'Такой стоянки нет в этой смене',
+  unknown_task: 'Такого вызова нет',
+  unknown_request: 'Такой заявки нет',
+  unknown_webhook: 'Такого вебхука нет',
+  unknown_key: 'Такого ключа нет',
+  aog_by_engineer: 'AOG объявляет инженер после осмотра борта: через API это доступно только ключу с правом override',
+  fault_required: 'Укажите faultId из каталога или описание неисправности text',
+  fault_unresolved: 'По описанию неисправность не определена: выберите позицию из suggestions или передайте ata и category',
+  unknown_fault: 'Такой позиции нет в каталоге',
+  bad_assignment: 'Нужны workerId и причина не короче 3 символов',
+  bad_positions: 'positions: непустой список до 500 точек',
+  bad_key_name: 'Имя ключа: не короче 2 символов',
+  bad_scope: 'Неизвестное право доступа',
+  too_many_keys: 'В смене уже максимум ключей',
+  too_many_webhooks: 'В смене уже максимум вебхуков',
+  bad_webhook_url: 'Адрес вебхука: http или https без логина и пароля',
+  bad_webhook_events: 'Неизвестный тип события',
+  webhook_private_address: 'Адрес вебхука ведёт во внутреннюю сеть',
+  webhook_unresolved: 'Имя адреса вебхука не найдено',
   method_not_allowed: 'Этот адрес не принимает такой метод',
   unauthorized: 'Нужен вход: токен отсутствует, просрочен или не той роли',
   login_required: 'Стенд закрыт: войдите под учётной записью',
@@ -144,13 +166,13 @@ function normalizePath(pathname) {
   return m ? `/${m[1]}` : pathname;
 }
 
-function readJson(req) {
+function readJson(req, max = MAX_BODY) {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
     req.on('data', c => {
       size += c.length;
-      if (size > MAX_BODY) { reject(new HttpError(400, 'too_large')); req.destroy(); return; }
+      if (size > max) { reject(new HttpError(400, 'too_large')); req.destroy(); return; }
       chunks.push(c);
     });
     req.on('end', () => {
@@ -230,7 +252,9 @@ export function createApp({
   parseMetar, fetchMetar = fetchMetarUUEE, maxRooms, idleMs, archiveKeep, log = silentLogger, metrics = new Metrics(), heartbeatMs = HEARTBEAT_MS,
   registration = true,
   /** (mode, elements, connections) → ключ аэропорта; без него смены по аэропортам не различаются */
-  airportKeyOf = null
+  airportKeyOf = null,
+  /** Для тестов и закрытых контуров: своя доставка вебхуков, разрешение адресов внутренней сети */
+  webhookFetch, allowPrivateWebhooks = false
 }) {
   const tokenSecret = secret || store.secret();
   const startedAt = now();
@@ -457,6 +481,10 @@ export function createApp({
   /** Кто вызывает: desk — диспетчерская своей смены, null — без входа */
   const who = (ctx, need) => {
     if (!need) return null;
+    if (need.startsWith('api:')) {
+      ctx.actor = integration.authorize(ctx, need.slice(4), bearer(ctx.req));
+      return ctx.actor;
+    }
     const w = bearer(ctx.req);
     // 'token' — любая роль со сменой (выход), 'desk' — только диспетчерская
     if (!w || !w.room || (need === 'desk' && !isDeskRole(w.role))) throw new HttpError(401, 'unauthorized');
@@ -829,11 +857,31 @@ export function createApp({
     }
   ];
 
+  const integration = createIntegration({
+    store, rooms, now, log, metrics, HttpError, readJson, slidingLimit, intParam, commandText: COMMAND_ERROR_TEXT,
+    fetchImpl: webhookFetch, allowPrivateWebhooks
+  });
+  ROUTES.push(...integration.routes);
+
   const routeByPath = new Map();
+  // Пути с параметром ({id}) проверяются после точных: /api/v1/calls/preview — не вызов с номером preview
+  const paramPaths = [];
   for (const r of ROUTES) {
-    if (!routeByPath.has(r.path)) routeByPath.set(r.path, new Map());
+    if (!routeByPath.has(r.path)) {
+      routeByPath.set(r.path, new Map());
+      if (r.path.includes('{')) paramPaths.push({ path: r.path, re: new RegExp(`^${r.path.replace(/\{(\w+)\}/g, '(?<$1>[^/]+)')}$`) });
+    }
     routeByPath.get(r.path).set(r.method, r);
   }
+  const matchPath = path => {
+    const exact = routeByPath.get(path);
+    if (exact) return { byMethod: exact, params: {} };
+    for (const p of paramPaths) {
+      const m = p.re.exec(path);
+      if (m) return { byMethod: routeByPath.get(p.path), params: Object.fromEntries(Object.entries(m.groups).map(([k, v]) => [k, decodeURIComponent(v)])) };
+    }
+    return { byMethod: undefined, params: {} };
+  };
 
   const send = (ctx, status, out) => {
     const { res } = ctx;
@@ -858,9 +906,12 @@ export function createApp({
     const ctx = { req, res, url, reqId: requestIdOf(req), ip: clientIp(req), actor: null, errorCode: null, log: null, route: null };
     ctx.log = log.child({ reqId: ctx.reqId });
     const path = normalizePath(url.pathname);
-    const byMethod = routeByPath.get(path);
+    let matched;
+    try { matched = matchPath(path); } catch { matched = { byMethod: undefined, params: {} }; }
+    const { byMethod, params } = matched;
     const route = byMethod?.get(req.method) ?? null;
     ctx.route = route;
+    ctx.params = params;
 
     res.on('finish', () => {
       const sec = Number(process.hrtime.bigint() - t0) / 1e9;
@@ -880,7 +931,7 @@ export function createApp({
       const w = who(ctx, route.auth);
       const out = await route.handler(ctx, w);
       if (out && !out[RAW] && !Array.isArray(out) && typeof out.status === 'number' && 'body' in out) {
-        if (out.status >= 400) ctx.errorCode = out.body.error;
+        if (out.status >= 400) ctx.errorCode = out.body?.error;
         send(ctx, out.status, out.status >= 400 ? { ...out.body, requestId: ctx.reqId } : out.body);
       } else send(ctx, 200, out);
     } catch (e) {
@@ -1024,6 +1075,7 @@ export function createApp({
     }),
     close: () => new Promise(resolve => {
       rooms.stop();
+      integration.close();
       clearInterval(heartbeat);
       for (const c of wss.clients) c.terminate();
       wss.close(() => server.close(() => resolve()));

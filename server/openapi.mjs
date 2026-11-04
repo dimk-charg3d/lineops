@@ -5,6 +5,8 @@
  * и права доступа с таблицей маршрутов app.mjs.
  */
 
+import { integrationPaths, integrationSchemas, integrationTags, INTEGRATION_INTRO } from './integration/openapi.mjs';
+
 const ref = name => ({ $ref: `#/components/schemas/${name}` });
 const json = (schema, description = 'OK') => ({ description, content: { 'application/json': { schema } } });
 const err = (description, codes) => ({
@@ -23,9 +25,11 @@ export const openapiSpec = {
   openapi: '3.0.3',
   info: {
     title: 'LineOps API',
-    version: '1.1.0',
+    version: '1.2.0',
     description: [
       'API сервера смены LineOps — диспетчеризация оперативного ТО воздушных судов на перроне.',
+      '',
+      INTEGRATION_INTRO,
       '',
       '**Смены.** Каждая диспетчерская работает в своей смене с кодом из 4 знаков. Токен входа несёт код смены, и все журналы читаются только своей смены.',
       '',
@@ -55,7 +59,8 @@ export const openapiSpec = {
     { name: 'Служебное', description: 'Живость, метрики, описание API' },
     { name: 'Вход', description: 'Смены и токены' },
     { name: 'Журнал смены', description: 'Что произошло в смене и кто это сделал (база данных)' },
-    { name: 'Смена', description: 'Действия диспетчерской вне WebSocket' }
+    { name: 'Смена', description: 'Действия диспетчерской вне WebSocket' },
+    ...integrationTags
   ],
   paths: {
     '/healthz': {
@@ -333,7 +338,8 @@ export const openapiSpec = {
           501: err('Разбор METAR не подключён', ['not_available']), 502: err('Сервис погоды не ответил', ['metar_unavailable'])
         }
       }
-    }
+    },
+    ...integrationPaths
   },
   components: {
     securitySchemes: { bearer: { type: 'http', scheme: 'bearer', bearerFormat: 'HMAC-SHA256', description: 'Токен из /api/login или /api/rooms' } },
@@ -344,6 +350,7 @@ export const openapiSpec = {
       before: { name: 'before', in: 'query', schema: { type: 'integer', minimum: 0 }, description: 'Листание назад: предыдущие `limit` записей с id меньше этого' }
     },
     schemas: {
+      ...integrationSchemas,
       Error: {
         type: 'object', required: ['error', 'message', 'requestId'],
         properties: { error: { type: 'string', example: 'unauthorized' }, message: { type: 'string', example: 'Нужен вход: токен отсутствует, просрочен или не той роли' }, detail: { type: 'string' }, requestId: { type: 'string' } }

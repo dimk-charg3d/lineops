@@ -60,7 +60,7 @@ import { canMoveWorker } from '../utils/workerStatus';
 import { WEATHER_PROFILES } from '../core/weather';
 import { DAY_PART_PROFILES, DEFAULT_SHIFT_START_HOUR, adjustSpeed, dayPartAt, shiftStartFor, timeOfDay } from '../core/dayPart';
 import { diffCrewNotifications, applyAutoAck } from '../services/crewNotifications';
-import { Courier, DEFAULT_COURIERS, emptyPartsStock, PartsStock, planPartLogistics, SVO_PARTS_STORES, spawnCouriers, stockQty } from '../services/partsLogistics';
+import { courierPhase, Courier, DEFAULT_COURIERS, emptyPartsStock, PartsStock, planPartLogistics, SVO_PARTS_STORES, spawnCouriers, stockQty } from '../services/partsLogistics';
 import type { VehicleKind } from '../types';
 
 import { NO_REPLY_TIMEOUT_SEC, AOG_REPLY_TIMEOUT_SEC, replyTimeoutSec } from '../core/replyTimeouts';
@@ -71,6 +71,10 @@ import {
 import { followPath, sameLayout, startFromHere } from './motion';
 import { ScenarioDirector, ScenarioHost } from './scenarios';
 import { PartsDesk, PartsHost } from './partsDesk';
+import { SlaRisk, slaRisks } from '../services/slaRisk';
+import { latLonToMap } from '../constants/svo/geo';
+import { buildCallTask } from '../services/callFactory';
+import { EMPTY_FAULT_CATALOG, filterFaults, faultsOf, getFaultById, setFaultCatalog, suggestFaults } from '../constants/faultCatalog';
 import { getRegulation, activateRegulation, normalizeRegulation, describeRegulationChanges, Regulation, walkFactorOf } from '../services/regulation';
 import { FAULT_CATALOG, FaultCatalogEntry, FaultCatalogState, FaultPatch, normalizeFaultCatalog, patchFaultCatalog } from '../constants/faultCatalog';
 import { airportKeyOf, rememberAirport } from './airports';
@@ -361,6 +365,77 @@ export class ShiftEngine {
     } finally {
       restoreVehiclePool(poolSnapshot);
     }
+  }
+
+  // -------------------------------------------------------------------------
+  // Для внешних систем (server/integration): чтение и сборка, без изменения смены
+  // -------------------------------------------------------------------------
+
+  /** Риски по норме прибытия: те же, что в кабинете начальника смены */
+  slaRisks(): SlaRisk[] {
+    this.enter();
+    return slaRisks(this.tasks, this.workers, this.simClockSec, this.regulation.slaWarnMin);
+  }
+
+  /** Широта и долгота в единицах карты; только на Шереметьево, у своего полигона нет привязки */
+  geoToMap(lat: number, lon: number): { x: number; y: number } | null {
+    return this.isCustomMode ? null : latLonToMap(lat, lon);
+  }
+
+  /** Поиск по каталогу смены, в том числе по бытовым словам */
+  searchFaults(q: string, limit: number) {
+    this.enter();
+    return this.withCatalog(() => (q ? filterFaults(q) : faultsOf(this.faultCatalog))).slice(0, limit).map(f => ({
+      id: f.id, name: f.name, ata: f.ata, category: f.category, specialization: f.specialization, priority: f.priority === 'AOG' ? 'URGENT' : f.priority,
+      oftenAog: f.priority === 'AOG', requiredCrew: f.requiredCrew, requiredVehicle: f.requiredVehicle ?? null, workSec: f.workSec, part: f.part?.name ?? null, ...(f.mel ? { mel: f.mel } : {})
+    }));
+  }
+
+  /**
+   * Вызов для внешней системы: неисправность из каталога, своими словами или новая (глава ATA и категория).
+   * Описание определяется, только если подсказка однозначна: иначе система переспрашивает, а не гадает с допуском.
+   */
+  buildExternalCall(i: { id: string; stand: Stand; faultId?: string; text?: string; ata?: string; category?: string; tailNumber?: string; aircraftType?: string; needPart?: boolean; partName?: string }): { task: OtoTask } | { error: string; suggestions?: { id: string; name: string; ata: string; category: string }[] } {
+    this.enter();
+    return this.withCatalog(() => this.draftExternalCall(i));
+  }
+
+  /** Поиск по каталогу читает общий модульный каталог: на сервере смен много, поэтому он подставляется на время вызова */
+  private withCatalog<T>(fn: () => T): T {
+    setFaultCatalog(this.faultCatalog);
+    try { return fn(); } finally { setFaultCatalog(EMPTY_FAULT_CATALOG); }
+  }
+
+  private draftExternalCall(i: Parameters<ShiftEngine['buildExternalCall']>[0]): ReturnType<ShiftEngine['buildExternalCall']> {
+    const base = { id: i.id, stand: i.stand, aircraftType: i.aircraftType, tailNumber: i.tailNumber, needPart: i.needPart ?? null, partName: i.partName, catalog: this.faultCatalog, regulation: this.regulation };
+    const finish = (t: OtoTask | null) => (t ? { task: { ...t, createdAtSimSec: this.simClockSec } } : { error: 'fault_unresolved' });
+    if (i.faultId) {
+      if (!getFaultById(i.faultId, this.faultCatalog)) return { error: 'unknown_fault' };
+      return finish(buildCallTask({ ...base, faultId: i.faultId }));
+    }
+    if (!i.text) return { error: 'fault_required' };
+    const [exact] = filterFaults(i.text);
+    if (exact && exact.name.toLowerCase() === i.text.toLowerCase()) return finish(buildCallTask({ ...base, faultId: exact.id }));
+    if (i.ata && /^\d{2}$/.test(i.ata) && (i.category === 'A' || i.category === 'B1' || i.category === 'B2')) {
+      return finish(buildCallTask({ ...base, freeText: { name: i.text, ata: i.ata, categoryCode: i.category } }));
+    }
+    const suggestions = suggestFaults(i.text, 5).map(f => ({ id: f.id, name: f.name, ata: f.ata, category: f.category }));
+    return { error: 'fault_unresolved', suggestions };
+  }
+
+  /** Склады, шаттлы и детали открытых заявок; q — остаток по названию детали */
+  partsOverview(q: string) {
+    const stock = this.partsStock;
+    const names = new Set<string>();
+    if (q) for (const f of faultsOf(this.faultCatalog)) if (f.part?.name?.toLowerCase().includes(q.toLowerCase())) names.add(f.part.name);
+    for (const s of Object.values(stock.overrides)) for (const n of Object.keys(s)) if (!q || n.toLowerCase().includes(q.toLowerCase())) names.add(n);
+    for (const t of this.tasks) if (t.part && (!q || t.part.name.toLowerCase().includes(q.toLowerCase()))) names.add(t.part.name);
+    return {
+      stores: this.isCustomMode ? [] : SVO_PARTS_STORES.map(s => ({ id: s.id, label: s.label })),
+      stock: [...names].sort().map(name => ({ partName: name, qty: Object.fromEntries(SVO_PARTS_STORES.map(s => [s.id, stockQty(stock, s.id, name)])) })),
+      shuttles: this.couriers.map(c => ({ id: c.id, status: c.status, phase: courierPhase(c), homeStoreId: c.storeId, callId: c.taskId ?? null, cargo: c.cargo ?? null, x: Math.round(c.x * 1000) / 1000, y: Math.round(c.y * 1000) / 1000 })),
+      waiting: this.tasks.filter(t => t.partPlan && !t.partPlan.delivered).map(t => ({ callId: t.id, standLabel: t.standLabel, partName: t.partPlan!.partName, mode: t.partPlan!.mode, etaMin: t.partPlan!.partEtaMin }))
+    };
   }
 
   /** Все свободные с допуском на этот борт по времени прибытия; у бригады из нескольких человек состав подбирает ядро */
