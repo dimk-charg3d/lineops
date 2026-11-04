@@ -4,6 +4,7 @@ rem LineOps на своём компьютере - одна команда (Wind
 rem
 rem   LineOps.bat                  меню
 rem   LineOps.bat start            собрать и запустить: http://localhost/lineops/
+rem   LineOps.bat start --lineprx  плюс узел LineProxy - QR и шифрованный туннель для телефонов
 rem   LineOps.bat start --stt      плюс голос копилота без интернета - Whisper на этом компьютере
 rem   LineOps.bat start --pg       PostgreSQL вместо SQLite
 rem   LineOps.bat start --cached   каталог аэропортов только из public\airports, без сети при сборке
@@ -34,6 +35,8 @@ if "%STT_ZIP_URL%"=="" set "STT_ZIP_URL=https://github.com/ggml-org/whisper.cpp/
 rem ---- Параметры -----------------------------------------------------------
 set "CMD="
 set "STT="
+set "LINEPRX="
+if "%LINEPROXY_PORT%"=="" set "LINEPROXY_PORT=8443"
 set "PG="
 set "NODE_ONLY="
 if "%LINEOPS_AIRPORTS%"=="" set "LINEOPS_AIRPORTS=all"
@@ -44,6 +47,8 @@ if /i "%~1"=="stop" set "CMD=stop"
 if /i "%~1"=="status" set "CMD=status"
 if /i "%~1"=="logs" set "CMD=logs"
 if /i "%~1"=="--stt" set "STT=1"
+if /i "%~1"=="--lineprx" set "LINEPRX=1"
+if /i "%~1"=="--lineproxy" set "LINEPRX=1"
 if /i "%~1"=="--pg" set "PG=1"
 if /i "%~1"=="--cached" set "LINEOPS_AIRPORTS=cached"
 if /i "%~1"=="--fast" set "LINEOPS_AIRPORTS=none"
@@ -68,17 +73,19 @@ echo   LineOps - что сделать?
 echo.
 echo     1  Запустить                                   [Enter]
 echo     2  Запустить с голосом без интернета - Whisper
-echo     3  Остановить
-echo     4  Состояние
-echo     5  Открыть офлайн-версию без установки
+echo     3  Запустить с LineProxy - туннель для телефонов
+echo     4  Остановить
+echo     5  Состояние
+echo     6  Открыть офлайн-версию без установки
 echo.
 set "CH=1"
 set /p "CH=  Выбор: "
 if "%CH%"=="1" set "CMD=start"
 if "%CH%"=="2" (set "CMD=start" & set "STT=1")
-if "%CH%"=="3" set "CMD=stop"
-if "%CH%"=="4" set "CMD=status"
-if "%CH%"=="5" goto :offline
+if "%CH%"=="3" (set "CMD=start" & set "LINEPRX=1")
+if "%CH%"=="4" set "CMD=stop"
+if "%CH%"=="5" set "CMD=status"
+if "%CH%"=="6" goto :offline
 if "%CMD%"=="" (echo [LineOps] Нет такого пункта. & goto :end)
 
 :run
@@ -129,6 +136,7 @@ goto :started
 
 :started
 if defined STT call :stt_start
+if defined LINEPRX call :lineproxy_start
 echo [LineOps] Готово, %MODE%: %URL%
 echo [LineOps]   %API%
 echo [LineOps]   приложение инженера: %URL%#/engineer
@@ -150,7 +158,31 @@ goto :end
 
 rem ---- Остановить, состояние, журналы --------------------------------------
 :stop
-call :stt_stop
+call rem ---- LineProxy: шифрованный туннель для телефонов --------------------------
+:lineproxy_start
+where node >nul 2>&1 || (echo [LineOps] Для LineProxy нужен Node.js 20+. & exit /b 0)
+if not exist "dist-proxy\lineproxy.mjs" call npm run --silent build:proxy
+if not exist "dist-proxy\lineproxy.mjs" (echo [LineOps] Сборка LineProxy не удалась. & exit /b 0)
+if not exist %RUN_DIR% mkdir %RUN_DIR%
+set "LP_CFG=%RUN_DIR%\lineproxy.json"
+rem Адрес берётся при каждом запуске: на другой сети QR должен вести на новый адрес
+set "LP_HOST=%LINEPROXY_HOST%"
+if "%LP_HOST%"=="" for /f "usebackq delims=" %%a in (`powershell -NoProfile -Command "(Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway } | Select-Object -First 1).IPv4Address.IPAddress"`) do set "LP_HOST=%%a"
+if "%LP_HOST%"=="" (echo [LineOps] Адрес в сети не определён: телефоны не подключатся. Задайте LINEPROXY_HOST. & set "LP_HOST=127.0.0.1")
+if exist "%LP_CFG%" goto :lineproxy_sync
+node dist-proxy\lineproxy.mjs init --config "%LP_CFG%" --host %LP_HOST% --port %LINEPROXY_PORT% --upstream "%URL%" --name "LineOps Local" --quiet >nul 2>&1 || (echo [LineOps] Не удалось создать конфиг LineProxy. & exit /b 0)
+goto :lineproxy_run
+:lineproxy_sync
+node scripts\lineproxy\sync-config.mjs "%LP_CFG%" %LP_HOST% "%URL%" || echo [LineOps] Конфиг LineProxy не обновлён: QR может вести на старый адрес.
+:lineproxy_run
+start "LineOps proxy" /min cmd /c "node dist-proxy\lineproxy.mjs run --config %LP_CFG% > %RUN_DIR%\lineproxy.log 2>&1"
+call :wait "http://127.0.0.1:%LINEPROXY_PORT%/lp/health" 15 || (echo [LineOps] LineProxy не ответил - см. %RUN_DIR%\lineproxy.log & exit /b 0)
+echo [LineOps] LineProxy туннель: порт %LINEPROXY_PORT%, сервер %URL%
+node dist-proxy\lineproxy.mjs link --config "%LP_CFG%"
+exit /b 0
+
+:stt_stop
+taskkill /fi "WINDOWTITLE eq LineOps proxy*" /t /f >nul 2>&1
 call :compose_detect && %COMPOSE% --profile db down >nul 2>&1
 taskkill /fi "WINDOWTITLE eq LineOps server*" /t /f >nul 2>&1
 taskkill /fi "WINDOWTITLE eq LineOps web*" /t /f >nul 2>&1
@@ -161,6 +193,7 @@ goto :end
 call :compose_detect && %COMPOSE% --profile db ps
 tasklist /v /fi "WINDOWTITLE eq LineOps web*" 2>nul | find /i "LineOps" >nul && echo [LineOps] Режим Node.js: работает, журналы - %RUN_DIR%\
 call :stt_running && (echo [LineOps] Голос копилота: Whisper на 127.0.0.1:%STT_PORT%) || (echo [LineOps] Голос копилота: через браузер, Whisper не запущен)
+tasklist /v /fi "WINDOWTITLE eq LineOps proxy*" 2>nul | find /i "LineOps" >nul && (echo [LineOps] LineProxy туннель: работает на порту %LINEPROXY_PORT%) || (echo [LineOps] LineProxy туннель: выключен)
 goto :end
 
 :logs
