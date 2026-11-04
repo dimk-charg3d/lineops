@@ -660,6 +660,41 @@ describe('сервер целиком: HTTP и WebSocket', () => {
     expect(events.length).toBeGreaterThanOrEqual(1);
   });
 
+  it('после сбоя движка снимок не пишется и лента не читает состояние', () => {
+    const { host, advance } = setup();
+    let snapshots = 0, observed = 0;
+    host.saveSnapshot = () => { snapshots++; };
+    host.feed.observe = () => { observed++; };
+    host.engine.advance = () => { throw new Error('sim_crash'); };
+    advance(15000);
+    expect(snapshots).toBe(0);
+    expect(observed).toBe(0);
+  });
+
+  it('сбой публикации не мешает снимкам', () => {
+    const { host, advance } = setup();
+    let snapshots = 0;
+    host.saveSnapshot = () => { snapshots++; };
+    host.publish = () => { throw new Error('publish_crash'); };
+    host.engine.touch?.();
+    host.skippedPublish = true;
+    advance(15000);
+    expect(snapshots).toBeGreaterThan(0);
+    expect(host.store.listEvents().some(e => e.type === 'tick_failed' && e.data?.scope === 'publish')).toBe(true);
+  });
+
+  it('о двух разных сбоях сообщается про каждый', () => {
+    const { host, advance } = setup();
+    const desk = { role: 'DISPATCHER', login: 'd', sent: [], send(m) { this.sent.push(m); } };
+    host.addClient(desk);
+    host.feed.observe = () => { throw new Error('feed_crash'); };
+    host.saveSnapshot = () => { throw new Error('disk_full'); };
+    advance(10000);
+    const scopes = host.store.listEvents().filter(e => e.type === 'tick_failed').map(e => e.data?.scope);
+    expect(new Set(scopes)).toEqual(new Set(['feed', 'snapshot']));
+    expect(desk.sent.filter(m => m.t === 'toast' && /Сбой/.test(m.message)).length).toBe(2);
+  });
+
   it('смены переживают перезапуск сервера', async () => {
     const store = openStore();
     const mk = () => createApp({ store, engineerPin: '1', secret: 's', openStand: true,
