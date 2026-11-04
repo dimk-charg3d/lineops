@@ -13,6 +13,7 @@
 |   | — быстро, без каталога | `./LineOps.sh start --fast` | аэропорты грузятся из OpenStreetMap по запросу | |
 |   | — с PostgreSQL | `./LineOps.sh start --pg` | база PostgreSQL вместо SQLite | Docker Compose |
 |   | — туннель для телефонов | `./LineOps.sh start --lineprx` | узел LineProxy, QR-код и шифрованный туннель для телефонов | Node.js 20+ |
+|   | — телефоны в других сетях | `./LineOps.sh start --relay=root@VPS` | то же через VPS, настройка в [LINEPROXY.md](LINEPROXY.md) | Node.js 20+, вход на VPS по SSH-ключу |
 |   | — голос без облака | `./LineOps.sh start --stt` | плюс Whisper на этой машине ([LOCAL_STT.md](LOCAL_STT.md)) | cmake, C++, ffmpeg (поставит сам) |
 |   | — управление | `./LineOps.sh stop`, `status`, `logs` | | |
 | 4 | Docker Compose вручную | `docker compose up -d --build` | то же, настройки — в `.env` (образец `.env.example`) | Docker Compose |

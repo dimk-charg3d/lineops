@@ -88,10 +88,13 @@ switch (cmd) {
     break;
   }
   case 'link': {
-    const name = args.find(a => !a.startsWith('--') && a !== flag('config'));
+    const skip = [flag('config'), flag('host'), flag('port')];
+    const name = args.find(a => !a.startsWith('--') && !skip.includes(a) && a !== cmd);
+    // --host и --port: ссылка на другой адрес того же узла, например через порт на VPS
+    const cfg = { ...load(), ...(flag('host') ? { publicHost: flag('host') } : {}), ...(flag('port') ? { publicPort: Number(flag('port')) } : {}) };
     // --raw: одна строка со ссылкой, чтобы положить её в файл, а не на экран
-    if (args.includes('--raw')) console.log(linkOf(load(), name).link);
-    else showInvite(load(), name);
+    if (args.includes('--raw')) console.log(linkOf(cfg, name).link);
+    else showInvite(cfg, name);
     break;
   }
   case 'newkey': {
