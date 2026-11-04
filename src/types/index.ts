@@ -446,7 +446,8 @@ export interface TaskPart {
  * Готовность к работам = позднейшее из «бригада у борта» и «деталь у борта».
  */
 export interface PartPlan {
-  mode: 'VIA_STORE' | 'COURIER' | 'NONE';
+  /** VIA_STORE — несёт инженер; COURIER — везёт шаттл; QUEUED — ждём свободный шаттл; ORDER — нет на складах, ждём поставку; NONE — маршрута нет */
+  mode: 'VIA_STORE' | 'COURIER' | 'QUEUED' | 'ORDER' | 'NONE';
   partName: string;
   storeId?: string;
   storeLabel?: string;

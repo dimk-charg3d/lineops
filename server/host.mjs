@@ -43,7 +43,8 @@ const structureSigOf = state => [
   state.tasks.map(t => `${t.id}:${t.status}:${t.priority}:${t.arrivedCount}:${t.crew.map(m => m.workerId).join()}:${(t.requiredCrew ?? []).map(r => `${r.categoryCode}${r.count}`).join()}:${t.targetWorkSec ?? ''}:${t.waitingReason?.length ?? 0}:${t.partPlan?.mode ?? ''}:${t.partPlan?.delivered ?? ''}`).join('|'),
   state.workers.map(w => `${w.status}:${w.vehicle}:${w.currentTaskId ?? ''}:${w.awaitingAck ? 1 : 0}:${w.offShift ? 1 : 0}:${w.gps ? (w.gps.live ? 'G' : 'g') : ''}`).join('|'),
   state.notifications.map(n => n.status[0]).join(''),
-  (state.couriers ?? []).map(c => c.status).join(),
+  (state.couriers ?? []).map(c => `${c.status}:${c.taskId ?? ''}`).join(),
+  JSON.stringify(state.partsStock ?? null),
   (state.requests ?? []).map(r => `${r.id}:${r.status}`).join(),
   faultCatalogSig(state.faultCatalog, state.customFaults)
 ].join('#');
@@ -77,11 +78,12 @@ function compactRoutes(light) {
   };
 }
 const r3 = v => Math.round(v * 1000) / 1000;
-const tickOf = (state, rev) => ({
+export const tickOf = (state, rev) => ({
   t: 'tick', rev, sim: state.simClockSec,
   w: state.workers.map(w => [w.id, r3(w.x), r3(w.y), w.currentSegmentIndex ?? null]),
   k: state.tasks.filter(t => t.status !== 'COMPLETED').map(t => [t.id, Math.round(t.elapsedQueueSec ?? 0), Math.round(t.elapsedTransitSec ?? 0), Math.round(t.elapsedWorkSec ?? 0)]),
-  c: (state.couriers ?? []).map(c => [c.id, r3(c.x), r3(c.y)])
+  // Номер отрезка и остаток погрузки обязательны: без них клиент считает ход от старых данных и маркер скачет назад
+  c: (state.couriers ?? []).map(c => [c.id, r3(c.x), r3(c.y), c.currentSegmentIndex ?? null, Math.round((c.loadSecRemaining ?? 0) * 10) / 10])
 });
 /** Полный снимок: при изменении — не чаще этих интервалов (обычная связь / слабая), и в любом случае раз в FULL_EVERY_MS */
 const FULL_MIN_MS = 250;
@@ -98,7 +100,7 @@ const historySigOf = state => {
 const DESK_COMMANDS = new Set([
   'CREATE_CALL', 'CANCEL_CALL', 'PROMOTE_AOG', 'SET_PRIORITY', 'RESPOND', 'WITHDRAW', 'UPDATE_WORKER', 'MOVE_WORKER', 'ADD_WORKER', 'REMOVE_WORKER',
   'RUN_SCENARIO', 'SET_WEATHER', 'SET_SPEED', 'SET_PAUSED', 'SET_MANUAL_ACK', 'SET_AIRFIELD', 'CONFIGURE_SHIFT', 'SET_REGULATION',
-  'PLACE_PHANTOM', 'REMOVE_PHANTOM', 'REJECT_REQUEST', 'ADD_FAULT_TYPE'
+  'PLACE_PHANTOM', 'REMOVE_PHANTOM', 'REJECT_REQUEST', 'ADD_FAULT_TYPE', 'SET_PARTS_STOCK'
 ]);
 /** Переопределение решения системы — только начальник смены (как core/roles) */
 const LEAD_ONLY = new Set(['MANUAL_ASSIGN', 'UNASSIGN', 'SET_FAULT_CATALOG', 'ADD_FAULT', 'REMOVE_FAULT', 'RESET_FAULT_CATALOG', 'SET_TASK_REQUIRED_CREW', 'SET_VEHICLE_PARK']);
@@ -633,6 +635,9 @@ export class ShiftHost {
         if (t.tailNumber !== undefined && (typeof t.tailNumber !== 'string' || !/^[A-Za-zА-Яа-я0-9-]{2,12}$/.test(t.tailNumber))) return 'bad_task';
         return null;
       }
+      case 'SET_PARTS_STOCK':
+        if (!Array.isArray(cmd.items) || cmd.items.length === 0 || cmd.items.length > 500) return 'bad_command';
+        return cmd.items.every(i => i && typeof i.storeId === 'string' && i.storeId.length <= 40 && typeof i.partName === 'string' && i.partName.trim().length > 0 && i.partName.length <= 200 && Number.isInteger(i.qty) && i.qty >= 0 && i.qty <= 100000) ? null : 'bad_command';
       case 'ADD_FAULT_TYPE':
         if (typeof cmd.name !== 'string' || cmd.name.trim().length < 3 || cmd.name.length > 200) return 'bad_command';
         return typeof cmd.ata === 'string' && /^\d{2}$/.test(cmd.ata) && CATEGORIES.has(cmd.category) ? null : 'bad_command';

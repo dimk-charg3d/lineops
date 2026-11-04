@@ -254,6 +254,7 @@ export function useSimulationEngine(
     couriersRef,
     simClockRef,
     couriers: state.couriers,
+    partsStock: state.partsStock,
     simSpeed: state.simSpeed,
     setSimSpeed,
     isPaused: state.isPaused,

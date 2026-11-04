@@ -2,19 +2,26 @@
  * ============================================================================
  * ЛОГИСТИКА ЗИП
  * ----------------------------------------------------------------------------
- * Деталь к борту: инженер заходит на склад по пути или деталь везёт шаттл.
- * Планы строятся сразу после назначения бригады (services/partsLogistics),
- * пересматриваются, когда освобождается шаттл, а работы у борта начинаются,
- * только когда деталь на месте. С ядром смены говорит через PartsHost.
+ * Деталь к борту: инженер заходит на склад по пути, деталь везёт шаттл, ждёт
+ * свободный шаттл или поставку. Планы строятся сразу после назначения бригады
+ * (services/partsLogistics), пересматриваются, когда освобождается шаттл или
+ * склад сообщает о приходе детали, а работы у борта начинаются, только когда
+ * деталь на месте. С ядром смены говорит через PartsHost.
  * ============================================================================
  */
 import { Worker, OtoTask, TaskPriority, TaskCrewMember, Stand, CrewNotification, PartPlan } from '../types/index';
-import { calculateDriveVia, calculateWorkerViaPointEta, vertexCoord } from '../services/dijkstra';
+import { calculateDriveVia, calculateWorkerViaPointEta } from '../services/dijkstra';
 import { pathSpeedFor } from '../core/dispatcher';
 import { formatSimClock } from '../utils/time';
 import { partNoteFor } from '../services/crewNotifications';
-import { Courier, partPickupMin, SVO_PARTS_STORE_LABEL, partForTask, planPartLogistics, speedForPath } from '../services/partsLogistics';
+import {
+  Courier, PartsStock, partPickupMin, SVO_PARTS_STORE_LABEL, SVO_PARTS_STORES, partForTask, planPartLogistics,
+  setStockQty, speedForPath, stepCourier, stockQty, storeIndexOnPath
+} from '../services/partsLogistics';
 import type { EngineEvent } from './types';
+
+const RANK: Record<TaskPriority, number> = { AOG: 0, URGENT: 1, ROUTINE: 2 };
+const standName = (t: Pick<OtoTask, 'standLabel'>) => t.standLabel.replace(/^Стоянка\s*/i, '');
 
 /** Что логистике видно из смены и что ей можно менять */
 export interface PartsHost {
@@ -22,6 +29,7 @@ export interface PartsHost {
   tasks: OtoTask[];
   workers: Worker[];
   couriers: Courier[];
+  stock: PartsStock;
   notifications: CrewNotification[];
   readonly standById: Map<string, Stand>;
   readonly simClockSec: number;
@@ -48,9 +56,58 @@ export class PartsDesk {
     const p = task.partPlan;
     if (task.part && !p) return false;
     if (!p || p.mode === 'NONE') return true;
-    if (p.mode === 'COURIER') return p.delivered;
-    // Деталь у борта, когда у борта тот, кто её несёт
-    return task.crew.some(m => m.workerId === p.carrierWorkerId);
+    if (p.mode === 'VIA_STORE') return task.crew.some(m => m.workerId === p.carrierWorkerId);
+    return p.delivered;
+  }
+
+  /** Свободный остаток для планировщика: то, что уже зарезервировано в этом проходе, не считается */
+  private available = (storeId: string, partName: string) => stockQty(this.host.stock, storeId, partName);
+
+  /** Сверка резерва с открытыми заявками: у отменённой или пересобранной заявки деталь возвращается на склад */
+  private syncStock() {
+    const { reserved } = this.host.stock;
+    let next: PartsStock['reserved'] | null = null;
+    const byId = new Map(this.host.tasks.map(t => [t.id, t]));
+    for (const [taskId, r] of Object.entries(reserved)) {
+      const plan = byId.get(taskId)?.partPlan;
+      if (plan?.storeId === r.storeId && plan.mode !== 'ORDER') continue;
+      next ??= { ...reserved };
+      delete next[taskId];
+    }
+    if (next) this.host.stock = { ...this.host.stock, reserved: next };
+  }
+
+  private reserve(taskId: string, plan: PartPlan) {
+    if (!plan.storeId || plan.mode === 'ORDER' || plan.mode === 'NONE') return;
+    this.host.stock = { ...this.host.stock, reserved: { ...this.host.stock.reserved, [taskId]: { storeId: plan.storeId, partName: plan.partName } } };
+  }
+
+  /** Заявка закрыта: снятый с неё резерв становится выдачей. Вызывается ядром при завершении работ */
+  completeTask(taskId: string) {
+    const r = this.host.stock.reserved[taskId];
+    if (!r) return;
+    const reserved = { ...this.host.stock.reserved };
+    delete reserved[taskId];
+    const store = this.host.stock.issued[r.storeId] ?? {};
+    this.host.stock = { ...this.host.stock, reserved, issued: { ...this.host.stock.issued, [r.storeId]: { ...store, [r.partName]: (store[r.partName] ?? 0) + 1 } } };
+  }
+
+  /** Склад сообщил остатки: ожидающие поставку заявки получают деталь */
+  setStock(items: { storeId: string; partName: string; qty: number }[]) {
+    let stock = this.host.stock;
+    for (const i of items) stock = setStockQty(stock, i.storeId, i.partName, i.qty);
+    this.host.stock = stock;
+    this.reconsiderViaPlans();
+    this.host.touch();
+  }
+
+  /** Шаттл выезжает: сначала на склад выдачи, там погрузка, потом к борту */
+  private dispatchCourier(c: Courier, taskId: string, storeId: string, route: { waypoints: { x: number; y: number }[]; minutes: number }, partName: string, standLabel: string): Courier {
+    return {
+      ...c, status: 'DELIVERING', taskId, pathWaypoints: route.waypoints, currentSegmentIndex: 0,
+      speedPctPerSimSec: speedForPath(route.waypoints, route.minutes), loadSecRemaining: partPickupMin() * 60, loadTotalSec: partPickupMin() * 60,
+      loadAtIndex: storeIndexOnPath(route.waypoints, storeId), cargo: { partName, standLabel }
+    };
   }
 
   /**
@@ -66,76 +123,117 @@ export class PartsDesk {
       t.status === 'DISPATCHED' && t.partPlan?.mode === 'VIA_STORE' && !t.crew.some(m => m.workerId === t.partPlan!.carrierWorkerId)
         ? { ...t, partPlan: undefined }
         : t);
-    const pending = this.host.tasks.filter(t => t.status === 'DISPATCHED' && t.part && !t.partPlan);
+    this.syncStock();
+    // Последняя деталь на складе может быть нужна нескольким: заявки выбирают проходами,
+    // каждый проход видит остаток после предыдущего. AOG выбирают первыми
+    let pending = this.host.tasks.filter(t => t.status === 'DISPATCHED' && t.part && !t.partPlan).sort((a, b) => RANK[a.priority] - RANK[b.priority]);
     if (pending.length === 0) return;
     const workerById = new Map(this.host.workers.map(w => [w.id, w]));
-    const inputs = pending.flatMap(task => {
-      const stand = this.host.standById.get(task.standId);
-      if (!stand) return [];
-      return [{ task, stand, crewWorkers: task.crew.map(m => workerById.get(m.workerId)).filter((w): w is Worker => !!w) }];
-    });
-    const choices = planPartLogistics(inputs, this.host.couriers, this.host.simClockSec);
-
-    for (const ch of choices) {
-      const plan = ch.plan;
-      this.host.tasks = this.host.tasks.map(t => {
-        if (t.id !== ch.taskId) return t;
-        const crew = ch.carrierMember ? t.crew.map(m => (m.workerId === ch.carrierMember!.workerId ? ch.carrierMember! : m)) : t.crew;
-        return { ...t, partPlan: plan, crew, maxEtaMinutes: Math.max(...crew.map(m => m.etaMinutes)) };
+    while (pending.length > 0) {
+      const inputs = pending.flatMap(task => {
+        const stand = this.host.standById.get(task.standId);
+        if (!stand) return [];
+        return [{ task, stand, crewWorkers: task.crew.map(m => workerById.get(m.workerId)).filter((w): w is Worker => !!w) }];
       });
-      if (plan.mode === 'VIA_STORE' && ch.carrierMember) {
-        const m = ch.carrierMember;
-        this.host.workers = this.host.workers.map(w => w.id === m.workerId
-          ? { ...w, pathWaypoints: m.waypoints, currentSegmentIndex: 0, pathSpeedPctPerSimSec: pathSpeedFor(m) }
-          : w);
+      if (inputs.length === 0) break;
+      const choices = planPartLogistics(inputs, this.host.couriers, this.host.simClockSec, SVO_PARTS_STORES, 'global', this.available);
+      const retry = new Set<string>();
+      for (const ch of choices) {
+        const plan = ch.plan;
+        // Эту деталь в этом проходе уже забрала заявка важнее: пересчёт с новым остатком
+        if (plan.storeId && plan.mode !== 'ORDER' && plan.mode !== 'NONE' && this.available(plan.storeId, plan.partName) <= 0) { retry.add(ch.taskId); continue; }
+        this.commitPlan(ch.taskId, plan, ch.carrierMember, ch.courierRoute);
       }
-      if (plan.mode === 'COURIER' && ch.courierRoute) {
-        const r = ch.courierRoute;
-        this.host.couriers = this.host.couriers.map(c => c.id === plan.courierId
-          ? { ...c, status: 'DELIVERING', taskId: ch.taskId, pathWaypoints: r.waypoints, currentSegmentIndex: 0,
-              speedPctPerSimSec: speedForPath(r.waypoints, r.driveMinutes), loadSecRemaining: partPickupMin() * 60 }
-          : c);
-      }
-      this.host.emit({ type: 'logistics', simSec: this.host.simClockSec, taskId: ch.taskId, plan });
+      pending = this.host.tasks.filter(t => retry.has(t.id));
     }
     this.host.touch();
   }
 
+  private commitPlan(taskId: string, plan: PartPlan, carrierMember?: TaskCrewMember, courierRoute?: { waypoints: { x: number; y: number }[]; driveMinutes: number }) {
+    this.host.tasks = this.host.tasks.map(t => {
+      if (t.id !== taskId) return t;
+      const crew = carrierMember ? t.crew.map(m => (m.workerId === carrierMember.workerId ? carrierMember : m)) : t.crew;
+      return { ...t, partPlan: plan, crew, maxEtaMinutes: Math.max(...crew.map(m => m.etaMinutes)) };
+    });
+    this.reserve(taskId, plan);
+    if (plan.mode === 'VIA_STORE' && carrierMember) {
+      const m = carrierMember;
+      this.host.workers = this.host.workers.map(w => w.id === m.workerId
+        ? { ...w, pathWaypoints: m.waypoints, currentSegmentIndex: 0, pathSpeedPctPerSimSec: pathSpeedFor(m) }
+        : w);
+    }
+    if (plan.mode === 'COURIER' && courierRoute) {
+      const task = this.host.tasks.find(t => t.id === taskId);
+      this.host.couriers = this.host.couriers.map(c => c.id === plan.courierId
+        ? this.dispatchCourier(c, taskId, plan.storeId!, { waypoints: courierRoute.waypoints, minutes: courierRoute.driveMinutes }, plan.partName, task ? standName(task) : '—')
+        : c);
+    }
+    this.host.emit({ type: 'logistics', simSec: this.host.simClockSec, taskId, plan });
+  }
+
   /**
-   * Освободился шаттл: пересмотреть заявки, где деталь несёт инженер через
-   * склад. Если инженер ещё не дошёл до склада, а шаттл теперь привезёт деталь
-   * раньше (минимум на 0.5 мин), инженер идёт к борту напрямую, а деталь
-   * везёт шаттл. Заявки рассматриваются по приоритету (AOG первыми).
+   * Освободился шаттл или склад сообщил о приходе детали. Сначала заявки, которые
+   * без этого стоят (ждут шаттл, ждут поставку), потом те, где инженер идёт через склад:
+   * если он ещё не дошёл до склада, а шаттл привезёт деталь раньше (минимум на 0.5 мин),
+   * инженер идёт к борту напрямую. Внутри групп — по приоритету (AOG первыми).
    */
   reconsiderViaPlans() {
+    this.unblockOrders();
     let free = this.host.couriers.filter(c => c.status === 'IDLE' || c.status === 'RETURNING');
     if (free.length === 0) return;
-    const rank: Record<TaskPriority, number> = { AOG: 0, URGENT: 1, ROUTINE: 2 };
+
+    const queued = this.host.tasks
+      .filter(t => t.status === 'DISPATCHED' && t.partPlan?.mode === 'QUEUED')
+      .sort((a, b) => RANK[a.priority] - RANK[b.priority]);
+    for (const t of queued) {
+      if (free.length === 0) break;
+      const plan = t.partPlan!;
+      const stand = this.host.standById.get(t.standId);
+      if (!stand || !plan.storeId) continue;
+      let best: { c: Courier; route: { waypoints: { x: number; y: number }[]; minutes: number } } | null = null;
+      for (const c of free) {
+        const route = calculateDriveVia({ x: c.x, y: c.y }, plan.storeId, stand.id);
+        if (route && (!best || route.minutes < best.route.minutes)) best = { c, route };
+      }
+      if (!best) continue;
+      const b = best;
+      const partEta = Math.round((b.route.minutes + partPickupMin()) * 10) / 10;
+      const crewLeft = Math.max(0, plan.crewEtaMin - (this.host.simClockSec - plan.plannedAtSimSec) / 60);
+      const ready = Math.round(Math.max(crewLeft, partEta) * 10) / 10;
+      this.switchToCourier(t, b.c, plan.storeId, b.route, {
+        mode: 'COURIER', partName: plan.partName, storeId: plan.storeId, storeLabel: plan.storeLabel,
+        courierId: b.c.id, courierLabel: b.c.label, partEtaMin: partEta, crewEtaMin: Math.round(crewLeft * 10) / 10,
+        readyEtaMin: ready, alternativeEtaMin: null, delivered: false, plannedAtSimSec: this.host.simClockSec, replanned: true,
+        explanation: `Освободился ${b.c.label}: «${plan.partName}» он привезёт со склада ${plan.storeLabel} через ${partEta} мин.`
+      });
+      free = free.filter(c => c.id !== b.c.id);
+    }
+
     const candidates = this.host.tasks
       .filter(t => t.status === 'DISPATCHED' && t.partPlan?.mode === 'VIA_STORE' && !t.partPlan.delivered)
-      .sort((a, b) => rank[a.priority] - rank[b.priority]);
+      .sort((a, b) => RANK[a.priority] - RANK[b.priority]);
 
     for (const t of candidates) {
       if (free.length === 0) break;
       const plan = t.partPlan!;
       const carrier = this.host.workers.find(w => w.id === plan.carrierWorkerId);
       const stand = this.host.standById.get(t.standId);
-      const storeC = plan.storeId ? vertexCoord(plan.storeId) : null;
-      if (!carrier || !stand || !storeC || !carrier.pathWaypoints) continue;
+      if (!carrier || !stand || !plan.storeId || !carrier.pathWaypoints) continue;
       // Инженер уже на складе или прошёл его — пересматривать поздно
-      const storeIdx = carrier.pathWaypoints.findIndex(p => Math.hypot(p.x - storeC.x, p.y - storeC.y) < 0.01);
-      if (storeIdx < 0 || (carrier.currentSegmentIndex ?? 0) >= storeIdx) continue;
+      const storeIdx = storeIndexOnPath(carrier.pathWaypoints, plan.storeId);
+      if (storeIdx <= 0 || (carrier.currentSegmentIndex ?? 0) >= storeIdx) continue;
 
       const elapsedMin = (this.host.simClockSec - plan.plannedAtSimSec) / 60;
       const othersMax = Math.max(0, ...t.crew.filter(m => m.workerId !== carrier.id).map(m => m.etaMinutes - elapsedMin));
-      const viaNow = calculateWorkerViaPointEta(carrier, plan.storeId!, stand, partPickupMin())?.etaMinutes ?? Infinity;
+      const viaNow = calculateWorkerViaPointEta(carrier, plan.storeId, stand, partPickupMin())?.etaMinutes ?? Infinity;
       const readyVia = Math.max(viaNow, othersMax);
       const direct = this.host.calculateEta(carrier, stand);
       if (!Number.isFinite(direct.etaMinutes) || direct.waypoints.length === 0) continue;
 
       let best: { c: Courier; partEta: number; ready: number; route: { waypoints: { x: number; y: number }[]; minutes: number } } | null = null;
       for (const c of free) {
-        const route = calculateDriveVia({ x: c.x, y: c.y }, c.storeId, stand.id);
+        // Деталь уже зарезервирована на складе этого плана: шаттл едет туда
+        const route = calculateDriveVia({ x: c.x, y: c.y }, plan.storeId, stand.id);
         if (!route) continue;
         const partEta = Math.round((route.minutes + partPickupMin()) * 10) / 10;
         const ready = Math.max(direct.etaMinutes, othersMax, partEta);
@@ -144,11 +242,11 @@ export class PartsDesk {
       if (!best || best.ready + 0.5 >= readyVia) continue;
 
       const b = best;
-      const storeLabel = SVO_PARTS_STORE_LABEL[b.c.storeId] ?? '';
+      const storeLabel = SVO_PARTS_STORE_LABEL[plan.storeId] ?? '';
       const ready = Math.round(b.ready * 10) / 10;
       const was = Math.round(readyVia * 10) / 10;
       const newPlan: PartPlan = {
-        mode: 'COURIER', partName: plan.partName, storeId: b.c.storeId, storeLabel,
+        mode: 'COURIER', partName: plan.partName, storeId: plan.storeId, storeLabel,
         courierId: b.c.id, courierLabel: b.c.label,
         partEtaMin: b.partEta, crewEtaMin: Math.round(Math.max(direct.etaMinutes, othersMax) * 10) / 10,
         readyEtaMin: ready, alternativeEtaMin: was, delivered: false, plannedAtSimSec: this.host.simClockSec, replanned: true,
@@ -161,78 +259,96 @@ export class PartsDesk {
       this.host.tasks = this.host.tasks.map(x => {
         if (x.id !== t.id) return x;
         const crew = x.crew.map(m => (m.workerId === carrier.id ? direct : m));
-        const next = { ...x, crew, partPlan: newPlan, maxEtaMinutes: Math.max(...crew.map(m => m.etaMinutes)) };
-        return next;
+        return { ...x, crew, maxEtaMinutes: Math.max(...crew.map(m => m.etaMinutes)) };
       });
-      // Инженер получает новую инструкцию и новый маршрут прямо в своё уведомление
-      const updatedTask = this.host.tasks.find(x => x.id === t.id)!;
-      this.host.notifications = this.host.notifications.map(n =>
-        n.taskId === t.id && (n.status === 'SENT' || n.status === 'ACCEPTED')
-          ? { ...n, partNote: partNoteFor(updatedTask, n.workerId), ...(n.workerId === carrier.id ? { waypoints: direct.waypoints, etaMinutes: direct.etaMinutes, distanceMeters: direct.distanceMeters, vehicleLabel: direct.vehicleLabel } : {}) }
-          : n);
-      this.host.couriers = this.host.couriers.map(c => c.id === b.c.id
-        ? { ...c, status: 'DELIVERING', taskId: t.id, pathWaypoints: b.route.waypoints, currentSegmentIndex: 0,
-            speedPctPerSimSec: speedForPath(b.route.waypoints, b.route.minutes), loadSecRemaining: partPickupMin() * 60 }
-        : c);
+      this.switchToCourier(t, b.c, plan.storeId, b.route, newPlan, { workerId: carrier.id, direct });
       free = free.filter(c => c.id !== b.c.id);
-      this.host.emit({ type: 'logistics', simSec: this.host.simClockSec, taskId: t.id, plan: newPlan });
-      this.host.toast(`Стоянка ${t.standLabel.replace(/^Стоянка\s*/i, '')}: ${newPlan.explanation}`, 7000);
-      this.host.touch();
     }
+  }
+
+  /** План становится «везёт шаттл»: заявка, резерв, шаттл, уведомления бригады, журнал */
+  private switchToCourier(t: OtoTask, c: Courier, storeId: string, route: { waypoints: { x: number; y: number }[]; minutes: number }, plan: PartPlan, carrier?: { workerId: string; direct: TaskCrewMember }) {
+    this.host.tasks = this.host.tasks.map(x => (x.id === t.id ? { ...x, partPlan: plan } : x));
+    this.reserve(t.id, plan);
+    const updated = this.host.tasks.find(x => x.id === t.id)!;
+    this.host.notifications = this.host.notifications.map(n =>
+      n.taskId === t.id && (n.status === 'SENT' || n.status === 'ACCEPTED')
+        ? { ...n, partNote: partNoteFor(updated, n.workerId), ...(carrier && n.workerId === carrier.workerId ? { waypoints: carrier.direct.waypoints, etaMinutes: carrier.direct.etaMinutes, distanceMeters: carrier.direct.distanceMeters, vehicleLabel: carrier.direct.vehicleLabel } : {}) }
+        : n);
+    this.host.couriers = this.host.couriers.map(x => (x.id === c.id ? this.dispatchCourier(x, t.id, storeId, route, plan.partName, standName(t)) : x));
+    this.host.emit({ type: 'logistics', simSec: this.host.simClockSec, taskId: t.id, plan });
+    this.host.toast(`Стоянка ${standName(t)}: ${plan.explanation}`, 7000);
+    this.host.touch();
+  }
+
+  /** Заявки, ждущие поставку: деталь появилась на складе — в очередь на шаттл; вышел срок поставки — деталь у борта */
+  private unblockOrders() {
+    const orders = this.host.tasks.filter(t => t.status === 'DISPATCHED' && t.partPlan?.mode === 'ORDER' && !t.partPlan.delivered);
+    for (const t of orders.sort((a, b) => RANK[a.priority] - RANK[b.priority])) {
+      const plan = t.partPlan!;
+      const store = SVO_PARTS_STORES.find(s => this.available(s.id, plan.partName) > 0);
+      if (store) {
+        const next: PartPlan = {
+          ...plan, mode: 'QUEUED', storeId: store.id, storeLabel: store.label, plannedAtSimSec: this.host.simClockSec, replanned: true,
+          explanation: `«${plan.partName}» пришла на склад ${store.label}: её привезёт первый свободный шаттл.`
+        };
+        this.host.tasks = this.host.tasks.map(x => (x.id === t.id ? { ...x, partPlan: next } : x));
+        this.reserve(t.id, next);
+        this.host.emit({ type: 'logistics', simSec: this.host.simClockSec, taskId: t.id, plan: next });
+        this.host.touch();
+      } else if (this.host.simClockSec - plan.plannedAtSimSec >= plan.partEtaMin * 60) {
+        this.markDelivered(t.id);
+      }
+    }
+  }
+
+  private markDelivered(taskId: string) {
+    this.host.tasks = this.host.tasks.map(t => (t.id === taskId && t.partPlan ? { ...t, partPlan: { ...t.partPlan, delivered: true } } : t));
+    const t = this.host.tasks.find(x => x.id === taskId);
+    if (t?.partPlan) {
+      this.host.emit({ type: 'logistics', simSec: this.host.simClockSec, taskId, plan: t.partPlan });
+      this.host.toast(`Деталь «${t.partPlan.partName}» доставлена к борту на стоянку ${standName(t)}.`);
+    }
+    this.host.touch();
   }
 
   /** Шаттл возвращается на свой склад */
   private sendCourierHome(c: Courier): Courier {
     const store = this.host.couriers.find(x => x.id === c.id)?.storeId ?? c.storeId;
     const route = calculateDriveVia({ x: c.x, y: c.y }, null, store);
-    if (!route || route.waypoints.length < 2) return { ...c, status: 'IDLE', taskId: undefined, pathWaypoints: undefined, currentSegmentIndex: undefined };
-    return {
-      ...c, status: 'RETURNING', taskId: undefined, pathWaypoints: route.waypoints, currentSegmentIndex: 0,
-      speedPctPerSimSec: speedForPath(route.waypoints, route.minutes), loadSecRemaining: 0
-    };
+    const free = { taskId: undefined, cargo: undefined, loadAtIndex: undefined, loadSecRemaining: 0 };
+    if (!route || route.waypoints.length < 2) return { ...c, ...free, status: 'IDLE', pathWaypoints: undefined, currentSegmentIndex: undefined };
+    return { ...c, ...free, status: 'RETURNING', pathWaypoints: route.waypoints, currentSegmentIndex: 0, speedPctPerSimSec: speedForPath(route.waypoints, route.minutes) };
   }
 
-  /** Заявка снята, отменена или пересобирается: её шаттл возвращается, план доставки сбрасывается */
+  /** Заявка снята, отменена или пересобирается: деталь возвращается на склад, шаттл едет обратно */
   releaseCourierOf(taskId: string) {
+    this.syncStock();
     if (!this.host.couriers.some(c => c.taskId === taskId)) return;
     this.host.couriers = this.host.couriers.map(c => (c.taskId === taskId ? this.sendCourierHome(c) : c));
     this.reconsiderViaPlans();
   }
 
-  /** Движение шаттлов ЗИП: погрузка, путь к борту, возврат на склад */
+  /** Движение шаттлов ЗИП: дорога до склада, погрузка, путь к борту, возврат */
   moveCouriers(dtSec: number) {
+    const hasOrders = this.host.tasks.some(t => t.partPlan?.mode === 'ORDER' && !t.partPlan.delivered);
+    if (hasOrders) this.unblockOrders();
     if (this.host.couriers.length === 0) return;
     const simDt = dtSec * this.host.simSpeed;
     const delivered: string[] = [];
+    let touched = false;
     this.host.couriers = this.host.couriers.map(c => {
       if (c.status === 'IDLE' || !c.pathWaypoints) return c;
-      if ((c.loadSecRemaining ?? 0) > 0) return { ...c, loadSecRemaining: Math.max(0, (c.loadSecRemaining ?? 0) - simDt) };
-      let { x, y } = c;
-      let idx = c.currentSegmentIndex ?? 0;
-      let budget = (c.speedPctPerSimSec ?? 0.05) * simDt;
-      const wp = c.pathWaypoints;
-      while (budget > 0 && idx < wp.length - 1) {
-        const target = wp[idx + 1];
-        const d = Math.hypot(target.x - x, target.y - y);
-        if (d <= budget) { x = target.x; y = target.y; idx++; budget -= d; }
-        else { x += (target.x - x) * (budget / d); y += (target.y - y) * (budget / d); budget = 0; }
+      const next = stepCourier(c, simDt);
+      if ((next.currentSegmentIndex ?? 0) < c.pathWaypoints.length - 1 || (next.loadSecRemaining ?? 0) > 0) return next;
+      touched = true;
+      if (next.status === 'DELIVERING' && next.taskId) {
+        delivered.push(next.taskId);
+        return this.sendCourierHome(next);
       }
-      if (idx < wp.length - 1) return { ...c, x, y, currentSegmentIndex: idx };
-      // Конец пути
-      if (c.status === 'DELIVERING' && c.taskId) {
-        delivered.push(c.taskId);
-        return this.sendCourierHome({ ...c, x, y });
-      }
-      return { ...c, x, y, status: 'IDLE', pathWaypoints: undefined, currentSegmentIndex: undefined };
+      return { ...next, status: 'IDLE', pathWaypoints: undefined, currentSegmentIndex: undefined };
     });
-    const becameFree = delivered.length > 0;
-    if (delivered.length > 0) {
-      this.host.tasks = this.host.tasks.map(t => (delivered.includes(t.id) && t.partPlan ? { ...t, partPlan: { ...t.partPlan, delivered: true } } : t));
-      for (const id of delivered) {
-        const t = this.host.tasks.find(x => x.id === id);
-        if (t?.partPlan) this.host.toast(`Деталь «${t.partPlan.partName}» доставлена к борту на стоянку ${t.standLabel.replace(/^Стоянка\s*/i, '')}.`);
-      }
-    }
-    if (becameFree) this.reconsiderViaPlans();
+    for (const id of delivered) this.markDelivered(id);
+    if (touched) this.reconsiderViaPlans();
   }
 }

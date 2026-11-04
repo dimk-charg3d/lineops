@@ -60,7 +60,7 @@ import { canMoveWorker } from '../utils/workerStatus';
 import { WEATHER_PROFILES } from '../core/weather';
 import { DAY_PART_PROFILES, DEFAULT_SHIFT_START_HOUR, adjustSpeed, dayPartAt, shiftStartFor, timeOfDay } from '../core/dayPart';
 import { diffCrewNotifications, applyAutoAck } from '../services/crewNotifications';
-import { Courier, DEFAULT_COURIERS, planPartLogistics, spawnCouriers } from '../services/partsLogistics';
+import { Courier, DEFAULT_COURIERS, emptyPartsStock, PartsStock, planPartLogistics, SVO_PARTS_STORES, spawnCouriers, stockQty } from '../services/partsLogistics';
 import type { VehicleKind } from '../types';
 
 import { NO_REPLY_TIMEOUT_SEC, AOG_REPLY_TIMEOUT_SEC, replyTimeoutSec } from '../core/replyTimeouts';
@@ -164,6 +164,8 @@ export class ShiftEngine {
   /** Накопленное реальное время для сверки уведомлений раз в 100 мс */
   private notifyAccumSec = 0;
   private couriers: Courier[] = [];
+  /** Остатки складов ЗИП смены */
+  private partsStock: PartsStock = emptyPartsStock();
   /** Принятые и снятые сверх сгенерированной смены (roster.ts) */
   private roster: Roster = { added: [], removed: [] };
   /** Регламент этой смены: при каждом обращении к ядру становится действующим (на сервере смен несколько) */
@@ -260,6 +262,7 @@ export class ShiftEngine {
       customElements: this.customElements,
       customConnections: this.customConnections,
       couriers: this.couriers,
+      partsStock: this.partsStock,
       regulation: this.regulation,
       phantoms: this.phantoms,
       requests: this.requests,
@@ -294,6 +297,7 @@ export class ShiftEngine {
       case 'ADD_WORKER': return this.addWorker(cmd.worker);
       case 'REMOVE_WORKER': return this.removeWorker(cmd.workerId);
       case 'SET_REGULATION': return this.setRegulation(cmd.regulation);
+      case 'SET_PARTS_STOCK': return this.parts.setStock(cmd.items);
       case 'SET_FAULT_CATALOG': return this.setFaultCatalog(cmd.faultId, cmd.patch);
       case 'ADD_FAULT': return this.addCatalogFault(cmd.fault);
       case 'REMOVE_FAULT': return this.removeCatalogFault(cmd.faultId);
@@ -350,7 +354,7 @@ export class ShiftEngine {
       const stand = this.standById.get(out.standId);
       const byId = new Map(this.workers.map(w => [w.id, w]));
       const [choice] = stand
-        ? planPartLogistics([{ task: { ...out, part: draft.part }, stand, crewWorkers: out.crew.map(m => byId.get(m.workerId)).filter((w): w is Worker => !!w) }], this.couriers, this.simClockSec)
+        ? planPartLogistics([{ task: { ...out, part: draft.part }, stand, crewWorkers: out.crew.map(m => byId.get(m.workerId)).filter((w): w is Worker => !!w) }], this.couriers, this.simClockSec, SVO_PARTS_STORES, 'global', (store, part) => stockQty(this.partsStock, store, part))
         : [];
       const crew = choice?.carrierMember ? out.crew.map(m => (m.workerId === choice.carrierMember!.workerId ? choice.carrierMember! : m)) : out.crew;
       return { ...base, crew, partPlan: choice?.plan };
@@ -468,6 +472,7 @@ export class ShiftEngine {
       a.allHistoricalTasks = compactHistory(a.allHistoricalTasks);
     }
     e.couriers = s.couriers ?? e.couriers;
+    e.partsStock = s.partsStock ?? e.partsStock;
     e.scenarios.scenarioSilent = new Set(snap.scenarioSilent ?? []);
     e.scenarios.demo = snap.demo ?? null;
     e.roster = snap.roster ?? { added: [], removed: [] };
@@ -1297,6 +1302,7 @@ export class ShiftEngine {
     // Все сотрудники, освобождённые завершёнными задачами
     const freedWorkers: Worker[] = [];
     completedTaskIds.forEach(cId => {
+      this.parts.completeTask(cId);
       const doneTask = this.tasks.find(t => t.id === cId);
       if (!doneTask) return;
       this.standCooldowns.set(doneTask.standId, completedAtSim);
@@ -1776,6 +1782,8 @@ export class ShiftEngine {
       set workers(v) { e.workers = v; },
       get couriers() { return e.couriers; },
       set couriers(v) { e.couriers = v; },
+      get stock() { return e.partsStock; },
+      set stock(v) { e.partsStock = v; },
       get notifications() { return e.notifications; },
       set notifications(v) { e.notifications = v; },
       get standById() { return e.standById; },
@@ -1890,6 +1898,7 @@ export class ShiftEngine {
     }));
     this.tasks = [];
     this.couriers = this.spawnCouriersForAirfield();
+    this.partsStock = emptyPartsStock();
   }
 
 }

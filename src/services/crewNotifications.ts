@@ -54,6 +54,8 @@ export function partNoteFor(task: OtoTask, workerId: string): string | undefined
       ? `Заберите «${p.partName}» на складе ЗИП ${p.storeLabel} по пути к борту.`
       : `«${p.partName}» несёт ${p.carrierName} со склада ЗИП ${p.storeLabel}.`;
   }
+  if (p.mode === 'QUEUED') return `Идите к борту напрямую. «${p.partName}» привезёт первый освободившийся шаттл, ориентир ~${p.partEtaMin} мин. На склад не заходите.`;
+  if (p.mode === 'ORDER') return `«${p.partName}» нет на складах, ждём поставку (~${p.partEtaMin} мин). Идите к борту, проведите диагностику.`;
   return `«${p.partName}» привезёт к борту ${p.courierLabel} со склада ЗИП ${p.storeLabel} — через ~${p.partEtaMin} мин. На склад не заходите.`;
 }
 
