@@ -4,6 +4,7 @@
 #
 #   ./LineOps.sh                 в терминале — меню; иначе — запуск
 #   ./LineOps.sh start           собрать и запустить → http://localhost/lineops/
+#   ./LineOps.sh start --lineprx плюс узел LineProxy (QR и шифрованный туннель для телефонов)
 #   ./LineOps.sh start --stt     плюс голос копилота без интернета (Whisper на этой машине)
 #   ./LineOps.sh start --pg      PostgreSQL вместо SQLite
 #   ./LineOps.sh start --cached  каталог аэропортов только из public/airports, без сети при сборке
@@ -23,6 +24,7 @@ DEMO="https://charg3d.ru/lineops/"
 RUN_DIR=".lineops-run"
 STT_PORT="${STT_PORT:-8178}"
 STT_DIR="${STT_DIR:-$HOME/.local/share/lineops-stt}"
+LINEPROXY_PORT="${LINEPROXY_PORT:-8443}"
 VERSION="$(git rev-parse --short HEAD 2>/dev/null || echo dev)"
 
 say()  { printf '\033[1;34m[LineOps]\033[0m %s\n' "$*"; }
@@ -30,17 +32,18 @@ warn() { printf '\033[1;33m[LineOps]\033[0m %s\n' "$*"; }
 die()  { printf '\033[1;31m[LineOps]\033[0m %s\n' "$*" >&2; exit 1; }
 
 # ── Разбор параметров ────────────────────────────────────────────────────────
-CMD=""; YES="${LINEOPS_YES:-}"; STT=""; NODE_ONLY=""; PROFILES=(); AIRPORTS="${LINEOPS_AIRPORTS:-all}"
+CMD=""; YES="${LINEOPS_YES:-}"; STT=""; LINEPRX=""; NODE_ONLY=""; PROFILES=(); AIRPORTS="${LINEOPS_AIRPORTS:-all}"
 for a in "$@"; do
     case "$a" in
         start|stop|status|logs) CMD="$a" ;;
         --stt) STT=1 ;;
+        --lineprx|--lineproxy) LINEPRX=1 ;;
         --pg) PROFILES+=(--profile db); export DATABASE_URL="${DATABASE_URL:-postgres://lineops:${POSTGRES_PASSWORD:-lineops_secret}@db:5432/lineops}" ;;
         --cached) AIRPORTS=cached ;;
         --fast) AIRPORTS=none ;;
         --node) NODE_ONLY=1 ;;
         --yes|-y) YES=1 ;;
-        -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
         *) die "Неизвестный параметр: $a (см. --help)" ;;
     esac
 done
@@ -167,6 +170,44 @@ stt_start() {
     else warn "Whisper не поднялся (tail $RUN_DIR/stt.log): голос копилота — через браузер."; fi
 }
 
+# ── LineProxy: устойчивый шифрованный туннель для мобильных устройств ────────
+lineproxy_running() { [ -f "$RUN_DIR/lineproxy.pid" ] && kill -0 "$(cat "$RUN_DIR/lineproxy.pid")" 2>/dev/null; }
+lineproxy_stop() { if lineproxy_running; then kill "$(cat "$RUN_DIR/lineproxy.pid")" 2>/dev/null || true; fi; rm -f "$RUN_DIR/lineproxy.pid"; }
+lineproxy_start() {
+    if lineproxy_running; then say "LineProxy уже слушает на порту $LINEPROXY_PORT."; return 0; fi
+    ensure_node || { warn "Для запуска LineProxy нужен Node.js 20+"; return 0; }
+    if [ ! -f "dist-proxy/lineproxy.mjs" ]; then
+        say "Собираю узел LineProxy…"
+        npm run --silent build:proxy || { warn "Сборка LineProxy не удалась."; return 0; }
+    fi
+    mkdir -p "$RUN_DIR"
+    local lp_cfg="$RUN_DIR/lineproxy.json"
+    local upstream="$URL"
+    local host="${LINEPROXY_HOST:-}"
+    # Адрес берётся при каждом запуске: на другой сети (Wi-Fi площадки) QR должен вести на новый адрес
+    if [ -z "$host" ]; then
+        if command -v ip >/dev/null 2>&1; then host="$(ip route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)"; fi
+        if [ -z "$host" ] && command -v hostname >/dev/null 2>&1; then host="$(hostname -I 2>/dev/null | awk '{print $1}')"; fi
+        if [ -z "$host" ] && command -v ifconfig >/dev/null 2>&1; then host="$(ifconfig 2>/dev/null | grep 'inet ' | grep -v '127.0.0.1' | awk '{print $2}' | head -1)"; fi
+        if [ -z "$host" ]; then host=127.0.0.1; warn "Адрес в сети не определён: телефоны не подключатся. Задайте LINEPROXY_HOST."; fi
+    fi
+    if [ ! -f "$lp_cfg" ]; then
+        node dist-proxy/lineproxy.mjs init --config "$lp_cfg" --host "$host" --port "$LINEPROXY_PORT" --upstream "$upstream" --name "LineOps Local" --quiet >/dev/null 2>&1 \
+            || { warn "Не удалось создать конфиг LineProxy."; return 0; }
+    else
+        node scripts/lineproxy/sync-config.mjs "$lp_cfg" "$host" "$upstream" || warn "Конфиг LineProxy не обновлён: QR может вести на старый адрес ($lp_cfg)."
+    fi
+    nohup node dist-proxy/lineproxy.mjs run --config "$lp_cfg" >"$RUN_DIR/lineproxy.log" 2>&1 &
+    echo $! >"$RUN_DIR/lineproxy.pid"
+    if wait_http "http://127.0.0.1:$LINEPROXY_PORT/lp/health" 15; then
+        say "LineProxy туннель: поднят на порту $LINEPROXY_PORT"
+        say "  upstream: $upstream"
+        node dist-proxy/lineproxy.mjs link --config "$lp_cfg"
+    else
+        warn "LineProxy не ответил (см. $RUN_DIR/lineproxy.log)"
+    fi
+}
+
 # ── Docker: сайт и сервер смены в контейнерах ────────────────────────────────
 COMPOSE=()
 compose_detect() {
@@ -263,6 +304,7 @@ run_node() {
 
 # ── Команды ──────────────────────────────────────────────────────────────────
 stop_all() {
+    lineproxy_stop
     stt_stop
     if docker_ready; then
         compose_detect
@@ -279,6 +321,7 @@ status_all() {
     fi
     [ -f "$RUN_DIR/web.pid" ] && kill -0 "$(cat "$RUN_DIR/web.pid")" 2>/dev/null && say "Режим Node.js: работает (журналы — $RUN_DIR/)"
     if stt_running; then say "Голос копилота: Whisper на 127.0.0.1:$STT_PORT"; else say "Голос копилота: через браузер (Whisper не запущен)"; fi
+    if lineproxy_running; then say "LineProxy туннель: работает на порту $LINEPROXY_PORT"; else say "LineProxy туннель: выключен"; fi
 }
 
 logs_all() {
@@ -306,11 +349,13 @@ start_all() {
         open_offline; exit 0
     fi
     [ -n "$STT" ] && stt_start
+    [ -n "$LINEPRX" ] && lineproxy_start
     say "Готово ($MODE): $URL"
     say "  $API"
     say "  приложение инженера: ${URL}#/engineer"
     if stt_running; then say "  голос копилота: на этой машине (Whisper), без интернета"
     else say "  голос копилота: через браузер (без интернета — ./LineOps.sh start --stt)"; fi
+    if lineproxy_running; then say "  LineProxy туннель: активен на порту $LINEPROXY_PORT"; fi
     say "  остановить: ./LineOps.sh stop   состояние: ./LineOps.sh status   журналы: ./LineOps.sh logs"
     open_url "$URL"
 }
@@ -321,16 +366,18 @@ if [ -z "$CMD" ]; then
         printf '\n  \033[1mLineOps\033[0m — что сделать?\n\n'
         printf '    1) Запустить                                  (Enter)\n'
         printf '    2) Запустить с голосом без интернета (Whisper)\n'
-        printf '    3) Остановить\n'
-        printf '    4) Состояние\n'
-        printf '    5) Открыть офлайн-версию (без установки)\n\n'
+        printf '    3) Запустить с LineProxy (туннель для телефонов)\n'
+        printf '    4) Остановить\n'
+        printf '    5) Состояние\n'
+        printf '    6) Открыть офлайн-версию (без установки)\n\n'
         read -r -p "  Выбор: " choice || choice=1
         case "${choice:-1}" in
             1) CMD=start ;;
             2) CMD=start; STT=1 ;;
-            3) CMD=stop ;;
-            4) CMD=status ;;
-            5) open_offline; exit 0 ;;
+            3) CMD=start; LINEPRX=1 ;;
+            4) CMD=stop ;;
+            5) CMD=status ;;
+            6) open_offline; exit 0 ;;
             *) die "Нет такого пункта: $choice" ;;
         esac
     else
