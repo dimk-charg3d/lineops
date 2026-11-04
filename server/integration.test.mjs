@@ -234,6 +234,26 @@ describe('интеграционный API /api/v1', () => {
     expect((await req('POST', `/api/v1/calls/${c.id}/cancel`, { token: otherKey, body: {} })).status).toBe(404);
   });
 
+  it('проверка ключей устойчива к повреждённым записям и не пускает без секрета', async () => {
+    await start();
+    const store = app.rooms.store;
+    const keys = JSON.parse(store.getMeta('integration_keys') || '[]');
+    keys.push({ id: 'corrupt_empty', name: 'EmptyHash', scopes: ['read'], hash: '' });
+    keys.push({ id: 'corrupt_invalid', name: 'InvalidHash', scopes: ['read'], hash: 'not-a-valid-hex-hash' });
+    store.setMeta('integration_keys', JSON.stringify(keys));
+
+    // Ключи с повреждённым хэшем не дают войти ни с пустым, ни с неверным секретом
+    expect((await req('GET', '/api/v1/me', { token: 'lops_corrupt_empty.' })).status).toBe(401);
+    expect((await req('GET', '/api/v1/me', { token: 'lops_corrupt_empty' })).status).toBe(401);
+    expect((await req('GET', '/api/v1/me', { token: 'lops_corrupt_empty.wrong' })).status).toBe(401);
+    expect((await req('GET', '/api/v1/me', { token: 'lops_corrupt_invalid.' })).status).toBe(401);
+    expect((await req('GET', '/api/v1/me', { token: 'lops_corrupt_invalid' })).status).toBe(401);
+    expect((await req('GET', '/api/v1/me', { token: 'lops_corrupt_invalid.wrong' })).status).toBe(401);
+    // Несуществующий ключ
+    expect((await req('GET', '/api/v1/me', { token: 'lops_nonexistent.secret' })).status).toBe(401);
+    expect((await req('GET', '/api/v1/me', { token: 'lops_nonexistent.' })).status).toBe(401);
+  });
+
   it('истёкший ключ отказывает, предел запросов сообщает, когда повторить', async () => {
     let t = Date.now();
     await start({ now: () => t });
@@ -401,16 +421,21 @@ describe('интеграционный API /api/v1', () => {
     await start({ allowPrivateWebhooks: false });
     for (const url of [
       'http://127.0.0.1/x', 'http://localhost/x', 'http://192.168.1.5/x', 'http://[::1]/x',
-      'http://[::ffff:127.0.0.1]/x', 'http://[::ffff:a9fe:a9fe]/x', 'ftp://a.b/x', 'http://u:p@8.8.8.8/x'
+      'http://[::ffff:127.0.0.1]/x', 'http://[::ffff:a9fe:a9fe]/x', 'ftp://a.b/x', 'http://u:p@8.8.8.8/x',
+      'http://[::127.0.0.1]/x', 'http://[64:ff9b::127.0.0.1]/x', 'http://[2002:7f00:1::]/x', 'http://[fec0::1]/x', 'http://198.18.0.1/x'
     ]) {
       expect((await req('POST', '/api/v1/webhooks', { token: lead, body: { url } })).status, url).toBe(400);
     }
-    for (const ip of ['10.0.0.1', '172.16.0.1', '169.254.169.254', '::ffff:127.0.0.1', '::ffff:7f00:1', '::ffff:a9fe:a9fe', 'fe80::1', 'fd00::1']) {
+    for (const ip of [
+      '10.0.0.1', '172.16.0.1', '169.254.169.254', '::ffff:127.0.0.1', '::ffff:7f00:1', '::ffff:a9fe:a9fe',
+      'fe80::1', 'fd00::1', '::127.0.0.1', '64:ff9b::127.0.0.1', '2002:7f00:1::', 'fec0::1', '198.18.0.1'
+    ]) {
       expect(isPrivateAddress(ip), ip).toBe(true);
     }
     expect(isPrivateAddress('8.8.8.8')).toBe(false);
     expect(isPrivateAddress('::ffff:8.8.8.8')).toBe(false);
     expect(isPrivateAddress('::ffff:0808:0808')).toBe(false);
+    expect(isPrivateAddress('2606:4700:4700::1111')).toBe(false);
   });
 
   it('API держит смену живой, хотя пульт закрыт', async () => {
