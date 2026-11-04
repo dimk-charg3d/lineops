@@ -21,6 +21,7 @@ export class EventFeed {
     this.calls = null;
     this.requests = new Map();
     this.responses = new Map();
+    this.anomalies = new Map();
     this.riskAt = -Infinity;
     this.riskState = new Map();
   }
@@ -33,7 +34,7 @@ export class EventFeed {
   }
 
   /** Сравнить с прошлым состоянием. Первый вызов только запоминает: прошлое не рассылается как новости */
-  observe(state, risksOf) {
+  observe(state, risksOf, anomaliesOf) {
     const first = this.calls === null;
     const prev = this.calls ?? new Map();
     const next = new Map();
@@ -88,7 +89,23 @@ export class EventFeed {
         }
       }
       this.riskState = active;
+
+      if (anomaliesOf) {
+        const open = new Map();
+        for (const a of anomaliesOf()) {
+          const was = this.anomalies.get(a.id);
+          open.set(a.id, was ?? { at: this.now(), kind: a.kind, callId: a.taskId, workerId: a.workerId });
+          if (!first && !was) this.#emit('anomaly.raised', { id: a.id, kind: a.kind, severity: a.tone === 'danger' ? 'red' : 'amber', callId: a.taskId, workerId: a.workerId, title: a.title, message: a.detail, action: a.action });
+        }
+        for (const [id, a] of this.anomalies) if (!open.has(id)) this.#emit('anomaly.resolved', { id, kind: a.kind, callId: a.callId, workerId: a.workerId });
+        this.anomalies = open;
+      }
     }
+  }
+
+  /** С какого момента аномалия держится; null — лента её ещё не видела */
+  anomalySince(id) {
+    return this.anomalies.get(id)?.at ?? null;
   }
 
   /** События после номера after, старые вперёд */

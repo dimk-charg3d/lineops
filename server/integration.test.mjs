@@ -348,8 +348,8 @@ describe('интеграционный API /api/v1', () => {
     await req('PUT', '/api/v1/parts/stock', { token: key, body: { items: items(2) } });
     expect((await req('GET', `/api/v1/calls/${c.id}`, { token: key })).json.part.delivery).toBe('COURIER');
     const parts = (await req('GET', '/api/v1/parts', { token: key })).json;
-    expect(parts.stock.length).toBeGreaterThan(20);
-    expect(parts.stock.find(p => p.partName === name).qty.AK_1).toBe(2);
+    expect(parts.items.length).toBeGreaterThan(20);
+    expect(parts.items.find(p => p.name === name).stores.find(x => x.id === 'AK_1').qty).toBe(2);
   });
 
   it('лента: курсор, длинный опрос, потеря событий; смена с пульта тоже видна', async () => {
@@ -701,6 +701,174 @@ describe('интеграционный API /api/v1', () => {
     expect(JSON.stringify(one)).not.toMatch(/SimSec/);
     expect((await req('GET', `/api/v1/shifts/${closed}/journal`, { token: key })).json.total).toBeGreaterThan(0);
     expect((await req('GET', '/api/v1/shifts/ZZZZ', { token: key })).status).toBe(404);
+  });
+
+  // ── Аномалии ───────────────────────────────────────────────────────────────────────
+  const everyoneOff = async key => {
+    for (const w of (await req('GET', '/api/v1/workers', { token: key })).json.items) await req('PATCH', `/api/v1/workers/${w.id}`, { token: key, body: { offShift: true } });
+  };
+
+  it('аномалии: те же, что у начальника смены; появление и снятие приходят событиями', async () => {
+    let t = Date.now();
+    await start({ now: () => t });
+    const key = await issue(['calls:write', 'workers:write']);
+    t += 2000; hub().tick();
+    await everyoneOff(key);
+    const c = (await req('POST', '/api/v1/calls', { token: key, body: call({ externalRef: 'АНОМ-1' }) })).json;
+    expect(c.state).toBe('NEW');
+
+    const list = (await req('GET', '/api/v1/anomalies', { token: key })).json;
+    const a = list.items.find(x => x.callId === c.id && x.kind === 'NO_FREE_QUALIFIED');
+    expect(a).toMatchObject({ severity: 'amber', externalRef: 'АНОМ-1', stand: c.stand });
+    expect(a.title).toMatch(/заняты/);
+    expect(Date.parse(a.since)).toBeGreaterThan(0);
+    expect((await req('GET', '/api/v1/anomalies?kind=GPS_LOST', { token: key })).json.total).toBe(0);
+    expect((await req('GET', '/api/v1/anomalies?kind=НЕТ', { token: key })).status).toBe(400);
+    expect((await req('GET', '/api/v1/shift', { token: key })).json.anomalies.total).toBe(list.total);
+
+    t += 2000; hub().tick();
+    const raised = (await req('GET', '/api/v1/events?limit=500', { token: key })).json.items.find(e => e.type === 'anomaly.raised' && e.data.callId === c.id);
+    expect(raised.data.kind).toBe('NO_FREE_QUALIFIED');
+    const sinceAt = (await req('GET', '/api/v1/anomalies', { token: key })).json.items.find(x => x.id === a.id).since;
+    t += 2000; hub().tick();
+    expect((await req('GET', '/api/v1/anomalies', { token: key })).json.items.find(x => x.id === a.id).since).toBe(sinceAt);
+
+    await req('POST', `/api/v1/calls/${c.id}/cancel`, { token: key, body: {} });
+    t += 2000; hub().tick();
+    const types = (await req('GET', '/api/v1/events?limit=500', { token: key })).json.items.filter(e => e.data.id === a.id).map(e => e.type);
+    expect(types).toEqual(['anomaly.raised', 'anomaly.resolved']);
+    expect((await req('GET', '/api/v1/anomalies', { token: key })).json.total).toBe(0);
+  });
+
+  it('аномалия: инженер с планшета молчит дольше порога', async () => {
+    let t = Date.now();
+    await start({ now: () => t });
+    const key = await issue(['calls:write', 'workers:write', 'shift:write']);
+    await onDevice(key);
+    const { anomalyReplySec } = (await req('GET', '/api/v1/regulation', { token: key })).json.values;
+    const c = (await req('POST', '/api/v1/calls', { token: key, body: call() })).json;
+    // Учебная смена идёт в 5 раз быстрее; порог аномалии наступает раньше передачи вызова другому
+    t += ((anomalyReplySec + 10) * 1000) / hub().engine.getState().simSpeed;
+    hub().tick();
+    const worker = c.crew[0].workerId;
+    const items = (await req('GET', `/api/v1/anomalies?kind=NO_REPLY&worker=${worker}`, { token: key })).json.items;
+    expect(items.length).toBe(1);
+    expect(items[0].callId).toBe(c.id);
+  });
+
+  // ── Машины ─────────────────────────────────────────────────────────────────────────
+  it('машины: поимённо, фильтры, по позывному, что свободно', async () => {
+    await start();
+    const key = await issue(['read']);
+    const all = (await req('GET', '/api/v1/vehicles?limit=1000', { token: key })).json;
+    expect(all.total).toBeGreaterThan(5);
+    const lifts = (await req('GET', '/api/v1/vehicles?type=LIFT', { token: key })).json.items;
+    expect(lifts.length).toBeGreaterThan(0);
+    expect(lifts[0]).toMatchObject({ type: 'LIFT', state: 'FREE' });
+    expect(lifts[0].parking.id).toBeTruthy();
+    expect(lifts[0].lat).toBeGreaterThan(55);
+    const one = await req('GET', `/api/v1/vehicles/${encodeURIComponent(lifts[0].callsign)}`, { token: key });
+    expect(one.json).toEqual(lifts[0]);
+    expect((await req('GET', '/api/v1/vehicles/НЕТ-1', { token: key })).status).toBe(404);
+    const avail = (await req('GET', '/api/v1/vehicles/availability', { token: key })).json.items;
+    expect(avail.find(x => x.type === 'LIFT')).toMatchObject({ total: lifts.length, free: lifts.length });
+    expect(avail.reduce((n, x) => n + x.total, 0)).toBe(all.total);
+  });
+
+  it('машина на руках: видно, кто на ней и на каком вызове', async () => {
+    await start();
+    const key = await issue(['calls:write', 'workers:write']);
+    await req('PATCH', '/api/v1/workers/w-a-01', { token: key, body: { transport: 'APRON_VEHICLE' } });
+    const own = (await req('GET', '/api/v1/vehicles?type=ASSIGNED&limit=1000', { token: key })).json.items.find(v => v.holder.workerId === 'w-a-01');
+    expect(own).toMatchObject({ state: 'IN_USE', holder: { workerId: 'w-a-01', callId: null } });
+    expect(own.lat).toBeGreaterThan(55);
+  });
+
+  // ── Детали ─────────────────────────────────────────────────────────────────────────
+  it('детали: номенклатура, каталожный номер, склады, отбор по наличию', async () => {
+    await start();
+    const key = await issue(['parts:write']);
+    const name = PART_FAULT.part.name;
+    const item = (await req('GET', `/api/v1/parts/items/${encodeURIComponent(name)}`, { token: key })).json;
+    expect(item.faults.map(f => f.id)).toContain(PART_FAULT.id);
+    expect(item.total).toBe(item.stores.reduce((n, x) => n + x.qty, 0));
+    expect((await req('GET', '/api/v1/parts/items/нет такой', { token: key })).status).toBe(404);
+
+    const set = await req('PATCH', `/api/v1/parts/items/${encodeURIComponent(name)}`, { token: key, body: { partNumber: '28-1234-5' } });
+    expect(set.json.partNumber).toBe('28-1234-5');
+    expect((await req('GET', '/api/v1/parts/items/28-1234-5', { token: key })).json.name).toBe(name);
+    expect((await req('GET', '/api/v1/parts/items?q=28-1234', { token: key })).json.items.map(i => i.name)).toEqual([name]);
+    expect((await req('PATCH', `/api/v1/parts/items/${encodeURIComponent(name)}`, { token: key, body: { partNumber: 'плохой номер!' } })).status).toBe(400);
+    const other = (await req('GET', '/api/v1/parts/items?limit=1000', { token: key })).json.items.find(i => i.name !== name);
+    expect((await req('PATCH', `/api/v1/parts/items/${encodeURIComponent(other.name)}`, { token: key, body: { partNumber: '28-1234-5' } })).status).toBe(409);
+
+    const { stores } = (await req('GET', '/api/v1/reference', { token: key })).json;
+    await req('PUT', '/api/v1/parts/stock', { token: key, body: { items: stores.map(st => ({ store: st.id, partNumber: '28-1234-5', qty: 0 })) } });
+    expect((await req('GET', '/api/v1/parts/items?inStock=false&limit=1000', { token: key })).json.items.map(i => i.name)).toContain(name);
+    expect((await req('GET', '/api/v1/parts/items?inStock=true&limit=1000', { token: key })).json.items.map(i => i.name)).not.toContain(name);
+    expect((await req('GET', '/api/v1/parts/items?inStock=может', { token: key })).status).toBe(400);
+    const rows = (await req('GET', '/api/v1/parts/stores', { token: key })).json.items;
+    expect(rows.map(r => r.id)).toEqual(stores.map(st => st.id));
+    expect(rows[0].units).toBeGreaterThan(0);
+
+    // Номер переживает смену
+    app.rooms.close(room, 'idle');
+    expect((await req('GET', '/api/v1/parts/items/28-1234-5', { token: key })).json.name).toBe(name);
+  });
+
+  it('движения склада: приход, выдача, нельзя выдать больше, чем есть, повтор не считается дважды', async () => {
+    await start();
+    const key = await issue(['parts:write']);
+    const name = PART_FAULT.part.name;
+    await req('PUT', '/api/v1/parts/stock', { token: key, body: { items: [{ store: 'AK_1', partName: name, qty: 2 }] } });
+    const headers = { 'idempotency-key': 'движение-1'.replace('движение', 'move') };
+    const income = await req('POST', '/api/v1/parts/stock/movements', { token: key, headers, body: { items: [{ store: 'AK_1', partName: name, delta: 3 }] } });
+    expect(income.json).toEqual({ applied: 1, rejected: [], stock: [{ store: 'АК-СВ', partName: name, qty: 5 }] });
+    const replay = await req('POST', '/api/v1/parts/stock/movements', { token: key, headers, body: { items: [{ store: 'AK_1', partName: name, delta: 3 }] } });
+    expect(replay.headers.get('idempotency-replayed')).toBe('true');
+    const qty = async () => (await req('GET', `/api/v1/parts/items/${encodeURIComponent(name)}`, { token: key })).json.stores.find(x => x.id === 'AK_1').qty;
+    expect(await qty()).toBe(5);
+
+    const r = (await req('POST', '/api/v1/parts/stock/movements', { token: key, body: { items: [
+      { store: 'AK_1', partName: name, delta: -4 }, { store: 'AK_1', partName: name, delta: -2 },
+      { store: 'МИМО', partName: name, delta: 1 }, { store: 'AK_1', partName: name, delta: 0 }, { store: 'AK_1', partNumber: 'нет', delta: 1 }
+    ] } })).json;
+    expect(r.applied).toBe(1);
+    expect(r.rejected.map(x => x.error)).toEqual(['insufficient_stock', 'unknown_store', 'bad_delta', 'unknown_part']);
+    expect(await qty()).toBe(1);
+    expect((await req('POST', '/api/v1/parts/stock/movements', { token: key, body: { items: [] } })).status).toBe(400);
+  });
+
+  it('доставки и шаттлы: как едет деталь, кто везёт; вызов без склада ждёт поставку', async () => {
+    await start();
+    const key = await issue(['calls:write', 'parts:write']);
+    const name = PART_FAULT.part.name;
+    const { stores } = (await req('GET', '/api/v1/reference', { token: key })).json;
+    await req('PUT', '/api/v1/parts/stock', { token: key, body: { items: stores.map(st => ({ store: st.id, partName: name, qty: 0 })) } });
+    const c = (await req('POST', '/api/v1/calls', { token: key, body: call({ faultId: PART_FAULT.id, externalRef: 'ЗИП-1' }) })).json;
+    const open = (await req('GET', '/api/v1/parts/deliveries', { token: key })).json.items;
+    const d = open.find(x => x.callId === c.id);
+    expect(d).toMatchObject({ part: name, delivery: 'ORDER', delivered: false, externalRef: 'ЗИП-1', stand: c.stand });
+    expect(Date.parse(d.etaAt)).toBeGreaterThan(Date.now());
+    expect((await req('GET', `/api/v1/parts/items/${encodeURIComponent(name)}`, { token: key })).json.waitingCalls).toContain(c.id);
+
+    await req('PUT', '/api/v1/parts/stock', { token: key, body: { items: [{ store: stores[0].id, partName: name, qty: 1 }] } });
+    const moved = (await req('GET', `/api/v1/parts/deliveries?callId=${c.id}`, { token: key })).json.items[0];
+    if (moved.delivery === 'COURIER') {
+      const s = (await req('GET', `/api/v1/shuttles/${moved.shuttle}`, { token: key })).json;
+      expect(s.callId).toBe(c.id);
+      expect(s.cargo).toMatchObject({ part: name, stand: c.stand });
+      expect(s.lat).toBeGreaterThan(55);
+    }
+    const shuttles = (await req('GET', '/api/v1/shuttles', { token: key })).json;
+    expect(shuttles.total).toBeGreaterThan(0);
+    expect((await req('GET', '/api/v1/shuttles/НЕТ', { token: key })).status).toBe(404);
+    expect((await req('GET', '/api/v1/parts/deliveries?state=никакое', { token: key })).status).toBe(400);
+    await req('POST', `/api/v1/calls/${c.id}/cancel`, { token: key, body: {} });
+    expect((await req('GET', '/api/v1/parts/deliveries', { token: key })).json.items.map(x => x.callId)).not.toContain(c.id);
+    expect((await req('GET', '/api/v1/parts/deliveries?state=all', { token: key })).json.items.map(x => x.callId)).toContain(c.id);
+    const summary = (await req('GET', '/api/v1/parts', { token: key })).json;
+    expect(Object.keys(summary)).toEqual(['stores', 'items', 'shuttles', 'deliveries']);
   });
 
   it('прежние адреса работают как раньше', async () => {

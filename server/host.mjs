@@ -290,7 +290,7 @@ export class ShiftHost {
     const now = this.now();
     this.engine.advance((now - this.lastTick) / 1000);
     this.lastTick = now;
-    this.feed.observe(this.engine.getState(), () => this.engine.slaRisks());
+    this.feed.observe(this.engine.getState(), () => this.engine.slaRisks(), () => this.engine.shiftAnomalies());
     // Отстающий клиент пропустил снимок: он получит свежий, как только догонит, даже если смена стоит на паузе
     if (now - this.lastPublish >= this.publishMs && (this.engine.version !== this.publishedVersion || this.skippedPublish)) this.publish();
     if (now - this.lastSnapshot >= this.snapshotMs) this.saveSnapshot();

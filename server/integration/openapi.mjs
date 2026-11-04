@@ -27,7 +27,7 @@ const oneOf = (...values) => ({ type: 'string', enum: values });
 const list = (item, extra = {}) => obj({ items: arr(item), total: int, nextCursor: { type: 'string', nullable: true, description: 'null — это последняя страница' }, ...extra });
 const op = (tag, summary, extra = {}, responses = {}) => ({ tags: [tag], summary, security: key, ...extra, responses: { ...responses, ...common } });
 
-const START = 'API: начало работы', CALLS = 'API: вызовы', CREW = 'API: бригада', REQS = 'API: заявки', PEOPLE = 'API: сотрудники', STANDS = 'API: стоянки', CATALOG = 'API: каталог', PARTS = 'API: ЗИП', SHIFT = 'API: смена и регламент', AUDIT = 'API: журнал и архив', EVENTS = 'API: события', ACCESS = 'API: доступ';
+const START = 'API: начало работы', CALLS = 'API: вызовы', CREW = 'API: бригада', REQS = 'API: заявки', PEOPLE = 'API: сотрудники', STANDS = 'API: стоянки', CATALOG = 'API: каталог', PARTS = 'API: ЗИП', SHIFT = 'API: смена и регламент', AUDIT = 'API: журнал и архив', VEHICLES = 'API: машины', ANOMALIES = 'API: аномалии', EVENTS = 'API: события', ACCESS = 'API: доступ';
 
 export const integrationTags = [
   { name: START, description: 'Кто я, справочники' },
@@ -37,7 +37,9 @@ export const integrationTags = [
   { name: PEOPLE, description: 'Штат, допуски, GPS' },
   { name: STANDS, description: 'Стоянки и борт вне стоянки' },
   { name: CATALOG, description: 'Каталог неисправностей смены и загрузка своего' },
-  { name: PARTS, description: 'Остатки складов и шаттлы' },
+  { name: PARTS, description: 'Номенклатура и каталожные номера, остатки, движения склада, доставки, шаттлы' },
+  { name: VEHICLES, description: 'Машины и спецтехника поимённо, что свободно' },
+  { name: ANOMALIES, description: 'Что идёт не так прямо сейчас: то же, что видит начальник смены' },
   { name: SHIFT, description: 'Сводка, итоги, погода, регламент, автопарки' },
   { name: AUDIT, description: 'Журнал идущей смены и архив закрытых' },
   { name: EVENTS, description: 'Тревоги, лента событий, вебхуки' },
@@ -72,7 +74,7 @@ export const integrationSchemas = {
   }),
   ApiShift: obj({
     airport: str, shift: str, time: iso, slaMinutes: num, weather: str, simulation: obj({ speed: num, paused: bool, scenario: { type: 'string', nullable: true } }),
-    calls: obj({ open: int, aog: int, atRisk: int, breached: int }), workers: obj({ total: int, available: int, offShift: int }), shuttles: obj({ total: int, free: int })
+    calls: obj({ open: int, aog: int, atRisk: int, breached: int }), anomalies: obj({ total: int, red: int }), workers: obj({ total: int, available: int, offShift: int }), shuttles: obj({ total: int, free: int })
   }),
   ApiCall: {
     ...obj({
@@ -102,7 +104,7 @@ export const integrationSchemas = {
       faultId: { type: 'string', description: 'Позиция каталога: GET /api/v1/faults' },
       faultText: { type: 'string', description: 'Неисправность своими словами. Не определилась однозначно — ответ 422 с вариантами detail.suggestions; новая неисправность передаётся вместе с ata и category' },
       ata: { type: 'string', example: '29' }, category,
-      tail: { type: 'string', example: 'RA-73001' }, flight: { type: 'string', example: 'SU1234' }, aircraftType: str, needPart: bool, partName: str
+      tail: { type: 'string', example: 'RA-73001' }, flight: { type: 'string', example: 'SU1234' }, aircraftType: str, needPart: bool, partName: str, partNumber: { type: 'string', description: 'Вместо partName, если номер закреплён' }
     }, ['stand']),
     example: { stand: '125', externalRef: 'ЗАЯВКА-0001', faultText: 'течь масла', tail: 'RA-73001', flight: 'SU1234', reportedAt: '2026-11-04T10:15:00Z' }
   },
@@ -136,7 +138,26 @@ export const integrationSchemas = {
     id: { type: 'string', description: 'Ваш код позиции: 3–64 знака. Если не указан, создаётся сервером' }, name: str, ata: { type: 'string', example: '29' }, category, priority, oftenAog: bool, specialization: str,
     requiredCrew: crewNeed, requiredVehicle: { type: 'string', nullable: true }, workSec: { type: 'integer', minimum: 10, maximum: 28800 }, part: { type: 'string', nullable: true, description: 'Название детали' }, action: str, keywords: str, mel: str
   }),
-  ApiParts: obj({ stores: arr({ type: 'object' }), stock: arr(obj({ partName: str })), couriers: arr({ type: 'object' }), waiting: arr({ type: 'object' }) }),
+  ApiPartItem: {
+    ...obj({ name: str, partNumber: { type: 'string', description: 'Каталожный номер (P/N), если закреплён' }, total: int, stores: arr(obj({ id: str, label: str, qty: int })), faults: arr(obj({ id: str, name: str })), waitingCalls: arr(str) }),
+    example: { name: 'выпрямительный блок', partNumber: '28-1234-5', total: 3, stores: [{ id: 'AK_4', label: 'АК-СЗ', qty: 2 }, { id: 'AK_1', label: 'АК-СВ', qty: 1 }], faults: [{ id: 'f_24_1', name: 'Отказ выпрямителя' }], waitingCalls: [] }
+  },
+  ApiPartStore: obj({ id: str, label: str, positions: { type: 'integer', description: 'Сколько наименований в наличии' }, units: { type: 'integer', description: 'Всего единиц' }, shuttles: arr(str) }),
+  ApiPartDelivery: obj({ callId: str, externalRef: str, stand: str, priority, part: str, partNumber: str, delivery, store: str, shuttle: str, carriedBy: str, delivered: bool, etaMin: num, etaAt: iso, alternativeEtaMin: num, explanation: str }),
+  ApiShuttle: obj({ id: str, label: str, state: oneOf('IDLE', 'TO_STORE', 'LOADING', 'TO_STAND', 'RETURNING'), homeStore: str, callId: { type: 'string', nullable: true }, cargo: obj({ part: str, stand: str }), lat: num, lon: num }),
+  ApiParts: obj({ stores: arr(obj({ id: str, label: str })), items: arr(ref('ApiPartItem')), shuttles: arr(ref('ApiShuttle')), deliveries: arr(ref('ApiPartDelivery')) }),
+  ApiVehicle: {
+    ...obj({
+      callsign: { type: 'string', description: 'Позывной', example: 'АВ-12' }, type: { type: 'string', description: 'SERVICE — служебная, ASSIGNED — закреплена за сотрудником, иначе вид спецтехники' }, label: str, state: oneOf('FREE', 'IN_USE'),
+      parking: obj({ id: str, label: str }), holder: obj({ workerId: str, employeeNumber: str, name: str, callId: { type: 'string', nullable: true } }), lat: num, lon: num
+    }),
+    example: { callsign: 'АВ-12', type: 'LIFT', label: 'Автовышка', state: 'IN_USE', parking: { id: 'PARKING_1', label: 'Автопарк-1' }, holder: { workerId: 'w-b1-02', employeeNumber: '10452', name: 'Фролов Г. В.', callId: 'EXT-MW23H4DZ-9418' }, lat: 55.97, lon: 37.41 }
+  },
+  ApiVehicleAvailability: obj({ type: str, label: str, free: int, total: int }),
+  ApiAnomaly: {
+    ...obj({ id: str, kind: oneOf('QUEUE_LONG', 'NO_REPLY', 'ROUTE_STALLED', 'NO_QUALIFIED', 'NO_FREE_QUALIFIED', 'NO_VEHICLE', 'GPS_LOST'), severity: oneOf('red', 'amber'), callId: str, externalRef: str, stand: str, workerId: str, employeeNumber: str, title: str, message: str, action: { type: 'string', nullable: true, description: 'Что проверить или сделать' }, since: iso }),
+    example: { id: 'EXT-MW23H4DZ-9418:vehicle', kind: 'NO_VEHICLE', severity: 'red', callId: 'EXT-MW23H4DZ-9418', stand: '125', title: 'Нет спецтехники: Автовышка', message: 'Вызов требует автовышку, свободных единиц в автопарках нет.', action: 'Дождитесь возврата техники или измените требование в каталоге для новых вызовов.', since: '2026-11-04T10:15:00.000Z' }
+  },
   ApiAlert: obj({ kind: oneOf('SLA_BREACHED', 'SLA_RISK', 'SLA_NO_CREW', 'PART_NOT_IN_STOCK', 'PART_WAITS_SHUTTLE'), severity: oneOf('red', 'amber'), callId: str, externalRef: str, stand: str, priority, deadlineAt: iso, leftMin: num, etaLeftMin: num, lateMin: num, part: str, etaMin: num, message: str }),
   ApiEvent: {
     ...obj({ id: { type: 'integer', description: 'Растёт' }, type: str, at: iso, data: { type: 'object' } }),
@@ -166,6 +187,8 @@ const crewErrors = { 404: fail('Нет вызова или сотрудника'
 const noWorker = { 404: fail('Нет сотрудника', ['unknown_worker']) };
 const noFault = { 404: fail('Нет позиции', ['unknown_fault']) };
 const faultErrors = { 400: fail('Неверные данные', ['bad_fault']), 409: fail('Такая позиция уже есть', ['fault_exists']) };
+const partParam = pathParam('part', 'Название или каталожный номер');
+const noPart = { 404: fail('Нет такой детали', ['unknown_part']) };
 const shiftCode = pathParam('code', 'Код закрытой смены');
 const notFound = { 404: fail('Нет такой смены', ['not_found']) };
 const journalParams = [q('limit', 'Сколько строк', { type: 'integer', default: 200, maximum: 1000 }), q('since', 'Не раньше этого времени, ISO 8601'), q('kinds', 'command, decision, event через запятую'), q('actor', 'Кто: логин или api:<имя ключа>'), q('format', 'json, csv, ndjson')];
@@ -227,8 +250,24 @@ export const integrationPaths = {
     delete: op(CATALOG, 'Убрать из каталога этой смены', { parameters: [pathId('Код позиции')] }, { 200: ok(removed), ...noFault })
   },
 
-  '/api/v1/parts': { get: op(PARTS, 'Склады, остатки всей номенклатуры, шаттлы, вызовы, ждущие деталь', { parameters: [q('q', 'Отбор по названию детали')] }, { 200: ok(ref('ApiParts')) }) },
-  '/api/v1/parts/stock': { put: op(PARTS, 'Свободные остатки от склада, до 500 позиций. Заявки, ждущие деталь, сразу её получают. Плохие строки не мешают остальным', { requestBody: body(obj({ items: arr(obj({ store: { type: 'string', description: 'id или название склада' }, partName: str, qty: int }, ['store', 'partName', 'qty'])) }, ['items'])) }, { 200: ok(obj({ applied: int, rejected: rejectedRows, notInCatalog: { type: 'array', items: str, description: 'Принятые детали, которых нет в каталоге: возможно, названия у систем расходятся' } })), 400: fail('Неверные данные', ['bad_stock']) }) },
+  '/api/v1/parts': { get: op(PARTS, 'Всё по ЗИП одним запросом: склады, номенклатура с остатками, шаттлы, идущие доставки', {}, { 200: ok(ref('ApiParts')) }) },
+  '/api/v1/parts/stores': { get: op(PARTS, 'Склады: сколько наименований и единиц, какие шаттлы приписаны', {}, { 200: ok(list(ref('ApiPartStore'))) }) },
+  '/api/v1/parts/items': { get: op(PARTS, 'Номенклатура: остаток по складам, в каких неисправностях нужна, какие вызовы ждут', { parameters: [q('q', 'Часть названия или каталожного номера'), q('store', 'id или название склада: только то, что там есть'), q('inStock', 'true — есть на складах, false — нет'), ...paging] }, { 200: ok(list(ref('ApiPartItem'))), 400: fail('Неверный параметр', ['bad_query']) }) },
+  '/api/v1/parts/items/{part}': {
+    get: op(PARTS, 'Деталь', { parameters: [partParam] }, { 200: ok(ref('ApiPartItem')), ...noPart }),
+    patch: op(PARTS, 'Закрепить за деталью каталожный номер (P/N); null снимает. Дальше склад работает по нему', { parameters: [partParam], requestBody: body(obj({ partNumber: { type: 'string', nullable: true, example: '28-1234-5' } }, ['partNumber'])) }, { 200: ok(ref('ApiPartItem')), 400: fail('Неверный номер', ['bad_part_number']), ...noPart, 409: fail('Номер уже закреплён за другой деталью', ['part_number_taken']) })
+  },
+  '/api/v1/parts/stock': { put: op(PARTS, 'Свободные остатки от склада, до 500 позиций. Заявки, ждущие деталь, сразу её получают. Плохие строки не мешают остальным', { requestBody: body(obj({ items: arr(obj({ store: { type: 'string', description: 'id или название склада' }, partName: str, partNumber: { type: 'string', description: 'Вместо partName, если номер закреплён' }, qty: int }, ['store', 'qty'])) }, ['items'])) }, { 200: ok(obj({ applied: int, rejected: rejectedRows, notInCatalog: { type: 'array', items: str, description: 'Принятые детали, которых нет в каталоге: возможно, названия у систем расходятся' } })), 400: fail('Неверные данные', ['bad_stock']) }) },
+  '/api/v1/parts/stock/movements': { post: op(PARTS, 'Движения склада: приход и выдача относительно текущего остатка, до 500. Выдать больше, чем есть, нельзя. Используйте Idempotency-Key: повтор иначе посчитается дважды', { parameters: [idem], requestBody: body(obj({ items: arr(obj({ store: { type: 'string', description: 'id или название склада' }, partName: str, partNumber: { type: 'string', description: 'Вместо partName, если номер закреплён' }, delta: { type: 'integer', description: 'Плюс — приход, минус — выдача' } }, ['store', 'delta'])) }, ['items'])) }, { 200: ok(obj({ applied: int, rejected: rejectedRows, stock: arr(obj({ store: str, partName: str, qty: int })) })), 400: fail('Неверные данные', ['bad_movements']) }) },
+  '/api/v1/parts/deliveries': { get: op(PARTS, 'Доставки деталей к бортам: как едет, кто везёт, когда будет', { parameters: [q('state', 'open — идущие, all — все за смену'), q('callId', 'Номер вызова'), ...paging] }, { 200: ok(list(ref('ApiPartDelivery'))), 400: fail('Неверный параметр', ['bad_query']) }) },
+  '/api/v1/shuttles': { get: op(PARTS, 'Шаттлы ЗИП: что делают, что везут, где находятся', {}, { 200: ok(list(ref('ApiShuttle'))) }) },
+  '/api/v1/shuttles/{id}': { get: op(PARTS, 'Шаттл', { parameters: [pathId('Номер шаттла')] }, { 200: ok(ref('ApiShuttle')), 404: fail('Нет шаттла', ['unknown_shuttle']) }) },
+
+  '/api/v1/vehicles': { get: op(VEHICLES, 'Машины и спецтехника поимённо: позывной, вид, у кого, где', { parameters: [q('type', 'SERVICE, ASSIGNED или вид спецтехники: см. /reference'), q('state', 'FREE, IN_USE'), q('parking', 'id автопарка'), ...paging] }, { 200: ok(list(ref('ApiVehicle'))) }) },
+  '/api/v1/vehicles/availability': { get: op(VEHICLES, 'Сколько свободно по видам', {}, { 200: ok(list(ref('ApiVehicleAvailability'))) }) },
+  '/api/v1/vehicles/{callsign}': { get: op(VEHICLES, 'Машина по позывному', { parameters: [pathParam('callsign', 'Позывной, например АВ-12')] }, { 200: ok(ref('ApiVehicle')), 404: fail('Нет машины', ['unknown_vehicle']) }) },
+
+  '/api/v1/anomalies': { get: op(ANOMALIES, 'Аномалии смены: долгая очередь, нет ответа, стоит маршрут, нет допущенных или техники, потерян GPS. Появление и снятие приходят событиями anomaly.raised и anomaly.resolved', { parameters: [q('kind', 'Вид аномалии: см. /reference'), q('severity', 'red, amber'), q('callId', 'Номер вызова'), q('worker', 'id или табельный номер'), ...paging] }, { 200: ok(list(ref('ApiAnomaly'))), 400: fail('Неверный параметр', ['bad_query']) }) },
 
   '/api/v1/shift': { get: op(SHIFT, 'Сводка смены: вызовы, риск по нормативу, люди, шаттлы', {}, { 200: ok(ref('ApiShift')) }) },
   '/api/v1/shift/report': { get: op(SHIFT, 'Итоги смены на сейчас: те же показатели, что в архиве после закрытия', {}, { 200: ok(ref('ApiShiftReport')) }) },
