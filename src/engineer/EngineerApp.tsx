@@ -131,8 +131,8 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   // У каждой диспетчерской своя смена: сотрудники и вход — в смене с этим кодом
   const [room, setRoom] = useState<string>(readInitialRoom);
   const [pickId, setPickId] = useState<string>(() => readInitialWorkerId() || '');
-  // PIN смены запоминается на телефоне вместе с кодом смены и сотрудником: вход в одно нажатие
-  const [pin, setPin] = useState(() => { try { return localStorage.getItem(PIN_KEY) || ''; } catch { return ''; } });
+  // PIN инженера хранится только в памяти сессии и не оседает в localStorage
+  const [pin, setPin] = useState('');
   const [loginError, setLoginError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Пустой список сотрудников: смены нет или до сервера не достучаться
@@ -206,7 +206,11 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
       setLoginError(res.reason === 'too_many' ? 'Слишком много попыток, подождите минуту' : res.reason === 'offline' ? 'Сервер не отвечает' : 'Неверный PIN');
       return;
     }
-    try { localStorage.setItem(STORAGE_KEY, pickId); localStorage.setItem(ROOM_KEY, room); localStorage.setItem(PIN_KEY, pin); } catch { /* без хранилища */ }
+    try {
+      localStorage.setItem(STORAGE_KEY, pickId);
+      localStorage.setItem(ROOM_KEY, room);
+      localStorage.removeItem(PIN_KEY);
+    } catch { /* без хранилища */ }
     saveSession(res.session, 'engineer');
     setNotice(null);
     setSession(res.session);
