@@ -6,7 +6,7 @@
  */
 import { createHmac } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
-import { isIP } from 'node:net';
+import { BlockList, isIP } from 'node:net';
 
 export const WEBHOOK_EVENTS = [
   'call.created', 'call.assigned', 'call.crew_accepted', 'call.crew_declined', 'call.crew_arrived', 'call.work_started', 'call.completed', 'call.cancelled', 'call.priority_changed',
@@ -16,30 +16,47 @@ const RETRY_MS = [1000, 5000];
 const TIMEOUT_MS = 5000;
 const DISABLE_AFTER = 20;
 
+const privateBlockList = new BlockList();
+// IPv4: частные, локальные, петлевые, служебные и зарезервированные диапазоны
+privateBlockList.addSubnet('0.0.0.0', 8, 'ipv4');
+privateBlockList.addSubnet('10.0.0.0', 8, 'ipv4');
+privateBlockList.addSubnet('100.64.0.0', 10, 'ipv4');
+privateBlockList.addSubnet('127.0.0.0', 8, 'ipv4');
+privateBlockList.addSubnet('169.254.0.0', 16, 'ipv4');
+privateBlockList.addSubnet('172.16.0.0', 12, 'ipv4');
+privateBlockList.addSubnet('192.0.0.0', 24, 'ipv4');
+privateBlockList.addSubnet('192.0.2.0', 24, 'ipv4');
+privateBlockList.addSubnet('192.168.0.0', 16, 'ipv4');
+privateBlockList.addSubnet('198.18.0.0', 15, 'ipv4');
+privateBlockList.addSubnet('198.51.100.0', 24, 'ipv4');
+privateBlockList.addSubnet('203.0.113.0', 24, 'ipv4');
+privateBlockList.addSubnet('224.0.0.0', 4, 'ipv4');
+privateBlockList.addSubnet('240.0.0.0', 4, 'ipv4');
+privateBlockList.addAddress('255.255.255.255', 'ipv4');
+
+// IPv6: петлевые, локальные (ULA, link-local, site-local), NAT64, 6to4, IPv4-совместимые
+privateBlockList.addAddress('::', 'ipv6');
+privateBlockList.addAddress('::1', 'ipv6');
+privateBlockList.addSubnet('::', 96, 'ipv6');
+privateBlockList.addSubnet('64:ff9b::', 96, 'ipv6');
+privateBlockList.addSubnet('64:ff9b:1::', 48, 'ipv6');
+privateBlockList.addSubnet('100::', 64, 'ipv6');
+privateBlockList.addSubnet('2001:db8::', 32, 'ipv6');
+privateBlockList.addSubnet('2001:10::', 28, 'ipv6');
+privateBlockList.addSubnet('2001:20::', 28, 'ipv6');
+privateBlockList.addSubnet('2002::', 16, 'ipv6');
+privateBlockList.addSubnet('fc00::', 7, 'ipv6');
+privateBlockList.addSubnet('fe80::', 10, 'ipv6');
+privateBlockList.addSubnet('fec0::', 10, 'ipv6');
+privateBlockList.addSubnet('ff00::', 8, 'ipv6');
+
 /** Адрес из внутренней сети: туда сервер по чужой просьбе не ходит (иначе вебхук становится сканером внутренней сети) */
 export function isPrivateAddress(ip) {
-  let a = ip.toLowerCase();
-  if (a.startsWith('::ffff:')) {
-    const rest = a.slice(7);
-    if (rest.includes('.')) {
-      a = rest;
-    } else {
-      const parts = rest.split(':');
-      if (parts.length === 2) {
-        const hi = parseInt(parts[0], 16);
-        const lo = parseInt(parts[1], 16);
-        if (Number.isInteger(hi) && Number.isInteger(lo) && hi >= 0 && hi <= 0xffff && lo >= 0 && lo <= 0xffff) {
-          a = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
-        }
-      }
-    }
-  }
-  if (isIP(a) === 6) return a === '::1' || a === '::' || /^f[cd]/.test(a) || /^fe[89ab]/.test(a);
-  const p = a.split('.').map(Number);
-  return p.length === 4 && p.every(n => Number.isInteger(n) && n >= 0 && n <= 255) && (
-    p[0] === 0 || p[0] === 10 || p[0] === 127 || (p[0] === 100 && p[1] >= 64 && p[1] <= 127) || (p[0] === 169 && p[1] === 254)
-    || (p[0] === 172 && p[1] >= 16 && p[1] <= 31) || (p[0] === 192 && p[1] === 168) || p[0] >= 224
-  );
+  if (typeof ip !== 'string') return true;
+  const raw = ip.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  const ver = isIP(raw);
+  if (!ver) return true;
+  return privateBlockList.check(raw, ver === 4 ? 'ipv4' : 'ipv6');
 }
 
 export const sign = (secret, timestamp, body) => `sha256=${createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex')}`;
