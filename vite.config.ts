@@ -32,6 +32,12 @@ export default defineConfig({
       '/ws': { target: 'ws://127.0.0.1:8787', ws: true }
     }
   },
+  preview: {
+    proxy: {
+      '/api': 'http://127.0.0.1:8787',
+      '/ws': { target: 'ws://127.0.0.1:8787', ws: true }
+    }
+  },
   // Тесты только из этого репозитория: вспомогательные worktree (.claude/) не подхватываются
   test: {
     exclude: ['**/node_modules/**', '**/dist/**', '.claude/**']

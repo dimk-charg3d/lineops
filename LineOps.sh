@@ -172,40 +172,70 @@ stt_start() {
 
 # ── LineProxy: устойчивый шифрованный туннель для мобильных устройств ────────
 lineproxy_running() { [ -f "$RUN_DIR/lineproxy.pid" ] && kill -0 "$(cat "$RUN_DIR/lineproxy.pid")" 2>/dev/null; }
-lineproxy_stop() { if lineproxy_running; then kill "$(cat "$RUN_DIR/lineproxy.pid")" 2>/dev/null || true; fi; rm -f "$RUN_DIR/lineproxy.pid"; }
+# Узел этой папки, даже если pid-файл уже указывает на другой процесс: зависший старый узел держит порт и шлёт на старый адрес
+lineproxy_pids() { pgrep -f "^node dist-proxy/lineproxy\.mjs run --config $RUN_DIR/lineproxy\.json" 2>/dev/null || true; }
+lineproxy_stop() {
+    local pids; pids="$(lineproxy_pids)"
+    if lineproxy_running; then pids="$pids $(cat "$RUN_DIR/lineproxy.pid")"; fi
+    # shellcheck disable=SC2086
+    [ -n "${pids// /}" ] && kill $pids 2>/dev/null
+    rm -f "$RUN_DIR/lineproxy.pid"
+    local i; for i in 1 2 3 4 5 6 7 8 9 10; do lineproxy_port_busy || return 0; sleep 0.3; done
+    return 0
+}
+lineproxy_port_busy() { (exec 3<>"/dev/tcp/127.0.0.1/$LINEPROXY_PORT") >/dev/null 2>&1; }
+# Адрес этой машины в локальной сети: не VPN (его маршрут ip route get выбрал бы первым) и не мосты Docker, телефону туда не попасть
+lineproxy_lan_host() {
+    local addrs=""
+    if command -v ip >/dev/null 2>&1; then
+        addrs="$(ip -4 -o addr show scope global up 2>/dev/null | awk '$2 !~ /^(docker|br-|veth|virbr|tun|tap|wg|ppp|zt|tailscale)/ { sub(/\/.*/, "", $4); print $4 }')"
+    elif command -v ifconfig >/dev/null 2>&1; then
+        addrs="$(ifconfig 2>/dev/null | awk '/inet / && $2 != "127.0.0.1" { print $2 }')"
+    fi
+    addrs="$(printf '%s\n' "$addrs" | grep -Ev '^(198\.1[89]\.|$)' || true)"
+    printf '%s\n' "$addrs" | grep -E '^(192\.168\.|10\.|172\.(1[6-9]|2[0-9]|3[01])\.)' | head -1 | grep . || printf '%s\n' "$addrs" | head -1
+}
 lineproxy_start() {
-    if lineproxy_running; then say "LineProxy уже слушает на порту $LINEPROXY_PORT."; return 0; fi
     ensure_node || { warn "Для запуска LineProxy нужен Node.js 20+"; return 0; }
     if [ ! -f "dist-proxy/lineproxy.mjs" ]; then
         say "Собираю узел LineProxy…"
         npm run --silent build:proxy || { warn "Сборка LineProxy не удалась."; return 0; }
     fi
+    # Узел всегда перезапускается: настройки он читает только при старте, а сервер и адрес могли смениться
+    lineproxy_stop
+    if lineproxy_port_busy; then warn "Порт $LINEPROXY_PORT занят другой программой: LineProxy не запущен. Задайте LINEPROXY_PORT=<порт>."; return 0; fi
     mkdir -p "$RUN_DIR"
     local lp_cfg="$RUN_DIR/lineproxy.json"
     local upstream="$URL"
+    # Сайт на Node.js только раздаёт страницы, сервер смены слушает отдельно
+    if [ "${MODE:-}" = "Node.js" ]; then upstream="http://127.0.0.1:8787/"; fi
     local host="${LINEPROXY_HOST:-}"
     # Адрес берётся при каждом запуске: на другой сети (Wi-Fi площадки) QR должен вести на новый адрес
-    if [ -z "$host" ]; then
-        if command -v ip >/dev/null 2>&1; then host="$(ip route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)"; fi
-        if [ -z "$host" ] && command -v hostname >/dev/null 2>&1; then host="$(hostname -I 2>/dev/null | awk '{print $1}')"; fi
-        if [ -z "$host" ] && command -v ifconfig >/dev/null 2>&1; then host="$(ifconfig 2>/dev/null | grep 'inet ' | grep -v '127.0.0.1' | awk '{print $2}' | head -1)"; fi
-        if [ -z "$host" ]; then host=127.0.0.1; warn "Адрес в сети не определён: телефоны не подключатся. Задайте LINEPROXY_HOST."; fi
-    fi
+    [ -n "$host" ] || host="$(lineproxy_lan_host)"
+    if [ -z "$host" ]; then host=127.0.0.1; warn "Адрес в сети не определён: телефоны не подключатся. Задайте LINEPROXY_HOST."; fi
     if [ ! -f "$lp_cfg" ]; then
         node dist-proxy/lineproxy.mjs init --config "$lp_cfg" --host "$host" --port "$LINEPROXY_PORT" --upstream "$upstream" --name "LineOps Local" --quiet >/dev/null 2>&1 \
             || { warn "Не удалось создать конфиг LineProxy."; return 0; }
     else
-        node scripts/lineproxy/sync-config.mjs "$lp_cfg" "$host" "$upstream" || warn "Конфиг LineProxy не обновлён: QR может вести на старый адрес ($lp_cfg)."
+        node scripts/lineproxy/sync-config.mjs "$lp_cfg" "$host" "$upstream" "$LINEPROXY_PORT" || warn "Конфиг LineProxy не обновлён: QR может вести на старый адрес ($lp_cfg)."
     fi
     nohup node dist-proxy/lineproxy.mjs run --config "$lp_cfg" >"$RUN_DIR/lineproxy.log" 2>&1 &
-    echo $! >"$RUN_DIR/lineproxy.pid"
-    if wait_http "http://127.0.0.1:$LINEPROXY_PORT/lp/health" 15; then
-        say "LineProxy туннель: поднят на порту $LINEPROXY_PORT"
-        say "  upstream: $upstream"
-        node dist-proxy/lineproxy.mjs link --config "$lp_cfg"
-    else
-        warn "LineProxy не ответил (см. $RUN_DIR/lineproxy.log)"
+    local pid=$!
+    echo "$pid" >"$RUN_DIR/lineproxy.pid"
+    if ! wait_http "http://127.0.0.1:$LINEPROXY_PORT/lp/health" 15 || ! kill -0 "$pid" 2>/dev/null; then
+        warn "LineProxy не запустился (см. $RUN_DIR/lineproxy.log)"
+        return 0
     fi
+    # Узел жив, но телефоны увидят «сервер не отвечает», если он не достаёт сервер смены: говорим об этом сразу
+    local i up=""
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        if curl -fsS --max-time 2 "http://127.0.0.1:$LINEPROXY_PORT/lp/health" 2>/dev/null | grep -q '"up":true'; then up=1; break; fi
+        sleep 0.5
+    done
+    say "LineProxy туннель: поднят на порту $LINEPROXY_PORT, адрес для телефонов $host"
+    say "  сервер смены: $upstream"
+    [ -n "$up" ] || warn "LineProxy не достаёт сервер смены $upstream: телефоны увидят «сервер не отвечает»."
+    node dist-proxy/lineproxy.mjs link --config "$lp_cfg"
 }
 
 # ── Docker: сайт и сервер смены в контейнерах ────────────────────────────────
@@ -280,9 +310,19 @@ run_docker() {
     return 0
 }
 
+pick_node_port() {
+    port_busy() { (exec 3<>"/dev/tcp/127.0.0.1/$1") >/dev/null 2>&1; }
+    if [ -n "${LINEOPS_PORT:-}" ]; then PORT="$LINEOPS_PORT"; return; fi
+    PORT=""
+    for p in 8080 8081 8090 3000 5173; do
+        if ! port_busy "$p"; then PORT="$p"; break; fi
+    done
+    [ -n "$PORT" ] || die "Порты 8080, 8081, 8090 заняты: задайте LINEOPS_PORT=<порт>."
+}
+
 # ── Node.js: то же без Docker ────────────────────────────────────────────────
 run_node() {
-    PORT="${LINEOPS_PORT:-8080}"
+    pick_node_port
     URL="http://localhost:${PORT}/"
     say "Node.js $(node -v): ставлю зависимости и собираю (около минуты)…"
     [ -d node_modules ] || npm ci --no-audit --no-fund
