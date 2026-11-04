@@ -285,21 +285,57 @@ export class ShiftHost {
     this.saveSnapshot();
   }
 
+  #reportTickError(scope, err, now) {
+    this.tickErrors = (this.tickErrors ?? 0) + 1;
+    try { this.metrics.inc('lineops_tick_errors_total', 'Ошибки в такте смены'); } catch { /* метрики */ }
+    if (now - (this.lastTickErrorAt ?? 0) >= 60_000) {
+      this.lastTickErrorAt = now;
+      const count = this.tickErrors;
+      this.tickErrors = 0;
+      this.log.error('shift_tick_failed', { scope, err, count });
+      try {
+        this.store.addEvent(now, 'system', 'tick_failed', {
+          scope,
+          error: String(err?.message ?? err),
+          count,
+        });
+      } catch { /* если база недоступна */ }
+      try {
+        this.#toDesks({
+          t: 'toast',
+          message: scope === 'engine'
+            ? 'Предупреждение: сбой моделирования смены'
+            : 'Предупреждение: сбой фоновой интеграции ленты событий',
+          durationMs: 5000,
+        });
+      } catch { /* отправка */ }
+    }
+  }
+
   /** Ход времени, публикация состояния и периодический снимок */
   tick() {
     const now = this.now();
     const dt = (now - this.lastTick) / 1000;
     this.lastTick = now;
+
     try {
       this.engine.advance(dt);
+    } catch (err) {
+      this.#reportTickError('engine', err, now);
+    }
+
+    try {
       this.feed.observe(this.engine.getState(), () => this.engine.slaRisks(), () => this.engine.shiftAnomalies());
+    } catch (err) {
+      this.#reportTickError('feed', err, now);
+    }
+
+    try {
       // Отстающий клиент пропустил снимок: он получит свежий, как только догонит, даже если смена стоит на паузе
       if (now - this.lastPublish >= this.publishMs && (this.engine.version !== this.publishedVersion || this.skippedPublish)) this.publish();
       if (now - this.lastSnapshot >= this.snapshotMs) this.saveSnapshot();
     } catch (err) {
-      this.log.error('shift_tick_failed', { err });
-      try { this.store.addEvent(now, 'system', 'tick_failed', { error: String(err?.message ?? err) }); } catch { /* если база недоступна */ }
-      try { this.metrics.inc('lineops_tick_errors_total', 'Ошибки в такте смены'); } catch { /* метрики */ }
+      this.#reportTickError('publish', err, now);
     }
   }
 
