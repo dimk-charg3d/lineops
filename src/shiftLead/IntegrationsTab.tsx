@@ -19,7 +19,8 @@ const EVENT_LABEL: Record<string, string> = {
   'call.created': 'Вызов создан', 'call.assigned': 'Назначена бригада', 'call.crew_arrived': 'Бригада у борта', 'call.work_started': 'Работы начаты', 'call.completed': 'Вызов закрыт',
   'call.cancelled': 'Вызов отменён', 'call.priority_changed': 'Сменился приоритет', 'sla.risk': 'Риск норматива', 'sla.breached': 'Норматив нарушен', 'part.planned': 'План доставки детали',
   'part.delivered': 'Деталь у борта', 'request.created': 'Заявка извне', 'request.accepted': 'Заявка принята', 'request.rejected': 'Заявка отклонена',
-  'call.crew_accepted': 'Инженер принял вызов', 'call.crew_declined': 'Инженер отказался'
+  'call.crew_accepted': 'Инженер принял вызов', 'call.crew_declined': 'Инженер отказался',
+  'anomaly.raised': 'Аномалия', 'anomaly.resolved': 'Аномалия снята'
 };
 
 export const IntegrationsTab: React.FC<{ session: Session }> = ({ session }) => {

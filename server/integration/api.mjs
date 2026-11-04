@@ -39,6 +39,7 @@ const MAX_WAIT_SEC = 30;
 const MAX_REPORT_AGE_MS = 24 * 3600_000;
 const COMMAND_STATUS = { unknown_task: 404, unknown_request: 404, unknown_worker: 404, forbidden: 403, shift_lead_only: 403, not_in_work: 409, not_pending: 409, not_accepted: 409, not_yours: 409, bad_priority: 409 };
 const WEATHER_MODES = ['CLEAR', 'RAIN', 'BLIZZARD', 'ICE', 'FOG'];
+const ANOMALY_KINDS = ['QUEUE_LONG', 'NO_REPLY', 'ROUTE_STALLED', 'NO_QUALIFIED', 'NO_FREE_QUALIFIED', 'NO_VEHICLE', 'GPS_LOST'];
 
 const round1 = v => (v == null ? null : Math.round(v * 10) / 10);
 const hash = v => createHash('sha256').update(v).digest();
@@ -161,6 +162,9 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
   const saveKeys = () => store.setMeta('integration_keys', JSON.stringify(keys));
   const hooks = loadList('integration_webhooks');
   const saveHooks = () => store.setMeta('integration_webhooks', JSON.stringify(hooks));
+  // Каталожные номера деталей: у ядра детали по названию, а склад авиакомпании работает с P/N. Живут между сменами
+  const partNumbers = (() => { try { return JSON.parse(store.getMeta('integration_part_numbers') || '{}'); } catch { return {}; } })();
+  const savePartNumbers = () => store.setMeta('integration_part_numbers', JSON.stringify(partNumbers));
   const keyLimit = slidingLimit({ windowMs: 60_000, max: 600 });
   const badKeyLimit = slidingLimit({ windowMs: 60_000, max: 30 });
   const idem = new Map();
@@ -352,6 +356,75 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
     return listOf(out.items.map(({ ts, time: _t, simSec: _s, summary, data, ...row }) => ({ at: new Date(ts).toISOString(), text: summary, ...row, ...(data ? { data: withoutSimTime(data) } : {}) })));
   };
 
+  // ── Детали ──
+  const numbersOf = room => (partNumbers[`${room.owner ?? ''}|${airportOf(room)}`] ??= {});
+  const numberOfPart = (room, name) => Object.entries(numbersOf(room)).find(([, n]) => n === name)?.[0];
+  /** Название детали по строке запроса: каталожный номер или название */
+  const partNameOf = (room, row) => (typeof row?.partNumber === 'string' ? numbersOf(room)[row.partNumber] ?? null : cleanText(row?.partName, 200) || null);
+  const partItems = room => {
+    const { stores, stock, waiting } = room.host.engine.partsOverview('');
+    const faults = room.host.engine.searchFaults('', 5000);
+    return stock.map(row => {
+      const number = numberOfPart(room, row.partName);
+      return {
+        name: row.partName, ...(number ? { partNumber: number } : {}),
+        total: Object.values(row.qty).reduce((a, b) => a + b, 0),
+        stores: stores.map(st => ({ id: st.id, label: st.label, qty: row.qty[st.id] ?? 0 })),
+        faults: faults.filter(f => f.part === row.partName).map(f => ({ id: f.id, name: f.name })),
+        waitingCalls: waiting.filter(x => x.partName === row.partName).map(x => x.callId)
+      };
+    });
+  };
+  const partItem = (room, key) => partItems(room).find(i => i.name === key || i.partNumber === key);
+  const shuttleViews = room => {
+    const engine = room.host.engine;
+    const { shuttles, stores } = engine.partsOverview('');
+    return shuttles.map(c => ({
+      id: c.id, label: c.label, state: c.phase, homeStore: stores.find(st => st.id === c.homeStoreId)?.label ?? c.homeStoreId, callId: c.callId,
+      ...(c.cargo ? { cargo: { part: c.cargo.partName, stand: shortStand(c.cargo.standLabel) } } : {}), ...(engine.mapToGeo(c.x, c.y) ?? {})
+    }));
+  };
+  const deliveryView = (room, t, s, clock) => {
+    const p = t.partPlan;
+    return {
+      callId: t.id, ...(t.externalRef ? { externalRef: t.externalRef } : {}), stand: shortStand(t.standLabel), priority: t.priority, part: p.partName,
+      ...(numberOfPart(room, p.partName) ? { partNumber: numberOfPart(room, p.partName) } : {}), delivery: p.mode, ...(p.storeLabel ? { store: p.storeLabel } : {}),
+      ...(p.courierId ? { shuttle: p.courierId } : {}), ...(p.carrierWorkerId ? { carriedBy: p.carrierWorkerId } : {}), delivered: !!p.delivered, etaMin: p.partEtaMin,
+      ...(!p.delivered && p.plannedAtSimSec != null ? { etaAt: clock.iso(p.plannedAtSimSec + p.partEtaMin * 60) } : {}), ...(p.alternativeEtaMin != null ? { alternativeEtaMin: p.alternativeEtaMin } : {}), explanation: p.explanation
+    };
+  };
+
+  // ── Машины ──
+  const vehicleViews = room => {
+    const engine = room.host.engine;
+    const s = engine.getState();
+    return engine.vehicleRoster().map(v => {
+      const holder = v.holderId ? s.workers.find(w => w.id === v.holderId) : null;
+      const point = holder ?? (v.x != null ? v : null);
+      return {
+        callsign: v.callsign, type: v.kind ?? (v.own ? 'ASSIGNED' : 'SERVICE'), label: v.label, state: holder ? 'IN_USE' : 'FREE',
+        ...(v.parkingId ? { parking: { id: v.parkingId, label: v.parkingLabel } } : {}),
+        ...(holder ? { holder: { workerId: holder.id, ...(holder.employeeNumber ? { employeeNumber: holder.employeeNumber } : {}), name: holder.fullName ?? holder.name, callId: holder.currentTaskId ?? null } } : {}),
+        ...(point ? engine.mapToGeo(point.x, point.y) ?? {} : {})
+      };
+    });
+  };
+
+  // ── Аномалии ──
+  const anomalyViews = room => {
+    const s = room.host.engine.getState();
+    return room.host.engine.shiftAnomalies().map(a => {
+      const call = a.taskId ? findCall(s, a.taskId) : null;
+      const worker = a.workerId ? s.workers.find(w => w.id === a.workerId) : null;
+      const since = room.host.feed.anomalySince(a.id);
+      return {
+        id: a.id, kind: a.kind, severity: a.tone === 'danger' ? 'red' : 'amber', ...(a.taskId ? { callId: a.taskId } : {}), ...(call?.externalRef ? { externalRef: call.externalRef } : {}),
+        ...(call ? { stand: shortStand(call.standLabel) } : {}), ...(a.workerId ? { workerId: a.workerId } : {}), ...(worker?.employeeNumber ? { employeeNumber: worker.employeeNumber } : {}),
+        title: a.title, message: a.detail, action: a.action, since: new Date(since ?? now()).toISOString()
+      };
+    });
+  };
+
   /** Итоги смены на языке API: идущая и закрытая отвечают одинаково */
   const reportOf = summary => {
     if (!summary) return null;
@@ -398,7 +471,7 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
       tailNumber: cleanText(body.tail, 12) || undefined,
       aircraftType: cleanText(body.aircraftType, 60) || undefined,
       needPart: typeof body.needPart === 'boolean' ? body.needPart : undefined,
-      partName: cleanText(body.partName, 200) || undefined,
+      partName: (typeof body.partNumber === 'string' ? numbersOf(room)[body.partNumber] : cleanText(body.partName, 200)) || undefined,
       createdAtSimSec
     });
     if (built.error) throw new HttpError(422, built.error, built.suggestions ? { suggestions: built.suggestions } : undefined);
@@ -453,7 +526,7 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
       ...roomOf(w).host.engine.referenceData(),
       callStates: CALL_STATES, priorities: ['AOG', 'URGENT', 'ROUTINE'], categories: ['A', 'B1', 'B2'], slaStates: ['ON_TRACK', 'AT_RISK', 'MET', 'BREACHED', 'NOT_APPLICABLE'],
       partDelivery: ['COURIER', 'VIA_STORE', 'QUEUED', 'ORDER', 'NONE'], requestSources: ['PILOT', 'CABIN_CREW', 'GROUND_STAFF', 'OCC'], eventTypes: WEBHOOK_EVENTS, scopes: SCOPES,
-      crewResponses: ['PENDING', 'ACCEPTED'], workerStates: ['AVAILABLE', 'EN_ROUTE', 'ON_SITE', 'RETURNING', 'OFF_SHIFT'], weatherModes: WEATHER_MODES, vehicleKinds: [...VEHICLE_KINDS]
+      crewResponses: ['PENDING', 'ACCEPTED'], workerStates: ['AVAILABLE', 'EN_ROUTE', 'ON_SITE', 'RETURNING', 'OFF_SHIFT'], weatherModes: WEATHER_MODES, vehicleKinds: [...VEHICLE_KINDS], vehicleTypes: ['SERVICE', 'ASSIGNED', ...VEHICLE_KINDS], vehicleStates: ['FREE', 'IN_USE'], shuttleStates: ['IDLE', 'TO_STORE', 'LOADING', 'TO_STAND', 'RETURNING'], anomalyKinds: ANOMALY_KINDS
     })),
 
     R('GET', '/api/v1/shift', 'read', (_, w) => {
@@ -465,6 +538,7 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
         airport: airportOf(room), shift: room.code, time: new Date(now()).toISOString(), slaMinutes: s.regulation.slaMinutes, weather: s.weatherMode,
         simulation: { speed: s.simSpeed, paused: s.isPaused, scenario: s.activeScenarioName },
         calls: { open: open.length, aog: open.filter(t => t.priority === 'AOG').length, atRisk: risks.filter(r => r.lateMin > 0 && r.slaLeftMin >= 0).length, breached: risks.filter(r => r.slaLeftMin < 0).length },
+        anomalies: (list => ({ total: list.length, red: list.filter(a => a.tone === 'danger').length }))(room.host.engine.shiftAnomalies()),
         workers: { total: s.workers.length, available: s.workers.filter(x => !x.offShift && (x.status === 'FREE_STATIONARY' || x.status === 'FREE_PATROLLING')).length, offShift: s.workers.filter(x => x.offShift).length },
         shuttles: { total: s.couriers.length, free: s.couriers.filter(c => c.status === 'IDLE' || c.status === 'RETURNING').length }
       };
@@ -895,7 +969,78 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
       return requestView(s.requests.find(r => r.id === ctx.params.id), s);
     })),
 
-    R('GET', '/api/v1/parts', 'read', (ctx, w) => roomOf(w).host.engine.partsOverview(cleanText(ctx.url.searchParams.get('q'), 200))),
+    R('GET', '/api/v1/parts', 'read', (_, w) => {
+      const room = roomOf(w);
+      const s = room.host.engine.getState();
+      const clock = clockOf(s, now());
+      return {
+        stores: room.host.engine.partsOverview('').stores, items: partItems(room), shuttles: shuttleViews(room),
+        deliveries: s.tasks.filter(t => t.partPlan && !t.partPlan.delivered && t.partPlan.mode !== 'NONE').map(t => deliveryView(room, t, s, clock))
+      };
+    }),
+
+    R('GET', '/api/v1/parts/stores', 'read', (_, w) => {
+      const room = roomOf(w);
+      const items = partItems(room);
+      return listOf(room.host.engine.partsOverview('').stores.map(st => ({
+        id: st.id, label: st.label, positions: items.filter(i => i.stores.find(x => x.id === st.id).qty > 0).length, units: items.reduce((n, i) => n + i.stores.find(x => x.id === st.id).qty, 0),
+        shuttles: shuttleViews(room).filter(c => c.homeStore === st.label).map(c => c.id)
+      })));
+    }),
+
+    R('GET', '/api/v1/parts/items', 'read', (ctx, w) => {
+      const room = roomOf(w);
+      const q = ctx.url.searchParams;
+      const text = cleanText(q.get('q'), 200).toLowerCase(), store = q.get('store'), inStock = q.get('inStock');
+      if (inStock && inStock !== 'true' && inStock !== 'false') throw new HttpError(400, 'bad_query', 'inStock');
+      const list = partItems(room).filter(i => (!text || i.name.toLowerCase().includes(text) || i.partNumber?.toLowerCase().includes(text))
+        && (!store || i.stores.some(x => (x.id === store || x.label === store) && x.qty > 0))
+        && (!inStock || (i.total > 0) === (inStock === 'true')));
+      return page(ctx, intParam, list);
+    }),
+
+    R('GET', '/api/v1/parts/items/{part}', 'read', (ctx, w) => {
+      const item = partItem(roomOf(w), ctx.params.part);
+      if (!item) throw new HttpError(404, 'unknown_part');
+      return item;
+    }),
+
+    // Каталожный номер закрепляется за деталью: дальше склад и система ТОиР работают по нему
+    R('PATCH', '/api/v1/parts/items/{part}', 'parts:write', async (ctx, w) => {
+      const room = roomOf(w);
+      const body = await json(ctx);
+      const item = partItem(room, ctx.params.part);
+      if (!item) throw new HttpError(404, 'unknown_part');
+      const number = body?.partNumber;
+      if (number !== null && !(typeof number === 'string' && /^[\w./-]{1,40}$/.test(number))) throw new HttpError(400, 'bad_part_number');
+      const numbers = numbersOf(room);
+      if (number && numbers[number] && numbers[number] !== item.name) throw new HttpError(409, 'part_number_taken');
+      if (item.partNumber) delete numbers[item.partNumber];
+      if (number) numbers[number] = item.name;
+      savePartNumbers();
+      return partItem(room, item.name);
+    }),
+
+    R('GET', '/api/v1/parts/deliveries', 'read', (ctx, w) => {
+      const room = roomOf(w);
+      const s = room.host.engine.getState();
+      const q = ctx.url.searchParams;
+      const state = q.get('state') || 'open';
+      if (state !== 'open' && state !== 'all') throw new HttpError(400, 'bad_query', 'state');
+      const clock = clockOf(s, now());
+      const list = allCalls(s).filter(t => t.partPlan && t.partPlan.mode !== 'NONE' && (state === 'all' || (!t.partPlan.delivered && t.cancelledAtSimSec == null && t.status !== 'COMPLETED')))
+        .filter(t => !q.get('callId') || t.id === q.get('callId'));
+      const p = page(ctx, intParam, list);
+      return { ...p, items: p.items.map(t => deliveryView(room, t, s, clock)) };
+    }),
+
+    R('GET', '/api/v1/shuttles', 'read', (_, w) => listOf(shuttleViews(roomOf(w)))),
+
+    R('GET', '/api/v1/shuttles/{id}', 'read', (ctx, w) => {
+      const c = shuttleViews(roomOf(w)).find(x => x.id === ctx.params.id);
+      if (!c) throw new HttpError(404, 'unknown_shuttle');
+      return c;
+    }),
 
     R('PUT', '/api/v1/parts/stock', 'parts:write', async (ctx, w) => {
       const room = roomOf(w);
@@ -906,9 +1051,9 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
       const items = [], rejected = [], notInCatalog = new Set();
       body.items.forEach((i, index) => {
         const store = stores.find(s => s.id === i?.store || s.label === i?.store);
-        const partName = cleanText(i?.partName, 200);
+        const partName = partNameOf(room, i);
         if (!store) rejected.push({ index, error: 'unknown_store' });
-        else if (!partName) rejected.push({ index, error: 'bad_part' });
+        else if (!partName) rejected.push({ index, error: typeof i?.partNumber === 'string' ? 'unknown_part' : 'bad_part' });
         else if (!Number.isInteger(i.qty) || i.qty < 0 || i.qty > 100000) rejected.push({ index, error: 'bad_qty' });
         else {
           items.push({ storeId: store.id, partName, qty: i.qty });
@@ -918,6 +1063,65 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
       if (items.length > 0) exec(room, w, { type: 'SET_PARTS_STOCK', items });
       // Деталь не из каталога принимается, но о ней сообщаем: возможно, названия у систем расходятся
       return { applied: items.length, rejected, notInCatalog: [...notInCatalog] };
+    }),
+
+    // Движения склада: приход и выдача относительно текущего остатка. Повтор защищён Idempotency-Key
+    R('POST', '/api/v1/parts/stock/movements', 'parts:write', idempotent(async (ctx, w) => {
+      const room = roomOf(w);
+      const body = await json(ctx, LARGE_BODY);
+      if (!Array.isArray(body?.items) || body.items.length === 0 || body.items.length > 500) throw new HttpError(400, 'bad_movements');
+      const { stores } = room.host.engine.referenceData();
+      const stock = room.host.engine.partsOverview('').stock;
+      const after = new Map();
+      const rejected = [];
+      body.items.forEach((i, index) => {
+        const store = stores.find(s => s.id === i?.store || s.label === i?.store);
+        const partName = partNameOf(room, i);
+        if (!store) return rejected.push({ index, error: 'unknown_store' });
+        if (!partName) return rejected.push({ index, error: typeof i?.partNumber === 'string' ? 'unknown_part' : 'bad_part' });
+        if (!Number.isInteger(i.delta) || i.delta === 0 || Math.abs(i.delta) > 100000) return rejected.push({ index, error: 'bad_delta' });
+        const key = `${store.id}|${partName}`;
+        const qty = (after.get(key)?.qty ?? stock.find(x => x.partName === partName)?.qty[store.id] ?? 0) + i.delta;
+        if (qty < 0) return rejected.push({ index, error: 'insufficient_stock' });
+        if (qty > 100000) return rejected.push({ index, error: 'bad_qty' });
+        after.set(key, { storeId: store.id, store: store.label, partName, qty });
+      });
+      const items = [...after.values()];
+      if (items.length > 0) exec(room, w, { type: 'SET_PARTS_STOCK', items: items.map(({ storeId, partName, qty }) => ({ storeId, partName, qty })) });
+      return { applied: body.items.length - rejected.length, rejected, stock: items.map(({ store, partName, qty }) => ({ store, partName, qty })) };
+    })),
+
+    R('GET', '/api/v1/vehicles', 'read', (ctx, w) => {
+      const room = roomOf(w);
+      const q = ctx.url.searchParams;
+      const type = q.get('type'), state = q.get('state'), parking = q.get('parking');
+      return page(ctx, intParam, vehicleViews(room).filter(v => (!type || v.type === type) && (!state || v.state === state) && (!parking || v.parking?.id === parking)));
+    }),
+
+    R('GET', '/api/v1/vehicles/availability', 'read', (_, w) => {
+      const by = new Map();
+      for (const v of vehicleViews(roomOf(w))) {
+        const row = by.get(v.type) ?? { type: v.type, label: v.label, free: 0, total: 0 };
+        row.total++;
+        if (v.state === 'FREE') row.free++;
+        by.set(v.type, row);
+      }
+      return listOf([...by.values()]);
+    }),
+
+    R('GET', '/api/v1/vehicles/{callsign}', 'read', (ctx, w) => {
+      const v = vehicleViews(roomOf(w)).find(x => x.callsign === ctx.params.callsign);
+      if (!v) throw new HttpError(404, 'unknown_vehicle');
+      return v;
+    }),
+
+    R('GET', '/api/v1/anomalies', 'read', (ctx, w) => {
+      const room = roomOf(w);
+      const q = ctx.url.searchParams;
+      const kind = q.get('kind'), severity = q.get('severity'), callId = q.get('callId');
+      if (kind && !ANOMALY_KINDS.includes(kind)) throw new HttpError(400, 'bad_query', 'kind');
+      const worker = q.get('worker') ? workerIdOf(room, q.get('worker')) ?? '-' : null;
+      return page(ctx, intParam, anomalyViews(room).filter(a => (!kind || a.kind === kind) && (!severity || a.severity === severity) && (!callId || a.callId === callId) && (!worker || a.workerId === worker)));
     }),
 
     R('GET', '/api/v1/alerts', 'read', (_, w) => {

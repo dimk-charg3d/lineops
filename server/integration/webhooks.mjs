@@ -10,7 +10,7 @@ import { isIP } from 'node:net';
 
 export const WEBHOOK_EVENTS = [
   'call.created', 'call.assigned', 'call.crew_accepted', 'call.crew_declined', 'call.crew_arrived', 'call.work_started', 'call.completed', 'call.cancelled', 'call.priority_changed',
-  'sla.risk', 'sla.breached', 'part.planned', 'part.delivered', 'request.created', 'request.accepted', 'request.rejected', 'ping'
+  'sla.risk', 'sla.breached', 'part.planned', 'part.delivered', 'request.created', 'request.accepted', 'request.rejected', 'anomaly.raised', 'anomaly.resolved', 'ping'
 ];
 const RETRY_MS = [1000, 5000];
 const TIMEOUT_MS = 5000;

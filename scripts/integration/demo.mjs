@@ -115,7 +115,17 @@ show('Регламент', { норматив: (await api('GET', '/api/v1/regula
 const journal = (await api('GET', '/api/v1/shift/journal?kinds=command&limit=3')).json;
 for (const r of journal.items) console.log(`${r.at.slice(11, 19)}  ${r.actor}  ${r.text}`);
 
-step('15. Лента: система за корпоративной сетью ждёт события сама (длинный опрос)');
+step('15. Детали: каталожный номер, выдача со склада, куда едет деталь');
+await api('PATCH', `/api/v1/parts/items/${encodeURIComponent(withPart.part)}`, { partNumber: `PN-${stamp}` });
+const income = (await api('POST', '/api/v1/parts/stock/movements', { items: [{ store: stores[0].label, partNumber: `PN-${stamp}`, delta: 5 }, { store: stores[0].label, partNumber: `PN-${stamp}`, delta: -100 }] })).json;
+show('Движения', income);
+show('Доставки', (await api('GET', '/api/v1/parts/deliveries')).json.items.map(d => `${d.part} → ${d.stand}: ${d.delivery}, ${d.etaMin} мин`));
+
+step('16. Машины и аномалии: что свободно и что идёт не так');
+show('Спецтехника', (await api('GET', '/api/v1/vehicles/availability')).json.items.slice(0, 4).map(v => `${v.label}: ${v.free} из ${v.total}`));
+show('Аномалии', (await api('GET', '/api/v1/anomalies')).json.items.slice(0, 3).map(a => `${a.severity} ${a.kind}: ${a.title}`));
+
+step('17. Лента: система за корпоративной сетью ждёт события сама (длинный опрос)');
 await new Promise(r => setTimeout(r, 1200));
 const { items, nextCursor } = (await api('GET', '/api/v1/events?limit=500')).json;
 for (const e of items.slice(-10)) console.log(`${e.at.slice(11, 19)}  ${e.type.padEnd(22)} ${e.data.externalRef ?? ''} ${e.data.stand ?? ''} ${e.data.delivery ?? ''}`);

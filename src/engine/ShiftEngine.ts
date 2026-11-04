@@ -50,7 +50,8 @@ import {
   computeCustomAirfieldRoute
 } from '../services/airfieldGraph';
 import { spawnAirfieldShift } from '../services/shiftSpawner';
-import { nextVehicleNo } from '../services/vehicleRoster';
+import { buildVehicleRoster, nextVehicleNo } from '../services/vehicleRoster';
+import { buildShiftAnomalies, type RouteWatch } from '../services/shiftAnomalies';
 import { getVehiclePool, returnVehicle, snapshotVehiclePool, restoreVehiclePool, setVehicleParkShape, takeVehicle, VehicleParking } from '../services/vehiclePool';
 import { canServe } from '../core/qualification';
 import { computeDispatchPlan, pathSpeedFor, candidateKey } from '../core/dispatcher';
@@ -159,6 +160,8 @@ export class ShiftEngine {
   private scenarioName = 'Оперативный план';
   private standCooldowns = new Map<string, number>();
   private manualAck: ReadonlySet<string> = new Set();
+  /** С какого момента не уменьшается остаток пути: только для аномалий, в снимок не входит */
+  private routeWatch: RouteWatch = {};
   /** Смены покинутых аэропортов (engine/airports.ts): вернулись — смена та же */
   private airports: Record<string, AirfieldSnapshot> = {};
   /** Какой аэропорт сейчас: 'SVO' или отпечаток схемы своего полигона */
@@ -409,6 +412,24 @@ export class ShiftEngine {
     this.syncCrewNotifications();
   }
 
+  /** Аномалии смены: то же, что видит начальник смены в кабинете */
+  shiftAnomalies() {
+    this.enter();
+    const { anomalies, routeWatch } = buildShiftAnomalies({
+      tasks: this.tasks, workers: this.workers, notifications: this.notifications,
+      stands: this.getStands().map(s => ({ id: s.id, label: s.label, aircraftType: s.aircraftType ?? '' })),
+      simClockSec: this.simClockSec, regulation: this.regulation, routeWatch: this.routeWatch
+    });
+    this.routeWatch = routeWatch;
+    return anomalies;
+  }
+
+  /** Весь транспорт смены поимённо: машины автопарков и закреплённые за сотрудниками */
+  vehicleRoster() {
+    this.enter();
+    return buildVehicleRoster(getVehiclePool(), this.workers);
+  }
+
   /** Параметры регламента для внешней системы: что можно менять и в каких пределах */
   regulationParams() {
     return REGULATION_PARAMS.map(p => ({
@@ -472,7 +493,7 @@ export class ShiftEngine {
     return {
       stores: this.isCustomMode ? [] : SVO_PARTS_STORES.map(s => ({ id: s.id, label: s.label })),
       stock: [...names].sort().map(name => ({ partName: name, qty: Object.fromEntries(SVO_PARTS_STORES.map(s => [s.id, stockQty(stock, s.id, name)])) })),
-      shuttles: this.couriers.map(c => ({ id: c.id, status: c.status, phase: courierPhase(c), homeStoreId: c.storeId, callId: c.taskId ?? null, cargo: c.cargo ?? null })),
+      shuttles: this.couriers.map(c => ({ id: c.id, label: c.label, x: c.x, y: c.y, status: c.status, phase: courierPhase(c), homeStoreId: c.storeId, callId: c.taskId ?? null, cargo: c.cargo ?? null })),
       waiting: this.tasks.filter(t => t.partPlan && !t.partPlan.delivered).map(t => ({ callId: t.id, externalRef: t.externalRef ?? null, standLabel: t.standLabel, partName: t.partPlan!.partName, mode: t.partPlan!.mode, etaMin: t.partPlan!.partEtaMin }))
     };
   }
