@@ -24,6 +24,7 @@ P95 = {s: p for s, p in re.findall(r'^\| (LineOps: global min-cost|Greedy direct
 LOAD = re.findall(r'^\| (.+?\d+ заявок?) \| 100 \| \**([\d.]+)\** \| ([\d.]+) \| ([\d.]+) \| .+? \| .+? \| ([\d.]+) \|$', REPORT, re.M)
 assert len(LOAD) == 4 and len(P95) == 2, (LOAD, P95)
 MAX_GAIN = max(float(r[4]) for r in LOAD)
+MAX_MS = max(float(d.split()[0]) for *_, d in SCEN)
 
 # ---------- данные: git и CI ----------
 def git(*a): return subprocess.check_output(['git', '-C', REPO, *a]).decode()
@@ -103,7 +104,7 @@ def CENTER(x, y, w, html, size): return T(x - w // 2, y, f'<div style="width:{w}
 ROUTES_API = re.findall(r"method: '(GET|POST)', path: '([^']+)'", read('server/app.mjs'))
 TABLES = re.findall(r'CREATE TABLE IF NOT EXISTS (\w+)', read('server/store.mjs'))
 SERVER_DEPS = list(json.loads(read('server/package.json')).get('dependencies', {}))
-TEST_N = sum(len(re.findall(r"\b(?:it|test)(?:\.each\([^)]*\))?\(\s*['\"`]", read(f))) for f in git('ls-files').split('\n') if re.search(r'(__tests__/.*|\.test\.)(ts|tsx|mjs)$', f))
+TEST_N = int(re.search(r'Tests\s+.*?\((\d+)\)', open(os.path.join(HERE, 'tests.txt')).read()).group(1))
 LOC_TOTAL = sum(sum(1 for l in open(os.path.join(REPO, f), encoding='utf8') if l.strip()) for f in git('ls-files').split('\n')
                 if re.search(r'\.(ts|tsx|mjs)$', f) and not f.startswith(('docs/', 'scripts/')) and os.path.exists(os.path.join(REPO, f)))
 KEY_API = [('POST', '/api/login', 'вход'), ('WS', '/ws', 'команды и события'), ('GET', '/api/timeline', 'журнал смены'),
@@ -232,11 +233,13 @@ D.slide('night', 'алгоритм', 'как выбирается инженер
 """)
 
 # ================= 03 метрики: одна картинка «время от вызова» =================
-TX0, TX1, TMAX = 330, 1740, 30
+TX0, TX1, TMAX = 330, 1740, 36
 TX = lambda t: TX0 + t / TMAX * (TX1 - TX0)
-rnd = random.Random(11)
-base = sorted(min(29.2, rnd.lognormvariate(2.15, .5)) for _ in range(80))
-ours = [max(1, b * .8 - .3) for b in base]
+# Настоящие назначения контрольных тестов (npm run report), а не иллюстрация
+ETA_PAIRS = json.load(open(os.path.join(HERE, 'slide_eta.json'), encoding='utf8'))
+base = sorted(a for a, _ in ETA_PAIRS)
+ours = sorted(b for _, b in ETA_PAIRS)
+assert max(base + ours) <= TMAX, max(base + ours)
 ROWS = [(330, base, '#9A9AA6', 'по прямой', 'pg'), (480, ours, ACC_D, 'LineOps', 'pa')]
 c = (f'<rect x="{TX0}" y="250" width="{TX(15) - TX0:.0f}" height="300" fill="{ACC}" opacity=".07"/>'
      f'<line x1="{TX(15):.0f}" y1="230" x2="{TX(15):.0f}" y2="560" stroke="{INK}" stroke-width="5"/>'
@@ -247,7 +250,7 @@ for y, data, col, name, k in ROWS:
     r2 = random.Random(len(name))
     for t in data:
         late = t > 15; cx, cy = TX(t), y + r2.uniform(-30, 30)
-        c += f'<circle cx="{cx:.0f}" cy="{cy:.0f}" r="8" fill="{PAPER if late else col}" stroke="{col}" stroke-width="2.5"/>'
+        c += f'<circle cx="{cx:.0f}" cy="{cy:.0f}" r="5" fill="{PAPER if late else col}" stroke="{col}" stroke-width="1.5" opacity=".75"/>'
     mean = sum(data) / len(data)
     c += f'<path d="M{TX(mean) - 13:.0f} {y + 56} L{TX(mean) + 13:.0f} {y + 56} L{TX(mean):.0f} {y + 40} Z" fill="{INK}"/>'
     labels += P(name, k, 26, 140, y - 20)
@@ -256,7 +259,7 @@ p95 = base[int(len(base) * .95)]
 c += f'<path d="M{TX(p95):.0f} 282 V270 H{TX(max(base)):.0f} V282" fill="none" stroke="{INK}" stroke-width="2.5"/>'
 GRN = '#1E8E5A'
 d_eta = round((1 - float(ETA_LO) / float(ETA_INT)) * 100, 1); d_sla = round(float(SLA_LO) - float(SLA_INT), 1)
-p_old, p_new = float(P95['Greedy direct baseline']), float(P95['LineOps: global min-cost']); d_p95 = round((1 - p_new / p_old) * 100, 1)
+p_old, p_new = base[int(len(base) * .95)], ours[int(len(ours) * .95)]; d_p95 = round((1 - p_new / p_old) * 100, 1)
 CH3 = (KPI(140, 96, 'время до борта, мин', ru(ETA_INT), ru(ETA_LO), f'−{ru(d_eta)}%', GRN, dark=False)
        + KPI(740, 96, 'успели за 15 мин', ru(SLA_INT) + '%', ru(SLA_LO) + '%', f'+{ru(d_sla)} п.п.', GRN, dark=False)
        + KPI(1340, 96, 'худшие 5% (P95), мин', ru(p_old), ru(p_new), f'−{ru(d_p95)}%', GRN, dark=False))
