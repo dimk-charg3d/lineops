@@ -52,11 +52,15 @@ const PUBLIC_ASSETS = [
   ['./brand/dvizhenie-pervyh.svg', dataUri(pub('brand/dvizhenie-pervyh.svg'), 'image/svg+xml')],
   ['@@BASE@@pitch/fonts/martian/cyrillic.woff2', dataUri(pub('pitch/fonts/martian/cyrillic.woff2'), 'font/woff2')],
   ['@@BASE@@pitch/fonts/martian/latin.woff2', dataUri(pub('pitch/fonts/martian/latin.woff2'), 'font/woff2')],
-  ['@@BASE@@pitch/qr.png', dataUri(pub('pitch/qr.png'), 'image/png')],
 ];
 for (const [from, to] of PUBLIC_ASSETS) {
   if (!js.includes(from)) throw new Error(`в бандле нет «${from}» — сборщик устарел, проверьте пути`);
   js = js.split(from).join(to);
+}
+
+// Картинки презентации: какие именно нужны, знает сама колода
+for (const name of new Set(js.match(/@@BASE@@pitch\/assets\/[\w.-]+/g) ?? [])) {
+  js = js.split(name).join(dataUri(pub(name.replace('@@BASE@@', '')), 'image/png'));
 }
 
 // Шрифты встроены в CSS сборки (src/fonts.css) — assetsInlineLimit превращает их в data:-адреса

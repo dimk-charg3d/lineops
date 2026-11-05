@@ -354,20 +354,47 @@ pick_node_port() {
 }
 
 # ── Node.js: то же без Docker ────────────────────────────────────────────────
+# Запущен ли процесс из этой папки: чужие серверы и сайты на машине не трогаем
+pid_is_ours() {
+    local cwd
+    cwd="$(readlink "/proc/$1/cwd" 2>/dev/null || lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')"
+    [ "$cwd" = "$PWD" ]
+}
+# Останавливает сервер и сайт, включая оставшиеся от прошлых запусков: иначе новый сервер
+# не займёт порт 8787, а на экране останется старый код
+node_stop() {
+    local p pids=""
+    for p in $(cat "$RUN_DIR/server.pid" "$RUN_DIR/web.pid" 2>/dev/null) $(pgrep -f '^[^ ]*node [^ ]*server/index\.mjs' 2>/dev/null) $(pgrep -f '^[^ ]*node [^ ]*vite(\.js)? preview' 2>/dev/null); do
+        if kill -0 "$p" 2>/dev/null && pid_is_ours "$p"; then pids="$pids $p"; fi
+    done
+    rm -f "$RUN_DIR/server.pid" "$RUN_DIR/web.pid"
+    [ -n "$pids" ] || return 0
+    # shellcheck disable=SC2086
+    kill $pids 2>/dev/null || true
+    local i; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        (exec 3<>/dev/tcp/127.0.0.1/8787) >/dev/null 2>&1 || return 0
+        sleep 0.3
+    done
+    warn "Порт 8787 всё ещё занят: сервер смены может не запуститься."
+}
+
 run_node() {
+    node_stop
     pick_node_port
     URL="http://localhost:${PORT}/"
     say "Node.js $(node -v): ставлю зависимости и собираю (около минуты)…"
     [ -d node_modules ] || npm ci --no-audit --no-fund
     [ -d server/node_modules ] || (cd server && npm ci --no-audit --no-fund)
     npm run build
-    npm run build:offline >/dev/null && cp dist-offline/LineOps.html dist/LineOps.html
+    npm run build:offline >/dev/null && cp dist-offline/LineOps.html dist/LineOps.html || warn "Офлайн-файл не собран: сайт и сервер это не затрагивает."
     mkdir -p "$RUN_DIR"
     # Сервер слушает 8787: на этот адрес vite preview проксирует /api и /ws
-    LINEOPS_PORT=8787 LINEOPS_OPEN_STAND="${LINEOPS_OPEN_STAND:-1}" nohup npm run server >"$RUN_DIR/server.log" 2>&1 &
+    npm run --silent build:engine >/dev/null
+    # Node напрямую, без обёртки npm: в файле настоящий номер процесса, и stop его действительно останавливает
+    LINEOPS_PORT=8787 LINEOPS_OPEN_STAND="${LINEOPS_OPEN_STAND:-1}" nohup node server/index.mjs >"$RUN_DIR/server.log" 2>&1 &
     echo $! >"$RUN_DIR/server.pid"
     # Все адреса: телефоны инженеров в той же сети открывают сайт по адресу ноутбука
-    nohup npx vite preview --host 0.0.0.0 --port "$PORT" --strictPort >"$RUN_DIR/web.log" 2>&1 &
+    nohup node node_modules/vite/bin/vite.js preview --host 0.0.0.0 --port "$PORT" --strictPort >"$RUN_DIR/web.log" 2>&1 &
     echo $! >"$RUN_DIR/web.pid"
     wait_http "$URL" || { warn "Сайт не ответил: см. $RUN_DIR/web.log"; return 1; }
     if wait_http "${URL}api/health" 30; then API="сервер смены отвечает"
@@ -384,7 +411,7 @@ stop_all() {
         compose_detect
         if [ ${#COMPOSE[@]} -gt 0 ]; then "${COMPOSE[@]}" --profile db down >/dev/null 2>&1 || true; else plain stop; fi
     fi
-    for f in "$RUN_DIR"/server.pid "$RUN_DIR"/web.pid; do [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null || true; rm -f "$f"; done
+    node_stop
     say "Остановлено."
 }
 
