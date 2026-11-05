@@ -15,6 +15,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { buildCustomScene, buildSvoScene } from './services/mapScene';
+import { svoAsLayout } from './services/svoLayout';
 import { callCounts, computeStandHeat, heatWeights } from './services/standHeat';
 import { schemeArchive, layoutHash, type SchemeMeta } from './services/schemeArchive';
 import { scenarioNeedsConfirm } from './components/scenarioList';
@@ -25,6 +26,8 @@ import { Role, can } from './core/roles';
 import { OtoTask, ThemeMode, AirportElement, AirportConnection, AirfieldMode, Worker } from './types';
 import { airportKeyOf } from './engine/airports';
 import { OffStandPrompt, OffStandPromptState } from './components/OffStandPrompt';
+import { ClosureDialog, ClosuresPanel } from './components/ClosuresPanel';
+import { closureTargetAt, crewsThroughClosure, ClosureTarget } from './services/closureTarget';
 import { classifySvoPoint, customPlace } from './services/offStand';
 import { loadAirportRooms, saveAirportRoom, switchAirportRoom } from './services/serverLink';
 import { SVO_STANDS, DEFAULT_CUSTOM_ELEMENTS, DEFAULT_CUSTOM_CONNECTIONS } from './constants';
@@ -143,6 +146,11 @@ export function App() {
   const [customConnections, setCustomConnections] = useState<AirportConnection[]>(savedAirfield?.connections || DEFAULT_CUSTOM_CONNECTIONS);
   // Оформление аэродрома из OSM (перроны, рулёжки, разметка стоянок): с ним полигон рисуется как Шереметьево
   const [customDecor, setCustomDecor] = useState<AirfieldDecor | undefined>(savedAirfield?.decor);
+  // Конструктор открывается на карте, которая работает сейчас
+  const builderBase = useMemo(
+    () => (airfieldMode === 'SVO' && isLocationBuilderOpen ? svoAsLayout() : { elements: customElements, connections: customConnections }),
+    [airfieldMode, isLocationBuilderOpen, customElements, customConnections]
+  );
   useEffect(() => {
     saveAirfield({ elements: customElements, connections: customConnections, decor: customDecor });
   }, [customElements, customConnections, customDecor]);
@@ -207,6 +215,8 @@ export function App() {
       }
       const room = r.session.room ?? '';
       saveAirportRoom(s.login, want, room);
+      // Аэропорт выбран явно: схема по умолчанию не должна его перекрыть
+      defaultedRoom.current = room;
       // Новая смена начинается с Шереметьево: схему своего аэропорта она получит командой сразу после подключения
       if (r.how === 'created' && mode === 'CUSTOM') pendingAirfield.current = { room, mode, elements, connections };
       serverAuth.adoptSession(r.session);
@@ -268,6 +278,10 @@ export function App() {
     respondToNotification,
     withdrawFromCall,
     unassignWorker,
+    decideCascade,
+    closures,
+    addClosure,
+    clearClosure,
     setManualAckWorkerIds,
     archivedTasks,
     allHistoricalTasks
@@ -313,6 +327,9 @@ export function App() {
 
   // Борт вне стоянки (services/offStand.ts): предложение по клику на пустое поле и фантомные стоянки
   const [fieldPrompt, setFieldPrompt] = useState<OffStandPromptState | null>(null);
+  const [closurePicking, setClosurePicking] = useState(false);
+  const [closureMiss, setClosureMiss] = useState(false);
+  const [closureTarget, setClosureTarget] = useState<ClosureTarget | null>(null);
   const phantomStands = useMemo(() => activeStands.filter(s => s.offStand), [activeStands]);
   const realStands = useMemo(() => activeStands.filter(s => !s.offStand), [activeStands]);
   // Фантом только что поставлен: со смены на сервере он придёт не сразу — выбор на нём не сбрасывать
@@ -1000,6 +1017,28 @@ export function App() {
           customElements={customElements}
           customConnections={customConnections}
           customDecor={customDecor}
+          closures={closures}
+          closurePreview={closureTarget?.points}
+          overlay={!isPhoneOpen && (
+            <ClosuresPanel
+              closures={closures}
+              simClockSec={simClockSec}
+              picking={closurePicking}
+              onStartPick={() => setClosurePicking(true)}
+              onClear={clearClosure}
+            />
+          )}
+          {...(closurePicking ? {
+            onPickPoint: (x: number, y: number) => {
+              const target = closureTargetAt({ x, y }, { mode: airfieldMode, stands: activeStands, elements: customElements, connections: customConnections });
+              if (!target) { setClosureMiss(true); return; }
+              setClosureMiss(false);
+              setClosurePicking(false);
+              setClosureTarget(target);
+            },
+            pickHint: closureMiss ? 'Здесь нечего закрыть: кликните ближе к дороге или стоянке' : 'Кликните по стоянке или участку дороги',
+            onCancelPick: () => { setClosurePicking(false); setClosureMiss(false); }
+          } : {})}
           airfieldMode={airfieldMode}
           theme={theme}
           weatherMode={weatherMode}
@@ -1016,6 +1055,19 @@ export function App() {
           phantoms={phantomStands}
           onFieldClick={(x, y, screen) => setFieldPrompt({ x, y, screen, place: airfieldMode === 'CUSTOM' ? customPlace() : classifySvoPoint(x, y) })}
         />
+
+        {closureTarget && (
+          <ClosureDialog
+            target={closureTarget}
+            crews={crewsThroughClosure(closureTarget, workers)}
+            calls={closureTarget.kind === 'STAND' ? tasks.filter(t => t.status !== 'COMPLETED' && closureTarget.targets.includes(t.standId)).length : 0}
+            onCancel={() => setClosureTarget(null)}
+            onConfirm={(reason, durationMin) => {
+              addClosure({ kind: closureTarget.kind, targets: closureTarget.targets, label: closureTarget.label, reason, ...(durationMin ? { durationMin } : {}) });
+              setClosureTarget(null);
+            }}
+          />
+        )}
 
         {fieldPrompt && (
           <OffStandPrompt
@@ -1060,10 +1112,11 @@ export function App() {
 
         {isLocationBuilderOpen && (
           <LocationBuilderWorkspace
-            initialElements={customElements}
-            initialConnections={customConnections}
+            initialElements={builderBase.elements}
+            initialConnections={builderBase.connections}
+            baseNote={airfieldMode === 'SVO' ? 'За основу взята текущая карта: Шереметьево.' : 'За основу взята текущая карта смены.'}
             onClose={() => setIsLocationBuilderOpen(false)}
-            initialDecor={customDecor}
+            initialDecor={airfieldMode === 'CUSTOM' ? customDecor : undefined}
             onApply={(els, conns, decor) => {
               setCustomElements(els);
               setCustomConnections(conns);
@@ -1099,6 +1152,7 @@ export function App() {
           onManualAssign={manuallyAssignTask}
           onCancelTask={cancelTask}
           onUnassign={unassignWorker}
+          onCascadeDecision={decideCascade}
           onSetPriority={(taskId, priority) => setTaskPriority(taskId, priority, 'DISPATCHER')}
           role={role}
           onOpenPhone={openPhone}
@@ -1146,11 +1200,13 @@ export function App() {
         />
 
         {/* LineOps Copilot: голосовой помощник за любым пультом (слева внизу); его команды сервер разрешает и диспетчеру */}
+        {!isLocationBuilderOpen && (
         <VoiceDispatchWidget
           knownStandIds={knownStandIds}
           onExecuteAction={handleVoiceAction}
           recentCalls={voiceRecentCalls}
         />
+        )}
       </main>
     </div>
   );

@@ -38,8 +38,9 @@ import {
   Download, Upload, LayoutTemplate, Play, Copy, AlertTriangle, CheckCircle2, AlertCircle, Wand2, Ban, Rows3,
   Ruler, Maximize, ImagePlus, Eye, EyeOff, Footprints, AlignStartVertical, AlignCenterVertical, AlignEndVertical,
   AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalDistributeCenter,
-  AlignVerticalDistributeCenter, Keyboard
+  AlignVerticalDistributeCenter, Keyboard, MapPin, Package, ChevronDown
 } from 'lucide-react';
+import { svoAsLayout } from '../services/svoLayout';
 import type { AirfieldDecor } from '../services/airportBuilder';
 
 interface Props {
@@ -47,6 +48,8 @@ interface Props {
   initialConnections: AirportConnection[];
   /** Оформление аэродрома из OSM, если схема загружена по коду */
   initialDecor?: AirfieldDecor;
+  /** Откуда взята стартовая схема: показывается при открытии */
+  baseNote?: string;
   onClose: () => void;
   /** Применить схему: полигон становится активным аэродромом, смена расставляется заново */
   onApply: (elements: AirportElement[], connections: AirportConnection[], decor?: AirfieldDecor) => void;
@@ -69,7 +72,9 @@ const OBJECT_TOOLS: { kind: AirportElementKind; label: string; hint: string; key
   { kind: 'PARKING', label: 'Автопарк', hint: 'Общий пул спецтранспорта', key: '3', icon: <ParkingCircle className="w-4 h-4" /> },
   { kind: 'HANGAR', label: 'Ангар', hint: 'База смены при ангарном комплексе', key: '4', icon: <Warehouse className="w-4 h-4" /> },
   { kind: 'TERMINAL', label: 'Терминал', hint: 'Ориентир, в маршрутах не участвует', key: '5', icon: <Building2 className="w-4 h-4" /> },
-  { kind: 'RUNWAY', label: 'ВПП', hint: 'Ориентир, в маршрутах не участвует', key: '6', icon: <Minus className="w-4 h-4" /> }
+  { kind: 'RUNWAY', label: 'ВПП', hint: 'Ориентир, в маршрутах не участвует', key: '6', icon: <Minus className="w-4 h-4" /> },
+  { kind: 'STORE', label: 'Склад ЗИП', hint: 'Запчасти и шаттлы: деталь привезут к борту. Соедините дорогой', key: '9', icon: <Package className="w-4 h-4" /> },
+  { kind: 'GEO_ANCHOR', label: 'GPS-метка', hint: 'Точка с настоящими координатами. Две метки привязывают схему к GPS', key: 'G', icon: <MapPin className="w-4 h-4" /> }
 ];
 
 const KIND_NAME: Record<AirportElementKind, string> = {
@@ -79,7 +84,9 @@ const KIND_NAME: Record<AirportElementKind, string> = {
   HANGAR: 'Ангар',
   TERMINAL: 'Терминал',
   RUNWAY: 'ВПП',
-  WAYPOINT: 'Узел дороги'
+  WAYPOINT: 'Узел дороги',
+  STORE: 'Склад ЗИП',
+  GEO_ANCHOR: 'GPS-метка'
 };
 
 /** Цвета типов — те же, что на карте: инфраструктура нейтральная, ангар индиго */
@@ -90,21 +97,29 @@ const KIND_COLOR: Record<AirportElementKind, string> = {
   HANGAR: 'var(--kind-hangar)',
   TERMINAL: 'var(--text-3)',
   RUNWAY: 'var(--text-3)',
-  WAYPOINT: 'var(--text-3)'
+  WAYPOINT: 'var(--text-3)',
+  STORE: 'var(--parts, #c084fc)',
+  GEO_ANCHOR: 'var(--accent)'
 };
 
 const BAND_COLOR = { ok: '#22c55e', warn: '#f59e0b', bad: '#ef4444', none: 'var(--text-3)' };
 
 const AIRCRAFT_TYPES = ['Airbus A320-200', 'Airbus A321neo', 'Boeing 737-800', 'МС-21-300', 'Superjet 100', 'Airbus A330-300', 'Airbus A350-900', 'Boeing 777-300ER'];
 const RESIZABLE: AirportElementKind[] = ['PARKING', 'HANGAR', 'TERMINAL', 'RUNWAY'];
+/** Ориентиры и метки на схеме: дорогу к ним не проложить */
+const isLandmark = (e: Pick<AirportElement, 'kind'>) => e.kind === 'RUNWAY' || e.kind === 'TERMINAL' || e.kind === 'GEO_ANCHOR';
 const SNAP_STEPS = [0, 25, 50, 100];
 const ROW_SPACINGS = [240, 300, 360, 450];
 
+/** Настоящий аэропорт с сотней стоянок: плашки мельче и без подробностей, иначе они закрывают друг друга */
+let denseLayout = false;
+
 /** Размер объекта на холсте в логических единицах */
 const sizeOf = (e: Pick<AirportElement, 'kind' | 'width' | 'height'>) => {
-  if (e.kind === 'STAND') return { w: 56, h: 34 };
+  if (e.kind === 'STAND') return denseLayout ? { w: 30, h: 18 } : { w: 56, h: 34 };
   if (e.kind === 'DUTY_STATION') return { w: 40, h: 26 };
   if (e.kind === 'WAYPOINT') return { w: 10, h: 10 };
+  if (e.kind === 'GEO_ANCHOR') return { w: 22, h: 22 };
   const d = DEFAULT_SIZE[e.kind];
   return { w: px(e.width || d.width), h: py(e.height || d.height) };
 };
@@ -113,7 +128,7 @@ const fmtMeters = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(2)} км` : 
 const walkMin = (m: number) => m / 75;
 const driveMin = (m: number) => m / 333.3;
 
-export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, initialConnections, initialDecor, onClose, onApply }) => {
+export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, initialConnections, initialDecor, baseNote, onClose, onApply }) => {
   const [layout, setLayout] = useState<Layout>({ elements: initialElements, connections: initialConnections });
   // Оформление живёт отдельно от правок: правки двигают стоянки, а разметка догоняет их на карте
   const [decor, setDecor] = useState<AirfieldDecor | undefined>(initialDecor);
@@ -124,8 +139,11 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
   const [isDirty, setIsDirty] = useState(false);
 
   const [tool, setTool] = useState<Tool>('SELECT');
+  const [panel, setPanel] = useState<'PROPS' | 'CHECK'>('CHECK');
   const [selection, setSelection] = useState<string[]>([]);
   const [selectedConnId, setSelectedConnId] = useState<string | null>(null);
+  // Выбор на схеме сам открывает свойства
+  useEffect(() => { if (selection.length > 0 || selectedConnId) setPanel('PROPS'); }, [selection, selectedConnId]);
   const [roadFromId, setRoadFromId] = useState<string | null>(null);
   const [cursor, setCursor] = useState<Pt | null>(null);
   const [snapStep, setSnapStep] = useState(50);
@@ -135,7 +153,7 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
   const [isPresetOpen, setIsPresetOpen] = useState(false);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(baseNote ?? null);
   const [focusIssueIds, setFocusIssueIds] = useState<string[]>([]);
   const [measure, setMeasure] = useState<{ a: Pt; b: Pt } | null>(null);
   const [band, setBand] = useState<{ a: Pt; b: Pt } | null>(null);
@@ -381,7 +399,7 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
    * соседом — чтобы у маршрутов был объезд.
    */
   const autoConnect = () => {
-    const nodes = elements.filter(e => e.kind !== 'RUNWAY' && e.kind !== 'TERMINAL');
+    const nodes = elements.filter(e => !isLandmark(e));
     if (nodes.length < 2) return;
     const parent = new Map(nodes.map(n => [n.id, n.id]));
     const find = (id: string): string => {
@@ -531,7 +549,7 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
     setFocusIssueIds([]);
 
     if (tool === 'ROAD') {
-      if (item.kind === 'RUNWAY' || item.kind === 'TERMINAL') {
+      if (isLandmark(item)) {
         setMessage('Дороги ведут к стоянкам, базам и автопаркам. Терминал и ВПП — ориентиры.');
         return;
       }
@@ -739,7 +757,7 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
       } else if (key === 'r' || key === 'к') {
         setTool('ROAD');
         const s = selection.length === 1 ? byId.get(selection[0]) : null;
-        setRoadFromId(s && s.kind !== 'RUNWAY' && s.kind !== 'TERMINAL' ? s.id : null);
+        setRoadFromId(s && !isLandmark(s) ? s.id : null);
       } else if (key === 't' || key === 'е' || e.key === '7') {
         setTool('ROW');
       } else if (key === 'm' || key === 'ь' || e.key === '8') {
@@ -755,7 +773,7 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
       } else if (e.key === '-') {
         zoomAt(size.w / 2, size.h / 2, 0.8);
       } else {
-        const objTool = OBJECT_TOOLS.find(t => t.key === e.key);
+        const objTool = OBJECT_TOOLS.find(t => t.key === e.key || (t.kind === 'GEO_ANCHOR' && (key === 'g' || key === 'п')));
         if (objTool) {
           setTool(objTool.kind);
           setRoadFromId(null);
@@ -833,7 +851,13 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
           <rect x={-w / 2 - scr(5)} y={-h / 2 - scr(5)} width={w + scr(10)} height={h + scr(10)} rx={scr(6)} fill="none"
             stroke={isFocus && !isSel ? (problem || 'var(--accent)') : 'var(--accent)'} strokeWidth={1.5} vectorEffect="non-scaling-stroke" strokeDasharray="4 4" />
         )}
-        {item.kind === 'WAYPOINT' ? (
+        {item.kind === 'GEO_ANCHOR' ? (
+          <>
+            <circle r={8} fill="var(--surface)" stroke={stroke} strokeWidth={2} vectorEffect="non-scaling-stroke" />
+            <path d="M -12 0 H 12 M 0 -12 V 12" stroke={stroke} strokeWidth={1.4} vectorEffect="non-scaling-stroke" />
+            <text textAnchor="middle" y={22} fontSize="10" fontWeight="600" fill={item.lat === undefined ? 'var(--warn)' : 'var(--text-2)'} paintOrder="stroke" stroke="var(--surface)" strokeWidth="3">{item.lat === undefined ? 'нет координат' : item.label}</text>
+          </>
+        ) : item.kind === 'WAYPOINT' ? (
           <circle r={isSel || isFrom ? 5.5 : 4} fill="var(--surface)" stroke={stroke} strokeWidth={2} vectorEffect="non-scaling-stroke" />
         ) : item.kind === 'RUNWAY' ? (
           <>
@@ -855,9 +879,9 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
 
         {item.kind === 'STAND' && (
           <>
-            <text textAnchor="middle" y="-2" fontSize="14" fontWeight="700" fill="var(--text)" className="num">{item.label}</text>
-            <text textAnchor="middle" y="11" fontSize="8.5" fill="var(--text-3)">{(item.aircraftType || '').replace(/^(Airbus|Boeing)\s/, '')}</text>
-            {(showAccess ? accessDist?.get(item.id) != null : !!access) && (
+            <text textAnchor="middle" y={denseLayout ? 4 : -2} fontSize={denseLayout ? 11 : 14} fontWeight="700" fill="var(--text)" className="num">{item.label}</text>
+            {!denseLayout && <text textAnchor="middle" y="11" fontSize="8.5" fill="var(--text-3)">{(item.aircraftType || '').replace(/^(Airbus|Boeing)\s/, '')}</text>}
+            {(!denseLayout || isSel || showAccess) && (showAccess ? accessDist?.get(item.id) != null : !!access) && (
               <text textAnchor="middle" y={h / 2 + 12} fontSize="9.5" className="num" paintOrder="stroke" stroke="var(--surface)" strokeWidth={3} strokeLinejoin="round"
                 fill={showAccess ? BAND_COLOR[accessBand!] : access!.driveMin > 15 ? 'var(--danger)' : access!.walkMin > 15 ? 'var(--warn)' : 'var(--text-3)'}>
                 {showAccess ? `${walkMin(accessDist!.get(item.id)!).toFixed(1)} мин пешком` : fmtMeters(access!.meters)}
@@ -867,6 +891,9 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
         )}
         {item.kind === 'DUTY_STATION' && (
           <text textAnchor="middle" y="4" fontSize="10.5" fontWeight="700" fill="var(--text)" className="num">{item.label || 'ПТО'}</text>
+        )}
+        {item.kind === 'STORE' && (
+          <text textAnchor="middle" y={4} fontSize="10.5" fontWeight="700" fill="var(--text)">{item.label} · {item.shuttles ?? 1}</text>
         )}
         {(item.kind === 'PARKING' || item.kind === 'HANGAR' || item.kind === 'TERMINAL') && (
           <text textAnchor="middle" y={4} fontSize="11" fontWeight="600" fill={item.kind === 'HANGAR' ? 'var(--kind-hangar-text)' : item.kind === 'TERMINAL' ? 'var(--text-3)' : 'var(--text-2)'}>
@@ -896,6 +923,15 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
     );
   };
 
+  denseLayout = report.stands > 40;
+  const readiness: { label: string; value?: string; state: 'ok' | 'bad' | 'none'; hint: string; tool?: Tool }[] = [
+    { label: 'Стоянки', value: report.stands ? String(report.stands) : '', state: report.stands ? 'ok' : 'bad', hint: 'Куда вызывают бригаду', tool: 'STAND' },
+    { label: 'Базы смены', value: report.bases ? String(report.bases) : '', state: report.bases ? 'ok' : 'bad', hint: 'Где дежурят сотрудники: пункт ПТО или ангар', tool: 'DUTY_STATION' },
+    { label: 'Дороги', value: report.roadMeters ? fmtMeters(report.roadMeters) : '', state: report.ready && report.roadMeters ? 'ok' : report.roadMeters ? 'bad' : 'bad', hint: 'До каждой стоянки должна быть дорога от базы', tool: 'ROAD' },
+    { label: 'Автопарк', value: report.parkings ? String(report.parkings) : '', state: report.parkings ? 'ok' : 'none', hint: 'Необязательно: общий пул машин и спецтехники', tool: 'PARKING' },
+    { label: 'Склад ЗИП', value: report.stores ? `${report.stores}, шаттлов ${report.shuttles}` : '', state: report.stores ? 'ok' : 'none', hint: 'Необязательно: без склада детали на этой схеме не считаются', tool: 'STORE' },
+    { label: 'GPS', value: '', state: report.geoReady ? 'ok' : 'none', hint: 'Необязательно: две метки с координатами, и телефоны инженеров покажут настоящие точки', tool: 'GEO_ANCHOR' }
+  ];
   const errors = report.issues.filter(i => i.level === 'error');
   const warnings = report.issues.filter(i => i.level === 'warning');
   const ghostKind = tool !== 'SELECT' && tool !== 'ROAD' && tool !== 'ROW' && tool !== 'MEASURE' ? tool : null;
@@ -923,25 +959,32 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
 
   return (
     <div className="absolute inset-0 z-40 flex flex-col select-none" style={{ background: 'var(--bg)' }}>
-      {/* Верхняя панель */}
+      {/* Верхняя панель: откуда схема, правка, запуск */}
       <div className="h-14 shrink-0 px-3 flex items-center gap-2 border-b" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
         <div className="min-w-0 mr-2 flex-1">
-          <div className="text-[14px] font-bold leading-tight">Редактор полигона</div>
+          <div className="text-[14px] font-bold leading-tight">Конструктор аэропорта</div>
           <div className="text-[12px] truncate" style={{ color: 'var(--text-3)' }}>{hint}</div>
         </div>
 
         <div className="relative">
-          <button className={`ui-btn ${isPresetOpen ? 'ui-btn-active' : ''}`} onClick={() => setIsPresetOpen(v => !v)} title="Загрузить готовую схему">
-            <LayoutTemplate className="w-4 h-4" /> <span className="hidden xl:inline">Шаблоны</span>
+          <button className={`ui-btn ${isPresetOpen ? 'ui-btn-active' : ''}`} onClick={() => setIsPresetOpen(v => !v)} title="С чего начать схему" aria-expanded={isPresetOpen}>
+            <LayoutTemplate className="w-4 h-4" /> Начать с <ChevronDown className="w-3.5 h-3.5" />
           </button>
           {isPresetOpen && (
-            <div className="ui-panel absolute top-full right-0 mt-2 w-[320px] p-1.5 z-50">
+            <div className="ui-panel absolute top-full right-0 mt-2 w-[340px] p-1.5 z-50">
+              <button onClick={() => { const svo = svoAsLayout(); replaceLayout(svo, `Шереметьево загружено: ${svo.elements.filter(e => e.kind === 'STAND').length} стоянок. Правьте и запускайте.`); setIsPresetOpen(false); }} className="w-full px-2.5 py-2 rounded-lg text-left cursor-pointer hover:bg-[var(--surface-2)]">
+                <span className="block text-[13px] font-semibold">Шереметьево</span>
+                <span className="block text-[12px]" style={{ color: 'var(--text-3)' }}>Действующая схема со складами и GPS: основа для своих правок</span>
+              </button>
               {AIRFIELD_PRESETS.map(p => (
                 <button key={p.id} onClick={() => applyPreset(p.id)} className="w-full px-2.5 py-2 rounded-lg text-left cursor-pointer hover:bg-[var(--surface-2)]">
                   <span className="block text-[13px] font-semibold">{p.label}</span>
                   <span className="block text-[12px]" style={{ color: 'var(--text-3)' }}>{p.description}</span>
                 </button>
               ))}
+              <div className="my-1 border-t" style={{ borderColor: 'var(--border)' }} />
+              <button onClick={() => { setIsPresetOpen(false); fileRef.current?.click(); }} className="w-full px-2.5 py-2 rounded-lg text-left cursor-pointer hover:bg-[var(--surface-2)] flex items-center gap-2 text-[13px]"><Upload className="w-4 h-4" /> Файл схемы .json</button>
+              <button onClick={() => { setIsPresetOpen(false); underlayRef.current?.click(); }} className="w-full px-2.5 py-2 rounded-lg text-left cursor-pointer hover:bg-[var(--surface-2)] flex items-center gap-2 text-[13px]"><ImagePlus className="w-4 h-4" /> Подложка: картинка схемы, чтобы обвести</button>
             </div>
           )}
         </div>
@@ -952,46 +995,29 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
             if (openOnMap) onApply(model.elements, model.connections, model.decor);
           }}
         />
-        <button className="ui-btn" onClick={autoConnect} title="Проложить дороги между всеми объектами автоматически (заменит текущие дороги)">
-          <Wand2 className="w-4 h-4" /> <span className="hidden 2xl:inline">Дороги автоматически</span>
-        </button>
         <input ref={underlayRef} type="file" accept="image/*" className="hidden" onChange={e => handleUnderlay(e.target.files?.[0])} />
-        <button className="ui-btn" onClick={() => underlayRef.current?.click()} title="Подложить картинку схемы аэропорта и обвести её">
-          <ImagePlus className="w-4 h-4" /> <span className="hidden 2xl:inline">Подложка</span>
-        </button>
+        <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={e => handleImport(e.target.files?.[0])} />
 
         <div className="w-px h-6" style={{ background: 'var(--border)' }} />
         <button className="ui-btn ui-btn-icon" onClick={undo} disabled={undoRef.current.length === 0} title="Отменить (Ctrl+Z)" aria-label="Отменить"><Undo2 className="w-4 h-4" /></button>
         <button className="ui-btn ui-btn-icon" onClick={redo} disabled={redoRef.current.length === 0} title="Повторить (Ctrl+Shift+Z)" aria-label="Повторить"><Redo2 className="w-4 h-4" /></button>
-        <div className="w-px h-6" style={{ background: 'var(--border)' }} />
-
-        <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={e => handleImport(e.target.files?.[0])} />
-        <button className="ui-btn ui-btn-icon" onClick={() => fileRef.current?.click()} title="Загрузить схему из файла .json" aria-label="Загрузить схему"><Upload className="w-4 h-4" /></button>
         <button className="ui-btn ui-btn-icon" onClick={handleExport} title="Сохранить схему в файл .json" aria-label="Сохранить схему"><Download className="w-4 h-4" /></button>
-        <button
-          className="ui-btn ui-btn-icon ui-btn-danger"
-          onClick={() => replaceLayout({ elements: [], connections: [] })}
-          disabled={elements.length === 0}
-          title="Очистить схему"
-          aria-label="Очистить схему"
-        >
-          <Trash2 className="w-4 h-4" />
-        </button>
+        <button className="ui-btn ui-btn-icon ui-btn-danger" onClick={() => replaceLayout({ elements: [], connections: [] })} disabled={elements.length === 0} title="Очистить схему" aria-label="Очистить схему"><Trash2 className="w-4 h-4" /></button>
 
         <div className="w-px h-6" style={{ background: 'var(--border)' }} />
         <button
           className="ui-btn ui-btn-primary"
           disabled={!report.ready}
           onClick={() => onApply(elements, connections, decor)}
-          title={report.ready ? 'Сделать схему активным аэродромом и расставить смену' : 'Сначала исправьте ошибки схемы (список справа)'}
+          title={report.ready ? 'Сделать схему активным аэродромом и расставить смену' : 'Сначала исправьте ошибки схемы: вкладка «Проверка»'}
         >
-          <Play className="w-4 h-4" /> Применить и запустить
+          <Play className="w-4 h-4" /> Запустить смену
         </button>
         <div className="relative">
-          <button className="ui-btn ui-btn-icon" onClick={() => (isDirty ? setConfirmClose(true) : onClose())} title="Закрыть редактор" aria-label="Закрыть редактор"><X className="w-4 h-4" /></button>
+          <button className="ui-btn ui-btn-icon" onClick={() => (isDirty ? setConfirmClose(true) : onClose())} title="Закрыть конструктор" aria-label="Закрыть конструктор"><X className="w-4 h-4" /></button>
           {confirmClose && (
             <div className="ui-panel absolute top-full right-0 mt-2 w-[260px] p-3 z-50">
-              <div className="text-[13px] font-semibold">Закрыть без применения?</div>
+              <div className="text-[13px] font-semibold">Закрыть без запуска?</div>
               <div className="text-[12px] mt-1" style={{ color: 'var(--text-3)' }}>Изменения схемы не попадут на карту.</div>
               <div className="flex gap-2 mt-3">
                 <button className="ui-btn ui-btn-sm flex-1" onClick={() => setConfirmClose(false)}>Остаться</button>
@@ -1002,81 +1028,45 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
         </div>
       </div>
 
-      <div className="flex-1 min-h-0 flex">
-        {/* Инструменты */}
-        <aside className="w-[200px] shrink-0 p-3 border-r overflow-y-auto" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
-          <div className="ui-label mb-1.5">Инструменты</div>
-          <div className="space-y-1">
-            {toolBtn('SELECT', <MousePointer2 className="w-4 h-4" />, 'Выбор', 'V', 'Выбор, рамка, перемещение')}
-            {toolBtn('ROAD', <Route className="w-4 h-4" />, 'Дорога', 'R', 'Проложить дорогу цепочкой кликов; клик по дороге — перекрёсток')}
-            {toolBtn('ROW', <Rows3 className="w-4 h-4" />, 'Ряд стоянок', 'T', 'Протянуть линию — стоянки с шагом и дорога между ними')}
-            {toolBtn('MEASURE', <Ruler className="w-4 h-4" />, 'Линейка', 'M', 'Расстояние и время пешком / на машине')}
-          </div>
-
-          {tool === 'ROW' && (
-            <div className="ui-card p-2 mt-2 space-y-2">
-              <label className="block text-[12px]" style={{ color: 'var(--text-2)' }}>
-                Шаг между стоянками
-                <select className="ui-input mt-1" value={rowSpacing} onChange={e => setRowSpacing(Number(e.target.value))}>
-                  {ROW_SPACINGS.map(v => <option key={v} value={v}>{v} м</option>)}
-                </select>
-              </label>
-              <label className="block text-[12px]" style={{ color: 'var(--text-2)' }}>
-                Тип ВС
-                <select className="ui-input mt-1" value={rowAircraft} onChange={e => setRowAircraft(e.target.value)}>
-                  {AIRCRAFT_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
-                </select>
-              </label>
-            </div>
-          )}
-
-          <div className="ui-label mt-4 mb-1.5">Объекты</div>
-          <div className="space-y-1">
-            {OBJECT_TOOLS.map(t => (
-              <button
-                key={t.kind}
-                className={`ui-btn w-full justify-start ${tool === t.kind ? 'ui-btn-active' : ''}`}
-                onClick={() => { setTool(t.kind); setRoadFromId(null); }}
-                title={t.hint}
-              >
-                <span style={{ color: tool === t.kind ? undefined : KIND_COLOR[t.kind] }}>{t.icon}</span>
-                <span className="flex-1 text-left">{t.label}</span>
-                <kbd className="num text-[11px]" style={{ color: 'var(--text-3)' }}>{t.key}</kbd>
-              </button>
-            ))}
-          </div>
-
-          <div className="ui-label mt-4 mb-1.5">Слои</div>
-          <button className={`ui-btn w-full justify-start ${showAccess ? 'ui-btn-active' : ''}`} onClick={() => setShowAccess(v => !v)} title="Время пешком от ближайшей базы — цветом на дорогах (A)">
-            <Footprints className="w-4 h-4" /> <span className="flex-1 text-left">Доступность</span> <kbd className="num text-[11px]" style={{ color: 'var(--text-3)' }}>A</kbd>
+      {/* Что уже есть на схеме: путь от пустого поля до работающей смены */}
+      <div className="shrink-0 px-3 py-1.5 flex items-center gap-1.5 border-b overflow-x-auto" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
+        {readiness.map(step => (
+          <button
+            key={step.label}
+            className="ui-btn ui-btn-sm shrink-0"
+            style={step.state === 'bad' ? { borderColor: 'var(--danger)' } : undefined}
+            title={step.hint}
+            onClick={() => { if (step.tool) { setTool(step.tool); setRoadFromId(null); } else { setPanel('CHECK'); } }}
+          >
+            {step.state === 'ok' ? <CheckCircle2 className="w-3.5 h-3.5" style={{ color: 'var(--ok)' }} />
+              : step.state === 'bad' ? <AlertCircle className="w-3.5 h-3.5" style={{ color: 'var(--danger)' }} />
+              : <span className="w-3.5 h-3.5 rounded-full border" style={{ borderColor: 'var(--border-strong)' }} />}
+            {step.label}{step.value ? <span className="num" style={{ color: 'var(--text-3)' }}>{step.value}</span> : null}
           </button>
-          {showAccess && (
-            <div className="mt-1.5 space-y-1 text-[11.5px]" style={{ color: 'var(--text-2)' }}>
-              <div className="flex items-center gap-1.5"><span className="w-3 h-1 rounded" style={{ background: BAND_COLOR.ok }} /> пешком ≤ 10 мин</div>
-              <div className="flex items-center gap-1.5"><span className="w-3 h-1 rounded" style={{ background: BAND_COLOR.warn }} /> 10–15 мин</div>
-              <div className="flex items-center gap-1.5"><span className="w-3 h-1 rounded" style={{ background: BAND_COLOR.bad }} /> дольше 15 мин</div>
-            </div>
-          )}
-          {underlay && (
-            <div className="ui-card p-2 mt-2 space-y-1.5">
-              <div className="flex items-center justify-between text-[12px]">
-                <span style={{ color: 'var(--text-2)' }}>Подложка</span>
-                <span className="flex gap-1">
-                  <button className="ui-btn ui-btn-sm ui-btn-icon" style={{ width: 26, height: 26 }} onClick={() => setUnderlay(u => u && { ...u, visible: !u.visible })} aria-label="Показать или скрыть подложку">
-                    {underlay.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-                  </button>
-                  <button className="ui-btn ui-btn-sm ui-btn-icon ui-btn-danger" style={{ width: 26, height: 26 }} onClick={() => setUnderlay(null)} aria-label="Убрать подложку"><X className="w-3.5 h-3.5" /></button>
-                </span>
-              </div>
-              <input type="range" min="0.1" max="1" step="0.05" value={underlay.opacity} className="w-full"
-                onChange={e => setUnderlay(u => u && { ...u, opacity: Number(e.target.value) })} aria-label="Прозрачность подложки" />
-            </div>
-          )}
+        ))}
+      </div>
 
-          <div className="mt-4 text-[12px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
-            Минимум для запуска: стоянка, пункт ПТО и дорога между ними.
-          </div>
-          <button className="ui-btn ui-btn-sm w-full mt-2" onClick={() => setIsHelpOpen(v => !v)}><Keyboard className="w-3.5 h-3.5" /> Горячие клавиши</button>
+      <div className="flex-1 min-h-0 flex">
+        {/* Инструменты: узкая колонка, у каждого значок и подпись */}
+        <aside className="w-[86px] shrink-0 py-2 px-1.5 border-r overflow-y-auto" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
+          {([
+            ['SELECT', <MousePointer2 key="s" className="w-4 h-4" />, 'Выбор', 'Выбор, рамка, перемещение (V)'],
+            ['ROAD', <Route key="r" className="w-4 h-4" />, 'Дорога', 'Дорога цепочкой кликов; клик по дороге — перекрёсток (R)'],
+            ['ROW', <Rows3 key="t" className="w-4 h-4" />, 'Ряд', 'Протянуть линию: стоянки с шагом и дорога между ними (T)'],
+            ['MEASURE', <Ruler key="m" className="w-4 h-4" />, 'Линейка', 'Расстояние и время пешком и на машине (M)']
+          ] as [Tool, React.ReactNode, string, string][]).map(([id, icon, label, title]) => (
+            <button key={id} className={`ui-btn w-full !h-auto flex-col gap-0.5 py-1.5 !px-0.5 text-[11px] mb-1 ${tool === id ? 'ui-btn-active' : ''}`} title={title} onClick={() => { setTool(id); setRoadFromId(null); }}>{icon}{label}</button>
+          ))}
+          <div className="my-2 border-t" style={{ borderColor: 'var(--border)' }} />
+          {OBJECT_TOOLS.map(t => (
+            <button key={t.kind} className={`ui-btn w-full !h-auto flex-col gap-0.5 py-1.5 !px-0.5 text-[11px] mb-1 leading-tight ${tool === t.kind ? 'ui-btn-active' : ''}`} title={`${t.hint} (${t.key})`} onClick={() => { setTool(t.kind); setRoadFromId(null); }}>
+              <span style={{ color: tool === t.kind ? undefined : KIND_COLOR[t.kind] }}>{t.icon}</span>{t.label}
+            </button>
+          ))}
+          <div className="my-2 border-t" style={{ borderColor: 'var(--border)' }} />
+          <button className="ui-btn w-full !h-auto flex-col gap-0.5 py-1.5 !px-0.5 text-[11px] mb-1 leading-tight" onClick={autoConnect} title="Проложить дороги между всеми объектами (заменит текущие дороги)"><Wand2 className="w-4 h-4" />Дороги сами</button>
+          <button className={`ui-btn w-full !h-auto flex-col gap-0.5 py-1.5 !px-0.5 text-[11px] mb-1 ${showAccess ? 'ui-btn-active' : ''}`} onClick={() => setShowAccess(v => !v)} title="Время пешком от ближайшей базы цветом на дорогах (A)"><Footprints className="w-4 h-4" />Пешком</button>
+          <button className="ui-btn w-full !h-auto flex-col gap-0.5 py-1.5 !px-0.5 text-[11px]" onClick={() => setIsHelpOpen(v => !v)} title="Горячие клавиши"><Keyboard className="w-4 h-4" />Клавиши</button>
         </aside>
 
         {/* Холст */}
@@ -1199,6 +1189,48 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
             )}
           </svg>
 
+          {/* Настройки ряда стоянок, подложка и легенда доступности поверх холста */}
+          <div className="absolute left-3 top-3 w-[210px] space-y-2" onPointerDown={e => e.stopPropagation()}>
+            {tool === 'ROW' && (
+              <div className="ui-panel p-2.5 space-y-2">
+                <label className="block text-[12px]" style={{ color: 'var(--text-2)' }}>
+                  Шаг между стоянками
+                  <select className="ui-input mt-1" value={rowSpacing} onChange={e => setRowSpacing(Number(e.target.value))}>
+                    {ROW_SPACINGS.map(v => <option key={v} value={v}>{v} м</option>)}
+                  </select>
+                </label>
+                <label className="block text-[12px]" style={{ color: 'var(--text-2)' }}>
+                  Тип ВС
+                  <select className="ui-input mt-1" value={rowAircraft} onChange={e => setRowAircraft(e.target.value)}>
+                    {AIRCRAFT_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+                  </select>
+                </label>
+              </div>
+            )}
+            {showAccess && (
+              <div className="ui-panel p-2.5 space-y-1 text-[11.5px]" style={{ color: 'var(--text-2)' }}>
+                <div className="flex items-center gap-1.5"><span className="w-3 h-1 rounded" style={{ background: BAND_COLOR.ok }} /> пешком ≤ 10 мин</div>
+                <div className="flex items-center gap-1.5"><span className="w-3 h-1 rounded" style={{ background: BAND_COLOR.warn }} /> 10–15 мин</div>
+                <div className="flex items-center gap-1.5"><span className="w-3 h-1 rounded" style={{ background: BAND_COLOR.bad }} /> дольше 15 мин</div>
+              </div>
+            )}
+            {underlay && (
+              <div className="ui-panel p-2.5 space-y-1.5">
+                <div className="flex items-center justify-between text-[12px]">
+                  <span style={{ color: 'var(--text-2)' }}>Подложка</span>
+                  <span className="flex gap-1">
+                    <button className="ui-btn ui-btn-sm ui-btn-icon" style={{ width: 26, height: 26 }} onClick={() => setUnderlay(u => u && { ...u, visible: !u.visible })} aria-label="Показать или скрыть подложку">
+                      {underlay.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                    </button>
+                    <button className="ui-btn ui-btn-sm ui-btn-icon ui-btn-danger" style={{ width: 26, height: 26 }} onClick={() => setUnderlay(null)} aria-label="Убрать подложку"><X className="w-3.5 h-3.5" /></button>
+                  </span>
+                </div>
+                <input type="range" min="0.1" max="1" step="0.05" value={underlay.opacity} className="w-full"
+                  onChange={e => setUnderlay(u => u && { ...u, opacity: Number(e.target.value) })} aria-label="Прозрачность подложки" />
+              </div>
+            )}
+          </div>
+
           {/* Масштаб и вид */}
           <div className="absolute right-3 bottom-3 flex items-center gap-2" onPointerDown={e => e.stopPropagation()}>
             <div className="ui-panel px-2.5 py-1.5 flex items-center gap-3 text-[12px] num" style={{ color: 'var(--text-2)' }}>
@@ -1222,10 +1254,11 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
               <div className="ui-panel p-5 max-w-[380px] text-center pointer-events-auto">
                 <div className="text-[15px] font-semibold">Схема пуста</div>
                 <div className="text-[13px] mt-1.5 leading-relaxed" style={{ color: 'var(--text-3)' }}>
-                  Начните с шаблона, загрузите аэропорт по коду ИКАО или подложите картинку схемы и обведите её: ряд стоянок — клавиша T.
+                  Схема очищена. Возьмите за основу Шереметьево или шаблон, загрузите аэропорт по коду ИКАО или обведите картинку схемы.
                 </div>
                 <div className="flex gap-2 justify-center mt-3">
-                  <button className="ui-btn ui-btn-primary" onClick={() => applyPreset('TYPICAL')}>Типовой шаблон</button>
+                  <button className="ui-btn ui-btn-primary" onClick={() => { const svo = svoAsLayout(); replaceLayout(svo, 'Шереметьево загружено. Правьте и запускайте.'); }}>Шереметьево</button>
+                  <button className="ui-btn" onClick={() => applyPreset('TYPICAL')}>Типовой шаблон</button>
                   <button className="ui-btn" onClick={() => underlayRef.current?.click()}><ImagePlus className="w-4 h-4" /> Подложка</button>
                 </div>
               </div>
@@ -1240,7 +1273,7 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
               </div>
               {[
                 ['V / R / T / M', 'выбор / дорога / ряд / линейка'],
-                ['1 … 6', 'объекты'],
+                ['1 … 6, 9, G', 'объекты'],
                 ['Shift+клик, рамка', 'выбрать несколько'],
                 ['Стрелки (+Shift)', 'сдвиг на шаг (×4)'],
                 ['Ctrl+C / V / D', 'копировать / вставить / копия'],
@@ -1266,9 +1299,20 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
           )}
         </div>
 
-        {/* Свойства и проверка */}
+        {/* Свойства и проверка: две вкладки, выбор на схеме сам открывает свойства */}
         <aside className="w-[300px] shrink-0 border-l overflow-y-auto" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
-          {selected && (
+          <div className="p-2 border-b sticky top-0 z-10" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
+            <div className="ui-seg w-full">
+              <button className="flex-1" data-active={panel === 'PROPS'} onClick={() => setPanel('PROPS')}>Свойства</button>
+              <button className="flex-1" data-active={panel === 'CHECK'} onClick={() => setPanel('CHECK')}>Проверка{errors.length + warnings.length ? ` · ${errors.length + warnings.length}` : ''}</button>
+            </div>
+          </div>
+          {panel === 'PROPS' && !selected && selection.length <= 1 && !selectedConn && (
+            <div className="p-4 text-[12.5px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
+              Выберите объект или дорогу на схеме. Минимум для запуска: стоянка, пункт ПТО и дорога между ними.
+            </div>
+          )}
+          {panel === 'PROPS' && selected && (
             <div className="p-3 border-b space-y-3" style={{ borderColor: 'var(--border)' }}>
               <div className="flex items-center justify-between">
                 <div className="ui-label">{KIND_NAME[selected.kind]}</div>
@@ -1289,6 +1333,30 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
                     {AIRCRAFT_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
                   </select>
                 </label>
+              )}
+
+              {selected.kind === 'STORE' && (
+                <label className="block">
+                  <span className="text-[12px]" style={{ color: 'var(--text-2)' }}>Шаттлов на складе</span>
+                  <input className="ui-input num mt-1" type="number" min="0" max="20" step="1" value={selected.shuttles ?? 1}
+                    onFocus={checkpoint} onChange={e => updateElement(selected.id, { shuttles: Math.max(0, Math.min(20, Math.round(Number(e.target.value) || 0))) })} />
+                  <span className="block mt-1 text-[12px] leading-snug" style={{ color: 'var(--text-3)' }}>0 — деталь забирает сам инженер.</span>
+                </label>
+              )}
+
+              {selected.kind === 'GEO_ANCHOR' && (
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block">
+                    <span className="text-[12px]" style={{ color: 'var(--text-2)' }}>Широта</span>
+                    <input className="ui-input num mt-1" type="number" step="0.0001" min="-90" max="90" value={selected.lat ?? ''}
+                      onFocus={checkpoint} onChange={e => updateElement(selected.id, { lat: e.target.value === '' ? undefined : Number(e.target.value) })} />
+                  </label>
+                  <label className="block">
+                    <span className="text-[12px]" style={{ color: 'var(--text-2)' }}>Долгота</span>
+                    <input className="ui-input num mt-1" type="number" step="0.0001" min="-180" max="180" value={selected.lon ?? ''}
+                      onFocus={checkpoint} onChange={e => updateElement(selected.id, { lon: e.target.value === '' ? undefined : Number(e.target.value) })} />
+                  </label>
+                </div>
               )}
 
               {RESIZABLE.includes(selected.kind) && (
@@ -1334,7 +1402,7 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
               </div>
 
               <div className="flex flex-wrap gap-2">
-                {selected.kind !== 'RUNWAY' && selected.kind !== 'TERMINAL' && (
+                {!isLandmark(selected) && (
                   <button className="ui-btn ui-btn-sm" onClick={() => { setTool('ROAD'); setRoadFromId(selected.id); }}><Route className="w-3.5 h-3.5" /> Дорога отсюда</button>
                 )}
                 {selected.kind !== 'WAYPOINT' && (
@@ -1345,7 +1413,7 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
             </div>
           )}
 
-          {selection.length > 1 && (
+          {panel === 'PROPS' && selection.length > 1 && (
             <div className="p-3 border-b space-y-3" style={{ borderColor: 'var(--border)' }}>
               <div className="flex items-center justify-between">
                 <div className="ui-label">Выбрано: {selection.length}</div>
@@ -1394,7 +1462,7 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
             </div>
           )}
 
-          {selectedConn && (
+          {panel === 'PROPS' && selectedConn && (
             <div className="p-3 border-b space-y-3" style={{ borderColor: 'var(--border)' }}>
               <div className="flex items-center justify-between">
                 <div className="ui-label">Дорога</div>
@@ -1438,7 +1506,7 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
           )}
 
           {/* Проверка схемы */}
-          <div className="p-3 space-y-3">
+          {panel === 'CHECK' && <div className="p-3 space-y-3">
             <div className="flex items-center justify-between">
               <div className="ui-label">Проверка схемы</div>
               <span className={`ui-tag ${errors.length ? 'ui-tag-danger' : warnings.length ? 'ui-tag-warn' : 'ui-tag-ok'}`}>
@@ -1451,6 +1519,8 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
               <div className="ui-card p-2"><div style={{ color: 'var(--text-3)' }}>Баз смены</div><div className="num text-[15px] font-semibold">{report.bases}</div></div>
               <div className="ui-card p-2"><div style={{ color: 'var(--text-3)' }}>Автопарков</div><div className="num text-[15px] font-semibold">{report.parkings}</div></div>
               <div className="ui-card p-2"><div style={{ color: 'var(--text-3)' }}>Дорог</div><div className="num text-[15px] font-semibold">{fmtMeters(report.roadMeters)}</div></div>
+              <div className="ui-card p-2"><div style={{ color: 'var(--text-3)' }}>Складов / шаттлов</div><div className="num text-[15px] font-semibold">{report.stores} / {report.shuttles}</div></div>
+              <div className="ui-card p-2"><div style={{ color: 'var(--text-3)' }}>GPS</div><div className="text-[13px] font-semibold">{report.geoReady ? 'привязан' : 'условно'}</div></div>
             </div>
 
             {report.issues.length === 0 ? (
@@ -1481,7 +1551,7 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
                 ))}
               </div>
             )}
-          </div>
+          </div>}
         </aside>
       </div>
     </div>

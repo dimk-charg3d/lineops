@@ -200,12 +200,10 @@ export const Header: React.FC<HeaderProps> = ({
             : <><span className="hidden min-[1600px]:inline">Свой полигон</span><span className="min-[1600px]:hidden">Свой</span></>}
         </button>
       </div>
-      {airfieldMode === 'CUSTOM' && (
-        <button className="ui-btn shrink-0" onClick={onOpenLocationBuilder} title="Изменить схему полигона: стоянки, базы, автопарки, дороги">
-          <PencilRuler className="w-4 h-4" />
-          <span className="hidden lg:inline">Редактор</span>
-        </button>
-      )}
+      <button className="ui-btn shrink-0" onClick={onOpenLocationBuilder} title="Конструктор: за основу берётся текущая карта">
+        <PencilRuler className="w-4 h-4" />
+        <span className="hidden lg:inline">Редактор</span>
+      </button>
 
       <div className="w-px h-6 shrink-0" style={{ background: 'var(--border)' }} />
 
