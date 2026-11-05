@@ -4,9 +4,9 @@
 
 | Колода | Генератор | PDF |
 |---|---|---|
-| v2 — 15 слайдов + приложение A1–A5 (сдаётся жюри) | `build.py` → `out/index.html` | `../LineOps_XI_15_v2.pdf`, копия — `docs/contest/Презентация_LineOps.pdf` |
+| v2 — 15 слайдов (дизайнерская, сдаётся жюри); приложение A1–A5 только в `out/` | `build.py` → `out/index.html`, режим «Презентация» в приложении: `src/pitch/slides.generated.ts`, `public/pitch/` | первые 15 снимков → `../LineOps_XI_15_v2.pdf`, копия — `docs/contest/Презентация_LineOps.pdf` |
 | **Защита — 4 слайда (основная для выступления)** | `make_clouds.py` (фоны), затем `build_xi_short.py` → `out_xi/index.html`; цифры считает `build_short.py` | `../LineOps_XI_4.pdf` |
-| XI — 15 слайдов, режим «Презентация» в приложении | `build_xi15.py` → `index.html`, `src/pitch/slides.generated.ts` | `../LineOps_XI_15.pdf` |
+| XI — 15 слайдов, старая версия | `build_xi15.py` → `index.html` | `../LineOps_XI_15.pdf` |
 
 ## Пересборка
 ```bash
@@ -17,7 +17,7 @@ python3 build.py                                                                
 PLAYWRIGHT_MJS=/путь/к/playwright/index.mjs node xi_skill/shoot.mjs out ../LineOps_XI_15_v2.pdf
 cp ../LineOps_XI_15_v2.pdf ../../Презентация_LineOps.pdf
 # XI
-python3 build_xi15.py                                                             # → index.html и slides.generated.ts
+python3 build_xi15.py                                                             # → index.html
 PLAYWRIGHT=/путь/к/playwright node shoot.mjs && python3 make_pdf.py               # → ../LineOps_XI_15.pdf
 ```
 `xi_skill/` — копия библиотеки стиля XI (`xi.py`, `art.py`, шрифты, `shoot.mjs`), чтобы папка была самодостаточной.

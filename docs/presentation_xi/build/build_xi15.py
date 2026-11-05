@@ -258,32 +258,3 @@ page = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>LineOp
 open(os.path.join(HERE, 'index.html'), 'w', encoding='utf8').write(page)
 json.dump([{'theme': t, 'title': ti, 'box': b} for t, ti, b, _, _ in xi_lib.S], open(os.path.join(HERE, 'slides.json'), 'w'), ensure_ascii=False)
 print(len(OUT), 'slides')
-
-# ---------- 10 слайдов для приложения (режим «Презентация», src/pitch) ----------
-APP_SLIDES = [1, 2, 4, 5, 6, 7, 8, 10, 11, 15]   # номера слайдов колоды (с 1)
-app_html, k = [], 0
-for n in APP_SLIDES:
-    theme, title, box, body, fan = xi_lib.S[n - 1]
-    no = ''
-    if title:
-        k += 1; no = f'{k:02d}'
-    app_html.append(xi_lib.render(theme, no, title, box, body, fan))
-app_css = xi_lib.CSS.replace('url(fonts/martian/', 'url(@@BASE@@pitch/fonts/martian/')
-app_css = app_css.replace('html,body{background:#000}', 'html,body{background:#000;overflow:hidden}')
-body_html = '\n'.join(app_html).replace('src="assets/qr.png"', 'src="@@BASE@@pitch/qr.png"')
-# терминал с результатами: id нужен, чтобы приложение подставило результат живого прогона
-body_html = body_html.replace('<div class="term" style="left:140px;top:130px', '<div class="term" id="live-term" style="left:140px;top:130px')
-ts = ('// Сгенерировано docs/presentation_xi/build/build_xi15.py — не править руками.\n'
-      '// 10 слайдов колоды LineOps XI для режима «Презентация» в приложении.\n'
-      f'export const PITCH_CSS = {json.dumps(app_css, ensure_ascii=False)};\n'
-      f'export const PITCH_BODY = {json.dumps(body_html, ensure_ascii=False)};\n'
-      f'export const PITCH_COUNT = {len(APP_SLIDES)};\n'
-      f'/** Номер слайда с терминалом контрольных тестов (с 0) — на нём доступен живой прогон */\n'
-      f'export const PITCH_TESTS_SLIDE = {APP_SLIDES.index(10)};\n')
-dst = os.path.join(HERE, '../../../src/pitch'); os.makedirs(dst, exist_ok=True)
-open(os.path.join(dst, 'slides.generated.ts'), 'w', encoding='utf8').write(ts)
-pub = os.path.join(HERE, '../../../public/pitch'); os.makedirs(pub + '/fonts/martian', exist_ok=True)
-import shutil
-for f in ('cyrillic.woff2', 'latin.woff2'): shutil.copy(os.path.join(HERE, 'fonts/martian', f), pub + '/fonts/martian/' + f)
-shutil.copy(os.path.join(HERE, 'assets/qr.png'), pub + '/qr.png')
-print('для приложения:', len(APP_SLIDES), 'слайдов,', len(ts) // 1024, 'КБ')

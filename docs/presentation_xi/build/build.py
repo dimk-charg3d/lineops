@@ -126,7 +126,7 @@ MAXMS = max(float(d.split()[0]) for *_, d in SCEN)
 m_eta = re.search(r'\| Средний ETA, мин \| ([\d.]+) \| ([\d.]+) \|', REPORT); ETA_INT, ETA_LO = m_eta.group(1), m_eta.group(2)
 m_cmp = re.search(r'LineOps быстрее в (\d+) случаях, одинаково — в (\d+), медленнее — в (\d+)', REPORT); FASTER, SAME, SLOWER = m_cmp.groups()
 m_bad = re.search(r'Недопустимых назначений \(по допуску\) \| (\d+) из (\d+) \| (\d+) из (\d+)', REPORT); BAD, BADN = m_bad.group(1), m_bad.group(2)
-LOAD = re.findall(r'^\| (.+?\d+ заявок?) \| 100 \| \*\*([\d.]+)\*\* \| ([\d.]+) \| ([\d.]+) \| ([\d.]+)% / ([\d.]+)% / ([\d.]+)% \|', REPORT, re.M)
+LOAD = re.findall(r'^\| (.+?\d+ заявок?) \| 100 \| \**([\d.]+)\**? \| ([\d.]+) \| ([\d.]+) \| ([\d.]+)% / ([\d.]+)% / ([\d.]+)% \|', REPORT, re.M)
 assert len(LOAD) == 4, LOAD
 def ru(v): return str(v).replace('.', ',')
 TESTS_N = int(re.search(r'Tests\s+.*?\((\d+)\)', open(os.path.join(HERE, 'tests.txt')).read()).group(1))  # всего, включая пропущенный без PostgreSQL
@@ -285,11 +285,11 @@ def RADAR(cx=960, cy=577):
 D.slide('paper', 'базовый поток', None, f"""
 <div class="a" style="left:560px;top:150px;font-size:44px;color:#9A9AA6">{{</div>
 {P('дефект', 'pg', 26, 610, 160)}{P('ATA 32 · шасси и тормоза → нужен B1', 'pg', 26, 760, 160)}
-{P('стоянка', 'pk', 26, 610, 220)}{P('St-204 · Airbus A350-900', 'pk', 26, 760, 220)}
+{P('стоянка', 'pk', 26, 610, 220)}{P('73 · Airbus A330-300', 'pk', 26, 760, 220)}
 <div class="a" style="left:1360px;top:210px;font-size:44px;color:#9A9AA6">}}</div>
 {ARROWS(['M960 268 V298'], INK)}
 {IMG('assets/ascii_plane_top.png', 680, 300, 560, None, 'opacity:.75')}
-{T(160, 340, 'Допуск', 84, cls='w')}{P('B1 · допущен на A350', 'pa', 28, 170, 440)}{STRUCK('B2 · неверная категория', 170, 500)}{STRUCK('B1 · нет допуска на A350', 170, 548)}{STRUCK('B1 · отметка истекла', 170, 596)}
+{T(160, 340, 'Допуск', 84, cls='w')}{P('B1 · допущен на A330', 'pa', 28, 170, 440)}{STRUCK('B2 · неверная категория', 170, 500)}{STRUCK('B1 · нет допуска на A330', 170, 548)}{STRUCK('B1 · отметка истекла', 170, 596)}
 {T(1290, 340, 'Кандидаты', 84, cls='w')}{P('статус', 'pk', 30, 1300, 440)}{P('загрузка', 'pk', 30, 1450, 440)}{P('усталость', 'pk', 30, 1300, 500)}
 {T(160, 700, 'Маршрут', 84, cls='w')}{P('Дейкстра', 'po', 30, 170, 800)}{P('пешком · машина', 'po', 30, 170, 860)}
 {T(1290, 700, 'Назначение', 84, cls='w')}{P('≤ 15 мин', 'pa', 30, 1300, 800)}{P('венгерский алгоритм', 'pa', 30, 1300, 860)}
@@ -326,15 +326,15 @@ D.slide('tint', 'алгоритм', None, IMG('assets/ascii_brain.png', 330, 150
     'Заявки и свободные сотрудники образуют матрицу; алгоритм Куна — Манкреса назначает сразу всю очередь. Стоимость лексикографическая: усталость не перевешивает время. Цифры матрицы — схема для пояснения.'))
 
 # 09 сложные случаи
-CLEAR = [1.5, 2.1, 1.9, 2.1, 1.3, 1.5]; SNOW = [2.2, 3.2, 2.9, 3.1, 1.8, 2.1]; ST6 = ['B10', 'C27', 'D12', 'E38', '201', '102']
+CLEAR = [3.3, 2.2, 4.5, 2.5, 4.7, 6.9]; SNOW = [4.5, 2.9, 6.5, 3.2, 6.9, 10.4]; ST6 = ['130', '146', '18', '40', '102A', '95']
 def crew():
-    rows = [('Попов Е. В.', 'B1', 1.3), ('Кузнецов В. П.', 'B1', 1.3), ('Кузьмин Ф. А.', 'A', 3.3)]
-    x0, sc, o = 1040, 64, ''
+    rows = [('Кузнецов В. П.', 'B1', 3.7), ('Попов Е. В.', 'B1', 3.7), ('Александров Б.', 'A', 3.7)]
+    x0, sc, o = 1050, 52, ''
     for i, (n, q, t) in enumerate(rows):
         y = 724 + i * 60
         o += T(700, y + 4, n, 26) + P(q, 'pa' if q == 'B1' else 'pw', 22, 960, y + 5)
         o += f'<div class="a" style="left:{x0}px;top:{y}px;width:{t*sc:.0f}px;height:42px;background:{ACC if q=="B1" else "#ECECF2"};color:#0A0A10;font-size:24px;line-height:42px;text-align:center">{ru(t)}</div>'
-    xe = x0 + 3.3 * sc
+    xe = x0 + 3.7 * sc
     o += f'<div class="a" style="left:{xe:.0f}px;top:714px;width:3px;height:178px;background:#ECECF2"></div>'
     return o
 def snow():
@@ -342,14 +342,15 @@ def snow():
     for i in range(6):
         bx = x + i * bw
         for j, (v, c) in enumerate(((CLEAR[i], FG_N), (SNOW[i], ACC))):
-            bh = h * v / 3.6; rx = bx + 4 + j * 34
+            bh = h * v / 11.5; rx = bx + 4 + j * 34
             o += f'<rect x="{rx:.0f}" y="{y+h-bh-40:.0f}" width="30" height="{bh:.0f}" fill="{c}"/><text x="{rx+15:.0f}" y="{y+h-bh-46:.0f}" text-anchor="middle" font-size="16" fill="{FG_N}">{ru(v)}</text>'
         o += f'<text x="{bx+34:.0f}" y="{y+h-8}" text-anchor="middle" font-size="20" fill="{FG_N}">{ST6[i]}</text>'
     o += f'<line x1="{x}" y1="{y+h-40}" x2="{x+6*bw}" y2="{y+h-40}" stroke="{FG_N}" opacity=".5"/>'
     return SVG(o)
 D.slide('deep', 'сложные случаи', None, f"""
 {IMG('assets/art_hourglass.png', 840, 110, 240, None, 'opacity:.95')}
-{P('30 с на ответ', 'pa', 28, 590, 330)}{ARROWS(['M820 352 H830'], FG)}{T(590, 385, 'без ответа вызов<br>уходит другому', 22, cls='mut', extra='line-height:1.3')}
+{P('60 с на ответ', 'pa', 28, 590, 330)}{ARROWS(['M820 352 H830'], FG)}{T(590, 385, 'без ответа вызов<br>уходит другому', 22, cls='mut', extra='line-height:1.3')}
+{P('закрыт участок', 'pa', 24, 590, 485)}{T(590, 530, 'маршруты и ETA<br>пересчитаны', 22, cls='mut', extra='line-height:1.3')}
 {P('AOG', 'pa', 56, 140, 170)}{T(140, 270, 'один B1 на всю смену', 34, cls='mut')}
 {P('ROUTINE · рядом', 'pw', 30, 140, 360)}{P('AOG · далеко', 'pa', 30, 140, 440)}
 {ARROWS(['M230 490 V565'], FG)}
@@ -358,10 +359,10 @@ D.slide('deep', 'сложные случаи', None, f"""
 {P('ATA 72', 'pa', 56, 700, 640)}{T(960, 652, '2×B1 + A', 30, cls='mut')}
 {crew()}
 {P('снегопад', 'pa', 56, 1300, 170)}{T(1300, 270, 'ETA, мин · B1, URGENT', 28, cls='mut')}
-{P('ясно', 'pw', 28, 1300, 330)}{P('снег', 'pa', 28, 1300, 385)}{T(1400, 387, '×1,4–1,5', 36)}
+{P('ясно', 'pw', 28, 1300, 330)}{P('снег', 'pa', 28, 1300, 385)}{T(1400, 387, '×1,3–1,5', 36)}
 {T(1300, 445, 'все 6 вызовов ≤ 15 мин', 28, cls='mut')}
 {snow()}
-{GB('Сценарии 6, 4 и 7: AOG получает дефицитного специалиста; бригада ATA 72 с ETA 3,3 мин по последнему прибывшему (интуитивно 7,9); снегопад замедляет пешего до 3,5 км/ч и машину до 12.')}
+{GB('Сценарии 6, 4 и 7: AOG получает дефицитного специалиста; бригада ATA 72 с ETA 3,7 мин по последнему прибывшему (интуитивно 7,3); снегопад замедляет пешего до 3,5 км/ч и машину до 12.')}
 """)
 
 # 10 продукт
@@ -369,17 +370,17 @@ D.slide('night', 'что умеет', None, f"""
 {IMG('assets/art_thinker.png', 650, 255, 470, None, 'opacity:1')}
 {T(140, 150, 'Предлагает ' + A('быстрейшего') + '<br>инженера нужного допуска', 40, extra='line-height:1.25')}
 {T(1080, 150, 'Предупреждает, если никто<br>не успевает ' + A('за 15 минут'), 40, extra='line-height:1.25;text-align:right;width:700px')}
-{P('Граф дорог SVO', 'pw', 52, 140, 560)}{P('Допуски по типу ВС', 'pw', 52, 140, 660)}{P('Деталь со склада ЗИП', 'pw', 52, 140, 760)}
+{P('Граф дорог SVO', 'pw', 52, 140, 520)}{P('Допуски по типу ВС', 'pw', 52, 140, 620)}{P('Деталь со склада ЗИП', 'pw', 52, 140, 720)}{P('Закрытия на смене', 'pw', 52, 140, 820)}
 {P('Приложение инженера', 'pa', 52, 1010, 540)}{P('Бот в Telegram', 'pa', 52, 1300, 640)}{P('LineOps Copilot', 'pa', 52, 1080, 740)}{P('Тревога AOG', 'pa', 52, 1400, 840)}
-{SRC('Карта и телефон работают в браузере; сервер смены, бот и приложение инженера — опционально. Голос — для начальника смены', 985)}
+{SRC('Приложение, уникальный алгоритм, бот. Плюс конструктор своего аэропорта и API для внешних систем', 985)}
 """)
 
 # 11 проверка
 # 11 проверка: журнал npm run report (14 строк) + рост числа тестов
-JOURNAL = [('Одиночные ', 'вызовы', ': 17 стоянок × B1/B2/A'), ('Иная расстановка + ', 'усталость', ''), ('Несколько вызовов ', 'подряд', ''), ('Бригада ', 'ATA 72', ' (2×B1 + A)'),
+JOURNAL = [('Одиночные ', 'вызовы', ': 142 стоянки × B1/B2/A'), ('Иная расстановка + ', 'усталость', ''), ('Несколько вызовов ', 'подряд', ''), ('Бригада ', 'ATA 72', ' (2×B1 + A)'),
            ('Кадровый ', 'дефицит', ''), ('', 'AOG', ' получает дефицитного'), ('', 'Снегопад', ''), ('Нет кандидата в ', '15 минут', ''), ('Спецтранспорт с ', 'автопарка', ''),
            ('Очередь ', '200 заявок', ''), ('Допуск: нет допуска на ', 'тип ВС', ''), ('Допуск: просрочена ', 'отметка', ''), ('Допуск: ', 'единственный', ' допущенный'),
-           ('Допуски: ', 'вся смена', ', 51 расчёт')]
+           ('Допуски: ', 'вся смена', ', 426 расчётов')]
 def journal(x=140, y0=186, rh=48):
     o = ''
     for i, (a, k, b) in enumerate(JOURNAL):
@@ -389,9 +390,9 @@ def journal(x=140, y0=186, rh=48):
         o += HLINE(x, y + rh - 6, 1040, .12)
     return o
 def growth_chart(x=1230, y=200, w=500, h=250):
-    H = json.load(open(os.path.join(HERE, 'tests_history.json'))); vmax = 280
+    H = json.load(open(os.path.join(HERE, 'tests_history.json'))); vmax = max(v for _, v in H) * 1.05
     X = lambda k: x + k * w / (len(H) - 1); Y = lambda v: y + h - h * v / vmax
-    o = ''.join(f'<line x1="{x}" y1="{Y(v):.0f}" x2="{x+w}" y2="{Y(v):.0f}" stroke="{INK}" opacity=".12"/><text x="{x-10}" y="{Y(v)+6:.0f}" text-anchor="end" font-size="18" fill="{INK}">{v}</text>' for v in (0, 100, 200))
+    o = ''.join(f'<line x1="{x}" y1="{Y(v):.0f}" x2="{x+w}" y2="{Y(v):.0f}" stroke="{INK}" opacity=".12"/><text x="{x-10}" y="{Y(v)+6:.0f}" text-anchor="end" font-size="18" fill="{INK}">{v}</text>' for v in (0, 500, 1000))
     pts = ' '.join(f'{X(k):.0f},{Y(v):.0f}' for k, (d, v) in enumerate(H))
     o += f'<polyline points="{pts}" fill="none" stroke="{ACC_D}" stroke-width="5"/>'; dates = ''
     for k, (d, v) in enumerate(H):
@@ -402,17 +403,17 @@ def growth_chart(x=1230, y=200, w=500, h=250):
 D.slide('paper', 'проверка', 'контрольные тесты', IMG('assets/dots_einstein.png', 1180, 50, 720, None, 'opacity:.45;transform:scaleX(-1)') + f"""
 {P('npm run report', 'pk', 22, 140, 118)}{P('01–10 из задания', 'po', 22, 400, 118)}{P('11–14 допуски: сверх задания', 'pa', 22, 640, 118)}{T(1000, 156, 'макс. расчёт', 20)}
 """ + journal() + f"""
-{T(1230, 120, 'число автотестов с 22.08', 24)}
+{T(1230, 120, 'число автотестов с 10.09', 24)}
 """ + growth_chart() + f"""
 {T(1230, 540, str(TESTS_N), 96, cls='w')}{T(1230, 650, 'авто' + TESTS_W, 24)}
 {T(1500, 540, f'{len(SCEN)}/{len(SCEN)}', 96, cls='w')}{T(1500, 650, 'сценариев', 24)}
-{P('≤ 60 мс', 'pa', 64, 1230, 730)}{T(1230, 815, 'расчёт, очередь 200 заявок<br>регламент &lt; 10 с', 22, extra='line-height:1.3')}
+{P(f'≤ {math.ceil(MAXMS / 10) * 10:.0f} мс', 'pa', 64, 1230, 730)}{T(1230, 815, 'расчёт, очередь 200 заявок<br>регламент &lt; 10 с', 22, extra='line-height:1.3')}
 {GB('npm run report: сценарии на реальном ядре computeDispatchPlan, seed 20260930. Рост числа тестов — по коммитам: vitest на каждой версии.')}
 """)
 
 # 12 метрики
 def metrics_chart():
-    x, y, w, h, vmax = 840, 300, 940, 380, 12
+    x, y, w, h, vmax = 840, 300, 940, 380, 18
     ser = [(lambda r: float(r[3]), '#9A9AA6'), (lambda r: float(r[2]), INK), (lambda r: float(r[1]), ACC)]
     labs = ['полная смена\n12 заявок', 'урезанная\n12 заявок', 'урезанная\n20 заявок', 'малая смена\n25 заявок']
     gw, bw, o = w / 4, 62, ''
@@ -444,29 +445,31 @@ D.slide('paper', 'метрики', f'{int(FASTER)+int(SAME)+int(SLOWER)} наз�
 {GB(f'Выигрыш в пути на вызов всего {ru(GAIN_PATH)} мин: в {SAME} случаях из {int(FASTER)+int(SAME)+int(SLOWER)} ближайший по прямой и так ближайший по дорогам. Эффект растёт с дефицитом: при 20 заявках на урезанную смену ETA −{ru(d_eta)} мин.')}
 """, fan=True)
 
-# 13 экономика
+# 13 экономика: docs/economics/ECONOMICS_REAL.md, минимальный пилот в одном SVO
+ECO_REAL = [('измерено', '1,4 мин на техзадержку', '3,9 млн ₽', '≈ 10 лет', 'pw'),
+            ('+ рация', '+2 мин: нет ручного поиска', '9,4 млн ₽', '≈ 23 мес.', 'pa'),
+            ('+ допуски', '+0,75 мин: нет ошибки допуска', '11,5 млн ₽', '≈ 17 мес.', 'po')]
 ECO_HTML = ''.join(
-    P(a, 'pw' if k == 'pk' else k, 34, 140 + i * 560, 170) + T(140 + i * 560, 240, b, 26, cls='mut')
-    + T(140 + i * 560, 310, (f'{v[1]/1e6:.1f}'.replace('.', ',') + ' млн ₽'), 72, cls='w')
-    + T(140 + i * 560, 400, 'в год · окупаемость ' + (f'≈ {ru(v[2])} мес.' if v[2] else 'не окупается'), 26)
-    for i, (a, b, v, k) in enumerate(ECO))
+    P(a_, k, 34, 140 + i * 560, 170) + T(140 + i * 560, 240, b_, 26, cls='mut')
+    + T(140 + i * 560, 310, v, 72, cls='w') + T(140 + i * 560, 400, 'в год · окупаемость ' + pay, 26)
+    for i, (a_, b_, v, pay, k) in enumerate(ECO_REAL))
 D.slide('night', 'экономика', 'хаб SVO', IMG('assets/ascii_bitcoin.png', 460, 90, 1000, None, 'opacity:.2') + ECO_HTML + f"""
 <div class="a" style="left:140px;top:490px;width:1640px;padding:22px 28px;border:2px dashed #ECECF2;font-size:30px;line-height:1.5">
-мин/сутки = вызовы ОТО × выигрыш на вызов × доля на критическом пути<br>
-эффект = мин × {P('4 275 ₽/мин', 'pa', 30)} &nbsp;<span class="mut">(€45 × 95 ₽ — задержка у гейта до 30 мин, EUROCONTROL)</span></div>
-{T(140, 690, f'≈{ru(TASKS_DAY)} вызова в сутки · 30% на критическом пути · 2 мин ручного поиска — допущения, нужен хронометраж', 26, cls='mut')}
-{P('CAPEX', 'po', 34, 140, 770)}{T(300, 765, '8,5 млн ₽', 56, cls='w')}{P('OPEX', 'po', 34, 760, 770)}{T(900, 765, '1,8 млн ₽/год', 56, cls='w')}
-{GB(f'Только выигрыш в пути ({ru(GAIN_PATH)} мин) внедрение не окупает. Смысл LineOps — убрать ручной поиск по рации, поэтому первый шаг пилота — хронометраж смены. Затраты — оценка команды.')}
+эффект за год = 790 техзадержек в SVO × сокращение × {P('3 500 ₽/мин', 'pa', 30)}<br>
+<span class="mut">задержек и стоимость минуты: открытые данные Аэрофлота, Минтранса и EUROCONTROL</span></div>
+{T(140, 690, 'рация и допуски — гипотезы: проверяются хронометражем в первый месяц пилота', 26, cls='mut')}
+{P('CAPEX', 'po', 34, 140, 770)}{T(300, 765, '12,9 млн ₽', 56, cls='w')}{P('OPEX', 'po', 34, 760, 770)}{T(900, 765, '2,6 млн ₽/год', 56, cls='w')}
+{GB('По измеренному выигрышу пилот в одном SVO окупается долго. Смысл LineOps: убрать ручной поиск по рации и ошибки допуска. Первый шаг пилота — хронометраж смены.')}
 """)
 
 # 14 аналоги и дальше
 cols = ['LineOps', 'Рация', 'GroundStar', 'AMOS/TRAX', 'SAP/Maximo']
 rows = [('Допуски B1/B2/A', ['да', 'вручную', 'да', 'да', 'частично']), ('Координаты и статус', ['да', 'нет', 'да', 'нет', 'нет']),
         ('ETA по дорогам перрона', ['да', 'нет', '?', 'нет', 'нет']), ('Регламент 15 минут', ['да', 'вручную', 'нет', 'нет', 'нет']),
-        ('Вся очередь сразу', ['да', 'нет', 'да', 'нет', 'нет']), ('Аудит выбора', ['да', 'нет', '?', 'нет', 'нет']), ('Наряды и история ТО', ['нет', 'нет', 'нет', 'да', 'да'])]
+        ('Вся очередь сразу', ['да', 'нет', 'да', 'нет', 'нет']), ('Аудит выбора', ['да', 'нет', '?', 'нет', 'нет']), ('Наряды и история ТО', ['журнал', 'нет', 'нет', 'да', 'да'])]
 D.slide('paper', 'аналоги', 'и дальше', IMG('assets/dots_knight.png', 30, 160, None, 760, 'opacity:.4') + TABLE(cols, rows, x_lab=140, x0=640, cw=228, y0=230, rh=68, hl_col=0) + f"""
-{P('ограничения', 'pk', 30, 140, 770)}{P('координаты симулируются', 'po', 28, 380, 772)}{P('допуски демонстрационные', 'po', 28, 790, 772)}{P('нет интеграции с ТОиР', 'po', 28, 1230, 772)}
-{P('дальше', 'pa', 30, 140, 850)}{P('хронометраж смены SVO', 'pa', 28, 380, 852)}{P('адаптер к мессенджеру', 'pa', 28, 800, 852)}{P('импорт заявок и допусков', 'pa', 28, 1220, 852)}
+{P('ограничения', 'pk', 30, 140, 770)}{P('координаты симулируются', 'po', 28, 380, 772)}{P('допуски демонстрационные', 'po', 28, 790, 772)}{P('нет подключения к ТОиР', 'po', 28, 1230, 772)}
+{P('дальше', 'pa', 30, 140, 850)}{P('хронометраж смены SVO', 'pa', 28, 380, 852)}{P('API v1 к данным Аэрофлота', 'pa', 28, 800, 852)}{P('настоящие допуски', 'pa', 28, 1280, 852)}
 {SRC('LineOps не заменяет MRO-систему: он добавляет оперативный слой «кого отправить прямо сейчас». По открытым описаниям продуктов; «?» — не удалось проверить', 975)}
 """)
 
@@ -575,7 +578,7 @@ D.slide('night', 'приложение', 'источники и лицензии
 
 
 # git · CI/CD: каждый push — запуск; космонавт из XI FFINAL
-R = 'origin/main'
+R = 'HEAD'
 def gitout(*a): return subprocess.check_output(['git', '-C', REPO, *a]).decode()
 G_N = int(gitout('rev-list', '--count', R))
 G_DAYS = {}
@@ -641,3 +644,30 @@ _css = """.night.sec-blue{background:#0F1440;--g1:rgba(139,156,255,.08);--g2:rgb
 </style>"""
 open(_p, 'w', encoding='utf8').write('<section class="s '.join(_parts).replace('</style>', _css, 1))
 shutil.copytree(os.path.join(HERE, 'assets'), os.path.join(OUT, 'assets'), dirs_exist_ok=True)
+
+# ---------- те же 15 слайдов в приложении: режим «Презентация» (src/pitch) ----------
+_h = open(_p, encoding='utf8').read()
+_css = re.search(r'<style>(.*?)</style>', _h, re.S).group(1)
+_secs = ['<section class="s ' + x for x in _h.split('</head>', 1)[1].split('<section class="s ')[1:]][:15]
+_secs[-1] = _secs[-1].split('</section>')[0] + '</section>'
+_tests = next(i for i, x in enumerate(_secs) if 'контрольные тесты' in x)
+# Пустой терминал поверх журнала: его заполняет живой прогон в приложении
+_secs[_tests] = _secs[_tests].replace('</section>', '<div class="term" id="live-term" style="display:none;left:120px;top:110px;width:1680px;z-index:5;font-size:27px"></div></section>')
+_body = '\n'.join(_secs)
+_pub = os.path.join(REPO, 'public/pitch')
+shutil.rmtree(os.path.join(_pub, 'assets'), ignore_errors=True); os.makedirs(os.path.join(_pub, 'assets'))
+for _f in sorted(set(re.findall(r'src="assets/([^"]+)"', _body))): shutil.copy(os.path.join(HERE, 'assets', _f), os.path.join(_pub, 'assets', _f))
+for _f in ('cyrillic.woff2', 'latin.woff2'): shutil.copy(os.path.join(OUT, 'fonts/martian', _f), os.path.join(_pub, 'fonts/martian', _f))
+_css = _css.replace('url(fonts/martian/', 'url(@@BASE@@pitch/fonts/martian/').replace('html,body{background:#000}', 'html,body{background:#000;overflow:hidden}')
+assert 'overflow:hidden' in _css
+_css += '.term{position:absolute;background:#0A0A10;color:#ECECF2;line-height:1.5;padding:26px 34px;white-space:pre;border:2px solid #8B9CFF;box-sizing:border-box}.term .ok{color:#8B9CFF}.term .dim{color:rgba(236,236,242,.5)}'
+_body = _body.replace('src="assets/', 'src="@@BASE@@pitch/assets/')
+open(os.path.join(REPO, 'src/pitch/slides.generated.ts'), 'w', encoding='utf8').write(
+    '// Сгенерировано docs/presentation_xi/build/build.py — не править руками.\n'
+    '// Те же 15 слайдов, что в LineOps_XI_15_v2.pdf, для режима «Презентация» в приложении.\n'
+    f'export const PITCH_CSS = {json.dumps(_css, ensure_ascii=False)};\n'
+    f'export const PITCH_BODY = {json.dumps(_body, ensure_ascii=False)};\n'
+    f'export const PITCH_COUNT = {len(_secs)};\n'
+    '/** Номер слайда с контрольными тестами (с 0): на нём доступен живой прогон */\n'
+    f'export const PITCH_TESTS_SLIDE = {_tests};\n')
+print('для приложения:', len(_secs), 'слайдов, тесты на', _tests + 1)
