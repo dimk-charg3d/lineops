@@ -2,10 +2,9 @@
  * ============================================================================
  * РЕЖИМ «ПРЕЗЕНТАЦИЯ»
  * ----------------------------------------------------------------------------
- * 10 слайдов колоды LineOps XI прямо в приложении: ASCII-логотип, граф
- * перрона, пример маршрута, матрица назначения, контрольные тесты, QR.
+ * 15 слайдов дизайнерской колоды LineOps XI (LineOps_XI_15_v2.pdf) в приложении.
  * Слайды рисуются в iframe 1920×1080 (свои стили и шрифт колоды, без влияния
- * на интерфейс) и масштабируются под окно. Источник слайдов — build_xi15.py.
+ * на интерфейс) и масштабируются под окно. Источник слайдов — build.py.
  * На слайде с тестами кнопка «Запустить» считает все контрольные сценарии
  * на реальном ядре здесь же, в браузере.
  * Вход: меню «Ещё» → «Презентация», клавиша P или адрес с ?pitch=1.
@@ -50,7 +49,7 @@ export const PitchMode: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     return () => window.removeEventListener('resize', fit);
   }, []);
 
-  // Показываем один слайд из десяти
+  // Показываем один слайд колоды
   useEffect(() => {
     const doc = frame.current?.contentDocument;
     if (!doc || !ready) return;
@@ -89,6 +88,7 @@ export const PitchMode: React.FC<{ onClose: () => void }> = ({ onClose }) => {
       const ok = r.scenarios.filter(s => s.pass).length;
       lines.push('', `[${'#'.repeat(Math.round((40 * ok) / r.scenarios.length)).padEnd(40)}] <span class="ok">${ok}/${r.scenarios.length}</span>  <span class="dim">всего ${r.totalMs.toFixed(0)} мс</span>`);
       term.innerHTML = lines.join('\n');
+      term.style.display = 'block';
       setLiveMs(r.totalMs);
       setRunning(false);
     }, 30);
@@ -115,7 +115,7 @@ export const PitchMode: React.FC<{ onClose: () => void }> = ({ onClose }) => {
           {idx === PITCH_TESTS_SLIDE && (
             <div className="absolute left-0 right-0 flex items-center justify-center gap-4" style={{ bottom: 18 * scale }}>
               <button className="ui-btn" onClick={runLive} disabled={running} style={{ fontSize: Math.max(12, 20 * scale), padding: `${8 * scale}px ${20 * scale}px` }}>
-                {running ? 'Считаю…' : liveMs === null ? '▶ Запустить 14 сценариев здесь' : '↻ Запустить ещё раз'}
+                {running ? 'Считаю…' : liveMs === null ? '▶ Запустить контрольные сценарии здесь' : '↻ Запустить ещё раз'}
               </button>
               {liveMs !== null && <span className="num" style={{ color: '#9aa6c0', fontSize: Math.max(12, 18 * scale) }}>на этом компьютере: {liveMs.toFixed(0)} мс</span>}
             </div>
