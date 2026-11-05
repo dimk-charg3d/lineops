@@ -25,7 +25,8 @@ import type { NewWorkerInput } from '../engine/roster';
 import { AlgorithmBenchmarkResult } from '../services/algorithmBenchmark';
 import type { Courier } from '../services/partsLogistics';
 import { runControlTestSuite, ControlTestReport } from '../services/controlTests';
-import type { DispatchStat } from '../types/index';
+import type { Closure, DispatchStat } from '../types/index';
+import { setActivePartsStores, storesOfLayout, SVO_PARTS_STORES } from '../services/partsLogistics';
 import { setClockOrigin } from '../utils/time';
 import { Regulation, DEFAULT_REGULATION, activateRegulation, getRegulation, regulationDiff, setRegulation, withRegulation } from '../services/regulation';
 
@@ -185,6 +186,13 @@ export function useSimulationEngine(
   const runScenario = useCallback((scenarioId: string) => send({ type: 'RUN_SCENARIO', scenarioId }), [send]);
   const respondToNotification = useCallback((notificationId: string, accept: boolean) => send({ type: 'RESPOND', notificationId, accept }), [send]);
   const withdrawFromCall = useCallback((notificationId: string, reason?: string) => send({ type: 'WITHDRAW', notificationId, reason }), [send]);
+  const decideCascade = useCallback((taskId: string, workerId: string, approve: boolean) => send({ type: 'CASCADE_DECISION', taskId, workerId, approve }), [send]);
+  // Склады для панелей: в браузере их видно по схеме, даже когда смену считает сервер
+  useEffect(() => {
+    if (remote) setActivePartsStores(airfieldMode === 'CUSTOM' ? storesOfLayout(customElements) : SVO_PARTS_STORES);
+  }, [remote, airfieldMode, customElements]);
+  const addClosure = useCallback((c: { kind: Closure['kind']; targets: string[]; label: string; reason: string; durationMin?: number }) => send({ type: 'ADD_CLOSURE', ...c }), [send]);
+  const clearClosure = useCallback((id: string) => send({ type: 'CLEAR_CLOSURE', id }), [send]);
   const unassignWorker = useCallback((taskId: string, workerId: string, reason: string) => send({ type: 'UNASSIGN', taskId, workerId, reason }), [send]);
 
   // Регламент — у ядра смены. С сервером действует серверный: по нему и форма вызова считает норматив
@@ -299,6 +307,10 @@ export function useSimulationEngine(
     respondToNotification,
     withdrawFromCall,
     unassignWorker,
+    decideCascade,
+    addClosure,
+    clearClosure,
+    closures: state.closures ?? [],
     manualAckWorkerIds: state.manualAckWorkerIds,
     setManualAckWorkerIds
   };

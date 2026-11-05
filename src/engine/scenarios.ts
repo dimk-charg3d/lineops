@@ -48,6 +48,8 @@ export interface ScenarioHost {
   setTimeOfDay(hour: number): void;
   syncHistoricalTasks(list: OtoTask[]): void;
   drainQueue(): void;
+  /** Сценарий начинается с открытых дорог и стоянок */
+  clearClosures(): void;
 }
 
 /**
@@ -435,6 +437,7 @@ export class ScenarioDirector {
       this.scenarioWeather = false;
       this.host.applyWeather('CLEAR');
     }
+    if (scenarioId !== 'stop') this.host.clearClosures();
 
     switch (scenarioId) {
       case 'phoneDemo':
@@ -526,6 +529,16 @@ export class ScenarioDirector {
         this.autoCall(pick('C', 6, 3), 'B2', 'ROUTINE', 'ATA34', 9000);
         this.host.toast('Сценарий «Серия вызовов»: 4 плановых вызова с реалистичным интервалом.');
         break;
+      case 'closure': {
+        // Вызов на дальнюю стоянку, бригада выехала, и участок на её пути закрывают
+        const stands = this.host.activeStands.filter(s => !s.offStand);
+        const stand = stands[Math.floor(stands.length * 0.8)];
+        if (!stand) break;
+        const id = this.autoCall(stand.id, 'B1', 'URGENT', 'ATA32');
+        if (id) this.later(5000, { type: 'CLOSE_ON_ROUTE', taskId: id });
+        this.host.toast('Сценарий «Закрытие участка»: бригада выехала, через 5 с участок на её пути закроют.', 7000);
+        break;
+      }
       case 'aog':
         this.autoCall(pick('C', 4, 0), 'B2', 'ROUTINE', 'ATA34');
         this.autoCall(pick('D', 0, 1), 'B1', 'AOG', 'ATA72', 3500);

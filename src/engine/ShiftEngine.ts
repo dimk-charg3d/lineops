@@ -37,6 +37,9 @@ import {
   calculateWorkerToStandEta,
   findNaiveNearestWorkerOfCategory,
   resetWeatherOverrides,
+  setCustomRouting,
+  setSvoClosedEdges,
+  svoRoadSectionAt,
   getWeatherSpeeds,
   restoreWeatherSpeeds,
   configureCustomAirport
@@ -61,8 +64,8 @@ import { canMoveWorker } from '../utils/workerStatus';
 import { WEATHER_PROFILES } from '../core/weather';
 import { DAY_PART_PROFILES, DEFAULT_SHIFT_START_HOUR, adjustSpeed, dayPartAt, shiftStartFor, timeOfDay } from '../core/dayPart';
 import { diffCrewNotifications, applyAutoAck } from '../services/crewNotifications';
-import { courierPhase, Courier, DEFAULT_COURIERS, emptyPartsStock, PartsStock, planPartLogistics, SVO_PARTS_STORES, spawnCouriers, stockQty } from '../services/partsLogistics';
-import type { VehicleKind } from '../types';
+import { activePartsStores, setActivePartsStores, storesOfLayout, courierPhase, Courier, DEFAULT_COURIERS, emptyPartsStock, PartsStock, planPartLogistics, SVO_PARTS_STORES, spawnCouriers, stockQty } from '../services/partsLogistics';
+import type { CascadeProposal, Closure, VehicleKind } from '../types';
 
 import { NO_REPLY_TIMEOUT_SEC, AOG_REPLY_TIMEOUT_SEC, replyTimeoutSec } from '../core/replyTimeouts';
 import {
@@ -74,6 +77,7 @@ import { ScenarioDirector, ScenarioHost } from './scenarios';
 import { PartsDesk, PartsHost } from './partsDesk';
 import { SlaRisk, slaRisks } from '../services/slaRisk';
 import { latLonToMap, mapToLatLon } from '../constants/svo/geo';
+import { customGeoOf } from '../services/customGeo';
 import { buildCallTask } from '../services/callFactory';
 import { EMPTY_FAULT_CATALOG, FAULT_SYSTEMS, filterFaults, faultsOf, getFaultById, setFaultCatalog, suggestFaults } from '../constants/faultCatalog';
 import { getRegulation, activateRegulation, normalizeRegulation, describeRegulationChanges, Regulation, REGULATION_PARAMS, walkFactorOf } from '../services/regulation';
@@ -144,6 +148,10 @@ export class ShiftEngine {
   private simSpeed: number;
   private isPaused = false;
   private weatherMode: WeatherMode = 'CLEAR';
+  private closures: Closure[] = [];
+  private closureSeq = 0;
+  /** Соединения своей схемы, которые перекрыты закрытием, а не галочкой в конструкторе */
+  private closureConnectionIds = new Set<string>();
   private dayPart: DayPart = 'DAY';
   private shiftStartHour = DEFAULT_SHIFT_START_HOUR;
   /** Час старта смены при создании ядра: к нему часы возвращаются после сброса */
@@ -200,6 +208,8 @@ export class ShiftEngine {
     activeEngine?.saveContext();
     activeEngine = this;
     configureCustomAirport(this.customElements, this.customConnections);
+    this.activateAirfieldModules();
+    setSvoClosedEdges(this.svoClosedEdgeKeys());
     if (this.ctxWeather) restoreWeatherSpeeds(this.ctxWeather); else resetWeatherOverrides();
     restoreVehiclePool(this.ctxPool);
   }
@@ -228,6 +238,8 @@ export class ShiftEngine {
     this.now = opts.now ?? Date.now;
     this.rand = opts.rand ?? Math.random;
     configureCustomAirport(this.customElements, this.customConnections);
+    this.activateAirfieldModules();
+    setSvoClosedEdges([]);
     this.applyEnvironment();
     this.recomputeAirfield();
     this.workers = this.spawnShift();
@@ -250,6 +262,7 @@ export class ShiftEngine {
       simSpeed: this.simSpeed,
       isPaused: this.isPaused,
       weatherMode: this.weatherMode,
+      closures: this.closures,
       dayPart: this.dayPart,
       shiftStartHour: this.shiftStartHour,
       airfieldMode: this.airfieldMode,
@@ -297,6 +310,7 @@ export class ShiftEngine {
       case 'WITHDRAW': return this.withdrawFromCall(cmd.notificationId, cmd.reason || 'не может продолжить');
       case 'UNASSIGN': return this.declineAssignment(cmd.taskId, cmd.workerId, cmd.reason, true);
       case 'MANUAL_ASSIGN': return this.manuallyAssignTask(cmd.taskId, cmd.workerId, false, cmd.reason);
+      case 'CASCADE_DECISION': return this.decideCascade(cmd.taskId, cmd.workerId, cmd.approve);
       case 'UPDATE_WORKER': return this.updateWorker(cmd.workerId, cmd.updates);
       case 'MOVE_WORKER': return this.moveWorker(cmd.workerId, cmd.x, cmd.y);
       case 'CONFIGURE_SHIFT': return this.applyShiftConfig(cmd.b1, cmd.b2, cmd.catA, cmd.vehicles, cmd.couriers);
@@ -315,6 +329,9 @@ export class ShiftEngine {
       case 'REMOVE_PHANTOM': return this.removePhantom(cmd.id);
       case 'RUN_SCENARIO': return this.scenarios.runScenario(cmd.scenarioId);
       case 'SET_WEATHER': return this.setWeather(cmd.mode, cmd.source);
+      case 'ADD_CLOSURE': return this.addClosure(cmd);
+      case 'CLEAR_CLOSURE': return this.clearClosure(cmd.id);
+      case 'CLOSE_ON_ROUTE': return this.closeOnRoute(cmd.taskId);
       case 'SET_SPEED': this.simSpeed = Math.max(0, Math.min(100, cmd.speed)); return this.touch();
       case 'SET_PAUSED': this.isPaused = cmd.paused; return this.touch();
       case 'SET_MANUAL_ACK': return this.setManualAck(cmd.workerIds);
@@ -383,12 +400,12 @@ export class ShiftEngine {
 
   /** Широта и долгота в единицах карты; только на Шереметьево, у своего полигона нет привязки */
   geoToMap(lat: number, lon: number): { x: number; y: number } | null {
-    return this.isCustomMode ? null : latLonToMap(lat, lon);
+    return this.isCustomMode ? customGeoOf(this.customElements)?.toMap(lat, lon) ?? null : latLonToMap(lat, lon);
   }
 
   /** Единицы карты → широта и долгота; у своего полигона привязки нет */
   mapToGeo(x: number, y: number): { lat: number; lon: number } | null {
-    return this.isCustomMode ? null : mapToLatLon(x, y);
+    return this.isCustomMode ? customGeoOf(this.customElements)?.toLatLon(x, y) ?? null : mapToLatLon(x, y);
   }
 
   /** Работы закончены раньше расчётного времени: вызов закроется на ближайшем такте обычным путём */
@@ -401,7 +418,7 @@ export class ShiftEngine {
   referenceData() {
     return {
       faultSystems: FAULT_SYSTEMS.map(s => ({ id: s.id, name: s.name, ataChapters: s.chapters })),
-      stores: this.isCustomMode ? [] : SVO_PARTS_STORES.map(s => ({ id: s.id, label: s.label })),
+      stores: activePartsStores().map(s => ({ id: s.id, label: s.label })),
       bases: this.activeFacilities.map(f => ({ id: f.id, code: f.code, name: f.name, type: f.type }))
     };
   }
@@ -491,8 +508,8 @@ export class ShiftEngine {
       for (const t of this.tasks) if (t.part && match(t.part.name)) names.add(t.part.name);
     }
     return {
-      stores: this.isCustomMode ? [] : SVO_PARTS_STORES.map(s => ({ id: s.id, label: s.label })),
-      stock: [...names].sort().map(name => ({ partName: name, qty: Object.fromEntries(SVO_PARTS_STORES.map(s => [s.id, stockQty(stock, s.id, name)])) })),
+      stores: activePartsStores().map(s => ({ id: s.id, label: s.label })),
+      stock: [...names].sort().map(name => ({ partName: name, qty: Object.fromEntries(activePartsStores().map(s => [s.id, stockQty(stock, s.id, name)])) })),
       shuttles: this.couriers.map(c => ({ id: c.id, label: c.label, x: c.x, y: c.y, status: c.status, phase: courierPhase(c), homeStoreId: c.storeId, callId: c.taskId ?? null, cargo: c.cargo ?? null })),
       waiting: this.tasks.filter(t => t.partPlan && !t.partPlan.delivered).map(t => ({ callId: t.id, externalRef: t.externalRef ?? null, standLabel: t.standLabel, partName: t.partPlan!.partName, mode: t.partPlan!.mode, etaMin: t.partPlan!.partEtaMin }))
     };
@@ -571,6 +588,9 @@ export class ShiftEngine {
     e.simClockSec = s.simClockSec;
     e.isPaused = s.isPaused;
     // Снимки до разделения погоды и времени суток хранили ночь как режим погоды
+    e.closures = s.closures ?? [];
+    e.closureSeq = e.closures.length;
+    e.syncClosures();
     const legacyNight = (s.weatherMode as string) === 'NIGHT';
     e.weatherMode = legacyNight ? 'CLEAR' : s.weatherMode;
     e.shiftStartHour = legacyNight ? shiftStartFor(23, s.simClockSec) : (s.shiftStartHour ?? DEFAULT_SHIFT_START_HOUR);
@@ -720,7 +740,12 @@ export class ShiftEngine {
 
   /** Шаттлы ЗИП есть только на Шереметьево: склады своего полигона не размечены */
   private spawnCouriersForAirfield(): Courier[] {
-    return this.isCustomMode ? [] : spawnCouriers(this.shiftCounts.couriers ?? DEFAULT_COURIERS);
+    this.activateAirfieldModules();
+    if (!this.isCustomMode) return spawnCouriers(this.shiftCounts.couriers ?? DEFAULT_COURIERS);
+    // На своей схеме шаттлов столько, сколько задано у складов в конструкторе
+    const slots = this.customElements.filter(e => e.kind === 'STORE')
+      .flatMap(e => Array.from({ length: Math.max(0, e.shuttles ?? 1) }, () => ({ id: e.id, label: e.label })));
+    return spawnCouriers(slots.length, slots);
   }
 
 
@@ -820,6 +845,11 @@ export class ShiftEngine {
     this.customConnections = connections;
     configureCustomAirport(elements, connections);
     const key = airportKeyOf(mode, elements, connections);
+    // Закрытия относятся к своему аэропорту; правка схемы того же аэропорта их сохраняет
+    if (key !== this.airportKey) this.closures = [];
+    this.closureConnectionIds.clear();
+    this.activateAirfieldModules(mode);
+    this.syncClosures(mode);
 
     if (key === this.airportKey) {
       this.airfieldMode = mode;
@@ -899,10 +929,246 @@ export class ShiftEngine {
     return svoWaypointsFrom({ x: w.x, y: w.y }, parking ? parking.id : homeId);
   }
 
+  // ===========================================================================
+  // Временные закрытия участков и стоянок
+  // ===========================================================================
+
+  /** Окружение аэродрома в общих модулях: чьи склады и чьи дороги действуют сейчас */
+  private activateAirfieldModules(mode: AirfieldMode = this.airfieldMode) {
+    setCustomRouting(mode === 'CUSTOM');
+    setActivePartsStores(mode === 'CUSTOM' ? storesOfLayout(this.customElements) : SVO_PARTS_STORES);
+  }
+
+  private svoClosedEdgeKeys(): string[] {
+    return this.airfieldMode === 'SVO' ? this.closures.filter(c => c.kind === 'ROAD').flatMap(c => c.targets) : [];
+  }
+
+  /** Закрытые стоянки и что ответить тем, кто ждёт */
+  private closedStandReasons(): Map<string, string> {
+    const out = new Map<string, string>();
+    for (const c of this.closures) {
+      if (c.kind !== 'STAND') continue;
+      for (const id of c.targets) out.set(id, `Стоянка закрыта: ${c.reason}. Бригада будет назначена после открытия.`);
+    }
+    return out;
+  }
+
+  private openStands(): Stand[] {
+    const closed = this.closedStandReasons();
+    return closed.size > 0 ? this.activeStands.filter(s => !closed.has(s.id)) : this.activeStands;
+  }
+
+  /** Закрытия действуют на граф: у Шереметьево таблицы путей, у своей схемы перекрытые соединения */
+  private syncClosures(mode: AirfieldMode = this.airfieldMode) {
+    setSvoClosedEdges(mode === 'SVO' ? this.closures.filter(c => c.kind === 'ROAD').flatMap(c => c.targets) : []);
+    if (mode !== 'CUSTOM') return;
+    const wanted = new Set(this.closures.filter(c => c.kind === 'ROAD').flatMap(c => c.targets));
+    const held = this.closureConnectionIds;
+    // Постоянно перекрытое в конструкторе остаётся перекрытым и после открытия
+    this.customConnections = this.customConnections.map(c => {
+      if (wanted.has(c.id) && !c.closed) { held.add(c.id); return { ...c, closed: true }; }
+      if (!wanted.has(c.id) && held.has(c.id)) { held.delete(c.id); return { ...c, closed: false }; }
+      return c;
+    });
+    configureCustomAirport(this.customElements, this.customConnections);
+  }
+
+  private addClosure(cmd: { kind: Closure['kind']; targets: string[]; label: string; reason: string; durationMin?: number }) {
+    const held = new Set(this.closures.filter(c => c.kind === cmd.kind).flatMap(c => c.targets));
+    const targets = cmd.targets.filter(t => !held.has(t));
+    if (targets.length === 0) return;
+    const closure: Closure = {
+      id: `CL-${++this.closureSeq}`,
+      kind: cmd.kind,
+      targets,
+      label: cmd.label,
+      reason: cmd.reason,
+      fromSimSec: this.simClockSec,
+      ...(cmd.durationMin ? { untilSimSec: this.simClockSec + cmd.durationMin * 60 } : {})
+    };
+    this.closures = [...this.closures, closure];
+    this.toast(`Закрыто: ${closure.label} (${closure.reason})${this.applyClosureChange()}`, 7000);
+  }
+
+  /** Сценарий показа: участок впереди бригады закрывается, пока она едет */
+  private closeOnRoute(taskId: string) {
+    const task = this.tasks.find(t => t.id === taskId);
+    const worker = task?.crew.map(m => this.workers.find(w => w.id === m.workerId)).find(w => w?.status === 'IN_TRANSIT' && w.pathWaypoints);
+    if (!worker?.pathWaypoints || this.airfieldMode !== 'SVO') return;
+    const from = worker.currentSegmentIndex ?? 0;
+    const left = worker.pathWaypoints.slice(from);
+    // Середина оставшегося пути: дальше точки, где бригада уже проехала, и не съезд к самой стоянке
+    for (let i = Math.floor(left.length / 2); i + 1 < left.length; i++) {
+      const section = svoRoadSectionAt({ x: (left[i].x + left[i + 1].x) / 2, y: (left[i].y + left[i + 1].y) / 2 }, 20);
+      if (!section) continue;
+      this.addClosure({ kind: 'ROAD', targets: section.edges, label: section.isTunnel ? 'Тоннель' : section.nearStandLabel ? `Участок у стоянки ${section.nearStandLabel}` : 'Участок дороги', reason: 'Посторонний предмет (FOD)', durationMin: 30 });
+      return;
+    }
+  }
+
+  private clearClosure(id: string) {
+    const closure = this.closures.find(c => c.id === id);
+    if (!closure) return;
+    this.closures = this.closures.filter(c => c.id !== id);
+    this.toast(`Открыто: ${closure.label}${this.applyClosureChange()}`, 6000);
+  }
+
+  private expireClosures() {
+    const expired = this.closures.filter(c => c.untilSimSec !== undefined && c.untilSimSec <= this.simClockSec);
+    if (expired.length === 0) return;
+    this.closures = this.closures.filter(c => !expired.includes(c));
+    this.toast(`Истёк срок закрытия: ${expired.map(c => c.label).join(', ')}${this.applyClosureChange()}`, 6000);
+  }
+
+  /** После любого изменения: граф, бригады в пути, очередь. Возвращает итог для сообщения */
+  private applyClosureChange(): string {
+    this.syncClosures();
+    const summary = this.rerouteForClosures();
+    this.parts.rerouteCouriers();
+    this.drainQueue();
+    this.touch();
+    const parts = [
+      summary.rerouted ? `Маршрутов пересчитано: ${summary.rerouted}` : '',
+      summary.recalled ? `Вызовов передано заново: ${summary.recalled}` : ''
+    ].filter(Boolean);
+    return parts.length ? `. ${parts.join('. ')}.` : '.';
+  }
+
+  /**
+   * Бригады в пути: стоянка закрыта или проезда больше нет — вызов возвращается в подбор;
+   * иначе маршрут и время прибытия считаются заново от текущей точки. Свободные на пути
+   * к базе тоже идут в обход, обходчики выбирают новый маршрут сами.
+   */
+  private rerouteForClosures(): { rerouted: number; recalled: number } {
+    const closedStands = this.closedStandReasons();
+    const out = { rerouted: 0, recalled: 0 };
+    for (const task of this.tasks) {
+      if (task.status !== 'DISPATCHED') continue;
+      const stand = this.standById.get(task.standId);
+      if (!stand) continue;
+      const blocked = closedStands.get(task.standId);
+      const moving = task.crew.map(m => this.workers.find(w => w.id === m.workerId)).filter((w): w is Worker => !!w && w.status === 'IN_TRANSIT');
+      if (blocked) {
+        for (const w of [...task.crew]) this.declineAssignment(task.id, w.workerId, 'стоянка закрыта', true, true);
+        out.recalled++;
+        continue;
+      }
+      let lost = false;
+      const updates = new Map<string, TaskCrewMember>();
+      for (const w of moving) {
+        const old = task.crew.find(m => m.workerId === w.id)!;
+        const next = this.rerouteWorker(w, old, stand, task);
+        if (!next) { lost = true; break; }
+        updates.set(w.id, next);
+      }
+      if (lost) {
+        for (const w of [...task.crew]) this.declineAssignment(task.id, w.workerId, 'нет проезда: участок закрыт', true, true);
+        out.recalled++;
+        continue;
+      }
+      const elapsedMin = (task.elapsedTransitSec || 0) / 60;
+      const crew = task.crew.map(m => {
+        const u = updates.get(m.workerId);
+        if (!u) return m;
+        // Прибытие считается от начала пути: к новому остатку прибавляется уже пройденное
+        if (Math.abs(u.distanceMeters - (m.distanceMeters ?? 0)) > 5 || u.waypoints.length !== m.waypoints.length) out.rerouted++;
+        return { ...u, etaMinutes: Math.round((elapsedMin + u.etaMinutes) * 10) / 10 };
+      });
+      if (updates.size > 0) {
+        this.tasks = this.tasks.map(t => t.id === task.id ? { ...t, crew, maxEtaMinutes: Math.max(...crew.map(m => m.etaMinutes)) } : t);
+        this.workers = this.workers.map(w => {
+          const u = updates.get(w.id);
+          return u ? { ...w, ...this.closureVehicleFields.get(w.id), pathWaypoints: u.waypoints, pathSpeedPctPerSimSec: pathSpeedFor(u), currentSegmentIndex: 0 } : w;
+        });
+      }
+    }
+    this.closureVehicleFields.clear();
+    this.workers = this.workers.map(w => {
+      if (!w.pathWaypoints || w.currentTaskId) return w;
+      if (w.status === 'RETURNING_TO_BASE' || w.homingToBase) {
+        return { ...w, pathWaypoints: this.buildReturnWaypoints(w, w.dutyStandId || w.baseId), currentSegmentIndex: 0 };
+      }
+      return w.status === 'FREE_PATROLLING' ? { ...w, pathWaypoints: undefined, currentSegmentIndex: 0 } : w;
+    });
+    return out;
+  }
+
+  /** Поля машины, которые меняет пересчёт: применяются вместе с новым маршрутом */
+  private closureVehicleFields = new Map<string, Partial<Worker>>();
+
+  /** Новый остаток пути от текущей точки; null — проезда нет */
+  private rerouteWorker(w: Worker, old: TaskCrewMember, stand: Stand, task: OtoTask): TaskCrewMember | null {
+    // Машину из пула ещё не забрал: автопарк впереди по маршруту, и выбрать его можно заново
+    const park = w.borrowedVehicleFrom ? getVehiclePool().find(p => p.id === w.borrowedVehicleFrom) : undefined;
+    const ahead = (w.pathWaypoints ?? []).slice((w.currentSegmentIndex ?? 0) + 1);
+    const notBoarded = !!park && ahead.some(q => Math.hypot(q.x - park.x, q.y - park.y) < 0.05);
+    if (!notBoarded) {
+      const m = this.calculateEta(w, stand, undefined, undefined, undefined);
+      return Number.isFinite(m.etaMinutes) && m.waypoints.length > 0 ? { ...old, ...m } : null;
+    }
+    returnVehicle(park!.id, w.borrowedVehicleKind);
+    const onFoot: Worker = { ...w, vehicle: w.ownVehicleParked ? 'APRON_VEHICLE' : 'WALK', borrowedVehicleFrom: undefined, borrowedVehicleKind: undefined, ownVehicleParked: undefined };
+    const m = this.calculateEta(onFoot, stand, undefined, undefined, task.requiredVehicle);
+    if (!Number.isFinite(m.etaMinutes) || m.waypoints.length === 0) {
+      takeVehicle(park!.id, w.borrowedVehicleKind);
+      return null;
+    }
+    if (m.viaParkingId && takeVehicle(m.viaParkingId, task.requiredVehicle)) {
+      this.closureVehicleFields.set(w.id, {
+        vehicle: 'APRON_VEHICLE', borrowedVehicleFrom: m.viaParkingId, borrowedVehicleKind: task.requiredVehicle,
+        ownVehicleParked: w.ownVehicleParked
+      });
+    } else {
+      this.closureVehicleFields.set(w.id, { vehicle: onFoot.vehicle, borrowedVehicleFrom: undefined, borrowedVehicleKind: undefined, ownVehicleParked: undefined, borrowedVehicleNo: undefined });
+    }
+    return { ...old, ...m };
+  }
+
+  /** Обновляет предложения снять инженера: новое показывается один раз, устаревшее исчезает само */
+  private applyCascadeProposals(proposals: Record<string, CascadeProposal>): boolean {
+    let changed = false;
+    this.tasks = this.tasks.map(t => {
+      const next = proposals[t.id];
+      const prev = t.cascadeProposal;
+      if (!next && !prev) return t;
+      if (next && prev && next.workerId === prev.workerId && next.lowTaskId === prev.lowTaskId) return t;
+      changed = true;
+      if (next) this.toast(`Нужно решение: снять ${next.workerName} с вызова ${next.lowTaskId} ради ${t.id} на ${t.standLabel}?`, 7000);
+      return { ...t, cascadeProposal: next };
+    });
+    return changed;
+  }
+
+  /** Решение начальника смены по предложению снять инженера с плановой работы */
+  private decideCascade(taskId: string, workerId: string, approve: boolean) {
+    const task = this.tasks.find(t => t.id === taskId);
+    if (!task || task.status !== 'QUEUED' || task.cascadeProposal?.workerId !== workerId) return;
+    const answered = { ...task, cascadeProposal: undefined };
+    this.tasks = this.tasks.map(t => t.id === taskId ? (approve
+      ? { ...answered, cascadeApprovedWorkerId: workerId }
+      : { ...answered, cascadeDeclinedWorkerIds: [...(task.cascadeDeclinedWorkerIds ?? []), workerId] }) : t);
+    this.drainQueue();
+    // Подтверждение действует один подбор: обстановка могла измениться, и снимать уже незачем
+    if (approve) {
+      const after = this.tasks.find(t => t.id === taskId);
+      if (after?.status === 'QUEUED') this.toast(`Снятие ${task.cascadeProposal.workerName} уже не требуется или невозможно: обстановка изменилась.`, 6000);
+      this.tasks = this.tasks.map(t => t.id === taskId ? { ...t, cascadeApprovedWorkerId: undefined } : t);
+    }
+    this.touch();
+  }
+
   /** Глобальное назначение очереди на свободных сотрудников (ядро computeDispatchPlan) */
   private drainQueue() {
+    // Вызов на закрытую стоянку ждёт открытия: бригаду туда не отправляют
+    const closedStands = this.closedStandReasons();
+    if (closedStands.size > 0) {
+      this.tasks = this.tasks.map(t => {
+        const why = t.status === 'QUEUED' ? closedStands.get(t.standId) : undefined;
+        return why && t.waitingReason !== why ? { ...t, waitingReason: why } : t;
+      });
+    }
     const plan = computeDispatchPlan({
-      tasks: this.tasks,
+      tasks: closedStands.size > 0 ? this.tasks.filter(t => !(t.status === 'QUEUED' && closedStands.has(t.standId))) : this.tasks,
       workers: this.dispatchableWorkers(),
       standById: this.standById,
       calculateEta: this.calculateEta,
@@ -910,7 +1176,10 @@ export class ShiftEngine {
       facilities: this.activeFacilities
     });
 
-    if (!plan.changed && Object.keys(plan.waitingReasons).length === 0) return;
+    if (!plan.changed && Object.keys(plan.waitingReasons).length === 0) {
+      if (this.applyCascadeProposals(plan.cascadeProposals)) this.touch();
+      return;
+    }
 
     plan.notifications.forEach(msg => this.toast(msg, 5000));
 
@@ -924,6 +1193,7 @@ export class ShiftEngine {
       return wr ? { ...t, waitingReason: wr } : t;
     });
     this.workers = this.workers.map(w => plan.dispatchedWorkers[w.id] || w);
+    this.applyCascadeProposals(plan.cascadeProposals);
 
     if (plan.stats.length > 0) {
       // Один вызов — одна строка статистики: переброска в пути заменяет прежнее
@@ -949,7 +1219,7 @@ export class ShiftEngine {
    * паузу после отказа (регламент) выбывает из подбора, задача возвращается в очередь,
    * ядро назначения сразу подбирает замену.
    */
-  private declineAssignment(taskId: string, workerId: string, reason: string, byDispatcher = false) {
+  private declineAssignment(taskId: string, workerId: string, reason: string, byDispatcher = false, noCooldown = false) {
     const task = this.tasks.find(t => t.id === taskId);
     if (!task || task.status !== 'DISPATCHED' || !task.crew.some(m => m.workerId === workerId)) return;
     const crewIds = new Set(task.crew.map(m => m.workerId));
@@ -976,7 +1246,7 @@ export class ShiftEngine {
         freed.borrowedVehicleKind = undefined;
         freed.ownVehicleParked = undefined;
       }
-      freed.unavailableUntilSimSec = now + this.regulation.declineCooldownMin * 60;
+      if (!noCooldown) freed.unavailableUntilSimSec = now + this.regulation.declineCooldownMin * 60;
       freed.dispatchedCount = Math.max(0, (w.dispatchedCount || 1) - 1);
       return freed;
     });
@@ -1195,6 +1465,7 @@ export class ShiftEngine {
       this.parts.moveCouriers(dtSec);
       this.updateTasks(dtSec);
       this.prunePhantoms();
+      this.expireClosures();
       this.touch();
     }
     // Уведомления сверяются и на паузе: вызов, созданный на паузе, сразу
@@ -1613,6 +1884,10 @@ export class ShiftEngine {
   }
 
   private submitTask(newTask: OtoTask) {
+    if (this.closedStandReasons().has(newTask.standId)) {
+      this.toast(`Стоянка ${newTask.standLabel.replace(/^Стоянка\s*/i, '')} временно закрыта: вызов на неё создать нельзя.`, 6000);
+      return;
+    }
     // Вызов по заявке создаётся один раз: разобранную заявку повторно не принять
     if (newTask.requestId && !this.decideRequest(newTask.requestId, { status: 'ACCEPTED', taskId: newTask.id })) return;
     // Новый вызов снимает паузу — иначе уведомление не будет подтверждено и бригада не тронется
@@ -1945,7 +2220,8 @@ export class ShiftEngine {
       get workers() { return e.workers; },
       get notifications() { return e.notifications; },
       get manualAck() { return e.manualAck; },
-      get activeStands() { return e.activeStands; },
+      // Сценарии и поток не создают вызовов на закрытых стоянках
+      get activeStands() { return e.openStands(); },
       get standById() { return e.standById; },
       get isCustomMode() { return e.isCustomMode; },
       get allHistoricalTasks() { return e.allHistoricalTasks; },
@@ -1972,7 +2248,8 @@ export class ShiftEngine {
       applyShiftConfig: (b1, b2, catA, vehicles, couriers) => e.applyShiftConfig(b1, b2, catA, vehicles, couriers),
       setTimeOfDay: hour => e.setTimeOfDay(hour),
       syncHistoricalTasks: list => e.syncHistoricalTasks(list),
-      drainQueue: () => e.drainQueue()
+      drainQueue: () => e.drainQueue(),
+      clearClosures: () => { e.closures = []; e.syncClosures(); }
     };
   }
 

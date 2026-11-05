@@ -9,7 +9,7 @@
  */
 
 import React, { useState } from 'react';
-import { Worker, OtoTask, ThemeMode, WeatherMode, DayPart, AirportElement, AirportConnection, AirfieldMode, Stand } from '../types';
+import { Worker, OtoTask, ThemeMode, WeatherMode, DayPart, AirportElement, AirportConnection, AirfieldMode, Stand, Closure } from '../types';
 import { useCanvasEngine } from '../hooks';
 import type { Courier } from '../services/partsLogistics';
 import { STATUS_COLORS, STATUS_LEGEND } from '../constants/mapPalette';
@@ -34,6 +34,10 @@ interface CanvasMapProps {
   customConnections?: AirportConnection[];
   /** Оформление аэродрома из OSM: с ним свой полигон рисуется как Шереметьево */
   customDecor?: AirfieldDecor;
+  closures?: Closure[];
+  closurePreview?: { x: number; y: number }[];
+  /** Панель закрытий поверх карты */
+  overlay?: React.ReactNode;
   airfieldMode?: AirfieldMode;
   theme: ThemeMode;
   weatherMode?: WeatherMode;
@@ -124,6 +128,8 @@ export const CanvasMap: React.FC<CanvasMapProps> = (props) => {
           Клик по стоянке — новый вызов · клик по сотруднику — карточка · перетащите свободного — переместить
         </span>
       </div>
+
+      {props.overlay}
 
       {/* Режим указания точки */}
       {props.onPickPoint && (

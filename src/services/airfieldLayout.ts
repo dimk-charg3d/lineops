@@ -11,6 +11,7 @@
  * ============================================================================
  */
 
+import { customGeoOf } from './customGeo';
 import { AirportConnection, AirportConnectionKind, AirportElement, AirportElementKind } from '../types';
 import { distBetweenMeters } from './airfieldGraph';
 import type { AirfieldDecor } from './airportBuilder';
@@ -24,7 +25,7 @@ export interface AirfieldLayout {
 
 const STORAGE_KEY = 'lineops.customAirfield.v1';
 const FORMAT = 'lineops-airfield';
-const KINDS: AirportElementKind[] = ['TERMINAL', 'HANGAR', 'PARKING', 'RUNWAY', 'STAND', 'DUTY_STATION', 'WAYPOINT'];
+const KINDS: AirportElementKind[] = ['TERMINAL', 'HANGAR', 'PARKING', 'RUNWAY', 'STAND', 'DUTY_STATION', 'WAYPOINT', 'STORE', 'GEO_ANCHOR'];
 const ROAD_KINDS: AirportConnectionKind[] = ['ROAD', 'TAXIWAY', 'TUNNEL', 'SERVICE'];
 
 /** Оформление похоже на настоящее: списки линий и разметка стоянок */
@@ -115,6 +116,11 @@ export interface AirfieldReport {
   stands: number;
   bases: number;
   parkings: number;
+  /** Склады ЗИП и шаттлы на них */
+  stores: number;
+  shuttles: number;
+  /** Привязка к GPS: две метки с координатами */
+  geoReady: boolean;
   roadMeters: number;
   /** Для каждой стоянки: путь от ближайшей базы и время пешком / на машине, мин */
   standAccess: Record<string, { meters: number; walkMin: number; driveMin: number }>;
@@ -225,6 +231,17 @@ export function validateAirfield(elements: AirportElement[], connections: Airpor
     issues.push({ level: 'warning', text: 'Нет автопарка — общий пул машин не используется, спецтранспорт только закрепленный.', elementIds: [] });
   }
 
+  const stores = elements.filter(e => e.kind === 'STORE');
+  const cutStores = bases.length > 0 ? stores.filter(st => !fromBases.has(st.id)) : [];
+  if (cutStores.length > 0) {
+    issues.push({ level: 'warning', text: `${cutStores.length === 1 ? 'Склад' : 'Склады'} ЗИП ${cutStores.map(st => st.label).join(', ')} не соединен${cutStores.length === 1 ? '' : 'ы'} с дорогами: деталь оттуда не привезти.`, elementIds: cutStores.map(st => st.id) });
+  }
+  const anchors = elements.filter(e => e.kind === 'GEO_ANCHOR');
+  const geoReady = customGeoOf(elements) !== null;
+  if (anchors.length > 0 && !geoReady) {
+    issues.push({ level: 'warning', text: 'Для привязки к GPS нужны две метки не ближе 50 м друг от друга, с координатами у каждой.', elementIds: anchors.map(a => a.id) });
+  }
+
   const touched = new Set<string>();
   connections.forEach(c => { touched.add(c.from as string); touched.add(c.to as string); });
   const loose = elements.filter(e => e.kind === 'WAYPOINT' && !touched.has(e.id));
@@ -238,6 +255,9 @@ export function validateAirfield(elements: AirportElement[], connections: Airpor
     stands: stands.length,
     bases: bases.length,
     parkings: parkings.length,
+    stores: stores.length,
+    shuttles: stores.reduce((n, st) => n + Math.max(0, st.shuttles ?? 1), 0),
+    geoReady,
     roadMeters,
     standAccess
   };

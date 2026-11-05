@@ -22,7 +22,7 @@
 
 import { useRef, useEffect, useState, useCallback, useMemo } from 'react';
 import type { Courier } from '../services/partsLogistics';
-import { Worker, OtoTask, HoverTooltipData, ThemeMode, WeatherMode, DayPart, AirportElement, AirportConnection, AirfieldMode, Stand } from '../types/index';
+import { Closure, Worker, OtoTask, HoverTooltipData, ThemeMode, WeatherMode, DayPart, AirportElement, AirportConnection, AirfieldMode, Stand } from '../types/index';
 import { STATUS_COLORS } from '../constants/mapPalette';
 import { canMoveWorker } from '../utils/workerStatus';
 import type { StandCoverageResult } from '../services/coverage';
@@ -39,7 +39,7 @@ import { drawCrewRoutes, drawTransitRoutes } from '../canvas/layers/routes';
 import { drawWorker, placeWorkers } from '../canvas/layers/workers';
 import { drawFacilities } from '../canvas/layers/facilities';
 import { drawAircraftLayer, drawTrafficLayer } from '../canvas/layers/aircraft';
-import { drawMarkedStands, drawSchematicStands, standStates } from '../canvas/layers/stands';
+import { drawClosedStands, drawClosurePreview, drawMarkedStands, drawSchematicStands, standStates } from '../canvas/layers/stands';
 import { drawPhantoms, phantomScene } from '../canvas/layers/phantoms';
 import { getRegulation } from '../services/regulation';
 import { drawHeat, HeatImage } from '../canvas/layers/heat';
@@ -63,6 +63,10 @@ interface UseCanvasEngineProps {
   customElements?: AirportElement[];
   customConnections?: AirportConnection[];
   customDecor?: AirfieldDecor;
+  /** Временные закрытия: участки красятся как перекрытые, на стоянках крест */
+  closures?: Closure[];
+  /** Что собираются закрыть: подсветка, пока открыто окно с причиной */
+  closurePreview?: { x: number; y: number }[];
   airfieldMode?: AirfieldMode;
   theme: ThemeMode;
   weatherMode?: WeatherMode;
@@ -118,6 +122,8 @@ export function useCanvasEngine({
   customElements = [],
   customConnections = [],
   customDecor,
+  closures,
+  closurePreview,
   airfieldMode = 'SVO',
   theme,
   weatherMode = 'CLEAR',
@@ -186,14 +192,18 @@ export function useCanvasEngine({
   // поэтому перекрёстки получаются чистыми без отдельных скруглений.
   // Сегменты сначала сшиваются по общим концам: иначе круглая шапка каждого отрезка
   // даёт бугор на кромке дороги, и полотно выглядит рваным.
+  const closedRoadKey = useMemo(() => (closures ?? []).filter(c => c.kind === 'ROAD').flatMap(c => c.targets).sort().join(','), [closures]);
+  const closedStandIds = useMemo(() => new Set((closures ?? []).filter(c => c.kind === 'STAND').flatMap(c => c.targets)), [closures]);
   const roadPaths = useMemo(() => {
+    const closedSet = new Set(closedRoadKey ? closedRoadKey.split(',') : []);
+    const isClosed = (r: (typeof scene.roads)[number]) => !!r.closed || (!!r.key && closedSet.has(r.key));
     const open = new Path2D();
     const tunnel = new Path2D();
     const closed = new Path2D();
     const groups = [
-      { path: open, roads: scene.roads.filter(r => !r.spur && !r.closed && !r.tunnel) },
-      { path: tunnel, roads: scene.roads.filter(r => !r.spur && r.tunnel && !r.closed) },
-      { path: closed, roads: scene.roads.filter(r => !r.spur && r.closed) }
+      { path: open, roads: scene.roads.filter(r => !r.spur && !isClosed(r) && !r.tunnel) },
+      { path: tunnel, roads: scene.roads.filter(r => !r.spur && r.tunnel && !isClosed(r)) },
+      { path: closed, roads: scene.roads.filter(r => !r.spur && isClosed(r)) }
     ];
     for (const { path, roads } of groups) {
       for (const chain of chainSegments(roads)) {
@@ -201,7 +211,7 @@ export function useCanvasEngine({
       }
     }
     return { open, tunnel, closed };
-  }, [scene]);
+  }, [scene, closedRoadKey]);
 
   // Фон настоящего аэродрома: перроны, оси рулёжек, здания у перрона и съезды к бортам
   const groundPaths = useMemo(() => {
@@ -289,7 +299,7 @@ export function useCanvasEngine({
     // Слой шире экрана на STATIC_PAD с каждой стороны. При перетаскивании он только сдвигается;
     // пока карту крутят колесом, готовая картинка растягивается, а начисто слой перерисовывается
     // один раз, когда вид успокоился (растеризация фона — самая дорогая часть кадра)
-    const layerKey = `${targetW}x${targetH}|${dpr}|${theme}|${fontEpochRef.current}`;
+    const layerKey = `${targetW}x${targetH}|${dpr}|${theme}|${fontEpochRef.current}|${closedRoadKey}`;
     const view0 = viewRef.current;
     if (view0.zs !== zs || view0.x !== panOffset.x || view0.y !== panOffset.y) viewRef.current = { zs, x: panOffset.x, y: panOffset.y, at: now };
     const settled = now - viewRef.current.at > 140;
@@ -363,6 +373,8 @@ export function useCanvasEngine({
       drawTrafficLayer(f, 'ground', traffic);
       drawSchematicStands(f, { tasks, selectedStandId, hoveredNodeId, coverages, realNow });
     }
+    drawClosedStands(f, closedStandIds);
+    if (closurePreview) drawClosurePreview(f, closurePreview);
     // Борты вне стоянки: пустые мигающие места поверх разметки
     drawPhantoms(f, phantomsRef.current.map(p => phantomScene(p, pctToLogical)), { tasks, selectedStandId, impact: traffic?.obstacleImpact() ?? null, rubPerMin: getRegulation().downtimeRubPerMin });
 
@@ -396,7 +408,7 @@ export function useCanvasEngine({
     ctx.restore(); // dpr
 
     drawWeather(ctx, weatherMode, dayPart, now);
-  }, [panOffset, zoomScale, workersRef, tasksRef, couriersRef, selectedStandId, hoveredNodeId, isDragging, pctToLogical, theme, weatherMode, dayPart, trackedWorkerId, scene, roadPaths, standPts, baseCenters, isCustomMode, showCoverageLayer, standCoverages, showAircraft, showHeatLayer]);
+  }, [closedStandIds, closurePreview, panOffset, zoomScale, workersRef, tasksRef, couriersRef, selectedStandId, hoveredNodeId, isDragging, pctToLogical, theme, weatherMode, dayPart, trackedWorkerId, scene, roadPaths, standPts, baseCenters, isCustomMode, showCoverageLayer, standCoverages, showAircraft, showHeatLayer]);
 
   // Колесо: обработчик не пассивный, иначе нельзя отменить прокрутку страницы
   useEffect(() => {

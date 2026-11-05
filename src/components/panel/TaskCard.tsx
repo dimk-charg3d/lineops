@@ -14,7 +14,7 @@ import { stockLine } from '../../services/partsLogistics';
 import type { PanelModel } from './model';
 
 export function renderTask(m: PanelModel, task: OtoTask) {
-  const { manualReasonByTask, setManualReasonByTask, onSelectStand, workers, simClockSec, onManualAssign, onCancelTask, onUnassign, onSetPriority, role, onOpenPhone, expandedTaskId, setExpandedTaskId, cancelAsk, setCancelAsk, manualWorkerByTask, setManualWorkerByTask, unassignTarget, setUnassignTarget, unassignReason, setUnassignReason, workerById, active, statByTask, notesByTask } = m;
+  const { manualReasonByTask, setManualReasonByTask, onSelectStand, workers, simClockSec, onManualAssign, onCancelTask, onUnassign, onCascadeDecision, onSetPriority, role, onOpenPhone, expandedTaskId, setExpandedTaskId, cancelAsk, setCancelAsk, manualWorkerByTask, setManualWorkerByTask, unassignTarget, setUnassignTarget, unassignReason, setUnassignReason, workerById, active, statByTask, notesByTask } = m;
   const isExpanded = expandedTaskId === task.id;
   // Борт вне стоянки (фантом): где он и кто разрешает выезд к нему
   const offStand = m.stands.find(st => st.id === task.standId)?.offStand;
@@ -111,6 +111,22 @@ export function renderTask(m: PanelModel, task: OtoTask) {
         {task.escalation && !isCompleted && (task.escalation.reason === 'SLA_BREACH' || task.status === 'QUEUED') && (
           <div className="mt-1.5 text-[12px] font-medium" style={{ color: 'var(--danger)' }} title={task.escalation.message}>
             ⚠ Эскалация начальнику смены: {ESCALATION_TITLE[task.escalation.reason]}
+          </div>
+        )}
+
+        {task.cascadeProposal && (
+          <div className="mt-1.5 ui-card p-2 space-y-1.5" style={{ borderColor: 'var(--danger)' }} onClick={e => e.stopPropagation()}>
+            <div className="text-[12px] leading-snug">
+              Снять <b>{task.cascadeProposal.workerName}</b> с вызова {task.cascadeProposal.lowTaskId} ({shortStand(task.cascadeProposal.lowStandLabel)}, выполнено {task.cascadeProposal.progressPct}%)? У борта через {fmtMin(task.cascadeProposal.etaMinutes)}.
+            </div>
+            {can(role, 'UNASSIGN_WORKER') ? (
+              <div className="flex gap-1.5">
+                <button className="ui-btn ui-btn-sm ui-btn-danger" onClick={() => onCascadeDecision(task.id, task.cascadeProposal!.workerId, true)}>Снять</button>
+                <button className="ui-btn ui-btn-sm" onClick={() => onCascadeDecision(task.id, task.cascadeProposal!.workerId, false)}>Не снимать</button>
+              </div>
+            ) : (
+              <div className="text-[12px]" style={{ color: 'var(--text-3)' }}>{deniedReason(role, 'UNASSIGN_WORKER')}</div>
+            )}
           </div>
         )}
 

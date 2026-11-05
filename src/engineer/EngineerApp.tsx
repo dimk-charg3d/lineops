@@ -254,7 +254,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
       (lat, lon, accuracy) => {
         if (!meRef.current) return;
         const fix = mapper.map(lat, lon, accuracy, meRef.current);
-        linkRef.current?.send({ t: 'gps', ...fix });
+        linkRef.current?.send({ t: 'gps', ...fix, lat, lon });
         setGpsState(fix.relative
           ? `Вы вне аэродрома: движение показано от текущей точки на карте · ±${Math.round(fix.accuracyM)} м`
           : `GPS работает · ±${Math.round(fix.accuracyM)} м`);

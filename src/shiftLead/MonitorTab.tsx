@@ -5,6 +5,8 @@
  */
 import React from 'react';
 import { AlertTriangle, ArrowUpRight, CheckCircle2, Clock, MapPin, Package, PhoneOff, Car, Users, Workflow, Activity } from 'lucide-react';
+import { closureLeft } from '../services/closureTarget';
+import type { EngineCommand } from '../engine/ShiftEngine';
 import type { EngineState } from '../engine/ShiftEngine';
 import type { OtoTask } from '../types';
 import type { SlaRisk } from '../services/slaRisk';
@@ -83,9 +85,12 @@ export interface MonitorTabProps {
   connectedEngineers: string[];
   onDebug: (taskId: string) => void;
   onMap: (focus: MapFocus) => void;
+  send: (cmd: EngineCommand) => void;
 }
 
-export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies, connectedEngineers, onDebug, onMap }) => {
+export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies, connectedEngineers, onDebug, onMap, send }) => {
+  const proposals = state.tasks.filter(t => t.cascadeProposal);
+  const closures = state.closures ?? [];
   const { tasks, workers, simClockSec, requests, notifications, couriers } = state;
   const open = tasks.filter(t => t.status !== 'COMPLETED');
   const byStatus = (s: OtoTask['status']) => open.filter(t => t.status === s);
@@ -209,6 +214,35 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
               </div>
             )}
           </Panel>
+
+          {proposals.length > 0 && (
+            <Panel title={`Нужно решение · ${proposals.length}`} icon={<AlertTriangle className="w-4 h-4" />} tone="danger">
+              <div className="space-y-2.5">
+                {proposals.map(t => (
+                  <div key={t.id} className="text-[13px] space-y-1.5">
+                    <div>Снять <b>{t.cascadeProposal!.workerName}</b> с вызова {t.cascadeProposal!.lowTaskId} ({t.cascadeProposal!.lowStandLabel}, выполнено {t.cascadeProposal!.progressPct}%) ради {t.priority === 'AOG' ? 'AOG' : 'срочного вызова'} {t.id} на {t.standLabel}? У борта через {t.cascadeProposal!.etaMinutes} мин.</div>
+                    <div className="flex gap-1.5">
+                      <button className="ui-btn ui-btn-sm ui-btn-danger" onClick={() => send({ type: 'CASCADE_DECISION', taskId: t.id, workerId: t.cascadeProposal!.workerId, approve: true })}>Снять</button>
+                      <button className="ui-btn ui-btn-sm" onClick={() => send({ type: 'CASCADE_DECISION', taskId: t.id, workerId: t.cascadeProposal!.workerId, approve: false })}>Не снимать</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Panel>
+          )}
+
+          {closures.length > 0 && (
+            <Panel title={`Закрыто на перроне · ${closures.length}`} icon={<AlertTriangle className="w-4 h-4" />}>
+              <div className="space-y-1.5 text-[13px]">
+                {closures.map(c => (
+                  <div key={c.id} className="flex items-baseline justify-between gap-3">
+                    <span className="min-w-0 truncate" title={`${c.label}: ${c.reason}`}><b>{c.label}</b> · {c.reason}</span>
+                    <span className="shrink-0 text-[12px]" style={{ color: 'var(--text-3)' }}>{closureLeft(c, state.simClockSec)}</span>
+                  </div>
+                ))}
+              </div>
+            </Panel>
+          )}
 
           {/* 3. Конвейер вызовов */}
           <Panel title="Вызовы в работе" icon={<Workflow className="w-4 h-4" />} right={<span className="num text-[12px]" style={{ color: 'var(--text-3)' }}>{open.length} открыто</span>}>

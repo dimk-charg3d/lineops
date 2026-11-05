@@ -193,7 +193,7 @@ export interface DefectRequest {
 }
 
 /** Тип графического элемента в конструкторе полигона */
-export type AirportElementKind = 'TERMINAL' | 'HANGAR' | 'PARKING' | 'RUNWAY' | 'STAND' | 'DUTY_STATION' | 'WAYPOINT';
+export type AirportElementKind = 'TERMINAL' | 'HANGAR' | 'PARKING' | 'RUNWAY' | 'STAND' | 'DUTY_STATION' | 'WAYPOINT' | 'STORE' | 'GEO_ANCHOR';
 
 /** Элемент аэродромного полотна в конструкторе полигона */
 export interface AirportElement {
@@ -207,6 +207,11 @@ export interface AirportElement {
   aircraftType?: string;
   code?: string;
   complex?: Complex;
+  /** Склад ЗИП: сколько шаттлов на нём стоит (по умолчанию один) */
+  shuttles?: number;
+  /** GPS-метка: настоящие координаты этой точки схемы; двух меток хватает для привязки */
+  lat?: number;
+  lon?: number;
   /**
    * Контур в процентах карты. У терминала и ангара — многоугольник здания (из OSM),
    * у ВПП — два конца полосы. Без него рисуется прямоугольник width × height.
@@ -479,6 +484,35 @@ export interface PartPlan {
   replanned?: boolean;
 }
 
+
+/**
+ * Временное закрытие на смене (NOTAM, ремонт покрытия, снегоочистка, разлив, FOD, буксировка).
+ * ROAD: targets — участки дорог (ключи рёбер графа Шереметьево или id соединений своей схемы);
+ * STAND: targets — стоянки. Срока нет — действует, пока не откроют вручную.
+ */
+export interface Closure {
+  id: string;
+  kind: 'ROAD' | 'STAND';
+  targets: string[];
+  /** Что закрыто, словами: «Участок у стоянки 32», «Стоянка 105» */
+  label: string;
+  reason: string;
+  fromSimSec: number;
+  untilSimSec?: number;
+}
+
+/** Кого система предлагает снять с плановой работы ради критичного вызова */
+export interface CascadeProposal {
+  workerId: string;
+  workerName: string;
+  lowTaskId: string;
+  lowStandLabel: string;
+  /** Сколько плановой работы уже выполнено, % */
+  progressPct: number;
+  /** Через сколько минут инженер будет у критичного борта */
+  etaMinutes: number;
+}
+
 /**
  * Заявка на оперативное техническое обслуживание (ОТО) воздушного судна
  */
@@ -507,6 +541,12 @@ export interface OtoTask {
   pinnedWorkerId?: string;
   /** Почему система была переопределена: обязательна при ручном выборе, видна в карточке и журнале */
   overrideReason?: string;
+  /** Предложение снять инженера с плановой работы, ждёт решения начальника смены */
+  cascadeProposal?: CascadeProposal;
+  /** Начальник подтвердил снятие этого инженера: выполняется на ближайшем подборе */
+  cascadeApprovedWorkerId?: string;
+  /** Кого начальник снимать отказался: повторно не предлагаются */
+  cascadeDeclinedWorkerIds?: string[];
   /** Основная категория дефекта */
   categoryCode: CategoryCode;
   /** Текстовое название категории (например, "B1 — Двигатели и планер") */

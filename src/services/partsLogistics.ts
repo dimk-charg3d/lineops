@@ -52,6 +52,18 @@ export const SVO_PARTS_STORES: PartsStore[] = [
 export const SVO_PARTS_STORE_LABEL: Record<string, string> = Object.fromEntries(SVO_PARTS_STORES.map(s => [s.id, s.label]));
 
 /**
+ * Склады действующего аэродрома: Шереметьево или своя схема. Как и граф дорог, это окружение
+ * активной смены; на сервере ядро включает своё при каждом обращении.
+ */
+let currentStores: PartsStore[] = SVO_PARTS_STORES;
+export const activePartsStores = (): PartsStore[] => currentStores;
+export function setActivePartsStores(stores: PartsStore[]): void { currentStores = stores; }
+export const partsStoreLabel = (id: string): string => currentStores.find(s => s.id === id)?.label ?? '';
+/** Склады своей схемы */
+export const storesOfLayout = (elements: { id: string; kind: string; label: string }[]): PartsStore[] =>
+  elements.filter(e => e.kind === 'STORE').map(e => ({ id: e.id, label: e.label }));
+
+/**
  * Какие отказы в модели требуют замены блока. Это допущение для демонстрации:
  * в реальности потребность в детали определяет инженер по диагностике.
  */
@@ -155,7 +167,7 @@ export interface PartsStock {
 export const emptyPartsStock = (): PartsStock => ({ overrides: {}, issued: {}, reserved: {} });
 
 /** Условный начальный остаток: от названия, чтобы быть одинаковым в каждой смене; каждая позиция есть хотя бы на одном складе */
-export function defaultPartQty(partName: string, storeId: string, stores: PartsStore[] = SVO_PARTS_STORES): number {
+export function defaultPartQty(partName: string, storeId: string, stores: PartsStore[] = activePartsStores()): number {
   let h = 0;
   for (let i = 0; i < partName.length; i++) h = (Math.imul(h, 31) + partName.charCodeAt(i)) >>> 0;
   const main = stores[h % Math.max(1, stores.length)]?.id;
@@ -163,7 +175,7 @@ export function defaultPartQty(partName: string, storeId: string, stores: PartsS
 }
 
 /** Сколько деталей свободно на складе: остаток минус выданное и зарезервированное */
-export function stockQty(stock: PartsStock | undefined, storeId: string, partName: string, stores: PartsStore[] = SVO_PARTS_STORES): number {
+export function stockQty(stock: PartsStock | undefined, storeId: string, partName: string, stores: PartsStore[] = activePartsStores()): number {
   if (!stock) return defaultPartQty(partName, storeId, stores);
   const base = stock.overrides[storeId]?.[partName] ?? defaultPartQty(partName, storeId, stores);
   let held = stock.issued[storeId]?.[partName] ?? 0;
@@ -172,7 +184,7 @@ export function stockQty(stock: PartsStock | undefined, storeId: string, partNam
 }
 
 /** Остатки детали по складам одной строкой: для карточки вызова и формы */
-export function stockLine(stock: PartsStock | undefined, partName: string, stores: PartsStore[] = SVO_PARTS_STORES): string {
+export function stockLine(stock: PartsStock | undefined, partName: string, stores: PartsStore[] = activePartsStores()): string {
   return stores.map(s => `${s.label}: ${stockQty(stock, s.id, partName, stores)}`).join(' · ');
 }
 
@@ -187,7 +199,7 @@ export function setStockQty(stock: PartsStock, storeId: string, partName: string
 export const DEFAULT_COURIERS = 2;
 
 /** Шаттлы распределяются по складам по очереди и стоят на складах */
-export function spawnCouriers(count: number = DEFAULT_COURIERS, stores: PartsStore[] = SVO_PARTS_STORES): Courier[] {
+export function spawnCouriers(count: number = DEFAULT_COURIERS, stores: PartsStore[] = activePartsStores()): Courier[] {
   const out: Courier[] = [];
   for (let i = 0; i < count && stores.length > 0; i++) {
     const s = stores[i % stores.length];
@@ -255,7 +267,7 @@ export function planPartLogistics(
   inputs: LogisticsInput[],
   couriers: Courier[],
   nowSimSec: number,
-  stores: PartsStore[] = SVO_PARTS_STORES,
+  stores: PartsStore[] = activePartsStores(),
   /** global — шаттлы распределяются по всем заявкам сразу; greedy — для сравнения: по очереди, каждой ближайший */
   strategy: 'global' | 'greedy' = 'global',
   available?: StockLookup,
