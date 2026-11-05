@@ -1,7 +1,5 @@
-
  RUN  v4.1.11 /home/dmitrij/Projects/LineOps
-
- Test Files  39 passed | 1 skipped (40)
-      Tests  384 passed | 1 skipped (385)
-   Start at  08:17:59
-   Duration  6.92s
+ Test Files  98 passed | 1 skipped (99)
+      Tests  983 passed | 2 skipped (985)
+   Start at  17:34:24
+   Duration  64.35s (transform 38.79s, setup 0ms, import 141.66s, tests 348.80s, environment 37ms)

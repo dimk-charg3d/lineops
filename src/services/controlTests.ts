@@ -77,6 +77,8 @@ export interface ControlScenarioResult {
 export interface IntuitiveComparison {
   sample: number;
   systemAvgEta: number;
+  /** Каждое назначение выборки: [интуитивный выбор, LineOps], мин */
+  pairs: [number, number][];
   intuitiveAvgEta: number;
   faster: number;
   equal: number;
@@ -439,6 +441,7 @@ function compare(stats: DispatchStat[]): IntuitiveComparison {
   return {
     sample: s.length,
     systemAvgEta: Math.round(s.reduce((a, x) => a + x.systemEtaMinutes, 0) / n * 100) / 100,
+    pairs: s.map(x => [x.intuitiveEtaMinutes, x.systemEtaMinutes]),
     intuitiveAvgEta: Math.round(s.reduce((a, x) => a + x.intuitiveEtaMinutes, 0) / n * 100) / 100,
     faster: s.filter(x => x.systemEtaMinutes < x.intuitiveEtaMinutes - 0.05).length,
     equal: s.filter(x => Math.abs(x.systemEtaMinutes - x.intuitiveEtaMinutes) <= 0.05).length,
