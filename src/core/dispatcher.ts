@@ -1,5 +1,5 @@
 import { canServe, categoryAllows, evaluateWorker, normalizeAircraftType } from './qualification';
-import { Worker, OtoTask, TaskCrewMember, WorkerStatus, CategoryCode, Stand, DispatchStat, TaskPriority, CrewRequirement, AirportElement, AirportConnection, VehicleKind } from '../types/index';
+import { CascadeProposal, Worker, OtoTask, TaskCrewMember, WorkerStatus, CategoryCode, Stand, DispatchStat, TaskPriority, CrewRequirement, AirportElement, AirportConnection, VehicleKind } from '../types/index';
 import { solveAssignment } from './assignment';
 import { takeVehicle, returnVehicle, hasParkingsWithVehicleKind, vehicleLeft } from '../services/vehiclePool';
 import { nextVehicleNo } from '../services/vehicleRoster';
@@ -109,6 +109,9 @@ export interface DispatcherOutput {
 
   waitingReasons: Record<string, string>;
 
+  /** Снятия с работы, которые ждут решения начальника смены (режим cascadeConfirm) */
+  cascadeProposals: Record<string, CascadeProposal>;
+
   changed: boolean;
 }
 
@@ -189,6 +192,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
   const dispatchedWorkers: Record<string, Worker> = {};
   const newStats: DispatchStat[] = [];
   const notifications: string[] = [];
+  const cascadeProposals: Record<string, CascadeProposal> = {};
   const waitingReasons: Record<string, string> = {};
 
   const naiveEtaByTask: Record<string, number> = {};
@@ -997,6 +1001,8 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
 
       const victimWorker = workerById.get(lowTask.crew[0].workerId);
       if (!victimWorker || victimWorker.status !== 'WORKING_ON_SITE') continue;
+      if (highTask.cascadeDeclinedWorkerIds?.includes(victimWorker.id)) continue;
+      if (highTask.cascadeApprovedWorkerId && highTask.cascadeApprovedWorkerId !== victimWorker.id) continue;
       if (!canServe(victimWorker, highTask.categoryCode, highStand.aircraftType)) continue;
 
       const member = calculateEta(victimWorker, highStand, undefined, undefined, highTask.requiredVehicle);
@@ -1011,6 +1017,18 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     if (!bestVictim) continue;
 
     const { lowTask, worker, member } = bestVictim;
+    // Режим с подтверждением: пока начальник смены не решил, только предложение
+    if (getTuning().cascadeConfirm && highTask.cascadeApprovedWorkerId !== worker.id) {
+      cascadeProposals[highTask.id] = {
+        workerId: worker.id,
+        workerName: worker.name,
+        lowTaskId: lowTask.id,
+        lowStandLabel: lowTask.standLabel,
+        progressPct: Math.round(100 * (lowTask.elapsedWorkSec || 0) / (lowTask.targetWorkSec || 120)),
+        etaMinutes: member.etaMinutes
+      };
+      continue;
+    }
     // Резерв, который заменяет каскад, больше не объявляется
     for (let i = notifications.length - 1; i >= 0; i--) {
       if (notifications[i].startsWith(`Задача ${highTask.id} (`) && notifications[i].includes('зарезервирована')) notifications.splice(i, 1);
@@ -1232,6 +1250,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     stats: newStats,
     notifications,
     waitingReasons,
+    cascadeProposals,
     changed: Object.keys(dispatchedTasks).length > 0
   };
 }

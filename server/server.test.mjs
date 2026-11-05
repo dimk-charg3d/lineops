@@ -355,6 +355,10 @@ describe('хост смены: ядро на сервере', () => {
     host.addClient(desk); host.addClient(lead);
     host.onMessage(desk, { t: 'cmd', id: 1, cmd: { type: 'MANUAL_ASSIGN', taskId: 'x', workerId: 'y' } });
     expect(desk.last('ack')).toMatchObject({ t: 'ack', id: 1, ok: false, error: 'shift_lead_only' });
+    host.onMessage(desk, { t: 'cmd', id: 11, cmd: { type: 'CASCADE_DECISION', taskId: 'x', workerId: 'y', approve: true } });
+    expect(desk.last('ack')).toMatchObject({ t: 'ack', id: 11, ok: false, error: 'shift_lead_only' });
+    host.onMessage(lead, { t: 'cmd', id: 12, cmd: { type: 'CASCADE_DECISION', taskId: 'x', workerId: 'y', approve: 'да' } });
+    expect(lead.last('ack')).toMatchObject({ t: 'ack', id: 12, ok: false, error: 'bad_command' });
     // Настройки смены — и диспетчеру, и начальнику
     const cmd = { type: 'CONFIGURE_SHIFT', b1: 5, b2: 3, catA: 2, vehicles: 4 };
     host.onMessage(desk, { t: 'cmd', id: 2, cmd });

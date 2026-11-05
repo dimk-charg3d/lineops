@@ -43,6 +43,7 @@ export interface RightPanelProps {
   onCancelTask: (taskId: string, reason?: string) => void;
   /** Снять исполнителя с вызова (бригада в пути) с причиной */
   onUnassign: (taskId: string, workerId: string, reason: string) => void;
+  onCascadeDecision: (taskId: string, workerId: string, approve: boolean) => void;
   /** Приоритет вызова в обе стороны; пересчёт очереди и назначений делает ядро */
   onSetPriority: (taskId: string, priority: TaskPriority) => void;
   role: Role;

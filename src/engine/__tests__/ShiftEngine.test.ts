@@ -1,4 +1,4 @@
-import type { CrewNotification } from '../../types';
+import type { CrewNotification, OtoTask, Stand, Worker } from '../../types';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { ShiftEngine, EngineEvent, NO_REPLY_TIMEOUT_SEC, AOG_REPLY_TIMEOUT_SEC } from '../ShiftEngine';
 import { resetWeatherOverrides } from '../../services/dijkstra';
@@ -677,5 +677,60 @@ describe('остановка сценария', () => {
     run(60);
     expect(engine.getState().allHistoricalTasks.length).toBe(before);
     expect(events.some(e => e.type === 'toast' && e.message.includes('остановлен'))).toBe(true);
+  });
+});
+
+describe('ядро смены: снятие инженера с подтверждения начальника', () => {
+  beforeEach(() => { vi.spyOn(Math, 'random').mockImplementation(mulberry(7)); });
+  afterEach(() => { vi.restoreAllMocks(); resetWeatherOverrides(); });
+
+  /** Один B1 работает на плановом вызове, на соседней стоянке появляется горящий AOG */
+  const situation = () => {
+    const { engine } = makeEngine();
+    engine.dispatch({ type: 'SET_REGULATION', regulation: { cascadeConfirm: true } });
+    const s = engine.getState();
+    const worker = s.workers.find(w => w.categoryCode === 'B1')!;
+    for (const w of s.workers) if (w.id !== worker.id) engine.dispatch({ type: 'UPDATE_WORKER', workerId: w.id, updates: { offShift: true } });
+    const [lowStand, highStand] = (engine as unknown as { activeStands: Stand[] }).activeStands;
+    const e = engine as unknown as { tasks: OtoTask[]; workers: Worker[]; drainQueue(): void };
+    e.workers = e.workers.map(w => w.id === worker.id ? { ...w, x: lowStand.x, y: lowStand.y, status: 'WORKING_ON_SITE' as const, currentTaskId: 'LOW', ratings: undefined } : w);
+    const base = { aircraftType: 'Boeing 777-300ER', categoryCode: 'B1' as const, categoryLabel: 'Двигатели', defectLabel: 'ATA 72', requiredCrew: [{ categoryCode: 'B1' as const, count: 1 }], arrivedCount: 0, maxEtaMinutes: 0, withinSla: true, createdAt: '00:00', targetWorkSec: 3600 };
+    e.tasks = [
+      { ...base, id: 'LOW', standId: lowStand.id, standLabel: lowStand.label, aircraftType: 'Sukhoi Superjet 100', defectLabel: 'Салон', categoryLabel: 'Салон', priority: 'ROUTINE', status: 'WORKING', crew: [{ workerId: worker.id, workerName: worker.name, etaMinutes: 0, distanceMeters: 0, waypoints: [] } as unknown as OtoTask['crew'][number]], arrivedCount: 1, slaLimitMinutes: 60, elapsedQueueSec: 0, elapsedWorkSec: 600 },
+      { ...base, id: 'HIGH', standId: highStand.id, standLabel: highStand.label, priority: 'AOG', status: 'QUEUED', crew: [], slaLimitMinutes: 15, elapsedQueueSec: 840, elapsedWorkSec: 0 }
+    ] as OtoTask[];
+    e.drainQueue();
+    return { engine, worker };
+  };
+  const task = (engine: ShiftEngine, id: string) => engine.getState().tasks.find(t => t.id === id)!;
+
+  it('без решения инженер продолжает работу, в карточке предложение', () => {
+    const { engine, worker } = situation();
+    expect(task(engine, 'HIGH').cascadeProposal?.workerId).toBe(worker.id);
+    expect(task(engine, 'LOW').status).toBe('WORKING');
+    expect(engine.getState().workers.find(w => w.id === worker.id)?.status).toBe('WORKING_ON_SITE');
+  });
+
+  it('«Снять»: инженер уходит на AOG, плановый вызов снова в очереди', () => {
+    const { engine, worker } = situation();
+    engine.dispatch({ type: 'CASCADE_DECISION', taskId: 'HIGH', workerId: worker.id, approve: true });
+    expect(task(engine, 'HIGH').status).toBe('DISPATCHED');
+    expect(task(engine, 'HIGH').crew[0].workerId).toBe(worker.id);
+    expect(task(engine, 'HIGH').cascadeProposal).toBeUndefined();
+    expect(task(engine, 'LOW').status).toBe('QUEUED');
+  });
+
+  it('«Не снимать»: работа идёт, того же инженера больше не предлагают', () => {
+    const { engine, worker } = situation();
+    engine.dispatch({ type: 'CASCADE_DECISION', taskId: 'HIGH', workerId: worker.id, approve: false });
+    expect(task(engine, 'LOW').status).toBe('WORKING');
+    expect(task(engine, 'HIGH').status).toBe('QUEUED');
+    expect(task(engine, 'HIGH').cascadeProposal).toBeUndefined();
+  });
+
+  it('решение по устаревшему предложению игнорируется', () => {
+    const { engine } = situation();
+    engine.dispatch({ type: 'CASCADE_DECISION', taskId: 'HIGH', workerId: 'другой', approve: true });
+    expect(task(engine, 'LOW').status).toBe('WORKING');
   });
 });

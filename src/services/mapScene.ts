@@ -86,6 +86,8 @@ export interface SceneRoad {
   tunnel?: boolean;
   /** Съезд с дороги к борту: рисуется тоньше дорог */
   spur?: boolean;
+  /** Что закрывает временное закрытие: ключ ребра Шереметьево или id соединения своей схемы */
+  key?: string;
 }
 
 export interface MapScene {
@@ -226,7 +228,7 @@ export function buildSvoScene(): MapScene {
   const roads: SceneRoad[] = SVO_EDGES
     .filter(e => pos.has(e.from) && pos.has(e.to))
     .map(e => ({
-      a: pos.get(e.from)!, b: pos.get(e.to)!, tunnel: e.type === 'TUNNEL',
+      a: pos.get(e.from)!, b: pos.get(e.to)!, tunnel: e.type === 'TUNNEL', key: e.from < e.to ? `${e.from}|${e.to}` : `${e.to}|${e.from}`,
       ...(e.from.startsWith('STAND_') || e.to.startsWith('STAND_') ? { spur: true } : {})
     }));
 
@@ -262,6 +264,9 @@ function decorFits(elements: AirportElement[], decor?: AirfieldDecor): decor is 
   return stands.length > 0 && stands.filter(e => decor.stands[e.id]).length >= stands.length / 2;
 }
 
+/** Значок склада ЗИП: по размеру подписи */
+const storeBox = (code: string) => ({ w: Math.max(40, code.length * 7 + 10), h: 22 });
+
 export function buildCustomScene(elements: AirportElement[], connections: AirportConnection[], decor?: AirfieldDecor): MapScene {
   if (decorFits(elements, decor)) return buildMarkedCustomScene(elements, connections, decor);
   const byId = new Map(elements.map(e => [e.id, e]));
@@ -284,6 +289,9 @@ export function buildCustomScene(elements: AirportElement[], connections: Airpor
       facilities.push({ id: e.id, kind: 'DUTY', code, name: e.label || 'Пункт ПТО', ...p, w: codeBoxW(code), h: 26 });
     } else if (e.kind === 'HANGAR') {
       facilities.push({ id: e.id, kind: 'HANGAR', code: e.label || 'Ангар', name: e.label || 'Ангар', ...p, ...sizeL(e, 12, 7) });
+    } else if (e.kind === 'STORE') {
+      const code = e.label || 'Склад ЗИП';
+      facilities.push({ id: e.id, kind: 'HANGAR', code, name: code, ...p, ...storeBox(code) });
     } else if (e.kind === 'PARKING') {
       facilities.push({ id: e.id, kind: 'PARKING', code: e.label || 'Автопарк', name: e.label || 'Автопарк', ...p, ...sizeL(e, 10, 6) });
     } else if (e.kind === 'TERMINAL') {
@@ -357,6 +365,9 @@ function buildMarkedCustomScene(elements: AirportElement[], connections: Airport
     if (e.kind === 'DUTY_STATION' || e.kind === 'HANGAR') {
       const code = e.code || e.label || (e.kind === 'HANGAR' ? 'Ангар' : 'ПТО');
       facilities.push({ id: e.id, kind: e.kind === 'HANGAR' ? 'HANGAR' : 'DUTY', code, name: e.label || code, ...p, w: codeBoxW(code), h: 26 });
+    } else if (e.kind === 'STORE') {
+      const code = e.label || 'Склад ЗИП';
+      facilities.push({ id: e.id, kind: 'HANGAR', code, name: code, ...p, ...storeBox(code) });
     } else if (e.kind === 'PARKING') {
       facilities.push({ id: e.id, kind: 'PARKING', code: e.label || 'Автопарк', name: e.label || 'Автопарк', ...p, w: 60, h: 26 });
     } else if (e.kind === 'TERMINAL') {

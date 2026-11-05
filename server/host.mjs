@@ -101,10 +101,10 @@ const historySigOf = state => {
 const DESK_COMMANDS = new Set([
   'CREATE_CALL', 'CANCEL_CALL', 'PROMOTE_AOG', 'SET_PRIORITY', 'RESPOND', 'WITHDRAW', 'UPDATE_WORKER', 'MOVE_WORKER', 'ADD_WORKER', 'REMOVE_WORKER',
   'RUN_SCENARIO', 'SET_WEATHER', 'SET_SPEED', 'SET_PAUSED', 'SET_MANUAL_ACK', 'SET_AIRFIELD', 'CONFIGURE_SHIFT', 'SET_REGULATION',
-  'PLACE_PHANTOM', 'REMOVE_PHANTOM', 'REJECT_REQUEST', 'ADD_FAULT_TYPE', 'SET_PARTS_STOCK', 'FINISH_WORK'
+  'ADD_CLOSURE', 'CLEAR_CLOSURE', 'PLACE_PHANTOM', 'REMOVE_PHANTOM', 'REJECT_REQUEST', 'ADD_FAULT_TYPE', 'SET_PARTS_STOCK', 'FINISH_WORK'
 ]);
 /** Переопределение решения системы — только начальник смены (как core/roles) */
-const LEAD_ONLY = new Set(['MANUAL_ASSIGN', 'UNASSIGN', 'SET_FAULT_CATALOG', 'ADD_FAULT', 'REMOVE_FAULT', 'RESET_FAULT_CATALOG', 'SET_TASK_REQUIRED_CREW', 'SET_VEHICLE_PARK']);
+const LEAD_ONLY = new Set(['MANUAL_ASSIGN', 'UNASSIGN', 'CASCADE_DECISION', 'SET_FAULT_CATALOG', 'ADD_FAULT', 'REMOVE_FAULT', 'RESET_FAULT_CATALOG', 'SET_TASK_REQUIRED_CREW', 'SET_VEHICLE_PARK']);
 /** Служебные команды, которые не засоряют журнал */
 const NOT_JOURNALED = new Set(['SET_MANUAL_ACK']);
 /** Сколько последних номеров действий из очередей телефонов помнит смена */
@@ -140,6 +140,8 @@ export const COMMAND_ERROR_TEXT = {
   not_pending: 'На этот вызов уже есть ответ',
   not_accepted: 'Отказаться можно только от принятого вызова',
   unknown_task: 'Такого вызова нет или он уже завершён',
+  stand_closed: 'Стоянка временно закрыта: вызов на неё создать нельзя',
+  too_many_closures: 'Слишком много действующих закрытий',
   bad_priority: 'Инженер может объявить AOG по своему вызову или вернуть прежний приоритет',
   bad_speed: 'Скорость — от 0 до 100',
   bad_weather: 'Неизвестный вид погоды',
@@ -572,7 +574,13 @@ export class ShiftHost {
     if (msg.t === 'gps') {
       if (client.role !== ROLES.ENGINEER || !client.workerId) return;
       if (this.now() - (client.gpsAt ?? 0) < GPS_MIN_INTERVAL_MS) return;
-      const { x, y, accuracyM, relative } = msg;
+      const { accuracyM } = msg;
+      let { x, y, relative } = msg;
+      // Телефон не знает схемы своего аэропорта: координаты в точку карты переводит ядро по GPS-меткам
+      if (Number.isFinite(msg.lat) && Number.isFinite(msg.lon)) {
+        const mapped = this.engine.geoToMap(msg.lat, msg.lon);
+        if (mapped && mapped.x >= 0 && mapped.x <= 100 && mapped.y >= 0 && mapped.y <= 100) ({ x, y } = mapped), relative = false;
+      }
       if (![x, y, accuracyM].every(Number.isFinite) || x < 0 || x > 100 || y < 0 || y > 100 || accuracyM < 0) return;
       client.gpsAt = this.now();
       this.engine.dispatch({ type: 'GPS_FIX', workerId: client.workerId, x, y, accuracyM, relative: relative === true });
@@ -712,6 +720,7 @@ export class ShiftHost {
         const t = cmd.task;
         if (!t || typeof t.id !== 'string' || typeof t.standId !== 'string') return 'bad_task';
         if (!this.engine.getStands().some(s => s.id === t.standId)) return 'unknown_stand';
+        if (state.closures.some(c => c.kind === 'STAND' && c.targets.includes(t.standId))) return 'stand_closed';
         if (!PRIORITIES.has(t.priority) || !CATEGORIES.has(t.categoryCode)) return 'bad_task';
         if (state.tasks.some(x => x.id === t.id)) return 'duplicate_task';
         if (t.requestId !== undefined && !state.requests.some(r => r.id === t.requestId && r.status === 'NEW')) return 'unknown_request';
@@ -721,6 +730,21 @@ export class ShiftHost {
         if (t.tailNumber !== undefined && (typeof t.tailNumber !== 'string' || !/^[A-Za-zА-Яа-я0-9-]{2,12}$/.test(t.tailNumber))) return 'bad_task';
         return null;
       }
+      case 'ADD_CLOSURE': {
+        if (cmd.kind !== 'ROAD' && cmd.kind !== 'STAND') return 'bad_command';
+        if (!Array.isArray(cmd.targets) || cmd.targets.length === 0 || cmd.targets.length > 400) return 'bad_command';
+        if (!cmd.targets.every(t => typeof t === 'string' && t.length > 0 && t.length <= 120)) return 'bad_command';
+        if (typeof cmd.label !== 'string' || !cmd.label.trim() || cmd.label.length > 120) return 'bad_command';
+        if (typeof cmd.reason !== 'string' || !cmd.reason.trim() || cmd.reason.length > 200) return 'bad_command';
+        if (cmd.durationMin !== undefined && !(Number.isFinite(cmd.durationMin) && cmd.durationMin > 0 && cmd.durationMin <= 7 * 24 * 60)) return 'bad_command';
+        if (state.closures.length >= 100) return 'too_many_closures';
+        if (cmd.kind === 'STAND' && !cmd.targets.every(id => this.engine.getStands().some(s => s.id === id))) return 'unknown_stand';
+        return null;
+      }
+      case 'CLEAR_CLOSURE':
+        return typeof cmd.id === 'string' && state.closures.some(c => c.id === cmd.id) ? null : 'bad_command';
+      case 'CASCADE_DECISION':
+        return typeof cmd.taskId === 'string' && typeof cmd.workerId === 'string' && typeof cmd.approve === 'boolean' ? null : 'bad_command';
       case 'FINISH_WORK': {
         if (typeof cmd.taskId !== 'string') return 'bad_command';
         const t = state.tasks.find(x => x.id === cmd.taskId);

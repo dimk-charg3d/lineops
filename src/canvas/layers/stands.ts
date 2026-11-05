@@ -161,6 +161,55 @@ export function drawMarkedStands(f: Frame, pass: 'ground' | 'labels', o: { stand
   }
 }
 
+/** Закрытая стоянка: красный крест поверх разметки */
+export function drawClosedStands(f: Frame, ids: ReadonlySet<string>) {
+  if (ids.size === 0) return;
+  const { ctx, scene, ks } = f;
+  const r = ks(9, 11);
+  ctx.save();
+  ctx.lineCap = 'round';
+  for (const s of scene.stands) {
+    if (!ids.has(s.id)) continue;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, r * 1.35, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(220,38,38,.22)';
+    ctx.fill();
+    ctx.strokeStyle = '#dc2626';
+    ctx.lineWidth = ks(2.2, 2.6);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(s.x - r * .7, s.y - r * .7); ctx.lineTo(s.x + r * .7, s.y + r * .7);
+    ctx.moveTo(s.x + r * .7, s.y - r * .7); ctx.lineTo(s.x - r * .7, s.y + r * .7);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** Подсветка того, что собираются закрыть (точки в процентах карты) */
+export function drawClosurePreview(f: Frame, points: { x: number; y: number }[]) {
+  const { ctx, ks, pctToLogical, dashOffset } = f;
+  if (points.length === 0) return;
+  ctx.save();
+  ctx.strokeStyle = '#fb923c';
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (points.length === 1) {
+    const c = pctToLogical(points[0].x, points[0].y);
+    ctx.lineWidth = ks(3, 3);
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, ks(16, 18), 0, Math.PI * 2);
+    ctx.stroke();
+  } else {
+    ctx.lineWidth = ks(5, 6);
+    ctx.setLineDash([ks(10, 12), ks(7, 8)]);
+    ctx.lineDashOffset = dashOffset;
+    ctx.beginPath();
+    points.forEach((p, i) => { const q = pctToLogical(p.x, p.y); if (i) ctx.lineTo(q.x, q.y); else ctx.moveTo(q.x, q.y); });
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 /** Плашки стоянок схемы (свой полигон): номер, тип борта, цвет вызова или готовности, прогресс работ */
 export function drawSchematicStands(f: Frame, o: { tasks: OtoTask[]; selectedStandId: string | null; hoveredNodeId: string | null; coverages: StandCoverageResult[] | null; realNow: number }) {
   const { ctx, T, C, scene, zs, now, dashOffset } = f;

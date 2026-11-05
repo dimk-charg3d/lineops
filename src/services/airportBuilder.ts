@@ -845,6 +845,14 @@ export function buildAirportModel(osm: OverpassGeomResponse, code = ''): Airport
   for (const f of facilities) {
     elements.push({ id: f.id, kind: f.kind, label: f.label, code: f.label, ...uPt(f.p), ...(f.kind === 'PARKING' ? { width: 6, height: 4 } : {}) });
   }
+  // Две GPS-метки по дальним стоянкам: привязка настоящего аэропорта готова сразу после загрузки
+  if (placed.length >= 2) {
+    const west = placed.reduce((a, b) => (b.center.x < a.center.x ? b : a));
+    const east = placed.reduce((a, b) => (b.center.x > a.center.x ? b : a));
+    for (const [i, s] of [west, east].entries()) {
+      elements.push({ id: `GEO_${i + 1}`, kind: 'GEO_ANCHOR', label: `GPS ${i + 1}`, ...uPt(s.center), lat: lat0 - s.center.y / ky, lon: lon0 + s.center.x / kx });
+    }
+  }
   const bbox = (pts: P[]) => {
     const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
     const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);

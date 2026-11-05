@@ -15,7 +15,7 @@ import { pathSpeedFor } from '../core/dispatcher';
 import { formatSimClock } from '../utils/time';
 import { partNoteFor } from '../services/crewNotifications';
 import {
-  Courier, PartsStock, partPickupMin, SVO_PARTS_STORE_LABEL, SVO_PARTS_STORES, partForTask, planPartLogistics,
+  activePartsStores, Courier, PartsStock, partPickupMin, partsStoreLabel, partForTask, planPartLogistics,
   setStockQty, speedForPath, stepCourier, stockQty, storeIndexOnPath
 } from '../services/partsLogistics';
 import type { EngineEvent } from './types';
@@ -46,7 +46,7 @@ export class PartsDesk {
 
   /** Деталь нужна только на Шереметьево (там размечены склады ЗИП) */
   withPart(task: OtoTask): OtoTask {
-    if (this.host.isCustomMode || task.part !== undefined) return task;
+    if (activePartsStores().length === 0 || task.part !== undefined) return task;
     const part = partForTask(task);
     return part ? { ...task, part } : task;
   }
@@ -136,7 +136,7 @@ export class PartsDesk {
         return [{ task, stand, crewWorkers: task.crew.map(m => workerById.get(m.workerId)).filter((w): w is Worker => !!w) }];
       });
       if (inputs.length === 0) break;
-      const choices = planPartLogistics(inputs, this.host.couriers, this.host.simClockSec, SVO_PARTS_STORES, 'global', this.available);
+      const choices = planPartLogistics(inputs, this.host.couriers, this.host.simClockSec, activePartsStores(), 'global', this.available);
       const retry = new Set<string>();
       for (const ch of choices) {
         const plan = ch.plan;
@@ -242,7 +242,7 @@ export class PartsDesk {
       if (!best || best.ready + 0.5 >= readyVia) continue;
 
       const b = best;
-      const storeLabel = SVO_PARTS_STORE_LABEL[plan.storeId] ?? '';
+      const storeLabel = partsStoreLabel(plan.storeId);
       const ready = Math.round(b.ready * 10) / 10;
       const was = Math.round(readyVia * 10) / 10;
       const newPlan: PartPlan = {
@@ -286,7 +286,7 @@ export class PartsDesk {
     const orders = this.host.tasks.filter(t => t.status === 'DISPATCHED' && t.partPlan?.mode === 'ORDER' && !t.partPlan.delivered);
     for (const t of orders.sort((a, b) => RANK[a.priority] - RANK[b.priority])) {
       const plan = t.partPlan!;
-      const store = SVO_PARTS_STORES.find(s => this.available(s.id, plan.partName) > 0);
+      const store = activePartsStores().find(s => this.available(s.id, plan.partName) > 0);
       if (store) {
         const next: PartPlan = {
           ...plan, mode: 'QUEUED', storeId: store.id, storeLabel: store.label, plannedAtSimSec: this.host.simClockSec, replanned: true,
@@ -319,6 +319,26 @@ export class PartsDesk {
     const free = { taskId: undefined, cargo: undefined, loadAtIndex: undefined, loadSecRemaining: 0 };
     if (!route || route.waypoints.length < 2) return { ...c, ...free, status: 'IDLE', pathWaypoints: undefined, currentSegmentIndex: undefined };
     return { ...c, ...free, status: 'RETURNING', pathWaypoints: route.waypoints, currentSegmentIndex: 0, speedPctPerSimSec: speedForPath(route.waypoints, route.minutes) };
+  }
+
+  /** Закрытие изменило дороги: шаттлы в пути едут в обход; если к борту проезда нет, едут как ехали и вызов решит диспетчер */
+  rerouteCouriers() {
+    this.host.couriers = this.host.couriers.map(c => {
+      if (c.status === 'IDLE' || !c.pathWaypoints) return c;
+      if (c.status === 'RETURNING') return this.sendCourierHome(c);
+      const task = this.host.tasks.find(t => t.id === c.taskId);
+      if (!task) return c;
+      const idx = c.currentSegmentIndex ?? 0;
+      // Пока не доехал до склада и не погрузился, маршрут идёт через склад
+      const toStore = (c.loadAtIndex ?? 0) > idx;
+      const route = calculateDriveVia({ x: c.x, y: c.y }, toStore ? c.storeId : null, task.standId);
+      if (!route || route.waypoints.length < 2) return c;
+      return {
+        ...c, pathWaypoints: route.waypoints, currentSegmentIndex: 0,
+        speedPctPerSimSec: speedForPath(route.waypoints, route.minutes),
+        loadAtIndex: toStore ? storeIndexOnPath(route.waypoints, c.storeId) : 0
+      };
+    });
   }
 
   /** Заявка снята, отменена или пересобирается: деталь возвращается на склад, шаттл едет обратно */

@@ -1,6 +1,6 @@
 /** Типы ядра смены: команды, события, состояние для интерфейса, снимок для сохранения, параметры */
 import {
-  Worker, OtoTask, TaskPriority, DispatchStat, WeatherMode, DayPart,
+  Closure, Worker, OtoTask, TaskPriority, DispatchStat, WeatherMode, DayPart,
   DefectRequest, CustomFaultType, AirportElement, AirportConnection, AirfieldMode, CategoryCode, CrewNotification, PartPlan, PriorityActor, Stand, CrewRequirement, VehicleKind
 } from '../types/index';
 import type { FaultCatalogEntry, FaultCatalogState, FaultPatch } from '../constants/faultCatalog';
@@ -37,6 +37,8 @@ export type EngineCommand =
   | { type: 'WITHDRAW'; notificationId: string; reason?: string }
   | { type: 'UNASSIGN'; taskId: string; workerId: string; reason: string }
   | { type: 'MANUAL_ASSIGN'; taskId: string; workerId: string; reason?: string }
+  /** Начальник смены решает, снимать ли инженера с плановой работы ради критичного вызова */
+  | { type: 'CASCADE_DECISION'; taskId: string; workerId: string; approve: boolean }
   | { type: 'UPDATE_WORKER'; workerId: string; updates: Partial<Worker> }
   /** Диспетчер перетащил свободного сотрудника: он идёт оттуда на базу, оставаясь доступным для вызовов */
   | { type: 'MOVE_WORKER'; workerId: string; x: number; y: number }
@@ -68,6 +70,11 @@ export type EngineCommand =
   | { type: 'RUN_SCENARIO'; scenarioId: string }
   /** source — откуда погода: «METAR UUEE 141930Z …»; без него — выбрана вручную */
   | { type: 'SET_WEATHER'; mode: WeatherMode; source?: string }
+  /** Временно закрыть участок дороги или стоянку; без срока — пока не откроют вручную */
+  | { type: 'ADD_CLOSURE'; kind: Closure['kind']; targets: string[]; label: string; reason: string; durationMin?: number }
+  | { type: 'CLEAR_CLOSURE'; id: string }
+  /** Сценарий показа: перекрыть участок на пути бригады этого вызова */
+  | { type: 'CLOSE_ON_ROUTE'; taskId: string }
   | { type: 'SET_SPEED'; speed: number }
   | { type: 'SET_PAUSED'; paused: boolean }
   | { type: 'SET_MANUAL_ACK'; workerIds: string[] }
@@ -89,6 +96,8 @@ export interface EngineState {
   simSpeed: number;
   isPaused: boolean;
   weatherMode: WeatherMode;
+  /** Действующие временные закрытия участков и стоянок */
+  closures: Closure[];
   /** День или ночь по часам смены: наступает сам в 22:00 и 06:00 */
   dayPart: DayPart;
   /** Час суток, с которого стартовала смена (часы симуляции = 0) */
@@ -207,6 +216,7 @@ export const SCENARIO_NAMES: Record<string, string> = {
   peak: 'Час пик (10 бортов)',
   hellish: 'Поток вызовов',
   aog: 'Перехват AOG',
+  closure: 'Закрытие участка',
   deficit: 'Кадровый дефицит',
   snow: 'Снегопад',
   remote: 'Удалённые стоянки',

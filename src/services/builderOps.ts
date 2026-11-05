@@ -30,6 +30,8 @@ export function snapCoord(v: number, axis: 'x' | 'y', stepM: number): number {
 }
 
 const KIND_NAME: Record<AirportElementKind, string> = {
+  STORE: 'Склад ЗИП',
+  GEO_ANCHOR: 'GPS-метка',
   STAND: 'Стоянка ВС',
   DUTY_STATION: 'Пункт ПТО',
   PARKING: 'Автопарк',
@@ -46,7 +48,9 @@ export const DEFAULT_SIZE: Record<AirportElementKind, { width: number; height: n
   HANGAR: { width: 12, height: 7 },
   TERMINAL: { width: 18, height: 8 },
   RUNWAY: { width: 60, height: 4 },
-  WAYPOINT: { width: 1, height: 1 }
+  WAYPOINT: { width: 1, height: 1 },
+  STORE: { width: 6, height: 4.5 },
+  GEO_ANCHOR: { width: 1, height: 1 }
 };
 
 /** Следующий свободный номер стоянки: продолжает нумерацию схемы (101, 102…) */

@@ -3,7 +3,7 @@
  * У работающего шаттла подпись «что → куда», путь пунктиром; погрузка — кольцо хода, а не мигание.
  * Положение сглажено так же, как у сотрудников: сообщения сервера приходят неровно.
  */
-import { courierPhase, partShortName, SVO_PARTS_STORES, type Courier } from '../../services/partsLogistics';
+import { courierPhase, partShortName, type Courier } from '../../services/partsLogistics';
 import { haloText } from '../primitives';
 import type { Frame } from '../frame';
 
@@ -32,7 +32,9 @@ export function smoothCouriers(couriers: Courier[], smooth: Map<string, Point>, 
 export function drawPartsStores(f: Frame, couriers: Courier[]) {
   if (couriers.length === 0) return;
   const { ctx, T, C, scene, mk } = f;
-  for (const store of SVO_PARTS_STORES) {
+  // Клиент смены не знает окружения ядра: склады берутся из самих шаттлов, это верно на любой схеме
+  for (const storeId of new Set(couriers.map(c => c.storeId))) {
+    const store = { id: storeId };
     const fac = scene.facilities.find(x => x.id === store.id);
     if (!fac) continue;
     const idle = couriers.filter(c => c.storeId === store.id && c.status === 'IDLE').length;

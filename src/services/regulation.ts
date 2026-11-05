@@ -114,6 +114,8 @@ export const REGULATION_PARAMS: RegulationParam[] = [
     hint: 'Карточка вызова желтеет, когда до норматива остаётся столько минут.' },
   { key: 'cascade', group: 'RULES', kind: 'bool', label: 'Критичный вызов снимает с плановой работы',
     hint: 'Если иначе к AOG или срочному вызову не успеть, инженера снимают с некритичной работы, которая ещё далека от завершения.' },
+  { key: 'cascadeConfirm', group: 'RULES', kind: 'bool', requires: 'cascade', label: 'Снимать только с подтверждения начальника смены',
+    hint: 'Система не снимает инженера сама: в карточке вызова появляется предложение, решение за начальником смены.' },
   { key: 'preemptAogScore', group: 'RULES', kind: 'number', min: 1, max: 20, step: 0.5, unit: '', requires: 'cascade', label: 'Порог критичности AOG для снятия',
     hint: 'Критичность = вес типа ВС × тяжесть неисправности / минут до вылета. Ниже порог — снимают чаще.' },
   { key: 'preemptUrgentScore', group: 'RULES', kind: 'number', min: 1, max: 20, step: 0.5, unit: '', requires: 'cascade', label: 'Порог для срочного вызова',

@@ -24,6 +24,8 @@ export interface DispatchTuning {
   reassign: boolean;
   /** Каскад: AOG может снять инженера с плановой работы, если иначе не успеть */
   cascade: boolean;
+  /** Каскад только как предложение: инженера снимают после решения начальника смены */
+  cascadeConfirm: boolean;
   /**
    * Порог «критичности» вызова для каскада: P = вес типа ВС × тяжесть
    * неисправности / минут до вылета. AOG — от preemptAogScore, URGENT — от
@@ -67,6 +69,7 @@ export const DEFAULT_TUNING: DispatchTuning = {
   reassignGainTightMin: 1.5,
   reassign: true,
   cascade: true,
+  cascadeConfirm: false,
   preemptAogScore: 5,
   preemptUrgentScore: 3,
   preemptLowMax: 1.5,

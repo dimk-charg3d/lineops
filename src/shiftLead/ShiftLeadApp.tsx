@@ -259,6 +259,7 @@ export const ShiftLeadApp: React.FC = () => {
             connectedEngineers={remoteShift.engineers}
             onDebug={taskId => { setDebugTaskId(taskId); setTab('DEBUG'); }}
             onMap={focus => void switchToDispatcher(focus)}
+            send={command}
           />
         )}
         {tab === 'DEBUG' && <DebugTab state={state} stands={stands} timeline={timeline} loading={timelineLoading} onRefresh={loadTimeline} initialTaskId={debugTaskId} send={command} />}
