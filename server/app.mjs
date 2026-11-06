@@ -269,6 +269,8 @@ export function createApp({
   store, engineerPin, openStand = false, now = Date.now, secret, createEngine, restoreEngine, publishMs, snapshotMs,
   parseMetar, fetchMetar = fetchMetarUUEE, maxRooms, idleMs, archiveKeep, log = silentLogger, metrics = new Metrics(), heartbeatMs = HEARTBEAT_MS,
   registration = true,
+  /** Отдавать ли спецификацию и Swagger UI. На проде выключается (LINEOPS_DOCS=0): карта API не светится наружу */
+  docs = true,
   /** (mode, elements, connections) → ключ аэропорта; без него смены по аэропортам не различаются */
   airportKeyOf = null,
   /** Для тестов и закрытых контуров: своя доставка вебхуков, разрешение адресов внутренней сети */
@@ -561,8 +563,8 @@ export function createApp({
     },
 
     { method: 'GET', path: '/api/metrics', quiet: true, handler: () => text(metrics.render(), 'text/plain; version=0.0.4; charset=utf-8') },
-    { method: 'GET', path: '/api/openapi.json', quiet: true, handler: () => openapiSpec },
-    { method: 'GET', path: '/api/docs', quiet: true, handler: () => text(docsPage, 'text/html; charset=utf-8') },
+    { method: 'GET', path: '/api/openapi.json', quiet: true, handler: () => { if (!docs) throw new HttpError(404, 'not_found'); return openapiSpec; } },
+    { method: 'GET', path: '/api/docs', quiet: true, handler: () => { if (!docs) throw new HttpError(404, 'not_found'); return text(docsPage, 'text/html; charset=utf-8'); } },
 
     {
       method: 'GET', path: '/api/workers', handler: ctx => {
