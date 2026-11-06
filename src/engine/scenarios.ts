@@ -415,14 +415,23 @@ export class ScenarioDirector {
     // а не по порядку номеров — иначе все вызовы легли бы на соседние стоянки одного ряда.
     // На своём полигоне работает прежний выбор по индексу.
     const svo = !this.host.isCustomMode;
+    // Закрытые диспетчером стоянки сценарий обходит: берёт следующую открытую того же терминала
+    const open = new Set(this.host.activeStands.map(s => s.id));
+    const openFrom = (list: string[], start: number, step: 1 | -1, customIdx: number): string => {
+      for (let k = 0; k < list.length; k++) {
+        const id = list[(((start + step * k) % list.length) + list.length) % list.length];
+        if (open.has(id)) return id;
+      }
+      return standAt(customIdx, '');
+    };
     const pick = (group: string, i: number, customIdx: number): string => {
       const list = SVO_STAND_GROUPS[group];
-      return svo && list?.length ? list[((i % list.length) + list.length) % list.length] : standAt(customIdx, '');
+      return svo && list?.length ? openFrom(list, i, 1, customIdx) : standAt(customIdx, '');
     };
     /** Одна из самых дальних от здания стоянок терминала */
     const far = (group: string, k: number, customIdx: number): string => {
       const list = SVO_STAND_GROUPS[group];
-      return svo && list?.length ? list[Math.max(0, list.length - 1 - k)] : standAt(customIdx, '');
+      return svo && list?.length ? openFrom(list, Math.max(0, list.length - 1 - k), -1, customIdx) : standAt(customIdx, '');
     };
 
     this.host.scenarioName = SCENARIO_NAMES[scenarioId] || 'Оперативный план';
@@ -437,7 +446,9 @@ export class ScenarioDirector {
       this.scenarioWeather = false;
       this.host.applyWeather('CLEAR');
     }
-    if (scenarioId !== 'stop') this.host.clearClosures();
+    // Ограничения диспетчера — факт с перрона: сценарий их не снимает, вызовы и маршруты их учитывают.
+    // Чистый лист — только «Сброс»
+    if (scenarioId === 'reset') this.host.clearClosures();
 
     switch (scenarioId) {
       case 'phoneDemo':
@@ -449,6 +460,7 @@ export class ScenarioDirector {
         break;
       case 'faultSpecialVehicle': {
         const stand = this.host.standById.get(pick('E', 2, 3)) || this.host.activeStands[0];
+        if (!stand) break;
         const task = buildCallTask({
           id: `TASK-${Date.now().toString().slice(-4)}`,
           stand,

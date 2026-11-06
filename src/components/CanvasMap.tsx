@@ -38,6 +38,8 @@ interface CanvasMapProps {
   closurePreview?: { x: number; y: number }[];
   /** Панель закрытий поверх карты */
   overlay?: React.ReactNode;
+  /** Кнопки рядом с «Весь перрон · Север · Юг» (ограничения) */
+  viewTools?: React.ReactNode;
   airfieldMode?: AirfieldMode;
   theme: ThemeMode;
   weatherMode?: WeatherMode;
@@ -128,6 +130,7 @@ export const CanvasMap: React.FC<CanvasMapProps> = (props) => {
             </>
           )}
         </div>
+        {props.viewTools}
         <span className="text-[12px] hidden lg:inline" style={{ color: 'var(--text-3)' }}>
           Клик по стоянке — новый вызов · правая кнопка — ограничения и вызов вне стоянки · перетащите свободного — переместить
         </span>
