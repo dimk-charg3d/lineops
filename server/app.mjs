@@ -731,7 +731,9 @@ export function createApp({
         if (rateLimited(ctx.ip)) throw new HttpError(429, 'too_many_attempts');
         const body = await readJson(ctx.req);
         const r = verifyToken(body?.refreshToken, tokenSecret, now());
-        if (!r || r.typ !== 'refresh' || isRevoked(r) || !r.room) throw new HttpError(401, 'unauthorized');
+        // Без sid — токен выдан до того, как выход стал гасить сессию целиком: его нельзя отозвать
+        // выходом, поэтому не продлеваем (один раз войти заново)
+        if (!r || r.typ !== 'refresh' || !r.sid || isRevoked(r) || !r.room) throw new HttpError(401, 'unauthorized');
         let room = rooms.get(r.room);
         if (!room && isDeskRole(r.role)) {
           const src = store.getRoom(r.room);
