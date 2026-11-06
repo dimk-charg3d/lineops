@@ -54,6 +54,7 @@ curl -s "localhost:8787/api/v1/calls?externalRef=ЗАЯВКА-0001" -H "Authoriz
 | `crew:write` | ответы инженера: принял, отказался, не может продолжить, AOG после осмотра | приложение или планшет инженера |
 | `workers:write` | приём и снятие со смены, допуски, точки GPS | кадровая система, трекеры |
 | `parts:write` | остатки ЗИП | складская система |
+| `emergency:write` | объявить ЧС и дать отбой | система оповещения аэропорта, служба авиабезопасности |
 | `catalog:write` | каталог неисправностей, загрузка своего | система ТОиР |
 | `shift:write` | регламент, автопарки, погода | начальник смены, метеослужба |
 | `audit:read` | журнал идущей смены и архив закрытых | отчётность, разбор смен |
@@ -88,6 +89,9 @@ AOG без `override` объявить нельзя: по словам эксп�
 | ЦУП | `POST /api/v1/stands/off-stand` | борт вне стоянки: точка по координатам, её `id` передаётся в вызов |
 | Система ТОиР | `POST /api/v1/faults/import` | свой каталог до 500 позиций: новые добавляются, известные по `id` обновляются |
 | Начальник смены | `GET`, `PATCH /api/v1/regulation`, `/api/v1/vehicle-parks` | регламент и парк техники |
+| Система оповещения | `POST /api/v1/emergency` | ЧС: `kind` (`AIR` — воздушная опасность, `FIRE`, `BOMB`, `STORM`), `zone` (`ALL`, `NORTH`, `SOUTH` или круг `{lat, lon, radiusM}`), `reason`. Все из зоны получают тревогу с маршрутом до укрытия, вызовы в зоне на паузе без штрафа по нормативу |
+| Система оповещения | `POST /api/v1/emergency/clear` | отбой: вызовы снова в подборе, AOG первыми; ответ — итоги переклички |
+| Панели, оповещение | `GET /api/v1/emergency` | действующая ЧС с перекличкой поимённо (`EN_ROUTE`, `SHELTERED`, время отметки) и завершённые за смену |
 | Отчётность | `GET /api/v1/shift/report`, `/api/v1/shift/journal`, `/api/v1/shifts`, `/api/v1/shifts/{code}` | итоги, журнал, архив; вызовы архива в том же виде, что в идущей смене |
 
 ## Ответы инженера с внешнего устройства
@@ -103,7 +107,7 @@ AOG без `override` объявить нельзя: по словам эксп�
 - **Длинный опрос:** `GET /api/v1/events?cursor=<nextCursor>&wait=25`. Подходит, если сеть не пропускает входящие запросы. Хранятся последние 2000 событий, в памяти сервера. `resync: true` значит, что часть событий потеряна: сверьтесь по `GET /api/v1/calls`.
 - **Вебхуки:** `POST /api/v1/webhooks`. Доставка «хотя бы один раз»: при сбое ещё две попытки (через 1 и 5 с), повтор отбрасывается по `X-LineOps-Event-Id`. После 20 отказов подряд вебхук выключается.
 
-События: `call.created`, `call.assigned`, `call.crew_accepted`, `call.crew_declined`, `call.crew_arrived`, `call.work_started`, `call.completed`, `call.cancelled`, `call.priority_changed`, `sla.risk`, `sla.breached`, `part.planned`, `part.delivered`, `request.created`, `request.accepted`, `request.rejected`, `anomaly.raised`, `anomaly.resolved`. В событиях вызова есть `externalRef`.
+События: `call.created`, `call.assigned`, `call.crew_accepted`, `call.crew_declined`, `call.crew_arrived`, `call.work_started`, `call.completed`, `call.cancelled`, `call.priority_changed`, `sla.risk`, `sla.breached`, `part.planned`, `part.delivered`, `request.created`, `request.accepted`, `request.rejected`, `anomaly.raised`, `anomaly.resolved`, `emergency.declared`, `emergency.all_sheltered`, `emergency.cleared`. В событиях вызова есть `externalRef`.
 
 События считаются сравнением состояний смены на такте (100 мс): если за такт состояние менялось дважды, в ленте будет итог.
 

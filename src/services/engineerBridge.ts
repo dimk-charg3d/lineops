@@ -17,7 +17,8 @@
  * ============================================================================
  */
 
-import { CrewNotification, OtoTask, TaskPriority, Worker } from '../types';
+import { CrewNotification, Emergency, EmergencyKind, EmergencyRollState, OtoTask, TaskPriority, Worker } from '../types';
+import { zoneLabel } from './emergency';
 
 export const BRIDGE_CHANNEL = 'lineops-bridge';
 /** Снимок старше этого возраста считается потерянной связью */
@@ -50,6 +51,43 @@ export interface BridgeSnapshot {
   tasks: BridgeTask[];
   /** Какой аэродром у смены: от него зависит карта под маршрутом */
   airfield?: { mode: 'SVO' | 'CUSTOM'; key: string };
+  /** ЧС: у каждого из переклички своя запись (сервер присылает только свою) */
+  emergencies?: EngineerEmergency[];
+}
+
+/** ЧС на телефоне инженера: что случилось, где, куда укрываться, отметился ли он */
+export interface EngineerEmergency {
+  workerId: string;
+  id: string;
+  kind: EmergencyKind;
+  label: string;
+  reason?: string;
+  declaredSimSec: number;
+  /** Где действует: «весь аэродром», «северный комплекс», «радиус 300 м» */
+  zoneText: string;
+  /** В зоне: идёт в укрытие (сирена и маршрут). Вне зоны — только предупреждение не входить */
+  affected: boolean;
+  shelterLabel: string;
+  state: EmergencyRollState;
+  acked: boolean;
+}
+
+/**
+ * Записи ЧС для телефонов: каждому на смене. workerId — только его (сервер), без — всем
+ * (мост в соседнюю вкладку). Кто вне зоны, получает предупреждение без укрытия.
+ */
+export function engineerEmergencies(e: Emergency | null | undefined, workers: Pick<Worker, 'id' | 'offShift'>[], workerId?: string): EngineerEmergency[] {
+  if (!e) return [];
+  const base = { id: e.id, kind: e.kind, label: e.label, ...(e.reason ? { reason: e.reason } : {}), declaredSimSec: e.declaredSimSec, zoneText: zoneLabel(e.zone) };
+  const roll = new Map(e.roll.map(r => [r.workerId, r]));
+  return workers
+    .filter(w => (workerId === undefined || w.id === workerId) && (roll.has(w.id) || !w.offShift))
+    .map(w => {
+      const r = roll.get(w.id);
+      return r
+        ? { workerId: w.id, ...base, affected: true, shelterLabel: r.shelterLabel, state: r.state, acked: r.ackSimSec != null }
+        : { workerId: w.id, ...base, affected: false, shelterLabel: '', state: 'EN_ROUTE' as const, acked: true };
+    });
 }
 
 export type EngineerMessage =
@@ -59,7 +97,9 @@ export type EngineerMessage =
   | { t: 'respond'; notificationId: string; accept: boolean }
   | { t: 'withdraw'; notificationId: string; reason?: string }
   /** Объявить или снять AOG по своему вызову */
-  | { t: 'priority'; workerId: string; taskId: string; priority: TaskPriority };
+  | { t: 'priority'; workerId: string; taskId: string; priority: TaskPriority }
+  /** ЧС: сигнал получил; sheltered — в укрытии */
+  | { t: 'emergency'; workerId: string; sheltered: boolean };
 
 export type BridgeMessage = BridgeSnapshot | EngineerMessage;
 
@@ -71,10 +111,12 @@ export function buildSnapshot(
   simClockSec: number,
   nowMs: number,
   airfieldMode?: 'SVO' | 'CUSTOM',
-  shiftStartHour?: number
+  shiftStartHour?: number,
+  emergency?: Emergency | null
 ): BridgeSnapshot {
   return {
     t: 'snapshot',
+    ...(emergency ? { emergencies: engineerEmergencies(emergency, workers) } : {}),
     sentAtMs: nowMs,
     simClockSec,
     ...(shiftStartHour != null ? { shiftStartHour } : {}),
@@ -82,7 +124,9 @@ export function buildSnapshot(
     workers: workers.map(w => ({
       id: w.id, name: w.name, categoryCode: w.categoryCode, status: w.status, x: w.x, y: w.y,
       baseId: w.baseId, vehicle: w.vehicle, dispatchedCount: w.dispatchedCount, ratings: w.ratings,
-      ...(w.fullName ? { fullName: w.fullName } : {}), ...(w.position ? { position: w.position } : {})
+      ...(w.fullName ? { fullName: w.fullName } : {}), ...(w.position ? { position: w.position } : {}),
+      // ЧС: маршрут до укрытия нужен телефону сотрудника из зоны
+      ...(emergency?.roll.some(r => r.workerId === w.id) && w.pathWaypoints ? { pathWaypoints: w.pathWaypoints, currentSegmentIndex: w.currentSegmentIndex } : {})
     })),
     notifications,
     tasks: tasks
@@ -125,6 +169,8 @@ export function parseBridgeMessage(data: unknown): BridgeMessage | null {
       return typeof m.workerId === 'string' && typeof m.taskId === 'string' && (m.priority === 'AOG' || m.priority === 'URGENT' || m.priority === 'ROUTINE')
         ? { t: 'priority', workerId: m.workerId, taskId: m.taskId, priority: m.priority }
         : null;
+    case 'emergency':
+      return typeof m.workerId === 'string' && typeof m.sheltered === 'boolean' ? { t: 'emergency', workerId: m.workerId, sheltered: m.sheltered } : null;
     default:
       return null;
   }

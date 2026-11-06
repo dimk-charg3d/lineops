@@ -206,6 +206,7 @@ export class LineOpsBot {
 
   #detach(chat) {
     this.#stopAlarm(chat);
+    this.#stopEmergencyAlarm(chat);
     if (chat.leadTimer) clearTimeout(chat.leadTimer);
     chat.leadTimer = null;
     this.#host(chat)?.removeClient(chat.client);
@@ -658,6 +659,9 @@ export class LineOpsBot {
     }
     const mine = v.notifications;
 
+    // ЧС — раньше вызовов: тревога и маршрут до укрытия
+    await this.#syncEmergency(chat, v, me);
+
     // Новые вызовы
     for (const n of mine) {
       if (chat.seen.has(n.id)) continue;
@@ -732,6 +736,82 @@ export class LineOpsBot {
     const msg = await this.#sendRoutePhoto(chatId, n, this.#caption(n, me, task, v.simClockSec), markup);
     chat.card = { notifId: n.id, taskId: n.taskId, messageId: msg?.message_id, stage: n.status === 'SENT' ? 'SENT' : 'GO', editedAt: this.now() };
     if (n.priority === 'AOG' && n.status === 'SENT') this.#startAlarm(chat, n);
+  }
+
+  /**
+   * ЧС: каждому на смене. В зоне — тревога с картинкой маршрута до укрытия и повторами, пока нет
+   * ответа (как у AOG); вне зоны — предупреждение не входить. Отбой — отдельным сообщением.
+   */
+  async #syncEmergency(chat, v, me) {
+    const e = v.emergencies?.[0];
+    const { chatId } = chat;
+    if (!e) {
+      if (chat.emergency) {
+        this.#stopEmergencyAlarm(chat);
+        await this.#send(chatId, `✅ <b>Отбой ЧС</b> «${esc(chat.emergency.label)}». Вызовы снова в работе: следующий придёт сюда.`);
+        chat.emergency = null;
+      }
+      return;
+    }
+    if (chat.emergency?.id !== e.id) {
+      chat.emergency = { id: e.id, label: e.label };
+      if (!e.affected) {
+        await this.#send(chatId, `⚠️ <b>ЧС: ${esc(e.label)}</b>${e.reason ? ` · ${esc(e.reason)}` : ''}
+Зона: <b>${esc(e.zoneText)}</b>. Вы вне зоны — не входите в неё. Вызовы вне зоны идут как обычно.`);
+        return;
+      }
+      await this.#sticker(chatId, 'aog');
+      const caption = this.#emergencyText(e);
+      const markup = this.#emergencyKeyboard(e);
+      const png = await this.#shelterPng(chatId, e, me);
+      if (png) await this.api.call('sendPhoto', { chat_id: chatId, caption, parse_mode: 'HTML', reply_markup: markup }, { photo: { data: png, filename: 'shelter.png', type: 'image/png' } });
+      else await this.#send(chatId, caption, { reply_markup: markup });
+      if (e.state !== 'SHELTERED' && !e.acked) this.#startEmergencyAlarm(chat);
+      return;
+    }
+    if (e.acked || e.state === 'SHELTERED') this.#stopEmergencyAlarm(chat);
+  }
+
+  #emergencyText(e) {
+    return `🚨🚨 <b>ЧС: ${esc(e.label)}</b>${e.reason ? ` · ${esc(e.reason)}` : ''}
+` +
+      `Зона: ${esc(e.zoneText)}. Работы прекратить, немедленно в укрытие <b>${esc(e.shelterLabel)}</b>.
+` +
+      `Вызовы на паузе до отбоя. Отметьтесь 👇`;
+  }
+
+  #emergencyKeyboard(e) {
+    return { inline_keyboard: [[{ text: '✅ Принял, иду в укрытие', callback_data: `ea:${e.id}` }], [{ text: '🛡 Я в укрытии', callback_data: `es:${e.id}` }]] };
+  }
+
+  async #shelterPng(chatId, e, me) {
+    const host = this.#host(this.chats.get(chatId) ?? {});
+    const path = me?.pathWaypoints;
+    if (!this.renderPng || !host || !path || path.length < 2) return null;
+    const state = host.engine.getState();
+    const scene = state.airfieldMode === 'CUSTOM'
+      ? this.lib.buildCustomScene(state.customElements || [], state.customConnections || [])
+      : this.lib.buildSvoScene();
+    const svg = this.lib.renderRouteSvg({
+      scene, waypoints: path, title: `Укрытие ${e.shelterLabel}`, subtitle: `ЧС: ${e.label}`,
+      chips: ['в укрытие', e.zoneText], footer: 'Оставайтесь в укрытии до отбоя', aog: true, badge: 'ЧС'
+    });
+    try { return await this.renderPng(svg); } catch (err) { this.log('картинка укрытия:', err.message); return null; }
+  }
+
+  #startEmergencyAlarm(chat) {
+    this.#stopEmergencyAlarm(chat);
+    let count = 0;
+    chat.emergencyAlarm = setInterval(() => {
+      const cur = chat.view?.emergencies?.[0];
+      if (!cur || cur.acked || cur.state === 'SHELTERED' || ++count > ALARM_MAX) { this.#stopEmergencyAlarm(chat); return; }
+      this.#enqueue(chat.chatId, () => this.#send(chat.chatId, this.#emergencyText(cur), { reply_markup: this.#emergencyKeyboard(cur) }));
+    }, ALARM_REPEAT_MS);
+  }
+
+  #stopEmergencyAlarm(chat) {
+    if (chat.emergencyAlarm) clearInterval(chat.emergencyAlarm);
+    chat.emergencyAlarm = null;
   }
 
   #replyKeyboard(n) {
@@ -809,6 +889,15 @@ export class LineOpsBot {
   async #workerCallback(chat, cq, data, answer) {
     const [op, id, extra] = data.split(':');
     const who = this.#who(chat);
+    if (op === 'ea' || op === 'es') {
+      const err = this.#host(chat).execute(who, { type: 'EMERGENCY_ACK', sheltered: op === 'es' });
+      if (err) return answer(err === 'no_emergency' ? 'ЧС уже снята' : 'Не получилось отметиться', true);
+      this.#stopEmergencyAlarm(chat);
+      if (op === 'es' && cq.message?.message_id) {
+        await this.api.call('editMessageReplyMarkup', { chat_id: chat.chatId, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+      }
+      return answer(op === 'es' ? '🛡 Отмечено: вы в укрытии' : '✅ Принято. Идите в укрытие и отметьтесь там');
+    }
     if (op === 'a' || op === 'd') {
       const err = this.#host(chat).execute(who, { type: 'RESPOND', notificationId: id, accept: op === 'a' });
       if (err) return answer(err === 'not_pending' ? 'На этот вызов уже есть ответ' : 'Не получилось — вызов снят или передан', true);

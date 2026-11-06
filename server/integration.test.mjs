@@ -372,6 +372,49 @@ describe('интеграционный API /api/v1', () => {
     expect(parts.items.find(p => p.name === name).stores.find(x => x.id === 'AK_1').qty).toBe(2);
   });
 
+  it('ЧС: система оповещения объявляет и снимает, перекличка поимённо, события в ленте', async () => {
+    await start();
+    const reader = await issue(['read']);
+    const key = await issue(['emergency:write'], 'Оповещение');
+    finishAll();
+    await req('GET', '/api/v1/events', { token: key });
+    expect((await req('GET', '/api/v1/emergency', { token: key })).json).toEqual({ active: null, history: [] });
+    expect((await req('POST', '/api/v1/emergency', { token: reader, body: { kind: 'AIR' } })).status).toBe(403);
+    expect((await req('POST', '/api/v1/emergency', { token: key, body: { kind: 'METEOR' } })).json.error).toBe('bad_emergency');
+    expect((await req('POST', '/api/v1/emergency', { token: key, body: { kind: 'FIRE', zone: { x: 50, y: 50, radiusM: 10 } } })).json.error).toBe('bad_emergency');
+    expect((await req('POST', '/api/v1/emergency/clear', { token: key })).status).toBe(409);
+
+    // Пожар по координатам: круг вокруг точки, в перекличке только те, кто был в нём
+    const fire = await req('POST', '/api/v1/emergency', { token: key, body: { kind: 'FIRE', zone: { lat: 55.9726, lon: 37.4146, radiusM: 3000 }, reason: 'Разлив у стоянки' } });
+    expect(fire.status).toBe(201);
+    expect(fire.json).toMatchObject({ kind: 'FIRE', label: 'Пожар или разлив топлива', reason: 'Разлив у стоянки', zone: { kind: 'CIRCLE', radiusM: 3000 } });
+    expect(fire.json.roll.total).toBe(fire.json.people.length);
+    expect(Date.parse(fire.json.declaredAt)).toBeGreaterThan(0);
+    expect((await req('POST', '/api/v1/emergency', { token: key, body: { kind: 'AIR' } })).status).toBe(409);
+    const cmds = await hub().store.listCommands({ limit: 5 });
+    expect(cmds.some(c => c.type === 'DECLARE_EMERGENCY' && c.actor === 'api:Оповещение')).toBe(true);
+
+    const cleared = await req('POST', '/api/v1/emergency/clear', { token: key, headers: { 'idempotency-key': 'clear-0001' } });
+    expect(cleared.status).toBe(200);
+    expect(cleared.json.clearedAt).toBeTruthy();
+    // Повтор после обрыва связи — тот же ответ, а не ошибка
+    const again = await req('POST', '/api/v1/emergency/clear', { token: key, headers: { 'idempotency-key': 'clear-0001' } });
+    expect(again.json.id).toBe(cleared.json.id);
+    hub().tick();
+    const state = (await req('GET', '/api/v1/emergency', { token: reader })).json;
+    expect(state.active).toBeNull();
+    expect(state.history).toHaveLength(1);
+
+    // Весь аэродром: и снова отбой; события ЧС — в ленте
+    expect((await req('POST', '/api/v1/emergency', { token: key, body: { kind: 'AIR', zone: 'ALL', reason: 'Режим «Ковёр»' } })).status).toBe(201);
+    hub().tick();
+    await req('POST', '/api/v1/emergency/clear', { token: key });
+    hub().tick();
+    const types = (await req('GET', '/api/v1/events', { token: key })).json.items.map(e => e.type);
+    expect(types.filter(t => t === 'emergency.declared')).toHaveLength(2);
+    expect(types.filter(t => t === 'emergency.cleared')).toHaveLength(2);
+  });
+
   it('лента: курсор, длинный опрос, потеря событий; смена с пульта тоже видна', async () => {
     await start();
     const key = await issue(['calls:write']);

@@ -22,7 +22,9 @@
 
 import { useRef, useEffect, useState, useCallback, useMemo } from 'react';
 import type { Courier } from '../services/partsLogistics';
-import { Closure, Worker, OtoTask, HoverTooltipData, ThemeMode, WeatherMode, DayPart, AirportElement, AirportConnection, AirfieldMode, Stand } from '../types/index';
+import { Closure, EmergencyZone, Worker, OtoTask, HoverTooltipData, ThemeMode, WeatherMode, DayPart, AirportElement, AirportConnection, AirfieldMode, Stand } from '../types/index';
+import { SVO_RUNWAY_MID_Y } from '../constants/index';
+import { drawEmergencyZone, drawShelters, ShelterMark } from '../canvas/layers/emergency';
 import { STATUS_COLORS } from '../constants/mapPalette';
 import { canMoveWorker } from '../utils/workerStatus';
 import type { StandCoverageResult } from '../services/coverage';
@@ -67,6 +69,10 @@ interface UseCanvasEngineProps {
   closures?: Closure[];
   /** Что собираются закрыть: подсветка, пока открыто окно с причиной */
   closurePreview?: { x: number; y: number }[];
+  /** ЧС: действующая или выбираемая зона и укрытия с перекличкой */
+  emergencyZone?: EmergencyZone | null;
+  emergencyPreview?: boolean;
+  emergencyShelters?: ShelterMark[];
   airfieldMode?: AirfieldMode;
   theme: ThemeMode;
   weatherMode?: WeatherMode;
@@ -129,6 +135,9 @@ export function useCanvasEngine({
   customDecor,
   closures,
   closurePreview,
+  emergencyZone,
+  emergencyPreview = false,
+  emergencyShelters,
   airfieldMode = 'SVO',
   theme,
   weatherMode = 'CLEAR',
@@ -393,6 +402,8 @@ export function useCanvasEngine({
     }
     drawClosedStands(f, closedStandIds);
     if (closurePreview) drawClosurePreview(f, closurePreview);
+    if (emergencyZone) drawEmergencyZone(f, emergencyZone, SVO_RUNWAY_MID_Y, emergencyPreview);
+    if (emergencyShelters?.length) drawShelters(f, emergencyShelters);
     // Борты вне стоянки: пустые мигающие места поверх разметки
     drawPhantoms(f, phantomsRef.current.map(p => phantomScene(p, pctToLogical)), { tasks, selectedStandId, impact: traffic?.obstacleImpact() ?? null, rubPerMin: getRegulation().downtimeRubPerMin });
 
@@ -426,7 +437,7 @@ export function useCanvasEngine({
     ctx.restore(); // dpr
 
     drawWeather(ctx, weatherMode, dayPart, now);
-  }, [closedStandIds, closurePreview, panOffset, zoomScale, workersRef, tasksRef, couriersRef, selectedStandId, hoveredNodeId, isDragging, pctToLogical, theme, weatherMode, dayPart, trackedWorkerId, scene, roadPaths, standPts, baseCenters, isCustomMode, showCoverageLayer, standCoverages, showAircraft, showHeatLayer]);
+  }, [closedStandIds, closurePreview, emergencyZone, emergencyPreview, emergencyShelters, panOffset, zoomScale, workersRef, tasksRef, couriersRef, selectedStandId, hoveredNodeId, isDragging, pctToLogical, theme, weatherMode, dayPart, trackedWorkerId, scene, roadPaths, standPts, baseCenters, isCustomMode, showCoverageLayer, standCoverages, showAircraft, showHeatLayer]);
 
   // Колесо: обработчик не пассивный, иначе нельзя отменить прокрутку страницы
   useEffect(() => {

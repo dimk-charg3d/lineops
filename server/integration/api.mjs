@@ -25,10 +25,10 @@ import { isPrivateAddress, sign, WebhookSender, WEBHOOK_EVENTS } from './webhook
 
 export { EventFeed, isPrivateAddress, sign, WEBHOOK_EVENTS };
 
-export const SCOPES = ['read', 'calls:write', 'crew:write', 'requests:write', 'workers:write', 'parts:write', 'catalog:write', 'shift:write', 'audit:read', 'webhooks', 'override'];
+export const SCOPES = ['read', 'calls:write', 'emergency:write', 'crew:write', 'requests:write', 'workers:write', 'parts:write', 'catalog:write', 'shift:write', 'audit:read', 'webhooks', 'override'];
 export const CALL_STATES = ['NEW', 'AWAITING_ACCEPT', 'EN_ROUTE', 'ON_SITE', 'WAITING_PART', 'IN_WORK', 'COMPLETED', 'CANCELLED'];
 /** По токену диспетчера доступно то же, что на его пульте; остальное — начальнику смены */
-const DISPATCHER_SCOPES = new Set(['read', 'calls:write', 'requests:write', 'workers:write', 'parts:write', 'audit:read']);
+const DISPATCHER_SCOPES = new Set(['read', 'calls:write', 'emergency:write', 'requests:write', 'workers:write', 'parts:write', 'audit:read']);
 const MAX_KEYS = 20;
 const MAX_HOOKS = 10;
 const IDEM_KEEP = 2000;
@@ -37,8 +37,29 @@ const LARGE_BODY = 256 * 1024;
 const MAX_WAIT_SEC = 30;
 /** Сообщение экипажа может быть старше запроса к API, но не на сутки */
 const MAX_REPORT_AGE_MS = 24 * 3600_000;
-const COMMAND_STATUS = { unknown_task: 404, unknown_request: 404, unknown_worker: 404, forbidden: 403, shift_lead_only: 403, not_in_work: 409, not_pending: 409, not_accepted: 409, not_yours: 409, bad_priority: 409 };
+const COMMAND_STATUS = { emergency_active: 409, no_emergency: 409, unknown_task: 404, unknown_request: 404, unknown_worker: 404, forbidden: 403, shift_lead_only: 403, not_in_work: 409, not_pending: 409, not_accepted: 409, not_yours: 409, bad_priority: 409 };
 const WEATHER_MODES = ['CLEAR', 'RAIN', 'BLIZZARD', 'ICE', 'FOG'];
+const EMERGENCY_KINDS = ['AIR', 'FIRE', 'BOMB', 'STORM'];
+
+/** ЧС наружу: что, где, перекличка поимённо; модельные секунды — в настоящее время */
+const emergencyView = (e, clock) => {
+  if (!e) return null;
+  const sheltered = e.roll.filter(r => r.state === 'SHELTERED').length;
+  const zone = e.zone.kind === 'CIRCLE' ? { kind: 'CIRCLE', x: e.zone.x, y: e.zone.y, radiusM: e.zone.radiusM } : { kind: e.zone.kind };
+  return {
+    id: e.id, kind: e.kind, label: e.label, zone, ...(e.reason ? { reason: e.reason } : {}),
+    declaredAt: clock.iso(e.declaredSimSec),
+    ...(e.allShelteredSimSec != null ? { allShelteredAt: clock.iso(e.allShelteredSimSec), allShelteredMin: round1((e.allShelteredSimSec - e.declaredSimSec) / 60) } : {}),
+    ...(e.clearedSimSec != null ? { clearedAt: clock.iso(e.clearedSimSec), durationMin: round1((e.clearedSimSec - e.declaredSimSec) / 60) } : {}),
+    heldCalls: e.heldTasks ?? 0,
+    roll: { total: e.roll.length, sheltered, enRoute: e.roll.length - sheltered },
+    people: e.roll.map(r => ({
+      workerId: r.workerId, name: r.workerName, shelter: r.shelterLabel, state: r.state, phone: r.phone,
+      ...(r.ackSimSec != null ? { ackAt: clock.iso(r.ackSimSec) } : {}),
+      ...(r.shelteredSimSec != null ? { shelteredAt: clock.iso(r.shelteredSimSec) } : {})
+    }))
+  };
+};
 const ANOMALY_KINDS = ['QUEUE_LONG', 'NO_REPLY', 'ROUTE_STALLED', 'NO_QUALIFIED', 'NO_FREE_QUALIFIED', 'NO_VEHICLE', 'GPS_LOST'];
 
 const round1 = v => (v == null ? null : Math.round(v * 10) / 10);
@@ -561,6 +582,43 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
       exec(room, w, { type: 'SET_WEATHER', mode: body?.mode, ...(source ? { source } : {}) });
       return { mode: body.mode, ...(source ? { source } : {}) };
     }),
+
+    // ЧС: состояние, объявление и отбой. Объявить может внешняя система оповещения (сигнал от РП, «Ковёр»)
+    R('GET', '/api/v1/emergency', 'read', (_, w) => {
+      const s = roomOf(w).host.engine.getState();
+      const clock = clockOf(s, now());
+      return { active: emergencyView(s.emergency, clock), history: (s.emergencyLog ?? []).map(e => emergencyView(e, clock)) };
+    }),
+
+    R('POST', '/api/v1/emergency', 'emergency:write', idempotent(async (ctx, w) => {
+      const room = roomOf(w);
+      const body = await json(ctx);
+      if (!EMERGENCY_KINDS.includes(body?.kind)) throw new HttpError(400, 'bad_emergency', 'kind: AIR, FIRE, BOMB или STORM');
+      const z = body?.zone ?? 'ALL';
+      let zone;
+      if (z === 'ALL' || z === 'NORTH' || z === 'SOUTH') zone = { kind: z };
+      else if (z && typeof z === 'object') {
+        const radiusM = Number(z.radiusM);
+        let pt = null;
+        if (Number.isFinite(z.lat) && Number.isFinite(z.lon)) {
+          pt = room.host.engine.geoToMap(z.lat, z.lon);
+          if (!pt) throw new HttpError(400, 'no_georeference');
+        } else if (Number.isFinite(z.x) && Number.isFinite(z.y)) pt = { x: z.x, y: z.y };
+        if (!pt) throw new HttpError(400, 'bad_emergency', 'zone: ALL, NORTH, SOUTH или {lat, lon, radiusM} / {x, y, radiusM}');
+        zone = { kind: 'CIRCLE', x: pt.x, y: pt.y, radiusM };
+      } else throw new HttpError(400, 'bad_emergency');
+      const reason = cleanText(body?.reason, 200);
+      exec(room, w, { type: 'DECLARE_EMERGENCY', kind: body.kind, zone, ...(reason ? { reason } : {}) });
+      const s = room.host.engine.getState();
+      return { status: 201, body: emergencyView(s.emergency, clockOf(s, now())) };
+    })),
+
+    R('POST', '/api/v1/emergency/clear', 'emergency:write', idempotent(async (ctx, w) => {
+      const room = roomOf(w);
+      exec(room, w, { type: 'CLEAR_EMERGENCY' });
+      const s = room.host.engine.getState();
+      return emergencyView(s.emergencyLog?.at(-1), clockOf(s, now()));
+    })),
 
     R('GET', '/api/v1/shift/journal', 'audit:read', async (ctx, w) => journalOf(ctx, roomOf(w).code)),
 

@@ -18,7 +18,8 @@
  */
 
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { CrewNotification, OtoTask, TaskPriority, Worker } from '../types';
+import { CrewNotification, Emergency, OtoTask, TaskPriority, Worker } from '../types';
+import { engineerEmergencies } from '../services/engineerBridge';
 import { EngineerFeed, selectEngineerView } from './EngineerFeed';
 import { formatSimClock } from '../utils/time';
 import { X, GripHorizontal } from 'lucide-react';
@@ -51,6 +52,9 @@ interface EngineerPhoneProps {
   onSetPriority?: (taskId: string, priority: TaskPriority, workerId: string) => void;
   /** Карта аэродрома под маршрутом навигатора */
   scene?: MapScene | null;
+  /** ЧС: перекличка смены и отметка от имени сотрудника */
+  emergency?: Emergency | null;
+  onEmergencyAck?: (workerId: string, sheltered: boolean) => void;
   onClose: () => void;
   /** Слева открыта панель готовности: телефон сдвигается правее неё */
   offsetForPanel?: boolean;
@@ -69,9 +73,12 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
   onWithdraw,
   onSetPriority,
   scene,
+  emergency,
+  onEmergencyAck,
   onClose,
   offsetForPanel
 }) => {
+  const myEmergency = useMemo(() => (workerId ? engineerEmergencies(emergency, workers, workerId)[0] : undefined), [emergency, workers, workerId]);
   const { worker, current, history, task } = useMemo(
     () => selectEngineerView(workerId, workers, notifications, tasks),
     [workerId, workers, notifications, tasks]
@@ -168,7 +175,7 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
           </button>
         </div>
 
-        <EngineerFeed worker={worker} current={current} history={history} task={task} simClockSec={simClockSec} onRespond={onRespond} onWithdraw={onWithdraw} scene={scene} onSetPriority={onSetPriority && manualAck ? (taskId, priority) => onSetPriority(taskId, priority, worker.id) : undefined} />
+        <EngineerFeed worker={worker} current={current} history={history} task={task} simClockSec={simClockSec} onRespond={onRespond} onWithdraw={onWithdraw} scene={scene} emergency={myEmergency} onEmergencyAck={onEmergencyAck && workerId ? sheltered => onEmergencyAck(workerId, sheltered) : undefined} onSetPriority={onSetPriority && manualAck ? (taskId, priority) => onSetPriority(taskId, priority, worker.id) : undefined} />
       </div>
     </div>
   );

@@ -71,7 +71,8 @@ import { WEATHER_PROFILES } from '../core/weather';
 import { DAY_PART_PROFILES, DEFAULT_SHIFT_START_HOUR, adjustSpeed, dayPartAt, shiftStartFor, timeOfDay } from '../core/dayPart';
 import { diffCrewNotifications, applyAutoAck } from '../services/crewNotifications';
 import { activePartsStores, setActivePartsStores, storesOfLayout, courierPhase, Courier, DEFAULT_COURIERS, emptyPartsStock, PartsStock, planPartLogistics, SVO_PARTS_STORES, spawnCouriers, stockQty } from '../services/partsLogistics';
-import type { CascadeProposal, Closure, VehicleKind } from '../types';
+import type { CascadeProposal, Closure, Emergency, EmergencyKind, EmergencyRollEntry, EmergencyZone, VehicleKind } from '../types';
+import { EMERGENCY_PRESETS, inEmergencyZone, pathMeters, metersBetween, rollSummary, sheltersFor, zoneLabel } from '../services/emergency';
 
 import { NO_REPLY_TIMEOUT_SEC, AOG_REPLY_TIMEOUT_SEC, replyTimeoutSec } from '../core/replyTimeouts';
 import {
@@ -156,6 +157,10 @@ export class ShiftEngine {
   private weatherMode: WeatherMode = 'CLEAR';
   private closures: Closure[] = [];
   private closureSeq = 0;
+  /** Действующая ЧС и завершённые за смену */
+  private emergency: Emergency | null = null;
+  private emergencyLog: Emergency[] = [];
+  private emergencySeq = 0;
   /** Соединения своей схемы, которые перекрыты закрытием, а не галочкой в конструкторе */
   private closureConnectionIds = new Set<string>();
   private dayPart: DayPart = 'DAY';
@@ -269,6 +274,8 @@ export class ShiftEngine {
       isPaused: this.isPaused,
       weatherMode: this.weatherMode,
       closures: this.closures,
+      emergency: this.emergency,
+      emergencyLog: this.emergencyLog,
       dayPart: this.dayPart,
       shiftStartHour: this.shiftStartHour,
       airfieldMode: this.airfieldMode,
@@ -338,6 +345,9 @@ export class ShiftEngine {
       case 'ADD_CLOSURE': return this.addClosure(cmd);
       case 'CLEAR_CLOSURE': return this.clearClosure(cmd.id);
       case 'CLOSE_ON_ROUTE': return this.closeOnRoute(cmd.taskId);
+      case 'DECLARE_EMERGENCY': return this.declareEmergency(cmd.kind, cmd.zone, cmd.reason);
+      case 'CLEAR_EMERGENCY': return this.clearEmergency();
+      case 'EMERGENCY_ACK': return this.emergencyAck(cmd.workerId, cmd.sheltered === true);
       case 'SET_SPEED': this.simSpeed = Math.max(0, Math.min(100, cmd.speed)); return this.touch();
       case 'SET_PAUSED': this.isPaused = cmd.paused; return this.touch();
       case 'SET_MANUAL_ACK': return this.setManualAck(cmd.workerIds);
@@ -597,6 +607,9 @@ export class ShiftEngine {
     e.closures = s.closures ?? [];
     e.closureSeq = e.closures.length;
     e.syncClosures();
+    e.emergency = s.emergency ?? null;
+    e.emergencyLog = s.emergencyLog ?? [];
+    e.emergencySeq = e.emergencyLog.length + (e.emergency ? 1 : 0);
     const legacyNight = (s.weatherMode as string) === 'NIGHT';
     e.weatherMode = legacyNight ? 'CLEAR' : s.weatherMode;
     e.shiftStartHour = legacyNight ? shiftStartFor(23, s.simClockSec) : (s.shiftStartHour ?? DEFAULT_SHIFT_START_HOUR);
@@ -766,7 +779,9 @@ export class ShiftEngine {
 
   /** Сотрудники, доступные ядру назначения (без отказавшихся от вызова) */
   private dispatchableWorkers() {
-    return this.workers.filter(w => !w.offShift && !(w.unavailableUntilSimSec && w.unavailableUntilSimSec > this.simClockSec));
+    // ЧС: кто из зоны, тот в укрытии до отбоя
+    const sheltering = this.emergency ? new Set(this.emergency.roll.map(r => r.workerId)) : null;
+    return this.workers.filter(w => !w.offShift && !(w.unavailableUntilSimSec && w.unavailableUntilSimSec > this.simClockSec) && !sheltering?.has(w.id));
   }
 
   private setManualAck(ids: readonly string[]) {
@@ -821,6 +836,13 @@ export class ShiftEngine {
         ...(c.untilSimSec !== undefined ? { untilSimSec: c.untilSimSec - shift } : {})
       }));
     }
+    if (shift > 0 && this.emergencyLog.length > 0) {
+      this.emergencyLog = this.emergencyLog.map(e => ({
+        ...e, declaredSimSec: e.declaredSimSec - shift,
+        ...(e.allShelteredSimSec != null ? { allShelteredSimSec: e.allShelteredSimSec - shift } : {}),
+        ...(e.clearedSimSec != null ? { clearedSimSec: e.clearedSimSec - shift } : {})
+      }));
+    }
     this.simClockSec = 0;
     this.shiftStartHour = this.baseShiftStartHour;
     this.dayPart = dayPartAt(this.shiftStartHour, 0);
@@ -861,7 +883,7 @@ export class ShiftEngine {
     configureCustomAirport(elements, connections);
     const key = airportKeyOf(mode, elements, connections);
     // Закрытия относятся к своему аэропорту; правка схемы того же аэропорта их сохраняет
-    if (key !== this.airportKey) this.closures = [];
+    if (key !== this.airportKey) { this.closures = []; this.emergency = null; }
     this.closureConnectionIds.clear();
     this.activateAirfieldModules(mode);
     this.syncClosures(mode);
@@ -950,6 +972,219 @@ export class ShiftEngine {
     }
     if (w.vehicle === 'APRON_VEHICLE') return svoDriverHomeWaypoints(here, homeId);
     return svoWaypointsFrom(here, homeId, 'WALK');
+  }
+
+
+  // ===========================================================================
+  // Чрезвычайная ситуация: укрытия, перекличка, пауза вызовов, отбой
+  // ===========================================================================
+
+  /** Граница северного и южного комплексов; на своём полигоне север и юг не делятся */
+  private emergencyZoneOf(zone: EmergencyZone): EmergencyZone {
+    return this.isCustomMode && (zone.kind === 'NORTH' || zone.kind === 'SOUTH') ? { kind: 'ALL' } : zone;
+  }
+
+  private inEmergency(p: { x: number; y: number }): boolean {
+    return !!this.emergency && inEmergencyZone(this.emergency.zone, p, SVO_RUNWAY_MID_Y);
+  }
+
+  private standInEmergency(standId: string): boolean {
+    const stand = this.standById.get(standId);
+    return !!stand && this.inEmergency(stand);
+  }
+
+  private emergencyWaitReason(): string {
+    return `ЧС: ${this.emergency?.label ?? 'чрезвычайная ситуация'}. Вызов на паузе до отбоя, норматив не идёт.`;
+  }
+
+  /** Ближайшее по дороге укрытие: путь и само укрытие. Машина из пула — на свой автопарк, он тоже укрытие */
+  private shelterRoute(w: Worker, shelters: Facility[]): { path: { x: number; y: number }[]; shelter: Facility } {
+    if (w.borrowedVehicleFrom) {
+      const path = this.buildReturnWaypoints(w, w.baseId);
+      const park = this.activeFacilities.find(f => f.id === w.borrowedVehicleFrom);
+      const end = path[path.length - 1] ?? w;
+      const shelter = park ?? shelters.reduce((a, f) => (metersBetween(f, end) < metersBetween(a, end) ? f : a));
+      return { path, shelter };
+    }
+    // По прямой — три ближайших, из них самый короткий путь по дорогам
+    const near = [...shelters].sort((a, b) => metersBetween(a, w) - metersBetween(b, w)).slice(0, 3);
+    let best: { path: { x: number; y: number }[]; shelter: Facility; m: number } | null = null;
+    for (const f of near) {
+      const path = this.buildReturnWaypoints({ ...w, borrowedVehicleFrom: undefined }, f.id);
+      if (path.length < 2 && metersBetween(f, w) > 30) continue;
+      const m = path.length >= 2 ? pathMeters(path) : 0;
+      if (!best || m < best.m) best = { path, shelter: f, m };
+    }
+    return best ?? { path: [], shelter: near[0] ?? shelters[0] };
+  }
+
+  /** Вызов в зоне ЧС на паузу: бригада снимается, сделанная часть работ сохраняется */
+  private holdTaskForEmergency(task: OtoTask, why: string) {
+    const crewIds = new Set(task.crew.map(m => m.workerId));
+    const label = this.emergency?.label ?? 'ЧС';
+    this.tasks = this.tasks.map(t => (t.id === task.id
+      ? { ...t, status: 'QUEUED' as const, crew: [], arrivedCount: 0, elapsedTransitSec: 0, reservedWorkerId: undefined, partPlan: undefined, emergencyHold: true, waitingReason: why }
+      : t));
+    this.notifications = this.notifications.map(n => (n.taskId === task.id && crewIds.has(n.workerId) && (n.status === 'SENT' || n.status === 'ACCEPTED')
+      ? { ...n, status: 'CANCELLED' as const, respondedAtSimSec: n.respondedAtSimSec ?? this.simClockSec, closeReason: `ЧС: ${label}` }
+      : n));
+    this.parts.releaseCourierOf(task.id);
+    return crewIds;
+  }
+
+  private declareEmergency(kind: EmergencyKind, zoneIn: EmergencyZone, reason?: string) {
+    if (this.emergency) return;
+    const preset = EMERGENCY_PRESETS[kind];
+    if (!preset) return;
+    const zone = this.emergencyZoneOf(zoneIn);
+    const now = this.simClockSec;
+    this.emergency = { id: `ЧС-${++this.emergencySeq}`, kind, label: preset.label, zone, ...(reason?.trim() ? { reason: reason.trim().slice(0, 200) } : {}), declaredSimSec: now, roll: [] };
+    const why = this.emergencyWaitReason();
+
+    // Вызовы: в зоне или с бригадой в зоне — на паузу
+    const freed = new Set<string>();
+    const byId = new Map(this.workers.map(w => [w.id, w]));
+    let held = 0;
+    for (const t of [...this.tasks]) {
+      if (t.status === 'COMPLETED') continue;
+      if (t.status === 'QUEUED') {
+        if (this.standInEmergency(t.standId)) { this.tasks = this.tasks.map(x => (x.id === t.id ? { ...x, emergencyHold: true, waitingReason: why } : x)); held++; }
+        continue;
+      }
+      const crewInZone = t.crew.some(m => { const w = byId.get(m.workerId); return !!w && this.inEmergency(w); });
+      if (!this.standInEmergency(t.standId) && !crewInZone) continue;
+      this.holdTaskForEmergency(t, why).forEach(id => freed.add(id));
+      held++;
+    }
+
+    // Люди: из зоны — в укрытие; снятые с вызова вне зоны — на базу
+    const shelters = sheltersFor(zone, this.activeFacilities, SVO_RUNWAY_MID_Y);
+    const roll: EmergencyRollEntry[] = [];
+    this.workers = this.workers.map(w => {
+      const wasOnTask = freed.has(w.id);
+      const base = wasOnTask ? { ...w, currentTaskId: undefined, awaitingAck: false, boardingSecRemaining: undefined } : w;
+      if (w.offShift || !this.inEmergency(w)) {
+        if (!wasOnTask) return w;
+        const home = this.buildReturnWaypoints(base, w.dutyStandId || w.baseId);
+        return { ...base, status: home.length >= 2 ? 'RETURNING_TO_BASE' : 'FREE_STATIONARY', pathWaypoints: home.length >= 2 ? home : undefined, pathSpeedPctPerSimSec: undefined, currentSegmentIndex: 0 };
+      }
+      // Занятые работой вне паузы (такого нет: все вызовы в зоне на паузе) и свободные — все в укрытие
+      const { path, shelter } = this.shelterRoute(base, shelters);
+      const phone = this.manualAck.has(w.id) || !!w.externalAck;
+      const arrived = path.length < 2;
+      roll.push({
+        workerId: w.id, workerName: w.name, shelterId: shelter.id, shelterLabel: shelter.code || shelter.name,
+        state: arrived && !phone ? 'SHELTERED' : 'EN_ROUTE', phone, fromX: w.x, fromY: w.y,
+        ...(arrived && !phone ? { shelteredSimSec: now } : {})
+      });
+      return {
+        ...base,
+        status: arrived ? 'FREE_STATIONARY' : 'RETURNING_TO_BASE',
+        homingToBase: undefined,
+        pathWaypoints: arrived ? undefined : path,
+        pathSpeedPctPerSimSec: undefined,
+        currentSegmentIndex: 0
+      };
+    });
+    this.emergency = { ...this.emergency, roll, heldTasks: held };
+    this.toast(`ЧС: ${preset.label} (${zoneLabel(zone)})${reason?.trim() ? `, ${reason.trim()}` : ''}. ${preset.action}. В укрытие: ${roll.length} чел., вызовов на паузе: ${held}.`, 9000);
+    this.updateEmergencyRoll();
+    this.drainQueue();
+    this.touch();
+  }
+
+  /** Перекличка: дошёл до укрытия — в укрытии; у кого телефон — только по его отметке или по GPS */
+  private updateEmergencyRoll() {
+    const e = this.emergency;
+    if (!e) return;
+    const byId = new Map(this.workers.map(w => [w.id, w]));
+    let changed = false;
+    const roll = e.roll.map(r => {
+      if (r.state === 'SHELTERED') return r;
+      const w = byId.get(r.workerId);
+      if (!w) return r;
+      const arrived = w.status !== 'RETURNING_TO_BASE' && !w.pathWaypoints;
+      if (!arrived || (r.phone && !w.gps?.live)) return r;
+      changed = true;
+      return { ...r, state: 'SHELTERED' as const, shelteredSimSec: this.simClockSec };
+    });
+    if (!changed && (e.allShelteredSimSec != null || roll.some(r => r.state !== 'SHELTERED'))) return;
+    const all = roll.length > 0 && roll.every(r => r.state === 'SHELTERED');
+    this.emergency = { ...e, roll, ...(all && e.allShelteredSimSec == null ? { allShelteredSimSec: this.simClockSec } : {}) };
+    if (all && e.allShelteredSimSec == null) {
+      const min = (this.simClockSec - e.declaredSimSec) / 60;
+      this.toast(`Перекличка: все ${roll.length} в укрытии за ${min.toFixed(1)} мин.`, 8000);
+    }
+    this.touch();
+  }
+
+  /** Ответ с телефона: тревогу получил; «Я в укрытии» — отметка в перекличке */
+  private emergencyAck(workerId: string, sheltered: boolean) {
+    const e = this.emergency;
+    const entry = e?.roll.find(r => r.workerId === workerId);
+    if (!e || !entry) return;
+    const now = this.simClockSec;
+    this.emergency = {
+      ...e,
+      roll: e.roll.map(r => (r.workerId !== workerId ? r : {
+        ...r,
+        ackSimSec: r.ackSimSec ?? now,
+        ...(sheltered && r.state !== 'SHELTERED' ? { state: 'SHELTERED' as const, shelteredSimSec: now } : {})
+      }))
+    };
+    if (sheltered) {
+      // Сказал, что в укрытии: без живого GPS он там, где укрытие, а не на середине пути
+      this.workers = this.workers.map(w => {
+        if (w.id !== workerId || w.gps?.live || w.status !== 'RETURNING_TO_BASE') return w;
+        const end = w.pathWaypoints?.[w.pathWaypoints.length - 1] ?? w;
+        return { ...w, x: end.x, y: end.y, status: 'FREE_STATIONARY', pathWaypoints: undefined, currentSegmentIndex: undefined };
+      });
+    }
+    // Отметка последнего — «все в укрытии»
+    const before = this.emergency.allShelteredSimSec;
+    if (this.emergency.roll.every(r => r.state === 'SHELTERED') && before == null) {
+      this.emergency = { ...this.emergency, allShelteredSimSec: now };
+      this.toast(`Перекличка: все ${this.emergency.roll.length} в укрытии за ${((now - e.declaredSimSec) / 60).toFixed(1)} мин.`, 8000);
+    }
+    this.touch();
+  }
+
+  /** Отбой: вызовы с паузы снова в подборе (норматив без времени ЧС), люди из укрытий — на базы */
+  private clearEmergency() {
+    const e = this.emergency;
+    if (!e) return;
+    const now = this.simClockSec;
+    let resumed = 0;
+    this.tasks = this.tasks.map(t => {
+      if (!t.emergencyHold) return t;
+      resumed++;
+      const pause = Math.max(0, now - Math.max(t.createdAtSimSec ?? e.declaredSimSec, e.declaredSimSec));
+      return {
+        ...t,
+        emergencyHold: undefined,
+        waitingReason: undefined,
+        emergencyPauseSec: (t.emergencyPauseSec ?? 0) + pause,
+        ...(t.createdAtSimSec != null ? { createdAtSimSec: t.createdAtSimSec + pause } : {})
+      };
+    });
+    const inRoll = new Set(e.roll.map(r => r.workerId));
+    this.workers = this.workers.map(w => {
+      if (!inRoll.has(w.id) || w.currentTaskId) return w;
+      const home = this.buildReturnWaypoints(w, w.dutyStandId || w.baseId);
+      // Как перетащенный диспетчером: идёт на базу и всё это время свободен для вызова
+      return home.length >= 2
+        ? { ...w, status: 'FREE_PATROLLING', homingToBase: true, pathWaypoints: startFromHere(w.x, w.y, home), pathSpeedPctPerSimSec: undefined, currentSegmentIndex: 0 }
+        : { ...w, status: w.isPatrolPreference ? 'FREE_PATROLLING' : 'FREE_STATIONARY', pathWaypoints: undefined, currentSegmentIndex: undefined };
+    });
+    const sum = rollSummary(e);
+    const done: Emergency = { ...e, clearedSimSec: now, heldTasks: Math.max(e.heldTasks ?? 0, resumed) };
+    this.emergencyLog = [...this.emergencyLog, done].slice(-20);
+    this.emergency = null;
+    const min = ((now - e.declaredSimSec) / 60).toFixed(0);
+    const shelterMin = e.allShelteredSimSec != null ? `, все в укрытии за ${((e.allShelteredSimSec - e.declaredSimSec) / 60).toFixed(1)} мин` : `, в укрытии ${sum.sheltered} из ${sum.total}`;
+    this.toast(`Отбой ЧС «${e.label}» через ${min} мин${shelterMin}. Вызовов снова в подборе: ${resumed}, AOG — первыми.`, 9000);
+    this.drainQueue();
+    this.touch();
   }
 
   // ===========================================================================
@@ -1215,8 +1450,13 @@ export class ShiftEngine {
         return why && t.waitingReason !== why ? { ...t, waitingReason: why } : t;
       });
     }
+    // ЧС: новый вызов в зоне тоже ждёт отбоя
+    if (this.emergency) {
+      const why = this.emergencyWaitReason();
+      this.tasks = this.tasks.map(t => (t.status === 'QUEUED' && !t.emergencyHold && this.standInEmergency(t.standId) ? { ...t, emergencyHold: true, waitingReason: why } : t));
+    }
     const plan = computeDispatchPlan({
-      tasks: closedStands.size > 0 ? this.tasks.filter(t => !(t.status === 'QUEUED' && closedStands.has(t.standId))) : this.tasks,
+      tasks: closedStands.size > 0 || this.emergency ? this.tasks.filter(t => !(t.status === 'QUEUED' && (closedStands.has(t.standId) || t.emergencyHold))) : this.tasks,
       workers: this.dispatchableWorkers(),
       standById: this.standById,
       calculateEta: this.calculateEta,
@@ -1515,6 +1755,7 @@ export class ShiftEngine {
       this.updateTasks(dtSec);
       this.prunePhantoms();
       this.expireClosures();
+      this.updateEmergencyRoll();
       this.touch();
     }
     // Уведомления сверяются и на паузе: вызов, созданный на паузе, сразу
@@ -2309,7 +2550,8 @@ export class ShiftEngine {
       setTimeOfDay: hour => e.setTimeOfDay(hour),
       syncHistoricalTasks: list => e.syncHistoricalTasks(list),
       drainQueue: () => e.drainQueue(),
-      clearClosures: () => { e.closures = []; e.syncClosures(); }
+      clearClosures: () => { e.closures = []; e.syncClosures(); },
+      clearEmergency: () => { if (e.emergency) e.clearEmergency(); }
     };
   }
 
@@ -2334,6 +2576,8 @@ export class ShiftEngine {
   /** Смена на базах, вызовы и аналитика очищены */
   private resetShiftToOptimal(showToast: boolean) {
     const { b1, b2, catA } = this.shiftCounts;
+    // Новая смена на базах: перекличка прежних людей больше ни о ком
+    this.emergency = null;
     this.workers = this.spawnShift();
     this.archiveCurrentTasks();
     this.stats = [];

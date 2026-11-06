@@ -28,6 +28,8 @@ export interface RouteImageInput {
   /** Строка внизу: «Прибыть до 10:42 по регламенту» */
   footer?: string;
   aog?: boolean;
+  /** Красная плашка справа вместо «AOG»: «ЧС» */
+  badge?: string;
 }
 
 const W = 1280;
@@ -216,7 +218,7 @@ export function renderRouteSvg(input: RouteImageInput): string {
     cx -= 12;
   }
   if (input.aog) {
-    out.push(`<rect x="${W - 150}" y="108" width="110" height="30" rx="8" fill="${C.aog}"/><text x="${W - 95}" y="124" fill="#fff" font-size="17" font-weight="800" text-anchor="middle" dominant-baseline="middle">AOG</text>`);
+    out.push(`<rect x="${W - 150}" y="108" width="110" height="30" rx="8" fill="${C.aog}"/><text x="${W - 95}" y="124" fill="#fff" font-size="17" font-weight="800" text-anchor="middle" dominant-baseline="middle">${esc(input.badge ?? 'AOG')}</text>`);
   }
 
   // Подвал

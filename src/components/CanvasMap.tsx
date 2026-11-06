@@ -9,7 +9,7 @@
  */
 
 import React, { useState } from 'react';
-import { Worker, OtoTask, ThemeMode, WeatherMode, DayPart, AirportElement, AirportConnection, AirfieldMode, Stand, Closure } from '../types';
+import { Worker, OtoTask, ThemeMode, WeatherMode, DayPart, AirportElement, AirportConnection, AirfieldMode, Stand, Closure, EmergencyZone } from '../types';
 import { useCanvasEngine } from '../hooks';
 import type { Courier } from '../services/partsLogistics';
 import { STATUS_COLORS, STATUS_LEGEND } from '../constants/mapPalette';
@@ -36,6 +36,10 @@ interface CanvasMapProps {
   customDecor?: AirfieldDecor;
   closures?: Closure[];
   closurePreview?: { x: number; y: number }[];
+  /** ЧС: зона (действующая или выбираемая) и укрытия */
+  emergencyZone?: EmergencyZone | null;
+  emergencyPreview?: boolean;
+  emergencyShelters?: { x: number; y: number; label: string }[];
   /** Панель закрытий поверх карты */
   overlay?: React.ReactNode;
   /** Кнопки рядом с «Весь перрон · Север · Юг» (ограничения) */

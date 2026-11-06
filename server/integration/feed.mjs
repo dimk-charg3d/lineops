@@ -24,6 +24,7 @@ export class EventFeed {
     this.anomalies = new Map();
     this.riskAt = -Infinity;
     this.riskState = new Map();
+    this.emergencySeen = new Map();
   }
 
   #emit(type, data) {
@@ -36,6 +37,7 @@ export class EventFeed {
   /** Сравнить с прошлым состоянием. Первый вызов только запоминает: прошлое не рассылается как новости */
   observe(state, risksOf, anomaliesOf) {
     const first = this.calls === null;
+    this.#observeEmergency(state, first);
     const prev = this.calls ?? new Map();
     const next = new Map();
 
@@ -100,6 +102,27 @@ export class EventFeed {
         for (const [id, a] of this.anomalies) if (!open.has(id)) this.#emit('anomaly.resolved', { id, kind: a.kind, callId: a.callId, workerId: a.workerId });
         this.anomalies = open;
       }
+    }
+  }
+
+  /**
+   * ЧС: объявлена, все в укрытии, отбой. Учёт по номерам, а не по соседним состояниям: ЧС,
+   * объявленная и снятая между двумя сверками, всё равно даёт оба события. Первая сверка только запоминает
+   */
+  #observeEmergency(state, first) {
+    const seen = this.emergencySeen;
+    const ref = x => ({ id: x.id, kind: x.kind, label: x.label, zone: x.zone.kind === 'CIRCLE' ? { kind: 'CIRCLE', x: x.zone.x, y: x.zone.y, radiusM: x.zone.radiusM } : { kind: x.zone.kind }, ...(x.reason ? { reason: x.reason } : {}) });
+    const all = [...(state.emergencyLog ?? []), ...(state.emergency ? [state.emergency] : [])];
+    for (const e of all) {
+      const k = seen.get(e.id) ?? { declared: false, sheltered: false, cleared: false };
+      if (first) { seen.set(e.id, { declared: true, sheltered: e.allShelteredSimSec != null, cleared: e.clearedSimSec != null }); continue; }
+      if (!k.declared) { k.declared = true; this.#emit('emergency.declared', { ...ref(e), people: e.roll.length, heldCalls: e.heldTasks ?? 0 }); }
+      if (!k.sheltered && e.allShelteredSimSec != null) { k.sheltered = true; this.#emit('emergency.all_sheltered', { ...ref(e), people: e.roll.length, minutes: round1((e.allShelteredSimSec - e.declaredSimSec) / 60) }); }
+      if (!k.cleared && e.clearedSimSec != null) {
+        k.cleared = true;
+        this.#emit('emergency.cleared', { ...ref(e), minutes: round1((e.clearedSimSec - e.declaredSimSec) / 60), sheltered: e.roll.filter(r => r.state === 'SHELTERED').length, people: e.roll.length });
+      }
+      seen.set(e.id, k);
     }
   }
 

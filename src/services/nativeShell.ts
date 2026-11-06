@@ -62,3 +62,13 @@ export function nativeCall(n: CrewNotification | null | undefined): void {
     a.call(n.id, title, text, n.priority === 'AOG');
   } catch { /* оболочка без метода */ }
 }
+
+/** ЧС: тревожное уведомление (как AOG) тем, кто в зоне; вне зоны — разовое предупреждение */
+export function nativeEmergency(e: { id: string; label: string; reason?: string; zoneText: string; affected: boolean; shelterLabel: string }): void {
+  const a = api();
+  if (!a) return;
+  try {
+    if (e.affected) a.call(`emergency-${e.id}`, `ЧС: ${e.label}`, [`Немедленно в укрытие ${e.shelterLabel}`, e.reason].filter(Boolean).join(' · '), true);
+    else a.call(`emergency-${e.id}`, `ЧС: ${e.label}`, `Зона: ${e.zoneText}. Вы вне зоны — не входите в неё`, false);
+  } catch { /* оболочка без метода */ }
+}

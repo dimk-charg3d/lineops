@@ -27,7 +27,7 @@ const oneOf = (...values) => ({ type: 'string', enum: values });
 const list = (item, extra = {}) => obj({ items: arr(item), total: int, nextCursor: { type: 'string', nullable: true, description: 'null — это последняя страница' }, ...extra });
 const op = (tag, summary, extra = {}, responses = {}) => ({ tags: [tag], summary, security: key, ...extra, responses: { ...responses, ...common } });
 
-const START = 'API: начало работы', CALLS = 'API: вызовы', CREW = 'API: бригада', REQS = 'API: заявки', PEOPLE = 'API: сотрудники', STANDS = 'API: стоянки', CATALOG = 'API: каталог', PARTS = 'API: ЗИП', SHIFT = 'API: смена и регламент', AUDIT = 'API: журнал и архив', VEHICLES = 'API: машины', ANOMALIES = 'API: аномалии', EVENTS = 'API: события', ACCESS = 'API: доступ';
+const START = 'API: начало работы', CALLS = 'API: вызовы', CREW = 'API: бригада', REQS = 'API: заявки', PEOPLE = 'API: сотрудники', STANDS = 'API: стоянки', CATALOG = 'API: каталог', PARTS = 'API: ЗИП', SHIFT = 'API: смена и регламент', AUDIT = 'API: журнал и архив', VEHICLES = 'API: машины', ANOMALIES = 'API: аномалии', EVENTS = 'API: события', ACCESS = 'API: доступ', EMERGENCY = 'API: ЧС';
 
 export const integrationTags = [
   { name: START, description: 'Кто я, справочники' },
@@ -43,6 +43,7 @@ export const integrationTags = [
   { name: SHIFT, description: 'Сводка, итоги, погода, регламент, автопарки' },
   { name: AUDIT, description: 'Журнал идущей смены и архив закрытых' },
   { name: EVENTS, description: 'Тревоги, лента событий, вебхуки' },
+  { name: EMERGENCY, description: 'Чрезвычайная ситуация: объявить из системы оповещения, перекличка, отбой' },
   { name: ACCESS, description: 'Ключи внешних систем' }
 ];
 
@@ -53,7 +54,7 @@ export const INTEGRATION_INTRO = [
   '',
   '**Единый вид.** Действие возвращает изменённый объект: отмена — вызов, отклонение — заявку. Список — `{ items, total, nextCursor }`. Пакет — `{ applied, rejected }`, плохие строки не мешают остальным. Ошибка — `{ error, message, detail?, requestId }`.',
   '',
-  '**Права:** `read`, `calls:write`, `crew:write`, `requests:write`, `workers:write`, `parts:write`, `catalog:write`, `shift:write`, `audit:read`, `webhooks`, `override`. `override` — решения начальника смены: ручное назначение, снятие с вызова, состав бригады и AOG. Все изменения проходят те же проверки и журнал, что и действия с пульта, автор в журнале — `api:<имя ключа>`.',
+  '**Права:** `read`, `calls:write`, `emergency:write`, `crew:write`, `requests:write`, `workers:write`, `parts:write`, `catalog:write`, `shift:write`, `audit:read`, `webhooks`, `override`. `override` — решения начальника смены: ручное назначение, снятие с вызова, состав бригады и AOG. Все изменения проходят те же проверки и журнал, что и действия с пульта, автор в журнале — `api:<имя ключа>`.',
   '',
   '**Учебная смена** может идти быстрее реального времени (`GET /api/v1/shift`, `simulation.speed`): тогда времена пересчитаны по текущей скорости.'
 ].join('\n');
@@ -66,7 +67,15 @@ const crewNeed = arr(obj({ category, count: { type: 'integer', minimum: 1, maxim
 const rejectedRows = arr(obj({ index: int, error: str }));
 const removed = obj({ id: str, removed: bool });
 
+const emergencyZone = obj({ kind: oneOf('ALL', 'NORTH', 'SOUTH', 'CIRCLE'), x: num, y: num, radiusM: num });
+
 export const integrationSchemas = {
+  ApiEmergency: obj({
+    id: str, kind: oneOf('AIR', 'FIRE', 'BOMB', 'STORM'), label: str, zone: emergencyZone, reason: str,
+    declaredAt: iso, allShelteredAt: iso, allShelteredMin: num, clearedAt: iso, durationMin: num, heldCalls: int,
+    roll: obj({ total: int, sheltered: int, enRoute: int }),
+    people: arr(obj({ workerId: str, name: str, shelter: str, state: oneOf('EN_ROUTE', 'SHELTERED'), phone: bool, ackAt: iso, shelteredAt: iso }))
+  }),
   ApiMe: obj({ name: str, kind: oneOf('key', 'token'), scopes: arr(str), airport: { type: 'string', example: 'UUEE' }, shift: str, expiresAt: iso }),
   ApiReference: obj({
     callStates: arr(str), priorities: arr(str), categories: arr(str), slaStates: arr(str), crewResponses: arr(str), workerStates: arr(str), partDelivery: arr(str), requestSources: arr(str), weatherModes: arr(str), vehicleKinds: arr(str), eventTypes: arr(str), scopes: arr(str),
@@ -272,6 +281,16 @@ export const integrationPaths = {
   '/api/v1/shift': { get: op(SHIFT, 'Сводка смены: вызовы, риск по нормативу, люди, шаттлы', {}, { 200: ok(ref('ApiShift')) }) },
   '/api/v1/shift/report': { get: op(SHIFT, 'Итоги смены на сейчас: те же показатели, что в архиве после закрытия', {}, { 200: ok(ref('ApiShiftReport')) }) },
   '/api/v1/shift/weather': { put: op(SHIFT, 'Погода смены: меняет скорость движения и маршруты', { requestBody: body(obj({ mode: oneOf('CLEAR', 'RAIN', 'BLIZZARD', 'ICE', 'FOG'), source: { type: 'string', description: 'Откуда сведения: попадает в журнал' } }, ['mode'])) }, { 200: ok(obj({ mode: str, source: str })), 400: fail('Неверные данные', ['bad_weather']) }) },
+  '/api/v1/emergency': {
+    get: op(EMERGENCY, 'Действующая ЧС с перекличкой поимённо и завершённые за смену', {}, { 200: ok(obj({ active: { allOf: [ref('ApiEmergency')], nullable: true }, history: arr(ref('ApiEmergency')) })) }),
+    post: op(EMERGENCY, 'Объявить ЧС: люди из зоны получают тревогу с маршрутом до укрытия, вызовы в зоне на паузе без штрафа по нормативу. zone — ALL, NORTH, SOUTH или круг {lat, lon, radiusM} / {x, y, radiusM}, радиус 50–3000 м', {
+      parameters: [idem],
+      requestBody: body({ ...obj({ kind: oneOf('AIR', 'FIRE', 'BOMB', 'STORM'), zone: { oneOf: [oneOf('ALL', 'NORTH', 'SOUTH'), obj({ lat: num, lon: num, radiusM: num }), obj({ x: num, y: num, radiusM: num })] }, reason: { type: 'string', description: 'От кого сигнал: попадает на телефоны и в журнал' } }, ['kind']), example: { kind: 'AIR', zone: 'ALL', reason: 'Режим «Ковёр»' } })
+    }, { 201: ok(ref('ApiEmergency'), 'Объявлена'), 400: fail('Неверные данные', ['bad_emergency', 'no_georeference']), 409: fail('ЧС уже объявлена', ['emergency_active']) })
+  },
+  '/api/v1/emergency/clear': {
+    post: op(EMERGENCY, 'Отбой ЧС: вызовы снова в подборе (AOG первыми), люди из укрытий — на базы. Возвращает завершённую ЧС с итогами переклички', { parameters: [idem] }, { 200: ok(ref('ApiEmergency')), 409: fail('Действующей ЧС нет', ['no_emergency']) })
+  },
   '/api/v1/shift/journal': { get: op(AUDIT, 'Журнал идущей смены: команды, решения, события', { parameters: journalParams }, { 200: ok(list(ref('ApiJournalRow'))), 400: fail('Неверный параметр', ['bad_query']) }) },
   '/api/v1/regulation': {
     get: op(SHIFT, 'Регламент: действующие значения и описание параметров', {}, { 200: ok(ref('ApiRegulation')) }),

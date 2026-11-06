@@ -13,6 +13,9 @@ import { CrewNotification, OtoTask, TaskPriority, Worker } from '../types';
 import { buildMessageText } from '../services/crewNotifications';
 import type { MapScene } from '../services/mapScene';
 import { RouteNavigator } from './RouteNavigator';
+import { EmergencyPhoneAlert } from './EmergencyPhoneAlert';
+import type { EngineerEmergency } from '../services/engineerBridge';
+import { pathMeters } from '../services/emergency';
 import { formatSimClock } from '../utils/time';
 import { Check, Car, Footprints, MapPin, Clock, Route, Package } from 'lucide-react';
 
@@ -112,11 +115,14 @@ interface EngineerFeedProps {
   onSetPriority?: (taskId: string, priority: TaskPriority) => void;
   /** Карта аэродрома под маршрутом навигатора; без неё — сетка */
   scene?: MapScene | null;
+  /** ЧС: сигнал, укрытие и отметки в перекличке */
+  emergency?: EngineerEmergency;
+  onEmergencyAck?: (sheltered: boolean) => void;
 }
 
 const WITHDRAW_REASONS = ['поломка машины', 'другое срочное поручение', 'плохое самочувствие'];
 
-export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, history, task, simClockSec, onRespond, onWithdraw, onSetPriority, scene }) => {
+export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, history, task, simClockSec, onRespond, onWithdraw, onSetPriority, scene, emergency, onEmergencyAck }) => {
   const [confirmWithdraw, setConfirmWithdraw] = React.useState(false);
   const [confirmPriority, setConfirmPriority] = React.useState(false);
   const [dismissedCancels, setDismissedCancels] = React.useState<ReadonlySet<string>>(new Set());
@@ -144,6 +150,26 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
 
   return (
         <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3 space-y-3" style={{ background: 'var(--surface-2)' }}>
+          {emergency && (
+            <>
+              <EmergencyPhoneAlert emergency={emergency} onAck={onEmergencyAck} />
+              {emergency.affected && emergency.state !== 'SHELTERED' && worker.pathWaypoints && worker.pathWaypoints.length >= 2 && (() => {
+                const left = remainingRoute(worker) ?? worker.pathWaypoints;
+                const m = pathMeters(left);
+                return (
+                  <RouteNavigator
+                    waypoints={worker.pathWaypoints}
+                    position={{ x: worker.x, y: worker.y }}
+                    destination={`Укрытие ${emergency.shelterLabel}`}
+                    scene={scene}
+                    moving
+                    distanceMeters={m}
+                    etaMinutes={Math.max(1, Math.round(m / 75))}
+                  />
+                );
+              })()}
+            </>
+          )}
           {cancelled && (
             <div className="rounded-xl p-3 space-y-1.5" role="alert" style={{ background: 'var(--danger-soft)', border: '1px solid var(--danger)' }}>
               <div className="text-[13.5px] font-semibold" style={{ color: 'var(--danger)' }}>Вызов на стоянку {cancelled.standLabel} снят диспетчером</div>

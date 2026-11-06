@@ -101,7 +101,7 @@ const historySigOf = state => {
 const DESK_COMMANDS = new Set([
   'CREATE_CALL', 'CANCEL_CALL', 'PROMOTE_AOG', 'SET_PRIORITY', 'RESPOND', 'WITHDRAW', 'UPDATE_WORKER', 'MOVE_WORKER', 'ADD_WORKER', 'REMOVE_WORKER',
   'RUN_SCENARIO', 'SET_WEATHER', 'SET_SPEED', 'SET_PAUSED', 'SET_MANUAL_ACK', 'SET_AIRFIELD', 'CONFIGURE_SHIFT', 'SET_REGULATION',
-  'ADD_CLOSURE', 'CLEAR_CLOSURE', 'PLACE_PHANTOM', 'REMOVE_PHANTOM', 'REJECT_REQUEST', 'ADD_FAULT_TYPE', 'SET_PARTS_STOCK', 'FINISH_WORK'
+  'ADD_CLOSURE', 'CLEAR_CLOSURE', 'DECLARE_EMERGENCY', 'CLEAR_EMERGENCY', 'PLACE_PHANTOM', 'REMOVE_PHANTOM', 'REJECT_REQUEST', 'ADD_FAULT_TYPE', 'SET_PARTS_STOCK', 'FINISH_WORK'
 ]);
 /** Переопределение решения системы — только начальник смены (как core/roles) */
 const LEAD_ONLY = new Set(['MANUAL_ASSIGN', 'UNASSIGN', 'CASCADE_DECISION', 'SET_FAULT_CATALOG', 'ADD_FAULT', 'REMOVE_FAULT', 'RESET_FAULT_CATALOG', 'SET_TASK_REQUIRED_CREW', 'SET_VEHICLE_PARK']);
@@ -142,6 +142,10 @@ export const COMMAND_ERROR_TEXT = {
   unknown_task: 'Такого вызова нет или он уже завершён',
   stand_closed: 'Стоянка временно закрыта: вызов на неё создать нельзя',
   too_many_closures: 'Слишком много действующих закрытий',
+  bad_emergency: 'ЧС: вид (воздушная опасность, пожар, предмет, гроза) и зона — весь аэродром, север, юг или круг 50–3000 м',
+  emergency_active: 'ЧС уже объявлена: сначала отбой',
+  no_emergency: 'Действующей ЧС нет',
+  not_in_roll: 'Вас нет в перекличке этой ЧС',
   bad_priority: 'Инженер может объявить AOG по своему вызову или вернуть прежний приоритет',
   bad_speed: 'Скорость — от 0 до 100',
   bad_weather: 'Неизвестный вид погоды',
@@ -158,6 +162,21 @@ export const COMMAND_ERROR_TEXT = {
 };
 
 const PRIORITIES = new Set(['AOG', 'URGENT', 'ROUTINE']);
+
+const EMERGENCY_ZONE_TEXT = { ALL: 'весь аэродром', NORTH: 'северный комплекс', SOUTH: 'южный комплекс' };
+
+/** ЧС на телефоне инженера: каждому на смене, только про него самого. Вне зоны — предупреждение без укрытия */
+function engineerEmergency(e, me) {
+  if (!e || !me) return {};
+  const r = e.roll.find(x => x.workerId === me.id);
+  if (!r && me.offShift) return {};
+  const zoneText = EMERGENCY_ZONE_TEXT[e.zone.kind] ?? `радиус ${Math.round(e.zone.radiusM)} м`;
+  const base = { workerId: me.id, id: e.id, kind: e.kind, label: e.label, ...(e.reason ? { reason: e.reason } : {}), declaredSimSec: e.declaredSimSec, zoneText };
+  return { emergencies: [r
+    ? { ...base, affected: true, shelterLabel: r.shelterLabel, state: r.state, acked: r.ackSimSec != null }
+    : { ...base, affected: false, shelterLabel: '', state: 'EN_ROUTE', acked: true }] };
+}
+
 const WEATHER = new Set(['CLEAR', 'RAIN', 'BLIZZARD', 'ICE', 'FOG']);
 const CATEGORIES = new Set(['B1', 'B2', 'A']);
 const MEL_CATEGORIES = new Set(['A', 'B', 'C', 'D']);
@@ -643,6 +662,10 @@ export class ShiftHost {
     // Причина отмены уходит на телефоны и в журналы: ограничиваем длину и убираем управляющие символы
     if (cmd.type === 'CANCEL_CALL') cmd = { type: 'CANCEL_CALL', taskId: cmd.taskId, ...(cmd.reason ? { reason: cmd.reason.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 120) } : {}) };
     // Кто меняет приоритет, определяет сервер по роли, а не поле запроса
+    if (cmd.type === 'EMERGENCY_ACK') cmd = { type: 'EMERGENCY_ACK', workerId: client.workerId, sheltered: cmd.sheltered === true };
+    if (cmd.type === 'DECLARE_EMERGENCY') {
+      cmd = { type: 'DECLARE_EMERGENCY', kind: cmd.kind, zone: cmd.zone, ...(typeof cmd.reason === 'string' && cmd.reason.trim() ? { reason: cmd.reason.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 200) } : {}) };
+    }
     if (cmd.type === 'SET_PRIORITY') {
       cmd = { type: 'SET_PRIORITY', taskId: cmd.taskId, priority: cmd.priority, by: isDesk(client.role) ? 'DISPATCHER' : 'ENGINEER', ...(client.workerId ? { workerId: client.workerId } : {}) };
     }
@@ -678,6 +701,12 @@ export class ShiftHost {
     if (client.role === REPORTER) return cmd.type === 'SUBMIT_REQUEST' ? null : 'forbidden';
     if (client.role === ROLES.ENGINEER) {
       if (cmd.type === 'SET_PRIORITY') return this.#checkEngineerPriority(client, cmd, state);
+      // Тревогу получил, в укрытии: только про себя (workerId ставит сервер)
+      if (cmd.type === 'EMERGENCY_ACK') {
+        if (cmd.sheltered !== undefined && typeof cmd.sheltered !== 'boolean') return 'bad_command';
+        if (!state.emergency) return 'no_emergency';
+        return state.emergency.roll.some(r => r.workerId === client.workerId) ? null : 'not_in_roll';
+      }
       if (cmd.type !== 'RESPOND' && cmd.type !== 'WITHDRAW') return 'forbidden';
       if (typeof cmd.notificationId !== 'string') return 'bad_command';
       if (cmd.type === 'RESPOND' && typeof cmd.accept !== 'boolean') return 'bad_command';
@@ -744,6 +773,20 @@ export class ShiftHost {
         if (cmd.kind === 'STAND' && !cmd.targets.every(id => this.engine.getStands().some(s => s.id === id))) return 'unknown_stand';
         return null;
       }
+      case 'DECLARE_EMERGENCY': {
+        if (state.emergency) return 'emergency_active';
+        if (!['AIR', 'FIRE', 'BOMB', 'STORM'].includes(cmd.kind)) return 'bad_emergency';
+        const z = cmd.zone;
+        if (!z || typeof z !== 'object') return 'bad_emergency';
+        if (z.kind === 'ALL') return null;
+        if (z.kind === 'NORTH' || z.kind === 'SOUTH') return state.airfieldMode === 'SVO' ? null : 'bad_emergency';
+        if (z.kind !== 'CIRCLE') return 'bad_emergency';
+        if (![z.x, z.y, z.radiusM].every(Number.isFinite) || z.x < -10 || z.x > 110 || z.y < -10 || z.y > 110 || z.radiusM < 50 || z.radiusM > 3000) return 'bad_emergency';
+        if (cmd.reason !== undefined && (typeof cmd.reason !== 'string' || cmd.reason.length > 200)) return 'bad_emergency';
+        return null;
+      }
+      case 'CLEAR_EMERGENCY':
+        return state.emergency ? null : 'no_emergency';
       case 'CLEAR_CLOSURE':
         return typeof cmd.id === 'string' && state.closures.some(c => c.id === cmd.id) ? null : 'bad_command';
       case 'CASCADE_DECISION':
@@ -969,6 +1012,7 @@ export class ShiftHost {
         pathWaypoints: me.pathWaypoints, currentSegmentIndex: me.currentSegmentIndex
       }] : [],
       notifications: state.notifications.filter(n => n.workerId === workerId),
+      ...engineerEmergency(state.emergency, me),
       tasks: state.tasks
         .filter(t => t.status !== 'COMPLETED' && t.crew.some(m => m.workerId === workerId))
         .map(t => ({ id: t.id, status: t.status, priority: t.priority, basePriority: t.basePriority, aogBy: t.priority === 'AOG' ? t.priorityLog?.at(-1)?.by : undefined, standLabel: t.standLabel, crew: t.crew.map(m => ({ workerId: m.workerId })), createdAtSimSec: t.createdAtSimSec, part: t.part, partPlan: t.partPlan }))

@@ -244,6 +244,40 @@ describe('бот: вызов инженеру', () => {
   });
 });
 
+describe('бот: ЧС', () => {
+  it('в зоне — тревога с маршрутом до укрытия и повторами до ответа, «Я в укрытии» — в перекличку; вне зоны — предупреждение; отбой', async () => {
+    const { host, api, advance, desk, msg, press, qr } = setup();
+    const ws = host.engine.getState().workers.filter(w => !w.offShift);
+    const south = ws.find(w => w.y > 60);
+    const north = ws.find(w => w.y < 40);
+    await msg(81, qr(north.id));
+    await msg(82, qr(south.id));
+    await advance(200);
+    host.execute(desk, { type: 'DECLARE_EMERGENCY', kind: 'AIR', zone: { kind: 'NORTH' }, reason: 'Режим «Ковёр»' });
+    await advance(300);
+    const mine = api.texts(81).join('\n');
+    expect(mine).toMatch(/ЧС: Воздушная опасность/);
+    expect(mine).toMatch(/укрытие/);
+    // Кнопки отметки — в тревоге (картинкой с маршрутом, а если он уже у укрытия — текстом)
+    expect(api.calls.some(c => c.params.chat_id === 81 && /ЧС/.test(c.params.caption ?? c.params.text ?? '') && JSON.stringify(c.params.reply_markup ?? '').includes('es:'))).toBe(true);
+    expect(api.texts(82).join('\n')).toMatch(/Вы вне зоны/);
+    // Без ответа — повтор
+    const before = api.texts(81).length;
+    await advance(10_500);
+    expect(api.texts(81).length).toBeGreaterThan(before);
+    const id = host.engine.getState().emergency.id;
+    await press(81, `es:${id}`);
+    expect(host.engine.getState().emergency.roll.find(r => r.workerId === north.id).state).toBe('SHELTERED');
+    const after = api.texts(81).length;
+    await advance(21_000);
+    expect(api.texts(81).length).toBe(after);
+    host.execute(desk, { type: 'CLEAR_EMERGENCY' });
+    await advance(300);
+    expect(api.texts(81).join('\n')).toMatch(/Отбой ЧС/);
+    expect(api.texts(82).join('\n')).toMatch(/Отбой ЧС/);
+  });
+});
+
 describe('бот: начальник смены', () => {
   it('сводка, AOG и тревога приходят сами', async () => {
     const { host, api, advance, desk, msg, qr } = setup();
