@@ -77,6 +77,50 @@ describe('маршруты приложения (NetManager)', () => {
     expect(net.active?.name).toBe('Второй');
   }, 20000);
 
+  it('после сбоя телефон сам возвращается на маршрут выше, когда тот оживает', async () => {
+    const a = await fakeServer('A');
+    const b = await fakeServer('B');
+    const net = new NetManager(memory());
+    net.addDirect('Первый', a.url);
+    net.addDirect('Второй', b.url);
+    expect((await (await net.fetch('api/x')).json()).tag).toBe('A');
+    await a.stop();
+    expect((await (await net.fetch('api/x')).json()).tag).toBe('B');
+    // первый ожил на том же порту
+    const again = http.createServer((req, res) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(req.url === '/api/health' ? { ok: true } : { tag: 'A' })); });
+    await new Promise(r => again.listen(a.port, '127.0.0.1', r));
+    cleanups.push(() => new Promise(r => { again.close(() => r()); again.closeAllConnections?.(); }));
+    net.lastCheckAt = 0; // прошло больше 30 с с прошлой проверки
+    await net.fetch('api/x'); // этот запрос ещё по второму, проверка идёт в фоне
+    await net.checking;
+    expect(net.active?.name).toBe('Первый');
+    expect((await (await net.fetch('api/x')).json()).tag).toBe('A');
+  }, 20000);
+
+  it('маршруты из коробки: запасной с enabled: false лежит в списке выключенным', async () => {
+    const link = formatLink({ host: '203.0.113.9', port: 8443, tls: false, key: newPsk(), name: 'VPS' });
+    const body = { endpoints: [{ name: 'Ноутбук', url: 'http://192.168.0.5:8091/' }, { name: 'Прод', link, enabled: false }] };
+    const net = new NetManager(memory(), async url => (String(url).endsWith('endpoints.json') ? new Response(JSON.stringify(body)) : new Response('{}', { status: 500 })));
+    expect(await net.seedDefaults()).toBe(true);
+    expect(net.config.endpoints.map(e => [e.name, e.enabled])).toEqual([['Ноутбук', true], ['Прод', false]]);
+  });
+
+  it('один обрыв сокета не уводит с маршрута, второй за минуту — уводит', async () => {
+    const a = await fakeServer('A');
+    const b = await fakeServer('B');
+    const net = new NetManager(memory());
+    net.addDirect('Первый', a.url);
+    net.addDirect('Второй', b.url);
+    await net.checkAll();
+    net.reportSocketFailure();
+    await net.checking;
+    expect(net.active?.name).toBe('Первый');
+    await a.stop();
+    net.reportSocketFailure();
+    await net.checking;
+    expect(net.active?.name).toBe('Второй');
+  }, 20000);
+
   it('закреплённый маршрут не подменяется: если он мёртв, запрос честно падает', async () => {
     const b = await fakeServer('B');
     const net = new NetManager(memory());

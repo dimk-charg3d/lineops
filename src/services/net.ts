@@ -21,6 +21,10 @@ import { parseLink, LpError } from '../lineproxy/protocol';
 const STORAGE_KEY = 'lineops.net.v1';
 const SEEDED_KEY = 'lineops.net.seeded';
 const CHECK_TIMEOUT_MS = 2500;
+/** Проверка узла: рукопожатие через VPS бывает 1–6 с (таймаут подключения клиента 6 с), поэтому ждём дольше прямого адреса */
+const TUNNEL_CHECK_TIMEOUT_MS = 9000;
+/** Авто: как часто, сидя не на первом маршруте, проверять, не ожил ли маршрут выше по списку */
+const RECHECK_PREFERRED_MS = 30_000;
 
 export type EndpointKind = 'direct' | 'lineproxy';
 
@@ -87,6 +91,8 @@ export class NetManager {
   private activeId: string | null = null;
   private listeners = new Set<() => void>();
   private checking: Promise<void> | null = null;
+  private lastCheckAt = 0;
+  private socketFailAt = new Map<string, number>();
 
   constructor(private store: Pick<Storage, 'getItem' | 'setItem'> | null = typeof localStorage !== 'undefined' ? localStorage : null,
               private fetchImpl: typeof fetch = (...a) => fetch(...a)) {
@@ -102,11 +108,15 @@ export class NetManager {
       if (this.config.endpoints.length > 0 || this.store?.getItem(SEEDED_KEY)) return false;
       const res = await this.fetchImpl(new URL('endpoints.json', pageBase()).toString(), { cache: 'no-store' });
       if (!res.ok) return false;
-      const body = await res.json() as { endpoints?: { name?: string; url?: string; link?: string }[]; mode?: NetMode };
+      const body = await res.json() as { endpoints?: { name?: string; url?: string; link?: string; enabled?: boolean }[]; mode?: NetMode };
       let added = 0;
       for (const d of body.endpoints ?? []) {
         try {
-          if (d.link) this.addLink(d.link, d.name); else if (d.url) this.addDirect(d.name ?? '', d.url); else continue;
+          const e = d.link ? this.addLink(d.link, d.name) : d.url ? this.addDirect(d.name ?? '', d.url) : null;
+          if (!e) continue;
+          // enabled: false — запасной маршрут лежит в списке, но включается только руками
+          // (например, другой сервер с другой сменой: автоматически на него переходить нельзя)
+          if (d.enabled === false) this.update(e.id, { enabled: false });
           added++;
         } catch { /* неверная запись пропускается, остальные добавляются */ }
       }
@@ -225,11 +235,17 @@ export class NetManager {
         } finally { clearTimeout(timer); }
         if (!ok) return { state: 'down', ms: null, error: 'Сервер смены не отвечает по этому адресу', at: Date.now() };
       } else {
-        const res = await Promise.race([
-          tunnelFetch(this.clientOf(e), '/api/health'),
-          new Promise<never>((_, rej) => setTimeout(() => rej(new Error('Узел не ответил вовремя')), CHECK_TIMEOUT_MS + 2000))
-        ]);
-        ok = res.ok && (await res.json())?.ok === true;
+        // Две попытки: одно сорвавшееся рукопожатие ещё не значит, что маршрут мёртв
+        let res: Response | null = null;
+        for (let attempt = 0; attempt < 2 && !res; attempt++) {
+          try {
+            res = await Promise.race([
+              tunnelFetch(this.clientOf(e), '/api/health'),
+              new Promise<never>((_, rej) => setTimeout(() => rej(new Error('Узел не ответил вовремя')), TUNNEL_CHECK_TIMEOUT_MS))
+            ]);
+          } catch (err) { if (attempt === 1) throw err; }
+        }
+        ok = !!res && res.ok && (await res.json())?.ok === true;
         if (!ok) return { state: 'down', ms: null, error: 'Узел на связи, но сервер смены за ним не отвечает', at: Date.now() };
       }
       return { state: 'ok', ms: Date.now() - t0, at: Date.now() };
@@ -241,6 +257,7 @@ export class NetManager {
   /** Проверить маршруты (все или один) и выбрать рабочий */
   checkAll(only?: string): Promise<void> {
     if (this.checking && !only) return this.checking;
+    if (!only) this.lastCheckAt = Date.now();
     const run = (async () => {
       const targets = this.config.endpoints.filter(e => e.enabled && (!only || e.id === only));
       for (const e of targets) this.statuses.set(e.id, { ...this.statusOf(e.id), state: 'checking' });
@@ -265,7 +282,13 @@ export class NetManager {
 
   private async ensureActive(): Promise<Endpoint | null> {
     const cur = this.active;
-    if (cur && cur.enabled && this.statusOf(cur.id).state !== 'down') return cur;
+    if (cur && cur.enabled && this.statusOf(cur.id).state !== 'down') {
+      // Авто и мы не на первом включённом маршруте (после сбоя ушли ниже): время от времени
+      // в фоне проверяем, не ожил ли маршрут выше, и возвращаемся на него. Текущий запрос не ждёт
+      const first = this.config.endpoints.find(e => e.enabled);
+      if (this.config.mode === 'auto' && first && first.id !== cur.id && Date.now() - this.lastCheckAt > RECHECK_PREFERRED_MS) void this.checkAll();
+      return cur;
+    }
     await this.checkAll();
     return this.select();
   }
@@ -282,7 +305,8 @@ export class NetManager {
   async fetch(path: string, init?: RequestInit): Promise<Response> {
     if (!this.hasRoutes()) return this.fetchImpl(new URL(path, pageBase()).toString(), init);
     let last: unknown;
-    for (let attempt = 0; attempt < Math.min(3, this.config.endpoints.length + 1); attempt++) {
+    const failed = new Set<string>();
+    for (let attempt = 0; attempt < Math.min(4, this.config.endpoints.length + 2); attempt++) {
       const e = await this.ensureActive();
       if (!e) break;
       try {
@@ -291,6 +315,10 @@ export class NetManager {
           : await tunnelFetch(this.clientOf(e), `/${path}`, init);
       } catch (err) {
         last = err;
+        if (init?.signal?.aborted) break; // запрос отменили сами: маршрут ни при чём
+        // Первый сбой туннеля — ещё одна попытка по тому же маршруту (клиент заново пожмёт руку):
+        // разовый срыв рукопожатия не должен уводить телефон на другой маршрут
+        if (e.kind === 'lineproxy' && !failed.has(e.id)) { failed.add(e.id); continue; }
         this.markDown(e, err instanceof Error ? err.message : 'Запрос не прошёл');
         if (this.config.mode === 'pinned') break;
       }
@@ -309,7 +337,13 @@ export class NetManager {
   /** Сокет не открылся или оборвался — отметить маршрут и пересчитать выбор (ServerLink переподключится сам) */
   reportSocketFailure() {
     const e = this.active;
-    if (e) this.markDown(e, 'Сокет не открылся или оборвался');
+    // Один обрыв (мигнула сеть) — только перепроверка: живой маршрут останется выбранным.
+    // Второй обрыв за минуту — маршрут считается упавшим, выбор идёт дальше по списку
+    if (e) {
+      const prev = this.socketFailAt.get(e.id) ?? 0;
+      this.socketFailAt.set(e.id, Date.now());
+      if (Date.now() - prev < 60_000) this.markDown(e, 'Сокет не открылся или оборвался');
+    }
     void this.checkAll();
   }
 }

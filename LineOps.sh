@@ -257,13 +257,30 @@ relay_start() {
     lineproxy_running || { warn "Туннель через VPS не запущен: LineProxy не работает."; return 0; }
     relay_stop
     local host="${RELAY#*@}"
-    nohup bash -c 'while true; do
-        ssh -N -o BatchMode=yes -o ConnectTimeout=15 -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -R "127.0.0.1:$1:127.0.0.1:$2" "$3"
+    # Туннель идёт мимо VPN ноутбука (адрес Wi-Fi/кабеля из основной таблицы маршрутов):
+    # через VPN рукопожатие SSH и запросы к VPS иногда зависают. Если напрямую VPS
+    # недоступен (сеть площадки режет), следующая попытка идёт обычным путём, и так по очереди.
+    # На VPS sshd рвёт мёртвые сессии за ~45 с (relay-setup.sh), порт туннеля освобождается сам.
+    nohup bash -c 'direct=1
+    while true; do
+        src=""
+        [ "$direct" = 1 ] && src="$(ip -4 route show default table main 2>/dev/null | awk "{for(i=1;i<NF;i++) if(\$i==\"src\"){print \$(i+1); exit}}")"
+        t0=$(date +%s)
+        echo "$(date "+%F %T") подключение${src:+ напрямую с $src}"
+        ssh -N ${src:+-b "$src"} -o BatchMode=yes -o ConnectTimeout=15 -o ExitOnForwardFailure=yes -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes -R "127.0.0.1:$1:127.0.0.1:$2" "$3"
+        [ $(( $(date +%s) - t0 )) -lt 30 ] && direct=$((1 - direct))
         sleep 3
     done' lineops-relay "$RELAY_TUNNEL_PORT" "$LINEPROXY_PORT" "$RELAY" >"$RUN_DIR/relay.log" 2>&1 &
     echo $! >"$RUN_DIR/relay.pid"
-    # Проверка снаружи: тот же путь, что у телефона в другой сети
-    if wait_http "http://$host:$RELAY_PUBLIC_PORT/lp/health" 20; then
+    # Проверка снаружи: тот же путь, что у телефона в другой сети (тоже мимо VPN ноутбука)
+    local src; src="$(ip -4 route show default table main 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="src"){print $(i+1); exit}}')"
+    local ok=""
+    for _ in $(seq 1 20); do
+        curl -fsS -m 5 -o /dev/null ${src:+--interface "$src"} "http://$host:$RELAY_PUBLIC_PORT/lp/health" 2>/dev/null && { ok=1; break; }
+        curl -fsS -m 5 -o /dev/null "http://$host:$RELAY_PUBLIC_PORT/lp/health" 2>/dev/null && { ok=1; break; }
+        sleep 1
+    done
+    if [ -n "$ok" ]; then
         say "Из любой сети: $host:$RELAY_PUBLIC_PORT → эта машина"
         node dist-proxy/lineproxy.mjs link --config "$RUN_DIR/lineproxy.json" --host "$host" --port "$RELAY_PUBLIC_PORT"
     else
