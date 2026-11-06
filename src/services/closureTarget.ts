@@ -46,7 +46,7 @@ export function closureTargetAt(
     if (!section) return null;
     return {
       kind: 'ROAD', targets: section.edges, points: section.points,
-      label: section.isTunnel ? 'Тоннель' : section.nearStandLabel ? `Участок у стоянки ${section.nearStandLabel}` : 'Участок дороги'
+      label: section.isTunnel ? 'Тоннель МТК' : section.nearStandLabel ? `Участок у стоянки ${section.nearStandLabel}` : 'Участок дороги'
     };
   }
 

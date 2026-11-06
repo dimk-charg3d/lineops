@@ -326,6 +326,24 @@ describe('хост смены: ядро на сервере', () => {
     expect(desk.last('ack')).toMatchObject({ ok: false, error: 'bad_command' });
   });
 
+  it('ограничения: для всех, только транспорту или только пешим; стоянка — только для всех', () => {
+    const { host } = setup();
+    const desk = fake(ROLES.DISPATCHER, 'd');
+    host.addClient(desk);
+    const road = { type: 'ADD_CLOSURE', kind: 'ROAD', targets: ['A|B'], label: 'Участок', reason: 'ремонт покрытия' };
+    host.onMessage(desk, { t: 'cmd', id: 1, cmd: { ...road, for: 'ВСЕМ' } });
+    expect(desk.last('ack')).toMatchObject({ ok: false, error: 'bad_command' });
+    host.onMessage(desk, { t: 'cmd', id: 2, cmd: { ...road, for: 'VEHICLE' } });
+    expect(desk.last('ack').ok).toBe(true);
+    host.onMessage(desk, { t: 'cmd', id: 3, cmd: { ...road, for: 'WALK' } });
+    expect(desk.last('ack').ok).toBe(true);
+    const stand = host.engine.getStands()[0].id;
+    host.onMessage(desk, { t: 'cmd', id: 4, cmd: { type: 'ADD_CLOSURE', kind: 'STAND', targets: [stand], label: 'Стоянка', reason: 'разлив топлива', for: 'WALK' } });
+    expect(desk.last('ack')).toMatchObject({ ok: false, error: 'bad_command' });
+    host.onMessage(desk, { t: 'cmd', id: 5, cmd: { type: 'ADD_CLOSURE', kind: 'STAND', targets: [stand], label: 'Стоянка', reason: 'разлив топлива' } });
+    expect(desk.last('ack').ok).toBe(true);
+  });
+
   it('отмена вызова: причина чистится и ограничивается, неизвестный вызов отвергается, инженер отменять не может', () => {
     const { host, advance } = setup();
     const desk = fake(ROLES.DISPATCHER, 'd');

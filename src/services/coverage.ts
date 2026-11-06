@@ -19,6 +19,7 @@
 import { canServe } from '../core/qualification';
 import { Stand, Worker, CategoryCode, Facility, TaskCrewMember } from '../types/index';
 import { calculateWorkerToStandEta } from './dijkstra';
+import { walkFactorOf } from './regulation';
 
 export const COVERAGE_CATEGORIES: CategoryCode[] = ['B1', 'B2', 'A'];
 
@@ -254,6 +255,16 @@ export function suggestRepositioning({
   const validFacilities = dutyFacilities.length > 0 ? dutyFacilities : facilities;
 
   const facilityMap = new Map(facilities.map(f => [f.id, f]));
+  // Сотрудник «на новой базе» доезжает до стоянки одинаково, кто бы он ни был: важны база,
+  // чем он передвигается и как быстро ходит. Время запоминается на весь подбор
+  const virtualEta = new Map<string, number>();
+  const etaAtBase = (w: Worker, stand: Stand): number => {
+    if (calculateEta !== calculateWorkerToStandEta) return calculateEta(w, stand).etaMinutes;
+    const key = `${w.baseId}|${stand.id}|${w.vehicle}|${w.borrowedVehicleFrom ?? ''}|${w.carAtMtk ?? ''}|${walkFactorOf(w)}`;
+    let eta = virtualEta.get(key);
+    if (eta === undefined) virtualEta.set(key, eta = calculateEta(w, stand).etaMinutes);
+    return eta;
+  };
   const moves: RepositionMove[] = [];
   let workingWorkers = [...workers];
   const totalPairs = stands.length * COVERAGE_CATEGORIES.length;
@@ -319,7 +330,7 @@ export function suggestRepositioning({
             const k = si * COVERAGE_CATEGORIES.length + ci;
             let m = who1[k] === wIdx ? best2[k] : best1[k];
             if (canServe(virtualWorker, cat, stand.aircraftType)) {
-              if (eta === null) eta = calculateEta(virtualWorker, stand).etaMinutes;
+              if (eta === null) eta = etaAtBase(virtualWorker, stand);
               if (eta < m) m = eta;
             }
             if (m <= slaMin) covered++;

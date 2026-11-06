@@ -14,8 +14,13 @@
  *   в движении (патрулирует или возвращается на базу), остаток текущего ребра
  *   вычисляется в реальных метрах, предотвращая погрешности дискретизации.
  * - Погодные модификаторы скоростей:
- *   Базовые: пешком — 4.5 км/ч, авто — 20 км/ч, тоннельный шаттл — 40 км/ч.
+ *   Базовые: пешком — 4.5 км/ч, авто — 20 км/ч.
  *   Снегопад / гололед: пешком — 3.5 км/ч, авто — 12 км/ч.
+ * - Межтерминальный переход (МТК) — как в Шереметьево: пассажирский поезд, машинной
+ *   дороги в тоннеле нет. Пеший переезжает поездом (ожидание и поездка), машина
+ *   остаётся на своей стороне: водитель оставляет её у портала и едет поездом.
+ * - Пешие и машины ходят по разным таблицам путей: временные ограничения бывают
+ *   только для транспорта, только для пеших или для всех.
  * ============================================================================
  */
 
@@ -279,44 +284,93 @@ function computePathTables(closed: ReadonlySet<string>): PathTables {
   return tables;
 }
 
-let { dist: ALL_PAIRS_DIST, next: ALL_PAIRS_NEXT, tun: ALL_PAIRS_TUN } = computePathTables(new Set());
-
 // ============================================================================
-// ВРЕМЕННЫЕ ЗАКРЫТИЯ УЧАСТКОВ
+// ПЕШИЕ И МАШИНЫ, ВРЕМЕННЫЕ ЗАКРЫТИЯ
 // ----------------------------------------------------------------------------
-// Таблицы считаются заново только при изменении закрытий. На сервере идут несколько
-// смен со своими закрытиями, поэтому несколько последних наборов хранятся: смена
-// ядра при каждом такте не пересчитывает таблицы.
+// У пеших и у машин свои таблицы путей. Тоннель МТК машинам закрыт всегда: в нём
+// пассажирский поезд, а не дорога. Ограничения бывают для всех, только для транспорта
+// или только для пеших. Таблицы считаются заново только при изменении закрытий; на
+// сервере идут несколько смен со своими закрытиями, поэтому несколько последних наборов
+// хранятся, и смена ядра при каждом такте таблицы не пересчитывает.
 // ============================================================================
-const PATH_TABLES_KEEP = 4;
-const pathTablesCache = new Map<string, PathTables>([['', { dist: ALL_PAIRS_DIST, next: ALL_PAIRS_NEXT, tun: ALL_PAIRS_TUN }]]);
-let closedEdgesKey = '';
-let closedEdges: ReadonlySet<string> = new Set();
+
+/** Кто идёт по маршруту: пешком (тоннель МТК — поездом) или на машине (тоннеля нет) */
+export type RouteMode = 'WALK' | 'VEHICLE';
 
 /** Ключ участка: одинаковый в обе стороны */
 export function svoEdgeKey(a: string, b: string): string { return a < b ? `${a}|${b}` : `${b}|${a}`; }
 
-/** Какие участки Шереметьево сейчас закрыты: маршруты, время прибытия и привязка к дороге идут в обход */
-export function setSvoClosedEdges(keys: Iterable<string>): void {
-  const known = [...new Set(keys)].filter(k => SVO_EDGE_KEYS.has(k)).sort();
-  const key = known.join(',');
-  if (key === closedEdgesKey) return;
-  closedEdgesKey = key;
-  closedEdges = new Set(known);
-  let tables = pathTablesCache.get(key);
-  if (!tables) {
-    tables = computePathTables(closedEdges);
-    pathTablesCache.set(key, tables);
+/** Участки тоннеля МТК: машинам закрыты всегда */
+const TUNNEL_KEYS: string[] = SVO_EDGES.filter(e => e.type === 'TUNNEL').map(e => svoEdgeKey(e.from, e.to));
+/** Порталы МТК: концы тоннельного участка [север, юг] */
+const TUNNEL_ENDS: [string, string] | null = (() => {
+  const e = SVO_EDGES.find(x => x.type === 'TUNNEL');
+  return e ? [e.from, e.to] : null;
+})();
+/** Длина тоннельного участка в графе, м: на ней пеший не идёт, а едет поездом */
+const TUNNEL_EDGE_M = SVO_EDGES.filter(e => e.type === 'TUNNEL').reduce((m, e) => m + e.distance, 0);
+
+/**
+ * Межтерминальный переход Шереметьево (АСПП): линия 2010 м, 13 м/с, интервал 4 мин
+ * (ru.wikipedia.org, «Автоматизированная система перевозки пассажиров в Шереметьево»).
+ */
+export const MTK_TRAIN = { lengthM: 2010, speedMps: 13, intervalMin: 4 } as const;
+/** Переезд поездом МТК, мин: в среднем половина интервала ожидания и сама поездка (~4.6) */
+export function mtkTrainMinutes(): number {
+  return MTK_TRAIN.intervalMin / 2 + MTK_TRAIN.lengthM / MTK_TRAIN.speedMps / 60;
+}
+
+const PATH_TABLES_KEEP = 8;
+const pathTablesCache = new Map<string, PathTables>();
+function tablesFor(mode: RouteMode, closed: ReadonlySet<string>): PathTables {
+  const key = `${mode}:${[...closed].sort().join(',')}`;
+  let t = pathTablesCache.get(key);
+  if (!t) {
+    t = computePathTables(closed);
+    pathTablesCache.set(key, t);
     for (const old of pathTablesCache.keys()) {
       if (pathTablesCache.size <= PATH_TABLES_KEEP) break;
-      if (old !== '' && old !== key) pathTablesCache.delete(old);
+      if (old !== key && !old.endsWith(':') && old !== `VEHICLE:${TUNNEL_KEYS.slice().sort().join(',')}`) pathTablesCache.delete(old);
     }
   }
-  ALL_PAIRS_DIST = tables.dist;
-  ALL_PAIRS_NEXT = tables.next;
-  ALL_PAIRS_TUN = tables.tun;
+  return t;
+}
+
+/** Закрытые участки по видам: машинам всегда закрыт и тоннель */
+const CLOSED: Record<RouteMode, ReadonlySet<string>> = { WALK: new Set(), VEHICLE: new Set(TUNNEL_KEYS) };
+const TABLES: Record<RouteMode, PathTables> = { WALK: tablesFor('WALK', CLOSED.WALK), VEHICLE: tablesFor('VEHICLE', CLOSED.VEHICLE) };
+let closedKey = '';
+
+/** Какие участки Шереметьево сейчас закрыты для всех: маршруты, время прибытия и привязка к дороге идут в обход */
+export function setSvoClosedEdges(keys: Iterable<string>): void {
+  const all = [...keys];
+  setSvoClosedEdgesByMode(all, all);
+}
+
+/**
+ * Закрытия по видам: walk — для пеших (в т.ч. остановка поезда МТК), vehicle — для транспорта.
+ * Ограничение «для всех» передаётся в оба списка.
+ */
+export function setSvoClosedEdgesByMode(walk: Iterable<string>, vehicle: Iterable<string>): void {
+  const w = [...new Set(walk)].filter(k => SVO_EDGE_KEYS.has(k)).sort();
+  const v = [...new Set([...vehicle, ...TUNNEL_KEYS])].filter(k => SVO_EDGE_KEYS.has(k)).sort();
+  const key = `${w.join(',')}#${v.join(',')}`;
+  if (key === closedKey) return;
+  closedKey = key;
+  CLOSED.WALK = new Set(w);
+  CLOSED.VEHICLE = new Set(v);
+  TABLES.WALK = tablesFor('WALK', CLOSED.WALK);
+  TABLES.VEHICLE = tablesFor('VEHICLE', CLOSED.VEHICLE);
   ATTACH_CACHE.clear();
 }
+
+/** Поезд МТК идёт: тоннель не закрыт для пеших */
+export function isMtkRunning(): boolean {
+  return TUNNEL_KEYS.length > 0 && !TUNNEL_KEYS.some(k => CLOSED.WALK.has(k));
+}
+
+/** Ключи участков тоннеля МТК: для ограничения «поезд МТК остановлен» */
+export function mtkTunnelKeys(): string[] { return [...TUNNEL_KEYS]; }
 
 // 1. Find the closest endpoint of a real road edge. Choosing arbitrary nearby
 // facilities here can make a worker leave its current edge diagonally.
@@ -349,11 +403,12 @@ const resolveVertexIndex = (id: string): number => {
 // Расстояние и признак тоннеля — из таблиц, за O(1). Цепочка вершин пути нужна только
 // тому, кому нужны путевые точки, и строится по первому обращению: расчёт готовности перрона
 // и подбор бригады спрашивают расстояния тысячи раз и путей не просят.
-export const routeBetween = (startNodeId: string, endId: string): { distanceMeters: number; hasTunnel: boolean; readonly nodePath: string[]; airsideMeters?: number } => {
+export const routeBetween = (startNodeId: string, endId: string, mode: RouteMode = 'WALK'): { distanceMeters: number; hasTunnel: boolean; readonly nodePath: string[]; airsideMeters?: number } => {
   const phantom = PHANTOMS.get(endId);
-  if (phantom) return routeToPhantom(startNodeId, endId, phantom);
+  if (phantom) return routeToPhantom(startNodeId, endId, phantom, mode);
   const s = resolveVertexIndex(startNodeId);
   const t = resolveVertexIndex(endId);
+  const { dist: ALL_PAIRS_DIST, next: ALL_PAIRS_NEXT, tun: ALL_PAIRS_TUN } = TABLES[mode];
   const d = ALL_PAIRS_DIST[s][t];
   let cached: string[] | null = null;
   return {
@@ -424,8 +479,9 @@ for (const e of SVO_EDGES) {
 const ATTACH_CACHE = new Map<string, GraphAttach | null>();
 const ATTACH_CACHE_MAX = 30000;
 
-function attachToSvoGraph(p: { x: number; y: number }): GraphAttach | null {
-  const ck = `${p.x.toFixed(3)}|${p.y.toFixed(3)}`;
+function attachToSvoGraph(p: { x: number; y: number }, mode: RouteMode = 'WALK'): GraphAttach | null {
+  const closedEdges = CLOSED[mode];
+  const ck = `${mode}|${p.x.toFixed(3)}|${p.y.toFixed(3)}`;
   if (ATTACH_CACHE.has(ck)) return ATTACH_CACHE.get(ck)!;
   const px = p.x * M_PER_PCT_X, py = p.y * M_PER_PCT_Y;
   const cx0 = Math.floor(px / GRID_CELL_M), cy0 = Math.floor(py / GRID_CELL_M);
@@ -434,10 +490,12 @@ function attachToSvoGraph(p: { x: number; y: number }): GraphAttach | null {
   const visit = (g: EdgeGeo) => {
     if (seen.has(g)) return;
     seen.add(g);
-    // На закрытый участок не выезжают; стоящий на нём выходит на ближайшую открытую дорогу
-    if (closedEdges.size > 0 && closedEdges.has(svoEdgeKey(g.edge.from, g.edge.to))) return;
     // Проекция в метрах: у карты разный масштаб по осям
     const t = g.len2 > 0 ? Math.max(0, Math.min(1, ((px - g.ax) * (g.bx - g.ax) + (py - g.ay) * (g.by - g.ay)) / g.len2)) : 0;
+    // На закрытый участок не выезжают; стоящий на нём выходит на ближайшую открытую дорогу.
+    // Кто уже внутри тоннеля МТК (едет поездом), доезжает до портала: из тоннеля не выйти в поле
+    const insideTunnel = g.edge.type === 'TUNNEL' && t > 0.02 && t < 0.98;
+    if (!insideTunnel && closedEdges.size > 0 && closedEdges.has(svoEdgeKey(g.edge.from, g.edge.to))) return;
     const off = Math.hypot(px - (g.ax + t * (g.bx - g.ax)), py - (g.ay + t * (g.by - g.ay)));
     if (best && off >= best.offMeters) return;
     const e = g.edge;
@@ -516,15 +574,15 @@ function phantomExtraMinutes(ph: Phantom, airsideMeters: number, roadKmH: number
   return clearanceMinutes(ph.zone) + Math.max(0, slower);
 }
 
-function routeToPhantom(startNodeId: string, id: string, ph: Phantom) {
+function routeToPhantom(startNodeId: string, id: string, ph: Phantom, mode: RouteMode) {
   const att = ph.att;
   if (!att) {
-    const r = routeBetween(startNodeId, getClosestNodeId(ph.x, ph.y));
+    const r = routeBetween(startNodeId, getClosestNodeId(ph.x, ph.y), mode);
     return { distanceMeters: r.distanceMeters, hasTunnel: r.hasTunnel, airsideMeters: 0, get nodePath() { return [...r.nodePath, id]; } };
   }
   let best: { r: ReturnType<typeof routeBetween>; total: number } | null = null;
   for (const end of att.ends) {
-    const r = routeBetween(startNodeId, end.id);
+    const r = routeBetween(startNodeId, end.id, mode);
     const total = r.distanceMeters + end.meters;
     if (Number.isFinite(total) && (!best || total < best.total)) best = { r, total };
   }
@@ -605,20 +663,20 @@ export interface PointRoute {
 }
 
 /** Кратчайший маршрут из произвольной точки до вершины графа — строго по дорогам */
-export function routeFromPoint(p: { x: number; y: number }, targetId: string): PointRoute {
-  const att = attachToSvoGraph(p);
+export function routeFromPoint(p: { x: number; y: number }, targetId: string, mode: RouteMode = 'WALK'): PointRoute {
+  const att = attachToSvoGraph(p, mode);
   if (!att) {
-    const r = routeBetween(getClosestNodeId(p.x, p.y), targetId);
+    const r = routeBetween(getClosestNodeId(p.x, p.y), targetId, mode);
     return { distanceMeters: r.distanceMeters, hasTunnel: r.hasTunnel, nodePath: r.nodePath, waypoints: getWaypointsForNodePath(p, r.nodePath) };
   }
   let best: { r: ReturnType<typeof routeBetween>; total: number; via: number } | null = null;
   for (const end of att.ends) {
-    const r = routeBetween(end.id, targetId);
+    const r = routeBetween(end.id, targetId, mode);
     const total = end.meters + r.distanceMeters;
     if (Number.isFinite(total) && (!best || total < best.total)) best = { r, total, via: end.meters };
   }
   if (!best) {
-    const r = routeBetween(att.ends[0].id, targetId);
+    const r = routeBetween(att.ends[0].id, targetId, mode);
     return { distanceMeters: r.distanceMeters, hasTunnel: r.hasTunnel, nodePath: r.nodePath, waypoints: getWaypointsForNodePath(p, r.nodePath) };
   }
   const chosen = best;
@@ -649,8 +707,64 @@ export function routeFromPoint(p: { x: number; y: number }, targetId: string): P
 }
 
 /** Путевые точки маршрута из точки до вершины графа (для возврата, обхода, шаттлов) */
-export function svoWaypointsFrom(p: { x: number; y: number }, targetId: string): { x: number; y: number }[] {
-  return routeFromPoint(p, targetId).waypoints;
+export function svoWaypointsFrom(p: { x: number; y: number }, targetId: string, mode: RouteMode = 'WALK'): { x: number; y: number }[] {
+  const r = routeFromPoint(p, targetId, mode);
+  // Пути нет (участок или поезд МТК закрыты): никуда не идём, а не напрямик через поле
+  return Number.isFinite(r.distanceMeters) ? r.waypoints : [];
+}
+
+/**
+ * Дорога домой сотрудника, у которого своя машина. Машина не покидает свою сторону МТК:
+ * доехать можно — едет; нельзя (переехал поездом, машина ждёт у портала) — пешком до
+ * портала, поездом МТК и дальше за рулём от портала, где оставил машину.
+ */
+export function svoDriverHomeWaypoints(p: { x: number; y: number }, homeId: string): { x: number; y: number }[] {
+  const drive = routeFromPoint(p, homeId, 'VEHICLE');
+  if (Number.isFinite(drive.distanceMeters)) return drive.waypoints;
+  const cross = mtkCrossings().map(([a, b]) => {
+    const walk = routeFromPoint(p, a, 'WALK');
+    const ride = routeBetween(b, homeId, 'VEHICLE');
+    return { walk, ride, b, total: walk.distanceMeters + ride.distanceMeters };
+  }).filter(c => Number.isFinite(c.total) && !c.walk.hasTunnel).sort((x, y) => x.total - y.total)[0];
+  if (!cross || !isMtkRunning()) return svoWaypointsFrom(p, homeId, 'WALK');
+  return joinWaypoints(cross.walk.waypoints, getWaypointsForNodePath(NODE_COORD[cross.b], cross.ride.nodePath));
+}
+
+/**
+ * Где после назначения ждёт своя машина сотрудника: путь через МТК оставляет её у портала,
+ * путь, который её забирает, освобождает. Иначе — как было.
+ */
+export function carAtMtkAfter(current: string | undefined, member: Pick<TaskCrewMember, 'leavesCarAtMtk' | 'reclaimsCarAtMtk'>): string | undefined {
+  if (member.leavesCarAtMtk) return member.leavesCarAtMtk;
+  if (member.reclaimsCarAtMtk) return undefined;
+  return current;
+}
+
+/** Пары порталов МТК в обе стороны: [откуда поезд, куда] */
+function mtkCrossings(): [string, string][] {
+  return TUNNEL_ENDS ? [[TUNNEL_ENDS[0], TUNNEL_ENDS[1]], [TUNNEL_ENDS[1], TUNNEL_ENDS[0]]] : [];
+}
+
+/** Отрезок пути — поездом МТК (лежит на линии тоннеля): движок ведёт его со скоростью поезда */
+export function isMtkSegment(a: { x: number; y: number }, b: { x: number; y: number }): boolean {
+  if (!TUNNEL_ENDS) return false;
+  const [n, s] = TUNNEL_ENDS.map(id => NODE_COORD[id]);
+  if (!n || !s || Math.hypot(a.x - b.x, a.y - b.y) < 0.05) return false;
+  // Оба конца на линии тоннеля (в метрах карты), включая начало посреди тоннеля
+  const onLine = (p: { x: number; y: number }) => {
+    const [ax, ay, bx, by, qx, qy] = [n.x * M_PER_PCT_X, n.y * M_PER_PCT_Y, s.x * M_PER_PCT_X, s.y * M_PER_PCT_Y, p.x * M_PER_PCT_X, p.y * M_PER_PCT_Y];
+    const l2 = (bx - ax) ** 2 + (by - ay) ** 2;
+    const t = ((qx - ax) * (bx - ax) + (qy - ay) * (by - ay)) / l2;
+    return t >= -0.001 && t <= 1.001 && Math.hypot(qx - (ax + t * (bx - ax)), qy - (ay + t * (by - ay))) < 3;
+  };
+  return onLine(a) && onLine(b);
+}
+
+/** Скорость поезда МТК в процентах карты в секунду: длина отрезка между порталами за время переезда */
+export function mtkSegmentPctPerSec(): number {
+  if (!TUNNEL_ENDS) return 0;
+  const [n, s] = TUNNEL_ENDS.map(id => NODE_COORD[id]);
+  return Math.hypot(n.x - s.x, n.y - s.y) / (mtkTrainMinutes() * 60);
 }
 
 /** Склеить путевые точки двух ног маршрута без повторов на стыке */
@@ -704,10 +818,15 @@ export function getWaypointsForNodePath(startPoint: { x: number; y: number }, no
 // node to the target stand is added — so no static-node overestimate when
 // someone is already 70% across a long edge.
 /** Скорость в м/мин и штраф на старт для ноги маршрута */
-function legMinutes(distanceMeters: number, isVehicle: boolean, hasTunnel: boolean): number {
-  const ws = getWeatherSpeeds();
-  const kmh = isVehicle ? (hasTunnel ? ws.tunnelVehicleKmH : ws.vehicleKmH) : ws.pedestrianKmH;
-  return distanceMeters / ((kmh * 1000) / 60) + (isVehicle ? (hasTunnel ? 1.5 : 0.5) : 0);
+function legMinutes(distanceMeters: number, isVehicle: boolean, hasTunnel: boolean, walkKmH: number = getWeatherSpeeds().pedestrianKmH): number {
+  if (isVehicle) return distanceMeters / ((getWeatherSpeeds().vehicleKmH * 1000) / 60) + 0.5;
+  return walkMinutes(distanceMeters, hasTunnel, walkKmH);
+}
+
+/** Пешком по маршруту: тоннель МТК не идут, а едут поездом */
+function walkMinutes(distanceMeters: number, hasTunnel: boolean, walkKmH: number): number {
+  const tunnel = hasTunnel ? Math.min(TUNNEL_EDGE_M, distanceMeters) : 0;
+  return (distanceMeters - tunnel) / ((walkKmH * 1000) / 60) + (hasTunnel ? mtkTrainMinutes() : 0);
 }
 
 /**
@@ -758,17 +877,20 @@ export function calculateWorkerViaPointEta(worker: Worker, viaId: string, stand:
   if (GRAPH_INDEX[viaId] === undefined) return null;
   // Машина из пула: до автопарка своим ходом, посадка, дальше за рулём — на склад и к борту
   if (parkingId && GRAPH_INDEX[parkingId] !== undefined) {
-    const toPark = routeFromPoint({ x: worker.x, y: worker.y }, parkingId);
-    const toStore = routeBetween(parkingId, viaId);
-    const toStand = routeBetween(viaId, stand.id);
-    if (!Number.isFinite(toPark.distanceMeters) || !Number.isFinite(toStore.distanceMeters) || !Number.isFinite(toStand.distanceMeters)) return null;
+    // До автопарка — своим ходом (своя машина или пешком), дальше за рулём машины из пула
+    const toPark = routeFromPoint({ x: worker.x, y: worker.y }, parkingId, worker.ownVehicleParked ? 'VEHICLE' : 'WALK');
+    const toStore = routeBetween(parkingId, viaId, 'VEHICLE');
+    const toStand = routeBetween(viaId, stand.id, 'VEHICLE');
+    if (!Number.isFinite(toPark.distanceMeters)) return null;
+    // Склад или борт на той стороне МТК: машина из пула туда не проедет, путь — без неё
+    if (!Number.isFinite(toStore.distanceMeters) || !Number.isFinite(toStand.distanceMeters)) return calculateWorkerViaPointEta(worker, viaId, stand, pickupMinutes);
     const walked = worker.ownVehicleParked
-      ? legMinutes(toPark.distanceMeters, true, toPark.hasTunnel)
-      : toPark.distanceMeters / ((getWeatherSpeeds().pedestrianKmH * walkFactorOf(worker) * 1000) / 60);
+      ? legMinutes(toPark.distanceMeters, true, false)
+      : walkMinutes(toPark.distanceMeters, toPark.hasTunnel, getWeatherSpeeds().pedestrianKmH * walkFactorOf(worker));
     const eta = walked + getRegulation().vehicleBoardingMin
-      + legMinutes(toStore.distanceMeters, true, toStore.hasTunnel)
+      + legMinutes(toStore.distanceMeters, true, false)
       + pickupMinutes
-      + legMinutes(toStand.distanceMeters, true, toStand.hasTunnel);
+      + legMinutes(toStand.distanceMeters, true, false);
     const base = SVO_FACILITIES.find(f => f.id === worker.baseId);
     return {
       workerId: worker.id,
@@ -783,13 +905,18 @@ export function calculateWorkerViaPointEta(worker: Worker, viaId: string, stand:
       waypoints: joinWaypoints(joinWaypoints(toPark.waypoints, getWaypointsForNodePath(NODE_COORD[parkingId], toStore.nodePath).slice(1)), getWaypointsForNodePath(NODE_COORD[viaId], toStand.nodePath).slice(1))
     };
   }
-  const leg1 = routeFromPoint({ x: worker.x, y: worker.y }, viaId);
-  const leg2 = routeBetween(viaId, stand.id);
-  if (!Number.isFinite(leg1.distanceMeters) || !Number.isFinite(leg2.distanceMeters)) return null;
-  const isVehicle = worker.vehicle === 'APRON_VEHICLE';
-  const eta = legMinutes(leg1.distanceMeters, isVehicle, leg1.hasTunnel)
+  const isVehicle = worker.vehicle === 'APRON_VEHICLE' && !worker.carAtMtk;
+  const mode: RouteMode = isVehicle ? 'VEHICLE' : 'WALK';
+  const leg1 = routeFromPoint({ x: worker.x, y: worker.y }, viaId, mode);
+  const leg2 = routeBetween(viaId, stand.id, mode);
+  if (!Number.isFinite(leg1.distanceMeters) || !Number.isFinite(leg2.distanceMeters)) {
+    // За рулём не доехать (склад или борт на той стороне МТК): машина остаётся у портала
+    return isVehicle ? svoDriverViaStoreAcross(worker, viaId, stand, pickupMinutes) : null;
+  }
+  const walkKmH = getWeatherSpeeds().pedestrianKmH * walkFactorOf(worker);
+  const eta = legMinutes(leg1.distanceMeters, isVehicle, leg1.hasTunnel, walkKmH)
     + pickupMinutes
-    + legMinutes(leg2.distanceMeters, isVehicle, leg2.hasTunnel);
+    + legMinutes(leg2.distanceMeters, isVehicle, leg2.hasTunnel, walkKmH);
   const baseObj = SVO_FACILITIES.find(f => f.id === worker.baseId);
   return {
     workerId: worker.id,
@@ -798,9 +925,70 @@ export function calculateWorkerViaPointEta(worker: Worker, viaId: string, stand:
     startLocationText: baseObj ? baseObj.code : `База (${worker.baseId})`,
     distanceMeters: Math.round(leg1.distanceMeters + leg2.distanceMeters),
     vehicle: worker.vehicle,
-    vehicleLabel: isVehicle ? 'Спецавтомобиль через склад ЗИП' : 'Пешком через склад ЗИП',
+    vehicleLabel: isVehicle ? 'Спецавтомобиль через склад ЗИП' : (leg1.hasTunnel || leg2.hasTunnel) ? 'Пешком и поездом МТК через склад ЗИП' : 'Пешком через склад ЗИП',
     etaMinutes: Math.max(0.2, Math.round(eta * 10) / 10),
     waypoints: joinWaypoints(leg1.waypoints, getWaypointsForNodePath(NODE_COORD[viaId], leg2.nodePath).slice(1))
+  };
+}
+
+/**
+ * Водитель через склад, когда склад или борт на той стороне МТК. Машина остаётся у портала
+ * своей стороны, дальше поездом и пешком до склада. Со склада — пешком к борту (при
+ * необходимости поездом) или обратно поездом к своей машине и за рулём, что быстрее.
+ */
+function svoDriverViaStoreAcross(worker: Worker, viaId: string, stand: Stand, pickupMinutes: number): TaskCrewMember | null {
+  if (!isMtkRunning()) return null;
+  const here = { x: worker.x, y: worker.y };
+  const walkKmH = getWeatherSpeeds().pedestrianKmH * walkFactorOf(worker);
+  const phantom = PHANTOMS.has(stand.id);
+  let best: { eta: number; dist: number; waypoints: () => { x: number; y: number }[]; leaves?: string; label: string } | null = null;
+  for (const [a, b] of mtkCrossings()) {
+    const toPortal = routeFromPoint(here, a, 'VEHICLE');
+    const toStore = routeBetween(b, viaId, 'WALK');
+    if (!Number.isFinite(toPortal.distanceMeters) || !Number.isFinite(toStore.distanceMeters) || toStore.hasTunnel) continue;
+    const lead = legMinutes(toPortal.distanceMeters, true, false) + mtkTrainMinutes() + walkMinutes(toStore.distanceMeters, false, walkKmH);
+    const leadPts = () => joinWaypoints(toPortal.waypoints, getWaypointsForNodePath(NODE_COORD[b], toStore.nodePath));
+    // Со склада к борту пешком (к борту вне стоянки пешком не пускают)
+    const walkOn = routeBetween(viaId, stand.id, 'WALK');
+    const walkEta = !phantom && Number.isFinite(walkOn.distanceMeters) ? walkMinutes(walkOn.distanceMeters, walkOn.hasTunnel, walkKmH) : Infinity;
+    // Или обратно поездом к своей машине и за рулём
+    const back = routeBetween(viaId, b, 'WALK');
+    const drive = routeBetween(a, stand.id, 'VEHICLE');
+    const backEta = Number.isFinite(back.distanceMeters) && !back.hasTunnel && Number.isFinite(drive.distanceMeters)
+      ? walkMinutes(back.distanceMeters, false, walkKmH) + mtkTrainMinutes() + legMinutes(drive.distanceMeters, true, false)
+      : Infinity;
+    const tail = Math.min(walkEta, backEta);
+    if (!Number.isFinite(tail)) continue;
+    const eta = lead + pickupMinutes + tail;
+    if (best && eta >= best.eta) continue;
+    const viaCar = backEta <= walkEta;
+    best = viaCar
+      ? {
+          eta, dist: toPortal.distanceMeters + TUNNEL_EDGE_M * 2 + toStore.distanceMeters + back.distanceMeters + drive.distanceMeters,
+          waypoints: () => joinWaypoints(joinWaypoints(leadPts(), getWaypointsForNodePath(NODE_COORD[viaId], back.nodePath).slice(1)), getWaypointsForNodePath(NODE_COORD[a], drive.nodePath)),
+          label: 'Склад ЗИП на той стороне: поездом МТК туда и обратно к своей машине'
+        }
+      : {
+          eta, dist: toPortal.distanceMeters + TUNNEL_EDGE_M + toStore.distanceMeters + walkOn.distanceMeters,
+          waypoints: () => joinWaypoints(leadPts(), getWaypointsForNodePath(NODE_COORD[viaId], walkOn.nodePath).slice(1)),
+          leaves: a,
+          label: 'На машине до МТК, поездом, пешком через склад ЗИП'
+        };
+  }
+  if (!best) return null;
+  const chosen = best;
+  const baseObj = SVO_FACILITIES.find(f => f.id === worker.baseId);
+  return {
+    workerId: worker.id,
+    workerName: worker.name,
+    categoryCode: worker.categoryCode,
+    startLocationText: baseObj ? baseObj.code : `База (${worker.baseId})`,
+    distanceMeters: Math.round(chosen.dist),
+    vehicle: worker.vehicle,
+    vehicleLabel: chosen.label,
+    ...(chosen.leaves ? { leavesCarAtMtk: chosen.leaves } : {}),
+    etaMinutes: Math.max(0.2, Math.round(chosen.eta * 10) / 10),
+    get waypoints() { return chosen.waypoints(); }
   };
 }
 
@@ -821,15 +1009,45 @@ export function calculateDriveVia(from: { x: number; y: number }, viaId: string 
       waypoints: second ? joinWaypoints(first.waypoints, second.waypoints) : first.waypoints
     };
   }
-  const first = routeFromPoint(from, viaId || toId);
-  const second = viaId ? routeBetween(viaId, toId) : null;
-  if (!Number.isFinite(first.distanceMeters) || (second && !Number.isFinite(second.distanceMeters))) return null;
-  const minutes = legMinutes(first.distanceMeters, true, first.hasTunnel) + (second ? legMinutes(second.distanceMeters, true, second.hasTunnel) : 0);
+  // Машина: тоннеля МТК для неё нет. На ту сторону деталь идёт эстафетой (driveLeg)
+  const first = driveLeg(from, viaId || toId);
+  const second = viaId ? driveLeg(NODE_COORD[viaId], toId) : null;
+  if (!first || (viaId && !second)) return null;
   return {
-    minutes,
-    distanceMeters: Math.round(first.distanceMeters + (second ? second.distanceMeters : 0)),
-    waypoints: second ? joinWaypoints(first.waypoints, getWaypointsForNodePath(NODE_COORD[viaId!], second.nodePath).slice(1)) : first.waypoints
+    minutes: first.minutes + (second?.minutes ?? 0),
+    distanceMeters: Math.round(first.distanceMeters + (second?.distanceMeters ?? 0)),
+    waypoints: second ? joinWaypoints(first.waypoints, second.waypoints.slice(1)) : first.waypoints
   };
+}
+
+/** Передача у портала МТК при эстафете: деталь из машины в поезд и из поезда в машину той стороны, мин */
+export const MTK_HANDOFF_MIN = 2;
+
+/**
+ * Участок пути машины с деталью. На своей стороне — за рулём. На ту сторону машина не
+ * проедет (в тоннеле МТК поезд, а не дорога), поэтому деталь идёт эстафетой: до портала
+ * на машине, поездом МТК, у другого портала её принимает машина той стороны.
+ */
+function driveLeg(from: { x: number; y: number }, toId: string): { minutes: number; distanceMeters: number; waypoints: { x: number; y: number }[] } | null {
+  const direct = routeFromPoint(from, toId, 'VEHICLE');
+  if (Number.isFinite(direct.distanceMeters)) {
+    return { minutes: legMinutes(direct.distanceMeters, true, false), distanceMeters: direct.distanceMeters, waypoints: direct.waypoints };
+  }
+  if (!isMtkRunning()) return null;
+  let best: { minutes: number; distanceMeters: number; waypoints: () => { x: number; y: number }[] } | null = null;
+  for (const [a, b] of mtkCrossings()) {
+    const lead = routeFromPoint(from, a, 'VEHICLE');
+    const tail = routeBetween(b, toId, 'VEHICLE');
+    if (!Number.isFinite(lead.distanceMeters) || !Number.isFinite(tail.distanceMeters)) continue;
+    const minutes = legMinutes(lead.distanceMeters, true, false) + mtkTrainMinutes() + MTK_HANDOFF_MIN + legMinutes(tail.distanceMeters, true, false);
+    if (best && minutes >= best.minutes) continue;
+    best = {
+      minutes,
+      distanceMeters: lead.distanceMeters + TUNNEL_EDGE_M + tail.distanceMeters,
+      waypoints: () => joinWaypoints(lead.waypoints, getWaypointsForNodePath(NODE_COORD[b], tail.nodePath))
+    };
+  }
+  return best ? { minutes: best.minutes, distanceMeters: best.distanceMeters, waypoints: best.waypoints() } : null;
 }
 
 /** Координаты вершины графа (узла перрона или объекта) */
@@ -846,113 +1064,206 @@ export function calculateWorkerToStandEta(
   customConnections?: AirportConnection[],
   requiredVehicle?: VehicleKind
 ): TaskCrewMember {
-  const isVehicle = worker.vehicle === 'APRON_VEHICLE';
-  const weatherSpeeds = getWeatherSpeeds();
-
   // Custom airport mode routing via dedicated custom engine
   if ((customElements && customElements.length > 0) || (customConnections && customConnections.length > 0)) {
     return calculateModularWorkerEta(worker, stand, customElements || [], customConnections || [], requiredVehicle);
   }
 
-  const here = { x: worker.x, y: worker.y };
-  const direct = routeFromPoint(here, stand.id);
-  const { distanceMeters, hasTunnel } = direct;
-  // Борт вне стоянки: последний отрезок — только на машине, по разрешению и медленнее
-  const phantom = PHANTOMS.get(stand.id);
-  const airside = (meters: number | undefined) => (phantom ? phantomExtraMinutes(phantom, meters ?? 0, weatherSpeeds.vehicleKmH) : 0);
-
+  const weatherSpeeds = getWeatherSpeeds();
   const walkKmH = weatherSpeeds.pedestrianKmH * walkFactorOf(worker);
-  const speedKmH = isVehicle ? (hasTunnel ? weatherSpeeds.tunnelVehicleKmH : weatherSpeeds.vehicleKmH) : walkKmH;
-  const speedMetersPerMin = (speedKmH * 1000) / 60;
-
-  const penaltyMinutes = isVehicle ? (hasTunnel ? 1.5 : 0.5) : 0;
-  const travelMinutes = distanceMeters / speedMetersPerMin;
-  // Пешком на лётное поле не пускают: до фантома — только через автопарк или с машиной сопровождения
-  const etaMinutes = phantom && !isVehicle
-    ? Infinity
-    : Math.max(0.2, Math.round((travelMinutes + penaltyMinutes + airside(direct.airsideMeters)) * 10) / 10);
-
+  const here = { x: worker.x, y: worker.y };
   const baseObj = SVO_FACILITIES.find(f => f.id === worker.baseId);
-
-  // Пеший сотрудник: сравниваем «пешком напрямую» и «пешком до автопарка →
-  // посадка → на машине до стоянки», берем быстрейший вариант.
-  // Нужна спецтехника — через автопарк едут все, кроме того, у кого она уже
-  // на руках: владелец служебной машины доезжает до автопарка на ней и
-  // пересаживается (машина ждёт его там).
+  // Машина ждёт у портала МТК: сотрудник сейчас пеший
+  const driving = worker.vehicle === 'APRON_VEHICLE' && !worker.carAtMtk;
   const hasRequired = !!requiredVehicle && !!worker.borrowedVehicleFrom && worker.borrowedVehicleKind === requiredVehicle;
-  if (!isVehicle || (requiredVehicle && !hasRequired)) {
-    let best: { eta: number; dist: number; waypoints: () => { x: number; y: number }[]; label: string; parkingId: string } | null = null;
-    const walkMpm = (walkKmH * 1000) / 60;
-    for (const p of getParkingsWithVehicles(requiredVehicle)) {
-      if (GRAPH_INDEX[p.id] === undefined) continue;
-      const leg1 = routeFromPoint(here, p.id);
-      const leg2 = routeBetween(p.id, stand.id);
-      if (!Number.isFinite(leg1.distanceMeters) || !Number.isFinite(leg2.distanceMeters)) continue;
-      const driveKmH = leg2.hasTunnel ? weatherSpeeds.tunnelVehicleKmH : weatherSpeeds.vehicleKmH;
-      const eta = (isVehicle ? legMinutes(leg1.distanceMeters, true, leg1.hasTunnel) : leg1.distanceMeters / walkMpm)
-        + getRegulation().vehicleBoardingMin
-        + leg2.distanceMeters / ((driveKmH * 1000) / 60)
-        + (leg2.hasTunnel ? 1.5 : 0.5)
-        + airside(leg2.airsideMeters);
-      if (!best || eta < best.eta) {
-        best = {
-          eta,
-          dist: leg1.distanceMeters + leg2.distanceMeters,
-          waypoints: () => joinWaypoints(leg1.waypoints, getWaypointsForNodePath(NODE_COORD[p.id], leg2.nodePath).slice(1)),
-          label: p.label,
-          parkingId: p.id
-        };
-      }
-    }
-    const viaEta = best ? Math.max(0.2, Math.round(best.eta * 10) / 10) : Infinity;
-    if (best && (requiredVehicle || phantom || viaEta < etaMinutes)) {
-      const vKindLabel = requiredVehicle && VEHICLE_KIND_LABELS[requiredVehicle] ? ` (${VEHICLE_KIND_LABELS[requiredVehicle]})` : '';
-      const waypointsFn = best.waypoints;
-      return {
-        workerId: worker.id,
-        workerName: worker.name,
-        categoryCode: worker.categoryCode,
-        startLocationText: baseObj ? baseObj.code : `База (${worker.baseId})`,
-        distanceMeters: Math.round(best.dist),
-        vehicle: worker.vehicle,
-        vehicleLabel: `На машине через ${best.label}${vKindLabel}${phantom && clearanceMinutes(phantom.zone) > 0 ? ' · выезд по разрешению' : ''}`,
-        viaParkingId: best.parkingId,
-        borrowedVehicleKind: requiredVehicle,
-        etaMinutes: viaEta,
-        // Путевые точки — по первому обращению: расчёт готовности перрона их не читает
-        get waypoints() { return waypointsFn(); }
-      };
-    }
-    // Свободных машин нет: пешего к борту на лётном поле вывозит машина сопровождения
-    // аэродромной службы — подача, дальше тот же путь, что у машины
-    if (phantom && !isVehicle && !best && Number.isFinite(distanceMeters)) {
-      const driveKmH = hasTunnel ? weatherSpeeds.tunnelVehicleKmH : weatherSpeeds.vehicleKmH;
-      const eta = getRegulation().escortWaitMin + distanceMeters / ((driveKmH * 1000) / 60) + (hasTunnel ? 1.5 : 0.5) + airside(direct.airsideMeters);
-      return {
-        workerId: worker.id,
-        workerName: worker.name,
-        categoryCode: worker.categoryCode,
-        startLocationText: baseObj ? baseObj.code : `База (${worker.baseId})`,
-        distanceMeters: Math.round(distanceMeters),
-        vehicle: worker.vehicle,
-        vehicleLabel: `Машина сопровождения${clearanceMinutes(phantom.zone) > 0 ? ' · выезд по разрешению' : ''}`,
-        etaMinutes: Math.max(0.2, Math.round(eta * 10) / 10),
-        get waypoints() { return direct.waypoints; }
-      };
-    }
+
+  let plan = svoPlan(here, driving, walkKmH, stand, requiredVehicle, hasRequired);
+  if (driving && !Number.isFinite(plan.eta)) {
+    // На машине на ту сторону не проехать: до портала за рулём, машина остаётся, дальше поездом и пешком
+    const crossing = svoCrossByTrain(here, 'drive-first', walkKmH, stand, requiredVehicle);
+    if (crossing) plan = crossing;
+  } else if (worker.carAtMtk && isMtkRunning()) {
+    // Машина ждёт у портала на той стороне: поездом к ней и дальше за рулём, если так быстрее
+    const back = svoCrossByTrain(here, 'walk-first', walkKmH, stand, requiredVehicle, worker.carAtMtk);
+    if (back && back.eta < plan.eta) plan = back;
   }
 
+  const eta = Number.isFinite(plan.eta) ? Math.max(0.2, Math.round(plan.eta * 10) / 10) : Infinity;
+  const waypointsFn = plan.waypoints;
   return {
     workerId: worker.id,
     workerName: worker.name,
     categoryCode: worker.categoryCode,
     startLocationText: baseObj ? baseObj.code : `База (${worker.baseId})`,
-    distanceMeters: Math.round(distanceMeters),
+    distanceMeters: Number.isFinite(plan.dist) ? Math.round(plan.dist) : plan.dist,
     vehicle: worker.vehicle,
-    vehicleLabel: isVehicle ? `${hasTunnel ? 'Шаттл тоннеля' : 'Спецавтомобиль'}${phantom && clearanceMinutes(phantom.zone) > 0 ? ' · выезд по разрешению' : ''}` : 'Пешком',
-    etaMinutes,
-    get waypoints() { return Number.isFinite(etaMinutes) ? direct.waypoints : []; }
+    vehicleLabel: plan.label,
+    ...(plan.parkingId ? { viaParkingId: plan.parkingId, borrowedVehicleKind: requiredVehicle } : {}),
+    ...(plan.leavesCarAtMtk ? { leavesCarAtMtk: plan.leavesCarAtMtk } : {}),
+    ...(plan.reclaimsCarAtMtk ? { reclaimsCarAtMtk: true } : {}),
+    etaMinutes: eta,
+    // Путевые точки — по первому обращению: расчёт готовности перрона их не читает
+    get waypoints() { return Number.isFinite(eta) ? waypointsFn() : []; }
   };
+}
+
+/** Вариант пути до стоянки: время без округления, длина, путевые точки, подпись */
+interface SvoPlan {
+  eta: number;
+  dist: number;
+  waypoints: () => { x: number; y: number }[];
+  label: string;
+  parkingId?: string;
+  leavesCarAtMtk?: string;
+  reclaimsCarAtMtk?: boolean;
+}
+
+const NO_PLAN: SvoPlan = { eta: Infinity, dist: Infinity, waypoints: () => [], label: 'Нет пути' };
+const mtkTag = (hasTunnel: boolean) => (hasTunnel ? ' · поезд МТК' : '');
+
+/**
+ * Лучший путь от точки до стоянки на одной стороне или через МТК пешком:
+ * своим ходом напрямую или пешком до автопарка → посадка → на машине из пула.
+ * Нужна спецтехника — через автопарк едут все, у кого её нет на руках.
+ */
+function svoPlan(start: { x: number; y: number }, driving: boolean, walkKmH: number, stand: Stand, requiredVehicle: VehicleKind | undefined, hasRequired: boolean): SvoPlan {
+  const weatherSpeeds = getWeatherSpeeds();
+  const direct = routeFromPoint(start, stand.id, driving ? 'VEHICLE' : 'WALK');
+  // Борт вне стоянки: последний отрезок — только на машине, по разрешению и медленнее
+  const phantom = PHANTOMS.get(stand.id);
+  const airside = (meters: number | undefined) => (phantom ? phantomExtraMinutes(phantom, meters ?? 0, weatherSpeeds.vehicleKmH) : 0);
+  const clearance = phantom && clearanceMinutes(phantom.zone) > 0 ? ' · выезд по разрешению' : '';
+
+  // Пешком на лётное поле не пускают: до фантома — только через автопарк или с машиной сопровождения
+  const directEta = !Number.isFinite(direct.distanceMeters) || (phantom && !driving)
+    ? Infinity
+    : legMinutes(direct.distanceMeters, driving, direct.hasTunnel, walkKmH) + airside(direct.airsideMeters);
+
+  if (!driving || (requiredVehicle && !hasRequired)) {
+    let best: SvoPlan | null = null;
+    for (const p of getParkingsWithVehicles(requiredVehicle)) {
+      if (GRAPH_INDEX[p.id] === undefined) continue;
+      const leg1 = routeFromPoint(start, p.id, driving ? 'VEHICLE' : 'WALK');
+      const leg2 = routeBetween(p.id, stand.id, 'VEHICLE');
+      if (!Number.isFinite(leg1.distanceMeters) || !Number.isFinite(leg2.distanceMeters)) continue;
+      const eta = legMinutes(leg1.distanceMeters, driving, leg1.hasTunnel, walkKmH)
+        + getRegulation().vehicleBoardingMin
+        + legMinutes(leg2.distanceMeters, true, false)
+        + airside(leg2.airsideMeters);
+      if (!best || eta < best.eta) {
+        const vKindLabel = requiredVehicle && VEHICLE_KIND_LABELS[requiredVehicle] ? ` (${VEHICLE_KIND_LABELS[requiredVehicle]})` : '';
+        best = {
+          eta,
+          dist: leg1.distanceMeters + leg2.distanceMeters,
+          waypoints: () => joinWaypoints(leg1.waypoints, getWaypointsForNodePath(NODE_COORD[p.id], leg2.nodePath).slice(1)),
+          label: `${leg1.hasTunnel ? 'Поездом МТК, дальше на машине' : 'На машине'} через ${p.label}${vKindLabel}${clearance}`,
+          parkingId: p.id
+        };
+      }
+    }
+    // Сравнение — по округлённому времени, как видит диспетчер
+    const r = (x: number) => Math.max(0.2, Math.round(x * 10) / 10);
+    if (best && (requiredVehicle || phantom || r(best.eta) < r(directEta))) return best;
+    // Свободных машин нет: пешего к борту на лётном поле вывозит машина сопровождения
+    // аэродромной службы — подача, дальше тот же путь, что у машины
+    if (phantom && !driving && !best) {
+      const escort = routeFromPoint(start, stand.id, 'VEHICLE');
+      if (Number.isFinite(escort.distanceMeters)) {
+        return {
+          eta: getRegulation().escortWaitMin + legMinutes(escort.distanceMeters, true, false) + airside(escort.airsideMeters),
+          dist: escort.distanceMeters,
+          waypoints: () => escort.waypoints,
+          label: `Машина сопровождения${clearance}`
+        };
+      }
+      // Борт на той стороне: пешком до МТК, поездом, у портала встречает машина сопровождения
+      if (isMtkRunning()) {
+        let viaMtk: SvoPlan | null = null;
+        for (const [a, b] of mtkCrossings()) {
+          const lead = routeFromPoint(start, a, 'WALK');
+          const ride = routeBetween(b, stand.id, 'VEHICLE');
+          if (!Number.isFinite(lead.distanceMeters) || lead.hasTunnel || !Number.isFinite(ride.distanceMeters)) continue;
+          const eta = walkMinutes(lead.distanceMeters, false, walkKmH) + mtkTrainMinutes()
+            + getRegulation().escortWaitMin + legMinutes(ride.distanceMeters, true, false) + airside(ride.airsideMeters);
+          if (viaMtk && eta >= viaMtk.eta) continue;
+          viaMtk = {
+            eta,
+            dist: lead.distanceMeters + TUNNEL_EDGE_M + ride.distanceMeters,
+            waypoints: () => joinWaypoints(lead.waypoints, getWaypointsForNodePath(NODE_COORD[b], ride.nodePath)),
+            label: `Поездом МТК, у портала — машина сопровождения${clearance}`
+          };
+        }
+        if (viaMtk) return viaMtk;
+      }
+    }
+  }
+  if (!Number.isFinite(directEta)) return NO_PLAN;
+  return {
+    eta: directEta,
+    dist: direct.distanceMeters,
+    waypoints: () => direct.waypoints,
+    label: driving ? `Спецавтомобиль${clearance}` : `Пешком${mtkTag(direct.hasTunnel)}`
+  };
+}
+
+/**
+ * Путь от портала МТК до стоянки (пешком или за рулём). От сотрудника не зависит, кроме
+ * его скорости пешком, поэтому запоминается: готовность перрона спрашивает его тысячи раз
+ * (сотрудники × стоянки на той стороне). Ключ — всё, от чего зависит ответ: закрытия,
+ * погода, регламент и свободные машины на автопарках.
+ */
+// Регламент при каждом изменении — новый объект: память своя у каждого
+const PORTAL_PLAN_MEMO = new WeakMap<object, Map<string, SvoPlan>>();
+function portalPlan(portalId: string, driving: boolean, walkKmH: number, stand: Stand, requiredVehicle: VehicleKind | undefined): SvoPlan {
+  const reg = getRegulation();
+  let memo = PORTAL_PLAN_MEMO.get(reg);
+  if (!memo) PORTAL_PLAN_MEMO.set(reg, memo = new Map());
+  const pool = getParkingsWithVehicles(requiredVehicle).map(p => p.id).join(',');
+  const key = `${closedKey}|${portalId}|${driving ? 1 : 0}|${walkKmH}|${getWeatherSpeeds().vehicleKmH}|${stand.id}|${requiredVehicle ?? ''}|${pool}|${PHANTOMS.has(stand.id) ? `${stand.x},${stand.y}` : ''}`;
+  let plan = memo.get(key);
+  if (!plan) {
+    plan = svoPlan(NODE_COORD[portalId], driving, walkKmH, stand, requiredVehicle, false);
+    // Путевые точки фиксируются сразу: сам план живёт в памяти и не должен держать устаревшие ссылки
+    const pts = Number.isFinite(plan.eta) ? plan.waypoints() : [];
+    plan = { ...plan, waypoints: () => pts };
+    if (memo.size > 20000) memo.clear();
+    memo.set(key, plan);
+  }
+  return plan;
+}
+
+/**
+ * Через МТК, когда своя машина участвует в пути, а в тоннеле её нет.
+ * drive-first: за рулём до портала своей стороны, машина остаётся там, поездом на ту сторону
+ *   и дальше пешком (или через автопарк на машине из пула).
+ * walk-first: пешком до портала, поездом к своей машине (ждёт у портала carAt) и дальше за рулём.
+ */
+function svoCrossByTrain(here: { x: number; y: number }, how: 'drive-first' | 'walk-first', walkKmH: number, stand: Stand, requiredVehicle: VehicleKind | undefined, carAt?: string): SvoPlan | null {
+  if (!isMtkRunning()) return null;
+  let best: SvoPlan | null = null;
+  for (const [a, b] of mtkCrossings()) {
+    if (how === 'walk-first' && b !== carAt) continue;
+    const lead = routeFromPoint(here, a, how === 'drive-first' ? 'VEHICLE' : 'WALK');
+    // До портала — по своей стороне, без тоннеля
+    if (!Number.isFinite(lead.distanceMeters) || lead.hasTunnel) continue;
+    const leadMin = legMinutes(lead.distanceMeters, how === 'drive-first', false, walkKmH);
+    const rest = portalPlan(b, how === 'walk-first', walkKmH, stand, requiredVehicle);
+    if (!Number.isFinite(rest.eta)) continue;
+    const eta = leadMin + mtkTrainMinutes() + rest.eta;
+    if (best && eta >= best.eta) continue;
+    const restLabel = rest.label.replace(/^Пешком$/, 'пешком').replace(/^Спецавтомобиль/, 'за рулём').replace(/^На машине/, 'на машине');
+    best = {
+      eta,
+      dist: lead.distanceMeters + TUNNEL_EDGE_M + rest.dist,
+      waypoints: () => joinWaypoints(lead.waypoints, rest.waypoints()),
+      label: how === 'drive-first'
+        ? `На машине до МТК, поездом, дальше ${restLabel}`
+        : `Пешком до МТК, поездом к своей машине, дальше ${restLabel}`,
+      ...(rest.parkingId ? { parkingId: rest.parkingId } : {}),
+      ...(how === 'drive-first' ? { leavesCarAtMtk: a } : { reclaimsCarAtMtk: true })
+    };
+  }
+  return best;
 }
 
 // 5. Find Nearest Free Worker of Specific Category
@@ -1129,13 +1440,15 @@ export function findNaiveNearestWorkerOfCategory(
  * оказавшийся после вызова в чужом секторе, возвращается к своему по графу
  * (через тоннель), а не по прямой.
  */
-export function getSvoPatrolWaypoints(start: { x: number; y: number }, baseId: string) {
-  const att = attachToSvoGraph(start);
+export function getSvoPatrolWaypoints(start: { x: number; y: number }, baseId: string, mode: RouteMode = 'WALK') {
+  const att = attachToSvoGraph(start, mode);
   const fromNodeId = att
     ? [...att.ends].sort((a, b) => a.meters - b.meters)[0].id
     : getClosestNodeId(start.x, start.y);
   const targetId = pickNearbyPatrolTargetId(baseId, fromNodeId);
-  return routeFromPoint(start, targetId).waypoints;
+  const route = routeFromPoint(start, targetId, mode);
+  // Обход не уводит в тоннель МТК и через закрытые участки: нет пути — стоим
+  return Number.isFinite(route.distanceMeters) && !route.hasTunnel ? route.waypoints : [];
 }
 
 // ВПП лежат между комплексами: север — комплекс B/C и ангары, юг — D/E/F

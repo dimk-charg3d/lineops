@@ -39,6 +39,12 @@ import {
   resetWeatherOverrides,
   setCustomRouting,
   setSvoClosedEdges,
+  setSvoClosedEdgesByMode,
+  svoDriverHomeWaypoints,
+  isMtkSegment,
+  mtkSegmentPctPerSec,
+  carAtMtkAfter,
+  vertexCoord,
   svoRoadSectionAt,
   getWeatherSpeeds,
   restoreWeatherSpeeds,
@@ -209,7 +215,7 @@ export class ShiftEngine {
     activeEngine = this;
     configureCustomAirport(this.customElements, this.customConnections);
     this.activateAirfieldModules();
-    setSvoClosedEdges(this.svoClosedEdgeKeys());
+    this.applySvoClosures();
     if (this.ctxWeather) restoreWeatherSpeeds(this.ctxWeather); else resetWeatherOverrides();
     restoreVehiclePool(this.ctxPool);
   }
@@ -925,8 +931,16 @@ export class ShiftEngine {
       }
       return getCustomReturnToBaseWaypoints(w, this.customElements, this.customConnections);
     }
-    // От того ребра, где сотрудник стоит, а не от ближайшего узла: иначе путь начинался по прямой через перрон
-    return svoWaypointsFrom({ x: w.x, y: w.y }, parking ? parking.id : homeId);
+    // От того ребра, где сотрудник стоит, а не от ближайшего узла: иначе путь начинался по прямой через перрон.
+    // Машина из пула едет на свой автопарк; своя машина — домой, а если она ждёт у портала МТК,
+    // то пешком до портала, поездом и дальше за рулём; пеший — пешком (тоннель МТК поездом)
+    const here = { x: w.x, y: w.y };
+    if (parking) {
+      const back = svoWaypointsFrom(here, parking.id, 'VEHICLE');
+      return back.length >= 2 ? back : svoWaypointsFrom(here, parking.id, 'WALK');
+    }
+    if (w.vehicle === 'APRON_VEHICLE') return svoDriverHomeWaypoints(here, homeId);
+    return svoWaypointsFrom(here, homeId, 'WALK');
   }
 
   // ===========================================================================
@@ -939,8 +953,19 @@ export class ShiftEngine {
     setActivePartsStores(mode === 'CUSTOM' ? storesOfLayout(this.customElements) : SVO_PARTS_STORES);
   }
 
-  private svoClosedEdgeKeys(): string[] {
-    return this.airfieldMode === 'SVO' ? this.closures.filter(c => c.kind === 'ROAD').flatMap(c => c.targets) : [];
+  /** Закрытые участки Шереметьево по видам: для пеших и для транспорта (ограничение «для всех» — в оба) */
+  private svoClosedEdgesByMode(mode: AirfieldMode = this.airfieldMode): { walk: string[]; vehicle: string[] } {
+    if (mode !== 'SVO') return { walk: [], vehicle: [] };
+    const roads = this.closures.filter(c => c.kind === 'ROAD');
+    return {
+      walk: roads.filter(c => (c.for ?? 'ALL') !== 'VEHICLE').flatMap(c => c.targets),
+      vehicle: roads.filter(c => (c.for ?? 'ALL') !== 'WALK').flatMap(c => c.targets)
+    };
+  }
+
+  private applySvoClosures(mode: AirfieldMode = this.airfieldMode) {
+    const { walk, vehicle } = this.svoClosedEdgesByMode(mode);
+    setSvoClosedEdgesByMode(walk, vehicle);
   }
 
   /** Закрытые стоянки и что ответить тем, кто ждёт */
@@ -960,9 +985,10 @@ export class ShiftEngine {
 
   /** Закрытия действуют на граф: у Шереметьево таблицы путей, у своей схемы перекрытые соединения */
   private syncClosures(mode: AirfieldMode = this.airfieldMode) {
-    setSvoClosedEdges(mode === 'SVO' ? this.closures.filter(c => c.kind === 'ROAD').flatMap(c => c.targets) : []);
+    this.applySvoClosures(mode);
     if (mode !== 'CUSTOM') return;
-    const wanted = new Set(this.closures.filter(c => c.kind === 'ROAD').flatMap(c => c.targets));
+    // На своей схеме дороги общие для пеших и машин: перекрывается только ограничение «для всех»
+    const wanted = new Set(this.closures.filter(c => c.kind === 'ROAD' && (c.for ?? 'ALL') === 'ALL').flatMap(c => c.targets));
     const held = this.closureConnectionIds;
     // Постоянно перекрытое в конструкторе остаётся перекрытым и после открытия
     this.customConnections = this.customConnections.map(c => {
@@ -973,21 +999,25 @@ export class ShiftEngine {
     configureCustomAirport(this.customElements, this.customConnections);
   }
 
-  private addClosure(cmd: { kind: Closure['kind']; targets: string[]; label: string; reason: string; durationMin?: number }) {
-    const held = new Set(this.closures.filter(c => c.kind === cmd.kind).flatMap(c => c.targets));
+  private addClosure(cmd: { kind: Closure['kind']; targets: string[]; label: string; reason: string; durationMin?: number; for?: Closure['for'] }) {
+    const who = cmd.kind === 'ROAD' ? cmd.for ?? 'ALL' : 'ALL';
+    // Уже закрыто для тех же (или для всех) — повторно не закрывается
+    const held = new Set(this.closures.filter(c => c.kind === cmd.kind && ((c.for ?? 'ALL') === 'ALL' || (c.for ?? 'ALL') === who)).flatMap(c => c.targets));
     const targets = cmd.targets.filter(t => !held.has(t));
     if (targets.length === 0) return;
     const closure: Closure = {
       id: `CL-${++this.closureSeq}`,
       kind: cmd.kind,
       targets,
+      ...(who !== 'ALL' ? { for: who } : {}),
       label: cmd.label,
       reason: cmd.reason,
       fromSimSec: this.simClockSec,
       ...(cmd.durationMin ? { untilSimSec: this.simClockSec + cmd.durationMin * 60 } : {})
     };
     this.closures = [...this.closures, closure];
-    this.toast(`Закрыто: ${closure.label} (${closure.reason})${this.applyClosureChange()}`, 7000);
+    const whom = closure.for === 'VEHICLE' ? ' для транспорта' : closure.for === 'WALK' ? ' для пеших' : '';
+    this.toast(`Закрыто${whom}: ${closure.label} (${closure.reason})${this.applyClosureChange()}`, 7000);
   }
 
   /** Сценарий показа: участок впереди бригады закрывается, пока она едет */
@@ -1001,7 +1031,9 @@ export class ShiftEngine {
     for (let i = Math.floor(left.length / 2); i + 1 < left.length; i++) {
       const section = svoRoadSectionAt({ x: (left[i].x + left[i + 1].x) / 2, y: (left[i].y + left[i + 1].y) / 2 }, 20);
       if (!section) continue;
-      this.addClosure({ kind: 'ROAD', targets: section.edges, label: section.isTunnel ? 'Тоннель' : section.nearStandLabel ? `Участок у стоянки ${section.nearStandLabel}` : 'Участок дороги', reason: 'Посторонний предмет (FOD)', durationMin: 30 });
+      // В тоннеле МТК — поезд: его останавливают для пеших (машинам тоннель закрыт всегда)
+      if (section.isTunnel) this.addClosure({ kind: 'ROAD', targets: section.edges, label: 'Поезд МТК', reason: 'Технический сбой поезда', durationMin: 30, for: 'WALK' });
+      else this.addClosure({ kind: 'ROAD', targets: section.edges, label: section.nearStandLabel ? `Участок у стоянки ${section.nearStandLabel}` : 'Участок дороги', reason: 'Посторонний предмет (FOD)', durationMin: 30 });
       return;
     }
   }
@@ -1097,14 +1129,20 @@ export class ShiftEngine {
   private closureVehicleFields = new Map<string, Partial<Worker>>();
 
   /** Новый остаток пути от текущей точки; null — проезда нет */
-  private rerouteWorker(w: Worker, old: TaskCrewMember, stand: Stand, task: OtoTask): TaskCrewMember | null {
+  private rerouteWorker(w0: Worker, old: TaskCrewMember, stand: Stand, task: OtoTask): TaskCrewMember | null {
+    const ahead = (w0.pathWaypoints ?? []).slice((w0.currentSegmentIndex ?? 0) + 1);
+    // Машина «ждёт у портала МТК» с назначения, но портал ещё впереди: она пока с сотрудником
+    const portal = w0.carAtMtk ? vertexCoord(w0.carAtMtk) : null;
+    const w: Worker = portal && ahead.some(q => Math.hypot(q.x - portal.x, q.y - portal.y) < 0.05) ? { ...w0, carAtMtk: undefined } : w0;
+    const keep = (m: TaskCrewMember) => this.closureVehicleFields.set(w.id, { ...this.closureVehicleFields.get(w.id), carAtMtk: carAtMtkAfter(w.carAtMtk, m) });
     // Машину из пула ещё не забрал: автопарк впереди по маршруту, и выбрать его можно заново
     const park = w.borrowedVehicleFrom ? getVehiclePool().find(p => p.id === w.borrowedVehicleFrom) : undefined;
-    const ahead = (w.pathWaypoints ?? []).slice((w.currentSegmentIndex ?? 0) + 1);
     const notBoarded = !!park && ahead.some(q => Math.hypot(q.x - park.x, q.y - park.y) < 0.05);
     if (!notBoarded) {
       const m = this.calculateEta(w, stand, undefined, undefined, undefined);
-      return Number.isFinite(m.etaMinutes) && m.waypoints.length > 0 ? { ...old, ...m } : null;
+      if (!Number.isFinite(m.etaMinutes) || m.waypoints.length === 0) return null;
+      keep(m);
+      return { ...old, ...m };
     }
     returnVehicle(park!.id, w.borrowedVehicleKind);
     const onFoot: Worker = { ...w, vehicle: w.ownVehicleParked ? 'APRON_VEHICLE' : 'WALK', borrowedVehicleFrom: undefined, borrowedVehicleKind: undefined, ownVehicleParked: undefined };
@@ -1121,6 +1159,7 @@ export class ShiftEngine {
     } else {
       this.closureVehicleFields.set(w.id, { vehicle: onFoot.vehicle, borrowedVehicleFrom: undefined, borrowedVehicleKind: undefined, ownVehicleParked: undefined, borrowedVehicleNo: undefined });
     }
+    keep(m);
     return { ...old, ...m };
   }
 
@@ -1424,6 +1463,7 @@ export class ShiftEngine {
       if (w.id === replacement.id) {
         return {
           ...w, vehicle, borrowedVehicleFrom, borrowedVehicleKind, borrowedVehicleNo, ownVehicleParked,
+          carAtMtk: carAtMtkAfter(w.carAtMtk, finalMember),
           status: 'IN_TRANSIT' as WorkerStatus,
           currentTaskId: task.id,
           pathWaypoints: finalMember.waypoints,
@@ -1534,10 +1574,14 @@ export class ShiftEngine {
 
       if (worker.status === 'IN_TRANSIT' || worker.status === 'RETURNING_TO_BASE') {
         const finalStatus: WorkerStatus = worker.status === 'IN_TRANSIT' ? 'WORKING_ON_SITE' : 'FREE_STATIONARY';
+        // Вернулся домой через портал, где ждала своя машина: дальше он снова за рулём
+        const carPortal = worker.status === 'RETURNING_TO_BASE' && worker.carAtMtk ? vertexCoord(worker.carAtMtk) : null;
+        const reclaimed = !!carPortal && (worker.pathWaypoints ?? []).some(q => Math.hypot(q.x - carPortal.x, q.y - carPortal.y) < 0.05);
+        const arrived = reclaimed ? { carAtMtk: undefined } : {};
         // Нет маршрута — сотрудник считается прибывшим
         if (!worker.pathWaypoints || worker.pathWaypoints.length <= 1) {
           const lastPt = worker.pathWaypoints && worker.pathWaypoints.length > 0 ? worker.pathWaypoints[0] : { x: worker.x, y: worker.y };
-          return { ...worker, x: lastPt.x, y: lastPt.y, status: finalStatus, pathWaypoints: undefined, currentSegmentIndex: undefined };
+          return { ...worker, ...arrived, x: lastPt.x, y: lastPt.y, status: finalStatus, pathWaypoints: undefined, currentSegmentIndex: undefined };
         }
         const currIdx = worker.currentSegmentIndex || 0;
         const targetPt = worker.pathWaypoints[currIdx + 1];
@@ -1545,6 +1589,7 @@ export class ShiftEngine {
           const lastPt = worker.pathWaypoints[worker.pathWaypoints.length - 1];
           return {
             ...worker,
+            ...arrived,
             x: lastPt ? lastPt.x : worker.x,
             y: lastPt ? lastPt.y : worker.y,
             status: finalStatus,
@@ -1565,13 +1610,18 @@ export class ShiftEngine {
           if (isFirstSeg && distPct > 2.0) accelFactor = 0.65;
           else if (isFinalSeg && distPct < 3.5) accelFactor = 0.55;
         }
-        const pctPerSec = (worker.pathSpeedPctPerSimSec != null
-          ? worker.pathSpeedPctPerSimSec
-          : ((fallbackSpeedKmH * 1000 / 3600) / 4000) * 100
-        ) * accelFactor * simSpeed;
+        // Отрезок в тоннеле МТК — поездом: со скоростью поезда (с ожиданием), а не пешком или на машине
+        const onTrain = !this.isCustomMode && worker.pathSpeedPctPerSimSec == null
+          && isMtkSegment(worker.pathWaypoints[currIdx] ?? worker, targetPt);
+        const pctPerSec = (onTrain
+          ? mtkSegmentPctPerSec()
+          : worker.pathSpeedPctPerSimSec != null
+            ? worker.pathSpeedPctPerSimSec
+            : ((fallbackSpeedKmH * 1000 / 3600) / 4000) * 100
+        ) * (onTrain ? 1 : accelFactor) * simSpeed;
         const moved = followPath(worker.x, worker.y, worker.pathWaypoints, currIdx, pctPerSec * dtSec);
         if (moved.done) {
-          return { ...worker, x: moved.x, y: moved.y, status: finalStatus, pathWaypoints: undefined, currentSegmentIndex: undefined };
+          return { ...worker, ...arrived, x: moved.x, y: moved.y, status: finalStatus, pathWaypoints: undefined, currentSegmentIndex: undefined };
         }
         return { ...worker, x: moved.x, y: moved.y, currentSegmentIndex: moved.idx };
       }
@@ -1586,7 +1636,7 @@ export class ShiftEngine {
         if (pathDone || !worker.pathWaypoints) {
           const waypoints = this.isCustomMode && this.customElements.length > 0
             ? getCustomPatrolWaypoints(worker, this.customElements, this.customConnections)
-            : getSvoPatrolWaypoints({ x: worker.x, y: worker.y }, worker.baseId);
+            : getSvoPatrolWaypoints({ x: worker.x, y: worker.y }, worker.baseId, worker.vehicle === 'APRON_VEHICLE' && !worker.carAtMtk ? 'VEHICLE' : 'WALK');
           if (waypoints.length < 2) {
             return { ...worker, status: 'FREE_STATIONARY' as WorkerStatus, homingToBase: undefined, pathWaypoints: undefined, currentSegmentIndex: undefined };
           }
@@ -2032,6 +2082,7 @@ export class ShiftEngine {
     this.workers = this.workers.map(w => w.id === workerId ? {
       ...worker,
       ...carried,
+      carAtMtk: carAtMtkAfter(worker.carAtMtk, member),
       status: 'IN_TRANSIT' as const,
       currentTaskId: task.id,
       pathWaypoints: member.waypoints,

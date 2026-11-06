@@ -191,7 +191,7 @@ export function useSimulationEngine(
   useEffect(() => {
     if (remote) setActivePartsStores(airfieldMode === 'CUSTOM' ? storesOfLayout(customElements) : SVO_PARTS_STORES);
   }, [remote, airfieldMode, customElements]);
-  const addClosure = useCallback((c: { kind: Closure['kind']; targets: string[]; label: string; reason: string; durationMin?: number }) => send({ type: 'ADD_CLOSURE', ...c }), [send]);
+  const addClosure = useCallback((c: { kind: Closure['kind']; targets: string[]; label: string; reason: string; durationMin?: number; for?: Closure['for'] }) => send({ type: 'ADD_CLOSURE', ...c }), [send]);
   const clearClosure = useCallback((id: string) => send({ type: 'CLEAR_CLOSURE', id }), [send]);
   const unassignWorker = useCallback((taskId: string, workerId: string, reason: string) => send({ type: 'UNASSIGN', taskId, workerId, reason }), [send]);
 

@@ -255,6 +255,8 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       borrowedVehicleKind,
       borrowedVehicleNo,
       ownVehicleParked,
+      // Путь через МТК оставляет свою машину у портала; путь, который её забирает, — освобождает
+      carAtMtk: final.leavesCarAtMtk ?? (final.reclaimsCarAtMtk ? undefined : w.carAtMtk),
       status: 'IN_TRANSIT' as WorkerStatus,
       currentTaskId: taskId,
       pathWaypoints: final.waypoints,
