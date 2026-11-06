@@ -11,7 +11,7 @@
 import React from 'react';
 import type { BridgeWorker } from '../services/engineerBridge';
 import { aircraftGroupOf, AIRCRAFT_GROUP_LABEL } from '../core/qualification';
-import { VEHICLE_LABEL, WORKER_STATUS } from '../utils/workerStatus';
+import { VEHICLE_LABEL, workerStatusOf } from '../utils/workerStatus';
 import type { CategoryCode } from '../types';
 
 /** Категория одним словом */
@@ -28,7 +28,7 @@ export function ratingTitle(types: string[]): string {
 }
 
 export const EngineerProfile: React.FC<{ worker: BridgeWorker }> = ({ worker }) => {
-  const st = WORKER_STATUS[worker.status];
+  const st = workerStatusOf(worker);
 
   return (
     <div className="px-4 py-3 border-b space-y-2" style={{ borderColor: 'var(--border)', background: 'var(--surface)' }}>

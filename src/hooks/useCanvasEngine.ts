@@ -26,7 +26,7 @@ import { Closure, EmergencyZone, Worker, OtoTask, HoverTooltipData, ThemeMode, W
 import { SVO_RUNWAY_MID_Y } from '../constants/index';
 import { drawEmergencyZone, drawShelters, ShelterMark } from '../canvas/layers/emergency';
 import { STATUS_COLORS } from '../constants/mapPalette';
-import { canMoveWorker } from '../utils/workerStatus';
+import { canMoveWorker, workerStatusOf } from '../utils/workerStatus';
 import type { StandCoverageResult } from '../services/coverage';
 import type { AirfieldDecor } from '../services/airportBuilder';
 import { buildCustomScene, buildSvoScene, FIELD_H, FIELD_W, MapScene, markerDensity, Rect, rectOf, SceneStand, SVO_UNITS_PER_M } from '../services/mapScene';
@@ -631,7 +631,7 @@ export function useCanvasEngine({
         title: worker.name,
         subtitle: CATEGORY_RU[worker.categoryCode] ?? worker.categoryCode,
         details: [
-          { label: 'Статус:', value: STATUS_RU[worker.status] ?? worker.status },
+          { label: 'Статус:', value: worker.emergencyShelter ? workerStatusOf(worker).label : STATUS_RU[worker.status] ?? worker.status },
           { label: 'База приписки:', value: base ? base.name : worker.baseId },
           { label: 'Транспорт:', value: worker.vehicle === 'APRON_VEHICLE' ? 'Спецавтомобиль (20 км/ч)' : 'Пешком (4.5 км/ч)' },
           { label: 'Текущий вызов:', value: taskLabel },

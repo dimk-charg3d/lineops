@@ -17,7 +17,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { X, Download, HelpCircle, Crosshair, ZoomIn, ZoomOut } from 'lucide-react';
-import type { OtoTask, Stand } from '../types';
+import type { Emergency, OtoTask, Stand } from '../types';
 import { formatSimClock } from '../utils/time';
 import {
   buildBars, buildRows, summarize, toCsv, PHASE_LABEL,
@@ -34,6 +34,8 @@ interface TimelineModalProps {
   simClockSec?: number;
   /** Стоянки текущего аэродрома: подписи строк */
   stands?: Stand[];
+  /** ЧС смены: красные полосы на шкале — время, когда вызовы в зоне стояли на паузе */
+  emergencies?: Emergency[];
 }
 
 type Filter = 'ALL' | 'OPEN' | 'BREACHED';
@@ -100,6 +102,7 @@ const HelpPanel: React.FC = () => (
         <li><b style={{ color: 'var(--text)' }}>Красная черта</b> — срок прибытия по нормативу вызова (по заданию 15 минут, меняется в «Параметрах смены»). Если бригада пришла позже, строка отмечена как нарушение.</li>
         <li><b style={{ color: 'var(--text)' }}>Серый крестик</b> — вызов отменён диспетчерской: фазы обрываются на этот момент, прогноза нет, причина в подробностях.</li>
         <li><b style={{ color: 'var(--text)' }}>Синяя линия</b> — «сейчас» по часам смены. Время на шкале — часы симуляции.</li>
+        <li><b style={{ color: 'var(--text)' }}>Красная штриховка во всю высоту</b> — ЧС: вызовы в зоне стояли на паузе, время паузы в норматив не входит, срок сдвинут на неё.</li>
         <li><b style={{ color: 'var(--text)' }}>Вид «Стоянки»:</b> вызовы на одной стоянке, идущие одновременно, ложатся на разные дорожки. <b style={{ color: 'var(--text)' }}>Вид «Сотрудники»:</b> очередь не считается, «Занят» — суммарное время в пути, на борту и в работах.</li>
         <li>Клик по полосе открывает подробности вызова. Колесо мыши с Shift прокручивает время, кнопки лупы меняют масштаб.</li>
       </ul>
@@ -162,7 +165,7 @@ const Detail: React.FC<{ bar: GanttBar; standLabel: string; onClose: () => void 
   );
 };
 
-export const TimelineModal: React.FC<TimelineModalProps> = ({ isOpen, onClose, tasks, archivedTasks = [], simClockSec = 0, stands }) => {
+export const TimelineModal: React.FC<TimelineModalProps> = ({ isOpen, onClose, tasks, archivedTasks = [], simClockSec = 0, stands, emergencies = [] }) => {
   const [view, setView] = useState<GanttView>('CALLS');
   const [filter, setFilter] = useState<Filter>('ALL');
   const [pxPerMin, setPxPerMin] = useState(16);
@@ -349,6 +352,18 @@ export const TimelineModal: React.FC<TimelineModalProps> = ({ isOpen, onClose, t
               {/* Сетка и линия «сейчас» поверх строк */}
               <div className="absolute pointer-events-none" style={{ left: LABEL_W, top: 32, bottom: 0, width: chartW }}>
                 {ticks.map(s => <span key={s} className="absolute top-0 bottom-0" style={{ left: x(s), borderLeft: '1px solid var(--border)' }} />)}
+                {emergencies.filter(e => (e.clearedSimSec ?? simClockSec) >= t0).map(e => {
+                  const from = Math.max(t0, e.declaredSimSec);
+                  const to = e.clearedSimSec ?? simClockSec;
+                  return (
+                    <span
+                      key={e.id}
+                      className="absolute top-0 bottom-0"
+                      style={{ left: x(from), width: Math.max(2, x(to) - x(from)), background: 'repeating-linear-gradient(135deg, rgba(239,68,68,.16) 0 6px, rgba(239,68,68,.06) 6px 12px)', borderLeft: '2px solid var(--danger)' }}
+                      title={`ЧС: ${e.label} · ${clockSec(e.declaredSimSec)}–${e.clearedSimSec != null ? clockSec(e.clearedSimSec) : 'идёт'}. Вызовы в зоне на паузе, норматив не шёл`}
+                    />
+                  );
+                })}
                 <span className="absolute top-0 bottom-0 z-10" style={{ left: x(simClockSec) - 1, width: 2, background: 'var(--accent)' }} title={`Сейчас ${clockSec(simClockSec)}`} />
               </div>
 

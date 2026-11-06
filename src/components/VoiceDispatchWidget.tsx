@@ -495,6 +495,13 @@ function formatCore(action: VoiceAction): string {
       return action.speed === 'faster' ? '⏩ Быстрее' : action.speed === 'slower' ? '⏪ Медленнее' : `⏩ Скорость ×${action.speed}`;
     case 'RUN_SCENARIO':
       return `🎬 Сценарий: ${action.scenarioName}`;
+    case 'DECLARE_EMERGENCY': {
+      const what = { AIR: 'Воздушная опасность', FIRE: 'Пожар или разлив', BOMB: 'Подозрительный предмет', STORM: 'Гроза, шквал' }[action.kind];
+      const where = action.standId ? `у стоянки ${action.standId.replace('STAND_', '')}` : action.zone === 'NORTH' ? 'северный комплекс' : action.zone === 'SOUTH' ? 'южный комплекс' : 'весь аэродром';
+      return `🚨 ЧС: ${what} · ${where} · ${action.reason}`;
+    }
+    case 'CLEAR_EMERGENCY':
+      return '🛡 Отбой ЧС';
     default:
       return 'Неизвестная команда';
   }

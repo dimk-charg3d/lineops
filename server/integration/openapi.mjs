@@ -83,7 +83,8 @@ export const integrationSchemas = {
   }),
   ApiShift: obj({
     airport: str, shift: str, time: iso, slaMinutes: num, weather: str, simulation: obj({ speed: num, paused: bool, scenario: { type: 'string', nullable: true } }),
-    calls: obj({ open: int, aog: int, atRisk: int, breached: int }), anomalies: obj({ total: int, red: int }), workers: obj({ total: int, available: int, offShift: int }), shuttles: obj({ total: int, free: int })
+    calls: obj({ open: int, aog: int, atRisk: int, breached: int }), anomalies: obj({ total: int, red: int }), workers: obj({ total: int, available: int, offShift: int }), shuttles: obj({ total: int, free: int }),
+    emergency: { ...obj({ id: str, kind: str, label: str, sheltered: int, people: int, heldCalls: int }), nullable: true, description: 'Действующая ЧС; null — нет' }
   }),
   ApiCall: {
     ...obj({
@@ -91,7 +92,7 @@ export const integrationSchemas = {
       state: { type: 'string', enum: callStates, description: 'NEW — ищем бригаду; AWAITING_ACCEPT — ждём ответа инженера; EN_ROUTE — едут; ON_SITE — у борта; WAITING_PART — у борта, ждут деталь; IN_WORK — работы' },
       priority, stand: { type: 'string', example: '125' }, standId: str,
       aircraft: obj({ type: str, tail: str, flight: str }), fault: obj({ id: str, name: str, ata: str, category: str }),
-      sla: obj({ limitMin: num, deadlineAt: iso, state: oneOf('ON_TRACK', 'AT_RISK', 'MET', 'BREACHED', 'NOT_APPLICABLE'), leftMin: num, expectedLateMin: num, arrivedAfterMin: num }),
+      sla: obj({ limitMin: num, deadlineAt: iso, state: { ...oneOf('ON_TRACK', 'AT_RISK', 'MET', 'BREACHED', 'NOT_APPLICABLE', 'PAUSED'), description: 'PAUSED — вызов на паузе ЧС: норматив стоит до отбоя' }, leftMin: num, expectedLateMin: num, arrivedAfterMin: num, pausedMin: { type: 'number', description: 'Сколько минут вызов простоял на паузе ЧС: в норматив не входит' } }),
       crew: arr(obj({ workerId: str, employeeNumber: str, name: str, category: str, response: { ...oneOf('PENDING', 'ACCEPTED'), description: 'Ответ инженера на вызов' }, etaMin: num, etaAt: iso, distanceM: num, transport: str })),
       requiredCrew: crewNeed,
       part: obj({ name: str, delivery, store: str, shuttle: str, carriedBy: str, etaMin: num, delivered: bool, explanation: str }),
@@ -130,7 +131,7 @@ export const integrationSchemas = {
   ApiRequest: obj({ id: str, state: oneOf('NEW', 'ACCEPTED', 'REJECTED'), source: oneOf('PILOT', 'CABIN_CREW', 'GROUND_STAFF', 'OCC'), stand: str, standId: str, text: str, tail: str, flight: str, reporter: str, reportedAt: iso, rejectReason: str, callId: str, callState: oneOf(...callStates) }),
   ApiWorker: obj({
     id: str, employeeNumber: str, name: str, category: str, ratings: arr(obj({ aircraftTypes: arr(str), validUntil: { type: 'string', format: 'date' } })),
-    state: oneOf('AVAILABLE', 'EN_ROUTE', 'ON_SITE', 'RETURNING', 'OFF_SHIFT'), currentCallId: { type: 'string', nullable: true }, baseId: str, transport: str,
+    state: { ...oneOf('AVAILABLE', 'EN_ROUTE', 'ON_SITE', 'RETURNING', 'OFF_SHIFT', 'SHELTERING', 'SHELTERED'), description: 'SHELTERING, SHELTERED — ЧС: идёт в укрытие или в укрытии (shelter), до отбоя вызовов не получает' }, shelter: str, currentCallId: { type: 'string', nullable: true }, baseId: str, transport: str,
     respondsViaApi: { type: 'boolean', description: 'На вызовы отвечает внешнее устройство: без ответа вызов уйдёт другому' },
     position: obj({ lat: num, lon: num, x: num, y: num, source: oneOf('GPS', 'MODEL'), accuracyM: num })
   }),
@@ -164,10 +165,10 @@ export const integrationSchemas = {
   },
   ApiVehicleAvailability: obj({ type: str, label: str, free: int, total: int }),
   ApiAnomaly: {
-    ...obj({ id: str, kind: oneOf('QUEUE_LONG', 'NO_REPLY', 'ROUTE_STALLED', 'NO_QUALIFIED', 'NO_FREE_QUALIFIED', 'NO_VEHICLE', 'GPS_LOST'), severity: oneOf('red', 'amber'), callId: str, externalRef: str, stand: str, workerId: str, employeeNumber: str, title: str, message: str, action: { type: 'string', nullable: true, description: 'Что проверить или сделать' }, since: iso }),
+    ...obj({ id: str, kind: oneOf('QUEUE_LONG', 'NO_REPLY', 'ROUTE_STALLED', 'NO_QUALIFIED', 'NO_FREE_QUALIFIED', 'NO_VEHICLE', 'GPS_LOST', 'EMERGENCY_NO_ACK'), severity: oneOf('red', 'amber'), callId: str, externalRef: str, stand: str, workerId: str, employeeNumber: str, title: str, message: str, action: { type: 'string', nullable: true, description: 'Что проверить или сделать' }, since: iso }),
     example: { id: 'EXT-MW23H4DZ-9418:vehicle', kind: 'NO_VEHICLE', severity: 'red', callId: 'EXT-MW23H4DZ-9418', stand: '125', title: 'Нет спецтехники: Автовышка', message: 'Вызов требует автовышку, свободных единиц в автопарках нет.', action: 'Дождитесь возврата техники или измените требование в каталоге для новых вызовов.', since: '2026-11-04T10:15:00.000Z' }
   },
-  ApiAlert: obj({ kind: oneOf('SLA_BREACHED', 'SLA_RISK', 'SLA_NO_CREW', 'PART_NOT_IN_STOCK', 'PART_WAITS_SHUTTLE'), severity: oneOf('red', 'amber'), callId: str, externalRef: str, stand: str, priority, deadlineAt: iso, leftMin: num, etaLeftMin: num, lateMin: num, part: str, etaMin: num, message: str }),
+  ApiAlert: obj({ kind: oneOf('EMERGENCY', 'SLA_BREACHED', 'SLA_RISK', 'SLA_NO_CREW', 'PART_NOT_IN_STOCK', 'PART_WAITS_SHUTTLE'), emergencyId: str, declaredAt: iso, severity: oneOf('red', 'amber'), callId: str, externalRef: str, stand: str, priority, deadlineAt: iso, leftMin: num, etaLeftMin: num, lateMin: num, part: str, etaMin: num, message: str }),
   ApiEvent: {
     ...obj({ id: { type: 'integer', description: 'Растёт' }, type: str, at: iso, data: { type: 'object' } }),
     example: { id: 1793795414891002, type: 'call.assigned', at: '2026-11-04T10:15:02.000Z', data: { callId: 'EXT-MW23H4DZ-9418', externalRef: 'ЗАЯВКА-0001', stand: '125', standId: 'STAND_125', tail: 'RA-73001', priority: 'URGENT', crew: [{ workerId: 'w-b1-02', name: 'Фролов Г. В.', etaMin: 3.3 }], etaMin: 3.3 } }

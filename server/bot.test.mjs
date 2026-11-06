@@ -278,6 +278,31 @@ describe('бот: ЧС', () => {
   });
 });
 
+describe('бот: ЧС у начальника смены', () => {
+  it('кнопка «🚨 ЧС»: объявить в один нажим, сообщения о ЧС и все в укрытии, перекличка, отбой с итогом', async () => {
+    const { host, api, advance, msg, press } = setup();
+    await msg(91, '/start lead');
+    await advance(200);
+    await msg(91, '🚨 ЧС');
+    expect(JSON.stringify(api.of('sendMessage').at(-1).params.reply_markup)).toContain('em:AIR:ALL');
+    await press(91, 'em:AIR:ALL', 500);
+    expect(host.engine.getState().emergency?.kind).toBe('AIR');
+    await advance(1500);
+    expect(api.texts(91).some(t => /ЧС: Воздушная опасность/.test(t || ''))).toBe(true);
+    await msg(91, '📊 Сводка');
+    expect(api.texts(91).at(-1)).toMatch(/ЧС: Воздушная опасность/);
+    await msg(91, '🚨 ЧС');
+    expect(api.texts(91).at(-1)).toMatch(/В укрытии/);
+    for (let i = 0; i < 40 && host.engine.getState().emergency?.allShelteredSimSec == null; i++) await advance(10_000);
+    await advance(1500);
+    if (host.engine.getState().emergency?.allShelteredSimSec != null) expect(api.texts(91).some(t => /Все в укрытии/.test(t || ''))).toBe(true);
+    await press(91, 'em:off', 600);
+    expect(host.engine.getState().emergency).toBeNull();
+    await advance(1500);
+    expect(api.texts(91).some(t => /Отбой ЧС/.test(t || ''))).toBe(true);
+  }, 60_000);
+});
+
 describe('бот: начальник смены', () => {
   it('сводка, AOG и тревога приходят сами', async () => {
     const { host, api, advance, desk, msg, qr } = setup();

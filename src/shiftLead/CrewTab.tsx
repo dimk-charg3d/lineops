@@ -10,7 +10,7 @@ import type { CategoryCode, Facility, VehicleKind, Worker } from '../types';
 import type { Regulation as Reg } from '../services/regulation';
 import { RegulationModal } from '../components/RegulationModal';
 import { DEFAULT_POSITION, validateNewWorker, type NewWorkerInput } from '../engine/roster';
-import { CATEGORY_NAME, WORKER_STATUS } from '../utils/workerStatus';
+import { CATEGORY_NAME, workerStatusOf } from '../utils/workerStatus';
 import { formatSimClock } from '../utils/time';
 import { getVehiclePool, gseSummary } from '../services/vehiclePool';
 import { VEHICLE_KIND_LABELS } from '../constants';
@@ -99,7 +99,7 @@ export const CrewTab: React.FC<CrewTabProps> = ({ workers, facilities, regulatio
 
           <div className="space-y-0.5 max-h-[calc(100vh-230px)] overflow-y-auto -mx-1 px-1">
             {workers.map(w => {
-              const st = w.offShift ? { label: 'не на смене', color: 'var(--text-3)' } : w.awaitingAck ? { label: 'не ответил', color: 'var(--warn)' } : WORKER_STATUS[w.status];
+              const st = w.offShift ? { label: 'не на смене', color: 'var(--text-3)' } : w.awaitingAck ? { label: 'не ответил', color: 'var(--warn)' } : workerStatusOf(w);
               return (
                 <div key={w.id} className="rounded-lg px-2.5 py-2 hover:bg-[var(--surface-2)]">
                   <div className="flex items-center gap-3">

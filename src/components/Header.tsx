@@ -173,7 +173,9 @@ export const Header: React.FC<HeaderProps> = ({
   const menuItem = 'w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-[13px] cursor-pointer transition-colors hover:bg-[var(--surface-2)] disabled:opacity-50 disabled:cursor-not-allowed';
 
   const active = tasks.filter(t => t.status === 'DISPATCHED' || t.status === 'WORKING').length;
-  const queued = tasks.filter(t => t.status === 'QUEUED').length;
+  const queued = tasks.filter(t => t.status === 'QUEUED' && !t.emergencyHold).length;
+  // На паузе ЧС — отдельно: это не нехватка людей, а решение диспетчера
+  const held = tasks.filter(t => t.status === 'QUEUED' && t.emergencyHold).length;
   const within = dispatchStats.length > 0
     ? Math.round((dispatchStats.filter(s => s.within15).length / dispatchStats.length) * 100)
     : null;
@@ -307,6 +309,12 @@ export const Header: React.FC<HeaderProps> = ({
           <span>в очереди</span>
           <span className="num text-[15px] font-semibold" style={{ color: queued > 0 ? 'var(--warn)' : 'var(--text)' }}>{queued}</span>
         </div>
+        {held > 0 && (
+          <div className="flex items-baseline gap-1.5" title="Вызовы в зоне ЧС: ждут отбоя, норматив не идёт">
+            <span>пауза ЧС</span>
+            <span className="num text-[15px] font-semibold" style={{ color: 'var(--danger)' }}>{held}</span>
+          </div>
+        )}
         <div className="flex items-baseline gap-1.5" title={`Доля вызовов, на которые бригада прибывает не позднее норматива (${getRegulation().slaMinutes} мин)`}>
           <span>успеваем за {getRegulation().slaMinutes} мин</span>
           <span className="num text-[15px] font-semibold" style={{ color: within == null ? 'var(--text-3)' : within === 100 ? 'var(--ok)' : 'var(--warn)' }}>

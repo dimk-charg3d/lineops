@@ -8,7 +8,8 @@
  * регламента смены, поэтому их можно менять в «Параметрах».
  * ============================================================================
  */
-import type { CrewNotification, OtoTask, Worker } from '../types';
+import type { CrewNotification, Emergency, OtoTask, Worker } from '../types';
+import { EMERGENCY_ACK_SEC } from './emergency';
 import type { Regulation } from './regulation';
 import { explainCandidates } from './candidateExplain';
 import { evaluateWorker } from '../core/qualification';
@@ -16,7 +17,7 @@ import { gseSummary } from './vehiclePool';
 import { VEHICLE_KIND_LABELS } from '../constants/faultCatalog';
 import { calculateTaskTransitProgressPct } from '../utils/progress';
 
-export type AnomalyKind = 'QUEUE_LONG' | 'NO_REPLY' | 'ROUTE_STALLED' | 'NO_QUALIFIED' | 'NO_FREE_QUALIFIED' | 'NO_VEHICLE' | 'GPS_LOST';
+export type AnomalyKind = 'QUEUE_LONG' | 'NO_REPLY' | 'ROUTE_STALLED' | 'NO_QUALIFIED' | 'NO_FREE_QUALIFIED' | 'NO_VEHICLE' | 'GPS_LOST' | 'EMERGENCY_NO_ACK';
 
 export interface ShiftAnomaly {
   id: string;
@@ -44,6 +45,8 @@ export interface AnomalyInput {
   simClockSec: number;
   regulation: Regulation;
   routeWatch: RouteWatch;
+  /** Действующая ЧС: кто из зоны не отвечает на тревогу */
+  emergency?: Emergency | null;
 }
 
 export interface AnomalyResult {
@@ -55,15 +58,31 @@ const fmtMin = (min: number) => `${Math.max(0, Math.round(min * 10) / 10).toStri
 const shortStand = (label: string) => label.replace(/^Стоянка\s*/i, '');
 
 export function buildShiftAnomalies(input: AnomalyInput): AnomalyResult {
-  const { tasks, workers, notifications, stands, simClockSec, regulation, routeWatch } = input;
+  const { tasks, workers, notifications, stands, simClockSec, regulation, routeWatch, emergency } = input;
   const out: ShiftAnomaly[] = [];
   const nextWatch: RouteWatch = {};
   const standOf = (id: string) => stands.find(s => s.id === id);
   const vehicleFree = new Map(gseSummary().map(g => [g.kind, g.free]));
   const busyIds = new Set(tasks.filter(t => t.status === 'DISPATCHED' || t.status === 'WORKING').flatMap(t => t.crew.map(m => m.workerId)));
 
+  // ЧС: сотрудник из зоны с телефоном не ответил на тревогу и не в укрытии — его ищут первым
+  if (emergency) {
+    const since = simClockSec - emergency.declaredSimSec;
+    for (const r of emergency.roll) {
+      if (!r.phone || r.state === 'SHELTERED' || r.ackSimSec != null || since <= EMERGENCY_ACK_SEC) continue;
+      out.push({
+        id: `${emergency.id}:${r.workerId}:noack`, kind: 'EMERGENCY_NO_ACK', tone: 'danger', workerId: r.workerId,
+        title: `${r.workerName} не отвечает на тревогу ЧС`,
+        detail: `${emergency.label}: ${Math.round(since)} с без ответа. Укрытие — ${r.shelterLabel}.`,
+        action: 'Позвоните сотруднику; последняя точка — на карте.'
+      });
+    }
+  }
+
   for (const task of tasks) {
     if (task.status === 'COMPLETED') continue;
+    // Пауза ЧС: ожидание — решение диспетчера, а не сбой подбора
+    if (task.emergencyHold) continue;
     const stand = standOf(task.standId);
     const label = shortStand(task.standLabel);
 

@@ -451,7 +451,7 @@ export class ShiftEngine {
     const { anomalies, routeWatch } = buildShiftAnomalies({
       tasks: this.tasks, workers: this.workers, notifications: this.notifications,
       stands: this.getStands().map(s => ({ id: s.id, label: s.label, aircraftType: s.aircraftType ?? '' })),
-      simClockSec: this.simClockSec, regulation: this.regulation, routeWatch: this.routeWatch
+      simClockSec: this.simClockSec, regulation: this.regulation, routeWatch: this.routeWatch, emergency: this.emergency
     });
     this.routeWatch = routeWatch;
     return anomalies;
@@ -1080,6 +1080,7 @@ export class ShiftEngine {
       return {
         ...base,
         status: arrived ? 'FREE_STATIONARY' : 'RETURNING_TO_BASE',
+        emergencyShelter: shelter.code || shelter.name,
         homingToBase: undefined,
         pathWaypoints: arrived ? undefined : path,
         pathSpeedPctPerSimSec: undefined,
@@ -1100,11 +1101,21 @@ export class ShiftEngine {
     const byId = new Map(this.workers.map(w => [w.id, w]));
     let changed = false;
     const roll = e.roll.map(r => {
-      if (r.state === 'SHELTERED') return r;
       const w = byId.get(r.workerId);
       if (!w) return r;
+      if (r.state === 'SHELTERED') {
+        // Телефон с живым GPS ушёл от укрытия: в перекличке снова «в пути», диспетчер это видит
+        const f = w.gps?.live ? this.activeFacilities.find(x => x.id === r.shelterId) : undefined;
+        if (!f || metersBetween(w, f) <= 300) return r;
+        changed = true;
+        this.toast(`${w.name} покинул укрытие ${r.shelterLabel}.`, 6000);
+        return { ...r, state: 'EN_ROUTE' as const, shelteredSimSec: undefined };
+      }
       const arrived = w.status !== 'RETURNING_TO_BASE' && !w.pathWaypoints;
       if (!arrived || (r.phone && !w.gps?.live)) return r;
+      // По GPS — только рядом с укрытием, а не там, где он остановился
+      const shelter = w.gps?.live ? this.activeFacilities.find(x => x.id === r.shelterId) : undefined;
+      if (shelter && metersBetween(w, shelter) > 300) return r;
       changed = true;
       return { ...r, state: 'SHELTERED' as const, shelteredSimSec: this.simClockSec };
     });
@@ -1164,12 +1175,15 @@ export class ShiftEngine {
         emergencyHold: undefined,
         waitingReason: undefined,
         emergencyPauseSec: (t.emergencyPauseSec ?? 0) + pause,
-        ...(t.createdAtSimSec != null ? { createdAtSimSec: t.createdAtSimSec + pause } : {})
+        emergencyPauses: [...(t.emergencyPauses ?? []), { fromSimSec: now - pause, toSimSec: now, label: e.label }],
+        ...(t.createdAtSimSec != null ? { createdAtSimSec: t.createdAtSimSec + pause, reportedAtSimSec: t.reportedAtSimSec ?? t.createdAtSimSec } : {})
       };
     });
     const inRoll = new Set(e.roll.map(r => r.workerId));
-    this.workers = this.workers.map(w => {
-      if (!inRoll.has(w.id) || w.currentTaskId) return w;
+    this.workers = this.workers.map(w0 => {
+      if (!inRoll.has(w0.id)) return w0;
+      const w = { ...w0, emergencyShelter: undefined };
+      if (w.currentTaskId) return w;
       const home = this.buildReturnWaypoints(w, w.dutyStandId || w.baseId);
       // Как перетащенный диспетчером: идёт на базу и всё это время свободен для вызова
       return home.length >= 2
@@ -1876,6 +1890,11 @@ export class ShiftEngine {
         return { ...worker, x: moved.x, y: moved.y, currentSegmentIndex: moved.idx };
       }
 
+      // ЧС: в укрытии стоят до отбоя, обхода нет
+      if (worker.status === 'FREE_PATROLLING' && worker.emergencyShelter) {
+        return { ...worker, status: 'FREE_STATIONARY' as WorkerStatus, homingToBase: undefined, pathWaypoints: undefined, currentSegmentIndex: undefined };
+      }
+
       // Обход своего сектора строго по дорожному графу
       if (worker.status === 'FREE_PATROLLING') {
         const pathDone = !worker.pathWaypoints || worker.pathWaypoints.length < 2 || (worker.currentSegmentIndex || 0) >= worker.pathWaypoints.length - 1;
@@ -1916,7 +1935,8 @@ export class ShiftEngine {
         borrowedVehicleFrom: undefined,
         borrowedVehicleKind: undefined,
         ownVehicleParked: undefined,
-        status: w.isPatrolPreference ? 'FREE_PATROLLING' : 'FREE_STATIONARY',
+        // Сдал машину в автопарке, который служит укрытием при ЧС: остаётся в нём
+        status: w.isPatrolPreference && !w.emergencyShelter ? 'FREE_PATROLLING' : 'FREE_STATIONARY',
         pathWaypoints: undefined,
         currentSegmentIndex: undefined
       };
@@ -2307,6 +2327,11 @@ export class ShiftEngine {
     const worker = this.workers.find(w => w.id === workerId);
     const stand = task ? this.standById.get(task.standId) : undefined;
     if (!task || !worker || !stand) return;
+    // ЧС: из укрытия до отбоя никого не отправляют, вызов в зоне ждёт отбоя
+    if (worker.emergencyShelter || task.emergencyHold) {
+      this.toast(worker.emergencyShelter ? `${worker.name} в укрытии ${worker.emergencyShelter}: назначить можно после отбоя ЧС.` : `Вызов ${task.id} на паузе ЧС: назначить можно после отбоя.`, 5000);
+      return;
+    }
     // В очередь — назначить бригаду, в путь — усилить едущую бригаду ещё одним исполнителем
     const running = task.status === 'DISPATCHED';
     if (!running && task.status !== 'QUEUED') return;

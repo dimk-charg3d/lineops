@@ -60,7 +60,7 @@ const emergencyView = (e, clock) => {
     }))
   };
 };
-const ANOMALY_KINDS = ['QUEUE_LONG', 'NO_REPLY', 'ROUTE_STALLED', 'NO_QUALIFIED', 'NO_FREE_QUALIFIED', 'NO_VEHICLE', 'GPS_LOST'];
+const ANOMALY_KINDS = ['QUEUE_LONG', 'NO_REPLY', 'ROUTE_STALLED', 'NO_QUALIFIED', 'NO_FREE_QUALIFIED', 'NO_VEHICLE', 'GPS_LOST', 'EMERGENCY_NO_ACK'];
 
 const round1 = v => (v == null ? null : Math.round(v * 10) / 10);
 const hash = v => createHash('sha256').update(v).digest();
@@ -110,9 +110,11 @@ function slaView(t, sim, clock, risk) {
     const took = (arrivedAt - created) / 60;
     return { limitMin: limit, deadlineAt, state: took <= limit ? 'MET' : 'BREACHED', arrivedAfterMin: round1(took) };
   }
+  // Пауза ЧС: норматив стоит, срок сдвинется на время паузы после отбоя
+  if (t.emergencyHold) return { limitMin: limit, deadlineAt: null, state: 'PAUSED', ...(t.emergencyPauseSec ? { pausedMin: round1(t.emergencyPauseSec / 60) } : {}) };
   const leftMin = created == null ? null : round1(limit - (sim - created) / 60);
   const state = leftMin != null && leftMin < 0 ? 'BREACHED' : risk ? 'AT_RISK' : 'ON_TRACK';
-  return { limitMin: limit, deadlineAt, state, leftMin, ...(risk ? { expectedLateMin: round1(risk.lateMin) } : {}) };
+  return { limitMin: limit, deadlineAt, state, leftMin, ...(risk ? { expectedLateMin: round1(risk.lateMin) } : {}), ...(t.emergencyPauseSec ? { pausedMin: round1(t.emergencyPauseSec / 60) } : {}) };
 }
 
 /** Вызов для внешней системы: без маршрутов и внутренних полей ядра */
@@ -145,7 +147,7 @@ export function callView(t, state, clock, risk) {
     ...(t.part ? { part: { name: t.part.name, ...(p ? { delivery: p.mode, ...(p.storeLabel ? { store: p.storeLabel } : {}), ...(p.courierId ? { shuttle: p.courierId } : {}), ...(p.carrierWorkerId ? { carriedBy: p.carrierWorkerId } : {}), etaMin: p.partEtaMin, delivered: p.delivered, explanation: p.explanation } : { delivery: null }) } } : {}),
     ...(t.waitingReason ? { waitingReason: t.waitingReason } : {}),
     times: {
-      reportedAt: clock.iso(t.createdAtSimSec),
+      reportedAt: clock.iso(t.reportedAtSimSec ?? t.createdAtSimSec),
       ...(t.arrivedAtSimSec != null ? { arrivedAt: clock.iso(t.arrivedAtSimSec) } : {}),
       ...(t.workStartedAtSimSec != null ? { workStartedAt: clock.iso(t.workStartedAtSimSec) } : {}),
       ...(t.completedAtSimSec != null ? { completedAt: clock.iso(t.completedAtSimSec) } : {}),
@@ -162,7 +164,8 @@ const workerView = (w, engine) => ({
   name: w.fullName ?? w.name,
   category: w.categoryCode,
   ratings: w.ratings ?? [],
-  state: w.offShift ? 'OFF_SHIFT' : WORKER_STATE[w.status] ?? w.status,
+  state: w.offShift ? 'OFF_SHIFT' : w.emergencyShelter ? (w.status === 'RETURNING_TO_BASE' ? 'SHELTERING' : 'SHELTERED') : WORKER_STATE[w.status] ?? w.status,
+  ...(w.emergencyShelter ? { shelter: w.emergencyShelter } : {}),
   currentCallId: w.currentTaskId ?? null,
   baseId: w.baseId,
   transport: w.vehicle,
@@ -566,7 +569,8 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
         calls: { open: open.length, aog: open.filter(t => t.priority === 'AOG').length, atRisk: risks.filter(r => r.lateMin > 0 && r.slaLeftMin >= 0).length, breached: risks.filter(r => r.slaLeftMin < 0).length },
         anomalies: (list => ({ total: list.length, red: list.filter(a => a.tone === 'danger').length }))(room.host.engine.shiftAnomalies()),
         workers: { total: s.workers.length, available: s.workers.filter(x => !x.offShift && (x.status === 'FREE_STATIONARY' || x.status === 'FREE_PATROLLING')).length, offShift: s.workers.filter(x => x.offShift).length },
-        shuttles: { total: s.couriers.length, free: s.couriers.filter(c => c.status === 'IDLE' || c.status === 'RETURNING').length }
+        shuttles: { total: s.couriers.length, free: s.couriers.filter(c => c.status === 'IDLE' || c.status === 'RETURNING').length },
+        emergency: s.emergency ? (e => ({ id: e.id, kind: e.kind, label: e.label, sheltered: e.roll.filter(r => r.state === 'SHELTERED').length, people: e.roll.length, heldCalls: e.heldTasks ?? 0 }))(s.emergency) : null
       };
     }),
 
@@ -1204,7 +1208,12 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
         kind: t.partPlan.mode === 'ORDER' ? 'PART_NOT_IN_STOCK' : 'PART_WAITS_SHUTTLE', severity: t.priority === 'AOG' ? 'red' : 'amber', callId: t.id, ...(t.externalRef ? { externalRef: t.externalRef } : {}),
         stand: shortStand(t.standLabel), priority: t.priority, part: t.partPlan.partName, etaMin: t.partPlan.partEtaMin, message: t.partPlan.explanation
       }));
-      return listOf([...sla, ...parts]);
+      const e = s.emergency;
+      const emergency = e ? [{
+        kind: 'EMERGENCY', severity: 'red', emergencyId: e.id, declaredAt: clock.iso(e.declaredSimSec),
+        message: `ЧС: ${e.label}${e.reason ? ` (${e.reason})` : ''}. В укрытии ${e.roll.filter(r => r.state === 'SHELTERED').length} из ${e.roll.length}, вызовов на паузе ${e.heldTasks ?? 0}`
+      }] : [];
+      return listOf([...emergency, ...sla, ...parts]);
     }),
 
     R('GET', '/api/v1/events', 'read', async (ctx, w) => {

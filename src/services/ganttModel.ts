@@ -52,8 +52,10 @@ export function buildBar(task: OtoTask, nowSecIn: number): GanttBar {
   // Отменённый вызов «живёт» до момента отмены: всё до него — факт, после ничего нет
   const cancelAt = task.cancelledAtSimSec;
   const nowSec = cancelAt != null ? cancelAt : nowSecIn;
-  const created = task.createdAtSimSec ?? task.startedAtSimSec ?? 0;
-  const deadline = created + (task.slaLimitMinutes || 15) * 60;
+  // Срок — от отсчёта норматива (после ЧС он сдвинут на паузу), полоса — от настоящего вызова
+  const slaFrom = task.createdAtSimSec ?? task.startedAtSimSec ?? 0;
+  const created = task.reportedAtSimSec ?? slaFrom;
+  const deadline = slaFrom + (task.slaLimitMinutes || 15) * 60;
   const segs: GanttSegment[] = [];
   const push = (phase: GanttPhase, start: number, end: number, planned = false) => {
     if (end - start > 0.5) segs.push({ phase, start, end, planned });

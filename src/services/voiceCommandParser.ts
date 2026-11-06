@@ -78,6 +78,13 @@ export type VoiceAction = (
       scenarioName: string;
       rawText: string;
     }
+  /**
+   * ЧС: «воздушная тревога», «режим ковёр на севере», «пожар на 104», «подозрительный предмет у 32».
+   * zone — весь аэродром или комплекс; standId — круг вокруг стоянки (пожар, предмет)
+   */
+  | { type: 'DECLARE_EMERGENCY'; kind: 'AIR' | 'FIRE' | 'BOMB' | 'STORM'; zone: 'ALL' | 'NORTH' | 'SOUTH'; standId?: string; reason: string; rawText: string }
+  /** «отбой», «отбой тревоги», «сними ЧС» */
+  | { type: 'CLEAR_EMERGENCY'; rawText: string }
   /** «открой параметры»: окно параметров смены */
   | { type: 'OPEN_SETTINGS'; rawText: string }
   /** «закрой окно»: закрыть открытые окна поверх карты */
@@ -648,6 +655,11 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
   const nav = parseNavigation(said);
   if (nav && extractStandMentions(said, knownStandIds).length === 0) return { ...nav, rawText: raw } as VoiceAction;
 
+  // ЧС. Раньше вызовов и погоды: «пожар на 104» — не вызов, «гроза» — не погода. Одиночное «тревога» —
+  // это AOG по вызову, поэтому воздушная опасность требует слова «воздушная», «ракетная», «ковёр», «БПЛА»
+  const emergency = parseEmergency(norm, knownStandIds);
+  if (emergency) return { ...emergency, rawText: raw } as VoiceAction;
+
   // Погоду убрали: «убери туман», «снег закончился», «погода нормальная». Раньше отмены: «отмени снегопад» не про вызов
   if (WX_CLEAR.test(norm) && extractStandMentions(norm, knownStandIds).length === 0) {
     return { type: 'SET_WEATHER', mode: 'CLEAR', rawText: raw };
@@ -797,6 +809,9 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
     // Погода — не сценарий: она включается в шапке на любой симуляции, голосом тоже
     if (/снег|метел|буран/i.test(norm)) {
       return { type: 'SET_WEATHER', mode: 'BLIZZARD', rawText: raw };
+    }
+    if (/воздушн|ракетн|ков[её]р|тревог|укрыти|чс(?![а-я])|чрезвычайн/i.test(norm)) {
+      return { type: 'RUN_SCENARIO', scenarioId: 'airRaid', scenarioName: 'Воздушная опасность', rawText: raw };
     }
     if (/дефицит|мало люд|не\s+хватает\s+люд|нехватк|нет\s+люд|мало\s+инженер/i.test(norm)) {
       return { type: 'RUN_SCENARIO', scenarioId: 'deficit', scenarioName: 'Дефицит персонала', rawText: raw };
@@ -949,6 +964,39 @@ export function pickBestTranscript(candidates: string[], knownStandIds: string[]
  * Итоговый разбор фразы: из гипотез распознавания берётся лучшая, дальше работает офлайн-парсер.
  * Без нейросети и без сети вообще: результат не зависит от внешних сервисов.
  */
+const EM_CLEAR = /(?<![а-я])отбой|(?:сними|снять|отмени|отменить|заверши|завершить)\s+(?:режим\s+)?(?:чс|чрезвычайн\S*|воздушн\S*\s+тревог\S*|ков[её]р)/;
+const EM_AIR = /воздушн\S*\s+(?:тревог|опасн)|ракетн\S*\s+(?:опасн|удар|угроз)|(?<![а-я])ков[её]р|беспилотн|(?<![а-я])бпла|(?<![а-я])дрон/;
+const EM_FIRE = /(?<![а-я])пожар(?:а|ом|е|у)?(?![а-я])|возгоран|разлив\S*\s+(?:топлив|керосин)|задымлен/;
+const EM_BOMB = /подозрительн\S*\s+предмет|бесхозн|угроз\S*\s+взрыв|(?<![а-я])минирован/;
+const EM_STORM = /(?<![а-я])гроз(?:а|ы|у|ой)(?![а-я])|шквал/;
+const EM_ANY = /(?<![а-я])чс(?![а-я])|чрезвычайн|все\s+в\s+укрыти|в\s+убежищ/;
+
+/** ЧС голосом: что случилось, где; null — фраза не про ЧС */
+function parseEmergency(norm: string, knownStandIds?: string[]): { type: 'DECLARE_EMERGENCY' | 'CLEAR_EMERGENCY' | 'UNKNOWN'; [key: string]: unknown } | null {
+  // Сценарий «Воздушная опасность» запускают как сценарий, а вызов с пожаром двигателя — как вызов
+  if (/сценар|запусти/.test(norm) || /(?<![а-я])(?:вызов|отправ|создай)/.test(norm)) return null;
+  const stands = extractStandMentions(norm, knownStandIds);
+  // «104 отбой» — отмена вызова на стоянке, а не отбой ЧС
+  if (EM_CLEAR.test(norm)) return stands.length === 0 ? { type: 'CLEAR_EMERGENCY' } : null;
+  // Пожар у борта на стоянке («на 7 пожар», «пожар двигателя на 104») — вызов AOG, а не ЧС.
+  // ЧС у стоянки объявляется явно: «ЧС, пожар на 104», «эвакуация, разлив у 32», «оцепление, предмет у 105»
+  const explicit = EM_ANY.test(norm) || /эвакуац|оцеплен|объяв/.test(norm);
+  if (stands.length > 0 && !explicit && (matchDefect(norm) || EM_FIRE.test(norm))) return null;
+  const kind = EM_AIR.test(norm) ? 'AIR' : EM_FIRE.test(norm) ? 'FIRE' : EM_BOMB.test(norm) ? 'BOMB' : EM_STORM.test(norm) ? 'STORM' : null;
+  if (!kind) {
+    return EM_ANY.test(norm)
+      ? { type: 'UNKNOWN', rawText: norm, reason: 'Назовите, что случилось: воздушная опасность, пожар, подозрительный предмет или гроза' }
+      : null;
+  }
+  const zone = /(?<![а-я])север/.test(norm) ? 'NORTH' : /(?<![а-я])(?:юг|южн)/.test(norm) ? 'SOUTH' : 'ALL';
+  const stand = kind === 'FIRE' || kind === 'BOMB' ? stands[0]?.standId : undefined;
+  const reason = kind === 'AIR'
+    ? (/ков[её]р/.test(norm) ? 'Режим «Ковёр»' : /беспилот|бпла|дрон/.test(norm) ? 'Опасность БПЛА' : /ракетн/.test(norm) ? 'Ракетная опасность' : 'Сигнал «Воздушная тревога»')
+    : kind === 'FIRE' ? (/разлив/.test(norm) ? 'Разлив топлива' : /задымлен/.test(norm) ? 'Задымление' : 'Пожар')
+      : kind === 'BOMB' ? 'Подозрительный предмет' : /шквал/.test(norm) ? 'Шквалистый ветер' : 'Гроза над аэродромом';
+  return { type: 'DECLARE_EMERGENCY', kind, zone, ...(stand ? { standId: stand } : {}), reason };
+}
+
 export function resolveVoiceCommand(text: string, knownStandIds: string[] = [], alternatives: string[] = [], context?: VoiceContext): VoiceAction {
   return parseVoiceCommandOffline(pickBestTranscript([text, ...alternatives], knownStandIds, context), knownStandIds, context);
 }

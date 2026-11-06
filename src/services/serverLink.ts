@@ -199,6 +199,11 @@ export interface ShiftSummary {
   sla: { arrived: number; within: number; pct: number | null; avgArrivalMin: number | null; maxArrivalMin: number | null };
   algorithm: { decisions: number; avgSystemEtaMin: number | null; avgIntuitiveEtaMin: number | null; savedMin: number };
   topDefects: { name: string; count: number }[];
+  /** ЧС смены (у смен до появления ЧС — нет) */
+  emergencies?: {
+    count: number; pausedCalls: number; pausedMin: number;
+    list: { kind: string; label: string; zone: string; reason?: string; durationMin: number; people: number; sheltered: number; allShelteredMin: number | null; heldCalls: number; cleared: boolean }[];
+  };
   crew: { b1: number; b2: number; a: number; total: number };
   people: { desks: string[]; engineers: number };
   closedReason: string;
