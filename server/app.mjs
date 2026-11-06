@@ -288,15 +288,20 @@ export function createApp({
     for (const [jti, exp] of revoked) if (exp * 1000 <= now()) revoked.delete(jti);
     store.setMeta(REVOKED_META, JSON.stringify([...revoked]));
   };
-  const isRevoked = payload => !!payload?.jti && revoked.has(payload.jti);
+  // Отзыв по jti — для одного токена; по sid — для всей сессии (пара токенов и её продления
+  // имеют общий sid): выход гасит и украденный refresh, даже если клиент его не прислал
+  const isRevoked = payload => !!payload && ((!!payload.jti && revoked.has(payload.jti)) || (!!payload.sid && revoked.has(`s:${payload.sid}`)));
   /** Соединения по токену: отзыв токена закрывает и открытые сокеты */
   const socketsByJti = new Map();
   const issue = session => {
     const engineer = session.role === ROLES.ENGINEER;
+    // sid общий у access и refresh; при продлении и смене роли переносится, чтобы сессия оставалась одной
+    const { sid: carried, ...pub } = session;
+    const sid = carried || randomBytes(8).toString('hex');
     return {
-      token: signToken({ ...session, sub: session.login, jti: randomBytes(8).toString('hex') }, tokenSecret, engineer ? ENGINEER_TOKEN_TTL_SEC : TOKEN_TTL_SEC, now()),
-      refreshToken: signToken({ ...session, sub: session.login, typ: 'refresh', jti: randomBytes(8).toString('hex') }, tokenSecret, engineer ? ENGINEER_REFRESH_TTL_SEC : REFRESH_TTL_SEC, now()),
-      ...session
+      token: signToken({ ...pub, sid, sub: pub.login, jti: randomBytes(8).toString('hex') }, tokenSecret, engineer ? ENGINEER_TOKEN_TTL_SEC : TOKEN_TTL_SEC, now()),
+      refreshToken: signToken({ ...pub, sid, sub: pub.login, typ: 'refresh', jti: randomBytes(8).toString('hex') }, tokenSecret, engineer ? ENGINEER_REFRESH_TTL_SEC : REFRESH_TTL_SEC, now()),
+      ...pub
     };
   };
   const revoke = payload => {
@@ -305,6 +310,13 @@ export function createApp({
     saveRevoked();
     for (const close of socketsByJti.get(payload.jti) ?? []) close();
     socketsByJti.delete(payload.jti);
+  };
+  // Погасить всю сессию по sid: любой её токен (в т.ч. не предъявленный refresh) перестаёт
+  // действовать. Держим в чёрном списке, пока мог бы жить самый долгий refresh этой сессии
+  const revokeSession = payload => {
+    if (!payload?.sid) return;
+    revoked.set(`s:${payload.sid}`, Math.floor(now() / 1000) + REFRESH_TTL_SEC);
+    saveRevoked();
   };
   let wsOpen = 0;
   let metarCache = null;
@@ -677,6 +689,9 @@ export function createApp({
         const body = await readJson(ctx.req).catch(() => ({}));
         const refresh = verifyToken(body?.refreshToken, tokenSecret, now());
         if (refresh?.typ === 'refresh' && refresh.sub === w.sub) revoke(refresh);
+        // Гасим всю сессию: украденный refresh с тем же sid больше не продлевается, даже если
+        // клиент его не прислал (его мог забрать тот, у кого токен и украли)
+        revokeSession(w);
         if (w.jti) {
           revoke(w);
           store.addEvent(now(), w.login, 'logout', { role: w.role }, w.room);
@@ -699,7 +714,7 @@ export function createApp({
         if (!rooms.get(w.room)) throw new HttpError(410, 'room_closed');
         const refresh = verifyToken(body?.refreshToken, tokenSecret, now());
         if (refresh?.typ === 'refresh' && refresh.sub === w.sub) revoke(refresh);
-        const session = { role, login: w.login, room: w.room };
+               const session = { role, login: w.login, room: w.room, sid: w.sid };
         revoke(w);
         store.addEvent(now(), w.login, 'role_switched', { from: w.role, to: role }, w.room);
         ctx.actor = session;
@@ -723,7 +738,7 @@ export function createApp({
         if (!room) throw new HttpError(410, 'room_closed');
         if (r.role === ROLES.ENGINEER && !room.host.hasWorker(r.workerId)) throw new HttpError(410, 'unknown_worker');
         revoke(r);
-        const session = { role: r.role, login: r.login, room: room.code, ...(r.workerId ? { workerId: r.workerId } : {}) };
+        const session = { role: r.role, login: r.login, room: room.code, sid: r.sid, ...(r.workerId ? { workerId: r.workerId } : {}) };
         ctx.actor = session;
         return issue(session);
       }
@@ -779,7 +794,7 @@ export function createApp({
         target.parked = false;
         if (current && current !== target) current.parked = true;
         store.addEvent(now(), w.login, 'airport_switch', { from: w.room, key, how }, target.code);
-        const session = { role: w.role, login: w.login, room: target.code };
+        const session = { role: w.role, login: w.login, room: target.code, sid: w.sid };
         ctx.actor = session;
         return { ...issue(session), airport: { key, how } };
       }

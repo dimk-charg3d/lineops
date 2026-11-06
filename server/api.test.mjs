@@ -628,6 +628,28 @@ describe('выход и отзыв токена', () => {
     if (b?.token) expect((await fetch(base + '/api/timeline', { headers: { authorization: `Bearer ${b.token}` } })).status).toBe(200);
   });
 
+  it('выход гасит и refresh-токен, даже если клиент его не прислал (украденный refresh мёртв)', async () => {
+    const base = await boot();
+    const a = await (await fetch(base + '/api/rooms', { method: 'POST' })).json();
+    expect(a.refreshToken).toBeTruthy();
+    // выход с одним только access-токеном: refresh у клиента не отправлен (его мог забрать похититель)
+    expect((await fetch(base + '/api/logout', { method: 'POST', headers: { authorization: `Bearer ${a.token}` } })).status).toBe(200);
+    // украденный refresh больше не продлевает сессию
+    const r = await fetch(base + '/api/refresh', { method: 'POST', body: JSON.stringify({ refreshToken: a.refreshToken }) });
+    expect(r.status).toBe(401);
+  });
+
+  it('продление и смена роли сохраняют сессию: refresh после них работает, а выход гасит всю цепочку', async () => {
+    const base = await boot();
+    const a = await (await fetch(base + '/api/rooms', { method: 'POST' })).json();
+    // продлились — получили новую пару
+    const ref1 = await (await fetch(base + '/api/refresh', { method: 'POST', body: JSON.stringify({ refreshToken: a.refreshToken }) })).json();
+    expect(ref1.token).toBeTruthy();
+    // выход по новому access-токену гасит и свежий refresh (тот же sid)
+    await fetch(base + '/api/logout', { method: 'POST', headers: { authorization: `Bearer ${ref1.token}` } });
+    expect((await fetch(base + '/api/refresh', { method: 'POST', body: JSON.stringify({ refreshToken: ref1.refreshToken }) })).status).toBe(401);
+  });
+
   it('без токена выход закрыт, отзыв переживает перезапуск сервера, у инженера срок короче', async () => {
     const store = openStore();
     let base = await boot(store);
