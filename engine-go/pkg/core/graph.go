@@ -75,18 +75,26 @@ type edgeGeo struct {
 type AirfieldGraph struct {
 	Data GraphData
 
-	ids       []string
-	index     map[string]int
-	coord     []Point
-	adj       [][]graphEdge
-	dist      [][]float64
-	prev      [][]int32
-	tunnel    [][]bool
-	roadNodes []int
-	edges     []edgeGeo
-	grid      map[int][]int
-	stands    map[string]GraphNode
-	parkings  []GraphFacility
+	ids   []string
+	index map[string]int
+	coord []Point
+	adj   [][]graphEdge
+	// Таблицы путей пешком (тоннель МТК — поездом) и на машине (тоннеля нет)
+	dist    [][]float64
+	prev    [][]int32
+	tunnel  [][]bool
+	vdist   [][]float64
+	vprev   [][]int32
+	vtunnel [][]bool
+	// Порталы МТК [север, юг] и длина тоннельного участка, м
+	tunnelEnds [2]string
+	tunnelM    float64
+	hasTunnel  bool
+	roadNodes  []int
+	edges      []edgeGeo
+	grid       map[int][]int
+	stands     map[string]GraphNode
+	parkings   []GraphFacility
 }
 
 // SVO граф Шереметьево, встроенный в бинарник
@@ -173,11 +181,24 @@ func NewGraph(data GraphData) *AirfieldGraph {
 		}
 	}
 
+	for _, e := range data.Edges {
+		if e.Type == "TUNNEL" {
+			if !g.hasTunnel {
+				g.tunnelEnds = [2]string{e.From, e.To}
+				g.hasTunnel = true
+			}
+			g.tunnelM += e.Distance
+		}
+	}
 	g.dist = make([][]float64, n)
 	g.prev = make([][]int32, n)
 	g.tunnel = make([][]bool, n)
+	g.vdist = make([][]float64, n)
+	g.vprev = make([][]int32, n)
+	g.vtunnel = make([][]bool, n)
 	for s := 0; s < n; s++ {
-		g.shortestFrom(s)
+		g.shortestFrom(s, Walk)
+		g.shortestFrom(s, Drive)
 	}
 
 	for i, e := range data.Edges {
@@ -196,9 +217,25 @@ func NewGraph(data GraphData) *AirfieldGraph {
 	return g
 }
 
+// Mode кто идёт по маршруту: пешком (тоннель МТК — поездом) или на машине (в тоннеле
+// пассажирский поезд, дороги нет) — RouteMode в src/services/dijkstra.ts
+type Mode int
+
+const (
+	Walk Mode = iota
+	Drive
+)
+
+func (g *AirfieldGraph) tables(m Mode) ([][]float64, [][]int32, [][]bool) {
+	if m == Drive {
+		return g.vdist, g.vprev, g.vtunnel
+	}
+	return g.dist, g.prev, g.tunnel
+}
+
 // shortestFrom — Дейкстра из вершины s с той же двоичной кучей, что в TS: при равных
-// путях выбирается тот же, и признак тоннеля совпадает
-func (g *AirfieldGraph) shortestFrom(s int) {
+// путях выбирается тот же, и признак тоннеля совпадает. Машинам тоннель закрыт
+func (g *AirfieldGraph) shortestFrom(s int, m Mode) {
 	n := len(g.ids)
 	dist := make([]float64, n)
 	prev := make([]int32, n)
@@ -214,6 +251,9 @@ func (g *AirfieldGraph) shortestFrom(s int) {
 		u := h.pop()
 		du := dist[u]
 		for _, e := range g.adj[u] {
+			if m == Drive && e.isTunnel {
+				continue
+			}
 			if alt := du + e.distance; alt < dist[e.to] {
 				dist[e.to] = alt
 				prev[e.to] = int32(u)
@@ -221,6 +261,10 @@ func (g *AirfieldGraph) shortestFrom(s int) {
 				h.push(e.to)
 			}
 		}
+	}
+	if m == Drive {
+		g.vdist[s], g.vprev[s], g.vtunnel[s] = dist, prev, tun
+		return
 	}
 	g.dist[s], g.prev[s], g.tunnel[s] = dist, prev, tun
 }
@@ -280,10 +324,11 @@ type origin struct {
 	p       Point
 	att     *attach
 	closest int // ближайшая дорожная вершина, если рядом нет ребра
+	mode    Mode
 }
 
-func (g *AirfieldGraph) originOf(p Point) origin {
-	o := origin{p: p, att: g.attachToRoad(p)}
+func (g *AirfieldGraph) originOf(p Point, m Mode) origin {
+	o := origin{p: p, att: g.attachToRoad(p, m), mode: m}
 	if o.att == nil {
 		o.closest = g.closestRoadNode(p)
 	}
@@ -291,26 +336,27 @@ func (g *AirfieldGraph) originOf(p Point) origin {
 }
 
 // between расстояние и тоннель между вершинами по таблице кратчайших путей
-func (g *AirfieldGraph) between(s, t int) (float64, bool) {
-	d := g.dist[s][t]
-	return d, !math.IsInf(d, 1) && g.tunnel[s][t]
+func (g *AirfieldGraph) between(s, t int, m Mode) (float64, bool) {
+	dist, _, tunnel := g.tables(m)
+	d := dist[s][t]
+	return d, !math.IsInf(d, 1) && tunnel[s][t]
 }
 
 // leg длина и тоннель пути из точки до вершины — числа RouteFromPoint без путевых точек
 func (g *AirfieldGraph) leg(o origin, targetID string) (float64, bool) {
 	t := g.resolve(targetID)
 	if o.att == nil {
-		return g.between(o.closest, t)
+		return g.between(o.closest, t, o.mode)
 	}
 	found, bestTotal, via, bestTun := false, 0.0, 0.0, false
 	for _, end := range o.att.ends {
-		d, tun := g.between(g.resolve(end.id), t)
+		d, tun := g.between(g.resolve(end.id), t, o.mode)
 		if total := end.meters + d; !math.IsInf(total, 0) && (!found || total < bestTotal) {
 			found, bestTotal, via, bestTun = true, total, end.meters, tun
 		}
 	}
 	if !found {
-		return g.between(g.resolve(o.att.ends[0].id), t)
+		return g.between(g.resolve(o.att.ends[0].id), t, o.mode)
 	}
 	return bestTotal + o.att.off, bestTun || (o.att.isTunnel && via > 1)
 }
@@ -323,16 +369,22 @@ type Route struct {
 	Waypoints      []Point
 }
 
-// RouteBetween кратчайший путь между вершинами
+// RouteBetween кратчайший путь между вершинами пешком (тоннель МТК — поездом)
 func (g *AirfieldGraph) RouteBetween(fromID, toID string) Route {
+	return g.RouteBetweenMode(fromID, toID, Walk)
+}
+
+// RouteBetweenMode кратчайший путь пешком или на машине
+func (g *AirfieldGraph) RouteBetweenMode(fromID, toID string, m Mode) Route {
+	distT, prevT, tunT := g.tables(m)
 	s, t := g.resolve(fromID), g.resolve(toID)
-	d := g.dist[s][t]
+	d := distT[s][t]
 	if math.IsInf(d, 1) {
 		return Route{DistanceMeters: d}
 	}
 	path := []string{g.ids[t]}
 	for cur := t; cur != s; {
-		p := g.prev[s][cur]
+		p := prevT[s][cur]
 		if p < 0 {
 			break
 		}
@@ -342,7 +394,7 @@ func (g *AirfieldGraph) RouteBetween(fromID, toID string) Route {
 	for i, j := 0, len(path)-1; i < j; i, j = i+1, j-1 {
 		path[i], path[j] = path[j], path[i]
 	}
-	return Route{NodePath: path, DistanceMeters: d, HasTunnel: g.tunnel[s][t]}
+	return Route{NodePath: path, DistanceMeters: d, HasTunnel: tunT[s][t]}
 }
 
 type attach struct {
@@ -361,7 +413,7 @@ func cellKey(cx, cy int) int { return cx*4096 + cy }
 
 // attachToRoad проецирует точку на ближайшее ребро: обход ячеек сетки кольцами,
 // как в TS, чтобы при равном удалении выбиралось то же ребро
-func (g *AirfieldGraph) attachToRoad(p Point) *attach {
+func (g *AirfieldGraph) attachToRoad(p Point, m Mode) *attach {
 	px, py := p.X*MPerPctX, p.Y*MPerPctY
 	cx0, cy0 := int(math.Floor(px/gridCellM)), int(math.Floor(py/gridCellM))
 	var best *attach
@@ -375,6 +427,10 @@ func (g *AirfieldGraph) attachToRoad(p Point) *attach {
 		t := 0.0
 		if e.len2 > 0 {
 			t = math.Max(0, math.Min(1, ((px-e.ax)*(e.bx-e.ax)+(py-e.ay)*(e.by-e.ay))/e.len2))
+		}
+		// Машина в тоннель МТК не въезжает; кто уже внутри (едет поездом), доезжает до портала
+		if m == Drive && e.def.Type == "TUNNEL" && !(t > 0.02 && t < 0.98) {
+			return
 		}
 		off := math.Hypot(px-(e.ax+t*(e.bx-e.ax)), py-(e.ay+t*(e.by-e.ay)))
 		if best != nil && off >= best.off {
@@ -427,26 +483,31 @@ func (g *AirfieldGraph) waypointsFor(start Point, path []string) []Point {
 	return pts
 }
 
-// RouteFromPoint кратчайший путь из произвольной точки до вершины — строго по дорогам:
+// RouteFromPoint кратчайший путь пешком из произвольной точки до вершины — строго по дорогам:
 // точка выходит на ближайшее ребро и идёт к тому его концу, откуда путь короче
 func (g *AirfieldGraph) RouteFromPoint(p Point, targetID string) Route {
-	att := g.attachToRoad(p)
+	return g.RouteFromPointMode(p, targetID, Walk)
+}
+
+// RouteFromPointMode то же пешком или на машине
+func (g *AirfieldGraph) RouteFromPointMode(p Point, targetID string, m Mode) Route {
+	att := g.attachToRoad(p, m)
 	if att == nil {
-		r := g.RouteBetween(g.ids[g.closestRoadNode(p)], targetID)
+		r := g.RouteBetweenMode(g.ids[g.closestRoadNode(p)], targetID, m)
 		r.Waypoints = g.waypointsFor(p, r.NodePath)
 		return r
 	}
 	var best Route
 	bestTotal, via, found := 0.0, 0.0, false
 	for _, end := range att.ends {
-		r := g.RouteBetween(end.id, targetID)
+		r := g.RouteBetweenMode(end.id, targetID, m)
 		total := end.meters + r.DistanceMeters
 		if !math.IsInf(total, 0) && (!found || total < bestTotal) {
 			best, bestTotal, via, found = r, total, end.meters, true
 		}
 	}
 	if !found {
-		r := g.RouteBetween(att.ends[0].id, targetID)
+		r := g.RouteBetweenMode(att.ends[0].id, targetID, m)
 		r.Waypoints = g.waypointsFor(p, r.NodePath)
 		return r
 	}

@@ -99,7 +99,7 @@ func ComputeDispatchPlan(tasks []*OtoTask, workers []*Worker, opts PlanOptions) 
 		etas := make([][]ETA, rows)
 		// Проекция на дорогу — одна на сотрудника; ETA зависит только от сотрудника и стоянки,
 		// поэтому на бригаду из нескольких мест считается один раз
-		origins := make([]*origin, cols)
+		origins := make([]*originPair, cols)
 		etaCache := map[[2]int]ETA{}
 		standIdx := map[string]int{}
 		for i, s := range slots {
@@ -119,7 +119,7 @@ func ComputeDispatchPlan(tasks []*OtoTask, workers []*Worker, opts PlanOptions) 
 				eta, ok := etaCache[[2]int{si, j}]
 				if !ok {
 					if origins[j] == nil {
-						o := g.originOf(w.Position)
+						o := g.originsOf(w.Position)
 						origins[j] = &o
 					}
 					eta = g.etaFrom(*origins[j], w.HasVehicle, s.Task.StandID, opts.Weather)
@@ -146,7 +146,7 @@ func ComputeDispatchPlan(tasks []*OtoTask, workers []*Worker, opts PlanOptions) 
 			chosen := AssignedMember{
 				WorkerID: w.ID, WorkerName: w.Name, CategoryCode: w.CategoryCode,
 				EtaMinutes: etas[i][j].Minutes, ViaParkingID: etas[i][j].ViaParkingID,
-				Route: g.routePoints(w.Position, s.Task.StandID, etas[i][j].ViaParkingID),
+				Route: g.routePoints(w.Position, w.HasVehicle, s.Task.StandID, etas[i][j]),
 			}
 			var alts []AssignedMember
 			for k, a := range workers {

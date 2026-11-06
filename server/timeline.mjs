@@ -18,7 +18,7 @@ const COMMAND_TEXT = {
   WITHDRAW: c => `Снялся с вызова ${c.notificationId}${c.reason ? `: ${c.reason}` : ''}`,
   MANUAL_ASSIGN: c => `Ручное назначение ${c.workerId} на ${c.taskId}`,
   UNASSIGN: c => `Снят ${c.workerId} с ${c.taskId}${c.reason ? `: ${c.reason}` : ''}`,
-  ADD_CLOSURE: c => `Закрыто: ${c.label} (${c.reason})${c.durationMin ? `, на ${c.durationMin} мин` : ''}`,
+  ADD_CLOSURE: c => `Закрыто${c.for === 'VEHICLE' ? ' для транспорта' : c.for === 'WALK' ? ' для пеших' : ''}: ${c.label} (${c.reason})${c.durationMin ? `, на ${c.durationMin} мин` : ''}`,
   CLEAR_CLOSURE: c => `Открыто закрытие ${c.id}`,
   CASCADE_DECISION: c => `${c.approve ? 'Подтверждено' : 'Отклонено'} снятие ${c.workerId} ради вызова ${c.taskId}`,
   UPDATE_WORKER: c => `Изменён сотрудник ${c.workerId}`,

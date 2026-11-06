@@ -12,23 +12,10 @@ import { calculateWorkerToStandEta } from '../dijkstra';
 
 describe('Coverage Service (Ready Map & Auto-Repositioning)', () => {
   // Тестовые данные для малой смены
-  const standNorth: Stand = {
-    id: 'STAND_B10',
-    label: 'B10',
-    complex: 'NORTH',
-    x: 26,
-    y: 28,
-    aircraftType: 'Airbus A320-200'
-  };
-
-  const standSouth: Stand = {
-    id: 'STAND_D12',
-    label: 'D12',
-    complex: 'SOUTH',
-    x: 38,
-    y: 60,
-    aircraftType: 'Airbus A320-200'
-  };
+  // Настоящие стоянки графа: маршрут ищется по id вершины, координаты выдуманной стоянки не учитываются
+  const near = (x: number, y: number) => SVO_STANDS.reduce((a, s) => (Math.hypot(s.x - x, s.y - y) < Math.hypot(a.x - x, a.y - y) ? s : a));
+  const standNorth: Stand = { ...near(26, 28), complex: 'NORTH', aircraftType: 'Airbus A320-200' };
+  const standSouth: Stand = { ...near(38, 70), complex: 'SOUTH', aircraftType: 'Airbus A320-200' };
 
   const pto1 = REAL_SVO_FACILITIES.find(f => f.id === 'PTO_1')!;
   const pto2 = REAL_SVO_FACILITIES.find(f => f.id === 'PTO_2')!;
