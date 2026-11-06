@@ -344,6 +344,41 @@ describe('хост смены: ядро на сервере', () => {
     expect(desk.last('ack').ok).toBe(true);
   });
 
+  it('ЧС: объявляет диспетчерская, зона проверяется; инженер отмечается только за себя и видит только своё', () => {
+    const { host } = setup();
+    const desk = fake(ROLES.DISPATCHER, 'd');
+    host.addClient(desk);
+    host.onMessage(desk, { t: 'cmd', id: 1, cmd: { type: 'DECLARE_EMERGENCY', kind: 'METEOR', zone: { kind: 'ALL' } } });
+    expect(desk.last('ack')).toMatchObject({ ok: false, error: 'bad_emergency' });
+    host.onMessage(desk, { t: 'cmd', id: 2, cmd: { type: 'DECLARE_EMERGENCY', kind: 'FIRE', zone: { kind: 'CIRCLE', x: 50, y: 50, radiusM: 5 } } });
+    expect(desk.last('ack')).toMatchObject({ ok: false, error: 'bad_emergency' });
+    host.onMessage(desk, { t: 'cmd', id: 3, cmd: { type: 'CLEAR_EMERGENCY' } });
+    expect(desk.last('ack')).toMatchObject({ ok: false, error: 'no_emergency' });
+    const me = host.engine.getState().workers[0].id;
+    const eng = fake(ROLES.ENGINEER, me, me);
+    host.addClient(eng);
+    host.onMessage(eng, { t: 'cmd', id: 4, cmd: { type: 'DECLARE_EMERGENCY', kind: 'AIR', zone: { kind: 'ALL' } } });
+    expect(eng.last('ack')).toMatchObject({ ok: false, error: 'forbidden' });
+    host.onMessage(desk, { t: 'cmd', id: 5, cmd: { type: 'DECLARE_EMERGENCY', kind: 'AIR', zone: { kind: 'ALL' }, reason: 'Режим\u0007 «Ковёр»' } });
+    expect(desk.last('ack').ok).toBe(true);
+    expect(host.engine.getState().emergency.reason).toBe('Режим  «Ковёр»');
+    host.onMessage(desk, { t: 'cmd', id: 6, cmd: { type: 'DECLARE_EMERGENCY', kind: 'AIR', zone: { kind: 'ALL' } } });
+    expect(desk.last('ack')).toMatchObject({ ok: false, error: 'emergency_active' });
+    // Телефон: ЧС видна, отметка — за себя, даже если в команде чужой workerId
+    host.publish();
+    expect(eng.last('snapshot').emergencies[0]).toMatchObject({ label: 'Воздушная опасность', acked: false });
+    const other = host.engine.getState().workers[1].id;
+    host.onMessage(eng, { t: 'cmd', id: 7, cmd: { type: 'EMERGENCY_ACK', workerId: other, sheltered: true } });
+    expect(eng.last('ack').ok).toBe(true);
+    const roll = host.engine.getState().emergency.roll;
+    expect(roll.find(r => r.workerId === me).state).toBe('SHELTERED');
+    expect(roll.find(r => r.workerId === other).ackSimSec).toBeUndefined();
+    host.onMessage(desk, { t: 'cmd', id: 8, cmd: { type: 'CLEAR_EMERGENCY' } });
+    expect(desk.last('ack').ok).toBe(true);
+    host.onMessage(eng, { t: 'cmd', id: 9, cmd: { type: 'EMERGENCY_ACK', sheltered: true } });
+    expect(eng.last('ack')).toMatchObject({ ok: false, error: 'no_emergency' });
+  });
+
   it('отмена вызова: причина чистится и ограничивается, неизвестный вызов отвергается, инженер отменять не может', () => {
     const { host, advance } = setup();
     const desk = fake(ROLES.DISPATCHER, 'd');

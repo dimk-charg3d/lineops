@@ -25,7 +25,7 @@ import type { NewWorkerInput } from '../engine/roster';
 import { AlgorithmBenchmarkResult } from '../services/algorithmBenchmark';
 import type { Courier } from '../services/partsLogistics';
 import { runControlTestSuite, ControlTestReport } from '../services/controlTests';
-import type { Closure, DispatchStat } from '../types/index';
+import type { Closure, DispatchStat, EmergencyKind, EmergencyZone } from '../types/index';
 import { setActivePartsStores, storesOfLayout, SVO_PARTS_STORES } from '../services/partsLogistics';
 import { setClockOrigin } from '../utils/time';
 import { Regulation, DEFAULT_REGULATION, activateRegulation, getRegulation, regulationDiff, setRegulation, withRegulation } from '../services/regulation';
@@ -193,6 +193,9 @@ export function useSimulationEngine(
   }, [remote, airfieldMode, customElements]);
   const addClosure = useCallback((c: { kind: Closure['kind']; targets: string[]; label: string; reason: string; durationMin?: number; for?: Closure['for'] }) => send({ type: 'ADD_CLOSURE', ...c }), [send]);
   const clearClosure = useCallback((id: string) => send({ type: 'CLEAR_CLOSURE', id }), [send]);
+  const declareEmergency = useCallback((kind: EmergencyKind, zone: EmergencyZone, reason?: string) => send({ type: 'DECLARE_EMERGENCY', kind, zone, ...(reason ? { reason } : {}) }), [send]);
+  const clearEmergency = useCallback(() => send({ type: 'CLEAR_EMERGENCY' }), [send]);
+  const emergencyAck = useCallback((workerId: string, sheltered: boolean) => send({ type: 'EMERGENCY_ACK', workerId, sheltered }), [send]);
   const unassignWorker = useCallback((taskId: string, workerId: string, reason: string) => send({ type: 'UNASSIGN', taskId, workerId, reason }), [send]);
 
   // Регламент — у ядра смены. С сервером действует серверный: по нему и форма вызова считает норматив
@@ -311,6 +314,11 @@ export function useSimulationEngine(
     addClosure,
     clearClosure,
     closures: state.closures ?? [],
+    emergency: state.emergency ?? null,
+    emergencyLog: state.emergencyLog ?? [],
+    declareEmergency,
+    clearEmergency,
+    emergencyAck,
     manualAckWorkerIds: state.manualAckWorkerIds,
     setManualAckWorkerIds
   };

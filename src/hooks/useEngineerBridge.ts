@@ -8,7 +8,7 @@
  * подтверждает вызов за него автоматически.
  */
 import { useEffect, useRef, useState } from 'react';
-import { CrewNotification, OtoTask, TaskPriority, Worker } from '../types';
+import { CrewNotification, Emergency, OtoTask, TaskPriority, Worker } from '../types';
 import { buildSnapshot, openBridgeChannel, parseBridgeMessage } from '../services/engineerBridge';
 
 interface Params {
@@ -25,6 +25,9 @@ interface Params {
   onWithdraw?: (notificationId: string, reason?: string) => void;
   /** AOG объявлен или снят из приложения инженера: workerId — кто именно */
   onSetPriority?: (taskId: string, priority: TaskPriority, workerId: string) => void;
+  /** ЧС: перекличка уходит на телефоны, отметки — обратно */
+  emergency?: Emergency | null;
+  onEmergencyAck?: (workerId: string, sheltered: boolean) => void;
 }
 
 export interface EngineerBridgeState {
@@ -32,21 +35,23 @@ export interface EngineerBridgeState {
   connectedWorkerIds: string[];
 }
 
-export function useEngineerBridge({ workers, tasks, notifications, simClockSec, shiftStartHour, airfieldMode, onRespond, onWithdraw, onSetPriority }: Params): EngineerBridgeState {
+export function useEngineerBridge({ workers, tasks, notifications, simClockSec, shiftStartHour, airfieldMode, onRespond, onWithdraw, onSetPriority, emergency, onEmergencyAck }: Params): EngineerBridgeState {
   const [tabIds, setTabIds] = useState<string[]>([]);
   const channelRef = useRef<BroadcastChannel | null>(null);
-  const latest = useRef({ workers, tasks, notifications, simClockSec, shiftStartHour, airfieldMode });
+  const latest = useRef({ workers, tasks, notifications, simClockSec, shiftStartHour, airfieldMode, emergency });
+  const emergencyAckRef = useRef(onEmergencyAck);
+  emergencyAckRef.current = onEmergencyAck;
   const respondRef = useRef(onRespond);
   const withdrawRef = useRef(onWithdraw);
   const priorityRef = useRef(onSetPriority);
-  latest.current = { workers, tasks, notifications, simClockSec, shiftStartHour, airfieldMode };
+  latest.current = { workers, tasks, notifications, simClockSec, shiftStartHour, airfieldMode, emergency };
   respondRef.current = onRespond;
   withdrawRef.current = onWithdraw;
   priorityRef.current = onSetPriority;
 
   const publish = () => {
-    const { workers: w, tasks: t, notifications: n, simClockSec: c, shiftStartHour: h, airfieldMode: a } = latest.current;
-    try { channelRef.current?.postMessage(buildSnapshot(w, t, n, c, Date.now(), a, h)); } catch { /* канал закрыт */ }
+    const { workers: w, tasks: t, notifications: n, simClockSec: c, shiftStartHour: h, airfieldMode: a, emergency: e } = latest.current;
+    try { channelRef.current?.postMessage(buildSnapshot(w, t, n, c, Date.now(), a, h, e)); } catch { /* канал закрыт */ }
   };
   const publishRef = useRef(publish);
   publishRef.current = publish;
@@ -64,13 +69,14 @@ export function useEngineerBridge({ workers, tasks, notifications, simClockSec, 
       else if (msg.t === 'respond') respondRef.current(msg.notificationId, msg.accept);
       else if (msg.t === 'withdraw') withdrawRef.current?.(msg.notificationId, msg.reason);
       else if (msg.t === 'priority') priorityRef.current?.(msg.taskId, msg.priority, msg.workerId);
+      else if (msg.t === 'emergency') emergencyAckRef.current?.(msg.workerId, msg.sheltered);
     };
     const timer = window.setInterval(() => publishRef.current(), 1000);
     return () => { window.clearInterval(timer); ch.close(); channelRef.current = null; };
   }, []);
 
   // Сразу после изменения уведомлений — не ждём секундного тика
-  useEffect(() => { publishRef.current(); }, [notifications]);
+  useEffect(() => { publishRef.current(); }, [notifications, emergency]);
 
   return { connectedWorkerIds: tabIds };
 }

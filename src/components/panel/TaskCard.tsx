@@ -33,7 +33,8 @@ export function renderTask(m: PanelModel, task: OtoTask) {
     : (task.elapsedQueueSec || 0) / 60;
   // Запас: в очереди — сколько ещё можно ждать; у назначенного — норматив − прождал − время в пути
   const slaRemaining = task.status === 'QUEUED' ? taskSla - queueMin : taskSla - queueMin - (task.maxEtaMinutes || 0);
-  const slaState = slaRemaining <= 0 ? 'breach' : slaRemaining <= getRegulation().slaWarnMin ? 'warning' : 'ok';
+  // На паузе ЧС норматив не идёт: ни красной рамки, ни обратного отсчёта
+  const slaState = task.emergencyHold ? 'ok' : slaRemaining <= 0 ? 'breach' : slaRemaining <= getRegulation().slaWarnMin ? 'warning' : 'ok';
   const slaColor = slaState === 'breach' ? 'var(--danger)' : slaState === 'warning' ? 'var(--warn)' : 'var(--ok)';
 
   const transitPct = calculateTaskTransitProgressPct(task, workers);
@@ -132,7 +133,10 @@ export function renderTask(m: PanelModel, task: OtoTask) {
 
         <div className="mt-1.5 flex items-center justify-between gap-2 text-[12px]">
           <span style={{ color: awaiting ? 'var(--warn)' : 'var(--text-2)' }}>{statusText}</span>
-          {task.status === 'QUEUED' && (
+          {task.status === 'QUEUED' && task.emergencyHold && (
+            <span className="shrink-0 font-semibold" style={{ color: 'var(--danger)' }} title="Вызов ждёт отбоя ЧС; время паузы в норматив не входит">пауза ЧС</span>
+          )}
+          {task.status === 'QUEUED' && !task.emergencyHold && (
             <span className="num shrink-0" style={{ color: slaColor }} title={`Ждёт бригаду с момента вызова; норматив ${taskSla} мин от вызова`}>
               ждёт {fmtMin(queueMin)}{slaState === 'breach' ? ' · норматив сорван' : ` · осталось ${fmtMin(slaRemaining)}`}
             </span>

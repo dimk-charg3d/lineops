@@ -50,6 +50,8 @@ export interface ScenarioHost {
   drainQueue(): void;
   /** Сценарий начинается с открытых дорог и стоянок */
   clearClosures(): void;
+  /** Снять действующую ЧС без отбоя в журнал: сценарий начинается с чистого листа */
+  clearEmergency(): void;
 }
 
 /**
@@ -549,6 +551,16 @@ export class ScenarioDirector {
         const id = this.autoCall(stand.id, 'B1', 'URGENT', 'ATA32');
         if (id) this.later(5000, { type: 'CLOSE_ON_ROUTE', taskId: id });
         this.host.toast('Сценарий «Закрытие участка»: бригада выехала, через 5 с участок на её пути закроют.', 7000);
+        break;
+      }
+      case 'airRaid': {
+        // Бригады уже в работе и в пути — и объявляют воздушную опасность на весь аэродром
+        this.host.clearEmergency();
+        this.autoCall(pick('B', 1, 0), 'B1', 'URGENT', 'ATA32');
+        this.autoCall(pick('D', 1, 1), 'B2', 'ROUTINE', 'ATA34');
+        this.autoCall(far('C', 0, 2), 'B1', 'AOG', 'ATA72');
+        this.later(12000, { type: 'DECLARE_EMERGENCY', kind: 'AIR', zone: { kind: 'ALL' }, reason: 'Режим «Ковёр»' });
+        this.host.toast('Сценарий «Воздушная опасность»: через 12 с объявят тревогу. Смотрите перекличку на баннере ЧС, отбой — кнопкой на нём.', 8000);
         break;
       }
       case 'aog':

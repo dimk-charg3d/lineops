@@ -1,6 +1,6 @@
 /** Типы ядра смены: команды, события, состояние для интерфейса, снимок для сохранения, параметры */
 import {
-  Closure, ClosureFor, Worker, OtoTask, TaskPriority, DispatchStat, WeatherMode, DayPart,
+  Closure, ClosureFor, Emergency, EmergencyKind, EmergencyZone, Worker, OtoTask, TaskPriority, DispatchStat, WeatherMode, DayPart,
   DefectRequest, CustomFaultType, AirportElement, AirportConnection, AirfieldMode, CategoryCode, CrewNotification, PartPlan, PriorityActor, Stand, CrewRequirement, VehicleKind
 } from '../types/index';
 import type { FaultCatalogEntry, FaultCatalogState, FaultPatch } from '../constants/faultCatalog';
@@ -75,6 +75,11 @@ export type EngineCommand =
   | { type: 'CLEAR_CLOSURE'; id: string }
   /** Сценарий показа: перекрыть участок на пути бригады этого вызова */
   | { type: 'CLOSE_ON_ROUTE'; taskId: string }
+  /** ЧС: люди из зоны уходят в укрытия, вызовы в зоне на паузе без штрафа, перекличка до отбоя */
+  | { type: 'DECLARE_EMERGENCY'; kind: EmergencyKind; zone: EmergencyZone; reason?: string }
+  | { type: 'CLEAR_EMERGENCY' }
+  /** С телефона: тревогу получил; sheltered — уже в укрытии. workerId на сервере ставится по входу */
+  | { type: 'EMERGENCY_ACK'; workerId: string; sheltered?: boolean }
   | { type: 'SET_SPEED'; speed: number }
   | { type: 'SET_PAUSED'; paused: boolean }
   | { type: 'SET_MANUAL_ACK'; workerIds: string[] }
@@ -98,6 +103,10 @@ export interface EngineState {
   weatherMode: WeatherMode;
   /** Действующие временные закрытия участков и стоянок */
   closures: Closure[];
+  /** Действующая ЧС: зона, укрытия, перекличка; null — нет */
+  emergency: Emergency | null;
+  /** Завершённые ЧС смены: хронология для отчёта */
+  emergencyLog: Emergency[];
   /** День или ночь по часам смены: наступает сам в 22:00 и 06:00 */
   dayPart: DayPart;
   /** Час суток, с которого стартовала смена (часы симуляции = 0) */
@@ -217,6 +226,7 @@ export const SCENARIO_NAMES: Record<string, string> = {
   hellish: 'Поток вызовов',
   aog: 'Перехват AOG',
   closure: 'Закрытие участка',
+  airRaid: 'Воздушная опасность',
   deficit: 'Кадровый дефицит',
   snow: 'Снегопад',
   remote: 'Удалённые стоянки',

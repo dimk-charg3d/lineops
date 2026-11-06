@@ -31,7 +31,8 @@ import { CommandQueue, QueuedCommand, withPendingAnswers } from '../services/com
 import { LogoMark } from '../components/Logo';
 import { NetSettings } from '../components/NetSettings';
 import { Settings } from 'lucide-react';
-import { cancelNotificationText, isNativeApp, nativeCall, nativeNotice, nativeShift } from '../services/nativeShell';
+import { cancelNotificationText, isNativeApp, nativeCall, nativeEmergency, nativeNotice, nativeShift } from '../services/nativeShell';
+import { EmergencyAlarm } from '../components/EmergencyAlarm';
 
 const STORAGE_KEY = 'lineops.engineer.workerId';
 
@@ -268,7 +269,13 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   const alarm = isAogAlarm(view?.current as CrewNotification | undefined);
   const { acks, ack } = useAogNoticeAcks();
   const raised = isAogRaisedNotice(view?.current as CrewNotification | undefined, acks);
-  const { soundEnabled, enableSound } = useAogAlarmSound(alarm || raised);
+  // ЧС: своя запись переклички; сирена — пока не отметился, что получил сигнал
+  const emergency = snapshot?.emergencies?.find(e => e.workerId === session?.workerId);
+  const emergencyAck = useCallback((sheltered: boolean) => act({ type: 'EMERGENCY_ACK', sheltered }), [act]);
+  // Тревога ЧС на весь экран — пока в зоне и не ответил, как у AOG
+  const emergencyAlarm = !!emergency?.affected && emergency.state !== 'SHELTERED' && !emergency.acked;
+  const { soundEnabled, enableSound } = useAogAlarmSound(alarm || raised || emergencyAlarm);
+  useEffect(() => { if (emergency) nativeEmergency(emergency); }, [emergency?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Android-приложение: «на смене» в шторке и уведомление о вызове, ждущем ответа
   const me = snapshot?.workers[0];
@@ -359,6 +366,17 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
           onRespond={respond}
         />
       )}
+      {emergencyAlarm && emergency && !(alarm && view?.current) && (
+        <EmergencyAlarm
+          emergency={emergency}
+          route={view?.worker?.pathWaypoints}
+          position={view?.worker ? { x: view.worker.x, y: view.worker.y } : undefined}
+          scene={scene}
+          soundEnabled={soundEnabled}
+          onEnableSound={enableSound}
+          onAck={emergencyAck}
+        />
+      )}
       {view?.worker ? (
         <EngineerFeed
           worker={view.worker}
@@ -370,6 +388,8 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
           onWithdraw={withdraw}
           onSetPriority={setPriority}
           scene={scene}
+          emergency={emergency}
+          onEmergencyAck={emergencyAck}
         />
       ) : (
         <div className="flex-1 flex items-center justify-center text-center px-6 text-[13px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
@@ -449,7 +469,10 @@ const TabEngineer: React.FC = () => {
   const alarm = isAogAlarm(view?.current as CrewNotification | undefined);
   const { acks, ack } = useAogNoticeAcks();
   const raised = isAogRaisedNotice(view?.current as CrewNotification | undefined, acks);
-  const { soundEnabled, enableSound } = useAogAlarmSound(alarm || raised);
+  const emergency = snapshot?.emergencies?.find(e => e.workerId === workerId);
+  const emergencyAck = (sheltered: boolean) => { if (workerId) channelRef.current?.postMessage({ t: 'emergency', workerId, sheltered }); };
+  const emergencyAlarm = !!emergency?.affected && emergency.state !== 'SHELTERED' && !emergency.acked;
+  const { soundEnabled, enableSound } = useAogAlarmSound(alarm || raised || emergencyAlarm);
 
   return (
     <Shell
@@ -489,6 +512,17 @@ const TabEngineer: React.FC = () => {
           onRespond={respond}
         />
       )}
+      {emergencyAlarm && emergency && !(alarm && view?.current) && (
+        <EmergencyAlarm
+          emergency={emergency}
+          route={view?.worker?.pathWaypoints}
+          position={view?.worker ? { x: view.worker.x, y: view.worker.y } : undefined}
+          scene={scene}
+          soundEnabled={soundEnabled}
+          onEnableSound={enableSound}
+          onAck={emergencyAck}
+        />
+      )}
       {view?.worker ? (
         <EngineerFeed
           worker={view.worker}
@@ -500,6 +534,8 @@ const TabEngineer: React.FC = () => {
           onWithdraw={withdraw}
           onSetPriority={setPriority}
           scene={scene}
+          emergency={emergency}
+          onEmergencyAck={emergencyAck}
         />
       ) : (
         <div className="flex-1 flex items-center justify-center text-center px-6 text-[13px] leading-relaxed" style={{ color: 'var(--text-3)' }}>

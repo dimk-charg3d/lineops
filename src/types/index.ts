@@ -515,6 +515,56 @@ export interface Closure {
   untilSimSec?: number;
 }
 
+/** Вид чрезвычайной ситуации на аэродроме */
+export type EmergencyKind = 'AIR' | 'FIRE' | 'BOMB' | 'STORM';
+
+/**
+ * Где действует ЧС: весь аэродром, северный или южный комплекс Шереметьево,
+ * или круг вокруг точки (x, y — проценты карты, радиус в метрах)
+ */
+export type EmergencyZone =
+  | { kind: 'ALL' }
+  | { kind: 'NORTH' }
+  | { kind: 'SOUTH' }
+  | { kind: 'CIRCLE'; x: number; y: number; radiusM: number };
+
+/** Перекличка: где каждый сотрудник из зоны ЧС */
+export type EmergencyRollState = 'EN_ROUTE' | 'SHELTERED';
+
+export interface EmergencyRollEntry {
+  workerId: string;
+  workerName: string;
+  /** Укрытие: база ПТО, ангар или автопарк */
+  shelterId: string;
+  shelterLabel: string;
+  state: EmergencyRollState;
+  /** Сотрудник с телефоном: в укрытии считается, когда сам отметился или телефон на месте */
+  phone: boolean;
+  /** Получил тревогу на телефоне («Принял, иду в укрытие») */
+  ackSimSec?: number;
+  shelteredSimSec?: number;
+  /** Где был, когда объявили: для поиска не отвечающих */
+  fromX: number;
+  fromY: number;
+}
+
+export interface Emergency {
+  id: string;
+  kind: EmergencyKind;
+  /** «Воздушная опасность», «Пожар» … */
+  label: string;
+  zone: EmergencyZone;
+  /** Подробности от диспетчера: «сигнал «Ковёр» от РП», «разлив у стоянки 32» */
+  reason?: string;
+  declaredSimSec: number;
+  /** Все из зоны в укрытии */
+  allShelteredSimSec?: number;
+  clearedSimSec?: number;
+  roll: EmergencyRollEntry[];
+  /** Вызовов в зоне на паузе на момент отбоя */
+  heldTasks?: number;
+}
+
 /** Кого система предлагает снять с плановой работы ради критичного вызова */
 export interface CascadeProposal {
   workerId: string;
@@ -620,6 +670,10 @@ export interface OtoTask {
   reservedWorkerId?: string;
   /** Понятная причина нахождения в очереди для оператора (Explainable AI) */
   waitingReason?: string;
+  /** Вызов на паузе из-за ЧС: норматив прибытия не идёт, после отбоя вызов снова в подборе */
+  emergencyHold?: boolean;
+  /** Сколько вызов простоял на паузе ЧС, сек: в норматив не входит */
+  emergencyPauseSec?: number;
   /** Время создания по часам симуляции (в секундах от старта) */
   createdAtSimSec?: number;
   /** Время выезда бригады по часам симуляции */

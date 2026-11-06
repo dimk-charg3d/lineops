@@ -27,11 +27,14 @@ import { OtoTask, ThemeMode, AirportElement, AirportConnection, AirfieldMode, Wo
 import { airportKeyOf } from './engine/airports';
 import { OffStandPrompt, OffStandPromptState } from './components/OffStandPrompt';
 import { ClosureDialog, ClosuresPanel } from './components/ClosuresPanel';
+import { EmergencyDialog } from './components/EmergencyDialog';
+import { EmergencyBanner } from './components/EmergencyBanner';
+import type { EmergencyZone } from './types';
 import { closureTargetAt, crewsThroughClosure } from './services/closureTarget';
 import { MapContextMenu, MapMenuState, ClosureRequest } from './components/MapContextMenu';
 import { classifySvoPoint, customPlace } from './services/offStand';
 import { loadAirportRooms, saveAirportRoom, switchAirportRoom } from './services/serverLink';
-import { SVO_STANDS, DEFAULT_CUSTOM_ELEMENTS, DEFAULT_CUSTOM_CONNECTIONS } from './constants';
+import { SVO_STANDS, SVO_RUNWAY_MID_Y, DEFAULT_CUSTOM_ELEMENTS, DEFAULT_CUSTOM_CONNECTIONS } from './constants';
 import { useSimulationEngine } from './hooks';
 import { useEngineerBridge } from './hooks/useEngineerBridge';
 import { useServerAuth } from './hooks/useServerAuth';
@@ -283,11 +286,31 @@ export function App() {
     closures,
     addClosure,
     clearClosure,
+    emergency,
+    declareEmergency,
+    clearEmergency,
+    emergencyAck,
     setManualAckWorkerIds,
     archivedTasks,
     allHistoricalTasks
   } = useSimulationEngine(customElements, customConnections, airfieldMode, remote, handleRemoteAirport);
   notifyRef.current = showNotification;
+
+  // Укрытия действующей ЧС на карте: «в укрытии / всего» у каждого
+  const emergencyShelters = useMemo(() => {
+    if (!emergency) return undefined;
+    const by = new Map<string, { total: number; inside: number }>();
+    for (const r of emergency.roll) {
+      const c = by.get(r.shelterId) ?? { total: 0, inside: 0 };
+      c.total++;
+      if (r.state === 'SHELTERED') c.inside++;
+      by.set(r.shelterId, c);
+    }
+    return activeFacilities.filter(f => by.has(f.id)).map(f => {
+      const c = by.get(f.id)!;
+      return { x: f.x, y: f.y, label: `${f.code || f.name} · ${c.inside}/${c.total}` };
+    });
+  }, [emergency, activeFacilities]);
 
   // Роль на сервере — режим того же аккаунта, а не отдельный вход: переключаем токен
   // и уходим в интерфейс выбранной роли. Без сервера остаётся локальный выбор.
@@ -331,6 +354,9 @@ export function App() {
   const [fieldPrompt, setFieldPrompt] = useState<OffStandPromptState | null>(null);
   const [mapMenu, setMapMenu] = useState<MapMenuState | null>(null);
   const [closureTarget, setClosureTarget] = useState<ClosureRequest | null>(null);
+  /** Окно объявления ЧС: точка, где нажали, и выбираемая зона (подсветка на карте) */
+  const [emergencyAt, setEmergencyAt] = useState<{ x: number; y: number } | null>(null);
+  const [emergencyDraft, setEmergencyDraft] = useState<EmergencyZone | null>(null);
   const phantomStands = useMemo(() => activeStands.filter(s => s.offStand), [activeStands]);
   const realStands = useMemo(() => activeStands.filter(s => !s.offStand), [activeStands]);
   // Фантом только что поставлен: со смены на сервере он придёт не сразу — выбор на нём не сбрасывать
@@ -398,7 +424,7 @@ export function App() {
   const risks = useMemo(() => slaRisks(tasks, workers, simClockSec, getRegulation().slaWarnMin), [tasks, workers, simClockSec]);
 
   const bridge = useEngineerBridge({ workers, tasks, notifications: crewNotifications, simClockSec, shiftStartHour, airfieldMode, onRespond: respondToNotification, onWithdraw: withdrawFromCall,
-    onSetPriority: (taskId, priority, workerId) => setTaskPriority(taskId, priority, 'ENGINEER', workerId) });
+    onSetPriority: (taskId, priority, workerId) => setTaskPriority(taskId, priority, 'ENGINEER', workerId), emergency, onEmergencyAck: emergencyAck });
 
   // Вход начат как продолжение прошлой смены: сказать об этом один раз
   useEffect(() => {
@@ -989,7 +1015,9 @@ export function App() {
       />
 
       <main className="flex-1 w-full relative overflow-hidden">
-        <SlaRiskBanner risks={risks} onSelect={standId => { setSelectedStandId(standId); setPanelTab('CALLS'); }} />
+        {emergency ? (
+          <EmergencyBanner emergency={emergency} simClockSec={simClockSec} shiftStartHour={shiftStartHour} workers={workers} onClear={clearEmergency} onLocate={w => setEditingWorker(w)} />
+        ) : <SlaRiskBanner risks={risks} onSelect={standId => { setSelectedStandId(standId); setPanelTab('CALLS'); }} />}
         {remoteShift.lostAt !== null && (
           <div className="ui-panel absolute top-3 left-1/2 -translate-x-1/2 z-30 px-4 py-2 text-[13px] font-medium max-w-[640px] text-center" role="alert" style={{ borderColor: 'var(--danger)' }}>
             <span style={{ color: 'var(--danger)' }}>Нет связи с сервером.</span> Смена идёт там, на экране — данные на <span className="num">{new Date(remoteShift.lostAt).toLocaleTimeString('ru-RU', { hour12: false })}</span>. Команды не отправляются, переподключаемся…
@@ -1020,6 +1048,9 @@ export function App() {
           customDecor={customDecor}
           closures={closures}
           closurePreview={(closureTarget ?? mapMenu?.target)?.points}
+          emergencyZone={emergencyDraft ?? emergency?.zone ?? null}
+          emergencyPreview={!!emergencyDraft}
+          emergencyShelters={emergencyShelters}
           viewTools={<ClosuresPanel closures={closures} simClockSec={simClockSec} onClear={clearClosure} />}
           onMapContextMenu={(x, y, screen, hit) => {
             setFieldPrompt(null);
@@ -1057,6 +1088,27 @@ export function App() {
               const { x, y, screen } = mapMenu;
               setMapMenu(null);
               setFieldPrompt({ x, y, screen, place: airfieldMode === 'CUSTOM' ? customPlace() : classifySvoPoint(x, y) });
+            }}
+            emergencyActive={!!emergency}
+            onEmergency={() => { setEmergencyAt({ x: mapMenu.x, y: mapMenu.y }); setMapMenu(null); }}
+            onClearEmergency={() => { clearEmergency(); setMapMenu(null); }}
+          />
+        )}
+
+        {emergencyAt && (
+          <EmergencyDialog
+            point={emergencyAt}
+            svo={airfieldMode === 'SVO'}
+            midY={SVO_RUNWAY_MID_Y}
+            workers={workers}
+            tasks={tasks}
+            stands={activeStands}
+            onZoneChange={setEmergencyDraft}
+            onCancel={() => { setEmergencyAt(null); setEmergencyDraft(null); }}
+            onConfirm={(kind, zone, reason) => {
+              declareEmergency(kind, zone, reason);
+              setEmergencyAt(null);
+              setEmergencyDraft(null);
             }}
           />
         )}
@@ -1190,6 +1242,8 @@ export function App() {
             onWithdraw={withdrawFromCall}
             onSetPriority={(taskId, priority, workerId) => setTaskPriority(taskId, priority, 'ENGINEER', workerId)}
             scene={phoneScene}
+            emergency={emergency}
+            onEmergencyAck={emergencyAck}
             onClose={() => setIsPhoneOpen(false)}
             offsetForPanel={showCoverage}
           />

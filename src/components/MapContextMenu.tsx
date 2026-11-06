@@ -4,7 +4,7 @@
  * при этом не меняются: ограничение действует сразу, пересчитываются только те, кого оно касается.
  */
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Ban, Car, Footprints, PlaneLanding, TrainFront, Unlock } from 'lucide-react';
+import { Ban, Car, Footprints, PlaneLanding, ShieldCheck, Siren, TrainFront, Unlock } from 'lucide-react';
 import type { Closure, ClosureFor } from '../types';
 import type { ClosureTarget } from '../services/closureTarget';
 
@@ -32,8 +32,12 @@ export const MapContextMenu: React.FC<{
   onClose: (req: ClosureRequest) => void;
   onOpen: (closureId: string) => void;
   onOffStand: () => void;
+  /** ЧС: объявить (окно выбора) или, если уже объявлена, отбой */
+  emergencyActive?: boolean;
+  onEmergency?: () => void;
+  onClearEmergency?: () => void;
   onDismiss: () => void;
-}> = ({ menu, closures, separateModes, onClose, onOpen, onOffStand, onDismiss }) => {
+}> = ({ menu, closures, separateModes, onClose, onOpen, onOffStand, emergencyActive, onEmergency, onClearEmergency, onDismiss }) => {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState(menu.screen);
 
@@ -86,6 +90,9 @@ export const MapContextMenu: React.FC<{
       items.push(item('all', <Ban className="w-4 h-4" />, 'Закрыть участок…', () => onClose({ ...t, for: 'ALL' }), 'На своей схеме дороги общие для пеших и машин'));
     }
   }
+  const emergencyItem = emergencyActive
+    ? onClearEmergency && item('emergency-off', <ShieldCheck className="w-4 h-4" />, 'Отбой ЧС', onClearEmergency, 'Вызовы снова в подборе, люди — на базы')
+    : onEmergency && item('emergency', <span style={{ color: 'var(--danger)' }}><Siren className="w-4 h-4" /></span>, 'ЧС…', onEmergency, 'Воздушная опасность, пожар, предмет, гроза: всех в укрытия');
   if (!menu.occupied) {
     items.push(item('offstand', <PlaneLanding className="w-4 h-4" />, 'Борт вне стоянки: вызов сюда…', onOffStand, 'Рулёжка, полоса или перрон без стоянки'));
   }
@@ -106,6 +113,12 @@ export const MapContextMenu: React.FC<{
         </div>
       )}
       {items.length > 0 ? items : <div className="px-3 py-2 text-[13px]" style={{ color: 'var(--text-3)' }}>Здесь нечего ограничить: ближе к дороге или стоянке</div>}
+      {emergencyItem && (
+        <>
+          <div className="my-1 border-t" style={{ borderColor: 'var(--border)' }} />
+          {emergencyItem}
+        </>
+      )}
     </div>
   );
 };
