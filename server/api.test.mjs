@@ -72,6 +72,19 @@ describe('API: спецификация, ошибки, лента, метрик�
     expect(await page.text()).toContain('swagger-ui');
   });
 
+  it('LINEOPS_DOCS=0: спецификация и Swagger UI закрыты (404), остальной API работает', async () => {
+    const localApp = createApp({
+      store: openStore(), engineerPin: '4321', secret: 'test-secret', openStand: true, docs: false,
+      createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s)
+    });
+    const base = `http://127.0.0.1:${await localApp.listen(0, '127.0.0.1', { runClock: false })}`;
+    try {
+      expect((await fetch(base + '/api/openapi.json')).status).toBe(404);
+      expect((await fetch(base + '/api/docs')).status).toBe(404);
+      expect((await fetch(base + '/api/health')).status).toBe(200);
+    } finally { await localApp.close(); }
+  });
+
   it('requestId: свой принимается, иначе выдаётся; ошибки одного вида', async () => {
     const { base } = await start();
     const mine = await fetch(base + '/api/health', { headers: { 'x-request-id': 'nginx-abc123' } });

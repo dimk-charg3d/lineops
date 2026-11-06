@@ -12,6 +12,8 @@
 #   LINEOPS_BIND, LINEOPS_PORT   куда слушает сайт (за внешним nginx: 127.0.0.1:8091)
 #   LINEOPS_ENGINEER_PIN, LINEOPS_DISPATCHER_PASSWORD, LINEOPS_CHIEF_PASSWORD
 #   LINEOPS_OPEN_STAND=1         тестовый стенд: у каждой вкладки своя смена без пароля
+#   LINEOPS_REGISTRATION         0 (по умолчанию на проде) — регистрация своих аккаунтов выключена; 1 — открыта
+#   LINEOPS_DOCS                 0 (по умолчанию на проде) — /api/openapi.json и /api/docs не отдаются наружу; 1 — отдаются
 #   LINEOPS_TELEGRAM_TOKEN       бот Telegram (тот же токен нельзя опрашивать с двух машин сразу)
 #   LINEOPS_TELEGRAM_OWNER       владелец стикерпака (числовой ID в Telegram)
 #   LINEOPS_DATA_KEY             ключ шифрования данных в базе: 64 шестнадцатеричных знака (openssl rand -hex 32)
@@ -33,6 +35,9 @@ services:
       LINEOPS_DISPATCHER_PASSWORD: "${LINEOPS_DISPATCHER_PASSWORD:-}"
       LINEOPS_CHIEF_PASSWORD: "${LINEOPS_CHIEF_PASSWORD:-}"
       LINEOPS_OPEN_STAND: "${LINEOPS_OPEN_STAND:-}"
+      # Прод закрыт: регистрация выключена, спецификация и Swagger наружу не отдаются
+      LINEOPS_REGISTRATION: "${LINEOPS_REGISTRATION:-0}"
+      LINEOPS_DOCS: "${LINEOPS_DOCS:-0}"
       LINEOPS_TELEGRAM_TOKEN: "${LINEOPS_TELEGRAM_TOKEN:-}"
       LINEOPS_TELEGRAM_OWNER: "${LINEOPS_TELEGRAM_OWNER:-}"
       LINEOPS_DATA_KEY: "${LINEOPS_DATA_KEY:-}"
