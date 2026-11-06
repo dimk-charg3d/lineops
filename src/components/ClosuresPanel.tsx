@@ -1,55 +1,77 @@
-/** Временные закрытия на карте: кнопка выбора, список действующих, окно с причиной и сроком. Закрытие записывает диспетчер: это факт с перрона, а не отмена решения системы */
+/** Ограничения на карте: список действующих по группам и окно с причиной и сроком. Ограничение записывает диспетчер: это факт с перрона, а не отмена решения системы */
 import React, { useEffect, useState } from 'react';
-import { Ban, X } from 'lucide-react';
-import type { Closure } from '../types';
+import { Ban, Car, Footprints, Plane, X } from 'lucide-react';
+import type { Closure, ClosureFor } from '../types';
 import { closureLeft, ClosureTarget } from '../services/closureTarget';
 
 export const CLOSURE_REASONS = ['Ремонт покрытия', 'Снегоочистка', 'Разлив топлива', 'Посторонний предмет (FOD)', 'NOTAM', 'Буксировка борта'];
+/** Причины остановки поезда МТК */
+export const MTK_REASONS = ['Технический сбой поезда', 'Плановое обслуживание', 'Отключение питания', 'Эвакуация тоннеля'];
 const DURATIONS: { label: string; min?: number }[] = [
   { label: '30 мин', min: 30 }, { label: '1 ч', min: 60 }, { label: '2 ч', min: 120 }, { label: '4 ч', min: 240 }, { label: 'До отмены' }
 ];
 
+/** Группы списка ограничений: кого касается */
+const GROUPS: { key: string; title: string; icon: React.ReactNode; match: (c: Closure) => boolean }[] = [
+  { key: 'veh', title: 'Транспорт', icon: <Car className="w-3.5 h-3.5" />, match: c => c.kind === 'ROAD' && c.for === 'VEHICLE' },
+  { key: 'walk', title: 'Пешие', icon: <Footprints className="w-3.5 h-3.5" />, match: c => c.kind === 'ROAD' && c.for === 'WALK' },
+  { key: 'all', title: 'Транспорт и пешие', icon: <Ban className="w-3.5 h-3.5" />, match: c => c.kind === 'ROAD' && (c.for ?? 'ALL') === 'ALL' },
+  { key: 'stand', title: 'Стоянки', icon: <Plane className="w-3.5 h-3.5" />, match: c => c.kind === 'STAND' }
+];
+
+/**
+ * Ограничения на живой карте: что закрыто и для кого. Новое ограничение ставится правой
+ * кнопкой мыши по участку или стоянке (MapContextMenu), здесь — список и «открыть сейчас».
+ */
 export const ClosuresPanel: React.FC<{
   closures: Closure[];
   simClockSec: number;
-  picking: boolean;
-  onStartPick: () => void;
   onClear: (id: string) => void;
-}> = ({ closures, simClockSec, picking, onStartPick, onClear }) => {
-  if (picking) return null;
+}> = ({ closures, simClockSec, onClear }) => {
+  if (closures.length === 0) return null;
   return (
-    <div className="absolute top-14 left-3 z-10 flex flex-col items-start gap-2 max-w-[320px]" onMouseDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
-      <button className="ui-btn ui-btn-sm" style={{ boxShadow: 'var(--shadow)' }} title="Временно закрыть стоянку или участок дороги" onClick={onStartPick}>
-        <Ban className="w-3.5 h-3.5" />Закрыть участок
-      </button>
-      {closures.length > 0 && (
-        <div className="ui-panel w-full p-2 space-y-1.5">
-          <div className="ui-label">Закрыто · {closures.length}</div>
-          {closures.map(c => (
-            <div key={c.id} className="flex items-start gap-2 text-[12px] leading-snug">
-              <div className="flex-1 min-w-0">
-                <div className="font-medium truncate" title={c.label}>{c.label}</div>
-                <div className="truncate" style={{ color: 'var(--text-3)' }} title={c.reason}>{c.reason} · {closureLeft(c, simClockSec)}</div>
-              </div>
-              <button className="ui-btn ui-btn-sm shrink-0" title="Открыть сейчас" aria-label={`Открыть: ${c.label}`} onClick={() => onClear(c.id)}><X className="w-3.5 h-3.5" /></button>
-            </div>
-          ))}
+    <div className="absolute top-14 left-3 z-10 max-w-[320px] w-[300px]" onMouseDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
+      <div className="ui-panel w-full p-2 space-y-2" style={{ boxShadow: 'var(--shadow)' }}>
+        <div>
+          <div className="ui-label">Ограничения · {closures.length}</div>
+          <div className="text-[11px]" style={{ color: 'var(--text-3)' }}>Новое — правой кнопкой по участку или стоянке</div>
         </div>
-      )}
+        {GROUPS.map(g => {
+          const list = closures.filter(g.match);
+          if (list.length === 0) return null;
+          return (
+            <div key={g.key} className="space-y-1">
+              <div className="flex items-center gap-1.5 text-[11.5px] font-semibold" style={{ color: 'var(--text-2)' }}>{g.icon}{g.title}</div>
+              {list.map(c => (
+                <div key={c.id} className="flex items-start gap-2 text-[12px] leading-snug pl-5">
+                  <div className="flex-1 min-w-0">
+                    <div className="font-medium truncate" title={c.label}>{c.label}</div>
+                    <div className="truncate" style={{ color: 'var(--text-3)' }} title={c.reason}>{c.reason} · {closureLeft(c, simClockSec)}</div>
+                  </div>
+                  <button className="ui-btn ui-btn-sm shrink-0" title="Открыть сейчас" aria-label={`Открыть: ${c.label}`} onClick={() => onClear(c.id)}><X className="w-3.5 h-3.5" /></button>
+                </div>
+              ))}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 };
 
 export const ClosureDialog: React.FC<{
   target: ClosureTarget;
+  /** Для кого ограничение участка: всех, только транспорт, только пешие */
+  who?: ClosureFor;
   /** Бригады, которые сейчас едут через участок или к стоянке */
   crews: number;
   /** Открытые вызовы на закрываемой стоянке */
   calls: number;
   onConfirm: (reason: string, durationMin?: number) => void;
   onCancel: () => void;
-}> = ({ target, crews, calls, onConfirm, onCancel }) => {
-  const [reason, setReason] = useState(CLOSURE_REASONS[0]);
+}> = ({ target, who = 'ALL', crews, calls, onConfirm, onCancel }) => {
+  const reasons = target.label === 'Поезд МТК' ? MTK_REASONS : CLOSURE_REASONS;
+  const [reason, setReason] = useState(reasons[0]);
   const [own, setOwn] = useState('');
   const [duration, setDuration] = useState<number | undefined>(60);
   useEffect(() => {
@@ -58,20 +80,24 @@ export const ClosureDialog: React.FC<{
     return () => window.removeEventListener('keydown', onKey);
   }, [onCancel]);
   const finalReason = own.trim() || reason;
+  const whom = who === 'VEHICLE' ? 'машины' : who === 'WALK' ? 'пешие' : 'бригады';
   const effect = target.kind === 'STAND'
     ? (calls > 0 ? `Открытых вызовов на стоянке: ${calls}. Бригады в пути вернутся, вызовы подождут открытия.` : 'Новые вызовы на стоянку создать будет нельзя.')
-    : (crews > 0 ? `Через участок сейчас едут бригад: ${crews}. Их маршруты пересчитаются сразу.` : 'Сейчас через участок никто не едет. Новые маршруты пойдут в объезд.');
+    : target.label === 'Поезд МТК'
+      ? 'Север и юг будут разрезаны: вызовы на ту сторону уйдут своим бригадам, детали — только со своего склада.'
+      : (crews > 0 ? `Через участок сейчас идут ${whom}: ${crews}. Их маршруты пересчитаются сразу, остальных не тронет.` : `Сейчас через участок никто не идёт. Новые маршруты (${whom}) пойдут в объезд.`);
+  const title = target.kind === 'STAND' ? `Закрыть: ${target.label}` : target.label === 'Поезд МТК' ? 'Остановить поезд МТК' : `Закрыть ${who === 'VEHICLE' ? 'для транспорта' : who === 'WALK' ? 'для пеших' : 'для всех'}: ${target.label}`;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60" role="dialog" aria-modal="true" aria-label="Временное закрытие">
       <div className="ui-panel w-full max-w-md p-5 space-y-4">
         <div>
-          <h3 className="text-[16px] font-bold">Закрыть: {target.label}</h3>
+          <h3 className="text-[16px] font-bold">{title}</h3>
           <p className="text-[13px] mt-1" style={{ color: 'var(--text-2)' }}>{effect}</p>
         </div>
         <div className="space-y-1.5">
           <div className="ui-label">Причина</div>
           <div className="flex flex-wrap gap-1.5">
-            {CLOSURE_REASONS.map(r => (
+            {reasons.map(r => (
               <button key={r} className={`ui-btn ui-btn-sm ${!own.trim() && reason === r ? 'ui-btn-active' : ''}`} onClick={() => { setReason(r); setOwn(''); }}>{r}</button>
             ))}
           </div>

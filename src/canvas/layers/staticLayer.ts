@@ -10,7 +10,8 @@ import { STATIC_PAD } from '../frame';
 import type { MapTheme } from '../theme';
 
 export interface StaticPaths {
-  roads: { open: Path2D; tunnel: Path2D; closed: Path2D };
+  /** closedVehicle / closedWalk — участок открыт для одних и закрыт для других: поверх дороги */
+  roads: { open: Path2D; tunnel: Path2D; closed: Path2D; closedVehicle: Path2D; closedWalk: Path2D };
   ground: { apron: Path2D; taxi: Path2D; context: Path2D; spur: Path2D };
 }
 
@@ -167,6 +168,14 @@ export function drawStaticLayer(
   ctx.lineWidth = 3.2;
   ctx.setLineDash(screenDash([4, 6], zs));
   ctx.stroke(roadPaths.closed);
+  // Закрыто только для транспорта — длинный штрих поверх дороги, только для пеших — точки
+  ctx.lineWidth = 2.4;
+  ctx.setLineDash(screenDash([12, 6], zs));
+  ctx.stroke(roadPaths.closedVehicle);
+  ctx.lineCap = 'round';
+  ctx.setLineDash(screenDash([0.5, 6], zs));
+  ctx.stroke(roadPaths.closedWalk);
+  ctx.lineCap = 'butt';
   ctx.setLineDash([]);
   ctx.restore();
 

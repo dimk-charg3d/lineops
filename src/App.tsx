@@ -27,7 +27,8 @@ import { OtoTask, ThemeMode, AirportElement, AirportConnection, AirfieldMode, Wo
 import { airportKeyOf } from './engine/airports';
 import { OffStandPrompt, OffStandPromptState } from './components/OffStandPrompt';
 import { ClosureDialog, ClosuresPanel } from './components/ClosuresPanel';
-import { closureTargetAt, crewsThroughClosure, ClosureTarget } from './services/closureTarget';
+import { closureTargetAt, crewsThroughClosure } from './services/closureTarget';
+import { MapContextMenu, MapMenuState, ClosureRequest } from './components/MapContextMenu';
 import { classifySvoPoint, customPlace } from './services/offStand';
 import { loadAirportRooms, saveAirportRoom, switchAirportRoom } from './services/serverLink';
 import { SVO_STANDS, DEFAULT_CUSTOM_ELEMENTS, DEFAULT_CUSTOM_CONNECTIONS } from './constants';
@@ -325,11 +326,11 @@ export function App() {
   // Три последних вызова для голосовых ссылок: «ещё один на 16», «104 теперь тревога», «отмена»
   const voiceRecentCalls = useMemo<VoiceContextCall[]>(() => buildVoiceRecentCalls(tasks, activeStands), [tasks, activeStands]);
 
-  // Борт вне стоянки (services/offStand.ts): предложение по клику на пустое поле и фантомные стоянки
+  // Правая кнопка по карте: ограничения (для транспорта, для пеших, стоянки, поезд МТК) и
+  // борт вне стоянки (services/offStand.ts). Схема и смена при этом не меняются
   const [fieldPrompt, setFieldPrompt] = useState<OffStandPromptState | null>(null);
-  const [closurePicking, setClosurePicking] = useState(false);
-  const [closureMiss, setClosureMiss] = useState(false);
-  const [closureTarget, setClosureTarget] = useState<ClosureTarget | null>(null);
+  const [mapMenu, setMapMenu] = useState<MapMenuState | null>(null);
+  const [closureTarget, setClosureTarget] = useState<ClosureRequest | null>(null);
   const phantomStands = useMemo(() => activeStands.filter(s => s.offStand), [activeStands]);
   const realStands = useMemo(() => activeStands.filter(s => !s.offStand), [activeStands]);
   // Фантом только что поставлен: со смены на сервере он придёт не сразу — выбор на нём не сбрасывать
@@ -1018,27 +1019,18 @@ export function App() {
           customConnections={customConnections}
           customDecor={customDecor}
           closures={closures}
-          closurePreview={closureTarget?.points}
+          closurePreview={(closureTarget ?? mapMenu?.target)?.points}
           overlay={!isPhoneOpen && (
-            <ClosuresPanel
-              closures={closures}
-              simClockSec={simClockSec}
-              picking={closurePicking}
-              onStartPick={() => setClosurePicking(true)}
-              onClear={clearClosure}
-            />
+            <ClosuresPanel closures={closures} simClockSec={simClockSec} onClear={clearClosure} />
           )}
-          {...(closurePicking ? {
-            onPickPoint: (x: number, y: number) => {
-              const target = closureTargetAt({ x, y }, { mode: airfieldMode, stands: activeStands, elements: customElements, connections: customConnections });
-              if (!target) { setClosureMiss(true); return; }
-              setClosureMiss(false);
-              setClosurePicking(false);
-              setClosureTarget(target);
-            },
-            pickHint: closureMiss ? 'Здесь нечего закрыть: кликните ближе к дороге или стоянке' : 'Кликните по стоянке или участку дороги',
-            onCancelPick: () => { setClosurePicking(false); setClosureMiss(false); }
-          } : {})}
+          onMapContextMenu={(x, y, screen, hit) => {
+            setFieldPrompt(null);
+            const stand = hit.standId ? activeStands.find(s => s.id === hit.standId) : undefined;
+            const target = stand
+              ? { kind: 'STAND' as const, targets: [stand.id], label: `Стоянка ${stand.label.replace(/^Стоянка\s*/i, '')}`, points: [{ x: stand.x, y: stand.y }] }
+              : hit.onFacility ? null : closureTargetAt({ x, y }, { mode: airfieldMode, stands: realStands, elements: customElements, connections: customConnections });
+            setMapMenu({ x, y, screen, target, occupied: !!stand || hit.onFacility });
+          }}
           airfieldMode={airfieldMode}
           theme={theme}
           weatherMode={weatherMode}
@@ -1053,17 +1045,38 @@ export function App() {
           onSelectWorker={w => setEditingWorker(w)}
           onMoveWorker={(w, x, y) => moveWorker(w.id, x, y)}
           phantoms={phantomStands}
-          onFieldClick={(x, y, screen) => setFieldPrompt({ x, y, screen, place: airfieldMode === 'CUSTOM' ? customPlace() : classifySvoPoint(x, y) })}
         />
+
+        {mapMenu && (
+          <MapContextMenu
+            menu={mapMenu}
+            closures={closures}
+            separateModes={airfieldMode === 'SVO'}
+            onDismiss={() => setMapMenu(null)}
+            onOpen={id => { clearClosure(id); setMapMenu(null); }}
+            onClose={req => { setClosureTarget(req); setMapMenu(null); }}
+            onOffStand={() => {
+              const { x, y, screen } = mapMenu;
+              setMapMenu(null);
+              setFieldPrompt({ x, y, screen, place: airfieldMode === 'CUSTOM' ? customPlace() : classifySvoPoint(x, y) });
+            }}
+          />
+        )}
 
         {closureTarget && (
           <ClosureDialog
             target={closureTarget}
-            crews={crewsThroughClosure(closureTarget, workers)}
+            who={closureTarget.for}
+            crews={crewsThroughClosure(closureTarget, workers.filter(w => closureTarget.for === 'ALL'
+              || (closureTarget.for === 'VEHICLE') === (w.vehicle === 'APRON_VEHICLE' && !w.carAtMtk)))}
             calls={closureTarget.kind === 'STAND' ? tasks.filter(t => t.status !== 'COMPLETED' && closureTarget.targets.includes(t.standId)).length : 0}
             onCancel={() => setClosureTarget(null)}
             onConfirm={(reason, durationMin) => {
-              addClosure({ kind: closureTarget.kind, targets: closureTarget.targets, label: closureTarget.label, reason, ...(durationMin ? { durationMin } : {}) });
+              addClosure({
+                kind: closureTarget.kind, targets: closureTarget.targets, label: closureTarget.label, reason,
+                ...(durationMin ? { durationMin } : {}),
+                ...(closureTarget.kind === 'ROAD' && closureTarget.for !== 'ALL' ? { for: closureTarget.for } : {})
+              });
               setClosureTarget(null);
             }}
           />
