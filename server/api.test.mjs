@@ -652,6 +652,13 @@ describe('выход и отзыв токена', () => {
     expect(r.status).toBe(401);
   });
 
+  it('старый refresh без sid (выдан до фикса выхода) не продлевается', async () => {
+    const base = await boot();
+    const a = await (await fetch(base + '/api/rooms', { method: 'POST' })).json();
+    const old = signToken({ role: 'DISPATCHER', login: 'dispatcher', room: a.room, sub: 'dispatcher', typ: 'refresh', jti: 'oldtoken0001' }, 's', 3600);
+    expect((await fetch(base + '/api/refresh', { method: 'POST', body: JSON.stringify({ refreshToken: old }) })).status).toBe(401);
+  });
+
   it('продление и смена роли сохраняют сессию: refresh после них работает, а выход гасит всю цепочку', async () => {
     const base = await boot();
     const a = await (await fetch(base + '/api/rooms', { method: 'POST' })).json();
