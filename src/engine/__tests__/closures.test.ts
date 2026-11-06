@@ -96,6 +96,24 @@ describe('закрытия на смене', () => {
     expect(after.task.status === 'DISPATCHED' || after.task.status === 'QUEUED').toBe(true);
   });
 
+  it('запуск сценария не снимает ограничения диспетчера, закрытую стоянку сценарий обходит; «Сброс» — снимает', () => {
+    const { engine } = makeEngine();
+    const e = SVO_EDGES.find(x => !x.from.startsWith('STAND_') && !x.to.startsWith('STAND_'))!;
+    engine.dispatch({ type: 'ADD_CLOSURE', kind: 'ROAD', targets: [svoEdgeKey(e.from, e.to)], label: 'Участок', reason: 'NOTAM', durationMin: 60, for: 'VEHICLE' });
+    engine.dispatch({ type: 'ADD_CLOSURE', kind: 'STAND', targets: [farStand], label: 'Стоянка', reason: 'разлив топлива' });
+    for (const id of ['standard', 'series', 'remote', 'aog', 'slaBreach', 'deficit', 'hellish']) {
+      engine.dispatch({ type: 'RUN_SCENARIO', scenarioId: id });
+      const st = engine.getState();
+      expect(st.closures.map(c => c.kind).sort()).toEqual(['ROAD', 'STAND']);
+      expect(st.tasks.some(t => t.standId === farStand && t.status !== 'COMPLETED')).toBe(false);
+      // Часы смены сбросились, а срок ограничения — нет
+      const road = st.closures.find(c => c.kind === 'ROAD')!;
+      expect(road.untilSimSec! - st.simClockSec).toBeGreaterThan(50 * 60);
+    }
+    engine.dispatch({ type: 'RUN_SCENARIO', scenarioId: 'reset' });
+    expect(engine.getState().closures).toHaveLength(0);
+  });
+
   it('срок истёк: участок открывается сам', () => {
     const { engine, run } = makeEngine();
     const e = SVO_EDGES.find(x => !x.from.startsWith('STAND_') && !x.to.startsWith('STAND_'))!;

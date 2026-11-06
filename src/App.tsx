@@ -1020,9 +1020,7 @@ export function App() {
           customDecor={customDecor}
           closures={closures}
           closurePreview={(closureTarget ?? mapMenu?.target)?.points}
-          overlay={!isPhoneOpen && (
-            <ClosuresPanel closures={closures} simClockSec={simClockSec} onClear={clearClosure} />
-          )}
+          viewTools={<ClosuresPanel closures={closures} simClockSec={simClockSec} onClear={clearClosure} />}
           onMapContextMenu={(x, y, screen, hit) => {
             setFieldPrompt(null);
             const stand = hit.standId ? activeStands.find(s => s.id === hit.standId) : undefined;

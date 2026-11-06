@@ -812,6 +812,15 @@ export class ShiftEngine {
 
   /** Новая смена: часы с нуля, время суток снова как при старте */
   private restartClock() {
+    // Часы смены с нуля, ограничения остаются: их сроки сдвигаются вместе с часами
+    const shift = this.simClockSec;
+    if (shift > 0 && this.closures.length > 0) {
+      this.closures = this.closures.map(c => ({
+        ...c,
+        fromSimSec: c.fromSimSec - shift,
+        ...(c.untilSimSec !== undefined ? { untilSimSec: c.untilSimSec - shift } : {})
+      }));
+    }
     this.simClockSec = 0;
     this.shiftStartHour = this.baseShiftStartHour;
     this.dayPart = dayPartAt(this.shiftStartHour, 0);
