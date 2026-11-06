@@ -33,13 +33,7 @@ import {
 } from '../services/builderOps';
 import { IcaoImport } from './IcaoImport';
 import { normalizeAircraftType } from '../core/qualification';
-import {
-  MousePointer2, Route, Plane, Wrench, ParkingCircle, Building2, Warehouse, Minus, Undo2, Redo2, Trash2, X,
-  Download, Upload, LayoutTemplate, Play, Copy, AlertTriangle, CheckCircle2, AlertCircle, Wand2, Ban, Rows3,
-  Ruler, Maximize, ImagePlus, Eye, EyeOff, Footprints, AlignStartVertical, AlignCenterVertical, AlignEndVertical,
-  AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalDistributeCenter,
-  AlignVerticalDistributeCenter, Keyboard, MapPin, Package, ChevronDown
-} from 'lucide-react';
+import { MousePointer2, Route, Plane, Wrench, ParkingCircle, Building2, Warehouse, Minus, Undo2, Redo2, Trash2, X, Download, Upload, LayoutTemplate, Play, Copy, AlertTriangle, CheckCircle2, AlertCircle, Wand2, Ban, Maximize, ImagePlus, Eye, EyeOff, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalDistributeCenter, AlignVerticalDistributeCenter, MapPin, Package, ChevronDown } from 'lucide-react';
 import { svoAsLayout } from '../services/svoLayout';
 import type { AirfieldDecor } from '../services/airportBuilder';
 
@@ -76,6 +70,9 @@ const OBJECT_TOOLS: { kind: AirportElementKind; label: string; hint: string; key
   { kind: 'STORE', label: 'Склад ЗИП', hint: 'Запчасти и шаттлы: деталь привезут к борту. Соедините дорогой', key: '9', icon: <Package className="w-4 h-4" /> },
   { kind: 'GEO_ANCHOR', label: 'GPS-метка', hint: 'Точка с настоящими координатами. Две метки привязывают схему к GPS', key: 'G', icon: <MapPin className="w-4 h-4" /> }
 ];
+
+/** На панели слева: ориентиры (терминал, ВПП) не добавляются — в маршрутах они не участвуют */
+const PALETTE_TOOLS = OBJECT_TOOLS.filter(t => t.kind !== 'TERMINAL' && t.kind !== 'RUNWAY');
 
 const KIND_NAME: Record<AirportElementKind, string> = {
   STAND: 'Стоянка ВС',
@@ -758,22 +755,14 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
         setTool('ROAD');
         const s = selection.length === 1 ? byId.get(selection[0]) : null;
         setRoadFromId(s && !isLandmark(s) ? s.id : null);
-      } else if (key === 't' || key === 'е' || e.key === '7') {
-        setTool('ROW');
-      } else if (key === 'm' || key === 'ь' || e.key === '8') {
-        setTool('MEASURE');
       } else if (e.key === '0' || key === 'f' || key === 'а') {
         fitAll();
-      } else if (key === 'a' || key === 'ф') {
-        setShowAccess(v => !v);
-      } else if (e.key === '?' || e.key === ',') {
-        setIsHelpOpen(v => !v);
       } else if (e.key === '+' || e.key === '=') {
         zoomAt(size.w / 2, size.h / 2, 1.25);
       } else if (e.key === '-') {
         zoomAt(size.w / 2, size.h / 2, 0.8);
       } else {
-        const objTool = OBJECT_TOOLS.find(t => t.key === e.key || (t.kind === 'GEO_ANCHOR' && (key === 'g' || key === 'п')));
+        const objTool = PALETTE_TOOLS.find(t => t.key === e.key || (t.kind === 'GEO_ANCHOR' && (key === 'g' || key === 'п')));
         if (objTool) {
           setTool(objTool.kind);
           setRoadFromId(null);
@@ -1051,22 +1040,18 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
         <aside className="w-[86px] shrink-0 py-2 px-1.5 border-r overflow-y-auto" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
           {([
             ['SELECT', <MousePointer2 key="s" className="w-4 h-4" />, 'Выбор', 'Выбор, рамка, перемещение (V)'],
-            ['ROAD', <Route key="r" className="w-4 h-4" />, 'Дорога', 'Дорога цепочкой кликов; клик по дороге — перекрёсток (R)'],
-            ['ROW', <Rows3 key="t" className="w-4 h-4" />, 'Ряд', 'Протянуть линию: стоянки с шагом и дорога между ними (T)'],
-            ['MEASURE', <Ruler key="m" className="w-4 h-4" />, 'Линейка', 'Расстояние и время пешком и на машине (M)']
+            ['ROAD', <Route key="r" className="w-4 h-4" />, 'Дорога', 'Дорога цепочкой кликов; клик по дороге — перекрёсток (R)']
           ] as [Tool, React.ReactNode, string, string][]).map(([id, icon, label, title]) => (
             <button key={id} className={`ui-btn w-full !h-auto flex-col gap-0.5 py-1.5 !px-0.5 text-[11px] mb-1 ${tool === id ? 'ui-btn-active' : ''}`} title={title} onClick={() => { setTool(id); setRoadFromId(null); }}>{icon}{label}</button>
           ))}
           <div className="my-2 border-t" style={{ borderColor: 'var(--border)' }} />
-          {OBJECT_TOOLS.map(t => (
+          {PALETTE_TOOLS.map(t => (
             <button key={t.kind} className={`ui-btn w-full !h-auto flex-col gap-0.5 py-1.5 !px-0.5 text-[11px] mb-1 leading-tight ${tool === t.kind ? 'ui-btn-active' : ''}`} title={`${t.hint} (${t.key})`} onClick={() => { setTool(t.kind); setRoadFromId(null); }}>
               <span style={{ color: tool === t.kind ? undefined : KIND_COLOR[t.kind] }}>{t.icon}</span>{t.label}
             </button>
           ))}
           <div className="my-2 border-t" style={{ borderColor: 'var(--border)' }} />
           <button className="ui-btn w-full !h-auto flex-col gap-0.5 py-1.5 !px-0.5 text-[11px] mb-1 leading-tight" onClick={autoConnect} title="Проложить дороги между всеми объектами (заменит текущие дороги)"><Wand2 className="w-4 h-4" />Дороги сами</button>
-          <button className={`ui-btn w-full !h-auto flex-col gap-0.5 py-1.5 !px-0.5 text-[11px] mb-1 ${showAccess ? 'ui-btn-active' : ''}`} onClick={() => setShowAccess(v => !v)} title="Время пешком от ближайшей базы цветом на дорогах (A)"><Footprints className="w-4 h-4" />Пешком</button>
-          <button className="ui-btn w-full !h-auto flex-col gap-0.5 py-1.5 !px-0.5 text-[11px]" onClick={() => setIsHelpOpen(v => !v)} title="Горячие клавиши"><Keyboard className="w-4 h-4" />Клавиши</button>
         </aside>
 
         {/* Холст */}
@@ -1476,18 +1461,16 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
                 <div className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>Пешком, 4.5 км/ч</span><span className="num">{walkMin(connLength(selectedConn)).toFixed(1)} мин</span></div>
                 <div className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>На машине, 20 км/ч</span><span className="num">{driveMin(connLength(selectedConn)).toFixed(1)} мин</span></div>
               </div>
-              <label className="flex items-start gap-2 text-[12.5px] leading-snug cursor-pointer">
-                <input
-                  type="checkbox"
-                  className="mt-0.5"
-                  checked={!!selectedConn.closed}
-                  onChange={e => commit({ elements, connections: connections.map(c => (c.id === selectedConn.id ? { ...c, closed: e.target.checked || undefined } : c)) })}
-                />
-                <span>
-                  <span className="font-medium flex items-center gap-1"><Ban className="w-3.5 h-3.5" /> Дорога перекрыта</span>
-                  <span style={{ color: 'var(--text-3)' }}>Ремонт или уборка снега: маршруты пойдут в объезд.</span>
-                </span>
-              </label>
+              {/* Временные перекрытия — на живой карте (правая кнопка мыши), а не в схеме:
+                  схема остаётся той же, смена не перезапускается. Перекрытая раньше дорога показывается */}
+              {selectedConn.closed && (
+                <div className="text-[12.5px] leading-snug flex items-start gap-1.5" style={{ color: 'var(--text-2)' }}>
+                  <Ban className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                  <span>Дорога помечена перекрытой в схеме.{' '}
+                    <button className="underline" onClick={() => commit({ elements, connections: connections.map(c => (c.id === selectedConn.id ? { ...c, closed: undefined } : c)) })}>Снять пометку</button>
+                  </span>
+                </div>
+              )}
               <div className="flex flex-wrap gap-2">
                 <button className="ui-btn ui-btn-sm" onClick={() => {
                   const a = byId.get(selectedConn.from as string);

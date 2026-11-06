@@ -94,6 +94,11 @@ interface UseCanvasEngineProps {
   phantoms?: Stand[];
   /** Клик по пустому месту поля (проценты карты и точка экрана): предложение «борт вне стоянки» */
   onFieldClick?: (x: number, y: number, screen: { x: number; y: number }) => void;
+  /**
+   * Правая кнопка мыши на карте: меню ограничений и вызова вне стоянки. Точка в процентах
+   * карты, точка экрана для меню, стоянка под курсором (если есть) и стоит ли там база
+   */
+  onMapContextMenu?: (x: number, y: number, screen: { x: number; y: number }, hit: { standId?: string; onFacility: boolean }) => void;
 }
 
 /** Радиус скругления оси рулёжки в единицах карты (около 20 м): углы на схеме становятся дугами */
@@ -141,7 +146,8 @@ export function useCanvasEngine({
   onPickPoint,
   viewInsets,
   phantoms = [],
-  onFieldClick
+  onFieldClick,
+  onMapContextMenu
 }: UseCanvasEngineProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   // Фантомы — через ref: кадр рисуется без пересоздания функции отрисовки
@@ -192,25 +198,37 @@ export function useCanvasEngine({
   // поэтому перекрёстки получаются чистыми без отдельных скруглений.
   // Сегменты сначала сшиваются по общим концам: иначе круглая шапка каждого отрезка
   // даёт бугор на кромке дороги, и полотно выглядит рваным.
-  const closedRoadKey = useMemo(() => (closures ?? []).filter(c => c.kind === 'ROAD').flatMap(c => c.targets).sort().join(','), [closures]);
+  // Ограничения участков по видам: для всех, только транспорт, только пешие. Ключ — строка,
+  // чтобы фон перерисовывался только при изменении ограничений
+  const closedRoadKey = useMemo(() => {
+    const keys = (who: 'ALL' | 'VEHICLE' | 'WALK') => (closures ?? []).filter(c => c.kind === 'ROAD' && (c.for ?? 'ALL') === who).flatMap(c => c.targets).sort().join(',');
+    return `${keys('ALL')}#${keys('VEHICLE')}#${keys('WALK')}`;
+  }, [closures]);
   const closedStandIds = useMemo(() => new Set((closures ?? []).filter(c => c.kind === 'STAND').flatMap(c => c.targets)), [closures]);
   const roadPaths = useMemo(() => {
-    const closedSet = new Set(closedRoadKey ? closedRoadKey.split(',') : []);
-    const isClosed = (r: (typeof scene.roads)[number]) => !!r.closed || (!!r.key && closedSet.has(r.key));
+    const [allKeys, vehKeys, walkKeys] = closedRoadKey.split('#').map(k => new Set(k ? k.split(',') : []));
+    const has = (set: Set<string>, r: (typeof scene.roads)[number]) => !!r.key && set.has(r.key);
+    // Тоннель МТК машинам закрыт всегда: остановка поезда для пеших закрывает его целиком
+    const isClosed = (r: (typeof scene.roads)[number]) => !!r.closed || has(allKeys, r) || (has(vehKeys, r) && has(walkKeys, r)) || (!!r.tunnel && has(walkKeys, r));
     const open = new Path2D();
     const tunnel = new Path2D();
     const closed = new Path2D();
+    const closedVehicle = new Path2D();
+    const closedWalk = new Path2D();
+    const visible = scene.roads.filter(r => !r.spur && !isClosed(r));
     const groups = [
-      { path: open, roads: scene.roads.filter(r => !r.spur && !isClosed(r) && !r.tunnel) },
-      { path: tunnel, roads: scene.roads.filter(r => !r.spur && r.tunnel && !isClosed(r)) },
-      { path: closed, roads: scene.roads.filter(r => !r.spur && isClosed(r)) }
+      { path: open, roads: visible.filter(r => !r.tunnel) },
+      { path: tunnel, roads: visible.filter(r => r.tunnel) },
+      { path: closed, roads: scene.roads.filter(r => !r.spur && isClosed(r)) },
+      { path: closedVehicle, roads: visible.filter(r => !r.tunnel && has(vehKeys, r)) },
+      { path: closedWalk, roads: visible.filter(r => has(walkKeys, r)) }
     ];
     for (const { path, roads } of groups) {
       for (const chain of chainSegments(roads)) {
         roundPolyline(chain, ROAD_CORNER).forEach((q, i) => (i ? path.lineTo(q.x, q.y) : path.moveTo(q.x, q.y)));
       }
     }
-    return { open, tunnel, closed };
+    return { open, tunnel, closed, closedVehicle, closedWalk };
   }, [scene, closedRoadKey]);
 
   // Фон настоящего аэродрома: перроны, оси рулёжек, здания у перрона и съезды к бортам
@@ -714,6 +732,24 @@ export function useCanvasEngine({
     }
   };
 
+  const handleContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!onMapContextMenu || !containerRef.current) return;
+    e.preventDefault();
+    setHoverTooltip(null);
+    const { lx, ly } = toLogical(e);
+    const reach = Math.max(10, 16 / zoomScale);
+    const phantom = phantomsRef.current
+      .map(p => ({ p, at: pctToLogical(p.x, p.y) }))
+      .find(({ at }) => Math.hypot(lx - at.x, ly - at.y) <= reach);
+    const stand = phantom ? null : standAt(lx, ly);
+    onMapContextMenu(
+      Math.max(0, Math.min(100, (lx / FIELD_W) * 100)),
+      Math.max(0, Math.min(100, (ly / FIELD_H) * 100)),
+      { x: e.clientX, y: e.clientY },
+      { standId: phantom?.p.id ?? stand?.id, onFacility: !!facilityAt(lx, ly) }
+    );
+  };
+
   return {
     containerRef,
     canvasRef,
@@ -722,6 +758,7 @@ export function useCanvasEngine({
     handleMouseMove,
     handleMouseUp,
     handleClick,
+    handleContextMenu,
     handlePresetFocus,
     isDraggingWorker
   };

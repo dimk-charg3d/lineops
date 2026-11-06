@@ -64,6 +64,8 @@ interface CanvasMapProps {
   phantoms?: Stand[];
   /** Клик по пустому месту поля: предложение «борт вне стоянки» */
   onFieldClick?: (x: number, y: number, screen: { x: number; y: number }) => void;
+  /** Правая кнопка мыши: меню ограничений и вызова вне стоянки */
+  onMapContextMenu?: (x: number, y: number, screen: { x: number; y: number }, hit: { standId?: string; onFacility: boolean }) => void;
 }
 
 /** Легенда покрытия по действующему нормативу: «на грани» — последние 3 минуты (как в services/coverage) */
@@ -88,6 +90,7 @@ export const CanvasMap: React.FC<CanvasMapProps> = (props) => {
     handleMouseMove,
     handleMouseUp,
     handleClick,
+    handleContextMenu,
     handlePresetFocus,
     isDraggingWorker
   } = useCanvasEngine({
@@ -110,6 +113,7 @@ export const CanvasMap: React.FC<CanvasMapProps> = (props) => {
       onMouseUp={handleMouseUp}
       onMouseLeave={handleMouseUp}
       onClick={handleClick}
+      onContextMenu={handleContextMenu}
     >
       <canvas ref={canvasRef} className="block w-full h-full" />
 
@@ -125,7 +129,7 @@ export const CanvasMap: React.FC<CanvasMapProps> = (props) => {
           )}
         </div>
         <span className="text-[12px] hidden lg:inline" style={{ color: 'var(--text-3)' }}>
-          Клик по стоянке — новый вызов · клик по сотруднику — карточка · перетащите свободного — переместить
+          Клик по стоянке — новый вызов · правая кнопка — ограничения и вызов вне стоянки · перетащите свободного — переместить
         </span>
       </div>
 
