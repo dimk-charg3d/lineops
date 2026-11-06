@@ -1,5 +1,5 @@
 import type { TaskPriority, Worker } from '../types';
-import { WORKER_STATUS } from '../utils/workerStatus';
+import { workerStatusOf } from '../utils/workerStatus';
 
 export const PRIORITY_LABEL: Record<TaskPriority, string> = {
   AOG: 'AOG',
@@ -17,5 +17,5 @@ export const TASK_STATUS_LABEL: Record<string, string> = {
 export function workerStatusLabel(w: Worker): string {
   if (w.offShift) return 'не на смене';
   if (w.awaitingAck) return 'не ответил';
-  return WORKER_STATUS[w.status]?.label ?? w.status;
+  return workerStatusOf(w)?.label ?? w.status;
 }

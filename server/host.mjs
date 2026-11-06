@@ -685,6 +685,7 @@ export class ShiftHost {
     }
     this.metrics.inc('lineops_commands_total', 'Команды смены: принятые и отклонённые', { result: 'ok', code: '' });
     this.metrics.inc('lineops_commands_by_type_total', 'Принятые команды по типам', { type: cmd.type });
+    if (cmd.type === 'DECLARE_EMERGENCY') this.metrics.inc('lineops_emergencies_total', 'Объявленные ЧС', { kind: cmd.kind });
     this.log.debug('command', { actor: client.login, role: client.role, type: cmd.type, cmdId: id });
     reply(true);
     // Команда видна всем сразу, не дожидаясь очередного тика

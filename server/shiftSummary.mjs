@@ -34,6 +34,22 @@ export function summarizeShift(state, meta) {
   const defects = new Map();
   for (const t of live) { const k = t.defectLabel || t.categoryLabel; if (k) defects.set(k, (defects.get(k) ?? 0) + 1); }
 
+  // ЧС смены: завершённые и действующая к закрытию
+  const ems = [...(state.emergencyLog ?? []), ...(state.emergency ? [state.emergency] : [])];
+  const emergencyItem = e => {
+    const sheltered = e.roll.filter(r => r.state === 'SHELTERED').length;
+    return {
+      kind: e.kind, label: e.label, zone: e.zone.kind === 'CIRCLE' ? `радиус ${Math.round(e.zone.radiusM)} м` : e.zone.kind,
+      ...(e.reason ? { reason: e.reason } : {}),
+      durationMin: round1(((e.clearedSimSec ?? state.simClockSec ?? e.declaredSimSec) - e.declaredSimSec) / 60),
+      people: e.roll.length, sheltered,
+      allShelteredMin: e.allShelteredSimSec != null ? round1((e.allShelteredSimSec - e.declaredSimSec) / 60) : null,
+      heldCalls: e.heldTasks ?? 0,
+      cleared: e.clearedSimSec != null
+    };
+  };
+  const paused = live.filter(t => (t.emergencyPauseSec ?? 0) > 0);
+
   const workers = state.workers ?? [];
   const byCat = c => workers.filter(w => w.categoryCode === c).length;
 
@@ -64,6 +80,13 @@ export function summarizeShift(state, meta) {
       avgSystemEtaMin: avg(stats.map(s => s.systemEtaMinutes)),
       avgIntuitiveEtaMin: avg(stats.map(s => s.intuitiveEtaMinutes)),
       savedMin: round1(stats.reduce((a, s) => a + (s.savedMinutes ?? 0), 0))
+    },
+    emergencies: {
+      count: ems.length,
+      /** Вызовов, простоявших на паузе ЧС, и сколько минут всего: в норматив не входят */
+      pausedCalls: paused.length,
+      pausedMin: round1(paused.reduce((a, t) => a + t.emergencyPauseSec, 0) / 60),
+      list: ems.map(emergencyItem)
     },
     topDefects: [...defects.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([name, count]) => ({ name, count })),
     crew: { b1: byCat('B1'), b2: byCat('B2'), a: byCat('A'), total: workers.length },

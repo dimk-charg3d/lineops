@@ -29,6 +29,7 @@ import { OffStandPrompt, OffStandPromptState } from './components/OffStandPrompt
 import { ClosureDialog, ClosuresPanel } from './components/ClosuresPanel';
 import { EmergencyDialog } from './components/EmergencyDialog';
 import { EmergencyBanner } from './components/EmergencyBanner';
+import { EMERGENCY_PRESETS } from './services/emergency';
 import type { EmergencyZone } from './types';
 import { closureTargetAt, crewsThroughClosure } from './services/closureTarget';
 import { MapContextMenu, MapMenuState, ClosureRequest } from './components/MapContextMenu';
@@ -287,6 +288,7 @@ export function App() {
     addClosure,
     clearClosure,
     emergency,
+    emergencyLog,
     declareEmergency,
     clearEmergency,
     emergencyAck,
@@ -295,6 +297,8 @@ export function App() {
     allHistoricalTasks
   } = useSimulationEngine(customElements, customConnections, airfieldMode, remote, handleRemoteAirport);
   notifyRef.current = showNotification;
+
+  const timelineEmergencies = useMemo(() => [...emergencyLog, ...(emergency ? [emergency] : [])], [emergencyLog, emergency]);
 
   // Укрытия действующей ЧС на карте: «в укрытии / всего» у каждого
   const emergencyShelters = useMemo(() => {
@@ -822,6 +826,19 @@ export function App() {
         showNotification(`⏩ Скорость симуляции ×${next}`, 3000);
         break;
       }
+      case 'DECLARE_EMERGENCY': {
+        if (emergency) { showNotification(`ЧС «${emergency.label}» уже объявлена: сначала отбой`, 5000); break; }
+        const st = action.standId ? findStand(action.standId, activeStands) : undefined;
+        if (action.standId && !st) { showNotification(`Стоянка ${action.standId} не найдена`, 4000); break; }
+        const zone: EmergencyZone = st
+          ? { kind: 'CIRCLE', x: st.x, y: st.y, radiusM: EMERGENCY_PRESETS[action.kind].radiusM || 300 }
+          : airfieldMode === 'SVO' ? { kind: action.zone } : { kind: 'ALL' };
+        declareEmergency(action.kind, zone, action.reason);
+        break;
+      }
+      case 'CLEAR_EMERGENCY':
+        if (emergency) clearEmergency(); else showNotification('Действующей ЧС нет', 3000);
+        break;
       case 'RUN_SCENARIO':
         runScenario(action.scenarioId);
         setPanelTab('CALLS');
@@ -898,6 +915,7 @@ export function App() {
         archivedTasks={allHistoricalTasks.length > 0 ? allHistoricalTasks : archivedTasks}
         simClockSec={simClockSec}
         stands={activeStands}
+        emergencies={timelineEmergencies}
       />
 
       {isShiftArchiveOpen && serverAuth.session && (

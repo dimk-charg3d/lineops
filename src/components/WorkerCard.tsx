@@ -17,7 +17,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Worker, CategoryCode, ThemeMode, Stand, Facility, OtoTask, CrewNotification } from '../types';
 import { SVO_FACILITIES } from '../constants';
 import { X, Smartphone, Copy, Check, Send, ChevronDown, Phone } from 'lucide-react';
-import { CATEGORY_NAME, VEHICLE_LABEL, WORKER_STATUS } from '../utils/workerStatus';
+import { CATEGORY_NAME, VEHICLE_LABEL, workerStatusOf } from '../utils/workerStatus';
 import { phoneFor, telHref } from '../utils/contact';
 import { DEFAULT_POSITION, POSITION_SUGGESTIONS, shortName } from '../engine/roster';
 import { botLink, externalWorkerId, TELEGRAM_BOT, workerStart } from '../utils/telegram';
@@ -149,7 +149,7 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
   if (!isOpen || !worker) return null;
 
   const isBusy = worker.status !== 'FREE_STATIONARY' && worker.status !== 'FREE_PATROLLING';
-  const st = WORKER_STATUS[worker.status];
+  const st = workerStatusOf(worker);
   const base = availableFacilities.find(f => f.id === worker.baseId);
   const task = worker.currentTaskId ? tasks.find(t => t.id === worker.currentTaskId) : undefined;
   const note = task ? notifications.find(n => n.taskId === task.id && n.workerId === worker.id && (n.status === 'ACCEPTED' || n.status === 'SENT')) : undefined;

@@ -167,7 +167,8 @@ export const ShiftLeadApp: React.FC = () => {
     stands,
     simClockSec: state.simClockSec,
     regulation: state.regulation,
-    routeWatch: watchRef.current
+    routeWatch: watchRef.current,
+    emergency: state.emergency
   }) : { anomalies: [], routeWatch: {} }, [state, stands]);
   watchRef.current = anomalyResult.routeWatch;
 

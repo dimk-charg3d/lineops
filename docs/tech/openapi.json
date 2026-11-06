@@ -11506,6 +11506,31 @@
                 "type": "integer"
               }
             }
+          },
+          "emergency": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "sheltered": {
+                "type": "integer"
+              },
+              "people": {
+                "type": "integer"
+              },
+              "heldCalls": {
+                "type": "integer"
+              }
+            },
+            "nullable": true,
+            "description": "Действующая ЧС; null — нет"
           }
         }
       },
@@ -11598,8 +11623,10 @@
                   "AT_RISK",
                   "MET",
                   "BREACHED",
-                  "NOT_APPLICABLE"
-                ]
+                  "NOT_APPLICABLE",
+                  "PAUSED"
+                ],
+                "description": "PAUSED — вызов на паузе ЧС: норматив стоит до отбоя"
               },
               "leftMin": {
                 "type": "number"
@@ -11609,6 +11636,10 @@
               },
               "arrivedAfterMin": {
                 "type": "number"
+              },
+              "pausedMin": {
+                "type": "number",
+                "description": "Сколько минут вызов простоял на паузе ЧС: в норматив не входит"
               }
             }
           },
@@ -12174,8 +12205,14 @@
               "EN_ROUTE",
               "ON_SITE",
               "RETURNING",
-              "OFF_SHIFT"
-            ]
+              "OFF_SHIFT",
+              "SHELTERING",
+              "SHELTERED"
+            ],
+            "description": "SHELTERING, SHELTERED — ЧС: идёт в укрытие или в укрытии (shelter), до отбоя вызовов не получает"
+          },
+          "shelter": {
+            "type": "string"
           },
           "currentCallId": {
             "type": "string",
@@ -12831,7 +12868,8 @@
               "NO_QUALIFIED",
               "NO_FREE_QUALIFIED",
               "NO_VEHICLE",
-              "GPS_LOST"
+              "GPS_LOST",
+              "EMERGENCY_NO_ACK"
             ]
           },
           "severity": {
@@ -12890,12 +12928,20 @@
           "kind": {
             "type": "string",
             "enum": [
+              "EMERGENCY",
               "SLA_BREACHED",
               "SLA_RISK",
               "SLA_NO_CREW",
               "PART_NOT_IN_STOCK",
               "PART_WAITS_SHUTTLE"
             ]
+          },
+          "emergencyId": {
+            "type": "string"
+          },
+          "declaredAt": {
+            "type": "string",
+            "format": "date-time"
           },
           "severity": {
             "type": "string",

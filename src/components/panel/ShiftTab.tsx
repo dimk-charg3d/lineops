@@ -8,7 +8,7 @@ import { CategoryCode, Worker } from '../../types';
 import { VEHICLE_KIND_LABELS } from '../../constants';
 import { buildPredictiveLoadInsights, getVehiclePool, gseSummary } from '../../services';
 import { buildVehicleRoster } from '../../services/vehicleRoster';
-import { WORKER_STATUS, CATEGORY_NAME } from '../../utils/workerStatus';
+import { workerStatusOf, CATEGORY_NAME } from '../../utils/workerStatus';
 import { phoneFor, employeePageUrl } from '../../utils/contact';
 import { courierStatusText, partShortName, stockLine } from '../../services/partsLogistics';
 import { AIRCRAFT_GROUP_LABEL, AircraftGroup } from '../../core/qualification';
@@ -249,7 +249,7 @@ export function renderShift(m: PanelModel) {
             ? { label: 'Отказался от вызова, недоступен', color: 'var(--danger)' }
             : w.awaitingAck
               ? { label: 'Получил вызов, не ответил', color: 'var(--warn)' }
-              : WORKER_STATUS[w.status];
+              : workerStatusOf(w);
           const task = w.currentTaskId ? tasks.find(t => t.id === w.currentTaskId) : undefined;
           const removable = canRemove(w);
           return (

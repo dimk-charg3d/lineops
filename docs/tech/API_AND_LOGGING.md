@@ -142,6 +142,7 @@ docker compose logs api | jq -c 'select(.msg=="command_rejected") | {actor, type
 | `lineops_logins_total{result}` | входы: удачные и неудачные (всплеск неудачных = подбор пароля) |
 | `lineops_ws_connections`, `lineops_ws_closed_total{code}` | подключения и причины отключений |
 | `lineops_rooms_open`, `lineops_clients_online{role}` | открытые смены, диспетчерские и инженеры в сети |
+| `lineops_emergencies_total{kind}`, `lineops_emergencies_active`, `lineops_emergency_people{state}` | объявленные ЧС по видам, смены с идущей ЧС, люди в перекличке: в укрытии и в пути |
 | `lineops_uptime_seconds`, `lineops_process_rss_bytes` | время работы и память |
 
 В метках нет ни логинов, ни номеров вызовов: неизвестные адреса сводятся в одну метку `unmatched`, поэтому число рядов не растёт от случайных запросов.

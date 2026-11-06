@@ -25,12 +25,23 @@ export const WORKER_STATUS: Record<Worker['status'], { label: string; color: str
   RETURNING_TO_BASE: { label: 'Возвращается', color: 'var(--st-return)' }
 };
 
+/** Статус с учётом ЧС: «Идёт в укрытие ПТО-1», «В укрытии ПТО-1» */
+export function workerStatusOf(w: Pick<Worker, 'status' | 'emergencyShelter'>): { label: string; color: string } {
+  if (w.emergencyShelter) {
+    return w.status === 'RETURNING_TO_BASE'
+      ? { label: `Идёт в укрытие ${w.emergencyShelter}`, color: 'var(--danger)' }
+      : { label: `В укрытии ${w.emergencyShelter}`, color: 'var(--danger)' };
+  }
+  return WORKER_STATUS[w.status];
+}
+
 /**
  * Можно ли перетащить сотрудника на карте: только не занятого вызовом —
  * свободного или возвращающегося на базу (кроме машины пула, её надо сдать).
  */
-export function canMoveWorker(w: Pick<Worker, 'status' | 'currentTaskId' | 'borrowedVehicleFrom'>): boolean {
-  if (w.currentTaskId) return false;
+export function canMoveWorker(w: Pick<Worker, 'status' | 'currentTaskId' | 'borrowedVehicleFrom' | 'emergencyShelter'>): boolean {
+  // В перекличке ЧС: путь в укрытие задаёт система, перетаскивать нельзя
+  if (w.currentTaskId || w.emergencyShelter) return false;
   if (w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING') return true;
   return w.status === 'RETURNING_TO_BASE' && !w.borrowedVehicleFrom;
 }

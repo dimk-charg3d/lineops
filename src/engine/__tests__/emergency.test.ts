@@ -99,6 +99,10 @@ describe('ЧС на смене', () => {
     // Время ЧС в норматив не входит
     expect(e1.emergencyPauseSec).toBeGreaterThan(0);
     expect(e1.createdAtSimSec).toBe(createdBefore + e1.emergencyPauseSec!);
+    // Настоящее время вызова сохранено, пауза записана окном — для журнала ТО и Ганта
+    expect(e1.reportedAtSimSec).toBe(createdBefore);
+    expect(e1.emergencyPauses).toHaveLength(1);
+    expect(e1.emergencyPauses![0].toSimSec - e1.emergencyPauses![0].fromSimSec).toBeCloseTo(e1.emergencyPauseSec!, 5);
     expect(st.tasks.filter(t => ['E1', 'E2', 'E3'].includes(t.id)).every(t => t.status === 'DISPATCHED')).toBe(true);
   }, 120_000);
 
@@ -171,4 +175,47 @@ describe('ЧС на смене', () => {
     expect(snap.workers.find(w => w.id === moving.workerId)!.pathWaypoints!.length).toBeGreaterThan(1);
     expect(snap.workers.find(w => w.id === outside.workerId)!.pathWaypoints).toBeUndefined();
   });
+
+  it('в укрытии до отбоя: никто не уходит на обход, сдав машину в автопарке-укрытии остаётся там, вручную не назначить', () => {
+    const { engine, run } = makeEngine();
+    // Все любят обход; часть в работе, у кого-то машина из автопарка
+    for (const w of engine.getState().workers) engine.dispatch({ type: 'UPDATE_WORKER', workerId: w.id, updates: { isPatrolPreference: true } });
+    callOn(engine, north[1].id, 'P1');
+    callOn(engine, south[6].id, 'P2');
+    callOn(engine, north[9].id, 'P3');
+    // Неисправность со спецтехникой: инженер берёт машину в автопарке, автопарк же и его укрытие
+    for (const [i, st] of [north[4], south[3]].entries()) {
+      const stand = engine.getStands().find(x => x.id === st.id)!;
+      engine.dispatch({ type: 'CREATE_CALL', task: buildCallTask({ id: `V${i}`, stand, faultId: 'fault_chip_detector' } as never)! });
+    }
+    run(4);
+    expect(engine.getState().workers.some(w => w.borrowedVehicleFrom)).toBe(true);
+    engine.dispatch({ type: 'DECLARE_EMERGENCY', kind: 'AIR', zone: { kind: 'ALL' } });
+    const roll = engine.getState().emergency!.roll;
+    const watch = (label: string) => {
+      const st = engine.getState();
+      for (const r of roll) {
+        const w = st.workers.find(x => x.id === r.workerId)!;
+        if (r.state !== 'SHELTERED') continue;
+        expect(w.status, `${label}: ${w.name}`).toBe('FREE_STATIONARY');
+        expect(w.emergencyShelter).toBe(r.shelterLabel);
+      }
+    };
+    for (let i = 0; i < 120; i++) { run(5); if (i % 20 === 19) watch(`шаг ${i}`); }
+    const st = engine.getState();
+    expect(st.emergency!.allShelteredSimSec).toBeDefined();
+    watch('конец');
+    // Каждый — у своего укрытия, а не где-то на перроне
+    for (const r of roll) {
+      const w = st.workers.find(x => x.id === r.workerId)!;
+      const f = engine.getFacilities().find(x => x.id === r.shelterId)!;
+      expect(metersBetween(w, f), w.name).toBeLessThan(250);
+    }
+    // Начальник смены не может отправить человека из укрытия
+    const someone = roll[0].workerId;
+    engine.dispatch({ type: 'MANUAL_ASSIGN', taskId: 'P1', workerId: someone } as never);
+    expect(engine.getState().tasks.find(t => t.id === 'P1')!.crew).toHaveLength(0);
+    engine.dispatch({ type: 'CLEAR_EMERGENCY' });
+    expect(engine.getState().workers.some(w => w.emergencyShelter)).toBe(false);
+  }, 120_000);
 });

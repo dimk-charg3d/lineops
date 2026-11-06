@@ -4,7 +4,8 @@
  * конвейер вызовов и ресурсы. Всё считается из состояния смены.
  */
 import React from 'react';
-import { AlertTriangle, ArrowUpRight, CheckCircle2, Clock, MapPin, Package, PhoneOff, Car, Users, Workflow, Activity } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, CheckCircle2, Clock, MapPin, Package, PhoneOff, Car, Users, Workflow, Activity, ShieldCheck, Siren } from 'lucide-react';
+import { rollSummary, zoneLabel } from '../services/emergency';
 import { closureLeft } from '../services/closureTarget';
 import type { EngineCommand } from '../engine/ShiftEngine';
 import type { EngineState } from '../engine/ShiftEngine';
@@ -91,6 +92,7 @@ export interface MonitorTabProps {
 export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies, connectedEngineers, onDebug, onMap, send }) => {
   const proposals = state.tasks.filter(t => t.cascadeProposal);
   const closures = state.closures ?? [];
+  const emergency = state.emergency ?? null;
   const { tasks, workers, simClockSec, requests, notifications, couriers } = state;
   const open = tasks.filter(t => t.status !== 'COMPLETED');
   const byStatus = (s: OtoTask['status']) => open.filter(t => t.status === s);
@@ -122,6 +124,13 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
   const riskOf = new Map(risks.map(r => [r.taskId, r]));
   const riskText = (r?: SlaRisk) => (!r ? undefined : r.lateMin > 0 ? `опоздание ${fmtMin(r.lateMin)}` : `запас ${fmtMin(r.slaLeftMin)}`);
   const attention: Attention[] = [
+    ...(emergency ? [(() => {
+      const r = rollSummary(emergency);
+      return {
+        key: `em-${emergency.id}`, tone: 'danger' as const, kind: 'ЧС', title: `${emergency.label} · ${zoneLabel(emergency.zone)}`,
+        detail: emergency.reason, side: `в укрытии ${r.sheltered} из ${r.total}`
+      };
+    })()] : []),
     ...aog.map<Attention>(t => ({
       key: `aog-${t.id}`, tone: 'danger', kind: 'AOG', taskId: t.id, stand: t.standLabel,
       title: t.defectLabel || t.categoryLabel, side: riskText(riskOf.get(t.id)), onClick: () => goMap(t.id)
@@ -230,6 +239,35 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
               </div>
             </Panel>
           )}
+
+          {emergency && (() => {
+            const r = rollSummary(emergency);
+            const rows = [...emergency.roll].sort((a, b) => Number(a.state === 'SHELTERED') - Number(b.state === 'SHELTERED'));
+            return (
+              <Panel
+                title={`ЧС · ${emergency.label} · ${zoneLabel(emergency.zone)}`}
+                icon={<Siren className="w-4 h-4" style={{ color: 'var(--danger)' }} />}
+                right={<button className="ui-btn ui-btn-sm" onClick={() => send({ type: 'CLEAR_EMERGENCY' })}><ShieldCheck className="w-3.5 h-3.5" /> Отбой</button>}
+              >
+                <div className="text-[13px] mb-2">
+                  В укрытии <b className="num" style={{ color: 'var(--ok)' }}>{r.sheltered}</b> из <b className="num">{r.total}</b>
+                  {emergency.allShelteredSimSec != null && <> · все за <b className="num">{fmtMin((emergency.allShelteredSimSec - emergency.declaredSimSec) / 60)}</b></>}
+                  {` · вызовов на паузе: ${emergency.heldTasks ?? 0}`}
+                  {emergency.reason ? ` · ${emergency.reason}` : ''}
+                </div>
+                <div className="grid sm:grid-cols-2 gap-x-4 gap-y-0.5 text-[12.5px] max-h-[220px] overflow-y-auto">
+                  {rows.map(x => (
+                    <button key={x.workerId} className="flex items-baseline justify-between gap-2 text-left hover:underline" onClick={() => goMap(undefined, x.workerId)}>
+                      <span className="truncate">{x.workerName}</span>
+                      <span className="shrink-0" style={{ color: x.state === 'SHELTERED' ? 'var(--ok)' : x.phone && x.ackSimSec == null ? 'var(--danger)' : 'var(--text-3)' }}>
+                        {x.state === 'SHELTERED' ? `в укрытии ${x.shelterLabel}` : x.ackSimSec != null ? `идёт в ${x.shelterLabel}` : x.phone ? 'нет ответа' : `идёт в ${x.shelterLabel}`}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </Panel>
+            );
+          })()}
 
           {closures.length > 0 && (
             <Panel title={`Закрыто на перроне · ${closures.length}`} icon={<AlertTriangle className="w-4 h-4" />}>

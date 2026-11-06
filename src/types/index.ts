@@ -368,6 +368,8 @@ export interface Worker {
   walkKmH?: number;
   /** Не на смене: на карте виден, вызовы не получает */
   offShift?: boolean;
+  /** ЧС: укрытие, куда идёт или где находится сотрудник из зоны; до отбоя вызовов не получает */
+  emergencyShelter?: string;
 }
 
 /** Статус уведомления сотруднику о вызове */
@@ -674,6 +676,12 @@ export interface OtoTask {
   emergencyHold?: boolean;
   /** Сколько вызов простоял на паузе ЧС, сек: в норматив не входит */
   emergencyPauseSec?: number;
+  /**
+   * Паузы ЧС по вызову: с какого по какой момент и почему. После отбоя createdAtSimSec — отсчёт
+   * норматива (сдвинут на паузу), а настоящее время вызова — reportedAtSimSec
+   */
+  emergencyPauses?: { fromSimSec: number; toSimSec: number; label: string }[];
+  reportedAtSimSec?: number;
   /** Время создания по часам симуляции (в секундах от старта) */
   createdAtSimSec?: number;
   /** Время выезда бригады по часам симуляции */

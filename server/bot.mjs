@@ -52,7 +52,8 @@ const BTN = {
   newCall: '➕ Новый вызов',
   weather: '🌤 Погода',
   scenarios: '🎬 Сценарии',
-  pause: '⏯ Пауза'
+  pause: '⏯ Пауза',
+  emergency: '🚨 ЧС'
 };
 
 const WORKER_KEYBOARD = {
@@ -61,7 +62,7 @@ const WORKER_KEYBOARD = {
   is_persistent: true
 };
 const LEAD_KEYBOARD = {
-  keyboard: [[BTN.summary, BTN.calls], [BTN.shift, BTN.newCall], [BTN.weather, BTN.scenarios, BTN.pause], [BTN.help, BTN.logout]],
+  keyboard: [[BTN.summary, BTN.calls], [BTN.shift, BTN.newCall], [BTN.weather, BTN.scenarios, BTN.pause], [BTN.emergency, BTN.help, BTN.logout]],
   resize_keyboard: true,
   is_persistent: true
 };
@@ -272,7 +273,8 @@ export class LineOpsBot {
     const within = state.dispatchStats.length ? Math.round(100 * state.dispatchStats.filter(x => x.within15).length / state.dispatchStats.length) : null;
     return `<b>Итог смены · ${clock(state.simClockSec)}</b>\n` +
       `📋 Вызовов: <b>${all.length}</b>, завершено ${done}, AOG ${aog}\n` +
-      `⏱ Успевали за 15 мин: <b>${within == null ? '—' : `${within}%`}</b> (${state.dispatchStats.length} назначений)`;
+      `⏱ Успевали за 15 мин: <b>${within == null ? '—' : `${within}%`}</b> (${state.dispatchStats.length} назначений)` +
+      ((state.emergencyLog?.length ?? 0) + (state.emergency ? 1 : 0) > 0 ? `\n🚨 ЧС за смену: <b>${(state.emergencyLog?.length ?? 0) + (state.emergency ? 1 : 0)}</b>` : '');
   }
 
   #who(chat) {
@@ -540,8 +542,8 @@ export class LineOpsBot {
         await this.#sticker(chatId, 'hello');
         await this.#send(chatId,
           `Вы вошли как <b>начальник смены</b> · смена <b>${chat.room}</b>.\n\n` +
-          `Сюда сами приходят: AOG, тревога без ответа, эскалации, срыв норматива 15 минут, отказы инженеров.\n` +
-          `Кнопки внизу — сводка, вызовы, смена, новый вызов, сценарии.`,
+          `Сюда сами приходят: AOG, тревога без ответа, эскалации, срыв норматива 15 минут, отказы инженеров, ЧС и отбой.\n` +
+          `Кнопки внизу — сводка, вызовы, смена, новый вызов, сценарии, ЧС.`,
           { reply_markup: LEAD_KEYBOARD });
         await this.#summary(chat);
       });
@@ -553,7 +555,7 @@ export class LineOpsBot {
         `Вы вошли как <b>${esc(w?.name || chat.workerId)}</b> · ${CATEGORY_WORD[w?.categoryCode] || ''}\n` +
         `ID: <code>${esc(externalWorkerId(chat.room, chat.workerId))}</code> · смена <b>${chat.room}</b>\n\n` +
         `Вызовы будут приходить сюда: маршрут картинкой и кнопки <b>«Принял»</b> / <b>«Не могу»</b>. ` +
-        `На AOG бот подаёт тревогу, пока вы не ответите.`,
+        `На AOG и ЧС бот подаёт тревогу, пока вы не ответите; при ЧС — с маршрутом до укрытия.`,
         { reply_markup: WORKER_KEYBOARD });
     });
   }
@@ -564,7 +566,7 @@ export class LineOpsBot {
         `<b>Начальник смены</b>\n` +
         `${BTN.summary} — что происходит на смене\n${BTN.calls} — активные вызовы, AOG, отмена, маршрут\n` +
         `${BTN.shift} — кто свободен по категориям\n${BTN.newCall} — стоянка → система ВС → неисправность, бригаду подберёт система\n` +
-        `${BTN.scenarios} — готовые ситуации для проверки\n${BTN.pause} — остановить или продолжить время смены\n\n/logout — выйти`,
+        `${BTN.scenarios} — готовые ситуации для проверки\n${BTN.pause} — остановить или продолжить время смены\n${BTN.emergency} — объявить ЧС, перекличка, отбой\n\n/logout — выйти`,
         { reply_markup: LEAD_KEYBOARD });
     }
     if (chat?.kind === 'WORKER') {
@@ -961,6 +963,9 @@ export class LineOpsBot {
           `🏠 База: ${esc(this.#facilityName(chat, me.baseId))}\n🚐 ${me.vehicle === 'APRON_VEHICLE' ? 'Закреплён спецавтомобиль' : 'Пешком'}\n` +
           `📋 Вызовов за смену: ${me.dispatchedCount || 0}\n` +
           (task ? `\nСейчас: стоянка <b>${esc(stand(task.standLabel))}</b> — ${esc(task.defectLabel || task.categoryLabel)}` : '\nВызова сейчас нет.') +
+          (r => (!state.emergency ? '' : r
+            ? `\n🚨 ЧС «${esc(state.emergency.label)}»: ${r.state === 'SHELTERED' ? `вы в укрытии ${esc(r.shelterLabel)}, ждите отбоя` : `немедленно в укрытие ${esc(r.shelterLabel)}`}`
+            : `\n⚠️ ЧС «${esc(state.emergency.label)}»: вы вне зоны, не входите в неё`))(state.emergency?.roll.find(x => x.workerId === me.id)) +
           `\n🕐 Время смены: ${clock(state.simClockSec)}`);
       });
     }
@@ -1011,6 +1016,28 @@ export class LineOpsBot {
     }, wait);
   }
 
+  /** ЧС начальнику: объявлена, все в укрытии, отбой с итогом переклички */
+  async #leadEmergency(chat, s) {
+    const was = chat.leadEm ?? { id: null, all: false };
+    const e = s.emergency;
+    if (was.id && was.id !== e?.id) {
+      const done = (s.emergencyLog ?? []).find(x => x.id === was.id);
+      if (done) {
+        const sh = done.roll.filter(r => r.state === 'SHELTERED').length;
+        await this.#send(chat.chatId, `🛡 <b>Отбой ЧС</b> «${esc(done.label)}» через ${minSec((done.clearedSimSec ?? s.simClockSec) - done.declaredSimSec)}. В укрытии были ${sh} из ${done.roll.length}${done.allShelteredSimSec != null ? `, все за ${minSec(done.allShelteredSimSec - done.declaredSimSec)}` : ''}. Вызовы снова в подборе.`);
+      }
+    }
+    if (e && was.id !== e.id) {
+      await this.#sticker(chat.chatId, 'aog');
+      await this.#send(chat.chatId, `🚨 <b>ЧС: ${esc(e.label)}</b>${e.reason ? ` · ${esc(e.reason)}` : ''}\nВ укрытие: ${e.roll.length} чел., вызовов на паузе: ${e.heldTasks ?? 0}.`,
+        { reply_markup: { inline_keyboard: [[{ text: '👥 Перекличка', callback_data: 'em:roll' }, { text: '🛡 Отбой', callback_data: 'em:off' }]] } });
+    }
+    if (e && e.allShelteredSimSec != null && !(was.id === e.id && was.all)) {
+      await this.#send(chat.chatId, `✅ <b>Все в укрытии</b>: ${e.roll.length} чел. за ${minSec(e.allShelteredSimSec - e.declaredSimSec)}.`);
+    }
+    chat.leadEm = { id: e?.id ?? null, all: e?.allShelteredSimSec != null };
+  }
+
   /** Что из происходящего стоит сообщить начальнику */
   async #scanLead(chat) {
     const s = chat.state;
@@ -1019,10 +1046,12 @@ export class LineOpsBot {
     const active = s.tasks.filter(t => t.status !== 'COMPLETED');
     // Первый снимок — точка отсчёта, о старом не сообщаем
     if (!chat.leadSeen) {
+      chat.leadEm = { id: s.emergency?.id ?? null, all: s.emergency?.allShelteredSimSec != null };
       chat.leadSeen = { tasks: new Set(s.tasks.map(t => t.id)), esc: new Set(active.filter(t => t.escalation).map(t => t.id)), late: new Set(), notes: new Set(s.notifications.map(n => n.id + n.status)), queueAt: null };
       return;
     }
     const seen = chat.leadSeen;
+    await this.#leadEmergency(chat, s);
     const fresh = s.tasks.filter(t => !seen.tasks.has(t.id));
     for (const t of fresh) seen.tasks.add(t.id);
     for (const t of fresh.filter(t => t.priority === 'AOG')) {
@@ -1058,7 +1087,7 @@ export class LineOpsBot {
           { reply_markup: { inline_keyboard: [[{ text: 'Открыть вызов', callback_data: `t:${t.id}` }]] } });
       }
       const age = t.createdAtSimSec != null ? s.simClockSec - t.createdAtSimSec : 0;
-      if (age > 15 * 60 && t.arrivedCount < Math.max(1, t.crew.length) && !seen.late.has(t.id)) {
+      if (age > 15 * 60 && !t.emergencyHold && t.arrivedCount < Math.max(1, t.crew.length) && !seen.late.has(t.id)) {
         seen.late.add(t.id);
         await this.#send(chatId, `⏰ <b>Норматив 15 минут сорван</b> · стоянка <b>${esc(stand(t.standLabel))}</b> — бригада ещё не у борта.`,
           { reply_markup: { inline_keyboard: [[{ text: 'Открыть вызов', callback_data: `t:${t.id}` }]] } });
@@ -1096,6 +1125,7 @@ export class LineOpsBot {
     const dayPart = s.dayPart === 'NIGHT' ? 'ночь' : 'день';
     return this.#send(chat.chatId,
       `📊 <b>Смена · ${clock(s.simClockSec)}</b>${s.isPaused ? ' · ⏸ пауза' : ''}\n` +
+      (s.emergency ? `🚨 <b>ЧС: ${esc(s.emergency.label)}</b> · в укрытии ${s.emergency.roll.filter(r => r.state === 'SHELTERED').length} из ${s.emergency.roll.length}, вызовов на паузе ${s.emergency.heldTasks ?? 0}\n` : '') +
       `🌤 Погода: ${weather} · ${dayPart}${s.activeScenarioName ? ` · сценарий «${esc(s.activeScenarioName)}»` : ''}\n\n` +
       `🔵 В работе: <b>${active.length}</b>\n🟡 В очереди: <b>${queued.length}</b>\n🔴 AOG: <b>${aog.length}</b>\n` +
       `⏱ Успеваем за 15 мин: <b>${within == null ? '—' : `${within}%`}</b> (${s.dispatchStats.length} назначений)\n\n` +
@@ -1115,6 +1145,7 @@ export class LineOpsBot {
         reply_markup: { inline_keyboard: Object.entries(this.lib.SCENARIO_NAMES).map(([id, name]) => [{ text: name, callback_data: `sc:${id}` }]) }
       }));
     }
+    if (text === BTN.emergency || text === '/emergency') return this.#enqueue(chatId, () => this.#emergencyMenu(chat));
     if (text === BTN.pause || text === '/pause') {
       return this.#enqueue(chatId, () => {
         const paused = this.#host(chat).engine.getState().isPaused;
@@ -1123,6 +1154,29 @@ export class LineOpsBot {
       });
     }
     return this.#enqueue(chatId, () => this.#send(chatId, 'Кнопки внизу 👇', { reply_markup: LEAD_KEYBOARD }));
+  }
+
+  /** ЧС у начальника смены: идёт — перекличка и отбой; нет — объявить в один нажим */
+  #emergencyMenu(chat) {
+    const s = this.#host(chat).engine.getState();
+    const e = s.emergency;
+    if (e) {
+      const sheltered = e.roll.filter(r => r.state === 'SHELTERED');
+      const left = e.roll.filter(r => r.state !== 'SHELTERED');
+      return this.#send(chat.chatId,
+        `🚨 <b>ЧС: ${esc(e.label)}</b>${e.reason ? ` · ${esc(e.reason)}` : ''}\n` +
+        `С ${clock(e.declaredSimSec)}, идёт ${minSec(s.simClockSec - e.declaredSimSec)}. Вызовов на паузе: ${e.heldTasks ?? 0}\n` +
+        `🛡 В укрытии <b>${sheltered.length}</b> из ${e.roll.length}` +
+        (left.length ? `\n⏳ Ещё идут: ${left.slice(0, 15).map(r => `${esc(r.workerName)}${r.phone && r.ackSimSec == null ? ' (нет ответа)' : ''}`).join(', ')}${left.length > 15 ? '…' : ''}` : ''),
+        { reply_markup: { inline_keyboard: [[{ text: '🛡 Отбой ЧС', callback_data: 'em:off' }]] } });
+    }
+    const zones = s.airfieldMode === 'SVO' ? [['ALL', 'весь аэродром'], ['NORTH', 'север'], ['SOUTH', 'юг']] : [['ALL', 'весь аэродром']];
+    return this.#send(chat.chatId, '🚨 <b>Объявить ЧС</b> — люди из зоны получат тревогу с маршрутом до укрытия, вызовы в зоне встанут на паузу. Пожар или предмет у стоянки — правой кнопкой по карте в диспетчерской.', {
+      reply_markup: { inline_keyboard: [
+        ...zones.map(([z, name]) => [{ text: `✈️ Воздушная опасность · ${name}`, callback_data: `em:AIR:${z}` }]),
+        [{ text: '⛈ Гроза, шквал · весь аэродром', callback_data: 'em:STORM:ALL' }]
+      ] }
+    });
   }
 
   #callsList(chat) {
@@ -1378,6 +1432,16 @@ export class LineOpsBot {
     const arg = sep < 0 ? '' : data.slice(sep + 1);
 
     if (op === 'noop') return answer();
+    if (op === 'em') {
+      const [kind, zone] = arg.split(':');
+      if (kind === 'roll') { await answer(); return this.#enqueue(chatId, () => this.#emergencyMenu(chat)); }
+      const err = kind === 'off'
+        ? this.#host(chat).execute(who, { type: 'CLEAR_EMERGENCY' })
+        : this.#host(chat).execute(who, { type: 'DECLARE_EMERGENCY', kind, zone: { kind: zone }, reason: kind === 'AIR' ? 'Сигнал «Воздушная тревога»' : 'Гроза над аэродромом' });
+      if (err) return answer(err === 'emergency_active' ? 'ЧС уже объявлена' : err === 'no_emergency' ? 'ЧС уже снята' : 'Не получилось', true);
+      if (mid) await this.api.call('editMessageReplyMarkup', { chat_id: chatId, message_id: mid, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+      return answer(kind === 'off' ? '🛡 Отбой ЧС' : '🚨 ЧС объявлена');
+    }
     if (op === 'new') { await answer(); return this.#enqueue(chatId, () => this.#standPicker(chat)); }
     if (op === 'ns') {
       const st = this.#host(chat).engine.getStands().find(x => x.id === arg);

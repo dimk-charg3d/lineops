@@ -105,6 +105,18 @@ const Detail: React.FC<{ session: Session; shift: ArchivedShift; onResumed: (s: 
           {s.topDefects.length > 0 && <> Чаще всего: {s.topDefects.map(d => `${d.name} (${d.count})`).join(', ')}.</>}
         </div>
       )}
+      {s?.emergencies && s.emergencies.count > 0 && (
+        <div className="rounded-lg px-2.5 py-2 text-[12.5px] leading-relaxed space-y-0.5" style={{ background: 'var(--danger-soft)' }}>
+          <div className="ui-label" style={{ color: 'var(--danger)' }}>ЧС за смену · {s.emergencies.count}</div>
+          {s.emergencies.list.map((e, i) => (
+            <div key={i}>
+              <b>{e.label}</b>{e.reason ? ` (${e.reason})` : ''}: {dur(Math.round(e.durationMin))}, в укрытии {e.sheltered} из {e.people}
+              {e.allShelteredMin != null ? `, все за ${e.allShelteredMin} мин` : ''}{e.heldCalls ? `, вызовов на паузе ${e.heldCalls}` : ''}{e.cleared ? '' : ', без отбоя к закрытию'}.
+            </div>
+          ))}
+          {s.emergencies.pausedCalls > 0 && <div style={{ color: 'var(--text-2)' }}>Пауза ЧС у {s.emergencies.pausedCalls} {pluralRu(s.emergencies.pausedCalls, 'вызова', 'вызовов', 'вызовов')}, всего {s.emergencies.pausedMin} мин — в норматив не входит.</div>}
+        </div>
+      )}
 
       <div className="flex flex-wrap gap-1.5">
         <button className="ui-btn ui-btn-sm ui-btn-primary" disabled={!resumable || busy} onClick={() => void resume()} title="Новая смена с новым кодом начнётся с итогового состояния этой: вызовы, сотрудники, часы">
@@ -212,7 +224,7 @@ export const ShiftArchiveModal: React.FC<Props> = ({ session, onClose, onResumed
                     </div>
                     {s && (
                       <div className="text-[12.5px] mt-0.5" style={{ color: 'var(--text-3)' }}>
-                        {callsWord(s.tasks.total)}{s.tasks.aog > 0 ? ` · AOG ${s.tasks.aog}` : ''}{s.tasks.cancelled > 0 ? ` · отмен ${s.tasks.cancelled}` : ''}{s.sla.pct != null ? ` · в норматив ${s.sla.pct}%` : ''}
+                        {callsWord(s.tasks.total)}{s.tasks.aog > 0 ? ` · AOG ${s.tasks.aog}` : ''}{s.tasks.cancelled > 0 ? ` · отмен ${s.tasks.cancelled}` : ''}{s.emergencies?.count ? ` · ЧС ${s.emergencies.count}` : ''}{s.sla.pct != null ? ` · в норматив ${s.sla.pct}%` : ''}
                       </div>
                     )}
                   </div>

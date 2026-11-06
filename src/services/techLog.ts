@@ -143,7 +143,9 @@ export function buildTechLog(tasks: OtoTask[], notifications: CrewNotification[]
   return ordered.map((t, i) => {
     const fault = t.faultId ? getFaultById(t.faultId) : undefined;
     const ata = t.ata ?? fault?.ata ?? null;
-    const openedAtSimSec = t.createdAtSimSec ?? 0;
+    // Настоящее время вызова; после ЧС отсчёт норматива (createdAtSimSec) сдвинут на паузу
+    const openedAtSimSec = t.reportedAtSimSec ?? t.createdAtSimSec ?? 0;
+    const slaFromSimSec = t.createdAtSimSec ?? openedAtSimSec;
 
     const crew: TechLogSigner[] = t.crew.map(m => ({ name: m.workerName, tabNo: m.workerId, category: m.categoryCode }));
 
@@ -152,10 +154,14 @@ export function buildTechLog(tasks: OtoTask[], notifications: CrewNotification[]
     ));
     if (equipment.length === 0 && t.requiredVehicle) equipment.push(VEHICLE_KIND_LABELS[t.requiredVehicle]);
 
-    const arrivalMin = t.arrivedAtSimSec != null ? Math.round(((t.arrivedAtSimSec - openedAtSimSec) / 60) * 10) / 10 : null;
+    const arrivalMin = t.arrivedAtSimSec != null ? Math.round(((t.arrivedAtSimSec - slaFromSimSec) / 60) * 10) / 10 : null;
 
     const events: TechLogEvent[] = [{ atSimSec: openedAtSimSec, text: `Запись открыта: ${t.defectLabel || t.categoryLabel}` }];
     if (t.escalation) events.push({ atSimSec: openedAtSimSec, text: `Эскалация начальнику смены: ${t.escalation.message}` });
+    for (const p of t.emergencyPauses ?? []) {
+      events.push({ atSimSec: p.fromSimSec, text: `Пауза: ЧС «${p.label}», бригада в укрытии` });
+      events.push({ atSimSec: p.toSimSec, text: `Отбой ЧС: вызов снова в подборе, пауза ${Math.round((p.toSimSec - p.fromSimSec) / 6) / 10} мин в регламент не входит` });
+    }
     // Снятых диспетчером показываем по removedWorkers — с причиной, без дубля из уведомления
     const removedIds = new Set((t.removedWorkers ?? []).map(r => r.workerId));
     for (const n of notifications.filter(x => x.taskId === t.id)) {
@@ -168,7 +174,7 @@ export function buildTechLog(tasks: OtoTask[], notifications: CrewNotification[]
     }
     for (const r of t.removedWorkers ?? []) events.push({ atSimSec: r.atSimSec, text: `${r.workerName} снят с вызова: ${r.reason}` });
     if (t.partPlan && t.partPlan.mode !== 'NONE') events.push({ atSimSec: t.partPlan.plannedAtSimSec, text: `Деталь: ${t.partPlan.explanation}` });
-    if (t.arrivedAtSimSec != null) events.push({ atSimSec: t.arrivedAtSimSec, text: `Бригада у борта через ${arrivalMin} мин — ${arrivalMin! <= t.slaLimitMinutes ? 'в регламенте' : `регламент ${t.slaLimitMinutes} мин нарушен`}` });
+    if (t.arrivedAtSimSec != null) events.push({ atSimSec: t.arrivedAtSimSec, text: `Бригада у борта через ${arrivalMin} мин${t.emergencyPauseSec ? ' (без паузы ЧС)' : ''} — ${arrivalMin! <= t.slaLimitMinutes ? 'в регламенте' : `регламент ${t.slaLimitMinutes} мин нарушен`}` });
     if (t.workStartedAtSimSec != null) events.push({ atSimSec: t.workStartedAtSimSec, text: 'Начало работ на борту' });
 
     if (t.cancelledAtSimSec != null) {

@@ -348,6 +348,22 @@ export function createApp({
     }
   };
 
+  /** ЧС по сменам: сколько идёт и где люди по перекличке */
+  const emergencyGauges = () => {
+    let active = 0, sheltered = 0, enRoute = 0;
+    for (const r of rooms.list()) {
+      const e = r.host.engine.getState().emergency;
+      if (!e) continue;
+      active++;
+      for (const x of e.roll) if (x.state === 'SHELTERED') sheltered++; else enRoute++;
+    }
+    return [
+      ['lineops_emergencies_active', 'gauge', 'Смены с действующей ЧС', active],
+      ['lineops_emergency_people', 'gauge', 'Люди в перекличке ЧС', sheltered, { state: 'sheltered' }],
+      ['lineops_emergency_people', 'gauge', 'Люди в перекличке ЧС', enRoute, { state: 'en_route' }]
+    ];
+  };
+
   metrics.collect(() => {
     const h = rooms.health();
     const mem = process.memoryUsage();
@@ -359,7 +375,8 @@ export function createApp({
       ['lineops_ws_connections', 'gauge', 'Открытые WebSocket, включая ещё не вошедшие', wsOpen],
       ['lineops_uptime_seconds', 'gauge', 'Время работы процесса', Math.round((now() - startedAt) / 1000)],
       ['lineops_process_rss_bytes', 'gauge', 'Память процесса (RSS)', mem.rss],
-      ['lineops_process_heap_used_bytes', 'gauge', 'Занятая куча V8', mem.heapUsed]
+      ['lineops_process_heap_used_bytes', 'gauge', 'Занятая куча V8', mem.heapUsed],
+      ...emergencyGauges()
     ];
   });
 
