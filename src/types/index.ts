@@ -485,6 +485,8 @@ export interface CrewNotification {
    */
   aogRaisedAtSimSec?: number;
   aogRaisedBy?: string;
+  /** Вызов закрыт без устранения: отложен по MEL или дефект не подтвердился — инженеру «вы свободны» */
+  closure?: TaskClosure;
 }
 
 /**

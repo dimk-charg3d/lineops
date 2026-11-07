@@ -26,7 +26,9 @@ import { isPrivateAddress, sign, WebhookSender, WEBHOOK_EVENTS } from './webhook
 export { EventFeed, isPrivateAddress, sign, WEBHOOK_EVENTS };
 
 export const SCOPES = ['read', 'calls:write', 'emergency:write', 'crew:write', 'requests:write', 'workers:write', 'parts:write', 'catalog:write', 'shift:write', 'audit:read', 'webhooks', 'override'];
-export const CALL_STATES = ['NEW', 'AWAITING_ACCEPT', 'EN_ROUTE', 'ON_SITE', 'WAITING_PART', 'IN_WORK', 'COMPLETED', 'CANCELLED'];
+export const CALL_STATES = ['NEW', 'AWAITING_ACCEPT', 'EN_ROUTE', 'ON_SITE', 'INSPECTING', 'MCC_DECISION', 'WAITING_PART', 'IN_WORK', 'COMPLETED', 'CANCELLED'];
+export const MCC_DECISIONS = ['RECTIFY', 'DEFER', 'AOG', 'NO_FAULT'];
+export const MCC_FINDINGS = ['CONFIRMED', 'AOG', 'NOT_CONFIRMED'];
 /** По токену диспетчера доступно то же, что на его пульте; остальное — начальнику смены */
 const DISPATCHER_SCOPES = new Set(['read', 'calls:write', 'emergency:write', 'requests:write', 'workers:write', 'parts:write', 'audit:read']);
 const MAX_KEYS = 20;
@@ -37,7 +39,7 @@ const LARGE_BODY = 256 * 1024;
 const MAX_WAIT_SEC = 30;
 /** Сообщение экипажа может быть старше запроса к API, но не на сутки */
 const MAX_REPORT_AGE_MS = 24 * 3600_000;
-const COMMAND_STATUS = { emergency_active: 409, no_emergency: 409, unknown_task: 404, unknown_request: 404, unknown_worker: 404, forbidden: 403, shift_lead_only: 403, not_in_work: 409, not_pending: 409, not_accepted: 409, not_yours: 409, bad_priority: 409 };
+const COMMAND_STATUS = { mcc_not_ready: 409, mcc_decided: 409, not_deferrable: 409, not_inspecting: 409, emergency_active: 409, no_emergency: 409, unknown_task: 404, unknown_request: 404, unknown_worker: 404, forbidden: 403, shift_lead_only: 403, not_in_work: 409, not_pending: 409, not_accepted: 409, not_yours: 409, bad_priority: 409 };
 const WEATHER_MODES = ['CLEAR', 'RAIN', 'BLIZZARD', 'ICE', 'FOG'];
 const EMERGENCY_KINDS = ['AIR', 'FIRE', 'BOMB', 'STORM'];
 
@@ -90,7 +92,14 @@ const clockOf = (state, nowMs) => {
 function callState(t, notifications) {
   if (t.cancelledAtSimSec != null) return 'CANCELLED';
   if (t.status === 'COMPLETED') return 'COMPLETED';
-  if (t.status === 'WORKING') return 'IN_WORK';
+  if (t.status === 'WORKING') {
+    // Осмотр у борта и решение MCC; после решения «устранить» без детали — ждём деталь
+    const m = t.mcc;
+    if (m && (m.phase === 'INSPECTING' || m.phase === 'FINDING')) return 'INSPECTING';
+    if (m?.phase === 'PENDING') return 'MCC_DECISION';
+    if (m && t.partPlan && !t.partPlan.delivered && t.partPlan.mode !== 'VIA_STORE' && t.partPlan.mode !== 'NONE') return 'WAITING_PART';
+    return 'IN_WORK';
+  }
   if (t.status === 'QUEUED' || t.crew.length === 0) return 'NEW';
   if (t.arrivedCount >= t.crew.length) {
     const p = t.partPlan;
@@ -116,6 +125,34 @@ function slaView(t, sim, clock, risk) {
   const state = leftMin != null && leftMin < 0 ? 'BREACHED' : risk ? 'AT_RISK' : 'ON_TRACK';
   return { limitMin: limit, deadlineAt, state, leftMin, ...(risk ? { expectedLateMin: round1(risk.lateMin) } : {}), ...(t.emergencyPauseSec ? { pausedMin: round1(t.emergencyPauseSec / 60) } : {}) };
 }
+
+const FINDING_BY = by => (by === 'auto' ? 'MODEL' : by === 'timeout' ? 'TIMEOUT' : by === 'desk' ? 'DESK' : 'ENGINEER');
+const DECIDED_BY = by => (by === 'engineer' ? 'ENGINEER' : by === 'timeout' ? 'TIMEOUT' : by === 'regulation' ? 'REGULATION' : 'MCC');
+
+/** Осмотр и решение MCC: этап, находка, предложение системы с причиной, решение и запись об отсрочке */
+function mccView(t, state, clock) {
+  const m = t.mcc;
+  const decisionSec = state.regulation?.mccDecisionSec;
+  return {
+    phase: m.phase,
+    ...(m.finding ? { finding: m.finding, findingBy: FINDING_BY(m.findingBy), ...(m.findingBy && !['auto', 'timeout', 'desk'].includes(m.findingBy) ? { findingWorkerId: m.findingBy } : {}), ...(m.findingNote ? { note: m.findingNote } : {}), ...(m.findingAtSimSec != null ? { inspectedAt: clock.iso(m.findingAtSimSec) } : {}) } : {}),
+    ...(m.proposal ? { proposal: { decision: m.proposal.decision, reason: m.proposal.reason } } : {}),
+    ...(m.phase === 'PENDING' && decisionSec ? { decisionLeftSec: Math.max(0, Math.round(decisionSec - m.waitSec)) } : {}),
+    ...(m.decision ? { decision: m.decision, decidedBy: DECIDED_BY(m.decidedBy), ...(DECIDED_BY(m.decidedBy) === 'MCC' ? { decidedByLogin: m.decidedBy } : {}), ...(m.decidedAtSimSec != null ? { decidedAt: clock.iso(m.decidedAtSimSec) } : {}) } : {}),
+    ...(m.comment ? { comment: m.comment } : {}),
+    ...(m.decision === 'DEFER' ? { deferral: { melRef: m.melRef, mel: t.mel ?? null, dueAt: m.dueAtMs ? new Date(m.dueAtMs).toISOString() : null, procedures: m.procedures ?? { m: false, o: false }, placard: !!m.placard } } : {})
+  };
+}
+
+/** Отложенный дефект для внешней системы */
+export const deferredView = (d, nowMs) => ({
+  id: d.id, callId: d.taskId, stand: shortStand(d.standLabel),
+  aircraft: { type: d.aircraftType, ...(d.tailNumber ? { tail: d.tailNumber } : {}) },
+  fault: { name: d.defectLabel, ...(d.faultId ? { id: d.faultId } : {}), ...(d.ata ? { ata: d.ata } : {}) },
+  mel: d.mel, melRef: d.melRef, procedures: d.procedures, placard: d.placard,
+  ...(d.partName ? { part: d.partName } : {}), ...(d.comment ? { comment: d.comment } : {}),
+  openedAt: new Date(d.openedAtMs).toISOString(), dueAt: new Date(d.dueAtMs).toISOString(), overdue: d.dueAtMs < nowMs, decidedBy: d.decidedBy
+});
 
 /** Вызов для внешней системы: без маршрутов и внутренних полей ядра */
 export function callView(t, state, clock, risk) {
@@ -146,6 +183,9 @@ export function callView(t, state, clock, risk) {
     requiredCrew: crewOut(t.requiredCrew),
     ...(t.part ? { part: { name: t.part.name, ...(p ? { delivery: p.mode, ...(p.storeLabel ? { store: p.storeLabel } : {}), ...(p.courierId ? { shuttle: p.courierId } : {}), ...(p.carrierWorkerId ? { carriedBy: p.carrierWorkerId } : {}), etaMin: p.partEtaMin, delivered: p.delivered, explanation: p.explanation } : { delivery: null }) } } : {}),
     ...(t.waitingReason ? { waitingReason: t.waitingReason } : {}),
+    ...(t.mel ? { mel: t.mel } : {}),
+    ...(t.mcc ? { mcc: mccView(t, state, clock) } : {}),
+    ...(t.closure ? { closure: t.closure } : {}),
     times: {
       reportedAt: clock.iso(t.reportedAtSimSec ?? t.createdAtSimSec),
       ...(t.arrivedAtSimSec != null ? { arrivedAt: clock.iso(t.arrivedAtSimSec) } : {}),
@@ -555,7 +595,7 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
       ...roomOf(w).host.engine.referenceData(),
       callStates: CALL_STATES, priorities: ['AOG', 'URGENT', 'ROUTINE'], categories: ['A', 'B1', 'B2'], slaStates: ['ON_TRACK', 'AT_RISK', 'MET', 'BREACHED', 'NOT_APPLICABLE'],
       partDelivery: ['COURIER', 'VIA_STORE', 'QUEUED', 'ORDER', 'NONE'], requestSources: ['PILOT', 'CABIN_CREW', 'GROUND_STAFF', 'OCC'], eventTypes: WEBHOOK_EVENTS, scopes: SCOPES,
-      crewResponses: ['PENDING', 'ACCEPTED'], workerStates: ['AVAILABLE', 'EN_ROUTE', 'ON_SITE', 'RETURNING', 'OFF_SHIFT'], weatherModes: WEATHER_MODES, vehicleKinds: [...VEHICLE_KINDS], vehicleTypes: ['SERVICE', 'ASSIGNED', ...VEHICLE_KINDS], vehicleStates: ['FREE', 'IN_USE'], shuttleStates: ['IDLE', 'TO_STORE', 'LOADING', 'TO_STAND', 'RETURNING'], anomalyKinds: ANOMALY_KINDS
+      crewResponses: ['PENDING', 'ACCEPTED'], mccFindings: MCC_FINDINGS, mccDecisions: MCC_DECISIONS, melCategories: ['A', 'B', 'C', 'D'], workerStates: ['AVAILABLE', 'EN_ROUTE', 'ON_SITE', 'RETURNING', 'OFF_SHIFT'], weatherModes: WEATHER_MODES, vehicleKinds: [...VEHICLE_KINDS], vehicleTypes: ['SERVICE', 'ASSIGNED', ...VEHICLE_KINDS], vehicleStates: ['FREE', 'IN_USE'], shuttleStates: ['IDLE', 'TO_STORE', 'LOADING', 'TO_STAND', 'RETURNING'], anomalyKinds: ANOMALY_KINDS
     })),
 
     R('GET', '/api/v1/shift', 'read', (_, w) => {
@@ -782,6 +822,37 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
       return { status: 202, body: callAfter(room, ctx.params.id) };
     })),
 
+    // Находка при осмотре за инженера без своего устройства (сообщил по рации)
+    R('POST', '/api/v1/calls/{id}/finding', 'calls:write', idempotent(async (ctx, w) => {
+      const room = roomOf(w);
+      const body = await json(ctx);
+      if (!MCC_FINDINGS.includes(body?.finding)) throw new HttpError(400, 'bad_command', `finding: ${MCC_FINDINGS.join(', ')}`);
+      const note = cleanText(body?.note, 200);
+      exec(room, w, { type: 'MCC_FINDING', taskId: ctx.params.id, finding: body.finding, ...(note ? { note } : {}) });
+      return callAfter(room, ctx.params.id);
+    })),
+
+    // Решение MCC по дефекту: устранить, отложить по MEL, AOG, дефект не подтвердился
+    R('POST', '/api/v1/calls/{id}/mcc', 'override', idempotent(async (ctx, w) => {
+      const room = roomOf(w);
+      const body = await json(ctx);
+      if (!MCC_DECISIONS.includes(body?.decision)) throw new HttpError(400, 'bad_mcc', `decision: ${MCC_DECISIONS.join(', ')}`);
+      const melRef = cleanText(body?.melRef, 40);
+      const comment = cleanText(body?.comment, 200);
+      exec(room, asLead(w), {
+        type: 'MCC_DECISION', taskId: ctx.params.id, decision: body.decision,
+        ...(melRef ? { melRef } : {}), ...(comment ? { comment } : {}), ...(body?.dueDays !== undefined ? { dueDays: body.dueDays } : {}),
+        ...(body?.procedures && typeof body.procedures === 'object' ? { procedures: { m: body.procedures.m === true, o: body.procedures.o === true } } : {}),
+        ...(typeof body?.placard === 'boolean' ? { placard: body.placard } : {})
+      });
+      return callAfter(room, ctx.params.id);
+    })),
+
+    R('GET', '/api/v1/deferred', 'read', (_, w) => {
+      const s = roomOf(w).host.engine.getState();
+      return listOf((s.deferredDefects ?? []).map(d => deferredView(d, now())).reverse());
+    }),
+
     R('PUT', '/api/v1/calls/{id}/required-crew', 'override', async (ctx, w) => {
       const room = roomOf(w);
       const body = await json(ctx);
@@ -795,6 +866,15 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
       const { room, call, workerId, notice } = crewContext(ctx, w);
       if (!notice) throw new HttpError(409, 'not_yours');
       exec(room, asEngineer(w, workerId), { type: 'RESPOND', notificationId: notice.id, accept: true });
+      return callAfter(room, call.id);
+    })),
+
+    R('POST', '/api/v1/calls/{id}/crew/{worker}/finding', 'crew:write', idempotent(async (ctx, w) => {
+      const { room, call, workerId } = crewContext(ctx, w);
+      const body = await json(ctx);
+      if (!MCC_FINDINGS.includes(body?.finding)) throw new HttpError(400, 'bad_command', `finding: ${MCC_FINDINGS.join(', ')}`);
+      const note = cleanText(body?.note, 200);
+      exec(room, asEngineer(w, workerId), { type: 'MCC_FINDING', taskId: call.id, finding: body.finding, ...(note ? { note } : {}) });
       return callAfter(room, call.id);
     })),
 

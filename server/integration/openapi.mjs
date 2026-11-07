@@ -54,12 +54,14 @@ export const INTEGRATION_INTRO = [
   '',
   '**Единый вид.** Действие возвращает изменённый объект: отмена — вызов, отклонение — заявку. Список — `{ items, total, nextCursor }`. Пакет — `{ applied, rejected }`, плохие строки не мешают остальным. Ошибка — `{ error, message, detail?, requestId }`.',
   '',
-  '**Права:** `read`, `calls:write`, `emergency:write`, `crew:write`, `requests:write`, `workers:write`, `parts:write`, `catalog:write`, `shift:write`, `audit:read`, `webhooks`, `override`. `override` — решения начальника смены: ручное назначение, снятие с вызова, состав бригады и AOG. Все изменения проходят те же проверки и журнал, что и действия с пульта, автор в журнале — `api:<имя ключа>`.',
+  '**Права:** `read`, `calls:write`, `emergency:write`, `crew:write`, `requests:write`, `workers:write`, `parts:write`, `catalog:write`, `shift:write`, `audit:read`, `webhooks`, `override`. `override` — решения начальника смены: ручное назначение, снятие с вызова, состав бригады, AOG и решение MCC по дефекту. Все изменения проходят те же проверки и журнал, что и действия с пульта, автор в журнале — `api:<имя ключа>`.',
   '',
   '**Учебная смена** может идти быстрее реального времени (`GET /api/v1/shift`, `simulation.speed`): тогда времена пересчитаны по текущей скорости.'
 ].join('\n');
 
-const callStates = ['NEW', 'AWAITING_ACCEPT', 'EN_ROUTE', 'ON_SITE', 'WAITING_PART', 'IN_WORK', 'COMPLETED', 'CANCELLED'];
+const callStates = ['NEW', 'AWAITING_ACCEPT', 'EN_ROUTE', 'ON_SITE', 'INSPECTING', 'MCC_DECISION', 'WAITING_PART', 'IN_WORK', 'COMPLETED', 'CANCELLED'];
+const mccDecision = oneOf('RECTIFY', 'DEFER', 'AOG', 'NO_FAULT');
+const mccFinding = oneOf('CONFIRMED', 'AOG', 'NOT_CONFIRMED');
 const priority = oneOf('AOG', 'URGENT', 'ROUTINE');
 const category = oneOf('A', 'B1', 'B2');
 const delivery = { type: 'string', nullable: true, enum: ['COURIER', 'VIA_STORE', 'QUEUED', 'ORDER', 'NONE', null], description: 'COURIER — шаттл; VIA_STORE — инженер берёт по пути; QUEUED — ждёт шаттл; ORDER — нет на складах; NONE — не нужна' };
@@ -89,14 +91,18 @@ export const integrationSchemas = {
   ApiCall: {
     ...obj({
       id: str, externalRef: str, requestId: str,
-      state: { type: 'string', enum: callStates, description: 'NEW — ищем бригаду; AWAITING_ACCEPT — ждём ответа инженера; EN_ROUTE — едут; ON_SITE — у борта; WAITING_PART — у борта, ждут деталь; IN_WORK — работы' },
+      state: { type: 'string', enum: callStates, description: 'NEW — ищем бригаду; AWAITING_ACCEPT — ждём ответа инженера; EN_ROUTE — едут; ON_SITE — у борта; INSPECTING — осмотр у борта; MCC_DECISION — ждём решения MCC (предложено отложить по MEL); WAITING_PART — у борта, ждут деталь; IN_WORK — работы' },
       priority, stand: { type: 'string', example: '125' }, standId: str,
       aircraft: obj({ type: str, tail: str, flight: str }), fault: obj({ id: str, name: str, ata: str, category: str }),
       sla: obj({ limitMin: num, deadlineAt: iso, state: { ...oneOf('ON_TRACK', 'AT_RISK', 'MET', 'BREACHED', 'NOT_APPLICABLE', 'PAUSED'), description: 'PAUSED — вызов на паузе ЧС: норматив стоит до отбоя' }, leftMin: num, expectedLateMin: num, arrivedAfterMin: num, pausedMin: { type: 'number', description: 'Сколько минут вызов простоял на паузе ЧС: в норматив не входит' } }),
       crew: arr(obj({ workerId: str, employeeNumber: str, name: str, category: str, response: { ...oneOf('PENDING', 'ACCEPTED'), description: 'Ответ инженера на вызов' }, etaMin: num, etaAt: iso, distanceM: num, transport: str })),
       requiredCrew: crewNeed,
       part: obj({ name: str, delivery, store: str, shuttle: str, carriedBy: str, etaMin: num, delivered: bool, explanation: str }),
-      waitingReason: str, times: obj({ reportedAt: iso, arrivedAt: iso, workStartedAt: iso, completedAt: iso, cancelledAt: iso }), cancelReason: str
+      waitingReason: str,
+      mel: { ...oneOf('A', 'B', 'C', 'D'), description: 'Категория MEL, если дефект можно отложить' },
+      mcc: { ...ref('ApiMcc'), description: 'Осмотр и решение MCC: есть, если решение MCC включено в регламенте' },
+      closure: { ...oneOf('DEFERRED', 'NO_FAULT'), description: 'Закрыт без устранения: отложен по MEL или дефект не подтвердился' },
+      times: obj({ reportedAt: iso, arrivedAt: iso, workStartedAt: iso, completedAt: iso, cancelledAt: iso }), cancelReason: str
     }),
     example: {
       id: 'EXT-MW23H4DZ-9418', externalRef: 'ЗАЯВКА-0001', state: 'EN_ROUTE', priority: 'URGENT', stand: '125', standId: 'STAND_125',
@@ -106,6 +112,19 @@ export const integrationSchemas = {
       requiredCrew: [{ category: 'B1', count: 1 }], times: { reportedAt: '2026-11-04T10:15:00.000Z' }
     }
   },
+  ApiMcc: obj({
+    phase: { ...oneOf('INSPECTING', 'FINDING', 'PENDING', 'DECIDED'), description: 'INSPECTING — осмотр; FINDING — ждём, что нашёл инженер; PENDING — ждём решения MCC; DECIDED — решено' },
+    finding: mccFinding, findingBy: oneOf('ENGINEER', 'DESK', 'MODEL', 'TIMEOUT'), findingWorkerId: str, note: str, inspectedAt: iso,
+    proposal: obj({ decision: mccDecision, reason: { type: 'string', description: 'Почему система так предлагает' } }),
+    decisionLeftSec: { type: 'integer', description: 'Сколько секунд осталось на решение MCC; дальше — устранить. Система сама дефект не откладывает' },
+    decision: mccDecision, decidedBy: oneOf('ENGINEER', 'MCC', 'TIMEOUT', 'REGULATION'), decidedByLogin: str, decidedAt: iso, comment: str,
+    deferral: obj({ melRef: str, mel: str, dueAt: iso, procedures: obj({ m: bool, o: bool }), placard: bool })
+  }),
+  ApiDeferred: obj({
+    id: { type: 'string', example: 'DD-0001' }, callId: str, stand: str, aircraft: obj({ type: str, tail: str }), fault: obj({ id: str, name: str, ata: str }),
+    mel: oneOf('A', 'B', 'C', 'D'), melRef: { type: 'string', example: '34-11-01' }, procedures: obj({ m: bool, o: bool }), placard: bool, part: str, comment: str,
+    openedAt: iso, dueAt: iso, overdue: bool, decidedBy: str
+  }),
   ApiCallInput: {
     ...obj({
       stand: { type: 'string', description: 'Номер стоянки или id точки вне стоянки', example: '125' },
@@ -218,9 +237,16 @@ export const integrationPaths = {
   '/api/v1/calls/{id}/priority': { post: op(CALLS, 'Сменить приоритет. AOG — только с правом override: его устанавливает инженер после осмотра', { parameters: [callId, idem], requestBody: body(obj({ priority }, ['priority'])) }, { ...call200, ...noCall }) },
   '/api/v1/calls/{id}/assign': { post: op(CALLS, 'Назначить вручную с причиной: решение начальника смены', { parameters: [callId, idem], requestBody: body(obj({ worker: { type: 'string', description: 'id или табельный номер' }, reason: str }, ['worker', 'reason'])) }, { ...call200, ...noCall, 400: fail('Неверные данные', ['bad_assignment']) }) },
   '/api/v1/calls/{id}/complete': { post: op(CALLS, 'Работы закончены: сообщает система ТОиР. Вызов закроется на ближайшем такте, придёт call.completed', { parameters: [callId, idem], requestBody: body(obj({ reference: { type: 'string', description: 'Номер записи в вашей системе' } }), false) }, { 202: ok(ref('ApiCall'), 'Принято'), ...noCall, 409: fail('Работы ещё не начаты', ['not_in_work']) }) },
+  '/api/v1/calls/{id}/finding': { post: op(CALLS, 'Что нашёл инженер при осмотре, если он сообщил голосом или по рации. CONFIRMED — дефект подтверждён, AOG — вылет невозможен, NOT_CONFIRMED — не подтвердился (вызов закроется)', { parameters: [callId, idem], requestBody: body(obj({ finding: mccFinding, note: str }, ['finding'])) }, { ...call200, ...noCall, 409: fail('Осмотр по вызову не идёт', ['not_inspecting']) }) },
+  '/api/v1/calls/{id}/mcc': { post: op(CALLS, 'Решение MCC по дефекту: право override (начальник смены как дежурный инженер MCC). DEFER — отложить по MEL: срок по категории B 3, C 10, D 120 сут, для A — dueDays. Отложенный дефект — в /api/v1/deferred и событии defect.deferred', {
+    parameters: [callId, idem],
+    requestBody: body({ ...obj({ decision: mccDecision, melRef: { type: 'string', description: 'Пункт MEL, до 40 знаков' }, dueDays: { type: 'integer', description: 'Срок для категории A, 1–365 суток' }, procedures: obj({ m: bool, o: bool }), placard: { type: 'boolean', description: 'Плакард INOP установлен' }, comment: str }, ['decision']), example: { decision: 'DEFER', melRef: '34-11-01', procedures: { m: true, o: true }, placard: true, comment: 'Деталь на заказе' } })
+  }, { ...call200, ...noCall, 400: fail('Неверные данные', ['bad_mcc', 'mel_due_required']), 409: fail('Рано или уже решено, отложить нельзя', ['mcc_not_ready', 'mcc_decided', 'not_deferrable']) }) },
+  '/api/v1/deferred': { get: op(CALLS, 'Открытые отложенные дефекты по MEL: что, на каком борту, до какого срока', {}, { 200: ok(list(ref('ApiDeferred'))) }) },
   '/api/v1/calls/{id}/required-crew': { put: op(CALLS, 'Состав бригады этого вызова: решение начальника смены. rebuild — снять едущих и подобрать заново', { parameters: [callId], requestBody: body(obj({ requiredCrew: crewNeed, rebuild: bool, reason: str }, ['requiredCrew'])) }, { ...call200, ...noCall, 400: fail('Неверный состав', ['bad_task_crew']) }) },
 
   '/api/v1/calls/{id}/crew/{worker}/accept': { post: op(CREW, 'Инженер принял вызов. Для сотрудников с respondsViaApi: true', { parameters: crewParams }, { ...call200, ...crewErrors }) },
+  '/api/v1/calls/{id}/crew/{worker}/finding': { post: op(CREW, 'Инженер закончил осмотр и сообщает, что нашёл. Для сотрудников с respondsViaApi: true', { parameters: crewParams, requestBody: body(obj({ finding: mccFinding, note: str }, ['finding'])) }, { ...call200, ...crewErrors }) },
   '/api/v1/calls/{id}/crew/{worker}/decline': { post: op(CREW, 'Инженер отказался: вызов уйдёт другому', { parameters: crewParams }, { ...call200, ...crewErrors }) },
   '/api/v1/calls/{id}/crew/{worker}/withdraw': { post: op(CREW, 'Принял, но продолжить не может: его место занимает ближайший подходящий', { parameters: crewParams, requestBody: body(obj({ reason: str }), false) }, { ...call200, ...crewErrors }) },
   '/api/v1/calls/{id}/crew/{worker}/aog': { post: op(CREW, 'AOG по итогам осмотра: объявляет или снимает инженер, принявший вызов', { parameters: crewParams, requestBody: body(obj({ aog: { type: 'boolean', description: 'false возвращает прежний приоритет' } }, ['aog'])) }, { ...call200, ...crewErrors, 400: fail('Неверные данные', ['bad_aog']) }) },

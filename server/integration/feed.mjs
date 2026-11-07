@@ -25,6 +25,7 @@ export class EventFeed {
     this.riskAt = -Infinity;
     this.riskState = new Map();
     this.emergencySeen = new Map();
+    this.deferredSeen = new Set();
   }
 
   #emit(type, data) {
@@ -38,12 +39,13 @@ export class EventFeed {
   observe(state, risksOf, anomaliesOf) {
     const first = this.calls === null;
     this.#observeEmergency(state, first);
+    this.#observeDeferred(state, first);
     const prev = this.calls ?? new Map();
     const next = new Map();
 
     for (const t of state.tasks) {
       const plan = t.partPlan;
-      const seen = { externalRef: t.externalRef, standLabel: t.standLabel, status: t.status, priority: t.priority, crew: t.crew.map(m => m.workerId).join(), arrived: t.arrivedCount >= t.crew.length && t.crew.length > 0, partMode: plan?.mode, delivered: !!plan?.delivered };
+      const seen = { externalRef: t.externalRef, standLabel: t.standLabel, status: t.status, priority: t.priority, crew: t.crew.map(m => m.workerId).join(), arrived: t.arrivedCount >= t.crew.length && t.crew.length > 0, partMode: plan?.mode, delivered: !!plan?.delivered, finding: t.mcc?.finding, mccPhase: t.mcc?.phase, decision: t.mcc?.decision };
       next.set(t.id, seen);
       if (first) continue;
       const p = prev.get(t.id);
@@ -52,7 +54,11 @@ export class EventFeed {
       if (seen.crew && seen.crew !== p?.crew) this.#emit('call.assigned', { ...ref, crew: t.crew.map(m => ({ workerId: m.workerId, name: m.workerName, etaMin: m.etaMinutes })), etaMin: t.maxEtaMinutes });
       if (seen.arrived && !p?.arrived) this.#emit('call.crew_arrived', ref);
       if (t.status === 'WORKING' && p?.status !== 'WORKING') this.#emit('call.work_started', ref);
-      if (t.status === 'COMPLETED' && p?.status !== 'COMPLETED') this.#emit('call.completed', ref);
+      // Осмотр и решение MCC: что нашли, нужно решение, что решили
+      if (t.mcc?.finding && t.mcc.finding !== p?.finding) this.#emit('call.inspected', { ...ref, finding: t.mcc.finding, by: findingBy(t.mcc.findingBy), ...(t.mcc.findingNote ? { note: t.mcc.findingNote } : {}) });
+      if (t.mcc?.phase === 'PENDING' && p?.mccPhase !== 'PENDING') this.#emit('call.mcc_pending', { ...ref, proposal: t.mcc.proposal?.decision, reason: t.mcc.proposal?.reason, mel: t.mel ?? null });
+      if (t.mcc?.decision && t.mcc.decision !== p?.decision) this.#emit('call.mcc_decided', { ...ref, decision: t.mcc.decision, by: decidedBy(t.mcc.decidedBy), ...(t.mcc.comment ? { comment: t.mcc.comment } : {}), ...(t.mcc.proposal ? { proposal: t.mcc.proposal.decision } : {}) });
+      if (t.status === 'COMPLETED' && p?.status !== 'COMPLETED') this.#emit('call.completed', { ...ref, ...(t.closure ? { closure: t.closure } : {}) });
       if (p && p.priority !== t.priority) this.#emit('call.priority_changed', { ...ref, from: p.priority, to: t.priority });
       if (plan && plan.mode !== p?.partMode) this.#emit('part.planned', { ...ref, part: plan.partName, delivery: plan.mode, store: plan.storeLabel, etaMin: plan.partEtaMin, explanation: plan.explanation });
       if (plan?.delivered && !p?.delivered && plan.mode !== 'NONE') this.#emit('part.delivered', { ...ref, part: plan.partName });
@@ -126,6 +132,19 @@ export class EventFeed {
     }
   }
 
+  /** Отложенные дефекты: по номерам записей, как ЧС — отсрочка между двумя сверками тоже даёт событие */
+  #observeDeferred(state, first) {
+    for (const d of state.deferredDefects ?? []) {
+      if (this.deferredSeen.has(d.id)) continue;
+      this.deferredSeen.add(d.id);
+      if (first) continue;
+      this.#emit('defect.deferred', {
+        id: d.id, callId: d.taskId, stand: shortStand(d.standLabel), tail: d.tailNumber, aircraftType: d.aircraftType, fault: d.defectLabel, ata: d.ata,
+        mel: d.mel, melRef: d.melRef, dueAt: new Date(d.dueAtMs).toISOString(), procedures: d.procedures, placard: d.placard, by: d.decidedBy, ...(d.comment ? { comment: d.comment } : {})
+      });
+    }
+  }
+
   /** С какого момента аномалия держится; null — лента её ещё не видела */
   anomalySince(id) {
     return this.anomalies.get(id)?.at ?? null;
@@ -144,4 +163,8 @@ export class EventFeed {
 }
 
 const shortStand = label => String(label ?? '').replace(/^Стоянка\s*/i, '');
+/** Кто сообщил находку: инженер (id), модель, нет ответа, диспетчерская */
+const findingBy = by => (by === 'auto' ? 'model' : by === 'timeout' ? 'timeout' : by === 'desk' ? 'desk' : by ? 'engineer' : null);
+/** Кто решил: инженер на месте, нет решения MCC, регламент или логин начальника смены */
+const decidedBy = by => (by === 'engineer' || by === 'timeout' || by === 'regulation' ? by : by ? `mcc:${by}` : null);
 const round1 = v => Math.round(v * 10) / 10;

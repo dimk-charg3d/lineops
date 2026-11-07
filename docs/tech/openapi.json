@@ -3,7 +3,7 @@
   "info": {
     "title": "LineOps API",
     "version": "1.2.0",
-    "description": "API сервера смены LineOps — диспетчеризация оперативного ТО воздушных судов на перроне.\n\n**Интеграция (`/api/v1`).** Внешняя система работает со своими идентификаторами: номер заявки (`externalRef`), бортовой номер, номер стоянки, табельный номер. Всё время — ISO 8601. Код смены не нужен: ключ принадлежит аэропорту и переживает смены.\n\n**Начало.** Начальник смены выпускает ключ в кабинете («Интеграции») или `POST /api/v1/keys`. Запросы идут с `Authorization: Bearer lops_…`; первый запрос — `GET /api/v1/me`, затем `GET /api/v1/reference`.\n\n**Единый вид.** Действие возвращает изменённый объект: отмена — вызов, отклонение — заявку. Список — `{ items, total, nextCursor }`. Пакет — `{ applied, rejected }`, плохие строки не мешают остальным. Ошибка — `{ error, message, detail?, requestId }`.\n\n**Права:** `read`, `calls:write`, `emergency:write`, `crew:write`, `requests:write`, `workers:write`, `parts:write`, `catalog:write`, `shift:write`, `audit:read`, `webhooks`, `override`. `override` — решения начальника смены: ручное назначение, снятие с вызова, состав бригады и AOG. Все изменения проходят те же проверки и журнал, что и действия с пульта, автор в журнале — `api:<имя ключа>`.\n\n**Учебная смена** может идти быстрее реального времени (`GET /api/v1/shift`, `simulation.speed`): тогда времена пересчитаны по текущей скорости.\n\n**Смены.** Каждая диспетчерская работает в своей смене с кодом из 4 знаков. Токен входа несёт код смены, и все журналы читаются только своей смены.\n\n**Токен.** `POST /api/login` или `POST /api/rooms` возвращают `token` (HMAC-SHA256, 12 ч). Он передаётся в `Authorization: Bearer …` и в первом сообщении WebSocket.\n\n**Ошибки** всегда одного вида: `{ \"error\": \"код\", \"message\": \"текст\", \"requestId\": \"…\" }`. Код — для программы, текст — для человека, requestId — для поиска в журнале работы сервера.\n\n**X-Request-Id.** Можно прислать свой (6–64 символа `[A-Za-z0-9_.-]`), иначе сервер создаст. Он возвращается в каждом ответе и стоит в строке журнала.\n\n**WebSocket `/ws`** (не описывается OpenAPI):\n1. клиент → `{t:\"auth\", token}`; за 5 с не прислал — закрытие 4001;\n2. сервер → `{t:\"ready\", role, workerId, room}`, затем `{t:\"state\"}` (диспетчерская, целиком) или `{t:\"snapshot\"}` (инженер, только своё);\n3. клиент → `{t:\"cmd\", id, cmd:{type,…}}`, сервер → `{t:\"ack\", id, ok}` или при отказе `{t:\"ack\", id, ok:false, error:\"код\", message:\"текст по-русски\"}`;\n4. раз в 15 с сервер шлёт ping и `{t:\"hb\"}`; нет pong за круг — закрытие (1006). Клиент, не получавший ничего 35 с, переподключается сам;\n5. коды закрытия: 4001 нет входа, 4003 неверный токен, 4004 сотрудника нет в смене, 4410 смена закрыта, 1008 поток сообщений, 1009 слишком большое сообщение.\n\nКоманды: CREATE_CALL, CANCEL_CALL (с причиной), PROMOTE_AOG, SET_PRIORITY, RESPOND, WITHDRAW, UPDATE_WORKER, MOVE_WORKER, ADD_WORKER (анкета: ФИО, должность, категория, база, транспорт, телефон), REMOVE_WORKER, RUN_SCENARIO, SET_WEATHER, SET_SPEED, SET_PAUSED, SET_MANUAL_ACK, SET_AIRFIELD, CONFIGURE_SHIFT, SET_REGULATION, PLACE_PHANTOM и REMOVE_PHANTOM (борт вне стоянки: точка на поле, вызов на неё — обычный CREATE_CALL) (параметры смены: норматив, AOG или норматив, ожидание ответа, правила назначения, скорости, экономика — только изменённые поля); только начальник смены — MANUAL_ASSIGN, UNASSIGN, SET_FAULT_CATALOG (правка позиции каталога), ADD_FAULT, REMOVE_FAULT, RESET_FAULT_CATALOG (каталог этой смены: правки действуют на новые вызовы) и SET_TASK_REQUIRED_CREW (состав идущего вызова; rebuild — явно пересобрать бригаду), SET_VEHICLE_PARK (парк по автопаркам и видам техники); инженер — только RESPOND и WITHDRAW по своим вызовам и SET_PRIORITY: объявить AOG на своём вызове или вернуть прежний приоритет (автора и сотрудника ставит сервер). Отказы: forbidden, shift_lead_only, unknown_command, bad_command, bad_task, unknown_stand, duplicate_task, not_yours, not_pending, not_accepted, unknown_task, bad_priority, bad_speed, bad_weather, bad_shift, bad_regulation, bad_fault, bad_task_crew, bad_phantom, engine_error. Каждый отказ записывается в журнал смены (command_rejected).\n\n**Пределы сокета.** До входа и от инженера — сообщения до 64 КБ, от диспетчерской — до 2 МБ (схема аэродрома); больше — закрытие 1009. Частота: диспетчерская — пачка до 300 сообщений, дальше 30 в секунду; инженер — 60 и 5 в секунду. Сверх этого — `{t:\"ack\", ok:false, error:\"rate_limited\"}`; 500 отброшенных за 10 с — закрытие 1008."
+    "description": "API сервера смены LineOps — диспетчеризация оперативного ТО воздушных судов на перроне.\n\n**Интеграция (`/api/v1`).** Внешняя система работает со своими идентификаторами: номер заявки (`externalRef`), бортовой номер, номер стоянки, табельный номер. Всё время — ISO 8601. Код смены не нужен: ключ принадлежит аэропорту и переживает смены.\n\n**Начало.** Начальник смены выпускает ключ в кабинете («Интеграции») или `POST /api/v1/keys`. Запросы идут с `Authorization: Bearer lops_…`; первый запрос — `GET /api/v1/me`, затем `GET /api/v1/reference`.\n\n**Единый вид.** Действие возвращает изменённый объект: отмена — вызов, отклонение — заявку. Список — `{ items, total, nextCursor }`. Пакет — `{ applied, rejected }`, плохие строки не мешают остальным. Ошибка — `{ error, message, detail?, requestId }`.\n\n**Права:** `read`, `calls:write`, `emergency:write`, `crew:write`, `requests:write`, `workers:write`, `parts:write`, `catalog:write`, `shift:write`, `audit:read`, `webhooks`, `override`. `override` — решения начальника смены: ручное назначение, снятие с вызова, состав бригады, AOG и решение MCC по дефекту. Все изменения проходят те же проверки и журнал, что и действия с пульта, автор в журнале — `api:<имя ключа>`.\n\n**Учебная смена** может идти быстрее реального времени (`GET /api/v1/shift`, `simulation.speed`): тогда времена пересчитаны по текущей скорости.\n\n**Смены.** Каждая диспетчерская работает в своей смене с кодом из 4 знаков. Токен входа несёт код смены, и все журналы читаются только своей смены.\n\n**Токен.** `POST /api/login` или `POST /api/rooms` возвращают `token` (HMAC-SHA256, 12 ч). Он передаётся в `Authorization: Bearer …` и в первом сообщении WebSocket.\n\n**Ошибки** всегда одного вида: `{ \"error\": \"код\", \"message\": \"текст\", \"requestId\": \"…\" }`. Код — для программы, текст — для человека, requestId — для поиска в журнале работы сервера.\n\n**X-Request-Id.** Можно прислать свой (6–64 символа `[A-Za-z0-9_.-]`), иначе сервер создаст. Он возвращается в каждом ответе и стоит в строке журнала.\n\n**WebSocket `/ws`** (не описывается OpenAPI):\n1. клиент → `{t:\"auth\", token}`; за 5 с не прислал — закрытие 4001;\n2. сервер → `{t:\"ready\", role, workerId, room}`, затем `{t:\"state\"}` (диспетчерская, целиком) или `{t:\"snapshot\"}` (инженер, только своё);\n3. клиент → `{t:\"cmd\", id, cmd:{type,…}}`, сервер → `{t:\"ack\", id, ok}` или при отказе `{t:\"ack\", id, ok:false, error:\"код\", message:\"текст по-русски\"}`;\n4. раз в 15 с сервер шлёт ping и `{t:\"hb\"}`; нет pong за круг — закрытие (1006). Клиент, не получавший ничего 35 с, переподключается сам;\n5. коды закрытия: 4001 нет входа, 4003 неверный токен, 4004 сотрудника нет в смене, 4410 смена закрыта, 1008 поток сообщений, 1009 слишком большое сообщение.\n\nКоманды: CREATE_CALL, CANCEL_CALL (с причиной), PROMOTE_AOG, SET_PRIORITY, RESPOND, WITHDRAW, UPDATE_WORKER, MOVE_WORKER, ADD_WORKER (анкета: ФИО, должность, категория, база, транспорт, телефон), REMOVE_WORKER, RUN_SCENARIO, SET_WEATHER, SET_SPEED, SET_PAUSED, SET_MANUAL_ACK, SET_AIRFIELD, CONFIGURE_SHIFT, SET_REGULATION, PLACE_PHANTOM и REMOVE_PHANTOM (борт вне стоянки: точка на поле, вызов на неё — обычный CREATE_CALL) (параметры смены: норматив, AOG или норматив, ожидание ответа, правила назначения, скорости, экономика — только изменённые поля); только начальник смены — MANUAL_ASSIGN, UNASSIGN, SET_FAULT_CATALOG (правка позиции каталога), ADD_FAULT, REMOVE_FAULT, RESET_FAULT_CATALOG (каталог этой смены: правки действуют на новые вызовы) и SET_TASK_REQUIRED_CREW (состав идущего вызова; rebuild — явно пересобрать бригаду), SET_VEHICLE_PARK (парк по автопаркам и видам техники); инженер — только RESPOND и WITHDRAW по своим вызовам и SET_PRIORITY: объявить AOG на своём вызове или вернуть прежний приоритет (автора и сотрудника ставит сервер). Отказы: forbidden, shift_lead_only, unknown_command, bad_command, bad_task, unknown_stand, duplicate_task, not_yours, not_pending, not_accepted, unknown_task, bad_priority, bad_speed, bad_weather, bad_shift, bad_regulation, bad_fault, bad_task_crew, bad_phantom, engine_error. Каждый отказ записывается в журнал смены (command_rejected).\n\n**Пределы сокета.** До входа и от инженера — сообщения до 64 КБ, от диспетчерской — до 2 МБ (схема аэродрома); больше — закрытие 1009. Частота: диспетчерская — пачка до 300 сообщений, дальше 30 в секунду; инженер — 60 и 5 в секунду. Сверх этого — `{t:\"ack\", ok:false, error:\"rate_limited\"}`; 500 отброшенных за 10 с — закрытие 1008."
   },
   "servers": [
     {
@@ -3544,6 +3544,421 @@
         }
       }
     },
+    "/api/v1/calls/{id}/finding": {
+      "post": {
+        "tags": [
+          "API: вызовы"
+        ],
+        "summary": "Что нашёл инженер при осмотре, если он сообщил голосом или по рации. CONFIRMED — дефект подтверждён, AOG — вылет невозможен, NOT_CONFIRMED — не подтвердился (вызов закроется)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Номер вызова"
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Повтор с тем же ключом в течение суток возвращает первый ответ и заголовок Idempotency-Replayed: true"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "finding"
+                ],
+                "properties": {
+                  "finding": {
+                    "type": "string",
+                    "enum": [
+                      "CONFIRMED",
+                      "AOG",
+                      "NOT_CONFIRMED"
+                    ]
+                  },
+                  "note": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Вызов после действия",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiCall"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет ключа или токена, они неверны или просрочены. Коды: unauthorized, key_expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Не хватает прав. Коды: insufficient_scope, shift_lead_only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Нет вызова. Коды: unknown_task",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Осмотр по вызову не идёт. Коды: not_inspecting",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Смена своего полигона закрыта и не может быть поднята. Коды: room_closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Больше 600 запросов в минуту на ключ. Заголовок Retry-After. Коды: too_many_requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Нет мест для новой смены. Коды: no_free_rooms",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/calls/{id}/mcc": {
+      "post": {
+        "tags": [
+          "API: вызовы"
+        ],
+        "summary": "Решение MCC по дефекту: право override (начальник смены как дежурный инженер MCC). DEFER — отложить по MEL: срок по категории B 3, C 10, D 120 сут, для A — dueDays. Отложенный дефект — в /api/v1/deferred и событии defect.deferred",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Номер вызова"
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Повтор с тем же ключом в течение суток возвращает первый ответ и заголовок Idempotency-Replayed: true"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "decision"
+                ],
+                "properties": {
+                  "decision": {
+                    "type": "string",
+                    "enum": [
+                      "RECTIFY",
+                      "DEFER",
+                      "AOG",
+                      "NO_FAULT"
+                    ]
+                  },
+                  "melRef": {
+                    "type": "string",
+                    "description": "Пункт MEL, до 40 знаков"
+                  },
+                  "dueDays": {
+                    "type": "integer",
+                    "description": "Срок для категории A, 1–365 суток"
+                  },
+                  "procedures": {
+                    "type": "object",
+                    "properties": {
+                      "m": {
+                        "type": "boolean"
+                      },
+                      "o": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "placard": {
+                    "type": "boolean",
+                    "description": "Плакард INOP установлен"
+                  },
+                  "comment": {
+                    "type": "string"
+                  }
+                },
+                "example": {
+                  "decision": "DEFER",
+                  "melRef": "34-11-01",
+                  "procedures": {
+                    "m": true,
+                    "o": true
+                  },
+                  "placard": true,
+                  "comment": "Деталь на заказе"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Вызов после действия",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiCall"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неверные данные. Коды: bad_mcc, mel_due_required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет ключа или токена, они неверны или просрочены. Коды: unauthorized, key_expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Не хватает прав. Коды: insufficient_scope, shift_lead_only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Нет вызова. Коды: unknown_task",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Рано или уже решено, отложить нельзя. Коды: mcc_not_ready, mcc_decided, not_deferrable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Смена своего полигона закрыта и не может быть поднята. Коды: room_closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Больше 600 запросов в минуту на ключ. Заголовок Retry-After. Коды: too_many_requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Нет мест для новой смены. Коды: no_free_rooms",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/deferred": {
+      "get": {
+        "tags": [
+          "API: вызовы"
+        ],
+        "summary": "Открытые отложенные дефекты по MEL: что, на каком борту, до какого срока",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ApiDeferred"
+                      }
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "nextCursor": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "null — это последняя страница"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет ключа или токена, они неверны или просрочены. Коды: unauthorized, key_expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Не хватает прав. Коды: insufficient_scope, shift_lead_only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Смена своего полигона закрыта и не может быть поднята. Коды: room_closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Больше 600 запросов в минуту на ключ. Заголовок Retry-After. Коды: too_many_requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Нет мест для новой смены. Коды: no_free_rooms",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/calls/{id}/required-crew": {
       "put": {
         "tags": [
@@ -3735,6 +4150,155 @@
             "description": "Повтор с тем же ключом в течение суток возвращает первый ответ и заголовок Idempotency-Replayed: true"
           }
         ],
+        "responses": {
+          "200": {
+            "description": "Вызов после действия",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiCall"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет ключа или токена, они неверны или просрочены. Коды: unauthorized, key_expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Не хватает прав. Коды: insufficient_scope, shift_lead_only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Нет вызова или сотрудника. Коды: unknown_task, unknown_worker",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Сейчас это действие недоступно. Коды: not_pending, not_accepted, not_yours, bad_priority",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Смена своего полигона закрыта и не может быть поднята. Коды: room_closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Больше 600 запросов в минуту на ключ. Заголовок Retry-After. Коды: too_many_requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Нет мест для новой смены. Коды: no_free_rooms",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/calls/{id}/crew/{worker}/finding": {
+      "post": {
+        "tags": [
+          "API: бригада"
+        ],
+        "summary": "Инженер закончил осмотр и сообщает, что нашёл. Для сотрудников с respondsViaApi: true",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Номер вызова"
+          },
+          {
+            "name": "worker",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "id или табельный номер"
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Повтор с тем же ключом в течение суток возвращает первый ответ и заголовок Idempotency-Replayed: true"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "finding"
+                ],
+                "properties": {
+                  "finding": {
+                    "type": "string",
+                    "enum": [
+                      "CONFIRMED",
+                      "AOG",
+                      "NOT_CONFIRMED"
+                    ]
+                  },
+                  "note": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Вызов после действия",
@@ -11553,12 +12117,14 @@
               "AWAITING_ACCEPT",
               "EN_ROUTE",
               "ON_SITE",
+              "INSPECTING",
+              "MCC_DECISION",
               "WAITING_PART",
               "IN_WORK",
               "COMPLETED",
               "CANCELLED"
             ],
-            "description": "NEW — ищем бригаду; AWAITING_ACCEPT — ждём ответа инженера; EN_ROUTE — едут; ON_SITE — у борта; WAITING_PART — у борта, ждут деталь; IN_WORK — работы"
+            "description": "NEW — ищем бригаду; AWAITING_ACCEPT — ждём ответа инженера; EN_ROUTE — едут; ON_SITE — у борта; INSPECTING — осмотр у борта; MCC_DECISION — ждём решения MCC (предложено отложить по MEL); WAITING_PART — у борта, ждут деталь; IN_WORK — работы"
           },
           "priority": {
             "type": "string",
@@ -11751,6 +12317,28 @@
           "waitingReason": {
             "type": "string"
           },
+          "mel": {
+            "type": "string",
+            "enum": [
+              "A",
+              "B",
+              "C",
+              "D"
+            ],
+            "description": "Категория MEL, если дефект можно отложить"
+          },
+          "mcc": {
+            "$ref": "#/components/schemas/ApiMcc",
+            "description": "Осмотр и решение MCC: есть, если решение MCC включено в регламенте"
+          },
+          "closure": {
+            "type": "string",
+            "enum": [
+              "DEFERRED",
+              "NO_FAULT"
+            ],
+            "description": "Закрыт без устранения: отложен по MEL или дефект не подтвердился"
+          },
           "times": {
             "type": "object",
             "properties": {
@@ -11824,6 +12412,214 @@
           ],
           "times": {
             "reportedAt": "2026-11-04T10:15:00.000Z"
+          }
+        }
+      },
+      "ApiMcc": {
+        "type": "object",
+        "properties": {
+          "phase": {
+            "type": "string",
+            "enum": [
+              "INSPECTING",
+              "FINDING",
+              "PENDING",
+              "DECIDED"
+            ],
+            "description": "INSPECTING — осмотр; FINDING — ждём, что нашёл инженер; PENDING — ждём решения MCC; DECIDED — решено"
+          },
+          "finding": {
+            "type": "string",
+            "enum": [
+              "CONFIRMED",
+              "AOG",
+              "NOT_CONFIRMED"
+            ]
+          },
+          "findingBy": {
+            "type": "string",
+            "enum": [
+              "ENGINEER",
+              "DESK",
+              "MODEL",
+              "TIMEOUT"
+            ]
+          },
+          "findingWorkerId": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "inspectedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "proposal": {
+            "type": "object",
+            "properties": {
+              "decision": {
+                "type": "string",
+                "enum": [
+                  "RECTIFY",
+                  "DEFER",
+                  "AOG",
+                  "NO_FAULT"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "description": "Почему система так предлагает"
+              }
+            }
+          },
+          "decisionLeftSec": {
+            "type": "integer",
+            "description": "Сколько секунд осталось на решение MCC; дальше — устранить. Система сама дефект не откладывает"
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "RECTIFY",
+              "DEFER",
+              "AOG",
+              "NO_FAULT"
+            ]
+          },
+          "decidedBy": {
+            "type": "string",
+            "enum": [
+              "ENGINEER",
+              "MCC",
+              "TIMEOUT",
+              "REGULATION"
+            ]
+          },
+          "decidedByLogin": {
+            "type": "string"
+          },
+          "decidedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "comment": {
+            "type": "string"
+          },
+          "deferral": {
+            "type": "object",
+            "properties": {
+              "melRef": {
+                "type": "string"
+              },
+              "mel": {
+                "type": "string"
+              },
+              "dueAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "procedures": {
+                "type": "object",
+                "properties": {
+                  "m": {
+                    "type": "boolean"
+                  },
+                  "o": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "placard": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "ApiDeferred": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "DD-0001"
+          },
+          "callId": {
+            "type": "string"
+          },
+          "stand": {
+            "type": "string"
+          },
+          "aircraft": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string"
+              },
+              "tail": {
+                "type": "string"
+              }
+            }
+          },
+          "fault": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "ata": {
+                "type": "string"
+              }
+            }
+          },
+          "mel": {
+            "type": "string",
+            "enum": [
+              "A",
+              "B",
+              "C",
+              "D"
+            ]
+          },
+          "melRef": {
+            "type": "string",
+            "example": "34-11-01"
+          },
+          "procedures": {
+            "type": "object",
+            "properties": {
+              "m": {
+                "type": "boolean"
+              },
+              "o": {
+                "type": "boolean"
+              }
+            }
+          },
+          "placard": {
+            "type": "boolean"
+          },
+          "part": {
+            "type": "string"
+          },
+          "comment": {
+            "type": "string"
+          },
+          "openedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "dueAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "overdue": {
+            "type": "boolean"
+          },
+          "decidedBy": {
+            "type": "string"
           }
         }
       },
@@ -12157,6 +12953,8 @@
               "AWAITING_ACCEPT",
               "EN_ROUTE",
               "ON_SITE",
+              "INSPECTING",
+              "MCC_DECISION",
               "WAITING_PART",
               "IN_WORK",
               "COMPLETED",

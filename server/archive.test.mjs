@@ -45,6 +45,22 @@ describe('итоги смены (чистая функция)', () => {
     expect(s.topDefects[0]).toEqual({ name: 'Шасси', count: 3 });
   });
 
+  it('решение MCC в итогах: сколько устранили, отложили, не подтвердилось; кто решал; список отсрочек', () => {
+    const state = {
+      simClockSec: 3600, workers: [],
+      allHistoricalTasks: [
+        t({ id: 'R', mcc: { phase: 'DECIDED', decision: 'RECTIFY', decidedBy: 'engineer' } }),
+        t({ id: 'D', closure: 'DEFERRED', mcc: { phase: 'DECIDED', decision: 'DEFER', decidedBy: 'chief' } }),
+        t({ id: 'N', closure: 'NO_FAULT', mcc: { phase: 'DECIDED', decision: 'NO_FAULT', decidedBy: 'engineer' } }),
+        t({ id: 'T', mcc: { phase: 'DECIDED', decision: 'RECTIFY', decidedBy: 'timeout' } })
+      ],
+      deferredDefects: [{ id: 'DD-0001', taskId: 'D', standLabel: 'Стоянка 104', tailNumber: 'RA-73001', defectLabel: 'Шасси', mel: 'C', melRef: '32-41-01', dueAtMs: Date.UTC(2026, 10, 17), decidedBy: 'chief' }]
+    };
+    const s = summarizeShift(state, meta);
+    expect(s.mcc).toMatchObject({ reviewed: 4, rectified: 2, deferred: 1, noFault: 1, aog: 0, byLead: 1, byTimeout: 1 });
+    expect(s.mcc.deferredList[0]).toMatchObject({ id: 'DD-0001', tail: 'RA-73001', mel: 'C', melRef: '32-41-01', dueAt: '2026-11-17T00:00:00.000Z' });
+  });
+
   it('пустая смена: нулей и null достаточно, без падений', () => {
     const s = summarizeShift({ simClockSec: 0, workers: [] }, { ...meta, desks: undefined, engineers: undefined });
     expect(s.tasks.total).toBe(0);

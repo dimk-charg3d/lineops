@@ -6,13 +6,17 @@
  */
 
 const WEATHER_RU = { CLEAR: 'ясно', RAIN: 'дождь', BLIZZARD: 'метель', ICE: 'гололёд', FOG: 'туман' };
+const MCC_FINDING_RU = { CONFIRMED: 'дефект подтверждён', AOG: 'вылет невозможен (AOG)', NOT_CONFIRMED: 'дефект не подтвердился' };
+const MCC_DECISION_RU = { RECTIFY: 'устранить', DEFER: 'отложить по MEL', AOG: 'AOG — борт на земле', NO_FAULT: 'дефект не подтвердился' };
 
 const COMMAND_TEXT = {
   CREATE_CALL: c => `Вызов: ${c.task?.standLabel ?? c.task?.standId ?? '?'} · ${c.task?.priority ?? ''} · ${c.task?.defectLabel ?? c.task?.categoryCode ?? ''}`.replace(/ · $/, ''),
   SUBMIT_REQUEST: c => `Заявка (${c.request?.source ?? '?'}): ${c.request?.standLabel ?? '?'} · ${c.request?.text ?? ''}`,
   REJECT_REQUEST: c => `Заявка ${c.requestId} отклонена: ${c.reason ?? ''}`,
   CANCEL_CALL: c => `Отмена вызова ${c.taskId}${c.reason ? `: ${c.reason}` : ''}`,
-  SET_PRIORITY: c => `Приоритет вызова ${c.taskId}: ${c.priority}${c.by === 'ENGINEER' ? ' (инженер)' : ''}`,
+  SET_PRIORITY: c => `Приоритет вызова ${c.taskId}: ${c.priority}${c.by === 'ENGINEER' ? ' (инженер)' : c.by === 'MCC' ? ' (MCC)' : ''}`,
+  MCC_FINDING: c => `Осмотр ${c.taskId}: ${MCC_FINDING_RU[c.finding] ?? c.finding}${c.note ? ` — ${c.note}` : ''}`,
+  MCC_DECISION: c => `Решение MCC по ${c.taskId}: ${MCC_DECISION_RU[c.decision] ?? c.decision}${c.decision === 'DEFER' ? `${c.melRef ? `, ${c.melRef}` : ''}${c.dueDays ? `, срок ${c.dueDays} сут` : ''}${c.placard ? ', плакард' : ''}` : ''}${c.comment ? ` (${c.comment})` : ''}`,
   PROMOTE_AOG: c => `Вызов ${c.taskId} повышен до AOG`,
   RESPOND: c => `${c.accept ? 'Принял' : 'Отказался от'} вызов${c.accept ? '' : 'а'} ${c.notificationId}`,
   WITHDRAW: c => `Снялся с вызова ${c.notificationId}${c.reason ? `: ${c.reason}` : ''}`,
@@ -54,7 +58,7 @@ const EVENT_TEXT = {
   command_rejected: d => `Команда ${d.type ?? '?'} отклонена: ${d.code}`,
   command_failed: d => `Команда ${d.type ?? '?'} не выполнена ядром`,
   aog_no_reply: () => 'AOG: нет ответа инженера',
-  priority_changed: d => `Приоритет вызова ${d.taskId}: ${d.from} → ${d.to}${d.by === 'ENGINEER' ? ` (инженер${d.workerName ? ` ${d.workerName}` : ''})` : ' (диспетчер)'}`,
+  priority_changed: d => `Приоритет вызова ${d.taskId}: ${d.from} → ${d.to}${d.by === 'ENGINEER' ? ` (инженер${d.workerName ? ` ${d.workerName}` : ''})` : d.by === 'MCC' ? ' (решение MCC)' : ' (диспетчер)'}`,
   shift_resumed: d => `Смена продолжена с закрытой ${d.from}`,
   room_opened: () => 'Смена открыта',
   room_closed: d => `Смена закрыта: ${d.reason ?? ''}`,

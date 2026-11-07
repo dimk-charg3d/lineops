@@ -13,11 +13,11 @@
  *
  * Сообщения:
  *   диспетчерская → инженеру:  snapshot  (раз в секунду и при изменении)
- *   инженер → диспетчерской:   hello / respond / withdraw / priority / bye / ping
+ *   инженер → диспетчерской:   hello / respond / withdraw / priority / emergency / finding / bye / ping
  * ============================================================================
  */
 
-import { CrewNotification, Emergency, EmergencyKind, EmergencyRollState, OtoTask, TaskPriority, Worker } from '../types';
+import { CrewNotification, Emergency, EmergencyKind, EmergencyRollState, MccDecision, MccFinding, MccPhase, MelCategory, OtoTask, TaskPriority, Worker } from '../types';
 import { zoneLabel } from './emergency';
 
 export const BRIDGE_CHANNEL = 'lineops-bridge';
@@ -38,7 +38,31 @@ export interface BridgeTask {
   basePriority?: TaskPriority;
   /** Кто объявил AOG: подпись на экране инженера */
   aogBy?: 'DISPATCHER' | 'ENGINEER' | 'MCC';
+  /** Осмотр и решение MCC по вызову: что показать инженеру у борта */
+  mcc?: EngineerMcc;
 }
+
+/** Осмотр и решение MCC глазами инженера: на каком этапе, что предложено и что решили */
+export interface EngineerMcc {
+  phase: MccPhase;
+  finding?: MccFinding;
+  /** Предложение системы, пока ждём MCC */
+  proposal?: MccDecision;
+  decision?: MccDecision;
+  mel?: MelCategory;
+  /** Ждём деталь после решения «устранить» */
+  waitingPart?: boolean;
+}
+
+/** То же для сервера (server/host.mjs повторяет поля): только то, что нужно у борта */
+export const engineerMccOf = (t: Pick<OtoTask, 'mcc' | 'mel' | 'partPlan'>): EngineerMcc | undefined => (t.mcc ? {
+  phase: t.mcc.phase,
+  ...(t.mcc.finding ? { finding: t.mcc.finding } : {}),
+  ...(t.mcc.phase === 'PENDING' && t.mcc.proposal ? { proposal: t.mcc.proposal.decision } : {}),
+  ...(t.mcc.decision ? { decision: t.mcc.decision } : {}),
+  ...(t.mel ? { mel: t.mel } : {}),
+  ...(t.mcc.phase === 'DECIDED' && t.partPlan && !t.partPlan.delivered ? { waitingPart: true } : {})
+} : undefined);
 
 export interface BridgeSnapshot {
   t: 'snapshot';
@@ -99,7 +123,9 @@ export type EngineerMessage =
   /** Объявить или снять AOG по своему вызову */
   | { t: 'priority'; workerId: string; taskId: string; priority: TaskPriority }
   /** ЧС: сигнал получил; sheltered — в укрытии */
-  | { t: 'emergency'; workerId: string; sheltered: boolean };
+  | { t: 'emergency'; workerId: string; sheltered: boolean }
+  /** Осмотр закончен: что нашёл у борта */
+  | { t: 'finding'; workerId: string; taskId: string; finding: MccFinding; note?: string };
 
 export type BridgeMessage = BridgeSnapshot | EngineerMessage;
 
@@ -133,7 +159,8 @@ export function buildSnapshot(
       .filter(t => t.status !== 'COMPLETED')
       .map(t => ({
         id: t.id, status: t.status, crew: t.crew.map(m => ({ workerId: m.workerId })), createdAtSimSec: t.createdAtSimSec,
-        priority: t.priority, basePriority: t.basePriority, aogBy: t.priority === 'AOG' ? t.priorityLog?.at(-1)?.by : undefined
+        priority: t.priority, basePriority: t.basePriority, aogBy: t.priority === 'AOG' ? t.priorityLog?.at(-1)?.by : undefined,
+        ...(t.mcc ? { mcc: engineerMccOf(t) } : {})
       }))
   };
 }
@@ -171,6 +198,10 @@ export function parseBridgeMessage(data: unknown): BridgeMessage | null {
         : null;
     case 'emergency':
       return typeof m.workerId === 'string' && typeof m.sheltered === 'boolean' ? { t: 'emergency', workerId: m.workerId, sheltered: m.sheltered } : null;
+    case 'finding':
+      return typeof m.workerId === 'string' && typeof m.taskId === 'string' && (m.finding === 'CONFIRMED' || m.finding === 'AOG' || m.finding === 'NOT_CONFIRMED')
+        ? { t: 'finding', workerId: m.workerId, taskId: m.taskId, finding: m.finding, ...(typeof m.note === 'string' ? { note: m.note.slice(0, 200) } : {}) }
+        : null;
     default:
       return null;
   }

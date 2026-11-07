@@ -415,6 +415,76 @@ describe('интеграционный API /api/v1', () => {
     expect(types.filter(t => t === 'emergency.cleared')).toHaveLength(2);
   });
 
+  it('решение MCC: внешняя система видит осмотр и предложение, ключ с override откладывает по MEL, отсрочка — в списке и событиях', async () => {
+    await start();
+    const reader = await issue(['read']);
+    const calls = await issue(['calls:write'], 'ТОиР');
+    const mcc = await issue(['override'], 'MCC');
+    const refs = (await req('GET', '/api/v1/reference', { token: reader })).json;
+    expect(refs.callStates).toEqual(expect.arrayContaining(['INSPECTING', 'MCC_DECISION']));
+    expect(refs.eventTypes).toEqual(expect.arrayContaining(['call.inspected', 'call.mcc_pending', 'call.mcc_decided', 'defect.deferred']));
+    expect(refs.mccDecisions).toEqual(['RECTIFY', 'DEFER', 'AOG', 'NO_FAULT']);
+
+    const fault = FAULT_CATALOG.find(f => f.part?.name && f.mel && f.mel !== 'A');
+    const { json: c } = await req('POST', '/api/v1/calls', { token: calls, body: call({ faultId: fault.id, externalRef: 'MEL-1', tail: 'RA-73001' }) });
+    finishAll();
+    await req('GET', '/api/v1/events', { token: reader });
+    expect((await req('GET', `/api/v1/calls/${c.id}`, { token: reader })).json.mcc).toBeUndefined();
+
+    // Решать до конца осмотра рано, диспетчеру — нельзя
+    const engine = hub().engine;
+    const set = patch => { engine.tasks = engine.tasks.map(t => (t.id === c.id ? { ...t, ...patch(t) } : t)); };
+    set(() => ({ status: 'WORKING', mcc: { phase: 'INSPECTING', inspectSec: 8, waitSec: 0 } }));
+    expect((await req('POST', `/api/v1/calls/${c.id}/mcc`, { token: mcc, body: { decision: 'DEFER' } })).json.error).toBe('mcc_not_ready');
+    expect(hub().execute({ role: 'DISPATCHER', login: 'd' }, { type: 'MCC_DECISION', taskId: c.id, decision: 'DEFER' })).toBe('shift_lead_only');
+    expect(hub().execute({ role: 'ENGINEER', login: 'x', workerId: 'w-nobody' }, { type: 'MCC_FINDING', taskId: c.id, finding: 'CONFIRMED' })).toBe('not_yours');
+
+    // Осмотр закончен, деталь нескоро: система предлагает отложить
+    set(() => ({ mcc: { phase: 'PENDING', inspectSec: 8, waitSec: 10, finding: 'CONFIRMED', findingBy: 'auto', findingAtSimSec: 0, proposal: { decision: 'DEFER', reason: 'Деталь через 60 мин, заказ' } } }));
+    finishAll();
+    const pending = (await req('GET', `/api/v1/calls/${c.id}`, { token: reader })).json;
+    expect(pending.state).toBe('MCC_DECISION');
+    expect(pending.mel).toBe(fault.mel);
+    expect(pending.mcc).toMatchObject({ phase: 'PENDING', finding: 'CONFIRMED', findingBy: 'MODEL', proposal: { decision: 'DEFER' } });
+    expect(pending.mcc.decisionLeftSec).toBeGreaterThan(0);
+
+    expect((await req('POST', `/api/v1/calls/${c.id}/mcc`, { token: reader, body: { decision: 'DEFER' } })).status).toBe(403);
+    expect((await req('POST', `/api/v1/calls/${c.id}/mcc`, { token: calls, body: { decision: 'DEFER' } })).status).toBe(403);
+    expect((await req('POST', `/api/v1/calls/${c.id}/mcc`, { token: mcc, body: { decision: 'LATER' } })).json.error).toBe('bad_mcc');
+
+    const decided = await req('POST', `/api/v1/calls/${c.id}/mcc`, { token: mcc, body: { decision: 'DEFER', melRef: '34-11-01', procedures: { m: true, o: true }, placard: true, comment: 'Деталь на заказе' } });
+    expect(decided.status).toBe(200);
+    expect(decided.json.mcc).toMatchObject({ decision: 'DEFER', decidedBy: 'MCC', decidedByLogin: 'api:MCC', deferral: { melRef: '34-11-01', placard: true, procedures: { m: true, o: true } } });
+    finishAll();
+    const closed = (await req('GET', `/api/v1/calls/${c.id}`, { token: reader })).json;
+    expect(closed).toMatchObject({ state: 'COMPLETED', closure: 'DEFERRED' });
+
+    const deferred = (await req('GET', '/api/v1/deferred', { token: reader })).json;
+    expect(deferred.total).toBe(1);
+    expect(deferred.items[0]).toMatchObject({ id: 'DD-0001', callId: c.id, mel: fault.mel, melRef: '34-11-01', decidedBy: 'api:MCC', overdue: false, aircraft: { tail: 'RA-73001' } });
+    expect(Date.parse(deferred.items[0].dueAt)).toBeGreaterThan(Date.now());
+
+    const events = (await req('GET', '/api/v1/events', { token: reader })).json.items;
+    const types = events.map(e => e.type);
+    expect(types).toEqual(expect.arrayContaining(['call.mcc_pending', 'call.mcc_decided', 'defect.deferred', 'call.completed']));
+    expect(events.find(e => e.type === 'call.mcc_decided').data).toMatchObject({ callId: c.id, decision: 'DEFER', by: 'mcc:api:MCC' });
+    expect(events.find(e => e.type === 'defect.deferred').data).toMatchObject({ id: 'DD-0001', mel: fault.mel, melRef: '34-11-01' });
+    expect(events.find(e => e.type === 'call.completed').data.closure).toBe('DEFERRED');
+    const cmds = await hub().store.listCommands({ limit: 10 });
+    expect(cmds.some(x => x.type === 'MCC_DECISION' && x.actor === 'api:MCC')).toBe(true);
+
+    // Находка по рации через систему ТОиР: дефект не подтвердился — вызов закрыт без работ
+    const { json: c2 } = await req('POST', '/api/v1/calls', { token: calls, body: call({ externalRef: 'NFF-1' }) });
+    finishAll();
+    expect((await req('POST', `/api/v1/calls/${c2.id}/finding`, { token: calls, body: { finding: 'NOT_CONFIRMED' } })).json.error).toBe('not_inspecting');
+    engine.tasks = engine.tasks.map(t => (t.id === c2.id ? { ...t, status: 'WORKING', mcc: { phase: 'INSPECTING', inspectSec: 8, waitSec: 0 } } : t));
+    expect((await req('POST', `/api/v1/calls/${c2.id}/finding`, { token: calls, body: { finding: 'MAYBE' } })).status).toBe(400);
+    const nff = await req('POST', `/api/v1/calls/${c2.id}/finding`, { token: calls, body: { finding: 'NOT_CONFIRMED', note: 'Ложное срабатывание датчика' } });
+    expect(nff.json.mcc).toMatchObject({ finding: 'NOT_CONFIRMED', findingBy: 'DESK', note: 'Ложное срабатывание датчика', decision: 'NO_FAULT' });
+    finishAll();
+    expect((await req('GET', `/api/v1/calls/${c2.id}`, { token: reader })).json).toMatchObject({ state: 'COMPLETED', closure: 'NO_FAULT' });
+  });
+
   it('лента: курсор, длинный опрос, потеря событий; смена с пульта тоже видна', async () => {
     await start();
     const key = await issue(['calls:write']);

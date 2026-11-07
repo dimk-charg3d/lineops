@@ -312,6 +312,21 @@ export class ShiftEngine {
     };
   }
 
+  /** Решение MCC допустимо? Код отказа или null: сервер отвечает им, интерфейс прячет кнопки */
+  checkMccDecision(taskId: string, input: MccDecisionInput): string | null {
+    this.enter();
+    return mccDecisionError(this.tasks.find(t => t.id === taskId), input);
+  }
+
+  /** Сообщить находку можно, пока идёт осмотр или его итог ждёт ответа инженера */
+  checkMccFinding(taskId: string, workerId?: string): string | null {
+    const t = this.tasks.find(x => x.id === taskId);
+    if (!t || t.status === 'COMPLETED') return 'unknown_task';
+    if (t.status !== 'WORKING' || !t.mcc || (t.mcc.phase !== 'INSPECTING' && t.mcc.phase !== 'FINDING')) return 'not_inspecting';
+    if (workerId && !t.crew.some(m => m.workerId === workerId)) return 'not_yours';
+    return null;
+  }
+
   /** Стоянки аэродрома и фантомные (борт вне стоянки): на любую из них можно создать вызов */
   getStands(): Stand[] { return this.phantoms.length ? [...this.activeStands, ...this.phantoms] : this.activeStands; }
   getFacilities(): Facility[] { return this.activeFacilities; }
@@ -2136,6 +2151,11 @@ export class ShiftEngine {
     this.syncHistoricalTasks(completedTasks);
     this.tasks = trimCompleted(completedTasks);
     releasedWithoutPart.forEach(id => this.parts.releaseTask(id));
+    // Бригаде — чем закрыт вызов: «отложен по MEL, вы свободны», а не «работы завершены»
+    if (releasedWithoutPart.length > 0) {
+      const closureOf = new Map(completedTasks.filter(t => t.closure).map(t => [t.id, t.closure!]));
+      this.notifications = this.notifications.map(n => (n.status === 'ACCEPTED' && closureOf.has(n.taskId) ? { ...n, closure: closureOf.get(n.taskId) } : n));
+    }
     this.flushAogRaises();
     this.drainQueue();
   }

@@ -278,6 +278,55 @@ describe('бот: ЧС', () => {
   });
 });
 
+describe('бот: решение MCC', () => {
+  it('начальнику — «нужно решение MCC» с предложением и кнопками, «Отложить по MEL» — дефект отложен', async () => {
+    const { host, api, advance, msg, press, desk } = setup();
+    await msg(95, '/start lead');
+    await advance(200);
+    const t = call('MCC-1');
+    host.execute(desk, { type: 'CREATE_CALL', task: { ...t, mel: 'C' } });
+    await advance(300);
+    const e = host.engine;
+    e.tasks = e.tasks.map(x => (x.id === 'MCC-1' ? { ...x, status: 'WORKING', mcc: { phase: 'PENDING', inspectSec: 8, waitSec: 0, finding: 'CONFIRMED', findingBy: 'auto', proposal: { decision: 'DEFER', reason: 'Деталь через 60 мин' } } } : x));
+    await advance(1500);
+    const notice = api.of('sendMessage').find(c => c.params.chat_id === 95 && /Нужно решение MCC/.test(c.params.text));
+    expect(notice).toBeTruthy();
+    expect(notice.params.text).toMatch(/кат\. C/);
+    expect(JSON.stringify(notice.params.reply_markup)).toContain('mc:DEFER:MCC-1');
+    await press(95, 'mc:DEFER:MCC-1', 600);
+    const st = host.engine.getState();
+    expect(st.deferredDefects).toHaveLength(1);
+    expect(st.deferredDefects[0]).toMatchObject({ taskId: 'MCC-1', mel: 'C' });
+    // Повторное нажатие — уже решено
+    await press(95, 'mc:RECTIFY:MCC-1', 600);
+    expect(api.of('answerCallbackQuery').at(-1).params.text).toMatch(/уже|закрыт/);
+  });
+
+  it('инженеру — «Осмотр закончен, что нашли?»; «не подтвердился» — вызов закрыт, «вы свободны»', async () => {
+    const { host, api, advance, msg, press, desk, qr } = setup();
+    host.execute(desk, { type: 'CREATE_CALL', task: call('MCC-2') });
+    await advance(300);
+    const t = host.engine.getState().tasks.find(x => x.id === 'MCC-2');
+    const workerId = t.crew[0].workerId;
+    await msg(96, qr(workerId));
+    await advance(500);
+    const n = host.engine.getState().notifications.find(x => x.taskId === 'MCC-2' && x.workerId === workerId);
+    if (n.status === 'SENT') await press(96, `a:${n.id}`);
+    await advance(300);
+    const e = host.engine;
+    e.tasks = e.tasks.map(x => (x.id === 'MCC-2' ? { ...x, status: 'WORKING', mcc: { phase: 'FINDING', inspectSec: 8, waitSec: 0 } } : x));
+    await advance(1000);
+    const ask = api.of('sendMessage').find(c => c.params.chat_id === 96 && /Осмотр закончен/.test(c.params.text));
+    expect(ask).toBeTruthy();
+    expect(JSON.stringify(ask.params.reply_markup)).toContain('fi:NOT_CONFIRMED:MCC-2');
+    await press(96, 'fi:NOT_CONFIRMED:MCC-2', 700);
+    await advance(1000);
+    const closed = host.engine.getState().allHistoricalTasks.find(x => x.id === 'MCC-2');
+    expect(closed).toMatchObject({ status: 'COMPLETED', closure: 'NO_FAULT' });
+    expect(api.texts(96).join('\n')).toMatch(/Дефект не подтвердился|дефект не подтвердился/);
+  });
+});
+
 describe('бот: ЧС у начальника смены', () => {
   it('кнопка «🚨 ЧС»: объявить в один нажим, сообщения о ЧС и все в укрытии, перекличка, отбой с итогом', async () => {
     const { host, api, advance, msg, press } = setup();
