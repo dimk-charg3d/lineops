@@ -37,7 +37,7 @@ export interface BridgeTask {
   /** К чему вернётся вызов при снятии AOG */
   basePriority?: TaskPriority;
   /** Кто объявил AOG: подпись на экране инженера */
-  aogBy?: 'DISPATCHER' | 'ENGINEER';
+  aogBy?: 'DISPATCHER' | 'ENGINEER' | 'MCC';
 }
 
 export interface BridgeSnapshot {

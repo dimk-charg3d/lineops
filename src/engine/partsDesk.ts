@@ -22,6 +22,11 @@ import type { EngineEvent } from './types';
 
 const RANK: Record<TaskPriority, number> = { AOG: 0, URGENT: 1, ROUTINE: 2 };
 const standName = (t: Pick<OtoTask, 'standLabel'>) => t.standLabel.replace(/^Стоянка\s*/i, '');
+/**
+ * Деталь к этому вызову ещё везут: бригада в пути или уже у борта на осмотре (решение MCC) —
+ * работы до конца без детали не пойдут, поэтому шаттл и поставка ей по-прежнему нужны.
+ */
+const waitsForPart = (t: OtoTask) => (t.status === 'DISPATCHED' || (t.status === 'WORKING' && !t.closure)) && !!t.partPlan && !t.partPlan.delivered;
 
 /** Что логистике видно из смены и что ей можно менять */
 export interface PartsHost {
@@ -90,6 +95,22 @@ export class PartsDesk {
     delete reserved[taskId];
     const store = this.host.stock.issued[r.storeId] ?? {};
     this.host.stock = { ...this.host.stock, reserved, issued: { ...this.host.stock.issued, [r.storeId]: { ...store, [r.partName]: (store[r.partName] ?? 0) + 1 } } };
+  }
+
+  /**
+   * Заявка закрыта без замены детали (отложена по MEL, дефект не подтвердился): резерв
+   * возвращается на склад, шаттл с деталью — домой. Ядро зовёт вместо completeTask.
+   */
+  releaseTask(taskId: string) {
+    if (this.host.stock.reserved[taskId]) {
+      const reserved = { ...this.host.stock.reserved };
+      delete reserved[taskId];
+      this.host.stock = { ...this.host.stock, reserved };
+    }
+    if (this.host.couriers.some(c => c.taskId === taskId)) {
+      this.host.couriers = this.host.couriers.map(c => (c.taskId === taskId ? this.sendCourierHome(c) : c));
+    }
+    this.reconsiderViaPlans();
   }
 
   /** Склад сообщил остатки: ожидающие поставку заявки получают деталь */
@@ -183,7 +204,7 @@ export class PartsDesk {
     if (free.length === 0) return;
 
     const queued = this.host.tasks
-      .filter(t => t.status === 'DISPATCHED' && t.partPlan?.mode === 'QUEUED')
+      .filter(t => waitsForPart(t) && t.partPlan?.mode === 'QUEUED')
       .sort((a, b) => RANK[a.priority] - RANK[b.priority]);
     for (const t of queued) {
       if (free.length === 0) break;
@@ -283,7 +304,7 @@ export class PartsDesk {
 
   /** Заявки, ждущие поставку: деталь появилась на складе — в очередь на шаттл; вышел срок поставки — деталь у борта */
   private unblockOrders() {
-    const orders = this.host.tasks.filter(t => t.status === 'DISPATCHED' && t.partPlan?.mode === 'ORDER' && !t.partPlan.delivered);
+    const orders = this.host.tasks.filter(t => waitsForPart(t) && t.partPlan?.mode === 'ORDER');
     for (const t of orders.sort((a, b) => RANK[a.priority] - RANK[b.priority])) {
       const plan = t.partPlan!;
       const store = activePartsStores().find(s => this.available(s.id, plan.partName) > 0);

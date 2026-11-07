@@ -72,7 +72,8 @@ export function runShift(load: Load, seed: number, config: Config = { label: 'de
   const realRandom = Math.random;
   Math.random = mulberry32(seed * 7919 + 1);
   // Регламент прогона — по заданию плюс изменения конфигурации; сохранённый выбор пользователя не трогается
-  const regulation: Regulation = { ...DEFAULT_REGULATION, ...config.regulation, ...(config.priorityMode ? { priorityMode: config.priorityMode } : {}) };
+  // Исследование меряет назначение: решение MCC (осмотр, отсрочки) в нём не участвует
+  const regulation: Regulation = { ...DEFAULT_REGULATION, mcc: false, ...config.regulation, ...(config.priorityMode ? { priorityMode: config.priorityMode } : {}) };
   try {
     return withRegulation(regulation, () => withTuning(config.tuning ?? {}, () => {
       let clock = 1_800_000_000_000;

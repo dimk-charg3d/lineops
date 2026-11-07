@@ -106,7 +106,7 @@ interface EngineerFeedProps {
   worker: Pick<Worker, 'status' | 'x' | 'y'> & Partial<Pick<Worker, 'pathWaypoints' | 'currentSegmentIndex'>>;
   current?: CrewNotification;
   history: CrewNotification[];
-  task?: Pick<OtoTask, 'createdAtSimSec'> & { priority?: TaskPriority; basePriority?: TaskPriority; aogBy?: 'DISPATCHER' | 'ENGINEER' };
+  task?: Pick<OtoTask, 'createdAtSimSec'> & { priority?: TaskPriority; basePriority?: TaskPriority; aogBy?: 'DISPATCHER' | 'ENGINEER' | 'MCC' };
   simClockSec: number;
   onRespond: (notificationId: string, accept: boolean) => void;
   /** Отказ после подтверждения: место займёт ближайший подходящий, остальные продолжают путь */
@@ -189,7 +189,7 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
               <div className="flex items-baseline gap-2">
                 <span className="num text-[26px] font-bold leading-none">{current.standLabel}</span>
                 <span className="text-[12.5px]" style={{ color: 'var(--text-2)' }}>{current.aircraftType.split(' (')[0]}</span>
-                {isAog && <span className="ui-tag ui-tag-danger ml-auto" title={task?.aogBy ? `AOG объявил ${task.aogBy === 'ENGINEER' ? 'инженер' : 'диспетчер'}` : undefined}>AOG</span>}
+                {isAog && <span className="ui-tag ui-tag-danger ml-auto" title={task?.aogBy ? `AOG объявил ${task.aogBy === 'ENGINEER' ? 'инженер' : task.aogBy === 'MCC' ? 'MCC' : 'диспетчер'}` : undefined}>AOG</span>}
               </div>
               <div className="text-[13.5px] font-medium">{current.defectLabel}</div>
 

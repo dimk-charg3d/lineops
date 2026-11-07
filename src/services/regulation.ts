@@ -76,15 +76,24 @@ export interface Regulation extends DispatchTuning {
   nightSurchargePct: number;
   /** Стоимость минуты простоя борта, ₽ */
   downtimeRubPerMin: number;
+  /** Осмотр и решение по дефекту (MCC): выключено — работы сразу до конца, как без MCC */
+  mcc: boolean;
+  /** Сколько ждать решения MCC об отсрочке, реальные секунды; дальше — устранить */
+  mccDecisionSec: number;
+  /** Осмотр — такая доля работ на борту, % */
+  mccInspectPct: number;
+  /** Предлагать отложить по MEL, если деталь у борта позже, чем через столько минут */
+  mccDeferPartMin: number;
 }
 
-export type RegulationGroup = 'RULES' | 'REPLIES' | 'ASSIGN' | 'MOVE' | 'ECONOMY';
+export type RegulationGroup = 'RULES' | 'REPLIES' | 'ASSIGN' | 'MOVE' | 'MCC' | 'ECONOMY';
 
 export const REGULATION_GROUPS: { id: RegulationGroup; label: string; hint: string }[] = [
   { id: 'RULES', label: 'Регламент', hint: 'Норматив прибытия и что важнее при нехватке людей' },
   { id: 'REPLIES', label: 'Ответы', hint: 'Сколько ждать ответа инженера и что делать после отказа' },
   { id: 'ASSIGN', label: 'Назначение', hint: 'Правила, по которым ядро подбирает бригаду' },
   { id: 'MOVE', label: 'Время', hint: 'Из чего складывается время прибытия и как быстро идёт ремонт в симуляции' },
+  { id: 'MCC', label: 'Решение MCC', hint: 'Осмотр у борта и решение по дефекту: устранить, отложить по MEL, AOG или дефект не подтвердился' },
   { id: 'ECONOMY', label: 'Экономика', hint: 'Ставки, ночная надбавка и цена простоя: по ним журнал ТО и аналитика считают рубли' }
 ];
 
@@ -192,6 +201,16 @@ export const REGULATION_PARAMS: RegulationParam[] = [
   { key: 'repairSpeedup', group: 'MOVE', kind: 'number', min: 1, max: 20, step: 1, unit: '×', label: 'Скорость ремонта в симуляции',
     hint: 'Работа на борту по справочнику идёт 10–30 минут. Здесь она сжимается, чтобы не ждать в демонстрации.' },
 
+  // --- Решение MCC ----------------------------------------------------------------------
+  { key: 'mcc', group: 'MCC', kind: 'bool', label: 'Осмотр и решение MCC',
+    hint: 'Бригада начинает с осмотра, не дожидаясь детали. Инженер сообщает, что нашёл. Если деталь придёт нескоро, а MEL допускает отсрочку, система предлагает отложить дефект; решает начальник смены как дежурный инженер MCC.' },
+  { key: 'mccDecisionSec', group: 'MCC', kind: 'number', min: 20, max: 600, step: 10, unit: 'с', requires: 'mcc', label: 'Ждать решения MCC',
+    hint: 'В реальных секундах, не модельных: человеку нужно успеть прочитать. Нет решения — дефект устраняют. Сама система дефект не откладывает.' },
+  { key: 'mccInspectPct', group: 'MCC', kind: 'number', min: 5, max: 50, step: 5, unit: '%', requires: 'mcc', label: 'Осмотр — доля работ',
+    hint: 'Какая часть работ на борту уходит на осмотр и поиск неисправности.' },
+  { key: 'mccDeferPartMin', group: 'MCC', kind: 'number', min: 5, max: 240, step: 5, unit: 'мин', requires: 'mcc', label: 'Предлагать отсрочку, если деталь позже',
+    hint: 'Деталь будет у борта позже этого — система предлагает отложить дефект по MEL, если пункт MEL это допускает.' },
+
   // --- Экономика ------------------------------------------------------------------------
   { key: 'rateB1Rub', group: 'ECONOMY', kind: 'number', min: 300, max: 5000, step: 50, unit: '₽/ч', label: 'Ставка инженера B1',
     hint: 'С налогами и накладными. Допущение: авиакомпания подставляет свою тарифную сетку.' },
@@ -233,7 +252,11 @@ export const DEFAULT_REGULATION: Regulation = {
   rateB2Rub: 1100,
   rateARub: 800,
   nightSurchargePct: 20,
-  downtimeRubPerMin: 45 * 95
+  downtimeRubPerMin: 45 * 95,
+  mcc: true,
+  mccDecisionSec: 90,
+  mccInspectPct: 20,
+  mccDeferPartMin: 30
 };
 
 /** Пределы числовых параметров: { slaMinutes: { min, max }, … } */

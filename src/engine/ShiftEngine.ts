@@ -28,8 +28,10 @@
 
 import {
   Worker, OtoTask, WorkerStatus, TaskPriority, TaskCrewMember, CategoryCode, DispatchStat, WeatherMode, DayPart,
-  DefectRequest, CustomFaultType, AirportElement, AirportConnection, AirfieldMode, Stand, Facility, CrewNotification, PartPlan, PriorityActor, PriorityChange, CrewRequirement
+  DefectRequest, CustomFaultType, AirportElement, AirportConnection, AirfieldMode, Stand, Facility, CrewNotification, PartPlan, PriorityActor, PriorityChange, CrewRequirement,
+  DeferredDefect, MccFinding, MccReview, TaskClosure
 } from '../types/index';
+import { MCC_FINDING_SEC, MCC_DECISION_LABEL, defaultMelRef, mccDecisionError, melDueAtMs, partRemainingMin, proposeMccDecision, type MccDecisionInput } from '../services/mcc';
 import { SVO_STANDS, REAL_SVO_FACILITIES, SVO_RUNWAY_MID_Y, SVO_SCHEME } from '../constants/index';
 import {
   getSvoPatrolWaypoints,
@@ -161,6 +163,11 @@ export class ShiftEngine {
   private emergency: Emergency | null = null;
   private emergencyLog: Emergency[] = [];
   private emergencySeq = 0;
+  /** Открытые отложенные дефекты (решение MCC «отложить по MEL») */
+  private deferredDefects: DeferredDefect[] = [];
+  private deferredSeq = 0;
+  /** Инженер сообщил AOG при осмотре: приоритет поднимается после прохода по вызовам */
+  private pendingAogRaise: { taskId: string; workerId?: string; by: PriorityActor }[] = [];
   /** Соединения своей схемы, которые перекрыты закрытием, а не галочкой в конструкторе */
   private closureConnectionIds = new Set<string>();
   private dayPart: DayPart = 'DAY';
@@ -276,6 +283,7 @@ export class ShiftEngine {
       closures: this.closures,
       emergency: this.emergency,
       emergencyLog: this.emergencyLog,
+      deferredDefects: this.deferredDefects,
       dayPart: this.dayPart,
       shiftStartHour: this.shiftStartHour,
       airfieldMode: this.airfieldMode,
@@ -333,6 +341,8 @@ export class ShiftEngine {
       case 'SET_REGULATION': return this.setRegulation(cmd.regulation);
       case 'SET_PARTS_STOCK': return this.parts.setStock(cmd.items);
       case 'FINISH_WORK': return this.finishWork(cmd.taskId);
+      case 'MCC_FINDING': return this.mccFinding(cmd);
+      case 'MCC_DECISION': return this.mccDecision(cmd);
       case 'SET_FAULT_CATALOG': return this.setFaultCatalog(cmd.faultId, cmd.patch);
       case 'ADD_FAULT': return this.addCatalogFault(cmd.fault);
       case 'REMOVE_FAULT': return this.removeCatalogFault(cmd.faultId);
@@ -426,7 +436,12 @@ export class ShiftEngine {
 
   /** Работы закончены раньше расчётного времени: вызов закроется на ближайшем такте обычным путём */
   private finishWork(taskId: string) {
-    this.tasks = this.tasks.map(t => (t.id === taskId && t.status === 'WORKING' ? { ...t, elapsedWorkSec: t.targetWorkSec || 40 } : t));
+    // Работы закончены по сообщению извне: осмотр и решение MCC, если шли, считаются устранением на месте
+    this.tasks = this.tasks.map(t => (t.id === taskId && t.status === 'WORKING' ? {
+      ...t, elapsedWorkSec: t.targetWorkSec || 40,
+      ...(t.mcc && t.mcc.phase !== 'DECIDED' ? { mcc: { ...t.mcc, phase: 'DECIDED' as const, decision: 'RECTIFY' as const, decidedBy: 'engineer', decidedAtSimSec: this.simClockSec } } : {}),
+      ...(t.mcc && t.partPlan && !t.partPlan.delivered ? { partPlan: { ...t.partPlan, delivered: true } } : {})
+    } : t));
     this.touch();
   }
 
@@ -610,6 +625,8 @@ export class ShiftEngine {
     e.emergency = s.emergency ?? null;
     e.emergencyLog = s.emergencyLog ?? [];
     e.emergencySeq = e.emergencyLog.length + (e.emergency ? 1 : 0);
+    e.deferredDefects = s.deferredDefects ?? [];
+    e.deferredSeq = e.deferredDefects.reduce((m, d) => Math.max(m, Number(d.id.replace(/\D/g, '')) || 0), 0);
     const legacyNight = (s.weatherMode as string) === 'NIGHT';
     e.weatherMode = legacyNight ? 'CLEAR' : s.weatherMode;
     e.shiftStartHour = legacyNight ? shiftStartFor(23, s.simClockSec) : (s.shiftStartHour ?? DEFAULT_SHIFT_START_HOUR);
@@ -842,6 +859,10 @@ export class ShiftEngine {
         ...(e.allShelteredSimSec != null ? { allShelteredSimSec: e.allShelteredSimSec - shift } : {}),
         ...(e.clearedSimSec != null ? { clearedSimSec: e.clearedSimSec - shift } : {})
       }));
+    }
+    // Отложенные дефекты остаются на бортах: сдвигается только отметка по часам смены
+    if (shift > 0 && this.deferredDefects.length > 0) {
+      this.deferredDefects = this.deferredDefects.map(d => ({ ...d, openedAtSimSec: d.openedAtSimSec - shift }));
     }
     this.simClockSec = 0;
     this.shiftStartHour = this.baseShiftStartHour;
@@ -1950,9 +1971,15 @@ export class ShiftEngine {
     const simSpeed = this.simSpeed;
     const workerIdx = new Map(this.workers.map(w => [w.id, w]));
     const completedTaskIds: string[] = [];
+    const mccOn = this.regulation.mcc;
 
     const nextTasks = this.tasks.map(task => {
       if (task.status === 'COMPLETED') return task;
+      // Решение MCC закрыло вызов (отложен по MEL, дефект не подтвердился): закрывается сразу, где бы ни был
+      if (task.closure) {
+        completedTaskIds.push(task.id);
+        return { ...task, elapsedWorkSec: Math.max(task.elapsedWorkSec || 0, task.targetWorkSec || 40) };
+      }
       const currentTransitSec = task.elapsedTransitSec || 0;
       const currentWorkSec = task.elapsedWorkSec || 0;
       const isAllArrived = task.crew.length > 0 && task.crew.every(m => workerIdx.get(m.workerId)?.status === 'WORKING_ON_SITE');
@@ -1967,12 +1994,26 @@ export class ShiftEngine {
       // («Не могу») игнорировался бы
       const crewAwaitingAckAtArrival = task.crew.some(m =>
         !this.notifications.some(n => n.taskId === task.id && n.workerId === m.workerId && n.status === 'ACCEPTED'));
-      // …и пока у борта нет детали, если её везёт шаттл
-      if (task.status === 'DISPATCHED' && isAllArrived && !crewAwaitingAckAtArrival && this.parts.partReady(task)) status = 'WORKING';
+      // …и пока у борта нет детали, если её везёт шаттл. С решением MCC бригада начинает с осмотра,
+      // не дожидаясь детали: деталь нужна только для устранения
+      const partReady = this.parts.partReady(task);
+      if (task.status === 'DISPATCHED' && isAllArrived && !crewAwaitingAckAtArrival && (partReady || mccOn)) status = 'WORKING';
 
+      let mcc = task.mcc;
+      let closure: TaskClosure | undefined = task.closure;
       if (status === 'WORKING') {
-        elapsedWorkSec += (dtSec * simSpeed) / ((WEATHER_PROFILES[this.weatherMode]?.workFactor ?? 1) * DAY_PART_PROFILES[this.dayPart].workFactor);
-        if (elapsedWorkSec >= (task.targetWorkSec || 40.0)) completedTaskIds.push(task.id);
+        const rate = (dtSec * simSpeed) / ((WEATHER_PROFILES[this.weatherMode]?.workFactor ?? 1) * DAY_PART_PROFILES[this.dayPart].workFactor);
+        if (task.status !== 'WORKING' && mccOn && !mcc) mcc = this.startInspection(task);
+        if (!mcc) {
+          elapsedWorkSec += rate;
+          if (elapsedWorkSec >= (task.targetWorkSec || 40.0)) completedTaskIds.push(task.id);
+        } else {
+          const step = this.stepMcc(task, mcc, rate, dtSec, partReady, mccOn, workerIdx);
+          mcc = step.mcc;
+          elapsedWorkSec = step.elapsedWorkSec;
+          closure = step.closure ?? closure;
+          if (step.done) completedTaskIds.push(task.id);
+        }
       } else if (status === 'DISPATCHED') {
         const failsafeTransitSec = Math.max(60, Math.max(task.maxEtaMinutes || 10, task.partPlan?.readyEtaMin ?? 0) * 60 * 1.5);
         const crewAwaitingAck = task.crew.some(m => workerIdx.get(m.workerId)?.awaitingAck);
@@ -1993,9 +2034,15 @@ export class ShiftEngine {
             this.workers = this.workers.map(w => forced.get(w.id) || w);
             forced.forEach((w, id) => workerIdx.set(id, w));
           }
-          if (this.parts.partReady(task)) status = 'WORKING';
+          if (partReady || mccOn) {
+            status = 'WORKING';
+            if (mccOn && !mcc) mcc = this.startInspection(task);
+          }
         }
         elapsedTransitSec = currentTransitSec + dtSec * simSpeed;
+      } else if (status === 'QUEUED' && mcc && (mcc.phase === 'INSPECTING' || mcc.phase === 'FINDING')) {
+        // Вызов вернулся в очередь до конца осмотра: новая бригада осматривает заново
+        mcc = undefined;
       }
 
       // Отметки для журнала ТО; вызов, вернувшийся в очередь, их теряет
@@ -2011,11 +2058,16 @@ export class ShiftEngine {
       const paidSec = (task.paidSec ?? 0) + (paying ? dtSec * simSpeed : 0);
       const nightPaidSec = (task.nightPaidSec ?? 0) + (paying && this.dayPart === 'NIGHT' ? dtSec * simSpeed : 0);
 
-      return { ...task, arrivedCount: isAllArrived ? task.crew.length : arrivedCount, elapsedWorkSec, elapsedTransitSec, elapsedQueueSec, status, arrivedAtSimSec, workStartedAtSimSec, paidSec, nightPaidSec };
+      return {
+        ...task, arrivedCount: isAllArrived ? task.crew.length : arrivedCount, elapsedWorkSec, elapsedTransitSec, elapsedQueueSec, status, arrivedAtSimSec, workStartedAtSimSec, paidSec, nightPaidSec,
+        ...(mcc ? { mcc } : task.mcc ? { mcc: undefined } : {}),
+        ...(closure ? { closure } : {})
+      };
     });
 
     if (completedTaskIds.length === 0) {
       this.tasks = nextTasks;
+      this.flushAogRaises();
       return;
     }
 
@@ -2027,13 +2079,24 @@ export class ShiftEngine {
 
     // Все сотрудники, освобождённые завершёнными задачами
     const freedWorkers: Worker[] = [];
+    const releasedWithoutPart: string[] = [];
     completedTaskIds.forEach(cId => {
-      this.parts.completeTask(cId);
+      const closed = nextTasks.find(t => t.id === cId);
+      // Отложен по MEL или дефект не подтвердился: деталь не ставили — резерв обратно на склад
+      if (closed?.closure) releasedWithoutPart.push(cId);
+      else this.parts.completeTask(cId);
       const doneTask = this.tasks.find(t => t.id === cId);
       if (!doneTask) return;
       this.standCooldowns.set(doneTask.standId, completedAtSim);
       const durMin = doneTask.startedAtSimSec != null ? ((completedAtSim - doneTask.startedAtSimSec) / 60).toFixed(1) : null;
-      this.toast(`ТО завершено на стоянке ${doneTask.standLabel} (${formatSimClock(completedAtSim, this.shiftStartHour)}). ${durMin ? `Цикл задачи: ${durMin} мин. ` : ''}Инженеры освобождены.`);
+      if (closed?.closure === 'DEFERRED') {
+        const dd = this.deferredDefects.find(d => d.taskId === cId);
+        this.toast(`Стоянка ${doneTask.standLabel}: дефект отложен по MEL${dd ? ` кат. ${dd.mel} до ${new Date(dd.dueAtMs).toLocaleDateString('ru-RU')}` : ''}. Инженеры освобождены.`);
+      } else if (closed?.closure === 'NO_FAULT') {
+        this.toast(`Стоянка ${doneTask.standLabel}: дефект при осмотре не подтвердился, ВС допущено. Инженеры освобождены.`);
+      } else {
+        this.toast(`ТО завершено на стоянке ${doneTask.standLabel} (${formatSimClock(completedAtSim, this.shiftStartHour)}). ${durMin ? `Цикл задачи: ${durMin} мин. ` : ''}Инженеры освобождены.`);
+      }
       this.roi = {
         completedCount: this.roi.completedCount + 1,
         systemEtaSumMinutes: this.roi.systemEtaSumMinutes + (doneTask.maxEtaMinutes || 0),
@@ -2072,6 +2135,8 @@ export class ShiftEngine {
     // Сначала в историю, потом из работы: закрытые вызовы, вышедшие за предел, остаются в истории
     this.syncHistoricalTasks(completedTasks);
     this.tasks = trimCompleted(completedTasks);
+    releasedWithoutPart.forEach(id => this.parts.releaseTask(id));
+    this.flushAogRaises();
     this.drainQueue();
   }
 
@@ -2303,7 +2368,7 @@ export class ShiftEngine {
       basePriority: raised ? t.priority : undefined,
       priorityLog: [...(t.priorityLog ?? []), change]
     } : t);
-    const raisedBy = by === 'ENGINEER' ? (worker?.name ?? 'инженер') : 'диспетчер';
+    const raisedBy = by === 'ENGINEER' ? (worker?.name ?? 'инженер') : by === 'MCC' ? 'MCC' : 'диспетчер';
     this.notifications = this.notifications.map(n => {
       if (n.taskId !== taskId || (n.status !== 'SENT' && n.status !== 'ACCEPTED')) return n;
       if (!raised) return { ...n, priority, aogRaisedAtSimSec: undefined, aogRaisedBy: undefined };
@@ -2313,13 +2378,152 @@ export class ShiftEngine {
     });
 
     const stand = task.standLabel.replace(/^Стоянка\s*/i, '');
-    const who = by === 'ENGINEER' ? `инженер${worker ? ` ${worker.name}` : ''}` : 'диспетчер';
+    const who = by === 'ENGINEER' ? `инженер${worker ? ` ${worker.name}` : ''}` : by === 'MCC' ? 'решение MCC' : 'диспетчер';
     this.emit({ type: 'alert', kind: 'PRIORITY_CHANGED', simSec: now, taskId, standLabel: task.standLabel, from, to: priority, by, workerName: change.workerName });
     this.toast(raised
       ? `AOG на стоянке ${stand}: объявил ${who}. Очередь и назначения пересчитаны.`
       : `AOG на стоянке ${stand} снят (${who}): приоритет ${priority === 'URGENT' ? 'срочный' : 'плановый'}.`, 6000);
     this.touch();
     this.drainQueue();
+  }
+
+  // ===========================================================================
+  // Осмотр и решение MCC (services/mcc.ts)
+  // ===========================================================================
+
+  /** Бригада у борта начинает с осмотра: первая часть работ по регламенту */
+  private startInspection(task: OtoTask): MccReview {
+    const target = task.targetWorkSec || 40;
+    const inspectSec = Math.max(1, Math.min(target, Math.round((target * this.regulation.mccInspectPct) / 100)));
+    return { phase: 'INSPECTING', inspectSec, waitSec: 0 };
+  }
+
+  /** В бригаде есть инженер с телефоном: что нашёл, сообщает он сам */
+  private hasPhoneCrew(task: OtoTask, workerIdx: Map<string, Worker>): boolean {
+    return task.crew.some(m => this.manualAck.has(m.workerId) || !!workerIdx.get(m.workerId)?.externalAck);
+  }
+
+  /**
+   * Один шаг работ под решением MCC: осмотр, ожидание находки и решения, устранение.
+   * Ожидание людей считается в реальных секундах (dtSec), работы — по часам модели (rate).
+   */
+  private stepMcc(task: OtoTask, m0: MccReview, rate: number, dtSec: number, partReady: boolean, mccOn: boolean, workerIdx: Map<string, Worker>):
+    { mcc: MccReview; elapsedWorkSec: number; closure?: TaskClosure; done: boolean } {
+    const target = task.targetWorkSec || 40;
+    let m = m0;
+    let w = task.elapsedWorkSec || 0;
+    let closure: TaskClosure | undefined;
+    let progressed = false;
+    // MCC выключили в регламенте посреди работ: дефект устраняют, как без MCC
+    if (!mccOn && m.phase !== 'DECIDED') m = { ...m, phase: 'DECIDED', decision: 'RECTIFY', decidedBy: 'regulation', decidedAtSimSec: this.simClockSec };
+
+    if (m.phase === 'INSPECTING') {
+      w = Math.max(w, Math.min(w + rate, m.inspectSec));
+      progressed = true;
+      if (w >= m.inspectSec) {
+        if (this.hasPhoneCrew(task, workerIdx)) {
+          m = { ...m, phase: 'FINDING', waitSec: 0 };
+        } else {
+          ({ mcc: m, closure } = this.applyFinding(task, m, task.scriptedFinding ?? 'CONFIRMED', 'auto'));
+        }
+      }
+    } else if (m.phase === 'FINDING') {
+      m = { ...m, waitSec: m.waitSec + dtSec };
+      if (m.waitSec >= MCC_FINDING_SEC) ({ mcc: m, closure } = this.applyFinding(task, m, 'CONFIRMED', 'timeout'));
+    } else if (m.phase === 'PENDING') {
+      m = { ...m, waitSec: m.waitSec + dtSec };
+      if (m.waitSec >= this.regulation.mccDecisionSec) {
+        m = { ...m, phase: 'DECIDED', decision: 'RECTIFY', decidedBy: 'timeout', decidedAtSimSec: this.simClockSec };
+        this.toast(`Нет решения MCC по стоянке ${task.standLabel.replace(/^Стоянка\s*/i, '')}: дефект устраняют.`, 5000);
+      }
+    }
+
+    if (closure) return { mcc: m, elapsedWorkSec: Math.max(w, target), closure, done: true };
+    if (m.phase === 'DECIDED' && !progressed && partReady) w += rate;
+    return { mcc: m, elapsedWorkSec: w, done: m.phase === 'DECIDED' && partReady && w >= target };
+  }
+
+  /**
+   * Инженер сообщил, что нашёл. Устранить на месте, AOG и «не подтвердился» — решает сам;
+   * отложить по MEL предлагает система, решает MCC (начальник смены), а без решения — устраняют.
+   */
+  private applyFinding(task: OtoTask, m: MccReview, finding: MccFinding, by: string, note?: string): { mcc: MccReview; closure?: TaskClosure } {
+    const now = this.simClockSec;
+    const partMin = partRemainingMin(task, now, this.parts.partReady(task));
+    const proposal = proposeMccDecision(task, finding, partMin, this.regulation.mccDeferPartMin);
+    const base: MccReview = { ...m, finding, findingBy: by, findingAtSimSec: now, ...(note ? { findingNote: note } : {}), proposal, waitSec: 0 };
+    const stand = task.standLabel.replace(/^Стоянка\s*/i, '');
+    if (proposal.decision === 'DEFER') {
+      this.toast(`Нужно решение MCC — стоянка ${stand}: ${proposal.reason}.`, 7000);
+      return { mcc: { ...base, phase: 'PENDING' } };
+    }
+    const decided: MccReview = { ...base, phase: 'DECIDED', decision: proposal.decision, decidedBy: 'engineer', decidedAtSimSec: now };
+    if (proposal.decision === 'AOG') {
+      const engineer = by !== 'auto' && by !== 'timeout' && by !== 'desk' ? by : task.crew[0]?.workerId;
+      this.pendingAogRaise.push({ taskId: task.id, workerId: engineer, by: 'ENGINEER' });
+    }
+    return proposal.decision === 'NO_FAULT' ? { mcc: decided, closure: 'NO_FAULT' } : { mcc: decided };
+  }
+
+  /** AOG, объявленный при осмотре или решением MCC: тем же путём, что и кнопкой */
+  private flushAogRaises() {
+    if (this.pendingAogRaise.length === 0) return;
+    const list = this.pendingAogRaise;
+    this.pendingAogRaise = [];
+    for (const r of list) this.setTaskPriority(r.taskId, 'AOG', r.by, r.workerId);
+  }
+
+  /** Находка инженера с телефона (или из внешней системы): можно и до конца осмотра */
+  private mccFinding(cmd: { taskId: string; finding: MccFinding; workerId?: string; note?: string }) {
+    const task = this.tasks.find(t => t.id === cmd.taskId);
+    const m = task?.mcc;
+    if (!task || task.status !== 'WORKING' || !m || (m.phase !== 'INSPECTING' && m.phase !== 'FINDING')) return;
+    if (cmd.workerId && !task.crew.some(c => c.workerId === cmd.workerId)) return;
+    const note = cmd.note?.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 200) || undefined;
+    const elapsedWorkSec = Math.max(task.elapsedWorkSec || 0, m.inspectSec);
+    const r = this.applyFinding({ ...task, elapsedWorkSec }, m, cmd.finding, cmd.workerId ?? 'desk', note);
+    this.tasks = this.tasks.map(t => (t.id === task.id ? { ...t, elapsedWorkSec, mcc: r.mcc, ...(r.closure ? { closure: r.closure } : {}) } : t));
+    this.syncHistoricalTasks(this.tasks.filter(t => t.id === task.id));
+    this.flushAogRaises();
+    this.touch();
+  }
+
+  /** Решение MCC: устранить, отложить по MEL (запись об отложенном дефекте), AOG, не подтвердился */
+  private mccDecision(cmd: { taskId: string; by?: string } & MccDecisionInput) {
+    const task = this.tasks.find(t => t.id === cmd.taskId);
+    if (mccDecisionError(task, cmd) || !task?.mcc) return;
+    const now = this.simClockSec;
+    const by = cmd.by?.trim() || 'MCC';
+    const comment = cmd.comment?.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 200) || undefined;
+    let mcc: MccReview = { ...task.mcc, phase: 'DECIDED', decision: cmd.decision, decidedBy: by, decidedAtSimSec: now, waitSec: 0, ...(comment ? { comment } : {}) };
+    let closure: TaskClosure | undefined;
+    if (cmd.decision === 'DEFER' && task.mel) {
+      const dueAtMs = melDueAtMs(task.mel, this.now(), cmd.dueDays) ?? this.now();
+      const melRef = cmd.melRef?.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 40) || defaultMelRef(task);
+      const procedures = { m: cmd.procedures?.m === true, o: cmd.procedures?.o === true };
+      const placard = cmd.placard === true;
+      const partName = task.partPlan?.partName ?? task.part?.name;
+      mcc = { ...mcc, melRef, procedures, placard, dueAtMs, ...(partName ? { partName } : {}) };
+      this.deferredSeq += 1;
+      const record: DeferredDefect = {
+        id: `DD-${String(this.deferredSeq).padStart(4, '0')}`, taskId: task.id, aircraftType: task.aircraftType, standLabel: task.standLabel,
+        defectLabel: task.defectLabel || task.categoryLabel, mel: task.mel, melRef, procedures, placard, openedAtSimSec: now, openedAtMs: this.now(), dueAtMs, decidedBy: by,
+        ...(task.tailNumber ? { tailNumber: task.tailNumber } : {}), ...(task.faultId ? { faultId: task.faultId } : {}), ...(task.ata ? { ata: task.ata } : {}),
+        ...(partName ? { partName } : {}), ...(comment ? { comment } : {})
+      };
+      this.deferredDefects = [...this.deferredDefects, record].slice(-200);
+      closure = 'DEFERRED';
+    } else if (cmd.decision === 'NO_FAULT') {
+      closure = 'NO_FAULT';
+    } else if (cmd.decision === 'AOG') {
+      this.pendingAogRaise.push({ taskId: task.id, by: 'MCC' });
+    } else {
+      this.toast(`Решение MCC по стоянке ${task.standLabel.replace(/^Стоянка\s*/i, '')}: ${MCC_DECISION_LABEL[cmd.decision].toLowerCase()}.`, 5000);
+    }
+    this.tasks = this.tasks.map(t => (t.id === task.id ? { ...t, mcc, ...(closure ? { closure } : {}) } : t));
+    this.syncHistoricalTasks(this.tasks.filter(t => t.id === task.id));
+    this.flushAogRaises();
+    this.touch();
   }
 
   private manuallyAssignTask(taskId: string, workerId: string, quiet = false, reason?: string) {
@@ -2605,6 +2809,9 @@ export class ShiftEngine {
     this.emergency = null;
     this.workers = this.spawnShift();
     this.archiveCurrentTasks();
+    // Вызовы смены очищены — и отложенные по ним дефекты: показ начинается с чистых бортов
+    this.deferredDefects = [];
+    this.pendingAogRaise = [];
     this.stats = [];
     this.roi = { ...ZERO_ROI };
     this.restartClock();
