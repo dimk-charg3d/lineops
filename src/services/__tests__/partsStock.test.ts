@@ -61,12 +61,15 @@ describe('норматив 15 минут важнее захода на скла
     expect(t.crew.every(m => !/через склад/.test(m.vehicleLabel ?? ''))).toBe(true);
     expect(t.partPlan!.explanation).toMatch(/идёт напрямую/);
 
-    // Бригада не начинает работы без детали; шаттл освобождается и забирает заявку
+    // Без детали бригада только осматривает борт; шаттл освобождается и забирает заявку,
+    // даже если осмотр уже идёт
     let plan = t.partPlan!;
     for (let k = 0; k < 1200 && plan.mode === 'QUEUED'; k++) {
       run(0.5);
-      expect(task(e, 'L').status).not.toBe('WORKING');
-      plan = task(e, 'L').partPlan!;
+      const cur = task(e, 'L');
+      expect(cur.status).not.toBe('COMPLETED');
+      if (cur.status === 'WORKING') expect(cur.elapsedWorkSec).toBeLessThanOrEqual(cur.mcc!.inspectSec);
+      plan = cur.partPlan!;
     }
     expect(plan.mode).toBe('COURIER');
     expect(e.getState().couriers.some(c => c.taskId === 'L')).toBe(true);

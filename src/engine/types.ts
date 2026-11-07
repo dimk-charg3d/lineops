@@ -1,8 +1,10 @@
 /** Типы ядра смены: команды, события, состояние для интерфейса, снимок для сохранения, параметры */
 import {
   Closure, ClosureFor, Emergency, EmergencyKind, EmergencyZone, Worker, OtoTask, TaskPriority, DispatchStat, WeatherMode, DayPart,
-  DefectRequest, CustomFaultType, AirportElement, AirportConnection, AirfieldMode, CategoryCode, CrewNotification, PartPlan, PriorityActor, Stand, CrewRequirement, VehicleKind
+  DefectRequest, CustomFaultType, AirportElement, AirportConnection, AirfieldMode, CategoryCode, CrewNotification, PartPlan, PriorityActor, Stand, CrewRequirement, VehicleKind,
+  DeferredDefect, MccFinding
 } from '../types/index';
+import type { MccDecisionInput } from '../services/mcc';
 import type { FaultCatalogEntry, FaultCatalogState, FaultPatch } from '../constants/faultCatalog';
 import type { getWeatherSpeeds } from '../services/dijkstra';
 import type { VehicleParking } from '../services/vehiclePool';
@@ -80,6 +82,10 @@ export type EngineCommand =
   | { type: 'CLEAR_EMERGENCY' }
   /** С телефона: тревогу получил; sheltered — уже в укрытии. workerId на сервере ставится по входу */
   | { type: 'EMERGENCY_ACK'; workerId: string; sheltered?: boolean }
+  /** Инженер после осмотра: что нашёл. workerId на сервере ставится по входу; без него — от диспетчерской или API */
+  | { type: 'MCC_FINDING'; taskId: string; finding: MccFinding; workerId?: string; note?: string }
+  /** Решение MCC по дефекту: устранить, отложить по MEL, AOG, не подтвердился. by — кто решил (логин) */
+  | ({ type: 'MCC_DECISION'; taskId: string; by?: string } & MccDecisionInput)
   | { type: 'SET_SPEED'; speed: number }
   | { type: 'SET_PAUSED'; paused: boolean }
   | { type: 'SET_MANUAL_ACK'; workerIds: string[] }
@@ -107,6 +113,8 @@ export interface EngineState {
   emergency: Emergency | null;
   /** Завершённые ЧС смены: хронология для отчёта */
   emergencyLog: Emergency[];
+  /** Открытые отложенные дефекты (по MEL): кто, что, до какого срока */
+  deferredDefects: DeferredDefect[];
   /** День или ночь по часам смены: наступает сам в 22:00 и 06:00 */
   dayPart: DayPart;
   /** Час суток, с которого стартовала смена (часы симуляции = 0) */

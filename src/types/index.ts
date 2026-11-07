@@ -82,8 +82,8 @@ export type DayPart = 'DAY' | 'NIGHT';
  */
 export type TaskPriority = 'AOG' | 'URGENT' | 'ROUTINE';
 
-/** Кто менял приоритет вызова: диспетчерская или инженер, назначенный на вызов */
-export type PriorityActor = 'DISPATCHER' | 'ENGINEER';
+/** Кто менял приоритет вызова: диспетчерская, инженер, назначенный на вызов, или решение MCC */
+export type PriorityActor = 'DISPATCHER' | 'ENGINEER' | 'MCC';
 
 /** Строка журнала приоритета: кто, когда и с какого на какой перевёл вызов */
 export interface PriorityChange {
@@ -287,6 +287,75 @@ export type VehicleKind =
  * A — срок указан в самом пункте MEL, B — 3 суток, C — 10 суток, D — 120 суток.
  */
 export type MelCategory = 'A' | 'B' | 'C' | 'D';
+
+/**
+ * Решение по дефекту после осмотра (центр управления ТО, MCC). Инженер у борта сообщает,
+ * что нашёл; устранить на месте он решает сам. Отложить по MEL — только дежурный
+ * инженер MCC (DCE): у нас это начальник смены. Без его решения дефект устраняют.
+ */
+/** Что нашёл инженер при осмотре: дефект подтверждён, борт не выпустить (AOG), дефект не подтвердился */
+export type MccFinding = 'CONFIRMED' | 'AOG' | 'NOT_CONFIRMED';
+/** Устранить, отложить по MEL, AOG, в допусках (дефект не подтвердился) */
+export type MccDecision = 'RECTIFY' | 'DEFER' | 'AOG' | 'NO_FAULT';
+/**
+ * INSPECTING — осмотр (первая часть работ, деталь ещё может быть в пути);
+ * FINDING — осмотр закончен, ждём, что скажет инженер с телефоном;
+ * PENDING — предложено отложить по MEL, ждём решения MCC;
+ * DECIDED — решение принято
+ */
+export type MccPhase = 'INSPECTING' | 'FINDING' | 'PENDING' | 'DECIDED';
+
+export interface MccReview {
+  phase: MccPhase;
+  /** До какой отметки работ идёт осмотр, сим-секунды работ */
+  inspectSec: number;
+  /** Сколько реальных секунд ждём ответа (инженера или MCC): на паузе модели не идёт */
+  waitSec: number;
+  finding?: MccFinding;
+  /** Кто сообщил: id инженера; 'auto' — инженер без телефона в модели; 'timeout' — нет ответа */
+  findingBy?: string;
+  findingNote?: string;
+  findingAtSimSec?: number;
+  /** Что предлагает система и почему */
+  proposal?: { decision: MccDecision; reason: string };
+  decision?: MccDecision;
+  /** Логин начальника смены, 'engineer' — устраняет на месте, 'timeout' — нет решения MCC, 'regulation' — MCC выключен в регламенте */
+  decidedBy?: string;
+  decidedAtSimSec?: number;
+  comment?: string;
+  /** Отсрочка: пункт MEL, процедуры (M)/(O) выполнены, плакард INOP, срок */
+  melRef?: string;
+  procedures?: { m: boolean; o: boolean };
+  placard?: boolean;
+  dueAtMs?: number;
+  /** Какую деталь не стали ждать: для записи об отсрочке */
+  partName?: string;
+}
+
+/** Чем закрыт вызов, если не обычным устранением */
+export type TaskClosure = 'DEFERRED' | 'NO_FAULT';
+
+/** Отложенный дефект: открыт на борту до устранения в срок по категории MEL */
+export interface DeferredDefect {
+  id: string;
+  taskId: string;
+  tailNumber?: string;
+  aircraftType: string;
+  standLabel: string;
+  faultId?: string;
+  ata?: string;
+  defectLabel: string;
+  mel: MelCategory;
+  melRef: string;
+  procedures: { m: boolean; o: boolean };
+  placard: boolean;
+  partName?: string;
+  comment?: string;
+  openedAtSimSec: number;
+  openedAtMs: number;
+  dueAtMs: number;
+  decidedBy: string;
+}
 
 /**
  * Модель сотрудника инженерно-технического персонала (ИТП) ОТО
@@ -696,6 +765,12 @@ export interface OtoTask {
   ata?: string;
   /** Категория MEL, если дефект можно отложить; не задано — отложить нельзя */
   mel?: MelCategory;
+  /** Осмотр и решение по дефекту (MCC): есть, если в регламенте включено решение MCC */
+  mcc?: MccReview;
+  /** Закрыт без устранения: отложен по MEL или дефект не подтвердился */
+  closure?: TaskClosure;
+  /** Сценарий задаёт, что найдёт при осмотре инженер без телефона (по умолчанию дефект подтверждается) */
+  scriptedFinding?: MccFinding;
   /** Режим экстренной сирены AOG */
   isEmergency?: boolean;
   /** Время суток в момент создания вызова (метка для журнала) */

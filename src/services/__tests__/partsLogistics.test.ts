@@ -67,7 +67,7 @@ describe('логистика детали в ядре смены', () => {
     }
   });
 
-  it('работы не начинаются, пока шаттл не довёз деталь; потом шаттл возвращается на склад', () => {
+  it('устранение не начинается, пока шаттл не довёз деталь (до того — только осмотр); потом шаттл возвращается на склад', () => {
     const { e, run } = engineAt();
     // Ищем стоянку, где ядро выбирает шаттл
     let task: OtoTask | undefined;
@@ -83,11 +83,11 @@ describe('логистика детали в ядре смены', () => {
     for (let i = 0; i < 400; i++) {
       run(0.5);
       const t = e.getState().tasks.find(x => x.id === id)!;
-      if (t.status === 'WORKING' || t.status === 'COMPLETED') {
-        expect(t.partPlan!.delivered).toBe(true);
-        break;
-      }
-      if (!t.partPlan!.delivered) sawWaiting = true;
+      if (t.partPlan!.delivered) break;
+      // Пока деталь едет, бригада только осматривает борт (решение MCC): работы до конца не идут
+      sawWaiting = true;
+      expect(t.status).not.toBe('COMPLETED');
+      if (t.status === 'WORKING') expect(t.elapsedWorkSec).toBeLessThanOrEqual(t.mcc!.inspectSec);
     }
     expect(sawWaiting).toBe(true);
     expect(e.getState().tasks.find(x => x.id === id)!.partPlan!.delivered).toBe(true);
