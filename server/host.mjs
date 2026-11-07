@@ -101,10 +101,14 @@ const historySigOf = state => {
 const DESK_COMMANDS = new Set([
   'CREATE_CALL', 'CANCEL_CALL', 'PROMOTE_AOG', 'SET_PRIORITY', 'RESPOND', 'WITHDRAW', 'UPDATE_WORKER', 'MOVE_WORKER', 'ADD_WORKER', 'REMOVE_WORKER',
   'RUN_SCENARIO', 'SET_WEATHER', 'SET_SPEED', 'SET_PAUSED', 'SET_MANUAL_ACK', 'SET_AIRFIELD', 'CONFIGURE_SHIFT', 'SET_REGULATION',
-  'ADD_CLOSURE', 'CLEAR_CLOSURE', 'DECLARE_EMERGENCY', 'CLEAR_EMERGENCY', 'PLACE_PHANTOM', 'REMOVE_PHANTOM', 'REJECT_REQUEST', 'ADD_FAULT_TYPE', 'SET_PARTS_STOCK', 'FINISH_WORK'
+  'ADD_CLOSURE', 'CLEAR_CLOSURE', 'DECLARE_EMERGENCY', 'CLEAR_EMERGENCY', 'PLACE_PHANTOM', 'REMOVE_PHANTOM', 'REJECT_REQUEST', 'ADD_FAULT_TYPE', 'SET_PARTS_STOCK', 'FINISH_WORK',
+  // Находку за инженера без телефона отмечает диспетчерская (он сообщил по рации)
+  'MCC_FINDING'
 ]);
 /** Переопределение решения системы — только начальник смены (как core/roles) */
-const LEAD_ONLY = new Set(['MANUAL_ASSIGN', 'UNASSIGN', 'CASCADE_DECISION', 'SET_FAULT_CATALOG', 'ADD_FAULT', 'REMOVE_FAULT', 'RESET_FAULT_CATALOG', 'SET_TASK_REQUIRED_CREW', 'SET_VEHICLE_PARK']);
+const LEAD_ONLY = new Set(['MANUAL_ASSIGN', 'UNASSIGN', 'CASCADE_DECISION', 'SET_FAULT_CATALOG', 'ADD_FAULT', 'REMOVE_FAULT', 'RESET_FAULT_CATALOG', 'SET_TASK_REQUIRED_CREW', 'SET_VEHICLE_PARK',
+  // Решение MCC по дефекту: начальник смены как дежурный инженер MCC
+  'MCC_DECISION']);
 /** Служебные команды, которые не засоряют журнал */
 const NOT_JOURNALED = new Set(['SET_MANUAL_ACK']);
 /** Сколько последних номеров действий из очередей телефонов помнит смена */
@@ -157,11 +161,29 @@ export const COMMAND_ERROR_TEXT = {
   bad_regulation: 'Параметры регламента: имя параметра и число, да/нет или вариант из списка',
   bad_fault: 'Каталог: неверный id, глава ATA, категория, состав бригады, спецтехника или норматив работ',
   bad_task_crew: 'Состав бригады вызова: категории B1, B2, A и целое число от 1 до 20',
+  not_inspecting: 'Осмотр по этому вызову не идёт: сообщить находку можно после прибытия к борту',
+  mcc_not_ready: 'Решать рано: осмотр ещё не закончен',
+  mcc_decided: 'По этому дефекту уже есть решение',
+  not_deferrable: 'Отложить нельзя: пункт MEL не допускает отсрочку или борт AOG',
+  mel_due_required: 'Категория MEL A: укажите срок устранения, 1–365 суток',
+  bad_mcc: 'Решение MCC: устранить, отложить по MEL, AOG или «не подтвердился»; пункт MEL до 40 знаков, комментарий до 200',
   engine_error: 'Сервер не смог выполнить команду',
   rate_limited: 'Слишком много действий подряд, повторите через секунду'
 };
 
 const PRIORITIES = new Set(['AOG', 'URGENT', 'ROUTINE']);
+const MCC_FINDINGS = new Set(['CONFIRMED', 'AOG', 'NOT_CONFIRMED']);
+const MCC_DECISIONS = new Set(['RECTIFY', 'DEFER', 'AOG', 'NO_FAULT']);
+
+/** Осмотр и решение MCC глазами инженера — те же поля, что engineerMccOf в src/services/engineerBridge.ts */
+const engineerMcc = t => ({
+  phase: t.mcc.phase,
+  ...(t.mcc.finding ? { finding: t.mcc.finding } : {}),
+  ...(t.mcc.phase === 'PENDING' && t.mcc.proposal ? { proposal: t.mcc.proposal.decision } : {}),
+  ...(t.mcc.decision ? { decision: t.mcc.decision } : {}),
+  ...(t.mel ? { mel: t.mel } : {}),
+  ...(t.mcc.phase === 'DECIDED' && t.partPlan && !t.partPlan.delivered ? { waitingPart: true } : {})
+});
 
 const EMERGENCY_ZONE_TEXT = { ALL: 'весь аэродром', NORTH: 'северный комплекс', SOUTH: 'южный комплекс' };
 
@@ -669,6 +691,20 @@ export class ShiftHost {
     if (cmd.type === 'SET_PRIORITY') {
       cmd = { type: 'SET_PRIORITY', taskId: cmd.taskId, priority: cmd.priority, by: isDesk(client.role) ? 'DISPATCHER' : 'ENGINEER', ...(client.workerId ? { workerId: client.workerId } : {}) };
     }
+    // Кто сообщил находку и кто решил, ставит сервер по входу; тексты — без управляющих символов
+    if (cmd.type === 'MCC_FINDING') {
+      const note = cleanText(cmd.note, 200);
+      cmd = { type: 'MCC_FINDING', taskId: cmd.taskId, finding: cmd.finding, ...(client.role === ROLES.ENGINEER ? { workerId: client.workerId } : {}), ...(note ? { note } : {}) };
+    }
+    if (cmd.type === 'MCC_DECISION') {
+      const melRef = cleanText(cmd.melRef, 40);
+      const comment = cleanText(cmd.comment, 200);
+      cmd = {
+        type: 'MCC_DECISION', taskId: cmd.taskId, decision: cmd.decision, by: client.login,
+        ...(melRef ? { melRef } : {}), ...(comment ? { comment } : {}), ...(Number.isInteger(cmd.dueDays) ? { dueDays: cmd.dueDays } : {}),
+        ...(cmd.decision === 'DEFER' ? { procedures: { m: cmd.procedures?.m === true, o: cmd.procedures?.o === true }, placard: cmd.placard === true } : {})
+      };
+    }
 
     const state = this.engine.getState();
     try {
@@ -686,6 +722,7 @@ export class ShiftHost {
     this.metrics.inc('lineops_commands_total', 'Команды смены: принятые и отклонённые', { result: 'ok', code: '' });
     this.metrics.inc('lineops_commands_by_type_total', 'Принятые команды по типам', { type: cmd.type });
     if (cmd.type === 'DECLARE_EMERGENCY') this.metrics.inc('lineops_emergencies_total', 'Объявленные ЧС', { kind: cmd.kind });
+    if (cmd.type === 'MCC_DECISION') this.metrics.inc('lineops_mcc_decisions_total', 'Решения MCC по дефектам', { decision: cmd.decision, by: 'lead' });
     this.log.debug('command', { actor: client.login, role: client.role, type: cmd.type, cmdId: id });
     reply(true);
     // Команда видна всем сразу, не дожидаясь очередного тика
@@ -702,6 +739,14 @@ export class ShiftHost {
     if (client.role === REPORTER) return cmd.type === 'SUBMIT_REQUEST' ? null : 'forbidden';
     if (client.role === ROLES.ENGINEER) {
       if (cmd.type === 'SET_PRIORITY') return this.#checkEngineerPriority(client, cmd, state);
+      // Что нашёл при осмотре — только по своему принятому вызову
+      if (cmd.type === 'MCC_FINDING') {
+        const bad = this.#checkFindingShape(cmd);
+        if (bad) return bad;
+        const accepted = state.notifications.some(n => n.taskId === cmd.taskId && n.workerId === client.workerId && n.status === 'ACCEPTED');
+        if (!accepted) return 'not_yours';
+        return this.engine.checkMccFinding(cmd.taskId, client.workerId);
+      }
       // Тревогу получил, в укрытии: только про себя (workerId ставит сервер)
       if (cmd.type === 'EMERGENCY_ACK') {
         if (cmd.sheltered !== undefined && typeof cmd.sheltered !== 'boolean') return 'bad_command';
@@ -743,9 +788,26 @@ export class ShiftHost {
     return cmd.priority === (task.basePriority ?? 'URGENT') ? null : 'bad_priority';
   }
 
+  #checkFindingShape(cmd) {
+    if (typeof cmd.taskId !== 'string' || !MCC_FINDINGS.has(cmd.finding)) return 'bad_command';
+    if (cmd.note !== undefined && (typeof cmd.note !== 'string' || cmd.note.length > 500)) return 'bad_command';
+    return null;
+  }
+
   /** Проверка содержимого: ядро не должно получать задачу на несуществующую стоянку */
   #validate(cmd, state) {
     switch (cmd.type) {
+      case 'MCC_FINDING':
+        return this.#checkFindingShape(cmd) ?? this.engine.checkMccFinding(cmd.taskId);
+      case 'MCC_DECISION': {
+        if (typeof cmd.taskId !== 'string' || !MCC_DECISIONS.has(cmd.decision)) return 'bad_mcc';
+        if (cmd.melRef !== undefined && (typeof cmd.melRef !== 'string' || cmd.melRef.length > 40)) return 'bad_mcc';
+        if (cmd.comment !== undefined && (typeof cmd.comment !== 'string' || cmd.comment.length > 200)) return 'bad_mcc';
+        if (cmd.dueDays !== undefined && !Number.isInteger(cmd.dueDays)) return 'bad_mcc';
+        if (cmd.procedures !== undefined && (typeof cmd.procedures !== 'object' || cmd.procedures === null)) return 'bad_mcc';
+        if (cmd.placard !== undefined && typeof cmd.placard !== 'boolean') return 'bad_mcc';
+        return this.engine.checkMccDecision(cmd.taskId, cmd);
+      }
       case 'CREATE_CALL': {
         const t = cmd.task;
         if (!t || typeof t.id !== 'string' || typeof t.standId !== 'string') return 'bad_task';
@@ -1016,7 +1078,7 @@ export class ShiftHost {
       ...engineerEmergency(state.emergency, me),
       tasks: state.tasks
         .filter(t => t.status !== 'COMPLETED' && t.crew.some(m => m.workerId === workerId))
-        .map(t => ({ id: t.id, status: t.status, priority: t.priority, basePriority: t.basePriority, aogBy: t.priority === 'AOG' ? t.priorityLog?.at(-1)?.by : undefined, standLabel: t.standLabel, crew: t.crew.map(m => ({ workerId: m.workerId })), createdAtSimSec: t.createdAtSimSec, part: t.part, partPlan: t.partPlan }))
+        .map(t => ({ id: t.id, status: t.status, priority: t.priority, basePriority: t.basePriority, aogBy: t.priority === 'AOG' ? t.priorityLog?.at(-1)?.by : undefined, standLabel: t.standLabel, crew: t.crew.map(m => ({ workerId: m.workerId })), createdAtSimSec: t.createdAtSimSec, part: t.part, partPlan: t.partPlan, ...(t.mcc ? { mcc: engineerMcc(t) } : {}) }))
     };
   }
 }

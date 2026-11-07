@@ -50,6 +50,11 @@ export function summarizeShift(state, meta) {
   };
   const paused = live.filter(t => (t.emergencyPauseSec ?? 0) > 0);
 
+  // Решение MCC: какие решения, кто решал (на месте, начальник смены, нет решения), отложенные по MEL
+  const reviewed = live.filter(t => t.mcc?.decision);
+  const decided = d => reviewed.filter(t => t.mcc.decision === d).length;
+  const deferredDefects = state.deferredDefects ?? [];
+
   const workers = state.workers ?? [];
   const byCat = c => workers.filter(w => w.categoryCode === c).length;
 
@@ -87,6 +92,19 @@ export function summarizeShift(state, meta) {
       pausedCalls: paused.length,
       pausedMin: round1(paused.reduce((a, t) => a + t.emergencyPauseSec, 0) / 60),
       list: ems.map(emergencyItem)
+    },
+    mcc: {
+      reviewed: reviewed.length,
+      rectified: decided('RECTIFY'),
+      deferred: decided('DEFER'),
+      aog: decided('AOG'),
+      noFault: decided('NO_FAULT'),
+      /** Решил начальник смены как дежурный инженер MCC; не успел — устранили по таймауту */
+      byLead: reviewed.filter(t => !['engineer', 'timeout', 'regulation'].includes(t.mcc.decidedBy)).length,
+      byTimeout: reviewed.filter(t => t.mcc.decidedBy === 'timeout').length,
+      deferredList: deferredDefects.slice(-20).map(d => ({
+        id: d.id, stand: d.standLabel, ...(d.tailNumber ? { tail: d.tailNumber } : {}), fault: d.defectLabel, mel: d.mel, melRef: d.melRef, dueAt: new Date(d.dueAtMs).toISOString(), by: d.decidedBy
+      }))
     },
     topDefects: [...defects.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([name, count]) => ({ name, count })),
     crew: { b1: byCat('B1'), b2: byCat('B2'), a: byCat('A'), total: workers.length },

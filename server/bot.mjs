@@ -77,6 +77,11 @@ const STATUS_TEXT = {
   WORKING_ON_SITE: '🟣 Работает у борта',
   RETURNING_TO_BASE: '⚪ Возвращается на базу'
 };
+const MCC_DECISION_TEXT = { RECTIFY: 'устранить', DEFER: 'отложить по MEL', AOG: 'AOG — борт на земле', NO_FAULT: 'дефект не подтвердился' };
+const MCC_ERROR = {
+  mcc_decided: 'По этому дефекту уже есть решение', mcc_not_ready: 'Осмотр ещё не закончен', not_deferrable: 'Отложить нельзя: пункт MEL не допускает',
+  mel_due_required: 'Категория A: срок задаётся в кабинете', unknown_task: 'Вызов уже закрыт', shift_lead_only: 'Решение MCC — только начальник смены'
+};
 const PRIORITY_TEXT = { AOG: '🔴 AOG', URGENT: '🟠 срочный', ROUTINE: '⚪ плановый' };
 const WITHDRAW_REASONS = ['поломка машины', 'другое срочное поручение', 'плохое самочувствие'];
 
@@ -709,12 +714,30 @@ export class LineOpsBot {
         await this.#send(chatId, `🛠 Вы у борта, стоянка <b>${esc(stand(n.standLabel))}</b>. Работы начаты — по окончании бот сообщит.`);
         return;
       }
+      // Осмотр закончен: что нашли (решение MCC). Без ответа за минуту — «подтверждён»
+      if (task?.mcc?.phase === 'FINDING' && !card.findingAsked) {
+        card.findingAsked = true;
+        await this.#send(chatId, `🔍 <b>Осмотр закончен</b> · стоянка <b>${esc(stand(n.standLabel))}</b>\nЧто нашли?`, { reply_markup: { inline_keyboard: [
+          [{ text: '🛠 Дефект подтверждён', callback_data: `fi:CONFIRMED:${task.id}` }],
+          [{ text: '🔴 Вылет невозможен (AOG)', callback_data: `fi:AOG:${task.id}` }],
+          [{ text: '✅ Дефект не подтвердился', callback_data: `fi:NOT_CONFIRMED:${task.id}` }]
+        ] } });
+      }
+      if (task?.mcc?.phase === 'PENDING' && !card.mccPendingNotice) {
+        card.mccPendingNotice = true;
+        await this.#send(chatId, `⏳ Деталь придёт нескоро — предложено отложить дефект по MEL${task.mcc.mel ? ` (кат. ${task.mcc.mel})` : ''}. Решает MCC, оставайтесь у борта.`, { disable_notification: true });
+      }
       if (!task && card.stage !== 'DONE') {
-        // Задачи больше нет среди активных — работы закончены
+        // Задачи больше нет среди активных: работы закончены, дефект отложен по MEL или не подтвердился
         card.stage = 'DONE';
-        await this.#edit(chatId, card.messageId, { caption: this.#caption(n, me, null, v.simClockSec, '✅ Работы завершены') });
+        const done = n.closure === 'DEFERRED' ? '🗂 Дефект отложен по MEL' : n.closure === 'NO_FAULT' ? '✅ Дефект не подтвердился' : '✅ Работы завершены';
+        await this.#edit(chatId, card.messageId, { caption: this.#caption(n, me, null, v.simClockSec, done) });
         await this.#sticker(chatId, 'done');
-        await this.#send(chatId, `✅ Работы на стоянке <b>${esc(stand(n.standLabel))}</b> завершены. Спасибо!\nВозвращайтесь на базу — следующий вызов придёт сюда.`);
+        await this.#send(chatId, n.closure === 'DEFERRED'
+          ? `🗂 Стоянка <b>${esc(stand(n.standLabel))}</b>: решение MCC — дефект отложен по MEL, ВС допущено. Вы свободны.`
+          : n.closure === 'NO_FAULT'
+            ? `✅ Стоянка <b>${esc(stand(n.standLabel))}</b>: дефект не подтвердился, ВС допущено. Вы свободны.`
+            : `✅ Работы на стоянке <b>${esc(stand(n.standLabel))}</b> завершены. Спасибо!\nВозвращайтесь на базу — следующий вызов придёт сюда.`);
         chat.card = null;
         return;
       }
@@ -891,6 +914,12 @@ export class LineOpsBot {
   async #workerCallback(chat, cq, data, answer) {
     const [op, id, extra] = data.split(':');
     const who = this.#who(chat);
+    if (op === 'fi') {
+      const err = this.#host(chat).execute(who, { type: 'MCC_FINDING', taskId: extra, finding: id });
+      if (err) return answer(err === 'not_inspecting' ? 'Осмотр по этому вызову уже не идёт' : 'Не получилось отметить', true);
+      if (cq.message?.message_id) await this.api.call('editMessageReplyMarkup', { chat_id: chat.chatId, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+      return answer(id === 'AOG' ? '🔴 AOG объявлен' : id === 'NOT_CONFIRMED' ? '✅ Отмечено: дефект не подтвердился' : '🛠 Отмечено: дефект подтверждён');
+    }
     if (op === 'ea' || op === 'es') {
       const err = this.#host(chat).execute(who, { type: 'EMERGENCY_ACK', sheltered: op === 'es' });
       if (err) return answer(err === 'no_emergency' ? 'ЧС уже снята' : 'Не получилось отметиться', true);
@@ -1047,7 +1076,7 @@ export class LineOpsBot {
     // Первый снимок — точка отсчёта, о старом не сообщаем
     if (!chat.leadSeen) {
       chat.leadEm = { id: s.emergency?.id ?? null, all: s.emergency?.allShelteredSimSec != null };
-      chat.leadSeen = { tasks: new Set(s.tasks.map(t => t.id)), esc: new Set(active.filter(t => t.escalation).map(t => t.id)), late: new Set(), notes: new Set(s.notifications.map(n => n.id + n.status)), queueAt: null };
+      chat.leadSeen = { tasks: new Set(s.tasks.map(t => t.id)), esc: new Set(active.filter(t => t.escalation).map(t => t.id)), late: new Set(), notes: new Set(s.notifications.map(n => n.id + n.status)), queueAt: null, mcc: new Set(active.filter(t => t.mcc?.phase === 'PENDING').map(t => t.id)) };
       return;
     }
     const seen = chat.leadSeen;
@@ -1078,6 +1107,11 @@ export class LineOpsBot {
     }
 
     for (const t of active) {
+      // Нужно решение MCC: система предлагает отложить по MEL, без решения — устранят
+      if (t.mcc?.phase === 'PENDING' && !(seen.mcc ??= new Set()).has(t.id)) {
+        seen.mcc.add(t.id);
+        await this.#send(chatId, this.#mccText(t, s), { reply_markup: { inline_keyboard: this.#mccButtons(t) } });
+      }
       if (t.escalation && !seen.esc.has(t.id)) {
         seen.esc.add(t.id);
         const e = t.escalation;
@@ -1113,11 +1147,29 @@ export class LineOpsBot {
     } else { seen.queueAt = null; seen.queueWarned = false; }
   }
 
+  #mccText(t, s) {
+    const sec = s.regulation?.mccDecisionSec;
+    return `🛠 <b>Нужно решение MCC</b> · стоянка <b>${esc(stand(t.standLabel))}</b>\n` +
+      `${esc(t.defectLabel || t.categoryLabel)} · ${esc(String(t.aircraftType).split(' (')[0])}${t.tailNumber ? ` · ${esc(t.tailNumber)}` : ''}\n` +
+      `Предложение: <b>отложить по MEL${t.mel ? `, кат. ${t.mel}` : ''}</b>. ${esc(t.mcc?.proposal?.reason ?? '')}\n` +
+      (t.mel === 'A' ? 'Категория A: срок по пункту MEL — отложить можно в кабинете начальника смены.\n' : '') +
+      (sec ? `Нет решения за ${sec} с — дефект устраняют.` : '');
+  }
+
+  #mccButtons(t) {
+    const id = t.id;
+    return [
+      [...(t.mel && t.mel !== 'A' ? [{ text: '🗂 Отложить по MEL', callback_data: `mc:DEFER:${id}` }] : []), { text: '🔧 Устранить', callback_data: `mc:RECTIFY:${id}` }],
+      [{ text: '🔴 AOG', callback_data: `mc:AOG:${id}` }, { text: '✅ Не подтвердился', callback_data: `mc:NO_FAULT:${id}` }]
+    ];
+  }
+
   #summary(chat) {
     const s = this.#host(chat).engine.getState();
     const active = s.tasks.filter(t => t.status === 'DISPATCHED' || t.status === 'WORKING');
     const queued = s.tasks.filter(t => t.status === 'QUEUED');
     const aog = s.tasks.filter(t => t.status !== 'COMPLETED' && t.priority === 'AOG');
+    const mccPending = s.tasks.filter(t => t.status !== 'COMPLETED' && t.mcc?.phase === 'PENDING');
     const within = s.dispatchStats.length ? Math.round(100 * s.dispatchStats.filter(x => x.within15).length / s.dispatchStats.length) : null;
     const free = { B1: 0, B2: 0, A: 0 };
     for (const w of s.workers) if (w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING') free[w.categoryCode]++;
@@ -1126,6 +1178,7 @@ export class LineOpsBot {
     return this.#send(chat.chatId,
       `📊 <b>Смена · ${clock(s.simClockSec)}</b>${s.isPaused ? ' · ⏸ пауза' : ''}\n` +
       (s.emergency ? `🚨 <b>ЧС: ${esc(s.emergency.label)}</b> · в укрытии ${s.emergency.roll.filter(r => r.state === 'SHELTERED').length} из ${s.emergency.roll.length}, вызовов на паузе ${s.emergency.heldTasks ?? 0}\n` : '') +
+      (mccPending.length || s.deferredDefects?.length ? `🛠 Ждут решения MCC: <b>${mccPending.length}</b> · отложено по MEL: <b>${s.deferredDefects?.length ?? 0}</b>\n` : '') +
       `🌤 Погода: ${weather} · ${dayPart}${s.activeScenarioName ? ` · сценарий «${esc(s.activeScenarioName)}»` : ''}\n\n` +
       `🔵 В работе: <b>${active.length}</b>\n🟡 В очереди: <b>${queued.length}</b>\n🔴 AOG: <b>${aog.length}</b>\n` +
       `⏱ Успеваем за 15 мин: <b>${within == null ? '—' : `${within}%`}</b> (${s.dispatchStats.length} назначений)\n\n` +
@@ -1432,6 +1485,15 @@ export class LineOpsBot {
     const arg = sep < 0 ? '' : data.slice(sep + 1);
 
     if (op === 'noop') return answer();
+    if (op === 'mc') {
+      const i = arg.indexOf(':');
+      const decision = arg.slice(0, i);
+      const taskId = arg.slice(i + 1);
+      const err = this.#host(chat).execute(who, { type: 'MCC_DECISION', taskId, decision });
+      if (err) return answer(MCC_ERROR[err] ?? 'Не получилось', true);
+      if (mid) await this.api.call('editMessageReplyMarkup', { chat_id: chatId, message_id: mid, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+      return answer(`Решение MCC: ${MCC_DECISION_TEXT[decision] ?? decision}`);
+    }
     if (op === 'em') {
       const [kind, zone] = arg.split(':');
       if (kind === 'roll') { await answer(); return this.#enqueue(chatId, () => this.#emergencyMenu(chat)); }

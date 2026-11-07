@@ -8,7 +8,7 @@
  * подтверждает вызов за него автоматически.
  */
 import { useEffect, useRef, useState } from 'react';
-import { CrewNotification, Emergency, OtoTask, TaskPriority, Worker } from '../types';
+import { CrewNotification, Emergency, MccFinding, OtoTask, TaskPriority, Worker } from '../types';
 import { buildSnapshot, openBridgeChannel, parseBridgeMessage } from '../services/engineerBridge';
 
 interface Params {
@@ -28,6 +28,8 @@ interface Params {
   /** ЧС: перекличка уходит на телефоны, отметки — обратно */
   emergency?: Emergency | null;
   onEmergencyAck?: (workerId: string, sheltered: boolean) => void;
+  /** Инженер сообщил, что нашёл при осмотре */
+  onMccFinding?: (taskId: string, finding: MccFinding, workerId: string, note?: string) => void;
 }
 
 export interface EngineerBridgeState {
@@ -35,12 +37,14 @@ export interface EngineerBridgeState {
   connectedWorkerIds: string[];
 }
 
-export function useEngineerBridge({ workers, tasks, notifications, simClockSec, shiftStartHour, airfieldMode, onRespond, onWithdraw, onSetPriority, emergency, onEmergencyAck }: Params): EngineerBridgeState {
+export function useEngineerBridge({ workers, tasks, notifications, simClockSec, shiftStartHour, airfieldMode, onRespond, onWithdraw, onSetPriority, emergency, onEmergencyAck, onMccFinding }: Params): EngineerBridgeState {
   const [tabIds, setTabIds] = useState<string[]>([]);
   const channelRef = useRef<BroadcastChannel | null>(null);
   const latest = useRef({ workers, tasks, notifications, simClockSec, shiftStartHour, airfieldMode, emergency });
   const emergencyAckRef = useRef(onEmergencyAck);
   emergencyAckRef.current = onEmergencyAck;
+  const findingRef = useRef(onMccFinding);
+  findingRef.current = onMccFinding;
   const respondRef = useRef(onRespond);
   const withdrawRef = useRef(onWithdraw);
   const priorityRef = useRef(onSetPriority);
@@ -70,6 +74,7 @@ export function useEngineerBridge({ workers, tasks, notifications, simClockSec, 
       else if (msg.t === 'withdraw') withdrawRef.current?.(msg.notificationId, msg.reason);
       else if (msg.t === 'priority') priorityRef.current?.(msg.taskId, msg.priority, msg.workerId);
       else if (msg.t === 'emergency') emergencyAckRef.current?.(msg.workerId, msg.sheltered);
+      else if (msg.t === 'finding') findingRef.current?.(msg.taskId, msg.finding, msg.workerId, msg.note);
     };
     const timer = window.setInterval(() => publishRef.current(), 1000);
     return () => { window.clearInterval(timer); ch.close(); channelRef.current = null; };

@@ -364,6 +364,25 @@ export function createApp({
     ];
   };
 
+  /** Решение MCC по сменам: сколько дефектов ждут решения и сколько открытых отложенных */
+  const mccGauges = () => {
+    let pending = 0, deferred = 0, inspecting = 0;
+    for (const r of rooms.list()) {
+      const st = r.host.engine.getState();
+      for (const t of st.tasks) {
+        if (t.status === 'COMPLETED' || !t.mcc) continue;
+        if (t.mcc.phase === 'PENDING') pending++;
+        else if (t.mcc.phase === 'INSPECTING' || t.mcc.phase === 'FINDING') inspecting++;
+      }
+      deferred += st.deferredDefects?.length ?? 0;
+    }
+    return [
+      ['lineops_mcc_pending', 'gauge', 'Дефекты, ждущие решения MCC', pending],
+      ['lineops_mcc_inspecting', 'gauge', 'Вызовы на осмотре у борта', inspecting],
+      ['lineops_deferred_defects_open', 'gauge', 'Открытые отложенные дефекты (MEL)', deferred]
+    ];
+  };
+
   metrics.collect(() => {
     const h = rooms.health();
     const mem = process.memoryUsage();
@@ -376,7 +395,8 @@ export function createApp({
       ['lineops_uptime_seconds', 'gauge', 'Время работы процесса', Math.round((now() - startedAt) / 1000)],
       ['lineops_process_rss_bytes', 'gauge', 'Память процесса (RSS)', mem.rss],
       ['lineops_process_heap_used_bytes', 'gauge', 'Занятая куча V8', mem.heapUsed],
-      ...emergencyGauges()
+      ...emergencyGauges(),
+      ...mccGauges()
     ];
   });
 
