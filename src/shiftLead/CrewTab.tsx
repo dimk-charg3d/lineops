@@ -65,10 +65,10 @@ export const CrewTab: React.FC<CrewTabProps> = ({ workers, facilities, regulatio
   };
 
   return (
-    <div className="grid gap-3" style={{ gridTemplateColumns: 'minmax(0, 1.4fr) minmax(360px, 1fr)' }}>
+    <div className="grid gap-3" style={{ gridTemplateColumns: 'minmax(0, 880px) minmax(360px, 520px)' }}>
       <div className="space-y-3 min-w-0">
         <Panel
-          title={`Сотрудники на смене · ${workers.length}`}
+          title="Сотрудники на смене" count={workers.length}
           icon={<Users className="w-4 h-4" />}
           right={
             <button className={`ui-btn ui-btn-sm ${hireOpen ? 'ui-btn-active' : ''}`} onClick={() => setHireOpen(v => !v)}>
