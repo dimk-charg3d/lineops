@@ -8,7 +8,7 @@ import React, { useState } from 'react';
 import { etaStats, hourlySlices, slaSummary } from './monitorMetrics';
 import type { OtoTask } from '../types';
 
-const W = 560;
+const W = 900;
 const PAD_L = 34;
 const PAD_R = 8;
 const SLA_TOP = 20;
