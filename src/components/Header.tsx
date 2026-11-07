@@ -26,7 +26,7 @@ import { Logo } from './Logo';
 import { getRegulation } from '../services/regulation';
 import { botLink, leadStart, TELEGRAM_BOT } from '../utils/telegram';
 import {
-  Sun, Moon, Pause, Play, Presentation, Users, Clock, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, ShieldCheck, GanttChart, CloudSun, Menu, Check, Send, Power, Plane, NotebookText, Archive, History, Flame, Link2, LayoutDashboard } from 'lucide-react';
+  Sun, Moon, Pause, Play, Presentation, Users, Clock, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, GanttChart, CloudSun, Menu, Check, Send, Power, Plane, NotebookText, Archive, History, Flame, Link2, LayoutDashboard } from 'lucide-react';
 
 interface HeaderProps {
   tasks: OtoTask[];
@@ -73,9 +73,6 @@ interface HeaderProps {
   onTogglePhone: () => void;
   /** Число уведомлений, ожидающих ответа сотрудника */
   pendingNotifications: number;
-  /** Слой «Готовность» на карте перрона */
-  showCoverage?: boolean;
-  onToggleCoverage?: () => void;
   role: Role;
   onRoleChange: (role: Role) => void;
   /** Сервер LineOps: показывается, только если он на связи */
@@ -141,8 +138,6 @@ export const Header: React.FC<HeaderProps> = ({
   isPhoneOpen,
   onTogglePhone,
   pendingNotifications,
-  showCoverage,
-  onToggleCoverage,
   role,
   onRoleChange,
   server
@@ -151,6 +146,8 @@ export const Header: React.FC<HeaderProps> = ({
   const [isScenarioOpen, setIsScenarioOpen] = useState(false);
   const scenarioRef = useRef<HTMLDivElement>(null);
   const [isMoreOpen, setIsMoreOpen] = useState(false);
+  const [isWeatherOpen, setIsWeatherOpen] = useState(false);
+  const weatherRef = useRef<HTMLDivElement>(null);
   const [leadQrOpen, setLeadQrOpen] = useState(false);
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [joinCode, setJoinCode] = useState('');
@@ -161,14 +158,15 @@ export const Header: React.FC<HeaderProps> = ({
 
   // Выпадающие меню закрываются кликом вне них
   useEffect(() => {
-    if (!isScenarioOpen && !isMoreOpen) return;
+    if (!isScenarioOpen && !isMoreOpen && !isWeatherOpen) return;
     const onDown = (e: MouseEvent) => {
       if (scenarioRef.current && !scenarioRef.current.contains(e.target as Node)) setIsScenarioOpen(false);
       if (moreRef.current && !moreRef.current.contains(e.target as Node)) setIsMoreOpen(false);
+      if (weatherRef.current && !weatherRef.current.contains(e.target as Node)) setIsWeatherOpen(false);
     };
     window.addEventListener('mousedown', onDown);
     return () => window.removeEventListener('mousedown', onDown);
-  }, [isScenarioOpen, isMoreOpen]);
+  }, [isScenarioOpen, isMoreOpen, isWeatherOpen]);
 
   const menuItem = 'w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-[13px] cursor-pointer transition-colors hover:bg-[var(--surface-2)] disabled:opacity-50 disabled:cursor-not-allowed';
 
@@ -196,7 +194,7 @@ export const Header: React.FC<HeaderProps> = ({
 
       <div className="ui-seg shrink-0" role="tablist" aria-label="Аэродром">
         <button data-active={airfieldMode === 'SVO'} onClick={() => onSetAirfieldMode('SVO')} title={`Перрон Шереметьево по официальной схеме АО «МАШ» № 4-02: ${SVO_STANDS.length} стоянок, служебные дороги и тоннель`}>
-          <span className="hidden min-[1600px]:inline">Шереметьево</span><span className="min-[1600px]:hidden">SVO</span>
+          SVO
         </button>
         <button data-active={airfieldMode === 'CUSTOM'} onClick={() => onSetAirfieldMode('CUSTOM')} title={customAirfieldName ? `${customAirfieldName}: аэропорт из OpenStreetMap` : 'Собственная схема перрона из редактора'}>
           {customAirfieldName
@@ -204,11 +202,6 @@ export const Header: React.FC<HeaderProps> = ({
             : <><span className="hidden min-[1600px]:inline">Свой полигон</span><span className="min-[1600px]:hidden">Свой</span></>}
         </button>
       </div>
-      <button className="ui-btn shrink-0" onClick={onOpenLocationBuilder} title="Конструктор: за основу берётся текущая карта">
-        <PencilRuler className="w-4 h-4" />
-        <span className="hidden lg:inline">Редактор</span>
-      </button>
-
       <div className="w-px h-6 shrink-0" style={{ background: 'var(--border)' }} />
 
       {/* 2. Время симуляции */}
@@ -271,33 +264,37 @@ export const Header: React.FC<HeaderProps> = ({
         )}
       </div>
 
-      {/* Погода: меняет скорости и длительность работ, а не только картинку */}
-      <div className="flex items-center gap-1 shrink-0" title={`${weather.label}: ${weather.effect}`}>
-        <div className="relative">
-          <CloudSun className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" style={{ color: weatherMode === 'CLEAR' ? 'var(--text-3)' : 'var(--accent-text)' }} />
-          <select
-            className="ui-input"
-            style={{ width: 'auto', height: 32, paddingLeft: 30, paddingRight: 24 }}
-            value={weatherMode}
-            onChange={e => onWeatherChange(e.target.value as WeatherMode)}
-            aria-label="Погода"
-          >
-            {WEATHER_ORDER.map(m => <option key={m} value={m}>{WEATHER_PROFILES[m].label}</option>)}
-          </select>
-        </div>
+      {/* Погода: меняет скорости и длительность работ, а не только картинку. Сверху — только значок */}
+      <div className="relative shrink-0" ref={weatherRef}>
+        <button
+          className={`ui-btn ui-btn-icon ${isWeatherOpen ? 'ui-btn-active' : ''}`}
+          onClick={() => setIsWeatherOpen(v => !v)}
+          title={`Погода: ${weather.label} — ${weather.effect}`}
+          aria-label={`Погода: ${weather.label}`}
+          aria-expanded={isWeatherOpen}
+        >
+          <CloudSun className="w-4 h-4" style={{ color: weatherMode === 'CLEAR' ? undefined : 'var(--accent-text)' }} />
+        </button>
+        {isWeatherOpen && (
+          <div className="ui-panel absolute top-full left-0 mt-2 w-[260px] p-1.5 z-50">
+            {WEATHER_ORDER.map(m => (
+              <button
+                key={m}
+                className="w-full flex items-start gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-[var(--surface-2)]"
+                style={m === weatherMode ? { background: 'var(--accent-soft)' } : undefined}
+                onClick={() => { onWeatherChange(m); setIsWeatherOpen(false); }}
+              >
+                <span className="min-w-0">
+                  <span className="block text-[13px] font-semibold">{WEATHER_PROFILES[m].label}</span>
+                  <span className="block text-[11.5px] leading-snug" style={{ color: 'var(--text-3)' }}>{WEATHER_PROFILES[m].effect}</span>
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
-      {onToggleCoverage && (
-        <button
-          className={`ui-btn shrink-0 ${showCoverage ? 'ui-btn-active' : ''}`}
-          onClick={onToggleCoverage}
-          title={showCoverage ? 'Скрыть слой готовности перрона' : 'Показать слой готовности перрона (SLA ≤ 15 мин) и автоперестановку'}
-          aria-pressed={showCoverage}
-        >
-          <ShieldCheck className="w-4 h-4" style={showCoverage ? { color: 'var(--ok)' } : undefined} />
-          <span className="hidden min-[1280px]:inline">Готовность</span>
-        </button>
-      )}
+
 
       <div className="flex-1" />
 
@@ -385,6 +382,10 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
           {isMoreOpen && (
             <div className="ui-panel absolute top-full right-0 mt-2 w-[300px] p-1.5 z-50">
+              <button className={menuItem} onClick={() => { onOpenLocationBuilder(); setIsMoreOpen(false); }} title="Конструктор схемы аэродрома: за основу берётся текущая карта">
+                <PencilRuler className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
+                <span className="flex-1">Редактор аэродрома</span>
+              </button>
               <button
                 className={menuItem}
                 onClick={() => { onOpenShiftConfig(); setIsMoreOpen(false); }}
