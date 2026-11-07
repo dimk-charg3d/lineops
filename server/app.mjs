@@ -486,8 +486,14 @@ export function createApp({
     return out.reverse();
   };
 
+  // IP операторов — инфраструктурные данные: в архиве, ленте и журнале их видит только
+  // начальник-аудитор (chief), внешние API-ключи — никогда. Живые метрики и строки лога не трогает.
+  const canSeeIp = w => !!w && !w.key && w.login === 'chief';
+  const dropIp = ev => (ev && ev.data && 'ip' in ev.data ? { ...ev, data: (({ ip, ...rest }) => rest)(ev.data) } : ev);
+  const redactEvents = (events, viewer) => (canSeeIp(viewer) ? events : events.map(dropIp));
+
   /** Единая лента смены (команды, решения, события) в json, csv или ndjson */
-  const timelineFor = async (ctx, room) => {
+  const timelineFor = async (ctx, room, viewer) => {
     const limit = intParam(ctx.url, 'limit', { min: 1, max: 1000, fallback: 200 });
     const since = intParam(ctx.url, 'since', { min: 0, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
     const kinds = new Set((ctx.url.searchParams.get('kinds') || 'command,decision,event').split(',').map(s => s.trim()));
@@ -500,7 +506,7 @@ export function createApp({
       kinds.has('decision') ? store.listDecisions(q) : [],
       kinds.has('event') ? store.listEvents(q) : []
     ]);
-    const rows = mergeTimeline({ commands, decisions, events, limit, since, actor: ctx.url.searchParams.get('actor') || null });
+    const rows = mergeTimeline({ commands, decisions, events: redactEvents(events, viewer), limit, since, actor: ctx.url.searchParams.get('actor') || null });
     const file = `lineops-${room}-${new Date(now()).toISOString().slice(0, 16).replace(/[:T]/g, '-')}`;
     if (format === 'csv') return text(timelineCsv(rows), 'text/csv; charset=utf-8', { 'content-disposition': `attachment; filename="${file}.csv"` });
     if (format === 'ndjson') return text(rows.map(r => JSON.stringify(r)).join('\n') + (rows.length ? '\n' : ''), 'application/x-ndjson; charset=utf-8');
@@ -659,7 +665,7 @@ export function createApp({
         const code = String(ctx.url.searchParams.get('code') ?? '').toUpperCase();
         const r = store.getRoom(code);
         if (!r || r.closedAt == null || !canSeeRoom(w, r)) throw new HttpError(404, 'not_found');
-        return timelineFor(ctx, r.code);
+        return timelineFor(ctx, r.code, w);
       }
     },
     {
@@ -672,7 +678,7 @@ export function createApp({
         const bundle = {
           format: 'lineops-shift-archive', version: 1, exportedAt: now(), shift: archiveItem(r),
           tasks: snap ? taskRows(snap.snapshot) : [],
-          events: await pageAll(store.listEvents, r.code),
+          events: redactEvents(await pageAll(store.listEvents, r.code), w),
           commands: await pageAll(store.listCommands, r.code),
           decisions: await pageAll(store.listDecisions, r.code)
         };
@@ -884,14 +890,14 @@ export function createApp({
       }
     },
 
-    { method: 'GET', path: '/api/journal', auth: 'desk', handler: async (ctx, w) => store.listEvents(journalQuery(ctx, w)) },
+    { method: 'GET', path: '/api/journal', auth: 'desk', handler: async (ctx, w) => redactEvents(await store.listEvents(journalQuery(ctx, w)), w) },
     { method: 'GET', path: '/api/commands', auth: 'desk', handler: async (ctx, w) => store.listCommands(journalQuery(ctx, w)) },
     {
       method: 'GET', path: '/api/decisions', auth: 'desk', handler: async (ctx, w) =>
         store.listDecisions({ ...journalQuery(ctx, w), taskId: ctx.url.searchParams.get('task') || undefined })
     },
 
-    { method: 'GET', path: '/api/timeline', auth: 'desk', handler: async (ctx, w) => timelineFor(ctx, w.room) },
+    { method: 'GET', path: '/api/timeline', auth: 'desk', handler: async (ctx, w) => timelineFor(ctx, w.room, w) },
 
     {
       method: 'POST', path: '/api/weather/metar', auth: 'desk', handler: async (ctx, w) => {
