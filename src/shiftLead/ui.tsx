@@ -26,7 +26,7 @@ export const Panel: React.FC<{
   children: React.ReactNode;
 }> = ({ title, icon, count, right, tone, className = '', bodyClassName = '', style, children }) => (
   <section
-    className={`ui-panel min-w-0 flex flex-col overflow-hidden ${className}`}
+    className={`ui-panel min-w-0 flex-1 flex flex-col overflow-hidden ${className}`}
     style={{ ...(tone ? { borderColor: toneColor(tone) } : null), ...style }}
   >
     <div className="px-4 pt-3 pb-2 shrink-0 flex items-center gap-2 min-h-[40px]">
@@ -36,7 +36,7 @@ export const Panel: React.FC<{
       <span className="flex-1" />
       {right}
     </div>
-    <div className={`px-4 pb-4 pt-0.5 min-w-0 ${bodyClassName}`}>{children}</div>
+    <div className={`px-4 pb-4 pt-0.5 min-w-0 flex-1 ${bodyClassName}`}>{children}</div>
   </section>
 );
 
