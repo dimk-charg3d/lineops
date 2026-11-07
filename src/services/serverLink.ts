@@ -204,6 +204,11 @@ export interface ShiftSummary {
     count: number; pausedCalls: number; pausedMin: number;
     list: { kind: string; label: string; zone: string; reason?: string; durationMin: number; people: number; sheltered: number; allShelteredMin: number | null; heldCalls: number; cleared: boolean }[];
   };
+  /** Решение MCC за смену: решения, кто решал, отложенные по MEL */
+  mcc?: {
+    reviewed: number; rectified: number; deferred: number; aog: number; noFault: number; byLead: number; byTimeout: number;
+    deferredList: { id: string; stand: string; tail?: string; fault: string; mel: string; melRef: string; dueAt: string; by: string }[];
+  };
   crew: { b1: number; b2: number; a: number; total: number };
   people: { desks: string[]; engineers: number };
   closedReason: string;

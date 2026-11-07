@@ -20,7 +20,7 @@
  * ============================================================================
  */
 
-import type { CategoryCode, CrewNotification, DayPart, MelCategory, OtoTask, TaskPriority } from '../types';
+import type { CategoryCode, CrewNotification, DayPart, MccDecision, MccFinding, MelCategory, OtoTask, TaskClosure, TaskPriority } from '../types';
 import { ATA_CHAPTER_NAMES, MEL_INTERVAL_LABEL, VEHICLE_KIND_LABELS, getFaultById } from '../constants';
 import { normalizeAircraftType } from '../core/qualification';
 import { DAY_PART_PROFILES, taskLaborCost } from '../core/dayPart';
@@ -90,10 +90,21 @@ export interface TechLogEntry {
   crs: (TechLogSigner & { atSimSec: number; text: string }) | null;
   /** Вызов отменён диспетчерской: когда и почему (причина может быть пустой) */
   cancelled: { atSimSec: number; reason: string | null } | null;
+  /** Закрыта без устранения: отложено по MEL или дефект не подтвердился */
+  closure: TaskClosure | null;
+  /** Запись об отсрочке по MEL: пункт, категория, срок, процедуры, плакард, кто решил */
+  deferral: { melRef: string; mel: MelCategory | null; dueAtMs: number | null; procedures: { m: boolean; o: boolean }; placard: boolean; decidedBy: string; comment: string | null } | null;
   events: TechLogEvent[];
 }
 
 const CRS_TEXT = 'Работы выполнены в соответствии с действующей документацией по ТО. ВС к эксплуатации допущено.';
+const NO_FAULT_CRS_TEXT = 'Осмотр выполнен, заявленный дефект не подтвердился. ВС к эксплуатации допущено.';
+const dateRu = (ms?: number) => (ms ? new Date(ms).toLocaleDateString('ru-RU') : '—');
+const deferralCrsText = (ref: string, mel: MelCategory | null, dueAtMs?: number) =>
+  `ВС допущено к эксплуатации с отложенным дефектом по MEL ${ref}${mel ? `, кат. ${mel}` : ''}. Срок устранения — до ${dateRu(dueAtMs)}.`;
+const MCC_FINDING_TEXT: Record<MccFinding, string> = { CONFIRMED: 'дефект подтверждён', AOG: 'вылет невозможен (AOG)', NOT_CONFIRMED: 'дефект не подтвердился' };
+const MCC_DECISION_TEXT: Record<MccDecision, string> = { RECTIFY: 'устранить', DEFER: 'отложить по MEL', AOG: 'AOG — борт на земле', NO_FAULT: 'в допусках, дефект не подтвердился' };
+const decidedByText = (by?: string) => (by === 'engineer' ? 'инженер на месте' : by === 'timeout' ? 'нет решения MCC в срок — устранить' : by === 'regulation' ? 'решение MCC выключено' : `MCC: ${by ?? '—'}`);
 
 /** Условный бортовой номер, если в вызове номер не указан */
 export function registrationFor(standId: string, aircraftType: string): string {
@@ -175,7 +186,17 @@ export function buildTechLog(tasks: OtoTask[], notifications: CrewNotification[]
     for (const r of t.removedWorkers ?? []) events.push({ atSimSec: r.atSimSec, text: `${r.workerName} снят с вызова: ${r.reason}` });
     if (t.partPlan && t.partPlan.mode !== 'NONE') events.push({ atSimSec: t.partPlan.plannedAtSimSec, text: `Деталь: ${t.partPlan.explanation}` });
     if (t.arrivedAtSimSec != null) events.push({ atSimSec: t.arrivedAtSimSec, text: `Бригада у борта через ${arrivalMin} мин${t.emergencyPauseSec ? ' (без паузы ЧС)' : ''} — ${arrivalMin! <= t.slaLimitMinutes ? 'в регламенте' : `регламент ${t.slaLimitMinutes} мин нарушен`}` });
-    if (t.workStartedAtSimSec != null) events.push({ atSimSec: t.workStartedAtSimSec, text: 'Начало работ на борту' });
+    if (t.workStartedAtSimSec != null) events.push({ atSimSec: t.workStartedAtSimSec, text: t.mcc ? 'Начало работ на борту: осмотр' : 'Начало работ на борту' });
+    // Осмотр и решение MCC
+    const mcc = t.mcc;
+    if (mcc?.finding && mcc.findingAtSimSec != null) {
+      const by = mcc.findingBy === 'timeout' ? ' (нет ответа инженера — считается подтверждённым)' : mcc.findingBy === 'desk' ? ' (со слов инженера, отметила диспетчерская)' : '';
+      events.push({ atSimSec: mcc.findingAtSimSec, text: `Осмотр: ${MCC_FINDING_TEXT[mcc.finding]}${by}${mcc.findingNote ? ` — «${mcc.findingNote}»` : ''}` });
+      if (mcc.proposal?.decision === 'DEFER') events.push({ atSimSec: mcc.findingAtSimSec, text: `Предложено отложить по MEL: ${mcc.proposal.reason}` });
+    }
+    if (mcc?.decision && mcc.decidedAtSimSec != null && !(mcc.decidedBy === 'engineer' && mcc.decision === 'RECTIFY')) {
+      events.push({ atSimSec: mcc.decidedAtSimSec, text: `Решение: ${MCC_DECISION_TEXT[mcc.decision]} (${decidedByText(mcc.decidedBy)})${mcc.comment ? ` — ${mcc.comment}` : ''}` });
+    }
 
     if (t.cancelledAtSimSec != null) {
       events.push({ atSimSec: t.cancelledAtSimSec, text: `Вызов отменён диспетчерской${t.cancelReason ? `: ${t.cancelReason}` : ''}` });
@@ -185,8 +206,10 @@ export function buildTechLog(tasks: OtoTask[], notifications: CrewNotification[]
     const certifier = closed ? certifierOf(t, crew) : null;
     const closedAtSimSec = closed ? t.completedAtSimSec : undefined;
     if (closed && closedAtSimSec != null) {
-      events.push({ atSimSec: closedAtSimSec, text: certifier ? `CRS: ${certifier.name} (${certifier.category})` : 'Работы завершены' });
+      const what = t.closure === 'DEFERRED' ? 'Дефект отложен по MEL' : t.closure === 'NO_FAULT' ? 'Дефект не подтвердился' : 'Работы завершены';
+      events.push({ atSimSec: closedAtSimSec, text: certifier ? `${t.closure ? `${what}. ` : ''}CRS: ${certifier.name} (${certifier.category})` : what });
     }
+    const melOf = t.mel ?? fault?.mel ?? null;
     events.sort((a, b) => a.atSimSec - b.atSimSec);
 
     const part = t.part?.name ?? null;
@@ -220,9 +243,20 @@ export function buildTechLog(tasks: OtoTask[], notifications: CrewNotification[]
       laborFactor: labor.factor,
       equipment,
       part,
-      action: closed ? fault?.action ?? 'Неисправность устранена в соответствии с руководством по ТО (AMM).' : null,
-      crs: closed && certifier && closedAtSimSec != null ? { ...certifier, atSimSec: closedAtSimSec, text: CRS_TEXT } : null,
+      action: !closed ? null
+        : t.closure === 'DEFERRED' ? `Дефект отложен по MEL ${mcc?.melRef ?? ''}${melOf ? `, кат. ${melOf}` : ''}${mcc?.procedures?.m ? ', процедура (M) выполнена' : ''}${mcc?.procedures?.o ? ', процедура (O) передана экипажу' : ''}${mcc?.placard ? ', плакард INOP установлен' : ''}. Устранение — в срок по MEL.`
+        : t.closure === 'NO_FAULT' ? `Осмотр выполнен, дефект не подтвердился${mcc?.findingNote ? `: ${mcc.findingNote}` : ''}.`
+        : fault?.action ?? 'Неисправность устранена в соответствии с руководством по ТО (AMM).',
+      crs: closed && certifier && closedAtSimSec != null ? {
+        ...certifier, atSimSec: closedAtSimSec,
+        text: t.closure === 'DEFERRED' ? deferralCrsText(mcc?.melRef ?? 'MEL', melOf, mcc?.dueAtMs) : t.closure === 'NO_FAULT' ? NO_FAULT_CRS_TEXT : CRS_TEXT
+      } : null,
       cancelled: t.cancelledAtSimSec != null ? { atSimSec: t.cancelledAtSimSec, reason: t.cancelReason ?? null } : null,
+      closure: t.closure ?? null,
+      deferral: t.closure === 'DEFERRED' && mcc ? {
+        melRef: mcc.melRef ?? 'MEL', mel: melOf, dueAtMs: mcc.dueAtMs ?? null, procedures: mcc.procedures ?? { m: false, o: false },
+        placard: !!mcc.placard, decidedBy: mcc.decidedBy ?? '—', comment: mcc.comment ?? null
+      } : null,
       events
     };
   });
@@ -250,7 +284,7 @@ const csvCell = (v: string | number | null | undefined): string => {
 
 /** Выгрузка журнала в CSV (разделитель «;» — открывается в Excel с русской локалью) */
 export function techLogToCsv(entries: TechLogEntry[]): string {
-  const head = ['№', 'Борт', 'Тип ВС', 'Стоянка', 'ATA', 'Дефект', 'Источник', 'Приоритет', 'MEL', 'Открыта', 'Выезд', 'Прибытие', 'Прибытие, мин', 'В регламенте', 'Начало работ', 'Закрыта', 'Время суток', 'Чел.-часов', 'Тариф', 'Стоимость труда, ₽', 'Бригада', 'Спецтехника', 'Деталь', 'Выполненные работы', 'CRS', 'Статус', 'Причина отмены'];
+  const head = ['№', 'Борт', 'Тип ВС', 'Стоянка', 'ATA', 'Дефект', 'Источник', 'Приоритет', 'MEL', 'Открыта', 'Выезд', 'Прибытие', 'Прибытие, мин', 'В регламенте', 'Начало работ', 'Закрыта', 'Время суток', 'Чел.-часов', 'Тариф', 'Стоимость труда, ₽', 'Бригада', 'Спецтехника', 'Деталь', 'Выполненные работы', 'CRS', 'Статус', 'Причина отмены', 'Отложено по MEL', 'Срок устранения'];
   const rows = entries.map(e => [
     e.recordNo, e.registration, e.aircraftType, e.stand, e.ata ?? '', e.defect, e.source, e.priority, e.melNote,
     logClock(e.openedAtSimSec), logClock(e.dispatchedAtSimSec), logClock(e.arrivedAtSimSec), e.arrivalMin ?? '',
@@ -260,7 +294,8 @@ export function techLogToCsv(entries: TechLogEntry[]): string {
     e.crew.map(c => `${c.name} (${c.category}, таб. ${c.tabNo})`).join(', '),
     e.equipment.join(', '), e.part ?? '', e.action ?? '',
     e.crs ? `${e.crs.name} (${e.crs.category}) ${logClock(e.crs.atSimSec)}` : '',
-    TECH_LOG_STATUS_LABEL[e.status], e.cancelled?.reason ?? ''
+    e.closure === 'DEFERRED' ? 'Закрыта, отложено по MEL' : e.closure === 'NO_FAULT' ? 'Закрыта, дефект не подтвердился' : TECH_LOG_STATUS_LABEL[e.status], e.cancelled?.reason ?? '',
+    e.deferral ? `${e.deferral.melRef}${e.deferral.mel ? `, кат. ${e.deferral.mel}` : ''}` : '', e.deferral?.dueAtMs ? new Date(e.deferral.dueAtMs).toLocaleDateString('ru-RU') : ''
   ]);
   return [head, ...rows].map(r => r.map(csvCell).join(';')).join('\r\n');
 }

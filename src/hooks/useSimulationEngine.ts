@@ -25,7 +25,8 @@ import type { NewWorkerInput } from '../engine/roster';
 import { AlgorithmBenchmarkResult } from '../services/algorithmBenchmark';
 import type { Courier } from '../services/partsLogistics';
 import { runControlTestSuite, ControlTestReport } from '../services/controlTests';
-import type { Closure, DispatchStat, EmergencyKind, EmergencyZone } from '../types/index';
+import type { Closure, DispatchStat, EmergencyKind, EmergencyZone, MccFinding } from '../types/index';
+import type { MccDecisionInput } from '../services/mcc';
 import { setActivePartsStores, storesOfLayout, SVO_PARTS_STORES } from '../services/partsLogistics';
 import { setClockOrigin } from '../utils/time';
 import { Regulation, DEFAULT_REGULATION, activateRegulation, getRegulation, regulationDiff, setRegulation, withRegulation } from '../services/regulation';
@@ -196,6 +197,10 @@ export function useSimulationEngine(
   const declareEmergency = useCallback((kind: EmergencyKind, zone: EmergencyZone, reason?: string) => send({ type: 'DECLARE_EMERGENCY', kind, zone, ...(reason ? { reason } : {}) }), [send]);
   const clearEmergency = useCallback(() => send({ type: 'CLEAR_EMERGENCY' }), [send]);
   const emergencyAck = useCallback((workerId: string, sheltered: boolean) => send({ type: 'EMERGENCY_ACK', workerId, sheltered }), [send]);
+  /** Что нашёл инженер при осмотре; без workerId — отмечает диспетчерская (сообщил по рации) */
+  const mccFinding = useCallback((taskId: string, finding: MccFinding, workerId?: string, note?: string) => send({ type: 'MCC_FINDING', taskId, finding, ...(workerId ? { workerId } : {}), ...(note ? { note } : {}) }), [send]);
+  /** Решение MCC по дефекту: в браузере решающий — начальник смены за этим пультом */
+  const mccDecision = useCallback((taskId: string, input: MccDecisionInput) => send({ type: 'MCC_DECISION', taskId, by: 'начальник смены', ...input }), [send]);
   const unassignWorker = useCallback((taskId: string, workerId: string, reason: string) => send({ type: 'UNASSIGN', taskId, workerId, reason }), [send]);
 
   // Регламент — у ядра смены. С сервером действует серверный: по нему и форма вызова считает норматив
@@ -319,6 +324,9 @@ export function useSimulationEngine(
     declareEmergency,
     clearEmergency,
     emergencyAck,
+    mccFinding,
+    mccDecision,
+    deferredDefects: state.deferredDefects ?? [],
     manualAckWorkerIds: state.manualAckWorkerIds,
     setManualAckWorkerIds
   };

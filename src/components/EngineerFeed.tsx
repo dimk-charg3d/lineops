@@ -14,6 +14,8 @@ import { buildMessageText } from '../services/crewNotifications';
 import type { MapScene } from '../services/mapScene';
 import { RouteNavigator } from './RouteNavigator';
 import { EmergencyPhoneAlert } from './EmergencyPhoneAlert';
+import type { EngineerMcc } from '../services/engineerBridge';
+import type { MccFinding } from '../types';
 import type { EngineerEmergency } from '../services/engineerBridge';
 import { pathMeters } from '../services/emergency';
 import { formatSimClock } from '../utils/time';
@@ -106,7 +108,7 @@ interface EngineerFeedProps {
   worker: Pick<Worker, 'status' | 'x' | 'y'> & Partial<Pick<Worker, 'pathWaypoints' | 'currentSegmentIndex'>>;
   current?: CrewNotification;
   history: CrewNotification[];
-  task?: Pick<OtoTask, 'createdAtSimSec'> & { priority?: TaskPriority; basePriority?: TaskPriority; aogBy?: 'DISPATCHER' | 'ENGINEER' | 'MCC' };
+  task?: Pick<OtoTask, 'createdAtSimSec'> & { id?: string; priority?: TaskPriority; basePriority?: TaskPriority; aogBy?: 'DISPATCHER' | 'ENGINEER' | 'MCC'; mcc?: EngineerMcc };
   simClockSec: number;
   onRespond: (notificationId: string, accept: boolean) => void;
   /** Отказ после подтверждения: место займёт ближайший подходящий, остальные продолжают путь */
@@ -118,15 +120,28 @@ interface EngineerFeedProps {
   /** ЧС: сигнал, укрытие и отметки в перекличке */
   emergency?: EngineerEmergency;
   onEmergencyAck?: (sheltered: boolean) => void;
+  /** Осмотр закончен: что нашёл (решение MCC). Без ответа за минуту дефект считается подтверждённым */
+  onFinding?: (taskId: string, finding: MccFinding, note?: string) => void;
+}
+
+/** Последний вызов, закрытый без устранения: отложен по MEL или дефект не подтвердился — «вы свободны» */
+export function recentClosure(history: CrewNotification[], dismissed: ReadonlySet<string>): CrewNotification | undefined {
+  return history.find(n => n.status === 'ACCEPTED' && n.closure && !dismissed.has(n.id));
 }
 
 const WITHDRAW_REASONS = ['поломка машины', 'другое срочное поручение', 'плохое самочувствие'];
 
-export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, history, task, simClockSec, onRespond, onWithdraw, onSetPriority, scene, emergency, onEmergencyAck }) => {
+export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, history, task, simClockSec, onRespond, onWithdraw, onSetPriority, scene, emergency, onEmergencyAck, onFinding }) => {
   const [confirmWithdraw, setConfirmWithdraw] = React.useState(false);
   const [confirmPriority, setConfirmPriority] = React.useState(false);
   const [dismissedCancels, setDismissedCancels] = React.useState<ReadonlySet<string>>(new Set());
   const cancelled = recentCancellation(history, dismissedCancels, simClockSec);
+  const closed = current ? undefined : recentClosure(history, dismissedCancels);
+  const [findingNote, setFindingNote] = React.useState('');
+  React.useEffect(() => { setFindingNote(''); }, [current?.id]);
+  const mcc = current?.status === 'ACCEPTED' && worker.status === 'WORKING_ON_SITE' ? task?.mcc : undefined;
+  // Что нашёл — после осмотра; закончил раньше — можно и во время осмотра
+  const askFinding = !!onFinding && !!mcc && (mcc.phase === 'FINDING' || mcc.phase === 'INSPECTING');
   React.useEffect(() => { setConfirmWithdraw(false); }, [current?.id]);
   React.useEffect(() => { setConfirmPriority(false); }, [current?.id, current?.priority]);
   const isAog = current?.priority === 'AOG';
@@ -140,7 +155,14 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
 
   let stage: { text: string; color: string } | null = null;
   if (current?.status === 'ACCEPTED') {
-    if (worker.status === 'WORKING_ON_SITE') stage = { text: 'Вы на месте. Работы на борту.', color: 'var(--ok)' };
+    if (worker.status === 'WORKING_ON_SITE' && mcc) {
+      stage = mcc.phase === 'INSPECTING' ? { text: 'Вы у борта: осмотр. Закончите — отметьте, что нашли.', color: 'var(--accent-text)' }
+        : mcc.phase === 'FINDING' ? { text: 'Осмотр закончен. Что нашли?', color: 'var(--warn)' }
+        : mcc.phase === 'PENDING' ? { text: `Деталь нескоро: предложено отложить дефект по MEL${mcc.mel ? ` (кат. ${mcc.mel})` : ''}. Решает MCC — оставайтесь у борта.`, color: 'var(--warn)' }
+        : mcc.decision === 'AOG' ? { text: 'AOG: борт на земле. Устраняем.', color: 'var(--danger)' }
+        : mcc.waitingPart ? { text: 'Решение: устранить. Ждём деталь у борта.', color: 'var(--warn)' }
+        : { text: 'Решение: устранить на месте. Работы на борту.', color: 'var(--ok)' };
+    } else if (worker.status === 'WORKING_ON_SITE') stage = { text: 'Вы на месте. Работы на борту.', color: 'var(--ok)' };
     else if (worker.status === 'BOARDING_VEHICLE') stage = { text: 'Получение машины и инструмента', color: 'var(--accent-text)' };
     else if (arriveSec != null) {
       const left = Math.max(0, arriveSec - simClockSec);
@@ -177,6 +199,17 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                 {cancelled.closeReason ? `Причина: ${cancelled.closeReason}. ` : ''}{worker.status === 'RETURNING_TO_BASE' ? 'Возвращайтесь на базу.' : 'Дальнейших действий не требуется.'}
               </div>
               <button className="ui-btn ui-btn-sm" onClick={() => setDismissedCancels(prev => new Set(prev).add(cancelled.id))}>Понял</button>
+            </div>
+          )}
+          {closed && (
+            <div className="rounded-xl p-3 space-y-1.5" role="status" style={{ background: 'var(--ok-soft)', border: '1px solid var(--ok)' }}>
+              <div className="text-[13.5px] font-semibold" style={{ color: 'var(--ok)' }}>
+                {closed.closure === 'DEFERRED' ? `Стоянка ${closed.standLabel}: дефект отложен по MEL` : `Стоянка ${closed.standLabel}: дефект не подтвердился`}
+              </div>
+              <div className="text-[12.5px] leading-snug" style={{ color: 'var(--text-2)' }}>
+                {closed.closure === 'DEFERRED' ? 'Решение MCC: ВС допущено с отложенным дефектом. Вы свободны.' : 'ВС допущено. Вы свободны.'}
+              </div>
+              <button className="ui-btn ui-btn-sm" onClick={() => setDismissedCancels(prev => new Set(prev).add(closed.id))}>Понял</button>
             </div>
           )}
           {current ? (
@@ -251,8 +284,20 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                 </div>
               )}
 
+              {askFinding && task?.id && (
+                <div className="rounded-xl p-2.5 space-y-2" style={{ background: mcc!.phase === 'FINDING' ? 'var(--warn-soft)' : 'var(--surface-2)', border: `1px solid ${mcc!.phase === 'FINDING' ? 'var(--warn)' : 'var(--border)'}` }}>
+                  <div className="text-[13px] font-semibold">{mcc!.phase === 'FINDING' ? 'Осмотр закончен — что нашли?' : 'Закончили осмотр раньше?'}</div>
+                  <input className="ui-input" maxLength={200} value={findingNote} onChange={e => setFindingNote(e.target.value)} placeholder="Коротко, что видно (необязательно)" />
+                  <div className="grid gap-1.5">
+                    <button className="ui-btn ui-btn-primary" onClick={() => onFinding!(task.id!, 'CONFIRMED', findingNote.trim() || undefined)}>Дефект подтверждён</button>
+                    <button className="ui-btn ui-btn-danger" onClick={() => onFinding!(task.id!, 'AOG', findingNote.trim() || undefined)}>Вылет невозможен — AOG</button>
+                    <button className="ui-btn" onClick={() => onFinding!(task.id!, 'NOT_CONFIRMED', findingNote.trim() || undefined)}>Дефект не подтвердился</button>
+                  </div>
+                </div>
+              )}
+
               {/* AOG объявляет только принявший вызов: непринятый ещё может уйти другому */}
-              {onSetPriority && current.status === 'ACCEPTED' && (
+              {onSetPriority && current.status === 'ACCEPTED' && !askFinding && (
                 confirmPriority ? (
                   <div className="rounded-lg p-2.5 space-y-2" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
                     <div className="text-[12px] leading-snug" style={{ color: 'var(--text-2)' }}>

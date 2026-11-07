@@ -118,6 +118,21 @@ const Detail: React.FC<{ session: Session; shift: ArchivedShift; onResumed: (s: 
         </div>
       )}
 
+      {s?.mcc && s.mcc.reviewed > 0 && (
+        <div className="rounded-lg px-2.5 py-2 text-[12.5px] leading-relaxed space-y-0.5" style={{ background: 'var(--surface-2)' }}>
+          <div className="ui-label">Решение MCC · {s.mcc.reviewed}</div>
+          <div>
+            Устранили {s.mcc.rectified}, отложили по MEL {s.mcc.deferred}{s.mcc.aog ? `, AOG ${s.mcc.aog}` : ''}{s.mcc.noFault ? `, не подтвердилось ${s.mcc.noFault}` : ''}.
+            {' '}Решал начальник смены: {s.mcc.byLead}{s.mcc.byTimeout ? `; без решения в срок — устранили: ${s.mcc.byTimeout}` : ''}.
+          </div>
+          {s.mcc.deferredList.map(d => (
+            <div key={d.id} style={{ color: 'var(--text-2)' }}>
+              <span className="num">{d.id}</span> · {d.stand.replace(/^Стоянка\s*/i, '')}{d.tail ? ` · ${d.tail}` : ''} · {d.fault} · MEL {d.melRef}, кат. {d.mel}, до {new Date(d.dueAt).toLocaleDateString('ru-RU')}
+            </div>
+          ))}
+        </div>
+      )}
+
       <div className="flex flex-wrap gap-1.5">
         <button className="ui-btn ui-btn-sm ui-btn-primary" disabled={!resumable || busy} onClick={() => void resume()} title="Новая смена с новым кодом начнётся с итогового состояния этой: вызовы, сотрудники, часы">
           <Play className="w-3.5 h-3.5" /> {busy ? 'Открываю…' : 'Продолжить эту смену'}

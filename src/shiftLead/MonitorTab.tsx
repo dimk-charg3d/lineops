@@ -4,7 +4,8 @@
  * конвейер вызовов и ресурсы. Всё считается из состояния смены.
  */
 import React from 'react';
-import { AlertTriangle, ArrowUpRight, CheckCircle2, Clock, MapPin, Package, PhoneOff, Car, Users, Workflow, Activity, ShieldCheck, Siren } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, CheckCircle2, ClipboardCheck, Clock, MapPin, Package, PhoneOff, Car, Users, Workflow, Activity, ShieldCheck, Siren } from 'lucide-react';
+import { MccDecisionCard } from '../components/MccDecisionCard';
 import { rollSummary, zoneLabel } from '../services/emergency';
 import { closureLeft } from '../services/closureTarget';
 import type { EngineCommand } from '../engine/ShiftEngine';
@@ -91,6 +92,11 @@ export interface MonitorTabProps {
 
 export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies, connectedEngineers, onDebug, onMap, send }) => {
   const proposals = state.tasks.filter(t => t.cascadeProposal);
+  // Решение MCC: предложено отложить по MEL; деталь задерживается после «устранить» — можно отложить
+  const mccPending = state.tasks.filter(t => t.status !== 'COMPLETED' && t.mcc?.phase === 'PENDING');
+  const mccLate = state.tasks.filter(t => t.status === 'WORKING' && t.mcc?.phase === 'DECIDED' && t.mcc.decision === 'RECTIFY' && t.mel && t.priority !== 'AOG' && t.partPlan && !t.partPlan.delivered);
+  const deferred = [...(state.deferredDefects ?? [])].reverse();
+  const nowMs = Date.now();
   const closures = state.closures ?? [];
   const emergency = state.emergency ?? null;
   const { tasks, workers, simClockSec, requests, notifications, couriers } = state;
@@ -138,6 +144,11 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
     ...risks.filter(r => !aog.some(t => t.id === r.taskId)).map<Attention>(r => ({
       key: `risk-${r.taskId}`, tone: r.lateMin > 0 ? 'danger' : 'warn', kind: 'Норматив', taskId: r.taskId, stand: r.standLabel,
       title: r.defectLabel, side: riskText(r), onClick: () => goMap(r.taskId)
+    })),
+    ...mccPending.map<Attention>(t => ({
+      key: `mcc-${t.id}`, tone: 'warn', kind: 'MCC', taskId: t.id, stand: t.standLabel,
+      title: `Отложить по MEL${t.mel ? ` кат. ${t.mel}` : ''}? ${t.mcc?.proposal?.reason ?? ''}`, detail: 'Без решения дефект устраняют',
+      side: `${Math.max(0, Math.round(state.regulation.mccDecisionSec - (t.mcc?.waitSec ?? 0)))} с`, onClick: () => goMap(t.id)
     })),
     ...escalations.map<Attention>(t => ({
       key: `esc-${t.id}`, tone: 'warn', kind: 'Эскалация', taskId: t.id, stand: t.standLabel,
@@ -236,6 +247,46 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
                     </div>
                   </div>
                 ))}
+              </div>
+            </Panel>
+          )}
+
+          {(mccPending.length > 0 || mccLate.length > 0) && (
+            <Panel title={`Решение MCC · ${mccPending.length + mccLate.length}`} icon={<ClipboardCheck className="w-4 h-4" />} tone="warn">
+              <div className="space-y-2.5">
+                {[...mccPending, ...mccLate].map(t => (
+                  <div key={t.id} className="space-y-1.5">
+                    <div className="flex items-baseline gap-2 text-[13px]">
+                      <button className="num font-semibold hover:underline" onClick={() => goMap(t.id)}>{t.id}</button>
+                      <span className="ui-tag num">{shortStand(t.standLabel)}</span>
+                      <span className="truncate" style={{ color: 'var(--text-2)' }}>{t.defectLabel || t.categoryLabel}{t.tailNumber ? ` · ${t.tailNumber}` : ''}</span>
+                    </div>
+                    <MccDecisionCard
+                      task={t}
+                      decisionSec={state.regulation.mccDecisionSec}
+                      canDecide
+                      workerName={id => workers.find(w => w.id === id)?.name}
+                      onDecide={input => send({ type: 'MCC_DECISION', taskId: t.id, ...input })}
+                    />
+                  </div>
+                ))}
+              </div>
+            </Panel>
+          )}
+
+          {deferred.length > 0 && (
+            <Panel title={`Отложенные дефекты · ${deferred.length}`} icon={<ClipboardCheck className="w-4 h-4" />}>
+              <div className="space-y-1 text-[12.5px] max-h-[220px] overflow-y-auto">
+                {deferred.map(d => {
+                  const overdue = d.dueAtMs < nowMs;
+                  return (
+                    <div key={d.id} className="grid grid-cols-[auto_1fr_auto] items-baseline gap-x-2" title={[d.comment, d.partName ? `деталь: ${d.partName}` : '', `решил: ${d.decidedBy}`].filter(Boolean).join(' · ')}>
+                      <span className="num font-semibold">{d.id}</span>
+                      <span className="truncate"><span className="ui-tag num mr-1">{shortStand(d.standLabel)}</span>{d.tailNumber ? `${d.tailNumber} · ` : ''}{d.defectLabel} · MEL {d.melRef}, кат. {d.mel}{d.placard ? ' · INOP' : ''}</span>
+                      <span className="num shrink-0" style={{ color: overdue ? 'var(--danger)' : 'var(--text-3)' }}>{overdue ? 'срок вышел' : `до ${new Date(d.dueAtMs).toLocaleDateString('ru-RU')}`}</span>
+                    </div>
+                  );
+                })}
               </div>
             </Panel>
           )}

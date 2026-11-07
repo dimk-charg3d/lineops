@@ -10,13 +10,16 @@
  */
 import type { OtoTask } from '../types';
 
-export type GanttPhase = 'QUEUE' | 'TRANSIT' | 'WAIT' | 'WORK';
+/** INSPECT — осмотр у борта, MCC — ждём решения MCC (предложено отложить по MEL) */
+export type GanttPhase = 'QUEUE' | 'TRANSIT' | 'WAIT' | 'INSPECT' | 'MCC' | 'WORK';
 export type GanttView = 'CALLS' | 'STANDS' | 'CREW';
 
 export const PHASE_LABEL: Record<GanttPhase, string> = {
   QUEUE: 'Ожидание в очереди',
   TRANSIT: 'Бригада в пути',
   WAIT: 'Ожидание на борту',
+  INSPECT: 'Осмотр у борта',
+  MCC: 'Решение MCC',
   WORK: 'Работы на борту'
 };
 
@@ -97,11 +100,26 @@ export function buildBar(task: OtoTask, nowSecIn: number): GanttBar {
     const onSite = arrivalSec ?? started;
     if (workStarted != null) {
       if (workStarted - onSite >= MIN_WAIT_SEC) push('WAIT', onSite, workStarted);
+      // Решение MCC: сначала осмотр, затем (если предлагали отложить) ожидание решения
+      const m = task.mcc;
+      const factEnd = done ?? nowSec;
+      let workFrom = workStarted;
+      if (m) {
+        const inspectEnd = Math.min(m.findingAtSimSec ?? factEnd, factEnd);
+        push('INSPECT', workStarted, inspectEnd);
+        workFrom = inspectEnd;
+        if (m.findingAtSimSec != null && m.proposal?.decision === 'DEFER') {
+          const decidedAt = Math.min(m.decidedAtSimSec ?? factEnd, factEnd);
+          push('MCC', m.findingAtSimSec, decidedAt);
+          workFrom = decidedAt;
+        }
+      }
       if (done != null) {
-        push('WORK', workStarted, done);
+        // Отложен по MEL или не подтвердился: устранения не было
+        if (!task.closure) push('WORK', workFrom, done);
       } else {
         const left = Math.max(0, workSec - (task.elapsedWorkSec || 0));
-        push('WORK', workStarted, nowSec);
+        if (!m || m.phase === 'DECIDED') push('WORK', workFrom, nowSec);
         push('WORK', nowSec, nowSec + left, true);
       }
     } else if (done != null) {

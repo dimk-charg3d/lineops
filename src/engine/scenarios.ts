@@ -448,6 +448,7 @@ export class ScenarioDirector {
       this.scenarioWeather = false;
       this.host.applyWeather('CLEAR');
     }
+
     // Ограничения диспетчера — факт с перрона: сценарий их не снимает, вызовы и маршруты их учитывают.
     // Чистый лист — только «Сброс»
     if (scenarioId === 'reset') this.host.clearClosures();
