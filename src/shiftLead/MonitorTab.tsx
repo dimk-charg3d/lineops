@@ -20,7 +20,7 @@ import { courierStatusText } from '../services/partsLogistics';
 import type { MapFocus } from './focus';
 import { Panel, Pips, Stat } from './ui';
 import { EtaBars, SlaChart } from './MonitorCharts';
-import { etaStats, slaSummary } from './monitorMetrics';
+import { etaStats, hourlySlices, slaSummary } from './monitorMetrics';
 
 const shortStand = (label: string) => label.replace(/^Стоянка\s*/i, '');
 const fmtMin = (min: number) => `${Math.max(0, Math.round(min * 10) / 10).toString().replace('.', ',')} мин`;
@@ -78,6 +78,51 @@ const CallRow: React.FC<{ task: OtoTask; onClick: () => void }> = ({ task, onCli
     </button>
   );
 };
+
+/** Метрика смены: крупная цифра, «из скольких», пояснение и мини-график по часам */
+interface Kpi {
+  label: string;
+  value: React.ReactNode;
+  unit?: string;
+  of?: number;
+  tone?: 'ok' | 'warn' | 'danger';
+  sub: string;
+  spark?: (number | null)[];
+  sparkColor?: string;
+}
+
+const TONE_COLOR = { ok: 'var(--ok)', warn: 'var(--warn)', danger: 'var(--danger)' } as const;
+
+/** Линия по часам смены; пустые часы — разрыв линии */
+const Spark: React.FC<{ values: (number | null)[]; color: string }> = ({ values, color }) => {
+  const nums = values.filter((v): v is number => v != null);
+  if (nums.length < 2) return null;
+  const max = Math.max(...nums, 1);
+  const n = values.length;
+  const pts = values.map((v, i) => (v == null ? null : `${(i / Math.max(1, n - 1)) * 100},${28 - (v / max) * 24}`));
+  const runs: string[] = [];
+  let cur: string[] = [];
+  pts.forEach(p => { if (p == null) { if (cur.length > 1) runs.push(cur.join(' ')); cur = []; } else cur.push(p); });
+  if (cur.length > 1) runs.push(cur.join(' '));
+  return (
+    <svg viewBox="0 0 100 30" preserveAspectRatio="none" className="w-full h-7 block" aria-hidden>
+      {runs.map((r, i) => <polyline key={i} points={r} fill="none" stroke={color} strokeWidth={1.75} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />)}
+    </svg>
+  );
+};
+
+const KpiCard: React.FC<{ k: Kpi }> = ({ k }) => (
+  <div className="ui-panel px-4 pt-3.5 pb-3 min-w-0 flex flex-col">
+    <div className="text-[12px] font-medium truncate" style={{ color: 'var(--text-2)' }}>{k.label}</div>
+    <div className="mt-2 flex items-baseline gap-1">
+      <span className="num text-[30px] font-bold leading-none" style={{ color: k.tone ? TONE_COLOR[k.tone] : 'var(--text)' }}>{k.value}</span>
+      {k.of != null && <span className="num text-[15px] font-semibold" style={{ color: 'var(--text-3)' }}>/ {k.of}</span>}
+      {k.unit && <span className="text-[13px]" style={{ color: 'var(--text-3)' }}>{k.unit}</span>}
+    </div>
+    <div className="text-[11.5px] mt-1.5 truncate" style={{ color: 'var(--text-3)' }}>{k.sub}</div>
+    <div className="mt-auto pt-2 h-9">{k.spark && <Spark values={k.spark} color={k.sparkColor ?? (k.tone ? TONE_COLOR[k.tone] : 'var(--ok)')} />}</div>
+  </div>
+);
 
 export interface MonitorTabProps {
   state: EngineState;
@@ -186,33 +231,43 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
     { label: 'Прочие', n: rest, color: 'var(--st-return)' },
   ];
 
+  // Сколько ждёт самый долгий вызов в очереди и почасовые ряды для мини-графиков
+  const longestWaitMin = byStatus('QUEUED').reduce((m, t) => Math.max(m, t.createdAtSimSec != null ? (simClockSec - t.createdAtSimSec) / 60 : 0), 0);
+  // Только прошедшие часы смены: будущие нули на мини-графике выглядели бы как спад
+  const slices = hourlySlices(tasks, simClockSec).slice(0, Math.floor(simClockSec / 3600) + 1);
+  const freeVehicles = roster.filter(v => !v.holderId).length;
+  const gseFree = gse.reduce((n, g) => n + g.free, 0);
+  const gseTotal = gse.reduce((n, g) => n + g.total, 0);
+  const hasDecisions = attention.length > 0 || proposals.length > 0 || mccPending.length > 0 || mccLate.length > 0 || deferred.length > 0 || !!emergency || closures.length > 0;
+  const kpis: Kpi[] = [
+    { label: 'В норматив', value: sla.pct == null ? '—' : `${sla.pct}%`, tone: sla.pct == null ? undefined : sla.pct < 95 ? 'danger' : 'ok',
+      sub: sla.judged ? `${sla.ok} из ${sla.judged} · цель 95%` : 'оценивать пока нечего', spark: slices.map(x => x.pct) },
+    { label: 'Среднее прибытие', value: eta.avgMin == null ? '—' : (Math.round(eta.avgMin * 10) / 10).toString().replace('.', ','), unit: eta.avgMin == null ? undefined : 'мин',
+      tone: eta.avgMin != null && eta.avgMin > 15 ? 'danger' : undefined,
+      sub: eta.total ? `до 5 мин: ${eta.buckets[0].count} · больше 15: ${eta.buckets[3].count}` : 'назначений пока нет' },
+    { label: 'Открыто вызовов', value: open.length, sub: `в пути ${byStatus('DISPATCHED').length} · у борта ${byStatus('WORKING').length}`, spark: slices.map(x => x.count), sparkColor: 'var(--accent)' },
+    { label: 'Ждут бригаду', value: byStatus('QUEUED').length, tone: byStatus('QUEUED').length ? 'warn' : undefined,
+      sub: byStatus('QUEUED').length ? `дольше всех ${fmtMin(longestWaitMin)}` : 'очередь пуста' },
+    { label: 'Люди свободны', value: free.length, of: onShift.length, sub: `у борта ${onBoard.length} · в пути ${transit.length}` },
+    { label: 'Машины свободны', value: freeVehicles, of: roster.length, tone: roster.length && freeVehicles === 0 ? 'danger' : undefined,
+      sub: `спецтехника ${gseFree} из ${gseTotal}` },
+  ];
+
   return (
     <div className="space-y-3">
-      {/* 1. Вердикт и главные цифры — одной строкой, без растянутых ячеек */}
-      <section className="ui-panel flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-2.5" style={{ boxShadow: `inset 3px 0 0 ${verdict.color}` }}>
-        <div className="flex items-center gap-2.5 min-w-0 mr-2">
-          <VerdictIcon className="w-[18px] h-[18px] shrink-0" style={{ color: verdict.color }} />
-          <div className="min-w-0">
-            <div className="text-[13.5px] font-semibold leading-tight">{verdict.title}</div>
-            <div className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>{verdict.sub}</div>
-          </div>
-        </div>
-        {[
-          { value: open.length, label: 'открыто' },
-          { value: byStatus('QUEUED').length, label: 'ждут бригаду', tone: byStatus('QUEUED').length > 0 ? 'var(--warn)' : undefined },
-          { value: byStatus('DISPATCHED').length, label: 'в пути' },
-          { value: byStatus('WORKING').length, label: 'у борта' },
-          { value: sla.pct == null ? '—' : `${sla.pct}%`, label: 'в норматив', tone: sla.pct == null ? undefined : sla.pct < 95 ? 'var(--danger)' : 'var(--ok)' },
-          { value: eta.avgMin == null ? '—' : `${(Math.round(eta.avgMin * 10) / 10).toString().replace('.', ',')} мин`, label: 'среднее прибытие' },
-        ].map(m => (
-          <div key={m.label} className="flex items-baseline gap-1.5">
-            <span className="num text-[17px] font-bold leading-none" style={{ color: m.tone ?? 'var(--text)' }}>{m.value}</span>
-            <span className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>{m.label}</span>
-          </div>
-        ))}
-      </section>
+      {/* 1. Вердикт смены — строкой, метрики — крупными карточками */}
+      <div className="flex items-center gap-2 px-1">
+        <VerdictIcon className="w-4 h-4 shrink-0" style={{ color: verdict.color }} />
+        <span className="text-[13.5px] font-semibold">{verdict.title}</span>
+        <span className="text-[12.5px]" style={{ color: 'var(--text-3)' }}>· {verdict.sub}</span>
+      </div>
+      <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>
+        {kpis.map(k => <KpiCard key={k.label} k={k} />)}
+      </div>
 
-      <div className="grid gap-3 items-start" style={{ gridTemplateColumns: 'minmax(0, 1fr) 400px' }}>
+      {/* 2. Что требует решения (только если есть) и вызовы */}
+      <div className="grid gap-3 items-start" style={{ gridTemplateColumns: hasDecisions ? 'minmax(0, 1fr) minmax(0, 1fr)' : 'minmax(0, 1fr)' }}>
+        {hasDecisions && (
         <div className="space-y-3 min-w-0">
           {/* 2. Лента вмешательства: пустую не показываем — «в норме» уже сказано сверху */}
           {attention.length > 0 && (
@@ -321,6 +376,9 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
             </Panel>
           )}
 
+        </div>
+        )}
+        <div className="min-w-0">
           {/* 3. Конвейер вызовов */}
           <Panel title="Вызовы в работе" count={open.length} icon={<Workflow className="w-4 h-4" />}>
             {open.length === 0 ? (
@@ -346,56 +404,17 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
             )}
           </Panel>
 
-          {/* 4. Транспорт и детали */}
-          <Panel title="Транспорт и детали" icon={<Car className="w-4 h-4" />}>
-            <div className="flex flex-wrap gap-x-6 gap-y-2 mb-3">
-              <Stat value={`${roster.filter(v => !v.holderId).length}/${roster.length}`} label="машин свободно" />
-              <Stat value={gse.reduce((n, g) => n + g.free, 0)} label="спецтехники свободно" />
-              <Stat value={couriers?.filter(c => c.status === 'IDLE').length ?? 0} label="шаттлов на складах" />
-              <Stat value={partsWaiting.length} label="ждут деталь" tone={partsWaiting.length ? 'warn' : undefined} />
-            </div>
-            <div className="grid gap-x-8 gap-y-1" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 280px))' }}>
-              {gse.map(g => (
-                <div key={g.kind} className="flex items-center gap-2 min-w-0 text-[12.5px] py-0.5" title={`${VEHICLE_KIND_LABELS[g.kind]}: свободно ${g.free} из ${g.total}`}>
-                  <span className="truncate" style={{ color: g.free === 0 ? 'var(--danger)' : 'var(--text-2)' }}>{VEHICLE_KIND_LABELS[g.kind]}</span>
-                  <span className="ml-auto shrink-0"><Pips free={g.free} total={g.total} /></span>
-                </div>
-              ))}
-            </div>
-            {((couriers ?? []).length > 0 || partsWaiting.length > 0) && (
-              <div className="mt-3 pt-3 border-t space-y-1" style={{ borderColor: 'var(--border)' }}>
-                {(couriers ?? []).map(c => (
-                  <div key={c.id} className="flex items-center gap-2 text-[12.5px]">
-                    <Package className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-3)' }} />
-                    <span className="shrink-0 w-14 truncate">{c.label.replace(/^шаттл /, '')}</span>
-                    <span className="truncate" style={{ color: 'var(--text-3)' }}>{courierStatusText(c, tasks)}</span>
-                  </div>
-                ))}
-                {partsWaiting.map(t => (
-                  <div key={t.id} className="min-w-0">
-                    <div className="flex items-center gap-2 text-[12.5px]">
-                      <Package className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--warn)' }} />
-                      <span className="num font-semibold shrink-0 whitespace-nowrap">{t.id}</span>
-                      <span className="truncate" style={{ color: 'var(--text-2)' }}>{t.partPlan?.partName}</span>
-                    </div>
-                    {t.partPlan?.explanation && <div className="pl-[22px] text-[11.5px] truncate" style={{ color: 'var(--text-3)' }} title={t.partPlan.explanation}>{t.partPlan.explanation}</div>}
-                  </div>
-                ))}
-              </div>
-            )}
-          </Panel>
         </div>
+      </div>
 
-        <div className="space-y-3 min-w-0">
-          {/* 5. Темп реакции: норматив по часам и распределение прибытия */}
-          <Panel title="Соблюдение норматива" icon={<Activity className="w-4 h-4" />} right={<span className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>по часам смены</span>}>
-            <SlaChart tasks={tasks} simClockSec={simClockSec} shiftStartHour={state.shiftStartHour} />
-          </Panel>
-
-          <Panel title="Время прибытия бригад" icon={<Clock className="w-4 h-4" />}>
-            <EtaBars tasks={tasks} />
-          </Panel>
-
+      {/* 3. Норматив по часам, прибытие, люди */}
+      <div className="grid gap-3 items-stretch" style={{ gridTemplateColumns: 'minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr)' }}>
+        <Panel title="Соблюдение норматива" icon={<Activity className="w-4 h-4" />} right={<span className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>по часам смены</span>}>
+          <SlaChart tasks={tasks} simClockSec={simClockSec} shiftStartHour={state.shiftStartHour} />
+        </Panel>
+        <Panel title="Время прибытия бригад" icon={<Clock className="w-4 h-4" />}>
+          <EtaBars tasks={tasks} />
+        </Panel>
           {/* 6. Люди */}
           <Panel title="Люди на смене" count={onShift.length} icon={<Users className="w-4 h-4" />} right={<button className="ui-btn ui-btn-sm" onClick={() => goMap()}>На карту</button>}>
             <div className="flex gap-[2px] h-2.5" role="img" aria-label="Состав смены по состоянию">
@@ -448,10 +467,50 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
               </div>
             )}
           </Panel>
-        </div>
       </div>
+
+      {/* 4. Транспорт и детали */}
+          {/* 4. Транспорт и детали */}
+          <Panel title="Транспорт и детали" icon={<Car className="w-4 h-4" />}>
+            <div className="flex flex-wrap gap-x-6 gap-y-2 mb-3">
+              <Stat value={`${roster.filter(v => !v.holderId).length}/${roster.length}`} label="машин свободно" />
+              <Stat value={gse.reduce((n, g) => n + g.free, 0)} label="спецтехники свободно" />
+              <Stat value={couriers?.filter(c => c.status === 'IDLE').length ?? 0} label="шаттлов на складах" />
+              <Stat value={partsWaiting.length} label="ждут деталь" tone={partsWaiting.length ? 'warn' : undefined} />
+            </div>
+            <div className="grid gap-x-8 gap-y-1" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 280px))' }}>
+              {gse.map(g => (
+                <div key={g.kind} className="flex items-center gap-2 min-w-0 text-[12.5px] py-0.5" title={`${VEHICLE_KIND_LABELS[g.kind]}: свободно ${g.free} из ${g.total}`}>
+                  <span className="truncate" style={{ color: g.free === 0 ? 'var(--danger)' : 'var(--text-2)' }}>{VEHICLE_KIND_LABELS[g.kind]}</span>
+                  <span className="ml-auto shrink-0"><Pips free={g.free} total={g.total} /></span>
+                </div>
+              ))}
+            </div>
+            {((couriers ?? []).length > 0 || partsWaiting.length > 0) && (
+              <div className="mt-3 pt-3 border-t space-y-1" style={{ borderColor: 'var(--border)' }}>
+                {(couriers ?? []).map(c => (
+                  <div key={c.id} className="flex items-center gap-2 text-[12.5px]">
+                    <Package className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-3)' }} />
+                    <span className="shrink-0 w-14 truncate">{c.label.replace(/^шаттл /, '')}</span>
+                    <span className="truncate" style={{ color: 'var(--text-3)' }}>{courierStatusText(c, tasks)}</span>
+                  </div>
+                ))}
+                {partsWaiting.map(t => (
+                  <div key={t.id} className="min-w-0">
+                    <div className="flex items-center gap-2 text-[12.5px]">
+                      <Package className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--warn)' }} />
+                      <span className="num font-semibold shrink-0 whitespace-nowrap">{t.id}</span>
+                      <span className="truncate" style={{ color: 'var(--text-2)' }}>{t.partPlan?.partName}</span>
+                    </div>
+                    {t.partPlan?.explanation && <div className="pl-[22px] text-[11.5px] truncate" style={{ color: 'var(--text-3)' }} title={t.partPlan.explanation}>{t.partPlan.explanation}</div>}
+                  </div>
+                ))}
+              </div>
+            )}
+          </Panel>
     </div>
   );
 };
+
 
 export default MonitorTab;
