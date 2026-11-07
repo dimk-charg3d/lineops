@@ -146,6 +146,28 @@ describe('архив смен через HTTP', () => {
     expect((await get(base, '/api/shifts/export?code=ZZZZ', s.token)).status).toBe(404);
   });
 
+  it('IP операторов в выгрузке и журнале отдаются только начальнику-аудитору (chief)', async () => {
+    const base = await start();
+    store.putUser('chief', hashPassword('pw'), 'SHIFT_LEAD');
+    const s = await shiftWithCalls(base);
+
+    // Обычный диспетчер: в выгрузке есть событие входа, но без IP
+    const bundle = await (await get(base, `/api/shifts/export?code=${s.room}`, s.token)).json();
+    const login = bundle.events.find(e => e.type === 'login');
+    expect(login).toBeTruthy();
+    expect('ip' in login.data).toBe(false);
+
+    // Живой журнал диспетчера — тоже без IP ни в одном событии
+    const cur = await (await post(base, '/api/rooms')).json();
+    const jr = await (await get(base, '/api/journal', cur.token)).json();
+    expect(jr.every(e => !(e.data && 'ip' in e.data))).toBe(true);
+
+    // chief (аудитор) IP видит
+    const ch = await (await post(base, '/api/login', { login: 'chief', password: '' })).json();
+    const asChief = await (await get(base, `/api/shifts/export?code=${s.room}`, ch.token)).json();
+    expect('ip' in asChief.events.find(e => e.type === 'login').data).toBe(true);
+  });
+
   it('продолжить смену вручную: новая смена с тем же состоянием, старая остаётся в архиве', async () => {
     const base = await start();
     const s = await shiftWithCalls(base, 'idle');
