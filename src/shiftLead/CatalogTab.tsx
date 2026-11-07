@@ -122,7 +122,7 @@ export const CatalogTab: React.FC<CatalogTabProps> = ({ catalog, send }) => {
   return (
     <div className="grid gap-3" style={{ gridTemplateColumns: 'minmax(320px, 380px) minmax(0, 1fr)' }}>
       <Panel
-        title={`Каталог работ · ${rows.length}`}
+        title="Каталог работ" count={rows.length}
         right={
           <button className="ui-btn ui-btn-sm" onClick={() => setAdding(v => !v)} title="Добавить тип неисправности">
             {adding ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />} Добавить
@@ -200,6 +200,7 @@ export const CatalogTab: React.FC<CatalogTabProps> = ({ catalog, send }) => {
         style={{ maxHeight: 'calc(100vh - 80px)' }}
         bodyClassName="flex-1 min-h-0 overflow-y-auto"
       >
+        <div className="max-w-[880px]">
         <div className="text-[11.5px] mb-3" style={{ color: 'var(--text-3)' }}>
           {selected.fault.id}{selected.source === 'BASE' ? ' · базовая позиция' : ' · добавлено в этой смене'}{selected.overridden ? ' · изменена' : ''}
         </div>
@@ -263,6 +264,7 @@ export const CatalogTab: React.FC<CatalogTabProps> = ({ catalog, send }) => {
           <button className="ui-btn ui-btn-primary" onClick={save} disabled={!totalCrew || !draft.name.trim()}><Check className="w-4 h-4" /> Сохранить</button>
           <button className="ui-btn" onClick={() => setDraft(draftOf(selected.fault))}>Отменить правки</button>
         </div>
+      </div>
       </Panel>
 
       {adding && (

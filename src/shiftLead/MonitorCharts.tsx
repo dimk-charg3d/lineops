@@ -57,13 +57,13 @@ export const SlaChart: React.FC<{ tasks: OtoTask[]; simClockSec: number; shiftSt
 
   return (
     <div>
-      <div className="flex items-center justify-between gap-3 mb-2 text-[11.5px]" style={{ color: 'var(--text-3)' }}>
+      <div className="flex items-center justify-between gap-3 mb-2 text-[11.5px] whitespace-nowrap" style={{ color: 'var(--text-3)' }}>
         <div className="flex items-center gap-3">
-          <LegendDot color="var(--ok)" label="В норматив, %" />
-          <LegendDot color="var(--accent)" label="Вызовов за час" />
+          <LegendDot color="var(--ok)" label="норматив, %" />
+          <LegendDot color="var(--accent)" label="вызовов/ч" />
         </div>
         <span>
-          Всего в норматив{' '}
+          всего{' '}
           <b className="num text-[13px]" style={{ color: total.pct == null ? 'var(--text-3)' : total.pct < TARGET ? 'var(--danger)' : 'var(--ok)' }}>
             {total.pct == null ? '—' : `${total.pct}%`}
           </b>
@@ -148,32 +148,32 @@ export const SlaChart: React.FC<{ tasks: OtoTask[]; simClockSec: number; shiftSt
 
 const ETA_COLOR: Record<string, string> = { express: 'var(--ok)', normal: 'var(--accent)', limit: 'var(--warn)', late: 'var(--danger)' };
 
-/** Распределение планового времени прибытия по вызовам с назначенной бригадой. */
+const ETA_SHORT: Record<string, string> = { express: 'до 5 мин', normal: '5–10', limit: '10–15', late: 'больше 15' };
+
+/** Распределение планового времени прибытия: одна составная полоса и четыре числа под ней */
 export const EtaBars: React.FC<{ tasks: OtoTask[] }> = ({ tasks }) => {
   const { buckets, total, avgMin } = etaStats(tasks);
   return (
     <div>
-      <div className="space-y-2.5">
-        {buckets.map(b => {
-          const pct = total > 0 ? Math.round((b.count / total) * 100) : 0;
-          return (
-            <div key={b.id} title={`${b.label}: ${b.count} из ${total}`}>
-              <div className="flex items-baseline justify-between text-[12.5px] mb-1">
-                <span style={{ color: 'var(--text-2)' }}>{b.label}</span>
-                <span className="num font-semibold">
-                  {b.count} <span className="font-normal text-[11.5px]" style={{ color: 'var(--text-3)' }}>{pct}%</span>
-                </span>
-              </div>
-              <div className="h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--surface-3)' }}>
-                <div className="h-full rounded-full" style={{ width: `${pct}%`, background: ETA_COLOR[b.id], transition: 'width 0.3s' }} />
-              </div>
-            </div>
-          );
-        })}
+      <div className="flex items-baseline justify-between mb-2">
+        <span className="text-[12px]" style={{ color: 'var(--text-3)' }}>{total ? `${total} ${total === 1 ? 'назначение' : 'назначений'}` : 'Назначений пока нет'}</span>
+        <span className="text-[12px]" style={{ color: 'var(--text-3)' }}>среднее <b className="num text-[13px]" style={{ color: 'var(--text)' }}>{avgMin == null ? '—' : `${(Math.round(avgMin * 10) / 10).toString().replace('.', ',')} мин`}</b></span>
       </div>
-      <div className="flex items-center justify-between text-[12.5px] mt-3 pt-2.5 border-t" style={{ borderColor: 'var(--border)' }}>
-        <span style={{ color: 'var(--text-3)' }}>Среднее время прибытия</span>
-        <b className="num">{avgMin == null ? '—' : `${(Math.round(avgMin * 10) / 10).toString().replace('.', ',')} мин`}</b>
+      <div className="flex gap-[2px] h-2 rounded-full overflow-hidden" style={{ background: 'var(--surface-3)' }} role="img" aria-label="Время прибытия по назначениям">
+        {buckets.filter(b => b.count > 0).map(b => (
+          <div key={b.id} style={{ flex: b.count, background: ETA_COLOR[b.id] }} title={`${b.label}: ${b.count}`} />
+        ))}
+      </div>
+      <div className="grid grid-cols-4 gap-2 mt-2.5">
+        {buckets.map(b => (
+          <div key={b.id} className="min-w-0" title={b.label}>
+            <div className="num text-[15px] font-semibold leading-none" style={{ color: b.id === 'late' && b.count > 0 ? 'var(--danger)' : 'var(--text)' }}>{b.count}</div>
+            <div className="flex items-center gap-1.5 text-[11px] mt-1" style={{ color: 'var(--text-3)' }}>
+              <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: ETA_COLOR[b.id] }} />
+              <span className="truncate">{ETA_SHORT[b.id]}</span>
+            </div>
+          </div>
+        ))}
       </div>
     </div>
   );

@@ -61,7 +61,7 @@ export const IntegrationsTab: React.FC<{ session: Session }> = ({ session }) => 
   };
 
   return (
-    <div className="grid gap-3 lg:grid-cols-2 items-start">
+    <div className="grid gap-3 lg:grid-cols-2 items-start max-w-[1400px]">
       {error && <div className="lg:col-span-2"><Inset tone="danger">{error}</Inset></div>}
       {secret && (
         <div className="lg:col-span-2">
