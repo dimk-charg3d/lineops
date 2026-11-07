@@ -13,11 +13,12 @@ interface FeedEvent { id: number; type: string; at: string; data: { stand?: stri
 
 const SCOPE_LABEL: Record<string, string> = {
   'calls:write': 'вызовы', 'requests:write': 'заявки', 'workers:write': 'сотрудники и GPS', 'parts:write': 'склад ЗИП', 'emergency:write': 'ЧС: объявление и отбой',
-  'crew:write': 'ответы инженеров', 'catalog:write': 'каталог неисправностей', 'shift:write': 'регламент и парк', 'audit:read': 'журнал и архив', webhooks: 'вебхуки', override: 'решения начальника (AOG, ручное назначение)'
+  'crew:write': 'ответы инженеров', 'catalog:write': 'каталог неисправностей', 'shift:write': 'регламент и парк', 'audit:read': 'журнал и архив', webhooks: 'вебхуки', override: 'решения начальника (AOG, ручное назначение, решение MCC)'
 };
 const EVENT_LABEL: Record<string, string> = {
   'call.created': 'Вызов создан', 'call.assigned': 'Назначена бригада', 'call.crew_arrived': 'Бригада у борта', 'call.work_started': 'Работы начаты', 'call.completed': 'Вызов закрыт',
   'emergency.declared': 'Объявлена ЧС', 'emergency.all_sheltered': 'ЧС: все в укрытии', 'emergency.cleared': 'Отбой ЧС',
+  'call.inspected': 'Осмотр: что нашли', 'call.mcc_pending': 'Нужно решение MCC', 'call.mcc_decided': 'Решение MCC', 'defect.deferred': 'Дефект отложен по MEL',
   'call.cancelled': 'Вызов отменён', 'call.priority_changed': 'Сменился приоритет', 'sla.risk': 'Риск норматива', 'sla.breached': 'Норматив нарушен', 'part.planned': 'План доставки детали',
   'part.delivered': 'Деталь у борта', 'request.created': 'Заявка извне', 'request.accepted': 'Заявка принята', 'request.rejected': 'Заявка отклонена',
   'call.crew_accepted': 'Инженер принял вызов', 'call.crew_declined': 'Инженер отказался',

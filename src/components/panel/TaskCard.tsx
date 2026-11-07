@@ -12,6 +12,8 @@ import { getRegulation } from '../../services/regulation';
 import { CLEARANCE_BY, clearanceMinutes } from '../../services/offStand';
 import { stockLine } from '../../services/partsLogistics';
 import type { PanelModel } from './model';
+import { MccDecisionCard } from '../MccDecisionCard';
+import { MCC_FINDING_LABEL } from '../../services/mcc';
 
 export function renderTask(m: PanelModel, task: OtoTask) {
   const { manualReasonByTask, setManualReasonByTask, onSelectStand, workers, simClockSec, onManualAssign, onCancelTask, onUnassign, onCascadeDecision, onSetPriority, role, onOpenPhone, expandedTaskId, setExpandedTaskId, cancelAsk, setCancelAsk, manualWorkerByTask, setManualWorkerByTask, unassignTarget, setUnassignTarget, unassignReason, setUnassignReason, workerById, active, statByTask, notesByTask } = m;
@@ -58,10 +60,29 @@ export function renderTask(m: PanelModel, task: OtoTask) {
   } else if (task.status === 'DISPATCHED') {
     statusText = `Бригада в пути · ${transitPct}%`;
     barPct = transitPct;
+  } else if (task.status === 'WORKING' && task.mcc && task.mcc.phase !== 'DECIDED') {
+    // Осмотр у борта и решение MCC: работы до конца не идут
+    const mcc = task.mcc;
+    const inspectPct = Math.min(100, Math.floor(((task.elapsedWorkSec || 0) / Math.max(1, mcc.inspectSec)) * 100));
+    statusText = mcc.phase === 'INSPECTING' ? `Осмотр у борта · ${inspectPct}%`
+      : mcc.phase === 'FINDING' ? 'Осмотр закончен · ждём, что нашёл инженер'
+      : `${mcc.finding ? `${MCC_FINDING_LABEL[mcc.finding]} · ` : ''}ждём решения MCC`;
+    barPct = mcc.phase === 'INSPECTING' ? inspectPct : 100;
+    barColor = 'var(--warn)';
+  } else if (task.status === 'WORKING' && task.mcc && task.partPlan && !task.partPlan.delivered && task.partPlan.mode !== 'VIA_STORE' && task.partPlan.mode !== 'NONE') {
+    statusText = task.partPlan.mode === 'ORDER' ? 'Устранение · ждём поставку детали'
+      : task.partPlan.mode === 'QUEUED' ? 'Устранение · ждём свободный шаттл'
+      : `Устранение · ждём деталь (${task.partPlan.courierLabel})`;
+    barPct = workPct;
+    barColor = 'var(--warn)';
   } else if (task.status === 'WORKING') {
     statusText = `Работы на борту · ${workPct}%`;
     barPct = workPct;
     barColor = 'var(--ok)';
+  } else if (task.closure === 'DEFERRED') {
+    statusText = `Отложен по MEL${task.mel ? ` кат. ${task.mel}` : ''}${task.mcc?.dueAtMs ? ` до ${new Date(task.mcc.dueAtMs).toLocaleDateString('ru-RU')}` : ''}${task.mcc?.melRef ? ` · ${task.mcc.melRef}` : ''}`;
+  } else if (task.closure === 'NO_FAULT') {
+    statusText = 'Дефект при осмотре не подтвердился · ВС допущено';
   } else {
     statusText = `Завершен за ${formatCompletedTaskDuration(task)}`;
   }
@@ -96,7 +117,7 @@ export function renderTask(m: PanelModel, task: OtoTask) {
           <span className="text-[12px] truncate" style={{ color: 'var(--text-3)' }}>{task.tailNumber ? `${task.tailNumber} · ` : ''}{shortAircraft(task.aircraftType)}</span>
           <span className="flex-1" />
           {isCompleted
-            ? <span className="ui-tag ui-tag-ok">Готово</span>
+            ? <span className={`ui-tag ${task.closure === 'DEFERRED' ? 'ui-tag-warn' : 'ui-tag-ok'}`}>{task.closure === 'DEFERRED' ? 'Отложен MEL' : task.closure === 'NO_FAULT' ? 'Не подтв.' : 'Готово'}</span>
             : <span className={`ui-tag ${PRIORITY_TAG[task.priority]}`}>{PRIORITY_LABEL[task.priority]}</span>}
           <ChevronDown className={`w-4 h-4 transition-transform ${isExpanded ? 'rotate-180' : ''}`} style={{ color: 'var(--text-3)' }} />
         </div>
@@ -128,6 +149,20 @@ export function renderTask(m: PanelModel, task: OtoTask) {
             ) : (
               <div className="text-[12px]" style={{ color: 'var(--text-3)' }}>{deniedReason(role, 'UNASSIGN_WORKER')}</div>
             )}
+          </div>
+        )}
+
+        {!isCompleted && task.mcc && (
+          <div className="mt-1.5">
+            <MccDecisionCard
+              task={task}
+              decisionSec={getRegulation().mccDecisionSec}
+              canDecide={!!m.onMccDecision && can(role, 'MCC_DECISION')}
+              deniedText={deniedReason(role, 'MCC_DECISION')}
+              workerName={id => workerById.get(id)?.name}
+              onDecide={input => m.onMccDecision?.(task.id, input)}
+              compact
+            />
           </div>
         )}
 
@@ -357,7 +392,7 @@ export function renderTask(m: PanelModel, task: OtoTask) {
                 const last = task.priorityLog?.at(-1);
                 return last ? (
                   <div className="text-[12px] mt-1" style={{ color: 'var(--text-3)' }}>
-                    {PRIORITY_LABEL[last.to]}: {last.by === 'ENGINEER' ? `инженер${last.workerName ? ` ${last.workerName}` : ''}` : 'диспетчер'}, <span className="num">{formatSimClock(last.atSimSec)}</span>
+                    {PRIORITY_LABEL[last.to]}: {last.by === 'ENGINEER' ? `инженер${last.workerName ? ` ${last.workerName}` : ''}` : last.by === 'MCC' ? 'решение MCC' : 'диспетчер'}, <span className="num">{formatSimClock(last.atSimSec)}</span>
                   </div>
                 ) : null;
               })()}

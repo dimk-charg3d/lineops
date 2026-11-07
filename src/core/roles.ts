@@ -7,7 +7,9 @@ export type RoleAction =
   | 'UNASSIGN_WORKER'
   | 'CONFIGURE_SHIFT'
   | 'EDIT_FAULT_CATALOG'
-  | 'EDIT_TASK_CREW';
+  | 'EDIT_TASK_CREW'
+  /** Решение MCC по дефекту: отложить по MEL, устранить, AOG — дежурный инженер MCC, у нас начальник смены */
+  | 'MCC_DECISION';
 
 export const ROLE_LABEL: Record<Role, string> = {
   DISPATCHER: 'Диспетчер',
@@ -20,7 +22,8 @@ const SHIFT_LEAD_ONLY: ReadonlySet<RoleAction> = new Set<RoleAction>([
   'UNASSIGN_WORKER',
   // Каталог и состав идущего вызова меняют только из кабинета начальника смены
   'EDIT_FAULT_CATALOG',
-  'EDIT_TASK_CREW'
+  'EDIT_TASK_CREW',
+  'MCC_DECISION'
 ]);
 
 export function can(role: Role, action: RoleAction): boolean {

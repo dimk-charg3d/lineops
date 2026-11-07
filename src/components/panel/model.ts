@@ -5,6 +5,7 @@ import { Role } from '../../core/roles';
 import { explainCandidates } from '../../services/candidateExplain';
 import { DefectRequest, OtoTask, TaskCrewMember, Worker, Stand, Facility, CrewNotification, DispatchStat, CategoryCode, TaskPriority, PartPlan } from '../../types';
 import type { NewWorkerInput } from '../../engine/roster';
+import type { MccDecisionInput } from '../../services/mcc';
 import { getFaultById, filterFaults } from '../../constants';
 import { suggestFaults } from '../../constants/faultCatalog';
 import { Courier, PartsStock } from '../../services/partsLogistics';
@@ -44,6 +45,8 @@ export interface RightPanelProps {
   /** Снять исполнителя с вызова (бригада в пути) с причиной */
   onUnassign: (taskId: string, workerId: string, reason: string) => void;
   onCascadeDecision: (taskId: string, workerId: string, approve: boolean) => void;
+  /** Решение MCC по дефекту после осмотра (начальник смены) */
+  onMccDecision?: (taskId: string, input: MccDecisionInput) => void;
   /** Приоритет вызова в обе стороны; пересчёт очереди и назначений делает ядро */
   onSetPriority: (taskId: string, priority: TaskPriority) => void;
   role: Role;

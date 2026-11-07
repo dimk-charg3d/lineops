@@ -257,7 +257,7 @@ export const DebugTab: React.FC<DebugTabProps> = ({ state, stands, timeline, loa
                     <div key={i} className="flex items-baseline gap-2">
                       <span className="num" style={{ color: 'var(--text-3)' }}>{formatSimClock(p.atSimSec, state.shiftStartHour)}</span>
                       <span>{PRIORITY_LABEL[p.from]} → <b>{PRIORITY_LABEL[p.to]}</b></span>
-                      <span style={{ color: 'var(--text-3)' }}>{p.by === 'ENGINEER' ? `инженер ${p.workerName ?? ''}` : 'диспетчерская'}</span>
+                      <span style={{ color: 'var(--text-3)' }}>{p.by === 'ENGINEER' ? `инженер ${p.workerName ?? ''}` : p.by === 'MCC' ? 'решение MCC' : 'диспетчерская'}</span>
                     </div>
                   ))}
                 </div>

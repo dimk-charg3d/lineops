@@ -176,6 +176,8 @@ export const Header: React.FC<HeaderProps> = ({
   const queued = tasks.filter(t => t.status === 'QUEUED' && !t.emergencyHold).length;
   // На паузе ЧС — отдельно: это не нехватка людей, а решение диспетчера
   const held = tasks.filter(t => t.status === 'QUEUED' && t.emergencyHold).length;
+  // Предложено отложить по MEL: ждут решения MCC (начальника смены)
+  const mccPending = tasks.filter(t => t.status !== 'COMPLETED' && t.mcc?.phase === 'PENDING').length;
   const within = dispatchStats.length > 0
     ? Math.round((dispatchStats.filter(s => s.within15).length / dispatchStats.length) * 100)
     : null;
@@ -309,6 +311,12 @@ export const Header: React.FC<HeaderProps> = ({
           <span>в очереди</span>
           <span className="num text-[15px] font-semibold" style={{ color: queued > 0 ? 'var(--warn)' : 'var(--text)' }}>{queued}</span>
         </div>
+        {mccPending > 0 && (
+          <div className="flex items-baseline gap-1.5" title="Осмотр закончен, деталь нескоро: предложено отложить по MEL, решает начальник смены. Без решения дефект устраняют">
+            <span>решение MCC</span>
+            <span className="num text-[15px] font-semibold" style={{ color: 'var(--warn)' }}>{mccPending}</span>
+          </div>
+        )}
         {held > 0 && (
           <div className="flex items-baseline gap-1.5" title="Вызовы в зоне ЧС: ждут отбоя, норматив не идёт">
             <span>пауза ЧС</span>

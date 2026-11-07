@@ -239,4 +239,5 @@ describe('осмотр и решение MCC в ядре смены', () => {
     back.dispatch({ type: 'MCC_DECISION', taskId: 'S2', decision: 'DEFER', by: 'chief' });
     expect(back.getState().deferredDefects.map(d => d.id)).toEqual(['DD-0001', 'DD-0002']);
   });
+
 });

@@ -23,7 +23,7 @@ import { LinkStatus, ServerLink, Session, WorkerOption, fetchWorkers, login, loa
 import { EngineerFeed, selectEngineerView } from '../components/EngineerFeed';
 import { CATEGORY_WORD, EngineerProfile } from '../components/EngineerProfile';
 import { AogAlarm, AogRaisedBanner, aogNoticeKey, isAogAlarm, isAogRaisedNotice, useAogAlarmSound, useAogNoticeAcks } from '../components/AogAlarm';
-import { CategoryCode, CrewNotification, TaskPriority } from '../types';
+import { CategoryCode, CrewNotification, MccFinding, TaskPriority } from '../types';
 import { useEngineerScene } from '../hooks/useEngineerScene';
 import { formatSimClock } from '../utils/time';
 import { GpsMapper, GpsProblem, watchGps } from '../services/gpsTracker';
@@ -241,6 +241,8 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
 
   // AOG по своему вызову: автора (инженер) и сотрудника сервер ставит сам
   const setPriority = useCallback((taskId: string, priority: TaskPriority) => act({ type: 'SET_PRIORITY', taskId, priority }), [act]);
+  // Что нашёл при осмотре: сотрудника сервер ставит по входу
+  const finding = useCallback((taskId: string, f: MccFinding, note?: string) => act({ type: 'MCC_FINDING', taskId, finding: f, ...(note ? { note } : {}) }), [act]);
 
   // GPS — по выбору инженера: разрешение спрашивает браузер, точки уходят, только пока есть связь
   const [gpsOn, setGpsOn] = useState(false);
@@ -387,6 +389,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
           onRespond={respond}
           onWithdraw={withdraw}
           onSetPriority={setPriority}
+          onFinding={finding}
           scene={scene}
           emergency={emergency}
           onEmergencyAck={emergencyAck}
@@ -466,6 +469,7 @@ const TabEngineer: React.FC = () => {
   const respond = (notificationId: string, accept: boolean) => channelRef.current?.postMessage({ t: 'respond', notificationId, accept });
   const withdraw = (notificationId: string, reason: string) => channelRef.current?.postMessage({ t: 'withdraw', notificationId, reason });
   const setPriority = (taskId: string, priority: TaskPriority) => { if (workerId) channelRef.current?.postMessage({ t: 'priority', workerId, taskId, priority }); };
+  const finding = (taskId: string, f: MccFinding, note?: string) => { if (workerId) channelRef.current?.postMessage({ t: 'finding', workerId, taskId, finding: f, ...(note ? { note } : {}) }); };
   const alarm = isAogAlarm(view?.current as CrewNotification | undefined);
   const { acks, ack } = useAogNoticeAcks();
   const raised = isAogRaisedNotice(view?.current as CrewNotification | undefined, acks);
@@ -533,6 +537,7 @@ const TabEngineer: React.FC = () => {
           onRespond={respond}
           onWithdraw={withdraw}
           onSetPriority={setPriority}
+          onFinding={finding}
           scene={scene}
           emergency={emergency}
           onEmergencyAck={emergencyAck}

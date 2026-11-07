@@ -43,17 +43,21 @@ type Filter = 'ALL' | 'OPEN' | 'BREACHED';
 const VIEW_LABEL: Record<GanttView, string> = { CALLS: 'Вызовы', STANDS: 'Стоянки', CREW: 'Сотрудники' };
 const FILTER_LABEL: Record<Filter, string> = { ALL: 'Все', OPEN: 'Открытые', BREACHED: 'С нарушением' };
 
-const PHASES: GanttPhase[] = ['QUEUE', 'TRANSIT', 'WAIT', 'WORK'];
+const PHASES: GanttPhase[] = ['QUEUE', 'TRANSIT', 'WAIT', 'INSPECT', 'MCC', 'WORK'];
 const PHASE_COLOR: Record<GanttPhase, string> = {
   QUEUE: 'var(--text-3)',
   TRANSIT: 'var(--st-transit)',
   WAIT: 'var(--warn)',
+  INSPECT: 'var(--accent)',
+  MCC: 'var(--danger)',
   WORK: 'var(--st-work)'
 };
 const PHASE_HINT: Record<GanttPhase, string> = {
   QUEUE: 'Вызов создан, бригада ещё не назначена: нет свободных допущенных или спецтехники.',
   TRANSIT: 'Бригада назначена и едет или идёт к борту по дорожному графу перрона.',
   WAIT: 'Бригада у борта, работы не начаты: ждут подтверждения от всех или деталь со склада.',
+  INSPECT: 'Осмотр и поиск неисправности: идёт, пока деталь ещё в пути. Заканчивается находкой инженера.',
+  MCC: 'Деталь нескоро, пункт MEL допускает отсрочку: ждём решения MCC. Без решения дефект устраняют.',
   WORK: 'Работы на борту. Длительность берётся из нормативов каталога неисправностей.'
 };
 

@@ -86,9 +86,18 @@ const EntryDetails: React.FC<{ e: TechLogEntry }> = ({ e }) => (
 
     {e.action && <Field label="Выполненные работы">{e.action}</Field>}
 
+    {e.deferral && (
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <Field label="Пункт MEL">{e.deferral.melRef}{e.deferral.mel ? `, кат. ${e.deferral.mel}` : ''}</Field>
+        <Field label="Срок устранения"><span className="num">{e.deferral.dueAtMs ? new Date(e.deferral.dueAtMs).toLocaleDateString('ru-RU') : '—'}</span></Field>
+        <Field label="Процедуры и плакард">{[e.deferral.procedures.m ? '(M) выполнена' : '(M) —', e.deferral.procedures.o ? '(O) передана' : '(O) —', e.deferral.placard ? 'INOP установлен' : 'без плакарда'].join(' · ')}</Field>
+        <Field label="Решение MCC">{e.deferral.decidedBy}{e.deferral.comment ? ` · ${e.deferral.comment}` : ''}</Field>
+      </div>
+    )}
+
     {e.crs ? (
-      <div className="ui-card p-2.5" style={{ borderColor: 'var(--ok)' }}>
-        <div className="ui-label">Допуск к эксплуатации (CRS)</div>
+      <div className="ui-card p-2.5" style={{ borderColor: e.closure === 'DEFERRED' ? 'var(--warn)' : 'var(--ok)' }}>
+        <div className="ui-label">{e.closure === 'DEFERRED' ? 'Допуск к эксплуатации с отложенным дефектом (CRS)' : 'Допуск к эксплуатации (CRS)'}</div>
         <div className="mt-0.5">{e.crs.text}</div>
         <div className="mt-1 num" style={{ color: 'var(--text-2)' }}>
           {e.crs.name} · свидетельство {e.crs.category} · таб. {e.crs.tabNo} · {logClock(e.crs.atSimSec)}
@@ -192,7 +201,7 @@ export const TechLogModal: React.FC<TechLogModalProps> = ({ isOpen, onClose, tas
                           {e.arrivalMin} мин
                         </span>
                       )}
-                      <span className={`ui-tag shrink-0 hidden sm:inline-flex ${statusTag(e)}`}>{TECH_LOG_STATUS_LABEL[e.status]}</span>
+                      <span className={`ui-tag shrink-0 hidden sm:inline-flex ${e.closure === 'DEFERRED' ? 'ui-tag-warn' : statusTag(e)}`}>{e.closure === 'DEFERRED' ? 'Закрыта, отложено по MEL' : e.closure === 'NO_FAULT' ? 'Закрыта, не подтвердился' : TECH_LOG_STATUS_LABEL[e.status]}</span>
                     </button>
                     {open && <EntryDetails e={e} />}
                   </div>

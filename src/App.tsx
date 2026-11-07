@@ -292,6 +292,8 @@ export function App() {
     declareEmergency,
     clearEmergency,
     emergencyAck,
+    mccFinding,
+    mccDecision,
     setManualAckWorkerIds,
     archivedTasks,
     allHistoricalTasks
@@ -428,7 +430,8 @@ export function App() {
   const risks = useMemo(() => slaRisks(tasks, workers, simClockSec, getRegulation().slaWarnMin), [tasks, workers, simClockSec]);
 
   const bridge = useEngineerBridge({ workers, tasks, notifications: crewNotifications, simClockSec, shiftStartHour, airfieldMode, onRespond: respondToNotification, onWithdraw: withdrawFromCall,
-    onSetPriority: (taskId, priority, workerId) => setTaskPriority(taskId, priority, 'ENGINEER', workerId), emergency, onEmergencyAck: emergencyAck });
+    onSetPriority: (taskId, priority, workerId) => setTaskPriority(taskId, priority, 'ENGINEER', workerId), emergency, onEmergencyAck: emergencyAck,
+    onMccFinding: (taskId, finding, workerId, note) => mccFinding(taskId, finding, workerId, note) });
 
   // Вход начат как продолжение прошлой смены: сказать об этом один раз
   useEffect(() => {
@@ -1234,6 +1237,7 @@ export function App() {
           onCancelTask={cancelTask}
           onUnassign={unassignWorker}
           onCascadeDecision={decideCascade}
+          onMccDecision={mccDecision}
           onSetPriority={(taskId, priority) => setTaskPriority(taskId, priority, 'DISPATCHER')}
           role={role}
           onOpenPhone={openPhone}
@@ -1262,6 +1266,7 @@ export function App() {
             scene={phoneScene}
             emergency={emergency}
             onEmergencyAck={emergencyAck}
+            onMccFinding={mccFinding}
             onClose={() => setIsPhoneOpen(false)}
             offsetForPanel={showCoverage}
           />
