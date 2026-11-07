@@ -14,6 +14,7 @@
  */
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { ShieldCheck } from 'lucide-react';
 import { buildCustomScene, buildSvoScene } from './services/mapScene';
 import { svoAsLayout } from './services/svoLayout';
 import { callCounts, computeStandHeat, heatWeights } from './services/standHeat';
@@ -1031,8 +1032,6 @@ export function App() {
         isPhoneOpen={isPhoneOpen}
         onTogglePhone={() => (isPhoneOpen ? setIsPhoneOpen(false) : openPhone())}
         pendingNotifications={pendingNotifications}
-        showCoverage={showCoverage}
-        onToggleCoverage={() => setShowCoverage(prev => !prev)}
       />
 
       <main className="flex-1 w-full relative overflow-hidden">
@@ -1072,7 +1071,20 @@ export function App() {
           emergencyZone={emergencyDraft ?? emergency?.zone ?? null}
           emergencyPreview={!!emergencyDraft}
           emergencyShelters={emergencyShelters}
-          viewTools={<ClosuresPanel closures={closures} simClockSec={simClockSec} onClear={clearClosure} />}
+          viewTools={<>
+            <ClosuresPanel closures={closures} simClockSec={simClockSec} onClear={clearClosure} />
+            <button
+              type="button"
+              className={`ui-btn ui-btn-icon ${showCoverage ? 'ui-btn-active' : ''}`}
+              style={{ boxShadow: 'var(--shadow)' }}
+              onClick={() => setShowCoverage(prev => !prev)}
+              title={showCoverage ? 'Скрыть слой готовности перрона' : 'Готовность перрона: где бригада успевает за 15 мин, и автоперестановка'}
+              aria-label="Готовность перрона"
+              aria-pressed={showCoverage}
+            >
+              <ShieldCheck className="w-4 h-4" style={showCoverage ? { color: 'var(--ok)' } : undefined} />
+            </button>
+          </>}
           onMapContextMenu={(x, y, screen, hit) => {
             setFieldPrompt(null);
             const stand = hit.standId ? activeStands.find(s => s.id === hit.standId) : undefined;

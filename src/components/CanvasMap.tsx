@@ -8,7 +8,7 @@
  * ============================================================================
  */
 
-import React, { useState } from 'react';
+import React from 'react';
 import { Worker, OtoTask, ThemeMode, WeatherMode, DayPart, AirportElement, AirportConnection, AirfieldMode, Stand, Closure, EmergencyZone } from '../types';
 import { useCanvasEngine } from '../hooks';
 import type { Courier } from '../services/partsLogistics';
@@ -42,7 +42,7 @@ interface CanvasMapProps {
   emergencyShelters?: { x: number; y: number; label: string }[];
   /** Панель закрытий поверх карты */
   overlay?: React.ReactNode;
-  /** Кнопки рядом с «Весь перрон · Север · Юг» (ограничения) */
+  /** Кнопки слева сверху над картой: ограничения, готовность */
   viewTools?: React.ReactNode;
   airfieldMode?: AirfieldMode;
   theme: ThemeMode;
@@ -87,7 +87,7 @@ const TOOLTIP_PEOPLE = 10;
 const TOOLTIP_KIND: Record<string, string> = { WORKER: 'Сотрудник', STAND: 'Стоянка', FACILITY: 'База' };
 
 export const CanvasMap: React.FC<CanvasMapProps> = (props) => {
-  const { airfieldMode = 'SVO', isPhoneOpen = false } = props;
+  const { isPhoneOpen = false } = props;
   const {
     containerRef,
     canvasRef,
@@ -97,18 +97,11 @@ export const CanvasMap: React.FC<CanvasMapProps> = (props) => {
     handleMouseUp,
     handleClick,
     handleContextMenu,
-    handlePresetFocus,
     isDraggingWorker
   } = useCanvasEngine({
     ...props,
     viewInsets: { left: isPhoneOpen ? PHONE_INSET : props.showCoverageLayer ? COVERAGE_INSET : 0, right: RIGHT_PANEL_INSET }
   });
-
-  const [focusPreset, setFocusPreset] = useState<'ALL' | 'NORTH' | 'SOUTH'>('ALL');
-  const onPreset = (preset: 'ALL' | 'NORTH' | 'SOUTH') => {
-    setFocusPreset(preset);
-    handlePresetFocus(preset);
-  };
 
   return (
     <div
@@ -125,19 +118,7 @@ export const CanvasMap: React.FC<CanvasMapProps> = (props) => {
 
       {/* Кнопки вида */}
       <div className="absolute top-3 left-3 z-10 flex items-center gap-2" onMouseDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
-        <div className="ui-seg" style={{ boxShadow: 'var(--shadow)' }}>
-          <button data-active={focusPreset === 'ALL'} onClick={() => onPreset('ALL')} title="Показать весь перрон">Весь перрон</button>
-          {airfieldMode === 'SVO' && (
-            <>
-              <button data-active={focusPreset === 'NORTH'} onClick={() => onPreset('NORTH')} title="Северный терминальный комплекс">Север</button>
-              <button data-active={focusPreset === 'SOUTH'} onClick={() => onPreset('SOUTH')} title="Южный терминальный комплекс">Юг</button>
-            </>
-          )}
-        </div>
         {props.viewTools}
-        <span className="text-[12px] hidden lg:inline" style={{ color: 'var(--text-3)' }}>
-          Клик по стоянке — новый вызов · правая кнопка — ограничения и вызов вне стоянки · перетащите свободного — переместить
-        </span>
       </div>
 
       {props.overlay}
