@@ -448,6 +448,13 @@ export function createApp({
   /** Смена для заявки извне: без входа, поэтому предел запросов и промахов по коду как у /api/workers */
   const reportRoom = (ctx, code) => {
     if (workersMisses.over(ctx.ip) || workersLimit.hit(ctx.ip)) throw new HttpError(429, 'too_many_requests');
+    // Без кода — работающая смена: пилот и наземная служба кода смены не знают.
+    // Берётся та, где сейчас кто-то за пультом и кто был там последним; иначе последняя идущая
+    if (!code) {
+      const live = rooms.list().sort((a, b) => Number(rooms.deskCount(b) > 0) - Number(rooms.deskCount(a) > 0) || b.lastDeskAt - a.lastDeskAt)[0];
+      if (!live) throw new HttpError(404, 'room_closed');
+      return live;
+    }
     const room = rooms.get(code);
     if (!room) { workersMisses.hit(ctx.ip); throw new HttpError(404, 'room_closed'); }
     return room;
@@ -751,7 +758,12 @@ export function createApp({
     },
     {
       method: 'GET', path: '/api/requests/status', handler: ctx => {
-        const status = reportRoom(ctx, ctx.url.searchParams.get('room')).host.requestStatus(ctx.url.searchParams.get('id'));
+        const code = ctx.url.searchParams.get('room');
+        const id = ctx.url.searchParams.get('id');
+        // Заявка без кода смены: ищется по номеру во всех идущих сменах
+        const status = code
+          ? reportRoom(ctx, code).host.requestStatus(id)
+          : (reportRoom(ctx, null), rooms.list().map(r => r.host.requestStatus(id)).find(Boolean) ?? null);
         if (!status) throw new HttpError(404, 'unknown_request');
         return status;
       }

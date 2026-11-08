@@ -760,6 +760,17 @@ describe('заявка извне: пилот сообщает, диспетче
     expect(status).toEqual({ id, status: 'NEW' });
   });
 
+  it('без кода смены: форма, заявка и статус — в работающую смену (пилот кода не знает)', async () => {
+    const { base, room } = await boot();
+    const form = await (await fetch(`${base}/api/requests/form`)).json();
+    expect(form.stands.length).toBeGreaterThan(0);
+    const res = await post(base, { source: 'GROUND_STAFF', reporter: 'Техник перрона', standId: form.stands[0].id, text: 'Скол на передней кромке' });
+    expect(res.status).toBe(200);
+    const { id } = await res.json();
+    expect(app.rooms.get(room).host.engine.getState().requests.some(r => r.id === id)).toBe(true);
+    expect(await (await fetch(`${base}/api/requests/status?id=${id}`)).json()).toEqual({ id, status: 'NEW' });
+  });
+
   it('вся цепочка: заявка → диспетчер создаёт вызов → заявитель видит назначение; заявитель больше ничего не может', async () => {
     const { ShiftHost } = await import('./host.mjs');
     const host = new ShiftHost({ store: openStore(), createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s) });

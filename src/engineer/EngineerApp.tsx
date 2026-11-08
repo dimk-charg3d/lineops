@@ -30,7 +30,8 @@ import { GpsMapper, GpsProblem, watchGps } from '../services/gpsTracker';
 import { CommandQueue, QueuedCommand, withPendingAnswers } from '../services/commandQueue';
 import { LogoMark } from '../components/Logo';
 import { NetSettings } from '../components/NetSettings';
-import { Megaphone, Settings } from 'lucide-react';
+import { Megaphone, QrCode as QrIcon, Settings } from 'lucide-react';
+import { QrLogin } from './QrLogin';
 import { ReportForm } from './ReportForm';
 import { cancelNotificationText, isNativeApp, nativeCall, nativeEmergency, nativeNotice, nativeShift } from '../services/nativeShell';
 import { EmergencyAlarm } from '../components/EmergencyAlarm';
@@ -135,6 +136,13 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   const [room, setRoom] = useState<string>(readInitialRoom);
   /** Заявка о неисправности без входа в смену */
   const [reporting, setReporting] = useState(false);
+  /** Сканер QR сотрудника: смена и сотрудник подставляются, остаётся PIN */
+  const [scanning, setScanning] = useState(false);
+  const onScanned = useCallback((r: { room: string; workerId: string }) => {
+    setScanning(false);
+    setPickId(r.workerId);
+    setRoom(r.room);
+  }, []);
   const [pickId, setPickId] = useState<string>(() => readInitialWorkerId() || '');
   // PIN инженера хранится только в памяти сессии и не оседает в localStorage
   const [pin, setPin] = useState('');
@@ -309,7 +317,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   if (!session && reporting) {
     return (
       <Shell title="LineOps · заявка" statusText="Сообщить о неисправности" statusOk>
-        <ReportForm room={room} onBack={() => setReporting(false)} />
+        <ReportForm onBack={() => setReporting(false)} />
       </Shell>
     );
   }
@@ -319,18 +327,19 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
       <Shell title="LineOps · инженер" statusText="Вход в смену" statusOk>
         <form onSubmit={doLogin} className="px-4 py-5 flex flex-col gap-3">
           {notice && <div className="text-[12.5px]" style={{ color: 'var(--warn)' }}>{notice}</div>}
+          <button type="button" className="ui-btn ui-btn-primary w-full justify-center" style={{ height: 44 }} onClick={() => setScanning(true)}>
+            <QrIcon size={18} /> Войти по QR-коду
+          </button>
           <label className="block">
             <span className="ui-label">Код смены</span>
-            <input className="ui-input mt-1 num uppercase" maxLength={4} placeholder="K7Q2" value={room} onChange={e => setRoom(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} />
+            <input className="ui-input mt-1 num uppercase" maxLength={4} placeholder="4 знака из шапки диспетчерской" value={room} onChange={e => setRoom(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} />
           </label>
           {workers.length === 0 ? (
-            <div className="text-[13px] leading-relaxed" style={{ color: unreachable ? 'var(--warn)' : 'var(--text-3)' }}>
-              {unreachable
-                ? 'Нет связи с сервером LineOps. Проверьте интернет: приложение подключится само.'
-                : room.length === 4
-                ? 'Смена с таким кодом не найдена или уже закрыта. Код — в шапке диспетчерской.'
-                : 'Введите код смены — 4 знака в шапке диспетчерской.'}
-            </div>
+            (unreachable || room.length === 4) && (
+              <div className="text-[13px] leading-relaxed" style={{ color: 'var(--warn)' }}>
+                {unreachable ? 'Нет связи с сервером LineOps. Проверьте интернет: приложение подключится само.' : 'Смена с таким кодом не найдена или уже закрыта.'}
+              </div>
+            )
           ) : (
             <>
               <label className="block">
@@ -347,12 +356,12 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
               <button type="submit" className="ui-btn ui-btn-primary" disabled={busy || !pin || !pickId}>{busy ? 'Вход…' : 'Войти'}</button>
             </>
           )}
+          {scanning && <QrLogin onResult={onScanned} onClose={() => setScanning(false)} />}
           {/* Пилот, бортпроводник, наземная служба: заявка без входа в смену — текстом или голосом */}
           <div className="pt-3 mt-2 border-t" style={{ borderColor: 'var(--border)' }}>
             <button type="button" className="ui-btn w-full justify-center" onClick={() => setReporting(true)}>
               <Megaphone size={16} /> Сообщить о неисправности
             </button>
-            <div className="text-[12px] mt-1.5 text-center" style={{ color: 'var(--text-3)' }}>Без входа: пилот, бортпроводник, наземная служба, ЦУП</div>
           </div>
         </form>
       </Shell>

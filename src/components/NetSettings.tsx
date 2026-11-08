@@ -92,9 +92,6 @@ export const NetSettings: React.FC<{ onClose: () => void }> = ({ onClose }) => {
         <div className="p-4 flex items-start justify-between gap-3 border-b" style={{ borderColor: 'var(--border)' }}>
           <div className="min-w-0">
             <h3 className="text-[16px] font-bold">Серверы и связь</h3>
-            <p className="text-[13px] mt-0.5" style={{ color: 'var(--text-3)' }}>
-              Маршруты до сервера смены. Если один пропал, приложение переключается на следующий живой, вход и вызовы остаются на месте.
-            </p>
           </div>
           <button type="button" className="ui-btn ui-btn-icon shrink-0" onClick={onClose} aria-label="Закрыть"><X className="w-4 h-4" /></button>
         </div>
@@ -135,10 +132,6 @@ export const NetSettings: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               <button className="ui-btn ui-btn-primary shrink-0" disabled={!text.trim()} onClick={add}><Plus className="w-4 h-4" /> Добавить</button>
             </div>
             {error && <div className="text-[12.5px]" style={{ color: 'var(--danger)' }}>{error}</div>}
-            <p className="text-[11.5px] leading-snug" style={{ color: 'var(--text-3)' }}>
-              Ссылку lineproxy:// печатает узел на вашем сервере (команда <span className="num">lineproxy link</span>). Она содержит ключ: не публикуйте её.
-              Ключ хранится только на этом устройстве.
-            </p>
           </div>
         </div>
       </div>
