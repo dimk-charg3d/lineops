@@ -71,7 +71,7 @@ export const SlaChart: React.FC<{ tasks: OtoTask[]; simClockSec: number; shiftSt
       </div>
 
       <div className="relative" onMouseLeave={() => setHover(null)}>
-        <svg viewBox={`0 0 ${W} ${H}`} className="w-full block" role="img" aria-label="Соблюдение норматива по часам смены и число вызовов в час">
+        <svg viewBox={`0 0 ${W} ${H}`} className="w-full block max-h-[215px]" role="img" aria-label="Соблюдение норматива по часам смены и число вызовов в час">
           {/* Шкала процентов: сетка тонкая и тихая */}
           {[0, 50, 100].map(v => (
             <g key={v}>

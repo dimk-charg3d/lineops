@@ -29,14 +29,14 @@ export const Panel: React.FC<{
     className={`ui-panel min-w-0 flex-1 flex flex-col overflow-hidden ${className}`}
     style={{ ...(tone ? { borderColor: toneColor(tone) } : null), ...style }}
   >
-    <div className="px-4 pt-3 pb-2 shrink-0 flex items-center gap-2 min-h-[40px]">
+    <div className="px-3.5 pt-2.5 pb-1 shrink-0 flex items-center gap-2 min-h-[32px]">
       {icon && <span className="shrink-0 flex [&>svg]:w-3.5 [&>svg]:h-3.5" style={{ color: toneColor(tone) ?? 'var(--text-3)' }}>{icon}</span>}
       <h2 className="text-[12.5px] font-semibold min-w-0 truncate">{title}</h2>
       {count != null && <span className="num text-[12px]" style={{ color: tone ? toneColor(tone) : 'var(--text-3)' }}>{count}</span>}
       <span className="flex-1" />
       {right}
     </div>
-    <div className={`px-4 pb-4 pt-0.5 min-w-0 flex-1 ${bodyClassName}`}>{children}</div>
+    <div className={`px-3.5 pb-3 pt-0.5 min-w-0 flex-1 ${bodyClassName}`}>{children}</div>
   </section>
 );
 
