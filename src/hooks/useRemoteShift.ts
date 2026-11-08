@@ -27,7 +27,7 @@ export interface RemoteShiftLink {
   /** Инженеры, подключённые к серверу со своих телефонов */
   engineers: string[];
   /** Кто сейчас за пультом смены: логин, роль и число подключений (несколько человек могут вести одну смену) */
-  desks: { login: string; role: string; count: number }[];
+  desks: { login: string; role: string; count: number; devices?: string[] }[];
   /** Смена закрыта на сервере: почему (closed_by_desk, idle, evicted…) */
   closedReason: string | null;
   /** С какого момента на экране последнее полученное состояние, а связи нет; null — связь есть */
@@ -53,7 +53,7 @@ export function useRemoteShift(session: Session | null): RemoteShiftLink {
   const [revision, setRevision] = useState(0);
   const [status, setStatus] = useState<LinkStatus | null>(null);
   const [engineers, setEngineers] = useState<string[]>([]);
-  const [desks, setDesks] = useState<{ login: string; role: string; count: number }[]>([]);
+  const [desks, setDesks] = useState<{ login: string; role: string; count: number; devices?: string[] }[]>([]);
   const [toast, setToast] = useState<RemoteShift['toast']>(null);
   const [closedReason, setClosedReason] = useState<string | null>(null);
   const [lostAt, setLostAt] = useState<number | null>(null);
@@ -116,9 +116,12 @@ export function useRemoteShift(session: Session | null): RemoteShiftLink {
         } else if (m.t === 'presence' && Array.isArray(m.engineers)) {
           setEngineers(m.engineers.filter((x): x is string => typeof x === 'string'));
           if (Array.isArray(m.desks)) {
-            setDesks((m.desks as { login?: unknown; role?: unknown; count?: unknown }[])
+            setDesks((m.desks as { login?: unknown; role?: unknown; count?: unknown; devices?: unknown }[])
               .filter(d => typeof d?.login === 'string' && typeof d?.role === 'string')
-              .map(d => ({ login: String(d.login), role: String(d.role), count: Number(d.count) || 1 })));
+              .map(d => ({
+                login: String(d.login), role: String(d.role), count: Number(d.count) || 1,
+                devices: Array.isArray(d.devices) ? d.devices.filter((x): x is string => typeof x === 'string' && /^[0-9A-F]{4}$/.test(x)) : []
+              })));
           }
         } else if (m.t === 'ack' && m.ok === false && typeof m.error === 'string') {
           // Текст присылает сервер; свой словарь — на случай прежней версии сервера

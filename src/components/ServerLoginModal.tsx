@@ -127,7 +127,7 @@ export const ServerLoginModal: React.FC<Props> = ({ onLogin, onRegister, onClose
           <label className="block mb-3">
             <span className="ui-label">Код смены (необязательно)</span>
             <input className="ui-input num uppercase mt-1" maxLength={4} placeholder="K7Q2" value={room} onChange={e => setRoom(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} />
-            <span className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>Если смена уже идёт у коллеги, введите её код: вызовы и назначения общие. Без кода начнётся своя смена.</span>
+            <span className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>Без кода — в идущую смену диспетчерской, если её нет — начнётся новая. Код нужен, чтобы подключиться к чужой смене.</span>
           </label>
         )}
         {error && <div className="text-[12.5px] mb-3" style={{ color: 'var(--danger, #e5484d)' }} role="alert">{error}</div>}

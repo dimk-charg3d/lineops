@@ -39,6 +39,8 @@ export type EngineCommand =
   | { type: 'WITHDRAW'; notificationId: string; reason?: string }
   | { type: 'UNASSIGN'; taskId: string; workerId: string; reason: string }
   | { type: 'MANUAL_ASSIGN'; taskId: string; workerId: string; reason?: string }
+  /** Полуавтомат: диспетчер одобрил бригаду. workerIds пуст — отдать вызов ядру; edited — состав изменён против предложения */
+  | { type: 'APPROVE_CREW'; taskId: string; workerIds: string[]; edited?: boolean; by?: string; device?: string }
   /** Начальник смены решает, снимать ли инженера с плановой работы ради критичного вызова */
   | { type: 'CASCADE_DECISION'; taskId: string; workerId: string; approve: boolean }
   | { type: 'UPDATE_WORKER'; workerId: string; updates: Partial<Worker> }
@@ -244,6 +246,27 @@ export const SCENARIO_NAMES: Record<string, string> = {
 };
 
 /** Кандидат на вызов в форме диспетчера: кто свободен, с допуском, и за сколько доберётся */
+/** Сотрудник в конструкторе бригады (полуавтомат): fits — какие требуемые квалификации вызова он закрывает */
+export interface CrewOption {
+  workerId: string;
+  workerName: string;
+  categoryCode: CategoryCode;
+  etaMinutes: number;
+  vehicleLabel: string;
+  fits: CategoryCode[];
+}
+
+/** Варианты для конструктора: требование вызова, предложение системы и все свободные по времени прибытия */
+export interface CrewOptions {
+  taskId: string;
+  need: { categoryCode: CategoryCode; count: number }[];
+  /** Кого отправила бы система в автомате; пусто — сейчас некого (waitingReason) */
+  proposal: string[];
+  waitingReason?: string;
+  workers: CrewOption[];
+  slaMinutes: number;
+}
+
 export interface DispatchCandidate {
   workerId: string;
   workerName: string;

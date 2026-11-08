@@ -244,6 +244,15 @@ export function useSimulationEngine(
     return engineRef.current!.previewDispatch(task);
   }, [syncLocalCopy]);
 
+  /** Полуавтомат: варианты для конструктора бригады — тем же ядром, что решит сервер */
+  const crewOptions = useCallback((taskId: string) => {
+    syncLocalCopy();
+    return engineRef.current!.crewOptions(taskId);
+  }, [syncLocalCopy]);
+  /** Полуавтомат: диспетчер одобрил бригаду (пустой список — отдать вызов системе) */
+  const approveCrew = useCallback((taskId: string, workerIds: string[], edited: boolean) =>
+    send({ type: 'APPROVE_CREW', taskId, workerIds, edited }), [send]);
+
   const runAlgorithmBenchmark = useCallback((): AlgorithmBenchmarkResult[] => {
     syncLocalCopy();
     return engineRef.current!.runBenchmark();
@@ -309,6 +318,8 @@ export function useSimulationEngine(
     runControlTests,
     runAlgorithmBenchmark,
     previewDispatch,
+    crewOptions,
+    approveCrew,
     activeStands,
     activeFacilities,
     crewNotifications: state.notifications,

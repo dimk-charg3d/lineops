@@ -678,6 +678,12 @@ export interface OtoTask {
   pinnedWorkerId?: string;
   /** Почему система была переопределена: обязательна при ручном выборе, видна в карточке и журнале */
   overrideReason?: string;
+  /** Полуавтомат: вызов создан и ждёт, пока диспетчер одобрит бригаду; ядро его не разбирает */
+  awaitingApproval?: boolean;
+  /** Кто одобрил бригаду в полуавтомате и как: как предложила система или со своими правками */
+  approval?: { by: string; device?: string; atSimSec: number; edited: boolean; crewSize: number };
+  /** Кто создал вызов: логин, роль и отпечаток устройства (ставит сервер) */
+  createdBy?: { login: string; role?: string; device?: string };
   /** Предложение снять инженера с плановой работы, ждёт решения начальника смены */
   cascadeProposal?: CascadeProposal;
   /** Начальник подтвердил снятие этого инженера: выполняется на ближайшем подборе */

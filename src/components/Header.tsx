@@ -26,7 +26,7 @@ import { Logo } from './Logo';
 import { getRegulation } from '../services/regulation';
 import { botLink, leadStart, TELEGRAM_BOT } from '../utils/telegram';
 import {
-  Sun, Moon, Pause, Play, Presentation, Users, Clock, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, GanttChart, CloudSun, Menu, Check, Send, Power, Plane, NotebookText, Archive, History, Flame, Link2, LayoutDashboard } from 'lucide-react';
+  Sun, Moon, Pause, Play, Presentation, Users, Clock, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, GanttChart, CloudSun, Menu, Check, Send, Power, Plane, NotebookText, History, Flame, Link2 } from 'lucide-react';
 
 interface HeaderProps {
   tasks: OtoTask[];
@@ -75,6 +75,9 @@ interface HeaderProps {
   pendingNotifications: number;
   role: Role;
   onRoleChange: (role: Role) => void;
+  /** Режим работы: автомат или полуавтомат (бригаду одобряет диспетчер) */
+  dispatchMode?: 'AUTO' | 'SEMI';
+  onSetDispatchMode?: (mode: 'AUTO' | 'SEMI') => void;
   /** Сервер LineOps: показывается, только если он на связи */
   server?: {
     /** Логин вошедшего; null — вход не выполнен */
@@ -89,7 +92,10 @@ interface HeaderProps {
     /** Тестовый стенд: вход без пароля, роль переключается входом под другой учётной записью */
     openStand?: boolean;
     /** Кто сейчас за пультом этой смены (несколько человек могут вести одну смену) */
-    desks?: { login: string; role: string; count: number }[];
+    desks?: { login: string; role: string; count: number; devices?: string[] }[];
+    /** Отпечаток этого устройства (#7F3A) и его описание */
+    device?: string | null;
+    deviceName?: string | null;
     /** Архив закрытых смен: итоги, события, продолжение */
     onOpenArchive?: () => void;
     /** Присоединиться к идущей смене по коду; возвращает текст ошибки или null, если вошли */
@@ -130,6 +136,8 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenAnalytics,
   onOpenTimeline,
   onOpenSchemes,
+  dispatchMode = 'AUTO',
+  onSetDispatchMode,
   onOpenTechLog,
   onOpenShiftConfig,
   onOpenRegulation,
@@ -155,18 +163,22 @@ export const Header: React.FC<HeaderProps> = ({
   const [joinBusy, setJoinBusy] = useState(false);
   useEffect(() => { if (!isMoreOpen) { setLeadQrOpen(false); setConfirmEnd(false); } }, [isMoreOpen]);
   const moreRef = useRef<HTMLDivElement>(null);
+  // Карточка смены: код, кто за пультом, выход. Раньше клик по кнопке смены сразу выходил из системы
+  const [isShiftOpen, setIsShiftOpen] = useState(false);
+  const shiftRef = useRef<HTMLDivElement>(null);
 
   // Выпадающие меню закрываются кликом вне них
   useEffect(() => {
-    if (!isScenarioOpen && !isMoreOpen && !isWeatherOpen) return;
+    if (!isScenarioOpen && !isMoreOpen && !isWeatherOpen && !isShiftOpen) return;
     const onDown = (e: MouseEvent) => {
       if (scenarioRef.current && !scenarioRef.current.contains(e.target as Node)) setIsScenarioOpen(false);
       if (moreRef.current && !moreRef.current.contains(e.target as Node)) setIsMoreOpen(false);
       if (weatherRef.current && !weatherRef.current.contains(e.target as Node)) setIsWeatherOpen(false);
+      if (shiftRef.current && !shiftRef.current.contains(e.target as Node)) setIsShiftOpen(false);
     };
     window.addEventListener('mousedown', onDown);
     return () => window.removeEventListener('mousedown', onDown);
-  }, [isScenarioOpen, isMoreOpen, isWeatherOpen]);
+  }, [isScenarioOpen, isMoreOpen, isWeatherOpen, isShiftOpen]);
 
   const menuItem = 'w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-[13px] cursor-pointer transition-colors hover:bg-[var(--surface-2)] disabled:opacity-50 disabled:cursor-not-allowed';
 
@@ -334,21 +346,56 @@ export const Header: React.FC<HeaderProps> = ({
       <div className="flex items-center gap-2 shrink-0">
         {server && (
           server.user ? (
+            <div className="relative" ref={shiftRef}>
             <button
-              className="ui-btn"
-              onClick={server.onLogout}
+              className={`ui-btn ${isShiftOpen ? 'ui-btn-active' : ''}`}
+              onClick={() => setIsShiftOpen(v => !v)}
+              aria-expanded={isShiftOpen}
               title={server.notHost
                 ? 'Смена уже ведётся в другой диспетчерской: вызовы отсюда на телефоны не уходят'
-                : server.openStand
-                  ? `Своя смена этой вкладки на сервере${server.room ? ` (${server.room})` : ''} — её же видят бот и телефоны инженеров. Нажмите, чтобы работать отдельно, без сервера`
-                  : 'Подключено к серверу: вызовы уходят на телефоны инженеров. Нажмите, чтобы выйти'}
+                : 'Смена на сервере: код, кто за пультом, выход'}
             >
               <span
                 className="inline-block w-2 h-2 rounded-full"
                 style={{ background: server.notHost ? 'var(--warn)' : server.status === 'open' ? 'var(--ok)' : 'var(--text-3)' }}
               />
-              <span className="hidden min-[1280px]:inline">{server.room ? <>Смена <span className="num font-semibold">{server.room}</span></> : server.openStand ? 'Смена на сервере' : server.user}{server.notHost ? ' · ведёт другая' : server.status === 'open' ? '' : ' · нет связи'}{(() => { const n = (server.desks ?? []).reduce((s, d) => s + d.count, 0); return n > 1 ? <span title={(server.desks ?? []).map(d => `${d.role === 'SHIFT_LEAD' ? 'начальник смены' : 'диспетчер'} ${d.login}${d.count > 1 ? ` ×${d.count}` : ''}`).join(', ')}> · за пультом {n}</span> : null; })()}</span>
+              <span className="hidden min-[1280px]:inline">{server.room ? <>Смена <span className="num font-semibold">{server.room}</span></> : server.openStand ? 'Смена на сервере' : server.user}{server.notHost ? ' · ведёт другая' : server.status === 'open' ? '' : ' · нет связи'}{(() => { const n = (server.desks ?? []).reduce((s, d) => s + d.count, 0); return n > 1 ? <span> · за пультом {n}</span> : null; })()}</span>
             </button>
+            {isShiftOpen && (
+              <div className="ui-panel absolute top-full right-0 mt-2 w-[290px] p-3 z-50 space-y-2.5 text-[13px]">
+                <div className="flex items-baseline justify-between">
+                  <span className="ui-label">Смена</span>
+                  {server.room && <span className="num text-[18px] font-bold tracking-wider">{server.room}</span>}
+                </div>
+                <div className="text-[12px] leading-snug" style={{ color: 'var(--text-3)' }}>
+                  {server.openStand
+                    ? 'Своя смена этой вкладки на сервере: её видят бот и телефоны инженеров.'
+                    : 'Одна смена на диспетчерскую: начальник и другие диспетчеры входят в неё же. Инженеры входят по этому коду.'}
+                </div>
+                {(server.desks ?? []).length > 0 && (
+                  <div className="space-y-1">
+                    <div className="ui-label">За пультом</div>
+                    {(server.desks ?? []).map(d => (
+                      <div key={`${d.role}:${d.login}`} className="flex items-center justify-between">
+                        <span>{d.login}{d.login === server.user ? ' (вы)' : ''}{d.devices?.length ? <span className="num" style={{ color: 'var(--text-3)' }}> · {d.devices.map(x => `#${x}`).join(', ')}</span> : null}</span>
+                        <span style={{ color: 'var(--text-3)' }}>{d.role === 'SHIFT_LEAD' ? 'начальник' : 'диспетчер'}{d.count > 1 ? ` ×${d.count}` : ''}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {server.device && (
+                  <div className="flex items-center justify-between text-[12px]" title="Отпечаток устройства: с ним в журнал пишется каждая команда отсюда">
+                    <span style={{ color: 'var(--text-3)' }}>Это устройство</span>
+                    <span><span className="num font-semibold">#{server.device}</span>{server.deviceName ? <span style={{ color: 'var(--text-3)' }}> · {server.deviceName}</span> : null}</span>
+                  </div>
+                )}
+                <button className="ui-btn w-full justify-center" onClick={() => { setIsShiftOpen(false); server.onLogout(); }}>
+                  {server.openStand ? 'Работать без сервера' : 'Выйти'}
+                </button>
+                {!server.openStand && <div className="text-[11.5px] text-center" style={{ color: 'var(--text-3)' }}>Смена после выхода продолжается. Закрыть её — «Ещё» → «Завершить смену».</div>}
+              </div>
+            )}
+            </div>
           ) : (
             <button className="ui-btn" onClick={server.onLoginClick} title={server.roomError || 'Войти на сервер: роли, журнал смены, вызовы на телефоны инженеров'}>
               {server.roomError ? 'Мест нет' : 'Войти'}
@@ -382,6 +429,19 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
           {isMoreOpen && (
             <div className="ui-panel absolute top-full right-0 mt-2 w-[300px] p-1.5 z-50">
+              {onSetDispatchMode && (
+                <div className="px-2.5 pt-1.5 pb-2" title="Автомат: система сама отправляет бригаду. Полуавтомат: система предлагает варианты, бригаду одобряет или собирает диспетчер">
+                  <div className="ui-label mb-1.5">Режим работы</div>
+                  <div className="ui-seg w-full" role="radiogroup" aria-label="Режим работы">
+                    <button type="button" className="flex-1" data-active={dispatchMode === 'AUTO'} role="radio" aria-checked={dispatchMode === 'AUTO'} onClick={() => onSetDispatchMode('AUTO')}>Автомат</button>
+                    <button type="button" className="flex-1" data-active={dispatchMode === 'SEMI'} role="radio" aria-checked={dispatchMode === 'SEMI'} onClick={() => onSetDispatchMode('SEMI')}>Полуавтомат</button>
+                  </div>
+                  <div className="text-[11px] leading-snug mt-1.5" style={{ color: 'var(--text-3)' }}>
+                    {dispatchMode === 'SEMI' ? 'Новый вызов ждёт: система предлагает бригаду, вы одобряете или собираете свою.' : 'Система сама подбирает бригаду и сразу отправляет вызов.'}
+                  </div>
+                </div>
+              )}
+              {onSetDispatchMode && <div className="my-1 h-px" style={{ background: 'var(--border)' }} />}
               <button className={menuItem} onClick={() => { onOpenLocationBuilder(); setIsMoreOpen(false); }} title="Конструктор схемы аэродрома: за основу берётся текущая карта">
                 <PencilRuler className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
                 <span className="flex-1">Редактор аэродрома</span>
@@ -414,12 +474,6 @@ export const Header: React.FC<HeaderProps> = ({
                 <button className={menuItem} onClick={() => { onOpenTechLog(); setIsMoreOpen(false); }} title="Записи по каждому вызову: дефект по ATA, бригада, прибытие, работы и допуск к эксплуатации (CRS)">
                   <NotebookText className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
                   <span className="flex-1">Журнал ТО</span>
-                </button>
-              )}
-              {onOpenSchemes && (
-                <button className={menuItem} onClick={() => { onOpenSchemes(); setIsMoreOpen(false); }} title="Архив схем полигона: прежние версии, нарисованные и загруженные аэропорты. Последняя открытая откроется при запуске">
-                  <Archive className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
-                  <span className="flex-1">Схемы полигона</span>
                 </button>
               )}
               {onOpenTimeline && (
@@ -517,22 +571,6 @@ export const Header: React.FC<HeaderProps> = ({
               )}
 
               <div className="my-1.5 h-px" style={{ background: 'var(--border)' }} />
-              <button
-                className={menuItem}
-                onClick={() => {
-                  setIsMoreOpen(false);
-                  if (server?.room && role !== 'SHIFT_LEAD') {
-                    onRoleChange('SHIFT_LEAD');
-                  } else {
-                    window.open('#/shift-lead', '_blank');
-                  }
-                }}
-                title="Отдельный пульт начальника смены: оперативный мониторинг, аналитические графики, каталог и смена"
-              >
-                <LayoutDashboard className="w-4 h-4" style={{ color: 'var(--accent)' }} />
-                <span className="flex-1 font-medium">Кабинет начальника смены</span>
-                <span className="ui-tag">{role === 'SHIFT_LEAD' ? 'открыть' : 'войти'}</span>
-              </button>
               <div className="ui-label px-2.5 pt-1 pb-1">
                 Кем работаю в этой смене
               </div>

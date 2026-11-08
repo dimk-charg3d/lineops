@@ -197,6 +197,15 @@ export function renderTask(m: PanelModel, task: OtoTask) {
         )}
       </button>
 
+      {/* Полуавтомат: вызов ждёт одобрения — открыть конструктор бригады */}
+      {task.status === 'QUEUED' && task.awaitingApproval && (
+        <div className="px-3 pb-3 -mt-1">
+          <button type="button" className="ui-btn ui-btn-primary ui-btn-sm w-full justify-center" onClick={() => window.dispatchEvent(new CustomEvent('lineops:crew-builder', { detail: task.id }))}>
+            Собрать бригаду
+          </button>
+        </div>
+      )}
+
       {isExpanded && (
         <div className="px-3 pb-3 space-y-3 border-t" style={{ borderColor: 'var(--border)' }}>
           {/* Хронология: вызов → убытие → прибытие */}
@@ -328,6 +337,20 @@ export function renderTask(m: PanelModel, task: OtoTask) {
             </div>
           )}
 
+          {/* Кто создал вызов и кто одобрил бригаду: логин и отпечаток устройства */}
+          {(task.createdBy || task.approval) && (
+            <div className="text-[12px] leading-relaxed space-y-0.5" style={{ color: 'var(--text-2)' }}>
+              {task.createdBy && <div>Создал: <b>{task.createdBy.login}</b>{task.createdBy.device ? <span className="num" style={{ color: 'var(--text-3)' }}> · #{task.createdBy.device}</span> : null}</div>}
+              {task.approval && (
+                <div>
+                  {task.approval.crewSize > 0 ? `Бригаду одобрил${task.approval.edited ? ' с правками' : ''}: ` : 'Отдал системе: '}
+                  <b>{task.approval.by}</b>{task.approval.device ? <span className="num" style={{ color: 'var(--text-3)' }}> · #{task.approval.device}</span> : null}
+                  <span className="num" style={{ color: 'var(--text-3)' }}> · {formatSimClock(task.approval.atSimSec)}</span>
+                </div>
+              )}
+            </div>
+          )}
+
           {task.overrideReason && (
             <div className="text-[12px] leading-relaxed" style={{ color: 'var(--text-2)' }}>
               <div className="ui-label mb-1">Назначен вручную</div>
@@ -336,7 +359,7 @@ export function renderTask(m: PanelModel, task: OtoTask) {
           )}
 
           {/* Обоснование назначения */}
-          {task.crew.length > 0 && !task.overrideReason && (
+          {task.crew.length > 0 && !task.overrideReason && !task.approval?.edited && (
             <div className="text-[12px] leading-relaxed" style={{ color: 'var(--text-2)' }}>
               <div className="ui-label mb-1">Почему они</div>
               {stat && stat.candidateCount != null && stat.fastestAvailableEta != null ? (

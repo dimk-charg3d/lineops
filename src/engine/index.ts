@@ -6,6 +6,7 @@ export { ShiftEngine, NO_REPLY_TIMEOUT_SEC, AOG_REPLY_TIMEOUT_SEC, SCENARIO_NAME
 // Ключ аэропорта: у каждого аэропорта своя смена со своим кодом (/api/rooms/airport)
 export { airportKeyOf } from './airports';
 export type { EngineCommand, EngineCommandType, EngineEvent, EngineState, EngineSnapshot } from './ShiftEngine';
+export type { CrewOptions, CrewOption } from './types';
 export { parseMetarWeather, WEATHER_PROFILES, WEATHER_ORDER } from '../core/weather';
 
 // Для бота: сцена перрона, картинка маршрута и вызов из стоянки и неисправности
