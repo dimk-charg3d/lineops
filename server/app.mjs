@@ -25,7 +25,7 @@
  */
 import http from 'node:http';
 import { createIntegration } from './integration/api.mjs';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { hashPassword, safeEqual, signToken, verifyPassword, verifyToken } from './auth.mjs';
 import { ROLES, COMMAND_ERROR_TEXT } from './host.mjs';
@@ -295,6 +295,21 @@ export function createApp({
   const isRevoked = payload => !!payload && ((!!payload.jti && revoked.has(payload.jti)) || (!!payload.sid && revoked.has(`s:${payload.sid}`)));
   /** Соединения по токену: отзыв токена закрывает и открытые сокеты */
   const socketsByJti = new Map();
+  /**
+   * Отпечаток устройства: браузер присылает свой постоянный случайный номер и описание («Chrome · Windows»).
+   * Сервер хранит в токене короткий код (4 знака хэша) и описание — по ним в журнале видно, кто и откуда
+   * отправил команду. Номер сам по себе не хранится и не показывается
+   */
+  const deviceOf = body => {
+    const d = body?.device;
+    const id = typeof d?.id === 'string' ? d.id : '';
+    if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) return {};
+    const name = typeof d.label === 'string' ? d.label.replace(/[^\p{L}\p{N} .,·/()_+-]/gu, '').trim().slice(0, 48) : '';
+    return { dev: createHash('sha256').update(`lineops-device:${id}`).digest('hex').slice(0, 4).toUpperCase(), ...(name ? { devName: name } : {}) };
+  };
+  /** Отпечаток переходит из прежнего токена при продлении, смене роли и переходе на другой аэропорт */
+  const carryDevice = w => (w?.dev ? { dev: w.dev, ...(w.devName ? { devName: w.devName } : {}) } : {});
+
   const issue = session => {
     const engineer = session.role === ROLES.ENGINEER;
     // sid общий у access и refresh; при продлении и смене роли переносится, чтобы сессия оставалась одной
@@ -437,12 +452,16 @@ export function createApp({
   const registerLimit = slidingLimit({ windowMs: 60 * 60_000, max: REGISTER_MAX });
 
   /**
-   * Владелец смены. Встроенная учётная запись dispatcher и открытый стенд — общие (null):
-   * их смены видят все, кто входит так же. Зарегистрированный пользователь — владелец своих смен.
-   * Встроенный chief — старший стенда и видит архив всех смен; зарегистрированный начальник
-   * смены остаётся владельцем своих.
+   * Владелец смены. Встроенные учётные записи dispatcher и chief и открытый стенд — общие (null):
+   * это одна диспетчерская аэропорта, её смены общие для всех, кто входит так же.
+   * Зарегистрированный пользователь — владелец своих смен. chief к тому же видит архив всех смен.
    */
-  const ownerOf = w => (w.login === 'dispatcher' || !w.login ? null : w.login);
+  const ownerOf = w => (!w.login || w.login === 'dispatcher' || w.login === 'chief' ? null : w.login);
+  /**
+   * Вход без кода попадает в уже идущую смену владельца: диспетчеры и начальник работают в одной смене.
+   * Исключение — открытый стенд без учётной записи: там посетители не знают друг друга, у каждой вкладки своя.
+   */
+  const sharesLive = owner => owner != null || !openStand;
   /** Начальник смены видит все смены только у встроенной учётной записи chief; остальные — свои */
   const canSeeRoom = (w, r) => w.login === 'chief' || (r.owner ?? null) === ownerOf(w);
 
@@ -470,7 +489,7 @@ export function createApp({
    * Ещё идущая — туда же; закрытая прерванной (не кнопкой «Завершить»), недавно и с вызовами — продолжается
    * с итогового состояния в новой смене; иначе начинается новая.
    */
-  const pickRoomFor = (ctx, resumeHint, owner = null) => {
+  const pickRoomFor = (ctx, resumeHint, owner = null, { joinLive = sharesLive(owner) } = {}) => {
     const hint = String(resumeHint ?? '').toUpperCase().slice(0, 8);
     if (hint) {
       const live = rooms.get(hint);
@@ -483,9 +502,9 @@ export function createApp({
         if (room) return { room, resumed: 'archive', from: hint };
       }
     }
-    // Зарегистрированный пользователь со второго устройства или после перезагрузки — в свою идущую смену, а не в новую
-    if (owner) {
-      const live = rooms.list().filter(r => r.owner === owner).sort((x, y) => y.lastDeskAt - x.lastDeskAt)[0];
+    // Со второго устройства, после перезагрузки, начальник к диспетчеру — в идущую смену, а не в новую
+    if (joinLive) {
+      const live = rooms.list().filter(r => (r.owner ?? null) === owner).sort((x, y) => Number(!!x.parked) - Number(!!y.parked) || y.lastDeskAt - x.lastDeskAt)[0];
       if (live) return { room: live, resumed: 'live', from: live.code };
     }
     return { room: createRoomFor(ctx, { owner }), resumed: null, from: null };
@@ -650,13 +669,13 @@ export function createApp({
         if (rateLimited(ctx.ip)) throw new HttpError(429, 'too_many_attempts');
         // Необязательное тело {resume: код смены, которую это место вело}: продолжить прошлую вместо новой
         const body = await readJson(ctx.req).catch(() => ({}));
-        const picked = pickRoomFor(ctx, body?.resume);
+        const picked = pickRoomFor(ctx, body?.resume, null, { joinLive: false });
         const room = picked.room;
         if (!room) throw new HttpError(503, 'no_free_rooms');
         store.addEvent(now(), 'dispatcher', 'login', { role: ROLES.DISPATCHER, open: true, ip: ctx.ip }, room.code);
         metrics.inc('lineops_logins_total', 'Попытки входа', { result: 'ok' });
         ctx.actor = { login: 'dispatcher', role: ROLES.DISPATCHER, room: room.code };
-        return { ...issue({ role: ROLES.DISPATCHER, login: 'dispatcher', room: room.code }), ...resumedFields(picked) };
+        return { ...issue({ role: ROLES.DISPATCHER, login: 'dispatcher', room: room.code, ...deviceOf(body) }), ...resumedFields(picked) };
       }
     },
 
@@ -716,7 +735,7 @@ export function createApp({
         if (!room) throw new HttpError(503, 'no_free_rooms');
         store.addEvent(now(), w.login, 'shift_resumed', { from: code }, room.code);
         ctx.actor = { login: w.login, role: w.role, room: room.code };
-        return { ...issue({ role: w.role, login: w.login, room: room.code }), resumed: 'archive', resumedFrom: code };
+        return { ...issue({ role: w.role, login: w.login, room: room.code, ...carryDevice(w) }), resumed: 'archive', resumedFrom: code };
       }
     },
 
@@ -759,7 +778,7 @@ export function createApp({
         if (!rooms.get(w.room)) throw new HttpError(410, 'room_closed');
         const refresh = verifyToken(body?.refreshToken, tokenSecret, now());
         if (refresh?.typ === 'refresh' && refresh.sub === w.sub) revoke(refresh);
-               const session = { role, login: w.login, room: w.room, sid: w.sid };
+        const session = { role, login: w.login, room: w.room, sid: w.sid, ...carryDevice(w) };
         revoke(w);
         store.addEvent(now(), w.login, 'role_switched', { from: w.role, to: role }, w.room);
         ctx.actor = session;
@@ -785,7 +804,7 @@ export function createApp({
         if (!room) throw new HttpError(410, 'room_closed');
         if (r.role === ROLES.ENGINEER && !room.host.hasWorker(r.workerId)) throw new HttpError(410, 'unknown_worker');
         revoke(r);
-        const session = { role: r.role, login: r.login, room: room.code, sid: r.sid, ...(r.workerId ? { workerId: r.workerId } : {}) };
+        const session = { role: r.role, login: r.login, room: room.code, sid: r.sid, ...(r.workerId ? { workerId: r.workerId } : {}), ...carryDevice(r) };
         ctx.actor = session;
         return issue(session);
       }
@@ -817,13 +836,13 @@ export function createApp({
           const live = rooms.get(hint);
           if (live && mine(live) && keyOfLive(live) === key) { target = live; how = 'live'; }
         }
-        // Свои идущие — только у зарегистрированного: без учётной записи смены разных людей не различить
-        if (!target && owner) {
+        // Свои идущие — у учётной записи; на открытом стенде без неё смены разных людей не различить
+        if (!target && sharesLive(owner)) {
           target = rooms.list().find(r => mine(r) && r !== current && keyOfLive(r) === key) ?? null;
           if (target) how = 'live';
         }
         if (!target) {
-          const candidates = [...new Set([hint, ...(owner ? store.closedRooms(30, owner).map(r => r.code) : [])].filter(Boolean))];
+          const candidates = [...new Set([hint, ...(sharesLive(owner) ? store.closedRooms(30, owner).map(r => r.code) : [])].filter(Boolean))];
           for (const code of candidates) {
             const src = store.getRoom(code);
             if (!src || src.closedAt == null || !mine(src) || src.closeReason === 'closed_by_desk') continue;
@@ -841,7 +860,7 @@ export function createApp({
         target.parked = false;
         if (current && current !== target) current.parked = true;
         store.addEvent(now(), w.login, 'airport_switch', { from: w.room, key, how }, target.code);
-        const session = { role: w.role, login: w.login, room: target.code, sid: w.sid };
+        const session = { role: w.role, login: w.login, room: target.code, sid: w.sid, ...carryDevice(w) };
         ctx.actor = session;
         return { ...issue(session), airport: { key, how } };
       }
@@ -863,8 +882,8 @@ export function createApp({
         const picked = pickRoomFor(ctx, null, login);
         if (!picked.room) throw new HttpError(503, 'no_free_rooms');
         store.putUser(login, hashPassword(password), ROLES.DISPATCHER);
-        const session = { role: ROLES.DISPATCHER, login, room: picked.room.code };
-        store.addEvent(now(), login, 'registered', { ip: ctx.ip }, session.room);
+        const session = { role: ROLES.DISPATCHER, login, room: picked.room.code, ...deviceOf(body) };
+        store.addEvent(now(), login, 'registered', { ip: ctx.ip, ...(session.dev ? { device: session.dev } : {}) }, session.room);
         metrics.inc('lineops_registrations_total', 'Регистрации пользователей');
         ctx.actor = session;
         return { ...issue(session), registered: true };
@@ -887,7 +906,7 @@ export function createApp({
           picked = body.room ? { room: rooms.get(body.room) ?? null, resumed: null, from: null } : pickRoomFor(ctx, body.resume, ownerOf({ login: user.login }));
           const room = picked.room;
           if (!room) throw new HttpError(body.room ? 410 : 503, body.room ? 'room_closed' : 'no_free_rooms');
-          session = { role: user.role, login: user.login, room: room.code };
+          session = { role: user.role, login: user.login, room: room.code, ...deviceOf(body) };
         } else {
           // Инженер: K7Q2-B1-07 или прежний w-b1-07 + room
           const parsed = parseShiftId(login);
@@ -895,7 +914,7 @@ export function createApp({
           const workerId = parsed?.workerId ?? login;
           if (room && pinMisses.over(room.code)) throw new HttpError(429, 'too_many_attempts');
           if (room && room.host.hasWorker(workerId) && safeEqual(password, engineerPin)) {
-            session = { role: ROLES.ENGINEER, login: workerId, workerId, room: room.code };
+            session = { role: ROLES.ENGINEER, login: workerId, workerId, room: room.code, ...deviceOf(body) };
           } else {
             // Неизвестный логин не должен отвечать быстрее неверного пароля
             verifyPassword(password, hashPassword('x'));
@@ -903,7 +922,7 @@ export function createApp({
             loginFailed(ctx, login, room ? 'worker_or_pin' : 'room');
           }
         }
-        store.addEvent(now(), session.login, 'login', { role: session.role, ip: ctx.ip }, session.room);
+        store.addEvent(now(), session.login, 'login', { role: session.role, ip: ctx.ip, ...(session.dev ? { device: session.dev, deviceName: session.devName ?? null } : {}) }, session.room);
         metrics.inc('lineops_logins_total', 'Попытки входа', { result: 'ok' });
         ctx.actor = session;
         return { ...issue(session), ...(picked ? resumedFields(picked) : {}) };
@@ -1103,7 +1122,7 @@ export function createApp({
           return;
         }
         hub = room.host;
-        client = { role: w.role, login: w.login, workerId: w.workerId ?? null, send, kick: () => close(4410, 'room_closed'), congested: () => ws.bufferedAmount > WS_BACKLOG_BYTES };
+        client = { role: w.role, login: w.login, workerId: w.workerId ?? null, dev: w.dev ?? null, devName: w.devName ?? null, send, kick: () => close(4410, 'room_closed'), congested: () => ws.bufferedAmount > WS_BACKLOG_BYTES };
         if (w.jti) {
           if (!socketsByJti.has(w.jti)) socketsByJti.set(w.jti, new Set());
           const closeMe = () => close(4003, 'token_revoked');

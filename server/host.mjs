@@ -103,7 +103,9 @@ const DESK_COMMANDS = new Set([
   'RUN_SCENARIO', 'SET_WEATHER', 'SET_SPEED', 'SET_PAUSED', 'SET_MANUAL_ACK', 'SET_AIRFIELD', 'CONFIGURE_SHIFT', 'SET_REGULATION',
   'ADD_CLOSURE', 'CLEAR_CLOSURE', 'DECLARE_EMERGENCY', 'CLEAR_EMERGENCY', 'PLACE_PHANTOM', 'REMOVE_PHANTOM', 'REJECT_REQUEST', 'ADD_FAULT_TYPE', 'SET_PARTS_STOCK', 'FINISH_WORK',
   // Находку за инженера без телефона отмечает диспетчерская (он сообщил по рации)
-  'MCC_FINDING'
+  'MCC_FINDING',
+  // Полуавтомат: бригаду к новому вызову одобряет диспетчер — это его работа, не переопределение системы
+  'APPROVE_CREW'
 ]);
 /** Переопределение решения системы — только начальник смены (как core/roles) */
 const LEAD_ONLY = new Set(['MANUAL_ASSIGN', 'UNASSIGN', 'CASCADE_DECISION', 'SET_FAULT_CATALOG', 'ADD_FAULT', 'REMOVE_FAULT', 'RESET_FAULT_CATALOG', 'SET_TASK_REQUIRED_CREW', 'SET_VEHICLE_PARK',
@@ -126,6 +128,7 @@ const cleanText = (v, max) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f
  */
 export const COMMAND_ERROR_TEXT = {
   bad_command: 'Команда не распознана сервером',
+  not_awaiting: 'Вызов уже не ждёт одобрения: бригаду назначили или его отменили',
   not_in_work: 'Вызов сейчас не в работе: закрыть можно только начатые работы',
   stale_fix: 'Точка устарела: старше 5 минут',
   bad_position: 'Точка: нужны workerId и координаты x, y или lat, lon',
@@ -528,7 +531,9 @@ export class ShiftHost {
     for (const c of this.clients) {
       if (!isDesk(c.role)) continue;
       const k = `${c.role}:${c.login}`;
-      byKey.set(k, { login: c.login, role: c.role, count: (byKey.get(k)?.count ?? 0) + 1 });
+      const prev = byKey.get(k);
+      const devices = [...new Set([...(prev?.devices ?? []), ...(c.dev ? [c.dev] : [])])];
+      byKey.set(k, { login: c.login, role: c.role, count: (prev?.count ?? 0) + 1, devices });
     }
     return [...byKey.values()].sort((a, b) => a.role.localeCompare(b.role) || a.login.localeCompare(b.login));
   }
@@ -688,6 +693,10 @@ export class ShiftHost {
     if (cmd.type === 'DECLARE_EMERGENCY') {
       cmd = { type: 'DECLARE_EMERGENCY', kind: cmd.kind, zone: cmd.zone, ...(typeof cmd.reason === 'string' && cmd.reason.trim() ? { reason: cmd.reason.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 200) } : {}) };
     }
+    // Одобрил бригаду — тот, кто вошёл, с того устройства, откуда отправил, а не поля запроса
+    if (cmd.type === 'APPROVE_CREW') cmd = { type: 'APPROVE_CREW', taskId: cmd.taskId, workerIds: cmd.workerIds, edited: cmd.edited === true, by: client.login, ...(client.dev ? { device: client.dev } : {}) };
+    // Кто создал вызов: логин и устройство ставит сервер
+    if (cmd.type === 'CREATE_CALL' && cmd.task && typeof cmd.task === 'object') cmd = { ...cmd, task: { ...cmd.task, createdBy: { login: client.login, role: client.role, ...(client.dev ? { device: client.dev } : {}) } } };
     if (cmd.type === 'SET_PRIORITY') {
       cmd = { type: 'SET_PRIORITY', taskId: cmd.taskId, priority: cmd.priority, by: isDesk(client.role) ? 'DISPATCHER' : 'ENGINEER', ...(client.workerId ? { workerId: client.workerId } : {}) };
     }
@@ -717,7 +726,8 @@ export class ShiftHost {
       return;
     }
     if (!NOT_JOURNALED.has(cmd.type)) {
-      this.store.addCommand(this.now(), state.simClockSec, client.login, client.role, cmd.type, cmd);
+      // Отпечаток устройства — в журнал рядом с командой: видно, кто и с какого места отправил
+      this.store.addCommand(this.now(), state.simClockSec, client.login, client.role, cmd.type, client.dev ? { ...cmd, device: client.dev, deviceName: client.devName ?? null } : cmd);
     }
     this.metrics.inc('lineops_commands_total', 'Команды смены: принятые и отклонённые', { result: 'ok', code: '' });
     this.metrics.inc('lineops_commands_by_type_total', 'Принятые команды по типам', { type: cmd.type });
@@ -852,6 +862,13 @@ export class ShiftHost {
         return state.emergency ? null : 'no_emergency';
       case 'CLEAR_CLOSURE':
         return typeof cmd.id === 'string' && state.closures.some(c => c.id === cmd.id) ? null : 'bad_command';
+      case 'APPROVE_CREW': {
+        if (typeof cmd.taskId !== 'string' || !Array.isArray(cmd.workerIds) || cmd.workerIds.length > 20) return 'bad_command';
+        if (!cmd.workerIds.every(id => typeof id === 'string' && id.length > 0 && id.length <= 40)) return 'bad_command';
+        const t = state.tasks.find(x => x.id === cmd.taskId);
+        if (!t) return 'unknown_task';
+        return t.status === 'QUEUED' && t.awaitingApproval ? null : 'not_awaiting';
+      }
       case 'CASCADE_DECISION':
         return typeof cmd.taskId === 'string' && typeof cmd.workerId === 'string' && typeof cmd.approve === 'boolean' ? null : 'bad_command';
       case 'FINISH_WORK': {

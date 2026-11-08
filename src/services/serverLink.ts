@@ -13,6 +13,7 @@
  */
 
 import type { AirportElement, AirportConnection } from '../types';
+import { deviceInfo } from './device';
 import { net, type SocketLike } from './net';
 
 export type ServerRole = 'DISPATCHER' | 'SHIFT_LEAD' | 'ENGINEER';
@@ -31,6 +32,9 @@ export interface Session {
   resumed?: 'live' | 'archive';
   /** Код прошлой смены, которую продолжили */
   resumedFrom?: string;
+  /** Отпечаток этого устройства на сервере (#7F3A) и его описание */
+  dev?: string;
+  devName?: string;
 }
 
 export interface ServerHealth {
@@ -95,7 +99,7 @@ export async function probeServer(base?: string, timeoutMs = 6000): Promise<Serv
   }
 }
 
-export type LoginResult = { ok: true; session: Session } | { ok: false; reason: 'invalid' | 'too_many' | 'offline' | 'room_closed' | 'login_taken' | 'bad_login' | 'weak_password' | 'registration_closed' | 'no_free_rooms' | 'too_many_rooms' };
+export type LoginResult = { ok: true; session: Session } | { ok: false; reason: 'invalid' | 'too_many' | 'offline' | 'room_closed' | 'login_taken' | 'bad_login' | 'weak_password' | 'registration_closed' | 'no_free_rooms' | 'too_many_rooms' | 'forbidden' };
 
 /** Вход; room — в эту смену (без него диспетчерская начинает новую, а с resume — прошлую, если её стоит продолжить) */
 export async function login(loginName: string, password: string, base?: string, room?: string, resume?: string): Promise<LoginResult> {
@@ -103,7 +107,7 @@ export async function login(loginName: string, password: string, base?: string, 
     const res = await apiFetch('api/login', base, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ login: loginName, password, ...(room ? { room } : {}), ...(!room && resume ? { resume } : {}) })
+      body: JSON.stringify({ login: loginName, password, device: deviceInfo(), ...(room ? { room } : {}), ...(!room && resume ? { resume } : {}) })
     });
     if (res.status === 429) return { ok: false, reason: 'too_many' };
     // Код смены неверный или смена уже закрыта — отдельная причина: подключающийся должен понять, что дело в коде, а не в пароле
@@ -128,6 +132,8 @@ export async function switchSessionRole(session: Session, role: 'DISPATCHER' | '
     });
     if (res.status === 401) return { ok: false, reason: 'invalid' };
     if (res.status === 410) return { ok: false, reason: 'room_closed' };
+    // Общая учётная запись диспетчера: в кабинет начальника — только входом под начальником
+    if (res.status === 403) return { ok: false, reason: 'forbidden' };
     if (res.status === 429) return { ok: false, reason: 'too_many' };
     if (!res.ok) return { ok: false, reason: 'invalid' };
     return { ok: true, session: (await res.json()) as Session };
@@ -142,7 +148,7 @@ export async function register(loginName: string, password: string, base?: strin
     const res = await apiFetch('api/register', base, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ login: loginName, password })
+      body: JSON.stringify({ login: loginName, password, device: deviceInfo() })
     });
     if (res.ok) return { ok: true, session: (await res.json()) as Session };
     const code = await res.json().then((b: { error?: string }) => b?.error).catch(() => undefined);
@@ -160,7 +166,7 @@ export type RoomResult = { ok: true; session: Session } | { ok: false; reason: '
 /** Открытый стенд: новая смена на сервере и вход в неё диспетчером; resume — код прошлой смены этого места */
 export async function createRoom(base?: string, resume?: string): Promise<RoomResult> {
   try {
-    const res = await apiFetch('api/rooms', base, { method: 'POST', ...(resume ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ resume }) } : {}) });
+    const res = await apiFetch('api/rooms', base, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ device: deviceInfo(), ...(resume ? { resume } : {}) }) });
     if (res.status === 503) return { ok: false, reason: 'no_free_rooms' };
     if (!res.ok) return { ok: false, reason: 'forbidden' };
     return { ok: true, session: (await res.json()) as Session };
@@ -237,7 +243,7 @@ export interface ArchivedTask {
   slaLimitMinutes: number;
 }
 
-export interface TimelineRow { kind: 'command' | 'decision' | 'event'; id: number; ts: number; time: string; summary: string; actor?: string; role?: string; type?: string }
+export interface TimelineRow { kind: 'command' | 'decision' | 'event'; id: number; ts: number; time: string; summary: string; actor?: string; role?: string; type?: string; device?: string; deviceName?: string }
 
 const authHeaders = (session: Session) => ({ authorization: `Bearer ${session.token}` });
 

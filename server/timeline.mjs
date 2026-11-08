@@ -21,6 +21,7 @@ const COMMAND_TEXT = {
   RESPOND: c => `${c.accept ? 'Принял' : 'Отказался от'} вызов${c.accept ? '' : 'а'} ${c.notificationId}`,
   WITHDRAW: c => `Снялся с вызова ${c.notificationId}${c.reason ? `: ${c.reason}` : ''}`,
   MANUAL_ASSIGN: c => `Ручное назначение ${c.workerId} на ${c.taskId}`,
+  APPROVE_CREW: c => (c.workerIds?.length ? `Бригада на ${c.taskId} одобрена${c.edited ? ' с правками' : ''}: ${c.workerIds.join(', ')}` : `Вызов ${c.taskId} отдан системе`),
   UNASSIGN: c => `Снят ${c.workerId} с ${c.taskId}${c.reason ? `: ${c.reason}` : ''}`,
   ADD_CLOSURE: c => `Закрыто${c.for === 'VEHICLE' ? ' для транспорта' : c.for === 'WALK' ? ' для пеших' : ''}: ${c.label} (${c.reason})${c.durationMin ? `, на ${c.durationMin} мин` : ''}`,
   CLEAR_CLOSURE: c => `Открыто закрытие ${c.id}`,
@@ -50,7 +51,7 @@ const COMMAND_TEXT = {
 };
 
 const EVENT_TEXT = {
-  login: d => `Вход (${d.role ?? ''})`,
+  login: d => `Вход (${d.role ?? ''})${d.device ? ` с устройства #${d.device}${d.deviceName ? ` · ${d.deviceName}` : ''}` : ''}`,
   login_failed: d => `Неудачный вход${d.reason ? `: ${d.reason}` : ''}`,
   role_switched: d => `Рабочее место: ${d.from === 'SHIFT_LEAD' ? 'начальник смены' : 'диспетчер'} → ${d.to === 'SHIFT_LEAD' ? 'начальник смены' : 'диспетчер'}`,
   connect: d => `Подключился (${d.role ?? ''})`,
@@ -81,7 +82,8 @@ export function toTimelineRow(kind, r) {
   const base = { kind, id: r.id, ts: r.ts, time: new Date(r.ts).toISOString() };
   if (kind === 'command') {
     const text = COMMAND_TEXT[r.type];
-    return { ...base, simSec: r.simSec, actor: r.actor, role: r.role, type: r.type, summary: text ? text(r.payload ?? {}) : r.type, data: compact(r.payload) };
+    const device = r.payload?.device ? { device: r.payload.device, ...(r.payload.deviceName ? { deviceName: r.payload.deviceName } : {}) } : {};
+    return { ...base, simSec: r.simSec, actor: r.actor, role: r.role, type: r.type, ...device, summary: text ? text(r.payload ?? {}) : r.type, data: compact(r.payload) };
   }
   if (kind === 'decision') {
     const audit = r.auditOk === false ? ' · аудит: нарушение' : r.auditOk ? ' · аудит пройден' : '';

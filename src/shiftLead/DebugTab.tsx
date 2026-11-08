@@ -80,7 +80,7 @@ export const DebugTab: React.FC<DebugTabProps> = ({ state, stands, timeline, loa
       if (filter === 'COMMAND' && r.kind !== 'command') return false;
       if (filter === 'DECISION' && r.kind !== 'decision') return false;
       if (filter === 'REJECTED' && r.type !== 'command_rejected') return false;
-      if (q && !`${r.summary} ${r.actor ?? ''} ${r.type}`.toLowerCase().includes(q)) return false;
+      if (q && !`${r.summary} ${r.actor ?? ''} ${r.type} ${r.device ? `#${r.device}` : ''}`.toLowerCase().includes(q)) return false;
       return true;
     });
   }, [timeline, filter, query]);
@@ -305,7 +305,7 @@ export const DebugTab: React.FC<DebugTabProps> = ({ state, stands, timeline, loa
                   <span className="num text-[12px]" style={{ color: 'var(--text-3)' }}>{new Date(r.ts).toLocaleTimeString('ru-RU', { hour12: false })}</span>
                   <span className="ui-tag">{r.kind === 'decision' ? 'решение' : r.kind === 'command' ? 'команда' : 'событие'}</span>
                   {rejected && <span className="ui-tag ui-tag-danger">отклонено</span>}
-                  <span className="ml-auto text-[12px] truncate" style={{ color: 'var(--text-3)' }}>{r.actor}</span>
+                  <span className="ml-auto text-[12px] truncate" style={{ color: 'var(--text-3)' }} title={r.deviceName ? `Устройство: ${r.deviceName}` : undefined}>{r.actor}{r.device ? <span className="num"> · #{r.device}</span> : null}</span>
                 </div>
                 <div className="text-[13px] mt-1 leading-snug" style={{ color: rejected ? 'var(--danger)' : 'var(--text)' }}>{r.summary}</div>
               </div>

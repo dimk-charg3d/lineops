@@ -79,7 +79,9 @@ import { EMERGENCY_PRESETS, inEmergencyZone, pathMeters, metersBetween, rollSumm
 import { NO_REPLY_TIMEOUT_SEC, AOG_REPLY_TIMEOUT_SEC, replyTimeoutSec } from '../core/replyTimeouts';
 import {
   AirfieldSnapshot, EngineCommand, EngineEvent, EngineOptions, EngineSnapshot, EngineState, RoiMetrics, ShiftCounts, ZERO_ROI,
-  DispatchCandidate
+  DispatchCandidate,
+  CrewOption,
+  CrewOptions
 } from './types';
 import { followPath, sameLayout, startFromHere } from './motion';
 import { ScenarioDirector, ScenarioHost } from './scenarios';
@@ -115,6 +117,8 @@ let activeEngine: ShiftEngine | null = null;
  * HISTORY_MAX; маршруты бригад закрытых вызовов не нужны никому и не хранятся.
  */
 const COMPLETED_KEEP = 30;
+/** Причина ожидания вызова в полуавтомате */
+const AWAITING_APPROVAL = 'Ждёт решения диспетчера: одобрить бригаду';
 const HISTORY_MAX = 1000;
 const withoutRoutes = (t: OtoTask): OtoTask => (t.crew.some(c => c.waypoints?.length)
   ? { ...t, crew: t.crew.map(c => (c.waypoints?.length ? { ...c, waypoints: [] } : c)) }
@@ -346,6 +350,7 @@ export class ShiftEngine {
       case 'WITHDRAW': return this.withdrawFromCall(cmd.notificationId, cmd.reason || 'не может продолжить');
       case 'UNASSIGN': return this.declineAssignment(cmd.taskId, cmd.workerId, cmd.reason, true);
       case 'MANUAL_ASSIGN': return this.manuallyAssignTask(cmd.taskId, cmd.workerId, false, cmd.reason);
+      case 'APPROVE_CREW': return this.approveCrew(cmd.taskId, cmd.workerIds, cmd.edited === true, cmd.by ?? 'dispatcher', cmd.device);
       case 'CASCADE_DECISION': return this.decideCascade(cmd.taskId, cmd.workerId, cmd.approve);
       case 'UPDATE_WORKER': return this.updateWorker(cmd.workerId, cmd.updates);
       case 'MOVE_WORKER': return this.moveWorker(cmd.workerId, cmd.x, cmd.y);
@@ -1505,8 +1510,10 @@ export class ShiftEngine {
       const why = this.emergencyWaitReason();
       this.tasks = this.tasks.map(t => (t.status === 'QUEUED' && !t.emergencyHold && this.standInEmergency(t.standId) ? { ...t, emergencyHold: true, waitingReason: why } : t));
     }
+    // Полуавтомат: вызов, который ждёт одобрения диспетчера, ядро не разбирает
+    const held = (t: OtoTask) => t.status === 'QUEUED' && (closedStands.has(t.standId) || !!t.emergencyHold || !!t.awaitingApproval);
     const plan = computeDispatchPlan({
-      tasks: closedStands.size > 0 || this.emergency ? this.tasks.filter(t => !(t.status === 'QUEUED' && (closedStands.has(t.standId) || t.emergencyHold))) : this.tasks,
+      tasks: this.tasks.some(held) ? this.tasks.filter(t => !held(t)) : this.tasks,
       workers: this.dispatchableWorkers(),
       standById: this.standById,
       calculateEta: this.calculateEta,
@@ -2305,7 +2312,9 @@ export class ShiftEngine {
       dayPart: newTask.dayPart ?? this.dayPart,
       // Сообщение экипажа могло поступить раньше: норматив идёт от него
       elapsedQueueSec: newTask.createdAtSimSec != null ? Math.max(0, this.simClockSec - newTask.createdAtSimSec) : 0,
-      arrivedCount: 0
+      arrivedCount: 0,
+      // Полуавтомат: бригаду одобряет диспетчер; человек, выбранный при создании, — уже его решение
+      ...(this.regulation.dispatchMode === 'SEMI' && !newTask.pinnedWorkerId ? { awaitingApproval: true, waitingReason: AWAITING_APPROVAL } : {})
     };
     const { pinnedWorkerId: pinned, ...stored } = queued;
     this.tasks = [stored, ...this.tasks];
@@ -2316,7 +2325,9 @@ export class ShiftEngine {
     this.drainQueue();
 
     const check = this.tasks.find(t => t.id === newTask.id);
-    if (check && check.status === 'DISPATCHED') {
+    if (check?.awaitingApproval) {
+      this.toast(`Вызов ${check.id} (${check.priority}) ждёт решения: одобрите бригаду или соберите свою.`);
+    } else if (check && check.status === 'DISPATCHED') {
       const where = this.standById.get(check.standId)?.offStand ? `к борту вне стоянки: ${check.standLabel}` : `на стоянку ${check.standLabel}`;
       this.toast(`Задача ${check.id} (${check.priority}) запущена! Инженеры выехали ${where}.`);
     } else {
@@ -2546,6 +2557,72 @@ export class ShiftEngine {
     this.touch();
   }
 
+  /**
+   * Полуавтомат: диспетчер одобрил бригаду в конструкторе. Каждый выбранный назначается как при ручном
+   * назначении (маршрут, машина пула, деталь); кого назначить не удалось (занят, нет маршрута) — пропускается.
+   * Никого не удалось или список пуст — вызов отдаётся ядру, как в автомате: смена не стоит.
+   */
+  private approveCrew(taskId: string, workerIds: string[], edited: boolean, by: string, device?: string) {
+    const task = this.tasks.find(t => t.id === taskId);
+    if (!task || task.status !== 'QUEUED' || !task.awaitingApproval) return;
+    this.tasks = this.tasks.map(t => (t.id === taskId ? { ...t, awaitingApproval: undefined, waitingReason: undefined } : t));
+    const ids = [...new Set(workerIds)].slice(0, 20);
+    for (const id of ids) this.manuallyAssignTask(taskId, id, true);
+    const after = this.tasks.find(t => t.id === taskId);
+    const crewSize = after?.crew.length ?? 0;
+    this.tasks = this.tasks.map(t => (t.id === taskId ? { ...t, approval: { by, ...(device ? { device } : {}), atSimSec: this.simClockSec, edited, crewSize } } : t));
+    if (crewSize > 0) {
+      const names = after!.crew.map(m => m.workerName).join(', ');
+      this.toast(`Вызов ${taskId} одобрен${edited ? ' с правками' : ''}: ${names} — на ${after!.standLabel}.`);
+    } else {
+      this.toast(ids.length ? `Вызов ${taskId}: выбранные заняты, бригаду подберёт система.` : `Вызов ${taskId} передан системе.`, 5000);
+    }
+    this.touch();
+    this.drainQueue();
+  }
+
+  /**
+   * Варианты для конструктора бригады: что предлагает система (полный состав, как отправила бы в автомате)
+   * и все свободные сотрудники с допуском к этому вызову по времени прибытия. Состояние не меняется.
+   */
+  crewOptions(taskId: string): CrewOptions | null {
+    this.enter();
+    const task = this.tasks.find(t => t.id === taskId);
+    const stand = task ? this.standById.get(task.standId) : undefined;
+    if (!task || !stand || task.status !== 'QUEUED') return null;
+    const others = this.tasks.filter(t => t.id !== taskId && !t.awaitingApproval);
+    const saved = this.tasks;
+    let proposal: TaskCrewMember[] = [];
+    let waitingReason: string | undefined;
+    try {
+      this.tasks = others;
+      const preview = this.previewDispatch({ ...task, awaitingApproval: undefined });
+      proposal = preview.crew;
+      waitingReason = preview.waitingReason;
+    } finally {
+      this.tasks = saved;
+    }
+    this.enter();
+    const poolSnapshot = snapshotVehiclePool();
+    try {
+      const need = task.requiredCrew?.length ? task.requiredCrew : [{ categoryCode: task.categoryCode, count: 1 }];
+      const aircraft = task.aircraftType || stand.aircraftType;
+      const workers: CrewOption[] = [];
+      for (const w of this.dispatchableWorkers()) {
+        if (w.status !== 'FREE_STATIONARY' && w.status !== 'FREE_PATROLLING') continue;
+        if (w.offShift || w.emergencyShelter) continue;
+        const fits = need.filter(r => canServe(w, r.categoryCode, aircraft)).map(r => r.categoryCode);
+        const m = this.calculateEta(w, stand, undefined, undefined, task.requiredVehicle);
+        if (!Number.isFinite(m.etaMinutes) || m.waypoints.length === 0) continue;
+        workers.push({ workerId: w.id, workerName: w.name, categoryCode: w.categoryCode, etaMinutes: m.etaMinutes, vehicleLabel: m.vehicleLabel, fits: [...new Set(fits)] });
+      }
+      workers.sort((a, b) => Number(b.fits.length > 0) - Number(a.fits.length > 0) || a.etaMinutes - b.etaMinutes);
+      return { taskId, need, proposal: proposal.map(m => m.workerId), waitingReason, workers, slaMinutes: task.slaLimitMinutes ?? this.regulation.slaMinutes };
+    } finally {
+      restoreVehiclePool(poolSnapshot);
+    }
+  }
+
   private manuallyAssignTask(taskId: string, workerId: string, quiet = false, reason?: string) {
     const task = this.tasks.find(t => t.id === taskId);
     const worker = this.workers.find(w => w.id === workerId);
@@ -2688,6 +2765,10 @@ export class ShiftEngine {
     const changes = describeRegulationChanges(prev, this.regulation);
     if (changes.length === 0) return;
     if (prev.walkKmH !== this.regulation.walkKmH || prev.vehicleKmH !== this.regulation.vehicleKmH) this.applyEnvironment();
+    // В автомат: ждущие одобрения вызовы разбирает ядро
+    if (this.regulation.dispatchMode === 'AUTO' && this.tasks.some(t => t.awaitingApproval)) {
+      this.tasks = this.tasks.map(t => (t.awaitingApproval ? { ...t, awaitingApproval: undefined, waitingReason: undefined } : t));
+    }
     this.toast(`Регламент изменён. ${changes.join('; ')}.`, 6000);
     this.touch();
     this.drainQueue();
@@ -2811,7 +2892,8 @@ export class ShiftEngine {
       status: 'QUEUED',
       createdAt: task.createdAt || new Date(this.now()).toLocaleTimeString('ru-RU', { hour12: false }),
       createdAtSimSec: task.createdAtSimSec ?? this.simClockSec,
-      dayPart: task.dayPart ?? this.dayPart
+      dayPart: task.dayPart ?? this.dayPart,
+      ...(this.regulation.dispatchMode === 'SEMI' && !assignTo ? { awaitingApproval: true, waitingReason: AWAITING_APPROVAL } : {})
     };
     this.tasks = [queued, ...this.tasks];
     this.syncHistoricalTasks(this.tasks);

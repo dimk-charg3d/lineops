@@ -19,6 +19,9 @@
 import { DEFAULT_TUNING, DispatchTuning, setBaseTuning } from '../core/dispatchTuning';
 import { ASSIGN_ALGORITHMS, AssignAlgorithm } from '../core/assignment';
 
+/** AUTO — ядро само отправляет бригаду; SEMI — ядро предлагает варианты, бригаду одобряет диспетчер */
+export type DispatchMode = 'AUTO' | 'SEMI';
+
 /** AOG_FIRST — борт на земле обслуживается первым, даже если норматив не выдержать; SLA_FIRST — сначала вызовы, которые успевают в норматив */
 export type PriorityMode = 'AOG_FIRST' | 'SLA_FIRST';
 
@@ -28,6 +31,8 @@ export interface Regulation extends DispatchTuning {
   priorityMode: PriorityMode;
   /** Алгоритм назначения бригад (core/assignment.ts); сравнение алгоритмов — «Проверка алгоритма» */
   algorithm: AssignAlgorithm;
+  /** Режим работы: автомат — бригада уходит сразу; полуавтомат — новый вызов ждёт, пока диспетчер одобрит или соберёт бригаду */
+  dispatchMode: DispatchMode;
   /** За сколько минут до норматива карточка вызова желтеет, мин */
   slaWarnMin: number;
   /** Сколько ждать ответа на обычный вызов до передачи другому, с */
@@ -155,6 +160,11 @@ export const REGULATION_PARAMS: RegulationParam[] = [
     hint: 'Больше ожидания ответа — и вызов будет уходить другому, как с живым неотвечающим инженером.' },
 
   // --- Назначение -----------------------------------------------------------------------
+  { key: 'dispatchMode', group: 'ASSIGN', kind: 'choice', label: 'Режим работы', hint: '',
+    options: [
+      { id: 'AUTO', label: 'Автомат', hint: 'Система сама подбирает бригаду и сразу отправляет вызов на телефоны.' },
+      { id: 'SEMI', label: 'Полуавтомат', hint: 'Система показывает лучшие варианты, диспетчер одобряет бригаду, меняет её или добавляет людей. На телефоны вызов уходит после одобрения.' }
+    ] },
   { key: 'algorithm', group: 'ASSIGN', kind: 'choice', label: 'Алгоритм назначения', hint: '',
     options: ASSIGN_ALGORITHMS.map(a => ({ id: a.id, label: a.id === 'GLOBAL' ? 'LineOps' : a.title.split(':')[0], hint: `${a.short} ${a.weaknesses}` })) },
   { key: 'queueAwareSla', group: 'ASSIGN', kind: 'bool', label: 'Учитывать, сколько вызов уже ждёт',
@@ -227,6 +237,7 @@ export const DEFAULT_REGULATION: Regulation = {
   slaMinutes: 15,
   priorityMode: 'AOG_FIRST',
   algorithm: 'GLOBAL',
+  dispatchMode: 'AUTO',
   slaWarnMin: 5,
   replySec: 180,
   aogReplySec: 60,

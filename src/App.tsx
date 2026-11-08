@@ -50,6 +50,7 @@ const SHIFT_CLOSE_TEXT: Record<string, string> = {
 };
 import { useRemoteShift } from './hooks/useRemoteShift';
 import { ServerLoginModal } from './components/ServerLoginModal';
+import { CrewBuilderModal } from './components/CrewBuilderModal';
 import type { ControlTestReport } from './services';
 import { AlgorithmBenchmarkResult } from './services';
 import { loadSavedAirfield, saveAirfield } from './services';
@@ -280,6 +281,8 @@ export function App() {
     runControlTests,
     runAlgorithmBenchmark,
     previewDispatch,
+    crewOptions,
+    approveCrew,
     crewNotifications,
     respondToNotification,
     withdrawFromCall,
@@ -300,6 +303,34 @@ export function App() {
     allHistoricalTasks
   } = useSimulationEngine(customElements, customConnections, airfieldMode, remote, handleRemoteAirport);
   notifyRef.current = showNotification;
+
+  // Полуавтомат: новый вызов ждёт одобрения бригады — окно-конструктор открывается само,
+  // по одному вызову; «Позже» сворачивает, вызов остаётся в списке с кнопкой «Собрать бригаду»
+  const [builderTaskId, setBuilderTaskId] = useState<string | null>(null);
+  const seenAwaiting = useRef(new Set<string>());
+  const awaitingTasks = useMemo(() => tasks.filter(t => t.awaitingApproval && t.status === 'QUEUED'), [tasks]);
+  useEffect(() => {
+    const ids = new Set(awaitingTasks.map(t => t.id));
+    // Одобрил другой диспетчер, отменили, переключили в автомат — окно закрывается
+    if (builderTaskId && !ids.has(builderTaskId)) { setBuilderTaskId(null); return; }
+    if (builderTaskId) return;
+    // Самый срочный из новых: AOG первым, затем кто дольше ждёт
+    const fresh = awaitingTasks.filter(t => !seenAwaiting.current.has(t.id))
+      .sort((a, b) => Number(b.priority === 'AOG') - Number(a.priority === 'AOG') || (a.createdAtSimSec ?? 0) - (b.createdAtSimSec ?? 0))[0];
+    if (fresh) { seenAwaiting.current.add(fresh.id); setBuilderTaskId(fresh.id); }
+  }, [awaitingTasks, builderTaskId]);
+  useEffect(() => {
+    const open = (e: Event) => { const id = (e as CustomEvent<string>).detail; if (id) { seenAwaiting.current.add(id); setBuilderTaskId(id); } };
+    window.addEventListener('lineops:crew-builder', open);
+    return () => window.removeEventListener('lineops:crew-builder', open);
+  }, []);
+  const builderTask = builderTaskId ? awaitingTasks.find(t => t.id === builderTaskId) ?? null : null;
+  // Варианты пересчитываются раз в 2 секунды смены: люди едут, освобождаются, время прибытия меняется
+  const builderOptions = useMemo(
+    () => (builderTaskId ? crewOptions(builderTaskId) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [builderTaskId, Math.floor(simClockSec / 2), workers.length, awaitingTasks.length]
+  );
 
   const timelineEmergencies = useMemo(() => [...emergencyLog, ...(emergency ? [emergency] : [])], [emergencyLog, emergency]);
 
@@ -328,6 +359,8 @@ export function App() {
       const res = await serverAuth.switchRole(next);
       if (!res.ok) {
         switchingRole.current = false;
+        // Общая учётная запись диспетчера: кабинет откроется с формой пароля начальника, смена та же
+        if (res.reason === 'forbidden' && next === 'SHIFT_LEAD') { openRoleUi('SHIFT_LEAD'); return; }
         showNotification(res.reason === 'offline' ? 'Сервер не отвечает: роль не переключена.' : 'Не удалось переключить рабочее место.', 5000);
         return;
       }
@@ -859,6 +892,18 @@ export function App() {
 
   return (
     <div className="h-screen w-screen overflow-hidden flex flex-col select-none relative" style={{ background: 'var(--bg)', color: 'var(--text)' }}>
+      {builderTask && (
+        <CrewBuilderModal
+          task={builderTask}
+          options={builderOptions}
+          simClockSec={simClockSec}
+          othersWaiting={awaitingTasks.length - 1}
+          onApprove={(ids, edited) => { approveCrew(builderTask.id, ids, edited); setBuilderTaskId(null); }}
+          onAuto={() => { approveCrew(builderTask.id, [], false); setBuilderTaskId(null); }}
+          onLater={() => setBuilderTaskId(null)}
+        />
+      )}
+
       <SlaConfirmModal
         isOpen={pendingSlaTask !== null}
         taskData={pendingSlaTask}
@@ -1007,9 +1052,13 @@ export function App() {
         onOpenRegulation={() => setIsRegulationOpen(true)}
         role={role}
         onRoleChange={handleRoleChange}
+        dispatchMode={regulation.dispatchMode}
+        onSetDispatchMode={mode => applyRegulation({ ...regulation, dispatchMode: mode })}
         server={serverAuth.available ? {
           user: serverAuth.session && serverAuth.session.role !== 'ENGINEER' ? serverAuth.session.login : null,
           openStand: !!serverAuth.health?.openStand,
+          device: serverAuth.session?.dev ?? null,
+          deviceName: serverAuth.session?.devName ?? null,
           room: remote ? serverAuth.session?.room ?? null : null,
           roomError: serverAuth.roomError,
           onEndShift: serverAuth.session?.room ? () => {

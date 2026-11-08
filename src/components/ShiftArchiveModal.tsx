@@ -175,7 +175,7 @@ const Detail: React.FC<{ session: Session; shift: ArchivedShift; onResumed: (s: 
               <div key={`${r.kind}-${r.id}`} className="flex gap-2 px-2.5 py-1 text-[12px] border-b last:border-b-0" style={{ borderColor: 'var(--border)' }}>
                 <span className="num shrink-0" style={{ color: 'var(--text-3)' }}>{new Date(r.ts).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>
                 <span className="min-w-0 flex-1">{r.summary}</span>
-                {r.actor && <span className="shrink-0" style={{ color: 'var(--text-3)' }}>{r.actor}</span>}
+                {r.actor && <span className="shrink-0" style={{ color: 'var(--text-3)' }} title={r.deviceName ?? undefined}>{r.actor}{r.device ? <span className="num"> · #{r.device}</span> : null}</span>}
               </div>
             ))}
           </div>
