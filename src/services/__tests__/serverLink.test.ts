@@ -29,7 +29,8 @@ describe('клиент против настоящего сервера', () => 
 
   const start = async () => {
     const store = openStore();
-    store.putUser('dispatcher', hashPassword('pw'), 'DISPATCHER');
+    // Закрытый сервер: смену открывает начальник смены, по её коду в ту же смену входит второй пульт
+    store.putUser('dispatcher', hashPassword('pw'), 'SHIFT_LEAD');
     app = createApp({
       store, engineerPin: '1111', secret: 's', publishMs: 50,
       createEngine: () => new ShiftEngine(), restoreEngine: (snap: any) => ShiftEngine.restore(snap)

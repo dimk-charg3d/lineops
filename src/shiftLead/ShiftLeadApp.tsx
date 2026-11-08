@@ -11,7 +11,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BookOpen, Bug, LayoutDashboard, LogIn, Plug, RefreshCw, Users, WifiOff, ArrowLeftRight } from 'lucide-react';
 import { useServerAuth } from '../hooks/useServerAuth';
 import { useRemoteShift } from '../hooks/useRemoteShift';
-import { fetchTimeline, type TimelineRow } from '../services/serverLink';
+import { checkAccount, fetchTimeline, type TimelineRow } from '../services/serverLink';
+import { ShiftEntry } from '../components/ShiftEntry';
 import { slaRisks } from '../services/slaRisk';
 import { buildShiftAnomalies, type RouteWatch } from '../services/shiftAnomalies';
 import { extractCustomFacilities, extractCustomStands } from '../services/airfieldGraph';
@@ -37,37 +38,20 @@ const TAB_ICON: Record<Tab, React.ReactNode> = {
   CREW: <Users className="w-4 h-4" />
 };
 
-const LoginPanel: React.FC<{ onLogin: (login: string, password: string) => Promise<{ ok: boolean; reason?: string }>; auth: ReturnType<typeof useServerAuth> }> = ({ onLogin, auth }) => {
-  const [login, setLogin] = useState('chief');
-  const [password, setPassword] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault(); setBusy(true); setError(null);
-    const res = await onLogin(login.trim(), password);
-    setBusy(false);
-    if (!res.ok) setError(res.reason === 'offline' ? 'Сервер не отвечает.' : res.reason === 'too_many' ? 'Слишком много попыток, подождите минуту.' : 'Неверный логин или пароль, либо учётная запись не начальника смены.');
-  };
-  return (
-    <div className="min-h-screen flex items-center justify-center p-6" style={{ background: 'var(--bg)', color: 'var(--text)' }}>
-      <form className="ui-panel w-full max-w-md p-5 space-y-4" onSubmit={submit}>
-        <div>
-          <div className="ui-label">LineOps · отдельный вход</div>
-          <h1 className="text-[20px] font-bold mt-1">Кабинет начальника смены</h1>
-          <p className="text-[12.5px] mt-1" style={{ color: 'var(--text-3)' }}>Только учётная запись с ролью SHIFT_LEAD. Диспетчеру сюда нельзя: кабинет меняет каталог и решения системы.</p>
-        </div>
-        <label className="block"><span className="ui-label">Логин</span><input className="ui-input mt-1" value={login} onChange={e => setLogin(e.target.value)} autoComplete="username" /></label>
-        <label className="block"><span className="ui-label">Пароль</span><input className="ui-input mt-1" type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" /></label>
-        {error && <div className="text-[12.5px]" style={{ color: 'var(--danger)' }} role="alert">{error}</div>}
-        <button className="ui-btn ui-btn-primary w-full" style={{ height: 40 }} disabled={busy || auth.health?.openStand}>
-          <LogIn className="w-4 h-4" /> {busy ? 'Вхожу…' : auth.health?.openStand ? 'Открытый стенд: вхожу сам…' : 'Войти'}
-        </button>
-        {auth.health?.openStand && <div className="text-[12px] text-center" style={{ color: 'var(--text-3)' }}>На открытом стенде вход под начальником смены выполняется автоматически.</div>}
-        <a className="ui-btn w-full justify-center" href={window.location.pathname + window.location.search} onClick={e => { e.preventDefault(); openRoleUi('DISPATCHER'); }}>Вернуться к диспетчерской</a>
-      </form>
+const LoginPanel: React.FC<{ auth: ReturnType<typeof useServerAuth> }> = ({ auth }) => (
+  <div className="min-h-screen flex items-center justify-center p-6" style={{ background: 'var(--bg)', color: 'var(--text)' }}>
+    <div className="ui-panel w-full max-w-md p-5 space-y-4">
+      <div>
+        <div className="ui-label">LineOps · отдельный вход</div>
+        <h1 className="text-[20px] font-bold mt-1">Кабинет начальника смены</h1>
+      </div>
+      {auth.health?.openStand
+        ? <div className="text-[12.5px]" style={{ color: 'var(--text-3)' }}>Открытый стенд: вход выполняется автоматически…</div>
+        : <ShiftEntry check={checkAccount} enter={auth.enter} adopt={auth.adoptSession} registration={!!auth.health?.registration} defaultRole="SHIFT_LEAD" onDone={() => undefined} />}
+      <a className="ui-btn w-full justify-center" href={window.location.pathname + window.location.search} onClick={e => { e.preventDefault(); openRoleUi('DISPATCHER'); }}>Вернуться к диспетчерской</a>
     </div>
-  );
-};
+  </div>
+);
 
 /**
  * В кабинет пришёл диспетчер. Своя учётная запись (или открытый стенд) переходит без пароля;
@@ -230,7 +214,7 @@ export const ShiftLeadApp: React.FC = () => {
     if (auth.session?.role === 'DISPATCHER') {
       return <RoleSwitchPanel busy={roleBusy} error={roleError} room={auth.session.room} needLeadLogin={needLeadLogin} onSwitch={() => void switchToLead()} onLeadLogin={p => void leadLogin(p)} onLogout={auth.logout} />;
     }
-    return <LoginPanel auth={auth} onLogin={auth.login} />;
+    return <LoginPanel auth={auth} />;
   }
 
   if (!state) {

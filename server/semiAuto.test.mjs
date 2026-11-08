@@ -48,13 +48,13 @@ describe('полуавтомат и отпечаток устройства че
 
   it('отпечаток: короткий код в сессии, переживает смену роли; кривой номер игнорируется', async () => {
     const store = openStore();
-    store.putUser('ivanov', hashPassword('pw-ivanov'), 'DISPATCHER');
+    store.putUser('ivanov', hashPassword('pw-ivanov'), 'SHIFT_LEAD');
     app = createApp({ store, engineerPin: '4321', secret: 's', openStand: false, createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s) });
     const base = `http://127.0.0.1:${await app.listen(0, '127.0.0.1', { runClock: false })}`;
     const d = await (await post(base, '/api/login', { login: 'ivanov', password: 'pw-ivanov', device: DEVICE })).json();
     expect(d.dev).toMatch(/^[0-9A-F]{4}$/);
     expect(d.devName).toBe('Chrome · Linux');
-    const lead = await (await post(base, '/api/role', { role: 'SHIFT_LEAD' }, d.token)).json();
+    const lead = await (await post(base, '/api/role', { role: 'DISPATCHER' }, d.token)).json();
     expect(lead).toMatchObject({ dev: d.dev, devName: 'Chrome · Linux' });
     const again = await (await post(base, '/api/login', { login: 'ivanov', password: 'pw-ivanov', device: DEVICE })).json();
     expect(again.dev).toBe(d.dev);
@@ -64,7 +64,7 @@ describe('полуавтомат и отпечаток устройства че
 
   it('вызов ждёт одобрения; одобряет вошедший, в журнале — логин и устройство', async () => {
     const store = openStore();
-    store.putUser('ivanov', hashPassword('pw-ivanov'), 'DISPATCHER');
+    store.putUser('ivanov', hashPassword('pw-ivanov'), 'SHIFT_LEAD');
     app = createApp({ store, engineerPin: '4321', secret: 's', openStand: false, publishMs: 50, createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s) });
     const port = await app.listen(0, '127.0.0.1');
     const base = `http://127.0.0.1:${port}`;
@@ -77,7 +77,7 @@ describe('полуавтомат и отпечаток устройства че
     desk.send({ t: 'cmd', id: 2, cmd: { type: 'CREATE_CALL', task: { ...call('T-SEMI'), createdBy: { login: 'чужой' } } } });
     expect((await desk.next(m => m.t === 'ack' && m.id === 2)).ok).toBe(true);
     const waiting = (await desk.next(m => m.t === 'state' && m.state.tasks.some(t => t.id === 'T-SEMI'))).state.tasks.find(t => t.id === 'T-SEMI');
-    expect(waiting).toMatchObject({ status: 'QUEUED', awaitingApproval: true, createdBy: { login: 'ivanov', role: 'DISPATCHER', device: d.dev } });
+    expect(waiting).toMatchObject({ status: 'QUEUED', awaitingApproval: true, createdBy: { login: 'ivanov', role: 'SHIFT_LEAD', device: d.dev } });
 
     const host = app.rooms.get(d.room).host;
     const opts = host.engine.crewOptions('T-SEMI');

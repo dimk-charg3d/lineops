@@ -522,6 +522,7 @@ describe('сервер целиком: HTTP и WebSocket', () => {
   const start = async (fetchMetar = async () => 'METAR UUEE 150300Z 05007MPS 2500 -SN BKN010 M03/M05 Q1012', openStand = false) => {
     const store = openStore();
     store.putUser('dispatcher', hashPassword('pw-d'), 'DISPATCHER');
+    store.putUser('chief', hashPassword('pw-c'), 'SHIFT_LEAD');
     app = createApp({
       store, engineerPin: '4321', secret: 'test-secret', openStand,
       createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s), publishMs: 50,
@@ -531,6 +532,11 @@ describe('сервер целиком: HTTP и WebSocket', () => {
     return { base: `http://127.0.0.1:${port}`, ws: `ws://127.0.0.1:${port}/ws`, store };
   };
   const post = (base, path, body) => fetch(base + path, { method: 'POST', body: JSON.stringify(body) });
+  /** Смену создаёт начальник, диспетчер подключается по её коду и PIN */
+  const deskLogin = async base => {
+    const lead = await (await post(base, '/api/login', { login: 'chief', password: 'pw-c', role: 'SHIFT_LEAD', create: true })).json();
+    return post(base, '/api/login', { login: 'dispatcher', password: 'pw-d', role: 'DISPATCHER', room: lead.room, pin: lead.pin });
+  };
   const connect = (url, token) => new Promise((resolve, reject) => {
     const s = new WebSocket(url);
     const inbox = [];
@@ -558,7 +564,7 @@ describe('сервер целиком: HTTP и WebSocket', () => {
   it('сквозной сценарий: вызов от диспетчерской → телефон инженера → «Принял»', async () => {
     const { base, ws } = await start();
     expect((await post(base, '/api/login', { login: 'dispatcher', password: 'xx' })).status).toBe(401);
-    const dLogin = await (await post(base, '/api/login', { login: 'dispatcher', password: 'pw-d' })).json();
+    const dLogin = await (await (await deskLogin(base))).json();
     const dTok = dLogin.token;
     expect(dLogin.room).toMatch(/^[A-Z0-9]{4}$/);
     const desk = await connect(ws, dTok);
@@ -596,7 +602,7 @@ describe('сервер целиком: HTTP и WebSocket', () => {
 
   it('частые попытки входа блокируются; работает за префиксом публикации', async () => {
     const { base } = await start();
-    const { room, token } = await (await post(base, '/api/login', { login: 'dispatcher', password: 'pw-d' })).json();
+    const { room, token } = await (await (await deskLogin(base))).json();
     let last = 0;
     for (let i = 0; i < 12; i++) last = (await post(base, '/api/login', { login: 'dispatcher', password: 'bad' })).status;
     expect(last).toBe(429);
@@ -611,7 +617,7 @@ describe('сервер целиком: HTTP и WebSocket', () => {
   it('погода по METAR: только диспетчерская, применяется командой и пишется в журнал', async () => {
     const { base, store } = await start();
     expect((await fetch(base + '/api/weather/metar', { method: 'POST' })).status).toBe(401);
-    const tok = (await (await post(base, '/api/login', { login: 'dispatcher', password: 'pw-d' })).json()).token;
+    const tok = (await (await (await deskLogin(base))).json()).token;
     const res = await fetch(base + '/api/weather/metar', { method: 'POST', headers: { authorization: `Bearer ${tok}` } });
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ mode: 'BLIZZARD', tempC: -3 });
@@ -623,7 +629,7 @@ describe('сервер целиком: HTTP и WebSocket', () => {
 
   it('сводка недоступна — 502, погода не меняется', async () => {
     const { base } = await start(async () => { throw new Error('offline'); });
-    const tok = (await (await post(base, '/api/login', { login: 'dispatcher', password: 'pw-d' })).json()).token;
+    const tok = (await (await (await deskLogin(base))).json()).token;
     const res = await fetch(base + '/api/weather/metar', { method: 'POST', headers: { authorization: `Bearer ${tok}` } });
     expect(res.status).toBe(502);
     expect(app.hub.engine.getState().weatherMode).toBe('CLEAR');

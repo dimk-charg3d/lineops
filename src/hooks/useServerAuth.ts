@@ -10,7 +10,7 @@
  * После ручного выхода сама не входит, пока вкладка открыта.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { LoginResult, RoomResult, ServerHealth, Session, closeRoom, createRoom, refreshSession, tokenExpiresAt, loadLastRoom, loadResumePreference, loadSession, login as apiLogin, register as apiRegister, logoutRemote, probeServer, saveLastRoom, saveResumePreference, saveSession, switchSessionRole } from '../services/serverLink';
+import { EnterResult, ShiftChoice, enterShift, LoginResult, RoomResult, ServerHealth, Session, closeRoom, createRoom, refreshSession, tokenExpiresAt, loadLastRoom, loadResumePreference, loadSession, login as apiLogin, register as apiRegister, logoutRemote, probeServer, saveLastRoom, saveResumePreference, saveSession, switchSessionRole } from '../services/serverLink';
 
 export interface ServerAuth {
   /** Сервер на связи; null — проверка ещё идёт */
@@ -20,6 +20,8 @@ export interface ServerAuth {
   login: (login: string, password: string) => Promise<LoginResult>;
   /** Регистрация своей учётной записи: сразу вход в новую свою смену */
   register: (login: string, password: string) => Promise<LoginResult>;
+  /** Последний шаг мастера входа: вход или регистрация с ролью и данными смены */
+  enter: (kind: 'login' | 'register', login: string, password: string, choice: ShiftChoice, opts?: { defer?: boolean }) => Promise<EnterResult>;
   logout: () => void;
   /** Сменить рабочее место в той же смене: диспетчер ↔ начальник, без повторного пароля */
   switchRole: (role: 'DISPATCHER' | 'SHIFT_LEAD') => Promise<LoginResult>;
@@ -92,6 +94,14 @@ export function useServerAuth(): ServerAuth {
     clearManualLogout();
     const res = await apiRegister(name, password);
     if (res.ok) { setRoomError(null); apply(res.session); }
+    return res;
+  }, [apply]);
+
+  // defer — сессию примет вызывающий (adoptSession), например после экрана с кодом и PIN новой смены
+  const enter = useCallback(async (kind: 'login' | 'register', name: string, password: string, choice: ShiftChoice, opts?: { defer?: boolean }): Promise<EnterResult> => {
+    clearManualLogout();
+    const res = await enterShift(kind, name, password, { ...choice, resume: choice.resume ?? (resumePrevRef.current ? loadLastRoom() ?? undefined : undefined) });
+    if (res.ok) { setRoomError(null); if (!opts?.defer) apply(res.session); }
     return res;
   }, [apply]);
 
@@ -179,5 +189,5 @@ export function useServerAuth(): ServerAuth {
   const setResumePrevious = useCallback((on: boolean) => { saveResumePreference(on); setResumePreviousState(on); }, []);
   const adoptSession = useCallback((s: Session) => { clearManualLogout(); apply(s); }, [apply]);
 
-  return { available, health, session, login, register, logout, switchRole, newShift, joinShift, endShift, dropSession, roomError, resumed, clearResumed, resumePrevious, setResumePrevious, adoptSession, recover };
+  return { available, health, session, login, register, enter, logout, switchRole, newShift, joinShift, endShift, dropSession, roomError, resumed, clearResumed, resumePrevious, setResumePrevious, adoptSession, recover };
 }

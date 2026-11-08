@@ -99,7 +99,7 @@ export async function probeServer(base?: string, timeoutMs = 6000): Promise<Serv
   }
 }
 
-export type LoginResult = { ok: true; session: Session } | { ok: false; reason: 'invalid' | 'too_many' | 'offline' | 'room_closed' | 'login_taken' | 'bad_login' | 'weak_password' | 'registration_closed' | 'no_free_rooms' | 'too_many_rooms' | 'forbidden' };
+export type LoginResult = { ok: true; session: Session } | { ok: false; reason: 'invalid' | 'too_many' | 'offline' | 'room_closed' | 'login_taken' | 'bad_login' | 'weak_password' | 'registration_closed' | 'no_free_rooms' | 'too_many_rooms' | 'forbidden' | 'bad_shift_pin' | 'lead_only' | 'shift_required' | 'bad_pin' };
 
 /** Вход; room — в эту смену (без него диспетчерская начинает новую, а с resume — прошлую, если её стоит продолжить) */
 export async function login(loginName: string, password: string, base?: string, room?: string, resume?: string): Promise<LoginResult> {
@@ -140,6 +140,73 @@ export async function switchSessionRole(session: Session, role: 'DISPATCHER' | '
   } catch {
     return { ok: false, reason: 'offline' };
   }
+}
+
+/** Данные смены при входе на закрытом сервере: роль, создать (начальник) или код и PIN */
+export interface ShiftChoice {
+  role: 'DISPATCHER' | 'SHIFT_LEAD';
+  /** Создать новую смену: только начальник; pin — свой PIN (4–8 цифр), пусто — выдаст сервер */
+  create?: boolean;
+  room?: string;
+  pin?: string;
+  /** Подсказка: код смены, которую это место вело последней */
+  resume?: string;
+}
+export type EnterResult = { ok: true; session: Session; pin?: string } | Extract<LoginResult, { ok: false }>;
+
+const ENTER_REASONS = new Set(['login_taken', 'bad_login', 'weak_password', 'registration_closed', 'no_free_rooms', 'too_many_rooms', 'bad_shift_pin', 'lead_only', 'shift_required', 'bad_pin', 'room_closed']);
+
+/**
+ * Вход или регистрация с выбранной ролью и данными смены — последний шаг мастера входа.
+ * В ответе на создание смены — её PIN: начальник сообщает его диспетчерам вместе с кодом
+ */
+export async function enterShift(kind: 'login' | 'register', loginName: string, password: string, choice: ShiftChoice, base?: string): Promise<EnterResult> {
+  try {
+    const res = await apiFetch(kind === 'login' ? 'api/login' : 'api/register', base, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        login: loginName, password, device: deviceInfo(), role: choice.role,
+        ...(choice.create ? { create: true, ...(choice.pin ? { pin: choice.pin } : {}) } : {}),
+        ...(!choice.create && choice.room ? { room: choice.room, pin: choice.pin ?? '' } : {}),
+        ...(!choice.create && !choice.room && choice.resume ? { resume: choice.resume } : {})
+      })
+    });
+    if (res.ok) {
+      const body = (await res.json()) as Session & { pin?: string };
+      const { pin, ...session } = body;
+      return { ok: true, session, ...(pin ? { pin } : {}) };
+    }
+    const code = await res.json().then((b: { error?: string }) => b?.error).catch(() => undefined);
+    if (code && ENTER_REASONS.has(code)) return { ok: false, reason: code as Extract<LoginResult, { ok: false }>['reason'] };
+    if (res.status === 429) return { ok: false, reason: 'too_many' };
+    return { ok: false, reason: 'invalid' };
+  } catch {
+    return { ok: false, reason: 'offline' };
+  }
+}
+
+export type AccountCheck = { ok: true; login: string; role: string; shifts: { code: string; lead: boolean }[] } | { ok: false; reason: 'invalid' | 'too_many' | 'offline' };
+
+/** Первый шаг входа: пароль верен — свои идущие смены (в них возвращаются без PIN) */
+export async function checkAccount(loginName: string, password: string, base?: string): Promise<AccountCheck> {
+  try {
+    const res = await apiFetch('api/account/check', base, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ login: loginName, password }) });
+    if (res.status === 429) return { ok: false, reason: 'too_many' };
+    if (!res.ok) return { ok: false, reason: 'invalid' };
+    const b = await res.json();
+    return { ok: true, login: String(b.login), role: String(b.role), shifts: Array.isArray(b.shifts) ? b.shifts : [] };
+  } catch {
+    return { ok: false, reason: 'offline' };
+  }
+}
+
+/** Код и PIN своей смены: начальник сообщает их диспетчерам */
+export async function fetchShiftAccess(session: Session, base?: string): Promise<{ room: string; pin: string | null; members: string[] } | null> {
+  try {
+    const res = await apiFetch('api/shift/access', base, { headers: { authorization: `Bearer ${session.token}` }, cache: 'no-store' });
+    return res.ok ? await res.json() : null;
+  } catch { return null; }
 }
 
 /** Регистрация своей учётной записи диспетчера; сразу вход в новую свою смену */

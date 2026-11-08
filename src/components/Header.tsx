@@ -93,6 +93,8 @@ interface HeaderProps {
     openStand?: boolean;
     /** Кто сейчас за пультом этой смены (несколько человек могут вести одну смену) */
     desks?: { login: string; role: string; count: number; devices?: string[] }[];
+    /** Код и PIN смены для карточки: начальник сообщает их диспетчерам */
+    loadAccess?: () => Promise<{ pin: string | null } | null>;
     /** Отпечаток этого устройства (#7F3A) и его описание */
     device?: string | null;
     deviceName?: string | null;
@@ -166,6 +168,14 @@ export const Header: React.FC<HeaderProps> = ({
   // Карточка смены: код, кто за пультом, выход. Раньше клик по кнопке смены сразу выходил из системы
   const [isShiftOpen, setIsShiftOpen] = useState(false);
   const shiftRef = useRef<HTMLDivElement>(null);
+  const [shiftPin, setShiftPin] = useState<string | null>(null);
+  const [pinShown, setPinShown] = useState(false);
+  useEffect(() => {
+    if (!isShiftOpen || !server?.loadAccess) return;
+    let alive = true;
+    void server.loadAccess().then(a => { if (alive) setShiftPin(a?.pin ?? null); });
+    return () => { alive = false; setPinShown(false); };
+  }, [isShiftOpen, server?.room]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Выпадающие меню закрываются кликом вне них
   useEffect(() => {
@@ -367,11 +377,14 @@ export const Header: React.FC<HeaderProps> = ({
                   <span className="ui-label">Смена</span>
                   {server.room && <span className="num text-[18px] font-bold tracking-wider">{server.room}</span>}
                 </div>
-                <div className="text-[12px] leading-snug" style={{ color: 'var(--text-3)' }}>
-                  {server.openStand
-                    ? 'Своя смена этой вкладки на сервере: её видят бот и телефоны инженеров.'
-                    : 'Одна смена на диспетчерскую: начальник и другие диспетчеры входят в неё же. Инженеры входят по этому коду.'}
-                </div>
+                {shiftPin && (
+                  <div className="flex items-baseline justify-between">
+                    <span className="ui-label">PIN смены</span>
+                    <button type="button" className="num text-[18px] font-bold tracking-wider" onClick={() => setPinShown(v => !v)} title={pinShown ? 'Скрыть' : 'Показать PIN: диспетчеры подключаются по коду и PIN'}>
+                      {pinShown ? shiftPin : '•'.repeat(shiftPin.length)}
+                    </button>
+                  </div>
+                )}
                 {(server.desks ?? []).length > 0 && (
                   <div className="space-y-1">
                     <div className="ui-label">За пультом</div>
@@ -435,9 +448,6 @@ export const Header: React.FC<HeaderProps> = ({
                   <div className="ui-seg w-full" role="radiogroup" aria-label="Режим работы">
                     <button type="button" className="flex-1" data-active={dispatchMode === 'AUTO'} role="radio" aria-checked={dispatchMode === 'AUTO'} onClick={() => onSetDispatchMode('AUTO')}>Автомат</button>
                     <button type="button" className="flex-1" data-active={dispatchMode === 'SEMI'} role="radio" aria-checked={dispatchMode === 'SEMI'} onClick={() => onSetDispatchMode('SEMI')}>Полуавтомат</button>
-                  </div>
-                  <div className="text-[11px] leading-snug mt-1.5" style={{ color: 'var(--text-3)' }}>
-                    {dispatchMode === 'SEMI' ? 'Новый вызов ждёт: система предлагает бригаду, вы одобряете или собираете свою.' : 'Система сама подбирает бригаду и сразу отправляет вызов.'}
                   </div>
                 </div>
               )}

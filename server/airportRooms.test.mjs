@@ -23,7 +23,8 @@ describe('смены по аэропортам и продление входа'
 
   const start = async () => {
     store = openStore();
-    store.putUser('ivanov', hashPassword('password1'), 'DISPATCHER');
+    // Начальник смены: смену создаёт он (диспетчер только подключается по коду и PIN)
+    store.putUser('ivanov', hashPassword('password1'), 'SHIFT_LEAD');
     app = createApp({
       store, engineerPin: '4321', secret: 's', openStand: false, now: () => clock, maxRooms: 10,
       createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s), airportKeyOf
@@ -84,7 +85,7 @@ describe('смены по аэропортам и продление входа'
     // токеном продления нельзя работать
     expect((await fetch(base + '/api/timeline', { headers: { authorization: `Bearer ${s.refreshToken}` } })).status).toBe(401);
     const r = await json(await post(base, '/api/refresh', { refreshToken: s.refreshToken }));
-    expect(r).toMatchObject({ role: 'DISPATCHER', login: 'ivanov', room: s.room });
+    expect(r).toMatchObject({ role: 'SHIFT_LEAD', login: 'ivanov', room: s.room });
     expect(r.token).not.toBe(s.token);
     // повтор того же токена продления — отказ
     expect((await post(base, '/api/refresh', { refreshToken: s.refreshToken })).status).toBe(401);

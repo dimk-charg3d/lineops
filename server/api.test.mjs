@@ -378,7 +378,8 @@ describe('METAR: кэш и запасная сводка', () => {
     let calls = 0;
     let fail = false;
     const store = openStore();
-    store.putUser('dispatcher', hashPassword('pw'), 'DISPATCHER');
+    // Закрытый сервер: смену открывает начальник смены
+    store.putUser('dispatcher', hashPassword('pw'), 'SHIFT_LEAD');
     app = createApp({
       store, engineerPin: '1', secret: 's', now: () => clock, parseMetar: parseMetarWeather,
       fetchMetar: async () => { calls++; await new Promise(r => setTimeout(r, 20)); if (fail) throw new Error('down'); return 'METAR UUEE 150300Z 05007MPS 9999 BKN030 M03/M05 Q1012'; },

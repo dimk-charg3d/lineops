@@ -1184,8 +1184,8 @@
         "tags": [
           "Вход"
         ],
-        "summary": "Регистрация: своя учётная запись диспетчера",
-        "description": "Новый пользователь сразу входит в новую смену. Его смены и архив видны только ему (и начальнику смены); подключиться к чужой идущей смене можно по её коду. Выключается `LINEOPS_REGISTRATION=0`. Логин: 3–32 знака, латиница в нижнем регистре, цифры, `.`, `-`, `_`; пароль не короче 8 знаков. С одного адреса — не больше 10 регистраций в час.",
+        "summary": "Регистрация: своя учётная запись, роль и данные смены",
+        "description": "Регистрация — выбор роли — данные смены — работа. Начальник смены (`role: SHIFT_LEAD, create: true`) создаёт смену и получает её код и PIN; диспетчер подключается по `room` и `pin`. Сначала проверяется смена, потом создаётся учётная запись: неверный PIN — логин не занят. На открытом стенде — сразу своя смена. Выключается `LINEOPS_REGISTRATION=0`. Логин: 3–32 знака, латиница в нижнем регистре, цифры, `.`, `-`, `_`; пароль не короче 8 знаков. С одного адреса — не больше 10 регистраций в час.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1204,6 +1204,41 @@
                   "password": {
                     "type": "string",
                     "minLength": 8
+                  },
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "DISPATCHER",
+                      "SHIFT_LEAD"
+                    ],
+                    "description": "Кем работать в смене; без поля — роль учётной записи"
+                  },
+                  "create": {
+                    "type": "boolean",
+                    "description": "Создать смену: только SHIFT_LEAD; код и PIN вернутся в ответе"
+                  },
+                  "room": {
+                    "type": "string",
+                    "example": "K7Q2",
+                    "description": "Код идущей смены"
+                  },
+                  "pin": {
+                    "type": "string",
+                    "example": "482913",
+                    "description": "PIN смены (при create — свой PIN из 4–8 цифр, иначе выдаётся 6 цифр)"
+                  },
+                  "device": {
+                    "type": "object",
+                    "description": "Отпечаток устройства: постоянный случайный номер браузера и описание",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string",
+                        "example": "Chrome · Windows"
+                      }
+                    }
                   }
                 }
               }
@@ -1227,7 +1262,7 @@
             }
           },
           "400": {
-            "description": "Неподходящий логин или пароль. Коды: bad_login, weak_password, bad_json",
+            "description": "Неподходящий логин, пароль или PIN. Коды: bad_login, weak_password, bad_pin, bad_json",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -1242,7 +1277,7 @@
             }
           },
           "403": {
-            "description": "Регистрация выключена. Коды: registration_closed",
+            "description": "Регистрация выключена, неверный PIN смены или создать смену может только начальник. Коды: registration_closed, bad_shift_pin, lead_only",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -1257,7 +1292,22 @@
             }
           },
           "409": {
-            "description": "Логин занят. Коды: login_taken",
+            "description": "Логин занят или не указана смена. Коды: login_taken, shift_required",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Смены с таким кодом нет. Коды: room_closed",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -1310,7 +1360,7 @@
           "Вход"
         ],
         "summary": "Вход: диспетчер, начальник смены или инженер",
-        "description": "Диспетчер и начальник смены — учётная запись (`dispatcher`, `chief` или зарегистрированная через `/api/register`); без `room` открывается новая смена (у зарегистрированного — своя). После входа роль рабочего места переключается через `/api/role`: тот же аккаунт и та же смена, разные интерфейсы. Инженер — ID сотрудника смены вида `K7Q2-B1-07` и PIN. Неизвестный логин отвечает так же долго, как неверный пароль.",
+        "description": "Диспетчер и начальник смены — учётная запись (`dispatcher`, `chief` или своя). На закрытом сервере смену создаёт только начальник (`role: SHIFT_LEAD, create: true`), в ответе код и PIN смены; остальные подключаются по `room` и `pin`. Участник смены возвращается без PIN; без данных смены — в свою идущую, иначе начальнику новая, диспетчеру 409 `shift_required`. Роль переключается через `/api/role`. Инженер — ID сотрудника вида `K7Q2-B1-07` и PIN инженеров или PIN смены. Неизвестный логин отвечает так же долго, как неверный пароль.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1329,9 +1379,40 @@
                   "password": {
                     "type": "string"
                   },
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "DISPATCHER",
+                      "SHIFT_LEAD"
+                    ],
+                    "description": "Кем работать в смене; без поля — роль учётной записи"
+                  },
+                  "create": {
+                    "type": "boolean",
+                    "description": "Создать смену: только SHIFT_LEAD; код и PIN вернутся в ответе"
+                  },
                   "room": {
                     "type": "string",
-                    "example": "K7Q2"
+                    "example": "K7Q2",
+                    "description": "Код идущей смены"
+                  },
+                  "pin": {
+                    "type": "string",
+                    "example": "482913",
+                    "description": "PIN смены (при create — свой PIN из 4–8 цифр, иначе выдаётся 6 цифр)"
+                  },
+                  "device": {
+                    "type": "object",
+                    "description": "Отпечаток устройства: постоянный случайный номер браузера и описание",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string",
+                        "example": "Chrome · Windows"
+                      }
+                    }
                   }
                 }
               }
@@ -1384,6 +1465,36 @@
               }
             }
           },
+          "403": {
+            "description": "Неверный PIN смены или создать смену может только начальник. Коды: bad_shift_pin, lead_only",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Укажите код и PIN смены. Коды: shift_required",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "410": {
             "description": "Смена закрыта. Коды: room_closed",
             "headers": {
@@ -1416,6 +1527,167 @@
           },
           "503": {
             "description": "Нет мест для смены. Коды: no_free_rooms",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/account/check": {
+      "post": {
+        "tags": [
+          "Вход"
+        ],
+        "summary": "Первый шаг входа: проверить пароль и получить свои идущие смены",
+        "description": "Смену не открывает. В свои смены (`shifts`) человек возвращается без PIN; `lead` — смену создал он.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "login",
+                  "password"
+                ],
+                "properties": {
+                  "login": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "login": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "type": "string"
+                    },
+                    "shifts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "code": {
+                            "type": "string"
+                          },
+                          "lead": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "description": "Неверный логин или пароль. Коды: invalid_credentials",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Лимит попыток. Коды: too_many_attempts",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/shift/access": {
+      "get": {
+        "tags": [
+          "Вход"
+        ],
+        "summary": "Код и PIN своей смены и её участники",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "description": "Начальник сообщает код и PIN диспетчерам; видно всем за пультом этой смены.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "room": {
+                      "type": "string"
+                    },
+                    "pin": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "members": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "description": "Нет токена диспетчерской или он просрочен. Коды: unauthorized",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/RequestId"

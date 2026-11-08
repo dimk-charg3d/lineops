@@ -94,8 +94,7 @@ export const CrewBuilderModal: React.FC<Props> = ({ task, options, simClockSec, 
         {/* Вызов */}
         <div className="px-5 pt-4 pb-3 flex items-start gap-3 border-b" style={{ borderColor: 'var(--border)' }}>
           <div className="flex-1 min-w-0">
-            <div className="ui-label">Новый вызов · бригаду одобряет диспетчер</div>
-            <div className="flex items-baseline gap-2 mt-1 flex-wrap">
+            <div className="flex items-baseline gap-2 flex-wrap">
               <h3 className="text-[18px] font-bold">{task.standLabel}</h3>
               <span className="ui-tag" style={task.priority === 'AOG' ? { background: 'var(--danger)', color: '#fff' } : undefined}>{PRIORITY_LABEL[task.priority] ?? task.priority}</span>
               <span className="text-[13px]" style={{ color: 'var(--text-2)' }}>{task.defectLabel || task.categoryLabel} · {task.aircraftType}</span>
@@ -160,7 +159,6 @@ export const CrewBuilderModal: React.FC<Props> = ({ task, options, simClockSec, 
             <section className="space-y-2.5 min-w-0">
               <div className="flex items-center gap-2">
                 <span className="font-semibold text-[14px]">Свободные</span>
-                <span className="text-[12px]" style={{ color: 'var(--text-3)' }}>по времени прибытия</span>
               </div>
               <div className="space-y-1.5">
                 {visible.map(w => row(w,
@@ -194,7 +192,6 @@ export const CrewBuilderModal: React.FC<Props> = ({ task, options, simClockSec, 
             <Cpu size={15} /> Отдать системе
           </button>
           <span className="flex-1" />
-          {othersWaiting > 0 && <span className="text-[12px]" style={{ color: 'var(--warn)' }}>ещё ждут одобрения: {othersWaiting}</span>}
           <button type="button" className="ui-btn" style={{ height: 38 }} onClick={onLater}>Позже</button>
         </div>
       </div>
