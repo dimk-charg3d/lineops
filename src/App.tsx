@@ -35,7 +35,7 @@ import type { EmergencyZone } from './types';
 import { closureTargetAt, crewsThroughClosure } from './services/closureTarget';
 import { MapContextMenu, MapMenuState, ClosureRequest } from './components/MapContextMenu';
 import { classifySvoPoint, customPlace } from './services/offStand';
-import { loadAirportRooms, saveAirportRoom, switchAirportRoom } from './services/serverLink';
+import { checkAccount, fetchShiftAccess, loadAirportRooms, saveAirportRoom, switchAirportRoom } from './services/serverLink';
 import { SVO_STANDS, SVO_RUNWAY_MID_Y, DEFAULT_CUSTOM_ELEMENTS, DEFAULT_CUSTOM_CONNECTIONS } from './constants';
 import { useSimulationEngine } from './hooks';
 import { useEngineerBridge } from './hooks/useEngineerBridge';
@@ -931,8 +931,10 @@ export function App() {
 
       {isLoginOpen && (
         <ServerLoginModal
-          onLogin={(l, p, r) => (r ? serverAuth.joinShift(r, l, p) : serverAuth.login(l, p))}
-          onRegister={serverAuth.health?.registration ? serverAuth.register : undefined}
+          check={checkAccount}
+          enter={serverAuth.enter}
+          adopt={serverAuth.adoptSession}
+          registration={!!serverAuth.health?.registration}
           onClose={() => setIsLoginOpen(false)}
         />
       )}
@@ -1058,6 +1060,7 @@ export function App() {
           user: serverAuth.session && serverAuth.session.role !== 'ENGINEER' ? serverAuth.session.login : null,
           openStand: !!serverAuth.health?.openStand,
           device: serverAuth.session?.dev ?? null,
+          loadAccess: serverAuth.session && !serverAuth.health?.openStand ? () => fetchShiftAccess(serverAuth.session!) : undefined,
           deviceName: serverAuth.session?.devName ?? null,
           room: remote ? serverAuth.session?.room ?? null : null,
           roomError: serverAuth.roomError,

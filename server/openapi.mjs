@@ -203,17 +203,18 @@ export const openapiSpec = {
     },
     '/api/register': {
       post: {
-        tags: ['Вход'], summary: 'Регистрация: своя учётная запись диспетчера',
-        description: 'Новый пользователь сразу входит в новую смену. Его смены и архив видны только ему (и начальнику смены); подключиться к чужой идущей смене можно по её коду. Выключается `LINEOPS_REGISTRATION=0`. Логин: 3–32 знака, латиница в нижнем регистре, цифры, `.`, `-`, `_`; пароль не короче 8 знаков. С одного адреса — не больше 10 регистраций в час.',
+        tags: ['Вход'], summary: 'Регистрация: своя учётная запись, роль и данные смены',
+        description: 'Регистрация — выбор роли — данные смены — работа. Начальник смены (`role: SHIFT_LEAD, create: true`) создаёт смену и получает её код и PIN; диспетчер подключается по `room` и `pin`. Сначала проверяется смена, потом создаётся учётная запись: неверный PIN — логин не занят. На открытом стенде — сразу своя смена. Выключается `LINEOPS_REGISTRATION=0`. Логин: 3–32 знака, латиница в нижнем регистре, цифры, `.`, `-`, `_`; пароль не короче 8 знаков. С одного адреса — не больше 10 регистраций в час.',
         requestBody: {
           required: true,
-          content: { 'application/json': { schema: { type: 'object', required: ['login', 'password'], properties: { login: { type: 'string', example: 'ivanov' }, password: { type: 'string', minLength: 8 } } } } }
+          content: { 'application/json': { schema: { type: 'object', required: ['login', 'password'], properties: { login: { type: 'string', example: 'ivanov' }, password: { type: 'string', minLength: 8 }, role: { type: 'string', enum: ['DISPATCHER', 'SHIFT_LEAD'], description: 'Кем работать в смене; без поля — роль учётной записи' }, create: { type: 'boolean', description: 'Создать смену: только SHIFT_LEAD; код и PIN вернутся в ответе' }, room: { type: 'string', example: 'K7Q2', description: 'Код идущей смены' }, pin: { type: 'string', example: '482913', description: 'PIN смены (при create — свой PIN из 4–8 цифр, иначе выдаётся 6 цифр)' }, device: { type: 'object', description: 'Отпечаток устройства: постоянный случайный номер браузера и описание', properties: { id: { type: 'string' }, label: { type: 'string', example: 'Chrome · Windows' } } } } } } }
         },
         responses: {
           200: ok(ref('Session')),
-          400: err('Неподходящий логин или пароль', ['bad_login', 'weak_password', 'bad_json']),
-          403: err('Регистрация выключена', ['registration_closed']),
-          409: err('Логин занят', ['login_taken']),
+          400: err('Неподходящий логин, пароль или PIN', ['bad_login', 'weak_password', 'bad_pin', 'bad_json']),
+          403: err('Регистрация выключена, неверный PIN смены или создать смену может только начальник', ['registration_closed', 'bad_shift_pin', 'lead_only']),
+          409: err('Логин занят или не указана смена', ['login_taken', 'shift_required']),
+          410: err('Смены с таким кодом нет', ['room_closed']),
           429: err('Предел попыток или регистраций с адреса', ['too_many_attempts', 'too_many_registrations', 'too_many_rooms']),
           503: err('Нет мест для смены', ['no_free_rooms'])
         }
@@ -222,19 +223,40 @@ export const openapiSpec = {
     '/api/login': {
       post: {
         tags: ['Вход'], summary: 'Вход: диспетчер, начальник смены или инженер',
-        description: 'Диспетчер и начальник смены — учётная запись (`dispatcher`, `chief` или зарегистрированная через `/api/register`); без `room` открывается новая смена (у зарегистрированного — своя). После входа роль рабочего места переключается через `/api/role`: тот же аккаунт и та же смена, разные интерфейсы. Инженер — ID сотрудника смены вида `K7Q2-B1-07` и PIN. Неизвестный логин отвечает так же долго, как неверный пароль.',
+        description: 'Диспетчер и начальник смены — учётная запись (`dispatcher`, `chief` или своя). На закрытом сервере смену создаёт только начальник (`role: SHIFT_LEAD, create: true`), в ответе код и PIN смены; остальные подключаются по `room` и `pin`. Участник смены возвращается без PIN; без данных смены — в свою идущую, иначе начальнику новая, диспетчеру 409 `shift_required`. Роль переключается через `/api/role`. Инженер — ID сотрудника вида `K7Q2-B1-07` и PIN инженеров или PIN смены. Неизвестный логин отвечает так же долго, как неверный пароль.',
         requestBody: {
           required: true,
-          content: { 'application/json': { schema: { type: 'object', required: ['login'], properties: { login: { type: 'string', maxLength: 64, example: 'K7Q2-B1-07' }, password: { type: 'string' }, room: { type: 'string', example: 'K7Q2' } } } } }
+          content: { 'application/json': { schema: { type: 'object', required: ['login'], properties: { login: { type: 'string', maxLength: 64, example: 'K7Q2-B1-07' }, password: { type: 'string' }, role: { type: 'string', enum: ['DISPATCHER', 'SHIFT_LEAD'], description: 'Кем работать в смене; без поля — роль учётной записи' }, create: { type: 'boolean', description: 'Создать смену: только SHIFT_LEAD; код и PIN вернутся в ответе' }, room: { type: 'string', example: 'K7Q2', description: 'Код идущей смены' }, pin: { type: 'string', example: '482913', description: 'PIN смены (при create — свой PIN из 4–8 цифр, иначе выдаётся 6 цифр)' }, device: { type: 'object', description: 'Отпечаток устройства: постоянный случайный номер браузера и описание', properties: { id: { type: 'string' }, label: { type: 'string', example: 'Chrome · Windows' } } } } } } }
         },
         responses: {
           200: ok(ref('Session')),
           400: err('Тело не JSON или больше 4 КБ', ['bad_json', 'too_large']),
           401: err('Неверный логин или пароль', ['invalid_credentials']),
+          403: err('Неверный PIN смены или создать смену может только начальник', ['bad_shift_pin', 'lead_only']),
+          409: err('Укажите код и PIN смены', ['shift_required']),
           410: err('Смена закрыта', ['room_closed']),
           429: err('Лимит попыток; не больше 3 открытых смен с адреса', ['too_many_attempts', 'too_many_rooms']),
           503: err('Нет мест для смены', ['no_free_rooms'])
         }
+      }
+    },
+    '/api/account/check': {
+      post: {
+        tags: ['Вход'], summary: 'Первый шаг входа: проверить пароль и получить свои идущие смены',
+        description: 'Смену не открывает. В свои смены (`shifts`) человек возвращается без PIN; `lead` — смену создал он.',
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['login', 'password'], properties: { login: { type: 'string' }, password: { type: 'string' } } } } } },
+        responses: {
+          200: ok({ type: 'object', properties: { login: { type: 'string' }, role: { type: 'string' }, shifts: { type: 'array', items: { type: 'object', properties: { code: { type: 'string' }, lead: { type: 'boolean' } } } } } }),
+          401: err('Неверный логин или пароль', ['invalid_credentials']),
+          429: err('Лимит попыток', ['too_many_attempts'])
+        }
+      }
+    },
+    '/api/shift/access': {
+      get: {
+        tags: ['Вход'], summary: 'Код и PIN своей смены и её участники', security: desk,
+        description: 'Начальник сообщает код и PIN диспетчерам; видно всем за пультом этой смены.',
+        responses: { 200: ok({ type: 'object', properties: { room: { type: 'string' }, pin: { type: 'string', nullable: true }, members: { type: 'array', items: { type: 'string' } } } }), 401: DESK_401 }
       }
     },
     '/api/journal': {

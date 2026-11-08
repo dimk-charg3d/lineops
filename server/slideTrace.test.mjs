@@ -20,6 +20,11 @@ const mulberry = (seed) => () => {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 };
 const post = (base, path, body) => fetch(base + path, { method: 'POST', body: JSON.stringify(body) });
+/** Смену создаёт начальник, диспетчер подключается по её коду и PIN */
+const deskLogin = async base => {
+  const lead = await (await post(base, '/api/login', { login: 'chief', password: 'pw-c', role: 'SHIFT_LEAD', create: true })).json();
+  return post(base, '/api/login', { login: 'dispatcher', password: 'pw-d', role: 'DISPATCHER', room: lead.room, pin: lead.pin });
+};
 const connect = (url, token) => new Promise((resolve, reject) => {
   const s = new WebSocket(url);
   const inbox = [], waiters = [];
@@ -54,6 +59,7 @@ describe('данные слайда «архитектура»', () => {
     const step = (what) => mark.push({ what, ms: Math.round((performance.now() - t0) * 10) / 10 });
     const store = openStore();
     store.putUser('dispatcher', hashPassword('pw-d'), 'DISPATCHER');
+    store.putUser('chief', hashPassword('pw-c'), 'SHIFT_LEAD');
     app = createApp({
       store, engineerPin: '4321', secret: 'slide-secret', openStand: false,
       createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s), publishMs: 50,
@@ -63,7 +69,7 @@ describe('данные слайда «архитектура»', () => {
     const base = `http://127.0.0.1:${port}`, ws = `ws://127.0.0.1:${port}/ws`;
 
     step('POST /api/login');
-    const d = await (await post(base, '/api/login', { login: 'dispatcher', password: 'pw-d' })).json();
+    const d = await (await (await deskLogin(base))).json();
     const desk = await connect(ws, d.token);
     await desk.next(m => m.t === 'ready');
     await desk.next(m => m.t === 'state');

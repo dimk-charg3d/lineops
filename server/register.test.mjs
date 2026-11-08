@@ -30,23 +30,25 @@ describe('регистрация пользователей', () => {
   it('новый пользователь сразу входит в свою смену и потом входит своим паролем', async () => {
     const base = await start();
     expect((await (await get(base, '/api/health')).json()).registration).toBe(true);
-    const r = await post(base, '/api/register', { login: 'Ivanov', password: 'secret-123' });
+    const r = await post(base, '/api/register', { login: 'Ivanov', password: 'secret-123', role: 'SHIFT_LEAD', create: true });
     expect(r.status).toBe(200);
     const s = await r.json();
-    expect(s).toMatchObject({ role: 'DISPATCHER', login: 'ivanov', registered: true });
+    // Начальник создал смену: код и PIN смены — в ответе, их он сообщает диспетчерам
+    expect(s).toMatchObject({ role: 'SHIFT_LEAD', login: 'ivanov', registered: true });
+    expect(s.pin).toMatch(/^\d{6}$/);
     expect(app.rooms.get(s.room)).toBeTruthy();
     expect(store.getRoom(s.room).owner).toBe('ivanov');
 
     const again = await post(base, '/api/login', { login: 'ivanov', password: 'secret-123' });
     expect(again.status).toBe(200);
-    expect((await again.json()).login).toBe('ivanov');
+    expect(await again.json()).toMatchObject({ login: 'ivanov', room: s.room });
     expect((await post(base, '/api/login', { login: 'ivanov', password: 'wrong-pass' })).status).toBe(401);
   });
 
   it('занятый, служебный и кривой логин, слабый пароль — отказ с понятным кодом', async () => {
     const base = await start();
     const code = async body => (await (await post(base, '/api/register', body)).json()).error;
-    await post(base, '/api/register', { login: 'petrov', password: 'secret-123' });
+    await post(base, '/api/register', { login: 'petrov', password: 'secret-123', role: 'SHIFT_LEAD', create: true });
     expect(await code({ login: 'petrov', password: 'secret-456' })).toBe('login_taken');
     expect(await code({ login: 'dispatcher', password: 'secret-456' })).toBe('bad_login');
     expect(await code({ login: 'chief', password: 'secret-456' })).toBe('bad_login');
@@ -54,14 +56,16 @@ describe('регистрация пользователей', () => {
     expect(await code({ login: 'K7Q2-B1-07', password: 'secret-456' })).toBe('bad_login');
     expect(await code({ login: 'sidorov', password: 'short' })).toBe('weak_password');
     expect(await code({ login: 'sidorov', password: 'sidorov' })).toBe('weak_password');
-    // пароль встроенной учётной записи регистрация не меняет
-    expect((await post(base, '/api/login', { login: 'dispatcher', password: 'pw' })).status).toBe(200);
+    // пароль встроенной учётной записи регистрация не меняет: пароль принят, дальше нужна смена
+    const builtin = await post(base, '/api/login', { login: 'dispatcher', password: 'pw' });
+    expect(builtin.status).toBe(409);
+    expect((await builtin.json()).error).toBe('shift_required');
   });
 
   it('архив: пользователь видит только свои смены, начальник смены — все', async () => {
     const base = await start();
-    const a = await (await post(base, '/api/register', { login: 'alpha', password: 'secret-123' })).json();
-    const b = await (await post(base, '/api/register', { login: 'bravo', password: 'secret-123' })).json();
+    const a = await (await post(base, '/api/register', { login: 'alpha', password: 'secret-123', role: 'SHIFT_LEAD', create: true })).json();
+    const b = await (await post(base, '/api/register', { login: 'bravo', password: 'secret-123', role: 'SHIFT_LEAD', create: true })).json();
     app.rooms.close(a.room, 'closed_by_desk');
     app.rooms.close(b.room, 'closed_by_desk');
     const a2 = await (await post(base, '/api/login', { login: 'alpha', password: 'secret-123' })).json();
@@ -75,13 +79,24 @@ describe('регистрация пользователей', () => {
     expect(all).toEqual(expect.arrayContaining([a.room, b.room]));
   });
 
-  it('к чужой идущей смене можно подключиться по коду', async () => {
+  it('диспетчер регистрируется сразу в смену начальника по коду и PIN; неверный PIN — логин не занят', async () => {
     const base = await start();
-    const a = await (await post(base, '/api/register', { login: 'alpha', password: 'secret-123' })).json();
-    await post(base, '/api/register', { login: 'bravo', password: 'secret-123' });
-    const join = await post(base, '/api/login', { login: 'bravo', password: 'secret-123', room: a.room });
+    const a = await (await post(base, '/api/register', { login: 'alpha', password: 'secret-123', role: 'SHIFT_LEAD', create: true })).json();
+    const wrong = await post(base, '/api/register', { login: 'bravo', password: 'secret-123', role: 'DISPATCHER', room: a.room, pin: '000000' === a.pin ? '111111' : '000000' });
+    expect(wrong.status).toBe(403);
+    expect((await wrong.json()).error).toBe('bad_shift_pin');
+    expect(store.hasUser('bravo')).toBe(false);
+    // Без данных смены диспетчер не регистрируется: смену создаёт начальник
+    expect((await (await post(base, '/api/register', { login: 'bravo', password: 'secret-123', role: 'DISPATCHER' })).json()).error).toBe('shift_required');
+    // Создать смену может только начальник
+    expect((await (await post(base, '/api/register', { login: 'bravo', password: 'secret-123', role: 'DISPATCHER', create: true })).json()).error).toBe('lead_only');
+
+    const join = await post(base, '/api/register', { login: 'bravo', password: 'secret-123', role: 'DISPATCHER', room: a.room, pin: a.pin });
     expect(join.status).toBe(200);
-    expect((await join.json()).room).toBe(a.room);
+    expect(await join.json()).toMatchObject({ role: 'DISPATCHER', room: a.room });
+    // Участник смены возвращается без PIN
+    const back = await (await post(base, '/api/login', { login: 'bravo', password: 'secret-123', role: 'DISPATCHER' })).json();
+    expect(back.room).toBe(a.room);
   });
 
   it('выключенная регистрация отвечает 403', async () => {
@@ -95,23 +110,23 @@ describe('регистрация пользователей', () => {
   it('с одного адреса регистрируется много людей: предел смен считается на пользователя, а не на адрес', async () => {
     const base = await start();
     for (const u of ['u1', 'u2', 'u3', 'u4', 'u5']) {
-      const r = await post(base, '/api/register', { login: `user.${u}`, password: 'secret-123' });
+      const r = await post(base, '/api/register', { login: `user.${u}`, password: 'secret-123', role: 'SHIFT_LEAD', create: true });
       expect(r.status, u).toBe(200);
     }
   });
 
   it('повторный вход возвращает в свою идущую смену, а не открывает новую', async () => {
     const base = await start();
-    const a = await (await post(base, '/api/register', { login: 'alpha', password: 'secret-123' })).json();
+    const a = await (await post(base, '/api/register', { login: 'alpha', password: 'secret-123', role: 'SHIFT_LEAD', create: true })).json();
     const b = await (await post(base, '/api/login', { login: 'alpha', password: 'secret-123' })).json();
     expect(b.room).toBe(a.room);
   });
 
   it('не открылась смена — логин остаётся свободным', async () => {
     const base = await start({ maxRooms: 1 });
-    const busy = await (await post(base, '/api/register', { login: 'first', password: 'secret-123' })).json();
+    const busy = await (await post(base, '/api/register', { login: 'first', password: 'secret-123', role: 'SHIFT_LEAD', create: true })).json();
     app.rooms.get(busy.room).host.addClient({ role: 'DISPATCHER', login: 'first', workerId: null, send() {} });
-    const r = await post(base, '/api/register', { login: 'second', password: 'secret-123' });
+    const r = await post(base, '/api/register', { login: 'second', password: 'secret-123', role: 'SHIFT_LEAD', create: true });
     expect(r.status).toBe(503);
     expect(store.hasUser('second')).toBe(false);
   });

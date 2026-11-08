@@ -29,7 +29,7 @@
 | 14 | Бот в Telegram | `LINEOPS_TELEGRAM_TOKEN=… LINEOPS_TELEGRAM_OWNER=…` к любому способу с сервером | вызовы инженерам и итоги смены в Telegram ([ENGINEER_APP_AND_BOT.md](ENGINEER_APP_AND_BOT.md)) | токен бота |
 | 15 | Ядро на Go отдельно | `cd engine-go && go run ./cmd/lineops-engine` | HTTP/WebSocket на 127.0.0.1:8092 ([engine-go/README.md](../../engine-go/README.md)) | Go 1.26+ |
 
-Основные переменные сервера (образец — `.env.example`): `LINEOPS_OPEN_STAND` — вход без пароля, `LINEOPS_DISPATCHER_PASSWORD` и `LINEOPS_CHIEF_PASSWORD`, `LINEOPS_ENGINEER_PIN`, `LINEOPS_DATA_KEY` — шифрование данных в базе, `DATABASE_URL` — PostgreSQL, `LINEOPS_REGISTRATION=0` — без регистрации.
+Основные переменные сервера (образец — `.env.example`): `LINEOPS_OPEN_STAND` — вход без пароля, `LINEOPS_DISPATCHER_PASSWORD` и `LINEOPS_CHIEF_PASSWORD`, `LINEOPS_ENGINEER_PIN`, `LINEOPS_DATA_KEY` — шифрование данных в базе, `DATABASE_URL` — PostgreSQL, `LINEOPS_REGISTRATION=0` — без регистрации (по умолчанию открыта: смену создаёт начальник, остальные входят по коду и PIN смены).
 
 На своём компьютере проще всего скриптом `LineOps` (`LineOps.bat`, `LineOps.command`, `./LineOps.sh`): он сам выбирает Docker, Node.js 22.13+ или офлайн-файл. Офлайн-версия одним файлом собирается командой `npm run build:offline` и лежит на стенде: https://charg3d.ru/lineops/LineOps.html. Подробно — [Инструкция по эксплуатации](../guide/Инструкция_по_эксплуатации_LineOps.md), раздел 2.
 

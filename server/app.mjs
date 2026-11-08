@@ -164,6 +164,10 @@ export const ERROR_TEXT = {
   bad_login: 'Логин: 3–32 знака — латинские буквы, цифры, точка, дефис, подчёркивание',
   weak_password: 'Пароль: не короче 8 знаков, не совпадает с логином',
   bad_role: 'Роль рабочего места: DISPATCHER или SHIFT_LEAD',
+  bad_shift_pin: 'Неверный код или PIN смены',
+  lead_only: 'Создать смену может только начальник смены; диспетчер подключается по коду и PIN',
+  shift_required: 'Укажите код и PIN смены: создаёт смену начальник смены',
+  bad_pin: 'PIN смены: от 4 до 8 цифр',
   too_many_registrations: 'С вашего адреса уже зарегистрировано много учётных записей, попробуйте позже',
   forbidden: 'Эта смена принадлежит другому пользователю',
   internal: 'Внутренняя ошибка сервера; сообщите requestId'
@@ -463,7 +467,7 @@ export function createApp({
    */
   const sharesLive = owner => owner != null || !openStand;
   /** Начальник смены видит все смены только у встроенной учётной записи chief; остальные — свои */
-  const canSeeRoom = (w, r) => w.login === 'chief' || (r.owner ?? null) === ownerOf(w);
+  const canSeeRoom = (w, r) => w.login === 'chief' || (r.owner ?? null) === ownerOf(w) || isMember(r.code, w.login);
 
   /** Новая смена с учётом предела на адрес; null — мест нет */
   const roomOwners = new Map();
@@ -510,6 +514,96 @@ export function createApp({
     return { room: createRoomFor(ctx, { owner }), resumed: null, from: null };
   };
   const resumedFields = r => (r.resumed ? { resumed: r.resumed, resumedFrom: r.from } : {});
+
+  /**
+   * Доступ к смене на закрытом сервере. Смену создаёт начальник смены и получает её код и PIN;
+   * остальные подключаются по коду и PIN. Кто подключился, тот участник: дальше входит без PIN.
+   * Хранится в meta (шифруется вместе с базой, если задан ключ). Переход на другой аэропорт
+   * и продолжение из архива — та же смена: доступ переходит к новому коду.
+   */
+  const ACCESS_KEY = 'room_access';
+  const access = new Map(Object.entries((() => { try { return JSON.parse(store.getMeta(ACCESS_KEY) || '{}'); } catch { return {}; } })())
+    .map(([code, a]) => [code, { pin: String(a.pin ?? ''), members: new Set(Array.isArray(a.members) ? a.members : []) }]));
+  const saveAccess = () => {
+    // Старые записи уходят первыми: больше 500 смен в памяти не держим
+    while (access.size > 500) access.delete(access.keys().next().value);
+    store.setMeta(ACCESS_KEY, JSON.stringify(Object.fromEntries([...access].map(([c, a]) => [c, { pin: a.pin, members: [...a.members] }]))));
+  };
+  const PIN_RE = /^\d{4,8}$/;
+  const newPin = () => String(randomBytes(4).readUInt32BE(0) % 1_000_000).padStart(6, '0');
+  const openAccess = (code, login, pin) => { access.set(code, { pin: pin || newPin(), members: new Set(login ? [login] : []) }); saveAccess(); return access.get(code); };
+  const inheritAccess = (from, to) => {
+    const a = access.get(from);
+    if (!a || from === to) return;
+    access.set(to, { pin: a.pin, members: new Set(a.members) });
+    saveAccess();
+  };
+  const isMember = (code, login) => !!access.get(code)?.members.has(login);
+  const grant = (code, login) => {
+    const a = access.get(code);
+    if (!a || a.members.has(login)) return;
+    a.members.add(login);
+    saveAccess();
+  };
+  /** Идущие смены, где человек участник: в них он возвращается без PIN */
+  const shiftsOf = login => rooms.list().filter(r => isMember(r.code, login))
+    .sort((a, b) => b.lastDeskAt - a.lastDeskAt)
+    .map(r => ({ code: r.code, lead: r.lead === login }));
+
+  /**
+   * Вход рабочего места на закрытом сервере: роль выбрана, дальше — данные смены.
+   *   room (+ pin) — подключиться к идущей смене; участнику PIN не нужен;
+   *   create — новая смена, только начальнику: код и PIN вернутся в ответе;
+   *   ничего — в свою идущую смену (по подсказке resume или последнюю), иначе начальнику — новая.
+   * Возвращает { room, pin?, picked }; ошибки — HttpError.
+   */
+  const enterShift = (ctx, login, role, body) => {
+    const code = String(body.room ?? '').toUpperCase().slice(0, 8);
+    if (code) {
+      const room = rooms.get(code);
+      if (!room) throw new HttpError(410, 'room_closed');
+      if (!isMember(code, login)) {
+        if (pinMisses.over(code)) throw new HttpError(429, 'too_many_attempts');
+        const a = access.get(code);
+        if (!a || !safeEqual(String(body.pin ?? ''), a.pin)) {
+          pinMisses.hit(code);
+          store.addEvent(now(), login, 'login_failed', { reason: 'shift_pin', ip: ctx.ip }, code);
+          throw new HttpError(403, 'bad_shift_pin');
+        }
+        grant(code, login);
+      }
+      return { room, picked: { room, resumed: null, from: null } };
+    }
+    const create = () => {
+      if (role !== ROLES.SHIFT_LEAD) throw new HttpError(403, 'lead_only');
+      const pin = body.pin === undefined || body.pin === '' ? '' : String(body.pin);
+      if (pin && !PIN_RE.test(pin)) throw new HttpError(400, 'bad_pin');
+      const room = createRoomFor(ctx, { owner: ownerOf({ login }) });
+      if (!room) throw new HttpError(503, 'no_free_rooms');
+      const a = openAccess(room.code, login, pin);
+      room.lead = login;
+      store.addEvent(now(), login, 'shift_created', { role }, room.code);
+      return { room, pin: a.pin, picked: { room, resumed: null, from: null } };
+    };
+    if (body.create === true) return create();
+    // Своя идущая смена: подсказка этого места, затем последняя по времени; закрытая сама — поднимается
+    const hint = String(body.resume ?? '').toUpperCase().slice(0, 8);
+    if (hint && isMember(hint, login)) {
+      const live = rooms.get(hint);
+      if (live) return { room: live, picked: { room: live, resumed: 'live', from: hint } };
+      const src = rooms.resumable(hint);
+      const room = src ? rooms.reopen(hint) : null;
+      if (room) return { room, picked: { room, resumed: 'archive', from: hint } };
+    }
+    const mine = shiftsOf(login)[0];
+    if (mine) {
+      const room = rooms.get(mine.code);
+      return { room, picked: { room, resumed: 'live', from: room.code } };
+    }
+    if (role === ROLES.SHIFT_LEAD) return create();
+    throw new HttpError(409, 'shift_required');
+  };
+  const deskRoleOf = (body, user) => (body.role === ROLES.SHIFT_LEAD || body.role === ROLES.DISPATCHER ? body.role : user?.role === ROLES.SHIFT_LEAD ? ROLES.SHIFT_LEAD : ROLES.DISPATCHER);
 
   /** Страница ленты одной смены (идущей или из архива) */
   const pageAll = async (list, room, cap = 20_000) => {
@@ -733,6 +827,9 @@ export function createApp({
         if (!src || src.closedAt == null || !store.latestSnapshot(code) || !canSeeRoom(w, src)) throw new HttpError(404, 'not_found');
         const room = createRoomFor(ctx, { fromArchive: code, owner: ownerOf(w) });
         if (!room) throw new HttpError(503, 'no_free_rooms');
+        // Продолжение — та же смена: участники и PIN переходят; без записи о доступе — открывает продолживший
+        if (access.has(code)) inheritAccess(code, room.code); else if (!openStand) openAccess(room.code, w.login);
+        if (!openStand) grant(room.code, w.login);
         store.addEvent(now(), w.login, 'shift_resumed', { from: code }, room.code);
         ctx.actor = { login: w.login, role: w.role, room: room.code };
         return { ...issue({ role: w.role, login: w.login, room: room.code, ...carryDevice(w) }), resumed: 'archive', resumedFrom: code };
@@ -799,7 +896,7 @@ export function createApp({
         let room = rooms.get(r.room);
         if (!room && isDeskRole(r.role)) {
           const src = store.getRoom(r.room);
-          if (src && (src.owner ?? null) === ownerOf(r)) room = rooms.reopen(r.room);
+          if (src && ((src.owner ?? null) === ownerOf(r) || isMember(src.code, r.login))) room = rooms.reopen(r.room);
         }
         if (!room) throw new HttpError(410, 'room_closed');
         if (r.role === ROLES.ENGINEER && !room.host.hasWorker(r.workerId)) throw new HttpError(410, 'unknown_worker');
@@ -859,6 +956,9 @@ export function createApp({
         }
         target.parked = false;
         if (current && current !== target) current.parked = true;
+        // Та же смена на другом аэропорту: код другой, PIN и участники те же
+        if (how === 'created' && current) inheritAccess(current.code, target.code);
+        if (!openStand) grant(target.code, w.login);
         store.addEvent(now(), w.login, 'airport_switch', { from: w.room, key, how }, target.code);
         const session = { role: w.role, login: w.login, room: target.code, sid: w.sid, ...carryDevice(w) };
         ctx.actor = session;
@@ -878,15 +978,23 @@ export function createApp({
         if (password.length < 8 || password.length > 200 || password.toLowerCase() === login) throw new HttpError(400, 'weak_password');
         if (store.hasUser(login)) throw new HttpError(409, 'login_taken');
         if (registerLimit.hit(ctx.ip)) throw new HttpError(429, 'too_many_registrations');
-        // Сначала смена, потом учётная запись: не открылась смена — логин не занят, можно повторить
-        const picked = pickRoomFor(ctx, null, login);
-        if (!picked.room) throw new HttpError(503, 'no_free_rooms');
-        store.putUser(login, hashPassword(password), ROLES.DISPATCHER);
-        const session = { role: ROLES.DISPATCHER, login, room: picked.room.code, ...deviceOf(body) };
+        // Сначала смена, потом учётная запись: не открылась смена (неверный PIN, нет мест) — логин не занят, можно повторить.
+        // Открытый стенд — как раньше: своя смена сразу. Закрытый — роль и данные смены: начальник создаёт, остальные подключаются
+        const role = openStand ? ROLES.DISPATCHER : deskRoleOf(body, null);
+        let entered;
+        if (openStand) {
+          const picked = pickRoomFor(ctx, null, login);
+          if (!picked.room) throw new HttpError(503, 'no_free_rooms');
+          entered = { room: picked.room, picked };
+        } else entered = enterShift(ctx, login, role, body);
+        // Выбранная роль — роль по умолчанию для следующих входов; переключаться можно и потом
+        store.putUser(login, hashPassword(password), role);
+        if (!openStand) grant(entered.room.code, login);
+        const session = { role, login, room: entered.room.code, ...deviceOf(body) };
         store.addEvent(now(), login, 'registered', { ip: ctx.ip, ...(session.dev ? { device: session.dev } : {}) }, session.room);
         metrics.inc('lineops_registrations_total', 'Регистрации пользователей');
         ctx.actor = session;
-        return { ...issue(session), registered: true };
+        return { ...issue(session), registered: true, ...(entered.pin ? { pin: entered.pin } : {}) };
       }
     },
 
@@ -899,21 +1007,31 @@ export function createApp({
         const user = store.getUser(login) ?? store.getUser(login.toLowerCase());
         let session = null;
         let picked = null;
+        let createdPin = null;
         if (user) {
           // Открытый стенд: учётные записи диспетчерской — без пароля
           if (!((openStand && password === '') || verifyPassword(password, user.passHash))) loginFailed(ctx, login, 'password');
-          // В свою смену; без кода — новая
-          picked = body.room ? { room: rooms.get(body.room) ?? null, resumed: null, from: null } : pickRoomFor(ctx, body.resume, ownerOf({ login: user.login }));
-          const room = picked.room;
-          if (!room) throw new HttpError(body.room ? 410 : 503, body.room ? 'room_closed' : 'no_free_rooms');
-          session = { role: user.role, login: user.login, room: room.code, ...deviceOf(body) };
+          if (openStand) {
+            // Открытый стенд: в свою смену; без кода — новая
+            picked = body.room ? { room: rooms.get(body.room) ?? null, resumed: null, from: null } : pickRoomFor(ctx, body.resume, ownerOf({ login: user.login }));
+            const room = picked.room;
+            if (!room) throw new HttpError(body.room ? 410 : 503, body.room ? 'room_closed' : 'no_free_rooms');
+            session = { role: user.role, login: user.login, room: room.code, ...deviceOf(body) };
+          } else {
+            const role = deskRoleOf(body, user);
+            const entered = enterShift(ctx, user.login, role, body);
+            picked = entered.picked;
+            if (entered.pin) createdPin = entered.pin;
+            session = { role, login: user.login, room: entered.room.code, ...deviceOf(body) };
+          }
         } else {
           // Инженер: K7Q2-B1-07 или прежний w-b1-07 + room
           const parsed = parseShiftId(login);
           const room = rooms.get(parsed?.room ?? body.room);
           const workerId = parsed?.workerId ?? login;
           if (room && pinMisses.over(room.code)) throw new HttpError(429, 'too_many_attempts');
-          if (room && room.host.hasWorker(workerId) && safeEqual(password, engineerPin)) {
+          // PIN инженеров сервера или PIN этой смены
+          if (room && room.host.hasWorker(workerId) && (safeEqual(password, engineerPin) || (!!access.get(room.code)?.pin && safeEqual(password, access.get(room.code).pin)))) {
             session = { role: ROLES.ENGINEER, login: workerId, workerId, room: room.code, ...deviceOf(body) };
           } else {
             // Неизвестный логин не должен отвечать быстрее неверного пароля
@@ -925,7 +1043,28 @@ export function createApp({
         store.addEvent(now(), session.login, 'login', { role: session.role, ip: ctx.ip, ...(session.dev ? { device: session.dev, deviceName: session.devName ?? null } : {}) }, session.room);
         metrics.inc('lineops_logins_total', 'Попытки входа', { result: 'ok' });
         ctx.actor = session;
-        return { ...issue(session), ...(picked ? resumedFields(picked) : {}) };
+        return { ...issue(session), ...(picked ? resumedFields(picked) : {}), ...(createdPin ? { pin: createdPin } : {}) };
+      }
+    },
+
+    {
+      // Первый шаг входа: пароль верен — список своих идущих смен (в них возвращаются без PIN). Смену не открывает
+      method: 'POST', path: '/api/account/check', handler: async ctx => {
+        if (rateLimited(ctx.ip)) throw new HttpError(429, 'too_many_attempts');
+        const body = await readJson(ctx.req);
+        const login = String(body.login ?? '').slice(0, 64);
+        const user = store.getUser(login) ?? store.getUser(login.toLowerCase());
+        if (!user) { verifyPassword(String(body.password ?? ''), hashPassword('x')); loginFailed(ctx, login, 'password'); }
+        if (!((openStand && body.password === '') || verifyPassword(String(body.password ?? ''), user.passHash))) loginFailed(ctx, login, 'password');
+        return { login: user.login, role: user.role, shifts: shiftsOf(user.login) };
+      }
+    },
+
+    {
+      // Код и PIN своей смены: начальник сообщает их диспетчерам
+      method: 'GET', path: '/api/shift/access', auth: 'desk', handler: (ctx, w) => {
+        const a = access.get(w.room);
+        return { room: w.room, pin: a?.pin ?? null, members: a ? [...a.members].sort() : [] };
       }
     },
 
