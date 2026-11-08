@@ -67,11 +67,11 @@ const CallRow: React.FC<{ task: OtoTask; onClick: () => void }> = ({ task, onCli
         ? `у борта ${task.arrivedCount}/${task.crew.length} · ETA ${fmtMin(task.maxEtaMinutes ?? 0)}`
         : `${task.crew.length} чел. на борту`;
   return (
-    <button type="button" className="w-full text-left rounded-lg px-2 py-1.5 hover:bg-[var(--surface-2)]" onClick={onClick} title="Открыть вызов на карте">
+    <button type="button" className="w-full text-left rounded-lg px-2 py-1 hover:bg-[var(--surface-2)]" onClick={onClick} title="Открыть вызов на карте">
       <div className="flex items-baseline gap-2">
         <span className="num text-[13px] font-semibold whitespace-nowrap">{task.id}</span>
         <span className="ui-tag num">{shortStand(task.standLabel)}</span>
-        {task.priority !== 'ROUTINE' && <span className={`ui-tag ${task.priority === 'AOG' ? 'ui-tag-danger' : 'ui-tag-warn'}`}>{task.priority}</span>}
+        {task.priority !== 'ROUTINE' && <span className={`ui-tag ${task.priority === 'AOG' ? 'ui-tag-danger' : ''}`}>{task.priority}</span>}
       </div>
       <div className="text-[12.5px] truncate mt-0.5" style={{ color: 'var(--text-2)' }}>{task.defectLabel || task.categoryLabel}</div>
       <div className="text-[11.5px] num" style={{ color: 'var(--text-3)' }}>{meta}</div>
@@ -113,7 +113,7 @@ const Spark: React.FC<{ values: (number | null)[]; color: string }> = ({ values,
 
 /** Ячейка полосы метрик: подпись, крупная цифра, пояснение; мини-график — справа от цифры */
 const KpiCell: React.FC<{ k: Kpi }> = ({ k }) => (
-  <div className="px-4 py-3 min-w-0" style={{ background: 'var(--surface)' }}>
+  <div className="px-3.5 py-2.5 min-w-0" style={{ background: 'var(--surface)' }}>
     <div className="text-[12px] font-medium truncate" style={{ color: 'var(--text-2)' }}>{k.label}</div>
     <div className="mt-1.5 flex items-end justify-between gap-3">
       <div className="flex items-baseline gap-1 min-w-0">
@@ -258,10 +258,10 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
   ];
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2">
       {/* Вердикт смены: одна цветная полоса, под ней — метрики единым блоком */}
       <div
-        className="flex items-center gap-3 rounded-xl px-4 py-2.5"
+        className="flex items-center gap-3 rounded-xl px-3.5 py-2"
         style={{ background: verdict.soft, boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${verdict.color} 28%, transparent)` }}
       >
         <VerdictIcon className="w-[18px] h-[18px] shrink-0" style={{ color: verdict.color }} />
@@ -284,8 +284,8 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
 
       {/* Что требует решения: слева — лента вмешательства, справа — решения по вызовам (только если есть) */}
       {hasDecisions && (
-        <div className={`grid gap-3 items-start ${attention.length > 0 && hasOtherDecisions ? 'xl:grid-cols-2' : ''}`}>
-          {attention.length > 0 && <div className="space-y-3 min-w-0">
+        <div className={`grid gap-2 items-start ${attention.length > 0 && hasOtherDecisions ? 'xl:grid-cols-2' : ''}`}>
+          {attention.length > 0 && <div className="space-y-2 min-w-0">
           {attention.length > 0 && (
             <Panel title="Требует вмешательства" count={attention.length} icon={<AlertTriangle className="w-4 h-4" />} tone={level === 'ok' ? undefined : level}>
               <div className={`max-h-[340px] overflow-y-auto -my-1 ${hasOtherDecisions ? 'space-y-0.5' : 'grid gap-x-6 gap-y-0.5 xl:grid-cols-2 content-start'}`}>
@@ -294,7 +294,7 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
             </Panel>
           )}
           </div>}
-          {hasOtherDecisions && <div className="space-y-3 min-w-0">
+          {hasOtherDecisions && <div className="space-y-2 min-w-0">
           {proposals.length > 0 && (
             <Panel title="Нужно решение" count={proposals.length} icon={<AlertTriangle className="w-4 h-4" />} tone="danger">
               <div className="space-y-2.5">
@@ -397,18 +397,18 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
       )}
 
       {/* Вызовы и люди */}
-      <div className="grid gap-3 xl:grid-cols-12">
-        <div className="min-w-0 xl:col-span-8 flex flex-col">
-          <Panel title="Вызовы в работе" count={open.length} icon={<Workflow className="w-4 h-4" />}>
+      <div className="grid gap-2 xl:grid-cols-12 xl:h-[var(--rowh)]" style={{ ["--rowh" as string]: "300px" }}>
+        <div className="min-w-0 min-h-0 xl:col-span-8 flex flex-col">
+          <Panel title="Вызовы в работе" count={open.length} icon={<Workflow className="w-4 h-4" />} bodyClassName="min-h-0 overflow-y-auto">
             {open.length === 0 ? (
               <div className="text-[12.5px]" style={{ color: 'var(--text-3)' }}>Открытых вызовов нет.</div>
             ) : (
-            <div className="grid md:grid-cols-3 gap-x-3 gap-y-4">
+            <div className="grid md:grid-cols-3 gap-x-3 gap-y-3">
               {stages.map(st => {
                 const list = byStatus(st.status);
                 return (
                   <div key={st.status} className="min-w-0">
-                    <div className="flex items-center gap-2 pb-2 mb-1.5 border-b" style={{ borderColor: 'var(--border)', boxShadow: `inset 0 -2px 0 ${list.length ? st.color : 'transparent'}` }}>
+                    <div className="flex items-center gap-2 pb-2 mb-1.5 border-b" style={{ borderColor: 'var(--border)' }}>
                       <span className="ui-label flex-1 truncate">{st.label}</span>
                       <span className="num text-[13px] font-bold">{list.length}</span>
                     </div>
@@ -423,8 +423,8 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
             )}
           </Panel>
         </div>
-        <div className="min-w-0 xl:col-span-4 flex flex-col">
-          <Panel title="Люди на смене" count={onShift.length} icon={<Users className="w-4 h-4" />} right={<button className="ui-btn ui-btn-sm" onClick={() => goMap()}>На карту</button>}>
+        <div className="min-w-0 min-h-0 xl:col-span-4 flex flex-col">
+          <Panel title="Люди на смене" count={onShift.length} icon={<Users className="w-4 h-4" />} right={<button className="ui-btn ui-btn-sm" onClick={() => goMap()}>На карту</button>} bodyClassName="min-h-0 overflow-y-auto">
             <div className="flex gap-[2px] h-2.5" role="img" aria-label="Состав смены по состоянию">
               {crewBar.filter(c => c.n > 0).map(c => (
                 <div key={c.label} className="rounded-full" style={{ flex: c.n, background: c.color }} title={`${c.label}: ${c.n}`} />
@@ -479,14 +479,14 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
       </div>
 
       {/* Норматив и время прибытия */}
-      <div className="grid gap-3 xl:grid-cols-12">
-        <div className="min-w-0 xl:col-span-8 flex flex-col">
-        <Panel title="Соблюдение норматива" icon={<Activity className="w-4 h-4" />} right={<span className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>по часам смены</span>}>
+      <div className="grid gap-2 xl:grid-cols-12 xl:h-[var(--rowh)]" style={{ ["--rowh" as string]: "300px" }}>
+        <div className="min-w-0 min-h-0 xl:col-span-8 flex flex-col">
+        <Panel title="Соблюдение норматива" bodyClassName="min-h-0 overflow-y-auto" icon={<Activity className="w-4 h-4" />} right={<span className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>по часам смены</span>}>
           <SlaChart tasks={tasks} simClockSec={simClockSec} shiftStartHour={state.shiftStartHour} />
         </Panel>
         </div>
-        <div className="min-w-0 xl:col-span-4 flex flex-col">
-        <Panel title="Время прибытия бригад" icon={<Clock className="w-4 h-4" />}>
+        <div className="min-w-0 min-h-0 xl:col-span-4 flex flex-col">
+        <Panel title="Время прибытия бригад" bodyClassName="min-h-0 overflow-y-auto" icon={<Clock className="w-4 h-4" />}>
           <EtaBars tasks={tasks} />
         </Panel>
         </div>
@@ -518,7 +518,7 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
                 </div>
               </div>
               {((couriers ?? []).length > 0 || partsWaiting.length > 0) && (
-                <div className="xl:col-span-5 min-w-0 space-y-1.5 xl:border-l xl:pl-6" style={{ borderColor: 'var(--border)' }}>
+                <div className="xl:col-span-5 min-w-0 space-y-1.5 xl:border-l xl:pl-6 max-h-[260px] overflow-y-auto" style={{ borderColor: 'var(--border)' }}>
                   <div className="ui-label mb-1">Доставка деталей</div>
                   {(couriers ?? []).map(c => (
                     <div key={c.id} className="flex items-start gap-2 text-[12.5px]">
@@ -534,7 +534,7 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
                         <span className="num font-semibold shrink-0 whitespace-nowrap">{t.id}</span>
                         <span className="truncate" style={{ color: 'var(--text-2)' }}>{t.partPlan?.partName}</span>
                       </div>
-                      {t.partPlan?.explanation && <div className="pl-[22px] mt-0.5 text-[11.5px]" style={{ color: 'var(--text-3)' }}>{t.partPlan.explanation}</div>}
+                      {t.partPlan?.explanation && <div className="pl-[22px] mt-0.5 text-[11.5px] line-clamp-2" title={t.partPlan.explanation} style={{ color: 'var(--text-3)' }}>{t.partPlan.explanation}</div>}
                     </div>
                   ))}
                 </div>
