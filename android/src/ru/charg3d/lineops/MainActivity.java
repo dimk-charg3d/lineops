@@ -19,6 +19,8 @@ import android.speech.SpeechRecognizer;
 import android.text.InputType;
 import android.view.WindowManager;
 import android.webkit.HttpAuthHandler;
+import android.webkit.PermissionRequest;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -73,6 +75,24 @@ public class MainActivity extends Activity {
         web.setBackgroundColor(0xFF0B1220);
         web.addJavascriptInterface(new NativeBridge(this), "LineOpsNative");
         web.setWebViewClient(new Client());
+        // Камера для входа по QR-коду сотрудника: страница просит видео — даём, если пользователь разрешил камеру.
+        // Только видео и только своей странице (ресурсы сайта лежат в APK)
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onPermissionRequest(final PermissionRequest request) {
+                runOnUiThread(() -> {
+                    boolean onlyVideo = true;
+                    for (String r : request.getResources()) if (!PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)) onlyVideo = false;
+                    if (!onlyVideo || !base.getHost().equals(request.getOrigin().getHost())) { request.deny(); return; }
+                    if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                        request.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+                    } else {
+                        pendingCamera = request;
+                        requestPermissions(new String[]{Manifest.permission.CAMERA}, REQUEST_CAMERA);
+                    }
+                });
+            }
+        });
         setContentView(web);
 
         if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) {
@@ -190,6 +210,8 @@ public class MainActivity extends Activity {
 
     // --- Диктовка: WebView не умеет распознавать речь, поэтому её распознаёт система Android ---
     private static final int REQUEST_MIC = 3;
+    private static final int REQUEST_CAMERA = 4;
+    private PermissionRequest pendingCamera;
     private SpeechRecognizer recognizer;
     private boolean micWanted;
 
@@ -253,6 +275,14 @@ public class MainActivity extends Activity {
 
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        if (requestCode == REQUEST_CAMERA) {
+            PermissionRequest r = pendingCamera;
+            pendingCamera = null;
+            if (r == null) return;
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) r.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+            else r.deny();
+            return;
+        }
         if (requestCode == REQUEST_MIC) {
             if (!micWanted) return;
             if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) listen();

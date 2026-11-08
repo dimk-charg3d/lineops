@@ -11,20 +11,20 @@ import { apiFetch } from '../services/serverLink';
 import { canDictate, startDictation } from '../services/dictation';
 
 interface Props {
-  /** Код смены, если уже введён на экране входа */
-  room: string;
   onBack: () => void;
 }
 
-const SOURCES = [
-  { id: 'PILOT', label: 'Пилот' },
-  { id: 'CABIN_CREW', label: 'Бортпроводник' },
-  { id: 'GROUND_STAFF', label: 'Наземная служба' },
-  { id: 'OCC', label: 'ЦУП' }
-] as const;
+/** Кто сообщает — своими словами; для разбора диспетчером из этого выводится источник заявки */
+export function sourceFromReporter(text: string): 'PILOT' | 'CABIN_CREW' | 'GROUND_STAFF' | 'OCC' {
+  const t = text.toLowerCase();
+  if (/пилот|квс|командир|экипаж|штурман|first officer|captain/.test(t)) return 'PILOT';
+  if (/бортпровод|стюард|кабин/.test(t)) return 'CABIN_CREW';
+  if (/цуп|центр управ|\bocc\b/.test(t)) return 'OCC';
+  return 'GROUND_STAFF';
+}
 
 const ERRORS: Record<string, string> = {
-  room_closed: 'Смена не найдена. Уточните код в диспетчерской.',
+  room_closed: 'Сейчас нет работающей смены: заявку принять некому.',
   too_many_requests: 'Слишком много запросов. Подождите минуту.',
   bad_text: 'Опишите неисправность хотя бы парой слов.',
   bad_tail: 'Бортовой номер: только буквы, цифры и дефис.',
@@ -55,10 +55,10 @@ const statusText = (s: Status) =>
       : s.call?.status === 'COMPLETED' ? 'Работы завершены.'
         : s.call?.engineerAssigned ? 'Вызов создан, инженер назначен.' : 'Вызов создан, подбираем инженера.';
 
-export const ReportForm: React.FC<Props> = ({ room: initialRoom, onBack }) => {
-  const [room, setRoom] = useState(initialRoom);
+export const ReportForm: React.FC<Props> = ({ onBack }) => {
   const [stands, setStands] = useState<{ id: string; label: string }[]>([]);
-  const [source, setSource] = useState<string>(SOURCES[0].id);
+  const [loaded, setLoaded] = useState(false);
+  const [reporter, setReporter] = useState('');
   const [standId, setStandId] = useState('');
   const [tail, setTail] = useState('');
   const [text, setText] = useState('');
@@ -70,34 +70,33 @@ export const ReportForm: React.FC<Props> = ({ room: initialRoom, onBack }) => {
   const stopRef = useRef<(() => void) | null>(null);
   const dictation = canDictate();
 
-  // Стоянки смены: открыто по коду смены, как и страница по QR
+  // Стоянки работающей смены: код смены пилоту и наземной службе не нужен, сервер находит смену сам
   useEffect(() => {
-    setStands([]);
-    if (room.length !== 4) return;
     let alive = true;
-    void apiFetch(`api/requests/form?room=${encodeURIComponent(room)}`, undefined, { cache: 'no-store' })
+    void apiFetch('api/requests/form', undefined, { cache: 'no-store' })
       .then(async r => {
         const body = await r.json().catch(() => ({}));
         if (!alive) return;
+        setLoaded(true);
         if (!r.ok) { setError(ERRORS[body.error] ?? 'Нет связи с сервером'); return; }
         setError(null);
         setStands(body.stands ?? []);
       })
-      .catch(() => { if (alive) setError('Нет связи с сервером'); });
+      .catch(() => { if (alive) { setLoaded(true); setError('Нет связи с сервером'); } });
     return () => { alive = false; };
-  }, [room]);
+  }, []);
 
   // После отправки: что с заявкой — раз в 4 секунды
   useEffect(() => {
     if (!sent) return;
     const id = window.setInterval(() => {
-      void apiFetch(`api/requests/status?room=${encodeURIComponent(room)}&id=${encodeURIComponent(sent.id)}`, undefined, { cache: 'no-store' })
+      void apiFetch(`api/requests/status?id=${encodeURIComponent(sent.id)}`, undefined, { cache: 'no-store' })
         .then(r => (r.ok ? r.json() : null))
         .then((s: Status | null) => { if (s) setSent(prev => (prev ? { ...prev, status: statusText(s) } : prev)); })
         .catch(() => undefined);
     }, 4000);
     return () => window.clearInterval(id);
-  }, [sent?.id, room]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sent?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => () => stopRef.current?.(), []);
 
@@ -130,7 +129,7 @@ export const ReportForm: React.FC<Props> = ({ room: initialRoom, onBack }) => {
       const r = await apiFetch('api/requests', undefined, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ room, source, standId, tailNumber: tail.trim(), text })
+        body: JSON.stringify({ source: sourceFromReporter(reporter), reporter: reporter.trim(), standId, tailNumber: tail.trim(), text })
       });
       const body = await r.json().catch(() => ({}));
       if (!r.ok) setError(ERRORS[body.error] ?? 'Нет связи. Текст сохранён, попробуйте ещё раз.');
@@ -155,46 +154,37 @@ export const ReportForm: React.FC<Props> = ({ room: initialRoom, onBack }) => {
   return (
     <form onSubmit={send} className="px-4 py-5 flex flex-col gap-3">
       <label className="block">
-        <span className="ui-label">Код смены</span>
-        <input className="ui-input mt-1 num uppercase" maxLength={4} placeholder="K7Q2" value={room} onChange={e => setRoom(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} />
+        <span className="ui-label">Кто сообщает</span>
+        <input className="ui-input mt-1" maxLength={60} placeholder="например, КВС рейса SU1402" value={reporter} onChange={e => setReporter(e.target.value)} />
       </label>
-      <div className="ui-seg w-full" role="radiogroup" aria-label="Кто сообщает">
-        {SOURCES.map(s => (
-          <button key={s.id} type="button" className="flex-1 text-[12.5px]" data-active={source === s.id} role="radio" aria-checked={source === s.id} onClick={() => setSource(s.id)}>{s.label}</button>
-        ))}
-      </div>
-      <div className="block">
+      <label className="block">
         <span className="ui-label">Что случилось</span>
-        <div className="relative mt-1">
-          <textarea className="ui-input" rows={4} maxLength={500} value={listening && partial ? `${text ? `${text} ` : ''}${partial}` : text} readOnly={listening}
-            placeholder={dictation ? 'Нажмите микрофон и скажите: «Стоянка 104, течь масла под левым двигателем»' : 'Своими словами'}
-            onChange={e => setText(e.target.value)} style={{ paddingRight: dictation ? 56 : undefined }} />
-          {dictation && (
-            <button type="button" onClick={toggleMic} aria-label={listening ? 'Остановить диктовку' : 'Сказать голосом'}
-              className="absolute right-2 top-2 w-11 h-11 rounded-full flex items-center justify-center text-white"
-              style={{ background: listening ? 'var(--danger, #e5484d)' : 'var(--accent, #2f6fed)' }}>
-              {listening ? <Square size={18} /> : <Mic size={20} />}
-            </button>
-          )}
-        </div>
-        {listening && <div className="text-[12px] mt-1" style={{ color: 'var(--text-3)' }}>Слушаю…</div>}
-      </div>
+        <textarea className="ui-input mt-1" style={{ height: 'auto', padding: '8px 10px' }} rows={4} maxLength={500} readOnly={listening}
+          value={listening && partial ? `${text ? `${text} ` : ''}${partial}` : text}
+          placeholder="например, стоянка 104, течь масла под левым двигателем"
+          onChange={e => setText(e.target.value)} />
+      </label>
+      {dictation && (
+        <button type="button" className={`ui-btn w-full justify-center ${listening ? 'ui-btn-danger' : ''}`} onClick={toggleMic} aria-pressed={listening}>
+          {listening ? <><Square size={15} /> Остановить</> : <><Mic size={16} /> Сказать голосом</>}
+        </button>
+      )}
       <label className="block">
         <span className="ui-label">Стоянка</span>
         <select className="ui-input mt-1" value={standId} onChange={e => setStandId(e.target.value)} required>
-          <option value="">{room.length !== 4 ? 'Сначала введите код смены' : stands.length ? 'Выберите стоянку' : 'Загружаем…'}</option>
+          <option value="">{!loaded ? 'Загружаем…' : stands.length ? 'Выберите стоянку' : 'Нет работающей смены'}</option>
           {stands.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
         </select>
       </label>
       <label className="block">
-        <span className="ui-label">Борт (если знаете)</span>
-        <input className="ui-input mt-1 uppercase" maxLength={12} placeholder="RA-73001" value={tail} onChange={e => setTail(e.target.value)} />
+        <span className="ui-label">Борт</span>
+        <input className="ui-input mt-1 uppercase" maxLength={12} placeholder="если знаете, например RA-73001" value={tail} onChange={e => setTail(e.target.value)} />
       </label>
       {error && <div className="text-[12.5px]" role="alert" style={{ color: 'var(--danger, #e5484d)' }}>{error}</div>}
-      <button type="submit" className="ui-btn ui-btn-primary" disabled={busy || listening || room.length !== 4 || !standId || text.trim().length < 3}>
+      <button type="submit" className="ui-btn ui-btn-primary" disabled={busy || listening || !standId || text.trim().length < 3}>
         {busy ? 'Отправляю…' : 'Отправить диспетчеру'}
       </button>
-      <button type="button" className="ui-btn" onClick={onBack}><ArrowLeft size={15} /> К входу в смену</button>
+      <button type="button" className="ui-btn" onClick={onBack}><ArrowLeft size={15} /> Назад</button>
     </form>
   );
 };

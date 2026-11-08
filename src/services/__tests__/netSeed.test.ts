@@ -22,6 +22,10 @@ describe('маршруты из коробки', () => {
     const v2 = new NetManager(store, serve({ endpoints: [{ name: 'Старый', link: oldLink }, { name: 'Прод · TLS', link: tlsLink, rev: 2, first: true }] }));
     expect(await v2.seedDefaults()).toBe(true);
     expect(v2.config.endpoints.map(e => e.name)).toEqual(['Прод · TLS', 'Свой']);
+    // Новая версия переименовала встроенный маршрут — имя обновилось
+    const v3 = new NetManager(store, serve({ endpoints: [{ name: 'LineProxy · TLS', link: tlsLink, rev: 2 }] }));
+    await v3.seedDefaults();
+    expect(v3.config.endpoints[0].name).toBe('LineProxy · TLS');
     // Повторный запуск ничего не добавляет
     expect(await new NetManager(store, serve({ endpoints: [{ name: 'Прод · TLS', link: tlsLink, rev: 2 }] })).seedDefaults()).toBe(false);
   });

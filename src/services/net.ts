@@ -115,6 +115,11 @@ export class NetManager {
       const list = body.endpoints ?? [];
       const fileRev = Math.max(1, ...list.map(d => d.rev ?? 1));
       const fresh = this.config.endpoints.length === 0 && seededRev === 0;
+      // Встроенный маршрут переименовали в новой версии приложения — имя обновляется и на устройстве
+      for (const d of list) {
+        const e = d.link ? this.config.endpoints.find(x => x.link === d.link) : undefined;
+        if (e && d.name && e.name !== d.name) this.update(e.id, { name: d.name });
+      }
       if (!fresh && fileRev <= seededRev) return false;
       let added = 0;
       for (const d of list) {
