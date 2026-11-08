@@ -30,7 +30,7 @@ const te = new TextEncoder();
 const td = new TextDecoder();
 
 /** Адрес сокета узла */
-export const relayUrl = (l: Pick<RelayLink, 'host' | 'port' | 'tls'>) => `${l.tls ? 'wss' : 'ws'}://${l.host.includes(':') ? `[${l.host}]` : l.host}:${l.port}/lp`;
+export const relayUrl = (l: Pick<RelayLink, 'host' | 'port' | 'tls' | 'path'>) => `${l.tls ? 'wss' : 'ws'}://${l.host.includes(':') ? `[${l.host}]` : l.host}:${l.port}${l.path ?? '/lp'}`;
 
 /** Похоже на WebSocket настолько, чтобы ServerLink не заметил разницы */
 export class TunnelSocket {

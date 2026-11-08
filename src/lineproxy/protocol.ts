@@ -277,6 +277,8 @@ export interface RelayLink {
   tls: boolean;
   key: Uint8Array;
   name: string;
+  /** Путь туннеля на узле; по умолчанию /lp. Другой — когда узел стоит за nginx домена: wss://charg3d.ru/lineops/lp */
+  path?: string;
 }
 
 /** lineproxy://host:port?k=<ключ>&n=<имя>&tls=1 */
@@ -284,7 +286,7 @@ export function formatLink(l: RelayLink): string {
   const q = new URLSearchParams({ k: pskToText(l.key) });
   if (l.name) q.set('n', l.name);
   if (l.tls) q.set('tls', '1');
-  return `lineproxy://${l.host}:${l.port}?${q.toString()}`;
+  return `lineproxy://${l.host}:${l.port}${l.path && l.path !== '/lp' ? l.path : ''}?${q.toString()}`;
 }
 
 export function parseLink(text: string): RelayLink {
@@ -295,5 +297,7 @@ export function parseLink(text: string): RelayLink {
   if (!u.hostname || !Number.isInteger(port) || port < 1 || port > 65535) throw new LpError('bad_key', 'В ссылке нет адреса узла или порта');
   const k = u.searchParams.get('k');
   if (!k) throw new LpError('bad_key', 'В ссылке нет ключа');
-  return { host: u.hostname.replace(/^\[|\]$/g, ''), port, tls: u.searchParams.get('tls') === '1', key: pskFromText(k), name: (u.searchParams.get('n') ?? '').slice(0, 40) };
+  const path = u.pathname && u.pathname !== '/' ? u.pathname : '/lp';
+  if (!/^\/[A-Za-z0-9_\-./]{1,100}$/.test(path) || path.includes('..')) throw new LpError('bad_key', 'Неверный путь узла в ссылке');
+  return { host: u.hostname.replace(/^\[|\]$/g, ''), port, tls: u.searchParams.get('tls') === '1', key: pskFromText(k), name: (u.searchParams.get('n') ?? '').slice(0, 40), ...(path !== '/lp' ? { path } : {}) };
 }

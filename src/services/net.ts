@@ -100,28 +100,38 @@ export class NetManager {
   }
 
   /**
-   * Первый запуск: маршруты «из коробки» из ./endpoints.json рядом со страницей (кладётся в APK при
-   * сборке). Применяется один раз и только к пустому списку: потом приложение живёт своими настройками.
+   * Маршруты «из коробки» (endpoints.json в сборке). Список версионный: у записи rev (по умолчанию 1),
+   * устройство помнит, до какой версии уже добавило. Пустой список получает всё; заполненный —
+   * только записи новее (новый маршрут приходит с обновлением приложения, удалённые раньше не возвращаются).
+   * first — поставить маршрут первым в списке (выше приоритет).
    */
   async seedDefaults(): Promise<boolean> {
     try {
-      if (this.config.endpoints.length > 0 || this.store?.getItem(SEEDED_KEY)) return false;
+      const raw = this.store?.getItem(SEEDED_KEY);
+      const seededRev = raw ? (Number(raw) || 1) : 0;
       const res = await this.fetchImpl(new URL('endpoints.json', pageBase()).toString(), { cache: 'no-store' });
       if (!res.ok) return false;
-      const body = await res.json() as { endpoints?: { name?: string; url?: string; link?: string; enabled?: boolean }[]; mode?: NetMode };
+      const body = await res.json() as { endpoints?: { name?: string; url?: string; link?: string; enabled?: boolean; rev?: number; first?: boolean }[]; mode?: NetMode };
+      const list = body.endpoints ?? [];
+      const fileRev = Math.max(1, ...list.map(d => d.rev ?? 1));
+      const fresh = this.config.endpoints.length === 0 && seededRev === 0;
+      if (!fresh && fileRev <= seededRev) return false;
       let added = 0;
-      for (const d of body.endpoints ?? []) {
+      for (const d of list) {
+        if (!fresh && (d.rev ?? 1) <= seededRev) continue;
+        if (this.config.endpoints.some(e => (d.link && e.link === d.link) || (d.url && e.url === d.url))) continue;
         try {
           const e = d.link ? this.addLink(d.link, d.name) : d.url ? this.addDirect(d.name ?? '', d.url) : null;
           if (!e) continue;
           // enabled: false — запасной маршрут лежит в списке, но включается только руками
           // (например, другой сервер с другой сменой: автоматически на него переходить нельзя)
           if (d.enabled === false) this.update(e.id, { enabled: false });
+          if (d.first) while (this.config.endpoints[0]?.id !== e.id) this.move(e.id, -1);
           added++;
         } catch { /* неверная запись пропускается, остальные добавляются */ }
       }
-      this.store?.setItem(SEEDED_KEY, '1');
-      if (body.mode === 'pinned') this.setMode('auto'); // закрепление из файла не применяется: автовыбор надёжнее для показа
+      this.store?.setItem(SEEDED_KEY, String(fileRev));
+      if (fresh && body.mode === 'pinned') this.setMode('auto'); // закрепление из файла не применяется: автовыбор надёжнее для показа
       return added > 0;
     } catch { return false; }
   }

@@ -13,6 +13,9 @@ import android.location.LocationManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
 import android.text.InputType;
 import android.view.WindowManager;
 import android.webkit.HttpAuthHandler;
@@ -95,6 +98,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (authDialog != null) authDialog.dismiss();
+        if (recognizer != null) { recognizer.destroy(); recognizer = null; }
         if (isFinishing()) ShiftService.stop(this);
         web.destroy();
         super.onDestroy();
@@ -184,8 +188,77 @@ public class MainActivity extends Activity {
         web.evaluateJavascript("window.__lineopsGpsProblem&&window.__lineopsGpsProblem('" + code + "')", null);
     }
 
+    // --- Диктовка: WebView не умеет распознавать речь, поэтому её распознаёт система Android ---
+    private static final int REQUEST_MIC = 3;
+    private SpeechRecognizer recognizer;
+    private boolean micWanted;
+
+    /** Есть ли на телефоне служба распознавания речи */
+    boolean canListen() {
+        return SpeechRecognizer.isRecognitionAvailable(this);
+    }
+
+    /** Начать диктовку: итог — в window.__lineopsDictation(текст), ошибка — в window.__lineopsDictationError(код) */
+    void listen() {
+        micWanted = true;
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQUEST_MIC);
+            return;
+        }
+        if (!canListen()) { dictationEvent("__lineopsDictationError", "unavailable"); return; }
+        if (recognizer == null) {
+            recognizer = SpeechRecognizer.createSpeechRecognizer(this);
+            recognizer.setRecognitionListener(new RecognitionListener() {
+                @Override public void onReadyForSpeech(Bundle params) { dictationEvent("__lineopsDictationState", "listening"); }
+                @Override public void onBeginningOfSpeech() { }
+                @Override public void onRmsChanged(float rmsdB) { }
+                @Override public void onBufferReceived(byte[] buffer) { }
+                @Override public void onEndOfSpeech() { dictationEvent("__lineopsDictationState", "processing"); }
+                @Override public void onError(int error) {
+                    dictationEvent("__lineopsDictationError", error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ? "no_match"
+                        : error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ? "network"
+                        : error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ? "denied" : "error");
+                }
+                @Override public void onResults(Bundle results) {
+                    ArrayList<String> list = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    dictationEvent("__lineopsDictation", list != null && !list.isEmpty() ? list.get(0) : "");
+                }
+                @Override public void onPartialResults(Bundle partial) {
+                    ArrayList<String> list = partial.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    if (list != null && !list.isEmpty()) dictationEvent("__lineopsDictationPartial", list.get(0));
+                }
+                @Override public void onEvent(int eventType, Bundle params) { }
+            });
+        }
+        Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU");
+        intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+        intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+        try {
+            recognizer.startListening(intent);
+        } catch (RuntimeException e) {
+            dictationEvent("__lineopsDictationError", "error");
+        }
+    }
+
+    void stopListening() {
+        micWanted = false;
+        if (recognizer != null) recognizer.stopListening();
+    }
+
+    private void dictationEvent(String fn, String value) {
+        web.evaluateJavascript("window." + fn + "&&window." + fn + "(" + org.json.JSONObject.quote(value) + ")", null);
+    }
+
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        if (requestCode == REQUEST_MIC) {
+            if (!micWanted) return;
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) listen();
+            else dictationEvent("__lineopsDictationError", "denied");
+            return;
+        }
         if (requestCode != REQUEST_GPS || !gpsWanted) return;
         if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) startGps();
         else gpsProblem("denied");

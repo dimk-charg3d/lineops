@@ -47,6 +47,22 @@ public class NativeBridge {
         activity.runOnUiThread(activity::stopGps);
     }
 
+    /** Диктовка заявки: распознавание речи системой Android (WebView сам не умеет) */
+    @JavascriptInterface
+    public boolean canListen() {
+        return activity.canListen();
+    }
+
+    @JavascriptInterface
+    public void listen() {
+        activity.runOnUiThread(activity::listen);
+    }
+
+    @JavascriptInterface
+    public void stopListening() {
+        activity.runOnUiThread(activity::stopListening);
+    }
+
     @JavascriptInterface
     public String version() {
         try {

@@ -30,7 +30,8 @@ import { GpsMapper, GpsProblem, watchGps } from '../services/gpsTracker';
 import { CommandQueue, QueuedCommand, withPendingAnswers } from '../services/commandQueue';
 import { LogoMark } from '../components/Logo';
 import { NetSettings } from '../components/NetSettings';
-import { Settings } from 'lucide-react';
+import { Megaphone, Settings } from 'lucide-react';
+import { ReportForm } from './ReportForm';
 import { cancelNotificationText, isNativeApp, nativeCall, nativeEmergency, nativeNotice, nativeShift } from '../services/nativeShell';
 import { EmergencyAlarm } from '../components/EmergencyAlarm';
 
@@ -132,6 +133,8 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   const [workers, setWorkers] = useState<WorkerOption[]>([]);
   // У каждой диспетчерской своя смена: сотрудники и вход — в смене с этим кодом
   const [room, setRoom] = useState<string>(readInitialRoom);
+  /** Заявка о неисправности без входа в смену */
+  const [reporting, setReporting] = useState(false);
   const [pickId, setPickId] = useState<string>(() => readInitialWorkerId() || '');
   // PIN инженера хранится только в памяти сессии и не оседает в localStorage
   const [pin, setPin] = useState('');
@@ -303,6 +306,14 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
     }
   }, [snapshot]);
 
+  if (!session && reporting) {
+    return (
+      <Shell title="LineOps · заявка" statusText="Сообщить о неисправности" statusOk>
+        <ReportForm room={room} onBack={() => setReporting(false)} />
+      </Shell>
+    );
+  }
+
   if (!session) {
     return (
       <Shell title="LineOps · инженер" statusText="Вход в смену" statusOk>
@@ -336,6 +347,13 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
               <button type="submit" className="ui-btn ui-btn-primary" disabled={busy || !pin || !pickId}>{busy ? 'Вход…' : 'Войти'}</button>
             </>
           )}
+          {/* Пилот, бортпроводник, наземная служба: заявка без входа в смену — текстом или голосом */}
+          <div className="pt-3 mt-2 border-t" style={{ borderColor: 'var(--border)' }}>
+            <button type="button" className="ui-btn w-full justify-center" onClick={() => setReporting(true)}>
+              <Megaphone size={16} /> Сообщить о неисправности
+            </button>
+            <div className="text-[12px] mt-1.5 text-center" style={{ color: 'var(--text-3)' }}>Без входа: пилот, бортпроводник, наземная служба, ЦУП</div>
+          </div>
         </form>
       </Shell>
     );

@@ -141,4 +141,17 @@ describe('LineProxy: сообщения и ссылка', () => {
     expect(() => parseLink('lineproxy://1.2.3.4:80')).toThrow(LpError); // без ключа
     expect(() => pskFromText('короткий')).toThrow(LpError);
   });
+
+  it('ссылка с путём: узел за nginx домена (wss://charg3d.ru/lineops/lp)', async () => {
+    const key = newPsk();
+    const link = formatLink({ host: 'charg3d.ru', port: 443, tls: true, key, name: '', path: '/lineops/lp' });
+    expect(link.startsWith('lineproxy://charg3d.ru:443/lineops/lp?')).toBe(true);
+    const back = parseLink(link);
+    expect(back).toMatchObject({ host: 'charg3d.ru', port: 443, tls: true, path: '/lineops/lp' });
+    const { relayUrl } = await import('../client');
+    expect(relayUrl(back)).toBe('wss://charg3d.ru:443/lineops/lp');
+    // Без пути — как раньше, /lp
+    expect(relayUrl(parseLink(formatLink({ host: '203.0.113.7', port: 8443, tls: false, key, name: '' })))).toBe('ws://203.0.113.7:8443/lp');
+    expect(() => parseLink(`lineproxy://x.y:443/lp%00x?k=${pskToText(key)}`)).toThrow(LpError);
+  });
 });
