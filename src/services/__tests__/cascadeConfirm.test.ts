@@ -67,4 +67,29 @@ describe('снятие с плановой работы', () => {
     expect(out.cascadeProposals).toEqual({});
     expect(out.dispatchedTasks.LOW).toBeUndefined();
   });
+
+  describe('ремонт уже начат (осмотр позади)', () => {
+    it('сам не снимает даже без подтверждения: только предложение с пометкой', () => {
+      const { low, high, busy } = situation();
+      const out = plan([{ ...low, elapsedWorkSec: 1200 }, high], [busy]);
+      expect(out.cascadeProposals.HIGH).toMatchObject({ workerId: busy.id, lowTaskId: 'LOW', repairStarted: true });
+      expect(out.dispatchedTasks.LOW).toBeUndefined();
+      expect(out.dispatchedWorkers[busy.id]).toBeUndefined();
+    });
+
+    it('снятый по решению начальника: работа не обнуляется, следующий инженер продолжает', () => {
+      const { low, high, busy } = situation();
+      const out = plan([{ ...low, elapsedWorkSec: 1200 }, { ...high, cascadeApprovedWorkerId: busy.id }], [busy]);
+      expect(out.dispatchedTasks.HIGH?.crew[0]?.workerId).toBe(busy.id);
+      expect(out.dispatchedTasks.LOW).toMatchObject({ status: 'QUEUED', elapsedWorkSec: 1200 });
+    });
+
+    it('на осмотре или в ожидании детали ремонт не начат: снимает сам, как раньше', () => {
+      const { low, high, busy } = situation();
+      const waiting = { ...low, elapsedWorkSec: 720, mcc: { phase: 'DECIDED' as const, decision: 'RECTIFY' as const, inspectSec: 720, waitSec: 0 } };
+      const out = plan([waiting, high], [busy]);
+      expect(out.dispatchedTasks.HIGH?.crew[0]?.workerId).toBe(busy.id);
+      expect(out.cascadeProposals).toEqual({});
+    });
+  });
 });

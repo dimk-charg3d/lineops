@@ -62,7 +62,7 @@ const AttentionRow: React.FC<{ item: Attention }> = ({ item }) => (
 const CallRow: React.FC<{ task: OtoTask; onClick: () => void }> = ({ task, onClick }) => {
   const meta =
     task.status === 'QUEUED'
-      ? `ждёт ${fmtMin((task.elapsedQueueSec ?? 0) / 60)}`
+      ? task.partHold ? 'ждёт деталь, бригада отпущена' : `ждёт ${fmtMin((task.elapsedQueueSec ?? 0) / 60)}`
       : task.status === 'DISPATCHED'
         ? `у борта ${task.arrivedCount}/${task.crew.length} · ETA ${fmtMin(task.maxEtaMinutes ?? 0)}`
         : `${task.crew.length} чел. на борту`;
@@ -235,7 +235,7 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
   ];
 
   // Сколько ждёт самый долгий вызов в очереди и почасовые ряды для мини-графиков
-  const longestWaitMin = byStatus('QUEUED').reduce((m, t) => Math.max(m, t.createdAtSimSec != null ? (simClockSec - t.createdAtSimSec) / 60 : 0), 0);
+  const longestWaitMin = byStatus('QUEUED').filter(t => !t.partHold).reduce((m, t) => Math.max(m, t.createdAtSimSec != null ? (simClockSec - t.createdAtSimSec) / 60 : 0), 0);
   // Только прошедшие часы смены: будущие нули на мини-графике выглядели бы как спад
   const slices = hourlySlices(tasks, simClockSec).slice(0, Math.floor(simClockSec / 3600) + 1);
   const freeVehicles = roster.filter(v => !v.holderId).length;
@@ -300,7 +300,7 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
               <div className="space-y-2.5">
                 {proposals.map(t => (
                   <div key={t.id} className="text-[13px] space-y-1.5">
-                    <div>Снять <b>{t.cascadeProposal!.workerName}</b> с вызова {t.cascadeProposal!.lowTaskId} ({t.cascadeProposal!.lowStandLabel}, выполнено {t.cascadeProposal!.progressPct}%) ради {t.priority === 'AOG' ? 'AOG' : 'срочного вызова'} {t.id} на {t.standLabel}? У борта через {t.cascadeProposal!.etaMinutes} мин.</div>
+                    <div>Снять <b>{t.cascadeProposal!.workerName}</b> с вызова {t.cascadeProposal!.lowTaskId} ({t.cascadeProposal!.lowStandLabel}, {t.cascadeProposal!.repairStarted ? 'ремонт начат, ' : ''}выполнено {t.cascadeProposal!.progressPct}%) ради {t.priority === 'AOG' ? 'AOG' : 'срочного вызова'} {t.id} на {t.standLabel}? У борта через {t.cascadeProposal!.etaMinutes} мин.</div>
                     <div className="flex gap-1.5">
                       <button className="ui-btn ui-btn-sm ui-btn-danger" onClick={() => send({ type: 'CASCADE_DECISION', taskId: t.id, workerId: t.cascadeProposal!.workerId, approve: true })}>Снять</button>
                       <button className="ui-btn ui-btn-sm" onClick={() => send({ type: 'CASCADE_DECISION', taskId: t.id, workerId: t.cascadeProposal!.workerId, approve: false })}>Не снимать</button>

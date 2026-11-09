@@ -920,7 +920,8 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
   // critical stand instead. The low-priority task reverts to QUEUED and is
   // re-staffed on the next drain. Guards: only preempt single-member tasks,
   // never tasks near completion, never AOG, and only when the reassignment
-  // truly saves the high SLA (no pointless churn).
+  // truly saves the high SLA (no pointless churn). Инженера, который уже начал
+  // ремонт (осмотр позади), система сама не снимает: только предложение начальнику смены.
   const aircraftWeight = (task: OtoTask): number => {
     const t = task.aircraftType || '';
     if (t.includes('777') || t.includes('A350') || t.includes('777-300ER')) return 3.0;
@@ -951,6 +952,17 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     const active = tasks.find(t => t.id === w.currentTaskId && t.status === 'WORKING');
     const remaining = active ? Math.max(0, ((active.targetWorkSec || 120) - (active.elapsedWorkSec || 0)) / 60) : 0;
     return remaining + fastCalculateEta(w, stand).etaMinutes;
+  };
+
+  /**
+   * Ремонт начат: осмотр позади, идёт устранение (борт вскрыт). С такой работы система
+   * сама не снимает — только предлагает начальнику смены. Пока бригада на осмотре или ждёт
+   * деталь, ремонт не начат.
+   */
+  const repairStarted = (t: OtoTask): boolean => {
+    if (t.mcc && t.mcc.phase !== 'DECIDED') return false;
+    const inspectSec = t.mcc ? t.mcc.inspectSec : ((t.targetWorkSec || 120) * getRegulation().mccInspectPct) / 100;
+    return (t.elapsedWorkSec || 0) > inspectSec;
   };
 
   for (const highTask of getTuning().cascade ? tasks : []) {
@@ -990,7 +1002,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
 
     // No free worker meets SLA → look for a low-priority single-engineer
     // WORKING task whose engineer is close to the critical stand.
-    let bestVictim: { lowTask: OtoTask; worker: Worker; member: TaskCrewMember } | null = null;
+    let bestVictim: { lowTask: OtoTask; worker: Worker; member: TaskCrewMember; started: boolean } | null = null;
     for (const lowTask of tasks) {
       if (lowTask.status !== 'WORKING') continue;
       if (lowTask.priority === 'AOG') continue;
@@ -1012,22 +1024,26 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       if (member.etaMinutes > highTask.slaLimitMinutes) continue;
       if (member.etaMinutes >= bestFreeEta) continue;
 
-      if (!bestVictim || member.etaMinutes < bestVictim.member.etaMinutes) {
-        bestVictim = { lowTask, worker: victimWorker, member };
+      // Сначала те, кто ещё не начал ремонт; среди равных — кто раньше у борта
+      const started = repairStarted(lowTask);
+      if (!bestVictim || Number(started) < Number(bestVictim.started)
+        || (started === bestVictim.started && member.etaMinutes < bestVictim.member.etaMinutes)) {
+        bestVictim = { lowTask, worker: victimWorker, member, started };
       }
     }
     if (!bestVictim) continue;
 
-    const { lowTask, worker, member } = bestVictim;
-    // Режим с подтверждением: пока начальник смены не решил, только предложение
-    if (getTuning().cascadeConfirm && highTask.cascadeApprovedWorkerId !== worker.id) {
+    const { lowTask, worker, member, started } = bestVictim;
+    // Режим с подтверждением или ремонт уже начат: пока начальник смены не решил, только предложение
+    if ((getTuning().cascadeConfirm || started) && highTask.cascadeApprovedWorkerId !== worker.id) {
       cascadeProposals[highTask.id] = {
         workerId: worker.id,
         workerName: worker.name,
         lowTaskId: lowTask.id,
         lowStandLabel: lowTask.standLabel,
         progressPct: Math.round(100 * (lowTask.elapsedWorkSec || 0) / (lowTask.targetWorkSec || 120)),
-        etaMinutes: member.etaMinutes
+        etaMinutes: member.etaMinutes,
+        ...(started ? { repairStarted: true } : {})
       };
       continue;
     }
@@ -1052,14 +1068,15 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       reservedWorkerId: undefined
     };
 
-    // Low task reverts to QUEUED and will be re-staffed on the next drain
+    // Low task reverts to QUEUED and will be re-staffed on the next drain.
+    // Начатый ремонт не обнуляется: борт уже вскрыт, следующий инженер продолжает
     dispatchedTasks[lowTask.id] = {
       ...lowTask,
       status: 'QUEUED' as const,
       crew: [],
       arrivedCount: 0,
       maxEtaMinutes: 12.0,
-      elapsedWorkSec: 0,
+      elapsedWorkSec: started ? lowTask.elapsedWorkSec : 0,
       elapsedTransitSec: 0,
       reservedWorkerId: undefined
     };

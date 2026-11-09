@@ -120,6 +120,8 @@ const COMPLETED_KEEP = 30;
 /** Причина ожидания вызова в полуавтомате */
 const AWAITING_APPROVAL = 'Ждёт решения диспетчера: одобрить бригаду';
 const HISTORY_MAX = 1000;
+/** За сколько минут до прихода детали вызов, ждущий её без бригады, снова в подборе: примерно путь инженера к борту */
+const PART_RESUME_LEAD_MIN = 8;
 const withoutRoutes = (t: OtoTask): OtoTask => (t.crew.some(c => c.waypoints?.length)
   ? { ...t, crew: t.crew.map(c => (c.waypoints?.length ? { ...c, waypoints: [] } : c)) }
   : t);
@@ -1471,7 +1473,7 @@ export class ShiftEngine {
       if (!next && !prev) return t;
       if (next && prev && next.workerId === prev.workerId && next.lowTaskId === prev.lowTaskId) return t;
       changed = true;
-      if (next) this.toast(`Нужно решение: снять ${next.workerName} с вызова ${next.lowTaskId} ради ${t.id} на ${t.standLabel}?`, 7000);
+      if (next) this.toast(`Нужно решение: снять ${next.workerName} с вызова ${next.lowTaskId}${next.repairStarted ? ' (ремонт уже начат)' : ''} ради ${t.id} на ${t.standLabel}?`, 7000);
       return { ...t, cascadeProposal: next };
     });
     return changed;
@@ -1511,7 +1513,7 @@ export class ShiftEngine {
       this.tasks = this.tasks.map(t => (t.status === 'QUEUED' && !t.emergencyHold && this.standInEmergency(t.standId) ? { ...t, emergencyHold: true, waitingReason: why } : t));
     }
     // Полуавтомат: вызов, который ждёт одобрения диспетчера, ядро не разбирает
-    const held = (t: OtoTask) => t.status === 'QUEUED' && (closedStands.has(t.standId) || !!t.emergencyHold || !!t.awaitingApproval);
+    const held = (t: OtoTask) => t.status === 'QUEUED' && (closedStands.has(t.standId) || !!t.emergencyHold || !!t.awaitingApproval || !!t.partHold);
     const plan = computeDispatchPlan({
       tasks: this.tasks.some(held) ? this.tasks.filter(t => !held(t)) : this.tasks,
       workers: this.dispatchableWorkers(),
@@ -1810,6 +1812,7 @@ export class ShiftEngine {
       this.moveWorkers(dtSec);
       this.parts.moveCouriers(dtSec);
       this.updateTasks(dtSec);
+      this.holdForPart();
       this.prunePhantoms();
       this.expireClosures();
       this.updateEmergencyRoll();
@@ -1987,6 +1990,70 @@ export class ShiftEngine {
     this.workers = nextWorkers;
   }
 
+  /** Освободившийся инженер уходит на обход своего сектора или возвращается на базу */
+  private sendToDuty(w: Worker): Worker {
+    if (w.isPatrolPreference && !w.borrowedVehicleFrom) {
+      const patrol = this.isCustomMode && this.customElements.length > 0
+        ? getCustomPatrolWaypoints(w, this.customElements, this.customConnections)
+        : getSvoPatrolWaypoints({ x: w.x, y: w.y }, w.baseId);
+      return patrol.length >= 2
+        ? { ...w, status: 'FREE_PATROLLING', homingToBase: undefined, currentTaskId: undefined, pathWaypoints: startFromHere(w.x, w.y, patrol), pathSpeedPctPerSimSec: undefined, currentSegmentIndex: 0 }
+        : { ...w, status: 'FREE_STATIONARY', currentTaskId: undefined, pathWaypoints: undefined, pathSpeedPctPerSimSec: undefined, currentSegmentIndex: undefined };
+    }
+    return {
+      ...w,
+      status: 'RETURNING_TO_BASE',
+      homingToBase: undefined,
+      currentTaskId: undefined,
+      pathWaypoints: this.buildReturnWaypoints(w, w.dutyStandId || w.baseId),
+      pathSpeedPctPerSimSec: undefined,
+      currentSegmentIndex: 0
+    };
+  }
+
+  /**
+   * Бригада не стоит у борта, пока едет деталь. После осмотра и решения «устранить» или AOG,
+   * если деталь будет нескоро, инженеры возвращаются в подбор, а вызов ждёт деталь вне подбора
+   * (норматив не идёт). Незадолго до прихода детали вызов снова в подборе: едет ближайший
+   * свободный, и к его прибытию деталь уже у борта. Работает при включённом решении MCC.
+   */
+  private holdForPart() {
+    const now = this.simClockSec;
+    const minWaitMin = Math.max(this.regulation.mccDeferPartMin, PART_RESUME_LEAD_MIN + 10);
+    const toPark = this.tasks.filter(t => t.status === 'WORKING' && !t.closure && t.mcc?.phase === 'DECIDED'
+      && (t.mcc.decision === 'RECTIFY' || t.mcc.decision === 'AOG')
+      && !!t.partPlan && t.partPlan.mode !== 'VIA_STORE' && t.partPlan.mode !== 'NONE'
+      && !this.parts.partReady(t) && partRemainingMin(t, now, false) > minWaitMin);
+    const toResume = this.tasks.filter(t => t.status === 'QUEUED' && t.partHold
+      && (this.parts.partReady(t) || partRemainingMin(t, now, false) <= PART_RESUME_LEAD_MIN));
+    if (toPark.length === 0 && toResume.length === 0) return;
+
+    for (const t of toPark) {
+      const crewIds = new Set(t.crew.map(m => m.workerId));
+      const mins = Math.round(partRemainingMin(t, now, false));
+      const part = t.partPlan!.partName;
+      this.tasks = this.tasks.map(x => (x.id === t.id
+        ? { ...x, status: 'QUEUED' as const, crew: [], arrivedCount: 0, elapsedTransitSec: 0, reservedWorkerId: undefined, partHold: true,
+            waitingReason: `Ждёт деталь «${part}», ~${mins} мин. Бригада отпущена, к приходу детали назначат снова` }
+        : x));
+      this.notifications = this.notifications.map(n => (n.taskId === t.id && crewIds.has(n.workerId) && (n.status === 'SENT' || n.status === 'ACCEPTED')
+        ? { ...n, status: 'CANCELLED' as const, respondedAtSimSec: n.respondedAtSimSec ?? now, closeReason: `Деталь «${part}» через ~${mins} мин: вы свободны до её прихода` }
+        : n));
+      this.workers = this.workers.map(w => (crewIds.has(w.id) ? this.sendToDuty({ ...w, awaitingAck: false }) : w));
+      this.toast(`Стоянка ${t.standLabel.replace(/^Стоянка\s*/i, '')}: деталь через ~${mins} мин — бригада отпущена, вызов ждёт деталь.`, 6000);
+    }
+    for (const t of toResume) {
+      this.tasks = this.tasks.map(x => (x.id === t.id
+        // Норматив прибытия — заново от этого момента, как после паузы ЧС; настоящее время вызова — reportedAtSimSec
+        ? { ...x, partHold: undefined, waitingReason: undefined, createdAtSimSec: now, elapsedQueueSec: 0, arrivedAtSimSec: undefined, workStartedAtSimSec: undefined,
+            ...(x.createdAtSimSec != null ? { reportedAtSimSec: x.reportedAtSimSec ?? x.createdAtSimSec } : {}) }
+        : x));
+      this.toast(`Стоянка ${t.standLabel.replace(/^Стоянка\s*/i, '')}: деталь «${t.partPlan?.partName}» скоро у борта — вызов снова в подборе.`, 6000);
+    }
+    this.touch();
+    this.drainQueue();
+  }
+
   /** Прибытие бригад, таймеры работ, завершение задач и освобождение сотрудников */
   private updateTasks(dtSec: number) {
     if (this.tasks.length === 0) return;
@@ -2068,12 +2135,14 @@ export class ShiftEngine {
       }
 
       // Отметки для журнала ТО; вызов, вернувшийся в очередь, их теряет
+      // (после осмотра и решения MCC — нет: бригада уже была у борта, и вызов ждёт деталь или замену)
       const requeued = status === 'QUEUED';
+      const dropMarks = requeued && mcc?.phase !== 'DECIDED';
       // Сколько вызов прождал без бригады: норматив идёт от вызова, поэтому и после отказа
-      // (возврат в очередь) счёт продолжается от создания; с назначением замирает
-      const elapsedQueueSec = requeued && task.createdAtSimSec != null ? Math.max(0, this.simClockSec - task.createdAtSimSec) : task.elapsedQueueSec;
-      const arrivedAtSimSec = requeued ? undefined : task.arrivedAtSimSec ?? (isAllArrived ? this.simClockSec : undefined);
-      const workStartedAtSimSec = requeued ? undefined : task.workStartedAtSimSec ?? (status === 'WORKING' ? this.simClockSec : undefined);
+      // (возврат в очередь) счёт продолжается от создания; с назначением замирает, как и пока вызов ждёт деталь
+      const elapsedQueueSec = requeued && !task.partHold && task.createdAtSimSec != null ? Math.max(0, this.simClockSec - task.createdAtSimSec) : task.elapsedQueueSec;
+      const arrivedAtSimSec = dropMarks ? undefined : task.arrivedAtSimSec ?? (isAllArrived ? this.simClockSec : undefined);
+      const workStartedAtSimSec = dropMarks ? undefined : task.workStartedAtSimSec ?? (status === 'WORKING' ? this.simClockSec : undefined);
 
       // Оплаченное время: с выезда до конца работ; ночные секунды — по ночному тарифу
       const paying = status === 'WORKING' || status === 'DISPATCHED';
@@ -2131,27 +2200,7 @@ export class ShiftEngine {
     });
 
     // Освобождённые уходят на обход своего сектора или возвращаются на базу
-    const freed = new Map<string, Worker>();
-    freedWorkers.forEach(w => {
-      if (w.isPatrolPreference && !w.borrowedVehicleFrom) {
-        const patrol = this.isCustomMode && this.customElements.length > 0
-          ? getCustomPatrolWaypoints(w, this.customElements, this.customConnections)
-          : getSvoPatrolWaypoints({ x: w.x, y: w.y }, w.baseId);
-        freed.set(w.id, patrol.length >= 2
-          ? { ...w, status: 'FREE_PATROLLING', homingToBase: undefined, currentTaskId: undefined, pathWaypoints: startFromHere(w.x, w.y, patrol), pathSpeedPctPerSimSec: undefined, currentSegmentIndex: 0 }
-          : { ...w, status: 'FREE_STATIONARY', currentTaskId: undefined, pathWaypoints: undefined, pathSpeedPctPerSimSec: undefined, currentSegmentIndex: undefined });
-      } else {
-        freed.set(w.id, {
-          ...w,
-          status: 'RETURNING_TO_BASE',
-          homingToBase: undefined,
-          currentTaskId: undefined,
-          pathWaypoints: this.buildReturnWaypoints(w, w.dutyStandId || w.baseId),
-          pathSpeedPctPerSimSec: undefined,
-          currentSegmentIndex: 0
-        });
-      }
-    });
+    const freed = new Map(freedWorkers.map(w => [w.id, this.sendToDuty(w)]));
     this.workers = this.workers.map(w => freed.get(w.id) || w);
 
     // Сначала в историю, потом из работы: закрытые вызовы, вышедшие за предел, остаются в истории

@@ -1121,7 +1121,7 @@ export class LineOpsBot {
           { reply_markup: { inline_keyboard: [[{ text: 'Открыть вызов', callback_data: `t:${t.id}` }]] } });
       }
       const age = t.createdAtSimSec != null ? s.simClockSec - t.createdAtSimSec : 0;
-      if (age > 15 * 60 && !t.emergencyHold && t.arrivedCount < Math.max(1, t.crew.length) && !seen.late.has(t.id)) {
+      if (age > 15 * 60 && !t.emergencyHold && !t.partHold && t.arrivedCount < Math.max(1, t.crew.length) && !seen.late.has(t.id)) {
         seen.late.add(t.id);
         await this.#send(chatId, `⏰ <b>Норматив 15 минут сорван</b> · стоянка <b>${esc(stand(t.standLabel))}</b> — бригада ещё не у борта.`,
           { reply_markup: { inline_keyboard: [[{ text: 'Открыть вызов', callback_data: `t:${t.id}` }]] } });

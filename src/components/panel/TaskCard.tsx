@@ -36,7 +36,7 @@ export function renderTask(m: PanelModel, task: OtoTask) {
   // Запас: в очереди — сколько ещё можно ждать; у назначенного — норматив − прождал − время в пути
   const slaRemaining = task.status === 'QUEUED' ? taskSla - queueMin : taskSla - queueMin - (task.maxEtaMinutes || 0);
   // На паузе ЧС норматив не идёт: ни красной рамки, ни обратного отсчёта
-  const slaState = task.emergencyHold ? 'ok' : slaRemaining <= 0 ? 'breach' : slaRemaining <= getRegulation().slaWarnMin ? 'warning' : 'ok';
+  const slaState = task.emergencyHold || task.partHold ? 'ok' : slaRemaining <= 0 ? 'breach' : slaRemaining <= getRegulation().slaWarnMin ? 'warning' : 'ok';
   const slaColor = slaState === 'breach' ? 'var(--danger)' : slaState === 'warning' ? 'var(--warn)' : 'var(--ok)';
 
   const transitPct = calculateTaskTransitProgressPct(task, workers);
@@ -46,7 +46,7 @@ export function renderTask(m: PanelModel, task: OtoTask) {
   let barPct = 0;
   let barColor = 'var(--accent)';
   if (task.status === 'QUEUED') {
-    statusText = 'В очереди';
+    statusText = task.partHold ? 'Ждёт деталь · бригада отпущена' : 'В очереди';
   } else if (awaiting) {
     statusText = 'Уведомление отправлено, ждем подтверждения';
     barColor = 'var(--warn)';
@@ -139,7 +139,7 @@ export function renderTask(m: PanelModel, task: OtoTask) {
         {task.cascadeProposal && (
           <div className="mt-1.5 ui-card p-2 space-y-1.5" style={{ borderColor: 'var(--danger)' }} onClick={e => e.stopPropagation()}>
             <div className="text-[12px] leading-snug">
-              Снять <b>{task.cascadeProposal.workerName}</b> с вызова {task.cascadeProposal.lowTaskId} ({shortStand(task.cascadeProposal.lowStandLabel)}, выполнено {task.cascadeProposal.progressPct}%)? У борта через {fmtMin(task.cascadeProposal.etaMinutes)}.
+              Снять <b>{task.cascadeProposal.workerName}</b> с вызова {task.cascadeProposal.lowTaskId} ({shortStand(task.cascadeProposal.lowStandLabel)}, {task.cascadeProposal.repairStarted ? 'ремонт начат, ' : ''}выполнено {task.cascadeProposal.progressPct}%)? У борта через {fmtMin(task.cascadeProposal.etaMinutes)}.
             </div>
             {can(role, 'UNASSIGN_WORKER') ? (
               <div className="flex gap-1.5">
@@ -171,7 +171,7 @@ export function renderTask(m: PanelModel, task: OtoTask) {
           {task.status === 'QUEUED' && task.emergencyHold && (
             <span className="shrink-0 font-semibold" style={{ color: 'var(--danger)' }} title="Вызов ждёт отбоя ЧС; время паузы в норматив не входит">пауза ЧС</span>
           )}
-          {task.status === 'QUEUED' && !task.emergencyHold && (
+          {task.status === 'QUEUED' && !task.emergencyHold && !task.partHold && (
             <span className="num shrink-0" style={{ color: slaColor }} title={`Ждёт бригаду с момента вызова; норматив ${taskSla} мин от вызова`}>
               ждёт {fmtMin(queueMin)}{slaState === 'breach' ? ' · норматив сорван' : ` · осталось ${fmtMin(slaRemaining)}`}
             </span>
