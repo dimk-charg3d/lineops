@@ -16,12 +16,16 @@ import { formatSimClock } from '../utils/time';
 import { partNoteFor } from '../services/crewNotifications';
 import {
   activePartsStores, Courier, PartsStock, partPickupMin, partsStoreLabel, partForTask, planPartLogistics,
-  setStockQty, speedForPath, stepCourier, stockQty, storeIndexOnPath
+  setStockQty, speedForPath, stepCourier, stockQty, storeIndexOnPath,
+  incomingQty, partNorm, defaultPartQty, type PartsDelivery
 } from '../services/partsLogistics';
 import type { EngineEvent } from './types';
 import { partAtStand } from '../core/workStage';
+import { getRegulation } from '../services/regulation';
 
 const RANK: Record<TaskPriority, number> = { AOG: 0, URGENT: 1, ROUTINE: 2 };
+/** Фора в очереди на шаттл, мин ожидания: AOG обгоняет плановую, прождавшую меньше часа */
+const QUEUE_HEADSTART_MIN: Record<TaskPriority, number> = { AOG: 60, URGENT: 30, ROUTINE: 0 };
 const standName = (t: Pick<OtoTask, 'standLabel'>) => t.standLabel.replace(/^Стоянка\s*/i, '');
 /**
  * Деталь к этому вызову ещё везут: бригада в пути, у борта на осмотре (решение MCC) или отпущена до прихода детали —
@@ -92,6 +96,46 @@ export class PartsDesk {
     delete reserved[taskId];
     const store = this.host.stock.issued[r.storeId] ?? {};
     this.host.stock = { ...this.host.stock, reserved, issued: { ...this.host.stock.issued, [r.storeId]: { ...store, [r.partName]: (store[r.partName] ?? 0) + 1 } } };
+    this.restock();
+  }
+
+  /**
+   * Пополнение складов: свободных позиций с учётом уже заказанного меньше нормы — склад заказывает
+   * недостающее, оно приходит через срок поставки. Без этого склады за смену пустели, и каждая
+   * следующая заявка с деталью ждала поставку
+   */
+  restock() {
+    const stock = this.host.stock;
+    const touched = new Map<string, Set<string>>();
+    const add = (storeId: string, partName: string) => { if (!touched.has(storeId)) touched.set(storeId, new Set()); touched.get(storeId)!.add(partName); };
+    for (const [storeId, parts] of Object.entries(stock.issued)) for (const p of Object.keys(parts)) add(storeId, p);
+    for (const r of Object.values(stock.reserved)) add(r.storeId, r.partName);
+    for (const [storeId, parts] of Object.entries(stock.overrides)) for (const p of Object.keys(parts)) add(storeId, p);
+    const at = this.host.simClockSec + getRegulation().partOrderMin * 60;
+    const orders: PartsDelivery[] = [];
+    for (const store of activePartsStores()) {
+      for (const partName of touched.get(store.id) ?? []) {
+        const lack = partNorm(partName, store.id) - stockQty(stock, store.id, partName) - incomingQty(stock, store.id, partName);
+        if (lack > 0) orders.push({ storeId: store.id, partName, qty: lack, atSimSec: at });
+      }
+    }
+    if (orders.length > 0) this.host.stock = { ...stock, incoming: [...(stock.incoming ?? []), ...orders] };
+  }
+
+  /** Пополнение пришло на склад: остаток растёт, заявки, ждущие поставку, получают деталь со склада */
+  private receiveDeliveries() {
+    const due = (this.host.stock.incoming ?? []).filter(d => d.atSimSec <= this.host.simClockSec);
+    if (due.length === 0) return;
+    let stock: PartsStock = { ...this.host.stock, incoming: (this.host.stock.incoming ?? []).filter(d => d.atSimSec > this.host.simClockSec) };
+    for (const d of due) {
+      const base = stock.overrides[d.storeId]?.[d.partName] ?? defaultPartQty(d.partName, d.storeId);
+      stock = { ...stock, overrides: { ...stock.overrides, [d.storeId]: { ...stock.overrides[d.storeId], [d.partName]: base + d.qty } } };
+    }
+    this.host.stock = stock;
+    const names = [...new Set(due.map(d => `«${d.partName}»`))];
+    this.host.toast(`Пополнение склада ЗИП: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` и ещё ${names.length - 3}` : ''}.`, 5000);
+    this.reconsiderViaPlans();
+    this.host.touch();
   }
 
   /**
@@ -115,6 +159,7 @@ export class PartsDesk {
     let stock = this.host.stock;
     for (const i of items) stock = setStockQty(stock, i.storeId, i.partName, i.qty);
     this.host.stock = stock;
+    this.restock();
     this.reconsiderViaPlans();
     this.host.touch();
   }
@@ -200,9 +245,12 @@ export class PartsDesk {
     let free = this.host.couriers.filter(c => c.status === 'IDLE' || c.status === 'RETURNING');
     if (free.length === 0) return;
 
+    // Очередь на шаттл: приоритет даёт фору, но и ожидание растёт — плановая заявка не ждёт вечно за потоком срочных
+    const now = this.host.simClockSec;
+    const urgency = (t: OtoTask) => (now - t.partPlan!.plannedAtSimSec) / 60 + QUEUE_HEADSTART_MIN[t.priority];
     const queued = this.host.tasks
       .filter(t => waitsForPart(t) && t.partPlan?.mode === 'QUEUED')
-      .sort((a, b) => RANK[a.priority] - RANK[b.priority]);
+      .sort((a, b) => urgency(b) - urgency(a));
     for (const t of queued) {
       if (free.length === 0) break;
       const plan = t.partPlan!;
@@ -320,6 +368,27 @@ export class PartsDesk {
     }
   }
 
+  /**
+   * Страховка: заявка ждёт шаттл дольше срока поставки сверх плана (шаттлы не справляются
+   * или не могут проехать) — деталь доставляют вручную, диспетчер видит это сообщением.
+   * Ни одна заявка не ждёт деталь бесконечно
+   */
+  private manualDeliveryFallback() {
+    const limitSec = getRegulation().partOrderMin * 60;
+    const now = this.host.simClockSec;
+    for (const t of this.host.tasks) {
+      if (!waitsForPart(t) || t.partPlan?.mode !== 'QUEUED') continue;
+      const p = t.partPlan;
+      if (now - p.plannedAtSimSec < p.partEtaMin * 60 + limitSec) continue;
+      if (this.host.couriers.some(c => c.taskId === t.id)) continue;
+      this.host.tasks = this.host.tasks.map(x => (x.id === t.id && x.partPlan
+        ? { ...x, partPlan: { ...x.partPlan, explanation: `Шаттлы не довезли «${p.partName}» со склада ${p.storeLabel ?? ''} в срок: деталь доставлена вручную.` } }
+        : x));
+      this.host.toast(`Стоянка ${standName(t)}: шаттлы не справились — «${p.partName}» доставлена вручную со склада ${p.storeLabel ?? 'ЗИП'}.`, 7000);
+      this.markDelivered(t.id);
+    }
+  }
+
   private markDelivered(taskId: string) {
     this.host.tasks = this.host.tasks.map(t => (t.id === taskId && t.partPlan ? { ...t, partPlan: { ...t.partPlan, delivered: true } } : t));
     const t = this.host.tasks.find(x => x.id === taskId);
@@ -369,8 +438,14 @@ export class PartsDesk {
 
   /** Движение шаттлов ЗИП: дорога до склада, погрузка, путь к борту, возврат */
   moveCouriers(dtSec: number) {
+    if (this.host.stock.incoming?.length) this.receiveDeliveries();
     const hasOrders = this.host.tasks.some(t => t.partPlan?.mode === 'ORDER' && !t.partPlan.delivered);
     if (hasOrders) this.unblockOrders();
+    // Заявка ждёт шаттл, а шаттл свободен: раньше его будил только конец чужого рейса,
+    // и при всех свободных шаттлах заявка, перешедшая из заказа в очередь, ждала вечно
+    const waitingShuttle = this.host.tasks.some(t => waitsForPart(t) && t.partPlan?.mode === 'QUEUED');
+    if (waitingShuttle && this.host.couriers.some(c => c.status === 'IDLE' || c.status === 'RETURNING')) this.reconsiderViaPlans();
+    this.manualDeliveryFallback();
     if (this.host.couriers.length === 0) return;
     const simDt = dtSec * this.host.simSpeed;
     const delivered: string[] = [];

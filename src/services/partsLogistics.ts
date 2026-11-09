@@ -162,7 +162,28 @@ export interface PartsStock {
   overrides: Record<string, Record<string, number>>;
   issued: Record<string, Record<string, number>>;
   reserved: Record<string, { storeId: string; partName: string }>;
+  /** Пополнение в пути: склад заказал, когда остаток упал ниже нормы; приходит через срок поставки */
+  incoming?: PartsDelivery[];
 }
+
+export interface PartsDelivery {
+  storeId: string;
+  partName: string;
+  qty: number;
+  /** Когда придёт на склад, сим-секунды */
+  atSimSec: number;
+}
+
+/**
+ * Норма остатка позиции на складе: столько склад держит и, когда свободных меньше,
+ * заказывает пополнение. Равна начальному остатку; на складе без этой позиции — 0.
+ */
+export const partNorm = (partName: string, storeId: string, stores: PartsStore[] = activePartsStores()): number =>
+  defaultPartQty(partName, storeId, stores);
+
+/** Сколько этой позиции уже едет на склад */
+export const incomingQty = (stock: PartsStock | undefined, storeId: string, partName: string): number =>
+  (stock?.incoming ?? []).reduce((n, d) => (d.storeId === storeId && d.partName === partName ? n + d.qty : n), 0);
 
 export const emptyPartsStock = (): PartsStock => ({ overrides: {}, issued: {}, reserved: {} });
 

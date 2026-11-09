@@ -168,7 +168,7 @@ export const integrationSchemas = {
     requiredCrew: crewNeed, requiredVehicle: { type: 'string', nullable: true }, workSec: { type: 'integer', minimum: 10, maximum: 28800 }, part: { type: 'string', nullable: true, description: 'Название детали' }, action: str, keywords: str, mel: str
   }),
   ApiPartItem: {
-    ...obj({ name: str, partNumber: { type: 'string', description: 'Каталожный номер (P/N), если закреплён' }, total: int, stores: arr(obj({ id: str, label: str, qty: int })), faults: arr(obj({ id: str, name: str })), waitingCalls: arr(str) }),
+    ...obj({ name: str, partNumber: { type: 'string', description: 'Каталожный номер (P/N), если закреплён' }, total: int, stores: arr(obj({ id: str, label: str, qty: int, incoming: { type: 'integer', description: 'Пополнение в пути на этот склад: заказано, когда остаток упал ниже нормы' } })), faults: arr(obj({ id: str, name: str })), waitingCalls: arr(str) }),
     example: { name: 'выпрямительный блок', partNumber: '28-1234-5', total: 3, stores: [{ id: 'AK_4', label: 'АК-СЗ', qty: 2 }, { id: 'AK_1', label: 'АК-СВ', qty: 1 }], faults: [{ id: 'f_24_1', name: 'Отказ выпрямителя' }], waitingCalls: [] }
   },
   ApiPartStore: obj({ id: str, label: str, positions: { type: 'integer', description: 'Сколько наименований в наличии' }, units: { type: 'integer', description: 'Всего единиц' }, shuttles: arr(str) }),
