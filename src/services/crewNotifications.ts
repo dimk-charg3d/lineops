@@ -47,8 +47,10 @@ const cleanVehicleLabel = (label: string) => label.replace(/^[^\p{L}\p{N}]+/u, '
 
 /** Что сотруднику делать с деталью: забрать на складе по пути или ждать шаттл у борта */
 export function partNoteFor(task: OtoTask, workerId: string): string | undefined {
-  const p = task.partPlan;
-  if (!p || p.mode === 'NONE') return p ? p.explanation : undefined;
+  const p0 = task.partPlan;
+  if (!p0 || p0.mode === 'NONE') return p0 ? p0.explanation : undefined;
+  // Инженеру — всё, что нужно со склада: деталь и комплект оснастки
+  const p = p0.toolName && p0.toolName !== p0.partName ? { ...p0, partName: `${p0.partName}» и комплект «${p0.toolName}` } : p0;
   if (p.mode === 'VIA_STORE') {
     return p.carrierWorkerId === workerId
       ? `Заберите «${p.partName}» на складе ЗИП ${p.storeLabel} по пути к борту.`

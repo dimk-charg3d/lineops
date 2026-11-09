@@ -461,11 +461,11 @@ export class ShiftEngine {
       });
       const out = plan.dispatchedTasks[task.id];
       if (!out || out.status !== 'DISPATCHED') return { ...base, crew: [], waitingReason: plan.waitingReasons[task.id] };
-      if (!draft.part) return { ...base, crew: out.crew };
+      if (!draft.part && !draft.tool) return { ...base, crew: out.crew };
       const stand = this.standById.get(out.standId);
       const byId = new Map(this.workers.map(w => [w.id, w]));
       const [choice] = stand
-        ? planPartLogistics([{ task: { ...out, part: draft.part }, stand, crewWorkers: out.crew.map(m => byId.get(m.workerId)).filter((w): w is Worker => !!w) }], this.couriers, this.simClockSec, SVO_PARTS_STORES, 'global', (store, part) => stockQty(this.partsStock, store, part))
+        ? planPartLogistics([{ task: { ...out, part: draft.part, tool: draft.tool }, stand, crewWorkers: out.crew.map(m => byId.get(m.workerId)).filter((w): w is Worker => !!w) }], this.couriers, this.simClockSec, SVO_PARTS_STORES, 'global', (store, part) => stockQty(this.partsStock, store, part))
         : [];
       const crew = choice?.carrierMember ? out.crew.map(m => (m.workerId === choice.carrierMember!.workerId ? choice.carrierMember! : m)) : out.crew;
       return { ...base, crew, partPlan: choice?.plan };
@@ -597,6 +597,8 @@ export class ShiftEngine {
       for (const f of faultsOf(this.faultCatalog)) if (f.part?.name && match(f.part.name)) names.add(f.part.name);
       for (const s of Object.values(stock.overrides)) for (const n of Object.keys(s)) if (match(n)) names.add(n);
       for (const t of this.tasks) if (t.part && match(t.part.name)) names.add(t.part.name);
+      // Комплекты оснастки — тоже позиции склада
+      for (const f of faultsOf(this.faultCatalog)) if (f.tool?.name && match(f.tool.name)) names.add(f.tool.name);
     }
     return {
       stores: activePartsStores().map(s => ({ id: s.id, label: s.label })),

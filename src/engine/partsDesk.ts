@@ -17,8 +17,9 @@ import { partNoteFor } from '../services/crewNotifications';
 import {
   activePartsStores, Courier, PartsStock, partPickupMin, partsStoreLabel, partForTask, planPartLogistics,
   setStockQty, speedForPath, stepCourier, stockQty, storeIndexOnPath,
-  incomingQty, partNorm, defaultPartQty, type PartsDelivery
+  incomingQty, partNorm, defaultPartQty, type PartsDelivery, toolForTask, toolReserveKey, reserveTaskId
 } from '../services/partsLogistics';
+import { TOOL_NAMES } from '../constants/faultCatalog';
 import type { EngineEvent } from './types';
 import { partAtStand } from '../core/workStage';
 import { getRegulation } from '../services/regulation';
@@ -56,9 +57,11 @@ export class PartsDesk {
 
   /** Деталь нужна только на Шереметьево (там размечены склады ЗИП) */
   withPart(task: OtoTask): OtoTask {
-    if (activePartsStores().length === 0 || task.part !== undefined) return task;
-    const part = partForTask(task);
-    return part ? { ...task, part } : task;
+    if (activePartsStores().length === 0) return task;
+    let out = task;
+    if (out.part === undefined) { const part = partForTask(out); if (part) out = { ...out, part }; }
+    if (out.tool === undefined) { const tool = toolForTask(out); if (tool) out = { ...out, tool }; }
+    return out;
   }
 
   /** Работы можно начинать: деталь не нужна, уже у борта или её несёт сам инженер бригады */
@@ -74,28 +77,44 @@ export class PartsDesk {
     const { reserved } = this.host.stock;
     let next: PartsStock['reserved'] | null = null;
     const byId = new Map(this.host.tasks.map(t => [t.id, t]));
-    for (const [taskId, r] of Object.entries(reserved)) {
-      const plan = byId.get(taskId)?.partPlan;
+    for (const [key, r] of Object.entries(reserved)) {
+      const plan = byId.get(reserveTaskId(key))?.partPlan;
       if (plan?.storeId === r.storeId && plan.mode !== 'ORDER') continue;
       next ??= { ...reserved };
-      delete next[taskId];
+      delete next[key];
     }
     if (next) this.host.stock = { ...this.host.stock, reserved: next };
   }
 
-  private reserve(taskId: string, plan: PartPlan) {
-    if (!plan.storeId || plan.mode === 'ORDER' || plan.mode === 'NONE') return;
-    this.host.stock = { ...this.host.stock, reserved: { ...this.host.stock.reserved, [taskId]: { storeId: plan.storeId, partName: plan.partName } } };
+  /** Есть ли на складе всё, что везёт план: деталь и комплект */
+  private planAvailable(storeId: string, plan: Pick<PartPlan, 'partName' | 'toolName'>): boolean {
+    return [...new Set([plan.partName, plan.toolName].filter((n): n is string => !!n))].every(n => this.available(storeId, n) > 0);
   }
 
-  /** Заявка закрыта: снятый с неё резерв становится выдачей. Вызывается ядром при завершении работ */
+  private reserve(taskId: string, plan: PartPlan) {
+    if (!plan.storeId || plan.mode === 'ORDER' || plan.mode === 'NONE') return;
+    const toolOnly = !!plan.toolName && plan.toolName === plan.partName;
+    const reserved = { ...this.host.stock.reserved, [taskId]: { storeId: plan.storeId, partName: plan.partName, ...(toolOnly ? { tool: true } : {}) } };
+    if (plan.toolName && !toolOnly) reserved[toolReserveKey(taskId)] = { storeId: plan.storeId, partName: plan.toolName, tool: true };
+    this.host.stock = { ...this.host.stock, reserved };
+  }
+
+  /** Заявка закрыта: деталь списывается (выдача), комплект возвращается на склад. Вызывается ядром при завершении работ */
   completeTask(taskId: string) {
-    const r = this.host.stock.reserved[taskId];
-    if (!r) return;
+    const keys = [taskId, toolReserveKey(taskId)].filter(k => this.host.stock.reserved[k]);
+    if (keys.length === 0) return;
     const reserved = { ...this.host.stock.reserved };
-    delete reserved[taskId];
-    const store = this.host.stock.issued[r.storeId] ?? {};
-    this.host.stock = { ...this.host.stock, reserved, issued: { ...this.host.stock.issued, [r.storeId]: { ...store, [r.partName]: (store[r.partName] ?? 0) + 1 } } };
+    let issued = this.host.stock.issued;
+    for (const k of keys) {
+      const r = reserved[k];
+      delete reserved[k];
+      // Комплект возвращается на склад: ждущую его заявку переведёт ближайший такт (unblockOrders).
+      // Здесь заявки не трогаем — ядро после закрытия перезаписывает их список
+      if (r.tool) continue;
+      const store = issued[r.storeId] ?? {};
+      issued = { ...issued, [r.storeId]: { ...store, [r.partName]: (store[r.partName] ?? 0) + 1 } };
+    }
+    this.host.stock = { ...this.host.stock, reserved, issued };
     this.restock();
   }
 
@@ -109,8 +128,9 @@ export class PartsDesk {
     const touched = new Map<string, Set<string>>();
     const add = (storeId: string, partName: string) => { if (!touched.has(storeId)) touched.set(storeId, new Set()); touched.get(storeId)!.add(partName); };
     for (const [storeId, parts] of Object.entries(stock.issued)) for (const p of Object.keys(parts)) add(storeId, p);
-    for (const r of Object.values(stock.reserved)) add(r.storeId, r.partName);
-    for (const [storeId, parts] of Object.entries(stock.overrides)) for (const p of Object.keys(parts)) add(storeId, p);
+    for (const r of Object.values(stock.reserved)) if (!r.tool) add(r.storeId, r.partName);
+    // Комплекты не расходуются: выданные вернутся, докупать их не нужно
+    for (const [storeId, parts] of Object.entries(stock.overrides)) for (const p of Object.keys(parts)) if (!TOOL_NAMES.has(p)) add(storeId, p);
     const at = this.host.simClockSec + getRegulation().partOrderMin * 60;
     const orders: PartsDelivery[] = [];
     for (const store of activePartsStores()) {
@@ -143,9 +163,10 @@ export class PartsDesk {
    * возвращается на склад, шаттл с деталью — домой. Ядро зовёт вместо completeTask.
    */
   releaseTask(taskId: string) {
-    if (this.host.stock.reserved[taskId]) {
+    const keys = [taskId, toolReserveKey(taskId)].filter(k => this.host.stock.reserved[k]);
+    if (keys.length > 0) {
       const reserved = { ...this.host.stock.reserved };
-      delete reserved[taskId];
+      for (const k of keys) delete reserved[k];
       this.host.stock = { ...this.host.stock, reserved };
     }
     if (this.host.couriers.some(c => c.taskId === taskId)) {
@@ -189,7 +210,7 @@ export class PartsDesk {
     this.syncStock();
     // Последняя деталь на складе может быть нужна нескольким: заявки выбирают проходами,
     // каждый проход видит остаток после предыдущего. AOG выбирают первыми
-    let pending = this.host.tasks.filter(t => t.status === 'DISPATCHED' && t.part && !t.partPlan).sort((a, b) => RANK[a.priority] - RANK[b.priority]);
+    let pending = this.host.tasks.filter(t => t.status === 'DISPATCHED' && (t.part || t.tool) && !t.partPlan).sort((a, b) => RANK[a.priority] - RANK[b.priority]);
     if (pending.length === 0) return;
     const workerById = new Map(this.host.workers.map(w => [w.id, w]));
     while (pending.length > 0) {
@@ -204,7 +225,7 @@ export class PartsDesk {
       for (const ch of choices) {
         const plan = ch.plan;
         // Эту деталь в этом проходе уже забрала заявка важнее: пересчёт с новым остатком
-        if (plan.storeId && plan.mode !== 'ORDER' && plan.mode !== 'NONE' && this.available(plan.storeId, plan.partName) <= 0) { retry.add(ch.taskId); continue; }
+        if (plan.storeId && plan.mode !== 'ORDER' && plan.mode !== 'NONE' && !this.planAvailable(plan.storeId, plan)) { retry.add(ch.taskId); continue; }
         this.commitPlan(ch.taskId, plan, ch.carrierMember, ch.courierRoute);
       }
       pending = this.host.tasks.filter(t => retry.has(t.id));
@@ -352,7 +373,7 @@ export class PartsDesk {
     const orders = this.host.tasks.filter(t => waitsForPart(t) && t.partPlan?.mode === 'ORDER');
     for (const t of orders.sort((a, b) => RANK[a.priority] - RANK[b.priority])) {
       const plan = t.partPlan!;
-      const store = activePartsStores().find(s => this.available(s.id, plan.partName) > 0);
+      const store = activePartsStores().find(s => this.planAvailable(s.id, plan));
       if (store) {
         const next: PartPlan = {
           ...plan, mode: 'QUEUED', storeId: store.id, storeLabel: store.label, plannedAtSimSec: this.host.simClockSec, replanned: true,
@@ -394,7 +415,9 @@ export class PartsDesk {
     const t = this.host.tasks.find(x => x.id === taskId);
     if (t?.partPlan) {
       this.host.emit({ type: 'logistics', simSec: this.host.simClockSec, taskId, plan: t.partPlan });
-      this.host.toast(`Деталь «${t.partPlan.partName}» доставлена к борту на стоянку ${standName(t)}.`);
+      const p = t.partPlan;
+      const what = p.toolName && p.toolName !== p.partName ? `Деталь «${p.partName}» и комплект «${p.toolName}» доставлены` : p.toolName ? `Комплект «${p.toolName}» доставлен` : `Деталь «${p.partName}» доставлена`;
+      this.host.toast(`${what} к борту на стоянку ${standName(t)}.`);
     }
     this.host.touch();
   }

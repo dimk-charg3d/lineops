@@ -178,6 +178,16 @@ export function renderNewCall(m: PanelModel) {
         </label>
       )}
 
+      {selectedFault?.tool && (
+        <div className="ui-card p-2.5 text-[12.5px] leading-snug">
+          <span className="font-medium">Комплект оснастки со склада ЗИП</span>
+          <span className="block" style={{ color: 'var(--text-3)' }}>
+            {selectedFault.tool.name} — выдаётся под работу и возвращается на склад
+            {(m.couriers?.length ?? 0) > 0 && <span className="block num">Свободно на складах: {stockLine(m.partsStock, selectedFault.tool.name)}</span>}
+          </span>
+        </div>
+      )}
+
       {selectedFault && (
         <label className="flex items-start gap-2.5 ui-card p-2.5 cursor-pointer" style={aog ? { borderColor: 'var(--danger)' } : undefined}>
           <input type="checkbox" className="mt-0.5" checked={aog} onChange={e => setAog(e.target.checked)} />
