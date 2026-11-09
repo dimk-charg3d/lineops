@@ -65,6 +65,8 @@ import { buildVehicleRoster, nextVehicleNo } from '../services/vehicleRoster';
 import { buildShiftAnomalies, type RouteWatch } from '../services/shiftAnomalies';
 import { getVehiclePool, returnVehicle, snapshotVehiclePool, restoreVehiclePool, setVehicleParkShape, takeVehicle, VehicleParking } from '../services/vehiclePool';
 import { canServe } from '../core/qualification';
+import { getTuning } from '../core/dispatchTuning';
+import { buildDecisionBoard, type DecisionBoard } from '../services/decisionBoard';
 import { computeDispatchPlan, pathSpeedFor, candidateKey } from '../core/dispatcher';
 import { runAlgorithmBenchmark, AlgorithmBenchmarkResult } from '../services/algorithmBenchmark';
 import { formatSimClock } from '../utils/time';
@@ -120,6 +122,8 @@ const COMPLETED_KEEP = 30;
 /** Причина ожидания вызова в полуавтомате */
 const AWAITING_APPROVAL = 'Ждёт решения диспетчера: одобрить бригаду';
 const HISTORY_MAX = 1000;
+/** Таблица решений пересчитывается не чаще этого (реальное время) */
+const BOARD_REFRESH_MS = 1000;
 /** За сколько минут до прихода детали вызов, ждущий её без бригады, снова в подборе: примерно путь инженера к борту */
 const PART_RESUME_LEAD_MIN = 8;
 const withoutRoutes = (t: OtoTask): OtoTask => (t.crew.some(c => c.waypoints?.length)
@@ -212,6 +216,9 @@ export class ShiftEngine {
 
   /** Растёт при каждом изменении — хост решает, когда публиковать */
   version = 0;
+  private board: DecisionBoard | null = null;
+  private boardAt = 0;
+  private boardVersion = -1;
 
   private listeners = new Set<(e: EngineEvent) => void>();
   private readonly now: () => number;
@@ -279,9 +286,40 @@ export class ShiftEngine {
     return () => { this.listeners.delete(listener); };
   }
 
+  /**
+   * Таблица решений начальника смены: пересчёт не чаще раза в секунду и только при изменениях —
+   * в ней время прибытия всех свободных к каждому открытому вызову
+   */
+  decisionBoard(): DecisionBoard {
+    this.enter();
+    const at = this.now();
+    if (this.board && (this.boardVersion === this.version || at - this.boardAt < BOARD_REFRESH_MS)) return this.board;
+    const standOf = (t: OtoTask) => this.standById.get(t.standId);
+    this.board = buildDecisionBoard({
+      tasks: this.tasks,
+      workers: this.workers,
+      simClockSec: this.simClockSec,
+      slaWarnMin: this.regulation.slaWarnMin,
+      inspectPct: this.regulation.mccInspectPct,
+      almostDone: getTuning().preemptAlmostDone,
+      freeCandidates: t => this.candidatesFor(t),
+      etaFrom: (w, t) => {
+        const stand = standOf(t);
+        if (!stand) return null;
+        const m = this.calculateEta(w, stand, undefined, undefined, t.requiredVehicle);
+        return Number.isFinite(m.etaMinutes) && m.waypoints.length > 0 ? m.etaMinutes : null;
+      },
+      canServe: (w, t) => canServe(w, t.categoryCode, t.aircraftType || standOf(t)?.aircraftType)
+    });
+    this.boardAt = at;
+    this.boardVersion = this.version;
+    return this.board;
+  }
+
   getState(): EngineState {
     this.enter();
     return {
+      decisionBoard: this.decisionBoard(),
       simClockSec: this.simClockSec,
       simSpeed: this.simSpeed,
       isPaused: this.isPaused,

@@ -27,8 +27,8 @@ export function slaRisks(tasks: OtoTask[], workers: Worker[], simClockSec: numbe
   const out: SlaRisk[] = [];
   for (const t of tasks) {
     if (t.createdAtSimSec == null || !t.slaLimitMinutes) continue;
-    // На паузе ЧС норматив не идёт
-    if (t.emergencyHold) continue;
+    // На паузе ЧС и пока вызов ждёт деталь без бригады норматив не идёт
+    if (t.emergencyHold || t.partHold) continue;
     if (t.status !== 'QUEUED' && t.status !== 'DISPATCHED') continue;
     if (t.status === 'DISPATCHED' && t.crew.length > 0 && t.arrivedCount >= t.crew.length) continue;
     const slaLeftMin = t.slaLimitMinutes - (simClockSec - t.createdAtSimSec) / 60;

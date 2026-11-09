@@ -5,7 +5,7 @@
  */
 
 import React from 'react';
-import { Ban, PlayCircle, Truck, BellOff, Users, Moon, Zap, RefreshCcw, Smartphone, Square, Siren } from 'lucide-react';
+import { Ban, PlayCircle, Truck, BellOff, Users, Moon, Zap, RefreshCcw, Scale, Smartphone, Square, Siren } from 'lucide-react';
 
 export interface ScenarioItem {
   id: string;
@@ -75,6 +75,11 @@ export const SCENARIOS: ScenarioItem[] = [
     id: 'airRaid', label: 'Воздушная опасность', icon: <Siren className="w-4 h-4" />,
     title: 'Бригады работают у бортов, и объявляют воздушную опасность на весь аэродром',
     watch: 'Все уходят в ближайшие укрытия, вызовы на паузе без штрафа, перекличка; отбой — кнопкой на баннере ЧС'
+  },
+  {
+    id: 'aogWave', label: 'Несколько AOG сразу', icon: <Scale className="w-4 h-4" />,
+    title: 'Три AOG на урезанную смену, пока идут плановая и срочная работы',
+    watch: 'Кабинет начальника смены → «Решения»: кто не успевает, запасной вариант, кого нельзя снять, потому что ремонт начат'
   },
   {
     id: 'deficit', label: 'Мало людей — много вызовов', icon: <Users className="w-4 h-4" />,

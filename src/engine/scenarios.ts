@@ -537,6 +537,21 @@ export class ScenarioDirector {
         this.host.toast('Сценарий «Кадровый дефицит»: 4 инженера на волну вызовов.');
         break;
       }
+      case 'aogWave': {
+        // Несколько AOG сразу на урезанную смену: плановая работа уже идёт, к приходу AOG ремонт начат,
+        // свободных мало — таблица «Решения» у начальника смены показывает, кто не успевает и кого можно снять
+        const base = { ...this.host.shiftCounts };
+        this.host.applyShiftConfig(3, 2, 1, 2);
+        this.host.shiftCounts = base;
+        this.deficitActive = true;
+        this.autoCall(pick('C', 2, 0), 'B1', 'ROUTINE', 'ATA72');
+        this.autoCall(pick('D', 2, 1), 'B2', 'URGENT', 'ATA34', 3000);
+        this.autoCall(far('F', 0, 2), 'B1', 'AOG', 'ATA32', 25000);
+        this.autoCall(pick('B', 2, 3), 'B1', 'AOG', 'ATA72', 28000);
+        this.autoCall(far('E', 1, 4), 'B2', 'AOG', 'ATA24', 31000);
+        this.host.toast('Сценарий «Несколько AOG сразу»: через 25 с придут три AOG на урезанную смену. Кабинет начальника смены → «Решения».', 8000);
+        break;
+      }
       case 'series':
         this.autoCall(pick('B', 0, 0), 'B1', 'ROUTINE', 'ATA72');
         this.autoCall(pick('B', 5, 1), 'B1', 'ROUTINE', 'ATA32', 3000);
