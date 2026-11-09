@@ -74,6 +74,8 @@ import {
 import type { PanelTab } from './components';
 import { buildCallTask } from './services/callFactory';
 import { takeMapFocus, openRoleUi } from './shiftLead/focus';
+import { loadUnderlay, saveUnderlay, type MapUnderlay } from './services/mapUnderlay';
+import { UnderlayControl } from './components/UnderlayControl';
 import { slaRisks } from './services/slaRisk';
 import { SlaRiskBanner } from './components/SlaRiskBanner';
 import { IntegrationModal } from './components/IntegrationModal';
@@ -149,6 +151,9 @@ export function App() {
   // Собственный полигон сохраняется в браузере и переживает перезагрузку страницы
   const savedAirfield = useMemo(() => loadSavedAirfield(), []);
   const [airfieldMode, setAirfieldMode] = useState<AirfieldMode>('SVO');
+  // Подложка под живой картой: своя у Шереметьево и у своего полигона, хранится в браузере
+  const [underlay, setUnderlayState] = useState<MapUnderlay | null>(() => loadUnderlay('SVO'));
+  useEffect(() => { setUnderlayState(loadUnderlay(airfieldMode)); }, [airfieldMode]);
   const [customElements, setCustomElements] = useState<AirportElement[]>(savedAirfield?.elements || DEFAULT_CUSTOM_ELEMENTS);
   const [customConnections, setCustomConnections] = useState<AirportConnection[]>(savedAirfield?.connections || DEFAULT_CUSTOM_CONNECTIONS);
   // Оформление аэродрома из OSM (перроны, рулёжки, разметка стоянок): с ним полигон рисуется как Шереметьево
@@ -1125,6 +1130,14 @@ export function App() {
           emergencyShelters={emergencyShelters}
           viewTools={<>
             <ClosuresPanel closures={closures} simClockSec={simClockSec} onClear={clearClosure} />
+            <UnderlayControl
+              underlay={underlay}
+              notify={m => showNotification(m, 5000)}
+              onChange={next => {
+                setUnderlayState(next);
+                if (!saveUnderlay(airfieldMode, next)) showNotification('Подложка не поместилась в хранилище браузера: она останется до закрытия вкладки.', 6000);
+              }}
+            />
             <button
               type="button"
               className={`ui-btn ui-btn-icon ${showCoverage ? 'ui-btn-active' : ''}`}
@@ -1146,6 +1159,7 @@ export function App() {
             setMapMenu({ x, y, screen, target, occupied: !!stand || hit.onFacility });
           }}
           airfieldMode={airfieldMode}
+          underlay={underlay}
           theme={theme}
           weatherMode={weatherMode}
           dayPart={dayPart}
