@@ -2,7 +2,7 @@
 rem ==========================================================================
 rem LineOps на своём компьютере - одна команда (Windows). Издатель: charg3d.
 rem
-rem   LineOps.bat                  меню
+rem   LineOps.bat                  меню с переключателями; последний выбор запоминается
 rem   LineOps.bat start            собрать и запустить: http://localhost/lineops/
 rem   LineOps.bat start --lineprx  плюс узел LineProxy - QR и шифрованный туннель для телефонов
 rem   LineOps.bat start --stt      плюс голос копилота без интернета - Whisper на этом компьютере
@@ -59,34 +59,78 @@ shift
 goto :args
 :args_done
 
+if not "%CMD%"=="" goto :pg
+if "%LINEOPS_YES%"=="1" (set "CMD=start" & goto :pg)
+
+rem ---- Меню: действие и переключатели в любом сочетании; выбор запоминается ----
+set "MENU_CONF=%RUN_DIR%\menu.cmd"
+if exist "%MENU_CONF%" call "%MENU_CONF%"
+:menu
+set "BX_LP=[ ]" & if defined LINEPRX set "BX_LP=[x]"
+set "BX_STT=[ ]" & if defined STT set "BX_STT=[x]"
+set "BX_PG=[ ]" & if defined PG set "BX_PG=[x]"
+set "BX_NODE=[ ]" & if defined NODE_ONLY set "BX_NODE=[x]"
+set "AP_LABEL=полный"
+if /i "%LINEOPS_AIRPORTS%"=="cached" set "AP_LABEL=из public\airports, без сети"
+if /i "%LINEOPS_AIRPORTS%"=="none" set "AP_LABEL=без каталога - быстрая сборка"
+echo.
+echo   LineOps - что сделать?
+echo.
+echo     1  Запустить с отмеченным ниже                [Enter]
+echo     2  Остановить всё
+echo     3  Состояние
+echo     4  Журналы
+echo     5  Открыть офлайн-версию без установки
+echo.
+echo   При запуске включить - буква включает или выключает, можно несколько: a c
+echo.
+echo     a  %BX_LP% LineProxy - QR и туннель для телефонов
+echo     c  %BX_STT% Голос копилота без интернета - Whisper
+echo     d  %BX_PG% PostgreSQL вместо SQLite
+echo     e  %BX_NODE% Без Docker, на Node.js
+echo     f  Каталог аэропортов: %AP_LABEL%
+echo.
+set "CH=1"
+set /p "CH=  Выбор: "
+if "%CH%"=="1" (set "CMD=start" & goto :menu_done)
+if "%CH%"=="2" (set "CMD=stop" & goto :menu_done)
+if "%CH%"=="3" (set "CMD=status" & goto :menu_done)
+if "%CH%"=="4" (set "CMD=logs" & goto :menu_done)
+if "%CH%"=="5" goto :offline
+set "CH=%CH: =%"
+if defined CH set "CH=%CH:,=%"
+:menu_key
+if "%CH%"=="" goto :menu
+set "K=%CH:~0,1%"
+set "CH=%CH:~1%"
+if /i "%K%"=="a" (if defined LINEPRX (set "LINEPRX=") else (set "LINEPRX=1")) & goto :menu_key
+if /i "%K%"=="c" (if defined STT (set "STT=") else (set "STT=1")) & goto :menu_key
+if /i "%K%"=="d" (if defined PG (set "PG=") else (set "PG=1")) & goto :menu_key
+if /i "%K%"=="e" (if defined NODE_ONLY (set "NODE_ONLY=") else (set "NODE_ONLY=1")) & goto :menu_key
+if /i "%K%"=="f" goto :menu_airports
+echo [LineOps] Нет такого пункта: %K%
+goto :menu_key
+:menu_airports
+if /i "%LINEOPS_AIRPORTS%"=="all" (set "LINEOPS_AIRPORTS=cached") else if /i "%LINEOPS_AIRPORTS%"=="cached" (set "LINEOPS_AIRPORTS=none") else (set "LINEOPS_AIRPORTS=all")
+goto :menu_key
+:menu_done
+if not exist %RUN_DIR% mkdir %RUN_DIR%
+> "%MENU_CONF%" (
+  echo set "LINEPRX=%LINEPRX%"
+  echo set "STT=%STT%"
+  echo set "PG=%PG%"
+  echo set "NODE_ONLY=%NODE_ONLY%"
+  echo set "LINEOPS_AIRPORTS=%LINEOPS_AIRPORTS%"
+)
+
+rem PostgreSQL: профиль compose и адрес базы - и из параметра --pg, и из меню
+:pg
 if defined PG (
   set "PROFILE=--profile db"
   if "%DATABASE_URL%"=="" set "DATABASE_URL=postgres://lineops:lineops_secret@db:5432/lineops"
 ) else (
   set "PROFILE="
 )
-
-if not "%CMD%"=="" goto :run
-if "%LINEOPS_YES%"=="1" (set "CMD=start" & goto :run)
-echo.
-echo   LineOps - что сделать?
-echo.
-echo     1  Запустить                                   [Enter]
-echo     2  Запустить с голосом без интернета - Whisper
-echo     3  Запустить с LineProxy - туннель для телефонов
-echo     4  Остановить
-echo     5  Состояние
-echo     6  Открыть офлайн-версию без установки
-echo.
-set "CH=1"
-set /p "CH=  Выбор: "
-if "%CH%"=="1" set "CMD=start"
-if "%CH%"=="2" (set "CMD=start" & set "STT=1")
-if "%CH%"=="3" (set "CMD=start" & set "LINEPRX=1")
-if "%CH%"=="4" set "CMD=stop"
-if "%CH%"=="5" set "CMD=status"
-if "%CH%"=="6" goto :offline
-if "%CMD%"=="" (echo [LineOps] Нет такого пункта. & goto :end)
 
 :run
 if /i "%CMD%"=="stop" goto :stop
@@ -158,7 +202,15 @@ goto :end
 
 rem ---- Остановить, состояние, журналы --------------------------------------
 :stop
-call rem ---- LineProxy: шифрованный туннель для телефонов --------------------------
+call :stt_stop
+taskkill /fi "WINDOWTITLE eq LineOps proxy*" /t /f >nul 2>&1
+call :compose_detect && %COMPOSE% --profile db down >nul 2>&1
+taskkill /fi "WINDOWTITLE eq LineOps server*" /t /f >nul 2>&1
+taskkill /fi "WINDOWTITLE eq LineOps web*" /t /f >nul 2>&1
+echo [LineOps] Остановлено.
+goto :end
+
+rem ---- LineProxy: шифрованный туннель для телефонов --------------------------
 :lineproxy_start
 where node >nul 2>&1 || (echo [LineOps] Для LineProxy нужен Node.js 20+. & exit /b 0)
 if not exist "dist-proxy\lineproxy.mjs" call npm run --silent build:proxy
@@ -185,14 +237,6 @@ call :wait "http://127.0.0.1:%LINEPROXY_PORT%/lp/health" 15 || (echo [LineOps] L
 echo [LineOps] LineProxy туннель: порт %LINEPROXY_PORT%, адрес для телефонов %LP_HOST%, сервер %LP_UP%
 node dist-proxy\lineproxy.mjs link --config "%LP_CFG%"
 exit /b 0
-
-:stt_stop
-taskkill /fi "WINDOWTITLE eq LineOps proxy*" /t /f >nul 2>&1
-call :compose_detect && %COMPOSE% --profile db down >nul 2>&1
-taskkill /fi "WINDOWTITLE eq LineOps server*" /t /f >nul 2>&1
-taskkill /fi "WINDOWTITLE eq LineOps web*" /t /f >nul 2>&1
-echo [LineOps] Остановлено.
-goto :end
 
 :status
 call :compose_detect && %COMPOSE% --profile db ps
