@@ -318,7 +318,10 @@ describe('сценарии показа и деталь в форме вызов
     const st = e.getState();
     expect(st.tasks.filter(t => t.part)).toHaveLength(4);
     expect(st.couriers.every(c => c.status === 'DELIVERING')).toBe(true);
-    expect(st.tasks.some(t => t.partPlan?.mode === 'VIA_STORE')).toBe(true);
+    // Шаттлов два, заявок четыре: остальные идут через склад сами или ждут освободившийся шаттл
+    const rest = st.tasks.filter(t => t.partPlan?.mode !== 'COURIER');
+    expect(rest).toHaveLength(2);
+    for (const t of rest) expect(['VIA_STORE', 'QUEUED']).toContain(t.partPlan?.mode);
   });
 
   it('«AOG без ответа»: через 60 с эскалация и другой исполнитель', () => {
@@ -336,10 +339,14 @@ describe('сценарии показа и деталь в форме вызов
     const { e } = engineAt();
     const withPart = e.previewDispatch({ ...callFor('D-1', G.D[3], 'ATA72'), part: { name: 'сменный блок (LRU)' } });
     expect(withPart.partPlan).toBeDefined();
-    const noPart = e.previewDispatch({ ...callFor('D-2', G.D[3], 'ATA34'), part: null });
+    const noPart = e.previewDispatch({ ...callFor('D-2', G.D[3], 'ATA34'), part: null, tool: null });
     expect(noPart.partPlan).toBeUndefined();
-    // Явное «деталь не нужна» сохраняется при отправке: работы не ждут шаттла
-    e.dispatch({ type: 'CREATE_CALL', task: { ...callFor('D-3', G.D[3], 'ATA34'), part: null } });
+    // Деталь выключена, а комплект оснастки неисправности нужен: план везёт один комплект
+    const toolOnly = e.previewDispatch({ ...callFor('D-3', G.D[3], 'ATA34'), part: null });
+    expect(toolOnly.partPlan?.toolName).toBeTruthy();
+    expect(toolOnly.partPlan?.partName).toBe(toolOnly.partPlan?.toolName);
+    // Явное «деталь не нужна» и «комплект не нужен» сохраняются при отправке: работы не ждут шаттла
+    e.dispatch({ type: 'CREATE_CALL', task: { ...callFor('D-4', G.D[3], 'ATA34'), part: null, tool: null } });
     expect(e.getState().tasks[0].partPlan).toBeUndefined();
     // Предпросмотр не меняет состояние: шаттлы на складах
     expect(e.getState().couriers.every(c => c.status === 'IDLE')).toBe(true);

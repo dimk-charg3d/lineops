@@ -33,6 +33,7 @@
 
 import type { OtoTask, PartPlan, Stand, TaskCrewMember, TaskPart, Worker } from '../types/index';
 import { DEFECT_TYPES } from '../constants/index';
+import { TOOL_KITS } from '../constants/faultCatalog';
 import { calculateDriveVia, calculateWorkerViaPointEta, vertexCoord } from './dijkstra';
 import { hungarianMinCost } from './hungarian';
 import { getRegulation } from './regulation';
@@ -72,6 +73,37 @@ export const PART_BY_DEFECT: Record<string, string> = {
   ATA32: 'колесо в сборе с тормозом',
   ATA34: 'блок инерциальной навигации (ADIRU)'
 };
+
+/** Комплект оснастки по группе отказа — для вызовов без позиции каталога (сценарии, поток) */
+export const TOOL_BY_DEFECT: Record<string, string> = {
+  ATA32: TOOL_KITS.WHEEL,
+  ATA34: TOOL_KITS.PDL
+};
+
+/** Комплект для заявки по её неисправности; undefined — не нужен */
+export function toolForTask(task: Pick<OtoTask, 'defectLabel' | 'categoryLabel'>): TaskPart | undefined {
+  const defect = DEFECT_TYPES.find(d =>
+    (task.defectLabel && task.defectLabel.includes(d.name)) || (task.categoryLabel && task.categoryLabel.includes(d.name)));
+  const name = defect ? TOOL_BY_DEFECT[defect.id] : undefined;
+  return name ? { name } : undefined;
+}
+
+/** Что заявке нужно со склада: деталь и (или) комплект — названия позиций */
+export const itemsOf = (task: Pick<OtoTask, 'part' | 'tool'>): string[] =>
+  [task.part?.name, task.tool?.name].filter((n): n is string => !!n);
+
+/** Позиция-ключ плана: деталь, а если нужна только оснастка — комплект */
+export const planKeyOf = (task: Pick<OtoTask, 'part' | 'tool'>): string => task.part?.name || task.tool?.name || 'деталь';
+
+/** Груз для текста в кавычках «…»: «блок ADIRU» и комплект «загрузчик ПО» — внутренние кавычки уже расставлены */
+export function itemsLabel(task: Pick<OtoTask, 'part' | 'tool'>): string {
+  const p = task.part?.name, t = task.tool?.name;
+  return p && t ? `${p}» и комплект «${t}` : p || t || 'деталь';
+}
+
+/** Ключ резерва комплекта: у заявки резерв детали и резерв комплекта — отдельно */
+export const toolReserveKey = (taskId: string): string => `${taskId}#tool`;
+export const reserveTaskId = (key: string): string => key.replace(/#tool$/, '');
 
 /** Деталь для заявки по её неисправности; undefined — деталь не нужна */
 export function partForTask(task: Pick<OtoTask, 'defectLabel' | 'categoryLabel'>): TaskPart | undefined {
@@ -161,7 +193,8 @@ export function partShortName(name: string): string {
 export interface PartsStock {
   overrides: Record<string, Record<string, number>>;
   issued: Record<string, Record<string, number>>;
-  reserved: Record<string, { storeId: string; partName: string }>;
+  /** Резерв заявок: ключ — номер заявки (деталь) или номер#tool (комплект); tool — вернётся на склад после работ */
+  reserved: Record<string, { storeId: string; partName: string; tool?: boolean }>;
   /** Пополнение в пути: склад заказал, когда остаток упал ниже нормы; приходит через срок поставки */
   incoming?: PartsDelivery[];
 }
@@ -297,7 +330,8 @@ export function planPartLogistics(
 ): LogisticsChoice[] {
   if (inputs.length === 0) return [];
   const free = couriers.filter(c => c.status === 'IDLE' || c.status === 'RETURNING');
-  const stockedStores = (task: OtoTask) => (available ? stores.filter(s => available(s.id, task.part?.name || '') > 0) : stores);
+  // Склад подходит, только если на нём есть всё нужное заявке: деталь и комплект
+  const stockedStores = (task: OtoTask) => (available ? stores.filter(s => itemsOf(task).every(n => available(s.id, n) > 0)) : stores);
 
   const via: (ViaOption | null)[] = [];
   const crewEta: number[] = [];
@@ -353,7 +387,10 @@ export function planPartLogistics(
   const assignment = strategy === 'global' ? hungarianMinCost(cost).assignment : greedyAssign(cost, n);
 
   return inputs.map(({ task, stand }, i) => {
-    const partName = task.part?.name || 'деталь';
+    // В плане — позиция-ключ и комплект; в тексте — всё, что везут
+    const key = planKeyOf(task);
+    const tool = task.tool?.name ? { toolName: task.tool.name } : {};
+    const partName = itemsLabel(task);
     const col = assignment[i];
     const courierOpt = col >= 0 && col < free.length && cost[i][col] < INF ? byCourier[i][col] : null;
     const viaOpt = via[i];
@@ -367,7 +404,7 @@ export function planPartLogistics(
         taskId: task.id,
         courierRoute: { waypoints: courierOpt.waypoints, driveMinutes: courierOpt.driveMinutes },
         plan: {
-          mode: 'COURIER', partName, storeId: courierOpt.store.id, storeLabel: courierOpt.store.label,
+          mode: 'COURIER', partName: key, ...tool, storeId: courierOpt.store.id, storeLabel: courierOpt.store.label,
           courierId: courierOpt.courier.id, courierLabel: courierOpt.courier.label,
           partEtaMin: courierOpt.partEta, crewEtaMin: crew, readyEtaMin: ready, alternativeEtaMin: alt,
           delivered: false, plannedAtSimSec: nowSimSec,
@@ -380,10 +417,22 @@ export function planPartLogistics(
     // Детали нет ни на одном складе: бригада идёт к борту, работы ждут поставку
     if (available && stockedStores(task).length === 0) {
       const ready = round1(Math.max(crew, orderMin));
+      // Деталь где-то есть, а свободного комплекта при ней нет: ждём, пока комплект вернут с другой работы
+      const partSomewhere = !task.part || stores.some(s => available(s.id, task.part!.name) > 0);
+      if (task.tool && partSomewhere) {
+        return {
+          taskId: task.id,
+          plan: {
+            mode: 'ORDER', partName: key, ...tool, partEtaMin: orderMin, crewEtaMin: crew, readyEtaMin: ready, alternativeEtaMin: null,
+            delivered: false, plannedAtSimSec: nowSimSec,
+            explanation: `Все комплекты «${task.tool.name}» выданы на другие работы${task.part ? ` или нет на складе вместе с «${task.part.name}»` : ''}: ждём возврата. Бригада идёт к борту и проводит диагностику.`
+          }
+        };
+      }
       return {
         taskId: task.id,
         plan: {
-          mode: 'ORDER', partName, partEtaMin: orderMin, crewEtaMin: crew, readyEtaMin: ready, alternativeEtaMin: null,
+          mode: 'ORDER', partName: key, ...tool, partEtaMin: orderMin, crewEtaMin: crew, readyEtaMin: ready, alternativeEtaMin: null,
           delivered: false, plannedAtSimSec: nowSimSec,
           explanation: `«${partName}» нет на складах ЗИП: нужна поставка, ориентир ${orderMin} мин. Бригада идёт к борту и проводит диагностику; работы начнутся с приходом детали.`
         }
@@ -403,7 +452,7 @@ export function planPartLogistics(
       return {
         taskId: task.id,
         plan: {
-          mode: 'QUEUED', partName, storeId: store.id, storeLabel: store.label,
+          mode: 'QUEUED', partName: key, ...tool, storeId: store.id, storeLabel: store.label,
           partEtaMin: eta, crewEtaMin: crew, readyEtaMin: round1(Math.max(crew, eta)), alternativeEtaMin: round1(viaOpt.readiness),
           delivered: false, plannedAtSimSec: nowSimSec,
           explanation: `Шаттлы заняты. Через склад ${store.label} инженер был бы у борта через ${round1(viaOpt.carrierEta)} мин при нормативе ${slaMin}, поэтому бригада идёт напрямую (${crew} мин), а «${partName}» привезёт первый освободившийся шаттл, ориентир ${eta} мин.`
@@ -420,7 +469,7 @@ export function planPartLogistics(
         taskId: task.id,
         carrierMember: viaOpt.member,
         plan: {
-          mode: 'VIA_STORE', partName, storeId: viaOpt.store.id, storeLabel: viaOpt.store.label,
+          mode: 'VIA_STORE', partName: key, ...tool, storeId: viaOpt.store.id, storeLabel: viaOpt.store.label,
           carrierWorkerId: viaOpt.worker.id, carrierName: viaOpt.worker.name,
           partEtaMin: viaOpt.member.etaMinutes, crewEtaMin: crew, readyEtaMin: ready, alternativeEtaMin: alt,
           delivered: false, plannedAtSimSec: nowSimSec,
@@ -435,7 +484,7 @@ export function planPartLogistics(
     return {
       taskId: task.id,
       plan: {
-        mode: 'NONE', partName, partEtaMin: 0, crewEtaMin: crew, readyEtaMin: crew, alternativeEtaMin: null,
+        mode: 'NONE', partName: key, ...tool, partEtaMin: 0, crewEtaMin: crew, readyEtaMin: crew, alternativeEtaMin: null,
         delivered: true, plannedAtSimSec: nowSimSec,
         explanation: `«${partName}»: маршрута к складу ЗИП нет — работы начнутся без ожидания детали, нужна ручная доставка.`
       }

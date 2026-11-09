@@ -113,6 +113,8 @@ export interface FaultType {
   requiredVehicle?: VehicleKind;
   workSec: number;
   part?: TaskPart | null;
+  /** Комплект оснастки со склада ЗИП (возвращается после работ) */
+  tool?: TaskPart | null;
   /** Типовые выполненные работы — для записи в журнал ТО */
   action: string;
   /** Бытовые слова и синонимы, по которым диспетчер ищет дефект («течь», «дымит», «лампочка») */
@@ -1587,7 +1589,54 @@ const RAW_CATALOG: RawFault[] = [
   }
 ];
 
-export const FAULT_CATALOG: FaultType[] = RAW_CATALOG.map(f => ({ ...f, defectId: dispatchGroupOf(f.ata, f.category) }));
+/**
+ * Комплекты оснастки, которые хранятся на складах ЗИП и выдаются под работу: ручной инструмент
+ * и переносные тестеры. Крупное оборудование (вышка, КПА, бороскоп, домкраты) — спецтехника
+ * на автопарках (requiredVehicle). Комплект после работ возвращается на склад.
+ */
+export const TOOL_KITS = {
+  WHEEL: 'комплект замены колеса (динамометрический ключ, съёмник)',
+  PDL: 'загрузчик ПО бортового оборудования (PDL)',
+  PITOT: 'тестер системы ПВД (ADTS)',
+  HYD_SEALS: 'комплект для замены уплотнений гидросистемы',
+  IGNITION: 'тестер системы зажигания',
+  FIRE_LOOP: 'тестер пожарной сигнализации',
+  FUEL_GAUGE: 'тестер топливомера',
+  ELECTRIC: 'электроизмерительный комплект (мегаомметр, мультиметр)',
+  RIGGING: 'комплект регулировки рулей (угломер, шаблоны)'
+} as const;
+
+/** Какой неисправности какой комплект нужен: остальным — только деталь или ничего */
+export const TOOL_BY_FAULT: Record<string, string> = {
+  fault_brake_wear: TOOL_KITS.WHEEL,
+  fault_tire_cut: TOOL_KITS.WHEEL,
+  fault_wheel_overheat: TOOL_KITS.WHEEL,
+  fault_brake_disc_crack: TOOL_KITS.WHEEL,
+  fault_tire_flat_spot: TOOL_KITS.WHEEL,
+  fault_adiru_drift: TOOL_KITS.PDL,
+  fault_fadec_channel: TOOL_KITS.PDL,
+  fault_fdr: TOOL_KITS.PDL,
+  fault_pitot_heater: TOOL_KITS.PITOT,
+  fault_hydraulic_leak_gear: TOOL_KITS.HYD_SEALS,
+  fault_brake_hose_leak: TOOL_KITS.HYD_SEALS,
+  fault_ignition: TOOL_KITS.IGNITION,
+  fault_ignition_channel: TOOL_KITS.IGNITION,
+  fault_fire_loop: TOOL_KITS.FIRE_LOOP,
+  fault_fuel_quantity: TOOL_KITS.FUEL_GAUGE,
+  fault_tru: TOOL_KITS.ELECTRIC,
+  fault_ext_power: TOOL_KITS.ELECTRIC,
+  fault_battery_charger: TOOL_KITS.ELECTRIC,
+  fault_aileron_play: TOOL_KITS.RIGGING,
+  fault_stab_trim: TOOL_KITS.RIGGING
+};
+
+/** Названия комплектов: на складе это позиции, которые возвращаются, а не расходуются */
+export const TOOL_NAMES: ReadonlySet<string> = new Set(Object.values(TOOL_KITS));
+
+export const FAULT_CATALOG: FaultType[] = RAW_CATALOG.map(f => ({
+  ...f, defectId: dispatchGroupOf(f.ata, f.category),
+  ...(TOOL_BY_FAULT[f.id] ? { tool: { name: TOOL_BY_FAULT[f.id] } } : {})
+}));
 
 /** Система ВС (группа интерфейса) по главе ATA */
 export function systemOfAta(ata: string): FaultSystem | undefined {

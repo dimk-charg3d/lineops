@@ -313,11 +313,11 @@ export function renderTask(m: PanelModel, task: OtoTask) {
             </div>
           )}
 
-          {/* Деталь со склада ЗИП: как попадёт к борту и почему так */}
-          {task.part && (
+          {/* Деталь и (или) комплект оснастки со склада ЗИП: как попадут к борту и почему так */}
+          {(task.part || task.tool) && (
             <div className="text-[12px] leading-relaxed rounded-lg px-2.5 py-2" style={{ background: 'var(--surface-2)', color: 'var(--text-2)' }}>
               <div className="flex items-center justify-between mb-1">
-                <span className="ui-label">Деталь · {task.part.name}</span>
+                <span className="ui-label">{task.part ? `Деталь · ${task.part.name}` : `Комплект · ${task.tool!.name}`}</span>
                 {task.partPlan && (
                   <span className={`ui-tag ${task.partPlan.delivered && task.partPlan.mode !== 'NONE' ? 'ui-tag-ok' : 'ui-tag-warn'}`}>
                     {task.partPlan.delivered && task.partPlan.mode !== 'NONE' ? 'у борта'
@@ -331,8 +331,11 @@ export function renderTask(m: PanelModel, task: OtoTask) {
               {task.partPlan
                 ? task.partPlan.explanation
                 : 'План доставки составится, когда будет назначена бригада.'}
+              {task.part && task.tool && (
+                <div className="mt-1" style={{ color: 'var(--text-3)' }}>С деталью — комплект «{task.tool.name}»: вернётся на склад после работ.</div>
+              )}
               {(m.couriers?.length ?? 0) > 0 && (
-                <div className="mt-1 num" style={{ color: 'var(--text-3)' }}>Свободно на складах: {stockLine(m.partsStock, task.part.name)}</div>
+                <div className="mt-1 num" style={{ color: 'var(--text-3)' }}>Свободно на складах: {stockLine(m.partsStock, (task.part ?? task.tool)!.name)}{task.part && task.tool ? ` · комплектов: ${stockLine(m.partsStock, task.tool.name)}` : ''}</div>
               )}
             </div>
           )}

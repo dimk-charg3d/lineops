@@ -128,6 +128,7 @@ export function buildCallTask(opts: {
     priority,
     status: 'QUEUED',
     part: needPart ? { name: opts.partName ?? defaultPart ?? 'сменный блок (LRU)' } : null,
+    tool: fault?.tool ? { name: fault.tool.name } : null,
     requiredCrew,
     crew: [],
     arrivedCount: 0,

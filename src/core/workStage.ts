@@ -6,9 +6,9 @@
 import type { OtoTask } from '../types/index';
 
 /** Деталь у борта или не нужна: та же логика, что у логистики ЗИП (engine/partsDesk) */
-export function partAtStand(t: Pick<OtoTask, 'part' | 'partPlan' | 'crew'>): boolean {
+export function partAtStand(t: Pick<OtoTask, 'part' | 'tool' | 'partPlan' | 'crew'>): boolean {
   const p = t.partPlan;
-  if (t.part && !p) return false;
+  if ((t.part || t.tool) && !p) return false;
   if (!p || p.mode === 'NONE') return true;
   if (p.mode === 'VIA_STORE') return t.crew.some(m => m.workerId === p.carrierWorkerId);
   return p.delivered;

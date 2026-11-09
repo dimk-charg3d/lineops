@@ -539,7 +539,10 @@ export interface TaskPart {
 export interface PartPlan {
   /** VIA_STORE — несёт инженер; COURIER — везёт шаттл; QUEUED — ждём свободный шаттл; ORDER — нет на складах, ждём поставку; NONE — маршрута нет */
   mode: 'VIA_STORE' | 'COURIER' | 'QUEUED' | 'ORDER' | 'NONE';
+  /** Позиция склада: деталь, а если вызову нужен только комплект — комплект */
   partName: string;
+  /** Комплект оснастки, который едет вместе с деталью (или один) */
+  toolName?: string;
   storeId?: string;
   storeLabel?: string;
   /** Кто из бригады несёт деталь (VIA_STORE) */
@@ -666,6 +669,8 @@ export interface OtoTask {
   id: string;
   /** Деталь со склада ЗИП, без которой работы не начать; null — диспетчер указал, что не нужна */
   part?: TaskPart | null;
+  /** Комплект оснастки со склада ЗИП: после работ возвращается на склад, не списывается */
+  tool?: TaskPart | null;
   /** Как деталь попадает к борту (составляется при назначении бригады) */
   partPlan?: PartPlan;
   /** ID стоянки ВС */
