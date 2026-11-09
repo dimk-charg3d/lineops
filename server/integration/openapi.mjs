@@ -91,10 +91,10 @@ export const integrationSchemas = {
   ApiCall: {
     ...obj({
       id: str, externalRef: str, requestId: str,
-      state: { type: 'string', enum: callStates, description: 'NEW — ищем бригаду; AWAITING_ACCEPT — ждём ответа инженера; EN_ROUTE — едут; ON_SITE — у борта; INSPECTING — осмотр у борта; MCC_DECISION — ждём решения MCC (предложено отложить по MEL); WAITING_PART — у борта, ждут деталь; IN_WORK — работы' },
+      state: { type: 'string', enum: callStates, description: 'NEW — ищем бригаду; AWAITING_ACCEPT — ждём ответа инженера; EN_ROUTE — едут; ON_SITE — у борта; INSPECTING — осмотр у борта; MCC_DECISION — ждём решения MCC (предложено отложить по MEL); WAITING_PART — ждут деталь: бригада у борта или отпущена до её прихода; IN_WORK — работы' },
       priority, stand: { type: 'string', example: '125' }, standId: str,
       aircraft: obj({ type: str, tail: str, flight: str }), fault: obj({ id: str, name: str, ata: str, category: str }),
-      sla: obj({ limitMin: num, deadlineAt: iso, state: { ...oneOf('ON_TRACK', 'AT_RISK', 'MET', 'BREACHED', 'NOT_APPLICABLE', 'PAUSED'), description: 'PAUSED — вызов на паузе ЧС: норматив стоит до отбоя' }, leftMin: num, expectedLateMin: num, arrivedAfterMin: num, pausedMin: { type: 'number', description: 'Сколько минут вызов простоял на паузе ЧС: в норматив не входит' } }),
+      sla: obj({ limitMin: num, deadlineAt: iso, state: { ...oneOf('ON_TRACK', 'AT_RISK', 'MET', 'BREACHED', 'NOT_APPLICABLE', 'PAUSED'), description: 'PAUSED — вызов на паузе ЧС (норматив стоит до отбоя) или ждёт деталь без бригады (новый норматив пойдёт к приходу детали)' }, leftMin: num, expectedLateMin: num, arrivedAfterMin: num, pausedMin: { type: 'number', description: 'Сколько минут вызов простоял на паузе ЧС: в норматив не входит' } }),
       crew: arr(obj({ workerId: str, employeeNumber: str, name: str, category: str, response: { ...oneOf('PENDING', 'ACCEPTED'), description: 'Ответ инженера на вызов' }, etaMin: num, etaAt: iso, distanceM: num, transport: str })),
       requiredCrew: crewNeed,
       part: obj({ name: str, delivery, store: str, shuttle: str, carriedBy: str, etaMin: num, delivered: bool, explanation: str }),

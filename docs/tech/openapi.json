@@ -12396,7 +12396,7 @@
               "COMPLETED",
               "CANCELLED"
             ],
-            "description": "NEW — ищем бригаду; AWAITING_ACCEPT — ждём ответа инженера; EN_ROUTE — едут; ON_SITE — у борта; INSPECTING — осмотр у борта; MCC_DECISION — ждём решения MCC (предложено отложить по MEL); WAITING_PART — у борта, ждут деталь; IN_WORK — работы"
+            "description": "NEW — ищем бригаду; AWAITING_ACCEPT — ждём ответа инженера; EN_ROUTE — едут; ON_SITE — у борта; INSPECTING — осмотр у борта; MCC_DECISION — ждём решения MCC (предложено отложить по MEL); WAITING_PART — ждут деталь: бригада у борта или отпущена до её прихода; IN_WORK — работы"
           },
           "priority": {
             "type": "string",
@@ -12464,7 +12464,7 @@
                   "NOT_APPLICABLE",
                   "PAUSED"
                 ],
-                "description": "PAUSED — вызов на паузе ЧС: норматив стоит до отбоя"
+                "description": "PAUSED — вызов на паузе ЧС (норматив стоит до отбоя) или ждёт деталь без бригады (новый норматив пойдёт к приходу детали)"
               },
               "leftMin": {
                 "type": "number"

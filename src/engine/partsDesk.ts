@@ -23,10 +23,10 @@ import type { EngineEvent } from './types';
 const RANK: Record<TaskPriority, number> = { AOG: 0, URGENT: 1, ROUTINE: 2 };
 const standName = (t: Pick<OtoTask, 'standLabel'>) => t.standLabel.replace(/^Стоянка\s*/i, '');
 /**
- * Деталь к этому вызову ещё везут: бригада в пути или уже у борта на осмотре (решение MCC) —
+ * Деталь к этому вызову ещё везут: бригада в пути, у борта на осмотре (решение MCC) или отпущена до прихода детали —
  * работы до конца без детали не пойдут, поэтому шаттл и поставка ей по-прежнему нужны.
  */
-const waitsForPart = (t: OtoTask) => (t.status === 'DISPATCHED' || (t.status === 'WORKING' && !t.closure)) && !!t.partPlan && !t.partPlan.delivered;
+const waitsForPart = (t: OtoTask) => (t.status === 'DISPATCHED' || (t.status === 'WORKING' && !t.closure) || !!t.partHold) && !!t.partPlan && !t.partPlan.delivered;
 
 /** Что логистике видно из смены и что ей можно менять */
 export interface PartsHost {

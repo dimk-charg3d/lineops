@@ -100,6 +100,7 @@ function callState(t, notifications) {
     if (m && t.partPlan && !t.partPlan.delivered && t.partPlan.mode !== 'VIA_STORE' && t.partPlan.mode !== 'NONE') return 'WAITING_PART';
     return 'IN_WORK';
   }
+  if (t.partHold) return 'WAITING_PART';
   if (t.status === 'QUEUED' || t.crew.length === 0) return 'NEW';
   if (t.arrivedCount >= t.crew.length) {
     const p = t.partPlan;
@@ -120,6 +121,8 @@ function slaView(t, sim, clock, risk) {
     return { limitMin: limit, deadlineAt, state: took <= limit ? 'MET' : 'BREACHED', arrivedAfterMin: round1(took) };
   }
   // Пауза ЧС: норматив стоит, срок сдвинется на время паузы после отбоя
+  // Ждёт деталь без бригады: бригада у борта уже была, новый норматив пойдёт к приходу детали
+  if (t.partHold) return { limitMin: limit, deadlineAt: null, state: 'PAUSED' };
   if (t.emergencyHold) return { limitMin: limit, deadlineAt: null, state: 'PAUSED', ...(t.emergencyPauseSec ? { pausedMin: round1(t.emergencyPauseSec / 60) } : {}) };
   const leftMin = created == null ? null : round1(limit - (sim - created) / 60);
   const state = leftMin != null && leftMin < 0 ? 'BREACHED' : risk ? 'AT_RISK' : 'ON_TRACK';

@@ -135,10 +135,41 @@ describe('осмотр и решение MCC в ядре смены', () => {
     expect(t.mcc).toMatchObject({ phase: 'DECIDED', decision: 'RECTIFY', decidedBy: 'timeout' });
     expect(t.closure).toBeUndefined();
     expect(engine.getState().deferredDefects).toHaveLength(0);
-    // Устранение — с деталью: заказ приходит по сроку поставки
-    expect(t.status).toBe('WORKING');
+    // Устранение — с деталью: заказ приходит по сроку поставки, а бригада до тех пор свободна
+    expect(t.status).toBe('QUEUED');
+    expect(t.partHold).toBe(true);
     expect(runUntil(run, () => task(engine, 'M3').status === 'COMPLETED', 3000)).toBe(true);
     expect(task(engine, 'M3').closure).toBeUndefined();
+  });
+
+  it('деталь нескоро: после осмотра бригада отпущена, вызов ждёт деталь вне подбора и назначается снова к её приходу', () => {
+    const { engine, run } = makeEngine();
+    noStock(engine);
+    engine.dispatch({ type: 'CREATE_CALL', task: callFor('H1', WITH_PART) });
+    expect(runUntil(run, () => task(engine, 'H1').mcc?.phase === 'DECIDED')).toBe(true);
+    const first = task(engine, 'H1');
+    const crew = first.crew.map(m => m.workerId);
+    run(1);
+    let t = task(engine, 'H1');
+    expect(t).toMatchObject({ status: 'QUEUED', partHold: true, crew: [] });
+    expect(t.waitingReason).toMatch(/Бригада отпущена/);
+    const st = engine.getState();
+    for (const id of crew) expect(st.workers.find(w => w.id === id)!.currentTaskId).toBeUndefined();
+    expect(st.notifications.filter(n => n.taskId === 'H1' && (n.status === 'SENT' || n.status === 'ACCEPTED'))).toHaveLength(0);
+    // Пока ждёт деталь — вне подбора, норматив не идёт
+    const queued = t.elapsedQueueSec;
+    run(60);
+    t = task(engine, 'H1');
+    expect(t).toMatchObject({ status: 'QUEUED', partHold: true, crew: [], elapsedQueueSec: queued });
+    expect(t.escalation).toBeUndefined();
+    // К приходу детали вызов снова в подборе; осмотр не повторяют, решение MCC остаётся
+    expect(runUntil(run, () => task(engine, 'H1').status === 'DISPATCHED', 3000)).toBe(true);
+    t = task(engine, 'H1');
+    expect(t.partHold).toBeUndefined();
+    expect(t.reportedAtSimSec).toBe(first.createdAtSimSec);
+    expect(t.mcc).toMatchObject({ phase: 'DECIDED', decision: 'RECTIFY' });
+    expect(runUntil(run, () => task(engine, 'H1').status === 'COMPLETED', 3000)).toBe(true);
+    expect(task(engine, 'H1').closure).toBeUndefined();
   });
 
   it('без MEL отложить нельзя: деталь нескоро, но устраняют, решение «отложить» не принимается', () => {
@@ -150,7 +181,8 @@ describe('осмотр и решение MCC в ядре смены', () => {
     engine.dispatch({ type: 'MCC_DECISION', taskId: 'M4', decision: 'DEFER', by: 'chief' });
     run(1);
     expect(task(engine, 'M4').closure).toBeUndefined();
-    expect(task(engine, 'M4').status).toBe('WORKING');
+    // Устраняют, но деталь нескоро: бригаду отпустили до её прихода
+    expect(task(engine, 'M4')).toMatchObject({ status: 'QUEUED', partHold: true });
   });
 
   it('устраняют, а деталь задерживается: начальник может отложить и после решения «устранить»', () => {
