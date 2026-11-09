@@ -15,6 +15,7 @@ import type { Courier } from '../services/partsLogistics';
 import { STATUS_COLORS, STATUS_LEGEND } from '../constants/mapPalette';
 import type { AirfieldDecor } from '../services/airportBuilder';
 import { getRegulation } from '../services/regulation';
+import type { MapUnderlay } from '../services/mapUnderlay';
 
 /** Ширина рабочей панели и телефона вместе с отступами — карта вписывается между ними */
 const RIGHT_PANEL_INSET = 404;
@@ -44,6 +45,8 @@ interface CanvasMapProps {
   overlay?: React.ReactNode;
   /** Кнопки слева сверху над картой: ограничения, готовность */
   viewTools?: React.ReactNode;
+  /** Подложка под картой (картинка, тумблер, подгонка) */
+  underlay?: MapUnderlay | null;
   airfieldMode?: AirfieldMode;
   theme: ThemeMode;
   weatherMode?: WeatherMode;

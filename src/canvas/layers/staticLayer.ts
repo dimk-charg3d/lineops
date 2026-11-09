@@ -19,7 +19,11 @@ export interface StaticPaths {
 export function drawStaticLayer(
   ctx: CanvasRenderingContext2D,
   pan: { x: number; y: number },
-  o: { dpr: number; width: number; height: number; T: MapTheme; scene: MapScene; zs: number; ks: (base: number, screen: number) => number; paths: StaticPaths; isCustomMode: boolean }
+  o: {
+    dpr: number; width: number; height: number; T: MapTheme; scene: MapScene; zs: number; ks: (base: number, screen: number) => number; paths: StaticPaths; isCustomMode: boolean;
+    /** Подложка: готовая картинка и где её рисовать (центр, размер, поворот в логических координатах) */
+    underlay?: { img: CanvasImageSource; cx: number; cy: number; w: number; h: number; rad: number; opacity: number } | null;
+  }
 ): Rect[] {
   const { dpr, width, height, T, scene, zs, ks, isCustomMode } = o;
   const roadPaths = o.paths.roads;
@@ -30,6 +34,17 @@ export function drawStaticLayer(
   ctx.fillRect(0, 0, width + 2 * STATIC_PAD, height + 2 * STATIC_PAD);
   ctx.translate(pan.x + STATIC_PAD, pan.y + STATIC_PAD);
   ctx.scale(zs, zs);
+  // --- Подложка: самый нижний слой, под сеткой, дорогами и стоянками ---
+  const u = o.underlay;
+  if (u) {
+    ctx.save();
+    ctx.globalAlpha = u.opacity;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.translate(u.cx, u.cy);
+    if (u.rad) ctx.rotate(u.rad);
+    ctx.drawImage(u.img, -u.w / 2, -u.h / 2, u.w, u.h);
+    ctx.restore();
+  }
   // --- Сетка поля: 200 × 140 м, едва заметная ---
   ctx.save();
   ctx.strokeStyle = T.grid;

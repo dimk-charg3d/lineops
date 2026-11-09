@@ -29,6 +29,7 @@ import { STATUS_COLORS } from '../constants/mapPalette';
 import { canMoveWorker, workerStatusOf } from '../utils/workerStatus';
 import type { StandCoverageResult } from '../services/coverage';
 import type { AirfieldDecor } from '../services/airportBuilder';
+import { underlayPlacement, type MapUnderlay } from '../services/mapUnderlay';
 import { buildCustomScene, buildSvoScene, FIELD_H, FIELD_W, MapScene, markerDensity, Rect, rectOf, SceneStand, SVO_UNITS_PER_M } from '../services/mapScene';
 import { MAP_THEME } from '../canvas/theme';
 import { parkingPool } from '../canvas/primitives';
@@ -65,6 +66,8 @@ interface UseCanvasEngineProps {
   customElements?: AirportElement[];
   customConnections?: AirportConnection[];
   customDecor?: AirfieldDecor;
+  /** Подложка под картой (вид рабочего места): картинка, тумблер, прозрачность, подгонка */
+  underlay?: MapUnderlay | null;
   /** Временные закрытия: участки красятся как перекрытые, на стоянках крест */
   closures?: Closure[];
   /** Что собираются закрыть: подсветка, пока открыто окно с причиной */
@@ -133,6 +136,7 @@ export function useCanvasEngine({
   customElements = [],
   customConnections = [],
   customDecor,
+  underlay = null,
   closures,
   closurePreview,
   emergencyZone,
@@ -188,6 +192,18 @@ export function useCanvasEngine({
   const staticLayerRef = useRef<{ canvas: HTMLCanvasElement; key: string; scene: MapScene; rects: Rect[]; pan: { x: number; y: number }; zs: number } | null>(null);
   // Подписи карты набраны шрифтом интерфейса: пока он грузится, фон рисуется запасным, после загрузки — заново
   const fontEpochRef = useRef(0);
+  // Подложка: картинка грузится один раз на src; когда готова — фон перерисовывается
+  const underlayImgRef = useRef<{ src: string; img: HTMLImageElement; ready: boolean } | null>(null);
+  const [underlayEpoch, setUnderlayEpoch] = useState(0);
+  useEffect(() => {
+    if (!underlay?.src) { underlayImgRef.current = null; return; }
+    if (underlayImgRef.current?.src === underlay.src) return;
+    const img = new Image();
+    const entry = { src: underlay.src, img, ready: false };
+    underlayImgRef.current = entry;
+    img.onload = () => { if (underlayImgRef.current === entry) { entry.ready = true; setUnderlayEpoch(n => n + 1); } };
+    img.src = underlay.src;
+  }, [underlay?.src]);
   useEffect(() => {
     void document.fonts?.load('700 10px "Montserrat Alternates"').then(() => { fontEpochRef.current++; }).catch(() => { /* остаётся запасной */ });
   }, []);
@@ -326,7 +342,10 @@ export function useCanvasEngine({
     // Слой шире экрана на STATIC_PAD с каждой стороны. При перетаскивании он только сдвигается;
     // пока карту крутят колесом, готовая картинка растягивается, а начисто слой перерисовывается
     // один раз, когда вид успокоился (растеризация фона — самая дорогая часть кадра)
-    const layerKey = `${targetW}x${targetH}|${dpr}|${theme}|${fontEpochRef.current}|${closedRoadKey}`;
+    const uImg = underlayImgRef.current;
+    const u = underlay?.visible && uImg?.ready && uImg.src === underlay.src ? underlay : null;
+    const underlayKey = u ? `${underlayEpoch}|${u.opacity}|${u.fit.dx}|${u.fit.dy}|${u.fit.scale}|${u.fit.rotation}|${u.src.length}` : '-';
+    const layerKey = `${targetW}x${targetH}|${dpr}|${theme}|${fontEpochRef.current}|${closedRoadKey}|${underlayKey}`;
     const view0 = viewRef.current;
     if (view0.zs !== zs || view0.x !== panOffset.x || view0.y !== panOffset.y) viewRef.current = { zs, x: panOffset.x, y: panOffset.y, at: now };
     const settled = now - viewRef.current.at > 140;
@@ -338,7 +357,8 @@ export function useCanvasEngine({
       off.width = targetW + Math.round(2 * STATIC_PAD * dpr);
       off.height = targetH + Math.round(2 * STATIC_PAD * dpr);
       const pan = { x: panOffset.x, y: panOffset.y };
-      const rects = drawStaticLayer(off.getContext('2d')!, pan, { dpr, width, height, T, scene, zs, ks, paths: { roads: roadPaths, ground: groundPaths }, isCustomMode });
+      const underlayDraw = u && uImg ? { img: uImg.img, opacity: u.opacity, ...underlayPlacement(u, scene.bounds) } : null;
+      const rects = drawStaticLayer(off.getContext('2d')!, pan, { dpr, width, height, T, scene, zs, ks, paths: { roads: roadPaths, ground: groundPaths }, isCustomMode, underlay: underlayDraw });
       layer = staticLayerRef.current = { canvas: off, key: layerKey, scene, rects, pan, zs };
     }
     if (layer.zs === zs) {
@@ -437,7 +457,7 @@ export function useCanvasEngine({
     ctx.restore(); // dpr
 
     drawWeather(ctx, weatherMode, dayPart, now);
-  }, [closedStandIds, closurePreview, emergencyZone, emergencyPreview, emergencyShelters, panOffset, zoomScale, workersRef, tasksRef, couriersRef, selectedStandId, hoveredNodeId, isDragging, pctToLogical, theme, weatherMode, dayPart, trackedWorkerId, scene, roadPaths, standPts, baseCenters, isCustomMode, showCoverageLayer, standCoverages, showAircraft, showHeatLayer]);
+  }, [closedStandIds, closurePreview, emergencyZone, emergencyPreview, emergencyShelters, panOffset, zoomScale, workersRef, tasksRef, couriersRef, selectedStandId, hoveredNodeId, isDragging, pctToLogical, theme, weatherMode, dayPart, trackedWorkerId, scene, roadPaths, standPts, baseCenters, isCustomMode, showCoverageLayer, standCoverages, showAircraft, showHeatLayer, underlay, underlayEpoch]);
 
   // Колесо: обработчик не пассивный, иначе нельзя отменить прокрутку страницы
   useEffect(() => {
