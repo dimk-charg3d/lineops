@@ -441,7 +441,7 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
       return {
         name: row.partName, ...(number ? { partNumber: number } : {}),
         total: Object.values(row.qty).reduce((a, b) => a + b, 0),
-        stores: stores.map(st => ({ id: st.id, label: st.label, qty: row.qty[st.id] ?? 0 })),
+        stores: stores.map(st => ({ id: st.id, label: st.label, qty: row.qty[st.id] ?? 0, incoming: row.incoming?.[st.id] ?? 0 })),
         faults: faults.filter(f => f.part === row.partName).map(f => ({ id: f.id, name: f.name })),
         waitingCalls: waiting.filter(x => x.partName === row.partName).map(x => x.callId)
       };

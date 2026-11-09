@@ -197,7 +197,7 @@ export const REGULATION_PARAMS: RegulationParam[] = [
     hint: 'Получить ключи и выехать из автопарка. Добавляется к пути через автопарк.' },
   { key: 'partPickupMin', group: 'MOVE', kind: 'number', min: 0, max: 10, step: 0.5, unit: 'мин', label: 'Получение детали на складе',
     hint: 'Добавляется к пути через склад, когда для ремонта нужна запчасть.' },
-  { key: 'partOrderMin', group: 'MOVE', kind: 'number', min: 5, max: 720, step: 5, unit: 'мин', label: 'Поставка детали, которой нет на складах', hint: 'Ориентир для плана, пока складская система не сообщит о приходе детали.' },
+  { key: 'partOrderMin', group: 'MOVE', kind: 'number', min: 5, max: 720, step: 5, unit: 'мин', label: 'Поставка детали, которой нет на складах', hint: 'Ориентир для плана, пока складская система не сообщит о приходе детали. За этот же срок приходит пополнение склада, когда остаток позиции падает ниже нормы.' },
   { key: 'taxiClearanceMin', group: 'MOVE', kind: 'number', min: 0, max: 15, step: 0.5, unit: 'мин', label: 'Борт на рулёжке: ждать разрешения',
     hint: 'Выезд на рулёжку к борту вне стоянки — только по разрешению диспетчера руления. Это время входит в прибытие бригады.' },
   { key: 'runwayClearanceMin', group: 'MOVE', kind: 'number', min: 0, max: 20, step: 0.5, unit: 'мин', label: 'Борт на полосе: ждать разрешения',

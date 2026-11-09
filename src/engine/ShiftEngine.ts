@@ -74,7 +74,7 @@ import { canMoveWorker } from '../utils/workerStatus';
 import { WEATHER_PROFILES } from '../core/weather';
 import { DAY_PART_PROFILES, DEFAULT_SHIFT_START_HOUR, adjustSpeed, dayPartAt, shiftStartFor, timeOfDay } from '../core/dayPart';
 import { diffCrewNotifications, applyAutoAck } from '../services/crewNotifications';
-import { activePartsStores, setActivePartsStores, storesOfLayout, courierPhase, Courier, DEFAULT_COURIERS, emptyPartsStock, PartsStock, planPartLogistics, SVO_PARTS_STORES, spawnCouriers, stockQty } from '../services/partsLogistics';
+import { activePartsStores, setActivePartsStores, storesOfLayout, courierPhase, Courier, DEFAULT_COURIERS, emptyPartsStock, PartsStock, planPartLogistics, SVO_PARTS_STORES, spawnCouriers, stockQty, incomingQty } from '../services/partsLogistics';
 import type { CascadeProposal, Closure, Emergency, EmergencyKind, EmergencyRollEntry, EmergencyZone, VehicleKind } from '../types';
 import { EMERGENCY_PRESETS, inEmergencyZone, pathMeters, metersBetween, rollSummary, sheltersFor, zoneLabel } from '../services/emergency';
 
@@ -600,7 +600,12 @@ export class ShiftEngine {
     }
     return {
       stores: activePartsStores().map(s => ({ id: s.id, label: s.label })),
-      stock: [...names].sort().map(name => ({ partName: name, qty: Object.fromEntries(activePartsStores().map(s => [s.id, stockQty(stock, s.id, name)])) })),
+      stock: [...names].sort().map(name => ({
+        partName: name,
+        qty: Object.fromEntries(activePartsStores().map(s => [s.id, stockQty(stock, s.id, name)])),
+        // Пополнение в пути на склад: заказано, когда остаток упал ниже нормы
+        incoming: Object.fromEntries(activePartsStores().map(s => [s.id, incomingQty(stock, s.id, name)]))
+      })),
       shuttles: this.couriers.map(c => ({ id: c.id, label: c.label, x: c.x, y: c.y, status: c.status, phase: courierPhase(c), homeStoreId: c.storeId, callId: c.taskId ?? null, cargo: c.cargo ?? null })),
       waiting: this.tasks.filter(t => t.partPlan && !t.partPlan.delivered).map(t => ({ callId: t.id, externalRef: t.externalRef ?? null, standLabel: t.standLabel, partName: t.partPlan!.partName, mode: t.partPlan!.mode, etaMin: t.partPlan!.partEtaMin }))
     };

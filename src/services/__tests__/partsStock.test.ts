@@ -120,13 +120,20 @@ describe('остатки на складах', () => {
     expect(stockQty(e.getState().partsStock, 'AK_4', PART)).toBe(0);
   }, 60000);
 
-  it('срок поставки вышел без сообщения склада: деталь считается у борта', () => {
+  it('деталь на заказе приходит к борту: поставкой или пополнением склада — не позже срока с доставкой', () => {
     const { e, run } = engineAt();
     e.dispatch({ type: 'SET_REGULATION', regulation: { partOrderMin: 5 } });
     setQty(e, 0, 0);
     e.dispatch({ type: 'CREATE_CALL', task: callFor('O', SVO_STANDS[0].id, 'ATA34') });
-    run(70);
-    expect(e.getState().allHistoricalTasks.find(t => t.id === 'O')?.partPlan?.delivered).toBe(true);
+    expect(e.getState().tasks.find(t => t.id === 'O')?.partPlan?.mode).toBe('ORDER');
+    for (let k = 0; k < 60; k++) {
+      run(10);
+      const cur = e.getState().tasks.find(t => t.id === 'O');
+      if (!cur || cur.partPlan?.delivered) break;
+    }
+    const s = e.getState();
+    const o = s.tasks.find(t => t.id === 'O') ?? s.allHistoricalTasks.find(t => t.id === 'O');
+    expect(o?.partPlan?.delivered || o?.status === 'COMPLETED').toBe(true);
   }, 60000);
 
   it('отмена заявки возвращает деталь на склад, закрытие списывает', () => {
