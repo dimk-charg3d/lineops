@@ -19,6 +19,7 @@ import {
   setStockQty, speedForPath, stepCourier, stockQty, storeIndexOnPath
 } from '../services/partsLogistics';
 import type { EngineEvent } from './types';
+import { partAtStand } from '../core/workStage';
 
 const RANK: Record<TaskPriority, number> = { AOG: 0, URGENT: 1, ROUTINE: 2 };
 const standName = (t: Pick<OtoTask, 'standLabel'>) => t.standLabel.replace(/^Стоянка\s*/i, '');
@@ -58,11 +59,7 @@ export class PartsDesk {
 
   /** Работы можно начинать: деталь не нужна, уже у борта или её несёт сам инженер бригады */
   partReady(task: OtoTask): boolean {
-    const p = task.partPlan;
-    if (task.part && !p) return false;
-    if (!p || p.mode === 'NONE') return true;
-    if (p.mode === 'VIA_STORE') return task.crew.some(m => m.workerId === p.carrierWorkerId);
-    return p.delivered;
+    return partAtStand(task);
   }
 
   /** Свободный остаток для планировщика: то, что уже зарезервировано в этом проходе, не считается */

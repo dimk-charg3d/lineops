@@ -1,4 +1,5 @@
 /** Типы ядра смены: команды, события, состояние для интерфейса, снимок для сохранения, параметры */
+import type { DecisionBoard } from '../services/decisionBoard';
 import {
   Closure, ClosureFor, Emergency, EmergencyKind, EmergencyZone, Worker, OtoTask, TaskPriority, DispatchStat, WeatherMode, DayPart,
   DefectRequest, CustomFaultType, AirportElement, AirportConnection, AirfieldMode, CategoryCode, CrewNotification, PartPlan, PriorityActor, Stand, CrewRequirement, VehicleKind,
@@ -105,6 +106,8 @@ export type EngineEvent =
 
 /** Всё, что показывает интерфейс */
 export interface EngineState {
+  /** Таблица решений начальника смены: открытые вызовы по риску, кто едет и кто вместо него */
+  decisionBoard?: DecisionBoard;
   simClockSec: number;
   simSpeed: number;
   isPaused: boolean;
@@ -238,6 +241,7 @@ export const SCENARIO_NAMES: Record<string, string> = {
   closure: 'Закрытие участка',
   airRaid: 'Воздушная опасность',
   deficit: 'Кадровый дефицит',
+  aogWave: 'Несколько AOG сразу',
   snow: 'Снегопад',
   remote: 'Удалённые стоянки',
   slaBreach: 'Превышение SLA',

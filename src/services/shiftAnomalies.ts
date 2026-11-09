@@ -81,8 +81,8 @@ export function buildShiftAnomalies(input: AnomalyInput): AnomalyResult {
 
   for (const task of tasks) {
     if (task.status === 'COMPLETED') continue;
-    // Пауза ЧС: ожидание — решение диспетчера, а не сбой подбора
-    if (task.emergencyHold) continue;
+    // Пауза ЧС или ждёт деталь без бригады: ожидание — решение, а не сбой подбора
+    if (task.emergencyHold || task.partHold) continue;
     const stand = standOf(task.standId);
     const label = shortStand(task.standLabel);
 

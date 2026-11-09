@@ -8,7 +8,7 @@
  * ============================================================================
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Bug, LayoutDashboard, LogIn, Plug, RefreshCw, Users, WifiOff, ArrowLeftRight } from 'lucide-react';
+import { BookOpen, Bug, LayoutDashboard, LogIn, Plug, RefreshCw, Scale, Users, WifiOff, ArrowLeftRight } from 'lucide-react';
 import { useServerAuth } from '../hooks/useServerAuth';
 import { useRemoteShift } from '../hooks/useRemoteShift';
 import { checkAccount, fetchTimeline, type TimelineRow } from '../services/serverLink';
@@ -22,16 +22,18 @@ import type { EngineCommand } from '../engine/ShiftEngine';
 import { formatSimClock } from '../utils/time';
 import { openRoleUi, setMapFocus, type MapFocus } from './focus';
 import { MonitorTab } from './MonitorTab';
+import { BoardTab } from './BoardTab';
 import { DebugTab } from './DebugTab';
 import { CatalogTab } from './CatalogTab';
 import { CrewTab } from './CrewTab';
 import { IntegrationsTab } from './IntegrationsTab';
 import { Logo } from '../components/Logo';
 
-type Tab = 'MONITOR' | 'DEBUG' | 'CATALOG' | 'CREW' | 'INTEGRATIONS';
-const TAB_LABEL: Record<Tab, string> = { MONITOR: 'Мониторинг', DEBUG: 'Разбор', CATALOG: 'Каталог', CREW: 'Смена', INTEGRATIONS: 'Интеграции' };
+type Tab = 'MONITOR' | 'BOARD' | 'DEBUG' | 'CATALOG' | 'CREW' | 'INTEGRATIONS';
+const TAB_LABEL: Record<Tab, string> = { MONITOR: 'Мониторинг', BOARD: 'Решения', DEBUG: 'Разбор', CATALOG: 'Каталог', CREW: 'Смена', INTEGRATIONS: 'Интеграции' };
 const TAB_ICON: Record<Tab, React.ReactNode> = {
   MONITOR: <LayoutDashboard className="w-4 h-4" />,
+  BOARD: <Scale className="w-4 h-4" />,
   DEBUG: <Bug className="w-4 h-4" />,
   CATALOG: <BookOpen className="w-4 h-4" />,
   INTEGRATIONS: <Plug className="w-4 h-4" />,
@@ -243,11 +245,11 @@ export const ShiftLeadApp: React.FC = () => {
 
         <div className="ui-seg shrink-0 max-w-full overflow-x-auto" role="tablist" aria-label="Разделы кабинета">
           {(Object.keys(TAB_LABEL) as Tab[]).map(t => {
-            const badge = t === 'MONITOR' ? anomalyResult.anomalies.length : t === 'DEBUG' ? escalated : 0;
+            const badge = t === 'MONITOR' ? anomalyResult.anomalies.length : t === 'BOARD' ? (state.decisionBoard?.late ?? 0) : t === 'DEBUG' ? escalated : 0;
             return (
               <button key={t} data-active={tab === t} onClick={() => setTab(t)} className="flex items-center gap-1.5" role="tab" aria-selected={tab === t}>
                 {TAB_ICON[t]} {TAB_LABEL[t]}
-                {badge > 0 && <span className="ui-tag ui-tag-warn num" style={{ height: 18, padding: '0 5px' }}>{badge}</span>}
+                {badge > 0 && <span className={`ui-tag ${t === 'BOARD' ? 'ui-tag-danger' : 'ui-tag-warn'} num`} style={{ height: 18, padding: '0 5px' }} title={t === 'BOARD' ? 'Вызовов, которые не успевают в норматив' : undefined}>{badge}</span>}
               </button>
             );
           })}
@@ -288,6 +290,7 @@ export const ShiftLeadApp: React.FC = () => {
             send={command}
           />
         )}
+        {tab === 'BOARD' && <BoardTab state={state} onMap={focus => void switchToDispatcher(focus)} send={command} />}
         {tab === 'DEBUG' && <DebugTab state={state} stands={stands} timeline={timeline} loading={timelineLoading} onRefresh={loadTimeline} initialTaskId={debugTaskId} send={command} />}
         {tab === 'CATALOG' && <CatalogTab catalog={state.faultCatalog ?? { overrides: {}, custom: [] }} send={command} />}
         {tab === 'INTEGRATIONS' && session && <IntegrationsTab session={session} />}

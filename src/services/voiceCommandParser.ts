@@ -813,6 +813,9 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
     if (/воздушн|ракетн|ков[её]р|тревог|укрыти|чс(?![а-я])|чрезвычайн/i.test(norm)) {
       return { type: 'RUN_SCENARIO', scenarioId: 'airRaid', scenarioName: 'Воздушная опасность', rawText: raw };
     }
+    if (/(?:нескольк|волн|сразу)\S*\s+(?:aog|аог|эй\s*о\s*джи)|(?:aog|аог)\S*\s+сразу/i.test(norm)) {
+      return { type: 'RUN_SCENARIO', scenarioId: 'aogWave', scenarioName: 'Несколько AOG сразу', rawText: raw };
+    }
     if (/дефицит|мало люд|не\s+хватает\s+люд|нехватк|нет\s+люд|мало\s+инженер/i.test(norm)) {
       return { type: 'RUN_SCENARIO', scenarioId: 'deficit', scenarioName: 'Дефицит персонала', rawText: raw };
     }

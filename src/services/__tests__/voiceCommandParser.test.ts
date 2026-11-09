@@ -84,6 +84,12 @@ describe('Voice Command Parser', () => {
     expect(s.type).toBe('RUN_SCENARIO');
     if (s.type === 'RUN_SCENARIO') expect(s.scenarioId).toBe('deficit');
 
+    for (const phrase of ['Запусти сценарий несколько AOG сразу', 'запусти сценарий волна аог']) {
+      const wave = parseVoiceCommandOffline(phrase);
+      expect(wave.type).toBe('RUN_SCENARIO');
+      if (wave.type === 'RUN_SCENARIO') expect(wave.scenarioId).toBe('aogWave');
+    }
+
     // Погода — не сценарий: «сценарий снегопад» включает погоду
     const snow = parseVoiceCommandOffline('Запусти сценарий снегопад');
     expect(snow.type).toBe('SET_WEATHER');

@@ -7,6 +7,7 @@ import { VEHICLE_KIND_LABELS } from '../constants/faultCatalog';
 import { buildEscalation } from './escalation';
 import { getRegulation } from '../services/regulation';
 import { getTuning } from './dispatchTuning';
+import { repairStarted } from './workStage';
 
 const INF = 1e6;
 
@@ -959,11 +960,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
    * сама не снимает — только предлагает начальнику смены. Пока бригада на осмотре или ждёт
    * деталь, ремонт не начат.
    */
-  const repairStarted = (t: OtoTask): boolean => {
-    if (t.mcc && t.mcc.phase !== 'DECIDED') return false;
-    const inspectSec = t.mcc ? t.mcc.inspectSec : ((t.targetWorkSec || 120) * getRegulation().mccInspectPct) / 100;
-    return (t.elapsedWorkSec || 0) > inspectSec;
-  };
+  const inspectPct = getRegulation().mccInspectPct;
 
   for (const highTask of getTuning().cascade ? tasks : []) {
     if (highTask.status !== 'QUEUED') continue;
@@ -1025,7 +1022,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       if (member.etaMinutes >= bestFreeEta) continue;
 
       // Сначала те, кто ещё не начал ремонт; среди равных — кто раньше у борта
-      const started = repairStarted(lowTask);
+      const started = repairStarted(lowTask, inspectPct);
       if (!bestVictim || Number(started) < Number(bestVictim.started)
         || (started === bestVictim.started && member.etaMinutes < bestVictim.member.etaMinutes)) {
         bestVictim = { lowTask, worker: victimWorker, member, started };
