@@ -2,7 +2,7 @@
 # ==============================================================================
 # LineOps на своём компьютере — одна команда (Linux, macOS). Издатель: charg3d.
 #
-#   ./LineOps.sh                 в терминале — меню; иначе — запуск
+#   ./LineOps.sh                 в терминале — меню с переключателями (последний выбор запоминается); иначе — запуск
 #   ./LineOps.sh start           собрать и запустить → http://localhost/lineops/
 #   ./LineOps.sh start --lineprx плюс узел LineProxy (QR и шифрованный туннель для телефонов)
 #   ./LineOps.sh start --relay=root@VPS  то же из любой сети: через VPS (один раз: scripts/lineproxy/relay-setup.sh)
@@ -36,14 +36,14 @@ warn() { printf '\033[1;33m[LineOps]\033[0m %s\n' "$*"; }
 die()  { printf '\033[1;31m[LineOps]\033[0m %s\n' "$*" >&2; exit 1; }
 
 # ── Разбор параметров ────────────────────────────────────────────────────────
-CMD=""; YES="${LINEOPS_YES:-}"; STT=""; LINEPRX=""; NODE_ONLY=""; PROFILES=(); AIRPORTS="${LINEOPS_AIRPORTS:-all}"
+CMD=""; YES="${LINEOPS_YES:-}"; STT=""; LINEPRX=""; PG=""; NODE_ONLY=""; PROFILES=(); AIRPORTS="${LINEOPS_AIRPORTS:-all}"
 for a in "$@"; do
     case "$a" in
         start|stop|status|logs) CMD="$a" ;;
         --stt) STT=1 ;;
         --lineprx|--lineproxy) LINEPRX=1 ;;
         --relay=*) RELAY="${a#--relay=}"; LINEPRX=1 ;;
-        --pg) PROFILES+=(--profile db); export DATABASE_URL="${DATABASE_URL:-postgres://lineops:${POSTGRES_PASSWORD:-lineops_secret}@db:5432/lineops}" ;;
+        --pg) PG=1 ;;
         --cached) AIRPORTS=cached ;;
         --fast) AIRPORTS=none ;;
         --node) NODE_ONLY=1 ;;
@@ -480,30 +480,95 @@ start_all() {
     open_url "$URL"
 }
 
+# ── Меню: действие и переключатели, включаются в любом сочетании ─────────────
+MENU_CONF="$RUN_DIR/menu.conf"
+
+menu_load() {   # прошлый выбор; параметры командной строки сюда не попадают
+    [ -f "$MENU_CONF" ] || return 0
+    local k v
+    while IFS='=' read -r k v; do
+        case "$k" in
+            STT|LINEPRX|PG|NODE_ONLY|USE_RELAY) [[ "$v" =~ ^1?$ ]] && printf -v "$k" '%s' "$v" ;;
+            AIRPORTS) [[ "$v" =~ ^(all|cached|none)$ ]] && AIRPORTS="$v" ;;
+            RELAY_ADDR) [[ "$v" =~ ^[A-Za-z0-9._@:-]*$ ]] && RELAY_ADDR="${RELAY_ADDR:-$v}" ;;
+        esac
+    done < "$MENU_CONF"
+    return 0
+}
+
+menu_save() {
+    mkdir -p "$RUN_DIR"
+    printf 'STT=%s\nLINEPRX=%s\nPG=%s\nNODE_ONLY=%s\nUSE_RELAY=%s\nRELAY_ADDR=%s\nAIRPORTS=%s\n' \
+        "$STT" "$LINEPRX" "$PG" "$NODE_ONLY" "$USE_RELAY" "$RELAY_ADDR" "$AIRPORTS" > "$MENU_CONF"
+}
+
+box() { if [ -n "$1" ]; then printf '\033[1;32m[x]\033[0m'; else printf '[ ]'; fi; }
+toggle() { if [ -n "${!1}" ]; then printf -v "$1" '%s' ""; else printf -v "$1" '%s' 1; fi; }
+
+menu() {
+    USE_RELAY=""; RELAY_ADDR="$RELAY"; [ -n "$RELAY" ] && USE_RELAY=1
+    menu_load
+    [ -z "$RELAY_ADDR" ] && USE_RELAY=""
+    local choice key i airports_label
+    while true; do
+        case "$AIRPORTS" in cached) airports_label="из public/airports, без сети" ;; none) airports_label="без каталога (быстрая сборка)" ;; *) airports_label="полный" ;; esac
+        printf '\n  \033[1mLineOps\033[0m — что сделать?\n\n'
+        printf '    1) Запустить с отмеченным ниже               (Enter)\n'
+        printf '    2) Остановить всё\n'
+        printf '    3) Состояние\n'
+        printf '    4) Журналы\n'
+        printf '    5) Открыть офлайн-версию (без установки)\n\n'
+        printf '  При запуске включить — буквы, можно несколько сразу («a c»):\n\n'
+        printf '    a) %s LineProxy — QR и туннель для телефонов в этой сети\n' "$(box "$LINEPRX")"
+        printf '    b) %s Через VPS — телефоны из любой сети%s\n' "$(box "$USE_RELAY")" "${RELAY_ADDR:+ ($RELAY_ADDR)}"
+        printf '    c) %s Голос копилота без интернета (Whisper)\n' "$(box "$STT")"
+        printf '    d) %s PostgreSQL вместо SQLite\n' "$(box "$PG")"
+        printf '    e) %s Без Docker, на Node.js\n' "$(box "$NODE_ONLY")"
+        printf '    f) Каталог аэропортов: %s\n\n' "$airports_label"
+        read -r -p "  Выбор: " choice || choice=1
+        choice="${choice,,}"
+        case "${choice:-1}" in
+            1) CMD=start; break ;;
+            2) CMD=stop; break ;;
+            3) CMD=status; break ;;
+            4) CMD=logs; break ;;
+            5) open_offline; exit 0 ;;
+        esac
+        # По одной букве; русская раскладка тоже понимается (ф = a, и = b, с = c, в = d, у = e)
+        for ((i = 0; i < ${#choice}; i++)); do
+            key="${choice:i:1}"
+            case "$key" in
+                ' '|,|';') ;;
+                a|ф|а) toggle LINEPRX ;;
+                b|и) toggle USE_RELAY
+                     if [ -n "$USE_RELAY" ] && [ -z "$RELAY_ADDR" ]; then
+                         read -r -p "  Адрес VPS (user@host; настройка один раз: scripts/lineproxy/relay-setup.sh): " RELAY_ADDR || RELAY_ADDR=""
+                         [[ "$RELAY_ADDR" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9._:-]+$ ]] || { warn "Нужен адрес вида root@203.0.113.5"; RELAY_ADDR=""; USE_RELAY=""; }
+                     fi ;;
+                c|с) toggle STT ;;
+                d|в) toggle PG ;;
+                e|у|е) toggle NODE_ONLY ;;
+                f) case "$AIRPORTS" in all) AIRPORTS=cached ;; cached) AIRPORTS=none ;; *) AIRPORTS=all ;; esac ;;
+                *) warn "Нет такого пункта: $key" ;;
+            esac
+        done
+    done
+    # Туннель через VPS работает поверх LineProxy
+    if [ -n "$USE_RELAY" ]; then RELAY="$RELAY_ADDR"; LINEPRX=1; else RELAY=""; fi
+    menu_save
+}
+
 # Без команды в терминале — меню; без терминала (двойной клик в файловом менеджере) — запуск
 if [ -z "$CMD" ]; then
-    if [ -t 0 ] && [ -z "$YES" ]; then
-        printf '\n  \033[1mLineOps\033[0m — что сделать?\n\n'
-        printf '    1) Запустить                                  (Enter)\n'
-        printf '    2) Запустить с голосом без интернета (Whisper)\n'
-        printf '    3) Запустить с LineProxy (туннель для телефонов)\n'
-        printf '    4) Остановить\n'
-        printf '    5) Состояние\n'
-        printf '    6) Открыть офлайн-версию (без установки)\n\n'
-        read -r -p "  Выбор: " choice || choice=1
-        case "${choice:-1}" in
-            1) CMD=start ;;
-            2) CMD=start; STT=1 ;;
-            3) CMD=start; LINEPRX=1 ;;
-            4) CMD=stop ;;
-            5) CMD=status ;;
-            6) open_offline; exit 0 ;;
-            *) die "Нет такого пункта: $choice" ;;
-        esac
-    else
-        CMD=start
-    fi
+    if [ -t 0 ] && [ -z "$YES" ]; then menu; else CMD=start; fi
 fi
+
+# PostgreSQL: профиль compose и адрес базы — и из параметра --pg, и из меню
+if [ -n "$PG" ]; then
+    PROFILES+=(--profile db)
+    export DATABASE_URL="${DATABASE_URL:-postgres://lineops:${POSTGRES_PASSWORD:-lineops_secret}@db:5432/lineops}"
+fi
+export LINEOPS_AIRPORTS="$AIRPORTS"
 
 case "$CMD" in
     start) start_all ;;

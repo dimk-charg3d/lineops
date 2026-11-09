@@ -11,7 +11,7 @@
 
 ## Установка — один раз
 
-Проще всего: `./LineOps.sh start --stt` (или пункт 2 в меню `./LineOps.sh`) — недостающие пакеты и сборку скрипт предложит сам. В Windows — `LineOps.bat start --stt`: готовая сборка whisper.cpp для x64 (8,5 МБ, сборка `b5454` с GitHub), модель и ffmpeg (через `winget`) ставятся с вашего согласия в `%LOCALAPPDATA%\lineops-stt`. Вручную (Linux, macOS):
+Проще всего: `./LineOps.sh start --stt` (или переключатель «c» в меню `./LineOps.sh`) — недостающие пакеты и сборку скрипт предложит сам. В Windows — `LineOps.bat start --stt`: готовая сборка whisper.cpp для x64 (8,5 МБ, сборка `b5454` с GitHub), модель и ffmpeg (через `winget`) ставятся с вашего согласия в `%LOCALAPPDATA%\lineops-stt`. Вручную (Linux, macOS):
 
 ```bash
 scripts/stt/setup.sh      # собирает whisper.cpp v1.9.5 и скачивает модель small-q5_1 (~190 МБ)
