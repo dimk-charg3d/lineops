@@ -16,7 +16,13 @@
     "dist/**/*",
     "server/**/*",
     "src/lineproxy/**/*",
-    "package.json"
+    "package.json",
+    "LICENSE"
+  ],
+  "asar": true,
+  "asarUnpack": [
+    "server/**/*",
+    "desktop/**/*"
   ],
   "extraMetadata": {
     "main": "desktop/main.cjs"
@@ -46,10 +52,22 @@
       }
     ],
     "category": "Utility",
+    "executableName": "lineops",
     "maintainer": "charg3d",
     "synopsis": "LineOps — диспетчеризация оперативного ТО воздушных судов на перроне",
     "description": "Автономная система диспетчеризации оперативного ТО ВС на перроне. LineOps Copilot, LineProxy, P2P синхронизация смены.",
-    "icon": "build/icons"
+    "icon": "build/icons",
+    "desktop": {
+      "StartupWMClass": "lineops",
+      "Terminal": "false",
+      "Type": "Application",
+      "Categories": "Utility;Office;Network;",
+      "MimeType": "x-scheme-handler/lineops;x-scheme-handler/lineproxy;"
+    }
+  },
+  "appImage": {
+    "artifactName": "LineOps-${version}.AppImage",
+    "license": "LICENSE"
   },
   "deb": {
     "priority": "optional",

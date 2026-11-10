@@ -21,8 +21,38 @@ export function isDesktopApp(): boolean {
 }
 
 /**
- * Получение нативного API десктопного окружения (если доступно).
+ * Проверка запуска из AppImage (Linux).
  */
+export function isAppImage(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.lineopsDesktop?.isAppImage);
+}
+
+/**
+ * Управление окном десктопного приложения.
+ */
+export function minimizeDesktop(): void {
+  getDesktopApi()?.minimize();
+}
+
+export function maximizeDesktop(): void {
+  getDesktopApi()?.maximize();
+}
+
+export function closeDesktop(): void {
+  getDesktopApi()?.close();
+}
+
+export function reloadDesktop(ignoreCache = false): void {
+  getDesktopApi()?.reload?.(ignoreCache);
+}
+
+export function toggleFullscreenDesktop(): void {
+  getDesktopApi()?.toggleFullscreen?.();
+}
+
+export function switchDesktopUrl(target: 'remote' | 'local'): void {
+  getDesktopApi()?.switchUrl?.(target);
+}
 export function getDesktopApi(): LineOpsDesktopApi | null {
   if (typeof window === 'undefined') return null;
   return window.lineopsDesktop ?? null;

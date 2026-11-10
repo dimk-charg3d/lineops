@@ -76,10 +76,16 @@ if (!skipIcons || !fs.existsSync(path.join(BUILD_DIR, 'icon.png')) || !fs.exists
   generateIcons();
 }
 
-// 3. Сборка веб-приложения (frontend), если требуется
+// 3. Сборка веб-приложения (frontend) и ядра сервера
 if (!packOnly || !fs.existsSync(path.join(DIST_WEB, 'index.html'))) {
   console.log('Сборка веб-интерфейса LineOps (npm run build)...');
   execFileSync('npm', ['run', 'build'], { cwd: ROOT, stdio: 'inherit' });
+}
+
+const engineOut = path.join(ROOT, 'server/build/engine.mjs');
+if (!packOnly || !fs.existsSync(engineOut)) {
+  console.log('Сборка вычислительного ядра сервера (npm run build:engine)...');
+  execFileSync('npm', ['run', 'build:engine'], { cwd: ROOT, stdio: 'inherit' });
 }
 
 // Функция сборки легковесных портативных архивов (tar.gz и zip)
@@ -102,6 +108,9 @@ function buildPortablePackages() {
   if (fs.existsSync(path.join(ROOT, 'src/lineproxy'))) {
     fs.cpSync(path.join(ROOT, 'src/lineproxy'), path.join(stageDir, 'src/lineproxy'), { recursive: true });
   }
+  if (fs.existsSync(path.join(ROOT, 'LICENSE'))) {
+    fs.copyFileSync(path.join(ROOT, 'LICENSE'), path.join(stageDir, 'LICENSE'));
+  }
 
   // Минимальный package.json для запуска
   const runnerPkg = {
@@ -123,10 +132,14 @@ function buildPortablePackages() {
 # LineOps Desktop Launcher (Linux) - charg3d
 DIR="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
 export LINEOPS_DESKTOP=1
+FLAGS=()
+if [ "\$LINEOPS_NO_SANDBOX" = "1" ] || [ -f "/.dockerenv" ] || [ -n "\$CONTAINER_ID" ]; then
+  FLAGS+=(--no-sandbox)
+fi
 if command -v electron >/dev/null 2>&1; then
-  exec electron "$DIR" "$@"
+  exec electron "\${FLAGS[@]}" "$DIR" "$@"
 elif command -v npx >/dev/null 2>&1; then
-  exec npx electron "$DIR" "$@"
+  exec npx electron "\${FLAGS[@]}" "$DIR" "$@"
 else
   echo "Для запуска LineOps требуется Electron: установите electron или запустите через npx electron ."
   exit 1

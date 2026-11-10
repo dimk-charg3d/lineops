@@ -26,7 +26,8 @@ import { getRegulation } from '../services/regulation';
 import { formatShortName } from '../services/operatorProfile';
 import { botLink, leadStart, TELEGRAM_BOT } from '../utils/telegram';
 import {
-  Sun, Moon, Pause, Play, BarChart3, Presentation, Users, Clock, ChevronDown, PencilRuler, Smartphone, ListChecks, GanttChart, Menu, Check, Send, Power, Plane, NotebookText, History, Flame, Trophy, UserCheck, MessageSquare } from 'lucide-react';
+  Sun, Moon, Pause, Play, BarChart3, Presentation, Users, Clock, ChevronDown, PencilRuler, Smartphone, ListChecks, GanttChart, Menu, Check, Send, Power, Plane, NotebookText, History, Flame, Trophy, UserCheck, MessageSquare, Minus, Square, X } from 'lucide-react';
+import { isDesktopApp, getDesktopApi } from '../services/desktop';
 
 interface HeaderProps {
   tasks: OtoTask[];
@@ -255,15 +256,25 @@ export const Header: React.FC<HeaderProps> = ({
     ? Math.round((dispatchStats.filter(s => s.within15).length / dispatchStats.length) * 100)
     : null;
 
+  const isDesktop = isDesktopApp();
+
   return (
     <header
-      className="h-14 shrink-0 px-3 flex items-center gap-2.5 relative z-40 border-b"
+      className="h-14 shrink-0 px-3 flex items-center gap-2.5 relative z-40 border-b select-none app-drag"
       style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
     >
       {/* 1. Знак (на широком экране — со словом) и выбор аэродрома */}
-      <div className="shrink-0 flex items-center" style={{ color: 'var(--text)' }} title={`LineOps · диспетчер ОТО · версия ${__APP_VERSION__}`}>
+      <div className="shrink-0 flex items-center gap-1.5 no-drag" style={{ color: 'var(--text)' }} title={`LineOps · диспетчер ОТО · версия ${__APP_VERSION__}`}>
         <span data-splash-target="mark" className="min-[1760px]:hidden"><Logo height={30} withName={false} /></span>
         <span data-splash-target="full" className="hidden min-[1760px]:inline-flex"><Logo height={30} caption={`диспетчер ОТО · ${__APP_VERSION__}`} /></span>
+        {isDesktop && (
+          <span
+            className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono tracking-wider font-semibold border border-sky-500/40 bg-sky-500/10 text-sky-400"
+            title="LineOps Desktop · Нативное приложение"
+          >
+            DESKTOP
+          </span>
+        )}
       </div>
 
       <div className="ui-seg shrink-0" role="tablist" aria-label="Аэродром">
@@ -693,6 +704,38 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           )}
         </div>
+
+        {isDesktop && (
+          <div className="flex items-center gap-0.5 pl-2 ml-1 border-l border-white/10 shrink-0 select-none no-drag">
+            <button
+              type="button"
+              className="p-1.5 rounded hover:bg-white/10 text-[var(--text-3)] hover:text-white transition-colors"
+              onClick={() => getDesktopApi()?.minimize()}
+              title="Свернуть окно"
+              aria-label="Свернуть"
+            >
+              <Minus className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              className="p-1.5 rounded hover:bg-white/10 text-[var(--text-3)] hover:text-white transition-colors"
+              onClick={() => getDesktopApi()?.maximize()}
+              title="Развернуть / Восстановить окно"
+              aria-label="Развернуть"
+            >
+              <Square className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              className="p-1.5 rounded hover:bg-red-500/80 text-[var(--text-3)] hover:text-white transition-colors"
+              onClick={() => getDesktopApi()?.close()}
+              title="Закрыть LineOps"
+              aria-label="Закрыть"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
       </div>
     </header>
   );

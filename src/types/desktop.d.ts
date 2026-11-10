@@ -20,6 +20,7 @@ export interface DesktopLineProxyStatus {
 
 export interface LineOpsDesktopApi {
   isDesktop: boolean;
+  isAppImage?: boolean;
   platform: string;
   version: string;
   onProtocolLink: (callback: (link: string) => void) => () => void;
@@ -34,6 +35,9 @@ export interface LineOpsDesktopApi {
   maximize: () => void;
   close: () => void;
   isMaximized: () => Promise<boolean>;
+  reload?: (ignoreCache?: boolean) => void;
+  toggleFullscreen?: () => void;
+  switchUrl?: (target: 'remote' | 'local') => void;
 }
 
 declare global {

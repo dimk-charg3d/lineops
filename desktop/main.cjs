@@ -51,7 +51,8 @@ let tray = null;
 let isQuitting = false;
 let pendingProtocolLink = null;
 let activeLineProxyLink = null;
-let appBaseUrl = 'http://127.0.0.1:8091/';
+const DEFAULT_REMOTE_URL = 'https://charg3d.ru/lineops/';
+let appBaseUrl = DEFAULT_REMOTE_URL;
 /** @type {EmbeddedServerGateway | null} */
 let gateway = null;
 
@@ -178,9 +179,10 @@ function createMainWindow() {
     minHeight: 600,
     x: state.x,
     y: state.y,
-    title: 'LineOps',
+    title: 'LineOps — Диспетчеризация оперативного ТО ВС',
     backgroundColor: '#07090e',
     show: false,
+    autoHideMenuBar: true,
     icon: getAppIcon(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -256,12 +258,13 @@ function createMainWindow() {
 
   // Автоматическое восстановление при сбое загрузки страницы
   mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
+    if (errorCode === -3) return; // ERR_ABORTED при повторном нажатии Ctrl+R
     console.warn('[LineOps Desktop] Load failed:', errorCode, errorDescription, validatedURL);
-    if (appBaseUrl && validatedURL !== appBaseUrl) {
-      setTimeout(() => {
-        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.loadURL(appBaseUrl);
-      }, 500);
-    }
+    setTimeout(() => {
+      if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isLoading()) {
+        mainWindow.loadURL(appBaseUrl).catch(() => {});
+      }
+    }, 1500);
   });
 
   // Загрузка контента
@@ -277,23 +280,25 @@ function createMainWindow() {
 }
 
 /**
- * Загрузка URL приложения через встроенный локальный шлюз.
+ * Загрузка URL приложения: по умолчанию боевой сервер https://charg3d.ru/lineops/
+ * с автоматическим фолбеком на локальный шлюз/офлайн при отсутствии сети.
  */
 async function loadAppUrl() {
   if (!mainWindow) return;
 
-  const startUrl = process.env.ELECTRON_START_URL;
-  if (startUrl) {
+  const envUrl = process.env.LINEOPS_URL || process.env.ELECTRON_START_URL;
+  if (envUrl) {
     try {
-      appBaseUrl = startUrl;
-      await mainWindow.loadURL(startUrl);
+      appBaseUrl = envUrl;
+      await mainWindow.loadURL(envUrl);
+      setupApplicationMenu();
       return;
     } catch (e) {
-      console.warn('[LineOps Desktop] Failed to load ELECTRON_START_URL:', startUrl, e);
+      console.warn('[LineOps Desktop] Failed to load env URL:', envUrl, e);
     }
   }
 
-  // Запуск встроенного шлюза (раздача dist/ + API/WS бэкенд на 127.0.0.1)
+  // 1. Полноценный запуск встроенного локального шлюза (SPA + SQLite бэкенд + LineProxy)
   if (!gateway) {
     gateway = new EmbeddedServerGateway({
       rootDir: path.resolve(__dirname, '..'),
@@ -307,9 +312,10 @@ async function loadAppUrl() {
     setupApplicationMenu();
     return;
   } catch (err) {
-    console.error('[LineOps Desktop] Failed to start embedded gateway, fallback to static file:', err);
+    console.warn('[LineOps Desktop] Не удалось поднять локальный шлюз, переход к запасным вариантам:', err);
   }
 
+  // 2. Резервный запуск из статического dist/index.html
   const distIndex = path.join(__dirname, '../dist/index.html');
   if (fs.existsSync(distIndex)) {
     try {
@@ -321,7 +327,17 @@ async function loadAppUrl() {
     }
   }
 
-  // Резервная страница заглушки
+  // 3. Фолбэк на удалённый боевой сервер
+  try {
+    appBaseUrl = DEFAULT_REMOTE_URL;
+    await mainWindow.loadURL(DEFAULT_REMOTE_URL);
+    setupApplicationMenu();
+    return;
+  } catch (e) {
+    console.warn('[LineOps Desktop] Failed to load remote target URL:', DEFAULT_REMOTE_URL, e);
+  }
+
+  // 4. Резервная страница заглушки
   const fallbackPath = path.join(__dirname, 'fallback.html');
   if (fs.existsSync(fallbackPath)) {
     await mainWindow.loadFile(fallbackPath);
@@ -418,6 +434,25 @@ function setupApplicationMenu() {
     {
       label: 'Навигация',
       submenu: [
+        {
+          label: 'Подключиться к боевому серверу (charg3d.ru)',
+          click: () => {
+            if (mainWindow) {
+              appBaseUrl = DEFAULT_REMOTE_URL;
+              mainWindow.loadURL(DEFAULT_REMOTE_URL).catch(() => {});
+            }
+          }
+        },
+        {
+          label: 'Переключиться на локальный автономный шлюз',
+          click: () => {
+            if (mainWindow && gateway?.gatewayUrl) {
+              appBaseUrl = gateway.gatewayUrl;
+              mainWindow.loadURL(appBaseUrl).catch(() => {});
+            }
+          }
+        },
+        { type: 'separator' },
         {
           label: 'Рабочее место диспетчера',
           accelerator: 'CmdOrCtrl+1',
@@ -668,6 +703,26 @@ ipcMain.on('desktop:window-action', (_event, action) => {
     case 'close':
       mainWindow.close();
       break;
+    case 'reload':
+      mainWindow.webContents.reload();
+      break;
+    case 'reload-force':
+      mainWindow.webContents.reloadIgnoringCache();
+      break;
+    case 'toggle-fullscreen':
+      mainWindow.setFullScreen(!mainWindow.isFullScreen());
+      break;
+  }
+});
+
+ipcMain.on('desktop:switch-url', (_event, target) => {
+  if (!mainWindow) return;
+  if (target === 'remote') {
+    appBaseUrl = DEFAULT_REMOTE_URL;
+    mainWindow.loadURL(DEFAULT_REMOTE_URL).catch(() => {});
+  } else if (target === 'local' && gateway?.gatewayUrl) {
+    appBaseUrl = gateway.gatewayUrl;
+    mainWindow.loadURL(appBaseUrl).catch(() => {});
   }
 });
 

@@ -10,6 +10,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 const desktopApi = {
   isDesktop: true,
+  isAppImage: Boolean(process.env.APPIMAGE),
   platform: process.platform,
   version: process.env.npm_package_version || '1.0.0',
 
@@ -91,7 +92,10 @@ const desktopApi = {
   minimize: () => ipcRenderer.send('desktop:window-action', 'minimize'),
   maximize: () => ipcRenderer.send('desktop:window-action', 'maximize'),
   close: () => ipcRenderer.send('desktop:window-action', 'close'),
-  isMaximized: () => ipcRenderer.invoke('desktop:is-maximized')
+  isMaximized: () => ipcRenderer.invoke('desktop:is-maximized'),
+  reload: (ignoreCache = false) => ipcRenderer.send('desktop:window-action', ignoreCache ? 'reload-force' : 'reload'),
+  toggleFullscreen: () => ipcRenderer.send('desktop:window-action', 'toggle-fullscreen'),
+  switchUrl: (target) => ipcRenderer.send('desktop:switch-url', target)
 };
 
 contextBridge.exposeInMainWorld('lineopsDesktop', desktopApi);
