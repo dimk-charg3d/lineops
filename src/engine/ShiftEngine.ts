@@ -2662,7 +2662,8 @@ export class ShiftEngine {
     if (!task || task.status !== 'QUEUED' || !task.awaitingApproval) return;
     this.tasks = this.tasks.map(t => (t.id === taskId ? { ...t, awaitingApproval: undefined, waitingReason: undefined } : t));
     const ids = [...new Set(workerIds)].slice(0, 20);
-    for (const id of ids) this.manuallyAssignTask(taskId, id, true);
+    const reason = edited ? `Выбор диспетчера (${by})` : undefined;
+    for (const id of ids) this.manuallyAssignTask(taskId, id, true, reason);
     const after = this.tasks.find(t => t.id === taskId);
     const crewSize = after?.crew.length ?? 0;
     this.tasks = this.tasks.map(t => (t.id === taskId ? { ...t, approval: { by, ...(device ? { device } : {}), atSimSec: this.simClockSec, edited, crewSize } } : t));
