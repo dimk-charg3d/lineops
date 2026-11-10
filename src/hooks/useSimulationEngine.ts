@@ -23,6 +23,7 @@ import { ShiftEngine, EngineCommand, EngineState } from '../engine/ShiftEngine';
 import type { ShiftOperatorInfo } from '../engine/types';
 import { restoreVehiclePool } from '../services/vehiclePool';
 import type { NewWorkerInput } from '../engine/roster';
+import { notifyDesktop } from '../services/desktop';
 import { AlgorithmBenchmarkResult } from '../services/algorithmBenchmark';
 import type { Courier } from '../services/partsLogistics';
 import { runControlTestSuite, ControlTestReport } from '../services/controlTests';
@@ -101,6 +102,8 @@ export function useSimulationEngine(
     setNotificationBanner(msg);
     if (bannerTimer.current) clearTimeout(bannerTimer.current);
     bannerTimer.current = setTimeout(() => setNotificationBanner(null), durationMs);
+    const urgency = msg.includes('AOG') || msg.includes('ЧС') ? 'critical' : 'normal';
+    notifyDesktop('LineOps', msg, { urgency });
   }, []);
 
   const lastPublish = useRef(0);

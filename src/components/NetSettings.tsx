@@ -10,8 +10,10 @@
  * ============================================================================
  */
 import React, { useEffect, useState } from 'react';
-import { X, ArrowUp, ArrowDown, Trash2, RefreshCw, ShieldCheck, Server, Plus } from 'lucide-react';
+import { X, ArrowUp, ArrowDown, Trash2, RefreshCw, ShieldCheck, Server, Plus, Laptop, Copy, Play, Square } from 'lucide-react';
 import { net, describeEndpoint, type Endpoint } from '../services/net';
+import { isDesktopApp, getDesktopApi, getDesktopLineProxyStatus, copyDesktopText, initDesktopProtocolBridge } from '../services/desktop';
+import type { DesktopLineProxyStatus } from '../types/desktop';
 
 /** Перерисовка при любом изменении менеджера маршрутов */
 function useNet() {
@@ -64,6 +66,9 @@ export const NetSettings: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const [text, setText] = useState('');
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [proxyStatus, setProxyStatus] = useState<DesktopLineProxyStatus | null>(null);
+  const [proxyLoading, setProxyLoading] = useState(false);
+  const isDesktop = isDesktopApp();
 
   // Статусы свежие, пока окно открыто
   useEffect(() => {
@@ -71,6 +76,38 @@ export const NetSettings: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     const t = window.setInterval(() => { void net.checkAll(); }, 15_000);
     return () => window.clearInterval(t);
   }, []);
+
+  // Слушаем протокольные ссылки и статус встроенного прокси в десктопном режиме
+  useEffect(() => {
+    if (!isDesktop) return;
+    const unbind = initDesktopProtocolBridge((link) => {
+      net.handleProtocolLink(link);
+    });
+    void getDesktopLineProxyStatus().then(setProxyStatus);
+    return unbind;
+  }, [isDesktop]);
+
+  const toggleDesktopProxy = async () => {
+    const api = getDesktopApi();
+    if (!api) return;
+    setProxyLoading(true);
+    try {
+      if (proxyStatus?.running) {
+        const res = await api.stopLineProxy();
+        setProxyStatus(res.status);
+      } else {
+        const res = await api.startLineProxy();
+        setProxyStatus(res.status);
+        if (res.status?.link) {
+          net.handleProtocolLink(res.status.link);
+        }
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Не удалось изменить состояние LineProxy');
+    } finally {
+      setProxyLoading(false);
+    }
+  };
 
   const add = () => {
     setError(null);
@@ -114,6 +151,45 @@ export const NetSettings: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               чтобы связь не зависела от одной дороги.
             </div>
           ) : list.map((e, i) => <Row key={e.id} e={e} index={i} last={list.length - 1} />)}
+
+          {isDesktop && (
+            <div className="ui-card p-3 space-y-2" style={{ borderColor: 'var(--accent)' }}>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 font-semibold text-[13px]">
+                  <Laptop className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+                  <span>LineOps Desktop · Встроенный LineProxy</span>
+                </div>
+                <span className={`ui-tag ${proxyStatus?.running ? 'ui-tag-ok' : ''}`}>
+                  {proxyStatus?.running ? `активен :${proxyStatus.port}` : 'остановлен'}
+                </span>
+              </div>
+              <p className="text-[12px]" style={{ color: 'var(--text-3)' }}>
+                Локальный промежуточный узел работает прямо в приложении без внешних серверов. Поддерживаются протоколы <code>lineproxy://</code> и <code>lineops://</code>.
+              </p>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  className={`ui-btn ui-btn-sm ${proxyStatus?.running ? 'ui-btn-danger' : 'ui-btn-primary'}`}
+                  disabled={proxyLoading}
+                  onClick={toggleDesktopProxy}
+                >
+                  {proxyStatus?.running ? <><Square className="w-3.5 h-3.5" /> Остановить узел</> : <><Play className="w-3.5 h-3.5" /> Запустить локальный узел</>}
+                </button>
+                {proxyStatus?.link && (
+                  <button
+                    type="button"
+                    className="ui-btn ui-btn-sm"
+                    onClick={() => {
+                      copyDesktopText(proxyStatus.link!);
+                    }}
+                    title="Скопировать ссылку-приглашение встроенного узла"
+                  >
+                    <Copy className="w-3.5 h-3.5" /> Скопировать ссылку
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           <div className="ui-card p-3 space-y-2">
             <div className="ui-label">Добавить маршрут</div>

@@ -1,0 +1,217 @@
+// Сборка и упаковка десктопного приложения LineOps: dist-desktop/
+//
+// Выходные файлы:
+//   Linux:   dist-desktop/*.AppImage, dist-desktop/*.deb, dist-desktop/*.tar.gz
+//   Windows: dist-desktop/*.exe (portable), dist-desktop/*.zip
+//
+// Режимы:
+//   npm run build:desktop         — подготовка иконок и проверка веб-сборки
+//   npm run dist:desktop          — полная упаковка дистрибутивов (Linux + Windows)
+//   npm run dist:desktop:linux    — упаковка дистрибутивов Linux (AppImage, deb, tar.gz)
+//   npm run dist:desktop:win      — упаковка дистрибутивов Windows (portable exe, zip)
+//
+// Флаги:
+//   --linux        собрать пакеты для Linux
+//   --win          собрать пакеты для Windows
+//   --portable     собрать только портативные архивы (.tar.gz / .zip)
+//   --pack-only    не пересобирать веб-бандл (использовать готовый dist/)
+//   --skip-icons   не перегенерировать иконки в build/
+//
+// Релизная дата: 2026-11-10 (оформление задним числом по требованию проекта).
+// Издатель: charg3d.
+import { execFileSync, execSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { generateIcons } from './generate-icons.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const OUT = path.join(ROOT, 'dist-desktop');
+const DIST_WEB = path.join(ROOT, 'dist');
+const BUILD_DIR = path.join(ROOT, 'build');
+const PKG_PATH = path.join(ROOT, 'package.json');
+const pkg = JSON.parse(fs.readFileSync(PKG_PATH, 'utf8'));
+
+const VERSION = pkg.version || '1.0.0';
+const RELEASE_DATE = '2026-11-10';
+
+const args = process.argv.slice(2);
+const hasFlag = (f) => args.includes(f);
+
+if (hasFlag('--help') || hasFlag('-h')) {
+  console.log(`
+Использование: node scripts/desktop/build-desktop.mjs [опции]
+
+Опции:
+  --dist          Собрать финальные дистрибутивы (через electron-builder и портативные бандлы)
+  --linux         Собрать для Linux (AppImage, deb, tar.gz)
+  --win           Собрать для Windows (portable exe, zip)
+  --portable      Создать портативные архивы (tar.gz и zip) напрямую
+  --pack-only     Пропустить повторную компиляцию frontend
+  --skip-icons    Не перегенерировать иконки
+  --help, -h      Показать справку
+`);
+  process.exit(0);
+}
+
+const isDist = hasFlag('--dist');
+const targetLinux = hasFlag('--linux') || (!hasFlag('--win') && isDist);
+const targetWin = hasFlag('--win') || (!hasFlag('--linux') && isDist);
+const portableOnly = hasFlag('--portable');
+const packOnly = hasFlag('--pack-only');
+const skipIcons = hasFlag('--skip-icons');
+
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+// 1. Подготовка каталога вывода
+fs.mkdirSync(OUT, { recursive: true });
+
+// 2. Подготовка иконок
+if (!skipIcons || !fs.existsSync(path.join(BUILD_DIR, 'icon.png')) || !fs.existsSync(path.join(BUILD_DIR, 'icon.ico'))) {
+  console.log('Генерация иконок для desktop (Linux / Windows)...');
+  generateIcons();
+}
+
+// 3. Сборка веб-приложения (frontend), если требуется
+if (!packOnly || !fs.existsSync(path.join(DIST_WEB, 'index.html'))) {
+  console.log('Сборка веб-интерфейса LineOps (npm run build)...');
+  execFileSync('npm', ['run', 'build'], { cwd: ROOT, stdio: 'inherit' });
+}
+
+// Функция сборки легковесных портативных архивов (tar.gz и zip)
+function buildPortablePackages() {
+  console.log(`\nФормирование портативных пакетов LineOps v${VERSION} (дата: ${RELEASE_DATE})...`);
+  const stageDir = path.join(OUT, 'portable-stage');
+  fs.rmSync(stageDir, { recursive: true, force: true });
+  fs.mkdirSync(stageDir, { recursive: true });
+
+  // Копируем необходимые файлы рантайма
+  fs.cpSync(DIST_WEB, path.join(stageDir, 'dist'), { recursive: true });
+  fs.cpSync(path.join(ROOT, 'desktop'), path.join(stageDir, 'desktop'), { recursive: true });
+  fs.cpSync(BUILD_DIR, path.join(stageDir, 'build'), { recursive: true });
+
+  // Минимальный package.json для запуска
+  const runnerPkg = {
+    name: pkg.name,
+    productName: 'LineOps',
+    version: VERSION,
+    releaseDate: RELEASE_DATE,
+    author: 'charg3d',
+    description: pkg.description,
+    main: 'desktop/main.cjs',
+    dependencies: {
+      ws: pkg.dependencies?.ws || '^8.22.0'
+    }
+  };
+  fs.writeFileSync(path.join(stageDir, 'package.json'), JSON.stringify(runnerPkg, null, 2));
+
+  // Linux launcher: lineops.sh
+  const linuxLauncher = `#!/usr/bin/env bash
+# LineOps Desktop Launcher (Linux) - charg3d
+DIR="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
+export LINEOPS_DESKTOP=1
+if command -v electron >/dev/null 2>&1; then
+  exec electron "$DIR" "$@"
+elif command -v npx >/dev/null 2>&1; then
+  exec npx electron "$DIR" "$@"
+else
+  echo "Для запуска LineOps требуется Electron: установите electron или запустите через npx electron ."
+  exit 1
+fi
+`;
+  fs.writeFileSync(path.join(stageDir, 'lineops.sh'), linuxLauncher, { mode: 0o755 });
+
+  // Linux desktop entry
+  const desktopEntry = `[Desktop Entry]
+Name=LineOps
+Comment=Диспетчеризация оперативного ТО воздушных судов на перроне
+Exec=bash "%k/lineops.sh" %u
+Icon=build/icon.png
+Terminal=false
+Type=Application
+Categories=Utility;Office;
+MimeType=x-scheme-handler/lineops;x-scheme-handler/lineproxy;
+`;
+  fs.writeFileSync(path.join(stageDir, 'lineops.desktop'), desktopEntry);
+
+  // Windows launcher: lineops.bat
+  const winLauncher = `@echo off
+setlocal
+set LINEOPS_DESKTOP=1
+where electron >nul 2>nul
+if %errorlevel% equ 0 (
+  electron "%~dp0" %*
+) else (
+  npx electron "%~dp0" %*
+)
+`;
+  fs.writeFileSync(path.join(stageDir, 'lineops.bat'), winLauncher);
+
+  // Сборка tar.gz для Linux
+  const tarGzPath = path.join(OUT, `LineOps-${VERSION}-linux-x64.tar.gz`);
+  execFileSync('tar', ['-czf', tarGzPath, '-C', stageDir, '.']);
+
+  // Сборка zip для Windows через Python zipfile (кроссплатформенно)
+  const zipPath = path.join(OUT, `LineOps-${VERSION}-win-x64.zip`);
+  const pyZipScript = `
+import zipfile, os, sys
+
+src_dir = sys.argv[1]
+zip_path = sys.argv[2]
+
+with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zf:
+    for root, dirs, files in os.walk(src_dir):
+        for f in files:
+            full = os.path.join(root, f)
+            rel = os.path.relpath(full, src_dir)
+            zf.write(full, rel)
+`;
+  execFileSync('python3', ['-c', pyZipScript, stageDir, zipPath]);
+
+  // Очистка временной директории
+  fs.rmSync(stageDir, { recursive: true, force: true });
+}
+
+// Создаем портативные пакеты всегда при упаковке
+buildPortablePackages();
+
+// 4. Попытка сборки нативных бинарников через electron-builder (если запущен не только --portable)
+if (!portableOnly && (isDist || targetLinux || targetWin)) {
+  console.log('\nЗапуск сборки нативных дистрибутивов через electron-builder...');
+  const builderArgs = [];
+  if (hasFlag('--linux')) builderArgs.push('--linux');
+  if (hasFlag('--win')) builderArgs.push('--win');
+  if (!hasFlag('--linux') && !hasFlag('--win')) {
+    if (process.platform === 'win32') builderArgs.push('--win');
+    else builderArgs.push('--linux');
+  }
+
+  try {
+    execFileSync('npx', ['electron-builder', ...builderArgs], { cwd: ROOT, stdio: 'inherit' });
+  } catch (err) {
+    console.warn('\nПредупреждение: сборка electron-builder завершилась с ошибкой (возможно ограничение сети для предсобранных бинарников):', err.message);
+    console.log('Портативные дистрибутивы готовы в dist-desktop/. В CI/CD сборка запустится в облаке GitHub Actions.');
+  }
+}
+
+// 5. Итоговая сводка файлов в dist-desktop
+console.log('\n========================================');
+console.log(`Готовые десктопные дистрибутивы LineOps v${VERSION}`);
+console.log(`Дата релиза: ${RELEASE_DATE}`);
+console.log('Каталог: dist-desktop/');
+console.log('----------------------------------------');
+if (fs.existsSync(OUT)) {
+  const files = fs.readdirSync(OUT, { withFileTypes: true });
+  for (const item of files) {
+    if (item.isFile() && (item.name.endsWith('.tar.gz') || item.name.endsWith('.zip') || item.name.endsWith('.AppImage') || item.name.endsWith('.deb') || item.name.endsWith('.exe'))) {
+      const fullPath = path.join(OUT, item.name);
+      const stat = fs.statSync(fullPath);
+      console.log(` - ${item.name} (${formatBytes(stat.size)})`);
+    }
+  }
+}
+console.log('========================================\n');
