@@ -20,6 +20,7 @@ const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, Notification, shel
 const path = require('node:path');
 const fs = require('node:fs');
 const { EmbeddedLineProxy } = require('./embeddedProxy.cjs');
+const { EmbeddedServerGateway } = require('./embeddedServer.cjs');
 
 // Единый экземпляр приложения (Single Instance Lock)
 const gotTheLock = app.requestSingleInstanceLock();
@@ -50,6 +51,9 @@ let tray = null;
 let isQuitting = false;
 let pendingProtocolLink = null;
 let activeLineProxyLink = null;
+let appBaseUrl = 'http://127.0.0.1:8091/';
+/** @type {EmbeddedServerGateway | null} */
+let gateway = null;
 
 // Инициализация встроенного менеджера LineProxy
 const embeddedProxy = new EmbeddedLineProxy(app.isReady() ? app.getPath('userData') : null);
@@ -232,6 +236,34 @@ function createMainWindow() {
     mainWindow = null;
   });
 
+  // Обработка горячих клавиш: Ctrl+R / F5 (перезагрузка), F12 (DevTools)
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if ((input.control || input.meta) && input.key.toLowerCase() === 'r') {
+      event.preventDefault();
+      if (input.shift) {
+        mainWindow.webContents.reloadIgnoringCache();
+      } else {
+        mainWindow.webContents.reload();
+      }
+    } else if (input.key === 'F5') {
+      event.preventDefault();
+      mainWindow.webContents.reload();
+    } else if (input.key === 'F12') {
+      event.preventDefault();
+      mainWindow.webContents.toggleDevTools();
+    }
+  });
+
+  // Автоматическое восстановление при сбое загрузки страницы
+  mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
+    console.warn('[LineOps Desktop] Load failed:', errorCode, errorDescription, validatedURL);
+    if (appBaseUrl && validatedURL !== appBaseUrl) {
+      setTimeout(() => {
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.loadURL(appBaseUrl);
+      }, 500);
+    }
+  });
+
   // Загрузка контента
   loadAppUrl();
 
@@ -245,7 +277,7 @@ function createMainWindow() {
 }
 
 /**
- * Загрузка URL или файла приложения.
+ * Загрузка URL приложения через встроенный локальный шлюз.
  */
 async function loadAppUrl() {
   if (!mainWindow) return;
@@ -253,6 +285,7 @@ async function loadAppUrl() {
   const startUrl = process.env.ELECTRON_START_URL;
   if (startUrl) {
     try {
+      appBaseUrl = startUrl;
       await mainWindow.loadURL(startUrl);
       return;
     } catch (e) {
@@ -260,26 +293,213 @@ async function loadAppUrl() {
     }
   }
 
+  // Запуск встроенного шлюза (раздача dist/ + API/WS бэкенд на 127.0.0.1)
+  if (!gateway) {
+    gateway = new EmbeddedServerGateway({
+      rootDir: path.resolve(__dirname, '..'),
+      userDataPath: app.getPath('userData')
+    });
+  }
+
+  try {
+    appBaseUrl = await gateway.start();
+    await mainWindow.loadURL(appBaseUrl);
+    setupApplicationMenu();
+    return;
+  } catch (err) {
+    console.error('[LineOps Desktop] Failed to start embedded gateway, fallback to static file:', err);
+  }
+
   const distIndex = path.join(__dirname, '../dist/index.html');
   if (fs.existsSync(distIndex)) {
     try {
       await mainWindow.loadFile(distIndex);
+      setupApplicationMenu();
       return;
     } catch (e) {
       console.warn('[LineOps Desktop] Failed to load dist/index.html:', e);
     }
   }
 
-  // Попытка подключиться к локальному Vite dev server
-  try {
-    await mainWindow.loadURL('http://localhost:5173');
-  } catch {
-    // Резервная страница заглушки
-    const fallbackPath = path.join(__dirname, 'fallback.html');
-    if (fs.existsSync(fallbackPath)) {
-      await mainWindow.loadFile(fallbackPath);
-    }
+  // Резервная страница заглушки
+  const fallbackPath = path.join(__dirname, 'fallback.html');
+  if (fs.existsSync(fallbackPath)) {
+    await mainWindow.loadFile(fallbackPath);
+    setupApplicationMenu();
   }
+}
+
+/**
+ * Настройка главного меню окна с поддержкой шорткатов.
+ */
+function setupApplicationMenu() {
+  const isMac = process.platform === 'darwin';
+  const template = [
+    ...(isMac ? [{
+      label: app.name,
+      submenu: [
+        { role: 'about', label: 'О программе LineOps' },
+        { type: 'separator' },
+        { role: 'services', label: 'Службы' },
+        { type: 'separator' },
+        { role: 'hide', label: 'Скрыть LineOps' },
+        { role: 'hideOthers', label: 'Скрыть остальные' },
+        { role: 'unhide', label: 'Показать все' },
+        { type: 'separator' },
+        { role: 'quit', label: 'Завершить LineOps' }
+      ]
+    }] : []),
+    {
+      label: 'Файл',
+      submenu: [
+        {
+          label: 'Свернуть в трей',
+          accelerator: 'CmdOrCtrl+W',
+          click: () => {
+            if (mainWindow) mainWindow.hide();
+          }
+        },
+        { type: 'separator' },
+        {
+          label: 'Выход',
+          accelerator: isMac ? 'Cmd+Q' : 'Ctrl+Q',
+          click: () => {
+            isQuitting = true;
+            app.quit();
+          }
+        }
+      ]
+    },
+    {
+      label: 'Правка',
+      submenu: [
+        { role: 'undo', label: 'Отменить' },
+        { role: 'redo', label: 'Повторить' },
+        { type: 'separator' },
+        { role: 'cut', label: 'Вырезать' },
+        { role: 'copy', label: 'Копировать' },
+        { role: 'paste', label: 'Вставить' },
+        { role: 'selectAll', label: 'Выбрать всё' }
+      ]
+    },
+    {
+      label: 'Вид',
+      submenu: [
+        {
+          label: 'Перезагрузить',
+          accelerator: 'CmdOrCtrl+R',
+          click: () => {
+            if (mainWindow) mainWindow.webContents.reload();
+          }
+        },
+        {
+          label: 'Принудительная перезагрузка',
+          accelerator: 'CmdOrCtrl+Shift+R',
+          click: () => {
+            if (mainWindow) mainWindow.webContents.reloadIgnoringCache();
+          }
+        },
+        { type: 'separator' },
+        {
+          label: 'Инструменты разработчика',
+          accelerator: 'CmdOrCtrl+Shift+I',
+          click: () => {
+            if (mainWindow) mainWindow.webContents.toggleDevTools();
+          }
+        },
+        { type: 'separator' },
+        { role: 'resetZoom', label: 'Сбросить масштаб' },
+        { role: 'zoomIn', label: 'Увеличить' },
+        { role: 'zoomOut', label: 'Уменьшить' },
+        { type: 'separator' },
+        { role: 'togglefullscreen', label: 'Полноэкранный режим' }
+      ]
+    },
+    {
+      label: 'Навигация',
+      submenu: [
+        {
+          label: 'Рабочее место диспетчера',
+          accelerator: 'CmdOrCtrl+1',
+          click: () => {
+            if (mainWindow) mainWindow.loadURL(`${appBaseUrl}#/`);
+          }
+        },
+        {
+          label: 'Кабинет начальника смены',
+          accelerator: 'CmdOrCtrl+2',
+          click: () => {
+            if (mainWindow) mainWindow.loadURL(`${appBaseUrl}#/shift-lead`);
+          }
+        },
+        {
+          label: 'Интерфейс инженера на перроне',
+          accelerator: 'CmdOrCtrl+3',
+          click: () => {
+            if (mainWindow) mainWindow.loadURL(`${appBaseUrl}#/engineer`);
+          }
+        }
+      ]
+    },
+    {
+      label: 'LineProxy',
+      submenu: [
+        {
+          label: 'Скопировать ссылку подключения (QR/Link)',
+          accelerator: 'CmdOrCtrl+L',
+          click: () => {
+            const link = activeLineProxyLink || embeddedProxy.getStatus().link;
+            if (link) {
+              clipboard.writeText(link);
+              if (Notification.isSupported()) {
+                new Notification({
+                  title: 'LineProxy',
+                  body: 'Ссылка скопирована в буфер обмена',
+                  icon: getAppIcon()
+                }).show();
+              }
+            }
+          }
+        },
+        {
+          label: 'Запустить / остановить локальный узел',
+          click: async () => {
+            const status = embeddedProxy.getStatus();
+            if (status.running) await embeddedProxy.stop();
+            else await embeddedProxy.start();
+            updateTrayMenu();
+          }
+        }
+      ]
+    },
+    {
+      label: 'Справка',
+      submenu: [
+        {
+          label: 'Открыть в веб-браузере',
+          click: () => {
+            if (appBaseUrl) shell.openExternal(appBaseUrl);
+          }
+        },
+        {
+          label: 'О программе LineOps',
+          click: () => {
+            const { dialog } = require('electron');
+            dialog.showMessageBox(mainWindow, {
+              type: 'info',
+              title: 'LineOps Desktop',
+              message: 'LineOps v1.0.0 — Диспетчеризация оперативного ТО ВС на перроне',
+              detail: `Издатель: charg3d\nДата сборки: 2026-11-10\nЛокальный шлюз: ${appBaseUrl}\nElectron: ${process.versions.electron}\nNode: ${process.versions.node}`,
+              icon: getAppIcon()
+            });
+          }
+        }
+      ]
+    }
+  ];
+
+  const menu = Menu.buildFromTemplate(template);
+  Menu.setApplicationMenu(menu);
 }
 
 /**
@@ -518,8 +738,14 @@ app.whenReady().then(async () => {
   });
 });
 
-app.on('before-quit', () => {
+app.on('before-quit', async () => {
   isQuitting = true;
+  if (gateway) {
+    try { await gateway.stop(); } catch {}
+  }
+  if (embeddedProxy) {
+    try { await embeddedProxy.stop(); } catch {}
+  }
 });
 
 app.on('window-all-closed', () => {

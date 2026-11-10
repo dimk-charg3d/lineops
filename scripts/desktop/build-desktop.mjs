@@ -93,6 +93,15 @@ function buildPortablePackages() {
   fs.cpSync(DIST_WEB, path.join(stageDir, 'dist'), { recursive: true });
   fs.cpSync(path.join(ROOT, 'desktop'), path.join(stageDir, 'desktop'), { recursive: true });
   fs.cpSync(BUILD_DIR, path.join(stageDir, 'build'), { recursive: true });
+  if (fs.existsSync(path.join(ROOT, 'server'))) {
+    fs.cpSync(path.join(ROOT, 'server'), path.join(stageDir, 'server'), {
+      recursive: true,
+      filter: (src) => !src.includes('.test.') && !src.includes('node_modules')
+    });
+  }
+  if (fs.existsSync(path.join(ROOT, 'src/lineproxy'))) {
+    fs.cpSync(path.join(ROOT, 'src/lineproxy'), path.join(stageDir, 'src/lineproxy'), { recursive: true });
+  }
 
   // Минимальный package.json для запуска
   const runnerPkg = {
