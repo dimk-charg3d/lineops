@@ -47,8 +47,15 @@ export const candidateTier = (reqCat: CategoryCode, workerCat: CategoryCode, arr
   return reqCat === workerCat ? 0 : 1;
 };
 
-export const candidateKey = (reqCat: CategoryCode, workerCat: CategoryCode, arrivalMin: number, slaLimit: number): number =>
-  candidateTier(reqCat, workerCat, arrivalMin, slaLimit) * TIER_GAP + arrivalMin;
+export const candidateKey = (reqCat: CategoryCode, workerCat: CategoryCode, arrivalMin: number, slaLimit: number, distanceMeters?: number): number => {
+  const tier = candidateTier(reqCat, workerCat, arrivalMin, slaLimit);
+  let metric = arrivalMin;
+  if (getTuning().minDistanceWithinSla && tier === 0) {
+    const distKm = (distanceMeters ?? 0) / 1000;
+    metric = distKm * 1.5 + arrivalMin * 0.1;
+  }
+  return tier * TIER_GAP + metric;
+};
 
 export interface ChoiceAudit {
   ok: boolean;
@@ -70,11 +77,11 @@ export function auditChoice(
 ): ChoiceAudit {
   const pool = alternatives.filter(m =>
     overqualAllowed(reqCat, m.categoryCode) && hasUsableRoute(m) && m.workerId !== chosen.workerId);
-  const chosenKey = candidateKey(reqCat, chosen.categoryCode, chosen.etaMinutes, slaLimit);
+  const chosenKey = candidateKey(reqCat, chosen.categoryCode, chosen.etaMinutes, slaLimit, chosen.distanceMeters);
   let best: TaskCrewMember = chosen;
   let bestKey = chosenKey;
   for (const m of pool) {
-    const k = candidateKey(reqCat, m.categoryCode, m.etaMinutes, slaLimit);
+    const k = candidateKey(reqCat, m.categoryCode, m.etaMinutes, slaLimit, m.distanceMeters);
     if (k < bestKey) { bestKey = k; best = m; }
   }
   return {
@@ -297,7 +304,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
   /** Норматив для яруса: весь или его остаток за вычетом прождённого (тюнинг queueAwareSla) */
   const limitOf = (q: OtoTask): number =>
     getTuning().queueAwareSla ? q.slaLimitMinutes - (q.elapsedQueueSec || 0) / 60 : q.slaLimitMinutes;
-  const slotKey = (reqCat: CategoryCode, w: Worker, arrival: number, q: OtoTask, stand: Stand, delay: number): number => {
+  const slotKey = (reqCat: CategoryCode, w: Worker, arrival: number, q: OtoTask, stand: Stand, delay: number, distanceMeters?: number): number => {
     const limit = limitOf(q);
     const tier = candidateTier(reqCat, w.categoryCode, arrival, limit);
     let metric = arrival;
@@ -308,6 +315,11 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     if (algorithm === 'DIRECT') metric = Math.hypot(w.x - stand.x, w.y - stand.y) + delay;
     else if (algorithm === 'ZONE') { const z = zoneOf(stand); metric = arrival + (z && w.baseId !== z ? 500 : 0); }
     else if (algorithm === 'FIFO') metric = workerRank.get(w.id) ?? 0;
+    else if (getTuning().minDistanceWithinSla && tier === 0) {
+      // Двухкритериальная оптимизация ресурса: внутри окна норматива минимизируем пробег техники
+      const distKm = (distanceMeters ?? 0) / 1000;
+      metric = distKm * 1.5 + arrival * 0.1;
+    }
     return tier * TIER_GAP + metric;
   };
   /** Порядок раздачи для последовательных алгоритмов: FIFO — по давности вызова, остальные — как в матрице (по срочности) */
@@ -544,12 +556,12 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     // tie-break (усталость, защита баз, загрузка) с весом не более
     // TIE_BUDGET / rows на строку — сумма tie-break по всей матрице меньше 0.1 мин
     // и не может перевесить реальную разницу ETA.
-    const costOf = (arrival: number, w: Worker, q: OtoTask, delay: number, reqCat: CategoryCode, rows: number, stand: Stand): number => {
+    const costOf = (arrival: number, w: Worker, q: OtoTask, delay: number, reqCat: CategoryCode, rows: number, stand: Stand, distanceMeters?: number): number => {
       const fatigue = getTuning().fatigueTieBreak ? Math.min(w.dispatchedCount || 0, FATIGUE_CAP) / FATIGUE_CAP : 0;
       const zone = delay === 0 && (freeByBase.get(w.baseId) || 0) - 1 < 2 ? 1 : 0;
       const activeLoad = delay > 0 ? Math.min(1, (load[w.id] || 0) / 3) : 0;
       const tie = ((fatigue * 0.5 + zone * 0.3 + activeLoad * 0.2) * TIE_BUDGET) / Math.max(1, rows);
-      return slotKey(reqCat, w, arrival, q, stand, delay) + tie - priorityBonus(q.priority);
+      return slotKey(reqCat, w, arrival, q, stand, delay, distanceMeters) + tie - priorityBonus(q.priority);
     };
 
     // ---- Step 2a: single-member calls (crew size 1) ----
@@ -606,7 +618,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
           const member = fastCalculateEta(w, stand, q.requiredVehicle);
           etaCache[ti][ci] = member;
           row.push(hasUsableRoute(member)
-            ? costOf(delay + member.etaMinutes, w, q, delay, q.categoryCode, matrixTasks.length, stand)
+            ? costOf(delay + member.etaMinutes, w, q, delay, q.categoryCode, matrixTasks.length, stand, member.distanceMeters)
             : INF);
         }
         costMatrix.push(row);
@@ -687,7 +699,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
           if (!canServe(w, cat, stand.aircraftType)) continue;
           const m = fastCalculateEta(w, stand, withGse ? q.requiredVehicle : undefined);
           if (!hasUsableRoute(m)) continue;
-          const eff = slotKey(cat, w, m.etaMinutes, q, stand, 0);
+          const eff = slotKey(cat, w, m.etaMinutes, q, stand, 0, m.distanceMeters);
           if (!best || eff < best.eff) best = { w, member: m, eff };
         }
         return best;
@@ -755,7 +767,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
             if (!canServe(w, cat, stand.aircraftType)) { row.push(INF); continue; }
             const member = fastCalculateEta(w, stand, cat === gseCatOf(q) ? q.requiredVehicle : undefined);
             etaCache[ri][ci] = member;
-            row.push(hasUsableRoute(member) ? costOf(member.etaMinutes, w, q, 0, cat, group.length, stand) : INF);
+            row.push(hasUsableRoute(member) ? costOf(member.etaMinutes, w, q, 0, cat, group.length, stand, member.distanceMeters) : INF);
           }
           costMatrix.push(row);
         }

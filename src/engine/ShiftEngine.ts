@@ -1861,7 +1861,7 @@ export class ShiftEngine {
       if (!Number.isFinite(m.etaMinutes) || m.waypoints.length === 0) continue;
       // То же правило, что у ядра: на слот A сначала техник A, B1/B2 — только
       // если ни один A не успевает в регламент; дальше — по времени прибытия
-      const key = candidateKey(slot, w.categoryCode, m.etaMinutes, task.slaLimitMinutes || 15);
+      const key = candidateKey(slot, w.categoryCode, m.etaMinutes, task.slaLimitMinutes || 15, m.distanceMeters);
       if (!best || key < best.key) best = { w, m, key };
     }
 
