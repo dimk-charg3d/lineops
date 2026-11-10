@@ -97,7 +97,13 @@ class EmbeddedServerGateway {
       return;
     }
 
-    const serverScript = path.join(this.rootDir, 'server/index.mjs');
+    let serverScript = path.join(this.rootDir, 'server/index.mjs');
+    if (!fs.existsSync(serverScript) && process.resourcesPath) {
+      const unpacked = path.join(process.resourcesPath, 'app.asar.unpacked', 'server', 'index.mjs');
+      if (fs.existsSync(unpacked)) {
+        serverScript = unpacked;
+      }
+    }
     if (!fs.existsSync(serverScript)) {
       console.warn('[Desktop Gateway] server/index.mjs не найден, пропуск запуска бэкенда');
       return;
@@ -110,6 +116,7 @@ class EmbeddedServerGateway {
     console.log(`[Desktop Gateway] Запуск встроенного ядра LineOps на порту ${this.backendPort}...`);
     const env = {
       ...process.env,
+      ELECTRON_RUN_AS_NODE: '1',
       NODE_ENV: 'production',
       LINEOPS_PORT: String(this.backendPort),
       LINEOPS_DB: dbPath,
@@ -120,7 +127,7 @@ class EmbeddedServerGateway {
 
     const nodeExec = process.execPath;
     this.serverProcess = spawn(nodeExec, [serverScript], {
-      cwd: this.rootDir,
+      cwd: path.dirname(path.dirname(serverScript)),
       env,
       stdio: ['ignore', 'pipe', 'pipe']
     });
@@ -148,7 +155,11 @@ class EmbeddedServerGateway {
     await this.startBackendIfNeeded();
 
     this.gatewayPort = await this.findFreePort(8091);
-    const distDir = this.distDir;
+    let distDir = this.distDir;
+    if (!fs.existsSync(distDir) && process.resourcesPath) {
+      const unpackedDist = path.join(process.resourcesPath, 'app.asar.unpacked', 'dist');
+      if (fs.existsSync(unpackedDist)) distDir = unpackedDist;
+    }
     const backendPort = this.backendPort;
 
     this.gatewayServer = http.createServer((req, res) => {

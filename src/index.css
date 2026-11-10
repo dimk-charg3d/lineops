@@ -46,6 +46,14 @@
   --kind-hangar-soft: rgba(129, 140, 248, 0.14);
 }
 
+/* Десктопная поддержка окон Electron / AppImage */
+.app-drag {
+  -webkit-app-region: drag;
+}
+.no-drag {
+  -webkit-app-region: no-drag;
+}
+
 @layer base {
   html {
     font-family: 'Montserrat Alternates', system-ui, -apple-system, 'Segoe UI', sans-serif;
