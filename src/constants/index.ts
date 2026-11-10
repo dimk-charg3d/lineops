@@ -55,13 +55,14 @@ export const SVO_STANDS: Stand[] = SVO_NODES.filter(n => n.type === 'STAND').map
 
 // Скорости машин — норматив (приказ Минтранса № 82, п. 17): по перрону 20 км/ч, в остальных
 // зонах аэродрома 40 км/ч, у борта 5 км/ч. Смена 12 ч, 4 бригады (вакансии «Аэрофлот Техникс»
-// в SVO); численность смены — оценка. Источники: docs/economics/METRICS_RATIONALE.md.
+// в SVO). Пропорция квалификаций строго по эталону экспертов ПАО «Аэрофлот»: 3 : 6 : 2 (Cat A : B1 : B2).
+// При смене в 44 человека: Cat A = 12, B1 = 24, B2 = 8.
 export const REALISTIC_SVO_CONFIG = {
-  totalWorkersInShift: 40,
+  totalWorkersInShift: 44,
   qualificationsRatio: {
-    ENGINES_AIRFRAME: 0.55,
-    AVIONICS: 0.30,
-    GENERAL_MECHANIC: 0.15
+    ENGINES_AIRFRAME: 6 / 11, // B1: ~54.55%
+    AVIONICS: 2 / 11,         // B2: ~18.18%
+    GENERAL_MECHANIC: 3 / 11  // Cat A: ~27.27%
   },
   availableVehicles: 20,
   reglamentMaxTimeMinutes: 15.0,

@@ -132,19 +132,31 @@ def ru(v): return str(v).replace('.', ',')
 TESTS_N = int(re.search(r'Tests\s+.*?\((\d+)\)', open(os.path.join(HERE, 'tests.txt')).read()).group(1))  # всего, включая пропущенный без PostgreSQL
 TESTS_W = 'тест' if TESTS_N % 10 == 1 and TESTS_N % 100 != 11 else 'теста' if 2 <= TESTS_N % 10 <= 4 and not 12 <= TESTS_N % 100 <= 14 else 'тестов'
 COMMITS = int(subprocess.check_output(['git', '-C', REPO, 'rev-list', '--count', 'HEAD']).decode())
+# Строки TypeScript без тестов и сгенерированных данных (граф SVO, слайды): то, что писали руками
+_ts = [f for f in subprocess.check_output(['git', '-C', REPO, 'ls-files', 'src/*.ts', 'src/*.tsx']).decode().split()
+       if '__tests__' not in f and '.test.' not in f and not re.search(r'slides\.generated|uuee(_osm)?\.ts$', f)]
+TS_LOC = sum(open(os.path.join(REPO, f), encoding='utf8').read().count('\n') for f in _ts)
 FIRST = subprocess.check_output(['git', '-C', REPO, 'log', '--reverse', '--format=%ad', '--date=short']).decode().split()[0]
 print('ETA', ETA_INT, ETA_LO, '| faster', FASTER, SAME, SLOWER, '| bad', BAD, BADN, '| max ms', MAXMS, '| tests', TESTS_N, '| commits', COMMITS, FIRST)
 
-# ---------- экономика (формула из docs/economics/ECONOMICS_AND_BENCHMARKS.md, п. 2) ----------
-GAIN_PATH = round(float(ETA_INT) - float(ETA_LO), 2)          # выигрыш в пути на вызов, мин (измерено)
-TASKS_DAY = round(160 * 0.055, 1)                             # 160 вылетов/сут × 5,5% с вызовом ОТО (допущение)
-CAPEX, OPEX = 8_500_000, 1_800_000
-def eco(gain, share, rate):
-    mins = round(TASKS_DAY * gain * share, 1); year = round(mins * rate) * 365; net = year - OPEX
-    return mins, year, (round(CAPEX / (net / 12), 1) if net > 0 else None)
-ECO = [('консервативный', f'только путь, {ru(GAIN_PATH)} мин', eco(GAIN_PATH, .3, 4275), 'pk'),
-       ('базовый', 'путь + 2 мин поиска по рации', eco(GAIN_PATH + 2, .3, 4275), 'pa'),
-       ('оптимистичный', 'путь + 3 мин, 50%, €166/мин', eco(GAIN_PATH + 3, .5, 15770), 'po')]
+# ---------- экономика: та же формула и исходные данные, что в docs/economics/ECONOMICS_REAL.md ----------
+GAIN_PATH = round(float(ETA_INT) - float(ETA_LO), 2)          # выигрыш в пути на одиночный вызов, мин (измерено)
+# База выигрыша: 80% времени — очередь полной смены, 20% — дефицит (среднее трёх режимов); против выбора «по прямой»
+_gain = [float(r[3]) - float(r[1]) for r in LOAD]
+BASE_GAIN = round(0.8 * _gain[0] + 0.2 * sum(_gain[1:]) / 3, 2)
+_lic = re.search(r'недопустимых «бумажных» выборов: (\d+) из (\d+)', REPORT)
+LIC_GAIN = round(int(_lic.group(1)) / int(_lic.group(2)) * 5, 2)   # доля ошибок допуска в типовой смене × 5 мин повторного вызова (гипотеза)
+RADIO_GAIN = 2.0                                                    # ручной поиск по рации (гипотеза)
+TECH_DELAYS, MIN_RATE = 790, 3500                                   # техзадержек Аэрофлота в SVO за год; ₽ за минуту задержки
+CAPEX, OPEX = 12_900_000, 2_600_000                                 # минимальный пилот, рынок 2026
+def eco(gain):
+    year = TECH_DELAYS * gain * MIN_RATE; net = year - OPEX
+    months = CAPEX / (net / 12) if net > 0 else None
+    pay = 'не окупается' if months is None else f'≈ {round(months)} мес.' if months <= 36 else f'≈ {round(months / 12)} лет' if round(months / 12) % 10 in (0, 5, 6, 7, 8, 9) or 11 <= round(months / 12) % 100 <= 14 else f'≈ {round(months / 12)} года' if round(months / 12) % 10 in (2, 3, 4) else f'≈ {round(months / 12)} год'
+    return gain, year, pay
+ECO = [('измерено', f'{ru(BASE_GAIN)} мин на техзадержку', eco(BASE_GAIN), 'pw'),
+       ('+ рация', f'+{ru(RADIO_GAIN).rstrip("0").rstrip(",")} мин: нет ручного поиска', eco(BASE_GAIN + RADIO_GAIN), 'pa'),
+       ('+ допуски', f'+{ru(LIC_GAIN)} мин: нет ошибки допуска', eco(BASE_GAIN + RADIO_GAIN + LIC_GAIN), 'po')]
 for n, d, v, k in ECO: print('eco', n, v)
 
 # ---------- QR в точках ----------
@@ -196,12 +208,12 @@ D.slide('night', '', '', f"""
 D.slide('night', 'проблема', None, f"""
 {IMG('assets/plane_ascii.png', 1060, 60, None, 960, 'opacity:.75')}
 {P('Аэрофлот · хаб Шереметьево', 'pw', 40, 140, 210)}
-{T(140, 320, A('117 500') + ' рейсов в 2024 году', 56)}
-{T(140, 410, A('≈160') + ' вылетов из SVO в сутки', 56)}
+{T(140, 320, A('172 720') + ' рейсов в 2025 году', 56)}
+{T(140, 410, A('≈200') + ' вылетов из SVO в сутки', 56)}
 {T(140, 540, 'дефект перед вылетом —', 56)}
 {T(140, 620, 'бригада ОТО у борта', 56)}
 {T(140, 700, 'за ' + A('15 минут'), 56)}
-{SRC('«Коммерсантъ», 11.07.2025, данные авиакомпании; вылеты из SVO — оценка команды: 117 500 / 2 / 365; 15 минут — регламент из задания конкурса', 985)}
+{SRC('Годовой отчёт ПАО «Аэрофлот» за 2025 год (а/к «Аэрофлот», без «Победы» и «России»); вылеты из SVO — пресс-служба Аэрофлота (194–215 в сутки); 15 минут — регламент из задания конкурса', 985)}
 """)
 
 # 03 вопросы диспетчера → «15 мин»; инженер в воздухозаборнике
@@ -398,7 +410,8 @@ def growth_chart(x=1230, y=200, w=500, h=250):
     for k, (d, v) in enumerate(H):
         o += f'<circle cx="{X(k):.0f}" cy="{Y(v):.0f}" r="8" fill="{ACC}" stroke="{INK}" stroke-width="2"/>'
         o += f'<text x="{X(k):.0f}" y="{Y(v)-16:.0f}" text-anchor="middle" font-size="20" fill="{INK}">{v}</text>'
-        dates += P(d, 'pk' if k < len(H) - 1 else 'pa', 22, int(X(k)) - 40, y + h + 14)
+        # Подпись даты — у каждой второй точки и у последней: при 9+ точках подписи иначе наползают
+        if k % 2 == 0 or k == len(H) - 1: dates += P(d, 'pk' if k < len(H) - 1 else 'pa', 22, int(X(k)) - 40, y + h + 14)
     return SVG(o) + dates
 D.slide('paper', 'проверка', 'контрольные тесты', IMG('assets/dots_einstein.png', 1180, 50, 720, None, 'opacity:.45;transform:scaleX(-1)') + f"""
 {P('npm run report', 'pk', 22, 140, 118)}{P('01–10 из задания', 'po', 22, 400, 118)}{P('11–14 допуски: сверх задания', 'pa', 22, 640, 118)}{T(1000, 156, 'макс. расчёт', 20)}
@@ -446,9 +459,7 @@ D.slide('paper', 'метрики', f'{int(FASTER)+int(SAME)+int(SLOWER)} наз�
 """, fan=True)
 
 # 13 экономика: docs/economics/ECONOMICS_REAL.md, минимальный пилот в одном SVO
-ECO_REAL = [('измерено', '1,4 мин на техзадержку', '3,9 млн ₽', '≈ 10 лет', 'pw'),
-            ('+ рация', '+2 мин: нет ручного поиска', '9,4 млн ₽', '≈ 23 мес.', 'pa'),
-            ('+ допуски', '+0,75 мин: нет ошибки допуска', '11,5 млн ₽', '≈ 17 мес.', 'po')]
+ECO_REAL = [(a_, b_, f'{v[1] / 1e6:.1f}'.replace('.', ',') + ' млн ₽', v[2], k) for a_, b_, v, k in ECO]
 ECO_HTML = ''.join(
     P(a_, k, 34, 140 + i * 560, 170) + T(140 + i * 560, 240, b_, 26, cls='mut')
     + T(140 + i * 560, 310, v, 72, cls='w') + T(140 + i * 560, 400, 'в год · окупаемость ' + pay, 26)
@@ -506,11 +517,11 @@ D.slide('tint', 'приложение', 'стек и архитектура', f"
 {BOX(140, 170, 470, 210, 'диспетчерская', ['React 18 · TypeScript', 'Vite · Tailwind CSS', 'карта: Canvas 2D'])}
 {BOX(140, 410, 470, 170, 'приложение инженера', ['PWA, работает офлайн', 'вызов · маршрут · «Принял»'])}
 {BOX(140, 610, 470, 170, 'бот в Telegram', ['вызов с маршрутом', 'тревога AOG, пульт'])}
-{BOX(730, 170, 470, 610, 'сервер смены', ['Node 22 · одна зависимость: ws', 'ShiftEngine: часы, граф, назначение, уведомления', '<b>SQLite</b> — журнал, а не таблицы сущностей:', 'commands · decisions · snapshots · events', 'снимок смены каждые 10 с', 'права проверяет сервер'], 'pa')}
+{BOX(730, 170, 470, 610, 'сервер смены', ['Node 22 · зависимости: ws, pg, resvg', 'ShiftEngine: часы, граф, назначение, уведомления', '<b>SQLite / PostgreSQL</b> — журнал, а не таблицы сущностей:', 'commands · decisions · snapshots · events', 'снимок смены каждые 10 с', 'права проверяет сервер'], 'pa')}
 {BOX(1320, 170, 460, 610, 'ядро · чистый TS', ['computeDispatchPlan', 'венгерский алгоритм', 'Дейкстра по графу SVO', 'допуски: категория, тип ВС, срок', 'эскалация · готовность перрона', 'без React и побочных эффектов: тот же код в браузере и на сервере'], 'pk')}
 {ARROWS(['M610 270 H730', 'M610 495 H730', 'M610 695 H730', 'M1200 475 H1320'], INK)}
 {T(618, 236, 'WS', 22, cls='mut')}{T(618, 460, 'WS', 22, cls='mut')}{T(618, 660, 'WS', 22, cls='mut')}
-{P('Docker', 'pk', 26, 140, 830)}{P('CI → GHCR', 'pk', 26, 300, 830)}{P('nginx', 'pk', 26, 500, 830)}{P(f'{TESTS_N} {TESTS_W} · Vitest', 'pa', 26, 640, 830)}{P('≈27,8 тыс. строк TS', 'pa', 26, 990, 830)}{P(f'{COMMITS} коммитов с {FIRST[8:]}.{FIRST[5:7]}', 'po', 26, 1310, 830)}
+{P('Docker', 'pk', 26, 140, 830)}{P('CI → GHCR', 'pk', 26, 300, 830)}{P('nginx', 'pk', 26, 500, 830)}{P(f'{TESTS_N} {TESTS_W} · Vitest', 'pa', 26, 640, 830)}{P(f'≈{ru(round(TS_LOC / 1000, 1))} тыс. строк TS', 'pa', 26, 990, 830)}{P(f'{COMMITS} коммитов с {FIRST[8:]}.{FIRST[5:7]}', 'po', 26, 1310, 830)}
 {GB('Одно ядро в двух местах: без сервера смена идёт во вкладке (демо), с сервером он единственный источник истины. Граница: восстановление — с последнего снимка, до 10 с движения теряется.')}
 """, no='A1')
 
@@ -520,29 +531,29 @@ _am = _am.replace('style="left:0px;top:0px;', 'style="opacity:.2;left:0px;top:0p
 def _ms(ms): return float(ms.split()[0])
 D.slide('paper', 'приложение', '14 контрольных сценариев', _am + T(1700, 150, 'мс, макс.', 22) + ''.join(
     P(f'{n:02d}', 'pa' if n > 10 else 'pk', 24, 140, 176 + (n - 1) * 56) + T(240, 178 + (n - 1) * 56, name.replace(', остальные свободны, но не допущены', ', остальные не допущены'), 27)
-    + f'<div class="a" style="left:1330px;top:{184 + (n - 1) * 56}px;width:{max(6, _ms(ms) / 34.6 * 230):.0f}px;height:26px;background:{ACC if n > 10 else INK}"></div>'
+    + f'<div class="a" style="left:1330px;top:{184 + (n - 1) * 56}px;width:{max(6, _ms(ms) / MAXMS * 230):.0f}px;height:26px;background:{ACC if n > 10 else INK}"></div>'
     + P('пройден', 'pk', 22, 1580, 182 + (n - 1) * 56) + T(1730, 178 + (n - 1) * 56, ms.split()[0].replace('.', ','), 27)
     + HLINE(140, 226 + (n - 1) * 56, 1640, .12)
     for n, name, _, ms in SCEN) + SRC('npm run report (seed 20260930) · docs/contest/Результаты_контрольных_тестов.md · 01–10 — задание, 11–14 — допуски на тип ВС (добавлены командой)', 985), no='A2')
 
 # A3 методика экономики
-ECO_TXT = [f'{ru(v[0])} мин/сут · ' + f'{v[1]/1e6:.1f}'.replace('.', ',') + ' млн ₽/год · ' + (f'≈ {ru(v[2])} мес.' if v[2] else 'не окупается') for _, _, v, _ in ECO]
-PAR = [('Рейсов Аэрофлота в год', '117 500 (2024)', 'данные авиакомпании, «Коммерсантъ» [1]'),
-       ('Вылетов из SVO в сутки', '≈ 160', 'оценка: 117 500 / 2 / 365'),
-       ('Доля рейсов с вызовом ОТО', '5,5% → 8,8/сутки', 'допущение, нужны данные Аэрофлота'),
-       ('Стоимость минуты задержки', '€45 (до 30 мин) · €166 в среднем', 'EUROCONTROL Standard Inputs, цены 2022 [2]'),
-       ('Курс', '95 ₽/€ → 4 275 · 15 770 ₽/мин', 'допущение'),
-       ('Ручной поиск по рации', '2 мин (0–3)', 'допущение, нужен хронометраж смены'),
-       ('Доля на критическом пути вылета', '30% (30–50%)', 'допущение: только эти минуты → задержка'),
-       ('CAPEX · OPEX', '8,5 млн · 1,8 млн ₽/год', 'оценка команды (сервер, интеграция, 80 трекеров, пилот)')]
+ECO_TXT = [f'{ru(round(v[0], 2))} мин · ' + f'{v[1]/1e6:.1f}'.replace('.', ',') + ' млн ₽/год · ' + v[2] for _, _, v, _ in ECO]
+PAR = [('Рейсов Аэрофлота в год', '172 720 (2025)', 'годовой отчёт ПАО «Аэрофлот» за 2025 год [1]'),
+       ('Вылетов из SVO', '≈ 200 в сутки → 73 000 в год', 'пресс-служба Аэрофлота'),
+       ('Задерживается рейсов', '10,7% (пунктуальность 89,3%)', 'годовой отчёт 2025, КПЭ [1]'),
+       ('Доля техпричин', f'10,1% → {TECH_DELAYS} техзадержек в год', 'Минтранс, 2026 [2]'),
+       ('Стоимость минуты задержки', '3 500 ₽ (1 000–15 000)', 'EUROCONTROL с российскими поправками [3]'),
+       ('Выигрыш в пути', f'{ru(BASE_GAIN)} мин на техзадержку', 'измерено: npm run report'),
+       ('Рация · ошибка допуска', f'{ru(RADIO_GAIN).rstrip("0").rstrip(",")} мин · {ru(LIC_GAIN)} мин', 'гипотезы, нужен хронометраж смены'),
+       ('CAPEX · OPEX', '12,9 млн · 2,6 млн ₽/год', 'рынок 2026, минимальный пилот')]
 D.slide('tint', 'приложение', 'методика экономики', IMG('assets/ascii_ruble_d.png', 1100, 90, 760, None, 'opacity:.16') + ''.join(
     T(140, 178 + i * 66, a, 27) + T(740, 178 + i * 66, P(b, 'pk' if 'допущение' not in c and 'оценка' not in c else 'po', 25), 25) + T(1330, 182 + i * 66, c, 22, cls='mut', extra='width:470px;line-height:1.2')
     + HLINE(140, 232 + i * 66, 1640, .12) for i, (a, b, c) in enumerate(PAR)) + f"""
-{T(140, 700, 'мин/сутки = вызовы × (выигрыш в пути + ручной поиск) × доля на критическом пути', 24)}{T(140, 735, 'окупаемость, мес. = CAPEX / ((эффект за год − OPEX) / 12)', 24)}
-{P('консервативный', 'pk', 24, 140, 780)}{T(470, 782, ECO_TXT[0], 24)}
-{P('базовый', 'pa', 24, 140, 830)}{T(470, 832, ECO_TXT[1], 24)}
-{P('оптимистичный', 'po', 24, 140, 880)}{T(470, 882, ECO_TXT[2], 24)}
-{SRC('[1] «Коммерсантъ», 11.07.2025, kommersant.ru/doc/7873778 · [2] EUROCONTROL, ansperformance.eu/economics/cba/standard-inputs · [3] Airlines for America, U.S. Passenger Carrier Delay Costs. Выигрыш в пути — измерен (' + ru(GAIN_PATH) + ' мин), остальное — допущения', 950)}
+{T(140, 700, f'эффект за год = {TECH_DELAYS} техзадержек × сокращение задержки × 3 500 ₽', 24)}{T(140, 735, 'окупаемость, мес. = CAPEX / ((эффект за год − OPEX) / 12)', 24)}
+{P('измерено', 'pk', 24, 140, 780)}{T(470, 782, ECO_TXT[0], 24)}
+{P('+ рация', 'pa', 24, 140, 830)}{T(470, 832, ECO_TXT[1], 24)}
+{P('+ допуски', 'po', 24, 140, 880)}{T(470, 882, ECO_TXT[2], 24)}
+{SRC('[1] Годовой отчёт ПАО «Аэрофлот» за 2025 год, ir.aeroflot.ru · [2] Минтранс через «Коммерсантъ», 09.10.2026, kommersant.ru/doc/9009574 · [3] EUROCONTROL Standard Inputs, ed. 10. Расчёт — docs/economics/ECONOMICS_REAL.md; выигрыш в пути измерен (' + ru(BASE_GAIN) + ' мин), рация и допуски — гипотезы', 950)}
 """, no='A3')
 
 # A4 допуски, геолокация, ПДн
@@ -570,7 +581,7 @@ D.slide('paper', 'приложение', 'допуски, геолокация �
 # A5 источники и лицензии
 D.slide('night', 'приложение', 'источники и лицензии', f"""
 {P('данные', 'pa', 34, 140, 170)}
-{T(140, 240, '[1] «Коммерсантъ», 11.07.2025 — kommersant.ru/doc/7873778<br>[2] EUROCONTROL Standard Inputs for Economic Analyses, Cost of delay<br>[3] Airlines for America, U.S. Passenger Carrier Delay Costs<br>[4] INFORM, история внедрения flydubai (данные поставщика)<br>[5] Koornneef H., Verhagen W., Curran R. Aerospace, 2021, 8(6), 154', 26, extra='line-height:1.5')}
+{T(140, 240, '[1] Годовой отчёт ПАО «Аэрофлот» за 2025 год — ir.aeroflot.ru<br>[2] Минтранс через «Коммерсантъ», 09.10.2026 — kommersant.ru/doc/9009574<br>[3] EUROCONTROL Standard Inputs for Economic Analyses, ed. 10, Cost of delay<br>[4] INFORM, история внедрения flydubai (данные поставщика)<br>[5] Koornneef H., Verhagen W., Curran R. Aerospace, 2021, 8(6), 154', 26, extra='line-height:1.5')}
 {P('изображения', 'pa', 34, 140, 520)}
 {T(140, 590, 'Superjet 100 в фас: SuperJet International, Wikimedia Commons, CC BY-SA 2.0<br>Эйнштейн (фото): O. J. Turner, 1947, общественное достояние · мозг: «Popular Science Monthly», т. 46, общественное достояние<br>Шахматный конь (фото): MichaelMaggs, Wikimedia Commons, CC BY-SA 2.5 · «Мыслитель» Родена (гипс, MAMC Страсбург): Commons, общественное достояние<br>Взлетающий A320 (финал): Sergey Korovkin 84, Wikimedia Commons, CC BY-SA 4.0<br>Иконки: Simple Icons, CC0 · логотипы «Движения первых» и Аэрофлота — товарные знаки владельцев<br>Космонавт — из колоды XI · Земля ночью: DMSP/NASA GSFC, общественное достояние · песочные часы, самолёт, Луна, карта перрона — сделаны командой', 22, extra='line-height:1.5')}
 {T(140, 940, 'Фото обработаны в точечный рисунок и ASCII (производные работы под теми же лицензиями). Шрифт Martian Mono — SIL OFL 1.1.', 22, cls='mut', extra='line-height:1.45;width:1500px')}

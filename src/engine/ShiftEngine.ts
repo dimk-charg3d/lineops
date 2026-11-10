@@ -262,7 +262,8 @@ export class ShiftEngine {
     this.customElements = opts.customElements ?? [];
     this.customConnections = opts.customConnections ?? [];
     this.airportKey = airportKeyOf(this.airfieldMode, this.customElements, this.customConnections);
-    this.shiftCounts = opts.shiftCounts ?? { b1: 22, b2: 12, catA: 6, vehicles: 20 };
+    // Дефолтная смена строго по пропорции экспертов Аэрофлота 3:6:2 (Cat A: 12, B1: 24, B2: 8)
+    this.shiftCounts = opts.shiftCounts ?? { b1: 24, b2: 8, catA: 12, vehicles: 20 };
     this.simSpeed = opts.simSpeed ?? 5;
     this.baseShiftStartHour = this.shiftStartHour = opts.shiftStartHour ?? DEFAULT_SHIFT_START_HOUR;
     this.dayPart = dayPartAt(this.shiftStartHour, 0);

@@ -36,7 +36,7 @@ const REASON_LABEL: Record<string, string> = {
   shutdown: 'сервер остановлен'
 };
 const PRIORITY_TAG: Record<string, string> = { AOG: 'ui-tag-danger', URGENT: 'ui-tag-warn', ROUTINE: '' };
-const STATUS_LABEL: Record<ArchivedTask['status'], string> = { QUEUED: 'в очереди', DISPATCHED: 'в пути', WORKING: 'на борту', COMPLETED: 'выполнен', CANCELLED: 'отменён' };
+const STATUS_LABEL: Record<ArchivedTask['status'], string> = { QUEUED: 'не назначен', DISPATCHED: 'назначен', WORKING: 'в работе', COMPLETED: 'выполнено', CANCELLED: 'отменён' };
 
 const when = (t: number) => new Date(t).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 const dur = (min: number) => (min >= 60 ? `${Math.floor(min / 60)} ч ${min % 60} мин` : `${min} мин`);

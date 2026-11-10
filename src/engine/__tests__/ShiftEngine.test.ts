@@ -36,7 +36,7 @@ describe('ядро смены: жизненный цикл вызова', () => 
   it('смена расставлена, вызовов нет, часы на нуле', () => {
     const { engine } = makeEngine();
     const s = engine.getState();
-    expect(s.workers).toHaveLength(40);
+    expect(s.workers).toHaveLength(44);
     expect(s.tasks).toHaveLength(0);
     expect(s.simClockSec).toBe(0);
   });
