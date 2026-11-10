@@ -48,6 +48,12 @@ export interface DispatchTuning {
   fatigueTieBreak: boolean;
   /** Резерв за инженером, который заканчивает работу рядом: «доделает и поедет» */
   lookahead: boolean;
+  /**
+   * Двухкритериальная оптимизация ресурса: внутри норматива 15 минут (Tier 0)
+   * минимизируется фактический пробег техники (min dist) вместо слепой гонки за секундами ETA,
+   * предотвращая сквозные прогоны машин через ВПП и снижая износ аэродромного автопарка.
+   */
+  minDistanceWithinSla: boolean;
   /** В простое свободных инженеров переставляют к стоянкам без прикрытия */
   reposition: boolean;
   /** Перестановка только если зона дальше этого (мин) от ближайшего свободного */
@@ -78,6 +84,7 @@ export const DEFAULT_TUNING: DispatchTuning = {
   preemptLowMax: 1.5,
   preemptAlmostDone: 0.6,
   preferExactCategory: true,
+  minDistanceWithinSla: false,
   fatigueTieBreak: true,
   lookahead: true,
   reposition: true,
