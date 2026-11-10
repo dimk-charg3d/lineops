@@ -50,10 +50,10 @@ export function tailFromText(text: string): string | null {
 
 type Status = { status: string; rejectReason?: string; call?: { status: string; engineerAssigned: boolean } };
 const statusText = (s: Status) =>
-  s.status === 'NEW' ? 'Сообщение у диспетчера, ждёт разбора.'
-    : s.status === 'REJECTED' ? `Диспетчер отклонил сообщение${s.rejectReason ? `: ${s.rejectReason}` : ''}.`
-      : s.call?.status === 'COMPLETED' ? 'Работы завершены.'
-        : s.call?.engineerAssigned ? 'Вызов создан, инженер назначен.' : 'Вызов создан, подбираем инженера.';
+  s.status === 'NEW' ? 'Замечание у диспетчера (не назначен).'
+    : s.status === 'REJECTED' ? `Диспетчер отклонил замечание${s.rejectReason ? `: ${s.rejectReason}` : ''}.`
+      : s.call?.status === 'COMPLETED' ? 'Выполнено (оформлен CRS).'
+        : s.call?.engineerAssigned ? 'Назначен (специалисты в пути).' : 'Вызов создан (не назначен, подбор бригады).';
 
 export const ReportForm: React.FC<Props> = ({ onBack }) => {
   const [stands, setStands] = useState<{ id: string; label: string }[]>([]);
@@ -153,6 +153,8 @@ export const ReportForm: React.FC<Props> = ({ onBack }) => {
 
   return (
     <form onSubmit={send} className="px-4 py-5 flex flex-col gap-3">
+      <div className="font-semibold text-[15px] text-[var(--text-1)]">Замечания экипажа по прилёту</div>
+      <div className="text-[12.5px] text-[var(--text-2)] -mt-1.5 mb-1">Сообщение уйдёт в диспетчерскую ОТО. Назначение специалистов выполняет диспетчер.</div>
       <label className="block">
         <span className="ui-label">Кто сообщает</span>
         <input className="ui-input mt-1" maxLength={60} placeholder="например, КВС рейса SU1402" value={reporter} onChange={e => setReporter(e.target.value)} />

@@ -1,186 +1,189 @@
 {
- "room": "2EN9",
+ "room": "YAKN",
  "task": {
   "id": "AOG-204",
-  "stand": "Стоянка 18",
+  "stand": "Стоянка 17",
   "aircraft": "Airbus A350-900",
   "priority": "AOG"
  },
  "member": {
-  "name": "Федоров С. С.",
+  "name": "Волков В. В.",
   "cat": "B1",
-  "eta": 3,
-  "vehicle": "Спецавтомобиль",
-  "from": "ПТО-2"
+  "eta": 4.5,
+  "vehicle": "На машине через Автопарк-2",
+  "from": "Автопарк-2"
  },
  "steps": [
   {
    "what": "POST /api/login",
-   "ms": 89
+   "ms": 161.9
   },
   {
    "what": "WS: смена открыта",
-   "ms": 239.5
+   "ms": 398
   },
   {
    "what": "WS: CREATE_CALL",
-   "ms": 239.6
+   "ms": 398
   },
   {
    "what": "ack",
-   "ms": 277.6
+   "ms": 448.5
   },
   {
    "what": "ядро назначило",
-   "ms": 278.8
+   "ms": 451.4
   },
   {
    "what": "телефон: вызов пришёл",
-   "ms": 407
+   "ms": 582.8
   },
   {
    "what": "«Принял»",
-   "ms": 410.7
+   "ms": 588
   }
  ],
  "log": [
   {
-   "ms": 205.5,
-   "line": "{\"ts\":\"2026-10-31T17:50:39.134Z\",\"level\":\"info\",\"msg\":\"room_opened\",\"room\":\"2EN9\",\"rooms\":1}"
-  },
-  {
-   "ms": 209.6,
-   "line": "{\"ts\":\"2026-10-31T17:50:39.139Z\",\"level\":\"info\",\"msg\":\"http\",\"reqId\":\"2fa7d9749fb34bd2\",\"method\":\"POST\",\"path\":\"/api/login\",\"status\":200,\"ms\":94.4,\"ip\":\"127.0.0.1\",\"actor\":\"dispatcher\",\"role\":\"DISPATCHER\",\"room\":\"2EN9\"}"
-  },
-  {
-   "ms": 236.7,
-   "line": "{\"ts\":\"2026-10-31T17:50:39.166Z\",\"level\":\"info\",\"msg\":\"ws_ready\",\"conn\":\"7c9280b1\",\"ip\":\"127.0.0.1\",\"actor\":\"dispatcher\",\"role\":\"DISPATCHER\",\"room\":\"2EN9\"}"
-  },
-  {
-   "ms": 274.7,
-   "line": "{\"ts\":\"2026-10-31T17:50:39.204Z\",\"level\":\"info\",\"msg\":\"decision\",\"room\":\"2EN9\",\"taskId\":\"AOG-204\",\"stand\":\"Стоянка 18\",\"priority\":\"AOG\",\"etaMin\":3,\"auditOk\":true,\"crew\":1}"
+   "ms": 279,
+   "line": "{\"ts\":\"2026-11-09T20:21:14.796Z\",\"level\":\"info\",\"msg\":\"room_opened\",\"room\":\"YAKN\",\"rooms\":1}"
   },
   {
    "ms": 284.5,
-   "line": "{\"ts\":\"2026-10-31T17:50:39.214Z\",\"level\":\"info\",\"msg\":\"http\",\"reqId\":\"549b8bbd568493a4\",\"method\":\"POST\",\"path\":\"/api/login\",\"status\":200,\"ms\":2.1,\"ip\":\"127.0.0.1\",\"actor\":\"w-b1-11\",\"role\":\"ENGINEER\",\"room\":\"2EN9\"}"
+   "line": "{\"ts\":\"2026-11-09T20:21:14.802Z\",\"level\":\"info\",\"msg\":\"http\",\"reqId\":\"750fd78bed199533\",\"method\":\"POST\",\"path\":\"/api/login\",\"status\":200,\"ms\":96.7,\"ip\":\"127.0.0.1\",\"actor\":\"chief\",\"role\":\"SHIFT_LEAD\",\"room\":\"YAKN\"}"
   },
   {
-   "ms": 290.8,
-   "line": "{\"ts\":\"2026-10-31T17:50:39.220Z\",\"level\":\"info\",\"msg\":\"ws_ready\",\"conn\":\"1a254b65\",\"ip\":\"127.0.0.1\",\"actor\":\"w-b1-11\",\"role\":\"ENGINEER\",\"room\":\"2EN9\"}"
+   "ms": 367.6,
+   "line": "{\"ts\":\"2026-11-09T20:21:14.886Z\",\"level\":\"info\",\"msg\":\"http\",\"reqId\":\"afcace2f14a94833\",\"method\":\"POST\",\"path\":\"/api/login\",\"status\":200,\"ms\":69.9,\"ip\":\"127.0.0.1\",\"actor\":\"dispatcher\",\"role\":\"DISPATCHER\",\"room\":\"YAKN\"}"
   },
   {
-   "ms": 415.2,
-   "line": "{\"ts\":\"2026-10-31T17:50:39.345Z\",\"level\":\"info\",\"msg\":\"http\",\"reqId\":\"5dc31c53fa4186b7\",\"method\":\"GET\",\"path\":\"/api/decisions\",\"status\":200,\"ms\":1.4,\"ip\":\"127.0.0.1\",\"actor\":\"dispatcher\",\"role\":\"DISPATCHER\",\"room\":\"2EN9\"}"
+   "ms": 394.5,
+   "line": "{\"ts\":\"2026-11-09T20:21:14.913Z\",\"level\":\"info\",\"msg\":\"ws_ready\",\"conn\":\"ab7a4e15\",\"ip\":\"127.0.0.1\",\"actor\":\"dispatcher\",\"role\":\"DISPATCHER\",\"room\":\"YAKN\"}"
   },
   {
-   "ms": 422,
-   "line": "{\"ts\":\"2026-10-31T17:50:39.352Z\",\"level\":\"info\",\"msg\":\"http\",\"reqId\":\"ff106c36e540e64b\",\"method\":\"GET\",\"path\":\"/api/timeline\",\"status\":200,\"ms\":3.1,\"ip\":\"127.0.0.1\",\"actor\":\"dispatcher\",\"role\":\"DISPATCHER\",\"room\":\"2EN9\"}"
+   "ms": 440.8,
+   "line": "{\"ts\":\"2026-11-09T20:21:14.959Z\",\"level\":\"info\",\"msg\":\"decision\",\"room\":\"YAKN\",\"taskId\":\"AOG-204\",\"stand\":\"Стоянка 17\",\"priority\":\"AOG\",\"etaMin\":4.5,\"auditOk\":true,\"crew\":1}"
+  },
+  {
+   "ms": 456.8,
+   "line": "{\"ts\":\"2026-11-09T20:21:14.975Z\",\"level\":\"info\",\"msg\":\"http\",\"reqId\":\"24c745100f064597\",\"method\":\"POST\",\"path\":\"/api/login\",\"status\":200,\"ms\":1.8,\"ip\":\"127.0.0.1\",\"actor\":\"w-b1-13\",\"role\":\"ENGINEER\",\"room\":\"YAKN\"}"
+  },
+  {
+   "ms": 463.6,
+   "line": "{\"ts\":\"2026-11-09T20:21:14.982Z\",\"level\":\"info\",\"msg\":\"ws_ready\",\"conn\":\"11a0a852\",\"ip\":\"127.0.0.1\",\"actor\":\"w-b1-13\",\"role\":\"ENGINEER\",\"room\":\"YAKN\"}"
+  },
+  {
+   "ms": 592.3,
+   "line": "{\"ts\":\"2026-11-09T20:21:15.110Z\",\"level\":\"info\",\"msg\":\"http\",\"reqId\":\"e350aa7f4ef6cbae\",\"method\":\"GET\",\"path\":\"/api/decisions\",\"status\":200,\"ms\":1.4,\"ip\":\"127.0.0.1\",\"actor\":\"dispatcher\",\"role\":\"DISPATCHER\",\"room\":\"YAKN\"}"
+  },
+  {
+   "ms": 597.5,
+   "line": "{\"ts\":\"2026-11-09T20:21:15.116Z\",\"level\":\"info\",\"msg\":\"http\",\"reqId\":\"796075ffa8cefc09\",\"method\":\"GET\",\"path\":\"/api/timeline\",\"status\":200,\"ms\":3.2,\"ip\":\"127.0.0.1\",\"actor\":\"dispatcher\",\"role\":\"DISPATCHER\",\"room\":\"YAKN\"}"
   }
  ],
  "decisions": [
   {
    "id": 1,
-   "ts": 1793469039204,
-   "simSec": 0,
+   "ts": 1794255674959,
+   "simSec": 0.5149999999999999,
    "taskId": "AOG-204",
-   "stand": "Стоянка 18",
+   "stand": "Стоянка 17",
    "priority": "AOG",
-   "etaMin": 3,
-   "intuitiveEtaMin": 3,
+   "etaMin": 4.5,
+   "intuitiveEtaMin": 8.2,
    "auditOk": true,
    "data": {
     "stat": {
      "taskId": "AOG-204",
-     "standLabel": "Стоянка 18",
+     "standLabel": "Стоянка 17",
      "categoryCode": "B1",
      "defectLabel": "ATA 32 шасси",
-     "intuitiveEtaMinutes": 3,
-     "systemEtaMinutes": 3,
-     "intuitiveDistanceMeters": 824,
-     "systemDistanceMeters": 824,
-     "savedMinutes": 0,
+     "intuitiveEtaMinutes": 8.2,
+     "systemEtaMinutes": 4.5,
+     "intuitiveDistanceMeters": 618,
+     "systemDistanceMeters": 1008,
+     "savedMinutes": 3.7,
      "within15": true,
      "baselineWithin15": true,
      "crewSize": 1,
-     "createdAt": "20:50:39",
+     "createdAt": "23:21:14",
      "auditOk": true,
-     "fastestAvailableEta": 3,
-     "candidateCount": 22
+     "fastestAvailableEta": 4.5,
+     "candidateCount": 6
     },
     "crew": [
      {
-      "workerId": "w-b1-11",
-      "workerName": "Федоров С. С.",
+      "workerId": "w-b1-13",
+      "workerName": "Волков В. В.",
       "categoryCode": "B1",
-      "etaMinutes": 3,
-      "vehicleLabel": "Спецавтомобиль"
+      "etaMinutes": 4.5,
+      "vehicleLabel": "На машине через Автопарк-2"
      }
     ]
    }
   }
  ],
  "timeline": {
-  "room": "2EN9",
-  "count": 9,
+  "room": "YAKN",
+  "count": 11,
   "items": [
    {
     "kind": "command",
     "id": 2,
-    "ts": 1793469039338,
-    "time": "2026-10-31T17:50:39.338Z",
-    "simSec": 1,
-    "actor": "w-b1-11",
+    "ts": 1794255675102,
+    "time": "2026-11-09T20:21:15.102Z",
+    "simSec": 1.5099999999999998,
+    "actor": "w-b1-13",
     "role": "ENGINEER",
     "type": "RESPOND",
-    "summary": "Принял вызов N-AOG-204-w-b1-11-5",
+    "summary": "Принял вызов N-AOG-204-w-b1-13-10",
     "data": {
      "type": "RESPOND",
-     "notificationId": "N-AOG-204-w-b1-11-5",
+     "notificationId": "N-AOG-204-w-b1-13-10",
      "accept": true
     }
    },
    {
     "kind": "event",
-    "id": 6,
-    "ts": 1793469039219,
-    "time": "2026-10-31T17:50:39.219Z",
-    "actor": "w-b1-11",
+    "id": 8,
+    "ts": 1794255674981,
+    "time": "2026-11-09T20:21:14.981Z",
+    "actor": "w-b1-13",
     "type": "connect",
     "summary": "Подключился (ENGINEER)",
     "data": {
      "role": "ENGINEER",
-     "workerId": "w-b1-11"
+     "workerId": "w-b1-13"
     }
    },
    {
     "kind": "event",
-    "id": 5,
-    "ts": 1793469039213,
-    "time": "2026-10-31T17:50:39.213Z",
-    "actor": "w-b1-11",
+    "id": 7,
+    "ts": 1794255674974,
+    "time": "2026-11-09T20:21:14.974Z",
+    "actor": "w-b1-13",
     "type": "login",
     "summary": "Вход (ENGINEER)",
     "data": {
-     "role": "ENGINEER",
-     "ip": "127.0.0.1"
+     "role": "ENGINEER"
     }
    },
    {
     "kind": "command",
     "id": 1,
-    "ts": 1793469039205,
-    "time": "2026-10-31T17:50:39.205Z",
-    "simSec": 0,
+    "ts": 1794255674960,
+    "time": "2026-11-09T20:21:14.960Z",
+    "simSec": 0.5149999999999999,
     "actor": "dispatcher",
     "role": "DISPATCHER",
     "type": "CREATE_CALL",
-    "summary": "Вызов: Стоянка 18 · AOG · ATA 32 шасси",
+    "summary": "Вызов: Стоянка 17 · AOG · ATA 32 шасси",
     "data": {
      "type": "CREATE_CALL",
      "task": {
       "id": "AOG-204",
-      "standId": "STAND_18",
-      "standLabel": "Стоянка 18",
+      "standId": "STAND_17",
+      "standLabel": "Стоянка 17",
       "aircraftType": "Airbus A350-900",
       "categoryCode": "B1",
       "categoryLabel": "ATA 32 шасси",
@@ -201,42 +204,46 @@
         "categoryCode": "B1",
         "count": 1
        }
-      ]
+      ],
+      "createdBy": {
+       "login": "dispatcher",
+       "role": "DISPATCHER"
+      }
      }
     }
    },
    {
     "kind": "decision",
     "id": 1,
-    "ts": 1793469039204,
-    "time": "2026-10-31T17:50:39.204Z",
-    "simSec": 0,
+    "ts": 1794255674959,
+    "time": "2026-11-09T20:21:14.959Z",
+    "simSec": 0.5149999999999999,
     "actor": "system",
     "type": "DECISION",
-    "summary": "Назначение AOG-204 (Стоянка 18, AOG): 3 мин, «на глаз» 3 мин · аудит пройден",
+    "summary": "Назначение AOG-204 (Стоянка 17, AOG): 4.5 мин, «на глаз» 8.2 мин · аудит пройден",
     "data": {
      "taskId": "AOG-204",
-     "stand": "Стоянка 18",
+     "stand": "Стоянка 17",
      "priority": "AOG",
-     "etaMin": 3,
-     "intuitiveEtaMin": 3,
+     "etaMin": 4.5,
+     "intuitiveEtaMin": 8.2,
      "auditOk": true,
      "crew": [
       {
-       "workerId": "w-b1-11",
-       "workerName": "Федоров С. С.",
+       "workerId": "w-b1-13",
+       "workerName": "Волков В. В.",
        "categoryCode": "B1",
-       "etaMinutes": 3,
-       "vehicleLabel": "Спецавтомобиль"
+       "etaMinutes": 4.5,
+       "vehicleLabel": "На машине через Автопарк-2"
       }
      ]
     }
    },
    {
     "kind": "event",
-    "id": 4,
-    "ts": 1793469039165,
-    "time": "2026-10-31T17:50:39.165Z",
+    "id": 6,
+    "ts": 1794255674912,
+    "time": "2026-11-09T20:21:14.912Z",
     "actor": "dispatcher",
     "type": "connect",
     "summary": "Подключился (DISPATCHER)",
@@ -247,22 +254,45 @@
    },
    {
     "kind": "event",
-    "id": 3,
-    "ts": 1793469039135,
-    "time": "2026-10-31T17:50:39.135Z",
+    "id": 5,
+    "ts": 1794255674885,
+    "time": "2026-11-09T20:21:14.885Z",
     "actor": "dispatcher",
     "type": "login",
     "summary": "Вход (DISPATCHER)",
     "data": {
-     "role": "DISPATCHER",
-     "ip": "127.0.0.1"
+     "role": "DISPATCHER"
+    }
+   },
+   {
+    "kind": "event",
+    "id": 4,
+    "ts": 1794255674798,
+    "time": "2026-11-09T20:21:14.798Z",
+    "actor": "chief",
+    "type": "login",
+    "summary": "Вход (SHIFT_LEAD)",
+    "data": {
+     "role": "SHIFT_LEAD"
+    }
+   },
+   {
+    "kind": "event",
+    "id": 3,
+    "ts": 1794255674797,
+    "time": "2026-11-09T20:21:14.797Z",
+    "actor": "chief",
+    "type": "shift_created",
+    "summary": "shift_created",
+    "data": {
+     "role": "SHIFT_LEAD"
     }
    },
    {
     "kind": "event",
     "id": 2,
-    "ts": 1793469039134,
-    "time": "2026-10-31T17:50:39.134Z",
+    "ts": 1794255674796,
+    "time": "2026-11-09T20:21:14.796Z",
     "actor": "system",
     "type": "shift_started",
     "summary": "Смена запущена",
@@ -271,8 +301,8 @@
    {
     "kind": "event",
     "id": 1,
-    "ts": 1793469039121,
-    "time": "2026-10-31T17:50:39.121Z",
+    "ts": 1794255674780,
+    "time": "2026-11-09T20:21:14.780Z",
     "actor": "system",
     "type": "room_opened",
     "summary": "Смена открыта",
@@ -281,7 +311,7 @@
   ]
  },
  "metrics": [
-  "lineops_http_requests_total{method=\"POST\",route=\"/api/login\",status=\"200\"} 2",
+  "lineops_http_requests_total{method=\"POST\",route=\"/api/login\",status=\"200\"} 3",
   "lineops_http_requests_total{method=\"GET\",route=\"/api/decisions\",status=\"200\"} 1",
   "lineops_http_requests_total{method=\"GET\",route=\"/api/timeline\",status=\"200\"} 1",
   "lineops_decisions_total{audit=\"ok\",priority=\"AOG\"} 1",

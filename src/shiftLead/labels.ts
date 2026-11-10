@@ -8,10 +8,10 @@ export const PRIORITY_LABEL: Record<TaskPriority, string> = {
 };
 
 export const TASK_STATUS_LABEL: Record<string, string> = {
-  QUEUED: 'Ждёт бригаду',
-  DISPATCHED: 'Бригада в пути',
-  WORKING: 'Работы у борта',
-  COMPLETED: 'Завершён'
+  QUEUED: 'Не назначен',
+  DISPATCHED: 'Назначен (в пути)',
+  WORKING: 'В работе',
+  COMPLETED: 'Выполнено'
 };
 
 export function workerStatusLabel(w: Worker): string {

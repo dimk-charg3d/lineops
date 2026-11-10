@@ -57,7 +57,8 @@ describe('подбор параметров: стенд', () => {
       }
       sections.push(lines.splice(head).join('\n'));
     }
-    const file = new URL('../../../docs/economics/Подбор_параметров.md', import.meta.url);
+    // STUDY_OUT — другой файл отчёта: разделы можно считать параллельно и потом собрать
+    const file = process.env.STUDY_OUT ? new URL(`file://${process.env.STUDY_OUT}`) : new URL('../../../docs/economics/Подбор_параметров.md', import.meta.url);
     if (!ONLY) { writeFileSync(file, [...lines, ...sections].join('\n')); return; }
     // STUDY_ONLY=id1,id2: заменить или добавить только эти разделы в готовом отчёте
     const parts = readFileSync(file, 'utf8').split(/\n(?=## )/);
