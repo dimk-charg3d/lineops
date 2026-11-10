@@ -17,6 +17,7 @@
  */
 import { LineProxyClient, tunnelFetch, TunnelSocket } from '../lineproxy/client';
 import { parseLink, LpError } from '../lineproxy/protocol';
+import { setDesktopActiveLineProxyLink, initDesktopProtocolBridge } from './desktop';
 
 const STORAGE_KEY = 'lineops.net.v1';
 const SEEDED_KEY = 'lineops.net.seeded';
@@ -119,6 +120,66 @@ export class NetManager {
   constructor(private store: Pick<Storage, 'getItem' | 'setItem'> | null = typeof localStorage !== 'undefined' ? localStorage : null,
               private fetchImpl: typeof fetch = (...a) => fetch(...a)) {
     this.load();
+    if (typeof window !== 'undefined') {
+      initDesktopProtocolBridge((link) => {
+        this.handleProtocolLink(link);
+      });
+    }
+  }
+
+  /**
+   * Разбор и импорт deep link (lineproxy://... или lineops://...).
+   * Если маршрут уже есть, включает его и переключается на него.
+   * Если новый — добавляет в список и сразу проверяет доступность.
+   */
+  handleProtocolLink(rawLink: string): Endpoint | null {
+    if (!rawLink || typeof rawLink !== 'string') return null;
+    let target = rawLink.trim();
+
+    // Извлечение целевой ссылки из lineops:// схемы
+    if (target.startsWith('lineops://')) {
+      const remainder = target.slice('lineops://'.length);
+      if (remainder.startsWith('lineproxy://') || remainder.startsWith('http://') || remainder.startsWith('https://')) {
+        target = remainder;
+      } else {
+        try {
+          const fakeUrl = new URL(`http://fake/${remainder}`);
+          const linkParam = fakeUrl.searchParams.get('link') || fakeUrl.searchParams.get('url');
+          if (linkParam) {
+            target = decodeURIComponent(linkParam);
+          } else if (fakeUrl.searchParams.has('k') || remainder.includes('k=')) {
+            target = `lineproxy://${remainder}`;
+          }
+        } catch {
+          if (remainder.includes('k=')) {
+            target = `lineproxy://${remainder}`;
+          }
+        }
+      }
+    }
+
+    try {
+      let ep = this.config.endpoints.find(e => (e.link && e.link === target) || (e.url && e.url === target));
+      if (ep) {
+        if (!ep.enabled) {
+          this.update(ep.id, { enabled: true });
+        }
+      } else {
+        ep = this.addAny(target);
+      }
+
+      if (ep) {
+        this.setMode('pinned', ep.id);
+        void this.checkAll(ep.id);
+        if (ep.kind === 'lineproxy' && ep.link) {
+          setDesktopActiveLineProxyLink(ep.link);
+        }
+      }
+      return ep ?? null;
+    } catch (err) {
+      console.warn('[NetManager] Failed to handle protocol link:', err);
+      return null;
+    }
   }
 
   /**
@@ -331,7 +392,13 @@ export class NetManager {
     if (this.config.mode === 'pinned' && this.config.pinnedId) pick = on.find(e => e.id === this.config.pinnedId);
     else pick = on.find(e => this.statusOf(e.id).state === 'ok') ?? on.find(e => this.statusOf(e.id).state === 'unknown');
     const id = pick?.id ?? null;
-    if (id !== this.activeId) { this.activeId = id; this.emit(); }
+    if (id !== this.activeId) {
+      this.activeId = id;
+      if (pick?.kind === 'lineproxy' && pick.link) {
+        setDesktopActiveLineProxyLink(pick.link);
+      }
+      this.emit();
+    }
     return pick ?? null;
   }
 

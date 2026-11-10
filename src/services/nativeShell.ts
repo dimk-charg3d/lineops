@@ -10,6 +10,7 @@
  * ============================================================================
  */
 import { CrewNotification } from '../types';
+import { notifyDesktop } from './desktop';
 
 interface NativeApi {
   shift(active: boolean, title: string): void;
@@ -51,30 +52,43 @@ export function cancelNotificationText(n: Pick<CrewNotification, 'standLabel' | 
 /** Разовое уведомление с вибрацией (не тревога): например, отмена вызова */
 export function nativeNotice(id: string, title: string, text: string): void {
   try { api()?.call(id, title, text, false); } catch { /* оболочка без метода */ }
+  notifyDesktop(title, text, { urgency: 'normal' });
 }
 
 /** Минималистичное уведомление о сообщении в LineTime на телефоне инженера */
 export function nativeChatNotice(id: string, title: string, text: string): void {
   try { api()?.chatNotice?.(id, title, text); } catch { /* оболочка без метода */ }
+  notifyDesktop(title, text, { urgency: 'low' });
 }
 
 /** Вызов ждёт ответа (уведомление) или ответа больше не ждёт (null — убрать) */
 export function nativeCall(n: CrewNotification | null | undefined): void {
   const a = api();
-  if (!a) return;
-  try {
-    if (!n) { a.clearCall(); return; }
+  if (a) {
+    try {
+      if (!n) { a.clearCall(); return; }
+      const { title, text } = callNotificationText(n);
+      a.call(n.id, title, text, n.priority === 'AOG');
+    } catch { /* оболочка без метода */ }
+  }
+  if (n) {
     const { title, text } = callNotificationText(n);
-    a.call(n.id, title, text, n.priority === 'AOG');
-  } catch { /* оболочка без метода */ }
+    notifyDesktop(title, text, { urgency: n.priority === 'AOG' ? 'critical' : 'normal' });
+  }
 }
 
 /** ЧС: тревожное уведомление (как AOG) тем, кто в зоне; вне зоны — разовое предупреждение */
 export function nativeEmergency(e: { id: string; label: string; reason?: string; zoneText: string; affected: boolean; shelterLabel: string }): void {
   const a = api();
-  if (!a) return;
-  try {
-    if (e.affected) a.call(`emergency-${e.id}`, `ЧС: ${e.label}`, [`Немедленно в укрытие ${e.shelterLabel}`, e.reason].filter(Boolean).join(' · '), true);
-    else a.call(`emergency-${e.id}`, `ЧС: ${e.label}`, `Зона: ${e.zoneText}. Вы вне зоны — не входите в неё`, false);
-  } catch { /* оболочка без метода */ }
+  if (a) {
+    try {
+      if (e.affected) a.call(`emergency-${e.id}`, `ЧС: ${e.label}`, [`Немедленно в укрытие ${e.shelterLabel}`, e.reason].filter(Boolean).join(' · '), true);
+      else a.call(`emergency-${e.id}`, `ЧС: ${e.label}`, `Зона: ${e.zoneText}. Вы вне зоны — не входите в неё`, false);
+    } catch { /* оболочка без метода */ }
+  }
+  const title = `ЧС: ${e.label}`;
+  const text = e.affected
+    ? [`Немедленно в укрытие ${e.shelterLabel}`, e.reason].filter(Boolean).join(' · ')
+    : `Зона: ${e.zoneText}. Вы вне зоны — не входите в неё`;
+  notifyDesktop(title, text, { urgency: 'critical' });
 }

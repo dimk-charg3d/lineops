@@ -27,6 +27,7 @@ import {
 } from '../services/lineTime';
 import { ServerLink } from '../services/serverLink';
 import { playNotificationChime } from '../services/alarmSound';
+import { notifyDesktop } from '../services/desktop';
 
 export interface UseLineTimeOptions {
   room: string;
@@ -99,6 +100,9 @@ export function useLineTime(opts: UseLineTimeOptions) {
         const msg = data.message as ChatMessage;
         if (msg.senderId !== currentUser.id) {
           playNotificationChime();
+          const sender = msg.senderName || 'Коллега';
+          const text = msg.text || (msg.audioUrl ? '🎤 Голосовое сообщение' : 'Вложение');
+          notifyDesktop(`LineTime · ${sender}`, text, { urgency: 'low' });
         }
         setMessages(prev => {
           if (prev.some(m => m.id === msg.id)) return prev;
@@ -175,6 +179,9 @@ export function useLineTime(opts: UseLineTimeOptions) {
       if (msg.room && room && msg.room !== room) return;
       if (msg.senderId !== currentUser.id) {
         playNotificationChime();
+        const sender = msg.senderName || 'Коллега';
+        const text = msg.text || (msg.audioUrl ? '🎤 Голосовое сообщение' : 'Вложение');
+        notifyDesktop(`LineTime · ${sender}`, text, { urgency: 'low' });
       }
       setMessages(prev => {
         if (prev.some(m => m.id === msg.id)) return prev;
