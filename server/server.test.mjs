@@ -609,7 +609,7 @@ describe('сервер целиком: HTTP и WebSocket', () => {
     // Сведения о смене — только с токеном этой смены
     const h = await (await fetch(base + `/lineops/api/health?room=${room}`, { headers: { authorization: `Bearer ${token}` } })).json();
     expect(h.rooms).toBe(1);
-    expect(h.shift.workers).toBe(40);
+    expect(h.shift.workers).toBe(44);
     // Версия образа: по ней deploy.sh проверяет, что снаружи отвечает выкаченный контейнер
     expect(h.version).toBe(process.env.LINEOPS_VERSION || 'dev');
   });
