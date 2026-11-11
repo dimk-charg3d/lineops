@@ -5,10 +5,11 @@ import EngineerApp from './engineer/EngineerApp'
 import ShiftLeadApp from './shiftLead/ShiftLeadApp'
 import { UpdateBanner } from './components/UpdateBanner'
 import { SplashGate } from './components/Splash'
-import { PitchHost } from './pitch/PitchHost'
 import { isNativeApp } from './services/nativeShell'
 import { net } from './services/net'
 import './index.css'
+
+const PitchHost = React.lazy(() => import('./pitch/PitchHost').then(m => ({ default: m.PitchHost })));
 
 // Приложение инженера (PWA) — тот же сайт по адресу `#/engineer`
 const isEngineer = window.location.hash.startsWith('#/engineer')
@@ -22,7 +23,11 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     {isEngineer ? <EngineerApp /> : isShiftLead ? <ShiftLeadApp /> : <SplashGate><App /></SplashGate>}
     <UpdateBanner />
-    {!isEngineer && !isShiftLead && <PitchHost />}
+    {!isEngineer && !isShiftLead && (
+      <React.Suspense fallback={null}>
+        <PitchHost />
+      </React.Suspense>
+    )}
   </React.StrictMode>,
 )
 

@@ -24,7 +24,7 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 
 const OFFICIAL = process.env.SVO_SOURCE !== 'osm';
-const OUT = OFFICIAL ? 'src/constants/svo/uuee.ts' : 'src/constants/svo/uuee_osm.ts';
+const OUT = OFFICIAL ? 'src/constants/svo/uuee.ts' : 'public/data/uuee_osm.json';
 const SNAPSHOT = OFFICIAL ? 'scripts/svo/official.json' : 'scripts/svo/uuee.osm.json';
 const PREVIEW = process.env.SVO_PREVIEW;
 
@@ -676,6 +676,23 @@ export interface SvoTaxiway { ref?: string; points: { x: number; y: number }[]; 
 export const SVO_RUNWAY_MID_Y = ${runwayMidY};
 
 `;
+  if (OUT.endsWith('.json')) {
+    const data = {
+      SVO_RUNWAY_MID_Y: runwayMidY,
+      SVO_BUILDINGS: buildings,
+      SVO_CONTEXT_BUILDINGS: others.map(o => unitPoly(o, 1)),
+      SVO_APRONS: aprons.map(a => unitPoly(a, 1)),
+      SVO_TAXIWAYS: taxiways.map(t => ({ ...(t.ref ? { ref: t.ref } : {}), points: t.pts.map(uPt) })),
+      SVO_FACILITY_DEFS: facOut,
+      SVO_NODE_DEFS: nodes,
+      SVO_EDGE_DEFS: edges,
+      SVO_STAND_GEOMS: geoms,
+      SVO_STAND_GROUPS: groups,
+      SVO_BASE_POSTS: posts
+    };
+    writeFileSync(OUT, JSON.stringify(data));
+    return;
+  }
   writeFileSync(OUT, header
     + (OFFICIAL ? `/** Широта и долгота → единицы карты: подобие OpenStreetMap → схема, посчитанное по совпадающим стоянкам */\nexport const SVO_GEO = ${j({ lat0: LAT0, lon0: LON0, k: osm.geo.k, c: osm.geo.c, cx: CX, cy: CY })};\n\n` : '')
     + `export const SVO_BUILDINGS: SvoBuilding[] = [\n${lines(buildings)}\n];\n\n`

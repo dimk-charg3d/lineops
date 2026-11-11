@@ -21,6 +21,8 @@ import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { CrewNotification, Emergency, MccFinding, OtoTask, TaskPriority, Worker } from '../types';
 import { engineerEmergencies, engineerMccOf } from '../services/engineerBridge';
 import { EngineerFeed, selectEngineerView } from './EngineerFeed';
+import { EmergencyAlarm } from './EmergencyAlarm';
+import { useAogAlarmSound } from './AogAlarm';
 import { formatSimClock } from '../utils/time';
 import { X, GripHorizontal } from 'lucide-react';
 import { LogoMark } from './Logo';
@@ -82,6 +84,8 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
   offsetForPanel
 }) => {
   const myEmergency = useMemo(() => (workerId ? engineerEmergencies(emergency, workers, workerId)[0] : undefined), [emergency, workers, workerId]);
+  const emergencyAlarm = !!myEmergency?.affected && myEmergency.state !== 'SHELTERED' && !myEmergency.acked;
+  const { soundEnabled, enableSound } = useAogAlarmSound(emergencyAlarm);
   const { worker, current, history, task } = useMemo(
     () => selectEngineerView(workerId, workers, notifications, tasks),
     [workerId, workers, notifications, tasks]
@@ -178,7 +182,21 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
           </button>
         </div>
 
-        <EngineerFeed worker={worker} current={current} history={history} task={task ? { ...task, mcc: engineerMccOf(task) } : undefined} simClockSec={simClockSec} onRespond={onRespond} onWithdraw={onWithdraw} scene={scene} emergency={myEmergency} onEmergencyAck={onEmergencyAck && workerId ? sheltered => onEmergencyAck(workerId, sheltered) : undefined} onSetPriority={onSetPriority && manualAck ? (taskId, priority) => onSetPriority(taskId, priority, worker.id) : undefined} onFinding={onMccFinding && manualAck ? (taskId, finding, note) => onMccFinding(taskId, finding, worker.id, note) : undefined} />
+        <div className="relative flex-1 min-h-0 flex flex-col">
+          {emergencyAlarm && myEmergency && (
+            <EmergencyAlarm
+              embedded
+              emergency={myEmergency}
+              route={worker.pathWaypoints}
+              position={{ x: worker.x, y: worker.y }}
+              scene={scene}
+              soundEnabled={soundEnabled}
+              onEnableSound={enableSound}
+              onAck={sheltered => onEmergencyAck && workerId && onEmergencyAck(workerId, sheltered)}
+            />
+          )}
+          <EngineerFeed worker={worker} current={current} history={history} task={task ? { ...task, mcc: engineerMccOf(task) } : undefined} simClockSec={simClockSec} onRespond={onRespond} onWithdraw={onWithdraw} scene={scene} emergency={myEmergency} onEmergencyAck={onEmergencyAck && workerId ? sheltered => onEmergencyAck(workerId, sheltered) : undefined} onSetPriority={onSetPriority && manualAck ? (taskId, priority) => onSetPriority(taskId, priority, worker.id) : undefined} onFinding={onMccFinding && manualAck ? (taskId, finding, note) => onMccFinding(taskId, finding, worker.id, note) : undefined} />
+        </div>
       </div>
     </div>
   );

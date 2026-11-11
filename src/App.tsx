@@ -21,8 +21,6 @@ import { callCounts, computeStandHeat, heatWeights } from './services/standHeat'
 import { schemeArchive, layoutHash, type SchemeMeta } from './services/schemeArchive';
 import { scenarioNeedsConfirm } from './components/scenarioList';
 import type { AirfieldLayout } from './services/airfieldLayout';
-import { SchemeArchiveModal } from './components/SchemeArchiveModal';
-import { ShiftArchiveModal } from './components/ShiftArchiveModal';
 import { Role, can } from './core/roles';
 import { OtoTask, ThemeMode, AirportElement, AirportConnection, AirfieldMode, Worker } from './types';
 import { airportKeyOf } from './engine/airports';
@@ -67,10 +65,13 @@ import {
   TechLogModal,
   AnalyticsModal,
   WorkerCard,
-  LocationBuilderWorkspace,
   CoveragePanel,
   VoiceDispatchWidget
 } from './components';
+
+const LocationBuilderWorkspace = React.lazy(() => import('./components/LocationBuilderWorkspace'));
+const ShiftArchiveModal = React.lazy(() => import('./components/ShiftArchiveModal'));
+const SchemeArchiveModal = React.lazy(() => import('./components/SchemeArchiveModal'));
 import type { PanelTab } from './components';
 import { buildCallTask } from './services/callFactory';
 import { takeMapFocus, openRoleUi } from './shiftLead/focus';
@@ -975,21 +976,25 @@ export function App() {
       />
 
       {isShiftArchiveOpen && serverAuth.session && (
-        <ShiftArchiveModal
-          session={serverAuth.session}
-          onClose={() => setIsShiftArchiveOpen(false)}
-          onResumed={s => { serverAuth.adoptSession(s); showNotification(`Продолжена смена ${s.resumedFrom}: новая смена ${s.room} с её состоянием. Инженеры входят по новому коду.`, 7000); }}
-          resumePrevious={serverAuth.resumePrevious}
-          onResumePreferenceChange={serverAuth.setResumePrevious}
-        />
+        <React.Suspense fallback={null}>
+          <ShiftArchiveModal
+            session={serverAuth.session}
+            onClose={() => setIsShiftArchiveOpen(false)}
+            onResumed={s => { serverAuth.adoptSession(s); showNotification(`Продолжена смена ${s.resumedFrom}: новая смена ${s.room} с её состоянием. Инженеры входят по новому коду.`, 7000); }}
+            resumePrevious={serverAuth.resumePrevious}
+            onResumePreferenceChange={serverAuth.setResumePrevious}
+          />
+        </React.Suspense>
       )}
 
       {isSchemesOpen && (
-        <SchemeArchiveModal
-          onClose={() => setIsSchemesOpen(false)}
-          onOpen={handleOpenArchivedScheme}
-          activeHash={airfieldMode === 'CUSTOM' ? layoutHash({ elements: customElements, connections: customConnections, decor: customDecor }) : undefined}
-        />
+        <React.Suspense fallback={null}>
+          <SchemeArchiveModal
+            onClose={() => setIsSchemesOpen(false)}
+            onOpen={handleOpenArchivedScheme}
+            activeHash={airfieldMode === 'CUSTOM' ? layoutHash({ elements: customElements, connections: customConnections, decor: customDecor }) : undefined}
+          />
+        </React.Suspense>
       )}
 
       <TechLogModal
@@ -1273,23 +1278,25 @@ export function App() {
         )}
 
         {isLocationBuilderOpen && (
-          <LocationBuilderWorkspace
-            initialElements={builderBase.elements}
-            initialConnections={builderBase.connections}
-            baseNote={airfieldMode === 'SVO' ? 'За основу взята текущая карта: Шереметьево.' : 'За основу взята текущая карта смены.'}
-            onClose={() => setIsLocationBuilderOpen(false)}
-            initialDecor={airfieldMode === 'CUSTOM' ? customDecor : undefined}
-            onApply={(els, conns, decor) => {
-              setCustomElements(els);
-              setCustomConnections(conns);
-              setCustomDecor(decor);
-              archiveScheme({ elements: els, connections: conns, decor }, decor ? 'OSM' : 'CUSTOM');
-              setIsLocationBuilderOpen(false);
-              // Движок сам расставит смену заново по новой схеме
-              setAirfieldMode('CUSTOM');
-              setPanelTab('CALLS');
-            }}
-          />
+          <React.Suspense fallback={null}>
+            <LocationBuilderWorkspace
+              initialElements={builderBase.elements}
+              initialConnections={builderBase.connections}
+              baseNote={airfieldMode === 'SVO' ? 'За основу взята текущая карта: Шереметьево.' : 'За основу взята текущая карта смены.'}
+              onClose={() => setIsLocationBuilderOpen(false)}
+              initialDecor={airfieldMode === 'CUSTOM' ? customDecor : undefined}
+              onApply={(els, conns, decor) => {
+                setCustomElements(els);
+                setCustomConnections(conns);
+                setCustomDecor(decor);
+                archiveScheme({ elements: els, connections: conns, decor }, decor ? 'OSM' : 'CUSTOM');
+                setIsLocationBuilderOpen(false);
+                // Движок сам расставит смену заново по новой схеме
+                setAirfieldMode('CUSTOM');
+                setPanelTab('CALLS');
+              }}
+            />
+          </React.Suspense>
         )}
 
         <RightPanel

@@ -103,4 +103,51 @@ export class AlarmSound {
     o.start();
     o.stop(this.ctx.currentTime + seconds);
   }
+
+  /** Мягкий двухтональный сигнал уведомления (для перекомплектации / переназначения — не сирена) */
+  notify(): void {
+    if (!this.unlocked || !this.ctx) return;
+    try {
+      const now = this.ctx.currentTime;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.08, now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.32);
+      g.connect(this.ctx.destination);
+      const o = this.ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(587.33, now); // D5
+      o.frequency.setValueAtTime(880, now + 0.11); // A5
+      o.connect(g);
+      o.start(now);
+      o.stop(now + 0.32);
+    } catch {
+      // AudioContext interrupted
+    }
+  }
+}
+
+/** Standalone воспроизведение мягкого уведомления (без сирены) */
+export function playNotificationChime(): void {
+  try {
+    const Ctor: AudioCtor | undefined = typeof window !== 'undefined'
+      ? (window.AudioContext || (window as unknown as { webkitAudioContext?: AudioCtor }).webkitAudioContext)
+      : undefined;
+    if (!Ctor) return;
+    const ctx = new Ctor();
+    const now = ctx.currentTime;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.08, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.32);
+    g.connect(ctx.destination);
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(587.33, now);
+    o.frequency.setValueAtTime(880, now + 0.11);
+    o.connect(g);
+    o.start(now);
+    o.stop(now + 0.32);
+    setTimeout(() => { try { void ctx.close(); } catch {} }, 500);
+  } catch {
+    // audio context blocked by browser policy
+  }
 }

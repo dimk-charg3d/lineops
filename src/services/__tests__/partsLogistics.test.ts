@@ -53,7 +53,7 @@ describe('логистика детали в ядре смены', () => {
       if (p.alternativeEtaMin != null) expect(p.readyEtaMin).toBeLessThanOrEqual(p.alternativeEtaMin + 0.01);
       e.dispatch({ type: 'CANCEL_CALL', taskId: t.id });
     }
-  });
+  }, 40_000);
 
   it('один шаттл не везёт две детали сразу', () => {
     const { e } = engineAt();

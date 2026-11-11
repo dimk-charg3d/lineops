@@ -23,7 +23,6 @@ export { AnalyticsModal } from './AnalyticsModal';
 export { TimelineModal } from './TimelineModal';
 export { TechLogModal } from './TechLogModal';
 export { WorkerCard } from './WorkerCard';
-export { LocationBuilderWorkspace } from './LocationBuilderWorkspace';
 export { CoveragePanel } from './CoveragePanel';
 export { VoiceDispatchWidget } from './VoiceDispatchWidget';
 
