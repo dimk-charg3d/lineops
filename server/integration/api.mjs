@@ -233,6 +233,13 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
   // Каталожные номера деталей: у ядра детали по названию, а склад авиакомпании работает с P/N. Живут между сменами
   const partNumbers = (() => { try { return JSON.parse(store.getMeta('integration_part_numbers') || '{}'); } catch { return {}; } })();
   const savePartNumbers = () => store.setMeta('integration_part_numbers', JSON.stringify(partNumbers));
+  let openAccess = (() => {
+    try { return store.getMeta('integration_open_access') === 'true'; } catch { return false; }
+  })();
+  const saveOpenAccess = val => {
+    openAccess = Boolean(val);
+    store.setMeta('integration_open_access', openAccess ? 'true' : 'false');
+  };
   const keyLimit = slidingLimit({ windowMs: 60_000, max: 600 });
   const badKeyLimit = slidingLimit({ windowMs: 60_000, max: 30 });
   const idem = new Map();
@@ -250,7 +257,9 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
 
   /** Ключ из заголовка; неверный или просроченный — 401, с ограничением перебора */
   const keyFrom = ctx => {
-    const raw = (ctx.req.headers.authorization || '').slice(7);
+    let raw = (ctx.req.headers.authorization || '');
+    if (raw.startsWith('Bearer ')) raw = raw.slice(7);
+    if (!raw && ctx.req.headers['x-api-key']) raw = String(ctx.req.headers['x-api-key']);
     if (!raw.startsWith('lops_')) return null;
     if (badKeyLimit.over(ctx.ip)) throw tooMany();
     const [id, secret] = raw.slice(5).split('.');
@@ -279,9 +288,21 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
       return { login: `api:${k.name}`, role: k.scopes.includes('override') ? 'SHIFT_LEAD' : 'DISPATCHER', room: k.room, keyId: k.id, key: k };
     }
     const w = tokenPayload;
-    if (!w?.room || (w.role !== 'DISPATCHER' && w.role !== 'SHIFT_LEAD')) throw new HttpError(401, 'unauthorized');
-    if (w.role !== 'SHIFT_LEAD' && !DISPATCHER_SCOPES.has(scope)) throw new HttpError(403, 'shift_lead_only');
-    return w;
+    if (w?.room && (w.role === 'DISPATCHER' || w.role === 'SHIFT_LEAD')) {
+      if (w.role !== 'SHIFT_LEAD' && !DISPATCHER_SCOPES.has(scope)) {
+        if (scope === 'manage' && (openAccess || w.openStand)) return w;
+        throw new HttpError(403, 'shift_lead_only');
+      }
+      return w;
+    }
+    if (openAccess) {
+      const roomParam = new URL(ctx.url, 'http://localhost').searchParams.get('room') || ctx.req.headers['x-room'];
+      const targetRoom = roomParam ? rooms.get(roomParam) : (rooms.list()[0] ?? null);
+      if (targetRoom) {
+        return { login: 'api:open-access', role: 'SHIFT_LEAD', room: targetRoom.code, scopes: SCOPES, openAccess: true };
+      }
+    }
+    throw new HttpError(401, 'unauthorized');
   };
 
   const airportOf = room => {
@@ -1346,6 +1367,21 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
       hook.disabled = false;
       await sender.deliver(hook, { id: now() * 1000, type: 'ping', at: new Date(now()).toISOString(), shift: room.code, data: {} }, RETRY_RUN_ONCE);
       return { delivered: !hook.lastError, status: hook.lastStatus ?? null, error: hook.lastError ?? null };
+    }),
+
+    R('GET', '/api/v1/access', 'read', () => ({
+      openAccess,
+      activeKeysCount: keys.length,
+      allowedScopes: SCOPES
+    })),
+
+    R('POST', '/api/v1/access', 'manage', async (ctx, w) => {
+      const body = await json(ctx);
+      if (typeof body?.openAccess === 'boolean') {
+        saveOpenAccess(body.openAccess);
+        store.addEvent(now(), w.login, 'integration_open_access_changed', { openAccess }, w.room);
+      }
+      return { openAccess };
     }),
 
     R('GET', '/api/v1/keys', 'manage', (_, w) => ({

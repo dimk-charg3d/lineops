@@ -96,7 +96,14 @@ const RoleSwitchPanel: React.FC<{
 
 export const ShiftLeadApp: React.FC = () => {
   const auth = useServerAuth();
-  const [tab, setTab] = useState<Tab>('MONITOR');
+  const [tab, setTab] = useState<Tab>(() => {
+    try {
+      const h = (window.location.hash || '').toLowerCase();
+      const s = (window.location.search || '').toLowerCase();
+      if (h.includes('integrations') || s.includes('integrations')) return 'INTEGRATIONS';
+    } catch {}
+    return 'MONITOR';
+  });
   const [debugTaskId, setDebugTaskId] = useState<string | null>(null);
   const [timeline, setTimeline] = useState<TimelineRow[]>([]);
   const [timelineLoading, setTimelineLoading] = useState(false);

@@ -1025,4 +1025,29 @@ describe('интеграционный API /api/v1', () => {
     expect((await req('PUT', '/api/v1/shift', { token: lead })).status).toBe(405);
     expect((await req('GET', '/api/v1/calls/%E0%A4%A', { token: lead })).status).toBe(404);
   });
+
+  it('настройка открытого доступа и заголовок x-api-key', async () => {
+    await start();
+    // 1. По умолчанию открытый доступ выключен, запрос без токена даёт 401
+    expect((await req('GET', '/api/v1/calls')).status).toBe(401);
+
+    // 2. Включаем открытый доступ через /api/v1/access
+    const toggle = await req('POST', '/api/v1/access', { token: lead, body: { openAccess: true } });
+    expect(toggle.status).toBe(200);
+    expect(toggle.json.openAccess).toBe(true);
+
+    // 3. Запрос без токена теперь успешен
+    const openRes = await req('GET', '/api/v1/calls');
+    expect(openRes.status).toBe(200);
+    expect(Array.isArray(openRes.json.items)).toBe(true);
+
+    // 4. Заголовок x-api-key поддерживается наравне с Bearer
+    const createdKey = (await req('POST', '/api/v1/keys', { token: lead, body: { name: 'X-Key-Test', scopes: ['read', 'calls:write'] } })).json.key;
+    const xKeyRes = await fetch(`${base}/api/v1/calls`, { headers: { 'x-api-key': createdKey } });
+    expect(xKeyRes.status).toBe(200);
+
+    // 5. Выключаем открытый доступ обратно
+    await req('POST', '/api/v1/access', { token: lead, body: { openAccess: false } });
+    expect((await req('GET', '/api/v1/calls')).status).toBe(401);
+  });
 });

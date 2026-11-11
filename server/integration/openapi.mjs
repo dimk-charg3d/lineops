@@ -341,6 +341,11 @@ export const integrationPaths = {
   '/api/v1/webhooks/{id}': { delete: op(EVENTS, 'Удалить вебхук', { parameters: [pathId()] }, { 200: ok(removed), 404: fail('Нет вебхука', ['unknown_webhook']) }) },
   '/api/v1/webhooks/{id}/test': { post: op(EVENTS, 'Отправить проверочное событие и вернуть результат', { parameters: [pathId()] }, { 200: ok(obj({ delivered: bool, status: { type: 'integer', nullable: true }, error: { type: 'string', nullable: true } })), 404: fail('Нет вебхука', ['unknown_webhook']) }) },
 
+  '/api/v1/access': {
+    get: op(ACCESS, 'Текущий режим доступа к API: строгий по ключам или открытый', {}, { 200: ok(obj({ openAccess: bool, activeKeysCount: int, allowedScopes: arr(str) })) }),
+    post: op(ACCESS, 'Переключить режим доступа: строгий по ключам или открытый', { requestBody: body(obj({ openAccess: bool }, ['openAccess'])) }, { 200: ok(obj({ openAccess: bool })) })
+  },
+
   '/api/v1/keys': {
     get: op(ACCESS, 'Ключи (начальник смены, по токену)', {}, { 200: ok(list(ref('ApiKey'), { scopes: arr(str) })) }),
     post: op(ACCESS, 'Выпустить ключ. Показывается один раз, в базе хэш', { requestBody: body(obj({ name: str, scopes: arr(str), expiresInDays: int }, ['name'])) }, { 201: ok(obj({ id: str, name: str, scopes: arr(str), key: str }), 'Создан'), 400: fail('Неверные данные', ['bad_key_name', 'bad_scope', 'bad_key_expiry']), 409: fail('Уже максимум ключей', ['too_many_keys']) })
