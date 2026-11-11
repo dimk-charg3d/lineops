@@ -376,12 +376,6 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
       clock={snapshot?.simClockSec}
       profile={view?.worker ? <EngineerProfile worker={view.worker} /> : undefined}
     >
-      {view?.worker && !soundEnabled && (
-        <div className="px-4 py-2 flex items-center gap-2 text-[12px] border-b" style={{ borderColor: 'var(--border)', background: 'var(--surface)' }}>
-          <span style={{ color: 'var(--text-3)' }}>Звук тревоги AOG выключен: браузер включает его только после нажатия</span>
-          <button className="ui-btn ui-btn-sm ml-auto shrink-0" onClick={enableSound}>Включить</button>
-        </div>
-      )}
       {raised && view?.current && (
         <AogRaisedBanner notification={view.current as CrewNotification} onAck={() => ack(aogNoticeKey(view.current as CrewNotification))} />
       )}
@@ -401,8 +395,6 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
           route={view?.worker?.pathWaypoints}
           position={view?.worker ? { x: view.worker.x, y: view.worker.y } : undefined}
           scene={scene}
-          soundEnabled={soundEnabled}
-          onEnableSound={enableSound}
           onAck={emergencyAck}
         />
       )}
@@ -524,12 +516,6 @@ const TabEngineer: React.FC = () => {
         </div>
       )}
 
-      {view?.worker && !soundEnabled && (
-        <div className="px-4 py-2 flex items-center gap-2 text-[12px] border-b" style={{ borderColor: 'var(--border)', background: 'var(--surface)' }}>
-          <span style={{ color: 'var(--text-3)' }}>Звук тревоги AOG выключен: браузер включает его только после нажатия</span>
-          <button className="ui-btn ui-btn-sm ml-auto shrink-0" onClick={enableSound}>Включить</button>
-        </div>
-      )}
       {raised && view?.current && (
         <AogRaisedBanner notification={view.current as CrewNotification} onAck={() => ack(aogNoticeKey(view.current as CrewNotification))} />
       )}
@@ -549,8 +535,6 @@ const TabEngineer: React.FC = () => {
           route={view?.worker?.pathWaypoints}
           position={view?.worker ? { x: view.worker.x, y: view.worker.y } : undefined}
           scene={scene}
-          soundEnabled={soundEnabled}
-          onEnableSound={enableSound}
           onAck={emergencyAck}
         />
       )}

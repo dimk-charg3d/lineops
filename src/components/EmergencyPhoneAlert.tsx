@@ -43,7 +43,6 @@ export const EmergencyPhoneAlert: React.FC<{
           <div className="text-[13.5px]">Ближайшее укрытие: <b>{e.shelterLabel}</b>. Маршрут — на карте ниже.</div>
           {onAck && (
             <div className="grid gap-1.5">
-              {!e.acked && <button className="ui-btn" onClick={() => onAck(false)}>Принял, иду в укрытие</button>}
               <button className="ui-btn ui-btn-danger" onClick={() => onAck(true)}><ShieldCheck className="w-4 h-4" /> Я в укрытии</button>
             </div>
           )}
