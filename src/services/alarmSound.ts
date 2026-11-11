@@ -27,6 +27,24 @@ export class AlarmSound {
   private vibrateTimer: ReturnType<typeof setInterval> | null = null;
   private tone = 0;
 
+  constructor() {
+    if (typeof window !== 'undefined') {
+      const autoResume = () => {
+        if (!this.ctx) {
+          const Ctor: AudioCtor | undefined = window.AudioContext || (window as unknown as { webkitAudioContext?: AudioCtor }).webkitAudioContext;
+          if (Ctor) {
+            try { this.ctx = new Ctor(); } catch {}
+          }
+        }
+        if (this.ctx && this.ctx.state === 'suspended') {
+          void this.ctx.resume();
+        }
+      };
+      window.addEventListener('pointerdown', autoResume, { passive: true });
+      window.addEventListener('keydown', autoResume, { passive: true });
+    }
+  }
+
   /** Звук разрешён браузером */
   get unlocked(): boolean {
     return !!this.ctx && this.ctx.state === 'running';
@@ -36,7 +54,7 @@ export class AlarmSound {
     return this.toneTimer !== null || this.vibrateTimer !== null;
   }
 
-  /** Вызывается из обработчика нажатия: создаёт и запускает аудиоконтекст, коротко пикает */
+  /** Создаёт и запускает аудиоконтекст */
   async unlock(): Promise<boolean> {
     const Ctor: AudioCtor | undefined = typeof window !== 'undefined'
       ? (window.AudioContext || (window as unknown as { webkitAudioContext?: AudioCtor }).webkitAudioContext)
@@ -45,7 +63,6 @@ export class AlarmSound {
     try {
       if (!this.ctx) this.ctx = new Ctor();
       if (this.ctx.state !== 'running') await this.ctx.resume();
-      this.beep(880, 0.12);
       return this.unlocked;
     } catch {
       return false;
@@ -59,6 +76,15 @@ export class AlarmSound {
       const vibrate = () => { try { navigator.vibrate(VIBRATION_PATTERN); } catch { /* нет поддержки */ } };
       vibrate();
       this.vibrateTimer = setInterval(vibrate, 2200);
+    }
+    const Ctor: AudioCtor | undefined = typeof window !== 'undefined'
+      ? (window.AudioContext || (window as unknown as { webkitAudioContext?: AudioCtor }).webkitAudioContext)
+      : undefined;
+    if (Ctor && !this.ctx) {
+      try { this.ctx = new Ctor(); } catch {}
+    }
+    if (this.ctx && this.ctx.state === 'suspended') {
+      try { void this.ctx.resume(); } catch {}
     }
     if (!this.unlocked || !this.ctx) return;
     const ctx = this.ctx;

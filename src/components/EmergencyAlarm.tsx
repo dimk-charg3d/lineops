@@ -3,7 +3,7 @@
  * и маршрут до него. Держится, пока инженер не ответил «Принял, иду в укрытие» или «Я в укрытии».
  */
 import React from 'react';
-import { ShieldCheck, Siren, Volume2 } from 'lucide-react';
+import { ShieldCheck, Siren } from 'lucide-react';
 import type { EngineerEmergency } from '../services/engineerBridge';
 import { EMERGENCY_PRESETS, pathMeters } from '../services/emergency';
 import type { MapScene } from '../services/mapScene';
@@ -15,12 +15,10 @@ export const EmergencyAlarm: React.FC<{
   route?: { x: number; y: number }[];
   position?: { x: number; y: number };
   scene?: MapScene | null;
-  soundEnabled: boolean;
-  onEnableSound: () => void;
   onAck: (sheltered: boolean) => void;
   /** Встроен в окно телефона (не на весь экран браузера) */
   embedded?: boolean;
-}> = ({ emergency: e, route, position, scene, soundEnabled, onEnableSound, onAck, embedded }) => {
+}> = ({ emergency: e, route, position, scene, onAck, embedded }) => {
   const m = route && route.length >= 2 ? pathMeters(route) : 0;
   return (
     <div
@@ -50,19 +48,14 @@ export const EmergencyAlarm: React.FC<{
           )}
         </div>
 
-        {!soundEnabled && (
-          <button className="rounded-xl py-2.5 text-[13.5px] font-semibold flex items-center justify-center gap-2" style={{ background: 'rgba(255,255,255,.16)', border: '1px solid rgba(255,255,255,.4)' }} onClick={onEnableSound}>
-            <Volume2 className="w-4 h-4" /> Включить звук сирены
-          </button>
-        )}
-
-        <button className={`rounded-2xl ${embedded ? 'py-3.5 text-[17px]' : 'py-5 text-[21px]'} font-black transition-transform active:scale-95`} style={{ background: '#16a34a', color: '#fff' }} onClick={() => onAck(false)}>
-          Принял, иду в укрытие
+        <button
+          className={`rounded-2xl ${embedded ? 'py-3.5 text-[17px]' : 'py-5 text-[21px]'} font-black transition-transform active:scale-95 flex items-center justify-center gap-2.5 shadow-lg`}
+          style={{ background: '#16a34a', color: '#fff' }}
+          onClick={() => onAck(true)}
+        >
+          <ShieldCheck className={`${embedded ? 'w-5 h-5' : 'w-6 h-6'}`} /> Я в укрытии
         </button>
-        <button className="rounded-2xl py-2.5 text-[14px] font-semibold flex items-center justify-center gap-2" style={{ background: 'transparent', color: '#fff', border: '2px solid rgba(255,255,255,.7)' }} onClick={() => onAck(true)}>
-          <ShieldCheck className="w-4 h-4" /> Я уже в укрытии
-        </button>
-        <p className="text-[11.5px] opacity-85 text-center">Диспетчер видит перекличку: без ответа вы в списке «не отвечают».</p>
+        <p className="text-[11.5px] opacity-85 text-center">Нажмите кнопку, когда доберётесь до безопасного помещения укрытия.</p>
       </div>
     </div>
   );

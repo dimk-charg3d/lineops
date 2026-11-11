@@ -190,8 +190,6 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
               route={worker.pathWaypoints}
               position={{ x: worker.x, y: worker.y }}
               scene={scene}
-              soundEnabled={soundEnabled}
-              onEnableSound={enableSound}
               onAck={sheltered => onEmergencyAck && workerId && onEmergencyAck(workerId, sheltered)}
             />
           )}

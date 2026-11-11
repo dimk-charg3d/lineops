@@ -44,7 +44,7 @@ export function aogSecondsLeft(n: Pick<CrewNotification, 'sentAtSimSec'>, simClo
 export function useAogAlarmSound(active: boolean) {
   const soundRef = useRef<AlarmSound | null>(null);
   if (!soundRef.current) soundRef.current = new AlarmSound();
-  const [enabled, setEnabled] = useState(false);
+  const [enabled, setEnabled] = useState(true);
 
   const enable = useCallback(async () => {
     const ok = await soundRef.current!.unlock();
@@ -53,13 +53,17 @@ export function useAogAlarmSound(active: boolean) {
 
   useEffect(() => {
     const s = soundRef.current!;
-    if (active) s.start(); else s.stop();
-  }, [active, enabled]);
+    if (active) {
+      void s.unlock().then(() => s.start()).catch(() => s.start());
+    } else {
+      s.stop();
+    }
+  }, [active]);
 
   useEffect(() => () => soundRef.current?.stop(), []);
 
-  // Android-приложение разрешает звук без нажатия: сирена готова сразу после входа
-  useEffect(() => { if (isNativeApp()) void enable(); }, [enable]);
+  // В приложении сирена готова сразу после входа
+  useEffect(() => { void enable(); }, [enable]);
 
   return { soundEnabled: enabled, enableSound: enable };
 }
@@ -112,16 +116,6 @@ export const AogAlarm: React.FC<Props> = ({ notification: n, simClockSec, positi
           {n.partNote && <div className="text-[13px] font-semibold">{n.partNote}</div>}
           <RoutePreview waypoints={n.waypoints} position={position} />
         </div>
-
-        {!soundEnabled && (
-          <button
-            className="rounded-xl py-3 text-[14px] font-semibold flex items-center justify-center gap-2"
-            style={{ background: 'rgba(255,255,255,.16)', border: '1px solid rgba(255,255,255,.4)' }}
-            onClick={onEnableSound}
-          >
-            <Volume2 className="w-4 h-4" /> Включить звук тревоги
-          </button>
-        )}
 
         <button
           className="rounded-2xl py-5 text-[22px] font-black flex items-center justify-center gap-2"
