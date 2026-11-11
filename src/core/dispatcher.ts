@@ -35,6 +35,10 @@ const totalSlots = (reqs: CrewRequirement[]): number =>
 const hasUsableRoute = (member: TaskCrewMember): boolean =>
   Number.isFinite(member.etaMinutes) && member.waypoints.length > 0;
 
+/** Доступен ли сотрудник для назначения на вызов (включая тех, кто физически возвращается на базу) */
+export const isAvailableWorker = (w: Worker): boolean =>
+  w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING' || w.status === 'RETURNING_TO_BASE';
+
 const overqualAllowed = categoryAllows;
 
 export const candidateTier = (reqCat: CategoryCode, workerCat: CategoryCode, arrivalMin: number, slaLimit: number): number => {
@@ -130,7 +134,7 @@ export function sortQueuedBySla(
       if (q.crew.length > 0) {
         const members = q.crew.map(m => workerIdx.get(m.workerId)).filter((w): w is Worker => !!w);
         const allFree = members.length === q.crew.length &&
-          members.every(w => !busy.has(w.id) && (w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING'));
+          members.every(w => !busy.has(w.id) && isAvailableWorker(w));
         if (allFree) {
           minEta = Math.max(...members.map(w => calculateEta(w, stand).etaMinutes));
         }
@@ -138,7 +142,7 @@ export function sortQueuedBySla(
         for (const w of workerIdx.values()) {
           if (busy.has(w.id)) continue;
           if (!canServe(w, q.categoryCode, stand.aircraftType)) continue;
-          if (w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING') {
+          if (isAvailableWorker(w)) {
             const eta = calculateEta(w, stand).etaMinutes;
             if (eta < minEta) minEta = eta;
           }
@@ -315,7 +319,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
   // Свободные на начало цикла сотрудники — база для аудита «не дольше любого
   // другого доступного кандидата».
   const initialFree: Worker[] = workers.filter(w =>
-    !busy.has(w.id) && (w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING'));
+    !busy.has(w.id) && isAvailableWorker(w));
   // Одиночные назначения этого цикла, которые будут проверены аудитом в конце
   const auditQueue: { stat: DispatchStat; q: OtoTask; member: TaskCrewMember }[] = [];
 
@@ -407,8 +411,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     let allAvailable = true;
     for (const member of qTask.crew) {
       const w = workerById.get(member.workerId);
-      if (!w || busy.has(w.id) ||
-          (w.status !== 'FREE_STATIONARY' && w.status !== 'FREE_PATROLLING')) {
+      if (!w || busy.has(w.id) || !isAvailableWorker(w)) {
         allAvailable = false;
         break;
       }
@@ -487,7 +490,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     const freeByBase = new Map<string, number>();
     for (const w of workers) {
       if (busy.has(w.id)) continue;
-      if (w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING') {
+      if (isAvailableWorker(w)) {
         freeByBase.set(w.baseId, (freeByBase.get(w.baseId) || 0) + 1);
       }
     }
@@ -534,7 +537,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       interface CandidateCol { w: Worker; delay: number; member: TaskCrewMember | null; }
       const candidates: CandidateCol[] = [];
       for (const w of workerById.values()) {
-        if (w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING') {
+        if (isAvailableWorker(w)) {
           if (busy.has(w.id)) continue;
           candidates.push({ w, delay: 0, member: null });
         } else if (w.status === 'WORKING_ON_SITE' && getTuning().lookahead) {
@@ -636,7 +639,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       // never apply here — candidates are strictly the currently free engineers.
       const freePool: Worker[] = [];
       for (const w of workerById.values()) {
-        if (w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING') {
+        if (isAvailableWorker(w)) {
           if (!busy.has(w.id)) freePool.push(w);
         }
       }
@@ -864,7 +867,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     // Переход между секторами (тоннель) уже учтен в ETA по дорожному графу.
     for (const w of workerById.values()) {
       if (busy.has(w.id)) continue;
-      if (w.status !== 'FREE_STATIONARY' && w.status !== 'FREE_PATROLLING') continue;
+      if (!isAvailableWorker(w)) continue;
       if (w.categoryCode !== slowestMember.categoryCode) continue;
       // Те же ограничения, что при назначении: допуск на тип ВС этой стоянки
       if (!canServe(w, slowestMember.categoryCode, stand.aircraftType)) continue;
@@ -987,7 +990,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     let bestFreeMember: TaskCrewMember | null = null;
     for (const w of workerById.values()) {
       if (busy.has(w.id)) continue;
-      if (w.status !== 'FREE_STATIONARY' && w.status !== 'FREE_PATROLLING') continue;
+      if (!isAvailableWorker(w)) continue;
       // Только тот, кого можно назначить (категория и допуск на тип ВС): иначе
       // свободный без допуска «успевал бы в норматив» и отменял нужный каскад
       if (!canServe(w, highTask.categoryCode, highStand.aircraftType)) continue;
@@ -1167,7 +1170,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
   // waitingReasons declared above
   const freeAfter: Worker[] = [];
   for (const w of workerById.values()) {
-    if ((w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING') && !busy.has(w.id)) {
+    if (isAvailableWorker(w) && !busy.has(w.id)) {
       freeAfter.push(w);
     }
   }

@@ -29,7 +29,7 @@
 import {
   Worker, OtoTask, WorkerStatus, TaskPriority, TaskCrewMember, CategoryCode, DispatchStat, WeatherMode, DayPart,
   DefectRequest, CustomFaultType, AirportElement, AirportConnection, AirfieldMode, Stand, Facility, CrewNotification, PartPlan, PriorityActor, PriorityChange, CrewRequirement,
-  DeferredDefect, MccFinding, MccReview, TaskClosure
+  DeferredDefect, MccFinding, MccReview, TaskClosure, VehicleType
 } from '../types/index';
 import { MCC_FINDING_SEC, MCC_DECISION_LABEL, defaultMelRef, mccDecisionError, melDueAtMs, partRemainingMin, proposeMccDecision, type MccDecisionInput } from '../services/mcc';
 import { SVO_STANDS, REAL_SVO_FACILITIES, SVO_RUNWAY_MID_Y, SVO_SCHEME } from '../constants/index';
@@ -1621,24 +1621,18 @@ export class ShiftEngine {
 
     this.workers = this.workers.map(w => {
       if (!crewIds.has(w.id)) return w;
+      const isDecliner = w.id === workerId;
+      const returnPath = this.buildReturnWaypoints(w, w.dutyStandId || w.baseId);
       const freed: Worker = {
         ...w,
-        status: w.isPatrolPreference ? 'FREE_PATROLLING' : 'FREE_STATIONARY',
+        status: returnPath.length >= 2 ? 'RETURNING_TO_BASE' : (w.isPatrolPreference ? 'FREE_PATROLLING' : 'FREE_STATIONARY'),
         currentTaskId: undefined,
-        pathWaypoints: undefined,
+        pathWaypoints: returnPath.length >= 2 ? returnPath : undefined,
         pathSpeedPctPerSimSec: undefined,
-        currentSegmentIndex: undefined,
+        currentSegmentIndex: 0,
         awaitingAck: false
       };
-      if (w.id !== workerId) return freed;
-      // Отказавшийся ещё не трогался с места: машина из пула возвращается на автопарк
-      if (w.borrowedVehicleFrom) {
-        returnVehicle(w.borrowedVehicleFrom, w.borrowedVehicleKind);
-        freed.vehicle = w.ownVehicleParked ? 'APRON_VEHICLE' : 'WALK';
-        freed.borrowedVehicleFrom = undefined;
-        freed.borrowedVehicleKind = undefined;
-        freed.ownVehicleParked = undefined;
-      }
+      if (!isDecliner) return freed;
       if (!noCooldown) freed.unavailableUntilSimSec = now + this.regulation.declineCooldownMin * 60;
       freed.dispatchedCount = Math.max(0, (w.dispatchedCount || 1) - 1);
       return freed;
@@ -1663,8 +1657,13 @@ export class ShiftEngine {
       : t);
 
     this.notifications = this.notifications.map(n =>
-      n.taskId === taskId && n.workerId === workerId && n.status === 'SENT'
-        ? { ...n, status: byDispatcher ? ('CANCELLED' as const) : ('DECLINED' as const), respondedAtSimSec: now, closeReason: reason }
+      n.taskId === taskId && crewIds.has(n.workerId) && (n.status === 'SENT' || n.status === 'ACCEPTED')
+        ? {
+            ...n,
+            status: n.workerId === workerId ? (byDispatcher ? ('CANCELLED' as const) : ('DECLINED' as const)) : ('CANCELLED' as const),
+            respondedAtSimSec: now,
+            closeReason: n.workerId === workerId ? reason : `пересборка бригады: ${reason}`
+          }
         : n);
 
     this.parts.releaseCourierOf(taskId);
@@ -1758,7 +1757,7 @@ export class ShiftEngine {
     let best: { w: Worker; m: TaskCrewMember; key: number } | null = null;
     for (const w of this.dispatchableWorkers()) {
       if (w.id === decliner.id || busy.has(w.id)) continue;
-      if (w.status !== 'FREE_STATIONARY' && w.status !== 'FREE_PATROLLING') continue;
+      if (w.status !== 'FREE_STATIONARY' && w.status !== 'FREE_PATROLLING' && w.status !== 'RETURNING_TO_BASE') continue;
       if (!canServe(w, slot, task.aircraftType || stand.aircraftType)) continue;
       const m = this.calculateEta(w, stand, undefined, undefined, task.requiredVehicle);
       if (!Number.isFinite(m.etaMinutes) || m.waypoints.length === 0) continue;
@@ -1777,8 +1776,6 @@ export class ShiftEngine {
     }
 
     const now = this.simClockSec;
-    // Отказавшийся останавливается там, где он есть; машину из пула возвращает
-    if (decliner.borrowedVehicleFrom) returnVehicle(decliner.borrowedVehicleFrom, decliner.borrowedVehicleKind);
     let m = best.m;
     let vehicle = best.w.vehicle;
     let borrowedVehicleFrom = best.w.borrowedVehicleFrom;
@@ -1801,15 +1798,15 @@ export class ShiftEngine {
 
     this.workers = this.workers.map(w => {
       if (w.id === decliner.id) {
+        const returnPath = this.buildReturnWaypoints(w, w.dutyStandId || w.baseId);
         return {
           ...w,
-          status: w.isPatrolPreference ? 'FREE_PATROLLING' : 'FREE_STATIONARY',
-          currentTaskId: undefined, pathWaypoints: undefined, pathSpeedPctPerSimSec: undefined, currentSegmentIndex: undefined,
+          status: returnPath.length >= 2 ? 'RETURNING_TO_BASE' : (w.isPatrolPreference ? 'FREE_PATROLLING' : 'FREE_STATIONARY'),
+          currentTaskId: undefined,
+          pathWaypoints: returnPath.length >= 2 ? returnPath : undefined,
+          pathSpeedPctPerSimSec: undefined,
+          currentSegmentIndex: 0,
           awaitingAck: false,
-          vehicle: w.borrowedVehicleFrom ? (w.ownVehicleParked ? 'APRON_VEHICLE' : 'WALK') : w.vehicle,
-          borrowedVehicleFrom: undefined,
-          borrowedVehicleKind: undefined,
-          ownVehicleParked: undefined,
           unavailableUntilSimSec: now + this.regulation.declineCooldownMin * 60,
           dispatchedCount: Math.max(0, (w.dispatchedCount || 1) - 1)
         };
@@ -1929,23 +1926,38 @@ export class ShiftEngine {
       }
 
       if (worker.status === 'IN_TRANSIT' || worker.status === 'RETURNING_TO_BASE') {
-        const finalStatus: WorkerStatus = worker.status === 'IN_TRANSIT' ? 'WORKING_ON_SITE' : 'FREE_STATIONARY';
+        const finalStatus: WorkerStatus = worker.status === 'IN_TRANSIT' ? 'WORKING_ON_SITE' : (worker.isPatrolPreference ? 'FREE_PATROLLING' : 'FREE_STATIONARY');
         // Вернулся домой через портал, где ждала своя машина: дальше он снова за рулём
         const carPortal = worker.status === 'RETURNING_TO_BASE' && worker.carAtMtk ? vertexCoord(worker.carAtMtk) : null;
         const reclaimed = !!carPortal && (worker.pathWaypoints ?? []).some(q => Math.hypot(q.x - carPortal.x, q.y - carPortal.y) < 0.05);
         const arrived = reclaimed ? { carAtMtk: undefined } : {};
+        const releaseBorrowedCar = () => {
+          if (worker.status === 'RETURNING_TO_BASE' && worker.borrowedVehicleFrom) {
+            returnVehicle(worker.borrowedVehicleFrom, worker.borrowedVehicleKind);
+          }
+        };
+        const returnedVeh = worker.status === 'RETURNING_TO_BASE' && worker.borrowedVehicleFrom ? {
+          vehicle: (worker.ownVehicleParked ? 'APRON_VEHICLE' : 'WALK') as VehicleType,
+          borrowedVehicleFrom: undefined,
+          borrowedVehicleKind: undefined,
+          borrowedVehicleNo: undefined,
+          ownVehicleParked: undefined,
+        } : {};
         // Нет маршрута — сотрудник считается прибывшим
         if (!worker.pathWaypoints || worker.pathWaypoints.length <= 1) {
+          releaseBorrowedCar();
           const lastPt = worker.pathWaypoints && worker.pathWaypoints.length > 0 ? worker.pathWaypoints[0] : { x: worker.x, y: worker.y };
-          return { ...worker, ...arrived, x: lastPt.x, y: lastPt.y, status: finalStatus, pathWaypoints: undefined, currentSegmentIndex: undefined };
+          return { ...worker, ...arrived, ...returnedVeh, x: lastPt.x, y: lastPt.y, status: finalStatus, pathWaypoints: undefined, currentSegmentIndex: undefined };
         }
         const currIdx = worker.currentSegmentIndex || 0;
         const targetPt = worker.pathWaypoints[currIdx + 1];
         if (currIdx >= worker.pathWaypoints.length - 1 || !targetPt) {
+          releaseBorrowedCar();
           const lastPt = worker.pathWaypoints[worker.pathWaypoints.length - 1];
           return {
             ...worker,
             ...arrived,
+            ...returnedVeh,
             x: lastPt ? lastPt.x : worker.x,
             y: lastPt ? lastPt.y : worker.y,
             status: finalStatus,
@@ -1977,7 +1989,8 @@ export class ShiftEngine {
         ) * (onTrain ? 1 : accelFactor) * simSpeed;
         const moved = followPath(worker.x, worker.y, worker.pathWaypoints, currIdx, pctPerSec * dtSec);
         if (moved.done) {
-          return { ...worker, ...arrived, x: moved.x, y: moved.y, status: finalStatus, pathWaypoints: undefined, currentSegmentIndex: undefined };
+          releaseBorrowedCar();
+          return { ...worker, ...arrived, ...returnedVeh, x: moved.x, y: moved.y, status: finalStatus, pathWaypoints: undefined, currentSegmentIndex: undefined };
         }
         return { ...worker, x: moved.x, y: moved.y, currentSegmentIndex: moved.idx };
       }
@@ -2340,13 +2353,21 @@ export class ShiftEngine {
 
     if (rebuild && task.status === 'DISPATCHED') {
       const ids = new Set(task.crew.map(m => m.workerId));
-      this.workers = this.workers.map(w => ids.has(w.id) ? {
-        ...w,
-        status: w.isPatrolPreference ? 'FREE_PATROLLING' as const : 'FREE_STATIONARY' as const,
-        currentTaskId: undefined, pathWaypoints: undefined, pathSpeedPctPerSimSec: undefined, currentSegmentIndex: undefined, awaitingAck: false
-      } : w);
+      this.workers = this.workers.map(w => {
+        if (!ids.has(w.id)) return w;
+        const returnPath = this.buildReturnWaypoints(w, w.dutyStandId || w.baseId);
+        return {
+          ...w,
+          status: returnPath.length >= 2 ? ('RETURNING_TO_BASE' as const) : (w.isPatrolPreference ? ('FREE_PATROLLING' as const) : ('FREE_STATIONARY' as const)),
+          currentTaskId: undefined,
+          pathWaypoints: returnPath.length >= 2 ? returnPath : undefined,
+          pathSpeedPctPerSimSec: undefined,
+          currentSegmentIndex: 0,
+          awaitingAck: false
+        };
+      });
       this.notifications = this.notifications.map(n => n.taskId === taskId && (n.status === 'SENT' || n.status === 'ACCEPTED')
-        ? { ...n, status: 'CANCELLED' as const, respondedAtSimSec: this.simClockSec, closeReason: 'пересборка бригады начальником смены' }
+        ? { ...n, status: 'CANCELLED' as const, respondedAtSimSec: this.simClockSec, closeReason: reason?.trim() ? `пересборка бригады: ${reason.trim()}` : 'пересборка бригады' }
         : n);
       this.tasks = this.tasks.map(t => t.id === taskId ? {
         ...t, status: 'QUEUED' as const, crew: [], arrivedCount: 0, elapsedTransitSec: 0, maxEtaMinutes: 0,

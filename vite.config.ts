@@ -22,7 +22,22 @@ export default defineConfig({
   base: './',
   build: {
     outDir: 'dist',
-    sourcemap: false
+    sourcemap: false,
+    rollupOptions: {
+      output: process.env.LINEOPS_OFFLINE ? {} : {
+        manualChunks(id) {
+          if (id.includes('node_modules/react/') || id.includes('node_modules/react-dom/')) {
+            return 'vendor-react';
+          }
+          if (id.includes('node_modules/@noble/curves') || id.includes('node_modules/@noble/hashes') || id.includes('node_modules/@noble/ciphers')) {
+            return 'vendor-noble';
+          }
+          if (id.includes('node_modules/lucide-react')) {
+            return 'vendor-lucide';
+          }
+        }
+      }
+    }
   },
   // Сервер LineOps (npm run server): вход, журнал, вызовы на телефоны инженеров.
   // Без него сайт работает как раньше — приложение само проверяет, отвечает ли сервер.

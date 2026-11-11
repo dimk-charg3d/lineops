@@ -18,8 +18,9 @@ import type { EngineerMcc } from '../services/engineerBridge';
 import type { MccFinding } from '../types';
 import type { EngineerEmergency } from '../services/engineerBridge';
 import { pathMeters } from '../services/emergency';
+import { playNotificationChime } from '../services/alarmSound';
 import { formatSimClock } from '../utils/time';
-import { Check, Car, Footprints, MapPin, Clock, Route, Package } from 'lucide-react';
+import { Check, Car, Footprints, MapPin, Clock, Route, Package, RefreshCw } from 'lucide-react';
 
 /** Схема маршрута: путевые точки, вписанные в рамку с сохранением пропорций */
 export const RoutePreview: React.FC<{ waypoints: { x: number; y: number }[]; position?: { x: number; y: number } }> = ({ waypoints, position }) => {
@@ -105,7 +106,7 @@ export function remainingRoute(worker: Pick<Worker, 'x' | 'y' | 'pathWaypoints' 
 }
 
 interface EngineerFeedProps {
-  worker: Pick<Worker, 'status' | 'x' | 'y'> & Partial<Pick<Worker, 'pathWaypoints' | 'currentSegmentIndex'>>;
+  worker: Pick<Worker, 'status' | 'x' | 'y'> & Partial<Pick<Worker, 'pathWaypoints' | 'currentSegmentIndex' | 'vehicle' | 'baseId' | 'dutyStandId'>>;
   current?: CrewNotification;
   history: CrewNotification[];
   task?: Pick<OtoTask, 'createdAtSimSec'> & { id?: string; priority?: TaskPriority; basePriority?: TaskPriority; aogBy?: 'DISPATCHER' | 'ENGINEER' | 'MCC'; mcc?: EngineerMcc };
@@ -136,6 +137,18 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
   const [confirmPriority, setConfirmPriority] = React.useState(false);
   const [dismissedCancels, setDismissedCancels] = React.useState<ReadonlySet<string>>(new Set());
   const cancelled = recentCancellation(history, dismissedCancels, simClockSec);
+  const isReconfig = cancelled && !!(
+    cancelled.closeReason?.includes('пересборк') ||
+    cancelled.closeReason?.includes('перекомплект') ||
+    cancelled.closeReason?.includes('замена исполнителя')
+  );
+  const lastChimeRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (cancelled && cancelled.id !== lastChimeRef.current) {
+      lastChimeRef.current = cancelled.id;
+      playNotificationChime();
+    }
+  }, [cancelled]);
   const closed = current ? undefined : recentClosure(history, dismissedCancels);
   const [findingNote, setFindingNote] = React.useState('');
   React.useEffect(() => { setFindingNote(''); }, [current?.id]);
@@ -193,14 +206,49 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
             </>
           )}
           {cancelled && (
-            <div className="rounded-xl p-3 space-y-1.5" role="alert" style={{ background: 'var(--danger-soft)', border: '1px solid var(--danger)' }}>
-              <div className="text-[13.5px] font-semibold" style={{ color: 'var(--danger)' }}>Вызов на стоянку {cancelled.standLabel} снят диспетчером</div>
-              <div className="text-[12.5px] leading-snug" style={{ color: 'var(--text-2)' }}>
-                {cancelled.closeReason ? `Причина: ${cancelled.closeReason}. ` : ''}{worker.status === 'RETURNING_TO_BASE' ? 'Возвращайтесь на базу.' : 'Дальнейших действий не требуется.'}
+            isReconfig ? (
+              <div className="rounded-xl p-3 space-y-1.5" role="status" style={{ background: 'var(--surface)', border: '1px solid var(--accent, #3b82f6)' }}>
+                <div className="flex items-center gap-2 text-[13.5px] font-semibold" style={{ color: 'var(--accent, #3b82f6)' }}>
+                  <RefreshCw className="w-4 h-4 animate-spin-slow" />
+                  <span>Перекомплектация бригады</span>
+                </div>
+                <div className="text-[12.5px] leading-snug" style={{ color: 'var(--text-2)' }}>
+                  {cancelled.closeReason ? `${cancelled.closeReason}. ` : ''}
+                  {worker.status === 'RETURNING_TO_BASE' ? 'Возвращайтесь на базу дислокации.' : 'Ожидайте нового назначения.'}
+                </div>
+                <button className="ui-btn ui-btn-sm" onClick={() => setDismissedCancels(prev => new Set(prev).add(cancelled.id))}>Понял</button>
               </div>
-              <button className="ui-btn ui-btn-sm" onClick={() => setDismissedCancels(prev => new Set(prev).add(cancelled.id))}>Понял</button>
-            </div>
+            ) : (
+              <div className="rounded-xl p-3 space-y-1.5" role="alert" style={{ background: 'var(--danger-soft)', border: '1px solid var(--danger)' }}>
+                <div className="text-[13.5px] font-semibold" style={{ color: 'var(--danger)' }}>Вызов на стоянку {cancelled.standLabel} снят диспетчером</div>
+                <div className="text-[12.5px] leading-snug" style={{ color: 'var(--text-2)' }}>
+                  {cancelled.closeReason ? `Причина: ${cancelled.closeReason}. ` : ''}{worker.status === 'RETURNING_TO_BASE' ? 'Возвращайтесь на базу.' : 'Дальнейших действий не требуется.'}
+                </div>
+                <button className="ui-btn ui-btn-sm" onClick={() => setDismissedCancels(prev => new Set(prev).add(cancelled.id))}>Понял</button>
+              </div>
+            )
           )}
+          {!current && worker.status === 'RETURNING_TO_BASE' && worker.pathWaypoints && worker.pathWaypoints.length >= 2 && (() => {
+            const left = remainingRoute(worker) ?? worker.pathWaypoints;
+            const m = pathMeters(left);
+            const baseName = (worker as any).dutyStandId ? `Дежурная стоянка ${(worker as any).dutyStandId}` : ((worker as any).baseId ? `База ${(worker as any).baseId}` : 'База');
+            return (
+              <div className="rounded-xl overflow-hidden space-y-1.5 p-2.5" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+                <div className="text-[12.5px] font-semibold px-1" style={{ color: 'var(--text-2)' }}>
+                  Маршрут возвращения: {baseName}
+                </div>
+                <RouteNavigator
+                  waypoints={worker.pathWaypoints}
+                  position={{ x: worker.x, y: worker.y }}
+                  destination={baseName}
+                  scene={scene}
+                  moving
+                  distanceMeters={m}
+                  etaMinutes={Math.max(1, Math.round(m / (worker.vehicle === 'APRON_VEHICLE' ? 300 : 75)))}
+                />
+              </div>
+            );
+          })()}
           {closed && (
             <div className="rounded-xl p-3 space-y-1.5" role="status" style={{ background: 'var(--ok-soft)', border: '1px solid var(--ok)' }}>
               <div className="text-[13.5px] font-semibold" style={{ color: 'var(--ok)' }}>

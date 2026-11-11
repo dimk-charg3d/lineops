@@ -33,8 +33,46 @@ function clip(a: XY, b: XY): [XY, XY] | null {
   return [{ x: a.x + t0 * dx, y: a.y + t0 * dy }, { x: a.x + t1 * dx, y: a.y + t1 * dy }];
 }
 
+interface SvoOsmBuilding { id: string; name: string; points: XY[] }
+interface SvoOsmFacilityDef { id: string; code: string; x: number; y: number; type: 'DUTY_STATION' | 'PARKING' | 'HANGAR' }
+interface SvoOsmNodeDef { id: string; label: string; x: number; y: number; type: 'STAND' | 'WAYPOINT'; aircraftType?: string }
+interface SvoOsmEdgeDef { from: string; to: string; type: 'ROAD' | 'TUNNEL'; distance: number }
+interface SvoOsmStandGeom { heading: number; wide: boolean; lead: XY[] }
+interface SvoOsmTaxiway { ref?: string; points: XY[] }
+
+interface SvoOsmRawData {
+  SVO_RUNWAY_MID_Y: number;
+  SVO_BUILDINGS: SvoOsmBuilding[];
+  SVO_CONTEXT_BUILDINGS: XY[][];
+  SVO_APRONS: XY[][];
+  SVO_TAXIWAYS: SvoOsmTaxiway[];
+  SVO_FACILITY_DEFS: SvoOsmFacilityDef[];
+  SVO_NODE_DEFS: SvoOsmNodeDef[];
+  SVO_EDGE_DEFS: SvoOsmEdgeDef[];
+  SVO_STAND_GEOMS: Record<string, SvoOsmStandGeom>;
+  SVO_STAND_GROUPS: Record<string, string[]>;
+  SVO_BASE_POSTS: Record<string, string[]>;
+}
+
+async function getOsmRawData(): Promise<SvoOsmRawData> {
+  if (typeof window !== 'undefined' && typeof fetch === 'function') {
+    const base = (import.meta as any).env?.BASE_URL ?? './';
+    const cleanBase = base.endsWith('/') ? base : `${base}/`;
+    const res = await fetch(`${cleanBase}data/uuee_osm.json`);
+    if (!res.ok) throw new Error(`Не удалось загрузить данные OSM: ${res.status}`);
+    return res.json();
+  }
+  // В окружении Node.js (автотесты Vitest)
+  const fsMod = 'node:fs/promises';
+  const pathMod = 'node:path';
+  const fs = await import(/* @vite-ignore */ fsMod);
+  const path = await import(/* @vite-ignore */ pathMod);
+  const filePath = path.resolve(process.cwd(), 'public/data/uuee_osm.json');
+  return JSON.parse(await fs.readFile(filePath, 'utf-8'));
+}
+
 export async function loadSvoOsmModel(): Promise<SvoOsmModel> {
-  const d = await import('../constants/svo/uuee_osm');
+  const d = await getOsmRawData();
   const elements: AirportElement[] = [];
   const stands: Record<string, DecorStand> = {};
   const runways: NonNullable<AirfieldDecor['runways']> = {};

@@ -19,7 +19,8 @@ public/airports/
 scripts/airports/build/
 
 # Запуск на этой машине: база сервера, процессы ./LineOps.sh (Node.js, Whisper)
-data/
+/data/
+!public/data/
 .lineops-run/
 
 # Секреты и адреса стенда
