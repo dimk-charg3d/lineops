@@ -11,6 +11,26 @@ export interface ShelterMark { x: number; y: number; label: string }
 /** Зона ЧС. preview — пока диспетчер выбирает в окне: без заливки комплекса, только контур */
 export function drawEmergencyZone(f: Frame, zone: EmergencyZone, midY: number, preview: boolean) {
   const { ctx, ks, pctToLogical, dashOffset } = f;
+
+  // Весь аэродром / воздушная опасность: заливка и контур на весь экран, а не прямоугольник вокруг стоянок
+  if (zone.kind === 'ALL') {
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const w = ctx.canvas.width;
+    const h = ctx.canvas.height;
+    ctx.fillStyle = `rgba(239, 68, 68, ${preview ? 0.06 : 0.08})`;
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = RED;
+    const dpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1;
+    ctx.lineWidth = Math.max(2, Math.round(3 * dpr));
+    ctx.setLineDash([14 * dpr, 8 * dpr]);
+    ctx.lineDashOffset = dashOffset * dpr;
+    const inset = Math.round(ctx.lineWidth / 2);
+    ctx.strokeRect(inset, inset, w - inset * 2, h - inset * 2);
+    ctx.restore();
+    return;
+  }
+
   ctx.save();
   ctx.strokeStyle = RED;
   ctx.lineWidth = ks(3, 3);
