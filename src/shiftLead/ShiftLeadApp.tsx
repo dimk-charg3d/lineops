@@ -8,7 +8,7 @@
  * ============================================================================
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Bug, LayoutDashboard, LogIn, Plug, RefreshCw, Scale, Users, WifiOff, ArrowLeftRight } from 'lucide-react';
+import { BookOpen, Bug, LayoutDashboard, LogIn, MonitorSmartphone, Plug, RefreshCw, Scale, Users, WifiOff, ArrowLeftRight } from 'lucide-react';
 import { useServerAuth } from '../hooks/useServerAuth';
 import { useRemoteShift } from '../hooks/useRemoteShift';
 import { checkAccount, fetchTimeline, type TimelineRow } from '../services/serverLink';
@@ -27,16 +27,26 @@ import { DebugTab } from './DebugTab';
 import { CatalogTab } from './CatalogTab';
 import { CrewTab } from './CrewTab';
 import { IntegrationsTab } from './IntegrationsTab';
+import { SessionsTab } from './SessionsTab';
 import { Logo } from '../components/Logo';
 
-type Tab = 'MONITOR' | 'BOARD' | 'DEBUG' | 'CATALOG' | 'CREW' | 'INTEGRATIONS';
-const TAB_LABEL: Record<Tab, string> = { MONITOR: 'Мониторинг', BOARD: 'Решения', DEBUG: 'Разбор', CATALOG: 'Каталог', CREW: 'Смена', INTEGRATIONS: 'Интеграции' };
+type Tab = 'MONITOR' | 'BOARD' | 'DEBUG' | 'CATALOG' | 'CREW' | 'INTEGRATIONS' | 'SESSIONS';
+const TAB_LABEL: Record<Tab, string> = {
+  MONITOR: 'Мониторинг',
+  BOARD: 'Решения',
+  DEBUG: 'Разбор',
+  CATALOG: 'Каталог',
+  CREW: 'Смена',
+  INTEGRATIONS: 'Интеграции',
+  SESSIONS: 'Сессии'
+};
 const TAB_ICON: Record<Tab, React.ReactNode> = {
   MONITOR: <LayoutDashboard className="w-4 h-4" />,
   BOARD: <Scale className="w-4 h-4" />,
   DEBUG: <Bug className="w-4 h-4" />,
   CATALOG: <BookOpen className="w-4 h-4" />,
   INTEGRATIONS: <Plug className="w-4 h-4" />,
+  SESSIONS: <MonitorSmartphone className="w-4 h-4" />,
   CREW: <Users className="w-4 h-4" />
 };
 
@@ -101,6 +111,7 @@ export const ShiftLeadApp: React.FC = () => {
       const h = (window.location.hash || '').toLowerCase();
       const s = (window.location.search || '').toLowerCase();
       if (h.includes('integrations') || s.includes('integrations')) return 'INTEGRATIONS';
+      if (h.includes('sessions') || s.includes('sessions')) return 'SESSIONS';
     } catch {}
     return 'MONITOR';
   });
@@ -301,6 +312,7 @@ export const ShiftLeadApp: React.FC = () => {
         {tab === 'DEBUG' && <DebugTab state={state} stands={stands} timeline={timeline} loading={timelineLoading} onRefresh={loadTimeline} initialTaskId={debugTaskId} send={command} />}
         {tab === 'CATALOG' && <CatalogTab catalog={state.faultCatalog ?? { overrides: {}, custom: [] }} send={command} />}
         {tab === 'INTEGRATIONS' && session && <IntegrationsTab session={session} />}
+        {tab === 'SESSIONS' && session && <SessionsTab session={session} />}
         {tab === 'CREW' && (
           <CrewTab
             workers={state.workers}

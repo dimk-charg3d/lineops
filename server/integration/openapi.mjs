@@ -27,7 +27,7 @@ const oneOf = (...values) => ({ type: 'string', enum: values });
 const list = (item, extra = {}) => obj({ items: arr(item), total: int, nextCursor: { type: 'string', nullable: true, description: 'null — это последняя страница' }, ...extra });
 const op = (tag, summary, extra = {}, responses = {}) => ({ tags: [tag], summary, security: key, ...extra, responses: { ...responses, ...common } });
 
-const START = 'API: начало работы', CALLS = 'API: вызовы', CREW = 'API: бригада', REQS = 'API: заявки', PEOPLE = 'API: сотрудники', STANDS = 'API: стоянки', CATALOG = 'API: каталог', PARTS = 'API: ЗИП', SHIFT = 'API: смена и регламент', AUDIT = 'API: журнал и архив', VEHICLES = 'API: машины', ANOMALIES = 'API: аномалии', EVENTS = 'API: события', ACCESS = 'API: доступ', EMERGENCY = 'API: ЧС';
+const START = 'API: начало работы', CALLS = 'API: вызовы', CREW = 'API: бригада', REQS = 'API: заявки', PEOPLE = 'API: сотрудники', STANDS = 'API: стоянки', CATALOG = 'API: каталог', PARTS = 'API: ЗИП', SHIFT = 'API: смена и регламент', AUDIT = 'API: журнал и архив', VEHICLES = 'API: машины', ANOMALIES = 'API: аномалии', EVENTS = 'API: события', ACCESS = 'API: доступ', EMERGENCY = 'API: ЧС', SESSIONS = 'API: сессии';
 
 export const integrationTags = [
   { name: START, description: 'Кто я, справочники' },
@@ -44,7 +44,8 @@ export const integrationTags = [
   { name: AUDIT, description: 'Журнал идущей смены и архив закрытых' },
   { name: EVENTS, description: 'Тревоги, лента событий, вебхуки' },
   { name: EMERGENCY, description: 'Чрезвычайная ситуация: объявить из системы оповещения, перекличка, отбой' },
-  { name: ACCESS, description: 'Ключи внешних систем' }
+  { name: ACCESS, description: 'Ключи внешних систем' },
+  { name: SESSIONS, description: 'Учёт подключённых устройств, активных сессий и принудительный отзыв' }
 ];
 
 export const INTEGRATION_INTRO = [
@@ -351,5 +352,20 @@ export const integrationPaths = {
     post: op(ACCESS, 'Выпустить ключ. Показывается один раз, в базе хэш', { requestBody: body(obj({ name: str, scopes: arr(str), expiresInDays: int }, ['name'])) }, { 201: ok(obj({ id: str, name: str, scopes: arr(str), key: str }), 'Создан'), 400: fail('Неверные данные', ['bad_key_name', 'bad_scope', 'bad_key_expiry']), 409: fail('Уже максимум ключей', ['too_many_keys']) })
   },
   '/api/v1/keys/{id}': { delete: op(ACCESS, 'Отозвать ключ', { parameters: [pathId()] }, { 200: ok(removed), 404: fail('Нет ключа', ['unknown_key']) }) },
-  '/api/v1/keys/{id}/rotate': { post: op(ACCESS, 'Заменить секрет: старый перестаёт действовать, права и привязка сохраняются', { parameters: [pathId()] }, { 200: ok(obj({ id: str, name: str, scopes: arr(str), key: str })), 404: fail('Нет ключа', ['unknown_key']) }) }
+  '/api/v1/keys/{id}/rotate': { post: op(ACCESS, 'Заменить секрет: старый перестаёт действовать, права и привязка сохраняются', { parameters: [pathId()] }, { 200: ok(obj({ id: str, name: str, scopes: arr(str), key: str })), 404: fail('Нет ключа', ['unknown_key']) }) },
+
+  '/api/v1/sessions': {
+    get: op(SESSIONS, 'Список активных сессий и устройств системы', {}, {
+      200: ok(obj({
+        summary: obj({ totalSessions: int, onlineSessions: int, activeDesks: int, activeEngineers: int, activeApiClients: int, devicesCount: int }),
+        sessions: arr(obj({ sid: str, role: str, login: str, workerId: { type: 'string', nullable: true }, workerName: { type: 'string', nullable: true }, room: { type: 'string', nullable: true }, dev: { type: 'string', nullable: true }, devName: { type: 'string', nullable: true }, deviceKind: str, ip: str, isOnline: bool, status: str, createdAt: num, lastSeenAt: num, activeSockets: int, apiCalls: int })),
+        devices: arr(obj({ dev: str, devName: str, kind: str, isOnline: bool, firstSeenAt: num, lastSeenAt: num, lastLogin: str, lastIp: str, sessionsCount: int }))
+      }))
+    })
+  },
+  '/api/v1/sessions/{id}/revoke': {
+    post: op(SESSIONS, 'Принудительно отозвать сессию и отключить связанные клиенты', { parameters: [pathId('ID сессии (sid)')] }, {
+      200: ok(obj({ ok: bool, sid: str }))
+    })
+  }
 };

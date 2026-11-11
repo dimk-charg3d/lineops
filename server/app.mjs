@@ -301,6 +301,61 @@ export function createApp({
   const isRevoked = payload => !!payload && ((!!payload.jti && revoked.has(payload.jti)) || (!!payload.sid && revoked.has(`s:${payload.sid}`)));
   /** Соединения по токену: отзыв токена закрывает и открытые сокеты */
   const socketsByJti = new Map();
+  const socketsBySid = new Map();
+  /** Реестр активных сессий и физических устройств системы */
+  const trackedSessions = new Map();
+  const trackedDevices = new Map();
+
+  const registerOrUpdateSession = (w, ctx = null) => {
+    if (!w?.sid) return null;
+    const nowMs = now();
+    const existing = trackedSessions.get(w.sid);
+    const ip = ctx?.ip || existing?.ip || (ctx?.req ? clientIp(ctx.req) : '127.0.0.1');
+    const ua = ctx?.req?.headers?.['user-agent'] || existing?.userAgent || '';
+    const dev = w.dev || existing?.dev || null;
+    const devName = w.devName || existing?.devName || null;
+    const isMobile = /Mobi|Android|iPhone|iPad/i.test(ua) || /телефон/i.test(devName || '');
+    const isTablet = /iPad|Tablet/i.test(ua);
+    const deviceKind = isTablet ? 'TABLET' : isMobile ? 'MOBILE' : w.role === 'API_SERVICE' ? 'API' : 'DESKTOP';
+
+    const s = {
+      sid: w.sid,
+      role: w.role || existing?.role || ROLES.DISPATCHER,
+      login: w.login || existing?.login || 'anonymous',
+      workerId: w.workerId ?? existing?.workerId ?? null,
+      room: w.room || existing?.room || null,
+      dev,
+      devName,
+      deviceKind,
+      ip,
+      userAgent: ua,
+      status: isRevoked(w) ? 'REVOKED' : (existing?.status === 'REVOKED' ? 'REVOKED' : 'ONLINE'),
+      createdAt: existing?.createdAt || (w.iat ? w.iat * 1000 : nowMs),
+      lastSeenAt: nowMs,
+      activeSockets: existing?.activeSockets ?? 0,
+      apiCalls: (existing?.apiCalls ?? 0) + (ctx ? 1 : 0)
+    };
+    trackedSessions.set(w.sid, s);
+
+    if (dev) {
+      const d = trackedDevices.get(dev) || {
+        dev,
+        devName: devName || 'Рабочее место',
+        kind: deviceKind,
+        firstSeenAt: nowMs,
+        sessionsCount: 0
+      };
+      d.lastSeenAt = nowMs;
+      d.lastLogin = s.login;
+      d.lastIp = ip;
+      d.userAgent = ua;
+      if (devName) d.devName = devName;
+      if (!existing) d.sessionsCount = (d.sessionsCount || 0) + 1;
+      trackedDevices.set(dev, d);
+    }
+    return s;
+  };
+
   /**
    * Отпечаток устройства: браузер присылает свой постоянный случайный номер и описание («Chrome · Windows»).
    * Сервер хранит в токене короткий код (4 знака хэша) и описание — по ним в журнале видно, кто и откуда
@@ -316,15 +371,18 @@ export function createApp({
   /** Отпечаток переходит из прежнего токена при продлении, смене роли и переходе на другой аэропорт */
   const carryDevice = w => (w?.dev ? { dev: w.dev, ...(w.devName ? { devName: w.devName } : {}) } : {});
 
-  const issue = session => {
+  const issue = (session, ctx = null) => {
     const engineer = session.role === ROLES.ENGINEER;
     // sid общий у access и refresh; при продлении и смене роли переносится, чтобы сессия оставалась одной
     const { sid: carried, ...pub } = session;
     const sid = carried || randomBytes(8).toString('hex');
+    const fullSession = { ...pub, sid };
+    registerOrUpdateSession(fullSession, ctx);
     return {
       token: signToken({ ...pub, sid, sub: pub.login, jti: randomBytes(8).toString('hex') }, tokenSecret, engineer ? ENGINEER_TOKEN_TTL_SEC : TOKEN_TTL_SEC, now()),
       refreshToken: signToken({ ...pub, sid, sub: pub.login, typ: 'refresh', jti: randomBytes(8).toString('hex') }, tokenSecret, engineer ? ENGINEER_REFRESH_TTL_SEC : REFRESH_TTL_SEC, now()),
-      ...pub
+      ...pub,
+      sid
     };
   };
   const revoke = payload => {
@@ -337,9 +395,56 @@ export function createApp({
   // Погасить всю сессию по sid: любой её токен (в т.ч. не предъявленный refresh) перестаёт
   // действовать. Держим в чёрном списке, пока мог бы жить самый долгий refresh этой сессии
   const revokeSession = payload => {
-    if (!payload?.sid) return;
-    revoked.set(`s:${payload.sid}`, Math.floor(now() / 1000) + REFRESH_TTL_SEC);
+    const sid = typeof payload === 'string' ? payload : payload?.sid;
+    if (!sid) return;
+    revoked.set(`s:${sid}`, Math.floor(now() / 1000) + REFRESH_TTL_SEC);
     saveRevoked();
+    const s = trackedSessions.get(sid);
+    if (s) {
+      s.status = 'REVOKED';
+      s.activeSockets = 0;
+      s.lastSeenAt = now();
+    }
+    for (const close of socketsBySid.get(sid) ?? []) close();
+    socketsBySid.delete(sid);
+  };
+
+  const getSessionsData = currentSession => {
+    const nowMs = now();
+    for (const [sid, s] of trackedSessions.entries()) {
+      if (nowMs - s.lastSeenAt > 7 * 86_400_000) trackedSessions.delete(sid);
+    }
+    const room = currentSession?.room ? rooms.get(currentSession.room) : rooms.list()[0];
+    const engineState = room?.host?.engine?.getState?.();
+    const workersMap = new Map((engineState?.workers || []).map(wrk => [wrk.id, wrk.name]));
+
+    const list = Array.from(trackedSessions.values()).map(s => {
+      const isCurrent = Boolean(currentSession?.sid && s.sid === currentSession.sid);
+      const isOnline = s.status !== 'REVOKED' && (s.activeSockets > 0 || (nowMs - s.lastSeenAt) < 90_000);
+      return {
+        ...s,
+        workerName: s.workerId ? workersMap.get(s.workerId) || null : null,
+        isOnline,
+        status: s.status === 'REVOKED' ? 'REVOKED' : isOnline ? 'ONLINE' : 'IDLE',
+        isCurrent
+      };
+    }).sort((a, b) => b.lastSeenAt - a.lastSeenAt);
+
+    const devList = Array.from(trackedDevices.values()).map(d => ({
+      ...d,
+      isOnline: list.some(s => s.dev === d.dev && s.isOnline)
+    })).sort((a, b) => b.lastSeenAt - a.lastSeenAt);
+
+    const summary = {
+      totalSessions: list.length,
+      onlineSessions: list.filter(s => s.isOnline).length,
+      activeDesks: list.filter(s => s.isOnline && isDeskRole(s.role)).length,
+      activeEngineers: list.filter(s => s.isOnline && s.role === ROLES.ENGINEER).length,
+      activeApiClients: list.filter(s => s.isOnline && s.role === 'API_SERVICE').length,
+      devicesCount: devList.length
+    };
+
+    return { summary, sessions: list, devices: devList };
   };
   let wsOpen = 0;
   let metarCache = null;
@@ -694,6 +799,7 @@ export function createApp({
     // 'token' — любая роль со сменой (выход), 'desk' — только диспетчерская
     if (!w || !w.room || (need === 'desk' && !isDeskRole(w.role))) throw new HttpError(401, 'unauthorized');
     ctx.actor = w;
+    if (w.sid) registerOrUpdateSession(w, ctx);
     return w;
   };
 
@@ -838,6 +944,50 @@ export function createApp({
           decisions: await pageAll(store.listDecisions, r.code)
         };
         return text(JSON.stringify(bundle), 'application/json; charset=utf-8', { 'content-disposition': `attachment; filename="lineops-shift-${r.code}.json"` });
+      }
+    },
+
+    // ── Учёт сессий и подключённых устройств ────────────────────────────────
+    {
+      method: 'GET', path: '/api/sessions', auth: 'desk', handler: (ctx, w) => {
+        const data = getSessionsData(w);
+        const auditEvents = store.listEvents({ limit: 40, room: w.room })
+          .filter(e => ['login', 'connect', 'session_revoked', 'device_revoked', 'registered'].includes(e.type))
+          .map(e => ({
+            id: e.id,
+            ts: e.ts,
+            actor: e.actor,
+            type: e.type,
+            ip: e.data?.ip,
+            role: e.data?.role,
+            device: e.data?.device
+          }));
+        return { ...data, auditEvents };
+      }
+    },
+    {
+      method: 'POST', path: '/api/sessions/revoke', auth: 'desk', handler: async (ctx, w) => {
+        const body = await readJson(ctx.req).catch(() => ({}));
+        const sid = typeof body?.sid === 'string' ? body.sid.trim() : null;
+        const dev = typeof body?.dev === 'string' ? body.dev.trim() : null;
+        if (!sid && !dev) throw new HttpError(400, 'missing_target');
+
+        let revokedCount = 0;
+        if (sid) {
+          revokeSession(sid);
+          store.addEvent(now(), w.login, 'session_revoked', { sid, by: w.login }, w.room);
+          revokedCount++;
+        }
+        if (dev) {
+          for (const s of trackedSessions.values()) {
+            if (s.dev === dev) {
+              revokeSession(s.sid);
+              revokedCount++;
+            }
+          }
+          store.addEvent(now(), w.login, 'device_revoked', { dev, by: w.login }, w.room);
+        }
+        return { ok: true, revokedCount, sid, dev };
       }
     },
     {
@@ -1123,7 +1273,8 @@ export function createApp({
   const integration = createIntegration({
     store, rooms, now, log, metrics, HttpError, readJson, slidingLimit, intParam, 
     fetchImpl: webhookFetch, allowPrivateWebhooks, airportKeyOf,
-    archive: { item: archiveItem, canSee: canSeeRoom, ownerOf, journal: timelineFor }
+    archive: { item: archiveItem, canSee: canSeeRoom, ownerOf, journal: timelineFor },
+    sessions: { getSessions: () => getSessionsData(null), revokeSession }
   });
   ROUTES.push(...integration.routes);
 
@@ -1286,12 +1437,26 @@ export function createApp({
           return;
         }
         hub = room.host;
-        client = { role: w.role, login: w.login, workerId: w.workerId ?? null, dev: w.dev ?? null, devName: w.devName ?? null, send, kick: () => close(4410, 'room_closed'), congested: () => ws.bufferedAmount > WS_BACKLOG_BYTES };
+        client = { sid: w.sid, role: w.role, login: w.login, workerId: w.workerId ?? null, dev: w.dev ?? null, devName: w.devName ?? null, send, kick: () => close(4410, 'room_closed'), congested: () => ws.bufferedAmount > WS_BACKLOG_BYTES };
+        conn.client = client;
         if (w.jti) {
           if (!socketsByJti.has(w.jti)) socketsByJti.set(w.jti, new Set());
           const closeMe = () => close(4003, 'token_revoked');
           socketsByJti.get(w.jti).add(closeMe);
           ws.once('close', () => socketsByJti.get(w.jti)?.delete(closeMe));
+        }
+        if (w.sid) {
+          if (!socketsBySid.has(w.sid)) socketsBySid.set(w.sid, new Set());
+          const closeBySid = () => close(4003, 'session_revoked');
+          socketsBySid.get(w.sid).add(closeBySid);
+          ws.once('close', () => socketsBySid.get(w.sid)?.delete(closeBySid));
+
+          const s = trackedSessions.get(w.sid) || registerOrUpdateSession(w, { ip: clientIp(req), req });
+          if (s) {
+            s.activeSockets = (s.activeSockets || 0) + 1;
+            s.lastSeenAt = now();
+            if (s.status !== 'REVOKED') s.status = 'ONLINE';
+          }
         }
         if (client.role === ROLES.ENGINEER && !hub.hasWorker(client.workerId)) {
           // Смену пересобрали: такого сотрудника больше нет
@@ -1306,12 +1471,24 @@ export function createApp({
         clog.info('ws_ready');
         return;
       }
+      if (client?.sid) {
+        const s = trackedSessions.get(client.sid);
+        if (s) s.lastSeenAt = now();
+      }
       hub.onMessage(client, msg);
     });
     ws.on('close', (code, reason) => {
       clearTimeout(authTimer);
       conns.delete(conn);
       wsOpen--;
+      if (client?.sid) {
+        const s = trackedSessions.get(client.sid);
+        if (s) {
+          s.activeSockets = Math.max(0, (s.activeSockets || 1) - 1);
+          s.lastSeenAt = now();
+          if (s.activeSockets === 0 && s.status !== 'REVOKED') s.status = 'IDLE';
+        }
+      }
       if (client) hub.removeClient(client);
       const info = closeInfo ?? { code, reason: reason?.toString() || '' };
       metrics.inc('lineops_ws_closed_total', 'Закрытые WebSocket по коду', { code: info.code });

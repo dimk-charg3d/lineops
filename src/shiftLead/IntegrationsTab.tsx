@@ -68,7 +68,8 @@ export type ApiCategory =
   | 'EMERGENCY'
   | 'REQUESTS'
   | 'REALTIME'
-  | 'SHIFT';
+  | 'SHIFT'
+  | 'SESSIONS';
 
 interface ApiDocItem {
   id: string;
@@ -93,7 +94,8 @@ const CATEGORY_LABEL: Record<ApiCategory, string> = {
   EMERGENCY: 'Безопасность и ЧС',
   REQUESTS: 'Заявки с борта',
   REALTIME: 'Realtime и шины',
-  SHIFT: 'Аудит и архив'
+  SHIFT: 'Аудит и архив',
+  SESSIONS: 'Сессии и устройства'
 };
 
 const SCOPE_LABEL: Record<string, string> = {
@@ -656,6 +658,37 @@ const API_DOCS: ApiDocItem[] = [
     description: 'Выгрузка всей топологии, графа перрона, хронологии решений и логов в единый JSON файл.',
     responseStatus: 200,
     responseBody: { shiftCode: 'SVO-1', exportedAt: '2026-11-11T19:45:00Z', fullDump: true }
+  },
+  // ── SESSIONS ──
+  {
+    id: 'sessions-list',
+    category: 'SESSIONS',
+    method: 'GET',
+    path: '/api/v1/sessions',
+    summary: 'Реестр активных сессий и устройств системы',
+    scope: 'read',
+    description: 'Полный учёт рабочих мест диспетчеров, мобильных терминалов инженеров, внешних API-шлюзов и цифровых отпечатков оборудования.',
+    responseStatus: 200,
+    responseBody: {
+      summary: { totalSessions: 4, onlineSessions: 3, activeDesks: 1, activeEngineers: 2, activeApiClients: 1, devicesCount: 3 },
+      sessions: [
+        { sid: '7f9a12c4', role: 'SHIFT_LEAD', login: 'chief', dev: '8F4A', devName: 'Chrome 131 · Linux', isOnline: true, status: 'ONLINE', ip: '192.168.1.10' }
+      ],
+      devices: [
+        { dev: '8F4A', devName: 'Chrome 131 · Linux', kind: 'DESKTOP', isOnline: true, sessionsCount: 1 }
+      ]
+    }
+  },
+  {
+    id: 'sessions-revoke',
+    category: 'SESSIONS',
+    method: 'POST',
+    path: '/api/v1/sessions/{id}/revoke',
+    summary: 'Принудительный отзыв сессии по её идентификатору',
+    scope: 'shift:write',
+    description: 'Немедленно аннулирует токен авторизации сессии и разрывает активные WebSocket соединения.',
+    responseStatus: 200,
+    responseBody: { ok: true, sid: '7f9a12c4' }
   }
 ];
 
