@@ -521,8 +521,8 @@ export const Header: React.FC<HeaderProps> = ({
                 >
                   <div className="ui-label">Присоединиться к смене</div>
                   <div className="flex gap-2">
-                    <input className="ui-input num uppercase" maxLength={4} placeholder="K7Q2" value={joinCode} onChange={e => setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} aria-label="Код смены" />
-                    <button type="submit" className="ui-btn ui-btn-sm shrink-0" disabled={joinBusy || joinCode.length !== 4}>{joinBusy ? '…' : 'Войти'}</button>
+                    <input className="ui-input num uppercase" maxLength={8} placeholder="ДЕМО" value={joinCode} onChange={e => setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z0-9А-ЯЁ]/g, ''))} aria-label="Код смены" />
+                    <button type="submit" className="ui-btn ui-btn-sm shrink-0" disabled={joinBusy || joinCode.length < 4}>{joinBusy ? '…' : 'Войти'}</button>
                   </div>
                   {joinError && <div className="text-[12px]" style={{ color: 'var(--danger)' }}>{joinError}</div>}
                   <div className="text-[11.5px] leading-snug" style={{ color: 'var(--text-3)' }}>Вызовы, назначения и схема у всех за пультом общие.</div>

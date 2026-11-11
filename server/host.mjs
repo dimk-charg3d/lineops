@@ -270,6 +270,8 @@ export class ShiftHost {
 
   constructor({ store, createEngine, restoreEngine, now = Date.now, publishMs = 150, snapshotMs = 10_000, log = silentLogger, onEvent, metrics = noopMetrics }) {
     this.store = store;
+    this.createEngine = createEngine;
+    this.restoreEngine = restoreEngine;
     this.log = log;
     this.metrics = metrics;
     this.now = now;
@@ -310,6 +312,10 @@ export class ShiftHost {
       store.addEvent(now(), 'system', 'shift_started', {});
     }
 
+    this.#bindEngineListeners();
+  }
+
+  #bindEngineListeners() {
     this.engine.on(e => {
       if (e.type === 'toast') this.#toDesks({ t: 'toast', message: e.message, durationMs: e.durationMs });
       else if (e.type === 'decision') this.#journalDecision(e);
@@ -322,6 +328,25 @@ export class ShiftHost {
         this.#toDesks({ t: 'alert', ...data });
       }
     });
+  }
+
+  /**
+   * Смена ДЕМО длится и копит метрики 24 часа (86400 с) от начала смены,
+   * после чего начинает новый 24-часовой цикл без закрытия и перезапуска смены.
+   */
+  resetDemoDay() {
+    const prevSim = Math.round(this.engine.getState().simClockSec);
+    this.log.info('demo_day_rollover', { simClockSec: prevSim });
+    this.store.addEvent(this.now(), 'system', 'demo_cycle_completed', { simClockSec: prevSim });
+    this.saveSnapshot();
+    this.engine = this.createEngine();
+    this.#bindEngineListeners();
+    this.saveSnapshot();
+    for (const c of this.clients) {
+      c.forceFull = true;
+      c.historySig = null;
+    }
+    this.publish();
   }
 
   /** Запуск часов (в тестах вместо этого вызывается tick вручную) */
@@ -364,6 +389,9 @@ export class ShiftHost {
     let engineOk = true;
     try {
       this.engine.advance(dt);
+      if (this.isDemo && (this.engine.getState().simClockSec ?? 0) >= 86400) {
+        this.resetDemoDay();
+      }
     } catch (err) {
       engineOk = false;
       this.#reportTickError('engine', err, now);

@@ -332,10 +332,10 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
           </button>
           <label className="block">
             <span className="ui-label">Код смены</span>
-            <input className="ui-input mt-1 num uppercase" maxLength={4} placeholder="4 знака из шапки диспетчерской" value={room} onChange={e => setRoom(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} />
+            <input className="ui-input mt-1 num uppercase" maxLength={8} placeholder="ДЕМО или код из шапки" value={room} onChange={e => setRoom(e.target.value.toUpperCase().replace(/[^A-Z0-9А-ЯЁ]/g, ''))} />
           </label>
           {workers.length === 0 ? (
-            (unreachable || room.length === 4) && (
+            (unreachable || room.length >= 4) && (
               <div className="text-[13px] leading-relaxed" style={{ color: 'var(--warn)' }}>
                 {unreachable ? 'Нет связи с сервером LineOps. Проверьте интернет: приложение подключится само.' : 'Смена с таким кодом не найдена или уже закрыта.'}
               </div>

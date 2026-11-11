@@ -278,12 +278,14 @@ export function createApp({
   /** (mode, elements, connections) → ключ аэропорта; без него смены по аэропортам не различаются */
   airportKeyOf = null,
   /** Для тестов и закрытых контуров: своя доставка вебхуков, разрешение адресов внутренней сети */
-  webhookFetch, allowPrivateWebhooks = false
+  webhookFetch, allowPrivateWebhooks = false,
+  demoRoom = false
 }) {
   const tokenSecret = secret || store.secret();
   const startedAt = now();
   const rooms = new RoomManager({ store, createEngine, restoreEngine, now, publishMs, snapshotMs, maxRooms, idleMs, archiveKeep, log, metrics });
   rooms.restoreAll();
+  if (demoRoom) rooms.ensureDemoRoom();
   const isDeskRole = r => r === ROLES.DISPATCHER || r === ROLES.SHIFT_LEAD;
   // Отозванные токены: jti → срок токена (секунды). Переживают перезапуск, пока токен не истёк
   const revoked = new Map();
@@ -467,7 +469,7 @@ export function createApp({
    * это одна диспетчерская аэропорта, её смены общие для всех, кто входит так же.
    * Зарегистрированный пользователь — владелец своих смен. chief к тому же видит архив всех смен.
    */
-  const ownerOf = w => (!w.login || w.login === 'dispatcher' || w.login === 'chief' ? null : w.login);
+  const ownerOf = w => (!w.login || w.login === 'dispatcher' || w.login === 'chief' || w.login === 'lineops' ? null : w.login);
   /**
    * Вход без кода попадает в уже идущую смену владельца: диспетчеры и начальник работают в одной смене.
    * Исключение — открытый стенд без учётной записи: там посетители не знают друг друга, у каждой вкладки своя.
@@ -531,6 +533,12 @@ export function createApp({
   const ACCESS_KEY = 'room_access';
   const access = new Map(Object.entries((() => { try { return JSON.parse(store.getMeta(ACCESS_KEY) || '{}'); } catch { return {}; } })())
     .map(([code, a]) => [code, { pin: String(a.pin ?? ''), members: new Set(Array.isArray(a.members) ? a.members : []) }]));
+  const DEMO_PIN = '11111';
+  const isDemo = c => c === 'ДЕМО' || c === 'DEMO';
+  if (!access.has('ДЕМО')) access.set('ДЕМО', { pin: DEMO_PIN, members: new Set() });
+  else access.get('ДЕМО').pin = DEMO_PIN;
+  if (!access.has('DEMO')) access.set('DEMO', { pin: DEMO_PIN, members: new Set() });
+  else access.get('DEMO').pin = DEMO_PIN;
   const saveAccess = () => {
     // Старые записи уходят первыми: больше 500 смен в памяти не держим
     while (access.size > 500) access.delete(access.keys().next().value);
@@ -545,15 +553,15 @@ export function createApp({
     access.set(to, { pin: a.pin, members: new Set(a.members) });
     saveAccess();
   };
-  const isMember = (code, login) => !!access.get(code)?.members.has(login);
+  const isMember = (code, login) => !!(access.get(code)?.members.has(login) || (isDemo(code) && access.get('ДЕМО')?.members.has(login)));
   const grant = (code, login) => {
     const a = access.get(code);
     if (!a || a.members.has(login)) return;
     a.members.add(login);
     saveAccess();
   };
-  /** Идущие смены, где человек участник: в них он возвращается без PIN */
-  const shiftsOf = login => rooms.list().filter(r => isMember(r.code, login))
+  /** Идущие смены, где человек участник: в них он возвращается без PIN. Смена ДЕМО не оглашается публично */
+  const shiftsOf = login => rooms.list().filter(r => !isDemo(r.code) && isMember(r.code, login))
     .sort((a, b) => b.lastDeskAt - a.lastDeskAt)
     .map(r => ({ code: r.code, lead: r.lead === login }));
 
@@ -567,17 +575,19 @@ export function createApp({
   const enterShift = (ctx, login, role, body) => {
     const code = String(body.room ?? '').toUpperCase().slice(0, 8);
     if (code) {
+      if (isDemo(code) && !rooms.get(code)) rooms.ensureDemoRoom();
       const room = rooms.get(code);
       if (!room) throw new HttpError(410, 'room_closed');
       if (!isMember(code, login)) {
         if (pinMisses.over(code)) throw new HttpError(429, 'too_many_attempts');
-        const a = access.get(code);
+        const a = access.get(code) || (isDemo(code) ? { pin: DEMO_PIN, members: new Set() } : null);
         if (!a || !safeEqual(String(body.pin ?? ''), a.pin)) {
           pinMisses.hit(code);
           store.addEvent(now(), login, 'login_failed', { reason: 'shift_pin', ip: ctx.ip }, code);
           throw new HttpError(403, 'bad_shift_pin');
         }
         grant(code, login);
+        if (isDemo(code)) { grant('ДЕМО', login); grant('DEMO', login); }
       }
       return { room, picked: { room, resumed: null, from: null } };
     }
@@ -1039,11 +1049,14 @@ export function createApp({
         } else {
           // Инженер: K7Q2-B1-07 или прежний w-b1-07 + room
           const parsed = parseShiftId(login);
-          const room = rooms.get(parsed?.room ?? body.room);
+          const roomCode = String(parsed?.room ?? body.room ?? '').toUpperCase();
+          if (isDemo(roomCode) && !rooms.get(roomCode)) rooms.ensureDemoRoom();
+          const room = rooms.get(roomCode);
           const workerId = parsed?.workerId ?? login;
           if (room && pinMisses.over(room.code)) throw new HttpError(429, 'too_many_attempts');
           // PIN инженеров сервера или PIN этой смены
-          if (room && room.host.hasWorker(workerId) && (safeEqual(password, engineerPin) || (!!access.get(room.code)?.pin && safeEqual(password, access.get(room.code).pin)))) {
+          const a = access.get(room?.code) || (isDemo(room?.code) ? { pin: DEMO_PIN } : null);
+          if (room && room.host.hasWorker(workerId) && (safeEqual(password, engineerPin) || (!!a?.pin && safeEqual(password, a.pin)))) {
             session = { role: ROLES.ENGINEER, login: workerId, workerId, room: room.code, ...deviceOf(body) };
           } else {
             // Неизвестный логин не должен отвечать быстрее неверного пароля
@@ -1316,7 +1329,11 @@ export function createApp({
     /** Таблица маршрутов: по ней тест сверяет OpenAPI */
     routes: ROUTES.map(r => ({ method: r.method, path: r.path, auth: r.auth ?? null })),
     /** Первая открытая смена (для тестов и простых сценариев с одной сменой) */
-    get hub() { return rooms.list()[0]?.host ?? null; },
+    get hub() {
+      const all = rooms.list();
+      const nonDemo = all.find(r => r.code !== 'ДЕМО' && r.code !== 'DEMO');
+      return (nonDemo ?? all[0])?.host ?? null;
+    },
     server,
     /** Запуск часов смен и HTTP; в тестах часы можно не запускать и вызывать hub.tick() */
     listen: (port, host = '0.0.0.0', { runClock = true } = {}) => new Promise(resolve => {

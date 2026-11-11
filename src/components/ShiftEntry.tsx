@@ -54,7 +54,10 @@ export const ShiftEntry: React.FC<Props> = ({ check, enter, adopt, registration,
   const [recent] = useState(loadRecent);
   const [step, setStep] = useState<Step>('account');
   const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [login, setLogin] = useState(() => recent[0] ?? '');
+  const [login, setLogin] = useState(() => {
+    const first = recent[0];
+    return first === 'dimka1' ? 'lineops' : (first || 'lineops');
+  });
   const [password, setPassword] = useState('');
   const [repeat, setRepeat] = useState('');
   const [role, setRole] = useState<Role>(defaultRole ?? 'DISPATCHER');
@@ -130,7 +133,7 @@ export const ShiftEntry: React.FC<Props> = ({ check, enter, adopt, registration,
           <label className="block">
             <span className="ui-label">Логин</span>
             <input className="ui-input mt-1" value={login} autoComplete="username" autoCapitalize="none" spellCheck={false} autoFocus={!login}
-              placeholder={registering ? 'ivanov' : 'ваш логин'}
+              placeholder={registering ? 'lineops' : 'lineops'}
               onChange={e => setLogin(registering ? e.target.value.toLowerCase().replace(/\s+/g, '') : e.target.value)} />
             {!registering && recent.length > 0 && (
               <div className="flex flex-wrap gap-1.5 mt-1.5">
@@ -179,7 +182,8 @@ export const ShiftEntry: React.FC<Props> = ({ check, enter, adopt, registration,
       {step === 'shift' && (
         <form className="space-y-3" onSubmit={e => {
           e.preventDefault();
-          if (role === 'SHIFT_LEAD') void finish({ role, create: true, pin: pin || undefined });
+          if (code.trim()) void finish({ role, room: code.trim(), pin });
+          else if (role === 'SHIFT_LEAD') void finish({ role, create: true, pin: pin || undefined });
           else void finish({ role, room: code, pin });
         }}>
           {shifts.length > 0 && (
@@ -193,26 +197,19 @@ export const ShiftEntry: React.FC<Props> = ({ check, enter, adopt, registration,
               ))}
             </div>
           )}
-          {role === 'SHIFT_LEAD' ? (
+          <div className="grid grid-cols-2 gap-2">
             <label className="block">
-              <span className="ui-label">PIN новой смены (необязательно)</span>
-              <input className="ui-input num mt-1" inputMode="numeric" maxLength={8} placeholder="выдадим 6 цифр" value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, ''))} />
+              <span className="ui-label">{role === 'SHIFT_LEAD' ? 'Код смены (или пусто для новой)' : 'Код смены'}</span>
+              <input className="ui-input num uppercase mt-1" maxLength={8} placeholder="ДЕМО" value={code} autoFocus={shifts.length === 0} onChange={e => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9А-ЯЁ]/g, ''))} />
             </label>
-          ) : (
-            <div className="grid grid-cols-2 gap-2">
-              <label className="block">
-                <span className="ui-label">Код смены</span>
-                <input className="ui-input num uppercase mt-1" maxLength={4} placeholder="K7Q2" value={code} autoFocus={shifts.length === 0} onChange={e => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} />
-              </label>
-              <label className="block">
-                <span className="ui-label">PIN смены</span>
-                <input className="ui-input num mt-1" inputMode="numeric" type="password" maxLength={8} value={pin} autoComplete="off" onChange={e => setPin(e.target.value.replace(/\D/g, ''))} />
-              </label>
-            </div>
-          )}
+            <label className="block">
+              <span className="ui-label">PIN смены</span>
+              <input className="ui-input num mt-1" inputMode="numeric" type="password" maxLength={8} placeholder={code ? '11111' : 'выдадим 6 цифр'} value={pin} autoComplete="off" onChange={e => setPin(e.target.value.replace(/\D/g, ''))} />
+            </label>
+          </div>
           {error && <div className="text-[12.5px]" style={{ color: 'var(--danger)' }} role="alert">{error}</div>}
-          <button type="submit" className="ui-btn ui-btn-primary w-full" disabled={busy || (role === 'SHIFT_LEAD' ? pin.length > 0 && pin.length < 4 : code.length !== 4 || pin.length < 4)}>
-            {busy ? 'Вхожу…' : role === 'SHIFT_LEAD' ? (registering ? 'Зарегистрироваться и создать смену' : 'Создать смену') : (registering ? 'Зарегистрироваться и подключиться' : 'Подключиться к смене')}
+          <button type="submit" className="ui-btn ui-btn-primary w-full" disabled={busy || (code.trim() ? (code.trim().length < 4 || pin.length < 4) : (role === 'SHIFT_LEAD' ? pin.length > 0 && pin.length < 4 : true))}>
+            {busy ? 'Вхожу…' : code.trim() ? (registering ? 'Зарегистрироваться и подключиться' : 'Подключиться к смене') : (registering ? 'Зарегистрироваться и создать смену' : 'Создать новую смену')}
           </button>
           <button type="button" className="ui-btn ui-btn-sm" onClick={() => back('role')}><ArrowLeft size={14} /> Назад</button>
         </form>
