@@ -278,6 +278,21 @@ export const openapiSpec = {
         responses: { 200: ok({ type: 'array', items: ref('Decision') }), 400: BAD_QUERY, 401: DESK_401 }
       }
     },
+    '/api/sessions': {
+      get: {
+        tags: ['Сессии'], summary: 'Список активных сессий и устройств системы',
+        security: desk,
+        responses: { 200: ok({ type: 'object' }), 401: DESK_401 }
+      }
+    },
+    '/api/sessions/revoke': {
+      post: {
+        tags: ['Сессии'], summary: 'Принудительно отозвать сессию или доступ устройства',
+        security: desk,
+        requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { sid: { type: 'string' }, dev: { type: 'string' } } } } } },
+        responses: { 200: ok({ type: 'object' }), 400: BAD_QUERY, 401: DESK_401 }
+      }
+    },
     '/api/shifts': {
       get: {
         tags: ['Архив смен'], summary: 'Закрытые смены с итогами; с code — одна смена с вызовами',

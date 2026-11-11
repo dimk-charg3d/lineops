@@ -91,6 +91,10 @@
     {
       "name": "API: доступ",
       "description": "Ключи внешних систем"
+    },
+    {
+      "name": "API: сессии",
+      "description": "Учёт подключённых устройств, активных сессий и принудительный отзыв"
     }
   ],
   "paths": {
@@ -1892,6 +1896,128 @@
                   "items": {
                     "$ref": "#/components/schemas/Decision"
                   }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "400": {
+            "description": "Неверный параметр. Коды: bad_query",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет токена диспетчерской или он просрочен. Коды: unauthorized",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sessions": {
+      "get": {
+        "tags": [
+          "Сессии"
+        ],
+        "summary": "Список активных сессий и устройств системы",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "description": "Нет токена диспетчерской или он просрочен. Коды: unauthorized",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sessions/revoke": {
+      "post": {
+        "tags": [
+          "Сессии"
+        ],
+        "summary": "Принудительно отозвать сессию или доступ устройства",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sid": {
+                    "type": "string"
+                  },
+                  "dev": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
                 }
               }
             },
@@ -12070,6 +12196,296 @@
           },
           "404": {
             "description": "Нет ключа. Коды: unknown_key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Смена своего полигона закрыта и не может быть поднята. Коды: room_closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Больше 600 запросов в минуту на ключ. Заголовок Retry-After. Коды: too_many_requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Нет мест для новой смены. Коды: no_free_rooms",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sessions": {
+      "get": {
+        "tags": [
+          "API: сессии"
+        ],
+        "summary": "Список активных сессий и устройств системы",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "summary": {
+                      "type": "object",
+                      "properties": {
+                        "totalSessions": {
+                          "type": "integer"
+                        },
+                        "onlineSessions": {
+                          "type": "integer"
+                        },
+                        "activeDesks": {
+                          "type": "integer"
+                        },
+                        "activeEngineers": {
+                          "type": "integer"
+                        },
+                        "activeApiClients": {
+                          "type": "integer"
+                        },
+                        "devicesCount": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "sessions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "sid": {
+                            "type": "string"
+                          },
+                          "role": {
+                            "type": "string"
+                          },
+                          "login": {
+                            "type": "string"
+                          },
+                          "workerId": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "workerName": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "room": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "dev": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "devName": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "deviceKind": {
+                            "type": "string"
+                          },
+                          "ip": {
+                            "type": "string"
+                          },
+                          "isOnline": {
+                            "type": "boolean"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "createdAt": {
+                            "type": "number"
+                          },
+                          "lastSeenAt": {
+                            "type": "number"
+                          },
+                          "activeSockets": {
+                            "type": "integer"
+                          },
+                          "apiCalls": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    },
+                    "devices": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "dev": {
+                            "type": "string"
+                          },
+                          "devName": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string"
+                          },
+                          "isOnline": {
+                            "type": "boolean"
+                          },
+                          "firstSeenAt": {
+                            "type": "number"
+                          },
+                          "lastSeenAt": {
+                            "type": "number"
+                          },
+                          "lastLogin": {
+                            "type": "string"
+                          },
+                          "lastIp": {
+                            "type": "string"
+                          },
+                          "sessionsCount": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет ключа или токена, они неверны или просрочены. Коды: unauthorized, key_expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Не хватает прав. Коды: insufficient_scope, shift_lead_only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Смена своего полигона закрыта и не может быть поднята. Коды: room_closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Больше 600 запросов в минуту на ключ. Заголовок Retry-After. Коды: too_many_requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Нет мест для новой смены. Коды: no_free_rooms",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sessions/{id}/revoke": {
+      "post": {
+        "tags": [
+          "API: сессии"
+        ],
+        "summary": "Принудительно отозвать сессию и отключить связанные клиенты",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "ID сессии (sid)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "sid": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет ключа или токена, они неверны или просрочены. Коды: unauthorized, key_expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Не хватает прав. Коды: insufficient_scope, shift_lead_only",
             "content": {
               "application/json": {
                 "schema": {

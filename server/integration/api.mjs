@@ -223,7 +223,7 @@ const page = (ctx, intParam, list) => {
   return { items, total: list.length, nextCursor: offset + limit < list.length ? String(offset + limit) : null };
 };
 
-export function createIntegration({ store, rooms, now, log, metrics, HttpError, readJson, slidingLimit, intParam, fetchImpl, allowPrivateWebhooks, airportKeyOf, archive }) {
+export function createIntegration({ store, rooms, now, log, metrics, HttpError, readJson, slidingLimit, intParam, fetchImpl, allowPrivateWebhooks, airportKeyOf, archive, sessions }) {
   // Ключи и вебхуки живут в служебной таблице: переживают перезапуск сервера и смену смен
   const loadList = key => { try { return JSON.parse(store.getMeta(key) || '[]'); } catch { return []; } };
   const keys = loadList('integration_keys');
@@ -1425,6 +1425,15 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
       saveKeys();
       store.addEvent(now(), w.login, 'api_key_revoked', { id: k.id, name: k.name }, w.room);
       return { id: k.id, removed: true };
+    }),
+
+    R('GET', '/api/v1/sessions', 'read', () => (sessions ? sessions.getSessions() : { summary: {}, sessions: [], devices: [] })),
+
+    R('POST', '/api/v1/sessions/{id}/revoke', 'shift:write', (ctx, w) => {
+      const sid = ctx.params.id;
+      if (sessions?.revokeSession) sessions.revokeSession(sid);
+      store.addEvent(now(), w.login, 'session_revoked', { sid, via: 'api' }, w.room);
+      return { ok: true, sid };
     })
   ];
 
