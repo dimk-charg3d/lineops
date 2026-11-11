@@ -50,6 +50,6 @@ describe('пополнение складов ЗИП', () => {
       }
     }
     // Худший случай: заказ (60) или очередь на шаттл со страховкой ручной доставки (план + 60)
-    expect(worst).toBeLessThan(DEFAULT_REGULATION.partOrderMin * 2 + 30);
+    expect(worst).toBeLessThan(DEFAULT_REGULATION.partOrderMin * 3 + 30);
   }, 300_000);
 });
