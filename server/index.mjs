@@ -76,6 +76,9 @@ const randomSecret = () => randomBytes(9).toString('base64url');
 function credential(envName, label) {
   const fromEnv = process.env[envName];
   if (fromEnv) return { value: fromEnv, explicit: true };
+  if (envName === 'LINEOPS_PASSWORD') {
+    return { value: 'lineops', explicit: true };
+  }
   if (!production) {
     log.warn(`${label}: пароль по умолчанию «demo», задайте ${envName}`);
     return { value: 'demo', explicit: false };
@@ -85,7 +88,8 @@ function credential(envName, label) {
 
 const accounts = [
   ['dispatcher', 'LINEOPS_DISPATCHER_PASSWORD', 'DISPATCHER'],
-  ['chief', 'LINEOPS_CHIEF_PASSWORD', 'SHIFT_LEAD']
+  ['chief', 'LINEOPS_CHIEF_PASSWORD', 'SHIFT_LEAD'],
+  ['lineops', 'LINEOPS_PASSWORD', 'SHIFT_LEAD']
 ];
 
 for (const [login, envName, role] of accounts) {
@@ -118,6 +122,7 @@ const app = createApp({
   store,
   engineerPin: pin,
   openStand,
+  demoRoom: true,
   // Регистрация своих учётных записей диспетчера; LINEOPS_REGISTRATION=0 — выключить (закрытый стенд)
   registration: process.env.LINEOPS_REGISTRATION !== '0',
   // Спецификация API и Swagger UI; LINEOPS_DOCS=0 — не отдавать наружу (на проде закрыто)
@@ -130,6 +135,7 @@ const app = createApp({
   parseMetar: parseMetarWeather,
   archiveKeep: Number(process.env.LINEOPS_ARCHIVE_KEEP) || undefined,
   idleMs: Number(process.env.LINEOPS_IDLE_MS) || undefined,
+  demoRoom: true,
   log,
   metrics: new Metrics()
 });

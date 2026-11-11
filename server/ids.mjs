@@ -18,7 +18,7 @@ export function newRoomCode(taken = new Set()) {
   }
 }
 
-export const isRoomCode = s => /^[A-Z0-9]{4}$/.test(String(s || '').toUpperCase());
+export const isRoomCode = s => /^[A-Z0-9А-ЯЁ]{4}$/.test(String(s || '').toUpperCase());
 
 /** w-b1-07 + K7Q2 → K7Q2-B1-07 */
 export const externalWorkerId = (room, workerId) => `${room}-${String(workerId).replace(/^w-/, '').toUpperCase()}`;
@@ -30,9 +30,9 @@ export const externalWorkerId = (room, workerId) => `${room}-${String(workerId).
  */
 export function parseShiftId(raw) {
   const s = String(raw || '').trim().toUpperCase();
-  const lead = s.match(/^([A-Z0-9]{4})[\s_-]*(LEAD|НАЧ|НАЧАЛЬНИК)$/);
+  const lead = s.match(/^([A-Z0-9А-ЯЁ]{4})[\s_-]*(LEAD|НАЧ|НАЧАЛЬНИК)$/);
   if (lead) return { room: lead[1], lead: true };
-  const m = s.match(/^([A-Z0-9]{4})[\s_-]+(B1|B2|A|В1|В2|А)[\s_-]*(\d{1,2})$/);
+  const m = s.match(/^([A-Z0-9А-ЯЁ]{4})[\s_-]+(B1|B2|A|В1|В2|А)[\s_-]*(\d{1,2})$/);
   if (!m) return null;
   // Кириллические В/А, набранные с русской раскладки
   const cat = m[2].replace('В', 'B').replace('А', 'A').toLowerCase();
