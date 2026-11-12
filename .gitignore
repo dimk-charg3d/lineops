@@ -35,6 +35,9 @@ scripts/apk/endpoints.local.json
 !docs/guide/*.pdf
 !docs/presentation_xi/*.pdf
 
+# Архивы
+*.zip
+
 # Локальные заметки — не для репозитория
 reports/
 research_notes/
