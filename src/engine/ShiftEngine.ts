@@ -85,7 +85,7 @@ import {
   CrewOption,
   CrewOptions
 } from './types';
-import { followPath, sameLayout, startFromHere } from './motion';
+import { followPath, sameLayout, startFromHere, vehicleKinematicFactor } from './motion';
 import { ScenarioDirector, ScenarioHost } from './scenarios';
 import { PartsDesk, PartsHost } from './partsDesk';
 import { SlaRisk, slaRisks } from '../services/slaRisk';
@@ -1968,15 +1968,12 @@ export class ShiftEngine {
 
         const distPct = Math.hypot(targetPt.x - worker.x, targetPt.y - worker.y);
 
-        // Разгон и торможение спецмашины
+        // Плавный разгон, торможение и прохождение поворотов спецмашины
         const ws = getWeatherSpeeds();
         const fallbackSpeedKmH = worker.vehicle === 'APRON_VEHICLE' ? ws.vehicleKmH : ws.pedestrianKmH * walkFactorOf(worker);
         let accelFactor = 1.0;
         if (worker.vehicle === 'APRON_VEHICLE') {
-          const isFirstSeg = currIdx === 0;
-          const isFinalSeg = currIdx >= worker.pathWaypoints.length - 2;
-          if (isFirstSeg && distPct > 2.0) accelFactor = 0.65;
-          else if (isFinalSeg && distPct < 3.5) accelFactor = 0.55;
+          accelFactor = vehicleKinematicFactor(worker.x, worker.y, worker.pathWaypoints, currIdx);
         }
         // Отрезок в тоннеле МТК — поездом: со скоростью поезда (с ожиданием), а не пешком или на машине
         const onTrain = !this.isCustomMode && worker.pathSpeedPctPerSimSec == null
