@@ -21,3 +21,81 @@ export function followPath(x: number, y: number, wp: { x: number; y: number }[],
 export function startFromHere(x: number, y: number, wp: { x: number; y: number }[]) {
   return wp.length > 0 && Math.hypot(wp[0].x - x, wp[0].y - y) > 0.01 ? [{ x, y }, ...wp] : wp;
 }
+
+/**
+ * Кинематический профиль плавного разгона, крейсерского хода и торможения автомобиля (0.35..1.0).
+ * Реализует S-образную кривую (Smoothstep / Hermite) разгона при старте с базы или стоянки,
+ * плавное замедление перед бортом и мягкое притормаживание на крутых поворотах рулёжек.
+ */
+export function vehicleKinematicFactor(
+  x: number,
+  y: number,
+  wp: { x: number; y: number }[],
+  idx: number,
+  accelDist = 3.2,
+  decelDist = 3.2
+): number {
+  if (!wp || wp.length < 2 || idx >= wp.length - 1) return 1.0;
+
+  // Дистанция от старта маршрута
+  let distFromStart = 0;
+  for (let i = 0; i < idx; i++) {
+    distFromStart += Math.hypot(wp[i + 1].x - wp[i].x, wp[i + 1].y - wp[i].y);
+  }
+  distFromStart += Math.hypot(x - wp[idx].x, y - wp[idx].y);
+
+  // Оставшаяся дистанция до конца маршрута
+  const nextPt = wp[idx + 1];
+  let distToEnd = nextPt ? Math.hypot(nextPt.x - x, nextPt.y - y) : 0;
+  for (let i = idx + 1; i < wp.length - 1; i++) {
+    distToEnd += Math.hypot(wp[i + 1].x - wp[i].x, wp[i + 1].y - wp[i].y);
+  }
+
+  const totalDist = distFromStart + distToEnd;
+  if (totalDist < 1e-4) return 1.0;
+
+  const effAccel = Math.min(accelDist, totalDist / 2);
+  const effDecel = Math.min(decelDist, totalDist / 2);
+
+  const V_MIN = 0.35;
+  let factor = 1.0;
+
+  // S-образный разгон от места старта
+  if (effAccel > 0 && distFromStart < effAccel) {
+    const u = Math.max(0, Math.min(1, distFromStart / effAccel));
+    const smooth = u * u * (3 - 2 * u);
+    factor = Math.min(factor, V_MIN + (1 - V_MIN) * smooth);
+  }
+
+  // S-образное торможение перед прибытием к цели
+  if (effDecel > 0 && distToEnd < effDecel) {
+    const u = Math.max(0, Math.min(1, distToEnd / effDecel));
+    const smooth = u * u * (3 - 2 * u);
+    factor = Math.min(factor, V_MIN + (1 - V_MIN) * smooth);
+  }
+
+  // Притормаживание перед крутым поворотом (> 45 градусов)
+  if (idx < wp.length - 2) {
+    const pPrev = wp[idx];
+    const pTurn = wp[idx + 1];
+    const pNext = wp[idx + 2];
+    const distToTurn = Math.hypot(pTurn.x - x, pTurn.y - y);
+    if (distToTurn < 1.4) {
+      const v1x = pTurn.x - pPrev.x, v1y = pTurn.y - pPrev.y;
+      const v2x = pNext.x - pTurn.x, v2y = pNext.y - pTurn.y;
+      const len1 = Math.hypot(v1x, v1y), len2 = Math.hypot(v2x, v2y);
+      if (len1 > 0.1 && len2 > 0.1) {
+        const cosAngle = (v1x * v2x + v1y * v2y) / (len1 * len2);
+        if (cosAngle < 0.7) {
+          const severity = Math.max(0, Math.min(1, (0.7 - cosAngle) / 1.7));
+          const proximity = 1 - (distToTurn / 1.4);
+          const turnLimit = 1.0 - 0.28 * severity * proximity;
+          factor = Math.min(factor, turnLimit);
+        }
+      }
+    }
+  }
+
+  return Math.max(V_MIN, Math.min(1.0, factor));
+}
+

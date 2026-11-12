@@ -69,7 +69,7 @@ RUN case "$LINEOPS_AIRPORTS" in \
       cached) ls public/airports/index.json >/dev/null 2>&1 || echo "каталога аэропортов нет — аэропорты загрузятся из сети по запросу" ;; \
       *) npm run airports:fetch -- --pause 3000 || echo "каталог аэропортов неполный — недостающие загрузятся из сети" ;; \
     esac; rm -f public/airports/*.tmp
-RUN npm run build && npm run build:offline && cp dist-offline/LineOps.html dist/LineOps.html
+RUN npm run build
 
 # ── итоговый образ ──────────────────────────────────────────────────────────
 # nginx без прав root: master-процесс работает от пользователя nginx и слушает 8080

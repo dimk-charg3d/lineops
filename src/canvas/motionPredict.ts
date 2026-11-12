@@ -5,7 +5,7 @@
  */
 import { stepCourier, type Courier } from '../services/partsLogistics';
 import type { Worker } from '../types';
-import { followPath } from '../engine/motion';
+import { followPath, vehicleKinematicFactor } from '../engine/motion';
 import { getWeatherSpeeds } from '../services/dijkstra';
 import { walkFactorOf } from '../services/regulation';
 
@@ -48,10 +48,7 @@ function speedOf(w: Worker): number {
   if (w.status === 'FREE_PATROLLING') return base;
   let accel = 1;
   if (isCar) {
-    const next = wp[idx + 1];
-    const dist = next ? Math.hypot(next.x - w.x, next.y - w.y) : 0;
-    if (idx === 0 && dist > 2) accel = 0.65;
-    else if (idx >= wp.length - 2 && dist < 3.5) accel = 0.55;
+    accel = vehicleKinematicFactor(w.x, w.y, wp, idx);
   }
   return (w.pathSpeedPctPerSimSec ?? base) * accel;
 }
