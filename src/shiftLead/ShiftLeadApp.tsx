@@ -30,14 +30,13 @@ import { IntegrationsTab } from './IntegrationsTab';
 import { SessionsTab } from './SessionsTab';
 import { Logo } from '../components/Logo';
 
-type Tab = 'MONITOR' | 'BOARD' | 'DEBUG' | 'CATALOG' | 'CREW' | 'INTEGRATIONS' | 'SESSIONS';
+type Tab = 'MONITOR' | 'BOARD' | 'DEBUG' | 'CATALOG' | 'CREW' | 'SESSIONS';
 const TAB_LABEL: Record<Tab, string> = {
   MONITOR: 'Мониторинг',
   BOARD: 'Решения',
   DEBUG: 'Разбор',
   CATALOG: 'Каталог',
   CREW: 'Смена',
-  INTEGRATIONS: 'Интеграции',
   SESSIONS: 'Сессии'
 };
 const TAB_ICON: Record<Tab, React.ReactNode> = {
@@ -45,7 +44,6 @@ const TAB_ICON: Record<Tab, React.ReactNode> = {
   BOARD: <Scale className="w-4 h-4" />,
   DEBUG: <Bug className="w-4 h-4" />,
   CATALOG: <BookOpen className="w-4 h-4" />,
-  INTEGRATIONS: <Plug className="w-4 h-4" />,
   SESSIONS: <MonitorSmartphone className="w-4 h-4" />,
   CREW: <Users className="w-4 h-4" />
 };
@@ -311,7 +309,6 @@ export const ShiftLeadApp: React.FC = () => {
         {tab === 'BOARD' && <BoardTab state={state} onMap={focus => void switchToDispatcher(focus)} send={command} />}
         {tab === 'DEBUG' && <DebugTab state={state} stands={stands} timeline={timeline} loading={timelineLoading} onRefresh={loadTimeline} initialTaskId={debugTaskId} send={command} />}
         {tab === 'CATALOG' && <CatalogTab catalog={state.faultCatalog ?? { overrides: {}, custom: [] }} send={command} />}
-        {tab === 'INTEGRATIONS' && session && <IntegrationsTab session={session} />}
         {tab === 'SESSIONS' && session && <SessionsTab session={session} />}
         {tab === 'CREW' && (
           <CrewTab
