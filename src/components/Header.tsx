@@ -36,8 +36,8 @@ interface HeaderProps {
   isPaused: boolean;
   onTogglePause: () => void;
   simClockSec: number;
-  theme: ThemeMode;
-  onToggleTheme: () => void;
+  theme?: ThemeMode;
+  onToggleTheme?: () => void;
   /** Самолёты на карте: прилетают на вызов и улетают после обслуживания */
   showAircraft: boolean;
   onToggleAircraft: () => void;
@@ -550,10 +550,6 @@ export const Header: React.FC<HeaderProps> = ({
                 <Flame className="w-4 h-4" style={{ color: showHeat ? 'var(--accent)' : 'var(--text-3)' }} />
                 <span className="flex-1">Тепловая карта стоянок</span>
                 <span className="num text-[11px]" style={{ color: 'var(--text-3)' }}>{showHeat ? 'вкл' : 'выкл'}</span>
-              </button>
-              <button className={menuItem} onClick={onToggleTheme}>
-                {theme === 'dark' ? <Sun className="w-4 h-4" style={{ color: 'var(--text-3)' }} /> : <Moon className="w-4 h-4" style={{ color: 'var(--text-3)' }} />}
-                <span className="flex-1">{theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}</span>
               </button>
 
               {server?.onEndShift && (

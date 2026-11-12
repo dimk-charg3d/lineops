@@ -8,7 +8,7 @@
  * ============================================================================
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Bug, LayoutDashboard, LogIn, MonitorSmartphone, Plug, RefreshCw, Scale, Users, WifiOff, ArrowLeftRight } from 'lucide-react';
+import { BookOpen, Bug, LayoutDashboard, LogIn, MonitorSmartphone, RefreshCw, Scale, Users, WifiOff, ArrowLeftRight } from 'lucide-react';
 import { useServerAuth } from '../hooks/useServerAuth';
 import { useRemoteShift } from '../hooks/useRemoteShift';
 import { checkAccount, fetchTimeline, type TimelineRow } from '../services/serverLink';
@@ -26,7 +26,6 @@ import { BoardTab } from './BoardTab';
 import { DebugTab } from './DebugTab';
 import { CatalogTab } from './CatalogTab';
 import { CrewTab } from './CrewTab';
-import { IntegrationsTab } from './IntegrationsTab';
 import { SessionsTab } from './SessionsTab';
 import { Logo } from '../components/Logo';
 
@@ -108,7 +107,6 @@ export const ShiftLeadApp: React.FC = () => {
     try {
       const h = (window.location.hash || '').toLowerCase();
       const s = (window.location.search || '').toLowerCase();
-      if (h.includes('integrations') || s.includes('integrations')) return 'INTEGRATIONS';
       if (h.includes('sessions') || s.includes('sessions')) return 'SESSIONS';
     } catch {}
     return 'MONITOR';
