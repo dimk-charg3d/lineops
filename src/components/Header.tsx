@@ -466,10 +466,6 @@ export const Header: React.FC<HeaderProps> = ({
                 <span className="flex-1">Состав смены</span>
                 <span className="num" style={{ color: 'var(--text-3)' }}>{workerCount} чел.</span>
               </button>
-              <button className={menuItem} onClick={() => { onOpenIntegration(); setIsMoreOpen(false); }} title="Что LineOps принимает от внешних систем и что отдаёт">
-                <Link2 className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
-                <span className="flex-1">Интеграция</span>
-              </button>
               <button
                 className={menuItem}
                 onClick={() => { onOpenRegulation(); setIsMoreOpen(false); }}
