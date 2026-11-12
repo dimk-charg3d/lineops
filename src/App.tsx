@@ -370,18 +370,16 @@ export function App() {
         showNotification(res.reason === 'offline' ? 'Сервер не отвечает: роль не переключена.' : 'Не удалось переключить рабочее место.', 5000);
         return;
       }
+      if (next === 'SHIFT_LEAD') {
+        openRoleUi('SHIFT_LEAD');
+        return;
+      }
       return;
     }
     setRole(next);
     try { localStorage.setItem('lineops.role', next); } catch { /* режим без хранилища */ }
     if (!can(next, 'CONFIGURE_SHIFT')) setIsShiftModalOpen(false);
   };
-
-  // На сервере интерфейс диспетчера — только для роли диспетчера. Начальник,
-  // открывший корень, попадает в свой кабинет; без сервера маршрут свободный.
-  useEffect(() => {
-    if (serverAuth.session?.role === 'SHIFT_LEAD') openRoleUi('SHIFT_LEAD');
-  }, [serverAuth.session?.role]);
 
   // Журнал ТО: история смены, поверх неё — актуальное состояние текущих вызовов
   const techLogTasks = useMemo(() => {
