@@ -124,7 +124,24 @@ export const SessionsTab: React.FC<{ session: Session }> = ({ session }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [autoRefresh, setAutoRefresh] = useState(() => {
+    try {
+      const saved = localStorage.getItem('lineops_sessions_poll');
+      return saved !== null ? saved === 'true' : true;
+    } catch {
+      return true;
+    }
+  });
+
+  const toggleAutoRefresh = () => {
+    setAutoRefresh(v => {
+      const next = !v;
+      try {
+        localStorage.setItem('lineops_sessions_poll', String(next));
+      } catch {}
+      return next;
+    });
+  };
 
   const [viewMode, setViewMode] = useState<ViewMode>('SESSIONS');
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('ALL');
@@ -238,13 +255,13 @@ export const SessionsTab: React.FC<{ session: Session }> = ({ session }) => {
   const getDeviceIcon = (kind: string) => {
     switch (kind) {
       case 'MOBILE':
-        return <Smartphone className="w-4 h-4 text-emerald-400" />;
+        return <Smartphone className="w-4 h-4" style={{ color: 'var(--text-3)' }} />;
       case 'TABLET':
-        return <Tablet className="w-4 h-4 text-blue-400" />;
+        return <Tablet className="w-4 h-4" style={{ color: 'var(--text-3)' }} />;
       case 'API':
-        return <Terminal className="w-4 h-4 text-amber-400" />;
+        return <Terminal className="w-4 h-4" style={{ color: 'var(--text-3)' }} />;
       default:
-        return <Laptop className="w-4 h-4 text-slate-300" />;
+        return <Laptop className="w-4 h-4" style={{ color: 'var(--text-3)' }} />;
     }
   };
 
@@ -258,11 +275,11 @@ export const SessionsTab: React.FC<{ session: Session }> = ({ session }) => {
           <div className="flex items-center gap-2">
             <button
               className={`ui-btn ui-btn-sm ${autoRefresh ? 'ui-btn-primary' : ''}`}
-              onClick={() => setAutoRefresh(v => !v)}
+              onClick={toggleAutoRefresh}
               title="Периодический опрос сервера каждые 5 секунд"
             >
-              <Radio className={`w-3.5 h-3.5 ${autoRefresh ? 'animate-pulse text-emerald-400' : ''}`} />
-              <span>{autoRefresh ? 'Живой эфир (5с)' : 'Опрос выкл'}</span>
+              <Radio className={`w-3.5 h-3.5 ${autoRefresh ? 'animate-pulse' : ''}`} />
+              <span>{autoRefresh ? 'Опрос вкл (5с)' : 'Опрос выкл'}</span>
             </button>
             <button
               className="ui-btn ui-btn-sm"
@@ -280,10 +297,10 @@ export const SessionsTab: React.FC<{ session: Session }> = ({ session }) => {
           <div className="ui-panel p-3 border" style={{ background: 'var(--surface-2)' }}>
             <div className="flex items-center justify-between text-[11.5px]" style={{ color: 'var(--text-3)' }}>
               <span>Активные сессии</span>
-              <Activity className="w-3.5 h-3.5 text-emerald-400" />
+              <Activity className="w-3.5 h-3.5" style={{ color: 'var(--text-3)' }} />
             </div>
             <div className="mt-1 flex items-baseline gap-2">
-              <span className="num text-[22px] font-bold text-emerald-400">{summary.onlineSessions}</span>
+              <span className="num text-[22px] font-bold" style={{ color: 'var(--text)' }}>{summary.onlineSessions}</span>
               <span className="text-[12px] num" style={{ color: 'var(--text-3)' }}>/ {summary.totalSessions} всего</span>
             </div>
           </div>
@@ -291,10 +308,10 @@ export const SessionsTab: React.FC<{ session: Session }> = ({ session }) => {
           <div className="ui-panel p-3 border" style={{ background: 'var(--surface-2)' }}>
             <div className="flex items-center justify-between text-[11.5px]" style={{ color: 'var(--text-3)' }}>
               <span>Пульты диспетчерской</span>
-              <Laptop className="w-3.5 h-3.5 text-cyan-400" />
+              <Laptop className="w-3.5 h-3.5" style={{ color: 'var(--text-3)' }} />
             </div>
             <div className="mt-1 flex items-baseline gap-2">
-              <span className="num text-[22px] font-bold text-cyan-400">{summary.activeDesks}</span>
+              <span className="num text-[22px] font-bold" style={{ color: 'var(--text)' }}>{summary.activeDesks}</span>
               <span className="text-[12px]" style={{ color: 'var(--text-3)' }}>в сети</span>
             </div>
           </div>
@@ -302,10 +319,10 @@ export const SessionsTab: React.FC<{ session: Session }> = ({ session }) => {
           <div className="ui-panel p-3 border" style={{ background: 'var(--surface-2)' }}>
             <div className="flex items-center justify-between text-[11.5px]" style={{ color: 'var(--text-3)' }}>
               <span>Терминалы инженеров</span>
-              <Smartphone className="w-3.5 h-3.5 text-amber-400" />
+              <Smartphone className="w-3.5 h-3.5" style={{ color: 'var(--text-3)' }} />
             </div>
             <div className="mt-1 flex items-baseline gap-2">
-              <span className="num text-[22px] font-bold text-amber-400">{summary.activeEngineers}</span>
+              <span className="num text-[22px] font-bold" style={{ color: 'var(--text)' }}>{summary.activeEngineers}</span>
               <span className="text-[12px]" style={{ color: 'var(--text-3)' }}>перрон</span>
             </div>
           </div>
@@ -313,10 +330,10 @@ export const SessionsTab: React.FC<{ session: Session }> = ({ session }) => {
           <div className="ui-panel p-3 border" style={{ background: 'var(--surface-2)' }}>
             <div className="flex items-center justify-between text-[11.5px]" style={{ color: 'var(--text-3)' }}>
               <span>Уникальные устройства</span>
-              <HardDrive className="w-3.5 h-3.5 text-purple-400" />
+              <HardDrive className="w-3.5 h-3.5" style={{ color: 'var(--text-3)' }} />
             </div>
             <div className="mt-1 flex items-baseline gap-2">
-              <span className="num text-[22px] font-bold text-purple-400">{summary.devicesCount}</span>
+              <span className="num text-[22px] font-bold" style={{ color: 'var(--text)' }}>{summary.devicesCount}</span>
               <span className="text-[12px]" style={{ color: 'var(--text-3)' }}>отпечатков</span>
             </div>
           </div>
@@ -324,7 +341,7 @@ export const SessionsTab: React.FC<{ session: Session }> = ({ session }) => {
           <div className="ui-panel p-3 border" style={{ background: 'var(--surface-2)' }}>
             <div className="flex items-center justify-between text-[11.5px]" style={{ color: 'var(--text-3)' }}>
               <span>API-шлюзы</span>
-              <Terminal className="w-3.5 h-3.5 text-slate-300" />
+              <Terminal className="w-3.5 h-3.5" style={{ color: 'var(--text-3)' }} />
             </div>
             <div className="mt-1 flex items-baseline gap-2">
               <span className="num text-[22px] font-bold" style={{ color: 'var(--text)' }}>{summary.activeApiClients}</span>
