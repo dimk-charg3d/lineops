@@ -35,8 +35,9 @@ scripts/apk/endpoints.local.json
 !docs/guide/*.pdf
 !docs/presentation_xi/*.pdf
 
-# Архивы
+# Архивы и документы сдачи
 *.zip
+*.docx
 
 # Локальные заметки — не для репозитория
 reports/
