@@ -663,20 +663,20 @@ describe('сценарий «Показ с телефоном»', () => {
 
 describe('остановка сценария', () => {
   afterEach(() => { resetWeatherOverrides(); });
-  it('«стоп» прекращает поток вызовов, но начатые вызовы остаются', () => {
+  it('«стоп» прекращает поток вызовов и полностью очищает аэропорт от заявок', () => {
     const { engine, events, run } = makeEngine();
     engine.dispatch({ type: 'RUN_SCENARIO', scenarioId: 'hellish' });
     run(20);
     const before = engine.getState().allHistoricalTasks.length;
     expect(before).toBeGreaterThan(0);
-    const open = engine.getState().tasks.filter(t => t.status !== 'COMPLETED').map(t => t.id);
     engine.dispatch({ type: 'RUN_SCENARIO', scenarioId: 'stop' });
     expect(engine.getState().isStressTestActive).toBe(false);
-    // начатые вызовы на месте
-    expect(engine.getState().tasks.map(t => t.id)).toEqual(expect.arrayContaining(open));
+    // перрон полностью очищен от заявок
+    expect(engine.getState().tasks.length).toBe(0);
+    expect(engine.getState().workers.every(w => !w.currentTaskId)).toBe(true);
     run(60);
-    expect(engine.getState().allHistoricalTasks.length).toBe(before);
-    expect(events.some(e => e.type === 'toast' && e.message.includes('остановлен'))).toBe(true);
+    expect(engine.getState().tasks.length).toBe(0);
+    expect(events.some(e => e.type === 'toast' && e.message.includes('очищен'))).toBe(true);
   });
 });
 

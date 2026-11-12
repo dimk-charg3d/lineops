@@ -3046,12 +3046,13 @@ export class ShiftEngine {
   }
 
   private archiveCurrentTasks() {
-    if (this.tasks.length === 0) return;
-    this.syncHistoricalTasks(this.tasks);
-    const aMap = new Map<string, OtoTask>();
-    this.archivedTasks.forEach(t => aMap.set(t.id, t));
-    this.tasks.forEach(t => aMap.set(t.id, t));
-    this.archivedTasks = compactHistory(Array.from(aMap.values()));
+    if (this.tasks.length > 0) {
+      this.syncHistoricalTasks(this.tasks);
+      const aMap = new Map<string, OtoTask>();
+      this.archivedTasks.forEach(t => aMap.set(t.id, t));
+      this.tasks.forEach(t => aMap.set(t.id, t));
+      this.archivedTasks = compactHistory(Array.from(aMap.values()));
+    }
     // Все сотрудники сразу свободны и готовы к вызовам нового сценария
     this.workers = this.workers.map(w => ({
       ...w,
@@ -3062,6 +3063,9 @@ export class ShiftEngine {
       currentSegmentIndex: undefined
     }));
     this.tasks = [];
+    this.requests = [];
+    this.notifications = [];
+    this.pendingAogRaise = [];
     this.couriers = this.spawnCouriersForAirfield();
     this.partsStock = emptyPartsStock();
   }

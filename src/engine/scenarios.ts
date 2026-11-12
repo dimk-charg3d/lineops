@@ -146,8 +146,8 @@ export class ScenarioDirector {
   }
 
   /**
-   * Остановить сценарий: поток вызовов, шаги показа и отложенные вызовы прекращаются, урезанная смена
-   * возвращается к полной. Уже созданные вызовы остаются — их доводят до конца как обычные
+   * Остановить сценарий и полностью очистить перрон: поток вызовов, шаги показа и
+   * отложенные вызовы прекращаются, все заявки снимаются, сотрудники свободны.
    */
   private stopScenario() {
     const was = this.host.scenarioName;
@@ -156,8 +156,11 @@ export class ScenarioDirector {
     this.scheduled = [];
     this.scenarioSilent = new Set();
     if (this.deficitActive) { this.deficitActive = false; this.host.resetShiftToOptimal(false); }
-    this.host.scenarioName = SCENARIO_NAMES.reset;
-    this.host.toast(was && was !== SCENARIO_NAMES.reset ? `Сценарий «${was}» остановлен. Начатые вызовы доводятся до конца.` : 'Сценарий не запущен.', 5000);
+    this.host.archiveCurrentTasks();
+    this.host.clearClosures();
+    this.host.clearEmergency();
+    this.host.scenarioName = 'Оперативный план';
+    this.host.toast(was && was !== SCENARIO_NAMES.reset ? `Сценарий «${was}» остановлен. Перрон полностью очищен от заявок.` : 'Перрон очищен от заявок.', 5000);
     this.host.touch();
   }
 
