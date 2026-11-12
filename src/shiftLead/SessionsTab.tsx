@@ -16,7 +16,6 @@ import {
   HardDrive,
   Laptop,
   MonitorSmartphone,
-  Radio,
   RefreshCw,
   Search,
   Shield,
@@ -124,24 +123,6 @@ export const SessionsTab: React.FC<{ session: Session }> = ({ session }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [autoRefresh, setAutoRefresh] = useState(() => {
-    try {
-      const saved = localStorage.getItem('lineops_sessions_poll');
-      return saved !== null ? saved === 'true' : true;
-    } catch {
-      return true;
-    }
-  });
-
-  const toggleAutoRefresh = () => {
-    setAutoRefresh(v => {
-      const next = !v;
-      try {
-        localStorage.setItem('lineops_sessions_poll', String(next));
-      } catch {}
-      return next;
-    });
-  };
 
   const [viewMode, setViewMode] = useState<ViewMode>('SESSIONS');
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('ALL');
@@ -172,15 +153,11 @@ export const SessionsTab: React.FC<{ session: Session }> = ({ session }) => {
 
   useEffect(() => {
     void loadSessions();
-  }, [loadSessions]);
-
-  useEffect(() => {
-    if (!autoRefresh) return;
     const timer = setInterval(() => {
       void loadSessions(true);
     }, 5000);
     return () => clearInterval(timer);
-  }, [autoRefresh, loadSessions]);
+  }, [loadSessions]);
 
   const handleCopy = (text: string, id: string) => {
     void navigator.clipboard.writeText(text);
@@ -272,25 +249,15 @@ export const SessionsTab: React.FC<{ session: Session }> = ({ session }) => {
         title="Учёт рабочих мест и сессий"
         icon={<MonitorSmartphone className="w-4 h-4" />}
         right={
-          <div className="flex items-center gap-2">
-            <button
-              className={`ui-btn ui-btn-sm ${autoRefresh ? 'ui-btn-primary' : ''}`}
-              onClick={toggleAutoRefresh}
-              title="Периодический опрос сервера каждые 5 секунд"
-            >
-              <Radio className={`w-3.5 h-3.5 ${autoRefresh ? 'animate-pulse' : ''}`} />
-              <span>{autoRefresh ? 'Опрос вкл (5с)' : 'Опрос выкл'}</span>
-            </button>
-            <button
-              className="ui-btn ui-btn-sm"
-              onClick={() => void loadSessions()}
-              disabled={loading}
-              title="Обновить вручную"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              <span>Обновить</span>
-            </button>
-          </div>
+          <button
+            className="ui-btn ui-btn-sm"
+            onClick={() => void loadSessions()}
+            disabled={loading}
+            title="Обновить вручную"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>Обновить</span>
+          </button>
         }
       >
         <div className="grid grid-cols-2 md:grid-cols-5 gap-2.5 pt-1">
