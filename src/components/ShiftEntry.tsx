@@ -203,12 +203,6 @@ export const ShiftEntry: React.FC<Props> = ({ check, enter, adopt, registration,
 
           {!showJoinCode ? (
             <>
-              <div className="ui-card p-3 space-y-1 text-center bg-black/10 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-lg">
-                <div className="text-[13px] font-semibold text-[color:var(--text)]">Новая рабочая смена</div>
-                <div className="text-[12px] text-[color:var(--text-3)] leading-snug">
-                  Сервер выделит изолированное рабочее пространство и сгенерирует код смены и PIN.
-                </div>
-              </div>
               {error && <div className="text-[12.5px]" style={{ color: 'var(--danger)' }} role="alert">{error}</div>}
               <button type="submit" className="ui-btn ui-btn-primary w-full" disabled={busy}>
                 {busy ? 'Создаю…' : (registering ? 'Зарегистрироваться и создать смену' : 'Создать новую смену')}
