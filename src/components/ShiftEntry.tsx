@@ -65,6 +65,7 @@ export const ShiftEntry: React.FC<Props> = ({ check, enter, adopt, registration,
   const [code, setCode] = useState('');
   const [pin, setPin] = useState('');
   const [created, setCreated] = useState<{ room: string; pin: string; session: Session } | null>(null);
+  const [showJoinCode, setShowJoinCode] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const registering = mode === 'register' && registration;
@@ -182,9 +183,11 @@ export const ShiftEntry: React.FC<Props> = ({ check, enter, adopt, registration,
       {step === 'shift' && (
         <form className="space-y-3" onSubmit={e => {
           e.preventDefault();
-          if (code.trim()) void finish({ role, room: code.trim(), pin });
-          else if (role === 'SHIFT_LEAD') void finish({ role, create: true, pin: pin || undefined });
-          else void finish({ role, room: code, pin });
+          if (showJoinCode && code.trim()) {
+            void finish({ role, room: code.trim(), pin });
+          } else {
+            void finish({ role: 'SHIFT_LEAD', create: true });
+          }
         }}>
           {shifts.length > 0 && (
             <div className="space-y-1.5">
@@ -197,20 +200,77 @@ export const ShiftEntry: React.FC<Props> = ({ check, enter, adopt, registration,
               ))}
             </div>
           )}
-          <div className="grid grid-cols-2 gap-2">
-            <label className="block">
-              <span className="ui-label">{role === 'SHIFT_LEAD' ? 'Код смены (или пусто для новой)' : 'Код смены'}</span>
-              <input className="ui-input num uppercase mt-1" maxLength={8} placeholder="ДЕМО" value={code} autoFocus={shifts.length === 0} onChange={e => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9А-ЯЁ]/g, ''))} />
-            </label>
-            <label className="block">
-              <span className="ui-label">PIN смены</span>
-              <input className="ui-input num mt-1" inputMode="numeric" type="password" maxLength={8} placeholder={code ? '11111' : 'выдадим 6 цифр'} value={pin} autoComplete="off" onChange={e => setPin(e.target.value.replace(/\D/g, ''))} />
-            </label>
-          </div>
-          {error && <div className="text-[12.5px]" style={{ color: 'var(--danger)' }} role="alert">{error}</div>}
-          <button type="submit" className="ui-btn ui-btn-primary w-full" disabled={busy || (code.trim() ? (code.trim().length < 4 || pin.length < 4) : (role === 'SHIFT_LEAD' ? pin.length > 0 && pin.length < 4 : true))}>
-            {busy ? 'Вхожу…' : code.trim() ? (registering ? 'Зарегистрироваться и подключиться' : 'Подключиться к смене') : (registering ? 'Зарегистрироваться и создать смену' : 'Создать новую смену')}
-          </button>
+
+          {!showJoinCode ? (
+            <>
+              <div className="ui-card p-3 space-y-1 text-center bg-black/10 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-lg">
+                <div className="text-[13px] font-semibold text-[color:var(--text)]">Новая рабочая смена</div>
+                <div className="text-[12px] text-[color:var(--text-3)] leading-snug">
+                  Сервер выделит изолированное рабочее пространство и сгенерирует код смены и PIN.
+                </div>
+              </div>
+              {error && <div className="text-[12.5px]" style={{ color: 'var(--danger)' }} role="alert">{error}</div>}
+              <button type="submit" className="ui-btn ui-btn-primary w-full" disabled={busy}>
+                {busy ? 'Создаю…' : (registering ? 'Зарегистрироваться и создать смену' : 'Создать новую смену')}
+              </button>
+              <div className="text-center pt-1">
+                <button
+                  type="button"
+                  className="text-[12px] text-[color:var(--text-3)] hover:text-[color:var(--text)] transition-colors underline underline-offset-4 decoration-dotted"
+                  onClick={() => { setError(null); setShowJoinCode(true); }}
+                >
+                  Уже есть код смены? Подключиться
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block">
+                  <span className="ui-label">Код смены</span>
+                  <input
+                    className="ui-input num uppercase mt-1"
+                    maxLength={8}
+                    placeholder="XXXX"
+                    value={code}
+                    autoFocus
+                    onChange={e => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9А-ЯЁ]/g, ''))}
+                  />
+                </label>
+                <label className="block">
+                  <span className="ui-label">PIN смены</span>
+                  <input
+                    className="ui-input num mt-1"
+                    inputMode="numeric"
+                    type="password"
+                    maxLength={8}
+                    placeholder="4–8 цифр"
+                    value={pin}
+                    autoComplete="off"
+                    onChange={e => setPin(e.target.value.replace(/\D/g, ''))}
+                  />
+                </label>
+              </div>
+              {error && <div className="text-[12.5px]" style={{ color: 'var(--danger)' }} role="alert">{error}</div>}
+              <button
+                type="submit"
+                className="ui-btn ui-btn-primary w-full"
+                disabled={busy || code.trim().length < 4 || pin.length < 4}
+              >
+                {busy ? 'Вхожу…' : (registering ? 'Зарегистрироваться и подключиться' : 'Подключиться к смене')}
+              </button>
+              <div className="text-center pt-1">
+                <button
+                  type="button"
+                  className="text-[12px] text-[color:var(--text-3)] hover:text-[color:var(--text)] transition-colors underline underline-offset-4 decoration-dotted"
+                  onClick={() => { setError(null); setShowJoinCode(false); setCode(''); setPin(''); }}
+                >
+                  Создать новую смену вместо ввода кода
+                </button>
+              </div>
+            </>
+          )}
+
           <button type="button" className="ui-btn ui-btn-sm" onClick={() => back('role')}><ArrowLeft size={14} /> Назад</button>
         </form>
       )}
@@ -222,8 +282,8 @@ export const ShiftEntry: React.FC<Props> = ({ check, enter, adopt, registration,
             <div className="ui-card p-3"><div className="ui-label">Код</div><div className="num text-[26px] font-bold tracking-widest">{created.room}</div></div>
             <div className="ui-card p-3"><div className="ui-label">PIN</div><div className="num text-[26px] font-bold tracking-widest">{created.pin}</div></div>
           </div>
-          <div className="text-[12.5px]" style={{ color: 'var(--text-2)' }}>Сообщите код и PIN диспетчерам. Их всегда видно в карточке смены в шапке.</div>
-          <button type="button" className="ui-btn ui-btn-primary w-full" onClick={() => { adopt(created.session); onDone(); }}>Начать работу</button>
+          <div className="text-[12.5px]" style={{ color: 'var(--text-2)' }}>Сообщите код и PIN бригадам. Их всегда видно в карточке смены в шапке.</div>
+          <button type="button" className="ui-btn ui-btn-primary w-full" onClick={() => { adopt(created.session); onDone(); }}>Войти в диспетчерскую</button>
         </div>
       )}
     </div>
