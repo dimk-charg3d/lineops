@@ -10,39 +10,7 @@
    Цвета заданы переменными, поэтому светлая и темная темы работают одинаково.
    ========================================================================== */
 
-:root {
-  --bg: #f2f4f7;
-  --surface: #ffffff;
-  --surface-2: #f3f5f8;
-  --surface-3: #e8ecf1;
-  --border: #dde3ea;
-  --border-strong: #c5ced9;
-  --text: #121826;
-  --text-2: #4a5565;
-  --text-3: #7a8594;
-  --accent: #2563eb;
-  --accent-soft: rgba(37, 99, 235, 0.1);
-  --accent-text: #1d4ed8;
-  --ok: #15924f;
-  --ok-soft: rgba(21, 146, 79, 0.12);
-  --warn: #b7791f;
-  --warn-soft: rgba(183, 121, 31, 0.14);
-  --danger: #d2342f;
-  --danger-soft: rgba(210, 52, 47, 0.11);
-  --shadow: 0 8px 28px rgba(15, 23, 42, 0.12);
-  /* Состояния сотрудников — те же, что на карте (constants/mapPalette.ts) */
-  --st-free: #16a34a;
-  --st-await: #ca8a04;
-  --st-transit: #0284c7;
-  --st-work: #7c3aed;
-  --st-aog: #dc2626;
-  --st-return: #64748b;
-  --st-parts: #c026d3;
-  --kind-hangar: #4f46e5;
-  --kind-hangar-text: #3730a3;
-  --kind-hangar-soft: rgba(79, 70, 229, 0.08);
-}
-
+:root,
 .dark {
   --bg: #0a0e13;
   --surface: #111720;

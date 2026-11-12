@@ -1039,8 +1039,7 @@ export function App() {
         isPaused={isPaused}
         onTogglePause={() => setIsPaused(prev => !prev)}
         simClockSec={simClockSec}
-        theme={theme}
-        onToggleTheme={() => setTheme(prev => (prev === 'dark' ? 'light' : 'dark'))}
+        theme="dark"
         showAircraft={showAircraft}
         onToggleAircraft={toggleAircraft}
         showHeat={showHeat}
