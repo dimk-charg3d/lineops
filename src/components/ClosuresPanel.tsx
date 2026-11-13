@@ -2,7 +2,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Ban, Car, Footprints, Plane, TriangleAlert, X } from 'lucide-react';
 import type { Closure, ClosureFor } from '../types';
-import { closureLeft, ClosureTarget } from '../services/closureTarget';
+import { closureLeft, ClosureTarget, type ClosureImpactAssessment } from '../services/closureTarget';
 
 export const CLOSURE_REASONS = ['Ремонт покрытия', 'Снегоочистка', 'Разлив топлива', 'Посторонний предмет (FOD)', 'NOTAM', 'Буксировка борта'];
 /** Причины остановки поезда МТК */
@@ -92,18 +92,23 @@ export const ClosureDialog: React.FC<{
   crews: number;
   /** Открытые вызовы на закрываемой стоянке */
   calls: number;
+  /** Анализ связности и изоляции перед подтверждением */
+  impact?: ClosureImpactAssessment;
   onConfirm: (reason: string, durationMin?: number) => void;
   onCancel: () => void;
-}> = ({ target, who = 'ALL', crews, calls, onConfirm, onCancel }) => {
+}> = ({ target, who = 'ALL', crews, calls, impact, onConfirm, onCancel }) => {
   const reasons = target.label === 'Поезд МТК' ? MTK_REASONS : CLOSURE_REASONS;
   const [reason, setReason] = useState(reasons[0]);
   const [own, setOwn] = useState('');
   const [duration, setDuration] = useState<number | undefined>(60);
+  const [acknowledged, setAcknowledged] = useState(false);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onCancel(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onCancel]);
+
   const finalReason = own.trim() || reason;
   const whom = who === 'VEHICLE' ? 'машины' : who === 'WALK' ? 'пешие' : 'бригады';
   const effect = target.kind === 'STAND'
@@ -112,6 +117,10 @@ export const ClosureDialog: React.FC<{
       ? 'Север и юг будут разрезаны: вызовы на ту сторону уйдут своим бригадам, детали — только со своего склада.'
       : (crews > 0 ? `Через участок сейчас идут ${whom}: ${crews}. Их маршруты пересчитаются сразу, остальных не тронет.` : `Сейчас через участок никто не идёт. Новые маршруты (${whom}) пойдут в объезд.`);
   const title = target.kind === 'STAND' ? `Закрыть: ${target.label}` : target.label === 'Поезд МТК' ? 'Остановить поезд МТК' : `Закрыть ${who === 'VEHICLE' ? 'для транспорта' : who === 'WALK' ? 'для пеших' : 'для всех'}: ${target.label}`;
+
+  const isCritical = impact?.severity === 'CRITICAL';
+  const isWarn = impact?.severity === 'WARN';
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60" role="dialog" aria-modal="true" aria-label="Временное закрытие">
       <div className="ui-panel w-full max-w-md p-5 space-y-4">
@@ -119,6 +128,57 @@ export const ClosureDialog: React.FC<{
           <h3 className="text-[16px] font-bold">{title}</h3>
           <p className="text-[13px] mt-1" style={{ color: 'var(--text-2)' }}>{effect}</p>
         </div>
+
+        {/* Предупреждение о связности перрона и изолированных стоянках / бортах */}
+        {impact && (isCritical || isWarn) && (
+          <div
+            className="p-3 rounded-lg border space-y-2 text-[12.5px]"
+            style={{
+              background: isCritical ? 'var(--danger-soft)' : 'var(--warn-soft)',
+              borderColor: isCritical ? 'var(--danger)' : 'var(--warn)'
+            }}
+          >
+            <div className="flex items-center gap-2 font-bold" style={{ color: isCritical ? 'var(--danger)' : 'var(--warn)' }}>
+              <TriangleAlert className="w-4 h-4 shrink-0" />
+              <span>{isCritical ? 'Критическое предупреждение связности перрона' : 'Предупреждение о влиянии на маршруты'}</span>
+            </div>
+            <div className="leading-snug" style={{ color: 'var(--text)' }}>
+              {impact.summary}
+            </div>
+
+            {impact.isolatedStands.length > 0 && (
+              <div className="pt-1 border-t text-[11.5px] space-y-1" style={{ borderColor: 'var(--border)' }}>
+                <div className="font-semibold" style={{ color: 'var(--text-2)' }}>
+                  Отрезанные стоянки ({impact.isolatedStands.length}):
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {impact.isolatedStands.map(s => (
+                    <span
+                      key={s.id}
+                      className={`ui-tag num ${s.activeTask ? (s.activeTask.priority === 'AOG' ? 'ui-tag-danger' : 'ui-tag-warn') : ''}`}
+                      title={s.activeTask ? `Вызов: ${s.activeTask.id} (${s.activeTask.priority})` : undefined}
+                    >
+                      {s.label}
+                      {s.activeTask && ` · ${s.activeTask.priority}`}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {isCritical && (
+              <label className="flex items-center gap-2 pt-1 cursor-pointer font-medium text-[12px]">
+                <input
+                  type="checkbox"
+                  checked={acknowledged}
+                  onChange={e => setAcknowledged(e.target.checked)}
+                />
+                <span>Подтверждаю риск изоляции бортов</span>
+              </label>
+            )}
+          </div>
+        )}
+
         <div className="space-y-1.5">
           <div className="ui-label">Причина</div>
           <div className="flex flex-wrap gap-1.5">
@@ -138,7 +198,13 @@ export const ClosureDialog: React.FC<{
         </div>
         <div className="flex justify-end gap-2">
           <button className="ui-btn" onClick={onCancel}>Отмена</button>
-          <button className="ui-btn ui-btn-danger" onClick={() => onConfirm(finalReason, duration)}>Закрыть</button>
+          <button
+            className="ui-btn ui-btn-danger"
+            disabled={isCritical && !acknowledged}
+            onClick={() => onConfirm(finalReason, duration)}
+          >
+            {isCritical ? 'Всё равно закрыть' : 'Закрыть'}
+          </button>
         </div>
       </div>
     </div>

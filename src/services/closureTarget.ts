@@ -3,8 +3,8 @@
  * под точкой (на Шереметьево от развилки до развилки, на своей схеме одно соединение).
  * Модуль без React: тот же выбор доступен тестам.
  */
-import type { AirfieldMode, AirportConnection, AirportElement, Closure, Stand } from '../types';
-import { svoRoadSectionAt } from './dijkstra';
+import type { AirfieldMode, AirportConnection, AirportElement, Closure, ClosureFor, OtoTask, Stand, Worker } from '../types';
+import { svoRoadSectionAt, findIsolatedStandsOnClosure } from './dijkstra';
 
 export interface ClosureTarget {
   kind: Closure['kind'];
@@ -87,4 +87,92 @@ export function closureLeft(c: Pick<Closure, 'untilSimSec'>, simClockSec: number
   if (c.untilSimSec === undefined) return 'до отмены';
   const min = Math.max(0, Math.ceil((c.untilSimSec - simClockSec) / 60));
   return min >= 60 ? `ещё ${Math.floor(min / 60)} ч ${min % 60} мин` : `ещё ${min} мин`;
+}
+
+export interface ClosureImpactAssessment {
+  /** Изолированные стоянки, потерявшие связь с базами ПТО */
+  isolatedStands: { id: string; label: string; activeTask?: OtoTask }[];
+  /** Активные вызовы на отрезанных стоянках */
+  affectedTasks: OtoTask[];
+  /** Наличие критических вызовов AOG */
+  hasAog: boolean;
+  /** Бригады в пути через закрываемый участок */
+  crewsInTransit: number;
+  /** Уровень опасности перекрытия */
+  severity: 'OK' | 'WARN' | 'CRITICAL';
+  /** Резюме предупреждения */
+  summary: string;
+}
+
+/**
+ * Валидация связности перрона перед подтверждением закрытия (Pre-closure Impact Assessment).
+ * Вычисляет отрезанные стоянки, риски срыва вызовов (AOG/SLA) и число бригад на участке.
+ */
+export function assessClosureImpact(
+  target: ClosureTarget,
+  who: ClosureFor = 'ALL',
+  ctx: {
+    mode: AirfieldMode;
+    stands: Stand[];
+    tasks: OtoTask[];
+    workers: Worker[];
+  }
+): ClosureImpactAssessment {
+  const crewsInTransit = crewsThroughClosure(
+    target,
+    ctx.workers.filter(w => who === 'ALL' || (who === 'VEHICLE') === (w.vehicle === 'APRON_VEHICLE' && !w.carAtMtk))
+  );
+
+  let isolatedIds: string[] = [];
+  if (target.kind === 'ROAD' && ctx.mode === 'SVO') {
+    isolatedIds = findIsolatedStandsOnClosure(target.targets, who);
+  } else if (target.kind === 'STAND') {
+    isolatedIds = target.targets;
+  }
+
+  const standMap = new Map(ctx.stands.map(s => [s.id, s]));
+  const activeTasks = ctx.tasks.filter(t => t.status !== 'COMPLETED' && !t.cancelledAtSimSec);
+  const taskByStand = new Map(activeTasks.map(t => [t.standId, t]));
+
+  const isolatedStands = isolatedIds.map(id => {
+    const s = standMap.get(id);
+    const label = s ? s.label.replace(/^Стоянка\s*/i, '') : id;
+    const activeTask = taskByStand.get(id);
+    return { id, label, activeTask };
+  });
+
+  const affectedTasks = isolatedStands.map(s => s.activeTask).filter((t): t is OtoTask => !!t);
+  const hasAog = affectedTasks.some(t => t.priority === 'AOG');
+
+  let severity: 'OK' | 'WARN' | 'CRITICAL' = 'OK';
+  let summary = '';
+
+  if (target.kind === 'ROAD') {
+    if (isolatedStands.length > 0) {
+      severity = hasAog || affectedTasks.length > 0 ? 'CRITICAL' : 'WARN';
+      const standNames = isolatedStands.slice(0, 5).map(s => s.label).join(', ') + (isolatedStands.length > 5 ? ` и ещё ${isolatedStands.length - 5}` : '');
+      if (affectedTasks.length > 0) {
+        summary = `Отрезает стоянки: ${standNames}. На них есть открытые вызовы (${affectedTasks.length} шт.), включая ${hasAog ? 'AOG' : 'срочные'}. Бригады не смогут добраться!`;
+      } else {
+        summary = `Блокировка отсекает доступ к стоянкам: ${standNames} (всего ${isolatedStands.length}).`;
+      }
+    } else if (crewsInTransit > 0) {
+      severity = 'WARN';
+      summary = `Через участок сейчас следуют бригады (${crewsInTransit} чел.). Маршруты будут пересчитаны в объезд.`;
+    }
+  } else if (target.kind === 'STAND') {
+    if (affectedTasks.length > 0) {
+      severity = hasAog ? 'CRITICAL' : 'WARN';
+      summary = `На стоянке зарегистрирован вызов ${affectedTasks[0].id} (${affectedTasks[0].priority}). Бригада будет отозвана, вызов приостановлен.`;
+    }
+  }
+
+  return {
+    isolatedStands,
+    affectedTasks,
+    hasAog,
+    crewsInTransit,
+    severity,
+    summary
+  };
 }
