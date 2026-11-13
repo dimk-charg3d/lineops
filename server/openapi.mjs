@@ -5,7 +5,14 @@
  * и права доступа с таблицей маршрутов app.mjs.
  */
 
+import { readFileSync, existsSync } from 'node:fs';
 import { integrationPaths, integrationSchemas, integrationTags, INTEGRATION_INTRO } from './integration/openapi.mjs';
+
+const swaggerCssUrl = new URL('./vendor/swagger-ui/swagger-ui.css', import.meta.url);
+const swaggerJsUrl = new URL('./vendor/swagger-ui/swagger-ui-bundle.js', import.meta.url);
+
+export const swaggerCss = existsSync(swaggerCssUrl) ? readFileSync(swaggerCssUrl, 'utf-8') : '';
+export const swaggerJs = existsSync(swaggerJsUrl) ? readFileSync(swaggerJsUrl, 'utf-8') : '';
 
 const ref = name => ({ $ref: `#/components/schemas/${name}` });
 const json = (schema, description = 'OK') => ({ description, content: { 'application/json': { schema } } });
@@ -85,6 +92,12 @@ export const openapiSpec = {
     },
     '/api/docs': {
       get: { tags: ['Служебное'], summary: 'Страница с описанием API (Swagger UI)', responses: { 200: { description: 'HTML', content: { 'text/html': { schema: { type: 'string' } } } } } }
+    },
+    '/api/docs/swagger-ui.css': {
+      get: { tags: ['Служебное'], summary: 'Стили Swagger UI', responses: { 200: { description: 'CSS', content: { 'text/css': { schema: { type: 'string' } } } } } }
+    },
+    '/api/docs/swagger-ui-bundle.js': {
+      get: { tags: ['Служебное'], summary: 'Скрипт Swagger UI', responses: { 200: { description: 'JavaScript', content: { 'application/javascript': { schema: { type: 'string' } } } } } }
     },
     '/api/rooms': {
       post: {
@@ -438,14 +451,14 @@ export const openapiSpec = {
   }
 };
 
-/** Страница /api/docs: Swagger UI, спецификация — соседний адрес (работает и под /lineops/) */
+/** Страница /api/docs: автономный Swagger UI без внешних CDN (работает и под /lineops/) */
 export const docsPage = `<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>LineOps API</title>
-<link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5.17.14/swagger-ui.css" integrity="sha384-wxLW6kwyHktdDGr6Pv1zgm/VGJh99lfUbzSn6HNHBENZlCN7W602k9VkGdxuFvPn" crossorigin="anonymous">
+<link rel="stylesheet" href="./docs/swagger-ui.css">
 <style>body{margin:0}</style></head>
 <body><div id="ui"></div>
-<script src="https://unpkg.com/swagger-ui-dist@5.17.14/swagger-ui-bundle.js" integrity="sha384-wmyclcVGX/WhUkdkATwhaK1X1JtiNrr2EoYJ+diV3vj4v6OC5yCeSu+yW13SYJep" crossorigin="anonymous"></script>
+<script src="./docs/swagger-ui-bundle.js"></script>
 <script>SwaggerUIBundle({ url: new URL('openapi.json', location.href).href, dom_id: '#ui', persistAuthorization: true });</script>
 </body></html>
 `;

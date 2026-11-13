@@ -81,6 +81,8 @@ describe('API: спецификация, ошибки, лента, метрик�
     try {
       expect((await fetch(base + '/api/openapi.json')).status).toBe(404);
       expect((await fetch(base + '/api/docs')).status).toBe(404);
+      expect((await fetch(base + '/api/docs/swagger-ui.css')).status).toBe(404);
+      expect((await fetch(base + '/api/docs/swagger-ui-bundle.js')).status).toBe(404);
       expect((await fetch(base + '/api/health')).status).toBe(200);
     } finally { await localApp.close(); }
   });
@@ -450,13 +452,30 @@ describe('перебор кодов смены и сведения о смене
     expect([401, 429]).toContain(login.status);
   });
 
-  it('страница /api/docs подключает скрипт и стиль Swagger только с проверкой целостности (SRI)', async () => {
+  it('страница /api/docs автономна: не зависит от внешних CDN и отдаёт локальные Swagger UI ассеты', async () => {
     const base = await boot();
-    const html = await (await fetch(base + '/api/docs')).text();
-    for (const tag of html.match(/<(script|link)\b[^>]*(src|href)="https:[^>]*>/g) ?? []) {
-      expect(tag, tag).toMatch(/integrity="sha384-[A-Za-z0-9+/=]{64}"/);
-      expect(tag, tag).toMatch(/crossorigin="anonymous"/);
-    }
+    const res = await fetch(base + '/api/docs');
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    // Нет внешних обращений к CDN
+    expect(html).not.toContain('unpkg.com');
+    expect(html.match(/<(script|link)\b[^>]*(src|href)="https:[^>]*>/g)).toBeNull();
+    // Подключаются локальные ассеты
+    expect(html).toContain('href="./docs/swagger-ui.css"');
+    expect(html).toContain('src="./docs/swagger-ui-bundle.js"');
+
+    // Сервер отдаёт локальный CSS и JS
+    const css = await fetch(base + '/api/docs/swagger-ui.css');
+    expect(css.status).toBe(200);
+    expect(css.headers.get('content-type')).toContain('text/css');
+    const cssText = await css.text();
+    expect(cssText).toContain('.swagger-ui');
+
+    const js = await fetch(base + '/api/docs/swagger-ui-bundle.js');
+    expect(js.status).toBe(200);
+    expect(js.headers.get('content-type')).toContain('application/javascript');
+    const jsText = await js.text();
+    expect(jsText).toContain('SwaggerUIBundle');
   });
 
   it('/api/health?room= без токена этой смены сведений о смене не даёт', async () => {

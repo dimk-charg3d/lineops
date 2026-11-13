@@ -217,6 +217,46 @@
         }
       }
     },
+    "/api/docs/swagger-ui.css": {
+      "get": {
+        "tags": [
+          "Служебное"
+        ],
+        "summary": "Стили Swagger UI",
+        "responses": {
+          "200": {
+            "description": "CSS",
+            "content": {
+              "text/css": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/docs/swagger-ui-bundle.js": {
+      "get": {
+        "tags": [
+          "Служебное"
+        ],
+        "summary": "Скрипт Swagger UI",
+        "responses": {
+          "200": {
+            "description": "JavaScript",
+            "content": {
+              "application/javascript": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/rooms": {
       "post": {
         "tags": [

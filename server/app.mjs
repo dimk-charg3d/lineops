@@ -33,7 +33,7 @@ import { RoomManager } from './rooms.mjs';
 import { parseShiftId } from './ids.mjs';
 import { silentLogger } from './log.mjs';
 import { Metrics } from './metrics.mjs';
-import { openapiSpec, docsPage } from './openapi.mjs';
+import { openapiSpec, docsPage, swaggerCss, swaggerJs } from './openapi.mjs';
 import { mergeTimeline, timelineCsv } from './timeline.mjs';
 
 const TOKEN_TTL_SEC = 12 * 3600;
@@ -844,6 +844,8 @@ export function createApp({
     { method: 'GET', path: '/api/metrics', quiet: true, handler: () => text(metrics.render(), 'text/plain; version=0.0.4; charset=utf-8') },
     { method: 'GET', path: '/api/openapi.json', quiet: true, handler: () => { if (!docs) throw new HttpError(404, 'not_found'); return openapiSpec; } },
     { method: 'GET', path: '/api/docs', quiet: true, handler: () => { if (!docs) throw new HttpError(404, 'not_found'); return text(docsPage, 'text/html; charset=utf-8'); } },
+    { method: 'GET', path: '/api/docs/swagger-ui.css', quiet: true, handler: () => { if (!docs) throw new HttpError(404, 'not_found'); return text(swaggerCss, 'text/css; charset=utf-8', { 'cache-control': 'public, max-age=86400' }); } },
+    { method: 'GET', path: '/api/docs/swagger-ui-bundle.js', quiet: true, handler: () => { if (!docs) throw new HttpError(404, 'not_found'); return text(swaggerJs, 'application/javascript; charset=utf-8', { 'cache-control': 'public, max-age=86400' }); } },
 
     {
       method: 'GET', path: '/api/workers', handler: ctx => {
