@@ -31,7 +31,7 @@ describe('WelcomeBlueprintModal', () => {
     );
 
     expect(html).toContain('logo_lineops.png');
-    expect(html).not.toContain('plane_ascii.png');
+    expect(html).toContain('plane_ascii.png');
     expect(html).toContain('art_ssj.png');
     expect(html).toContain('LINEOPS BLUEPRINT');
     expect(html).toContain('Открыть метрики');
