@@ -5,7 +5,6 @@
  * Аутентичный визуальный язык инженерного чертежа / CAD:
  * - Тёмный чертёжный фон night (#05070D) без замкнутой прямоугольной коробки
  * - Открытая сетка координат, прецизионные визирные кресты (+) и угловые засечки
- * - Полноэкранный фоновый ASCII-арт самолёта (plane_ascii.png) на весь холст
  * - Крупный центрированный логотип LineOps (logo_lineops.png)
  * - 4 конкретных инженерных модуля:
  *     01. Поток вызовов (Реактивная симуляция смены на перроне)
@@ -134,18 +133,6 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
           <text x="55" y="25" fill="#8B9CFF" fontSize="9" fontFamily="Martian Mono">75°</text>
         </svg>
 
-        {/* 
-          БОЛЬШОЙ ПОЛНОЭКРАННЫЙ ASCII САМОЛЁТ НА ЗАДНЕМ ФОНЕ
-          Масштабный, чёткий и выразительный фоновый арт
-        */}
-        <div className="absolute inset-0 pointer-events-none flex items-center justify-center overflow-hidden z-0">
-          <img
-            src="./pitch/assets/plane_ascii.png"
-            alt=""
-            className="w-[95%] max-w-[1200px] h-auto object-contain opacity-25 mix-blend-screen select-none filter contrast-125"
-          />
-        </div>
-
         {/* Дополнительный чертёж Superjet в правом углу */}
         <img
           src="./pitch/assets/art_ssj.png"
@@ -191,7 +178,7 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
             <img
               src="./pitch/assets/logo_lineops.png"
               alt="LineOps"
-              className="h-20 sm:h-24 md:h-28 w-auto object-contain filter drop-shadow-[0_0_35px_rgba(139,156,255,0.45)]"
+              className="h-24 sm:h-32 md:h-40 max-h-44 w-auto object-contain filter drop-shadow-[0_0_45px_rgba(139,156,255,0.5)]"
             />
 
             <div className="flex flex-col items-center gap-1.5 max-w-2xl">
