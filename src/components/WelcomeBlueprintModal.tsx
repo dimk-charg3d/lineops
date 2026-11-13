@@ -12,11 +12,11 @@
  *     01. Поток вызовов (Реактивная симуляция смены на перроне)
  *     02. Открыть метрики (Бенчмарки Венгерского алгоритма и экономика)
  *     03. Интеграции и API (OpenAPI, вебхуки, Telegram-бот, LineProxy)
- *     04. Инженерная презентация (Интерактивный доклад: модель и защита)
+ *     04. Презентация (Интерактивный доклад: модель и защита)
  * ============================================================================
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useEffect } from 'react';
 import { X, BarChart3, Zap, Network, Presentation, ArrowRight } from 'lucide-react';
 
 export interface WelcomeBlueprintModalProps {
@@ -28,8 +28,6 @@ export interface WelcomeBlueprintModalProps {
   onOpenPitch: () => void;
 }
 
-const HIDE_KEY = 'lineops.hide_blueprint_guide';
-
 export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
   isOpen,
   onClose,
@@ -38,32 +36,20 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
   onOpenIntegration,
   onOpenPitch
 }) => {
-  const [dontShowAgain, setDontShowAgain] = useState(false);
-
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        handleClose();
+        onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, dontShowAgain]);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
-  const handleClose = () => {
-    if (dontShowAgain) {
-      localStorage.setItem(HIDE_KEY, '1');
-    }
-    onClose();
-  };
-
   const handleAction = (action: () => void) => {
-    if (dontShowAgain) {
-      localStorage.setItem(HIDE_KEY, '1');
-    }
     action();
     onClose();
   };
@@ -75,7 +61,7 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
         background: 'radial-gradient(ellipse at center, rgba(10, 14, 26, 0.96) 0%, rgba(3, 4, 8, 0.98) 100%)',
         backdropFilter: 'blur(14px)'
       }}
-      onClick={e => { if (e.target === e.currentTarget) handleClose(); }}
+      onClick={e => { if (e.target === e.currentTarget) onClose(); }}
     >
       {/* 
         ФОНОВЫЙ ASCII-САМОЛЁТ НА ВЕСЬ ЭКРАН (ВНЕ ПРЕДЕЛОВ РАБОЧЕЙ ОБЛАСТИ)
@@ -174,7 +160,7 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
             <span className="text-slate-600">/</span>
             <span className="text-slate-300 font-medium">O(V³) HUNGARIAN</span>
             <button
-              onClick={handleClose}
+              onClick={onClose}
               className="ml-2 p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
               title="Закрыть (ESC)"
               aria-label="Закрыть"
@@ -323,7 +309,7 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
               </div>
             </button>
 
-            {/* 04: Инженерная презентация */}
+            {/* 04: Презентация */}
             <button
               onClick={() => handleAction(onOpenPitch)}
               className="group relative p-5 sm:p-6 bg-[#080B14]/90 hover:bg-[#0E1322] border border-[#1b233a] hover:border-[#8B9CFF] text-left transition-all duration-200 flex flex-col justify-between gap-5 cursor-pointer shadow-xl backdrop-blur-sm"
@@ -334,7 +320,7 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
                     04
                   </span>
                   <span className="font-bold text-white group-hover:text-[#8B9CFF] transition-colors text-base sm:text-lg">
-                    Инженерная презентация
+                    Презентация
                   </span>
                 </div>
                 <Presentation className="w-5 h-5 text-slate-500 group-hover:text-[#8B9CFF] shrink-0 transition-colors" />
@@ -357,31 +343,11 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
 
           </div>
 
-          {/* НИЖНЯЯ ПАНЕЛЬ ПЕРЕХОДА И КЛАВИАТУРНЫХ ПОДСКАЗОК */}
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-5 pt-4 border-t border-[#8B9CFF]/20">
-            <div className="flex items-center gap-4">
-              <label className="flex items-center gap-2.5 text-sm sm:text-base text-slate-300 hover:text-white cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={dontShowAgain}
-                  onChange={e => setDontShowAgain(e.target.checked)}
-                  className="w-4 h-4 rounded border-slate-700 bg-slate-900 text-[#8B9CFF] focus:ring-0 cursor-pointer"
-                />
-                <span>Не открывать чертёж при запуске</span>
-              </label>
-
-              <div className="hidden md:flex items-center gap-3 text-xs text-slate-400 font-mono">
-                <span>[ESC] ЗАКРЫТЬ</span>
-                <span>·</span>
-                <span>[P] ДОКЛАД</span>
-                <span>·</span>
-                <span>[ПРОБЕЛ] ПАУЗА</span>
-              </div>
-            </div>
-
+          {/* НИЖНЯЯ ПАНЕЛЬ ПЕРЕХОДА */}
+          <div className="flex items-center justify-center pt-4 border-t border-[#8B9CFF]/20">
             <button
-              onClick={handleClose}
-              className="w-full sm:w-auto px-8 py-3.5 bg-[#8B9CFF] hover:bg-[#a3b1ff] text-[#0A0A10] font-bold font-mono text-sm sm:text-base tracking-wider uppercase transition-colors flex items-center justify-center gap-3 cursor-pointer shadow-[0_0_20px_rgba(139,156,255,0.3)] hover:shadow-[0_0_30px_rgba(139,156,255,0.5)]"
+              onClick={onClose}
+              className="w-full sm:w-auto px-10 py-3.5 bg-[#8B9CFF] hover:bg-[#a3b1ff] text-[#0A0A10] font-bold font-mono text-sm sm:text-base tracking-wider uppercase transition-colors flex items-center justify-center gap-3 cursor-pointer shadow-[0_0_20px_rgba(139,156,255,0.3)] hover:shadow-[0_0_30px_rgba(139,156,255,0.5)]"
             >
               <span>Перейти на карту перрона</span>
               <ArrowRight className="w-5 h-5" />
@@ -391,9 +357,8 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
         </div>
 
         {/* НИЖНЯЯ ЧЕРТЁЖНАЯ ЛИНЕЙКА (Технический футер) */}
-        <div className="relative z-10 px-4 py-2 border-t border-[#8B9CFF]/20 flex items-center justify-between text-xs sm:text-sm text-slate-400 font-mono tracking-widest bg-[#06080F]/85 backdrop-blur-md">
-          <span>LINEOPS DISPATCH CORE · АЭРОДРОМ ШЕРЕМЕТЬЕВО (SVO / UUEE) · 179 СТОЯНОК</span>
-          <span className="hidden sm:inline">ФЕДЕРАЛЬНЫЙ ЭТАП · ИНЖЕНЕРЫ ТРАНСПОРТА</span>
+        <div className="relative z-10 px-4 py-2 border-t border-[#8B9CFF]/20 flex items-center justify-center text-xs sm:text-sm text-slate-400 font-mono tracking-widest bg-[#06080F]/85 backdrop-blur-md">
+          <span>Лицейское Братство, made by::charg3d</span>
         </div>
       </div>
     </div>

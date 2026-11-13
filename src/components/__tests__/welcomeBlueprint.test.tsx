@@ -37,8 +37,12 @@ describe('WelcomeBlueprintModal', () => {
     expect(html).toContain('Открыть метрики');
     expect(html).toContain('Поток вызовов');
     expect(html).toContain('Интеграции и API');
-    expect(html).toContain('Инженерная презентация');
+    expect(html).toContain('Презентация');
     expect(html).toContain('Перейти на карту перрона');
+    expect(html).toContain('Лицейское Братство, made by::charg3d');
+
+    // Удалённый чекбокс автооткрытия
+    expect(html).not.toContain('Не открывать чертёж при запуске');
 
     // Проверка требований: отсутствие количества тестов и меток XI-Deck
     expect(html).not.toContain('TESTS PASS');
