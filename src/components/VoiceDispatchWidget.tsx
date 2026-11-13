@@ -13,6 +13,7 @@ import { Mic, MicOff, Check, X, Volume2, Sparkles, AlertCircle, Radio } from 'lu
 import { VoiceRecognitionSession, WakeWordSession, isSpeechRecognitionSupported, radioAudio, SpeechRecognitionCallbacks } from '../services/voiceRecognition';
 import { WhisperSession, isWhisperAvailable } from '../services/whisperStt';
 import { VoiceAction, VoiceContextCall, resolveVoiceCommand } from '../services/voiceCommandParser';
+import type { FaultCatalogState } from '../constants/faultCatalog';
 
 const WAKE_STORAGE_KEY = 'lineops.voice.wake';
 
@@ -28,13 +29,18 @@ interface VoiceDispatchWidgetProps {
   onExecuteAction: (action: VoiceAction) => void;
   /** Недавние вызовы, новые первыми: на них ссылаются «ещё один на 16», «теперь тревога», «отмена» */
   recentCalls?: VoiceContextCall[];
+  /** Каталог смены: правки и добавленные типы неисправностей */
+  catalog?: FaultCatalogState;
 }
 
 export function VoiceDispatchWidget({
   knownStandIds,
   onExecuteAction,
-  recentCalls = []
+  recentCalls = [],
+  catalog
 }: VoiceDispatchWidgetProps) {
+  const catalogRef = useRef(catalog);
+  catalogRef.current = catalog;
   const [isListening, setIsListening] = useState(false);
   const [interimText, setInterimText] = useState('');
   const [activeAction, setActiveAction] = useState<VoiceAction | null>(null);
@@ -121,7 +127,7 @@ export function VoiceDispatchWidget({
       execute(pending);
     }
 
-    const action = resolveVoiceCommand(text, knownStandIdsRef.current, alternatives, { recent: recentCallsRef.current });
+    const action = resolveVoiceCommand(text, knownStandIdsRef.current, alternatives, { recent: recentCallsRef.current, catalog: catalogRef.current });
 
     if (action.type !== 'UNKNOWN') {
       // Безобидное (окна, аэропорт, пауза, скорость, погода, сценарий) — сразу; вызовы, отмена и сброс смены — с отсчётом
@@ -163,7 +169,7 @@ export function VoiceDispatchWidget({
       }
     };
     sessionRef.current = new VoiceRecognitionSession(callbacks);
-    whisperRef.current = new WhisperSession(callbacks);
+    whisperRef.current = new WhisperSession(callbacks, () => catalogRef.current?.custom);
 
     return () => {
       sessionRef.current?.abort();

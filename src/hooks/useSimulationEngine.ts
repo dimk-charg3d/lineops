@@ -339,6 +339,7 @@ export function useSimulationEngine(
     mccDecision,
     deferredDefects: state.deferredDefects ?? [],
     manualAckWorkerIds: state.manualAckWorkerIds,
-    setManualAckWorkerIds
+    setManualAckWorkerIds,
+    faultCatalog: state.faultCatalog
   };
 }

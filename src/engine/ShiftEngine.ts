@@ -92,7 +92,7 @@ import { SlaRisk, slaRisks } from '../services/slaRisk';
 import { latLonToMap, mapToLatLon } from '../constants/svo/geo';
 import { customGeoOf } from '../services/customGeo';
 import { buildCallTask } from '../services/callFactory';
-import { EMPTY_FAULT_CATALOG, FAULT_SYSTEMS, filterFaults, faultsOf, getFaultById, setFaultCatalog, suggestFaults } from '../constants/faultCatalog';
+import { EMPTY_FAULT_CATALOG, FAULT_SYSTEMS, filterFaults, faultsOf, getFaultById, setFaultCatalog, getFaultCatalog, suggestFaults } from '../constants/faultCatalog';
 import { getRegulation, activateRegulation, normalizeRegulation, describeRegulationChanges, Regulation, REGULATION_PARAMS, walkFactorOf } from '../services/regulation';
 import { FAULT_CATALOG, FaultCatalogEntry, FaultCatalogState, FaultPatch, normalizeFaultCatalog, patchFaultCatalog } from '../constants/faultCatalog';
 import { airportKeyOf, rememberAirport } from './airports';
@@ -568,8 +568,9 @@ export class ShiftEngine {
 
   /** Поиск по каталогу читает общий модульный каталог: на сервере смен много, поэтому он подставляется на время вызова */
   private withCatalog<T>(fn: () => T): T {
+    const prev = getFaultCatalog();
     setFaultCatalog(this.faultCatalog);
-    try { return fn(); } finally { setFaultCatalog(EMPTY_FAULT_CATALOG); }
+    try { return fn(); } finally { setFaultCatalog(prev); }
   }
 
   private draftExternalCall(i: Parameters<ShiftEngine['buildExternalCall']>[0]): ReturnType<ShiftEngine['buildExternalCall']> {
@@ -2289,7 +2290,7 @@ export class ShiftEngine {
       specialization: 'авиатехник', priority: 'URGENT',
       requiredCrew: [{ categoryCode: category, count: 1 }],
       workSec: 600, part: null, action: 'Проверка по замечанию, неисправность устранена.',
-      keywords: 'добавлено начальником смены'
+      keywords: `${name.toLowerCase()}, добавлено начальником смены`
     });
   }
 

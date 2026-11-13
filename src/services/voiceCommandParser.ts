@@ -12,6 +12,7 @@
  */
 
 import { DEFECT_TYPES, defectClassByVoice, matchFaultByVoice } from '../constants';
+import type { FaultCatalogState } from '../constants/faultCatalog';
 import { WeatherMode, CrewRequirement } from '../types';
 import { resolveAirportCode } from './osmImport';
 
@@ -117,7 +118,10 @@ export interface VoiceContextCall {
   active: boolean;
 }
 /** Недавние вызовы, новые первыми. Пусто — ссылаться не на что, и фразы «про последний» не распознаются */
-export interface VoiceContext { recent: VoiceContextCall[] }
+export interface VoiceContext {
+  recent: VoiceContextCall[];
+  catalog?: FaultCatalogState;
+}
 
 const NO_RECENT = 'Не распознано: нет недавнего вызова, на который можно сослаться';
 
@@ -200,11 +204,11 @@ export function extractStandId(text: string, knownStandIds: string[] = []): stri
 }
 
 /** Определение дефекта по ключевым словам; null, если в тексте нет ни одного ключевого слова */
-export function matchDefect(text: string): { defectId: string; defectName: string; faultId?: string } | null {
+export function matchDefect(text: string, catalog?: Partial<FaultCatalogState> | null): { defectId: string; defectName: string; faultId?: string } | null {
   const norm = text.toLowerCase();
 
   // --- Каталог неисправностей (наиболее точное соответствие) ---
-  const f = matchFaultByVoice(norm);
+  const f = matchFaultByVoice(norm, catalog);
   if (f) return { defectId: f.defectId, defectName: f.name, faultId: f.id };
 
   // --- Позиция не определилась: хотя бы класс дефекта по опорным словам ---
@@ -218,8 +222,8 @@ export function matchDefect(text: string): { defectId: string; defectName: strin
 }
 
 /** Дефект по ключевым словам; по умолчанию — двигатель как наиболее частый */
-export function extractDefectId(text: string): { defectId: string; defectName: string; faultId?: string } {
-  const found = matchDefect(text);
+export function extractDefectId(text: string, catalog?: Partial<FaultCatalogState> | null): { defectId: string; defectName: string; faultId?: string } {
+  const found = matchDefect(text, catalog);
   if (found) return found;
   const d = DEFECT_TYPES[0];
   return { defectId: d.id, defectName: d.name };
@@ -657,7 +661,7 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
 
   // ЧС. Раньше вызовов и погоды: «пожар на 104» — не вызов, «гроза» — не погода. Одиночное «тревога» —
   // это AOG по вызову, поэтому воздушная опасность требует слова «воздушная», «ракетная», «ковёр», «БПЛА»
-  const emergency = parseEmergency(norm, knownStandIds);
+  const emergency = parseEmergency(norm, knownStandIds, context?.catalog);
   if (emergency) return { ...emergency, rawText: raw } as VoiceAction;
 
   // Погоду убрали: «убери туман», «снег закончился», «погода нормальная». Раньше отмены: «отмени снегопад» не про вызов
@@ -739,7 +743,7 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
     const only = ms.length === 1 ? ms[0].standId : ms.length === 0 && /^\d{1,4}\s/.test(norm) ? norm.match(/^\d{1,4}/)![0] : null;
     return !!only && !!context?.recent.some(c => c.active && c.priority !== 'AOG' && standMatches(c.standId, { id: only }));
   })();
-  if ((promoteVerb || promoteByContext) && isAog(norm) && !matchDefect(norm)) {
+  if ((promoteVerb || promoteByContext) && isAog(norm) && !matchDefect(norm, context?.catalog)) {
     const mentions = extractStandMentions(norm, knownStandIds);
     if (mentions.length === 0) {
       const single = /\d/.test(norm) ? extractStandId(norm, knownStandIds) : null;
@@ -876,7 +880,7 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
     const hasCrew = (c: ReturnType<typeof crewOf>) => !!(c.crewCount || c.teamsCount || c.crew);
     // состав назван один раз до перечисления («3 человека на 105 и на 114») — он общий
     const sharedByAll = heads.length > 1 && hasCrew(crewOf(preamble)) && !own.slice(1).some(hasCrew);
-    const sharedDefect = matchDefect(preamble);
+    const sharedDefect = matchDefect(preamble, context?.catalog);
     const priorityOf = priorityIn;
     // Приоритет принадлежит тому вызову, в чьём куске он назван: «104 течь масла тревога 16 шасси» это AOG
     // только на 104. Общим он бывает в двух случаях: слово стоит до первого места («срочно на 7 … и на 51 …»)
@@ -889,8 +893,8 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
     const explicit = new Set<Task>();
     heads.forEach(({ mn, i }, g) => {
       const standIds = [mn.standId, ...mentions.slice(i + 1).filter((x, k) => x.cont && mentions.slice(i + 1, i + 1 + k).every(y => y.cont)).map(x => x.standId)];
-      const named = matchDefect(texts[g]);
-      const { defectId, defectName, faultId } = named ?? sharedDefect ?? extractDefectId('');
+      const named = matchDefect(texts[g], context?.catalog);
+      const { defectId, defectName, faultId } = named ?? sharedDefect ?? extractDefectId('', context?.catalog);
       const crew = sharedByAll ? own[0] : own[g];
       for (const standId of standIds) {
         const task: Task = { standId, defectId, defectName, faultId, priority: priorityOf(texts[g]) ?? sharedPriority ?? 'ROUTINE', crewCount: crew.crewCount, teamsCount: crew.teamsCount, crew: crew.crew };
@@ -975,7 +979,7 @@ const EM_STORM = /(?<![а-я])гроз(?:а|ы|у|ой)(?![а-я])|шквал/;
 const EM_ANY = /(?<![а-я])чс(?![а-я])|чрезвычайн|все\s+в\s+укрыти|в\s+убежищ/;
 
 /** ЧС голосом: что случилось, где; null — фраза не про ЧС */
-function parseEmergency(norm: string, knownStandIds?: string[]): { type: 'DECLARE_EMERGENCY' | 'CLEAR_EMERGENCY' | 'UNKNOWN'; [key: string]: unknown } | null {
+function parseEmergency(norm: string, knownStandIds?: string[], catalog?: FaultCatalogState): { type: 'DECLARE_EMERGENCY' | 'CLEAR_EMERGENCY' | 'UNKNOWN'; [key: string]: unknown } | null {
   // Сценарий «Воздушная опасность» запускают как сценарий, а вызов с пожаром двигателя — как вызов
   if (/сценар|запусти/.test(norm) || /(?<![а-я])(?:вызов|отправ|создай)/.test(norm)) return null;
   const stands = extractStandMentions(norm, knownStandIds);
@@ -984,7 +988,7 @@ function parseEmergency(norm: string, knownStandIds?: string[]): { type: 'DECLAR
   // Пожар у борта на стоянке («на 7 пожар», «пожар двигателя на 104») — вызов AOG, а не ЧС.
   // ЧС у стоянки объявляется явно: «ЧС, пожар на 104», «эвакуация, разлив у 32», «оцепление, предмет у 105»
   const explicit = EM_ANY.test(norm) || /эвакуац|оцеплен|объяв/.test(norm);
-  if (stands.length > 0 && !explicit && (matchDefect(norm) || EM_FIRE.test(norm))) return null;
+  if (stands.length > 0 && !explicit && (matchDefect(norm, catalog) || EM_FIRE.test(norm))) return null;
   const kind = EM_AIR.test(norm) ? 'AIR' : EM_FIRE.test(norm) ? 'FIRE' : EM_BOMB.test(norm) ? 'BOMB' : EM_STORM.test(norm) ? 'STORM' : null;
   if (!kind) {
     return EM_ANY.test(norm)

@@ -20,8 +20,16 @@ export const sttUrl = (): string => {
  * Подсказка модели: слова, которые диспетчер говорит чаще всего. Whisper склонен писать
  * их правильно, если видел в начале текста: «AOG», номера стоянок, названия аэропортов.
  */
-const PROMPT = 'Копилот. Вызов на стоянку 104, течь масла, стружка в маслофильтре, шасси. Срочно, AOG, тревога. '
+export const BASE_PROMPT = 'Копилот. Вызов на стоянку 104, течь масла, стружка в маслофильтре, шасси. Срочно, AOG, тревога. '
   + 'Отмена 115. Открой параметры. Открой аэропорт Пулково. Вернись в Шереметьево. Пауза. Метель. Сценарий показ с телефоном.';
+
+/** Формирует подсказку для Whisper с автоматическим подтягиванием добавленных типов заявок */
+export function whisperPrompt(customFaults?: Array<{ name: string }>): string {
+  if (!customFaults || customFaults.length === 0) return BASE_PROMPT;
+  const names = customFaults.map(c => c.name.trim()).filter(Boolean);
+  if (!names.length) return BASE_PROMPT;
+  return `${BASE_PROMPT} Заявки: ${names.join(', ')}.`;
+}
 
 let probe: { at: number; ok: boolean } | null = null;
 
@@ -53,7 +61,10 @@ export class WhisperSession {
   private chunks: Blob[] = [];
   private aborted = false;
 
-  constructor(private readonly cb: SpeechRecognitionCallbacks) {}
+  constructor(
+    private readonly cb: SpeechRecognitionCallbacks,
+    private readonly getCustomFaults?: () => Array<{ name: string }> | undefined
+  ) {}
 
   async start(): Promise<void> {
     this.aborted = false;
@@ -133,7 +144,7 @@ export class WhisperSession {
     form.append('language', 'ru');
     form.append('temperature', '0');
     form.append('response_format', 'json');
-    form.append('prompt', PROMPT);
+    form.append('prompt', whisperPrompt(this.getCustomFaults?.()));
     try {
       const res = await fetch(`${sttUrl()}/inference`, { method: 'POST', body: form });
       if (!res.ok) throw new Error(String(res.status));
