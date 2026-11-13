@@ -125,12 +125,15 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
 
   const openPhoneWindow = useCallback(() => {
     if (!worker) return;
-    const url = `${window.location.pathname}#/engineer?w=${encodeURIComponent(worker.id)}`;
+    const url = `${window.location.pathname}#/engineer?w=${encodeURIComponent(worker.id)}&mode=tab`;
     const w = 412;
     const h = 915;
     const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - w) / 2));
     const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - h) / 2));
-    window.open(url, 'LineOpsEngineerPhone', `width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=yes`);
+    const win = window.open(url, 'LineOpsEngineerPhone', `width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=yes`);
+    if (!win) {
+      window.open(url, '_blank');
+    }
   }, [worker]);
 
   if (!worker) return null;
@@ -170,7 +173,8 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
           className="flex items-center justify-between px-4 pt-2.5 pb-1 text-[11px] num select-none relative z-10"
           style={{ color: 'var(--text-3)', cursor: 'grab', touchAction: 'none', background: 'rgba(0, 0, 0, 0.15)' }}
           onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}
-          title="Потяните, чтобы переместить телефон; двойной клик — открыть окно телефона"
+          onDoubleClick={e => { e.stopPropagation(); if (e.altKey) resetPos(); else openPhoneWindow(); }}
+          title="Потяните, чтобы переместить телефон; двойной клик — открыть окно телефона (Alt+двойной клик — сбросить позицию)"
         >
           {/* Часы */}
           <span className="font-semibold text-[11.5px] tracking-tight pl-1">{formatSimClock(simClockSec).slice(0, 5)}</span>
@@ -255,6 +259,7 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
         <div
           className="py-2 flex justify-center cursor-pointer hover:opacity-80 transition-opacity"
           onClick={openPhoneWindow}
+          onDoubleClick={e => { e.stopPropagation(); openPhoneWindow(); }}
           title="Навигация Android: клик или двойной клик откроет окно-телефон"
         >
           <div className="w-20 h-1 bg-white/40 rounded-full" />
