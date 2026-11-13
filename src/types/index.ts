@@ -589,6 +589,10 @@ export interface Closure {
   reason: string;
   fromSimSec: number;
   untilSimSec?: number;
+  /** Источник данных: радар A-SMGCS (ASTERIX Cat 011/012), трекеры ГЛОНАСС, NOTAM или ручной ввод */
+  source?: 'A_SMGCS' | 'GLONASS_TELEMATICS' | 'NOTAM' | 'MANUAL';
+  /** Дополнительные параметры источника (протокол, идентификаторы треков, телематика) */
+  sourceDetail?: Record<string, any>;
 }
 
 /** Вид чрезвычайной ситуации на аэродроме */
