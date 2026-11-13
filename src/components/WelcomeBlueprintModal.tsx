@@ -193,19 +193,19 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
             {/* Технические теги по центру */}
             <div className="flex flex-wrap items-center justify-center gap-2.5 text-xs sm:text-sm font-mono pt-1">
               <span className="px-3 py-1.5 bg-[#8B9CFF] text-[#0A0A10] font-bold tracking-wider">
-                ОТО НА ПЕРРОНЕ
+                АЛГОС КУН-МАНКРЕСА
               </span>
               <span className="px-3 py-1.5 border border-[#8B9CFF] text-[#8B9CFF] font-bold">
-                SVO UUEE
+                СВОЙ ПРОТОКОЛ СВЯЗИ
               </span>
               <span className="px-3 py-1.5 bg-[#101420] border border-slate-700 text-slate-200 font-medium">
-                РЕГЛАМЕНТ ≤ 15 МИН
+                МЕТРИКИ
               </span>
-              <span className="px-3 py-1.5 bg-[#ECECF2] text-[#0A0A10] font-bold hidden sm:inline">
-                ФАП-147 B1/B2/A
+              <span className="px-3 py-1.5 bg-[#ECECF2] text-[#0A0A10] font-bold">
+                CI/CD
               </span>
-              <span className="px-3 py-1.5 border border-emerald-500/50 text-emerald-400 font-mono font-medium hidden md:inline">
-                A-SMGCS + ГЛОНАСС
+              <span className="px-3 py-1.5 border border-emerald-500/50 text-emerald-400 font-mono font-medium">
+                ПРИЛОЖУХА
               </span>
             </div>
           </div>
