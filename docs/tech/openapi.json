@@ -57,6 +57,10 @@
       "description": "Стоянки и борт вне стоянки"
     },
     {
+      "name": "API: перекрытия и телематика перрона",
+      "description": "Ограничения перрона, радар A-SMGCS (ASTERIX Cat 011/012), телематика ГЛОНАСС и независимые обходные коридоры (галереи, поезд МТК под ВПП)"
+    },
+    {
       "name": "API: каталог",
       "description": "Каталог неисправностей смены и загрузка своего"
     },
@@ -7054,6 +7058,820 @@
           },
           "409": {
             "description": "На точке открыт вызов. Коды: stand_has_call",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Смена своего полигона закрыта и не может быть поднята. Коды: room_closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Больше 600 запросов в минуту на ключ. Заголовок Retry-After. Коды: too_many_requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Нет мест для новой смены. Коды: no_free_rooms",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/road-blocks": {
+      "get": {
+        "tags": [
+          "API: перекрытия и телематика перрона"
+        ],
+        "summary": "Действующие перекрытия дорог и стоянок с данными источника (A-SMGCS / ГЛОНАСС) и статусом архитектурного байпаса",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "ROAD, STAND"
+          },
+          {
+            "name": "for",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "ALL, VEHICLE, WALK"
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "A_SMGCS, GLONASS_TELEMATICS, NOTAM, MANUAL"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 200,
+              "maximum": 1000
+            },
+            "description": "Размер страницы"
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "nextCursor из прошлого ответа"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiRoadBlocksResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет ключа или токена, они неверны или просрочены. Коды: unauthorized, key_expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Не хватает прав. Коды: insufficient_scope, shift_lead_only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Смена своего полигона закрыта и не может быть поднята. Коды: room_closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Больше 600 запросов в минуту на ключ. Заголовок Retry-After. Коды: too_many_requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Нет мест для новой смены. Коды: no_free_rooms",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "API: перекрытия и телематика перрона"
+        ],
+        "summary": "Зафиксировать перекрытие участка перрона или стоянки (A-SMGCS Cat 011/012, телематика ГЛОНАСС, NOTAM, ремонт)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Повтор с тем же ключом в течение суток возвращает первый ответ и заголовок Idempotency-Replayed: true"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiRoadBlockInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Перекрытие создано",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiRoadBlockCreateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неверные данные. Коды: bad_closure_targets, bad_command, unknown_stand",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет ключа или токена, они неверны или просрочены. Коды: unauthorized, key_expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Не хватает прав. Коды: insufficient_scope, shift_lead_only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Смена своего полигона закрыта и не может быть поднята. Коды: room_closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Больше 600 запросов в минуту на ключ. Заголовок Retry-After. Коды: too_many_requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Нет мест для новой смены. Коды: no_free_rooms",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/road-blocks/{id}": {
+      "delete": {
+        "tags": [
+          "API: перекрытия и телематика перрона"
+        ],
+        "summary": "Снять перекрытие (открыть участок/стоянку) с пересчётом маршрутов",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "ID перекрытия (CL-...)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiRoadBlockDeleteResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет ключа или токена, они неверны или просрочены. Коды: unauthorized, key_expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Не хватает прав. Коды: insufficient_scope, shift_lead_only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Нет такого перекрытия. Коды: unknown_closure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Смена своего полигона закрыта и не может быть поднята. Коды: room_closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Больше 600 запросов в минуту на ключ. Заголовок Retry-After. Коды: too_many_requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Нет мест для новой смены. Коды: no_free_rooms",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/road-blocks/telematics": {
+      "get": {
+        "tags": [
+          "API: перекрытия и телематика перрона"
+        ],
+        "summary": "Состояние источников данных: радар обзора летного поля A-SMGCS (ASTERIX Cat 011/012), телематика ГЛОНАСС-трекеров спецтехники и готовность обходных коридоров (МТК под ВПП, галереи)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiTelematicsStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет ключа или токена, они неверны или просрочены. Коды: unauthorized, key_expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Не хватает прав. Коды: insufficient_scope, shift_lead_only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Смена своего полигона закрыта и не может быть поднята. Коды: room_closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Больше 600 запросов в минуту на ключ. Заголовок Retry-After. Коды: too_many_requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Нет мест для новой смены. Коды: no_free_rooms",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "API: перекрытия и телематика перрона"
+        ],
+        "summary": "Приём телеметрии: калибровка скоростей потока по ребрам графа от трекеров ГЛОНАСС или события радара A-SMGCS",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Повтор с тем же ключом в течение суток возвращает первый ответ и заголовок Idempotency-Replayed: true"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiTelematicsInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiTelematicsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неверные данные. Коды: bad_telematics_source, bad_command",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет ключа или токена, они неверны или просрочены. Коды: unauthorized, key_expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Не хватает прав. Коды: insufficient_scope, shift_lead_only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Смена своего полигона закрыта и не может быть поднята. Коды: room_closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Больше 600 запросов в минуту на ключ. Заголовок Retry-After. Коды: too_many_requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Нет мест для новой смены. Коды: no_free_rooms",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/road_block": {
+      "get": {
+        "tags": [
+          "API: перекрытия и телематика перрона"
+        ],
+        "summary": "Алиас /api/v1/road-blocks: список перекрытий и статус байпаса",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "ROAD, STAND"
+          },
+          {
+            "name": "for",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "ALL, VEHICLE, WALK"
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "A_SMGCS, GLONASS_TELEMATICS, NOTAM, MANUAL"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 200,
+              "maximum": 1000
+            },
+            "description": "Размер страницы"
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "nextCursor из прошлого ответа"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiRoadBlocksResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет ключа или токена, они неверны или просрочены. Коды: unauthorized, key_expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Не хватает прав. Коды: insufficient_scope, shift_lead_only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Смена своего полигона закрыта и не может быть поднята. Коды: room_closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Больше 600 запросов в минуту на ключ. Заголовок Retry-After. Коды: too_many_requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Нет мест для новой смены. Коды: no_free_rooms",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "API: перекрытия и телематика перрона"
+        ],
+        "summary": "Алиас /api/v1/road-blocks: фиксация перекрытия (A-SMGCS / ГЛОНАСС / NOTAM)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Повтор с тем же ключом в течение суток возвращает первый ответ и заголовок Idempotency-Replayed: true"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiRoadBlockInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Перекрытие создано",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiRoadBlockCreateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неверные данные. Коды: bad_closure_targets, bad_command, unknown_stand",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет ключа или токена, они неверны или просрочены. Коды: unauthorized, key_expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Не хватает прав. Коды: insufficient_scope, shift_lead_only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Смена своего полигона закрыта и не может быть поднята. Коды: room_closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Больше 600 запросов в минуту на ключ. Заголовок Retry-After. Коды: too_many_requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Нет мест для новой смены. Коды: no_free_rooms",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/road_block/{id}": {
+      "delete": {
+        "tags": [
+          "API: перекрытия и телематика перрона"
+        ],
+        "summary": "Алиас /api/v1/road-blocks/{id}: снять перекрытие",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "ID перекрытия (CL-...)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiRoadBlockDeleteResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет ключа или токена, они неверны или просрочены. Коды: unauthorized, key_expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Не хватает прав. Коды: insufficient_scope, shift_lead_only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Нет такого перекрытия. Коды: unknown_closure",
             "content": {
               "application/json": {
                 "schema": {
@@ -15087,6 +15905,391 @@
           "expiresAt": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "ApiBypassCorridor": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "UNDERGROUND_RAIL",
+              "TERMINAL_GALLERIES"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "OPERATIONAL",
+              "SUSPENDED"
+            ]
+          },
+          "isolation": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        }
+      },
+      "ApiBypassStatus": {
+        "type": "object",
+        "properties": {
+          "independentCorridors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiBypassCorridor"
+            }
+          },
+          "mtkRunning": {
+            "type": "boolean"
+          },
+          "bypassEngaged": {
+            "type": "boolean"
+          },
+          "architecturalBypassNote": {
+            "type": "string"
+          }
+        }
+      },
+      "ApiRoadBlock": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "ROAD",
+              "STAND"
+            ]
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "for": {
+            "type": "string",
+            "enum": [
+              "ALL",
+              "VEHICLE",
+              "WALK"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "A_SMGCS",
+              "GLONASS_TELEMATICS",
+              "NOTAM",
+              "MANUAL"
+            ]
+          },
+          "sourceDetail": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "declaredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "leftMin": {
+            "type": "number",
+            "nullable": true
+          },
+          "active": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ApiRoadBlockInput": {
+        "type": "object",
+        "properties": {
+          "stand": {
+            "type": "string",
+            "description": "Номер или ID стоянки"
+          },
+          "nearStand": {
+            "type": "string",
+            "description": "Номер стоянки, у которой перекрывается дорога"
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "ROAD",
+              "STAND"
+            ]
+          },
+          "for": {
+            "type": "string",
+            "enum": [
+              "ALL",
+              "VEHICLE",
+              "WALK"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "A_SMGCS",
+              "GLONASS_TELEMATICS",
+              "NOTAM",
+              "MANUAL"
+            ]
+          },
+          "sourceDetail": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "label": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "durationMin": {
+            "type": "number"
+          }
+        }
+      },
+      "ApiRoadBlocksResponse": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiRoadBlock"
+            }
+          },
+          "total": {
+            "type": "integer"
+          },
+          "nextCursor": {
+            "type": "string",
+            "nullable": true
+          },
+          "bypassStatus": {
+            "$ref": "#/components/schemas/ApiBypassStatus"
+          }
+        }
+      },
+      "ApiRoadBlockCreateResponse": {
+        "type": "object",
+        "properties": {
+          "closure": {
+            "$ref": "#/components/schemas/ApiRoadBlock"
+          },
+          "affectedCrews": {
+            "type": "integer"
+          },
+          "bypass": {
+            "$ref": "#/components/schemas/ApiBypassStatus"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "ApiRoadBlockDeleteResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "removed": {
+            "type": "boolean"
+          },
+          "activeClosuresCount": {
+            "type": "integer"
+          },
+          "bypassStatus": {
+            "$ref": "#/components/schemas/ApiBypassStatus"
+          }
+        }
+      },
+      "ApiTelematicsStatus": {
+        "type": "object",
+        "properties": {
+          "asmgcs": {
+            "type": "object",
+            "properties": {
+              "system": {
+                "type": "string"
+              },
+              "radarProtocol": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "surfaceCoverage": {
+                "type": "string"
+              },
+              "activeRadarBlocks": {
+                "type": "integer"
+              }
+            }
+          },
+          "glonassTelematics": {
+            "type": "object",
+            "properties": {
+              "system": {
+                "type": "string"
+              },
+              "protocol": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "calibrationMethod": {
+                "type": "string"
+              },
+              "nominalSpeeds": {
+                "type": "object",
+                "properties": {
+                  "pedestrianKmH": {
+                    "type": "number"
+                  },
+                  "vehicleKmH": {
+                    "type": "number"
+                  },
+                  "tunnelVehicleKmH": {
+                    "type": "number"
+                  }
+                }
+              },
+              "speedDropsDetected": {
+                "type": "integer"
+              }
+            }
+          },
+          "architecturalBypass": {
+            "$ref": "#/components/schemas/ApiBypassStatus"
+          }
+        }
+      },
+      "ApiTelematicsInput": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "A_SMGCS",
+              "GLONASS_TELEMATICS"
+            ]
+          },
+          "stand": {
+            "type": "string"
+          },
+          "nearStand": {
+            "type": "string"
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "edgeId": {
+            "type": "string"
+          },
+          "speedKmH": {
+            "type": "number"
+          },
+          "avgSpeedKmH": {
+            "type": "number"
+          },
+          "nominalSpeedKmH": {
+            "type": "number"
+          },
+          "sampleCount": {
+            "type": "integer"
+          },
+          "radarTrackId": {
+            "type": "string"
+          },
+          "callsign": {
+            "type": "string"
+          },
+          "taxiway": {
+            "type": "string"
+          },
+          "event": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "durationMin": {
+            "type": "number"
+          }
+        }
+      },
+      "ApiTelematicsResponse": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "A_SMGCS",
+              "GLONASS_TELEMATICS"
+            ]
+          },
+          "protocol": {
+            "type": "string",
+            "nullable": true
+          },
+          "calibratedSpeedKmH": {
+            "type": "number",
+            "nullable": true
+          },
+          "nominalSpeedKmH": {
+            "type": "number",
+            "nullable": true
+          },
+          "congestionDetected": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "radarEvent": {
+            "type": "string",
+            "nullable": true
+          },
+          "roadBlockCreated": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ApiRoadBlock"
+              }
+            ],
+            "nullable": true
+          },
+          "bypassStatus": {
+            "$ref": "#/components/schemas/ApiBypassStatus"
           }
         }
       },

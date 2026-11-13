@@ -39,7 +39,7 @@ const LARGE_BODY = 256 * 1024;
 const MAX_WAIT_SEC = 30;
 /** Сообщение экипажа может быть старше запроса к API, но не на сутки */
 const MAX_REPORT_AGE_MS = 24 * 3600_000;
-const COMMAND_STATUS = { mcc_not_ready: 409, mcc_decided: 409, not_deferrable: 409, not_inspecting: 409, emergency_active: 409, no_emergency: 409, unknown_task: 404, unknown_request: 404, unknown_worker: 404, forbidden: 403, shift_lead_only: 403, not_in_work: 409, not_pending: 409, not_accepted: 409, not_yours: 409, bad_priority: 409 };
+const COMMAND_STATUS = { mcc_not_ready: 409, mcc_decided: 409, not_deferrable: 409, not_inspecting: 409, emergency_active: 409, no_emergency: 409, unknown_task: 404, unknown_request: 404, unknown_worker: 404, forbidden: 403, shift_lead_only: 403, not_in_work: 409, not_pending: 409, not_accepted: 409, not_yours: 409, bad_priority: 409, too_many_closures: 409, unknown_stand: 404, unknown_closure: 404 };
 const WEATHER_MODES = ['CLEAR', 'RAIN', 'BLIZZARD', 'ICE', 'FOG'];
 const EMERGENCY_KINDS = ['AIR', 'FIRE', 'BOMB', 'STORM'];
 
@@ -215,6 +215,65 @@ const workerView = (w, engine) => ({
   respondsViaApi: !!w.externalAck,
   position: { ...(engine.mapToGeo(w.x, w.y) ?? {}), x: Math.round(w.x * 1000) / 1000, y: Math.round(w.y * 1000) / 1000, source: w.gps?.live ? 'GPS' : 'MODEL', ...(w.gps?.live ? { accuracyM: w.gps.accuracyM } : {}) }
 });
+
+export const ARCHITECTURAL_BYPASS_NOTE = 'Критичные маршруты инженеров страхуются независимыми коридорами: пешеходные переходы через галереи терминалов и межтерминальный поезд МТК под ВПП, движение которого изолировано от наземного трафика перрона';
+
+const roadBlockView = (c, clock, simClockSec) => {
+  const leftSec = c.untilSimSec != null ? Math.max(0, c.untilSimSec - simClockSec) : null;
+  const leftMin = leftSec != null ? round1(leftSec / 60) : null;
+  const source = c.source ?? (c.reason?.toLowerCase().includes('буксировк') || c.reason?.toLowerCase().includes('рулен') ? 'A_SMGCS' : c.reason?.toLowerCase().includes('затор') || c.reason?.toLowerCase().includes('пробк') || c.reason?.toLowerCase().includes('глонасс') ? 'GLONASS_TELEMATICS' : 'MANUAL');
+  return {
+    id: c.id,
+    kind: c.kind,
+    targets: c.targets,
+    for: c.for ?? 'ALL',
+    label: c.label,
+    reason: c.reason,
+    source,
+    sourceDetail: c.sourceDetail ?? (source === 'A_SMGCS' ? {
+      protocol: 'ASTERIX Cat 011/012',
+      radarSource: 'A-SMGCS SVO Apron/Surface Radar',
+      eventType: c.reason?.toLowerCase().includes('буксировк') ? 'AIRCRAFT_TOWING' : 'AIRCRAFT_TAXIING'
+    } : source === 'GLONASS_TELEMATICS' ? {
+      protocol: 'GLONASS EGTS Telematics',
+      trackerPool: 'APRON_GSE_POOL',
+      telemetry: 'Edge speed aggregation'
+    } : {}),
+    declaredAt: clock.iso(c.fromSimSec),
+    expiresAt: c.untilSimSec != null ? clock.iso(c.untilSimSec) : null,
+    leftMin,
+    active: c.untilSimSec == null || c.untilSimSec > simClockSec
+  };
+};
+
+const bypassStatusView = (room) => {
+  const s = room.host.engine.getState();
+  const mtkKeys = s.closures.filter(c => c.kind === 'ROAD' && (c.targets.some(t => t.toLowerCase().includes('tun') || t.toLowerCase().includes('mtk')) || c.label.toLowerCase().includes('мтк')));
+  const mtkBlocked = mtkKeys.some(c => (c.for ?? 'ALL') === 'ALL' || c.for === 'WALK');
+  const vehicleRoadsBlocked = s.closures.some(c => c.kind === 'ROAD' && (c.for ?? 'ALL') !== 'WALK');
+
+  return {
+    independentCorridors: [
+      {
+        name: 'Межтерминальный поезд МТК под ВПП',
+        mode: 'UNDERGROUND_RAIL',
+        status: mtkBlocked ? 'SUSPENDED' : 'OPERATIONAL',
+        isolation: 'Полная изоляция от наземного перронного трафика (проходит под ВПП)',
+        description: 'Связывает Северный (B, C) и Южный (D, E, F) терминальные комплексы'
+      },
+      {
+        name: 'Пешеходные галереи терминалов',
+        mode: 'TERMINAL_GALLERIES',
+        status: 'OPERATIONAL',
+        isolation: 'Надземные галереи и коридоры терминалов, изолированные от перрона',
+        description: 'Прямые защищённые переходы между терминальными секциями и телетрапами'
+      }
+    ],
+    mtkRunning: !mtkBlocked,
+    bypassEngaged: vehicleRoadsBlocked,
+    architecturalBypassNote: ARCHITECTURAL_BYPASS_NOTE
+  };
+};
 
 const page = (ctx, intParam, list) => {
   const limit = intParam(ctx.url, 'limit', { min: 1, max: 1000, fallback: 200 });
@@ -532,7 +591,7 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
   const json = (ctx, max) => readJson(ctx.req, max);
   const standOf = (room, v) => {
     const text = cleanText(v, 40);
-    const stand = room.host.engine.getStands().find(s => s.id === text || s.label === text);
+    const stand = room.host.engine.getStands().find(s => s.id === text || s.label === text || s.label.replace(/^Стоянка\s*/i, '') === text || s.id === `STAND_${text}`);
     if (!stand) throw new HttpError(400, 'unknown_stand', text || undefined);
     return stand;
   };
@@ -542,6 +601,72 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
   };
 
   const standView = (room, s, openCallId) => ({ id: s.id, stand: shortStand(s.label), aircraftType: s.aircraftType ?? null, ...(room.host.engine.mapToGeo(s.x, s.y) ?? {}), ...(s.offStand ? { offStand: true } : {}), openCallId: openCallId ?? null });
+
+  const resolveRoadBlock = (room, body) => {
+    let kind = body?.kind || (body?.stand && !body?.nearStand && !body?.targets ? 'STAND' : 'ROAD');
+    if (kind !== 'ROAD' && kind !== 'STAND') throw new HttpError(400, 'bad_command', 'kind должен быть ROAD или STAND');
+    let targets = Array.isArray(body?.targets) ? body.targets.map(t => cleanText(t, 120)).filter(Boolean) : [];
+    let label = cleanText(body?.label, 120);
+    const source = body?.source || (body?.reason?.toLowerCase().includes('буксировк') || body?.reason?.toLowerCase().includes('рулен') ? 'A_SMGCS' : body?.reason?.toLowerCase().includes('затор') || body?.reason?.toLowerCase().includes('пробк') || body?.reason?.toLowerCase().includes('глонасс') ? 'GLONASS_TELEMATICS' : 'A_SMGCS');
+    let reason = cleanText(body?.reason, 200);
+
+    if (body?.stand) {
+      const stand = standOf(room, body.stand);
+      if (kind === 'STAND') {
+        targets = [stand.id];
+        if (!label) label = `Стоянка ${shortStand(stand.label)}`;
+        if (!reason) reason = source === 'A_SMGCS' ? 'Буксировка борта (A-SMGCS ASTERIX Cat 011/012)' : 'Ограничение стоянки';
+      } else {
+        const section = room.host.engine.findRoadSectionNearStand?.(stand.id);
+        if (section?.edges?.length) targets = section.edges;
+        if (!label) label = section?.isTunnel ? 'Поезд МТК' : `Участок у стоянки ${shortStand(stand.label)}`;
+        if (!reason) reason = source === 'A_SMGCS' ? 'Буксировка борта (A-SMGCS ASTERIX Cat 011/012)' : 'Затор спецтехники по телематике ГЛОНАСС';
+      }
+    } else if (body?.nearStand) {
+      const stand = standOf(room, body.nearStand);
+      kind = 'ROAD';
+      const section = room.host.engine.findRoadSectionNearStand?.(stand.id);
+      if (section?.edges?.length) targets = section.edges;
+      if (!label) label = section?.isTunnel ? 'Поезд МТК' : `Участок у стоянки ${shortStand(stand.label)}`;
+      if (!reason) reason = source === 'A_SMGCS' ? 'Буксировка борта (A-SMGCS ASTERIX Cat 011/012)' : 'Затор спецтехники по телематике ГЛОНАСС';
+    }
+
+    if (targets.length === 0) {
+      if (kind === 'ROAD') {
+        if (body?.targets?.includes('MTK') || body?.label?.toLowerCase().includes('мтк') || body?.reason?.toLowerCase().includes('мтк')) {
+          targets = room.host.engine.mtkTunnelKeys?.() ?? ['TERM_B|TERM_D'];
+          if (!label) label = 'Поезд МТК';
+        } else {
+          throw new HttpError(400, 'bad_closure_targets', 'Укажите targets, stand или nearStand');
+        }
+      } else {
+        throw new HttpError(400, 'bad_closure_targets', 'Укажите targets или stand');
+      }
+    }
+
+    if (!label) label = kind === 'STAND' ? `Стоянка ${targets[0]}` : `Участок дороги ${targets[0]}`;
+    if (!reason) {
+      reason = source === 'A_SMGCS'
+        ? 'Буксировка борта (A-SMGCS ASTERIX Cat 011/012)'
+        : source === 'GLONASS_TELEMATICS'
+        ? 'Затор спецтехники по телематике ГЛОНАСС'
+        : 'Ремонт покрытия';
+    }
+
+    const who = kind === 'ROAD' ? (body?.for || (source === 'GLONASS_TELEMATICS' ? 'VEHICLE' : 'ALL')) : 'ALL';
+    const durationMin = Number.isFinite(body?.durationMin) && body.durationMin > 0 ? body.durationMin : 30;
+
+    return {
+      kind,
+      targets,
+      for: who,
+      label,
+      reason,
+      durationMin,
+      source,
+      sourceDetail: body?.sourceDetail ?? {}
+    };
+  };
 
   /** Вызов из запроса. Сборка — та же, что у формы диспетчера */
   const draftOf = (room, body, id) => {
@@ -1046,6 +1171,214 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
       if (room.host.engine.getState().tasks.some(t => t.standId === id && t.status !== 'COMPLETED')) throw new HttpError(409, 'stand_has_call');
       exec(room, w, { type: 'REMOVE_PHANTOM', id });
       return { id, removed: true };
+    }),
+
+    R('GET', '/api/v1/road-blocks', 'read', (ctx, w) => {
+      const room = roomOf(w);
+      const s = room.host.engine.getState();
+      const clock = clockOf(s, now());
+      const q = ctx.url.searchParams;
+      const kind = q.get('kind');
+      const who = q.get('for');
+      const source = q.get('source');
+      let list = s.closures;
+      if (kind) list = list.filter(c => c.kind === kind);
+      if (who) list = list.filter(c => (c.for ?? 'ALL') === who);
+      if (source) list = list.filter(c => (c.source ?? (c.reason?.toLowerCase().includes('буксировк') || c.reason?.toLowerCase().includes('рулен') ? 'A_SMGCS' : c.reason?.toLowerCase().includes('затор') || c.reason?.toLowerCase().includes('пробк') ? 'GLONASS_TELEMATICS' : 'MANUAL')) === source);
+      const p = page(ctx, intParam, list);
+      return {
+        ...p,
+        items: p.items.map(c => roadBlockView(c, clock, s.simClockSec)),
+        bypassStatus: bypassStatusView(room)
+      };
+    }),
+
+    R('POST', '/api/v1/road-blocks', 'calls:write', idempotent(async (ctx, w) => {
+      const room = roomOf(w);
+      const body = await json(ctx);
+      const sBefore = room.host.engine.getState();
+      const blockCmd = resolveRoadBlock(room, body);
+      exec(room, w, { type: 'ADD_CLOSURE', ...blockCmd });
+      const sAfter = room.host.engine.getState();
+      const clock = clockOf(sAfter, now());
+      const created = sAfter.closures.find(c => c.targets.some(t => blockCmd.targets.includes(t)) && c.kind === blockCmd.kind) ?? sAfter.closures.at(-1);
+      const affectedCrews = sBefore.workers.filter(wrk => wrk.status === 'IN_TRANSIT' && wrk.pathWaypoints).length;
+      return {
+        status: 201,
+        body: {
+          closure: roadBlockView(created, clock, sAfter.simClockSec),
+          affectedCrews,
+          bypass: bypassStatusView(room),
+          message: 'Перекрытие перрона зафиксировано. Критичные маршруты инженеров защищены независимыми обходными коридорами.'
+        }
+      };
+    })),
+
+    R('DELETE', '/api/v1/road-blocks/{id}', 'calls:write', (ctx, w) => {
+      const room = roomOf(w);
+      const s = room.host.engine.getState();
+      const c = s.closures.find(x => x.id === ctx.params.id);
+      if (!c) throw new HttpError(404, 'unknown_closure');
+      exec(room, w, { type: 'CLEAR_CLOSURE', id: ctx.params.id });
+      const sAfter = room.host.engine.getState();
+      return {
+        id: ctx.params.id,
+        removed: true,
+        activeClosuresCount: sAfter.closures.length,
+        bypassStatus: bypassStatusView(room)
+      };
+    }),
+
+    R('GET', '/api/v1/road-blocks/telematics', 'read', (_, w) => {
+      const room = roomOf(w);
+      const s = room.host.engine.getState();
+      const asmgcsBlocks = s.closures.filter(c => c.source === 'A_SMGCS' || c.reason?.toLowerCase().includes('буксировк') || c.reason?.toLowerCase().includes('рулен'));
+      const glonassBlocks = s.closures.filter(c => c.source === 'GLONASS_TELEMATICS' || c.reason?.toLowerCase().includes('затор') || c.reason?.toLowerCase().includes('пробк'));
+      return {
+        asmgcs: {
+          system: 'A-SMGCS (Advanced Surface Movement Guidance and Control System)',
+          radarProtocol: 'ASTERIX Cat 011/012',
+          status: 'OPERATIONAL',
+          surfaceCoverage: 'Вся летная зона: ВПП 06L/24R, 06R/24L, 06C/24C, РД и перроны Северного и Южного комплексов',
+          activeRadarBlocks: asmgcsBlocks.length
+        },
+        glonassTelematics: {
+          system: 'Бортовые ГЛОНАСС-трекеры пула спецтехники',
+          protocol: 'EGTS (Era-Glonass Telematics Standard)',
+          status: 'OPERATIONAL',
+          calibrationMethod: 'Агрегация скоростей потока по ребрам графа дорожной сети перрона (модель дорожных пробок)',
+          nominalSpeeds: {
+            pedestrianKmH: 4.5,
+            vehicleKmH: 20.0,
+            tunnelVehicleKmH: 40.0
+          },
+          speedDropsDetected: glonassBlocks.length
+        },
+        architecturalBypass: bypassStatusView(room)
+      };
+    }),
+
+    R('POST', '/api/v1/road-blocks/telematics', 'calls:write', idempotent(async (ctx, w) => {
+      const room = roomOf(w);
+      const body = await json(ctx);
+      const source = body?.source || 'GLONASS_TELEMATICS';
+      if (source === 'GLONASS_TELEMATICS') {
+        const avgSpeed = Number(body?.speedKmH ?? body?.avgSpeedKmH ?? 20);
+        const nominalSpeed = Number(body?.nominalSpeedKmH ?? 20);
+        const isCongestion = avgSpeed < 6.0;
+        let block = null;
+        if (isCongestion) {
+          const blockCmd = resolveRoadBlock(room, {
+            stand: body?.stand,
+            nearStand: body?.nearStand,
+            targets: body?.targets ?? (body?.edgeId ? [body.edgeId] : undefined),
+            kind: 'ROAD',
+            for: 'VEHICLE',
+            source: 'GLONASS_TELEMATICS',
+            label: body?.label,
+            reason: cleanText(body?.reason, 200) || `Затор по телематике ГЛОНАСС (${avgSpeed.toFixed(1)} км/ч при норме ${nominalSpeed.toFixed(1)} км/ч)`,
+            durationMin: body?.durationMin ?? 30,
+            sourceDetail: { protocol: 'GLONASS_EGTS', avgSpeedKmH: avgSpeed, nominalSpeedKmH: nominalSpeed, sampleCount: body?.sampleCount ?? 10 }
+          });
+          exec(room, w, { type: 'ADD_CLOSURE', ...blockCmd });
+          const sAfter = room.host.engine.getState();
+          block = roadBlockView(sAfter.closures.at(-1), clockOf(sAfter, now()), sAfter.simClockSec);
+        }
+        return {
+          source: 'GLONASS_TELEMATICS',
+          protocol: 'GLONASS EGTS Telematics',
+          calibratedSpeedKmH: avgSpeed,
+          nominalSpeedKmH: nominalSpeed,
+          congestionDetected: isCongestion,
+          roadBlockCreated: block,
+          radarEvent: null,
+          bypassStatus: bypassStatusView(room)
+        };
+      } else if (source === 'A_SMGCS') {
+        const blockCmd = resolveRoadBlock(room, {
+          stand: body?.stand,
+          nearStand: body?.nearStand,
+          targets: body?.targets,
+          kind: body?.kind || 'ROAD',
+          for: body?.for || 'ALL',
+          source: 'A_SMGCS',
+          label: body?.label,
+          reason: cleanText(body?.reason, 200) || (body?.callsign ? `Буксировка борта ${body.callsign} (A-SMGCS ASTERIX Cat 011/012)` : 'Буксировка/руление борта (A-SMGCS Cat 011/012)'),
+          durationMin: body?.durationMin ?? 25,
+          sourceDetail: { protocol: 'ASTERIX Cat 011/012', radarTrackId: body?.radarTrackId, callsign: body?.callsign, taxiway: body?.taxiway }
+        });
+        exec(room, w, { type: 'ADD_CLOSURE', ...blockCmd });
+        const sAfter = room.host.engine.getState();
+        const block = roadBlockView(sAfter.closures.at(-1), clockOf(sAfter, now()), sAfter.simClockSec);
+        return {
+          source: 'A_SMGCS',
+          protocol: 'ASTERIX Cat 011/012',
+          calibratedSpeedKmH: null,
+          nominalSpeedKmH: null,
+          congestionDetected: null,
+          radarEvent: body?.event ?? 'TOWING_CONFLICT',
+          roadBlockCreated: block,
+          bypassStatus: bypassStatusView(room)
+        };
+      } else {
+        throw new HttpError(400, 'bad_telematics_source', 'Поддерживаются A_SMGCS и GLONASS_TELEMATICS');
+      }
+    })),
+
+    R('GET', '/api/v1/road_block', 'read', (ctx, w) => {
+      const room = roomOf(w);
+      const s = room.host.engine.getState();
+      const clock = clockOf(s, now());
+      const q = ctx.url.searchParams;
+      const kind = q.get('kind');
+      const who = q.get('for');
+      const source = q.get('source');
+      let list = s.closures;
+      if (kind) list = list.filter(c => c.kind === kind);
+      if (who) list = list.filter(c => (c.for ?? 'ALL') === who);
+      if (source) list = list.filter(c => (c.source ?? (c.reason?.toLowerCase().includes('буксировк') || c.reason?.toLowerCase().includes('рулен') ? 'A_SMGCS' : c.reason?.toLowerCase().includes('затор') || c.reason?.toLowerCase().includes('пробк') ? 'GLONASS_TELEMATICS' : 'MANUAL')) === source);
+      const p = page(ctx, intParam, list);
+      return {
+        ...p,
+        items: p.items.map(c => roadBlockView(c, clock, s.simClockSec)),
+        bypassStatus: bypassStatusView(room)
+      };
+    }),
+
+    R('POST', '/api/v1/road_block', 'calls:write', idempotent(async (ctx, w) => {
+      const room = roomOf(w);
+      const body = await json(ctx);
+      const sBefore = room.host.engine.getState();
+      const blockCmd = resolveRoadBlock(room, body);
+      exec(room, w, { type: 'ADD_CLOSURE', ...blockCmd });
+      const sAfter = room.host.engine.getState();
+      const clock = clockOf(sAfter, now());
+      const created = sAfter.closures.find(c => c.targets.some(t => blockCmd.targets.includes(t)) && c.kind === blockCmd.kind) ?? sAfter.closures.at(-1);
+      const affectedCrews = sBefore.workers.filter(wrk => wrk.status === 'IN_TRANSIT' && wrk.pathWaypoints).length;
+      return {
+        status: 201,
+        body: {
+          closure: roadBlockView(created, clock, sAfter.simClockSec),
+          affectedCrews,
+          bypass: bypassStatusView(room),
+          message: 'Перекрытие перрона зафиксировано. Критичные маршруты инженеров защищены независимыми обходными коридорами.'
+        }
+      };
+    })),
+
+    R('DELETE', '/api/v1/road_block/{id}', 'calls:write', (ctx, w) => {
+      const room = roomOf(w);
+      const s = room.host.engine.getState();
+      const c = s.closures.find(x => x.id === ctx.params.id);
+      if (!c) throw new HttpError(404, 'unknown_closure');
+      exec(room, w, { type: 'CLEAR_CLOSURE', id: ctx.params.id });
+      const sAfter = room.host.engine.getState();
+      return {
+        id: ctx.params.id,
+        removed: true,
+        activeClosuresCount: sAfter.closures.length,
+        bypassStatus: bypassStatusView(room)
+      };
     }),
 
     R('GET', '/api/v1/faults', 'read', (ctx, w) => {

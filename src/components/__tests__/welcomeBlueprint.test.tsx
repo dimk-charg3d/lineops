@@ -18,7 +18,7 @@ describe('WelcomeBlueprintModal', () => {
     expect(html).toBe('');
   });
 
-  it('содержит полный логотип LineOps, чертёжные арты и 4 действия', () => {
+  it('содержит полный логотип LineOps, чертёжные арты и 4 действия без рамок и без тестов', () => {
     const html = renderToStaticMarkup(
       <WelcomeBlueprintModal
         isOpen={true}
@@ -33,11 +33,17 @@ describe('WelcomeBlueprintModal', () => {
     expect(html).toContain('logo_lineops.png');
     expect(html).toContain('plane_ascii.png');
     expect(html).toContain('art_ssj.png');
-    expect(html).toContain('XI BLUEPRINT');
+    expect(html).toContain('LINEOPS BLUEPRINT');
     expect(html).toContain('Открыть метрики');
     expect(html).toContain('Поток вызовов');
     expect(html).toContain('Интеграции и API');
-    expect(html).toContain('Презентация (XI Deck)');
+    expect(html).toContain('Инженерная презентация');
     expect(html).toContain('Перейти на карту перрона');
+
+    // Проверка требований: отсутствие количества тестов и меток XI-Deck
+    expect(html).not.toContain('TESTS PASS');
+    expect(html).not.toContain('1103');
+    expect(html).not.toContain('XI Deck');
+    expect(html).not.toContain('XI BLUEPRINT');
   });
 });
