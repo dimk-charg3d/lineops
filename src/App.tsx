@@ -219,6 +219,7 @@ export function App() {
   // другая схема в той же. Возврат — в тот же код (сервер поднимает смену с того места, где её оставили)
   const switchingAirport = useRef(false);
   const pendingAirfield = useRef<{ room: string; mode: AirfieldMode; elements: AirportElement[]; connections: AirportConnection[] } | null>(null);
+  const pendingBlueprintScenario = useRef<string | null>(null);
   const notifyRef = useRef<(message: string, durationMs?: number) => void>(() => undefined);
   const handleRemoteAirport = (mode: AirfieldMode, elements: AirportElement[], connections: AirportConnection[]): boolean => {
     const s = serverAuth.session;
@@ -433,6 +434,12 @@ export function App() {
       pendingAirfield.current = null;
       remote.send({ type: 'SET_AIRFIELD', mode: pending.mode, customElements: pending.elements, customConnections: pending.connections });
       return;
+    }
+    const pendingSc = pendingBlueprintScenario.current;
+    if (pendingSc) {
+      pendingBlueprintScenario.current = null;
+      remote.send({ type: 'RUN_SCENARIO', scenarioId: pendingSc });
+      setPanelTab('CALLS');
     }
     const isDesk = serverAuth.session?.role === 'DISPATCHER' || serverAuth.session?.role === 'SHIFT_LEAD';
     if (isDesk && defaultSchemeLoaded.current && defaultedRoom.current !== room) {
@@ -667,6 +674,46 @@ export function App() {
     if (scenarioNeedsConfirm(id, openCallsCount)) { setPendingScenarioId(id); return; }
     runScenario(id);
     setPanelTab('CALLS');
+  };
+
+  const handleBlueprintQuickStart = async (kind: 'flow' | 'metrics' | 'integration') => {
+    try {
+      if (serverAuth.session) {
+        await serverAuth.endShift();
+      }
+      if (kind === 'flow') {
+        pendingBlueprintScenario.current = 'hellish';
+        setTimeout(() => {
+          if (pendingBlueprintScenario.current) {
+            pendingBlueprintScenario.current = null;
+            requestScenario('hellish');
+          }
+        }, 4000);
+      }
+      const res = await serverAuth.enter('login', 'lineops', 'lineops', { role: 'SHIFT_LEAD', create: true });
+      if (res.ok) {
+        showNotification('Вход: lineops · Новая смена создана с нуля', 4000);
+      } else {
+        runScenario('reset');
+        if (kind === 'flow') {
+          requestScenario('hellish');
+        }
+      }
+    } catch (e) {
+      console.error('Blueprint auto-login failed:', e);
+      runScenario('reset');
+      if (kind === 'flow') {
+        requestScenario('hellish');
+      }
+    }
+
+    if (kind === 'metrics') {
+      setIsAnalyticsOpen(true);
+    } else if (kind === 'integration') {
+      setIsIntegrationOpen(true);
+    } else if (kind === 'flow') {
+      setPanelTab('CALLS');
+    }
   };
 
   const handleSetAirfieldMode = (mode: AirfieldMode) => {
@@ -1391,9 +1438,9 @@ export function App() {
         <WelcomeBlueprintModal
           isOpen={isBlueprintOpen}
           onClose={() => setIsBlueprintOpen(false)}
-          onRunFlow={() => requestScenario('hellish')}
-          onOpenMetrics={() => setIsAnalyticsOpen(true)}
-          onOpenIntegration={() => setIsIntegrationOpen(true)}
+          onRunFlow={() => handleBlueprintQuickStart('flow')}
+          onOpenMetrics={() => handleBlueprintQuickStart('metrics')}
+          onOpenIntegration={() => handleBlueprintQuickStart('integration')}
           onOpenPitch={() => window.dispatchEvent(new Event('lineops:pitch'))}
         />
 

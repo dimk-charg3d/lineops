@@ -22,9 +22,9 @@ import { X, BarChart3, Zap, Network, Presentation, ArrowRight } from 'lucide-rea
 export interface WelcomeBlueprintModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onRunFlow: () => void;
-  onOpenMetrics: () => void;
-  onOpenIntegration: () => void;
+  onRunFlow: () => void | Promise<void>;
+  onOpenMetrics: () => void | Promise<void>;
+  onOpenIntegration: () => void | Promise<void>;
   onOpenPitch: () => void;
 }
 
@@ -49,8 +49,8 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleAction = (action: () => void) => {
-    action();
+  const handleAction = (action: () => void | Promise<void>) => {
+    void action();
     onClose();
   };
 
