@@ -48,6 +48,8 @@ import {
   carAtMtkAfter,
   vertexCoord,
   svoRoadSectionAt,
+  isMtkRunning,
+  mtkTunnelKeys,
   getWeatherSpeeds,
   restoreWeatherSpeeds,
   configureCustomAirport
@@ -1347,7 +1349,7 @@ export class ShiftEngine {
     configureCustomAirport(this.customElements, this.customConnections);
   }
 
-  private addClosure(cmd: { kind: Closure['kind']; targets: string[]; label: string; reason: string; durationMin?: number; for?: Closure['for'] }) {
+  private addClosure(cmd: { kind: Closure['kind']; targets: string[]; label: string; reason: string; durationMin?: number; for?: Closure['for']; source?: Closure['source']; sourceDetail?: Record<string, any> }) {
     const who = cmd.kind === 'ROAD' ? cmd.for ?? 'ALL' : 'ALL';
     // Уже закрыто для тех же (или для всех) — повторно не закрывается
     const held = new Set(this.closures.filter(c => c.kind === cmd.kind && ((c.for ?? 'ALL') === 'ALL' || (c.for ?? 'ALL') === who)).flatMap(c => c.targets));
@@ -1361,11 +1363,29 @@ export class ShiftEngine {
       label: cmd.label,
       reason: cmd.reason,
       fromSimSec: this.simClockSec,
-      ...(cmd.durationMin ? { untilSimSec: this.simClockSec + cmd.durationMin * 60 } : {})
+      ...(cmd.durationMin ? { untilSimSec: this.simClockSec + cmd.durationMin * 60 } : {}),
+      ...(cmd.source ? { source: cmd.source } : {}),
+      ...(cmd.sourceDetail ? { sourceDetail: cmd.sourceDetail } : {})
     };
     this.closures = [...this.closures, closure];
     const whom = closure.for === 'VEHICLE' ? ' для транспорта' : closure.for === 'WALK' ? ' для пеших' : '';
     this.toast(`Закрыто${whom}: ${closure.label} (${closure.reason})${this.applyClosureChange()}`, 7000);
+  }
+
+  /** Найти участок дороги около стоянки для оперативного перекрытия */
+  findRoadSectionNearStand(standIdOrLabel: string): { edges: string[]; isTunnel: boolean; nearStandLabel?: string } | null {
+    const text = String(standIdOrLabel ?? '').trim();
+    const stand = this.activeStands.find(s => s.id === text || s.label === text || s.label.replace(/^Стоянка\s*/i, '') === text);
+    if (!stand) return null;
+    return svoRoadSectionAt(stand, 120);
+  }
+
+  mtkTunnelKeys(): string[] {
+    return mtkTunnelKeys();
+  }
+
+  isMtkRunning(): boolean {
+    return isMtkRunning();
   }
 
   /** Сценарий показа: участок впереди бригады закрывается, пока она едет */

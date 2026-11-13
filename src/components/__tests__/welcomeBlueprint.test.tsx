@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { WelcomeBlueprintModal } from '../WelcomeBlueprintModal';
@@ -18,7 +18,7 @@ describe('WelcomeBlueprintModal', () => {
     expect(html).toBe('');
   });
 
-  it('содержит чертёжный логотип LineOps, дизайнерский арт и 4 кнопки действий', () => {
+  it('содержит полный логотип LineOps, чертёжные арты и 4 действия', () => {
     const html = renderToStaticMarkup(
       <WelcomeBlueprintModal
         isOpen={true}
@@ -30,9 +30,10 @@ describe('WelcomeBlueprintModal', () => {
       />
     );
 
-    expect(html).toContain('LineOps');
-    expect(html).toContain('XI BLUEPRINT');
+    expect(html).toContain('logo_lineops.png');
+    expect(html).toContain('plane_ascii.png');
     expect(html).toContain('art_ssj.png');
+    expect(html).toContain('XI BLUEPRINT');
     expect(html).toContain('Открыть метрики');
     expect(html).toContain('Поток вызовов');
     expect(html).toContain('Интеграции и API');
