@@ -7,7 +7,10 @@ import { UpdateBanner } from './components/UpdateBanner'
 import { SplashGate } from './components/Splash'
 import { isNativeApp } from './services/nativeShell'
 import { net } from './services/net'
+import { initDevtoolsBanner } from './services/devtoolsBanner'
 import './index.css'
+
+initDevtoolsBanner();
 
 const PitchHost = React.lazy(() => import('./pitch/PitchHost').then(m => ({ default: m.PitchHost })));
 

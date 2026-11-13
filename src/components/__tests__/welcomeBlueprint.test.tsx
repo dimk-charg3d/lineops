@@ -41,7 +41,8 @@ describe('WelcomeBlueprintModal', () => {
     expect(html).toContain('Интеграции и API');
     expect(html).toContain('Презентация');
     expect(html).toContain('Перейти на карту перрона');
-    expect(html).toContain('Лицейское Братство, made by::charg3d');
+    expect(html).toContain('Лицейское Братство');
+    expect(html).toContain('made by::charg3d');
     expect(html).toContain('АЛГОС КУН-МАНКРЕСА');
     expect(html).toContain('СВОЙ ПРОТОКОЛ СВЯЗИ');
     expect(html).toContain('МЕТРИКИ');

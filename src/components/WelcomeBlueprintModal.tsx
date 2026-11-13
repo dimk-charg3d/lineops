@@ -16,7 +16,7 @@
  * ============================================================================
  */
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X, BarChart3, Zap, Network, Presentation, ArrowRight } from 'lucide-react';
 
 export interface WelcomeBlueprintModalProps {
@@ -36,6 +36,26 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
   onOpenIntegration,
   onOpenPitch
 }) => {
+  const [mousePos, setMousePos] = useState<{ x: number; y: number } | null>(null);
+  const [tilt, setTilt] = useState<number>(0);
+  const [activeTag, setActiveTag] = useState<string | null>(null);
+
+  const TAG_PUNCHLINES: Record<string, string> = {
+    'АЛГОС КУН-МАНКРЕСА': 'O(V³): жадный алгоритм нервно курит в сторонке',
+    'СВОЙ ПРОТОКОЛ СВЯЗИ': 'Бинарный сокет: быстрее, чем техник добежит до стоянки 12',
+    'МЕТРИКИ': '100% SLA: контрольные замеры подтверждают превосходство ядра',
+    'CI/CD': 'Прод не падает, а если падает — поднимается быстрее, чем шасси',
+    'ПРИЛОЖУХА': 'PWA работает даже в подвале терминала F без сети'
+  };
+
+  const handleMouseMove = (e: React.MouseEvent) => {
+    const x = e.clientX;
+    const y = e.clientY;
+    setMousePos({ x, y });
+    const normX = (x / window.innerWidth) - 0.5;
+    setTilt(normX * 4);
+  };
+
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -61,18 +81,45 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
         background: 'radial-gradient(ellipse at center, rgba(10, 14, 26, 0.96) 0%, rgba(3, 4, 8, 0.98) 100%)',
         backdropFilter: 'blur(14px)'
       }}
+      onMouseMove={handleMouseMove}
       onClick={e => { if (e.target === e.currentTarget) onClose(); }}
     >
       {/* 
         ФОНОВЫЙ ASCII-САМОЛЁТ НА ВЕСЬ ЭКРАН (ВНЕ ПРЕДЕЛОВ РАБОЧЕЙ ОБЛАСТИ)
-        Едва заметный (кое-как видимый контур), масштаб на всё окно браузера
+        Реагирует на мышь: наклон крыльев rotate(±2deg), подсветка нежно-голубым в радиусе курсора с дыханием
       */}
-      <div className="fixed inset-0 pointer-events-none flex items-center justify-center overflow-hidden z-0 select-none">
+      <div
+        className="fixed inset-0 pointer-events-none flex items-center justify-center overflow-hidden z-0 select-none transition-transform duration-300 ease-out"
+        style={{
+          transform: `rotate(${tilt}deg) scale(1.02)`,
+          transformOrigin: 'center center'
+        }}
+      >
         <img
           src="./pitch/assets/plane_ascii.png"
           alt=""
           className="w-[110vw] min-w-[1200px] max-w-[1800px] h-auto object-contain opacity-[0.07] mix-blend-screen filter contrast-125"
         />
+
+        {mousePos && (
+          <div
+            className="absolute inset-0 flex items-center justify-center animate-pulse"
+            style={{
+              maskImage: `radial-gradient(circle 260px at ${mousePos.x}px ${mousePos.y}px, black 0%, rgba(0,0,0,0.5) 50%, transparent 100%)`,
+              WebkitMaskImage: `radial-gradient(circle 260px at ${mousePos.x}px ${mousePos.y}px, black 0%, rgba(0,0,0,0.5) 50%, transparent 100%)`
+            }}
+          >
+            <img
+              src="./pitch/assets/plane_ascii.png"
+              alt=""
+              className="w-[110vw] min-w-[1200px] max-w-[1800px] h-auto object-contain mix-blend-screen"
+              style={{
+                filter: 'drop-shadow(0 0 16px rgba(139, 156, 255, 0.95)) brightness(1.7) contrast(1.5)',
+                opacity: 0.65
+              }}
+            />
+          </div>
+        )}
       </div>
 
       {/* 
@@ -149,6 +196,8 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
           </div>
 
           <div className="flex items-center gap-3 text-xs sm:text-sm font-mono shrink-0">
+            <span className="text-slate-200 font-semibold tracking-wider">Лицейское Братство</span>
+            <span className="text-slate-600">/</span>
             <div className="flex items-center gap-2 text-emerald-400 font-medium">
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shadow-[0_0_8px_rgba(52,211,153,0.8)]" />
               <span>прод жив</span>
@@ -187,22 +236,66 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
             </div>
 
             {/* Технические теги по центру */}
-            <div className="flex flex-wrap items-center justify-center gap-2.5 text-xs sm:text-sm font-mono pt-1">
-              <span className="px-3 py-1.5 bg-[#8B9CFF] text-[#0A0A10] font-bold tracking-wider">
-                АЛГОС КУН-МАНКРЕСА
-              </span>
-              <span className="px-3 py-1.5 border border-[#8B9CFF] text-[#8B9CFF] font-bold">
-                СВОЙ ПРОТОКОЛ СВЯЗИ
-              </span>
-              <span className="px-3 py-1.5 bg-[#101420] border border-slate-700 text-slate-200 font-medium">
-                МЕТРИКИ
-              </span>
-              <span className="px-3 py-1.5 bg-[#ECECF2] text-[#0A0A10] font-bold">
-                CI/CD
-              </span>
-              <span className="px-3 py-1.5 border border-emerald-500/50 text-emerald-400 font-mono font-medium">
-                ПРИЛОЖУХА
-              </span>
+            <div className="flex flex-col items-center gap-3 pt-1">
+              <div className="flex flex-wrap items-center justify-center gap-2.5 text-xs sm:text-sm font-mono">
+                <button
+                  type="button"
+                  onClick={() => setActiveTag(activeTag === 'АЛГОС КУН-МАНКРЕСА' ? null : 'АЛГОС КУН-МАНКРЕСА')}
+                  className={`px-3 py-1.5 font-bold tracking-wider cursor-pointer hover:scale-105 active:scale-95 transition-all ${
+                    activeTag === 'АЛГОС КУН-МАНКРЕСА' ? 'bg-white text-[#0A0A10] shadow-[0_0_15px_#8B9CFF]' : 'bg-[#8B9CFF] text-[#0A0A10]'
+                  }`}
+                  title="Нажми, чтобы увидеть панчлайн"
+                >
+                  АЛГОС КУН-МАНКРЕСА
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTag(activeTag === 'СВОЙ ПРОТОКОЛ СВЯЗИ' ? null : 'СВОЙ ПРОТОКОЛ СВЯЗИ')}
+                  className={`px-3 py-1.5 border font-bold cursor-pointer hover:scale-105 active:scale-95 transition-all ${
+                    activeTag === 'СВОЙ ПРОТОКОЛ СВЯЗИ' ? 'bg-[#8B9CFF]/20 border-white text-white shadow-[0_0_15px_#8B9CFF]' : 'border-[#8B9CFF] text-[#8B9CFF]'
+                  }`}
+                  title="Нажми, чтобы увидеть панчлайн"
+                >
+                  СВОЙ ПРОТОКОЛ СВЯЗИ
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTag(activeTag === 'МЕТРИКИ' ? null : 'МЕТРИКИ')}
+                  className={`px-3 py-1.5 border font-medium cursor-pointer hover:scale-105 active:scale-95 transition-all ${
+                    activeTag === 'МЕТРИКИ' ? 'bg-slate-700 border-white text-white' : 'bg-[#101420] border-slate-700 text-slate-200'
+                  }`}
+                  title="Нажми, чтобы увидеть панчлайн"
+                >
+                  МЕТРИКИ
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTag(activeTag === 'CI/CD' ? null : 'CI/CD')}
+                  className={`px-3 py-1.5 font-bold cursor-pointer hover:scale-105 active:scale-95 transition-all ${
+                    activeTag === 'CI/CD' ? 'bg-white text-emerald-950 shadow-[0_0_15px_#34D399]' : 'bg-[#ECECF2] text-[#0A0A10]'
+                  }`}
+                  title="Нажми, чтобы увидеть панчлайн"
+                >
+                  CI/CD
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTag(activeTag === 'ПРИЛОЖУХА' ? null : 'ПРИЛОЖУХА')}
+                  className={`px-3 py-1.5 border font-mono font-medium cursor-pointer hover:scale-105 active:scale-95 transition-all ${
+                    activeTag === 'ПРИЛОЖУХА' ? 'bg-emerald-500/20 border-emerald-300 text-emerald-300 shadow-[0_0_15px_#34D399]' : 'border-emerald-500/50 text-emerald-400'
+                  }`}
+                  title="Нажми, чтобы увидеть панчлайн"
+                >
+                  ПРИЛОЖУХА
+                </button>
+              </div>
+
+              {activeTag && TAG_PUNCHLINES[activeTag] && (
+                <div className="px-4 py-2 bg-[#0A0E1A]/95 border border-[#8B9CFF]/80 text-[#8B9CFF] font-mono text-xs sm:text-sm font-semibold tracking-wide rounded shadow-[0_0_20px_rgba(139,156,255,0.4)] flex items-center gap-2.5 animate-pulse">
+                  <span className="w-2 h-2 rounded-full bg-[#8B9CFF] shrink-0" />
+                  <span>«{TAG_PUNCHLINES[activeTag]}»</span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -353,8 +446,18 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
         </div>
 
         {/* НИЖНЯЯ ЧЕРТЁЖНАЯ ЛИНЕЙКА (Технический футер) */}
-        <div className="relative z-10 px-4 py-2 border-t border-[#8B9CFF]/20 flex items-center justify-center text-xs sm:text-sm text-slate-400 font-mono tracking-widest bg-[#06080F]/85 backdrop-blur-md">
-          <span>Лицейское Братство, made by::charg3d</span>
+        <div className="relative z-10 px-4 py-2.5 border-t border-[#8B9CFF]/20 flex items-center justify-center font-mono tracking-widest bg-[#06080F]/90 backdrop-blur-md overflow-hidden">
+          <div className="relative flex items-center gap-2.5 text-xs sm:text-sm font-bold uppercase tracking-[0.25em]">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#8B9CFF] animate-ping opacity-75" />
+            <span
+              className="text-[#8B9CFF] drop-shadow-[0_0_12px_rgba(139,156,255,0.85)] animate-pulse select-none hover:drop-shadow-[0_0_22px_rgba(139,156,255,1)] transition-all cursor-default"
+              style={{
+                textShadow: '0 0 10px rgba(139,156,255,0.95), 0 0 24px rgba(139,156,255,0.6)'
+              }}
+            >
+              made by::charg3d
+            </span>
+          </div>
         </div>
       </div>
     </div>

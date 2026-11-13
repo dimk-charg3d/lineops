@@ -96,6 +96,8 @@ export type VoiceAction = (
   | { type: 'OPEN_CUSTOM'; rawText: string }
   /** «открой аэропорт Пулково», «перейди в Казань»: аэропорт из каталога России (query — как сказано) */
   | { type: 'OPEN_AIRPORT'; query: string; rawText: string }
+  /** Пасхалки и кодовые фразы диспетчера */
+  | { type: 'EASTER_EGG'; message: string; rawText: string }
   | {
       type: 'UNKNOWN';
       rawText: string;
@@ -654,6 +656,18 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
     return { type: 'UNKNOWN', rawText: raw, reason: 'Команда отменена голосом: ничего не сделано' };
   }
   const norm = applyCorrections(said, knownStandIds);
+
+  // Пасхалки диспетчера: «шеф всё пропало», «six seven», «взлетаем»
+  const cleanSaid = said.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, '').replace(/\s+/g, ' ').trim();
+  if (
+    /^(?:шеф\s+вс[её]\s+пропало|six\s*seven|сикс\s*севен|67|взлетаем|диспетчер\s+взлетаем)$/i.test(cleanSaid)
+  ) {
+    return {
+      type: 'EASTER_EGG',
+      message: 'Борт 067, посадку разрешаю, полоса 06L, ветер 240, 5 м/с, сцепление 0.6',
+      rawText: raw
+    };
+  }
 
   // Навигация: окна и аэропорты. Без номера стоянки — иначе «открой вызов на 104» ушёл бы сюда
   const nav = parseNavigation(said);

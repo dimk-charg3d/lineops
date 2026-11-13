@@ -343,6 +343,14 @@ export function App() {
     window.addEventListener('lineops:crew-builder', open);
     return () => window.removeEventListener('lineops:crew-builder', open);
   }, []);
+  useEffect(() => {
+    const handleSpeed = (e: Event) => {
+      const sp = (e as CustomEvent<number>).detail;
+      if (typeof sp === 'number') setSimSpeed(sp);
+    };
+    window.addEventListener('lineops:speed', handleSpeed);
+    return () => window.removeEventListener('lineops:speed', handleSpeed);
+  }, [setSimSpeed]);
   const builderTask = builderTaskId ? awaitingTasks.find(t => t.id === builderTaskId) ?? null : null;
   // Варианты пересчитываются раз в 2 секунды смены: люди едут, освобождаются, время прибытия меняется
   const builderOptions = useMemo(
@@ -807,6 +815,19 @@ export function App() {
       case 'OPEN_AIRPORT':
         void openAirportByName(action.query);
         break;
+      case 'EASTER_EGG': {
+        showNotification(`🎙 ${action.message}`, 6000);
+        try {
+          if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+            window.speechSynthesis.cancel();
+            const u = new SpeechSynthesisUtterance('Борт ноль шестьдесят семь, посадку разрешаю, полоса ноль шесть левая, ветер двести сорок, пять метров в секунду, сцепление ноль шесть.');
+            u.lang = 'ru-RU';
+            u.rate = 1.05;
+            window.speechSynthesis.speak(u);
+          }
+        } catch { /* TTS */ }
+        break;
+      }
       case 'CREATE_TASK': {
         const stand = findStand(action.standId, activeStands);
         if (!stand) {
