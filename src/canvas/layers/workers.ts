@@ -93,6 +93,19 @@ export function drawWorker(f: Frame, worker: Worker, pos: { x: number; y: number
     const crewCount = worker.currentTaskId
       ? workers.filter(w => w.currentTaskId === worker.currentTaskId && w.vehicle === 'APRON_VEHICLE' && (w.status === 'IN_TRANSIT' || w.status === 'BOARDING_VEHICLE')).length
       : 1;
+    if (typeof window !== 'undefined' && (window as any).__lineops_turbo && (worker.status === 'IN_TRANSIT' || worker.status === 'RETURNING_TO_BASE')) {
+      const flame = 14 + Math.sin(now / 35) * 5;
+      ctx.fillStyle = '#00F0FF';
+      ctx.shadowColor = '#00F0FF';
+      ctx.shadowBlur = 14;
+      ctx.beginPath();
+      ctx.moveTo(-14, -3.5);
+      ctx.lineTo(-14 - flame, 0);
+      ctx.lineTo(-14, 3.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    }
     ctx.shadowColor = color;
     ctx.shadowBlur = isBusy ? 10 : 0;
     ctx.fillStyle = T.facilityBg;
@@ -125,7 +138,20 @@ export function drawWorker(f: Frame, worker: Worker, pos: { x: number; y: number
     // Пеший сотрудник: кольцо цвета состояния, внутри категория
     const R = isBusy ? 10 : 7.5;
     if (isBusy) {
-      ctx.shadowColor = color;
+      if (typeof window !== 'undefined' && (window as any).__lineops_turbo && (worker.status === 'IN_TRANSIT' || worker.status === 'RETURNING_TO_BASE')) {
+      const flame = 14 + Math.sin(now / 35) * 5;
+      ctx.fillStyle = '#00F0FF';
+      ctx.shadowColor = '#00F0FF';
+      ctx.shadowBlur = 14;
+      ctx.beginPath();
+      ctx.moveTo(-14, -3.5);
+      ctx.lineTo(-14 - flame, 0);
+      ctx.lineTo(-14, 3.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+    ctx.shadowColor = color;
       ctx.shadowBlur = 8;
     }
     ctx.fillStyle = color;
