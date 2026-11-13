@@ -5,19 +5,18 @@
  * Аутентичный визуальный язык инженерного чертежа / CAD:
  * - Тёмный чертёжный фон night (#05070D) без замкнутой прямоугольной коробки
  * - Открытая сетка координат, прецизионные визирные кресты (+) и угловые засечки
- * - Техническая линейка делений, лучи FAN и векторы курсов ВПП 06L/24R
- * - Фоновый ASCII-арт самолёта (plane_ascii.png) и чертёж Superjet (art_ssj.png)
- * - Полный официальный логотип LineOps (logo_lineops.png)
+ * - Полноэкранный фоновый ASCII-арт самолёта (plane_ascii.png) на весь холст
+ * - Крупный центрированный логотип LineOps (logo_lineops.png)
  * - 4 конкретных инженерных модуля:
- *     01. Открыть метрики (Бенчмарки Венгерского алгоритма и экономика)
- *     02. Поток вызовов (Реактивная симуляция смены на перроне)
+ *     01. Поток вызовов (Реактивная симуляция смены на перроне)
+ *     02. Открыть метрики (Бенчмарки Венгерского алгоритма и экономика)
  *     03. Интеграции и API (OpenAPI, вебхуки, Telegram-бот, LineProxy)
  *     04. Инженерная презентация (Интерактивный доклад: модель и защита)
  * ============================================================================
  */
 
 import React, { useState, useEffect } from 'react';
-import { X, BarChart3, Zap, Network, Presentation, ArrowRight, Compass, ShieldCheck } from 'lucide-react';
+import { X, BarChart3, Zap, Network, Presentation, ArrowRight } from 'lucide-react';
 
 export interface WelcomeBlueprintModalProps {
   isOpen: boolean;
@@ -79,7 +78,7 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
     >
       {/* 
         ОТКРЫТЫЙ ЧЕРТЁЖНЫЙ ХОЛСТ LINEOPS
-        Без замкнутой прямоугольной рамки: дышащий координатный планшет с визирными засечками
+        Без замкнутой прямоугольной рамки: открытый CAD планшет с визирами и масштабным ASCII-самолётом
       */}
       <div
         className="relative w-full max-w-[1360px] my-auto flex flex-col text-[#ECECF2] select-none"
@@ -99,8 +98,8 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
             `,
             backgroundSize: '200px 200px, 200px 200px, 40px 40px, 40px 40px',
             backgroundPosition: '-1px -1px',
-            maskImage: 'radial-gradient(circle at center, black 80%, transparent 100%)',
-            WebkitMaskImage: 'radial-gradient(circle at center, black 80%, transparent 100%)'
+            maskImage: 'radial-gradient(circle at center, black 85%, transparent 100%)',
+            WebkitMaskImage: 'radial-gradient(circle at center, black 85%, transparent 100%)'
           }}
         />
 
@@ -120,7 +119,7 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
 
         {/* Чертёжный веер угловых лучей (FAN 15°, 30°, 45°, 60°, 75°) */}
         <svg
-          className="absolute left-[-30px] bottom-[-30px] pointer-events-none opacity-20 w-[420px] h-[420px]"
+          className="absolute left-[-30px] bottom-[-30px] pointer-events-none opacity-20 w-[420px] h-[420px] z-0"
           viewBox="0 0 420 420"
         >
           <line x1="0" y1="420" x2="420" y2="310" stroke="#8B9CFF" strokeWidth="1" strokeDasharray="4 4" />
@@ -135,16 +134,23 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
           <text x="55" y="25" fill="#8B9CFF" fontSize="9" fontFamily="Martian Mono">75°</text>
         </svg>
 
-        {/* Фоновые чертёжные арты (авиационная графика перрона и воздушных судов) */}
-        <img
-          src="./pitch/assets/plane_ascii.png"
-          alt=""
-          className="absolute right-0 top-6 w-[480px] h-auto opacity-15 pointer-events-none mix-blend-screen hidden lg:block select-none"
-        />
+        {/* 
+          БОЛЬШОЙ ПОЛНОЭКРАННЫЙ ASCII САМОЛЁТ НА ЗАДНЕМ ФОНЕ
+          Масштабный, чёткий и выразительный фоновый арт
+        */}
+        <div className="absolute inset-0 pointer-events-none flex items-center justify-center overflow-hidden z-0">
+          <img
+            src="./pitch/assets/plane_ascii.png"
+            alt=""
+            className="w-[95%] max-w-[1200px] h-auto object-contain opacity-25 mix-blend-screen select-none filter contrast-125"
+          />
+        </div>
+
+        {/* Дополнительный чертёж Superjet в правом углу */}
         <img
           src="./pitch/assets/art_ssj.png"
           alt=""
-          className="absolute right-24 bottom-4 w-[380px] h-auto opacity-15 pointer-events-none filter invert hidden xl:block select-none"
+          className="absolute right-10 bottom-4 w-[340px] h-auto opacity-10 pointer-events-none filter invert hidden xl:block select-none z-0"
         />
 
         {/* ВЕРХНЯЯ ЧЕРТЁЖНАЯ ЛИНЕЙКА (Технический Datum и координаты) */}
@@ -180,27 +186,25 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
         {/* ГЛАВНОЕ СОДЕРЖИМОЕ ПЛАНШЕТА */}
         <div className="relative z-10 p-5 sm:p-7 md:p-9 flex flex-col gap-6 md:gap-8">
 
-          {/* ШАПКА: Логотип LineOps + Инженерные плашки */}
-          <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6 pb-6 border-b border-dashed border-[#8B9CFF]/25">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-5">
-              <img
-                src="./pitch/assets/logo_lineops.png"
-                alt="LineOps"
-                className="h-12 sm:h-16 w-auto object-contain filter drop-shadow-[0_0_28px_rgba(139,156,255,0.4)]"
-              />
-              <div className="hidden sm:block w-px h-12 bg-[#8B9CFF]/30" />
-              <div className="flex flex-col gap-1">
-                <span className="text-[11px] uppercase tracking-[0.2em] text-[#8B9CFF] font-semibold">
-                  Интеллектуальная диспетчеризация оперативного ТО
-                </span>
-                <span className="text-xs text-slate-400 max-w-xl font-mono leading-relaxed">
-                  Оптимальное назначение сертифицированных инженеров B1/B2/A на перроне с учётом дорожной сети, нормативов ФАП-147 и телематики.
-                </span>
-              </div>
+          {/* ШАПКА: БОЛЬШОЕ ПОЛНОЕ ЛОГО LINEOPS В ЦЕНТРЕ + ТЕХНИЧЕСКИЕ ПЛАШКИ */}
+          <div className="flex flex-col items-center text-center gap-4 pb-6 border-b border-dashed border-[#8B9CFF]/25">
+            <img
+              src="./pitch/assets/logo_lineops.png"
+              alt="LineOps"
+              className="h-20 sm:h-24 md:h-28 w-auto object-contain filter drop-shadow-[0_0_35px_rgba(139,156,255,0.45)]"
+            />
+
+            <div className="flex flex-col items-center gap-1.5 max-w-2xl">
+              <span className="text-[12px] sm:text-[13px] uppercase tracking-[0.25em] text-[#8B9CFF] font-semibold">
+                Интеллектуальная диспетчеризация оперативного ТО
+              </span>
+              <span className="text-xs text-slate-400 font-mono leading-relaxed">
+                Оптимальное назначение сертифицированных инженеров B1/B2/A на перроне с учётом дорожной сети, нормативов ФАП-147 и телематики.
+              </span>
             </div>
 
-            {/* Технические теги */}
-            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+            {/* Технические теги по центру */}
+            <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] font-mono pt-1">
               <span className="px-2.5 py-1 bg-[#8B9CFF] text-[#0A0A10] font-bold tracking-wider">
                 ОТО НА ПЕРРОНЕ
               </span>
@@ -213,45 +217,16 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
               <span className="px-2.5 py-1 bg-[#ECECF2] text-[#0A0A10] font-bold hidden sm:inline">
                 ФАП-147 B1/B2/A
               </span>
+              <span className="px-2.5 py-1 border border-emerald-500/50 text-emerald-400 font-mono hidden md:inline">
+                A-SMGCS + ГЛОНАСС
+              </span>
             </div>
           </div>
 
-          {/* 4 ИНЖЕНЕРНЫХ ДЕЙСТВИЯ (4 МОДУЛЯ В СТИЛЕ ПРИБОРНОГО ПЛАНШЕТА) */}
+          {/* 4 ИНЖЕНЕРНЫХ ДЕЙСТВИЯ (01 И 02 ПОМЕНЯНЫ МЕСТАМИ) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
 
-            {/* 01: Открыть метрики */}
-            <button
-              onClick={() => handleAction(onOpenMetrics)}
-              className="group relative p-5 bg-[#080B14]/85 hover:bg-[#0E1322] border border-[#1b233a] hover:border-[#8B9CFF] text-left transition-all duration-200 flex flex-col justify-between gap-4 cursor-pointer shadow-xl backdrop-blur-sm"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#8B9CFF] text-[#0A0A10] font-mono">
-                    01
-                  </span>
-                  <span className="font-bold text-white group-hover:text-[#8B9CFF] transition-colors text-sm">
-                    Открыть метрики
-                  </span>
-                </div>
-                <BarChart3 className="w-4 h-4 text-slate-500 group-hover:text-[#8B9CFF] shrink-0 transition-colors" />
-              </div>
-
-              <div className="text-xs text-slate-400 font-mono leading-relaxed">
-                Сравнение стратегий: Венгерский алгоритм O(V³) против жадного подбора, контрольные замеры SLA и расчёт окупаемости.
-              </div>
-
-              <div className="pt-2 border-t border-slate-800/80 flex flex-col gap-1 text-[10px] text-[#8B9CFF] font-mono">
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-400">БЕНЧМАРКИ</span>
-                  <span className="text-emerald-400 font-bold">100% SLA</span>
-                </div>
-                <div className="text-slate-500 truncate">
-                  ВЕНГЕРСКИЙ VS ЖАДНЫЙ
-                </div>
-              </div>
-            </button>
-
-            {/* 02: Поток вызовов */}
+            {/* 01: Поток вызовов */}
             <button
               onClick={() => handleAction(onRunFlow)}
               className="group relative p-5 bg-[#080B14]/85 hover:bg-[#0E1322] border border-[#1b233a] hover:border-[#8B9CFF] text-left transition-all duration-200 flex flex-col justify-between gap-4 cursor-pointer shadow-xl backdrop-blur-sm"
@@ -259,7 +234,7 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#8B9CFF] text-[#0A0A10] font-mono">
-                    02
+                    01
                   </span>
                   <span className="font-bold text-white group-hover:text-[#8B9CFF] transition-colors text-sm">
                     Поток вызовов
@@ -279,6 +254,38 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
                 </div>
                 <div className="text-slate-500 truncate">
                   ДОРОЖНЫЙ ГРАФ ШЕРЕМЕТЬЕВО
+                </div>
+              </div>
+            </button>
+
+            {/* 02: Открыть метрики */}
+            <button
+              onClick={() => handleAction(onOpenMetrics)}
+              className="group relative p-5 bg-[#080B14]/85 hover:bg-[#0E1322] border border-[#1b233a] hover:border-[#8B9CFF] text-left transition-all duration-200 flex flex-col justify-between gap-4 cursor-pointer shadow-xl backdrop-blur-sm"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#8B9CFF] text-[#0A0A10] font-mono">
+                    02
+                  </span>
+                  <span className="font-bold text-white group-hover:text-[#8B9CFF] transition-colors text-sm">
+                    Открыть метрики
+                  </span>
+                </div>
+                <BarChart3 className="w-4 h-4 text-slate-500 group-hover:text-[#8B9CFF] shrink-0 transition-colors" />
+              </div>
+
+              <div className="text-xs text-slate-400 font-mono leading-relaxed">
+                Сравнение стратегий: Венгерский алгоритм O(V³) против жадного подбора, контрольные замеры SLA и расчёт окупаемости.
+              </div>
+
+              <div className="pt-2 border-t border-slate-800/80 flex flex-col gap-1 text-[10px] text-[#8B9CFF] font-mono">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-400">БЕНЧМАРКИ</span>
+                  <span className="text-emerald-400 font-bold">100% SLA</span>
+                </div>
+                <div className="text-slate-500 truncate">
+                  ВЕНГЕРСКИЙ VS ЖАДНЫЙ
                 </div>
               </div>
             </button>
