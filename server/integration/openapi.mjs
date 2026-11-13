@@ -27,7 +27,7 @@ const oneOf = (...values) => ({ type: 'string', enum: values });
 const list = (item, extra = {}) => obj({ items: arr(item), total: int, nextCursor: { type: 'string', nullable: true, description: 'null — это последняя страница' }, ...extra });
 const op = (tag, summary, extra = {}, responses = {}) => ({ tags: [tag], summary, security: key, ...extra, responses: { ...responses, ...common } });
 
-const START = 'API: начало работы', CALLS = 'API: вызовы', CREW = 'API: бригада', REQS = 'API: заявки', PEOPLE = 'API: сотрудники', STANDS = 'API: стоянки', CATALOG = 'API: каталог', PARTS = 'API: ЗИП', SHIFT = 'API: смена и регламент', AUDIT = 'API: журнал и архив', VEHICLES = 'API: машины', ANOMALIES = 'API: аномалии', EVENTS = 'API: события', ACCESS = 'API: доступ', EMERGENCY = 'API: ЧС', SESSIONS = 'API: сессии';
+const START = 'API: начало работы', CALLS = 'API: вызовы', CREW = 'API: бригада', REQS = 'API: заявки', PEOPLE = 'API: сотрудники', STANDS = 'API: стоянки', CATALOG = 'API: каталог', PARTS = 'API: ЗИП', SHIFT = 'API: смена и регламент', AUDIT = 'API: журнал и архив', VEHICLES = 'API: машины', ANOMALIES = 'API: аномалии', EVENTS = 'API: события', ACCESS = 'API: доступ', EMERGENCY = 'API: ЧС', SESSIONS = 'API: сессии', ROAD_BLOCKS = 'API: перекрытия и телематика перрона';
 
 export const integrationTags = [
   { name: START, description: 'Кто я, справочники' },
@@ -36,6 +36,7 @@ export const integrationTags = [
   { name: REQS, description: 'Сообщения о неисправностях до решения диспетчерской' },
   { name: PEOPLE, description: 'Штат, допуски, GPS' },
   { name: STANDS, description: 'Стоянки и борт вне стоянки' },
+  { name: ROAD_BLOCKS, description: 'Ограничения перрона, радар A-SMGCS (ASTERIX Cat 011/012), телематика ГЛОНАСС и независимые обходные коридоры (галереи, поезд МТК под ВПП)' },
   { name: CATALOG, description: 'Каталог неисправностей смены и загрузка своего' },
   { name: PARTS, description: 'Номенклатура и каталожные номера, остатки, движения склада, доставки, шаттлы' },
   { name: VEHICLES, description: 'Машины и спецтехника поимённо, что свободно' },
@@ -204,7 +205,113 @@ export const integrationSchemas = {
   }),
   ApiClosedShift: obj({ code: str, createdAt: iso, closedAt: iso, closeReason: str, report: { ...ref('ApiShiftReport'), nullable: true } }),
   ApiWebhook: obj({ id: str, url: str, events: arr(str), createdAt: { type: 'integer' }, failures: int, disabled: bool, lastStatus: int, lastError: str }),
-  ApiKey: obj({ id: str, name: str, scopes: arr(str), airport: str, createdBy: str, createdAt: iso, lastUsedAt: iso, expiresAt: iso })
+  ApiKey: obj({ id: str, name: str, scopes: arr(str), airport: str, createdBy: str, createdAt: iso, lastUsedAt: iso, expiresAt: iso }),
+  ApiBypassCorridor: obj({
+    name: str,
+    mode: oneOf('UNDERGROUND_RAIL', 'TERMINAL_GALLERIES'),
+    status: oneOf('OPERATIONAL', 'SUSPENDED'),
+    isolation: str,
+    description: str
+  }),
+  ApiBypassStatus: obj({
+    independentCorridors: arr(ref('ApiBypassCorridor')),
+    mtkRunning: bool,
+    bypassEngaged: bool,
+    architecturalBypassNote: str
+  }),
+  ApiRoadBlock: obj({
+    id: str,
+    kind: oneOf('ROAD', 'STAND'),
+    targets: arr(str),
+    for: oneOf('ALL', 'VEHICLE', 'WALK'),
+    label: str,
+    reason: str,
+    source: oneOf('A_SMGCS', 'GLONASS_TELEMATICS', 'NOTAM', 'MANUAL'),
+    sourceDetail: { type: 'object', additionalProperties: true },
+    declaredAt: iso,
+    expiresAt: { ...iso, nullable: true },
+    leftMin: { type: 'number', nullable: true },
+    active: bool
+  }),
+  ApiRoadBlockInput: obj({
+    stand: { type: 'string', description: 'Номер или ID стоянки' },
+    nearStand: { type: 'string', description: 'Номер стоянки, у которой перекрывается дорога' },
+    targets: arr(str),
+    kind: oneOf('ROAD', 'STAND'),
+    for: oneOf('ALL', 'VEHICLE', 'WALK'),
+    source: oneOf('A_SMGCS', 'GLONASS_TELEMATICS', 'NOTAM', 'MANUAL'),
+    sourceDetail: { type: 'object', additionalProperties: true },
+    label: str,
+    reason: str,
+    durationMin: num
+  }),
+  ApiRoadBlocksResponse: obj({
+    items: arr(ref('ApiRoadBlock')),
+    total: int,
+    nextCursor: { type: 'string', nullable: true },
+    bypassStatus: ref('ApiBypassStatus')
+  }),
+  ApiRoadBlockCreateResponse: obj({
+    closure: ref('ApiRoadBlock'),
+    affectedCrews: int,
+    bypass: ref('ApiBypassStatus'),
+    message: str
+  }),
+  ApiRoadBlockDeleteResponse: obj({
+    id: str,
+    removed: bool,
+    activeClosuresCount: int,
+    bypassStatus: ref('ApiBypassStatus')
+  }),
+  ApiTelematicsStatus: obj({
+    asmgcs: obj({
+      system: str,
+      radarProtocol: str,
+      status: str,
+      surfaceCoverage: str,
+      activeRadarBlocks: int
+    }),
+    glonassTelematics: obj({
+      system: str,
+      protocol: str,
+      status: str,
+      calibrationMethod: str,
+      nominalSpeeds: obj({
+        pedestrianKmH: num,
+        vehicleKmH: num,
+        tunnelVehicleKmH: num
+      }),
+      speedDropsDetected: int
+    }),
+    architecturalBypass: ref('ApiBypassStatus')
+  }),
+  ApiTelematicsInput: obj({
+    source: oneOf('A_SMGCS', 'GLONASS_TELEMATICS'),
+    stand: str,
+    nearStand: str,
+    targets: arr(str),
+    edgeId: str,
+    speedKmH: num,
+    avgSpeedKmH: num,
+    nominalSpeedKmH: num,
+    sampleCount: int,
+    radarTrackId: str,
+    callsign: str,
+    taxiway: str,
+    event: str,
+    reason: str,
+    durationMin: num
+  }),
+  ApiTelematicsResponse: obj({
+    source: oneOf('A_SMGCS', 'GLONASS_TELEMATICS'),
+    protocol: { type: 'string', nullable: true },
+    calibratedSpeedKmH: { type: 'number', nullable: true },
+    nominalSpeedKmH: { type: 'number', nullable: true },
+    congestionDetected: { type: 'boolean', nullable: true },
+    radarEvent: { type: 'string', nullable: true },
+    roadBlockCreated: { allOf: [ref('ApiRoadBlock')], nullable: true },
+    bypassStatus: ref('ApiBypassStatus')
+  })
 };
 
 const callInputErrors = { 400: fail('Неверные данные', ['unknown_stand', 'aog_by_engineer', 'bad_reported_at', 'bad_idempotency_key', 'bad_task']), 422: fail('Неисправность не определена', ['fault_required', 'fault_unresolved', 'unknown_fault']) };
@@ -275,6 +382,25 @@ export const integrationPaths = {
   '/api/v1/stands': { get: op(STANDS, 'Стоянки: номер, координаты, открытый вызов', { parameters: paging }, { 200: ok(list(ref('ApiStand'))) }) },
   '/api/v1/stands/off-stand': { post: op(STANDS, 'Борт вне стоянки: временная точка на поле. Её id передаётся в stand при создании вызова', { parameters: [idem], requestBody: body(obj({ lat: num, lon: num, aircraftType: str }, ['lat', 'lon', 'aircraftType'])) }, { 201: ok(ref('ApiStand'), 'Точка создана'), 400: fail('Неверные данные', ['outside_map', 'no_georeference', 'bad_phantom']) }) },
   '/api/v1/stands/off-stand/{id}': { delete: op(STANDS, 'Убрать точку. С закрытием вызова она убирается сама', { parameters: [pathId('id точки')] }, { 200: ok(removed), 404: fail('Нет такой точки', ['unknown_stand']), 409: fail('На точке открыт вызов', ['stand_has_call']) }) },
+
+  '/api/v1/road-blocks': {
+    get: op(ROAD_BLOCKS, 'Действующие перекрытия дорог и стоянок с данными источника (A-SMGCS / ГЛОНАСС) и статусом архитектурного байпаса', { parameters: [q('kind', 'ROAD, STAND'), q('for', 'ALL, VEHICLE, WALK'), q('source', 'A_SMGCS, GLONASS_TELEMATICS, NOTAM, MANUAL'), ...paging] }, { 200: ok(ref('ApiRoadBlocksResponse')) }),
+    post: op(ROAD_BLOCKS, 'Зафиксировать перекрытие участка перрона или стоянки (A-SMGCS Cat 011/012, телематика ГЛОНАСС, NOTAM, ремонт)', { parameters: [idem], requestBody: body(ref('ApiRoadBlockInput'), false) }, { 201: ok(ref('ApiRoadBlockCreateResponse'), 'Перекрытие создано'), 400: fail('Неверные данные', ['bad_closure_targets', 'bad_command', 'unknown_stand']) })
+  },
+  '/api/v1/road-blocks/{id}': {
+    delete: op(ROAD_BLOCKS, 'Снять перекрытие (открыть участок/стоянку) с пересчётом маршрутов', { parameters: [pathId('ID перекрытия (CL-...)')] }, { 200: ok(ref('ApiRoadBlockDeleteResponse')), 404: fail('Нет такого перекрытия', ['unknown_closure']) })
+  },
+  '/api/v1/road-blocks/telematics': {
+    get: op(ROAD_BLOCKS, 'Состояние источников данных: радар обзора летного поля A-SMGCS (ASTERIX Cat 011/012), телематика ГЛОНАСС-трекеров спецтехники и готовность обходных коридоров (МТК под ВПП, галереи)', {}, { 200: ok(ref('ApiTelematicsStatus')) }),
+    post: op(ROAD_BLOCKS, 'Приём телеметрии: калибровка скоростей потока по ребрам графа от трекеров ГЛОНАСС или события радара A-SMGCS', { parameters: [idem], requestBody: body(ref('ApiTelematicsInput')) }, { 200: ok(ref('ApiTelematicsResponse')), 400: fail('Неверные данные', ['bad_telematics_source', 'bad_command']) })
+  },
+  '/api/v1/road_block': {
+    get: op(ROAD_BLOCKS, 'Алиас /api/v1/road-blocks: список перекрытий и статус байпаса', { parameters: [q('kind', 'ROAD, STAND'), q('for', 'ALL, VEHICLE, WALK'), q('source', 'A_SMGCS, GLONASS_TELEMATICS, NOTAM, MANUAL'), ...paging] }, { 200: ok(ref('ApiRoadBlocksResponse')) }),
+    post: op(ROAD_BLOCKS, 'Алиас /api/v1/road-blocks: фиксация перекрытия (A-SMGCS / ГЛОНАСС / NOTAM)', { parameters: [idem], requestBody: body(ref('ApiRoadBlockInput'), false) }, { 201: ok(ref('ApiRoadBlockCreateResponse'), 'Перекрытие создано'), 400: fail('Неверные данные', ['bad_closure_targets', 'bad_command', 'unknown_stand']) })
+  },
+  '/api/v1/road_block/{id}': {
+    delete: op(ROAD_BLOCKS, 'Алиас /api/v1/road-blocks/{id}: снять перекрытие', { parameters: [pathId('ID перекрытия (CL-...)')] }, { 200: ok(ref('ApiRoadBlockDeleteResponse')), 404: fail('Нет такого перекрытия', ['unknown_closure']) })
+  },
 
   '/api/v1/faults': {
     get: op(CATALOG, 'Поиск по каталогу неисправностей, в том числе бытовыми словами', { parameters: [q('q', 'Что искать'), q('ata', 'Глава ATA'), q('category', 'A, B1, B2'), ...paging] }, { 200: ok(list(ref('ApiFault'))) }),

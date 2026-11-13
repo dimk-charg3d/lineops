@@ -68,7 +68,7 @@ interface HeaderProps {
   onOpenShiftConfig: () => void;
   onOpenRegulation: () => void;
   onOpenIntegration: () => void;
-  /** Чертёж системы LineOps в стиле XI / blueprint */
+  /** Чертёж системы LineOps в стиле blueprint */
   onOpenBlueprint?: () => void;
   workerCount: number;
   isPhoneOpen: boolean;
@@ -264,7 +264,7 @@ export const Header: React.FC<HeaderProps> = ({
         <button
           className="ui-btn shrink-0"
           onClick={onOpenBlueprint}
-          title="Чертёж системы LineOps (XI Blueprint): быстрый старт для жюри"
+          title="Чертёж системы LineOps (Blueprint): быстрый старт для жюри"
         >
           <PencilRuler className="w-4 h-4 text-[#8B9CFF]" />
           <span className="hidden xl:inline">Чертёж</span>

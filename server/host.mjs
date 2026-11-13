@@ -870,6 +870,8 @@ export class ShiftHost {
         // Кого касается: всех, только транспорт или только пеших; стоянка закрывается для всех
         if (cmd.for !== undefined && !['ALL', 'VEHICLE', 'WALK'].includes(cmd.for)) return 'bad_command';
         if (cmd.kind === 'STAND' && cmd.for !== undefined && cmd.for !== 'ALL') return 'bad_command';
+        if (cmd.source !== undefined && !['A_SMGCS', 'GLONASS_TELEMATICS', 'NOTAM', 'MANUAL'].includes(cmd.source)) return 'bad_command';
+        if (cmd.sourceDetail !== undefined && (typeof cmd.sourceDetail !== 'object' || cmd.sourceDetail === null)) return 'bad_command';
         if (state.closures.length >= 100) return 'too_many_closures';
         if (cmd.kind === 'STAND' && !cmd.targets.every(id => this.engine.getStands().some(s => s.id === id))) return 'unknown_stand';
         return null;

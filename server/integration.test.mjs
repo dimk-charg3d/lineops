@@ -1050,4 +1050,79 @@ describe('интеграционный API /api/v1', () => {
     await req('POST', '/api/v1/access', { token: lead, body: { openAccess: false } });
     expect((await req('GET', '/api/v1/calls')).status).toBe(401);
   });
+
+  it('перекрытия и телематика перрона (/road-blocks и /road_block): радар A-SMGCS (ASTERIX Cat 011/012), трекеры ГЛОНАСС и архитектурный байпас', async () => {
+    await start();
+    const token = await issue(['read', 'calls:write']);
+
+    // 1. Изначально список пуст, статус байпаса сообщает о готовности независимых коридоров
+    const initial = (await req('GET', '/api/v1/road-blocks', { token })).json;
+    expect(initial.items).toEqual([]);
+    expect(initial.bypassStatus.mtkRunning).toBe(true);
+    expect(initial.bypassStatus.independentCorridors).toHaveLength(2);
+    expect(initial.bypassStatus.architecturalBypassNote).toContain('Критичные маршруты инженеров страхуются независимыми коридорами');
+
+    // 2. Добавление перекрытия от A-SMGCS (руление/буксировка борта у стоянки)
+    const asmgcsBlock = await req('POST', '/api/v1/road-blocks', {
+      token,
+      body: {
+        stand: '32',
+        source: 'A_SMGCS',
+        sourceDetail: { protocol: 'ASTERIX Cat 011/012', callsign: 'AFL210', radarTrackId: 'TOW-91' },
+        durationMin: 45
+      }
+    });
+    expect(asmgcsBlock.status).toBe(201);
+    expect(asmgcsBlock.json.closure).toMatchObject({
+      kind: 'STAND',
+      source: 'A_SMGCS',
+      reason: expect.stringContaining('A-SMGCS'),
+      active: true
+    });
+    expect(asmgcsBlock.json.bypass.mtkRunning).toBe(true);
+
+    // 3. Добавление перекрытия дороги через алиас /api/v1/road_block (телематика ГЛОНАСС, затор спецтехники)
+    const glonassBlock = await req('POST', '/api/v1/road_block', {
+      token,
+      body: {
+        nearStand: '32',
+        source: 'GLONASS_TELEMATICS',
+        for: 'VEHICLE',
+        durationMin: 30
+      }
+    });
+    expect(glonassBlock.status).toBe(201);
+    expect(glonassBlock.json.closure.for).toBe('VEHICLE');
+    expect(glonassBlock.json.closure.source).toBe('GLONASS_TELEMATICS');
+
+    // 4. Проверка получения списка действующих перекрытий
+    const list = (await req('GET', '/api/v1/road-blocks', { token })).json;
+    expect(list.total).toBeGreaterThanOrEqual(2);
+    expect(list.bypassStatus.bypassEngaged).toBe(true);
+
+    // 5. Проверка эндпоинта телематики: GET /api/v1/road-blocks/telematics
+    const telematics = (await req('GET', '/api/v1/road-blocks/telematics', { token })).json;
+    expect(telematics.asmgcs.radarProtocol).toContain('ASTERIX Cat 011/012');
+    expect(telematics.glonassTelematics.protocol).toContain('EGTS');
+    expect(telematics.architecturalBypass.independentCorridors).toHaveLength(2);
+
+    // 6. Приём потока телеметрии ГЛОНАСС с детекцией затора
+    const telemPost = await req('POST', '/api/v1/road-blocks/telematics', {
+      token,
+      body: {
+        source: 'GLONASS_TELEMATICS',
+        nearStand: '125',
+        speedKmH: 3.2,
+        nominalSpeedKmH: 20.0
+      }
+    });
+    expect(telemPost.status).toBe(200);
+    expect(telemPost.json.congestionDetected).toBe(true);
+    expect(telemPost.json.roadBlockCreated).not.toBeNull();
+
+    // 7. Снятие перекрытия через DELETE /api/v1/road_block/{id}
+    const delRes = await req('DELETE', `/api/v1/road_block/${glonassBlock.json.closure.id}`, { token });
+    expect(delRes.status).toBe(200);
+    expect(delRes.json.removed).toBe(true);
+  });
 });

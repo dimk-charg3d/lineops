@@ -1,22 +1,23 @@
 /**
  * ============================================================================
- * ЧЕРТЁЖ СИСТЕМЫ LINEOPS (XI / BLUEPRINT MODAL)
+ * ЧЕРТЁЖ АРХИТЕКТУРЫ LINEOPS (BLUEPRINT MODAL)
  * ----------------------------------------------------------------------------
- * Аутентичный визуальный язык колоды XI:
- * - Тёмный чертёжный фон night (#07080D)
- * - Двойная сетка 200px/40px, линейка с делениями и лучами FAN (15°/30°/45°/60°)
+ * Аутентичный визуальный язык инженерного чертежа / CAD:
+ * - Тёмный чертёжный фон night (#05070D) без замкнутой прямоугольной коробки
+ * - Открытая сетка координат, прецизионные визирные кресты (+) и угловые засечки
+ * - Техническая линейка делений, лучи FAN и векторы курсов ВПП 06L/24R
  * - Фоновый ASCII-арт самолёта (plane_ascii.png) и чертёж Superjet (art_ssj.png)
  * - Полный официальный логотип LineOps (logo_lineops.png)
- * - 4 конкретных инженерных действия:
- *     1. Открыть метрики
- *     2. Поток вызовов
- *     3. Интеграции и API
- *     4. Презентация (XI Deck)
+ * - 4 конкретных инженерных модуля:
+ *     01. Открыть метрики (Бенчмарки Венгерского алгоритма и экономика)
+ *     02. Поток вызовов (Реактивная симуляция смены на перроне)
+ *     03. Интеграции и API (OpenAPI, вебхуки, Telegram-бот, LineProxy)
+ *     04. Инженерная презентация (Интерактивный доклад: модель и защита)
  * ============================================================================
  */
 
-import React, { useState } from 'react';
-import { X, BarChart3, Zap, Network, Presentation, ArrowRight } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { X, BarChart3, Zap, Network, Presentation, ArrowRight, Compass, ShieldCheck } from 'lucide-react';
 
 export interface WelcomeBlueprintModalProps {
   isOpen: boolean;
@@ -39,6 +40,17 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
 }) => {
   const [dontShowAgain, setDontShowAgain] = useState(false);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        handleClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, dontShowAgain]);
+
   if (!isOpen) return null;
 
   const handleClose = () => {
@@ -58,254 +70,310 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 md:p-6 overflow-y-auto"
       style={{
-        background: 'rgba(3, 4, 8, 0.92)',
-        backdropFilter: 'blur(10px)'
+        background: 'radial-gradient(ellipse at center, rgba(10, 14, 26, 0.96) 0%, rgba(3, 4, 8, 0.98) 100%)',
+        backdropFilter: 'blur(14px)'
       }}
       onClick={e => { if (e.target === e.currentTarget) handleClose(); }}
     >
-      {/* Главный чертёжный холст в стиле XI */}
+      {/* 
+        ОТКРЫТЫЙ ЧЕРТЁЖНЫЙ ХОЛСТ LINEOPS
+        Без замкнутой прямоугольной рамки: дышащий координатный планшет с визирными засечками
+      */}
       <div
-        className="relative w-full max-w-[960px] overflow-hidden flex flex-col text-[#ECECF2] select-none"
+        className="relative w-full max-w-[1360px] my-auto flex flex-col text-[#ECECF2] select-none"
         style={{
-          background: '#07080D',
-          border: '1px solid rgba(255, 255, 255, 0.12)',
-          boxShadow: '0 35px 90px rgba(0, 0, 0, 0.95), 0 0 0 1px rgba(139, 156, 255, 0.25)',
-          fontFamily: "'Martian Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, monospace",
-          maxHeight: '94vh'
+          fontFamily: "'Martian Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, monospace"
         }}
       >
-        {/* Чертёжная сетка XI (200px крупные клетки, 40px мелкие клетки) */}
+        {/* Базовая чертёжная подложка: крупная сетка 200px + мелкая сетка 40px */}
         <div
-          className="absolute inset-0 pointer-events-none"
+          className="absolute inset-0 pointer-events-none rounded-none"
           style={{
             backgroundImage: `
-              linear-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px),
-              linear-gradient(90deg, rgba(255, 255, 255, 0.08) 1px, transparent 1px),
-              linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
-              linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px)
+              linear-gradient(rgba(139, 156, 255, 0.08) 1px, transparent 1px),
+              linear-gradient(90deg, rgba(139, 156, 255, 0.08) 1px, transparent 1px),
+              linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+              linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px)
             `,
             backgroundSize: '200px 200px, 200px 200px, 40px 40px, 40px 40px',
-            backgroundPosition: '-1px -1px'
+            backgroundPosition: '-1px -1px',
+            maskImage: 'radial-gradient(circle at center, black 80%, transparent 100%)',
+            WebkitMaskImage: 'radial-gradient(circle at center, black 80%, transparent 100%)'
           }}
         />
 
-        {/* Угловой чертёжный веер лучей (FAN 15°, 30°, 45°, 60°) */}
+        {/* Инженерные угловые визиры (открытая рамка без сплошных линий) */}
+        <div className="absolute -top-3 -left-3 w-8 h-8 pointer-events-none border-t-2 border-l-2 border-[#8B9CFF] opacity-80" />
+        <div className="absolute -top-3 -right-3 w-8 h-8 pointer-events-none border-t-2 border-r-2 border-[#8B9CFF] opacity-80" />
+        <div className="absolute -bottom-3 -left-3 w-8 h-8 pointer-events-none border-b-2 border-l-2 border-[#8B9CFF] opacity-80" />
+        <div className="absolute -bottom-3 -right-3 w-8 h-8 pointer-events-none border-b-2 border-r-2 border-[#8B9CFF] opacity-80" />
+
+        {/* Дополнительные прецизионные засечки (+) по осям координат */}
+        <span className="absolute -top-2 left-1/4 text-xs text-[#8B9CFF]/40 font-mono pointer-events-none select-none">+</span>
+        <span className="absolute -top-2 left-1/2 -translate-x-1/2 text-xs text-[#8B9CFF]/60 font-mono pointer-events-none select-none">+</span>
+        <span className="absolute -top-2 left-3/4 text-xs text-[#8B9CFF]/40 font-mono pointer-events-none select-none">+</span>
+        <span className="absolute -bottom-2 left-1/4 text-xs text-[#8B9CFF]/40 font-mono pointer-events-none select-none">+</span>
+        <span className="absolute -bottom-2 left-1/2 -translate-x-1/2 text-xs text-[#8B9CFF]/60 font-mono pointer-events-none select-none">+</span>
+        <span className="absolute -bottom-2 left-3/4 text-xs text-[#8B9CFF]/40 font-mono pointer-events-none select-none">+</span>
+
+        {/* Чертёжный веер угловых лучей (FAN 15°, 30°, 45°, 60°, 75°) */}
         <svg
-          className="absolute left-0 bottom-0 pointer-events-none opacity-20 w-[380px] h-[380px]"
-          viewBox="0 0 380 380"
+          className="absolute left-[-30px] bottom-[-30px] pointer-events-none opacity-20 w-[420px] h-[420px]"
+          viewBox="0 0 420 420"
         >
-          <line x1="0" y1="380" x2="380" y2="280" stroke="#8B9CFF" strokeWidth="1" strokeDasharray="4 4" />
-          <line x1="0" y1="380" x2="380" y2="160" stroke="#8B9CFF" strokeWidth="1" strokeDasharray="4 4" />
-          <line x1="0" y1="380" x2="280" y2="0" stroke="#8B9CFF" strokeWidth="1" strokeDasharray="4 4" />
-          <line x1="0" y1="380" x2="160" y2="0" stroke="#8B9CFF" strokeWidth="1" strokeDasharray="4 4" />
-          <text x="320" y="275" fill="#8B9CFF" fontSize="9" fontFamily="Martian Mono">15°</text>
-          <text x="320" y="155" fill="#8B9CFF" fontSize="9" fontFamily="Martian Mono">30°</text>
-          <text x="240" y="25" fill="#8B9CFF" fontSize="9" fontFamily="Martian Mono">45°</text>
-          <text x="130" y="25" fill="#8B9CFF" fontSize="9" fontFamily="Martian Mono">60°</text>
+          <line x1="0" y1="420" x2="420" y2="310" stroke="#8B9CFF" strokeWidth="1" strokeDasharray="4 4" />
+          <line x1="0" y1="420" x2="420" y2="180" stroke="#8B9CFF" strokeWidth="1" strokeDasharray="4 4" />
+          <line x1="0" y1="420" x2="310" y2="0" stroke="#8B9CFF" strokeWidth="1" strokeDasharray="4 4" />
+          <line x1="0" y1="420" x2="180" y2="0" stroke="#8B9CFF" strokeWidth="1" strokeDasharray="4 4" />
+          <line x1="0" y1="420" x2="80" y2="0" stroke="#8B9CFF" strokeWidth="1" strokeDasharray="4 4" />
+          <text x="360" y="305" fill="#8B9CFF" fontSize="9" fontFamily="Martian Mono">15°</text>
+          <text x="360" y="175" fill="#8B9CFF" fontSize="9" fontFamily="Martian Mono">30°</text>
+          <text x="270" y="25" fill="#8B9CFF" fontSize="9" fontFamily="Martian Mono">45°</text>
+          <text x="145" y="25" fill="#8B9CFF" fontSize="9" fontFamily="Martian Mono">60°</text>
+          <text x="55" y="25" fill="#8B9CFF" fontSize="9" fontFamily="Martian Mono">75°</text>
         </svg>
 
-        {/* Фоновый ASCII-арт самолёта (зашумленность) */}
+        {/* Фоновые чертёжные арты (авиационная графика перрона и воздушных судов) */}
         <img
           src="./pitch/assets/plane_ascii.png"
           alt=""
-          className="absolute right-[-20px] top-4 w-[420px] h-auto opacity-20 pointer-events-none mix-blend-screen hidden sm:block select-none"
+          className="absolute right-0 top-6 w-[480px] h-auto opacity-15 pointer-events-none mix-blend-screen hidden lg:block select-none"
         />
-
-        {/* Фоновый дизайнерский чертёж Superjet (авиационная графика) */}
         <img
           src="./pitch/assets/art_ssj.png"
           alt=""
-          className="absolute right-12 bottom-[-10px] w-[340px] h-auto opacity-15 pointer-events-none filter invert hidden md:block select-none"
+          className="absolute right-24 bottom-4 w-[380px] h-auto opacity-15 pointer-events-none filter invert hidden xl:block select-none"
         />
 
-        {/* Чертёжные угловые перекрестия (+) */}
-        <span className="absolute top-2 left-2 text-[10px] text-slate-600 font-mono pointer-events-none">+</span>
-        <span className="absolute top-2 right-2 text-[10px] text-slate-600 font-mono pointer-events-none">+</span>
-        <span className="absolute bottom-2 left-2 text-[10px] text-slate-600 font-mono pointer-events-none">+</span>
-        <span className="absolute bottom-2 right-2 text-[10px] text-slate-600 font-mono pointer-events-none">+</span>
-
-        {/* Верхняя чертёжная линейка с делениями (XI header) */}
-        <div className="h-7 border-b border-[#1b2333] bg-[#090c14] flex items-center justify-between px-4 text-[10px] text-slate-400 font-mono tracking-wider shrink-0 z-10">
+        {/* ВЕРХНЯЯ ЧЕРТЁЖНАЯ ЛИНЕЙКА (Технический Datum и координаты) */}
+        <div className="relative z-10 flex items-center justify-between px-3 py-2 border-b border-[#8B9CFF]/20 text-[10px] text-slate-400 font-mono tracking-wider bg-[#06080F]/80 backdrop-blur-md">
           <div className="flex items-center gap-3">
-            <span className="text-[#8B9CFF] font-bold">XI BLUEPRINT</span>
+            <span className="text-[#8B9CFF] font-bold tracking-widest">LINEOPS BLUEPRINT</span>
             <span className="text-slate-600">/</span>
-            <span>UUEE · ШЕРЕМЕТЬЕВО</span>
+            <span className="text-slate-300">UUEE · ШЕРЕМЕТЬЕВО</span>
             <span className="hidden sm:inline text-slate-600">/</span>
             <span className="hidden sm:inline text-slate-400">179 СТОЯНОК</span>
+            <span className="hidden md:inline text-slate-600">/</span>
+            <span className="hidden md:inline text-slate-500">DATUM 55°58'22"N 037°24'53"E</span>
           </div>
+
           <div className="flex items-center gap-3">
-            <span className="text-emerald-400 font-semibold">● 1103 TESTS PASS</span>
+            <div className="hidden sm:flex items-center gap-2 text-emerald-400 font-medium">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              <span>CORE: ACTIVE</span>
+            </div>
             <span className="text-slate-600">/</span>
-            <span className="text-slate-500">O(V³) HUNGARIAN</span>
+            <span className="text-slate-400">O(V³) HUNGARIAN</span>
+            <button
+              onClick={handleClose}
+              className="ml-2 p-1 text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+              title="Закрыть (ESC)"
+              aria-label="Закрыть"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
         </div>
 
-        {/* Контентная область */}
-        <div className="p-6 sm:p-8 overflow-y-auto relative z-10 flex flex-col gap-6">
+        {/* ГЛАВНОЕ СОДЕРЖИМОЕ ПЛАНШЕТА */}
+        <div className="relative z-10 p-5 sm:p-7 md:p-9 flex flex-col gap-6 md:gap-8">
 
-          {/* Шапка: ПОЛНЫЙ ЛОГОТИП LINEOPS + технические плашки */}
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-[#1b2333] pb-6">
-            <div className="flex flex-col gap-3">
-              {/* Полный логотип LineOps из ассетов колоды */}
-              <div className="flex items-center gap-3">
-                <img
-                  src="./pitch/assets/logo_lineops.png"
-                  alt="LineOps"
-                  className="h-12 sm:h-16 w-auto object-contain filter drop-shadow-[0_0_25px_rgba(139,156,255,0.35)]"
-                />
-              </div>
-
-              {/* Плашки стиля XI (pw, pa, po, pk) */}
-              <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
-                <span className="px-2 py-0.5 bg-[#8B9CFF] text-[#0A0A10] font-bold">
-                  ОТО НА ПЕРРОНЕ
+          {/* ШАПКА: Логотип LineOps + Инженерные плашки */}
+          <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6 pb-6 border-b border-dashed border-[#8B9CFF]/25">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-5">
+              <img
+                src="./pitch/assets/logo_lineops.png"
+                alt="LineOps"
+                className="h-12 sm:h-16 w-auto object-contain filter drop-shadow-[0_0_28px_rgba(139,156,255,0.4)]"
+              />
+              <div className="hidden sm:block w-px h-12 bg-[#8B9CFF]/30" />
+              <div className="flex flex-col gap-1">
+                <span className="text-[11px] uppercase tracking-[0.2em] text-[#8B9CFF] font-semibold">
+                  Интеллектуальная диспетчеризация оперативного ТО
                 </span>
-                <span className="px-2 py-0.5 border border-[#8B9CFF] text-[#8B9CFF] font-bold">
-                  SVO UUEE
-                </span>
-                <span className="px-2 py-0.5 bg-[#121622] border border-slate-700 text-slate-300">
-                  РЕГЛАМЕНТ ≤ 15 МИН
-                </span>
-                <span className="px-2 py-0.5 bg-[#ECECF2] text-[#0A0A10] font-bold hidden sm:inline">
-                  ФАП-147 B1/B2/A
+                <span className="text-xs text-slate-400 max-w-xl font-mono leading-relaxed">
+                  Оптимальное назначение сертифицированных инженеров B1/B2/A на перроне с учётом дорожной сети, нормативов ФАП-147 и телематики.
                 </span>
               </div>
             </div>
 
-            <button
-              onClick={handleClose}
-              className="absolute top-9 right-6 sm:static p-2 text-slate-400 hover:text-white hover:bg-slate-800 transition-colors border border-transparent hover:border-slate-700 cursor-pointer"
-              title="Закрыть (ESC)"
-              aria-label="Закрыть"
-            >
-              <X className="w-5 h-5" />
-            </button>
+            {/* Технические теги */}
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+              <span className="px-2.5 py-1 bg-[#8B9CFF] text-[#0A0A10] font-bold tracking-wider">
+                ОТО НА ПЕРРОНЕ
+              </span>
+              <span className="px-2.5 py-1 border border-[#8B9CFF] text-[#8B9CFF] font-bold">
+                SVO UUEE
+              </span>
+              <span className="px-2.5 py-1 bg-[#101420] border border-slate-700 text-slate-300">
+                РЕГЛАМЕНТ ≤ 15 МИН
+              </span>
+              <span className="px-2.5 py-1 bg-[#ECECF2] text-[#0A0A10] font-bold hidden sm:inline">
+                ФАП-147 B1/B2/A
+              </span>
+            </div>
           </div>
 
-          {/* 4 КОНКРЕТНЫХ ДЕЙСТВИЯ: МЕТРИКИ · ПОТОК ВЫЗОВОВ · ИНТЕГРАЦИИ · ПРЕЗЕНТАЦИЯ */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          {/* 4 ИНЖЕНЕРНЫХ ДЕЙСТВИЯ (4 МОДУЛЯ В СТИЛЕ ПРИБОРНОГО ПЛАНШЕТА) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
 
             {/* 01: Открыть метрики */}
             <button
               onClick={() => handleAction(onOpenMetrics)}
-              className="group relative p-4 bg-[#0a0d15] hover:bg-[#0f1422] border border-[#1e273a] hover:border-[#8B9CFF] text-left transition-all flex flex-col justify-between gap-3 cursor-pointer shadow-lg"
+              className="group relative p-5 bg-[#080B14]/85 hover:bg-[#0E1322] border border-[#1b233a] hover:border-[#8B9CFF] text-left transition-all duration-200 flex flex-col justify-between gap-4 cursor-pointer shadow-xl backdrop-blur-sm"
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#8B9CFF] text-[#0A0A10] font-mono">01</span>
+                  <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#8B9CFF] text-[#0A0A10] font-mono">
+                    01
+                  </span>
                   <span className="font-bold text-white group-hover:text-[#8B9CFF] transition-colors text-sm">
                     Открыть метрики
                   </span>
                 </div>
                 <BarChart3 className="w-4 h-4 text-slate-500 group-hover:text-[#8B9CFF] shrink-0 transition-colors" />
               </div>
-              <div className="text-xs text-slate-400 leading-snug">
-                Сравнение стратегий: Венгерский алгоритм против жадного подбора, контрольные замеры SLA и расчёт экономики.
+
+              <div className="text-xs text-slate-400 font-mono leading-relaxed">
+                Сравнение стратегий: Венгерский алгоритм O(V³) против жадного подбора, контрольные замеры SLA и расчёт окупаемости.
               </div>
-              <div className="flex items-center gap-2 text-[10px] text-[#8B9CFF] font-mono">
-                <span>БЕНЧМАРКИ</span>
-                <span>·</span>
-                <span>ВЕНГЕРСКИЙ VS ЖАДНЫЙ</span>
-                <span>·</span>
-                <span className="text-emerald-400">100% SLA</span>
+
+              <div className="pt-2 border-t border-slate-800/80 flex flex-col gap-1 text-[10px] text-[#8B9CFF] font-mono">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-400">БЕНЧМАРКИ</span>
+                  <span className="text-emerald-400 font-bold">100% SLA</span>
+                </div>
+                <div className="text-slate-500 truncate">
+                  ВЕНГЕРСКИЙ VS ЖАДНЫЙ
+                </div>
               </div>
             </button>
 
             {/* 02: Поток вызовов */}
             <button
               onClick={() => handleAction(onRunFlow)}
-              className="group relative p-4 bg-[#0a0d15] hover:bg-[#0f1422] border border-[#1e273a] hover:border-[#8B9CFF] text-left transition-all flex flex-col justify-between gap-3 cursor-pointer shadow-lg"
+              className="group relative p-5 bg-[#080B14]/85 hover:bg-[#0E1322] border border-[#1b233a] hover:border-[#8B9CFF] text-left transition-all duration-200 flex flex-col justify-between gap-4 cursor-pointer shadow-xl backdrop-blur-sm"
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#8B9CFF] text-[#0A0A10] font-mono">02</span>
+                  <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#8B9CFF] text-[#0A0A10] font-mono">
+                    02
+                  </span>
                   <span className="font-bold text-white group-hover:text-[#8B9CFF] transition-colors text-sm">
                     Поток вызовов
                   </span>
                 </div>
                 <Zap className="w-4 h-4 text-slate-500 group-hover:text-[#8B9CFF] shrink-0 transition-colors" />
               </div>
-              <div className="text-xs text-slate-400 leading-snug">
-                Живая реактивная симуляция смены: поток задач на перроне SVO, движение бригад B1/B2 и глобальная балансировка.
+
+              <div className="text-xs text-slate-400 font-mono leading-relaxed">
+                Живая реактивная симуляция смены: поток задач на перроне SVO, движение бригад B1/B2 и глобальная балансировка пула.
               </div>
-              <div className="flex items-center gap-2 text-[10px] text-[#8B9CFF] font-mono">
-                <span>РЕАКТИВНЫЙ ПОТОК</span>
-                <span>·</span>
-                <span>ДОРОЖНЫЙ ГРАФ SVO</span>
+
+              <div className="pt-2 border-t border-slate-800/80 flex flex-col gap-1 text-[10px] text-[#8B9CFF] font-mono">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-400">РЕАКТИВНЫЙ ПОТОК</span>
+                  <span className="text-[#8B9CFF] font-bold">SVO LIVE</span>
+                </div>
+                <div className="text-slate-500 truncate">
+                  ДОРОЖНЫЙ ГРАФ ШЕРЕМЕТЬЕВО
+                </div>
               </div>
             </button>
 
             {/* 03: Интеграции и API */}
             <button
               onClick={() => handleAction(onOpenIntegration)}
-              className="group relative p-4 bg-[#0a0d15] hover:bg-[#0f1422] border border-[#1e273a] hover:border-[#8B9CFF] text-left transition-all flex flex-col justify-between gap-3 cursor-pointer shadow-lg"
+              className="group relative p-5 bg-[#080B14]/85 hover:bg-[#0E1322] border border-[#1b233a] hover:border-[#8B9CFF] text-left transition-all duration-200 flex flex-col justify-between gap-4 cursor-pointer shadow-xl backdrop-blur-sm"
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#8B9CFF] text-[#0A0A10] font-mono">03</span>
+                  <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#8B9CFF] text-[#0A0A10] font-mono">
+                    03
+                  </span>
                   <span className="font-bold text-white group-hover:text-[#8B9CFF] transition-colors text-sm">
                     Интеграции и API
                   </span>
                 </div>
                 <Network className="w-4 h-4 text-slate-500 group-hover:text-[#8B9CFF] shrink-0 transition-colors" />
               </div>
-              <div className="text-xs text-slate-400 leading-snug">
-                Офлайн OpenAPI Swagger документация, внешние вебхуки, Telegram-бот и защищенный узел LineProxy для смартфонов.
+
+              <div className="text-xs text-slate-400 font-mono leading-relaxed">
+                Офлайн OpenAPI Swagger спецификация, внешние вебхуки, Telegram-бот и защищенный узел LineProxy для смартфонов инженеров.
               </div>
-              <div className="flex items-center gap-2 text-[10px] text-[#8B9CFF] font-mono">
-                <span>SWAGGER UI</span>
-                <span>·</span>
-                <span>LINEPROXY</span>
-                <span>·</span>
-                <span>REST WEBHOOKS</span>
+
+              <div className="pt-2 border-t border-slate-800/80 flex flex-col gap-1 text-[10px] text-[#8B9CFF] font-mono">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-400">OPENAPI 3.0</span>
+                  <span className="text-[#8B9CFF] font-bold">SWAGGER UI</span>
+                </div>
+                <div className="text-slate-500 truncate">
+                  LINEPROXY + TELEGRAM BOT
+                </div>
               </div>
             </button>
 
-            {/* 04: Презентация (XI Deck) */}
+            {/* 04: Инженерная презентация */}
             <button
               onClick={() => handleAction(onOpenPitch)}
-              className="group relative p-4 bg-[#0a0d15] hover:bg-[#0f1422] border border-[#1e273a] hover:border-[#8B9CFF] text-left transition-all flex flex-col justify-between gap-3 cursor-pointer shadow-lg"
+              className="group relative p-5 bg-[#080B14]/85 hover:bg-[#0E1322] border border-[#1b233a] hover:border-[#8B9CFF] text-left transition-all duration-200 flex flex-col justify-between gap-4 cursor-pointer shadow-xl backdrop-blur-sm"
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#8B9CFF] text-[#0A0A10] font-mono">04</span>
+                  <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#8B9CFF] text-[#0A0A10] font-mono">
+                    04
+                  </span>
                   <span className="font-bold text-white group-hover:text-[#8B9CFF] transition-colors text-sm">
-                    Презентация (XI Deck)
+                    Инженерная презентация
                   </span>
                 </div>
                 <Presentation className="w-4 h-4 text-slate-500 group-hover:text-[#8B9CFF] shrink-0 transition-colors" />
               </div>
-              <div className="text-xs text-slate-400 leading-snug">
-                Оригинальная чертёжная презентация проекта прямо в браузере: архитектура, математика и защита кейса.
+
+              <div className="text-xs text-slate-400 font-mono leading-relaxed">
+                Интерактивный доклад: архитектура системы, математическая модель оптимизации ресурсов, нормативы ФАП-147 и экономика.
               </div>
-              <div className="flex items-center gap-2 text-[10px] text-[#8B9CFF] font-mono">
-                <span>СЛАЙДЫ PITCH</span>
-                <span>·</span>
-                <span>КЛАВИША P</span>
-                <span>·</span>
-                <span>15 СЛАЙДОВ</span>
+
+              <div className="pt-2 border-t border-slate-800/80 flex flex-col gap-1 text-[10px] text-[#8B9CFF] font-mono">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-400">ИНТЕРАКТИВНЫЙ ДОКЛАД</span>
+                  <span className="text-[#8B9CFF] font-bold">15 СЛАЙДОВ</span>
+                </div>
+                <div className="text-slate-500 truncate">
+                  КЛАВИША P · ПОЛНОЭКРАННЫЙ РЕЖИМ
+                </div>
               </div>
             </button>
 
           </div>
 
-          {/* Нижний бар перехода на карту */}
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-2 border-t border-[#1a2233]">
-            <label className="flex items-center gap-2 text-xs text-slate-400 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={dontShowAgain}
-                onChange={e => setDontShowAgain(e.target.checked)}
-                className="rounded border-slate-700 bg-slate-900 text-[#8B9CFF] focus:ring-0"
-              />
-              <span>Не открывать чертёж при запуске</span>
-            </label>
+          {/* НИЖНЯЯ ПАНЕЛЬ ПЕРЕХОДА И КЛАВИАТУРНЫХ ПОДСКАЗОК */}
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-4 border-t border-[#8B9CFF]/20">
+            <div className="flex items-center gap-4">
+              <label className="flex items-center gap-2 text-xs text-slate-400 hover:text-slate-200 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={dontShowAgain}
+                  onChange={e => setDontShowAgain(e.target.checked)}
+                  className="rounded border-slate-700 bg-slate-900 text-[#8B9CFF] focus:ring-0 cursor-pointer"
+                />
+                <span>Не открывать чертёж при запуске</span>
+              </label>
+
+              <div className="hidden md:flex items-center gap-3 text-[10px] text-slate-500 font-mono">
+                <span>[ESC] ЗАКРЫТЬ</span>
+                <span>·</span>
+                <span>[P] ДОКЛАД</span>
+                <span>·</span>
+                <span>[ПРОБЕЛ] ПАУЗА</span>
+              </div>
+            </div>
 
             <button
               onClick={handleClose}
-              className="w-full sm:w-auto px-6 py-2.5 bg-[#8B9CFF] hover:bg-[#a3b1ff] text-[#0A0A10] font-bold font-mono text-xs tracking-wider uppercase transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-md"
+              className="w-full sm:w-auto px-7 py-3 bg-[#8B9CFF] hover:bg-[#a3b1ff] text-[#0A0A10] font-bold font-mono text-xs tracking-wider uppercase transition-colors flex items-center justify-center gap-2.5 cursor-pointer shadow-[0_0_20px_rgba(139,156,255,0.3)] hover:shadow-[0_0_25px_rgba(139,156,255,0.5)]"
             >
               <span>Перейти на карту перрона</span>
               <ArrowRight className="w-4 h-4" />
@@ -314,10 +382,10 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
 
         </div>
 
-        {/* Нижняя чертёжная полоса XI */}
-        <div className="h-6 border-t border-[#1b2333] bg-[#05070c] px-4 flex items-center justify-between text-[9px] text-slate-500 font-mono tracking-widest shrink-0">
-          <span>LINEOPS DISPATCH CORE · BLUEPRINT GUIDE · SVO UUEE</span>
-          <span className="hidden sm:inline">ESC — ЗАКРЫТЬ</span>
+        {/* НИЖНЯЯ ЧЕРТЁЖНАЯ ЛИНЕЙКА (Технический футер) */}
+        <div className="relative z-10 px-3 py-1.5 border-t border-[#8B9CFF]/20 flex items-center justify-between text-[9px] text-slate-500 font-mono tracking-widest bg-[#06080F]/80 backdrop-blur-md">
+          <span>LINEOPS DISPATCH CORE · АЭРОДРОМ ШЕРЕМЕТЬЕВО (SVO / UUEE) · 179 СТОЯНОК</span>
+          <span className="hidden sm:inline">ФЕДЕРАЛЬНЫЙ ЭТАП · ИНЖЕНЕРЫ ТРАНСПОРТА</span>
         </div>
       </div>
     </div>
