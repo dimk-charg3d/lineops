@@ -16,4 +16,5 @@ export { buildCallTask, isAogDefect } from '../services/callFactory';
 export { DEFECT_TYPES } from '../constants';
 export { FAULT_SYSTEMS, FAULT_CATALOG, VEHICLE_KIND_LABELS, getFaultById, getFaultsBySystem } from '../constants/faultCatalog';
 export { formatSimClock } from '../utils/time';
+export { svoRoadSectionAt, isMtkRunning, mtkTunnelKeys } from '../services/dijkstra';
 

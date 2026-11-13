@@ -76,7 +76,7 @@ export type EngineCommand =
   /** source — откуда погода: «METAR UUEE 141930Z …»; без него — выбрана вручную */
   | { type: 'SET_WEATHER'; mode: WeatherMode; source?: string }
   /** Временно закрыть участок дороги или стоянку; без срока — пока не откроют вручную */
-  | { type: 'ADD_CLOSURE'; kind: Closure['kind']; targets: string[]; label: string; reason: string; durationMin?: number; for?: ClosureFor }
+  | { type: 'ADD_CLOSURE'; kind: Closure['kind']; targets: string[]; label: string; reason: string; durationMin?: number; for?: ClosureFor; source?: Closure['source']; sourceDetail?: Record<string, any> }
   | { type: 'CLEAR_CLOSURE'; id: string }
   /** Сценарий показа: перекрыть участок на пути бригады этого вызова */
   | { type: 'CLOSE_ON_ROUTE'; taskId: string }
