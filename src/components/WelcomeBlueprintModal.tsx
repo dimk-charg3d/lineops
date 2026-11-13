@@ -141,24 +141,20 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
         />
 
         {/* ВЕРХНЯЯ ЧЕРТЁЖНАЯ ЛИНЕЙКА (Технический Datum и координаты) */}
-        <div className="relative z-10 flex items-center justify-between px-4 py-2.5 border-b border-[#8B9CFF]/20 text-xs sm:text-sm text-slate-300 font-mono tracking-wider bg-[#06080F]/85 backdrop-blur-md">
-          <div className="flex items-center gap-3">
-            <span className="text-[#8B9CFF] font-bold tracking-widest">LINEOPS BLUEPRINT</span>
-            <span className="text-slate-600">/</span>
-            <span className="text-slate-200 font-semibold">UUEE · ШЕРЕМЕТЬЕВО</span>
-            <span className="hidden sm:inline text-slate-600">/</span>
-            <span className="hidden sm:inline text-slate-300">179 СТОЯНОК</span>
-            <span className="hidden md:inline text-slate-600">/</span>
-            <span className="hidden md:inline text-slate-400">DATUM 55°58'22"N 037°24'53"E</span>
+        <div className="relative z-10 flex items-center justify-between px-4 py-2.5 border-b border-[#8B9CFF]/20 bg-[#06080F]/85 backdrop-blur-md">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-[#8B9CFF] font-bold text-sm sm:text-base md:text-lg font-mono tracking-wide truncate sm:overflow-visible">
+              /home/charg3d/AEROFLOT_AND_PERVYE_ARE_THE_BEST
+            </span>
           </div>
 
-          <div className="flex items-center gap-3">
-            <div className="hidden sm:flex items-center gap-2 text-emerald-400 font-medium">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span>CORE: ACTIVE</span>
+          <div className="flex items-center gap-3 text-xs sm:text-sm font-mono shrink-0">
+            <div className="flex items-center gap-2 text-emerald-400 font-medium">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shadow-[0_0_8px_rgba(52,211,153,0.8)]" />
+              <span>прод жив</span>
             </div>
             <span className="text-slate-600">/</span>
-            <span className="text-slate-300 font-medium">O(V³) HUNGARIAN</span>
+            <span className="text-slate-300 font-medium">b2b saas sixseven</span>
             <button
               onClick={onClose}
               className="ml-2 p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"

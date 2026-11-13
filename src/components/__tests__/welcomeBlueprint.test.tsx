@@ -33,7 +33,9 @@ describe('WelcomeBlueprintModal', () => {
     expect(html).toContain('logo_lineops.png');
     expect(html).toContain('plane_ascii.png');
     expect(html).toContain('art_ssj.png');
-    expect(html).toContain('LINEOPS BLUEPRINT');
+    expect(html).toContain('/home/charg3d/AEROFLOT_AND_PERVYE_ARE_THE_BEST');
+    expect(html).toContain('прод жив');
+    expect(html).toContain('b2b saas sixseven');
     expect(html).toContain('Открыть метрики');
     expect(html).toContain('Поток вызовов');
     expect(html).toContain('Интеграции и API');
