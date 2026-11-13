@@ -66,7 +66,8 @@ import {
   AnalyticsModal,
   WorkerCard,
   CoveragePanel,
-  VoiceDispatchWidget
+  VoiceDispatchWidget,
+  WelcomeBlueprintModal
 } from './components';
 
 const LocationBuilderWorkspace = React.lazy(() => import('./components/LocationBuilderWorkspace'));
@@ -126,6 +127,16 @@ export function App() {
   const [isRegulationOpen, setIsRegulationOpen] = useState(false);
   const [isIntegrationOpen, setIsIntegrationOpen] = useState(false);
   const [isLocationBuilderOpen, setIsLocationBuilderOpen] = useState(false);
+  const [isBlueprintOpen, setIsBlueprintOpen] = useState(() => {
+    try {
+      const q = new URLSearchParams(window.location.search);
+      if (q.get('blueprint') === '1' || q.get('guide') === '1') return true;
+      if (q.get('noblueprint') === '1') return false;
+      return localStorage.getItem('lineops.hide_blueprint_guide') !== '1';
+    } catch {
+      return false;
+    }
+  });
   const [editingWorker, setEditingWorker] = useState<Worker | null>(null);
   const [pendingSlaTask, setPendingSlaTask] = useState<OtoTask | null>(null);
   const [pendingScenarioId, setPendingScenarioId] = useState<string | null>(null);
@@ -1060,6 +1071,7 @@ export function App() {
         onOpenTechLog={() => setIsTechLogOpen(true)}
         onOpenShiftConfig={() => setIsShiftModalOpen(true)}
         onOpenRegulation={() => setIsRegulationOpen(true)}
+        onOpenBlueprint={() => setIsBlueprintOpen(true)}
         role={role}
         onRoleChange={handleRoleChange}
         dispatchMode={regulation.dispatchMode}
@@ -1374,6 +1386,15 @@ export function App() {
           simClockSec={simClockSec}
           onOpenPhone={openPhone}
           shiftRoom={remote ? serverAuth.session?.room ?? null : null}
+        />
+
+        <WelcomeBlueprintModal
+          isOpen={isBlueprintOpen}
+          onClose={() => setIsBlueprintOpen(false)}
+          onRunFlow={() => requestScenario('hellish')}
+          onOpenMetrics={() => setIsAnalyticsOpen(true)}
+          onOpenIntegration={() => setIsIntegrationOpen(true)}
+          onOpenPitch={() => window.dispatchEvent(new Event('lineops:pitch'))}
         />
 
         {/* LineOps Copilot: голосовой помощник за любым пультом (слева внизу); его команды сервер разрешает и диспетчеру */}

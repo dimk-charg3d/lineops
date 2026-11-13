@@ -68,6 +68,8 @@ interface HeaderProps {
   onOpenShiftConfig: () => void;
   onOpenRegulation: () => void;
   onOpenIntegration: () => void;
+  /** Чертёж системы LineOps в стиле XI / blueprint */
+  onOpenBlueprint?: () => void;
   workerCount: number;
   isPhoneOpen: boolean;
   onTogglePhone: () => void;
@@ -144,6 +146,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenShiftConfig,
   onOpenRegulation,
   onOpenIntegration,
+  onOpenBlueprint,
   workerCount,
   isPhoneOpen,
   onTogglePhone,
@@ -256,7 +259,18 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
 
-      {/* 3. Сценарии и погода */}
+      {/* 3. Чертёж системы, сценарии и погода */}
+      {onOpenBlueprint && (
+        <button
+          className="ui-btn shrink-0"
+          onClick={onOpenBlueprint}
+          title="Чертёж системы LineOps (XI Blueprint): быстрый старт для жюри"
+        >
+          <PencilRuler className="w-4 h-4 text-[#8B9CFF]" />
+          <span className="hidden xl:inline">Чертёж</span>
+        </button>
+      )}
+
       <div className="relative shrink-0" ref={scenarioRef}>
         <button className={`ui-btn ${isScenarioOpen ? 'ui-btn-active' : ''}`} onClick={() => setIsScenarioOpen(v => !v)} title="Предзагруженные сценарии проверки">
           <ListChecks className="w-4 h-4" />
