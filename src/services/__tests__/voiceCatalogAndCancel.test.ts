@@ -54,6 +54,33 @@ describe('голосом — весь каталог неисправносте�
     expect(a.type).toBe('CREATE_TASK');
     if (a.type === 'CREATE_TASK') expect(a.faultId).toBe('fault_galley_coffee');
   });
+
+  it('добавленный тип неисправности автоматически подтягивается в парсер через контекст', () => {
+    const customCatalog = {
+      overrides: {},
+      custom: [{
+        id: 'custom_cargo_noise',
+        name: 'Стук в районе грузового люка',
+        ata: '52',
+        category: 'B1' as const,
+        specialization: 'авиатехник' as const,
+        priority: 'URGENT' as const,
+        requiredCrew: [{ categoryCode: 'B1' as const, count: 1 }],
+        workSec: 600,
+        action: 'Осмотр люка',
+        keywords: 'стук люк'
+      }]
+    };
+    const action = parseVoiceCommandOffline('на 104 стук в районе грузового люка', KNOWN, {
+      recent: [],
+      catalog: customCatalog
+    });
+    expect(action.type).toBe('CREATE_TASK');
+    if (action.type === 'CREATE_TASK') {
+      expect(action.faultId).toBe('custom_cargo_noise');
+      expect(action.defectName).toBe('Стук в районе грузового люка');
+    }
+  });
 });
 
 describe('отмена: номер впереди', () => {

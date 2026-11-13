@@ -1709,7 +1709,9 @@ function cleanEntry(raw: Partial<FaultCatalogEntry> | null | undefined): FaultCa
       ? { ...(src.part as TaskPart), name: String((src.part as TaskPart).name).slice(0, 200) }
       : null,
     action: typeof src.action === 'string' && src.action.trim() ? src.action.slice(0, 1000) : 'Проверка по замечанию, неисправность устранена.',
-    ...(typeof src.keywords === 'string' ? { keywords: src.keywords.slice(0, 500) } : {})
+    keywords: typeof src.keywords === 'string' && src.keywords.trim()
+      ? src.keywords.slice(0, 500)
+      : (typeof src.name === 'string' ? src.name.trim().toLowerCase() : '')
   };
 }
 
@@ -1798,6 +1800,10 @@ const allFaults = () => faultsOf(currentCatalog);
 export function setFaultCatalog(catalog: Partial<FaultCatalogState> | null | undefined): void {
   currentCatalog = normalizeFaultCatalog(catalog);
   voiceIndex = null;
+}
+
+export function getFaultCatalog(): FaultCatalogState {
+  return currentCatalog;
 }
 
 /** Совместимость с прежними вызовами: список добавленных типов без правок */
@@ -1956,15 +1962,23 @@ const isStopWord = (t: string) => VOICE_STOP.has(t) || [...VOICE_STOP].some(w =>
 
 interface VoiceIndex { fault: FaultType; name: string; kw: string; extra: string; all: string }
 let voiceIndex: VoiceIndex[] | null = null;
-function getVoiceIndex(): VoiceIndex[] {
-  if (voiceIndex) return voiceIndex;
-  voiceIndex = allFaults().filter(f => f.id !== 'fault_other').map(fault => {
+function getVoiceIndex(catalog?: Partial<FaultCatalogState> | null): VoiceIndex[] {
+  if (catalog === undefined) {
+    if (voiceIndex) return voiceIndex;
+    voiceIndex = allFaults().filter(f => f.id !== 'fault_other').map(fault => {
+      const name = normalize(fault.name);
+      const kw = normalize([fault.keywords, fault.specialization, fault.part?.name].filter(Boolean).join(' '));
+      const extra = normalize([ATA_CHAPTER_NAMES[fault.ata], fault.action].filter(Boolean).join(' '));
+      return { fault, name, kw, extra, all: `${name} ${kw} ${extra}` };
+    });
+    return voiceIndex;
+  }
+  return faultsOf(catalog).filter(f => f.id !== 'fault_other').map(fault => {
     const name = normalize(fault.name);
     const kw = normalize([fault.keywords, fault.specialization, fault.part?.name].filter(Boolean).join(' '));
     const extra = normalize([ATA_CHAPTER_NAMES[fault.ata], fault.action].filter(Boolean).join(' '));
     return { fault, name, kw, extra, all: `${name} ${kw} ${extra}` };
   });
-  return voiceIndex;
 }
 
 /** Глава, названная прямо: «ATA 29», «ата 29», «глава 29», «двадцать девятая глава» (числа уже цифрами) */
@@ -1987,9 +2001,19 @@ function spokenChapter(text: string): string | null {
  * Названная глава («ATA 29») сужает выбор, а без других слов даёт типовую неисправность главы.
  * undefined — в фразе нет ничего про неисправность.
  */
-export function matchFaultByVoice(text: string): FaultType | undefined {
+export function matchFaultByVoice(text: string, catalog?: Partial<FaultCatalogState> | null): FaultType | undefined {
   const norm = normalize(text);
-  const index = getVoiceIndex();
+  const allList = faultsOf(catalog);
+
+  // Прямое полное совпадение с названием позиции каталога (в т.ч. добавленной пользователем)
+  const exact = allList.find(f => {
+    if (f.id === 'fault_other') return false;
+    const fn = normalize(f.name);
+    return fn.length >= 4 && norm.includes(fn);
+  });
+  if (exact) return exact;
+
+  const index = getVoiceIndex(catalog);
   const words = norm.split(/[^a-zа-я0-9]+/).filter(t => t.length >= 3 && !/^\d/.test(t) && !/^(?:ata|ата|глав)/.test(t)).map(stem);
   // Глава названа номером («ATA 49») или своим названием целиком («вспомогательная силовая установка»);
   // слова названия главы дальше не голосуют за отдельные позиции
@@ -2044,7 +2068,7 @@ export function matchFaultByVoice(text: string): FaultType | undefined {
     if (!best || score > best.score) best = { x, score };
   }
 
-  const templated = FAULT_CATALOG.find(f => f.voice?.test(norm) && (!chapterOnly || f.ata === chapterOnly));
+  const templated = allList.find(f => f.voice?.test(norm) && (!chapterOnly || f.ata === chapterOnly));
   if (templated) {
     // Чужое название покрыто полнее, а при равной доле — большим числом слов (оно конкретнее): «ремень кресла», а не «кресло»
     const own = index.find(x => x.fault === templated);

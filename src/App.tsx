@@ -306,7 +306,8 @@ export function App() {
     mccDecision,
     setManualAckWorkerIds,
     archivedTasks,
-    allHistoricalTasks
+    allHistoricalTasks,
+    faultCatalog
   } = useSimulationEngine(customElements, customConnections, airfieldMode, remote, handleRemoteAirport);
   notifyRef.current = showNotification;
 
@@ -1375,6 +1376,7 @@ export function App() {
           knownStandIds={knownStandIds}
           onExecuteAction={handleVoiceAction}
           recentCalls={voiceRecentCalls}
+          catalog={faultCatalog}
         />
         )}
       </main>
