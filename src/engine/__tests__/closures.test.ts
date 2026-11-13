@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ShiftEngine } from '../ShiftEngine';
 import { buildCallTask } from '../../services/callFactory';
-import { calculateWorkerToStandEta, findDijkstraShortestPath, resetWeatherOverrides, routeBetween, setSvoClosedEdges, svoEdgeKey, svoRoadSectionAt, vertexCoord } from '../../services/dijkstra';
+import { calculateWorkerToStandEta, findDijkstraShortestPath, findIsolatedStandsOnClosure, resetWeatherOverrides, routeBetween, setSvoClosedEdges, svoEdgeKey, svoRoadSectionAt, vertexCoord } from '../../services/dijkstra';
+import { assessClosureImpact } from '../../services/closureTarget';
 import { SVO_EDGES, SVO_FACILITIES, SVO_STANDS } from '../../constants/index';
 import { spawnAirfieldShift } from '../../services/shiftSpawner';
 
@@ -56,6 +57,24 @@ describe('маршруты при закрытых участках', () => {
     const worker = spawnAirfieldShift({ b1Count: 1, b2Count: 0, catACount: 0, vehiclesCount: 0, isCustomMode: false, withRatings: false })[0];
     const st = SVO_STANDS.find(s => s.id === stand)!;
     expect(calculateWorkerToStandEta(worker, st).etaMinutes).toBe(Infinity);
+  });
+
+  it('findIsolatedStandsOnClosure находит отрезанные стоянки и выдает алерт связности', () => {
+    const all = SVO_EDGES.filter(e => e.to === stand || e.from === stand).map(e => svoEdgeKey(e.from, e.to));
+    const isolated = findIsolatedStandsOnClosure(all, 'ALL');
+    expect(isolated).toContain(stand);
+
+    const st = SVO_STANDS.find(s => s.id === stand)!;
+    const task = buildCallTask({ id: 'TASK-TEST-AOG', stand: st, defectId: 'ATA32', aog: true } as never)!;
+    const impact = assessClosureImpact(
+      { kind: 'ROAD', targets: all, label: 'Подъезд к стоянке', points: [{ x: st.x, y: st.y }] },
+      'ALL',
+      { mode: 'SVO', stands: SVO_STANDS, tasks: [task], workers: [] }
+    );
+    expect(impact.severity).toBe('CRITICAL');
+    expect(impact.hasAog).toBe(true);
+    expect(impact.affectedTasks.length).toBe(1);
+    expect(impact.summary).toContain('Отрезает стоянки');
   });
 
   it('участок под кликом идёт от развилки до развилки и не цепляет съезды к стоянкам', () => {

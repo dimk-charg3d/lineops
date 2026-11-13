@@ -8,7 +8,7 @@
  * ============================================================================
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Bug, LayoutDashboard, LogIn, MonitorSmartphone, RefreshCw, Scale, Users, WifiOff, ArrowLeftRight } from 'lucide-react';
+import { BookOpen, LayoutDashboard, LogIn, MonitorSmartphone, RefreshCw, Scale, Users, WifiOff, ArrowLeftRight, TrendingUp } from 'lucide-react';
 import { useServerAuth } from '../hooks/useServerAuth';
 import { useRemoteShift } from '../hooks/useRemoteShift';
 import { checkAccount, fetchTimeline, type TimelineRow } from '../services/serverLink';
@@ -23,17 +23,17 @@ import { formatSimClock } from '../utils/time';
 import { openRoleUi, setMapFocus, type MapFocus } from './focus';
 import { MonitorTab } from './MonitorTab';
 import { BoardTab } from './BoardTab';
-import { DebugTab } from './DebugTab';
+import { EconomicsTab } from './EconomicsTab';
 import { CatalogTab } from './CatalogTab';
 import { CrewTab } from './CrewTab';
 import { SessionsTab } from './SessionsTab';
 import { Logo } from '../components/Logo';
 
-type Tab = 'MONITOR' | 'BOARD' | 'DEBUG' | 'CATALOG' | 'CREW' | 'SESSIONS';
+type Tab = 'MONITOR' | 'BOARD' | 'ECONOMICS' | 'CATALOG' | 'CREW' | 'SESSIONS';
 const TAB_LABEL: Record<Tab, string> = {
   MONITOR: 'Мониторинг',
-  BOARD: 'Решения',
-  DEBUG: 'Разбор',
+  BOARD: 'Решения и разбор',
+  ECONOMICS: 'Экономика',
   CATALOG: 'Каталог',
   CREW: 'Смена',
   SESSIONS: 'Сессии'
@@ -41,7 +41,7 @@ const TAB_LABEL: Record<Tab, string> = {
 const TAB_ICON: Record<Tab, React.ReactNode> = {
   MONITOR: <LayoutDashboard className="w-4 h-4" />,
   BOARD: <Scale className="w-4 h-4" />,
-  DEBUG: <Bug className="w-4 h-4" />,
+  ECONOMICS: <TrendingUp className="w-4 h-4" />,
   CATALOG: <BookOpen className="w-4 h-4" />,
   SESSIONS: <MonitorSmartphone className="w-4 h-4" />,
   CREW: <Users className="w-4 h-4" />
@@ -182,7 +182,7 @@ export const ShiftLeadApp: React.FC = () => {
   }, [session]);
 
   useEffect(() => {
-    if (tab !== 'DEBUG') return;
+    if (tab !== 'BOARD') return;
     void loadTimeline();
     const id = window.setInterval(() => { void loadTimeline(); }, 12_000);
     return () => window.clearInterval(id);
@@ -259,7 +259,7 @@ export const ShiftLeadApp: React.FC = () => {
 
         <div className="ui-seg shrink-0 max-w-full overflow-x-auto" role="tablist" aria-label="Разделы кабинета">
           {(Object.keys(TAB_LABEL) as Tab[]).map(t => {
-            const badge = t === 'MONITOR' ? anomalyResult.anomalies.length : t === 'BOARD' ? (state.decisionBoard?.late ?? 0) : t === 'DEBUG' ? escalated : 0;
+            const badge = t === 'MONITOR' ? anomalyResult.anomalies.length : t === 'BOARD' ? (state.decisionBoard?.late ?? 0) : 0;
             return (
               <button key={t} data-active={tab === t} onClick={() => setTab(t)} className="flex items-center gap-1.5" role="tab" aria-selected={tab === t}>
                 {TAB_ICON[t]} {TAB_LABEL[t]}
@@ -299,13 +299,24 @@ export const ShiftLeadApp: React.FC = () => {
             risks={risks}
             anomalies={anomalyResult.anomalies}
             connectedEngineers={remoteShift.engineers}
-            onDebug={taskId => { setDebugTaskId(taskId); setTab('DEBUG'); }}
+            onDebug={taskId => { setDebugTaskId(taskId); setTab('BOARD'); }}
             onMap={focus => void switchToDispatcher(focus)}
             send={command}
           />
         )}
-        {tab === 'BOARD' && <BoardTab state={state} onMap={focus => void switchToDispatcher(focus)} send={command} />}
-        {tab === 'DEBUG' && <DebugTab state={state} stands={stands} timeline={timeline} loading={timelineLoading} onRefresh={loadTimeline} initialTaskId={debugTaskId} send={command} />}
+        {tab === 'BOARD' && (
+          <BoardTab
+            state={state}
+            stands={stands}
+            timeline={timeline}
+            loading={timelineLoading}
+            onRefresh={loadTimeline}
+            initialTaskId={debugTaskId}
+            onMap={focus => void switchToDispatcher(focus)}
+            send={command}
+          />
+        )}
+        {tab === 'ECONOMICS' && <EconomicsTab state={state} />}
         {tab === 'CATALOG' && <CatalogTab catalog={state.faultCatalog ?? { overrides: {}, custom: [] }} send={command} />}
         {tab === 'SESSIONS' && session && <SessionsTab session={session} />}
         {tab === 'CREW' && (

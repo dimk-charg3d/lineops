@@ -372,6 +372,37 @@ export function isMtkRunning(): boolean {
 /** Ключи участков тоннеля МТК: для ограничения «поезд МТК остановлен» */
 export function mtkTunnelKeys(): string[] { return [...TUNNEL_KEYS]; }
 
+/**
+ * Проверка изолированных стоянок при закрытии рёбер targets.
+ * Возвращает идентификаторы стоянок, до которых теряется связь со всеми базами ПТО.
+ */
+export function findIsolatedStandsOnClosure(
+  targets: string[],
+  who: 'ALL' | 'VEHICLE' | 'WALK' = 'ALL'
+): string[] {
+  if (!targets || targets.length === 0) return [];
+  const mode: RouteMode = who === 'VEHICLE' ? 'VEHICLE' : 'WALK';
+  const extra = new Set(targets);
+  const currentClosed = CLOSED[mode];
+  const combined = new Set([...currentClosed, ...extra]);
+  const tables = tablesFor(mode, combined);
+  const bases = ['PTO_1', 'PTO_2', 'PARKING_1', 'PARKING_2']
+    .map(id => resolveVertexIndex(id))
+    .filter(i => i >= 0 && i < N);
+  if (bases.length === 0) return [];
+
+  const isolated: string[] = [];
+  for (const s of SVO_STANDS) {
+    const t = resolveVertexIndex(s.id);
+    if (t < 0 || t >= N) continue;
+    const reachable = bases.some(b => Number.isFinite(tables.dist[b][t]));
+    if (!reachable) {
+      isolated.push(s.id);
+    }
+  }
+  return isolated;
+}
+
 // 1. Find the closest endpoint of a real road edge. Choosing arbitrary nearby
 // facilities here can make a worker leave its current edge diagonally.
 export function getClosestNodeId(pctX: number, pctY: number): string {

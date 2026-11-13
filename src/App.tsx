@@ -30,7 +30,7 @@ import { EmergencyDialog } from './components/EmergencyDialog';
 import { EmergencyBanner } from './components/EmergencyBanner';
 import { EMERGENCY_PRESETS } from './services/emergency';
 import type { EmergencyZone } from './types';
-import { closureTargetAt, crewsThroughClosure } from './services/closureTarget';
+import { closureTargetAt, crewsThroughClosure, assessClosureImpact } from './services/closureTarget';
 import { MapContextMenu, MapMenuState, ClosureRequest } from './components/MapContextMenu';
 import { classifySvoPoint, customPlace } from './services/offStand';
 import { checkAccount, fetchShiftAccess, loadAirportRooms, saveAirportRoom, switchAirportRoom } from './services/serverLink';
@@ -1222,6 +1222,12 @@ export function App() {
             crews={crewsThroughClosure(closureTarget, workers.filter(w => closureTarget.for === 'ALL'
               || (closureTarget.for === 'VEHICLE') === (w.vehicle === 'APRON_VEHICLE' && !w.carAtMtk)))}
             calls={closureTarget.kind === 'STAND' ? tasks.filter(t => t.status !== 'COMPLETED' && closureTarget.targets.includes(t.standId)).length : 0}
+            impact={assessClosureImpact(closureTarget, closureTarget.for, {
+              mode: airfieldMode,
+              stands: activeStands,
+              tasks,
+              workers
+            })}
             onCancel={() => setClosureTarget(null)}
             onConfirm={(reason, durationMin) => {
               addClosure({
