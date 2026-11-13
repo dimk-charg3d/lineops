@@ -25,4 +25,5 @@ export { TechLogModal } from './TechLogModal';
 export { WorkerCard } from './WorkerCard';
 export { CoveragePanel } from './CoveragePanel';
 export { VoiceDispatchWidget } from './VoiceDispatchWidget';
+export { WelcomeBlueprintModal } from './WelcomeBlueprintModal';
 
