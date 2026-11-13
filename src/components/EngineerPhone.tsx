@@ -24,7 +24,7 @@ import { EngineerFeed, selectEngineerView } from './EngineerFeed';
 import { EmergencyAlarm } from './EmergencyAlarm';
 import { useAogAlarmSound } from './AogAlarm';
 import { formatSimClock } from '../utils/time';
-import { X, GripHorizontal } from 'lucide-react';
+import { X, GripHorizontal, ExternalLink, Wifi, Battery } from 'lucide-react';
 import { LogoMark } from './Logo';
 import type { MapScene } from '../services/mapScene';
 
@@ -123,35 +123,89 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
   };
   const resetPos = () => { setPos(null); localStorage.removeItem(POS_KEY); };
 
+  const openPhoneWindow = useCallback(() => {
+    if (!worker) return;
+    const url = `${window.location.pathname}#/engineer?w=${encodeURIComponent(worker.id)}`;
+    const w = 412;
+    const h = 915;
+    const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - w) / 2));
+    const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - h) / 2));
+    window.open(url, 'LineOpsEngineerPhone', `width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=yes`);
+  }, [worker]);
+
   if (!worker) return null;
 
   return (
     <div
       ref={boxRef}
-      className={`absolute z-30 w-[320px] ${pos ? '' : 'bottom-3'}`}
+      className={`absolute z-30 w-[336px] select-none ${pos ? '' : 'bottom-3'}`}
       style={pos ? { left: pos.x, top: pos.y } : { left: offsetForPanel ? 384 : 12, maxHeight: 'calc(100% - 68px)' }}
+      onDoubleClick={e => {
+        const tag = (e.target as HTMLElement).tagName;
+        if (tag === 'INPUT' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'TEXTAREA') return;
+        openPhoneWindow();
+      }}
+      title="Двойной клик по корпусу — открыть в отдельном окне с размерами Android-смартфона (412×915)"
     >
+      {/* Боковые кнопки Android (кнопка питания и качель громкости справа) */}
+      <div className="absolute -right-[11px] top-28 w-[3px] h-10 bg-[#3a4454] rounded-r-sm" title="Питание" />
+      <div className="absolute -right-[11px] top-42 w-[3px] h-16 bg-[#3a4454] rounded-r-sm" title="Громкость" />
+
+      {/* Корпус Android-смартфона */}
       <div
-        className="flex flex-col overflow-hidden"
+        className="flex flex-col overflow-hidden relative"
         style={{
-          height: 'min(620px, calc(100vh - 140px))',
-          borderRadius: 30,
-          border: '6px solid var(--border-strong)',
+          height: 'min(640px, calc(100vh - 130px))',
+          borderRadius: 36,
+          border: '8px solid #1a202c',
           background: 'var(--surface)',
-          boxShadow: 'var(--shadow)'
+          boxShadow: '0 25px 60px -15px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.08), inset 0 0 0 1px rgba(0, 0, 0, 0.6)'
         }}
       >
-        {/* Строка состояния телефона: за неё телефон двигают, двойной клик возвращает на место */}
+        {/* Разговорный динамик в верхней рамке */}
+        <div className="absolute top-1 left-1/2 -translate-x-1/2 w-12 h-1 bg-[#2d3748] rounded-full z-20" />
+
+        {/* Строка состояния Android + камера Punch-hole */}
         <div
-          className="flex items-center justify-between px-5 pt-2.5 pb-1 text-[11px] num select-none"
-          style={{ color: 'var(--text-3)', cursor: 'grab', touchAction: 'none' }}
+          className="flex items-center justify-between px-4 pt-2.5 pb-1 text-[11px] num select-none relative z-10"
+          style={{ color: 'var(--text-3)', cursor: 'grab', touchAction: 'none', background: 'rgba(0, 0, 0, 0.15)' }}
           onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}
-          onDoubleClick={resetPos}
-          title="Потяните, чтобы переместить телефон; двойной клик — вернуть на место"
+          title="Потяните, чтобы переместить телефон; двойной клик — открыть окно телефона"
         >
-          <span>{formatSimClock(simClockSec).slice(0, 5)}</span>
-          <GripHorizontal className="w-5 h-4" aria-hidden />
-          <button onClick={onClose} className="cursor-pointer" title="Закрыть телефон" aria-label="Закрыть телефон"><X className="w-4 h-4" /></button>
+          {/* Часы */}
+          <span className="font-semibold text-[11.5px] tracking-tight pl-1">{formatSimClock(simClockSec).slice(0, 5)}</span>
+
+          {/* Фронтальная камера (Android Punch-Hole) */}
+          <div
+            className="w-3.5 h-3.5 rounded-full bg-black ring-1 ring-white/10 flex items-center justify-center cursor-pointer hover:ring-sky-500/50 transition-all shadow-inner"
+            onClick={openPhoneWindow}
+            title="Камера: клик откроет окно-телефон"
+          >
+            <div className="w-1.5 h-1.5 rounded-full bg-[#0d1527] ring-1 ring-blue-500/20" />
+          </div>
+
+          {/* Иконки Android: 5G, Wi-Fi, Батарея, кнопки действий */}
+          <div className="flex items-center gap-1.5 pr-1">
+            <span className="text-[9.5px] font-bold text-sky-400/90 leading-none">5G</span>
+            <Wifi className="w-3 h-3 opacity-80" />
+            <Battery className="w-3.5 h-3.5 opacity-80" />
+            <button
+              onClick={e => { e.stopPropagation(); openPhoneWindow(); }}
+              className="cursor-pointer hover:text-white transition-colors ml-0.5"
+              title="Открыть в отдельном окне с размерами Android (412×915)"
+              aria-label="Открыть в окне"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={e => { e.stopPropagation(); onClose(); }}
+              className="cursor-pointer hover:text-red-400 transition-colors ml-0.5"
+              title="Закрыть телефон"
+              aria-label="Закрыть телефон"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
 
         {/* Шапка чата */}
@@ -174,11 +228,12 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
             <span>Отвечаю за него сам. Без галочки сотрудник подтверждает вызов автоматически, как остальные.</span>
           </label>
           <button
-            className="ui-btn ui-btn-sm mt-2 w-full"
-            onClick={() => window.open(`${window.location.pathname}#/engineer?w=${encodeURIComponent(worker.id)}`, '_blank')}
-            title="Откроет приложение инженера в отдельной вкладке: оно получает вызовы от этой диспетчерской"
+            className="ui-btn ui-btn-sm mt-2 w-full flex items-center justify-center gap-1.5"
+            onClick={openPhoneWindow}
+            title="Откроет отдельное окно браузера с пропорциями Android-смартфона (412×915)"
           >
-            Открыть в новой вкладке
+            <ExternalLink className="w-3.5 h-3.5" />
+            <span>Открыть в окне телефона (412×915)</span>
           </button>
         </div>
 
@@ -194,6 +249,15 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
             />
           )}
           <EngineerFeed worker={worker} current={current} history={history} task={task ? { ...task, mcc: engineerMccOf(task) } : undefined} simClockSec={simClockSec} onRespond={onRespond} onWithdraw={onWithdraw} scene={scene} emergency={myEmergency} onEmergencyAck={onEmergencyAck && workerId ? sheltered => onEmergencyAck(workerId, sheltered) : undefined} onSetPriority={onSetPriority && manualAck ? (taskId, priority) => onSetPriority(taskId, priority, worker.id) : undefined} onFinding={onMccFinding && manualAck ? (taskId, finding, note) => onMccFinding(taskId, finding, worker.id, note) : undefined} />
+        </div>
+
+        {/* Нижняя полоса жестов Android (Gesture navigation bar) */}
+        <div
+          className="py-2 flex justify-center cursor-pointer hover:opacity-80 transition-opacity"
+          onClick={openPhoneWindow}
+          title="Навигация Android: клик или двойной клик откроет окно-телефон"
+        >
+          <div className="w-20 h-1 bg-white/40 rounded-full" />
         </div>
       </div>
     </div>
