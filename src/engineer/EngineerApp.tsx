@@ -578,14 +578,19 @@ const syncClock = (snap: { shiftStartHour?: number } | null | undefined) => setC
 
 export const EngineerApp: React.FC = () => {
   // В Android-приложении соседней вкладки с диспетчерской не бывает: только сервер
-  const [mode, setMode] = useState<'probing' | 'server' | 'tab'>(() => (isNativeApp() ? 'server' : 'probing'));
+  const [mode, setMode] = useState<'probing' | 'server' | 'tab'>(() => {
+    if (isNativeApp()) return 'server';
+    const params = new URLSearchParams(window.location.hash.split('?')[1] || '');
+    if (params.get('mode') === 'tab') return 'tab';
+    return 'probing';
+  });
 
   useEffect(() => {
     if (mode !== 'probing') return;
     let alive = true;
     probeServer().then(h => { if (alive) setMode(h ? 'server' : 'tab'); });
     return () => { alive = false; };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mode]);
 
   if (mode === 'probing') {
     return (
