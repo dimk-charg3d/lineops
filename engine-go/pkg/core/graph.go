@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"os"
 	"sort"
 )
 
@@ -118,6 +119,16 @@ func LoadGraph(raw []byte) (*AirfieldGraph, error) {
 		return nil, fmt.Errorf("граф аэродрома пуст")
 	}
 	return NewGraph(data), nil
+}
+
+// LoadGraphFromFile читает дорожный граф любого аэродрома из файла (формат JSON)
+// и инициализирует кратчайшие пути для расчёта ETA и маршрутизации.
+func LoadGraphFromFile(path string) (*AirfieldGraph, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("чтение графа аэродрома %s: %w", path, err)
+	}
+	return LoadGraph(raw)
 }
 
 // NewGraph строит граф так же, как TS (src/services/dijkstra.ts): вершины — узлы,

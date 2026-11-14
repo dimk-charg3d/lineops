@@ -95,6 +95,11 @@ func TestHungarian_ClassicMatrix(t *testing.T) {
 	if res.TotalCost != 10 {
 		t.Errorf("сумма %v, ожидалось 10", res.TotalCost)
 	}
+
+	flatRes := HungarianMinCostFlat([]float64{1, 2, 3, 2, 4, 6, 3, 6, 9}, 3, 3)
+	if flatRes.TotalCost != 10 || !reflect.DeepEqual(flatRes.Assignment, res.Assignment) {
+		t.Errorf("flat: got %v / %v, want 10 / %v", flatRes.TotalCost, flatRes.Assignment, res.Assignment)
+	}
 }
 
 // Перебор всех назначений на малых матрицах, в том числе прямоугольных и с отрицательными весами
@@ -323,6 +328,43 @@ func BenchmarkComputeDispatchPlan_50x200(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		if p := ComputeDispatchPlan(tasks, workers, PlanOptions{}); len(p.Assignments) == 0 {
 			b.Fatal("пустой план")
+		}
+	}
+}
+
+func BenchmarkHungarian_Flat50x200(b *testing.B) {
+	rows, cols := 50, 200
+	cost := make([]float64, rows*cols)
+	rnd := rand.New(rand.NewSource(42))
+	for i := range cost {
+		cost[i] = float64(rnd.Intn(500))
+	}
+	b.ResetTimer()
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		res := HungarianMinCostFlat(cost, rows, cols)
+		if len(res.Assignment) != rows {
+			b.Fatal("bad len")
+		}
+	}
+}
+
+func BenchmarkHungarian_Classic50x200(b *testing.B) {
+	rows, cols := 50, 200
+	cost := make([][]float64, rows)
+	rnd := rand.New(rand.NewSource(42))
+	for i := range cost {
+		cost[i] = make([]float64, cols)
+		for j := range cost[i] {
+			cost[i][j] = float64(rnd.Intn(500))
+		}
+	}
+	b.ResetTimer()
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		res := HungarianMinCost(cost)
+		if len(res.Assignment) != rows {
+			b.Fatal("bad len")
 		}
 	}
 }

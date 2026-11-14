@@ -95,63 +95,83 @@ func ComputeDispatchPlan(tasks []*OtoTask, workers []*Worker, opts PlanOptions) 
 	plan := &DispatchPlan{Assignments: []DispatchAssignment{}, Unassigned: []string{}}
 	rows, cols := len(slots), len(workers)
 	if rows > 0 && cols > 0 {
-		cost := make([][]float64, rows)
-		etas := make([][]ETA, rows)
-		// Проекция на дорогу — одна на сотрудника; ETA зависит только от сотрудника и стоянки,
-		// поэтому на бригаду из нескольких мест считается один раз
-		origins := make([]*originPair, cols)
-		etaCache := map[[2]int]ETA{}
-		standIdx := map[string]int{}
+		standIdx := make(map[string]int, 16)
+		slotStandIdx := make([]int, rows)
 		for i, s := range slots {
-			cost[i] = make([]float64, cols)
-			etas[i] = make([]ETA, cols)
 			si, ok := standIdx[s.Task.StandID]
 			if !ok {
 				si = len(standIdx)
 				standIdx[s.Task.StandID] = si
 			}
+			slotStandIdx[i] = si
+		}
+		numStands := len(standIdx)
+
+		cost := make([]float64, rows*cols)
+		etas := make([]ETA, rows*cols)
+		origins := make([]originPair, cols)
+		originsComputed := make([]bool, cols)
+		etaCache := make([]ETA, numStands*cols)
+		etaComputed := make([]bool, numStands*cols)
+
+		for i, s := range slots {
+			si := slotStandIdx[i]
 			sla := slaOf(s.Task)
+			rowOffset := i * cols
+			sStandID := s.Task.StandID
+			sPriorityBonus := bonus[s.Task.Priority]
+			sRequiredCat := s.RequiredCat
+			sTask := s.Task
+			invRows := TieBudget / float64(rows)
+
 			for j, w := range workers {
-				if !CanServe(w, s.Task, s.RequiredCat) {
-					cost[i][j] = InfCost
+				idx := rowOffset + j
+				if !CanServe(w, sTask, sRequiredCat) {
+					cost[idx] = InfCost
 					continue
 				}
-				eta, ok := etaCache[[2]int{si, j}]
-				if !ok {
-					if origins[j] == nil {
-						o := g.originsOf(w.Position)
-						origins[j] = &o
+				cIdx := si*cols + j
+				if !etaComputed[cIdx] {
+					if !originsComputed[j] {
+						origins[j] = g.originsOf(w.Position)
+						originsComputed[j] = true
 					}
-					eta = g.etaFrom(*origins[j], w.HasVehicle, s.Task.StandID, opts.Weather)
-					etaCache[[2]int{si, j}] = eta
+					etaCache[cIdx] = g.etaFrom(origins[j], w.HasVehicle, sStandID, opts.Weather)
+					etaComputed[cIdx] = true
 				}
-				etas[i][j] = eta
+				eta := etaCache[cIdx]
+				etas[idx] = eta
 				if math.IsInf(eta.Minutes, 1) {
-					cost[i][j] = InfCost
+					cost[idx] = InfCost
 					continue
 				}
 				fatigue := math.Min(float64(w.ShiftTasksDone), FatigueCap) / FatigueCap
-				tie := fatigue * 0.5 * TieBudget / float64(rows)
-				cost[i][j] = CandidateKey(s.RequiredCat, w.CategoryCode, eta.Minutes, sla) + tie - bonus[s.Task.Priority]
+				tie := fatigue * 0.5 * invRows
+				cost[idx] = CandidateKey(sRequiredCat, w.CategoryCode, eta.Minutes, sla) + tie - sPriorityBonus
 			}
 		}
 
-		res := HungarianMinCost(cost)
+		res := HungarianMinCostFlat(cost, rows, cols)
 		plan.TotalCost = res.TotalCost
 		for i, j := range res.Assignment {
-			if j < 0 || cost[i][j] >= InfCost {
+			cIdx := i*cols + j
+			if j < 0 || cost[cIdx] >= InfCost {
 				continue
 			}
 			s, w := slots[i], workers[j]
 			chosen := AssignedMember{
 				WorkerID: w.ID, WorkerName: w.Name, CategoryCode: w.CategoryCode,
-				EtaMinutes: etas[i][j].Minutes, ViaParkingID: etas[i][j].ViaParkingID,
-				Route: g.routePoints(w.Position, w.HasVehicle, s.Task.StandID, etas[i][j]),
+				EtaMinutes: etas[cIdx].Minutes, ViaParkingID: etas[cIdx].ViaParkingID,
+				Route: g.routePoints(w.Position, w.HasVehicle, s.Task.StandID, etas[cIdx]),
 			}
 			var alts []AssignedMember
+			rowOffset := i * cols
 			for k, a := range workers {
-				if cost[i][k] < InfCost {
-					alts = append(alts, AssignedMember{WorkerID: a.ID, WorkerName: a.Name, CategoryCode: a.CategoryCode, EtaMinutes: etas[i][k].Minutes})
+				if cost[rowOffset+k] < InfCost {
+					alts = append(alts, AssignedMember{
+						WorkerID: a.ID, WorkerName: a.Name, CategoryCode: a.CategoryCode,
+						EtaMinutes: etas[rowOffset+k].Minutes,
+					})
 				}
 			}
 			plan.Assignments = append(plan.Assignments, DispatchAssignment{

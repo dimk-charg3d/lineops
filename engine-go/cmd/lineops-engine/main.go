@@ -25,6 +25,7 @@ func main() {
 	catA := flag.Int("a", 6, "техников A на смене")
 	vehicles := flag.Int("vehicles", 20, "сколько сотрудников со служебной машиной")
 	cors := flag.String("cors", "", "Access-Control-Allow-Origin для браузерных клиентов (пусто — без CORS)")
+	layout := flag.String("layout", "", "путь к JSON-файлу графа аэродрома (пусто — встроенный UUEE Шереметьево)")
 	version := flag.Bool("version", false, "показать версию и выйти")
 	flag.Parse()
 	if *version {
@@ -32,14 +33,23 @@ func main() {
 		return
 	}
 
+	g := core.SVO
+	if *layout != "" {
+		loaded, err := core.LoadGraphFromFile(*layout)
+		if err != nil {
+			log.Fatalf("ошибка загрузки аэродрома из %s: %v", *layout, err)
+		}
+		g = loaded
+	}
+
 	// Смена с 06:00 по Москве, как у TS-ядра
 	msk := time.FixedZone("MSK", 3*3600)
 	now := time.Now().In(msk)
-	eng := engine.New(core.SVO, time.Date(now.Year(), now.Month(), now.Day(), 6, 0, 0, 0, msk))
+	eng := engine.New(g, time.Date(now.Year(), now.Month(), now.Day(), 6, 0, 0, 0, msk))
 	if err := eng.SetSpeed(*speed); err != nil {
 		log.Fatalf("-speed: %v", err)
 	}
-	for _, w := range DemoShift(core.SVO, *b1, *b2, *catA, *vehicles) {
+	for _, w := range DemoShift(g, *b1, *b2, *catA, *vehicles) {
 		if err := eng.AddWorker(w); err != nil {
 			log.Fatal(err)
 		}
