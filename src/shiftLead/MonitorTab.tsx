@@ -47,12 +47,12 @@ const AttentionRow: React.FC<{ item: Attention }> = ({ item }) => (
     <div className="min-w-0 flex-1">
       <div className="flex items-baseline gap-2">
         <span className={`ui-tag ${item.tone === 'danger' ? 'ui-tag-danger' : 'ui-tag-warn'}`}>{item.kind}</span>
-        {item.taskId && <span className="num text-[13px] font-semibold">{item.taskId}</span>}
+        {item.taskId && <span className="num text-[15px] font-semibold">{item.taskId}</span>}
         {item.stand && <span className="ui-tag num">{shortStand(item.stand)}</span>}
-        {item.side && <span className="ml-auto num text-[12px] shrink-0" style={{ color: toneColor(item.tone) }}>{item.side}</span>}
+        {item.side && <span className="ml-auto num text-[14px] shrink-0" style={{ color: toneColor(item.tone) }}>{item.side}</span>}
       </div>
-      <div className="text-[12.5px] mt-0.5 truncate" style={{ color: 'var(--text-2)' }}>{item.title}</div>
-      {item.detail && <div className="text-[11.5px] truncate" style={{ color: 'var(--text-3)' }}>{item.detail}</div>}
+      <div className="text-[14.5px] mt-0.5 truncate" style={{ color: 'var(--text-2)' }}>{item.title}</div>
+      {item.detail && <div className="text-[13.5px] truncate" style={{ color: 'var(--text-3)' }}>{item.detail}</div>}
     </div>
     {item.onClick && <ArrowUpRight className="w-3.5 h-3.5 shrink-0 self-center" style={{ color: 'var(--text-3)' }} />}
   </button>
@@ -69,12 +69,12 @@ const CallRow: React.FC<{ task: OtoTask; onClick: () => void }> = ({ task, onCli
   return (
     <button type="button" className="w-full text-left rounded-lg px-2 py-1 hover:bg-[var(--surface-2)]" onClick={onClick} title="Открыть вызов на карте">
       <div className="flex items-baseline gap-2">
-        <span className="num text-[13px] font-semibold whitespace-nowrap">{task.id}</span>
+        <span className="num text-[15px] font-semibold whitespace-nowrap">{task.id}</span>
         <span className="ui-tag num">{shortStand(task.standLabel)}</span>
         {task.priority !== 'ROUTINE' && <span className={`ui-tag ${task.priority === 'AOG' ? 'ui-tag-danger' : ''}`}>{task.priority}</span>}
       </div>
-      <div className="text-[12.5px] truncate mt-0.5" style={{ color: 'var(--text-2)' }}>{task.defectLabel || task.categoryLabel}</div>
-      <div className="text-[11.5px] num" style={{ color: 'var(--text-3)' }}>{meta}</div>
+      <div className="text-[14.5px] truncate mt-0.5" style={{ color: 'var(--text-2)' }}>{task.defectLabel || task.categoryLabel}</div>
+      <div className="text-[13.5px] num" style={{ color: 'var(--text-3)' }}>{meta}</div>
     </button>
   );
 };
@@ -114,16 +114,16 @@ const Spark: React.FC<{ values: (number | null)[]; color: string }> = ({ values,
 /** Ячейка полосы метрик: подпись, крупная цифра, пояснение; мини-график — справа от цифры */
 const KpiCell: React.FC<{ k: Kpi }> = ({ k }) => (
   <div className="px-3.5 py-2.5 min-w-0" style={{ background: 'var(--surface)' }}>
-    <div className="text-[12px] font-medium truncate" style={{ color: 'var(--text-2)' }}>{k.label}</div>
+    <div className="text-[14px] font-medium truncate" style={{ color: 'var(--text-2)' }}>{k.label}</div>
     <div className="mt-1.5 flex items-end justify-between gap-3">
       <div className="flex items-baseline gap-1 min-w-0">
-        <span className="num text-[28px] font-bold leading-none" style={{ color: k.tone ? TONE_COLOR[k.tone] : 'var(--text)' }}>{k.value}</span>
-        {k.of != null && <span className="num text-[14px] font-semibold" style={{ color: 'var(--text-3)' }}>/ {k.of}</span>}
-        {k.unit && <span className="text-[13px]" style={{ color: 'var(--text-3)' }}>{k.unit}</span>}
+        <span className="num text-[30px] font-bold leading-none" style={{ color: k.tone ? TONE_COLOR[k.tone] : 'var(--text)' }}>{k.value}</span>
+        {k.of != null && <span className="num text-[16px] font-semibold" style={{ color: 'var(--text-3)' }}>/ {k.of}</span>}
+        {k.unit && <span className="text-[15px]" style={{ color: 'var(--text-3)' }}>{k.unit}</span>}
       </div>
       {k.spark && <div className="w-16 shrink-0 opacity-90"><Spark values={k.spark} color={k.sparkColor ?? (k.tone ? TONE_COLOR[k.tone] : 'var(--ok)')} /></div>}
     </div>
-    <div className="text-[11.5px] mt-1.5 truncate" style={{ color: 'var(--text-3)' }}>{k.sub}</div>
+    <div className="text-[13.5px] mt-1.5 truncate" style={{ color: 'var(--text-3)' }}>{k.sub}</div>
   </div>
 );
 
@@ -265,11 +265,11 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
         style={{ background: verdict.soft, boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${verdict.color} 28%, transparent)` }}
       >
         <VerdictIcon className="w-[18px] h-[18px] shrink-0" style={{ color: verdict.color }} />
-        <span className="text-[14px] font-semibold">{verdict.title}</span>
-        <span className="text-[12.5px]" style={{ color: 'var(--text-2)' }}>{verdict.sub}</span>
+        <span className="text-[16px] font-semibold">{verdict.title}</span>
+        <span className="text-[14.5px]" style={{ color: 'var(--text-2)' }}>{verdict.sub}</span>
         <span className="flex-1" />
         {level !== 'ok' && (
-          <span className="flex items-center gap-3 text-[12px] num" style={{ color: 'var(--text-2)' }}>
+          <span className="flex items-center gap-3 text-[14px] num" style={{ color: 'var(--text-2)' }}>
             {dangerCount > 0 && <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full" style={{ background: 'var(--danger)' }} />срочно {dangerCount}</span>}
             {attention.length - dangerCount > 0 && <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full" style={{ background: 'var(--warn)' }} />внимание {attention.length - dangerCount}</span>}
           </span>
@@ -401,7 +401,7 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
         <div className="min-w-0 min-h-0 xl:col-span-8 flex flex-col">
           <Panel title="Вызовы в работе" count={open.length} icon={<Workflow className="w-4 h-4" />} bodyClassName="min-h-0 overflow-y-auto">
             {open.length === 0 ? (
-              <div className="text-[12.5px]" style={{ color: 'var(--text-3)' }}>Открытых вызовов нет.</div>
+              <div className="text-[14.5px]" style={{ color: 'var(--text-3)' }}>Открытых вызовов нет.</div>
             ) : (
             <div className="grid md:grid-cols-3 gap-x-3 gap-y-3">
               {stages.map(st => {
@@ -410,10 +410,10 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
                   <div key={st.status} className="min-w-0">
                     <div className="flex items-center gap-2 pb-2 mb-1.5 border-b" style={{ borderColor: 'var(--border)' }}>
                       <span className="ui-label flex-1 truncate">{st.label}</span>
-                      <span className="num text-[13px] font-bold">{list.length}</span>
+                      <span className="num text-[15px] font-bold">{list.length}</span>
                     </div>
                     <div className="space-y-0.5">
-                      {list.length === 0 && <div className="text-[12px] px-2 py-1" style={{ color: 'var(--text-3)' }}>—</div>}
+                      {list.length === 0 && <div className="text-[14px] px-2 py-1" style={{ color: 'var(--text-3)' }}>—</div>}
                       {list.map(t => <CallRow key={t.id} task={t} onClick={() => goMap(t.id)} />)}
                     </div>
                   </div>
@@ -424,7 +424,7 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
           </Panel>
         </div>
         <div className="min-w-0 min-h-0 xl:col-span-4 flex flex-col">
-          <Panel title="Люди на смене" count={onShift.length} icon={<Users className="w-4 h-4" />} right={<button className="ui-btn ui-btn-sm" onClick={() => goMap()}>На карту</button>} bodyClassName="min-h-0 overflow-y-auto">
+          <Panel title="Люди на смене" count={onShift.length} icon={<Users className="w-4 h-4" />} right={<button className="ui-btn ui-btn-sm text-[13.5px]" onClick={() => goMap()}>На карту</button>} bodyClassName="min-h-0 overflow-y-auto">
             <div className="flex gap-[2px] h-2.5" role="img" aria-label="Состав смены по состоянию">
               {crewBar.filter(c => c.n > 0).map(c => (
                 <div key={c.label} className="rounded-full" style={{ flex: c.n, background: c.color }} title={`${c.label}: ${c.n}`} />
@@ -434,8 +434,8 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
             <div className="grid grid-cols-4 gap-2 mt-2.5">
               {crewBar.map(c => (
                 <div key={c.label} className="min-w-0">
-                  <div className="num text-[18px] font-bold leading-none">{c.n}</div>
-                  <div className="flex items-center gap-1.5 text-[11.5px] mt-1" style={{ color: 'var(--text-3)' }}>
+                  <div className="num text-[20px] font-bold leading-none">{c.n}</div>
+                  <div className="flex items-center gap-1.5 text-[13.5px] mt-1" style={{ color: 'var(--text-3)' }}>
                     <span className="w-2 h-2 rounded-full shrink-0" style={{ background: c.color }} />
                     <span className="truncate">{c.label}</span>
                   </div>
@@ -443,7 +443,7 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
               ))}
             </div>
 
-            <div className="mt-3 pt-3 border-t space-y-1.5 text-[12.5px]" style={{ borderColor: 'var(--border)' }}>
+            <div className="mt-3 pt-3 border-t space-y-1.5 text-[14.5px]" style={{ borderColor: 'var(--border)' }}>
               {[
                 { label: 'Не ответили на вызов', n: noReply.length },
                 { label: 'GPS потерян', n: gpsLost.length },
@@ -451,7 +451,7 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
               ].map(r => (
                 <div key={r.label} className="flex items-center justify-between">
                   <span style={{ color: 'var(--text-2)' }}>{r.label}</span>
-                  <span className={`ui-tag num ${r.n > 0 && r.label !== 'Телефон не в сети' ? 'ui-tag-warn' : ''}`}>{r.n}</span>
+                  <span className={`ui-tag num text-[13px] ${r.n > 0 && r.label !== 'Телефон не в сети' ? 'ui-tag-warn' : ''}`}>{r.n}</span>
                 </div>
               ))}
             </div>
@@ -459,14 +459,14 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
             {(workers.some(w => w.awaitingAck) || gpsLost.length > 0) && (
               <div className="mt-2.5 space-y-1">
                 {workers.filter(w => w.awaitingAck).slice(0, 5).map(w => (
-                  <button key={w.id} type="button" className="w-full flex items-center gap-2 text-[12.5px] rounded-lg px-2 py-1 hover:bg-[var(--surface-2)]" style={{ color: 'var(--warn)' }} onClick={() => goMap(undefined, w.id)}>
+                  <button key={w.id} type="button" className="w-full flex items-center gap-2 text-[14.5px] rounded-lg px-2 py-1 hover:bg-[var(--surface-2)]" style={{ color: 'var(--warn)' }} onClick={() => goMap(undefined, w.id)}>
                     <PhoneOff className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">{w.name}</span>
                     <span className="ml-auto num">{w.currentTaskId ?? '—'}</span>
                   </button>
                 ))}
                 {gpsLost.slice(0, 4).map(w => (
-                  <button key={w.id} type="button" className="w-full flex items-center gap-2 text-[12.5px] rounded-lg px-2 py-1 hover:bg-[var(--surface-2)]" style={{ color: 'var(--text-3)' }} onClick={() => goMap(undefined, w.id)}>
+                  <button key={w.id} type="button" className="w-full flex items-center gap-2 text-[14.5px] rounded-lg px-2 py-1 hover:bg-[var(--surface-2)]" style={{ color: 'var(--text-3)' }} onClick={() => goMap(undefined, w.id)}>
                     <MapPin className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">GPS: {w.name}</span>
                     <span className="ml-auto">по маршруту</span>
@@ -481,7 +481,7 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
       {/* Норматив и время прибытия */}
       <div className="grid gap-2 xl:grid-cols-12 xl:h-[var(--rowh)]" style={{ ["--rowh" as string]: "300px" }}>
         <div className="min-w-0 min-h-0 xl:col-span-8 flex flex-col">
-        <Panel title="Соблюдение норматива" bodyClassName="min-h-0 overflow-y-auto" icon={<Activity className="w-4 h-4" />} right={<span className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>по часам смены</span>}>
+        <Panel title="Соблюдение норматива" bodyClassName="min-h-0 overflow-y-auto" icon={<Activity className="w-4 h-4" />} right={<span className="text-[13.5px]" style={{ color: 'var(--text-3)' }}>по часам смены</span>}>
           <SlaChart tasks={tasks} simClockSec={simClockSec} shiftStartHour={state.shiftStartHour} />
         </Panel>
         </div>
@@ -510,7 +510,7 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
                 </div>
                 <div className="grid gap-x-8" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))' }}>
                   {gse.map(g => (
-                    <div key={g.kind} className="flex items-center gap-2 min-w-0 text-[12.5px] py-1.5 border-b" style={{ borderColor: 'var(--border)' }} title={`${VEHICLE_KIND_LABELS[g.kind]}: свободно ${g.free} из ${g.total}`}>
+                    <div key={g.kind} className="flex items-center gap-2 min-w-0 text-[14.5px] py-1.5 border-b" style={{ borderColor: 'var(--border)' }} title={`${VEHICLE_KIND_LABELS[g.kind]}: свободно ${g.free} из ${g.total}`}>
                       <span className="truncate" style={{ color: g.free === 0 ? 'var(--danger)' : 'var(--text-2)' }}>{VEHICLE_KIND_LABELS[g.kind]}</span>
                       <span className="ml-auto shrink-0"><Pips free={g.free} total={g.total} /></span>
                     </div>
@@ -519,22 +519,22 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
               </div>
               {((couriers ?? []).length > 0 || partsWaiting.length > 0) && (
                 <div className="xl:col-span-5 min-w-0 space-y-1.5 xl:border-l xl:pl-6 max-h-[260px] overflow-y-auto" style={{ borderColor: 'var(--border)' }}>
-                  <div className="ui-label mb-1">Доставка деталей</div>
+                  <div className="ui-label mb-1 text-[13px]">Доставка деталей</div>
                   {(couriers ?? []).map(c => (
-                    <div key={c.id} className="flex items-start gap-2 text-[12.5px]">
+                    <div key={c.id} className="flex items-start gap-2 text-[14.5px]">
                       <Package className="w-3.5 h-3.5 shrink-0 mt-0.5" style={{ color: 'var(--text-3)' }} />
                       <span className="shrink-0 w-14 truncate font-medium">{c.label.replace(/^шаттл /, '')}</span>
-                      <span className="min-w-0" style={{ color: 'var(--text-3)' }}>{courierStatusText(c, tasks)}</span>
+                      <span className="min-w-0 text-[13.5px]" style={{ color: 'var(--text-3)' }}>{courierStatusText(c, tasks)}</span>
                     </div>
                   ))}
                   {partsWaiting.map(t => (
                     <div key={t.id} className="min-w-0 rounded-lg px-2.5 py-2" style={{ background: 'var(--warn-soft)' }}>
-                      <div className="flex items-center gap-2 text-[12.5px]">
+                      <div className="flex items-center gap-2 text-[14.5px]">
                         <Package className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--warn)' }} />
                         <span className="num font-semibold shrink-0 whitespace-nowrap">{t.id}</span>
                         <span className="truncate" style={{ color: 'var(--text-2)' }}>{t.partPlan?.partName}</span>
                       </div>
-                      {t.partPlan?.explanation && <div className="pl-[22px] mt-0.5 text-[11.5px] line-clamp-2" title={t.partPlan.explanation} style={{ color: 'var(--text-3)' }}>{t.partPlan.explanation}</div>}
+                      {t.partPlan?.explanation && <div className="pl-[22px] mt-0.5 text-[13.5px] line-clamp-2" title={t.partPlan.explanation} style={{ color: 'var(--text-3)' }}>{t.partPlan.explanation}</div>}
                     </div>
                   ))}
                 </div>

@@ -81,8 +81,8 @@ const fmtNum = (v: number | null | undefined) => (v == null ? '—' : `${Math.ro
 /** Карточка ключевого показателя вызова */
 const Fact: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
   <div className="rounded-lg px-2.5 py-1.5 min-w-0 border" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
-    <div className="text-[11px]" style={{ color: 'var(--text-3)' }}>{label}</div>
-    <div className="num text-[13.5px] font-semibold mt-0.5 truncate">{children}</div>
+    <div className="text-[13px]" style={{ color: 'var(--text-3)' }}>{label}</div>
+    <div className="num text-[15.5px] font-semibold mt-0.5 truncate">{children}</div>
   </div>
 );
 
@@ -201,29 +201,24 @@ export const BoardTab: React.FC<BoardTabProps> = ({
             icon={<Scale className="w-4 h-4" />}
             count={rows.length}
             tone={board?.late ? 'danger' : undefined}
-            right={
-              <span className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>
-                Кликните строку для подробного разбора
-              </span>
-            }
           >
             {rows.length === 0 ? (
-              <div className="text-[12.5px] py-6 text-center" style={{ color: 'var(--text-3)' }}>
-                Открытых вызовов нет. Система свободна.
+              <div className="text-[14px] py-6 text-center" style={{ color: 'var(--text-3)' }}>
+                Открытых вызовов нет
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-[12px]">
+                <table className="w-full text-[14px]">
                   <thead>
                     <tr className="text-left border-b" style={{ borderColor: 'var(--border)', color: 'var(--text-3)' }}>
-                      <th className="py-1.5 pl-1 pr-2 font-medium">#</th>
-                      <th className="py-1.5 pr-2.5 font-medium">Вызов / Стоянка</th>
-                      <th className="py-1.5 pr-2.5 font-medium">Приоритет</th>
-                      <th className="py-1.5 pr-2.5 font-medium">До срока</th>
-                      <th className="py-1.5 pr-2.5 font-medium">Кто едет</th>
-                      <th className="py-1.5 pr-2.5 font-medium">Прибудет</th>
-                      <th className="py-1.5 pr-2 font-medium">Запасной</th>
-                      <th className="py-1.5 pr-1 font-medium">Риск</th>
+                      <th className="py-2 pl-1 pr-2 font-medium">#</th>
+                      <th className="py-2 pr-2.5 font-medium">Вызов / Стоянка</th>
+                      <th className="py-2 pr-2.5 font-medium">Приоритет</th>
+                      <th className="py-2 pr-2.5 font-medium">До срока</th>
+                      <th className="py-2 pr-2.5 font-medium">Кто едет</th>
+                      <th className="py-2 pr-2.5 font-medium">Прибудет</th>
+                      <th className="py-2 pr-2 font-medium">Запасной</th>
+                      <th className="py-2 pr-1 font-medium">Риск</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -240,41 +235,41 @@ export const BoardTab: React.FC<BoardTabProps> = ({
                             }}
                             onClick={() => setSelectedTaskId(r.taskId)}
                           >
-                            <td className="py-2 pl-1 pr-2 num font-semibold" style={{ color: 'var(--text-3)' }}>
+                            <td className="py-2.5 pl-1 pr-2 num font-semibold" style={{ color: 'var(--text-3)' }}>
                               {r.rank}
                             </td>
-                            <td className="py-2 pr-2.5">
+                            <td className="py-2.5 pr-2.5">
                               <div className="whitespace-nowrap font-medium flex items-center gap-1">
                                 <b className="num">{r.taskId}</b> · {shortStand(r.standLabel)}
-                                {isSelected && <ArrowRight className="w-3 h-3 ml-0.5" style={{ color: 'var(--accent)' }} />}
+                                {isSelected && <ArrowRight className="w-3.5 h-3.5 ml-0.5" style={{ color: 'var(--accent)' }} />}
                               </div>
-                              <div className="text-[11px] truncate max-w-[170px]" style={{ color: 'var(--text-3)' }}>
+                              <div className="text-[12.5px] truncate max-w-[170px]" style={{ color: 'var(--text-3)' }}>
                                 {r.aircraftType} · {r.defectLabel}
                               </div>
                             </td>
-                            <td className="py-2 pr-2.5 whitespace-nowrap">
+                            <td className="py-2.5 pr-2.5 whitespace-nowrap">
                               <span className={`ui-tag ${r.priority === 'AOG' ? 'ui-tag-danger' : r.priority === 'URGENT' ? 'ui-tag-warn' : ''}`}>
                                 {PRIORITY_LABEL[r.priority]}
                               </span>
                             </td>
                             <td
-                              className="py-2 pr-2.5 num whitespace-nowrap font-medium"
+                              className="py-2.5 pr-2.5 num whitespace-nowrap font-medium"
                               style={{ color: r.slaLeftMin != null && r.slaLeftMin <= 0 ? 'var(--danger)' : undefined }}
                             >
                               {r.slaLeftMin == null ? '—' : r.slaLeftMin <= 0 ? `-${fmtMin(-r.slaLeftMin)}` : fmtMin(r.slaLeftMin)}
                             </td>
-                            <td className="py-2 pr-2.5">
+                            <td className="py-2.5 pr-2.5">
                               <div className="whitespace-nowrap font-medium">
                                 {r.crew.length ? r.crew.join(', ') : <span style={{ color: 'var(--text-3)' }}>—</span>}
                               </div>
-                              <div className="text-[11px]" style={{ color: 'var(--text-3)' }}>
+                              <div className="text-[12.5px]" style={{ color: 'var(--text-3)' }}>
                                 {r.stage}
                               </div>
                             </td>
-                            <td className="py-2 pr-2.5 num whitespace-nowrap">
+                            <td className="py-2.5 pr-2.5 num whitespace-nowrap">
                               {r.etaMin != null ? fmtMin(r.etaMin) : '—'}
                             </td>
-                            <td className="py-2 pr-2 text-[11.5px]">
+                            <td className="py-2.5 pr-2 text-[13px]">
                               {r.backup ? (
                                 <div className="whitespace-nowrap">
                                   {r.backup.name}
@@ -284,7 +279,7 @@ export const BoardTab: React.FC<BoardTabProps> = ({
                                 <span style={{ color: 'var(--text-3)' }}>—</span>
                               )}
                             </td>
-                            <td className="py-2 pr-1 whitespace-nowrap">
+                            <td className="py-2.5 pr-1 whitespace-nowrap">
                               <span className={`ui-tag ${risk.tag}`}>
                                 {risk.label}
                                 {r.risk === 'LATE' && r.lateMin > 0 ? ` +${fmtMin(r.lateMin)}` : ''}
@@ -439,15 +434,15 @@ export const BoardTab: React.FC<BoardTabProps> = ({
             ) : (
               /* Вид: Глубокий разбор вызова */
               !selected ? (
-                <div className="text-[12.5px] py-8 text-center" style={{ color: 'var(--text-3)' }}>
-                  Выберите вызов из таблицы слева для детального анализа решений алгоритма.
+                <div className="text-[14px] py-8 text-center" style={{ color: 'var(--text-3)' }}>
+                  Выберите вызов для анализа решений
                 </div>
               ) : (
-                <div className="space-y-3.5 text-[12px]">
+                <div className="space-y-3.5 text-[14px]">
                   {/* Шапка выбранного вызова */}
                   <div className="p-2.5 rounded-lg border space-y-2" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <b className="num text-[15px] font-bold">{selected.id}</b>
+                      <b className="num text-[17px] font-bold">{selected.id}</b>
                       <span className="ui-tag num">{shortStand(selected.standLabel)}</span>
                       <span className={`ui-tag ${selected.priority === 'AOG' ? 'ui-tag-danger' : selected.priority === 'URGENT' ? 'ui-tag-warn' : ''}`}>
                         {PRIORITY_LABEL[selected.priority]}
@@ -462,7 +457,7 @@ export const BoardTab: React.FC<BoardTabProps> = ({
                       </button>
                     </div>
 
-                    <div className="text-[12px] font-medium" style={{ color: 'var(--text-2)' }}>
+                    <div className="text-[13.5px] font-medium" style={{ color: 'var(--text-2)' }}>
                       {selected.aircraftType} · {selected.defectLabel || selected.categoryLabel}
                     </div>
 
@@ -493,8 +488,8 @@ export const BoardTab: React.FC<BoardTabProps> = ({
                     </div>
 
                     {selected.crew.length === 0 ? (
-                      <div className="text-[12px] p-2 rounded border" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text-3)' }}>
-                        Бригада ещё не подобрана. Исполнители ожидают освобождения.
+                      <div className="text-[13.5px] p-2 rounded border" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text-3)' }}>
+                        Бригада не назначена
                       </div>
                     ) : (
                       <div className="space-y-1.5">
@@ -503,7 +498,7 @@ export const BoardTab: React.FC<BoardTabProps> = ({
                           return (
                             <div
                               key={m.workerId}
-                              className="flex items-center gap-2 p-2 rounded-lg border text-[12px]"
+                              className="flex items-center gap-2 p-2 rounded-lg border text-[13.5px]"
                               style={{ background: 'var(--accent-soft)', borderColor: 'var(--border)' }}
                             >
                               <span className="font-semibold">{m.workerName}</span>
@@ -512,7 +507,7 @@ export const BoardTab: React.FC<BoardTabProps> = ({
                               <span className="ml-auto num font-semibold" style={{ color: 'var(--text-2)' }}>
                                 {m.etaMinutes} мин
                               </span>
-                              {w && <span className="text-[11px]" style={{ color: 'var(--text-3)' }}>{workerStatusLabel(w)}</span>}
+                              {w && <span className="text-[12.5px]" style={{ color: 'var(--text-3)' }}>{workerStatusLabel(w)}</span>}
                             </div>
                           );
                         })}
@@ -522,7 +517,7 @@ export const BoardTab: React.FC<BoardTabProps> = ({
 
                   {/* Статистика выбора ядра */}
                   {stat && (
-                    <div className="p-2.5 rounded-lg border space-y-1.5 text-[11.5px]" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
+                    <div className="p-2.5 rounded-lg border space-y-1.5 text-[13px]" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
                       <div className="ui-label">Оценка оптимальности назначения</div>
                       <div className="grid grid-cols-2 gap-x-3 gap-y-1">
                         <div>Прибытие системы: <b className="num">{fmtNum(stat.systemEtaMinutes)} мин</b></div>
@@ -541,15 +536,15 @@ export const BoardTab: React.FC<BoardTabProps> = ({
 
                   {/* Объяснимость матрицы кандидатов B1 / B2 / A */}
                   <div className="space-y-1.5">
-                    <div className="ui-label">Кого рассматривали и почему отсеяли</div>
+                    <div className="ui-label">Кандидаты и отсев</div>
                     {explanations.length === 0 ? (
-                      <div className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>Нет данных о квалификациях стоянки.</div>
+                      <div className="text-[13px]" style={{ color: 'var(--text-3)' }}>Нет данных о квалификациях стоянки.</div>
                     ) : (
                       <div className="space-y-2">
                         {explanations.map(({ slot, rejected, busyQualified, offDuty }) => (
                           <div
                             key={slot.categoryCode}
-                            className="p-2 rounded-lg border text-[11.5px] space-y-1"
+                            className="p-2 rounded-lg border text-[13px] space-y-1"
                             style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}
                           >
                             <div className="font-bold flex items-center justify-between">
@@ -590,7 +585,7 @@ export const BoardTab: React.FC<BoardTabProps> = ({
                       {/* Изменение состава бригады */}
                       <div className="flex flex-wrap items-end gap-2">
                         {(['B1', 'B2', 'A'] as const).map(c => (
-                          <label key={c} className="text-[11px] font-semibold" style={{ color: 'var(--text-3)' }}>
+                          <label key={c} className="text-[13px] font-semibold" style={{ color: 'var(--text-3)' }}>
                             {c}
                             <input
                               className="ui-input num mt-0.5"
@@ -603,7 +598,7 @@ export const BoardTab: React.FC<BoardTabProps> = ({
                             />
                           </label>
                         ))}
-                        <label className="flex items-center gap-1.5 text-[11.5px] pb-1 cursor-pointer">
+                        <label className="flex items-center gap-1.5 text-[13.5px] pb-1 cursor-pointer">
                           <input type="checkbox" checked={rebuild} onChange={e => setRebuild(e.target.checked)} />
                           пересобрать
                         </label>
@@ -628,7 +623,7 @@ export const BoardTab: React.FC<BoardTabProps> = ({
 
                       {/* Смена приоритета */}
                       <div className="flex items-center gap-1.5">
-                        <span className="text-[11px]" style={{ color: 'var(--text-3)' }}>Приоритет:</span>
+                        <span className="text-[13px]" style={{ color: 'var(--text-3)' }}>Приоритет:</span>
                         {(['AOG', 'URGENT', 'ROUTINE'] as const).map(p => (
                           <button
                             key={p}
@@ -643,7 +638,7 @@ export const BoardTab: React.FC<BoardTabProps> = ({
                       {/* Ручное назначение свободного */}
                       {(selected.status === 'QUEUED' || selected.status === 'DISPATCHED') && (
                         <div className="flex items-center gap-2">
-                          <select className="ui-input flex-1 text-[11.5px]" value={assignId} onChange={e => setAssignId(e.target.value)}>
+                          <select className="ui-input flex-1 text-[13.5px]" value={assignId} onChange={e => setAssignId(e.target.value)}>
                             <option value="">Назначить свободного инженера...</option>
                             {freeWorkers.map(w => (
                               <option key={w.id} value={w.id}>
@@ -668,7 +663,7 @@ export const BoardTab: React.FC<BoardTabProps> = ({
                       {selected.crew.length > 0 && (
                         <div className="space-y-1">
                           {selected.crew.map(m => (
-                            <div key={m.workerId} className="flex items-center justify-between text-[11.5px]">
+                            <div key={m.workerId} className="flex items-center justify-between text-[13.5px]">
                               <span>{m.workerName} ({m.categoryCode})</span>
                               <button
                                 className="ui-btn ui-btn-sm ui-btn-danger"
@@ -684,7 +679,7 @@ export const BoardTab: React.FC<BoardTabProps> = ({
                       {/* Отмена вызова */}
                       <div className="flex items-center gap-2 pt-1">
                         <input
-                          className="ui-input flex-1 text-[11.5px]"
+                          className="ui-input flex-1 text-[13.5px]"
                           value={cancelWhy}
                           onChange={e => setCancelWhy(e.target.value)}
                           placeholder="Причина отмены..."

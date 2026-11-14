@@ -246,8 +246,8 @@ export const EconomicsTab: React.FC<EconomicsTabProps> = ({ state }) => {
       {/* Верхние сводные финансовые KPI смены */}
       <div className="ui-panel px-3.5 py-3 grid grid-cols-2 md:grid-cols-4 gap-3">
         <Stat
-          value={<>{fmtRub(totalPreventedLossRub)} <span className="text-[13px] font-normal">₽</span></>}
-          label="Предотвращённый ущерб (факт смены)"
+          value={<>{fmtRub(totalPreventedLossRub)} <span className="text-[15px] font-normal">₽</span></>}
+          label="Предотвращённый ущерб (смена)"
           tone="ok"
         />
         <Stat
@@ -257,59 +257,59 @@ export const EconomicsTab: React.FC<EconomicsTabProps> = ({ state }) => {
         />
         <Stat
           value={`${slaRatePct}%`}
-          label={`Соблюдение норматива SLA (${slaSuccessCount}/${evaluatedCalls.length || 0})`}
+          label={`Норматив SLA (${slaSuccessCount}/${evaluatedCalls.length || 0})`}
           tone={slaRatePct >= 90 ? 'ok' : slaRatePct >= 75 ? 'warn' : 'danger'}
         />
         <Stat
           value={`${workerUtilization.activePct}%`}
-          label={`Полезная утилизация смены (${workerUtilization.activeCount} чел. у бортов)`}
+          label={`Утилизация смены (${workerUtilization.activeCount} чел.)`}
         />
       </div>
 
       {/* Панель дифференцированных ставок стоимости простоя ВС */}
       <Panel
-        title="Дифференцированная стоимость минуты простоя флота"
+        title="Дифференцированная стоимость минуты простоя"
         icon={<DollarSign className="w-4 h-4" />}
         right={
-          <span className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>
-            Источник: EUROCONTROL Standard Inputs (ed. 10) · курс 95 ₽/€
+          <span className="text-[13.5px]" style={{ color: 'var(--text-3)' }}>
+            EUROCONTROL · 95 ₽/€
           </span>
         }
       >
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-[12.5px]">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-[14.5px]">
           <div className="p-3 rounded-lg border" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
             <div className="flex items-center justify-between mb-1">
               <span className="font-semibold flex items-center gap-1.5" style={{ color: 'var(--text)' }}>
-                <Plane className="w-3.5 h-3.5" /> Широкофюзеляжные
+                <Plane className="w-4 h-4" /> Широкофюзеляжные
               </span>
-              <span className="num font-bold">8 500 ₽ / мин</span>
+              <span className="num font-bold text-[14.5px]">8 500 ₽ / мин</span>
             </div>
-            <div className="text-[11.5px]" style={{ color: 'var(--accent)' }}>
-              Boeing 777-300ER, Airbus A350-900, A330. Вместимость 300–400+ пасс. Высокий риск срыва стыковочных волн и отелей по ФАП-82.
+            <div className="text-[13.5px]" style={{ color: 'var(--accent)' }}>
+              B777, A350, A330 (300–400+ пасс). Риск срыва волн и отелей.
             </div>
           </div>
 
           <div className="p-3 rounded-lg border" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
             <div className="flex items-center justify-between mb-1">
               <span className="font-semibold flex items-center gap-1.5" style={{ color: 'var(--text)' }}>
-                <Plane className="w-3.5 h-3.5" /> Узкофюзеляжные
+                <Plane className="w-4 h-4" /> Узкофюзеляжные
               </span>
-              <span className="num font-bold">4 275 ₽ / мин</span>
+              <span className="num font-bold text-[14.5px]">4 275 ₽ / мин</span>
             </div>
-            <div className="text-[11.5px]" style={{ color: 'var(--accent)' }}>
-              Airbus A320/A321, Boeing 737-800, МС-21-300. Базовый магистральный флот. Тактическая задержка у гейта (&lt; 30 мин) — €45/мин.
+            <div className="text-[13.5px]" style={{ color: 'var(--accent)' }}>
+              A320/A321, B737-800, МС-21. Базовый магистральный флот.
             </div>
           </div>
 
           <div className="p-3 rounded-lg border" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
             <div className="flex items-center justify-between mb-1">
               <span className="font-semibold flex items-center gap-1.5" style={{ color: 'var(--text)' }}>
-                <Plane className="w-3.5 h-3.5" /> Региональные
+                <Plane className="w-4 h-4" /> Региональные
               </span>
-              <span className="num font-bold">2 850 ₽ / мин</span>
+              <span className="num font-bold text-[14.5px]">2 850 ₽ / мин</span>
             </div>
-            <div className="text-[11.5px]" style={{ color: 'var(--accent)' }}>
-              Superjet 100 (SSJ-100). Прямые операционные издержки борта у гейта (~€30/мин). Быстрый перронный оборот.
+            <div className="text-[13.5px]" style={{ color: 'var(--accent)' }}>
+              Superjet 100 (SSJ-100). Быстрый перронный оборот у гейта.
             </div>
           </div>
         </div>
@@ -317,15 +317,15 @@ export const EconomicsTab: React.FC<EconomicsTabProps> = ({ state }) => {
 
       {/* Реестр экономической эффективности по вызовам смены */}
       <Panel
-        title="Реестр экономической эффективности вызовов смены"
+        title="Реестр эффективности вызовов смены"
         icon={<FileSpreadsheet className="w-4 h-4" />}
         count={evaluatedCalls.length}
         right={
           <div className="flex items-center gap-2">
-            <button className="ui-btn ui-btn-sm" onClick={exportCsv} title="Выгрузить в Excel / CSV">
+            <button className="ui-btn ui-btn-sm text-[13.5px]" onClick={exportCsv} title="Выгрузить в Excel / CSV">
               <Download className="w-3.5 h-3.5" /> Экспорт CSV
             </button>
-            <button className="ui-btn ui-btn-sm" onClick={copySummary} title="Скопировать сводку для доклада">
+            <button className="ui-btn ui-btn-sm text-[13.5px]" onClick={copySummary} title="Скопировать сводку для доклада">
               {copied ? <Check className="w-3.5 h-3.5" style={{ color: 'var(--ok)' }} /> : <Copy className="w-3.5 h-3.5" />}
               {copied ? 'Скопировано!' : 'Сводка'}
             </button>
@@ -333,22 +333,22 @@ export const EconomicsTab: React.FC<EconomicsTabProps> = ({ state }) => {
         }
       >
         {evaluatedCalls.length === 0 ? (
-          <div className="text-[12.5px] py-6 text-center" style={{ color: 'var(--text-3)' }}>
+          <div className="text-[14.5px] py-6 text-center" style={{ color: 'var(--text-3)' }}>
             Вызовов в текущей смене ещё не зарегистрировано.
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-[12px]">
+            <table className="w-full text-[14px]">
               <thead>
                 <tr className="text-left border-b" style={{ borderColor: 'var(--border)', color: 'var(--text-3)' }}>
-                  <th className="py-2 pr-3 font-medium">Вызов / Стоянка</th>
-                  <th className="py-2 pr-3 font-medium">Тип ВС</th>
-                  <th className="py-2 pr-3 font-medium">Дефект / Категория</th>
-                  <th className="py-2 pr-3 font-medium">Приоритет</th>
-                  <th className="py-2 pr-3 font-medium">SLA / Прибытие</th>
-                  <th className="py-2 pr-3 font-medium">Выигрыш времени</th>
-                  <th className="py-2 pr-3 font-medium">Ставка простоя</th>
-                  <th className="py-2 pr-1 font-medium text-right">Спасённые средства</th>
+                  <th className="py-2.5 pr-3 font-medium">Вызов / Стоянка</th>
+                  <th className="py-2.5 pr-3 font-medium">Тип ВС</th>
+                  <th className="py-2.5 pr-3 font-medium">Дефект / Категория</th>
+                  <th className="py-2.5 pr-3 font-medium">Приоритет</th>
+                  <th className="py-2.5 pr-3 font-medium">SLA / Прибытие</th>
+                  <th className="py-2.5 pr-3 font-medium">Выигрыш времени</th>
+                  <th className="py-2.5 pr-3 font-medium">Ставка простоя</th>
+                  <th className="py-2.5 pr-1 font-medium text-right">Спасённые средства</th>
                 </tr>
               </thead>
               <tbody>
@@ -365,7 +365,7 @@ export const EconomicsTab: React.FC<EconomicsTabProps> = ({ state }) => {
                       </td>
                       <td className="py-2 pr-3 whitespace-nowrap">
                         <div className="font-medium">{c.task.aircraftType || 'Airbus A320'}</div>
-                        <div className="text-[10.5px]" style={{ color: 'var(--text-3)' }}>
+                        <div className="text-[12.5px]" style={{ color: 'var(--text-3)' }}>
                           {c.costPerMin === 8500 ? 'Широкофюзеляжный' : c.costPerMin === 2850 ? 'Региональный' : 'Узкофюзеляжный'}
                         </div>
                       </td>
@@ -381,7 +381,7 @@ export const EconomicsTab: React.FC<EconomicsTabProps> = ({ state }) => {
                         <span style={{ color: c.withinSla ? 'var(--ok)' : 'var(--danger)' }}>
                           {c.arrivalMin != null ? fmtMin(c.arrivalMin) : '—'}
                         </span>
-                        <span className="text-[11px]" style={{ color: 'var(--text-3)' }}> / {c.slaLimit} мин</span>
+                        <span className="text-[13px]" style={{ color: 'var(--text-3)' }}> / {c.slaLimit} мин</span>
                       </td>
                       <td className="py-2 pr-3 num whitespace-nowrap">
                         {hasGain ? (
@@ -409,17 +409,17 @@ export const EconomicsTab: React.FC<EconomicsTabProps> = ({ state }) => {
 
       {/* Интерактивный калькулятор масштабирования и окупаемости */}
       <Panel
-        title="Интерактивный сценарный калькулятор масштаба SVO и окупаемости внедрения"
+        title="Сценарный калькулятор окупаемости SVO"
         icon={<Calculator className="w-4 h-4" />}
         right={<span className="ui-tag ui-tag-accent">Модель CAPEX / OPEX</span>}
       >
         <div className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-[12px]">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-[14px]">
             {/* Ползунок 1: Суточные вылеты */}
-            <div className="p-2.5 rounded-lg border space-y-1" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
+            <div className="p-3 rounded-lg border space-y-1.5" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
               <div className="flex justify-between">
                 <span style={{ color: 'var(--text-3)' }}>Вылетов в сутки (SVO):</span>
-                <b className="num">{dailyFlights} пар</b>
+                <b className="num text-[14.5px]">{dailyFlights} пар</b>
               </div>
               <input
                 type="range"
@@ -430,18 +430,18 @@ export const EconomicsTab: React.FC<EconomicsTabProps> = ({ state }) => {
                 onChange={e => setDailyFlights(Number(e.target.value))}
                 className="w-full accent-[var(--accent)] cursor-pointer"
               />
-              <div className="flex justify-between text-[10.5px]" style={{ color: 'var(--text-3)' }}>
+              <div className="flex justify-between text-[12.5px]" style={{ color: 'var(--text-3)' }}>
                 <span>50</span>
-                <span>Терминалы B/C: 160</span>
+                <span>Норма: 160</span>
                 <span>300</span>
               </div>
             </div>
 
             {/* Ползунок 2: Частота внеплановых дефектов */}
-            <div className="p-2.5 rounded-lg border space-y-1" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
+            <div className="p-3 rounded-lg border space-y-1.5" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
               <div className="flex justify-between">
                 <span style={{ color: 'var(--text-3)' }}>Частота дефектов ОТО:</span>
-                <b className="num">{defectRatePct}%</b>
+                <b className="num text-[14.5px]">{defectRatePct}%</b>
               </div>
               <input
                 type="range"
@@ -452,18 +452,18 @@ export const EconomicsTab: React.FC<EconomicsTabProps> = ({ state }) => {
                 onChange={e => setDefectRatePct(Number(e.target.value))}
                 className="w-full accent-[var(--accent)] cursor-pointer"
               />
-              <div className="flex justify-between text-[10.5px]" style={{ color: 'var(--text-3)' }}>
-                <span>2% (норма)</span>
-                <span>Отрасль: ~5.5%</span>
-                <span>12% (непогода)</span>
+              <div className="flex justify-between text-[12.5px]" style={{ color: 'var(--text-3)' }}>
+                <span>2%</span>
+                <span>5.5%</span>
+                <span>12%</span>
               </div>
             </div>
 
             {/* Ползунок 3: Доля на критическом пути оборота */}
-            <div className="p-2.5 rounded-lg border space-y-1" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
+            <div className="p-3 rounded-lg border space-y-1.5" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
               <div className="flex justify-between">
                 <span style={{ color: 'var(--text-3)' }}>На критическом пути:</span>
-                <b className="num">{criticalSharePct}%</b>
+                <b className="num text-[14.5px]">{criticalSharePct}%</b>
               </div>
               <input
                 type="range"
@@ -474,18 +474,18 @@ export const EconomicsTab: React.FC<EconomicsTabProps> = ({ state }) => {
                 onChange={e => setCriticalSharePct(Number(e.target.value))}
                 className="w-full accent-[var(--accent)] cursor-pointer"
               />
-              <div className="flex justify-between text-[10.5px]" style={{ color: 'var(--text-3)' }}>
-                <span>10% (буфер)</span>
-                <span>Стандарт: 35%</span>
-                <span>60% (пик)</span>
+              <div className="flex justify-between text-[12.5px]" style={{ color: 'var(--text-3)' }}>
+                <span>10%</span>
+                <span>35%</span>
+                <span>60%</span>
               </div>
             </div>
 
             {/* Ползунок 4: Ручной поиск инженера диспетчером */}
-            <div className="p-2.5 rounded-lg border space-y-1" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
+            <div className="p-3 rounded-lg border space-y-1.5" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
               <div className="flex justify-between">
                 <span style={{ color: 'var(--text-3)' }}>Ручной поиск/звонки:</span>
-                <b className="num">{manualSearchMin.toFixed(1)} мин</b>
+                <b className="num text-[14.5px]">{manualSearchMin.toFixed(1)} мин</b>
               </div>
               <input
                 type="range"
@@ -496,9 +496,9 @@ export const EconomicsTab: React.FC<EconomicsTabProps> = ({ state }) => {
                 onChange={e => setManualSearchMin(Number(e.target.value))}
                 className="w-full accent-[var(--accent)] cursor-pointer"
               />
-              <div className="flex justify-between text-[10.5px]" style={{ color: 'var(--text-3)' }}>
+              <div className="flex justify-between text-[12.5px]" style={{ color: 'var(--text-3)' }}>
                 <span>0.5 мин</span>
-                <span>Хронометраж: 2.0</span>
+                <span>2.0 мин</span>
                 <span>5.0 мин</span>
               </div>
             </div>
@@ -507,42 +507,42 @@ export const EconomicsTab: React.FC<EconomicsTabProps> = ({ state }) => {
           {/* Итоговые результаты прогноза и инвестиционной модели */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 pt-1">
             <div className="p-3 rounded-lg border" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
-              <div className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>Суточный экономический эффект</div>
-              <div className="num text-[18px] font-bold mt-1" style={{ color: 'var(--accent)' }}>
+              <div className="text-[13.5px]" style={{ color: 'var(--text-3)' }}>Суточный эффект</div>
+              <div className="num text-[20px] font-bold mt-1" style={{ color: 'var(--accent)' }}>
                 +{fmtRub(dailyBenefitRub)} ₽
               </div>
-              <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-3)' }}>
-                Сэкономлено ~{dailySavedMin} мин задержек в день
+              <div className="text-[13px] mt-0.5" style={{ color: 'var(--text-3)' }}>
+                ~{dailySavedMin} мин задержек в день
               </div>
             </div>
 
             <div className="p-3 rounded-lg border" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
-              <div className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>Годовой предотвращённый ущерб</div>
-              <div className="num text-[18px] font-bold mt-1" style={{ color: 'var(--accent)' }}>
+              <div className="text-[13.5px]" style={{ color: 'var(--text-3)' }}>Предотвращённый ущерб (год)</div>
+              <div className="num text-[20px] font-bold mt-1" style={{ color: 'var(--accent)' }}>
                 ~{fmtRub(yearlyBenefitRub)} ₽
               </div>
-              <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-3)' }}>
-                Спасённое блок-время: <b>~{yearlySavedHours} ч / год</b>
+              <div className="text-[13px] mt-0.5" style={{ color: 'var(--text-3)' }}>
+                Блок-время: <b>~{yearlySavedHours} ч/год</b>
               </div>
             </div>
 
             <div className="p-3 rounded-lg border" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
-              <div className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>Срок окупаемости внедрения</div>
-              <div className="num text-[18px] font-bold mt-1" style={{ color: 'var(--accent)' }}>
+              <div className="text-[13.5px]" style={{ color: 'var(--text-3)' }}>Срок окупаемости</div>
+              <div className="num text-[20px] font-bold mt-1" style={{ color: 'var(--accent)' }}>
                 {paybackMonths != null ? `${paybackMonths} мес.` : '—'}
               </div>
-              <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-3)' }}>
+              <div className="text-[13px] mt-0.5" style={{ color: 'var(--text-3)' }}>
                 CAPEX 8.5 млн ₽ · OPEX 1.8 млн ₽/год
               </div>
             </div>
 
             <div className="p-3 rounded-lg border" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
-              <div className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>3-летний чистый ROI проекта</div>
-              <div className="num text-[18px] font-bold mt-1" style={{ color: 'var(--accent)' }}>
+              <div className="text-[13.5px]" style={{ color: 'var(--text-3)' }}>Чистый ROI (3 года)</div>
+              <div className="num text-[20px] font-bold mt-1" style={{ color: 'var(--accent)' }}>
                 +{threeYearRoiPct}%
               </div>
-              <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-3)' }}>
-                Чистый доход: <b>+{fmtRub(threeYearNetRub)} ₽</b>
+              <div className="text-[13px] mt-0.5" style={{ color: 'var(--text-3)' }}>
+                Доход: <b>+{fmtRub(threeYearNetRub)} ₽</b>
               </div>
             </div>
           </div>

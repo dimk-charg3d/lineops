@@ -33,7 +33,7 @@ import { Logo } from '../components/Logo';
 type Tab = 'MONITOR' | 'BOARD' | 'ECONOMICS' | 'CATALOG' | 'CREW' | 'INTEGRATIONS' | 'SESSIONS';
 const TAB_LABEL: Record<Tab, string> = {
   MONITOR: 'Мониторинг',
-  BOARD: 'Решения и разбор',
+  BOARD: 'Разбор решений',
   ECONOMICS: 'Экономика',
   CATALOG: 'Каталог',
   CREW: 'Смена',
@@ -58,9 +58,9 @@ const LoginPanel: React.FC<{ auth: ReturnType<typeof useServerAuth> }> = ({ auth
         <h1 className="text-[20px] font-bold mt-1">Кабинет начальника смены</h1>
       </div>
       {auth.health?.openStand
-        ? <div className="text-[12.5px]" style={{ color: 'var(--text-3)' }}>Открытый стенд: вход выполняется автоматически…</div>
+        ? <div className="text-[14.5px]" style={{ color: 'var(--text-3)' }}>Открытый стенд: вход выполняется автоматически…</div>
         : <ShiftEntry check={checkAccount} enter={auth.enter} adopt={auth.adoptSession} registration={!!auth.health?.registration} defaultRole="SHIFT_LEAD" onDone={() => undefined} />}
-      <a className="ui-btn w-full justify-center" href={window.location.pathname + window.location.search} onClick={e => { e.preventDefault(); openRoleUi('DISPATCHER'); }}>Вернуться к диспетчерской</a>
+      <a className="ui-btn w-full justify-center text-[14px]" href={window.location.pathname + window.location.search} onClick={e => { e.preventDefault(); openRoleUi('DISPATCHER'); }}>Вернуться к диспетчерской</a>
     </div>
   </div>
 );
@@ -79,11 +79,9 @@ const RoleSwitchPanel: React.FC<{
       <form className="ui-panel w-full max-w-md p-5 space-y-4" onSubmit={e => { e.preventDefault(); if (needLeadLogin) onLeadLogin(password); else onSwitch(); }}>
         <div>
           <div className="ui-label">LineOps · рабочее место</div>
-          <h1 className="text-[20px] font-bold mt-1">Вы за пультом диспетчера{room ? <> · смена <span className="num">{room}</span></> : null}</h1>
-          <p className="text-[12.5px] mt-1" style={{ color: 'var(--text-3)' }}>
-            {needLeadLogin
-              ? 'Кабинет начальника меняет каталог и решения системы, поэтому нужен пароль начальника смены. Смена останется той же.'
-              : 'Аккаунт и смена останутся теми же. В кабинете начальника — мониторинг, разбор решений, каталог и настройки смены.'}
+          <h1 className="text-[22px] font-bold mt-1">Вы за пультом диспетчера{room ? <> · смена <span className="num">{room}</span></> : null}</h1>
+          <p className="text-[14.5px] mt-1" style={{ color: 'var(--text-3)' }}>
+            {needLeadLogin ? 'Требуется пароль начальника смены.' : 'Переход в кабинет начальника смены.'}
           </p>
         </div>
         {needLeadLogin && (
@@ -91,13 +89,13 @@ const RoleSwitchPanel: React.FC<{
             <input className="ui-input mt-1" type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" autoFocus />
           </label>
         )}
-        {error && <div className="text-[12.5px]" style={{ color: 'var(--danger)' }} role="alert">{error}</div>}
-        <button type="submit" className="ui-btn ui-btn-primary w-full" style={{ height: 40 }} disabled={busy || (needLeadLogin && !password)}>
+        {error && <div className="text-[14px]" style={{ color: 'var(--danger)' }} role="alert">{error}</div>}
+        <button type="submit" className="ui-btn ui-btn-primary w-full text-[14px]" style={{ height: 40 }} disabled={busy || (needLeadLogin && !password)}>
           <LayoutDashboard className="w-4 h-4" /> {busy ? 'Вхожу…' : needLeadLogin ? 'Войти как начальник смены' : 'Открыть кабинет начальника'}
         </button>
         <div className="flex gap-2">
-          <a className="ui-btn flex-1 justify-center" href={`${window.location.pathname}${window.location.search}`} onClick={e => { e.preventDefault(); openRoleUi('DISPATCHER'); }}>Остаться диспетчером</a>
-          <button type="button" className="ui-btn" onClick={onLogout}>Выйти</button>
+          <a className="ui-btn flex-1 justify-center text-[14px]" href={`${window.location.pathname}${window.location.search}`} onClick={e => { e.preventDefault(); openRoleUi('DISPATCHER'); }}>Остаться диспетчером</a>
+          <button type="button" className="ui-btn text-[14px]" onClick={onLogout}>Выйти</button>
         </div>
       </form>
     </div>
@@ -269,9 +267,9 @@ export const ShiftLeadApp: React.FC = () => {
           {(Object.keys(TAB_LABEL) as Tab[]).map(t => {
             const badge = t === 'MONITOR' ? anomalyResult.anomalies.length : t === 'BOARD' ? (state.decisionBoard?.late ?? 0) : 0;
             return (
-              <button key={t} data-active={tab === t} onClick={() => setTab(t)} className="flex items-center gap-1.5" role="tab" aria-selected={tab === t}>
+              <button key={t} data-active={tab === t} onClick={() => setTab(t)} className="flex items-center gap-1.5 text-[14px]" role="tab" aria-selected={tab === t}>
                 {TAB_ICON[t]} {TAB_LABEL[t]}
-                {badge > 0 && <span className={`ui-tag ${t === 'BOARD' ? 'ui-tag-danger' : 'ui-tag-warn'} num`} style={{ height: 18, padding: '0 5px' }} title={t === 'BOARD' ? 'Вызовов, которые не успевают в норматив' : undefined}>{badge}</span>}
+                {badge > 0 && <span className={`ui-tag ${t === 'BOARD' ? 'ui-tag-danger' : 'ui-tag-warn'} num text-[12px]`} style={{ height: 18, padding: '0 5px' }} title={t === 'BOARD' ? 'Вызовов, которые не успевают в норматив' : undefined}>{badge}</span>}
               </button>
             );
           })}
@@ -280,14 +278,14 @@ export const ShiftLeadApp: React.FC = () => {
         <div className="flex-1" />
 
         <div className="flex items-center gap-2 shrink-0">
-          <span className="text-[12px] hidden md:inline" style={{ color: 'var(--text-3)' }}>Смена <b className="num" style={{ color: 'var(--text)' }}>{session?.room}</b></span>
-          <span className="ui-tag num" title="Часы смены">{formatSimClock(state.simClockSec, state.shiftStartHour)}</span>
-          <span className="ui-tag num">{state.isPaused ? 'пауза' : `×${state.simSpeed}`}</span>
-          <span className={`ui-tag ${remoteShift.lostAt ? 'ui-tag-danger' : 'ui-tag-ok'}`}>{remoteShift.lostAt ? 'нет связи' : 'сервер на связи'}</span>
-          <button className="ui-btn" onClick={() => void switchToDispatcher({})} disabled={roleBusy} title="Остаться тем же аккаунтом и сменой, перейти на экран диспетчера">
+          <span className="text-[14px] hidden md:inline" style={{ color: 'var(--text-3)' }}>Смена <b className="num" style={{ color: 'var(--text)' }}>{session?.room}</b></span>
+          <span className="ui-tag num text-[13px]" title="Часы смены">{formatSimClock(state.simClockSec, state.shiftStartHour)}</span>
+          <span className="ui-tag num text-[13px]">{state.isPaused ? 'пауза' : `×${state.simSpeed}`}</span>
+          <span className={`ui-tag text-[13px] ${remoteShift.lostAt ? 'ui-tag-danger' : 'ui-tag-ok'}`}>{remoteShift.lostAt ? 'нет связи' : 'сервер на связи'}</span>
+          <button className="ui-btn text-[14px]" onClick={() => void switchToDispatcher({})} disabled={roleBusy} title="Остаться тем же аккаунтом и сменой, перейти на экран диспетчера">
             <ArrowLeftRight className="w-4 h-4" /> {roleBusy ? 'Переключаю…' : 'Диспетчерская'}
           </button>
-          <button className="ui-btn" onClick={auth.logout}>Выйти</button>
+          <button className="ui-btn text-[14px]" onClick={auth.logout}>Выйти</button>
         </div>
       </header>
 
