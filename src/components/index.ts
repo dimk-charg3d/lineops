@@ -26,4 +26,5 @@ export { WorkerCard } from './WorkerCard';
 export { CoveragePanel } from './CoveragePanel';
 export { VoiceDispatchWidget } from './VoiceDispatchWidget';
 export { WelcomeBlueprintModal } from './WelcomeBlueprintModal';
+export { ContestModal } from './ContestModal';
 

@@ -67,7 +67,8 @@ import {
   WorkerCard,
   CoveragePanel,
   VoiceDispatchWidget,
-  WelcomeBlueprintModal
+  WelcomeBlueprintModal,
+  ContestModal
 } from './components';
 
 const LocationBuilderWorkspace = React.lazy(() => import('./components/LocationBuilderWorkspace'));
@@ -126,6 +127,11 @@ export function App() {
   const [isShiftModalOpen, setIsShiftModalOpen] = useState(false);
   const [isRegulationOpen, setIsRegulationOpen] = useState(false);
   const [isIntegrationOpen, setIsIntegrationOpen] = useState(false);
+  const [isContestOpen, setIsContestOpen] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('contest') === '1';
+    } catch { return false; }
+  });
   const [isLocationBuilderOpen, setIsLocationBuilderOpen] = useState(false);
   const [isBlueprintOpen, setIsBlueprintOpen] = useState(() => {
     try {
@@ -1127,6 +1133,11 @@ export function App() {
         onSetAlgorithm={algorithm => applyRegulation({ ...regulation, algorithm })}
       />
 
+      <ContestModal
+        isOpen={isContestOpen}
+        onClose={() => setIsContestOpen(false)}
+      />
+
       {/* Служебное сообщение системы */}
       {notificationBanner && (
         <div
@@ -1167,6 +1178,7 @@ export function App() {
         onOpenTechLog={() => setIsTechLogOpen(true)}
         onOpenShiftConfig={() => setIsShiftModalOpen(true)}
         onOpenRegulation={() => setIsRegulationOpen(true)}
+        onOpenContest={() => setIsContestOpen(true)}
         role={role}
         onRoleChange={handleRoleChange}
         dispatchMode={regulation.dispatchMode}
