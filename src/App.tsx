@@ -1139,7 +1139,6 @@ export function App() {
         onOpenTechLog={() => setIsTechLogOpen(true)}
         onOpenShiftConfig={() => setIsShiftModalOpen(true)}
         onOpenRegulation={() => setIsRegulationOpen(true)}
-        onOpenBlueprint={() => setIsBlueprintOpen(true)}
         role={role}
         onRoleChange={handleRoleChange}
         dispatchMode={regulation.dispatchMode}
