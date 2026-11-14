@@ -411,7 +411,7 @@ export const EconomicsTab: React.FC<EconomicsTabProps> = ({ state }) => {
       <Panel
         title="Интерактивный сценарный калькулятор масштаба SVO и окупаемости внедрения"
         icon={<Calculator className="w-4 h-4" />}
-        right={<span className="ui-tag ui-tag-ok">Модель CAPEX / OPEX</span>}
+        right={<span className="ui-tag ui-tag-accent">Модель CAPEX / OPEX</span>}
       >
         <div className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-[12px]">
@@ -463,7 +463,7 @@ export const EconomicsTab: React.FC<EconomicsTabProps> = ({ state }) => {
             <div className="p-2.5 rounded-lg border space-y-1" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
               <div className="flex justify-between">
                 <span style={{ color: 'var(--text-3)' }}>На критическом пути:</span>
-                <b className="num" style={{ color: 'var(--warn)' }}>{criticalSharePct}%</b>
+                <b className="num">{criticalSharePct}%</b>
               </div>
               <input
                 type="range"
@@ -472,7 +472,7 @@ export const EconomicsTab: React.FC<EconomicsTabProps> = ({ state }) => {
                 step="5"
                 value={criticalSharePct}
                 onChange={e => setCriticalSharePct(Number(e.target.value))}
-                className="w-full accent-[var(--warn)] cursor-pointer"
+                className="w-full accent-[var(--accent)] cursor-pointer"
               />
               <div className="flex justify-between text-[10.5px]" style={{ color: 'var(--text-3)' }}>
                 <span>10% (буфер)</span>
@@ -508,7 +508,7 @@ export const EconomicsTab: React.FC<EconomicsTabProps> = ({ state }) => {
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 pt-1">
             <div className="p-3 rounded-lg border" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
               <div className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>Суточный экономический эффект</div>
-              <div className="num text-[18px] font-bold mt-1" style={{ color: 'var(--ok)' }}>
+              <div className="num text-[18px] font-bold mt-1" style={{ color: 'var(--accent)' }}>
                 +{fmtRub(dailyBenefitRub)} ₽
               </div>
               <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-3)' }}>
@@ -518,7 +518,7 @@ export const EconomicsTab: React.FC<EconomicsTabProps> = ({ state }) => {
 
             <div className="p-3 rounded-lg border" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
               <div className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>Годовой предотвращённый ущерб</div>
-              <div className="num text-[18px] font-bold mt-1" style={{ color: 'var(--ok)' }}>
+              <div className="num text-[18px] font-bold mt-1" style={{ color: 'var(--accent)' }}>
                 ~{fmtRub(yearlyBenefitRub)} ₽
               </div>
               <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-3)' }}>
@@ -538,7 +538,7 @@ export const EconomicsTab: React.FC<EconomicsTabProps> = ({ state }) => {
 
             <div className="p-3 rounded-lg border" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
               <div className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>3-летний чистый ROI проекта</div>
-              <div className="num text-[18px] font-bold mt-1" style={{ color: 'var(--ok)' }}>
+              <div className="num text-[18px] font-bold mt-1" style={{ color: 'var(--accent)' }}>
                 +{threeYearRoiPct}%
               </div>
               <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-3)' }}>
