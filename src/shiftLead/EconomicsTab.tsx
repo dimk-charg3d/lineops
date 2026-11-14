@@ -279,36 +279,36 @@ export const EconomicsTab: React.FC<EconomicsTabProps> = ({ state }) => {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-[12.5px]">
           <div className="p-3 rounded-lg border" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
             <div className="flex items-center justify-between mb-1">
-              <span className="font-semibold flex items-center gap-1.5" style={{ color: 'var(--danger)' }}>
+              <span className="font-semibold flex items-center gap-1.5" style={{ color: 'var(--text)' }}>
                 <Plane className="w-3.5 h-3.5" /> Широкофюзеляжные
               </span>
               <span className="num font-bold">8 500 ₽ / мин</span>
             </div>
-            <div className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>
+            <div className="text-[11.5px]" style={{ color: 'var(--accent)' }}>
               Boeing 777-300ER, Airbus A350-900, A330. Вместимость 300–400+ пасс. Высокий риск срыва стыковочных волн и отелей по ФАП-82.
             </div>
           </div>
 
           <div className="p-3 rounded-lg border" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
             <div className="flex items-center justify-between mb-1">
-              <span className="font-semibold flex items-center gap-1.5" style={{ color: 'var(--accent)' }}>
+              <span className="font-semibold flex items-center gap-1.5" style={{ color: 'var(--text)' }}>
                 <Plane className="w-3.5 h-3.5" /> Узкофюзеляжные
               </span>
               <span className="num font-bold">4 275 ₽ / мин</span>
             </div>
-            <div className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>
+            <div className="text-[11.5px]" style={{ color: 'var(--accent)' }}>
               Airbus A320/A321, Boeing 737-800, МС-21-300. Базовый магистральный флот. Тактическая задержка у гейта (&lt; 30 мин) — €45/мин.
             </div>
           </div>
 
           <div className="p-3 rounded-lg border" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
             <div className="flex items-center justify-between mb-1">
-              <span className="font-semibold flex items-center gap-1.5" style={{ color: 'var(--ok)' }}>
+              <span className="font-semibold flex items-center gap-1.5" style={{ color: 'var(--text)' }}>
                 <Plane className="w-3.5 h-3.5" /> Региональные
               </span>
               <span className="num font-bold">2 850 ₽ / мин</span>
             </div>
-            <div className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>
+            <div className="text-[11.5px]" style={{ color: 'var(--accent)' }}>
               Superjet 100 (SSJ-100). Прямые операционные издержки борта у гейта (~€30/мин). Быстрый перронный оборот.
             </div>
           </div>
