@@ -8,7 +8,7 @@
  * ============================================================================
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, LayoutDashboard, LogIn, MonitorSmartphone, RefreshCw, Scale, Users, WifiOff, ArrowLeftRight, TrendingUp } from 'lucide-react';
+import { BookOpen, LayoutDashboard, LogIn, MonitorSmartphone, RefreshCw, Scale, Users, WifiOff, ArrowLeftRight, TrendingUp, Network } from 'lucide-react';
 import { useServerAuth } from '../hooks/useServerAuth';
 import { useRemoteShift } from '../hooks/useRemoteShift';
 import { checkAccount, fetchTimeline, type TimelineRow } from '../services/serverLink';
@@ -26,16 +26,18 @@ import { BoardTab } from './BoardTab';
 import { EconomicsTab } from './EconomicsTab';
 import { CatalogTab } from './CatalogTab';
 import { CrewTab } from './CrewTab';
+import { IntegrationsTab } from './IntegrationsTab';
 import { SessionsTab } from './SessionsTab';
 import { Logo } from '../components/Logo';
 
-type Tab = 'MONITOR' | 'BOARD' | 'ECONOMICS' | 'CATALOG' | 'CREW' | 'SESSIONS';
+type Tab = 'MONITOR' | 'BOARD' | 'ECONOMICS' | 'CATALOG' | 'CREW' | 'INTEGRATIONS' | 'SESSIONS';
 const TAB_LABEL: Record<Tab, string> = {
   MONITOR: 'Мониторинг',
   BOARD: 'Решения и разбор',
   ECONOMICS: 'Экономика',
   CATALOG: 'Каталог',
   CREW: 'Смена',
+  INTEGRATIONS: 'Интеграции и API',
   SESSIONS: 'Сессии'
 };
 const TAB_ICON: Record<Tab, React.ReactNode> = {
@@ -43,8 +45,9 @@ const TAB_ICON: Record<Tab, React.ReactNode> = {
   BOARD: <Scale className="w-4 h-4" />,
   ECONOMICS: <TrendingUp className="w-4 h-4" />,
   CATALOG: <BookOpen className="w-4 h-4" />,
-  SESSIONS: <MonitorSmartphone className="w-4 h-4" />,
-  CREW: <Users className="w-4 h-4" />
+  CREW: <Users className="w-4 h-4" />,
+  INTEGRATIONS: <Network className="w-4 h-4" />,
+  SESSIONS: <MonitorSmartphone className="w-4 h-4" />
 };
 
 const LoginPanel: React.FC<{ auth: ReturnType<typeof useServerAuth> }> = ({ auth }) => (
@@ -108,6 +111,11 @@ export const ShiftLeadApp: React.FC = () => {
       const h = (window.location.hash || '').toLowerCase();
       const s = (window.location.search || '').toLowerCase();
       if (h.includes('sessions') || s.includes('sessions')) return 'SESSIONS';
+      if (h.includes('integrat') || s.includes('integrat') || h.includes('api') || s.includes('api')) return 'INTEGRATIONS';
+      if (h.includes('economics') || s.includes('economics')) return 'ECONOMICS';
+      if (h.includes('catalog') || s.includes('catalog')) return 'CATALOG';
+      if (h.includes('crew') || s.includes('crew')) return 'CREW';
+      if (h.includes('board') || s.includes('board')) return 'BOARD';
     } catch {}
     return 'MONITOR';
   });
@@ -318,6 +326,7 @@ export const ShiftLeadApp: React.FC = () => {
         )}
         {tab === 'ECONOMICS' && <EconomicsTab state={state} />}
         {tab === 'CATALOG' && <CatalogTab catalog={state.faultCatalog ?? { overrides: {}, custom: [] }} send={command} />}
+        {tab === 'INTEGRATIONS' && session && <IntegrationsTab session={session} />}
         {tab === 'SESSIONS' && session && <SessionsTab session={session} />}
         {tab === 'CREW' && (
           <CrewTab
