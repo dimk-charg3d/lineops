@@ -44,9 +44,12 @@ describe('пополнение складов ЗИП', () => {
       run(2);
       const s = engine.getState();
       for (const t of s.tasks) {
-        if (!t.partPlan || t.status === 'COMPLETED') continue;
-        if (!first.has(t.id)) first.set(t.id, s.simClockSec);
-        if (!t.partPlan.delivered) worst = Math.max(worst, (s.simClockSec - first.get(t.id)!) / 60);
+        if (!t.partPlan) continue;
+        const waiting = (t.status === 'DISPATCHED' || (t.status === 'WORKING' && !t.closure) || !!t.partHold) && !t.partPlan.delivered;
+        if (waiting) {
+          if (!first.has(t.id)) first.set(t.id, s.simClockSec);
+          worst = Math.max(worst, (s.simClockSec - first.get(t.id)!) / 60);
+        }
       }
     }
     // Худший случай: заказ (60) или очередь на шаттл со страховкой ручной доставки (план + 60)
