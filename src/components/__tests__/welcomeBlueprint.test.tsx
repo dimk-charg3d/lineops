@@ -47,7 +47,7 @@ describe('WelcomeBlueprintModal', () => {
     expect(html).toContain('СВОЙ ПРОТОКОЛ СВЯЗИ');
     expect(html).toContain('МЕТРИКИ');
     expect(html).toContain('CI/CD');
-    expect(html).toContain('ПРИЛОЖУХА');
+    expect(html).toContain('ПРИЛОЖЕНИЕ');
 
     // Удалённый чекбокс автооткрытия
     expect(html).not.toContain('Не открывать чертёж при запуске');
