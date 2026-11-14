@@ -14,10 +14,13 @@
 .dark {
   --bg: #0a0e13;
   --surface: #111720;
+  --surface-1: #111720;
   --surface-2: #171f2a;
   --surface-3: #1e2835;
   --border: #222c39;
+  --border-subtle: #1c2532;
   --border-strong: #33404f;
+  --line-subtle: rgba(255, 255, 255, 0.06);
   --text: #e7edf4;
   --text-2: #a3afbd;
   --text-3: #6f7c8c;

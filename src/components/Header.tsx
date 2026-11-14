@@ -490,6 +490,14 @@ export const Header: React.FC<HeaderProps> = ({
                 <span className="flex-1">Параметры смены</span>
                 <span className="num" style={{ color: 'var(--text-3)' }}>{getRegulation().slaMinutes} мин · {getRegulation().priorityMode === 'AOG_FIRST' ? 'AOG' : 'норм.'}</span>
               </button>
+              <button
+                className={menuItem}
+                onClick={() => { onOpenIntegration(); setIsMoreOpen(false); }}
+                title="Интеграции с внешними системами: OpenAPI, REST /api/v1, вебхуки, API-ключи"
+              >
+                <Link2 className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
+                <span className="flex-1">Интеграции и API</span>
+              </button>
               {onOpenTechLog && (
                 <button className={menuItem} onClick={() => { onOpenTechLog(); setIsMoreOpen(false); }} title="Записи по каждому вызову: дефект по ATA, бригада, прибытие, работы и допуск к эксплуатации (CRS)">
                   <NotebookText className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
