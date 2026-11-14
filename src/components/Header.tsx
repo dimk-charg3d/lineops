@@ -582,8 +582,8 @@ export const Header: React.FC<HeaderProps> = ({
               )}
 
               <div className="my-1.5 h-px" style={{ background: 'var(--border)' }} />
-              <div className="ui-label px-2.5 pt-1 pb-1">
-                Кем работаю в этой смене
+              <div className="ui-label px-2.5 pt-1 pb-1 text-[13px]">
+                Роль в смене
               </div>
               {(Object.keys(ROLE_LABEL) as Role[]).map(r => (
                 <button
@@ -591,17 +591,14 @@ export const Header: React.FC<HeaderProps> = ({
                   className={menuItem}
                   onClick={() => onRoleChange(r)}
                   title={r === 'SHIFT_LEAD'
-                    ? 'Свой кабинет: мониторинг, разбор решений, каталог и смены'
-                    : 'Свой экран: карта, новые вызовы и назначения'}
+                    ? 'Кабинет: мониторинг, разбор решений, каталог и смены'
+                    : 'Пульт: карта, новые вызовы и назначения'}
                 >
                   <Check className="w-4 h-4" style={{ color: 'var(--accent-text)', visibility: role === r ? 'visible' : 'hidden' }} />
-                  <span className="flex-1">{ROLE_LABEL[r]}</span>
-                  <span className="text-[11px]" style={{ color: 'var(--text-3)' }}>{r === 'SHIFT_LEAD' ? 'кабинет' : 'пульт'}</span>
+                  <span className="flex-1 text-[14.5px]">{ROLE_LABEL[r]}</span>
+                  <span className="text-[13px]" style={{ color: 'var(--text-3)' }}>{r === 'SHIFT_LEAD' ? 'кабинет' : 'пульт'}</span>
                 </button>
               ))}
-              <div className="px-2.5 pb-1 text-[11px] leading-snug" style={{ color: 'var(--text-3)' }}>
-                Аккаунт и смена те же. Роль можно менять в любую сторону, пароль не нужен.
-              </div>
             </div>
           )}
         </div>

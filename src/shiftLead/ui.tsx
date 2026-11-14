@@ -31,8 +31,8 @@ export const Panel: React.FC<{
   >
     <div className="px-3.5 pt-2.5 pb-1 shrink-0 flex items-center gap-2 min-h-[32px]">
       {icon && <span className="shrink-0 flex [&>svg]:w-3.5 [&>svg]:h-3.5" style={{ color: toneColor(tone) ?? 'var(--text-3)' }}>{icon}</span>}
-      <h2 className="text-[12.5px] font-semibold min-w-0 truncate">{title}</h2>
-      {count != null && <span className="num text-[12px]" style={{ color: tone ? toneColor(tone) : 'var(--text-3)' }}>{count}</span>}
+      <h2 className="text-[14.5px] font-semibold min-w-0 truncate">{title}</h2>
+      {count != null && <span className="num text-[14px]" style={{ color: tone ? toneColor(tone) : 'var(--text-3)' }}>{count}</span>}
       <span className="flex-1" />
       {right}
     </div>
@@ -44,12 +44,12 @@ export const Panel: React.FC<{
 export const Stat: React.FC<{ value: React.ReactNode; label: string; tone?: 'danger' | 'warn' | 'ok' }> = ({ value, label, tone }) => (
   <div className="min-w-0">
     <div
-      className="num text-[19px] font-bold leading-none"
+      className="num text-[21px] font-bold leading-none"
       style={{ color: tone === 'danger' ? 'var(--danger)' : tone === 'warn' ? 'var(--warn)' : tone === 'ok' ? 'var(--ok)' : 'var(--text)' }}
     >
       {value}
     </div>
-    <div className="text-[11.5px] mt-1" style={{ color: 'var(--text-3)' }}>{label}</div>
+    <div className="text-[13.5px] mt-1" style={{ color: 'var(--text-3)' }}>{label}</div>
   </div>
 );
 
@@ -59,7 +59,7 @@ export const Stat: React.FC<{ value: React.ReactNode; label: string; tone?: 'dan
  */
 export const Pips: React.FC<{ free: number; total: number }> = ({ free, total }) => {
   if (total > 8) {
-    return <span className="num font-semibold" style={{ color: free === 0 ? 'var(--danger)' : 'var(--text)' }}>{free}<span className="font-normal" style={{ color: 'var(--text-3)' }}>/{total}</span></span>;
+    return <span className="num text-[14px] font-semibold" style={{ color: free === 0 ? 'var(--danger)' : 'var(--text)' }}>{free}<span className="font-normal" style={{ color: 'var(--text-3)' }}>/{total}</span></span>;
   }
   return (
     <span className="inline-flex items-center gap-[3px]" aria-label={`свободно ${free} из ${total}`}>
@@ -77,7 +77,7 @@ export const Pips: React.FC<{ free: number; total: number }> = ({ free, total })
 /** Врезка внутри панели: фон второго уровня и тонкая рамка, без вложенной тени. */
 export const Inset: React.FC<{ tone?: 'accent' | 'warn' | 'danger'; className?: string; children: React.ReactNode }> = ({ tone, className = '', children }) => (
   <div
-    className={`rounded-lg px-3 py-2.5 text-[12.5px] ${className}`}
+    className={`rounded-lg px-3 py-2.5 text-[14.5px] ${className}`}
     style={{
       background: tone === 'warn' ? 'var(--warn-soft)' : tone === 'danger' ? 'var(--danger-soft)' : tone === 'accent' ? 'var(--accent-soft)' : 'var(--surface-2)',
       color: tone === 'warn' ? 'var(--warn)' : tone === 'danger' ? 'var(--danger)' : 'var(--text-2)',
