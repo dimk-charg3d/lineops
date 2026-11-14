@@ -33,7 +33,7 @@ import type { EmergencyZone } from './types';
 import { closureTargetAt, crewsThroughClosure, assessClosureImpact } from './services/closureTarget';
 import { MapContextMenu, MapMenuState, ClosureRequest } from './components/MapContextMenu';
 import { classifySvoPoint, customPlace } from './services/offStand';
-import { checkAccount, fetchShiftAccess, loadAirportRooms, saveAirportRoom, switchAirportRoom } from './services/serverLink';
+import { checkAccount, fetchShiftAccess, loadAirportRooms, saveAirportRoom, switchAirportRoom, switchSessionRole } from './services/serverLink';
 import { SVO_STANDS, SVO_RUNWAY_MID_Y, DEFAULT_CUSTOM_ELEMENTS, DEFAULT_CUSTOM_CONNECTIONS } from './constants';
 import { useSimulationEngine } from './hooks';
 import { useEngineerBridge } from './hooks/useEngineerBridge';
@@ -685,11 +685,13 @@ export function App() {
   };
 
   const handleBlueprintQuickStart = async (kind: 'flow' | 'metrics' | 'integration') => {
+    const targetRole: Role = kind === 'flow' ? 'DISPATCHER' : 'SHIFT_LEAD';
+
     try {
       if (serverAuth.session) {
         await serverAuth.endShift();
       }
-      if (kind === 'flow') {
+      if (kind === 'flow' || kind === 'metrics') {
         pendingBlueprintScenario.current = 'hellish';
         setTimeout(() => {
           if (pendingBlueprintScenario.current) {
@@ -698,21 +700,47 @@ export function App() {
           }
         }, 4000);
       }
-      const res = await serverAuth.enter('login', 'lineops', 'lineops', { role: 'SHIFT_LEAD', create: true });
+      const res = await serverAuth.enter('login', 'lineops', 'lineops', { role: 'SHIFT_LEAD', create: true }, { defer: true });
       if (res.ok) {
-        showNotification('Вход: lineops · Новая смена создана с нуля', 4000);
+        if (targetRole === 'DISPATCHER') {
+          const switched = await switchSessionRole(res.session, 'DISPATCHER');
+          if (switched.ok) {
+            serverAuth.adoptSession(switched.session);
+            setRole('DISPATCHER');
+          } else {
+            serverAuth.adoptSession(res.session);
+            setRole('DISPATCHER');
+          }
+        } else {
+          serverAuth.adoptSession(res.session);
+          setRole('SHIFT_LEAD');
+        }
+        showNotification(
+          targetRole === 'DISPATCHER'
+            ? 'Вход: диспетчер · Новая смена создана'
+            : 'Вход: начальник смены · Новая смена создана',
+          4000
+        );
       } else {
+        setRole(targetRole);
+        try { localStorage.setItem('lineops.role', targetRole); } catch { /* noop */ }
         runScenario('reset');
-        if (kind === 'flow') {
+        if (kind === 'flow' || kind === 'metrics') {
           requestScenario('hellish');
         }
       }
     } catch (e) {
       console.error('Blueprint auto-login failed:', e);
+      setRole(targetRole);
+      try { localStorage.setItem('lineops.role', targetRole); } catch { /* noop */ }
       runScenario('reset');
-      if (kind === 'flow') {
+      if (kind === 'flow' || kind === 'metrics') {
         requestScenario('hellish');
       }
+    }
+
+    if (isPaused) {
+      setIsPaused(false);
     }
 
     if (kind === 'metrics') {
