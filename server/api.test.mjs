@@ -563,12 +563,12 @@ describe('отказы команд: код и текст', () => {
 });
 
 describe('конфигурация nginx стенда', () => {
-  it('пароль nginx только на страницах: API, сокет и APK открыты, вход и регистрация ограничены по частоте, метрики — только с самой машины', async () => {
+  it('открытый стенд: страницы, API, сокет и APK открыты без пароля nginx, вход и регистрация ограничены по частоте, метрики — только с самой машины', async () => {
     const { readFileSync } = await import('node:fs');
     const conf = readFileSync(new URL('../deploy/nginx-lineops.conf', import.meta.url), 'utf8');
     const block = re => conf.match(re)?.[0] ?? '';
-    // Страницы закрыты от посторонних, а приложение инженера и регистрация ходят в API без 401
-    expect(block(/^location \/lineops\/ \{[^}]*\}/ms)).toMatch(/^\s*auth_basic "/m);
+    // Страницы и API открыты без пароля nginx (демо для жюри)
+    expect(block(/^location \/lineops\/ \{[^}]*\}/ms)).not.toMatch(/^\s*auth_basic\b/m);
     for (const re of [/location \/lineops\/api\/ \{[^}]*\}/s, /location = \/lineops\/ws \{[^}]*\}/s, /location = \/lineops\/LineOps\.apk \{[^}]*\}/s]) {
       expect(block(re)).not.toBe('');
       expect(block(re)).not.toMatch(/^\s*auth_basic\b/m);
