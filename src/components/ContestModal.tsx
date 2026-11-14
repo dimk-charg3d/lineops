@@ -175,8 +175,7 @@ export const ContestModal: React.FC<ContestModalProps> = ({ isOpen, onClose }) =
         </div>
 
         {/* Подвал модалки */}
-        <div className="pt-2 flex items-center justify-between text-[12px] border-t" style={{ borderColor: 'var(--border)', color: 'var(--text-3)' }}>
-          <span>Редактировать текст: <code className="text-[11.5px] text-sky-300">src/constants/contestAbout.ts</code></span>
+        <div className="pt-2 flex items-center justify-end text-[12px] border-t" style={{ borderColor: 'var(--border)' }}>
           <button
             onClick={onClose}
             className="ui-btn ui-btn-sm hover:border-sky-500/40"
