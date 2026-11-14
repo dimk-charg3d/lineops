@@ -67,7 +67,7 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 overflow-y-auto overflow-x-hidden"
+      className="fixed inset-0 z-50 overflow-hidden flex flex-col justify-center items-center"
       style={{
         background: 'radial-gradient(ellipse at center, rgba(10, 14, 26, 0.96) 0%, rgba(3, 4, 8, 0.98) 100%)',
         backdropFilter: 'blur(14px)'
@@ -92,7 +92,7 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
         Реагирует на мышь: наклон крыльев rotate(±2deg), подсветка нежно-голубым в радиусе курсора
       */}
       <div
-        className="fixed inset-0 pointer-events-none flex items-center justify-center overflow-hidden z-0 select-none transition-transform duration-300 ease-out"
+        className="absolute inset-0 pointer-events-none flex items-center justify-center overflow-hidden z-0 select-none transition-transform duration-300 ease-out"
         style={{
           transform: `rotate(${tilt}deg) scale(1.02)`,
           transformOrigin: 'center center'
@@ -101,7 +101,7 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
         <img
           src="./pitch/assets/plane_ascii.png"
           alt=""
-          className="w-[110vw] min-w-[1200px] max-w-[1800px] h-auto object-contain opacity-[0.07] mix-blend-screen filter contrast-125"
+          className="w-[110vw] min-w-[1200px] max-w-[1800px] h-auto object-contain opacity-[0.09] mix-blend-screen filter contrast-125"
         />
 
         {mousePos && (
@@ -127,9 +127,9 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
 
       {/* 
         ОТКРЫТЫЙ ЧЕРТЁЖНЫЙ ХОЛСТ LINEOPS
-        Верстка без скролла: адаптивное масштабирование под высоту экрана
+        Верстка без скролла: изолированный контейнер контента с прозрачными чертёжными линейками
       */}
-      <div className="min-h-full w-full flex flex-col justify-center items-center p-2 sm:p-3 md:p-4 lg:p-5">
+      <div className="relative z-10 w-full h-full overflow-y-auto overflow-x-hidden flex flex-col justify-center items-center p-2 sm:p-3 md:p-4">
         <div
           className="relative w-full max-w-[1520px] 2xl:max-w-[1640px] my-auto flex flex-col text-[#ECECF2] select-none z-10"
           style={{
@@ -191,8 +191,8 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
             className="absolute right-8 bottom-3 w-[340px] h-auto opacity-10 pointer-events-none filter invert hidden xl:block select-none z-0"
           />
 
-          {/* ВЕРХНЯЯ ЧЕРТЁЖНАЯ ЛИНЕЙКА (Технический Datum и координаты) */}
-          <div className="relative z-10 flex items-center justify-between px-4 sm:px-5 py-2 sm:py-2.5 border-b border-[#8B9CFF]/20 bg-[#06080F]/90 backdrop-blur-md">
+          {/* ВЕРХНЯЯ ЧЕРТЁЖНАЯ ЛИНЕЙКА (Технический Datum и координаты, прозрачная без глухой плашки) */}
+          <div className="relative z-10 flex items-center justify-between px-4 sm:px-5 py-2 sm:py-2.5 border-b border-[#8B9CFF]/20">
             <div className="flex items-center gap-2 min-w-0 max-w-[50%] sm:max-w-none">
               <span className="text-[#8B9CFF] font-bold text-xs sm:text-sm md:text-base lg:text-lg font-mono tracking-wide truncate">
                 /home/charg3d/AEROFLOT_AND_PERVYE_ARE_THE_BEST
@@ -210,7 +210,7 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
               <span className="text-slate-300 font-medium hidden sm:inline">b2b saas sixseven</span>
               <button
                 onClick={onClose}
-                className="ml-1 sm:ml-2 p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                className="ml-1 sm:ml-2 p-1.5 text-slate-400 hover:text-white hover:bg-slate-800/60 transition-colors cursor-pointer"
                 title="Закрыть (ESC)"
                 aria-label="Закрыть"
               >
@@ -405,8 +405,8 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
 
           </div>
 
-          {/* НИЖНЯЯ ЧЕРТЁЖНАЯ ЛИНЕЙКА (Технический футер) */}
-          <div className="relative z-10 px-4 py-2 sm:py-2.5 border-t border-[#8B9CFF]/20 flex items-center justify-center font-mono tracking-widest bg-[#06080F]/90 backdrop-blur-md overflow-hidden">
+          {/* НИЖНЯЯ ЧЕРТЁЖНАЯ ЛИНЕЙКА (Технический футер, прозрачная чертёжная рамка) */}
+          <div className="relative z-10 px-4 py-2 sm:py-2.5 border-t border-[#8B9CFF]/20 flex items-center justify-center font-mono tracking-widest overflow-hidden">
             <div className="relative flex items-center gap-2.5">
               <span
                 className="w-2 h-2 rounded-full shrink-0"
