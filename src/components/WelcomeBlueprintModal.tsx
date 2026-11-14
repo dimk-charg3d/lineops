@@ -194,7 +194,7 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
           {/* ВЕРХНЯЯ ЧЕРТЁЖНАЯ ЛИНЕЙКА (Технический Datum и координаты, прозрачная без глухой плашки) */}
           <div className="relative z-10 flex items-center justify-between px-4 sm:px-5 py-2 sm:py-2.5 border-b border-[#8B9CFF]/20">
             <div className="flex items-center gap-2 min-w-0 max-w-[50%] sm:max-w-none">
-              <span className="text-[#8B9CFF] font-bold text-xs sm:text-sm md:text-base lg:text-lg font-mono tracking-wide truncate">
+              <span className="text-[#8B9CFF] font-bold text-sm sm:text-base md:text-lg lg:text-xl font-mono tracking-wide truncate">
                 /home/charg3d/AEROFLOT_AND_PERVYE_ARE_THE_BEST
               </span>
             </div>
@@ -220,40 +220,40 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
           </div>
 
           {/* ГЛАВНОЕ СОДЕРЖИМОЕ ПЛАНШЕТА */}
-          <div className="relative z-10 p-3.5 sm:p-5 md:p-6 flex flex-col gap-3 sm:gap-4 md:gap-4.5">
+          <div className="relative z-10 p-3.5 sm:p-5 md:p-6 flex flex-col gap-3.5 sm:gap-4 md:gap-4.5">
 
-            {/* ШАПКА: БОЛЬШОЕ ПОЛНОЕ ЛОГО LINEOPS В ЦЕНТРЕ + ТЕХНИЧЕСКИЕ ПЛАШКИ */}
+            {/* ШАПКА: БОЛЬШОЕ ЧИСТОЕ ЛОГО LINEOPS В ЦЕНТРЕ + ТЕХНИЧЕСКИЕ ПЛАШКИ */}
             <div className="flex flex-col items-center text-center gap-2.5 sm:gap-3 pb-3 sm:pb-3.5 border-b border-dashed border-[#8B9CFF]/25">
               <img
                 src="./pitch/assets/logo_lineops.png"
                 alt="LineOps"
-                className="h-16 sm:h-20 md:h-24 lg:h-28 max-h-32 w-auto object-contain filter drop-shadow-[0_0_45px_rgba(139,156,255,0.6)]"
+                className="h-20 sm:h-24 md:h-28 lg:h-32 xl:h-36 max-h-40 w-auto object-contain filter drop-shadow-[0_0_35px_rgba(139,156,255,0.5)]"
               />
 
               <div className="flex flex-col items-center gap-1 max-w-4xl">
-                <span className="text-xs sm:text-sm md:text-base lg:text-lg uppercase tracking-[0.25em] text-[#8B9CFF] font-bold">
+                <span className="text-sm sm:text-base md:text-lg lg:text-xl uppercase tracking-[0.25em] text-[#8B9CFF] font-bold">
                   Интеллектуальная диспетчеризация оперативного ТО
                 </span>
-                <span className="text-[11px] sm:text-xs md:text-sm text-slate-300 font-mono leading-relaxed">
-                  Оптимальное назначение сертифицированных инженеров B1/B2/A на перроне с учётом дорожной сети, нормативов ФАП-147 и телематики.
+                <span className="text-xs sm:text-sm md:text-base text-slate-300 font-mono leading-relaxed">
+                  Назначение инженеров B1/B2/A на перроне: дорожный граф, ФАП-147 и телематика.
                 </span>
               </div>
 
               {/* Технические теги по центру */}
-              <div className="flex flex-wrap items-center justify-center gap-2 text-xs sm:text-[13px] font-mono pt-0.5">
-                <span className="px-3 py-1 bg-[#8B9CFF] text-[#0A0A10] font-bold tracking-wider">
+              <div className="flex flex-wrap items-center justify-center gap-2 text-xs sm:text-sm md:text-base font-mono pt-0.5">
+                <span className="px-3.5 py-1.5 bg-[#8B9CFF] text-[#0A0A10] font-bold tracking-wider">
                   АЛГОС КУН-МАНКРЕСА
                 </span>
-                <span className="px-3 py-1 border border-[#8B9CFF] text-[#8B9CFF] font-bold">
+                <span className="px-3.5 py-1.5 border border-[#8B9CFF] text-[#8B9CFF] font-bold">
                   СВОЙ ПРОТОКОЛ СВЯЗИ
                 </span>
-                <span className="px-3 py-1 border border-slate-700 bg-[#101420] text-slate-200 font-medium">
+                <span className="px-3.5 py-1.5 border border-slate-700 bg-[#101420] text-slate-200 font-medium">
                   МЕТРИКИ
                 </span>
-                <span className="px-3 py-1 bg-[#ECECF2] text-[#0A0A10] font-bold">
+                <span className="px-3.5 py-1.5 bg-[#ECECF2] text-[#0A0A10] font-bold">
                   CI/CD
                 </span>
-                <span className="px-3 py-1 border border-emerald-500/50 text-emerald-400 font-mono font-medium">
+                <span className="px-3.5 py-1.5 border border-emerald-500/50 text-emerald-400 font-mono font-medium">
                   ПРИЛОЖЕНИЕ
                 </span>
               </div>
@@ -265,25 +265,25 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
               {/* 01: Поток вызовов */}
               <button
                 onClick={() => handleAction(onRunFlow)}
-                className="group relative p-3 sm:p-4 md:p-4.5 bg-[#080B14]/90 hover:bg-[#0E1322] border border-[#1b233a] hover:border-[#8B9CFF] text-left transition-all duration-200 flex flex-col justify-between gap-3 cursor-pointer shadow-xl backdrop-blur-sm"
+                className="group relative p-3.5 sm:p-4 md:p-4.5 bg-[#080B14]/90 hover:bg-[#0E1322] border border-[#1b233a] hover:border-[#8B9CFF] text-left transition-all duration-200 flex flex-col justify-between gap-3 cursor-pointer shadow-xl backdrop-blur-sm"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <span className="px-1.5 py-0.5 text-xs font-bold bg-[#8B9CFF] text-[#0A0A10] font-mono">
+                    <span className="px-2 py-0.5 text-xs sm:text-sm md:text-base font-bold bg-[#8B9CFF] text-[#0A0A10] font-mono">
                       01
                     </span>
-                    <span className="font-bold text-white group-hover:text-[#8B9CFF] transition-colors text-sm sm:text-base md:text-lg">
+                    <span className="font-bold text-white group-hover:text-[#8B9CFF] transition-colors text-base sm:text-lg md:text-xl">
                       Поток вызовов
                     </span>
                   </div>
-                  <Zap className="w-4 h-4 sm:w-5 sm:h-5 text-slate-500 group-hover:text-[#8B9CFF] shrink-0 transition-colors" />
+                  <Zap className="w-5 h-5 sm:w-6 sm:h-6 text-slate-500 group-hover:text-[#8B9CFF] shrink-0 transition-colors" />
                 </div>
 
-                <div className="text-xs sm:text-[13px] text-slate-300 font-mono leading-relaxed">
-                  Живая реактивная симуляция смены: поток задач на перроне SVO, движение бригад B1/B2 и глобальная балансировка пула.
+                <div className="text-xs sm:text-sm md:text-base text-slate-300 font-mono leading-snug">
+                  Реактивная симуляция смены: поток задач на перроне SVO и балансировка бригад B1/B2.
                 </div>
 
-                <div className="pt-2 border-t border-slate-800/80 flex flex-col gap-0.5 text-[11px] sm:text-xs font-mono">
+                <div className="pt-2 border-t border-slate-800/80 flex flex-col gap-0.5 text-xs sm:text-sm font-mono">
                   <div className="flex items-center justify-between">
                     <span className="text-slate-400">РЕАКТИВНЫЙ ПОТОК</span>
                     <span className="text-[#8B9CFF] font-bold">SVO LIVE</span>
@@ -297,25 +297,25 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
               {/* 02: Открыть метрики */}
               <button
                 onClick={() => handleAction(onOpenMetrics)}
-                className="group relative p-3 sm:p-4 md:p-4.5 bg-[#080B14]/90 hover:bg-[#0E1322] border border-[#1b233a] hover:border-[#8B9CFF] text-left transition-all duration-200 flex flex-col justify-between gap-3 cursor-pointer shadow-xl backdrop-blur-sm"
+                className="group relative p-3.5 sm:p-4 md:p-4.5 bg-[#080B14]/90 hover:bg-[#0E1322] border border-[#1b233a] hover:border-[#8B9CFF] text-left transition-all duration-200 flex flex-col justify-between gap-3 cursor-pointer shadow-xl backdrop-blur-sm"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <span className="px-1.5 py-0.5 text-xs font-bold bg-[#8B9CFF] text-[#0A0A10] font-mono">
+                    <span className="px-2 py-0.5 text-xs sm:text-sm md:text-base font-bold bg-[#8B9CFF] text-[#0A0A10] font-mono">
                       02
                     </span>
-                    <span className="font-bold text-white group-hover:text-[#8B9CFF] transition-colors text-sm sm:text-base md:text-lg">
+                    <span className="font-bold text-white group-hover:text-[#8B9CFF] transition-colors text-base sm:text-lg md:text-xl">
                       Открыть метрики
                     </span>
                   </div>
-                  <BarChart3 className="w-4 h-4 sm:w-5 sm:h-5 text-slate-500 group-hover:text-[#8B9CFF] shrink-0 transition-colors" />
+                  <BarChart3 className="w-5 h-5 sm:w-6 sm:h-6 text-slate-500 group-hover:text-[#8B9CFF] shrink-0 transition-colors" />
                 </div>
 
-                <div className="text-xs sm:text-[13px] text-slate-300 font-mono leading-relaxed">
-                  Сравнение стратегий: Венгерский алгоритм O(V³) против жадного подбора, контрольные замеры SLA и расчёт окупаемости.
+                <div className="text-xs sm:text-sm md:text-base text-slate-300 font-mono leading-snug">
+                  Бенчмарк алгоритмов: Венгерский O(V³) против жадного, замеры SLA и окупаемость.
                 </div>
 
-                <div className="pt-2 border-t border-slate-800/80 flex flex-col gap-0.5 text-[11px] sm:text-xs font-mono">
+                <div className="pt-2 border-t border-slate-800/80 flex flex-col gap-0.5 text-xs sm:text-sm font-mono">
                   <div className="flex items-center justify-between">
                     <span className="text-slate-400">БЕНЧМАРКИ</span>
                     <span className="text-emerald-400 font-bold">100% SLA</span>
@@ -329,25 +329,25 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
               {/* 03: Интеграции и API */}
               <button
                 onClick={() => handleAction(onOpenIntegration)}
-                className="group relative p-3 sm:p-4 md:p-4.5 bg-[#080B14]/90 hover:bg-[#0E1322] border border-[#1b233a] hover:border-[#8B9CFF] text-left transition-all duration-200 flex flex-col justify-between gap-3 cursor-pointer shadow-xl backdrop-blur-sm"
+                className="group relative p-3.5 sm:p-4 md:p-4.5 bg-[#080B14]/90 hover:bg-[#0E1322] border border-[#1b233a] hover:border-[#8B9CFF] text-left transition-all duration-200 flex flex-col justify-between gap-3 cursor-pointer shadow-xl backdrop-blur-sm"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <span className="px-1.5 py-0.5 text-xs font-bold bg-[#8B9CFF] text-[#0A0A10] font-mono">
+                    <span className="px-2 py-0.5 text-xs sm:text-sm md:text-base font-bold bg-[#8B9CFF] text-[#0A0A10] font-mono">
                       03
                     </span>
-                    <span className="font-bold text-white group-hover:text-[#8B9CFF] transition-colors text-sm sm:text-base md:text-lg">
+                    <span className="font-bold text-white group-hover:text-[#8B9CFF] transition-colors text-base sm:text-lg md:text-xl">
                       Интеграции и API
                     </span>
                   </div>
-                  <Network className="w-4 h-4 sm:w-5 sm:h-5 text-slate-500 group-hover:text-[#8B9CFF] shrink-0 transition-colors" />
+                  <Network className="w-5 h-5 sm:w-6 sm:h-6 text-slate-500 group-hover:text-[#8B9CFF] shrink-0 transition-colors" />
                 </div>
 
-                <div className="text-xs sm:text-[13px] text-slate-300 font-mono leading-relaxed">
-                  Офлайн OpenAPI Swagger спецификация, внешние вебхуки, Telegram-бот и защищенный узел LineProxy для смартфонов инженеров.
+                <div className="text-xs sm:text-sm md:text-base text-slate-300 font-mono leading-snug">
+                  OpenAPI спецификация, внешние вебхуки, Telegram-бот и защищенный узел LineProxy.
                 </div>
 
-                <div className="pt-2 border-t border-slate-800/80 flex flex-col gap-0.5 text-[11px] sm:text-xs font-mono">
+                <div className="pt-2 border-t border-slate-800/80 flex flex-col gap-0.5 text-xs sm:text-sm font-mono">
                   <div className="flex items-center justify-between">
                     <span className="text-slate-400">OPENAPI 3.0</span>
                     <span className="text-[#8B9CFF] font-bold">SWAGGER UI</span>
@@ -361,25 +361,25 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
               {/* 04: Презентация */}
               <button
                 onClick={() => handleAction(onOpenPitch)}
-                className="group relative p-3 sm:p-4 md:p-4.5 bg-[#080B14]/90 hover:bg-[#0E1322] border border-[#1b233a] hover:border-[#8B9CFF] text-left transition-all duration-200 flex flex-col justify-between gap-3 cursor-pointer shadow-xl backdrop-blur-sm"
+                className="group relative p-3.5 sm:p-4 md:p-4.5 bg-[#080B14]/90 hover:bg-[#0E1322] border border-[#1b233a] hover:border-[#8B9CFF] text-left transition-all duration-200 flex flex-col justify-between gap-3 cursor-pointer shadow-xl backdrop-blur-sm"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <span className="px-1.5 py-0.5 text-xs font-bold bg-[#8B9CFF] text-[#0A0A10] font-mono">
+                    <span className="px-2 py-0.5 text-xs sm:text-sm md:text-base font-bold bg-[#8B9CFF] text-[#0A0A10] font-mono">
                       04
                     </span>
-                    <span className="font-bold text-white group-hover:text-[#8B9CFF] transition-colors text-sm sm:text-base md:text-lg">
+                    <span className="font-bold text-white group-hover:text-[#8B9CFF] transition-colors text-base sm:text-lg md:text-xl">
                       Презентация
                     </span>
                   </div>
-                  <Presentation className="w-4 h-4 sm:w-5 sm:h-5 text-slate-500 group-hover:text-[#8B9CFF] shrink-0 transition-colors" />
+                  <Presentation className="w-5 h-5 sm:w-6 sm:h-6 text-slate-500 group-hover:text-[#8B9CFF] shrink-0 transition-colors" />
                 </div>
 
-                <div className="text-xs sm:text-[13px] text-slate-300 font-mono leading-relaxed">
-                  Интерактивный доклад: архитектура системы, математическая модель оптимизации ресурсов, нормативы ФАП-147 и экономика.
+                <div className="text-xs sm:text-sm md:text-base text-slate-300 font-mono leading-snug">
+                  Интерактивный доклад: архитектура системы, математическая модель, нормативы и экономика.
                 </div>
 
-                <div className="pt-2 border-t border-slate-800/80 flex flex-col gap-0.5 text-[11px] sm:text-xs font-mono">
+                <div className="pt-2 border-t border-slate-800/80 flex flex-col gap-0.5 text-xs sm:text-sm font-mono">
                   <div className="flex items-center justify-between">
                     <span className="text-slate-400">ИНТЕРАКТИВНЫЙ ДОКЛАД</span>
                     <span className="text-[#8B9CFF] font-bold">15 СЛАЙДОВ</span>
@@ -393,13 +393,13 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
             </div>
 
             {/* НИЖНЯЯ ПАНЕЛЬ ПЕРЕХОДА */}
-            <div className="flex items-center justify-center pt-1.5 sm:pt-2 border-t border-[#8B9CFF]/20">
+            <div className="flex items-center justify-center pt-2 sm:pt-2.5 border-t border-[#8B9CFF]/20">
               <button
                 onClick={onClose}
-                className="w-full sm:w-auto px-8 sm:px-12 py-2 sm:py-2.5 bg-[#8B9CFF] hover:bg-[#a3b1ff] text-[#0A0A10] font-bold font-mono text-xs sm:text-sm md:text-base tracking-wider uppercase transition-colors flex items-center justify-center gap-2.5 cursor-pointer shadow-[0_0_20px_rgba(139,156,255,0.3)] hover:shadow-[0_0_30px_rgba(139,156,255,0.5)]"
+                className="w-full sm:w-auto px-10 sm:px-14 py-2.5 sm:py-3 bg-[#8B9CFF] hover:bg-[#a3b1ff] text-[#0A0A10] font-bold font-mono text-sm sm:text-base md:text-lg tracking-wider uppercase transition-colors flex items-center justify-center gap-2.5 cursor-pointer shadow-[0_0_20px_rgba(139,156,255,0.3)] hover:shadow-[0_0_30px_rgba(139,156,255,0.5)]"
               >
                 <span>Перейти на карту перрона</span>
-                <ArrowRight className="w-4 h-4 sm:w-5 sm:h-5" />
+                <ArrowRight className="w-5 h-5 sm:w-6 sm:h-6" />
               </button>
             </div>
 
@@ -409,14 +409,14 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
           <div className="relative z-10 px-4 py-2 sm:py-2.5 border-t border-[#8B9CFF]/20 flex items-center justify-center font-mono tracking-widest overflow-hidden">
             <div className="relative flex items-center gap-2.5">
               <span
-                className="w-2 h-2 rounded-full shrink-0"
+                className="w-2.5 h-2.5 rounded-full shrink-0"
                 style={{
                   background: 'linear-gradient(135deg, #94A3B8, #7DD3FC)',
                   boxShadow: '0 0 8px rgba(125, 211, 252, 0.7), 0 0 14px rgba(148, 163, 184, 0.5)'
                 }}
               />
               <span
-                className="text-sm sm:text-base md:text-lg lg:text-xl font-extrabold uppercase tracking-[0.25em] select-none cursor-default"
+                className="text-base sm:text-lg md:text-xl lg:text-2xl font-extrabold uppercase tracking-[0.25em] select-none cursor-default"
                 style={{
                   background: 'linear-gradient(90deg, #94A3B8 0%, #CBD5E1 25%, #7DD3FC 50%, #8B9CFF 75%, #38BDF8 90%, #94A3B8 100%)',
                   backgroundSize: '250% 100%',
