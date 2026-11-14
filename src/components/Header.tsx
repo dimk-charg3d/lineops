@@ -26,7 +26,7 @@ import { Logo } from './Logo';
 import { getRegulation } from '../services/regulation';
 import { botLink, leadStart, TELEGRAM_BOT } from '../utils/telegram';
 import {
-  Sun, Moon, Pause, Play, Presentation, Users, Clock, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, GanttChart, CloudSun, Menu, Check, Send, Power, Plane, NotebookText, History, Flame, Link2 } from 'lucide-react';
+  Sun, Moon, Pause, Play, Presentation, Users, Clock, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, GanttChart, CloudSun, Menu, Check, Send, Power, Plane, NotebookText, History, Flame, Link2, Trophy } from 'lucide-react';
 
 interface HeaderProps {
   tasks: OtoTask[];
@@ -68,6 +68,7 @@ interface HeaderProps {
   onOpenShiftConfig: () => void;
   onOpenRegulation: () => void;
   onOpenIntegration: () => void;
+  onOpenContest?: () => void;
   workerCount: number;
   isPhoneOpen: boolean;
   onTogglePhone: () => void;
@@ -144,6 +145,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenShiftConfig,
   onOpenRegulation,
   onOpenIntegration,
+  onOpenContest,
   workerCount,
   isPhoneOpen,
   onTogglePhone,
@@ -599,6 +601,18 @@ export const Header: React.FC<HeaderProps> = ({
                   <span className="text-[13px]" style={{ color: 'var(--text-3)' }}>{r === 'SHIFT_LEAD' ? 'кабинет' : 'пульт'}</span>
                 </button>
               ))}
+              <div className="my-1.5 h-px" style={{ background: 'var(--border)' }} />
+              {onOpenContest && (
+                <button
+                  className={menuItem}
+                  onClick={() => { onOpenContest(); setIsMoreOpen(false); }}
+                  title="О конкурсе «Инженеры транспорта», авторах, благодарности и ссылки на материалы"
+                >
+                  <Trophy className="w-4 h-4 text-sky-400" />
+                  <span className="flex-1 font-medium">Конкурс</span>
+                  <span className="ui-tag text-[10.5px]">2026</span>
+                </button>
+              )}
             </div>
           )}
         </div>
