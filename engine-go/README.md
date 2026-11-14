@@ -12,10 +12,11 @@ HTTP API и WebSocket, один статический бинарник без �
 
 | Пакет | Что делает |
 |---|---|
-| `pkg/core` | граф аэродрома, ETA, допуски, венгерский алгоритм, план назначений и его аудит |
+| `pkg/core` | граф аэродрома, ETA, допуски, венгерский алгоритм (Zero-Alloc sync.Pool), логистика ЗИП, план назначений и его аудит |
 | `pkg/engine` | смена во времени: вызовы, бригады, путь к борту, работы, норматив, отмена, погода |
 | `pkg/server` | HTTP API, WebSocket, бенчмарк |
-| `cmd/lineops-engine` | запуск с демо-сменой (22 B1, 12 B2, 6 A, 20 машин — как в TS) |
+| `cmd/lineops-engine` | запуск демо-смены с поддержкой произвольных аэродромов через `-layout` |
+| `cmd/lineops-wasm` | компиляция ядра в WebAssembly для исполнения прямо в браузере и на планшете |
 
 **Граф.** Тот же граф UUEE по официальной схеме АО «МАШ», что у TS-ядра: 142 стоянки, 713 вершин,
 803 участков дорог, межтерминальный тоннель. Файл `pkg/core/data/uuee.json` встроен в
@@ -53,8 +54,11 @@ LINEOPS_UPDATE_GO=1 npx vitest run src/services/__tests__/engineGoParity.test.ts
 
 ```bash
 cd engine-go
-go run ./cmd/lineops-engine                      # http://127.0.0.1:8092, ускорение ×5
-go run ./cmd/lineops-engine -addr 0.0.0.0:8092 -speed 20 -b1 30 -cors https://example.org
+go run ./cmd/lineops-engine                      # http://127.0.0.1:8092, ускорение ×5 (SVO)
+go run ./cmd/lineops-engine -layout /path/to/pulkovo.json -addr 0.0.0.0:8092  # любой аэродром
+
+# Сборка в WebAssembly (WASM):
+npm run build:go-wasm                            # создаёт public/wasm/lineops-engine.wasm
 
 docker build -t lineops-engine-go .
 docker run --rm -p 127.0.0.1:8092:8092 lineops-engine-go
@@ -90,6 +94,8 @@ go test -run x -bench . ./pkg/core               # план 50 вызовов ×
 - сверка ETA с TS на 240 маршрутах;
 - кратчайшие пути против Беллмана — Форда;
 - венгерский алгоритм против полного перебора на 400 случайных матрицах (в том числе прямоугольных и с отрицательными весами);
+- Zero-Alloc буферизация Kuhn-Munkres через sync.Pool: решение 50 × 200 за **145 мкс** при 1 аллокации;
+- скоординированная готовность ЗИП и персонала (`ComputeJointArrival`) с автоопределением bottleneck;
 - AOG едет ближайший, AOG забирает единственного свободного, бригада по категориям, план не зависит от порядка входа и не меняет входные данные;
 - смена: вызов от создания до закрытия, нарушение норматива, бригада по частям, отмена, пауза, параллельный доступ;
 - API и WebSocket.

@@ -1,6 +1,9 @@
 package core
 
-import "math"
+import (
+	"math"
+	"sync"
+)
 
 const (
 	// InfCost сторож для недопустимых пар
@@ -13,6 +16,66 @@ const (
 type AssignmentResult struct {
 	Assignment []int   `json:"assignment"` // Assignment[i] — столбец строки i, −1 если нет
 	TotalCost  float64 `json:"totalCost"`  // сумма по допустимым парам
+}
+
+type hungarianBuf struct {
+	u    []float64
+	v    []float64
+	p    []int
+	way  []int
+	minv []float64
+	used []bool
+}
+
+var hungarianPool = sync.Pool{
+	New: func() any {
+		return &hungarianBuf{
+			u:    make([]float64, 256),
+			v:    make([]float64, 512),
+			p:    make([]int, 512),
+			way:  make([]int, 512),
+			minv: make([]float64, 512),
+			used: make([]bool, 512),
+		}
+	},
+}
+
+func getHungarianBuf(n, m int) *hungarianBuf {
+	b := hungarianPool.Get().(*hungarianBuf)
+	if cap(b.u) < n+1 {
+		b.u = make([]float64, (n+1)*2)
+	}
+	b.u = b.u[:n+1]
+
+	if cap(b.v) < m+1 {
+		alloc := (m + 1) * 2
+		b.v = make([]float64, alloc)
+		b.p = make([]int, alloc)
+		b.way = make([]int, alloc)
+		b.minv = make([]float64, alloc)
+		b.used = make([]bool, alloc)
+	}
+	b.v = b.v[:m+1]
+	b.p = b.p[:m+1]
+	b.way = b.way[:m+1]
+	b.minv = b.minv[:m+1]
+	b.used = b.used[:m+1]
+
+	for i := range b.u {
+		b.u[i] = 0
+	}
+	for i := range b.v {
+		b.v[i] = 0
+		b.p[i] = 0
+		b.way[i] = 0
+		b.minv[i] = 0
+		b.used[i] = false
+	}
+	return b
+}
+
+func putHungarianBuf(b *hungarianBuf) {
+	hungarianPool.Put(b)
 }
 
 // HungarianMinCost назначение минимальной стоимости (Кун — Манкрес с потенциалами).
@@ -30,23 +93,44 @@ func HungarianMinCost(cost [][]float64) AssignmentResult {
 	}
 	cols := len(cost[0])
 	at := func(i, j int) float64 { return cost[i][j] }
+	return solveHungarian(rows, cols, at, func(r, c int) float64 { return cost[r][c] })
+}
+
+// HungarianMinCostFlat вариант с непрерывным одномерным срезом cost[i*cols + j]
+// без промежуточных срезов и с минимальными аллокациями.
+func HungarianMinCostFlat(cost []float64, rows, cols int) AssignmentResult {
+	if rows == 0 || cols == 0 || len(cost) < rows*cols {
+		a := make([]int, rows)
+		for i := range a {
+			a[i] = -1
+		}
+		return AssignmentResult{Assignment: a}
+	}
+	at := func(i, j int) float64 { return cost[i*cols+j] }
+	return solveHungarian(rows, cols, at, func(r, c int) float64 { return cost[r*cols+c] })
+}
+
+func solveHungarian(rows, cols int, at func(i, j int) float64, rawCost func(r, c int) float64) AssignmentResult {
 	n, m := rows, cols
+	transposed := false
+	matrixAt := at
 	if rows > cols {
-		at = func(i, j int) float64 { return cost[j][i] }
+		transposed = true
+		matrixAt = func(i, j int) float64 { return at(j, i) }
 		n, m = cols, rows
 	}
 
-	// Потенциалы и паросочетание в 1-индексации: p[j] — строка столбца j
-	u := make([]float64, n+1)
-	v := make([]float64, m+1)
-	p := make([]int, m+1)
-	way := make([]int, m+1)
-	minv := make([]float64, m+1)
-	used := make([]bool, m+1)
+	buf := getHungarianBuf(n, m)
+	defer putHungarianBuf(buf)
+
+	u, v := buf.u, buf.v
+	p, way := buf.p, buf.way
+	minv, used := buf.minv, buf.used
+
 	for i := 1; i <= n; i++ {
 		p[0] = i
 		j0 := 0
-		for j := range minv {
+		for j := 0; j <= m; j++ {
 			minv[j], used[j] = bigCost, false
 		}
 		for {
@@ -56,7 +140,7 @@ func HungarianMinCost(cost [][]float64) AssignmentResult {
 				if used[j] {
 					continue
 				}
-				if cur := at(i0-1, j-1) - u[i0] - v[j]; cur < minv[j] {
+				if cur := matrixAt(i0-1, j-1) - u[i0] - v[j]; cur < minv[j] {
 					minv[j], way[j] = cur, j0
 				}
 				if minv[j] < delta {
@@ -93,12 +177,13 @@ func HungarianMinCost(cost [][]float64) AssignmentResult {
 			continue
 		}
 		r, c := p[j]-1, j-1
-		if rows > cols {
+		if transposed {
 			r, c = c, r
 		}
-		if cost[r][c] < InfCost {
+		cVal := rawCost(r, c)
+		if cVal < InfCost {
 			assignment[r] = c
-			total += cost[r][c]
+			total += cVal
 		}
 	}
 	if math.IsNaN(total) || math.IsInf(total, 0) {

@@ -7,6 +7,7 @@ dist-offline/
 dist-apk/
 dist-proxy/
 server/build/
+public/wasm/
 docs/presentation_xi/build/png/
 docs/presentation_xi/build/out/
 docs/presentation_xi/build/out_short/
