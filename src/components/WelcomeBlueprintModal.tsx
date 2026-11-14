@@ -28,33 +28,6 @@ export interface WelcomeBlueprintModalProps {
   onOpenPitch: () => void;
 }
 
-const TAG_PUNCHLINES: Record<string, string> = {
-  'АЛГОС КУН-МАНКРЕСА': 'O(V³): жадный алгоритм нервно курит в сторонке',
-  'СВОЙ ПРОТОКОЛ СВЯЗИ': 'Бинарный сокет: быстрее, чем техник добежит до стоянки 12',
-  'МЕТРИКИ': '100% SLA: контрольные замеры подтверждают превосходство ядра',
-  'CI/CD': 'Прод не падает, а если падает — поднимается быстрее, чем шасси',
-  'ПРИЛОЖЕНИЕ': 'PWA работает даже в подвале терминала F без сети'
-};
-
-const ROTATING_PUNCHLINES: string[] = [
-  'O(V³): жадный алгоритм нервно курит в сторонке',
-  'Бинарный сокет: быстрее, чем техник добежит до стоянки 12',
-  '100% SLA: контрольные замеры подтверждают превосходство ядра',
-  'Прод не падает, а если падает — поднимается быстрее, чем шасси',
-  'PWA работает даже в подвале терминала F без сети',
-  'ФАП-147 соблюдён, кофе выпит, борт вылетит минута в минуту',
-  'Шереметьево спит только в расписании — на перроне жизнь кипит',
-  'Ни один болт не останется без контроля по регламенту ТО',
-  'A-SMGCS видит всё: телематика перрона с точностью до метра',
-  'LineOps Copilot слушает эфир и парсит команды на лету',
-  'Сертификат B1/B2 на перроне ценнее, чем ключи от спорткара',
-  'Граф перрона UUEE: 179 стоянок и ноль тупиков для тягачей',
-  'Телеграм-бот и LineProxy доставляют наряд быстрее радиостанции',
-  'Венгерский алгоритм: идеальный баланс ресурсов перрона',
-  'Если диспетчер спокоен, значит на перроне запущен LineOps',
-  'Критический путь пройден: ни единой минуты задержки рейса'
-];
-
 export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
   isOpen,
   onClose,
@@ -65,50 +38,6 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
 }) => {
   const [mousePos, setMousePos] = useState<{ x: number; y: number } | null>(null);
   const [tilt, setTilt] = useState<number>(0);
-  const [activeTag, setActiveTag] = useState<string | null>(null);
-
-  // Печатающаяся и стирающаяся строка с панчлайнами
-  const [punchlineIdx, setPunchlineIdx] = useState<number>(0);
-  const [displayedText, setDisplayedText] = useState<string>('');
-  const [isDeleting, setIsDeleting] = useState<boolean>(false);
-
-  useEffect(() => {
-    setDisplayedText('');
-    setIsDeleting(false);
-  }, [activeTag]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const currentTarget = activeTag && TAG_PUNCHLINES[activeTag]
-      ? TAG_PUNCHLINES[activeTag]
-      : ROTATING_PUNCHLINES[punchlineIdx % ROTATING_PUNCHLINES.length];
-
-    if (!isDeleting) {
-      if (displayedText.length < currentTarget.length) {
-        const timer = setTimeout(() => {
-          setDisplayedText(currentTarget.slice(0, displayedText.length + 1));
-        }, 32);
-        return () => clearTimeout(timer);
-      } else {
-        // Стоит 4 секунды после полной печати
-        const timer = setTimeout(() => {
-          setIsDeleting(true);
-        }, 4000);
-        return () => clearTimeout(timer);
-      }
-    } else {
-      if (displayedText.length > 0) {
-        const timer = setTimeout(() => {
-          setDisplayedText(currentTarget.slice(0, displayedText.length - 1));
-        }, 16);
-        return () => clearTimeout(timer);
-      } else {
-        setIsDeleting(false);
-        setPunchlineIdx(prev => (prev + 1) % ROTATING_PUNCHLINES.length);
-      }
-    }
-  }, [isOpen, displayedText, isDeleting, punchlineIdx, activeTag]);
 
   const handleMouseMove = (e: React.MouseEvent) => {
     const x = e.clientX;
@@ -147,15 +76,14 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
       onClick={e => { if (e.target === e.currentTarget) onClose(); }}
     >
       <style>{`
-        @keyframes lineopsFlow {
+        @keyframes lineopsGrayBlueFlow {
           0% { background-position: 0% 50%; }
           50% { background-position: 100% 50%; }
           100% { background-position: 0% 50%; }
         }
-        @keyframes lineopsGlowCycle {
-          0%, 100% { filter: drop-shadow(0 0 10px rgba(139, 156, 255, 0.9)); }
-          33% { filter: drop-shadow(0 0 14px rgba(52, 211, 153, 0.9)); }
-          66% { filter: drop-shadow(0 0 14px rgba(56, 189, 248, 0.9)); }
+        @keyframes lineopsGrayBlueGlow {
+          0%, 100% { filter: drop-shadow(0 0 8px rgba(148, 163, 184, 0.65)); }
+          50% { filter: drop-shadow(0 0 14px rgba(125, 211, 252, 0.85)); }
         }
       `}</style>
 
@@ -312,66 +240,22 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
               </div>
 
               {/* Технические теги по центру */}
-              <div className="flex flex-col items-center gap-2.5 pt-0.5 w-full">
-                <div className="flex flex-wrap items-center justify-center gap-2 text-xs sm:text-sm font-mono">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTag(activeTag === 'АЛГОС КУН-МАНКРЕСА' ? null : 'АЛГОС КУН-МАНКРЕСА')}
-                    className={`px-2.5 py-1 font-bold tracking-wider cursor-pointer hover:scale-105 active:scale-95 transition-all ${
-                      activeTag === 'АЛГОС КУН-МАНКРЕСА' ? 'bg-white text-[#0A0A10] shadow-[0_0_15px_#8B9CFF]' : 'bg-[#8B9CFF] text-[#0A0A10]'
-                    }`}
-                    title="Нажми, чтобы увидеть панчлайн"
-                  >
-                    АЛГОС КУН-МАНКРЕСА
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTag(activeTag === 'СВОЙ ПРОТОКОЛ СВЯЗИ' ? null : 'СВОЙ ПРОТОКОЛ СВЯЗИ')}
-                    className={`px-2.5 py-1 border font-bold cursor-pointer hover:scale-105 active:scale-95 transition-all ${
-                      activeTag === 'СВОЙ ПРОТОКОЛ СВЯЗИ' ? 'bg-[#8B9CFF]/20 border-white text-white shadow-[0_0_15px_#8B9CFF]' : 'border-[#8B9CFF] text-[#8B9CFF]'
-                    }`}
-                    title="Нажми, чтобы увидеть панчлайн"
-                  >
-                    СВОЙ ПРОТОКОЛ СВЯЗИ
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTag(activeTag === 'МЕТРИКИ' ? null : 'МЕТРИКИ')}
-                    className={`px-2.5 py-1 border font-medium cursor-pointer hover:scale-105 active:scale-95 transition-all ${
-                      activeTag === 'МЕТРИКИ' ? 'bg-slate-700 border-white text-white' : 'bg-[#101420] border-slate-700 text-slate-200'
-                    }`}
-                    title="Нажми, чтобы увидеть панчлайн"
-                  >
-                    МЕТРИКИ
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTag(activeTag === 'CI/CD' ? null : 'CI/CD')}
-                    className={`px-2.5 py-1 font-bold cursor-pointer hover:scale-105 active:scale-95 transition-all ${
-                      activeTag === 'CI/CD' ? 'bg-white text-emerald-950 shadow-[0_0_15px_#34D399]' : 'bg-[#ECECF2] text-[#0A0A10]'
-                    }`}
-                    title="Нажми, чтобы увидеть панчлайн"
-                  >
-                    CI/CD
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTag(activeTag === 'ПРИЛОЖЕНИЕ' ? null : 'ПРИЛОЖЕНИЕ')}
-                    className={`px-2.5 py-1 border font-mono font-medium cursor-pointer hover:scale-105 active:scale-95 transition-all ${
-                      activeTag === 'ПРИЛОЖЕНИЕ' ? 'bg-emerald-500/20 border-emerald-300 text-emerald-300 shadow-[0_0_15px_#34D399]' : 'border-emerald-500/50 text-emerald-400'
-                    }`}
-                    title="Нажми, чтобы увидеть панчлайн"
-                  >
-                    ПРИЛОЖЕНИЕ
-                  </button>
-                </div>
-
-                {/* Строчка с панчлайнами (эффект печатной машинки, пауза 4 сек, стирание и цикл) */}
-                <div className="flex items-center justify-center min-h-[34px] w-full max-w-2xl px-3.5 py-1 bg-[#080C16]/90 border border-[#8B9CFF]/35 rounded font-mono text-xs sm:text-sm text-[#8B9CFF] shadow-[0_0_14px_rgba(139,156,255,0.12)]">
-                  <span className="text-emerald-400 font-bold shrink-0 mr-2 select-none">›</span>
-                  <span className="text-slate-200 truncate sm:overflow-visible">«{displayedText}»</span>
-                  <span className="inline-block w-1.5 h-3.5 bg-[#8B9CFF] ml-1.5 animate-pulse shrink-0" />
-                </div>
+              <div className="flex flex-wrap items-center justify-center gap-2 text-xs sm:text-sm font-mono pt-1">
+                <span className="px-2.5 py-1 bg-[#8B9CFF] text-[#0A0A10] font-bold tracking-wider">
+                  АЛГОС КУН-МАНКРЕСА
+                </span>
+                <span className="px-2.5 py-1 border border-[#8B9CFF] text-[#8B9CFF] font-bold">
+                  СВОЙ ПРОТОКОЛ СВЯЗИ
+                </span>
+                <span className="px-2.5 py-1 border border-slate-700 bg-[#101420] text-slate-200 font-medium">
+                  МЕТРИКИ
+                </span>
+                <span className="px-2.5 py-1 bg-[#ECECF2] text-[#0A0A10] font-bold">
+                  CI/CD
+                </span>
+                <span className="px-2.5 py-1 border border-emerald-500/50 text-emerald-400 font-mono font-medium">
+                  ПРИЛОЖЕНИЕ
+                </span>
               </div>
             </div>
 
@@ -527,18 +411,18 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
               <span
                 className="w-2 h-2 rounded-full shrink-0"
                 style={{
-                  background: 'linear-gradient(135deg, #8B9CFF, #34D399)',
-                  boxShadow: '0 0 10px #8B9CFF, 0 0 18px #34D399'
+                  background: 'linear-gradient(135deg, #94A3B8, #7DD3FC)',
+                  boxShadow: '0 0 8px rgba(125, 211, 252, 0.7), 0 0 14px rgba(148, 163, 184, 0.5)'
                 }}
               />
               <span
                 className="text-sm sm:text-base md:text-lg font-extrabold uppercase tracking-[0.25em] select-none cursor-default"
                 style={{
-                  background: 'linear-gradient(90deg, #8B9CFF 0%, #38BDF8 25%, #34D399 50%, #A78BFA 75%, #8B9CFF 100%)',
+                  background: 'linear-gradient(90deg, #94A3B8 0%, #CBD5E1 25%, #7DD3FC 50%, #8B9CFF 75%, #38BDF8 90%, #94A3B8 100%)',
                   backgroundSize: '250% 100%',
                   WebkitBackgroundClip: 'text',
                   WebkitTextFillColor: 'transparent',
-                  animation: 'lineopsFlow 4s ease infinite, lineopsGlowCycle 4s ease infinite'
+                  animation: 'lineopsGrayBlueFlow 4.5s ease infinite, lineopsGrayBlueGlow 4.5s ease infinite'
                 }}
               >
                 made by::charg3d
