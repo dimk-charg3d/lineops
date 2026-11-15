@@ -691,13 +691,30 @@ export function App() {
   };
 
   const handleBlueprintQuickStart = async (kind: 'flow' | 'metrics' | 'integration') => {
-    const targetRole: Role = kind === 'flow' ? 'DISPATCHER' : 'SHIFT_LEAD';
+    if (kind === 'metrics') {
+      try {
+        if (serverAuth.session?.room) {
+          if (serverAuth.session.role !== 'SHIFT_LEAD') {
+            await serverAuth.switchRole('SHIFT_LEAD');
+          }
+        } else {
+          const res = await serverAuth.enter('login', 'lineops', 'lineops', { role: 'SHIFT_LEAD', create: true });
+          if (res.ok) serverAuth.adoptSession(res.session);
+        }
+      } catch (e) {
+        console.error('Blueprint switch to shift lead failed:', e);
+      }
+      openRoleUi('SHIFT_LEAD', 'monitor');
+      return;
+    }
+
+    const targetRole: Role = 'DISPATCHER';
 
     try {
       if (serverAuth.session) {
         await serverAuth.endShift();
       }
-      if (kind === 'flow' || kind === 'metrics') {
+      if (kind === 'flow') {
         pendingBlueprintScenario.current = 'hellish';
         setTimeout(() => {
           if (pendingBlueprintScenario.current) {
@@ -708,30 +725,20 @@ export function App() {
       }
       const res = await serverAuth.enter('login', 'lineops', 'lineops', { role: 'SHIFT_LEAD', create: true }, { defer: true });
       if (res.ok) {
-        if (targetRole === 'DISPATCHER') {
-          const switched = await switchSessionRole(res.session, 'DISPATCHER');
-          if (switched.ok) {
-            serverAuth.adoptSession(switched.session);
-            setRole('DISPATCHER');
-          } else {
-            serverAuth.adoptSession(res.session);
-            setRole('DISPATCHER');
-          }
+        const switched = await switchSessionRole(res.session, 'DISPATCHER');
+        if (switched.ok) {
+          serverAuth.adoptSession(switched.session);
+          setRole('DISPATCHER');
         } else {
           serverAuth.adoptSession(res.session);
-          setRole('SHIFT_LEAD');
+          setRole('DISPATCHER');
         }
-        showNotification(
-          targetRole === 'DISPATCHER'
-            ? 'Вход: диспетчер · Новая смена создана'
-            : 'Вход: начальник смены · Новая смена создана',
-          4000
-        );
+        showNotification('Вход: диспетчер · Новая смена создана', 4000);
       } else {
         setRole(targetRole);
         try { localStorage.setItem('lineops.role', targetRole); } catch { /* noop */ }
         runScenario('reset');
-        if (kind === 'flow' || kind === 'metrics') {
+        if (kind === 'flow') {
           requestScenario('hellish');
         }
       }
@@ -740,7 +747,7 @@ export function App() {
       setRole(targetRole);
       try { localStorage.setItem('lineops.role', targetRole); } catch { /* noop */ }
       runScenario('reset');
-      if (kind === 'flow' || kind === 'metrics') {
+      if (kind === 'flow') {
         requestScenario('hellish');
       }
     }
@@ -749,9 +756,7 @@ export function App() {
       setIsPaused(false);
     }
 
-    if (kind === 'metrics') {
-      setIsAnalyticsOpen(true);
-    } else if (kind === 'integration') {
+    if (kind === 'integration') {
       setIsIntegrationOpen(true);
     } else if (kind === 'flow') {
       setPanelTab('CALLS');

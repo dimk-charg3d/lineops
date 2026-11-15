@@ -312,16 +312,16 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
                 </div>
 
                 <div className="text-xs sm:text-sm md:text-base text-slate-300 font-mono leading-snug">
-                  Бенчмарк алгоритмов: Венгерский O(V³) против жадного, замеры SLA и окупаемость.
+                  Кабинет начальника смены: живой мониторинг KPI, динамика соблюдения SLA и контроль рисков.
                 </div>
 
                 <div className="pt-2 border-t border-slate-800/80 flex flex-col gap-0.5 text-xs sm:text-sm font-mono">
                   <div className="flex items-center justify-between">
-                    <span className="text-slate-400">БЕНЧМАРКИ</span>
-                    <span className="text-emerald-400 font-bold">100% SLA</span>
+                    <span className="text-slate-400">КАБИНЕТ НАЧАЛЬНИКА</span>
+                    <span className="text-emerald-400 font-bold">МОНИТОРИНГ</span>
                   </div>
                   <div className="text-slate-400 truncate">
-                    ВЕНГЕРСКИЙ VS ЖАДНЫЙ
+                    SLA · ETA · КОНВЕЙЕР ВЫЗОВОВ
                   </div>
                 </div>
               </button>
