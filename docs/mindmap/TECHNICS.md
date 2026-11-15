@@ -8,7 +8,7 @@
 
 ## Клиенты
 ### Пульт диспетчера
-- React 18, TypeScript, Vite, Tailwind
+- React 19, TypeScript, Vite, Tailwind
 - Карта перрона на Canvas
 - Голосовой помощник LineOps Copilot: слово «Копилот», 149 неисправностей голосом, без своей нейросети
 ### Приложение инженера (PWA)

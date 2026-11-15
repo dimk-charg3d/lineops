@@ -230,7 +230,7 @@ slide('night', 'LineOps сегодня', None, f"""
 {P(f'~{TS_K}K', 'pw', 96, 560, 360)}{T(560, 500, 'строк TS', 52)}
 {P('14', 'pa', 96, 560, 600)}{T(560, 720, 'контрольных<br>сценариев', 42, extra='line-height:1.15')}
 {P('Telegram-бот', 'po', 34, 140, 870)}{P('смены-комнаты', 'po', 34, 520, 870)}{P('открытый стенд', 'po', 34, 910, 870)}
-<div class="a cap" style="left:140px;top:960px;width:1000px;font-size:20px">React 18, TypeScript, Vite, Canvas 2D, Node, Vitest. Расчёт — в браузере диспетчера</div>
+<div class="a cap" style="left:140px;top:960px;width:1000px;font-size:20px">React 19, TypeScript, Vite, Canvas 2D, Node, Vitest. Расчёт — в браузере диспетчера</div>
 """)
 
 # 15 финал

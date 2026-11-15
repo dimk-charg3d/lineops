@@ -28,7 +28,10 @@ import {
   Users,
   ShieldAlert,
   ArrowRight,
-  Lock
+  Lock,
+  Download,
+  FileCheck,
+  CheckCircle2
 } from 'lucide-react';
 import type { EngineState, EngineCommand } from '../engine/ShiftEngine';
 import type { OtoTask } from '../types';
@@ -40,6 +43,7 @@ import { shortStand } from '../components/panel/helpers';
 import { formatSimClock } from '../utils/time';
 import { Panel, Stat, Inset } from './ui';
 import { PRIORITY_LABEL, TASK_STATUS_LABEL, workerStatusLabel } from './labels';
+import { buildTechLog, techLogToCsv, TechLogEntry, logClock, TECH_LOG_STATUS_LABEL } from '../services/techLog';
 
 export interface BoardTabProps {
   state: EngineState;
@@ -155,6 +159,9 @@ export const BoardTab: React.FC<BoardTabProps> = ({
   // Фильтры журнала
   const [journalFilter, setJournalFilter] = useState<JournalFilter>('ALL');
   const [journalQuery, setJournalQuery] = useState('');
+  const [journalSource, setJournalSource] = useState<'TECH_LOG' | 'SERVER_EVENTS'>('TECH_LOG');
+  const [techLogFilter, setTechLogFilter] = useState<'ALL' | 'CRS' | 'ISSUES'>('ALL');
+  const [expandedLogId, setExpandedLogId] = useState<string | null>(null);
 
   // Состояние редактирования бригады для выбранного вызова
   const [crewDraft, setCrewDraft] = useState<Record<string, number>>({ B1: 0, B2: 0, A: 0 });
@@ -207,6 +214,33 @@ export const BoardTab: React.FC<BoardTabProps> = ({
       return true;
     });
   }, [timeline, journalFilter, journalQuery]);
+
+  const techLogEntries = useMemo(() => {
+    return buildTechLog(allTasks, state.notifications, new Set(state.tasks.map(t => t.id)));
+  }, [allTasks, state.notifications, state.tasks]);
+
+  const filteredTechLog = useMemo(() => {
+    const q = journalQuery.trim().toLowerCase();
+    return techLogEntries.filter(e => {
+      if (techLogFilter === 'CRS' && !e.crs) return false;
+      if (techLogFilter === 'ISSUES' && !e.cancelled && (e.withinSla ?? true) && !e.events.some(x => x.text.includes('снят') || x.text.includes('отказ') || x.text.includes('Отклонено'))) return false;
+      if (q) {
+        const hay = `${e.recordNo} ${e.registration} ${e.stand} ${e.defect} ${e.crs?.code ?? ''} ${e.crew.map(c => c.name).join(' ')} ${e.events.map(ev => ev.text).join(' ')}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [techLogEntries, techLogFilter, journalQuery]);
+
+  const handleExportCsv = () => {
+    const blob = new Blob(['\ufeff' + techLogToCsv(techLogEntries)], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `tech-log-svo-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const onSiteCount = rows.filter(r => r.risk === 'ON_SITE').length;
   const escalatedCount = state.tasks.filter(x => x.escalation && x.status !== 'COMPLETED').length;
@@ -405,6 +439,14 @@ export const BoardTab: React.FC<BoardTabProps> = ({
                     </option>
                   ))}
                 </select>
+              ) : journalSource === 'TECH_LOG' ? (
+                <button
+                  className="ui-btn ui-btn-sm text-[11.5px] flex items-center gap-1.5"
+                  onClick={handleExportCsv}
+                  title="Выгрузить журнал ТО в CSV для Excel"
+                >
+                  <Download className="w-3.5 h-3.5" /> Экспорт CSV
+                </button>
               ) : (
                 <button className="ui-btn ui-btn-sm" onClick={onRefresh} disabled={loading}>
                   {loading ? 'Обновление…' : 'Обновить'}
@@ -417,59 +459,208 @@ export const BoardTab: React.FC<BoardTabProps> = ({
               <div className="space-y-3">
                 <div className="flex items-center gap-2">
                   <div className="ui-seg flex-1">
-                    {(Object.keys(JOURNAL_LABEL) as JournalFilter[]).map(f => (
-                      <button key={f} data-active={journalFilter === f} onClick={() => setJournalFilter(f)} className="flex-1 text-[11px]">
-                        {JOURNAL_LABEL[f]}
-                      </button>
-                    ))}
+                    <button
+                      data-active={journalSource === 'TECH_LOG'}
+                      onClick={() => setJournalSource('TECH_LOG')}
+                      className="flex-1 text-[11px] font-semibold"
+                    >
+                      Журнал ТО и CRS ({techLogEntries.length})
+                    </button>
+                    <button
+                      data-active={journalSource === 'SERVER_EVENTS'}
+                      onClick={() => setJournalSource('SERVER_EVENTS')}
+                      className="flex-1 text-[11px] font-semibold"
+                    >
+                      События сервера ({timeline.length})
+                    </button>
                   </div>
                 </div>
 
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-3)' }} />
-                  <input
-                    className="ui-input text-[12px] w-full"
-                    style={{ paddingLeft: 28 }}
-                    value={journalQuery}
-                    onChange={e => setJournalQuery(e.target.value)}
-                    placeholder="Поиск по журналу сервера..."
-                  />
-                </div>
+                {journalSource === 'TECH_LOG' ? (
+                  <>
+                    <div className="flex items-center gap-2">
+                      <div className="ui-seg flex-1">
+                        <button data-active={techLogFilter === 'ALL'} onClick={() => setTechLogFilter('ALL')} className="flex-1 text-[11px]">
+                          Все ({techLogEntries.length})
+                        </button>
+                        <button data-active={techLogFilter === 'CRS'} onClick={() => setTechLogFilter('CRS')} className="flex-1 text-[11px]">
+                          С допуском CRS ({techLogEntries.filter(e => e.crs).length})
+                        </button>
+                        <button data-active={techLogFilter === 'ISSUES'} onClick={() => setTechLogFilter('ISSUES')} className="flex-1 text-[11px]">
+                          Отказы и SLA
+                        </button>
+                      </div>
+                    </div>
 
-                {journalRows.length === 0 ? (
-                  <div className="text-[12px] py-6 text-center" style={{ color: 'var(--text-3)' }}>
-                    Записей в журнале не найдено.
-                  </div>
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-3)' }} />
+                      <input
+                        className="ui-input text-[12px] w-full"
+                        style={{ paddingLeft: 28 }}
+                        value={journalQuery}
+                        onChange={e => setJournalQuery(e.target.value)}
+                        placeholder="Поиск по бортам, дефектам, кодам CRS и событиям..."
+                      />
+                    </div>
+
+                    {filteredTechLog.length === 0 ? (
+                      <div className="text-[12px] py-6 text-center" style={{ color: 'var(--text-3)' }}>
+                        Записей в журнале ТО не найдено.
+                      </div>
+                    ) : (
+                      <div className="space-y-2 max-h-[560px] overflow-y-auto pr-1">
+                        {filteredTechLog.map(e => {
+                          const isExpanded = expandedLogId === e.taskId;
+                          const hasIssue = e.cancelled || (e.arrivalMin != null && !e.withinSla);
+                          return (
+                            <div
+                              key={e.taskId}
+                              className="rounded-lg p-2.5 text-[12px] border transition-colors space-y-1.5"
+                              style={{
+                                background: hasIssue ? 'var(--danger-soft)' : 'var(--surface-2)',
+                                borderColor: hasIssue ? 'var(--danger)' : 'var(--border)'
+                              }}
+                            >
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-mono text-[11px] font-bold" style={{ color: 'var(--accent)' }}>
+                                  №{e.recordNo}
+                                </span>
+                                <span className="font-semibold">{e.registration}</span>
+                                <span style={{ color: 'var(--text-3)' }}>· ст. {shortStand(e.stand)}</span>
+                                <span className={`ui-tag ${e.priority === 'AOG' ? 'ui-tag-danger' : e.priority === 'URGENT' ? 'ui-tag-warn' : ''}`}>
+                                  {e.priority}
+                                </span>
+                                <span className={`ml-auto ui-tag ${e.status === 'CLOSED' ? 'ui-tag-ok' : e.status === 'OPEN' ? 'ui-tag-warn' : e.status === 'CANCELLED' ? 'ui-tag-danger' : 'ui-tag-accent'}`}>
+                                  {e.closure === 'DEFERRED' ? 'Отложено по MEL' : e.closure === 'NO_FAULT' ? 'Дефект не подтвердился' : TECH_LOG_STATUS_LABEL[e.status]}
+                                </span>
+                              </div>
+
+                              <div className="font-medium text-[12px] leading-snug">
+                                {e.defect}
+                              </div>
+
+                              {e.crs && (
+                                <div className="p-2 rounded border space-y-1" style={{ borderColor: 'var(--ok)', background: 'var(--surface-1)' }}>
+                                  <div className="flex items-center justify-between gap-1">
+                                    <span className="font-mono font-bold text-[11px] text-[var(--accent)]">
+                                      {e.crs.code}
+                                    </span>
+                                    <span className="text-[10px] font-mono" style={{ color: 'var(--text-3)' }}>
+                                      хэш: {e.crs.hash} · {logClock(e.crs.atSimSec)}
+                                    </span>
+                                  </div>
+                                  <div className="text-[11px] leading-snug" style={{ color: 'var(--text-2)' }}>
+                                    {e.crs.text}
+                                  </div>
+                                  <div className="text-[10.5px] pt-0.5 border-t flex flex-wrap gap-x-2 gap-y-0.5" style={{ borderColor: 'var(--border)', color: 'var(--text-3)' }}>
+                                    <span>Выпуск: <strong style={{ color: 'var(--text)' }}>{e.crs.name}</strong> [{e.crs.category}]</span>
+                                    <span>· Нач. смены: <strong style={{ color: 'var(--text)' }}>{e.crs.shiftLead?.name || 'Громов В.С.'}</strong></span>
+                                    <span>· Диспетчер: <strong style={{ color: 'var(--text)' }}>{e.crs.dispatcher?.name || 'Соколов Д.А.'}</strong></span>
+                                  </div>
+                                </div>
+                              )}
+
+                              {e.cancelled && (
+                                <div className="text-[11px] font-medium" style={{ color: 'var(--danger)' }}>
+                                  Вызов отменён диспетчерской в {logClock(e.cancelled.atSimSec)}{e.cancelled.reason ? `: ${e.cancelled.reason}` : ''}
+                                </div>
+                              )}
+
+                              {e.arrivalMin != null && !e.withinSla && (
+                                <div className="text-[11px] font-medium" style={{ color: 'var(--danger)' }}>
+                                  Превышение норматива 15 мин: прибытие через {e.arrivalMin} мин
+                                </div>
+                              )}
+
+                              <div className="pt-0.5 flex items-center justify-between">
+                                <button
+                                  className="text-[11px] font-medium flex items-center gap-1 transition-colors"
+                                  style={{ color: 'var(--text-3)' }}
+                                  onClick={() => setExpandedLogId(isExpanded ? null : e.taskId)}
+                                >
+                                  {isExpanded ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+                                  <span>Хронология событий ({e.events.length})</span>
+                                </button>
+                                <span className="text-[10.5px] font-mono" style={{ color: 'var(--text-3)' }}>
+                                  {e.crew.length > 0 ? e.crew.map(c => `${c.name} (${c.category})`).join(', ') : 'без бригады'}
+                                </span>
+                              </div>
+
+                              {isExpanded && (
+                                <div className="pt-1.5 border-t space-y-1" style={{ borderColor: 'var(--border)' }}>
+                                  {e.events.map((ev, idx) => (
+                                    <div key={idx} className="flex items-start gap-1.5 text-[11px]">
+                                      <span className="font-mono shrink-0" style={{ color: 'var(--text-3)' }}>{logClock(ev.atSimSec)}</span>
+                                      <span className="leading-snug" style={{ color: 'var(--text-2)' }}>{ev.text}</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
                 ) : (
-                  <div className="space-y-1.5 max-h-[560px] overflow-y-auto pr-1">
-                    {journalRows.map(r => {
-                      const rejected = r.type === 'command_rejected';
-                      return (
-                        <div
-                          key={`${r.kind}:${r.id}`}
-                          className="rounded-lg px-2.5 py-1.5 text-[11.5px] border"
-                          style={{
-                            background: rejected ? 'var(--danger-soft)' : 'var(--surface-2)',
-                            borderColor: rejected ? 'var(--danger)' : 'var(--border)'
-                          }}
-                        >
-                          <div className="flex items-center gap-1.5">
-                            <span className="num" style={{ color: 'var(--text-3)' }}>
-                              {new Date(r.ts).toLocaleTimeString('ru-RU', { hour12: false })}
-                            </span>
-                            <span className="ui-tag">{r.kind === 'decision' ? 'решение' : r.kind === 'command' ? 'команда' : 'событие'}</span>
-                            {rejected && <span className="ui-tag ui-tag-danger">отклонено</span>}
-                            <span className="ml-auto truncate" style={{ color: 'var(--text-3)' }}>
-                              {r.actor}
-                            </span>
-                          </div>
-                          <div className="mt-1 font-medium leading-snug" style={{ color: rejected ? 'var(--danger)' : 'var(--text)' }}>
-                            {r.summary}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                  <>
+                    <div className="flex items-center gap-2">
+                      <div className="ui-seg flex-1">
+                        {(Object.keys(JOURNAL_LABEL) as JournalFilter[]).map(f => (
+                          <button key={f} data-active={journalFilter === f} onClick={() => setJournalFilter(f)} className="flex-1 text-[11px]">
+                            {JOURNAL_LABEL[f]}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-3)' }} />
+                      <input
+                        className="ui-input text-[12px] w-full"
+                        style={{ paddingLeft: 28 }}
+                        value={journalQuery}
+                        onChange={e => setJournalQuery(e.target.value)}
+                        placeholder="Поиск по журналу сервера..."
+                      />
+                    </div>
+
+                    {journalRows.length === 0 ? (
+                      <div className="text-[12px] py-6 text-center" style={{ color: 'var(--text-3)' }}>
+                        Записей в журнале не найдено.
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5 max-h-[560px] overflow-y-auto pr-1">
+                        {journalRows.map(r => {
+                          const rejected = r.type === 'command_rejected';
+                          return (
+                            <div
+                              key={`${r.kind}:${r.id}`}
+                              className="rounded-lg px-2.5 py-1.5 text-[11.5px] border"
+                              style={{
+                                background: rejected ? 'var(--danger-soft)' : 'var(--surface-2)',
+                                borderColor: rejected ? 'var(--danger)' : 'var(--border)'
+                              }}
+                            >
+                              <div className="flex items-center gap-1.5">
+                                <span className="num" style={{ color: 'var(--text-3)' }}>
+                                  {new Date(r.ts).toLocaleTimeString('ru-RU', { hour12: false })}
+                                </span>
+                                <span className="ui-tag">{r.kind === 'decision' ? 'решение' : r.kind === 'command' ? 'команда' : 'событие'}</span>
+                                {rejected && <span className="ui-tag ui-tag-danger">отклонено</span>}
+                                <span className="ml-auto truncate" style={{ color: 'var(--text-3)' }}>
+                                  {r.actor}
+                                </span>
+                              </div>
+                              <div className="mt-1 font-medium leading-snug" style={{ color: rejected ? 'var(--danger)' : 'var(--text)' }}>
+                                {r.summary}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             ) : (

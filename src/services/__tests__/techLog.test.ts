@@ -87,6 +87,44 @@ describe('Журнал ТО', () => {
     expect(lines).toHaveLength(2);
     expect(lines[0].startsWith('№;Борт;Тип ВС')).toBe(true);
     expect(lines[1]).toContain('Забоина лопатки вентилятора');
+    expect(lines[1]).toContain('CRS-SVO-101-0001');
+  });
+
+  it('формирует тройственный сертификат CRS с бригадой, начальником смены и диспетчером', () => {
+    const customContext = {
+      shiftLeadName: 'Петров И.С.',
+      shiftLeadTabNo: '0777',
+      dispatcherName: 'Кузнецов В.А.',
+      dispatcherTabNo: '0888'
+    };
+    const [e] = buildTechLog([closedFanTask()], [], undefined, customContext);
+    expect(e.crs).not.toBeNull();
+    expect(e.crs?.code).toMatch(/^CRS-SVO-101-0001-[A-F0-9]{6}$/);
+    expect(e.crs?.hash).toMatch(/^[A-F0-9]{8}$/);
+    expect(e.crs?.certifier.name).toBe('Инженер Б. Б.');
+    expect(e.crs?.certifier.category).toBe('B1');
+    expect(e.crs?.shiftLead.name).toBe('Петров И.С.');
+    expect(e.crs?.shiftLead.tabNo).toBe('0777');
+    expect(e.crs?.dispatcher.name).toBe('Кузнецов В.А.');
+    expect(e.crs?.dispatcher.tabNo).toBe('0888');
+    expect(e.crs?.crew).toHaveLength(3);
+    expect(e.events.some(ev => ev.text.includes(e.crs!.code))).toBe(true);
+  });
+
+  it('логирует полный спектр событий: ручное назначение, согласование, смену приоритета и каскад', () => {
+    const task: OtoTask = {
+      ...closedFanTask(),
+      overrideReason: 'Срочное требование начальника смены',
+      approval: { by: 'chief', atSimSec: 625, edited: true, crewSize: 3 },
+      priorityLog: [{ atSimSec: 630, from: 'URGENT', to: 'AOG', by: 'DISPATCHER' }],
+      cascadeApprovedWorkerId: 'b1-1'
+    };
+    const [e] = buildTechLog([task]);
+    const texts = e.events.map(x => x.text);
+    expect(texts.some(t => t.includes('Ручное назначение диспетчера: Срочное требование'))).toBe(true);
+    expect(texts.some(t => t.includes('Состав бригады утверждён (Начальник смены): с ручной корректировкой'))).toBe(true);
+    expect(texts.some(t => t.includes('Изменение приоритета: URGENT → AOG (Диспетчер)'))).toBe(true);
+    expect(texts.some(t => t.includes('Каскадное переназначение: привлечён инженер с другого борта'))).toBe(true);
   });
 
   it('бортовой номер стабилен для стоянки, часы — ЧЧ:ММ', () => {
