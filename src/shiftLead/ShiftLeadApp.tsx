@@ -146,7 +146,7 @@ export const ShiftLeadApp: React.FC = () => {
   const session = auth.session;
 
   const [isOperatorModalOpen, setIsOperatorModalOpen] = useState(false);
-  const [activeOperator, setActiveOperator] = useState<OperatorProfile | null>(() => loadStoredOperatorProfile());
+  const [activeOperator, setActiveOperator] = useState<OperatorProfile | null>(() => loadStoredOperatorProfile('SHIFT_LEAD'));
   const promptedShiftRef = useRef<string | null>(null);
 
   const currentShiftKey = session?.room ? `room-${session.room}` : 'lead-default';
@@ -154,7 +154,7 @@ export const ShiftLeadApp: React.FC = () => {
   useEffect(() => {
     if (isLead && promptedShiftRef.current !== currentShiftKey) {
       promptedShiftRef.current = currentShiftKey;
-      if (!isProfileConfirmedForShift(currentShiftKey)) {
+      if (!isProfileConfirmedForShift(currentShiftKey, 'SHIFT_LEAD')) {
         setIsOperatorModalOpen(true);
       }
     }

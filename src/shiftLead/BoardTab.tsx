@@ -218,13 +218,13 @@ export const BoardTab: React.FC<BoardTabProps> = ({
 
   const effectiveOperators = useMemo(() => {
     const base = { ...(state.shiftOperators ?? {}) };
-    const local = loadStoredOperatorProfile();
-    if (local) {
-      if (local.role === 'SHIFT_LEAD' && !base.shiftLead) {
-        base.shiftLead = { ...local, role: 'SHIFT_LEAD' };
-      } else if (local.role === 'DISPATCHER' && !base.dispatcher) {
-        base.dispatcher = { ...local, role: 'DISPATCHER' };
-      }
+    const lead = loadStoredOperatorProfile('SHIFT_LEAD');
+    if (lead && !base.shiftLead) {
+      base.shiftLead = { ...lead, role: 'SHIFT_LEAD' };
+    }
+    const disp = loadStoredOperatorProfile('DISPATCHER');
+    if (disp && !base.dispatcher) {
+      base.dispatcher = { ...disp, role: 'DISPATCHER' };
     }
     const partner = loadStoredPartnerProfile();
     if (partner) {

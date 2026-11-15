@@ -137,7 +137,7 @@ export function App() {
   const [isRegulationOpen, setIsRegulationOpen] = useState(false);
   const [isIntegrationOpen, setIsIntegrationOpen] = useState(false);
   const [isOperatorModalOpen, setIsOperatorModalOpen] = useState(false);
-  const [activeOperator, setActiveOperator] = useState<OperatorProfile | null>(() => loadStoredOperatorProfile());
+  const [activeOperator, setActiveOperator] = useState<OperatorProfile | null>(() => loadStoredOperatorProfile('DISPATCHER'));
   const [isContestOpen, setIsContestOpen] = useState(() => {
     try {
       return new URLSearchParams(window.location.search).get('contest') === '1';
@@ -350,7 +350,7 @@ export function App() {
   useEffect(() => {
     if (promptedShiftRef.current !== currentShiftKey) {
       promptedShiftRef.current = currentShiftKey;
-      if (!isProfileConfirmedForShift(currentShiftKey)) {
+      if (!isProfileConfirmedForShift(currentShiftKey, 'DISPATCHER')) {
         setIsOperatorModalOpen(true);
       }
     }
@@ -381,7 +381,7 @@ export function App() {
   // Эффективные операторы смены: серверное состояние + профиль этого устройства + напарник
   const effectiveShiftOperators = useMemo(() => {
     const base = { ...(shiftOperators ?? {}) };
-    const local = activeOperator || loadStoredOperatorProfile();
+    const local = activeOperator || loadStoredOperatorProfile('DISPATCHER');
     if (local) {
       if (local.role === 'SHIFT_LEAD') {
         base.shiftLead = { ...local, role: 'SHIFT_LEAD' };

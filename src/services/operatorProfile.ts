@@ -9,11 +9,13 @@
  * ============================================================================
  */
 
+export type OperatorRole = 'SHIFT_LEAD' | 'DISPATCHER';
+
 export interface OperatorProfile {
   fullName: string;
   shortName: string;
   tabNo: string;
-  role: 'SHIFT_LEAD' | 'DISPATCHER';
+  role: OperatorRole;
 }
 
 export const OPERATOR_PRESETS: OperatorProfile[] = [
@@ -73,19 +75,45 @@ const STORAGE_KEY = 'lineops.operatorProfile';
 const PARTNER_STORAGE_KEY = 'lineops.operatorProfile.partner';
 const SHIFT_STORAGE_KEY = 'lineops.operatorProfile.shiftKey';
 
-export function loadStoredOperatorProfile(): OperatorProfile | null {
+const getRoleStorageKey = (role: OperatorRole) => `${STORAGE_KEY}.${role}`;
+const getRoleShiftKey = (role: OperatorRole) => `${SHIFT_STORAGE_KEY}.${role}`;
+
+function parseProfile(raw: string | null, fallbackRole?: OperatorRole): OperatorProfile | null {
+  if (!raw) return null;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed.fullName === 'string' && typeof parsed.tabNo === 'string') {
+      const parsedRole: OperatorRole = parsed.role === 'SHIFT_LEAD' ? 'SHIFT_LEAD' : 'DISPATCHER';
       return {
         fullName: parsed.fullName,
         shortName: parsed.shortName || formatShortName(parsed.fullName),
         tabNo: parsed.tabNo,
-        role: parsed.role === 'SHIFT_LEAD' ? 'SHIFT_LEAD' : 'DISPATCHER'
+        role: fallbackRole ?? parsedRole
       };
     }
+  } catch {
+    // ignore parse errors
+  }
+  return null;
+}
+
+export function loadStoredOperatorProfile(role?: OperatorRole): OperatorProfile | null {
+  try {
+    if (role) {
+      const roleProfile = parseProfile(localStorage.getItem(getRoleStorageKey(role)), role);
+      if (roleProfile) return roleProfile;
+
+      // Fallback: check legacy global key ONLY if role matches
+      const legacyProfile = parseProfile(localStorage.getItem(STORAGE_KEY));
+      if (legacyProfile && legacyProfile.role === role) {
+        return legacyProfile;
+      }
+      return null;
+    }
+
+    const globalProfile = parseProfile(localStorage.getItem(STORAGE_KEY));
+    if (globalProfile) return globalProfile;
+    return loadStoredOperatorProfile('DISPATCHER') || loadStoredOperatorProfile('SHIFT_LEAD');
   } catch {
     // Режим без хранилища
   }
@@ -94,17 +122,7 @@ export function loadStoredOperatorProfile(): OperatorProfile | null {
 
 export function loadStoredPartnerProfile(): OperatorProfile | null {
   try {
-    const raw = localStorage.getItem(PARTNER_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed.fullName === 'string' && typeof parsed.tabNo === 'string') {
-      return {
-        fullName: parsed.fullName,
-        shortName: parsed.shortName || formatShortName(parsed.fullName),
-        tabNo: parsed.tabNo,
-        role: parsed.role === 'SHIFT_LEAD' ? 'SHIFT_LEAD' : 'DISPATCHER'
-      };
-    }
+    return parseProfile(localStorage.getItem(PARTNER_STORAGE_KEY));
   } catch {
     // Режим без хранилища
   }
@@ -113,8 +131,12 @@ export function loadStoredPartnerProfile(): OperatorProfile | null {
 
 export function saveStoredOperatorProfile(profile: OperatorProfile, shiftKey?: string): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(profile));
+    const serialized = JSON.stringify(profile);
+    localStorage.setItem(getRoleStorageKey(profile.role), serialized);
+    localStorage.setItem(STORAGE_KEY, serialized);
+
     if (shiftKey) {
+      localStorage.setItem(getRoleShiftKey(profile.role), shiftKey);
       localStorage.setItem(SHIFT_STORAGE_KEY, shiftKey);
     }
   } catch {
@@ -134,8 +156,23 @@ export function saveStoredPartnerProfile(profile: OperatorProfile | null): void 
   }
 }
 
-export function isProfileConfirmedForShift(shiftKey: string): boolean {
+export function isProfileConfirmedForShift(shiftKey: string, role?: OperatorRole): boolean {
   try {
+    if (role) {
+      const roleShiftKey = localStorage.getItem(getRoleShiftKey(role));
+      const profile = loadStoredOperatorProfile(role);
+      if (profile && roleShiftKey === shiftKey) {
+        return true;
+      }
+      // Fallback: check legacy global storage key if role matches
+      const legacyShiftKey = localStorage.getItem(SHIFT_STORAGE_KEY);
+      const legacyProfile = parseProfile(localStorage.getItem(STORAGE_KEY));
+      if (legacyProfile && legacyProfile.role === role && legacyShiftKey === shiftKey) {
+        return true;
+      }
+      return false;
+    }
+
     const storedShiftKey = localStorage.getItem(SHIFT_STORAGE_KEY);
     const profile = loadStoredOperatorProfile();
     return !!profile && storedShiftKey === shiftKey;
