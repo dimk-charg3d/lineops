@@ -1,5 +1,5 @@
 {
- "room": "YAKN",
+ "room": "5F2W",
  "task": {
   "id": "AOG-204",
   "stand": "Стоянка 17",
@@ -16,75 +16,75 @@
  "steps": [
   {
    "what": "POST /api/login",
-   "ms": 161.9
+   "ms": 165.9
   },
   {
    "what": "WS: смена открыта",
-   "ms": 398
+   "ms": 405.1
   },
   {
    "what": "WS: CREATE_CALL",
-   "ms": 398
+   "ms": 405.2
   },
   {
    "what": "ack",
-   "ms": 448.5
+   "ms": 451.9
   },
   {
    "what": "ядро назначило",
-   "ms": 451.4
+   "ms": 454.8
   },
   {
    "what": "телефон: вызов пришёл",
-   "ms": 582.8
+   "ms": 589.5
   },
   {
    "what": "«Принял»",
-   "ms": 588
+   "ms": 594.2
   }
  ],
  "log": [
   {
-   "ms": 279,
-   "line": "{\"ts\":\"2026-11-09T20:21:14.796Z\",\"level\":\"info\",\"msg\":\"room_opened\",\"room\":\"YAKN\",\"rooms\":1}"
+   "ms": 283.8,
+   "line": "{\"ts\":\"2026-11-15T08:36:54.324Z\",\"level\":\"info\",\"msg\":\"room_opened\",\"room\":\"5F2W\",\"rooms\":1}"
   },
   {
-   "ms": 284.5,
-   "line": "{\"ts\":\"2026-11-09T20:21:14.802Z\",\"level\":\"info\",\"msg\":\"http\",\"reqId\":\"750fd78bed199533\",\"method\":\"POST\",\"path\":\"/api/login\",\"status\":200,\"ms\":96.7,\"ip\":\"127.0.0.1\",\"actor\":\"chief\",\"role\":\"SHIFT_LEAD\",\"room\":\"YAKN\"}"
+   "ms": 289.6,
+   "line": "{\"ts\":\"2026-11-15T08:36:54.331Z\",\"level\":\"info\",\"msg\":\"http\",\"reqId\":\"a01bfac53c984510\",\"method\":\"POST\",\"path\":\"/api/login\",\"status\":200,\"ms\":97,\"ip\":\"127.0.0.1\",\"actor\":\"chief\",\"role\":\"SHIFT_LEAD\",\"room\":\"5F2W\"}"
   },
   {
-   "ms": 367.6,
-   "line": "{\"ts\":\"2026-11-09T20:21:14.886Z\",\"level\":\"info\",\"msg\":\"http\",\"reqId\":\"afcace2f14a94833\",\"method\":\"POST\",\"path\":\"/api/login\",\"status\":200,\"ms\":69.9,\"ip\":\"127.0.0.1\",\"actor\":\"dispatcher\",\"role\":\"DISPATCHER\",\"room\":\"YAKN\"}"
+   "ms": 372.8,
+   "line": "{\"ts\":\"2026-11-15T08:36:54.414Z\",\"level\":\"info\",\"msg\":\"http\",\"reqId\":\"abbf0441c107fc6e\",\"method\":\"POST\",\"path\":\"/api/login\",\"status\":200,\"ms\":70.6,\"ip\":\"127.0.0.1\",\"actor\":\"dispatcher\",\"role\":\"DISPATCHER\",\"room\":\"5F2W\"}"
   },
   {
-   "ms": 394.5,
-   "line": "{\"ts\":\"2026-11-09T20:21:14.913Z\",\"level\":\"info\",\"msg\":\"ws_ready\",\"conn\":\"ab7a4e15\",\"ip\":\"127.0.0.1\",\"actor\":\"dispatcher\",\"role\":\"DISPATCHER\",\"room\":\"YAKN\"}"
+   "ms": 401.4,
+   "line": "{\"ts\":\"2026-11-15T08:36:54.443Z\",\"level\":\"info\",\"msg\":\"ws_ready\",\"conn\":\"3d56122e\",\"ip\":\"127.0.0.1\",\"actor\":\"dispatcher\",\"role\":\"DISPATCHER\",\"room\":\"5F2W\"}"
   },
   {
-   "ms": 440.8,
-   "line": "{\"ts\":\"2026-11-09T20:21:14.959Z\",\"level\":\"info\",\"msg\":\"decision\",\"room\":\"YAKN\",\"taskId\":\"AOG-204\",\"stand\":\"Стоянка 17\",\"priority\":\"AOG\",\"etaMin\":4.5,\"auditOk\":true,\"crew\":1}"
+   "ms": 448.4,
+   "line": "{\"ts\":\"2026-11-15T08:36:54.489Z\",\"level\":\"info\",\"msg\":\"decision\",\"room\":\"5F2W\",\"taskId\":\"AOG-204\",\"stand\":\"Стоянка 17\",\"priority\":\"AOG\",\"etaMin\":4.5,\"auditOk\":true,\"crew\":1}"
   },
   {
-   "ms": 456.8,
-   "line": "{\"ts\":\"2026-11-09T20:21:14.975Z\",\"level\":\"info\",\"msg\":\"http\",\"reqId\":\"24c745100f064597\",\"method\":\"POST\",\"path\":\"/api/login\",\"status\":200,\"ms\":1.8,\"ip\":\"127.0.0.1\",\"actor\":\"w-b1-13\",\"role\":\"ENGINEER\",\"room\":\"YAKN\"}"
+   "ms": 460,
+   "line": "{\"ts\":\"2026-11-15T08:36:54.501Z\",\"level\":\"info\",\"msg\":\"http\",\"reqId\":\"03b4239284a95486\",\"method\":\"POST\",\"path\":\"/api/login\",\"status\":200,\"ms\":1.8,\"ip\":\"127.0.0.1\",\"actor\":\"w-b1-13\",\"role\":\"ENGINEER\",\"room\":\"5F2W\"}"
   },
   {
-   "ms": 463.6,
-   "line": "{\"ts\":\"2026-11-09T20:21:14.982Z\",\"level\":\"info\",\"msg\":\"ws_ready\",\"conn\":\"11a0a852\",\"ip\":\"127.0.0.1\",\"actor\":\"w-b1-13\",\"role\":\"ENGINEER\",\"room\":\"YAKN\"}"
+   "ms": 466.4,
+   "line": "{\"ts\":\"2026-11-15T08:36:54.508Z\",\"level\":\"info\",\"msg\":\"ws_ready\",\"conn\":\"977cd044\",\"ip\":\"127.0.0.1\",\"actor\":\"w-b1-13\",\"role\":\"ENGINEER\",\"room\":\"5F2W\"}"
   },
   {
-   "ms": 592.3,
-   "line": "{\"ts\":\"2026-11-09T20:21:15.110Z\",\"level\":\"info\",\"msg\":\"http\",\"reqId\":\"e350aa7f4ef6cbae\",\"method\":\"GET\",\"path\":\"/api/decisions\",\"status\":200,\"ms\":1.4,\"ip\":\"127.0.0.1\",\"actor\":\"dispatcher\",\"role\":\"DISPATCHER\",\"room\":\"YAKN\"}"
+   "ms": 599,
+   "line": "{\"ts\":\"2026-11-15T08:36:54.640Z\",\"level\":\"info\",\"msg\":\"http\",\"reqId\":\"a422da8644c1eaeb\",\"method\":\"GET\",\"path\":\"/api/decisions\",\"status\":200,\"ms\":1.8,\"ip\":\"127.0.0.1\",\"actor\":\"dispatcher\",\"role\":\"DISPATCHER\",\"room\":\"5F2W\"}"
   },
   {
-   "ms": 597.5,
-   "line": "{\"ts\":\"2026-11-09T20:21:15.116Z\",\"level\":\"info\",\"msg\":\"http\",\"reqId\":\"796075ffa8cefc09\",\"method\":\"GET\",\"path\":\"/api/timeline\",\"status\":200,\"ms\":3.2,\"ip\":\"127.0.0.1\",\"actor\":\"dispatcher\",\"role\":\"DISPATCHER\",\"room\":\"YAKN\"}"
+   "ms": 604.8,
+   "line": "{\"ts\":\"2026-11-15T08:36:54.646Z\",\"level\":\"info\",\"msg\":\"http\",\"reqId\":\"5b4feb31f5263cd9\",\"method\":\"GET\",\"path\":\"/api/timeline\",\"status\":200,\"ms\":3.3,\"ip\":\"127.0.0.1\",\"actor\":\"dispatcher\",\"role\":\"DISPATCHER\",\"room\":\"5F2W\"}"
   }
  ],
  "decisions": [
   {
    "id": 1,
-   "ts": 1794255674959,
+   "ts": 1794731814490,
    "simSec": 0.5149999999999999,
    "taskId": "AOG-204",
    "stand": "Стоянка 17",
@@ -106,7 +106,7 @@
      "within15": true,
      "baselineWithin15": true,
      "crewSize": 1,
-     "createdAt": "23:21:14",
+     "createdAt": "11:36:54",
      "auditOk": true,
      "fastestAvailableEta": 4.5,
      "candidateCount": 6
@@ -124,15 +124,15 @@
   }
  ],
  "timeline": {
-  "room": "YAKN",
+  "room": "5F2W",
   "count": 11,
   "items": [
    {
     "kind": "command",
     "id": 2,
-    "ts": 1794255675102,
-    "time": "2026-11-09T20:21:15.102Z",
-    "simSec": 1.5099999999999998,
+    "ts": 1794731814632,
+    "time": "2026-11-15T08:36:54.632Z",
+    "simSec": 1.52,
     "actor": "w-b1-13",
     "role": "ENGINEER",
     "type": "RESPOND",
@@ -146,8 +146,8 @@
    {
     "kind": "event",
     "id": 8,
-    "ts": 1794255674981,
-    "time": "2026-11-09T20:21:14.981Z",
+    "ts": 1794731814506,
+    "time": "2026-11-15T08:36:54.506Z",
     "actor": "w-b1-13",
     "type": "connect",
     "summary": "Подключился (ENGINEER)",
@@ -159,8 +159,8 @@
    {
     "kind": "event",
     "id": 7,
-    "ts": 1794255674974,
-    "time": "2026-11-09T20:21:14.974Z",
+    "ts": 1794731814500,
+    "time": "2026-11-15T08:36:54.500Z",
     "actor": "w-b1-13",
     "type": "login",
     "summary": "Вход (ENGINEER)",
@@ -169,10 +169,37 @@
     }
    },
    {
+    "kind": "decision",
+    "id": 1,
+    "ts": 1794731814490,
+    "time": "2026-11-15T08:36:54.490Z",
+    "simSec": 0.5149999999999999,
+    "actor": "system",
+    "type": "DECISION",
+    "summary": "Назначение AOG-204 (Стоянка 17, AOG): 4.5 мин, «на глаз» 8.2 мин · аудит пройден",
+    "data": {
+     "taskId": "AOG-204",
+     "stand": "Стоянка 17",
+     "priority": "AOG",
+     "etaMin": 4.5,
+     "intuitiveEtaMin": 8.2,
+     "auditOk": true,
+     "crew": [
+      {
+       "workerId": "w-b1-13",
+       "workerName": "Волков В. В.",
+       "categoryCode": "B1",
+       "etaMinutes": 4.5,
+       "vehicleLabel": "На машине через Автопарк-2"
+      }
+     ]
+    }
+   },
+   {
     "kind": "command",
     "id": 1,
-    "ts": 1794255674960,
-    "time": "2026-11-09T20:21:14.960Z",
+    "ts": 1794731814490,
+    "time": "2026-11-15T08:36:54.490Z",
     "simSec": 0.5149999999999999,
     "actor": "dispatcher",
     "role": "DISPATCHER",
@@ -213,37 +240,10 @@
     }
    },
    {
-    "kind": "decision",
-    "id": 1,
-    "ts": 1794255674959,
-    "time": "2026-11-09T20:21:14.959Z",
-    "simSec": 0.5149999999999999,
-    "actor": "system",
-    "type": "DECISION",
-    "summary": "Назначение AOG-204 (Стоянка 17, AOG): 4.5 мин, «на глаз» 8.2 мин · аудит пройден",
-    "data": {
-     "taskId": "AOG-204",
-     "stand": "Стоянка 17",
-     "priority": "AOG",
-     "etaMin": 4.5,
-     "intuitiveEtaMin": 8.2,
-     "auditOk": true,
-     "crew": [
-      {
-       "workerId": "w-b1-13",
-       "workerName": "Волков В. В.",
-       "categoryCode": "B1",
-       "etaMinutes": 4.5,
-       "vehicleLabel": "На машине через Автопарк-2"
-      }
-     ]
-    }
-   },
-   {
     "kind": "event",
     "id": 6,
-    "ts": 1794255674912,
-    "time": "2026-11-09T20:21:14.912Z",
+    "ts": 1794731814442,
+    "time": "2026-11-15T08:36:54.442Z",
     "actor": "dispatcher",
     "type": "connect",
     "summary": "Подключился (DISPATCHER)",
@@ -255,8 +255,8 @@
    {
     "kind": "event",
     "id": 5,
-    "ts": 1794255674885,
-    "time": "2026-11-09T20:21:14.885Z",
+    "ts": 1794731814413,
+    "time": "2026-11-15T08:36:54.413Z",
     "actor": "dispatcher",
     "type": "login",
     "summary": "Вход (DISPATCHER)",
@@ -267,8 +267,8 @@
    {
     "kind": "event",
     "id": 4,
-    "ts": 1794255674798,
-    "time": "2026-11-09T20:21:14.798Z",
+    "ts": 1794731814326,
+    "time": "2026-11-15T08:36:54.326Z",
     "actor": "chief",
     "type": "login",
     "summary": "Вход (SHIFT_LEAD)",
@@ -279,8 +279,8 @@
    {
     "kind": "event",
     "id": 3,
-    "ts": 1794255674797,
-    "time": "2026-11-09T20:21:14.797Z",
+    "ts": 1794731814325,
+    "time": "2026-11-15T08:36:54.325Z",
     "actor": "chief",
     "type": "shift_created",
     "summary": "shift_created",
@@ -291,8 +291,8 @@
    {
     "kind": "event",
     "id": 2,
-    "ts": 1794255674796,
-    "time": "2026-11-09T20:21:14.796Z",
+    "ts": 1794731814324,
+    "time": "2026-11-15T08:36:54.324Z",
     "actor": "system",
     "type": "shift_started",
     "summary": "Смена запущена",
@@ -301,8 +301,8 @@
    {
     "kind": "event",
     "id": 1,
-    "ts": 1794255674780,
-    "time": "2026-11-09T20:21:14.780Z",
+    "ts": 1794731814307,
+    "time": "2026-11-15T08:36:54.307Z",
     "actor": "system",
     "type": "room_opened",
     "summary": "Смена открыта",

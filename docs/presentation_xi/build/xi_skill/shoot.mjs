@@ -30,7 +30,8 @@ for k in range(0,len(fs),12):
     for i,f in enumerate(fs[k:k+12]): m.paste(Image.open(f).convert('RGB').resize((640,360)),((i%3)*640,(i//3)*360))
     m.save(f'{d}/png/sheet{k//12+1}.png')
 if pdf!='-':
-    ims=[Image.open(f).convert('RGB') for f in fs]
+    target_fs = fs[:15] if '15' in pdf else fs
+    ims=[Image.open(f).convert('RGB') for f in target_fs]
     ims[0].save(pdf,save_all=True,append_images=ims[1:],resolution=96)
 `;
 execFileSync('python3', ['-c', py, dir, pdf || '-'], {stdio: 'inherit'});
