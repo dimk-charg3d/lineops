@@ -104,6 +104,7 @@ export const integrationSchemas = {
       mel: { ...oneOf('A', 'B', 'C', 'D'), description: 'Категория MEL, если дефект можно отложить' },
       mcc: { ...ref('ApiMcc'), description: 'Осмотр и решение MCC: есть, если решение MCC включено в регламенте' },
       closure: { ...oneOf('DEFERRED', 'NO_FAULT'), description: 'Закрыт без устранения: отложен по MEL или дефект не подтвердился' },
+      crs: { ...ref('ApiCrs'), description: 'Сертификат готовности ВС к вылету (CRS), оформленный при закрытии вызова' },
       times: obj({ reportedAt: iso, arrivedAt: iso, workStartedAt: iso, completedAt: iso, cancelledAt: iso }), cancelReason: str
     }),
     example: {
@@ -127,6 +128,31 @@ export const integrationSchemas = {
     mel: oneOf('A', 'B', 'C', 'D'), melRef: { type: 'string', example: '34-11-01' }, procedures: obj({ m: bool, o: bool }), placard: bool, part: str, comment: str,
     openedAt: iso, dueAt: iso, overdue: bool, decidedBy: str
   }),
+  ApiCrs: obj({
+    callId: str,
+    code: str,
+    hash: str,
+    releasedAt: iso,
+    closure: oneOf('RECTIFIED', 'DEFERRED', 'NO_FAULT'),
+    text: str,
+    certifier: obj({ workerId: str, name: str, category: str, employeeNumber: str }),
+    shiftLead: obj({ name: str, tabNo: str }),
+    dispatcher: obj({ name: str, tabNo: str })
+  }, ['code', 'hash', 'releasedAt', 'closure', 'text', 'certifier', 'shiftLead', 'dispatcher']),
+  ApiCrsVerify: obj({
+    valid: bool,
+    callId: str,
+    tail: str,
+    stand: str,
+    code: str,
+    hash: str,
+    releasedAt: iso,
+    closure: oneOf('RECTIFIED', 'DEFERRED', 'NO_FAULT'),
+    text: str,
+    certifier: obj({ workerId: str, name: str, category: str, employeeNumber: str }),
+    shiftLead: obj({ name: str, tabNo: str }),
+    dispatcher: obj({ name: str, tabNo: str })
+  }, ['valid', 'callId', 'code', 'hash', 'releasedAt', 'closure', 'text', 'certifier', 'shiftLead', 'dispatcher']),
   ApiCallInput: {
     ...obj({
       stand: { type: 'string', description: 'Номер стоянки или id точки вне стоянки', example: '125' },
@@ -341,6 +367,7 @@ export const integrationPaths = {
   '/api/v1/calls/preview': { post: op(CALLS, 'Что будет, если создать вызов: кто, за сколько, успевает ли, как приедет деталь. Смена не меняется', { requestBody: body(ref('ApiCallInput')) }, { 200: ok(ref('ApiPreview')), ...callInputErrors }) },
   '/api/v1/calls/{id}': { get: op(CALLS, 'Вызов', { parameters: [callId] }, { 200: ok(ref('ApiCall')), ...noCall }) },
   '/api/v1/calls/{id}/decision': { get: op(CALLS, 'Почему назначены они: аудит, кто доступен сейчас, решение по детали', { parameters: [callId] }, { 200: ok(ref('ApiDecision')), ...noCall }) },
+  '/api/v1/calls/{id}/crs': { get: op(CALLS, 'Сертификат готовности ВС к вылету (CRS)', { parameters: [callId] }, { 200: ok(ref('ApiCrs')), 404: fail('Вызов не найден или CRS ещё не оформлен', ['unknown_task', 'crs_not_issued']) }) },
   '/api/v1/calls/{id}/cancel': { post: op(CALLS, 'Отменить. Повторная отмена — не ошибка', { parameters: [callId, idem], requestBody: body(obj({ reason: str }), false) }, { ...call200, ...noCall }) },
   '/api/v1/calls/{id}/priority': { post: op(CALLS, 'Сменить приоритет. AOG — только с правом override: его устанавливает инженер после осмотра', { parameters: [callId, idem], requestBody: body(obj({ priority }, ['priority'])) }, { ...call200, ...noCall }) },
   '/api/v1/calls/{id}/assign': { post: op(CALLS, 'Назначить вручную с причиной: решение начальника смены', { parameters: [callId, idem], requestBody: body(obj({ worker: { type: 'string', description: 'id или табельный номер' }, reason: str }, ['worker', 'reason'])) }, { ...call200, ...noCall, 400: fail('Неверные данные', ['bad_assignment']) }) },
@@ -351,6 +378,7 @@ export const integrationPaths = {
     requestBody: body({ ...obj({ decision: mccDecision, melRef: { type: 'string', description: 'Пункт MEL, до 40 знаков' }, dueDays: { type: 'integer', description: 'Срок для категории A, 1–365 суток' }, procedures: obj({ m: bool, o: bool }), placard: { type: 'boolean', description: 'Плакард INOP установлен' }, comment: str }, ['decision']), example: { decision: 'DEFER', melRef: '34-11-01', procedures: { m: true, o: true }, placard: true, comment: 'Деталь на заказе' } })
   }, { ...call200, ...noCall, 400: fail('Неверные данные', ['bad_mcc', 'mel_due_required']), 409: fail('Рано или уже решено, отложить нельзя', ['mcc_not_ready', 'mcc_decided', 'not_deferrable']) }) },
   '/api/v1/deferred': { get: op(CALLS, 'Открытые отложенные дефекты по MEL: что, на каком борту, до какого срока', {}, { 200: ok(list(ref('ApiDeferred'))) }) },
+  '/api/v1/crs/{code}': { get: op(CALLS, 'Проверка подлинности сертификата допуска (CRS) по номеру или цифровому отпечатку', { parameters: [pathParam('code', 'Номер CRS (CRS-SVO-...) или 8-значный хэш')] }, { 200: ok(ref('ApiCrsVerify')), 404: fail('Сертификат не найден', ['crs_not_found']) }) },
   '/api/v1/calls/{id}/required-crew': { put: op(CALLS, 'Состав бригады этого вызова: решение начальника смены. rebuild — снять едущих и подобрать заново', { parameters: [callId], requestBody: body(obj({ requiredCrew: crewNeed, rebuild: bool, reason: str }, ['requiredCrew'])) }, { ...call200, ...noCall, 400: fail('Неверный состав', ['bad_task_crew']) }) },
 
   '/api/v1/calls/{id}/crew/{worker}/accept': { post: op(CREW, 'Инженер принял вызов. Для сотрудников с respondsViaApi: true', { parameters: crewParams }, { ...call200, ...crewErrors }) },

@@ -458,6 +458,26 @@ describe('интеграционный API /api/v1', () => {
     finishAll();
     const closed = (await req('GET', `/api/v1/calls/${c.id}`, { token: reader })).json;
     expect(closed).toMatchObject({ state: 'COMPLETED', closure: 'DEFERRED' });
+    expect(closed.crs).toMatchObject({
+      closure: 'DEFERRED',
+      code: expect.stringMatching(/^CRS-SVO-/),
+      hash: expect.stringMatching(/^[A-F0-9]{8}$/)
+    });
+
+    const crsDirect = (await req('GET', `/api/v1/calls/${c.id}/crs`, { token: reader })).json;
+    expect(crsDirect).toMatchObject({
+      callId: c.id,
+      code: closed.crs.code,
+      hash: closed.crs.hash
+    });
+
+    const crsVerified = (await req('GET', `/api/v1/crs/${closed.crs.code}`, { token: reader })).json;
+    expect(crsVerified).toMatchObject({
+      valid: true,
+      callId: c.id,
+      code: closed.crs.code,
+      hash: closed.crs.hash
+    });
 
     const deferred = (await req('GET', '/api/v1/deferred', { token: reader })).json;
     expect(deferred.total).toBe(1);
@@ -470,6 +490,7 @@ describe('интеграционный API /api/v1', () => {
     expect(events.find(e => e.type === 'call.mcc_decided').data).toMatchObject({ callId: c.id, decision: 'DEFER', by: 'mcc:api:MCC' });
     expect(events.find(e => e.type === 'defect.deferred').data).toMatchObject({ id: 'DD-0001', mel: fault.mel, melRef: '34-11-01' });
     expect(events.find(e => e.type === 'call.completed').data.closure).toBe('DEFERRED');
+    expect(events.find(e => e.type === 'call.completed').data.crs).toMatchObject({ code: closed.crs.code });
     const cmds = await hub().store.listCommands({ limit: 10 });
     expect(cmds.some(x => x.type === 'MCC_DECISION' && x.actor === 'api:MCC')).toBe(true);
 
