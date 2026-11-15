@@ -1001,20 +1001,24 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     if (bestFreeEta <= highTask.slaLimitMinutes) continue;
 
     // No free worker meets SLA → look for a low-priority single-engineer
-    // WORKING task whose engineer is close to the critical stand.
-    let bestVictim: { lowTask: OtoTask; worker: Worker; member: TaskCrewMember; started: boolean } | null = null;
+    // WORKING or DISPATCHED task whose engineer is close to the critical stand.
+    const allowDispatched = getTuning().cascadeDispatched;
+    let bestVictim: { lowTask: OtoTask; worker: Worker; member: TaskCrewMember; started: boolean; isDispatched: boolean } | null = null;
     for (const lowTask of tasks) {
-      if (lowTask.status !== 'WORKING') continue;
+      const isDispatched = lowTask.status === 'DISPATCHED';
+      if (lowTask.status !== 'WORKING' && (!allowDispatched || !isDispatched)) continue;
+      if (dispatchedTasks[lowTask.id]) continue;
       if (lowTask.priority === 'AOG') continue;
       if (lowTask.crew.length !== 1) continue; // multi-engineer crews are not yanked
       if (lowTask.overrideReason) continue;
       if (priorityScore(lowTask) > PREEMPT_LOW_MAX) continue;
       // Don't yank someone who is almost done with maintenance (wasteful)
-      const progress = (lowTask.elapsedWorkSec || 0) / (lowTask.targetWorkSec || 120);
+      const progress = isDispatched ? 0 : (lowTask.elapsedWorkSec || 0) / (lowTask.targetWorkSec || 120);
       if (progress > PREEMPT_ALMOST_DONE) continue;
 
       const victimWorker = workerById.get(lowTask.crew[0].workerId);
-      if (!victimWorker || victimWorker.status !== 'WORKING_ON_SITE') continue;
+      if (!victimWorker) continue;
+      if (!isDispatched && victimWorker.status !== 'WORKING_ON_SITE') continue;
       if (highTask.cascadeDeclinedWorkerIds?.includes(victimWorker.id)) continue;
       if (highTask.cascadeApprovedWorkerId && highTask.cascadeApprovedWorkerId !== victimWorker.id) continue;
       if (!canServe(victimWorker, highTask.categoryCode, highStand.aircraftType)) continue;
@@ -1024,16 +1028,20 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       if (member.etaMinutes > highTask.slaLimitMinutes) continue;
       if (member.etaMinutes >= bestFreeEta) continue;
 
-      // Сначала те, кто ещё не начал ремонт; среди равных — кто раньше у борта
-      const started = repairStarted(lowTask, inspectPct);
-      if (!bestVictim || Number(started) < Number(bestVictim.started)
-        || (started === bestVictim.started && member.etaMinutes < bestVictim.member.etaMinutes)) {
-        bestVictim = { lowTask, worker: victimWorker, member, started };
+      // Сначала те, кто ещё в пути (isDispatched, минимальный ущерб процессу),
+      // затем те, кто ещё не начал ремонт (осмотр/деталь),
+      // затем начавшие ремонт. Среди равных — кто раньше у борта.
+      const started = isDispatched ? false : repairStarted(lowTask, inspectPct);
+      const tier = isDispatched ? 0 : (started ? 2 : 1);
+      const bestTier = bestVictim ? (bestVictim.isDispatched ? 0 : (bestVictim.started ? 2 : 1)) : 999;
+      if (!bestVictim || tier < bestTier
+        || (tier === bestTier && member.etaMinutes < bestVictim.member.etaMinutes)) {
+        bestVictim = { lowTask, worker: victimWorker, member, started, isDispatched };
       }
     }
     if (!bestVictim) continue;
 
-    const { lowTask, worker, member, started } = bestVictim;
+    const { lowTask, worker, member, started, isDispatched } = bestVictim;
     // Режим с подтверждением или ремонт уже начат: пока начальник смены не решил, только предложение
     if ((getTuning().cascadeConfirm || started) && highTask.cascadeApprovedWorkerId !== worker.id) {
       cascadeProposals[highTask.id] = {
@@ -1041,7 +1049,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
         workerName: worker.name,
         lowTaskId: lowTask.id,
         lowStandLabel: lowTask.standLabel,
-        progressPct: Math.round(100 * (lowTask.elapsedWorkSec || 0) / (lowTask.targetWorkSec || 120)),
+        progressPct: isDispatched ? 0 : Math.round(100 * (lowTask.elapsedWorkSec || 0) / (lowTask.targetWorkSec || 120)),
         etaMinutes: member.etaMinutes,
         ...(started ? { repairStarted: true } : {})
       };
@@ -1081,7 +1089,8 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       reservedWorkerId: undefined
     };
 
-    notifications.push(`КАСКАДНОЕ ПЕРЕНАЗНАЧЕНИЕ: ${worker.name} снят с ${lowTask.id} и направлен на ${highTask.standLabel} (${highTask.aircraftType}) — критический вызов ${highTask.id}.`);
+    const fromAction = isDispatched ? `снят с пути на ${lowTask.standLabel}` : `снят с ${lowTask.id}`;
+    notifications.push(`КАСКАДНОЕ ПЕРЕНАЗНАЧЕНИЕ: ${worker.name} ${fromAction} и направлен на ${highTask.standLabel} (${highTask.aircraftType}) — критический вызов ${highTask.id}.`);
   }
 
   // ---- Step 5: proactive hot-standby repositioning ----

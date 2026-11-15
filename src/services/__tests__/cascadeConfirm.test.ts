@@ -92,4 +92,34 @@ describe('снятие с плановой работы', () => {
       expect(out.cascadeProposals).toEqual({});
     });
   });
+
+  describe('разворот инженера в пути (DISPATCHED)', () => {
+    function dispatchedSituation() {
+      const [lowStand, highStand] = [SVO_STANDS[0], SVO_STANDS[1]];
+      const worker = spawnAirfieldShift({ b1Count: 1, b2Count: 0, catACount: 0, vehiclesCount: 1, isCustomMode: false, withRatings: false })[0];
+      const enRoute: Worker = { ...worker, x: lowStand.x, y: lowStand.y, status: 'IN_TRANSIT', currentTaskId: 'LOW' };
+      const low = call('LOW', lowStand, 'ROUTINE', {
+        status: 'DISPATCHED', aircraftType: 'Sukhoi Superjet 100', defectLabel: 'Салон', categoryLabel: 'Салон', slaLimitMinutes: 60,
+        crew: [{ ...eta(enRoute, lowStand), workerId: enRoute.id, workerName: enRoute.name }], arrivedCount: 0, elapsedTransitSec: 60
+      });
+      return { low, high: call('HIGH', highStand, 'AOG', { elapsedQueueSec: 840 }), enRoute };
+    }
+
+    it('при включенном cascadeDispatched перенаправляет едущего инженера на AOG', () => {
+      setBaseTuning({ ...DEFAULT_TUNING, cascadeDispatched: true });
+      const { low, high, enRoute } = dispatchedSituation();
+      const out = plan([low, high], [enRoute]);
+      expect(out.dispatchedTasks.HIGH?.crew[0]?.workerId).toBe(enRoute.id);
+      expect(out.dispatchedTasks.LOW?.status).toBe('QUEUED');
+      expect(out.cascadeProposals).toEqual({});
+    });
+
+    it('при выключенном cascadeDispatched инженера в пути не трогает', () => {
+      setBaseTuning({ ...DEFAULT_TUNING, cascadeDispatched: false });
+      const { low, high, enRoute } = dispatchedSituation();
+      const out = plan([low, high], [enRoute]);
+      expect(out.dispatchedTasks.HIGH).toBeUndefined();
+      expect(out.dispatchedTasks.LOW).toBeUndefined();
+    });
+  });
 });

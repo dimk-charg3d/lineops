@@ -130,6 +130,8 @@ export const REGULATION_PARAMS: RegulationParam[] = [
     hint: 'Если иначе к AOG или срочному вызову не успеть, инженера снимают с некритичной работы, которая ещё далека от завершения. Кто уже начал ремонт (осмотр позади), снимается только решением начальника смены.' },
   { key: 'cascadeConfirm', group: 'RULES', kind: 'bool', requires: 'cascade', label: 'Снимать только с подтверждения начальника смены',
     hint: 'Система не снимает инженера сама: в карточке вызова появляется предложение, решение за начальником смены.' },
+  { key: 'cascadeDispatched', group: 'RULES', kind: 'bool', requires: 'cascade', label: 'Разворачивать бригаду в пути при AOG',
+    hint: 'Разрешить перенаправлять на AOG специалиста, который уже назначен и едет на плановый вызов, если он ближе всех.' },
   { key: 'preemptAogScore', group: 'RULES', kind: 'number', min: 1, max: 20, step: 0.5, unit: '', requires: 'cascade', label: 'Порог критичности AOG для снятия',
     hint: 'Критичность = вес типа ВС × тяжесть неисправности / минут до вылета. Ниже порог — снимают чаще.' },
   { key: 'preemptUrgentScore', group: 'RULES', kind: 'number', min: 1, max: 20, step: 0.5, unit: '', requires: 'cascade', label: 'Порог для срочного вызова',
