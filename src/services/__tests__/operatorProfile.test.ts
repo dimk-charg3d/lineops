@@ -46,8 +46,41 @@ describe('operatorProfile', () => {
 
     saveStoredOperatorProfile(profile, 'SHIFT-42');
     expect(loadStoredOperatorProfile()).toEqual(profile);
+    expect(loadStoredOperatorProfile('SHIFT_LEAD')).toEqual(profile);
+    expect(loadStoredOperatorProfile('DISPATCHER')).toBeNull();
     expect(isProfileConfirmedForShift('SHIFT-42')).toBe(true);
+    expect(isProfileConfirmedForShift('SHIFT-42', 'SHIFT_LEAD')).toBe(true);
+    expect(isProfileConfirmedForShift('SHIFT-42', 'DISPATCHER')).toBe(false);
     expect(isProfileConfirmedForShift('SHIFT-NEW')).toBe(false);
+  });
+
+  it('isolates dispatcher and shift lead logins and confirmations', () => {
+    const disp: OperatorProfile = {
+      fullName: 'Соколов Дмитрий Александрович',
+      shortName: 'Соколов Д.А.',
+      tabNo: '0142',
+      role: 'DISPATCHER'
+    };
+    const lead: OperatorProfile = {
+      fullName: 'Громов Виктор Сергеевич',
+      shortName: 'Громов В.С.',
+      tabNo: '0101',
+      role: 'SHIFT_LEAD'
+    };
+
+    // 1. Dispatcher logs into shift ROOM-1
+    saveStoredOperatorProfile(disp, 'ROOM-1');
+    expect(isProfileConfirmedForShift('ROOM-1', 'DISPATCHER')).toBe(true);
+    expect(isProfileConfirmedForShift('ROOM-1', 'SHIFT_LEAD')).toBe(false);
+    expect(loadStoredOperatorProfile('DISPATCHER')).toEqual(disp);
+    expect(loadStoredOperatorProfile('SHIFT_LEAD')).toBeNull();
+
+    // 2. Shift lead subsequently logs into same shift ROOM-1
+    saveStoredOperatorProfile(lead, 'ROOM-1');
+    expect(isProfileConfirmedForShift('ROOM-1', 'DISPATCHER')).toBe(true);
+    expect(isProfileConfirmedForShift('ROOM-1', 'SHIFT_LEAD')).toBe(true);
+    expect(loadStoredOperatorProfile('DISPATCHER')).toEqual(disp);
+    expect(loadStoredOperatorProfile('SHIFT_LEAD')).toEqual(lead);
   });
 
   it('loads and saves partner profile', () => {

@@ -45,22 +45,43 @@ export const OperatorProfileModal: React.FC<OperatorProfileModalProps> = ({
   const [partnerFullName, setPartnerFullName] = useState('');
   const [partnerTabNo, setPartnerTabNo] = useState('');
 
-  // При открытии инициализируем из сохранённого профиля
+  // При открытии инициализируем из сохранённого профиля целевой роли
   useEffect(() => {
     if (!isOpen) return;
-    const stored = loadStoredOperatorProfile();
+    const targetRole = initialRole || 'DISPATCHER';
+    setRole(targetRole);
+    const stored = loadStoredOperatorProfile(targetRole);
     if (stored) {
       setFullName(stored.fullName);
       setTabNo(stored.tabNo);
-      setRole(stored.role || initialRole);
+    } else {
+      setFullName('');
+      setTabNo('');
     }
     const partner = loadStoredPartnerProfile();
     if (partner) {
       setWithPartner(true);
       setPartnerFullName(partner.fullName);
       setPartnerTabNo(partner.tabNo);
+    } else {
+      setWithPartner(false);
+      setPartnerFullName('');
+      setPartnerTabNo('');
     }
   }, [isOpen, initialRole]);
+
+  const handleRoleChange = (newRole: 'SHIFT_LEAD' | 'DISPATCHER') => {
+    if (newRole === role) return;
+    setRole(newRole);
+    const stored = loadStoredOperatorProfile(newRole);
+    if (stored) {
+      setFullName(stored.fullName);
+      setTabNo(stored.tabNo);
+    } else {
+      setFullName('');
+      setTabNo('');
+    }
+  };
 
   const shortName = useMemo(() => formatShortName(fullName), [fullName]);
   const partnerShortName = useMemo(() => formatShortName(partnerFullName), [partnerFullName]);
@@ -168,7 +189,7 @@ export const OperatorProfileModal: React.FC<OperatorProfileModalProps> = ({
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => setRole('DISPATCHER')}
+                onClick={() => handleRoleChange('DISPATCHER')}
                 className={`p-2.5 rounded border text-left flex items-center gap-2.5 transition-colors ${
                   role === 'DISPATCHER'
                     ? 'font-semibold'
@@ -188,7 +209,7 @@ export const OperatorProfileModal: React.FC<OperatorProfileModalProps> = ({
 
               <button
                 type="button"
-                onClick={() => setRole('SHIFT_LEAD')}
+                onClick={() => handleRoleChange('SHIFT_LEAD')}
                 className={`p-2.5 rounded border text-left flex items-center gap-2.5 transition-colors ${
                   role === 'SHIFT_LEAD'
                     ? 'font-semibold'
