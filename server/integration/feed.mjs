@@ -9,6 +9,7 @@
 const KEEP = 2000;
 /** Риск по норме считается раз в секунду реального времени: на каждом такте он не нужен */
 const RISK_EVERY_MS = 1000;
+import { buildCrs } from './crs.mjs';
 
 export class EventFeed {
   /** @param {{ now: () => number, onEvent?: (e: object) => void }} deps */
@@ -58,7 +59,10 @@ export class EventFeed {
       if (t.mcc?.finding && t.mcc.finding !== p?.finding) this.#emit('call.inspected', { ...ref, finding: t.mcc.finding, by: findingBy(t.mcc.findingBy), ...(t.mcc.findingNote ? { note: t.mcc.findingNote } : {}) });
       if (t.mcc?.phase === 'PENDING' && p?.mccPhase !== 'PENDING') this.#emit('call.mcc_pending', { ...ref, proposal: t.mcc.proposal?.decision, reason: t.mcc.proposal?.reason, mel: t.mel ?? null });
       if (t.mcc?.decision && t.mcc.decision !== p?.decision) this.#emit('call.mcc_decided', { ...ref, decision: t.mcc.decision, by: decidedBy(t.mcc.decidedBy), ...(t.mcc.comment ? { comment: t.mcc.comment } : {}), ...(t.mcc.proposal ? { proposal: t.mcc.proposal.decision } : {}) });
-      if (t.status === 'COMPLETED' && p?.status !== 'COMPLETED') this.#emit('call.completed', { ...ref, ...(t.closure ? { closure: t.closure } : {}) });
+      if (t.status === 'COMPLETED' && p?.status !== 'COMPLETED') {
+        const crs = buildCrs(t, state);
+        this.#emit('call.completed', { ...ref, ...(t.closure ? { closure: t.closure } : {}), ...(crs ? { crs: { code: crs.code, hash: crs.hash, releasedAt: crs.releasedAt, certifier: crs.certifier } } : {}) });
+      }
       if (p && p.priority !== t.priority) this.#emit('call.priority_changed', { ...ref, from: p.priority, to: t.priority });
       if (plan && plan.mode !== p?.partMode) this.#emit('part.planned', { ...ref, part: plan.partName, delivery: plan.mode, store: plan.storeLabel, etaMin: plan.partEtaMin, explanation: plan.explanation });
       if (plan?.delivered && !p?.delivered && plan.mode !== 'NONE') this.#emit('part.delivered', { ...ref, part: plan.partName });

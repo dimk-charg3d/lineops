@@ -3473,6 +3473,102 @@
         }
       }
     },
+    "/api/v1/calls/{id}/crs": {
+      "get": {
+        "tags": [
+          "API: вызовы"
+        ],
+        "summary": "Сертификат готовности ВС к вылету (CRS)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Номер вызова"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiCrs"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет ключа или токена, они неверны или просрочены. Коды: unauthorized, key_expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Не хватает прав. Коды: insufficient_scope, shift_lead_only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Вызов не найден или CRS ещё не оформлен. Коды: unknown_task, crs_not_issued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Смена своего полигона закрыта и не может быть поднята. Коды: room_closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Больше 600 запросов в минуту на ключ. Заголовок Retry-After. Коды: too_many_requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Нет мест для новой смены. Коды: no_free_rooms",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/calls/{id}/cancel": {
       "post": {
         "tags": [
@@ -4360,6 +4456,102 @@
           },
           "403": {
             "description": "Не хватает прав. Коды: insufficient_scope, shift_lead_only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Смена своего полигона закрыта и не может быть поднята. Коды: room_closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Больше 600 запросов в минуту на ключ. Заголовок Retry-After. Коды: too_many_requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Нет мест для новой смены. Коды: no_free_rooms",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/crs/{code}": {
+      "get": {
+        "tags": [
+          "API: вызовы"
+        ],
+        "summary": "Проверка подлинности сертификата допуска (CRS) по номеру или цифровому отпечатку",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Номер CRS (CRS-SVO-...) или 8-значный хэш"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiCrsVerify"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет ключа или токена, они неверны или просрочены. Коды: unauthorized, key_expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Не хватает прав. Коды: insufficient_scope, shift_lead_only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Сертификат не найден. Коды: crs_not_found",
             "content": {
               "application/json": {
                 "schema": {
@@ -14070,6 +14262,10 @@
             ],
             "description": "Закрыт без устранения: отложен по MEL или дефект не подтвердился"
           },
+          "crs": {
+            "$ref": "#/components/schemas/ApiCrs",
+            "description": "Сертификат готовности ВС к вылету (CRS), оформленный при закрытии вызова"
+          },
           "times": {
             "type": "object",
             "properties": {
@@ -14351,6 +14547,173 @@
           },
           "decidedBy": {
             "type": "string"
+          }
+        }
+      },
+      "ApiCrs": {
+        "type": "object",
+        "required": [
+          "code",
+          "hash",
+          "releasedAt",
+          "closure",
+          "text",
+          "certifier",
+          "shiftLead",
+          "dispatcher"
+        ],
+        "properties": {
+          "callId": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "hash": {
+            "type": "string"
+          },
+          "releasedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "closure": {
+            "type": "string",
+            "enum": [
+              "RECTIFIED",
+              "DEFERRED",
+              "NO_FAULT"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "certifier": {
+            "type": "object",
+            "properties": {
+              "workerId": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "category": {
+                "type": "string"
+              },
+              "employeeNumber": {
+                "type": "string"
+              }
+            }
+          },
+          "shiftLead": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "tabNo": {
+                "type": "string"
+              }
+            }
+          },
+          "dispatcher": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "tabNo": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "ApiCrsVerify": {
+        "type": "object",
+        "required": [
+          "valid",
+          "callId",
+          "code",
+          "hash",
+          "releasedAt",
+          "closure",
+          "text",
+          "certifier",
+          "shiftLead",
+          "dispatcher"
+        ],
+        "properties": {
+          "valid": {
+            "type": "boolean"
+          },
+          "callId": {
+            "type": "string"
+          },
+          "tail": {
+            "type": "string"
+          },
+          "stand": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "hash": {
+            "type": "string"
+          },
+          "releasedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "closure": {
+            "type": "string",
+            "enum": [
+              "RECTIFIED",
+              "DEFERRED",
+              "NO_FAULT"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "certifier": {
+            "type": "object",
+            "properties": {
+              "workerId": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "category": {
+                "type": "string"
+              },
+              "employeeNumber": {
+                "type": "string"
+              }
+            }
+          },
+          "shiftLead": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "tabNo": {
+                "type": "string"
+              }
+            }
+          },
+          "dispatcher": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "tabNo": {
+                "type": "string"
+              }
+            }
           }
         }
       },

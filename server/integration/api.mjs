@@ -22,6 +22,7 @@ import { summarizeShift } from '../shiftSummary.mjs';
 import { VEHICLE_KINDS } from '../host.mjs';
 import { EventFeed } from './feed.mjs';
 import { isPrivateAddress, sign, WebhookSender, WEBHOOK_EVENTS } from './webhooks.mjs';
+import { buildCrs } from './crs.mjs';
 
 export { EventFeed, isPrivateAddress, sign, WEBHOOK_EVENTS };
 
@@ -189,6 +190,7 @@ export function callView(t, state, clock, risk) {
     ...(t.mel ? { mel: t.mel } : {}),
     ...(t.mcc ? { mcc: mccView(t, state, clock) } : {}),
     ...(t.closure ? { closure: t.closure } : {}),
+    ...(buildCrs(t, state, clock) ? { crs: buildCrs(t, state, clock) } : {}),
     times: {
       reportedAt: clock.iso(t.reportedAtSimSec ?? t.createdAtSimSec),
       ...(t.arrivedAtSimSec != null ? { arrivedAt: clock.iso(t.arrivedAtSimSec) } : {}),
@@ -936,6 +938,16 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
       };
     }),
 
+    R('GET', '/api/v1/calls/{id}/crs', 'read', (ctx, w) => {
+      const room = roomOf(w);
+      const s = room.host.engine.getState();
+      const t = findCall(s, ctx.params.id);
+      if (!t) throw new HttpError(404, 'unknown_task');
+      const v = viewOf(room, t);
+      if (!v.crs) throw new HttpError(404, 'crs_not_issued');
+      return { callId: t.id, ...v.crs };
+    }),
+
     R('POST', '/api/v1/calls/{id}/cancel', 'calls:write', idempotent(async (ctx, w) => {
       const room = roomOf(w);
       const body = await json(ctx);
@@ -1000,6 +1012,25 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
     R('GET', '/api/v1/deferred', 'read', (_, w) => {
       const s = roomOf(w).host.engine.getState();
       return listOf((s.deferredDefects ?? []).map(d => deferredView(d, now())).reverse());
+    }),
+
+    R('GET', '/api/v1/crs/{code}', 'read', (ctx, w) => {
+      const room = roomOf(w);
+      const s = room.host.engine.getState();
+      const list = allCalls(s);
+      for (const t of list) {
+        const v = viewOf(room, t);
+        if (v.crs && (v.crs.code === ctx.params.code || v.crs.hash === ctx.params.code)) {
+          return {
+            valid: true,
+            callId: t.id,
+            tail: t.tailNumber,
+            stand: shortStand(t.standLabel),
+            ...v.crs
+          };
+        }
+      }
+      throw new HttpError(404, 'crs_not_found');
     }),
 
     R('PUT', '/api/v1/calls/{id}/required-crew', 'override', async (ctx, w) => {
