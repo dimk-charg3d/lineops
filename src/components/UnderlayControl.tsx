@@ -64,7 +64,7 @@ export const UnderlayControl: React.FC<{
       >
         <Layers className="w-4 h-4" style={on ? { color: 'var(--accent)' } : undefined} />
       </button>
-      <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={e => void pick(e.target.files?.[0])} />
+      <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,.pdf,application/pdf" className="hidden" onChange={e => void pick(e.target.files?.[0])} />
 
       {open && underlay && (
         <div className="ui-panel absolute top-full left-0 mt-2 w-[280px] p-2.5 space-y-2.5" style={{ boxShadow: 'var(--shadow)' }}>

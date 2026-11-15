@@ -379,6 +379,24 @@ describe('бот: начальник смены', () => {
     expect(api.texts(81).some(x => /назначены/.test(x || ''))).toBe(true);
   });
 
+  it('предупреждение о риске срыва норматива (SLA pre-warning) приходит до истечения 15 минут', async () => {
+    const { host, api, advance, desk, msg } = setup();
+    await msg(72, '/start lead');
+    await advance(1500);
+    host.execute(desk, { type: 'CREATE_CALL', task: call('T-RISK') });
+    await advance(500);
+    const t = host.engine.getState().tasks.find(x => x.id === 'T-RISK');
+    expect(t).toBeTruthy();
+    // Прошло 10 минут, норматив 15 мин, а до прибытия ещё 8 мин -> lateMin = 3 > 0
+    t.createdAtSimSec = host.engine.getState().simClockSec - 10 * 60;
+    t.slaLimitMinutes = 15;
+    t.maxEtaMinutes = 8;
+    t.status = 'DISPATCHED';
+    t.crew = [{ workerId: 'w-1', workerName: 'Иванов И.', etaMinutes: 8 }];
+    await advance(1500);
+    expect(api.texts(72).some(txt => /Риск срыва норматива/.test(txt || ''))).toBe(true);
+  });
+
   it('карточка вызова: перевод в AOG и отмена', async () => {
     const { host, advance, desk, msg, press } = setup();
     await msg(91, '/start lead');

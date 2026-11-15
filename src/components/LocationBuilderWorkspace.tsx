@@ -460,17 +460,33 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
     if (fileRef.current) fileRef.current.value = '';
   };
 
-  const handleUnderlay = (file: File | undefined) => {
+  const handleUnderlay = async (file: File | undefined) => {
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const next = { src: String(reader.result), opacity: 0.45, visible: true };
-      setUnderlay(next);
-      setMessage('Подложка растянута на поле 4 × 2.8 км. Обведите по ней стоянки и дороги.');
-      fitField();
-    };
-    reader.readAsDataURL(file);
-    if (underlayRef.current) underlayRef.current.value = '';
+    try {
+      const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+      if (isPdf) {
+        setMessage('Чтение PDF: рендеринг первой страницы...');
+        const { renderPdfFirstPageToDataUrl } = await import('../services/pdfUnderlay');
+        const src = await renderPdfFirstPageToDataUrl(file);
+        const next = { src, opacity: 0.45, visible: true };
+        setUnderlay(next);
+        setMessage('Подложка из PDF растянута на поле. Обведите по ней стоянки и дороги.');
+        fitField();
+      } else {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const next = { src: String(reader.result), opacity: 0.45, visible: true };
+          setUnderlay(next);
+          setMessage('Подложка растянута на поле 4 × 2.8 км. Обведите по ней стоянки и дороги.');
+          fitField();
+        };
+        reader.readAsDataURL(file);
+      }
+    } catch (e) {
+      setMessage(`Ошибка загрузки подложки: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      if (underlayRef.current) underlayRef.current.value = '';
+    }
   };
 
   useEffect(() => {
@@ -973,7 +989,7 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
               ))}
               <div className="my-1 border-t" style={{ borderColor: 'var(--border)' }} />
               <button onClick={() => { setIsPresetOpen(false); fileRef.current?.click(); }} className="w-full px-2.5 py-2 rounded-lg text-left cursor-pointer hover:bg-[var(--surface-2)] flex items-center gap-2 text-[13px]"><Upload className="w-4 h-4" /> Файл схемы .json</button>
-              <button onClick={() => { setIsPresetOpen(false); underlayRef.current?.click(); }} className="w-full px-2.5 py-2 rounded-lg text-left cursor-pointer hover:bg-[var(--surface-2)] flex items-center gap-2 text-[13px]"><ImagePlus className="w-4 h-4" /> Подложка: картинка схемы, чтобы обвести</button>
+              <button onClick={() => { setIsPresetOpen(false); underlayRef.current?.click(); }} className="w-full px-2.5 py-2 rounded-lg text-left cursor-pointer hover:bg-[var(--surface-2)] flex items-center gap-2 text-[13px]"><ImagePlus className="w-4 h-4" /> Подложка: картинка или PDF схемы</button>
             </div>
           )}
         </div>
@@ -984,7 +1000,7 @@ export const LocationBuilderWorkspace: React.FC<Props> = ({ initialElements, ini
             if (openOnMap) onApply(model.elements, model.connections, model.decor);
           }}
         />
-        <input ref={underlayRef} type="file" accept="image/*" className="hidden" onChange={e => handleUnderlay(e.target.files?.[0])} />
+        <input ref={underlayRef} type="file" accept="image/*,.pdf,application/pdf" className="hidden" onChange={e => handleUnderlay(e.target.files?.[0])} />
         <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={e => handleImport(e.target.files?.[0])} />
 
         <div className="w-px h-6" style={{ background: 'var(--border)' }} />

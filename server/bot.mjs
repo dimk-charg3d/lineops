@@ -1076,7 +1076,7 @@ export class LineOpsBot {
     // Первый снимок — точка отсчёта, о старом не сообщаем
     if (!chat.leadSeen) {
       chat.leadEm = { id: s.emergency?.id ?? null, all: s.emergency?.allShelteredSimSec != null };
-      chat.leadSeen = { tasks: new Set(s.tasks.map(t => t.id)), esc: new Set(active.filter(t => t.escalation).map(t => t.id)), late: new Set(), notes: new Set(s.notifications.map(n => n.id + n.status)), queueAt: null, mcc: new Set(active.filter(t => t.mcc?.phase === 'PENDING').map(t => t.id)) };
+      chat.leadSeen = { tasks: new Set(s.tasks.map(t => t.id)), esc: new Set(active.filter(t => t.escalation).map(t => t.id)), late: new Set(), lateRisk: new Set(), notes: new Set(s.notifications.map(n => n.id + n.status)), queueAt: null, mcc: new Set(active.filter(t => t.mcc?.phase === 'PENDING').map(t => t.id)) };
       return;
     }
     const seen = chat.leadSeen;
@@ -1106,7 +1106,20 @@ export class LineOpsBot {
       }
     }
 
+    const host = this.#host(chat);
+    const risks = host?.engine?.slaRisks ? host.engine.slaRisks() : [];
+    const riskByTask = new Map(risks.map(r => [r.taskId, r]));
+
     for (const t of active) {
+      // Предупреждение о риске срыва SLA до наступления факта срыва
+      const r = riskByTask.get(t.id);
+      if (r && r.lateMin > 0 && !t.emergencyHold && !t.partHold && !(seen.lateRisk ??= new Set()).has(t.id) && !seen.late.has(t.id)) {
+        seen.lateRisk.add(t.id);
+        const lateText = r.lateMin >= 1 ? `${Math.round(r.lateMin * 10) / 10} мин` : `${Math.round(r.lateMin * 60)} с`;
+        await this.#send(chatId, `⚠️ <b>Риск срыва норматива</b> · стоянка <b>${esc(stand(t.standLabel))}</b>\n` +
+          `Расчётное опоздание: ~${lateText}. ${t.crew?.length ? `Бригада в пути (${t.crew.map(m => esc(m.workerName)).join(', ')})` : 'Исполнитель ещё не назначен'}.`,
+          { reply_markup: { inline_keyboard: [[{ text: 'Открыть вызов', callback_data: `t:${t.id}` }]] } });
+      }
       // Нужно решение MCC: система предлагает отложить по MEL, без решения — устранят
       if (t.mcc?.phase === 'PENDING' && !(seen.mcc ??= new Set()).has(t.id)) {
         seen.mcc.add(t.id);

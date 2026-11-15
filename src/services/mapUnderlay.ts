@@ -147,7 +147,23 @@ export function nudge(fit: UnderlayFit, what: 'left' | 'right' | 'up' | 'down' |
  * UNDERLAY_MAX_SIDE, кодируется в WebP с прозрачностью (если браузер не умеет — JPEG).
  */
 export async function prepareUnderlayImage(file: File): Promise<{ src: string; w: number; h: number } | { error: string }> {
-  if (!/^image\/(png|jpeg|webp|gif|bmp)$/.test(file.type)) return { error: 'Нужна картинка: PNG, JPG, WebP. PDF сохраните страницей в PNG.' };
+  const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+  if (isPdf) {
+    try {
+      const { renderPdfFirstPageToDataUrl } = await import('./pdfUnderlay');
+      const src = await renderPdfFirstPageToDataUrl(file);
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const i = new Image();
+        i.onload = () => resolve(i);
+        i.onerror = () => reject(new Error('decode'));
+        i.src = src;
+      });
+      return { src, w: img.naturalWidth, h: img.naturalHeight };
+    } catch (e) {
+      return { error: `Ошибка чтения PDF: ${e instanceof Error ? e.message : String(e)}` };
+    }
+  }
+  if (!/^image\/(png|jpeg|webp|gif|bmp)$/.test(file.type)) return { error: 'Нужна картинка (PNG, JPG, WebP) или PDF.' };
   if (file.size > 60 * 1024 * 1024) return { error: 'Файл больше 60 МБ: уменьшите картинку.' };
   const url = URL.createObjectURL(file);
   try {
