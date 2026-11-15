@@ -80,6 +80,8 @@ import {
   OperatorProfile,
   loadStoredOperatorProfile,
   saveStoredOperatorProfile,
+  loadStoredPartnerProfile,
+  saveStoredPartnerProfile,
   isProfileConfirmedForShift
 } from './services/operatorProfile';
 import type { PanelTab } from './components';
@@ -360,12 +362,43 @@ export function App() {
     }
   }, [activeOperator, setShiftOperator]);
 
-  const handleConfirmOperator = useCallback((profile: OperatorProfile) => {
+  const handleConfirmOperator = useCallback((profile: OperatorProfile, partner?: OperatorProfile) => {
     setActiveOperator(profile);
     setShiftOperator(profile);
-    saveStoredOperatorProfile(profile, currentShiftKey);
+    if (partner) {
+      setShiftOperator(partner);
+    }
+    const shiftId = serverAuth.session?.room ? `room-${serverAuth.session.room}` : 'local-default';
+    saveStoredOperatorProfile(profile, shiftId);
+    if (partner) {
+      saveStoredPartnerProfile(partner);
+    } else {
+      saveStoredPartnerProfile(null);
+    }
     showNotification(`На дежурство заступил: ${profile.shortName} (${profile.role === 'SHIFT_LEAD' ? 'Начальник смены' : 'Диспетчер'}, таб. ${profile.tabNo})`, 4000);
-  }, [currentShiftKey, setShiftOperator, showNotification]);
+  }, [setShiftOperator, showNotification, serverAuth.session?.room]);
+
+  // Эффективные операторы смены: серверное состояние + профиль этого устройства + напарник
+  const effectiveShiftOperators = useMemo(() => {
+    const base = { ...(shiftOperators ?? {}) };
+    const local = activeOperator || loadStoredOperatorProfile();
+    if (local) {
+      if (local.role === 'SHIFT_LEAD') {
+        base.shiftLead = { ...local, role: 'SHIFT_LEAD' };
+      } else {
+        base.dispatcher = { ...local, role: 'DISPATCHER' };
+      }
+    }
+    const partner = loadStoredPartnerProfile();
+    if (partner) {
+      if (partner.role === 'SHIFT_LEAD' && !base.shiftLead) {
+        base.shiftLead = { ...partner, role: 'SHIFT_LEAD' };
+      } else if (partner.role === 'DISPATCHER' && !base.dispatcher) {
+        base.dispatcher = { ...partner, role: 'DISPATCHER' };
+      }
+    }
+    return base;
+  }, [shiftOperators, activeOperator]);
 
   // Полуавтомат: новый вызов ждёт одобрения бригады — окно-конструктор открывается само,
   // по одному вызову; «Позже» сворачивает, вызов остаётся в списке с кнопкой «Собрать бригаду»
@@ -1142,7 +1175,7 @@ export function App() {
             tasks={techLogTasks}
             notifications={crewNotifications}
             activeTaskIds={activeTaskIds}
-            shiftOperators={shiftOperators}
+            shiftOperators={effectiveShiftOperators}
           />
         )}
 

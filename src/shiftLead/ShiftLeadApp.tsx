@@ -18,6 +18,8 @@ import {
   OperatorProfile,
   loadStoredOperatorProfile,
   saveStoredOperatorProfile,
+  loadStoredPartnerProfile,
+  saveStoredPartnerProfile,
   isProfileConfirmedForShift
 } from '../services/operatorProfile';
 import { slaRisks } from '../services/slaRisk';
@@ -164,13 +166,21 @@ export const ShiftLeadApp: React.FC = () => {
     }
   }, [activeOperator, remote]);
 
-  const handleConfirmOperator = useCallback((profile: OperatorProfile) => {
+  const handleConfirmOperator = useCallback((profile: OperatorProfile, partner?: OperatorProfile) => {
     const leadProfile: OperatorProfile = { ...profile, role: 'SHIFT_LEAD' };
     setActiveOperator(leadProfile);
     if (remote) {
       remote.send({ type: 'SET_SHIFT_OPERATOR', profile: leadProfile });
+      if (partner) {
+        remote.send({ type: 'SET_SHIFT_OPERATOR', profile: { ...partner, role: 'DISPATCHER' } });
+      }
     }
     saveStoredOperatorProfile(leadProfile, currentShiftKey);
+    if (partner) {
+      saveStoredPartnerProfile({ ...partner, role: 'DISPATCHER' });
+    } else {
+      saveStoredPartnerProfile(null);
+    }
   }, [currentShiftKey, remote]);
 
   // Сервер не пустил в кабинет (403): тогда вход паролем начальника смены, смена та же

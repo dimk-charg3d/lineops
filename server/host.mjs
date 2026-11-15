@@ -99,6 +99,7 @@ const historySigOf = state => {
 
 /** Команды диспетчерской; начальнику смены дополнительно — LEAD_ONLY */
 const DESK_COMMANDS = new Set([
+  'SET_SHIFT_OPERATOR',
   'CREATE_CALL', 'CANCEL_CALL', 'PROMOTE_AOG', 'SET_PRIORITY', 'RESPOND', 'WITHDRAW', 'UPDATE_WORKER', 'MOVE_WORKER', 'ADD_WORKER', 'REMOVE_WORKER',
   'RUN_SCENARIO', 'SET_WEATHER', 'SET_SPEED', 'SET_PAUSED', 'SET_MANUAL_ACK', 'SET_AIRFIELD', 'CONFIGURE_SHIFT', 'SET_REGULATION',
   'ADD_CLOSURE', 'CLEAR_CLOSURE', 'DECLARE_EMERGENCY', 'CLEAR_EMERGENCY', 'PLACE_PHANTOM', 'REMOVE_PHANTOM', 'REJECT_REQUEST', 'ADD_FAULT_TYPE', 'SET_PARTS_STOCK', 'FINISH_WORK',
@@ -722,6 +723,19 @@ export class ShiftHost {
       cmd = { type: 'DECLARE_EMERGENCY', kind: cmd.kind, zone: cmd.zone, ...(typeof cmd.reason === 'string' && cmd.reason.trim() ? { reason: cmd.reason.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 200) } : {}) };
     }
     // Одобрил бригаду — тот, кто вошёл, с того устройства, откуда отправил, а не поля запроса
+    if (cmd.type === 'SET_SHIFT_OPERATOR' && cmd.profile && typeof cmd.profile === 'object') {
+      const p = cmd.profile;
+      cmd = {
+        type: 'SET_SHIFT_OPERATOR',
+        profile: {
+          fullName: cleanText(p.fullName, 100),
+          shortName: cleanText(p.shortName, 50),
+          tabNo: cleanText(p.tabNo, 20),
+          role: p.role === 'SHIFT_LEAD' ? 'SHIFT_LEAD' : 'DISPATCHER',
+          ...(client.dev ? { deviceId: client.dev } : {})
+        }
+      };
+    }
     if (cmd.type === 'APPROVE_CREW') cmd = { type: 'APPROVE_CREW', taskId: cmd.taskId, workerIds: cmd.workerIds, edited: cmd.edited === true, by: client.login, ...(client.dev ? { device: client.dev } : {}) };
     // Кто создал вызов: логин и устройство ставит сервер
     if (cmd.type === 'CREATE_CALL' && cmd.task && typeof cmd.task === 'object') cmd = { ...cmd, task: { ...cmd.task, createdBy: { login: client.login, role: client.role, ...(client.dev ? { device: client.dev } : {}) } } };
@@ -835,6 +849,15 @@ export class ShiftHost {
   /** Проверка содержимого: ядро не должно получать задачу на несуществующую стоянку */
   #validate(cmd, state) {
     switch (cmd.type) {
+      case 'SET_SHIFT_OPERATOR': {
+        const p = cmd.profile;
+        if (!p || typeof p !== 'object') return 'bad_command';
+        if (typeof p.fullName !== 'string' || p.fullName.length > 100) return 'bad_command';
+        if (typeof p.shortName !== 'string' || p.shortName.length > 50) return 'bad_command';
+        if (typeof p.tabNo !== 'string' || p.tabNo.length > 20) return 'bad_command';
+        if (p.role !== 'SHIFT_LEAD' && p.role !== 'DISPATCHER') return 'bad_command';
+        return null;
+      }
       case 'MCC_FINDING':
         return this.#checkFindingShape(cmd) ?? this.engine.checkMccFinding(cmd.taskId);
       case 'MCC_DECISION': {

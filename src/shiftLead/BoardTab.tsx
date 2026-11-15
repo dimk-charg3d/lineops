@@ -44,6 +44,7 @@ import { formatSimClock } from '../utils/time';
 import { Panel, Stat, Inset } from './ui';
 import { PRIORITY_LABEL, TASK_STATUS_LABEL, workerStatusLabel } from './labels';
 import { buildTechLog, techLogToCsv, TechLogEntry, logClock, TECH_LOG_STATUS_LABEL } from '../services/techLog';
+import { loadStoredOperatorProfile, loadStoredPartnerProfile } from '../services/operatorProfile';
 
 export interface BoardTabProps {
   state: EngineState;
@@ -215,19 +216,40 @@ export const BoardTab: React.FC<BoardTabProps> = ({
     });
   }, [timeline, journalFilter, journalQuery]);
 
+  const effectiveOperators = useMemo(() => {
+    const base = { ...(state.shiftOperators ?? {}) };
+    const local = loadStoredOperatorProfile();
+    if (local) {
+      if (local.role === 'SHIFT_LEAD' && !base.shiftLead) {
+        base.shiftLead = { ...local, role: 'SHIFT_LEAD' };
+      } else if (local.role === 'DISPATCHER' && !base.dispatcher) {
+        base.dispatcher = { ...local, role: 'DISPATCHER' };
+      }
+    }
+    const partner = loadStoredPartnerProfile();
+    if (partner) {
+      if (partner.role === 'SHIFT_LEAD' && !base.shiftLead) {
+        base.shiftLead = { ...partner, role: 'SHIFT_LEAD' };
+      } else if (partner.role === 'DISPATCHER' && !base.dispatcher) {
+        base.dispatcher = { ...partner, role: 'DISPATCHER' };
+      }
+    }
+    return base;
+  }, [state.shiftOperators]);
+
   const techLogEntries = useMemo(() => {
     return buildTechLog(
       allTasks,
       state.notifications,
       new Set(state.tasks.map(t => t.id)),
       {
-        shiftLeadName: state.shiftOperators?.shiftLead?.shortName,
-        shiftLeadTabNo: state.shiftOperators?.shiftLead?.tabNo,
-        dispatcherName: state.shiftOperators?.dispatcher?.shortName,
-        dispatcherTabNo: state.shiftOperators?.dispatcher?.tabNo
+        shiftLeadName: effectiveOperators.shiftLead?.shortName,
+        shiftLeadTabNo: effectiveOperators.shiftLead?.tabNo,
+        dispatcherName: effectiveOperators.dispatcher?.shortName,
+        dispatcherTabNo: effectiveOperators.dispatcher?.tabNo
       }
     );
-  }, [allTasks, state.notifications, state.tasks, state.shiftOperators]);
+  }, [allTasks, state.notifications, state.tasks, effectiveOperators]);
 
   const filteredTechLog = useMemo(() => {
     const q = journalQuery.trim().toLowerCase();
