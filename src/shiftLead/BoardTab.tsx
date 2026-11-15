@@ -13,7 +13,7 @@
  * 3. Оперативный журнал смены с фильтрами по командам, решениям и отклонённым.
  * ============================================================================
  */
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Scale,
   Bug,
@@ -27,7 +27,8 @@ import {
   Clock,
   Users,
   ShieldAlert,
-  ArrowRight
+  ArrowRight,
+  Lock
 } from 'lucide-react';
 import type { EngineState, EngineCommand } from '../engine/ShiftEngine';
 import type { OtoTask } from '../types';
@@ -98,6 +99,36 @@ export const BoardTab: React.FC<BoardTabProps> = ({
 }) => {
   const board = state.decisionBoard;
   const rows = board?.rows ?? [];
+
+  // Фиксация порядка строк при наведении курсора:
+  // чтобы при ежесекундном пересчете рисков ядром строки не скакали под мышью
+  const [isHovered, setIsHovered] = useState(false);
+  const frozenOrderRef = useRef<string[]>([]);
+
+  useEffect(() => {
+    if (!isHovered) {
+      frozenOrderRef.current = rows.map(r => r.taskId);
+    }
+  }, [rows, isHovered]);
+
+  const displayRows = useMemo(() => {
+    if (!isHovered || frozenOrderRef.current.length === 0) {
+      return rows;
+    }
+    const rowMap = new Map(rows.map(r => [r.taskId, r]));
+    const ordered: BoardRow[] = [];
+    for (const id of frozenOrderRef.current) {
+      const r = rowMap.get(id);
+      if (r) {
+        ordered.push(r);
+        rowMap.delete(id);
+      }
+    }
+    for (const r of rowMap.values()) {
+      ordered.push(r);
+    }
+    return ordered;
+  }, [rows, isHovered]);
 
   // Все вызовы смены (для выбора в разборе)
   const allTasks = useMemo(() => {
@@ -199,15 +230,25 @@ export const BoardTab: React.FC<BoardTabProps> = ({
           <Panel
             title="Решения по вызовам"
             icon={<Scale className="w-4 h-4" />}
-            count={rows.length}
+            count={displayRows.length}
             tone={board?.late ? 'danger' : undefined}
+            right={isHovered ? (
+              <span className="text-[12px] font-mono flex items-center gap-1" style={{ color: 'var(--accent)' }} title="Порядок зафиксирован, пока курсор над таблицей">
+                <Lock className="w-3 h-3" />
+                <span>порядок зафиксирован</span>
+              </span>
+            ) : undefined}
           >
-            {rows.length === 0 ? (
+            {displayRows.length === 0 ? (
               <div className="text-[14px] py-6 text-center" style={{ color: 'var(--text-3)' }}>
                 Открытых вызовов нет
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <div
+                className="overflow-x-auto"
+                onMouseEnter={() => setIsHovered(true)}
+                onMouseLeave={() => setIsHovered(false)}
+              >
                 <table className="w-full text-[14px]">
                   <thead>
                     <tr className="text-left border-b" style={{ borderColor: 'var(--border)', color: 'var(--text-3)' }}>
@@ -222,7 +263,7 @@ export const BoardTab: React.FC<BoardTabProps> = ({
                     </tr>
                   </thead>
                   <tbody>
-                    {rows.map(r => {
+                    {displayRows.map(r => {
                       const isSelected = selected?.id === r.taskId;
                       const risk = RISK[r.risk];
                       return (
