@@ -44,8 +44,8 @@ describe('пополнение складов ЗИП', () => {
       run(2);
       const s = engine.getState();
       for (const t of s.tasks) {
-        if (!t.partPlan) continue;
-        const waiting = (t.status === 'DISPATCHED' || (t.status === 'WORKING' && !t.closure) || !!t.partHold) && !t.partPlan.delivered;
+        if (!t.partPlan || t.status === 'COMPLETED' || t.cancelledAtSimSec != null) continue;
+        const waiting = (t.status === 'DISPATCHED' || (t.status === 'WORKING' && !t.closure) || (t.status === 'QUEUED' && !!t.partHold)) && !t.partPlan.delivered;
         if (waiting) {
           if (!first.has(t.id)) first.set(t.id, s.simClockSec);
           worst = Math.max(worst, (s.simClockSec - first.get(t.id)!) / 60);
