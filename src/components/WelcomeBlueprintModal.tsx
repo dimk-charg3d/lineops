@@ -240,9 +240,9 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
                 className="h-20 sm:h-24 md:h-28 lg:h-32 xl:h-36 max-h-40 w-auto object-contain filter drop-shadow-[0_0_35px_rgba(139,156,255,0.5)]"
               />
 
-              <div className="flex flex-col items-center gap-1 max-w-4xl">
-                <span className="text-sm sm:text-base md:text-lg lg:text-xl uppercase tracking-[0.25em] text-[#8B9CFF] font-bold">
-                  Интеллектуальная диспетчеризация оперативного ТО
+              <div className="flex flex-col items-center gap-1 max-w-5xl">
+                <span className="text-sm sm:text-base md:text-lg lg:text-xl uppercase tracking-[0.14em] sm:tracking-[0.18em] text-[#8B9CFF] font-bold text-center">
+                  Интеллектуальная диспетчеризация <span className="whitespace-nowrap">оперативного ТО</span>
                 </span>
                 <span className="text-xs sm:text-sm md:text-base text-slate-300 font-mono leading-relaxed">
                   Назначение инженеров B1/B2/A на перроне: дорожный граф, ФАП-147 и телематика.
