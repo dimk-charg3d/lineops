@@ -70,6 +70,7 @@ export function formatShortName(fullName: string): string {
 }
 
 const STORAGE_KEY = 'lineops.operatorProfile';
+const PARTNER_STORAGE_KEY = 'lineops.operatorProfile.partner';
 const SHIFT_STORAGE_KEY = 'lineops.operatorProfile.shiftKey';
 
 export function loadStoredOperatorProfile(): OperatorProfile | null {
@@ -91,11 +92,42 @@ export function loadStoredOperatorProfile(): OperatorProfile | null {
   return null;
 }
 
+export function loadStoredPartnerProfile(): OperatorProfile | null {
+  try {
+    const raw = localStorage.getItem(PARTNER_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.fullName === 'string' && typeof parsed.tabNo === 'string') {
+      return {
+        fullName: parsed.fullName,
+        shortName: parsed.shortName || formatShortName(parsed.fullName),
+        tabNo: parsed.tabNo,
+        role: parsed.role === 'SHIFT_LEAD' ? 'SHIFT_LEAD' : 'DISPATCHER'
+      };
+    }
+  } catch {
+    // Режим без хранилища
+  }
+  return null;
+}
+
 export function saveStoredOperatorProfile(profile: OperatorProfile, shiftKey?: string): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(profile));
     if (shiftKey) {
       localStorage.setItem(SHIFT_STORAGE_KEY, shiftKey);
+    }
+  } catch {
+    // Режим без хранилища
+  }
+}
+
+export function saveStoredPartnerProfile(profile: OperatorProfile | null): void {
+  try {
+    if (profile) {
+      localStorage.setItem(PARTNER_STORAGE_KEY, JSON.stringify(profile));
+    } else {
+      localStorage.removeItem(PARTNER_STORAGE_KEY);
     }
   } catch {
     // Режим без хранилища

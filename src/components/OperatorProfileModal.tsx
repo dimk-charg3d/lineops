@@ -9,19 +9,20 @@
  */
 
 import React, { useState, useMemo, useEffect } from 'react';
-import { UserCheck, X, Shield, FileCheck2, User } from 'lucide-react';
+import { UserCheck, X, Shield, FileCheck2, User, UserPlus } from 'lucide-react';
 import {
   OperatorProfile,
-  OPERATOR_PRESETS,
   formatShortName,
   loadStoredOperatorProfile,
-  saveStoredOperatorProfile
+  saveStoredOperatorProfile,
+  loadStoredPartnerProfile,
+  saveStoredPartnerProfile
 } from '../services/operatorProfile';
 
 interface OperatorProfileModalProps {
   isOpen: boolean;
   onClose?: () => void;
-  onConfirm: (profile: OperatorProfile) => void;
+  onConfirm: (profile: OperatorProfile, partner?: OperatorProfile) => void;
   initialRole?: 'SHIFT_LEAD' | 'DISPATCHER';
   shiftCode?: string | null;
   /** Разрешить закрыть без сохранения (если открыто вручную из шапки) */
@@ -40,7 +41,11 @@ export const OperatorProfileModal: React.FC<OperatorProfileModalProps> = ({
   const [fullName, setFullName] = useState('');
   const [tabNo, setTabNo] = useState('');
 
-  // При открытии инициализируем из сохранённого профиля или первого подходящего пресета
+  const [withPartner, setWithPartner] = useState(false);
+  const [partnerFullName, setPartnerFullName] = useState('');
+  const [partnerTabNo, setPartnerTabNo] = useState('');
+
+  // При открытии инициализируем из сохранённого профиля
   useEffect(() => {
     if (!isOpen) return;
     const stored = loadStoredOperatorProfile();
@@ -48,25 +53,35 @@ export const OperatorProfileModal: React.FC<OperatorProfileModalProps> = ({
       setFullName(stored.fullName);
       setTabNo(stored.tabNo);
       setRole(stored.role || initialRole);
-    } else {
-      const defaultPreset = OPERATOR_PRESETS.find(p => p.role === initialRole) || OPERATOR_PRESETS[0];
-      if (defaultPreset) {
-        setFullName(defaultPreset.fullName);
-        setTabNo(defaultPreset.tabNo);
-        setRole(defaultPreset.role);
-      }
+    }
+    const partner = loadStoredPartnerProfile();
+    if (partner) {
+      setWithPartner(true);
+      setPartnerFullName(partner.fullName);
+      setPartnerTabNo(partner.tabNo);
     }
   }, [isOpen, initialRole]);
 
   const shortName = useMemo(() => formatShortName(fullName), [fullName]);
+  const partnerShortName = useMemo(() => formatShortName(partnerFullName), [partnerFullName]);
 
   const isValid = fullName.trim().split(/\s+/).length >= 2 && tabNo.trim().length > 0;
 
-  const handleSelectPreset = (preset: OperatorProfile) => {
-    setFullName(preset.fullName);
-    setTabNo(preset.tabNo);
-    setRole(preset.role);
-  };
+  const partnerRole = role === 'SHIFT_LEAD' ? 'DISPATCHER' : 'SHIFT_LEAD';
+
+  const leadName = role === 'SHIFT_LEAD'
+    ? shortName
+    : (withPartner && partnerShortName ? partnerShortName : '');
+  const leadTab = role === 'SHIFT_LEAD'
+    ? tabNo
+    : (withPartner && partnerTabNo ? partnerTabNo : '');
+
+  const dispName = role === 'DISPATCHER'
+    ? shortName
+    : (withPartner && partnerShortName ? partnerShortName : '');
+  const dispTab = role === 'DISPATCHER'
+    ? tabNo
+    : (withPartner && partnerTabNo ? partnerTabNo : '');
 
   const handleSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -79,8 +94,21 @@ export const OperatorProfileModal: React.FC<OperatorProfileModalProps> = ({
       role
     };
 
+    let partnerProfile: OperatorProfile | undefined = undefined;
+    if (withPartner && partnerFullName.trim() && partnerTabNo.trim()) {
+      partnerProfile = {
+        fullName: partnerFullName.trim(),
+        shortName: partnerShortName || partnerFullName.trim(),
+        tabNo: partnerTabNo.trim(),
+        role: partnerRole
+      };
+      saveStoredPartnerProfile(partnerProfile);
+    } else {
+      saveStoredPartnerProfile(null);
+    }
+
     saveStoredOperatorProfile(profile, shiftCode || undefined);
-    onConfirm(profile);
+    onConfirm(profile, partnerProfile);
     onClose?.();
   };
 
@@ -88,14 +116,14 @@ export const OperatorProfileModal: React.FC<OperatorProfileModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto"
       style={{ background: 'rgba(0,0,0,0.65)', backdropFilter: 'blur(3px)' }}
       role="dialog"
       aria-modal="true"
       aria-label="Заступление на смену"
     >
       <div
-        className="ui-card w-full max-w-lg p-5 space-y-4 shadow-2xl animate-in fade-in zoom-in-95 duration-150"
+        className="ui-card w-full max-w-lg p-5 space-y-4 shadow-2xl animate-in fade-in zoom-in-95 duration-150 my-auto"
         style={{ background: 'var(--surface)', color: 'var(--text)', border: '1px solid var(--border)' }}
       >
         {/* Заголовок */}
@@ -136,7 +164,7 @@ export const OperatorProfileModal: React.FC<OperatorProfileModalProps> = ({
         <form onSubmit={handleSubmit} className="space-y-4">
           {/* Роль рабочего места */}
           <div>
-            <label className="ui-label block mb-1.5">Рабочее место оператора</label>
+            <label className="ui-label block mb-1.5">Ваше рабочее место на этом терминале</label>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -180,34 +208,7 @@ export const OperatorProfileModal: React.FC<OperatorProfileModalProps> = ({
             </div>
           </div>
 
-          {/* Быстрый выбор из штата ОТО Шереметьево */}
-          <div>
-            <div className="ui-label block mb-1.5">Быстрый выбор из штата ОТО</div>
-            <div className="flex flex-wrap gap-1.5">
-              {OPERATOR_PRESETS.map(p => {
-                const isSelected = fullName === p.fullName && tabNo === p.tabNo;
-                return (
-                  <button
-                    key={`${p.role}:${p.tabNo}`}
-                    type="button"
-                    onClick={() => handleSelectPreset(p)}
-                    className={`ui-tag text-[12px] py-1 px-2.5 cursor-pointer rounded transition-colors ${
-                      isSelected ? 'font-semibold' : 'hover:border-accent'
-                    }`}
-                    style={{
-                      background: isSelected ? 'var(--accent-glow, rgba(56, 189, 248, 0.2))' : 'var(--surface-2)',
-                      borderColor: isSelected ? 'var(--accent)' : 'var(--border)',
-                      color: isSelected ? 'var(--accent)' : 'var(--text)'
-                    }}
-                  >
-                    {p.shortName} <span className="num opacity-75 text-[11px]">· {p.tabNo}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Поля ручного ввода */}
+          {/* Поля ввода дежурного оператора */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-2">
               <label htmlFor="operator-fullname" className="ui-label block mb-1">
@@ -237,32 +238,87 @@ export const OperatorProfileModal: React.FC<OperatorProfileModalProps> = ({
                 type="text"
                 value={tabNo}
                 onChange={e => setTabNo(e.target.value)}
-                placeholder="0101"
+                placeholder="0001"
                 className="ui-input num w-full text-[13.5px] font-semibold"
                 required
               />
             </div>
           </div>
 
-          {/* Предпросмотр подписи в сертификате CRS */}
+          {/* Опция: указать данные второго дежурного (для одиночного стенда или парного оформления) */}
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={() => setWithPartner(v => !v)}
+              className="text-[12.5px] flex items-center gap-1.5 transition-colors font-medium"
+              style={{ color: withPartner ? 'var(--accent)' : 'var(--text-3)' }}
+            >
+              <UserPlus size={14} />
+              <span>
+                {withPartner
+                  ? `Скрыть данные второго дежурного (${partnerRole === 'SHIFT_LEAD' ? 'Начальник смены' : 'Диспетчер'})`
+                  : `Указать также второго дежурного (${partnerRole === 'SHIFT_LEAD' ? 'Начальник смены' : 'Диспетчер'})`}
+              </span>
+            </button>
+
+            {withPartner && (
+              <div className="mt-2.5 p-3 rounded border space-y-2.5 animate-in fade-in duration-100" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
+                <div className="ui-label text-[11px]">
+                  Второй дежурный: {partnerRole === 'SHIFT_LEAD' ? 'Начальник смены ОТО' : 'Диспетчер ОТО'}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div className="sm:col-span-2">
+                    <input
+                      type="text"
+                      value={partnerFullName}
+                      onChange={e => setPartnerFullName(e.target.value)}
+                      placeholder="ФИО напарника"
+                      className="ui-input w-full text-[12.5px]"
+                    />
+                  </div>
+                  <div>
+                    <input
+                      type="text"
+                      value={partnerTabNo}
+                      onChange={e => setPartnerTabNo(e.target.value)}
+                      placeholder="Таб. №"
+                      className="ui-input num w-full text-[12.5px] font-semibold"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Предпросмотр подписей в сертификате CRS */}
           <div
-            className="p-3 rounded border text-[12px] space-y-1"
+            className="p-3 rounded border text-[12px] space-y-2"
             style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}
           >
             <div className="flex items-center gap-1.5 ui-label">
               <FileCheck2 size={13} style={{ color: 'var(--ok)' }} />
-              <span>Подпись в сертификате допуска ВС (CRS):</span>
+              <span>Оформление в сертификате допуска ВС (CRS):</span>
             </div>
-            <div className="flex items-baseline justify-between pt-0.5">
-              <span style={{ color: 'var(--text-3)' }}>
-                {role === 'SHIFT_LEAD' ? '2. НАЧАЛЬНИК СМЕНЫ ОТО' : '3. ДИСПЕТЧЕР ОТО'}:
-              </span>
-              <span className="font-semibold" style={{ color: 'var(--text)' }}>
-                {shortName || '—'}{' '}
-                <span className="num font-normal" style={{ color: 'var(--text-3)' }}>
-                  (таб. №{tabNo || '—'})
-                </span>
-              </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11.5px]">
+              <div className="p-2 rounded border" style={{ borderColor: 'var(--border)', background: 'var(--surface-1)' }}>
+                <div className="text-[10px] text-[var(--accent)] uppercase font-semibold">2. Начальник смены ОТО</div>
+                <div className="font-semibold mt-0.5" style={{ color: 'var(--text)' }}>
+                  {leadName || 'Громов В.С.'}
+                </div>
+                <div className="text-[10.5px]" style={{ color: 'var(--text-3)' }}>
+                  таб. №{leadTab || '0101'}
+                </div>
+              </div>
+
+              <div className="p-2 rounded border" style={{ borderColor: 'var(--border)', background: 'var(--surface-1)' }}>
+                <div className="text-[10px] text-[var(--accent)] uppercase font-semibold">3. Диспетчер ОТО</div>
+                <div className="font-semibold mt-0.5" style={{ color: 'var(--text)' }}>
+                  {dispName || 'Соколов Д.А.'}
+                </div>
+                <div className="text-[10.5px]" style={{ color: 'var(--text-3)' }}>
+                  таб. №{dispTab || '0142'}
+                </div>
+              </div>
             </div>
           </div>
 

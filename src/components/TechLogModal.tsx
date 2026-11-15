@@ -16,6 +16,7 @@ import type { CrewNotification, OtoTask } from '../types';
 import type { ShiftOperatorsState } from '../engine/types';
 import { DAY_PART_PROFILES } from '../core/dayPart';
 import { buildTechLog, logClock, techLogSummary, techLogToCsv, TECH_LOG_STATUS_LABEL, TechLogEntry } from '../services/techLog';
+import { loadStoredOperatorProfile, loadStoredPartnerProfile } from '../services/operatorProfile';
 
 interface TechLogModalProps {
   isOpen: boolean;
@@ -159,12 +160,33 @@ export const TechLogModal: React.FC<TechLogModalProps> = ({ isOpen, onClose, tas
   const [filter, setFilter] = useState<Filter>('ALL');
   const [openId, setOpenId] = useState<string | null>(null);
 
+  const effectiveOperators = useMemo(() => {
+    const base = { ...(shiftOperators ?? {}) };
+    const local = loadStoredOperatorProfile();
+    if (local) {
+      if (local.role === 'SHIFT_LEAD' && !base.shiftLead) {
+        base.shiftLead = { ...local, role: 'SHIFT_LEAD' };
+      } else if (local.role === 'DISPATCHER' && !base.dispatcher) {
+        base.dispatcher = { ...local, role: 'DISPATCHER' };
+      }
+    }
+    const partner = loadStoredPartnerProfile();
+    if (partner) {
+      if (partner.role === 'SHIFT_LEAD' && !base.shiftLead) {
+        base.shiftLead = { ...partner, role: 'SHIFT_LEAD' };
+      } else if (partner.role === 'DISPATCHER' && !base.dispatcher) {
+        base.dispatcher = { ...partner, role: 'DISPATCHER' };
+      }
+    }
+    return base;
+  }, [shiftOperators]);
+
   const entries = useMemo(() => (isOpen ? buildTechLog(tasks, notifications, activeTaskIds, {
-    shiftLeadName: shiftOperators?.shiftLead?.shortName,
-    shiftLeadTabNo: shiftOperators?.shiftLead?.tabNo,
-    dispatcherName: shiftOperators?.dispatcher?.shortName,
-    dispatcherTabNo: shiftOperators?.dispatcher?.tabNo,
-  }) : []), [isOpen, tasks, notifications, activeTaskIds, shiftOperators]);
+    shiftLeadName: effectiveOperators.shiftLead?.shortName,
+    shiftLeadTabNo: effectiveOperators.shiftLead?.tabNo,
+    dispatcherName: effectiveOperators.dispatcher?.shortName,
+    dispatcherTabNo: effectiveOperators.dispatcher?.tabNo,
+  }) : []), [isOpen, tasks, notifications, activeTaskIds, effectiveOperators]);
   const summary = useMemo(() => techLogSummary(entries), [entries]);
   const shown = useMemo(() => {
     const done = (e: TechLogEntry) => e.status === 'CLOSED' || e.status === 'CANCELLED';

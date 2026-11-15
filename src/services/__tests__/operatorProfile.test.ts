@@ -4,6 +4,8 @@ import {
   OPERATOR_PRESETS,
   loadStoredOperatorProfile,
   saveStoredOperatorProfile,
+  loadStoredPartnerProfile,
+  saveStoredPartnerProfile,
   isProfileConfirmedForShift,
   OperatorProfile
 } from '../operatorProfile';
@@ -46,6 +48,19 @@ describe('operatorProfile', () => {
     expect(loadStoredOperatorProfile()).toEqual(profile);
     expect(isProfileConfirmedForShift('SHIFT-42')).toBe(true);
     expect(isProfileConfirmedForShift('SHIFT-NEW')).toBe(false);
+  });
+
+  it('loads and saves partner profile', () => {
+    const partner: OperatorProfile = {
+      fullName: 'Соколов Дмитрий Александрович',
+      shortName: 'Соколов Д.А.',
+      tabNo: '0142',
+      role: 'DISPATCHER'
+    };
+    saveStoredPartnerProfile(partner);
+    expect(loadStoredPartnerProfile()).toEqual(partner);
+    saveStoredPartnerProfile(null);
+    expect(loadStoredPartnerProfile()).toBeNull();
   });
 
   it('provides standard aerospace presets', () => {

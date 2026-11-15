@@ -770,4 +770,24 @@ describe('сервер целиком: HTTP и WebSocket', () => {
     app = mk();
     expect(app.rooms.get(r.room).host.engine.getState().tasks.some(t => t.id === 'T-KEEP')).toBe(true);
   });
+
+  it('принимает SET_SHIFT_OPERATOR от диспетчерской и обновляет операторов смены', async () => {
+    const store = openStore();
+    app = createApp({ store, engineerPin: '1', secret: 's', openStand: true,
+      createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s) });
+    const port = await app.listen(0, '127.0.0.1', { runClock: false });
+    const r = await (await post(`http://127.0.0.1:${port}`, '/api/rooms', {})).json();
+    const host = app.rooms.get(r.room).host;
+    const err = host.execute({ role: 'DISPATCHER', login: 'dispatcher' }, {
+      type: 'SET_SHIFT_OPERATOR',
+      profile: {
+        fullName: 'Фастовец Дмитрий Николаевич',
+        shortName: 'Фастовец Д.Н.',
+        tabNo: '0001',
+        role: 'DISPATCHER'
+      }
+    });
+    expect(err).toBeNull();
+    expect(host.engine.getState().shiftOperators?.dispatcher?.shortName).toBe('Фастовец Д.Н.');
+  });
 });
