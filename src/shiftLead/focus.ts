@@ -21,6 +21,11 @@ export function setMapFocus(focus: MapFocus): void {
  * документ, поэтому после смены адреса явно перезагружаем вкладку.
  */
 export function openRoleUi(role: 'DISPATCHER' | 'SHIFT_LEAD', tab?: string): void {
+  try {
+    sessionStorage.setItem('lineops.splash', '1');
+    localStorage.setItem('lineops.splash', '1');
+    localStorage.setItem('lineops.hide_blueprint_guide', '1');
+  } catch { /* без хранилища */ }
   if (role === 'SHIFT_LEAD') window.location.hash = tab ? `#/shift-lead?tab=${tab}` : '#/shift-lead';
   else window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
   window.location.reload();

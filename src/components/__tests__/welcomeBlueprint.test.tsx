@@ -58,4 +58,29 @@ describe('WelcomeBlueprintModal', () => {
     expect(html).not.toContain('XI Deck');
     expect(html).not.toContain('XI BLUEPRINT');
   });
+
+  it('сохраняет флаг закрытия в localStorage при вызове перехода ролей', async () => {
+    const store: Record<string, string> = {};
+    const mockStorage = {
+      getItem: (key: string) => store[key] ?? null,
+      setItem: (key: string, val: string) => { store[key] = String(val); },
+      removeItem: (key: string) => { delete store[key]; },
+      clear: () => {}
+    };
+    Object.defineProperty(globalThis, 'localStorage', { value: mockStorage, writable: true, configurable: true });
+    Object.defineProperty(globalThis, 'sessionStorage', { value: mockStorage, writable: true, configurable: true });
+    Object.defineProperty(globalThis, 'window', {
+      value: {
+        location: { hash: '', pathname: '/', search: '', reload: () => {} },
+        history: { replaceState: () => {} }
+      },
+      writable: true,
+      configurable: true
+    });
+
+    const { openRoleUi } = await import('../../shiftLead/focus');
+    openRoleUi('DISPATCHER');
+    expect(store['lineops.hide_blueprint_guide']).toBe('1');
+    expect(store['lineops.splash']).toBe('1');
+  });
 });

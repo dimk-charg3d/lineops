@@ -65,6 +65,7 @@ export function shouldShowSplash(): boolean {
     // вызывает инициализатор дважды, поэтому снимает её SplashGate после показа
     if (sessionStorage.getItem(REPLAY_KEY) === '1') return true;
     if (navigator.webdriver) return false;
+    if (localStorage.getItem(SESSION_KEY) === '1') return false;
     return sessionStorage.getItem(SESSION_KEY) !== '1';
   } catch {
     return false;
@@ -541,7 +542,13 @@ export const Splash: React.FC<{ onDone: () => void }> = ({ onDone }) => {
 export const SplashGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [show, setShow] = useState(shouldShowSplash);
   useEffect(() => {
-    if (show) { try { sessionStorage.setItem(SESSION_KEY, '1'); sessionStorage.removeItem(REPLAY_KEY); } catch { /* без хранилища */ } }
+    if (show) {
+      try {
+        sessionStorage.setItem(SESSION_KEY, '1');
+        localStorage.setItem(SESSION_KEY, '1');
+        sessionStorage.removeItem(REPLAY_KEY);
+      } catch { /* без хранилища */ }
+    }
   }, [show]);
   // Жёсткая перезагрузка: страница получает нажатие до перезагрузки — запоминаем, что показать заставку снова
   useEffect(() => {
