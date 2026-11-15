@@ -66,10 +66,7 @@ def stipple_rgba(im, out, sc=2, dens=1.0, split_blue=False, noise=.0):
     Image.fromarray(o).resize((al.shape[1] * sc, al.shape[0] * sc), Image.NEAREST).save(out)
 
 lock = Image.open('../../brand/lockup-on-dark.png').convert('RGBA')
-la = np.asarray(lock, float); bgmask = (la[..., :3].max(axis=2) < 40)          # тёмная подложка локапа → прозрачная
-la[..., 3] = np.where(bgmask, 0, la[..., 3]); lock = Image.fromarray(la.astype(np.uint8))
-lock = lock.resize((720, int(720 * lock.size[1] / lock.size[0])), Image.LANCZOS)
-stipple_rgba(lock, OUT + 'logo_lineops.png', sc=2, dens=.62, split_blue=True, noise=.16)
+lock.save(OUT + 'logo_lineops.png')
 dp = svg_alpha('icons/dvizhenie-pervyh.svg', 125); dpa = np.asarray(dp, float); dpa[..., :3] = 255; stipple_rgba(Image.fromarray(dpa.astype(np.uint8)), OUT + 'logo_dp.png', sc=2, dens=.9, noise=.14)
 af = svg_alpha('icons/aeroflot.svg', 250); afa = np.asarray(af, float); afa[..., :3] = 255; stipple_rgba(Image.fromarray(afa.astype(np.uint8)), OUT + 'logo_aeroflot.png', sc=2, dens=.95, noise=.14)
 print('ok')
