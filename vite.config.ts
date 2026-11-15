@@ -35,6 +35,9 @@ export default defineConfig({
           if (id.includes('node_modules/lucide-react')) {
             return 'vendor-lucide';
           }
+          if (id.includes('node_modules/qrcode-generator') || id.includes('node_modules/jsqr')) {
+            return 'vendor-qr';
+          }
         }
       }
     }

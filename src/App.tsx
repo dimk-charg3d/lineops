@@ -47,8 +47,6 @@ const SHIFT_CLOSE_TEXT: Record<string, string> = {
   parked: 'вы перешли на другой аэропорт — смена ждёт под тем же кодом'
 };
 import { useRemoteShift } from './hooks/useRemoteShift';
-import { ServerLoginModal } from './components/ServerLoginModal';
-import { CrewBuilderModal } from './components/CrewBuilderModal';
 import type { ControlTestReport } from './services';
 import { AlgorithmBenchmarkResult } from './services';
 import { loadSavedAirfield, saveAirfield } from './services';
@@ -59,21 +57,24 @@ import {
   EngineerPhone,
   SlaConfirmModal,
   ScenarioConfirmModal,
-  ShiftConfigModal,
-  RegulationModal,
-  TimelineModal,
-  TechLogModal,
-  AnalyticsModal,
   WorkerCard,
   CoveragePanel,
-  VoiceDispatchWidget,
-  WelcomeBlueprintModal,
-  ContestModal
+  VoiceDispatchWidget
 } from './components';
 
 const LocationBuilderWorkspace = React.lazy(() => import('./components/LocationBuilderWorkspace'));
 const ShiftArchiveModal = React.lazy(() => import('./components/ShiftArchiveModal'));
 const SchemeArchiveModal = React.lazy(() => import('./components/SchemeArchiveModal'));
+const ShiftConfigModal = React.lazy(() => import('./components/ShiftConfigModal'));
+const RegulationModal = React.lazy(() => import('./components/RegulationModal'));
+const TimelineModal = React.lazy(() => import('./components/TimelineModal'));
+const TechLogModal = React.lazy(() => import('./components/TechLogModal'));
+const AnalyticsModal = React.lazy(() => import('./components/AnalyticsModal'));
+const ContestModal = React.lazy(() => import('./components/ContestModal').then(m => ({ default: m.ContestModal })));
+const IntegrationModal = React.lazy(() => import('./components/IntegrationModal').then(m => ({ default: m.IntegrationModal })));
+const WelcomeBlueprintModal = React.lazy(() => import('./components/WelcomeBlueprintModal'));
+const ServerLoginModal = React.lazy(() => import('./components/ServerLoginModal').then(m => ({ default: m.ServerLoginModal })));
+const CrewBuilderModal = React.lazy(() => import('./components/CrewBuilderModal').then(m => ({ default: m.CrewBuilderModal })));
 import type { PanelTab } from './components';
 import { buildCallTask } from './services/callFactory';
 import { takeMapFocus, openRoleUi } from './shiftLead/focus';
@@ -81,7 +82,6 @@ import { loadUnderlay, saveUnderlay, type MapUnderlay } from './services/mapUnde
 import { UnderlayControl } from './components/UnderlayControl';
 import { slaRisks } from './services/slaRisk';
 import { SlaRiskBanner } from './components/SlaRiskBanner';
-import { IntegrationModal } from './components/IntegrationModal';
 import { getRegulation } from './services/regulation';
 import { VoiceAction, VoiceContextCall, findStand, standMatches, suggestStands, resolveSpokenAirport } from './services/voiceCommandParser';
 import { importAirport, OsmImportError } from './services/osmImport';
@@ -1010,17 +1010,121 @@ export function App() {
 
   return (
     <div className="h-screen w-screen overflow-hidden flex flex-col select-none relative" style={{ background: 'var(--bg)', color: 'var(--text)' }}>
-      {builderTask && (
-        <CrewBuilderModal
-          task={builderTask}
-          options={builderOptions}
-          simClockSec={simClockSec}
-          othersWaiting={awaitingTasks.length - 1}
-          onApprove={(ids, edited) => { approveCrew(builderTask.id, ids, edited); setBuilderTaskId(null); }}
-          onAuto={() => { approveCrew(builderTask.id, [], false); setBuilderTaskId(null); }}
-          onLater={() => setBuilderTaskId(null)}
-        />
-      )}
+      <React.Suspense fallback={null}>
+        {builderTask && (
+          <CrewBuilderModal
+            task={builderTask}
+            options={builderOptions}
+            simClockSec={simClockSec}
+            othersWaiting={awaitingTasks.length - 1}
+            onApprove={(ids, edited) => { approveCrew(builderTask.id, ids, edited); setBuilderTaskId(null); }}
+            onAuto={() => { approveCrew(builderTask.id, [], false); setBuilderTaskId(null); }}
+            onLater={() => setBuilderTaskId(null)}
+          />
+        )}
+
+        {isLoginOpen && (
+          <ServerLoginModal
+            check={checkAccount}
+            enter={serverAuth.enter}
+            adopt={serverAuth.adoptSession}
+            registration={!!serverAuth.health?.registration}
+            onClose={() => setIsLoginOpen(false)}
+          />
+        )}
+
+        {isIntegrationOpen && (
+          <IntegrationModal isOpen={isIntegrationOpen} room={serverAuth.session?.room} onClose={() => setIsIntegrationOpen(false)} />
+        )}
+
+        {isRegulationOpen && (
+          <RegulationModal
+            isOpen={isRegulationOpen}
+            onClose={() => setIsRegulationOpen(false)}
+            current={regulation}
+            onApply={applyRegulation}
+          />
+        )}
+
+        {isShiftModalOpen && (
+          <ShiftConfigModal
+            isOpen={isShiftModalOpen}
+            onClose={() => setIsShiftModalOpen(false)}
+            onApplyShift={handleApplyShiftConfig}
+            currentB1={shiftCounts.b1}
+            currentB2={shiftCounts.b2}
+            currentCatA={shiftCounts.catA}
+            currentVehicles={shiftCounts.vehicles}
+            currentCouriers={shiftCounts.couriers ?? 2}
+            theme={theme}
+          />
+        )}
+
+        {isTimelineOpen && (
+          <TimelineModal
+            isOpen={isTimelineOpen}
+            onClose={() => setIsTimelineOpen(false)}
+            tasks={tasks}
+            archivedTasks={allHistoricalTasks.length > 0 ? allHistoricalTasks : archivedTasks}
+            simClockSec={simClockSec}
+            stands={activeStands}
+            emergencies={timelineEmergencies}
+          />
+        )}
+
+        {isShiftArchiveOpen && serverAuth.session && (
+          <ShiftArchiveModal
+            session={serverAuth.session}
+            onClose={() => setIsShiftArchiveOpen(false)}
+            onResumed={s => { serverAuth.adoptSession(s); showNotification(`Продолжена смена ${s.resumedFrom}: новая смена ${s.room} с её состоянием. Инженеры входят по новому коду.`, 7000); }}
+            resumePrevious={serverAuth.resumePrevious}
+            onResumePreferenceChange={serverAuth.setResumePrevious}
+          />
+        )}
+
+        {isSchemesOpen && (
+          <SchemeArchiveModal
+            onClose={() => setIsSchemesOpen(false)}
+            onOpen={handleOpenArchivedScheme}
+            activeHash={airfieldMode === 'CUSTOM' ? layoutHash({ elements: customElements, connections: customConnections, decor: customDecor }) : undefined}
+          />
+        )}
+
+        {isTechLogOpen && (
+          <TechLogModal
+            isOpen={isTechLogOpen}
+            onClose={() => setIsTechLogOpen(false)}
+            tasks={techLogTasks}
+            notifications={crewNotifications}
+            activeTaskIds={activeTaskIds}
+          />
+        )}
+
+        {isAnalyticsOpen && (
+          <AnalyticsModal
+            isOpen={isAnalyticsOpen}
+            onClose={() => setIsAnalyticsOpen(false)}
+            roiMetrics={roiMetrics}
+            dispatchStats={dispatchStats}
+            workers={workers}
+            tasks={tasks}
+            benchmarkResults={benchmarkResults}
+            onRunBenchmark={() => setBenchmarkResults(runAlgorithmBenchmark())}
+            controlReport={controlReport}
+            onRunControlTests={() => setControlReport(runControlTests())}
+            theme={theme}
+            currentAlgorithm={regulation.algorithm}
+            onSetAlgorithm={algorithm => applyRegulation({ ...regulation, algorithm })}
+          />
+        )}
+
+        {isContestOpen && (
+          <ContestModal
+            isOpen={isContestOpen}
+            onClose={() => setIsContestOpen(false)}
+          />
+        )}
+      </React.Suspense>
 
       <SlaConfirmModal
         isOpen={pendingSlaTask !== null}
@@ -1045,97 +1149,6 @@ export function App() {
           setPendingScenarioId(null);
         }}
         onCancel={() => setPendingScenarioId(null)}
-      />
-
-      {isLoginOpen && (
-        <ServerLoginModal
-          check={checkAccount}
-          enter={serverAuth.enter}
-          adopt={serverAuth.adoptSession}
-          registration={!!serverAuth.health?.registration}
-          onClose={() => setIsLoginOpen(false)}
-        />
-      )}
-
-      <IntegrationModal isOpen={isIntegrationOpen} room={serverAuth.session?.room} onClose={() => setIsIntegrationOpen(false)} />
-      <RegulationModal
-        isOpen={isRegulationOpen}
-        onClose={() => setIsRegulationOpen(false)}
-        current={regulation}
-        onApply={applyRegulation}
-      />
-
-      <ShiftConfigModal
-        isOpen={isShiftModalOpen}
-        onClose={() => setIsShiftModalOpen(false)}
-        onApplyShift={handleApplyShiftConfig}
-        currentB1={shiftCounts.b1}
-        currentB2={shiftCounts.b2}
-        currentCatA={shiftCounts.catA}
-        currentVehicles={shiftCounts.vehicles}
-        currentCouriers={shiftCounts.couriers ?? 2}
-        theme={theme}
-      />
-
-      <TimelineModal
-        isOpen={isTimelineOpen}
-        onClose={() => setIsTimelineOpen(false)}
-        tasks={tasks}
-        archivedTasks={allHistoricalTasks.length > 0 ? allHistoricalTasks : archivedTasks}
-        simClockSec={simClockSec}
-        stands={activeStands}
-        emergencies={timelineEmergencies}
-      />
-
-      {isShiftArchiveOpen && serverAuth.session && (
-        <React.Suspense fallback={null}>
-          <ShiftArchiveModal
-            session={serverAuth.session}
-            onClose={() => setIsShiftArchiveOpen(false)}
-            onResumed={s => { serverAuth.adoptSession(s); showNotification(`Продолжена смена ${s.resumedFrom}: новая смена ${s.room} с её состоянием. Инженеры входят по новому коду.`, 7000); }}
-            resumePrevious={serverAuth.resumePrevious}
-            onResumePreferenceChange={serverAuth.setResumePrevious}
-          />
-        </React.Suspense>
-      )}
-
-      {isSchemesOpen && (
-        <React.Suspense fallback={null}>
-          <SchemeArchiveModal
-            onClose={() => setIsSchemesOpen(false)}
-            onOpen={handleOpenArchivedScheme}
-            activeHash={airfieldMode === 'CUSTOM' ? layoutHash({ elements: customElements, connections: customConnections, decor: customDecor }) : undefined}
-          />
-        </React.Suspense>
-      )}
-
-      <TechLogModal
-        isOpen={isTechLogOpen}
-        onClose={() => setIsTechLogOpen(false)}
-        tasks={techLogTasks}
-        notifications={crewNotifications}
-        activeTaskIds={activeTaskIds}
-      />
-
-      <AnalyticsModal
-        isOpen={isAnalyticsOpen}
-        onClose={() => setIsAnalyticsOpen(false)}
-        roiMetrics={roiMetrics}
-        dispatchStats={dispatchStats}
-        workers={workers}
-        tasks={tasks}
-        benchmarkResults={benchmarkResults}
-        onRunBenchmark={() => setBenchmarkResults(runAlgorithmBenchmark())}
-        controlReport={controlReport}
-        onRunControlTests={() => setControlReport(runControlTests())}
-        theme={theme}
-        currentAlgorithm={regulation.algorithm}
-        onSetAlgorithm={algorithm => applyRegulation({ ...regulation, algorithm })}
-      />
-
-      <ContestModal
-        isOpen={isContestOpen}
-        onClose={() => setIsContestOpen(false)}
       />
 
       {/* Служебное сообщение системы */}
@@ -1495,14 +1508,18 @@ export function App() {
           shiftRoom={remote ? serverAuth.session?.room ?? null : null}
         />
 
-        <WelcomeBlueprintModal
-          isOpen={isBlueprintOpen}
-          onClose={() => setIsBlueprintOpen(false)}
-          onRunFlow={() => handleBlueprintQuickStart('flow')}
-          onOpenMetrics={() => handleBlueprintQuickStart('metrics')}
-          onOpenIntegration={() => handleBlueprintQuickStart('integration')}
-          onOpenPitch={() => window.dispatchEvent(new Event('lineops:pitch'))}
-        />
+        {isBlueprintOpen && (
+          <React.Suspense fallback={null}>
+            <WelcomeBlueprintModal
+              isOpen={isBlueprintOpen}
+              onClose={() => setIsBlueprintOpen(false)}
+              onRunFlow={() => handleBlueprintQuickStart('flow')}
+              onOpenMetrics={() => handleBlueprintQuickStart('metrics')}
+              onOpenIntegration={() => handleBlueprintQuickStart('integration')}
+              onOpenPitch={() => window.dispatchEvent(new Event('lineops:pitch'))}
+            />
+          </React.Suspense>
+        )}
 
         {/* LineOps Copilot: голосовой помощник за любым пультом (слева внизу); его команды сервер разрешает и диспетчеру */}
         {!isLocationBuilderOpen && (

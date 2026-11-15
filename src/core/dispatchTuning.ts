@@ -26,6 +26,8 @@ export interface DispatchTuning {
   cascade: boolean;
   /** Каскад только как предложение: инженера снимают после решения начальника смены */
   cascadeConfirm: boolean;
+  /** Каскад может развернуть в пути инженера, назначенного на некритичный вызов (DISPATCHED) */
+  cascadeDispatched: boolean;
   /**
    * Порог «критичности» вызова для каскада: P = вес типа ВС × тяжесть
    * неисправности / минут до вылета. AOG — от preemptAogScore, URGENT — от
@@ -70,6 +72,7 @@ export const DEFAULT_TUNING: DispatchTuning = {
   reassign: true,
   cascade: true,
   cascadeConfirm: false,
+  cascadeDispatched: true,
   preemptAogScore: 5,
   preemptUrgentScore: 3,
   preemptLowMax: 1.5,

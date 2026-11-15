@@ -8,7 +8,7 @@ import { Car, Pencil, RotateCcw, Settings2, ShieldCheck, UserMinus, UserPlus, Us
 import type { EngineCommand } from '../engine/ShiftEngine';
 import type { CategoryCode, Facility, VehicleKind, Worker } from '../types';
 import type { Regulation as Reg } from '../services/regulation';
-import { RegulationModal } from '../components/RegulationModal';
+const RegulationModal = React.lazy(() => import('../components/RegulationModal'));
 import { DEFAULT_POSITION, validateNewWorker, type NewWorkerInput } from '../engine/roster';
 import { CATEGORY_NAME, workerStatusOf } from '../utils/workerStatus';
 import { formatSimClock } from '../utils/time';
@@ -214,10 +214,14 @@ export const CrewTab: React.FC<CrewTabProps> = ({ workers, facilities, regulatio
         </Inset>
       </div>
 
-      <RegulationModal isOpen={regOpen} current={regulation as unknown as Reg} onClose={() => setRegOpen(false)} onApply={next => {
-        const diff = Object.fromEntries(Object.entries(next).filter(([k, v]) => (regulation as unknown as Record<string, unknown>)[k] !== v));
-        if (Object.keys(diff).length) send({ type: 'SET_REGULATION', regulation: diff });
-      }} />
+      {regOpen && (
+        <React.Suspense fallback={null}>
+          <RegulationModal isOpen={regOpen} current={regulation as unknown as Reg} onClose={() => setRegOpen(false)} onApply={next => {
+            const diff = Object.fromEntries(Object.entries(next).filter(([k, v]) => (regulation as unknown as Record<string, unknown>)[k] !== v));
+            if (Object.keys(diff).length) send({ type: 'SET_REGULATION', regulation: diff });
+          }} />
+        </React.Suspense>
+      )}
     </div>
   );
 };
