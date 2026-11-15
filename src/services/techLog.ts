@@ -39,12 +39,63 @@ export interface TechLogSigner {
   name: string;
   /** Табельный номер */
   tabNo: string;
-  category: CategoryCode;
+  category: CategoryCode | string;
+  roleTitle?: string;
+}
+
+export interface TechLogCrs extends TechLogSigner {
+  /** Уникальный номер сертификата допуска ВС (CRS-SVO-101-0001-A4B7F9) */
+  code: string;
+  atSimSec: number;
+  text: string;
+  /** Контрольная сумма верификации целостности записи */
+  hash: string;
+  certifier: TechLogSigner;
+  /** Вся бригада исполнителей, задействованная в устранении */
+  crew: TechLogSigner[];
+  /** Начальник смены ОТО */
+  shiftLead: TechLogSigner;
+  /** Диспетчер ОТО */
+  dispatcher: TechLogSigner;
 }
 
 export interface TechLogEvent {
   atSimSec: number;
   text: string;
+}
+
+export interface TechLogShiftContext {
+  shiftLeadName?: string;
+  shiftLeadTabNo?: string;
+  dispatcherName?: string;
+  dispatcherTabNo?: string;
+}
+
+export const DEFAULT_SHIFT_LEAD: TechLogSigner = {
+  name: 'Громов В.С.',
+  tabNo: '0101',
+  category: 'CHIEF',
+  roleTitle: 'Начальник смены ОТО'
+};
+
+export const DEFAULT_DISPATCHER: TechLogSigner = {
+  name: 'Соколов Д.А.',
+  tabNo: '0142',
+  category: 'DISP',
+  roleTitle: 'Диспетчер ОТО'
+};
+
+/** Быстрый хэш строки cyrb53 для формирования контрольного отпечатка CRS */
+export function cyrb53(text: string): string {
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).toUpperCase().padStart(8, '0');
 }
 
 export interface TechLogEntry {
@@ -87,7 +138,7 @@ export interface TechLogEntry {
   part: string | null;
   /** Выполненные работы — только у закрытой записи */
   action: string | null;
-  crs: (TechLogSigner & { atSimSec: number; text: string }) | null;
+  crs: TechLogCrs | null;
   /** Вызов отменён диспетчерской: когда и почему (причина может быть пустой) */
   cancelled: { atSimSec: number; reason: string | null } | null;
   /** Закрыта без устранения: отложено по MEL или дефект не подтвердился */
@@ -138,16 +189,35 @@ function melNoteOf(priority: TaskPriority, mel?: MelCategory): string {
 /** Кто подписывает CRS: специалист категории дефекта, иначе старший по категории */
 function certifierOf(t: OtoTask, crew: TechLogSigner[]): TechLogSigner | null {
   if (crew.length === 0) return null;
-  const rank: Record<CategoryCode, number> = { B1: 0, B2: 0, A: 1 };
+  const rank: Record<string, number> = { B1: 0, B2: 0, A: 1 };
   return crew.find(m => m.category === t.categoryCode)
-    ?? [...crew].sort((a, b) => rank[a.category] - rank[b.category])[0];
+    ?? [...crew].sort((a, b) => (rank[a.category] ?? 9) - (rank[b.category] ?? 9))[0];
 }
 
 /**
  * activeIds — вызовы текущей смены; незавершённый вызов вне этого набора снят
  * (сценарий сменился, смена переконфигурирована) и закрывается без CRS.
+ * context — ФИО и табельные номера начальника смены и диспетчера для оформления CRS.
  */
-export function buildTechLog(tasks: OtoTask[], notifications: CrewNotification[] = [], activeIds?: ReadonlySet<string>): TechLogEntry[] {
+export function buildTechLog(
+  tasks: OtoTask[],
+  notifications: CrewNotification[] = [],
+  activeIds?: ReadonlySet<string>,
+  context?: TechLogShiftContext
+): TechLogEntry[] {
+  const shiftLead: TechLogSigner = {
+    name: context?.shiftLeadName ?? DEFAULT_SHIFT_LEAD.name,
+    tabNo: context?.shiftLeadTabNo ?? DEFAULT_SHIFT_LEAD.tabNo,
+    category: 'CHIEF',
+    roleTitle: 'Начальник смены ОТО'
+  };
+  const dispatcher: TechLogSigner = {
+    name: context?.dispatcherName ?? DEFAULT_DISPATCHER.name,
+    tabNo: context?.dispatcherTabNo ?? DEFAULT_DISPATCHER.tabNo,
+    category: 'DISP',
+    roleTitle: 'Диспетчер ОТО'
+  };
+
   const ordered = [...tasks].sort((a, b) =>
     (a.createdAtSimSec ?? 0) - (b.createdAtSimSec ?? 0) || a.id.localeCompare(b.id));
 
@@ -168,6 +238,34 @@ export function buildTechLog(tasks: OtoTask[], notifications: CrewNotification[]
     const arrivalMin = t.arrivedAtSimSec != null ? Math.round(((t.arrivedAtSimSec - slaFromSimSec) / 60) * 10) / 10 : null;
 
     const events: TechLogEvent[] = [{ atSimSec: openedAtSimSec, text: `Запись открыта: ${t.defectLabel || t.categoryLabel}` }];
+    if (t.overrideReason) {
+      events.push({ atSimSec: openedAtSimSec, text: `Ручное назначение диспетчера: ${t.overrideReason}` });
+    }
+    if (t.approval) {
+      events.push({
+        atSimSec: t.approval.atSimSec,
+        text: `Состав бригады утверждён (${t.approval.by === 'chief' ? 'Начальник смены' : 'Диспетчер'}): ${t.approval.edited ? 'с ручной корректировкой' : 'по алгоритму ядра'}`
+      });
+    }
+    for (const p of t.priorityLog ?? []) {
+      const byWho = p.by === 'DISPATCHER' ? 'Диспетчер' : p.by === 'MCC' ? 'Решение MCC' : (p.workerName ? `Инженер ${p.workerName}` : 'Инженер');
+      events.push({
+        atSimSec: p.atSimSec,
+        text: `Изменение приоритета: ${p.from} → ${p.to} (${byWho})`
+      });
+    }
+    if (t.cascadeApprovedWorkerId) {
+      events.push({
+        atSimSec: t.startedAtSimSec ?? openedAtSimSec,
+        text: `Каскадное переназначение: привлечён инженер с другого борта по согласованию начальника смены`
+      });
+    }
+    if (t.cascadeDeclinedWorkerIds?.length) {
+      events.push({
+        atSimSec: openedAtSimSec,
+        text: `Каскадное переназначение отклонено начальником смены (сохранена плановая работа)`
+      });
+    }
     if (t.escalation) events.push({ atSimSec: openedAtSimSec, text: `Эскалация начальнику смены: ${t.escalation.message}` });
     for (const p of t.emergencyPauses ?? []) {
       events.push({ atSimSec: p.fromSimSec, text: `Пауза: ЧС «${p.label}», бригада в укрытии` });
@@ -205,23 +303,53 @@ export function buildTechLog(tasks: OtoTask[], notifications: CrewNotification[]
     const closed = status === 'CLOSED';
     const certifier = closed ? certifierOf(t, crew) : null;
     const closedAtSimSec = closed ? t.completedAtSimSec : undefined;
-    if (closed && closedAtSimSec != null) {
-      const what = t.closure === 'DEFERRED' ? 'Дефект отложен по MEL' : t.closure === 'NO_FAULT' ? 'Дефект не подтвердился' : 'Работы завершены';
-      events.push({ atSimSec: closedAtSimSec, text: certifier ? `${t.closure ? `${what}. ` : ''}CRS: ${certifier.name} (${certifier.category})` : what });
-    }
+    const standClean = t.standLabel.replace(/^Стоянка\s*/i, '').trim() || t.standId;
+    const recordNo = String(i + 1).padStart(4, '0');
+
+    let crs: TechLogCrs | null = null;
     const melOf = t.mel ?? fault?.mel ?? null;
+
+    if (closed && certifier && closedAtSimSec != null) {
+      const seed = `${t.id}:${t.tailNumber || t.standId}:${standClean}:${crew.map(c => c.tabNo).join(',')}:${shiftLead.tabNo}:${dispatcher.tabNo}:${closedAtSimSec}`;
+      const fullHash = cyrb53(seed);
+      const hash = fullHash.slice(0, 8);
+      const code = `CRS-SVO-${standClean}-${recordNo}-${hash.slice(0, 6)}`;
+      const text = t.closure === 'DEFERRED'
+        ? deferralCrsText(mcc?.melRef ?? 'MEL', melOf, mcc?.dueAtMs)
+        : t.closure === 'NO_FAULT' ? NO_FAULT_CRS_TEXT : CRS_TEXT;
+
+      crs = {
+        ...certifier,
+        atSimSec: closedAtSimSec,
+        text,
+        code,
+        hash,
+        certifier,
+        crew,
+        shiftLead,
+        dispatcher
+      };
+
+      const what = t.closure === 'DEFERRED' ? 'Дефект отложен по MEL' : t.closure === 'NO_FAULT' ? 'Дефект не подтвердился' : 'Работы завершены';
+      const crsDetails = ` · № ${code} [выпуск: ${certifier.name} (${certifier.category}), нач. смены: ${shiftLead.name}, диспетчер: ${dispatcher.name}]`;
+      events.push({ atSimSec: closedAtSimSec, text: `${t.closure ? `${what}. ` : ''}CRS: ${certifier.name} (${certifier.category})${crsDetails}` });
+    } else if (closed && closedAtSimSec != null) {
+      const what = t.closure === 'DEFERRED' ? 'Дефект отложен по MEL' : t.closure === 'NO_FAULT' ? 'Дефект не подтвердился' : 'Работы завершены';
+      events.push({ atSimSec: closedAtSimSec, text: what });
+    }
+
     events.sort((a, b) => a.atSimSec - b.atSimSec);
 
     const part = t.part?.name ?? null;
     const labor = taskLaborCost(t);
 
     return {
-      recordNo: String(i + 1).padStart(4, '0'),
+      recordNo,
       taskId: t.id,
       status,
       registration: t.tailNumber ?? registrationFor(t.standId, t.aircraftType),
       aircraftType: t.aircraftType,
-      stand: t.standLabel.replace(/^Стоянка\s*/i, ''),
+      stand: standClean,
       ata,
       ataName: ata ? ATA_CHAPTER_NAMES[ata] ?? null : null,
       defect: t.defectLabel || t.categoryLabel,
@@ -247,10 +375,7 @@ export function buildTechLog(tasks: OtoTask[], notifications: CrewNotification[]
         : t.closure === 'DEFERRED' ? `Дефект отложен по MEL ${mcc?.melRef ?? ''}${melOf ? `, кат. ${melOf}` : ''}${mcc?.procedures?.m ? ', процедура (M) выполнена' : ''}${mcc?.procedures?.o ? ', процедура (O) передана экипажу' : ''}${mcc?.placard ? ', плакард INOP установлен' : ''}. Устранение — в срок по MEL.`
         : t.closure === 'NO_FAULT' ? `Осмотр выполнен, дефект не подтвердился${mcc?.findingNote ? `: ${mcc.findingNote}` : ''}.`
         : fault?.action ?? 'Неисправность устранена в соответствии с руководством по ТО (AMM).',
-      crs: closed && certifier && closedAtSimSec != null ? {
-        ...certifier, atSimSec: closedAtSimSec,
-        text: t.closure === 'DEFERRED' ? deferralCrsText(mcc?.melRef ?? 'MEL', melOf, mcc?.dueAtMs) : t.closure === 'NO_FAULT' ? NO_FAULT_CRS_TEXT : CRS_TEXT
-      } : null,
+      crs,
       cancelled: t.cancelledAtSimSec != null ? { atSimSec: t.cancelledAtSimSec, reason: t.cancelReason ?? null } : null,
       closure: t.closure ?? null,
       deferral: t.closure === 'DEFERRED' && mcc ? {
@@ -293,7 +418,7 @@ export function techLogToCsv(entries: TechLogEntry[]): string {
     DAY_PART_PROFILES[e.dayPart].label, e.manHours, `×${e.laborFactor}`, e.laborCostRub,
     e.crew.map(c => `${c.name} (${c.category}, таб. ${c.tabNo})`).join(', '),
     e.equipment.join(', '), e.part ?? '', e.action ?? '',
-    e.crs ? `${e.crs.name} (${e.crs.category}) ${logClock(e.crs.atSimSec)}` : '',
+    e.crs ? `${e.crs.code} · ${e.crs.name} (${e.crs.category}) ${logClock(e.crs.atSimSec)} [нач: ${e.crs.shiftLead.name}, дисп: ${e.crs.dispatcher.name}]` : '',
     e.closure === 'DEFERRED' ? 'Закрыта, отложено по MEL' : e.closure === 'NO_FAULT' ? 'Закрыта, дефект не подтвердился' : TECH_LOG_STATUS_LABEL[e.status], e.cancelled?.reason ?? '',
     e.deferral ? `${e.deferral.melRef}${e.deferral.mel ? `, кат. ${e.deferral.mel}` : ''}` : '', e.deferral?.dueAtMs ? new Date(e.deferral.dueAtMs).toLocaleDateString('ru-RU') : ''
   ]);

@@ -514,7 +514,7 @@ def BOX(x, y, w, h, title, lines, kind='pk', dash=False):
 # A1 стек и архитектура
 D.slide('tint', 'приложение', 'стек и архитектура', f"""
 {IMG('assets/ascii_server.png', 745, 215, 440, None, 'opacity:.3')}{IMG('assets/ascii_gear.png', 1335, 255, 430, None, 'opacity:.28')}{IMG('assets/ascii_react.png', 140, 215, 90, None, 'opacity:.3')}{IMG('assets/ascii_telegram.png', 140, 625, 90, None, 'opacity:.3')}{IMG('assets/ascii_docker.png', 1700, 790, 70, None, 'opacity:.3')}
-{BOX(140, 170, 470, 210, 'диспетчерская', ['React 18 · TypeScript', 'Vite · Tailwind CSS', 'карта: Canvas 2D'])}
+{BOX(140, 170, 470, 210, 'диспетчерская', ['React 19 · TypeScript', 'Vite · Tailwind CSS', 'карта: Canvas 2D'])}
 {BOX(140, 410, 470, 170, 'приложение инженера', ['PWA, работает офлайн', 'вызов · маршрут · «Принял»'])}
 {BOX(140, 610, 470, 170, 'бот в Telegram', ['вызов с маршрутом', 'тревога AOG, пульт'])}
 {BOX(730, 170, 470, 610, 'сервер смены', ['Node 22 · зависимости: ws, pg, resvg', 'ShiftEngine: часы, граф, назначение, уведомления', '<b>SQLite / PostgreSQL</b> — журнал, а не таблицы сущностей:', 'commands · decisions · snapshots · events', 'снимок смены каждые 10 с', 'права проверяет сервер'], 'pa')}

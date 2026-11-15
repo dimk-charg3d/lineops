@@ -96,11 +96,50 @@ const EntryDetails: React.FC<{ e: TechLogEntry }> = ({ e }) => (
     )}
 
     {e.crs ? (
-      <div className="ui-card p-2.5" style={{ borderColor: e.closure === 'DEFERRED' ? 'var(--warn)' : 'var(--ok)' }}>
-        <div className="ui-label">{e.closure === 'DEFERRED' ? 'Допуск к эксплуатации с отложенным дефектом (CRS)' : 'Допуск к эксплуатации (CRS)'}</div>
-        <div className="mt-0.5">{e.crs.text}</div>
-        <div className="mt-1 num" style={{ color: 'var(--text-2)' }}>
-          {e.crs.name} · свидетельство {e.crs.category} · таб. {e.crs.tabNo} · {logClock(e.crs.atSimSec)}
+      <div className="ui-card p-3 rounded-lg border space-y-2.5" style={{ borderColor: e.closure === 'DEFERRED' ? 'var(--warn)' : 'var(--ok)', background: 'var(--surface-2)' }}>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2" style={{ borderColor: 'var(--border)' }}>
+          <div className="flex items-center gap-2">
+            <span className="font-mono font-bold text-[13px] px-2 py-0.5 rounded tracking-wide" style={{ background: 'var(--surface-1)', color: 'var(--accent)' }}>
+              {e.crs.code}
+            </span>
+            <span className="text-[12px] font-semibold" style={{ color: e.closure === 'DEFERRED' ? 'var(--warn)' : 'var(--ok)' }}>
+              {e.closure === 'DEFERRED' ? 'Допуск с отложенным дефектом (MEL)' : 'Сертификат готовности ВС к вылету (CRS)'}
+            </span>
+          </div>
+          <div className="text-[11px] font-mono text-right" style={{ color: 'var(--text-3)' }}>
+            отпечаток: <span className="font-bold">{e.crs.hash}</span> · время: <span className="num">{logClock(e.crs.atSimSec)}</span>
+          </div>
+        </div>
+
+        <div className="text-[12px] leading-snug">{e.crs.text}</div>
+
+        {/* Тройственный блок подписи: Бригада + Начальник смены + Диспетчер */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-1 text-[11.5px]">
+          <div className="p-2 rounded border" style={{ borderColor: 'var(--border)', background: 'var(--surface-1)' }}>
+            <div className="ui-label text-[10px] text-[var(--accent)] font-semibold uppercase tracking-wider">1. Сертифицирующий специалист</div>
+            <div className="font-medium mt-0.5">{e.crs.name} <span className="font-mono text-[10.5px] text-[var(--ok)]">[{e.crs.category}]</span></div>
+            <div className="text-[10.5px] mt-0.5" style={{ color: 'var(--text-3)' }}>
+              {e.crs.crew && e.crs.crew.length > 1
+                ? `Бригада: ${e.crs.crew.map(c => `${c.name} (${c.category})`).join(', ')}`
+                : `табельный №${e.crs.tabNo}`}
+            </div>
+          </div>
+
+          <div className="p-2 rounded border" style={{ borderColor: 'var(--border)', background: 'var(--surface-1)' }}>
+            <div className="ui-label text-[10px] text-[var(--accent)] font-semibold uppercase tracking-wider">2. Начальник смены ОТО</div>
+            <div className="font-medium mt-0.5">{e.crs.shiftLead?.name || 'Громов В.С.'}</div>
+            <div className="text-[10.5px] mt-0.5" style={{ color: 'var(--text-3)' }}>
+              {e.crs.shiftLead?.roleTitle || 'Начальник смены'} · таб. №{e.crs.shiftLead?.tabNo || '0101'}
+            </div>
+          </div>
+
+          <div className="p-2 rounded border" style={{ borderColor: 'var(--border)', background: 'var(--surface-1)' }}>
+            <div className="ui-label text-[10px] text-[var(--accent)] font-semibold uppercase tracking-wider">3. Диспетчер ОТО</div>
+            <div className="font-medium mt-0.5">{e.crs.dispatcher?.name || 'Соколов Д.А.'}</div>
+            <div className="text-[10.5px] mt-0.5" style={{ color: 'var(--text-3)' }}>
+              {e.crs.dispatcher?.roleTitle || 'Диспетчер ОТО'} · таб. №{e.crs.dispatcher?.tabNo || '0142'}
+            </div>
+          </div>
         </div>
       </div>
     ) : (

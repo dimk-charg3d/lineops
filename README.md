@@ -6,7 +6,7 @@
 
 ![Экран диспетчера: перрон Шереметьево, бригады в пути, самолёты на стоянках](docs/img/screen_map.png)
 
-Стек: React 18, TypeScript, Vite, Tailwind CSS, Go, Node.js 22+, Docker, SQLite / PostgreSQL.
+Стек: React 19, TypeScript, Vite, Tailwind CSS, Go, Node.js 22+, Docker, SQLite / PostgreSQL.
 
 ---
 

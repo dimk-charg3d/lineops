@@ -62,7 +62,7 @@
 ```mermaid
 flowchart TB
   subgraph Clients["Клиентский слой"]
-    Desk["Веб-пульт диспетчера\n(React 18 + Canvas + Tailwind)"]
+    Desk["Веб-пульт диспетчера\n(React 19 + Canvas + Tailwind)"]
     PWA["Приложение инженера\n(PWA с Service Worker, Android APK)"]
     TG["Корпоративный Telegram-бот\n(Inline-кнопки, алерты AOG)"]
   end
@@ -458,7 +458,7 @@ erDiagram
 
 ## 7. Технические характеристики
 
-* Frontend: React 18, TypeScript, Vite, Tailwind CSS, HTML5 Canvas API (карта перрона рисуется на canvas).
+* Frontend: React 19, TypeScript, Vite, Tailwind CSS, HTML5 Canvas API (карта перрона рисуется на canvas).
 * Мобильный клиент: Progressive Web App (PWA) с Service Worker, автономный запуск, Web Audio API (сирена AOG), виброотклик.
 * Backend: Node.js 22.13+ (образы на node:24-alpine), WebSocket, сессионные токены HMAC-SHA256 с TTL, журнал работы со сквозным requestId, метрики, OpenAPI.
 * База данных: PostgreSQL 16 (прод, с миграциями) / SQLite (автономный стенд).
