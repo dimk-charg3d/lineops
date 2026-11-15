@@ -8,11 +8,18 @@
  * ============================================================================
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, LayoutDashboard, LogIn, MonitorSmartphone, RefreshCw, Scale, Users, WifiOff, ArrowLeftRight, TrendingUp, Network } from 'lucide-react';
+import { BookOpen, LayoutDashboard, LogIn, MonitorSmartphone, RefreshCw, Scale, Users, WifiOff, ArrowLeftRight, TrendingUp, Network, UserCheck } from 'lucide-react';
 import { useServerAuth } from '../hooks/useServerAuth';
 import { useRemoteShift } from '../hooks/useRemoteShift';
 import { checkAccount, fetchTimeline, type TimelineRow } from '../services/serverLink';
 import { ShiftEntry } from '../components/ShiftEntry';
+import { OperatorProfileModal } from '../components/OperatorProfileModal';
+import {
+  OperatorProfile,
+  loadStoredOperatorProfile,
+  saveStoredOperatorProfile,
+  isProfileConfirmedForShift
+} from '../services/operatorProfile';
 import { slaRisks } from '../services/slaRisk';
 import { buildShiftAnomalies, type RouteWatch } from '../services/shiftAnomalies';
 import { extractCustomFacilities, extractCustomStands } from '../services/airfieldGraph';
@@ -135,6 +142,36 @@ export const ShiftLeadApp: React.FC = () => {
   const remote = remoteShift.remote;
   const state = remote?.state;
   const session = auth.session;
+
+  const [isOperatorModalOpen, setIsOperatorModalOpen] = useState(false);
+  const [activeOperator, setActiveOperator] = useState<OperatorProfile | null>(() => loadStoredOperatorProfile());
+  const promptedShiftRef = useRef<string | null>(null);
+
+  const currentShiftKey = session?.room ? `room-${session.room}` : 'lead-default';
+
+  useEffect(() => {
+    if (isLead && promptedShiftRef.current !== currentShiftKey) {
+      promptedShiftRef.current = currentShiftKey;
+      if (!isProfileConfirmedForShift(currentShiftKey)) {
+        setIsOperatorModalOpen(true);
+      }
+    }
+  }, [isLead, currentShiftKey]);
+
+  useEffect(() => {
+    if (activeOperator && remote) {
+      remote.send({ type: 'SET_SHIFT_OPERATOR', profile: { ...activeOperator, role: 'SHIFT_LEAD' } });
+    }
+  }, [activeOperator, remote]);
+
+  const handleConfirmOperator = useCallback((profile: OperatorProfile) => {
+    const leadProfile: OperatorProfile = { ...profile, role: 'SHIFT_LEAD' };
+    setActiveOperator(leadProfile);
+    if (remote) {
+      remote.send({ type: 'SET_SHIFT_OPERATOR', profile: leadProfile });
+    }
+    saveStoredOperatorProfile(leadProfile, currentShiftKey);
+  }, [currentShiftKey, remote]);
 
   // Сервер не пустил в кабинет (403): тогда вход паролем начальника смены, смена та же
   const [needLeadLogin, setNeedLeadLogin] = useState(false);
@@ -278,6 +315,27 @@ export const ShiftLeadApp: React.FC = () => {
         <div className="flex-1" />
 
         <div className="flex items-center gap-2 shrink-0">
+          {activeOperator ? (
+            <button
+              className="ui-btn text-[14px] flex items-center gap-1.5"
+              onClick={() => setIsOperatorModalOpen(true)}
+              title={`Начальник смены: ${activeOperator.fullName} (таб. ${activeOperator.tabNo}). Нажмите для смены профиля.`}
+            >
+              <UserCheck className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+              <span className="font-medium text-[13px]">{activeOperator.shortName}</span>
+              <span className="num text-[11px] opacity-75">№{activeOperator.tabNo}</span>
+            </button>
+          ) : (
+            <button
+              className="ui-btn text-[14px] flex items-center gap-1.5"
+              onClick={() => setIsOperatorModalOpen(true)}
+              style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}
+              title="Заступить на смену"
+            >
+              <UserCheck className="w-4 h-4" />
+              <span>Заступить</span>
+            </button>
+          )}
           <span className="text-[14px] hidden md:inline" style={{ color: 'var(--text-3)' }}>Смена <b className="num" style={{ color: 'var(--text)' }}>{session?.room}</b></span>
           <span className="ui-tag num text-[13px]" title="Часы смены">{formatSimClock(state.simClockSec, state.shiftStartHour)}</span>
           <span className="ui-tag num text-[13px]">{state.isPaused ? 'пауза' : `×${state.simSpeed}`}</span>
@@ -338,6 +396,15 @@ export const ShiftLeadApp: React.FC = () => {
           />
         )}
       </main>
+
+      <OperatorProfileModal
+        isOpen={isOperatorModalOpen}
+        initialRole="SHIFT_LEAD"
+        shiftCode={session?.room ?? null}
+        allowDismiss={activeOperator !== null}
+        onClose={() => setIsOperatorModalOpen(false)}
+        onConfirm={handleConfirmOperator}
+      />
     </div>
   );
 };

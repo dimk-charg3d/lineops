@@ -13,6 +13,7 @@
 import React, { useMemo, useState } from 'react';
 import { X, Download, ChevronRight } from 'lucide-react';
 import type { CrewNotification, OtoTask } from '../types';
+import type { ShiftOperatorsState } from '../engine/types';
 import { DAY_PART_PROFILES } from '../core/dayPart';
 import { buildTechLog, logClock, techLogSummary, techLogToCsv, TECH_LOG_STATUS_LABEL, TechLogEntry } from '../services/techLog';
 
@@ -23,6 +24,8 @@ interface TechLogModalProps {
   notifications: CrewNotification[];
   /** Вызовы текущей смены: незавершённые вне набора показываются снятыми */
   activeTaskIds: ReadonlySet<string>;
+  /** Операторы рабочих мест (начальник смены, диспетчер) */
+  shiftOperators?: ShiftOperatorsState;
 }
 
 type Filter = 'ALL' | 'OPEN' | 'CLOSED';
@@ -152,11 +155,16 @@ const EntryDetails: React.FC<{ e: TechLogEntry }> = ({ e }) => (
   </div>
 );
 
-export const TechLogModal: React.FC<TechLogModalProps> = ({ isOpen, onClose, tasks, notifications, activeTaskIds }) => {
+export const TechLogModal: React.FC<TechLogModalProps> = ({ isOpen, onClose, tasks, notifications, activeTaskIds, shiftOperators }) => {
   const [filter, setFilter] = useState<Filter>('ALL');
   const [openId, setOpenId] = useState<string | null>(null);
 
-  const entries = useMemo(() => (isOpen ? buildTechLog(tasks, notifications, activeTaskIds) : []), [isOpen, tasks, notifications, activeTaskIds]);
+  const entries = useMemo(() => (isOpen ? buildTechLog(tasks, notifications, activeTaskIds, {
+    shiftLeadName: shiftOperators?.shiftLead?.shortName,
+    shiftLeadTabNo: shiftOperators?.shiftLead?.tabNo,
+    dispatcherName: shiftOperators?.dispatcher?.shortName,
+    dispatcherTabNo: shiftOperators?.dispatcher?.tabNo,
+  }) : []), [isOpen, tasks, notifications, activeTaskIds, shiftOperators]);
   const summary = useMemo(() => techLogSummary(entries), [entries]);
   const shown = useMemo(() => {
     const done = (e: TechLogEntry) => e.status === 'CLOSED' || e.status === 'CANCELLED';

@@ -16,8 +16,23 @@ import type { Regulation } from '../services/regulation';
 export interface ShiftCounts { b1: number; b2: number; catA: number; vehicles: number; /** Шаттлы ЗИП */ couriers?: number }
 export interface RoiMetrics { completedCount: number; systemEtaSumMinutes: number; intuitiveEtaSumMinutes: number }
 
+export interface ShiftOperatorInfo {
+  fullName: string;
+  shortName: string;
+  tabNo: string;
+  role: 'SHIFT_LEAD' | 'DISPATCHER';
+  deviceId?: string;
+}
+
+export interface ShiftOperatorsState {
+  shiftLead?: ShiftOperatorInfo;
+  dispatcher?: ShiftOperatorInfo;
+}
+
 /** Команды смены: всё, что может изменить состояние, проходит через dispatch */
 export type EngineCommand =
+  /** Оператор устройства заступил на смену: ФИО, таб. № и роль для подписи CRS и журнала */
+  | { type: 'SET_SHIFT_OPERATOR'; profile: ShiftOperatorInfo }
   /** auto — вызов сценария: без сообщения диспетчеру и без снятия паузы */
   | { type: 'CREATE_CALL'; task: OtoTask; auto?: boolean }
   /** Заявка извне попадает в разбор диспетчерской, вызова и инженера ещё нет */
@@ -157,6 +172,8 @@ export interface EngineState {
   customFaults: CustomFaultType[];
   /** Правки и добавления каталога этой смены: на сервере у каждой смены свои */
   faultCatalog: FaultCatalogState;
+  /** Операторы рабочих мест: начальник смены и диспетчер (для CRS, журнала ТО и аудита) */
+  shiftOperators?: ShiftOperatorsState;
 }
 
 export interface AirfieldSnapshot {

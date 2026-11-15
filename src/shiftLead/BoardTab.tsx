@@ -216,8 +216,18 @@ export const BoardTab: React.FC<BoardTabProps> = ({
   }, [timeline, journalFilter, journalQuery]);
 
   const techLogEntries = useMemo(() => {
-    return buildTechLog(allTasks, state.notifications, new Set(state.tasks.map(t => t.id)));
-  }, [allTasks, state.notifications, state.tasks]);
+    return buildTechLog(
+      allTasks,
+      state.notifications,
+      new Set(state.tasks.map(t => t.id)),
+      {
+        shiftLeadName: state.shiftOperators?.shiftLead?.shortName,
+        shiftLeadTabNo: state.shiftOperators?.shiftLead?.tabNo,
+        dispatcherName: state.shiftOperators?.dispatcher?.shortName,
+        dispatcherTabNo: state.shiftOperators?.dispatcher?.tabNo
+      }
+    );
+  }, [allTasks, state.notifications, state.tasks, state.shiftOperators]);
 
   const filteredTechLog = useMemo(() => {
     const q = journalQuery.trim().toLowerCase();

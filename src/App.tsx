@@ -75,6 +75,13 @@ const IntegrationModal = React.lazy(() => import('./components/IntegrationModal'
 const WelcomeBlueprintModal = React.lazy(() => import('./components/WelcomeBlueprintModal'));
 const ServerLoginModal = React.lazy(() => import('./components/ServerLoginModal').then(m => ({ default: m.ServerLoginModal })));
 const CrewBuilderModal = React.lazy(() => import('./components/CrewBuilderModal').then(m => ({ default: m.CrewBuilderModal })));
+import { OperatorProfileModal } from './components/OperatorProfileModal';
+import {
+  OperatorProfile,
+  loadStoredOperatorProfile,
+  saveStoredOperatorProfile,
+  isProfileConfirmedForShift
+} from './services/operatorProfile';
 import type { PanelTab } from './components';
 import { buildCallTask } from './services/callFactory';
 import { takeMapFocus, openRoleUi } from './shiftLead/focus';
@@ -127,6 +134,8 @@ export function App() {
   const [isShiftModalOpen, setIsShiftModalOpen] = useState(false);
   const [isRegulationOpen, setIsRegulationOpen] = useState(false);
   const [isIntegrationOpen, setIsIntegrationOpen] = useState(false);
+  const [isOperatorModalOpen, setIsOperatorModalOpen] = useState(false);
+  const [activeOperator, setActiveOperator] = useState<OperatorProfile | null>(() => loadStoredOperatorProfile());
   const [isContestOpen, setIsContestOpen] = useState(() => {
     try {
       return new URLSearchParams(window.location.search).get('contest') === '1';
@@ -251,6 +260,7 @@ export function App() {
       // Новая смена начинается с Шереметьево: схему своего аэропорта она получит командой сразу после подключения
       if (r.how === 'created' && mode === 'CUSTOM') pendingAirfield.current = { room, mode, elements, connections };
       serverAuth.adoptSession(r.session);
+      if (r.how === 'created') setIsOperatorModalOpen(true);
       const how = { same: 'тот же аэропорт', live: 'смена этого аэропорта идёт', reopened: 'смена этого аэропорта поднята с того места, где вы её оставили', created: 'новая смена этого аэропорта' }[r.how];
       notifyRef.current(`Смена ${room}: ${how}`, 4500);
     });
@@ -325,9 +335,37 @@ export function App() {
     setManualAckWorkerIds,
     archivedTasks,
     allHistoricalTasks,
-    faultCatalog
+    faultCatalog,
+    shiftOperators,
+    setShiftOperator
   } = useSimulationEngine(customElements, customConnections, airfieldMode, remote, handleRemoteAirport);
   notifyRef.current = showNotification;
+
+  // Идентификация оператора на данном устройстве: при старте новой смены окно выбора ФИО открывается само
+  const currentShiftKey = serverAuth.session?.room ? `room-${serverAuth.session.room}` : 'local-default';
+  const promptedShiftRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (promptedShiftRef.current !== currentShiftKey) {
+      promptedShiftRef.current = currentShiftKey;
+      if (!isProfileConfirmedForShift(currentShiftKey)) {
+        setIsOperatorModalOpen(true);
+      }
+    }
+  }, [currentShiftKey]);
+
+  useEffect(() => {
+    if (activeOperator) {
+      setShiftOperator(activeOperator);
+    }
+  }, [activeOperator, setShiftOperator]);
+
+  const handleConfirmOperator = useCallback((profile: OperatorProfile) => {
+    setActiveOperator(profile);
+    setShiftOperator(profile);
+    saveStoredOperatorProfile(profile, currentShiftKey);
+    showNotification(`На дежурство заступил: ${profile.shortName} (${profile.role === 'SHIFT_LEAD' ? 'Начальник смены' : 'Диспетчер'}, таб. ${profile.tabNo})`, 4000);
+  }, [currentShiftKey, setShiftOperator, showNotification]);
 
   // Полуавтомат: новый вызов ждёт одобрения бригады — окно-конструктор открывается само,
   // по одному вызову; «Позже» сворачивает, вызов остаётся в списке с кнопкой «Собрать бригаду»
@@ -734,10 +772,12 @@ export function App() {
           setRole('DISPATCHER');
         }
         showNotification('Вход: диспетчер · Новая смена создана', 4000);
+        setIsOperatorModalOpen(true);
       } else {
         setRole(targetRole);
         try { localStorage.setItem('lineops.role', targetRole); } catch { /* noop */ }
         runScenario('reset');
+        setIsOperatorModalOpen(true);
         if (kind === 'flow') {
           requestScenario('hellish');
         }
@@ -1102,8 +1142,18 @@ export function App() {
             tasks={techLogTasks}
             notifications={crewNotifications}
             activeTaskIds={activeTaskIds}
+            shiftOperators={shiftOperators}
           />
         )}
+
+        <OperatorProfileModal
+          isOpen={isOperatorModalOpen}
+          initialRole={role === 'SHIFT_LEAD' ? 'SHIFT_LEAD' : 'DISPATCHER'}
+          shiftCode={serverAuth.session?.room ?? null}
+          allowDismiss={activeOperator !== null}
+          onClose={() => setIsOperatorModalOpen(false)}
+          onConfirm={handleConfirmOperator}
+        />
 
         {isAnalyticsOpen && (
           <AnalyticsModal
@@ -1199,6 +1249,8 @@ export function App() {
         onOpenContest={() => setIsContestOpen(true)}
         role={role}
         onRoleChange={handleRoleChange}
+        operatorProfile={activeOperator}
+        onOpenOperatorModal={() => setIsOperatorModalOpen(true)}
         dispatchMode={regulation.dispatchMode}
         onSetDispatchMode={mode => applyRegulation({ ...regulation, dispatchMode: mode })}
         server={serverAuth.available ? {
