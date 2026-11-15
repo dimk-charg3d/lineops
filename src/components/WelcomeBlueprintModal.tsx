@@ -47,11 +47,18 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
     setTilt(normX * 4);
   };
 
+  const handleDismiss = () => {
+    try {
+      localStorage.setItem('lineops.hide_blueprint_guide', '1');
+    } catch { /* без хранилища */ }
+    onClose();
+  };
+
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        onClose();
+        handleDismiss();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -61,6 +68,9 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
   if (!isOpen) return null;
 
   const handleAction = (action: () => void | Promise<void>) => {
+    try {
+      localStorage.setItem('lineops.hide_blueprint_guide', '1');
+    } catch { /* без хранилища */ }
     void action();
     onClose();
   };
@@ -73,7 +83,7 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
         backdropFilter: 'blur(14px)'
       }}
       onMouseMove={handleMouseMove}
-      onClick={e => { if (e.target === e.currentTarget) onClose(); }}
+      onClick={e => { if (e.target === e.currentTarget) handleDismiss(); }}
     >
       <style>{`
         @keyframes lineopsGrayBlueFlow {
@@ -209,7 +219,7 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
               <span className="text-slate-600 hidden sm:inline">/</span>
               <span className="text-slate-300 font-medium hidden sm:inline">b2b saas sixseven</span>
               <button
-                onClick={onClose}
+                onClick={handleDismiss}
                 className="ml-1 sm:ml-2 p-1.5 text-slate-400 hover:text-white hover:bg-slate-800/60 transition-colors cursor-pointer"
                 title="Закрыть (ESC)"
                 aria-label="Закрыть"
@@ -395,7 +405,7 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
             {/* НИЖНЯЯ ПАНЕЛЬ ПЕРЕХОДА */}
             <div className="flex items-center justify-center pt-2 sm:pt-2.5 border-t border-[#8B9CFF]/20">
               <button
-                onClick={onClose}
+                onClick={handleDismiss}
                 className="w-full sm:w-auto px-10 sm:px-14 py-2.5 sm:py-3 bg-[#8B9CFF] hover:bg-[#a3b1ff] text-[#0A0A10] font-bold font-mono text-sm sm:text-base md:text-lg tracking-wider uppercase transition-colors flex items-center justify-center gap-2.5 cursor-pointer shadow-[0_0_20px_rgba(139,156,255,0.3)] hover:shadow-[0_0_30px_rgba(139,156,255,0.5)]"
               >
                 <span>Перейти на карту перрона</span>

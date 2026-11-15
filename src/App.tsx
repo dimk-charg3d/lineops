@@ -458,6 +458,11 @@ export function App() {
   // и уходим в интерфейс выбранной роли. Без сервера остаётся локальный выбор.
   const handleRoleChange = async (next: Role) => {
     if (next === role) return;
+    try {
+      localStorage.setItem('lineops.hide_blueprint_guide', '1');
+      sessionStorage.setItem('lineops.splash', '1');
+      localStorage.setItem('lineops.splash', '1');
+    } catch { /* без хранилища */ }
     if (serverAuth.session?.room) {
       switchingRole.current = true;
       const res = await serverAuth.switchRole(next);
@@ -761,7 +766,15 @@ export function App() {
     setPanelTab('CALLS');
   };
 
+  const handleCloseBlueprint = useCallback(() => {
+    try {
+      localStorage.setItem('lineops.hide_blueprint_guide', '1');
+    } catch { /* без хранилища */ }
+    setIsBlueprintOpen(false);
+  }, []);
+
   const handleBlueprintQuickStart = async (kind: 'flow' | 'metrics' | 'integration') => {
+    handleCloseBlueprint();
     if (kind === 'metrics') {
       try {
         if (serverAuth.session?.room) {
@@ -1602,11 +1615,11 @@ export function App() {
           <React.Suspense fallback={null}>
             <WelcomeBlueprintModal
               isOpen={isBlueprintOpen}
-              onClose={() => setIsBlueprintOpen(false)}
+              onClose={handleCloseBlueprint}
               onRunFlow={() => handleBlueprintQuickStart('flow')}
               onOpenMetrics={() => handleBlueprintQuickStart('metrics')}
               onOpenIntegration={() => handleBlueprintQuickStart('integration')}
-              onOpenPitch={() => window.dispatchEvent(new Event('lineops:pitch'))}
+              onOpenPitch={() => { handleCloseBlueprint(); window.dispatchEvent(new Event('lineops:pitch')); }}
             />
           </React.Suspense>
         )}
