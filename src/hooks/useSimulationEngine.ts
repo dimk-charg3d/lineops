@@ -20,6 +20,7 @@ import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { setFaultCatalog } from '../constants/faultCatalog';
 import { CategoryCode, Worker, OtoTask, WeatherMode, AirportElement, AirportConnection, AirfieldMode, TaskCrewMember, PartPlan, TaskPriority, PriorityActor } from '../types/index';
 import { ShiftEngine, EngineCommand, EngineState } from '../engine/ShiftEngine';
+import type { ShiftOperatorInfo } from '../engine/types';
 import { restoreVehiclePool } from '../services/vehiclePool';
 import type { NewWorkerInput } from '../engine/roster';
 import { AlgorithmBenchmarkResult } from '../services/algorithmBenchmark';
@@ -269,6 +270,10 @@ export function useSimulationEngine(
   );
   const activeFacilities = useMemo(() => engine.getFacilities(), [engine, state.airfieldMode, customElements]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const setShiftOperator = useCallback((profile: ShiftOperatorInfo) => {
+    send({ type: 'SET_SHIFT_OPERATOR', profile });
+  }, [send]);
+
   return {
     workers: state.workers,
     tasks: state.tasks,
@@ -340,6 +345,8 @@ export function useSimulationEngine(
     deferredDefects: state.deferredDefects ?? [],
     manualAckWorkerIds: state.manualAckWorkerIds,
     setManualAckWorkerIds,
-    faultCatalog: state.faultCatalog
+    faultCatalog: state.faultCatalog,
+    shiftOperators: state.shiftOperators,
+    setShiftOperator
   };
 }

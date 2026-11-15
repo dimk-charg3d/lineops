@@ -26,7 +26,7 @@ import { Logo } from './Logo';
 import { getRegulation } from '../services/regulation';
 import { botLink, leadStart, TELEGRAM_BOT } from '../utils/telegram';
 import {
-  Sun, Moon, Pause, Play, Presentation, Users, Clock, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, GanttChart, CloudSun, Menu, Check, Send, Power, Plane, NotebookText, History, Flame, Link2, Trophy } from 'lucide-react';
+  Sun, Moon, Pause, Play, Presentation, Users, Clock, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, GanttChart, CloudSun, Menu, Check, Send, Power, Plane, NotebookText, History, Flame, Link2, Trophy, UserCheck } from 'lucide-react';
 
 interface HeaderProps {
   tasks: OtoTask[];
@@ -79,6 +79,9 @@ interface HeaderProps {
   /** Режим работы: автомат или полуавтомат (бригаду одобряет диспетчер) */
   dispatchMode?: 'AUTO' | 'SEMI';
   onSetDispatchMode?: (mode: 'AUTO' | 'SEMI') => void;
+  /** Профиль оператора данного устройства */
+  operatorProfile?: { fullName: string; shortName: string; tabNo: string; role: 'SHIFT_LEAD' | 'DISPATCHER' } | null;
+  onOpenOperatorModal?: () => void;
   /** Сервер LineOps: показывается, только если он на связи */
   server?: {
     /** Логин вошедшего; null — вход не выполнен */
@@ -152,6 +155,8 @@ export const Header: React.FC<HeaderProps> = ({
   pendingNotifications,
   role,
   onRoleChange,
+  operatorProfile,
+  onOpenOperatorModal,
   server
 }) => {
   const svoOsmOpen = airfieldMode === 'CUSTOM' && customAirfieldName === SVO_OSM_NAME;
@@ -418,6 +423,31 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           )
         )}
+        {operatorProfile ? (
+          <button
+            className="ui-btn flex items-center gap-1.5"
+            onClick={onOpenOperatorModal}
+            title={`Дежурный: ${operatorProfile.fullName} (${operatorProfile.role === 'SHIFT_LEAD' ? 'Начальник смены' : 'Диспетчер'}, таб. ${operatorProfile.tabNo}). Нажмите для смены оператора.`}
+          >
+            <UserCheck className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+            <span className="hidden min-[1180px]:inline font-medium text-[12.5px] truncate max-w-[130px]">
+              {operatorProfile.shortName}
+            </span>
+            <span className="num text-[11px] opacity-75 hidden min-[1400px]:inline">
+              №{operatorProfile.tabNo}
+            </span>
+          </button>
+        ) : onOpenOperatorModal ? (
+          <button
+            className="ui-btn flex items-center gap-1.5"
+            onClick={onOpenOperatorModal}
+            style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}
+            title="Заступить на смену: указать ФИО и табельный номер"
+          >
+            <UserCheck className="w-4 h-4" />
+            <span className="text-[12.5px] hidden min-[1180px]:inline">Заступить</span>
+          </button>
+        ) : null}
         <button
           className={`ui-btn relative ${isPhoneOpen ? 'ui-btn-active' : ''}`}
           onClick={onTogglePhone}
@@ -469,6 +499,21 @@ export const Header: React.FC<HeaderProps> = ({
                 <span className="flex-1">Состав смены</span>
                 <span className="num" style={{ color: 'var(--text-3)' }}>{workerCount} чел.</span>
               </button>
+              {onOpenOperatorModal && (
+                <button
+                  className={menuItem}
+                  onClick={() => { onOpenOperatorModal(); setIsMoreOpen(false); }}
+                  title="ФИО, табельный номер и рабочее место оператора устройства"
+                >
+                  <UserCheck className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
+                  <span className="flex-1">Оператор устройства</span>
+                  {operatorProfile ? (
+                    <span className="num text-[11px]" style={{ color: 'var(--accent)' }}>{operatorProfile.shortName}</span>
+                  ) : (
+                    <span className="text-[11px]" style={{ color: 'var(--warn)' }}>не указан</span>
+                  )}
+                </button>
+              )}
               <button
                 className={menuItem}
                 onClick={() => { onOpenRegulation(); setIsMoreOpen(false); }}

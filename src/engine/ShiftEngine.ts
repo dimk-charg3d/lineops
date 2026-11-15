@@ -85,7 +85,9 @@ import {
   AirfieldSnapshot, EngineCommand, EngineEvent, EngineOptions, EngineSnapshot, EngineState, RoiMetrics, ShiftCounts, ZERO_ROI,
   DispatchCandidate,
   CrewOption,
-  CrewOptions
+  CrewOptions,
+  ShiftOperatorInfo,
+  ShiftOperatorsState
 } from './types';
 import { followPath, sameLayout, startFromHere, vehicleKinematicFactor } from './motion';
 import { ScenarioDirector, ScenarioHost } from './scenarios';
@@ -215,6 +217,8 @@ export class ShiftEngine {
   private roster: Roster = { added: [], removed: [] };
   /** Регламент этой смены: при каждом обращении к ядру становится действующим (на сервере смен несколько) */
   private regulation: Regulation = getRegulation();
+  /** Операторы рабочих мест: начальник смены и диспетчер */
+  private shiftOperators: ShiftOperatorsState = {};
 
   /** Растёт при каждом изменении — хост решает, когда публиковать */
   version = 0;
@@ -355,7 +359,8 @@ export class ShiftEngine {
       phantoms: this.phantoms,
       requests: this.requests,
       customFaults: this.faultCatalog.custom.map(f => ({ id: f.id, name: f.name, ata: f.ata, category: f.category })),
-      faultCatalog: this.faultCatalog
+      faultCatalog: this.faultCatalog,
+      shiftOperators: this.shiftOperators
     };
   }
 
@@ -381,6 +386,7 @@ export class ShiftEngine {
   dispatch(cmd: EngineCommand): void {
     this.enter();
     switch (cmd.type) {
+      case 'SET_SHIFT_OPERATOR': return this.setShiftOperator(cmd.profile);
       case 'CREATE_CALL': return cmd.auto ? this.insertTask(cmd.task) : this.submitTask(cmd.task);
       case 'GPS_FIX': return this.gpsFix(cmd);
       case 'ADD_FAULT_TYPE': return this.addFaultType(cmd.name, cmd.ata, cmd.category);
@@ -426,6 +432,16 @@ export class ShiftEngine {
       case 'SET_MANUAL_ACK': return this.setManualAck(cmd.workerIds);
       case 'SET_AIRFIELD': return this.setAirfield(cmd.mode, cmd.customElements, cmd.customConnections);
     }
+  }
+
+  /** Оператор рабочего места заступил на смену */
+  setShiftOperator(profile: ShiftOperatorInfo): void {
+    if (profile.role === 'SHIFT_LEAD') {
+      this.shiftOperators = { ...this.shiftOperators, shiftLead: profile };
+    } else {
+      this.shiftOperators = { ...this.shiftOperators, dispatcher: profile };
+    }
+    this.touch();
   }
 
   /**
@@ -735,6 +751,7 @@ export class ShiftEngine {
     }
     e.couriers = s.couriers ?? e.couriers;
     e.partsStock = s.partsStock ?? e.partsStock;
+    e.shiftOperators = s.shiftOperators ?? {};
     e.scenarios.scenarioSilent = new Set(snap.scenarioSilent ?? []);
     e.scenarios.demo = snap.demo ?? null;
     e.roster = snap.roster ?? { added: [], removed: [] };

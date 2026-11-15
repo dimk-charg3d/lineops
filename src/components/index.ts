@@ -20,4 +20,5 @@ export { ScenarioConfirmModal } from './ScenarioConfirmModal';
 export { WorkerCard } from './WorkerCard';
 export { CoveragePanel } from './CoveragePanel';
 export { VoiceDispatchWidget } from './VoiceDispatchWidget';
+export { OperatorProfileModal } from './OperatorProfileModal';
 
