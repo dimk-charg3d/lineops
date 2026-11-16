@@ -33,6 +33,10 @@
       "description": "Действия диспетчерской вне WebSocket"
     },
     {
+      "name": "LineOps Copilot AI",
+      "description": "Интеллектуальный анализ дефектов, MEL и поддержка диспетчера"
+    },
+    {
       "name": "API: начало работы",
       "description": "Кто я, справочники"
     },
@@ -2718,6 +2722,316 @@
           },
           "502": {
             "description": "Сервис погоды не ответил. Коды: metar_unavailable",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ai/parse-call": {
+      "post": {
+        "tags": [
+          "LineOps Copilot AI"
+        ],
+        "summary": "Извлечение параметров дефекта из текста или речи",
+        "description": "Распознавание борта, стоянки, рейса и кода дефекта ATA с определением требуемой квалификации и приоритета",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "text"
+                ],
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "example": "Борт RA-73012 на стоянке 104, течь гидросистемы, срочно"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiParseCall"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "400": {
+            "description": "Отсутствует текст для анализа. Коды: missing_text",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ai/mel-advice": {
+      "post": {
+        "tags": [
+          "LineOps Copilot AI"
+        ],
+        "summary": "Анализ дефекта по каталогу MEL и эксплуатационным ограничениям",
+        "description": "Определение категории отсрочки устранения неисправности (A/B/C/D), плакатов и регламентных действий",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "faultId": {
+                    "type": "string"
+                  },
+                  "ataChapter": {
+                    "type": "string",
+                    "example": "29"
+                  },
+                  "description": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiMelAdvice"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ai/explain-dispatch": {
+      "post": {
+        "tags": [
+          "LineOps Copilot AI"
+        ],
+        "summary": "Объяснение решения о назначении исполнителя (Explainable AI)",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "description": "Аналитическое обоснование выбора сотрудника венгерским алгоритмом с проверкой категорий и риска SLA",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "taskId": {
+                    "type": "string"
+                  },
+                  "stand": {
+                    "type": "string",
+                    "example": "104"
+                  },
+                  "priority": {
+                    "type": "string",
+                    "example": "AOG"
+                  },
+                  "workerId": {
+                    "type": "string"
+                  },
+                  "etaMin": {
+                    "type": "number",
+                    "example": 6.2
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiExplainDispatch"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "description": "Нет токена диспетчерской или он просрочен. Коды: unauthorized",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ai/shift-summary": {
+      "post": {
+        "tags": [
+          "LineOps Copilot AI"
+        ],
+        "summary": "Аналитическая сводка оперативной обстановки смены",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "description": "Генерация отчёта сдачи смены, анализ соблюдения нормативов реагирования и рекомендации по расстановке резерва",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiShiftSummary"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "description": "Нет токена диспетчерской или он просрочен. Коды: unauthorized",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ai/copilot": {
+      "post": {
+        "tags": [
+          "LineOps Copilot AI"
+        ],
+        "summary": "Оперативный ассистент диспетчера LineOps Copilot",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "description": "Естественно-языковые запросы по загрузке перронов, доступности квалификаций и рискам срыва вылетов",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "prompt"
+                ],
+                "properties": {
+                  "prompt": {
+                    "type": "string",
+                    "example": "хватит ли инженеров B1 на вторую волну?"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiCopilot"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "400": {
+            "description": "Отсутствует запрос. Коды: missing_prompt",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет токена диспетчерской или он просрочен. Коды: unauthorized",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -16933,6 +17247,305 @@
             "items": {
               "$ref": "#/components/schemas/TimelineRow"
             }
+          }
+        }
+      },
+      "AiParseCall": {
+        "type": "object",
+        "required": [
+          "rawText",
+          "parsed"
+        ],
+        "properties": {
+          "rawText": {
+            "type": "string"
+          },
+          "parsed": {
+            "type": "object",
+            "properties": {
+              "aircraft": {
+                "type": "string",
+                "nullable": true,
+                "example": "RA-73012"
+              },
+              "stand": {
+                "type": "string",
+                "nullable": true,
+                "example": "104"
+              },
+              "flight": {
+                "type": "string",
+                "nullable": true,
+                "example": "SU-1420"
+              },
+              "defectName": {
+                "type": "string",
+                "example": "Течь или падение давления в гидросистеме"
+              },
+              "ataChapter": {
+                "type": "string",
+                "example": "29"
+              },
+              "system": {
+                "type": "string",
+                "example": "Hydraulic Power"
+              },
+              "priority": {
+                "type": "string",
+                "enum": [
+                  "ROUTINE",
+                  "URGENT",
+                  "AOG"
+                ]
+              },
+              "recommendedSpecialization": {
+                "type": "string",
+                "example": "B1"
+              },
+              "crew": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "category": {
+                      "type": "string"
+                    },
+                    "count": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              },
+              "melCategory": {
+                "type": "string",
+                "nullable": true,
+                "example": "B"
+              },
+              "confidence": {
+                "type": "number",
+                "example": 0.95
+              }
+            }
+          }
+        }
+      },
+      "AiMelAdvice": {
+        "type": "object",
+        "required": [
+          "ataChapter",
+          "system",
+          "canDefer"
+        ],
+        "properties": {
+          "ataChapter": {
+            "type": "string",
+            "example": "29"
+          },
+          "system": {
+            "type": "string",
+            "example": "Hydraulic Power"
+          },
+          "name": {
+            "type": "string",
+            "example": "Гидравлическая система"
+          },
+          "melCategory": {
+            "type": "string",
+            "nullable": true,
+            "example": "B"
+          },
+          "canDefer": {
+            "type": "boolean",
+            "example": true
+          },
+          "deferralPeriod": {
+            "type": "string",
+            "example": "3 сут."
+          },
+          "opsLimits": {
+            "type": "string",
+            "example": "Разрешено при исправности смежных контуров, ограничение CAT III"
+          },
+          "placardRequired": {
+            "type": "boolean",
+            "example": true
+          },
+          "placardText": {
+            "type": "string",
+            "nullable": true,
+            "example": "ELEC HYD PUMP INOP - MEL 29-10-02"
+          },
+          "maintenanceAction": {
+            "type": "string",
+            "example": "Проверка уровней гидробаков и давления гидроаккумуляторов"
+          },
+          "referenceDoc": {
+            "type": "string",
+            "example": "AMM/MEL B737/A320 Chapter 29"
+          }
+        }
+      },
+      "AiExplainDispatch": {
+        "type": "object",
+        "required": [
+          "taskId",
+          "assignedWorker",
+          "metrics",
+          "explanation"
+        ],
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "example": "call-104-hyd"
+          },
+          "stand": {
+            "type": "string",
+            "example": "104"
+          },
+          "priority": {
+            "type": "string",
+            "example": "URGENT"
+          },
+          "assignedWorker": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "example": "w-b1-07"
+              },
+              "name": {
+                "type": "string",
+                "example": "Иванов А.С."
+              },
+              "category": {
+                "type": "string",
+                "example": "B1"
+              }
+            }
+          },
+          "metrics": {
+            "type": "object",
+            "properties": {
+              "etaMin": {
+                "type": "number",
+                "example": 6.5
+              },
+              "slaLimitMin": {
+                "type": "number",
+                "example": 15
+              },
+              "slaMarginMin": {
+                "type": "number",
+                "example": 8.5
+              },
+              "riskLevel": {
+                "type": "string",
+                "enum": [
+                  "LOW",
+                  "MEDIUM",
+                  "HIGH"
+                ]
+              },
+              "algorithm": {
+                "type": "string",
+                "example": "Hungarian Global Optimization"
+              }
+            }
+          },
+          "explanation": {
+            "type": "string",
+            "example": "Назначение выполнено венгерским алгоритмом..."
+          }
+        }
+      },
+      "AiShiftSummary": {
+        "type": "object",
+        "required": [
+          "room",
+          "generatedAt",
+          "kpi",
+          "operationalStatus",
+          "summaryText",
+          "recommendations"
+        ],
+        "properties": {
+          "room": {
+            "type": "string",
+            "example": "K7Q2"
+          },
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "kpi": {
+            "type": "object",
+            "properties": {
+              "activeCalls": {
+                "type": "integer",
+                "example": 3
+              },
+              "totalWorkers": {
+                "type": "integer",
+                "example": 12
+              },
+              "availableWorkers": {
+                "type": "integer",
+                "example": 5
+              },
+              "slaCompliancePercent": {
+                "type": "number",
+                "example": 100
+              },
+              "avgResponseTimeMin": {
+                "type": "number",
+                "example": 6.8
+              }
+            }
+          },
+          "operationalStatus": {
+            "type": "string",
+            "enum": [
+              "NORMAL",
+              "ELEVATED",
+              "CRITICAL"
+            ]
+          },
+          "summaryText": {
+            "type": "string",
+            "example": "Смена K7Q2: оперативная обстановка в норме..."
+          },
+          "recommendations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "AiCopilot": {
+        "type": "object",
+        "required": [
+          "query",
+          "intent",
+          "reply",
+          "timestamp"
+        ],
+        "properties": {
+          "query": {
+            "type": "string",
+            "example": "хватит ли инженеров?"
+          },
+          "intent": {
+            "type": "string",
+            "example": "WORKER_AVAILABILITY"
+          },
+          "reply": {
+            "type": "string",
+            "example": "В оперативном резерве доступно свободных специалистов..."
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       }

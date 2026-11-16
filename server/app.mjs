@@ -35,6 +35,7 @@ import { silentLogger } from './log.mjs';
 import { Metrics } from './metrics.mjs';
 import { openapiSpec, docsPage, swaggerCss, swaggerJs } from './openapi.mjs';
 import { mergeTimeline, timelineCsv } from './timeline.mjs';
+import { parseCall, melAdvice, explainDispatch, shiftSummary, copilotQuery } from './ai.mjs';
 
 const TOKEN_TTL_SEC = 12 * 3600;
 /** Токен инженера живёт одну смену: телефон теряют и оставляют чаще, чем диспетчерскую */
@@ -1268,6 +1269,44 @@ export function createApp({
         const err = room.host.execute(w, { type: 'SET_WEATHER', mode: wx.mode, source: stamp });
         if (err) return { status: 403, body: { error: err, message: COMMAND_ERROR_TEXT[err] ?? err } };
         return { raw, mode: wx.mode, reason: wx.reason, tempC: wx.tempC, visibilityM: wx.visibilityM, cached: got.cached, stale: got.stale, ageSec: got.ageSec };
+      }
+    },
+
+    // LineOps Copilot AI: аналитика дефектов, MEL и поддержка диспетчера
+    {
+      method: 'POST', path: '/api/ai/parse-call', handler: async ctx => {
+        const body = await readJson(ctx.req).catch(() => ({}));
+        const text = typeof body?.text === 'string' ? body.text : '';
+        if (!text.trim()) throw new HttpError(400, 'missing_text');
+        return parseCall(text);
+      }
+    },
+    {
+      method: 'POST', path: '/api/ai/mel-advice', handler: async ctx => {
+        const body = await readJson(ctx.req).catch(() => ({}));
+        return melAdvice(body || {});
+      }
+    },
+    {
+      method: 'POST', path: '/api/ai/explain-dispatch', auth: 'desk', handler: async (ctx, w) => {
+        const body = await readJson(ctx.req).catch(() => ({}));
+        const room = rooms.get(w.room);
+        return explainDispatch({ ...body, roomHost: room?.host });
+      }
+    },
+    {
+      method: 'POST', path: '/api/ai/shift-summary', auth: 'desk', handler: async (ctx, w) => {
+        const room = rooms.get(w.room);
+        return shiftSummary({ roomHost: room?.host, roomCode: w.room, store });
+      }
+    },
+    {
+      method: 'POST', path: '/api/ai/copilot', auth: 'desk', handler: async (ctx, w) => {
+        const body = await readJson(ctx.req).catch(() => ({}));
+        const prompt = typeof body?.prompt === 'string' ? body.prompt : '';
+        if (!prompt.trim()) throw new HttpError(400, 'missing_prompt');
+        const room = rooms.get(w.room);
+        return copilotQuery({ prompt, roomHost: room?.host, roomCode: w.room });
       }
     }
   ];
