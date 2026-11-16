@@ -4,7 +4,7 @@
  * Рядом QR-код страницы, с которой пилот или служба присылают сообщение.
  */
 import React, { useState } from 'react';
-import { AlertTriangle, QrCode as QrIcon } from 'lucide-react';
+import { AlertTriangle, QrCode as QrIcon, MessageSquare } from 'lucide-react';
 import { ATA_CHAPTER_NAMES } from '../../constants/faultCatalog';
 import { CategoryCode, DefectRequest, REQUEST_SOURCE_LABEL, Stand } from '../../types';
 import { QrCode } from '../QrCode';
@@ -39,14 +39,32 @@ export const FreeTextCall: React.FC<{ text: string; onCreate: (fault: FreeFault)
   );
 };
 
-const RequestPlate: React.FC<{ request: DefectRequest; known: boolean; onAccept: () => void; onReject: (reason: string) => void }> = ({ request: r, known, onAccept, onReject }) => {
+const RequestPlate: React.FC<{
+  request: DefectRequest;
+  known: boolean;
+  onAccept: () => void;
+  onReject: (reason: string) => void;
+  onOpenChat?: (contactId: string) => void;
+}> = ({ request: r, known, onAccept, onReject, onOpenChat }) => {
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState('');
   return (
     <div role="alert" className="rounded-lg p-3 space-y-2" style={{ border: '1px solid var(--danger)', background: 'color-mix(in srgb, var(--danger) 16%, transparent)' }}>
       <div className="flex items-center gap-2 text-[12.5px] font-semibold" style={{ color: 'var(--danger)' }}>
         <AlertTriangle className="w-4 h-4 shrink-0" />
-        <span className="min-w-0 truncate">Извне · {REQUEST_SOURCE_LABEL[r.source]}{r.reporter ? ` · ${r.reporter}` : ''}</span>
+        <span className="min-w-0 truncate flex-1">Извне · {REQUEST_SOURCE_LABEL[r.source]}{r.reporter ? ` · ${r.reporter}` : ''}</span>
+        {onOpenChat && (
+          <button
+            type="button"
+            className="ui-btn ui-btn-sm ui-btn-icon shrink-0"
+            style={{ width: 26, height: 26 }}
+            onClick={() => onOpenChat(r.id)}
+            title="Открыть диалог в LineTime"
+            aria-label="Чат с заявителем"
+          >
+            <MessageSquare className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+          </button>
+        )}
       </div>
       <div className="text-[14px] font-semibold">Стоянка {r.standLabel}{r.tailNumber ? ` · ${r.tailNumber}` : ''}{r.flight ? ` · ${r.flight}` : ''}</div>
       <div className="text-[13.5px]">{r.text}</div>
@@ -76,9 +94,10 @@ interface RequestsSectionProps {
   room?: string;
   onAccept: (request: DefectRequest) => void;
   onReject: (requestId: string, reason: string) => void;
+  onOpenChat?: (contactId: string) => void;
 }
 
-export const RequestsSection: React.FC<RequestsSectionProps> = ({ requests, stands, room, onAccept, onReject }) => {
+export const RequestsSection: React.FC<RequestsSectionProps> = ({ requests, stands, room, onAccept, onReject, onOpenChat }) => {
   const [qrOpen, setQrOpen] = useState(false);
   const fresh = requests.filter(r => r.status === 'NEW');
   if (!room && fresh.length === 0) return null;
@@ -86,7 +105,7 @@ export const RequestsSection: React.FC<RequestsSectionProps> = ({ requests, stan
   return (
     <section className="space-y-2 w-full text-left">
       {fresh.map(r => (
-        <RequestPlate key={r.id} request={r} known={stands.some(s => s.id === r.standId)} onAccept={() => onAccept(r)} onReject={reason => onReject(r.id, reason)} />
+        <RequestPlate key={r.id} request={r} known={stands.some(s => s.id === r.standId)} onAccept={() => onAccept(r)} onReject={reason => onReject(r.id, reason)} onOpenChat={onOpenChat} />
       ))}
       {room && (
         <button className="ui-btn w-full" onClick={() => setQrOpen(o => !o)} aria-expanded={qrOpen}>

@@ -8,7 +8,7 @@ import type { PanelModel } from './model';
 export function renderCalls(m: PanelModel) {
   const { onTabChange, tasks, onRunScenario, activeScenarioName, showCompleted, setShowCompleted, queued, active, completed, selectedStandOpenCalls } = m;
   const requests = (
-    <RequestsSection requests={m.requests} stands={m.stands} room={m.reportRoom} onAccept={m.startRequest} onReject={m.onRejectRequest} />
+    <RequestsSection requests={m.requests} stands={m.stands} room={m.reportRoom} onAccept={m.startRequest} onReject={m.onRejectRequest} onOpenChat={m.onOpenChat} />
   );
   return (
     tasks.length === 0 && !m.requests.some(r => r.status === 'NEW') ? (

@@ -9,6 +9,7 @@ import {
   saveChatHistory
 } from '../services/lineTime';
 import { ServerLink } from '../services/serverLink';
+import { playNotificationChime } from '../services/alarmSound';
 
 export interface UseLineTimeOptions {
   room: string;
@@ -52,6 +53,9 @@ export function useLineTime(opts: UseLineTimeOptions) {
       if (!data || typeof data !== 'object') return;
       if (data.t === 'chat_msg' && data.message) {
         const msg = data.message as ChatMessage;
+        if (msg.senderId !== currentUser.id) {
+          playNotificationChime();
+        }
         setMessages(prev => {
           if (prev.some(m => m.id === msg.id)) return prev;
           const next = [...prev, msg];
@@ -78,6 +82,9 @@ export function useLineTime(opts: UseLineTimeOptions) {
   const handleIncomingServerMessage = useCallback((raw: Record<string, unknown>) => {
     if (raw.t === 'chat_msg' && raw.message && typeof raw.message === 'object') {
       const msg = raw.message as ChatMessage;
+      if (msg.senderId !== currentUser.id) {
+        playNotificationChime();
+      }
       setMessages(prev => {
         if (prev.some(m => m.id === msg.id)) return prev;
         const next = [...prev, msg];

@@ -6,7 +6,7 @@ import { can, deniedReason } from '../../core/roles';
 import { TaskPriority, OtoTask } from '../../types';
 import { calculateTaskTransitProgressPct, formatCompletedTaskDuration } from '../../utils';
 import { formatSimClock } from '../../utils/time';
-import { ChevronDown, MessageSquare, X, AlertTriangle, UserMinus } from 'lucide-react';
+import { ChevronDown, MessageSquare, Smartphone, X, AlertTriangle, UserMinus } from 'lucide-react';
 import { slaLimit, CANCEL_REASONS, PRIORITY_LABEL, PRIORITY_TAG, shortStand, shortAircraft, cleanLabel, fmtMin, VehicleIcon, UNASSIGN_REASONS } from './helpers';
 import { getRegulation } from '../../services/regulation';
 import { CLEARANCE_BY, clearanceMinutes } from '../../services/offStand';
@@ -268,6 +268,17 @@ export function renderTask(m: PanelModel, task: OtoTask) {
                         <UserMinus className="w-3.5 h-3.5" />
                       </button>
                     )}
+                    {m.onOpenChat && (
+                      <button
+                        className="ui-btn ui-btn-sm ui-btn-icon shrink-0 mr-1"
+                        style={{ width: 28 }}
+                        onClick={() => m.onOpenChat?.(member.workerId)}
+                        title="Написать сотруднику в LineTime"
+                        aria-label={`Чат: ${member.workerName}`}
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                      </button>
+                    )}
                     <button
                       className="ui-btn ui-btn-sm ui-btn-icon shrink-0"
                       style={{ width: 28 }}
@@ -275,7 +286,7 @@ export function renderTask(m: PanelModel, task: OtoTask) {
                       title="Открыть телефон этого сотрудника"
                       aria-label={`Телефон: ${member.workerName}`}
                     >
-                      <MessageSquare className="w-3.5 h-3.5" />
+                      <Smartphone className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 );

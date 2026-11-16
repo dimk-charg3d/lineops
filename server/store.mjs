@@ -101,6 +101,20 @@ export function openStore(path = ':memory:', { sealer = createSealer(null) } = {
       closed_at INTEGER,
       close_reason TEXT
     );
+    CREATE TABLE IF NOT EXISTS chat_messages (
+      id TEXT PRIMARY KEY,
+      room TEXT NOT NULL,
+      sender_id TEXT NOT NULL,
+      sender_name TEXT NOT NULL,
+      sender_role TEXT NOT NULL,
+      stand TEXT,
+      tail TEXT,
+      recipient_id TEXT NOT NULL,
+      text TEXT,
+      photo_url TEXT,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS chat_messages_room ON chat_messages (room, created_at);
   `);
   // Архив смен: итоги закрытой смены (сводка) хранятся рядом с самой сменой
   if (!db.prepare('PRAGMA table_info(rooms)').all().some(c => c.name === 'summary')) db.exec('ALTER TABLE rooms ADD COLUMN summary TEXT');
@@ -157,8 +171,20 @@ export function openStore(path = ':memory:', { sealer = createSealer(null) } = {
   const pruneSnapshots = db.prepare('DELETE FROM snapshots WHERE room IS ? AND id NOT IN (SELECT id FROM snapshots WHERE room IS ? ORDER BY id DESC LIMIT ?)');
   // Закрытая смена остаётся в архиве: от снимков хранится только последний (итоговое состояние)
   const keepLastSnapshot = db.prepare('DELETE FROM snapshots WHERE room = ? AND id NOT IN (SELECT id FROM snapshots WHERE room = ? ORDER BY id DESC LIMIT 1)');
-  const dropRoomRows = ['events', 'commands', 'decisions', 'snapshots'].map(t => db.prepare(`DELETE FROM ${t} WHERE room = ?`));
+  const dropRoomRows = ['events', 'commands', 'decisions', 'snapshots', 'chat_messages'].map(t => db.prepare(`DELETE FROM ${t} WHERE room = ?`));
   const dropRoom = db.prepare('DELETE FROM rooms WHERE code = ?');
+
+  const insertChatMsg = db.prepare(`
+    INSERT OR REPLACE INTO chat_messages (id, room, sender_id, sender_name, sender_role, stand, tail, recipient_id, text, photo_url, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const listChatMsgs = db.prepare(`
+    SELECT id, room, sender_id, sender_name, sender_role, stand, tail, recipient_id, text, photo_url, created_at
+    FROM chat_messages
+    WHERE room = ?
+    ORDER BY created_at ASC
+    LIMIT ?
+  `);
   const getMeta = db.prepare('SELECT value FROM meta WHERE key = ?');
   const putMeta = db.prepare('INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)');
   const setMeta = db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
@@ -212,6 +238,37 @@ export function openStore(path = ':memory:', { sealer = createSealer(null) } = {
       const r = latestSnapshot.get(room);
       return r ? { id: r.id, ts: r.ts, simSec: r.simSec, snapshot: sealer.openJson(r.data, 'snapshots.data') } : null;
     },
+    addChatMessage: (room, msg) => {
+      insertChatMsg.run(
+        msg.id,
+        room,
+        msg.senderId,
+        msg.senderName,
+        msg.senderRole,
+        msg.stand ?? null,
+        msg.tail ?? null,
+        msg.recipientId,
+        msg.text ?? '',
+        msg.photoUrl ?? null,
+        msg.timestamp || Date.now()
+      );
+    },
+    getChatMessages: (room, limit = 300) => {
+      const rows = listChatMsgs.all(room, limit);
+      return rows.map(r => ({
+        id: r.id,
+        room: r.room,
+        senderId: r.sender_id,
+        senderName: r.sender_name,
+        senderRole: r.sender_role,
+        stand: r.stand,
+        tail: r.tail,
+        recipientId: r.recipient_id,
+        text: r.text,
+        photoUrl: r.photo_url,
+        timestamp: r.created_at
+      }));
+    },
     /** Смены */
     /** owner — логин того, кто открыл смену (null — открытый стенд или служебная) */
     createRoom: (code, ts, owner = null) => { putRoom.run(code, ts, ts, owner); },
@@ -248,7 +305,9 @@ export function openStore(path = ':memory:', { sealer = createSealer(null) } = {
       listCommands: (q = {}) => api.listCommands({ ...q, room }),
       listDecisions: (q = {}) => api.listDecisions({ ...q, room }),
       saveSnapshot: (ts, simSec, snapshot, keep = 20) => api.saveSnapshot(ts, simSec, snapshot, keep, room),
-      latestSnapshot: () => api.latestSnapshot(room)
+      latestSnapshot: () => api.latestSnapshot(room),
+      addChatMessage: msg => api.addChatMessage(room, msg),
+      getChatMessages: (limit = 300) => api.getChatMessages(room, limit)
     }),
     /** Значение из таблицы meta; если его нет, создаётся фабрикой и сохраняется */
     meta: (key, factory) => {

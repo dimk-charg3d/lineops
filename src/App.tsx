@@ -1595,6 +1595,7 @@ export function App() {
           onSetPriority={(taskId, priority) => setTaskPriority(taskId, priority, 'DISPATCHER')}
           role={role}
           onOpenPhone={openPhone}
+          onOpenChat={(contactId: string) => { lineTime.setActiveContactId(contactId); setIsChatOpen(true); }}
           onEditWorker={setEditingWorker}
           facilities={activeFacilities}
           onAddWorker={addWorker}
