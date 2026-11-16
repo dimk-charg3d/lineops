@@ -295,6 +295,7 @@ export class ShiftHost {
     this.publishedVersion = -1;
     this.skippedPublish = false;
     this.revision = 0;
+    this.chatMessages = store.getChatMessages ? store.getChatMessages(300) : [];
 
     const saved = store.latestSnapshot();
     if (saved) {
@@ -701,6 +702,7 @@ export class ShiftHost {
     if (!this.chatMessages) this.chatMessages = [];
     this.chatMessages.push(msg);
     if (this.chatMessages.length > 500) this.chatMessages.shift();
+    try { this.store.addChatMessage?.(msg); } catch (e) { this.log.warn('chat_db_error', { err: String(e) }); }
 
     for (const c of this.clients) {
       if (c === client) continue;

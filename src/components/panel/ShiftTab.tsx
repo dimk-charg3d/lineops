@@ -13,7 +13,7 @@ import { phoneFor, employeePageUrl } from '../../utils/contact';
 import { courierStatusText, partShortName, stockLine } from '../../services/partsLogistics';
 import { AIRCRAFT_GROUP_LABEL, AircraftGroup } from '../../core/qualification';
 import { canRemove, DEFAULT_POSITION, POSITION_SUGGESTIONS, validateNewWorker } from '../../engine/roster';
-import { MessageSquare, Car, Pencil, ExternalLink, UserPlus, UserMinus, Search, X } from 'lucide-react';
+import { MessageSquare, Smartphone, Car, Pencil, ExternalLink, UserPlus, UserMinus, Search, X } from 'lucide-react';
 import { shortStand } from './helpers';
 import { emptyHire } from './model';
 import type { PanelModel } from './model';
@@ -281,8 +281,19 @@ export function renderShift(m: PanelModel) {
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
                 </a>
+                {m.onOpenChat && (
+                  <button
+                    className="ui-btn ui-btn-sm ui-btn-icon"
+                    style={{ width: 28 }}
+                    onClick={() => m.onOpenChat?.(w.id)}
+                    title="Написать в LineTime"
+                    aria-label={`Чат: ${w.name}`}
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                  </button>
+                )}
                 <button className="ui-btn ui-btn-sm ui-btn-icon" style={{ width: 28 }} onClick={() => onOpenPhone(w.id)} title="Телефон сотрудника" aria-label={`Телефон: ${w.name}`}>
-                  <MessageSquare className="w-3.5 h-3.5" />
+                  <Smartphone className="w-3.5 h-3.5" />
                 </button>
                 <button className="ui-btn ui-btn-sm ui-btn-icon" style={{ width: 28 }} onClick={() => onEditWorker(w)} title="ФИО, должность, телефон, квалификация, база" aria-label={`Изменить: ${w.name}`}>
                   <Pencil className="w-3.5 h-3.5" />

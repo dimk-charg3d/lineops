@@ -51,6 +51,8 @@ export interface RightPanelProps {
   onSetPriority: (taskId: string, priority: TaskPriority) => void;
   role: Role;
   onOpenPhone: (workerId: string) => void;
+  /** Открыть чат LineTime с выбранным сотрудником / заявителем */
+  onOpenChat?: (contactId: string) => void;
   onEditWorker: (worker: Worker) => void;
   /** Базы смены (ПТО, ангары) — куда можно поставить принятого */
   facilities?: Facility[];
