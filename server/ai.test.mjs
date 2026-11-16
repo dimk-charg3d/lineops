@@ -1,13 +1,13 @@
+import http from 'node:http';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { parseCall, melAdvice, explainDispatch, shiftSummary, copilotQuery } from './ai.mjs';
 import { createApp } from './app.mjs';
 import { openStore } from './store.mjs';
-import { signToken } from './auth.mjs';
 import { ShiftEngine } from '../src/engine/ShiftEngine';
 
 describe('LineOps Copilot AI', () => {
-  it('парсинг вызова извлекает борт, стоянку, рейс и дефект', () => {
-    const res = parseCall('Срочный вызов борт RA-73012 на стоянке 104, рейс SU-1420, течь гидросистемы контура G');
+  it('парсинг вызова извлекает борт, стоянку, рейс и дефект', async () => {
+    const res = await parseCall('Срочный вызов борт RA-73012 на стоянке 104, рейс SU-1420, течь гидросистемы контура G');
     expect(res.parsed.aircraft).toBe('RA-73012');
     expect(res.parsed.stand).toBe('104');
     expect(res.parsed.flight).toBe('SU-1420');
@@ -16,46 +16,109 @@ describe('LineOps Copilot AI', () => {
     expect(res.parsed.recommendedSpecialization).toBe('B1');
   });
 
-  it('парсинг шасси и колеса определяет категорию URGENT и ATA 32', () => {
-    const res = parseCall('Стоянка 214 перегрев тормозов левой стойки шасси');
+  it('парсинг шасси и колеса определяет категорию URGENT и ATA 32', async () => {
+    const res = await parseCall('Стоянка 214 перегрев тормозов левой стойки шасси');
     expect(res.parsed.stand).toBe('214');
     expect(res.parsed.ataChapter).toBe('32');
     expect(res.parsed.priority).toBe('URGENT');
   });
 
-  it('рекомендация MEL возвращает категорию отсрочки и эксплуатационные ограничения', () => {
-    const hyd = melAdvice({ ataChapter: '29' });
+  it('рекомендация MEL возвращает категорию отсрочки и эксплуатационные ограничения', async () => {
+    const hyd = await melAdvice({ ataChapter: '29' });
     expect(hyd.canDefer).toBe(true);
     expect(hyd.melCategory).toBe('B');
     expect(hyd.placardRequired).toBe(true);
     expect(hyd.opsLimits).toContain('CAT III');
 
-    const noGo = melAdvice({ ataChapter: '27' });
+    const noGo = await melAdvice({ ataChapter: '27' });
     expect(noGo.canDefer).toBe(false);
     expect(noGo.melCategory).toBeNull();
   });
 
-  it('Explainable AI рассчитывает запас SLA и обоснование назначения', () => {
-    const exp = explainDispatch({ taskId: 'call-104', stand: '104', priority: 'AOG', etaMin: 6.2 });
+  it('Explainable AI рассчитывает запас SLA и обоснование назначения', async () => {
+    const exp = await explainDispatch({ taskId: 'call-104', stand: '104', priority: 'AOG', etaMin: 6.2 });
     expect(exp.metrics.etaMin).toBe(6.2);
     expect(exp.metrics.slaMarginMin).toBe(8.8);
     expect(exp.metrics.riskLevel).toBe('LOW');
     expect(exp.explanation).toContain('венгерским алгоритмом');
   });
 
-  it('сводка смены формирует метрики готовности и рекомендации', () => {
-    const sum = shiftSummary({ roomCode: 'K7Q2' });
+  it('сводка смены формирует метрики готовности и рекомендации', async () => {
+    const sum = await shiftSummary({ roomCode: 'K7Q2' });
     expect(sum.room).toBe('K7Q2');
     expect(sum.kpi.slaCompliancePercent).toBe(100);
     expect(sum.recommendations.length).toBeGreaterThan(0);
   });
 
-  it('Copilot отвечает на вопросы диспетчера по обстановке', () => {
-    const aog = copilotQuery({ prompt: 'какие борта в AOG?' });
+  it('Copilot отвечает на вопросы диспетчера по обстановке', async () => {
+    const aog = await copilotQuery({ prompt: 'какие борта в AOG?' });
     expect(aog.intent).toBe('AOG_STATUS');
 
-    const workers = copilotQuery({ prompt: 'хватит ли инженеров B1?' });
+    const workers = await copilotQuery({ prompt: 'хватит ли инженеров B1?' });
     expect(workers.intent).toBe('WORKER_AVAILABILITY');
+  });
+
+  describe('Реальная интеграция с LLM (OpenAI / Ollama протокол)', () => {
+    let mockLlmServer;
+    let mockPort;
+    const oldApiUrl = process.env.AI_API_URL;
+
+    beforeAll(async () => {
+      mockLlmServer = http.createServer((req, res) => {
+        let body = '';
+        req.on('data', c => { body += c; });
+        req.on('end', () => {
+          const parsed = JSON.parse(body || '{}');
+          const isJsonMode = parsed.response_format?.type === 'json_object';
+          const replyContent = isJsonMode
+            ? JSON.stringify({
+                aircraft: 'RA-96001',
+                stand: '120',
+                flight: 'SU-200',
+                defectName: 'Отказ датчика высоты',
+                ataChapter: '34',
+                priority: 'URGENT',
+                recommendedSpecialization: 'B2'
+              })
+            : 'Ответ LLM: на перроне 3 свободных инженера B1, дефекты закрываются штатно.';
+
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({
+            choices: [{ message: { role: 'assistant', content: replyContent } }]
+          }));
+        });
+      });
+
+      await new Promise(resolve => {
+        mockLlmServer.listen(0, '127.0.0.1', () => {
+          mockPort = mockLlmServer.address().port;
+          resolve();
+        });
+      });
+
+      process.env.AI_API_URL = `http://127.0.0.1:${mockPort}/v1`;
+    });
+
+    afterAll(async () => {
+      if (oldApiUrl !== undefined) process.env.AI_API_URL = oldApiUrl;
+      else delete process.env.AI_API_URL;
+      await new Promise(r => mockLlmServer.close(r));
+    });
+
+    it('парсинг вызова обращается к LLM и извлекает результат модели', async () => {
+      const res = await parseCall('Срочно борт RA-96001 на 120 стоянка');
+      expect(res.provider).toBe('llm');
+      expect(res.parsed.aircraft).toBe('RA-96001');
+      expect(res.parsed.stand).toBe('120');
+      expect(res.parsed.ataChapter).toBe('34');
+      expect(res.parsed.recommendedSpecialization).toBe('B2');
+    });
+
+    it('Copilot обращается к LLM и возвращает сгенерированный ответ', async () => {
+      const res = await copilotQuery({ prompt: 'какая обстановка на перроне?' });
+      expect(res.provider).toBe('llm');
+      expect(res.reply).toContain('Ответ LLM');
+    });
   });
 
   describe('HTTP эндпоинты', () => {
@@ -63,6 +126,7 @@ describe('LineOps Copilot AI', () => {
     const secret = 'ai-test-secret';
 
     beforeAll(async () => {
+      delete process.env.AI_API_URL;
       app = createApp({
         store: openStore(),
         engineerPin: '4321',

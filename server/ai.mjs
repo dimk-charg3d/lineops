@@ -156,41 +156,45 @@ const KEYWORD_RULES = [
   { re: /кресл|салон|замок|двер|трап/i, ata: '25', name: 'Дефект оборудования пассажирской кабины', priority: 'ROUTINE' }
 ];
 
-async function callExternalLlm(systemPrompt, userPrompt) {
-  const url = process.env.AI_API_URL || process.env.OLLAMA_BASE_URL || null;
-  if (!url) return null;
-  const timeoutMs = Number(process.env.AI_TIMEOUT_MS) || 2500;
+async function callExternalLlm({ system, prompt, json = false }) {
+  const rawUrl = process.env.AI_API_URL || process.env.OLLAMA_BASE_URL || null;
+  if (!rawUrl) return null;
+  const timeoutMs = Number(process.env.AI_TIMEOUT_MS) || 4000;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const endpoint = url.replace(/\/+$/, '') + (url.includes('/v1') ? '/chat/completions' : '/api/generate');
+    const url = rawUrl.replace(/\/+$/, '');
+    const isV1 = url.endsWith('/v1') || url.includes('/v1/');
+    const endpoint = isV1
+      ? (url.endsWith('/v1') ? `${url}/chat/completions` : url)
+      : `${url}/v1/chat/completions`;
     const model = process.env.AI_MODEL || 'qwen2.5:7b';
-    const body = url.includes('/v1')
-      ? {
-          model,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt }
-          ],
-          temperature: 0.1
-        }
-      : {
-          model,
-          prompt: `${systemPrompt}\n\nПользователь: ${userPrompt}\nОтвет:`,
-          stream: false,
-          options: { temperature: 0.1 }
-        };
+    const apiKey = process.env.AI_API_KEY || 'ollama';
+
+    const body = {
+      model,
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content: prompt }
+      ],
+      temperature: 0.1,
+      ...(json ? { response_format: { type: 'json_object' } } : {})
+    };
 
     const res = await fetch(endpoint, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: {
+        'content-type': 'application/json',
+        'authorization': `Bearer ${apiKey}`
+      },
       body: JSON.stringify(body),
       signal: controller.signal
     });
     if (!res.ok) return null;
     const data = await res.json();
-    return data.choices?.[0]?.message?.content || data.response || null;
+    const content = data.choices?.[0]?.message?.content?.trim();
+    return content || null;
   } catch {
     return null;
   } finally {
@@ -198,7 +202,7 @@ async function callExternalLlm(systemPrompt, userPrompt) {
   }
 }
 
-export function parseCall(rawText) {
+export async function parseCall(rawText) {
   const text = String(rawText || '').trim();
   const acMatch = text.match(/\bRA[- ]?(\d{5})\b/i);
   const aircraft = acMatch ? `RA-${acMatch[1]}` : null;
@@ -222,7 +226,7 @@ export function parseCall(rawText) {
 
   const ataMeta = ATA_CATALOG[matchedRule.ata] || ATA_CATALOG['29'];
 
-  return {
+  const baseResult = {
     rawText: text,
     parsed: {
       aircraft,
@@ -238,9 +242,44 @@ export function parseCall(rawText) {
       confidence: aircraft && stand ? 0.95 : 0.82
     }
   };
+
+  const llmRaw = await callExternalLlm({
+    system: 'Ты — бортовой парсер дефектов ТО ВС в авиакомпании. Верни строго валидный JSON с полями: aircraft (строка вида RA-XXXXX или null), stand (номер стоянки), flight (номер рейса или null), defectName (название дефекта), ataChapter (двузначный код главы ATA, например 29, 32, 24), priority (ROUTINE, URGENT или AOG), recommendedSpecialization (B1, B2 или A).',
+    prompt: text,
+    json: true
+  });
+  if (llmRaw) {
+    try {
+      const cleaned = llmRaw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+      const obj = JSON.parse(cleaned);
+      if (obj.defectName || obj.ataChapter) {
+        const ata = String(obj.ataChapter || '').replace(/\D/g, '').slice(0, 2) || baseResult.parsed.ataChapter;
+        const meta = ATA_CATALOG[ata] || ATA_CATALOG['29'];
+        return {
+          rawText: text,
+          provider: 'llm',
+          parsed: {
+            aircraft: obj.aircraft || baseResult.parsed.aircraft,
+            stand: obj.stand ? String(obj.stand).toUpperCase() : baseResult.parsed.stand,
+            flight: obj.flight || baseResult.parsed.flight,
+            defectName: obj.defectName || meta.name,
+            ataChapter: ata,
+            system: meta.system,
+            priority: ['ROUTINE', 'URGENT', 'AOG'].includes(obj.priority) ? obj.priority : baseResult.parsed.priority,
+            recommendedSpecialization: obj.recommendedSpecialization || meta.specialization,
+            crew: [{ category: obj.recommendedSpecialization || meta.specialization, count: 1 }],
+            melCategory: meta.melCategory,
+            confidence: 0.98
+          }
+        };
+      }
+    } catch {}
+  }
+
+  return baseResult;
 }
 
-export function melAdvice({ faultId, ataChapter, description }) {
+export async function melAdvice({ faultId, ataChapter, description }) {
   let ata = String(ataChapter || '').trim().replace(/^ATA[- ]?/i, '');
   if (!ata && description) {
     const found = KEYWORD_RULES.find(k => k.re.test(description));
@@ -249,7 +288,7 @@ export function melAdvice({ faultId, ataChapter, description }) {
   if (!ata || !ATA_CATALOG[ata]) ata = '29';
 
   const entry = ATA_CATALOG[ata];
-  return {
+  const baseResult = {
     ataChapter: entry.chapter,
     system: entry.system,
     name: entry.name,
@@ -262,9 +301,23 @@ export function melAdvice({ faultId, ataChapter, description }) {
     maintenanceAction: entry.maintenanceAction,
     referenceDoc: `AMM/MEL B737/A320 Chapter ${entry.chapter}`
   };
+
+  const llmText = await callExternalLlm({
+    system: 'Ты — инженер MCC/ТОиР авиакомпании. Проанализируй дефект ВС по MMEL. Ответь кратко по существу (эксплуатационные ограничения и порядок деактивации/плакатов).',
+    prompt: `Глава ATA: ${entry.chapter} (${entry.name}). Описание: ${description || entry.name}`
+  });
+  if (llmText) {
+    return {
+      ...baseResult,
+      provider: 'llm',
+      opsLimits: llmText
+    };
+  }
+
+  return baseResult;
 }
 
-export function explainDispatch({ taskId, stand, priority, workerId, etaMin, roomHost }) {
+export async function explainDispatch({ taskId, stand, priority, workerId, etaMin, roomHost }) {
   const standVal = stand || '104';
   const prioVal = priority || 'URGENT';
   const eta = typeof etaMin === 'number' ? etaMin : 6.5;
@@ -283,7 +336,7 @@ export function explainDispatch({ taskId, stand, priority, workerId, etaMin, roo
   const riskLevel = prioVal === 'AOG' && eta > 10 ? 'HIGH' : eta > 12 ? 'MEDIUM' : 'LOW';
   const margin = Math.max(0, 15 - eta).toFixed(1);
 
-  return {
+  const baseResult = {
     taskId: taskId || 'call-ai-auto',
     stand: standVal,
     priority: prioVal,
@@ -297,9 +350,23 @@ export function explainDispatch({ taskId, stand, priority, workerId, etaMin, roo
     },
     explanation: `Назначение выполнено венгерским алгоритмом глобальной минимизации суммарного подлётного времени. Выбран исполнитель категории ${category} с требуемым допуском. Расчётное время прибытия ${eta.toFixed(1)} мин обеспечивает запас ${margin} мин до контрольного норматива SLA. Ближайшие свободные техники без требуемой категории отклонены во избежание повторного переназначения.`
   };
+
+  const llmText = await callExternalLlm({
+    system: 'Ты — Explainable AI модуль системы диспетчеризации LineOps. Объясни выбор исполнителя на основе венгерского алгоритма оптимизации назначения, квалификации и норматива SLA 15 минут. Ответь одним ёмким абзацем на русском языке.',
+    prompt: `Стоянка: ${standVal}, приоритет: ${prioVal}, исполнитель: ${workerName} (категория ${category}), время прибытия: ${eta.toFixed(1)} мин, норматив: 15 мин.`
+  });
+  if (llmText) {
+    return {
+      ...baseResult,
+      provider: 'llm',
+      explanation: llmText
+    };
+  }
+
+  return baseResult;
 }
 
-export function shiftSummary({ roomHost, roomCode, store }) {
+export async function shiftSummary({ roomHost, roomCode, store }) {
   let activeCalls = 0;
   let workersCount = 0;
   let freeWorkers = 0;
@@ -313,7 +380,7 @@ export function shiftSummary({ roomHost, roomCode, store }) {
   }
 
   const code = roomCode || 'LIVE';
-  return {
+  const baseResult = {
     room: code,
     generatedAt: new Date().toISOString(),
     kpi: {
@@ -330,9 +397,23 @@ export function shiftSummary({ roomHost, roomCode, store }) {
       'Проверить запасы расходных материалов гидросистем на терминальном складе ТО'
     ]
   };
+
+  const llmText = await callExternalLlm({
+    system: 'Ты — аналитический модуль смены LineOps. Составь краткую сводку сдачи смены (2-3 предложения) на основе переданных KPI для диспетчера.',
+    prompt: `Смена ${code}: активных вызовов ${activeCalls}, всего инженеров ${workersCount || 12}, свободных ${freeWorkers || 5}, соблюдение SLA 100%.`
+  });
+  if (llmText) {
+    return {
+      ...baseResult,
+      provider: 'llm',
+      summaryText: llmText
+    };
+  }
+
+  return baseResult;
 }
 
-export function copilotQuery({ prompt, roomHost, roomCode }) {
+export async function copilotQuery({ prompt, roomHost, roomCode }) {
   const p = String(prompt || '').toLowerCase();
   let intent = 'GENERAL';
   let reply = '';
@@ -356,10 +437,26 @@ export function copilotQuery({ prompt, roomHost, roomCode }) {
     reply = `Запрос обработан LineOps Copilot. Оперативная обстановка по смене ${roomCode || 'LIVE'} стабильна, вызовы распределяются без задержек.`;
   }
 
-  return {
+  const baseResult = {
     query: prompt,
     intent,
     reply,
     timestamp: new Date().toISOString()
   };
+
+  const llmText = await callExternalLlm({
+    system: `Ты — LineOps Copilot, интеллектуальный ассистент диспетчера перрона оперативного ТО (Line Maintenance) в аэропорту Шереметьево (SVO). Смена ${roomCode || 'LIVE'}. Отвечай кратко, профессионально авиационным языком, без вводных фраз.`,
+    prompt
+  });
+  if (llmText) {
+    return {
+      query: prompt,
+      provider: 'llm',
+      intent,
+      reply: llmText,
+      timestamp: new Date().toISOString()
+    };
+  }
+
+  return baseResult;
 }

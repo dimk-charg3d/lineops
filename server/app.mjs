@@ -1278,26 +1278,26 @@ export function createApp({
         const body = await readJson(ctx.req).catch(() => ({}));
         const text = typeof body?.text === 'string' ? body.text : '';
         if (!text.trim()) throw new HttpError(400, 'missing_text');
-        return parseCall(text);
+        return await parseCall(text);
       }
     },
     {
       method: 'POST', path: '/api/ai/mel-advice', handler: async ctx => {
         const body = await readJson(ctx.req).catch(() => ({}));
-        return melAdvice(body || {});
+        return await melAdvice(body || {});
       }
     },
     {
       method: 'POST', path: '/api/ai/explain-dispatch', auth: 'desk', handler: async (ctx, w) => {
         const body = await readJson(ctx.req).catch(() => ({}));
         const room = rooms.get(w.room);
-        return explainDispatch({ ...body, roomHost: room?.host });
+        return await explainDispatch({ ...body, roomHost: room?.host });
       }
     },
     {
       method: 'POST', path: '/api/ai/shift-summary', auth: 'desk', handler: async (ctx, w) => {
         const room = rooms.get(w.room);
-        return shiftSummary({ roomHost: room?.host, roomCode: w.room, store });
+        return await shiftSummary({ roomHost: room?.host, roomCode: w.room, store });
       }
     },
     {
@@ -1306,7 +1306,7 @@ export function createApp({
         const prompt = typeof body?.prompt === 'string' ? body.prompt : '';
         if (!prompt.trim()) throw new HttpError(400, 'missing_prompt');
         const room = rooms.get(w.room);
-        return copilotQuery({ prompt, roomHost: room?.host, roomCode: w.room });
+        return await copilotQuery({ prompt, roomHost: room?.host, roomCode: w.room });
       }
     }
   ];
