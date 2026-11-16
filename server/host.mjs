@@ -666,6 +666,49 @@ export class ShiftHost {
       const done = typeof msg.cid === 'string' ? this.handledCids.get(msg.cid) : undefined;
       if (done) client.send({ t: 'ack', id: msg.id, cid: msg.cid, ...done });
       else this.#command(client, msg.id, msg.cmd, typeof msg.cid === 'string' ? msg.cid.slice(0, 40) : undefined);
+      return;
+    }
+    // Мессенджер смены LineTime: текст и фото дефектов с перрона
+    if (msg.t === 'chat_msg' && msg.message && typeof msg.message === 'object') {
+      this.#onChatMessage(client, msg.message);
+      return;
+    }
+    if (msg.t === 'chat_history') {
+      client.send({ t: 'chat_history', messages: this.chatMessages || [] });
+      return;
+    }
+  }
+
+  #onChatMessage(client, m) {
+    if (!m || typeof m !== 'object') return;
+    const text = typeof m.text === 'string' ? m.text.slice(0, 3000) : '';
+    const photoUrl = typeof m.photoUrl === 'string' ? m.photoUrl.slice(0, 2_000_000) : null;
+    if (!text && !photoUrl) return;
+    const to = typeof m.recipientId === 'string' ? m.recipientId.slice(0, 80) : 'all';
+    const msg = {
+      id: typeof m.id === 'string' ? m.id : `msg_${this.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      room: this.roomCode || 'K7Q2',
+      senderId: client.workerId || client.login || 'desk',
+      senderName: typeof m.senderName === 'string' ? m.senderName.slice(0, 80) : (client.workerId || client.login),
+      senderRole: client.role,
+      stand: typeof m.stand === 'string' ? m.stand.slice(0, 20) : null,
+      tail: typeof m.tail === 'string' ? m.tail.slice(0, 20) : null,
+      recipientId: to,
+      text,
+      photoUrl,
+      timestamp: this.now()
+    };
+    if (!this.chatMessages) this.chatMessages = [];
+    this.chatMessages.push(msg);
+    if (this.chatMessages.length > 500) this.chatMessages.shift();
+
+    for (const c of this.clients) {
+      if (c === client) continue;
+      const isTarget = to === 'all'
+        || (to === 'desk' && isDesk(c.role))
+        || (c.workerId && c.workerId === to)
+        || isDesk(c.role);
+      if (isTarget) c.send({ t: 'chat_msg', message: msg });
     }
   }
 

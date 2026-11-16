@@ -34,6 +34,8 @@ export interface RemoteShiftLink {
   lostAt: number | null;
   /** Вход в смену есть, а её состояния ещё нет: подключаемся */
   waiting: boolean;
+  /** Активное соединение с сервером для передачи служебных сообщений (чат и др.) */
+  link?: ServerLink | null;
 }
 
 /** Сервер шлёт каждый маршрут один раз, у бригады вызова: сотруднику и уведомлению он возвращается здесь */
@@ -48,7 +50,7 @@ function restoreRoutes(state: EngineState & { routesCompact?: boolean }): Engine
   };
 }
 
-export function useRemoteShift(session: Session | null): RemoteShiftLink {
+export function useRemoteShift(session: Session | null, onWsMessage?: (m: Record<string, unknown>) => void): RemoteShiftLink {
   const [state, setState] = useState<EngineState | null>(null);
   const [revision, setRevision] = useState(0);
   const [status, setStatus] = useState<LinkStatus | null>(null);
@@ -127,6 +129,8 @@ export function useRemoteShift(session: Session | null): RemoteShiftLink {
           // Текст присылает сервер; свой словарь — на случай прежней версии сервера
           const text = typeof m.message === 'string' && m.message ? m.message : REJECT_TEXT[m.error] || `Сервер отклонил действие: ${m.error}`;
           setToast({ message: text, durationMs: 5000, id: ++toastSeq.current });
+        } else if (m.t === 'chat_msg' || m.t === 'chat_history') {
+          onWsMessage?.(m);
         }
       }
     });
@@ -147,5 +151,5 @@ export function useRemoteShift(session: Session | null): RemoteShiftLink {
     };
   }, [state, status, revision, toast]);
 
-  return { remote, status, engineers, desks, closedReason, lostAt: state ? lostAt : null, waiting: isDesk && !state };
+  return { remote, status, engineers, desks, closedReason, lostAt: state ? lostAt : null, waiting: isDesk && !state, link: linkRef.current };
 }

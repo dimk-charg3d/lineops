@@ -61,6 +61,9 @@ import {
   CoveragePanel,
   VoiceDispatchWidget
 } from './components';
+import { LineTimeWindow } from './components/LineTimeWindow';
+import { useLineTime } from './hooks/useLineTime';
+import { ChatRole } from './types/chat';
 
 const LocationBuilderWorkspace = React.lazy(() => import('./components/LocationBuilderWorkspace'));
 const ShiftArchiveModal = React.lazy(() => import('./components/ShiftArchiveModal'));
@@ -222,7 +225,14 @@ export function App() {
   // Сервер LineOps: после входа смена идёт там, а эта вкладка её показывает
   const serverAuth = useServerAuth();
   const [isLoginOpen, setIsLoginOpen] = useState(false);
-  const remoteShift = useRemoteShift(serverAuth.session);
+  const [isChatOpen, setIsChatOpen] = useState(false);
+
+  const incomingChatRef = useRef<(m: Record<string, unknown>) => void>(() => {});
+  const onWsMessage = useCallback((m: Record<string, unknown>) => {
+    incomingChatRef.current(m);
+  }, []);
+
+  const remoteShift = useRemoteShift(serverAuth.session, onWsMessage);
   const remote = remoteShift.remote;
 
   const [controlReport, setControlReport] = useState<ControlTestReport | null>(null);
@@ -342,6 +352,23 @@ export function App() {
     setShiftOperator
   } = useSimulationEngine(customElements, customConnections, airfieldMode, remote, handleRemoteAirport);
   notifyRef.current = showNotification;
+
+  const chatUser = useMemo(() => ({
+    id: activeOperator?.tabNo ? `op_${activeOperator.tabNo}` : 'desk',
+    name: activeOperator?.shortName || (role === 'SHIFT_LEAD' ? 'Начальник смены' : 'Диспетчер ОТО'),
+    role: (role === 'SHIFT_LEAD' ? 'SHIFT_LEAD' : 'DISPATCHER') as ChatRole
+  }), [activeOperator, role]);
+
+  const lineTime = useLineTime({
+    room: serverAuth.session?.room || 'local',
+    currentUser: chatUser,
+    shiftWorkers: workers,
+    shiftTasks: tasks,
+    onlineEngineers: remoteShift.engineers,
+    onlineDesks: remoteShift.desks,
+    serverLink: remoteShift.link
+  });
+  incomingChatRef.current = lineTime.handleIncomingServerMessage;
 
   // Идентификация оператора на данном устройстве: при старте новой смены окно выбора ФИО открывается само
   const currentShiftKey = serverAuth.session?.room ? `room-${serverAuth.session.room}` : 'local-default';
@@ -1327,6 +1354,9 @@ export function App() {
         isPhoneOpen={isPhoneOpen}
         onTogglePhone={() => (isPhoneOpen ? setIsPhoneOpen(false) : openPhone())}
         pendingNotifications={pendingNotifications}
+        isChatOpen={isChatOpen}
+        onToggleChat={() => setIsChatOpen(prev => !prev)}
+        unreadChatCount={lineTime.unreadCount}
       />
 
       <main className="flex-1 w-full relative overflow-hidden">
@@ -1573,6 +1603,19 @@ export function App() {
           activeScenarioName={activeScenarioName}
           previewDispatch={previewDispatch}
         />
+
+        {isChatOpen && (
+          <LineTimeWindow
+            onClose={() => setIsChatOpen(false)}
+            contacts={lineTime.contacts}
+            activeContactId={lineTime.activeContactId}
+            onSelectContact={lineTime.setActiveContactId}
+            activeContact={lineTime.activeContact}
+            messages={lineTime.activeMessages}
+            onSendMessage={lineTime.sendMessage}
+            currentUserId={chatUser.id}
+          />
+        )}
 
         {isPhoneOpen && (
           <EngineerPhone
