@@ -23,16 +23,19 @@ import { LinkStatus, ServerLink, Session, WorkerOption, fetchWorkers, login, loa
 import { EngineerFeed, selectEngineerView } from '../components/EngineerFeed';
 import { CATEGORY_WORD, EngineerProfile } from '../components/EngineerProfile';
 import { AogAlarm, AogRaisedBanner, aogNoticeKey, isAogAlarm, isAogRaisedNotice, useAogAlarmSound, useAogNoticeAcks } from '../components/AogAlarm';
-import { CategoryCode, CrewNotification, MccFinding, TaskPriority } from '../types';
+import { CategoryCode, CrewNotification, MccFinding, TaskPriority, Worker, OtoTask } from '../types';
 import { useEngineerScene } from '../hooks/useEngineerScene';
 import { formatSimClock } from '../utils/time';
 import { GpsMapper, GpsProblem, watchGps } from '../services/gpsTracker';
 import { CommandQueue, QueuedCommand, withPendingAnswers } from '../services/commandQueue';
 import { LogoMark } from '../components/Logo';
 import { NetSettings } from '../components/NetSettings';
-import { Megaphone, QrCode as QrIcon, Settings } from 'lucide-react';
+import { Megaphone, QrCode as QrIcon, Settings, MessageSquare } from 'lucide-react';
 import { QrLogin } from './QrLogin';
 import { ReportForm } from './ReportForm';
+import { EngineerChat } from './EngineerChat';
+import { useLineTime } from '../hooks/useLineTime';
+import { ChatRole } from '../types/chat';
 import { cancelNotificationText, isNativeApp, nativeCall, nativeEmergency, nativeNotice, nativeShift } from '../services/nativeShell';
 import { EmergencyAlarm } from '../components/EmergencyAlarm';
 
@@ -64,7 +67,16 @@ function readInitialWorkerId(): string | null {
 }
 
 /** profile — карточка сотрудника: открывается нажатием на логотип, на экране вызова её нет */
-const Shell: React.FC<{ title: string; statusText: string; statusOk: boolean; clock?: number; profile?: React.ReactNode; children: React.ReactNode }> = ({ title, statusText, statusOk, clock, profile, children }) => {
+const Shell: React.FC<{
+  title: string;
+  statusText: string;
+  statusOk: boolean;
+  clock?: number;
+  profile?: React.ReactNode;
+  children: React.ReactNode;
+  onOpenChat?: () => void;
+  unreadCount?: number;
+}> = ({ title, statusText, statusOk, clock, profile, children, onOpenChat, unreadCount = 0 }) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   return (
@@ -85,6 +97,22 @@ const Shell: React.FC<{ title: string; statusText: string; statusOk: boolean; cl
             <div className="text-[11.5px]" style={{ color: statusOk ? 'var(--ok)' : 'var(--warn)' }}>{statusText}</div>
           </div>
           {clock !== undefined && <span className="num text-[12px]" style={{ color: 'var(--text-3)' }}>{formatSimClock(clock)}</span>}
+          {onOpenChat && (
+            <button
+              type="button"
+              className="ui-btn ui-btn-icon shrink-0 relative"
+              onClick={onOpenChat}
+              aria-label="Чат с диспетчером"
+              title="LineTime: связь с диспетчером"
+            >
+              <MessageSquare className="w-4 h-4" />
+              {unreadCount > 0 && (
+                <span className="num absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-full text-[10px] font-bold text-white flex items-center justify-center" style={{ background: 'var(--danger)' }}>
+                  {unreadCount}
+                </span>
+              )}
+            </button>
+          )}
           <button type="button" className="ui-btn ui-btn-icon shrink-0" onClick={() => setSettingsOpen(true)} aria-label="Серверы и связь" title="Серверы и связь"><Settings className="w-4 h-4" /></button>
         </div>
       </div>
@@ -100,6 +128,8 @@ const Shell: React.FC<{ title: string; statusText: string; statusOk: boolean; cl
 
 const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   const [session, setSession] = useState<Session | null>(initial);
+  const [isChatOpen, setIsChatOpen] = useState(false);
+  const chatMsgHandler = useRef<(m: Record<string, unknown>) => void>(() => {});
   // Последний снимок хранится на телефоне: перезапуск без связи не оставляет инженера без вызова и маршрута
   const [snapshot, setSnapshot] = useState<BridgeSnapshot | null>(() => {
     if (!initial) return null;
@@ -186,6 +216,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
         if (m.t === 'ack' && typeof m.cid === 'string') { queue.ack(m.cid); flushQueue(); }
         if (m.t === 'snapshot') { setSnapshot(m as unknown as BridgeSnapshot); setHostOnline(true); }
         else if (m.t === 'host') setHostOnline(m.online !== false);
+        else if (m.t === 'chat_msg' || m.t === 'chat_history') { chatMsgHandler.current(m); }
         else if (m.t === 'error') {
           const text: Record<string, string> = {
             no_dispatcher: 'Диспетчерская не на связи, ответ не отправлен',
@@ -297,6 +328,22 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   const waiting = view?.current?.status === 'SENT' ? (view.current as CrewNotification) : null;
   useEffect(() => { nativeCall(waiting); }, [waiting?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const chatUser = useMemo(() => ({
+    id: session?.workerId || 'engineer',
+    name: me?.name || session?.workerId || 'Инженер ОТО',
+    role: 'ENGINEER' as ChatRole
+  }), [me?.name, session?.workerId]);
+
+  const lineTime = useLineTime({
+    room: session?.room || room || 'local',
+    currentUser: chatUser,
+    shiftWorkers: (snapshot?.workers as unknown as Worker[]) || [],
+    shiftTasks: (snapshot?.tasks as unknown as OtoTask[]) || [],
+    onlineEngineers: snapshot?.workers?.map(w => w.id) || [],
+    serverLink: linkRef.current
+  });
+  chatMsgHandler.current = lineTime.handleIncomingServerMessage;
+
   // Диспетчер отменил вызов: уведомление на телефоне с причиной, а не тихо исчезнувшая карточка.
   // Что было отменено до входа или до этого снимка, не повторяется
   const seenCancelled = useRef<Set<string> | null>(null);
@@ -375,6 +422,8 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
       statusOk={online}
       clock={snapshot?.simClockSec}
       profile={view?.worker ? <EngineerProfile worker={view.worker} /> : undefined}
+      onOpenChat={() => setIsChatOpen(true)}
+      unreadCount={lineTime.unreadCount}
     >
       {raised && view?.current && (
         <AogRaisedBanner notification={view.current as CrewNotification} onAck={() => ack(aogNoticeKey(view.current as CrewNotification))} />
@@ -429,6 +478,18 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
         <button className="text-[12px] underline mr-3" style={{ color: 'var(--text-3)' }} onClick={() => setGpsOn(on => !on)}>{gpsOn ? 'Выключить GPS' : 'Включить GPS'}</button>
         <button className="text-[12px] underline" style={{ color: 'var(--text-3)' }} onClick={logout}>Выйти из смены</button>
       </div>
+      {isChatOpen && (
+        <EngineerChat
+          onClose={() => setIsChatOpen(false)}
+          contacts={lineTime.contacts}
+          activeContactId={lineTime.activeContactId}
+          onSelectContact={lineTime.setActiveContactId}
+          activeContact={lineTime.activeContact}
+          messages={lineTime.activeMessages}
+          onSendMessage={lineTime.sendMessage}
+          currentWorkerId={chatUser.id}
+        />
+      )}
     </Shell>
   );
 };
@@ -440,9 +501,24 @@ const TabEngineer: React.FC = () => {
   syncClock(snapshot);
   const [workerId, setWorkerId] = useState<string | null>(readInitialWorkerId);
   const [now, setNow] = useState(() => Date.now());
+  const [isChatOpen, setIsChatOpen] = useState(false);
   const channelRef = useRef<BroadcastChannel | null>(null);
   const workerIdRef = useRef<string | null>(workerId);
   workerIdRef.current = workerId;
+
+  const chatUser = useMemo(() => ({
+    id: workerId || 'engineer',
+    name: snapshot?.workers.find(w => w.id === workerId)?.name || workerId || 'Инженер ОТО',
+    role: 'ENGINEER' as ChatRole
+  }), [snapshot?.workers, workerId]);
+
+  const lineTime = useLineTime({
+    room: 'local',
+    currentUser: chatUser,
+    shiftWorkers: (snapshot?.workers as unknown as Worker[]) || [],
+    shiftTasks: (snapshot?.tasks as unknown as OtoTask[]) || [],
+    onlineEngineers: workerId ? [workerId] : []
+  });
 
   useEffect(() => {
     const ch = openBridgeChannel();
@@ -504,6 +580,8 @@ const TabEngineer: React.FC = () => {
       statusOk={online}
       clock={snapshot?.simClockSec}
       profile={view?.worker ? <EngineerProfile worker={view.worker} /> : undefined}
+      onOpenChat={() => setIsChatOpen(true)}
+      unreadCount={lineTime.unreadCount}
     >
       {snapshot && (
         <div className="px-4 pt-2 pb-3 border-b" style={{ borderColor: 'var(--border)', background: 'var(--surface)' }}>
@@ -564,6 +642,18 @@ const TabEngineer: React.FC = () => {
         <div className="px-4 py-2 text-[12px]" style={{ background: 'var(--warn-soft, var(--surface))', color: 'var(--warn)' }}>
           Связь потеряна. Последнее состояние — на {formatSimClock(snapshot.simClockSec)}.
         </div>
+      )}
+      {isChatOpen && (
+        <EngineerChat
+          onClose={() => setIsChatOpen(false)}
+          contacts={lineTime.contacts}
+          activeContactId={lineTime.activeContactId}
+          onSelectContact={lineTime.setActiveContactId}
+          activeContact={lineTime.activeContact}
+          messages={lineTime.activeMessages}
+          onSendMessage={lineTime.sendMessage}
+          currentWorkerId={chatUser.id}
+        />
       )}
     </Shell>
   );

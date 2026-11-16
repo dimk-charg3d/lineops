@@ -1443,7 +1443,7 @@ export function createApp({
     ws.on('message', raw => {
       conn.alive = true;
       const size = raw.length ?? raw.byteLength ?? 0;
-      if (size > WS_SMALL_PAYLOAD && !(client && isDeskRole(client.role))) {
+      if (size > (client ? WS_MAX_PAYLOAD : WS_SMALL_PAYLOAD)) {
         metrics.inc('lineops_ws_limited_total', 'Сообщения WebSocket сверх пределов', { reason: 'too_large' });
         clog.warn('ws_too_large', { bytes: size, authed: !!client });
         close(1009, 'too_large');

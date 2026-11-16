@@ -26,7 +26,7 @@ import { Logo } from './Logo';
 import { getRegulation } from '../services/regulation';
 import { botLink, leadStart, TELEGRAM_BOT } from '../utils/telegram';
 import {
-  Sun, Moon, Pause, Play, Presentation, Users, Clock, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, GanttChart, CloudSun, Menu, Check, Send, Power, Plane, NotebookText, History, Flame, Link2, Trophy, UserCheck } from 'lucide-react';
+  Sun, Moon, Pause, Play, Presentation, Users, Clock, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, GanttChart, CloudSun, Menu, Check, Send, Power, Plane, NotebookText, History, Flame, Link2, Trophy, UserCheck, MessageSquare } from 'lucide-react';
 
 interface HeaderProps {
   tasks: OtoTask[];
@@ -74,6 +74,9 @@ interface HeaderProps {
   onTogglePhone: () => void;
   /** Число уведомлений, ожидающих ответа сотрудника */
   pendingNotifications: number;
+  isChatOpen?: boolean;
+  onToggleChat?: () => void;
+  unreadChatCount?: number;
   role: Role;
   onRoleChange: (role: Role) => void;
   /** Режим работы: автомат или полуавтомат (бригаду одобряет диспетчер) */
@@ -153,6 +156,9 @@ export const Header: React.FC<HeaderProps> = ({
   isPhoneOpen,
   onTogglePhone,
   pendingNotifications,
+  isChatOpen = false,
+  onToggleChat,
+  unreadChatCount = 0,
   role,
   onRoleChange,
   operatorProfile,
@@ -448,19 +454,21 @@ export const Header: React.FC<HeaderProps> = ({
             <span className="text-[12.5px] hidden min-[1180px]:inline">Заступить</span>
           </button>
         ) : null}
-        <button
-          className={`ui-btn relative ${isPhoneOpen ? 'ui-btn-active' : ''}`}
-          onClick={onTogglePhone}
-          title="Телефон инженера: уведомление о вызове, маршрут, подтверждение выезда"
-        >
-          <Smartphone className="w-4 h-4" />
-          <span className="hidden min-[1280px]:inline">Телефон</span>
-          {pendingNotifications > 0 && (
-            <span className="num absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold text-white flex items-center justify-center" style={{ background: 'var(--danger)' }}>
-              {pendingNotifications}
-            </span>
-          )}
-        </button>
+        {onToggleChat && (
+          <button
+            className={`ui-btn relative ${isChatOpen ? 'ui-btn-active' : ''}`}
+            onClick={onToggleChat}
+            title="LineTime: мессенджер смены и экипажей"
+          >
+            <MessageSquare className="w-4 h-4" />
+            <span className="hidden min-[1280px]:inline">LineTime</span>
+            {unreadChatCount > 0 && (
+              <span className="num absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold text-white flex items-center justify-center" style={{ background: 'var(--accent)' }}>
+                {unreadChatCount}
+              </span>
+            )}
+          </button>
+        )}
 
         <div className="relative" ref={moreRef}>
           <button
@@ -488,6 +496,19 @@ export const Header: React.FC<HeaderProps> = ({
               <button className={menuItem} onClick={() => { onOpenLocationBuilder(); setIsMoreOpen(false); }} title="Конструктор схемы аэродрома: за основу берётся текущая карта">
                 <PencilRuler className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
                 <span className="flex-1">Редактор аэродрома</span>
+              </button>
+              <button
+                className={menuItem}
+                onClick={() => { onTogglePhone(); setIsMoreOpen(false); }}
+                title="Телефон инженера: уведомление о вызове, маршрут, подтверждение выезда"
+              >
+                <Smartphone className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
+                <span className="flex-1">Телефон инженера</span>
+                {pendingNotifications > 0 && (
+                  <span className="num px-1.5 py-0.5 rounded-full text-[10px] font-bold text-white" style={{ background: 'var(--danger)' }}>
+                    {pendingNotifications}
+                  </span>
+                )}
               </button>
               <button
                 className={menuItem}
