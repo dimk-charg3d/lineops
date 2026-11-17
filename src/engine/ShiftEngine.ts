@@ -1623,12 +1623,24 @@ export class ShiftEngine {
   private drainQueue() {
     // Вызов на закрытую стоянку ждёт открытия: бригаду туда не отправляют
     const closedStands = this.closedStandReasons();
-    if (closedStands.size > 0) {
-      this.tasks = this.tasks.map(t => {
-        const why = t.status === 'QUEUED' ? closedStands.get(t.standId) : undefined;
-        return why && t.waitingReason !== why ? { ...t, waitingReason: why, noRoute: why.includes('нет маршрута') ? true : t.noRoute } : t;
-      });
-    }
+    this.tasks = this.tasks.map(t => {
+      if (t.status !== 'QUEUED') return t;
+      const why = closedStands.get(t.standId);
+      if (why) {
+        return why !== t.waitingReason || !t.noRoute
+          ? { ...t, waitingReason: why, noRoute: why.includes('нет маршрута') || why.includes('заблокирован') ? true : t.noRoute }
+          : t;
+      }
+      if (t.noRoute) {
+        return {
+          ...t,
+          noRoute: undefined,
+          waitingReason: t.waitingReason?.includes('заблокирован') || t.waitingReason?.includes('нет маршрута') ? undefined : t.waitingReason,
+          escalation: t.escalation?.reason === 'NO_ROUTE' ? undefined : t.escalation
+        };
+      }
+      return t;
+    });
     // ЧС: новый вызов в зоне тоже ждёт отбоя
     if (this.emergency) {
       const why = this.emergencyWaitReason();
