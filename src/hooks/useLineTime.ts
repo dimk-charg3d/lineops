@@ -14,6 +14,7 @@ import {
   getStandChatId,
   isChatActive,
   loadChatArchive,
+  loadChatFromIndexedDB,
   loadChatHistory,
   loadDeletedForMe,
   ONE_WEEK_MS,
@@ -57,6 +58,22 @@ export function useLineTime(opts: UseLineTimeOptions) {
   const [activeContactId, setActiveContactId] = useState<string | null>('all');
   const broadcastRef = useRef<BroadcastChannel | null>(null);
 
+  // Восстановление полных медиаданных из IndexedDB (без лимитов localStorage)
+  useEffect(() => {
+    let active = true;
+    void loadChatFromIndexedDB(room).then(idb => {
+      if (!active || !idb || idb.length === 0) return;
+      setMessages(prev => {
+        const byId = new Map(idb.map(m => [m.id, m]));
+        for (const p of prev) {
+          if (!byId.has(p.id)) byId.set(p.id, p);
+        }
+        return Array.from(byId.values()).sort((a, b) => a.timestamp - b.timestamp);
+      });
+    });
+    return () => { active = false; };
+  }, [room]);
+
   // Синхронизация с BroadcastChannel
   useEffect(() => {
     const bc = openChatBroadcast(room);
@@ -83,6 +100,27 @@ export function useLineTime(opts: UseLineTimeOptions) {
           const next = prev.map(m => m.id === updated.id ? { ...m, ...updated } : m);
           saveChatHistory(room, next);
           return next;
+        });
+      } else if (data.t === 'chat_read') {
+        const contactId = data.contactId as string;
+        const readerId = data.readerId as string;
+        const ids = Array.isArray(data.ids) ? new Set(data.ids) : null;
+        setMessages(prev => {
+          let changed = false;
+          const next = prev.map(m => {
+            if (ids ? ids.has(m.id) : (m.recipientId === readerId || m.recipientId === contactId || m.senderId === contactId)) {
+              if (!m.read) {
+                changed = true;
+                return { ...m, read: true };
+              }
+            }
+            return m;
+          });
+          if (changed) {
+            saveChatHistory(room, next);
+            return next;
+          }
+          return prev;
         });
       }
     };
@@ -132,6 +170,27 @@ export function useLineTime(opts: UseLineTimeOptions) {
         const next = prev.map(m => m.id === updated.id ? { ...m, ...updated } : m);
         saveChatHistory(room, next);
         return next;
+      });
+    } else if (raw.t === 'chat_read') {
+      const contactId = raw.contactId as string;
+      const readerId = raw.readerId as string;
+      const ids = Array.isArray(raw.ids) ? new Set(raw.ids) : null;
+      setMessages(prev => {
+        let changed = false;
+        const next = prev.map(m => {
+          if (ids ? ids.has(m.id) : (m.recipientId === readerId || m.recipientId === contactId || m.senderId === contactId)) {
+            if (!m.read) {
+              changed = true;
+              return { ...m, read: true };
+            }
+          }
+          return m;
+        });
+        if (changed) {
+          saveChatHistory(room, next);
+          return next;
+        }
+        return prev;
       });
     } else if (raw.t === 'chat_history' && Array.isArray(raw.messages)) {
       setMessages(prev => {
@@ -724,6 +783,40 @@ export function useLineTime(opts: UseLineTimeOptions) {
     return activeMessages.filter(m => !deletedForMe.has(m.id));
   }, [activeMessages, deletedForMe]);
 
+  // Отметка сообщений контакта как прочитанных
+  const markContactAsRead = useCallback((contactId: string | null) => {
+    if (!contactId) return;
+    const myId = currentUser.id;
+    setMessages(prev => {
+      let changed = false;
+      const next = prev.map(m => {
+        if (m.senderId === myId) return m;
+        const match = m.recipientId === myId
+          || (contactId === 'all' && m.recipientId === 'all')
+          || (contactId === 'desk' && (m.recipientId === 'desk' || m.senderRole === 'DISPATCHER' || m.senderRole === 'SHIFT_LEAD'))
+          || (m.recipientId === contactId || m.senderId === contactId);
+        if (match && !m.read) {
+          changed = true;
+          return { ...m, read: true };
+        }
+        return m;
+      });
+      if (changed) {
+        saveChatHistory(room, next);
+        serverLink?.send({ t: 'chat_read', contactId });
+        broadcastRef.current?.postMessage({ t: 'chat_read', contactId, readerId: myId });
+      }
+      return changed ? next : prev;
+    });
+  }, [currentUser.id, room, serverLink]);
+
+  // Автоматическая отметка прочитанным при открытии диалога и при поступлении новых сообщений
+  useEffect(() => {
+    if (activeContactId) {
+      markContactAsRead(activeContactId);
+    }
+  }, [activeContactId, markContactAsRead, messages.length]);
+
   return {
     messages,
     contacts,
@@ -736,6 +829,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
     editMessage,
     deleteMessage,
     toggleReaction,
+    markContactAsRead,
     unreadCount: totalUnreadCount,
     unreadPerContact,
     handleIncomingServerMessage,

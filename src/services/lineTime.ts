@@ -204,8 +204,65 @@ export function saveChatArchive(room: string, archive: ArchivedChatSummary[]): v
   }
 }
 
+const IDB_NAME = 'lineops_linetime_idb';
+const IDB_VERSION = 1;
+const IDB_STORE = 'chat_history';
+
+function openIDB(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  return new Promise(resolve => {
+    try {
+      const req = indexedDB.open(IDB_NAME, IDB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) {
+          db.createObjectStore(IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
 /**
- * Загрузка сохранённой истории сообщений смены
+ * Сохранение сообщений в IndexedDB (без лимитов квоты localStorage)
+ */
+export async function saveChatToIndexedDB(room: string, messages: ChatMessage[]): Promise<void> {
+  const db = await openIDB();
+  if (!db) return;
+  try {
+    const tx = db.transaction(IDB_STORE, 'readwrite');
+    const store = tx.objectStore(IDB_STORE);
+    store.put(messages.slice(-500), room || 'local');
+  } catch {
+    // игнорируем ошибку транзакции
+  }
+}
+
+/**
+ * Загрузка сообщений из IndexedDB (полные данные с фото, аудио и видео)
+ */
+export async function loadChatFromIndexedDB(room: string): Promise<ChatMessage[] | null> {
+  const db = await openIDB();
+  if (!db) return null;
+  return new Promise(resolve => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const store = tx.objectStore(IDB_STORE);
+      const req = store.get(room || 'local');
+      req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : null);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+/**
+ * Загрузка сохранённой истории сообщений смены из localStorage
  */
 export function loadChatHistory(room: string): ChatMessage[] {
   try {
@@ -219,14 +276,53 @@ export function loadChatHistory(room: string): ChatMessage[] {
 }
 
 /**
- * Сохранение истории сообщений смены (хранятся последние 300 сообщений)
+ * Безопасное сохранение истории сообщений в localStorage с защитой от QuotaExceededError
  */
 export function saveChatHistory(room: string, messages: ChatMessage[]): void {
+  // Асинхронно сохраняем полные медиаданные в IndexedDB
+  void saveChatToIndexedDB(room, messages);
+
+  const key = `${CHAT_STORAGE_PREFIX}${room || 'local'}`;
+  const trimmed = messages.slice(-300);
+
   try {
-    const trimmed = messages.slice(-300);
-    localStorage.setItem(`${CHAT_STORAGE_PREFIX}${room || 'local'}`, JSON.stringify(trimmed));
+    localStorage.setItem(key, JSON.stringify(trimmed));
   } catch {
-    // квота localStorage
+    // Превышена квота (5 МБ): урезаем тяжёлые медиа-строки у старых сообщений
+    try {
+      const stripped = trimmed.map((m, idx, arr) => {
+        if (idx < arr.length - 5) {
+          return {
+            ...m,
+            photoUrl: m.photoUrl ? '[media]' : null,
+            videoUrl: m.videoUrl ? '[media]' : null,
+            audioUrl: m.audioUrl ? '[media]' : null,
+            fileUrl: m.fileUrl ? '[media]' : null
+          };
+        }
+        return m;
+      });
+      localStorage.setItem(key, JSON.stringify(stripped));
+    } catch {
+      // Экстренный сброс до текстовых метаданных
+      try {
+        const textOnly = trimmed.slice(-50).map(m => ({
+          id: m.id,
+          senderId: m.senderId,
+          senderName: m.senderName,
+          senderRole: m.senderRole,
+          recipientId: m.recipientId,
+          text: m.text,
+          timestamp: m.timestamp,
+          read: m.read,
+          edited: m.edited,
+          reactions: m.reactions
+        }));
+        localStorage.setItem(key, JSON.stringify(textOnly));
+      } catch {
+        // квота исчерпана полностью
+      }
+    }
   }
 }
 
