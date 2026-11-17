@@ -463,10 +463,19 @@ export class ShiftEngine {
    * Предпросмотр предложения для формы вызова: то же ядро назначения и тот же
    * выбор доставки детали, что и при реальной отправке; состояние не меняется.
    */
-  previewDispatch(task: OtoTask): { crew: TaskCrewMember[]; waitingReason?: string; partPlan?: PartPlan; candidates?: DispatchCandidate[] } {
+  previewDispatch(task: OtoTask): { crew: TaskCrewMember[]; waitingReason?: string; partPlan?: PartPlan; candidates?: DispatchCandidate[]; noRoute?: boolean } {
     this.enter();
     const poolSnapshot = snapshotVehiclePool();
     try {
+      const closedStands = this.closedStandReasons();
+      const closedWhy = closedStands.get(task.standId);
+      if (closedWhy) {
+        return {
+          crew: [],
+          waitingReason: closedWhy,
+          noRoute: closedWhy.includes('нет маршрута') || closedWhy.includes('заблокирован')
+        };
+      }
       const draft = this.parts.withPart(task);
       const candidates = this.candidatesFor(task);
       const base = candidates ? { candidates } : {};
@@ -479,7 +488,15 @@ export class ShiftEngine {
         facilities: this.activeFacilities
       });
       const out = plan.dispatchedTasks[task.id];
-      if (!out || out.status !== 'DISPATCHED') return { ...base, crew: [], waitingReason: plan.waitingReasons[task.id] };
+      if (!out || out.status !== 'DISPATCHED') {
+        const wr = plan.waitingReasons[task.id];
+        return {
+          ...base,
+          crew: [],
+          waitingReason: wr,
+          noRoute: wr ? wr.includes('нет маршрута') || wr.includes('Проезд заблокирован') : false
+        };
+      }
       if (!draft.part && !draft.tool) return { ...base, crew: out.crew };
       const stand = this.standById.get(out.standId);
       const byId = new Map(this.workers.map(w => [w.id, w]));
@@ -1335,12 +1352,33 @@ export class ShiftEngine {
     setSvoClosedEdgesByMode(walk, vehicle);
   }
 
-  /** Закрытые стоянки и что ответить тем, кто ждёт */
-  private closedStandReasons(): Map<string, string> {
+  /** Непосредственно закрытые стоянки (c.kind === 'STAND') */
+  private directlyClosedStandReasons(): Map<string, string> {
     const out = new Map<string, string>();
     for (const c of this.closures) {
       if (c.kind !== 'STAND') continue;
       for (const id of c.targets) out.set(id, `Стоянка закрыта: ${c.reason}. Бригада будет назначена после открытия.`);
+    }
+    return out;
+  }
+
+  /** Закрытые стоянки и что ответить тем, кто ждёт (включая стоянки, отрезанные перекрытием дорог) */
+  private closedStandReasons(): Map<string, string> {
+    const out = this.directlyClosedStandReasons();
+    const roads = this.closures.filter(c => c.kind === 'ROAD');
+    if (roads.length > 0 && this.workers.length > 0) {
+      for (const s of this.activeStands) {
+        if (out.has(s.id)) continue;
+        const reachable = this.workers.some(w => {
+          const m = this.calculateEta(w, s);
+          return Number.isFinite(m.etaMinutes) && m.waypoints.length > 0;
+        });
+        if (!reachable) {
+          const rReason = roads.map(r => r.reason).filter(Boolean)[0];
+          const reasonSuffix = rReason ? ` (${rReason})` : '';
+          out.set(s.id, `Проезд заблокирован: нет маршрута к стоянке из-за перекрытия дорог${reasonSuffix}. Бригада будет назначена после открытия.`);
+        }
+      }
     }
     return out;
   }
@@ -1466,7 +1504,7 @@ export class ShiftEngine {
       const blocked = closedStands.get(task.standId);
       const moving = task.crew.map(m => this.workers.find(w => w.id === m.workerId)).filter((w): w is Worker => !!w && w.status === 'IN_TRANSIT');
       if (blocked) {
-        for (const w of [...task.crew]) this.declineAssignment(task.id, w.workerId, 'стоянка закрыта', true, true);
+        for (const w of [...task.crew]) this.declineAssignment(task.id, w.workerId, blocked.includes('нет маршрута') ? 'нет проезда: участок закрыт' : 'стоянка закрыта', true, true);
         out.recalled++;
         continue;
       }
@@ -1588,7 +1626,7 @@ export class ShiftEngine {
     if (closedStands.size > 0) {
       this.tasks = this.tasks.map(t => {
         const why = t.status === 'QUEUED' ? closedStands.get(t.standId) : undefined;
-        return why && t.waitingReason !== why ? { ...t, waitingReason: why } : t;
+        return why && t.waitingReason !== why ? { ...t, waitingReason: why, noRoute: why.includes('нет маршрута') ? true : t.noRoute } : t;
       });
     }
     // ЧС: новый вызов в зоне тоже ждёт отбоя
@@ -2447,7 +2485,7 @@ export class ShiftEngine {
   }
 
   private submitTask(newTask: OtoTask) {
-    if (this.closedStandReasons().has(newTask.standId)) {
+    if (this.directlyClosedStandReasons().has(newTask.standId)) {
       this.toast(`Стоянка ${newTask.standLabel.replace(/^Стоянка\s*/i, '')} временно закрыта: вызов на неё создать нельзя.`, 6000);
       return;
     }

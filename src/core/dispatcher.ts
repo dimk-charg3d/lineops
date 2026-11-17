@@ -485,7 +485,35 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     }
   }
 
-  const autoTasks = ordered.filter(t => t.crew.length === 0 && !(t.requiredVehicle && !hasParkingsWithVehicleKind(t.requiredVehicle)));
+  // Проверка досягаемости стоянки: если проезд заблокирован перекрытием дорог, вызов получает пометку NO_ROUTE
+  for (const q of queuedAll) {
+    if (q.noVehicle) continue;
+    const stand = standById.get(q.standId);
+    if (!stand) continue;
+    const qualifiedOnShift = workers.filter(w => !w.offShift && canServe(w, q.categoryCode, stand.aircraftType));
+    const anyRouteExists = qualifiedOnShift.length > 0
+      ? qualifiedOnShift.some(w => hasUsableRoute(calculateEta(w, stand, undefined, undefined, q.requiredVehicle)))
+      : workers.some(w => !w.offShift && hasUsableRoute(calculateEta(w, stand, undefined, undefined, q.requiredVehicle)));
+    if (!anyRouteExists && workers.length > 0) {
+      q.noRoute = true;
+      q.escalation = buildEscalation({
+        slaLimitMinutes: q.slaLimitMinutes,
+        bestEtaMinutes: null,
+        busyQualified: 0,
+        notQualified: workers.length - qualifiedOnShift.length,
+        noRoute: true
+      }) ?? undefined;
+      waitingReasons[q.id] = 'Проезд заблокирован: нет маршрута к стоянке из-за перекрытия дорог.';
+      dispatchedTasks[q.id] = {
+        ...q,
+        noRoute: true,
+        escalation: q.escalation,
+        waitingReason: waitingReasons[q.id]
+      };
+    }
+  }
+
+  const autoTasks = ordered.filter(t => t.crew.length === 0 && !t.noRoute && !(t.requiredVehicle && !hasParkingsWithVehicleKind(t.requiredVehicle)));
   if (autoTasks.length > 0) {
     const freeByBase = new Map<string, number>();
     for (const w of workers) {
@@ -1200,6 +1228,19 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
         waitingReasons[q.id] = `Резерв: ${rw.name} завершает ТО (≈${Math.ceil(remaining)} мин) и выедет сразу, без возврата на базу.`;
         continue;
       }
+    }
+
+    if (q.noRoute) {
+      waitingReasons[q.id] = 'Проезд заблокирован: нет маршрута к стоянке из-за перекрытия дорог.';
+      continue;
+    }
+    const qualifiedWorkers = workers.filter(w => !w.offShift && canServe(w, q.categoryCode, stand.aircraftType));
+    const anyRouteExists = qualifiedWorkers.length > 0
+      ? qualifiedWorkers.some(w => hasUsableRoute(calculateEta(w, stand, undefined, undefined, q.requiredVehicle)))
+      : workers.some(w => !w.offShift && hasUsableRoute(calculateEta(w, stand, undefined, undefined, q.requiredVehicle)));
+    if (!anyRouteExists && workers.length > 0) {
+      waitingReasons[q.id] = 'Проезд заблокирован: нет маршрута к стоянке из-за перекрытия дорог.';
+      continue;
     }
 
     // Which required qualification is blocking the crew?

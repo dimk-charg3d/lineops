@@ -57,17 +57,25 @@ export interface OffDutyCandidate {
   offShift?: boolean;
 }
 
+export interface BlockedRouteCandidate {
+  workerId: string;
+  workerName: string;
+  categoryCode: CategoryCode;
+  reason: string;
+}
+
 export interface CandidateExplanation {
   rejected: RejectedCandidate[];
   busyQualified: BusyQualifiedCandidate[];
   offDuty: OffDutyCandidate[];
+  blockedRoute: BlockedRouteCandidate[];
 }
 
 export interface ExplainCandidatesInput {
   /** Категория слота, для которого подбирается сотрудник */
   catCode: CategoryCode;
   /** Стоянка вызова (даёт тип ВС для проверки допуска) */
-  stand: Pick<Stand, 'aircraftType'>;
+  stand: Pick<Stand, 'aircraftType'> & Partial<Pick<Stand, 'id'>>;
   workers: Worker[];
   tasks: OtoTask[];
   /** Занятые ID; если не передан, строится из активных задач */
@@ -75,6 +83,8 @@ export interface ExplainCandidatesInput {
   simClockSec: number;
   /** Дата вызова ISO для проверки срока отметок; по умолчанию SIM_TODAY */
   onDate?: string;
+  /** Проверка досягаемости стоянки для сотрудника с учётом перекрытий */
+  isWorkerReachable?: (w: Worker) => boolean;
 }
 
 const isFreeStatus = (w: Worker) => w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING';
@@ -93,6 +103,7 @@ export function explainCandidates(input: ExplainCandidatesInput): CandidateExpla
   const rejected: RejectedCandidate[] = [];
   const busyQualified: BusyQualifiedCandidate[] = [];
   const offDuty: OffDutyCandidate[] = [];
+  const blockedRoute: BlockedRouteCandidate[] = [];
 
   for (const w of workers) {
     const verdict = evaluateWorker(w, { cat: catCode, aircraftType: stand.aircraftType, onDate });
@@ -135,6 +146,17 @@ export function explainCandidates(input: ExplainCandidatesInput): CandidateExpla
         categoryCode: w.categoryCode,
         unavailableUntilSimSec: w.unavailableUntilSimSec
       });
+      continue;
+    }
+
+    if (input.isWorkerReachable && !input.isWorkerReachable(w)) {
+      blockedRoute.push({
+        workerId: w.id,
+        workerName: w.name,
+        categoryCode: w.categoryCode,
+        reason: 'Проезд заблокирован: нет маршрута к стоянке из-за перекрытия дорог'
+      });
+      continue;
     }
   }
 
@@ -143,6 +165,7 @@ export function explainCandidates(input: ExplainCandidatesInput): CandidateExpla
   rejected.sort((a, b) => rank(a.code) - rank(b.code) || a.workerName.localeCompare(b.workerName, 'ru'));
   busyQualified.sort((a, b) => (a.busyUntilSimSec ?? Infinity) - (b.busyUntilSimSec ?? Infinity));
   offDuty.sort((a, b) => a.unavailableUntilSimSec - b.unavailableUntilSimSec);
+  blockedRoute.sort((a, b) => a.workerName.localeCompare(b.workerName, 'ru'));
 
-  return { rejected, busyQualified, offDuty };
+  return { rejected, busyQualified, offDuty, blockedRoute };
 }

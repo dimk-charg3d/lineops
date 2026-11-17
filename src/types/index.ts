@@ -715,6 +715,8 @@ export interface OtoTask {
   requiredVehicle?: VehicleKind;
   /** Флаг отсутствия требуемого спецтранспорта в автопарках */
   noVehicle?: boolean;
+  /** Флаг отсутствия проезда к стоянке из-за перекрытия дорог */
+  noRoute?: boolean;
   /** Приоритет заявки: AOG, URGENT или ROUTINE */
   priority: TaskPriority;
   /** Приоритет до объявления AOG: «снять AOG» возвращает вызов к нему */
