@@ -731,8 +731,8 @@ export class ShiftHost {
     const msg = {
       id: typeof m.id === 'string' ? m.id : `msg_${this.now()}_${Math.random().toString(36).slice(2, 6)}`,
       room: this.roomCode || 'K7Q2',
-      senderId: client.workerId || client.login || 'desk',
-      senderName: typeof m.senderName === 'string' ? m.senderName.slice(0, 80) : (client.workerId || client.login),
+      senderId: (typeof m.senderId === 'string' && m.senderId) ? m.senderId.slice(0, 80) : (client.workerId || client.login || 'desk'),
+      senderName: typeof m.senderName === 'string' ? m.senderName.slice(0, 80) : (client.workerId || client.login || 'Пользователь'),
       senderRole: client.role,
       stand: typeof m.stand === 'string' ? m.stand.slice(0, 20) : null,
       tail: typeof m.tail === 'string' ? m.tail.slice(0, 20) : null,
@@ -770,7 +770,7 @@ export class ShiftHost {
     if (!this.chatMessages || !update || typeof update !== 'object') return;
     const target = this.chatMessages.find(m => m.id === update.id);
     if (!target) return;
-    const uid = client.workerId || client.login || 'desk';
+    const uid = (typeof update.senderId === 'string' && update.senderId) ? update.senderId.slice(0, 80) : (client.workerId || client.login || 'desk');
 
     // Редактирование
     if (typeof update.text === 'string') {
@@ -790,16 +790,24 @@ export class ShiftHost {
       target.audioUrl = null;
       target.transcription = null;
     }
-    // Реакции (👍, 👎, 👌)
+    // Реакции (👍, 👎, 👌) - строго 1 реакция на человека
     if (update.reaction && typeof update.reaction === 'string') {
       const emoji = update.reaction;
-      target.reactions = target.reactions || {};
-      const list = target.reactions[emoji] || [];
-      if (list.includes(uid)) {
-        target.reactions[emoji] = list.filter(u => u !== uid);
-      } else {
-        target.reactions[emoji] = [...list, uid];
+      const prevReactions = target.reactions || {};
+      const alreadyHad = (prevReactions[emoji] || []).includes(uid);
+      const newReactions = {};
+
+      for (const [k, uids] of Object.entries(prevReactions)) {
+        const cleaned = (uids || []).filter(u => u !== uid);
+        if (cleaned.length > 0) newReactions[k] = cleaned;
       }
+
+      if (!alreadyHad) {
+        newReactions[emoji] = [...(newReactions[emoji] || []), uid];
+      }
+
+      target.reactions = newReactions;
+      this.store.updateChatMessage?.(target);
     }
 
     for (const c of this.clients) {

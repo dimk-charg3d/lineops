@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { startDictation } from '../services/dictation';
+import { isWhisperAvailable, sttUrl, cleanWhisperText } from '../services/whisperStt';
 
 export interface RecordedVoiceResult {
   audioUrl: string;
@@ -121,17 +122,38 @@ export function useVoiceRecorder() {
         return;
       }
 
-      recorder.onstop = () => {
+      recorder.onstop = async () => {
         const audioBlob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        let finalTranscription = transcriptionRef.current.trim();
+
+        // Если Web Speech не вернул текст, пробуем локальный Whisper, если сервис запущен
+        if (!finalTranscription && audioBlob.size > 2000) {
+          try {
+            if (await isWhisperAvailable()) {
+              const form = new FormData();
+              form.append('file', audioBlob, 'speech.webm');
+              form.append('language', 'ru');
+              form.append('temperature', '0');
+              form.append('response_format', 'json');
+              const res = await fetch(`${sttUrl()}/inference`, { method: 'POST', body: form });
+              if (res.ok) {
+                const data = (await res.json()) as { text?: string };
+                finalTranscription = cleanWhisperText(data.text || '');
+              }
+            }
+          } catch {}
+        }
+
         const reader = new FileReader();
         reader.onloadend = () => {
           const base64Audio = reader.result as string;
           const result: RecordedVoiceResult = {
             audioUrl: base64Audio,
             duration: Math.max(1, durationRef.current),
-            transcription: transcriptionRef.current.trim()
+            transcription: finalTranscription
           };
           setRecordedVoice(result);
+          if (finalTranscription) setTranscription(finalTranscription);
           setIsRecording(false);
 
           // Останавливаем аудиодорожки микрофона

@@ -758,25 +758,30 @@ export function useLineTime(opts: UseLineTimeOptions) {
     }
   }, [room, serverLink]);
 
-  // Переключение реакции (👍, 👎, 👌)
+  // Переключение реакции (👍, 👎, 👌) - строго одна реакция на человека
   const toggleReaction = useCallback((id: string, emoji: '👍' | '👎' | '👌') => {
     const myId = currentUser.id;
     setMessages(prev => {
       const next = prev.map(m => {
         if (m.id !== id) return m;
-        const currentReactions: Record<string, string[]> = { ...(m.reactions || {}) };
-        const users = currentReactions[emoji] || [];
-        if (users.includes(myId)) {
-          currentReactions[emoji] = users.filter(u => u !== myId);
-        } else {
-          currentReactions[emoji] = [...users, myId];
+        const currentReactions: Record<string, string[]> = {};
+        const alreadyHad = (m.reactions?.[emoji] || []).includes(myId);
+
+        for (const [k, uids] of Object.entries(m.reactions || {})) {
+          const cleaned = (uids || []).filter(u => u !== myId);
+          if (cleaned.length > 0) currentReactions[k] = cleaned;
         }
+
+        if (!alreadyHad) {
+          currentReactions[emoji] = [...(currentReactions[emoji] || []), myId];
+        }
+
         return { ...m, reactions: currentReactions };
       });
       saveChatHistory(room, next);
       return next;
     });
-    serverLink?.send({ t: 'chat_update', id, reaction: emoji });
+    serverLink?.send({ t: 'chat_update', id, reaction: emoji, senderId: currentUser.id });
   }, [currentUser.id, room, serverLink]);
 
   const filteredActiveMessages = useMemo(() => {

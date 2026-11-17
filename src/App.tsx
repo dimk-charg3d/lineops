@@ -1651,6 +1651,7 @@ export function App() {
             onDeleteMessage={lineTime.deleteMessage}
             onToggleReaction={lineTime.toggleReaction}
             currentUserId={chatUser.id}
+            currentUser={chatUser}
             archive={lineTime.archive}
           />
         )}

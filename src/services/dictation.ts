@@ -80,16 +80,21 @@ export function startDictation(cb: DictationCallbacks): () => void {
   const rec = new Ctor();
   rec.lang = 'ru-RU';
   rec.interimResults = true;
-  rec.continuous = false;
+  rec.continuous = true;
   rec.maxAlternatives = 1;
   let final = '';
   rec.onresult = e => {
     let interim = '';
     for (let i = e.resultIndex; i < e.results.length; i++) {
       const r = e.results[i];
-      if (r.isFinal) final += r[0].transcript; else interim += r[0].transcript;
+      if (r.isFinal) final += (final ? ' ' : '') + r[0].transcript.trim();
+      else interim += (interim ? ' ' : '') + r[0].transcript.trim();
     }
-    if (interim) cb.onPartial?.(final + interim);
+    const current = (final + ' ' + interim).trim();
+    if (current) {
+      cb.onPartial?.(current);
+      cb.onFinal(current);
+    }
   };
   rec.onerror = e => { if (e.error !== 'aborted') cb.onError(WEB_ERRORS[e.error] ?? 'Не удалось распознать речь'); };
   rec.onend = () => { if (final.trim()) cb.onFinal(final.trim()); cb.onEnd(); };
