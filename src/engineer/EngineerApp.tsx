@@ -30,7 +30,7 @@ import { GpsMapper, GpsProblem, watchGps } from '../services/gpsTracker';
 import { CommandQueue, QueuedCommand, withPendingAnswers } from '../services/commandQueue';
 import { LogoMark } from '../components/Logo';
 import { NetSettings } from '../components/NetSettings';
-import { Megaphone, QrCode as QrIcon, Settings, MessageSquare } from 'lucide-react';
+import { Megaphone, QrCode as QrIcon, Settings, MessageSquare, ShieldAlert } from 'lucide-react';
 import { QrLogin } from './QrLogin';
 import { ReportForm } from './ReportForm';
 import { EngineerChat } from './EngineerChat';
@@ -293,7 +293,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   const gpsWorker = snapshot?.workers.find(w => w.id === session?.workerId);
   meRef.current = gpsWorker ? { x: gpsWorker.x, y: gpsWorker.y } : null;
   useEffect(() => {
-    if (!gpsOn) { setGpsState(null); return; }
+    if (!gpsOn || status === 'preempted') { setGpsState(null); return; }
     const mapper = new GpsMapper();
     return watchGps(
       (lat, lon, accuracy) => {
@@ -306,7 +306,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
       },
       p => setGpsState(GPS_PROBLEM_TEXT[p])
     );
-  }, [gpsOn]);
+  }, [gpsOn, status]);
 
   // Тревога AOG: полноэкранный сигнал с сиреной, пока вызов ждёт ответа;
   // и сирена с баннером, если принятый вызов стал AOG по объявлению другого (у объявившего её нет)
@@ -360,6 +360,36 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
       nativeNotice(`cancel-${n.id}`, title, text);
     }
   }, [snapshot]);
+
+  if (status === 'preempted') {
+    return (
+      <Shell title="LineOps · инженер" statusText="Сессия завершена" statusOk={false}>
+        <div className="p-6 flex flex-col items-center justify-center text-center gap-4 my-auto">
+          <div className="w-14 h-14 rounded-full flex items-center justify-center" style={{ background: 'var(--danger-soft, rgba(229, 72, 77, 0.15))', color: 'var(--danger, #e5484d)' }}>
+            <ShieldAlert size={32} />
+          </div>
+          <div className="space-y-1">
+            <div className="text-[17px] font-semibold">Вход выполнен с другого устройства</div>
+            <div className="text-[13px] leading-relaxed" style={{ color: 'var(--text-2)' }}>
+              Под профилем {me?.name || session?.workerId || 'инженера'} был выполнен вход на другом терминале. Работа на этом устройстве прекращена для исключения коллизий.
+            </div>
+          </div>
+          <button
+            type="button"
+            className="ui-btn ui-btn-primary w-full justify-center mt-2"
+            style={{ height: 44 }}
+            onClick={() => {
+              try { localStorage.removeItem('lineops.session'); } catch {}
+              setSession(null);
+              setStatus('connecting');
+            }}
+          >
+            Войти заново
+          </button>
+        </div>
+      </Shell>
+    );
+  }
 
   if (!session && reporting) {
     return (
