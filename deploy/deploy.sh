@@ -230,6 +230,16 @@ else
     ui_warn "Подключите в конфиге сайта: include snippets/lineops.conf;  (deploy/nginx-lineops.conf)"
 fi
 
+LP_URL="${PUBLIC_URL%/}/lp"
+LP_CODE="$(curl -s "${CURL_AUTH[@]}" -o /dev/null -w '%{http_code}' --max-time 4 \
+    -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+    -H 'Sec-WebSocket-Key: bGluZW9wcy1kZXBsb3k=' "$LP_URL" || true)"
+if [ "$LP_CODE" = 101 ]; then
+    ui_ok "LineProxy туннель доступен: мобильные клиенты на связи через узел"
+else
+    ui_warn "LineProxy туннель: код ${LP_CODE:-нет ответа} на $LP_URL (проверьте службу lineproxy на VPS)"
+fi
+
 ui_summary "Готово"
 ui_kv "Сайт" "$PUBLIC_URL"
 ui_kv "Версия" "$TAG"

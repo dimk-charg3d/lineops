@@ -93,9 +93,15 @@ services:
       LINEOPS_TELEGRAM_TOKEN: "${LINEOPS_TELEGRAM_TOKEN:-}"
       LINEOPS_TELEGRAM_OWNER: "${LINEOPS_TELEGRAM_OWNER:-}"
       LINEOPS_DATA_KEY: "${LINEOPS_DATA_KEY:-}"
+      # Внешний LLM / Copilot AI (OpenAI API / Ollama / vLLM)
+      AI_API_URL: "${AI_API_URL:-${OLLAMA_BASE_URL:-}}"
+      AI_MODEL: "${AI_MODEL:-qwen2.5:7b}"
+      AI_API_KEY: "${AI_API_KEY:-}"
+      AI_TIMEOUT_MS: "${AI_TIMEOUT_MS:-4000}"
+      OLLAMA_BASE_URL: "${OLLAMA_BASE_URL:-}"
     volumes:
       - lineops_data:/data
-    mem_limit: 256m
+    mem_limit: 384m
     cpus: 0.5
     read_only: true
     security_opt:
