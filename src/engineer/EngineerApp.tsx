@@ -520,6 +520,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
           messages={lineTime.activeMessages}
           onSendMessage={lineTime.sendMessage}
           currentWorkerId={chatUser.id}
+          archive={lineTime.archive}
         />
       )}
     </Shell>
@@ -685,6 +686,7 @@ const TabEngineer: React.FC = () => {
           messages={lineTime.activeMessages}
           onSendMessage={lineTime.sendMessage}
           currentWorkerId={chatUser.id}
+          archive={lineTime.archive}
         />
       )}
     </Shell>

@@ -8,7 +8,8 @@ export interface ChatMessage {
   senderRole: ChatRole;
   stand?: string | null;
   tail?: string | null;
-  recipientId: string; // workerId, 'desk', 'all', or pilot id
+  taskLabel?: string | null;
+  recipientId: string; // workerId, 'desk', 'lead', 'crew_*', 'all', or pilot id
   text: string;
   photoUrl?: string | null;
   videoUrl?: string | null;
@@ -39,9 +40,25 @@ export interface ChatContact {
   role: ChatRole;
   stand?: string | null;
   tail?: string | null;
+  currentTaskLabel?: string | null;
+  currentTaskId?: string | null;
+  isBrigade?: boolean;
   specialization?: string | null;
   isOnline: boolean;
   unreadCount: number;
   lastMessage?: ChatMessage | null;
   lastSeenAt?: number;
+}
+
+export interface ArchivedChatSummary {
+  id: string;
+  title: string;
+  subtitle?: string;
+  role: ChatRole;
+  stand?: string | null;
+  tail?: string | null;
+  taskLabel?: string | null;
+  lastMessageText?: string;
+  timestamp: number;
+  messageCount: number;
 }

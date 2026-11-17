@@ -334,7 +334,7 @@ export const ShiftLeadApp: React.FC = () => {
             >
               <UserCheck className="w-4 h-4" style={{ color: 'var(--accent)' }} />
               <span className="font-medium text-[13px]">{activeOperator.shortName}</span>
-              <span className="num text-[11px] opacity-75">№{activeOperator.tabNo}</span>
+              <span className="num text-[11px] opacity-75">{activeOperator.tabNo}</span>
             </button>
           ) : (
             <button
@@ -347,7 +347,7 @@ export const ShiftLeadApp: React.FC = () => {
               <span>Заступить</span>
             </button>
           )}
-          <span className="text-[14px] hidden md:inline" style={{ color: 'var(--text-3)' }}>Смена <b className="num" style={{ color: 'var(--text)' }}>{session?.room}</b></span>
+          <span className="text-[14px] hidden md:inline" style={{ color: 'var(--text-3)' }}><b className="num" style={{ color: 'var(--text)' }}>{session?.room}</b></span>
           <span className="ui-tag num text-[13px]" title="Часы смены">{formatSimClock(state.simClockSec, state.shiftStartHour)}</span>
           <span className="ui-tag num text-[13px]">{state.isPaused ? 'пауза' : `×${state.simSpeed}`}</span>
           <span className={`ui-tag text-[13px] ${remoteShift.lostAt ? 'ui-tag-danger' : 'ui-tag-ok'}`}>{remoteShift.lostAt ? 'нет связи' : 'сервер на связи'}</span>

@@ -749,7 +749,9 @@ export class ShiftHost {
       if (c === client) continue;
       const isTarget = to === 'all'
         || (to === 'desk' && isDesk(c.role))
+        || (to === 'lead' && (c.role === 'SHIFT_LEAD' || isDesk(c.role)))
         || (c.workerId && c.workerId === to)
+        || to.startsWith('crew_')
         || isDesk(c.role);
       if (isTarget) c.send({ t: 'chat_msg', message: msg });
     }

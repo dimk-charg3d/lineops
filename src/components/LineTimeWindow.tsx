@@ -15,9 +15,10 @@ import {
   Maximize2,
   Minimize2,
   Trash2,
-  Square
+  Square,
+  Archive
 } from 'lucide-react';
-import { ChatAttachmentPayload, ChatContact, ChatMessage } from '../types/chat';
+import { ArchivedChatSummary, ChatAttachmentPayload, ChatContact, ChatMessage } from '../types/chat';
 import { formatContactLabel, formatFileSize, readFileAsDataUrl } from '../services/lineTime';
 import { compressImage } from '../services/imageCompression';
 import { AudioMessagePlayer } from './AudioMessagePlayer';
@@ -32,6 +33,7 @@ interface LineTimeWindowProps {
   messages: ChatMessage[];
   onSendMessage: (recipientId: string, text: string, attachments?: ChatAttachmentPayload | string | null) => void;
   currentUserId: string;
+  archive?: ArchivedChatSummary[];
 }
 
 export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
@@ -42,7 +44,8 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
   activeContact,
   messages,
   onSendMessage,
-  currentUserId
+  currentUserId,
+  archive = []
 }) => {
   const [inputText, setInputText] = useState('');
   const [selectedPhoto, setSelectedPhoto] = useState<string | null>(null);
@@ -51,6 +54,7 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
   const [photoCompressing, setPhotoCompressing] = useState(false);
   const [fileLoading, setFileLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [sidebarTab, setSidebarTab] = useState<'dialogs' | 'archive'>('dialogs');
   const [enlargedPhoto, setEnlargedPhoto] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
 
@@ -221,11 +225,42 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
     return label.includes(q) || stand.includes(q) || tail.includes(q);
   });
 
+  const filteredArchive = archive.filter(a => {
+    if (!searchQuery.trim()) return true;
+    const q = searchQuery.toLowerCase();
+    const title = a.title.toLowerCase();
+    const sub = a.subtitle?.toLowerCase() || '';
+    const task = a.taskLabel?.toLowerCase() || '';
+    const last = a.lastMessageText?.toLowerCase() || '';
+    return title.includes(q) || sub.includes(q) || task.includes(q) || last.includes(q);
+  });
+
   const onlineCount = contacts.filter(c => c.isOnline && c.id !== 'all').length;
 
   // Компонент списка контактов
   const ContactsList = (
     <div className="flex-1 flex flex-col min-h-0 bg-[var(--surface)]">
+      {/* Вкладки: Диалоги и Архив */}
+      <div className="flex items-center border-b p-1.5 gap-1 shrink-0" style={{ borderColor: 'var(--border)', background: 'var(--surface-2)' }}>
+        <button
+          type="button"
+          className={`flex-1 py-1.5 px-2 text-[12px] font-medium rounded-lg transition-colors flex items-center justify-center gap-1.5 ${sidebarTab === 'dialogs' ? 'bg-white/15 font-semibold text-white' : 'opacity-70 hover:opacity-100'}`}
+          onClick={() => setSidebarTab('dialogs')}
+        >
+          <span>Диалоги</span>
+          <span className="num text-[10.5px] opacity-75">({contacts.length})</span>
+        </button>
+        <button
+          type="button"
+          className={`flex-1 py-1.5 px-2 text-[12px] font-medium rounded-lg transition-colors flex items-center justify-center gap-1.5 ${sidebarTab === 'archive' ? 'bg-purple-500/20 font-semibold text-purple-200' : 'opacity-70 hover:opacity-100'}`}
+          onClick={() => setSidebarTab('archive')}
+        >
+          <Archive className="w-3.5 h-3.5" />
+          <span>Архив</span>
+          <span className="num text-[10.5px] opacity-75">({archive.length})</span>
+        </button>
+      </div>
+
       {/* Поиск */}
       <div className="p-3 border-b" style={{ borderColor: 'var(--border)' }}>
         <div className="relative flex items-center">
@@ -233,7 +268,7 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
           <input
             type="text"
             className="ui-input w-full pl-8 py-1.5 text-[12.5px]"
-            placeholder="Поиск сотрудника, стоянки, борта…"
+            placeholder={sidebarTab === 'archive' ? 'Поиск по архиву, вызову, стоянке…' : 'Поиск сотрудника, стоянки, борта…'}
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
           />
@@ -249,70 +284,135 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
         </div>
       </div>
 
-      {/* Список диалогов */}
-      <div className="flex-1 min-h-0 overflow-y-auto divide-y" style={{ borderColor: 'var(--border)' }}>
-        {filteredContacts.map(c => {
-          const label = formatContactLabel(c);
-          const lastText = c.lastMessage?.text ||
-            (c.lastMessage?.photoUrl ? '📷 Фото дефекта' :
-             c.lastMessage?.videoUrl ? '🎬 Видео' :
-             c.lastMessage?.audioUrl ? (c.lastMessage.transcription ? `🎤 ${c.lastMessage.transcription}` : '🎤 Голосовое') :
-             c.lastMessage?.fileUrl ? `📎 ${c.lastMessage.fileName || 'Файл'}` : 'Нет сообщений');
-          const time = c.lastMessage ? new Date(c.lastMessage.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
-          const isSelected = activeContactId === c.id;
-
-          return (
-            <button
-              key={c.id}
-              type="button"
-              className={`w-full p-3 text-left transition-colors flex items-start gap-3 ${isSelected ? 'bg-white/10' : 'hover:bg-white/5'}`}
-              onClick={() => onSelectContact(c.id)}
-            >
-              <div className="relative shrink-0 mt-0.5">
-                <div
-                  className="w-10 h-10 rounded-full flex items-center justify-center font-bold text-[12px]"
-                  style={{ background: c.id === 'all' ? 'var(--accent)' : 'var(--surface-3)', color: 'var(--text)' }}
-                >
-                  {c.id === 'all' ? <Users className="w-5 h-5" /> : label.slice(0, 2).toUpperCase()}
-                </div>
-                {c.isOnline && (
-                  <span
-                    className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2"
-                    style={{ background: 'var(--ok)', borderColor: 'var(--surface)' }}
-                  />
-                )}
-              </div>
-
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-1 leading-tight">
-                  <span className="font-semibold text-[13.5px] truncate">{label}</span>
-                  {time && <span className="text-[10px] num opacity-60 shrink-0">{time}</span>}
+      {/* Список диалогов или Архива */}
+      {sidebarTab === 'archive' ? (
+        <div className="flex-1 min-h-0 overflow-y-auto divide-y" style={{ borderColor: 'var(--border)' }}>
+          {filteredArchive.map(a => {
+            const time = new Date(a.timestamp).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+            const isSelected = activeContactId === a.id;
+            return (
+              <button
+                key={a.id}
+                type="button"
+                className={`w-full p-3 text-left transition-colors flex items-start gap-3 ${isSelected ? 'bg-white/10' : 'hover:bg-white/5'}`}
+                onClick={() => onSelectContact(a.id)}
+              >
+                <div className="relative shrink-0 mt-0.5">
+                  <div
+                    className="w-10 h-10 rounded-full flex items-center justify-center font-bold text-[12px] bg-purple-950/60 text-purple-300 border border-purple-800/40"
+                  >
+                    <Archive className="w-5 h-5" />
+                  </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-1 mt-1">
-                  <p className="text-[12px] opacity-70 truncate leading-snug">
-                    {lastText}
-                  </p>
-                  {c.unreadCount > 0 && (
-                    <span
-                      className="num px-1.5 py-0.5 rounded-full text-[10px] font-bold text-white shrink-0"
-                      style={{ background: 'var(--accent)' }}
-                    >
-                      {c.unreadCount}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-1 leading-tight">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="font-semibold text-[13.5px] truncate">{a.title}</span>
+                      {a.taskLabel && (
+                        <span className="ui-tag num text-[9.5px] px-1 py-0.1 rounded font-mono font-semibold bg-sky-500/20 text-sky-300 shrink-0">
+                          [{a.taskLabel}]
+                        </span>
+                      )}
+                    </div>
+                    {time && <span className="text-[10px] num opacity-60 shrink-0">{time}</span>}
+                  </div>
+
+                  {a.subtitle && (
+                    <div className="text-[11.5px] opacity-70 truncate mt-0.5">{a.subtitle}</div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-1 mt-1">
+                    <p className="text-[12px] opacity-60 truncate leading-snug">
+                      {a.lastMessageText || 'Нет сообщений'}
+                    </p>
+                    <span className="num text-[10px] opacity-60 shrink-0 font-mono">
+                      {a.messageCount} сообщ.
                     </span>
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+
+          {filteredArchive.length === 0 && (
+            <div className="p-8 text-center text-[12.5px] opacity-60">
+              {searchQuery ? 'Ничего не найдено в архиве' : 'Архив чатов пока пуст (до 100 завершённых вызовов)'}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="flex-1 min-h-0 overflow-y-auto divide-y" style={{ borderColor: 'var(--border)' }}>
+          {filteredContacts.map(c => {
+            const label = formatContactLabel(c);
+            const lastText = c.lastMessage?.text ||
+              (c.lastMessage?.photoUrl ? '📷 Фото дефекта' :
+               c.lastMessage?.videoUrl ? '🎬 Видео' :
+               c.lastMessage?.audioUrl ? (c.lastMessage.transcription ? `🎤 ${c.lastMessage.transcription}` : '🎤 Голосовое') :
+               c.lastMessage?.fileUrl ? `📎 ${c.lastMessage.fileName || 'Файл'}` : 'Нет сообщений');
+            const time = c.lastMessage ? new Date(c.lastMessage.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+            const isSelected = activeContactId === c.id;
+
+            return (
+              <button
+                key={c.id}
+                type="button"
+                className={`w-full p-3 text-left transition-colors flex items-start gap-3 ${isSelected ? 'bg-white/10' : 'hover:bg-white/5'}`}
+                onClick={() => onSelectContact(c.id)}
+              >
+                <div className="relative shrink-0 mt-0.5">
+                  <div
+                    className="w-10 h-10 rounded-full flex items-center justify-center font-bold text-[12px]"
+                    style={{ background: c.id === 'all' ? 'var(--accent)' : 'var(--surface-3)', color: 'var(--text)' }}
+                  >
+                    {c.id === 'all' ? <Users className="w-5 h-5" /> : label.slice(0, 2).toUpperCase()}
+                  </div>
+                  {c.isOnline && (
+                    <span
+                      className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2"
+                      style={{ background: 'var(--ok)', borderColor: 'var(--surface)' }}
+                    />
                   )}
                 </div>
-              </div>
-            </button>
-          );
-        })}
 
-        {filteredContacts.length === 0 && (
-          <div className="p-8 text-center text-[12.5px] opacity-60">
-            Контакты не найдены
-          </div>
-        )}
-      </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-1 leading-tight">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="font-semibold text-[13.5px] truncate">{label}</span>
+                      {c.currentTaskLabel && (
+                        <span className="ui-tag num text-[9.5px] px-1 py-0.1 rounded font-mono font-semibold bg-sky-500/20 text-sky-300 shrink-0">
+                          [{c.currentTaskLabel}]
+                        </span>
+                      )}
+                    </div>
+                    {time && <span className="text-[10px] num opacity-60 shrink-0">{time}</span>}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-1 mt-1">
+                    <p className="text-[12px] opacity-70 truncate leading-snug">
+                      {lastText}
+                    </p>
+                    {c.unreadCount > 0 && (
+                      <span
+                        className="num px-1.5 py-0.5 rounded-full text-[10px] font-bold text-white shrink-0"
+                        style={{ background: 'var(--accent)' }}
+                      >
+                        {c.unreadCount}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+
+          {filteredContacts.length === 0 && (
+            <div className="p-8 text-center text-[12.5px] opacity-60">
+              Контакты не найдены
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 
@@ -338,6 +438,11 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
               {activeContact ? (
                 <>
                   <span className="truncate">{formatContactLabel(activeContact)}</span>
+                  {activeContact.currentTaskLabel && (
+                    <span className="ui-tag num text-[10px] px-1.5 py-0.2 rounded font-mono font-semibold bg-sky-500/20 text-sky-300 shrink-0">
+                      [{activeContact.currentTaskLabel}]
+                    </span>
+                  )}
                   {activeContact.isOnline && (
                     <span className="w-2 h-2 rounded-full shrink-0" style={{ background: 'var(--ok)' }} title="В сети" />
                   )}
@@ -374,9 +479,16 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
           return (
             <div key={m.id} className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}>
               {!isMine && (
-                <span className="text-[11px] font-medium opacity-75 mb-1 px-1 truncate max-w-[85%]">
-                  {senderLabel}
-                </span>
+                <div className="flex items-center gap-1.5 mb-1 px-1 truncate max-w-[85%]">
+                  <span className="text-[11px] font-medium opacity-75 truncate">
+                    {senderLabel}
+                  </span>
+                  {m.taskLabel && (
+                    <span className="text-[10px] num px-1.5 py-0.2 rounded font-mono text-sky-400 bg-sky-950/60 border border-sky-800/40 shrink-0">
+                      [{m.taskLabel}]
+                    </span>
+                  )}
+                </div>
               )}
 
               <div

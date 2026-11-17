@@ -171,7 +171,7 @@ export const OperatorProfileModal: React.FC<OperatorProfileModalProps> = ({
                 <h2 className="text-[16px] font-bold leading-tight">Заступление на смену</h2>
                 {shiftCode && (
                   <span className="ui-tag num text-[11px] font-semibold" style={{ background: 'var(--surface-2)' }}>
-                    Смена {shiftCode}
+                    {shiftCode}
                   </span>
                 )}
               </div>
