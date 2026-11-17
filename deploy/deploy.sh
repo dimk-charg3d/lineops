@@ -49,7 +49,7 @@ done
 
 # ── вход: один SSH-канал на весь деплой ──────────────────────────────────────
 SSH_SOCKET="/tmp/lineops_deploy_ssh_mux.$$"
-SSH_OPTS="-o ControlMaster=auto -o ControlPath=${SSH_SOCKET} -o ControlPersist=600"
+SSH_OPTS="-o ControlMaster=auto -o ControlPath=${SSH_SOCKET} -o ControlPersist=600 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
 export RSYNC_RSH="ssh $SSH_OPTS"
 ASKPASS_DIR=""
 CURL_AUTHFILE=""
@@ -64,7 +64,13 @@ trap cleanup EXIT
 ui_abort_on_signal
 ui_trap_errors
 
-remote() { ssh $SSH_OPTS "$SERVER" "$@"; }
+remote() {
+    ssh $SSH_OPTS "$SERVER" "$@" || {
+        # если mux сокет оборвался — пересоздаём канал
+        rm -f "${SSH_SOCKET}" 2>/dev/null || true
+        ssh $SSH_OPTS "$SERVER" "$@"
+    }
+}
 
 ui_title "Деплой LineOps" "$SERVER · готовые образы $IMAGES"
 ui_plan 4
