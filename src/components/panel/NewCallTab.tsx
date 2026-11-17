@@ -4,7 +4,7 @@ import { CategoryCode, REQUEST_SOURCE_LABEL, Stand } from '../../types';
 import { getFaultsBySystem, FAULT_CATALOG, FAULT_SYSTEMS } from '../../constants';
 import { formatSimClock } from '../../utils/time';
 import { can, deniedReason } from '../../core/roles';
-import { AIRCRAFT_TYPES_BY_GROUP } from '../../core/qualification';
+import { AIRCRAFT_TYPES_BY_GROUP, licenseMark } from '../../core/qualification';
 import { ChevronDown, ChevronRight, AlertTriangle } from 'lucide-react';
 import { slaLimit, STAND_ROWS, STAND_COLS, cleanLabel, fmtMin, VehicleIcon } from './helpers';
 import { renderFaultRow } from './faultRow';
@@ -282,7 +282,7 @@ export function renderNewCall(m: PanelModel) {
           {explanation && (
             <div className="mt-2 space-y-1.5">
               {([
-                { key: 'rejected' as const, title: 'Нет допуска (тип ВС, срок отметки)', count: explanation.rejected.filter(r => r.code !== 'WRONG_CATEGORY').length },
+                { key: 'rejected' as const, title: 'Нет допуска (ФАП-147 / ФАП-285)', count: explanation.rejected.filter(r => r.code !== 'WRONG_CATEGORY').length },
                 { key: 'busy' as const, title: 'Заняты, допуск есть', count: explanation.busyQualified.length },
                 { key: 'off' as const, title: 'Недоступны', count: explanation.offDuty.length }
               ]).map(group => (
@@ -301,7 +301,7 @@ export function renderNewCall(m: PanelModel) {
                     <div className="px-3 pb-2 space-y-1.5 border-t pt-2" style={{ borderColor: 'var(--border)' }}>
                       {group.key === 'rejected' && explanation.rejected.filter(r => r.code !== 'WRONG_CATEGORY').map(r => (
                         <div key={r.workerId} className="flex items-start gap-2 text-[12px]">
-                          <span className="ui-tag num">{r.categoryCode}</span>
+                          <span className="ui-tag num">{licenseMark(r.categoryCode)}</span>
                           <div className="min-w-0 flex-1">
                             <div className="truncate" style={{ color: 'var(--text)' }}>{r.workerName}</div>
                             <div style={{ color: r.code === 'EXPIRED' ? 'var(--warn)' : 'var(--text-3)' }}>{r.reason}</div>
@@ -310,12 +310,12 @@ export function renderNewCall(m: PanelModel) {
                       ))}
                       {group.key === 'rejected' && (
                         <div className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>
-                          Ещё {explanation.rejected.filter(r => r.code === 'WRONG_CATEGORY').length} специалистов другой категории — не рассматриваются.
+                          Ещё {explanation.rejected.filter(r => r.code === 'WRONG_CATEGORY').length} специалистов другой категории ФАП-147 — не рассматриваются.
                         </div>
                       )}
                       {group.key === 'busy' && explanation.busyQualified.map(b => (
                         <div key={b.workerId} className="flex items-start gap-2 text-[12px]">
-                          <span className="ui-tag num">{b.categoryCode}</span>
+                          <span className="ui-tag num">{licenseMark(b.categoryCode)}</span>
                           <div className="min-w-0 flex-1">
                             <div className="truncate" style={{ color: 'var(--text)' }}>{b.workerName}</div>
                             <div style={{ color: 'var(--text-3)' }}>

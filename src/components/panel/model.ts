@@ -183,6 +183,7 @@ export function usePanelModel(p: RightPanelProps) {
       workers,
       tasks,
       simClockSec,
+      requiredAuthorization: selectedFault.requiredAuthorization,
       isWorkerReachable: w => {
         if (!currentStand) return true;
         if (preview?.candidates && preview.candidates.some(c => c.workerId === w.id)) return true;
