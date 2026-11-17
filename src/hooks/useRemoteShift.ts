@@ -60,6 +60,7 @@ export function useRemoteShift(session: Session | null, onWsMessage?: (m: Record
   const [closedReason, setClosedReason] = useState<string | null>(null);
   const [lostAt, setLostAt] = useState<number | null>(null);
   const roomRef = useRef<string | undefined>(undefined);
+  const [activeLink, setActiveLink] = useState<ServerLink | null>(null);
   const linkRef = useRef<ServerLink | null>(null);
   const seq = useRef(0);
   const toastSeq = useRef(0);
@@ -75,7 +76,10 @@ export function useRemoteShift(session: Session | null, onWsMessage?: (m: Record
     setEngineers([]);
     setDesks([]);
     setClosedReason(null);
-    if (!session || !isDesk) return;
+    if (!session || !isDesk) {
+      setActiveLink(null);
+      return;
+    }
     const link = new ServerLink(session, {
       onStatus: s => {
         setStatus(s);
@@ -135,7 +139,8 @@ export function useRemoteShift(session: Session | null, onWsMessage?: (m: Record
       }
     });
     linkRef.current = link;
-    return () => { link.close(); if (linkRef.current === link) linkRef.current = null; };
+    setActiveLink(link);
+    return () => { link.close(); if (linkRef.current === link) linkRef.current = null; setActiveLink(null); };
   }, [session?.token, isDesk]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const remote = useMemo<RemoteShift | null>(() => {
@@ -151,5 +156,5 @@ export function useRemoteShift(session: Session | null, onWsMessage?: (m: Record
     };
   }, [state, status, revision, toast]);
 
-  return { remote, status, engineers, desks, closedReason, lostAt: state ? lostAt : null, waiting: isDesk && !state, link: linkRef.current };
+  return { remote, status, engineers, desks, closedReason, lostAt: state ? lostAt : null, waiting: isDesk && !state, link: activeLink };
 }

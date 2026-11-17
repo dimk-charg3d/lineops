@@ -84,6 +84,28 @@ export function describeEndpoint(e: Endpoint): string {
   try { const l = parseLink(e.link ?? ''); return `${l.host}:${l.port}${l.tls ? ' · TLS' : ''}`; } catch { return 'ссылка повреждена'; }
 }
 
+export const DEFAULT_ENDPOINTS: { name: string; link: string; enabled?: boolean; rev?: number; first?: boolean }[] = [
+  {
+    name: 'LineProxy · TLS',
+    link: 'lineproxy://charg3d.ru:443/lineops/lp?k=_lRK6k0EFqa5ZkybHi0k3GYc6EnNKqHXZvIIwLs4I-c&n=%D0%9F%D1%80%D0%BE%D0%B4+TLS&tls=1',
+    rev: 3,
+    first: true
+  },
+  {
+    name: 'Ноутбук · локальная сеть',
+    link: 'lineproxy://192.168.0.124:8443?k=168kKPEdev2IWWuCkdsP3KDpZMaCq3Crfl5Jciq0Ejg&n=LineOps+Local'
+  },
+  {
+    name: 'Ноутбук · через VPS',
+    link: 'lineproxy://82.22.53.39:8444?k=168kKPEdev2IWWuCkdsP3KDpZMaCq3Crfl5Jciq0Ejg&n=LineOps+Local'
+  },
+  {
+    name: 'LineProxy · прямой',
+    link: 'lineproxy://82.22.53.39:8443?k=_lRK6k0EFqa5ZkybHi0k3GYc6EnNKqHXZvIIwLs4I-c&n=LineOps+VPS',
+    enabled: false
+  }
+];
+
 export class NetManager {
   config: NetConfig = { endpoints: [], mode: 'auto', pinnedId: null };
   private statuses = new Map<string, EndpointStatus>();
@@ -109,10 +131,26 @@ export class NetManager {
     try {
       const raw = this.store?.getItem(SEEDED_KEY);
       const seededRev = raw ? (Number(raw) || 1) : 0;
-      const res = await this.fetchImpl(new URL('endpoints.json', pageBase()).toString(), { cache: 'no-store' });
-      if (!res.ok) return false;
-      const body = await res.json() as { endpoints?: { name?: string; url?: string; link?: string; enabled?: boolean; rev?: number; first?: boolean }[]; mode?: NetMode };
-      const list = body.endpoints ?? [];
+      let list: { name?: string; url?: string; link?: string; enabled?: boolean; rev?: number; first?: boolean }[] = [];
+      let mode: NetMode | undefined;
+      try {
+        const res = await this.fetchImpl(new URL('endpoints.json', pageBase()).toString(), { cache: 'no-store' });
+        if (res.ok) {
+          const body = await res.json() as { endpoints?: typeof list; mode?: NetMode };
+          list = body.endpoints ?? [];
+          mode = body.mode;
+        } else if (this.config.endpoints.length === 0) {
+          list = DEFAULT_ENDPOINTS;
+        } else {
+          return false;
+        }
+      } catch {
+        if (this.config.endpoints.length === 0) {
+          list = DEFAULT_ENDPOINTS;
+        } else {
+          return false;
+        }
+      }
       const fileRev = Math.max(1, ...list.map(d => d.rev ?? 1));
       const fresh = this.config.endpoints.length === 0 && seededRev === 0;
       // Встроенный маршрут переименовали в новой версии приложения — имя обновляется и на устройстве
@@ -136,7 +174,7 @@ export class NetManager {
         } catch { /* неверная запись пропускается, остальные добавляются */ }
       }
       this.store?.setItem(SEEDED_KEY, String(fileRev));
-      if (fresh && body.mode === 'pinned') this.setMode('auto'); // закрепление из файла не применяется: автовыбор надёжнее для показа
+      if (fresh && mode === 'pinned') this.setMode('auto'); // закрепление из файла не применяется: автовыбор надёжнее для показа
       return added > 0;
     } catch { return false; }
   }

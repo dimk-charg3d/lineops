@@ -53,8 +53,10 @@ const te = new TextEncoder();
 const td = new TextDecoder();
 
 export class LpError extends Error {
-  constructor(public code: 'bad_hello' | 'bad_key' | 'bad_tag' | 'bad_record' | 'replay' | 'too_big' | 'bad_message', message?: string) {
+  code: 'bad_hello' | 'bad_key' | 'bad_tag' | 'bad_record' | 'replay' | 'too_big' | 'bad_message';
+  constructor(code: 'bad_hello' | 'bad_key' | 'bad_tag' | 'bad_record' | 'replay' | 'too_big' | 'bad_message', message?: string) {
     super(message ?? code);
+    this.code = code;
     this.name = 'LpError';
   }
 }
@@ -184,7 +186,12 @@ interface Dir { key: Uint8Array; prefix: Uint8Array }
 export class Session {
   private sendSeq = 0;
   private recvSeq = 0;
-  constructor(private tx: Dir, private rx: Dir) {}
+  private tx: Dir;
+  private rx: Dir;
+  constructor(tx: Dir, rx: Dir) {
+    this.tx = tx;
+    this.rx = rx;
+  }
 
   private static header(type: number, seq: number): Uint8Array {
     const h = new Uint8Array(9);

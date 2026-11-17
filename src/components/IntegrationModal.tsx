@@ -4,7 +4,7 @@
  */
 import React, { useState } from 'react';
 import { ExternalLink, KeyRound, Plug, Terminal, X } from 'lucide-react';
-import { apiUrl } from '../services/serverLink';
+import { apiFetch, apiUrl } from '../services/serverLink';
 import { openRoleUi } from '../shiftLead/focus';
 
 const Code: React.FC<{ children: string }> = ({ children }) => (
@@ -39,8 +39,8 @@ export const IntegrationModal: React.FC<{ isOpen: boolean; room?: string; onClos
     setBusy(true);
     setResult(null);
     try {
-      const form = await (await fetch(apiUrl(`/api/requests/form?room=${room}`))).json();
-      const res = await fetch(url, {
+      const form = await (await apiFetch(`api/requests/form?room=${encodeURIComponent(room || '')}`, undefined)).json();
+      const res = await apiFetch('api/requests', undefined, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body(form.stands[0].id))
