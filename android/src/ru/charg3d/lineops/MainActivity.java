@@ -20,6 +20,7 @@ import android.text.InputType;
 import android.view.WindowManager;
 import android.webkit.HttpAuthHandler;
 import android.webkit.PermissionRequest;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -68,27 +69,71 @@ public class MainActivity extends Activity {
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
         // Сирена AOG звучит без нажатия: на телефоне инженера это и есть смысл тревоги
         s.setMediaPlaybackRequiresUserGesture(false);
-        s.setAllowFileAccess(false);
-        s.setAllowContentAccess(false);
+        s.setAllowFileAccess(true);
+        s.setAllowContentAccess(true);
         web.setBackgroundColor(0xFF0B1220);
         web.addJavascriptInterface(new NativeBridge(this), "LineOpsNative");
         web.setWebViewClient(new Client());
-        // Камера для входа по QR-коду сотрудника: страница просит видео — даём, если пользователь разрешил камеру.
-        // Только видео и только своей странице (ресурсы сайта лежат в APK)
+        // Выбор файлов (фото, видео, документы) и разрешения камеры/микрофона для WebRTC/LineTime
         web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView webView, ValueCallback<Uri[]> filePathCallback, FileChooserParams fileChooserParams) {
+                if (uploadMessage != null) {
+                    uploadMessage.onReceiveValue(null);
+                    uploadMessage = null;
+                }
+                uploadMessage = filePathCallback;
+                try {
+                    Intent intent = fileChooserParams.createIntent();
+                    startActivityForResult(intent, REQUEST_FILE_CHOOSER);
+                    return true;
+                } catch (Exception e) {
+                    try {
+                        Intent fallback = new Intent(Intent.ACTION_GET_CONTENT);
+                        fallback.addCategory(Intent.CATEGORY_OPENABLE);
+                        fallback.setType("*/*");
+                        startActivityForResult(Intent.createChooser(fallback, "Выбрать файл"), REQUEST_FILE_CHOOSER);
+                        return true;
+                    } catch (Exception ex) {
+                        uploadMessage = null;
+                        return false;
+                    }
+                }
+            }
+
             @Override
             public void onPermissionRequest(final PermissionRequest request) {
                 runOnUiThread(() -> {
-                    boolean onlyVideo = true;
-                    for (String r : request.getResources()) if (!PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)) onlyVideo = false;
-                    if (!onlyVideo || !base.getHost().equals(request.getOrigin().getHost())) { request.deny(); return; }
-                    if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                        request.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+                    if (request.getOrigin() != null && base.getHost() != null && !base.getHost().equalsIgnoreCase(request.getOrigin().getHost())) {
+                        request.deny();
+                        return;
+                    }
+                    List<String> granted = new ArrayList<>();
+                    List<String> toAsk = new ArrayList<>();
+                    for (String r : request.getResources()) {
+                        if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)) {
+                            if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                                granted.add(r);
+                            } else {
+                                toAsk.add(Manifest.permission.CAMERA);
+                            }
+                        } else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) {
+                            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                granted.add(r);
+                            } else {
+                                toAsk.add(Manifest.permission.RECORD_AUDIO);
+                            }
+                        }
+                    }
+                    if (toAsk.isEmpty()) {
+                        if (!granted.isEmpty()) request.grant(granted.toArray(new String[0]));
+                        else request.deny();
                     } else {
-                        pendingCamera = request;
-                        requestPermissions(new String[]{Manifest.permission.CAMERA}, REQUEST_CAMERA);
+                        pendingWebPermission = request;
+                        requestPermissions(toAsk.toArray(new String[0]), REQUEST_WEB_PERMISSIONS);
                     }
                 });
             }
@@ -211,6 +256,10 @@ public class MainActivity extends Activity {
     // --- Диктовка: WebView не умеет распознавать речь, поэтому её распознаёт система Android ---
     private static final int REQUEST_MIC = 3;
     private static final int REQUEST_CAMERA = 4;
+    private static final int REQUEST_FILE_CHOOSER = 5;
+    private static final int REQUEST_WEB_PERMISSIONS = 6;
+    private ValueCallback<Uri[]> uploadMessage;
+    private PermissionRequest pendingWebPermission;
     private PermissionRequest pendingCamera;
     private SpeechRecognizer recognizer;
     private boolean micWanted;
@@ -274,7 +323,46 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_FILE_CHOOSER) {
+            if (uploadMessage != null) {
+                Uri[] results = null;
+                if (resultCode == Activity.RESULT_OK && data != null) {
+                    if (data.getData() != null) {
+                        results = new Uri[]{data.getData()};
+                    } else if (data.getClipData() != null) {
+                        int count = data.getClipData().getItemCount();
+                        results = new Uri[count];
+                        for (int i = 0; i < count; i++) {
+                            results[i] = data.getClipData().getItemAt(i).getUri();
+                        }
+                    }
+                }
+                uploadMessage.onReceiveValue(results);
+                uploadMessage = null;
+            }
+        }
+    }
+
+    @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        if (requestCode == REQUEST_WEB_PERMISSIONS) {
+            PermissionRequest r = pendingWebPermission;
+            pendingWebPermission = null;
+            if (r == null) return;
+            List<String> granted = new ArrayList<>();
+            for (String res : r.getResources()) {
+                if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res) && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                    granted.add(res);
+                } else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res) && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    granted.add(res);
+                }
+            }
+            if (!granted.isEmpty()) r.grant(granted.toArray(new String[0]));
+            else r.deny();
+            return;
+        }
         if (requestCode == REQUEST_CAMERA) {
             PermissionRequest r = pendingCamera;
             pendingCamera = null;

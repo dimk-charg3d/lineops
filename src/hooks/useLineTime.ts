@@ -80,12 +80,25 @@ export function useLineTime(opts: UseLineTimeOptions) {
     };
   }, [room]);
 
+  // Запрос истории чата с сервера
+  const requestHistory = useCallback(() => {
+    if (serverLink) {
+      serverLink.send({ t: 'chat_history' });
+    }
+  }, [serverLink]);
+
   // Обработка сообщений с сервера WebSocket (если подключен)
   useEffect(() => {
     if (!serverLink) return;
-    // Запрос истории при подключении
-    serverLink.send({ t: 'chat_history' });
-  }, [serverLink, room]);
+    requestHistory();
+    // Периодическая досинхронизация при восстановлении соединения после обрывов связи
+    const interval = setInterval(() => {
+      if (serverLink && (serverLink.status === 'open' || serverLink.status === 'connecting')) {
+        serverLink.send({ t: 'chat_history' });
+      }
+    }, 10_000);
+    return () => clearInterval(interval);
+  }, [serverLink, room, requestHistory]);
 
   // Приём сообщений извне (вызывается из ServerLink onMessage)
   const handleIncomingServerMessage = useCallback((raw: Record<string, unknown>) => {
@@ -457,6 +470,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
     sendMessage,
     unreadCount: totalUnreadCount,
     unreadPerContact,
-    handleIncomingServerMessage
+    handleIncomingServerMessage,
+    requestHistory
   };
 }

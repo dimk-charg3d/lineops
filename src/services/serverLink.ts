@@ -572,6 +572,7 @@ export class ServerLink {
   private socket: SocketLike | null = null;
   private attempt = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private connectTimer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
   private lastSeen = 0;
   private serverBeats = false;
@@ -602,8 +603,15 @@ export class ServerLink {
 
   /** Телефон снова в сети (сменил вышку, вышел из лифта): не ждать паузы до следующей попытки */
   private onOnline = () => {
-    if (this.stopped || this.socket) return;
+    if (this.stopped) return;
     if (this.timer) clearTimeout(this.timer);
+    if (this.connectTimer) clearTimeout(this.connectTimer);
+    if (this.socket && this.status !== 'open') {
+      const dead = this.socket;
+      dead.onclose = dead.onmessage = dead.onerror = null;
+      try { dead.close(); } catch { /* уже закрыт */ }
+      this.socket = null;
+    }
     this.attempt = 0;
     this.open();
   };
@@ -616,11 +624,25 @@ export class ServerLink {
   private open() {
     if (this.stopped) return;
     this.setStatus('connecting');
+    if (this.connectTimer) clearTimeout(this.connectTimer);
+    this.connectTimer = setTimeout(() => {
+      if (this.status === 'connecting' && this.socket) {
+        const dead = this.socket;
+        dead.onclose = dead.onmessage = dead.onerror = null;
+        try { dead.close(); } catch { /* уже закрыт */ }
+        this.socket = null;
+        this.setStatus('closed');
+        if (!this.base) net.reportSocketFailure();
+        this.schedule();
+      }
+    }, 10_000);
+
     let ws: SocketLike;
     try {
       // С явным адресом — напрямую; иначе по маршруту из настроек (прямой или через узел LineProxy)
       ws = this.base ? (new WebSocket(wsUrl(this.base)) as unknown as SocketLike) : net.openSocket(wsUrl);
     } catch {
+      if (this.connectTimer) clearTimeout(this.connectTimer);
       this.schedule();
       return;
     }
@@ -638,6 +660,7 @@ export class ServerLink {
       this.lastSeen = Date.now();
       if (m.t === 'hb') { this.serverBeats = true; return; }
       if (m.t === 'ready') {
+        if (this.connectTimer) { clearTimeout(this.connectTimer); this.connectTimer = null; }
         this.setStatus('open');
         this.flushPending();
       }
@@ -645,6 +668,7 @@ export class ServerLink {
       this.handlers.onMessage(m);
     };
     ws.onclose = ev => {
+      if (this.connectTimer) { clearTimeout(this.connectTimer); this.connectTimer = null; }
       this.socket = null;
       if (this.stopped) return;
       if (DENIED_CODES.has(ev.code)) { this.pending = []; this.setStatus('denied'); return; }
@@ -678,7 +702,7 @@ export class ServerLink {
       this.socket.send(JSON.stringify(msg));
       return true;
     }
-    if (this.status === 'connecting') {
+    if (this.status === 'connecting' || this.status === 'closed') {
       if (this.pending.length < 50) this.pending.push(msg);
       return true;
     }
@@ -691,6 +715,7 @@ export class ServerLink {
     clearInterval(this.watchdog);
     if (typeof window !== 'undefined') window.removeEventListener('online', this.onOnline);
     if (this.timer) clearTimeout(this.timer);
+    if (this.connectTimer) clearTimeout(this.connectTimer);
     this.socket?.close();
     this.socket = null;
   }
