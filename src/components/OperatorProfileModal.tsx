@@ -13,6 +13,8 @@ import { UserCheck, X, Shield, FileCheck2, User, UserPlus } from 'lucide-react';
 import {
   OperatorProfile,
   formatShortName,
+  validateOperatorName,
+  validateTabNo,
   loadStoredOperatorProfile,
   saveStoredOperatorProfile,
   loadStoredPartnerProfile,
@@ -86,7 +88,13 @@ export const OperatorProfileModal: React.FC<OperatorProfileModalProps> = ({
   const shortName = useMemo(() => formatShortName(fullName), [fullName]);
   const partnerShortName = useMemo(() => formatShortName(partnerFullName), [partnerFullName]);
 
-  const isValid = fullName.trim().split(/\s+/).length >= 2 && tabNo.trim().length > 0;
+  const nameValidation = useMemo(() => validateOperatorName(fullName), [fullName]);
+  const tabValidation = useMemo(() => validateTabNo(tabNo), [tabNo]);
+  const partnerNameValidation = useMemo(() => withPartner && partnerFullName.trim() ? validateOperatorName(partnerFullName) : { valid: true }, [withPartner, partnerFullName]);
+  const partnerTabValidation = useMemo(() => withPartner && partnerTabNo.trim() ? validateTabNo(partnerTabNo) : { valid: true }, [withPartner, partnerTabNo]);
+
+  const isValid = nameValidation.valid && tabValidation.valid &&
+    (!withPartner || ((!partnerFullName.trim() || partnerNameValidation.valid) && (!partnerTabNo.trim() || partnerTabValidation.valid)));
 
   const partnerRole = role === 'SHIFT_LEAD' ? 'DISPATCHER' : 'SHIFT_LEAD';
 
@@ -108,18 +116,20 @@ export const OperatorProfileModal: React.FC<OperatorProfileModalProps> = ({
     if (e) e.preventDefault();
     if (!isValid) return;
 
+    const cleanFullName = nameValidation.normalized || fullName.trim();
     const profile: OperatorProfile = {
-      fullName: fullName.trim(),
-      shortName: shortName || fullName.trim(),
+      fullName: cleanFullName,
+      shortName: shortName || cleanFullName,
       tabNo: tabNo.trim(),
       role
     };
 
     let partnerProfile: OperatorProfile | undefined = undefined;
     if (withPartner && partnerFullName.trim() && partnerTabNo.trim()) {
+      const cleanPartnerName = partnerNameValidation.normalized || partnerFullName.trim();
       partnerProfile = {
-        fullName: partnerFullName.trim(),
-        shortName: partnerShortName || partnerFullName.trim(),
+        fullName: cleanPartnerName,
+        shortName: partnerShortName || cleanPartnerName,
         tabNo: partnerTabNo.trim(),
         role: partnerRole
       };
@@ -245,9 +255,15 @@ export const OperatorProfileModal: React.FC<OperatorProfileModalProps> = ({
                 autoFocus
                 required
               />
-              <div className="text-[11px] mt-1" style={{ color: 'var(--text-3)' }}>
-                В документах и CRS: <span className="font-medium" style={{ color: 'var(--text)' }}>{shortName || '—'}</span>
-              </div>
+              {fullName.trim().length > 0 && !nameValidation.valid ? (
+                <div className="text-[11px] mt-1" style={{ color: 'var(--danger)' }}>
+                  {nameValidation.error}
+                </div>
+              ) : (
+                <div className="text-[11px] mt-1" style={{ color: 'var(--text-3)' }}>
+                  В документах и CRS: <span className="font-medium" style={{ color: 'var(--text)' }}>{shortName || '—'}</span>
+                </div>
+              )}
             </div>
 
             <div>
@@ -263,6 +279,11 @@ export const OperatorProfileModal: React.FC<OperatorProfileModalProps> = ({
                 className="ui-input num w-full text-[13.5px] font-semibold"
                 required
               />
+              {tabNo.trim().length > 0 && !tabValidation.valid && (
+                <div className="text-[11px] mt-1" style={{ color: 'var(--danger)' }}>
+                  {tabValidation.error}
+                </div>
+              )}
             </div>
           </div>
 

@@ -370,11 +370,12 @@ export function App() {
   });
   incomingChatRef.current = lineTime.handleIncomingServerMessage;
 
-  // Идентификация оператора на данном устройстве: при старте новой смены окно выбора ФИО открывается само
-  const currentShiftKey = serverAuth.session?.room ? `room-${serverAuth.session.room}` : 'local-default';
+  // Идентификация оператора на данном устройстве: при старте новой серверной смены окно выбора ФИО открывается
+  const currentShiftKey = serverAuth.session?.room ? `room-${serverAuth.session.room}` : null;
   const promptedShiftRef = useRef<string | null>(null);
 
   useEffect(() => {
+    if (!currentShiftKey) return;
     if (promptedShiftRef.current !== currentShiftKey) {
       promptedShiftRef.current = currentShiftKey;
       if (!isProfileConfirmedForShift(currentShiftKey, 'DISPATCHER')) {
@@ -480,6 +481,38 @@ export function App() {
       return { x: f.x, y: f.y, label: `${f.code || f.name} · ${c.inside}/${c.total}` };
     });
   }, [emergency, activeFacilities]);
+
+  const handleAutoLoginLineops = useCallback(async () => {
+    try {
+      const checkRes = await checkAccount('lineops', 'lineops');
+      if (!checkRes.ok) {
+        setIsLoginOpen(true);
+        return;
+      }
+      const targetRole: 'SHIFT_LEAD' | 'DISPATCHER' = checkRes.role === 'SHIFT_LEAD' ? 'SHIFT_LEAD' : 'DISPATCHER';
+      if (checkRes.shifts && checkRes.shifts.length > 0) {
+        const res = await serverAuth.enter('login', 'lineops', 'lineops', {
+          role: targetRole,
+          room: checkRes.shifts[0].code
+        });
+        if (res.ok) {
+          showNotification(`Подключено к смене ${res.session.room} (lineops)`, 4000);
+          return;
+        }
+      }
+      const res = await serverAuth.enter('login', 'lineops', 'lineops', {
+        role: 'SHIFT_LEAD',
+        create: true
+      });
+      if (res.ok) {
+        showNotification(`Открыта новая смена ${res.session.room} (lineops)`, 4000);
+        return;
+      }
+      setIsLoginOpen(true);
+    } catch {
+      setIsLoginOpen(true);
+    }
+  }, [serverAuth, showNotification]);
 
   // Роль на сервере — режим того же аккаунта, а не отдельный вход: переключаем токен
   // и уходим в интерфейс выбранной роли. Без сервера остаётся локальный выбор.
@@ -1223,7 +1256,7 @@ export function App() {
           isOpen={isOperatorModalOpen}
           initialRole={role === 'SHIFT_LEAD' ? 'SHIFT_LEAD' : 'DISPATCHER'}
           shiftCode={serverAuth.session?.room ?? null}
-          allowDismiss={activeOperator !== null}
+          allowDismiss={true}
           onClose={() => setIsOperatorModalOpen(false)}
           onConfirm={handleConfirmOperator}
         />
@@ -1347,7 +1380,7 @@ export function App() {
             return res.reason === 'room_closed' ? 'Смены с таким кодом нет или она уже закрыта' : res.reason === 'too_many' ? 'Слишком много попыток, подождите минуту' : res.reason === 'offline' ? 'Сервер не отвечает' : 'Не удалось присоединиться';
           } : undefined,
           notHost: false,
-          onLoginClick: () => setIsLoginOpen(true),
+          onLoginClick: serverAuth.session ? () => setIsLoginOpen(true) : handleAutoLoginLineops,
           onLogout: serverAuth.logout
         } : undefined}
         workerCount={workers.length}
