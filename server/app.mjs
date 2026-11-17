@@ -367,10 +367,10 @@ export function createApp({
     const id = typeof d?.id === 'string' ? d.id : '';
     if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) return {};
     const name = typeof d.label === 'string' ? d.label.replace(/[^\p{L}\p{N} .,·/()_+-]/gu, '').trim().slice(0, 48) : '';
-    return { dev: createHash('sha256').update(`lineops-device:${id}`).digest('hex').slice(0, 4).toUpperCase(), ...(name ? { devName: name } : {}) };
+    return { dev: createHash('sha256').update(`lineops-device:${id}`).digest('hex').slice(0, 4).toUpperCase(), deviceId: id, ...(name ? { devName: name } : {}) };
   };
   /** Отпечаток переходит из прежнего токена при продлении, смене роли и переходе на другой аэропорт */
-  const carryDevice = w => (w?.dev ? { dev: w.dev, ...(w.devName ? { devName: w.devName } : {}) } : {});
+  const carryDevice = w => (w?.dev ? { dev: w.dev, ...(w.devName ? { devName: w.devName } : {}), ...(w.deviceId ? { deviceId: w.deviceId } : {}) } : {});
 
   const issue = (session, ctx = null) => {
     const engineer = session.role === ROLES.ENGINEER;
@@ -1478,7 +1478,25 @@ export function createApp({
           return;
         }
         hub = room.host;
-        client = { sid: w.sid, role: w.role, login: w.login, workerId: w.workerId ?? null, dev: w.dev ?? null, devName: w.devName ?? null, send, kick: () => close(4410, 'room_closed'), congested: () => ws.bufferedAmount > WS_BACKLOG_BYTES };
+        client = {
+          sid: w.sid,
+          role: w.role,
+          login: w.login,
+          workerId: w.workerId ?? null,
+          dev: w.dev ?? null,
+          devName: w.devName ?? null,
+          deviceId: w.deviceId ?? w.dev ?? null,
+          send,
+          kick: reason => {
+            try {
+              if (reason === 'session_preempted') {
+                send({ t: 'session_preempted', reason: 'Сессия завершена: выполнен вход с другого устройства.' });
+              }
+            } catch {}
+            close(reason === 'session_preempted' ? 4009 : 4410, typeof reason === 'string' ? reason : 'room_closed');
+          },
+          congested: () => ws.bufferedAmount > WS_BACKLOG_BYTES
+        };
         conn.client = client;
         if (w.jti) {
           if (!socketsByJti.has(w.jti)) socketsByJti.set(w.jti, new Set());

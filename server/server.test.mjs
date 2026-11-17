@@ -25,8 +25,8 @@ const call = (id, over = {}) => ({
   requiredCrew: [{ categoryCode: 'B1', count: 1 }], ...over
 });
 
-const fake = (role, login, workerId = null) => {
-  const c = { role, login, workerId, got: [], send(m) { c.got.push(m); } };
+const fake = (role, login, workerId = null, deviceId = null) => {
+  const c = { role, login, workerId, deviceId, got: [], send(m) { c.got.push(m); } };
   c.last = t => [...c.got].reverse().find(m => m.t === t);
   return c;
 };
@@ -789,5 +789,31 @@ describe('сервер целиком: HTTP и WebSocket', () => {
     });
     expect(err).toBeNull();
     expect(host.engine.getState().shiftOperators?.dispatcher?.shortName).toBe('Фастовец Д.Н.');
+  });
+
+  it('вход второго устройства под тем же workerId вытесняет предыдущую сессию инженера', () => {
+    const { host } = setup();
+    const me = host.engine.getState().workers[0].id;
+    const dev1 = fake(ROLES.ENGINEER, me, me, 'dev-alpha');
+    const dev2 = fake(ROLES.ENGINEER, me, me, 'dev-beta');
+    host.addClient(dev1);
+    expect([...host.clients]).toContain(dev1);
+
+    host.addClient(dev2);
+    expect([...host.clients]).not.toContain(dev1);
+    expect([...host.clients]).toContain(dev2);
+    expect(dev1.last('session_preempted')).toMatchObject({ t: 'session_preempted' });
+  });
+
+  it('реконнект того же устройства (deviceId) тихо замещает старый сокет без session_preempted', () => {
+    const { host } = setup();
+    const me = host.engine.getState().workers[0].id;
+    const socketOld = fake(ROLES.ENGINEER, me, me, 'dev-alpha');
+    const socketNew = fake(ROLES.ENGINEER, me, me, 'dev-alpha');
+    host.addClient(socketOld);
+    host.addClient(socketNew);
+    expect([...host.clients]).not.toContain(socketOld);
+    expect([...host.clients]).toContain(socketNew);
+    expect(socketOld.last('session_preempted')).toBeUndefined();
   });
 });

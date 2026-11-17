@@ -588,9 +588,35 @@ export class ShiftHost {
   }
 
   addClient(client) {
+    if (client.role === ROLES.ENGINEER && client.workerId) {
+      // Исключаем одновременную работу двух устройств под одним именем инженера
+      for (const existing of [...this.clients]) {
+        if (existing.role === ROLES.ENGINEER && existing.workerId === client.workerId && existing !== client) {
+          const isSameDevice = client.deviceId && existing.deviceId && client.deviceId === existing.deviceId;
+          if (isSameDevice) {
+            // Реконнект того же устройства (переключение Wi-Fi/соты): тихо гасим повисший старый сокет
+            existing.kick?.('reconnected');
+            this.removeClient(existing);
+          } else {
+            // Другое устройство: вытесняем старую сессию для безопасности смены
+            existing.send?.({
+              t: 'session_preempted',
+              reason: 'Сессия завершена: вход выполнен с другого устройства.'
+            });
+            existing.kick?.('session_preempted');
+            this.removeClient(existing);
+            this.store.addEvent(this.now(), client.login, 'preempt_engineer_device', {
+              workerId: client.workerId,
+              oldDev: existing.dev ?? null,
+              newDev: client.dev ?? null
+            });
+          }
+        }
+      }
+      this.seenEngineers.add(client.workerId);
+    }
     this.clients.add(client);
     if (isDesk(client.role) && !String(client.login).startsWith('tg:')) this.seenDesks.add(client.login);
-    else if (client.role === ROLES.ENGINEER && client.workerId) this.seenEngineers.add(client.workerId);
     this.store.addEvent(this.now(), client.login, 'connect', { role: client.role, workerId: client.workerId ?? null });
     const state = this.engine.getState();
     if (isDesk(client.role)) {

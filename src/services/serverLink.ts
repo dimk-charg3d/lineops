@@ -544,8 +544,9 @@ export function saveSession(session: Session | null, scope: 'desk' | 'engineer' 
   } catch { /* режим без хранилища */ }
 }
 
-/** room_closed — смена закрыта на сервере: переподключаться некуда */
-export type LinkStatus = 'connecting' | 'open' | 'closed' | 'denied' | 'room_closed';
+/** room_closed — смена закрыта на сервере: переподключаться некуда
+ * preempted — выполнен вход с другого устройства: повторные подключения блокируются */
+export type LinkStatus = 'connecting' | 'open' | 'closed' | 'denied' | 'room_closed' | 'preempted';
 
 export interface LinkHandlers {
   onMessage: (msg: Record<string, unknown>) => void;
@@ -636,6 +637,7 @@ export class ServerLink {
       this.lastSeen = Date.now();
       if (m.t === 'hb') { this.serverBeats = true; return; }
       if (m.t === 'ready') this.setStatus('open');
+      if (m.t === 'session_preempted') { this.setStatus('preempted'); return; }
       this.handlers.onMessage(m);
     };
     ws.onclose = ev => {
@@ -643,6 +645,7 @@ export class ServerLink {
       if (this.stopped) return;
       if (DENIED_CODES.has(ev.code)) { this.setStatus('denied'); return; }
       if (ev.code === 4410) { this.setStatus('room_closed'); return; }
+      if (ev.code === 4009 || this.status === 'preempted') { this.setStatus('preempted'); return; }
       this.setStatus('closed');
       // Сокет оборвался сам (не отказ в доступе и не закрытие смены): возможно, маршрут умер — выбрать другой
       if (!this.base && ev.code === 1006) net.reportSocketFailure();

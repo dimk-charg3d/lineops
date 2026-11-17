@@ -89,7 +89,7 @@ interface HeaderProps {
   server?: {
     /** Логин вошедшего; null — вход не выполнен */
     user: string | null;
-    status: 'connecting' | 'open' | 'closed' | 'denied' | 'room_closed' | null;
+    status: 'connecting' | 'open' | 'closed' | 'denied' | 'room_closed' | 'preempted' | null;
     /** Код своей смены на сервере (K7Q2); null — работаем в этой вкладке */
     room?: string | null;
     /** Почему смену начать не удалось */
