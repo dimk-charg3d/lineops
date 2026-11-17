@@ -1648,6 +1648,7 @@ export function App() {
             messages={lineTime.activeMessages}
             onSendMessage={lineTime.sendMessage}
             currentUserId={chatUser.id}
+            archive={lineTime.archive}
           />
         )}
 

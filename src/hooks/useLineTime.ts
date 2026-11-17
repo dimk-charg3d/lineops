@@ -1,11 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChatAttachmentPayload, ChatContact, ChatMessage, ChatRole } from '../types/chat';
+import {
+  ArchivedChatSummary,
+  ChatAttachmentPayload,
+  ChatContact,
+  ChatMessage,
+  ChatRole
+} from '../types/chat';
 import { OtoTask, Worker } from '../types';
 import {
+  findWorkerActiveTask,
   findWorkerStand,
   formatContactLabel,
+  loadChatArchive,
   loadChatHistory,
   openChatBroadcast,
+  saveChatArchive,
   saveChatHistory
 } from '../services/lineTime';
 import { ServerLink } from '../services/serverLink';
@@ -136,8 +145,8 @@ export function useLineTime(opts: UseLineTimeOptions) {
     const trimmed = text.trim();
     if (!trimmed && !photoUrl && !videoUrl && !fileUrl && !audioUrl) return;
 
-    const myStand = currentUser.role === 'ENGINEER'
-      ? findWorkerStand(currentUser.id, shiftTasks)
+    const myTask = currentUser.role === 'ENGINEER'
+      ? findWorkerActiveTask(currentUser.id, shiftTasks)
       : null;
 
     const msg: ChatMessage = {
@@ -146,8 +155,9 @@ export function useLineTime(opts: UseLineTimeOptions) {
       senderId: currentUser.id,
       senderName: currentUser.name,
       senderRole: currentUser.role,
-      stand: myStand?.stand ?? currentUser.stand ?? null,
-      tail: myStand?.tail ?? currentUser.tail ?? null,
+      stand: myTask?.stand ?? currentUser.stand ?? null,
+      tail: myTask?.tail ?? currentUser.tail ?? null,
+      taskLabel: myTask?.taskLabel ?? null,
       recipientId,
       text: trimmed,
       photoUrl: photoUrl || null,
@@ -178,33 +188,85 @@ export function useLineTime(opts: UseLineTimeOptions) {
     }
   }, [currentUser, room, serverLink, shiftTasks]);
 
+  // Архив чатов (до 100 завершённых диалогов и задач)
+  const [archive, setArchive] = useState<ArchivedChatSummary[]>(() => loadChatArchive(room));
+
+  // Автоматическое наполнение архива по завершённым вызовам и закрытым диалогам
+  useEffect(() => {
+    const list: ArchivedChatSummary[] = [...loadChatArchive(room)];
+    const existingIds = new Set(list.map(a => a.id));
+
+    // 1. Завершённые заявки с бригадой
+    for (const t of shiftTasks) {
+      if (t.status === 'COMPLETED') {
+        const brigadeId = `crew_${t.id}`;
+        if (!existingIds.has(brigadeId)) {
+          const crewMsgs = messages.filter(m => m.recipientId === brigadeId);
+          const lastMsg = crewMsgs[crewMsgs.length - 1];
+          const members = (t.crew || []).map(c => c.workerName.split(' ')[0]).join(', ');
+          list.unshift({
+            id: brigadeId,
+            title: `Бригада: ${t.id}`,
+            subtitle: `Стоянка ${t.standLabel}${t.tailNumber ? ` [${t.tailNumber}]` : ''} · ${members}`,
+            role: 'ENGINEER',
+            stand: t.standLabel,
+            tail: t.tailNumber,
+            taskLabel: `${t.id} · ст. ${t.standLabel}`,
+            lastMessageText: lastMsg?.text || (lastMsg?.audioUrl ? '🎤 Голосовое' : 'Заявка закрыта'),
+            timestamp: lastMsg?.timestamp || Date.now(),
+            messageCount: crewMsgs.length
+          });
+          existingIds.add(brigadeId);
+        }
+      }
+    }
+
+    const trimmed = list.slice(0, 100);
+    setArchive(trimmed);
+    saveChatArchive(room, trimmed);
+  }, [messages, room, shiftTasks]);
+
   // Непрочитанные сообщения для текущего пользователя
   const unreadPerContact = useMemo(() => {
     const counts: Record<string, number> = {};
     const myId = currentUser.id;
     const isDesk = currentUser.role === 'DISPATCHER' || currentUser.role === 'SHIFT_LEAD';
+    const myTask = currentUser.role === 'ENGINEER' ? findWorkerActiveTask(myId, shiftTasks) : null;
+    const myBrigadeId = myTask && myTask.crew.length > 1 ? `crew_${myTask.taskId}` : null;
 
     for (const m of messages) {
       // Свои сообщения не считаем
       if (m.senderId === myId) continue;
-      // Если тред сейчас активен и открыт, сообщение считается прочитанным
-      const threadId = m.recipientId === 'all'
-        ? 'all'
-        : (isDesk ? m.senderId : (m.recipientId === 'desk' ? 'desk' : m.senderId));
+
+      let threadId = m.recipientId;
+      if (m.recipientId === 'all') {
+        threadId = 'all';
+      } else if (m.recipientId === 'desk') {
+        threadId = 'desk';
+      } else if (m.recipientId === 'lead') {
+        threadId = 'lead';
+      } else if (m.recipientId.startsWith('crew_')) {
+        threadId = m.recipientId;
+      } else if (isDesk) {
+        threadId = m.senderId;
+      } else {
+        threadId = m.senderId;
+      }
 
       if (threadId === activeContactId) continue;
 
       // Проверяем, адресовано ли сообщение мне
       const isForMe = m.recipientId === 'all'
         || m.recipientId === myId
-        || (isDesk && m.recipientId === 'desk');
+        || (isDesk && (m.recipientId === 'desk' || m.recipientId === 'lead'))
+        || (myBrigadeId && m.recipientId === myBrigadeId);
 
       if (isForMe) {
         counts[threadId] = (counts[threadId] || 0) + 1;
       }
     }
     return counts;
-  }, [activeContactId, currentUser.id, currentUser.role, messages]);
+  }, [activeContactId, currentUser.id, currentUser.role, messages, shiftTasks]);
 
   const totalUnreadCount = useMemo(() => {
     return Object.values(unreadPerContact).reduce((sum, n) => sum + n, 0);
@@ -226,8 +288,23 @@ export function useLineTime(opts: UseLineTimeOptions) {
       lastMessage: lastAllMsg ?? null
     });
 
-    // 2. Если мы инженер — контакт диспетчерской
+    // 2. Если мы инженер:
     if (!isDesk) {
+      // Начальник смены
+      const lastLeadMsg = [...messages].reverse().find(m =>
+        (m.recipientId === 'lead' && (m.senderId === currentUser.id || m.senderRole === 'SHIFT_LEAD')) ||
+        (m.senderId === 'lead' && m.recipientId === currentUser.id)
+      );
+      list.push({
+        id: 'lead',
+        name: 'Начальник смены',
+        role: 'SHIFT_LEAD',
+        isOnline: onlineDesks.some(d => d.role === 'SHIFT_LEAD') || onlineDesks.length > 0,
+        unreadCount: unreadPerContact['lead'] || 0,
+        lastMessage: lastLeadMsg ?? null
+      });
+
+      // Диспетчерская
       const lastDeskMsg = [...messages].reverse().find(m =>
         (m.senderId === 'desk' && m.recipientId === currentUser.id) ||
         (m.senderId === currentUser.id && m.recipientId === 'desk')
@@ -240,12 +317,34 @@ export function useLineTime(opts: UseLineTimeOptions) {
         unreadCount: unreadPerContact['desk'] || 0,
         lastMessage: lastDeskMsg ?? null
       });
+
+      // Динамическая группа «Бригада»: составляется, если на активную заявку назначено > 1 человека (соло — без группы)
+      const myTask = findWorkerActiveTask(currentUser.id, shiftTasks);
+      if (myTask && myTask.crew.length > 1) {
+        const brigadeId = `crew_${myTask.taskId}`;
+        const lastCrewMsg = [...messages].reverse().find(m => m.recipientId === brigadeId);
+        const members = myTask.crew.filter(c => c.workerId !== currentUser.id).map(c => c.workerName.split(' ')[0]).join(', ');
+        list.push({
+          id: brigadeId,
+          name: `Бригада: ${myTask.taskId}`,
+          role: 'ENGINEER',
+          stand: myTask.stand,
+          tail: myTask.tail,
+          currentTaskLabel: myTask.taskLabel,
+          currentTaskId: myTask.taskId,
+          isBrigade: true,
+          specialization: `Состав: вы + ${members}`,
+          isOnline: true,
+          unreadCount: unreadPerContact[brigadeId] || 0,
+          lastMessage: lastCrewMsg ?? null
+        });
+      }
     }
 
-    // 3. Сотрудники смены (инженеры / техники)
+    // 3. Сотрудники смены (коллеги-инженеры / техники)
     for (const w of shiftWorkers) {
       if (w.id === currentUser.id) continue;
-      const standInfo = findWorkerStand(w.id, shiftTasks);
+      const taskInfo = findWorkerActiveTask(w.id, shiftTasks);
       const isOnline = onlineEngineers.includes(w.id);
 
       const lastWorkerMsg = [...messages].reverse().find(m =>
@@ -257,8 +356,10 @@ export function useLineTime(opts: UseLineTimeOptions) {
         id: w.id,
         name: w.name,
         role: 'ENGINEER',
-        stand: standInfo?.stand ?? null,
-        tail: standInfo?.tail ?? null,
+        stand: taskInfo?.stand ?? null,
+        tail: taskInfo?.tail ?? null,
+        currentTaskLabel: taskInfo?.taskLabel ?? null,
+        currentTaskId: taskInfo?.taskId ?? null,
         specialization: w.position || w.categoryCode,
         isOnline,
         unreadCount: unreadPerContact[w.id] || 0,
@@ -289,8 +390,12 @@ export function useLineTime(opts: UseLineTimeOptions) {
     return list.sort((a, b) => {
       if (a.id === 'all') return -1;
       if (b.id === 'all') return 1;
+      if (a.id === 'lead') return -1;
+      if (b.id === 'lead') return 1;
       if (a.id === 'desk') return -1;
       if (b.id === 'desk') return 1;
+      if (a.isBrigade && !b.isBrigade) return -1;
+      if (!a.isBrigade && b.isBrigade) return 1;
       if (a.unreadCount !== b.unreadCount) return b.unreadCount - a.unreadCount;
       const timeA = a.lastMessage?.timestamp || 0;
       const timeB = b.lastMessage?.timestamp || 0;
@@ -298,7 +403,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
       if (a.isOnline !== b.isOnline) return Number(b.isOnline) - Number(a.isOnline);
       return a.name.localeCompare(b.name);
     });
-  }, [currentUser, messages, onlineDesks.length, onlineEngineers, shiftTasks, shiftWorkers, unreadPerContact]);
+  }, [currentUser, messages, onlineDesks, onlineEngineers, shiftTasks, shiftWorkers, unreadPerContact]);
 
   // Сообщения выбранного контакта
   const activeMessages = useMemo(() => {
@@ -317,6 +422,18 @@ export function useLineTime(opts: UseLineTimeOptions) {
       );
     }
 
+    if (activeContactId === 'lead') {
+      return messages.filter(m =>
+        (m.recipientId === 'lead' && (m.senderId === myId || m.senderRole === 'SHIFT_LEAD')) ||
+        (m.senderId === 'lead' && m.recipientId === myId) ||
+        (m.senderRole === 'SHIFT_LEAD' && (m.recipientId === myId || m.recipientId === 'all'))
+      );
+    }
+
+    if (activeContactId.startsWith('crew_')) {
+      return messages.filter(m => m.recipientId === activeContactId);
+    }
+
     // Личный диалог с сотрудником или пилотом
     return messages.filter(m => {
       const match1 = (m.senderId === activeContactId && (m.recipientId === myId || (isDesk && m.recipientId === 'desk')));
@@ -332,6 +449,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
   return {
     messages,
     contacts,
+    archive,
     activeContactId,
     setActiveContactId,
     activeContact,

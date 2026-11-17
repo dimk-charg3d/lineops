@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   Video,
@@ -11,9 +11,17 @@ import {
   ArrowLeft,
   Users,
   Check,
-  Trash2
+  Trash2,
+  ChevronDown,
+  ChevronRight,
+  Radio,
+  Archive,
+  Shield,
+  Headphones,
+  User,
+  Search
 } from 'lucide-react';
-import { ChatAttachmentPayload, ChatContact, ChatMessage } from '../types/chat';
+import { ArchivedChatSummary, ChatAttachmentPayload, ChatContact, ChatMessage } from '../types/chat';
 import { formatContactLabel, formatFileSize, readFileAsDataUrl } from '../services/lineTime';
 import { compressImage } from '../services/imageCompression';
 import { AudioMessagePlayer } from '../components/AudioMessagePlayer';
@@ -28,6 +36,7 @@ interface EngineerChatProps {
   messages: ChatMessage[];
   onSendMessage: (recipientId: string, text: string, attachments?: ChatAttachmentPayload | string | null) => void;
   currentWorkerId: string;
+  archive?: ArchivedChatSummary[];
 }
 
 export const EngineerChat: React.FC<EngineerChatProps> = ({
@@ -38,7 +47,8 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
   activeContact,
   messages,
   onSendMessage,
-  currentWorkerId
+  currentWorkerId,
+  archive = []
 }) => {
   const [inputText, setInputText] = useState('');
   const [selectedPhoto, setSelectedPhoto] = useState<string | null>(null);
@@ -49,6 +59,13 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
   const [enlargedPhoto, setEnlargedPhoto] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
 
+  // Выпадающий список каналов и режим «Архив»
+  const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+  const [isColleaguesOpen, setIsColleaguesOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<'chat' | 'archive'>('chat');
+  const [archiveSearch, setArchiveSearch] = useState('');
+  const dropdownRef = useRef<HTMLDivElement | null>(null);
+
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -56,16 +73,41 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
 
   const voice = useVoiceRecorder();
 
+  // Каналы и группы для инженера
+  const leadContact = useMemo(() => contacts.find(c => c.id === 'lead' || c.role === 'SHIFT_LEAD'), [contacts]);
+  const deskContact = useMemo(() => contacts.find(c => c.id === 'desk' || c.role === 'DISPATCHER'), [contacts]);
+  const brigadeContact = useMemo(() => contacts.find(c => c.isBrigade), [contacts]);
+  const colleagues = useMemo(
+    () => contacts.filter(c => c.role === 'ENGINEER' && !c.isBrigade && c.id !== currentWorkerId),
+    [contacts, currentWorkerId]
+  );
+  const allContact = useMemo(() => contacts.find(c => c.id === 'all'), [contacts]);
+
+  // Закрытие выпадающего списка по клику вне
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        setIsDropdownOpen(false);
+      }
+    };
+    if (isDropdownOpen) {
+      document.addEventListener('mousedown', handleClickOutside);
+    }
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [isDropdownOpen]);
+
   // При первом открытии, если контакт не выбран, открываем Диспетчерскую по умолчанию
   useEffect(() => {
-    if (!activeContactId) {
+    if (!activeContactId && viewMode === 'chat') {
       onSelectContact('desk');
     }
-  }, [activeContactId, onSelectContact]);
+  }, [activeContactId, onSelectContact, viewMode]);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, activeContactId]);
+    if (viewMode === 'chat') {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [messages.length, activeContactId, viewMode]);
 
   const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -191,6 +233,27 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
     }
   };
 
+  const filteredArchive = useMemo(() => {
+    const q = archiveSearch.trim().toLowerCase();
+    if (!q) return archive;
+    return archive.filter(a =>
+      a.title.toLowerCase().includes(q) ||
+      (a.subtitle && a.subtitle.toLowerCase().includes(q)) ||
+      (a.taskLabel && a.taskLabel.toLowerCase().includes(q)) ||
+      (a.lastMessageText && a.lastMessageText.toLowerCase().includes(q))
+    );
+  }, [archive, archiveSearch]);
+
+  const currentChannelTitle = useMemo(() => {
+    if (viewMode === 'archive') return 'Архив';
+    if (activeContactId === 'lead') return 'Нач. смены';
+    if (activeContactId === 'desk') return 'Диспетчерская';
+    if (brigadeContact && activeContactId === brigadeContact.id) return 'Бригада';
+    if (activeContactId === 'all') return 'Общий эфир';
+    if (activeContact) return activeContact.name.split(' ')[0] || activeContact.name;
+    return 'Диспетчерская';
+  }, [activeContact, activeContactId, brigadeContact, viewMode]);
+
   return (
     <div
       className="fixed inset-0 z-50 flex flex-col md:max-w-[520px] md:mx-auto"
@@ -212,9 +275,22 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
 
           <div className="min-w-0">
             <div className="text-[14.5px] font-semibold flex items-center gap-1.5 leading-tight truncate">
-              {activeContact ? (
+              {viewMode === 'archive' ? (
+                <>
+                  <Archive className="w-4 h-4 text-purple-400 shrink-0" />
+                  <span className="truncate">Архив чатов</span>
+                  <span className="num text-[11px] px-1.5 py-0.2 rounded font-semibold bg-purple-900/50 text-purple-200">
+                    {archive.length}
+                  </span>
+                </>
+              ) : activeContact ? (
                 <>
                   <span className="truncate">{formatContactLabel(activeContact)}</span>
+                  {activeContact.currentTaskLabel && (
+                    <span className="ui-tag num text-[10px] px-1.5 py-0.2 rounded font-mono font-semibold bg-sky-500/20 text-sky-300 shrink-0">
+                      [{activeContact.currentTaskLabel}]
+                    </span>
+                  )}
                   {activeContact.isOnline && (
                     <span className="w-2 h-2 rounded-full shrink-0" style={{ background: 'var(--ok)' }} />
                   )}
@@ -224,32 +300,221 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
               )}
             </div>
             <div className="text-[11.5px] opacity-75 truncate">
-              {activeContact?.id === 'all'
+              {viewMode === 'archive'
+                ? 'История завершённых диалогов и вызовов'
+                : activeContact?.id === 'all'
                 ? 'Общий канал смены'
                 : activeContact?.id === 'desk'
                 ? 'Прямая связь с пультом диспетчера'
+                : activeContact?.id === 'lead'
+                ? 'Прямая связь с начальником смены'
+                : brigadeContact && activeContact?.id === brigadeContact.id
+                ? 'Групповой чат назначенной бригады'
                 : 'Сообщения смены'}
             </div>
           </div>
         </div>
 
-        {/* Быстрое переключение: Диспетчерская или Общий канал */}
-        <div className="flex items-center gap-1">
+        {/* Выпадающий список выбора каналов */}
+        <div className="relative" ref={dropdownRef}>
           <button
             type="button"
-            className={`px-2 py-1 rounded text-[12px] font-medium transition-colors ${activeContactId === 'desk' ? 'bg-white/20' : 'opacity-60'}`}
-            onClick={() => onSelectContact('desk')}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[12px] font-medium border transition-colors shadow-sm"
+            style={{
+              background: 'var(--surface-3)',
+              borderColor: 'var(--border)',
+              color: 'var(--text)'
+            }}
+            onClick={() => setIsDropdownOpen(v => !v)}
+            aria-expanded={isDropdownOpen}
+            title="Выбор чата или архива"
           >
-            Диспетчер
+            {viewMode === 'archive' ? (
+              <Archive className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+            ) : activeContactId === 'lead' ? (
+              <Shield className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            ) : activeContactId === 'desk' ? (
+              <Headphones className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+            ) : brigadeContact && activeContactId === brigadeContact.id ? (
+              <Users className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            ) : activeContactId === 'all' ? (
+              <Radio className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+            ) : (
+              <User className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+            )}
+            <span className="truncate max-w-[105px]">{currentChannelTitle}</span>
+            <ChevronDown className={`w-3.5 h-3.5 opacity-60 transition-transform ${isDropdownOpen ? 'rotate-180' : ''}`} />
           </button>
-          <button
-            type="button"
-            className={`px-2 py-1 rounded text-[12px] font-medium transition-colors ${activeContactId === 'all' ? 'bg-white/20' : 'opacity-60'}`}
-            onClick={() => onSelectContact('all')}
-          >
-            <Users className="w-3.5 h-3.5 inline mr-1" />
-            Все
-          </button>
+
+          {isDropdownOpen && (
+            <div
+              className="absolute top-full right-0 mt-1.5 w-[280px] rounded-xl border shadow-2xl p-1.5 z-50 text-[13px] divide-y space-y-1"
+              style={{
+                background: 'var(--surface-2)',
+                borderColor: 'var(--border)',
+                color: 'var(--text)'
+              }}
+            >
+              <div className="space-y-0.5">
+                {/* Начальник смены */}
+                <button
+                  type="button"
+                  className={`w-full flex items-center justify-between p-2 rounded-lg text-left transition-colors ${activeContactId === 'lead' && viewMode === 'chat' ? 'bg-white/15 font-semibold' : 'hover:bg-white/5'}`}
+                  onClick={() => {
+                    setViewMode('chat');
+                    onSelectContact('lead');
+                    setIsDropdownOpen(false);
+                  }}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Shield className="w-4 h-4 text-amber-400 shrink-0" />
+                    <span className="truncate">Начальник смены</span>
+                  </div>
+                  {leadContact?.isOnline && <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />}
+                </button>
+
+                {/* Диспетчерская */}
+                <button
+                  type="button"
+                  className={`w-full flex items-center justify-between p-2 rounded-lg text-left transition-colors ${activeContactId === 'desk' && viewMode === 'chat' ? 'bg-white/15 font-semibold' : 'hover:bg-white/5'}`}
+                  onClick={() => {
+                    setViewMode('chat');
+                    onSelectContact('desk');
+                    setIsDropdownOpen(false);
+                  }}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Headphones className="w-4 h-4 text-sky-400 shrink-0" />
+                    <span className="truncate">Диспетчерская ОТО</span>
+                  </div>
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+                </button>
+
+                {/* Динамическая бригада: только если у инженера есть заявка с бригадой > 1 чел */}
+                {brigadeContact && (
+                  <button
+                    type="button"
+                    className={`w-full flex items-center justify-between p-2 rounded-lg text-left transition-colors ${activeContactId === brigadeContact.id && viewMode === 'chat' ? 'bg-white/15 font-semibold' : 'hover:bg-white/5'}`}
+                    onClick={() => {
+                      setViewMode('chat');
+                      onSelectContact(brigadeContact.id);
+                      setIsDropdownOpen(false);
+                    }}
+                  >
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <Users className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-medium">Бригада</div>
+                        {brigadeContact.currentTaskLabel && (
+                          <div className="text-[10px] num text-emerald-300 truncate font-mono">[{brigadeContact.currentTaskLabel}]</div>
+                        )}
+                      </div>
+                    </div>
+                    {brigadeContact.unreadCount > 0 && (
+                      <span className="num px-1.5 py-0.2 rounded-full text-[10px] font-bold text-white bg-sky-500 shrink-0">
+                        {brigadeContact.unreadCount}
+                      </span>
+                    )}
+                  </button>
+                )}
+
+                {/* Коллега (выпадающий список) */}
+                <div>
+                  <button
+                    type="button"
+                    className="w-full flex items-center justify-between p-2 rounded-lg text-left hover:bg-white/5 transition-colors"
+                    onClick={() => setIsColleaguesOpen(v => !v)}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <User className="w-4 h-4 text-sky-300 shrink-0" />
+                      <span className="truncate">Коллега</span>
+                      <span className="text-[11px] opacity-60">({colleagues.length})</span>
+                    </div>
+                    <ChevronRight className={`w-3.5 h-3.5 opacity-60 transition-transform ${isColleaguesOpen ? 'rotate-90' : ''}`} />
+                  </button>
+
+                  {isColleaguesOpen && (
+                    <div className="pl-4 pr-1 py-1 max-h-48 overflow-y-auto space-y-1">
+                      {colleagues.map(c => {
+                        const isSelected = activeContactId === c.id && viewMode === 'chat';
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            className={`w-full flex items-center justify-between p-1.5 rounded-md text-left transition-colors ${isSelected ? 'bg-white/20 font-semibold' : 'hover:bg-white/10'}`}
+                            onClick={() => {
+                              setViewMode('chat');
+                              onSelectContact(c.id);
+                              setIsDropdownOpen(false);
+                            }}
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${c.isOnline ? 'bg-emerald-400' : 'bg-zinc-600'}`} />
+                              <span className="text-[12px] truncate">{c.name}</span>
+                              {c.currentTaskLabel && (
+                                <span className="ui-tag num text-[9.5px] px-1 py-0.1 bg-sky-500/20 text-sky-300 font-semibold shrink-0 font-mono">
+                                  [{c.currentTaskLabel}]
+                                </span>
+                              )}
+                            </div>
+                            {c.unreadCount > 0 && (
+                              <span className="num px-1 py-0.1 rounded-full text-[9px] font-bold text-white bg-sky-500 ml-1 shrink-0">
+                                {c.unreadCount}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                      {colleagues.length === 0 && (
+                        <div className="text-[11px] opacity-50 px-2 py-1">Нет коллег на смене</div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Общий эфир */}
+                <button
+                  type="button"
+                  className={`w-full flex items-center justify-between p-2 rounded-lg text-left transition-colors ${activeContactId === 'all' && viewMode === 'chat' ? 'bg-white/15 font-semibold' : 'hover:bg-white/5'}`}
+                  onClick={() => {
+                    setViewMode('chat');
+                    onSelectContact('all');
+                    setIsDropdownOpen(false);
+                  }}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Radio className="w-4 h-4 text-indigo-400 shrink-0" />
+                    <span className="truncate">Общий эфир</span>
+                  </div>
+                  {allContact && allContact.unreadCount > 0 && (
+                    <span className="num px-1.5 py-0.2 rounded-full text-[10px] font-bold text-white bg-sky-500 shrink-0">
+                      {allContact.unreadCount}
+                    </span>
+                  )}
+                </button>
+              </div>
+
+              {/* Вкладка Архив */}
+              <div className="pt-1">
+                <button
+                  type="button"
+                  className={`w-full flex items-center justify-between p-2 rounded-lg text-left transition-colors ${viewMode === 'archive' ? 'bg-purple-500/20 text-purple-200 font-semibold' : 'hover:bg-white/5 text-purple-300'}`}
+                  onClick={() => {
+                    setViewMode('archive');
+                    setIsDropdownOpen(false);
+                  }}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Archive className="w-4 h-4 text-purple-400 shrink-0" />
+                    <span className="truncate">Архив чатов</span>
+                  </div>
+                  <span className="num text-[11px] px-1.5 py-0.2 rounded font-semibold bg-purple-900/50 text-purple-200">
+                    {archive.length}
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -263,30 +528,116 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
         </div>
       )}
 
-      {/* Список сообщений */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">
-        {messages.length === 0 ? (
-          <div className="h-full flex items-center justify-center text-center opacity-60 text-[13px] px-6">
-            Напишите диспетчеру, отправьте фото/видео дефекта или голосовое сообщение
+      {/* Отображение либо Архива (последние 100), либо ленты сообщений */}
+      {viewMode === 'archive' ? (
+        <div className="flex-1 min-h-0 flex flex-col p-4 bg-[var(--surface)]">
+          <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center gap-2">
+              <Archive className="w-4 h-4 text-purple-400" />
+              <h3 className="text-[14px] font-semibold">Архив чатов ({archive.length})</h3>
+            </div>
+            <button
+              type="button"
+              className="ui-btn ui-btn-sm text-[12px]"
+              onClick={() => setViewMode('chat')}
+            >
+              К текущему чату
+            </button>
           </div>
-        ) : (
-          messages.map(m => {
-            const isMine = m.senderId === currentWorkerId;
-            const senderLabel = formatContactLabel({
-              name: m.senderName,
-              role: m.senderRole,
-              stand: m.stand,
-              tail: m.tail
-            });
-            const time = new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-            return (
-              <div key={m.id} className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}>
-                {!isMine && (
-                  <span className="text-[11px] font-medium opacity-75 mb-1 px-1">
-                    {senderLabel}
-                  </span>
-                )}
+          <div className="relative mb-3">
+            <Search className="w-4 h-4 absolute left-3 top-2.5 opacity-50" />
+            <input
+              type="text"
+              className="ui-input w-full pl-9 text-[13px]"
+              placeholder="Поиск по архиву, заявке или стоянке…"
+              value={archiveSearch}
+              onChange={e => setArchiveSearch(e.target.value)}
+            />
+          </div>
+
+          <div className="flex-1 min-h-0 overflow-y-auto divide-y space-y-1" style={{ borderColor: 'var(--border)' }}>
+            {filteredArchive.map(a => {
+              const dateStr = new Date(a.timestamp).toLocaleString([], {
+                month: 'short',
+                day: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit'
+              });
+              return (
+                <button
+                  key={a.id}
+                  type="button"
+                  className="w-full p-2.5 text-left rounded-lg transition-colors hover:bg-white/5 flex flex-col gap-1"
+                  onClick={() => {
+                    setViewMode('chat');
+                    onSelectContact(a.id);
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="font-semibold text-[13px] truncate">{a.title}</span>
+                      {a.taskLabel && (
+                        <span className="ui-tag num text-[9.5px] px-1 py-0.1 bg-sky-500/20 text-sky-300 font-semibold shrink-0 font-mono">
+                          [{a.taskLabel}]
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[10px] num opacity-60 shrink-0">{dateStr}</span>
+                  </div>
+
+                  {a.subtitle && (
+                    <div className="text-[11.5px] opacity-70 truncate">{a.subtitle}</div>
+                  )}
+
+                  <div className="flex items-center justify-between text-[11px] opacity-60">
+                    <span className="truncate max-w-[85%]">{a.lastMessageText || 'Нет сообщений'}</span>
+                    <span className="num font-mono shrink-0">{a.messageCount} сообщ.</span>
+                  </div>
+                </button>
+              );
+            })}
+
+            {filteredArchive.length === 0 && (
+              <div className="p-8 text-center text-[12.5px] opacity-60">
+                {archiveSearch ? 'Ничего не найдено в архиве' : 'Архив чатов пока пуст (до 100 завершённых вызовов)'}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* Список сообщений */}
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">
+            {messages.length === 0 ? (
+              <div className="h-full flex items-center justify-center text-center opacity-60 text-[13px] px-6">
+                Напишите диспетчеру, отправьте фото/видео дефекта или голосовое сообщение
+              </div>
+            ) : (
+              messages.map(m => {
+                const isMine = m.senderId === currentWorkerId;
+                const senderLabel = formatContactLabel({
+                  name: m.senderName,
+                  role: m.senderRole,
+                  stand: m.stand,
+                  tail: m.tail
+                });
+                const time = new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+                return (
+                  <div key={m.id} className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}>
+                    {!isMine && (
+                      <div className="flex items-center gap-1.5 mb-1 px-1 max-w-[85%]">
+                        <span className="text-[11px] font-medium opacity-75 truncate">
+                          {senderLabel}
+                        </span>
+                        {m.taskLabel && (
+                          <span className="text-[10px] num px-1.5 py-0.2 rounded font-mono text-sky-400 bg-sky-950/60 border border-sky-800/40 shrink-0">
+                            [{m.taskLabel}]
+                          </span>
+                        )}
+                      </div>
+                    )}
 
                 <div
                   className="max-w-[85%] rounded-2xl px-3.5 py-2.5 text-[13.5px] shadow-sm flex flex-col gap-1.5"
@@ -563,6 +914,8 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
           </>
         )}
       </div>
+      </>
+      )}
 
       {/* Лайтбокс фото */}
       {enlargedPhoto && (

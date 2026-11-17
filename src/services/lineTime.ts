@@ -1,7 +1,8 @@
-import { ChatContact, ChatMessage, ChatRole } from '../types/chat';
+import { ArchivedChatSummary, ChatContact, ChatMessage, ChatRole } from '../types/chat';
 import { OtoTask, Worker } from '../types';
 
 export const CHAT_STORAGE_PREFIX = 'lineops.linetime.messages.';
+export const CHAT_ARCHIVE_STORAGE_PREFIX = 'lineops.linetime.archive.';
 export const BROADCAST_CHANNEL_NAME = 'lineops_linetime';
 
 /**
@@ -17,8 +18,38 @@ export function findWorkerStand(workerId: string, tasks: OtoTask[] = []): { stan
 }
 
 /**
+ * Определение текущей активной заявки сотрудника
+ */
+export function findWorkerActiveTask(workerId: string, tasks: OtoTask[] = []): {
+  taskId: string;
+  stand: string;
+  tail?: string;
+  defectLabel?: string;
+  taskLabel: string;
+  crew: { workerId: string; workerName: string }[];
+} | null {
+  for (const t of tasks) {
+    if (t.status !== 'COMPLETED' && t.crew?.some(m => m.workerId === workerId)) {
+      const standPart = t.standLabel ? `ст. ${t.standLabel}` : '';
+      const tailPart = t.tailNumber ? `[${t.tailNumber}]` : '';
+      const loc = [standPart, tailPart].filter(Boolean).join(' ');
+      const taskLabel = `${t.id}${loc ? ` (${loc})` : ''}`;
+      return {
+        taskId: t.id,
+        stand: t.standLabel,
+        tail: t.tailNumber,
+        defectLabel: t.defectLabel || t.categoryLabel,
+        taskLabel,
+        crew: t.crew || []
+      };
+    }
+  }
+  return null;
+}
+
+/**
  * Форматирование имени отправителя/контакта по правилам LineTime:
- * - Инженер на заказе: «Стоянка <номер>, <Фамилия И.О.>»
+ * - Инженер на заказе: «Стоянка <номер>, <Фамилия И.О.> [Заявка ...]»
  * - Инженер без заказа: «<Фамилия И.О.>»
  * - Пилот: «Стоянка <номер> [<борт>] · Пилот» или «Борт <борт> · Пилот»
  * - Диспетчер: «Диспетчер (<Фамилия И.О.>)» или «Диспетчерская ОТО»
@@ -28,21 +59,54 @@ export function formatContactLabel(contact: {
   role: ChatRole | string;
   stand?: string | null;
   tail?: string | null;
+  taskLabel?: string | null;
 }): string {
+  const taskBadge = contact.taskLabel ? ` [${contact.taskLabel}]` : '';
   if (contact.role === 'PILOT') {
     const standPart = contact.stand ? `Стоянка ${contact.stand}` : '';
     const tailPart = contact.tail ? `[${contact.tail}]` : '';
     const loc = [standPart, tailPart].filter(Boolean).join(' ');
-    return loc ? `${loc} · Пилот` : (contact.name || 'Пилот');
+    const base = loc ? `${loc} · Пилот` : (contact.name || 'Пилот');
+    return `${base}${taskBadge}`;
   }
-  if (contact.role === 'DISPATCHER' || contact.role === 'SHIFT_LEAD') {
-    return contact.name || (contact.role === 'SHIFT_LEAD' ? 'Начальник смены' : 'Диспетчерская ОТО');
+  if (contact.role === 'SHIFT_LEAD') {
+    return (contact.name || 'Начальник смены') + taskBadge;
+  }
+  if (contact.role === 'DISPATCHER') {
+    return (contact.name || 'Диспетчерская ОТО') + taskBadge;
   }
   // Инженер / авиатехник: если выполняет заказ — отображаем номер стоянки, иначе только ФИО
+  const baseName = contact.name || 'Инженер ОТО';
   if (contact.stand) {
-    return `Стоянка ${contact.stand}, ${contact.name}`;
+    return `Стоянка ${contact.stand}, ${baseName}${taskBadge}`;
   }
-  return contact.name;
+  return `${baseName}${taskBadge}`;
+}
+
+/**
+ * Загрузка архива чатов (последние 100 чатов)
+ */
+export function loadChatArchive(room: string): ArchivedChatSummary[] {
+  try {
+    const raw = localStorage.getItem(`${CHAT_ARCHIVE_STORAGE_PREFIX}${room || 'local'}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.slice(0, 100) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Сохранение архива чатов (до 100 чатов)
+ */
+export function saveChatArchive(room: string, archive: ArchivedChatSummary[]): void {
+  try {
+    const trimmed = archive.slice(0, 100);
+    localStorage.setItem(`${CHAT_ARCHIVE_STORAGE_PREFIX}${room || 'local'}`, JSON.stringify(trimmed));
+  } catch {
+    // квота localStorage
+  }
 }
 
 /**
