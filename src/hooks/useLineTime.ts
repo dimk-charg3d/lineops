@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChatContact, ChatMessage, ChatRole } from '../types/chat';
+import { ChatAttachmentPayload, ChatContact, ChatMessage, ChatRole } from '../types/chat';
 import { OtoTask, Worker } from '../types';
 import {
   findWorkerStand,
@@ -106,9 +106,35 @@ export function useLineTime(opts: UseLineTimeOptions) {
   }, [room]);
 
   // Отправка сообщения
-  const sendMessage = useCallback((recipientId: string, text: string, photoUrl?: string | null) => {
+  const sendMessage = useCallback((
+    recipientId: string,
+    text: string,
+    attachments?: ChatAttachmentPayload | string | null
+  ) => {
+    let photoUrl: string | null = null;
+    let videoUrl: string | null = null;
+    let fileUrl: string | null = null;
+    let fileName: string | null = null;
+    let fileSize: number | null = null;
+    let audioUrl: string | null = null;
+    let audioDuration: number | null = null;
+    let transcription: string | null = null;
+
+    if (typeof attachments === 'string') {
+      photoUrl = attachments;
+    } else if (attachments && typeof attachments === 'object') {
+      photoUrl = attachments.photoUrl ?? null;
+      videoUrl = attachments.videoUrl ?? null;
+      fileUrl = attachments.fileUrl ?? null;
+      fileName = attachments.fileName ?? null;
+      fileSize = attachments.fileSize ?? null;
+      audioUrl = attachments.audioUrl ?? null;
+      audioDuration = attachments.audioDuration ?? null;
+      transcription = attachments.transcription ?? null;
+    }
+
     const trimmed = text.trim();
-    if (!trimmed && !photoUrl) return;
+    if (!trimmed && !photoUrl && !videoUrl && !fileUrl && !audioUrl) return;
 
     const myStand = currentUser.role === 'ENGINEER'
       ? findWorkerStand(currentUser.id, shiftTasks)
@@ -125,6 +151,13 @@ export function useLineTime(opts: UseLineTimeOptions) {
       recipientId,
       text: trimmed,
       photoUrl: photoUrl || null,
+      videoUrl: videoUrl || null,
+      fileUrl: fileUrl || null,
+      fileName: fileName || null,
+      fileSize: fileSize || null,
+      audioUrl: audioUrl || null,
+      audioDuration: audioDuration || null,
+      transcription: transcription || null,
       timestamp: Date.now(),
       read: true
     };

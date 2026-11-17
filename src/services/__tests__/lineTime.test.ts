@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { findWorkerStand, formatContactLabel } from '../lineTime';
+import { findWorkerStand, formatContactLabel, formatFileSize, formatAudioDuration } from '../lineTime';
 import { OtoTask } from '../../types';
 
 describe('LineTime messenger logic', () => {
@@ -75,5 +75,19 @@ describe('LineTime messenger logic', () => {
 
     // Unknown worker
     expect(findWorkerStand('w-3', tasks as OtoTask[])).toBeNull();
+  });
+
+  it('formats file sizes properly', () => {
+    expect(formatFileSize(0)).toBe('0 Б');
+    expect(formatFileSize(512)).toBe('512 Б');
+    expect(formatFileSize(1024)).toBe('1 КБ');
+    expect(formatFileSize(2048 * 1024)).toBe('2.0 МБ');
+  });
+
+  it('formats audio duration properly', () => {
+    expect(formatAudioDuration(0)).toBe('0:00');
+    expect(formatAudioDuration(5)).toBe('0:05');
+    expect(formatAudioDuration(65)).toBe('1:05');
+    expect(formatAudioDuration(130)).toBe('2:10');
   });
 });

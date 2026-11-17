@@ -383,7 +383,7 @@ export const Header: React.FC<HeaderProps> = ({
                 className="inline-block w-2 h-2 rounded-full"
                 style={{ background: server.notHost ? 'var(--warn)' : server.status === 'open' ? 'var(--ok)' : 'var(--text-3)' }}
               />
-              <span className="hidden min-[1280px]:inline">{server.room ? <>Смена <span className="num font-semibold">{server.room}</span></> : server.openStand ? 'Смена на сервере' : server.user}{server.notHost ? ' · ведёт другая' : server.status === 'open' ? '' : ' · нет связи'}{(() => { const n = (server.desks ?? []).reduce((s, d) => s + d.count, 0); return n > 1 ? <span> · за пультом {n}</span> : null; })()}</span>
+              <span className="hidden min-[1280px]:inline">{server.room ? <span className="num font-semibold">{server.room}</span> : server.openStand ? 'Смена на сервере' : server.user}{server.notHost ? ' · ведёт другая' : server.status === 'open' ? '' : ' · нет связи'}{(() => { const n = (server.desks ?? []).reduce((s, d) => s + d.count, 0); return n > 1 ? <span> · за пультом {n}</span> : null; })()}</span>
             </button>
             {isShiftOpen && (
               <div className="ui-panel absolute top-full right-0 mt-2 w-[290px] p-3 z-50 space-y-2.5 text-[13px]">
@@ -439,9 +439,6 @@ export const Header: React.FC<HeaderProps> = ({
             <UserCheck className="w-4 h-4" style={{ color: 'var(--accent)' }} />
             <span className="hidden min-[1180px]:inline font-medium text-[12.5px] truncate max-w-[130px]">
               {operatorProfile.shortName}
-            </span>
-            <span className="num text-[11px] opacity-75 hidden min-[1400px]:inline">
-              №{operatorProfile.tabNo}
             </span>
           </button>
         ) : onOpenOperatorModal ? (

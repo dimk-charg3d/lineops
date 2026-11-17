@@ -120,6 +120,15 @@ export function openStore(path = ':memory:', { sealer = createSealer(null) } = {
   if (!db.prepare('PRAGMA table_info(rooms)').all().some(c => c.name === 'summary')) db.exec('ALTER TABLE rooms ADD COLUMN summary TEXT');
   // Регистрация: у смены есть владелец — тот, кто её открыл; архив показывает ему его смены
   if (!db.prepare('PRAGMA table_info(rooms)').all().some(c => c.name === 'owner')) db.exec('ALTER TABLE rooms ADD COLUMN owner TEXT');
+  // Миграция таблицы сообщений чата: поддержка видео, файлов и голосовых с расшифровкой
+  const chatCols = db.prepare('PRAGMA table_info(chat_messages)').all().map(c => c.name);
+  if (!chatCols.includes('video_url')) db.exec('ALTER TABLE chat_messages ADD COLUMN video_url TEXT');
+  if (!chatCols.includes('file_url')) db.exec('ALTER TABLE chat_messages ADD COLUMN file_url TEXT');
+  if (!chatCols.includes('file_name')) db.exec('ALTER TABLE chat_messages ADD COLUMN file_name TEXT');
+  if (!chatCols.includes('file_size')) db.exec('ALTER TABLE chat_messages ADD COLUMN file_size INTEGER');
+  if (!chatCols.includes('audio_url')) db.exec('ALTER TABLE chat_messages ADD COLUMN audio_url TEXT');
+  if (!chatCols.includes('audio_duration')) db.exec('ALTER TABLE chat_messages ADD COLUMN audio_duration REAL');
+  if (!chatCols.includes('transcription')) db.exec('ALTER TABLE chat_messages ADD COLUMN transcription TEXT');
   // Миграция прежних баз: колонка смены в журналах, снимках и привязках
   for (const t of ['events', 'commands', 'decisions', 'snapshots', 'tg_links']) {
     const cols = db.prepare(`PRAGMA table_info(${t})`).all().map(c => c.name);
@@ -175,11 +184,11 @@ export function openStore(path = ':memory:', { sealer = createSealer(null) } = {
   const dropRoom = db.prepare('DELETE FROM rooms WHERE code = ?');
 
   const insertChatMsg = db.prepare(`
-    INSERT OR REPLACE INTO chat_messages (id, room, sender_id, sender_name, sender_role, stand, tail, recipient_id, text, photo_url, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT OR REPLACE INTO chat_messages (id, room, sender_id, sender_name, sender_role, stand, tail, recipient_id, text, photo_url, video_url, file_url, file_name, file_size, audio_url, audio_duration, transcription, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const listChatMsgs = db.prepare(`
-    SELECT id, room, sender_id, sender_name, sender_role, stand, tail, recipient_id, text, photo_url, created_at
+    SELECT id, room, sender_id, sender_name, sender_role, stand, tail, recipient_id, text, photo_url, video_url, file_url, file_name, file_size, audio_url, audio_duration, transcription, created_at
     FROM chat_messages
     WHERE room = ?
     ORDER BY created_at ASC
@@ -250,6 +259,13 @@ export function openStore(path = ':memory:', { sealer = createSealer(null) } = {
         msg.recipientId,
         msg.text ?? '',
         msg.photoUrl ?? null,
+        msg.videoUrl ?? null,
+        msg.fileUrl ?? null,
+        msg.fileName ?? null,
+        msg.fileSize ?? null,
+        msg.audioUrl ?? null,
+        msg.audioDuration ?? null,
+        msg.transcription ?? null,
         msg.timestamp || Date.now()
       );
     },
@@ -266,6 +282,13 @@ export function openStore(path = ':memory:', { sealer = createSealer(null) } = {
         recipientId: r.recipient_id,
         text: r.text,
         photoUrl: r.photo_url,
+        videoUrl: r.video_url,
+        fileUrl: r.file_url,
+        fileName: r.file_name,
+        fileSize: r.file_size,
+        audioUrl: r.audio_url,
+        audioDuration: r.audio_duration,
+        transcription: r.transcription,
         timestamp: r.created_at
       }));
     },

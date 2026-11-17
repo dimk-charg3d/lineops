@@ -72,6 +72,38 @@ export function saveChatHistory(room: string, messages: ChatMessage[]): void {
 }
 
 /**
+ * Форматирование размера файла (Б, КБ, МБ)
+ */
+export function formatFileSize(bytes?: number | null): string {
+  if (!bytes || bytes <= 0) return '0 Б';
+  if (bytes < 1024) return `${bytes} Б`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} КБ`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+}
+
+/**
+ * Форматирование длительности аудио (М:СС)
+ */
+export function formatAudioDuration(seconds?: number | null): string {
+  if (!seconds || seconds <= 0) return '0:00';
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+}
+
+/**
+ * Чтение файла как Data URL
+ */
+export function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+/**
  * Создание или открытие канала широковещания для синхронизации вкладок
  */
 export function openChatBroadcast(room: string): BroadcastChannel | null {

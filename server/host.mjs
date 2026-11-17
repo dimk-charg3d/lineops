@@ -710,7 +710,15 @@ export class ShiftHost {
     if (!m || typeof m !== 'object') return;
     const text = typeof m.text === 'string' ? m.text.slice(0, 3000) : '';
     const photoUrl = typeof m.photoUrl === 'string' ? m.photoUrl.slice(0, 2_000_000) : null;
-    if (!text && !photoUrl) return;
+    const videoUrl = typeof m.videoUrl === 'string' ? m.videoUrl.slice(0, 15_000_000) : null;
+    const fileUrl = typeof m.fileUrl === 'string' ? m.fileUrl.slice(0, 15_000_000) : null;
+    const fileName = typeof m.fileName === 'string' ? m.fileName.slice(0, 255) : null;
+    const fileSize = typeof m.fileSize === 'number' ? m.fileSize : null;
+    const audioUrl = typeof m.audioUrl === 'string' ? m.audioUrl.slice(0, 10_000_000) : null;
+    const audioDuration = typeof m.audioDuration === 'number' ? m.audioDuration : null;
+    const transcription = typeof m.transcription === 'string' ? m.transcription.slice(0, 3000) : null;
+
+    if (!text && !photoUrl && !videoUrl && !fileUrl && !audioUrl) return;
     const to = typeof m.recipientId === 'string' ? m.recipientId.slice(0, 80) : 'all';
     const msg = {
       id: typeof m.id === 'string' ? m.id : `msg_${this.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -723,6 +731,13 @@ export class ShiftHost {
       recipientId: to,
       text,
       photoUrl,
+      videoUrl,
+      fileUrl,
+      fileName,
+      fileSize,
+      audioUrl,
+      audioDuration,
+      transcription,
       timestamp: this.now()
     };
     if (!this.chatMessages) this.chatMessages = [];
