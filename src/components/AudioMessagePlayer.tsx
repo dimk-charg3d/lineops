@@ -1,0 +1,123 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Play, Pause } from 'lucide-react';
+import { formatAudioDuration } from '../services/lineTime';
+
+interface AudioMessagePlayerProps {
+  src: string;
+  duration?: number | null;
+  accentColor?: string;
+}
+
+export const AudioMessagePlayer: React.FC<AudioMessagePlayerProps> = ({
+  src,
+  duration: initialDuration,
+  accentColor = 'currentColor'
+}) => {
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(initialDuration || 0);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    const audio = new Audio(src);
+    audioRef.current = audio;
+
+    const onLoadedMetadata = () => {
+      if (audio.duration && !isNaN(audio.duration) && isFinite(audio.duration)) {
+        setDuration(Math.round(audio.duration));
+      }
+    };
+
+    const onTimeUpdate = () => {
+      setCurrentTime(Math.floor(audio.currentTime));
+    };
+
+    const onEnded = () => {
+      setIsPlaying(false);
+      setCurrentTime(0);
+    };
+
+    const onPause = () => {
+      setIsPlaying(false);
+    };
+
+    const onPlay = () => {
+      setIsPlaying(true);
+    };
+
+    audio.addEventListener('loadedmetadata', onLoadedMetadata);
+    audio.addEventListener('timeupdate', onTimeUpdate);
+    audio.addEventListener('ended', onEnded);
+    audio.addEventListener('pause', onPause);
+    audio.addEventListener('play', onPlay);
+
+    return () => {
+      audio.removeEventListener('loadedmetadata', onLoadedMetadata);
+      audio.removeEventListener('timeupdate', onTimeUpdate);
+      audio.removeEventListener('ended', onEnded);
+      audio.removeEventListener('pause', onPause);
+      audio.removeEventListener('play', onPlay);
+      audio.pause();
+      audioRef.current = null;
+    };
+  }, [src]);
+
+  const togglePlay = () => {
+    if (!audioRef.current) return;
+    if (isPlaying) {
+      audioRef.current.pause();
+    } else {
+      audioRef.current.play().catch(err => {
+        console.warn('Playback error', err);
+      });
+    }
+  };
+
+  const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const seekTime = Number(e.target.value);
+    setCurrentTime(seekTime);
+    if (audioRef.current) {
+      audioRef.current.currentTime = seekTime;
+    }
+  };
+
+  const progressPercent = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+
+  return (
+    <div className="flex items-center gap-2.5 py-1 px-1 min-w-[190px] max-w-[280px]">
+      <button
+        type="button"
+        className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 bg-white/20 hover:bg-white/30 transition-colors shadow-sm"
+        onClick={togglePlay}
+        aria-label={isPlaying ? 'Пауза' : 'Воспроизвести голосовое'}
+      >
+        {isPlaying ? (
+          <Pause className="w-4 h-4 fill-current" />
+        ) : (
+          <Play className="w-4 h-4 fill-current ml-0.5" />
+        )}
+      </button>
+
+      <div className="flex-1 flex flex-col justify-center gap-1 min-w-0">
+        <div className="relative w-full flex items-center">
+          <input
+            type="range"
+            min={0}
+            max={duration || 1}
+            value={currentTime}
+            onChange={handleSeek}
+            className="w-full h-1.5 bg-white/20 rounded-lg appearance-none cursor-pointer accent-white"
+            style={{
+              background: `linear-gradient(to right, white ${progressPercent}%, rgba(255,255,255,0.2) ${progressPercent}%)`
+            }}
+          />
+        </div>
+
+        <div className="flex justify-between items-center text-[10px] num opacity-80 leading-none">
+          <span>{formatAudioDuration(currentTime)}</span>
+          <span>{formatAudioDuration(duration)}</span>
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -1,8 +1,27 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Send, X, ArrowLeft, Users, Search, Check, Maximize2, Minimize2 } from 'lucide-react';
-import { ChatContact, ChatMessage } from '../types/chat';
-import { formatContactLabel } from '../services/lineTime';
+import {
+  Camera,
+  Video,
+  Paperclip,
+  Mic,
+  FileText,
+  Download,
+  Send,
+  X,
+  ArrowLeft,
+  Users,
+  Search,
+  Check,
+  Maximize2,
+  Minimize2,
+  Trash2,
+  Square
+} from 'lucide-react';
+import { ChatAttachmentPayload, ChatContact, ChatMessage } from '../types/chat';
+import { formatContactLabel, formatFileSize, readFileAsDataUrl } from '../services/lineTime';
 import { compressImage } from '../services/imageCompression';
+import { AudioMessagePlayer } from './AudioMessagePlayer';
+import { useVoiceRecorder } from '../hooks/useVoiceRecorder';
 
 interface LineTimeWindowProps {
   onClose: () => void;
@@ -11,7 +30,7 @@ interface LineTimeWindowProps {
   onSelectContact: (id: string | null) => void;
   activeContact: ChatContact | null;
   messages: ChatMessage[];
-  onSendMessage: (recipientId: string, text: string, photoUrl?: string | null) => void;
+  onSendMessage: (recipientId: string, text: string, attachments?: ChatAttachmentPayload | string | null) => void;
   currentUserId: string;
 }
 
@@ -27,9 +46,14 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
 }) => {
   const [inputText, setInputText] = useState('');
   const [selectedPhoto, setSelectedPhoto] = useState<string | null>(null);
+  const [selectedVideo, setSelectedVideo] = useState<{ url: string; name: string } | null>(null);
+  const [selectedFile, setSelectedFile] = useState<{ url: string; name: string; size: number } | null>(null);
   const [photoCompressing, setPhotoCompressing] = useState(false);
+  const [fileLoading, setFileLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [enlargedPhoto, setEnlargedPhoto] = useState<string | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
+
   const [isFullScreen, setIsFullScreen] = useState<boolean>(() => {
     try {
       return localStorage.getItem('lineops.linetime.fullscreen') !== 'false';
@@ -38,8 +62,12 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
     }
   });
 
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const videoInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  const voice = useVoiceRecorder();
 
   const toggleFullScreen = () => {
     setIsFullScreen(prev => {
@@ -60,14 +88,62 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
   const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setFileError(null);
     try {
       setPhotoCompressing(true);
       const compressed = await compressImage(file, 1280, 0.75);
       setSelectedPhoto(compressed);
     } catch (err) {
       console.error('Ошибка сжатия изображения', err);
+      setFileError('Не удалось загрузить фото');
     } finally {
       setPhotoCompressing(false);
+      if (photoInputRef.current) photoInputRef.current.value = '';
+    }
+  };
+
+  // Обработка загрузки видео
+  const handleVideoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setFileError(null);
+    if (file.size > 15 * 1024 * 1024) {
+      setFileError('Видео слишком большое (максимум 15 МБ)');
+      if (videoInputRef.current) videoInputRef.current.value = '';
+      return;
+    }
+    try {
+      setFileLoading(true);
+      const url = await readFileAsDataUrl(file);
+      setSelectedVideo({ url, name: file.name });
+    } catch (err) {
+      console.error('Ошибка чтения видео', err);
+      setFileError('Не удалось загрузить видео');
+    } finally {
+      setFileLoading(false);
+      if (videoInputRef.current) videoInputRef.current.value = '';
+    }
+  };
+
+  // Обработка загрузки документа/файла
+  const handleDocSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setFileError(null);
+    if (file.size > 15 * 1024 * 1024) {
+      setFileError('Файл слишком большой (максимум 15 МБ)');
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+    try {
+      setFileLoading(true);
+      const url = await readFileAsDataUrl(file);
+      setSelectedFile({ url, name: file.name, size: file.size });
+    } catch (err) {
+      console.error('Ошибка чтения файла', err);
+      setFileError('Не удалось загрузить файл');
+    } finally {
+      setFileLoading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
@@ -75,10 +151,57 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
   const handleSend = () => {
     if (!activeContactId) return;
     const text = inputText.trim();
-    if (!text && !selectedPhoto) return;
-    onSendMessage(activeContactId, text, selectedPhoto);
+    const hasAttachments = selectedPhoto || selectedVideo || selectedFile || voice.recordedVoice;
+    if (!text && !hasAttachments) return;
+
+    const payload: ChatAttachmentPayload = {};
+    if (selectedPhoto) payload.photoUrl = selectedPhoto;
+    if (selectedVideo) payload.videoUrl = selectedVideo.url;
+    if (selectedFile) {
+      payload.fileUrl = selectedFile.url;
+      payload.fileName = selectedFile.name;
+      payload.fileSize = selectedFile.size;
+    }
+    if (voice.recordedVoice) {
+      payload.audioUrl = voice.recordedVoice.audioUrl;
+      payload.audioDuration = voice.recordedVoice.duration;
+      payload.transcription = voice.transcription || voice.recordedVoice.transcription;
+    }
+
+    onSendMessage(activeContactId, text, payload);
     setInputText('');
     setSelectedPhoto(null);
+    setSelectedVideo(null);
+    setSelectedFile(null);
+    voice.clearRecordedVoice();
+    setFileError(null);
+  };
+
+  const handleFinishVoiceAndSend = async () => {
+    if (!activeContactId) return;
+    const voiceRes = await voice.stopRecording();
+    if (!voiceRes) return;
+
+    const text = inputText.trim();
+    const payload: ChatAttachmentPayload = {
+      audioUrl: voiceRes.audioUrl,
+      audioDuration: voiceRes.duration,
+      transcription: voiceRes.transcription || voice.transcription
+    };
+    if (selectedPhoto) payload.photoUrl = selectedPhoto;
+    if (selectedVideo) payload.videoUrl = selectedVideo.url;
+    if (selectedFile) {
+      payload.fileUrl = selectedFile.url;
+      payload.fileName = selectedFile.name;
+      payload.fileSize = selectedFile.size;
+    }
+
+    onSendMessage(activeContactId, text, payload);
+    setInputText('');
+    setSelectedPhoto(null);
+    setSelectedVideo(null);
+    setSelectedFile(null);
+    voice.clearRecordedVoice();
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -130,7 +253,11 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
       <div className="flex-1 min-h-0 overflow-y-auto divide-y" style={{ borderColor: 'var(--border)' }}>
         {filteredContacts.map(c => {
           const label = formatContactLabel(c);
-          const lastText = c.lastMessage?.text || (c.lastMessage?.photoUrl ? '📷 Фото дефекта' : 'Нет сообщений');
+          const lastText = c.lastMessage?.text ||
+            (c.lastMessage?.photoUrl ? '📷 Фото дефекта' :
+             c.lastMessage?.videoUrl ? '🎬 Видео' :
+             c.lastMessage?.audioUrl ? (c.lastMessage.transcription ? `🎤 ${c.lastMessage.transcription}` : '🎤 Голосовое') :
+             c.lastMessage?.fileUrl ? `📎 ${c.lastMessage.fileName || 'Файл'}` : 'Нет сообщений');
           const time = c.lastMessage ? new Date(c.lastMessage.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
           const isSelected = activeContactId === c.id;
 
@@ -270,6 +397,46 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
                   </div>
                 )}
 
+                {m.videoUrl && (
+                  <div className="rounded-lg overflow-hidden border border-black/10 mt-0.5 bg-black max-w-[340px]">
+                    <video
+                      src={m.videoUrl}
+                      controls
+                      preload="metadata"
+                      className="max-h-72 w-full object-contain"
+                    />
+                  </div>
+                )}
+
+                {m.fileUrl && (
+                  <a
+                    href={m.fileUrl}
+                    download={m.fileName || 'file'}
+                    className="flex items-center gap-2.5 p-2.5 rounded-lg bg-black/15 hover:bg-black/25 transition-colors border border-white/10 mt-0.5 max-w-[320px] text-inherit no-underline"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    <FileText className="w-6 h-6 shrink-0 opacity-80" />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[12.5px] font-medium truncate">{m.fileName || 'Документ'}</div>
+                      {m.fileSize && <div className="text-[10px] opacity-70 num">{formatFileSize(m.fileSize)}</div>}
+                    </div>
+                    <Download className="w-4 h-4 shrink-0 opacity-70" />
+                  </a>
+                )}
+
+                {m.audioUrl && (
+                  <div className="flex flex-col gap-1.5 mt-0.5">
+                    <AudioMessagePlayer src={m.audioUrl} duration={m.audioDuration} />
+                    {m.transcription && (
+                      <div className="text-[12px] opacity-90 rounded bg-black/20 p-2 flex items-start gap-1.5 leading-snug">
+                        <Mic className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-300" />
+                        <span className="italic">{m.transcription}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {m.text && <p className="leading-snug break-words whitespace-pre-wrap">{m.text}</p>}
 
                 <div className="flex items-center justify-end gap-1 text-[10px] opacity-70 num self-end">
@@ -288,21 +455,84 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
         <div ref={messagesEndRef} />
       </div>
 
-      {/* Превью фото перед отправкой */}
-      {selectedPhoto && (
-        <div className="p-2.5 border-t flex items-center gap-3" style={{ borderColor: 'var(--border)', background: 'var(--surface-2)' }}>
-          <div className="relative">
-            <img src={selectedPhoto} alt="Превью" className="w-14 h-14 object-cover rounded border" />
-            <button
-              type="button"
-              className="absolute -top-1.5 -right-1.5 bg-red-600 text-white rounded-full p-0.5"
-              onClick={() => setSelectedPhoto(null)}
-              aria-label="Удалить прикрепленное фото"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <span className="text-[12px] opacity-80">Фото готово к отправке</span>
+      {/* Ошибки загрузки файлов */}
+      {fileError && (
+        <div className="px-3 py-1.5 text-[12px] text-red-400 bg-red-950/40 border-t border-red-800/40 flex items-center justify-between">
+          <span>{fileError}</span>
+          <button type="button" onClick={() => setFileError(null)}>
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Превью вложений перед отправкой */}
+      {(selectedPhoto || selectedVideo || selectedFile || voice.recordedVoice) && (
+        <div className="p-2.5 border-t flex flex-wrap items-center gap-3" style={{ borderColor: 'var(--border)', background: 'var(--surface-2)' }}>
+          {selectedPhoto && (
+            <div className="relative">
+              <img src={selectedPhoto} alt="Превью фото" className="w-14 h-14 object-cover rounded border" />
+              <button
+                type="button"
+                className="absolute -top-1.5 -right-1.5 bg-red-600 text-white rounded-full p-0.5"
+                onClick={() => setSelectedPhoto(null)}
+                aria-label="Удалить прикрепленное фото"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {selectedVideo && (
+            <div className="relative flex items-center gap-2 p-1.5 bg-black/20 rounded border">
+              <Video className="w-5 h-5 opacity-70" />
+              <span className="text-[12px] max-w-[140px] truncate">{selectedVideo.name}</span>
+              <button
+                type="button"
+                className="bg-red-600 text-white rounded-full p-0.5 ml-1"
+                onClick={() => setSelectedVideo(null)}
+                aria-label="Удалить прикрепленное видео"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          )}
+
+          {selectedFile && (
+            <div className="relative flex items-center gap-2 p-1.5 bg-black/20 rounded border">
+              <FileText className="w-5 h-5 opacity-70" />
+              <div className="flex flex-col text-[11px] max-w-[140px]">
+                <span className="truncate">{selectedFile.name}</span>
+                <span className="num opacity-60">{formatFileSize(selectedFile.size)}</span>
+              </div>
+              <button
+                type="button"
+                className="bg-red-600 text-white rounded-full p-0.5 ml-1"
+                onClick={() => setSelectedFile(null)}
+                aria-label="Удалить прикрепленный файл"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          )}
+
+          {voice.recordedVoice && (
+            <div className="relative flex items-center gap-2 p-1.5 bg-black/20 rounded border">
+              <AudioMessagePlayer src={voice.recordedVoice.audioUrl} duration={voice.recordedVoice.duration} />
+              {voice.transcription && (
+                <span className="text-[11px] italic opacity-80 max-w-[150px] truncate" title={voice.transcription}>
+                  🎙️ {voice.transcription}
+                </span>
+              )}
+              <button
+                type="button"
+                className="bg-red-600 text-white rounded-full p-0.5 ml-1"
+                onClick={voice.clearRecordedVoice}
+                aria-label="Удалить записанное голосовое"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -310,46 +540,134 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
       <div className="p-3 border-t shrink-0 flex items-center gap-2" style={{ borderColor: 'var(--border)', background: 'var(--surface)' }}>
         <input
           type="file"
-          ref={fileInputRef}
+          ref={photoInputRef}
           accept="image/*"
           className="hidden"
           onChange={handlePhotoSelect}
         />
-
-        <button
-          type="button"
-          className="ui-btn ui-btn-icon shrink-0"
-          style={{ width: 40, height: 40 }}
-          onClick={() => fileInputRef.current?.click()}
-          disabled={photoCompressing}
-          title="Прикрепить фото дефекта"
-          aria-label="Прикрепить фото"
-        >
-          <Camera className="w-4 h-4" />
-        </button>
-
         <input
-          type="text"
-          className="ui-input flex-1 text-[13.5px] py-2"
-          style={{ height: 40 }}
-          placeholder={photoCompressing ? 'Сжатие фото…' : 'Сообщение…'}
-          value={inputText}
-          onChange={e => setInputText(e.target.value)}
-          onKeyDown={handleKeyDown}
-          disabled={photoCompressing}
+          type="file"
+          ref={videoInputRef}
+          accept="video/*"
+          className="hidden"
+          onChange={handleVideoSelect}
+        />
+        <input
+          type="file"
+          ref={fileInputRef}
+          accept="*/*"
+          className="hidden"
+          onChange={handleDocSelect}
         />
 
-        <button
-          type="button"
-          className="ui-btn ui-btn-primary ui-btn-icon shrink-0"
-          style={{ width: 40, height: 40 }}
-          onClick={handleSend}
-          disabled={(!inputText.trim() && !selectedPhoto) || photoCompressing}
-          title="Отправить (Enter)"
-          aria-label="Отправить"
-        >
-          <Send className="w-4 h-4" />
-        </button>
+        {voice.isRecording ? (
+          <div className="flex-1 flex items-center gap-2 px-3 py-1.5 bg-red-950/40 border border-red-800/60 rounded-lg min-w-0 animate-fade-in" style={{ height: 40 }}>
+            <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse shrink-0" />
+            <span className="num font-semibold text-[13px] text-red-400 shrink-0">
+              {Math.floor(voice.recordingSeconds / 60)}:{(voice.recordingSeconds % 60) < 10 ? '0' : ''}{voice.recordingSeconds % 60}
+            </span>
+            <span className="text-[12px] opacity-80 truncate italic flex-1">
+              {voice.transcription || 'Говорите (распознавание речи активно)…'}
+            </span>
+            <button
+              type="button"
+              className="ui-btn ui-btn-icon shrink-0 text-neutral-400 hover:text-red-400"
+              style={{ width: 32, height: 32 }}
+              onClick={voice.cancelRecording}
+              title="Отменить запись"
+              aria-label="Отменить запись"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              className="ui-btn ui-btn-primary ui-btn-icon shrink-0"
+              style={{ width: 32, height: 32 }}
+              onClick={handleFinishVoiceAndSend}
+              title="Отправить голосовое"
+              aria-label="Отправить голосовое"
+            >
+              <Send className="w-4 h-4" />
+            </button>
+          </div>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="ui-btn ui-btn-icon shrink-0"
+              style={{ width: 36, height: 36 }}
+              onClick={() => photoInputRef.current?.click()}
+              disabled={photoCompressing || fileLoading}
+              title="Прикрепить фото"
+              aria-label="Прикрепить фото"
+            >
+              <Camera className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              className="ui-btn ui-btn-icon shrink-0"
+              style={{ width: 36, height: 36 }}
+              onClick={() => videoInputRef.current?.click()}
+              disabled={photoCompressing || fileLoading}
+              title="Прикрепить видео"
+              aria-label="Прикрепить видео"
+            >
+              <Video className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              className="ui-btn ui-btn-icon shrink-0"
+              style={{ width: 36, height: 36 }}
+              onClick={() => fileInputRef.current?.click()}
+              disabled={photoCompressing || fileLoading}
+              title="Прикрепить файл или документ"
+              aria-label="Прикрепить файл"
+            >
+              <Paperclip className="w-4 h-4" />
+            </button>
+
+            <input
+              type="text"
+              className="ui-input flex-1 text-[13.5px] py-2"
+              style={{ height: 40 }}
+              placeholder={photoCompressing ? 'Сжатие фото…' : fileLoading ? 'Загрузка файла…' : 'Сообщение…'}
+              value={inputText}
+              onChange={e => setInputText(e.target.value)}
+              onKeyDown={handleKeyDown}
+              disabled={photoCompressing || fileLoading}
+            />
+
+            <button
+              type="button"
+              className="ui-btn ui-btn-icon shrink-0 text-amber-400 hover:text-amber-300"
+              style={{ width: 36, height: 36 }}
+              onClick={() => voice.startRecording()}
+              disabled={photoCompressing || fileLoading}
+              title="Записать голосовое с авто-расшифровкой"
+              aria-label="Записать голосовое"
+            >
+              <Mic className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              className="ui-btn ui-btn-primary ui-btn-icon shrink-0"
+              style={{ width: 40, height: 40 }}
+              onClick={handleSend}
+              disabled={
+                (!inputText.trim() && !selectedPhoto && !selectedVideo && !selectedFile && !voice.recordedVoice) ||
+                photoCompressing ||
+                fileLoading
+              }
+              title="Отправить (Enter)"
+              aria-label="Отправить"
+            >
+              <Send className="w-4 h-4" />
+            </button>
+          </>
+        )}
       </div>
     </div>
   );
