@@ -5,16 +5,20 @@ import {
   categoryAllows,
   aircraftGroupOf,
   demoRatingsFor,
+  demoAuthorizationsFor,
+  AUTHORIZATION_LABEL,
+  AUTHORIZATION_SHORT,
   SIM_TODAY,
   AIRCRAFT_TYPES_BY_GROUP,
   normalizeAircraftType
 } from '../qualification';
 import type { AircraftRating } from '../qualification';
+import type { CompanyAuthorization } from '../../types';
 
 const A350 = 'Airbus A350-900';
 const A320 = 'Airbus A320-200';
 
-const worker = (categoryCode: 'B1' | 'B2' | 'A', ratings?: AircraftRating[]) => ({ categoryCode, ratings });
+const worker = (categoryCode: 'B1' | 'B2' | 'A', ratings?: AircraftRating[], authorizations?: CompanyAuthorization[]) => ({ categoryCode, ratings, authorizations });
 
 describe('qualification: категория слота', () => {
   it('B1 и B2 строго разделены', () => {
@@ -138,5 +142,40 @@ describe('qualification: справочник типов и демо-допус�
         expect(canServe({ categoryCode: 'B1', ratings: demoRatingsFor(i) }, 'B1', type)).toBe(true);
       }
     }
+  });
+});
+
+describe('qualification: внутриорганизационные допуски (ФАП-285)', () => {
+  it('при требовании допуска ФАП-285 сотрудник без допуска отклоняется', () => {
+    const w = worker('B1', [{ aircraftTypes: [A320], validUntil: '2027-01-01' }], ['WHEEL_BRAKE']);
+    const v = evaluateWorker(w, { cat: 'B1', aircraftType: A320, requiredAuthorization: 'BORESCOPE' });
+    expect(v.ok).toBe(false);
+    if (!v.ok) {
+      expect(v.code).toBe('NO_AUTHORIZATION');
+      expect(v.reason).toContain('нет допуска ФАП-285: Бороскопический контроль');
+    }
+    expect(canServe(w, 'B1', A320, undefined, 'BORESCOPE')).toBe(false);
+  });
+
+  it('сотрудник с требуемым допуском ФАП-285 успешно проходит валидацию', () => {
+    const w = worker('B1', [{ aircraftTypes: [A320], validUntil: '2027-01-01' }], ['BORESCOPE', 'WHEEL_BRAKE']);
+    const v = evaluateWorker(w, { cat: 'B1', aircraftType: A320, requiredAuthorization: 'BORESCOPE' });
+    expect(v.ok).toBe(true);
+    expect(canServe(w, 'B1', A320, undefined, 'BORESCOPE')).toBe(true);
+  });
+
+  it('демо-авторизации детерминированы и соответствуют категориям', () => {
+    const b1_4 = demoAuthorizationsFor(4, 'B1');
+    expect(b1_4).toContain('WHEEL_BRAKE');
+    expect(b1_4).toContain('ENGINE_RUN_UP');
+
+    const b2_3 = demoAuthorizationsFor(3, 'B2');
+    expect(b2_3).toContain('NDT');
+  });
+
+  it('ярлыки и аббревиатуры ФАП-285 определены', () => {
+    expect(AUTHORIZATION_SHORT.ENGINE_RUN_UP).toBe('RUN-UP');
+    expect(AUTHORIZATION_SHORT.BORESCOPE).toBe('BORE');
+    expect(AUTHORIZATION_LABEL.ENGINE_RUN_UP).toBeDefined();
   });
 });

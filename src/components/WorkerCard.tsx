@@ -22,7 +22,7 @@ import { phoneFor, telHref } from '../utils/contact';
 import { DEFAULT_POSITION, POSITION_SUGGESTIONS, shortName } from '../engine/roster';
 import { botLink, externalWorkerId, TELEGRAM_BOT, workerStart } from '../utils/telegram';
 import { formatSimClock } from '../utils/time';
-import { AIRCRAFT_GROUP_LABEL, AIRCRAFT_TYPES_BY_GROUP, AircraftGroup, AircraftRating, licenseMark, SIM_TODAY } from '../core/qualification';
+import { AIRCRAFT_GROUP_LABEL, AIRCRAFT_TYPES_BY_GROUP, AircraftGroup, AircraftRating, licenseMark, SIM_TODAY, AUTHORIZATION_LABEL, AUTHORIZATION_SHORT } from '../core/qualification';
 import { getRegulation } from '../services/regulation';
 import { RoutePreview, remainingRoute } from './EngineerFeed';
 import { ratingTitle } from './EngineerProfile';
@@ -209,7 +209,7 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
             <div className="text-[13px] mt-0.5 flex items-center gap-1.5 flex-wrap" style={{ color: 'var(--text-2)' }}>
               <span className="inline-block w-2 h-2 rounded-full" style={{ background: st.color }} />
               <span>{statusLabel(worker, st.label, stands)}</span>
-              <span style={{ color: 'var(--text-3)' }}>· {CATEGORY_NAME[worker.categoryCode]}, отметка <span className="num">{licenseMark(worker.categoryCode)}</span></span>
+              <span style={{ color: 'var(--text-3)' }}>· {CATEGORY_NAME[worker.categoryCode]}</span>
             </div>
           </div>
           <div className="flex gap-2 shrink-0">
@@ -219,6 +219,46 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
               </button>
             )}
             <button type="button" className="ui-btn ui-btn-icon" onClick={onClose} aria-label="Закрыть"><X className="w-4 h-4" /></button>
+          </div>
+        </div>
+
+        {/* Квалификационный формуляр ФАП-147 / ФАП-285 */}
+        <div className="ui-card p-3 space-y-1.5 border" style={{ borderColor: 'var(--border)', background: 'var(--surface-2)' }}>
+          <div className="flex items-center justify-between">
+            <span className="ui-label text-[11px] font-semibold tracking-wider uppercase" style={{ color: 'var(--accent)' }}>
+              Свидетельство специалиста по ТО (ФАП-147)
+            </span>
+            <span className="font-mono font-bold text-[12px] px-2 py-0.5 rounded tracking-wide text-white" style={{ background: 'var(--accent)' }}>
+              Отметка {licenseMark(worker.categoryCode)}
+            </span>
+          </div>
+          <div className="text-[12px] space-y-0.5">
+            <div className="flex items-baseline gap-1.5">
+              <span style={{ color: 'var(--text-3)' }}>Type Rating:</span>
+              <span className="font-medium text-[var(--text)]">
+                {worker.ratings && worker.ratings.length > 0
+                  ? worker.ratings.flatMap(r => r.aircraftTypes).join(', ')
+                  : 'Все типы парка SVO'}
+              </span>
+            </div>
+            {worker.ratings && worker.ratings.length > 0 && (
+              <div className="flex items-center gap-1.5 text-[11px]" style={{ color: 'var(--text-3)' }}>
+                <span>Срок действия отметки:</span>
+                <span className="font-mono font-semibold" style={{ color: worker.ratings.some(r => r.validUntil < SIM_TODAY) ? 'var(--danger)' : 'var(--ok)' }}>
+                  до {fmtDate(worker.ratings[0]?.validUntil || '2027-06-30')}
+                </span>
+              </div>
+            )}
+            {worker.authorizations && worker.authorizations.length > 0 && (
+              <div className="pt-1.5 mt-1 border-t flex items-center gap-1.5 flex-wrap" style={{ borderColor: 'var(--border)' }}>
+                <span className="text-[11px] font-semibold" style={{ color: 'var(--text-3)' }}>Допуски организации (ФАП-285):</span>
+                {worker.authorizations.map(a => (
+                  <span key={a} className="font-mono px-1.5 py-0.5 rounded text-[10.5px] font-medium" style={{ background: 'var(--ok-soft)', color: 'var(--ok)' }} title={AUTHORIZATION_LABEL[a]}>
+                    {AUTHORIZATION_SHORT[a]}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 

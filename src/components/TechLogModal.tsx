@@ -121,17 +121,17 @@ const EntryDetails: React.FC<{ e: TechLogEntry }> = ({ e }) => (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-1 text-[11.5px]">
           <div className="p-2 rounded border" style={{ borderColor: 'var(--border)', background: 'var(--surface-1)' }}>
             <div className="ui-label text-[10px] text-[var(--accent)] font-semibold uppercase tracking-wider">1. Сертифицирующий специалист</div>
-            <div className="font-medium mt-0.5">{e.crs.name} <span className="font-mono text-[10.5px] text-[var(--ok)]">[{e.crs.category}]</span></div>
+            <div className="font-medium mt-0.5">{e.crs.name} <span className="font-mono text-[10.5px] text-[var(--ok)]">[ФАП-147: {e.crs.category === 'B1' ? 'B1.1' : e.crs.category === 'A' ? 'A1' : e.crs.category}]</span></div>
             <div className="text-[10.5px] mt-0.5" style={{ color: 'var(--text-3)' }}>
               {e.crs.crew && e.crs.crew.length > 1
-                ? `Бригада: ${e.crs.crew.map(c => `${c.name} (${c.category})`).join(', ')}`
+                ? `Бригада: ${e.crs.crew.map(c => `${c.name} (${c.category === 'B1' ? 'B1.1' : c.category === 'A' ? 'A1' : c.category})`).join(', ')}`
                 : `табельный №${e.crs.tabNo}`}
             </div>
           </div>
 
           <div className="p-2 rounded border" style={{ borderColor: 'var(--border)', background: 'var(--surface-1)' }}>
             <div className="ui-label text-[10px] text-[var(--accent)] font-semibold uppercase tracking-wider">2. Начальник смены ОТО</div>
-            <div className="font-medium mt-0.5">{e.crs.shiftLead?.name || 'Громов В.С.'}</div>
+            <div className="font-medium mt-0.5">{e.crs.shiftLead?.name || 'Громов В.С.'} <span className="font-mono text-[10.5px] text-[var(--accent)]">[ФАП-147: кат. C]</span></div>
             <div className="text-[10.5px] mt-0.5" style={{ color: 'var(--text-3)' }}>
               {e.crs.shiftLead?.roleTitle || 'Начальник смены'} · таб. №{e.crs.shiftLead?.tabNo || '0101'}
             </div>

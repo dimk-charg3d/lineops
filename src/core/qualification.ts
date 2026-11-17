@@ -1,4 +1,4 @@
-import type { CategoryCode, Worker } from '../types/index';
+import type { CategoryCode, Worker, CompanyAuthorization } from '../types/index';
 
 export interface AircraftRating {
 
@@ -54,11 +54,29 @@ export function aircraftGroupOf(aircraftType: string | undefined): AircraftGroup
   return GROUP_BY_TYPE[normalizeAircraftType(aircraftType)] ?? null;
 }
 
-export type DenialCode = 'WRONG_CATEGORY' | 'NO_TYPE_RATING' | 'EXPIRED';
+export type DenialCode = 'WRONG_CATEGORY' | 'NO_TYPE_RATING' | 'EXPIRED' | 'NO_AUTHORIZATION';
 
 export type QualificationVerdict =
   | { ok: true }
   | { ok: false; code: DenialCode; reason: string };
+
+/** Наименования внутриорганизационных допусков ФАП-285 */
+export const AUTHORIZATION_LABEL: Record<CompanyAuthorization, string> = {
+  ENGINE_RUN_UP: 'Опробование ГТД на режимах (гонка двигателей)',
+  BORESCOPE: 'Бороскопический контроль проточной части ГТД',
+  NDT: 'Неразрушающий контроль конструкций (NDT)',
+  WHEEL_BRAKE: 'Обслуживание и замена колес/тормозов',
+  COMPOSITE_REPAIR: 'Ремонт полимерных композитов'
+};
+
+/** Сокращенные авиационные аббревиатуры для бейджей в UI */
+export const AUTHORIZATION_SHORT: Record<CompanyAuthorization, string> = {
+  ENGINE_RUN_UP: 'RUN-UP',
+  BORESCOPE: 'BORE',
+  NDT: 'NDT',
+  WHEEL_BRAKE: 'W&B',
+  COMPOSITE_REPAIR: 'COMP'
+};
 
 /** Кто закрывает работу: своя отметка; отметка B1 включает полномочия A, B2 — нет (приказ Минтранса № 236, п. 127–128) */
 export function categoryAllows(required: CategoryCode, workerCat: CategoryCode): boolean {
@@ -72,17 +90,25 @@ export function categoryAllows(required: CategoryCode, workerCat: CategoryCode):
 export const licenseMark = (cat: CategoryCode): string => (cat === 'A' ? 'A1' : cat === 'B1' ? 'B1.1' : cat);
 
 export interface ServeRequest {
-
   cat: CategoryCode;
-
   aircraftType?: string;
-
   onDate?: string;
+  requiredAuthorization?: CompanyAuthorization;
 }
 
-export function evaluateWorker(worker: Pick<Worker, 'categoryCode' | 'ratings'>, req: ServeRequest): QualificationVerdict {
+export function evaluateWorker(
+  worker: Pick<Worker, 'categoryCode' | 'ratings' | 'authorizations'>,
+  req: ServeRequest
+): QualificationVerdict {
   if (!categoryAllows(req.cat, worker.categoryCode)) {
     return { ok: false, code: 'WRONG_CATEGORY', reason: `нет отметки ${licenseMark(req.cat)}` };
+  }
+  if (req.requiredAuthorization && !worker.authorizations?.includes(req.requiredAuthorization)) {
+    return {
+      ok: false,
+      code: 'NO_AUTHORIZATION',
+      reason: `нет допуска ФАП-285: ${AUTHORIZATION_LABEL[req.requiredAuthorization]}`
+    };
   }
   const ratings = worker.ratings;
   // Нет данных о допусках или тип ВС неизвестен — ограничений нет.
@@ -112,12 +138,13 @@ export function evaluateWorker(worker: Pick<Worker, 'categoryCode' | 'ratings'>,
 
 /** Короткая проверка «можно ли назначить» без причины */
 export function canServe(
-  worker: Pick<Worker, 'categoryCode' | 'ratings'>,
+  worker: Pick<Worker, 'categoryCode' | 'ratings' | 'authorizations'>,
   cat: CategoryCode,
   aircraftType?: string,
-  onDate?: string
+  onDate?: string,
+  requiredAuthorization?: CompanyAuthorization
 ): boolean {
-  return evaluateWorker(worker, { cat, aircraftType, onDate }).ok;
+  return evaluateWorker(worker, { cat, aircraftType, onDate, requiredAuthorization }).ok;
 }
 
 /**
@@ -142,4 +169,22 @@ export function demoRatingsFor(index: number): AircraftRating[] {
     });
   }
   return ratings;
+}
+
+/**
+ * Детерминированный набор допусков ФАП-285 для демонстрационной смены.
+ */
+export function demoAuthorizationsFor(index: number, category: CategoryCode): CompanyAuthorization[] {
+  const auths: CompanyAuthorization[] = [];
+  if (category === 'B1') {
+    if (index % 2 === 0) auths.push('WHEEL_BRAKE');
+    if (index % 4 === 0) auths.push('ENGINE_RUN_UP');
+    if (index % 6 === 0) auths.push('BORESCOPE');
+    if (index % 8 === 0) auths.push('COMPOSITE_REPAIR');
+  } else if (category === 'B2') {
+    if (index % 3 === 0) auths.push('NDT');
+  } else if (category === 'A') {
+    if (index % 3 === 0) auths.push('WHEEL_BRAKE');
+  }
+  return auths;
 }

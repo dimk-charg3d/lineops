@@ -22,8 +22,8 @@
  * ============================================================================
  */
 
-import type { CustomFaultType, CategoryCode, CrewRequirement, TaskPart, TaskPriority, EngineerSpecialization, VehicleKind, MelCategory } from '../types';
-export type { EngineerSpecialization, VehicleKind, MelCategory };
+import type { CustomFaultType, CategoryCode, CompanyAuthorization, CrewRequirement, TaskPart, TaskPriority, EngineerSpecialization, VehicleKind, MelCategory } from '../types';
+export type { EngineerSpecialization, VehicleKind, MelCategory, CompanyAuthorization };
 
 export const VEHICLE_KIND_LABELS: Record<VehicleKind, string> = {
   FUEL_TRUCK: 'ТЗА (топливозаправщик)',
@@ -111,6 +111,8 @@ export interface FaultType {
   mel?: MelCategory;
   requiredCrew: CrewRequirement[];
   requiredVehicle?: VehicleKind;
+  /** Специальный допуск ФАП-285, требуемый для выполнения работы */
+  requiredAuthorization?: CompanyAuthorization;
   workSec: number;
   part?: TaskPart | null;
   /** Комплект оснастки со склада ЗИП (возвращается после работ) */
@@ -135,6 +137,7 @@ export interface FaultPatch {
   mel?: MelCategory | null;
   requiredCrew?: CrewRequirement[];
   requiredVehicle?: VehicleKind | null;
+  requiredAuthorization?: CompanyAuthorization | null;
   workSec?: number;
   part?: TaskPart | null;
   action?: string;
@@ -1738,7 +1741,7 @@ export function normalizeFaultCatalog(raw: Partial<FaultCatalogState> | null | u
 
 /** Действующая позиция: базовая с правкой или добавленная */
 function applyPatch(base: FaultCatalogEntry, patch: FaultPatch): FaultCatalogEntry {
-  const { mel, requiredVehicle, part, requiredCrew, ...rest } = patch;
+  const { mel, requiredVehicle, requiredAuthorization, part, requiredCrew, ...rest } = patch;
   const out: FaultCatalogEntry = {
     ...base,
     ...rest,
@@ -1748,6 +1751,10 @@ function applyPatch(base: FaultCatalogEntry, patch: FaultPatch): FaultCatalogEnt
   if (requiredVehicle !== undefined) {
     if (requiredVehicle === null) delete out.requiredVehicle;
     else out.requiredVehicle = requiredVehicle;
+  }
+  if (requiredAuthorization !== undefined) {
+    if (requiredAuthorization === null) delete out.requiredAuthorization;
+    else out.requiredAuthorization = requiredAuthorization;
   }
   if (mel !== undefined) {
     if (mel === null) delete out.mel;

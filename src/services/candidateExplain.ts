@@ -18,7 +18,7 @@
  * ============================================================================
  */
 
-import type { CategoryCode, OtoTask, Stand, Worker } from '../types/index';
+import type { CategoryCode, OtoTask, Stand, Worker, CompanyAuthorization } from '../types/index';
 import { evaluateWorker, type DenialCode } from '../core/qualification';
 
 export interface RejectedCandidate {
@@ -83,6 +83,8 @@ export interface ExplainCandidatesInput {
   simClockSec: number;
   /** Дата вызова ISO для проверки срока отметок; по умолчанию SIM_TODAY */
   onDate?: string;
+  /** Требуемый специальный допуск ФАП-285 */
+  requiredAuthorization?: CompanyAuthorization;
   /** Проверка досягаемости стоянки для сотрудника с учётом перекрытий */
   isWorkerReachable?: (w: Worker) => boolean;
 }
@@ -106,7 +108,7 @@ export function explainCandidates(input: ExplainCandidatesInput): CandidateExpla
   const blockedRoute: BlockedRouteCandidate[] = [];
 
   for (const w of workers) {
-    const verdict = evaluateWorker(w, { cat: catCode, aircraftType: stand.aircraftType, onDate });
+    const verdict = evaluateWorker(w, { cat: catCode, aircraftType: stand.aircraftType, onDate, requiredAuthorization: input.requiredAuthorization });
     if (!verdict.ok) {
       rejected.push({
         workerId: w.id,

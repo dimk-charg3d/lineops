@@ -33,7 +33,7 @@ import { Worker, Stand, Facility, CategoryCode, Category, WorkerStatus, AirportE
 import { TECHNICIAN_NAMES, SVO_STANDS, REAL_SVO_FACILITIES, SVO_FACILITIES, SVO_BASE_POSTS } from '../constants/index';
 import { extractCustomFacilities, extractCustomStands, getCustomPatrolWaypoints } from './airfieldGraph';
 import { getSvoPatrolWaypoints } from './dijkstra';
-import { demoRatingsFor } from '../core/qualification';
+import { demoRatingsFor, demoAuthorizationsFor } from '../core/qualification';
 import { computeStandHeat, heatWeight } from './standHeat';
 import { phoneFor } from '../utils/contact';
 
@@ -368,7 +368,10 @@ export function spawnAirfieldShift(config: ShiftSpawnerConfig): Worker[] {
   }
 
   if (withRatings) {
-    workers.forEach((w, i) => { w.ratings = demoRatingsFor(i); });
+    workers.forEach((w, i) => {
+      w.ratings = demoRatingsFor(i);
+      w.authorizations = demoAuthorizationsFor(i, w.categoryCode);
+    });
   }
 
   // Все незакреплённые машины встают на автопарки. В REAL_SVO_FACILITIES автопарков
