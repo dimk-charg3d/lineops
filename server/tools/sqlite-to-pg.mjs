@@ -14,8 +14,16 @@
  * скрипт отказывается работать без --force. Исходный файл SQLite не меняется и остаётся для отката.
  */
 import { DatabaseSync } from 'node:sqlite';
-import pg from 'pg';
 import { openPgStore } from '../pgStore.mjs';
+
+let pgMod;
+async function getPg() {
+  if (!pgMod) {
+    const mod = await import('pg');
+    pgMod = mod.default || mod;
+  }
+  return pgMod;
+}
 
 const args = process.argv.slice(2);
 const opt = name => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : undefined; };
@@ -31,7 +39,11 @@ const TABLES = [
   { name: 'snapshots', cols: ['id', 'ts', 'sim_sec', 'data', 'room'], jsonb: ['data'], serial: true },
   { name: 'meta', cols: ['key', 'value'] },
   { name: 'tg_links', cols: ['chat_id', 'kind', 'worker_id', 'title', 'linked_at', 'room'] },
-  { name: 'tg_msgs', cols: ['chat_id', 'message_id'] }
+  { name: 'tg_msgs', cols: ['chat_id', 'message_id'] },
+  {
+    name: 'chat_messages',
+    cols: ['id', 'room', 'sender_id', 'sender_name', 'sender_role', 'stand', 'tail', 'recipient_id', 'text', 'photo_url', 'video_url', 'file_url', 'file_name', 'file_size', 'audio_url', 'audio_duration', 'transcription', 'created_at']
+  }
 ];
 
 /** Копирует таблицы из SQLite в PostgreSQL. Возвращает число строк по таблицам. */
@@ -41,6 +53,7 @@ export async function migrateSqliteToPg({ sqlitePath, pgUrl, dryRun = false, for
   const existing = new Set(src.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(r => r.name));
   // Схему в PostgreSQL создаёт сам адаптер (версионные миграции): открываем и закрываем хранилище
   if (!dryRun) { const s = await openPgStore(pgUrl); await s.close(); }
+  const pg = await getPg();
   const pool = new pg.Pool({ connectionString: pgUrl, max: 1 });
   const client = await pool.connect();
   try {

@@ -53,6 +53,18 @@ export function hungarianMinCost(cost: number[][]): AssignmentResult {
   const cols = rows > 0 ? cost[0].length : 0;
   if (rows === 0 || cols === 0) return { assignment: [], totalCost: 0 };
 
+  // Находим минимальный элемент среди валидных значений для нормализации потенциалов
+  let minVal = 0;
+  for (let i = 0; i < rows; i++) {
+    for (let j = 0; j < cols; j++) {
+      const v = cost[i][j];
+      if (Number.isFinite(v) && v < minVal) {
+        minVal = v;
+      }
+    }
+  }
+  const shift = minVal < 0 ? -minVal : 0;
+
   // Дополняем матрицу до квадратной N x N для классической реализации
   const N = Math.max(rows, cols);
   const a: number[][] = [];
@@ -60,13 +72,18 @@ export function hungarianMinCost(cost: number[][]): AssignmentResult {
     const row: number[] = [];
     for (let j = 0; j < N; j++) {
       if (i < rows && j < cols) {
-        row.push(cost[i][j]);
+        const v = cost[i][j];
+        if (!Number.isFinite(v) || v >= INF) {
+          row.push(INF + shift);
+        } else {
+          row.push(v + shift);
+        }
       } else if (i >= rows) {
-        // Фиктивная строка (задача-пустышка): вес 0, свободно поглощает лишних работников
-        row.push(0);
+        // Фиктивная строка (задача-пустышка): вес 0 + shift
+        row.push(shift);
       } else {
-        // Реальная задача, для которой нет кандидата: вес INF (останется неназначенной)
-        row.push(INF);
+        // Реальная задача, для которой нет кандидата: вес INF + shift (останется неназначенной)
+        row.push(INF + shift);
       }
     }
     a.push(row);
@@ -88,6 +105,7 @@ export function hungarianMinCost(cost: number[][]): AssignmentResult {
     do {
       used[j0] = true;
       const i0 = p[j0];
+      if (i0 <= 0 || i0 > N) break;
       let delta = BIG;
       let j1 = -1;
 
@@ -106,6 +124,11 @@ export function hungarianMinCost(cost: number[][]): AssignmentResult {
         }
       }
 
+      if (j1 === -1 || !Number.isFinite(delta) || delta >= BIG) {
+        // Нет доступного ребра для расширения пути
+        break;
+      }
+
       // Корректировка потенциалов для расширения допустимого подграфа
       for (let j = 0; j <= N; j++) {
         if (used[j]) {
@@ -116,14 +139,17 @@ export function hungarianMinCost(cost: number[][]): AssignmentResult {
         }
       }
       j0 = j1;
+      if (j0 <= 0 || j0 > N) break;
     } while (p[j0] !== 0);
 
     // Чередование паросочетания вдоль найденного пути
-    do {
-      const j1 = way[j0];
-      p[j0] = p[j1];
-      j0 = j1;
-    } while (j0 !== 0);
+    if (j0 >= 0 && j0 <= N && p[j0] === 0) {
+      do {
+        const j1 = way[j0];
+        p[j0] = p[j1];
+        j0 = j1;
+      } while (j0 > 0 && j0 <= N);
+    }
   }
 
   // Формируем результирующее сопоставление только для реальных задач
@@ -131,9 +157,12 @@ export function hungarianMinCost(cost: number[][]): AssignmentResult {
   let totalCost = 0;
   for (let j = 1; j <= N; j++) {
     const rowIdx = p[j] - 1;
-    if (rowIdx >= 0 && rowIdx < rows && j - 1 < cols && a[rowIdx][j - 1] < INF) {
-      assignment[rowIdx] = j - 1;
-      totalCost += cost[rowIdx][j - 1];
+    if (rowIdx >= 0 && rowIdx < rows && j - 1 < cols) {
+      const rawCost = cost[rowIdx][j - 1];
+      if (Number.isFinite(rawCost) && rawCost < INF) {
+        assignment[rowIdx] = j - 1;
+        totalCost += rawCost;
+      }
     }
   }
 

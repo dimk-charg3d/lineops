@@ -709,7 +709,9 @@ export class ShiftHost {
       return;
     }
     if (msg.t === 'chat_history') {
-      client.send({ t: 'chat_history', messages: this.chatMessages || [] });
+      const limit = Math.min(Math.max(1, typeof msg.limit === 'number' ? msg.limit : 100), 200);
+      const msgs = (this.chatMessages || []).slice(-limit);
+      client.send({ t: 'chat_history', messages: msgs });
       return;
     }
   }
@@ -717,12 +719,12 @@ export class ShiftHost {
   #onChatMessage(client, m) {
     if (!m || typeof m !== 'object') return;
     const text = typeof m.text === 'string' ? m.text.slice(0, 3000) : '';
-    const photoUrl = typeof m.photoUrl === 'string' ? m.photoUrl.slice(0, 5_000_000) : null;
-    const videoUrl = typeof m.videoUrl === 'string' ? m.videoUrl.slice(0, 25_000_000) : null;
-    const fileUrl = typeof m.fileUrl === 'string' ? m.fileUrl.slice(0, 25_000_000) : null;
+    const photoUrl = typeof m.photoUrl === 'string' && m.photoUrl.length <= 5_000_000 ? m.photoUrl : null;
+    const videoUrl = typeof m.videoUrl === 'string' && m.videoUrl.length <= 25_000_000 ? m.videoUrl : null;
+    const fileUrl = typeof m.fileUrl === 'string' && m.fileUrl.length <= 25_000_000 ? m.fileUrl : null;
     const fileName = typeof m.fileName === 'string' ? m.fileName.slice(0, 255) : null;
     const fileSize = typeof m.fileSize === 'number' ? m.fileSize : null;
-    const audioUrl = typeof m.audioUrl === 'string' ? m.audioUrl.slice(0, 10_000_000) : null;
+    const audioUrl = typeof m.audioUrl === 'string' && m.audioUrl.length <= 10_000_000 ? m.audioUrl : null;
     const audioDuration = typeof m.audioDuration === 'number' ? m.audioDuration : null;
     const transcription = typeof m.transcription === 'string' ? m.transcription.slice(0, 3000) : null;
 
@@ -750,7 +752,7 @@ export class ShiftHost {
     };
     if (!this.chatMessages) this.chatMessages = [];
     this.chatMessages.push(msg);
-    if (this.chatMessages.length > 500) this.chatMessages.shift();
+    if (this.chatMessages.length > 200) this.chatMessages.shift();
     try { this.store.addChatMessage?.(msg); } catch (e) { this.log.warn('chat_db_error', { err: String(e) }); }
 
     for (const c of this.clients) {
