@@ -504,10 +504,10 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
         noRoute: true
       }) ?? undefined;
       waitingReasons[q.id] = 'Проезд заблокирован: нет маршрута к стоянке из-за перекрытия дорог.';
-    } else {
-      q.noRoute = false;
+    } else if (q.noRoute) {
+      delete q.noRoute;
       if (q.escalation?.reason === 'NO_ROUTE') {
-        q.escalation = undefined;
+        delete q.escalation;
       }
     }
   }
