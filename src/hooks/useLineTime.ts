@@ -11,9 +11,13 @@ import {
   findWorkerActiveTask,
   findWorkerStand,
   formatContactLabel,
+  getStandChatId,
+  isChatActive,
   loadChatArchive,
   loadChatHistory,
+  ONE_WEEK_MS,
   openChatBroadcast,
+  parseStandChatId,
   saveChatArchive,
   saveChatHistory
 } from '../services/lineTime';
@@ -168,7 +172,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
       senderId: currentUser.id,
       senderName: currentUser.name,
       senderRole: currentUser.role,
-      stand: myTask?.stand ?? currentUser.stand ?? null,
+      stand: (recipientId.startsWith('stand_') ? parseStandChatId(recipientId)?.stand : null) ?? myTask?.stand ?? currentUser.stand ?? null,
       tail: myTask?.tail ?? currentUser.tail ?? null,
       taskLabel: myTask?.taskLabel ?? null,
       recipientId,
@@ -204,12 +208,61 @@ export function useLineTime(opts: UseLineTimeOptions) {
   // Архив чатов (до 100 завершённых диалогов и задач)
   const [archive, setArchive] = useState<ArchivedChatSummary[]>(() => loadChatArchive(room));
 
-  // Автоматическое наполнение архива по завершённым вызовам и закрытым диалогам
+  // Автоматическое наполнение единого архива: завершённые вызовы и диалоги старше 7 дней
   useEffect(() => {
     const list: ArchivedChatSummary[] = [...loadChatArchive(room)];
     const existingIds = new Set(list.map(a => a.id));
+    const now = Date.now();
 
-    // 1. Завершённые заявки с бригадой
+    // 1. Stand-чаты (человек - стоянка): если задача завершена или последнее сообщение старше 7 дней
+    const standMap = new Map<string, { stand: string; workerId: string; msgs: ChatMessage[] }>();
+    for (const m of messages) {
+      if (m.recipientId.startsWith('stand_')) {
+        const parsed = parseStandChatId(m.recipientId);
+        if (parsed) {
+          if (!standMap.has(m.recipientId)) {
+            standMap.set(m.recipientId, { stand: parsed.stand, workerId: parsed.workerId, msgs: [] });
+          }
+          standMap.get(m.recipientId)!.msgs.push(m);
+        }
+      }
+    }
+
+    standMap.forEach(({ stand, workerId, msgs }, key) => {
+      const lastMsg = msgs[msgs.length - 1];
+      const isCurrentlyAssigned = shiftTasks.some(t =>
+        t.status !== 'COMPLETED' &&
+        t.standLabel === stand &&
+        t.crew?.some(c => c.workerId === workerId)
+      );
+      // Если сотрудник сейчас не на этой стоянке — чат фиксируется в едином архиве
+      if (!isCurrentlyAssigned) {
+        const worker = shiftWorkers.find(w => w.id === workerId);
+        const workerName = worker?.name || lastMsg?.senderName || 'Инженер ОТО';
+        const taskInfo = shiftTasks.find(t => t.standLabel === stand && t.crew?.some(c => c.workerId === workerId));
+        const item: ArchivedChatSummary = {
+          id: key,
+          title: `Стоянка ${stand} · ${workerName}`,
+          subtitle: `Борт ${taskInfo?.tailNumber || lastMsg?.tail || '—'} · Завершена`,
+          role: 'ENGINEER',
+          stand,
+          tail: taskInfo?.tailNumber || lastMsg?.tail || null,
+          taskLabel: taskInfo ? `${taskInfo.id} (ст. ${stand})` : `ст. ${stand}`,
+          lastMessageText: lastMsg?.text || (lastMsg?.audioUrl ? '🎤 Голосовое' : lastMsg?.photoUrl ? '📷 Фото' : 'Завершена'),
+          timestamp: lastMsg?.timestamp || now,
+          messageCount: msgs.length
+        };
+        const existingIdx = list.findIndex(a => a.id === key);
+        if (existingIdx >= 0) {
+          list[existingIdx] = item;
+        } else {
+          list.unshift(item);
+          existingIds.add(key);
+        }
+      }
+    });
+
+    // 2. Завершённые заявки с бригадой
     for (const t of shiftTasks) {
       if (t.status === 'COMPLETED') {
         const brigadeId = `crew_${t.id}`;
@@ -226,7 +279,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
             tail: t.tailNumber,
             taskLabel: `${t.id} · ст. ${t.standLabel}`,
             lastMessageText: lastMsg?.text || (lastMsg?.audioUrl ? '🎤 Голосовое' : 'Заявка закрыта'),
-            timestamp: lastMsg?.timestamp || Date.now(),
+            timestamp: lastMsg?.timestamp || now,
             messageCount: crewMsgs.length
           });
           existingIds.add(brigadeId);
@@ -234,10 +287,10 @@ export function useLineTime(opts: UseLineTimeOptions) {
       }
     }
 
-    const trimmed = list.slice(0, 100);
+    const trimmed = list.sort((a, b) => b.timestamp - a.timestamp).slice(0, 100);
     setArchive(trimmed);
     saveChatArchive(room, trimmed);
-  }, [messages, room, shiftTasks]);
+  }, [messages, room, shiftTasks, shiftWorkers]);
 
   // Непрочитанные сообщения для текущего пользователя
   const unreadPerContact = useMemo(() => {
@@ -254,14 +307,12 @@ export function useLineTime(opts: UseLineTimeOptions) {
       let threadId = m.recipientId;
       if (m.recipientId === 'all') {
         threadId = 'all';
-      } else if (m.recipientId === 'desk') {
-        threadId = 'desk';
-      } else if (m.recipientId === 'lead') {
-        threadId = 'lead';
+      } else if (m.recipientId.startsWith('stand_')) {
+        threadId = m.recipientId;
       } else if (m.recipientId.startsWith('crew_')) {
         threadId = m.recipientId;
       } else if (isDesk) {
-        threadId = m.senderId;
+        threadId = m.recipientId === 'desk' || m.recipientId === 'lead' ? m.senderId : m.recipientId;
       } else {
         threadId = m.senderId;
       }
@@ -271,6 +322,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
       // Проверяем, адресовано ли сообщение мне
       const isForMe = m.recipientId === 'all'
         || m.recipientId === myId
+        || (m.recipientId.startsWith('stand_') && (isDesk || m.recipientId.includes(myId)))
         || (isDesk && (m.recipientId === 'desk' || m.recipientId === 'lead'))
         || (myBrigadeId && m.recipientId === myBrigadeId);
 
@@ -285,12 +337,16 @@ export function useLineTime(opts: UseLineTimeOptions) {
     return Object.values(unreadPerContact).reduce((sum, n) => sum + n, 0);
   }, [unreadPerContact]);
 
-  // Список контактов смены
+  // Список контактов смены:
+  // Изначально только «Общий эфир смены».
+  // Каждое сочетание «человек - стоянка» уникально, активно 7 дней, затем уходит в архив.
+  // Инженер не пишет напрямую диспетчеру без стоянки/заявки; коллегам писать можно.
   const contacts = useMemo<ChatContact[]>(() => {
     const list: ChatContact[] = [];
     const isDesk = currentUser.role === 'DISPATCHER' || currentUser.role === 'SHIFT_LEAD';
+    const now = Date.now();
 
-    // 1. Общий канал
+    // 1. Общий эфир смены (всегда есть)
     const lastAllMsg = [...messages].reverse().find(m => m.recipientId === 'all');
     list.push({
       id: 'all',
@@ -301,37 +357,92 @@ export function useLineTime(opts: UseLineTimeOptions) {
       lastMessage: lastAllMsg ?? null
     });
 
-    // 2. Если мы инженер:
+    // 2. Чаты «человек - стоянка» (stand_${stand}_${workerId})
+    const standChatsMap = new Map<string, {
+      stand: string;
+      workerId: string;
+      workerName: string;
+      tail?: string | null;
+      taskId?: string | null;
+      taskLabel?: string | null;
+      isCurrentlyAssigned: boolean;
+      lastMsg?: ChatMessage | null;
+    }>();
+
+    // Активные задачи смены
+    for (const t of shiftTasks) {
+      if (t.standLabel && Array.isArray(t.crew)) {
+        const isAssigned = t.status !== 'COMPLETED';
+        for (const c of t.crew) {
+          const key = getStandChatId(t.standLabel, c.workerId);
+          standChatsMap.set(key, {
+            stand: t.standLabel,
+            workerId: c.workerId,
+            workerName: c.workerName,
+            tail: t.tailNumber,
+            taskId: t.id,
+            taskLabel: `${t.id} (ст. ${t.standLabel})`,
+            isCurrentlyAssigned: isAssigned
+          });
+        }
+      }
+    }
+
+    // Сообщения истории с префиксом stand_ (сохраняют активность до 7 дней)
+    for (const m of messages) {
+      if (m.recipientId.startsWith('stand_')) {
+        const parsed = parseStandChatId(m.recipientId);
+        if (parsed) {
+          const existing = standChatsMap.get(m.recipientId);
+          if (existing) {
+            if (!existing.lastMsg || m.timestamp > existing.lastMsg.timestamp) {
+              existing.lastMsg = m;
+            }
+          } else {
+            const worker = shiftWorkers.find(w => w.id === parsed.workerId);
+            standChatsMap.set(m.recipientId, {
+              stand: parsed.stand,
+              workerId: parsed.workerId,
+              workerName: worker?.name || (m.senderId === parsed.workerId ? m.senderName : 'Инженер ОТО'),
+              tail: m.tail,
+              isCurrentlyAssigned: false,
+              lastMsg: m
+            });
+          }
+        }
+      }
+    }
+
+    // Добавляем активные stand-чаты
+    standChatsMap.forEach((info, key) => {
+      const lastTime = info.lastMsg?.timestamp || 0;
+      const active = isChatActive(lastTime, info.isCurrentlyAssigned, now);
+      if (!active) return; // Старше 7 дней и не назначен — ушёл в единый архив
+
+      // Инженер видит только свои стоянки
+      if (!isDesk && info.workerId !== currentUser.id) return;
+
+      const isOnline = isDesk ? onlineEngineers.includes(info.workerId) : onlineDesks.length > 0;
+      const displayName = isDesk
+        ? `Стоянка ${info.stand} · ${info.workerName}`
+        : `Стоянка ${info.stand} (Диспетчерская)`;
+
+      list.push({
+        id: key,
+        name: displayName,
+        role: 'ENGINEER',
+        stand: info.stand,
+        tail: info.tail,
+        currentTaskLabel: info.taskLabel,
+        currentTaskId: info.taskId,
+        isOnline,
+        unreadCount: unreadPerContact[key] || 0,
+        lastMessage: info.lastMsg ?? null
+      });
+    });
+
+    // 3. Динамическая группа «Бригада» (если на активную заявку назначено > 1 человека)
     if (!isDesk) {
-      // Начальник смены
-      const lastLeadMsg = [...messages].reverse().find(m =>
-        (m.recipientId === 'lead' && (m.senderId === currentUser.id || m.senderRole === 'SHIFT_LEAD')) ||
-        (m.senderId === 'lead' && m.recipientId === currentUser.id)
-      );
-      list.push({
-        id: 'lead',
-        name: 'Начальник смены',
-        role: 'SHIFT_LEAD',
-        isOnline: onlineDesks.some(d => d.role === 'SHIFT_LEAD') || onlineDesks.length > 0,
-        unreadCount: unreadPerContact['lead'] || 0,
-        lastMessage: lastLeadMsg ?? null
-      });
-
-      // Диспетчерская
-      const lastDeskMsg = [...messages].reverse().find(m =>
-        (m.senderId === 'desk' && m.recipientId === currentUser.id) ||
-        (m.senderId === currentUser.id && m.recipientId === 'desk')
-      );
-      list.push({
-        id: 'desk',
-        name: 'Диспетчерская ОТО',
-        role: 'DISPATCHER',
-        isOnline: onlineDesks.length > 0,
-        unreadCount: unreadPerContact['desk'] || 0,
-        lastMessage: lastDeskMsg ?? null
-      });
-
-      // Динамическая группа «Бригада»: составляется, если на активную заявку назначено > 1 человека (соло — без группы)
       const myTask = findWorkerActiveTask(currentUser.id, shiftTasks);
       if (myTask && myTask.crew.length > 1) {
         const brigadeId = `crew_${myTask.taskId}`;
@@ -354,61 +465,63 @@ export function useLineTime(opts: UseLineTimeOptions) {
       }
     }
 
-    // 3. Сотрудники смены (коллеги-инженеры / техники)
+    // 4. Коллеги (другим работникам писать можно):
+    // Показываются в активных контактах, если есть сообщения < 7 дней или контакт выбран прямо сейчас
     for (const w of shiftWorkers) {
       if (w.id === currentUser.id) continue;
-      const taskInfo = findWorkerActiveTask(w.id, shiftTasks);
       const isOnline = onlineEngineers.includes(w.id);
 
-      const lastWorkerMsg = [...messages].reverse().find(m =>
+      const workerMsgs = messages.filter(m =>
         (m.senderId === w.id && (m.recipientId === currentUser.id || (isDesk && m.recipientId === 'desk'))) ||
         (m.senderId === currentUser.id && m.recipientId === w.id)
       );
+      const lastWorkerMsg = workerMsgs[workerMsgs.length - 1];
+      const hasRecentMsg = lastWorkerMsg && (now - lastWorkerMsg.timestamp < ONE_WEEK_MS);
+      const isCurrentlySelected = activeContactId === w.id;
 
-      list.push({
-        id: w.id,
-        name: w.name,
-        role: 'ENGINEER',
-        stand: taskInfo?.stand ?? null,
-        tail: taskInfo?.tail ?? null,
-        currentTaskLabel: taskInfo?.taskLabel ?? null,
-        currentTaskId: taskInfo?.taskId ?? null,
-        specialization: w.position || w.categoryCode,
-        isOnline,
-        unreadCount: unreadPerContact[w.id] || 0,
-        lastMessage: lastWorkerMsg ?? null
-      });
-    }
-
-    // 4. Пилоты (если есть входящие сообщения от экипажей)
-    const pilotIds = new Set<string>();
-    for (const m of messages) {
-      if (m.senderRole === 'PILOT' && !pilotIds.has(m.senderId)) {
-        pilotIds.add(m.senderId);
-        const lastPilotMsg = [...messages].reverse().find(msg => msg.senderId === m.senderId || msg.recipientId === m.senderId);
+      if (hasRecentMsg || isCurrentlySelected) {
+        const taskInfo = findWorkerActiveTask(w.id, shiftTasks);
         list.push({
-          id: m.senderId,
-          name: m.senderName || 'Пилот',
-          role: 'PILOT',
-          stand: m.stand ?? null,
-          tail: m.tail ?? null,
-          isOnline: true,
-          unreadCount: unreadPerContact[m.senderId] || 0,
-          lastMessage: lastPilotMsg ?? null
+          id: w.id,
+          name: w.name,
+          role: 'ENGINEER',
+          stand: taskInfo?.stand ?? null,
+          tail: taskInfo?.tail ?? null,
+          currentTaskLabel: taskInfo?.taskLabel ?? null,
+          currentTaskId: taskInfo?.taskId ?? null,
+          specialization: w.position || w.categoryCode,
+          isOnline,
+          unreadCount: unreadPerContact[w.id] || 0,
+          lastMessage: lastWorkerMsg ?? null
         });
       }
     }
 
-    // Сортировка: непрочитанные выше, затем по времени последнего сообщения, затем онлайн
+    // 5. Пилоты (если были сообщения от экипажей < 7 дней)
+    const pilotIds = new Set<string>();
+    for (const m of messages) {
+      if (m.senderRole === 'PILOT' && !pilotIds.has(m.senderId)) {
+        if (now - m.timestamp < ONE_WEEK_MS) {
+          pilotIds.add(m.senderId);
+          const lastPilotMsg = [...messages].reverse().find(msg => msg.senderId === m.senderId || msg.recipientId === m.senderId);
+          list.push({
+            id: m.senderId,
+            name: m.senderName || 'Пилот',
+            role: 'PILOT',
+            stand: m.stand ?? null,
+            tail: m.tail ?? null,
+            isOnline: true,
+            unreadCount: unreadPerContact[m.senderId] || 0,
+            lastMessage: lastPilotMsg ?? null
+          });
+        }
+      }
+    }
+
+    // Сортировка: Общий эфир первым, затем непрочитанные, затем по времени последнего сообщения
     return list.sort((a, b) => {
       if (a.id === 'all') return -1;
       if (b.id === 'all') return 1;
-      if (a.id === 'lead') return -1;
-      if (b.id === 'lead') return 1;
-      if (a.id === 'desk') return -1;
-      if (b.id === 'desk') return 1;
-      if (a.isBrigade && !b.isBrigade) return -1;
-      if (!a.isBrigade && b.isBrigade) return 1;
       if (a.unreadCount !== b.unreadCount) return b.unreadCount - a.unreadCount;
       const timeA = a.lastMessage?.timestamp || 0;
       const timeB = b.lastMessage?.timestamp || 0;
@@ -416,7 +529,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
       if (a.isOnline !== b.isOnline) return Number(b.isOnline) - Number(a.isOnline);
       return a.name.localeCompare(b.name);
     });
-  }, [currentUser, messages, onlineDesks, onlineEngineers, shiftTasks, shiftWorkers, unreadPerContact]);
+  }, [activeContactId, currentUser, messages, onlineDesks.length, onlineEngineers, shiftTasks, shiftWorkers, unreadPerContact]);
 
   // Сообщения выбранного контакта
   const activeMessages = useMemo(() => {
@@ -426,6 +539,14 @@ export function useLineTime(opts: UseLineTimeOptions) {
 
     if (activeContactId === 'all') {
       return messages.filter(m => m.recipientId === 'all');
+    }
+
+    if (activeContactId.startsWith('stand_')) {
+      return messages.filter(m => m.recipientId === activeContactId);
+    }
+
+    if (activeContactId.startsWith('crew_')) {
+      return messages.filter(m => m.recipientId === activeContactId);
     }
 
     if (activeContactId === 'desk') {
@@ -443,10 +564,6 @@ export function useLineTime(opts: UseLineTimeOptions) {
       );
     }
 
-    if (activeContactId.startsWith('crew_')) {
-      return messages.filter(m => m.recipientId === activeContactId);
-    }
-
     // Личный диалог с сотрудником или пилотом
     return messages.filter(m => {
       const match1 = (m.senderId === activeContactId && (m.recipientId === myId || (isDesk && m.recipientId === 'desk')));
@@ -455,9 +572,65 @@ export function useLineTime(opts: UseLineTimeOptions) {
     });
   }, [activeContactId, currentUser.id, currentUser.role, messages]);
 
-  const activeContact = useMemo(() => {
-    return contacts.find(c => c.id === activeContactId) || null;
-  }, [activeContactId, contacts]);
+  const activeContact = useMemo<ChatContact | null>(() => {
+    if (!activeContactId) return null;
+    const found = contacts.find(c => c.id === activeContactId);
+    if (found) return found;
+
+    // Проверяем в архиве
+    const inArchive = archive.find(a => a.id === activeContactId);
+    if (inArchive) {
+      return {
+        id: inArchive.id,
+        name: inArchive.title,
+        role: inArchive.role,
+        stand: inArchive.stand,
+        tail: inArchive.tail,
+        currentTaskLabel: inArchive.taskLabel,
+        isOnline: false,
+        unreadCount: 0
+      };
+    }
+
+    // Stand-чат (если ещё нет сообщений)
+    if (activeContactId.startsWith('stand_')) {
+      const parsed = parseStandChatId(activeContactId);
+      if (parsed) {
+        const worker = shiftWorkers.find(w => w.id === parsed.workerId);
+        const isDesk = currentUser.role === 'DISPATCHER' || currentUser.role === 'SHIFT_LEAD';
+        return {
+          id: activeContactId,
+          name: isDesk
+            ? `Стоянка ${parsed.stand} · ${worker?.name || 'Инженер ОТО'}`
+            : `Стоянка ${parsed.stand} (Диспетчерская)`,
+          role: 'ENGINEER',
+          stand: parsed.stand,
+          isOnline: isDesk ? onlineEngineers.includes(parsed.workerId) : onlineDesks.length > 0,
+          unreadCount: 0
+        };
+      }
+    }
+
+    // Коллега
+    const worker = shiftWorkers.find(w => w.id === activeContactId);
+    if (worker) {
+      const taskInfo = findWorkerActiveTask(worker.id, shiftTasks);
+      return {
+        id: worker.id,
+        name: worker.name,
+        role: 'ENGINEER',
+        stand: taskInfo?.stand ?? null,
+        tail: taskInfo?.tail ?? null,
+        currentTaskLabel: taskInfo?.taskLabel ?? null,
+        currentTaskId: taskInfo?.taskId ?? null,
+        specialization: worker.position || worker.categoryCode,
+        isOnline: onlineEngineers.includes(worker.id),
+        unreadCount: 0
+      };
+    }
+
+    return null;
+  }, [activeContactId, archive, contacts, currentUser.role, onlineDesks.length, onlineEngineers, shiftTasks, shiftWorkers]);
 
   return {
     messages,

@@ -22,7 +22,7 @@ import {
   Search
 } from 'lucide-react';
 import { ArchivedChatSummary, ChatAttachmentPayload, ChatContact, ChatMessage } from '../types/chat';
-import { formatContactLabel, formatFileSize, readFileAsDataUrl } from '../services/lineTime';
+import { formatContactLabel, formatFileSize, isImageFile, isVideoFile, readFileAsDataUrl } from '../services/lineTime';
 import { compressImage } from '../services/imageCompression';
 import { AudioMessagePlayer } from '../components/AudioMessagePlayer';
 import { useVoiceRecorder } from '../hooks/useVoiceRecorder';
@@ -160,7 +160,15 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
     try {
       setFileLoading(true);
       const url = await readFileAsDataUrl(file);
-      setSelectedFile({ url, name: file.name, size: file.size });
+      if (file.type.startsWith('image/') || isImageFile(undefined, file.name)) {
+        setSelectedPhoto(url);
+        setSelectedFile({ url, name: file.name, size: file.size });
+      } else if (file.type.startsWith('video/') || isVideoFile(undefined, file.name)) {
+        setSelectedVideo({ url, name: file.name });
+        setSelectedFile(null);
+      } else {
+        setSelectedFile({ url, name: file.name, size: file.size });
+      }
     } catch (err) {
       console.error('Ошибка при чтении файла', err);
       setFileError('Не удалось загрузить файл');
@@ -183,6 +191,9 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
       payload.fileUrl = selectedFile.url;
       payload.fileName = selectedFile.name;
       payload.fileSize = selectedFile.size;
+      if (!payload.photoUrl && isImageFile(selectedFile.url, selectedFile.name)) {
+        payload.photoUrl = selectedFile.url;
+      }
     }
     if (voice.recordedVoice) {
       payload.audioUrl = voice.recordedVoice.audioUrl;
@@ -246,13 +257,19 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
 
   const currentChannelTitle = useMemo(() => {
     if (viewMode === 'archive') return 'Архив';
-    if (activeContactId === 'lead') return 'Нач. смены';
-    if (activeContactId === 'desk') return 'Диспетчерская';
-    if (brigadeContact && activeContactId === brigadeContact.id) return 'Бригада';
     if (activeContactId === 'all') return 'Общий эфир';
+    if (activeContactId?.startsWith('stand_')) {
+      const stand = activeContact?.stand || activeContactId.split('_')[1];
+      return `Ст. ${stand}`;
+    }
+    if (brigadeContact && activeContactId === brigadeContact.id) return 'Бригада';
     if (activeContact) return activeContact.name.split(' ')[0] || activeContact.name;
-    return 'Диспетчерская';
+    return 'Общий эфир';
   }, [activeContact, activeContactId, brigadeContact, viewMode]);
+
+  const standContacts = useMemo(() => {
+    return contacts.filter(c => c.id.startsWith('stand_'));
+  }, [contacts]);
 
   return (
     <div
@@ -296,7 +313,7 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
                   )}
                 </>
               ) : (
-                'Диспетчерская ОТО'
+                'Общий эфир смены'
               )}
             </div>
             <div className="text-[11.5px] opacity-75 truncate">
@@ -304,10 +321,8 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
                 ? 'История завершённых диалогов и вызовов'
                 : activeContact?.id === 'all'
                 ? 'Общий канал смены'
-                : activeContact?.id === 'desk'
-                ? 'Прямая связь с пультом диспетчера'
-                : activeContact?.id === 'lead'
-                ? 'Прямая связь с начальником смены'
+                : activeContact?.id.startsWith('stand_')
+                ? `Связь с диспетчерской (стоянка ${activeContact.stand || '—'})`
                 : brigadeContact && activeContact?.id === brigadeContact.id
                 ? 'Групповой чат назначенной бригады'
                 : 'Сообщения смены'}
@@ -331,9 +346,7 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
           >
             {viewMode === 'archive' ? (
               <Archive className="w-3.5 h-3.5 text-purple-400 shrink-0" />
-            ) : activeContactId === 'lead' ? (
-              <Shield className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-            ) : activeContactId === 'desk' ? (
+            ) : activeContactId?.startsWith('stand_') ? (
               <Headphones className="w-3.5 h-3.5 text-sky-400 shrink-0" />
             ) : brigadeContact && activeContactId === brigadeContact.id ? (
               <Users className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -348,7 +361,7 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
 
           {isDropdownOpen && (
             <div
-              className="absolute top-full right-0 mt-1.5 w-[280px] rounded-xl border shadow-2xl p-1.5 z-50 text-[13px] divide-y space-y-1"
+              className="absolute top-full right-0 mt-1.5 w-[290px] rounded-xl border shadow-2xl p-1.5 z-50 text-[13px] divide-y space-y-1"
               style={{
                 background: 'var(--surface-2)',
                 borderColor: 'var(--border)',
@@ -356,41 +369,57 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
               }}
             >
               <div className="space-y-0.5">
-                {/* Начальник смены */}
+                {/* 1. Общий эфир (всегда доступен) */}
                 <button
                   type="button"
-                  className={`w-full flex items-center justify-between p-2 rounded-lg text-left transition-colors ${activeContactId === 'lead' && viewMode === 'chat' ? 'bg-white/15 font-semibold' : 'hover:bg-white/5'}`}
+                  className={`w-full flex items-center justify-between p-2 rounded-lg text-left transition-colors ${activeContactId === 'all' && viewMode === 'chat' ? 'bg-white/15 font-semibold' : 'hover:bg-white/5'}`}
                   onClick={() => {
                     setViewMode('chat');
-                    onSelectContact('lead');
+                    onSelectContact('all');
                     setIsDropdownOpen(false);
                   }}
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    <Shield className="w-4 h-4 text-amber-400 shrink-0" />
-                    <span className="truncate">Начальник смены</span>
+                    <Radio className="w-4 h-4 text-indigo-400 shrink-0" />
+                    <span className="truncate">Общий эфир смены</span>
                   </div>
-                  {leadContact?.isOnline && <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />}
+                  {allContact && allContact.unreadCount > 0 && (
+                    <span className="num px-1.5 py-0.2 rounded-full text-[10px] font-bold text-white bg-sky-500 shrink-0">
+                      {allContact.unreadCount}
+                    </span>
+                  )}
                 </button>
 
-                {/* Диспетчерская */}
-                <button
-                  type="button"
-                  className={`w-full flex items-center justify-between p-2 rounded-lg text-left transition-colors ${activeContactId === 'desk' && viewMode === 'chat' ? 'bg-white/15 font-semibold' : 'hover:bg-white/5'}`}
-                  onClick={() => {
-                    setViewMode('chat');
-                    onSelectContact('desk');
-                    setIsDropdownOpen(false);
-                  }}
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Headphones className="w-4 h-4 text-sky-400 shrink-0" />
-                    <span className="truncate">Диспетчерская ОТО</span>
-                  </div>
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
-                </button>
+                {/* 2. Стоянки инженера: связь с диспетчерской только при назначении на стоянку */}
+                {standContacts.map(sc => (
+                  <button
+                    key={sc.id}
+                    type="button"
+                    className={`w-full flex items-center justify-between p-2 rounded-lg text-left transition-colors ${activeContactId === sc.id && viewMode === 'chat' ? 'bg-white/15 font-semibold' : 'hover:bg-white/5'}`}
+                    onClick={() => {
+                      setViewMode('chat');
+                      onSelectContact(sc.id);
+                      setIsDropdownOpen(false);
+                    }}
+                  >
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <Headphones className="w-4 h-4 text-sky-400 shrink-0" />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-medium">Стоянка {sc.stand} · Диспетчерская</div>
+                        {sc.currentTaskLabel && (
+                          <div className="text-[10px] num text-sky-300 truncate font-mono">[{sc.currentTaskLabel}]</div>
+                        )}
+                      </div>
+                    </div>
+                    {sc.unreadCount > 0 && (
+                      <span className="num px-1.5 py-0.2 rounded-full text-[10px] font-bold text-white bg-sky-500 shrink-0">
+                        {sc.unreadCount}
+                      </span>
+                    )}
+                  </button>
+                ))}
 
-                {/* Динамическая бригада: только если у инженера есть заявка с бригадой > 1 чел */}
+                {/* 3. Динамическая бригада: только если у инженера есть заявка с бригадой > 1 чел */}
                 {brigadeContact && (
                   <button
                     type="button"
@@ -418,7 +447,7 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
                   </button>
                 )}
 
-                {/* Коллега (выпадающий список) */}
+                {/* 4. Коллега (выпадающий список) — другим работникам писать можно */}
                 <div>
                   <button
                     type="button"
@@ -471,34 +500,13 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
                     </div>
                   )}
                 </div>
-
-                {/* Общий эфир */}
-                <button
-                  type="button"
-                  className={`w-full flex items-center justify-between p-2 rounded-lg text-left transition-colors ${activeContactId === 'all' && viewMode === 'chat' ? 'bg-white/15 font-semibold' : 'hover:bg-white/5'}`}
-                  onClick={() => {
-                    setViewMode('chat');
-                    onSelectContact('all');
-                    setIsDropdownOpen(false);
-                  }}
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Radio className="w-4 h-4 text-indigo-400 shrink-0" />
-                    <span className="truncate">Общий эфир</span>
-                  </div>
-                  {allContact && allContact.unreadCount > 0 && (
-                    <span className="num px-1.5 py-0.2 rounded-full text-[10px] font-bold text-white bg-sky-500 shrink-0">
-                      {allContact.unreadCount}
-                    </span>
-                  )}
-                </button>
               </div>
 
-              {/* Вкладка Архив */}
+              {/* 5. Единый архив */}
               <div className="pt-1">
                 <button
                   type="button"
-                  className={`w-full flex items-center justify-between p-2 rounded-lg text-left transition-colors ${viewMode === 'archive' ? 'bg-purple-500/20 text-purple-200 font-semibold' : 'hover:bg-white/5 text-purple-300'}`}
+                  className={`w-full flex items-center justify-between p-2 rounded-lg text-left transition-colors ${viewMode === 'archive' ? 'bg-purple-500/20 text-purple-200 font-semibold' : 'hover:bg-white/5 opacity-80'}`}
                   onClick={() => {
                     setViewMode('archive');
                     setIsDropdownOpen(false);
@@ -506,17 +514,25 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <Archive className="w-4 h-4 text-purple-400 shrink-0" />
-                    <span className="truncate">Архив чатов</span>
+                    <span className="truncate">Единый архив</span>
                   </div>
-                  <span className="num text-[11px] px-1.5 py-0.2 rounded font-semibold bg-purple-900/50 text-purple-200">
-                    {archive.length}
-                  </span>
+                  <span className="num text-[11px] opacity-75">({archive.length})</span>
                 </button>
               </div>
             </div>
           )}
         </div>
       </div>
+
+      {/* Баннер архивного чата */}
+      {archive?.some(a => a.id === activeContactId) && (
+        <div className="px-3 py-1.5 bg-purple-950/40 border-b border-purple-800/40 text-[11.5px] text-purple-200 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-1.5">
+            <Archive className="w-3.5 h-3.5 text-purple-400" />
+            <span>Чат в едином архиве (хранился неделю в активе).</span>
+          </div>
+        </div>
+      )}
 
       {/* Ошибки загрузки файлов */}
       {fileError && (
@@ -646,27 +662,67 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
                     color: isMine ? '#ffffff' : 'var(--text)'
                   }}
                 >
-                  {m.photoUrl && (
-                    <img
-                      src={m.photoUrl}
-                      alt="Фото с перрона"
-                      className="max-h-64 w-auto object-cover rounded-xl border border-black/10 cursor-pointer"
-                      onClick={() => setEnlargedPhoto(m.photoUrl || null)}
-                    />
-                  )}
+                  {/* 1. Изображение: photoUrl или fileUrl с картинкой */}
+                  {(m.photoUrl || isImageFile(m.fileUrl, m.fileName)) && (() => {
+                    const imgUrl = m.photoUrl || m.fileUrl!;
+                    return (
+                      <div className="relative group max-w-sm rounded-xl overflow-hidden border border-black/20 shadow-md mt-0.5 bg-black/40">
+                        <img
+                          src={imgUrl}
+                          alt={m.fileName || 'Фото'}
+                          className="max-h-64 w-full object-cover rounded-xl border border-black/10 cursor-pointer hover:opacity-95 transition-opacity"
+                          onClick={() => setEnlargedPhoto(imgUrl)}
+                        />
+                        {m.fileName && (
+                          <div className="p-2 bg-black/60 backdrop-blur-sm flex items-center justify-between text-[11px] text-white/90">
+                            <span className="truncate flex-1 font-medium">{m.fileName}</span>
+                            {m.fileSize && <span className="num ml-2 shrink-0 opacity-75">{formatFileSize(m.fileSize)}</span>}
+                            <a
+                              href={imgUrl}
+                              download={m.fileName}
+                              className="ml-2 p-1 hover:text-white transition-colors"
+                              title="Скачать"
+                              onClick={e => e.stopPropagation()}
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                            </a>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
 
-                  {m.videoUrl && (
-                    <div className="rounded-xl overflow-hidden border border-black/10 mt-0.5 bg-black max-w-[320px]">
-                      <video
-                        src={m.videoUrl}
-                        controls
-                        preload="metadata"
-                        className="max-h-64 w-full object-contain"
-                      />
-                    </div>
-                  )}
+                  {/* 2. Видео: videoUrl или fileUrl с видео */}
+                  {!m.photoUrl && !isImageFile(m.fileUrl, m.fileName) && (m.videoUrl || isVideoFile(m.fileUrl, m.fileName)) && (() => {
+                    const vidUrl = m.videoUrl || m.fileUrl!;
+                    return (
+                      <div className="rounded-xl overflow-hidden border border-black/20 mt-0.5 bg-black max-w-[320px] shadow-md">
+                        <video
+                          src={vidUrl}
+                          controls
+                          preload="metadata"
+                          className="max-h-64 w-full object-contain"
+                        />
+                        {m.fileName && (
+                          <div className="p-2 bg-neutral-900/90 flex items-center justify-between text-[11px] text-white/90">
+                            <span className="truncate flex-1 font-medium">{m.fileName}</span>
+                            {m.fileSize && <span className="num ml-2 shrink-0 opacity-75">{formatFileSize(m.fileSize)}</span>}
+                            <a
+                              href={vidUrl}
+                              download={m.fileName}
+                              className="ml-2 p-1 hover:text-white"
+                              title="Скачать"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                            </a>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
 
-                  {m.fileUrl && (
+                  {/* 3. Обычный документ */}
+                  {m.fileUrl && !isImageFile(m.fileUrl, m.fileName) && !isVideoFile(m.fileUrl, m.fileName) && (
                     <a
                       href={m.fileUrl}
                       download={m.fileName || 'file'}
@@ -741,7 +797,21 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
             </div>
           )}
 
-          {selectedFile && (
+          {selectedFile && !selectedPhoto && isImageFile(selectedFile.url, selectedFile.name) && (
+            <div className="relative">
+              <img src={selectedFile.url} alt="Превью" className="w-14 h-14 object-cover rounded-lg border border-neutral-700" />
+              <button
+                type="button"
+                className="absolute -top-1.5 -right-1.5 bg-red-600 text-white rounded-full p-1"
+                onClick={() => setSelectedFile(null)}
+                aria-label="Удалить фото"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {selectedFile && (!isImageFile(selectedFile.url, selectedFile.name) || selectedPhoto) && (
             <div className="relative flex items-center gap-2 p-1.5 bg-black/20 rounded-lg border">
               <FileText className="w-5 h-5 opacity-70" />
               <div className="flex flex-col text-[11px] max-w-[120px]">
