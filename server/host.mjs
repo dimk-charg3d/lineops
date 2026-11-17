@@ -704,6 +704,10 @@ export class ShiftHost {
       this.#onChatUpdate(client, msg);
       return;
     }
+    if (msg.t === 'chat_read' && msg.contactId) {
+      this.#onChatMarkRead(client, msg);
+      return;
+    }
     if (msg.t === 'chat_history') {
       client.send({ t: 'chat_history', messages: this.chatMessages || [] });
       return;
@@ -713,9 +717,9 @@ export class ShiftHost {
   #onChatMessage(client, m) {
     if (!m || typeof m !== 'object') return;
     const text = typeof m.text === 'string' ? m.text.slice(0, 3000) : '';
-    const photoUrl = typeof m.photoUrl === 'string' ? m.photoUrl.slice(0, 2_000_000) : null;
-    const videoUrl = typeof m.videoUrl === 'string' ? m.videoUrl.slice(0, 15_000_000) : null;
-    const fileUrl = typeof m.fileUrl === 'string' ? m.fileUrl.slice(0, 15_000_000) : null;
+    const photoUrl = typeof m.photoUrl === 'string' ? m.photoUrl.slice(0, 5_000_000) : null;
+    const videoUrl = typeof m.videoUrl === 'string' ? m.videoUrl.slice(0, 25_000_000) : null;
+    const fileUrl = typeof m.fileUrl === 'string' ? m.fileUrl.slice(0, 25_000_000) : null;
     const fileName = typeof m.fileName === 'string' ? m.fileName.slice(0, 255) : null;
     const fileSize = typeof m.fileSize === 'number' ? m.fileSize : null;
     const audioUrl = typeof m.audioUrl === 'string' ? m.audioUrl.slice(0, 10_000_000) : null;
@@ -800,6 +804,33 @@ export class ShiftHost {
 
     for (const c of this.clients) {
       c.send({ t: 'chat_updated', message: target });
+    }
+  }
+
+  #onChatMarkRead(client, msg) {
+    if (!this.chatMessages || !msg || typeof msg !== 'object') return;
+    const uid = client.workerId || client.login || 'desk';
+    const contactId = String(msg.contactId);
+    let changed = false;
+    const updatedIds = [];
+
+    for (const m of this.chatMessages) {
+      if (m.senderId === uid) continue;
+      const match = m.recipientId === uid
+        || (contactId === 'all' && m.recipientId === 'all')
+        || (contactId === 'desk' && (m.recipientId === 'desk' || m.senderId === uid))
+        || (m.recipientId === contactId || m.senderId === contactId);
+      if (match && !m.read) {
+        m.read = true;
+        updatedIds.push(m.id);
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      for (const c of this.clients) {
+        c.send({ t: 'chat_read', contactId, readerId: uid, ids: updatedIds });
+      }
     }
   }
 

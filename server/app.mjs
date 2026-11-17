@@ -81,7 +81,7 @@ const LOGIN_RE = /^[a-z][a-z0-9._-]{2,31}$/;
 /** Служебные имена: встроенные учётные записи и то, что легко спутать с ними */
 const RESERVED_LOGINS = new Set(['dispatcher', 'chief', 'admin', 'root', 'system', 'lineops', 'engineer', 'support', 'api']);
 const REGISTER_MAX = 10;
-const WS_MAX_PAYLOAD = 2 * 1024 * 1024;
+const WS_MAX_PAYLOAD = 25 * 1024 * 1024; // 25 МБ: вмещает медиа/видео до 15 МБ в base64
 /**
  * Защита сокета от потока сообщений. Пределы с большим запасом: обычная работа
  * — единицы команд в минуту, а сценарий или голос дают короткие пачки.

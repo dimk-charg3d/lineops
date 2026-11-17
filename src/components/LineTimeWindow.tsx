@@ -12,6 +12,7 @@ import {
   Users,
   Search,
   Check,
+  CheckCheck,
   Maximize2,
   Minimize2,
   Trash2,
@@ -101,6 +102,23 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, activeContactId]);
+
+  // Закрытие контекстного меню, отмена редактирования и закрытие фото по Escape
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (enlargedPhoto) {
+          setEnlargedPhoto(null);
+        } else if (contextMenu) {
+          setContextMenu(null);
+        } else if (editingMessage) {
+          cancelEditing();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, [enlargedPhoto, contextMenu, editingMessage]);
 
   // Обработка загрузки фото
   const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -667,7 +685,13 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
                 <div className="flex items-center justify-end gap-1.5 text-[10px] opacity-70 num self-end px-1 mt-0.5">
                   <span>{time}</span>
                   {m.edited && <span className="text-[9.5px] opacity-75">(ред.)</span>}
-                  {isMine && <Check className="w-3 h-3" />}
+                  {isMine && (
+                    m.read ? (
+                      <span title="Прочитано"><CheckCheck className="w-3.5 h-3.5 text-sky-400 shrink-0" /></span>
+                    ) : (
+                      <span title="Отправлено"><Check className="w-3 h-3 opacity-60 shrink-0" /></span>
+                    )
+                  )}
                 </div>
               </div>
 
