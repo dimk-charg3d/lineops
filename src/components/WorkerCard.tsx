@@ -22,7 +22,7 @@ import { phoneFor, telHref } from '../utils/contact';
 import { DEFAULT_POSITION, POSITION_SUGGESTIONS, shortName } from '../engine/roster';
 import { botLink, externalWorkerId, TELEGRAM_BOT, workerStart } from '../utils/telegram';
 import { formatSimClock } from '../utils/time';
-import { AIRCRAFT_GROUP_LABEL, AIRCRAFT_TYPES_BY_GROUP, AircraftGroup, AircraftRating, licenseMark, SIM_TODAY, AUTHORIZATION_LABEL, AUTHORIZATION_SHORT } from '../core/qualification';
+import { AIRCRAFT_GROUP_LABEL, AIRCRAFT_TYPES_BY_GROUP, AircraftGroup, AircraftRating, licenseMark, aircraftGroupOf, SIM_TODAY, AUTHORIZATION_LABEL, AUTHORIZATION_SHORT } from '../core/qualification';
 import { getRegulation } from '../services/regulation';
 import { RoutePreview, remainingRoute } from './EngineerFeed';
 import { ratingTitle } from './EngineerProfile';
@@ -229,7 +229,7 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
               Свидетельство специалиста по ТО (ФАП-147)
             </span>
             <span className="font-mono font-bold text-[12px] px-2 py-0.5 rounded tracking-wide text-white" style={{ background: 'var(--accent)' }}>
-              Отметка {licenseMark(worker.categoryCode)}
+              Отметка {licenseMark(worker.categoryCode)}{worker.ratings?.some(r => r.aircraftTypes.some(t => aircraftGroupOf(t) === 'HELICOPTER')) ? ` / ${licenseMark(worker.categoryCode, 'Ми-8АМТ')}` : ''}
             </span>
           </div>
           <div className="text-[12px] space-y-0.5">

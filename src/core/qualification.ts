@@ -9,18 +9,20 @@ export interface AircraftRating {
 
 export const SIM_TODAY = '2026-10-12';
 
-export type AircraftGroup = 'NARROW' | 'WIDE' | 'REGIONAL';
+export type AircraftGroup = 'NARROW' | 'WIDE' | 'REGIONAL' | 'HELICOPTER';
 
 export const AIRCRAFT_GROUP_LABEL: Record<AircraftGroup, string> = {
   NARROW: 'узкофюзеляжные',
   WIDE: 'широкофюзеляжные',
-  REGIONAL: 'региональные'
+  REGIONAL: 'региональные',
+  HELICOPTER: 'вертолёты'
 };
 
 export const AIRCRAFT_TYPES_BY_GROUP: Record<AircraftGroup, string[]> = {
   NARROW: ['Airbus A320-200', 'Airbus A320neo', 'Airbus A321-200', 'Airbus A321neo', 'Boeing 737-800', 'МС-21-300', 'Airbus A220-300', 'Boeing 757-200'],
   WIDE: ['Boeing 777-300ER', 'Airbus A330-300', 'Airbus A350-900', 'Boeing 767-300ER'],
-  REGIONAL: ['Superjet 100']
+  REGIONAL: ['Superjet 100'],
+  HELICOPTER: ['Ми-8АМТ', 'Ми-38', 'Ансат', 'Ка-32']
 };
 
 const GROUP_BY_TYPE: Record<string, AircraftGroup> = {};
@@ -38,6 +40,10 @@ export function normalizeAircraftType(aircraftType: string): string {
   const t = aircraftType.replace(/\s*\(.*\)\s*$/, '').trim();
   if (/^(?:sukhoi\s*)?(?:ssj|superjet)[\s-]*100/i.test(t)) return 'Superjet 100';
   if (/^[мm][сc][\s-]*21[\s-]*300/i.test(t)) return 'МС-21-300';
+  if (/^(?:ми|mi)[\s-]*8/i.test(t)) return 'Ми-8АМТ';
+  if (/^(?:ми|mi)[\s-]*38/i.test(t)) return 'Ми-38';
+  if (/^(?:ансат|ansat)/i.test(t)) return 'Ансат';
+  if (/^(?:ка|ka)[\s-]*32/i.test(t)) return 'Ка-32';
   return t;
 }
 
@@ -84,10 +90,15 @@ export function categoryAllows(required: CategoryCode, workerCat: CategoryCode):
 }
 
 /**
- * Отметка в свидетельстве полностью: A и B1 делятся по типу ВС (п. 130–135), B2 — нет.
- * Парк в модели — самолёты с газотурбинными двигателями, это первая группа: A1 и B1.1.
+ * Отметка в свидетельстве полностью: A и B1 делятся по типу ВС (п. 130–135 ФАП-147), B2 — нет.
+ * Парк самолётов с ГТД — A1 и B1.1; вертолёты с ГТД — A3 и B1.3.
  */
-export const licenseMark = (cat: CategoryCode): string => (cat === 'A' ? 'A1' : cat === 'B1' ? 'B1.1' : cat);
+export const licenseMark = (cat: CategoryCode, aircraftType?: string): string => {
+  const isHeli = aircraftType ? aircraftGroupOf(aircraftType) === 'HELICOPTER' : false;
+  if (cat === 'A') return isHeli ? 'A3' : 'A1';
+  if (cat === 'B1') return isHeli ? 'B1.3' : 'B1.1';
+  return cat;
+};
 
 export interface ServeRequest {
   cat: CategoryCode;
@@ -166,6 +177,13 @@ export function demoRatingsFor(index: number): AircraftRating[] {
     ratings.push({
       aircraftTypes: [...AIRCRAFT_TYPES_BY_GROUP.WIDE],
       validUntil: index % 7 === 0 ? '2026-09-30' : valid
+    });
+  }
+  // Каждый 8-й сотрудник имеет допуск на вертолёты (A3/B1.3 для Ми-8, Ансат, Ка-32)
+  if (index % 8 === 0) {
+    ratings.push({
+      aircraftTypes: [...AIRCRAFT_TYPES_BY_GROUP.HELICOPTER],
+      validUntil: valid
     });
   }
   return ratings;
