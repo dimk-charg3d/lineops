@@ -10,7 +10,8 @@ import {
   AUTHORIZATION_SHORT,
   SIM_TODAY,
   AIRCRAFT_TYPES_BY_GROUP,
-  normalizeAircraftType
+  normalizeAircraftType,
+  licenseMark
 } from '../qualification';
 import type { AircraftRating } from '../qualification';
 import type { CompanyAuthorization } from '../../types';
@@ -121,6 +122,22 @@ describe('qualification: справочник типов и демо-допус�
     const v = evaluateWorker(noSsj, { cat: 'B1', aircraftType: 'SSJ-100' });
     expect(v.ok).toBe(false);
     if (!v.ok) expect(v.code).toBe('NO_TYPE_RATING');
+  });
+
+  it('вертолёты (Ми-8, Ми-38, Ансат, Ка-32) распознаются и маппятся на группу HELICOPTER', () => {
+    expect(normalizeAircraftType('Ми-8')).toBe('Ми-8АМТ');
+    expect(normalizeAircraftType('Ансат')).toBe('Ансат');
+    expect(normalizeAircraftType('Ка-32')).toBe('Ка-32');
+    expect(aircraftGroupOf('Ми-8АМТ')).toBe('HELICOPTER');
+    expect(aircraftGroupOf('Ансат')).toBe('HELICOPTER');
+  });
+
+  it('отметки ФАП-147: самолёты — A1/B1.1, вертолёты — A3/B1.3', () => {
+    expect(licenseMark('B1', A320)).toBe('B1.1');
+    expect(licenseMark('A', A320)).toBe('A1');
+    expect(licenseMark('B1', 'Ми-8АМТ')).toBe('B1.3');
+    expect(licenseMark('A', 'Ми-8АМТ')).toBe('A3');
+    expect(licenseMark('B2', 'Ми-8АМТ')).toBe('B2');
   });
 
   it('демо-допуски детерминированы', () => {
