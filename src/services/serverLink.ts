@@ -577,6 +577,7 @@ export class ServerLink {
   private serverBeats = false;
   private watchdog: ReturnType<typeof setInterval>;
   private staleMs: number;
+  private pending: Record<string, unknown>[] = [];
   status: LinkStatus = 'connecting';
 
   constructor(private session: Session, private handlers: LinkHandlers, private base?: string, opts: { staleMs?: number } = {}) {
@@ -636,15 +637,18 @@ export class ServerLink {
       const m = msg as Record<string, unknown>;
       this.lastSeen = Date.now();
       if (m.t === 'hb') { this.serverBeats = true; return; }
-      if (m.t === 'ready') this.setStatus('open');
+      if (m.t === 'ready') {
+        this.setStatus('open');
+        this.flushPending();
+      }
       if (m.t === 'session_preempted') { this.setStatus('preempted'); return; }
       this.handlers.onMessage(m);
     };
     ws.onclose = ev => {
       this.socket = null;
       if (this.stopped) return;
-      if (DENIED_CODES.has(ev.code)) { this.setStatus('denied'); return; }
-      if (ev.code === 4410) { this.setStatus('room_closed'); return; }
+      if (DENIED_CODES.has(ev.code)) { this.pending = []; this.setStatus('denied'); return; }
+      if (ev.code === 4410) { this.pending = []; this.setStatus('room_closed'); return; }
       if (ev.code === 4009 || this.status === 'preempted') { this.setStatus('preempted'); return; }
       this.setStatus('closed');
       // Сокет оборвался сам (не отказ в доступе и не закрытие смены): возможно, маршрут умер — выбрать другой
@@ -654,21 +658,36 @@ export class ServerLink {
     ws.onerror = () => { /* за ошибкой всегда следует close */ };
   }
 
+  private flushPending() {
+    if (this.status !== 'open' || !this.socket || this.socket.readyState !== 1) return;
+    while (this.pending.length > 0) {
+      const msg = this.pending.shift();
+      if (msg) this.socket.send(JSON.stringify(msg));
+    }
+  }
+
   private schedule() {
     if (this.stopped) return;
     const delay = Math.min(10_000, 1000 * 2 ** this.attempt++);
     this.timer = setTimeout(() => this.open(), delay);
   }
 
-  /** @returns true, если сообщение ушло */
+  /** @returns true, если сообщение ушло или поставлено в очередь отправки */
   send(msg: Record<string, unknown>): boolean {
-    if (this.status !== 'open' || !this.socket || this.socket.readyState !== 1) return false;
-    this.socket.send(JSON.stringify(msg));
-    return true;
+    if (this.status === 'open' && this.socket && this.socket.readyState === 1) {
+      this.socket.send(JSON.stringify(msg));
+      return true;
+    }
+    if (this.status === 'connecting') {
+      if (this.pending.length < 50) this.pending.push(msg);
+      return true;
+    }
+    return false;
   }
 
   close() {
     this.stopped = true;
+    this.pending = [];
     clearInterval(this.watchdog);
     if (typeof window !== 'undefined') window.removeEventListener('online', this.onOnline);
     if (this.timer) clearTimeout(this.timer);

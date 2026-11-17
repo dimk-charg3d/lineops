@@ -148,6 +148,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   const [status, setStatus] = useState<LinkStatus>('connecting');
   const [now, setNow] = useState(() => Date.now());
   const [notice, setNotice] = useState<string | null>(null);
+  const [activeLink, setActiveLink] = useState<ServerLink | null>(null);
   const linkRef = useRef<ServerLink | null>(null);
   // Ответы инженера сначала сохраняются на телефоне: связь на перроне пропадает
   const queue = useMemo(() => {
@@ -201,7 +202,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   }, [session, room]);
 
   useEffect(() => {
-    if (!session) return;
+    if (!session) { setActiveLink(null); return; }
     const link = new ServerLink(session, {
       onStatus: s => {
         setStatus(s);
@@ -229,9 +230,10 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
       }
     });
     linkRef.current = link;
+    setActiveLink(link);
     // Подтверждение могло потеряться: первое действие в очереди отправляется снова
     const retry = window.setInterval(flushQueue, 2000);
-    return () => { window.clearInterval(retry); link.close(); linkRef.current = null; };
+    return () => { window.clearInterval(retry); link.close(); linkRef.current = null; setActiveLink(null); };
   }, [session, queue, flushQueue]);
 
   useEffect(() => {
@@ -340,7 +342,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
     shiftWorkers: (snapshot?.workers as unknown as Worker[]) || [],
     shiftTasks: (snapshot?.tasks as unknown as OtoTask[]) || [],
     onlineEngineers: snapshot?.workers?.map(w => w.id) || [],
-    serverLink: linkRef.current
+    serverLink: activeLink
   });
   chatMsgHandler.current = lineTime.handleIncomingServerMessage;
 
