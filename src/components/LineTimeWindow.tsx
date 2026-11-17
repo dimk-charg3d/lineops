@@ -559,6 +559,8 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
           });
           const time = new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
           const isDeleted = Boolean(m.deletedForEveryone);
+          const hasPhoto = Boolean(m.photoUrl || isImageFile(m.fileUrl, m.fileName));
+          const hasVideo = !m.photoUrl && !isImageFile(m.fileUrl, m.fileName) && Boolean(m.videoUrl || isVideoFile(m.fileUrl, m.fileName));
 
           return (
             <div key={m.id} className="flex flex-col items-start w-full">
@@ -574,7 +576,11 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
               </div>
 
               <div
-                className={`max-w-[85%] rounded-xl px-3.5 py-2 text-[13.5px] shadow-sm flex flex-col gap-1.5 select-text cursor-pointer transition-all ${
+                className={`max-w-[85%] rounded-xl text-[13.5px] shadow-sm flex flex-col gap-1 select-text cursor-pointer transition-all ${
+                  hasPhoto || hasVideo
+                    ? m.text ? 'p-1.5 pb-2' : 'p-1 pb-1.5'
+                    : 'px-3.5 py-2'
+                } ${
                   isMine
                     ? 'bg-blue-600/20 border border-blue-500/40 text-blue-50 shadow-blue-950/30'
                     : 'bg-[var(--surface-3)] border border-white/5 text-[var(--text)]'
@@ -586,69 +592,39 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
                 title="Правая кнопка / долгое нажатие: реакции, редактировать, удалить"
               >
                 {isDeleted ? (
-                  <div className="italic text-white/50 text-[12.5px] flex items-center gap-1.5 py-0.5">
+                  <div className="italic text-white/50 text-[12.5px] flex items-center gap-1.5 py-0.5 px-2">
                     <Trash2 className="w-3.5 h-3.5 shrink-0 opacity-60" />
                     <span>Сообщение удалено</span>
                   </div>
                 ) : (
                   <>
-                    {/* 1. Изображение: если есть photoUrl или fileUrl является картинкой */}
-                    {(m.photoUrl || isImageFile(m.fileUrl, m.fileName)) && (() => {
+                    {/* 1. Изображение без навязчивой нижней плашки и двойных рамок */}
+                    {hasPhoto && (() => {
                       const imgUrl = m.photoUrl || m.fileUrl!;
                       return (
-                        <div className="relative group max-w-sm rounded-xl overflow-hidden border border-black/20 shadow-md mt-0.5 bg-black/40">
+                        <div className="relative group max-w-sm rounded-lg overflow-hidden">
                           <img
                             src={imgUrl}
-                            alt={m.fileName || 'Изображение'}
-                            className="max-h-72 w-full object-cover rounded-xl cursor-pointer hover:opacity-95 transition-opacity"
+                            alt="Фото"
+                            className="max-h-80 w-full object-cover rounded-lg cursor-pointer hover:opacity-95 transition-opacity block"
                             onClick={e => { e.stopPropagation(); setEnlargedPhoto(imgUrl); }}
                           />
-                          {m.fileName && (
-                            <div className="p-2 bg-black/60 backdrop-blur-sm flex items-center justify-between text-[11px] text-white/90">
-                              <span className="truncate flex-1 font-medium">{m.fileName}</span>
-                              {m.fileSize && <span className="num ml-2 shrink-0 opacity-75">{formatFileSize(m.fileSize)}</span>}
-                              <a
-                                href={imgUrl}
-                                download={m.fileName}
-                                className="ml-2 p-1 hover:text-white transition-colors"
-                                title="Скачать"
-                                onClick={e => e.stopPropagation()}
-                              >
-                                <Download className="w-3.5 h-3.5" />
-                              </a>
-                            </div>
-                          )}
                         </div>
                       );
                     })()}
 
-                    {/* 2. Видео: если videoUrl или fileUrl является видео */}
-                    {!m.photoUrl && !isImageFile(m.fileUrl, m.fileName) && (m.videoUrl || isVideoFile(m.fileUrl, m.fileName)) && (() => {
+                    {/* 2. Видео без нижней плашки */}
+                    {hasVideo && (() => {
                       const vidUrl = m.videoUrl || m.fileUrl!;
                       return (
-                        <div className="rounded-xl overflow-hidden border border-black/20 mt-0.5 bg-black max-w-[340px] shadow-md">
+                        <div className="rounded-lg overflow-hidden max-w-[340px]">
                           <video
                             src={vidUrl}
                             controls
                             preload="metadata"
-                            className="max-h-72 w-full object-contain"
+                            className="max-h-80 w-full object-contain rounded-lg bg-black/40 block"
                             onClick={e => e.stopPropagation()}
                           />
-                          {m.fileName && (
-                            <div className="p-2 bg-neutral-900/90 flex items-center justify-between text-[11px] text-white/90">
-                              <span className="truncate flex-1 font-medium">{m.fileName}</span>
-                              {m.fileSize && <span className="num ml-2 shrink-0 opacity-75">{formatFileSize(m.fileSize)}</span>}
-                              <a
-                                href={vidUrl}
-                                download={m.fileName}
-                                className="ml-2 p-1 hover:text-white"
-                                title="Скачать"
-                                onClick={e => e.stopPropagation()}
-                              >
-                                <Download className="w-3.5 h-3.5" />
-                              </a>
-                            </div>
-                          )}
                         </div>
                       );
                     })()}
@@ -684,11 +660,11 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
                       </div>
                     )}
 
-                    {m.text && <p className="leading-snug break-words whitespace-pre-wrap">{m.text}</p>}
+                    {m.text && <p className="leading-snug break-words whitespace-pre-wrap px-1 pt-0.5">{m.text}</p>}
                   </>
                 )}
 
-                <div className="flex items-center justify-end gap-1.5 text-[10px] opacity-70 num self-end mt-0.5">
+                <div className="flex items-center justify-end gap-1.5 text-[10px] opacity-70 num self-end px-1 mt-0.5">
                   <span>{time}</span>
                   {m.edited && <span className="text-[9.5px] opacity-75">(ред.)</span>}
                   {isMine && <Check className="w-3 h-3" />}
