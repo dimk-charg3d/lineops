@@ -542,7 +542,7 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
                     <AudioMessagePlayer src={m.audioUrl} duration={m.audioDuration} />
                     {m.transcription && (
                       <div className="text-[12px] opacity-90 rounded bg-black/20 p-2 flex items-start gap-1.5 leading-snug">
-                        <Mic className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-300" />
+                        <Mic className="w-3.5 h-3.5 shrink-0 mt-0.5 text-white" />
                         <span className="italic">{m.transcription}</span>
                       </div>
                     )}
@@ -753,7 +753,7 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
 
             <button
               type="button"
-              className="ui-btn ui-btn-icon shrink-0 text-amber-400 hover:text-amber-300"
+              className="ui-btn ui-btn-icon shrink-0 text-white hover:text-white/80"
               style={{ width: 36, height: 36 }}
               onClick={() => voice.startRecording()}
               disabled={photoCompressing || fileLoading}

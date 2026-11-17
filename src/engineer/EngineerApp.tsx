@@ -130,6 +130,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   const [session, setSession] = useState<Session | null>(initial);
   const [isChatOpen, setIsChatOpen] = useState(false);
   const chatMsgHandler = useRef<(m: Record<string, unknown>) => void>(() => {});
+  const requestHistoryRef = useRef<(() => void) | null>(null);
   // Последний снимок хранится на телефоне: перезапуск без связи не оставляет инженера без вызова и маршрута
   const [snapshot, setSnapshot] = useState<BridgeSnapshot | null>(() => {
     if (!initial) return null;
@@ -206,7 +207,12 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
     const link = new ServerLink(session, {
       onStatus: s => {
         setStatus(s);
-        if (s === 'open') flushQueue(); else queue.linkLost();
+        if (s === 'open') {
+          flushQueue();
+          requestHistoryRef.current?.();
+        } else {
+          queue.linkLost();
+        }
         // Сервер не принял токен (просрочен, смена пересобрана): вернуться к входу
         if (s === 'denied') { saveSession(null, 'engineer'); setSession(null); setSnapshot(null); setNotice('Сессия закончилась, войдите снова'); }
         // Смену закрыли в диспетчерской: её ID больше не действуют
@@ -345,6 +351,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
     serverLink: activeLink
   });
   chatMsgHandler.current = lineTime.handleIncomingServerMessage;
+  requestHistoryRef.current = lineTime.requestHistory;
 
   // Диспетчер отменил вызов: уведомление на телефоне с причиной, а не тихо исчезнувшая карточка.
   // Что было отменено до входа или до этого снимка, не повторяется
