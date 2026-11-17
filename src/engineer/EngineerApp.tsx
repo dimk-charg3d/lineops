@@ -530,6 +530,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
           onDeleteMessage={lineTime.deleteMessage}
           onToggleReaction={lineTime.toggleReaction}
           currentWorkerId={chatUser.id}
+          currentUser={chatUser}
           archive={lineTime.archive}
         />
       )}
@@ -699,6 +700,7 @@ const TabEngineer: React.FC = () => {
           onDeleteMessage={lineTime.deleteMessage}
           onToggleReaction={lineTime.toggleReaction}
           currentWorkerId={chatUser.id}
+          currentUser={chatUser}
           archive={lineTime.archive}
         />
       )}

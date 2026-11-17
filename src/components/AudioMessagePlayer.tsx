@@ -17,6 +17,7 @@ export const AudioMessagePlayer: React.FC<AudioMessagePlayerProps> = ({
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(initialDuration || 0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const trackRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const audio = new Audio(src);
@@ -62,7 +63,8 @@ export const AudioMessagePlayer: React.FC<AudioMessagePlayerProps> = ({
     };
   }, [src]);
 
-  const togglePlay = () => {
+  const togglePlay = (e?: React.MouseEvent) => {
+    e?.stopPropagation();
     if (!audioRef.current) return;
     if (isPlaying) {
       audioRef.current.pause();
@@ -73,21 +75,24 @@ export const AudioMessagePlayer: React.FC<AudioMessagePlayerProps> = ({
     }
   };
 
-  const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const seekTime = Number(e.target.value);
+  const handleTrackClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (!trackRef.current || !audioRef.current || duration <= 0) return;
+    const rect = trackRef.current.getBoundingClientRect();
+    const clickX = e.clientX - rect.left;
+    const ratio = Math.max(0, Math.min(1, clickX / rect.width));
+    const seekTime = Math.round(ratio * duration);
     setCurrentTime(seekTime);
-    if (audioRef.current) {
-      audioRef.current.currentTime = seekTime;
-    }
+    audioRef.current.currentTime = seekTime;
   };
 
   const progressPercent = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
 
   return (
-    <div className="flex items-center gap-2.5 py-1 px-1 min-w-[190px] max-w-[280px]">
+    <div className="flex items-center gap-3 py-1 px-0.5 min-w-[210px] max-w-[280px]" onClick={e => e.stopPropagation()}>
       <button
         type="button"
-        className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 bg-white/20 hover:bg-white/30 transition-colors shadow-sm"
+        className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 bg-white/20 hover:bg-white/30 active:scale-95 transition-all shadow-sm text-white"
         onClick={togglePlay}
         aria-label={isPlaying ? 'Пауза' : 'Воспроизвести голосовое'}
       >
@@ -98,23 +103,22 @@ export const AudioMessagePlayer: React.FC<AudioMessagePlayerProps> = ({
         )}
       </button>
 
-      <div className="flex-1 flex flex-col justify-center gap-1 min-w-0">
-        <div className="relative w-full flex items-center">
-          <input
-            type="range"
-            min={0}
-            max={duration || 1}
-            value={currentTime}
-            onChange={handleSeek}
-            className="w-full h-1.5 bg-white/20 rounded-lg appearance-none cursor-pointer accent-white"
-            style={{
-              background: `linear-gradient(to right, white ${progressPercent}%, rgba(255,255,255,0.2) ${progressPercent}%)`
-            }}
+      <div className="flex-1 flex flex-col justify-center gap-1.5 min-w-0">
+        {/* Кликабельный прогресс-бар без громоздкого системного бегунка */}
+        <div
+          ref={trackRef}
+          onClick={handleTrackClick}
+          className="relative w-full h-2 bg-white/20 hover:bg-white/25 rounded-full cursor-pointer flex items-center overflow-hidden transition-colors"
+          title="Перемотать"
+        >
+          <div
+            className="h-full bg-white rounded-full transition-all duration-75 ease-out"
+            style={{ width: `${progressPercent}%` }}
           />
         </div>
 
-        <div className="flex justify-between items-center text-[10px] num opacity-80 leading-none">
-          <span>{formatAudioDuration(currentTime)}</span>
+        <div className="flex justify-between items-center text-[10.5px] num opacity-80 leading-none select-none font-mono">
+          <span>{isPlaying ? formatAudioDuration(currentTime) : 'Голосовое'}</span>
           <span>{formatAudioDuration(duration)}</span>
         </div>
       </div>

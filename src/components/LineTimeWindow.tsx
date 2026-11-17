@@ -20,7 +20,7 @@ import {
   Archive,
   Edit3
 } from 'lucide-react';
-import { ArchivedChatSummary, ChatAttachmentPayload, ChatContact, ChatMessage } from '../types/chat';
+import { ArchivedChatSummary, ChatAttachmentPayload, ChatContact, ChatMessage, ChatRole } from '../types/chat';
 import { formatContactLabel, formatFileSize, isImageFile, isVideoFile, readFileAsDataUrl } from '../services/lineTime';
 import { compressImage } from '../services/imageCompression';
 import { AudioMessagePlayer } from './AudioMessagePlayer';
@@ -38,6 +38,7 @@ interface LineTimeWindowProps {
   onDeleteMessage?: (id: string, mode: 'for_me' | 'for_everyone') => void;
   onToggleReaction?: (id: string, emoji: '👍' | '👎' | '👌') => void;
   currentUserId: string;
+  currentUser?: { id: string; name: string; role: ChatRole };
   archive?: ArchivedChatSummary[];
 }
 
@@ -53,6 +54,7 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
   onDeleteMessage,
   onToggleReaction,
   currentUserId,
+  currentUser,
   archive = []
 }) => {
   const [inputText, setInputText] = useState('');
@@ -568,7 +570,11 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
       {/* Сообщения */}
       <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">
         {messages.map(m => {
-          const isMine = m.senderId === currentUserId || (currentUserId === 'desk' && (m.senderRole === 'DISPATCHER' || m.senderRole === 'SHIFT_LEAD'));
+          const isMine = m.senderId === currentUserId
+            || (Boolean(currentUser?.id) && m.senderId === currentUser?.id)
+            || (Boolean(currentUser?.name) && Boolean(m.senderName) && m.senderName.trim().toLowerCase() === currentUser?.name.trim().toLowerCase())
+            || (currentUserId === 'desk' && (m.senderRole === 'DISPATCHER' || m.senderRole === 'SHIFT_LEAD'))
+            || (Boolean(currentUser?.role) && (currentUser?.role === 'DISPATCHER' || currentUser?.role === 'SHIFT_LEAD') && (m.senderRole === 'DISPATCHER' || m.senderRole === 'SHIFT_LEAD'));
           const senderLabel = formatContactLabel({
             name: m.senderName,
             role: m.senderRole,
@@ -583,8 +589,8 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
           return (
             <div key={m.id} className="flex flex-col items-start w-full">
               <div className="flex items-center gap-1.5 mb-1 px-1 truncate max-w-[85%]">
-                <span className={`text-[11px] font-medium truncate ${isMine ? 'text-sky-300' : 'opacity-75'}`}>
-                  {senderLabel} {isMine && <span className="text-[10px] opacity-90 font-normal">[Вы]</span>}
+                <span className={`text-[11.5px] font-medium truncate ${isMine ? 'text-sky-300' : 'opacity-75'}`}>
+                  {senderLabel} {isMine && <span className="text-[10px] text-sky-400 font-normal ml-0.5">[Вы]</span>}
                 </span>
                 {m.taskLabel && (
                   <span className="text-[10px] num px-1.5 py-0.2 rounded font-mono text-sky-400 bg-sky-950/60 border border-sky-800/40 shrink-0">
@@ -594,13 +600,13 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
               </div>
 
               <div
-                className={`max-w-[85%] rounded-xl text-[13.5px] shadow-sm flex flex-col gap-1 select-text cursor-pointer transition-all ${
+                className={`max-w-[85%] rounded-2xl text-[13.5px] shadow-sm flex flex-col gap-1 select-text cursor-pointer transition-all ${
                   hasPhoto || hasVideo
                     ? m.text ? 'p-1.5 pb-2' : 'p-1 pb-1.5'
-                    : 'px-3.5 py-2'
+                    : 'px-3.5 py-2.5'
                 } ${
                   isMine
-                    ? 'bg-blue-600/20 border border-blue-500/40 text-blue-50 shadow-blue-950/30'
+                    ? 'bg-blue-600/35 border border-sky-400/50 text-white shadow-md shadow-blue-950/40'
                     : 'bg-[var(--surface-3)] border border-white/5 text-[var(--text)]'
                 }`}
                 onContextMenu={e => handleContextMenu(e, m)}
@@ -670,9 +676,9 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
                       <div className="flex flex-col gap-1.5 mt-0.5" onClick={e => e.stopPropagation()}>
                         <AudioMessagePlayer src={m.audioUrl} duration={m.audioDuration} />
                         {m.transcription && (
-                          <div className="text-[12px] opacity-90 rounded bg-black/20 p-2 flex items-start gap-1.5 leading-snug">
-                            <Mic className="w-3.5 h-3.5 shrink-0 mt-0.5 text-white" />
-                            <span className="italic">{m.transcription}</span>
+                          <div className="text-[12px] opacity-95 rounded-lg bg-black/25 px-2.5 py-2 flex items-start gap-2 leading-snug mt-1 border border-white/10 select-text">
+                            <Mic className="w-3.5 h-3.5 shrink-0 mt-0.5 text-sky-400" />
+                            <span className="break-words">{m.transcription}</span>
                           </div>
                         )}
                       </div>
@@ -700,15 +706,15 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
                 <div className="flex items-center flex-wrap gap-1 mt-1 px-1">
                   {Object.entries(m.reactions).map(([emoji, uids]) => {
                     if (!uids || uids.length === 0) return null;
-                    const reactedByMe = uids.includes(currentUserId);
+                    const reactedByMe = uids.some(id => id === currentUserId || (Boolean(currentUser?.id) && id === currentUser?.id));
                     return (
                       <button
                         key={emoji}
                         type="button"
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11.5px] border transition-colors ${
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] border transition-all ${
                           reactedByMe
-                            ? 'bg-blue-500/30 border-blue-400/60 text-white font-medium'
-                            : 'bg-black/20 border-white/10 text-white/80 hover:bg-black/30'
+                            ? 'bg-sky-500/25 border-sky-400/60 text-white font-medium shadow-sm'
+                            : 'bg-black/25 border-white/10 text-white/80 hover:bg-black/35 hover:border-white/20'
                         }`}
                         onClick={e => {
                           e.stopPropagation();
@@ -717,7 +723,7 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
                         title={reactedByMe ? 'Убрать реакцию' : 'Поставить реакцию'}
                       >
                         <span>{emoji}</span>
-                        <span className="num text-[10.5px] font-semibold">{uids.length}</span>
+                        <span className="num text-[11px] font-semibold">{uids.length}</span>
                       </button>
                     );
                   })}
@@ -1079,13 +1085,13 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
             {!contextMenu.message.deletedForEveryone && (
               <div className="flex items-center justify-around p-1 border-b border-white/10 pb-1.5 mb-1">
                 {(['👍', '👎', '👌'] as const).map(emoji => {
-                  const hasReaction = (contextMenu.message.reactions?.[emoji] || []).includes(currentUserId);
+                  const hasReaction = (contextMenu.message.reactions?.[emoji] || []).some(id => id === currentUserId || (Boolean(currentUser?.id) && id === currentUser?.id));
                   return (
                     <button
                       key={emoji}
                       type="button"
                       className={`text-[20px] p-1.5 rounded-lg hover:bg-white/15 active:scale-125 transition-all ${
-                        hasReaction ? 'bg-blue-500/30 ring-1 ring-blue-400' : ''
+                        hasReaction ? 'bg-sky-500/30 ring-1 ring-sky-400' : ''
                       }`}
                       onClick={() => {
                         onToggleReaction?.(contextMenu.message.id, emoji);
@@ -1102,14 +1108,19 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
 
             {/* Редактировать (только для автора) */}
             {(() => {
-              const isMine = contextMenu.message.senderId === currentUserId ||
-                (currentUserId === 'desk' && (contextMenu.message.senderRole === 'DISPATCHER' || contextMenu.message.senderRole === 'SHIFT_LEAD'));
-              if (isMine && !contextMenu.message.deletedForEveryone) {
+              const msg = contextMenu.message;
+              const isMine = msg.senderId === currentUserId
+                || (Boolean(currentUser?.id) && msg.senderId === currentUser?.id)
+                || (Boolean(currentUser?.name) && Boolean(msg.senderName) && msg.senderName.trim().toLowerCase() === currentUser?.name.trim().toLowerCase())
+                || (currentUserId === 'desk' && (msg.senderRole === 'DISPATCHER' || msg.senderRole === 'SHIFT_LEAD'))
+                || (Boolean(currentUser?.role) && (currentUser?.role === 'DISPATCHER' || currentUser?.role === 'SHIFT_LEAD') && (msg.senderRole === 'DISPATCHER' || msg.senderRole === 'SHIFT_LEAD'));
+
+              if (isMine && !msg.deletedForEveryone) {
                 return (
                   <button
                     type="button"
                     className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] rounded-lg text-left hover:bg-white/10 text-neutral-100 transition-colors"
-                    onClick={() => startEditing(contextMenu.message)}
+                    onClick={() => startEditing(msg)}
                   >
                     <Edit3 className="w-4 h-4 text-sky-400 shrink-0" />
                     <span>Редактировать</span>
@@ -1132,17 +1143,23 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
               <span>Удалить у себя</span>
             </button>
 
-            {/* Удалить у всех (если автор или диспетчер) */}
+            {/* Удалить у всех (если автор или диспетчер/нач смены) */}
             {(() => {
-              const isMine = contextMenu.message.senderId === currentUserId ||
-                (currentUserId === 'desk' && (contextMenu.message.senderRole === 'DISPATCHER' || contextMenu.message.senderRole === 'SHIFT_LEAD'));
-              if (isMine && !contextMenu.message.deletedForEveryone) {
+              const msg = contextMenu.message;
+              const isMine = msg.senderId === currentUserId
+                || (Boolean(currentUser?.id) && msg.senderId === currentUser?.id)
+                || (Boolean(currentUser?.name) && Boolean(msg.senderName) && msg.senderName.trim().toLowerCase() === currentUser?.name.trim().toLowerCase())
+                || (currentUserId === 'desk' && (msg.senderRole === 'DISPATCHER' || msg.senderRole === 'SHIFT_LEAD'))
+                || (Boolean(currentUser?.role) && (currentUser?.role === 'DISPATCHER' || currentUser?.role === 'SHIFT_LEAD') && (msg.senderRole === 'DISPATCHER' || msg.senderRole === 'SHIFT_LEAD'));
+              const canDeleteEveryone = isMine || currentUserId === 'desk' || currentUser?.role === 'DISPATCHER' || currentUser?.role === 'SHIFT_LEAD';
+
+              if (canDeleteEveryone && !msg.deletedForEveryone) {
                 return (
                   <button
                     type="button"
                     className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] rounded-lg text-left hover:bg-red-500/20 text-red-400 transition-colors"
                     onClick={() => {
-                      onDeleteMessage?.(contextMenu.message.id, 'for_everyone');
+                      onDeleteMessage?.(msg.id, 'for_everyone');
                       setContextMenu(null);
                     }}
                   >
