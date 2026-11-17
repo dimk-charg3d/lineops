@@ -3,7 +3,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import pg from 'pg';
+let pg;
+try {
+  pg = (await import('pg')).default;
+} catch {}
 import { openStore } from './store.mjs';
 import { openPgStore } from './pgStore.mjs';
 import { migrateSqliteToPg } from './tools/sqlite-to-pg.mjs';

@@ -175,14 +175,16 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
     }
     try {
       setFileLoading(true);
-      const url = await readFileAsDataUrl(file);
       if (file.type.startsWith('image/') || isImageFile(undefined, file.name)) {
-        setSelectedPhoto(url);
-        setSelectedFile({ url, name: file.name, size: file.size });
+        const compressed = await compressImage(file, 1280, 0.75);
+        setSelectedPhoto(compressed);
+        setSelectedFile({ url: compressed, name: file.name, size: Math.round(compressed.length * 0.75) });
       } else if (file.type.startsWith('video/') || isVideoFile(undefined, file.name)) {
+        const url = await readFileAsDataUrl(file);
         setSelectedVideo({ url, name: file.name });
         setSelectedFile(null);
       } else {
+        const url = await readFileAsDataUrl(file);
         setSelectedFile({ url, name: file.name, size: file.size });
       }
     } catch (err) {

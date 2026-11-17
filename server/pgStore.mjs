@@ -14,7 +14,6 @@
  *      Файлы миграций выполняются строго однократно с записью версии.
  * ============================================================================
  */
-import pg from 'pg';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,6 +23,14 @@ import { createSealer } from './seal.mjs';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 export async function openPgStore(connectionString, { log, sealer = createSealer(null) } = {}) {
+  let pg;
+  try {
+    const mod = await import('pg');
+    pg = mod.default || mod;
+  } catch (err) {
+    throw new Error("Драйвер 'pg' не установлен. Установите 'npm install pg' для работы с PostgreSQL.", { cause: err });
+  }
+
   const pool = new pg.Pool({
     connectionString,
     max: 10,
@@ -262,7 +269,7 @@ export async function openPgStore(connectionString, { log, sealer = createSealer
       roomCache.delete(code);
       snapshotCache.delete(roomKey(code));
       enqueue(async () => {
-        for (const t of ['events', 'commands', 'decisions', 'snapshots']) await pool.query(`DELETE FROM ${t} WHERE room = $1`, [code]);
+        for (const t of ['events', 'commands', 'decisions', 'snapshots', 'chat_messages']) await pool.query(`DELETE FROM ${t} WHERE room = $1`, [code]);
         await pool.query('DELETE FROM rooms WHERE code = $1', [code]);
       });
     },
@@ -275,6 +282,70 @@ export async function openPgStore(connectionString, { log, sealer = createSealer
     openRooms: () => Array.from(roomCache.values()).filter(r => r.closedAt === null),
     getRoom: code => roomCache.get(code) ?? null,
 
+    addChatMessage: (room, msg) => {
+      enqueue(() => pool.query(
+        `INSERT INTO chat_messages (
+          id, room, sender_id, sender_name, sender_role, stand, tail,
+          recipient_id, text, photo_url, video_url, file_url, file_name, file_size,
+          audio_url, audio_duration, transcription, created_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+        ON CONFLICT (id) DO NOTHING`,
+        [
+          msg.id,
+          room,
+          msg.senderId,
+          msg.senderName,
+          msg.senderRole,
+          msg.stand ?? null,
+          msg.tail ?? null,
+          msg.recipientId,
+          msg.text ?? '',
+          msg.photoUrl ?? null,
+          msg.videoUrl ?? null,
+          msg.fileUrl ?? null,
+          msg.fileName ?? null,
+          msg.fileSize ?? null,
+          msg.audioUrl ?? null,
+          msg.audioDuration ?? null,
+          msg.transcription ?? null,
+          msg.timestamp || Date.now()
+        ]
+      ));
+    },
+
+    getChatMessages: async (room, limit = 300) => {
+      const { rows } = await pool.query(
+        `SELECT id, room, sender_id, sender_name, sender_role, stand, tail,
+                recipient_id, text, photo_url, video_url, file_url, file_name, file_size,
+                audio_url, audio_duration, transcription, created_at
+         FROM chat_messages
+         WHERE room = $1
+         ORDER BY created_at ASC
+         LIMIT $2`,
+        [room, limit]
+      );
+      return rows.map(r => ({
+        id: r.id,
+        room: r.room,
+        senderId: r.sender_id,
+        senderName: r.sender_name,
+        senderRole: r.sender_role,
+        stand: r.stand,
+        tail: r.tail,
+        recipientId: r.recipient_id,
+        text: r.text,
+        photoUrl: r.photo_url,
+        videoUrl: r.video_url,
+        fileUrl: r.file_url,
+        fileName: r.file_name,
+        fileSize: r.file_size != null ? Number(r.file_size) : null,
+        audioUrl: r.audio_url,
+        audioDuration: r.audio_duration != null ? Number(r.audio_duration) : null,
+        transcription: r.transcription,
+        timestamp: Number(r.created_at)
+      }));
+    },
+
     scope: room => ({
       ...api,
       addEvent: (ts, actor, type, data = {}) => api.addEvent(ts, actor, type, data, room),
@@ -284,7 +355,9 @@ export async function openPgStore(connectionString, { log, sealer = createSealer
       listCommands: (q = {}) => api.listCommands({ ...q, room }),
       listDecisions: (q = {}) => api.listDecisions({ ...q, room }),
       saveSnapshot: (ts, simSec, snapshot, keep = 20) => api.saveSnapshot(ts, simSec, snapshot, keep, room),
-      latestSnapshot: () => api.latestSnapshot(room)
+      latestSnapshot: () => api.latestSnapshot(room),
+      addChatMessage: msg => api.addChatMessage(room, msg),
+      getChatMessages: (limit = 300) => api.getChatMessages(room, limit)
     }),
 
     meta: (key, factory) => {

@@ -71,7 +71,7 @@ const json = (v: unknown) => JSON.stringify(v, null, 1) + '\n';
 describe('данные ядра на Go', () => {
   it('граф Шереметьево в engine-go совпадает с src/constants/svo/uuee.ts', () => {
     if (UPDATE) fs.writeFileSync(GRAPH_FILE, json(graph()));
-    expect(fs.readFileSync(GRAPH_FILE, 'utf8')).toBe(json(graph()));
+    expect(fs.readFileSync(GRAPH_FILE, 'utf8').replace(/\r\n/g, '\n')).toBe(json(graph()).replace(/\r\n/g, '\n'));
   });
 
   it('эталонные ETA для сверки ядра на Go совпадают с расчётом TS', () => {

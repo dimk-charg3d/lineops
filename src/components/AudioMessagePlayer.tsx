@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Play, Pause } from 'lucide-react';
+import { Play, Pause, AlertCircle } from 'lucide-react';
 import { formatAudioDuration } from '../services/lineTime';
 
 interface AudioMessagePlayerProps {
@@ -14,12 +14,14 @@ export const AudioMessagePlayer: React.FC<AudioMessagePlayerProps> = ({
   accentColor = 'currentColor'
 }) => {
   const [isPlaying, setIsPlaying] = useState(false);
+  const [hasError, setHasError] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(initialDuration || 0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    setHasError(false);
     const audio = new Audio(src);
     audioRef.current = audio;
 
@@ -46,11 +48,17 @@ export const AudioMessagePlayer: React.FC<AudioMessagePlayerProps> = ({
       setIsPlaying(true);
     };
 
+    const onError = () => {
+      setHasError(true);
+      setIsPlaying(false);
+    };
+
     audio.addEventListener('loadedmetadata', onLoadedMetadata);
     audio.addEventListener('timeupdate', onTimeUpdate);
     audio.addEventListener('ended', onEnded);
     audio.addEventListener('pause', onPause);
     audio.addEventListener('play', onPlay);
+    audio.addEventListener('error', onError);
 
     return () => {
       audio.removeEventListener('loadedmetadata', onLoadedMetadata);
@@ -58,6 +66,7 @@ export const AudioMessagePlayer: React.FC<AudioMessagePlayerProps> = ({
       audio.removeEventListener('ended', onEnded);
       audio.removeEventListener('pause', onPause);
       audio.removeEventListener('play', onPlay);
+      audio.removeEventListener('error', onError);
       audio.pause();
       audioRef.current = null;
     };
@@ -65,12 +74,14 @@ export const AudioMessagePlayer: React.FC<AudioMessagePlayerProps> = ({
 
   const togglePlay = (e?: React.MouseEvent) => {
     e?.stopPropagation();
-    if (!audioRef.current) return;
+    if (!audioRef.current || hasError) return;
     if (isPlaying) {
       audioRef.current.pause();
     } else {
       audioRef.current.play().catch(err => {
         console.warn('Playback error', err);
+        setHasError(true);
+        setIsPlaying(false);
       });
     }
   };
@@ -92,11 +103,19 @@ export const AudioMessagePlayer: React.FC<AudioMessagePlayerProps> = ({
     <div className="flex items-center gap-3 py-1 px-0.5 min-w-[210px] max-w-[280px]" onClick={e => e.stopPropagation()}>
       <button
         type="button"
-        className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 bg-white/20 hover:bg-white/30 active:scale-95 transition-all shadow-sm text-white"
+        className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-all shadow-sm ${
+          hasError
+            ? 'bg-rose-500/30 text-rose-200 cursor-not-allowed'
+            : 'bg-white/20 hover:bg-white/30 active:scale-95 text-white'
+        }`}
         onClick={togglePlay}
-        aria-label={isPlaying ? 'Пауза' : 'Воспроизвести голосовое'}
+        disabled={hasError}
+        aria-label={hasError ? 'Ошибка воспроизведения' : isPlaying ? 'Пауза' : 'Воспроизвести голосовое'}
+        title={hasError ? 'Не удалось воспроизвести аудио' : undefined}
       >
-        {isPlaying ? (
+        {hasError ? (
+          <AlertCircle className="w-4 h-4" />
+        ) : isPlaying ? (
           <Pause className="w-4 h-4 fill-current" />
         ) : (
           <Play className="w-4 h-4 fill-current ml-0.5" />

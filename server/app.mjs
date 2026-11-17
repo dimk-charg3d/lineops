@@ -1464,7 +1464,11 @@ export function createApp({
         bucket.tokens -= 1;
       }
       let msg;
-      try { msg = JSON.parse(raw.toString()); } catch { clog.debug('ws_bad_json'); return; }
+      try { msg = JSON.parse(raw.toString()); } catch {
+        clog.debug('ws_bad_json');
+        if (!client) close(4000, 'bad_request');
+        return;
+      }
       if (!client) {
         const w = msg?.t === 'auth' ? verifyToken(msg.token, tokenSecret, now()) : null;
         if (!w || w.typ === 'refresh' || isRevoked(w)) { close(4003, 'unauthorized'); return; }

@@ -1,6 +1,8 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { startDictation } from '../services/dictation';
 import { isWhisperAvailable, sttUrl, cleanWhisperText } from '../services/whisperStt';
+
+export const MAX_RECORDING_SECONDS = 120; // Ограничение 2 минуты на голосовую запись
 
 export interface RecordedVoiceResult {
   audioUrl: string;
@@ -21,6 +23,7 @@ export function useVoiceRecorder() {
   const streamRef = useRef<MediaStream | null>(null);
   const transcriptionRef = useRef('');
   const durationRef = useRef(0);
+  const stopRecordingRef = useRef<(() => Promise<RecordedVoiceResult | null>) | null>(null);
 
   const startRecording = useCallback(async (): Promise<boolean> => {
     try {
@@ -79,11 +82,14 @@ export function useVoiceRecorder() {
         // Ошибка инициализации распознавания речи не блокирует запись звука
       }
 
-      // Таймер длительности
+      // Таймер длительности (с автоостановом по достижении лимита)
       timerIntervalRef.current = window.setInterval(() => {
         setRecordingSeconds(prev => {
           const next = prev + 1;
           durationRef.current = next;
+          if (next >= MAX_RECORDING_SECONDS) {
+            stopRecordingRef.current?.();
+          }
           return next;
         });
       }, 1000);
@@ -179,6 +185,8 @@ export function useVoiceRecorder() {
       }
     });
   }, []);
+
+  stopRecordingRef.current = stopRecording;
 
   const cancelRecording = useCallback(() => {
     if (timerIntervalRef.current) {
