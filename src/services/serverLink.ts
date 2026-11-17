@@ -83,7 +83,7 @@ export function wsUrl(base: string = pageBase()): string {
 /** Ответ сервера или null: сервера нет, он не отвечает, либо вместо него отдаётся статическая страница.
  * Ждём до 6 с: через VPN и мобильную сеть одно TLS-рукопожатие бывает дольше 4 с */
 export async function probeServer(base?: string, timeoutMs = 6000): Promise<ServerHealth | null> {
-  // Офлайн-файл (LineOps.html, открыт двойным кликом): сервера рядом быть не может
+  // Локальный файл без веб-сервера (file://): сервера рядом быть не может
   if (new URL(base ?? pageBase()).protocol === 'file:') return null;
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs);

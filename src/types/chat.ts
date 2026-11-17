@@ -21,6 +21,10 @@ export interface ChatMessage {
   transcription?: string | null;
   timestamp: number;
   read?: boolean;
+  edited?: boolean;
+  editedAt?: number | null;
+  deletedForEveryone?: boolean;
+  reactions?: Record<string, string[]>;
 }
 
 export interface ChatAttachmentPayload {

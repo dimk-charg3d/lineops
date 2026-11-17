@@ -526,6 +526,9 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
           activeContact={lineTime.activeContact}
           messages={lineTime.activeMessages}
           onSendMessage={lineTime.sendMessage}
+          onEditMessage={lineTime.editMessage}
+          onDeleteMessage={lineTime.deleteMessage}
+          onToggleReaction={lineTime.toggleReaction}
           currentWorkerId={chatUser.id}
           archive={lineTime.archive}
         />
@@ -692,6 +695,9 @@ const TabEngineer: React.FC = () => {
           activeContact={lineTime.activeContact}
           messages={lineTime.activeMessages}
           onSendMessage={lineTime.sendMessage}
+          onEditMessage={lineTime.editMessage}
+          onDeleteMessage={lineTime.deleteMessage}
+          onToggleReaction={lineTime.toggleReaction}
           currentWorkerId={chatUser.id}
           archive={lineTime.archive}
         />
