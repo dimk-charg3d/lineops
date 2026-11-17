@@ -5,6 +5,69 @@ export const CHAT_STORAGE_PREFIX = 'lineops.linetime.messages.';
 export const CHAT_ARCHIVE_STORAGE_PREFIX = 'lineops.linetime.archive.';
 export const BROADCAST_CHANNEL_NAME = 'lineops_linetime';
 
+/** 7 дней активности чата стоянки в миллисекундах */
+export const ONE_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * Проверка, является ли вложение изображением (по Data URL, расширению или имени)
+ */
+export function isImageFile(url?: string | null, name?: string | null): boolean {
+  if (url) {
+    if (url.startsWith('data:image/') || url.includes('/images/') || url.match(/\.(png|jpe?g|webp|gif|svg|bmp|heic)(\?.*)?$/i)) {
+      return true;
+    }
+  }
+  if (name && name.match(/\.(png|jpe?g|webp|gif|svg|bmp|heic)$/i)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Проверка, является ли вложение видео (по Data URL, расширению или имени)
+ */
+export function isVideoFile(url?: string | null, name?: string | null): boolean {
+  if (url) {
+    if (url.startsWith('data:video/') || url.match(/\.(mp4|webm|mov|ogg)(\?.*)?$/i)) {
+      return true;
+    }
+  }
+  if (name && name.match(/\.(mp4|webm|mov|ogg)$/i)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Уникальный идентификатор чата «человек - стоянка»
+ */
+export function getStandChatId(stand: string, workerId: string): string {
+  const cleanStand = String(stand || '').trim();
+  const cleanWorker = String(workerId || '').trim();
+  return `stand_${cleanStand}_${cleanWorker}`;
+}
+
+/**
+ * Парсинг идентификатора чата «человек - стоянка»
+ */
+export function parseStandChatId(chatId: string): { stand: string; workerId: string } | null {
+  if (!chatId || !chatId.startsWith('stand_')) return null;
+  const parts = chatId.slice('stand_'.length).split('_');
+  if (parts.length < 2) return null;
+  const stand = parts[0];
+  const workerId = parts.slice(1).join('_');
+  return { stand, workerId };
+}
+
+/**
+ * Проверка активности чата: если сотрудник назначен сейчас или было сообщение за последние 7 дней
+ */
+export function isChatActive(lastTimestamp: number, isCurrentlyAssigned: boolean, now = Date.now()): boolean {
+  if (isCurrentlyAssigned) return true;
+  if (!lastTimestamp || lastTimestamp <= 0) return false;
+  return (now - lastTimestamp) < ONE_WEEK_MS;
+}
+
 /**
  * Определение текущей стоянки и борта сотрудника по активным задачам смены
  */
@@ -55,6 +118,7 @@ export function findWorkerActiveTask(workerId: string, tasks: OtoTask[] = []): {
  * - Диспетчер: «Диспетчер (<Фамилия И.О.>)» или «Диспетчерская ОТО»
  */
 export function formatContactLabel(contact: {
+  id?: string;
   name: string;
   role: ChatRole | string;
   stand?: string | null;
@@ -62,6 +126,13 @@ export function formatContactLabel(contact: {
   taskLabel?: string | null;
 }): string {
   const taskBadge = contact.taskLabel ? ` [${contact.taskLabel}]` : '';
+  if (contact.id?.startsWith('stand_')) {
+    const parsed = parseStandChatId(contact.id);
+    const stand = contact.stand || parsed?.stand;
+    if (stand) {
+      return `Стоянка ${stand}${contact.name ? `, ${contact.name}` : ''}${taskBadge}`;
+    }
+  }
   if (contact.role === 'PILOT') {
     const standPart = contact.stand ? `Стоянка ${contact.stand}` : '';
     const tailPart = contact.tail ? `[${contact.tail}]` : '';

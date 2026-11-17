@@ -19,7 +19,7 @@ import {
   Archive
 } from 'lucide-react';
 import { ArchivedChatSummary, ChatAttachmentPayload, ChatContact, ChatMessage } from '../types/chat';
-import { formatContactLabel, formatFileSize, readFileAsDataUrl } from '../services/lineTime';
+import { formatContactLabel, formatFileSize, isImageFile, isVideoFile, readFileAsDataUrl } from '../services/lineTime';
 import { compressImage } from '../services/imageCompression';
 import { AudioMessagePlayer } from './AudioMessagePlayer';
 import { useVoiceRecorder } from '../hooks/useVoiceRecorder';
@@ -142,7 +142,15 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
     try {
       setFileLoading(true);
       const url = await readFileAsDataUrl(file);
-      setSelectedFile({ url, name: file.name, size: file.size });
+      if (file.type.startsWith('image/') || isImageFile(undefined, file.name)) {
+        setSelectedPhoto(url);
+        setSelectedFile({ url, name: file.name, size: file.size });
+      } else if (file.type.startsWith('video/') || isVideoFile(undefined, file.name)) {
+        setSelectedVideo({ url, name: file.name });
+        setSelectedFile(null);
+      } else {
+        setSelectedFile({ url, name: file.name, size: file.size });
+      }
     } catch (err) {
       console.error('Ошибка чтения файла', err);
       setFileError('Не удалось загрузить файл');
@@ -165,6 +173,9 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
       payload.fileUrl = selectedFile.url;
       payload.fileName = selectedFile.name;
       payload.fileSize = selectedFile.size;
+      if (!payload.photoUrl && isImageFile(selectedFile.url, selectedFile.name)) {
+        payload.photoUrl = selectedFile.url;
+      }
     }
     if (voice.recordedVoice) {
       payload.audioUrl = voice.recordedVoice.audioUrl;
@@ -498,29 +509,67 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
                   color: isMine ? '#ffffff' : 'var(--text)'
                 }}
               >
-                {m.photoUrl && (
-                  <div className="relative group cursor-pointer overflow-hidden rounded-lg mt-0.5">
-                    <img
-                      src={m.photoUrl}
-                      alt="Фото дефекта"
-                      className="max-h-72 w-auto object-cover rounded-lg border border-black/10 hover:opacity-95 transition-opacity"
-                      onClick={() => setEnlargedPhoto(m.photoUrl || null)}
-                    />
-                  </div>
-                )}
+                {/* 1. Изображение: если есть photoUrl или fileUrl является картинкой */}
+                {(m.photoUrl || isImageFile(m.fileUrl, m.fileName)) && (() => {
+                  const imgUrl = m.photoUrl || m.fileUrl!;
+                  return (
+                    <div className="relative group max-w-sm rounded-xl overflow-hidden border border-black/20 shadow-md mt-0.5 bg-black/40">
+                      <img
+                        src={imgUrl}
+                        alt={m.fileName || 'Изображение'}
+                        className="max-h-72 w-full object-cover rounded-xl cursor-pointer hover:opacity-95 transition-opacity"
+                        onClick={() => setEnlargedPhoto(imgUrl)}
+                      />
+                      {m.fileName && (
+                        <div className="p-2 bg-black/60 backdrop-blur-sm flex items-center justify-between text-[11px] text-white/90">
+                          <span className="truncate flex-1 font-medium">{m.fileName}</span>
+                          {m.fileSize && <span className="num ml-2 shrink-0 opacity-75">{formatFileSize(m.fileSize)}</span>}
+                          <a
+                            href={imgUrl}
+                            download={m.fileName}
+                            className="ml-2 p-1 hover:text-white transition-colors"
+                            title="Скачать"
+                            onClick={e => e.stopPropagation()}
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </a>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
-                {m.videoUrl && (
-                  <div className="rounded-lg overflow-hidden border border-black/10 mt-0.5 bg-black max-w-[340px]">
-                    <video
-                      src={m.videoUrl}
-                      controls
-                      preload="metadata"
-                      className="max-h-72 w-full object-contain"
-                    />
-                  </div>
-                )}
+                {/* 2. Видео: если videoUrl или fileUrl является видео */}
+                {!m.photoUrl && !isImageFile(m.fileUrl, m.fileName) && (m.videoUrl || isVideoFile(m.fileUrl, m.fileName)) && (() => {
+                  const vidUrl = m.videoUrl || m.fileUrl!;
+                  return (
+                    <div className="rounded-xl overflow-hidden border border-black/20 mt-0.5 bg-black max-w-[340px] shadow-md">
+                      <video
+                        src={vidUrl}
+                        controls
+                        preload="metadata"
+                        className="max-h-72 w-full object-contain"
+                      />
+                      {m.fileName && (
+                        <div className="p-2 bg-neutral-900/90 flex items-center justify-between text-[11px] text-white/90">
+                          <span className="truncate flex-1 font-medium">{m.fileName}</span>
+                          {m.fileSize && <span className="num ml-2 shrink-0 opacity-75">{formatFileSize(m.fileSize)}</span>}
+                          <a
+                            href={vidUrl}
+                            download={m.fileName}
+                            className="ml-2 p-1 hover:text-white"
+                            title="Скачать"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </a>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
-                {m.fileUrl && (
+                {/* 3. Обычный документ (не картинка и не видео) */}
+                {m.fileUrl && !isImageFile(m.fileUrl, m.fileName) && !isVideoFile(m.fileUrl, m.fileName) && (
                   <a
                     href={m.fileUrl}
                     download={m.fileName || 'file'}
@@ -609,7 +658,21 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
             </div>
           )}
 
-          {selectedFile && (
+          {selectedFile && !selectedPhoto && isImageFile(selectedFile.url, selectedFile.name) && (
+            <div className="relative">
+              <img src={selectedFile.url} alt="Превью фото" className="w-14 h-14 object-cover rounded-lg border border-neutral-700" />
+              <button
+                type="button"
+                className="absolute -top-1.5 -right-1.5 bg-red-600 text-white rounded-full p-0.5"
+                onClick={() => setSelectedFile(null)}
+                aria-label="Удалить прикрепленное фото"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {selectedFile && (!isImageFile(selectedFile.url, selectedFile.name) || selectedPhoto) && (
             <div className="relative flex items-center gap-2 p-1.5 bg-black/20 rounded border">
               <FileText className="w-5 h-5 opacity-70" />
               <div className="flex flex-col text-[11px] max-w-[140px]">

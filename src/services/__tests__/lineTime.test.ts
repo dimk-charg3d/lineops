@@ -5,7 +5,12 @@ import {
   formatAudioDuration,
   formatContactLabel,
   formatFileSize,
+  getStandChatId,
+  isChatActive,
+  isImageFile,
+  isVideoFile,
   loadChatArchive,
+  parseStandChatId,
   saveChatArchive
 } from '../lineTime';
 import { OtoTask } from '../../types';
@@ -159,5 +164,42 @@ describe('LineTime messenger logic', () => {
     const loaded = loadChatArchive('test-room');
     expect(loaded.length).toBe(100);
     expect(loaded[0].id).toBe('chat_0');
+  });
+
+  it('detects image and video files correctly', () => {
+    expect(isImageFile('data:image/png;base64,abc', 'file.bin')).toBe(true);
+    expect(isImageFile(undefined, 'Screenshot_20261117-204107.png')).toBe(true);
+    expect(isImageFile(undefined, 'photo.JPG')).toBe(true);
+    expect(isImageFile(undefined, 'document.pdf')).toBe(false);
+
+    expect(isVideoFile('data:video/mp4;base64,abc', 'file.bin')).toBe(true);
+    expect(isVideoFile(undefined, 'recording.mp4')).toBe(true);
+    expect(isVideoFile(undefined, 'recording.webm')).toBe(true);
+    expect(isVideoFile(undefined, 'photo.png')).toBe(false);
+  });
+
+  it('generates and parses stand chat ids correctly', () => {
+    const id = getStandChatId('114', 'w-b1-01');
+    expect(id).toBe('stand_114_w-b1-01');
+
+    const parsed = parseStandChatId(id);
+    expect(parsed).toEqual({ stand: '114', workerId: 'w-b1-01' });
+
+    expect(parseStandChatId('invalid_id')).toBeNull();
+  });
+
+  it('checks 7-day chat activity window correctly', () => {
+    const now = 1_000_000_000_000;
+    const sixDaysAgo = now - (6 * 24 * 60 * 60 * 1000);
+    const eightDaysAgo = now - (8 * 24 * 60 * 60 * 1000);
+
+    // Currently assigned is always active
+    expect(isChatActive(eightDaysAgo, true, now)).toBe(true);
+
+    // Within 7 days is active
+    expect(isChatActive(sixDaysAgo, false, now)).toBe(true);
+
+    // Older than 7 days is not active (moves to archive)
+    expect(isChatActive(eightDaysAgo, false, now)).toBe(false);
   });
 });
