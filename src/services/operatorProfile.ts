@@ -63,12 +63,90 @@ export const OPERATOR_PRESETS: OperatorProfile[] = [
   }
 ];
 
+export interface NameValidationResult {
+  valid: boolean;
+  error?: string;
+  normalized?: string;
+}
+
+export function validateOperatorName(name: string): NameValidationResult {
+  const trimmed = name.trim().replace(/\s+/g, ' ');
+  if (!trimmed) {
+    return { valid: false, error: 'Укажите фамилию и имя' };
+  }
+
+  // Только буквы (кириллица, латиница), дефис, апостроф и точки
+  const allowedChars = /^[a-zA-Zа-яА-ЯёЁ\s\-'.]+$/;
+  if (!allowedChars.test(trimmed)) {
+    return { valid: false, error: 'ФИО может содержать только буквы и дефис (без цифр и символов)' };
+  }
+
+  // Формат с фамилией и инициалами: "Фастовец Д.Н.", "Фастовец Д. Н.", "Фастовец Д." (фамилия от 2 букв)
+  const initialsMatch = trimmed.match(/^([a-zA-Zа-яА-ЯёЁ\-']{2,})\s+([a-zA-Zа-яА-ЯёЁ])\.?\s*(?:([a-zA-Zа-яА-ЯёЁ])\.?)?$/);
+  if (initialsMatch) {
+    const [, last, i1, i2] = initialsMatch;
+    // Если после фамилии одна буква без точки (например "Иванов а"), это не инициал, а опечатка
+    const hasDot = trimmed.includes('.');
+    if (!hasDot && !i2) {
+      return { valid: false, error: 'Укажите полное имя или инициал с точкой (например: Д.Н.)' };
+    }
+    const cleanLast = last.split('-').map(s => s ? s[0].toUpperCase() + s.slice(1).toLowerCase() : '').join('-');
+    const norm = i2
+      ? `${cleanLast} ${i1.toUpperCase()}.${i2.toUpperCase()}.`
+      : `${cleanLast} ${i1.toUpperCase()}.`;
+    return { valid: true, normalized: norm };
+  }
+
+  const parts = trimmed.split(' ').filter(Boolean);
+  if (parts.length < 2) {
+    return { valid: false, error: 'Укажите как минимум фамилию и имя через пробел' };
+  }
+
+  for (const part of parts) {
+    const cleanPart = part.replace(/\.$/, '');
+    const subParts = cleanPart.split('-');
+    for (const sub of subParts) {
+      if (!sub) continue;
+      // Слово в ФИО должно содержать минимум 2 буквы (если это не инициал с точкой)
+      if (sub.length < 2 && !part.endsWith('.')) {
+        return { valid: false, error: `Некорректная часть ФИО: «${part}» (слова должны содержать от 2 букв)` };
+      }
+    }
+  }
+
+  const normalized = parts.map(p => {
+    return p.split('-').map(sub => {
+      if (!sub) return '';
+      if (/^[a-zA-Zа-яА-ЯёЁ]\.?$/.test(sub)) return sub.replace(/\.?$/, '.').toUpperCase();
+      return sub[0].toUpperCase() + sub.slice(1).toLowerCase();
+    }).join('-');
+  }).join(' ');
+
+  return { valid: true, normalized };
+}
+
+export function validateTabNo(tabNo: string): { valid: boolean; error?: string } {
+  const trimmed = tabNo.trim();
+  if (!trimmed) return { valid: false, error: 'Укажите табельный номер' };
+  if (!/^[a-zA-Z0-9\-]{1,10}$/.test(trimmed)) {
+    return { valid: false, error: 'Табельный номер должен содержать от 1 до 10 цифр/букв' };
+  }
+  return { valid: true };
+}
+
 export function formatShortName(fullName: string): string {
-  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  const trimmed = fullName.trim();
+  const withInitialsMatch = trimmed.match(/^([a-zA-Zа-яА-ЯёЁ\-']+)\s+([a-zA-Zа-яА-ЯёЁ])\.?\s*(?:([a-zA-Zа-яА-ЯёЁ])\.?)?$/);
+  if (withInitialsMatch) {
+    const [, last, i1, i2] = withInitialsMatch;
+    const cleanLast = last.split('-').map(s => s ? s[0].toUpperCase() + s.slice(1).toLowerCase() : '').join('-');
+    return i2 ? `${cleanLast} ${i1.toUpperCase()}.${i2.toUpperCase()}.` : `${cleanLast} ${i1.toUpperCase()}.`;
+  }
+  const parts = trimmed.split(/\s+/).filter(Boolean);
   if (parts.length === 0) return '';
   if (parts.length === 1) return parts[0];
-  if (parts.length === 2) return `${parts[0]} ${parts[1][0]}.`;
-  return `${parts[0]} ${parts[1][0]}.${parts[2][0]}.`;
+  if (parts.length === 2) return `${parts[0]} ${parts[1][0].toUpperCase()}.`;
+  return `${parts[0]} ${parts[1][0].toUpperCase()}.${parts[2][0].toUpperCase()}.`;
 }
 
 const STORAGE_KEY = 'lineops.operatorProfile';

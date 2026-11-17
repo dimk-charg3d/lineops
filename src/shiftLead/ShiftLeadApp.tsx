@@ -149,9 +149,10 @@ export const ShiftLeadApp: React.FC = () => {
   const [activeOperator, setActiveOperator] = useState<OperatorProfile | null>(() => loadStoredOperatorProfile('SHIFT_LEAD'));
   const promptedShiftRef = useRef<string | null>(null);
 
-  const currentShiftKey = session?.room ? `room-${session.room}` : 'lead-default';
+  const currentShiftKey = session?.room ? `room-${session.room}` : null;
 
   useEffect(() => {
+    if (!currentShiftKey) return;
     if (isLead && promptedShiftRef.current !== currentShiftKey) {
       promptedShiftRef.current = currentShiftKey;
       if (!isProfileConfirmedForShift(currentShiftKey, 'SHIFT_LEAD')) {
@@ -175,7 +176,7 @@ export const ShiftLeadApp: React.FC = () => {
         remote.send({ type: 'SET_SHIFT_OPERATOR', profile: { ...partner, role: 'DISPATCHER' } });
       }
     }
-    saveStoredOperatorProfile(leadProfile, currentShiftKey);
+    saveStoredOperatorProfile(leadProfile, currentShiftKey ?? undefined);
     if (partner) {
       saveStoredPartnerProfile({ ...partner, role: 'DISPATCHER' });
     } else {
@@ -411,7 +412,7 @@ export const ShiftLeadApp: React.FC = () => {
         isOpen={isOperatorModalOpen}
         initialRole="SHIFT_LEAD"
         shiftCode={session?.room ?? null}
-        allowDismiss={activeOperator !== null}
+        allowDismiss={true}
         onClose={() => setIsOperatorModalOpen(false)}
         onConfirm={handleConfirmOperator}
       />

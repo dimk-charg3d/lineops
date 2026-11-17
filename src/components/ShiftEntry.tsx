@@ -56,9 +56,9 @@ export const ShiftEntry: React.FC<Props> = ({ check, enter, adopt, registration,
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [login, setLogin] = useState(() => {
     const first = recent[0];
-    return first === 'dimka1' ? 'lineops' : (first || 'lineops');
+    return first || 'lineops';
   });
-  const [password, setPassword] = useState('');
+  const [password, setPassword] = useState('lineops');
   const [repeat, setRepeat] = useState('');
   const [role, setRole] = useState<Role>(defaultRole ?? 'DISPATCHER');
   const [shifts, setShifts] = useState<{ code: string; lead: boolean }[]>([]);
@@ -69,6 +69,46 @@ export const ShiftEntry: React.FC<Props> = ({ check, enter, adopt, registration,
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const registering = mode === 'register' && registration;
+
+  const quickLoginLineops = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await check('lineops', 'lineops');
+      if (!res.ok) {
+        setError(REASON[res.reason] ?? 'Сервер не отвечает');
+        setBusy(false);
+        return;
+      }
+      setLogin('lineops');
+      setPassword('lineops');
+      const targetRole: Role = defaultRole ?? (res.role === 'SHIFT_LEAD' ? 'SHIFT_LEAD' : 'DISPATCHER');
+      if (res.shifts && res.shifts.length > 0) {
+        const enterRes = await enter('login', 'lineops', 'lineops', { role: targetRole, room: res.shifts[0].code }, { defer: false });
+        if (enterRes.ok) {
+          adopt(enterRes.session);
+          onDone();
+          return;
+        }
+      }
+      const enterRes = await enter('login', 'lineops', 'lineops', { role: 'SHIFT_LEAD', create: true }, { defer: true });
+      setBusy(false);
+      if (!enterRes.ok) {
+        setError(REASON[enterRes.reason] ?? 'Не удалось войти');
+        return;
+      }
+      if (enterRes.pin && enterRes.session.room) {
+        setCreated({ room: enterRes.session.room, pin: enterRes.pin, session: enterRes.session });
+        setStep('created');
+        return;
+      }
+      adopt(enterRes.session);
+      onDone();
+    } catch {
+      setError('Нет связи с сервером');
+      setBusy(false);
+    }
+  };
 
   const next = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -125,6 +165,16 @@ export const ShiftEntry: React.FC<Props> = ({ check, enter, adopt, registration,
 
       {step === 'account' && (
         <form onSubmit={next} className="space-y-3">
+          {!registering && (
+            <button
+              type="button"
+              className="ui-btn ui-btn-primary w-full flex items-center justify-center gap-2 py-2 text-[13px] font-semibold"
+              onClick={quickLoginLineops}
+              disabled={busy}
+            >
+              <span>⚡ Автологин в смену lineops/lineops</span>
+            </button>
+          )}
           {registration && (
             <div className="ui-seg w-full" role="tablist">
               <button type="button" className="flex-1" data-active={!registering} onClick={() => { setMode('login'); setError(null); }} role="tab" aria-selected={!registering}>Вход</button>

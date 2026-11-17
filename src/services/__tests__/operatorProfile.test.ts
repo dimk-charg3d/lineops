@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
   formatShortName,
+  validateOperatorName,
+  validateTabNo,
   OPERATOR_PRESETS,
   loadStoredOperatorProfile,
   saveStoredOperatorProfile,
@@ -101,5 +103,34 @@ describe('operatorProfile', () => {
     const gromov = OPERATOR_PRESETS.find(p => p.tabNo === '0101');
     expect(gromov).toBeDefined();
     expect(gromov?.role).toBe('SHIFT_LEAD');
+  });
+
+  it('validates operator full names accurately', () => {
+    expect(validateOperatorName('Фастовец Дмитрий Николаевич').valid).toBe(true);
+    expect(validateOperatorName('Фастовец Дмитрий Николаевич').normalized).toBe('Фастовец Дмитрий Николаевич');
+    expect(validateOperatorName('соколов дмитрий александрович').normalized).toBe('Соколов Дмитрий Александрович');
+    expect(validateOperatorName('Фастовец Д.Н.').valid).toBe(true);
+    expect(validateOperatorName('Мамин-Сибиряк Дмитрий Наркисович').valid).toBe(true);
+    expect(validateOperatorName('John Doe').valid).toBe(true);
+
+    // Invalid cases
+    expect(validateOperatorName('').valid).toBe(false);
+    expect(validateOperatorName('   ').valid).toBe(false);
+    expect(validateOperatorName('Иванов').valid).toBe(false); // Only 1 word
+    expect(validateOperatorName('123 456').valid).toBe(false); // Numbers
+    expect(validateOperatorName('Иванов 123').valid).toBe(false);
+    expect(validateOperatorName('Иванов @Петров').valid).toBe(false); // Special characters
+    expect(validateOperatorName('а б').valid).toBe(false); // Single letters without dot
+  });
+
+  it('validates operator tab numbers accurately', () => {
+    expect(validateTabNo('0001').valid).toBe(true);
+    expect(validateTabNo('0142').valid).toBe(true);
+    expect(validateTabNo('TAB-10').valid).toBe(true);
+
+    expect(validateTabNo('').valid).toBe(false);
+    expect(validateTabNo('   ').valid).toBe(false);
+    expect(validateTabNo('12345678901').valid).toBe(false); // > 10 chars
+    expect(validateTabNo('01@42').valid).toBe(false);
   });
 });
