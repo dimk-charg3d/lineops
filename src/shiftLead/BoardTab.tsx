@@ -805,7 +805,7 @@ export const BoardTab: React.FC<BoardTabProps> = ({
                       <div className="text-[13px]" style={{ color: 'var(--text-3)' }}>Нет данных о квалификациях стоянки.</div>
                     ) : (
                       <div className="space-y-2">
-                        {explanations.map(({ slot, rejected, busyQualified, offDuty }) => (
+                        {explanations.map(({ slot, rejected, busyQualified, offDuty, blockedRoute }) => (
                           <div
                             key={slot.categoryCode}
                             className="p-2 rounded-lg border text-[13px] space-y-1"
@@ -818,10 +818,16 @@ export const BoardTab: React.FC<BoardTabProps> = ({
                               <div>
                                 <b style={{ color: 'var(--ok)' }}>Годятся:</b>{' '}
                                 {state.workers
-                                  .filter(w => !rejected.some(r => r.workerId === w.id) && !offDuty.some(o => o.workerId === w.id) && !busyQualified.some(b => b.workerId === w.id))
+                                  .filter(w => !rejected.some(r => r.workerId === w.id) && !offDuty.some(o => o.workerId === w.id) && !busyQualified.some(b => b.workerId === w.id) && !(blockedRoute || []).some(br => br.workerId === w.id))
                                   .map(w => w.name)
                                   .join(', ') || 'никого'}
                               </div>
+                              {blockedRoute && blockedRoute.length > 0 && (
+                                <div>
+                                  <b style={{ color: 'var(--warn)' }}>Нет проезда:</b>{' '}
+                                  {blockedRoute.map(b => b.workerName).join(', ')}
+                                </div>
+                              )}
                               <div>
                                 <b style={{ color: 'var(--accent)' }}>Заняты:</b>{' '}
                                 {busyQualified.map(b => `${b.workerName}${b.standLabel ? ` (${shortStand(b.standLabel)})` : ''}`).join(', ') || 'нет'}

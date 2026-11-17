@@ -23,6 +23,10 @@ export function assignmentRows(candidates: DispatchCandidate[], recommendedId: s
     tone: c.workerId === recommendedId ? 'chosen' : 'ok'
   }));
   if (!ex) return free;
+  const blocked: Row[] = (ex.blockedRoute || []).map(b => ({
+    id: b.workerId, name: b.workerName, category: b.categoryCode, licence: 'есть',
+    busy: 'свободен', eta: 'нет пути', verdict: 'Проезд заблокирован: нет маршрута к стоянке', tone: 'no'
+  }));
   const busy: Row[] = ex.busyQualified.map(b => ({
     id: b.workerId, name: b.workerName, category: b.categoryCode, licence: 'есть',
     busy: b.standLabel ?? 'занят', eta: '—', verdict: 'Занят: снимать с работы только ради более срочного', tone: 'no'
@@ -34,7 +38,7 @@ export function assignmentRows(candidates: DispatchCandidate[], recommendedId: s
   const rejected: Row[] = ex.rejected.filter(r => r.code !== 'WRONG_CATEGORY').map(r => ({
     id: r.workerId, name: r.workerName, category: r.categoryCode, licence: 'нет', busy: '—', eta: '—', verdict: r.reason, tone: 'no'
   }));
-  return [...free, ...busy, ...off, ...rejected];
+  return [...free, ...blocked, ...busy, ...off, ...rejected];
 }
 
 export const AssignmentTable: React.FC<{ rows: Row[] }> = ({ rows }) => {

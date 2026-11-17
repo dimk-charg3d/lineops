@@ -63,7 +63,7 @@ export interface RightPanelProps {
   onRunScenario: (scenarioId: string) => void;
   activeScenarioName: string;
   /** Предложение ядра назначения для черновика заявки (без изменения состояния) */
-  previewDispatch: (task: OtoTask) => { crew: TaskCrewMember[]; waitingReason?: string; partPlan?: PartPlan; candidates?: DispatchCandidate[] };
+  previewDispatch: (task: OtoTask) => { crew: TaskCrewMember[]; waitingReason?: string; partPlan?: PartPlan; candidates?: DispatchCandidate[]; noRoute?: boolean };
 }
 
 /** Пустая анкета: категория B1, пешком, допуск на все типы ВС */
@@ -179,13 +179,21 @@ export function usePanelModel(p: RightPanelProps) {
     if (tab !== 'NEW' || !selectedFault || !currentStand) return null;
     return explainCandidates({
       catCode: selectedFault.category,
-      stand: { aircraftType: draftAircraft },
+      stand: { aircraftType: draftAircraft, id: currentStand.id },
       workers,
       tasks,
-      simClockSec
+      simClockSec,
+      isWorkerReachable: w => {
+        if (!currentStand) return true;
+        if (preview?.candidates && preview.candidates.some(c => c.workerId === w.id)) return true;
+        if (preview?.noRoute || preview?.waitingReason?.includes('нет маршрута') || preview?.waitingReason?.includes('Проезд заблокирован')) {
+          return false;
+        }
+        return true;
+      }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, faultId, currentStand?.id, draftAircraft, workers, taskIdsKey, Math.floor(simClockSec / 2)]);
+  }, [tab, faultId, currentStand?.id, draftAircraft, workers, taskIdsKey, Math.floor(simClockSec / 2), preview?.waitingReason, preview?.noRoute]);
 
   const handleLaunch = () => {
     const task = buildDraft(`TASK-${Date.now().toString().slice(-5)}`);
@@ -194,12 +202,18 @@ export function usePanelModel(p: RightPanelProps) {
     task.maxEtaMinutes = picked ? picked.etaMinutes : previewEta;
     task.withinSla = picked ? picked.etaMinutes <= slaLimit() : previewWithinSla || previewCrew.length === 0;
     if (picked) { task.pinnedWorkerId = picked.workerId; task.overrideReason = pick!.reason.trim(); }
+    const isNoRoute = !!preview?.noRoute || (preview?.waitingReason ? preview.waitingReason.includes('нет маршрута') || preview.waitingReason.includes('Проезд заблокирован') : false);
+    if (isNoRoute) {
+      task.noRoute = true;
+      task.waitingReason = preview?.waitingReason;
+    }
     // Если регламент недостижим или допущенных нет — фиксируем эскалацию начальнику смены
     task.escalation = buildEscalation({
       slaLimitMinutes: slaLimit(),
       bestEtaMinutes: previewCrew.length ? previewEta : null,
       busyQualified: explanation?.busyQualified.length ?? 0,
-      notQualified: explanation?.rejected.length ?? 0
+      notQualified: explanation?.rejected.length ?? 0,
+      noRoute: isNoRoute
     }) ?? undefined;
     if (previewCrew.length > 0 && !previewWithinSla) {
       onTriggerSlaAlert(task);

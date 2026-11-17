@@ -96,7 +96,7 @@ export function buildShiftAnomalies(input: AnomalyInput): AnomalyResult {
       });
     }
 
-    if (task.status === 'QUEUED' && stand) {
+    if (task.status === 'QUEUED' && stand && !task.noRoute && !task.waitingReason?.includes('нет маршрута') && !task.waitingReason?.includes('Проезд заблокирован')) {
       const slots = task.requiredCrew?.length ? task.requiredCrew : [{ categoryCode: task.categoryCode, count: 1 }];
       let admitted = 0;
       let freeAdmitted = 0;

@@ -172,6 +172,19 @@ describe('закрытия на смене', () => {
     expect(restored.getState().closures).toHaveLength(1);
     expect(findDijkstraShortestPath(e.from, e.to)).not.toEqual([e.from, e.to]);
   });
+
+  it('стоянка, отрезанная перекрытием дорог: вызов объясняет отсутствие пути, а не отсутствие допусков', () => {
+    const { engine, run } = makeEngine();
+    const allEdges = SVO_EDGES.filter(e => e.to === farStand || e.from === farStand).map(e => svoEdgeKey(e.from, e.to));
+    engine.dispatch({ type: 'ADD_CLOSURE', kind: 'ROAD', targets: allEdges, label: 'Подъезд', reason: 'ремонт покрытия' });
+    callOn(engine, farStand, 'C_BLOCKED');
+    run(1);
+    const task = engine.getState().tasks.find(t => t.id === 'C_BLOCKED')!;
+    expect(task.status).toBe('QUEUED');
+    expect(task.waitingReason).toContain('Проезд заблокирован');
+    expect(task.waitingReason).not.toContain('нет свободного Cat');
+    expect(task.waitingReason).not.toContain('нет допуска');
+  });
 });
 
 describe('сценарий показа', () => {
