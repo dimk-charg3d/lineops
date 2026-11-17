@@ -24,7 +24,6 @@ import {
   Download,
   FileText,
   Briefcase,
-  Globe,
   Sparkles
 } from 'lucide-react';
 import { CONTEST_INFO } from '../constants/contestAbout';
@@ -45,8 +44,6 @@ export const ContestModal: React.FC<ContestModalProps> = ({ isOpen, onClose }) =
         return <Code2 className="w-4 h-4 text-sky-400" />;
       case 'apk':
         return <Download className="w-4 h-4 text-sky-400" />;
-      case 'offline':
-        return <Globe className="w-4 h-4 text-sky-400" />;
       default:
         return <FileText className="w-4 h-4 text-sky-400" />;
     }

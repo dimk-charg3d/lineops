@@ -15,11 +15,13 @@ import {
   isChatActive,
   loadChatArchive,
   loadChatHistory,
+  loadDeletedForMe,
   ONE_WEEK_MS,
   openChatBroadcast,
   parseStandChatId,
   saveChatArchive,
-  saveChatHistory
+  saveChatHistory,
+  saveDeletedForMe
 } from '../services/lineTime';
 import { ServerLink } from '../services/serverLink';
 import { playNotificationChime } from '../services/alarmSound';
@@ -75,6 +77,13 @@ export function useLineTime(opts: UseLineTimeOptions) {
           saveChatHistory(room, next);
           return next;
         });
+      } else if (data.t === 'chat_updated' && data.message) {
+        const updated = data.message as ChatMessage;
+        setMessages(prev => {
+          const next = prev.map(m => m.id === updated.id ? { ...m, ...updated } : m);
+          saveChatHistory(room, next);
+          return next;
+        });
       }
     };
 
@@ -114,6 +123,13 @@ export function useLineTime(opts: UseLineTimeOptions) {
       setMessages(prev => {
         if (prev.some(m => m.id === msg.id)) return prev;
         const next = [...prev, msg];
+        saveChatHistory(room, next);
+        return next;
+      });
+    } else if (raw.t === 'chat_updated' && raw.message && typeof raw.message === 'object') {
+      const updated = raw.message as ChatMessage;
+      setMessages(prev => {
+        const next = prev.map(m => m.id === updated.id ? { ...m, ...updated } : m);
         saveChatHistory(room, next);
         return next;
       });
@@ -632,6 +648,82 @@ export function useLineTime(opts: UseLineTimeOptions) {
     return null;
   }, [activeContactId, archive, contacts, currentUser.role, onlineDesks.length, onlineEngineers, shiftTasks, shiftWorkers]);
 
+  // Локально скрытые сообщения («Удалить у себя»)
+  const [deletedForMe, setDeletedForMe] = useState<Set<string>>(() => loadDeletedForMe(room));
+
+  // Редактирование текста сообщения
+  const editMessage = useCallback((id: string, newText: string) => {
+    const trimmed = newText.trim();
+    if (!trimmed) return;
+    const now = Date.now();
+    setMessages(prev => {
+      const next = prev.map(m => m.id === id ? { ...m, text: trimmed, edited: true, editedAt: now } : m);
+      saveChatHistory(room, next);
+      return next;
+    });
+    serverLink?.send({ t: 'chat_update', id, text: trimmed });
+    broadcastRef.current?.postMessage({ t: 'chat_updated', message: { id, text: trimmed, edited: true, editedAt: now } });
+  }, [room, serverLink]);
+
+  // Удаление сообщения: у себя (локально) или у всех
+  const deleteMessage = useCallback((id: string, mode: 'for_me' | 'for_everyone') => {
+    if (mode === 'for_me') {
+      setDeletedForMe(prev => {
+        const next = new Set(prev);
+        next.add(id);
+        saveDeletedForMe(room, next);
+        return next;
+      });
+    } else {
+      setMessages(prev => {
+        const next = prev.map(m => m.id === id ? {
+          ...m,
+          deletedForEveryone: true,
+          text: 'Сообщение удалено',
+          photoUrl: null,
+          videoUrl: null,
+          fileUrl: null,
+          fileName: null,
+          fileSize: null,
+          audioUrl: null,
+          transcription: null
+        } : m);
+        saveChatHistory(room, next);
+        return next;
+      });
+      serverLink?.send({ t: 'chat_update', id, deletedForEveryone: true });
+      broadcastRef.current?.postMessage({
+        t: 'chat_updated',
+        message: { id, deletedForEveryone: true, text: 'Сообщение удалено' }
+      });
+    }
+  }, [room, serverLink]);
+
+  // Переключение реакции (👍, 👎, 👌)
+  const toggleReaction = useCallback((id: string, emoji: '👍' | '👎' | '👌') => {
+    const myId = currentUser.id;
+    setMessages(prev => {
+      const next = prev.map(m => {
+        if (m.id !== id) return m;
+        const currentReactions: Record<string, string[]> = { ...(m.reactions || {}) };
+        const users = currentReactions[emoji] || [];
+        if (users.includes(myId)) {
+          currentReactions[emoji] = users.filter(u => u !== myId);
+        } else {
+          currentReactions[emoji] = [...users, myId];
+        }
+        return { ...m, reactions: currentReactions };
+      });
+      saveChatHistory(room, next);
+      return next;
+    });
+    serverLink?.send({ t: 'chat_update', id, reaction: emoji });
+  }, [currentUser.id, room, serverLink]);
+
+  const filteredActiveMessages = useMemo(() => {
+    return activeMessages.filter(m => !deletedForMe.has(m.id));
+  }, [activeMessages, deletedForMe]);
+
   return {
     messages,
     contacts,
@@ -639,8 +731,11 @@ export function useLineTime(opts: UseLineTimeOptions) {
     activeContactId,
     setActiveContactId,
     activeContact,
-    activeMessages,
+    activeMessages: filteredActiveMessages,
     sendMessage,
+    editMessage,
+    deleteMessage,
+    toggleReaction,
     unreadCount: totalUnreadCount,
     unreadPerContact,
     handleIncomingServerMessage,

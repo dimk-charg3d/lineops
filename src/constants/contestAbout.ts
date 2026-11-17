@@ -84,13 +84,6 @@ export const CONTEST_INFO = {
       badge: 'APK'
     },
     {
-      id: 'offline',
-      title: 'Офлайн-версия (LineOps.html)',
-      description: 'Автономная веб-версия: запуск в браузере в один клик без интернета',
-      url: 'https://charg3d.ru/lineops/LineOps.html',
-      badge: 'Офлайн'
-    },
-    {
       id: 'docs-pdf',
       title: 'Пояснительная записка (PDF)',
       description: 'Полное техническое описание, методология и математический базис',

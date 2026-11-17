@@ -700,6 +700,10 @@ export class ShiftHost {
       this.#onChatMessage(client, msg.message);
       return;
     }
+    if (msg.t === 'chat_update' && msg.id && typeof msg.id === 'string') {
+      this.#onChatUpdate(client, msg);
+      return;
+    }
     if (msg.t === 'chat_history') {
       client.send({ t: 'chat_history', messages: this.chatMessages || [] });
       return;
@@ -755,6 +759,47 @@ export class ShiftHost {
         || (to.startsWith('stand_') && c.workerId && to.includes(c.workerId))
         || isDesk(c.role);
       if (isTarget) c.send({ t: 'chat_msg', message: msg });
+    }
+  }
+
+  #onChatUpdate(client, update) {
+    if (!this.chatMessages || !update || typeof update !== 'object') return;
+    const target = this.chatMessages.find(m => m.id === update.id);
+    if (!target) return;
+    const uid = client.workerId || client.login || 'desk';
+
+    // Редактирование
+    if (typeof update.text === 'string') {
+      target.text = update.text.slice(0, 3000);
+      target.edited = true;
+      target.editedAt = this.now();
+    }
+    // Удаление у всех
+    if (update.deletedForEveryone) {
+      target.deletedForEveryone = true;
+      target.text = 'Сообщение удалено';
+      target.photoUrl = null;
+      target.videoUrl = null;
+      target.fileUrl = null;
+      target.fileName = null;
+      target.fileSize = null;
+      target.audioUrl = null;
+      target.transcription = null;
+    }
+    // Реакции (👍, 👎, 👌)
+    if (update.reaction && typeof update.reaction === 'string') {
+      const emoji = update.reaction;
+      target.reactions = target.reactions || {};
+      const list = target.reactions[emoji] || [];
+      if (list.includes(uid)) {
+        target.reactions[emoji] = list.filter(u => u !== uid);
+      } else {
+        target.reactions[emoji] = [...list, uid];
+      }
+    }
+
+    for (const c of this.clients) {
+      c.send({ t: 'chat_updated', message: target });
     }
   }
 

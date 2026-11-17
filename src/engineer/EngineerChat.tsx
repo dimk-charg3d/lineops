@@ -19,7 +19,8 @@ import {
   Shield,
   Headphones,
   User,
-  Search
+  Search,
+  Edit3
 } from 'lucide-react';
 import { ArchivedChatSummary, ChatAttachmentPayload, ChatContact, ChatMessage } from '../types/chat';
 import { formatContactLabel, formatFileSize, isImageFile, isVideoFile, readFileAsDataUrl } from '../services/lineTime';
@@ -35,6 +36,9 @@ interface EngineerChatProps {
   activeContact: ChatContact | null;
   messages: ChatMessage[];
   onSendMessage: (recipientId: string, text: string, attachments?: ChatAttachmentPayload | string | null) => void;
+  onEditMessage?: (id: string, text: string) => void;
+  onDeleteMessage?: (id: string, mode: 'for_me' | 'for_everyone') => void;
+  onToggleReaction?: (id: string, emoji: '👍' | '👎' | '👌') => void;
   currentWorkerId: string;
   archive?: ArchivedChatSummary[];
 }
@@ -47,6 +51,9 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
   activeContact,
   messages,
   onSendMessage,
+  onEditMessage,
+  onDeleteMessage,
+  onToggleReaction,
   currentWorkerId,
   archive = []
 }) => {
@@ -58,6 +65,13 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
   const [fileLoading, setFileLoading] = useState(false);
   const [enlargedPhoto, setEnlargedPhoto] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
+
+  // Контекстное меню и режим редактирования
+  const [contextMenu, setContextMenu] = useState<{ message: ChatMessage; x: number; y: number } | null>(null);
+  const [editingMessage, setEditingMessage] = useState<ChatMessage | null>(null);
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   // Выпадающий список каналов и режим «Архив»
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
@@ -178,7 +192,64 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
     }
   };
 
+  // Меню действий (ПКМ / долгое нажатие)
+  const handleContextMenu = (e: React.MouseEvent, msg: ChatMessage) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setContextMenu({ message: msg, x: e.clientX, y: e.clientY });
+  };
+
+  const handleTouchStart = (e: React.TouchEvent, msg: ChatMessage) => {
+    if (e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    touchStartPosRef.current = { x: touch.clientX, y: touch.clientY };
+    if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+    longPressTimerRef.current = setTimeout(() => {
+      setContextMenu({ message: msg, x: touch.clientX, y: touch.clientY });
+    }, 450);
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (!touchStartPosRef.current || e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    const dx = Math.abs(touch.clientX - touchStartPosRef.current.x);
+    const dy = Math.abs(touch.clientY - touchStartPosRef.current.y);
+    if (dx > 10 || dy > 10) {
+      if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  const handleTouchEnd = () => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  const startEditing = (msg: ChatMessage) => {
+    setEditingMessage(msg);
+    setInputText(msg.text || '');
+    setContextMenu(null);
+    setTimeout(() => inputRef.current?.focus(), 50);
+  };
+
+  const cancelEditing = () => {
+    setEditingMessage(null);
+    setInputText('');
+  };
+
   const handleSend = () => {
+    if (editingMessage) {
+      const trimmed = inputText.trim();
+      if (trimmed && onEditMessage) {
+        onEditMessage(editingMessage.id, trimmed);
+      }
+      setEditingMessage(null);
+      setInputText('');
+      return;
+    }
+
     const target = activeContactId || 'desk';
     const text = inputText.trim();
     const hasAttachments = selectedPhoto || selectedVideo || selectedFile || voice.recordedVoice;
@@ -639,131 +710,177 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
                   tail: m.tail
                 });
                 const time = new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                const isDeleted = Boolean(m.deletedForEveryone);
 
                 return (
-                  <div key={m.id} className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}>
-                    {!isMine && (
-                      <div className="flex items-center gap-1.5 mb-1 px-1 max-w-[85%]">
-                        <span className="text-[11px] font-medium opacity-75 truncate">
-                          {senderLabel}
+                  <div key={m.id} className="flex flex-col items-start w-full">
+                    <div className="flex items-center gap-1.5 mb-1 px-1 truncate max-w-[85%]">
+                      <span className={`text-[11px] font-medium truncate ${isMine ? 'text-sky-300' : 'opacity-75'}`}>
+                        {senderLabel} {isMine && <span className="text-[10px] opacity-90 font-normal">[Вы]</span>}
+                      </span>
+                      {m.taskLabel && (
+                        <span className="text-[10px] num px-1.5 py-0.2 rounded font-mono text-sky-400 bg-sky-950/60 border border-sky-800/40 shrink-0">
+                          [{m.taskLabel}]
                         </span>
-                        {m.taskLabel && (
-                          <span className="text-[10px] num px-1.5 py-0.2 rounded font-mono text-sky-400 bg-sky-950/60 border border-sky-800/40 shrink-0">
-                            [{m.taskLabel}]
-                          </span>
-                        )}
-                      </div>
-                    )}
-
-                <div
-                  className="max-w-[85%] rounded-2xl px-3.5 py-2.5 text-[13.5px] shadow-sm flex flex-col gap-1.5"
-                  style={{
-                    background: isMine ? 'var(--accent)' : 'var(--surface-3)',
-                    color: isMine ? '#ffffff' : 'var(--text)'
-                  }}
-                >
-                  {/* 1. Изображение: photoUrl или fileUrl с картинкой */}
-                  {(m.photoUrl || isImageFile(m.fileUrl, m.fileName)) && (() => {
-                    const imgUrl = m.photoUrl || m.fileUrl!;
-                    return (
-                      <div className="relative group max-w-sm rounded-xl overflow-hidden border border-black/20 shadow-md mt-0.5 bg-black/40">
-                        <img
-                          src={imgUrl}
-                          alt={m.fileName || 'Фото'}
-                          className="max-h-64 w-full object-cover rounded-xl border border-black/10 cursor-pointer hover:opacity-95 transition-opacity"
-                          onClick={() => setEnlargedPhoto(imgUrl)}
-                        />
-                        {m.fileName && (
-                          <div className="p-2 bg-black/60 backdrop-blur-sm flex items-center justify-between text-[11px] text-white/90">
-                            <span className="truncate flex-1 font-medium">{m.fileName}</span>
-                            {m.fileSize && <span className="num ml-2 shrink-0 opacity-75">{formatFileSize(m.fileSize)}</span>}
-                            <a
-                              href={imgUrl}
-                              download={m.fileName}
-                              className="ml-2 p-1 hover:text-white transition-colors"
-                              title="Скачать"
-                              onClick={e => e.stopPropagation()}
-                            >
-                              <Download className="w-3.5 h-3.5" />
-                            </a>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()}
-
-                  {/* 2. Видео: videoUrl или fileUrl с видео */}
-                  {!m.photoUrl && !isImageFile(m.fileUrl, m.fileName) && (m.videoUrl || isVideoFile(m.fileUrl, m.fileName)) && (() => {
-                    const vidUrl = m.videoUrl || m.fileUrl!;
-                    return (
-                      <div className="rounded-xl overflow-hidden border border-black/20 mt-0.5 bg-black max-w-[320px] shadow-md">
-                        <video
-                          src={vidUrl}
-                          controls
-                          preload="metadata"
-                          className="max-h-64 w-full object-contain"
-                        />
-                        {m.fileName && (
-                          <div className="p-2 bg-neutral-900/90 flex items-center justify-between text-[11px] text-white/90">
-                            <span className="truncate flex-1 font-medium">{m.fileName}</span>
-                            {m.fileSize && <span className="num ml-2 shrink-0 opacity-75">{formatFileSize(m.fileSize)}</span>}
-                            <a
-                              href={vidUrl}
-                              download={m.fileName}
-                              className="ml-2 p-1 hover:text-white"
-                              title="Скачать"
-                            >
-                              <Download className="w-3.5 h-3.5" />
-                            </a>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()}
-
-                  {/* 3. Обычный документ */}
-                  {m.fileUrl && !isImageFile(m.fileUrl, m.fileName) && !isVideoFile(m.fileUrl, m.fileName) && (
-                    <a
-                      href={m.fileUrl}
-                      download={m.fileName || 'file'}
-                      className="flex items-center gap-2.5 p-2 rounded-xl bg-black/15 hover:bg-black/25 transition-colors border border-white/10 mt-0.5 max-w-[280px] text-inherit no-underline"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      <FileText className="w-6 h-6 shrink-0 opacity-80" />
-                      <div className="min-w-0 flex-1">
-                        <div className="text-[12.5px] font-medium truncate">{m.fileName || 'Документ'}</div>
-                        {m.fileSize && <div className="text-[10px] opacity-70 num">{formatFileSize(m.fileSize)}</div>}
-                      </div>
-                      <Download className="w-4 h-4 shrink-0 opacity-70" />
-                    </a>
-                  )}
-
-                  {m.audioUrl && (
-                    <div className="flex flex-col gap-1.5 mt-0.5">
-                      <AudioMessagePlayer src={m.audioUrl} duration={m.audioDuration} />
-                      {m.transcription && (
-                        <div className="text-[12px] opacity-90 rounded bg-black/20 p-2 flex items-start gap-1.5 leading-snug">
-                          <Mic className="w-3.5 h-3.5 shrink-0 mt-0.5 text-white" />
-                          <span className="italic">{m.transcription}</span>
-                        </div>
                       )}
                     </div>
-                  )}
 
-                  {m.text && <p className="leading-snug break-words whitespace-pre-wrap">{m.text}</p>}
+                    <div
+                      className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-[13.5px] shadow-sm flex flex-col gap-1.5 select-text cursor-pointer transition-all ${
+                        isMine
+                          ? 'bg-blue-600/20 border border-blue-500/40 text-blue-50 shadow-blue-950/30'
+                          : 'bg-[var(--surface-3)] border border-white/5 text-[var(--text)]'
+                      }`}
+                      onContextMenu={e => handleContextMenu(e, m)}
+                      onTouchStart={e => handleTouchStart(e, m)}
+                      onTouchMove={handleTouchMove}
+                      onTouchEnd={handleTouchEnd}
+                      title="Правая кнопка / долгое нажатие: реакции, редактировать, удалить"
+                    >
+                      {isDeleted ? (
+                        <div className="italic text-white/50 text-[12.5px] flex items-center gap-1.5 py-0.5">
+                          <Trash2 className="w-3.5 h-3.5 shrink-0 opacity-60" />
+                          <span>Сообщение удалено</span>
+                        </div>
+                      ) : (
+                        <>
+                          {/* 1. Изображение: photoUrl или fileUrl с картинкой */}
+                          {(m.photoUrl || isImageFile(m.fileUrl, m.fileName)) && (() => {
+                            const imgUrl = m.photoUrl || m.fileUrl!;
+                            return (
+                              <div className="relative group max-w-sm rounded-xl overflow-hidden border border-black/20 shadow-md mt-0.5 bg-black/40">
+                                <img
+                                  src={imgUrl}
+                                  alt={m.fileName || 'Фото'}
+                                  className="max-h-64 w-full object-cover rounded-xl border border-black/10 cursor-pointer hover:opacity-95 transition-opacity"
+                                  onClick={e => { e.stopPropagation(); setEnlargedPhoto(imgUrl); }}
+                                />
+                                {m.fileName && (
+                                  <div className="p-2 bg-black/60 backdrop-blur-sm flex items-center justify-between text-[11px] text-white/90">
+                                    <span className="truncate flex-1 font-medium">{m.fileName}</span>
+                                    {m.fileSize && <span className="num ml-2 shrink-0 opacity-75">{formatFileSize(m.fileSize)}</span>}
+                                    <a
+                                      href={imgUrl}
+                                      download={m.fileName}
+                                      className="ml-2 p-1 hover:text-white transition-colors"
+                                      title="Скачать"
+                                      onClick={e => e.stopPropagation()}
+                                    >
+                                      <Download className="w-3.5 h-3.5" />
+                                    </a>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
 
-                  <div className="flex items-center justify-end gap-1 text-[10px] opacity-75 num self-end">
-                    <span>{time}</span>
-                    {isMine && <Check className="w-3 h-3" />}
+                          {/* 2. Видео: videoUrl или fileUrl с видео */}
+                          {!m.photoUrl && !isImageFile(m.fileUrl, m.fileName) && (m.videoUrl || isVideoFile(m.fileUrl, m.fileName)) && (() => {
+                            const vidUrl = m.videoUrl || m.fileUrl!;
+                            return (
+                              <div className="rounded-xl overflow-hidden border border-black/20 mt-0.5 bg-black max-w-[320px] shadow-md">
+                                <video
+                                  src={vidUrl}
+                                  controls
+                                  preload="metadata"
+                                  className="max-h-64 w-full object-contain"
+                                  onClick={e => e.stopPropagation()}
+                                />
+                                {m.fileName && (
+                                  <div className="p-2 bg-neutral-900/90 flex items-center justify-between text-[11px] text-white/90">
+                                    <span className="truncate flex-1 font-medium">{m.fileName}</span>
+                                    {m.fileSize && <span className="num ml-2 shrink-0 opacity-75">{formatFileSize(m.fileSize)}</span>}
+                                    <a
+                                      href={vidUrl}
+                                      download={m.fileName}
+                                      className="ml-2 p-1 hover:text-white"
+                                      title="Скачать"
+                                      onClick={e => e.stopPropagation()}
+                                    >
+                                      <Download className="w-3.5 h-3.5" />
+                                    </a>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
+
+                          {/* 3. Обычный документ */}
+                          {m.fileUrl && !isImageFile(m.fileUrl, m.fileName) && !isVideoFile(m.fileUrl, m.fileName) && (
+                            <a
+                              href={m.fileUrl}
+                              download={m.fileName || 'file'}
+                              className="flex items-center gap-2.5 p-2 rounded-xl bg-black/15 hover:bg-black/25 transition-colors border border-white/10 mt-0.5 max-w-[280px] text-inherit no-underline"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={e => e.stopPropagation()}
+                            >
+                              <FileText className="w-6 h-6 shrink-0 opacity-80" />
+                              <div className="min-w-0 flex-1">
+                                <div className="text-[12.5px] font-medium truncate">{m.fileName || 'Документ'}</div>
+                                {m.fileSize && <div className="text-[10px] opacity-70 num">{formatFileSize(m.fileSize)}</div>}
+                              </div>
+                              <Download className="w-4 h-4 shrink-0 opacity-70" />
+                            </a>
+                          )}
+
+                          {m.audioUrl && (
+                            <div className="flex flex-col gap-1.5 mt-0.5" onClick={e => e.stopPropagation()}>
+                              <AudioMessagePlayer src={m.audioUrl} duration={m.audioDuration} />
+                              {m.transcription && (
+                                <div className="text-[12px] opacity-90 rounded bg-black/20 p-2 flex items-start gap-1.5 leading-snug">
+                                  <Mic className="w-3.5 h-3.5 shrink-0 mt-0.5 text-white" />
+                                  <span className="italic">{m.transcription}</span>
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {m.text && <p className="leading-snug break-words whitespace-pre-wrap">{m.text}</p>}
+                        </>
+                      )}
+
+                      <div className="flex items-center justify-end gap-1.5 text-[10px] opacity-75 num self-end mt-0.5">
+                        <span>{time}</span>
+                        {m.edited && <span className="text-[9.5px] opacity-75">(ред.)</span>}
+                        {isMine && <Check className="w-3 h-3" />}
+                      </div>
+                    </div>
+
+                    {/* Реакции под сообщением */}
+                    {!isDeleted && m.reactions && Object.keys(m.reactions).some(k => (m.reactions![k] || []).length > 0) && (
+                      <div className="flex items-center flex-wrap gap-1 mt-1 px-1">
+                        {Object.entries(m.reactions).map(([emoji, uids]) => {
+                          if (!uids || uids.length === 0) return null;
+                          const reactedByMe = uids.includes(currentWorkerId);
+                          return (
+                            <button
+                              key={emoji}
+                              type="button"
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11.5px] border transition-colors ${
+                                reactedByMe
+                                  ? 'bg-blue-500/30 border-blue-400/60 text-white font-medium'
+                                  : 'bg-black/20 border-white/10 text-white/80 hover:bg-black/30'
+                              }`}
+                              onClick={e => {
+                                e.stopPropagation();
+                                onToggleReaction?.(m.id, emoji as any);
+                              }}
+                              title={reactedByMe ? 'Убрать реакцию' : 'Поставить реакцию'}
+                            >
+                              <span>{emoji}</span>
+                              <span className="num text-[10.5px] font-semibold">{uids.length}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
-                </div>
-              </div>
-            );
-          })
-        )}
-        <div ref={messagesEndRef} />
-      </div>
+                );
+              })
+            )}
+            <div ref={messagesEndRef} />
+          </div>
 
       {/* Превью вложений перед отправкой */}
       {(selectedPhoto || selectedVideo || selectedFile || voice.recordedVoice) && (
@@ -847,6 +964,24 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
               </button>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Режим редактирования сообщения */}
+      {editingMessage && (
+        <div className="px-3 py-2 bg-blue-950/60 border-t border-blue-800/40 flex items-center justify-between text-[12px] text-blue-200 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <Edit3 className="w-4 h-4 text-sky-400 shrink-0" />
+            <span className="truncate">Редактирование: «{editingMessage.text || 'сообщение'}»</span>
+          </div>
+          <button
+            type="button"
+            className="p-1 hover:text-white rounded ml-2"
+            onClick={cancelEditing}
+            title="Отменить редактирование"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
@@ -944,10 +1079,11 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
             </button>
 
             <input
+              ref={inputRef}
               type="text"
               className="ui-input flex-1 text-[13.5px]"
               style={{ height: 40 }}
-              placeholder={photoCompressing ? 'Сжатие фото…' : fileLoading ? 'Загрузка…' : 'Текст…'}
+              placeholder={editingMessage ? 'Редактирование…' : photoCompressing ? 'Сжатие фото…' : fileLoading ? 'Загрузка…' : 'Текст…'}
               value={inputText}
               onChange={e => setInputText(e.target.value)}
               onKeyDown={handleKeyDown}
@@ -985,6 +1121,101 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
         )}
       </div>
       </>
+      )}
+
+      {/* Контекстное меню сообщения */}
+      {contextMenu && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs select-none"
+          onClick={() => setContextMenu(null)}
+        >
+          <div
+            className="bg-[var(--surface-2)] border border-white/15 rounded-xl shadow-2xl p-2 min-w-[210px] flex flex-col gap-1 animate-in fade-in zoom-in-95 duration-100"
+            style={{
+              position: 'fixed',
+              left: Math.min(Math.max(16, contextMenu.x), window.innerWidth - 230),
+              top: Math.min(Math.max(16, contextMenu.y), window.innerHeight - 220)
+            }}
+            onClick={e => e.stopPropagation()}
+          >
+            {/* Реакции: 👍, 👎, 👌 */}
+            {!contextMenu.message.deletedForEveryone && (
+              <div className="flex items-center justify-around p-1 border-b border-white/10 pb-1.5 mb-1">
+                {(['👍', '👎', '👌'] as const).map(emoji => {
+                  const hasReaction = (contextMenu.message.reactions?.[emoji] || []).includes(currentWorkerId);
+                  return (
+                    <button
+                      key={emoji}
+                      type="button"
+                      className={`text-[20px] p-1.5 rounded-lg hover:bg-white/15 active:scale-125 transition-all ${
+                        hasReaction ? 'bg-blue-500/30 ring-1 ring-blue-400' : ''
+                      }`}
+                      onClick={() => {
+                        onToggleReaction?.(contextMenu.message.id, emoji);
+                        setContextMenu(null);
+                      }}
+                      title={`Реакция ${emoji}`}
+                    >
+                      {emoji}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Редактировать (только для автора) */}
+            {(() => {
+              const isMine = contextMenu.message.senderId === currentWorkerId;
+              if (isMine && !contextMenu.message.deletedForEveryone) {
+                return (
+                  <button
+                    type="button"
+                    className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] rounded-lg text-left hover:bg-white/10 text-neutral-100 transition-colors"
+                    onClick={() => startEditing(contextMenu.message)}
+                  >
+                    <Edit3 className="w-4 h-4 text-sky-400 shrink-0" />
+                    <span>Редактировать</span>
+                  </button>
+                );
+              }
+              return null;
+            })()}
+
+            {/* Удалить у себя */}
+            <button
+              type="button"
+              className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] rounded-lg text-left hover:bg-white/10 text-neutral-200 transition-colors"
+              onClick={() => {
+                onDeleteMessage?.(contextMenu.message.id, 'for_me');
+                setContextMenu(null);
+              }}
+            >
+              <Trash2 className="w-4 h-4 opacity-75 shrink-0" />
+              <span>Удалить у себя</span>
+            </button>
+
+            {/* Удалить у всех (если автор) */}
+            {(() => {
+              const isMine = contextMenu.message.senderId === currentWorkerId;
+              if (isMine && !contextMenu.message.deletedForEveryone) {
+                return (
+                  <button
+                    type="button"
+                    className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] rounded-lg text-left hover:bg-red-500/20 text-red-400 transition-colors"
+                    onClick={() => {
+                      onDeleteMessage?.(contextMenu.message.id, 'for_everyone');
+                      setContextMenu(null);
+                    }}
+                  >
+                    <Trash2 className="w-4 h-4 text-red-400 shrink-0" />
+                    <span>Удалить у всех</span>
+                  </button>
+                );
+              }
+              return null;
+            })()}
+          </div>
+        </div>
       )}
 
       {/* Лайтбокс фото */}

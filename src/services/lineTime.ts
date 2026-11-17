@@ -3,7 +3,31 @@ import { OtoTask, Worker } from '../types';
 
 export const CHAT_STORAGE_PREFIX = 'lineops.linetime.messages.';
 export const CHAT_ARCHIVE_STORAGE_PREFIX = 'lineops.linetime.archive.';
+export const CHAT_DELETED_FOR_ME_PREFIX = 'lineops.linetime.deleted_for_me.';
 export const BROADCAST_CHANNEL_NAME = 'lineops_linetime';
+
+/**
+ * Загрузка списка сообщений, удалённых локально «у себя»
+ */
+export function loadDeletedForMe(room: string): Set<string> {
+  try {
+    const raw = localStorage.getItem(`${CHAT_DELETED_FOR_ME_PREFIX}${room || 'local'}`);
+    return raw ? new Set(JSON.parse(raw)) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+/**
+ * Сохранение списка сообщений, удалённых «у себя»
+ */
+export function saveDeletedForMe(room: string, ids: Set<string>): void {
+  try {
+    localStorage.setItem(`${CHAT_DELETED_FOR_ME_PREFIX}${room || 'local'}`, JSON.stringify(Array.from(ids)));
+  } catch {
+    // квота
+  }
+}
 
 /** 7 дней активности чата стоянки в миллисекундах */
 export const ONE_WEEK_MS = 7 * 24 * 60 * 60 * 1000;

@@ -1647,6 +1647,9 @@ export function App() {
             activeContact={lineTime.activeContact}
             messages={lineTime.activeMessages}
             onSendMessage={lineTime.sendMessage}
+            onEditMessage={lineTime.editMessage}
+            onDeleteMessage={lineTime.deleteMessage}
+            onToggleReaction={lineTime.toggleReaction}
             currentUserId={chatUser.id}
             archive={lineTime.archive}
           />
