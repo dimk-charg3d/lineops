@@ -100,15 +100,18 @@ ui_step "Выгрузка"
 ui_run "каталоги на сервере" ssh $SSH_OPTS "$SERVER" "mkdir -p $RELEASE_DIR"
 ui_rsync "dist → $RELEASE_DIR/dist" dist/ "${SERVER}:${RELEASE_DIR}/dist/" -c --delete
 ui_rsync_files "nginx.conf, docker-compose.yml" "${SERVER}:${APP_DIR}/" deploy/nginx.conf docker-compose.yml
+ui_rsync_files "конфиги nginx" "${SERVER}:${RELEASE_DIR}/" deploy/nginx.conf deploy/security-headers.conf deploy/csp.conf
 ui_rsync "исходники → $APP_DIR" ./ "${SERVER}:${APP_DIR}/" -c --delete \
     --exclude=node_modules --exclude=dist --exclude=.git --exclude=docs \
     --exclude=.env --exclude=/server/data --exclude=.pytest_cache --exclude="/$(basename "$RELEASE_DIR")"
 
 # ── 3. Контейнер ─────────────────────────────────────────────────────────────
 ui_step "Контейнер"
-ui_run "образ lineops-web" ssh $SSH_OPTS "$SERVER" "cp $APP_DIR/nginx.conf $RELEASE_DIR/nginx.conf && printf '%s\n' \
+ui_run "образ lineops-web" ssh $SSH_OPTS "$SERVER" "printf '%s\n' \
     'FROM nginx:1.27-alpine' \
     'COPY nginx.conf /etc/nginx/conf.d/default.conf' \
+    'RUN mkdir -p /etc/nginx/snippets' \
+    'COPY security-headers.conf csp.conf /etc/nginx/snippets/' \
     'COPY dist /usr/share/nginx/html' \
     'HEALTHCHECK --interval=30s --timeout=3s --retries=3 CMD wget -qO- http://127.0.0.1:8080/healthz >/dev/null || exit 1' \
     | docker build -q -t lineops-web:latest -f - $RELEASE_DIR"

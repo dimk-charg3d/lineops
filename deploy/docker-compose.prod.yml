@@ -43,8 +43,17 @@ services:
       LINEOPS_DATA_KEY: "${LINEOPS_DATA_KEY:-}"
       DATABASE_URL: "${DATABASE_URL:-${LINEOPS_DATABASE_URL:-}}"
       LINEOPS_LOG_LEVEL: "${LINEOPS_LOG_LEVEL:-info}"
+      # Внешний LLM / Copilot AI (OpenAI API / Ollama / vLLM)
+      AI_API_URL: "${AI_API_URL:-${OLLAMA_BASE_URL:-}}"
+      AI_MODEL: "${AI_MODEL:-qwen2.5:7b}"
+      AI_API_KEY: "${AI_API_KEY:-}"
+      AI_TIMEOUT_MS: "${AI_TIMEOUT_MS:-4000}"
+      OLLAMA_BASE_URL: "${OLLAMA_BASE_URL:-}"
+      LINEOPS_WEBHOOK_ALLOW_PRIVATE: "${LINEOPS_WEBHOOK_ALLOW_PRIVATE:-}"
+      LINEOPS_ARCHIVE_KEEP: "${LINEOPS_ARCHIVE_KEEP:-}"
+      LINEOPS_IDLE_MS: "${LINEOPS_IDLE_MS:-}"
       # Куча V8 меньше предела контейнера: сборщик мусора срабатывает раньше, чем ядро убьёт процесс
-      NODE_OPTIONS: "--max-old-space-size=176"
+      NODE_OPTIONS: "--max-old-space-size=256"
     volumes:
       - lineops_data:/data
     # С профилем pg api ждёт базу; без профиля зависимость не требуется и ничего не меняется
@@ -58,8 +67,8 @@ services:
       timeout: 3s
       retries: 3
       start_period: 10s
-    # До 5 смен одновременно и картинки маршрутов для бота
-    mem_limit: 256m
+    # До 5 смен одновременно, мессенджер LineTime и картинки маршрутов для бота
+    mem_limit: 384m
     cpus: 0.5
     read_only: true
     security_opt:
