@@ -4,12 +4,14 @@ rem LineOps на своём компьютере - одна команда (Wind
 rem
 rem   LineOps.bat                  меню с переключателями; последний выбор запоминается
 rem   LineOps.bat start            собрать и запустить: http://localhost/lineops/
+rem   LineOps.bat start --build    принудительная пересборка образов Docker / Node
 rem   LineOps.bat start --lineprx  плюс узел LineProxy - QR и шифрованный туннель для телефонов
 rem   LineOps.bat start --stt      плюс голос копилота без интернета - Whisper на этом компьютере
 rem   LineOps.bat start --pg       PostgreSQL вместо SQLite
 rem   LineOps.bat start --cached   каталог аэропортов только из public\airports, без сети при сборке
 rem   LineOps.bat start --fast     без каталога аэропортов
 rem   LineOps.bat start --node     без Docker, на Node.js 22.13+
+rem   LineOps.bat start --offline  собрать также офлайн-файл LineOps.html
 rem   LineOps.bat stop / status / logs
 rem   --yes                        не спрашивать: ставить недостающее и запускать
 rem
@@ -39,6 +41,8 @@ set "LINEPRX="
 if "%LINEPROXY_PORT%"=="" set "LINEPROXY_PORT=8443"
 set "PG="
 set "NODE_ONLY="
+set "FORCE_BUILD="
+set "BUILD_OFFLINE="
 if "%LINEOPS_AIRPORTS%"=="" set "LINEOPS_AIRPORTS=all"
 :args
 if "%~1"=="" goto :args_done
@@ -53,6 +57,10 @@ if /i "%~1"=="--pg" set "PG=1"
 if /i "%~1"=="--cached" set "LINEOPS_AIRPORTS=cached"
 if /i "%~1"=="--fast" set "LINEOPS_AIRPORTS=none"
 if /i "%~1"=="--node" set "NODE_ONLY=1"
+if /i "%~1"=="--build" set "FORCE_BUILD=1"
+if /i "%~1"=="-b" set "FORCE_BUILD=1"
+if /i "%~1"=="--rebuild" set "FORCE_BUILD=1"
+if /i "%~1"=="--offline" set "BUILD_OFFLINE=1"
 if /i "%~1"=="--yes" set "LINEOPS_YES=1"
 if /i "%~1"=="-y" set "LINEOPS_YES=1"
 shift
@@ -70,6 +78,7 @@ set "BX_LP=[ ]" & if defined LINEPRX set "BX_LP=[x]"
 set "BX_STT=[ ]" & if defined STT set "BX_STT=[x]"
 set "BX_PG=[ ]" & if defined PG set "BX_PG=[x]"
 set "BX_NODE=[ ]" & if defined NODE_ONLY set "BX_NODE=[x]"
+set "BX_BUILD=[ ]" & if defined FORCE_BUILD set "BX_BUILD=[x]"
 set "AP_LABEL=полный"
 if /i "%LINEOPS_AIRPORTS%"=="cached" set "AP_LABEL=из public\airports, без сети"
 if /i "%LINEOPS_AIRPORTS%"=="none" set "AP_LABEL=без каталога - быстрая сборка"
@@ -89,6 +98,7 @@ echo     c  %BX_STT% Голос копилота без интернета - Whi
 echo     d  %BX_PG% PostgreSQL вместо SQLite
 echo     e  %BX_NODE% Без Docker, на Node.js
 echo     f  Каталог аэропортов: %AP_LABEL%
+echo     g  %BX_BUILD% Принудительная пересборка (--build)
 echo.
 set "CH=1"
 set /p "CH=  Выбор: "
@@ -107,6 +117,7 @@ if /i "%K%"=="a" (if defined LINEPRX (set "LINEPRX=") else (set "LINEPRX=1")) & 
 if /i "%K%"=="c" (if defined STT (set "STT=") else (set "STT=1")) & goto :menu_key
 if /i "%K%"=="d" (if defined PG (set "PG=") else (set "PG=1")) & goto :menu_key
 if /i "%K%"=="e" (if defined NODE_ONLY (set "NODE_ONLY=") else (set "NODE_ONLY=1")) & goto :menu_key
+if /i "%K%"=="g" (if defined FORCE_BUILD (set "FORCE_BUILD=") else (set "FORCE_BUILD=1")) & goto :menu_key
 if /i "%K%"=="f" goto :menu_airports
 echo [LineOps] Нет такого пункта: %K%
 goto :menu_key
@@ -121,6 +132,7 @@ if not exist %RUN_DIR% mkdir %RUN_DIR%
   echo set "PG=%PG%"
   echo set "NODE_ONLY=%NODE_ONLY%"
   echo set "LINEOPS_AIRPORTS=%LINEOPS_AIRPORTS%"
+  echo set "FORCE_BUILD=%FORCE_BUILD%"
 )
 
 rem PostgreSQL: профиль compose и адрес базы - и из параметра --pg, и из меню
@@ -148,8 +160,26 @@ call :pick_port
 set "BASE=http://localhost:%LINEOPS_PORT%"
 if "%LINEOPS_PORT%"=="80" set "BASE=http://localhost"
 set "URL=%BASE%/lineops/"
+set "DOCKER_BUILDKIT=1"
+set "COMPOSE_DOCKER_CLI_BUILD=1"
+
+set "HAS_IMAGES=1"
+docker image inspect lineops-web:latest >nul 2>&1 || set "HAS_IMAGES="
+docker image inspect lineops-api:latest >nul 2>&1 || set "HAS_IMAGES="
+
+if defined HAS_IMAGES (
+  if not defined FORCE_BUILD (
+    echo [LineOps] Запускаю сайт и сервер смены ^(быстрый старт; для пересборки: LineOps.bat start --build^)...
+    %COMPOSE% %PROFILE% up -d || goto :docker_build_fallback
+    goto :docker_wait
+  )
+)
+
+:docker_build_fallback
 echo [LineOps] Собираю и запускаю сайт и сервер смены, первый раз - несколько минут...
 %COMPOSE% %PROFILE% up -d --build || (echo [LineOps] Docker не поднял сайт - пробую без него. & goto :node)
+
+:docker_wait
 call :wait "%URL%" 120 || (echo [LineOps] Сайт не ответил: LineOps.bat logs. Пробую без Docker... & goto :node)
 set "API=сервер смены отвечает"
 call :wait "%BASE%/lineops/api/health" 30 || set "API=сервер смены не ответил - LineOps.bat logs; сайт работает без него"
@@ -163,14 +193,31 @@ where node >nul 2>&1 || goto :fallback
 node -e "const [a,b]=process.versions.node.split('.').map(Number);process.exit(a>22||(a===22&&b>=13)?0:1)" || (echo [LineOps] Node.js слишком старый, нужен 22.13 или новее. & goto :fallback)
 if "%LINEOPS_PORT%"=="" set "LINEOPS_PORT=8080"
 set "URL=http://localhost:%LINEOPS_PORT%/"
-echo [LineOps] Node.js найден: ставлю зависимости и собираю, около минуты...
+echo [LineOps] Node.js найден: проверка зависимостей и запуск...
 if not exist node_modules call npm ci --no-audit --no-fund || goto :fallback
 if not exist server\node_modules (pushd server & call npm ci --no-audit --no-fund & popd)
-call npm run build || goto :fallback
-call npm run build:offline >nul && copy /y dist-offline\LineOps.html dist\LineOps.html >nul
+
+set "NEED_BUILD="
+if not exist dist\index.html set "NEED_BUILD=1"
+if not exist server\build\engine.mjs set "NEED_BUILD=1"
+if defined FORCE_BUILD set "NEED_BUILD=1"
+
+if defined NEED_BUILD (
+  echo [LineOps] Собираю веб-интерфейс и ядро смены...
+  call npm run build || goto :fallback
+  call npm run --silent build:engine || goto :fallback
+) else (
+  echo [LineOps] Использую готовую сборку dist ^(для пересборки: LineOps.bat start --build^)
+)
+
+if defined BUILD_OFFLINE (
+  echo [LineOps] Собираю офлайн-файл LineOps.html...
+  call npm run build:offline >nul && copy /y dist-offline\LineOps.html dist\LineOps.html >nul
+)
+
 if not exist %RUN_DIR% mkdir %RUN_DIR%
 rem Сервер слушает 8787: на этот адрес vite preview проксирует /api и /ws
-start "LineOps server" /min cmd /c "set LINEOPS_PORT=8787&& npm run server > %RUN_DIR%\server.log 2>&1"
+start "LineOps server" /min cmd /c "set LINEOPS_PORT=8787&& node server/index.mjs > %RUN_DIR%\server.log 2>&1"
 start "LineOps web" /min cmd /c "npx vite preview --host 0.0.0.0 --port %LINEOPS_PORT% --strictPort > %RUN_DIR%\web.log 2>&1"
 call :wait "%URL%" 120 || (echo [LineOps] Сайт не ответил: см. %RUN_DIR%\web.log & goto :fallback)
 set "API=сервер смены отвечает"
@@ -261,10 +308,21 @@ exit /b 1
 rem Порт: LINEOPS_PORT, иначе 80, а если занят - 8080, 8081, 8090
 :pick_port
 if not "%LINEOPS_PORT%"=="" exit /b 0
+if not exist "%RUN_DIR%" mkdir "%RUN_DIR%"
+netstat -ano -p tcp | findstr /i "LISTENING" > "%RUN_DIR%\ports.tmp" 2>nul
 for %%p in (80 8080 8081 8090) do (
-  netstat -ano | findstr /r /c:":%%p .*LISTENING" >nul || (set "LINEOPS_PORT=%%p" & exit /b 0)
-  docker ps --format "{{.Names}} {{.Ports}}" 2>nul | findstr /c:"lineops_web" | findstr /c:":%%p->" >nul && (set "LINEOPS_PORT=%%p" & exit /b 0)
+  findstr /r /c:":%%p .*LISTENING" "%RUN_DIR%\ports.tmp" >nul 2>&1 || (
+    set "LINEOPS_PORT=%%p"
+    del /f /q "%RUN_DIR%\ports.tmp" >nul 2>&1
+    exit /b 0
+  )
+  docker ps --format "{{.Names}} {{.Ports}}" 2>nul | findstr /c:"lineops_web" | findstr /c:":%%p->" >nul && (
+    set "LINEOPS_PORT=%%p"
+    del /f /q "%RUN_DIR%\ports.tmp" >nul 2>&1
+    exit /b 0
+  )
 )
+del /f /q "%RUN_DIR%\ports.tmp" >nul 2>&1
 set "LINEOPS_PORT=8090"
 exit /b 0
 
@@ -354,9 +412,10 @@ exit /b 0
 
 rem Ждёт ответа по адресу: %1 - адрес, %2 - секунд
 :wait
-for /l %%i in (1,1,%~2) do (
-  curl -fsS -o nul "%~1" >nul 2>&1 && exit /b 0
-  timeout /t 1 /nobreak >nul
+set /a "_max_tries=%~2 * 3"
+for /l %%i in (1,1,%_max_tries%) do (
+  curl -fsS -o nul --connect-timeout 1 --max-time 2 "%~1" >nul 2>&1 && exit /b 0
+  ping -n 1 -w 300 127.255.255.255 >nul 2>&1 || ping -n 1 127.0.0.1 >nul 2>&1
 )
 exit /b 1
 

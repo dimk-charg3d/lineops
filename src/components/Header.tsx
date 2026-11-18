@@ -12,7 +12,7 @@
  * ============================================================================
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ThemeMode, WeatherMode, DayPart, AirfieldMode, DispatchStat, OtoTask } from '../types';
 import { SCENARIOS } from './scenarioList';
 import { formatSimClock } from '../utils/time';
@@ -184,6 +184,38 @@ export const Header: React.FC<HeaderProps> = ({
   const [shiftPin, setShiftPin] = useState<string | null>(null);
   const [pinShown, setPinShown] = useState(false);
 
+  const [localSpeed, setLocalSpeed] = useState<number>(simSpeed);
+
+  useEffect(() => {
+    setLocalSpeed(simSpeed);
+  }, [simSpeed]);
+
+  const handleSpeedChange = useCallback((speed: number) => {
+    setLocalSpeed(speed);
+    onSimSpeedChange(speed);
+  }, [onSimSpeedChange]);
+
+  const handleNextSpeed = useCallback(() => {
+    const next = SPEEDS[(SPEEDS.indexOf(localSpeed) + 1) % SPEEDS.length];
+    handleSpeedChange(next);
+  }, [localSpeed, handleSpeedChange]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const tag = document.activeElement?.tagName.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (e.key === '1') {
+        handleSpeedChange(1);
+      } else if (e.key === '2') {
+        handleSpeedChange(5);
+      } else if (e.key === '3') {
+        handleSpeedChange(20);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [handleSpeedChange]);
+
   const [operatorFullName, setOperatorFullName] = useState(operatorProfile?.fullName || '');
   const [operatorTabNo, setOperatorTabNo] = useState(operatorProfile?.tabNo || '');
 
@@ -276,11 +308,11 @@ export const Header: React.FC<HeaderProps> = ({
         <button
           className="ui-btn num shrink-0"
           style={{ minWidth: 48, justifyContent: 'center' }}
-          onClick={() => onSimSpeedChange(SPEEDS[(SPEEDS.indexOf(simSpeed) + 1) % SPEEDS.length])}
-          title={`Скорость симуляции ×${simSpeed}: во сколько раз быстрее реального времени. Нажмите — ×${SPEEDS[(SPEEDS.indexOf(simSpeed) + 1) % SPEEDS.length]} (клавиши 1, 2, 3)`}
-          aria-label={`Скорость ×${simSpeed}`}
+          onClick={handleNextSpeed}
+          title={`Скорость симуляции ×${localSpeed}: во сколько раз быстрее реального времени. Нажмите — ×${SPEEDS[(SPEEDS.indexOf(localSpeed) + 1) % SPEEDS.length]} (клавиши 1, 2, 3)`}
+          aria-label={`Скорость ×${localSpeed}`}
         >
-          ×{simSpeed}
+          ×{localSpeed}
         </button>
         {/* Время суток не выносим отдельной плашкой: оно в подсказке к часам смены */}
         <div

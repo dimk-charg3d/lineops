@@ -64,12 +64,17 @@ export function useRemoteShift(session: Session | null, onWsMessage?: (m: Record
   const linkRef = useRef<ServerLink | null>(null);
   const seq = useRef(0);
   const toastSeq = useRef(0);
+  const pendingSpeedRef = useRef<{ speed: number; cmdId: number; time: number } | null>(null);
+  const lastServerSpeedRef = useRef<number>(1);
 
   const isDesk = !!session && DESK_ROLES.has(session.role);
 
   useEffect(() => {
     // Продление входа в той же смене не должно сбрасывать экран; другая смена — другое состояние
-    if (roomRef.current !== session?.room) setState(null);
+    if (roomRef.current !== session?.room) {
+      setState(null);
+      pendingSpeedRef.current = null;
+    }
     roomRef.current = session?.room;
     setLostAt(null);
     setStatus(null);
@@ -96,8 +101,21 @@ export function useRemoteShift(session: Session | null, onWsMessage?: (m: Record
         } else if (m.t === 'state' && m.state) {
           // История и схема полигона приходят не в каждом снимке (server/host.mjs): между ними — прежние
           const next = restoreRoutes(m.state as EngineState);
-          setState(prev => (!prev ? next : {
+          lastServerSpeedRef.current = next.simSpeed;
+
+          let effectiveSimSpeed = next.simSpeed;
+          if (pendingSpeedRef.current) {
+            if (next.simSpeed === pendingSpeedRef.current.speed) {
+              pendingSpeedRef.current = null;
+            } else {
+              // Сохраняем оптимистическую скорость без рывков, пока сервер не пришлёт снимок с новой скоростью
+              effectiveSimSpeed = pendingSpeedRef.current.speed;
+            }
+          }
+
+          setState(prev => (!prev ? { ...next, simSpeed: effectiveSimSpeed } : {
             ...next,
+            simSpeed: effectiveSimSpeed,
             allHistoricalTasks: next.allHistoricalTasks ?? prev.allHistoricalTasks,
             archivedTasks: next.archivedTasks ?? prev.archivedTasks,
             customElements: next.customElements ?? prev.customElements,
@@ -111,12 +129,17 @@ export function useRemoteShift(session: Session | null, onWsMessage?: (m: Record
           const w = new Map((m.w as [string, number, number, number | null][]).map(x => [x[0], x]));
           const k = new Map((m.k as [string, number, number, number][]).map(x => [x[0], x]));
           const c = new Map((m.c as [string, number, number, number | null, number][]).map(x => [x[0], x]));
-          setState(prev => prev && {
-            ...prev,
-            simClockSec: m.sim as number,
-            workers: prev.workers.map(x => { const v = w.get(x.id); return v ? { ...x, x: v[1], y: v[2], currentSegmentIndex: v[3] ?? undefined } : x; }),
-            tasks: prev.tasks.map(x => { const v = k.get(x.id); return v ? { ...x, elapsedQueueSec: v[1], elapsedTransitSec: v[2], elapsedWorkSec: v[3] } : x; }),
-            couriers: prev.couriers?.map(x => { const v = c.get(x.id); return v ? { ...x, x: v[1], y: v[2], currentSegmentIndex: v[3] ?? undefined, loadSecRemaining: v[4] } : x; })
+          setState(prev => {
+            if (!prev) return null;
+            const effectiveSimSpeed = pendingSpeedRef.current ? pendingSpeedRef.current.speed : prev.simSpeed;
+            return {
+              ...prev,
+              simClockSec: m.sim as number,
+              simSpeed: effectiveSimSpeed,
+              workers: prev.workers.map(x => { const v = w.get(x.id); return v ? { ...x, x: v[1], y: v[2], currentSegmentIndex: v[3] ?? undefined } : x; }),
+              tasks: prev.tasks.map(x => { const v = k.get(x.id); return v ? { ...x, elapsedQueueSec: v[1], elapsedTransitSec: v[2], elapsedWorkSec: v[3] } : x; }),
+              couriers: prev.couriers?.map(x => { const v = c.get(x.id); return v ? { ...x, x: v[1], y: v[2], currentSegmentIndex: v[3] ?? undefined, loadSecRemaining: v[4] } : x; })
+            };
           });
           setRevision(typeof m.rev === 'number' ? m.rev : r => r + 1);
           if (typeof m.rev === 'number') linkRef.current?.send({ t: 'seen', rev: m.rev });
@@ -132,10 +155,16 @@ export function useRemoteShift(session: Session | null, onWsMessage?: (m: Record
                 devices: Array.isArray(d.devices) ? d.devices.filter((x): x is string => typeof x === 'string' && /^[0-9A-F]{4}$/.test(x)) : []
               })));
           }
-        } else if (m.t === 'ack' && m.ok === false && typeof m.error === 'string') {
-          // Текст присылает сервер; свой словарь — на случай прежней версии сервера
-          const text = typeof m.message === 'string' && m.message ? m.message : REJECT_TEXT[m.error] || `Сервер отклонил действие: ${m.error}`;
-          setToast({ message: text, durationMs: 5000, id: ++toastSeq.current });
+        } else if (m.t === 'ack') {
+          if (m.ok === false && typeof m.error === 'string') {
+            if (pendingSpeedRef.current && pendingSpeedRef.current.cmdId === m.id) {
+              pendingSpeedRef.current = null;
+              setState(prev => (prev ? { ...prev, simSpeed: lastServerSpeedRef.current } : prev));
+            }
+            // Текст присылает сервер; свой словарь — на случай прежней версии сервера
+            const text = typeof m.message === 'string' && m.message ? m.message : REJECT_TEXT[m.error] || `Сервер отклонил действие: ${m.error}`;
+            setToast({ message: text, durationMs: 5000, id: ++toastSeq.current });
+          }
         } else if (m.t === 'chat_msg' || m.t === 'chat_history' || m.t === 'chat_updated' || m.t === 'chat_read') {
           onWsMessage?.(m);
         }
@@ -153,6 +182,22 @@ export function useRemoteShift(session: Session | null, onWsMessage?: (m: Record
       revision,
       toast,
       send: (cmd: EngineCommand) => {
+        if (cmd.type === 'SET_SPEED') {
+          const currentEffectiveSpeed = pendingSpeedRef.current ? pendingSpeedRef.current.speed : state.simSpeed;
+          if (currentEffectiveSpeed === cmd.speed && state.simSpeed === cmd.speed) {
+            return;
+          }
+          const cmdId = ++seq.current;
+          pendingSpeedRef.current = { speed: cmd.speed, cmdId, time: Date.now() };
+          setState(prev => (prev ? { ...prev, simSpeed: cmd.speed } : prev));
+          const ok = linkRef.current?.send({ t: 'cmd', id: cmdId, cmd });
+          if (!ok) {
+            pendingSpeedRef.current = null;
+            setState(prev => (prev ? { ...prev, simSpeed: lastServerSpeedRef.current } : prev));
+            setToast({ message: 'Нет связи с сервером: действие не отправлено.', durationMs: 4000, id: ++toastSeq.current });
+          }
+          return;
+        }
         const ok = linkRef.current?.send({ t: 'cmd', id: ++seq.current, cmd });
         if (!ok) setToast({ message: 'Нет связи с сервером: действие не отправлено.', durationMs: 4000, id: ++toastSeq.current });
       }

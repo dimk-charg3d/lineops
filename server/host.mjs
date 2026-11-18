@@ -34,20 +34,111 @@ const ACK_WAIT_MS = 5000;
 const SLOW_ACK_MS = 500;
 /** Маршрут нужен только по живому уведомлению; журнал закрытых — это 120 записей по сотне точек */
 const lightNote = n => (n.status === 'SENT' || n.status === 'ACCEPTED' || !n.waypoints?.length ? n : { ...n, waypoints: [] });
+
+/**
+ * Оптимизированные сигнатуры структур:
+ * избегаем создания сотен промежуточных массивов, замыканий и JSON.stringify
+ * на каждом такте при 20х ускорении симуляции.
+ */
+let lastPartsStockRef = null;
+let lastPartsStockSig = 'null';
+const partsStockSig = stock => {
+  if (stock === lastPartsStockRef) return lastPartsStockSig;
+  lastPartsStockRef = stock;
+  return (lastPartsStockSig = JSON.stringify(stock ?? null));
+};
+
+let lastCatalogRef = null;
+let lastLegacyRef = null;
+let lastCatalogSig = '';
+const memoFaultCatalogSig = (catalog, legacy) => {
+  if (catalog === lastCatalogRef && legacy === lastLegacyRef) return lastCatalogSig;
+  lastCatalogRef = catalog;
+  lastLegacyRef = legacy;
+  return (lastCatalogSig = faultCatalogSig(catalog, legacy));
+};
+
+const tasksSig = tasks => {
+  if (!tasks || !tasks.length) return '';
+  let out = '';
+  for (let i = 0; i < tasks.length; i++) {
+    const t = tasks[i];
+    if (i > 0) out += '|';
+    out += t.id + ':' + t.status + ':' + t.priority + ':' + t.arrivedCount + ':';
+    const crew = t.crew;
+    if (crew && crew.length) {
+      for (let j = 0; j < crew.length; j++) {
+        if (j > 0) out += ',';
+        out += crew[j].workerId;
+      }
+    }
+    out += ':';
+    const req = t.requiredCrew;
+    if (req && req.length) {
+      for (let j = 0; j < req.length; j++) {
+        if (j > 0) out += ',';
+        out += req[j].categoryCode + req[j].count;
+      }
+    }
+    out += ':' + (t.targetWorkSec ?? '') + ':' + (t.waitingReason ? t.waitingReason.length : 0) + ':' + (t.partPlan?.mode ?? '') + ':' + (t.partPlan?.delivered ?? '');
+  }
+  return out;
+};
+
+const workersSig = workers => {
+  if (!workers || !workers.length) return '';
+  let out = '';
+  for (let i = 0; i < workers.length; i++) {
+    const w = workers[i];
+    if (i > 0) out += '|';
+    out += w.status + ':' + w.vehicle + ':' + (w.currentTaskId ?? '') + ':' + (w.awaitingAck ? '1' : '0') + ':' + (w.offShift ? '1' : '0') + ':' + (w.gps ? (w.gps.live ? 'G' : 'g') : '');
+  }
+  return out;
+};
+
+const notificationsSig = notifications => {
+  if (!notifications || !notifications.length) return '';
+  let out = '';
+  for (let i = 0; i < notifications.length; i++) {
+    out += notifications[i].status[0];
+  }
+  return out;
+};
+
+const couriersSig = couriers => {
+  if (!couriers || !couriers.length) return '';
+  let out = '';
+  for (let i = 0; i < couriers.length; i++) {
+    if (i > 0) out += ',';
+    out += couriers[i].status + ':' + (couriers[i].taskId ?? '');
+  }
+  return out;
+};
+
+const requestsSig = requests => {
+  if (!requests || !requests.length) return '';
+  let out = '';
+  for (let i = 0; i < requests.length; i++) {
+    if (i > 0) out += ',';
+    out += requests[i].id + ':' + requests[i].status;
+  }
+  return out;
+};
+
 /**
  * Что на экране меняется не само по себе: вызовы, бригады, статусы. Пока это не изменилось, клиенту
  * хватает короткого такта {t:'tick'}: часы и координаты, ~1 КБ против ~40 КБ сжатого снимка.
  * На линии в 50 КБ/с иначе больше одного снимка в секунду не пролезает, и люди на карте идут рывками.
  */
 const structureSigOf = state => [
-  state.simSpeed, state.isPaused, state.weatherMode, state.dayPart, state.airfieldMode, state.activeScenarioName,
-  state.tasks.map(t => `${t.id}:${t.status}:${t.priority}:${t.arrivedCount}:${t.crew.map(m => m.workerId).join()}:${(t.requiredCrew ?? []).map(r => `${r.categoryCode}${r.count}`).join()}:${t.targetWorkSec ?? ''}:${t.waitingReason?.length ?? 0}:${t.partPlan?.mode ?? ''}:${t.partPlan?.delivered ?? ''}`).join('|'),
-  state.workers.map(w => `${w.status}:${w.vehicle}:${w.currentTaskId ?? ''}:${w.awaitingAck ? 1 : 0}:${w.offShift ? 1 : 0}:${w.gps ? (w.gps.live ? 'G' : 'g') : ''}`).join('|'),
-  state.notifications.map(n => n.status[0]).join(''),
-  (state.couriers ?? []).map(c => `${c.status}:${c.taskId ?? ''}`).join(),
-  JSON.stringify(state.partsStock ?? null),
-  (state.requests ?? []).map(r => `${r.id}:${r.status}`).join(),
-  faultCatalogSig(state.faultCatalog, state.customFaults)
+  state.simSpeed, state.isPaused, state.weatherMode, state.dayPart, state.airfieldMode, state.activeScenarioName ?? '',
+  tasksSig(state.tasks),
+  workersSig(state.workers),
+  notificationsSig(state.notifications),
+  couriersSig(state.couriers),
+  partsStockSig(state.partsStock),
+  requestsSig(state.requests),
+  memoFaultCatalogSig(state.faultCatalog, state.customFaults)
 ].join('#');
 /** Правки каталога без полного JSON: смена состава бригады и скрытие тоже меняют подпись */
 const faultCatalogSig = (catalog, legacy) => {
@@ -80,21 +171,31 @@ function compactRoutes(light) {
 }
 const r3 = v => Math.round(v * 1000) / 1000;
 export const tickOf = (state, rev) => ({
-  t: 'tick', rev, sim: state.simClockSec,
+  t: 'tick', rev, sim: state.simClockSec, speed: state.simSpeed,
   w: state.workers.map(w => [w.id, r3(w.x), r3(w.y), w.currentSegmentIndex ?? null]),
   k: state.tasks.filter(t => t.status !== 'COMPLETED').map(t => [t.id, Math.round(t.elapsedQueueSec ?? 0), Math.round(t.elapsedTransitSec ?? 0), Math.round(t.elapsedWorkSec ?? 0)]),
   // Номер отрезка и остаток погрузки обязательны: без них клиент считает ход от старых данных и маркер скачет назад
   c: (state.couriers ?? []).map(c => [c.id, r3(c.x), r3(c.y), c.currentSegmentIndex ?? null, Math.round((c.loadSecRemaining ?? 0) * 10) / 10])
 });
-/** Полный снимок: при изменении — не чаще этих интервалов (обычная связь / слабая), и в любом случае раз в FULL_EVERY_MS */
+/** Полный снимок: при изменении — не чаще этих интервалов (обычная связь / на 20x / слабая), и в любом случае раз в FULL_EVERY_MS */
 const FULL_MIN_MS = 250;
+const FULL_MIN_FAST_MS = 1200;
 const FULL_MIN_SLOW_MS = 1500;
 const FULL_EVERY_MS = 4000;
 
+let lastHistoryTasksRef = null;
+let lastHistorySig = '0:0';
 const historySigOf = state => {
+  const tasks = state.allHistoricalTasks;
+  if (tasks === lastHistoryTasksRef) return lastHistorySig;
+  lastHistoryTasksRef = tasks;
+  if (!tasks || !tasks.length) return (lastHistorySig = '0:0');
   let closed = 0;
-  for (const t of state.allHistoricalTasks ?? []) if (t.status === 'COMPLETED' || t.cancelledAtSimSec != null) closed++;
-  return `${state.allHistoricalTasks?.length ?? 0}:${closed}`;
+  for (let i = 0; i < tasks.length; i++) {
+    const t = tasks[i];
+    if (t.status === 'COMPLETED' || t.cancelledAtSimSec != null) closed++;
+  }
+  return (lastHistorySig = `${tasks.length}:${closed}`);
 };
 
 /** Команды диспетчерской; начальнику смены дополнительно — LEAD_ONLY */
@@ -362,11 +463,14 @@ export class ShiftHost {
     this.store.addEvent(this.now(), 'system', 'demo_cycle_completed', { simClockSec: prevSim });
     this.saveSnapshot();
     this.engine = this.createEngine();
+    this._structSig = null;
+    this._structVer = -1;
     this.#bindEngineListeners();
     this.saveSnapshot();
     for (const c of this.clients) {
       c.forceFull = true;
       c.historySig = null;
+      c.sentStateRev = undefined;
     }
     this.publish();
   }
@@ -458,7 +562,9 @@ export class ShiftHost {
     const sig = historySigOf(state);
     const light = { ...state, allHistoricalTasks: undefined, archivedTasks: undefined, customElements: undefined, customConnections: undefined, notifications: state.notifications.map(lightNote) };
     const at = this.lastPublish;
-    const structure = structureSigOf(state);
+    const structure = this._structVer === this.engine.version && this._structSig
+      ? this._structSig
+      : (this._structSig = structureSigOf(state), this._structVer = this.engine.version, this._structSig);
     let tick = null;
     let compact = null;
     this.skippedPublish = false;
@@ -466,16 +572,25 @@ export class ShiftHost {
       // Снимок полный, поэтому очередь не нужна: клиенту с медленной связью отправляем следующий, свежий.
       // Иначе сообщения копятся по дороге (буферы TCP, nginx) и он видит всё более старую смену.
       // Буфера сокета для этого мало: он пуст, пока очередь ниже, поэтому клиент подтверждает снимки ({t:'seen'})
-      if (c.congested?.() || (isDesk(c.role) && c.seenRev !== undefined && c.seenRev < c.sentRev && at - c.sentAt < ACK_WAIT_MS)) { this.skippedPublish = true; continue; }
+      if (c.congested?.()) { this.skippedPublish = true; continue; }
       if (isDesk(c.role)) {
+        // Если клиент всё ещё обрабатывает предыдущий тяжёлый снимок, не перегружаем его новым снимком
+        const isWaitingSnapshotAck = c.sentStateRev !== undefined && c.seenRev !== undefined && c.seenRev < c.sentStateRev && at - (c.sentStateAt ?? at) < ACK_WAIT_MS;
+        const pendingRevs = c.seenRev !== undefined ? (c.sentRev ?? 0) - c.seenRev : 0;
+        if (pendingRevs > 3 && at - (c.sentAt ?? at) < ACK_WAIT_MS) { this.skippedPublish = true; continue; }
+
         c.sentRev = this.revision;
         c.sentAt = at;
         // Клиент без подтверждений (старая вкладка) такты не понимает: ему только полные снимки
         const sinceFull = at - (c.fullAt ?? -Infinity);
+        const slow = (c.ackMs ?? 0) > SLOW_ACK_MS;
+        const minInterval = slow ? FULL_MIN_SLOW_MS : (state.simSpeed >= 20 ? FULL_MIN_FAST_MS : FULL_MIN_MS);
         const full = c.seenRev === undefined || c.forceFull || sinceFull >= FULL_EVERY_MS
-          || (c.structSig !== structure && sinceFull >= ((c.ackMs ?? 0) > SLOW_ACK_MS ? FULL_MIN_SLOW_MS : FULL_MIN_MS));
-        if (full) {
+          || (!isWaitingSnapshotAck && c.structSig !== structure && sinceFull >= minInterval);
+        if (full && !isWaitingSnapshotAck) {
           c.fullAt = at;
+          c.sentStateRev = this.revision;
+          c.sentStateAt = at;
           c.structSig = structure;
           c.forceFull = false;
           // Новый клиент восстанавливает маршруты сам: один и тот же путь лежал бы в снимке трижды
@@ -641,7 +756,7 @@ export class ShiftHost {
     const state = this.engine.getState();
     if (isDesk(client.role)) {
       // Первый снимок — целиком
-      Object.assign(client, { structSig: structureSigOf(state), fullAt: this.now(), historySig: historySigOf(state), historyAt: this.now(), schemeRef: state.customElements, connectionsRef: state.customConnections, sentRev: this.revision, sentAt: this.now() });
+      Object.assign(client, { structSig: structureSigOf(state), fullAt: this.now(), sentStateRev: this.revision, sentStateAt: this.now(), historySig: historySigOf(state), historyAt: this.now(), schemeRef: state.customElements, connectionsRef: state.customConnections, sentRev: this.revision, sentAt: this.now() });
       client.send({ t: 'state', rev: this.revision, state });
       client.send({ t: 'presence', engineers: this.engineerIds(), desks: this.deskList() });
       this.#presenceToDesks();
@@ -972,9 +1087,13 @@ export class ShiftHost {
     if (cmd.type === 'MCC_DECISION') this.metrics.inc('lineops_mcc_decisions_total', 'Решения MCC по дефектам', { decision: cmd.decision, by: 'lead' });
     this.log.debug('command', { actor: client.login, role: client.role, type: cmd.type, cmdId: id });
     reply(true);
-    // Команда видна всем сразу, не дожидаясь очередного тика
-    // После команды — полный снимок, у отстающего он уйдёт с первым подтверждением
-    for (const c of this.clients) c.forceFull = true;
+    // Команда видна всем сразу, не дожидаясь очередного тика.
+    // После большинства команд — полный снимок, у отстающего он уйдёт с первым подтверждением.
+    // Для SET_SPEED не форсируем полный снимок: изменение скорости передаётся мгновенно
+    // лёгким тактом ({ t: 'tick', speed, ... }), исключая заторы очередей и фризы на 20x.
+    if (cmd.type !== 'SET_SPEED') {
+      for (const c of this.clients) c.forceFull = true;
+    }
     this.publish();
   }
 

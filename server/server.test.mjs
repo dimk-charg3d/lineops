@@ -222,6 +222,55 @@ describe('хост смены: ядро на сервере', () => {
     expect(desk.got.filter(m => m.t === 'state').length).toBeGreaterThan(before + 3);
   });
 
+  it('SET_SPEED: применяется и подтверждается мгновенно, рассылая lightweight tick без шторма полных снимков', () => {
+    const { host, advance } = setup();
+    const desk = fake(ROLES.DISPATCHER, 'd');
+    host.addClient(desk);
+    host.onMessage(desk, { t: 'cmd', id: 1, cmd: { type: 'CREATE_CALL', task: call('T1') } });
+    host.onMessage(desk, { t: 'seen', rev: desk.last('state').rev });
+    const stateCountBefore = desk.got.filter(m => m.t === 'state').length;
+
+    // Отправляем SET_SPEED
+    host.onMessage(desk, { t: 'cmd', id: 2, cmd: { type: 'SET_SPEED', speed: 20 } });
+    expect(desk.last('ack')).toMatchObject({ t: 'ack', id: 2, ok: true });
+    expect(host.engine.getState().simSpeed).toBe(20);
+
+    // Сразу после SET_SPEED ушёл lightweight tick с новым speed, а не новый тяжёлый state
+    const lastMsg = desk.got.at(-1);
+    expect(lastMsg.t).toBe('tick');
+    expect(lastMsg.speed).toBe(20);
+    expect(desk.got.filter(m => m.t === 'state').length).toBe(stateCountBefore);
+  });
+
+  it('на скорости 20x: клиенты получают частые лёгкие такты tickOf, а полные снимки не спамят экран', () => {
+    const { host, advance } = setup();
+    const desk = fake(ROLES.DISPATCHER, 'd');
+    host.addClient(desk);
+    host.onMessage(desk, { t: 'cmd', id: 1, cmd: { type: 'CREATE_CALL', task: call('T1') } });
+    const ack = () => {
+      const last = [...desk.got].reverse().find(m => m.t === 'state' || m.t === 'tick');
+      if (last) host.onMessage(desk, { t: 'seen', rev: last.rev });
+    };
+    ack();
+    host.onMessage(desk, { t: 'cmd', id: 2, cmd: { type: 'SET_SPEED', speed: 20 } });
+    ack();
+
+    const from = desk.got.length;
+    // 12 шагов по 300мс = 3.6 сек реального времени, на 20x это 72 секунды симуляции
+    for (let i = 0; i < 12; i++) {
+      advance(300);
+      ack();
+    }
+    const sent = desk.got.slice(from);
+    const ticks = sent.filter(m => m.t === 'tick');
+    const states = sent.filter(m => m.t === 'state');
+
+    // На 20x подавляющее большинство сообщений — лёгкие такты (сохраняют 60fps), а не полные снимки
+    expect(ticks.length).toBeGreaterThan(states.length);
+    expect(states.length).toBeLessThanOrEqual(4); // не чаще ~1.2s интервала
+    expect(ticks[0].speed).toBe(20);
+  });
+
   it('подключённый инженер отвечает сам: автоподтверждения нет, «Принял» проходит', () => {
     const { host, advance } = setup();
     const desk = fake(ROLES.DISPATCHER, 'd');

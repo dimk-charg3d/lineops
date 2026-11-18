@@ -124,6 +124,8 @@ const STATUS_RU: Record<string, string> = {
   RETURNING_TO_BASE: 'Возвращается на базу'
 };
 const CATEGORY_RU: Record<string, string> = { B1: 'B1 · планер и двигатели', B2: 'B2 · авионика', A: 'A · линейный техник' };
+const EMPTY_OBSTACLES: any[] = [];
+const EMPTY_PHANTOMS: any[] = [];
 
 export function useCanvasEngine({
   workersRef,
@@ -218,6 +220,7 @@ export function useCanvasEngine({
     () => (isCustomMode ? buildCustomScene(customElements, customConnections, customDecor) : buildSvoScene()),
     [isCustomMode, customElements, customConnections, customDecor]
   );
+  const standById = useMemo(() => new Map(scene.stands.map(s => [s.id, s])), [scene]);
 
   // Дороги одним контуром на каждый стиль: обводка и полотно рисуются раздельно,
   // поэтому перекрёстки получаются чистыми без отдельных скруглений.
@@ -304,8 +307,9 @@ export function useCanvasEngine({
     const aheadSim = clock ? simTrackerRef.current.ahead(clock.sim, clock.rate, performance.now()) : 0;
     const workers = predictWorkers(workersRef.current, aheadSim);
     const tasks = tasksRef.current;
+    const phantoms = phantomsRef.current;
     // Борты вне стоянки для потока: на рулёжке — препятствие радиусом с полосу движения, на полосе — она закрыта
-    const obstacles = phantomsRef.current.filter(p => p.offStand?.zone === 'RUNWAY' || p.offStand?.zone === 'TAXIWAY').map(p => {
+    const obstacles = phantoms.length === 0 ? EMPTY_OBSTACLES : phantoms.filter(p => p.offStand?.zone === 'RUNWAY' || p.offStand?.zone === 'TAXIWAY').map(p => {
       const at = pctToLogical(p.x, p.y);
       const rw = p.offStand!.zone === 'RUNWAY' ? scene.runways.findIndex(r => r.name === p.offStand!.ref) : -1;
       return { x: at.x, y: at.y, radius: scene.marked ? 30 * SVO_UNITS_PER_M : 12, ...(rw >= 0 ? { runway: rw } : {}) };
@@ -401,7 +405,6 @@ export function useCanvasEngine({
     const annotations = drawFacilities(f, hoveredNodeId);
 
     const realNow = Date.now();
-    const standById = new Map(scene.stands.map(s => [s.id, s]));
     const coverages = showCoverageLayer ? standCoverages : null;
     if (showHeatLayer && scene.stands.length > 0) drawHeat(f, tasks, heatImageRef);
 
@@ -425,7 +428,8 @@ export function useCanvasEngine({
     if (emergencyZone) drawEmergencyZone(f, emergencyZone, SVO_RUNWAY_MID_Y, emergencyPreview);
     if (emergencyShelters?.length) drawShelters(f, emergencyShelters);
     // Борты вне стоянки: пустые мигающие места поверх разметки
-    drawPhantoms(f, phantomsRef.current.map(p => phantomScene(p, pctToLogical)), { tasks, selectedStandId, impact: traffic?.obstacleImpact() ?? null, rubPerMin: getRegulation().downtimeRubPerMin });
+    const phantomsToDraw = phantoms.length === 0 ? EMPTY_PHANTOMS : phantoms.map(p => phantomScene(p, pctToLogical));
+    drawPhantoms(f, phantomsToDraw, { tasks, selectedStandId, impact: traffic?.obstacleImpact() ?? null, rubPerMin: getRegulation().downtimeRubPerMin });
 
     // Самолёты в воздухе: поверх плашек
     drawTrafficLayer(f, 'air', traffic);
@@ -457,7 +461,7 @@ export function useCanvasEngine({
     ctx.restore(); // dpr
 
     drawWeather(ctx, weatherMode, dayPart, now);
-  }, [closedStandIds, closurePreview, emergencyZone, emergencyPreview, emergencyShelters, panOffset, zoomScale, workersRef, tasksRef, couriersRef, selectedStandId, hoveredNodeId, isDragging, pctToLogical, theme, weatherMode, dayPart, trackedWorkerId, scene, roadPaths, standPts, baseCenters, isCustomMode, showCoverageLayer, standCoverages, showAircraft, showHeatLayer, underlay, underlayEpoch]);
+  }, [closedStandIds, closurePreview, emergencyZone, emergencyPreview, emergencyShelters, panOffset, zoomScale, workersRef, tasksRef, couriersRef, selectedStandId, hoveredNodeId, isDragging, pctToLogical, theme, weatherMode, dayPart, trackedWorkerId, scene, standById, roadPaths, standPts, baseCenters, isCustomMode, showCoverageLayer, standCoverages, showAircraft, showHeatLayer, underlay, underlayEpoch]);
 
   // Колесо: обработчик не пассивный, иначе нельзя отменить прокрутку страницы
   useEffect(() => {
@@ -485,16 +489,19 @@ export function useCanvasEngine({
     return () => el.removeEventListener('wheel', onNativeWheel);
   }, []);
 
-  // Непрерывная анимация
+  const renderCanvasRef = useRef(renderCanvas);
+  renderCanvasRef.current = renderCanvas;
+
+  // Непрерывная анимация: rAF цикл не пересоздаётся при сдвиге карты или наведении
   useEffect(() => {
     let animFrameId: number;
     const loop = () => {
-      renderCanvas();
+      renderCanvasRef.current();
       animFrameId = requestAnimationFrame(loop);
     };
     animFrameId = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(animFrameId);
-  }, [renderCanvas]);
+  }, []);
 
   // ---------------------------------------------------------------------------
   // Вписывание карты в свободную область экрана

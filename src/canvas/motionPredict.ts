@@ -39,10 +39,9 @@ export class SimClockTracker {
 }
 
 /** Скорость на маршруте, %/с времени смены: те же правила, что в ядре (ShiftEngine, ход сотрудников) */
-function speedOf(w: Worker): number {
+function speedOf(w: Worker, ws: ReturnType<typeof getWeatherSpeeds>): number {
   const wp = w.pathWaypoints!;
   const idx = w.currentSegmentIndex || 0;
-  const ws = getWeatherSpeeds();
   const isCar = w.vehicle === 'APRON_VEHICLE';
   const base = ((isCar ? ws.vehicleKmH : ws.pedestrianKmH * walkFactorOf(w)) / 3.6 / 4000) * 100;
   if (w.status === 'FREE_PATROLLING') return base;
@@ -55,18 +54,109 @@ function speedOf(w: Worker): number {
 
 const MOVING = new Set<Worker['status']>(['IN_TRANSIT', 'RETURNING_TO_BASE', 'FREE_PATROLLING']);
 
+interface WorkerPredictionCacheEntry {
+  source: Worker;
+  predicted: Worker;
+}
+const workerCache = new Map<string, WorkerPredictionCacheEntry>();
+
 /** Где сотрудники сейчас, через aheadSim секунд смены после сообщения. Кто стоит, тот остаётся тем же объектом */
 export function predictWorkers(workers: Worker[], aheadSim: number): Worker[] {
-  if (aheadSim <= 0) return workers;
-  return workers.map(w => {
-    if (!MOVING.has(w.status) || w.awaitingAck || !w.pathWaypoints || w.pathWaypoints.length < 2) return w;
-    const m = followPath(w.x, w.y, w.pathWaypoints, w.currentSegmentIndex || 0, speedOf(w) * aheadSim);
-    return { ...w, x: m.x, y: m.y, currentSegmentIndex: m.idx };
-  });
+  if (aheadSim <= 0 || !workers || workers.length === 0) return workers;
+
+  // Быстрая проверка: если никто не движется, не создаем новый массив
+  let hasMoving = false;
+  for (let i = 0; i < workers.length; i++) {
+    const w = workers[i];
+    if (MOVING.has(w.status) && !w.awaitingAck && w.pathWaypoints && w.pathWaypoints.length >= 2) {
+      hasMoving = true;
+      break;
+    }
+  }
+  if (!hasMoving) return workers;
+
+  const ws = getWeatherSpeeds();
+  const len = workers.length;
+  const out: Worker[] = new Array(len);
+
+  for (let i = 0; i < len; i++) {
+    const w = workers[i];
+    if (!MOVING.has(w.status) || w.awaitingAck || !w.pathWaypoints || w.pathWaypoints.length < 2) {
+      out[i] = w;
+      continue;
+    }
+    const m = followPath(w.x, w.y, w.pathWaypoints, w.currentSegmentIndex || 0, speedOf(w, ws) * aheadSim);
+    let entry = workerCache.get(w.id);
+    if (!entry || entry.source !== w) {
+      entry = {
+        source: w,
+        predicted: { ...w, x: m.x, y: m.y, currentSegmentIndex: m.idx }
+      };
+      workerCache.set(w.id, entry);
+    } else {
+      entry.predicted.x = m.x;
+      entry.predicted.y = m.y;
+      entry.predicted.currentSegmentIndex = m.idx;
+    }
+    out[i] = entry.predicted;
+  }
+
+  if (workerCache.size > len * 2) {
+    const aliveIds = new Set(workers.map(w => w.id));
+    for (const id of workerCache.keys()) {
+      if (!aliveIds.has(id)) workerCache.delete(id);
+    }
+  }
+
+  return out;
 }
+
+interface CourierPredictionCacheEntry {
+  source: Courier;
+  aheadSim: number;
+  predicted: Courier;
+}
+const courierCache = new Map<string, CourierPredictionCacheEntry>();
 
 /** То же для шаттлов ЗИП: то же правило шага, что в ядре, включая остановку на складе и погрузку */
 export function predictCouriers(couriers: Courier[], aheadSim: number): Courier[] {
-  if (aheadSim <= 0) return couriers;
-  return couriers.map(c => stepCourier(c, aheadSim));
+  if (aheadSim <= 0 || !couriers || couriers.length === 0) return couriers;
+
+  let hasMoving = false;
+  for (let i = 0; i < couriers.length; i++) {
+    const c = couriers[i];
+    if (c.status !== 'IDLE' && c.pathWaypoints && c.pathWaypoints.length > 0) {
+      hasMoving = true;
+      break;
+    }
+  }
+  if (!hasMoving) return couriers;
+
+  const len = couriers.length;
+  const out: Courier[] = new Array(len);
+
+  for (let i = 0; i < len; i++) {
+    const c = couriers[i];
+    if (c.status === 'IDLE' || !c.pathWaypoints || c.pathWaypoints.length === 0) {
+      out[i] = c;
+      continue;
+    }
+    const cached = courierCache.get(c.id);
+    if (cached && cached.source === c && Math.abs(cached.aheadSim - aheadSim) < 0.001) {
+      out[i] = cached.predicted;
+    } else {
+      const predicted = stepCourier(c, aheadSim);
+      courierCache.set(c.id, { source: c, aheadSim, predicted });
+      out[i] = predicted;
+    }
+  }
+
+  if (courierCache.size > len * 2) {
+    const aliveIds = new Set(couriers.map(c => c.id));
+    for (const id of courierCache.keys()) {
+      if (!aliveIds.has(id)) courierCache.delete(id);
+    }
+  }
+
+  return out;
 }

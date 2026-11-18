@@ -89,7 +89,43 @@ const TOOLTIP_PEOPLE = 10;
 
 const TOOLTIP_KIND: Record<string, string> = { WORKER: 'Сотрудник', STAND: 'Стоянка', FACILITY: 'База' };
 
-export const CanvasMap: React.FC<CanvasMapProps> = (props) => {
+const areCanvasMapPropsEqual = (prev: CanvasMapProps, next: CanvasMapProps): boolean => {
+  if (prev.selectedStandId !== next.selectedStandId) return false;
+  if (prev.airfieldMode !== next.airfieldMode) return false;
+  if (prev.theme !== next.theme) return false;
+  if (prev.weatherMode !== next.weatherMode) return false;
+  if (prev.dayPart !== next.dayPart) return false;
+  if (prev.isDevMode !== next.isDevMode) return false;
+  if (prev.showMapSublayer !== next.showMapSublayer) return false;
+  if (prev.showCoverageLayer !== next.showCoverageLayer) return false;
+  if (prev.showAircraft !== next.showAircraft) return false;
+  if (prev.showHeatLayer !== next.showHeatLayer) return false;
+  if (prev.isPhoneOpen !== next.isPhoneOpen) return false;
+  if (prev.pickHint !== next.pickHint) return false;
+  if (prev.emergencyPreview !== next.emergencyPreview) return false;
+  if (prev.underlay !== next.underlay) return false;
+  if (prev.closures !== next.closures) return false;
+  if (prev.closurePreview !== next.closurePreview) return false;
+  if (prev.emergencyZone !== next.emergencyZone) return false;
+  if (prev.emergencyShelters !== next.emergencyShelters) return false;
+  if (prev.customElements !== next.customElements) return false;
+  if (prev.customConnections !== next.customConnections) return false;
+  if (prev.customDecor !== next.customDecor) return false;
+  if (prev.phantoms !== next.phantoms) return false;
+  if (prev.standCoverages !== next.standCoverages) return false;
+  if (prev.overlay !== next.overlay) return false;
+  if (prev.viewTools !== next.viewTools) return false;
+  if (prev.onPickPoint !== next.onPickPoint) return false;
+  if (prev.onCancelPick !== next.onCancelPick) return false;
+  if (prev.onSelectStand !== next.onSelectStand) return false;
+  if (prev.onSelectWorker !== next.onSelectWorker) return false;
+  if (prev.onMoveWorker !== next.onMoveWorker) return false;
+  if (prev.onFieldClick !== next.onFieldClick) return false;
+  if (prev.onMapContextMenu !== next.onMapContextMenu) return false;
+  return true;
+};
+
+const CanvasMapComponent: React.FC<CanvasMapProps> = (props) => {
   const { isPhoneOpen = false } = props;
   const {
     containerRef,
@@ -194,5 +230,7 @@ export const CanvasMap: React.FC<CanvasMapProps> = (props) => {
     </div>
   );
 };
+
+export const CanvasMap = React.memo(CanvasMapComponent, areCanvasMapPropsEqual);
 
 export default CanvasMap;

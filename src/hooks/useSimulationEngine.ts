@@ -69,11 +69,24 @@ export function useSimulationEngine(
   // Часы на экране показывают время суток: смена стартует не в 00:00
   setClockOrigin(state.shiftStartHour);
 
+  const [optimisticSpeed, setOptimisticSpeed] = useState<number | null>(null);
+  const optimisticSpeedRef = useRef<number | null>(null);
+
+  // Сбрасываем оптимистическую скорость, когда состояние ядра догнало её
+  useEffect(() => {
+    if (optimisticSpeed !== null && state.simSpeed === optimisticSpeed) {
+      setOptimisticSpeed(null);
+      optimisticSpeedRef.current = null;
+    }
+  }, [state.simSpeed, optimisticSpeed]);
+
+  const effectiveSpeed = optimisticSpeed ?? state.simSpeed;
+
   const workersRef = useRef<Worker[]>(state.workers);
   const tasksRef = useRef<OtoTask[]>(state.tasks);
   const couriersRef = useRef<Courier[]>(state.couriers);
   const simClockRef = useRef<{ sim: number; rate: number } | null>(null);
-  simClockRef.current = remote ? { sim: remote.state.simClockSec, rate: remote.state.isPaused ? 0 : remote.state.simSpeed } : null;
+  simClockRef.current = remote ? { sim: remote.state.simClockSec, rate: remote.state.isPaused ? 0 : effectiveSpeed } : null;
   if (remote) {
     workersRef.current = remote.state.workers;
     tasksRef.current = remote.state.tasks;
@@ -161,11 +174,26 @@ export function useSimulationEngine(
   // -----------------------------------------------------------------
   // Действия интерфейса → команды ядра
   // -----------------------------------------------------------------
-  const setSimSpeed = useCallback((speed: number) => send({ type: 'SET_SPEED', speed }), [send]);
+  const setSimSpeed = useCallback((speed: number) => {
+    if (speed === optimisticSpeedRef.current || (optimisticSpeedRef.current === null && speed === (remote ? remote.state.simSpeed : localState.simSpeed))) {
+      return;
+    }
+    setOptimisticSpeed(speed);
+    optimisticSpeedRef.current = speed;
+    setLocalState(prev => ({ ...prev, simSpeed: speed }));
+    if (simClockRef.current) {
+      const isPaused = remote ? remote.state.isPaused : engine.getState().isPaused;
+      simClockRef.current.rate = isPaused ? 0 : speed;
+    }
+    send({ type: 'SET_SPEED', speed });
+  }, [remote, engine, localState.simSpeed, send]);
   const setIsPaused = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
     const value = typeof next === 'function' ? next(state.isPaused) : next;
+    if (simClockRef.current) {
+      simClockRef.current.rate = value ? 0 : (optimisticSpeedRef.current ?? state.simSpeed);
+    }
     send({ type: 'SET_PAUSED', paused: value });
-  }, [send, state.isPaused]);
+  }, [send, state.isPaused, state.simSpeed]);
   const submitTask = useCallback((task: OtoTask) => send({ type: 'CREATE_CALL', task }), [send]);
   const rejectRequest = useCallback((requestId: string, reason: string) => send({ type: 'REJECT_REQUEST', requestId, reason }), [send]);
   const addFaultType = useCallback((name: string, ata: string, category: CategoryCode) => send({ type: 'ADD_FAULT_TYPE', name, ata, category }), [send]);
@@ -285,7 +313,7 @@ export function useSimulationEngine(
     simClockRef,
     couriers: state.couriers,
     partsStock: state.partsStock,
-    simSpeed: state.simSpeed,
+    simSpeed: effectiveSpeed,
     setSimSpeed,
     isPaused: state.isPaused,
     setIsPaused,
