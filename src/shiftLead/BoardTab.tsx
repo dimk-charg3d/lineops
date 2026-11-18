@@ -819,7 +819,7 @@ export const BoardTab: React.FC<BoardTabProps> = ({
                             </div>
                             <div className="space-y-0.5">
                               <div>
-                                <b style={{ color: 'var(--ok)' }}>Годятся:</b>{' '}
+                                <b style={{ color: 'var(--accent)' }}>Годятся:</b>{' '}
                                 {state.workers
                                   .filter(w => !rejected.some(r => r.workerId === w.id) && !offDuty.some(o => o.workerId === w.id) && !busyQualified.some(b => b.workerId === w.id) && !(blockedRoute || []).some(br => br.workerId === w.id))
                                   .map(w => w.name)
@@ -827,7 +827,7 @@ export const BoardTab: React.FC<BoardTabProps> = ({
                               </div>
                               {blockedRoute && blockedRoute.length > 0 && (
                                 <div>
-                                  <b style={{ color: 'var(--warn)' }}>Нет проезда:</b>{' '}
+                                  <b style={{ color: 'var(--accent)' }}>Нет проезда:</b>{' '}
                                   {blockedRoute.map(b => b.workerName).join(', ')}
                                 </div>
                               )}
@@ -836,11 +836,11 @@ export const BoardTab: React.FC<BoardTabProps> = ({
                                 {busyQualified.map(b => `${b.workerName}${b.standLabel ? ` (${shortStand(b.standLabel)})` : ''}`).join(', ') || 'нет'}
                               </div>
                               <div>
-                                <b style={{ color: 'var(--warn)' }}>Недоступны:</b>{' '}
+                                <b style={{ color: 'var(--accent)' }}>Недоступны:</b>{' '}
                                 {offDuty.map(o => `${o.workerName}${o.offShift ? ' (не на смене)' : ''}`).join(', ') || 'нет'}
                               </div>
                               <div>
-                                <b style={{ color: 'var(--danger)' }}>Не допущены:</b>{' '}
+                                <b style={{ color: 'var(--accent)' }}>Не допущены:</b>{' '}
                                 {rejected.map(r => `${r.workerName}: ${r.reason}`).join('; ') || 'нет'}
                               </div>
                             </div>
