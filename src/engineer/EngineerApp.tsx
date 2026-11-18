@@ -136,6 +136,20 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
     if (!initial) return null;
     try { return JSON.parse(localStorage.getItem(`${SNAPSHOT_KEY}.${initial.room}.${initial.workerId}`) ?? 'null'); } catch { return null; }
   });
+
+  // При смене смены или пользователя снимок старого сотрудника сбрасывается и подгружается актуальный
+  useEffect(() => {
+    if (!session) {
+      setSnapshot(null);
+      return;
+    }
+    try {
+      const cached = JSON.parse(localStorage.getItem(`${SNAPSHOT_KEY}.${session.room}.${session.workerId}`) ?? 'null');
+      setSnapshot(cached);
+    } catch {
+      setSnapshot(null);
+    }
+  }, [session?.room, session?.workerId]);
   useEffect(() => {
     if (!snapshot || !session) return;
     const t = window.setTimeout(() => {
@@ -223,7 +237,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
         if (m.t === 'ack' && typeof m.cid === 'string') { queue.ack(m.cid); flushQueue(); }
         if (m.t === 'snapshot') { setSnapshot(m as unknown as BridgeSnapshot); setHostOnline(true); }
         else if (m.t === 'host') setHostOnline(m.online !== false);
-        else if (m.t === 'chat_msg' || m.t === 'chat_history') { chatMsgHandler.current(m); }
+        else if (m.t === 'chat_msg' || m.t === 'chat_history' || m.t === 'chat_updated' || m.t === 'chat_read') { chatMsgHandler.current(m); }
         else if (m.t === 'error') {
           const text: Record<string, string> = {
             no_dispatcher: 'Диспетчерская не на связи, ответ не отправлен',
@@ -268,7 +282,18 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
     setSession(res.session);
   };
 
-  const logout = () => { if (session) void logoutRemote(session); saveSession(null, 'engineer'); try { localStorage.removeItem(PIN_KEY); } catch { /* без хранилища */ } setSession(null); setSnapshot(null); setPin(''); };
+  const logout = () => {
+    if (session) void logoutRemote(session);
+    saveSession(null, 'engineer');
+    try {
+      localStorage.removeItem(PIN_KEY);
+      localStorage.removeItem(STORAGE_KEY);
+    } catch { /* без хранилища */ }
+    setSession(null);
+    setSnapshot(null);
+    setPin('');
+    setPickId('');
+  };
 
   const scene = useEngineerScene(snapshot?.airfield, session);
   const view = useMemo(
