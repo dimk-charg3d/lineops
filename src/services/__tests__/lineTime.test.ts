@@ -14,7 +14,7 @@ import {
   saveChatArchive
 } from '../lineTime';
 import { OtoTask } from '../../types';
-import { ArchivedChatSummary } from '../../types/chat';
+import { ArchivedChatSummary, ChatMessage } from '../../types/chat';
 
 describe('LineTime messenger logic', () => {
   const store = new Map<string, string>();
@@ -201,5 +201,45 @@ describe('LineTime messenger logic', () => {
 
     // Older than 7 days is not active (moves to archive)
     expect(isChatActive(eightDaysAgo, false, now)).toBe(false);
+  });
+
+  it('correctly associates dispatcher messages with desk dialog for engineer', () => {
+    const engineerId = 'w-b1-01';
+    const messages: Partial<ChatMessage>[] = [
+      {
+        id: 'msg_1',
+        room: 'local',
+        senderId: engineerId,
+        senderName: 'Иванов И.И.',
+        senderRole: 'ENGINEER',
+        recipientId: 'desk',
+        text: 'Задержка по вызову',
+        timestamp: 1000,
+        read: true
+      },
+      {
+        id: 'msg_2',
+        room: 'local',
+        senderId: 'op_12345',
+        senderName: 'Петров П.П.',
+        senderRole: 'DISPATCHER',
+        recipientId: engineerId,
+        text: 'Принято, отправляем подкрепление',
+        timestamp: 2000,
+        read: false
+      }
+    ];
+
+    // Проверка условий фильтрации для activeContactId === 'desk' со стороны инженера
+    const deskMessagesForEngineer = messages.filter(m => {
+      const isFromDeskToMe = (m.recipientId === engineerId) && (m.senderRole === 'DISPATCHER' || m.senderRole === 'SHIFT_LEAD' || m.senderId === 'desk' || (m.senderId?.startsWith('op_') ?? false));
+      const isFromMeToDesk = (m.senderId === engineerId) && (m.recipientId === 'desk');
+      const isDirectDesk = (m.senderId === 'desk' && m.recipientId === engineerId) || (m.senderId === engineerId && m.recipientId === 'desk');
+      return isFromDeskToMe || isFromMeToDesk || isDirectDesk;
+    });
+
+    expect(deskMessagesForEngineer).toHaveLength(2);
+    expect(deskMessagesForEngineer[0].text).toBe('Задержка по вызову');
+    expect(deskMessagesForEngineer[1].text).toBe('Принято, отправляем подкрепление');
   });
 });

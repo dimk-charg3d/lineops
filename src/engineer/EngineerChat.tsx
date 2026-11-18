@@ -92,7 +92,7 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
 
   // Каналы и группы для инженера
   const leadContact = useMemo(() => contacts.find(c => c.id === 'lead' || c.role === 'SHIFT_LEAD'), [contacts]);
-  const deskContact = useMemo(() => contacts.find(c => c.id === 'desk' || c.role === 'DISPATCHER'), [contacts]);
+  const deskContact = useMemo(() => contacts.find(c => c.id === 'desk'), [contacts]);
   const brigadeContact = useMemo(() => contacts.find(c => c.isBrigade), [contacts]);
   const colleagues = useMemo(
     () => contacts.filter(c => c.role === 'ENGINEER' && !c.isBrigade && c.id !== currentWorkerId),
@@ -352,6 +352,7 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
 
   const currentChannelTitle = useMemo(() => {
     if (viewMode === 'archive') return 'Архив';
+    if (activeContactId === 'desk') return 'Диспетчерская';
     if (activeContactId === 'all') return 'Общий эфир';
     if (activeContactId?.startsWith('stand_')) {
       const stand = activeContact?.stand || activeContactId.split('_')[1];
@@ -416,6 +417,8 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
                 ? 'История завершённых диалогов и вызовов'
                 : activeContact?.id === 'all'
                 ? 'Общий канал смены'
+                : (activeContact?.id === 'desk' || activeContactId === 'desk')
+                ? 'Связь с диспетчерской ОТО'
                 : activeContact?.id.startsWith('stand_')
                 ? `Связь с диспетчерской (стоянка ${activeContact.stand || '—'})`
                 : brigadeContact && activeContact?.id === brigadeContact.id
@@ -441,7 +444,7 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
           >
             {viewMode === 'archive' ? (
               <Archive className="w-3.5 h-3.5 text-purple-400 shrink-0" />
-            ) : activeContactId?.startsWith('stand_') ? (
+            ) : (activeContactId === 'desk' || activeContactId?.startsWith('stand_')) ? (
               <Headphones className="w-3.5 h-3.5 text-sky-400 shrink-0" />
             ) : brigadeContact && activeContactId === brigadeContact.id ? (
               <Users className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -464,7 +467,28 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
               }}
             >
               <div className="space-y-0.5">
-                {/* 1. Общий эфир (всегда доступен) */}
+                {/* 1. Диспетчерская ОТО (всегда доступна инженеру) */}
+                <button
+                  type="button"
+                  className={`w-full flex items-center justify-between p-2 rounded-lg text-left transition-colors ${activeContactId === 'desk' && viewMode === 'chat' ? 'bg-white/15 font-semibold' : 'hover:bg-white/5'}`}
+                  onClick={() => {
+                    setViewMode('chat');
+                    onSelectContact('desk');
+                    setIsDropdownOpen(false);
+                  }}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Headphones className="w-4 h-4 text-sky-400 shrink-0" />
+                    <span className="truncate">Диспетчерская ОТО</span>
+                  </div>
+                  {deskContact && deskContact.unreadCount > 0 && (
+                    <span className="num px-1.5 py-0.2 rounded-full text-[10px] font-bold text-white bg-sky-500 shrink-0">
+                      {deskContact.unreadCount}
+                    </span>
+                  )}
+                </button>
+
+                {/* 2. Общий эфир (всегда доступен) */}
                 <button
                   type="button"
                   className={`w-full flex items-center justify-between p-2 rounded-lg text-left transition-colors ${activeContactId === 'all' && viewMode === 'chat' ? 'bg-white/15 font-semibold' : 'hover:bg-white/5'}`}

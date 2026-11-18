@@ -556,8 +556,10 @@ const TabEngineer: React.FC = () => {
     role: 'ENGINEER' as ChatRole
   }), [snapshot?.workers, workerId]);
 
+  const currentRoom = snapshot?.room || readInitialRoom() || 'local';
+
   const lineTime = useLineTime({
-    room: 'local',
+    room: currentRoom,
     currentUser: chatUser,
     shiftWorkers: (snapshot?.workers as unknown as Worker[]) || [],
     shiftTasks: (snapshot?.tasks as unknown as OtoTask[]) || [],

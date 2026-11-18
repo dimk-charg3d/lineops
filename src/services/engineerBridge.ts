@@ -70,6 +70,8 @@ export interface BridgeSnapshot {
   simClockSec: number;
   /** Час суток старта смены: телефон показывает те же часы, что диспетчерская */
   shiftStartHour?: number;
+  /** Код смены (комната), в которой работает смена */
+  room?: string;
   workers: BridgeWorker[];
   notifications: CrewNotification[];
   tasks: BridgeTask[];
@@ -138,10 +140,12 @@ export function buildSnapshot(
   nowMs: number,
   airfieldMode?: 'SVO' | 'CUSTOM',
   shiftStartHour?: number,
-  emergency?: Emergency | null
+  emergency?: Emergency | null,
+  room?: string
 ): BridgeSnapshot {
   return {
     t: 'snapshot',
+    ...(room ? { room } : {}),
     ...(emergency ? { emergencies: engineerEmergencies(emergency, workers) } : {}),
     sentAtMs: nowMs,
     simClockSec,

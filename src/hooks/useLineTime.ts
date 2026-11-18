@@ -94,6 +94,10 @@ export function useLineTime(opts: UseLineTimeOptions) {
           saveChatHistory(room, next);
           return next;
         });
+        // Если у этой вкладки есть активный serverLink, пересылаем сообщение на сервер
+        if (serverLink && msg.senderId !== currentUser.id) {
+          serverLink.send({ t: 'chat_msg', message: msg });
+        }
       } else if (data.t === 'chat_updated' && data.message) {
         const updated = data.message as ChatMessage;
         setMessages(prev => {
@@ -164,6 +168,10 @@ export function useLineTime(opts: UseLineTimeOptions) {
         saveChatHistory(room, next);
         return next;
       });
+      // Синхронизируем с соседними вкладками через BroadcastChannel
+      try {
+        broadcastRef.current?.postMessage({ t: 'chat_msg', message: msg });
+      } catch { /* канал закрыт */ }
     } else if (raw.t === 'chat_updated' && raw.message && typeof raw.message === 'object') {
       const updated = raw.message as ChatMessage;
       setMessages(prev => {
@@ -389,7 +397,12 @@ export function useLineTime(opts: UseLineTimeOptions) {
       } else if (isDesk) {
         threadId = m.recipientId === 'desk' || m.recipientId === 'lead' ? m.senderId : m.recipientId;
       } else {
-        threadId = m.senderId;
+        // Для инженера: если сообщение от диспетчера, тред — 'desk'
+        if (m.senderRole === 'DISPATCHER' || m.senderRole === 'SHIFT_LEAD' || m.senderId === 'desk' || m.senderId.startsWith('op_')) {
+          threadId = 'desk';
+        } else {
+          threadId = m.senderId;
+        }
       }
 
       if (threadId === activeContactId) continue;
@@ -399,6 +412,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
         || m.recipientId === myId
         || (m.recipientId.startsWith('stand_') && (isDesk || m.recipientId.includes(myId)))
         || (isDesk && (m.recipientId === 'desk' || m.recipientId === 'lead'))
+        || (!isDesk && (m.recipientId === 'desk' || m.recipientId === myId))
         || (myBrigadeId && m.recipientId === myBrigadeId);
 
       if (isForMe) {
@@ -413,9 +427,8 @@ export function useLineTime(opts: UseLineTimeOptions) {
   }, [unreadPerContact]);
 
   // Список контактов смены:
-  // Изначально только «Общий эфир смены».
+  // «Общий эфир смены» и «Диспетчерская ОТО» (для инженеров).
   // Каждое сочетание «человек - стоянка» уникально, активно 7 дней, затем уходит в архив.
-  // Инженер не пишет напрямую диспетчеру без стоянки/заявки; коллегам писать можно.
   const contacts = useMemo<ChatContact[]>(() => {
     const list: ChatContact[] = [];
     const isDesk = currentUser.role === 'DISPATCHER' || currentUser.role === 'SHIFT_LEAD';
@@ -431,6 +444,23 @@ export function useLineTime(opts: UseLineTimeOptions) {
       unreadCount: unreadPerContact['all'] || 0,
       lastMessage: lastAllMsg ?? null
     });
+
+    // Для инженера: прямой канал с диспетчерской ОТО
+    if (!isDesk) {
+      const lastDeskMsg = [...messages].reverse().find(m =>
+        (m.recipientId === 'desk' && m.senderId === currentUser.id) ||
+        (m.recipientId === currentUser.id && (m.senderRole === 'DISPATCHER' || m.senderRole === 'SHIFT_LEAD' || m.senderId === 'desk' || m.senderId.startsWith('op_'))) ||
+        (m.senderId === 'desk' && (m.recipientId === currentUser.id || m.recipientId === 'all'))
+      );
+      list.push({
+        id: 'desk',
+        name: 'Диспетчерская ОТО',
+        role: 'DISPATCHER',
+        isOnline: onlineDesks.length > 0 || true,
+        unreadCount: unreadPerContact['desk'] || 0,
+        lastMessage: lastDeskMsg ?? null
+      });
+    }
 
     // 2. Чаты «человек - стоянка» (stand_${stand}_${workerId})
     const standChatsMap = new Map<string, {
@@ -625,10 +655,12 @@ export function useLineTime(opts: UseLineTimeOptions) {
     }
 
     if (activeContactId === 'desk') {
-      return messages.filter(m =>
-        (m.senderId === 'desk' && m.recipientId === myId) ||
-        (m.senderId === myId && m.recipientId === 'desk')
-      );
+      return messages.filter(m => {
+        const isFromDeskToMe = (m.recipientId === myId) && (m.senderRole === 'DISPATCHER' || m.senderRole === 'SHIFT_LEAD' || m.senderId === 'desk' || m.senderId.startsWith('op_'));
+        const isFromMeToDesk = (m.senderId === myId) && (m.recipientId === 'desk');
+        const isDirectDesk = (m.senderId === 'desk' && m.recipientId === myId) || (m.senderId === myId && m.recipientId === 'desk');
+        return isFromDeskToMe || isFromMeToDesk || isDirectDesk;
+      });
     }
 
     if (activeContactId === 'lead') {
@@ -641,8 +673,11 @@ export function useLineTime(opts: UseLineTimeOptions) {
 
     // Личный диалог с сотрудником или пилотом
     return messages.filter(m => {
-      const match1 = (m.senderId === activeContactId && (m.recipientId === myId || (isDesk && m.recipientId === 'desk')));
-      const match2 = ((m.senderId === myId || (isDesk && m.senderId === 'desk')) && m.recipientId === activeContactId);
+      const isSenderDesk = m.senderRole === 'DISPATCHER' || m.senderRole === 'SHIFT_LEAD' || m.senderId === 'desk' || m.senderId.startsWith('op_') || m.senderId === myId;
+      const isRecipientDesk = m.recipientId === 'desk' || m.recipientId === 'lead' || m.recipientId === myId;
+
+      const match1 = (m.senderId === activeContactId && (m.recipientId === myId || (isDesk && isRecipientDesk)));
+      const match2 = ((m.senderId === myId || (isDesk && isSenderDesk)) && m.recipientId === activeContactId);
       return match1 || match2;
     });
   }, [activeContactId, currentUser.id, currentUser.role, messages]);
@@ -651,6 +686,22 @@ export function useLineTime(opts: UseLineTimeOptions) {
     if (!activeContactId) return null;
     const found = contacts.find(c => c.id === activeContactId);
     if (found) return found;
+
+    if (activeContactId === 'desk') {
+      const lastDeskMsg = [...messages].reverse().find(m =>
+        (m.recipientId === 'desk' && m.senderId === currentUser.id) ||
+        (m.recipientId === currentUser.id && (m.senderRole === 'DISPATCHER' || m.senderRole === 'SHIFT_LEAD' || m.senderId === 'desk' || m.senderId.startsWith('op_'))) ||
+        (m.senderId === 'desk' && (m.recipientId === currentUser.id || m.recipientId === 'all'))
+      );
+      return {
+        id: 'desk',
+        name: 'Диспетчерская ОТО',
+        role: 'DISPATCHER',
+        isOnline: true,
+        unreadCount: unreadPerContact['desk'] || 0,
+        lastMessage: lastDeskMsg ?? null
+      };
+    }
 
     // Проверяем в архиве
     const inArchive = archive.find(a => a.id === activeContactId);
