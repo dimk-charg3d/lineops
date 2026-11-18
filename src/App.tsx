@@ -129,7 +129,7 @@ export function App() {
     try { localStorage.setItem('lineops.heat', next ? 'on' : 'off'); } catch { /* режим без хранилища */ }
     return next;
   });
-  const [panelTab, setPanelTab] = useState<PanelTab>('CALLS');
+  const [panelTab, setPanelTab] = useState<PanelTab>('NEW');
 
   const [isAnalyticsOpen, setIsAnalyticsOpen] = useState(false);
   const [isTimelineOpen, setIsTimelineOpen] = useState(false);

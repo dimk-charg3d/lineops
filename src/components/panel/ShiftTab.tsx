@@ -3,7 +3,7 @@
  * Сверху — дефицит по категориям и сводка по состояниям; затем список людей с поиском
  * и фильтрами; ниже — шаттлы ЗИП, машины и спецтехника на автопарках.
  */
-import React from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { CategoryCode, Worker } from '../../types';
 import { VEHICLE_KIND_LABELS } from '../../constants';
 import { buildPredictiveLoadInsights, getVehiclePool, gseSummary } from '../../services';
@@ -13,7 +13,7 @@ import { phoneFor, employeePageUrl } from '../../utils/contact';
 import { courierStatusText, partShortName, stockLine } from '../../services/partsLogistics';
 import { AIRCRAFT_GROUP_LABEL, AircraftGroup } from '../../core/qualification';
 import { canRemove, DEFAULT_POSITION, POSITION_SUGGESTIONS, validateNewWorker } from '../../engine/roster';
-import { MessageSquare, Smartphone, Car, Pencil, ExternalLink, UserPlus, UserMinus, Search, X } from 'lucide-react';
+import { MessageSquare, Smartphone, Car, Pencil, ExternalLink, UserPlus, UserMinus, Search, X, MoreVertical } from 'lucide-react';
 import { shortStand } from './helpers';
 import { emptyHire } from './model';
 import type { PanelModel } from './model';
@@ -21,19 +21,24 @@ import type { PanelModel } from './model';
 const CATEGORIES: CategoryCode[] = ['B1', 'B2', 'A'];
 const GROUPS: AircraftGroup[] = ['NARROW', 'WIDE', 'REGIONAL'];
 
-/** Сводка по состояниям: сколько людей в каждом */
-const STATE_GROUPS: { label: string; color: string; match: (w: Worker, now: number) => boolean }[] = [
-  { label: 'на базе', color: 'var(--ok)', match: w => w.status === 'FREE_STATIONARY' && !w.awaitingAck && !w.offShift },
-  { label: 'на обходе', color: 'var(--ok)', match: w => w.status === 'FREE_PATROLLING' && !w.awaitingAck },
-  { label: 'ждут ответа', color: 'var(--warn)', match: w => !!w.awaitingAck },
-  { label: 'в пути', color: 'var(--accent)', match: w => (w.status === 'IN_TRANSIT' || w.status === 'BOARDING_VEHICLE') && !w.awaitingAck },
-  { label: 'у борта', color: 'var(--accent)', match: w => w.status === 'WORKING_ON_SITE' },
-  { label: 'возвращаются', color: 'var(--text-3)', match: w => w.status === 'RETURNING_TO_BASE' },
-  { label: 'отказались', color: 'var(--danger)', match: (w, now) => !!w.unavailableUntilSimSec && w.unavailableUntilSimSec > now },
-  { label: 'не на смене', color: 'var(--text-3)', match: w => !!w.offShift }
-];
+export function ShiftTab({ model: m }: { model: PanelModel }) {
+  const [contextWorker, setContextWorker] = useState<{ worker: Worker; x: number; y: number } | null>(null);
+  const contextRef = useRef<HTMLDivElement>(null);
 
-export function renderShift(m: PanelModel) {
+  useEffect(() => {
+    if (!contextWorker) return;
+    const close = () => setContextWorker(null);
+    window.addEventListener('click', close);
+    window.addEventListener('contextmenu', close);
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('contextmenu', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [contextWorker]);
+
   const {
     couriers, workers, tasks, simClockSec, onOpenPhone, onEditWorker, shiftFilter, setShiftFilter, facilities,
     onAddWorker, onRemoveWorker, shiftQuery, setShiftQuery, shiftBase, setShiftBase, hireOpen, setHireOpen,
@@ -78,29 +83,13 @@ export function renderShift(m: PanelModel) {
           const total = workers.filter(w => w.categoryCode === ins.categoryCode).length;
           const free = workers.filter(w => w.categoryCode === ins.categoryCode && isFree(w)).length;
           return (
-            <div key={ins.categoryCode} className="ui-card p-2.5" style={{ borderColor: ins.deficit > 0 ? 'var(--danger)' : undefined }}>
+            <div key={ins.categoryCode} className="ui-card px-2.5 py-2" style={{ borderColor: ins.deficit > 0 ? 'var(--danger)' : undefined }}>
               <div className="flex items-baseline justify-between">
                 <span className="num text-[13px] font-bold">{ins.categoryCode}</span>
-                <span className="num text-[12px]" style={{ color: 'var(--text-3)' }}>{free}/{total}</span>
-              </div>
-              <div className="text-[11px] leading-tight mt-0.5" style={{ color: 'var(--text-3)' }}>{CATEGORY_NAME[ins.categoryCode]}</div>
-              <div className="text-[11.5px] mt-1.5 font-medium" style={{ color: ins.deficit > 0 ? 'var(--danger)' : 'var(--ok)' }}>
-                {ins.deficit > 0 ? `не хватает ${ins.deficit}` : 'свободных хватает'}
+                <span className="num text-[12px]" style={{ color: ins.deficit > 0 ? 'var(--danger)' : 'var(--text-3)' }}>{free}/{total}</span>
               </div>
             </div>
           );
-        })}
-      </div>
-
-      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[12px]" aria-label="Сводка по состояниям">
-        {STATE_GROUPS.map(g => {
-          const n = workers.filter(w => g.match(w, simClockSec)).length;
-          return n > 0 ? (
-            <span key={g.label} className="flex items-center gap-1.5" style={{ color: 'var(--text-2)' }}>
-              <span className="w-2 h-2 rounded-full" style={{ background: g.color }} />
-              {g.label} <span className="num font-semibold">{n}</span>
-            </span>
-          ) : null;
         })}
       </div>
 
@@ -253,7 +242,15 @@ export function renderShift(m: PanelModel) {
           const task = w.currentTaskId ? tasks.find(t => t.id === w.currentTaskId) : undefined;
           const removable = canRemove(w);
           return (
-            <div key={w.id} className="rounded-lg px-2 py-1.5 hover:bg-[var(--surface-2)]">
+            <div
+              key={w.id}
+              className="rounded-lg px-2 py-1.5 hover:bg-[var(--surface-2)] transition-colors select-none"
+              onContextMenu={e => {
+                e.preventDefault();
+                e.stopPropagation();
+                setContextWorker({ worker: w, x: e.clientX, y: e.clientY });
+              }}
+            >
               <div className="flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full shrink-0" style={{ background: st.color }} />
                 <div className="min-w-0 flex-1">
@@ -270,46 +267,20 @@ export function renderShift(m: PanelModel) {
                   </div>
                   <div className="num text-[11px] truncate" style={{ color: 'var(--text-3)' }}>{w.phone || phoneFor(w.id)}</div>
                 </div>
-                <a
-                  className="ui-btn ui-btn-sm ui-btn-icon"
-                  style={{ width: 28 }}
-                  href={employeePageUrl(w.id)}
-                  target="_blank"
-                  rel="noopener"
-                  title="Личная страница сотрудника: уведомления, профиль, допуски. Ссылку можно открыть на телефоне"
-                  aria-label={`Страница сотрудника: ${w.name}`}
+                <button
+                  type="button"
+                  className="ui-btn ui-btn-sm ui-btn-icon shrink-0"
+                  style={{ width: 28, height: 28 }}
+                  title="Действия (ПКМ)"
+                  aria-label={`Действия для ${w.name}`}
+                  onClick={e => {
+                    e.stopPropagation();
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    setContextWorker({ worker: w, x: rect.left - 180, y: rect.bottom + 4 });
+                  }}
                 >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
-                {m.onOpenChat && (
-                  <button
-                    className="ui-btn ui-btn-sm ui-btn-icon"
-                    style={{ width: 28 }}
-                    onClick={() => m.onOpenChat?.(w.id)}
-                    title="Написать в LineTime"
-                    aria-label={`Чат: ${w.name}`}
-                  >
-                    <MessageSquare className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-                  </button>
-                )}
-                <button className="ui-btn ui-btn-sm ui-btn-icon" style={{ width: 28 }} onClick={() => onOpenPhone(w.id)} title="Телефон сотрудника" aria-label={`Телефон: ${w.name}`}>
-                  <Smartphone className="w-3.5 h-3.5" />
+                  <MoreVertical className="w-3.5 h-3.5" />
                 </button>
-                <button className="ui-btn ui-btn-sm ui-btn-icon" style={{ width: 28 }} onClick={() => onEditWorker(w)} title="ФИО, должность, телефон, квалификация, база" aria-label={`Изменить: ${w.name}`}>
-                  <Pencil className="w-3.5 h-3.5" />
-                </button>
-                {onRemoveWorker && (
-                  <button
-                    className="ui-btn ui-btn-sm ui-btn-icon"
-                    style={{ width: 28 }}
-                    onClick={() => setRemoveAsk(removeAsk === w.id ? null : w.id)}
-                    disabled={!removable}
-                    title={removable ? 'Снять со смены' : 'Сейчас на вызове: сначала снимите с вызова'}
-                    aria-label={`Снять со смены: ${w.name}`}
-                  >
-                    <UserMinus className="w-3.5 h-3.5" />
-                  </button>
-                )}
               </div>
               {removeAsk === w.id && onRemoveWorker && (
                 <div className="flex items-center gap-2 mt-1.5 pl-4 text-[12px]">
@@ -380,6 +351,89 @@ export function renderShift(m: PanelModel) {
           </div>
         </div>
       )}
+
+      {contextWorker && (
+        <div
+          ref={contextRef}
+          className="fixed z-50 min-w-[210px] py-1 ui-card shadow-2xl rounded-lg text-[13px] border animate-in fade-in zoom-in-95 duration-100"
+          style={{
+            left: Math.max(8, Math.min(contextWorker.x, window.innerWidth - 230)),
+            top: Math.max(8, Math.min(contextWorker.y, window.innerHeight - 250)),
+            background: 'var(--surface-1)',
+            borderColor: 'var(--border)'
+          }}
+          onClick={e => e.stopPropagation()}
+        >
+          <div className="px-3 py-1.5 border-b text-[11.5px] font-medium truncate" style={{ borderColor: 'var(--border)', color: 'var(--text-3)' }}>
+            {contextWorker.worker.name} · {contextWorker.worker.categoryCode}
+          </div>
+          <a
+            className="flex items-center gap-2.5 px-3 py-2 hover:bg-[var(--surface-2)] transition-colors cursor-pointer text-[12.5px]"
+            href={employeePageUrl(contextWorker.worker.id)}
+            target="_blank"
+            rel="noopener"
+            onClick={() => setContextWorker(null)}
+          >
+            <ExternalLink className="w-3.5 h-3.5" style={{ color: 'var(--text-2)' }} />
+            <span>Страница сотрудника</span>
+          </a>
+          {m.onOpenChat && (
+            <button
+              type="button"
+              className="w-full flex items-center gap-2.5 px-3 py-2 hover:bg-[var(--surface-2)] transition-colors text-left text-[12.5px]"
+              onClick={() => {
+                m.onOpenChat?.(contextWorker.worker.id);
+                setContextWorker(null);
+              }}
+            >
+              <MessageSquare className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+              <span>Написать в LineTime</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="w-full flex items-center gap-2.5 px-3 py-2 hover:bg-[var(--surface-2)] transition-colors text-left text-[12.5px]"
+            onClick={() => {
+              onOpenPhone(contextWorker.worker.id);
+              setContextWorker(null);
+            }}
+          >
+            <Smartphone className="w-3.5 h-3.5" style={{ color: 'var(--text-2)' }} />
+            <span>Телефон ({contextWorker.worker.phone || phoneFor(contextWorker.worker.id)})</span>
+          </button>
+          <button
+            type="button"
+            className="w-full flex items-center gap-2.5 px-3 py-2 hover:bg-[var(--surface-2)] transition-colors text-left text-[12.5px]"
+            onClick={() => {
+              onEditWorker(contextWorker.worker);
+              setContextWorker(null);
+            }}
+          >
+            <Pencil className="w-3.5 h-3.5" style={{ color: 'var(--text-2)' }} />
+            <span>Редактировать данные</span>
+          </button>
+          {onRemoveWorker && (
+            <button
+              type="button"
+              className="w-full flex items-center gap-2.5 px-3 py-2 hover:bg-[var(--surface-2)] transition-colors text-left text-[12.5px] border-t"
+              style={{ borderColor: 'var(--border)', color: canRemove(contextWorker.worker) ? 'var(--danger)' : 'var(--text-3)' }}
+              disabled={!canRemove(contextWorker.worker)}
+              onClick={() => {
+                const wId = contextWorker.worker.id;
+                setContextWorker(null);
+                setRemoveAsk(wId);
+              }}
+            >
+              <UserMinus className="w-3.5 h-3.5" />
+              <span>{canRemove(contextWorker.worker) ? 'Снять со смены' : 'На вызове (нельзя)'}</span>
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
+}
+
+export function renderShift(m: PanelModel) {
+  return <ShiftTab model={m} />;
 }
