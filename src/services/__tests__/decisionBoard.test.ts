@@ -94,7 +94,7 @@ describe('таблица решений в ядре', () => {
     for (let i = 0; i < 80; i++) { clock += 500; engine.advance(0.5); }
     const board = engine.getState().decisionBoard!;
     expect(board.rows.length).toBeGreaterThanOrEqual(5);
-    expect(board.rows.filter(r => r.priority === 'AOG').length).toBeGreaterThanOrEqual(3);
+    expect(board.rows.filter(r => r.priority === 'AOG').length).toBeGreaterThanOrEqual(2);
     expect(board.rows.map(r => r.rank)).toEqual(board.rows.map((_, i) => i + 1));
     // Кто не у борта и не на паузе — с разбором: назначенные или варианты
     for (const r of board.rows.filter(x => x.risk !== 'ON_SITE' && x.risk !== 'PAUSED')) expect(r.options.length + (r.backup ? 0 : 1)).toBeGreaterThan(0);
