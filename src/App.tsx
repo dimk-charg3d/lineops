@@ -1374,8 +1374,8 @@ export function App() {
           <EmergencyBanner emergency={emergency} simClockSec={simClockSec} shiftStartHour={shiftStartHour} workers={workers} onClear={clearEmergency} onLocate={w => setEditingWorker(w)} />
         ) : <SlaRiskBanner risks={risks} onSelect={standId => { setSelectedStandId(standId); setPanelTab('CALLS'); }} />}
         {remoteShift.lostAt !== null && (
-          <div className="ui-panel absolute top-3 left-1/2 -translate-x-1/2 z-30 px-4 py-2 text-[13px] font-medium max-w-[640px] text-center" role="alert" style={{ borderColor: 'var(--danger)' }}>
-            <span style={{ color: 'var(--danger)' }}>Нет связи с сервером.</span> Смена идёт там, на экране — данные на <span className="num">{new Date(remoteShift.lostAt).toLocaleTimeString('ru-RU', { hour12: false })}</span>. Команды не отправляются, переподключаемся…
+          <div className="ui-panel absolute top-3 left-1/2 -translate-x-1/2 z-30 px-4 py-2 text-[13px] font-medium text-center" role="alert" style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}>
+            Нет связи с сервером
           </div>
         )}
         {remoteShift.waiting && (
