@@ -162,13 +162,18 @@ export const ShiftLeadApp: React.FC = () => {
 
   useEffect(() => {
     if (!isShiftOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setIsShiftOpen(false); };
     const onDown = (e: MouseEvent) => {
       if (shiftRef.current && !shiftRef.current.contains(e.target as Node)) {
         setIsShiftOpen(false);
       }
     };
+    window.addEventListener('keydown', onKey);
     window.addEventListener('mousedown', onDown);
-    return () => window.removeEventListener('mousedown', onDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('mousedown', onDown);
+    };
   }, [isShiftOpen]);
 
   useEffect(() => {
@@ -295,8 +300,8 @@ export const ShiftLeadApp: React.FC = () => {
     return (
       <div className="min-h-screen flex items-center justify-center p-6" style={{ background: 'var(--bg)', color: 'var(--text)' }}>
         <div className="ui-panel p-5 max-w-md space-y-3">
-          <div className="flex items-center gap-2"><WifiOff className="w-5 h-5" style={{ color: 'var(--danger)' }} /><b>Кабинет работает с сервером</b></div>
-          <div className="text-[12.5px]" style={{ color: 'var(--text-2)' }}>Без сервера нет смены, журнала и проверки прав. Откройте основной LineOps и войдите под учётной записью начальника смены.</div>
+          <div className="flex items-center gap-2"><WifiOff className="w-5 h-5" style={{ color: 'var(--danger)' }} /><b>Нет соединения с сервером</b></div>
+          <div className="text-[12.5px]" style={{ color: 'var(--text-2)' }}>Проверьте подключение к серверу LineOps.</div>
           <a className="ui-btn w-full justify-center" href={window.location.pathname + window.location.search}>К диспетчерской</a>
         </div>
       </div>

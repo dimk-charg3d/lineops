@@ -204,7 +204,7 @@ export class PartsDesk {
     // освободился более быстрый). Если выбыл тот, кто нёс деталь, план устарел:
     // без пересмотра работы начались бы без детали
     this.host.tasks = this.host.tasks.map(t =>
-      t.status === 'DISPATCHED' && t.partPlan?.mode === 'VIA_STORE' && !t.crew.some(m => m.workerId === t.partPlan!.carrierWorkerId)
+      t.partPlan?.mode === 'VIA_STORE' && (t.status !== 'DISPATCHED' || !t.crew.some(m => m.workerId === t.partPlan?.carrierWorkerId))
         ? { ...t, partPlan: undefined }
         : t);
     this.syncStock();
