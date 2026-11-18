@@ -27,15 +27,22 @@ export function ShiftTab({ model: m }: { model: PanelModel }) {
 
   useEffect(() => {
     if (!contextWorker) return;
-    const close = () => setContextWorker(null);
-    window.addEventListener('click', close);
-    window.addEventListener('contextmenu', close);
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+    const onDown = (e: MouseEvent) => {
+      if (contextRef.current && !contextRef.current.contains(e.target as Node)) {
+        setContextWorker(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setContextWorker(null); };
     window.addEventListener('keydown', onKey);
+    const timer = window.setTimeout(() => {
+      window.addEventListener('mousedown', onDown);
+      window.addEventListener('contextmenu', onDown);
+    }, 0);
     return () => {
-      window.removeEventListener('click', close);
-      window.removeEventListener('contextmenu', close);
+      window.clearTimeout(timer);
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('contextmenu', onDown);
     };
   }, [contextWorker]);
 
@@ -244,6 +251,8 @@ export function ShiftTab({ model: m }: { model: PanelModel }) {
               key={w.id}
               className="rounded-lg px-2.5 py-1.5 hover:bg-[var(--surface-2)] transition-colors select-none cursor-pointer group"
               onClick={e => {
+                e.preventDefault();
+                e.stopPropagation();
                 setContextWorker({ worker: w, x: e.clientX, y: e.clientY });
               }}
               onContextMenu={e => {
@@ -366,6 +375,7 @@ export function ShiftTab({ model: m }: { model: PanelModel }) {
             borderColor: 'var(--border)'
           }}
           onClick={e => e.stopPropagation()}
+          onMouseDown={e => e.stopPropagation()}
         >
           <div className="px-3 py-1.5 border-b text-[11.5px] font-medium truncate" style={{ borderColor: 'var(--border)', color: 'var(--text-3)' }}>
             {contextWorker.worker.name} · ФАП-147: {licenseMark(contextWorker.worker.categoryCode)}
