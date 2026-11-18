@@ -67,7 +67,7 @@ export const Panel: React.FC<{
         {right}
         {collapsible && (
           <ChevronDown
-            className={`w-3.5 h-3.5 shrink-0 transition-transform duration-200 ${collapsed ? '-rotate-90' : ''}`}
+            className={`w-3.5 h-3.5 shrink-0 ml-1 transition-transform duration-200 ${collapsed ? '-rotate-90' : ''}`}
             style={{ color: 'var(--text-3)' }}
           />
         )}
