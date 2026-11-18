@@ -108,7 +108,9 @@ const SHOTS = {
   async ratings() {
     const { ctx, page } = await desk();
     await btn(page, 'Новый вызов').click();
-    await btn(page, /Все стоянки/).click();
+    if (await page.getByText(/Все стоянки/).count() > 0) {
+      await page.getByText(/Все стоянки/).click();
+    }
     await page.getByLabel('Поиск стоянки').fill('777');
     await page.getByRole('button', { name: '42', exact: true }).first().click();
     await page.getByPlaceholder(/Поиск: «течь»/).fill('стойки шасси');
