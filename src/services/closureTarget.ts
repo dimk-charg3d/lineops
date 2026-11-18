@@ -116,6 +116,7 @@ export function assessClosureImpact(
     stands: Stand[];
     tasks: OtoTask[];
     workers: Worker[];
+    existingClosures?: Closure[];
   }
 ): ClosureImpactAssessment {
   const crewsInTransit = crewsThroughClosure(
@@ -123,9 +124,20 @@ export function assessClosureImpact(
     ctx.workers.filter(w => who === 'ALL' || (who === 'VEHICLE') === (w.vehicle === 'APRON_VEHICLE' && !w.carAtMtk))
   );
 
+  const existingKeys: string[] = [];
+  if (ctx.existingClosures) {
+    for (const c of ctx.existingClosures) {
+      if (c.kind !== 'ROAD') continue;
+      const forWho = c.for ?? 'ALL';
+      if (forWho === 'ALL' || who === 'ALL' || forWho === who) {
+        existingKeys.push(...c.targets);
+      }
+    }
+  }
+
   let isolatedIds: string[] = [];
   if (target.kind === 'ROAD' && ctx.mode === 'SVO') {
-    isolatedIds = findIsolatedStandsOnClosure(target.targets, who);
+    isolatedIds = findIsolatedStandsOnClosure(target.targets, who, existingKeys);
   } else if (target.kind === 'STAND') {
     isolatedIds = target.targets;
   }
@@ -151,10 +163,11 @@ export function assessClosureImpact(
     if (isolatedStands.length > 0) {
       severity = hasAog || affectedTasks.length > 0 ? 'CRITICAL' : 'WARN';
       const standNames = isolatedStands.slice(0, 5).map(s => s.label).join(', ') + (isolatedStands.length > 5 ? ` и ещё ${isolatedStands.length - 5}` : '');
+      const prefix = existingKeys.length > 0 ? 'Замыкание контура перекрытий! ' : '';
       if (affectedTasks.length > 0) {
-        summary = `Отрезает стоянки: ${standNames}. На них есть открытые вызовы (${affectedTasks.length} шт.), включая ${hasAog ? 'AOG' : 'срочные'}. Бригады не смогут добраться!`;
+        summary = `${prefix}Отрезает стоянки: ${standNames}. На них есть открытые вызовы (${affectedTasks.length} шт.), включая ${hasAog ? 'AOG' : 'срочные'}. Бригады не смогут добраться!`;
       } else {
-        summary = `Блокировка отсекает доступ к стоянкам: ${standNames} (всего ${isolatedStands.length}).`;
+        summary = `${prefix}Блокировка отсекает доступ к стоянкам: ${standNames} (всего ${isolatedStands.length}).`;
       }
     } else if (crewsInTransit > 0) {
       severity = 'WARN';
