@@ -145,6 +145,13 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workerId, isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
   if (!isOpen || !worker) return null;
 
   const isBusy = worker.status !== 'FREE_STATIONARY' && worker.status !== 'FREE_PATROLLING';

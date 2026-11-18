@@ -50,10 +50,20 @@ export const OffStandPrompt: React.FC<{
   const [faultId, setFaultId] = useState<string | null>(null);
   const results = useMemo(() => (query.trim() ? filterFaults(query).slice(0, 6) : []), [query]);
   const fault = useMemo(() => (faultId ? filterFaults('').find(f => f.id === faultId) ?? null : null), [faultId]);
+  const panelRef = React.useRef<HTMLDivElement>(null);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onCancel(); };
+    const onDown = (e: MouseEvent) => {
+      if (panelRef.current && !panelRef.current.contains(e.target as Node)) {
+        onCancel();
+      }
+    };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('mousedown', onDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('mousedown', onDown);
+    };
   }, [onCancel]);
 
   const W = 330;
@@ -64,6 +74,7 @@ export const OffStandPrompt: React.FC<{
   const { place } = prompt;
   return (
     <div
+      ref={panelRef}
       className="ui-panel fixed z-40 p-3.5 space-y-2.5 animate-fadeIn"
       style={{ left, top, width: W, maxHeight: window.innerHeight - top - 12, overflowY: 'auto' }}
       role="dialog"

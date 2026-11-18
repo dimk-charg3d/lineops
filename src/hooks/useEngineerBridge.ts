@@ -79,7 +79,7 @@ export function useEngineerBridge({ workers, tasks, notifications, simClockSec, 
       else if (msg.t === 'finding') findingRef.current?.(msg.taskId, msg.finding, msg.workerId, msg.note);
     };
     const timer = window.setInterval(() => publishRef.current(), 1000);
-    return () => { window.clearInterval(timer); ch.close(); channelRef.current = null; };
+    return () => { window.clearInterval(timer); ch.onmessage = null; ch.close(); channelRef.current = null; };
   }, []);
 
   // Сразу после изменения уведомлений — не ждём секундного тика

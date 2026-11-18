@@ -72,6 +72,13 @@ export const OperatorProfileModal: React.FC<OperatorProfileModalProps> = ({
     }
   }, [isOpen, initialRole]);
 
+  useEffect(() => {
+    if (!isOpen || !allowDismiss) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose?.(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, allowDismiss, onClose]);
+
   const handleRoleChange = (newRole: 'SHIFT_LEAD' | 'DISPATCHER') => {
     if (newRole === role) return;
     setRole(newRole);
@@ -152,6 +159,7 @@ export const OperatorProfileModal: React.FC<OperatorProfileModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Заступление на смену"
+      onClick={e => { if (allowDismiss && e.target === e.currentTarget) onClose?.(); }}
     >
       <div
         className="ui-card w-full max-w-lg p-5 space-y-4 shadow-2xl animate-in fade-in zoom-in-95 duration-150 my-auto"

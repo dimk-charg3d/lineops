@@ -183,7 +183,7 @@ export function callView(t, state, clock, risk) {
     aircraft: { type: t.aircraftType, ...(t.tailNumber ? { tail: t.tailNumber } : {}), ...(t.flight ? { flight: t.flight } : {}) },
     fault: { ...(t.faultId ? { id: t.faultId } : {}), name: t.defectLabel ?? t.categoryLabel, ...(t.ata ? { ata: t.ata } : {}), category: t.categoryCode },
     sla: slaView(t, sim, clock, risk),
-    crew: t.crew.map(m => ({ workerId: m.workerId, ...(numberOf(m.workerId) ? { employeeNumber: numberOf(m.workerId) } : {}), name: m.workerName, category: m.categoryCode, ...(responseOf(m.workerId) ? { response: responseOf(m.workerId) } : {}), etaMin: m.etaMinutes, ...(enRoute && startSim != null ? { etaAt: clock.iso(startSim + m.etaMinutes * 60) } : {}), distanceM: m.distanceMeters, transport: m.vehicleLabel })),
+    crew: (t.crew || []).map(m => ({ workerId: m.workerId, ...(numberOf(m.workerId) ? { employeeNumber: numberOf(m.workerId) } : {}), name: m.workerName, category: m.categoryCode, ...(responseOf(m.workerId) ? { response: responseOf(m.workerId) } : {}), etaMin: m.etaMinutes, ...(enRoute && startSim != null ? { etaAt: clock.iso(startSim + m.etaMinutes * 60) } : {}), distanceM: m.distanceMeters, transport: m.vehicleLabel })),
     requiredCrew: crewOut(t.requiredCrew),
     ...(t.part ? { part: { name: t.part.name, ...(p ? { delivery: p.mode, ...(p.storeLabel ? { store: p.storeLabel } : {}), ...(p.courierId ? { shuttle: p.courierId } : {}), ...(p.carrierWorkerId ? { carriedBy: p.carrierWorkerId } : {}), etaMin: p.partEtaMin, delivered: p.delivered, explanation: p.explanation } : { delivery: null }) } } : {}),
     ...(t.waitingReason ? { waitingReason: t.waitingReason } : {}),
@@ -672,8 +672,9 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
 
   /** Вызов из запроса. Сборка — та же, что у формы диспетчера */
   const draftOf = (room, body, id) => {
-    if (body?.aog === true) throw new HttpError(400, 'aog_by_engineer');
-    const stand = standOf(room, body?.stand);
+    if (!body || typeof body !== 'object') throw new HttpError(400, 'bad_command');
+    if (body.aog === true) throw new HttpError(400, 'aog_by_engineer');
+    const stand = standOf(room, body.stand);
     let createdAtSimSec;
     if (body.reportedAt !== undefined) {
       const at = Date.parse(body.reportedAt);

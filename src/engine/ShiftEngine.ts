@@ -1711,6 +1711,9 @@ export class ShiftEngine {
       if (!crewIds.has(w.id)) return w;
       const isDecliner = w.id === workerId;
       const returnPath = this.buildReturnWaypoints(w, w.dutyStandId || w.baseId);
+      if (returnPath.length < 2 && w.borrowedVehicleFrom) {
+        returnVehicle(w.borrowedVehicleFrom, w.borrowedVehicleKind);
+      }
       const freed: Worker = {
         ...w,
         status: returnPath.length >= 2 ? 'RETURNING_TO_BASE' : (w.isPatrolPreference ? 'FREE_PATROLLING' : 'FREE_STATIONARY'),
@@ -1718,7 +1721,14 @@ export class ShiftEngine {
         pathWaypoints: returnPath.length >= 2 ? returnPath : undefined,
         pathSpeedPctPerSimSec: undefined,
         currentSegmentIndex: 0,
-        awaitingAck: false
+        awaitingAck: false,
+        ...(returnPath.length < 2 && w.borrowedVehicleFrom ? {
+          vehicle: (w.ownVehicleParked ? 'APRON_VEHICLE' : 'WALK') as VehicleType,
+          borrowedVehicleFrom: undefined,
+          borrowedVehicleKind: undefined,
+          borrowedVehicleNo: undefined,
+          ownVehicleParked: undefined
+        } : {})
       };
       if (!isDecliner) return freed;
       if (!noCooldown) freed.unavailableUntilSimSec = now + this.regulation.declineCooldownMin * 60;
@@ -1887,6 +1897,9 @@ export class ShiftEngine {
     this.workers = this.workers.map(w => {
       if (w.id === decliner.id) {
         const returnPath = this.buildReturnWaypoints(w, w.dutyStandId || w.baseId);
+        if (returnPath.length < 2 && w.borrowedVehicleFrom) {
+          returnVehicle(w.borrowedVehicleFrom, w.borrowedVehicleKind);
+        }
         return {
           ...w,
           status: returnPath.length >= 2 ? 'RETURNING_TO_BASE' : (w.isPatrolPreference ? 'FREE_PATROLLING' : 'FREE_STATIONARY'),
@@ -1896,7 +1909,14 @@ export class ShiftEngine {
           currentSegmentIndex: 0,
           awaitingAck: false,
           unavailableUntilSimSec: now + this.regulation.declineCooldownMin * 60,
-          dispatchedCount: Math.max(0, (w.dispatchedCount || 1) - 1)
+          dispatchedCount: Math.max(0, (w.dispatchedCount || 1) - 1),
+          ...(returnPath.length < 2 && w.borrowedVehicleFrom ? {
+            vehicle: (w.ownVehicleParked ? 'APRON_VEHICLE' : 'WALK') as VehicleType,
+            borrowedVehicleFrom: undefined,
+            borrowedVehicleKind: undefined,
+            borrowedVehicleNo: undefined,
+            ownVehicleParked: undefined
+          } : {})
         };
       }
       if (w.id === replacement.id) {
@@ -1937,6 +1957,7 @@ export class ShiftEngine {
   private step(dtSec: number) {
     if (!this.isPaused) {
       this.simClockSec += dtSec * this.simSpeed;
+      this.syncDayPart();
       this.scenarios.runScheduled();
       this.scenarios.stressGenerator();
       this.scenarios.demoTick();
@@ -2601,7 +2622,7 @@ export class ShiftEngine {
     const queued: OtoTask = {
       ...this.parts.withPart(newTask),
       status: 'QUEUED',
-      createdAt: newTask.createdAt || new Date(this.now()).toLocaleTimeString('ru-RU', { hour12: false }),
+      createdAt: newTask.createdAt || timeOfDay(this.shiftStartHour, this.simClockSec),
       createdAtSimSec: newTask.createdAtSimSec ?? this.simClockSec,
       dayPart: newTask.dayPart ?? this.dayPart,
       // Сообщение экипажа могло поступить раньше: норматив идёт от него
@@ -3198,7 +3219,7 @@ export class ShiftEngine {
     const queued: OtoTask = {
       ...this.parts.withPart(task),
       status: 'QUEUED',
-      createdAt: task.createdAt || new Date(this.now()).toLocaleTimeString('ru-RU', { hour12: false }),
+      createdAt: task.createdAt || timeOfDay(this.shiftStartHour, this.simClockSec),
       createdAtSimSec: task.createdAtSimSec ?? this.simClockSec,
       dayPart: task.dayPart ?? this.dayPart,
       ...(this.regulation.dispatchMode === 'SEMI' && !assignTo ? { awaitingApproval: true, waitingReason: AWAITING_APPROVAL } : {})

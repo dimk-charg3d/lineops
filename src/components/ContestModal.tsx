@@ -13,7 +13,7 @@
  * ============================================================================
  */
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import {
   X,
   Trophy,
@@ -38,6 +38,13 @@ interface ContestModalProps {
 }
 
 export const ContestModal: React.FC<ContestModalProps> = ({ isOpen, onClose, onOpenAnalytics, onOpenPitch }) => {
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const renderLinkIcon = (id: string) => {

@@ -2,7 +2,7 @@
  * Обмен данными с внешними системами:
  * Быстрый доступ к интерфейсам интеграции LineOps, выпуск ключей и переход в полный каталог.
  */
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ExternalLink, KeyRound, Plug, Terminal, X } from 'lucide-react';
 import { apiFetch, apiUrl } from '../services/serverLink';
 import { openRoleUi } from '../shiftLead/focus';
@@ -26,6 +26,20 @@ const OUTGOING = [
 export const IntegrationModal: React.FC<{ isOpen: boolean; room?: string; onClose: () => void }> = ({ isOpen, room, onClose }) => {
   const [result, setResult] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => { isMountedRef.current = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const url = apiUrl('/api/requests');
@@ -50,11 +64,17 @@ export const IntegrationModal: React.FC<{ isOpen: boolean; room?: string; onClos
         body: JSON.stringify(body(form.stands[0].id))
       });
       const json = await res.json();
-      setResult(res.ok ? `Принято: ${json.id}. Заявка передана на диспетчерский пульт.` : `Отказ сервера: ${json.error}`);
+      if (isMountedRef.current) {
+        setResult(res.ok ? `Принято: ${json.id}. Заявка передана на диспетчерский пульт.` : `Отказ сервера: ${json.error}`);
+      }
     } catch {
-      setResult('Нет связи с сервером');
+      if (isMountedRef.current) {
+        setResult('Нет связи с сервером');
+      }
     } finally {
-      setBusy(false);
+      if (isMountedRef.current) {
+        setBusy(false);
+      }
     }
   };
 
@@ -64,7 +84,13 @@ export const IntegrationModal: React.FC<{ isOpen: boolean; room?: string; onClos
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60" role="dialog" aria-modal="true" aria-label="Интеграции">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Интеграции"
+      onClick={e => { if (e.target === e.currentTarget) onClose(); }}
+    >
       <div className="ui-panel w-full max-w-2xl max-h-[85vh] overflow-y-auto p-4 space-y-3.5">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">

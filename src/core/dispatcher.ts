@@ -150,7 +150,7 @@ export function sortQueuedBySla(
       }
     }
     const slack = minEta === Infinity
-      ? 1e9
+      ? 1e6 - (q.elapsedQueueSec || 0) / 60
       : q.slaLimitMinutes - (q.elapsedQueueSec || 0) / 60 - minEta;
     const base = q.priority === 'AOG' ? -1e9 : 0;
     return { q, score: base + slack };
@@ -992,7 +992,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
    */
   const inspectPct = getRegulation().mccInspectPct;
 
-  for (const highTask of getTuning().cascade ? tasks : []) {
+  for (const highTask of getTuning().cascade ? ordered : []) {
     if (highTask.status !== 'QUEUED') continue;
     const prior = dispatchedTasks[highTask.id];
     if (prior) {
@@ -1051,6 +1051,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       if (!canServe(victimWorker, highTask.categoryCode, highStand.aircraftType)) continue;
 
       const member = calculateEta(victimWorker, highStand, undefined, undefined, highTask.requiredVehicle);
+      if (!hasUsableRoute(member)) continue;
       // Must beat the best free worker by a meaningful margin AND still make SLA
       if (member.etaMinutes > highTask.slaLimitMinutes) continue;
       if (member.etaMinutes >= bestFreeEta) continue;
@@ -1113,8 +1114,17 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       maxEtaMinutes: 12.0,
       elapsedWorkSec: started ? lowTask.elapsedWorkSec : 0,
       elapsedTransitSec: 0,
-      reservedWorkerId: undefined
+      reservedWorkerId: undefined,
+      partPlan: lowTask.partPlan?.mode === 'VIA_STORE' ? undefined : lowTask.partPlan,
+      removedWorkers: [
+        ...(lowTask.removedWorkers || []),
+        { workerId: worker.id, workerName: worker.name, reason: `Каскадное снятие на ${highTask.id} (${highTask.priority})`, atSimSec: 0 }
+      ]
     };
+    waitingReasons[lowTask.id] = `Инженер ${worker.name} перенаправлен на вызов ${highTask.id} (${highTask.priority}). Ожидание бригады.`;
+    if (dispatchedWorkers[worker.id]) {
+      workerById.set(worker.id, dispatchedWorkers[worker.id]);
+    }
 
     const fromAction = isDispatched ? `снят с пути на ${lowTask.standLabel}` : `снят с ${lowTask.id}`;
     notifications.push(`КАСКАДНОЕ ПЕРЕНАЗНАЧЕНИЕ: ${worker.name} ${fromAction} и направлен на ${highTask.standLabel} (${highTask.aircraftType}) — критический вызов ${highTask.id}.`);
@@ -1242,17 +1252,22 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       continue;
     }
 
+    if (qualifiedWorkers.length === 0 && workers.length > 0) {
+      waitingReasons[q.id] = `В смене нет сотрудников с допуском на тип ВС ${stand.aircraftType} (${q.categoryCode}).`;
+      continue;
+    }
+
     // Which required qualification is blocking the crew?
     const missing: string[] = [];
     for (const r of reqOf(q)) {
-      const exact = freeAfter.filter(w => w.categoryCode === r.categoryCode);
+      const exact = freeAfter.filter(w => w.categoryCode === r.categoryCode && canServe(w, r.categoryCode, stand.aircraftType));
       let avail = exact.length;
       const bestEta = exact.length > 0
         ? Math.min(...exact.map(w => calculateEta(w, stand).etaMinutes))
         : Infinity;
       if (r.categoryCode === 'A' && avail < r.count) {
         // Слот Cat-A может закрыть B1: его отметка включает полномочия A
-        avail += freeAfter.filter(w => w.categoryCode === 'B1').length;
+        avail += freeAfter.filter(w => w.categoryCode === 'B1' && canServe(w, 'A', stand.aircraftType)).length;
       }
       if (avail < r.count) {
         const short = r.count - avail;

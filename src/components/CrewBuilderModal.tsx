@@ -53,6 +53,12 @@ export const CrewBuilderModal: React.FC<Props> = ({ task, options, simClockSec, 
     setSelected(options.proposal);
   }, [options, task.id]);
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onLater(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onLater]);
+
   const byId = useMemo(() => new Map((options?.workers ?? []).map(w => [w.workerId, w])), [options]);
   // Выбранный мог уехать на другой вызов, пока окно открыто: такие убираются из состава
   const chosen = selected.map(id => byId.get(id)).filter((w): w is CrewOption => !!w);
@@ -89,7 +95,13 @@ export const CrewBuilderModal: React.FC<Props> = ({ task, options, simClockSec, 
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 animate-fadeIn" role="dialog" aria-modal="true" aria-label={`Бригада на вызов ${task.id}`}>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 animate-fadeIn"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Бригада на вызов ${task.id}`}
+      onClick={e => { if (e.target === e.currentTarget) onLater(); }}
+    >
       <div className="ui-panel w-full max-w-[860px] max-h-[90vh] flex flex-col" style={{ borderColor: task.priority === 'AOG' ? 'var(--danger)' : undefined }}>
         {/* Вызов */}
         <div className="px-5 pt-4 pb-3 flex items-start gap-3 border-b" style={{ borderColor: 'var(--border)' }}>

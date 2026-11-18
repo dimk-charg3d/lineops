@@ -190,7 +190,22 @@ export const ShiftArchiveModal: React.FC<Props> = ({ session, onClose, onResumed
   const [openCode, setOpenCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => setItems(await fetchShifts(session, 50)), [session]);
+  const isMountedRef = React.useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      isMountedRef.current = false;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [onClose]);
+
+  const load = useCallback(async () => {
+    const list = await fetchShifts(session, 50);
+    if (isMountedRef.current) setItems(list);
+  }, [session]);
   useEffect(() => { void load(); }, [load]);
 
   return (

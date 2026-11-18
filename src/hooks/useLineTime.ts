@@ -136,6 +136,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
     };
 
     return () => {
+      bc.onmessage = null;
       bc.close();
       broadcastRef.current = null;
     };
