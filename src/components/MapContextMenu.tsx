@@ -4,9 +4,10 @@
  * при этом не меняются: ограничение действует сразу, пересчитываются только те, кого оно касается.
  */
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Ban, Car, Footprints, PlaneLanding, ShieldCheck, Siren, TrainFront, Unlock } from 'lucide-react';
-import type { Closure, ClosureFor } from '../types';
+import { Ban, Car, CloudSun, Footprints, PlaneLanding, ShieldCheck, Siren, TrainFront, Unlock } from 'lucide-react';
+import type { Closure, ClosureFor, WeatherMode } from '../types';
 import type { ClosureTarget } from '../services/closureTarget';
+import { WEATHER_ORDER, WEATHER_PROFILES } from '../core/weather';
 
 export interface MapMenuState {
   x: number;
@@ -29,6 +30,8 @@ export const MapContextMenu: React.FC<{
   closures: Closure[];
   /** На своей схеме дороги общие для пеших и машин: ограничение только «для всех» */
   separateModes: boolean;
+  weatherMode?: WeatherMode;
+  onWeatherChange?: (mode: WeatherMode) => void;
   onClose: (req: ClosureRequest) => void;
   onOpen: (closureId: string) => void;
   onOffStand: () => void;
@@ -37,7 +40,7 @@ export const MapContextMenu: React.FC<{
   onEmergency?: () => void;
   onClearEmergency?: () => void;
   onDismiss: () => void;
-}> = ({ menu, closures, separateModes, onClose, onOpen, onOffStand, emergencyActive, onEmergency, onClearEmergency, onDismiss }) => {
+}> = ({ menu, closures, separateModes, weatherMode, onWeatherChange, onClose, onOpen, onOffStand, emergencyActive, onEmergency, onClearEmergency, onDismiss }) => {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState(menu.screen);
 
@@ -117,6 +120,48 @@ export const MapContextMenu: React.FC<{
         <>
           <div className="my-1 border-t" style={{ borderColor: 'var(--border)' }} />
           {emergencyItem}
+        </>
+      )}
+      {weatherMode && onWeatherChange && (
+        <>
+          <div className="my-1 border-t" style={{ borderColor: 'var(--border)' }} />
+          <div className="px-3 pt-1.5 pb-2">
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="ui-label flex items-center gap-1.5">
+                <CloudSun className="w-3.5 h-3.5" style={{ color: weatherMode === 'CLEAR' ? 'var(--text-3)' : 'var(--accent)' }} />
+                Погода
+              </span>
+              <span className="text-[11.5px] font-semibold" style={{ color: weatherMode === 'CLEAR' ? 'var(--text-3)' : 'var(--accent-text)' }}>
+                {WEATHER_PROFILES[weatherMode].label}
+              </span>
+            </div>
+            <div className="grid grid-cols-5 gap-1">
+              {WEATHER_ORDER.map(m => {
+                const active = m === weatherMode;
+                const shortLabel = m === 'BLIZZARD' ? 'Снег' : WEATHER_PROFILES[m].label;
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    className={`py-1 text-[11px] font-medium rounded transition-colors text-center cursor-pointer ${
+                      active ? 'text-white font-semibold shadow-sm' : 'hover:bg-[var(--surface-2)] text-[var(--text-2)]'
+                    }`}
+                    style={active ? { background: 'var(--accent)' } : { background: 'var(--surface-1)' }}
+                    onClick={() => {
+                      onWeatherChange(m);
+                      onDismiss();
+                    }}
+                    title={`${WEATHER_PROFILES[m].label} — ${WEATHER_PROFILES[m].effect}`}
+                  >
+                    {shortLabel}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="mt-1.5 text-[11px] leading-tight" style={{ color: 'var(--text-3)' }}>
+              {WEATHER_PROFILES[weatherMode].effect}
+            </div>
+          </div>
         </>
       )}
     </div>

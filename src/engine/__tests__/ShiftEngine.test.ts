@@ -658,6 +658,8 @@ describe('сценарий «Показ с телефоном»', () => {
     expect(events.some(e => e.type === 'toast' && e.message.startsWith('Показ завершён'))).toBe(true);
     // всего три вызова за показ
     expect(engine.getState().allHistoricalTasks.length).toBe(3);
+    // сценарий завершён — статус в модели возвращается в оперативный план
+    expect(engine.getState().activeScenarioName).toBe('Оперативный план');
   }, 60000);
 });
 

@@ -1947,6 +1947,7 @@ export class ShiftEngine {
       this.prunePhantoms();
       this.expireClosures();
       this.updateEmergencyRoll();
+      this.checkScenarioCompletion();
       this.touch();
     }
     // Уведомления сверяются и на паузе: вызов, созданный на паузе, сразу
@@ -2449,6 +2450,7 @@ export class ShiftEngine {
     }
     this.flushAogRaises();
     this.drainQueue();
+    this.checkScenarioCompletion();
   }
 
   // ===========================================================================
@@ -2666,6 +2668,19 @@ export class ShiftEngine {
     this.toast(`Задача ${taskId} отменена${why ? `: ${why}` : ''}.`);
     this.touch();
     this.drainQueue();
+    this.checkScenarioCompletion();
+  }
+
+  /**
+   * Сценарий завершён, если все вызовы закрыты и больше нет запланированных шагов
+   */
+  private checkScenarioCompletion() {
+    if (this.scenarioName !== 'Оперативный план' && !this.scenarios.stressActive && this.scenarios.demo === null && this.scenarios.scheduled.length === 0) {
+      const hasOpen = this.tasks.some(t => t.status !== 'COMPLETED');
+      if (!hasOpen) {
+        this.scenarioName = 'Оперативный план';
+      }
+    }
   }
 
   /**
