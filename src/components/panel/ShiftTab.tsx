@@ -11,9 +11,9 @@ import { buildVehicleRoster } from '../../services/vehicleRoster';
 import { workerStatusOf, CATEGORY_NAME } from '../../utils/workerStatus';
 import { phoneFor, employeePageUrl } from '../../utils/contact';
 import { courierStatusText, partShortName, stockLine } from '../../services/partsLogistics';
-import { AIRCRAFT_GROUP_LABEL, AircraftGroup } from '../../core/qualification';
+import { AIRCRAFT_GROUP_LABEL, AircraftGroup, licenseMark, AUTHORIZATION_LABEL, AUTHORIZATION_SHORT } from '../../core/qualification';
 import { canRemove, DEFAULT_POSITION, POSITION_SUGGESTIONS, validateNewWorker } from '../../engine/roster';
-import { MessageSquare, Smartphone, Car, Pencil, ExternalLink, UserPlus, UserMinus, Search, X, MoreVertical } from 'lucide-react';
+import { MessageSquare, Smartphone, Car, Pencil, ExternalLink, UserPlus, UserMinus, Search, X } from 'lucide-react';
 import { shortStand } from './helpers';
 import { emptyHire } from './model';
 import type { PanelModel } from './model';
@@ -244,7 +244,10 @@ export function ShiftTab({ model: m }: { model: PanelModel }) {
           return (
             <div
               key={w.id}
-              className="rounded-lg px-2 py-1.5 hover:bg-[var(--surface-2)] transition-colors select-none"
+              className="rounded-lg px-2.5 py-1.5 hover:bg-[var(--surface-2)] transition-colors select-none cursor-pointer group"
+              onClick={e => {
+                setContextWorker({ worker: w, x: e.clientX, y: e.clientY });
+              }}
               onContextMenu={e => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -254,36 +257,51 @@ export function ShiftTab({ model: m }: { model: PanelModel }) {
               <div className="flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full shrink-0" style={{ background: st.color }} />
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="text-[13px] font-medium truncate" title={w.fullName ?? w.name}>{w.name}</span>
-                    <span className="ui-tag num">{w.categoryCode}</span>
+                    <span className="ui-tag num font-bold" title={`ФАП-147: категория ${licenseMark(w.categoryCode)}`}>
+                      {licenseMark(w.categoryCode)}
+                    </span>
                     {w.vehicle === 'APRON_VEHICLE' && <Car className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-3)' }} />}
                   </div>
+
+                  {/* Должность и местоположение (база отображается только если у сотрудника нет активного вызова) */}
                   <div className="text-[11.5px] truncate" style={{ color: 'var(--text-2)' }}>
-                    {w.position ?? DEFAULT_POSITION[w.categoryCode]} · {baseCode(w.baseId)}
+                    {w.position ?? DEFAULT_POSITION[w.categoryCode]}{!task ? ` · ${baseCode(w.baseId)}` : ''}
                   </div>
+
+                  {/* Статус выполнения: на вызове со стоянкой, либо текущий статус */}
                   <div className="text-[11.5px] truncate" style={{ color: 'var(--text-3)' }}>
                     {st.label}{task ? ` · стоянка ${shortStand(task.standLabel)}` : ''}
                   </div>
-                  <div className="num text-[11px] truncate" style={{ color: 'var(--text-3)' }}>{w.phone || phoneFor(w.id)}</div>
+
+                  {/* Краткая информация по ФАП-147 / ФАП-285 вместо лишнего телефона */}
+                  {(w.authorizations && w.authorizations.length > 0) || (w.ratings && w.ratings.length > 0) ? (
+                    <div className="flex items-center gap-1.5 mt-0.5 text-[10.5px] truncate flex-wrap" style={{ color: 'var(--text-3)' }}>
+                      <span className="font-mono text-[10px] px-1 py-0.2 rounded font-semibold" style={{ background: 'var(--surface-3)', color: 'var(--ok)' }} title={`ФАП-147: категория ${licenseMark(w.categoryCode)}`}>
+                        ФАП-147
+                      </span>
+                      {w.authorizations && w.authorizations.length > 0 && (
+                        <span
+                          className="font-mono text-[10px] px-1 py-0.2 rounded font-medium"
+                          style={{ background: 'var(--surface-3)', color: 'var(--accent)' }}
+                          title={`Допуски ФАП-285: ${w.authorizations.map(a => AUTHORIZATION_LABEL[a] || a).join(', ')}`}
+                        >
+                          ФАП-285: {w.authorizations.map(a => AUTHORIZATION_SHORT[a] || a).join(', ')}
+                        </span>
+                      )}
+                      {w.ratings && w.ratings.length > 0 && (
+                        <span className="truncate text-[10px]" title={`Типы ВС: ${w.ratings.flatMap(r => r.aircraftTypes).join(', ')}`}>
+                          · {w.ratings.flatMap(r => r.aircraftTypes).slice(0, 2).join(', ')}
+                          {w.ratings.flatMap(r => r.aircraftTypes).length > 2 ? ` +${w.ratings.flatMap(r => r.aircraftTypes).length - 2}` : ''}
+                        </span>
+                      )}
+                    </div>
+                  ) : null}
                 </div>
-                <button
-                  type="button"
-                  className="ui-btn ui-btn-sm ui-btn-icon shrink-0"
-                  style={{ width: 28, height: 28 }}
-                  title="Действия (ПКМ)"
-                  aria-label={`Действия для ${w.name}`}
-                  onClick={e => {
-                    e.stopPropagation();
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    setContextWorker({ worker: w, x: rect.left - 180, y: rect.bottom + 4 });
-                  }}
-                >
-                  <MoreVertical className="w-3.5 h-3.5" />
-                </button>
               </div>
               {removeAsk === w.id && onRemoveWorker && (
-                <div className="flex items-center gap-2 mt-1.5 pl-4 text-[12px]">
+                <div className="flex items-center gap-2 mt-1.5 pl-4 text-[12px]" onClick={e => e.stopPropagation()}>
                   <span className="flex-1" style={{ color: 'var(--text-2)' }}>Снять {w.name} со смены?</span>
                   <button className="ui-btn ui-btn-sm" style={{ color: 'var(--danger)' }} onClick={() => { onRemoveWorker(w.id); setRemoveAsk(null); }}>Снять</button>
                   <button className="ui-btn ui-btn-sm" onClick={() => setRemoveAsk(null)}>Нет</button>
@@ -365,7 +383,7 @@ export function ShiftTab({ model: m }: { model: PanelModel }) {
           onClick={e => e.stopPropagation()}
         >
           <div className="px-3 py-1.5 border-b text-[11.5px] font-medium truncate" style={{ borderColor: 'var(--border)', color: 'var(--text-3)' }}>
-            {contextWorker.worker.name} · {contextWorker.worker.categoryCode}
+            {contextWorker.worker.name} · ФАП-147: {licenseMark(contextWorker.worker.categoryCode)}
           </div>
           <a
             className="flex items-center gap-2.5 px-3 py-2 hover:bg-[var(--surface-2)] transition-colors cursor-pointer text-[12.5px]"
