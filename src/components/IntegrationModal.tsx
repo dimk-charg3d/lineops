@@ -12,11 +12,15 @@ const Code: React.FC<{ children: string }> = ({ children }) => (
 );
 
 const OUTGOING = [
-  ['/api/v1 по ключу или открытому доступу', 'Вызовы ОТО, What-If симуляция, решения MCC, телеметрия инженеров, ЗИП, режим ЧС, вебхуки и SSE лента'],
-  ['GET /api/journal', 'Журнал смены: кто и что сделал, отказы команд'],
-  ['GET /api/decisions', 'Решения венгерского алгоритма: матрица весов и штрафов'],
-  ['GET /api/timeline', 'Хронология вызовов для разбора смены'],
-  ['GET /api/shifts/export', 'Выгрузка закрытой смены целиком в JSON']
+  ['REST API v1 (/api/v1/*)', 'Вызовы ОТО, назначение венгерским алгоритмом, сертификаты CRS, дефектация MCC, ЗИП, ЧС, радар A-SMGCS и сессии'],
+  ['GET /api/v1/crs/{code}', 'Верификация цифрового сертификата готовности ВС к вылету (CRS) по хэшу и коду выпуска'],
+  ['GET /api/v1/road-blocks/telematics', 'Телематика перрона: радар A-SMGCS (ASTERIX Cat 011/012), ГЛОНАСС EGTS и обходные пути МТК под ВПП'],
+  ['GET /api/v1/regulation', 'Параметры регламента ОТО: SLA, веса венгерского алгоритма, лимиты ответа и приоритеты'],
+  ['GET /api/v1/alerts', 'Критические алерты смены: риски срыва нормативов SLA, дефицит ЗИП, неподтверждённые вызовы'],
+  ['GET /api/journal', 'Журнал смены: кто и что сделал, протокол команд с отпечатками устройств'],
+  ['GET /api/decisions', 'Решения венгерского алгоритма: матрица весов, штрафов и аудит оптимальности'],
+  ['GET /api/timeline', 'Хронология вызовов для разбора инцидентов и регулярности'],
+  ['GET /api/shifts/export', 'Выгрузка закрытой смены целиком в структурированный JSON']
 ];
 
 export const IntegrationModal: React.FC<{ isOpen: boolean; room?: string; onClose: () => void }> = ({ isOpen, room, onClose }) => {
@@ -81,7 +85,7 @@ export const IntegrationModal: React.FC<{ isOpen: boolean; room?: string; onClos
               <span>Кабинет интеграций и API-ключей</span>
             </div>
             <div className="text-[12px]" style={{ color: 'var(--text-3)' }}>
-              Выпуск и ротация ключей, переключение открытого доступа, полный интерактивный справочник по 30+ эндпоинтам.
+              Выпуск и ротация ключей, переключение открытого доступа, полный интерактивный справочник по 45+ эндпоинтам REST API v1, SSE и вебхукам.
             </div>
           </div>
           <button className="ui-btn ui-btn-sm font-medium" onClick={openFullIntegrations}>

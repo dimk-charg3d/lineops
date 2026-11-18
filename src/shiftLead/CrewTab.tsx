@@ -65,7 +65,7 @@ export const CrewTab: React.FC<CrewTabProps> = ({ workers, facilities, regulatio
   };
 
   return (
-    <div className="grid gap-3" style={{ gridTemplateColumns: 'minmax(0, 880px) minmax(360px, 520px)' }}>
+    <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] xl:grid-cols-[minmax(0,1.2fr)_380px_340px] gap-3">
       <div className="space-y-3 min-w-0">
         <Panel
           title="Сотрудники на смене" count={workers.length}
@@ -159,17 +159,6 @@ export const CrewTab: React.FC<CrewTabProps> = ({ workers, facilities, regulatio
           )}
         </Panel>
 
-        <Panel title="Регламент и нормативы" icon={<ShieldCheck className="w-4 h-4" />} right={<button className="ui-btn ui-btn-sm" onClick={() => setRegOpen(true)}><Pencil className="w-3.5 h-3.5" /> Изменить</button>}>
-          <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-[13px]">
-            <div>Норматив SLA: <b className="num text-[var(--ok)]">{regulation.slaMinutes} мин</b></div>
-            <div>Ожидание ответа: <b className="num">{regulation.replySec} с</b></div>
-            <div>Порог очереди: <b className="num">{regulation.anomalyQueueMin} мин</b></div>
-            <div>Порог реакции: <b className="num">{regulation.anomalyReplySec} с</b></div>
-            <div>Застой в пути: <b className="num">{regulation.anomalyRouteStallSec} с</b></div>
-            <div>Потеря GPS: <b className="num">{regulation.anomalyGpsLostSec} с</b></div>
-          </div>
-        </Panel>
-
         <Panel title="Автопарки и спецтехника" icon={<Car className="w-4 h-4" />} right={<button className="ui-btn ui-btn-sm" onClick={() => send({ type: 'SET_VEHICLE_PARK', parkings: park.map(p => ({ id: p.id, capacity: p.capacity, kinds: p.kinds })) })}>Сохранить парк</button>}>
           <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
             {park.map((p, pi) => (
@@ -202,7 +191,19 @@ export const CrewTab: React.FC<CrewTabProps> = ({ workers, facilities, regulatio
               </div>
             ))}
           </div>
-          <div className="text-[12px] mt-3" style={{ color: 'var(--text-3)' }}>Меньше занятых машин поставить нельзя: рейс не отбирается. Служебные машины меняются и численностью смены.</div>
+        </Panel>
+      </div>
+
+      <div className="space-y-3 min-w-0">
+        <Panel title="Регламент и нормативы" icon={<ShieldCheck className="w-4 h-4" />} right={<button className="ui-btn ui-btn-sm" onClick={() => setRegOpen(true)}><Pencil className="w-3.5 h-3.5" /> Изменить</button>}>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-[13px]">
+            <div>Норматив SLA: <b className="num text-[var(--ok)]">{regulation.slaMinutes} мин</b></div>
+            <div>Ожидание ответа: <b className="num">{regulation.replySec} с</b></div>
+            <div>Порог очереди: <b className="num">{regulation.anomalyQueueMin} мин</b></div>
+            <div>Порог реакции: <b className="num">{regulation.anomalyReplySec} с</b></div>
+            <div>Застой в пути: <b className="num">{regulation.anomalyRouteStallSec} с</b></div>
+            <div>Потеря GPS: <b className="num">{regulation.anomalyGpsLostSec} с</b></div>
+          </div>
         </Panel>
 
         <Inset>
@@ -210,7 +211,9 @@ export const CrewTab: React.FC<CrewTabProps> = ({ workers, facilities, regulatio
             <RotateCcw className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
             <span className="text-[12.5px] font-semibold" style={{ color: 'var(--text)' }}>Смена активна</span>
           </div>
-          {formatSimClock(simClockSec, 0)} с начала. Настройки каталога и состава не пересчитывают идущие работы молча.
+          <div className="text-[12.5px]" style={{ color: 'var(--text-2)' }}>
+            <span className="num font-semibold text-[var(--text)]">{formatSimClock(simClockSec, 0)}</span> с начала. Настройки каталога и состава не пересчитывают идущие работы молча.
+          </div>
         </Inset>
       </div>
 
