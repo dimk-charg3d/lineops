@@ -1633,6 +1633,7 @@ export function App() {
             onEditMessage={lineTime.editMessage}
             onDeleteMessage={lineTime.deleteMessage}
             onToggleReaction={lineTime.toggleReaction}
+            onSetTranscription={lineTime.setTranscription}
             currentUserId={chatUser.id}
             currentUser={chatUser}
             archive={lineTime.archive}

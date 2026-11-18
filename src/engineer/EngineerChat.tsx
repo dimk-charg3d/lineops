@@ -27,6 +27,7 @@ import { ArchivedChatSummary, ChatAttachmentPayload, ChatContact, ChatMessage, C
 import { formatContactLabel, formatFileSize, isImageFile, isVideoFile, readFileAsDataUrl } from '../services/lineTime';
 import { compressImage } from '../services/imageCompression';
 import { AudioMessagePlayer } from '../components/AudioMessagePlayer';
+import { VoiceMessageBubble } from '../components/VoiceMessageBubble';
 import { useVoiceRecorder } from '../hooks/useVoiceRecorder';
 
 interface EngineerChatProps {
@@ -40,6 +41,7 @@ interface EngineerChatProps {
   onEditMessage?: (id: string, text: string) => void;
   onDeleteMessage?: (id: string, mode: 'for_me' | 'for_everyone') => void;
   onToggleReaction?: (id: string, emoji: '👍' | '👎' | '👌') => void;
+  onSetTranscription?: (id: string, transcription: string) => void;
   currentWorkerId: string;
   currentUser?: { id: string; name: string; role: ChatRole };
   archive?: ArchivedChatSummary[];
@@ -56,6 +58,7 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
   onEditMessage,
   onDeleteMessage,
   onToggleReaction,
+  onSetTranscription,
   currentWorkerId,
   currentUser,
   archive = []
@@ -851,15 +854,15 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
                           )}
 
                           {m.audioUrl && (
-                            <div className="flex flex-col gap-1.5 mt-0.5" onClick={e => e.stopPropagation()}>
-                              <AudioMessagePlayer src={m.audioUrl} duration={m.audioDuration} />
-                              {m.transcription && (
-                                <div className="text-[12px] opacity-95 rounded-lg bg-black/25 px-2.5 py-2 flex items-start gap-2 leading-snug mt-1 border border-white/10 select-text">
-                                  <Mic className="w-3.5 h-3.5 shrink-0 mt-0.5 text-sky-400" />
-                                  <span className="break-words">{m.transcription}</span>
-                                </div>
-                              )}
-                            </div>
+                            <VoiceMessageBubble
+                              id={m.id}
+                              audioUrl={m.audioUrl}
+                              duration={m.audioDuration}
+                              transcription={m.transcription}
+                              onSaveTranscription={onSetTranscription}
+                              senderRole={m.senderRole}
+                              senderName={m.senderName}
+                            />
                           )}
 
                           {m.text && <p className="leading-snug break-words whitespace-pre-wrap px-1 pt-0.5">{m.text}</p>}
