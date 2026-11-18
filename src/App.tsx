@@ -31,6 +31,7 @@ import { EmergencyBanner } from './components/EmergencyBanner';
 import { EMERGENCY_PRESETS } from './services/emergency';
 import type { EmergencyZone } from './types';
 import { closureTargetAt, crewsThroughClosure, assessClosureImpact } from './services/closureTarget';
+import { setSvoClosedEdgesByMode } from './services/dijkstra';
 import { MapContextMenu, MapMenuState, ClosureRequest } from './components/MapContextMenu';
 import { classifySvoPoint, customPlace } from './services/offStand';
 import { checkAccount, fetchShiftAccess, loadAirportRooms, saveAirportRoom, switchAirportRoom, switchSessionRole } from './services/serverLink';
@@ -603,6 +604,20 @@ export function App() {
       setSelectedStandId(activeStands[0].id);
     }
   }, [activeStands, selectedStandId]);
+
+  // Синхронизация действующих перекрытий с графом аэродрома SVO в браузере (для роутинга, изоляции и связности)
+  useEffect(() => {
+    if (airfieldMode !== 'SVO') return;
+    const walk: string[] = [];
+    const vehicle: string[] = [];
+    for (const c of closures) {
+      if (c.kind !== 'ROAD') continue;
+      const forWho = c.for ?? 'ALL';
+      if (forWho === 'ALL' || forWho === 'WALK') walk.push(...c.targets);
+      if (forWho === 'ALL' || forWho === 'VEHICLE') vehicle.push(...c.targets);
+    }
+    setSvoClosedEdgesByMode(walk, vehicle);
+  }, [closures, airfieldMode]);
 
   // Переход из кабинета начальника: подсветить вызов или сотрудника на карте
   useEffect(() => {
@@ -1551,7 +1566,8 @@ export function App() {
               mode: airfieldMode,
               stands: activeStands,
               tasks,
-              workers
+              workers,
+              existingClosures: closures
             })}
             onCancel={() => setClosureTarget(null)}
             onConfirm={(reason, durationMin) => {

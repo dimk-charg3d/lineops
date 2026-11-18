@@ -375,14 +375,16 @@ export function mtkTunnelKeys(): string[] { return [...TUNNEL_KEYS]; }
 /**
  * Проверка изолированных стоянок при закрытии рёбер targets.
  * Возвращает идентификаторы стоянок, до которых теряется связь со всеми базами ПТО.
+ * Учитывает как текущие закрытые рёбра графа, так и переданные действующие ограничения extraClosedKeys.
  */
 export function findIsolatedStandsOnClosure(
   targets: string[],
-  who: 'ALL' | 'VEHICLE' | 'WALK' = 'ALL'
+  who: 'ALL' | 'VEHICLE' | 'WALK' = 'ALL',
+  extraClosedKeys: string[] = []
 ): string[] {
   if (!targets || targets.length === 0) return [];
   const mode: RouteMode = who === 'VEHICLE' ? 'VEHICLE' : 'WALK';
-  const extra = new Set(targets);
+  const extra = new Set([...targets, ...extraClosedKeys]);
   const currentClosed = CLOSED[mode];
   const combined = new Set([...currentClosed, ...extra]);
   const tables = tablesFor(mode, combined);

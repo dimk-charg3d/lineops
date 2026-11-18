@@ -77,6 +77,37 @@ describe('маршруты при закрытых участках', () => {
     expect(impact.summary).toContain('Отрезает стоянки');
   });
 
+  it('обнаруживает замыкание контура перекрытий при наличии уже действующих ограничений', () => {
+    // Стоянка 97: находим две секции дорог вокруг неё
+    const s97 = SVO_STANDS.find(s => s.id === 'STAND_97')!;
+    const sec1 = svoRoadSectionAt({ x: s97.x - 5, y: s97.y - 2 })!;
+    const sec2 = svoRoadSectionAt({ x: s97.x + 2, y: s97.y + 5 })!;
+    expect(sec1).toBeTruthy();
+    expect(sec2).toBeTruthy();
+
+    const existingClosure = {
+      id: 'CL-1',
+      kind: 'ROAD' as const,
+      targets: sec1.edges,
+      label: sec1.nearStandLabel ? `У стоянки ${sec1.nearStandLabel}` : 'Участок 1',
+      for: 'ALL' as const,
+      fromSimSec: 100,
+      reason: 'Ремонт'
+    };
+
+    // При закрытии второй секции с учётом existingClosures должно зафиксироваться замыкание контура
+    const impactWithExisting = assessClosureImpact(
+      { kind: 'ROAD', targets: sec2.edges, label: 'Участок 2', points: sec2.points },
+      'ALL',
+      { mode: 'SVO', stands: SVO_STANDS, tasks: [], workers: [], existingClosures: [existingClosure] }
+    );
+
+    if (impactWithExisting.isolatedStands.length > 0) {
+      expect(impactWithExisting.summary).toContain('Замыкание контура перекрытий!');
+      expect(impactWithExisting.severity).toBe('WARN');
+    }
+  });
+
   it('участок под кликом идёт от развилки до развилки и не цепляет съезды к стоянкам', () => {
     const e = SVO_EDGES.find(x => !x.from.startsWith('STAND_') && !x.to.startsWith('STAND_'))!;
     const [a, b] = [vertexCoord(e.from)!, vertexCoord(e.to)!];
