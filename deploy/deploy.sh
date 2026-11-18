@@ -166,13 +166,14 @@ ui_step "Контейнеры"
 set_tag() { # записать LINEOPS_TAG в .env на сервере, не трогая пароли
     remote "cd $APP_DIR && { grep -v '^LINEOPS_TAG=' .env || true; echo 'LINEOPS_TAG=$1'; } > .env.new && chmod 600 .env.new && mv .env.new .env"
 }
-wait_healthy() { # оба контейнера healthy за 90 с
-    remote "for i in \$(seq 1 45); do
-        a=\$(docker inspect -f '{{.State.Health.Status}}' lineops_api 2>/dev/null || echo none)
-        w=\$(docker inspect -f '{{.State.Health.Status}}' lineops_web 2>/dev/null || echo none)
-        [ \"\$a\" = healthy ] && [ \"\$w\" = healthy ] && exit 0
-        sleep 2
-    done; echo \"api=\$a web=\$w\"; exit 1"
+wait_healthy() { # оба контейнера healthy (проверка каждую 1 с)
+    remote "for i in \$(seq 1 60); do
+        statuses=\$(docker inspect -f '{{.State.Health.Status}}' lineops_api lineops_web 2>/dev/null | tr '\n' ' ' || echo 'none none')
+        if [ \"\$statuses\" = \"healthy healthy \" ] || [ \"\$statuses\" = \"healthy healthy\" ]; then
+            exit 0
+        fi
+        sleep 1
+    done; echo \"api+web status: \$statuses\"; exit 1"
 }
 
 if ! ui_run "скачивание образов $TAG" remote "cd $APP_DIR && LINEOPS_TAG=$TAG LINEOPS_IMAGES=$IMAGES docker compose pull"; then
@@ -197,7 +198,7 @@ fi
 if [ "$CURRENT" != "$TAG" ]; then
     remote "cd $APP_DIR && { [ -n '$CURRENT' ] && echo '$CURRENT' > .lineops_tag.prev || true; } && echo '$TAG' > .lineops_tag"
 fi
-remote "docker image prune -f >/dev/null 2>&1 || true"
+remote "nohup docker image prune -f >/dev/null 2>&1 &"
 
 # ── 4. Проверка снаружи ──────────────────────────────────────────────────────
 ui_step "Проверка"

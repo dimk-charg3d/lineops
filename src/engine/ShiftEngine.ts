@@ -2031,8 +2031,15 @@ export class ShiftEngine {
           borrowedVehicleNo: undefined,
           ownVehicleParked: undefined,
         } : {};
-        // Нет маршрута — сотрудник считается прибывшим
+        // Нет маршрута — сотрудник считается прибывшим только если он действительно у стоянки/цели
         if (!worker.pathWaypoints || worker.pathWaypoints.length <= 1) {
+          const currentTask = worker.currentTaskId ? this.tasks.find(t => t.id === worker.currentTaskId) : undefined;
+          const targetStand = currentTask ? (this.standById.get(currentTask.standId) || this.activeStands.find(s => s.id === currentTask.standId)) : undefined;
+          const isAtDestination = targetStand ? Math.hypot(worker.x - targetStand.x, worker.y - targetStand.y) < 2.0 : true;
+          if (worker.status === 'IN_TRANSIT' && !isAtDestination) {
+            // Не у стоянки и нет маршрута — ждёт объезда/пересчёта, не переводим в WORKING_ON_SITE
+            return worker;
+          }
           releaseBorrowedCar();
           const lastPt = worker.pathWaypoints && worker.pathWaypoints.length > 0 ? worker.pathWaypoints[0] : { x: worker.x, y: worker.y };
           return { ...worker, ...arrived, ...returnedVeh, x: lastPt.x, y: lastPt.y, status: finalStatus, pathWaypoints: undefined, currentSegmentIndex: undefined };
@@ -2221,6 +2228,9 @@ export class ShiftEngine {
       let status = task.status;
       let elapsedWorkSec = currentWorkSec;
       let elapsedTransitSec = task.elapsedTransitSec;
+      let updatedCrew: TaskCrewMember[] = task.crew;
+      let updatedMaxEta: number = task.maxEtaMinutes || 10;
+      let taskWaitingReason: string | undefined = task.waitingReason;
 
       // Работы не начинаются, пока бригада не подтвердила вызов: инженер, уже
       // стоящий у борта, иначе «приступал» бы без подтверждения, а его отказ
@@ -2250,25 +2260,94 @@ export class ShiftEngine {
       } else if (status === 'DISPATCHED') {
         const failsafeTransitSec = Math.max(60, Math.max(task.maxEtaMinutes || 10, task.partPlan?.readyEtaMin ?? 0) * 60 * 1.5);
         const crewAwaitingAck = task.crew.some(m => workerIdx.get(m.workerId)?.awaitingAck);
-        if (currentTransitSec > failsafeTransitSec && !crewAwaitingAck) {
-          // Страховка: бригада не доехала за полторы расчётные ETA — считаем прибывшей (если застряла без маршрута)
-          const standObj = this.activeStands.find(s => s.id === task.standId);
+
+        const isTransitDelayed = currentTransitSec > failsafeTransitSec && !crewAwaitingAck;
+        const hasBlockedCrew = task.crew.some(member => {
+          const w = workerIdx.get(member.workerId);
+          const stillWalking = !!w?.pathWaypoints && w.pathWaypoints.length >= 2;
+          return w && w.status === 'IN_TRANSIT' && !stillWalking && !crewAwaitingAck;
+        });
+
+        if (isTransitDelayed || hasBlockedCrew) {
+          // Страховка/сторожевой таймер: предотвращаем телепортацию через лётное поле.
+          // Пересчитываем маршрут (re-route) по доступным рёбрам, либо фиксируем задержку/ожидание объезда.
+          const standObj = this.activeStands.find(s => s.id === task.standId) || this.standById.get(task.standId);
           const forced = new Map<string, Worker>();
-          task.crew.forEach(member => {
+          let reroutedAny = false;
+          let blockedAny = false;
+          const crewUpdates = new Map<string, TaskCrewMember>();
+
+          for (const member of task.crew) {
             const w = workerIdx.get(member.workerId);
-            // Сажаем только тех, кто застрял без маршрута. Кто ещё идёт по дороге, дойдёт сам:
-            // принудительное прибытие «через всё поле» телепортировало бы его (до 330 м в «hellish»)
-            const stillWalking = !!w?.pathWaypoints && w.pathWaypoints.length >= 2;
-            if (w && w.status === 'IN_TRANSIT' && !stillWalking) {
-              forced.set(w.id, { ...w, x: standObj ? standObj.x : w.x, y: standObj ? standObj.y : w.y, status: 'WORKING_ON_SITE', pathWaypoints: undefined });
+            if (!w || w.status !== 'IN_TRANSIT') continue;
+
+            const distToStand = standObj ? Math.hypot(w.x - standObj.x, w.y - standObj.y) : Infinity;
+            if (distToStand < 1.0) {
+              // Действительно дошёл до стоянки (в пределах 1 м) — фиксируем прибытие без скачка
+              forced.set(w.id, {
+                ...w,
+                x: standObj ? standObj.x : w.x,
+                y: standObj ? standObj.y : w.y,
+                status: 'WORKING_ON_SITE',
+                pathWaypoints: undefined,
+                currentSegmentIndex: undefined
+              });
+              continue;
             }
-          });
+
+            // Находится далеко от стоянки: никакого мгновенного переноса через лётное поле!
+            // Пытаемся пересчитать маршрут по доступным рёбрам графа
+            const next = standObj ? this.rerouteWorker(w, member, standObj, task) : null;
+            if (next && next.waypoints && next.waypoints.length >= 2) {
+              const vehFields = this.closureVehicleFields.get(w.id);
+              forced.set(w.id, {
+                ...w,
+                ...vehFields,
+                pathWaypoints: next.waypoints,
+                pathSpeedPctPerSimSec: pathSpeedFor(next),
+                currentSegmentIndex: 0
+              });
+              this.closureVehicleFields.delete(w.id);
+              const elapsedMin = (task.elapsedTransitSec || 0) / 60;
+              crewUpdates.set(member.workerId, {
+                ...next,
+                etaMinutes: Math.round((elapsedMin + next.etaMinutes) * 10) / 10
+              });
+              reroutedAny = true;
+            } else {
+              // Проезда нет / путь заблокирован: техник остаётся на своих физических координатах
+              blockedAny = true;
+              forced.set(w.id, {
+                ...w,
+                pathWaypoints: undefined,
+                currentSegmentIndex: undefined,
+                pathSpeedPctPerSimSec: undefined
+              });
+            }
+          }
+
           if (forced.size > 0) {
             this.workers = this.workers.map(w => forced.get(w.id) || w);
             forced.forEach((w, id) => workerIdx.set(id, w));
           }
-          if (partReady || mccOn) {
+
+          if (crewUpdates.size > 0) {
+            updatedCrew = task.crew.map(m => crewUpdates.get(m.workerId) || m);
+            updatedMaxEta = Math.max(...updatedCrew.map(m => m.etaMinutes));
+          }
+
+          if (reroutedAny || blockedAny) {
+            taskWaitingReason = 'Задержка в пути: пересчёт маршрута / объезд препятствия';
+            if (task.waitingReason !== taskWaitingReason) {
+              this.toast('Задержка в пути: пересчёт маршрута / объезд препятствия', 6000);
+            }
+          }
+
+          // Работы могут начаться ТОЛЬКО если ВСЯ бригада реально прибыла на стоянку
+          const allReallyArrived = task.crew.length > 0 && task.crew.every(m => workerIdx.get(m.workerId)?.status === 'WORKING_ON_SITE');
+          if (allReallyArrived && (partReady || mccOn)) {
             status = 'WORKING';
+            taskWaitingReason = undefined;
             if (mccOn && !mcc) mcc = this.startInspection(task);
           }
         }
@@ -2294,7 +2373,19 @@ export class ShiftEngine {
       const nightPaidSec = (task.nightPaidSec ?? 0) + (paying && this.dayPart === 'NIGHT' ? dtSec * simSpeed : 0);
 
       return {
-        ...task, arrivedCount: isAllArrived ? task.crew.length : arrivedCount, elapsedWorkSec, elapsedTransitSec, elapsedQueueSec, status, arrivedAtSimSec, workStartedAtSimSec, paidSec, nightPaidSec,
+        ...task,
+        crew: updatedCrew,
+        maxEtaMinutes: updatedMaxEta,
+        waitingReason: isAllArrived || status === 'WORKING' ? undefined : (taskWaitingReason ?? task.waitingReason),
+        arrivedCount: isAllArrived ? task.crew.length : arrivedCount,
+        elapsedWorkSec,
+        elapsedTransitSec,
+        elapsedQueueSec,
+        status,
+        arrivedAtSimSec,
+        workStartedAtSimSec,
+        paidSec,
+        nightPaidSec,
         ...(mcc ? { mcc } : task.mcc ? { mcc: undefined } : {}),
         ...(closure ? { closure } : {})
       };

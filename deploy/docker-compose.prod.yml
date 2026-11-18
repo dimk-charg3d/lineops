@@ -63,10 +63,10 @@ services:
         required: false
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8787/healthz"]
-      interval: 10s
-      timeout: 3s
-      retries: 3
-      start_period: 10s
+      interval: 3s
+      timeout: 2s
+      retries: 5
+      start_period: 2s
     # До 5 смен одновременно, мессенджер LineTime и картинки маршрутов для бота
     mem_limit: 384m
     cpus: 0.5
@@ -115,10 +115,10 @@ services:
       - "${LINEOPS_BIND:-127.0.0.1}:${LINEOPS_PORT:-8091}:8080"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
-      interval: 10s
-      timeout: 3s
-      retries: 3
-      start_period: 5s
+      interval: 3s
+      timeout: 2s
+      retries: 5
+      start_period: 1s
     mem_limit: 64m
     cpus: 0.5
     read_only: true

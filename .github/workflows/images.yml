@@ -74,7 +74,6 @@ jobs:
       - run: CGO_ENABLED=0 go build -trimpath -o /dev/null ./cmd/lineops-engine
 
   images:
-    needs: [test, go]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -113,16 +112,28 @@ jobs:
             ${{ steps.meta.outputs.image }}:latest
           cache-from: type=gha,scope=${{ matrix.target }}
           cache-to: type=gha,mode=max,scope=${{ matrix.target }}
-          # Состав образа (SBOM) и подтверждение сборки (provenance) кладутся в реестр рядом с образом
-          sbom: true
-          provenance: mode=max
+          sbom: false
+          provenance: false
+
+  # Сканирование безопасности выполняется параллельно и не блокирует деплой
+  security-scan:
+    name: security-scan
+    needs: [images]
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: [web, api]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Референс образа
+        id: meta
+        run: |
+          echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/lineops-${{ matrix.target }}:$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
       - name: Сканирование образа на известные уязвимости (Trivy)
-        # Пока только отчёт: уязвимость в базовом образе не должна останавливать выкладку.
-        # Чтобы сделать проверку обязательной, поставьте exit-code: '1'
         continue-on-error: true
         uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8 # v0.33.1
         with:
-          image-ref: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}
+          image-ref: ${{ steps.meta.outputs.image }}
           format: table
           severity: HIGH,CRITICAL
           ignore-unfixed: true
@@ -130,7 +141,7 @@ jobs:
 
   deploy:
     name: deploy
-    needs: [images]
+    needs: [test, go, images]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:

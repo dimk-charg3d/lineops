@@ -24,6 +24,8 @@ import type { CategoryCode, CrewNotification, DayPart, MccDecision, MccFinding, 
 import { ATA_CHAPTER_NAMES, MEL_INTERVAL_LABEL, VEHICLE_KIND_LABELS, getFaultById } from '../constants';
 import { normalizeAircraftType } from '../core/qualification';
 import { DAY_PART_PROFILES, taskLaborCost } from '../core/dayPart';
+import { loadStoredOperatorProfile, loadStoredPartnerProfile, formatShortName } from './operatorProfile';
+import { loadSession } from './serverLink';
 
 export type TechLogStatus = 'OPEN' | 'EN_ROUTE' | 'IN_WORK' | 'CLOSED' | 'CANCELLED';
 
@@ -57,6 +59,10 @@ export interface TechLogCrs extends TechLogSigner {
   shiftLead: TechLogSigner;
   /** Диспетчер ОТО */
   dispatcher: TechLogSigner;
+  /** Требуется подтверждение специалистом B1/B2 по ФАП-147 (при единоличной работе категории A на сложных работах) */
+  requiresB1B2Confirmation?: boolean;
+  /** Синоним флага подтверждения */
+  requiresConfirmation?: boolean;
 }
 
 export interface TechLogEvent {
@@ -72,15 +78,15 @@ export interface TechLogShiftContext {
 }
 
 export const DEFAULT_SHIFT_LEAD: TechLogSigner = {
-  name: 'Громов В.С.',
-  tabNo: '0101',
+  name: 'Начальник смены ОТО',
+  tabNo: '0001',
   category: 'CHIEF',
   roleTitle: 'Начальник смены ОТО'
 };
 
 export const DEFAULT_DISPATCHER: TechLogSigner = {
-  name: 'Соколов Д.А.',
-  tabNo: '0142',
+  name: 'Диспетчер ОТО',
+  tabNo: '0002',
   category: 'DISP',
   roleTitle: 'Диспетчер ОТО'
 };
@@ -139,6 +145,8 @@ export interface TechLogEntry {
   /** Выполненные работы — только у закрытой записи */
   action: string | null;
   crs: TechLogCrs | null;
+  /** Флаг требования подтверждения B1/B2 по ФАП-147 */
+  requiresB1B2Confirmation?: boolean;
   /** Вызов отменён диспетчерской: когда и почему (причина может быть пустой) */
   cancelled: { atSimSec: number; reason: string | null } | null;
   /** Закрыта без устранения: отложено по MEL или дефект не подтвердился */
@@ -186,12 +194,133 @@ function melNoteOf(priority: TaskPriority, mel?: MelCategory): string {
   return priority === 'ROUTINE' ? 'На вылет не влияет' : 'Отложить нельзя — устранить до вылета';
 }
 
-/** Кто подписывает CRS: специалист категории дефекта, иначе старший по категории */
-function certifierOf(t: OtoTask, crew: TechLogSigner[]): TechLogSigner | null {
+/**
+ * Кто подписывает CRS согласно ФАП-147:
+ * - Если задача требует B1/B2, в CRS подписывающим лицом должен выбираться специалист соответствующей
+ *   категории B1/B2 из состава бригады;
+ * - Если в бригаде нет требуемой категории дефекта, но есть B1/B2 специалист, выбирается он;
+ * - Специалист категории A не имеет права единолично подписывать CRS на сложные работы (требующие B1/B2),
+ *   при его назначении выставляется флаг требования подтверждения B1/B2.
+ */
+export function certifierOf(t: OtoTask, crew: TechLogSigner[]): TechLogSigner | null {
   if (crew.length === 0) return null;
+  const isB1B2 = t.categoryCode === 'B1' || t.categoryCode === 'B2';
+
+  // 1. Точное совпадение категории дефекта (B1 для B1, B2 для B2)
+  const exact = crew.find(m => m.category === t.categoryCode);
+  if (exact) return exact;
+
+  // 2. Если задача требует B1/B2, выбирается специалист соответствующей категории B1/B2 из состава бригады
+  if (isB1B2) {
+    const bSigner = crew.find(m => m.category === 'B1' || m.category === 'B2');
+    if (bSigner) return bSigner;
+  }
+
+  // 3. Иначе старший по рангу
   const rank: Record<string, number> = { B1: 0, B2: 0, A: 1 };
-  return crew.find(m => m.category === t.categoryCode)
-    ?? [...crew].sort((a, b) => (rank[a.category] ?? 9) - (rank[b.category] ?? 9))[0];
+  return [...crew].sort((a, b) => (rank[a.category] ?? 9) - (rank[b.category] ?? 9))[0] ?? null;
+}
+
+/**
+ * Проверка соблюдения требований ФАП-147:
+ * Специалист категории A не имеет права единолично подписывать CRS на сложные работы (требующие квалификации B1 или B2).
+ * Если задача требует B1/B2, а подписывающее лицо — категории A (или квалификация не соответствует),
+ * выставляется флаг требования подтверждения B1/B2.
+ */
+export function checkRequiresB1B2Confirmation(t: OtoTask, certifier: TechLogSigner | null): boolean {
+  if (!certifier) return false;
+  const isB1B2 = t.categoryCode === 'B1' || t.categoryCode === 'B2';
+  if (!isB1B2) return false;
+  const isCorresponding = (t.categoryCode === 'B1' && certifier.category === 'B1') ||
+                          (t.categoryCode === 'B2' && certifier.category === 'B2');
+  return !isCorresponding;
+}
+
+/**
+ * Определение начальника смены и диспетчера для оформления CRS:
+ * 1. Явно переданные в контексте смены (context.shiftLeadName / dispatcherName);
+ * 2. Профиль оператора из хранилища (loadStoredOperatorProfile / loadStoredPartnerProfile);
+ * 3. Сессия текущего пользователя (login / workerId);
+ * 4. Реальные данные инженера, выполнявшего работу (task.crew[0] или crew[1]), без фиктивных чужих фамилий;
+ * 5. Служебные должности без хардкода фамилий.
+ */
+export function resolveSignersForTask(
+  t: OtoTask,
+  context?: TechLogShiftContext
+): { shiftLead: TechLogSigner; dispatcher: TechLogSigner } {
+  const storedLead = loadStoredOperatorProfile('SHIFT_LEAD')
+    ?? (loadStoredPartnerProfile()?.role === 'SHIFT_LEAD' ? loadStoredPartnerProfile() : null);
+  const storedDisp = loadStoredOperatorProfile('DISPATCHER')
+    ?? (loadStoredPartnerProfile()?.role === 'DISPATCHER' ? loadStoredPartnerProfile() : null);
+
+  const sessionDesk = loadSession('desk');
+  const sessionEng = loadSession('engineer');
+  const session = sessionDesk || sessionEng;
+
+  const firstCrew = t.crew[0];
+  const secondCrew = t.crew[1];
+
+  let leadName = context?.shiftLeadName;
+  let leadTab = context?.shiftLeadTabNo;
+
+  if (!leadName) {
+    if (storedLead) {
+      leadName = storedLead.shortName || formatShortName(storedLead.fullName);
+      leadTab = storedLead.tabNo;
+    } else if (session?.role === 'SHIFT_LEAD') {
+      leadName = session.login;
+      leadTab = session.workerId || '0001';
+    } else if (firstCrew) {
+      leadName = firstCrew.workerName;
+      leadTab = firstCrew.workerId;
+    } else if (session?.login) {
+      leadName = session.login;
+      leadTab = session.workerId || '0001';
+    } else {
+      leadName = DEFAULT_SHIFT_LEAD.name;
+      leadTab = DEFAULT_SHIFT_LEAD.tabNo;
+    }
+  }
+
+  let dispName = context?.dispatcherName;
+  let dispTab = context?.dispatcherTabNo;
+
+  if (!dispName) {
+    if (storedDisp) {
+      dispName = storedDisp.shortName || formatShortName(storedDisp.fullName);
+      dispTab = storedDisp.tabNo;
+    } else if (session?.role === 'DISPATCHER') {
+      dispName = session.login;
+      dispTab = session.workerId || '0002';
+    } else if (secondCrew) {
+      dispName = secondCrew.workerName;
+      dispTab = secondCrew.workerId;
+    } else if (firstCrew) {
+      dispName = firstCrew.workerName;
+      dispTab = firstCrew.workerId;
+    } else if (session?.login) {
+      dispName = session.login;
+      dispTab = session.workerId || '0002';
+    } else {
+      dispName = DEFAULT_DISPATCHER.name;
+      dispTab = DEFAULT_DISPATCHER.tabNo;
+    }
+  }
+
+  return {
+    shiftLead: {
+      name: leadName,
+      tabNo: leadTab || '0001',
+      category: 'CHIEF',
+      roleTitle: 'Начальник смены ОТО'
+    },
+    dispatcher: {
+      name: dispName,
+      tabNo: dispTab || '0002',
+      category: 'DISP',
+      roleTitle: 'Диспетчер ОТО'
+    }
+  };
 }
 
 /**
@@ -205,19 +334,6 @@ export function buildTechLog(
   activeIds?: ReadonlySet<string>,
   context?: TechLogShiftContext
 ): TechLogEntry[] {
-  const shiftLead: TechLogSigner = {
-    name: context?.shiftLeadName ?? DEFAULT_SHIFT_LEAD.name,
-    tabNo: context?.shiftLeadTabNo ?? DEFAULT_SHIFT_LEAD.tabNo,
-    category: 'CHIEF',
-    roleTitle: 'Начальник смены ОТО'
-  };
-  const dispatcher: TechLogSigner = {
-    name: context?.dispatcherName ?? DEFAULT_DISPATCHER.name,
-    tabNo: context?.dispatcherTabNo ?? DEFAULT_DISPATCHER.tabNo,
-    category: 'DISP',
-    roleTitle: 'Диспетчер ОТО'
-  };
-
   const ordered = [...tasks].sort((a, b) =>
     (a.createdAtSimSec ?? 0) - (b.createdAtSimSec ?? 0) || a.id.localeCompare(b.id));
 
@@ -306,17 +422,24 @@ export function buildTechLog(
     const standClean = t.standLabel.replace(/^Стоянка\s*/i, '').trim() || t.standId;
     const recordNo = String(i + 1).padStart(4, '0');
 
+    const { shiftLead, dispatcher } = resolveSignersForTask(t, context);
+
     let crs: TechLogCrs | null = null;
     const melOf = t.mel ?? fault?.mel ?? null;
+    const requiresB1B2Confirmation = checkRequiresB1B2Confirmation(t, certifier);
 
     if (closed && certifier && closedAtSimSec != null) {
       const seed = `${t.id}:${t.tailNumber || t.standId}:${standClean}:${crew.map(c => c.tabNo).join(',')}:${shiftLead.tabNo}:${dispatcher.tabNo}:${closedAtSimSec}`;
       const fullHash = cyrb53(seed);
       const hash = fullHash.slice(0, 8);
       const code = `CRS-SVO-${standClean}-${recordNo}-${hash.slice(0, 6)}`;
-      const text = t.closure === 'DEFERRED'
+      let text = t.closure === 'DEFERRED'
         ? deferralCrsText(mcc?.melRef ?? 'MEL', melOf, mcc?.dueAtMs)
         : t.closure === 'NO_FAULT' ? NO_FAULT_CRS_TEXT : CRS_TEXT;
+
+      if (requiresB1B2Confirmation) {
+        text += ' (Требуется подтверждение B1/B2 по ФАП-147).';
+      }
 
       crs = {
         ...certifier,
@@ -327,11 +450,14 @@ export function buildTechLog(
         certifier,
         crew,
         shiftLead,
-        dispatcher
+        dispatcher,
+        requiresB1B2Confirmation,
+        requiresConfirmation: requiresB1B2Confirmation
       };
 
       const what = t.closure === 'DEFERRED' ? 'Дефект отложен по MEL' : t.closure === 'NO_FAULT' ? 'Дефект не подтвердился' : 'Работы завершены';
-      const crsDetails = ` · № ${code} [выпуск: ${certifier.name} (${certifier.category}), нач. смены: ${shiftLead.name}, диспетчер: ${dispatcher.name}]`;
+      const warnSuffix = requiresB1B2Confirmation ? ' [ТРЕБУЕТСЯ ПОДТВЕРЖДЕНИЕ B1/B2 (ФАП-147)]' : '';
+      const crsDetails = ` · № ${code} [выпуск: ${certifier.name} (${certifier.category}), нач. смены: ${shiftLead.name}, диспетчер: ${dispatcher.name}]${warnSuffix}`;
       events.push({ atSimSec: closedAtSimSec, text: `${t.closure ? `${what}. ` : ''}CRS: ${certifier.name} (${certifier.category})${crsDetails}` });
     } else if (closed && closedAtSimSec != null) {
       const what = t.closure === 'DEFERRED' ? 'Дефект отложен по MEL' : t.closure === 'NO_FAULT' ? 'Дефект не подтвердился' : 'Работы завершены';
@@ -376,6 +502,7 @@ export function buildTechLog(
         : t.closure === 'NO_FAULT' ? `Осмотр выполнен, дефект не подтвердился${mcc?.findingNote ? `: ${mcc.findingNote}` : ''}.`
         : fault?.action ?? 'Неисправность устранена в соответствии с руководством по ТО (AMM).',
       crs,
+      requiresB1B2Confirmation: crs?.requiresB1B2Confirmation ?? (closed ? requiresB1B2Confirmation : undefined),
       cancelled: t.cancelledAtSimSec != null ? { atSimSec: t.cancelledAtSimSec, reason: t.cancelReason ?? null } : null,
       closure: t.closure ?? null,
       deferral: t.closure === 'DEFERRED' && mcc ? {

@@ -198,6 +198,10 @@ export function loadStoredOperatorProfile(role?: OperatorRole): OperatorProfile 
   return null;
 }
 
+/** Синоним loadStoredOperatorProfile для удобства вызова */
+export const loadOperatorProfile = loadStoredOperatorProfile;
+
+
 export function loadStoredPartnerProfile(): OperatorProfile | null {
   try {
     return parseProfile(localStorage.getItem(PARTNER_STORAGE_KEY));
