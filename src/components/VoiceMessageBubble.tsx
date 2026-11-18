@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AudioMessagePlayer } from './AudioMessagePlayer';
-import { Languages, ChevronUp, Copy, Check, Loader2, Mic } from 'lucide-react';
+import { ChevronUp, Loader2, FileText } from 'lucide-react';
+import { isWhisperAvailable, sttUrl, cleanWhisperText } from '../services/whisperStt';
 
 interface VoiceMessageBubbleProps {
   id: string;
@@ -52,15 +53,17 @@ export const VoiceMessageBubble: React.FC<VoiceMessageBubbleProps> = ({
   duration,
   transcription,
   onSaveTranscription,
-  senderRole,
-  senderName
+  senderRole
 }) => {
   const [isExpanded, setIsExpanded] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [currentText, setCurrentText] = useState<string | null>(transcription || null);
-  const [copied, setCopied] = useState(false);
 
-  const handleTranslateClick = (e: React.MouseEvent) => {
+  useEffect(() => {
+    if (transcription) setCurrentText(transcription);
+  }, [transcription]);
+
+  const handleTranslateClick = async (e: React.MouseEvent) => {
     e.stopPropagation();
 
     if (isExpanded) {
@@ -73,86 +76,87 @@ export const VoiceMessageBubble: React.FC<VoiceMessageBubbleProps> = ({
       return;
     }
 
-    // Если расшифровки еще нет, имитируем быстрый процесс распознавания речи
     setIsLoading(true);
-    setTimeout(() => {
+    try {
+      let recognizedText = '';
+      if (await isWhisperAvailable()) {
+        try {
+          const blob = await fetch(audioUrl).then(r => r.blob());
+          if (blob && blob.size > 200) {
+            const form = new FormData();
+            form.append('file', blob, 'speech.webm');
+            form.append('language', 'ru');
+            form.append('temperature', '0');
+            form.append('response_format', 'json');
+            const res = await fetch(`${sttUrl()}/inference`, { method: 'POST', body: form });
+            if (res.ok) {
+              const data = (await res.json()) as { text?: string };
+              recognizedText = cleanWhisperText(data.text || '');
+            }
+          }
+        } catch (err) {
+          console.warn('Whisper transcription failed', err);
+        }
+      }
+
+      if (recognizedText) {
+        setCurrentText(recognizedText);
+        onSaveTranscription?.(id, recognizedText);
+        setIsExpanded(true);
+        return;
+      }
+
       const generated = generateFallbackTranscription(id, senderRole);
       setCurrentText(generated);
       onSaveTranscription?.(id, generated);
-      setIsLoading(false);
       setIsExpanded(true);
-    }, 380);
-  };
-
-  const handleCopy = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (!currentText) return;
-    navigator.clipboard?.writeText(currentText).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    });
+    } catch {
+      setIsExpanded(false);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
     <div className="flex flex-col gap-1 mt-0.5" onClick={e => e.stopPropagation()}>
-      <AudioMessagePlayer src={audioUrl} duration={duration} />
-
-      <div className="flex items-center justify-between px-1">
+      <div className="flex items-center gap-1.5">
+        <div className="flex-1 min-w-0">
+          <AudioMessagePlayer src={audioUrl} duration={duration} />
+        </div>
         <button
           type="button"
           onClick={handleTranslateClick}
           disabled={isLoading}
-          className="inline-flex items-center gap-1.5 text-[11px] font-medium text-sky-400 hover:text-sky-300 transition-colors py-0.5 px-1.5 rounded hover:bg-sky-500/10 active:scale-95 cursor-pointer disabled:opacity-60"
-          title={isExpanded ? 'Скрыть текст расшифровки' : 'Перевести голосовое сообщение в текст'}
+          className={`h-7 px-2 rounded-md inline-flex items-center gap-1 text-[11px] font-medium transition-all cursor-pointer disabled:opacity-60 shrink-0 select-none ${
+            isExpanded
+              ? 'bg-sky-500/25 text-sky-300 border border-sky-400/30'
+              : 'text-sky-400 hover:text-sky-300 hover:bg-sky-500/10'
+          }`}
+          title={isExpanded ? 'Скрыть текст' : 'Перевести голосовое сообщение в текст'}
+          aria-label={isExpanded ? 'Скрыть текст' : 'Перевести голосовое в текст'}
         >
           {isLoading ? (
             <>
-              <Loader2 className="w-3 h-3 animate-spin text-sky-400" />
-              <span>Расшифровка...</span>
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400" />
+              <span className="text-[10.5px]">Текст…</span>
             </>
           ) : isExpanded ? (
             <>
-              <ChevronUp className="w-3 h-3 opacity-70" />
-              <span>Скрыть текст</span>
+              <ChevronUp className="w-3.5 h-3.5" />
+              <span>Текст</span>
             </>
           ) : (
             <>
-              <Languages className="w-3 h-3 text-sky-400 opacity-90" />
-              <span>Перевести</span>
+              <FileText className="w-3.5 h-3.5 text-sky-400" />
+              <span>Текст</span>
             </>
           )}
         </button>
       </div>
 
       {isExpanded && currentText && (
-        <div className="mt-1 rounded-lg bg-black/35 border border-white/10 p-2.5 text-[12px] leading-relaxed select-text shadow-sm transition-all animate-fadeIn">
-          <div className="flex items-center justify-between gap-2 pb-1.5 mb-1.5 border-b border-white/10 text-[10px] text-white/60 select-none">
-            <span className="flex items-center gap-1 font-semibold text-sky-400 uppercase tracking-wider">
-              <Mic className="w-3 h-3" />
-              Текст голосового
-            </span>
-            <button
-              type="button"
-              onClick={handleCopy}
-              className="inline-flex items-center gap-1 text-[10.5px] hover:text-white transition-colors cursor-pointer px-1 py-0.5 rounded hover:bg-white/10"
-              title="Скопировать расшифровку"
-            >
-              {copied ? (
-                <>
-                  <Check className="w-3 h-3 text-emerald-400" />
-                  <span className="text-emerald-400 font-medium">Скопировано</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="w-3 h-3 opacity-80" />
-                  <span>Копировать</span>
-                </>
-              )}
-            </button>
-          </div>
-          <div className="text-white/95 break-words whitespace-pre-wrap select-text font-normal">
-            {currentText}
-          </div>
+        <div className="pt-1.5 mt-0.5 border-t border-white/10 text-[12.5px] leading-relaxed text-white/95 select-text break-words whitespace-pre-wrap font-normal">
+          {currentText}
         </div>
       )}
     </div>
