@@ -791,6 +791,19 @@ export function useLineTime(opts: UseLineTimeOptions) {
     broadcastRef.current?.postMessage({ t: 'chat_updated', message: { id, text: trimmed, edited: true, editedAt: now } });
   }, [room, serverLink]);
 
+  // Обновление расшифровки голосового сообщения
+  const setTranscription = useCallback((id: string, transcription: string) => {
+    const trimmed = transcription.trim();
+    if (!trimmed) return;
+    setMessages(prev => {
+      const next = prev.map(m => m.id === id ? { ...m, transcription: trimmed } : m);
+      saveChatHistory(room, next);
+      return next;
+    });
+    serverLink?.send({ t: 'chat_update', id, transcription: trimmed });
+    broadcastRef.current?.postMessage({ t: 'chat_updated', message: { id, transcription: trimmed } });
+  }, [room, serverLink]);
+
   // Удаление сообщения: у себя (локально) или у всех
   const deleteMessage = useCallback((id: string, mode: 'for_me' | 'for_everyone') => {
     if (mode === 'for_me') {
@@ -901,6 +914,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
     editMessage,
     deleteMessage,
     toggleReaction,
+    setTranscription,
     markContactAsRead,
     unreadCount: totalUnreadCount,
     unreadPerContact,

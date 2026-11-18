@@ -554,6 +554,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
           onEditMessage={lineTime.editMessage}
           onDeleteMessage={lineTime.deleteMessage}
           onToggleReaction={lineTime.toggleReaction}
+          onSetTranscription={lineTime.setTranscription}
           currentWorkerId={chatUser.id}
           currentUser={chatUser}
           archive={lineTime.archive}
@@ -726,6 +727,7 @@ const TabEngineer: React.FC = () => {
           onEditMessage={lineTime.editMessage}
           onDeleteMessage={lineTime.deleteMessage}
           onToggleReaction={lineTime.toggleReaction}
+          onSetTranscription={lineTime.setTranscription}
           currentWorkerId={chatUser.id}
           currentUser={chatUser}
           archive={lineTime.archive}
