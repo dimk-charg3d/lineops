@@ -223,10 +223,16 @@ export class ScenarioDirector {
       }
       case 'CANCEL': {
         const n = noteOf(d.taskId);
-        if (!mine(d.taskId)) { this.demo = null; this.host.toast('Показ завершён.', 5000); return; }
+        if (!mine(d.taskId)) {
+          this.demo = null;
+          this.host.scenarioName = 'Оперативный план';
+          this.host.toast('Показ завершён.', 5000);
+          return;
+        }
         if (n?.status === 'ACCEPTED' && n.respondedAtSimSec != null && now - n.respondedAtSimSec >= 30) {
           this.host.cancelTask(d.taskId!, 'борт переставили на другую стоянку');
           this.demo = null;
+          this.host.scenarioName = 'Оперативный план';
           this.host.toast('Показ завершён: вызов снят диспетчером — на телефоне причина отмены, инженер возвращается на базу.', 8000);
         }
         return;

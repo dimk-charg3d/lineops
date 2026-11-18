@@ -1481,6 +1481,8 @@ export function App() {
             menu={mapMenu}
             closures={closures}
             separateModes={airfieldMode === 'SVO'}
+            weatherMode={weatherMode}
+            onWeatherChange={setWeatherMode}
             onDismiss={() => setMapMenu(null)}
             onOpen={id => { clearClosure(id); setMapMenu(null); }}
             onClose={req => { setClosureTarget(req); setMapMenu(null); }}

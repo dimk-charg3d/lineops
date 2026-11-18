@@ -27,7 +27,7 @@ export function renderCalls(m: PanelModel) {
     ) : (
       <div className="space-y-4">
         {requests}
-        {activeScenarioName !== 'Оперативный план' && (
+        {activeScenarioName !== 'Оперативный план' && (queued.length > 0 || active.length > 0) && (
           <div className="text-[12.5px]" style={{ color: 'var(--text-3)' }}>
             Сценарий: <span style={{ color: 'var(--text-2)' }}>{activeScenarioName}</span>
           </div>

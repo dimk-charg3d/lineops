@@ -17,7 +17,6 @@ import { ThemeMode, WeatherMode, DayPart, AirfieldMode, DispatchStat, OtoTask } 
 import { SCENARIOS } from './scenarioList';
 import { formatSimClock } from '../utils/time';
 import { Role, ROLE_LABEL, can, deniedReason } from '../core/roles';
-import { WEATHER_ORDER, WEATHER_PROFILES } from '../core/weather';
 import { DAY_PART_PROFILES, timeOfDay } from '../core/dayPart';
 import { SVO_STANDS } from '../constants';
 import { SVO_OSM_NAME } from '../services/svoOsmModel';
@@ -26,7 +25,7 @@ import { Logo } from './Logo';
 import { getRegulation } from '../services/regulation';
 import { botLink, leadStart, TELEGRAM_BOT } from '../utils/telegram';
 import {
-  Sun, Moon, Pause, Play, Presentation, Users, Clock, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, GanttChart, Cloud, CloudSun, Menu, Check, Send, Power, Plane, NotebookText, History, Flame, Link2, Trophy, UserCheck, MessageSquare } from 'lucide-react';
+  Sun, Moon, Pause, Play, Presentation, Users, Clock, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, GanttChart, Cloud, Menu, Check, Send, Power, Plane, NotebookText, History, Flame, Link2, Trophy, UserCheck, MessageSquare } from 'lucide-react';
 
 interface HeaderProps {
   tasks: OtoTask[];
@@ -51,8 +50,8 @@ interface HeaderProps {
   /** Открыть запасную модель Шереметьево из OpenStreetMap */
   onOpenSvoOsm: () => void;
   onRunScenario: (scenarioId: string) => void;
-  weatherMode: WeatherMode;
-  onWeatherChange: (mode: WeatherMode) => void;
+  weatherMode?: WeatherMode;
+  onWeatherChange?: (mode: WeatherMode) => void;
   /** День или ночь по часам смены: наступает сам, вручную не переключается */
   dayPart: DayPart;
   /** Час суток, с которого стартовала смена */
@@ -169,8 +168,6 @@ export const Header: React.FC<HeaderProps> = ({
   const [isScenarioOpen, setIsScenarioOpen] = useState(false);
   const scenarioRef = useRef<HTMLDivElement>(null);
   const [isMoreOpen, setIsMoreOpen] = useState(false);
-  const [isWeatherOpen, setIsWeatherOpen] = useState(false);
-  const weatherRef = useRef<HTMLDivElement>(null);
   const [leadQrOpen, setLeadQrOpen] = useState(false);
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [joinCode, setJoinCode] = useState('');
@@ -192,16 +189,15 @@ export const Header: React.FC<HeaderProps> = ({
 
   // Выпадающие меню закрываются кликом вне них
   useEffect(() => {
-    if (!isScenarioOpen && !isMoreOpen && !isWeatherOpen && !isShiftOpen) return;
+    if (!isScenarioOpen && !isMoreOpen && !isShiftOpen) return;
     const onDown = (e: MouseEvent) => {
       if (scenarioRef.current && !scenarioRef.current.contains(e.target as Node)) setIsScenarioOpen(false);
       if (moreRef.current && !moreRef.current.contains(e.target as Node)) setIsMoreOpen(false);
-      if (weatherRef.current && !weatherRef.current.contains(e.target as Node)) setIsWeatherOpen(false);
       if (shiftRef.current && !shiftRef.current.contains(e.target as Node)) setIsShiftOpen(false);
     };
     window.addEventListener('mousedown', onDown);
     return () => window.removeEventListener('mousedown', onDown);
-  }, [isScenarioOpen, isMoreOpen, isWeatherOpen, isShiftOpen]);
+  }, [isScenarioOpen, isMoreOpen, isShiftOpen]);
 
   const menuItem = 'w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-[13px] cursor-pointer transition-colors hover:bg-[var(--surface-2)] disabled:opacity-50 disabled:cursor-not-allowed';
 
@@ -214,7 +210,6 @@ export const Header: React.FC<HeaderProps> = ({
   const within = dispatchStats.length > 0
     ? Math.round((dispatchStats.filter(s => s.within15).length / dispatchStats.length) * 100)
     : null;
-  const weather = WEATHER_PROFILES[weatherMode] ?? WEATHER_PROFILES.CLEAR;
 
   return (
     <header
@@ -300,35 +295,7 @@ export const Header: React.FC<HeaderProps> = ({
         )}
       </div>
 
-      {/* Погода: меняет скорости и длительность работ, а не только картинку. Сверху — только значок */}
-      <div className="relative shrink-0" ref={weatherRef}>
-        <button
-          className={`ui-btn ui-btn-icon ${isWeatherOpen ? 'ui-btn-active' : ''}`}
-          onClick={() => setIsWeatherOpen(v => !v)}
-          title={`Погода: ${weather.label} — ${weather.effect}`}
-          aria-label={`Погода: ${weather.label}`}
-          aria-expanded={isWeatherOpen}
-        >
-          <CloudSun className="w-4 h-4" style={{ color: weatherMode === 'CLEAR' ? undefined : 'var(--accent-text)' }} />
-        </button>
-        {isWeatherOpen && (
-          <div className="ui-panel absolute top-full left-0 mt-2 w-[260px] p-1.5 z-50">
-            {WEATHER_ORDER.map(m => (
-              <button
-                key={m}
-                className="w-full flex items-start gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-[var(--surface-2)]"
-                style={m === weatherMode ? { background: 'var(--accent-soft)' } : undefined}
-                onClick={() => { onWeatherChange(m); setIsWeatherOpen(false); }}
-              >
-                <span className="min-w-0">
-                  <span className="block text-[13px] font-semibold">{WEATHER_PROFILES[m].label}</span>
-                  <span className="block text-[11.5px] leading-snug" style={{ color: 'var(--text-3)' }}>{WEATHER_PROFILES[m].effect}</span>
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+      {/* Погода перенесена в контекстное меню по правому клику на карту */}
 
 
 
