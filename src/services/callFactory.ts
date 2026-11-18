@@ -82,6 +82,8 @@ export function buildCallTask(opts: {
   partName?: string;
   /** Борт на земле, вылет под угрозой. Только явное решение диспетчера, из справочника не берётся */
   aog?: boolean;
+  /** Явный приоритет (по умолчанию 'URGENT'; при aog=true всегда 'AOG') */
+  priority?: TaskPriority;
   crewCount?: number;
   teamsCount?: number;
   requiredCrew?: CrewRequirement[];
@@ -100,9 +102,7 @@ export function buildCallTask(opts: {
 
   const defaultPart = fault ? fault.part?.name : free ? undefined : PART_BY_DEFECT[defect.id];
   const needPart = opts.needPart ?? !!defaultPart;
-  // Справочник говорит, что неисправность «часто AOG», но объявляет его диспетчер
-  const base: TaskPriority = fault && fault.priority !== 'AOG' ? fault.priority : 'URGENT';
-  const priority: TaskPriority = opts.aog ? 'AOG' : base;
+  const priority: TaskPriority = opts.aog ? 'AOG' : (opts.priority ?? 'URGENT');
   const requiredCrew = calculateRequiredCrew({
     defect: fault ? { categoryCode: fault.category, requiredCrew: fault.requiredCrew } : defect,
     crewCount: opts.crewCount,
