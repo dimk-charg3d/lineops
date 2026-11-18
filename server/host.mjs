@@ -42,7 +42,7 @@ const lightNote = n => (n.status === 'SENT' || n.status === 'ACCEPTED' || !n.way
  */
 const partsStockCache = new WeakMap();
 const partsStockSig = stock => {
-  if (!stock) return 'null';
+  if (!stock) return '';
   if (partsStockCache.has(stock)) return partsStockCache.get(stock);
   const sig = JSON.stringify(stock);
   partsStockCache.set(stock, sig);
