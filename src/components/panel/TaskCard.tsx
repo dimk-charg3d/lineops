@@ -58,8 +58,9 @@ export function renderTask(m: PanelModel, task: OtoTask) {
     barPct = 100;
     barColor = 'var(--warn)';
   } else if (task.status === 'DISPATCHED') {
-    statusText = `Бригада в пути · ${transitPct}%`;
+    statusText = task.waitingReason ? task.waitingReason : `Бригада в пути · ${transitPct}%`;
     barPct = transitPct;
+    if (task.waitingReason) barColor = 'var(--warn)';
   } else if (task.status === 'WORKING' && task.mcc && task.mcc.phase !== 'DECIDED') {
     // Осмотр у борта и решение MCC: работы до конца не идут
     const mcc = task.mcc;
@@ -167,7 +168,7 @@ export function renderTask(m: PanelModel, task: OtoTask) {
         )}
 
         <div className="mt-1.5 flex items-center justify-between gap-2 text-[12px]">
-          <span style={{ color: awaiting ? 'var(--warn)' : 'var(--text-2)' }}>{statusText}</span>
+          <span style={{ color: awaiting || task.waitingReason ? 'var(--warn)' : 'var(--text-2)' }}>{statusText}</span>
           {task.status === 'QUEUED' && task.emergencyHold && (
             <span className="shrink-0 font-semibold" style={{ color: 'var(--danger)' }} title="Вызов ждёт отбоя ЧС; время паузы в норматив не входит">пауза ЧС</span>
           )}
@@ -189,7 +190,7 @@ export function renderTask(m: PanelModel, task: OtoTask) {
           </div>
         )}
 
-        {task.status === 'QUEUED' && task.waitingReason && (
+        {(task.status === 'QUEUED' || (task.status === 'DISPATCHED' && task.waitingReason)) && task.waitingReason && (
           <div className="mt-2 flex items-start gap-1.5 text-[12px] leading-snug" style={{ color: 'var(--warn)' }}>
             <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
             <span>{cleanLabel(task.waitingReason)}</span>

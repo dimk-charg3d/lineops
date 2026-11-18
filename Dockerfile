@@ -41,7 +41,7 @@ RUN mkdir -p /data && chown node:node /data
 USER node
 VOLUME /data
 EXPOSE 8787
-HEALTHCHECK --interval=30s --timeout=3s --retries=3 CMD wget -qO- http://127.0.0.1:8787/healthz >/dev/null || exit 1
+HEALTHCHECK --interval=3s --timeout=2s --start-period=2s --retries=3 CMD wget -qO- http://127.0.0.1:8787/healthz >/dev/null || exit 1
 CMD ["node", "server/index.mjs"]
 
 # ── автотесты (docker compose --profile test run --rm test) ─────────────────
@@ -85,4 +85,4 @@ COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
 COPY deploy/security-headers.conf deploy/csp.conf /etc/nginx/snippets/
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=3s --retries=3 CMD wget -qO- http://127.0.0.1:8080/healthz >/dev/null || exit 1
+HEALTHCHECK --interval=3s --timeout=2s --start-period=1s --retries=3 CMD wget -qO- http://127.0.0.1:8080/healthz >/dev/null || exit 1

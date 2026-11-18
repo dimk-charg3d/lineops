@@ -584,10 +584,13 @@ export const BoardTab: React.FC<BoardTabProps> = ({
                                   <div className="text-[11px] leading-snug" style={{ color: 'var(--text-2)' }}>
                                     {e.crs.text}
                                   </div>
-                                  <div className="text-[10.5px] pt-0.5 border-t flex flex-wrap gap-x-2 gap-y-0.5" style={{ borderColor: 'var(--border)', color: 'var(--text-3)' }}>
+                                  <div className="text-[10.5px] pt-0.5 border-t flex flex-wrap gap-x-2 gap-y-0.5 items-center" style={{ borderColor: 'var(--border)', color: 'var(--text-3)' }}>
                                     <span>Выпуск: <strong style={{ color: 'var(--text)' }}>{e.crs.name}</strong> [{e.crs.category}]</span>
-                                    <span>· Нач. смены: <strong style={{ color: 'var(--text)' }}>{e.crs.shiftLead?.name || 'Громов В.С.'}</strong></span>
-                                    <span>· Диспетчер: <strong style={{ color: 'var(--text)' }}>{e.crs.dispatcher?.name || 'Соколов Д.А.'}</strong></span>
+                                    <span>· Нач. смены: <strong style={{ color: 'var(--text)' }}>{e.crs.shiftLead?.name || 'Начальник смены'}</strong></span>
+                                    <span>· Диспетчер: <strong style={{ color: 'var(--text)' }}>{e.crs.dispatcher?.name || 'Диспетчер'}</strong></span>
+                                    {e.crs.requiresB1B2Confirmation && (
+                                      <span className="ui-tag ui-tag-warn text-[10px] ml-1">Требуется B1/B2 (ФАП-147)</span>
+                                    )}
                                   </div>
                                 </div>
                               )}

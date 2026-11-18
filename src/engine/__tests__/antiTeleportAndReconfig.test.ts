@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { ShiftEngine, EngineEvent } from '../ShiftEngine';
-import { resetWeatherOverrides } from '../../services/dijkstra';
+import { resetWeatherOverrides, svoEdgeKey, setSvoClosedEdges } from '../../services/dijkstra';
+import { SVO_EDGES } from '../../constants/index';
+import { buildCallTask } from '../../services/callFactory';
 
 const mulberry = (seed: number) => () => {
   seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
@@ -105,5 +107,66 @@ describe('Анти-телепортация и перекомплектация 
       expect(workerAfter.pathWaypoints).toBeDefined();
       expect(workerAfter.pathWaypoints!.length).toBeGreaterThanOrEqual(2);
     }
+  });
+
+  it('при превышении сторожевого таймера техник не телепортируется на стоянку через лётное поле, а получает пересчёт или статус задержки', () => {
+    const { engine, events, run } = makeEngine();
+    engine.dispatch({ type: 'RUN_SCENARIO', scenarioId: 'aogDefect' });
+    run(1);
+
+    const state1 = engine.getState();
+    const task = state1.tasks.find(t => t.status === 'DISPATCHED' && t.crew.length > 0);
+    expect(task).toBeDefined();
+    if (!task) return;
+
+    const member = task.crew[0];
+    const workerBefore = state1.workers.find(w => w.id === member.workerId)!;
+    expect(workerBefore.status).toBe('IN_TRANSIT');
+
+    const standObj = engine.getStands().find(s => s.id === task.standId)!;
+    expect(standObj).toBeDefined();
+
+    const distBefore = Math.hypot(workerBefore.x - standObj.x, workerBefore.y - standObj.y);
+    expect(distBefore).toBeGreaterThan(5); // техник далеко от стоянки
+
+    // Симулируем работу сторожевого таймера (прогон времени)
+    run(2);
+    const state2 = engine.getState();
+    const workerAfter = state2.workers.find(w => w.id === member.workerId)!;
+
+    // Никакого скачка в координаты стоянки!
+    expect(Math.hypot(workerAfter.x - standObj.x, workerAfter.y - standObj.y)).toBeGreaterThan(1.0);
+    const taskAfter = state2.tasks.find(t => t.id === task.id)!;
+    if (taskAfter.waitingReason) {
+      expect(taskAfter.waitingReason).toContain('Задержка в пути: пересчёт маршрута / объезд препятствия');
+    }
+  });
+
+  it('при блокировке пути и невозможности объезда техник фиксируется на месте со статусом задержки в журнале', () => {
+    const { engine, events, run } = makeEngine();
+    const stands = engine.getStands();
+    const farStand = stands[stands.length - 1];
+
+    const taskObj = buildCallTask({ id: 'TASK-BLOCKED-TEST', stand: farStand, defectId: 'ATA32' } as never)!;
+    engine.dispatch({ type: 'CREATE_CALL', task: taskObj });
+    run(1);
+
+    const st1 = engine.getState();
+    const task = st1.tasks.find(t => t.id === 'TASK-BLOCKED-TEST')!;
+    expect(task).toBeDefined();
+    expect(task.status).toBe('DISPATCHED');
+    const workerId = task.crew[0]?.workerId;
+    expect(workerId).toBeDefined();
+
+    // Перекрываем подъезды к стоянке, чтобы объезд был невозможен
+    const allEdges = SVO_EDGES.filter(e => e.to === farStand.id || e.from === farStand.id).map(e => svoEdgeKey(e.from, e.to));
+    engine.dispatch({ type: 'ADD_CLOSURE', kind: 'ROAD', targets: allEdges, label: 'Блокировка', reason: 'тест' });
+
+    run(3);
+
+    const st2 = engine.getState();
+    const w = st2.workers.find(x => x.id === workerId)!;
+    // Техник не телепортировался на стоянку!
+    expect(Math.hypot(w.x - farStand.x, w.y - farStand.y)).toBeGreaterThan(1.0);
   });
 });

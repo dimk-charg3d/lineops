@@ -1,7 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { buildTechLog, techLogSummary, techLogToCsv, registrationFor, logClock } from '../techLog';
 import { buildCallTask } from '../callFactory';
 import type { CrewNotification, OtoTask, TaskCrewMember } from '../../types';
+import { saveStoredOperatorProfile, type OperatorProfile } from '../operatorProfile';
 
 const stand = { id: 'STAND_101', label: '101', aircraftType: 'Superjet 100' };
 
@@ -161,3 +162,125 @@ describe('журнал ТО: отменённый вызов', () => {
     expect(techLogToCsv([e])).toContain('борт переставили');
   });
 });
+
+describe('Валидация CRS по ФАП-147 и динамические подписанты', () => {
+  let store: Record<string, string> = {};
+
+  beforeEach(() => {
+    store = {};
+    const mockStorage = {
+      getItem: (key: string) => store[key] ?? null,
+      setItem: (key: string, val: string) => { store[key] = String(val); },
+      removeItem: (key: string) => { delete store[key]; },
+      clear: () => { store = {}; }
+    };
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: mockStorage,
+      writable: true,
+      configurable: true
+    });
+  });
+
+  it('по ФАП-147 специалист категории A не имеет права единолично подписывать CRS на работы B1/B2 без флага подтверждения', () => {
+    const task: OtoTask = {
+      ...closedFanTask(),
+      // Задача категории B1 (забоина лопатки вентилятора двигателя)
+      categoryCode: 'B1',
+      crew: [
+        member('a-sole', 'Слесарь Сидоров С.С.', 'A')
+      ]
+    };
+
+    const [e] = buildTechLog([task]);
+    expect(e.crs).not.toBeNull();
+    // Подписывающее лицо — единственный специалист в бригаде (кат. A)
+    expect(e.crs?.category).toBe('A');
+    expect(e.crs?.name).toBe('Слесарь Сидоров С.С.');
+    // Выставлен флаг требования подтверждения B1/B2
+    expect(e.crs?.requiresB1B2Confirmation).toBe(true);
+    expect(e.crs?.requiresConfirmation).toBe(true);
+    expect(e.requiresB1B2Confirmation).toBe(true);
+    expect(e.crs?.text).toContain('Требуется подтверждение B1/B2');
+    expect(e.events.some(ev => ev.text.includes('ТРЕБУЕТСЯ ПОДТВЕРЖДЕНИЕ B1/B2 (ФАП-147)'))).toBe(true);
+  });
+
+  it('при наличии специалиста B1/B2 в бригаде для задачи B1/B2 подписывающим выбирается он и подтверждение не требуется', () => {
+    const task: OtoTask = {
+      ...closedFanTask(),
+      categoryCode: 'B1',
+      crew: [
+        member('a-1', 'Техник А. А.', 'A'),
+        member('b1-lead', 'Инженер Механиков М.М.', 'B1')
+      ]
+    };
+
+    const [e] = buildTechLog([task]);
+    expect(e.crs).not.toBeNull();
+    expect(e.crs?.category).toBe('B1');
+    expect(e.crs?.name).toBe('Инженер Механиков М.М.');
+    expect(e.crs?.requiresB1B2Confirmation).toBe(false);
+    expect(e.requiresB1B2Confirmation).toBe(false);
+    expect(e.crs?.text).not.toContain('Требуется подтверждение');
+  });
+
+  it('для простой задачи категории A специалист категории A подписывает CRS единолично без требования подтверждения', () => {
+    const task: OtoTask = {
+      ...closedFanTask(),
+      categoryCode: 'A',
+      defectLabel: 'Проверка давления в шинах',
+      crew: [
+        member('a-1', 'Техник А. А.', 'A')
+      ]
+    };
+
+    const [e] = buildTechLog([task]);
+    expect(e.crs).not.toBeNull();
+    expect(e.crs?.category).toBe('A');
+    expect(e.crs?.requiresB1B2Confirmation).toBe(false);
+  });
+
+  it('устранение хардкода: при сохранении профиля оператора данные в CRS подставляются из него', () => {
+    const leadProfile: OperatorProfile = {
+      fullName: 'Фастовец Дмитрий Николаевич',
+      shortName: 'Фастовец Д.Н.',
+      tabNo: '0001',
+      role: 'SHIFT_LEAD'
+    };
+    const dispProfile: OperatorProfile = {
+      fullName: 'Козлова Мария Игоревна',
+      shortName: 'Козлова М.И.',
+      tabNo: '0118',
+      role: 'DISPATCHER'
+    };
+    saveStoredOperatorProfile(leadProfile);
+    saveStoredOperatorProfile(dispProfile);
+
+    const [e] = buildTechLog([closedFanTask()]);
+    expect(e.crs?.shiftLead.name).toBe('Фастовец Д.Н.');
+    expect(e.crs?.shiftLead.tabNo).toBe('0001');
+    expect(e.crs?.dispatcher.name).toBe('Козлова М.И.');
+    expect(e.crs?.dispatcher.tabNo).toBe('0118');
+    expect(e.crs?.shiftLead.name).not.toBe('Громов В.С.');
+    expect(e.crs?.dispatcher.name).not.toBe('Соколов Д.А.');
+  });
+
+  it('устранение хардкода: если профиль не задан, подписи формируются из реальных данных инженеров бригады', () => {
+    const task: OtoTask = {
+      ...closedFanTask(),
+      crew: [
+        member('w-real-1', 'Ильин И.И.', 'B1'),
+        member('w-real-2', 'Васильев В.В.', 'B2')
+      ]
+    };
+
+    const [e] = buildTechLog([task]);
+    // Без фиктивных чужих фамилий: данные берутся из реальной бригады
+    expect(e.crs?.shiftLead.name).toBe('Ильин И.И.');
+    expect(e.crs?.shiftLead.tabNo).toBe('w-real-1');
+    expect(e.crs?.dispatcher.name).toBe('Васильев В.В.');
+    expect(e.crs?.dispatcher.tabNo).toBe('w-real-2');
+    expect(e.crs?.shiftLead.name).not.toBe('Громов В.С.');
+    expect(e.crs?.dispatcher.name).not.toBe('Соколов Д.А.');
+  });
+});
+

@@ -17,6 +17,7 @@ import type { ShiftOperatorsState } from '../engine/types';
 import { DAY_PART_PROFILES } from '../core/dayPart';
 import { buildTechLog, logClock, techLogSummary, techLogToCsv, TECH_LOG_STATUS_LABEL, TechLogEntry } from '../services/techLog';
 import { loadStoredOperatorProfile, loadStoredPartnerProfile } from '../services/operatorProfile';
+import { loadSession } from '../services/serverLink';
 
 interface TechLogModalProps {
   isOpen: boolean;
@@ -102,13 +103,18 @@ const EntryDetails: React.FC<{ e: TechLogEntry }> = ({ e }) => (
     {e.crs ? (
       <div className="ui-card p-3 rounded-lg border space-y-2.5" style={{ borderColor: e.closure === 'DEFERRED' ? 'var(--warn)' : 'var(--ok)', background: 'var(--surface-2)' }}>
         <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2" style={{ borderColor: 'var(--border)' }}>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <span className="font-mono font-bold text-[13px] px-2 py-0.5 rounded tracking-wide" style={{ background: 'var(--surface-1)', color: 'var(--accent)' }}>
               {e.crs.code}
             </span>
             <span className="text-[12px] font-semibold" style={{ color: e.closure === 'DEFERRED' ? 'var(--warn)' : 'var(--ok)' }}>
               {e.closure === 'DEFERRED' ? 'Допуск с отложенным дефектом (MEL)' : 'Сертификат готовности ВС к вылету (CRS)'}
             </span>
+            {e.crs.requiresB1B2Confirmation && (
+              <span className="ui-tag ui-tag-warn text-[11px] font-semibold" title="Согласно ФАП-147 специалист кат. A не имеет права единолично выпускать ВС на работы уровня B1/B2">
+                Требуется подтверждение B1/B2 (ФАП-147)
+              </span>
+            )}
           </div>
           <div className="text-[11px] font-mono text-right" style={{ color: 'var(--text-3)' }}>
             отпечаток: <span className="font-bold">{e.crs.hash}</span> · время: <span className="num">{logClock(e.crs.atSimSec)}</span>
@@ -119,9 +125,19 @@ const EntryDetails: React.FC<{ e: TechLogEntry }> = ({ e }) => (
 
         {/* Тройственный блок подписи: Бригада + Начальник смены + Диспетчер */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-1 text-[11.5px]">
-          <div className="p-2 rounded border" style={{ borderColor: 'var(--border)', background: 'var(--surface-1)' }}>
+          <div className="p-2 rounded border" style={{ borderColor: e.crs.requiresB1B2Confirmation ? 'var(--warn)' : 'var(--border)', background: 'var(--surface-1)' }}>
             <div className="ui-label text-[10px] text-[var(--accent)] font-semibold uppercase tracking-wider">1. Сертифицирующий специалист</div>
-            <div className="font-medium mt-0.5">{e.crs.name} <span className="font-mono text-[10.5px] text-[var(--ok)]">[ФАП-147: {e.crs.category === 'B1' ? 'B1.1' : e.crs.category === 'A' ? 'A1' : e.crs.category}]</span></div>
+            <div className="font-medium mt-0.5 flex items-center gap-1.5 flex-wrap">
+              <span>{e.crs.name}</span>
+              <span className="font-mono text-[10.5px]" style={{ color: e.crs.requiresB1B2Confirmation ? 'var(--warn)' : 'var(--ok)' }}>
+                [ФАП-147: {e.crs.category === 'B1' ? 'B1.1' : e.crs.category === 'A' ? 'A1' : e.crs.category}]
+              </span>
+              {e.crs.requiresB1B2Confirmation && (
+                <span className="text-[10px] px-1 py-0.2 rounded font-semibold" style={{ background: 'var(--warn-bg, rgba(234,179,8,0.15))', color: 'var(--warn)' }}>
+                  Требует подтверждения B1/B2
+                </span>
+              )}
+            </div>
             <div className="text-[10.5px] mt-0.5" style={{ color: 'var(--text-3)' }}>
               {e.crs.crew && e.crs.crew.length > 1
                 ? `Бригада: ${e.crs.crew.map(c => `${c.name} (${c.category === 'B1' ? 'B1.1' : c.category === 'A' ? 'A1' : c.category})`).join(', ')}`
@@ -131,17 +147,20 @@ const EntryDetails: React.FC<{ e: TechLogEntry }> = ({ e }) => (
 
           <div className="p-2 rounded border" style={{ borderColor: 'var(--border)', background: 'var(--surface-1)' }}>
             <div className="ui-label text-[10px] text-[var(--accent)] font-semibold uppercase tracking-wider">2. Начальник смены ОТО</div>
-            <div className="font-medium mt-0.5">{e.crs.shiftLead?.name || 'Громов В.С.'} <span className="font-mono text-[10.5px] text-[var(--accent)]">[ФАП-147: кат. C]</span></div>
+            <div className="font-medium mt-0.5 flex items-center gap-1.5 flex-wrap">
+              <span>{e.crs.shiftLead?.name || 'Громов В.С.'}</span>
+              <span className="font-mono text-[10.5px] text-[var(--accent)]">[ФАП-147: кат. C]</span>
+            </div>
             <div className="text-[10.5px] mt-0.5" style={{ color: 'var(--text-3)' }}>
-              {e.crs.shiftLead?.roleTitle || 'Начальник смены'} · таб. №{e.crs.shiftLead?.tabNo || '0101'}
+              {e.crs.shiftLead?.roleTitle || 'Начальник смены'} · таб. №{e.crs.shiftLead?.tabNo || '—'}
             </div>
           </div>
 
           <div className="p-2 rounded border" style={{ borderColor: 'var(--border)', background: 'var(--surface-1)' }}>
             <div className="ui-label text-[10px] text-[var(--accent)] font-semibold uppercase tracking-wider">3. Диспетчер ОТО</div>
-            <div className="font-medium mt-0.5">{e.crs.dispatcher?.name || 'Соколов Д.А.'}</div>
+            <div className="font-medium mt-0.5">{e.crs.dispatcher?.name || 'Диспетчер'}</div>
             <div className="text-[10.5px] mt-0.5" style={{ color: 'var(--text-3)' }}>
-              {e.crs.dispatcher?.roleTitle || 'Диспетчер ОТО'} · таб. №{e.crs.dispatcher?.tabNo || '0142'}
+              {e.crs.dispatcher?.roleTitle || 'Диспетчер ОТО'} · таб. №{e.crs.dispatcher?.tabNo || '—'}
             </div>
           </div>
         </div>
@@ -178,8 +197,26 @@ export const TechLogModal: React.FC<TechLogModalProps> = ({ isOpen, onClose, tas
         base.dispatcher = { ...partner, role: 'DISPATCHER' };
       }
     }
+    const session = loadSession('desk') || loadSession('engineer');
+    if (session) {
+      if (session.role === 'SHIFT_LEAD' && !base.shiftLead) {
+        base.shiftLead = { fullName: session.login, shortName: session.login, tabNo: session.workerId || '0001', role: 'SHIFT_LEAD' };
+      } else if (session.role === 'DISPATCHER' && !base.dispatcher) {
+        base.dispatcher = { fullName: session.login, shortName: session.login, tabNo: session.workerId || '0002', role: 'DISPATCHER' };
+      }
+    }
+    const firstCrew = tasks.find(t => t.crew.length > 0)?.crew[0];
+    if (firstCrew) {
+      if (!base.shiftLead) {
+        base.shiftLead = { fullName: firstCrew.workerName, shortName: firstCrew.workerName, tabNo: firstCrew.workerId, role: 'SHIFT_LEAD' };
+      }
+      if (!base.dispatcher) {
+        const secondCrew = tasks.find(t => t.crew.length > 1)?.crew[1] || firstCrew;
+        base.dispatcher = { fullName: secondCrew.workerName, shortName: secondCrew.workerName, tabNo: secondCrew.workerId, role: 'DISPATCHER' };
+      }
+    }
     return base;
-  }, [shiftOperators]);
+  }, [shiftOperators, tasks]);
 
   const entries = useMemo(() => (isOpen ? buildTechLog(tasks, notifications, activeTaskIds, {
     shiftLeadName: effectiveOperators.shiftLead?.shortName,
