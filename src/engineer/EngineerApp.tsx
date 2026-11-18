@@ -62,7 +62,7 @@ function readInitialRoom(): string {
 
 function readInitialWorkerId(): string | null {
   const fromHash = new URLSearchParams(window.location.hash.split('?')[1] || '').get('w');
-  if (fromHash) return fromHash;
+  if (fromHash) return fromHash.toLowerCase().startsWith('w-') ? fromHash.toLowerCase() : `w-${fromHash.toLowerCase()}`;
   try { return localStorage.getItem(STORAGE_KEY); } catch { return null; }
 }
 
