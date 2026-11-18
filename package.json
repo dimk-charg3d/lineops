@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "deploy": "bash deploy/deploy.sh",
     "preview": "vite preview",
     "test": "vitest run",
     "report": "WRITE_REPORT=1 vitest run src/services/__tests__/controlTests.test.ts",
