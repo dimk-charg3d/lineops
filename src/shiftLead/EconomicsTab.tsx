@@ -322,10 +322,10 @@ export const EconomicsTab: React.FC<EconomicsTabProps> = ({ state }) => {
         count={evaluatedCalls.length}
         right={
           <div className="flex items-center gap-2">
-            <button className="ui-btn ui-btn-sm text-[13.5px]" onClick={exportCsv} title="Выгрузить в Excel / CSV">
+            <button className="ui-btn ui-btn-sm text-[13.5px]" onClick={exportCsv}>
               <Download className="w-3.5 h-3.5" /> Экспорт CSV
             </button>
-            <button className="ui-btn ui-btn-sm text-[13.5px]" onClick={copySummary} title="Скопировать сводку для доклада">
+            <button className="ui-btn ui-btn-sm text-[13.5px]" onClick={copySummary}>
               {copied ? <Check className="w-3.5 h-3.5" style={{ color: 'var(--ok)' }} /> : <Copy className="w-3.5 h-3.5" />}
               {copied ? 'Скопировано!' : 'Сводка'}
             </button>
@@ -369,7 +369,7 @@ export const EconomicsTab: React.FC<EconomicsTabProps> = ({ state }) => {
                           {c.costPerMin === 8500 ? 'Широкофюзеляжный' : c.costPerMin === 2850 ? 'Региональный' : 'Узкофюзеляжный'}
                         </div>
                       </td>
-                      <td className="py-2 pr-3 max-w-[200px] truncate" title={c.task.defectLabel || c.task.categoryLabel}>
+                      <td className="py-2 pr-3 max-w-[200px] truncate">
                         {c.task.defectLabel || c.task.categoryLabel || 'Плановый осмотр'}
                       </td>
                       <td className="py-2 pr-3 whitespace-nowrap">

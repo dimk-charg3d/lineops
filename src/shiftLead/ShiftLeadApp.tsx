@@ -329,7 +329,7 @@ export const ShiftLeadApp: React.FC = () => {
   return (
     <div className="h-screen flex flex-col" style={{ background: 'var(--bg)', color: 'var(--text)' }}>
       <header className="h-14 shrink-0 px-3 flex items-center gap-2.5 relative z-40 border-b" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
-        <div className="shrink-0 flex items-center" style={{ color: 'var(--text)' }} title="LineOps · кабинет начальника смены">
+        <div className="shrink-0 flex items-center" style={{ color: 'var(--text)' }}>
           <span className="min-[1400px]:hidden"><Logo height={30} withName={false} /></span>
           <span className="hidden min-[1400px]:inline-flex"><Logo height={30} caption="начальник смены" /></span>
         </div>
@@ -341,7 +341,7 @@ export const ShiftLeadApp: React.FC = () => {
             return (
               <button key={t} data-active={tab === t} onClick={() => setTab(t)} className="flex items-center gap-1.5 text-[14px]" role="tab" aria-selected={tab === t}>
                 {TAB_ICON[t]} {TAB_LABEL[t]}
-                {badge > 0 && <span className={`ui-tag ${t === 'BOARD' ? 'ui-tag-danger' : 'ui-tag-warn'} num text-[12px]`} style={{ height: 18, padding: '0 5px' }} title={t === 'BOARD' ? 'Вызовов, которые не успевают в норматив' : undefined}>{badge}</span>}
+                {badge > 0 && <span className={`ui-tag ${t === 'BOARD' ? 'ui-tag-danger' : 'ui-tag-warn'} num text-[12px]`} style={{ height: 18, padding: '0 5px' }}>{badge}</span>}
               </button>
             );
           })}
@@ -354,7 +354,6 @@ export const ShiftLeadApp: React.FC = () => {
             <button
               className={`ui-btn text-[14px] flex items-center gap-1.5 ${isShiftOpen ? 'ui-btn-active' : ''}`}
               onClick={() => setIsShiftOpen(v => !v)}
-              title="Смена: код, дежурный начальник смены"
             >
               <span className="inline-block w-2 h-2 rounded-full" style={{ background: remoteShift.lostAt ? 'var(--danger)' : 'var(--ok)' }} />
               <span>Смена <b className="num">{session?.room}</b></span>
@@ -403,10 +402,10 @@ export const ShiftLeadApp: React.FC = () => {
               </div>
             )}
           </div>
-          <span className="ui-tag num text-[13px]" title="Часы смены">{formatSimClock(state.simClockSec, state.shiftStartHour)}</span>
+          <span className="ui-tag num text-[13px]">{formatSimClock(state.simClockSec, state.shiftStartHour)}</span>
           <span className="ui-tag num text-[13px]">{state.isPaused ? 'пауза' : `×${state.simSpeed}`}</span>
           <span className={`ui-tag text-[13px] ${remoteShift.lostAt ? 'ui-tag-danger' : 'ui-tag-ok'}`}>{remoteShift.lostAt ? 'нет связи' : 'сервер на связи'}</span>
-          <button className="ui-btn text-[14px]" onClick={() => void switchToDispatcher({})} disabled={roleBusy} title="Остаться тем же аккаунтом и сменой, перейти на экран диспетчера">
+          <button className="ui-btn text-[14px]" onClick={() => void switchToDispatcher({})} disabled={roleBusy}>
             <ArrowLeftRight className="w-4 h-4" /> {roleBusy ? 'Переключаю…' : 'Диспетчерская'}
           </button>
           <button className="ui-btn text-[14px]" onClick={auth.logout}>Выйти</button>

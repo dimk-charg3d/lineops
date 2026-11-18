@@ -299,7 +299,7 @@ export const BoardTab: React.FC<BoardTabProps> = ({
             count={displayRows.length}
             tone={board?.late ? 'danger' : undefined}
             right={isHovered ? (
-              <span className="text-[12px] font-mono flex items-center gap-1" style={{ color: 'var(--accent)' }} title="Порядок зафиксирован, пока курсор над таблицей">
+              <span className="text-[12px] font-mono flex items-center gap-1" style={{ color: 'var(--accent)' }}>
                 <Lock className="w-3 h-3" />
                 <span>порядок зафиксирован</span>
               </span>
@@ -597,7 +597,6 @@ export const BoardTab: React.FC<BoardTabProps> = ({
                 <button
                   className="ui-btn ui-btn-sm text-[11.5px] flex items-center gap-1.5"
                   onClick={handleExportCsv}
-                  title="Выгрузить журнал ТО в CSV для Excel"
                 >
                   <Download className="w-3.5 h-3.5" /> Экспорт CSV
                 </button>
@@ -840,7 +839,6 @@ export const BoardTab: React.FC<BoardTabProps> = ({
                       <button
                         className="ui-btn ui-btn-sm ml-auto"
                         onClick={() => onMap({ taskId: selected.id, standId: selected.standId })}
-                        title="Показать борт на интерактивной карте"
                       >
                         <MapPin className="w-3.5 h-3.5" /> На карте
                       </button>

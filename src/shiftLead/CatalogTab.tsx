@@ -122,7 +122,7 @@ export const CatalogTab: React.FC<CatalogTabProps> = ({ catalog, send }) => {
       <Panel
         title="Каталог работ" count={rows.length}
         right={
-          <button className="ui-btn ui-btn-sm" onClick={() => setAdding(v => !v)} title="Добавить тип неисправности">
+          <button className="ui-btn ui-btn-sm" onClick={() => setAdding(v => !v)}>
             {adding ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />} Добавить
           </button>
         }
@@ -155,8 +155,8 @@ export const CatalogTab: React.FC<CatalogTabProps> = ({ catalog, send }) => {
           {list.length === 0 && <div className="text-[12.5px] px-2 py-4" style={{ color: 'var(--text-3)' }}>Ничего не нашлось.</div>}
         </div>
         <div className="pt-3 mt-3 border-t flex gap-2" style={{ borderColor: 'var(--border)' }}>
-          <button className="ui-btn ui-btn-sm flex-1" onClick={() => setConfirmReset(true)} title="Вернуть все позиции к исходным">Сбросить каталог</button>
-          <button className="ui-btn ui-btn-sm" onClick={() => setSelectedId(rows[0]?.fault.id ?? '')} title="Выбрать первую позицию">В начало</button>
+          <button className="ui-btn ui-btn-sm flex-1" onClick={() => setConfirmReset(true)}>Сбросить каталог</button>
+          <button className="ui-btn ui-btn-sm" onClick={() => setSelectedId(rows[0]?.fault.id ?? '')}>В начало</button>
         </div>
         {confirmReset && (
           <Inset tone="danger" className="mt-3">
@@ -174,7 +174,7 @@ export const CatalogTab: React.FC<CatalogTabProps> = ({ catalog, send }) => {
         right={
           <>
             {selected.source === 'BASE' ? (
-              <button className="ui-btn ui-btn-sm" onClick={() => send({ type: 'REMOVE_FAULT', faultId: selected.fault.id })} title="Скрыть позицию в форме вызова">
+              <button className="ui-btn ui-btn-sm" onClick={() => send({ type: 'REMOVE_FAULT', faultId: selected.fault.id })}>
                 <Trash2 className="w-3.5 h-3.5" /> Скрыть
               </button>
             ) : (
@@ -183,7 +183,7 @@ export const CatalogTab: React.FC<CatalogTabProps> = ({ catalog, send }) => {
               </button>
             )}
             {(selected.overridden || selected.source === 'CUSTOM') && (
-              <button className="ui-btn ui-btn-sm" onClick={() => send({ type: 'RESET_FAULT_CATALOG', faultId: selected.fault.id })} title="Вернуть исходные значения">
+              <button className="ui-btn ui-btn-sm" onClick={() => send({ type: 'RESET_FAULT_CATALOG', faultId: selected.fault.id })}>
                 <RotateCcw className="w-3.5 h-3.5" /> Сбросить
               </button>
             )}
@@ -201,10 +201,6 @@ export const CatalogTab: React.FC<CatalogTabProps> = ({ catalog, send }) => {
         <div className="text-[11.5px] mb-3" style={{ color: 'var(--text-3)' }}>
           {selected.fault.id}{selected.source === 'BASE' ? ' · базовая позиция' : ' · добавлено в этой смене'}{selected.overridden ? ' · изменена' : ''}
         </div>
-
-        <Inset tone="accent" className="mb-3">
-          Действует на <b>новые вызовы</b>. Идущие вызовы сохраняют свой состав и норматив; состав идущего меняется в разделе «Разбор».
-        </Inset>
 
         <div className="grid gap-3 md:grid-cols-2">
           <div className="md:col-span-2"><Field label="Название"><input className="ui-input" value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} /></Field></div>

@@ -253,7 +253,6 @@ export const SessionsTab: React.FC<{ session: Session }> = ({ session }) => {
             className="ui-btn ui-btn-sm"
             onClick={() => void loadSessions()}
             disabled={loading}
-            title="Обновить вручную"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Обновить</span>
@@ -479,7 +478,7 @@ export const SessionsTab: React.FC<{ session: Session }> = ({ session }) => {
                                   <button
                                     onClick={() => handleCopy(s.dev!, `dev-${s.sid}`)}
                                     className="hover:text-white"
-                                    title="Скопировать отпечаток"
+                                    aria-label="Скопировать отпечаток"
                                   >
                                     {copiedId === `dev-${s.sid}` ? <Check className="w-2.5 h-2.5 text-emerald-400" /> : <Copy className="w-2.5 h-2.5" />}
                                   </button>
@@ -557,7 +556,6 @@ export const SessionsTab: React.FC<{ session: Session }> = ({ session }) => {
                                 label: `сессию ${s.login} (${s.devName || s.dev || s.ip})`,
                                 isSelf: s.isCurrent
                               })}
-                              title="Принудительно завершить сессию и отозвать авторизацию"
                               style={{ color: 'var(--danger)', borderColor: 'rgba(239, 68, 68, 0.2)' }}
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -609,7 +607,7 @@ export const SessionsTab: React.FC<{ session: Session }> = ({ session }) => {
                           <button
                             onClick={() => handleCopy(d.dev, `d-${d.dev}`)}
                             className="hover:text-white"
-                            title="Скопировать отпечаток"
+                            aria-label="Скопировать отпечаток"
                           >
                             {copiedId === `d-${d.dev}` ? <Check className="w-2.5 h-2.5 text-emerald-400" /> : <Copy className="w-2.5 h-2.5" />}
                           </button>

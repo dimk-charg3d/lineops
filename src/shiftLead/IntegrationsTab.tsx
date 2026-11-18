@@ -1215,7 +1215,7 @@ export const IntegrationsTab: React.FC<{ session: Session }> = ({ session }) => 
             <span>{baseUrl}/api/v1</span>
             <button
               className="hover:opacity-75 ml-1"
-              title="Копировать базовый URL"
+              aria-label="Копировать базовый URL"
               onClick={() => handleCopy(`${baseUrl}/api/v1`, 'base-url')}
             >
               {copiedKey === 'base-url' ? <Check className="w-3 h-3 text-[var(--ok)]" /> : <Copy className="w-3 h-3" />}
@@ -1226,7 +1226,6 @@ export const IntegrationsTab: React.FC<{ session: Session }> = ({ session }) => 
             className={`ui-btn ui-btn-sm font-medium ${access.openAccess ? 'bg-[var(--warn-soft)] text-[var(--warn)]' : ''}`}
             disabled={isUpdatingAccess}
             onClick={toggleOpenAccess}
-            title={access.openAccess ? 'Переключить в режим обязательных ключей' : 'Разрешить запросы без ключей'}
           >
             {access.openAccess ? 'Выключить Sandbox' : 'Включить Sandbox'}
           </button>
@@ -1236,7 +1235,6 @@ export const IntegrationsTab: React.FC<{ session: Session }> = ({ session }) => 
             href="/api/docs"
             target="_blank"
             rel="noreferrer"
-            title="Открыть интерактивную документацию Swagger UI"
           >
             <span>Swagger UI</span>
             <ExternalLink className="w-3.5 h-3.5" />
@@ -1516,7 +1514,7 @@ export const IntegrationsTab: React.FC<{ session: Session }> = ({ session }) => 
                           setScopes(e.target.checked ? [...scopes, s] : scopes.filter(x => x !== s))
                         }
                       />
-                      <span className="truncate" title={s}>
+                      <span className="truncate">
                         {label}
                       </span>
                     </label>
@@ -1561,7 +1559,6 @@ export const IntegrationsTab: React.FC<{ session: Session }> = ({ session }) => 
                       <div className="flex items-center gap-1.5">
                         <button
                           className="ui-btn ui-btn-sm text-[11px]"
-                          title="Ротировать секрет ключа"
                           onClick={() => {
                             call(`keys/${k.id}/rotate`, 'POST')
                               .then(r => {
@@ -1579,7 +1576,6 @@ export const IntegrationsTab: React.FC<{ session: Session }> = ({ session }) => 
                         </button>
                         <button
                           className="ui-btn ui-btn-sm text-[11px] text-[var(--danger)]"
-                          title="Отозвать ключ"
                           onClick={() => {
                             call(`keys/${k.id}`, 'DELETE')
                               .then(() => reload())
