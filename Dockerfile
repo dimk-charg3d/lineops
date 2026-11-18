@@ -7,7 +7,7 @@
 
 # ── зависимости: слой кэшируется, пока не меняются package*.json ─────────────
 # Базовые образы закреплены по хэшу: тот же тег завтра не подменит содержимое. Dependabot (docker) обновляет их запросами
-FROM node:24-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53 AS deps
+FROM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -22,7 +22,7 @@ RUN npm run build:engine
 
 # ── сервер: смена, журнал команд и решений, снимки, вход, телефоны инженеров ──
 # docker build --target api -t lineops-api .
-FROM node:24-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53 AS api
+FROM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS api
 ARG LINEOPS_VERSION=dev
 ARG LINEOPS_BUILT_AT=
 LABEL org.opencontainers.image.title="LineOps API" \
