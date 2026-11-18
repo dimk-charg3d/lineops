@@ -192,7 +192,7 @@ export function renderNewCall(m: PanelModel) {
         <label className="flex items-start gap-2.5 ui-card p-2.5 cursor-pointer" style={aog ? { borderColor: 'var(--danger)' } : undefined}>
           <input type="checkbox" className="mt-0.5" checked={aog} onChange={e => setAog(e.target.checked)} />
           <span className="text-[12.5px] leading-snug">
-            <span className="font-medium">AOG — борт не может вылететь</span>
+            <span className="font-medium">AOG</span>
             <span className="block" style={{ color: 'var(--text-3)' }}>
               {selectedFault.priority === 'AOG' ? 'Эта неисправность часто приводит к AOG. ' : ''}Вызов получит высший приоритет и тревогу
             </span>
