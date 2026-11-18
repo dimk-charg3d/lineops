@@ -9,7 +9,7 @@
  */
 
 import React, { useState, useMemo, useEffect } from 'react';
-import { UserCheck, X, Shield, FileCheck2, User, UserPlus } from 'lucide-react';
+import { UserCheck, X } from 'lucide-react';
 import {
   OperatorProfile,
   formatShortName,
@@ -193,52 +193,6 @@ export const OperatorProfileModal: React.FC<OperatorProfileModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Роль рабочего места */}
-          <div>
-            <label className="ui-label block mb-1.5">Ваше рабочее место на этом терминале</label>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => handleRoleChange('DISPATCHER')}
-                className={`p-2.5 rounded border text-left flex items-center gap-2.5 transition-colors ${
-                  role === 'DISPATCHER'
-                    ? 'font-semibold'
-                    : 'opacity-70 hover:opacity-100'
-                }`}
-                style={{
-                  background: role === 'DISPATCHER' ? 'var(--accent-glow, rgba(56, 189, 248, 0.12))' : 'var(--surface-2)',
-                  borderColor: role === 'DISPATCHER' ? 'var(--accent)' : 'var(--border)'
-                }}
-              >
-                <Shield size={16} style={{ color: role === 'DISPATCHER' ? 'var(--accent)' : 'var(--text-3)' }} />
-                <div>
-                  <div className="text-[13px] leading-tight">Диспетчер ОТО</div>
-                  <div className="text-[11px] opacity-75">Управление сменой и вызовами</div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleRoleChange('SHIFT_LEAD')}
-                className={`p-2.5 rounded border text-left flex items-center gap-2.5 transition-colors ${
-                  role === 'SHIFT_LEAD'
-                    ? 'font-semibold'
-                    : 'opacity-70 hover:opacity-100'
-                }`}
-                style={{
-                  background: role === 'SHIFT_LEAD' ? 'var(--accent-glow, rgba(56, 189, 248, 0.12))' : 'var(--surface-2)',
-                  borderColor: role === 'SHIFT_LEAD' ? 'var(--accent)' : 'var(--border)'
-                }}
-              >
-                <User size={16} style={{ color: role === 'SHIFT_LEAD' ? 'var(--accent)' : 'var(--text-3)' }} />
-                <div>
-                  <div className="text-[13px] leading-tight">Начальник смены ОТО</div>
-                  <div className="text-[11px] opacity-75">Кабинет руководителя и аудит</div>
-                </div>
-              </button>
-            </div>
-          </div>
-
           {/* Поля ввода дежурного оператора */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-2">
@@ -255,13 +209,9 @@ export const OperatorProfileModal: React.FC<OperatorProfileModalProps> = ({
                 autoFocus
                 required
               />
-              {fullName.trim().length > 0 && !nameValidation.valid ? (
+              {fullName.trim().length > 0 && !nameValidation.valid && (
                 <div className="text-[11px] mt-1" style={{ color: 'var(--danger)' }}>
                   {nameValidation.error}
-                </div>
-              ) : (
-                <div className="text-[11px] mt-1" style={{ color: 'var(--text-3)' }}>
-                  В документах и CRS: <span className="font-medium" style={{ color: 'var(--text)' }}>{shortName || '—'}</span>
                 </div>
               )}
             </div>
@@ -287,83 +237,6 @@ export const OperatorProfileModal: React.FC<OperatorProfileModalProps> = ({
             </div>
           </div>
 
-          {/* Опция: указать данные второго дежурного (для одиночного стенда или парного оформления) */}
-          <div className="pt-1">
-            <button
-              type="button"
-              onClick={() => setWithPartner(v => !v)}
-              className="text-[12.5px] flex items-center gap-1.5 transition-colors font-medium"
-              style={{ color: withPartner ? 'var(--accent)' : 'var(--text-3)' }}
-            >
-              <UserPlus size={14} />
-              <span>
-                {withPartner
-                  ? `Скрыть данные второго дежурного (${partnerRole === 'SHIFT_LEAD' ? 'Начальник смены' : 'Диспетчер'})`
-                  : `Указать также второго дежурного (${partnerRole === 'SHIFT_LEAD' ? 'Начальник смены' : 'Диспетчер'})`}
-              </span>
-            </button>
-
-            {withPartner && (
-              <div className="mt-2.5 p-3 rounded border space-y-2.5 animate-in fade-in duration-100" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
-                <div className="ui-label text-[11px]">
-                  Второй дежурный: {partnerRole === 'SHIFT_LEAD' ? 'Начальник смены ОТО' : 'Диспетчер ОТО'}
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <div className="sm:col-span-2">
-                    <input
-                      type="text"
-                      value={partnerFullName}
-                      onChange={e => setPartnerFullName(e.target.value)}
-                      placeholder="ФИО напарника"
-                      className="ui-input w-full text-[12.5px]"
-                    />
-                  </div>
-                  <div>
-                    <input
-                      type="text"
-                      value={partnerTabNo}
-                      onChange={e => setPartnerTabNo(e.target.value)}
-                      placeholder="Таб. №"
-                      className="ui-input num w-full text-[12.5px] font-semibold"
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Предпросмотр подписей в сертификате CRS */}
-          <div
-            className="p-3 rounded border text-[12px] space-y-2"
-            style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}
-          >
-            <div className="flex items-center gap-1.5 ui-label">
-              <FileCheck2 size={13} style={{ color: 'var(--ok)' }} />
-              <span>Оформление в сертификате допуска ВС (CRS):</span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11.5px]">
-              <div className="p-2 rounded border" style={{ borderColor: 'var(--border)', background: 'var(--surface-1)' }}>
-                <div className="text-[10px] text-[var(--accent)] uppercase font-semibold">2. Начальник смены ОТО</div>
-                <div className="font-semibold mt-0.5" style={{ color: 'var(--text)' }}>
-                  {leadName || 'Громов В.С.'}
-                </div>
-                <div className="text-[10.5px]" style={{ color: 'var(--text-3)' }}>
-                  таб. №{leadTab || '0101'}
-                </div>
-              </div>
-
-              <div className="p-2 rounded border" style={{ borderColor: 'var(--border)', background: 'var(--surface-1)' }}>
-                <div className="text-[10px] text-[var(--accent)] uppercase font-semibold">3. Диспетчер ОТО</div>
-                <div className="font-semibold mt-0.5" style={{ color: 'var(--text)' }}>
-                  {dispName || 'Соколов Д.А.'}
-                </div>
-                <div className="text-[10.5px]" style={{ color: 'var(--text-3)' }}>
-                  таб. №{dispTab || '0142'}
-                </div>
-              </div>
-            </div>
-          </div>
-
           {/* Кнопка отправки */}
           <button
             type="submit"
@@ -371,7 +244,7 @@ export const OperatorProfileModal: React.FC<OperatorProfileModalProps> = ({
             className="ui-btn ui-btn-primary w-full py-2.5 font-semibold text-[13.5px] flex items-center justify-center gap-2"
           >
             <UserCheck size={16} />
-            <span>Заступить на дежурство</span>
+            <span>Сохранить</span>
           </button>
         </form>
       </div>

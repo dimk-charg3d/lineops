@@ -24,16 +24,20 @@ import {
   Download,
   FileText,
   Briefcase,
-  Sparkles
+  Sparkles,
+  BarChart3,
+  Presentation
 } from 'lucide-react';
 import { CONTEST_INFO } from '../constants/contestAbout';
 
 interface ContestModalProps {
   isOpen: boolean;
   onClose: () => void;
+  onOpenAnalytics?: () => void;
+  onOpenPitch?: () => void;
 }
 
-export const ContestModal: React.FC<ContestModalProps> = ({ isOpen, onClose }) => {
+export const ContestModal: React.FC<ContestModalProps> = ({ isOpen, onClose, onOpenAnalytics, onOpenPitch }) => {
   if (!isOpen) return null;
 
   const renderLinkIcon = (id: string) => {
@@ -83,6 +87,58 @@ export const ContestModal: React.FC<ContestModalProps> = ({ isOpen, onClose }) =
             aria-label="Закрыть"
           >
             <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Кнопки быстрого запуска конкурсных разделов */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl border border-sky-500/30 bg-sky-500/[0.05]">
+          <button
+            type="button"
+            className="flex items-center gap-3 p-3 rounded-lg border border-sky-500/25 bg-[var(--surface-1)] hover:bg-sky-500/10 hover:border-sky-400 transition-all text-left group cursor-pointer"
+            onClick={() => {
+              onClose();
+              if (onOpenAnalytics) onOpenAnalytics();
+              else window.dispatchEvent(new CustomEvent('lineops:analytics'));
+            }}
+          >
+            <div className="w-9 h-9 rounded-lg bg-sky-500/15 border border-sky-500/30 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+              <BarChart3 className="w-5 h-5 text-sky-400" />
+            </div>
+            <div className="min-w-0">
+              <div className="font-semibold text-[13.5px] text-[var(--text-1)] group-hover:text-sky-300 transition-colors">
+                Проверка алгоритма
+              </div>
+              <div className="text-[11.5px] text-[var(--text-3)] truncate">
+                Контрольные тесты, алгоритмы, экономика
+              </div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            className="flex items-center gap-3 p-3 rounded-lg border border-sky-500/25 bg-[var(--surface-1)] hover:bg-sky-500/10 hover:border-sky-400 transition-all text-left group cursor-pointer"
+            onClick={() => {
+              onClose();
+              if (onOpenPitch) onOpenPitch();
+              else window.dispatchEvent(new Event('lineops:pitch'));
+            }}
+          >
+            <div className="w-9 h-9 rounded-lg bg-sky-500/15 border border-sky-500/30 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+              <Presentation className="w-5 h-5 text-sky-400" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="font-semibold text-[13.5px] text-[var(--text-1)] group-hover:text-sky-300 transition-colors">
+                  Презентация
+                </span>
+                <span className="num text-[10px] px-1.5 py-0.2 rounded bg-sky-500/20 text-sky-300 font-mono">
+                  P
+                </span>
+              </div>
+              <div className="text-[11.5px] text-[var(--text-3)] truncate">
+                10 интерактивных слайдов защиты проекта
+              </div>
+            </div>
           </button>
         </div>
 

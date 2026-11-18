@@ -13,9 +13,9 @@ import { useServerAuth } from '../hooks/useServerAuth';
 import { useRemoteShift } from '../hooks/useRemoteShift';
 import { checkAccount, fetchTimeline, type TimelineRow } from '../services/serverLink';
 import { ShiftEntry } from '../components/ShiftEntry';
-import { OperatorProfileModal } from '../components/OperatorProfileModal';
 import {
   OperatorProfile,
+  formatShortName,
   loadStoredOperatorProfile,
   saveStoredOperatorProfile,
   loadStoredPartnerProfile,
@@ -145,21 +145,31 @@ export const ShiftLeadApp: React.FC = () => {
   const state = remote?.state;
   const session = auth.session;
 
-  const [isOperatorModalOpen, setIsOperatorModalOpen] = useState(false);
   const [activeOperator, setActiveOperator] = useState<OperatorProfile | null>(() => loadStoredOperatorProfile('SHIFT_LEAD'));
-  const promptedShiftRef = useRef<string | null>(null);
-
   const currentShiftKey = session?.room ? `room-${session.room}` : null;
 
+  const [isShiftOpen, setIsShiftOpen] = useState(false);
+  const shiftRef = useRef<HTMLDivElement>(null);
+  const [leadFullName, setLeadFullName] = useState(activeOperator?.fullName || '');
+  const [leadTabNo, setLeadTabNo] = useState(activeOperator?.tabNo || '');
+
   useEffect(() => {
-    if (!currentShiftKey) return;
-    if (isLead && promptedShiftRef.current !== currentShiftKey) {
-      promptedShiftRef.current = currentShiftKey;
-      if (!isProfileConfirmedForShift(currentShiftKey, 'SHIFT_LEAD')) {
-        setIsOperatorModalOpen(true);
-      }
+    if (activeOperator) {
+      setLeadFullName(activeOperator.fullName);
+      setLeadTabNo(activeOperator.tabNo);
     }
-  }, [isLead, currentShiftKey]);
+  }, [activeOperator]);
+
+  useEffect(() => {
+    if (!isShiftOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (shiftRef.current && !shiftRef.current.contains(e.target as Node)) {
+        setIsShiftOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [isShiftOpen]);
 
   useEffect(() => {
     if (activeOperator && remote) {
@@ -183,6 +193,20 @@ export const ShiftLeadApp: React.FC = () => {
       saveStoredPartnerProfile(null);
     }
   }, [currentShiftKey, remote]);
+
+  const handleSaveLead = () => {
+    const name = leadFullName.trim();
+    const tab = leadTabNo.trim();
+    if (name) {
+      const short = formatShortName(name) || name;
+      handleConfirmOperator({
+        fullName: name,
+        shortName: short,
+        tabNo: tab || '0101',
+        role: 'SHIFT_LEAD'
+      });
+    }
+  };
 
   // Сервер не пустил в кабинет (403): тогда вход паролем начальника смены, смена та же
   const [needLeadLogin, setNeedLeadLogin] = useState(false);
@@ -326,28 +350,59 @@ export const ShiftLeadApp: React.FC = () => {
         <div className="flex-1" />
 
         <div className="flex items-center gap-2 shrink-0">
-          {activeOperator ? (
+          <div className="relative" ref={shiftRef}>
             <button
-              className="ui-btn text-[14px] flex items-center gap-1.5"
-              onClick={() => setIsOperatorModalOpen(true)}
-              title={`Начальник смены: ${activeOperator.fullName} (таб. ${activeOperator.tabNo}). Нажмите для смены профиля.`}
+              className={`ui-btn text-[14px] flex items-center gap-1.5 ${isShiftOpen ? 'ui-btn-active' : ''}`}
+              onClick={() => setIsShiftOpen(v => !v)}
+              title="Смена: код, дежурный начальник смены"
             >
-              <UserCheck className="w-4 h-4" style={{ color: 'var(--accent)' }} />
-              <span className="font-medium text-[13px]">{activeOperator.shortName}</span>
-              <span className="num text-[11px] opacity-75">{activeOperator.tabNo}</span>
+              <span className="inline-block w-2 h-2 rounded-full" style={{ background: remoteShift.lostAt ? 'var(--danger)' : 'var(--ok)' }} />
+              <span>Смена <b className="num">{session?.room}</b></span>
+              {activeOperator?.shortName && <span className="font-normal opacity-90"> · {activeOperator.shortName}</span>}
             </button>
-          ) : (
-            <button
-              className="ui-btn text-[14px] flex items-center gap-1.5"
-              onClick={() => setIsOperatorModalOpen(true)}
-              style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}
-              title="Заступить на смену"
-            >
-              <UserCheck className="w-4 h-4" />
-              <span>Заступить</span>
-            </button>
-          )}
-          <span className="text-[14px] hidden md:inline" style={{ color: 'var(--text-3)' }}><b className="num" style={{ color: 'var(--text)' }}>{session?.room}</b></span>
+            {isShiftOpen && (
+              <div className="ui-panel absolute top-full right-0 mt-2 w-[280px] p-3 z-50 space-y-2.5 text-[13px]">
+                <div className="flex items-baseline justify-between">
+                  <span className="ui-label">Смена</span>
+                  <span className="num text-[18px] font-bold tracking-wider">{session?.room}</span>
+                </div>
+                <div className="pt-2 border-t space-y-1.5" style={{ borderColor: 'var(--border)' }}>
+                  <div className="flex items-center justify-between">
+                    <span className="ui-label">Начальник смены</span>
+                    {activeOperator?.shortName && (
+                      <span className="text-[11px] font-medium" style={{ color: 'var(--accent)' }}>
+                        {activeOperator.shortName} (таб. {activeOperator.tabNo})
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <div className="col-span-2">
+                      <input
+                        type="text"
+                        className="ui-input w-full text-[12px] px-2 py-1"
+                        placeholder="ФИО начальника"
+                        value={leadFullName}
+                        onChange={e => setLeadFullName(e.target.value)}
+                        onBlur={handleSaveLead}
+                        onKeyDown={e => e.key === 'Enter' && handleSaveLead()}
+                      />
+                    </div>
+                    <div>
+                      <input
+                        type="text"
+                        className="ui-input num w-full text-[12px] px-2 py-1 font-semibold"
+                        placeholder="Таб. №"
+                        value={leadTabNo}
+                        onChange={e => setLeadTabNo(e.target.value)}
+                        onBlur={handleSaveLead}
+                        onKeyDown={e => e.key === 'Enter' && handleSaveLead()}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
           <span className="ui-tag num text-[13px]" title="Часы смены">{formatSimClock(state.simClockSec, state.shiftStartHour)}</span>
           <span className="ui-tag num text-[13px]">{state.isPaused ? 'пауза' : `×${state.simSpeed}`}</span>
           <span className={`ui-tag text-[13px] ${remoteShift.lostAt ? 'ui-tag-danger' : 'ui-tag-ok'}`}>{remoteShift.lostAt ? 'нет связи' : 'сервер на связи'}</span>
@@ -407,15 +462,6 @@ export const ShiftLeadApp: React.FC = () => {
           />
         )}
       </main>
-
-      <OperatorProfileModal
-        isOpen={isOperatorModalOpen}
-        initialRole="SHIFT_LEAD"
-        shiftCode={session?.room ?? null}
-        allowDismiss={true}
-        onClose={() => setIsOperatorModalOpen(false)}
-        onConfirm={handleConfirmOperator}
-      />
     </div>
   );
 };
