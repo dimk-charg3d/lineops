@@ -4,7 +4,7 @@
  * при этом не меняются: ограничение действует сразу, пересчитываются только те, кого оно касается.
  */
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Ban, Car, CloudSun, Footprints, PlaneLanding, ShieldCheck, Siren, TrainFront, Unlock } from 'lucide-react';
+import { Ban, Car, CloudSun, Flame, Footprints, Plane, PlaneLanding, ShieldCheck, Siren, TrainFront, Unlock } from 'lucide-react';
 import type { Closure, ClosureFor, WeatherMode } from '../types';
 import type { ClosureTarget } from '../services/closureTarget';
 import { WEATHER_ORDER, WEATHER_PROFILES } from '../core/weather';
@@ -39,8 +39,12 @@ export const MapContextMenu: React.FC<{
   emergencyActive?: boolean;
   onEmergency?: () => void;
   onClearEmergency?: () => void;
+  showAircraft?: boolean;
+  onToggleAircraft?: () => void;
+  showHeat?: boolean;
+  onToggleHeat?: () => void;
   onDismiss: () => void;
-}> = ({ menu, closures, separateModes, weatherMode, onWeatherChange, onClose, onOpen, onOffStand, emergencyActive, onEmergency, onClearEmergency, onDismiss }) => {
+}> = ({ menu, closures, separateModes, weatherMode, onWeatherChange, onClose, onOpen, onOffStand, emergencyActive, onEmergency, onClearEmergency, showAircraft, onToggleAircraft, showHeat, onToggleHeat, onDismiss }) => {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState(menu.screen);
 
@@ -120,6 +124,48 @@ export const MapContextMenu: React.FC<{
         <>
           <div className="my-1 border-t" style={{ borderColor: 'var(--border)' }} />
           {emergencyItem}
+        </>
+      )}
+      {(onToggleAircraft || onToggleHeat) && (
+        <>
+          <div className="my-1 border-t" style={{ borderColor: 'var(--border)' }} />
+          <div className="px-1 py-0.5 space-y-0.5">
+            {onToggleAircraft && (
+              <button
+                type="button"
+                className="w-full flex items-center justify-between px-2.5 py-1.5 text-left text-[13px] rounded-md hover:bg-[var(--surface-2)] transition-colors cursor-pointer"
+                onClick={() => { onToggleAircraft(); }}
+                role="switch"
+                aria-checked={showAircraft}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Plane className="w-4 h-4" style={{ color: showAircraft ? 'var(--accent)' : 'var(--text-3)' }} />
+                  <span className="truncate">Самолёты на карте</span>
+                </div>
+                <span className="num text-[11px] px-1.5 py-0.5 rounded font-medium" style={{ color: showAircraft ? 'var(--accent)' : 'var(--text-3)', background: showAircraft ? 'rgba(56,189,248,0.12)' : 'transparent' }}>
+                  {showAircraft ? 'вкл' : 'выкл'}
+                </span>
+              </button>
+            )}
+            {onToggleHeat && (
+              <button
+                type="button"
+                className="w-full flex items-center justify-between px-2.5 py-1.5 text-left text-[13px] rounded-md hover:bg-[var(--surface-2)] transition-colors cursor-pointer"
+                onClick={() => { onToggleHeat(); }}
+                role="switch"
+                aria-checked={showHeat}
+                title="Где вызовы вероятнее всего: размер бортов, плотность стоянок, близость к полосе. По этой карте расставляются люди"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Flame className="w-4 h-4" style={{ color: showHeat ? 'var(--accent)' : 'var(--text-3)' }} />
+                  <span className="truncate">Тепловая карта стоянок</span>
+                </div>
+                <span className="num text-[11px] px-1.5 py-0.5 rounded font-medium" style={{ color: showHeat ? 'var(--accent)' : 'var(--text-3)', background: showHeat ? 'rgba(56,189,248,0.12)' : 'transparent' }}>
+                  {showHeat ? 'вкл' : 'выкл'}
+                </span>
+              </button>
+            )}
+          </div>
         </>
       )}
       {weatherMode && onWeatherChange && (

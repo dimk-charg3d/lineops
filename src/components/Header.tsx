@@ -23,9 +23,10 @@ import { SVO_OSM_NAME } from '../services/svoOsmModel';
 import { QrCode } from './QrCode';
 import { Logo } from './Logo';
 import { getRegulation } from '../services/regulation';
+import { formatShortName } from '../services/operatorProfile';
 import { botLink, leadStart, TELEGRAM_BOT } from '../utils/telegram';
 import {
-  Sun, Moon, Pause, Play, Presentation, Users, Clock, ChevronDown, BarChart3, PencilRuler, Smartphone, ListChecks, GanttChart, Cloud, Menu, Check, Send, Power, Plane, NotebookText, History, Flame, Link2, Trophy, UserCheck, MessageSquare, ExternalLink } from 'lucide-react';
+  Sun, Moon, Pause, Play, Users, Clock, ChevronDown, PencilRuler, Smartphone, ListChecks, GanttChart, Cloud, Menu, Check, Send, Power, Plane, NotebookText, History, Flame, Link2, Trophy, UserCheck, MessageSquare, ExternalLink } from 'lucide-react';
 
 interface HeaderProps {
   tasks: OtoTask[];
@@ -83,6 +84,7 @@ interface HeaderProps {
   onSetDispatchMode?: (mode: 'AUTO' | 'SEMI') => void;
   /** Профиль оператора данного устройства */
   operatorProfile?: { fullName: string; shortName: string; tabNo: string; role: 'SHIFT_LEAD' | 'DISPATCHER' } | null;
+  onUpdateOperatorProfile?: (profile: { fullName: string; shortName: string; tabNo: string; role: 'SHIFT_LEAD' | 'DISPATCHER' }) => void;
   onOpenOperatorModal?: () => void;
   /** Сервер LineOps: показывается, только если он на связи */
   server?: {
@@ -161,6 +163,7 @@ export const Header: React.FC<HeaderProps> = ({
   role,
   onRoleChange,
   operatorProfile,
+  onUpdateOperatorProfile,
   onOpenOperatorModal,
   server
 }) => {
@@ -175,11 +178,36 @@ export const Header: React.FC<HeaderProps> = ({
   const [joinBusy, setJoinBusy] = useState(false);
   useEffect(() => { if (!isMoreOpen) { setLeadQrOpen(false); setConfirmEnd(false); } }, [isMoreOpen]);
   const moreRef = useRef<HTMLDivElement>(null);
-  // Карточка смены: код, кто за пультом, выход. Раньше клик по кнопке смены сразу выходил из системы
+  // Карточка смены: код, кто за пультом, дежурный, выход
   const [isShiftOpen, setIsShiftOpen] = useState(false);
   const shiftRef = useRef<HTMLDivElement>(null);
   const [shiftPin, setShiftPin] = useState<string | null>(null);
   const [pinShown, setPinShown] = useState(false);
+
+  const [operatorFullName, setOperatorFullName] = useState(operatorProfile?.fullName || '');
+  const [operatorTabNo, setOperatorTabNo] = useState(operatorProfile?.tabNo || '');
+
+  useEffect(() => {
+    if (operatorProfile) {
+      setOperatorFullName(operatorProfile.fullName);
+      setOperatorTabNo(operatorProfile.tabNo);
+    }
+  }, [operatorProfile]);
+
+  const handleSaveOperator = () => {
+    if (!onUpdateOperatorProfile) return;
+    const name = operatorFullName.trim();
+    const tab = operatorTabNo.trim();
+    if (name) {
+      const short = formatShortName(name) || name;
+      onUpdateOperatorProfile({
+        fullName: name,
+        shortName: short,
+        tabNo: tab || '0001',
+        role: role === 'SHIFT_LEAD' ? 'SHIFT_LEAD' : 'DISPATCHER'
+      });
+    }
+  };
   useEffect(() => {
     if (!isShiftOpen || !server?.loadAccess) return;
     let alive = true;
@@ -350,7 +378,12 @@ export const Header: React.FC<HeaderProps> = ({
                 className="inline-block w-2 h-2 rounded-full"
                 style={{ background: server.notHost ? 'var(--warn)' : server.status === 'open' ? 'var(--ok)' : 'var(--text-3)' }}
               />
-              <span className="hidden min-[1280px]:inline">{server.room ? <span className="num font-semibold">{server.room}</span> : server.openStand ? 'Смена на сервере' : server.user}{server.notHost ? ' · ведёт другая' : server.status === 'open' ? '' : ' · нет связи'}{(() => { const n = (server.desks ?? []).reduce((s, d) => s + d.count, 0); return n > 1 ? <span> · за пультом {n}</span> : null; })()}</span>
+              <span className="hidden min-[1280px]:inline">
+                {server.room ? <span className="num font-semibold">{server.room}</span> : server.openStand ? 'Смена на сервере' : server.user}
+                {operatorProfile?.shortName ? <span className="font-normal opacity-90"> · {operatorProfile.shortName}</span> : null}
+                {server.notHost ? ' · ведёт другая' : server.status === 'open' ? '' : ' · нет связи'}
+                {(() => { const n = (server.desks ?? []).reduce((s, d) => s + d.count, 0); return n > 1 ? <span> · за пультом {n}</span> : null; })()}
+              </span>
             </button>
             {isShiftOpen && (
               <div className="ui-panel absolute top-full right-0 mt-2 w-[290px] p-3 z-50 space-y-2.5 text-[13px]">
@@ -383,6 +416,43 @@ export const Header: React.FC<HeaderProps> = ({
                     <span><span className="num font-semibold">#{server.device}</span>{server.deviceName ? <span style={{ color: 'var(--text-3)' }}> · {server.deviceName}</span> : null}</span>
                   </div>
                 )}
+
+                {/* Дежурный за этим терминалом (подпись в документах и CRS) */}
+                <div className="pt-2 border-t space-y-1.5" style={{ borderColor: 'var(--border)' }}>
+                  <div className="flex items-center justify-between">
+                    <span className="ui-label">Дежурный</span>
+                    {operatorProfile?.shortName && (
+                      <span className="text-[11px] font-medium" style={{ color: 'var(--accent)' }}>
+                        {operatorProfile.shortName} (таб. {operatorProfile.tabNo})
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <div className="col-span-2">
+                      <input
+                        type="text"
+                        className="ui-input w-full text-[12px] px-2 py-1"
+                        placeholder="ФИО дежурного"
+                        value={operatorFullName}
+                        onChange={e => setOperatorFullName(e.target.value)}
+                        onBlur={handleSaveOperator}
+                        onKeyDown={e => e.key === 'Enter' && handleSaveOperator()}
+                      />
+                    </div>
+                    <div>
+                      <input
+                        type="text"
+                        className="ui-input num w-full text-[12px] px-2 py-1 font-semibold"
+                        placeholder="Таб. №"
+                        value={operatorTabNo}
+                        onChange={e => setOperatorTabNo(e.target.value)}
+                        onBlur={handleSaveOperator}
+                        onKeyDown={e => e.key === 'Enter' && handleSaveOperator()}
+                      />
+                    </div>
+                  </div>
+                </div>
+
                 <button className="ui-btn w-full justify-center" onClick={() => { setIsShiftOpen(false); server.onLogout(); }}>
                   {server.openStand ? 'Работать без сервера' : 'Выйти'}
                 </button>
@@ -397,28 +467,6 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           )
         )}
-        {operatorProfile ? (
-          <button
-            className="ui-btn flex items-center gap-1.5"
-            onClick={onOpenOperatorModal}
-            title={`Дежурный: ${operatorProfile.fullName} (${operatorProfile.role === 'SHIFT_LEAD' ? 'Начальник смены' : 'Диспетчер'}, таб. ${operatorProfile.tabNo}). Нажмите для смены оператора.`}
-          >
-            <UserCheck className="w-4 h-4" style={{ color: 'var(--accent)' }} />
-            <span className="hidden min-[1180px]:inline font-medium text-[12.5px] truncate max-w-[130px]">
-              {operatorProfile.shortName}
-            </span>
-          </button>
-        ) : onOpenOperatorModal ? (
-          <button
-            className="ui-btn flex items-center gap-1.5"
-            onClick={onOpenOperatorModal}
-            style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}
-            title="Заступить на смену: указать ФИО и табельный номер"
-          >
-            <UserCheck className="w-4 h-4" />
-            <span className="text-[12.5px] hidden min-[1180px]:inline">Заступить</span>
-          </button>
-        ) : null}
         {onToggleChat && (
           <button
             className={`ui-btn relative ${isChatOpen ? 'ui-btn-active' : ''}`}
@@ -498,21 +546,6 @@ export const Header: React.FC<HeaderProps> = ({
                 <span className="flex-1">Состав смены</span>
                 <span className="num" style={{ color: 'var(--text-3)' }}>{workerCount} чел.</span>
               </button>
-              {onOpenOperatorModal && (
-                <button
-                  className={menuItem}
-                  onClick={() => { onOpenOperatorModal(); setIsMoreOpen(false); }}
-                  title="ФИО, табельный номер и рабочее место оператора устройства"
-                >
-                  <UserCheck className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
-                  <span className="flex-1">Оператор устройства</span>
-                  {operatorProfile ? (
-                    <span className="num text-[11px]" style={{ color: 'var(--accent)' }}>{operatorProfile.shortName}</span>
-                  ) : (
-                    <span className="text-[11px]" style={{ color: 'var(--warn)' }}>не указан</span>
-                  )}
-                </button>
-              )}
               <button
                 className={menuItem}
                 onClick={() => { onOpenRegulation(); setIsMoreOpen(false); }}
@@ -543,15 +576,6 @@ export const Header: React.FC<HeaderProps> = ({
                   <span className="flex-1">График заявок</span>
                 </button>
               )}
-              <button className={menuItem} onClick={() => { onOpenAnalytics(); setIsMoreOpen(false); }} title="Контрольные тесты, сравнение стратегий, экономика (A)">
-                <BarChart3 className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
-                <span className="flex-1">Проверка алгоритма</span>
-              </button>
-              <button className={menuItem} onClick={() => { window.dispatchEvent(new Event('lineops:pitch')); setIsMoreOpen(false); }} title="10 слайдов проекта прямо в приложении (P)">
-                <Presentation className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
-                <span className="flex-1">Презентация</span>
-                <span className="num" style={{ color: 'var(--text-3)' }}>P</span>
-              </button>
               {server?.onOpenArchive && (
                 <button className={menuItem} onClick={() => { server.onOpenArchive!(); setIsMoreOpen(false); }} title="Закрытые смены целиком: итоги, вызовы, все события; выгрузка и продолжение">
                   <History className="w-4 h-4" style={{ color: 'var(--text-3)' }} />

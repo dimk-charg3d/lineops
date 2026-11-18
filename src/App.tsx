@@ -78,7 +78,6 @@ const IntegrationModal = React.lazy(() => import('./components/IntegrationModal'
 const WelcomeBlueprintModal = React.lazy(() => import('./components/WelcomeBlueprintModal'));
 const ServerLoginModal = React.lazy(() => import('./components/ServerLoginModal').then(m => ({ default: m.ServerLoginModal })));
 const CrewBuilderModal = React.lazy(() => import('./components/CrewBuilderModal').then(m => ({ default: m.CrewBuilderModal })));
-import { OperatorProfileModal } from './components/OperatorProfileModal';
 import {
   OperatorProfile,
   loadStoredOperatorProfile,
@@ -139,7 +138,6 @@ export function App() {
   const [isShiftModalOpen, setIsShiftModalOpen] = useState(false);
   const [isRegulationOpen, setIsRegulationOpen] = useState(false);
   const [isIntegrationOpen, setIsIntegrationOpen] = useState(false);
-  const [isOperatorModalOpen, setIsOperatorModalOpen] = useState(false);
   const [activeOperator, setActiveOperator] = useState<OperatorProfile | null>(() => loadStoredOperatorProfile('DISPATCHER'));
   const [isContestOpen, setIsContestOpen] = useState(() => {
     try {
@@ -272,7 +270,6 @@ export function App() {
       // Новая смена начинается с Шереметьево: схему своего аэропорта она получит командой сразу после подключения
       if (r.how === 'created' && mode === 'CUSTOM') pendingAirfield.current = { room, mode, elements, connections };
       serverAuth.adoptSession(r.session);
-      if (r.how === 'created') setIsOperatorModalOpen(true);
       const how = { same: 'тот же аэропорт', live: 'смена этого аэропорта идёт', reopened: 'смена этого аэропорта поднята с того места, где вы её оставили', created: 'новая смена этого аэропорта' }[r.how];
       notifyRef.current(`Смена ${room}: ${how}`, 4500);
     });
@@ -372,18 +369,6 @@ export function App() {
 
   // Идентификация оператора на данном устройстве: при старте новой серверной смены окно выбора ФИО открывается
   const currentShiftKey = serverAuth.session?.room ? `room-${serverAuth.session.room}` : null;
-  const promptedShiftRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    if (!currentShiftKey) return;
-    if (promptedShiftRef.current !== currentShiftKey) {
-      promptedShiftRef.current = currentShiftKey;
-      if (!isProfileConfirmedForShift(currentShiftKey, 'DISPATCHER')) {
-        setIsOperatorModalOpen(true);
-      }
-    }
-  }, [currentShiftKey]);
-
   useEffect(() => {
     if (activeOperator) {
       setShiftOperator(activeOperator);
@@ -879,12 +864,10 @@ export function App() {
           setRole('DISPATCHER');
         }
         showNotification('Вход: диспетчер · Новая смена создана', 4000);
-        setIsOperatorModalOpen(true);
       } else {
         setRole(targetRole);
         try { localStorage.setItem('lineops.role', targetRole); } catch { /* noop */ }
         runScenario('reset');
-        setIsOperatorModalOpen(true);
         if (kind === 'flow') {
           requestScenario('hellish');
         }
@@ -1253,15 +1236,6 @@ export function App() {
           />
         )}
 
-        <OperatorProfileModal
-          isOpen={isOperatorModalOpen}
-          initialRole={role === 'SHIFT_LEAD' ? 'SHIFT_LEAD' : 'DISPATCHER'}
-          shiftCode={serverAuth.session?.room ?? null}
-          allowDismiss={true}
-          onClose={() => setIsOperatorModalOpen(false)}
-          onConfirm={handleConfirmOperator}
-        />
-
         {isAnalyticsOpen && (
           <AnalyticsModal
             isOpen={isAnalyticsOpen}
@@ -1284,6 +1258,8 @@ export function App() {
           <ContestModal
             isOpen={isContestOpen}
             onClose={() => setIsContestOpen(false)}
+            onOpenAnalytics={() => setIsAnalyticsOpen(true)}
+            onOpenPitch={() => window.dispatchEvent(new Event('lineops:pitch'))}
           />
         )}
       </React.Suspense>
@@ -1357,7 +1333,7 @@ export function App() {
         role={role}
         onRoleChange={handleRoleChange}
         operatorProfile={activeOperator}
-        onOpenOperatorModal={() => setIsOperatorModalOpen(true)}
+        onUpdateOperatorProfile={handleConfirmOperator}
         dispatchMode={regulation.dispatchMode}
         onSetDispatchMode={mode => applyRegulation({ ...regulation, dispatchMode: mode })}
         server={serverAuth.available ? {
@@ -1495,6 +1471,10 @@ export function App() {
             emergencyActive={!!emergency}
             onEmergency={() => { setEmergencyAt({ x: mapMenu.x, y: mapMenu.y }); setMapMenu(null); }}
             onClearEmergency={() => { clearEmergency(); setMapMenu(null); }}
+            showAircraft={showAircraft}
+            onToggleAircraft={toggleAircraft}
+            showHeat={showHeat}
+            onToggleHeat={toggleHeat}
           />
         )}
 
