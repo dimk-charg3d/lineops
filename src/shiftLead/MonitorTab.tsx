@@ -67,7 +67,7 @@ const CallRow: React.FC<{ task: OtoTask; onClick: () => void }> = ({ task, onCli
         ? `у борта ${task.arrivedCount}/${task.crew.length} · ETA ${fmtMin(task.maxEtaMinutes ?? 0)}`
         : `${task.crew.length} чел. на борту`;
   return (
-    <button type="button" className="w-full text-left rounded-lg px-2 py-1 hover:bg-[var(--surface-2)]" onClick={onClick} title="Открыть вызов на карте">
+    <button type="button" className="w-full text-left rounded-lg px-2 py-1 hover:bg-[var(--surface-2)]" onClick={onClick}>
       <div className="flex items-baseline gap-2">
         <span className="num text-[15px] font-semibold whitespace-nowrap">{task.id}</span>
         <span className="ui-tag num">{shortStand(task.standLabel)}</span>
@@ -317,7 +317,7 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
                 {deferred.map(d => {
                   const overdue = d.dueAtMs < nowMs;
                   return (
-                    <div key={d.id} className="grid grid-cols-[auto_1fr_auto] items-baseline gap-x-2" title={[d.comment, d.partName ? `деталь: ${d.partName}` : '', `решил: ${d.decidedBy}`].filter(Boolean).join(' · ')}>
+                    <div key={d.id} className="grid grid-cols-[auto_1fr_auto] items-baseline gap-x-2">
                       <span className="num font-semibold">{d.id}</span>
                       <span className="truncate"><span className="ui-tag num mr-1">{shortStand(d.standLabel)}</span>{d.tailNumber ? `${d.tailNumber} · ` : ''}{d.defectLabel} · MEL {d.melRef}, кат. {d.mel}{d.placard ? ' · INOP' : ''}</span>
                       <span className="num shrink-0" style={{ color: overdue ? 'var(--danger)' : 'var(--text-3)' }}>{overdue ? 'срок вышел' : `до ${new Date(d.dueAtMs).toLocaleDateString('ru-RU')}`}</span>
@@ -362,7 +362,7 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
               <div className="space-y-1.5 text-[13px]">
                 {closures.map(c => (
                   <div key={c.id} className="flex items-baseline justify-between gap-3">
-                    <span className="min-w-0 truncate" title={`${c.label}: ${c.reason}`}><b>{c.label}</b> · {c.reason}</span>
+                    <span className="min-w-0 truncate"><b>{c.label}</b> · {c.reason}</span>
                     <span className="shrink-0 text-[12px]" style={{ color: 'var(--text-3)' }}>{closureLeft(c, state.simClockSec)}</span>
                   </div>
                 ))}
@@ -404,7 +404,7 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
           <Panel title="Люди на смене" count={onShift.length} icon={<Users className="w-4 h-4" />} right={<button className="ui-btn ui-btn-sm text-[13.5px]" onClick={() => goMap()}>На карту</button>} bodyClassName="min-h-0 overflow-y-auto">
             <div className="flex gap-[2px] h-2.5" role="img" aria-label="Состав смены по состоянию">
               {crewBar.filter(c => c.n > 0).map(c => (
-                <div key={c.label} className="rounded-full" style={{ flex: c.n, background: c.color }} title={`${c.label}: ${c.n}`} />
+                <div key={c.label} className="rounded-full" style={{ flex: c.n, background: c.color }} />
               ))}
               {onShift.length === 0 && <div className="flex-1 rounded-full" style={{ background: 'var(--surface-3)' }} />}
             </div>
@@ -487,7 +487,7 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
                 </div>
                 <div className="grid gap-x-8" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))' }}>
                   {gse.map(g => (
-                    <div key={g.kind} className="flex items-center gap-2 min-w-0 text-[14.5px] py-1.5 border-b" style={{ borderColor: 'var(--border)' }} title={`${VEHICLE_KIND_LABELS[g.kind]}: свободно ${g.free} из ${g.total}`}>
+                    <div key={g.kind} className="flex items-center gap-2 min-w-0 text-[14.5px] py-1.5 border-b" style={{ borderColor: 'var(--border)' }}>
                       <span className="truncate" style={{ color: g.free === 0 ? 'var(--danger)' : 'var(--text-2)' }}>{VEHICLE_KIND_LABELS[g.kind]}</span>
                       <span className="ml-auto shrink-0"><Pips free={g.free} total={g.total} /></span>
                     </div>
@@ -511,7 +511,7 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
                         <span className="num font-semibold shrink-0 whitespace-nowrap">{t.id}</span>
                         <span className="truncate" style={{ color: 'var(--text-2)' }}>{t.partPlan?.partName}</span>
                       </div>
-                      {t.partPlan?.explanation && <div className="pl-[22px] mt-0.5 text-[13.5px] line-clamp-2" title={t.partPlan.explanation} style={{ color: 'var(--text-3)' }}>{t.partPlan.explanation}</div>}
+                      {t.partPlan?.explanation && <div className="pl-[22px] mt-0.5 text-[13.5px] line-clamp-2" style={{ color: 'var(--text-3)' }}>{t.partPlan.explanation}</div>}
                     </div>
                   ))}
                 </div>

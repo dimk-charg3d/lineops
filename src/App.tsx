@@ -1212,7 +1212,6 @@ export function App() {
         className={`ui-btn ui-btn-icon ${showCoverage ? 'ui-btn-active' : ''}`}
         style={{ boxShadow: 'var(--shadow)' }}
         onClick={() => setShowCoverage(prev => !prev)}
-        title={showCoverage ? 'Скрыть слой готовности перрона' : 'Готовность перрона: где бригада успевает за 15 мин, и автоперестановка'}
         aria-label="Готовность перрона"
         aria-pressed={showCoverage}
       >

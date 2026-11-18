@@ -36,26 +36,26 @@ const SLOW_ACK_MS = 500;
 const lightNote = n => (n.status === 'SENT' || n.status === 'ACCEPTED' || !n.waypoints?.length ? n : { ...n, waypoints: [] });
 
 /**
- * Оптимизированные сигнатуры структур:
+ * Оптимизированные сигнатуры структур с кешированием через WeakMap для изоляции смен:
  * избегаем создания сотен промежуточных массивов, замыканий и JSON.stringify
  * на каждом такте при 20х ускорении симуляции.
  */
-let lastPartsStockRef = null;
-let lastPartsStockSig = 'null';
+const partsStockCache = new WeakMap();
 const partsStockSig = stock => {
-  if (stock === lastPartsStockRef) return lastPartsStockSig;
-  lastPartsStockRef = stock;
-  return (lastPartsStockSig = JSON.stringify(stock ?? null));
+  if (!stock) return 'null';
+  if (partsStockCache.has(stock)) return partsStockCache.get(stock);
+  const sig = JSON.stringify(stock);
+  partsStockCache.set(stock, sig);
+  return sig;
 };
 
-let lastCatalogRef = null;
-let lastLegacyRef = null;
-let lastCatalogSig = '';
+const faultCatalogCache = new WeakMap();
 const memoFaultCatalogSig = (catalog, legacy) => {
-  if (catalog === lastCatalogRef && legacy === lastLegacyRef) return lastCatalogSig;
-  lastCatalogRef = catalog;
-  lastLegacyRef = legacy;
-  return (lastCatalogSig = faultCatalogSig(catalog, legacy));
+  if (!catalog) return `legacy:${(legacy ?? []).length}`;
+  if (faultCatalogCache.has(catalog)) return faultCatalogCache.get(catalog);
+  const sig = faultCatalogSig(catalog, legacy);
+  faultCatalogCache.set(catalog, sig);
+  return sig;
 };
 
 const tasksSig = tasks => {
@@ -154,16 +154,16 @@ const faultCatalogSig = (catalog, legacy) => {
  */
 function compactRoutes(light) {
   const routes = new Map();
-  for (const t of light.tasks) for (const m of t.crew) if (m.waypoints?.length) routes.set(m.workerId, m.waypoints);
+  for (const t of (light.tasks || [])) for (const m of (t.crew || [])) if (m.waypoints?.length) routes.set(m.workerId, m.waypoints);
   const same = (a, b) => a.length === b.length && a[0]?.x === b[0]?.x && a.at(-1)?.y === b.at(-1)?.y;
   return {
     ...light,
     routesCompact: true,
-    workers: light.workers.map(w => {
+    workers: (light.workers || []).map(w => {
       const r = routes.get(w.id);
       return r && w.pathWaypoints && same(r, w.pathWaypoints) ? { ...w, pathWaypoints: undefined, pathFromCrew: true } : w;
     }),
-    notifications: light.notifications.map(n => {
+    notifications: (light.notifications || []).map(n => {
       const r = routes.get(n.workerId);
       return r && n.waypoints?.length && same(r, n.waypoints) ? { ...n, waypoints: [] } : n;
     })
@@ -183,19 +183,19 @@ const FULL_MIN_FAST_MS = 1200;
 const FULL_MIN_SLOW_MS = 1500;
 const FULL_EVERY_MS = 4000;
 
-let lastHistoryTasksRef = null;
-let lastHistorySig = '0:0';
+const historySigCache = new WeakMap();
 const historySigOf = state => {
   const tasks = state.allHistoricalTasks;
-  if (tasks === lastHistoryTasksRef) return lastHistorySig;
-  lastHistoryTasksRef = tasks;
-  if (!tasks || !tasks.length) return (lastHistorySig = '0:0');
+  if (!tasks || !tasks.length) return '0:0';
+  if (historySigCache.has(tasks)) return historySigCache.get(tasks);
   let closed = 0;
   for (let i = 0; i < tasks.length; i++) {
     const t = tasks[i];
     if (t.status === 'COMPLETED' || t.cancelledAtSimSec != null) closed++;
   }
-  return (lastHistorySig = `${tasks.length}:${closed}`);
+  const sig = `${tasks.length}:${closed}`;
+  historySigCache.set(tasks, sig);
+  return sig;
 };
 
 /** Команды диспетчерской; начальнику смены дополнительно — LEAD_ONLY */

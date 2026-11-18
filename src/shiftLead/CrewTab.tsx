@@ -108,15 +108,15 @@ export const CrewTab: React.FC<CrewTabProps> = ({ workers, facilities, regulatio
                       <div className="flex items-baseline gap-2">
                         <span className="text-[13px] font-semibold text-[var(--text)] truncate">{w.name}</span>
                         <span className="ui-tag num font-bold">{w.categoryCode}</span>
-                        {!w.offShift && !connected.has(w.id) && <span className="ui-tag ui-tag-warn" title="Нет подключения телефона к серверу">телефон не в сети</span>}
+                        {!w.offShift && !connected.has(w.id) && <span className="ui-tag ui-tag-warn">телефон не в сети</span>}
                       </div>
                       <div className="text-[12.5px] truncate mt-0.5" style={{ color: 'var(--text-3)' }}>
                         {w.position ?? DEFAULT_POSITION[w.categoryCode]} · {facilities.find(f => f.id === w.baseId)?.code ?? w.baseId} · {st.label}
                         {w.currentTaskId ? ` · вызов ${w.currentTaskId}` : ''}
                       </div>
                     </div>
-                    <button className="ui-btn ui-btn-icon ui-btn-sm" onClick={() => beginEdit(w)} title="Изменить сотрудника"><Pencil className="w-3.5 h-3.5" /></button>
-                    <button className="ui-btn ui-btn-icon ui-btn-sm" disabled={!!w.currentTaskId} title={w.currentTaskId ? 'Сначала снимите с вызова' : 'Снять со смены'} onClick={() => send({ type: 'REMOVE_WORKER', workerId: w.id })}><UserMinus className="w-3.5 h-3.5" /></button>
+                    <button className="ui-btn ui-btn-icon ui-btn-sm" onClick={() => beginEdit(w)} aria-label="Изменить сотрудника"><Pencil className="w-3.5 h-3.5" /></button>
+                    <button className="ui-btn ui-btn-icon ui-btn-sm" disabled={!!w.currentTaskId} aria-label="Снять со смены" onClick={() => send({ type: 'REMOVE_WORKER', workerId: w.id })}><UserMinus className="w-3.5 h-3.5" /></button>
                   </div>
                   {editing?.id === w.id && edit && (
                     <div className="mt-2 rounded-lg p-3 space-y-2.5" style={{ background: 'var(--surface-2)' }}>

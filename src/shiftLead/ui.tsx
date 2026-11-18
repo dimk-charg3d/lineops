@@ -58,7 +58,6 @@ export const Panel: React.FC<{
       <div
         className={`px-3.5 pt-2.5 ${collapsed ? 'pb-2.5' : 'pb-1'} shrink-0 flex items-center gap-2 min-h-[32px] ${collapsible ? 'cursor-pointer select-none' : ''}`}
         onClick={toggle}
-        title={collapsible ? (collapsed ? 'Развернуть карточку' : 'Свернуть карточку') : undefined}
       >
         {icon && <span className="shrink-0 flex [&>svg]:w-3.5 [&>svg]:h-3.5" style={{ color: toneColor(tone) ?? 'var(--text-3)' }}>{icon}</span>}
         <h2 className="text-[14.5px] font-semibold min-w-0 truncate">{title}</h2>
