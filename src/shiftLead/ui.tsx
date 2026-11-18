@@ -3,7 +3,8 @@
  * что и пульт диспетчера (ui-panel, ui-label, ui-tag, ui-btn), чтобы оба экрана
  * выглядели одним продуктом: те же токены цвета, шрифт и радиусы.
  */
-import React from 'react';
+import React, { useState } from 'react';
+import { ChevronDown } from 'lucide-react';
 
 export type PanelTone = 'danger' | 'warn';
 
@@ -12,6 +13,7 @@ const toneColor = (tone?: PanelTone) => (tone === 'danger' ? 'var(--danger)' : t
 /**
  * Раздел страницы: заголовок без разделительной линии, иконка приглушённая (цвет —
  * только у тревоги), число — отдельно от названия. Тело без лишних отступов сверху.
+ * Каждая карточка сворачиваемая по клику на шапку.
  */
 export const Panel: React.FC<{
   title: React.ReactNode;
@@ -23,22 +25,59 @@ export const Panel: React.FC<{
   className?: string;
   bodyClassName?: string;
   style?: React.CSSProperties;
+  collapsible?: boolean;
+  defaultCollapsed?: boolean;
   children: React.ReactNode;
-}> = ({ title, icon, count, right, tone, className = '', bodyClassName = '', style, children }) => (
-  <section
-    className={`ui-panel min-w-0 flex-1 flex flex-col overflow-hidden ${className}`}
-    style={{ ...(tone ? { borderColor: toneColor(tone) } : null), ...style }}
-  >
-    <div className="px-3.5 pt-2.5 pb-1 shrink-0 flex items-center gap-2 min-h-[32px]">
-      {icon && <span className="shrink-0 flex [&>svg]:w-3.5 [&>svg]:h-3.5" style={{ color: toneColor(tone) ?? 'var(--text-3)' }}>{icon}</span>}
-      <h2 className="text-[14.5px] font-semibold min-w-0 truncate">{title}</h2>
-      {count != null && <span className="num text-[14px]" style={{ color: tone ? toneColor(tone) : 'var(--text-3)' }}>{count}</span>}
-      <span className="flex-1" />
-      {right}
-    </div>
-    <div className={`px-3.5 pb-3 pt-0.5 min-w-0 flex-1 ${bodyClassName}`}>{children}</div>
-  </section>
-);
+}> = ({
+  title,
+  icon,
+  count,
+  right,
+  tone,
+  className = '',
+  bodyClassName = '',
+  style,
+  collapsible = true,
+  defaultCollapsed = false,
+  children
+}) => {
+  const [collapsed, setCollapsed] = useState(defaultCollapsed);
+
+  const toggle = (e: React.MouseEvent) => {
+    if (!collapsible) return;
+    const target = e.target as HTMLElement;
+    if (target.closest('button, select, input, a, textarea, label, [role="button"]')) return;
+    setCollapsed(prev => !prev);
+  };
+
+  return (
+    <section
+      className={`ui-panel min-w-0 ${collapsed ? 'self-start w-full' : 'flex-1'} flex flex-col overflow-hidden ${className}`}
+      style={{ ...(tone ? { borderColor: toneColor(tone) } : null), ...style }}
+    >
+      <div
+        className={`px-3.5 pt-2.5 ${collapsed ? 'pb-2.5' : 'pb-1'} shrink-0 flex items-center gap-2 min-h-[32px] ${collapsible ? 'cursor-pointer select-none' : ''}`}
+        onClick={toggle}
+        title={collapsible ? (collapsed ? 'Развернуть карточку' : 'Свернуть карточку') : undefined}
+      >
+        {icon && <span className="shrink-0 flex [&>svg]:w-3.5 [&>svg]:h-3.5" style={{ color: toneColor(tone) ?? 'var(--text-3)' }}>{icon}</span>}
+        <h2 className="text-[14.5px] font-semibold min-w-0 truncate">{title}</h2>
+        {count != null && <span className="num text-[14px]" style={{ color: tone ? toneColor(tone) : 'var(--text-3)' }}>{count}</span>}
+        <span className="flex-1" />
+        {right}
+        {collapsible && (
+          <ChevronDown
+            className={`w-3.5 h-3.5 shrink-0 transition-transform duration-200 ${collapsed ? '-rotate-90' : ''}`}
+            style={{ color: 'var(--text-3)' }}
+          />
+        )}
+      </div>
+      {!collapsed && (
+        <div className={`px-3.5 pb-3 pt-0.5 min-w-0 flex-1 ${bodyClassName}`}>{children}</div>
+      )}
+    </section>
+  );
+};
 
 /** Цифра с подписью: сводные показатели раздела. */
 export const Stat: React.FC<{ value: React.ReactNode; label: string; tone?: 'danger' | 'warn' | 'ok' }> = ({ value, label, tone }) => (

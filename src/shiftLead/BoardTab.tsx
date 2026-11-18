@@ -434,6 +434,128 @@ export const BoardTab: React.FC<BoardTabProps> = ({
               </div>
             )}
           </Panel>
+
+          {/* Панель оперативного управления вызовом */}
+          {selected && canEdit && (
+            <div className="p-3 rounded-lg border space-y-2.5" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
+              <div className="flex items-center justify-between">
+                <div className="ui-label font-bold text-[12px]">Ручное вмешательство начальника смены</div>
+                <div className="text-[12px]" style={{ color: 'var(--text-3)' }}>
+                  Вызов <b className="num text-[var(--text)]">{selected.id}</b> · {shortStand(selected.standLabel)}
+                </div>
+              </div>
+
+              {/* Изменение состава бригады */}
+              <div className="flex flex-wrap items-end gap-2">
+                {(['B1', 'B2', 'A'] as const).map(c => (
+                  <label key={c} className="text-[13px] font-semibold" style={{ color: 'var(--text-3)' }}>
+                    {c}
+                    <input
+                      className="ui-input num mt-0.5"
+                      style={{ width: 56, height: 28 }}
+                      type="number"
+                      min={0}
+                      max={10}
+                      value={crewDraft[c] ?? 0}
+                      onChange={e => setCrewDraft({ ...crewDraft, [c]: Math.max(0, Math.min(10, Number(e.target.value) || 0)) })}
+                    />
+                  </label>
+                ))}
+                <label className="flex items-center gap-1.5 text-[13.5px] pb-1 cursor-pointer">
+                  <input type="checkbox" checked={rebuild} onChange={e => setRebuild(e.target.checked)} />
+                  пересобрать
+                </label>
+                <button
+                  className="ui-btn ui-btn-sm"
+                  disabled={totalDraft === 0}
+                  onClick={() =>
+                    send({
+                      type: 'SET_TASK_REQUIRED_CREW',
+                      taskId: selected.id,
+                      requiredCrew: (['B1', 'B2', 'A'] as const)
+                        .filter(c => (crewDraft[c] ?? 0) > 0)
+                        .map(c => ({ categoryCode: c, count: crewDraft[c] })),
+                      rebuild,
+                      reason: 'решение начальника смены'
+                    })
+                  }
+                >
+                  Применить
+                </button>
+              </div>
+
+              {/* Смена приоритета */}
+              <div className="flex items-center gap-1.5">
+                <span className="text-[13px]" style={{ color: 'var(--text-3)' }}>Приоритет:</span>
+                {(['AOG', 'URGENT', 'ROUTINE'] as const).map(p => (
+                  <button
+                    key={p}
+                    className={`ui-btn ui-btn-sm ${selected.priority === p ? 'ui-btn-active' : ''}`}
+                    onClick={() => send({ type: 'SET_PRIORITY', taskId: selected.id, priority: p, by: 'DISPATCHER' })}
+                  >
+                    {PRIORITY_LABEL[p]}
+                  </button>
+                ))}
+              </div>
+
+              {/* Ручное назначение свободного */}
+              {(selected.status === 'QUEUED' || selected.status === 'DISPATCHED') && (
+                <div className="flex items-center gap-2">
+                  <select className="ui-input flex-1 text-[13.5px]" value={assignId} onChange={e => setAssignId(e.target.value)}>
+                    <option value="">Назначить свободного инженера...</option>
+                    {freeWorkers.map(w => (
+                      <option key={w.id} value={w.id}>
+                        {w.name} · {w.categoryCode}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    className="ui-btn ui-btn-sm"
+                    disabled={!assignId}
+                    onClick={() => {
+                      send({ type: 'MANUAL_ASSIGN', taskId: selected.id, workerId: assignId, reason: 'ручной выбор начальника смены' });
+                      setAssignId('');
+                    }}
+                  >
+                    Назначить
+                  </button>
+                </div>
+              )}
+
+              {/* Снятие сотрудников */}
+              {selected.crew.length > 0 && (
+                <div className="space-y-1">
+                  {selected.crew.map(m => (
+                    <div key={m.workerId} className="flex items-center justify-between text-[13.5px]">
+                      <span>{m.workerName} ({m.categoryCode})</span>
+                      <button
+                        className="ui-btn ui-btn-sm ui-btn-danger"
+                        onClick={() => send({ type: 'UNASSIGN', taskId: selected.id, workerId: m.workerId, reason: 'снят начальником смены' })}
+                      >
+                        Снять
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Отмена вызова */}
+              <div className="flex items-center gap-2 pt-1 border-t" style={{ borderColor: 'var(--border)' }}>
+                <input
+                  className="ui-input flex-1 text-[13.5px]"
+                  value={cancelWhy}
+                  onChange={e => setCancelWhy(e.target.value)}
+                  placeholder="Причина отмены..."
+                />
+                <button
+                  className="ui-btn ui-btn-sm ui-btn-danger"
+                  onClick={() => send({ type: 'CANCEL_CALL', taskId: selected.id, ...(cancelWhy.trim() ? { reason: cancelWhy.trim() } : {}) })}
+                >
+                  Отменить вызов
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Правая панель: Детальный разбор выбранного вызова или Журнал */}
@@ -839,133 +961,31 @@ export const BoardTab: React.FC<BoardTabProps> = ({
                                 <b style={{ color: 'var(--accent)' }}>Недоступны:</b>{' '}
                                 {offDuty.map(o => `${o.workerName}${o.offShift ? ' (не на смене)' : ''}`).join(', ') || 'нет'}
                               </div>
-                              <div>
-                                <b style={{ color: 'var(--accent)' }}>Не допущены:</b>{' '}
-                                {rejected.map(r => `${r.workerName}: ${r.reason}`).join('; ') || 'нет'}
-                              </div>
+                              {rejected.length === 0 ? (
+                                <div>
+                                  <b style={{ color: 'var(--accent)' }}>Не допущены:</b> нет
+                                </div>
+                              ) : (
+                                <details className="mt-1">
+                                  <summary className="cursor-pointer select-none text-[13px] hover:opacity-85">
+                                    <b style={{ color: 'var(--accent)' }}>Не допущены:</b>{' '}
+                                    <span className="num font-semibold">{rejected.length} чел.</span>{' '}
+                                    <span className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>— раскрыть список</span>
+                                  </summary>
+                                  <div
+                                    className="mt-1.5 pl-2.5 py-1 border-l text-[12px] leading-relaxed max-h-44 overflow-y-auto"
+                                    style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }}
+                                  >
+                                    {rejected.map(r => `${r.workerName}: ${r.reason}`).join('; ')}
+                                  </div>
+                                </details>
+                              )}
                             </div>
                           </div>
                         ))}
                       </div>
                     )}
                   </div>
-
-                  {/* Панель оперативного управления вызовом */}
-                  {canEdit && (
-                    <div className="p-2.5 rounded-lg border space-y-2.5" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
-                      <div className="ui-label">Ручное вмешательство начальника смены</div>
-
-                      {/* Изменение состава бригады */}
-                      <div className="flex flex-wrap items-end gap-2">
-                        {(['B1', 'B2', 'A'] as const).map(c => (
-                          <label key={c} className="text-[13px] font-semibold" style={{ color: 'var(--text-3)' }}>
-                            {c}
-                            <input
-                              className="ui-input num mt-0.5"
-                              style={{ width: 56, height: 28 }}
-                              type="number"
-                              min={0}
-                              max={10}
-                              value={crewDraft[c] ?? 0}
-                              onChange={e => setCrewDraft({ ...crewDraft, [c]: Math.max(0, Math.min(10, Number(e.target.value) || 0)) })}
-                            />
-                          </label>
-                        ))}
-                        <label className="flex items-center gap-1.5 text-[13.5px] pb-1 cursor-pointer">
-                          <input type="checkbox" checked={rebuild} onChange={e => setRebuild(e.target.checked)} />
-                          пересобрать
-                        </label>
-                        <button
-                          className="ui-btn ui-btn-sm"
-                          disabled={totalDraft === 0}
-                          onClick={() =>
-                            send({
-                              type: 'SET_TASK_REQUIRED_CREW',
-                              taskId: selected.id,
-                              requiredCrew: (['B1', 'B2', 'A'] as const)
-                                .filter(c => (crewDraft[c] ?? 0) > 0)
-                                .map(c => ({ categoryCode: c, count: crewDraft[c] })),
-                              rebuild,
-                              reason: 'решение начальника смены'
-                            })
-                          }
-                        >
-                          Применить
-                        </button>
-                      </div>
-
-                      {/* Смена приоритета */}
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[13px]" style={{ color: 'var(--text-3)' }}>Приоритет:</span>
-                        {(['AOG', 'URGENT', 'ROUTINE'] as const).map(p => (
-                          <button
-                            key={p}
-                            className={`ui-btn ui-btn-sm ${selected.priority === p ? 'ui-btn-active' : ''}`}
-                            onClick={() => send({ type: 'SET_PRIORITY', taskId: selected.id, priority: p, by: 'DISPATCHER' })}
-                          >
-                            {PRIORITY_LABEL[p]}
-                          </button>
-                        ))}
-                      </div>
-
-                      {/* Ручное назначение свободного */}
-                      {(selected.status === 'QUEUED' || selected.status === 'DISPATCHED') && (
-                        <div className="flex items-center gap-2">
-                          <select className="ui-input flex-1 text-[13.5px]" value={assignId} onChange={e => setAssignId(e.target.value)}>
-                            <option value="">Назначить свободного инженера...</option>
-                            {freeWorkers.map(w => (
-                              <option key={w.id} value={w.id}>
-                                {w.name} · {w.categoryCode}
-                              </option>
-                            ))}
-                          </select>
-                          <button
-                            className="ui-btn ui-btn-sm"
-                            disabled={!assignId}
-                            onClick={() => {
-                              send({ type: 'MANUAL_ASSIGN', taskId: selected.id, workerId: assignId, reason: 'ручной выбор начальника смены' });
-                              setAssignId('');
-                            }}
-                          >
-                            Назначить
-                          </button>
-                        </div>
-                      )}
-
-                      {/* Снятие сотрудников */}
-                      {selected.crew.length > 0 && (
-                        <div className="space-y-1">
-                          {selected.crew.map(m => (
-                            <div key={m.workerId} className="flex items-center justify-between text-[13.5px]">
-                              <span>{m.workerName} ({m.categoryCode})</span>
-                              <button
-                                className="ui-btn ui-btn-sm ui-btn-danger"
-                                onClick={() => send({ type: 'UNASSIGN', taskId: selected.id, workerId: m.workerId, reason: 'снят начальником смены' })}
-                              >
-                                Снять
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      {/* Отмена вызова */}
-                      <div className="flex items-center gap-2 pt-1">
-                        <input
-                          className="ui-input flex-1 text-[13.5px]"
-                          value={cancelWhy}
-                          onChange={e => setCancelWhy(e.target.value)}
-                          placeholder="Причина отмены..."
-                        />
-                        <button
-                          className="ui-btn ui-btn-sm ui-btn-danger"
-                          onClick={() => send({ type: 'CANCEL_CALL', taskId: selected.id, ...(cancelWhy.trim() ? { reason: cancelWhy.trim() } : {}) })}
-                        >
-                          Отменить вызов
-                        </button>
-                      </div>
-                    </div>
-                  )}
                 </div>
               )
             )}

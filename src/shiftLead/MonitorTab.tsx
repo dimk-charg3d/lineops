@@ -4,7 +4,7 @@
  * конвейер вызовов и ресурсы. Всё считается из состояния смены.
  */
 import React from 'react';
-import { AlertTriangle, ArrowUpRight, CheckCircle2, ClipboardCheck, Clock, MapPin, Package, PhoneOff, Car, Users, Workflow, Activity, ShieldCheck, Siren } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, ClipboardCheck, Clock, MapPin, Package, PhoneOff, Car, Users, Workflow, Activity, ShieldCheck, Siren } from 'lucide-react';
 import { MccDecisionCard } from '../components/MccDecisionCard';
 import { rollSummary, zoneLabel } from '../services/emergency';
 import { closureLeft } from '../services/closureTarget';
@@ -213,13 +213,6 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
   ].sort((a, b) => Number(b.tone === 'danger') - Number(a.tone === 'danger'));
 
   const level: Level = attention.some(a => a.tone === 'danger') ? 'danger' : attention.length > 0 ? 'warn' : 'ok';
-  const dangerCount = attention.filter(a => a.tone === 'danger').length;
-  const verdict = {
-    ok: { title: 'Смена идёт в норме', sub: 'Вмешательство не требуется', color: 'var(--ok)', soft: 'var(--ok-soft)' },
-    warn: { title: 'Есть на что посмотреть', sub: `Требуют внимания: ${attention.length}`, color: 'var(--warn)', soft: 'var(--warn-soft)' },
-    danger: { title: 'Нужно вмешательство', sub: `Срочно: ${dangerCount} из ${attention.length}`, color: 'var(--danger)', soft: 'var(--danger-soft)' },
-  }[level];
-  const VerdictIcon = level === 'ok' ? CheckCircle2 : AlertTriangle;
 
   const stages: { status: OtoTask['status']; label: string; color: string }[] = [
     { status: 'QUEUED', label: 'Ждут бригаду', color: 'var(--st-await)' },
@@ -259,22 +252,6 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
 
   return (
     <div className="space-y-2">
-      {/* Вердикт смены: одна цветная полоса, под ней — метрики единым блоком */}
-      <div
-        className="flex items-center gap-3 rounded-xl px-3.5 py-2"
-        style={{ background: verdict.soft, boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${verdict.color} 28%, transparent)` }}
-      >
-        <VerdictIcon className="w-[18px] h-[18px] shrink-0" style={{ color: verdict.color }} />
-        <span className="text-[16px] font-semibold">{verdict.title}</span>
-        <span className="text-[14.5px]" style={{ color: 'var(--text-2)' }}>{verdict.sub}</span>
-        <span className="flex-1" />
-        {level !== 'ok' && (
-          <span className="flex items-center gap-3 text-[14px] num" style={{ color: 'var(--text-2)' }}>
-            {dangerCount > 0 && <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full" style={{ background: 'var(--danger)' }} />срочно {dangerCount}</span>}
-            {attention.length - dangerCount > 0 && <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full" style={{ background: 'var(--warn)' }} />внимание {attention.length - dangerCount}</span>}
-          </span>
-        )}
-      </div>
       <div
         className="ui-panel overflow-hidden grid gap-px grid-cols-2 md:grid-cols-3 xl:grid-cols-6"
         style={{ background: 'var(--border)' }}
@@ -397,7 +374,7 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
       )}
 
       {/* Вызовы и люди */}
-      <div className="grid gap-2 xl:grid-cols-12 xl:h-[var(--rowh)]" style={{ ["--rowh" as string]: "300px" }}>
+      <div className="grid gap-2 xl:grid-cols-12 xl:min-h-[var(--rowh)]" style={{ ["--rowh" as string]: "300px" }}>
         <div className="min-w-0 min-h-0 xl:col-span-8 flex flex-col">
           <Panel title="Вызовы в работе" count={open.length} icon={<Workflow className="w-4 h-4" />} bodyClassName="min-h-0 overflow-y-auto">
             {open.length === 0 ? (
@@ -479,7 +456,7 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
       </div>
 
       {/* Норматив и время прибытия */}
-      <div className="grid gap-2 xl:grid-cols-12 xl:h-[var(--rowh)]" style={{ ["--rowh" as string]: "300px" }}>
+      <div className="grid gap-2 xl:grid-cols-12 xl:min-h-[var(--rowh)]" style={{ ["--rowh" as string]: "300px" }}>
         <div className="min-w-0 min-h-0 xl:col-span-8 flex flex-col">
         <Panel title="Соблюдение норматива" bodyClassName="min-h-0 overflow-y-auto" icon={<Activity className="w-4 h-4" />} right={<span className="text-[13.5px]" style={{ color: 'var(--text-3)' }}>по часам смены</span>}>
           <SlaChart tasks={tasks} simClockSec={simClockSec} shiftStartHour={state.shiftStartHour} />
