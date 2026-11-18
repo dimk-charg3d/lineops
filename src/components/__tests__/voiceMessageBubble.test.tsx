@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { VoiceMessageBubble } from '../VoiceMessageBubble';
 
 describe('VoiceMessageBubble', () => {
-  it('рендерит кнопку «Перевести» для голосового сообщения', () => {
+  it('рендерит плеер для голосового сообщения', () => {
     const html = renderToStaticMarkup(
       <VoiceMessageBubble
         id="msg-1"
@@ -14,8 +14,8 @@ describe('VoiceMessageBubble', () => {
       />
     );
 
-    expect(html).toContain('Перевести');
     expect(html).toContain('Голосовое');
+    expect(html).toContain('0:05');
   });
 
   it('содержит разметку аудиоплеера с длительностью', () => {
