@@ -374,8 +374,8 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
       )}
 
       {/* Вызовы и люди */}
-      <div className="grid gap-2 xl:grid-cols-12 xl:min-h-[var(--rowh)]" style={{ ["--rowh" as string]: "300px" }}>
-        <div className="min-w-0 min-h-0 xl:col-span-8 flex flex-col">
+      <div className="grid gap-2 xl:grid-cols-12 items-start">
+        <div className="min-w-0 xl:col-span-8 flex flex-col">
           <Panel title="Вызовы в работе" count={open.length} icon={<Workflow className="w-4 h-4" />} bodyClassName="min-h-0 overflow-y-auto">
             {open.length === 0 ? (
               <div className="text-[14.5px]" style={{ color: 'var(--text-3)' }}>Открытых вызовов нет.</div>
@@ -400,7 +400,7 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
             )}
           </Panel>
         </div>
-        <div className="min-w-0 min-h-0 xl:col-span-4 flex flex-col">
+        <div className="min-w-0 xl:col-span-4 flex flex-col">
           <Panel title="Люди на смене" count={onShift.length} icon={<Users className="w-4 h-4" />} right={<button className="ui-btn ui-btn-sm text-[13.5px]" onClick={() => goMap()}>На карту</button>} bodyClassName="min-h-0 overflow-y-auto">
             <div className="flex gap-[2px] h-2.5" role="img" aria-label="Состав смены по состоянию">
               {crewBar.filter(c => c.n > 0).map(c => (
@@ -456,13 +456,13 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
       </div>
 
       {/* Норматив и время прибытия */}
-      <div className="grid gap-2 xl:grid-cols-12 xl:min-h-[var(--rowh)]" style={{ ["--rowh" as string]: "300px" }}>
-        <div className="min-w-0 min-h-0 xl:col-span-8 flex flex-col">
+      <div className="grid gap-2 xl:grid-cols-12 items-start">
+        <div className="min-w-0 xl:col-span-8 flex flex-col">
         <Panel title="Соблюдение норматива" bodyClassName="min-h-0 overflow-y-auto" icon={<Activity className="w-4 h-4" />} right={<span className="text-[13.5px]" style={{ color: 'var(--text-3)' }}>по часам смены</span>}>
           <SlaChart tasks={tasks} simClockSec={simClockSec} shiftStartHour={state.shiftStartHour} />
         </Panel>
         </div>
-        <div className="min-w-0 min-h-0 xl:col-span-4 flex flex-col">
+        <div className="min-w-0 xl:col-span-4 flex flex-col">
         <Panel title="Время прибытия бригад" bodyClassName="min-h-0 overflow-y-auto" icon={<Clock className="w-4 h-4" />}>
           <EtaBars tasks={tasks} />
         </Panel>

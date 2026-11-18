@@ -208,17 +208,19 @@ export const CatalogTab: React.FC<CatalogTabProps> = ({ catalog, send }) => {
 
         <div className="grid gap-3 md:grid-cols-2">
           <div className="md:col-span-2"><Field label="Название"><input className="ui-input" value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} /></Field></div>
-          <Field label="Глава ATA">
-            <input className="ui-input num" list="lead-ata" value={draft.ata} onChange={e => setDraft({ ...draft, ata: e.target.value.replace(/\D/g, '').slice(0, 2) })} />
-            <datalist id="lead-ata">{ATA.map(a => <option key={a} value={a} />)}</datalist>
-          </Field>
+          <div className="grid grid-cols-2 gap-2">
+            <Field label="Глава ATA">
+              <input className="ui-input num" list="lead-ata" value={draft.ata} onChange={e => setDraft({ ...draft, ata: e.target.value.replace(/\D/g, '').slice(0, 2) })} />
+              <datalist id="lead-ata">{ATA.map(a => <option key={a} value={a} />)}</datalist>
+            </Field>
+            <Field label="Норматив работ, мин">
+              <input className="ui-input num" type="number" min={1} max={480} step={0.5} value={draft.workMin} onChange={e => setDraft({ ...draft, workMin: Math.max(1, Number(e.target.value) || 1) })} />
+            </Field>
+          </div>
           <Field label="Категория допуска">
             <div className="ui-seg w-full">
               {CATEGORIES.map(c => <button key={c} type="button" data-active={draft.category === c} onClick={() => setDraft({ ...draft, category: c })} className="flex-1 num">{c}</button>)}
             </div>
-          </Field>
-          <Field label="Норматив работ, мин">
-            <input className="ui-input num" type="number" min={1} max={480} step={0.5} value={draft.workMin} onChange={e => setDraft({ ...draft, workMin: Math.max(1, Number(e.target.value) || 1) })} />
           </Field>
           <div className="md:col-span-2">
             <span className="ui-label">Состав бригады</span>
