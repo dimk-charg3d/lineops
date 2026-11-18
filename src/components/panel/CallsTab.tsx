@@ -20,7 +20,7 @@ export function renderCalls(m: PanelModel) {
           Нажмите на стоянку на карте или создайте вызов вручную. Готовые ситуации — в меню «Сценарии».
         </div>
         <div className="flex gap-2">
-          <button className="ui-btn ui-btn-primary" onClick={() => onTabChange('NEW')}>Новый вызов</button>
+          <button className="ui-btn ui-btn-primary" onClick={() => onTabChange('NEW')}>Новая заявка</button>
           <button className="ui-btn" onClick={() => onRunScenario('series')} title="4 вызова подряд с интервалом">Сценарий «Серия вызовов»</button>
         </div>
       </div>
@@ -34,7 +34,7 @@ export function renderCalls(m: PanelModel) {
         )}
         {selectedStandOpenCalls > 0 && (
           <button className="ui-btn w-full" onClick={() => onTabChange('NEW')} title="Вызовы на одной стоянке независимы: у каждого своя бригада и свой приоритет">
-            Ещё вызов на эту стоянку ({selectedStandOpenCalls} уже есть)
+            Ещё заявка на эту стоянку ({selectedStandOpenCalls} уже есть)
           </button>
         )}
         {queued.length > 0 && (
