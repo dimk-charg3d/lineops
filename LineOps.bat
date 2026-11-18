@@ -218,7 +218,7 @@ if defined BUILD_OFFLINE (
 if not exist %RUN_DIR% mkdir %RUN_DIR%
 rem Сервер слушает 8787: на этот адрес vite preview проксирует /api и /ws
 start "LineOps server" /min cmd /c "set LINEOPS_PORT=8787&& node server/index.mjs > %RUN_DIR%\server.log 2>&1"
-start "LineOps web" /min cmd /c "npx vite preview --host 0.0.0.0 --port %LINEOPS_PORT% --strictPort > %RUN_DIR%\web.log 2>&1"
+start "LineOps web" /min cmd /c "node node_modules\vite\bin\vite.js preview --host 0.0.0.0 --port %LINEOPS_PORT% --strictPort > %RUN_DIR%\web.log 2>&1"
 call :wait "%URL%" 120 || (echo [LineOps] Сайт не ответил: см. %RUN_DIR%\web.log & goto :fallback)
 set "API=сервер смены отвечает"
 call :wait "%URL%api/health" 30 || set "API=сервер смены не ответил - см. %RUN_DIR%\server.log; сайт работает без него"
@@ -254,6 +254,7 @@ taskkill /fi "WINDOWTITLE eq LineOps proxy*" /t /f >nul 2>&1
 call :compose_detect && %COMPOSE% --profile db down >nul 2>&1
 taskkill /fi "WINDOWTITLE eq LineOps server*" /t /f >nul 2>&1
 taskkill /fi "WINDOWTITLE eq LineOps web*" /t /f >nul 2>&1
+for /f "tokens=5" %%p in ('netstat -ano -p tcp ^| findstr /i "LISTENING" ^| findstr /c:":8787 " 2^>nul') do taskkill /f /pid %%p >nul 2>&1
 echo [LineOps] Остановлено.
 goto :end
 
@@ -287,9 +288,9 @@ exit /b 0
 
 :status
 call :compose_detect && %COMPOSE% --profile db ps
-tasklist /v /fi "WINDOWTITLE eq LineOps web*" 2>nul | find /i "LineOps" >nul && echo [LineOps] Режим Node.js: работает, журналы - %RUN_DIR%\
+netstat -ano -p tcp | findstr /i "LISTENING" | findstr /c:":8787 " >nul 2>&1 && echo [LineOps] Режим Node.js: работает, журналы - %RUN_DIR%\
 call :stt_running && (echo [LineOps] Голос копилота: Whisper на 127.0.0.1:%STT_PORT%) || (echo [LineOps] Голос копилота: через браузер, Whisper не запущен)
-tasklist /v /fi "WINDOWTITLE eq LineOps proxy*" 2>nul | find /i "LineOps" >nul && (echo [LineOps] LineProxy туннель: работает на порту %LINEPROXY_PORT%) || (echo [LineOps] LineProxy туннель: выключен)
+netstat -ano -p tcp | findstr /i "LISTENING" | findstr /c:":%LINEPROXY_PORT% " >nul 2>&1 && (echo [LineOps] LineProxy туннель: работает на порту %LINEPROXY_PORT%) || (echo [LineOps] LineProxy туннель: выключен)
 goto :end
 
 :logs
@@ -328,7 +329,7 @@ exit /b 0
 
 rem ---- Голос копилота без облака: готовая сборка whisper.cpp ----------------
 :stt_running
-curl -fsS -o nul "http://127.0.0.1:%STT_PORT%/" >nul 2>&1
+curl -fsS -o nul --connect-timeout 0.3 --max-time 0.5 "http://127.0.0.1:%STT_PORT%/" >nul 2>&1
 exit /b %errorlevel%
 
 :stt_stop

@@ -405,15 +405,22 @@ pid_is_ours() {
 node_stop() {
     local p pids=""
     for p in $(cat "$RUN_DIR/server.pid" "$RUN_DIR/web.pid" 2>/dev/null) $(pgrep -f '^[^ ]*node [^ ]*server/index\.mjs' 2>/dev/null) $(pgrep -f '^[^ ]*node [^ ]*vite(\.js)? preview' 2>/dev/null); do
-        if kill -0 "$p" 2>/dev/null && pid_is_ours "$p"; then pids="$pids $p"; fi
+        if kill -0 "$p" 2>/dev/null; then
+            if [[ "$OS" =~ MINGW|MSYS ]] || pid_is_ours "$p"; then pids="$pids $p"; fi
+        fi
     done
+    if [[ "$OS" =~ MINGW|MSYS ]]; then
+        MSYS2_ARG_CONV_EXCL="*" taskkill /fi "WINDOWTITLE eq LineOps server*" /t /f >/dev/null 2>&1 || true
+        MSYS2_ARG_CONV_EXCL="*" taskkill /fi "WINDOWTITLE eq LineOps web*" /t /f >/dev/null 2>&1 || true
+        for p in $(netstat -ano -p tcp 2>/dev/null | awk '$4 == "LISTENING" && ($2 ~ /:8787$/ || $2 ~ /:8080$/ || $2 ~ /:8081$/ || $2 ~ /:8090$/) {print $5}'); do
+            [ -n "$p" ] && [ "$p" != "0" ] && MSYS2_ARG_CONV_EXCL="*" taskkill /f /pid "$p" >/dev/null 2>&1 || true
+        done
+    fi
     rm -f "$RUN_DIR/server.pid" "$RUN_DIR/web.pid"
-    [ -n "$pids" ] || return 0
-    # shellcheck disable=SC2086
-    kill $pids 2>/dev/null || true
+    [ -n "$pids" ] && kill $pids 2>/dev/null || true
     local i; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
         (exec 3<>/dev/tcp/127.0.0.1/8787) >/dev/null 2>&1 || return 0
-        sleep 0.2
+        sleep 0.1
     done
     warn "Порт 8787 всё ещё занят: сервер смены может не запуститься."
 }
@@ -451,10 +458,10 @@ run_node() {
     mkdir -p "$RUN_DIR"
     # Сервер слушает 8787: на этот адрес vite preview проксирует /api и /ws
     # Node напрямую, без обёртки npm: в файле настоящий номер процесса, и stop его действительно останавливает
-    LINEOPS_PORT=8787 LINEOPS_OPEN_STAND="${LINEOPS_OPEN_STAND:-1}" nohup node server/index.mjs >"$RUN_DIR/server.log" 2>&1 &
+    LINEOPS_PORT=8787 LINEOPS_OPEN_STAND="${LINEOPS_OPEN_STAND:-1}" nohup node server/index.mjs >>"$RUN_DIR/server.log" 2>&1 &
     echo $! >"$RUN_DIR/server.pid"
     # Все адреса: телефоны инженеров в той же сети открывают сайт по адресу ноутбука
-    nohup node node_modules/vite/bin/vite.js preview --host 0.0.0.0 --port "$PORT" --strictPort >"$RUN_DIR/web.log" 2>&1 &
+    nohup node node_modules/vite/bin/vite.js preview --host 0.0.0.0 --port "$PORT" --strictPort >>"$RUN_DIR/web.log" 2>&1 &
     echo $! >"$RUN_DIR/web.pid"
     wait_http "$URL" || { warn "Сайт не ответил: см. $RUN_DIR/web.log"; return 1; }
     if wait_http "${URL}api/health" 30; then API="сервер смены отвечает"
