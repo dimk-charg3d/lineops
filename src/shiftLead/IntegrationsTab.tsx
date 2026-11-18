@@ -69,7 +69,8 @@ export type ApiCategory =
   | 'REQUESTS'
   | 'REALTIME'
   | 'SHIFT'
-  | 'SESSIONS';
+  | 'SESSIONS'
+  | 'TELEMATICS';
 
 interface ApiDocItem {
   id: string;
@@ -89,13 +90,14 @@ const CATEGORY_LABEL: Record<ApiCategory, string> = {
   ALL: 'Все разделы',
   CALLS: 'Вызовы ОТО',
   MCC: 'Дефектация и MCC',
-  RESOURCES: 'Персонал и перрон',
+  RESOURCES: 'Персонал и стоянки',
   PARTS: 'Склад ЗИП',
   EMERGENCY: 'Безопасность и ЧС',
   REQUESTS: 'Заявки с борта',
   REALTIME: 'Realtime и шины',
-  SHIFT: 'Аудит и архив',
-  SESSIONS: 'Сессии и устройства'
+  SHIFT: 'Аудит и регламент',
+  SESSIONS: 'Сессии и устройства',
+  TELEMATICS: 'Перрон, радар и МТК'
 };
 
 const SCOPE_LABEL: Record<string, string> = {
@@ -303,6 +305,95 @@ const API_DOCS: ApiDocItem[] = [
     responseStatus: 200,
     responseBody: { id: 'CALL-104', status: 'COMPLETED', durationMinutes: 24 }
   },
+  {
+    id: 'calls-crs',
+    category: 'CALLS',
+    method: 'GET',
+    path: '/api/v1/calls/{id}/crs',
+    summary: 'Сертификат готовности ВС к вылету (CRS)',
+    scope: 'read',
+    description: 'Получение электронного сертификата CRS (Certificate of Release to Service) по завершённому вызову с криптографическим хэшем, подписью исполнителя и начальника смены.',
+    responseStatus: 200,
+    responseBody: {
+      callId: 'CALL-104',
+      code: 'CRS-73001-20261118-0941',
+      hash: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+      releasedAt: '2026-11-18T19:40:00Z',
+      closure: 'RECTIFIED',
+      text: 'Дефект устранён в соответствии с AMM 29-11-01. Проведена опрессовка гидросистемы B. Течей нет.',
+      certifier: { workerId: 'w1', name: 'Иванов А.С.', category: 'B1', employeeNumber: '10452' },
+      shiftLead: { name: 'Смирнов К.Д.', tabNo: '7021' },
+      dispatcher: { name: 'Фролов Г.В.', tabNo: '6482' }
+    }
+  },
+  {
+    id: 'calls-crs-verify',
+    category: 'CALLS',
+    method: 'GET',
+    path: '/api/v1/crs/{code}',
+    summary: 'Публичная верификация сертификата CRS по коду или хэшу',
+    scope: 'read',
+    description: 'Проверка неизменности и подлинности выданного сертификата CRS внешними системами авиакомпаний и инспекцией лётной годности.',
+    responseStatus: 200,
+    responseBody: {
+      valid: true,
+      callId: 'CALL-104',
+      tail: 'RA-73001',
+      stand: '145',
+      code: 'CRS-73001-20261118-0941',
+      hash: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+      releasedAt: '2026-11-18T19:40:00Z',
+      closure: 'RECTIFIED',
+      certifier: { workerId: 'w1', name: 'Иванов А.С.', category: 'B1', employeeNumber: '10452' }
+    }
+  },
+  {
+    id: 'calls-crew-remove',
+    category: 'CALLS',
+    method: 'POST',
+    path: '/api/v1/calls/{id}/crew/{worker}/remove',
+    summary: 'Снятие сотрудника с вызова начальником смены',
+    scope: 'override',
+    description: 'Оперативное отстранение инженера от вызова (по болезни, замене смены или переназначению). Система автоматически перезапускает венгерский алгоритм для поиска замены.',
+    requestBody: { reason: 'Переназначение на критический AOG-вызов' },
+    responseStatus: 200,
+    responseBody: { id: 'CALL-104', removedWorkerId: 'w1', reassigned: true }
+  },
+  {
+    id: 'calls-crew-accept',
+    category: 'CALLS',
+    method: 'POST',
+    path: '/api/v1/calls/{id}/crew/{worker}/accept',
+    summary: 'Подтверждение принятия вызова инженером',
+    scope: 'crew:write',
+    description: 'Эмуляция или интеграция ответа мобильного терминала инженера. Останавливает таймер ожидания подтверждения (replySec) в регламенте смены.',
+    responseStatus: 200,
+    responseBody: { id: 'CALL-104', workerId: 'w1', response: 'ACCEPTED', etaMinutes: 7.2 }
+  },
+  {
+    id: 'calls-crew-aog',
+    category: 'CALLS',
+    method: 'POST',
+    path: '/api/v1/calls/{id}/crew/{worker}/aog',
+    summary: 'Объявление тревоги AOG инженером непосредственно у борта',
+    scope: 'crew:write',
+    description: 'Инженер при первичном осмотре выявил неустранимый дефект, задерживающий вылет. Приоритет вызова мгновенно повышается до наивысшего AOG.',
+    requestBody: { note: 'Обнаружено разрушение лопатки компрессора ВВ' },
+    responseStatus: 200,
+    responseBody: { id: 'CALL-104', priority: 'AOG', alertBroadcasted: true }
+  },
+  {
+    id: 'calls-required-crew',
+    category: 'CALLS',
+    method: 'PUT',
+    path: '/api/v1/calls/{id}/required-crew',
+    summary: 'Корректировка требований к составу бригады ОТО',
+    scope: 'override',
+    description: 'Начальник смены меняет требуемое число инженеров категорий B1, B2 или A для данного вызова.',
+    requestBody: { requiredCrew: [{ category: 'B1', count: 2 }, { category: 'B2', count: 1 }] },
+    responseStatus: 200,
+    responseBody: { id: 'CALL-104', requiredCrew: [{ category: 'B1', count: 2 }, { category: 'B2', count: 1 }] }
+  },
 
   // ── MCC & DEFECTS ──
   {
@@ -435,6 +526,180 @@ const API_DOCS: ApiDocItem[] = [
       ]
     }
   },
+  {
+    id: 'res-vehicle-availability',
+    category: 'RESOURCES',
+    method: 'GET',
+    path: '/api/v1/vehicles/availability',
+    summary: 'Сводка доступности техники и автотранспорта по категориям',
+    scope: 'read',
+    description: 'Текущий баланс свободной и задействованной спецтехники (автовышки, стремянки, электрокары, гидроустановки) на перроне.',
+    responseStatus: 200,
+    responseBody: [
+      { type: 'APRON_VEHICLE', label: 'Служебный транспорт', free: 14, total: 20 },
+      { type: 'LIFT', label: 'Автовышка', free: 3, total: 5 },
+      { type: 'GSE_POWER', label: 'Аэродромный источник питания (GPU)', free: 6, total: 8 }
+    ]
+  },
+  {
+    id: 'res-vehicle-parks-patch',
+    category: 'RESOURCES',
+    method: 'PATCH',
+    path: '/api/v1/vehicle-parks',
+    summary: 'Перераспределение парка спецтехники между автопарками',
+    scope: 'shift:write',
+    description: 'Оперативная передислокация машин между автопарками Северного и Южного терминальных комплексов.',
+    requestBody: { parkId: 'PARKING_1', deltaVehicles: 3 },
+    responseStatus: 200,
+    responseBody: { parkId: 'PARKING_1', capacity: 15, available: 11 }
+  },
+  {
+    id: 'res-off-stand-add',
+    category: 'RESOURCES',
+    method: 'POST',
+    path: '/api/v1/stands/off-stand',
+    summary: 'Регистрация борта вне штатной стоянки (фантом на перроне)',
+    scope: 'calls:write',
+    description: 'Добавление временной точки обслуживания ВС (на рулёжке, в кармане ожидания или зоне деайсинга) с географическими координатами.',
+    requestBody: { stand: 'T-04', lat: 55.9735, lon: 37.4182, aircraftType: 'Boeing 737-800', note: 'Остановка на РД А-3' },
+    responseStatus: 201,
+    responseBody: { id: 'STAND_OFF_T04', stand: 'T-04', offStand: true, lat: 55.9735, lon: 37.4182 }
+  },
+  {
+    id: 'res-off-stand-del',
+    category: 'RESOURCES',
+    method: 'DELETE',
+    path: '/api/v1/stands/off-stand/{id}',
+    summary: 'Удаление точки борта вне стоянки после буксировки',
+    scope: 'calls:write',
+    description: 'Освобождает временную координатную точку после окончания аварийного обслуживания или отбуксировки борта.',
+    responseStatus: 200,
+    responseBody: { ok: true, id: 'STAND_OFF_T04' }
+  },
+
+  // ── TELEMATICS, A-SMGCS & PERIMETER ──
+  {
+    id: 'telematics-blocks-list',
+    category: 'TELEMATICS',
+    method: 'GET',
+    path: '/api/v1/road-blocks',
+    summary: 'Реестр перекрытий дорог перрона и статус обходных коридоров',
+    scope: 'read',
+    description: 'Список действующих ограничений движения техники и людей (ремонт, проход борта, затор), а также готовность независимых обходных коридоров (поезд МТК под ВПП и терминальные галереи).',
+    queryParams: [
+      { name: 'kind', type: 'ROAD | STAND', desc: 'Фильтр по типу перекрытия' },
+      { name: 'source', type: 'A_SMGCS | GLONASS_TELEMATICS | MANUAL', desc: 'Источник фиксации' }
+    ],
+    responseStatus: 200,
+    responseBody: {
+      items: [
+        {
+          id: 'closure-14',
+          kind: 'ROAD',
+          for: 'VEHICLE',
+          label: 'РД Браво',
+          reason: 'Буксировка борта AFL214 (A-SMGCS Cat 011/012)',
+          source: 'A_SMGCS',
+          expiresAt: '2026-11-18T20:15:00Z'
+        }
+      ],
+      bypassStatus: {
+        mtkRunning: true,
+        bypassEngaged: false,
+        independentCorridors: [
+          { name: 'Межтерминальный тоннель МТК (поезд под ВПП)', mode: 'UNDERGROUND_RAIL', status: 'OPERATIONAL' },
+          { name: 'Пешеходные галереи терминалов B, C, D', mode: 'TERMINAL_GALLERIES', status: 'OPERATIONAL' }
+        ]
+      }
+    }
+  },
+  {
+    id: 'telematics-blocks-create',
+    category: 'TELEMATICS',
+    method: 'POST',
+    path: '/api/v1/road-blocks',
+    summary: 'Установка временного перекрытия дороги или стоянки',
+    scope: 'calls:write',
+    description: 'Введение дорожного ограничения на перроне. Венгерский алгоритм мгновенно перестраивает маршруты инженеров с учётом запрета проезда.',
+    requestBody: {
+      stand: '145',
+      kind: 'ROAD',
+      for: 'VEHICLE',
+      label: 'Участок РД А-2',
+      reason: 'Аварийные работы службы спецтранспорта',
+      durationMin: 45
+    },
+    responseStatus: 201,
+    responseBody: {
+      closure: { id: 'closure-15', kind: 'ROAD', for: 'VEHICLE', label: 'Участок РД А-2' },
+      affectedCrews: 2,
+      message: 'Перекрытие перрона зафиксировано. Критичные маршруты защищены независимыми обходными коридорами.'
+    }
+  },
+  {
+    id: 'telematics-blocks-delete',
+    category: 'TELEMATICS',
+    method: 'DELETE',
+    path: '/api/v1/road-blocks/{id}',
+    summary: 'Снятие ограничения перрона и открытие проезда',
+    scope: 'calls:write',
+    description: 'Открытие движения по участку перрона. Инженеры возвращаются на кратчайшие траектории движения.',
+    responseStatus: 200,
+    responseBody: { ok: true, removedId: 'closure-15' }
+  },
+  {
+    id: 'telematics-feed',
+    category: 'TELEMATICS',
+    method: 'GET',
+    path: '/api/v1/road-blocks/telematics',
+    summary: 'Сводка радарного наблюдения A-SMGCS и телематики ГЛОНАСС',
+    scope: 'read',
+    description: 'Диагностика интеграции с аэродромным радаром обзора лётного поля A-SMGCS (ASTERIX Cat 011/012) и телематической платформой мониторинга спецтехники ГЛОНАСС EGTS.',
+    responseStatus: 200,
+    responseBody: {
+      asmgcs: {
+        system: 'A-SMGCS',
+        radarProtocol: 'ASTERIX Cat 011/012',
+        status: 'OPERATIONAL',
+        activeRadarBlocks: 1
+      },
+      glonassTelematics: {
+        system: 'Бортовые ГЛОНАСС-трекеры спецтехники',
+        protocol: 'EGTS',
+        status: 'OPERATIONAL',
+        speedDropsDetected: 0
+      },
+      architecturalBypass: {
+        mtkRunning: true,
+        bypassEngaged: false
+      }
+    }
+  },
+  {
+    id: 'telematics-inject',
+    category: 'TELEMATICS',
+    method: 'POST',
+    path: '/api/v1/road-blocks/telematics',
+    summary: 'Передача события радара A-SMGCS или затора ГЛОНАСС',
+    scope: 'calls:write',
+    description: 'Автоматическая фиксация конфликта движения: буксировка ВС по данным A-SMGCS или падение скорости потока спецтехники ниже 6 км/ч по данным ГЛОНАСС.',
+    requestBody: {
+      source: 'A_SMGCS',
+      callsign: 'AFL1402',
+      radarTrackId: 'TRK-9812',
+      stand: '145',
+      event: 'TOWING_CONFLICT',
+      durationMin: 20
+    },
+    responseStatus: 200,
+    responseBody: {
+      source: 'A_SMGCS',
+      protocol: 'ASTERIX Cat 011/012',
+      congestionDetected: null,
+      radarEvent: 'TOWING_CONFLICT',
+      roadBlockCreated: { id: 'closure-16', label: 'Стоянка 145' }
+    }
+  },
 
   // ── PARTS & LOGISTICS ──
   {
@@ -488,8 +753,59 @@ const API_DOCS: ApiDocItem[] = [
       ]
     }
   },
+  {
+    id: 'parts-movements',
+    category: 'PARTS',
+    method: 'POST',
+    path: '/api/v1/parts/stock/movements',
+    summary: 'Межскладское перемещение и списание запчастей ЗИП',
+    scope: 'parts:write',
+    description: 'Отражение логистических операций склада: перемещение деталей между складами Северного и Южного комплексов, выдача в работу или оприходование пополнения.',
+    requestBody: {
+      fromStoreId: 'STORE_NORTH',
+      toStoreId: 'STORE_SOUTH',
+      partNumber: '29-11-01',
+      quantity: 2,
+      reason: 'Балансировка под расписание широкофюзеляжных бортов'
+    },
+    responseStatus: 201,
+    responseBody: { ok: true, movementId: 'MOV-4012', applied: true }
+  },
+  {
+    id: 'parts-item-patch',
+    category: 'PARTS',
+    method: 'PATCH',
+    path: '/api/v1/parts/items/{part}',
+    summary: 'Редактирование каталожных параметров детали ЗИП',
+    scope: 'parts:write',
+    description: 'Привязка каталожного номера (P/N), установка неснижаемого остатка и связка со списком типовых дефектов ATA.',
+    requestBody: { partNumber: '29-11-01-REV-C', minStockThreshold: 3 },
+    responseStatus: 200,
+    responseBody: { name: 'уплотнительное кольцо гидронасоса', partNumber: '29-11-01-REV-C', minStockThreshold: 3 }
+  },
 
   // ── EMERGENCY & SAFETY ──
+  {
+    id: 'em-alerts',
+    category: 'EMERGENCY',
+    method: 'GET',
+    path: '/api/v1/alerts',
+    summary: 'Сводка критических системных алертов смены',
+    scope: 'read',
+    description: 'Единый поток срочных предупреждений: риски срыва норматива SLA, вызовы без ответа инженера, отсутствие деталей на складе, объявление ЧС.',
+    responseStatus: 200,
+    responseBody: [
+      {
+        kind: 'SLA_RISK',
+        severity: 'amber',
+        callId: 'CALL-104',
+        stand: '145',
+        priority: 'URGENT',
+        leftMin: 3.5,
+        message: 'Расчётное время прибытия превышает норматив на 2.1 мин из-за объезда перекрытой РД'
+      }
+    ]
+  },
   {
     id: 'em-declare',
     category: 'EMERGENCY',
@@ -617,6 +933,44 @@ const API_DOCS: ApiDocItem[] = [
   },
 
   // ── SHIFT & AUDIT ──
+  {
+    id: 'shift-regulation-get',
+    category: 'SHIFT',
+    method: 'GET',
+    path: '/api/v1/regulation',
+    summary: 'Действующий регламент смены ОТО и параметры оптимизатора',
+    scope: 'read',
+    description: 'Получение текущих нормативов: базовый SLA выезда (мин), лимит подтверждения вызова инженером (сек), режим приоритетов и штрафы венгерского алгоритма.',
+    responseStatus: 200,
+    responseBody: {
+      values: { slaMinutes: 15, priorityMode: 'AOG_FIRST', replySec: 60, mccEnabled: true },
+      params: [{ key: 'slaMinutes', kind: 'number', label: 'Норматив прибытия (мин)', min: 5, max: 60, step: 1 }]
+    }
+  },
+  {
+    id: 'shift-regulation-patch',
+    category: 'SHIFT',
+    method: 'PATCH',
+    path: '/api/v1/regulation',
+    summary: 'Оперативная корректировка регламента смены',
+    scope: 'shift:write',
+    description: 'Изменение параметров SLA, включение обязательного визирования решений через MCC или смена весов алгоритма назначения.',
+    requestBody: { slaMinutes: 12, replySec: 45 },
+    responseStatus: 200,
+    responseBody: { ok: true, updated: { slaMinutes: 12, replySec: 45 } }
+  },
+  {
+    id: 'shift-weather-put',
+    category: 'SHIFT',
+    method: 'PUT',
+    path: '/api/v1/shift/weather',
+    summary: 'Установка метеорологического режима (CLEAR, RAIN, SNOW, STORM)',
+    scope: 'shift:write',
+    description: 'Переключение погодных условий смены. Скорости пеших инженеров и транспорта автоматически масштабируются с учётом коэффициентов сцепления и осадков.',
+    requestBody: { mode: 'SNOW' },
+    responseStatus: 200,
+    responseBody: { weather: 'SNOW', speedReductionFactor: 0.85 }
+  },
   {
     id: 'shift-journal',
     category: 'SHIFT',
@@ -822,55 +1176,6 @@ export const IntegrationsTab: React.FC<{ session: Session }> = ({ session }) => 
   return (
     <div className="space-y-3.5 max-w-[1400px]">
       {error && <Inset tone="danger">{error}</Inset>}
-
-      {/* Верхний сводный блок KPI и режима интеграции */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
-        <div className="ui-panel p-3 border" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
-          <div className="flex items-center justify-between text-[11.5px]" style={{ color: 'var(--text-3)' }}>
-            <span>Режим авторизации</span>
-            <Shield className="w-3.5 h-3.5" style={{ color: access.openAccess ? 'var(--ok)' : 'var(--accent)' }} />
-          </div>
-          <div className="mt-1 flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: access.openAccess ? 'var(--ok)' : 'var(--accent)' }} />
-            <span className="text-[13px] font-semibold truncate" style={{ color: 'var(--text)' }}>
-              {access.openAccess ? 'Sandbox (Открытый)' : 'Строгий (API-ключи)'}
-            </span>
-          </div>
-        </div>
-
-        <div className="ui-panel p-3 border" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
-          <div className="flex items-center justify-between text-[11.5px]" style={{ color: 'var(--text-3)' }}>
-            <span>Спецификация REST API</span>
-            <Code2 className="w-3.5 h-3.5" style={{ color: 'var(--text-3)' }} />
-          </div>
-          <div className="mt-1 flex items-baseline gap-2">
-            <span className="num text-[22px] font-bold" style={{ color: 'var(--text)' }}>{API_DOCS.length}</span>
-            <span className="text-[12px]" style={{ color: 'var(--text-3)' }}>методов /api/v1</span>
-          </div>
-        </div>
-
-        <div className="ui-panel p-3 border" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
-          <div className="flex items-center justify-between text-[11.5px]" style={{ color: 'var(--text-3)' }}>
-            <span>Внешние системы</span>
-            <KeyRound className="w-3.5 h-3.5" style={{ color: 'var(--text-3)' }} />
-          </div>
-          <div className="mt-1 flex items-baseline gap-2">
-            <span className="num text-[22px] font-bold" style={{ color: 'var(--text)' }}>{keys.length}</span>
-            <span className="text-[12px]" style={{ color: 'var(--text-3)' }}>активных ключей</span>
-          </div>
-        </div>
-
-        <div className="ui-panel p-3 border" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
-          <div className="flex items-center justify-between text-[11.5px]" style={{ color: 'var(--text-3)' }}>
-            <span>Вебхуки и SSE лента</span>
-            <Webhook className="w-3.5 h-3.5" style={{ color: 'var(--text-3)' }} />
-          </div>
-          <div className="mt-1 flex items-baseline gap-2">
-            <span className="num text-[22px] font-bold" style={{ color: 'var(--text)' }}>{hooks.length}</span>
-            <span className="text-[12px]" style={{ color: 'var(--text-3)' }}>подписок</span>
-          </div>
-        </div>
-      </div>
 
       {/* Панель управления и навигации */}
       <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5">
