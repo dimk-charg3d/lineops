@@ -62,6 +62,8 @@ interface EngineerPhoneProps {
   onClose: () => void;
   /** Слева открыта панель готовности: телефон сдвигается правее неё */
   offsetForPanel?: boolean;
+  /** Код смены (комната), в которой работает диспетчерская */
+  room?: string;
 }
 
 export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
@@ -81,7 +83,8 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
   onEmergencyAck,
   onMccFinding,
   onClose,
-  offsetForPanel
+  offsetForPanel,
+  room
 }) => {
   const myEmergency = useMemo(() => (workerId ? engineerEmergencies(emergency, workers, workerId)[0] : undefined), [emergency, workers, workerId]);
   const emergencyAlarm = !!myEmergency?.affected && myEmergency.state !== 'SHELTERED' && !myEmergency.acked;
@@ -125,7 +128,8 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
 
   const openPhoneWindow = useCallback(() => {
     if (!worker) return;
-    const url = `${window.location.pathname}#/engineer?w=${encodeURIComponent(worker.id)}&mode=tab`;
+    const roomParam = room ? `&room=${encodeURIComponent(room)}` : '';
+    const url = `${window.location.pathname}#/engineer?w=${encodeURIComponent(worker.id)}${roomParam}&mode=tab`;
     const w = 412;
     const h = 915;
     const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - w) / 2));
@@ -134,7 +138,7 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
     if (!win) {
       window.open(url, '_blank');
     }
-  }, [worker]);
+  }, [worker, room]);
 
   if (!worker) return null;
 

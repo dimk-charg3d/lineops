@@ -14,10 +14,10 @@ initDevtoolsBanner();
 
 const PitchHost = React.lazy(() => import('./pitch/PitchHost').then(m => ({ default: m.PitchHost })));
 
-// Приложение инженера (PWA) — тот же сайт по адресу `#/engineer`
-const isEngineer = window.location.hash.startsWith('#/engineer')
-// Отдельный кабинет начальника смены — `#/shift-lead`
-const isShiftLead = window.location.hash.startsWith('#/shift-lead')
+// Приложение инженера (PWA) — тот же сайт по адресу `#/engineer` или `/engineer`
+const isEngineer = window.location.hash.startsWith('#/engineer') || window.location.pathname.endsWith('/engineer') || window.location.pathname.endsWith('/engineer/')
+// Отдельный кабинет начальника смены — `#/shift-lead` или `/shift-lead`
+const isShiftLead = window.location.hash.startsWith('#/shift-lead') || window.location.pathname.endsWith('/shift-lead') || window.location.pathname.endsWith('/shift-lead/')
 
 // Маршруты «из коробки» (если сборка их содержит) — до первого обращения к серверу
 void net.seedDefaults()

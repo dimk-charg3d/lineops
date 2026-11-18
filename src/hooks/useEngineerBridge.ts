@@ -30,6 +30,8 @@ interface Params {
   onEmergencyAck?: (workerId: string, sheltered: boolean) => void;
   /** Инженер сообщил, что нашёл при осмотре */
   onMccFinding?: (taskId: string, finding: MccFinding, workerId: string, note?: string) => void;
+  /** Код смены (комната), в которой работает диспетчерская */
+  room?: string;
 }
 
 export interface EngineerBridgeState {
@@ -37,10 +39,10 @@ export interface EngineerBridgeState {
   connectedWorkerIds: string[];
 }
 
-export function useEngineerBridge({ workers, tasks, notifications, simClockSec, shiftStartHour, airfieldMode, onRespond, onWithdraw, onSetPriority, emergency, onEmergencyAck, onMccFinding }: Params): EngineerBridgeState {
+export function useEngineerBridge({ workers, tasks, notifications, simClockSec, shiftStartHour, airfieldMode, onRespond, onWithdraw, onSetPriority, emergency, onEmergencyAck, onMccFinding, room }: Params): EngineerBridgeState {
   const [tabIds, setTabIds] = useState<string[]>([]);
   const channelRef = useRef<BroadcastChannel | null>(null);
-  const latest = useRef({ workers, tasks, notifications, simClockSec, shiftStartHour, airfieldMode, emergency });
+  const latest = useRef({ workers, tasks, notifications, simClockSec, shiftStartHour, airfieldMode, emergency, room });
   const emergencyAckRef = useRef(onEmergencyAck);
   emergencyAckRef.current = onEmergencyAck;
   const findingRef = useRef(onMccFinding);
@@ -48,14 +50,14 @@ export function useEngineerBridge({ workers, tasks, notifications, simClockSec, 
   const respondRef = useRef(onRespond);
   const withdrawRef = useRef(onWithdraw);
   const priorityRef = useRef(onSetPriority);
-  latest.current = { workers, tasks, notifications, simClockSec, shiftStartHour, airfieldMode, emergency };
+  latest.current = { workers, tasks, notifications, simClockSec, shiftStartHour, airfieldMode, emergency, room };
   respondRef.current = onRespond;
   withdrawRef.current = onWithdraw;
   priorityRef.current = onSetPriority;
 
   const publish = () => {
-    const { workers: w, tasks: t, notifications: n, simClockSec: c, shiftStartHour: h, airfieldMode: a, emergency: e } = latest.current;
-    try { channelRef.current?.postMessage(buildSnapshot(w, t, n, c, Date.now(), a, h, e)); } catch { /* канал закрыт */ }
+    const { workers: w, tasks: t, notifications: n, simClockSec: c, shiftStartHour: h, airfieldMode: a, emergency: e, room: r } = latest.current;
+    try { channelRef.current?.postMessage(buildSnapshot(w, t, n, c, Date.now(), a, h, e, r)); } catch { /* канал закрыт */ }
   };
   const publishRef = useRef(publish);
   publishRef.current = publish;

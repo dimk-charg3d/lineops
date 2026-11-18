@@ -14,7 +14,10 @@ self.addEventListener('activate', event => {
 
 self.addEventListener('fetch', event => {
   const req = event.request;
-  if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  let url;
+  try { url = new URL(req.url); } catch { return; }
+  if (req.method !== 'GET' || url.origin !== self.location.origin) return;
+  if (url.pathname.includes('/api/') || url.pathname.endsWith('/ws')) return;
   event.respondWith(
     fetch(req)
       .then(res => {

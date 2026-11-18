@@ -86,4 +86,8 @@ describe('баннер о снятом вызове', () => {
     expect(buildSnapshot([], [], [], 0, 1000, 'SVO', 6).shiftStartHour).toBe(6);
     expect('shiftStartHour' in buildSnapshot([], [], [], 0, 1000)).toBe(false);
   });
+
+  it('снимок несёт код комнаты (room) для связи чата и событий', () => {
+    expect(buildSnapshot([], [], [], 0, 1000, undefined, undefined, null, 'K7Q2').room).toBe('K7Q2');
+  });
 });

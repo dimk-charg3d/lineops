@@ -638,7 +638,8 @@ export function App() {
 
   const bridge = useEngineerBridge({ workers, tasks, notifications: crewNotifications, simClockSec, shiftStartHour, airfieldMode, onRespond: respondToNotification, onWithdraw: withdrawFromCall,
     onSetPriority: (taskId, priority, workerId) => setTaskPriority(taskId, priority, 'ENGINEER', workerId), emergency, onEmergencyAck: emergencyAck,
-    onMccFinding: (taskId, finding, workerId, note) => mccFinding(taskId, finding, workerId, note) });
+    onMccFinding: (taskId, finding, workerId, note) => mccFinding(taskId, finding, workerId, note),
+    room: serverAuth.session?.room || 'local' });
 
   // Вход начат как продолжение прошлой смены: сказать об этом один раз
   useEffect(() => {
@@ -1677,6 +1678,7 @@ export function App() {
             onMccFinding={mccFinding}
             onClose={() => setIsPhoneOpen(false)}
             offsetForPanel={showCoverage}
+            room={serverAuth.session?.room || 'local'}
           />
         )}
 
