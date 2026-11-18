@@ -48,7 +48,7 @@ export interface RightPanelProps {
   /** Решение MCC по дефекту после осмотра (начальник смены) */
   onMccDecision?: (taskId: string, input: MccDecisionInput) => void;
   /** Приоритет вызова в обе стороны; пересчёт очереди и назначений делает ядро */
-  onSetPriority: (taskId: string, priority: TaskPriority) => void;
+  onSetPriority?: (taskId: string, priority: TaskPriority) => void;
   role: Role;
   onOpenPhone: (workerId: string) => void;
   /** Открыть чат LineTime с выбранным сотрудником / заявителем */

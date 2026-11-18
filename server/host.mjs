@@ -295,7 +295,27 @@ export class ShiftHost {
     this.publishedVersion = -1;
     this.skippedPublish = false;
     this.revision = 0;
-    this.chatMessages = store.getChatMessages ? store.getChatMessages(300) : [];
+    this.chatMessages = [];
+    if (store.getChatMessages) {
+      try {
+        const res = store.getChatMessages(300);
+        if (Array.isArray(res)) {
+          this.chatMessages = res;
+        } else if (res && typeof res.then === 'function') {
+          res.then(msgs => {
+            if (Array.isArray(msgs)) {
+              const existingIds = new Set(this.chatMessages.map(m => m.id));
+              const fromDb = msgs.filter(m => !existingIds.has(m.id));
+              this.chatMessages = [...fromDb, ...this.chatMessages];
+            }
+          }).catch(err => {
+            this.log.warn('chat_restore_error', { err: String(err) });
+          });
+        }
+      } catch (err) {
+        this.log.warn('chat_load_error', { err: String(err) });
+      }
+    }
 
     const saved = store.latestSnapshot();
     if (saved) {
@@ -710,7 +730,7 @@ export class ShiftHost {
     }
     if (msg.t === 'chat_history') {
       const limit = Math.min(Math.max(1, typeof msg.limit === 'number' ? msg.limit : 100), 200);
-      const msgs = (this.chatMessages || []).slice(-limit);
+      const msgs = (Array.isArray(this.chatMessages) ? this.chatMessages : []).slice(-limit);
       client.send({ t: 'chat_history', messages: msgs });
       return;
     }
@@ -750,7 +770,7 @@ export class ShiftHost {
       transcription,
       timestamp: this.now()
     };
-    if (!this.chatMessages) this.chatMessages = [];
+    if (!Array.isArray(this.chatMessages)) this.chatMessages = [];
     this.chatMessages.push(msg);
     if (this.chatMessages.length > 200) this.chatMessages.shift();
     try { this.store.addChatMessage?.(msg); } catch (e) { this.log.warn('chat_db_error', { err: String(e) }); }
@@ -769,7 +789,7 @@ export class ShiftHost {
   }
 
   #onChatUpdate(client, update) {
-    if (!this.chatMessages || !update || typeof update !== 'object') return;
+    if (!Array.isArray(this.chatMessages) || !update || typeof update !== 'object') return;
     const target = this.chatMessages.find(m => m.id === update.id);
     if (!target) return;
     const uid = (typeof update.senderId === 'string' && update.senderId) ? update.senderId.slice(0, 80) : (client.workerId || client.login || 'desk');
@@ -818,7 +838,7 @@ export class ShiftHost {
   }
 
   #onChatMarkRead(client, msg) {
-    if (!this.chatMessages || !msg || typeof msg !== 'object') return;
+    if (!Array.isArray(this.chatMessages) || !msg || typeof msg !== 'object') return;
     const uid = client.workerId || client.login || 'desk';
     const contactId = String(msg.contactId);
     let changed = false;
