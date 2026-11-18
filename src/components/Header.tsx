@@ -26,7 +26,7 @@ import { getRegulation } from '../services/regulation';
 import { formatShortName } from '../services/operatorProfile';
 import { botLink, leadStart, TELEGRAM_BOT } from '../utils/telegram';
 import {
-  Sun, Moon, Pause, Play, Users, Clock, ChevronDown, PencilRuler, Smartphone, ListChecks, GanttChart, Cloud, Menu, Check, Send, Power, Plane, NotebookText, History, Flame, Link2, Trophy, UserCheck, MessageSquare, ExternalLink } from 'lucide-react';
+  Sun, Moon, Pause, Play, BarChart3, Presentation, Users, Clock, ChevronDown, PencilRuler, Smartphone, ListChecks, GanttChart, Cloud, Menu, Check, Send, Power, Plane, NotebookText, History, Flame, Link2, Trophy, UserCheck, MessageSquare, ExternalLink } from 'lucide-react';
 
 interface HeaderProps {
   tasks: OtoTask[];
@@ -620,17 +620,6 @@ export const Header: React.FC<HeaderProps> = ({
                   )}
                 </>
               )}
-              <button className={menuItem} onClick={onToggleAircraft} role="switch" aria-checked={showAircraft}>
-                <Plane className="w-4 h-4" style={{ color: showAircraft ? 'var(--accent)' : 'var(--text-3)' }} />
-                <span className="flex-1">Самолёты на карте</span>
-                <span className="num text-[11px]" style={{ color: 'var(--text-3)' }}>{showAircraft ? 'вкл' : 'выкл'}</span>
-              </button>
-              <button className={menuItem} onClick={onToggleHeat} role="switch" aria-checked={showHeat} title="Где вызовы вероятнее всего: размер бортов, плотность стоянок, близость к полосе. По этой карте расставляются люди">
-                <Flame className="w-4 h-4" style={{ color: showHeat ? 'var(--accent)' : 'var(--text-3)' }} />
-                <span className="flex-1">Тепловая карта стоянок</span>
-                <span className="num text-[11px]" style={{ color: 'var(--text-3)' }}>{showHeat ? 'вкл' : 'выкл'}</span>
-              </button>
-
               {server?.onEndShift && (
                 confirmEnd ? (
                   <div className="mx-2.5 my-1.5 p-2.5 rounded-lg space-y-2" style={{ background: 'var(--surface-2)' }}>
@@ -671,15 +660,38 @@ export const Header: React.FC<HeaderProps> = ({
               ))}
               <div className="my-1.5 h-px" style={{ background: 'var(--border)' }} />
               {onOpenContest && (
-                <button
-                  className={menuItem}
-                  onClick={() => { onOpenContest(); setIsMoreOpen(false); }}
-                  title="О конкурсе «Инженеры транспорта», авторах, благодарности и ссылки на материалы"
-                >
-                  <Trophy className="w-4 h-4 text-sky-400" />
-                  <span className="flex-1 font-medium">Конкурс</span>
-                  <span className="ui-tag text-[10.5px]">2026</span>
-                </button>
+                <div className="p-2 mx-1 my-1 rounded-lg border border-sky-500/25 bg-sky-500/[0.04] space-y-1.5">
+                  <button
+                    type="button"
+                    className="w-full flex items-center gap-2 text-left cursor-pointer hover:opacity-85 transition-opacity"
+                    onClick={() => { onOpenContest(); setIsMoreOpen(false); }}
+                    title="О конкурсе «Инженеры транспорта», авторах, благодарности и ссылки на материалы"
+                  >
+                    <Trophy className="w-4 h-4 text-sky-400 shrink-0" />
+                    <span className="flex-1 font-semibold text-[13px] text-sky-300">Конкурс 2026</span>
+                    <span className="ui-tag text-[10.5px]">о проекте</span>
+                  </button>
+                  <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                    <button
+                      type="button"
+                      className="ui-btn ui-btn-sm justify-center gap-1.5 text-[11.5px]"
+                      onClick={() => { onOpenAnalytics(); setIsMoreOpen(false); }}
+                      title="Контрольные тесты, сравнение стратегий, экономика (A)"
+                    >
+                      <BarChart3 className="w-3.5 h-3.5 text-sky-400" />
+                      <span>Алгоритм</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="ui-btn ui-btn-sm justify-center gap-1.5 text-[11.5px]"
+                      onClick={() => { window.dispatchEvent(new Event('lineops:pitch')); setIsMoreOpen(false); }}
+                      title="10 слайдов проекта прямо в приложении (P)"
+                    >
+                      <Presentation className="w-3.5 h-3.5 text-sky-400" />
+                      <span>Слайды (P)</span>
+                    </button>
+                  </div>
+                </div>
               )}
             </div>
           )}
