@@ -3,7 +3,7 @@ import React from 'react';
 import { canServe } from '../../core/qualification';
 import { ESCALATION_TITLE } from '../../core/escalation';
 import { can, deniedReason } from '../../core/roles';
-import { TaskPriority, OtoTask } from '../../types';
+import { OtoTask } from '../../types';
 import { calculateTaskTransitProgressPct, formatCompletedTaskDuration } from '../../utils';
 import { formatSimClock } from '../../utils/time';
 import { ChevronDown, MessageSquare, Smartphone, X, AlertTriangle, UserMinus } from 'lucide-react';
@@ -16,7 +16,7 @@ import { MccDecisionCard } from '../MccDecisionCard';
 import { MCC_FINDING_LABEL } from '../../services/mcc';
 
 export function renderTask(m: PanelModel, task: OtoTask) {
-  const { manualReasonByTask, setManualReasonByTask, onSelectStand, workers, simClockSec, onManualAssign, onCancelTask, onUnassign, onCascadeDecision, onSetPriority, role, onOpenPhone, expandedTaskId, setExpandedTaskId, cancelAsk, setCancelAsk, manualWorkerByTask, setManualWorkerByTask, unassignTarget, setUnassignTarget, unassignReason, setUnassignReason, workerById, active, statByTask, notesByTask } = m;
+  const { manualReasonByTask, setManualReasonByTask, onSelectStand, workers, simClockSec, onManualAssign, onCancelTask, onUnassign, onCascadeDecision, role, onOpenPhone, expandedTaskId, setExpandedTaskId, cancelAsk, setCancelAsk, manualWorkerByTask, setManualWorkerByTask, unassignTarget, setUnassignTarget, unassignReason, setUnassignReason, workerById, active, statByTask, notesByTask } = m;
   const isExpanded = expandedTaskId === task.id;
   // Борт вне стоянки (фантом): где он и кто разрешает выезд к нему
   const offStand = m.stands.find(st => st.id === task.standId)?.offStand;
@@ -413,27 +413,6 @@ export function renderTask(m: PanelModel, task: OtoTask) {
                 </button>
               </div>
               <input className="ui-input mt-1.5 w-full" value={manualReasonByTask[task.id] ?? ''} maxLength={200} onChange={e => setManualReasonByTask(prev => ({ ...prev, [task.id]: e.target.value }))} placeholder="Причина (в журнал)" aria-label="Причина ручного назначения" />
-            </div>
-          )}
-
-          {!isCompleted && (
-            <div>
-              <div className="ui-label mb-1">Приоритет</div>
-              <div className="ui-seg">
-                {(['AOG', 'URGENT', 'ROUTINE'] as TaskPriority[]).map(p => (
-                  <button key={p} type="button" data-active={task.priority === p} onClick={() => { if (task.priority !== p) onSetPriority(task.id, p); }}>
-                    {PRIORITY_LABEL[p]}
-                  </button>
-                ))}
-              </div>
-              {(() => {
-                const last = task.priorityLog?.at(-1);
-                return last ? (
-                  <div className="text-[12px] mt-1" style={{ color: 'var(--text-3)' }}>
-                    {PRIORITY_LABEL[last.to]}: {last.by === 'ENGINEER' ? `инженер${last.workerName ? ` ${last.workerName}` : ''}` : last.by === 'MCC' ? 'решение MCC' : 'диспетчер'}, <span className="num">{formatSimClock(last.atSimSec)}</span>
-                  </div>
-                ) : null;
-              })()}
             </div>
           )}
 

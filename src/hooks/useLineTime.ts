@@ -58,21 +58,27 @@ export function useLineTime(opts: UseLineTimeOptions) {
   const [activeContactId, setActiveContactId] = useState<string | null>('all');
   const broadcastRef = useRef<BroadcastChannel | null>(null);
 
-  // Восстановление полных медиаданных из IndexedDB (без лимитов localStorage)
+  // Сброс и загрузка истории при смене комнаты или пользователя
   useEffect(() => {
+    const initial = loadChatHistory(room).filter(m => !m.room || m.room === room);
+    setMessages(initial);
+    setActiveContactId('all');
+
     let active = true;
     void loadChatFromIndexedDB(room).then(idb => {
       if (!active || !idb || idb.length === 0) return;
       setMessages(prev => {
-        const byId = new Map(idb.map(m => [m.id, m]));
+        const byId = new Map(idb.filter(m => !m.room || m.room === room).map(m => [m.id, m]));
         for (const p of prev) {
-          if (!byId.has(p.id)) byId.set(p.id, p);
+          if ((!p.room || p.room === room) && !byId.has(p.id)) {
+            byId.set(p.id, p);
+          }
         }
         return Array.from(byId.values()).sort((a, b) => a.timestamp - b.timestamp);
       });
     });
     return () => { active = false; };
-  }, [room]);
+  }, [room, currentUser.id]);
 
   // Синхронизация с BroadcastChannel
   useEffect(() => {
@@ -153,12 +159,13 @@ export function useLineTime(opts: UseLineTimeOptions) {
       }
     }, 10_000);
     return () => clearInterval(interval);
-  }, [serverLink, room, requestHistory]);
+  }, [serverLink, room, currentUser.id, requestHistory]);
 
   // Приём сообщений извне (вызывается из ServerLink onMessage)
   const handleIncomingServerMessage = useCallback((raw: Record<string, unknown>) => {
     if (raw.t === 'chat_msg' && raw.message && typeof raw.message === 'object') {
       const msg = raw.message as ChatMessage;
+      if (msg.room && msg.room !== room) return;
       if (msg.senderId !== currentUser.id) {
         playNotificationChime();
       }
@@ -174,6 +181,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
       } catch { /* канал закрыт */ }
     } else if (raw.t === 'chat_updated' && raw.message && typeof raw.message === 'object') {
       const updated = raw.message as ChatMessage;
+      if (updated.room && updated.room !== room) return;
       setMessages(prev => {
         const next = prev.map(m => m.id === updated.id ? { ...m, ...updated } : m);
         saveChatHistory(room, next);
@@ -201,18 +209,22 @@ export function useLineTime(opts: UseLineTimeOptions) {
         return prev;
       });
     } else if (raw.t === 'chat_history' && Array.isArray(raw.messages)) {
+      const incoming = (raw.messages as ChatMessage[]).filter(m => Boolean(m && m.id && (!m.room || m.room === room)));
       setMessages(prev => {
         const byId = new Map<string, ChatMessage>();
-        prev.forEach(m => byId.set(m.id, m));
-        (raw.messages as ChatMessage[]).forEach(m => {
-          if (m && m.id) byId.set(m.id, m);
+        incoming.forEach(m => byId.set(m.id, m));
+        // Добавляем из prev только сообщения текущей комнаты
+        prev.forEach(m => {
+          if (m && m.id && (!m.room || m.room === room)) {
+            if (!byId.has(m.id)) byId.set(m.id, m);
+          }
         });
         const combined = Array.from(byId.values()).sort((a, b) => a.timestamp - b.timestamp);
         saveChatHistory(room, combined);
         return combined;
       });
     }
-  }, [room]);
+  }, [currentUser.id, room]);
 
   // Отправка сообщения
   const sendMessage = useCallback((
@@ -290,6 +302,10 @@ export function useLineTime(opts: UseLineTimeOptions) {
 
   // Архив чатов (до 100 завершённых диалогов и задач)
   const [archive, setArchive] = useState<ArchivedChatSummary[]>(() => loadChatArchive(room));
+
+  useEffect(() => {
+    setArchive(loadChatArchive(room));
+  }, [room]);
 
   // Автоматическое наполнение единого архива: завершённые вызовы и диалоги старше 7 дней
   useEffect(() => {

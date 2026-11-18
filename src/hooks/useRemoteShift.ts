@@ -84,6 +84,9 @@ export function useRemoteShift(session: Session | null, onWsMessage?: (m: Record
       onStatus: s => {
         setStatus(s);
         setLostAt(prev => (s === 'open' ? null : prev ?? Date.now()));
+        if (s === 'open') {
+          link.send({ t: 'chat_history' });
+        }
         // Смены больше нет или вход не принят: показывать нечего. При обрыве экран держит последнее состояние
         if (s === 'denied' || s === 'room_closed') setState(null);
       },
@@ -133,7 +136,7 @@ export function useRemoteShift(session: Session | null, onWsMessage?: (m: Record
           // Текст присылает сервер; свой словарь — на случай прежней версии сервера
           const text = typeof m.message === 'string' && m.message ? m.message : REJECT_TEXT[m.error] || `Сервер отклонил действие: ${m.error}`;
           setToast({ message: text, durationMs: 5000, id: ++toastSeq.current });
-        } else if (m.t === 'chat_msg' || m.t === 'chat_history') {
+        } else if (m.t === 'chat_msg' || m.t === 'chat_history' || m.t === 'chat_updated' || m.t === 'chat_read') {
           onWsMessage?.(m);
         }
       }

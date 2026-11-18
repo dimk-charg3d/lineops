@@ -145,61 +145,54 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
   return (
     <div
       ref={boxRef}
-      className={`absolute z-30 w-[336px] select-none ${pos ? '' : 'bottom-3'}`}
+      className={`absolute z-30 w-[375px] select-none ${pos ? '' : 'bottom-3'}`}
       style={pos ? { left: pos.x, top: pos.y } : { left: offsetForPanel ? 384 : 12, maxHeight: 'calc(100% - 68px)' }}
       onDoubleClick={e => {
         const tag = (e.target as HTMLElement).tagName;
         if (tag === 'INPUT' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'TEXTAREA') return;
         openPhoneWindow();
       }}
-      title="Двойной клик по корпусу — открыть в отдельном окне с размерами Android-смартфона (412×915)"
+      title="Двойной клик по корпусу — открыть в отдельном окне с размерами смартфона (412×915)"
     >
-      {/* Боковые кнопки Android (кнопка питания и качель громкости справа) */}
-      <div className="absolute -right-[11px] top-28 w-[3px] h-10 bg-[#3a4454] rounded-r-sm" title="Питание" />
-      <div className="absolute -right-[11px] top-42 w-[3px] h-16 bg-[#3a4454] rounded-r-sm" title="Громкость" />
-
-      {/* Корпус Android-смартфона */}
+      {/* Корпус устройства: строгие пропорции и реалистичные радиусы скругления */}
       <div
-        className="flex flex-col overflow-hidden relative"
+        className="flex flex-col overflow-hidden relative shadow-2xl"
         style={{
-          height: 'min(640px, calc(100vh - 130px))',
-          borderRadius: 36,
-          border: '8px solid #1a202c',
+          height: 'min(740px, calc(100vh - 84px))',
+          borderRadius: 20,
+          border: '2px solid rgba(255, 255, 255, 0.14)',
           background: 'var(--surface)',
-          boxShadow: '0 25px 60px -15px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.08), inset 0 0 0 1px rgba(0, 0, 0, 0.6)'
+          boxShadow: '0 25px 60px -12px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.08)'
         }}
       >
-        {/* Разговорный динамик в верхней рамке */}
-        <div className="absolute top-1 left-1/2 -translate-x-1/2 w-12 h-1 bg-[#2d3748] rounded-full z-20" />
-
-        {/* Строка состояния Android + камера Punch-hole */}
+        {/* Строка состояния устройства + фронтальная камера Punch-hole */}
         <div
-          className="flex items-center justify-between px-4 pt-2.5 pb-1 text-[11px] num select-none relative z-10"
-          style={{ color: 'var(--text-3)', cursor: 'grab', touchAction: 'none', background: 'rgba(0, 0, 0, 0.15)' }}
+          className="flex items-center justify-between px-3.5 pt-2 pb-1 text-[11px] num select-none relative z-10 border-b border-white/5"
+          style={{ color: 'var(--text-3)', cursor: 'grab', touchAction: 'none', background: 'rgba(0, 0, 0, 0.25)' }}
           onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}
           onDoubleClick={e => { e.stopPropagation(); if (e.altKey) resetPos(); else openPhoneWindow(); }}
           title="Потяните, чтобы переместить телефон; двойной клик — открыть окно телефона (Alt+двойной клик — сбросить позицию)"
         >
           {/* Часы */}
-          <span className="font-semibold text-[11.5px] tracking-tight pl-1">{formatSimClock(simClockSec).slice(0, 5)}</span>
+          <span className="font-semibold text-[11px] tracking-tight">{formatSimClock(simClockSec).slice(0, 5)}</span>
 
-          {/* Фронтальная камера (Android Punch-Hole) */}
+          {/* Фронтальная камера */}
           <div
-            className="w-3.5 h-3.5 rounded-full bg-black ring-1 ring-white/10 flex items-center justify-center cursor-pointer hover:ring-sky-500/50 transition-all shadow-inner"
+            className="w-2.5 h-2.5 rounded-full bg-black ring-1 ring-white/15 flex items-center justify-center cursor-pointer hover:ring-sky-500/50 transition-all shadow-inner"
             onClick={openPhoneWindow}
             title="Камера: клик откроет окно-телефон"
           >
-            <div className="w-1.5 h-1.5 rounded-full bg-[#0d1527] ring-1 ring-blue-500/20" />
+            <div className="w-1 h-1 rounded-full bg-[#0d1527]" />
           </div>
 
-          {/* Иконки Android: 5G, Wi-Fi, Батарея, кнопки действий */}
-          <div className="flex items-center gap-1.5 pr-1">
-            <span className="text-[9.5px] font-bold text-sky-400/90 leading-none">5G</span>
+          {/* Индикаторы связи и кнопки управления окном */}
+          <div className="flex items-center gap-1.5">
+            <span className="text-[9px] font-bold text-sky-400/90 leading-none">5G</span>
             <Wifi className="w-3 h-3 opacity-80" />
             <Battery className="w-3.5 h-3.5 opacity-80" />
             <button
               onClick={e => { e.stopPropagation(); openPhoneWindow(); }}
-              className="cursor-pointer hover:text-white transition-colors ml-0.5"
+              className="cursor-pointer hover:text-white transition-colors ml-1"
               title="Открыть в отдельном окне с размерами Android (412×915)"
               aria-label="Открыть в окне"
             >
@@ -259,14 +252,14 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
           <EngineerFeed worker={worker} current={current} history={history} task={task ? { ...task, mcc: engineerMccOf(task) } : undefined} simClockSec={simClockSec} onRespond={onRespond} onWithdraw={onWithdraw} scene={scene} emergency={myEmergency} onEmergencyAck={onEmergencyAck && workerId ? sheltered => onEmergencyAck(workerId, sheltered) : undefined} onSetPriority={onSetPriority && manualAck ? (taskId, priority) => onSetPriority(taskId, priority, worker.id) : undefined} onFinding={onMccFinding && manualAck ? (taskId, finding, note) => onMccFinding(taskId, finding, worker.id, note) : undefined} />
         </div>
 
-        {/* Нижняя полоса жестов Android (Gesture navigation bar) */}
+        {/* Нижняя полоса жестов */}
         <div
-          className="py-2 flex justify-center cursor-pointer hover:opacity-80 transition-opacity"
+          className="py-1.5 flex justify-center cursor-pointer hover:opacity-80 transition-opacity bg-black/10"
           onClick={openPhoneWindow}
           onDoubleClick={e => { e.stopPropagation(); openPhoneWindow(); }}
           title="Навигация Android: клик или двойной клик откроет окно-телефон"
         >
-          <div className="w-20 h-1 bg-white/40 rounded-full" />
+          <div className="w-28 h-1 bg-white/25 rounded-full" />
         </div>
       </div>
     </div>
