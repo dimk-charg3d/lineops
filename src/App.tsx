@@ -22,7 +22,7 @@ import { schemeArchive, layoutHash, type SchemeMeta } from './services/schemeArc
 import { scenarioNeedsConfirm } from './components/scenarioList';
 import type { AirfieldLayout } from './services/airfieldLayout';
 import { Role, can } from './core/roles';
-import { OtoTask, ThemeMode, AirportElement, AirportConnection, AirfieldMode, Worker } from './types';
+import { OtoTask, ThemeMode, AirportElement, AirportConnection, AirfieldMode, Worker, TaskPriority } from './types';
 import { airportKeyOf } from './engine/airports';
 import { OffStandPrompt, OffStandPromptState } from './components/OffStandPrompt';
 import { ClosureDialog, ClosuresPanel } from './components/ClosuresPanel';
@@ -442,11 +442,12 @@ export function App() {
     return () => window.removeEventListener('lineops:speed', handleSpeed);
   }, [setSimSpeed]);
   const builderTask = builderTaskId ? awaitingTasks.find(t => t.id === builderTaskId) ?? null : null;
-  // Варианты пересчитываются раз в 2 секунды смены: люди едут, освобождаются, время прибытия меняется
+  // Варианты пересчитываются не чаще раза в 1-2 секунды реального времени (или 20 сим-секунд на 20x): люди едут, освобождаются
+  const builderClockTick = builderTaskId ? Math.floor(simClockSec / Math.max(2, Math.round(simSpeed * 1.0))) : 0;
   const builderOptions = useMemo(
     () => (builderTaskId ? crewOptions(builderTaskId) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [builderTaskId, Math.floor(simClockSec / 2), workers.length, awaitingTasks.length]
+    [builderTaskId, builderClockTick, workers.length, awaitingTasks.length]
   );
 
   const timelineEmergencies = useMemo(() => [...emergencyLog, ...(emergency ? [emergency] : [])], [emergencyLog, emergency]);
@@ -619,7 +620,18 @@ export function App() {
   }, [workers.length, activeStands.length]);
 
   // Приложение инженера (#/engineer) в соседней вкладке: снимок наружу, ответы внутрь
-  const risks = useMemo(() => slaRisks(tasks, workers, simClockSec, getRegulation().slaWarnMin), [tasks, workers, simClockSec]);
+  // На 20x не пересчитываем на каждом 100мс тике: квантуем по скорости симуляции (~1-2с реального времени)
+  const slaTick = Math.floor(simClockSec / Math.max(5, Math.round(simSpeed * 1.0)));
+  const activeTasksKey = useMemo(
+    () => tasks.filter(t => t.status === 'QUEUED' || t.status === 'DISPATCHED').map(t => `${t.id}:${t.status}:${t.priority}:${t.crew.length}`).join(','),
+    [tasks]
+  );
+  const warnMin = getRegulation().slaWarnMin;
+  const risks = useMemo(
+    () => slaRisks(tasks, workers, simClockSec, warnMin),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeTasksKey, workers.length, slaTick, warnMin]
+  );
 
   const bridge = useEngineerBridge({ workers, tasks, notifications: crewNotifications, simClockSec, shiftStartHour, airfieldMode, onRespond: respondToNotification, onWithdraw: withdrawFromCall,
     onSetPriority: (taskId, priority, workerId) => setTaskPriority(taskId, priority, 'ENGINEER', workerId), emergency, onEmergencyAck: emergencyAck,
@@ -739,9 +751,9 @@ export function App() {
   }, [setIsPaused, setSimSpeed, isLocationBuilderOpen]);
 
   // Расчет покрытия перрона и рекомендаций по перестановке дежурных
-  // Считается только при включённом слое и не чаще раза в 2 сим-секунды:
+  // Считается только при включённом слое и не чаще раза в ~1с реального времени:
   // `workers` меняется каждый кадр, а расчёт покрытия стоит ~18 мс.
-  const coverageTick = Math.floor(simClockSec / 2);
+  const coverageTick = Math.floor(simClockSec / Math.max(2, Math.round(simSpeed * 0.5)));
   const coverageResult = useMemo(() => {
     if (!showCoverage) return { score: 1, coveredCount: 0, totalCount: 0, uncoveredPairs: [], standCoverages: [] };
     return coverageScore({
@@ -806,11 +818,13 @@ export function App() {
   };
 
   const openCallsCount = tasks.filter(t => t.status !== 'COMPLETED').length;
-  const requestScenario = (id: string) => {
-    if (scenarioNeedsConfirm(id, openCallsCount)) { setPendingScenarioId(id); return; }
+  const openCallsCountRef = useRef(openCallsCount);
+  openCallsCountRef.current = openCallsCount;
+  const requestScenario = useCallback((id: string) => {
+    if (scenarioNeedsConfirm(id, openCallsCountRef.current)) { setPendingScenarioId(id); return; }
     runScenario(id);
     setPanelTab('CALLS');
-  };
+  }, [runScenario]);
 
   const handleCloseBlueprint = useCallback(() => {
     try {
@@ -1142,6 +1156,70 @@ export function App() {
 
   const pendingNotifications = crewNotifications.filter(n => n.status === 'SENT').length;
 
+  const handleSetPriorityDispatcher = useCallback(
+    (taskId: string, priority: TaskPriority) => setTaskPriority(taskId, priority, 'DISPATCHER'),
+    [setTaskPriority]
+  );
+
+  const handleOpenChat = useCallback(
+    (contactId: string) => {
+      lineTime.setActiveContactId(contactId);
+      setIsChatOpen(true);
+    },
+    [lineTime.setActiveContactId]
+  );
+
+  const handleSelectStand = useCallback(
+    (standId: string) => {
+      setSelectedStandId(standId);
+      if (!tasksRef.current.some(t => t.status !== 'COMPLETED' && t.standId === standId)) setPanelTab('NEW');
+      else setPanelTab('CALLS');
+    },
+    [tasksRef]
+  );
+
+  const handleSelectWorker = useCallback((w: Worker) => {
+    setEditingWorker(w);
+  }, []);
+
+  const handleMoveWorker = useCallback((w: Worker, x: number, y: number) => {
+    moveWorker(w.id, x, y);
+  }, [moveWorker]);
+
+  const handleMapContextMenu = useCallback((x: number, y: number, screen: { x: number; y: number }, hit: { standId?: string; onFacility: boolean }) => {
+    setFieldPrompt(null);
+    const stand = hit.standId ? activeStands.find(s => s.id === hit.standId) : undefined;
+    const target = stand
+      ? { kind: 'STAND' as const, targets: [stand.id], label: `Стоянка ${stand.label.replace(/^Стоянка\s*/i, '')}`, points: [{ x: stand.x, y: stand.y }] }
+      : hit.onFacility ? null : closureTargetAt({ x, y }, { mode: airfieldMode, stands: realStands, elements: customElements, connections: customConnections });
+    setMapMenu({ x, y, screen, target, occupied: !!stand || hit.onFacility });
+  }, [activeStands, airfieldMode, realStands, customElements, customConnections]);
+
+  const closuresClockTick = Math.floor(simClockSec / Math.max(1, Math.round(simSpeed * 1.0)));
+  const viewTools = useMemo(() => (
+    <>
+      <ClosuresPanel closures={closures} simClockSec={simClockSec} onClear={clearClosure} />
+      <UnderlayControl
+        underlay={underlay}
+        notify={m => showNotification(m, 5000)}
+        onChange={next => {
+          setUnderlayState(next);
+          if (!saveUnderlay(airfieldMode, next)) showNotification('Подложка не поместилась в хранилище браузера: она останется до закрытия вкладки.', 6000);
+        }}
+      />
+      <button
+        type="button"
+        className={`ui-btn ui-btn-icon ${showCoverage ? 'ui-btn-active' : ''}`}
+        style={{ boxShadow: 'var(--shadow)' }}
+        onClick={() => setShowCoverage(prev => !prev)}
+        title={showCoverage ? 'Скрыть слой готовности перрона' : 'Готовность перрона: где бригада успевает за 15 мин, и автоперестановка'}
+        aria-label="Готовность перрона"
+        aria-pressed={showCoverage}
+      >
+        <ShieldCheck className="w-4 h-4" style={showCoverage ? { color: 'var(--ok)' } : undefined} />
+      </button>
+    </>
+  ), [closures, closuresClockTick, clearClosure, underlay, airfieldMode, showCoverage, showNotification]);
 
   return (
     <div className="h-screen w-screen overflow-hidden flex flex-col select-none relative" style={{ background: 'var(--bg)', color: 'var(--text)' }}>
@@ -1392,12 +1470,7 @@ export function App() {
           simClockRef={simClockRef}
           tasksRef={tasksRef}
           selectedStandId={selectedStandId}
-          onSelectStand={standId => {
-            setSelectedStandId(standId);
-            // Клик по свободной стоянке — начало нового вызова
-            if (!tasksRef.current.some(t => t.status !== 'COMPLETED' && t.standId === standId)) setPanelTab('NEW');
-            else setPanelTab('CALLS');
-          }}
+          onSelectStand={handleSelectStand}
           customElements={customElements}
           customConnections={customConnections}
           customDecor={customDecor}
@@ -1406,36 +1479,8 @@ export function App() {
           emergencyZone={emergencyDraft ?? emergency?.zone ?? null}
           emergencyPreview={!!emergencyDraft}
           emergencyShelters={emergencyShelters}
-          viewTools={<>
-            <ClosuresPanel closures={closures} simClockSec={simClockSec} onClear={clearClosure} />
-            <UnderlayControl
-              underlay={underlay}
-              notify={m => showNotification(m, 5000)}
-              onChange={next => {
-                setUnderlayState(next);
-                if (!saveUnderlay(airfieldMode, next)) showNotification('Подложка не поместилась в хранилище браузера: она останется до закрытия вкладки.', 6000);
-              }}
-            />
-            <button
-              type="button"
-              className={`ui-btn ui-btn-icon ${showCoverage ? 'ui-btn-active' : ''}`}
-              style={{ boxShadow: 'var(--shadow)' }}
-              onClick={() => setShowCoverage(prev => !prev)}
-              title={showCoverage ? 'Скрыть слой готовности перрона' : 'Готовность перрона: где бригада успевает за 15 мин, и автоперестановка'}
-              aria-label="Готовность перрона"
-              aria-pressed={showCoverage}
-            >
-              <ShieldCheck className="w-4 h-4" style={showCoverage ? { color: 'var(--ok)' } : undefined} />
-            </button>
-          </>}
-          onMapContextMenu={(x, y, screen, hit) => {
-            setFieldPrompt(null);
-            const stand = hit.standId ? activeStands.find(s => s.id === hit.standId) : undefined;
-            const target = stand
-              ? { kind: 'STAND' as const, targets: [stand.id], label: `Стоянка ${stand.label.replace(/^Стоянка\s*/i, '')}`, points: [{ x: stand.x, y: stand.y }] }
-              : hit.onFacility ? null : closureTargetAt({ x, y }, { mode: airfieldMode, stands: realStands, elements: customElements, connections: customConnections });
-            setMapMenu({ x, y, screen, target, occupied: !!stand || hit.onFacility });
-          }}
+          viewTools={viewTools}
+          onMapContextMenu={handleMapContextMenu}
           airfieldMode={airfieldMode}
           underlay={underlay}
           theme={theme}
@@ -1448,8 +1493,8 @@ export function App() {
           showHeatLayer={showHeat}
           standCoverages={coverageResult.standCoverages}
           isPhoneOpen={isPhoneOpen}
-          onSelectWorker={w => setEditingWorker(w)}
-          onMoveWorker={(w, x, y) => moveWorker(w.id, x, y)}
+          onSelectWorker={handleSelectWorker}
+          onMoveWorker={handleMoveWorker}
           phantoms={phantomStands}
         />
 
@@ -1608,10 +1653,10 @@ export function App() {
           onUnassign={unassignWorker}
           onCascadeDecision={decideCascade}
           onMccDecision={mccDecision}
-          onSetPriority={(taskId, priority) => setTaskPriority(taskId, priority, 'DISPATCHER')}
+          onSetPriority={handleSetPriorityDispatcher}
           role={role}
           onOpenPhone={openPhone}
-          onOpenChat={(contactId: string) => { lineTime.setActiveContactId(contactId); setIsChatOpen(true); }}
+          onOpenChat={handleOpenChat}
           onEditWorker={setEditingWorker}
           facilities={activeFacilities}
           onAddWorker={addWorker}

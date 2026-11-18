@@ -4,6 +4,7 @@
 #
 #   ./LineOps.sh                 в терминале — меню с переключателями (последний выбор запоминается); иначе — запуск
 #   ./LineOps.sh start           собрать и запустить → http://localhost/lineops/
+#   ./LineOps.sh start --build   принудительная пересборка образов / Node
 #   ./LineOps.sh start --lineprx плюс узел LineProxy (QR и шифрованный туннель для телефонов)
 #   ./LineOps.sh start --relay=root@VPS  то же из любой сети: через VPS (один раз: scripts/lineproxy/relay-setup.sh)
 #   ./LineOps.sh start --stt     плюс голос копилота без интернета (Whisper на этой машине)
@@ -11,6 +12,7 @@
 #   ./LineOps.sh start --cached  каталог аэропортов только из public/airports, без сети при сборке
 #   ./LineOps.sh start --fast    без каталога аэропортов (аэропорты — из OpenStreetMap по запросу)
 #   ./LineOps.sh start --node    без Docker, на Node.js 22.13+
+#   ./LineOps.sh start --offline собрать также офлайн-файл LineOps.html
 #   ./LineOps.sh stop | status | logs
 #   --yes                        не спрашивать: ставить недостающее и запускать
 #
@@ -36,7 +38,7 @@ warn() { printf '\033[1;33m[LineOps]\033[0m %s\n' "$*"; }
 die()  { printf '\033[1;31m[LineOps]\033[0m %s\n' "$*" >&2; exit 1; }
 
 # ── Разбор параметров ────────────────────────────────────────────────────────
-CMD=""; YES="${LINEOPS_YES:-}"; STT=""; LINEPRX=""; PG=""; NODE_ONLY=""; PROFILES=(); AIRPORTS="${LINEOPS_AIRPORTS:-all}"
+CMD=""; YES="${LINEOPS_YES:-}"; STT=""; LINEPRX=""; PG=""; NODE_ONLY=""; PROFILES=(); AIRPORTS="${LINEOPS_AIRPORTS:-all}"; FORCE_BUILD="${LINEOPS_BUILD:-}"; BUILD_OFFLINE=""
 for a in "$@"; do
     case "$a" in
         start|stop|status|logs) CMD="$a" ;;
@@ -47,8 +49,10 @@ for a in "$@"; do
         --cached) AIRPORTS=cached ;;
         --fast) AIRPORTS=none ;;
         --node) NODE_ONLY=1 ;;
+        --build|-b|--rebuild) FORCE_BUILD=1 ;;
+        --offline) BUILD_OFFLINE=1 ;;
         --yes|-y) YES=1 ;;
-        -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
         *) die "Неизвестный параметр: $a (см. --help)" ;;
     esac
 done
@@ -67,9 +71,16 @@ open_url() {
 }
 
 wait_http() {
-    for _ in $(seq 1 "${2:-120}"); do
-        curl -fsS -o /dev/null "$1" 2>/dev/null && return 0
-        sleep 1
+    local target="$1"
+    local max_sec="${2:-120}"
+    local start_ts
+    start_ts=$(date +%s 2>/dev/null || echo 0)
+    local tries=$(( max_sec * 4 ))
+    for (( _i=1; _i<=tries; _i++ )); do
+        if curl -fsS -o /dev/null --connect-timeout 1 --max-time 2 "$target" 2>/dev/null; then
+            return 0
+        fi
+        sleep 0.25 2>/dev/null || sleep 1
     done
     return 1
 }
@@ -306,8 +317,11 @@ plain() {
             [ ${#PROFILES[@]} -eq 0 ] || die "PostgreSQL (--pg) поднимается только через Docker Compose."
             "${DK[@]}" network inspect lineops >/dev/null 2>&1 || "${DK[@]}" network create lineops >/dev/null
             "${DK[@]}" volume inspect lineops_data >/dev/null 2>&1 || "${DK[@]}" volume create lineops_data >/dev/null
-            "${DK[@]}" build --target api --build-arg LINEOPS_VERSION="$VERSION" -t lineops-api:latest .
-            "${DK[@]}" build --target web --build-arg LINEOPS_VERSION="$VERSION" --build-arg LINEOPS_AIRPORTS="$AIRPORTS" -t lineops-web:latest .
+            if [ -n "$FORCE_BUILD" ] || ! "${DK[@]}" image inspect lineops-web:latest lineops-api:latest >/dev/null 2>&1; then
+                say "Сборка образов Docker lineops-api и lineops-web…"
+                "${DK[@]}" build --target api --build-arg LINEOPS_VERSION="$VERSION" -t lineops-api:latest .
+                "${DK[@]}" build --target web --build-arg LINEOPS_VERSION="$VERSION" --build-arg LINEOPS_AIRPORTS="$AIRPORTS" -t lineops-web:latest .
+            fi
             "${DK[@]}" rm -f lineops_web lineops_api >/dev/null 2>&1 || true
             "${DK[@]}" run -d --name lineops_api --network lineops --network-alias api --restart unless-stopped \
                 --read-only --security-opt no-new-privileges:true --memory 256m -v lineops_data:/data \
@@ -339,22 +353,31 @@ run_docker() {
     [ ${#COMPOSE[@]} -gt 0 ] || warn "Docker Compose не найден — запускаю контейнеры напрямую."
     pick_port
     export LINEOPS_PORT="$PORT" LINEOPS_AIRPORTS="$AIRPORTS"
+    export DOCKER_BUILDKIT=1 COMPOSE_DOCKER_CLI_BUILD=1
     if [ "$AIRPORTS" != none ]; then
         have=$(ls public/airports/*.json 2>/dev/null | grep -cv -e index.json -e list.json || true)
         if [ "${have:-0}" -gt 0 ]; then say "Каталог аэропортов: уже выкачано $have, недостающие докачаются при сборке."
         else say "Каталог аэропортов выкачивается при сборке (около часа в первый раз; --fast — без него)."; fi
     fi
-    say "Собираю и запускаю сайт и сервер смены${PROFILES:+ с PostgreSQL} (первый раз — несколько минут)…"
+    local has_images=1
+    "${DK[@]}" image inspect lineops-web:latest lineops-api:latest >/dev/null 2>&1 || has_images=0
+
     if [ ${#COMPOSE[@]} -gt 0 ]; then
-        "${COMPOSE[@]}" "${PROFILES[@]}" build --build-arg LINEOPS_VERSION="$VERSION"
-        "${COMPOSE[@]}" "${PROFILES[@]}" up -d
+        if [ "$has_images" = 1 ] && [ -z "$FORCE_BUILD" ]; then
+            say "Запускаю сайт и сервер смены (быстрый старт; для пересборки: ./LineOps.sh start --build)…"
+            "${COMPOSE[@]}" "${PROFILES[@]}" up -d
+        else
+            say "Собираю и запускаю сайт и сервер смены${PROFILES:+ с PostgreSQL}…"
+            "${COMPOSE[@]}" "${PROFILES[@]}" build --build-arg LINEOPS_VERSION="$VERSION"
+            "${COMPOSE[@]}" "${PROFILES[@]}" up -d
+        fi
     else
         plain up
     fi
     BASE="http://localhost:${PORT}"; [ "$PORT" = 80 ] && BASE="http://localhost"
     URL="$BASE/lineops/"
     wait_http "$URL" 90 || { warn "Сайт не ответил за полторы минуты: ./LineOps.sh logs"; return 1; }
-    # Сервер смены стартует медленнее сайта: даём ему до 30 секунд
+    # Сервер смены стартует параллельно сайту: даём ему до 30 секунд
     if wait_http "$BASE/lineops/api/health" 30; then API="сервер смены отвечает"
     else API="сервер смены не ответил (./LineOps.sh logs) — сайт работает без него"; fi
     return 0
@@ -390,7 +413,7 @@ node_stop() {
     kill $pids 2>/dev/null || true
     local i; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
         (exec 3<>/dev/tcp/127.0.0.1/8787) >/dev/null 2>&1 || return 0
-        sleep 0.3
+        sleep 0.2
     done
     warn "Порт 8787 всё ещё занят: сервер смены может не запуститься."
 }
@@ -399,14 +422,34 @@ run_node() {
     node_stop
     pick_node_port
     URL="http://localhost:${PORT}/"
-    say "Node.js $(node -v): ставлю зависимости и собираю (около минуты)…"
+    say "Node.js $(node -v): проверка зависимостей и запуск…"
     [ -d node_modules ] || npm ci --no-audit --no-fund
     [ -d server/node_modules ] || (cd server && npm ci --no-audit --no-fund)
-    npm run build
-    npm run build:offline >/dev/null && cp dist-offline/LineOps.html dist/LineOps.html || warn "Офлайн-файл не собран: сайт и сервер это не затрагивает."
+
+    local need_build=0
+    [ ! -f dist/index.html ] && need_build=1
+    [ ! -f server/build/engine.mjs ] && need_build=1
+    [ -n "$FORCE_BUILD" ] && need_build=1
+
+    if [ "$need_build" = 1 ]; then
+        say "Параллельная сборка веб-клиента и ядра смены…"
+        npm run build &
+        local pid_b=$!
+        npm run --silent build:engine >/dev/null 2>&1 &
+        local pid_e=$!
+        wait "$pid_b" || die "Ошибка при сборке веб-клиента (npm run build)."
+        wait "$pid_e" || die "Ошибка при сборке ядра (npm run build:engine)."
+    else
+        say "Использую готовую сборку dist/ (для пересборки: ./LineOps.sh start --build)"
+    fi
+
+    if [ -n "$BUILD_OFFLINE" ]; then
+        say "Сборка офлайн-файла LineOps.html…"
+        npm run build:offline >/dev/null && cp dist-offline/LineOps.html dist/LineOps.html || warn "Офлайн-файл не собран: сайт и сервер это не затрагивает."
+    fi
+
     mkdir -p "$RUN_DIR"
     # Сервер слушает 8787: на этот адрес vite preview проксирует /api и /ws
-    npm run --silent build:engine >/dev/null
     # Node напрямую, без обёртки npm: в файле настоящий номер процесса, и stop его действительно останавливает
     LINEOPS_PORT=8787 LINEOPS_OPEN_STAND="${LINEOPS_OPEN_STAND:-1}" nohup node server/index.mjs >"$RUN_DIR/server.log" 2>&1 &
     echo $! >"$RUN_DIR/server.pid"
@@ -488,7 +531,7 @@ menu_load() {   # прошлый выбор; параметры командно
     local k v
     while IFS='=' read -r k v; do
         case "$k" in
-            STT|LINEPRX|PG|NODE_ONLY|USE_RELAY) [[ "$v" =~ ^1?$ ]] && printf -v "$k" '%s' "$v" ;;
+            STT|LINEPRX|PG|NODE_ONLY|USE_RELAY|FORCE_BUILD) [[ "$v" =~ ^1?$ ]] && printf -v "$k" '%s' "$v" ;;
             AIRPORTS) [[ "$v" =~ ^(all|cached|none)$ ]] && AIRPORTS="$v" ;;
             RELAY_ADDR) [[ "$v" =~ ^[A-Za-z0-9._@:-]*$ ]] && RELAY_ADDR="${RELAY_ADDR:-$v}" ;;
         esac
@@ -498,8 +541,8 @@ menu_load() {   # прошлый выбор; параметры командно
 
 menu_save() {
     mkdir -p "$RUN_DIR"
-    printf 'STT=%s\nLINEPRX=%s\nPG=%s\nNODE_ONLY=%s\nUSE_RELAY=%s\nRELAY_ADDR=%s\nAIRPORTS=%s\n' \
-        "$STT" "$LINEPRX" "$PG" "$NODE_ONLY" "$USE_RELAY" "$RELAY_ADDR" "$AIRPORTS" > "$MENU_CONF"
+    printf 'STT=%s\nLINEPRX=%s\nPG=%s\nNODE_ONLY=%s\nUSE_RELAY=%s\nRELAY_ADDR=%s\nAIRPORTS=%s\nFORCE_BUILD=%s\n' \
+        "$STT" "$LINEPRX" "$PG" "$NODE_ONLY" "$USE_RELAY" "$RELAY_ADDR" "$AIRPORTS" "$FORCE_BUILD" > "$MENU_CONF"
 }
 
 box() { if [ -n "$1" ]; then printf '\033[1;32m[x]\033[0m'; else printf '[ ]'; fi; }
@@ -524,7 +567,8 @@ menu() {
         printf '    c) %s Голос копилота без интернета (Whisper)\n' "$(box "$STT")"
         printf '    d) %s PostgreSQL вместо SQLite\n' "$(box "$PG")"
         printf '    e) %s Без Docker, на Node.js\n' "$(box "$NODE_ONLY")"
-        printf '    f) Каталог аэропортов: %s\n\n' "$airports_label"
+        printf '    f) Каталог аэропортов: %s\n' "$airports_label"
+        printf '    g) %s Принудительная пересборка (--build)\n\n' "$(box "$FORCE_BUILD")"
         read -r -p "  Выбор: " choice || choice=1
         choice="${choice,,}"
         case "${choice:-1}" in
@@ -534,7 +578,7 @@ menu() {
             4) CMD=logs; break ;;
             5) open_offline; exit 0 ;;
         esac
-        # По одной букве; русская раскладка тоже понимается (ф = a, и = b, с = c, в = d, у = e)
+        # По одной букве; русская раскладка тоже понимается (ф = a, и = b, с = c, в = d, у = e, п = g)
         for ((i = 0; i < ${#choice}; i++)); do
             key="${choice:i:1}"
             case "$key" in
@@ -549,6 +593,7 @@ menu() {
                 d|в) toggle PG ;;
                 e|у|е) toggle NODE_ONLY ;;
                 f) case "$AIRPORTS" in all) AIRPORTS=cached ;; cached) AIRPORTS=none ;; *) AIRPORTS=all ;; esac ;;
+                g|п) toggle FORCE_BUILD ;;
                 *) warn "Нет такого пункта: $key" ;;
             esac
         done
