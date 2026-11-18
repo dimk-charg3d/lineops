@@ -87,6 +87,13 @@ export const CatalogTab: React.FC<CatalogTabProps> = ({ catalog, send }) => {
   const [confirmReset, setConfirmReset] = useState(false);
 
   useEffect(() => {
+    if (!adding) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setAdding(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [adding]);
+
+  useEffect(() => {
     if (selected) setDraft(draftOf(selected.fault));
   }, [selected?.fault.id, selected?.fault.name, selected?.fault.workSec, selected?.fault.priority, selected?.fault.requiredCrew, selected?.fault.requiredVehicle, selected?.fault.part, selected?.fault.mel, selected?.fault.keywords]);
 
@@ -257,7 +264,13 @@ export const CatalogTab: React.FC<CatalogTabProps> = ({ catalog, send }) => {
       </Panel>
 
       {adding && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60" role="dialog" aria-modal="true" aria-label="Новый тип неисправности">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Новый тип неисправности"
+          onClick={e => { if (e.target === e.currentTarget) setAdding(false); }}
+        >
           <div className="ui-panel w-full max-w-xl p-4 space-y-3" style={{ maxHeight: 'calc(100vh - 32px)', overflowY: 'auto' }}>
             <div className="flex items-center justify-between">
               <h3 className="text-[15px] font-bold">Новый тип неисправности</h3>

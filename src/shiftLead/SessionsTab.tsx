@@ -133,6 +133,15 @@ export const SessionsTab: React.FC<{ session: Session }> = ({ session }) => {
   const [targetToRevoke, setTargetToRevoke] = useState<{ sid?: string; dev?: string; label: string; isSelf?: boolean } | null>(null);
   const [revoking, setRevoking] = useState(false);
 
+  useEffect(() => {
+    if (!targetToRevoke) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !revoking) setTargetToRevoke(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [targetToRevoke, revoking]);
+
   const loadSessions = useCallback(async (isSilent = false) => {
     if (!isSilent) setLoading(true);
     try {
@@ -717,7 +726,12 @@ export const SessionsTab: React.FC<{ session: Session }> = ({ session }) => {
 
       {/* ── Модальное окно подтверждения отзыва ──────────────────────── */}
       {targetToRevoke && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          onClick={e => { if (!revoking && e.target === e.currentTarget) setTargetToRevoke(null); }}
+        >
           <div className="ui-panel w-full max-w-md p-5 space-y-4 border shadow-xl" style={{ background: 'var(--surface)', borderColor: 'var(--danger)' }}>
             <div className="flex items-start gap-3">
               <div className="p-2 rounded-full" style={{ background: 'var(--danger-soft)' }}>

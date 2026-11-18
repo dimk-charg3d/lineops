@@ -122,7 +122,13 @@ export const ClosureDialog: React.FC<{
   const isWarn = impact?.severity === 'WARN';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60" role="dialog" aria-modal="true" aria-label="Временное закрытие">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Временное закрытие"
+      onClick={e => { if (e.target === e.currentTarget) onCancel(); }}
+    >
       <div className="ui-panel w-full max-w-md p-5 space-y-4">
         <div>
           <h3 className="text-[16px] font-bold">{title}</h3>

@@ -141,8 +141,7 @@ export class RoomManager {
       summary = summarizeShift(room.host.engine.getState(), { createdAt: room.createdAt, closedAt: this.now(), reason, ...room.host.archiveInfo() });
     } catch (e) { this.log.error('shift_summary_failed', { room: room.code, err: e }); }
     room.host.closeClients(reason);
-    for (const t of room.host.timers) clearInterval(t);
-    room.host.timers = [];
+    try { room.host.stop(); } catch (e) { this.log.error('room_host_stop_failed', { room: room.code, err: e }); }
     this.rooms.delete(room.code);
     const ts = this.now();
     this.store.addEvent(ts, 'system', 'room_closed', { reason, simSec: Math.round(room.host.engine.getState().simClockSec) }, room.code);

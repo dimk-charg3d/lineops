@@ -108,7 +108,7 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, activeContactId]);
 
-  // Закрытие контекстного меню, отмена редактирования и закрытие фото по Escape
+  // Закрытие контекстного меню, отмена редактирования, закрытие фото и закрытие окна по Escape
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -118,12 +118,14 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
           setContextMenu(null);
         } else if (editingMessage) {
           cancelEditing();
+        } else {
+          onClose();
         }
       }
     };
     window.addEventListener('keydown', handleGlobalKeyDown);
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [enlargedPhoto, contextMenu, editingMessage]);
+  }, [enlargedPhoto, contextMenu, editingMessage, onClose]);
 
   // Обработка загрузки фото
   const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {

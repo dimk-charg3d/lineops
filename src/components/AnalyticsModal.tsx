@@ -15,7 +15,7 @@
  * ============================================================================
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { AnalyticsModalProps, useAnalyticsModel } from './analytics/model';
 import { EconomicsTab } from './analytics/EconomicsTab';
@@ -43,10 +43,22 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = props => {
   const [activeTab, setActiveTab] = useState<AnalyticsTab>('CONTROL');
   const m = useAnalyticsModel(props);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 select-none animate-fadeIn text-sm" role="dialog" aria-modal="true">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 select-none animate-fadeIn text-sm"
+      role="dialog"
+      aria-modal="true"
+      onClick={e => { if (e.target === e.currentTarget) onClose(); }}
+    >
       <div className="ui-panel w-full max-w-5xl p-5 flex flex-col space-y-4 max-h-[92vh] overflow-y-auto">
         <div className="flex items-start justify-between gap-3">
           <div>

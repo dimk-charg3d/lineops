@@ -594,12 +594,12 @@ export class ShiftHost {
           c.structSig = structure;
           c.forceFull = false;
           // Новый клиент восстанавливает маршруты сам: один и тот же путь лежал бы в снимке трижды
-          c.send({ t: 'state', rev: this.revision, state: this.#deskState(c, state, c.seenRev === undefined ? light : (compact ??= compactRoutes(light)), sig, at) });
+          this.#safeSend(c, { t: 'state', rev: this.revision, state: this.#deskState(c, state, c.seenRev === undefined ? light : (compact ??= compactRoutes(light)), sig, at) });
         } else {
-          c.send(tick ??= tickOf(state, this.revision));
+          this.#safeSend(c, tick ??= tickOf(state, this.revision));
         }
       }
-      else if (c.role === ROLES.ENGINEER) c.send(this.#engineerView(c.workerId, state));
+      else if (c.role === ROLES.ENGINEER) this.#safeSend(c, this.#engineerView(c.workerId, state));
     }
   }
 
@@ -722,23 +722,33 @@ export class ShiftHost {
     };
   }
 
+  #safeSend(client, msg) {
+    try {
+      client?.send?.(msg);
+    } catch (err) {
+      this.log.warn('client_send_error', { err: String(err) });
+    }
+  }
+
   addClient(client) {
     if (client.role === ROLES.ENGINEER && client.workerId) {
       // Исключаем одновременную работу двух устройств под одним именем инженера
       for (const existing of [...this.clients]) {
         if (existing.role === ROLES.ENGINEER && existing.workerId === client.workerId && existing !== client) {
-          const isSameDevice = client.deviceId && existing.deviceId && client.deviceId === existing.deviceId;
+          const isSameDevice = (client.sid && existing.sid && client.sid === existing.sid)
+            || (client.deviceId && existing.deviceId && client.deviceId === existing.deviceId)
+            || (client.dev && existing.dev && client.dev === existing.dev);
           if (isSameDevice) {
             // Реконнект того же устройства (переключение Wi-Fi/соты): тихо гасим повисший старый сокет
-            existing.kick?.('reconnected');
+            try { existing.kick?.('reconnected'); } catch {}
             this.removeClient(existing);
           } else {
             // Другое устройство: вытесняем старую сессию для безопасности смены
-            existing.send?.({
+            this.#safeSend(existing, {
               t: 'session_preempted',
               reason: 'Сессия завершена: вход выполнен с другого устройства.'
             });
-            existing.kick?.('session_preempted');
+            try { existing.kick?.('session_preempted'); } catch {}
             this.removeClient(existing);
             this.store.addEvent(this.now(), client.login, 'preempt_engineer_device', {
               workerId: client.workerId,
@@ -757,12 +767,12 @@ export class ShiftHost {
     if (isDesk(client.role)) {
       // Первый снимок — целиком
       Object.assign(client, { structSig: structureSigOf(state), fullAt: this.now(), sentStateRev: this.revision, sentStateAt: this.now(), historySig: historySigOf(state), historyAt: this.now(), schemeRef: state.customElements, connectionsRef: state.customConnections, sentRev: this.revision, sentAt: this.now() });
-      client.send({ t: 'state', rev: this.revision, state });
-      client.send({ t: 'presence', engineers: this.engineerIds(), desks: this.deskList() });
+      this.#safeSend(client, { t: 'state', rev: this.revision, state });
+      this.#safeSend(client, { t: 'presence', engineers: this.engineerIds(), desks: this.deskList() });
       this.#presenceToDesks();
     } else if (client.role === ROLES.ENGINEER) {
-      client.send({ t: 'host', online: true });
-      client.send(this.#engineerView(client.workerId, state));
+      this.#safeSend(client, { t: 'host', online: true });
+      this.#safeSend(client, this.#engineerView(client.workerId, state));
       this.#syncManualAck();
       this.#presenceToDesks();
     }
@@ -771,8 +781,8 @@ export class ShiftHost {
   /** Смена закрыта: всем клиентам — сообщение и отключение */
   closeClients(reason) {
     for (const c of [...this.clients]) {
-      c.send({ t: 'room_closed', reason });
-      c.kick?.(reason);
+      this.#safeSend(c, { t: 'room_closed', reason });
+      try { c.kick?.(reason); } catch {}
       this.removeClient(c);
     }
   }
@@ -799,7 +809,7 @@ export class ShiftHost {
       return;
     }
     if (msg.t === 'ping') {
-      if (client.role === ROLES.ENGINEER) client.send(this.#engineerView(client.workerId, this.engine.getState()));
+      if (client.role === ROLES.ENGINEER) this.#safeSend(client, this.#engineerView(client.workerId, this.engine.getState()));
       return;
     }
     // Прежний протокол приложения инженера: ответ на вызов
@@ -815,18 +825,24 @@ export class ShiftHost {
       let { x, y, relative } = msg;
       // Телефон не знает схемы своего аэропорта: координаты в точку карты переводит ядро по GPS-меткам
       if (Number.isFinite(msg.lat) && Number.isFinite(msg.lon)) {
-        const mapped = this.engine.geoToMap(msg.lat, msg.lon);
-        if (mapped && mapped.x >= 0 && mapped.x <= 100 && mapped.y >= 0 && mapped.y <= 100) ({ x, y } = mapped), relative = false;
+        try {
+          const mapped = this.engine.geoToMap(msg.lat, msg.lon);
+          if (mapped && mapped.x >= 0 && mapped.x <= 100 && mapped.y >= 0 && mapped.y <= 100) ({ x, y } = mapped), relative = false;
+        } catch { /* geoToMap safe */ }
       }
       if (![x, y, accuracyM].every(Number.isFinite) || x < 0 || x > 100 || y < 0 || y > 100 || accuracyM < 0) return;
       client.gpsAt = this.now();
-      this.engine.dispatch({ type: 'GPS_FIX', workerId: client.workerId, x, y, accuracyM, relative: relative === true });
+      try {
+        this.engine.dispatch({ type: 'GPS_FIX', workerId: client.workerId, x, y, accuracyM, relative: relative === true });
+      } catch (err) {
+        this.log.warn('gps_dispatch_error', { err: String(err) });
+      }
       return;
     }
     if (msg.t === 'cmd') {
       // Действие из очереди телефона могло уже выполниться, а подтверждение потеряться: второй раз не выполняем
       const done = typeof msg.cid === 'string' ? this.handledCids.get(msg.cid) : undefined;
-      if (done) client.send({ t: 'ack', id: msg.id, cid: msg.cid, ...done });
+      if (done) this.#safeSend(client, { t: 'ack', id: msg.id, cid: msg.cid, ...done });
       else this.#command(client, msg.id, msg.cmd, typeof msg.cid === 'string' ? msg.cid.slice(0, 40) : undefined);
       return;
     }
@@ -846,7 +862,7 @@ export class ShiftHost {
     if (msg.t === 'chat_history') {
       const limit = Math.min(Math.max(1, typeof msg.limit === 'number' ? msg.limit : 100), 200);
       const msgs = (Array.isArray(this.chatMessages) ? this.chatMessages : []).slice(-limit);
-      client.send({ t: 'chat_history', messages: msgs });
+      this.#safeSend(client, { t: 'chat_history', messages: msgs });
       return;
     }
   }
@@ -989,6 +1005,8 @@ export class ShiftHost {
    * @returns {string|null} код отказа или null
    */
   execute(who, cmd) {
+    if (!who || typeof who !== 'object') return 'forbidden';
+    if (!cmd || typeof cmd !== 'object') return 'bad_command';
     let result = null;
     const client = { role: who.role, login: who.login, workerId: who.workerId ?? null, send: m => { if (m.t === 'ack' && !m.ok) result = m.error; } };
     this.#command(client, 0, cmd);
@@ -1002,7 +1020,7 @@ export class ShiftHost {
         this.handledCids.set(cid, body);
         if (this.handledCids.size > HANDLED_CIDS_MAX) this.handledCids.delete(this.handledCids.keys().next().value);
       }
-      if (id !== undefined) client.send({ t: 'ack', id, ...(cid ? { cid } : {}), ...body });
+      if (id !== undefined) this.#safeSend(client, { t: 'ack', id, ...(cid ? { cid } : {}), ...body });
     };
     const error = this.#check(client, cmd);
     if (error) {
@@ -1011,7 +1029,7 @@ export class ShiftHost {
       this.metrics.inc('lineops_commands_total', 'Команды смены: принятые и отклонённые', { result: 'rejected', code: error });
       this.log.warn('command_rejected', { actor: client.login, role: client.role, type, code: error, cmdId: id });
       reply(false, error);
-      if (client.role === ROLES.ENGINEER) client.send({ t: 'error', code: error, message: COMMAND_ERROR_TEXT[error] ?? error });
+      if (client.role === ROLES.ENGINEER) this.#safeSend(client, { t: 'error', code: error, message: COMMAND_ERROR_TEXT[error] ?? error });
       return;
     }
 
@@ -1079,7 +1097,11 @@ export class ShiftHost {
     }
     if (!NOT_JOURNALED.has(cmd.type)) {
       // Отпечаток устройства — в журнал рядом с командой: видно, кто и с какого места отправил
-      this.store.addCommand(this.now(), state.simClockSec, client.login, client.role, cmd.type, client.dev ? { ...cmd, device: client.dev, deviceName: client.devName ?? null } : cmd);
+      try {
+        this.store.addCommand(this.now(), state.simClockSec, client.login, client.role, cmd.type, client.dev ? { ...cmd, device: client.dev, deviceName: client.devName ?? null } : cmd);
+      } catch (err) {
+        this.log.warn('store_command_error', { err: String(err) });
+      }
     }
     this.metrics.inc('lineops_commands_total', 'Команды смены: принятые и отклонённые', { result: 'ok', code: '' });
     this.metrics.inc('lineops_commands_by_type_total', 'Принятые команды по типам', { type: cmd.type });
@@ -1225,6 +1247,32 @@ export class ShiftHost {
         if (cmd.reason !== undefined && (typeof cmd.reason !== 'string' || cmd.reason.length > 200)) return 'bad_emergency';
         return null;
       }
+      case 'PROMOTE_AOG':
+        if (typeof cmd.taskId !== 'string') return 'bad_command';
+        return state.tasks.some(t => t.id === cmd.taskId && t.status !== 'COMPLETED') ? null : 'unknown_task';
+      case 'MANUAL_ASSIGN': {
+        if (typeof cmd.taskId !== 'string' || typeof cmd.workerId !== 'string') return 'bad_command';
+        if (cmd.reason !== undefined && (typeof cmd.reason !== 'string' || cmd.reason.length > 200)) return 'bad_command';
+        if (!state.tasks.some(t => t.id === cmd.taskId && t.status !== 'COMPLETED')) return 'unknown_task';
+        if (!state.workers.some(w => w.id === cmd.workerId)) return 'unknown_worker';
+        return null;
+      }
+      case 'UNASSIGN': {
+        if (typeof cmd.taskId !== 'string' || typeof cmd.workerId !== 'string') return 'bad_command';
+        if (cmd.reason !== undefined && (typeof cmd.reason !== 'string' || cmd.reason.length > 200)) return 'bad_command';
+        const t = state.tasks.find(x => x.id === cmd.taskId);
+        if (!t || t.status === 'COMPLETED') return 'unknown_task';
+        if (!t.crew.some(m => m.workerId === cmd.workerId)) return 'not_yours';
+        return null;
+      }
+      case 'WITHDRAW': {
+        if (typeof cmd.notificationId !== 'string') return 'bad_command';
+        const n = state.notifications.find(x => x.id === cmd.notificationId);
+        if (!n) return 'bad_command';
+        return n.status === 'ACCEPTED' ? null : 'not_accepted';
+      }
+      case 'RUN_SCENARIO':
+        return typeof cmd.scenarioId === 'string' && cmd.scenarioId.length > 0 && cmd.scenarioId.length <= 60 ? null : 'bad_command';
       case 'CLEAR_EMERGENCY':
         return state.emergency ? null : 'no_emergency';
       case 'CLEAR_CLOSURE':
@@ -1416,7 +1464,7 @@ export class ShiftHost {
   }
 
   #toDesks(msg) {
-    for (const c of this.clients) if (isDesk(c.role)) c.send(msg);
+    for (const c of this.clients) if (isDesk(c.role)) this.#safeSend(c, msg);
   }
 
   #journalDecision(e) {
@@ -1460,9 +1508,9 @@ export class ShiftHost {
       }] : [],
       notifications: state.notifications.filter(n => n.workerId === workerId),
       ...engineerEmergency(state.emergency, me),
-      tasks: state.tasks
-        .filter(t => t.status !== 'COMPLETED' && t.crew.some(m => m.workerId === workerId))
-        .map(t => ({ id: t.id, status: t.status, priority: t.priority, basePriority: t.basePriority, aogBy: t.priority === 'AOG' ? t.priorityLog?.at(-1)?.by : undefined, standLabel: t.standLabel, crew: t.crew.map(m => ({ workerId: m.workerId })), createdAtSimSec: t.createdAtSimSec, part: t.part, partPlan: t.partPlan, ...(t.mcc ? { mcc: engineerMcc(t) } : {}) }))
+      tasks: (state.tasks || [])
+        .filter(t => t && t.status !== 'COMPLETED' && (t.crew || []).some(m => m.workerId === workerId))
+        .map(t => ({ id: t.id, status: t.status, priority: t.priority, basePriority: t.basePriority, aogBy: t.priority === 'AOG' ? t.priorityLog?.at(-1)?.by : undefined, standLabel: t.standLabel, crew: (t.crew || []).map(m => ({ workerId: m.workerId })), createdAtSimSec: t.createdAtSimSec, part: t.part, partPlan: t.partPlan, ...(t.mcc ? { mcc: engineerMcc(t) } : {}) }))
     };
   }
 }

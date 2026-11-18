@@ -24,6 +24,32 @@ export function useVoiceRecorder() {
   const transcriptionRef = useRef('');
   const durationRef = useRef(0);
   const stopRecordingRef = useRef<(() => Promise<RecordedVoiceResult | null>) | null>(null);
+  const isMountedRef = useRef(true);
+
+  // Очистка таймеров, диктовки и микрофона при размонтировании компонента
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (timerIntervalRef.current) {
+        clearInterval(timerIntervalRef.current);
+        timerIntervalRef.current = null;
+      }
+      if (stopDictationRef.current) {
+        try {
+          stopDictationRef.current();
+        } catch {}
+        stopDictationRef.current = null;
+      }
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {}
+      }
+      streamRef.current?.getTracks().forEach(t => t.stop());
+      streamRef.current = null;
+    };
+  }, []);
 
   const startRecording = useCallback(async (): Promise<boolean> => {
     try {
@@ -158,9 +184,11 @@ export function useVoiceRecorder() {
             duration: Math.max(1, durationRef.current),
             transcription: finalTranscription
           };
-          setRecordedVoice(result);
-          if (finalTranscription) setTranscription(finalTranscription);
-          setIsRecording(false);
+          if (isMountedRef.current) {
+            setRecordedVoice(result);
+            if (finalTranscription) setTranscription(finalTranscription);
+            setIsRecording(false);
+          }
 
           // Останавливаем аудиодорожки микрофона
           streamRef.current?.getTracks().forEach(t => t.stop());
@@ -169,7 +197,9 @@ export function useVoiceRecorder() {
           resolve(result);
         };
         reader.onerror = () => {
-          setIsRecording(false);
+          if (isMountedRef.current) {
+            setIsRecording(false);
+          }
           streamRef.current?.getTracks().forEach(t => t.stop());
           streamRef.current = null;
           resolve(null);

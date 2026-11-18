@@ -408,7 +408,7 @@ export function renderTask(m: PanelModel, task: OtoTask) {
                   <option value="">Выбрать специалиста</option>
                   {manualCandidates.map(w => <option key={w.id} value={w.id}>{w.name} · {w.categoryCode}</option>)}
                 </select>
-                <button className="ui-btn" disabled={!manualWorkerByTask[task.id] || (manualReasonByTask[task.id] ?? '').trim().length < 3} onClick={() => onManualAssign(task.id, manualWorkerByTask[task.id], manualReasonByTask[task.id].trim())}>
+                <button className="ui-btn" disabled={!manualWorkerByTask[task.id] || (manualReasonByTask[task.id] ?? '').trim().length < 3} onClick={() => onManualAssign(task.id, manualWorkerByTask[task.id], (manualReasonByTask[task.id] || '').trim())}>
                   Назначить
                 </button>
               </div>

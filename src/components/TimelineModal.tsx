@@ -231,6 +231,13 @@ export const TimelineModal: React.FC<TimelineModalProps> = ({ isOpen, onClose, t
     URL.revokeObjectURL(url);
   };
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const renderItem = (item: GanttItem, rowView: GanttView) => {

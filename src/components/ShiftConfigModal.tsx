@@ -72,11 +72,23 @@ export const ShiftConfigModal: React.FC<ShiftConfigModalProps> = ({
     }
   }, [isOpen, currentB1, currentB2, currentCatA, currentVehicles, currentCouriers]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
   const total = b1 + b2 + catA;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 animate-fadeIn" role="dialog" aria-modal="true">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 animate-fadeIn"
+      role="dialog"
+      aria-modal="true"
+      onClick={e => { if (e.target === e.currentTarget) onClose(); }}
+    >
       <form
         className="ui-panel w-full max-w-md p-5 space-y-4"
         onSubmit={e => {

@@ -199,7 +199,13 @@ function readJson(req, max = MAX_BODY) {
       chunks.push(c);
     });
     req.on('end', () => {
-      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); } catch { reject(new HttpError(400, 'bad_json')); }
+      try {
+        const raw = Buffer.concat(chunks).toString('utf8').trim();
+        const parsed = JSON.parse(raw || '{}');
+        resolve(parsed === null ? {} : parsed);
+      } catch {
+        reject(new HttpError(400, 'bad_json'));
+      }
     });
     req.on('error', reject);
   });
@@ -661,10 +667,14 @@ export function createApp({
   };
   const isMember = (code, login) => !!(access.get(code)?.members.has(login) || (isDemo(code) && access.get('ДЕМО')?.members.has(login)));
   const grant = (code, login) => {
-    const a = access.get(code);
-    if (!a || a.members.has(login)) return;
-    a.members.add(login);
-    saveAccess();
+    let a = access.get(code);
+    if (!a) {
+      if (!login) return;
+      a = openAccess(code, login);
+    } else if (login && !a.members.has(login)) {
+      a.members.add(login);
+      saveAccess();
+    }
   };
   /** Идущие смены, где человек участник: в них он возвращается без PIN. Смена ДЕМО не оглашается публично */
   const shiftsOf = login => rooms.list().filter(r => !isDemo(r.code) && isMember(r.code, login))
@@ -1291,12 +1301,14 @@ export function createApp({
       method: 'POST', path: '/api/ai/explain-dispatch', auth: 'desk', handler: async (ctx, w) => {
         const body = await readJson(ctx.req).catch(() => ({}));
         const room = rooms.get(w.room);
+        if (!room) throw new HttpError(410, 'room_closed');
         return await explainDispatch({ ...body, roomHost: room?.host });
       }
     },
     {
       method: 'POST', path: '/api/ai/shift-summary', auth: 'desk', handler: async (ctx, w) => {
         const room = rooms.get(w.room);
+        if (!room) throw new HttpError(410, 'room_closed');
         return await shiftSummary({ roomHost: room?.host, roomCode: w.room, store });
       }
     },
@@ -1306,6 +1318,7 @@ export function createApp({
         const prompt = typeof body?.prompt === 'string' ? body.prompt : '';
         if (!prompt.trim()) throw new HttpError(400, 'missing_prompt');
         const room = rooms.get(w.room);
+        if (!room) throw new HttpError(410, 'room_closed');
         return await copilotQuery({ prompt, roomHost: room?.host, roomCode: w.room });
       }
     }
@@ -1427,8 +1440,16 @@ export function createApp({
     let closeInfo = null;
     wsOpen++;
     metrics.inc('lineops_ws_connections_total', 'Открытые WebSocket за всё время');
-    const send = msg => { if (ws.readyState === 1) ws.send(JSON.stringify(msg)); };
-    const close = (code, reason) => { closeInfo = { code, reason }; ws.close(code, reason); };
+    const send = msg => {
+      if (ws.readyState === 1) {
+        try {
+          ws.send(JSON.stringify(msg));
+        } catch (err) {
+          clog.warn('ws_send_failed', { err: String(err) });
+        }
+      }
+    };
+    const close = (code, reason) => { closeInfo = { code, reason }; try { ws.close(code, reason); } catch { try { ws.terminate(); } catch {} } };
     const authTimer = setTimeout(() => close(4001, 'auth_timeout'), AUTH_TIMEOUT_MS);
     const conn = {
       ws, alive: true, authed: () => !!client,
@@ -1465,6 +1486,11 @@ export function createApp({
       }
       let msg;
       try { msg = JSON.parse(raw.toString()); } catch {
+        clog.debug('ws_bad_json');
+        if (!client) close(4000, 'bad_request');
+        return;
+      }
+      if (!msg || typeof msg !== 'object' || Array.isArray(msg)) {
         clog.debug('ws_bad_json');
         if (!client) close(4000, 'bad_request');
         return;
@@ -1506,13 +1532,25 @@ export function createApp({
           if (!socketsByJti.has(w.jti)) socketsByJti.set(w.jti, new Set());
           const closeMe = () => close(4003, 'token_revoked');
           socketsByJti.get(w.jti).add(closeMe);
-          ws.once('close', () => socketsByJti.get(w.jti)?.delete(closeMe));
+          ws.once('close', () => {
+            const set = socketsByJti.get(w.jti);
+            if (set) {
+              set.delete(closeMe);
+              if (set.size === 0) socketsByJti.delete(w.jti);
+            }
+          });
         }
         if (w.sid) {
           if (!socketsBySid.has(w.sid)) socketsBySid.set(w.sid, new Set());
           const closeBySid = () => close(4003, 'session_revoked');
           socketsBySid.get(w.sid).add(closeBySid);
-          ws.once('close', () => socketsBySid.get(w.sid)?.delete(closeBySid));
+          ws.once('close', () => {
+            const set = socketsBySid.get(w.sid);
+            if (set) {
+              set.delete(closeBySid);
+              if (set.size === 0) socketsBySid.delete(w.sid);
+            }
+          });
 
           const s = trackedSessions.get(w.sid) || registerOrUpdateSession(w, { ip: clientIp(req), req });
           if (s) {

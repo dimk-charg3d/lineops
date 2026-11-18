@@ -81,6 +81,13 @@ export const RegulationModal: React.FC<RegulationModalProps> = ({ isOpen, onClos
 
   useEffect(() => { if (isOpen) setDraft(current); }, [isOpen, current]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const set = (patch: Partial<Regulation>) => setDraft(d => normalizeRegulation({ ...d, ...patch }));
@@ -147,7 +154,13 @@ export const RegulationModal: React.FC<RegulationModalProps> = ({ isOpen, onClos
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 animate-fadeIn" role="dialog" aria-modal="true" aria-label="Параметры смены">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 animate-fadeIn"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Параметры смены"
+      onClick={e => { if (e.target === e.currentTarget) onClose(); }}
+    >
       <form
         className="ui-panel w-full max-w-xl p-5 space-y-4 flex flex-col"
         style={{ maxHeight: 'calc(100vh - 32px)' }}

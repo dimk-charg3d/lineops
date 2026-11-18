@@ -8,7 +8,7 @@
  * ============================================================================
  */
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import { OtoTask, ThemeMode } from '../types';
 import { AlertTriangle } from 'lucide-react';
 
@@ -21,6 +21,13 @@ interface SlaConfirmModalProps {
 }
 
 export const SlaConfirmModal: React.FC<SlaConfirmModalProps> = ({ isOpen, taskData, onConfirm, onCancel }) => {
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onCancel(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onCancel]);
+
   if (!isOpen || !taskData) return null;
 
   const slaLimit = taskData.slaLimitMinutes || 15;
@@ -28,7 +35,12 @@ export const SlaConfirmModal: React.FC<SlaConfirmModalProps> = ({ isOpen, taskDa
   const over = Math.round((crewEta - slaLimit) * 10) / 10;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 animate-fadeIn" role="dialog" aria-modal="true">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 animate-fadeIn"
+      role="dialog"
+      aria-modal="true"
+      onClick={e => { if (e.target === e.currentTarget) onCancel(); }}
+    >
       <div className="ui-panel w-full max-w-md p-5 space-y-4" style={{ borderColor: 'var(--danger)' }}>
         <div className="flex items-start gap-3">
           <AlertTriangle className="w-6 h-6 shrink-0 mt-0.5" style={{ color: 'var(--danger)' }} />

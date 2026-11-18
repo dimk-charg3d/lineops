@@ -41,12 +41,26 @@ export const SchemeArchiveModal: React.FC<Props> = ({ onClose, onOpen, activeHas
   const archive = schemeArchive();
   const lastId = archive.getLast().mode === 'CUSTOM' ? (archive.getLast() as { id: string }).id : null;
 
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      isMountedRef.current = false;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [onClose]);
+
   const refresh = useCallback(async () => {
     const list = await archive.list();
+    if (!isMountedRef.current) return;
     setItems(list);
     // Миниатюры строятся по одной, чтобы список появлялся сразу
     for (const m of list) {
       const layout = await archive.peek(m.id);
+      if (!isMountedRef.current) return;
       if (layout) setThumbs(prev => (prev[m.id] ? prev : { ...prev, [m.id]: layoutThumb(layout) }));
     }
   }, [archive]);

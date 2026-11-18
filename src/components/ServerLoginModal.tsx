@@ -2,7 +2,7 @@
  * Вход на сервер LineOps: мастер «учётная запись → роль → данные смены».
  * Начальник смены создаёт смену (код и PIN), диспетчер подключается по коду и PIN.
  */
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X, Settings } from 'lucide-react';
 import { NetSettings } from './NetSettings';
 import type { AccountCheck, EnterResult, Session, ShiftChoice } from '../services/serverLink';
@@ -20,8 +20,22 @@ interface Props {
 
 export const ServerLoginModal: React.FC<Props> = ({ check, enter, adopt, registration, onClose }) => {
   const [netOpen, setNetOpen] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,.5)' }} role="dialog" aria-modal="true" aria-label="Вход на сервер">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      style={{ background: 'rgba(0,0,0,.5)' }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Вход на сервер"
+      onClick={e => { if (e.target === e.currentTarget) onClose(); }}
+    >
       <div className="ui-card w-full max-w-sm p-5" style={{ background: 'var(--surface)', color: 'var(--text)' }}>
         <div className="flex items-center justify-between mb-3">
           <span style={{ color: 'var(--text)' }}><Logo height={26} caption="вход на сервер" /></span>
