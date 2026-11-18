@@ -50,7 +50,7 @@ export const STATUS_LEGEND: { key: keyof StatusColors; label: string; square?: b
   { key: 'awaiting', label: 'Ждёт ответа' },
   { key: 'transit', label: 'В пути на вызов' },
   { key: 'working', label: 'Работает у борта' },
-  { key: 'aog', label: 'AOG — борт не может вылететь' },
+  { key: 'aog', label: 'AOG' },
   { key: 'returning', label: 'Возвращается' },
   { key: 'parts', label: 'Шаттл с запчастями', square: true }
 ];
