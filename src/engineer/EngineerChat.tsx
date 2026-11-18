@@ -378,56 +378,41 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
       aria-label="Чат с диспетчером"
     >
       {/* Шапка чата */}
-      <div className="px-4 py-3 border-b flex items-center justify-between shrink-0" style={{ borderColor: 'var(--border)', background: 'var(--surface-2)' }}>
-        <div className="flex items-center gap-2.5 min-w-0">
-          <button
-            type="button"
-            className="ui-btn ui-btn-icon shrink-0"
-            onClick={onClose}
-            aria-label="Закрыть чат"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
+      <div className="px-4 py-3 border-b flex items-center justify-between shrink-0 min-h-[50px]" style={{ borderColor: 'var(--border)', background: 'var(--surface-2)' }}>
+        <button
+          type="button"
+          className="ui-btn ui-btn-icon shrink-0 mr-2"
+          onClick={onClose}
+          aria-label="Закрыть чат"
+        >
+          <ArrowLeft className="w-5 h-5" />
+        </button>
 
-          <div className="min-w-0">
-            <div className="text-[14.5px] font-semibold flex items-center gap-1.5 leading-tight truncate">
-              {viewMode === 'archive' ? (
-                <>
-                  <Archive className="w-4 h-4 text-purple-400 shrink-0" />
-                  <span className="truncate">Архив чатов</span>
-                  <span className="num text-[11px] px-1.5 py-0.2 rounded font-semibold bg-purple-900/50 text-purple-200">
-                    {archive.length}
+        <div className="flex-1 min-w-0 flex items-center justify-center text-center">
+          <div className="text-[16px] font-bold flex items-center justify-center gap-1.5 leading-tight truncate">
+            {viewMode === 'archive' ? (
+              <>
+                <Archive className="w-4 h-4 text-purple-400 shrink-0" />
+                <span className="truncate">Архив чатов</span>
+                <span className="num text-[11px] px-1.5 py-0.2 rounded font-semibold bg-purple-900/50 text-purple-200">
+                  {archive.length}
+                </span>
+              </>
+            ) : activeContact ? (
+              <>
+                <span className="truncate">{formatContactLabel(activeContact)}</span>
+                {activeContact.currentTaskLabel && (
+                  <span className="ui-tag num text-[10.5px] px-1.5 py-0.5 rounded font-mono font-semibold bg-sky-500/20 text-sky-300 shrink-0">
+                    [{activeContact.currentTaskLabel}]
                   </span>
-                </>
-              ) : activeContact ? (
-                <>
-                  <span className="truncate">{formatContactLabel(activeContact)}</span>
-                  {activeContact.currentTaskLabel && (
-                    <span className="ui-tag num text-[10px] px-1.5 py-0.2 rounded font-mono font-semibold bg-sky-500/20 text-sky-300 shrink-0">
-                      [{activeContact.currentTaskLabel}]
-                    </span>
-                  )}
-                  {activeContact.isOnline && (
-                    <span className="w-2 h-2 rounded-full shrink-0" style={{ background: 'var(--ok)' }} />
-                  )}
-                </>
-              ) : (
-                'Общий эфир смены'
-              )}
-            </div>
-            <div className="text-[11.5px] opacity-75 truncate">
-              {viewMode === 'archive'
-                ? 'История завершённых диалогов и вызовов'
-                : activeContact?.id === 'all'
-                ? 'Общий канал смены'
-                : (activeContact?.id === 'desk' || activeContactId === 'desk')
-                ? 'Связь с диспетчерской ОТО'
-                : activeContact?.id.startsWith('stand_')
-                ? `Связь с диспетчерской (стоянка ${activeContact.stand || '—'})`
-                : brigadeContact && activeContact?.id === brigadeContact.id
-                ? 'Групповой чат назначенной бригады'
-                : 'Сообщения смены'}
-            </div>
+                )}
+                {activeContact.isOnline && (
+                  <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: 'var(--ok)' }} />
+                )}
+              </>
+            ) : (
+              'Общий эфир смены'
+            )}
           </div>
         </div>
 

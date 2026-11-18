@@ -528,47 +528,34 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
   const ChatFeed = (
     <div className="flex-1 flex flex-col min-h-0 bg-[var(--surface)]">
       {/* Шапка активного диалога */}
-      <div className="p-3 border-b flex items-center justify-between shrink-0" style={{ borderColor: 'var(--border)', background: 'var(--surface-2)' }}>
-        <div className="flex items-center gap-2.5 min-w-0">
-          {!isFullScreen && activeContact && (
-            <button
-              type="button"
-              className="ui-btn ui-btn-icon shrink-0 mr-1"
-              onClick={() => onSelectContact(null)}
-              title="К списку контактов"
-              aria-label="Назад к контактам"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
+      <div className="p-3 border-b relative flex items-center justify-center shrink-0 min-h-[50px]" style={{ borderColor: 'var(--border)', background: 'var(--surface-2)' }}>
+        {!isFullScreen && activeContact && (
+          <button
+            type="button"
+            className="ui-btn ui-btn-icon shrink-0 absolute left-3 top-1/2 -translate-y-1/2"
+            onClick={() => onSelectContact(null)}
+            title="К списку контактов"
+            aria-label="Назад к контактам"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+        )}
+        <div className="text-[16px] font-bold flex items-center justify-center gap-2 leading-tight truncate max-w-full px-10">
+          {activeContact ? (
+            <>
+              <span className="truncate">{formatContactLabel(activeContact)}</span>
+              {activeContact.currentTaskLabel && (
+                <span className="ui-tag num text-[10.5px] px-1.5 py-0.5 rounded font-mono font-semibold bg-sky-500/20 text-sky-300 shrink-0">
+                  [{activeContact.currentTaskLabel}]
+                </span>
+              )}
+              {activeContact.isOnline && (
+                <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: 'var(--ok)' }} title="В сети" />
+              )}
+            </>
+          ) : (
+            'Выберите диалог'
           )}
-          <div className="min-w-0">
-            <div className="text-[14.5px] font-semibold flex items-center gap-1.5 leading-tight truncate">
-              {activeContact ? (
-                <>
-                  <span className="truncate">{formatContactLabel(activeContact)}</span>
-                  {activeContact.currentTaskLabel && (
-                    <span className="ui-tag num text-[10px] px-1.5 py-0.2 rounded font-mono font-semibold bg-sky-500/20 text-sky-300 shrink-0">
-                      [{activeContact.currentTaskLabel}]
-                    </span>
-                  )}
-                  {activeContact.isOnline && (
-                    <span className="w-2 h-2 rounded-full shrink-0" style={{ background: 'var(--ok)' }} title="В сети" />
-                  )}
-                </>
-              ) : (
-                'Выберите диалог'
-              )}
-            </div>
-            <div className="text-[11.5px] opacity-75 truncate">
-              {activeContact ? (
-                activeContact.id === 'all'
-                  ? 'Общий канал смены (все сотрудники)'
-                  : activeContact.isOnline ? 'В сети на перроне' : 'Не в сети'
-              ) : (
-                'Связь со специалистами ОТО и экипажами'
-              )}
-            </div>
-          </div>
         </div>
       </div>
 

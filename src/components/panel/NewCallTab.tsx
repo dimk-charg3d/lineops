@@ -16,6 +16,57 @@ import type { PanelModel } from './model';
 
 const AIRCRAFT_LIST = [...AIRCRAFT_TYPES_BY_GROUP.NARROW, ...AIRCRAFT_TYPES_BY_GROUP.REGIONAL, ...AIRCRAFT_TYPES_BY_GROUP.WIDE];
 
+const RU_HOMOGLYPHS: Record<string, string> = {
+  'а': 'a', 'б': 'b', 'в': 'b', 'с': 'c', 'е': 'e', 'н': 'h', 'к': 'k',
+  'м': 'm', 'о': 'o', 'р': 'p', 'т': 't', 'х': 'x', 'у': 'y'
+};
+
+const RU_PHONETICS: Record<string, string> = {
+  'а': 'a', 'б': 'b', 'в': 'b', 'г': 'g', 'д': 'd', 'е': 'e', 'ё': 'e',
+  'ж': 'j', 'з': 'z', 'и': 'i', 'й': 'y', 'к': 'k', 'л': 'l', 'м': 'm',
+  'н': 'n', 'о': 'o', 'п': 'p', 'р': 'r', 'с': 's', 'т': 't', 'у': 'u',
+  'ф': 'f', 'х': 'h', 'ц': 'c', 'ч': 'ch', 'ш': 'sh', 'щ': 'sh', 'ы': 'y',
+  'э': 'e', 'ю': 'yu', 'я': 'ya'
+};
+
+const KEYBOARD_RU_TO_EN: Record<string, string> = {
+  'й':'q','ц':'w','у':'e','к':'r','е':'t','н':'y','г':'u','ш':'i','щ':'o','з':'p','х':'[','ъ':']',
+  'ф':'a','ы':'s','в':'d','а':'f','п':'g','р':'h','о':'j','л':'k','д':'l','ж':';','э':'\'',
+  'я':'z','ч':'x','с':'c','м':'v','и':'b','т':'n','ь':'m','б':',','ю':'.'
+};
+
+const KEYBOARD_EN_TO_RU: Record<string, string> = {
+  'q':'й','w':'ц','e':'у','r':'к','t':'е','y':'н','u':'г','i':'ш','o':'щ','p':'з',
+  'a':'ф','s':'ы','d':'в','f':'а','g':'п','h':'р','j':'о','k':'л','l':'д',
+  'z':'я','x':'ч','c':'с','v':'м','b':'и','n':'т','m':'ь'
+};
+
+function matchesStandQuery(st: Stand, rawQuery: string): boolean {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return true;
+
+  const qHomo = q.split('').map(c => RU_HOMOGLYPHS[c] ?? c).join('');
+  const qPhon = q.split('').map(c => RU_PHONETICS[c] ?? c).join('');
+  const qFromRu = q.split('').map(c => KEYBOARD_RU_TO_EN[c] ?? c).join('');
+  const qFromEn = q.split('').map(c => KEYBOARD_EN_TO_RU[c] ?? c).join('');
+  const queryVariants = [q, qHomo, qPhon, qFromRu, qFromEn];
+
+  const targets = [
+    st.label.toLowerCase(),
+    st.aircraftType.toLowerCase(),
+    st.offStand?.label?.toLowerCase() ?? '',
+    st.offStand?.ref?.toLowerCase() ?? ''
+  ].filter(Boolean);
+
+  const allTargets = targets.flatMap(t => [
+    t,
+    t.split('').map(c => RU_HOMOGLYPHS[c] ?? c).join(''),
+    t.split('').map(c => RU_PHONETICS[c] ?? c).join('')
+  ]);
+
+  return queryVariants.some(qv => allTargets.some(target => target.includes(qv)));
+}
+
 export function renderNewCall(m: PanelModel) {
   // Вызов со своим описанием, в том числе по сообщению извне
   const launchFree = (freeText: { name: string; ata: string; categoryCode: CategoryCode }) => {
@@ -30,16 +81,9 @@ export function renderNewCall(m: PanelModel) {
   return (
     <div className="space-y-4">
       <section>
-        <div className="ui-label mb-1.5">1. Стоянка</div>
         {(() => {
-          const VISIBLE = STAND_ROWS * STAND_COLS;
-          // Выбранная стоянка всегда на виду, даже если она за пределами первых рядов
-          const head = stands.slice(0, VISIBLE);
-          const shown = head.some(st => st.id === currentStand.id) ? head : [...head.slice(0, VISIBLE - 1), currentStand];
-          const rest = stands.filter(st => !shown.some(h => h.id === st.id));
-          const q = standQuery.trim().toLowerCase();
-          const restFiltered = q ? rest.filter(st => st.label.toLowerCase().includes(q) || st.aircraftType.toLowerCase().includes(q)) : rest;
-          const restBusy = rest.filter(st => tasks.some(t => t.status !== 'COMPLETED' && t.standId === st.id)).length;
+          const q = standQuery.trim();
+          const filtered = q ? stands.filter(st => matchesStandQuery(st, q)) : stands;
           const standButton = (st: Stand) => {
             const busy = tasks.some(t => t.status !== 'COMPLETED' && t.standId === st.id);
             return (
@@ -57,33 +101,29 @@ export function renderNewCall(m: PanelModel) {
           };
           return (
             <>
-              <div className="grid grid-cols-5 gap-1.5">{shown.map(standButton)}</div>
-              {rest.length > 0 && (
-                <div className="mt-1.5">
-                  <button
-                    className="ui-btn ui-btn-sm w-full flex items-center justify-between"
-                    onClick={() => setStandsOpen(v => !v)}
-                    aria-expanded={standsOpen}
-                  >
-                    <span>Все стоянки · ещё {rest.length}{restBusy > 0 ? ` (с вызовами: ${restBusy})` : ''}</span>
-                    <ChevronDown className={`w-3.5 h-3.5 transition-transform ${standsOpen ? 'rotate-180' : ''}`} />
-                  </button>
-                  {standsOpen && (
-                    <div className="ui-card p-2 mt-1.5 space-y-1.5">
-                      <input
-                        className="ui-input w-full"
-                        placeholder="Номер или тип ВС: «A27», «320»…"
-                        value={standQuery}
-                        onChange={e => setStandQuery(e.target.value)}
-                        aria-label="Поиск стоянки"
-                      />
-                      <div className="grid grid-cols-5 gap-1.5 overflow-y-auto" style={{ maxHeight: 168 }}>
-                        {restFiltered.map(standButton)}
-                      </div>
-                      {restFiltered.length === 0 && <div className="text-[12px]" style={{ color: 'var(--text-3)' }}>Такой стоянки нет</div>}
-                    </div>
-                  )}
-                </div>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <div className="ui-label shrink-0">1. Стоянка</div>
+                <input
+                  type="text"
+                  className="ui-input py-0.5 px-2 text-[12px] h-6 w-44 font-mono placeholder:font-sans placeholder:text-[11px]"
+                  placeholder="Поиск стоянки…"
+                  value={standQuery}
+                  onChange={e => setStandQuery(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' && filtered.length > 0) {
+                      onSelectStand(filtered[0].id);
+                    }
+                  }}
+                  aria-label="Поиск стоянки"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              </div>
+              <div className="grid grid-cols-5 gap-1.5 max-h-[160px] overflow-y-auto pr-0.5">
+                {filtered.map(standButton)}
+              </div>
+              {filtered.length === 0 && (
+                <div className="text-[12px] py-2 text-center" style={{ color: 'var(--text-3)' }}>Такой стоянки нет</div>
               )}
             </>
           );
@@ -101,7 +141,6 @@ export function renderNewCall(m: PanelModel) {
             <input className="ui-input mt-1 w-full num" value={draftTailInput} placeholder={draftTailDefault} disabled={!!standOpenCall} maxLength={12} onChange={e => setDraftTail(e.target.value.replace(/[^A-Za-zА-Яа-я0-9-]/g, ''))} aria-label="Бортовой номер" />
           </label>
         </div>
-        <div className="mt-1.5 text-[12px]" style={{ color: 'var(--text-3)' }}>Стоянку можно выбрать кликом по карте</div>
       </section>
 
       <section>
