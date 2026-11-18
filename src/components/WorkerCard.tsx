@@ -16,16 +16,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Worker, CategoryCode, ThemeMode, Stand, Facility, OtoTask, CrewNotification } from '../types';
 import { SVO_FACILITIES } from '../constants';
-import { X, Smartphone, Copy, Check, Send, ChevronDown, Phone } from 'lucide-react';
+import { X, Smartphone, Copy, Check, ChevronDown, Phone } from 'lucide-react';
 import { CATEGORY_NAME, VEHICLE_LABEL, workerStatusOf } from '../utils/workerStatus';
 import { phoneFor, telHref } from '../utils/contact';
 import { DEFAULT_POSITION, POSITION_SUGGESTIONS, shortName } from '../engine/roster';
-import { botLink, externalWorkerId, TELEGRAM_BOT, workerStart } from '../utils/telegram';
+import { externalWorkerId } from '../utils/telegram';
 import { formatSimClock } from '../utils/time';
 import { AIRCRAFT_GROUP_LABEL, AIRCRAFT_TYPES_BY_GROUP, AircraftGroup, AircraftRating, licenseMark, aircraftGroupOf, SIM_TODAY, AUTHORIZATION_LABEL, AUTHORIZATION_SHORT } from '../core/qualification';
 import { getRegulation } from '../services/regulation';
 import { RoutePreview, remainingRoute } from './EngineerFeed';
-import { ratingTitle } from './EngineerProfile';
 import { QrCode } from './QrCode';
 
 interface WorkerCardProps {
@@ -157,7 +156,16 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
   const liveRoute = worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE' ? remainingRoute(worker) : null;
   const waypoints = liveRoute ?? note?.waypoints ?? null;
   const shiftId = shiftRoom ? externalWorkerId(shiftRoom, worker.id) : null;
-  const link = shiftRoom ? botLink(workerStart(shiftRoom, worker.id)) : null;
+  const appUrl = useMemo(() => {
+    const base = typeof window !== 'undefined'
+      ? `${window.location.origin}${window.location.pathname}#/engineer`
+      : 'https://charg3d.ru/lineops/#/engineer';
+    const cleanId = worker.id.replace(/^w-/i, '').toUpperCase();
+    const params = new URLSearchParams();
+    if (shiftRoom) params.set('room', shiftRoom);
+    params.set('w', cleanId);
+    return `${base}?${params.toString()}`;
+  }, [worker.id, shiftRoom]);
   const phone = worker.phone || phoneFor(worker.id);
   const standOf = (label?: string) => (label || '').replace(/^Стоянка\s*/i, '');
 
@@ -264,7 +272,7 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
 
         <dl className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[12px]">
           <div className="ui-card px-2.5 py-2">
-            <dt style={{ color: 'var(--text-3)' }}>{shiftId ? 'ID в смене' : 'Табельный'}</dt>
+            <dt className="truncate whitespace-nowrap" style={{ color: 'var(--text-3)' }}>{shiftId ? 'ID в смене' : 'Табельный'}</dt>
             <dd className="num font-semibold flex items-center gap-1">
               <span className="truncate">{shiftId ?? worker.id}</span>
               <button type="button" onClick={copyId} title="Скопировать" aria-label="Скопировать ID" style={{ color: 'var(--text-3)' }}>
@@ -273,31 +281,31 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
             </dd>
           </div>
           <div className="ui-card px-2.5 py-2">
-            <dt style={{ color: 'var(--text-3)' }}>База</dt>
+            <dt className="truncate whitespace-nowrap" style={{ color: 'var(--text-3)' }}>База</dt>
             <dd className="font-semibold truncate" title={base?.name}>{base?.name || worker.baseId}</dd>
           </div>
           <div className="ui-card px-2.5 py-2">
-            <dt style={{ color: 'var(--text-3)' }}>Транспорт</dt>
-            <dd className="font-semibold">{VEHICLE_LABEL[worker.vehicle]}</dd>
+            <dt className="truncate whitespace-nowrap" style={{ color: 'var(--text-3)' }}>Транспорт</dt>
+            <dd className="font-semibold truncate">{VEHICLE_LABEL[worker.vehicle]}</dd>
           </div>
           {worker.gps && (
             <div className="ui-card px-2.5 py-2">
-              <dt style={{ color: 'var(--text-3)' }}>Геопозиция</dt>
-              <dd className="font-semibold" style={{ color: worker.gps.live ? 'var(--ok)' : 'var(--danger)' }}>
-                {worker.gps.live ? `${worker.gps.relative ? 'Условная' : 'GPS'} · ±${Math.round(worker.gps.accuracyM)} м` : 'Сигнал потерян: по маршруту'}
+              <dt className="truncate whitespace-nowrap" style={{ color: 'var(--text-3)' }}>Геопозиция</dt>
+              <dd className="font-semibold truncate" style={{ color: worker.gps.live ? 'var(--ok)' : 'var(--danger)' }}>
+                {worker.gps.live ? `${worker.gps.relative ? 'Условная' : 'GPS'} · ±${Math.round(worker.gps.accuracyM)} м` : 'Сигнал потерян'}
               </dd>
             </div>
           )}
           <div className="ui-card px-2.5 py-2">
-            <dt style={{ color: 'var(--text-3)' }}>Вызовов за смену</dt>
-            <dd className="num font-semibold">{worker.dispatchedCount || 0}</dd>
+            <dt className="truncate whitespace-nowrap" style={{ color: 'var(--text-3)' }} title="Вызовов за смену">Вызовы</dt>
+            <dd className="num font-semibold truncate">{worker.dispatchedCount || 0}</dd>
           </div>
         </dl>
 
         {/* Текущий маршрут */}
-        <section>
-          <div className="ui-label mb-1.5">Текущий маршрут</div>
-          {task && route ? (
+        {task && route && (
+          <section>
+            <div className="ui-label mb-1.5">Текущий маршрут</div>
             <div className="ui-card p-3 space-y-2.5">
               <div className="flex items-baseline gap-2">
                 <span className="num text-[20px] font-bold leading-none">{standOf(task.standLabel)}</span>
@@ -315,38 +323,33 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
                 </span>
               </div>
             </div>
-          ) : (
-            <div className="ui-card p-3 text-[12.5px]" style={{ color: 'var(--text-3)' }}>
-              {worker.status === 'RETURNING_TO_BASE' ? 'Возвращается на базу после вызова.' : 'Сейчас не на вызове. Маршрут появится, когда система его назначит.'}
-            </div>
-          )}
-        </section>
-
-        {/* Telegram */}
-        {link && shiftId ? (
-          <section className="ui-card p-3 flex gap-3.5 items-center">
-            <QrCode value={link} size={132} title={`Вход в бота: ${worker.name}`} />
-            <div className="min-w-0 space-y-1.5">
-              <div className="text-[14px] font-semibold flex items-center gap-1.5"><Send className="w-4 h-4" style={{ color: 'var(--accent-text)' }} /> Бот в Telegram</div>
-              <div className="text-[12.5px] leading-snug" style={{ color: 'var(--text-2)' }}>
-                Наведите камеру телефона — бот @{TELEGRAM_BOT} откроется и сразу узнает сотрудника смены <span className="num font-semibold">{shiftRoom}</span>.
-                Вызовы, маршрут и тревога AOG будут приходить туда.
-              </div>
-              <div className="text-[12px]" style={{ color: 'var(--text-3)' }}>
-                Или напишите боту ID: <span className="num font-semibold" style={{ color: 'var(--text)' }}>{shiftId}</span> · действует, пока идёт эта смена
-              </div>
-              <div className="flex gap-2 pt-0.5">
-                <a className="ui-btn ui-btn-sm" href={link} target="_blank" rel="noreferrer">Открыть бота</a>
-                <a className="ui-btn ui-btn-sm num" href={telHref(phone)} title={worker.phone ? 'Рабочий телефон' : 'Служебный номер (демонстрация)'}><Phone className="w-3.5 h-3.5" />{phone}</a>
-              </div>
-            </div>
-          </section>
-        ) : (
-          <section className="ui-card p-3 text-[12.5px] leading-snug flex items-start gap-2" style={{ color: 'var(--text-3)' }}>
-            <Send className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>Бот в Telegram работает со сменой на сервере. Сейчас смена идёт только в этой вкладке — QR для входа появится, когда диспетчерская подключится к серверу.</span>
           </section>
         )}
+
+        {/* Фирменное приложение LineOps */}
+        <section className="ui-card p-3 flex gap-3.5 items-center">
+          <QrCode value={appUrl} size={132} title={`Вход в приложение: ${worker.name}`} />
+          <div className="min-w-0 space-y-1.5 flex-1">
+            <div className="text-[14px] font-semibold flex items-center gap-1.5">
+              <Smartphone className="w-4 h-4" style={{ color: 'var(--accent-text)' }} />
+              Приложение инженера LineOps
+            </div>
+            <div className="text-[12.5px] leading-snug" style={{ color: 'var(--text-2)' }}>
+              Наведите камеру телефона для входа в фирменное приложение инженера LineOps. Вызовы, маршрут по перрону и оповещения сразу придут на устройство.
+            </div>
+            <div className="text-[12px]" style={{ color: 'var(--text-3)' }}>
+              ID сотрудника: <span className="num font-semibold" style={{ color: 'var(--text)' }}>{shiftId ?? worker.id}</span>{shiftRoom ? <> · смена <span className="num font-semibold">{shiftRoom}</span></> : ''}
+            </div>
+            <div className="flex gap-2 pt-0.5">
+              <a className="ui-btn ui-btn-sm ui-btn-primary flex items-center gap-1.5" href={appUrl} target="_blank" rel="noreferrer">
+                <Smartphone className="w-3.5 h-3.5" /> Открыть приложение
+              </a>
+              <a className="ui-btn ui-btn-sm num flex items-center gap-1.5" href={telHref(phone)} title={worker.phone ? 'Рабочий телефон' : 'Служебный номер (демонстрация)'}>
+                <Phone className="w-3.5 h-3.5" />{phone}
+              </a>
+            </div>
+          </div>
+        </section>
 
         {/* Выход на смену */}
         <div className="flex items-center gap-2 text-[13px]">
@@ -355,24 +358,6 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
             {worker.offShift ? 'Вернуть на смену' : 'Снять со смены'}
           </button>
         </div>
-
-        {/* Допуски */}
-        <details className="text-[12.5px]">
-          <summary className="cursor-pointer ui-label">Допуски на типы ВС{worker.ratings ? ` · ${worker.ratings.length}` : ''}</summary>
-          <div className="mt-2 space-y-1">
-            {!worker.ratings || worker.ratings.length === 0 ? (
-              <div style={{ color: 'var(--text-3)' }}>Ограничений по типам ВС нет.</div>
-            ) : worker.ratings.map((r, i) => {
-              const expired = r.validUntil < SIM_TODAY;
-              return (
-                <div key={i} className="flex items-start gap-2">
-                  <span className="flex-1">{ratingTitle(r.aircraftTypes)}</span>
-                  <span className={`ui-tag num ${expired ? 'ui-tag-danger' : 'ui-tag-ok'}`}>{expired ? 'истёк' : 'до'} {fmtDate(r.validUntil)}</span>
-                </div>
-              );
-            })}
-          </div>
-        </details>
 
         {/* Правка */}
         <div>

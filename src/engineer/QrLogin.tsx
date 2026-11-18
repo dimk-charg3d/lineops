@@ -27,7 +27,7 @@ export function parseWorkerQr(text: string): { room: string; workerId: string } 
     if (m) return { room: m[1].toUpperCase(), workerId: `w-${m[2].toLowerCase()}` };
     return null;
   }
-  if (room && w && /^[A-Z0-9]{4}$/i.test(room) && /^[A-Z0-9]+-[A-Z0-9]+$/i.test(w)) return { room: room.toUpperCase(), workerId: `w-${w.replace(/^w-/i, '').toLowerCase()}` };
+  if (room && w && /^[A-Z0-9]{4}$/i.test(room) && (/^[A-Z0-9]+-[A-Z0-9]+$/i.test(w) || /^w-[A-Z0-9]+-[A-Z0-9]+$/i.test(w))) return { room: room.toUpperCase(), workerId: `w-${w.replace(/^w-/i, '').toLowerCase()}` };
   return null;
 }
 
