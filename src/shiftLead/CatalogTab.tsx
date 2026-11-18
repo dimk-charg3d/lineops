@@ -13,8 +13,6 @@ import { Inset, Panel } from './ui';
 import type { CategoryCode, CrewRequirement, MelCategory, TaskPriority, VehicleKind } from '../types';
 
 const CATEGORIES: CategoryCode[] = ['B1', 'B2', 'A'];
-const PRIORITIES: TaskPriority[] = ['AOG', 'URGENT', 'ROUTINE'];
-const PRIORITY_LABEL: Record<TaskPriority, string> = { AOG: 'AOG', URGENT: 'Срочный', ROUTINE: 'Плановый' };
 const VEHICLES = Object.keys(VEHICLE_KIND_LABELS) as VehicleKind[];
 const MEL: (MelCategory | '')[] = ['', 'A', 'B', 'C', 'D'];
 const ATA = FAULT_SYSTEMS.flatMap(s => s.chapters);
@@ -146,7 +144,6 @@ export const CatalogTab: React.FC<CatalogTabProps> = ({ catalog, send }) => {
             >
               <div className="flex items-baseline gap-2">
                 <span className="num text-[11.5px] font-semibold" style={{ color: 'var(--text-3)' }}>ATA {r.fault.ata}</span>
-                <span className={`ui-tag ${r.fault.priority === 'AOG' ? 'ui-tag-danger' : r.fault.priority === 'URGENT' ? 'ui-tag-warn' : ''}`}>{PRIORITY_LABEL[r.fault.priority]}</span>
                 {r.source === 'CUSTOM' && <span className="ui-tag ui-tag-accent">свой</span>}
                 {r.overridden && <span className="ui-tag">изменён</span>}
                 {r.hidden && <span className="ui-tag ui-tag-danger">скрыт</span>}
@@ -220,12 +217,6 @@ export const CatalogTab: React.FC<CatalogTabProps> = ({ catalog, send }) => {
               {CATEGORIES.map(c => <button key={c} type="button" data-active={draft.category === c} onClick={() => setDraft({ ...draft, category: c })} className="flex-1 num">{c}</button>)}
             </div>
           </Field>
-          <Field label="Приоритет по умолчанию">
-            <div className="ui-seg w-full">
-              {PRIORITIES.map(p => <button key={p} type="button" data-active={draft.priority === p} onClick={() => setDraft({ ...draft, priority: p })} className="flex-1">{PRIORITY_LABEL[p]}</button>)}
-            </div>
-            <span className="block text-[11px] mt-1" style={{ color: 'var(--text-3)' }}>AOG из каталога не объявляется: его ставит диспетчер.</span>
-          </Field>
           <Field label="Норматив работ, мин">
             <input className="ui-input num" type="number" min={1} max={480} step={0.5} value={draft.workMin} onChange={e => setDraft({ ...draft, workMin: Math.max(1, Number(e.target.value) || 1) })} />
           </Field>
@@ -284,10 +275,7 @@ export const CatalogTab: React.FC<CatalogTabProps> = ({ catalog, send }) => {
                 {CATEGORIES.map(c => <label key={c} className="flex items-center gap-1.5"><span className="num text-[12px]">{c}</span>{num(addDraft.crew[c], v => setAddDraft({ ...addDraft, crew: { ...addDraft.crew, [c]: v } }))}</label>)}
               </div>
             </Field>
-            <div className="grid grid-cols-2 gap-2">
-              <Field label="Норматив, мин"><input className="ui-input num" type="number" min={1} max={480} value={addDraft.workMin} onChange={e => setAddDraft({ ...addDraft, workMin: Math.max(1, Number(e.target.value) || 1) })} /></Field>
-              <Field label="Приоритет"><select className="ui-input" value={addDraft.priority} onChange={e => setAddDraft({ ...addDraft, priority: e.target.value as TaskPriority })}>{PRIORITIES.map(p => <option key={p} value={p}>{PRIORITY_LABEL[p]}</option>)}</select></Field>
-            </div>
+            <Field label="Норматив, мин"><input className="ui-input num" type="number" min={1} max={480} value={addDraft.workMin} onChange={e => setAddDraft({ ...addDraft, workMin: Math.max(1, Number(e.target.value) || 1) })} /></Field>
             <div className="flex gap-2">
               <button className="ui-btn ui-btn-primary flex-1" onClick={add} disabled={!addTotal || addDraft.name.trim().length < 3}>Добавить</button>
               <button className="ui-btn" onClick={() => setAdding(false)}>Отмена</button>

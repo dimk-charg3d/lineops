@@ -194,7 +194,7 @@ export function renderNewCall(m: PanelModel) {
           <span className="text-[12.5px] leading-snug">
             <span className="font-medium">AOG</span>
             <span className="block" style={{ color: 'var(--text-3)' }}>
-              {selectedFault.priority === 'AOG' ? 'Эта неисправность часто приводит к AOG. ' : ''}Вызов получит высший приоритет и тревогу
+              Вызов получит высший приоритет и тревогу
             </span>
           </span>
         </label>
