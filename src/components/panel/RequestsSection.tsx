@@ -4,10 +4,9 @@
  * Рядом QR-код страницы, с которой пилот или служба присылают сообщение.
  */
 import React, { useState } from 'react';
-import { AlertTriangle, QrCode as QrIcon, MessageSquare } from 'lucide-react';
+import { AlertTriangle, MessageSquare } from 'lucide-react';
 import { ATA_CHAPTER_NAMES } from '../../constants/faultCatalog';
 import { CategoryCode, DefectRequest, REQUEST_SOURCE_LABEL, Stand } from '../../types';
-import { QrCode } from '../QrCode';
 
 interface FreeFault { name: string; ata: string; categoryCode: CategoryCode }
 type AddType = (name: string, ata: string, category: CategoryCode) => void;
@@ -97,27 +96,14 @@ interface RequestsSectionProps {
   onOpenChat?: (contactId: string) => void;
 }
 
-export const RequestsSection: React.FC<RequestsSectionProps> = ({ requests, stands, room, onAccept, onReject, onOpenChat }) => {
-  const [qrOpen, setQrOpen] = useState(false);
+export const RequestsSection: React.FC<RequestsSectionProps> = ({ requests, stands, onAccept, onReject, onOpenChat }) => {
   const fresh = requests.filter(r => r.status === 'NEW');
-  if (!room && fresh.length === 0) return null;
-  const link = room ? new URL(`report.html?room=${room}`, document.baseURI).toString() : '';
+  if (fresh.length === 0) return null;
   return (
     <section className="space-y-2 w-full text-left">
       {fresh.map(r => (
         <RequestPlate key={r.id} request={r} known={stands.some(s => s.id === r.standId)} onAccept={() => onAccept(r)} onReject={reason => onReject(r.id, reason)} onOpenChat={onOpenChat} />
       ))}
-      {room && (
-        <button className="ui-btn w-full" onClick={() => setQrOpen(o => !o)} aria-expanded={qrOpen}>
-          <QrIcon className="w-4 h-4" />QR для экипажа
-        </button>
-      )}
-      {qrOpen && (
-        <div className="ui-card p-3 flex flex-col items-center gap-2">
-          <QrCode value={link} size={200} />
-          <a className="text-[12px] underline break-all text-center" href={link} target="_blank" rel="noreferrer" style={{ color: 'var(--text-2)' }}>{link}</a>
-        </div>
-      )}
     </section>
   );
 };

@@ -12,8 +12,9 @@
  * ============================================================================
  */
 
-import React from 'react';
-import { Send } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { QrCode as QrIcon, Send, X } from 'lucide-react';
+import { QrCode } from './QrCode';
 import { RightPanelProps, usePanelModel } from './panel/model';
 import { renderCalls } from './panel/CallsTab';
 import { renderNewCall } from './panel/NewCallTab';
@@ -23,7 +24,31 @@ export type PanelTab = 'CALLS' | 'NEW' | 'SHIFT';
 
 export const RightPanel = React.memo<RightPanelProps>(props => {
   const m = usePanelModel(props);
-  const { tab, onTabChange, role, currentStand, selectedFault, queued, active, previewCrew, handleLaunch, pickReady } = m;
+  const { tab, onTabChange, role, currentStand, selectedFault, queued, active, previewCrew, handleLaunch, pickReady, reportRoom } = m;
+  const [qrOpen, setQrOpen] = useState(false);
+  const qrRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!qrOpen) return;
+    const handleClick = (e: MouseEvent) => {
+      if (qrRef.current && !qrRef.current.contains(e.target as Node)) {
+        setQrOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setQrOpen(false);
+    };
+    document.addEventListener('mousedown', handleClick);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleClick);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [qrOpen]);
+
+  const link = reportRoom
+    ? new URL(`report.html?room=${reportRoom}`, document.baseURI).toString()
+    : (typeof document !== 'undefined' ? new URL('report.html', document.baseURI).toString() : '');
 
   // ---------------------------------------------------------------------------
   // Разметка панели: вкладки — в panel/, состояние и расчёты — в panel/model.ts
@@ -50,11 +75,66 @@ export const RightPanel = React.memo<RightPanelProps>(props => {
       </div>
 
       {tab === 'NEW' && (
-        <div className="p-3 border-t shrink-0" style={{ borderColor: 'var(--border)' }}>
-          <button className="ui-btn ui-btn-primary w-full" style={{ height: 40 }} onClick={handleLaunch} disabled={!selectedFault || !pickReady} title={!pickReady ? 'Укажите причину ручного выбора' : undefined}>
+        <div className="p-3 border-t shrink-0 flex items-center gap-2 relative" style={{ borderColor: 'var(--border)' }}>
+          <button
+            type="button"
+            className={`ui-btn ui-btn-icon shrink-0 ${qrOpen ? 'ui-btn-active' : ''}`}
+            style={{ width: 40, height: 40 }}
+            onClick={() => setQrOpen(v => !v)}
+            title="QR-код для экипажа (подать заявку с борта)"
+            aria-label="QR для экипажа"
+            aria-expanded={qrOpen}
+          >
+            <QrIcon className="w-5 h-5 text-sky-400" />
+          </button>
+          <button
+            className="ui-btn ui-btn-primary flex-1"
+            style={{ height: 40 }}
+            onClick={handleLaunch}
+            disabled={!selectedFault || !pickReady}
+            title={!pickReady ? 'Укажите причину ручного выбора' : undefined}
+          >
             <Send className="w-4 h-4" />
             {!selectedFault ? 'Выберите неисправность' : previewCrew.length > 0 ? 'Отправить бригаду' : 'Поставить в очередь'}
           </button>
+
+          {qrOpen && (
+            <div
+              ref={qrRef}
+              className="ui-panel absolute bottom-full left-3 mb-2 p-3 z-50 flex flex-col items-center gap-2 shadow-2xl rounded-xl border animate-in fade-in zoom-in-95 duration-150"
+              style={{ width: 280, borderColor: 'var(--border)', background: 'var(--surface-1)' }}
+            >
+              <div className="w-full flex items-center justify-between pb-1 border-b" style={{ borderColor: 'var(--border)' }}>
+                <div className="flex items-center gap-1.5 text-[13px] font-semibold">
+                  <QrIcon className="w-4 h-4 text-sky-400" />
+                  <span>QR для экипажа</span>
+                </div>
+                <button
+                  type="button"
+                  className="text-[12px] opacity-70 hover:opacity-100 px-1 cursor-pointer"
+                  onClick={() => setQrOpen(false)}
+                  aria-label="Закрыть"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="p-2 bg-white rounded-lg flex items-center justify-center">
+                <QrCode value={link} size={180} />
+              </div>
+              <a
+                className="text-[11.5px] underline break-all text-center leading-snug hover:opacity-85"
+                href={link}
+                target="_blank"
+                rel="noreferrer"
+                style={{ color: 'var(--accent)' }}
+              >
+                {link}
+              </a>
+              <div className="text-[10.5px] text-center" style={{ color: 'var(--text-3)' }}>
+                Сканируйте камерой телефона для подачи заявки с борта
+              </div>
+            </div>
+          )}
         </div>
       )}
     </aside>

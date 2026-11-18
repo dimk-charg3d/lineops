@@ -10,7 +10,7 @@ import { buildPredictiveLoadInsights, getVehiclePool, gseSummary } from '../../s
 import { buildVehicleRoster } from '../../services/vehicleRoster';
 import { workerStatusOf, CATEGORY_NAME } from '../../utils/workerStatus';
 import { phoneFor, employeePageUrl } from '../../utils/contact';
-import { courierStatusText, partShortName, stockLine } from '../../services/partsLogistics';
+import { courierStatusText } from '../../services/partsLogistics';
 import { AIRCRAFT_GROUP_LABEL, AircraftGroup, licenseMark, AUTHORIZATION_LABEL, AUTHORIZATION_SHORT } from '../../core/qualification';
 import { canRemove, DEFAULT_POSITION, POSITION_SUGGESTIONS, validateNewWorker } from '../../engine/roster';
 import { MessageSquare, Smartphone, Car, Pencil, ExternalLink, UserPlus, UserMinus, Search, X } from 'lucide-react';
@@ -73,8 +73,6 @@ export function ShiftTab({ model: m }: { model: PanelModel }) {
     setHireDraft(emptyHire(draft.baseId));
     setHireOpen(false);
   };
-
-  const openParts = [...new Set(tasks.filter(t => t.part && t.status !== 'COMPLETED').map(t => t.part!.name))];
 
   return (
     <div className="space-y-3">
@@ -326,19 +324,6 @@ export function ShiftTab({ model: m }: { model: PanelModel }) {
               </div>
             ))}
           </div>
-          {openParts.length > 0 && (
-            <>
-              <div className="ui-label mt-2.5 mb-1.5">Детали открытых вызовов · свободно на складах</div>
-              <div className="space-y-1">
-                {openParts.map(name => (
-                  <div key={name} className="flex items-center justify-between gap-2 text-[12.5px]">
-                    <span className="truncate">{partShortName(name)}</span>
-                    <span className="num shrink-0" style={{ color: 'var(--text-3)' }}>{stockLine(m.partsStock, name)}</span>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
         </div>
       )}
 
