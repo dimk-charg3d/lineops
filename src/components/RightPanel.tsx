@@ -34,7 +34,7 @@ export const RightPanel = React.memo<RightPanelProps>(props => {
         <div className="ui-seg w-full" role="tablist">
           <button className="flex-1" data-active={tab === 'NEW'} onClick={() => onTabChange('NEW')} role="tab">Новая заявка</button>
           <button className="flex-1" data-active={tab === 'CALLS'} onClick={() => onTabChange('CALLS')} role="tab">
-            Заявки{queued.length + active.length > 0 ? ` · ${queued.length + active.length}` : ''}
+            Заявки
             {m.requests.some(r => r.status === 'NEW') && <span className="ml-1.5 inline-block w-2 h-2 rounded-full align-middle" style={{ background: 'var(--danger)' }} aria-label="Есть сообщения извне" />}
           </button>
           <button className="flex-1" data-active={tab === 'SHIFT'} onClick={() => onTabChange('SHIFT')} role="tab">Смена</button>
