@@ -26,7 +26,7 @@ import { getRegulation } from '../services/regulation';
 import { formatShortName } from '../services/operatorProfile';
 import { botLink, leadStart, TELEGRAM_BOT } from '../utils/telegram';
 import {
-  Sun, Moon, Pause, Play, BarChart3, Presentation, Users, Clock, ChevronDown, PencilRuler, Smartphone, ListChecks, GanttChart, Cloud, Menu, Check, Send, Power, Plane, NotebookText, History, Flame, Link2, Trophy, UserCheck, MessageSquare, ExternalLink } from 'lucide-react';
+  Sun, Moon, Pause, Play, BarChart3, Presentation, Users, Clock, ChevronDown, PencilRuler, Smartphone, ListChecks, GanttChart, Cloud, Menu, Check, Send, Power, Plane, NotebookText, History, Flame, Link2, Trophy, UserCheck, MessageSquare } from 'lucide-react';
 
 interface HeaderProps {
   tasks: OtoTask[];
@@ -554,19 +554,6 @@ export const Header: React.FC<HeaderProps> = ({
                     {pendingNotifications}
                   </span>
                 )}
-              </button>
-              <button
-                className={menuItem}
-                onClick={() => {
-                  const url = `${window.location.pathname}#/engineer`;
-                  window.open(url, '_blank');
-                  setIsMoreOpen(false);
-                }}
-                title="Приложение инженера: открыть отдельное PWA-приложение для сотрудника перрона"
-              >
-                <ExternalLink className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
-                <span className="flex-1">Приложение инженера</span>
-                <span className="text-[11px]" style={{ color: 'var(--accent)' }}>PWA</span>
               </button>
               <button
                 className={menuItem}
