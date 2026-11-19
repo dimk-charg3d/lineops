@@ -78,6 +78,7 @@ const ContestModal = React.lazy(() => import('./components/ContestModal').then(m
 const IntegrationModal = React.lazy(() => import('./components/IntegrationModal').then(m => ({ default: m.IntegrationModal })));
 const WelcomeBlueprintModal = React.lazy(() => import('./components/WelcomeBlueprintModal'));
 const ServerLoginModal = React.lazy(() => import('./components/ServerLoginModal').then(m => ({ default: m.ServerLoginModal })));
+const ShiftPickerModal = React.lazy(() => import('./components/ShiftPickerModal').then(m => ({ default: m.ShiftPickerModal })));
 const CrewBuilderModal = React.lazy(() => import('./components/CrewBuilderModal').then(m => ({ default: m.CrewBuilderModal })));
 import {
   OperatorProfile,
@@ -469,35 +470,87 @@ export function App() {
     });
   }, [emergency, activeFacilities]);
 
-  const handleAutoLoginLineops = useCallback(async () => {
+  const [availableShifts, setAvailableShifts] = useState<Array<{ code: string; lead?: boolean }>>([]);
+  const [isShiftPickerOpen, setIsShiftPickerOpen] = useState(false);
+  const [isShiftActionBusy, setIsShiftActionBusy] = useState(false);
+
+  const handleLoginClick = useCallback(async () => {
+    setIsShiftActionBusy(true);
     try {
       const checkRes = await checkAccount('lineops', 'lineops');
       if (!checkRes.ok) {
         setIsLoginOpen(true);
+        setIsShiftActionBusy(false);
         return;
       }
-      const targetRole: 'SHIFT_LEAD' | 'DISPATCHER' = checkRes.role === 'SHIFT_LEAD' ? 'SHIFT_LEAD' : 'DISPATCHER';
-      if (checkRes.shifts && checkRes.shifts.length > 0) {
-        const res = await serverAuth.enter('login', 'lineops', 'lineops', {
-          role: targetRole,
-          room: checkRes.shifts[0].code
-        });
+      const shifts = checkRes.shifts ?? [];
+      if (shifts.length === 0) {
+        const res = await serverAuth.enter('login', 'lineops', 'lineops', { role: 'SHIFT_LEAD', create: true }, { defer: true });
         if (res.ok) {
-          showNotification(`Подключено к смене ${res.session.room} (lineops)`, 4000);
-          return;
+          const switched = await switchSessionRole(res.session, 'DISPATCHER');
+          if (switched.ok) {
+            serverAuth.adoptSession(switched.session);
+            setRole('DISPATCHER');
+          } else {
+            serverAuth.adoptSession(res.session);
+            setRole('DISPATCHER');
+          }
+          showNotification(`Открыта новая смена ${res.session.room} (Диспетчер)`, 4000);
+        } else {
+          showNotification('Не удалось создать смену на сервере', 4000);
         }
+        setIsShiftActionBusy(false);
+      } else {
+        setAvailableShifts(shifts);
+        setIsShiftPickerOpen(true);
+        setIsShiftActionBusy(false);
       }
-      const res = await serverAuth.enter('login', 'lineops', 'lineops', {
-        role: 'SHIFT_LEAD',
-        create: true
-      });
-      if (res.ok) {
-        showNotification(`Открыта новая смена ${res.session.room} (lineops)`, 4000);
-        return;
-      }
-      setIsLoginOpen(true);
     } catch {
       setIsLoginOpen(true);
+      setIsShiftActionBusy(false);
+    }
+  }, [serverAuth, showNotification]);
+
+  const handleSelectShift = useCallback(async (code: string) => {
+    setIsShiftActionBusy(true);
+    try {
+      const res = await serverAuth.enter('login', 'lineops', 'lineops', { role: 'DISPATCHER', room: code });
+      if (res.ok) {
+        setRole('DISPATCHER');
+        showNotification(`Подключено к смене ${res.session.room} (Диспетчер)`, 4000);
+        setIsShiftPickerOpen(false);
+      } else {
+        showNotification('Не удалось подключиться к смене', 4000);
+      }
+    } catch {
+      showNotification('Ошибка связи с сервером', 4000);
+    } finally {
+      setIsShiftActionBusy(false);
+    }
+  }, [serverAuth, showNotification]);
+
+  const handleCreateNewShift = useCallback(async () => {
+    setIsShiftActionBusy(true);
+    try {
+      const res = await serverAuth.enter('login', 'lineops', 'lineops', { role: 'SHIFT_LEAD', create: true }, { defer: true });
+      if (res.ok) {
+        const switched = await switchSessionRole(res.session, 'DISPATCHER');
+        if (switched.ok) {
+          serverAuth.adoptSession(switched.session);
+          setRole('DISPATCHER');
+        } else {
+          serverAuth.adoptSession(res.session);
+          setRole('DISPATCHER');
+        }
+        showNotification(`Открыта новая смена ${res.session.room} (Диспетчер)`, 4000);
+        setIsShiftPickerOpen(false);
+      } else {
+        showNotification('Не удалось создать новую смену', 4000);
+      }
+    } catch {
+      showNotification('Ошибка связи с сервером', 4000);
+    } finally {
+      setIsShiftActionBusy(false);
     }
   }, [serverAuth, showNotification]);
 
@@ -1260,6 +1313,17 @@ export function App() {
           />
         )}
 
+        {isShiftPickerOpen && (
+          <ShiftPickerModal
+            isOpen={isShiftPickerOpen}
+            shifts={availableShifts}
+            busy={isShiftActionBusy}
+            onSelectShift={handleSelectShift}
+            onCreateNewShift={handleCreateNewShift}
+            onClose={() => setIsShiftPickerOpen(false)}
+          />
+        )}
+
         {isIntegrationOpen && (
           <IntegrationModal isOpen={isIntegrationOpen} room={serverAuth.session?.room} onClose={() => setIsIntegrationOpen(false)} />
         )}
@@ -1449,7 +1513,7 @@ export function App() {
             return res.reason === 'room_closed' ? 'Смены с таким кодом нет или она уже закрыта' : res.reason === 'too_many' ? 'Слишком много попыток, подождите минуту' : res.reason === 'offline' ? 'Сервер не отвечает' : 'Не удалось присоединиться';
           } : undefined,
           notHost: false,
-          onLoginClick: serverAuth.session ? () => setIsLoginOpen(true) : handleAutoLoginLineops,
+          onLoginClick: serverAuth.session ? () => setIsLoginOpen(true) : handleLoginClick,
           onLogout: serverAuth.logout
         } : undefined}
         workerCount={workers.length}
