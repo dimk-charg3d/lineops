@@ -167,7 +167,7 @@ const unsigned = path.join(WORK, 'unsigned.apk');
 const plain = !/^https:\/\//i.test(SERVER_URL);
 const manifest = path.join(WORK, 'AndroidManifest.xml');
 fs.writeFileSync(manifest, fs.readFileSync(path.join(SRC, 'AndroidManifest.xml'), 'utf8')
-  .replace('android:usesCleartextTraffic="true"', `android:usesCleartextTraffic="${plain}"${!plain && plainHosts.size > 0 ? '\n        android:networkSecurityConfig="@xml/network_security_config"' : ''}`));
+  .replace(/android:usesCleartextTraffic="(?:true|false)"/, `android:usesCleartextTraffic="${plain}"${!plain && plainHosts.size > 0 ? '\n        android:networkSecurityConfig="@xml/network_security_config"' : ''}`));
 if (plain) console.warn('Внимание: адрес сервера без HTTPS, приложение будет ходить по открытому HTTP. Для боевого стенда соберите с https://');
 run(tool('aapt2'), ['link', '-o', unsigned, '-I', androidJar, '--manifest', manifest,
   '--java', gen, '-A', assets, '--min-sdk-version', String(MIN_SDK), '--target-sdk-version', String(TARGET_SDK),
