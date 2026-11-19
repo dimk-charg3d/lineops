@@ -409,7 +409,6 @@ def growth_chart(x=1230, y=200, w=500, h=250):
     o += f'<polyline points="{pts}" fill="none" stroke="{ACC_D}" stroke-width="5"/>'; dates = ''
     for k, (d, v) in enumerate(H):
         o += f'<circle cx="{X(k):.0f}" cy="{Y(v):.0f}" r="8" fill="{ACC}" stroke="{INK}" stroke-width="2"/>'
-        o += f'<text x="{X(k):.0f}" y="{Y(v)-16:.0f}" text-anchor="middle" font-size="20" fill="{INK}">{v}</text>'
         # Подпись даты — у каждой второй точки и у последней: при 9+ точках подписи иначе наползают
         if k % 2 == 0 or k == len(H) - 1: dates += P(d, 'pk' if k < len(H) - 1 else 'pa', 22, int(X(k)) - 40, y + h + 14)
     return SVG(o) + dates
