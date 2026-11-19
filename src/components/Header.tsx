@@ -26,7 +26,7 @@ import { getRegulation } from '../services/regulation';
 import { formatShortName } from '../services/operatorProfile';
 import { botLink, leadStart, TELEGRAM_BOT } from '../utils/telegram';
 import {
-  Sun, Moon, Pause, Play, BarChart3, Presentation, Users, Clock, ChevronDown, PencilRuler, Smartphone, ListChecks, GanttChart, Cloud, Menu, Check, Send, Power, Plane, NotebookText, History, Flame, Trophy, UserCheck, MessageSquare } from 'lucide-react';
+  Sun, Moon, Pause, Play, BarChart3, Presentation, Users, Clock, ChevronDown, PencilRuler, Smartphone, ListChecks, GanttChart, Menu, Check, Send, Power, Plane, NotebookText, History, Flame, Trophy, UserCheck, MessageSquare } from 'lucide-react';
 
 interface HeaderProps {
   tasks: OtoTask[];
@@ -493,9 +493,8 @@ export const Header: React.FC<HeaderProps> = ({
             )}
             </div>
           ) : (
-            <button className="ui-btn flex items-center gap-1.5" onClick={server.onLoginClick} title={server.roomError || 'Войти в смену lineops на сервере'}>
-              <Cloud className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-              <span>{server.roomError ? 'Мест нет' : 'Смена lineops'}</span>
+            <button className="ui-btn" onClick={server.onLoginClick} title={server.roomError || 'Войти на сервер: роли, журнал смены, вызовы на телефоны инженеров'}>
+              {server.roomError ? 'Мест нет' : 'Войти'}
             </button>
           )
         )}
