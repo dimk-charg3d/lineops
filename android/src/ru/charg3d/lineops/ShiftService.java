@@ -94,7 +94,7 @@ public class ShiftService extends Service {
              .setVibrate(aog ? AOG_VIBRATION : CALL_VIBRATION)
              .setSound(RingtoneManager.getDefaultUri(aog ? RingtoneManager.TYPE_ALARM : RingtoneManager.TYPE_NOTIFICATION));
         }
-        if (aog) b.setFullScreenIntent(openApp(ctx), true);
+        b.setFullScreenIntent(openApp(ctx), true);
         nm(ctx).notify(ID_CALL, b.build());
         vibrate(ctx, aog ? AOG_VIBRATION : CALL_VIBRATION);
     }
