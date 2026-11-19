@@ -26,7 +26,7 @@ import { getRegulation } from '../services/regulation';
 import { formatShortName } from '../services/operatorProfile';
 import { botLink, leadStart, TELEGRAM_BOT } from '../utils/telegram';
 import {
-  Sun, Moon, Pause, Play, BarChart3, Presentation, Users, Clock, ChevronDown, PencilRuler, Smartphone, ListChecks, GanttChart, Cloud, Menu, Check, Send, Power, Plane, NotebookText, History, Flame, Link2, Trophy, UserCheck, MessageSquare } from 'lucide-react';
+  Sun, Moon, Pause, Play, BarChart3, Presentation, Users, Clock, ChevronDown, PencilRuler, Smartphone, ListChecks, GanttChart, Cloud, Menu, Check, Send, Power, Plane, NotebookText, History, Flame, Trophy, UserCheck, MessageSquare } from 'lucide-react';
 
 interface HeaderProps {
   tasks: OtoTask[];
@@ -67,7 +67,7 @@ interface HeaderProps {
   onOpenTechLog?: () => void;
   onOpenShiftConfig: () => void;
   onOpenRegulation: () => void;
-  onOpenIntegration: () => void;
+  onOpenIntegration?: () => void;
   onOpenContest?: () => void;
   workerCount: number;
   isPhoneOpen: boolean;
@@ -574,14 +574,6 @@ export const Header: React.FC<HeaderProps> = ({
                 <Clock className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
                 <span className="flex-1">Параметры смены</span>
                 <span className="num" style={{ color: 'var(--text-3)' }}>{getRegulation().slaMinutes} мин · {getRegulation().priorityMode === 'AOG_FIRST' ? 'AOG' : 'норм.'}</span>
-              </button>
-              <button
-                className={menuItem}
-                onClick={() => { onOpenIntegration(); setIsMoreOpen(false); }}
-                title="Интеграции с внешними системами: OpenAPI, REST /api/v1, вебхуки, API-ключи"
-              >
-                <Link2 className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
-                <span className="flex-1">Интеграции и API</span>
               </button>
               {onOpenTechLog && (
                 <button className={menuItem} onClick={() => { onOpenTechLog(); setIsMoreOpen(false); }} title="Записи по каждому вызову: дефект по ATA, бригада, прибытие, работы и допуск к эксплуатации (CRS)">
