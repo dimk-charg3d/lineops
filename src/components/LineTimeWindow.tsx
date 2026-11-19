@@ -18,7 +18,8 @@ import {
   Trash2,
   Square,
   Archive,
-  Edit3
+  Edit3,
+  Lock
 } from 'lucide-react';
 import { ArchivedChatSummary, ChatAttachmentPayload, ChatContact, ChatMessage, ChatRole } from '../types/chat';
 import { formatContactLabel, formatFileSize, isImageFile, isVideoFile, readFileAsDataUrl } from '../services/lineTime';
@@ -42,6 +43,8 @@ interface LineTimeWindowProps {
   currentUserId: string;
   currentUser?: { id: string; name: string; role: ChatRole };
   archive?: ArchivedChatSummary[];
+  isAuthed?: boolean;
+  onRequireLogin?: () => void;
 }
 
 export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
@@ -58,7 +61,9 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
   onSetTranscription,
   currentUserId,
   currentUser,
-  archive = []
+  archive = [],
+  isAuthed,
+  onRequireLogin
 }) => {
   const [inputText, setInputText] = useState('');
   const [selectedPhoto, setSelectedPhoto] = useState<string | null>(null);
@@ -1043,7 +1048,35 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
       </div>
 
       {/* Основной контент */}
-      {isFullScreen ? (
+      {isAuthed === false ? (
+        <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-[var(--surface)] select-none">
+          <div
+            className="w-16 h-16 rounded-2xl flex items-center justify-center mb-4 border shadow-inner"
+            style={{
+              background: 'color-mix(in srgb, var(--accent) 12%, transparent)',
+              borderColor: 'color-mix(in srgb, var(--accent) 30%, transparent)',
+              color: 'var(--accent)'
+            }}
+          >
+            <Lock className="w-8 h-8" />
+          </div>
+          <h3 className="text-base font-bold mb-1.5" style={{ color: 'var(--text-bright)' }}>
+            Требуется вход в смену
+          </h3>
+          <p className="text-[13px] opacity-70 max-w-xs mb-6 leading-relaxed">
+            Чтобы пользоваться корпоративным мессенджером LineTime, необходимо войти в смену на сервере.
+          </p>
+          {onRequireLogin && (
+            <button
+              type="button"
+              className="ui-btn ui-btn-primary px-5 py-2.5 font-semibold text-[13px] shadow-lg flex items-center gap-2"
+              onClick={onRequireLogin}
+            >
+              Войти в смену
+            </button>
+          )}
+        </div>
+      ) : isFullScreen ? (
         /* Двухколоночный полноэкранный вид */
         <div className="flex-1 flex min-h-0 overflow-hidden divide-x" style={{ borderColor: 'var(--border)' }}>
           <div className="w-80 md:w-96 flex flex-col shrink-0 min-h-0">

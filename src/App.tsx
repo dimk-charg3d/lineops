@@ -1522,7 +1522,7 @@ export function App() {
         pendingNotifications={pendingNotifications}
         isChatOpen={isChatOpen}
         onToggleChat={() => setIsChatOpen(prev => !prev)}
-        unreadChatCount={lineTime.unreadCount}
+        unreadChatCount={serverAuth.session?.room ? lineTime.unreadCount : 0}
       />
 
       <main className="flex-1 w-full relative overflow-hidden">
@@ -1761,6 +1761,11 @@ export function App() {
             currentUserId={chatUser.id}
             currentUser={chatUser}
             archive={lineTime.archive}
+            isAuthed={Boolean(serverAuth.session?.room)}
+            onRequireLogin={() => {
+              setIsChatOpen(false);
+              handleLoginClick();
+            }}
           />
         )}
 
