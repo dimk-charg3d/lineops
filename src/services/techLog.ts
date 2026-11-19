@@ -26,6 +26,8 @@ import { normalizeAircraftType } from '../core/qualification';
 import { DAY_PART_PROFILES, taskLaborCost } from '../core/dayPart';
 import { loadStoredOperatorProfile, loadStoredPartnerProfile, formatShortName } from './operatorProfile';
 import { loadSession } from './serverLink';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
 
 export type TechLogStatus = 'OPEN' | 'EN_ROUTE' | 'IN_WORK' | 'CLOSED' | 'CANCELLED';
 
@@ -429,8 +431,8 @@ export function buildTechLog(
     const requiresB1B2Confirmation = checkRequiresB1B2Confirmation(t, certifier);
 
     if (closed && certifier && closedAtSimSec != null) {
-      const seed = `${t.id}:${t.tailNumber || t.standId}:${standClean}:${crew.map(c => c.tabNo).join(',')}:${shiftLead.tabNo}:${dispatcher.tabNo}:${closedAtSimSec}`;
-      const fullHash = cyrb53(seed);
+      const seed = `${t.id}:${recordNo}:${t.tailNumber || t.standId}:${standClean}:${t.defectLabel || t.categoryLabel || ''}:${crew.map(c => c.tabNo).join(',')}:${shiftLead.tabNo}:${dispatcher.tabNo}:${closedAtSimSec}`;
+      const fullHash = bytesToHex(sha256(new TextEncoder().encode(seed))).toUpperCase();
       const hash = fullHash.slice(0, 8);
       const code = `CRS-SVO-${standClean}-${recordNo}-${hash.slice(0, 6)}`;
       let text = t.closure === 'DEFERRED'
@@ -530,7 +532,10 @@ export function techLogSummary(entries: TechLogEntry[]) {
 }
 
 const csvCell = (v: string | number | null | undefined): string => {
-  const s = v == null ? '' : String(v);
+  let s = v == null ? '' : String(v);
+  if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) {
+    s = `'${s}`;
+  }
   return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 

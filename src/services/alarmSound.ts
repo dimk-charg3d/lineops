@@ -27,21 +27,22 @@ export class AlarmSound {
   private vibrateTimer: ReturnType<typeof setInterval> | null = null;
   private tone = 0;
 
+  private autoResume = () => {
+    if (!this.ctx) {
+      const Ctor: AudioCtor | undefined = window.AudioContext || (window as unknown as { webkitAudioContext?: AudioCtor }).webkitAudioContext;
+      if (Ctor) {
+        try { this.ctx = new Ctor(); } catch {}
+      }
+    }
+    if (this.ctx && this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+  };
+
   constructor() {
     if (typeof window !== 'undefined') {
-      const autoResume = () => {
-        if (!this.ctx) {
-          const Ctor: AudioCtor | undefined = window.AudioContext || (window as unknown as { webkitAudioContext?: AudioCtor }).webkitAudioContext;
-          if (Ctor) {
-            try { this.ctx = new Ctor(); } catch {}
-          }
-        }
-        if (this.ctx && this.ctx.state === 'suspended') {
-          void this.ctx.resume();
-        }
-      };
-      window.addEventListener('pointerdown', autoResume, { passive: true });
-      window.addEventListener('keydown', autoResume, { passive: true });
+      window.addEventListener('pointerdown', this.autoResume, { passive: true });
+      window.addEventListener('keydown', this.autoResume, { passive: true });
     }
   }
 
@@ -72,6 +73,10 @@ export class AlarmSound {
   /** Сирена и вибрация до вызова stop() */
   start(): void {
     if (this.playing) return;
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pointerdown', this.autoResume, { passive: true });
+      window.addEventListener('keydown', this.autoResume, { passive: true });
+    }
     if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
       const vibrate = () => { try { navigator.vibrate(VIBRATION_PATTERN); } catch { /* нет поддержки */ } };
       vibrate();
@@ -104,6 +109,10 @@ export class AlarmSound {
   }
 
   stop(): void {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('pointerdown', this.autoResume);
+      window.removeEventListener('keydown', this.autoResume);
+    }
     if (this.toneTimer) clearInterval(this.toneTimer);
     if (this.vibrateTimer) clearInterval(this.vibrateTimer);
     this.toneTimer = null;

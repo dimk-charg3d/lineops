@@ -69,7 +69,9 @@ func (s *Server) Handler() http.Handler {
 // Run запускает тикер смены и HTTP-сервер; останавливается по отмене ctx
 func (s *Server) Run(ctx context.Context, addr string) error {
 	srv := &http.Server{Addr: addr, Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second}
-	go s.tick(ctx)
+	tickCtx, cancelTick := context.WithCancel(ctx)
+	defer cancelTick()
+	go s.tick(tickCtx)
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	log.Printf("LineOps engine-go %s: http://%s (граф: %d вершин)", Version, addr, s.eng.Graph().Vertices())
@@ -88,6 +90,11 @@ func (s *Server) Run(ctx context.Context, addr string) error {
 }
 
 func (s *Server) tick(ctx context.Context) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("паника в тикере смены: %v", r)
+		}
+	}()
 	t := time.NewTicker(tickEvery)
 	defer t.Stop()
 	for n := 1; ; n++ {
@@ -314,6 +321,11 @@ func RandomShift(g *core.AirfieldGraph, nTasks, nWorkers int, seed int64) ([]*co
 // ws: при подключении — снимок смены, дальше снимки 2 раза в секунду; команды
 // клиента подтверждаются {"t":"ack","id":…,"ok":…}
 func (s *Server) ws(c *websocket.Conn) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("паника в websocket-сессии: %v", r)
+		}
+	}()
 	lock := &sync.Mutex{}
 	s.mu.Lock()
 	s.clients[c] = lock
