@@ -665,7 +665,7 @@ export function createApp({
     access.set(to, { pin: a.pin, members: new Set(a.members) });
     saveAccess();
   };
-  const isMember = (code, login) => !!(login === 'lineops' || access.get(code)?.members.has(login) || (isDemo(code) && access.get('ДЕМО')?.members.has(login)));
+  const isMember = (code, login) => !!(access.get(code)?.members.has(login) || (isDemo(code) && access.get('ДЕМО')?.members.has(login)));
   const grant = (code, login) => {
     let a = access.get(code);
     if (!a) {
@@ -677,7 +677,7 @@ export function createApp({
     }
   };
   /** Идущие смены, где человек участник: в них он возвращается без PIN. Смена ДЕМО не оглашается публично */
-  const shiftsOf = login => rooms.list().filter(r => !isDemo(r.code) && isMember(r.code, login))
+  const shiftsOf = login => rooms.list().filter(r => !isDemo(r.code) && (login === 'lineops' || isMember(r.code, login)))
     .sort((a, b) => b.lastDeskAt - a.lastDeskAt)
     .map(r => ({ code: r.code, lead: r.lead === login }));
 
