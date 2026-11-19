@@ -361,6 +361,23 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   const waiting = view?.current?.status === 'SENT' ? (view.current as CrewNotification) : null;
   useEffect(() => { nativeCall(waiting); }, [waiting?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Если инженер находится в мессенджере (LineTime) и поступает новый вызов / тревога / ЧС —
+  // автоматически закрываем чат и перебрасываем в окно ТО
+  const currentCallId = view?.current?.id;
+  const prevCallIdRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (view?.current && currentCallId && currentCallId !== prevCallIdRef.current) {
+      setIsChatOpen(false);
+    }
+    prevCallIdRef.current = currentCallId;
+  }, [currentCallId, view?.current]);
+
+  useEffect(() => {
+    if (alarm || emergencyAlarm) {
+      setIsChatOpen(false);
+    }
+  }, [alarm, emergencyAlarm]);
+
   const chatUser = useMemo(() => ({
     id: session?.workerId || 'engineer',
     name: me?.name || session?.workerId || 'Инженер ОТО',
@@ -644,6 +661,23 @@ const TabEngineer: React.FC = () => {
   const emergencyAck = (sheltered: boolean) => { if (workerId) channelRef.current?.postMessage({ t: 'emergency', workerId, sheltered }); };
   const emergencyAlarm = !!emergency?.affected && emergency.state !== 'SHELTERED' && !emergency.acked;
   const { soundEnabled, enableSound } = useAogAlarmSound(alarm || raised || emergencyAlarm);
+
+  // Если инженер находится в мессенджере (LineTime) и поступает новый вызов / тревога / ЧС —
+  // автоматически закрываем чат и перебрасываем в окно ТО
+  const currentCallId = view?.current?.id;
+  const prevCallIdRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (view?.current && currentCallId && currentCallId !== prevCallIdRef.current) {
+      setIsChatOpen(false);
+    }
+    prevCallIdRef.current = currentCallId;
+  }, [currentCallId, view?.current]);
+
+  useEffect(() => {
+    if (alarm || emergencyAlarm) {
+      setIsChatOpen(false);
+    }
+  }, [alarm, emergencyAlarm]);
 
   return (
     <Shell

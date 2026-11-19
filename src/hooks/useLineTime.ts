@@ -403,6 +403,8 @@ export function useLineTime(opts: UseLineTimeOptions) {
     for (const m of messages) {
       // Свои сообщения не считаем
       if (m.senderId === myId) continue;
+      // Уже прочитанные сообщения не считаем
+      if (m.read) continue;
 
       let threadId = m.recipientId;
       if (m.recipientId === 'all') {
@@ -412,7 +414,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
       } else if (m.recipientId.startsWith('crew_')) {
         threadId = m.recipientId;
       } else if (isDesk) {
-        threadId = m.recipientId === 'desk' || m.recipientId === 'lead' ? m.senderId : m.recipientId;
+        threadId = m.recipientId === 'desk' || m.recipientId === 'lead' || m.recipientId.startsWith('op_') ? m.senderId : m.recipientId;
       } else {
         // Для инженера: если сообщение от диспетчера, тред — 'desk'
         if (m.senderRole === 'DISPATCHER' || m.senderRole === 'SHIFT_LEAD' || m.senderId === 'desk' || m.senderId.startsWith('op_')) {
@@ -428,7 +430,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
       const isForMe = m.recipientId === 'all'
         || m.recipientId === myId
         || (m.recipientId.startsWith('stand_') && (isDesk || m.recipientId.includes(myId)))
-        || (isDesk && (m.recipientId === 'desk' || m.recipientId === 'lead'))
+        || (isDesk && (m.recipientId === 'desk' || m.recipientId === 'lead' || m.recipientId.startsWith('op_')))
         || (!isDesk && (m.recipientId === 'desk' || m.recipientId === myId))
         || (myBrigadeId && m.recipientId === myBrigadeId);
 
@@ -873,14 +875,33 @@ export function useLineTime(opts: UseLineTimeOptions) {
   const markContactAsRead = useCallback((contactId: string | null) => {
     if (!contactId) return;
     const myId = currentUser.id;
+    const isDesk = currentUser.role === 'DISPATCHER' || currentUser.role === 'SHIFT_LEAD';
     setMessages(prev => {
       let changed = false;
       const next = prev.map(m => {
         if (m.senderId === myId) return m;
-        const match = m.recipientId === myId
+
+        let threadId = m.recipientId;
+        if (m.recipientId === 'all') {
+          threadId = 'all';
+        } else if (m.recipientId.startsWith('stand_') || m.recipientId.startsWith('crew_')) {
+          threadId = m.recipientId;
+        } else if (isDesk) {
+          threadId = m.recipientId === 'desk' || m.recipientId === 'lead' || m.recipientId.startsWith('op_') ? m.senderId : m.recipientId;
+        } else {
+          if (m.senderRole === 'DISPATCHER' || m.senderRole === 'SHIFT_LEAD' || m.senderId === 'desk' || m.senderId.startsWith('op_')) {
+            threadId = 'desk';
+          } else {
+            threadId = m.senderId;
+          }
+        }
+
+        const match = threadId === contactId
           || (contactId === 'all' && m.recipientId === 'all')
           || (contactId === 'desk' && (m.recipientId === 'desk' || m.senderRole === 'DISPATCHER' || m.senderRole === 'SHIFT_LEAD'))
-          || (m.recipientId === contactId || m.senderId === contactId);
+          || (m.senderId === contactId)
+          || (m.recipientId === contactId);
+
         if (match && !m.read) {
           changed = true;
           return { ...m, read: true };
@@ -894,7 +915,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
       }
       return changed ? next : prev;
     });
-  }, [currentUser.id, room, serverLink]);
+  }, [currentUser.id, currentUser.role, room, serverLink]);
 
   // Автоматическая отметка прочитанным при открытии диалога и при поступлении новых сообщений
   useEffect(() => {
