@@ -1,6 +1,6 @@
 # Точечные иллюстрации колоды из фото (CC / общественное достояние, список — в приложении A6).
 # python3 make_art.py  → assets/art_*.png. Только светлые точки на прозрачном: кладутся на тёмный фон.
-import sys, numpy as np
+import os, sys, numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'xi_skill'))
 import art
 from PIL import Image, ImageFilter
