@@ -234,7 +234,14 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
       },
       onMessage: m => {
         setLastMsgAt(Date.now());
-        if (m.t === 'ack' && typeof m.cid === 'string') { queue.ack(m.cid); flushQueue(); }
+        if (m.t === 'ack' && typeof m.cid === 'string') {
+          if (m.ok === false || m.error) {
+            setNotice(typeof m.message === 'string' && m.message ? m.message : `Ошибка синхронизации: ${m.error || 'действие отклонено сервером'}`);
+          } else {
+            queue.ack(m.cid);
+            flushQueue();
+          }
+        }
         if (m.t === 'snapshot') { setSnapshot(m as unknown as BridgeSnapshot); setHostOnline(true); }
         else if (m.t === 'host') setHostOnline(m.online !== false);
         else if (m.t === 'chat_msg' || m.t === 'chat_history' || m.t === 'chat_updated' || m.t === 'chat_read') { chatMsgHandler.current(m); }

@@ -111,6 +111,21 @@ func HungarianMinCostFlat(cost []float64, rows, cols int) AssignmentResult {
 }
 
 func solveHungarian(rows, cols int, at func(i, j int) float64, rawCost func(r, c int) float64) AssignmentResult {
+	// Находим минимальный элемент среди валидных значений для нормализации потенциалов (GO-03)
+	minVal := 0.0
+	for i := 0; i < rows; i++ {
+		for j := 0; j < cols; j++ {
+			v := at(i, j)
+			if !math.IsNaN(v) && !math.IsInf(v, 0) && v < minVal {
+				minVal = v
+			}
+		}
+	}
+	shift := 0.0
+	if minVal < 0 {
+		shift = -minVal
+	}
+
 	n, m := rows, cols
 	transposed := false
 	matrixAt := at
@@ -140,7 +155,7 @@ func solveHungarian(rows, cols int, at func(i, j int) float64, rawCost func(r, c
 				if used[j] {
 					continue
 				}
-				if cur := matrixAt(i0-1, j-1) - u[i0] - v[j]; cur < minv[j] {
+				if cur := matrixAt(i0-1, j-1) + shift - u[i0] - v[j]; cur < minv[j] {
 					minv[j], way[j] = cur, j0
 				}
 				if minv[j] < delta {
@@ -155,15 +170,21 @@ func solveHungarian(rows, cols int, at func(i, j int) float64, rawCost func(r, c
 					minv[j] -= delta
 				}
 			}
+			// Защита от NaN, Inf и отсутствия ребер (GO-01)
+			if j1 == -1 || math.IsNaN(delta) || delta >= bigCost {
+				break
+			}
 			j0 = j1
 			if p[j0] == 0 {
 				break
 			}
 		}
-		for j0 != 0 {
-			j1 := way[j0]
-			p[j0] = p[j1]
-			j0 = j1
+		if j0 > 0 && p[j0] == 0 {
+			for j0 != 0 {
+				j1 := way[j0]
+				p[j0] = p[j1]
+				j0 = j1
+			}
 		}
 	}
 

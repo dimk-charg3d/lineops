@@ -57,6 +57,8 @@ export function useLineTime(opts: UseLineTimeOptions) {
   const [messages, setMessages] = useState<ChatMessage[]>(() => loadChatHistory(room));
   const [activeContactId, setActiveContactId] = useState<string | null>('all');
   const broadcastRef = useRef<BroadcastChannel | null>(null);
+  const shiftWorkersRef = useRef(shiftWorkers);
+  shiftWorkersRef.current = shiftWorkers;
 
   // Сброс и загрузка истории при смене комнаты или пользователя
   useEffect(() => {
@@ -337,7 +339,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
       );
       // Если сотрудник сейчас не на этой стоянке — чат фиксируется в едином архиве
       if (!isCurrentlyAssigned) {
-        const worker = shiftWorkers.find(w => w.id === workerId);
+        const worker = shiftWorkersRef.current.find(w => w.id === workerId);
         const workerName = worker?.name || lastMsg?.senderName || 'Инженер ОТО';
         const taskInfo = shiftTasks.find(t => t.standLabel === stand && t.crew?.some(c => c.workerId === workerId));
         const item: ArchivedChatSummary = {
@@ -390,7 +392,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
     const trimmed = list.sort((a, b) => b.timestamp - a.timestamp).slice(0, 100);
     setArchive(trimmed);
     saveChatArchive(room, trimmed);
-  }, [messages, room, shiftTasks, shiftWorkers]);
+  }, [messages, room, shiftTasks]);
 
   // Непрочитанные сообщения для текущего пользователя
   const unreadPerContact = useMemo(() => {

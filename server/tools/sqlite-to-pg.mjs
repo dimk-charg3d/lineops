@@ -32,7 +32,7 @@ const flag = name => args.includes(`--${name}`);
 /** Таблица → столбцы в порядке вставки; jsonb — столбцы с JSON, bool — столбцы 0/1 → boolean */
 const TABLES = [
   { name: 'users', cols: ['login', 'pass_hash', 'role'] },
-  { name: 'rooms', cols: ['code', 'created_at', 'last_desk_at', 'closed_at', 'close_reason'] },
+  { name: 'rooms', cols: ['code', 'created_at', 'last_desk_at', 'closed_at', 'close_reason', 'summary', 'owner'], jsonb: ['summary'] },
   { name: 'events', cols: ['id', 'ts', 'actor', 'type', 'data', 'room'], jsonb: ['data'], serial: true },
   { name: 'commands', cols: ['id', 'ts', 'sim_sec', 'actor', 'role', 'type', 'payload', 'room'], jsonb: ['payload'], serial: true },
   { name: 'decisions', cols: ['id', 'ts', 'sim_sec', 'task_id', 'stand', 'priority', 'eta_min', 'intuitive_eta_min', 'audit_ok', 'data', 'room'], jsonb: ['data'], bool: ['audit_ok'], serial: true },
@@ -79,6 +79,7 @@ export async function migrateSqliteToPg({ sqlitePath, pgUrl, dryRun = false, for
       for (const r of rows) {
         const vals = cols.map(c => {
           let v = r[c];
+          if (t.name === 'chat_messages' && c === 'text') v = v ?? '';
           if (v == null) return null;
           if (t.bool?.includes(c)) return !!v;
           if (typeof v === 'bigint') return Number(v);
