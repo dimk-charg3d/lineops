@@ -235,13 +235,15 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
 
   const autoLoginAttempted = useRef(false);
   useEffect(() => {
-    if (session || autoLoginAttempted.current) return;
     const initRoom = readInitialRoom();
     const initWorker = readInitialWorkerId();
     const initPin = readInitialPin();
     if (initRoom && initWorker && initPin) {
-      autoLoginAttempted.current = true;
-      void performLogin(initWorker, initRoom, initPin);
+      const needsSwitch = !session || session.room !== initRoom || (session.workerId || session.login) !== initWorker;
+      if (needsSwitch && !autoLoginAttempted.current) {
+        autoLoginAttempted.current = true;
+        void performLogin(initWorker, initRoom, initPin);
+      }
     }
   }, [session, performLogin]);
 

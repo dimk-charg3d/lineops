@@ -170,7 +170,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
   const handleIncomingServerMessage = useCallback((raw: Record<string, unknown>) => {
     if (raw.t === 'chat_msg' && raw.message && typeof raw.message === 'object') {
       const msg = raw.message as ChatMessage;
-      if (msg.room && msg.room !== room) return;
+      if (msg.room && room && msg.room !== room) return;
       if (msg.senderId !== currentUser.id) {
         playNotificationChime();
       }
@@ -214,12 +214,11 @@ export function useLineTime(opts: UseLineTimeOptions) {
         return prev;
       });
     } else if (raw.t === 'chat_history' && Array.isArray(raw.messages)) {
-      const incoming = (raw.messages as ChatMessage[]).filter(m => Boolean(m && m.id && (m.room ? m.room === room : true)));
+      const incoming = (raw.messages as ChatMessage[]).filter(m => Boolean(m && m.id && (m.room && room ? m.room === room : true)));
       setMessages(prev => {
         const incomingIds = new Set(incoming.map(m => m.id));
-        const now = Date.now();
-        // Сохраняем только недавние исходящие сообщения текущего пользователя (<15 сек), которые ещё могли не дойти до сервера
-        const pendingLocal = prev.filter(m => m && m.id && m.senderId === currentUser.id && (now - m.timestamp < 15000) && !incomingIds.has(m.id));
+        // Сохраняем локальные сообщения этой же комнаты, которых ещё нет в ответе сервера
+        const pendingLocal = prev.filter(m => m && m.id && (m.room && room ? m.room === room : true) && !incomingIds.has(m.id));
         const combined = [...incoming, ...pendingLocal].sort((a, b) => a.timestamp - b.timestamp);
         saveChatHistory(room, combined);
         void saveChatToIndexedDB(room, combined);

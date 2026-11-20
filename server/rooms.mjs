@@ -60,6 +60,7 @@ export class RoomManager {
 
   #host(code) {
     return new ShiftHost({
+      roomCode: code,
       store: this.store.scope(code), createEngine: this.createEngine, restoreEngine: this.restoreEngine, now: this.now, ...this.hostOpts,
       onEvent: e => this.onEvent?.(code, e),
       log: this.log.child({ room: code }), metrics: this.metrics
