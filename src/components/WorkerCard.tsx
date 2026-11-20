@@ -152,6 +152,18 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [isOpen, onClose]);
 
+  const appUrl = useMemo(() => {
+    if (!worker) return '';
+    const base = typeof window !== 'undefined'
+      ? `${window.location.origin}${window.location.pathname}#/engineer`
+      : 'https://charg3d.ru/lineops/#/engineer';
+    const cleanId = worker.id.replace(/^w-/i, '').toUpperCase();
+    const params = new URLSearchParams();
+    if (shiftRoom) params.set('room', shiftRoom);
+    params.set('w', cleanId);
+    return `${base}?${params.toString()}`;
+  }, [worker?.id, shiftRoom]);
+
   if (!isOpen || !worker) return null;
 
   const isBusy = worker.status !== 'FREE_STATIONARY' && worker.status !== 'FREE_PATROLLING';
@@ -163,16 +175,6 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
   const liveRoute = worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE' ? remainingRoute(worker) : null;
   const waypoints = liveRoute ?? note?.waypoints ?? null;
   const shiftId = shiftRoom ? externalWorkerId(shiftRoom, worker.id) : null;
-  const appUrl = useMemo(() => {
-    const base = typeof window !== 'undefined'
-      ? `${window.location.origin}${window.location.pathname}#/engineer`
-      : 'https://charg3d.ru/lineops/#/engineer';
-    const cleanId = worker.id.replace(/^w-/i, '').toUpperCase();
-    const params = new URLSearchParams();
-    if (shiftRoom) params.set('room', shiftRoom);
-    params.set('w', cleanId);
-    return `${base}?${params.toString()}`;
-  }, [worker.id, shiftRoom]);
   const phone = worker.phone || phoneFor(worker.id);
   const standOf = (label?: string) => (label || '').replace(/^Стоянка\s*/i, '');
 
