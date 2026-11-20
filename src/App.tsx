@@ -237,6 +237,19 @@ export function App() {
 
   const [controlReport, setControlReport] = useState<ControlTestReport | null>(null);
   const [benchmarkResults, setBenchmarkResults] = useState<AlgorithmBenchmarkResult[]>([]);
+  const [shiftPin, setShiftPin] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!serverAuth.session || !remote) {
+      setShiftPin(null);
+      return;
+    }
+    let alive = true;
+    void fetchShiftAccess(serverAuth.session).then(a => {
+      if (alive && a?.pin) setShiftPin(a.pin);
+    });
+    return () => { alive = false; };
+  }, [serverAuth.session, remote]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -1805,6 +1818,7 @@ export function App() {
           simClockSec={simClockSec}
           onOpenPhone={openPhone}
           shiftRoom={remote ? serverAuth.session?.room ?? null : null}
+          shiftPin={shiftPin}
         />
 
         {isBlueprintOpen && (

@@ -10,6 +10,7 @@ describe('QR сотрудника', () => {
   });
   it('ссылка приложения инженера', () => {
     expect(parseWorkerQr('https://charg3d.ru/lineops/#/engineer?room=K7Q2&w=B1-07')).toEqual({ room: 'K7Q2', workerId: 'w-b1-07' });
+    expect(parseWorkerQr('https://charg3d.ru/lineops/#/engineer?room=K7Q2&w=B1-07&pin=123456')).toEqual({ room: 'K7Q2', workerId: 'w-b1-07', pin: '123456' });
   });
   it('чужой QR и QR начальника — не вход инженера', () => {
     expect(parseWorkerQr(botLink(leadStart('K7Q2')))).toBeNull();

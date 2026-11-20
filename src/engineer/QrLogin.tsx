@@ -7,31 +7,45 @@ import React, { useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
 import { X } from 'lucide-react';
 
-/** Из QR сотрудника — код смены и ID сотрудника (w-b1-07); чужой QR — null */
-export function parseWorkerQr(text: string): { room: string; workerId: string } | null {
+/** Из QR сотрудника — код смены, ID сотрудника (w-b1-07) и опциональный PIN смены; чужой QR — null */
+export function parseWorkerQr(text: string): { room: string; workerId: string; pin?: string } | null {
   let start: string | null = null;
   let room: string | null = null;
   let w: string | null = null;
+  let pin: string | null = null;
   try {
     const u = new URL(text.trim());
     start = u.searchParams.get('start');
-    // Ссылка приложения инженера: …#/engineer?room=K7Q2&w=B1-07
+    // Ссылка приложения инженера: …#/engineer?room=K7Q2&w=B1-07&pin=1234
     const hashQuery = u.hash.includes('?') ? new URLSearchParams(u.hash.slice(u.hash.indexOf('?') + 1)) : null;
     room = u.searchParams.get('room') ?? hashQuery?.get('room') ?? null;
     w = u.searchParams.get('w') ?? hashQuery?.get('w') ?? null;
+    pin = u.searchParams.get('pin') ?? hashQuery?.get('pin') ?? null;
   } catch {
     start = text.trim();
   }
   if (start) {
-    const m = start.match(/^([A-Z0-9]{4})_([A-Z0-9]+-[A-Z0-9]+)$/i);
-    if (m) return { room: m[1].toUpperCase(), workerId: `w-${m[2].toLowerCase()}` };
+    const m = start.match(/^([A-Z0-9]{4})_([A-Z0-9]+-[A-Z0-9]+)(?:_([0-9]+))?$/i);
+    if (m) {
+      return {
+        room: m[1].toUpperCase(),
+        workerId: `w-${m[2].toLowerCase()}`,
+        ...(m[3] ? { pin: m[3] } : {})
+      };
+    }
     return null;
   }
-  if (room && w && /^[A-Z0-9]{4}$/i.test(room) && (/^[A-Z0-9]+-[A-Z0-9]+$/i.test(w) || /^w-[A-Z0-9]+-[A-Z0-9]+$/i.test(w))) return { room: room.toUpperCase(), workerId: `w-${w.replace(/^w-/i, '').toLowerCase()}` };
+  if (room && w && /^[A-Z0-9]{4}$/i.test(room) && (/^[A-Z0-9]+-[A-Z0-9]+$/i.test(w) || /^w-[A-Z0-9]+-[A-Z0-9]+$/i.test(w))) {
+    return {
+      room: room.toUpperCase(),
+      workerId: `w-${w.replace(/^w-/i, '').toLowerCase()}`,
+      ...(pin ? { pin: pin.trim() } : {})
+    };
+  }
   return null;
 }
 
-export const QrLogin: React.FC<{ onResult: (r: { room: string; workerId: string }) => void; onClose: () => void }> = ({ onResult, onClose }) => {
+export const QrLogin: React.FC<{ onResult: (r: { room: string; workerId: string; pin?: string }) => void; onClose: () => void }> = ({ onResult, onClose }) => {
   const video = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState<string | null>(null);
 

@@ -56,14 +56,24 @@ try { localStorage.removeItem(PIN_KEY); } catch { /* без хранилища *
 /** Код смены на сервере: из ссылки (?room=K7Q2) или запомненный */
 function readInitialRoom(): string {
   const fromHash = new URLSearchParams(window.location.hash.split('?')[1] || '').get('room');
-  if (fromHash) return fromHash.toUpperCase();
+  const fromSearch = new URLSearchParams(window.location.search || '').get('room');
+  const room = fromHash || fromSearch;
+  if (room) return room.toUpperCase();
   try { return localStorage.getItem(ROOM_KEY) || ''; } catch { return ''; }
 }
 
 function readInitialWorkerId(): string | null {
   const fromHash = new URLSearchParams(window.location.hash.split('?')[1] || '').get('w');
-  if (fromHash) return fromHash.toLowerCase().startsWith('w-') ? fromHash.toLowerCase() : `w-${fromHash.toLowerCase()}`;
+  const fromSearch = new URLSearchParams(window.location.search || '').get('w');
+  const w = fromHash || fromSearch;
+  if (w) return w.toLowerCase().startsWith('w-') ? w.toLowerCase() : `w-${w.toLowerCase()}`;
   try { return localStorage.getItem(STORAGE_KEY); } catch { return null; }
+}
+
+function readInitialPin(): string {
+  const fromHash = new URLSearchParams(window.location.hash.split('?')[1] || '').get('pin');
+  const fromSearch = new URLSearchParams(window.location.search || '').get('pin');
+  return fromHash || fromSearch || '';
 }
 
 /** profile — карточка сотрудника: открывается нажатием на логотип, на экране вызова её нет */
@@ -182,20 +192,58 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   const [room, setRoom] = useState<string>(readInitialRoom);
   /** Заявка о неисправности без входа в смену */
   const [reporting, setReporting] = useState(false);
-  /** Сканер QR сотрудника: смена и сотрудник подставляются, остаётся PIN */
+  /** Сканер QR сотрудника: смена, сотрудник и PIN подставляются автоматически */
   const [scanning, setScanning] = useState(false);
-  const onScanned = useCallback((r: { room: string; workerId: string }) => {
-    setScanning(false);
-    setPickId(r.workerId);
-    setRoom(r.room);
-  }, []);
   const [pickId, setPickId] = useState<string>(() => readInitialWorkerId() || '');
   // PIN инженера хранится только в памяти сессии и не оседает в localStorage
-  const [pin, setPin] = useState('');
+  const [pin, setPin] = useState<string>(readInitialPin);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Пустой список сотрудников: смены нет или до сервера не достучаться
   const [unreachable, setUnreachable] = useState(false);
+
+  const performLogin = useCallback(async (workerId: string, roomCode: string, pinCode: string) => {
+    if (!workerId || !roomCode || !pinCode) return false;
+    setBusy(true);
+    setLoginError(null);
+    const res = await login(workerId, pinCode, undefined, roomCode);
+    setBusy(false);
+    if (!res.ok) {
+      setLoginError(res.reason === 'too_many' ? 'Слишком много попыток, подождите минуту' : res.reason === 'offline' ? 'Сервер не отвечает' : 'Неверный PIN');
+      return false;
+    }
+    try {
+      localStorage.setItem(STORAGE_KEY, workerId);
+      localStorage.setItem(ROOM_KEY, roomCode);
+      localStorage.removeItem(PIN_KEY);
+    } catch { /* без хранилища */ }
+    saveSession(res.session, 'engineer');
+    setNotice(null);
+    setSession(res.session);
+    return true;
+  }, []);
+
+  const onScanned = useCallback((r: { room: string; workerId: string; pin?: string }) => {
+    setScanning(false);
+    setPickId(r.workerId);
+    setRoom(r.room);
+    if (r.pin) {
+      setPin(r.pin);
+      void performLogin(r.workerId, r.room, r.pin);
+    }
+  }, [performLogin]);
+
+  const autoLoginAttempted = useRef(false);
+  useEffect(() => {
+    if (session || autoLoginAttempted.current) return;
+    const initRoom = readInitialRoom();
+    const initWorker = readInitialWorkerId();
+    const initPin = readInitialPin();
+    if (initRoom && initWorker && initPin) {
+      autoLoginAttempted.current = true;
+      void performLogin(initWorker, initRoom, initPin);
+    }
+  }, [session, performLogin]);
 
   useEffect(() => {
     if (session) return;
@@ -271,22 +319,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   const doLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!pickId) return;
-    setBusy(true);
-    setLoginError(null);
-    const res = await login(pickId, pin, undefined, room);
-    setBusy(false);
-    if (!res.ok) {
-      setLoginError(res.reason === 'too_many' ? 'Слишком много попыток, подождите минуту' : res.reason === 'offline' ? 'Сервер не отвечает' : 'Неверный PIN');
-      return;
-    }
-    try {
-      localStorage.setItem(STORAGE_KEY, pickId);
-      localStorage.setItem(ROOM_KEY, room);
-      localStorage.removeItem(PIN_KEY);
-    } catch { /* без хранилища */ }
-    saveSession(res.session, 'engineer');
-    setNotice(null);
-    setSession(res.session);
+    await performLogin(pickId, room, pin);
   };
 
   const logout = () => {
