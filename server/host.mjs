@@ -370,7 +370,8 @@ export class ShiftHost {
   /** Итоги действий с номером (cid): повтор после обрыва связи получает тот же ответ */
   handledCids = new Map();
 
-  constructor({ store, createEngine, restoreEngine, now = Date.now, publishMs = 150, snapshotMs = 10_000, log = silentLogger, onEvent, metrics = noopMetrics }) {
+  constructor({ roomCode, store, createEngine, restoreEngine, now = Date.now, publishMs = 150, snapshotMs = 10_000, log = silentLogger, onEvent, metrics = noopMetrics }) {
+    this.roomCode = roomCode || null;
     this.store = store;
     this.createEngine = createEngine;
     this.restoreEngine = restoreEngine;
@@ -881,9 +882,10 @@ export class ShiftHost {
 
     if (!text && !photoUrl && !videoUrl && !fileUrl && !audioUrl) return;
     const to = typeof m.recipientId === 'string' ? m.recipientId.slice(0, 80) : 'all';
+    const room = (typeof m.room === 'string' && m.room) ? m.room : (this.roomCode || client.room || 'local');
     const msg = {
       id: typeof m.id === 'string' ? m.id : `msg_${this.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      room: this.roomCode || 'K7Q2',
+      room,
       senderId: (typeof m.senderId === 'string' && m.senderId) ? m.senderId.slice(0, 80) : (client.workerId || client.login || 'desk'),
       senderName: typeof m.senderName === 'string' ? m.senderName.slice(0, 80) : (client.workerId || client.login || 'Пользователь'),
       senderRole: client.role,
