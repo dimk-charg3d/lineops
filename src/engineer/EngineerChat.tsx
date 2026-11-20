@@ -26,6 +26,7 @@ import {
 import { ArchivedChatSummary, ChatAttachmentPayload, ChatContact, ChatMessage, ChatRole } from '../types/chat';
 import { formatContactLabel, formatFileSize, isImageFile, isVideoFile, readFileAsDataUrl } from '../services/lineTime';
 import { compressImage } from '../services/imageCompression';
+import { formatSimClock } from '../utils/time';
 import { AudioMessagePlayer } from '../components/AudioMessagePlayer';
 import { VoiceMessageBubble } from '../components/VoiceMessageBubble';
 import { useVoiceRecorder } from '../hooks/useVoiceRecorder';
@@ -418,10 +419,10 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
         </div>
 
         {/* Выпадающий список выбора каналов */}
-        <div className="relative" ref={dropdownRef}>
+        <div className="relative shrink-0" ref={dropdownRef}>
           <button
             type="button"
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[12px] font-medium border transition-colors shadow-sm"
+            className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg border transition-colors shadow-sm shrink-0"
             style={{
               background: 'var(--surface-3)',
               borderColor: 'var(--border)',
@@ -429,18 +430,18 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
             }}
             onClick={() => setIsDropdownOpen(v => !v)}
             aria-expanded={isDropdownOpen}
-            title="Выбор чата или архива"
+            title={`Выбор чата: ${currentChannelTitle}`}
+            aria-label={`Выбор чата: ${currentChannelTitle}`}
           >
             {viewMode === 'archive' ? (
-              <Archive className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+              <Archive className="w-4 h-4 text-purple-400 shrink-0" />
             ) : activeContactId === 'desk' ? (
-              <Headphones className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+              <Headphones className="w-4 h-4 text-sky-400 shrink-0" />
             ) : (activeContactId?.startsWith('stand_') || (brigadeContact && activeContactId === brigadeContact.id)) ? (
-              <Users className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+              <Users className="w-4 h-4 text-sky-400 shrink-0" />
             ) : (
-              <Radio className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+              <Radio className="w-4 h-4 text-sky-400 shrink-0" />
             )}
-            <span className="truncate max-w-[105px]">{currentChannelTitle}</span>
             <ChevronDown className={`w-3.5 h-3.5 opacity-60 transition-transform ${isDropdownOpen ? 'rotate-180' : ''}`} />
           </button>
 
@@ -698,7 +699,9 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
                   stand: m.stand,
                   tail: m.tail
                 });
-                const time = new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                const time = m.simTime != null
+                  ? formatSimClock(m.simTime).slice(0, 5)
+                  : new Date(m.timestamp).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', hour12: false });
                 const isDeleted = Boolean(m.deletedForEveryone);
                 const hasPhoto = Boolean(m.photoUrl || isImageFile(m.fileUrl, m.fileName));
                 const hasVideo = !m.photoUrl && !isImageFile(m.fileUrl, m.fileName) && Boolean(m.videoUrl || isVideoFile(m.fileUrl, m.fileName));

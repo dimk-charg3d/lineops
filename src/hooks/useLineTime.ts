@@ -42,6 +42,7 @@ export interface UseLineTimeOptions {
   onlineEngineers?: string[];
   onlineDesks?: { login: string; role: string }[];
   serverLink?: ServerLink | null;
+  simClockSec?: number;
 }
 
 export function useLineTime(opts: UseLineTimeOptions) {
@@ -52,7 +53,8 @@ export function useLineTime(opts: UseLineTimeOptions) {
     shiftTasks = [],
     onlineEngineers = [],
     onlineDesks = [],
-    serverLink
+    serverLink,
+    simClockSec
   } = opts;
 
   const [messages, setMessages] = useState<ChatMessage[]>(() => loadChatHistory(room));
@@ -282,6 +284,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
       audioDuration: audioDuration || null,
       transcription: transcription || null,
       timestamp: Date.now(),
+      simTime: typeof simClockSec === 'number' && Number.isFinite(simClockSec) ? Math.round(simClockSec) : null,
       read: true
     };
 
