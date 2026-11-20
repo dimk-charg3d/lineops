@@ -24,6 +24,8 @@
  * без пароля.
  */
 import http from 'node:http';
+import { existsSync, statSync, createReadStream } from 'node:fs';
+import { resolve } from 'node:path';
 import { createIntegration } from './integration/api.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { WebSocketServer } from 'ws';
@@ -1394,6 +1396,37 @@ export function createApp({
         ...(ctx.errorCode ? { error: ctx.errorCode } : {})
       });
     });
+
+    if (req.method === 'GET' && (path === '/LineOps.apk' || path === '/dist-apk/LineOps.apk' || path === '/api/apk' || path === '/LineOps.apk.idsig')) {
+      const isIdSig = path.endsWith('.idsig');
+      const filename = isIdSig ? 'LineOps.apk.idsig' : 'LineOps.apk';
+      const contentType = isIdSig ? 'application/octet-stream' : 'application/vnd.android.package-archive';
+      const candidates = [
+        `dist-apk/${filename}`,
+        `dist/${filename}`,
+        `public/${filename}`
+      ];
+      let found = null;
+      for (const p of candidates) {
+        const full = resolve(p);
+        if (existsSync(full)) { found = full; break; }
+      }
+      if (found) {
+        const stat = statSync(found);
+        res.writeHead(200, {
+          'x-request-id': ctx.reqId,
+          'content-type': contentType,
+          'content-length': String(stat.size),
+          'content-disposition': `attachment; filename="${filename}"`,
+          'cache-control': 'public, max-age=3600'
+        });
+        createReadStream(found).pipe(res);
+        return;
+      }
+      res.writeHead(404, { 'x-request-id': ctx.reqId, 'content-type': 'text/plain; charset=utf-8' });
+      res.end('APK not found\n');
+      return;
+    }
 
     try {
       if (!route) throw new HttpError(byMethod ? 405 : 404, byMethod ? 'method_not_allowed' : 'not_found');

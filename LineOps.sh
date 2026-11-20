@@ -4,6 +4,7 @@
 #
 #   ./LineOps.sh                 в терминале — меню с переключателями (последний выбор запоминается); иначе — запуск
 #   ./LineOps.sh start           собрать и запустить → http://localhost/lineops/
+#   ./LineOps.sh check | test    проверка здоровья сервисов, API, сокетов и раздачи APK
 #   ./LineOps.sh start --build   принудительная пересборка образов / Node
 #   ./LineOps.sh start --lineprx плюс узел LineProxy (QR и шифрованный туннель для телефонов)
 #   ./LineOps.sh start --relay=root@VPS  то же из любой сети: через VPS (один раз: scripts/lineproxy/relay-setup.sh)
@@ -41,7 +42,7 @@ die()  { printf '\033[1;31m[LineOps]\033[0m %s\n' "$*" >&2; exit 1; }
 CMD=""; YES="${LINEOPS_YES:-}"; STT=""; LINEPRX=""; PG=""; NODE_ONLY=""; PROFILES=(); AIRPORTS="${LINEOPS_AIRPORTS:-all}"; FORCE_BUILD="${LINEOPS_BUILD:-}"; BUILD_OFFLINE=""
 for a in "$@"; do
     case "$a" in
-        start|stop|status|logs) CMD="$a" ;;
+        start|stop|status|logs|check|test) CMD="$a" ;;
         --stt) STT=1 ;;
         --lineprx|--lineproxy) LINEPRX=1 ;;
         --relay=*) RELAY="${a#--relay=}"; LINEPRX=1 ;;
@@ -235,10 +236,11 @@ lineproxy_start() {
     else
         node scripts/lineproxy/sync-config.mjs "$lp_cfg" "$host" "$upstream" "$LINEPROXY_PORT" || warn "Конфиг LineProxy не обновлён: QR может вести на старый адрес ($lp_cfg)."
     fi
-    nohup node dist-proxy/lineproxy.mjs run --config "$lp_cfg" >"$RUN_DIR/lineproxy.log" 2>&1 &
-    local pid=$!
-    echo "$pid" >"$RUN_DIR/lineproxy.pid"
-    if ! wait_http "http://127.0.0.1:$LINEPROXY_PORT/lp/health" 15 || ! kill -0 "$pid" 2>/dev/null; then
+    ( setsid nohup node dist-proxy/lineproxy.mjs run --config "$lp_cfg" >"$RUN_DIR/lineproxy.log" 2>&1 & )
+    sleep 0.5
+    local pid; pid="$(pgrep -f "node dist-proxy/lineproxy\.mjs run --config $lp_cfg" 2>/dev/null | tail -1)"
+    [ -n "$pid" ] && echo "$pid" >"$RUN_DIR/lineproxy.pid"
+    if ! wait_http "http://127.0.0.1:$LINEPROXY_PORT/lp/health" 15; then
         warn "LineProxy не запустился (см. $RUN_DIR/lineproxy.log)"
         return 0
     fi
@@ -403,10 +405,17 @@ pid_is_ours() {
 # Останавливает сервер и сайт, включая оставшиеся от прошлых запусков: иначе новый сервер
 # не займёт порт 8787, а на экране останется старый код
 node_stop() {
-    local p pids=""
-    for p in $(cat "$RUN_DIR/server.pid" "$RUN_DIR/web.pid" 2>/dev/null) $(pgrep -f '^[^ ]*node [^ ]*server/index\.mjs' 2>/dev/null) $(pgrep -f '^[^ ]*node [^ ]*vite(\.js)? preview' 2>/dev/null); do
+    local p pids=()
+    for pf in "$RUN_DIR/server.pid" "$RUN_DIR/web.pid"; do
+        if [ -f "$pf" ]; then
+            local val; val="$(cat "$pf" 2>/dev/null || true)"
+            [ -n "$val" ] && pids+=("$val")
+            rm -f "$pf"
+        fi
+    done
+    for p in $(pgrep -f '^[^ ]*node [^ ]*server/index\.mjs' 2>/dev/null) $(pgrep -f '^[^ ]*node [^ ]*vite(\.js)? preview' 2>/dev/null); do
         if kill -0 "$p" 2>/dev/null; then
-            if [[ "$OS" =~ MINGW|MSYS ]] || pid_is_ours "$p"; then pids="$pids $p"; fi
+            if [[ "$OS" =~ MINGW|MSYS ]] || pid_is_ours "$p"; then pids+=("$p"); fi
         fi
     done
     if [[ "$OS" =~ MINGW|MSYS ]]; then
@@ -416,13 +425,39 @@ node_stop() {
             [ -n "$p" ] && [ "$p" != "0" ] && MSYS2_ARG_CONV_EXCL="*" taskkill /f /pid "$p" >/dev/null 2>&1 || true
         done
     fi
-    rm -f "$RUN_DIR/server.pid" "$RUN_DIR/web.pid"
-    [ -n "$pids" ] && kill $pids 2>/dev/null || true
+    rm -f "$RUN_DIR/server.pid" "$RUN_DIR/web.pid" "$RUN_DIR/server.port" "$RUN_DIR/web.port"
+    if [ ${#pids[@]} -gt 0 ]; then
+        local uniq_pids=($(printf "%s\n" "${pids[@]}" | sort -u))
+        kill "${uniq_pids[@]}" 2>/dev/null || true
+        for (( i=1; i<=15; i++ )); do
+            local any_alive=0
+            for p in "${uniq_pids[@]}"; do
+                if kill -0 "$p" 2>/dev/null; then any_alive=1; break; fi
+            done
+            [ "$any_alive" -eq 0 ] && break
+            sleep 0.2
+        done
+        for p in "${uniq_pids[@]}"; do
+            if kill -0 "$p" 2>/dev/null; then kill -9 "$p" 2>/dev/null || true; fi
+        done
+    fi
     local i; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
         (exec 3<>/dev/tcp/127.0.0.1/8787) >/dev/null 2>&1 || return 0
         sleep 0.1
     done
     warn "Порт 8787 всё ещё занят: сервер смены может не запуститься."
+}
+
+sync_apk() {
+    if [ -f "dist-apk/LineOps.apk" ]; then
+        mkdir -p dist public
+        cp -u dist-apk/LineOps.apk dist/LineOps.apk 2>/dev/null || cp dist-apk/LineOps.apk dist/LineOps.apk
+        cp -u dist-apk/LineOps.apk public/LineOps.apk 2>/dev/null || cp dist-apk/LineOps.apk public/LineOps.apk
+        if [ -f "dist-apk/LineOps.apk.idsig" ]; then
+            cp -u dist-apk/LineOps.apk.idsig dist/LineOps.apk.idsig 2>/dev/null || cp dist-apk/LineOps.apk.idsig dist/LineOps.apk.idsig
+            cp -u dist-apk/LineOps.apk.idsig public/LineOps.apk.idsig 2>/dev/null || cp dist-apk/LineOps.apk.idsig public/LineOps.apk.idsig
+        fi
+    fi
 }
 
 run_node() {
@@ -450,19 +485,27 @@ run_node() {
         say "Использую готовую сборку dist/ (для пересборки: ./LineOps.sh start --build)"
     fi
 
+    sync_apk
+
     if [ -n "$BUILD_OFFLINE" ]; then
         say "Сборка офлайн-файла LineOps.html…"
         npm run build:offline >/dev/null && cp dist-offline/LineOps.html dist/LineOps.html || warn "Офлайн-файл не собран: сайт и сервер это не затрагивает."
     fi
 
     mkdir -p "$RUN_DIR"
+    echo "$PORT" >"$RUN_DIR/web.port"
+    echo "8787" >"$RUN_DIR/server.port"
     # Сервер слушает 8787: на этот адрес vite preview проксирует /api и /ws
     # Node напрямую, без обёртки npm: в файле настоящий номер процесса, и stop его действительно останавливает
-    LINEOPS_PORT=8787 LINEOPS_OPEN_STAND="${LINEOPS_OPEN_STAND:-1}" nohup node server/index.mjs >>"$RUN_DIR/server.log" 2>&1 &
-    echo $! >"$RUN_DIR/server.pid"
+    ( export LINEOPS_PORT=8787 LINEOPS_OPEN_STAND="${LINEOPS_OPEN_STAND:-1}" LINEOPS_ENGINEER_PIN="${LINEOPS_ENGINEER_PIN:-demo}"; setsid nohup node server/index.mjs >>"$RUN_DIR/server.log" 2>&1 & )
+    sleep 0.5
+    local pid_srv; pid_srv="$(pgrep -f "node server/index\.mjs" 2>/dev/null | tail -1)"
+    [ -n "$pid_srv" ] && echo "$pid_srv" >"$RUN_DIR/server.pid"
     # Все адреса: телефоны инженеров в той же сети открывают сайт по адресу ноутбука
-    nohup node node_modules/vite/bin/vite.js preview --host 0.0.0.0 --port "$PORT" --strictPort >>"$RUN_DIR/web.log" 2>&1 &
-    echo $! >"$RUN_DIR/web.pid"
+    ( setsid nohup node node_modules/vite/bin/vite.js preview --host 0.0.0.0 --port "$PORT" --strictPort >>"$RUN_DIR/web.log" 2>&1 & )
+    sleep 0.5
+    local pid_web; pid_web="$(pgrep -f "node node_modules/vite/bin/vite\.js preview" 2>/dev/null | tail -1)"
+    [ -n "$pid_web" ] && echo "$pid_web" >"$RUN_DIR/web.pid"
     wait_http "$URL" || { warn "Сайт не ответил: см. $RUN_DIR/web.log"; return 1; }
     if wait_http "${URL}api/health" 30; then API="сервер смены отвечает"
     else API="сервер смены не ответил (см. $RUN_DIR/server.log) — сайт работает без него"; fi
@@ -523,11 +566,23 @@ start_all() {
     say "Готово ($MODE): $URL"
     say "  $API"
     say "  приложение инженера: ${URL}#/engineer"
+    say "  раздача APK: ${URL}LineOps.apk"
     if stt_running; then say "  голос копилота: на этой машине (Whisper), без интернета"
     else say "  голос копилота: через браузер (без интернета — ./LineOps.sh start --stt)"; fi
     if lineproxy_running; then say "  LineProxy туннель: активен на порту $LINEPROXY_PORT"; fi
-    say "  остановить: ./LineOps.sh stop   состояние: ./LineOps.sh status   журналы: ./LineOps.sh logs"
+    say "  остановить: ./LineOps.sh stop   состояние: ./LineOps.sh status   проверка: ./LineOps.sh test   журналы: ./LineOps.sh logs"
+    
+    local wp; wp="$(cat "$RUN_DIR/web.port" 2>/dev/null || echo "${PORT:-8080}")"
+    local sp; sp="$(cat "$RUN_DIR/server.port" 2>/dev/null || echo "8787")"
+    node scripts/print-qr.mjs --port "$wp" --api-port "$sp" --room "${LINEOPS_ROOM:-DEMO}" --pin "${LINEOPS_ENGINEER_PIN:-demo}" ${LINEPROXY_HOST:+--host "$LINEPROXY_HOST"}
+
     open_url "$URL"
+}
+
+check_all() {
+    local wp; wp="$(cat "$RUN_DIR/web.port" 2>/dev/null || echo "${PORT:-8080}")"
+    local sp; sp="$(cat "$RUN_DIR/server.port" 2>/dev/null || echo "8787")"
+    node scripts/check-health.mjs --port "$wp" --api-port "$sp"
 }
 
 # ── Меню: действие и переключатели, включаются в любом сочетании ─────────────
@@ -567,7 +622,8 @@ menu() {
         printf '    2) Остановить всё\n'
         printf '    3) Состояние\n'
         printf '    4) Журналы\n'
-        printf '    5) Открыть офлайн-версию (без установки)\n\n'
+        printf '    5) Проверка здоровья (test/check)\n'
+        printf '    6) Открыть офлайн-версию (без установки)\n\n'
         printf '  При запуске включить — буквы, можно несколько сразу («a c»):\n\n'
         printf '    a) %s LineProxy — QR и туннель для телефонов в этой сети\n' "$(box "$LINEPRX")"
         printf '    b) %s Через VPS — телефоны из любой сети%s\n' "$(box "$USE_RELAY")" "${RELAY_ADDR:+ ($RELAY_ADDR)}"
@@ -583,7 +639,8 @@ menu() {
             2) CMD=stop; break ;;
             3) CMD=status; break ;;
             4) CMD=logs; break ;;
-            5) open_offline; exit 0 ;;
+            5) CMD=check; break ;;
+            6) open_offline; exit 0 ;;
         esac
         # По одной букве; русская раскладка тоже понимается (ф = a, и = b, с = c, в = d, у = e, п = g)
         for ((i = 0; i < ${#choice}; i++)); do
@@ -627,4 +684,5 @@ case "$CMD" in
     stop) stop_all ;;
     status) status_all ;;
     logs) logs_all ;;
+    check|test) check_all ;;
 esac
