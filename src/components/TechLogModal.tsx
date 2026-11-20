@@ -16,6 +16,7 @@ import type { CrewNotification, OtoTask } from '../types';
 import type { ShiftOperatorsState } from '../engine/types';
 import { DAY_PART_PROFILES } from '../core/dayPart';
 import { buildTechLog, logClock, techLogSummary, techLogToCsv, TECH_LOG_STATUS_LABEL, TechLogEntry } from '../services/techLog';
+import { exportTechLogToOds } from '../services/odsExport';
 import { loadStoredOperatorProfile, loadStoredPartnerProfile } from '../services/operatorProfile';
 import { loadSession } from '../services/serverLink';
 
@@ -281,6 +282,9 @@ export const TechLogModal: React.FC<TechLogModalProps> = ({ isOpen, onClose, tas
           </div>
           <button type="button" className="ui-btn ui-btn-sm" onClick={exportCsv} disabled={entries.length === 0} title="Выгрузить журнал в CSV для Excel">
             <Download className="w-3.5 h-3.5" /> CSV
+          </button>
+          <button type="button" className="ui-btn ui-btn-sm" onClick={() => exportTechLogToOds(entries)} disabled={entries.length === 0} title="Выгрузить журнал в ODS (LibreOffice / МойОфис / ГОСТ Р ИСО/МЭК 26300)">
+            <Download className="w-3.5 h-3.5" /> ODS (LibreOffice)
           </button>
         </div>
 
