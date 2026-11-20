@@ -242,4 +242,183 @@ describe('LineTime messenger logic', () => {
     expect(deskMessagesForEngineer[0].text).toBe('Задержка по вызову');
     expect(deskMessagesForEngineer[1].text).toBe('Принято, отправляем подкрепление');
   });
+
+  describe('Message types and channels verification', () => {
+    it('handles photo message correctly', () => {
+      const photoMsg: ChatMessage = {
+        id: 'msg_photo_1',
+        room: 'K7Q2',
+        senderId: 'w-b1-01',
+        senderName: 'Иванов И.И.',
+        senderRole: 'ENGINEER',
+        recipientId: 'desk',
+        text: 'Фото повреждения обшивки',
+        photoUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+        fileName: 'damage_flange.jpg',
+        timestamp: Date.now()
+      };
+      expect(photoMsg.photoUrl).toBeDefined();
+      expect(isImageFile(photoMsg.photoUrl ?? undefined, photoMsg.fileName ?? undefined)).toBe(true);
+      expect(isVideoFile(photoMsg.photoUrl ?? undefined, photoMsg.fileName ?? undefined)).toBe(false);
+    });
+
+    it('handles video message correctly', () => {
+      const videoMsg: ChatMessage = {
+        id: 'msg_video_1',
+        room: 'K7Q2',
+        senderId: 'w-b1-01',
+        senderName: 'Иванов И.И.',
+        senderRole: 'ENGINEER',
+        recipientId: 'desk',
+        text: 'Видео фиксация утечки гидрожидкости',
+        videoUrl: 'https://cdn.example.com/lineops/video/leak.mp4',
+        fileName: 'leak_check.mp4',
+        timestamp: Date.now()
+      };
+      expect(videoMsg.videoUrl).toBeDefined();
+      expect(isVideoFile(videoMsg.videoUrl ?? undefined, videoMsg.fileName ?? undefined)).toBe(true);
+      expect(isImageFile(videoMsg.videoUrl ?? undefined, videoMsg.fileName ?? undefined)).toBe(false);
+    });
+
+    it('handles audio voice message and duration formatting', () => {
+      const audioMsg: ChatMessage = {
+        id: 'msg_audio_1',
+        room: 'K7Q2',
+        senderId: 'w-b1-01',
+        senderName: 'Иванов И.И.',
+        senderRole: 'ENGINEER',
+        recipientId: 'all',
+        text: 'Доложил по рации',
+        audioUrl: 'data:audio/webm;base64,GkXfo59ChoEBQveBAU',
+        audioDuration: 34,
+        transcription: 'Стоянка 114, буксир прибыл на место',
+        timestamp: Date.now()
+      };
+      expect(audioMsg.audioUrl).toBeDefined();
+      expect(audioMsg.audioDuration).toBe(34);
+      expect(formatAudioDuration(audioMsg.audioDuration!)).toBe('0:34');
+      expect(audioMsg.transcription).toContain('Стоянка 114');
+    });
+
+    it('handles document / file attachment with size formatting', () => {
+      const docMsg: ChatMessage = {
+        id: 'msg_doc_1',
+        room: 'K7Q2',
+        senderId: 'desk',
+        senderName: 'Диспетчер',
+        senderRole: 'DISPATCHER',
+        recipientId: 'w-b1-01',
+        text: 'Техкарта обслуживания ВС',
+        fileUrl: 'blob:https://charg3d.ru/1234-abcd',
+        fileName: 'Maintenance_Manual_B737.pdf',
+        fileSize: 4500 * 1024,
+        timestamp: Date.now()
+      };
+      expect(docMsg.fileUrl).toBeDefined();
+      expect(isImageFile(docMsg.fileUrl ?? undefined, docMsg.fileName ?? undefined)).toBe(false);
+      expect(isVideoFile(docMsg.fileUrl ?? undefined, docMsg.fileName ?? undefined)).toBe(false);
+      expect(formatFileSize(docMsg.fileSize!)).toBe('4.4 МБ');
+    });
+
+    it('handles message reactions properly', () => {
+      const msg: ChatMessage = {
+        id: 'msg_react_1',
+        room: 'K7Q2',
+        senderId: 'desk',
+        senderName: 'Диспетчер',
+        senderRole: 'DISPATCHER',
+        recipientId: 'all',
+        text: 'Внимание, борт RA-73001 готов к осмотру',
+        timestamp: Date.now(),
+        reactions: {
+          '👍': ['w-b1-01', 'w-b1-02'],
+          '🚨': ['w-b1-03']
+        }
+      };
+      expect(msg.reactions?.['👍']).toContain('w-b1-01');
+      expect(msg.reactions?.['👍']).toHaveLength(2);
+      expect(msg.reactions?.['🚨']).toHaveLength(1);
+    });
+
+    it('correctly filters all message channels for engineer', () => {
+      const engineerId = 'w-b1-01';
+      const standChatId = 'stand_114_w-b1-01';
+      const allMessages: ChatMessage[] = [
+        {
+          id: 'm1',
+          room: 'K7Q2',
+          senderId: 'op_1',
+          senderName: 'Диспетчер',
+          senderRole: 'DISPATCHER',
+          recipientId: 'all',
+          text: 'Общий эфир: смена открыта',
+          timestamp: 100
+        },
+        {
+          id: 'm2',
+          room: 'K7Q2',
+          senderId: 'op_1',
+          senderName: 'Диспетчер',
+          senderRole: 'DISPATCHER',
+          recipientId: engineerId,
+          text: 'Личное: прибудь на ст. 114',
+          timestamp: 200
+        },
+        {
+          id: 'm3',
+          room: 'K7Q2',
+          senderId: engineerId,
+          senderName: 'Иванов И.И.',
+          senderRole: 'ENGINEER',
+          recipientId: 'desk',
+          text: 'Личное диспетчеру: на месте',
+          timestamp: 300
+        },
+        {
+          id: 'm4',
+          room: 'K7Q2',
+          senderId: 'w-b1-02',
+          senderName: 'Петров П.П.',
+          senderRole: 'ENGINEER',
+          recipientId: standChatId,
+          text: 'Бригада ст. 114: начинаем заправку',
+          timestamp: 400
+        },
+        {
+          id: 'm_other_room',
+          room: 'OLD_ROOM',
+          senderId: 'op_1',
+          senderName: 'Диспетчер',
+          senderRole: 'DISPATCHER',
+          recipientId: 'all',
+          text: 'Старое сообщение из прошлой смены',
+          timestamp: 50
+        }
+      ];
+
+      // 1. Изоляция по комнате K7Q2
+      const roomMessages = allMessages.filter(m => m.room === 'K7Q2');
+      expect(roomMessages).toHaveLength(4);
+      expect(roomMessages.some(m => m.id === 'm_other_room')).toBe(false);
+
+      // 2. Общий эфир
+      const broadcastMessages = roomMessages.filter(m => m.recipientId === 'all');
+      expect(broadcastMessages).toHaveLength(1);
+      expect(broadcastMessages[0].text).toContain('Общий эфир');
+
+      // 3. Личный чат с диспетчерской
+      const deskMessages = roomMessages.filter(m => {
+        const isFromDeskToMe = (m.recipientId === engineerId) && (m.senderRole === 'DISPATCHER' || m.senderRole === 'SHIFT_LEAD' || m.senderId === 'desk' || (m.senderId?.startsWith('op_') ?? false));
+        const isFromMeToDesk = (m.senderId === engineerId) && (m.recipientId === 'desk');
+        const isDirectDesk = (m.senderId === 'desk' && m.recipientId === engineerId) || (m.senderId === engineerId && m.recipientId === 'desk');
+        return isFromDeskToMe || isFromMeToDesk || isDirectDesk;
+      });
+      expect(deskMessages).toHaveLength(2);
+
+      // 4. Чат бригады / стоянки
+      const brigadeMessages = roomMessages.filter(m => m.recipientId === standChatId);
+      expect(brigadeMessages).toHaveLength(1);
+      expect(brigadeMessages[0].text).toContain('Бригада ст. 114');
+    });
+  });
 });
