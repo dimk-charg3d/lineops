@@ -142,10 +142,22 @@ public class MainActivity extends Activity {
         setContentView(web);
 
         if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) {
-            web.loadUrl(base.buildUpon().appendPath("index.html").encodedFragment("/engineer").build().toString());
+            Uri target = getIntent() != null && getIntent().getData() != null
+                ? getIntent().getData()
+                : base.buildUpon().appendPath("index.html").encodedFragment("/engineer").build();
+            web.loadUrl(target.toString());
         }
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null && intent.getData() != null && web != null) {
+            web.loadUrl(intent.getData().toString());
         }
     }
 
