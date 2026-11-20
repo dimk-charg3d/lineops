@@ -200,22 +200,6 @@ export const Header: React.FC<HeaderProps> = ({
     handleSpeedChange(next);
   }, [localSpeed, handleSpeedChange]);
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const tag = document.activeElement?.tagName.toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
-      if (e.key === '1') {
-        handleSpeedChange(1);
-      } else if (e.key === '2') {
-        handleSpeedChange(5);
-      } else if (e.key === '3') {
-        handleSpeedChange(20);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleSpeedChange]);
-
   const [operatorFullName, setOperatorFullName] = useState(operatorProfile?.fullName || '');
   const [operatorTabNo, setOperatorTabNo] = useState(operatorProfile?.tabNo || '');
 
@@ -609,7 +593,7 @@ export const Header: React.FC<HeaderProps> = ({
                 >
                   <div className="ui-label">Присоединиться к смене</div>
                   <div className="flex gap-2">
-                    <input className="ui-input num uppercase" maxLength={8} placeholder="ДЕМО" value={joinCode} onChange={e => setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z0-9А-ЯЁ]/g, ''))} aria-label="Код смены" />
+                    <input className="ui-input num uppercase" maxLength={8} placeholder="LNPS" value={joinCode} onChange={e => setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} aria-label="Код смены" />
                     <button type="submit" className="ui-btn ui-btn-sm shrink-0" disabled={joinBusy || joinCode.length < 4}>{joinBusy ? '…' : 'Войти'}</button>
                   </div>
                   {joinError && <div className="text-[12px]" style={{ color: 'var(--danger)' }}>{joinError}</div>}

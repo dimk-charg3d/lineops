@@ -72,20 +72,14 @@ export class RoomManager {
     for (const r of this.store.openRooms()) {
       if (this.rooms.has(r.code)) continue;
       // Время простоя считается заново: пока сервер лежал, диспетчер не мог вернуться
-      const isPermanent = r.code === 'ДЕМО' || r.code === 'DEMO';
-      const room = { code: r.code, host: this.#host(r.code), createdAt: r.createdAt, lastDeskAt: this.now(), owner: r.owner ?? null, isPermanent };
-      if (isPermanent) room.host.isDemo = true;
+      const room = { code: r.code, host: this.#host(r.code), createdAt: r.createdAt, lastDeskAt: this.now(), owner: r.owner ?? null };
       this.rooms.set(r.code, room);
     }
   }
 
   get(code) {
     if (!code) return null;
-    const c = String(code).toUpperCase();
-    if (c === 'ДЕМО' || c === 'DEMO') {
-      return this.rooms.get('ДЕМО') || null;
-    }
-    return this.rooms.get(c) ?? null;
+    return this.rooms.get(String(code).toUpperCase()) ?? null;
   }
 
   list() { return [...new Set(this.rooms.values())]; }
@@ -102,7 +96,7 @@ export class RoomManager {
   /** Освободить место под смену: закрыть самую давно брошенную; false — все заняты */
   #makeRoom() {
     if (this.list().length < this.maxRooms) return true;
-    const idle = this.list().filter(r => !r.isPermanent && r.code !== 'ДЕМО' && r.code !== 'DEMO' && this.deskCount(r) === 0).sort((a, b) => a.lastDeskAt - b.lastDeskAt)[0];
+    const idle = this.list().filter(r => this.deskCount(r) === 0).sort((a, b) => a.lastDeskAt - b.lastDeskAt)[0];
     if (!idle) return false;
     this.close(idle.code, 'evicted');
     return true;
@@ -131,7 +125,6 @@ export class RoomManager {
   close(code, reason) {
     const room = this.get(code);
     if (!room) return false;
-    if (room.isPermanent || room.code === 'ДЕМО' || room.code === 'DEMO') return false;
     for (const fn of this.closeListeners) {
       try { fn(room, reason); } catch (e) { this.log.error('room_close_listener_failed', { room: room.code, err: e }); }
     }
@@ -190,46 +183,10 @@ export class RoomManager {
     return isResumable(src, this.now()) ? src : null;
   }
 
-  /**
-   * Вечная дневная смена ДЕМО (DEMO):
-   * не зависит от подключений, не закрывается по таймауту и не вытесняется.
-   * Длится и копит метрики 24 часа от начала смены (00:00–24:00 по часам смены).
-   */
-  ensureDemoRoom() {
-    const code = 'ДЕМО';
-    let room = this.rooms.get(code);
-    const ts = this.now();
-    if (!room) {
-      if (!this.store.getRoom(code)) {
-        this.store.createRoom(code, ts, 'lineops');
-      }
-      room = {
-        code,
-        host: this.#host(code),
-        createdAt: ts,
-        lastDeskAt: ts,
-        owner: 'lineops',
-        isPermanent: true
-      };
-      room.host.isDemo = true;
-      this.rooms.set(code, room);
-      if (this.running) room.host.start();
-      this.log.info('demo_room_ready', { room: code });
-    } else {
-      room.isPermanent = true;
-      room.host.isDemo = true;
-    }
-    return room;
-  }
-
   /** Простой: диспетчерская открыта — смена жива; нет дольше idleMs — закрыть */
   sweep() {
     const now = this.now();
     for (const room of this.list()) {
-      if (room.isPermanent || room.code === 'ДЕМО' || room.code === 'DEMO') {
-        // Вечная смена ДЕМО: не закрывается при отсутствии клиентов
-        continue;
-      }
       if (this.deskCount(room) > 0) {
         if (now - room.lastDeskAt > 60_000) this.store.touchRoom(room.code, now);
         room.lastDeskAt = now;

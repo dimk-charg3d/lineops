@@ -63,7 +63,9 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        WebView.setWebContentsDebuggingEnabled(true);
+        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            WebView.setWebContentsDebuggingEnabled(true);
+        }
         // Экран смены не гаснет, пока приложение открыто
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         base = Uri.parse(serverUrl());
@@ -165,8 +167,10 @@ public class MainActivity extends Activity {
         setContentView(web);
 
         if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) {
-            Uri target = getIntent() != null && getIntent().getData() != null
-                ? getIntent().getData()
+            Uri intentData = getIntent() != null ? getIntent().getData() : null;
+            Uri sanitized = sanitizeTargetUri(intentData);
+            Uri target = sanitized != null
+                ? sanitized
                 : base.buildUpon().appendPath("index.html").encodedFragment("/engineer").build();
             web.loadUrl(target.toString());
         }
@@ -175,12 +179,25 @@ public class MainActivity extends Activity {
         }
     }
 
+    private Uri sanitizeTargetUri(Uri raw) {
+        if (raw == null) return null;
+        String s = raw.getScheme();
+        if (s == null || (!s.equalsIgnoreCase("http") && !s.equalsIgnoreCase("https"))) return null;
+        if (base != null && base.getHost() != null && !base.getHost().equalsIgnoreCase(raw.getHost())) {
+            return null;
+        }
+        return raw;
+    }
+
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
         if (intent != null && intent.getData() != null && web != null) {
-            web.loadUrl(intent.getData().toString());
+            Uri target = sanitizeTargetUri(intent.getData());
+            if (target != null) {
+                web.loadUrl(target.toString());
+            }
         }
     }
 
@@ -494,6 +511,10 @@ public class MainActivity extends Activity {
         /** Сайт до сдачи закрыт паролем nginx: спросим его один раз и запомним */
         @Override
         public void onReceivedHttpAuthRequest(WebView view, HttpAuthHandler handler, String host, String realm) {
+            if (host == null || base == null || base.getHost() == null || !base.getHost().equalsIgnoreCase(host)) {
+                handler.cancel();
+                return;
+            }
             SharedPreferences p = getSharedPreferences("lineops", Context.MODE_PRIVATE);
             String user = p.getString("authUser", null);
             String pass = Vault.open(p.getString("authPassEnc", null));
