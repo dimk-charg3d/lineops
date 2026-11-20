@@ -38,6 +38,8 @@ scripts/apk/endpoints.local.json
 
 # Архивы и документы сдачи
 *.zip
+*.apk
+*.apk.idsig
 measure.ps1
 *.docx
 

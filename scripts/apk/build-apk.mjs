@@ -142,7 +142,11 @@ fs.copyFileSync(path.join(ROOT, 'public/icon-192.png'), path.join(res, 'mipmap-x
 // Узлы LineProxy и прямые адреса из списка маршрутов ходят по ws:// и http:// (туннель LineProxy шифрует
 // сам). Сборка для https-сервера запрещает незашифрованный трафик целиком, поэтому эти адреса
 // разрешаются поимённо, а всё остальное остаётся только по HTTPS
-const plainHosts = new Set();
+const plainHosts = new Set(['localhost', '127.0.0.1', '10.0.2.2']);
+try {
+  const lan = Object.values(os.networkInterfaces()).flat().filter(Boolean).find(i => i.family === 'IPv4' && !i.internal);
+  if (lan?.address) plainHosts.add(lan.address);
+} catch {}
 if (fs.existsSync(ENDPOINTS_FILE)) {
   for (const e of JSON.parse(fs.readFileSync(ENDPOINTS_FILE, 'utf8')).endpoints ?? []) {
     try {
