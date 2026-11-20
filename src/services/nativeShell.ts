@@ -15,6 +15,7 @@ interface NativeApi {
   shift(active: boolean, title: string): void;
   call(id: string, title: string, text: string, aog: boolean): void;
   clearCall(): void;
+  chatNotice?(id: string, title: string, text: string): void;
 }
 
 function api(): NativeApi | null {
@@ -50,6 +51,11 @@ export function cancelNotificationText(n: Pick<CrewNotification, 'standLabel' | 
 /** Разовое уведомление с вибрацией (не тревога): например, отмена вызова */
 export function nativeNotice(id: string, title: string, text: string): void {
   try { api()?.call(id, title, text, false); } catch { /* оболочка без метода */ }
+}
+
+/** Минималистичное уведомление о сообщении в LineTime на телефоне инженера */
+export function nativeChatNotice(id: string, title: string, text: string): void {
+  try { api()?.chatNotice?.(id, title, text); } catch { /* оболочка без метода */ }
 }
 
 /** Вызов ждёт ответа (уведомление) или ответа больше не ждёт (null — убрать) */

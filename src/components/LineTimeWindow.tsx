@@ -699,9 +699,9 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
                   {m.edited && <span className="text-[9.5px] opacity-75">(ред.)</span>}
                   {isMine && (
                     m.read ? (
-                      <span title="Прочитано"><CheckCheck className="w-3.5 h-3.5 text-sky-400 shrink-0" /></span>
+                      <span title="Прочитано (2 галки)"><CheckCheck className="w-3.5 h-3.5 text-sky-400 shrink-0" /></span>
                     ) : (
-                      <span title="Отправлено"><Check className="w-3 h-3 opacity-60 shrink-0" /></span>
+                      <span title="Доставлено (1 галка)"><Check className="w-3.5 h-3.5 opacity-65 text-slate-300 shrink-0" /></span>
                     )
                   )}
                 </div>

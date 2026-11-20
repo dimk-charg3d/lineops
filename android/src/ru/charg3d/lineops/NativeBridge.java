@@ -36,6 +36,12 @@ public class NativeBridge {
         ShiftService.clearCall(ctx);
     }
 
+    /** Новое сообщение в мессенджере: минималистичное уведомление */
+    @JavascriptInterface
+    public void chatNotice(String id, String title, String text) {
+        ShiftService.showChat(ctx, id, title, text);
+    }
+
     /** Сайт идёт по HTTP, WebView геопозицию ему не отдаст: точки берутся здесь и передаются странице */
     @JavascriptInterface
     public void startGps() {

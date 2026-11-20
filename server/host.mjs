@@ -904,7 +904,8 @@ export class ShiftHost {
       timestamp: this.now(),
       simTime: (typeof m.simTime === 'number' && Number.isFinite(m.simTime))
         ? Math.round(m.simTime)
-        : (this.engine?.getState?.()?.simClockSec != null ? Math.round(this.engine.getState().simClockSec) : null)
+        : (this.engine?.getState?.()?.simClockSec != null ? Math.round(this.engine.getState().simClockSec) : null),
+      read: false
     };
     if (!Array.isArray(this.chatMessages)) this.chatMessages = [];
     this.chatMessages.push(msg);

@@ -1536,7 +1536,7 @@ export function App() {
         pendingNotifications={pendingNotifications}
         isChatOpen={isChatOpen}
         onToggleChat={() => setIsChatOpen(prev => !prev)}
-        unreadChatCount={serverAuth.session?.room ? lineTime.unreadCount : 0}
+        unreadChatCount={isChatOpen ? 0 : lineTime.unreadCount}
       />
 
       <main className="flex-1 w-full relative overflow-hidden">

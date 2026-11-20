@@ -36,7 +36,7 @@ import { ReportForm } from './ReportForm';
 import { EngineerChat } from './EngineerChat';
 import { useLineTime } from '../hooks/useLineTime';
 import { ChatRole } from '../types/chat';
-import { cancelNotificationText, isNativeApp, nativeCall, nativeEmergency, nativeNotice, nativeShift } from '../services/nativeShell';
+import { cancelNotificationText, isNativeApp, nativeCall, nativeEmergency, nativeNotice, nativeShift, nativeChatNotice } from '../services/nativeShell';
 import { EmergencyAlarm } from '../components/EmergencyAlarm';
 
 const STORAGE_KEY = 'lineops.engineer.workerId';
@@ -454,6 +454,39 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
       nativeNotice(`cancel-${n.id}`, title, text);
     }
   }, [snapshot]);
+
+  // Уведомления о сообщениях при закрытом чате: минималистичные, без слопа и стикеров
+  const lastNotifiedMsgId = useRef<string | null>(null);
+  useEffect(() => {
+    if (isChatOpen) return;
+    const msgs = lineTime.messages;
+    if (!msgs || msgs.length === 0) return;
+    const last = msgs[msgs.length - 1];
+    if (!last || last.id === lastNotifiedMsgId.current) return;
+    lastNotifiedMsgId.current = last.id;
+
+    // Не уведомляем о собственных сообщениях
+    const isMine = last.senderId === chatUser.id || (Boolean(last.senderName) && last.senderName.trim().toLowerCase() === chatUser.name.trim().toLowerCase());
+    if (isMine) return;
+
+    let body = last.text ? last.text.slice(0, 140) : '';
+    if (!body) {
+      if (last.photoUrl) body = 'Фотография';
+      else if (last.videoUrl) body = 'Видеозапись';
+      else if (last.audioUrl) body = last.transcription ? `Голосовое: ${last.transcription.slice(0, 100)}` : 'Голосовое сообщение';
+      else if (last.fileName) body = `Документ: ${last.fileName}`;
+      else body = 'Новое сообщение';
+    }
+
+    const channelName = last.recipientId === 'all'
+      ? 'Общий эфир'
+      : last.recipientId.startsWith('stand_')
+        ? 'Бригада'
+        : 'Диспетчерская';
+    const title = `${last.senderName || 'Диспетчер'} · ${channelName}`;
+
+    nativeChatNotice(last.id, title, body);
+  }, [isChatOpen, lineTime.messages, chatUser.id, chatUser.name]);
 
   if (status === 'preempted') {
     return (
