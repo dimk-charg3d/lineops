@@ -22,6 +22,7 @@ import {
   parseStandChatId,
   saveChatArchive,
   saveChatHistory,
+  saveChatToIndexedDB,
   saveDeletedForMe
 } from '../services/lineTime';
 import { ServerLink } from '../services/serverLink';
@@ -62,7 +63,8 @@ export function useLineTime(opts: UseLineTimeOptions) {
 
   // Сброс и загрузка истории при смене комнаты или пользователя
   useEffect(() => {
-    const initial = loadChatHistory(room).filter(m => !m.room || m.room === room);
+    const isMatchingRoom = (m: ChatMessage) => (m.room ? m.room === room : room === 'local');
+    const initial = loadChatHistory(room).filter(isMatchingRoom);
     setMessages(initial);
     setActiveContactId('all');
 
@@ -70,9 +72,9 @@ export function useLineTime(opts: UseLineTimeOptions) {
     void loadChatFromIndexedDB(room).then(idb => {
       if (!active || !idb || idb.length === 0) return;
       setMessages(prev => {
-        const byId = new Map(idb.filter(m => !m.room || m.room === room).map(m => [m.id, m]));
+        const byId = new Map(idb.filter(isMatchingRoom).map(m => [m.id, m]));
         for (const p of prev) {
-          if ((!p.room || p.room === room) && !byId.has(p.id)) {
+          if (isMatchingRoom(p) && !byId.has(p.id)) {
             byId.set(p.id, p);
           }
         }
@@ -212,18 +214,15 @@ export function useLineTime(opts: UseLineTimeOptions) {
         return prev;
       });
     } else if (raw.t === 'chat_history' && Array.isArray(raw.messages)) {
-      const incoming = (raw.messages as ChatMessage[]).filter(m => Boolean(m && m.id && (!m.room || m.room === room)));
+      const incoming = (raw.messages as ChatMessage[]).filter(m => Boolean(m && m.id && (m.room ? m.room === room : true)));
       setMessages(prev => {
-        const byId = new Map<string, ChatMessage>();
-        incoming.forEach(m => byId.set(m.id, m));
-        // Добавляем из prev только сообщения текущей комнаты
-        prev.forEach(m => {
-          if (m && m.id && (!m.room || m.room === room)) {
-            if (!byId.has(m.id)) byId.set(m.id, m);
-          }
-        });
-        const combined = Array.from(byId.values()).sort((a, b) => a.timestamp - b.timestamp);
+        const incomingIds = new Set(incoming.map(m => m.id));
+        const now = Date.now();
+        // Сохраняем только недавние исходящие сообщения текущего пользователя (<15 сек), которые ещё могли не дойти до сервера
+        const pendingLocal = prev.filter(m => m && m.id && m.senderId === currentUser.id && (now - m.timestamp < 15000) && !incomingIds.has(m.id));
+        const combined = [...incoming, ...pendingLocal].sort((a, b) => a.timestamp - b.timestamp);
         saveChatHistory(room, combined);
+        void saveChatToIndexedDB(room, combined);
         return combined;
       });
     }
@@ -551,7 +550,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
       const isOnline = isDesk ? onlineEngineers.includes(info.workerId) : onlineDesks.length > 0;
       const displayName = isDesk
         ? `Стоянка ${info.stand} · ${info.workerName}`
-        : `Стоянка ${info.stand} (Диспетчерская)`;
+        : `Бригада · Ст. ${info.stand}`;
 
       list.push({
         id: key,
@@ -561,6 +560,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
         tail: info.tail,
         currentTaskLabel: info.taskLabel,
         currentTaskId: info.taskId,
+        isBrigade: true,
         isOnline,
         unreadCount: unreadPerContact[key] || 0,
         lastMessage: info.lastMsg ?? null
@@ -576,7 +576,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
         const members = myTask.crew.filter(c => c.workerId !== currentUser.id).map(c => c.workerName.split(' ')[0]).join(', ');
         list.push({
           id: brigadeId,
-          name: `Бригада: ${myTask.taskId}`,
+          name: `Бригада: ${myTask.stand ? `Ст. ${myTask.stand}` : myTask.taskId}`,
           role: 'ENGINEER',
           stand: myTask.stand,
           tail: myTask.tail,
@@ -591,35 +591,37 @@ export function useLineTime(opts: UseLineTimeOptions) {
       }
     }
 
-    // 4. Коллеги (другим работникам писать можно):
+    // 4. Коллеги (только для диспетчерской, у рабочего исключены):
     // Показываются в активных контактах, если есть сообщения < 7 дней или контакт выбран прямо сейчас
-    for (const w of shiftWorkers) {
-      if (w.id === currentUser.id) continue;
-      const isOnline = onlineEngineers.includes(w.id);
+    if (isDesk) {
+      for (const w of shiftWorkers) {
+        if (w.id === currentUser.id) continue;
+        const isOnline = onlineEngineers.includes(w.id);
 
-      const workerMsgs = messages.filter(m =>
-        (m.senderId === w.id && (m.recipientId === currentUser.id || (isDesk && m.recipientId === 'desk'))) ||
-        (m.senderId === currentUser.id && m.recipientId === w.id)
-      );
-      const lastWorkerMsg = workerMsgs[workerMsgs.length - 1];
-      const hasRecentMsg = lastWorkerMsg && (now - lastWorkerMsg.timestamp < ONE_WEEK_MS);
-      const isCurrentlySelected = activeContactId === w.id;
+        const workerMsgs = messages.filter(m =>
+          (m.senderId === w.id && (m.recipientId === currentUser.id || (isDesk && m.recipientId === 'desk'))) ||
+          (m.senderId === currentUser.id && m.recipientId === w.id)
+        );
+        const lastWorkerMsg = workerMsgs[workerMsgs.length - 1];
+        const hasRecentMsg = lastWorkerMsg && (now - lastWorkerMsg.timestamp < ONE_WEEK_MS);
+        const isCurrentlySelected = activeContactId === w.id;
 
-      if (hasRecentMsg || isCurrentlySelected) {
-        const taskInfo = findWorkerActiveTask(w.id, shiftTasks);
-        list.push({
-          id: w.id,
-          name: w.name,
-          role: 'ENGINEER',
-          stand: taskInfo?.stand ?? null,
-          tail: taskInfo?.tail ?? null,
-          currentTaskLabel: taskInfo?.taskLabel ?? null,
-          currentTaskId: taskInfo?.taskId ?? null,
-          specialization: w.position || w.categoryCode,
-          isOnline,
-          unreadCount: unreadPerContact[w.id] || 0,
-          lastMessage: lastWorkerMsg ?? null
-        });
+        if (hasRecentMsg || isCurrentlySelected) {
+          const taskInfo = findWorkerActiveTask(w.id, shiftTasks);
+          list.push({
+            id: w.id,
+            name: w.name,
+            role: 'ENGINEER',
+            stand: taskInfo?.stand ?? null,
+            tail: taskInfo?.tail ?? null,
+            currentTaskLabel: taskInfo?.taskLabel ?? null,
+            currentTaskId: taskInfo?.taskId ?? null,
+            specialization: w.position || w.categoryCode,
+            isOnline,
+            unreadCount: unreadPerContact[w.id] || 0,
+            lastMessage: lastWorkerMsg ?? null
+          });
+        }
       }
     }
 

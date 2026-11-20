@@ -41,6 +41,8 @@ interface WorkerCardProps {
   onOpenPhone?: (workerId: string) => void;
   /** Код смены на сервере: ID и QR действуют только в ней; null — смена в этой вкладке, бота нет */
   shiftRoom?: string | null;
+  /** PIN смены для входа инженера: передаётся в QR для автовхода */
+  shiftPin?: string | null;
 }
 
 const CATEGORY: { code: CategoryCode; name: string; category: Worker['category'] }[] = [
@@ -113,7 +115,8 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
   notifications = [],
   simClockSec = 0,
   onOpenPhone,
-  shiftRoom = null
+  shiftRoom = null,
+  shiftPin = null
 }) => {
   const availableFacilities = useMemo(() => (facilities && facilities.length > 0 ? facilities : SVO_FACILITIES), [facilities]);
 
@@ -160,9 +163,10 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
     const cleanId = worker.id.replace(/^w-/i, '').toUpperCase();
     const params = new URLSearchParams();
     if (shiftRoom) params.set('room', shiftRoom);
+    if (shiftPin) params.set('pin', shiftPin);
     params.set('w', cleanId);
     return `${base}?${params.toString()}`;
-  }, [worker?.id, shiftRoom]);
+  }, [worker?.id, shiftRoom, shiftPin]);
 
   if (!isOpen || !worker) return null;
 
@@ -347,7 +351,7 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
               Наведите камеру телефона для входа в фирменное приложение инженера LineOps. Вызовы, маршрут по перрону и оповещения сразу придут на устройство.
             </div>
             <div className="text-[12px]" style={{ color: 'var(--text-3)' }}>
-              ID сотрудника: <span className="num font-semibold" style={{ color: 'var(--text)' }}>{shiftId ?? worker.id}</span>{shiftRoom ? <> · смена <span className="num font-semibold">{shiftRoom}</span></> : ''}
+              ID сотрудника: <span className="num font-semibold" style={{ color: 'var(--text)' }}>{shiftId ?? worker.id}</span>{shiftRoom ? <> · смена <span className="num font-semibold">{shiftRoom}</span></> : ''}{shiftPin ? <> · PIN <span className="num font-semibold">{shiftPin}</span></> : ''}
             </div>
             <div className="flex gap-2 pt-0.5">
               <a className="ui-btn ui-btn-sm ui-btn-primary flex items-center gap-1.5" href={appUrl} target="_blank" rel="noreferrer">
