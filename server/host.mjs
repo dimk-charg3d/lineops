@@ -454,28 +454,6 @@ export class ShiftHost {
     });
   }
 
-  /**
-   * Смена ДЕМО длится и копит метрики 24 часа (86400 с) от начала смены,
-   * после чего начинает новый 24-часовой цикл без закрытия и перезапуска смены.
-   */
-  resetDemoDay() {
-    const prevSim = Math.round(this.engine.getState().simClockSec);
-    this.log.info('demo_day_rollover', { simClockSec: prevSim });
-    this.store.addEvent(this.now(), 'system', 'demo_cycle_completed', { simClockSec: prevSim });
-    this.saveSnapshot();
-    this.engine = this.createEngine();
-    this._structSig = null;
-    this._structVer = -1;
-    this.#bindEngineListeners();
-    this.saveSnapshot();
-    for (const c of this.clients) {
-      c.forceFull = true;
-      c.historySig = null;
-      c.sentStateRev = undefined;
-    }
-    this.publish();
-  }
-
   /** Запуск часов (в тестах вместо этого вызывается tick вручную) */
   start(tickMs = 100) {
     this.lastTick = this.now();
@@ -516,9 +494,6 @@ export class ShiftHost {
     let engineOk = true;
     try {
       this.engine.advance(dt);
-      if (this.isDemo && (this.engine.getState().simClockSec ?? 0) >= 86400) {
-        this.resetDemoDay();
-      }
     } catch (err) {
       engineOk = false;
       this.#reportTickError('engine', err, now);
@@ -871,12 +846,12 @@ export class ShiftHost {
   #onChatMessage(client, m) {
     if (!m || typeof m !== 'object') return;
     const text = typeof m.text === 'string' ? m.text.slice(0, 3000) : '';
-    const photoUrl = typeof m.photoUrl === 'string' && m.photoUrl.length <= 5_000_000 ? m.photoUrl : null;
-    const videoUrl = typeof m.videoUrl === 'string' && m.videoUrl.length <= 25_000_000 ? m.videoUrl : null;
-    const fileUrl = typeof m.fileUrl === 'string' && m.fileUrl.length <= 25_000_000 ? m.fileUrl : null;
+    const photoUrl = typeof m.photoUrl === 'string' && m.photoUrl.length <= 8_000_000 ? m.photoUrl : null;
+    const videoUrl = typeof m.videoUrl === 'string' && m.videoUrl.length <= 8_000_000 ? m.videoUrl : null;
+    const fileUrl = typeof m.fileUrl === 'string' && m.fileUrl.length <= 8_000_000 ? m.fileUrl : null;
     const fileName = typeof m.fileName === 'string' ? m.fileName.slice(0, 255) : null;
     const fileSize = typeof m.fileSize === 'number' ? m.fileSize : null;
-    const audioUrl = typeof m.audioUrl === 'string' && m.audioUrl.length <= 10_000_000 ? m.audioUrl : null;
+    const audioUrl = typeof m.audioUrl === 'string' && m.audioUrl.length <= 8_000_000 ? m.audioUrl : null;
     const audioDuration = typeof m.audioDuration === 'number' ? m.audioDuration : null;
     const transcription = typeof m.transcription === 'string' ? m.transcription.slice(0, 3000) : null;
 
@@ -886,7 +861,7 @@ export class ShiftHost {
     const msg = {
       id: typeof m.id === 'string' ? m.id : `msg_${this.now()}_${Math.random().toString(36).slice(2, 6)}`,
       room,
-      senderId: (typeof m.senderId === 'string' && m.senderId) ? m.senderId.slice(0, 80) : (client.workerId || client.login || 'desk'),
+      senderId: client.workerId ? client.workerId : (isDesk(client.role) ? ((typeof m.senderId === 'string' && m.senderId) ? m.senderId.slice(0, 80) : 'desk') : (client.login || 'user')),
       senderName: typeof m.senderName === 'string' ? m.senderName.slice(0, 80) : (client.workerId || client.login || 'Пользователь'),
       senderRole: client.role,
       stand: typeof m.stand === 'string' ? m.stand.slice(0, 20) : null,
@@ -909,7 +884,7 @@ export class ShiftHost {
     };
     if (!Array.isArray(this.chatMessages)) this.chatMessages = [];
     this.chatMessages.push(msg);
-    if (this.chatMessages.length > 200) this.chatMessages.shift();
+    if (this.chatMessages.length > 50) this.chatMessages.shift();
     try { this.store.addChatMessage?.(msg); } catch (e) { this.log.warn('chat_db_error', { err: String(e) }); }
 
     for (const c of this.clients) {
@@ -919,7 +894,7 @@ export class ShiftHost {
         || (to === 'lead' && (c.role === 'SHIFT_LEAD' || isDesk(c.role)))
         || (c.workerId && c.workerId === to)
         || to.startsWith('crew_')
-        || (to.startsWith('stand_') && c.workerId && to.includes(c.workerId))
+        || (to.startsWith('stand_') && c.workerId && to.split('_').includes(c.workerId))
         || isDesk(c.role);
       if (isTarget) c.send({ t: 'chat_msg', message: msg });
     }
@@ -930,6 +905,12 @@ export class ShiftHost {
     const target = this.chatMessages.find(m => m.id === update.id);
     if (!target) return;
     const uid = (typeof update.senderId === 'string' && update.senderId) ? update.senderId.slice(0, 80) : (client.workerId || client.login || 'desk');
+
+    const isOwner = target.senderId === uid;
+    const isModerator = isDesk(client.role) || client.role === 'SHIFT_LEAD';
+    if (!isOwner && !isModerator && (update.text !== undefined || update.deletedForEveryone)) {
+      return;
+    }
 
     // Редактирование
     if (typeof update.text === 'string') {

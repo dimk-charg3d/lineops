@@ -122,7 +122,6 @@ const app = createApp({
   store,
   engineerPin: pin,
   openStand,
-  demoRoom: true,
   // Регистрация своих учётных записей диспетчера; LINEOPS_REGISTRATION=0 — выключить (закрытый стенд)
   registration: process.env.LINEOPS_REGISTRATION !== '0',
   // Спецификация API и Swagger UI; LINEOPS_DOCS=0 — не отдавать наружу (на проде закрыто)
@@ -135,7 +134,6 @@ const app = createApp({
   parseMetar: parseMetarWeather,
   archiveKeep: Number(process.env.LINEOPS_ARCHIVE_KEEP) || undefined,
   idleMs: Number(process.env.LINEOPS_IDLE_MS) || undefined,
-  demoRoom: true,
   log,
   metrics: new Metrics()
 });

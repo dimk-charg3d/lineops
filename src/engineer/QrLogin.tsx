@@ -53,7 +53,7 @@ export function parseWorkerQr(text: string): { room: string; workerId: string; p
     return {
       room: room.toUpperCase(),
       workerId: `w-${w.replace(/^w-/i, '').toLowerCase()}`,
-      ...(pin ? { pin: pin.trim() } : {})
+      ...(pin && /^\d{1,8}$/.test(pin.trim()) ? { pin: pin.trim() } : {})
     };
   }
   return null;

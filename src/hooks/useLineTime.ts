@@ -106,8 +106,8 @@ export function useLineTime(opts: UseLineTimeOptions) {
           saveChatHistory(room, next);
           return next;
         });
-        // Если у этой вкладки есть активный serverLink, пересылаем сообщение на сервер
-        if (serverLink && msg.senderId !== currentUser.id) {
+        // Пересылаем на сервер только локально созданные сообщения без внешнего сетевого источника
+        if (serverLink && data.origin === 'local' && msg.senderId === currentUser.id) {
           serverLink.send({ t: 'chat_msg', message: msg });
         }
       } else if (data.t === 'chat_updated' && data.message) {

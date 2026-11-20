@@ -59,14 +59,14 @@ type RatingDraft = Record<AircraftGroup, { on: boolean; until: string }>;
 function ratingDraftOf(ratings: AircraftRating[] | undefined): RatingDraft {
   const out = {} as RatingDraft;
   for (const g of GROUPS) {
-    const dates = (ratings ?? []).filter(r => r.aircraftTypes.some(t => AIRCRAFT_TYPES_BY_GROUP[g].includes(t))).map(r => r.validUntil).sort();
+    const dates = (ratings ?? []).filter(r => (r.aircraftTypes || []).some(t => AIRCRAFT_TYPES_BY_GROUP[g]?.includes(t))).map(r => r.validUntil).sort();
     out[g] = { on: dates.length > 0, until: dates.at(-1) ?? '2027-10-12' };
   }
   return out;
 }
 const ratingsFromDraft = (d: RatingDraft): AircraftRating[] =>
   GROUPS.filter(g => d[g].on).map(g => ({ aircraftTypes: AIRCRAFT_TYPES_BY_GROUP[g], validUntil: d[g].until }));
-const initials = (name: string) => name.split(/\s+/).slice(0, 2).map(p => p[0] || '').join('').toUpperCase();
+const initials = (name: string) => (name || '').trim().split(/\s+/).slice(0, 2).map(p => p[0] || '').join('').toUpperCase() || 'ИН';
 
 /** Этап маршрута на полосе времени */
 interface Stage { label: string; at: number | null; done: boolean }
@@ -250,7 +250,7 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
               Свидетельство специалиста по ТО (ФАП-147)
             </span>
             <span className="font-mono font-bold text-[12px] px-2 py-0.5 rounded tracking-wide text-white" style={{ background: 'var(--accent)' }}>
-              Отметка {licenseMark(worker.categoryCode)}{worker.ratings?.some(r => r.aircraftTypes.some(t => aircraftGroupOf(t) === 'HELICOPTER')) ? ` / ${licenseMark(worker.categoryCode, 'Ми-8АМТ')}` : ''}
+              Отметка {licenseMark(worker.categoryCode)}{worker.ratings?.some(r => (r.aircraftTypes || []).some(t => aircraftGroupOf(t) === 'HELICOPTER')) ? ` / ${licenseMark(worker.categoryCode, 'Ми-8АМТ')}` : ''}
             </span>
           </div>
           <div className="text-[12px] space-y-0.5">
@@ -258,7 +258,7 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
               <span style={{ color: 'var(--text-3)' }}>Type Rating:</span>
               <span className="font-medium text-[var(--text)]">
                 {worker.ratings && worker.ratings.length > 0
-                  ? worker.ratings.flatMap(r => r.aircraftTypes).join(', ')
+                  ? worker.ratings.flatMap(r => r.aircraftTypes || []).join(', ')
                   : 'Все типы парка SVO'}
               </span>
             </div>

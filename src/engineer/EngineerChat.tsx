@@ -691,8 +691,7 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
             ) : (
               messages.map(m => {
                 const isMine = m.senderId === currentWorkerId
-                  || (Boolean(currentUser?.id) && m.senderId === currentUser?.id)
-                  || (Boolean(currentUser?.name) && Boolean(m.senderName) && m.senderName.trim().toLowerCase() === currentUser?.name.trim().toLowerCase());
+                  || (Boolean(currentUser?.id) && m.senderId === currentUser?.id);
                 const senderLabel = formatContactLabel({
                   name: m.senderName,
                   role: m.senderRole,
@@ -776,7 +775,7 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
                           {/* 3. Обычный документ */}
                           {m.fileUrl && !isImageFile(m.fileUrl, m.fileName) && !isVideoFile(m.fileUrl, m.fileName) && (
                             <a
-                              href={m.fileUrl}
+                              href={(!/^(?:javascript|data:(?!application\/pdf)):/i.test(m.fileUrl.trim())) ? m.fileUrl : '#'}
                               download={m.fileName || 'file'}
                               className="flex items-center gap-2.5 p-2 rounded-xl bg-black/15 hover:bg-black/25 transition-colors border border-white/10 mt-0.5 max-w-[280px] text-inherit no-underline"
                               target="_blank"
@@ -1141,8 +1140,7 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
             {(() => {
               const msg = contextMenu.message;
               const isMine = msg.senderId === currentWorkerId
-                || (Boolean(currentUser?.id) && msg.senderId === currentUser?.id)
-                || (Boolean(currentUser?.name) && Boolean(msg.senderName) && msg.senderName.trim().toLowerCase() === currentUser?.name.trim().toLowerCase());
+                || (Boolean(currentUser?.id) && msg.senderId === currentUser?.id);
               if (isMine && !msg.deletedForEveryone) {
                 return (
                   <button
@@ -1175,8 +1173,7 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
             {(() => {
               const msg = contextMenu.message;
               const isMine = msg.senderId === currentWorkerId
-                || (Boolean(currentUser?.id) && msg.senderId === currentUser?.id)
-                || (Boolean(currentUser?.name) && Boolean(msg.senderName) && msg.senderName.trim().toLowerCase() === currentUser?.name.trim().toLowerCase());
+                || (Boolean(currentUser?.id) && msg.senderId === currentUser?.id);
               if (isMine && !msg.deletedForEveryone) {
                 return (
                   <button

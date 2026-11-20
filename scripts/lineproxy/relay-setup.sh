@@ -13,6 +13,8 @@ cd "$(dirname "$0")/../.."
 TARGET="${1:?укажите user@адрес VPS}"
 PUBLIC="${2:-8444}"
 TUNNEL="${3:-18443}"
+[[ "$PUBLIC" =~ ^[0-9]+$ ]] || { echo "публичный порт должен быть числом" >&2; exit 1; }
+[[ "$TUNNEL" =~ ^[0-9]+$ ]] || { echo "порт туннеля должен быть числом" >&2; exit 1; }
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=15)
 
 ssh "${SSH_OPTS[@]}" "$TARGET" 'mkdir -p /opt/lineops-relay'

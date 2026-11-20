@@ -466,8 +466,18 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
     lastNotifiedMsgId.current = last.id;
 
     // Не уведомляем о собственных сообщениях
-    const isMine = last.senderId === chatUser.id || (Boolean(last.senderName) && last.senderName.trim().toLowerCase() === chatUser.name.trim().toLowerCase());
+    const isMine = last.senderId === chatUser.id;
     if (isMine) return;
+
+    // Уведомляем только если адресовано всем, нашей бригаде/стоянке или нам лично
+    const to = last.recipientId;
+    const myStand = (view?.current as CrewNotification | undefined)?.standLabel;
+    const isForMe = to === 'all'
+      || to === chatUser.id
+      || (to === 'desk' && (chatUser.role === 'DISPATCHER' || chatUser.role === 'SHIFT_LEAD'))
+      || to.startsWith('crew_')
+      || (to.startsWith('stand_') && (to.includes(chatUser.id) || (myStand ? to.includes(myStand.trim()) : false)));
+    if (!isForMe) return;
 
     let body = last.text ? last.text.slice(0, 140) : '';
     if (!body) {
@@ -536,7 +546,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
           </button>
           <label className="block">
             <span className="ui-label">Код смены</span>
-            <input className="ui-input mt-1 num uppercase" maxLength={8} placeholder="ДЕМО или код из шапки" value={room} onChange={e => setRoom(e.target.value.toUpperCase().replace(/[^A-Z0-9А-ЯЁ]/g, ''))} />
+            <input className="ui-input mt-1 num uppercase" maxLength={8} placeholder="LNPS или код из шапки" value={room} onChange={e => setRoom(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} />
           </label>
           {workers.length === 0 ? (
             (unreachable || room.length >= 4) && (
