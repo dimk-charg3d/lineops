@@ -507,8 +507,11 @@ export const Header: React.FC<HeaderProps> = ({
             <MessageSquare className="w-4 h-4" />
             <span className="hidden min-[1280px]:inline">LineTime</span>
             {unreadChatCount > 0 && (
-              <span className="num absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold text-white flex items-center justify-center" style={{ background: 'var(--accent)' }}>
-                {unreadChatCount}
+              <span
+                className="num absolute -top-1.5 -right-1.5 min-w-[19px] h-[19px] px-1 rounded-full text-[10px] font-bold text-white flex items-center justify-center shadow-md animate-in fade-in zoom-in-75"
+                style={{ background: '#ef4444', border: '2px solid var(--surface-1, #0b1329)' }}
+              >
+                {unreadChatCount > 99 ? '99+' : unreadChatCount}
               </span>
             )}
           </button>

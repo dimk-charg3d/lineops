@@ -285,7 +285,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
       transcription: transcription || null,
       timestamp: Date.now(),
       simTime: typeof simClockSec === 'number' && Number.isFinite(simClockSec) ? Math.round(simClockSec) : null,
-      read: true
+      read: false
     };
 
     // 1. Локально добавляем

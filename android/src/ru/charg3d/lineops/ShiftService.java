@@ -26,10 +26,13 @@ public class ShiftService extends Service {
     private static final String CH_SHIFT = "shift";
     private static final String CH_CALL = "calls";
     private static final String CH_AOG = "aog";
+    private static final String CH_CHAT = "chat";
     private static final int ID_SHIFT = 1;
     private static final int ID_CALL = 2;
+    private static final int ID_CHAT = 3;
     private static final long[] CALL_VIBRATION = {0, 400, 200, 400};
     private static final long[] AOG_VIBRATION = {0, 800, 300, 800, 300, 800, 300, 800};
+    private static final long[] CHAT_VIBRATION = {0, 80, 40, 80};
 
     private PowerManager.WakeLock wake;
     private static String lastCallId;
@@ -104,6 +107,23 @@ public class ShiftService extends Service {
         nm(ctx).cancel(ID_CALL);
     }
 
+    static void showChat(Context ctx, String id, String title, String text) {
+        channels(ctx);
+        Notification.Builder b = builder(ctx, CH_CHAT)
+                .setContentTitle(title == null || title.isEmpty() ? "Сообщение LineTime" : title)
+                .setContentText(text == null ? "" : text)
+                .setStyle(new Notification.BigTextStyle().bigText(text == null ? "" : text))
+                .setCategory(Notification.CATEGORY_MESSAGE)
+                .setAutoCancel(true);
+        if (Build.VERSION.SDK_INT < 26) {
+            b.setPriority(Notification.PRIORITY_DEFAULT)
+             .setVibrate(CHAT_VIBRATION)
+             .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION));
+        }
+        nm(ctx).notify(ID_CHAT, b.build());
+        vibrate(ctx, CHAT_VIBRATION);
+    }
+
     private static void vibrate(Context ctx, long[] pattern) {
         Vibrator v = (Vibrator) ctx.getSystemService(VIBRATOR_SERVICE);
         if (v == null || !v.hasVibrator()) return;
@@ -145,5 +165,9 @@ public class ShiftService extends Service {
         m.createNotificationChannel(shift);
         m.createNotificationChannel(call);
         m.createNotificationChannel(aog);
+        NotificationChannel chat = new NotificationChannel(CH_CHAT, "Сообщения LineTime", NotificationManager.IMPORTANCE_HIGH);
+        chat.enableVibration(true);
+        chat.setVibrationPattern(CHAT_VIBRATION);
+        m.createNotificationChannel(chat);
     }
 }
