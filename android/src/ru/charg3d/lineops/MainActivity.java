@@ -3,6 +3,7 @@ package ru.charg3d.lineops;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -13,6 +14,7 @@ import android.location.LocationManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.MediaStore;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
@@ -87,6 +89,27 @@ public class MainActivity extends Activity {
                     uploadMessage = null;
                 }
                 uploadMessage = filePathCallback;
+
+                boolean isCapture = fileChooserParams.isCaptureEnabled();
+                String[] acceptTypes = fileChooserParams.getAcceptTypes();
+                boolean isImage = false;
+                if (acceptTypes != null) {
+                    for (String t : acceptTypes) {
+                        if (t != null && (t.startsWith("image/") || t.equals("*/*"))) {
+                            isImage = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (isCapture && isImage) {
+                    if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                        requestPermissions(new String[]{Manifest.permission.CAMERA}, REQUEST_CAMERA_PHOTO);
+                        return true;
+                    }
+                    return launchCamera();
+                }
+
                 try {
                     Intent intent = fileChooserParams.createIntent();
                     startActivityForResult(intent, REQUEST_FILE_CHOOSER);
@@ -271,11 +294,33 @@ public class MainActivity extends Activity {
     private static final int REQUEST_CAMERA = 4;
     private static final int REQUEST_FILE_CHOOSER = 5;
     private static final int REQUEST_WEB_PERMISSIONS = 6;
+    private static final int REQUEST_CAMERA_PHOTO = 7;
     private ValueCallback<Uri[]> uploadMessage;
+    private Uri cameraPhotoUri;
     private PermissionRequest pendingWebPermission;
     private PermissionRequest pendingCamera;
     private SpeechRecognizer recognizer;
     private boolean micWanted;
+
+    private boolean launchCamera() {
+        try {
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.Images.Media.TITLE, "LineOps_" + System.currentTimeMillis());
+            values.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+            cameraPhotoUri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+            Intent takePictureIntent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+            takePictureIntent.putExtra(MediaStore.EXTRA_OUTPUT, cameraPhotoUri);
+            startActivityForResult(takePictureIntent, REQUEST_FILE_CHOOSER);
+            return true;
+        } catch (Exception e) {
+            cameraPhotoUri = null;
+            if (uploadMessage != null) {
+                uploadMessage.onReceiveValue(null);
+                uploadMessage = null;
+            }
+            return false;
+        }
+    }
 
     /** Есть ли на телефоне служба распознавания речи */
     boolean canListen() {
@@ -341,15 +386,27 @@ public class MainActivity extends Activity {
         if (requestCode == REQUEST_FILE_CHOOSER) {
             if (uploadMessage != null) {
                 Uri[] results = null;
-                if (resultCode == Activity.RESULT_OK && data != null) {
-                    if (data.getData() != null) {
-                        results = new Uri[]{data.getData()};
-                    } else if (data.getClipData() != null) {
-                        int count = data.getClipData().getItemCount();
-                        results = new Uri[count];
-                        for (int i = 0; i < count; i++) {
-                            results[i] = data.getClipData().getItemAt(i).getUri();
+                if (resultCode == Activity.RESULT_OK) {
+                    if (cameraPhotoUri != null) {
+                        results = new Uri[]{cameraPhotoUri};
+                        cameraPhotoUri = null;
+                    } else if (data != null) {
+                        if (data.getData() != null) {
+                            results = new Uri[]{data.getData()};
+                        } else if (data.getClipData() != null) {
+                            int count = data.getClipData().getItemCount();
+                            results = new Uri[count];
+                            for (int i = 0; i < count; i++) {
+                                results[i] = data.getClipData().getItemAt(i).getUri();
+                            }
                         }
+                    }
+                } else {
+                    if (cameraPhotoUri != null) {
+                        try {
+                            getContentResolver().delete(cameraPhotoUri, null, null);
+                        } catch (Exception ignored) {}
+                        cameraPhotoUri = null;
                     }
                 }
                 uploadMessage.onReceiveValue(results);
@@ -360,6 +417,17 @@ public class MainActivity extends Activity {
 
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        if (requestCode == REQUEST_CAMERA_PHOTO) {
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+                launchCamera();
+            } else {
+                if (uploadMessage != null) {
+                    uploadMessage.onReceiveValue(null);
+                    uploadMessage = null;
+                }
+            }
+            return;
+        }
         if (requestCode == REQUEST_WEB_PERMISSIONS) {
             PermissionRequest r = pendingWebPermission;
             pendingWebPermission = null;

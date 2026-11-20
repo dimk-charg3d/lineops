@@ -378,7 +378,8 @@ export function App() {
     shiftTasks: tasks,
     onlineEngineers: remoteShift.engineers,
     onlineDesks: remoteShift.desks,
-    serverLink: remoteShift.link
+    serverLink: remoteShift.link,
+    simClockSec
   });
   incomingChatRef.current = lineTime.handleIncomingServerMessage;
 

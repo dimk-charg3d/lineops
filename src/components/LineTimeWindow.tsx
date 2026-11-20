@@ -24,6 +24,7 @@ import {
 import { ArchivedChatSummary, ChatAttachmentPayload, ChatContact, ChatMessage, ChatRole } from '../types/chat';
 import { formatContactLabel, formatFileSize, isImageFile, isVideoFile, readFileAsDataUrl } from '../services/lineTime';
 import { compressImage } from '../services/imageCompression';
+import { formatSimClock } from '../utils/time';
 import { AudioMessagePlayer } from './AudioMessagePlayer';
 import { VoiceMessageBubble } from './VoiceMessageBubble';
 import { useVoiceRecorder } from '../hooks/useVoiceRecorder';
@@ -465,7 +466,11 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
                c.lastMessage?.videoUrl ? '🎬 Видео' :
                c.lastMessage?.audioUrl ? (c.lastMessage.transcription ? `🎤 ${c.lastMessage.transcription}` : '🎤 Голосовое') :
                c.lastMessage?.fileUrl ? `📎 ${c.lastMessage.fileName || 'Файл'}` : 'Нет сообщений');
-            const time = c.lastMessage ? new Date(c.lastMessage.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+            const time = c.lastMessage
+              ? (c.lastMessage.simTime != null
+                ? formatSimClock(c.lastMessage.simTime).slice(0, 5)
+                : new Date(c.lastMessage.timestamp).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', hour12: false }))
+              : '';
             const isSelected = activeContactId === c.id;
 
             return (
@@ -580,7 +585,9 @@ export const LineTimeWindow: React.FC<LineTimeWindowProps> = ({
             stand: m.stand,
             tail: m.tail
           });
-          const time = new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          const time = m.simTime != null
+            ? formatSimClock(m.simTime).slice(0, 5)
+            : new Date(m.timestamp).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', hour12: false });
           const isDeleted = Boolean(m.deletedForEveryone);
           const hasPhoto = Boolean(m.photoUrl || isImageFile(m.fileUrl, m.fileName));
           const hasVideo = !m.photoUrl && !isImageFile(m.fileUrl, m.fileName) && Boolean(m.videoUrl || isVideoFile(m.fileUrl, m.fileName));

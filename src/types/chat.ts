@@ -20,6 +20,7 @@ export interface ChatMessage {
   audioDuration?: number | null;
   transcription?: string | null;
   timestamp: number;
+  simTime?: number | null;
   read?: boolean;
   edited?: boolean;
   editedAt?: number | null;

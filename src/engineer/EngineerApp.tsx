@@ -432,7 +432,8 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
     shiftWorkers: (snapshot?.workers as unknown as Worker[]) || [],
     shiftTasks: (snapshot?.tasks as unknown as OtoTask[]) || [],
     onlineEngineers: snapshot?.workers?.map(w => w.id) || [],
-    serverLink: activeLink
+    serverLink: activeLink,
+    simClockSec: snapshot?.simClockSec
   });
   chatMsgHandler.current = lineTime.handleIncomingServerMessage;
   requestHistoryRef.current = lineTime.requestHistory;
@@ -648,7 +649,8 @@ const TabEngineer: React.FC = () => {
     currentUser: chatUser,
     shiftWorkers: (snapshot?.workers as unknown as Worker[]) || [],
     shiftTasks: (snapshot?.tasks as unknown as OtoTask[]) || [],
-    onlineEngineers: workerId ? [workerId] : []
+    onlineEngineers: workerId ? [workerId] : [],
+    simClockSec: snapshot?.simClockSec
   });
 
   useEffect(() => {
