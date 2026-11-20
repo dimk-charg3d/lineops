@@ -275,10 +275,10 @@ export const ShiftEntry: React.FC<Props> = ({ check, enter, adopt, registration,
                   <input
                     className="ui-input num uppercase mt-1"
                     maxLength={8}
-                    placeholder="XXXX"
+                    placeholder="LNPS"
                     value={code}
                     autoFocus
-                    onChange={e => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9А-ЯЁ]/g, ''))}
+                    onChange={e => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
                   />
                 </label>
                 <label className="block">
