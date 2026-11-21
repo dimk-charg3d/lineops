@@ -56,10 +56,10 @@ function generateAsciiQr(text) {
   const n = qr.getModuleCount();
   const dark = (r, c) => r >= 0 && r < n && c >= 0 && c < n && qr.isDark(r, c);
   const lines = [];
-  const pad = '  ';
-  for (let r = -2; r < n + 2; r += 2) {
+  const pad = ' ';
+  for (let r = -1; r < n + 1; r += 2) {
     let line = '\x1b[47m\x1b[30m' + pad;
-    for (let c = -2; c < n + 2; c++) {
+    for (let c = -1; c < n + 1; c++) {
       const top = dark(r, c);
       const bottom = dark(r + 1, c);
       line += top && bottom ? '█' : top ? '▀' : bottom ? '▄' : ' ';
@@ -75,6 +75,11 @@ const lanHost = opts.host || detectLanIp();
 const mobileUrl = `http://${lanHost}:${opts.port}/#/engineer?room=${encodeURIComponent(opts.room)}&pin=${encodeURIComponent(opts.pin)}`;
 const apkUrl = `http://${lanHost}:${opts.port}/LineOps.apk`;
 const deskUrl = `http://${lanHost}:${opts.port}/`;
+
+if (process.argv.includes('--qr-only')) {
+  console.log(generateAsciiQr(mobileUrl));
+  process.exit(0);
+}
 
 console.log('\n\x1b[1;36m[LineOps] Мобильное подключение инженера по локальной сети:\x1b[0m');
 console.log(`\x1b[1m  LAN IP:         \x1b[32m${lanHost}\x1b[0m`);
