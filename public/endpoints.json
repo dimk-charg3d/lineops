@@ -1,14 +1,15 @@
 {
   "endpoints": [
     {
-      "name": "LineProxy · TLS",
-      "link": "lineproxy://charg3d.ru:443/lineops/lp?k=_lRK6k0EFqa5ZkybHi0k3GYc6EnNKqHXZvIIwLs4I-c&n=%D0%9F%D1%80%D0%BE%D0%B4+TLS&tls=1",
-      "rev": 3,
+      "name": "LineProxy · локальная сеть",
+      "link": "lineproxy://192.168.0.116:8443?k=efUaU7p_M10AjABm8HgNLjXJ4WyPQiKvT_-i2vvCyW4&n=LineOps+Local",
+      "rev": 11,
       "first": true
     },
     {
-      "name": "Ноутбук · локальная сеть",
-      "link": "lineproxy://192.168.0.124:8443?k=168kKPEdev2IWWuCkdsP3KDpZMaCq3Crfl5Jciq0Ejg&n=LineOps+Local"
+      "name": "LineProxy · TLS",
+      "link": "lineproxy://charg3d.ru:443/lineops/lp?k=_lRK6k0EFqa5ZkybHi0k3GYc6EnNKqHXZvIIwLs4I-c&n=%D0%9F%D1%80%D0%BE%D0%B4+TLS&tls=1",
+      "rev": 3
     },
     {
       "name": "Ноутбук · через VPS",

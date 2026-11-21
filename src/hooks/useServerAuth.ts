@@ -136,12 +136,13 @@ export function useServerAuth(): ServerAuth {
     clearManualLogout();
     // С сервером роль — режим того же аккаунта и той же смены. Без смены (открытый
     // стенд ещё не создал её) остаётся прежний путь входа под встроенной учётной записью.
-    if (session?.room) {
-      const res = await switchSessionRole(session, role);
+    const cur = sessionRef.current ?? session;
+    if (cur?.room) {
+      const res = await switchSessionRole(cur, role);
       if (res.ok) apply(res.session);
       return res;
     }
-    const res = await apiLogin(role === 'SHIFT_LEAD' ? 'chief' : 'dispatcher', '', undefined, session?.room);
+    const res = await apiLogin(role === 'SHIFT_LEAD' ? 'chief' : 'dispatcher', '', undefined, cur?.room);
     if (res.ok) apply(res.session);
     return res;
   }, [apply, session]);

@@ -249,7 +249,7 @@ export function App() {
       if (alive && a?.pin) setShiftPin(a.pin);
     });
     return () => { alive = false; };
-  }, [serverAuth.session, remote]);
+  }, [serverAuth.session?.token, serverAuth.session?.room, !remote]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -385,11 +385,14 @@ export function App() {
 
   // Идентификация оператора на данном устройстве: при старте новой серверной смены окно выбора ФИО открывается
   const currentShiftKey = serverAuth.session?.room ? `room-${serverAuth.session.room}` : null;
+  const lastSentOperatorRef = useRef<string | null>(null);
   useEffect(() => {
-    if (activeOperator) {
-      setShiftOperator(activeOperator);
-    }
-  }, [activeOperator, setShiftOperator]);
+    if (!activeOperator) return;
+    const key = `${currentShiftKey}:${activeOperator.tabNo}:${activeOperator.shortName}:${activeOperator.role}`;
+    if (lastSentOperatorRef.current === key) return;
+    lastSentOperatorRef.current = key;
+    setShiftOperator(activeOperator);
+  }, [activeOperator, currentShiftKey, setShiftOperator]);
 
   const handleConfirmOperator = useCallback((profile: OperatorProfile, partner?: OperatorProfile) => {
     setActiveOperator(profile);

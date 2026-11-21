@@ -29,7 +29,7 @@ cd /d "%~dp0"
 
 set "DEMO=https://charg3d.ru/lineops/"
 set "RUN_DIR=.lineops-run"
-if "%LINEOPS_OPEN_STAND%"=="" set "LINEOPS_OPEN_STAND=1"
+if "%LINEOPS_OPEN_STAND%"=="" set "LINEOPS_OPEN_STAND=0"
 if "%STT_PORT%"=="" set "STT_PORT=8178"
 if "%STT_MODEL%"=="" set "STT_MODEL=small-q5_1"
 if "%STT_DIR%"=="" set "STT_DIR=%LOCALAPPDATA%\lineops-stt"

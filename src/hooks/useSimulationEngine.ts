@@ -117,12 +117,15 @@ export function useSimulationEngine(
   useEffect(() => engine.on(e => { if (e.type === 'toast' && !remote) showNotification(e.message, e.durationMs); }), [engine, remote, showNotification]);
   useEffect(() => { if (remote?.toast) showNotification(remote.toast.message, remote.toast.durationMs); }, [remote?.toast?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const remoteRef = useRef(remote);
+  remoteRef.current = remote;
+
   /** Команда ядру: на сервер, если он ведёт смену, иначе в своё ядро */
   const send = useCallback((cmd: EngineCommand) => {
-    if (remote) { remote.send(cmd); return; }
+    if (remoteRef.current) { remoteRef.current.send(cmd); return; }
     engine.dispatch(cmd);
     publish();
-  }, [remote, engine, publish]);
+  }, [engine, publish]);
 
   // Схема и режим аэродрома
   useEffect(() => {

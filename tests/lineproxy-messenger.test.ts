@@ -64,7 +64,7 @@ describe('LineProxy local offline messenger E2E test', () => {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           login: 'chief',
-          password: 'password',
+          password: 'demo',
           role: 'SHIFT_LEAD',
           create: true,
           pin: '11111'

@@ -53,6 +53,10 @@ const SNAPSHOT_KEY = 'lineops.engineer.snapshot';
 const PIN_KEY = 'lineops.engineer.pin';
 try { localStorage.removeItem(PIN_KEY); } catch { /* без хранилища */ }
 
+const EMPTY_WORKERS: Worker[] = [];
+const EMPTY_TASKS: OtoTask[] = [];
+const EMPTY_IDS: string[] = [];
+
 /** Код смены на сервере: из ссылки (?room=K7Q2) или запомненный */
 function readInitialRoom(): string {
   const fromHash = new URLSearchParams(window.location.hash.split('?')[1] || '').get('room');
@@ -140,6 +144,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   const [session, setSession] = useState<Session | null>(initial);
   const [isChatOpen, setIsChatOpen] = useState(false);
   const chatMsgHandler = useRef<(m: Record<string, unknown>) => void>(() => {});
+  const checkAndNotifyChatRef = useRef<(m: unknown) => void>(() => {});
   const requestHistoryRef = useRef<(() => void) | null>(null);
   // Последний снимок хранится на телефоне: перезапуск без связи не оставляет инженера без вызова и маршрута
   const [snapshot, setSnapshot] = useState<BridgeSnapshot | null>(() => {
@@ -294,7 +299,12 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
         }
         if (m.t === 'snapshot') { setSnapshot(m as unknown as BridgeSnapshot); setHostOnline(true); }
         else if (m.t === 'host') setHostOnline(m.online !== false);
-        else if (m.t === 'chat_msg' || m.t === 'chat_history' || m.t === 'chat_updated' || m.t === 'chat_read') { chatMsgHandler.current(m); }
+        else if (m.t === 'chat_msg') {
+          chatMsgHandler.current(m);
+          if (m.message && typeof m.message === 'object') checkAndNotifyChatRef.current(m.message);
+        } else if (m.t === 'chat_history' || m.t === 'chat_updated' || m.t === 'chat_read') {
+          chatMsgHandler.current(m);
+        }
         else if (m.t === 'error') {
           const text: Record<string, string> = {
             no_dispatcher: 'Диспетчерская не на связи, ответ не отправлен',
@@ -316,6 +326,23 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   useEffect(() => {
     const t = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    (window as unknown as { __lineopsKeepalive?: () => void }).__lineopsKeepalive = () => {
+      setNow(Date.now());
+      if (linkRef.current) {
+        if (linkRef.current.status !== 'open') {
+          linkRef.current.reconnectNow();
+        } else {
+          linkRef.current.touch();
+        }
+      }
+    };
+    return () => {
+      delete (window as unknown as { __lineopsKeepalive?: () => void }).__lineopsKeepalive;
+    };
   }, []);
 
   const doLogin = async (e: React.FormEvent) => {
@@ -426,12 +453,14 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
     role: 'ENGINEER' as ChatRole
   }), [me?.name, session?.workerId]);
 
+  const onlineEngineerIds = useMemo(() => snapshot?.workers?.map(w => w.id) || EMPTY_IDS, [snapshot?.workers]);
+
   const lineTime = useLineTime({
     room: session?.room || room || 'local',
     currentUser: chatUser,
-    shiftWorkers: (snapshot?.workers as unknown as Worker[]) || [],
-    shiftTasks: (snapshot?.tasks as unknown as OtoTask[]) || [],
-    onlineEngineers: snapshot?.workers?.map(w => w.id) || [],
+    shiftWorkers: (snapshot?.workers as unknown as Worker[]) || EMPTY_WORKERS,
+    shiftTasks: (snapshot?.tasks as unknown as OtoTask[]) || EMPTY_TASKS,
+    onlineEngineers: onlineEngineerIds,
     serverLink: activeLink,
     simClockSec: snapshot?.simClockSec
   });
@@ -455,22 +484,48 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
     }
   }, [snapshot]);
 
-  // Уведомления о сообщениях при закрытом чате: минималистичные, без слопа и стикеров
-  const lastNotifiedMsgId = useRef<string | null>(null);
+  // Фоновый тихий WebAudio-контекст на смене в Android-приложении:
+  // удерживает V8 и сокет активными при выключенном экране и скрытом окне
   useEffect(() => {
-    if (isChatOpen) return;
-    const msgs = lineTime.messages;
-    if (!msgs || msgs.length === 0) return;
-    const last = msgs[msgs.length - 1];
-    if (!last || last.id === lastNotifiedMsgId.current) return;
-    lastNotifiedMsgId.current = last.id;
+    if (!isNativeApp() || !session) return;
+    let ctx: AudioContext | null = null;
+    let osc: OscillatorNode | null = null;
+    try {
+      const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (Ctor) {
+        ctx = new Ctor();
+        const gain = ctx.createGain();
+        gain.gain.value = 0.00001;
+        osc = ctx.createOscillator();
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+      }
+    } catch {}
+    return () => {
+      try { osc?.stop(); void ctx?.close(); } catch {}
+    };
+  }, [session]);
+
+  // Уведомления о сообщениях: минималистичные, без слопа и стикеров
+  const seenChatMsgIds = useRef<Set<string>>(new Set());
+
+  const checkAndNotifyChat = useCallback((rawMsg: unknown) => {
+    if (!rawMsg || typeof rawMsg !== 'object') return;
+    const msg = rawMsg as { id?: string; senderId?: string; recipientId?: string; text?: string; photoUrl?: string; videoUrl?: string; audioUrl?: string; transcription?: string; fileName?: string; senderName?: string };
+    if (!msg.id || seenChatMsgIds.current.has(msg.id)) return;
+    seenChatMsgIds.current.add(msg.id);
 
     // Не уведомляем о собственных сообщениях
-    const isMine = last.senderId === chatUser.id;
+    const isMine = msg.senderId === chatUser.id;
     if (isMine) return;
 
+    // Если чат открыт и приложение на экране (не скрыто/не в фоне) — системное уведомление не нужно
+    const isAppVisible = typeof document !== 'undefined' && !document.hidden;
+    if (isChatOpen && isAppVisible) return;
+
     // Уведомляем только если адресовано всем, нашей бригаде/стоянке или нам лично
-    const to = last.recipientId;
+    const to = msg.recipientId || 'all';
     const myStand = (view?.current as CrewNotification | undefined)?.standLabel;
     const isForMe = to === 'all'
       || to === chatUser.id
@@ -479,24 +534,49 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
       || (to.startsWith('stand_') && (to.includes(chatUser.id) || (myStand ? to.includes(myStand.trim()) : false)));
     if (!isForMe) return;
 
-    let body = last.text ? last.text.slice(0, 140) : '';
+    let body = msg.text ? msg.text.slice(0, 140) : '';
     if (!body) {
-      if (last.photoUrl) body = 'Фотография';
-      else if (last.videoUrl) body = 'Видеозапись';
-      else if (last.audioUrl) body = last.transcription ? `Голосовое: ${last.transcription.slice(0, 100)}` : 'Голосовое сообщение';
-      else if (last.fileName) body = `Документ: ${last.fileName}`;
+      if (msg.photoUrl) body = 'Фотография';
+      else if (msg.videoUrl) body = 'Видеозапись';
+      else if (msg.audioUrl) body = msg.transcription ? `Голосовое: ${msg.transcription.slice(0, 100)}` : 'Голосовое сообщение';
+      else if (msg.fileName) body = `Документ: ${msg.fileName}`;
       else body = 'Новое сообщение';
     }
 
-    const channelName = last.recipientId === 'all'
+    const channelName = to === 'all'
       ? 'Общий эфир'
-      : last.recipientId.startsWith('stand_')
+      : to.startsWith('stand_')
         ? 'Бригада'
         : 'Диспетчерская';
-    const title = `${last.senderName || 'Диспетчер'} · ${channelName}`;
+    const title = `${msg.senderName || 'Диспетчер'} · ${channelName}`;
 
-    nativeChatNotice(last.id, title, body);
-  }, [isChatOpen, lineTime.messages, chatUser.id, chatUser.name]);
+    nativeChatNotice(msg.id, title, body);
+  }, [chatUser.id, chatUser.role, isChatOpen, view]);
+  checkAndNotifyChatRef.current = checkAndNotifyChat;
+
+  // При первой загрузке помечаем старые сообщения из истории, чтобы не спамить ими
+  const initialHistorySeeded = useRef(false);
+  useEffect(() => {
+    if (initialHistorySeeded.current) return;
+    const msgs = lineTime.messages;
+    if (msgs && msgs.length > 0) {
+      initialHistorySeeded.current = true;
+      for (const m of msgs) {
+        if (m.id) seenChatMsgIds.current.add(m.id);
+      }
+    }
+  }, [lineTime.messages]);
+
+  // Реактивная проверка новых сообщений из стейта
+  useEffect(() => {
+    if (!initialHistorySeeded.current) return;
+    const msgs = lineTime.messages;
+    if (!msgs || msgs.length === 0) return;
+    const last = msgs[msgs.length - 1];
+    if (last && !seenChatMsgIds.current.has(last.id)) {
+      checkAndNotifyChat(last);
+    }
+  }, [lineTime.messages, checkAndNotifyChat]);
 
   if (status === 'preempted') {
     return (
@@ -546,7 +626,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
           </button>
           <label className="block">
             <span className="ui-label">Код смены</span>
-            <input className="ui-input mt-1 num uppercase" maxLength={8} placeholder="LNPS или код из шапки" value={room} onChange={e => setRoom(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} />
+            <input className="ui-input mt-1 num uppercase" maxLength={8} placeholder="Код из шапки" value={room} onChange={e => setRoom(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} />
           </label>
           {workers.length === 0 ? (
             (unreachable || room.length >= 4) && (
@@ -687,12 +767,14 @@ const TabEngineer: React.FC = () => {
 
   const currentRoom = snapshot?.room || readInitialRoom() || 'local';
 
+  const onlineEngineerIds = useMemo(() => workerId ? [workerId] : EMPTY_IDS, [workerId]);
+
   const lineTime = useLineTime({
     room: currentRoom,
     currentUser: chatUser,
-    shiftWorkers: (snapshot?.workers as unknown as Worker[]) || [],
-    shiftTasks: (snapshot?.tasks as unknown as OtoTask[]) || [],
-    onlineEngineers: workerId ? [workerId] : [],
+    shiftWorkers: (snapshot?.workers as unknown as Worker[]) || EMPTY_WORKERS,
+    shiftTasks: (snapshot?.tasks as unknown as OtoTask[]) || EMPTY_TASKS,
+    onlineEngineers: onlineEngineerIds,
     simClockSec: snapshot?.simClockSec
   });
 

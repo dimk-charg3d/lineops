@@ -114,6 +114,7 @@ export class AlarmSound {
       window.removeEventListener('keydown', this.autoResume);
     }
     if (this.toneTimer) clearInterval(this.toneTimer);
+    const wasVibrating = this.vibrateTimer !== null;
     if (this.vibrateTimer) clearInterval(this.vibrateTimer);
     this.toneTimer = null;
     this.vibrateTimer = null;
@@ -122,7 +123,7 @@ export class AlarmSound {
     this.gain?.disconnect();
     this.osc = null;
     this.gain = null;
-    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+    if (wasVibrating && typeof navigator !== 'undefined' && 'vibrate' in navigator) {
       try { navigator.vibrate(0); } catch { /* нет поддержки */ }
     }
   }

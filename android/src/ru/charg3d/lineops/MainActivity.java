@@ -53,6 +53,12 @@ public class MainActivity extends Activity {
     /** Подряд столько автоматических повторов сохранённого пароля сайта — дальше спросим заново */
     private static final int AUTH_RETRIES = 3;
 
+    private static MainActivity instance;
+
+    public static MainActivity getInstance() {
+        return instance;
+    }
+
     private WebView web;
     private Uri base;
     private int authAttempts;
@@ -60,14 +66,26 @@ public class MainActivity extends Activity {
     private AlertDialog authDialog;
     private final List<HttpAuthHandler> authWaiting = new ArrayList<>();
 
+    public void pingWebView() {
+        if (web == null) return;
+        web.resumeTimers();
+        web.evaluateJavascript("window.__lineopsKeepalive && window.__lineopsKeepalive()", null);
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
-            WebView.setWebContentsDebuggingEnabled(true);
-        }
+        instance = this;
+        WebView.setWebContentsDebuggingEnabled(true);
         // Экран смены не гаснет, пока приложение открыто
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(true);
+            setTurnScreenOn(true);
+        } else {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
+        }
+        requestBatteryExemption();
         base = Uri.parse(serverUrl());
 
         web = new WebView(this);
@@ -79,6 +97,8 @@ public class MainActivity extends Activity {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setAllowFileAccess(true);
         s.setAllowContentAccess(true);
+        // Разрешаем подключение к локальным узлам LineProxy (ws://) и HTTP-серверам в локальной сети
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
         web.setBackgroundColor(0xFF0B1220);
         web.addJavascriptInterface(new NativeBridge(this), "LineOpsNative");
         web.setWebViewClient(new Client());
@@ -214,7 +234,39 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        if (web != null) {
+            web.resumeTimers();
+            pingWebView();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (web != null) {
+            web.resumeTimers();
+        }
+    }
+
+    private void requestBatteryExemption() {
+        if (Build.VERSION.SDK_INT >= 23) {
+            android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+            if (pm != null && !pm.isIgnoringBatteryOptimizations(getPackageName())) {
+                try {
+                    Intent intent = new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                    intent.setData(Uri.parse("package:" + getPackageName()));
+                    startActivity(intent);
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    @Override
     protected void onDestroy() {
+        if (instance == this) instance = null;
         if (authDialog != null) authDialog.dismiss();
         if (recognizer != null) { recognizer.destroy(); recognizer = null; }
         if (isFinishing()) ShiftService.stop(this);

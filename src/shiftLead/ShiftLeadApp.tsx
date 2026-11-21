@@ -134,10 +134,11 @@ export const ShiftLeadApp: React.FC = () => {
   const triedOpenStand = useRef(false);
 
   useEffect(() => {
-    if (!auth.health?.openStand || auth.session?.role === 'SHIFT_LEAD' || triedOpenStand.current) return;
-    triedOpenStand.current = true;
-    void auth.switchRole('SHIFT_LEAD');
-  }, [auth.health?.openStand, auth.session?.role, auth.switchRole]);
+    if (!auth.health?.openStand || !auth.session || auth.session.role === 'SHIFT_LEAD' || triedOpenStand.current) return;
+    void auth.switchRole('SHIFT_LEAD').then(res => {
+      if (res.ok) triedOpenStand.current = true;
+    });
+  }, [auth.health?.openStand, auth.session, auth.switchRole]);
 
   const isLead = auth.session?.role === 'SHIFT_LEAD';
   const remoteShift = useRemoteShift(isLead ? auth.session : null);
@@ -176,11 +177,14 @@ export const ShiftLeadApp: React.FC = () => {
     };
   }, [isShiftOpen]);
 
+  const lastSentOperatorRef = useRef<string | null>(null);
   useEffect(() => {
-    if (activeOperator && remote) {
-      remote.send({ type: 'SET_SHIFT_OPERATOR', profile: { ...activeOperator, role: 'SHIFT_LEAD' } });
-    }
-  }, [activeOperator, remote]);
+    if (!activeOperator || !remote) return;
+    const key = `${currentShiftKey}:${activeOperator.tabNo}:${activeOperator.shortName}:${activeOperator.role}`;
+    if (lastSentOperatorRef.current === key) return;
+    lastSentOperatorRef.current = key;
+    remote.send({ type: 'SET_SHIFT_OPERATOR', profile: { ...activeOperator, role: 'SHIFT_LEAD' } });
+  }, [activeOperator, currentShiftKey, remote]);
 
   const handleConfirmOperator = useCallback((profile: OperatorProfile, partner?: OperatorProfile) => {
     const leadProfile: OperatorProfile = { ...profile, role: 'SHIFT_LEAD' };
