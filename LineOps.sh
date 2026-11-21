@@ -250,10 +250,21 @@ lineproxy_start() {
         if curl -fsS --max-time 2 "http://127.0.0.1:$LINEPROXY_PORT/lp/health" 2>/dev/null | grep -q '"up":true'; then up=1; break; fi
         sleep 0.5
     done
+    local raw_link
+    raw_link="$(node dist-proxy/lineproxy.mjs link --raw --config "$lp_cfg" 2>/dev/null || true)"
+    if [ -n "$raw_link" ]; then
+        echo "$raw_link" > "$RUN_DIR/lineproxy_link.txt"
+        node dist-proxy/lineproxy.mjs link --config "$lp_cfg" 2>/dev/null | grep -E '[█▀▄]' > "$RUN_DIR/lineproxy_qr.txt" 2>/dev/null || true
+        command -v wl-copy >/dev/null && wl-copy < "$RUN_DIR/lineproxy_link.txt" 2>/dev/null || true
+    fi
     say "LineProxy туннель: поднят на порту $LINEPROXY_PORT, адрес для телефонов $host"
     say "  сервер смены: $upstream"
     [ -n "$up" ] || warn "LineProxy не достаёт сервер смены $upstream: телефоны увидят «сервер не отвечает»."
-    node dist-proxy/lineproxy.mjs link --config "$lp_cfg"
+    if [ -t 1 ]; then
+        node dist-proxy/lineproxy.mjs link --config "$lp_cfg"
+    else
+        say "  ссылка подключения: $raw_link"
+    fi
 }
 
 # ── Разные сети: порт на VPS → обратный SSH-туннель → узел LineProxy на этой машине ──
@@ -522,6 +533,7 @@ stop_all() {
         if [ ${#COMPOSE[@]} -gt 0 ]; then "${COMPOSE[@]}" --profile db down >/dev/null 2>&1 || true; else plain stop; fi
     fi
     node_stop
+    rm -f "$RUN_DIR/qr.txt" "$RUN_DIR/lineproxy_qr.txt" "$RUN_DIR/lineproxy_link.txt"
     say "Остановлено."
 }
 
@@ -572,10 +584,6 @@ start_all() {
     if lineproxy_running; then say "  LineProxy туннель: активен на порту $LINEPROXY_PORT"; fi
     say "  остановить: ./LineOps.sh stop   состояние: ./LineOps.sh status   проверка: ./LineOps.sh test   журналы: ./LineOps.sh logs"
     
-    local wp; wp="$(cat "$RUN_DIR/web.port" 2>/dev/null || echo "${PORT:-8080}")"
-    local sp; sp="$(cat "$RUN_DIR/server.port" 2>/dev/null || echo "8787")"
-    node scripts/print-qr.mjs --port "$wp" --api-port "$sp" --room "${LINEOPS_ROOM:-DEMO}" --pin "${LINEOPS_ENGINEER_PIN:-demo}" ${LINEPROXY_HOST:+--host "$LINEPROXY_HOST"}
-
     open_url "$URL"
 }
 
@@ -607,67 +615,501 @@ menu_save() {
         "$STT" "$LINEPRX" "$PG" "$NODE_ONLY" "$USE_RELAY" "$RELAY_ADDR" "$AIRPORTS" "$FORCE_BUILD" > "$MENU_CONF"
 }
 
-box() { if [ -n "$1" ]; then printf '\033[1;32m[x]\033[0m'; else printf '[ ]'; fi; }
-toggle() { if [ -n "${!1}" ]; then printf -v "$1" '%s' ""; else printf -v "$1" '%s' 1; fi; }
+draw_logo() {
+    if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+        printf "%b\033[K\n" '  \x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;200;220;240m▌\x1b[0m        \x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;200;220;240m▌\x1b[0m\x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;200;220;240m▌\x1b[0m   \x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;200;220;240m▌\x1b[0m\x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;255;255;255m█\x1b[0m\x1b[38;2;200;220;240m▌\x1b[0m    \x1b[38;2;56;189;248m█\x1b[0m\x1b[38;2;56;189;248m█\x1b[0m\x1b[38;2;56;189;248m█\x1b[0m\x1b[38;2;56;189;248m█\x1b[0m\x1b[38;2;56;189;248m█\x1b[0m\x1b[38;2;56;189;248m█\x1b[0m\x1b[38;2;56;189;248m█\x1b[0m\x1b[38;2;56;189;248m█\x1b[0m\x1b[38;2;56;189;248m▌\x1b[0m  \x1b[38;2;56;189;248m█\x1b[0m\x1b[38;2;56;189;248m█\x1b[0m\x1b[38;2;56;189;248m█\x1b[0m\x1b[38;2;56;189;248m█\x1b[0m\x1b[38;2;56;189;248m█\x1b[0m\x1b[38;2;56;189;248m█\x1b[0m\x1b[38;2;56;189;248m█\x1b[0m\x1b[38;2;56;189;248m█\x1b[0m\x1b[38;2;56;189;248m█\x1b[0m\x1b[38;2;56;189;248m█\x1b[0m\x1b[38;2;56;189;248m▌\x1b[0m    \x1b[38;2;56;189;248m█\x1b[0m\x1b[38;2;56;189;248m█\x1b[0m\x1b[38;2;56;189;248m█\x1b[0m\x1b[38;2;56;189;248m█\x1b[0m\x1b[38;2;56;189;248m█\x1b[0m\x1b[38;2;56;189;248m█\x1b[0m\x1b[38;2;56;189;248m█\x1b[0m\x1b[38;2;56;189;248m█\x1b[0m\x1b[38;2;56;189;248m█\x1b[0m\x1b[38;2;56;189;248m█\x1b[0m\x1b[38;2;56;189;248m▌\x1b[0m'
+        printf "%b\033[K\n" '  \x1b[38;2;220;223;227m█\x1b[0m\x1b[38;2;220;223;227m█\x1b[0m\x1b[38;2;220;223;227m█\x1b[0m\x1b[38;2;220;223;227m█\x1b[0m\x1b[38;2;200;220;240m▌\x1b[0m           \x1b[38;2;220;223;227m█\x1b[0m\x1b[38;2;220;223;227m█\x1b[0m\x1b[38;2;220;223;227m█\x1b[0m\x1b[38;2;220;223;227m█\x1b[0m\x1b[38;2;200;220;240m▌\x1b[0m   \x1b[38;2;220;223;227m█\x1b[0m\x1b[38;2;220;223;227m█\x1b[0m\x1b[38;2;220;223;227m█\x1b[0m\x1b[38;2;220;223;227m█\x1b[0m\x1b[38;2;220;223;227m█\x1b[0m\x1b[38;2;200;220;240m▌\x1b[0m  \x1b[38;2;220;223;227m█\x1b[0m\x1b[38;2;220;223;227m█\x1b[0m\x1b[38;2;220;223;227m█\x1b[0m\x1b[38;2;220;223;227m█\x1b[0m\x1b[38;2;200;220;240m▌\x1b[0m\x1b[38;2;220;223;227m█\x1b[0m\x1b[38;2;220;223;227m█\x1b[0m\x1b[38;2;220;223;227m█\x1b[0m\x1b[38;2;220;223;227m█\x1b[0m\x1b[38;2;200;220;240m▌\x1b[0m         \x1b[38;2;49;158;223m█\x1b[0m\x1b[38;2;49;158;223m█\x1b[0m\x1b[38;2;49;158;223m█\x1b[0m\x1b[38;2;49;158;223m█\x1b[0m\x1b[38;2;56;189;248m▌\x1b[0m   \x1b[38;2;49;158;223m█\x1b[0m\x1b[38;2;49;158;223m█\x1b[0m\x1b[38;2;49;158;223m█\x1b[0m\x1b[38;2;49;158;223m█\x1b[0m\x1b[38;2;56;189;248m▌\x1b[0m\x1b[38;2;49;158;223m█\x1b[0m\x1b[38;2;49;158;223m█\x1b[0m\x1b[38;2;49;158;223m█\x1b[0m\x1b[38;2;49;158;223m█\x1b[0m\x1b[38;2;56;189;248m▌\x1b[0m   \x1b[38;2;49;158;223m█\x1b[0m\x1b[38;2;49;158;223m█\x1b[0m\x1b[38;2;49;158;223m█\x1b[0m\x1b[38;2;49;158;223m█\x1b[0m\x1b[38;2;56;189;248m▌\x1b[0m\x1b[38;2;49;158;223m█\x1b[0m\x1b[38;2;49;158;223m█\x1b[0m\x1b[38;2;49;158;223m█\x1b[0m\x1b[38;2;49;158;223m█\x1b[0m\x1b[38;2;56;189;248m▌\x1b[0m        '
+        printf "%b\033[K\n" '  \x1b[38;2;185;191;200m█\x1b[0m\x1b[38;2;185;191;200m█\x1b[0m\x1b[38;2;185;191;200m█\x1b[0m\x1b[38;2;185;191;200m█\x1b[0m\x1b[38;2;200;220;240m▌\x1b[0m           \x1b[38;2;185;191;200m█\x1b[0m\x1b[38;2;185;191;200m█\x1b[0m\x1b[38;2;185;191;200m█\x1b[0m\x1b[38;2;185;191;200m█\x1b[0m\x1b[38;2;200;220;240m▌\x1b[0m   \x1b[38;2;185;191;200m█\x1b[0m\x1b[38;2;185;191;200m█\x1b[0m\x1b[38;2;185;191;200m█\x1b[0m\x1b[38;2;185;191;200m█\x1b[0m\x1b[38;2;185;191;200m█\x1b[0m\x1b[38;2;185;191;200m█\x1b[0m\x1b[38;2;200;220;240m▌\x1b[0m \x1b[38;2;185;191;200m█\x1b[0m\x1b[38;2;185;191;200m█\x1b[0m\x1b[38;2;185;191;200m█\x1b[0m\x1b[38;2;185;191;200m█\x1b[0m\x1b[38;2;200;220;240m▌\x1b[0m\x1b[38;2;185;191;200m█\x1b[0m\x1b[38;2;185;191;200m█\x1b[0m\x1b[38;2;185;191;200m█\x1b[0m\x1b[38;2;185;191;200m█\x1b[0m\x1b[38;2;185;191;200m█\x1b[0m\x1b[38;2;185;191;200m█\x1b[0m\x1b[38;2;185;191;200m█\x1b[0m\x1b[38;2;185;191;200m█\x1b[0m\x1b[38;2;185;191;200m█\x1b[0m\x1b[38;2;185;191;200m█\x1b[0m\x1b[38;2;200;220;240m▌\x1b[0m   \x1b[38;2;42;127;199m█\x1b[0m\x1b[38;2;42;127;199m█\x1b[0m\x1b[38;2;42;127;199m█\x1b[0m\x1b[38;2;42;127;199m█\x1b[0m\x1b[38;2;56;189;248m▌\x1b[0m   \x1b[38;2;42;127;199m█\x1b[0m\x1b[38;2;42;127;199m█\x1b[0m\x1b[38;2;42;127;199m█\x1b[0m\x1b[38;2;42;127;199m█\x1b[0m\x1b[38;2;56;189;248m▌\x1b[0m\x1b[38;2;42;127;199m█\x1b[0m\x1b[38;2;42;127;199m█\x1b[0m\x1b[38;2;42;127;199m█\x1b[0m\x1b[38;2;42;127;199m█\x1b[0m\x1b[38;2;42;127;199m█\x1b[0m\x1b[38;2;42;127;199m█\x1b[0m\x1b[38;2;42;127;199m█\x1b[0m\x1b[38;2;42;127;199m█\x1b[0m\x1b[38;2;42;127;199m█\x1b[0m\x1b[38;2;42;127;199m█\x1b[0m\x1b[38;2;56;189;248m▌\x1b[0m    \x1b[38;2;42;127;199m█\x1b[0m\x1b[38;2;42;127;199m█\x1b[0m\x1b[38;2;42;127;199m█\x1b[0m\x1b[38;2;42;127;199m█\x1b[0m\x1b[38;2;42;127;199m█\x1b[0m\x1b[38;2;42;127;199m█\x1b[0m\x1b[38;2;42;127;199m█\x1b[0m\x1b[38;2;42;127;199m█\x1b[0m\x1b[38;2;56;189;248m▌\x1b[0m  '
+        printf "%b\033[K\n" '  \x1b[38;2;150;159;172m█\x1b[0m\x1b[38;2;150;159;172m█\x1b[0m\x1b[38;2;150;159;172m█\x1b[0m\x1b[38;2;150;159;172m█\x1b[0m\x1b[38;2;200;220;240m▌\x1b[0m           \x1b[38;2;150;159;172m█\x1b[0m\x1b[38;2;150;159;172m█\x1b[0m\x1b[38;2;150;159;172m█\x1b[0m\x1b[38;2;150;159;172m█\x1b[0m\x1b[38;2;200;220;240m▌\x1b[0m   \x1b[38;2;150;159;172m█\x1b[0m\x1b[38;2;150;159;172m█\x1b[0m\x1b[38;2;150;159;172m█\x1b[0m\x1b[38;2;150;159;172m█\x1b[0m\x1b[38;2;200;220;240m▌\x1b[0m\x1b[38;2;150;159;172m█\x1b[0m\x1b[38;2;150;159;172m█\x1b[0m\x1b[38;2;150;159;172m█\x1b[0m\x1b[38;2;150;159;172m█\x1b[0m\x1b[38;2;150;159;172m█\x1b[0m\x1b[38;2;150;159;172m█\x1b[0m\x1b[38;2;150;159;172m█\x1b[0m\x1b[38;2;200;220;240m▌\x1b[0m\x1b[38;2;150;159;172m█\x1b[0m\x1b[38;2;150;159;172m█\x1b[0m\x1b[38;2;150;159;172m█\x1b[0m\x1b[38;2;150;159;172m█\x1b[0m\x1b[38;2;200;220;240m▌\x1b[0m         \x1b[38;2;35;96;174m█\x1b[0m\x1b[38;2;35;96;174m█\x1b[0m\x1b[38;2;35;96;174m█\x1b[0m\x1b[38;2;35;96;174m█\x1b[0m\x1b[38;2;56;189;248m▌\x1b[0m   \x1b[38;2;35;96;174m█\x1b[0m\x1b[38;2;35;96;174m█\x1b[0m\x1b[38;2;35;96;174m█\x1b[0m\x1b[38;2;35;96;174m█\x1b[0m\x1b[38;2;56;189;248m▌\x1b[0m\x1b[38;2;35;96;174m█\x1b[0m\x1b[38;2;35;96;174m█\x1b[0m\x1b[38;2;35;96;174m█\x1b[0m\x1b[38;2;35;96;174m█\x1b[0m\x1b[38;2;56;189;248m▌\x1b[0m                \x1b[38;2;35;96;174m█\x1b[0m\x1b[38;2;35;96;174m█\x1b[0m\x1b[38;2;35;96;174m█\x1b[0m\x1b[38;2;35;96;174m█\x1b[0m\x1b[38;2;56;189;248m▌\x1b[0m'
+        printf "%b\033[K\n" '  \x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;200;220;240m▌\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;200;220;240m▌\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;200;220;240m▌\x1b[0m   \x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;200;220;240m▌\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;115;128;145m█\x1b[0m\x1b[38;2;200;220;240m▌\x1b[0m    \x1b[38;2;28;65;150m█\x1b[0m\x1b[38;2;28;65;150m█\x1b[0m\x1b[38;2;28;65;150m█\x1b[0m\x1b[38;2;28;65;150m█\x1b[0m\x1b[38;2;28;65;150m█\x1b[0m\x1b[38;2;28;65;150m█\x1b[0m\x1b[38;2;28;65;150m█\x1b[0m\x1b[38;2;28;65;150m█\x1b[0m\x1b[38;2;56;189;248m▌\x1b[0m  \x1b[38;2;28;65;150m█\x1b[0m\x1b[38;2;28;65;150m█\x1b[0m\x1b[38;2;28;65;150m█\x1b[0m\x1b[38;2;28;65;150m█\x1b[0m\x1b[38;2;56;189;248m▌\x1b[0m        \x1b[38;2;28;65;150m█\x1b[0m\x1b[38;2;28;65;150m█\x1b[0m\x1b[38;2;28;65;150m█\x1b[0m\x1b[38;2;28;65;150m█\x1b[0m\x1b[38;2;28;65;150m█\x1b[0m\x1b[38;2;28;65;150m█\x1b[0m\x1b[38;2;28;65;150m█\x1b[0m\x1b[38;2;28;65;150m█\x1b[0m\x1b[38;2;28;65;150m█\x1b[0m\x1b[38;2;28;65;150m█\x1b[0m\x1b[38;2;56;189;248m▌\x1b[0m  '
+        printf "%b\033[K\n" '   \x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m \x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m \x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m    \x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m \x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m\x1b[38;2;35;42;55m▀\x1b[0m      \x1b[38;2;8;20;50m▀\x1b[0m\x1b[38;2;8;20;50m▀\x1b[0m\x1b[38;2;8;20;50m▀\x1b[0m\x1b[38;2;8;20;50m▀\x1b[0m\x1b[38;2;8;20;50m▀\x1b[0m\x1b[38;2;8;20;50m▀\x1b[0m\x1b[38;2;8;20;50m▀\x1b[0m\x1b[38;2;8;20;50m▀\x1b[0m   \x1b[38;2;8;20;50m▀\x1b[0m\x1b[38;2;8;20;50m▀\x1b[0m\x1b[38;2;8;20;50m▀\x1b[0m\x1b[38;2;8;20;50m▀\x1b[0m         \x1b[38;2;8;20;50m▀\x1b[0m\x1b[38;2;8;20;50m▀\x1b[0m\x1b[38;2;8;20;50m▀\x1b[0m\x1b[38;2;8;20;50m▀\x1b[0m\x1b[38;2;8;20;50m▀\x1b[0m\x1b[38;2;8;20;50m▀\x1b[0m\x1b[38;2;8;20;50m▀\x1b[0m\x1b[38;2;8;20;50m▀\x1b[0m\x1b[38;2;8;20;50m▀\x1b[0m\x1b[38;2;8;20;50m▀\x1b[0m   '
+    else
+        printf "  === LINEOPS ===\033[K\n"
+    fi
+}
+
+
+draw_credits() {
+    local c_rst="\033[0m"
+    local c_blue="\033[38;2;76;141;255m"      # #4c8dff
+
+    printf "  %b──[ made by charg3d ]─────────────────────────────[ dreamteam:: Лицейское Братство ]──%b\033[K\n" "$c_blue" "$c_rst"
+}
+
+draw_compact_logo() {
+    printf "  \033[1;38;2;255;255;255m█   █ █▄  █ █▀▀ \033[38;2;56;189;248m█▀█ █▀█ █▀▀\033[0m\033[K\n"
+    printf "  \033[1;38;2;185;191;200m█▄▄ █ █ ▀▄█ █▄▄ \033[38;2;42;127;199m█▄█ █▀▀ ▄▄█\033[0m  \033[38;2;76;141;255m──[ made by charg3d ]──[ dreamteam:: Лицейское Братство ]──\033[0m\033[K\n"
+}
+
+is_service_running() {
+    if [ -f "$RUN_DIR/web.pid" ] && kill -0 "$(cat "$RUN_DIR/web.pid" 2>/dev/null)" 2>/dev/null; then
+        return 0
+    fi
+    if docker_ready 2>/dev/null; then
+        compose_detect 2>/dev/null
+        if [ ${#COMPOSE[@]} -gt 0 ]; then
+            if "${COMPOSE[@]}" --profile db ps -q 2>/dev/null | grep -q .; then
+                return 0
+            fi
+        fi
+    fi
+    return 1
+}
+
+kill_process_tree() {
+    local pid=$1
+    [ -z "$pid" ] && return 0
+    local cpid
+    for cpid in $(pgrep -P "$pid" 2>/dev/null); do
+        kill_process_tree "$cpid"
+    done
+    kill -TERM "$pid" 2>/dev/null || true
+    kill -9 "$pid" 2>/dev/null || true
+}
 
 menu() {
     USE_RELAY=""; RELAY_ADDR="$RELAY"; [ -n "$RELAY" ] && USE_RELAY=1
     menu_load
     [ -z "$RELAY_ADDR" ] && USE_RELAY=""
-    local choice key i airports_label
+
+    local sel=0
+    local total=13
+    local airports_label key rest
+    local build_pid=""
+    local build_log="$RUN_DIR/build.log"
+    mkdir -p "$RUN_DIR"
+    [ -f "$build_log" ] || echo "[LineOps] Готов к запуску." > "$build_log"
+
+    local need_redraw=1
+    local last_state=""
+    local last_log=""
+    local cur_state=""
+    local cur_log=""
+    local log_offset=0
+
+    local term_lines term_cols max_logs
+    term_lines=$(tput lines 2>/dev/null || echo 35)
+    term_cols=$(tput cols 2>/dev/null || echo 105)
+
+    # Вход в альтернативный экран, скрытие курсора, отключение автопереноса строк
+    if [ -t 0 ]; then
+        printf "\033[?1049h\033[?7l\033[?25l\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?2004l\033[2J\033[H"
+        cleanup_tui() {
+            if [ -n "$build_pid" ] && kill -0 "$build_pid" 2>/dev/null; then
+                kill_process_tree "$build_pid"
+            fi
+            printf "\033[?7h\033[?25h\033[?1049l\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?2004l"
+        }
+        trap cleanup_tui EXIT INT TERM
+        trap 'need_redraw=1; term_lines=$(tput lines 2>/dev/null || echo 35); term_cols=$(tput cols 2>/dev/null || echo 105)' WINCH
+    fi
+
     while true; do
-        case "$AIRPORTS" in cached) airports_label="из public/airports, без сети" ;; none) airports_label="без каталога (быстрая сборка)" ;; *) airports_label="полный" ;; esac
-        printf '\n  \033[1mLineOps\033[0m — что сделать?\n\n'
-        printf '    1) Запустить с отмеченным ниже               (Enter)\n'
-        printf '    2) Остановить всё\n'
-        printf '    3) Состояние\n'
-        printf '    4) Журналы\n'
-        printf '    5) Проверка здоровья (test/check)\n'
-        printf '    6) Открыть офлайн-версию (без установки)\n\n'
-        printf '  При запуске включить — буквы, можно несколько сразу («a c»):\n\n'
-        printf '    a) %s LineProxy — QR и туннель для телефонов в этой сети\n' "$(box "$LINEPRX")"
-        printf '    b) %s Через VPS — телефоны из любой сети%s\n' "$(box "$USE_RELAY")" "${RELAY_ADDR:+ ($RELAY_ADDR)}"
-        printf '    c) %s Голос копилота без интернета (Whisper)\n' "$(box "$STT")"
-        printf '    d) %s PostgreSQL вместо SQLite\n' "$(box "$PG")"
-        printf '    e) %s Без Docker, на Node.js\n' "$(box "$NODE_ONLY")"
-        printf '    f) Каталог аэропортов: %s\n' "$airports_label"
-        printf '    g) %s Принудительная пересборка (--build)\n\n' "$(box "$FORCE_BUILD")"
-        read -r -p "  Выбор: " choice || choice=1
-        choice="${choice,,}"
-        case "${choice:-1}" in
-            1) CMD=start; break ;;
-            2) CMD=stop; break ;;
-            3) CMD=status; break ;;
-            4) CMD=logs; break ;;
-            5) CMD=check; break ;;
-            6) open_offline; exit 0 ;;
-        esac
-        # По одной букве; русская раскладка тоже понимается (ф = a, и = b, с = c, в = d, у = e, п = g)
-        for ((i = 0; i < ${#choice}; i++)); do
-            key="${choice:i:1}"
-            case "$key" in
-                ' '|,|';') ;;
-                a|ф|а) toggle LINEPRX ;;
-                b|и) toggle USE_RELAY
-                     if [ -n "$USE_RELAY" ] && [ -z "$RELAY_ADDR" ]; then
-                         read -r -p "  Адрес VPS (user@host; настройка один раз: scripts/lineproxy/relay-setup.sh): " RELAY_ADDR || RELAY_ADDR=""
-                         [[ "$RELAY_ADDR" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9._:-]+$ ]] || { warn "Нужен адрес вида root@203.0.113.5"; RELAY_ADDR=""; USE_RELAY=""; }
-                     fi ;;
-                c|с) toggle STT ;;
-                d|в) toggle PG ;;
-                e|у|е) toggle NODE_ONLY ;;
-                f) case "$AIRPORTS" in all) AIRPORTS=cached ;; cached) AIRPORTS=none ;; *) AIRPORTS=all ;; esac ;;
-                g|п) toggle FORCE_BUILD ;;
-                *) warn "Нет такого пункта: $key" ;;
+        # Обновление состояния сборки/сервиса
+        local srv_running=0
+        is_service_running && srv_running=1
+
+        if [ -n "$build_pid" ]; then
+            if ! kill -0 "$build_pid" 2>/dev/null; then
+                wait "$build_pid" 2>/dev/null || true
+                build_pid=""
+                is_service_running && srv_running=1
+                need_redraw=1
+            fi
+        fi
+
+        # Проверка и кэширование QR-кода LineProxy (только когда LineProxy запущен)
+        if lineproxy_running && [ ! -f "$RUN_DIR/lineproxy_qr.txt" ]; then
+            local lp_cfg="$RUN_DIR/lineproxy.json"
+            if [ -f "$lp_cfg" ]; then
+                node dist-proxy/lineproxy.mjs link --raw --config "$lp_cfg" > "$RUN_DIR/lineproxy_link.txt" 2>/dev/null || true
+                node dist-proxy/lineproxy.mjs link --config "$lp_cfg" 2>/dev/null | grep -E '[█▀▄]' > "$RUN_DIR/lineproxy_qr.txt" 2>/dev/null || true
+                need_redraw=1
+            fi
+        fi
+
+        # Проверка изменений в журнале
+        cur_log=""
+        if [ -f "$build_log" ]; then
+            cur_log="$(tail -n 10 "$build_log" 2>/dev/null || true)"
+        fi
+        if [ "$cur_log" != "$last_log" ]; then
+            need_redraw=1
+            last_log="$cur_log"
+        fi
+
+        case "$AIRPORTS" in cached) airports_label="из public/airports (без сети)" ;; none) airports_label="без каталога (быстрая сборка)" ;; *) airports_label="полный (скачивается)" ;; esac
+
+        cur_state="${sel}:${srv_running}:${build_pid}:${AIRPORTS}:${FORCE_BUILD}:${LINEPRX}:${USE_RELAY}:${STT}:${PG}:${NODE_ONLY}:${log_offset}"
+        if [ "$cur_state" != "$last_state" ]; then
+            need_redraw=1
+            last_state="$cur_state"
+        fi
+
+        # Перерисовка ТОЛЬКО при необходимости (0% CPU и 0 flicker в покое)
+        if [ "$need_redraw" -eq 1 ]; then
+            need_redraw=0
+
+            # Синхронизированный вывод: курсор в 1,1
+            printf "\033[?2026h\033[H"
+
+            # 1. Шапка (адаптируется под высоту окна терминала, логотип виден ВСЕГДА)
+            local header_lines=2
+            if [ "$term_lines" -lt 28 ]; then
+                draw_compact_logo
+                header_lines=2
+            else
+                draw_logo
+                draw_credits
+                header_lines=7
+            fi
+
+            # 2. Подготовка строк левой колонки (Действия + Параметры)
+            local lines_left=()
+
+            format_action() {
+                local idx=$1; local num=$2; local label=$3; local hint=$4; local num_col=$5
+                local pointer="  "
+                local text_col="\033[38;2;163;175;189m"
+                local nc="${num_col:-\033[38;2;138;180;255m}"
+
+                if [ "$sel" -eq "$idx" ]; then
+                    pointer="\033[1;38;2;76;141;255m▶ \033[0m"
+                    text_col="\033[1;38;2;245;247;250m"
+                fi
+
+                if [ -n "$hint" ]; then
+                    printf "  %b%b%s\033[0m %b%-25s %b\033[0m" "$pointer" "$nc" "$num" "$text_col" "$label" "$hint"
+                else
+                    printf "  %b%b%s\033[0m %b%s\033[0m" "$pointer" "$nc" "$num" "$text_col" "$label"
+                fi
+            }
+
+            format_toggle() {
+                local idx=$1; local label=$2; local state=$3
+                local pointer="  "
+                local text_col="\033[38;2;163;175;189m"
+                local chk
+
+                if [ "$sel" -eq "$idx" ]; then
+                    pointer="\033[1;38;2;76;141;255m▶ \033[0m"
+                    text_col="\033[1;38;2;245;247;250m"
+                fi
+
+                if [ -n "$state" ]; then
+                    chk="\033[1;38;2;52;199;123m[✓]\033[0m"
+                else
+                    chk="\033[38;2;111;124;140m[ ]\033[0m"
+                fi
+
+                printf "  %b%b %b%s\033[0m" "$pointer" "$chk" "$text_col" "$label"
+            }
+
+            format_cycle() {
+                local idx=$1; local label=$2; local val=$3
+                local pointer="  "
+                local text_col="\033[38;2;163;175;189m"
+                local chk="\033[38;2;138;180;255m[▾]\033[0m"
+
+                if [ "$sel" -eq "$idx" ]; then
+                    pointer="\033[1;38;2;76;141;255m▶ \033[0m"
+                    text_col="\033[1;38;2;245;247;250m"
+                fi
+
+                printf "  %b%b %b%s \033[38;2;138;180;255m%s\033[0m" "$pointer" "$chk" "$text_col" "$label" "$val"
+            }
+
+            lines_left+=( "$(printf "  \033[1;38;2;231;237;244mДЕЙСТВИЯ:\033[0m")" )
+            if [ -n "$build_pid" ]; then
+                lines_left+=( "$(format_action 0 "1" "Отменить запуск / сборку" "\033[1;38;2;240;164;49m[СБОРКА...]\033[0m" "\033[1;38;2;242;96;92m")" )
+            elif [ "$srv_running" -eq 1 ]; then
+                lines_left+=( "$(format_action 0 "1" "Остановить стенд LineOps" "\033[1;38;2;52;199;123m[:8080 OK]\033[0m" "\033[1;38;2;242;96;92m")" )
+            else
+                lines_left+=( "$(format_action 0 "1" "Запустить стенд LineOps" "\033[38;2;111;124;140m(Enter)\033[0m" "\033[1;38;2;76;141;255m")" )
+            fi
+            lines_left+=( "$(format_action 1 "2" "Остановить все сервисы" "" "\033[38;2;138;180;255m")" )
+            lines_left+=( "$(format_action 2 "3" "Состояние сервисов (status)" "" "\033[38;2;138;180;255m")" )
+            lines_left+=( "$(format_action 3 "4" "Журналы контейнеров (logs)" "" "\033[38;2;138;180;255m")" )
+            lines_left+=( "$(format_action 4 "5" "Проверка здоровья (test/check)" "" "\033[38;2;138;180;255m")" )
+            lines_left+=( "$(format_action 5 "6" "Открыть офлайн-версию" "" "\033[38;2;138;180;255m")" )
+            lines_left+=( "" )
+            lines_left+=( "$(printf "  \033[1;38;2;231;237;244mПАРАМЕТРЫ ЗАПУСКА:\033[0m")" )
+            lines_left+=( "$(format_toggle 6 "LineProxy — QR-туннель" "$LINEPRX")" )
+            lines_left+=( "$(format_toggle 7 "Через VPS — мобильные извне" "$USE_RELAY")" )
+            lines_left+=( "$(format_toggle 8 "Голос без интернета (Whisper)" "$STT")" )
+            lines_left+=( "$(format_toggle 9 "PostgreSQL вместо SQLite" "$PG")" )
+            lines_left+=( "$(format_toggle 10 "Без Docker, на чистом Node.js" "$NODE_ONLY")" )
+            lines_left+=( "$(format_cycle 11 "Каталог:" "$airports_label")" )
+            lines_left+=( "$(format_toggle 12 "Принудительная пересборка (--build)" "$FORCE_BUILD")" )
+
+            # 3. Подготовка строк правой колонки (QR-код узла LineProxy при активности)
+            local lines_right=()
+            if lineproxy_running && [ -f "$RUN_DIR/lineproxy_qr.txt" ]; then
+                local qline
+                while IFS= read -r qline; do
+                    lines_right+=( "$qline" )
+                done < "$RUN_DIR/lineproxy_qr.txt"
+            fi
+
+            # 4. Двухколоночный вывод (Лево: Действия/Параметры, Право: QR-код)
+            local total_mid_rows=${#lines_left[@]}
+            [ ${#lines_right[@]} -gt "$total_mid_rows" ] && total_mid_rows=${#lines_right[@]}
+
+            # Строгий расчет геометрии: сумма строк ВСЕГДА строго равна term_lines (0 скролла и 0 дерганий)
+            local avail_mid_and_log=$(( term_lines - header_lines - 3 ))
+            [ "$avail_mid_and_log" -lt 10 ] && avail_mid_and_log=10
+
+            max_logs=$(( avail_mid_and_log - total_mid_rows ))
+            if [ "$max_logs" -lt 2 ]; then
+                max_logs=2
+                total_mid_rows=$(( avail_mid_and_log - max_logs ))
+                [ "$total_mid_rows" -lt 8 ] && total_mid_rows=8
+            fi
+
+            local r
+            for ((r=0; r<total_mid_rows; r++)); do
+                local ll="${lines_left[r]:-}"
+                local rr="${lines_right[r]:-}"
+                if [ "$term_cols" -ge 96 ]; then
+                    if [ -n "$rr" ]; then
+                        printf "\033[2K%b\033[50G%b\033[K\n" "$ll" "$rr"
+                    else
+                        printf "\033[2K%b\033[K\n" "$ll"
+                    fi
+                else
+                    printf "\033[2K%b\033[K\n" "$ll"
+                fi
+            done
+
+            # 5. Нижняя панель: Журнал джоб со скроллом (с пустой строкой-отступом сверху)
+            printf "\033[2K\n"
+
+            local all_log_lines=()
+            if [ -f "$build_log" ]; then
+                mapfile -t all_log_lines < <(grep -v -E '[█▀▄]|Отсканируйте QR-код' "$build_log" 2>/dev/null || cat "$build_log" 2>/dev/null)
+            fi
+            [ ${#all_log_lines[@]} -eq 0 ] && all_log_lines=("[LineOps] Готов к запуску.")
+            local total_log_lines=${#all_log_lines[@]}
+
+            # Коррекция смещения скролла
+            local max_scroll=$(( total_log_lines - max_logs ))
+            [ "$max_scroll" -lt 0 ] && max_scroll=0
+            [ "$log_offset" -gt "$max_scroll" ] && log_offset=$max_scroll
+            [ "$log_offset" -lt 0 ] && log_offset=0
+
+            local start_idx=$(( total_log_lines - max_logs - log_offset ))
+            [ "$start_idx" -lt 0 ] && start_idx=0
+            local log_slice=("${all_log_lines[@]:start_idx:max_logs}")
+
+            local scroll_info=""
+            if [ "$log_offset" -gt 0 ]; then
+                scroll_info="\033[1;38;2;240;164;49m[СКРОЛЛ: -${log_offset}]\033[0m \033[38;2;111;124;140m(PgUp/PgDn: скролл | End: live)\033[0m"
+            else
+                scroll_info="\033[1;38;2;52;199;123m[LIVE]\033[0m \033[38;2;111;124;140m(PgUp/PgDn: скролл)\033[0m"
+            fi
+
+            printf "\033[2K  \033[38;2;76;141;255m──[ ЖУРНАЛ / ДЖОБЫ ]──\033[0m %b\033[K\n" "$scroll_info"
+            local li
+            for ((li=0; li<max_logs; li++)); do
+                local raw_l="${log_slice[li]:-}"
+                local clean_l
+                clean_l="$(printf "%s" "$raw_l" | tr -d "\r" | expand -t 2 | cut -c1-$(( term_cols - 4 )))"
+                printf "\033[2K  \033[38;2;163;175;189m%s\033[0m\033[K\n" "$clean_l"
+            done
+            # Последняя строка экрана БЕЗ trailing newline: предотвращает паразитный скролл терминала
+            printf "\033[2K  \033[38;2;111;124;140m[↑/↓] Навигация   [Пробел] Флажок   [Enter] Выбор   [PgUp/PgDn/[]] Скролл джоб   [q] Выход\033[0m\033[K\033[J\033[?2026l"
+        fi
+
+        # Неблокирующее чтение клавиш (таймаут 0.2с)
+        key=""
+        read_code=0
+        IFS= read -rsn1 -t 0.2 key 2>/dev/null || read_code=$?
+
+        if [ "$read_code" -ne 0 ]; then
+            # Таймаут: если ничего не изменилось, продолжаем без перерисовки
+            continue
+        fi
+
+        need_redraw=1
+
+        if [ -z "$key" ] || [[ "$key" == $'\n' ]] || [[ "$key" == $'\r' ]]; then
+            key="ENTER"
+        elif [[ "$key" == $'\x1b' ]]; then
+            rest=""
+            while IFS= read -rsn1 -t 0.02 c 2>/dev/null; do
+                rest+="$c"
+                [[ "$c" =~ [A-Za-z~@] ]] && break
+            done
+            case "$rest" in
+                '[A') key="UP" ;;
+                '[B') key="DOWN" ;;
+                '[C') key="RIGHT" ;;
+                '[D') key="LEFT" ;;
+                '[5~') key="PGUP" ;;
+                '[6~') key="PGDN" ;;
+                '[H'|'[1~'|'OH') key="HOME" ;;
+                '[F'|'[4~'|'OF') key="END" ;;
+                '')   key="ESC" ;;
+                *)    key="IGNORE" ;;
             esac
-        done
+            while IFS= read -rsn1 -t 0.005 _discard 2>/dev/null; do :; done
+        fi
+
+        handle_action_primary() {
+            if [ -n "$build_pid" ]; then
+                # Отмена активной сборки
+                kill_process_tree "$build_pid"
+                build_pid=""
+                echo "[LineOps] Сборка отменена пользователем." >> "$build_log"
+                ( stop_all >/dev/null 2>&1 ) &
+            elif [ "$srv_running" -eq 1 ]; then
+                # Остановка работающего стенда
+                echo "[LineOps] Остановка сервисов стенда..." >> "$build_log"
+                ( stop_all >> "$build_log" 2>&1 ) &
+            else
+                # Запуск стенда в фоне с выводом в лог
+                echo "[LineOps] Запуск стенда..." > "$build_log"
+                # Применение настроек перед запуском
+                export LINEOPS_AIRPORTS="$AIRPORTS"
+                if [ -n "$PG" ]; then
+                    PROFILES+=(--profile db)
+                    export DATABASE_URL="${DATABASE_URL:-postgres://lineops:${POSTGRES_PASSWORD:-lineops_secret}@db:5432/lineops}"
+                fi
+                ( start_all >> "$build_log" 2>&1 ) &
+                build_pid=$!
+            fi
+            log_offset=0
+            need_redraw=1
+        }
+
+        case "$key" in
+            UP|k|K)
+                sel=$(( (sel - 1 + total) % total ))
+                ;;
+            DOWN|j|J)
+                sel=$(( (sel + 1) % total ))
+                ;;
+            PGUP|u|U|'[')
+                log_offset=$(( log_offset + 5 ))
+                ;;
+            PGDN|d|D|']')
+                log_offset=$(( log_offset - 5 ))
+                [ "$log_offset" -lt 0 ] && log_offset=0
+                ;;
+            HOME)
+                log_offset=9999
+                ;;
+            END)
+                log_offset=0
+                ;;
+            " ")
+                case "$sel" in
+                    0) handle_action_primary ;;
+                    1) echo "[LineOps] Остановка всех служб..." >> "$build_log"
+                       [ -n "$build_pid" ] && kill_process_tree "$build_pid"
+                       build_pid=""
+                       ( stop_all >> "$build_log" 2>&1 ) & ;;
+                    2) echo "[LineOps] Запрос статуса служб..." >> "$build_log"
+                       ( status_all >> "$build_log" 2>&1 ) & ;;
+                    3) echo "[LineOps] Журналы сервисов:" >> "$build_log"
+                       if docker_ready 2>/dev/null && [ ${#COMPOSE[@]} -gt 0 ]; then
+                           ( "${COMPOSE[@]}" logs --tail 30 2>&1 >> "$build_log" ) &
+                       else
+                           ( tail -n 30 "$RUN_DIR"/*.log 2>/dev/null >> "$build_log" ) &
+                       fi
+                       log_offset=0 ;;
+                    4) echo "[LineOps] Запуск проверки здоровья..." >> "$build_log"
+                       ( check_all >> "$build_log" 2>&1 ) &
+                       log_offset=0 ;;
+                    5) ( open_offline >/dev/null 2>&1 ) & ;;
+                    6) toggle LINEPRX ;;
+                    7) toggle USE_RELAY
+                       if [ -n "$USE_RELAY" ] && [ -z "$RELAY_ADDR" ]; then
+                            printf "\033[?25h"
+                            read -r -p "  Адрес VPS (user@host): " RELAY_ADDR || RELAY_ADDR=""
+                            [[ "$RELAY_ADDR" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9._:-]+$ ]] || { warn "Нужен адрес вида root@203.0.113.5"; RELAY_ADDR=""; USE_RELAY=""; }
+                            printf "\033[?25l"
+                       fi ;;
+                    8) toggle STT ;;
+                    9) toggle PG ;;
+                    10) toggle NODE_ONLY ;;
+                    11) case "$AIRPORTS" in all) AIRPORTS=cached ;; cached) AIRPORTS=none ;; *) AIRPORTS=all ;; esac ;;
+                    12) toggle FORCE_BUILD ;;
+                esac
+                menu_save
+                ;;
+            ENTER)
+                case "$sel" in
+                    0) handle_action_primary ;;
+                    1) echo "[LineOps] Остановка всех служб..." >> "$build_log"
+                       [ -n "$build_pid" ] && kill_process_tree "$build_pid"
+                       build_pid=""
+                       ( stop_all >> "$build_log" 2>&1 ) & ;;
+                    2) echo "[LineOps] Запрос статуса служб..." >> "$build_log"
+                       ( status_all >> "$build_log" 2>&1 ) & ;;
+                    3) echo "[LineOps] Журналы сервисов:" >> "$build_log"
+                       if docker_ready 2>/dev/null && [ ${#COMPOSE[@]} -gt 0 ]; then
+                           ( "${COMPOSE[@]}" logs --tail 30 2>&1 >> "$build_log" ) &
+                       else
+                           ( tail -n 30 "$RUN_DIR"/*.log 2>/dev/null >> "$build_log" ) &
+                       fi
+                       log_offset=0 ;;
+                    4) echo "[LineOps] Запуск проверки здоровья..." >> "$build_log"
+                       ( check_all >> "$build_log" 2>&1 ) &
+                       log_offset=0 ;;
+                    5) ( open_offline >/dev/null 2>&1 ) & ;;
+                    6) toggle LINEPRX ;;
+                    7) toggle USE_RELAY
+                       if [ -n "$USE_RELAY" ] && [ -z "$RELAY_ADDR" ]; then
+                            printf "\033[?25h"
+                            read -r -p "  Адрес VPS (user@host): " RELAY_ADDR || RELAY_ADDR=""
+                            [[ "$RELAY_ADDR" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9._:-]+$ ]] || { warn "Нужен адрес вида root@203.0.113.5"; RELAY_ADDR=""; USE_RELAY=""; }
+                            printf "\033[?25l"
+                       fi ;;
+                    8) toggle STT ;;
+                    9) toggle PG ;;
+                    10) toggle NODE_ONLY ;;
+                    11) case "$AIRPORTS" in all) AIRPORTS=cached ;; cached) AIRPORTS=none ;; *) AIRPORTS=all ;; esac ;;
+                    12) toggle FORCE_BUILD ;;
+                esac
+                menu_save
+                ;;
+            1) handle_action_primary ;;
+            2) echo "[LineOps] Остановка всех служб..." >> "$build_log"
+               [ -n "$build_pid" ] && kill_process_tree "$build_pid"
+               build_pid=""
+               ( stop_all >> "$build_log" 2>&1 ) & ;;
+            3) echo "[LineOps] Запрос статуса служб..." >> "$build_log"
+               ( status_all >> "$build_log" 2>&1 ) & ;;
+            4) echo "[LineOps] Журналы сервисов:" >> "$build_log"
+               if docker_ready 2>/dev/null && [ ${#COMPOSE[@]} -gt 0 ]; then
+                   ( "${COMPOSE[@]}" logs --tail 30 2>&1 >> "$build_log" ) &
+               else
+                   ( tail -n 30 "$RUN_DIR"/*.log 2>/dev/null >> "$build_log" ) &
+               fi
+               log_offset=0 ;;
+            5) echo "[LineOps] Запуск проверки здоровья..." >> "$build_log"
+               ( check_all >> "$build_log" 2>&1 ) &
+               log_offset=0 ;;
+            6) ( open_offline >/dev/null 2>&1 ) & ;;
+            ESC)
+                log_offset=0
+                ;;
+            q|Q)
+                if [ -n "$build_pid" ] && kill -0 "$build_pid" 2>/dev/null; then
+                    kill_process_tree "$build_pid"
+                fi
+                printf "\033[?25h\033[?1049l\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?2004l"
+                exit 0
+                ;;
+        esac
     done
-    # Туннель через VPS работает поверх LineProxy
+
+    printf "\033[?25h\033[?1049l"
     if [ -n "$USE_RELAY" ]; then RELAY="$RELAY_ADDR"; LINEPRX=1; else RELAY=""; fi
     menu_save
 }
 
-# Без команды в терминале — меню; без терминала (двойной клик в файловом менеджере) — запуск
 if [ -z "$CMD" ]; then
     if [ -t 0 ] && [ -z "$YES" ]; then menu; else CMD=start; fi
 fi
