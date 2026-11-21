@@ -289,14 +289,16 @@ export class NetManager {
         if (!ok) return { state: 'down', ms: null, error: 'Сервер смены не отвечает по этому адресу', at: Date.now() };
       } else {
         // Две попытки: одно сорвавшееся рукопожатие ещё не значит, что маршрут мёртв
+        const isLocal = typeof location !== 'undefined' && (location.hostname === 'localhost' || location.hostname === '127.0.0.1');
+        const timeoutMs = isLocal ? 1500 : TUNNEL_CHECK_TIMEOUT_MS;
         let res: Response | null = null;
-        for (let attempt = 0; attempt < 2 && !res; attempt++) {
+        for (let attempt = 0; attempt < (isLocal ? 1 : 2) && !res; attempt++) {
           try {
             res = await Promise.race([
               tunnelFetch(this.clientOf(e), '/api/health'),
-              new Promise<never>((_, rej) => setTimeout(() => rej(new Error('Узел не ответил вовремя')), TUNNEL_CHECK_TIMEOUT_MS))
+              new Promise<never>((_, rej) => setTimeout(() => rej(new Error('Узел не ответил вовремя')), timeoutMs))
             ]);
-          } catch (err) { if (attempt === 1) throw err; }
+          } catch (err) { if (attempt === 1 || isLocal) throw err; }
         }
         ok = !!res && res.ok && (await res.json())?.ok === true;
         if (!ok) return { state: 'down', ms: null, error: 'Узел на связи, но сервер смены за ним не отвечает', at: Date.now() };
@@ -322,12 +324,12 @@ export class NetManager {
     return run;
   }
 
-  /** Авто: первый живой по списку. Закреплён: только он. Живых нет — первый включённый (пусть попробует) */
+  /** Авто: первый живой по списку. Закреплён: только он. Живых нет — первый непроверенный или прямо по странице */
   private select(): Endpoint | null {
     const on = this.config.endpoints.filter(e => e.enabled);
     let pick: Endpoint | undefined;
     if (this.config.mode === 'pinned' && this.config.pinnedId) pick = on.find(e => e.id === this.config.pinnedId);
-    else pick = on.find(e => this.statusOf(e.id).state === 'ok') ?? on[0];
+    else pick = on.find(e => this.statusOf(e.id).state === 'ok') ?? on.find(e => this.statusOf(e.id).state === 'unknown');
     const id = pick?.id ?? null;
     if (id !== this.activeId) { this.activeId = id; this.emit(); }
     return pick ?? null;
@@ -376,12 +378,18 @@ export class NetManager {
         if (this.config.mode === 'pinned') break;
       }
     }
-    throw last instanceof Error ? last : new Error('Нет доступных маршрутов до сервера');
+    // Запасной прямой запрос по адресу страницы (например локальный dev server)
+    try {
+      return await this.fetchImpl(new URL(path, pageBase()).toString(), init);
+    } catch {
+      throw last instanceof Error ? last : new Error('Нет доступных маршрутов до сервера');
+    }
   }
 
   /** Сокет к серверу смены по активному маршруту */
   openSocket(directUrl: (base: string) => string): SocketLike {
-    const e = this.hasRoutes() ? this.active ?? this.config.endpoints.find(x => x.enabled) ?? null : null;
+    const active = this.active;
+    const e = this.hasRoutes() && active && this.statusOf(active.id).state !== 'down' ? active : null;
     if (!e) return new WebSocket(directUrl(pageBase())) as unknown as SocketLike;
     if (e.kind === 'direct') return new WebSocket(directUrl(e.url!)) as unknown as SocketLike;
     return this.clientOf(e).openSocket('/ws') as TunnelSocket;

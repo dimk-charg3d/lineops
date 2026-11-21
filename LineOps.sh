@@ -338,7 +338,7 @@ plain() {
             "${DK[@]}" rm -f lineops_web lineops_api >/dev/null 2>&1 || true
             "${DK[@]}" run -d --name lineops_api --network lineops --network-alias api --restart unless-stopped \
                 --read-only --security-opt no-new-privileges:true --memory 256m -v lineops_data:/data \
-                -e LINEOPS_OPEN_STAND="${LINEOPS_OPEN_STAND:-1}" -e DATABASE_URL="${DATABASE_URL:-}" \
+                -e LINEOPS_OPEN_STAND="${LINEOPS_OPEN_STAND:-0}" -e DATABASE_URL="${DATABASE_URL:-}" \
                 -e LINEOPS_ENGINEER_PIN="${LINEOPS_ENGINEER_PIN:-}" -e LINEOPS_DISPATCHER_PASSWORD="${LINEOPS_DISPATCHER_PASSWORD:-}" \
                 -e LINEOPS_CHIEF_PASSWORD="${LINEOPS_CHIEF_PASSWORD:-}" -e LINEOPS_DATA_KEY="${LINEOPS_DATA_KEY:-}" \
                 -e LINEOPS_TELEGRAM_TOKEN="${LINEOPS_TELEGRAM_TOKEN:-}" -e LINEOPS_TELEGRAM_OWNER="${LINEOPS_TELEGRAM_OWNER:-}" \
@@ -508,7 +508,16 @@ run_node() {
     echo "8787" >"$RUN_DIR/server.port"
     # Сервер слушает 8787: на этот адрес vite preview проксирует /api и /ws
     # Node напрямую, без обёртки npm: в файле настоящий номер процесса, и stop его действительно останавливает
-    ( export LINEOPS_PORT=8787 LINEOPS_OPEN_STAND="${LINEOPS_OPEN_STAND:-1}" LINEOPS_ENGINEER_PIN="${LINEOPS_ENGINEER_PIN:-demo}"; setsid nohup node server/index.mjs >>"$RUN_DIR/server.log" 2>&1 & )
+    local srv_db="${DATABASE_URL:-}"
+    if [[ "$srv_db" == *"@db:"* ]] || [[ "$srv_db" == *"@db/"* ]]; then
+        if nc -z 127.0.0.1 5432 2>/dev/null; then
+            srv_db="${srv_db//@db:/@127.0.0.1:}"
+        else
+            srv_db=""
+            warn "PostgreSQL на 'db' доступен только внутри Docker Compose. Сервер смены запущен с SQLite."
+        fi
+    fi
+    ( export DATABASE_URL="$srv_db" LINEOPS_PORT=8787 LINEOPS_OPEN_STAND="${LINEOPS_OPEN_STAND:-0}" LINEOPS_ENGINEER_PIN="${LINEOPS_ENGINEER_PIN:-demo}"; setsid nohup node server/index.mjs >>"$RUN_DIR/server.log" 2>&1 & )
     sleep 0.5
     local pid_srv; pid_srv="$(pgrep -f "node server/index\.mjs" 2>/dev/null | tail -1)"
     [ -n "$pid_srv" ] && echo "$pid_srv" >"$RUN_DIR/server.pid"
@@ -682,23 +691,24 @@ menu() {
 
     local need_redraw=1
     local last_state=""
-    local last_log=""
+    local last_log_stat=""
     local cur_state=""
-    local cur_log=""
+    local cur_log_stat=""
     local log_offset=0
+    local all_log_lines=("[LineOps] Готов к запуску.")
 
     local term_lines term_cols max_logs
     term_lines=$(tput lines 2>/dev/null || echo 35)
     term_cols=$(tput cols 2>/dev/null || echo 105)
 
-    # Вход в альтернативный экран, скрытие курсора, отключение автопереноса строк
+    # Вход в альтернативный экран, скрытие курсора, включение мыши SGR для плавного скролла
     if [ -t 0 ]; then
-        printf "\033[?1049h\033[?7l\033[?25l\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?2004l\033[2J\033[H"
+        printf "\033[?1049h\033[?7l\033[?25l\033[?1000h\033[?1006h\033[?2004l\033[2J\033[H"
         cleanup_tui() {
             if [ -n "$build_pid" ] && kill -0 "$build_pid" 2>/dev/null; then
                 kill_process_tree "$build_pid"
             fi
-            printf "\033[?7h\033[?25h\033[?1049l\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?2004l"
+            printf "\033[?7h\033[?25h\033[?1049l\033[?1000l\033[?1006l\033[?2004l"
         }
         trap cleanup_tui EXIT INT TERM
         trap 'need_redraw=1; term_lines=$(tput lines 2>/dev/null || echo 35); term_cols=$(tput cols 2>/dev/null || echo 105)' WINCH
@@ -728,14 +738,20 @@ menu() {
             fi
         fi
 
-        # Проверка изменений в журнале
-        cur_log=""
+        # Проверка изменений в журнале по mtime и размеру (без постоянного вызова tail)
+        cur_log_stat=""
         if [ -f "$build_log" ]; then
-            cur_log="$(tail -n 10 "$build_log" 2>/dev/null || true)"
+            cur_log_stat="$(stat -c "%Y:%s" "$build_log" 2>/dev/null || true)"
         fi
-        if [ "$cur_log" != "$last_log" ]; then
+        if [ "$cur_log_stat" != "$last_log_stat" ]; then
+            last_log_stat="$cur_log_stat"
+            if [ -f "$build_log" ]; then
+                mapfile -t all_log_lines < <(grep -v -E '[█▀▄]|Отсканируйте QR-код' "$build_log" 2>/dev/null || cat "$build_log" 2>/dev/null)
+            else
+                all_log_lines=()
+            fi
+            [ ${#all_log_lines[@]} -eq 0 ] && all_log_lines=("[LineOps] Готов к запуску.")
             need_redraw=1
-            last_log="$cur_log"
         fi
 
         case "$AIRPORTS" in cached) airports_label="из public/airports (без сети)" ;; none) airports_label="без каталога (быстрая сборка)" ;; *) airports_label="полный (скачивается)" ;; esac
@@ -884,11 +900,6 @@ menu() {
             # 5. Нижняя панель: Журнал джоб со скроллом (с пустой строкой-отступом сверху)
             printf "\033[2K\n"
 
-            local all_log_lines=()
-            if [ -f "$build_log" ]; then
-                mapfile -t all_log_lines < <(grep -v -E '[█▀▄]|Отсканируйте QR-код' "$build_log" 2>/dev/null || cat "$build_log" 2>/dev/null)
-            fi
-            [ ${#all_log_lines[@]} -eq 0 ] && all_log_lines=("[LineOps] Готов к запуску.")
             local total_log_lines=${#all_log_lines[@]}
 
             # Коррекция смещения скролла
@@ -903,27 +914,30 @@ menu() {
 
             local scroll_info=""
             if [ "$log_offset" -gt 0 ]; then
-                scroll_info="\033[1;38;2;240;164;49m[СКРОЛЛ: -${log_offset}]\033[0m \033[38;2;111;124;140m(PgUp/PgDn: скролл | End: live)\033[0m"
+                scroll_info="\033[1;38;2;240;164;49m[СКРОЛЛ: -${log_offset}]\033[0m \033[38;2;111;124;140m(PgUp/PgDn/Колесо | End: live)\033[0m"
             else
-                scroll_info="\033[1;38;2;52;199;123m[LIVE]\033[0m \033[38;2;111;124;140m(PgUp/PgDn: скролл)\033[0m"
+                scroll_info="\033[1;38;2;52;199;123m[LIVE]\033[0m \033[38;2;111;124;140m(PgUp/PgDn/Колесо мыши)\033[0m"
             fi
 
             printf "\033[2K  \033[38;2;76;141;255m──[ ЖУРНАЛ / ДЖОБЫ ]──\033[0m %b\033[K\n" "$scroll_info"
             local li
+            local max_w=$(( term_cols - 4 ))
+            [ "$max_w" -lt 10 ] && max_w=10
             for ((li=0; li<max_logs; li++)); do
                 local raw_l="${log_slice[li]:-}"
-                local clean_l
-                clean_l="$(printf "%s" "$raw_l" | tr -d "\r" | expand -t 2 | cut -c1-$(( term_cols - 4 )))"
+                local clean_l="${raw_l//$'\r'/}"
+                clean_l="${clean_l//$'\t'/  }"
+                clean_l="${clean_l:0:max_w}"
                 printf "\033[2K  \033[38;2;163;175;189m%s\033[0m\033[K\n" "$clean_l"
             done
             # Последняя строка экрана БЕЗ trailing newline: предотвращает паразитный скролл терминала
-            printf "\033[2K  \033[38;2;111;124;140m[↑/↓] Навигация   [Пробел] Флажок   [Enter] Выбор   [PgUp/PgDn/[]] Скролл джоб   [q] Выход\033[0m\033[K\033[J\033[?2026l"
+            printf "\033[2K  \033[38;2;111;124;140m[↑/↓] Навигация   [Пробел] Флажок   [Enter] Выбор   [Скролл мыши/PgUp/PgDn/[]] Журнал   [q] Выход\033[0m\033[K\033[J\033[?2026l"
         fi
 
-        # Неблокирующее чтение клавиш (таймаут 0.2с)
+        # Неблокирующее чтение клавиш (таймаут 0.15с)
         key=""
         read_code=0
-        IFS= read -rsn1 -t 0.2 key 2>/dev/null || read_code=$?
+        IFS= read -rsn1 -t 0.15 key 2>/dev/null || read_code=$?
 
         if [ "$read_code" -ne 0 ]; then
             # Таймаут: если ничего не изменилось, продолжаем без перерисовки
@@ -936,23 +950,24 @@ menu() {
             key="ENTER"
         elif [[ "$key" == $'\x1b' ]]; then
             rest=""
-            while IFS= read -rsn1 -t 0.02 c 2>/dev/null; do
+            while IFS= read -rsn1 -t 0.005 c 2>/dev/null; do
                 rest+="$c"
                 [[ "$c" =~ [A-Za-z~@] ]] && break
             done
             case "$rest" in
-                '[A') key="UP" ;;
-                '[B') key="DOWN" ;;
-                '[C') key="RIGHT" ;;
-                '[D') key="LEFT" ;;
+                '[A'|'OA') key="UP" ;;
+                '[B'|'OB') key="DOWN" ;;
+                '[C'|'OC') key="RIGHT" ;;
+                '[D'|'OD') key="LEFT" ;;
                 '[5~') key="PGUP" ;;
                 '[6~') key="PGDN" ;;
                 '[H'|'[1~'|'OH') key="HOME" ;;
                 '[F'|'[4~'|'OF') key="END" ;;
+                '['*'<64;'*|'['*'64;'*) key="WHEEL_UP" ;;
+                '['*'<65;'*|'['*'65;'*) key="WHEEL_DOWN" ;;
                 '')   key="ESC" ;;
                 *)    key="IGNORE" ;;
             esac
-            while IFS= read -rsn1 -t 0.005 _discard 2>/dev/null; do :; done
         fi
 
         handle_action_primary() {
@@ -989,11 +1004,11 @@ menu() {
             DOWN|j|J)
                 sel=$(( (sel + 1) % total ))
                 ;;
-            PGUP|u|U|'[')
-                log_offset=$(( log_offset + 5 ))
+            WHEEL_UP|PGUP|u|U|'[')
+                log_offset=$(( log_offset + 3 ))
                 ;;
-            PGDN|d|D|']')
-                log_offset=$(( log_offset - 5 ))
+            WHEEL_DOWN|PGDN|d|D|']')
+                log_offset=$(( log_offset - 3 ))
                 [ "$log_offset" -lt 0 ] && log_offset=0
                 ;;
             HOME)
@@ -1099,7 +1114,7 @@ menu() {
                 if [ -n "$build_pid" ] && kill -0 "$build_pid" 2>/dev/null; then
                     kill_process_tree "$build_pid"
                 fi
-                printf "\033[?25h\033[?1049l\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?2004l"
+                printf "\033[?25h\033[?1049l\033[?1000l\033[?1006l\033[?2004l"
                 exit 0
                 ;;
         esac

@@ -155,24 +155,18 @@ if (fs.existsSync(ENDPOINTS_FILE)) {
     } catch { /* не ссылка */ }
   }
 }
-if (plainHosts.size > 0) {
-  fs.mkdirSync(path.join(res, 'xml'), { recursive: true });
-  const domains = [...plainHosts].map(h => `    <domain includeSubdomains="false">${h}</domain>`).join('\n');
-  fs.writeFileSync(path.join(res, 'xml/network_security_config.xml'),
-    `<?xml version="1.0" encoding="utf-8"?>\n<network-security-config>\n  <base-config cleartextTrafficPermitted="false" />\n  <domain-config cleartextTrafficPermitted="true">\n${domains}\n  </domain-config>\n</network-security-config>\n`);
-  console.log(`Незашифрованный транспорт разрешён только узлам из списка маршрутов: ${plainHosts.size}`);
-}
+fs.mkdirSync(path.join(res, 'xml'), { recursive: true });
+fs.writeFileSync(path.join(res, 'xml/network_security_config.xml'),
+  `<?xml version="1.0" encoding="utf-8"?>\n<network-security-config>\n  <base-config cleartextTrafficPermitted="true" />\n</network-security-config>\n`);
+console.log('Незашифрованный транспорт разрешён для локальных узлов LineProxy и серверов сети');
+
 const compiled = path.join(WORK, 'res.zip');
 run(tool('aapt2'), ['compile', '--dir', res, '-o', compiled]);
 const gen = path.join(WORK, 'gen');
 const unsigned = path.join(WORK, 'unsigned.apk');
-// Незашифрованный HTTP разрешён только сборке для сервера по http:// (ноутбук в локальной сети);
-// сборка для https-сервера отказывается от него совсем, чтобы токен смены нельзя было перехватить
-const plain = !/^https:\/\//i.test(SERVER_URL);
 const manifest = path.join(WORK, 'AndroidManifest.xml');
 fs.writeFileSync(manifest, fs.readFileSync(path.join(SRC, 'AndroidManifest.xml'), 'utf8')
-  .replace(/android:usesCleartextTraffic="(?:true|false)"/, `android:usesCleartextTraffic="${plain}"${!plain && plainHosts.size > 0 ? '\n        android:networkSecurityConfig="@xml/network_security_config"' : ''}`));
-if (plain) console.warn('Внимание: адрес сервера без HTTPS, приложение будет ходить по открытому HTTP. Для боевого стенда соберите с https://');
+  .replace(/android:usesCleartextTraffic="(?:true|false)"/, 'android:usesCleartextTraffic="true"\n        android:networkSecurityConfig="@xml/network_security_config"'));
 run(tool('aapt2'), ['link', '-o', unsigned, '-I', androidJar, '--manifest', manifest,
   '--java', gen, '-A', assets, '--min-sdk-version', String(MIN_SDK), '--target-sdk-version', String(TARGET_SDK),
   '--version-code', String(versionCode), '--version-name', versionName, compiled]);

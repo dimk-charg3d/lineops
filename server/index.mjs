@@ -55,9 +55,20 @@ if (production && !sealer.enabled) log.warn('LINEOPS_DATA_KEY не задан: �
 
 let store;
 if (databaseUrl) {
-  const { openPgStore } = await import('./pgStore.mjs');
-  store = await openPgStore(databaseUrl, { log: log.child({ mod: 'pg' }), sealer });
-  log.info('store_ready', { kind: 'postgres', encrypted: sealer.enabled });
+  try {
+    const { openPgStore } = await import('./pgStore.mjs');
+    store = await openPgStore(databaseUrl, { log: log.child({ mod: 'pg' }), sealer });
+    log.info('store_ready', { kind: 'postgres', encrypted: sealer.enabled });
+  } catch (err) {
+    if (!production && (err.code === 'ENOTFOUND' || err.code === 'ECONNREFUSED' || String(err).includes('ENOTFOUND'))) {
+      log.warn('postgres_unreachable', { err: err.message, fallback: 'sqlite' });
+      if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
+      store = openStore(dbPath, { sealer });
+      log.info('store_ready', { kind: 'sqlite', path: dbPath, fallback: true, encrypted: sealer.enabled });
+    } else {
+      throw err;
+    }
+  }
 } else {
   if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
   store = openStore(dbPath, { sealer });
@@ -115,7 +126,7 @@ else {
   if (created) log.warn(`PIN инженеров сгенерирован: ${pin} (задайте LINEOPS_ENGINEER_PIN, чтобы выбрать свой)`);
 }
 
-const openStand = process.env.LINEOPS_OPEN_STAND ? process.env.LINEOPS_OPEN_STAND === '1' : !production;
+const openStand = process.env.LINEOPS_OPEN_STAND === '1';
 if (openStand) log.warn('открытый стенд: диспетчерская и начальник смены входят без пароля');
 
 const app = createApp({

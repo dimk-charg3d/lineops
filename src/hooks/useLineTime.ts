@@ -391,8 +391,16 @@ export function useLineTime(opts: UseLineTimeOptions) {
     }
 
     const trimmed = list.sort((a, b) => b.timestamp - a.timestamp).slice(0, 100);
-    setArchive(trimmed);
-    saveChatArchive(room, trimmed);
+    setArchive(prev => {
+      if (
+        prev.length === trimmed.length &&
+        prev.every((item, i) => item.id === trimmed[i]?.id && item.timestamp === trimmed[i]?.timestamp && item.messageCount === trimmed[i]?.messageCount)
+      ) {
+        return prev;
+      }
+      saveChatArchive(room, trimmed);
+      return trimmed;
+    });
   }, [messages, room, shiftTasks]);
 
   // Непрочитанные сообщения для текущего пользователя

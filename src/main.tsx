@@ -14,25 +14,44 @@ initDevtoolsBanner();
 
 const PitchHost = React.lazy(() => import('./pitch/PitchHost').then(m => ({ default: m.PitchHost })));
 
-// Приложение инженера (PWA) — тот же сайт по адресу `#/engineer` или `/engineer`
-const isEngineer = window.location.hash.startsWith('#/engineer') || window.location.pathname.endsWith('/engineer') || window.location.pathname.endsWith('/engineer/')
-// Отдельный кабинет начальника смены — `#/shift-lead` или `/shift-lead`
-const isShiftLead = window.location.hash.startsWith('#/shift-lead') || window.location.pathname.endsWith('/shift-lead') || window.location.pathname.endsWith('/shift-lead/')
-
 // Маршруты «из коробки» (если сборка их содержит) — до первого обращения к серверу
 void net.seedDefaults()
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    {isEngineer ? <EngineerApp /> : isShiftLead ? <ShiftLeadApp /> : <SplashGate><App /></SplashGate>}
-    <UpdateBanner />
-    {!isEngineer && !isShiftLead && (
-      <React.Suspense fallback={null}>
-        <PitchHost />
-      </React.Suspense>
-    )}
-  </React.StrictMode>,
-)
+function RootApp() {
+  const [app, setApp] = React.useState<'engineer' | 'shiftLead' | 'dispatcher'>(() => {
+    const isEngineer = window.location.hash.startsWith('#/engineer') || window.location.pathname.endsWith('/engineer') || window.location.pathname.endsWith('/engineer/');
+    const isShiftLead = window.location.hash.startsWith('#/shift-lead') || window.location.pathname.endsWith('/shift-lead') || window.location.pathname.endsWith('/shift-lead/');
+    return isEngineer ? 'engineer' : isShiftLead ? 'shiftLead' : 'dispatcher';
+  });
+
+  React.useEffect(() => {
+    const onNav = () => {
+      const isEngineer = window.location.hash.startsWith('#/engineer') || window.location.pathname.endsWith('/engineer') || window.location.pathname.endsWith('/engineer/');
+      const isShiftLead = window.location.hash.startsWith('#/shift-lead') || window.location.pathname.endsWith('/shift-lead') || window.location.pathname.endsWith('/shift-lead/');
+      setApp(isEngineer ? 'engineer' : isShiftLead ? 'shiftLead' : 'dispatcher');
+    };
+    window.addEventListener('hashchange', onNav);
+    window.addEventListener('popstate', onNav);
+    return () => {
+      window.removeEventListener('hashchange', onNav);
+      window.removeEventListener('popstate', onNav);
+    };
+  }, []);
+
+  return (
+    <React.StrictMode>
+      {app === 'engineer' ? <EngineerApp /> : app === 'shiftLead' ? <ShiftLeadApp /> : <SplashGate><App /></SplashGate>}
+      <UpdateBanner />
+      {app === 'dispatcher' && (
+        <React.Suspense fallback={null}>
+          <PitchHost />
+        </React.Suspense>
+      )}
+    </React.StrictMode>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')!).render(<RootApp />);
 
 // Оболочка приложения кэшируется для работы без сети; только в собранной версии.
 // В Android-приложении интерфейс и так лежит в APK.

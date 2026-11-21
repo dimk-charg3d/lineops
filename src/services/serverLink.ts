@@ -696,6 +696,25 @@ export class ServerLink {
     this.timer = setTimeout(() => this.open(), delay);
   }
 
+  reconnectNow() {
+    if (this.stopped) return;
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    if (this.connectTimer) { clearTimeout(this.connectTimer); this.connectTimer = null; }
+    if (this.socket) {
+      const dead = this.socket;
+      dead.onclose = dead.onmessage = dead.onerror = null;
+      try { dead.close(); } catch { /* уже закрыт */ }
+      this.socket = null;
+    }
+    this.open();
+  }
+
+  touch() {
+    if (this.status === 'open' && this.socket && this.socket.readyState === 1) {
+      try { this.socket.send(JSON.stringify({ t: 'seen', ts: Date.now() })); } catch { /* сокет в процессе */ }
+    }
+  }
+
   /** @returns true, если сообщение ушло или поставлено в очередь отправки */
   send(msg: Record<string, unknown>): boolean {
     if (this.status === 'open' && this.socket && this.socket.readyState === 1) {

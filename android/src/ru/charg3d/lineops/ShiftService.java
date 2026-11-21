@@ -13,8 +13,12 @@ import android.media.RingtoneManager;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
+import android.net.wifi.WifiManager;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Смена инженера: постоянное уведомление «на смене» держит процесс живым, а
@@ -35,6 +39,8 @@ public class ShiftService extends Service {
     private static final long[] CHAT_VIBRATION = {0, 80, 40, 80};
 
     private PowerManager.WakeLock wake;
+    private WifiManager.WifiLock wifiLock;
+    private ScheduledExecutorService executor;
     private static String lastCallId;
 
     static void start(Context ctx, String title) {
@@ -66,11 +72,36 @@ public class ShiftService extends Service {
             // Смена не длиннее 14 часов: забытая блокировка не посадит батарею насовсем
             wake.acquire(14L * 60 * 60 * 1000);
         }
+        if (wifiLock == null) {
+            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+            if (wm != null) {
+                wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "LineOps:wifi");
+                wifiLock.setReferenceCounted(false);
+                wifiLock.acquire();
+            }
+        }
+        if (executor == null || executor.isShutdown()) {
+            executor = Executors.newSingleThreadScheduledExecutor();
+            executor.scheduleWithFixedDelay(() -> {
+                MainActivity act = MainActivity.getInstance();
+                if (act != null) {
+                    act.runOnUiThread(act::pingWebView);
+                }
+            }, 2, 5, TimeUnit.SECONDS);
+        }
         return START_NOT_STICKY;
     }
 
     @Override
     public void onDestroy() {
+        if (executor != null) {
+            executor.shutdownNow();
+            executor = null;
+        }
+        if (wifiLock != null && wifiLock.isHeld()) {
+            wifiLock.release();
+            wifiLock = null;
+        }
         if (wake != null && wake.isHeld()) wake.release();
         wake = null;
         super.onDestroy();

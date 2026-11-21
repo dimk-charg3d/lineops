@@ -16,7 +16,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Worker, CategoryCode, ThemeMode, Stand, Facility, OtoTask, CrewNotification } from '../types';
 import { SVO_FACILITIES } from '../constants';
-import { X, Smartphone, Copy, Check, ChevronDown, Phone } from 'lucide-react';
+import { X, Smartphone, Copy, Check, ChevronDown, Phone, ZoomIn } from 'lucide-react';
 import { CATEGORY_NAME, VEHICLE_LABEL, workerStatusOf } from '../utils/workerStatus';
 import { phoneFor, telHref } from '../utils/contact';
 import { DEFAULT_POSITION, POSITION_SUGGESTIONS, shortName } from '../engine/roster';
@@ -130,6 +130,7 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
   const [walkInput, setWalkInput] = useState('');
   const [editOpen, setEditOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [qrZoomed, setQrZoomed] = useState(false);
 
   const workerId = worker?.id;
   useEffect(() => {
@@ -144,16 +145,22 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
     setWalkInput(worker.walkKmH ? String(worker.walkKmH) : '');
     setEditOpen(false);
     setCopied(false);
+    setQrZoomed(false);
     // Форма заполняется при открытии карточки, а не на каждый тик симуляции
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workerId, isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (qrZoomed) setQrZoomed(false);
+        else onClose();
+      }
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose]);
+  }, [isOpen, qrZoomed, onClose]);
 
   const appUrl = useMemo(() => {
     if (!worker) return '';
@@ -341,7 +348,18 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
 
         {/* Фирменное приложение LineOps */}
         <section className="ui-card p-3 flex gap-3.5 items-center">
-          <QrCode value={appUrl} size={132} title={`Вход в приложение: ${worker.name}`} />
+          <button
+            type="button"
+            onClick={() => setQrZoomed(true)}
+            className="relative group cursor-zoom-in shrink-0 rounded-lg p-1 bg-white hover:ring-2 hover:ring-[var(--accent)] transition-all focus:outline-none"
+            title="Нажмите, чтобы увеличить QR-код"
+            aria-label="Увеличить QR-код для входа"
+          >
+            <QrCode value={appUrl} size={132} title={`Вход в приложение: ${worker.name}`} />
+            <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity rounded-lg flex items-center justify-center text-white">
+              <ZoomIn className="w-6 h-6 drop-shadow" />
+            </div>
+          </button>
           <div className="min-w-0 space-y-1.5 flex-1">
             <div className="text-[14px] font-semibold flex items-center gap-1.5">
               <Smartphone className="w-4 h-4" style={{ color: 'var(--accent-text)' }} />
@@ -454,6 +472,55 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
           )}
         </div>
       </div>
+
+      {qrZoomed && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fadeIn"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setQrZoomed(false)}
+        >
+          <div
+            className="ui-panel max-w-[360px] w-full p-5 flex flex-col items-center text-center space-y-4"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="w-full flex items-center justify-between pb-1.5 border-b border-[var(--border)]">
+              <div className="text-left min-w-0">
+                <div className="text-[14px] font-bold truncate">{worker.fullName ?? worker.name}</div>
+                <div className="text-[12px] truncate" style={{ color: 'var(--text-3)' }}>
+                  ID: <span className="num font-semibold">{shiftId ?? worker.id}</span>
+                  {shiftRoom && <> · смена <span className="num font-semibold">{shiftRoom}</span></>}
+                  {shiftPin && <> · PIN <span className="num font-semibold">{shiftPin}</span></>}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="ui-btn ui-btn-icon shrink-0 ml-2"
+                onClick={() => setQrZoomed(false)}
+                aria-label="Закрыть"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3 bg-white rounded-xl shadow-lg">
+              <QrCode value={appUrl} size={256} title={`Вход в приложение: ${worker.name}`} />
+            </div>
+
+            <div className="text-[12.5px] leading-relaxed" style={{ color: 'var(--text-2)' }}>
+              Наведите камеру телефона на QR-код для входа в приложение инженера
+            </div>
+
+            <button
+              type="button"
+              className="ui-btn w-full justify-center"
+              onClick={() => setQrZoomed(false)}
+            >
+              Закрыть
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
