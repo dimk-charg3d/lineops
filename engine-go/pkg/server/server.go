@@ -38,17 +38,34 @@ type Command struct {
 	Payload json.RawMessage `json:"payload"`
 }
 
-// Server HTTP API и рассылка состояния смены
+// DeltaEvent атомарное событие дельта-протокола со сквозным номером sequence
+type DeltaEvent struct {
+	Seq       uint64          `json:"seq"`
+	Timestamp int64           `json:"time"`
+	Type      string          `json:"type"`
+	Payload   json.RawMessage `json:"payload,omitempty"`
+}
+
+// Server HTTP API и рассылка состояния смены с поддержкой дельта-протокола
 type Server struct {
 	eng        *engine.ShiftEngine
 	corsOrigin string
 	mu         sync.Mutex
 	clients    map[*websocket.Conn]*sync.Mutex
+	seq        uint64
+	seqMu      sync.Mutex
+	ringBuf    []DeltaEvent
+	ringHead   int
 }
 
 // New сервер над сменой eng; corsOrigin — значение Access-Control-Allow-Origin (пусто — без CORS)
 func New(eng *engine.ShiftEngine, corsOrigin string) *Server {
-	return &Server{eng: eng, corsOrigin: corsOrigin, clients: map[*websocket.Conn]*sync.Mutex{}}
+	return &Server{
+		eng:        eng,
+		corsOrigin: corsOrigin,
+		clients:    map[*websocket.Conn]*sync.Mutex{},
+		ringBuf:    make([]DeltaEvent, 0, 2048),
+	}
 }
 
 // Handler маршруты API
@@ -318,7 +335,56 @@ func RandomShift(g *core.AirfieldGraph, nTasks, nWorkers int, seed int64) ([]*co
 	return tasks, workers
 }
 
-// ws: при подключении — снимок смены, дальше снимки 2 раза в секунду; команды
+// recordDelta сохраняет событие в кольцевой буфер и возвращает монотонный sequence
+func (s *Server) recordDelta(kind string, payload any) uint64 {
+	s.seqMu.Lock()
+	defer s.seqMu.Unlock()
+	s.seq++
+	var raw json.RawMessage
+	if payload != nil {
+		raw, _ = json.Marshal(payload)
+	}
+	evt := DeltaEvent{
+		Seq:       s.seq,
+		Timestamp: time.Now().UnixMilli(),
+		Type:      kind,
+		Payload:   raw,
+	}
+	if len(s.ringBuf) < 2048 {
+		s.ringBuf = append(s.ringBuf, evt)
+	} else {
+		s.ringBuf[s.ringHead] = evt
+		s.ringHead = (s.ringHead + 1) % 2048
+	}
+	return s.seq
+}
+
+// currentSeq возвращает текущий сквозной номер событий
+func (s *Server) currentSeq() uint64 {
+	s.seqMu.Lock()
+	defer s.seqMu.Unlock()
+	return s.seq
+}
+
+// deltasSince возвращает срез пропущенных событий после sinceSeq
+func (s *Server) deltasSince(sinceSeq uint64) []DeltaEvent {
+	if sinceSeq >= s.seq {
+		return []DeltaEvent{}
+	}
+	count := s.seq - sinceSeq
+	if count > uint64(len(s.ringBuf)) {
+		return nil // Отставание превысило размер кольцевого буфера
+	}
+	out := make([]DeltaEvent, 0, count)
+	for _, e := range s.ringBuf {
+		if e.Seq > sinceSeq && e.Seq <= s.seq {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// ws: при подключении — снимок смены со сквозным seq, дальше снимки 2 раза в секунду; команды
 // клиента подтверждаются {"t":"ack","id":…,"ok":…}
 func (s *Server) ws(c *websocket.Conn) {
 	defer func() {
@@ -337,11 +403,28 @@ func (s *Server) ws(c *websocket.Conn) {
 		_ = c.Close()
 	}()
 	c.MaxPayloadBytes = maxBodyBytes
-	send(c, lock, map[string]any{"t": "state", "state": s.eng.Snapshot()})
+	send(c, lock, map[string]any{"t": "state", "seq": s.currentSeq(), "state": s.eng.Snapshot()})
 	for {
 		var cmd Command
 		if err := websocket.JSON.Receive(c, &cmd); err != nil {
 			return
+		}
+		if cmd.Type == "SYNC_DELTAS" {
+			var p struct {
+				SinceSeq uint64 `json:"since_seq"`
+			}
+			if err := json.Unmarshal(cmd.Payload, &p); err == nil {
+				s.seqMu.Lock()
+				deltas := s.deltasSince(p.SinceSeq)
+				cur := s.seq
+				s.seqMu.Unlock()
+				if deltas == nil {
+					send(c, lock, map[string]any{"t": "resync_required", "seq": cur, "state": s.eng.Snapshot()})
+				} else {
+					send(c, lock, map[string]any{"t": "deltas", "seq": cur, "deltas": deltas})
+				}
+				continue
+			}
 		}
 		err := s.apply(cmd)
 		ack := map[string]any{"t": "ack", "id": cmd.ID, "ok": err == nil}
@@ -359,39 +442,59 @@ func (s *Server) apply(cmd Command) error {
 		if err := json.Unmarshal(cmd.Payload, &t); err != nil {
 			return err
 		}
-		_, err := s.eng.CreateCall(t)
+		res, err := s.eng.CreateCall(t)
+		if err == nil {
+			s.recordDelta("CREATE_CALL", res)
+		}
 		return err
 	case "CANCEL_CALL":
 		var p struct{ ID string }
 		if err := json.Unmarshal(cmd.Payload, &p); err != nil {
 			return err
 		}
-		return s.eng.CancelCall(p.ID)
+		err := s.eng.CancelCall(p.ID)
+		if err == nil {
+			s.recordDelta("CANCEL_CALL", p.ID)
+		}
+		return err
 	case "SET_WEATHER":
 		var p struct{ Weather core.WeatherMode }
 		if err := json.Unmarshal(cmd.Payload, &p); err != nil {
 			return err
 		}
-		return s.eng.SetWeather(p.Weather)
+		err := s.eng.SetWeather(p.Weather)
+		if err == nil {
+			s.recordDelta("SET_WEATHER", p.Weather)
+		}
+		return err
 	case "SET_SPEED":
 		var p struct{ Speed float64 }
 		if err := json.Unmarshal(cmd.Payload, &p); err != nil {
 			return err
 		}
-		return s.eng.SetSpeed(p.Speed)
+		err := s.eng.SetSpeed(p.Speed)
+		if err == nil {
+			s.recordDelta("SET_SPEED", p.Speed)
+		}
+		return err
 	case "SET_PAUSED":
 		var p struct{ Paused bool }
 		if err := json.Unmarshal(cmd.Payload, &p); err != nil {
 			return err
 		}
 		s.eng.SetPaused(p.Paused)
+		s.recordDelta("SET_PAUSED", p.Paused)
 		return nil
 	case "SET_PRIORITY_MODE":
 		var p struct{ Mode core.PriorityMode }
 		if err := json.Unmarshal(cmd.Payload, &p); err != nil {
 			return err
 		}
-		return s.eng.SetPriorityMode(p.Mode)
+		err := s.eng.SetPriorityMode(p.Mode)
+		if err == nil {
+			s.recordDelta("SET_PRIORITY_MODE", p.Mode)
+		}
+		return err
 	default:
 		return fmt.Errorf("неизвестная команда %q", cmd.Type)
 	}
@@ -416,7 +519,8 @@ func (s *Server) broadcast() {
 		targets[c] = l
 	}
 	s.mu.Unlock()
-	msg := map[string]any{"t": "state", "state": s.eng.Snapshot()}
+	seq := s.recordDelta("TICK", nil)
+	msg := map[string]any{"t": "state", "seq": seq, "state": s.eng.Snapshot()}
 	for c, l := range targets {
 		if !send(c, l, msg) {
 			_ = c.Close()
