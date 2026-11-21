@@ -136,9 +136,46 @@ export function VoiceDispatchWidget({
       return;
     }
 
-    setErrorMsg(action.reason ? `${action.reason}. Услышано: «${text}»` : `Не распознано: «${text}»`);
-    radioAudio.playCancel();
-    setTimeout(() => setErrorMsg(null), 3500);
+    // Семантический ИИ-фоллбек: если регулярка не совпала, запрашиваем разбор свободной речи у Copilot AI (/api/ai/parse-call)
+    void fetch('/api/ai/parse-call', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text })
+    })
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => {
+        const parsed = data?.parsed;
+        if (parsed?.stand) {
+          const rawStand = String(parsed.stand).trim();
+          const matchedStand =
+            knownStandIdsRef.current.find(
+              s => s.toLowerCase() === rawStand.toLowerCase() || s.endsWith(rawStand) || s.replace(/^(?:STAND_|St-?)/i, '').toLowerCase() === rawStand.toLowerCase()
+            ) || rawStand;
+
+          const aiAction: VoiceAction = {
+            type: 'CREATE_TASK',
+            standId: matchedStand,
+            defectId: parsed.ataChapter ? `ATA_${parsed.ataChapter}` : 'DEF_GEN',
+            defectName: parsed.defectName || 'Техническая неисправность ВС',
+            priority: (parsed.priority === 'AOG' || parsed.priority === 'URGENT') ? parsed.priority : 'ROUTINE',
+            crew: Array.isArray(parsed.crew) && parsed.crew.length > 0
+              ? parsed.crew.map((c: any) => ({ categoryCode: (c.category || 'B1') as any, count: Number(c.count) || 1 }))
+              : undefined,
+            description: `${parsed.defectName || 'Неисправность'} (Copilot AI: ATA ${parsed.ataChapter || '29'})`,
+            rawText: text
+          };
+          triggerConfirmation(aiAction);
+          return;
+        }
+        setErrorMsg(action.reason ? `${action.reason}. Услышано: «${text}»` : `Не распознано: «${text}»`);
+        radioAudio.playCancel();
+        setTimeout(() => setErrorMsg(null), 3500);
+      })
+      .catch(() => {
+        setErrorMsg(action.reason ? `${action.reason}. Услышано: «${text}»` : `Не распознано: «${text}»`);
+        radioAudio.playCancel();
+        setTimeout(() => setErrorMsg(null), 3500);
+      });
   }, [triggerConfirmation, execute, cancel]);
 
   // Стабильная инициализация сессии распознавания речи (один раз на жизненный цикл)

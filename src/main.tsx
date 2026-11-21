@@ -6,6 +6,7 @@ import ShiftLeadApp from './shiftLead/ShiftLeadApp'
 import { UpdateBanner } from './components/UpdateBanner'
 import { SplashGate } from './components/Splash'
 import { isNativeApp } from './services/nativeShell'
+import { isDesktopApp } from './services/desktop'
 import { net } from './services/net'
 import { initDevtoolsBanner } from './services/devtoolsBanner'
 import './index.css'
@@ -54,8 +55,8 @@ function RootApp() {
 ReactDOM.createRoot(document.getElementById('root')!).render(<RootApp />);
 
 // Оболочка приложения кэшируется для работы без сети; только в собранной версии.
-// В Android-приложении интерфейс и так лежит в APK.
-if (import.meta.env.PROD && 'serviceWorker' in navigator && !isNativeApp()) {
+// В Android-приложении интерфейс и так лежит в APK; в десктопном приложении работает встроенный шлюз.
+if (import.meta.env.PROD && 'serviceWorker' in navigator && !isNativeApp() && !isDesktopApp()) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js').catch(() => { /* без service worker сайт работает как обычно */ })
   })
