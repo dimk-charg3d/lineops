@@ -36,7 +36,13 @@ func (g *AirfieldGraph) originsOf(p Point) originPair {
 
 // WorkerETA время, за которое сотрудник доберётся до стоянки, с путевыми точками
 func (g *AirfieldGraph) WorkerETA(w *Worker, standID string, weather WeatherMode) ETA {
-	e := g.etaFrom(g.originsOf(w.Position), w.HasVehicle, standID, weather)
+	return g.WorkerETAWithDayPart(w, standID, weather, DayPartDay)
+}
+
+// WorkerETAWithDayPart время в пути с учётом погоды и времени суток (день / ночь)
+func (g *AirfieldGraph) WorkerETAWithDayPart(w *Worker, standID string, weather WeatherMode, dayPart DayPart) ETA {
+	ws := CombinedWeatherProfile(weather, dayPart)
+	e := g.etaFromProfile(g.originsOf(w.Position), w.HasVehicle, standID, ws)
 	if !math.IsInf(e.Minutes, 1) {
 		e.Waypoints = g.routePoints(w.Position, w.HasVehicle, standID, e)
 	}
@@ -104,12 +110,13 @@ func (g *AirfieldGraph) svoPlan(os originPair, driving bool, standID string, ws 
 	return plan{eta: direct, dist: dist}
 }
 
-// etaFrom — числа calculateWorkerToStandEta из src/services/dijkstra.ts (сверяются тестом
-// с выгрузкой из TS). Пеший может дойти до автопарка и доехать на машине, если так быстрее;
-// в каждом автопарке считается свободная машина (учёт машин — у TS-ядра). Машина в тоннель
-// МТК не въезжает: на ту сторону водитель едет до портала, машина остаётся, дальше поездом.
+// etaFrom — обратная совместимость по погоде
 func (g *AirfieldGraph) etaFrom(os originPair, hasVehicle bool, standID string, weather WeatherMode) ETA {
-	ws := ProfileFor(weather)
+	return g.etaFromProfile(os, hasVehicle, standID, ProfileFor(weather))
+}
+
+// etaFromProfile — числа calculateWorkerToStandEta с произвольным профилем погоды и времени суток
+func (g *AirfieldGraph) etaFromProfile(os originPair, hasVehicle bool, standID string, ws WeatherProfile) ETA {
 	best := g.svoPlan(os, hasVehicle, standID, ws)
 	leaves := ""
 	if hasVehicle && math.IsInf(best.eta, 1) && g.hasTunnel {

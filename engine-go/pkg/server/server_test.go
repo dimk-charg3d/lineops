@@ -1,7 +1,11 @@
 package server
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -166,5 +170,171 @@ func TestWebSocket_StateAndCommands(t *testing.T) {
 	s := eng.Snapshot()
 	if len(s.ActiveTasks) != 1 || s.SimSpeed != 10 || !s.IsPaused {
 		t.Fatalf("команды применены: %+v", s)
+	}
+}
+
+func TestShiftLifecycleEndpoints(t *testing.T) {
+	ts, eng := newServer(t, "")
+
+	// GET /api/health
+	code, h := do(t, "GET", ts.URL+"/api/health", "")
+	if code != 200 || h["ok"] != true || h["workers"].(float64) < 1 {
+		t.Fatalf("/api/health: %d %+v", code, h)
+	}
+
+	// POST /api/v1/shift/start
+	code, resp := do(t, "POST", ts.URL+"/api/v1/shift/start", "")
+	if code != 200 || resp["ok"] != true || eng.Status() != engine.ShiftRunning {
+		t.Fatalf("start: %d %+v", code, resp)
+	}
+
+	// POST /api/v1/shift/pause
+	code, resp = do(t, "POST", ts.URL+"/api/v1/shift/pause", "")
+	if code != 200 || resp["paused"] != true || eng.Status() != engine.ShiftPaused {
+		t.Fatalf("pause: %d %+v", code, resp)
+	}
+
+	// POST /api/v1/shift/resume
+	code, resp = do(t, "POST", ts.URL+"/api/v1/shift/resume", "")
+	if code != 200 || resp["paused"] != false || eng.Status() != engine.ShiftRunning {
+		t.Fatalf("resume: %d %+v", code, resp)
+	}
+
+	// POST /api/v1/shift/tick
+	simTime0 := eng.Snapshot().SimTime
+	code, resp = do(t, "POST", ts.URL+"/api/v1/shift/tick", `{"dtSec":60}`)
+	if code != 200 || resp["ok"] != true || !eng.Snapshot().SimTime.After(simTime0) {
+		t.Fatalf("tick: %d %+v", code, resp)
+	}
+
+	// POST /api/v1/shift/speed
+	code, resp = do(t, "POST", ts.URL+"/api/v1/shift/speed", `{"speed":5}`)
+	if code != 200 || resp["speed"].(float64) != 5 {
+		t.Fatalf("speed: %d %+v", code, resp)
+	}
+
+	// GET /api/v1/shift/report
+	code, rpt := do(t, "GET", ts.URL+"/api/v1/shift/report", "")
+	if code != 200 || rpt["workers"].(float64) != 1 {
+		t.Fatalf("report: %d %+v", code, rpt)
+	}
+
+	// POST /api/v1/shift/stop
+	code, resp = do(t, "POST", ts.URL+"/api/v1/shift/stop", "")
+	if code != 200 || eng.Status() != engine.ShiftStopped {
+		t.Fatalf("stop: %d %+v", code, resp)
+	}
+}
+
+func TestShiftSnapshotRestoreEndpoints(t *testing.T) {
+	ts, eng := newServer(t, "")
+	stand := core.SVO.StandIDs()[0]
+	_, _ = do(t, "POST", ts.URL+"/api/v1/calls", `{"standId":"`+stand+`","categoryCode":"B1"}`)
+
+	// GET /api/v1/shift/snapshot
+	code, snapResp := do(t, "GET", ts.URL+"/api/v1/shift/snapshot", "")
+	if code != 200 || snapResp["v"].(float64) != 1 || snapResp["snapshot"] == nil {
+		t.Fatalf("snapshot: %d %+v", code, snapResp)
+	}
+
+	snapRaw, _ := json.Marshal(snapResp["snapshot"])
+
+	// Новый сервер, восстанавливаем снимок
+	ts2, eng2 := newServer(t, "")
+	code, restResp := do(t, "POST", ts2.URL+"/api/v1/shift/restore", `{"snapshot":`+string(snapRaw)+`}`)
+	if code != 200 || restResp["ok"] != true {
+		t.Fatalf("restore: %d %+v", code, restResp)
+	}
+
+	if len(eng2.Snapshot().ActiveTasks) != len(eng.Snapshot().ActiveTasks) {
+		t.Fatalf("задачи не восстановились: %d vs %d", len(eng2.Snapshot().ActiveTasks), len(eng.Snapshot().ActiveTasks))
+	}
+}
+
+func TestWorkersAndSceneEndpoints(t *testing.T) {
+	ts, eng := newServer(t, "")
+
+	// GET /api/v1/workers
+	res, err := http.Get(ts.URL + "/api/v1/workers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var workers []core.Worker
+	_ = json.NewDecoder(res.Body).Decode(&workers)
+	if len(workers) != 1 || workers[0].ID != "B1-01" {
+		t.Fatalf("workers: %+v", workers)
+	}
+
+	// GET /api/v1/workers/B1-01
+	code, w := do(t, "GET", ts.URL+"/api/v1/workers/B1-01", "")
+	if code != 200 || w["id"] != "B1-01" {
+		t.Fatalf("get worker: %d %+v", code, w)
+	}
+
+	// POST /api/v1/workers
+	code, added := do(t, "POST", ts.URL+"/api/v1/workers", `{"id":"B2-99","name":"Петров","categoryCode":"B2"}`)
+	if code != 201 || added["id"] != "B2-99" || len(eng.Snapshot().Workers) != 2 {
+		t.Fatalf("add worker: %d %+v", code, added)
+	}
+
+	// GET /api/v1/scene
+	code, scene := do(t, "GET", ts.URL+"/api/v1/scene", "")
+	if code != 200 || scene["vertices"].(float64) < 300 {
+		t.Fatalf("scene: %d %+v", code, scene)
+	}
+}
+
+func TestServer_IPC_Stream(t *testing.T) {
+	_, eng := newServer(t, "")
+	srv := New(eng, "")
+
+	inReader, inWriter := io.Pipe()
+	outReader, outWriter := io.Pipe()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	go func() {
+		_ = srv.RunIPC(ctx, inReader, outWriter)
+	}()
+
+	sendCmd := func(cmd Command) IPCResponse {
+		raw, _ := json.Marshal(cmd)
+		_, _ = fmt.Fprintf(inWriter, "%s\n", raw)
+
+		scanner := bufio.NewScanner(outReader)
+		if !scanner.Scan() {
+			t.Fatalf("нет ответа IPC")
+		}
+		var resp IPCResponse
+		if err := json.Unmarshal(scanner.Bytes(), &resp); err != nil {
+			t.Fatalf("битый ответ IPC: %v", err)
+		}
+		return resp
+	}
+
+	// 1. START_SHIFT
+	resp := sendCmd(Command{ID: 1, Type: "START_SHIFT"})
+	if !resp.OK || resp.ID != 1 {
+		t.Fatalf("IPC start: %+v", resp)
+	}
+
+	// 2. TICK
+	resp = sendCmd(Command{ID: 2, Type: "TICK", Payload: json.RawMessage(`{"dtSec":60}`)})
+	if !resp.OK || resp.ID != 2 {
+		t.Fatalf("IPC tick: %+v", resp)
+	}
+
+	// 3. GET_SNAPSHOT
+	resp = sendCmd(Command{ID: 3, Type: "GET_SNAPSHOT"})
+	if !resp.OK || resp.Result == nil {
+		t.Fatalf("IPC snapshot: %+v", resp)
+	}
+
+	// 4. STOP_SHIFT
+	resp = sendCmd(Command{ID: 4, Type: "STOP_SHIFT"})
+	if !resp.OK || eng.Status() != engine.ShiftStopped {
+		t.Fatalf("IPC stop: %+v", resp)
 	}
 }

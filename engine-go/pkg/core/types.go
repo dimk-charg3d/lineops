@@ -94,6 +94,14 @@ type Worker struct {
 	Route       []Point `json:"route,omitempty"`
 	RouteMin    float64 `json:"routeMin,omitempty"`
 	ProgressMin float64 `json:"progressMin,omitempty"`
+
+	// Усталость и перерывы (FRMS)
+	FatigueScore       float64 `json:"fatigueScore,omitempty"`       // 0.0 .. 1.0
+	ConsecutiveWorkMin float64 `json:"consecutiveWorkMin,omitempty"` // непрерывная работа без перерыва, мин
+	TotalWorkMin       float64 `json:"totalWorkMin,omitempty"`       // всего отработано за смену, мин
+	BreakRemainingMin  float64 `json:"breakRemainingMin,omitempty"`  // остаток времени текущего перерыва, мин
+	NeedsRest          bool    `json:"needsRest,omitempty"`          // флаг необходимости перерыва
+	IsReserve          bool    `json:"isReserve,omitempty"`          // сотрудник находится в оперативном резерве
 }
 
 // CrewRequirement состав бригады по главе ATA
@@ -131,6 +139,10 @@ type OtoTask struct {
 	SLABreached bool         `json:"slaBreached,omitempty"`
 	WorkLeftMin float64      `json:"workLeftMin,omitempty"`
 	CompletedAt *time.Time   `json:"completedAt,omitempty"`
+
+	ReservedWorkerID string      `json:"reservedWorkerId,omitempty"` // пред-резерв сотрудника (lookahead)
+	ElapsedQueueMin  float64     `json:"elapsedQueueMin,omitempty"`  // время ожидания в очереди, мин
+	Escalation       *Escalation `json:"escalation,omitempty"`       // эскалация начальнику смены
 }
 
 // Requirements состав бригады: без requiredCrew — один специалист категории вызова
@@ -187,8 +199,9 @@ type DispatchAssignment struct {
 
 // DispatchPlan план назначений на очередь вызовов
 type DispatchPlan struct {
-	Assignments []DispatchAssignment `json:"assignments"`
-	Unassigned  []string             `json:"unassignedTaskIds"` // вызовы, где хотя бы один слот пуст
-	TotalCost   float64              `json:"totalCost"`
-	DurationMs  float64              `json:"durationMs"`
+	Assignments []DispatchAssignment   `json:"assignments"`
+	Unassigned  []string               `json:"unassignedTaskIds"`     // вызовы, где хотя бы один слот пуст
+	Escalations map[string]*Escalation `json:"escalations,omitempty"` // эскалации начальнику смены по неназначенным задачам
+	TotalCost   float64                `json:"totalCost"`
+	DurationMs  float64                `json:"durationMs"`
 }

@@ -212,3 +212,121 @@ func TestConcurrentAccess(t *testing.T) {
 		t.Fatalf("все 80 вызовов учтены: активных %d, закрыто %d", len(s.ActiveTasks), s.CompletedTasks)
 	}
 }
+
+func TestShiftLifecycle_Management(t *testing.T) {
+	e := New(nil, start)
+	if e.Status() != ShiftCreated {
+		t.Fatalf("начальный статус должен быть CREATED, получен: %s", e.Status())
+	}
+
+	if err := e.Start(); err != nil {
+		t.Fatalf("ошибка запуска: %v", err)
+	}
+	if !e.IsRunning() || e.Status() != ShiftRunning {
+		t.Fatalf("статус после Start() должен быть RUNNING: %s", e.Status())
+	}
+
+	e.Pause()
+	if !e.IsPaused() || e.Status() != ShiftPaused {
+		t.Fatalf("статус после Pause() должен быть PAUSED: %s", e.Status())
+	}
+
+	e.Tick(60)
+	if !e.Snapshot().SimTime.Equal(start) {
+		t.Fatalf("на паузе время не должно идти: %v", e.Snapshot().SimTime)
+	}
+
+	e.Resume()
+	if !e.IsRunning() || e.Status() != ShiftRunning {
+		t.Fatalf("статус после Resume() должен быть RUNNING: %s", e.Status())
+	}
+
+	e.Tick(60)
+	if e.Snapshot().SimTime.Equal(start) {
+		t.Fatalf("после Resume время должно продвинуться: %v", e.Snapshot().SimTime)
+	}
+
+	e.Stop()
+	if !e.IsStopped() || e.Status() != ShiftStopped {
+		t.Fatalf("статус после Stop() должен быть STOPPED: %s", e.Status())
+	}
+
+	if err := e.Start(); !errors.Is(err, ErrShiftStopped) {
+		t.Fatalf("повторный Start остановленной смены должен возвращать ErrShiftStopped: %v", err)
+	}
+
+	stand := core.SVO.StandIDs()[0]
+	if _, err := e.CreateCall(core.OtoTask{StandID: stand}); !errors.Is(err, ErrShiftStopped) {
+		t.Fatalf("CreateCall в остановленной смене должен возвращать ErrShiftStopped: %v", err)
+	}
+}
+
+func TestShiftSnapshot_RestoreRoundTrip(t *testing.T) {
+	e := newShift(t, core.Worker{ID: "B1-01", Name: "Иванов", CategoryCode: core.CatB1, Position: at(t, "PTO_1"), HasVehicle: true})
+	stand := nearStand(t, "PTO_1")
+	call, err := e.CreateCall(core.OtoTask{StandID: stand, Priority: core.PriorityURGENT, CategoryCode: core.CatB1, WorkMin: 15})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Продвигаем до выезда
+	e.Advance(30)
+	snap1 := e.Snapshot()
+	if snap1.Status != ShiftRunning || len(snap1.ActiveTasks) != 1 || len(snap1.Workers) != 1 {
+		t.Fatalf("снимок некорректен: %+v", snap1)
+	}
+
+	// Восстанавливаем в новую смену
+	e2, err := NewFromSnapshot(nil, snap1)
+	if err != nil {
+		t.Fatalf("ошибка восстановления NewFromSnapshot: %v", err)
+	}
+	snap2 := e2.Snapshot()
+	if snap2.SimTime != snap1.SimTime || snap2.Status != snap1.Status || len(snap2.ActiveTasks) != 1 {
+		t.Fatalf("восстановленный снимок не совпадает: %+v vs %+v", snap1, snap2)
+	}
+
+	// Продолжаем обе симуляции параллельно — они должны дать идентичный результат
+	_ = run(e, 35, func(s State) bool { return s.CompletedTasks == 1 })
+	_ = run(e2, 35, func(s State) bool { return s.CompletedTasks == 1 })
+
+	res1 := e.Snapshot()
+	res2 := e2.Snapshot()
+	if res1.CompletedTasks != res2.CompletedTasks || res1.SLAViolations != res2.SLAViolations {
+		t.Fatalf("расхождение результатов после продолжения симуляции: %+v vs %+v", res1, res2)
+	}
+
+	// Проверяем архивные задачи
+	archived := e.ArchivedTasks()
+	if len(archived) != 1 || archived[0].ID != call.ID || archived[0].Status != core.TaskDone {
+		t.Fatalf("завершённый вызов должен быть в архиве: %+v", archived)
+	}
+	if tk, ok := e.GetTask(call.ID); !ok || tk.Status != core.TaskDone {
+		t.Fatalf("GetTask должен находить архивный вызов: %+v", tk)
+	}
+}
+
+func TestWorker_Management(t *testing.T) {
+	e := New(nil, start)
+	w := core.Worker{ID: "A-01", Name: "Техник", CategoryCode: core.CatA, Position: at(t, "AK_1")}
+	if err := e.AddWorker(w); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.Workers()) != 1 {
+		t.Fatalf("Workers() len = %d", len(e.Workers()))
+	}
+	wGot, ok := e.GetWorker("A-01")
+	if !ok || wGot.Name != "Техник" {
+		t.Fatalf("GetWorker не нашёл сотрудника: %+v", wGot)
+	}
+	if _, ok := e.GetWorker("UNKNOWN"); ok {
+		t.Fatalf("GetWorker вернул true для неизвестного")
+	}
+
+	if err := e.RemoveWorker("A-01"); err != nil {
+		t.Fatalf("RemoveWorker error: %v", err)
+	}
+	if len(e.Workers()) != 0 {
+		t.Fatalf("после удаления пул должен быть пуст")
+	}
+}

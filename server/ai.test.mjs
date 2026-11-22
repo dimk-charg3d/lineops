@@ -1,9 +1,40 @@
 import http from 'node:http';
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { parseCall, melAdvice, explainDispatch, shiftSummary, copilotQuery } from './ai.mjs';
 import { createApp } from './app.mjs';
 import { openStore } from './store.mjs';
-import { ShiftEngine } from '../src/engine/ShiftEngine';
+import { ShiftEngine } from './build/engine.mjs';
+
+let describe, it, beforeAll, afterAll, expect;
+
+if (process.env.VITEST) {
+  const v = await import('vitest');
+  describe = v.describe;
+  it = v.it;
+  beforeAll = v.beforeAll;
+  afterAll = v.afterAll;
+  expect = v.expect;
+} else {
+  const t = await import('node:test');
+  const a = await import('node:assert/strict');
+  describe = t.describe;
+  it = t.it;
+  beforeAll = t.before;
+  afterAll = t.after;
+  const assert = a.default;
+  expect = actual => ({
+    toBe: expected => assert.strictEqual(actual, expected),
+    toEqual: expected => assert.deepStrictEqual(actual, expected),
+    toContain: item => {
+      if (typeof actual === 'string' || Array.isArray(actual)) {
+        assert.ok(actual.includes(item), `Expected ${JSON.stringify(actual)} to contain ${JSON.stringify(item)}`);
+      } else {
+        assert.ok(item in actual, `Expected ${JSON.stringify(actual)} to contain ${item}`);
+      }
+    },
+    toBeGreaterThan: n => assert.ok(actual > n, `Expected ${actual} > ${n}`),
+    toBeNull: () => assert.strictEqual(actual, null)
+  });
+}
 
 describe('LineOps Copilot AI', () => {
   it('парсинг вызова извлекает борт, стоянку, рейс и дефект', async () => {
@@ -14,6 +45,30 @@ describe('LineOps Copilot AI', () => {
     expect(res.parsed.ataChapter).toBe('29');
     expect(res.parsed.priority).toBe('AOG');
     expect(res.parsed.recommendedSpecialization).toBe('B1');
+  });
+
+  it('парсинг устойчив к вариациям фраз: кириллица, предлоги, разные форматы стоянок', async () => {
+    // Кириллический префикс борта и номер рейса
+    const res1 = await parseCall('борт РА-89014 на 115 стоянке рейс СУ-1420 течь масла двигателя AOG');
+    expect(res1.parsed.aircraft).toBe('RA-89014');
+    expect(res1.parsed.stand).toBe('115');
+    expect(res1.parsed.flight).toBe('SU-1420');
+    expect(res1.parsed.ataChapter).toBe('73');
+    expect(res1.parsed.priority).toBe('AOG');
+
+    // Чистый номер борта "борт 73012" и предлог "на 104-й"
+    const res2 = await parseCall('борт 73012 на 104-й отказ генератора шины питания');
+    expect(res2.parsed.aircraft).toBe('RA-73012');
+    expect(res2.parsed.stand).toBe('104');
+    expect(res2.parsed.ataChapter).toBe('24');
+    expect(res2.parsed.recommendedSpecialization).toBe('B2');
+
+    // Префикс стоянки S104A и рейс АФЛ
+    const res3 = await parseCall('стоянка S104A рейс АФЛ-210 обледенение датчиков пвд');
+    expect(res3.parsed.stand).toBe('104A');
+    expect(res3.parsed.flight).toBe('SU-210');
+    expect(res3.parsed.ataChapter).toBe('30');
+    expect(res3.parsed.recommendedSpecialization).toBe('B2');
   });
 
   it('парсинг шасси и колеса определяет категорию URGENT и ATA 32', async () => {
@@ -43,19 +98,80 @@ describe('LineOps Copilot AI', () => {
     expect(exp.explanation).toContain('венгерским алгоритмом');
   });
 
-  it('сводка смены формирует метрики готовности и рекомендации', async () => {
+  it('сводка смены формирует метрики готовности и рекомендации в автономном режиме', async () => {
     const sum = await shiftSummary({ roomCode: 'K7Q2' });
     expect(sum.room).toBe('K7Q2');
     expect(sum.kpi.slaCompliancePercent).toBe(100);
     expect(sum.recommendations.length).toBeGreaterThan(0);
   });
 
-  it('Copilot отвечает на вопросы диспетчера по обстановке', async () => {
+  it('сводка смены рассчитывает реальные метрики KPI при наличии телеметрии roomHost', async () => {
+    const mockEngine = {
+      getState() {
+        return {
+          workers: [
+            { id: 'w1', name: 'Иванов', categoryCode: 'B1', busy: true },
+            { id: 'w2', name: 'Петров', categoryCode: 'B1', busy: false },
+            { id: 'w3', name: 'Сидоров', categoryCode: 'B2', busy: false }
+          ],
+          tasks: [
+            { id: 't1', status: 'IN_PROGRESS', priority: 'AOG', standLabel: '104' },
+            { id: 't2', status: 'DISPATCHED', priority: 'URGENT', standLabel: '105' }
+          ],
+          dispatchStats: [
+            { taskId: 't1', within15: true, systemEtaMinutes: 5.5 },
+            { taskId: 't2', within15: true, systemEtaMinutes: 8.5 },
+            { taskId: 't3', within15: false, systemEtaMinutes: 16.0 }
+          ],
+          deferredDefects: [],
+          emergency: null
+        };
+      },
+      slaRisks() {
+        return [
+          { taskId: 't2', standLabel: '105', defectLabel: 'Шасси', priority: 'URGENT', slaLeftMin: 2.0, etaLeftMin: 3.5, lateMin: 1.5 }
+        ];
+      }
+    };
+
+    const mockRoomHost = { engine: mockEngine };
+    const sum = await shiftSummary({ roomHost: mockRoomHost, roomCode: 'TEST' });
+
+    expect(sum.kpi.totalWorkers).toBe(3);
+    expect(sum.kpi.availableWorkers).toBe(2);
+    expect(sum.kpi.activeCalls).toBe(2);
+    // 2 из 3 уложились: 66.7%
+    expect(sum.kpi.slaCompliancePercent).toBe(66.7);
+    // Среднее: (5.5 + 8.5 + 16.0) / 3 = 10.0
+    expect(sum.kpi.avgResponseTimeMin).toBe(10);
+    expect(sum.summaryText).toContain('рисков SLA');
+    expect(sum.recommendations.some(r => r.includes('105'))).toBe(true);
+  });
+
+  it('Copilot отвечает на вопросы диспетчера по обстановке и устойчив к формулировкам', async () => {
     const aog = await copilotQuery({ prompt: 'какие борта в AOG?' });
     expect(aog.intent).toBe('AOG_STATUS');
 
+    const aog2 = await copilotQuery({ prompt: 'есть ли критичные дефекты на перроне?' });
+    expect(aog2.intent).toBe('AOG_STATUS');
+
     const workers = await copilotQuery({ prompt: 'хватит ли инженеров B1?' });
     expect(workers.intent).toBe('WORKER_AVAILABILITY');
+
+    const workers2 = await copilotQuery({ prompt: 'сколько свободных бригад и людей?' });
+    expect(workers2.intent).toBe('WORKER_AVAILABILITY');
+
+    const sla = await copilotQuery({ prompt: 'есть ли риски по sla?' });
+    expect(sla.intent).toBe('SLA_RISK');
+
+    const sla2 = await copilotQuery({ prompt: 'кто опаздывает по нормативу прибытия?' });
+    expect(sla2.intent).toBe('SLA_RISK');
+
+    const weather = await copilotQuery({ prompt: 'метар и метеоусловия на перроне' });
+    expect(weather.intent).toBe('WEATHER_IMPACT');
+
+    const summary = await copilotQuery({ prompt: 'краткая сводка и ситуация на перроне' });
+    expect(summary.intent).toBe('SHIFT_SUMMARY');
   });
 
   describe('Реальная интеграция с LLM (OpenAI / Ollama протокол)', () => {

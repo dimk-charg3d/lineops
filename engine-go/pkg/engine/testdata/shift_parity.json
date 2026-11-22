@@ -1,0 +1,67 @@
+{
+ "source": "ShiftEngine parity verification (src/services/__tests__/engineGoParity.test.ts)",
+ "workers": [
+  {
+   "id": "B1-01",
+   "name": "Иванов",
+   "categoryCode": "B1",
+   "x": 38.53,
+   "y": 25.75,
+   "baseId": "PTO_1",
+   "hasVehicle": true
+  },
+  {
+   "id": "B1-02",
+   "name": "Петров",
+   "categoryCode": "B1",
+   "x": 28.76,
+   "y": 68.37,
+   "baseId": "PTO_2",
+   "hasVehicle": false
+  },
+  {
+   "id": "B2-01",
+   "name": "Сидоров",
+   "categoryCode": "B2",
+   "x": 38.53,
+   "y": 25.75,
+   "baseId": "PTO_1",
+   "hasVehicle": true
+  },
+  {
+   "id": "A-01",
+   "name": "Кузнецов",
+   "categoryCode": "A",
+   "x": 65.87,
+   "y": 19.1,
+   "baseId": "AK_1",
+   "hasVehicle": false
+  }
+ ],
+ "scenarios": [
+  {
+   "name": "Single B1 call near PTO_1",
+   "standId": "STAND_145",
+   "categoryCode": "B1",
+   "priority": "URGENT",
+   "workMin": 10,
+   "slaLimitMin": 15,
+   "expectedWorkerId": "B1-01",
+   "expectedEta": 1.2,
+   "expectedDistance": 247,
+   "expectedSlaBreached": false
+  },
+  {
+   "name": "Single B2 call near PTO_1",
+   "standId": "STAND_101",
+   "categoryCode": "B2",
+   "priority": "ROUTINE",
+   "workMin": 12,
+   "slaLimitMin": 15,
+   "expectedWorkerId": "B2-01",
+   "expectedEta": 5.6,
+   "expectedDistance": 1689,
+   "expectedSlaBreached": false
+  }
+ ]
+}

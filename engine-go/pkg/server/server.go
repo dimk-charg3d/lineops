@@ -1,14 +1,18 @@
-// Package server — HTTP и WebSocket ядра LineOps на Go.
+// Package server — HTTP, IPC и WebSocket ядра LineOps на Go.
 package server
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"math/rand"
+	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"sync"
 	"time"
@@ -31,11 +35,19 @@ const (
 	maxBenchCrew   = 1000
 )
 
-// Command команда клиента по WebSocket: {"id":1,"type":"CREATE_CALL","payload":{...}}
+// Command команда клиента по WebSocket или IPC
 type Command struct {
 	ID      int             `json:"id"`
 	Type    string          `json:"type"`
-	Payload json.RawMessage `json:"payload"`
+	Payload json.RawMessage `json:"payload,omitempty"`
+}
+
+// IPCResponse унифицированный ответ по IPC протоколу
+type IPCResponse struct {
+	ID     int    `json:"id"`
+	OK     bool   `json:"ok"`
+	Result any    `json:"result,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
 
 // StreamFrame атомарный кадр потоковой телеметрии со сквозным номером sequence
@@ -46,10 +58,11 @@ type StreamFrame struct {
 	Payload   json.RawMessage `json:"payload,omitempty"`
 }
 
-// Server HTTP API и рассылка состояния смены с поддержкой потоковых кадров
+// Server HTTP API, IPC и рассылка состояния смены с поддержкой потоковых кадров
 type Server struct {
 	eng         *engine.ShiftEngine
 	corsOrigin  string
+	startedAt   time.Time
 	mu          sync.Mutex
 	clients     map[*websocket.Conn]*sync.Mutex
 	seq         uint64
@@ -63,37 +76,103 @@ func New(eng *engine.ShiftEngine, corsOrigin string) *Server {
 	return &Server{
 		eng:        eng,
 		corsOrigin: corsOrigin,
+		startedAt:  time.Now(),
 		clients:    map[*websocket.Conn]*sync.Mutex{},
 		journal:    make([]StreamFrame, 0, 2048),
 	}
 }
 
-// Handler маршруты API
+// Handler маршруты API с паритетом endpoints TypeScript ShiftEngine и server/app.mjs
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+
+	// Здоровье и статус
 	mux.HandleFunc("GET /healthz", s.health)
+	mux.HandleFunc("GET /api/health", s.healthDetailed)
+
+	// Состояние и жизненный цикл смены
 	mux.HandleFunc("GET /api/v1/state", s.state)
-	mux.HandleFunc("GET /api/v1/stands", s.stands)
-	mux.HandleFunc("POST /api/v1/call", s.createCall)
-	mux.HandleFunc("POST /api/v1/call/{id}/cancel", s.cancelCall)
+	mux.HandleFunc("GET /api/v1/shift", s.state)
+	mux.HandleFunc("GET /api/v1/shift/snapshot", s.getSnapshot)
+	mux.HandleFunc("POST /api/v1/shift/restore", s.restoreSnapshot)
+	mux.HandleFunc("POST /api/v1/shift/start", s.startShift)
+	mux.HandleFunc("POST /api/v1/shift/pause", s.pauseShift)
+	mux.HandleFunc("POST /api/v1/shift/resume", s.resumeShift)
+	mux.HandleFunc("POST /api/v1/shift/tick", s.tickShift)
+	mux.HandleFunc("POST /api/v1/shift/stop", s.stopShift)
+	mux.HandleFunc("POST /api/v1/shift/speed", s.setSpeed)
+	mux.HandleFunc("PUT /api/v1/shift/weather", s.setWeather)
 	mux.HandleFunc("POST /api/v1/weather", s.setWeather)
+	mux.HandleFunc("GET /api/v1/shift/report", s.shiftReport)
+
+	// Вызовы (tasks)
+	mux.HandleFunc("GET /api/v1/calls", s.listCalls)
+	mux.HandleFunc("GET /api/v1/calls/{id}", s.getCall)
+	mux.HandleFunc("POST /api/v1/call", s.createCall)
+	mux.HandleFunc("POST /api/v1/calls", s.createCall)
+	mux.HandleFunc("POST /api/v1/call/{id}/cancel", s.cancelCall)
+	mux.HandleFunc("POST /api/v1/calls/{id}/cancel", s.cancelCall)
+
+	// Сотрудники (workers)
+	mux.HandleFunc("GET /api/v1/workers", s.listWorkers)
+	mux.HandleFunc("GET /api/workers", s.listWorkers)
+	mux.HandleFunc("POST /api/v1/workers", s.addWorker)
+	mux.HandleFunc("GET /api/v1/workers/{id}", s.getWorker)
+
+	// Перрон и стоянки
+	mux.HandleFunc("GET /api/v1/stands", s.stands)
+	mux.HandleFunc("GET /api/v1/scene", s.scene)
+
+	// Назначения и бенчмарк
 	mux.HandleFunc("POST /api/v1/plan", s.plan)
 	mux.HandleFunc("GET /api/v1/benchmark", s.benchmark)
+
+	// Потоковый вебсокет
 	mux.Handle("GET /ws", websocket.Server{Handler: s.ws})
+
 	return s.cors(mux)
 }
 
-// Run запускает тикер смены и HTTP-сервер; останавливается по отмене ctx
+// Run запускает тикер смены и HTTP-сервер на TCP-адресе; останавливается по отмене ctx
 func (s *Server) Run(ctx context.Context, addr string) error {
-	srv := &http.Server{Addr: addr, Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second}
+	l, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	log.Printf("LineOps engine-go %s: http://%s (граф: %d вершин)", Version, addr, s.eng.Graph().Vertices())
+	return s.RunListener(ctx, l)
+}
+
+// RunUnix запускает сервер на Unix Domain Socket для быстрого локального IPC
+func (s *Server) RunUnix(ctx context.Context, socketPath string) error {
+	_ = os.Remove(socketPath)
+	l, err := net.Listen("unix", socketPath)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = l.Close()
+		_ = os.Remove(socketPath)
+	}()
+	log.Printf("LineOps engine-go %s IPC: unix://%s", Version, socketPath)
+	return s.RunListener(ctx, l)
+}
+
+// RunListener запускает сервер на переданном листнере (TCP или Unix socket)
+func (s *Server) RunListener(ctx context.Context, l net.Listener) error {
+	srv := &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	tickCtx, cancelTick := context.WithCancel(ctx)
 	defer cancelTick()
 	go s.tick(tickCtx)
+
 	errc := make(chan error, 1)
-	go func() { errc <- srv.ListenAndServe() }()
-	log.Printf("LineOps engine-go %s: http://%s (граф: %d вершин)", Version, addr, s.eng.Graph().Vertices())
+	go func() { errc <- srv.Serve(l) }()
+
 	select {
 	case err := <-errc:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
 		return err
 	case <-ctx.Done():
 		shut, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -104,6 +183,47 @@ func (s *Server) Run(ctx context.Context, addr string) error {
 		}
 		return nil
 	}
+}
+
+// RunIPC запускает обработку JSON-команд через текстовые потоки in/out (stdin/stdout, пайпы)
+func (s *Server) RunIPC(ctx context.Context, in io.Reader, out io.Writer) error {
+	scanner := bufio.NewScanner(in)
+	writerMu := sync.Mutex{}
+
+	writeResp := func(resp IPCResponse) error {
+		writerMu.Lock()
+		defer writerMu.Unlock()
+		data, err := json.Marshal(resp)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(out, "%s\n", data)
+		return err
+	}
+
+	for scanner.Scan() {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+		line := scanner.Bytes()
+		if len(line) == 0 {
+			continue
+		}
+		var cmd Command
+		if err := json.Unmarshal(line, &cmd); err != nil {
+			_ = writeResp(IPCResponse{OK: false, Error: "невалидный JSON команды: " + err.Error()})
+			continue
+		}
+		res, err := s.applyWithResult(cmd)
+		if err != nil {
+			_ = writeResp(IPCResponse{ID: cmd.ID, OK: false, Error: err.Error()})
+		} else {
+			_ = writeResp(IPCResponse{ID: cmd.ID, OK: true, Result: res})
+		}
+	}
+	return scanner.Err()
 }
 
 func (s *Server) tick(ctx context.Context) {
@@ -131,8 +251,8 @@ func (s *Server) cors(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.corsOrigin != "" {
 			w.Header().Set("Access-Control-Allow-Origin", s.corsOrigin)
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 			if r.Method == http.MethodOptions {
 				w.WriteHeader(http.StatusNoContent)
 				return
@@ -152,7 +272,6 @@ func writeError(w http.ResponseWriter, code int, err error) {
 	writeJSON(w, code, map[string]string{"error": err.Error()})
 }
 
-// readJSON читает тело не больше 1 МБ
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
@@ -167,6 +286,21 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
+func commandStatus(err error) int {
+	switch {
+	case errors.Is(err, engine.ErrUnknownTask), errors.Is(err, engine.ErrUnknownWorker):
+		return http.StatusNotFound
+	case errors.Is(err, engine.ErrDuplicateTaskID), errors.Is(err, engine.ErrDuplicateWorker):
+		return http.StatusConflict
+	case errors.Is(err, engine.ErrShiftStopped):
+		return http.StatusGone
+	default:
+		return http.StatusUnprocessableEntity
+	}
+}
+
+// ── Обработчики HTTP ──────────────────────────────────────────────────────
+
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 	g := s.eng.Graph()
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -179,29 +313,148 @@ func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
+func (s *Server) healthDetailed(w http.ResponseWriter, _ *http.Request) {
+	snap := s.eng.Snapshot()
+	uptime := time.Since(s.startedAt).Seconds()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":          true,
+		"engine":      "LineOps engine-go",
+		"version":     Version,
+		"uptimeSec":   int(uptime),
+		"status":      snap.Status,
+		"workers":     len(snap.Workers),
+		"activeTasks": len(snap.ActiveTasks),
+		"completed":   snap.CompletedTasks,
+		"slaBreaches": snap.SLAViolations,
+		"isPaused":    snap.IsPaused,
+		"simSpeed":    snap.SimSpeed,
+		"weather":     snap.Weather,
+	})
+}
+
 func (s *Server) state(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.eng.Snapshot())
 }
 
-func (s *Server) stands(w http.ResponseWriter, _ *http.Request) {
-	g := s.eng.Graph()
-	out := []core.GraphNode{}
-	for _, id := range g.StandIDs() {
-		st, _ := g.Stand(id)
-		out = append(out, st)
-	}
-	writeJSON(w, http.StatusOK, out)
+func (s *Server) getSnapshot(w http.ResponseWriter, _ *http.Request) {
+	snap := s.eng.Snapshot()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"v":        1,
+		"snapshot": snap,
+	})
 }
 
-func commandStatus(err error) int {
-	switch {
-	case errors.Is(err, engine.ErrUnknownTask):
-		return http.StatusNotFound
-	case errors.Is(err, engine.ErrDuplicateTaskID):
-		return http.StatusConflict
-	default:
-		return http.StatusUnprocessableEntity
+func (s *Server) restoreSnapshot(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Snapshot *engine.State `json:"snapshot"`
+		State    *engine.State `json:"state"`
 	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	target := body.Snapshot
+	if target == nil {
+		target = body.State
+	}
+	if target == nil {
+		writeError(w, http.StatusBadRequest, errors.New("требуется объект snapshot или state"))
+		return
+	}
+	if err := s.eng.Restore(*target); err != nil {
+		writeError(w, commandStatus(err), err)
+		return
+	}
+	s.recordFrame("RESTORE_SNAPSHOT", s.eng.Snapshot())
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state": s.eng.Snapshot()})
+}
+
+func (s *Server) startShift(w http.ResponseWriter, _ *http.Request) {
+	if err := s.eng.Start(); err != nil {
+		writeError(w, commandStatus(err), err)
+		return
+	}
+	s.recordFrame("START_SHIFT", nil)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": s.eng.Status()})
+}
+
+func (s *Server) pauseShift(w http.ResponseWriter, _ *http.Request) {
+	s.eng.Pause()
+	s.recordFrame("PAUSE_SHIFT", nil)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": s.eng.Status(), "paused": true})
+}
+
+func (s *Server) resumeShift(w http.ResponseWriter, _ *http.Request) {
+	s.eng.Resume()
+	s.recordFrame("RESUME_SHIFT", nil)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": s.eng.Status(), "paused": false})
+}
+
+func (s *Server) tickShift(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		DtSec float64 `json:"dtSec"`
+	}
+	_ = readJSON(w, r, &req)
+	dt := req.DtSec
+	if dt <= 0 {
+		dt = tickEvery.Seconds()
+	}
+	s.eng.Advance(dt)
+	s.recordFrame("TICK", map[string]float64{"dtSec": dt})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "simTime": s.eng.Snapshot().SimTime})
+}
+
+func (s *Server) stopShift(w http.ResponseWriter, _ *http.Request) {
+	s.eng.Stop()
+	s.recordFrame("STOP_SHIFT", nil)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": s.eng.Status()})
+}
+
+func (s *Server) setSpeed(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Speed float64 `json:"speed"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if err := s.eng.SetSpeed(req.Speed); err != nil {
+		writeError(w, commandStatus(err), err)
+		return
+	}
+	s.recordFrame("SET_SPEED", req.Speed)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "speed": req.Speed})
+}
+
+func (s *Server) shiftReport(w http.ResponseWriter, _ *http.Request) {
+	snap := s.eng.Snapshot()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":         snap.Status,
+		"simTime":        snap.SimTime,
+		"completedTasks": snap.CompletedTasks,
+		"cancelledTasks": snap.CancelledTasks,
+		"slaViolations":  snap.SLAViolations,
+		"activeTasks":    len(snap.ActiveTasks),
+		"workers":        len(snap.Workers),
+		"weather":        snap.Weather,
+		"slaMinutes":     core.DefaultSLAMin,
+	})
+}
+
+func (s *Server) listCalls(w http.ResponseWriter, _ *http.Request) {
+	snap := s.eng.Snapshot()
+	all := make([]core.OtoTask, 0, len(snap.ActiveTasks)+len(snap.ArchivedTasks))
+	all = append(all, snap.ActiveTasks...)
+	all = append(all, snap.ArchivedTasks...)
+	writeJSON(w, http.StatusOK, all)
+}
+
+func (s *Server) getCall(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	t, ok := s.eng.GetTask(id)
+	if !ok {
+		writeError(w, http.StatusNotFound, engine.ErrUnknownTask)
+		return
+	}
+	writeJSON(w, http.StatusOK, t)
 }
 
 func (s *Server) createCall(w http.ResponseWriter, r *http.Request) {
@@ -214,29 +467,90 @@ func (s *Server) createCall(w http.ResponseWriter, r *http.Request) {
 		writeError(w, commandStatus(err), err)
 		return
 	}
+	s.recordFrame("CREATE_CALL", created)
 	writeJSON(w, http.StatusCreated, created)
 }
 
 func (s *Server) cancelCall(w http.ResponseWriter, r *http.Request) {
-	if err := s.eng.CancelCall(r.PathValue("id")); err != nil {
+	id := r.PathValue("id")
+	if err := s.eng.CancelCall(id); err != nil {
 		writeError(w, commandStatus(err), err)
 		return
 	}
+	s.recordFrame("CANCEL_CALL", id)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) listWorkers(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.eng.Workers())
+}
+
+func (s *Server) getWorker(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	wkr, ok := s.eng.GetWorker(id)
+	if !ok {
+		writeError(w, http.StatusNotFound, engine.ErrUnknownWorker)
+		return
+	}
+	writeJSON(w, http.StatusOK, wkr)
+}
+
+func (s *Server) addWorker(w http.ResponseWriter, r *http.Request) {
+	var wkr core.Worker
+	if !readJSON(w, r, &wkr) {
+		return
+	}
+	if err := s.eng.AddWorker(wkr); err != nil {
+		writeError(w, commandStatus(err), err)
+		return
+	}
+	s.recordFrame("ADD_WORKER", wkr)
+	writeJSON(w, http.StatusCreated, wkr)
+}
+
+func (s *Server) stands(w http.ResponseWriter, _ *http.Request) {
+	g := s.eng.Graph()
+	out := []core.GraphNode{}
+	for _, id := range g.StandIDs() {
+		st, _ := g.Stand(id)
+		out = append(out, st)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) scene(w http.ResponseWriter, _ *http.Request) {
+	g := s.eng.Graph()
+	stands := make([]core.GraphNode, 0, len(g.StandIDs()))
+	for _, id := range g.StandIDs() {
+		if st, ok := g.Stand(id); ok {
+			stands = append(stands, st)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"vertices":   g.Vertices(),
+		"stands":     stands,
+		"facilities": g.Data.Facilities,
+	})
 }
 
 func (s *Server) setWeather(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Weather core.WeatherMode `json:"weather"`
+		Mode    core.WeatherMode `json:"mode"`
 	}
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if err := s.eng.SetWeather(req.Weather); err != nil {
+	targetWeather := req.Weather
+	if targetWeather == "" {
+		targetWeather = req.Mode
+	}
+	if err := s.eng.SetWeather(targetWeather); err != nil {
 		writeError(w, commandStatus(err), err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "weather": req.Weather})
+	s.recordFrame("SET_WEATHER", targetWeather)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "weather": targetWeather})
 }
 
 // PlanRequest расчёт плана без смены: вызовы и сотрудники приходят в запросе
@@ -283,7 +597,7 @@ func (s *Server) plan(w http.ResponseWriter, r *http.Request) {
 	}))
 }
 
-// benchmark случайная очередь на настоящих стоянках: ?tasks=50&workers=200&seed=42
+// benchmark случайная очередь на настоящих стоянках
 func (s *Server) benchmark(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	num := func(key string, def, limit int) int {
@@ -335,7 +649,8 @@ func RandomShift(g *core.AirfieldGraph, nTasks, nWorkers int, seed int64) ([]*co
 	return tasks, workers
 }
 
-// recordFrame сохраняет кадр в циклический журнал и возвращает сквозной sequence
+// ── Потоковый журнал телеметрии (Stream Journal) ──────────────────────────
+
 func (s *Server) recordFrame(kind string, payload any) uint64 {
 	s.seqMu.Lock()
 	defer s.seqMu.Unlock()
@@ -359,21 +674,19 @@ func (s *Server) recordFrame(kind string, payload any) uint64 {
 	return s.seq
 }
 
-// currentSeq возвращает текущий сквозной номер событий
 func (s *Server) currentSeq() uint64 {
 	s.seqMu.Lock()
 	defer s.seqMu.Unlock()
 	return s.seq
 }
 
-// framesSince возвращает срез пропущенных кадров после sinceSeq
 func (s *Server) framesSince(sinceSeq uint64) []StreamFrame {
 	if sinceSeq >= s.seq {
 		return []StreamFrame{}
 	}
 	count := s.seq - sinceSeq
 	if count > uint64(len(s.journal)) {
-		return nil // Отставание превысило размер кольцевого буфера
+		return nil
 	}
 	out := make([]StreamFrame, 0, count)
 	for _, e := range s.journal {
@@ -384,8 +697,8 @@ func (s *Server) framesSince(sinceSeq uint64) []StreamFrame {
 	return out
 }
 
-// ws: при подключении — снимок смены со сквозным seq, дальше снимки 2 раза в секунду; команды
-// клиента подтверждаются {"t":"ack","id":…,"ok":…}
+// ── WebSocket обработчик ──────────────────────────────────────────────────
+
 func (s *Server) ws(c *websocket.Conn) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -426,77 +739,161 @@ func (s *Server) ws(c *websocket.Conn) {
 				continue
 			}
 		}
-		err := s.apply(cmd)
+		res, err := s.applyWithResult(cmd)
 		ack := map[string]any{"t": "ack", "id": cmd.ID, "ok": err == nil}
 		if err != nil {
 			ack["error"] = err.Error()
+		} else if res != nil {
+			ack["result"] = res
 		}
 		send(c, lock, ack)
 	}
 }
 
 func (s *Server) apply(cmd Command) error {
+	_, err := s.applyWithResult(cmd)
+	return err
+}
+
+func (s *Server) applyWithResult(cmd Command) (any, error) {
 	switch cmd.Type {
 	case "CREATE_CALL":
 		var t core.OtoTask
 		if err := json.Unmarshal(cmd.Payload, &t); err != nil {
-			return err
+			return nil, err
 		}
 		res, err := s.eng.CreateCall(t)
 		if err == nil {
 			s.recordFrame("CREATE_CALL", res)
 		}
-		return err
+		return res, err
 	case "CANCEL_CALL":
 		var p struct{ ID string }
 		if err := json.Unmarshal(cmd.Payload, &p); err != nil {
-			return err
+			return nil, err
 		}
 		err := s.eng.CancelCall(p.ID)
 		if err == nil {
 			s.recordFrame("CANCEL_CALL", p.ID)
 		}
-		return err
+		return map[string]bool{"ok": true}, err
 	case "SET_WEATHER":
-		var p struct{ Weather core.WeatherMode }
+		var p struct {
+			Weather core.WeatherMode `json:"weather"`
+			Mode    core.WeatherMode `json:"mode"`
+		}
 		if err := json.Unmarshal(cmd.Payload, &p); err != nil {
-			return err
+			return nil, err
 		}
-		err := s.eng.SetWeather(p.Weather)
+		w := p.Weather
+		if w == "" {
+			w = p.Mode
+		}
+		err := s.eng.SetWeather(w)
 		if err == nil {
-			s.recordFrame("SET_WEATHER", p.Weather)
+			s.recordFrame("SET_WEATHER", w)
 		}
-		return err
+		return w, err
 	case "SET_SPEED":
 		var p struct{ Speed float64 }
 		if err := json.Unmarshal(cmd.Payload, &p); err != nil {
-			return err
+			return nil, err
 		}
 		err := s.eng.SetSpeed(p.Speed)
 		if err == nil {
 			s.recordFrame("SET_SPEED", p.Speed)
 		}
-		return err
+		return p.Speed, err
 	case "SET_PAUSED":
 		var p struct{ Paused bool }
 		if err := json.Unmarshal(cmd.Payload, &p); err != nil {
-			return err
+			return nil, err
 		}
 		s.eng.SetPaused(p.Paused)
 		s.recordFrame("SET_PAUSED", p.Paused)
-		return nil
+		return p.Paused, nil
 	case "SET_PRIORITY_MODE":
 		var p struct{ Mode core.PriorityMode }
 		if err := json.Unmarshal(cmd.Payload, &p); err != nil {
-			return err
+			return nil, err
 		}
 		err := s.eng.SetPriorityMode(p.Mode)
 		if err == nil {
 			s.recordFrame("SET_PRIORITY_MODE", p.Mode)
 		}
-		return err
+		return p.Mode, err
+	case "START_SHIFT":
+		err := s.eng.Start()
+		if err == nil {
+			s.recordFrame("START_SHIFT", nil)
+		}
+		return s.eng.Status(), err
+	case "PAUSE_SHIFT":
+		s.eng.Pause()
+		s.recordFrame("PAUSE_SHIFT", nil)
+		return s.eng.Status(), nil
+	case "RESUME_SHIFT":
+		s.eng.Resume()
+		s.recordFrame("RESUME_SHIFT", nil)
+		return s.eng.Status(), nil
+	case "TICK":
+		var p struct{ DtSec float64 }
+		_ = json.Unmarshal(cmd.Payload, &p)
+		dt := p.DtSec
+		if dt <= 0 {
+			dt = tickEvery.Seconds()
+		}
+		s.eng.Advance(dt)
+		s.recordFrame("TICK", map[string]float64{"dtSec": dt})
+		return s.eng.Snapshot().SimTime, nil
+	case "STOP_SHIFT":
+		s.eng.Stop()
+		s.recordFrame("STOP_SHIFT", nil)
+		return s.eng.Status(), nil
+	case "ADD_WORKER":
+		var w core.Worker
+		if err := json.Unmarshal(cmd.Payload, &w); err != nil {
+			return nil, err
+		}
+		err := s.eng.AddWorker(w)
+		if err == nil {
+			s.recordFrame("ADD_WORKER", w)
+		}
+		return w, err
+	case "REMOVE_WORKER":
+		var p struct{ ID string }
+		if err := json.Unmarshal(cmd.Payload, &p); err != nil {
+			return nil, err
+		}
+		err := s.eng.RemoveWorker(p.ID)
+		if err == nil {
+			s.recordFrame("REMOVE_WORKER", p.ID)
+		}
+		return p.ID, err
+	case "GET_SNAPSHOT":
+		return s.eng.Snapshot(), nil
+	case "RESTORE_SNAPSHOT":
+		var body struct {
+			Snapshot *engine.State `json:"snapshot"`
+			State    *engine.State `json:"state"`
+		}
+		if err := json.Unmarshal(cmd.Payload, &body); err != nil {
+			return nil, err
+		}
+		target := body.Snapshot
+		if target == nil {
+			target = body.State
+		}
+		if target == nil {
+			return nil, errors.New("требуется snapshot или state")
+		}
+		err := s.eng.Restore(*target)
+		if err == nil {
+			s.recordFrame("RESTORE_SNAPSHOT", s.eng.Snapshot())
+		}
+		return s.eng.Snapshot(), err
 	default:
-		return fmt.Errorf("неизвестная команда %q", cmd.Type)
+		return nil, fmt.Errorf("неизвестная команда %q", cmd.Type)
 	}
 }
 
@@ -507,7 +904,6 @@ func send(c *websocket.Conn, lock *sync.Mutex, v any) bool {
 	return websocket.JSON.Send(c, v) == nil
 }
 
-// broadcast снимок всем клиентам; список копируется, чтобы медленный клиент не держал остальных
 func (s *Server) broadcast() {
 	s.mu.Lock()
 	if len(s.clients) == 0 {
