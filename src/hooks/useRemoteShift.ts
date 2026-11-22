@@ -126,18 +126,18 @@ export function useRemoteShift(session: Session | null, onWsMessage?: (m: Record
           if (typeof m.rev === 'number') linkRef.current?.send({ t: 'seen', rev: m.rev });
         } else if (m.t === 'tick') {
           // Короткий такт между снимками: часы, координаты и ход работ (server/host.mjs)
-          const w = new Map((m.w as [string, number, number, number | null][]).map(x => [x[0], x]));
-          const k = new Map((m.k as [string, number, number, number][]).map(x => [x[0], x]));
-          const c = new Map((m.c as [string, number, number, number | null, number][]).map(x => [x[0], x]));
+          const w = new Map(((m.w as [string, number, number, number | null][]) || []).map(x => [x[0], x]));
+          const k = new Map(((m.k as [string, number, number, number][]) || []).map(x => [x[0], x]));
+          const c = new Map(((m.c as [string, number, number, number | null, number][]) || []).map(x => [x[0], x]));
           setState(prev => {
             if (!prev) return null;
             const effectiveSimSpeed = pendingSpeedRef.current ? pendingSpeedRef.current.speed : prev.simSpeed;
             return {
               ...prev,
-              simClockSec: m.sim as number,
+              simClockSec: typeof m.sim === 'number' ? m.sim : prev.simClockSec,
               simSpeed: effectiveSimSpeed,
-              workers: prev.workers.map(x => { const v = w.get(x.id); return v ? { ...x, x: v[1], y: v[2], currentSegmentIndex: v[3] ?? undefined } : x; }),
-              tasks: prev.tasks.map(x => { const v = k.get(x.id); return v ? { ...x, elapsedQueueSec: v[1], elapsedTransitSec: v[2], elapsedWorkSec: v[3] } : x; }),
+              workers: (prev.workers || []).map(x => { const v = w.get(x.id); return v ? { ...x, x: v[1], y: v[2], currentSegmentIndex: v[3] ?? undefined } : x; }),
+              tasks: (prev.tasks || []).map(x => { const v = k.get(x.id); return v ? { ...x, elapsedQueueSec: v[1], elapsedTransitSec: v[2], elapsedWorkSec: v[3] } : x; }),
               couriers: prev.couriers?.map(x => { const v = c.get(x.id); return v ? { ...x, x: v[1], y: v[2], currentSegmentIndex: v[3] ?? undefined, loadSecRemaining: v[4] } : x; })
             };
           });

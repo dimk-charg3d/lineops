@@ -152,20 +152,40 @@ export function buildSnapshot(
     ...(shiftStartHour != null ? { shiftStartHour } : {}),
     ...(airfieldMode ? { airfield: { mode: airfieldMode, key: airfieldMode } } : {}),
     workers: workers.map(w => ({
-      id: w.id, name: w.name, categoryCode: w.categoryCode, status: w.status, x: w.x, y: w.y,
-      baseId: w.baseId, vehicle: w.vehicle, dispatchedCount: w.dispatchedCount, ratings: w.ratings,
-      ...(w.fullName ? { fullName: w.fullName } : {}), ...(w.position ? { position: w.position } : {}),
+      id: w.id,
+      name: w.name,
+      categoryCode: w.categoryCode,
+      status: w.status,
+      x: Math.round(w.x * 1000) / 1000,
+      y: Math.round(w.y * 1000) / 1000,
+      baseId: w.baseId,
+      vehicle: w.vehicle,
+      dispatchedCount: w.dispatchedCount,
+      ratings: w.ratings,
+      ...(w.fullName ? { fullName: w.fullName } : {}),
+      ...(w.position ? { position: w.position } : {}),
       // ЧС: маршрут до укрытия нужен телефону сотрудника из зоны
-      ...(emergency?.roll.some(r => r.workerId === w.id) && w.pathWaypoints ? { pathWaypoints: w.pathWaypoints, currentSegmentIndex: w.currentSegmentIndex } : {})
+      ...(emergency?.roll.some(r => r.workerId === w.id) && w.pathWaypoints ? {
+        pathWaypoints: w.pathWaypoints.map(p => ({ x: Math.round(p.x * 1000) / 1000, y: Math.round(p.y * 1000) / 1000 })),
+        currentSegmentIndex: w.currentSegmentIndex
+      } : {})
     })),
     notifications,
     tasks: tasks
       .filter(t => t.status !== 'COMPLETED')
-      .map(t => ({
-        id: t.id, status: t.status, crew: t.crew.map(m => ({ workerId: m.workerId })), createdAtSimSec: t.createdAtSimSec,
-        priority: t.priority, basePriority: t.basePriority, aogBy: t.priority === 'AOG' ? t.priorityLog?.at(-1)?.by : undefined,
-        ...(t.mcc ? { mcc: engineerMccOf(t) } : {})
-      }))
+      .map(t => {
+        const aogBy = t.priority === 'AOG' ? t.priorityLog?.at(-1)?.by : undefined;
+        return {
+          id: t.id,
+          status: t.status,
+          crew: t.crew.map(m => ({ workerId: m.workerId })),
+          createdAtSimSec: t.createdAtSimSec,
+          priority: t.priority,
+          basePriority: t.basePriority,
+          ...(aogBy ? { aogBy } : {}),
+          ...(t.mcc ? { mcc: engineerMccOf(t) } : {})
+        };
+      })
   };
 }
 

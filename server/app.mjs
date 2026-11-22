@@ -1463,8 +1463,17 @@ export function createApp({
     }
   });
 
-  // Сжатие сообщений: состояние смены ~30 КБ JSON сжимается примерно в 8 раз
-  const wss = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD, perMessageDeflate: { threshold: 256, zlibDeflateOptions: { level: 9, memLevel: 9 } } });
+  // Оптимальное сжатие сообщений: тяжелые снимки сжимаются на лету без утечек памяти и избыточного оверхеда CPU
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: WS_MAX_PAYLOAD,
+    perMessageDeflate: {
+      threshold: 1024,
+      zlibDeflateOptions: { level: 6, memLevel: 7 },
+      clientNoContextTakeover: true,
+      serverNoContextTakeover: true
+    }
+  });
 
   server.on('upgrade', (req, socket, head) => {
     const path = normalizePath(new URL(req.url, 'http://x').pathname);
