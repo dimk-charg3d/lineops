@@ -155,27 +155,48 @@ const faultCatalogSig = (catalog, legacy) => {
 function compactRoutes(light) {
   const routes = new Map();
   for (const t of (light.tasks || [])) for (const m of (t.crew || [])) if (m.waypoints?.length) routes.set(m.workerId, m.waypoints);
-  const same = (a, b) => a.length === b.length && a[0]?.x === b[0]?.x && a.at(-1)?.y === b.at(-1)?.y;
+  const same = (a, b) => a.length === b.length && r3(a[0]?.x) === r3(b[0]?.x) && r3(a.at(-1)?.y) === r3(b.at(-1)?.y);
   return {
     ...light,
     routesCompact: true,
+    tasks: (light.tasks || []).map(t => ({
+      ...t,
+      elapsedQueueSec: Math.round(t.elapsedQueueSec ?? 0),
+      elapsedTransitSec: Math.round(t.elapsedTransitSec ?? 0),
+      elapsedWorkSec: Math.round(t.elapsedWorkSec ?? 0)
+    })),
     workers: (light.workers || []).map(w => {
       const r = routes.get(w.id);
-      return r && w.pathWaypoints && same(r, w.pathWaypoints) ? { ...w, pathWaypoints: undefined, pathFromCrew: true } : w;
+      const isSame = r && w.pathWaypoints && same(r, w.pathWaypoints);
+      const base = {
+        ...w,
+        x: r3(w.x),
+        y: r3(w.y)
+      };
+      if (isSame) return { ...base, pathWaypoints: undefined, pathFromCrew: true };
+      if (w.pathWaypoints?.length) return { ...base, pathWaypoints: w.pathWaypoints.map(p => ({ x: r3(p.x), y: r3(p.y) })) };
+      return base;
     }),
+    couriers: (light.couriers || []).map(c => ({
+      ...c,
+      x: r3(c.x),
+      y: r3(c.y),
+      ...(c.pathWaypoints?.length ? { pathWaypoints: c.pathWaypoints.map(p => ({ x: r3(p.x), y: r3(p.y) })) } : {}),
+      ...(c.loadSecRemaining != null ? { loadSecRemaining: Math.round(c.loadSecRemaining * 10) / 10 } : {})
+    })),
     notifications: (light.notifications || []).map(n => {
       const r = routes.get(n.workerId);
       return r && n.waypoints?.length && same(r, n.waypoints) ? { ...n, waypoints: [] } : n;
     })
   };
 }
-const r3 = v => Math.round(v * 1000) / 1000;
+const r3 = v => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 1000) / 1000 : 0);
 export const tickOf = (state, rev) => ({
-  t: 'tick', rev, sim: state.simClockSec, speed: state.simSpeed,
-  w: state.workers.map(w => [w.id, r3(w.x), r3(w.y), w.currentSegmentIndex ?? null]),
-  k: state.tasks.filter(t => t.status !== 'COMPLETED').map(t => [t.id, Math.round(t.elapsedQueueSec ?? 0), Math.round(t.elapsedTransitSec ?? 0), Math.round(t.elapsedWorkSec ?? 0)]),
+  t: 'tick', rev, sim: Math.round(state.simClockSec), speed: state.simSpeed,
+  w: (state.workers || []).map(w => [w.id, r3(w.x), r3(w.y), w.currentSegmentIndex ?? null]),
+  k: (state.tasks || []).filter(t => t.status !== 'COMPLETED').map(t => [t.id, Math.round(t.elapsedQueueSec ?? 0), Math.round(t.elapsedTransitSec ?? 0), Math.round(t.elapsedWorkSec ?? 0)]),
   // Номер отрезка и остаток погрузки обязательны: без них клиент считает ход от старых данных и маркер скачет назад
-  c: (state.couriers ?? []).map(c => [c.id, r3(c.x), r3(c.y), c.currentSegmentIndex ?? null, Math.round((c.loadSecRemaining ?? 0) * 10) / 10])
+  c: (state.couriers || []).map(c => [c.id, r3(c.x), r3(c.y), c.currentSegmentIndex ?? null, Math.round((c.loadSecRemaining ?? 0) * 10) / 10])
 });
 /** Полный снимок: при изменении — не чаще этих интервалов (обычная связь / на 20x / слабая), и в любом случае раз в FULL_EVERY_MS */
 const FULL_MIN_MS = 250;
@@ -1485,19 +1506,45 @@ export class ShiftHost {
     return {
       t: 'snapshot',
       sentAtMs: this.now(),
-      simClockSec: state.simClockSec,
+      simClockSec: Math.round(state.simClockSec),
       shiftStartHour: state.shiftStartHour,
       airfield: { mode: state.airfieldMode, key: `${state.airfieldMode}:${this.airfieldRev}` },
       workers: me ? [{
-        id: me.id, name: me.name, fullName: me.fullName, position: me.position, categoryCode: me.categoryCode, status: me.status, x: me.x, y: me.y,
-        baseId: me.baseId, vehicle: me.vehicle, dispatchedCount: me.dispatchedCount, ratings: me.ratings, homingToBase: me.homingToBase,
-        pathWaypoints: me.pathWaypoints, currentSegmentIndex: me.currentSegmentIndex
+        id: me.id,
+        name: me.name,
+        ...(me.fullName ? { fullName: me.fullName } : {}),
+        ...(me.position ? { position: me.position } : {}),
+        categoryCode: me.categoryCode,
+        status: me.status,
+        x: r3(me.x),
+        y: r3(me.y),
+        baseId: me.baseId,
+        vehicle: me.vehicle,
+        dispatchedCount: me.dispatchedCount,
+        ratings: me.ratings,
+        ...(me.homingToBase ? { homingToBase: true } : {}),
+        ...(me.pathWaypoints?.length ? {
+          pathWaypoints: me.pathWaypoints.map(p => ({ x: r3(p.x), y: r3(p.y) })),
+          currentSegmentIndex: me.currentSegmentIndex
+        } : {})
       }] : [],
       notifications: state.notifications.filter(n => n.workerId === workerId),
       ...engineerEmergency(state.emergency, me),
       tasks: (state.tasks || [])
         .filter(t => t && t.status !== 'COMPLETED' && (t.crew || []).some(m => m.workerId === workerId))
-        .map(t => ({ id: t.id, status: t.status, priority: t.priority, basePriority: t.basePriority, aogBy: t.priority === 'AOG' ? t.priorityLog?.at(-1)?.by : undefined, standLabel: t.standLabel, crew: (t.crew || []).map(m => ({ workerId: m.workerId })), createdAtSimSec: t.createdAtSimSec, part: t.part, partPlan: t.partPlan, ...(t.mcc ? { mcc: engineerMcc(t) } : {}) }))
+        .map(t => ({
+          id: t.id,
+          status: t.status,
+          priority: t.priority,
+          basePriority: t.basePriority,
+          ...(t.priority === 'AOG' && t.priorityLog?.at(-1)?.by ? { aogBy: t.priorityLog.at(-1).by } : {}),
+          standLabel: t.standLabel,
+          crew: (t.crew || []).map(m => ({ workerId: m.workerId })),
+          createdAtSimSec: t.createdAtSimSec,
+          ...(t.part ? { part: t.part } : {}),
+          ...(t.partPlan ? { partPlan: t.partPlan } : {}),
+          ...(t.mcc ? { mcc: engineerMcc(t) } : {})
+        }))
     };
   }
 }
