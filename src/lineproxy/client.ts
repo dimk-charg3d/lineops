@@ -20,7 +20,7 @@ import {
 const CONNECT_TIMEOUT_MS = 6000;
 const REQUEST_TIMEOUT_MS = 15_000;
 const PING_MS = 15_000;
-const DEAD_MS = 45_000;
+const DEAD_MS = 30_000;
 
 export type TunnelState = 'idle' | 'connecting' | 'ready' | 'closed';
 
@@ -82,15 +82,46 @@ export class LineProxyClient {
   private lastSeen = 0;
   private pingAt = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
+  private connectAttempts = 0;
+  private lastConnectFailure = 0;
+  private backoffDelay = 0;
 
-  constructor(readonly link: RelayLink, private onState?: (s: TunnelState) => void) {}
+  constructor(readonly link: RelayLink, private onState?: (s: TunnelState) => void) {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', this.onOnline);
+      window.addEventListener('offline', this.onOffline);
+    }
+  }
 
   private setState(s: TunnelState) { if (this.state !== s) { this.state = s; this.onState?.(s); } }
 
-  /** Туннель готов; при необходимости поднимает его. Бросает LpError с понятным текстом */
-  ready(): Promise<void> {
-    if (this.state === 'ready' && this.ws?.readyState === 1) return Promise.resolve();
+  private scheduleBackoff() {
+    this.lastConnectFailure = Date.now();
+    const maxBackoff = 10_000;
+    const baseBackoff = 1000;
+    const ceiling = Math.min(maxBackoff, baseBackoff * (2 ** Math.min(this.connectAttempts++, 10)));
+    // Full Jitter (AWS): равномерный джиттер 0..ceiling для исключения лавины подключений
+    this.backoffDelay = Math.floor(Math.random() * ceiling);
+  }
+
+  resetBackoff(): void {
+    this.connectAttempts = 0;
+    this.backoffDelay = 0;
+    this.lastConnectFailure = 0;
+  }
+
+  /** Туннель готов; при необходимости поднимает его с учетом Full Jitter бэкоффа. Бросает LpError с понятным текстом */
+  async ready(): Promise<void> {
+    if (this.state === 'ready' && this.ws?.readyState === 1) return;
     if (this.connecting) return this.connecting;
+
+    const waitMs = (this.lastConnectFailure + this.backoffDelay) - Date.now();
+    if (waitMs > 0) {
+      await new Promise(r => setTimeout(r, waitMs));
+      if (this.state === 'ready' && this.ws?.readyState === 1) return;
+      if (this.connecting) return this.connecting;
+    }
+
     this.connecting = this.connect().finally(() => { this.connecting = null; });
     return this.connecting;
   }
@@ -106,6 +137,7 @@ export class LineProxyClient {
       const fail = (msg: string) => {
         if (settled) return;
         settled = true;
+        this.scheduleBackoff();
         clearTimeout(timer);
         try { ws.close(); } catch { /* закрыт */ }
         this.setState('closed');
@@ -125,6 +157,8 @@ export class LineProxyClient {
           this.ws = ws;
           ws.send(this.session.seal(REC.FIN, te.encode('lineproxy')));
           settled = true;
+          this.connectAttempts = 0;
+          this.backoffDelay = 0;
           clearTimeout(timer);
           this.lastSeen = Date.now();
           this.timer = setInterval(() => this.watch(), 5000);
@@ -140,7 +174,14 @@ export class LineProxyClient {
 
   private watch() {
     const now = Date.now();
-    if (now - this.lastSeen > DEAD_MS) { this.ws?.close(); return; }
+    if (now - this.lastSeen > DEAD_MS) {
+      if (this.ws) {
+        const dead = this.ws;
+        this.dropped(dead);
+        try { dead.close(); } catch { /* закрыт */ }
+      }
+      return;
+    }
     if (now - this.pingAt > PING_MS) void this.ping();
   }
 
@@ -196,12 +237,34 @@ export class LineProxyClient {
   /** Туннель оборвался: ожидающие запросы падают, сокеты закрываются с 1006 */
   private dropped(ws: WebSocket) {
     if (this.ws !== ws) return;
+    this.scheduleBackoff();
     this.ws = null; this.session = null;
     if (this.timer) { clearInterval(this.timer); this.timer = null; }
     this.setState('closed');
     for (const [sid, p] of this.pending) { clearTimeout(p.timer); p.reject(new Error('Связь с узлом оборвалась')); this.pending.delete(sid); }
     for (const [sid, s] of this.sockets) { this.sockets.delete(sid); s._closed(1006); }
   }
+
+  /** Восстановление связи (переключение LTE/Wi-Fi): сброс ожидания с джиттером */
+  private onOnline = () => {
+    if (this.ws && this.state !== 'ready') {
+      const dead = this.ws;
+      this.dropped(dead);
+      try { dead.close(); } catch { /* закрыт */ }
+    }
+    this.connectAttempts = 0;
+    this.lastConnectFailure = Date.now();
+    this.backoffDelay = Math.floor(Math.random() * 800);
+  };
+
+  /** Потеря сети: немедленное закрытие half-open сокетов */
+  private onOffline = () => {
+    if (this.ws) {
+      const dead = this.ws;
+      this.dropped(dead);
+      try { dead.close(); } catch { /* закрыт */ }
+    }
+  };
 
   /** HTTP-запрос к серверу смены через узел */
   async request(method: string, path: string, headers: Record<string, string> = {}, body?: Uint8Array): Promise<TunnelResponse> {
@@ -235,6 +298,10 @@ export class LineProxyClient {
   }
 
   close() {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', this.onOnline);
+      window.removeEventListener('offline', this.onOffline);
+    }
     if (this.ws) { this.sealSend(REC.BYE, new Uint8Array(0)); try { this.ws.close(); } catch { /* закрыт */ } }
     if (this.timer) clearInterval(this.timer);
     this.timer = null;

@@ -731,6 +731,54 @@ describe('действия из очереди телефона', () => {
     host.onMessage(desk, { t: 'cmd', id: 3, cmd });
     expect(acks[2]).toMatchObject({ ok: false, error: 'duplicate_task' });
   });
+
+  it('дедупликация cid переживает рестарт сервера (персистентность в store)', async () => {
+    const { ShiftHost } = await import('./host.mjs');
+    const store = openStore();
+    const host1 = new ShiftHost({ store, createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s) });
+    const acks1 = [];
+    const desk1 = { role: 'DISPATCHER', login: 'd', send: m => { if (m.t === 'ack') acks1.push(m); } };
+    const taskId = 'T-PERSIST';
+    const standId = host1.requestForm().stands[0].id;
+    const cmd = { type: 'CREATE_CALL', task: { id: taskId, standId, standLabel: 's', aircraftType: 'Airbus A320-200', priority: 'URGENT', categoryCode: 'B1', categoryLabel: 'ATA 29', defectLabel: 'x', requiredCrew: [{ categoryCode: 'B1', count: 1 }], crew: [], status: 'QUEUED', arrivedCount: 0, maxEtaMinutes: 0, withinSla: true, slaLimitMinutes: 15, createdAt: '', elapsedWorkSec: 0, targetWorkSec: 40, part: null } };
+
+    host1.onMessage(desk1, { t: 'cmd', id: 1, cid: 'persist-cid-1', cmd });
+    expect(acks1[0]).toMatchObject({ t: 'ack', id: 1, cid: 'persist-cid-1', ok: true });
+    host1.stop();
+
+    // Рестарт сервера: создаем новый ShiftHost с тем же хранилищем store
+    const host2 = new ShiftHost({ store, createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s) });
+    const acks2 = [];
+    const desk2 = { role: 'DISPATCHER', login: 'd', send: m => { if (m.t === 'ack') acks2.push(m); } };
+
+    // Повторный запрос из очереди с тем же cid: должен вернуть сохраненный ответ из базы без повторного вызова ядра
+    host2.onMessage(desk2, { t: 'cmd', id: 99, cid: 'persist-cid-1', cmd });
+    expect(acks2).toHaveLength(1);
+    expect(acks2[0]).toMatchObject({ t: 'ack', id: 99, cid: 'persist-cid-1', ok: true });
+    host2.stop();
+  });
+
+  it('graceful fallback на in-memory Map, если методы хранилища отсутствуют', async () => {
+    const { ShiftHost } = await import('./host.mjs');
+    // Хранилище без getHandledCid и saveHandledCid
+    const store = openStore();
+    delete store.getHandledCid;
+    delete store.saveHandledCid;
+    const host = new ShiftHost({ store, createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s) });
+    const acks = [];
+    const desk = { role: 'DISPATCHER', login: 'd', send: m => { if (m.t === 'ack') acks.push(m); } };
+    const taskId = 'T-FALLBACK';
+    const standId = host.requestForm().stands[0].id;
+    const cmd = { type: 'CREATE_CALL', task: { id: taskId, standId, standLabel: 's', aircraftType: 'Airbus A320-200', priority: 'URGENT', categoryCode: 'B1', categoryLabel: 'ATA 29', defectLabel: 'x', requiredCrew: [{ categoryCode: 'B1', count: 1 }], crew: [], status: 'QUEUED', arrivedCount: 0, maxEtaMinutes: 0, withinSla: true, slaLimitMinutes: 15, createdAt: '', elapsedWorkSec: 0, targetWorkSec: 40, part: null } };
+
+    host.onMessage(desk, { t: 'cmd', id: 1, cid: 'fallback-cid-1', cmd });
+    expect(acks[0]).toMatchObject({ ok: true, cid: 'fallback-cid-1' });
+
+    // Повтор того же cid обрабатывается in-memory Map
+    host.onMessage(desk, { t: 'cmd', id: 2, cid: 'fallback-cid-1', cmd });
+    expect(acks[1]).toMatchObject({ ok: true, cid: 'fallback-cid-1' });
+    host.stop();
+  });
 });
 
 describe('снимок диспетчерской', () => {

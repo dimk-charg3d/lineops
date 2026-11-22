@@ -115,6 +115,14 @@ export function openStore(path = ':memory:', { sealer = createSealer(null) } = {
       created_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS chat_messages_room ON chat_messages (room, created_at);
+    CREATE TABLE IF NOT EXISTS handled_cids (
+      cid TEXT PRIMARY KEY,
+      ts INTEGER NOT NULL,
+      result TEXT NOT NULL,
+      room TEXT
+    );
+    CREATE INDEX IF NOT EXISTS handled_cids_ts ON handled_cids (ts);
+    CREATE INDEX IF NOT EXISTS handled_cids_room ON handled_cids (room, cid);
   `);
   // Архив смен: итоги закрытой смены (сводка) хранятся рядом с самой сменой
   if (!db.prepare('PRAGMA table_info(rooms)').all().some(c => c.name === 'summary')) db.exec('ALTER TABLE rooms ADD COLUMN summary TEXT');
@@ -180,8 +188,17 @@ export function openStore(path = ':memory:', { sealer = createSealer(null) } = {
   const pruneSnapshots = db.prepare('DELETE FROM snapshots WHERE room IS ? AND id NOT IN (SELECT id FROM snapshots WHERE room IS ? ORDER BY id DESC LIMIT ?)');
   // Закрытая смена остаётся в архиве: от снимков хранится только последний (итоговое состояние)
   const keepLastSnapshot = db.prepare('DELETE FROM snapshots WHERE room = ? AND id NOT IN (SELECT id FROM snapshots WHERE room = ? ORDER BY id DESC LIMIT 1)');
-  const dropRoomRows = ['events', 'commands', 'decisions', 'snapshots', 'chat_messages'].map(t => db.prepare(`DELETE FROM ${t} WHERE room = ?`));
+  const dropRoomRows = ['events', 'commands', 'decisions', 'snapshots', 'chat_messages', 'handled_cids'].map(t => db.prepare(`DELETE FROM ${t} WHERE room = ?`));
   const dropRoom = db.prepare('DELETE FROM rooms WHERE code = ?');
+
+  const insertHandledCid = db.prepare('INSERT OR REPLACE INTO handled_cids (cid, ts, result, room) VALUES (?, ?, ?, ?)');
+  const selectHandledCid = db.prepare('SELECT result FROM handled_cids WHERE cid = ?');
+  const selectHandledCidRoom = db.prepare('SELECT result FROM handled_cids WHERE cid = ? AND (room = ? OR room IS NULL)');
+  const pruneHandledCidsTime = db.prepare('DELETE FROM handled_cids WHERE ts < ?');
+  const pruneHandledCidsLimit = db.prepare('DELETE FROM handled_cids WHERE cid NOT IN (SELECT cid FROM handled_cids ORDER BY ts DESC LIMIT ?)');
+  const CID_RETENTION_MS = 24 * 60 * 60 * 1000;
+  const CID_MAX_RECORDS = 5000;
+  let cidWriteCount = 0;
 
   const insertChatMsg = db.prepare(`
     INSERT OR REPLACE INTO chat_messages (id, room, sender_id, sender_name, sender_role, stand, tail, recipient_id, text, photo_url, video_url, file_url, file_name, file_size, audio_url, audio_duration, transcription, created_at)
@@ -318,6 +335,22 @@ export function openStore(path = ':memory:', { sealer = createSealer(null) } = {
     },
     openRooms: () => openRooms.all(),
     getRoom: code => withSummary(getRoom.get(code) ?? null),
+    /** Дедупликация команд по cid */
+    getHandledCid: (cid, room = null) => {
+      const row = room != null ? selectHandledCidRoom.get(cid, room) : selectHandledCid.get(cid);
+      return row ? sealer.openJson(row.result, 'handled_cids.result') : null;
+    },
+    saveHandledCid: (cid, result, ts = Date.now(), room = null) => {
+      insertHandledCid.run(cid, ts, sealer.sealJson(result, 'handled_cids.result'), room);
+      if (++cidWriteCount % 50 === 0) {
+        pruneHandledCidsTime.run(ts - CID_RETENTION_MS);
+        pruneHandledCidsLimit.run(CID_MAX_RECORDS);
+      }
+    },
+    pruneHandledCids: (olderThanMs = CID_RETENTION_MS, keep = CID_MAX_RECORDS) => {
+      pruneHandledCidsTime.run(Date.now() - olderThanMs);
+      pruneHandledCidsLimit.run(keep);
+    },
     /** Те же функции журнала и снимков, привязанные к одной смене (для хоста смены) */
     scope: room => ({
       ...api,
@@ -330,7 +363,10 @@ export function openStore(path = ':memory:', { sealer = createSealer(null) } = {
       saveSnapshot: (ts, simSec, snapshot, keep = 20) => api.saveSnapshot(ts, simSec, snapshot, keep, room),
       latestSnapshot: () => api.latestSnapshot(room),
       addChatMessage: msg => api.addChatMessage(room, msg),
-      getChatMessages: (limit = 300) => api.getChatMessages(room, limit)
+      getChatMessages: (limit = 300) => api.getChatMessages(room, limit),
+      getHandledCid: cid => api.getHandledCid(cid, room),
+      saveHandledCid: (cid, result, ts) => api.saveHandledCid(cid, result, ts, room),
+      pruneHandledCids: (olderThanMs, keep) => api.pruneHandledCids(olderThanMs, keep)
     }),
     /** Значение из таблицы meta; если его нет, создаётся фабрикой и сохраняется */
     meta: (key, factory) => {

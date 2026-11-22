@@ -68,6 +68,8 @@ export async function openPgStore(connectionString, { log, sealer = createSealer
   const tgLinksCache = new Map();
   const tgMsgsCache = new Map();     // chatId -> Set of messageId
   const snapshotCache = new Map();   // roomCode (или '__root__') -> { id, ts, simSec, snapshot }
+  const handledCidsCache = new Map(); // cid -> { cid, ts, result, room }
+  let cidWriteCount = 0;
   const roomKey = r => r ?? '__root__';
 
   // 3. Загрузка исходного состояния из PostgreSQL
@@ -122,6 +124,21 @@ export async function openPgStore(connectionString, { log, sealer = createSealer
       simSec: Number(s.sim_sec),
       snapshot: sealer.openJson(s.data, 'snapshots.data')
     });
+  }
+
+  // Загружаем недавние записи handled_cids для дедупликации команд
+  try {
+    const { rows: cids } = await pool.query('SELECT cid, ts, result, room FROM handled_cids WHERE ts > $1 ORDER BY ts DESC LIMIT 5000', [Date.now() - 24 * 3600 * 1000]);
+    for (const c of cids) {
+      handledCidsCache.set(c.cid, {
+        cid: c.cid,
+        ts: Number(c.ts),
+        result: sealer.openJson(c.result, 'handled_cids.result'),
+        room: c.room
+      });
+    }
+  } catch (err) {
+    log?.warn('pg_load_handled_cids_error', { err: String(err) });
   }
 
   // 4. Последовательная FIFO очередь записи в PostgreSQL
@@ -269,7 +286,7 @@ export async function openPgStore(connectionString, { log, sealer = createSealer
       roomCache.delete(code);
       snapshotCache.delete(roomKey(code));
       enqueue(async () => {
-        for (const t of ['events', 'commands', 'decisions', 'snapshots', 'chat_messages']) await pool.query(`DELETE FROM ${t} WHERE room = $1`, [code]);
+        for (const t of ['events', 'commands', 'decisions', 'snapshots', 'chat_messages', 'handled_cids']) await pool.query(`DELETE FROM ${t} WHERE room = $1`, [code]);
         await pool.query('DELETE FROM rooms WHERE code = $1', [code]);
       });
     },
@@ -346,6 +363,40 @@ export async function openPgStore(connectionString, { log, sealer = createSealer
       }));
     },
 
+    getHandledCid: (cid, room = null) => {
+      const entry = handledCidsCache.get(cid);
+      if (!entry) return null;
+      if (room != null && entry.room != null && entry.room !== room) return null;
+      return entry.result;
+    },
+    saveHandledCid: (cid, result, ts = Date.now(), room = null) => {
+      handledCidsCache.set(cid, { cid, ts, result, room });
+      if (handledCidsCache.size > 5000) {
+        const oldestKey = handledCidsCache.keys().next().value;
+        handledCidsCache.delete(oldestKey);
+      }
+      enqueue(async () => {
+        await pool.query(
+          'INSERT INTO handled_cids (cid, ts, result, room) VALUES ($1, $2, $3, $4) ON CONFLICT (cid) DO UPDATE SET ts = $2, result = $3',
+          [cid, ts, sealer.pgJson(sealer.sealJson(result, 'handled_cids.result')), room]
+        );
+        if (++cidWriteCount % 50 === 0) {
+          await pool.query('DELETE FROM handled_cids WHERE ts < $1', [ts - 24 * 3600 * 1000]);
+          await pool.query('DELETE FROM handled_cids WHERE cid NOT IN (SELECT cid FROM handled_cids ORDER BY ts DESC LIMIT 5000)');
+        }
+      });
+    },
+    pruneHandledCids: (olderThanMs = 24 * 3600 * 1000, keep = 5000) => {
+      const cutoff = Date.now() - olderThanMs;
+      for (const [k, v] of handledCidsCache) {
+        if (v.ts < cutoff) handledCidsCache.delete(k);
+      }
+      enqueue(async () => {
+        await pool.query('DELETE FROM handled_cids WHERE ts < $1', [cutoff]);
+        await pool.query('DELETE FROM handled_cids WHERE cid NOT IN (SELECT cid FROM handled_cids ORDER BY ts DESC LIMIT $1)', [keep]);
+      });
+    },
+
     scope: room => ({
       ...api,
       addEvent: (ts, actor, type, data = {}) => api.addEvent(ts, actor, type, data, room),
@@ -357,7 +408,10 @@ export async function openPgStore(connectionString, { log, sealer = createSealer
       saveSnapshot: (ts, simSec, snapshot, keep = 20) => api.saveSnapshot(ts, simSec, snapshot, keep, room),
       latestSnapshot: () => api.latestSnapshot(room),
       addChatMessage: msg => api.addChatMessage(room, msg),
-      getChatMessages: (limit = 300) => api.getChatMessages(room, limit)
+      getChatMessages: (limit = 300) => api.getChatMessages(room, limit),
+      getHandledCid: cid => api.getHandledCid(cid, room),
+      saveHandledCid: (cid, result, ts) => api.saveHandledCid(cid, result, ts, room),
+      pruneHandledCids: (olderThanMs, keep) => api.pruneHandledCids(olderThanMs, keep)
     }),
 
     meta: (key, factory) => {

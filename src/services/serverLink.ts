@@ -585,7 +585,10 @@ export class ServerLink {
     this.staleMs = opts.staleMs ?? HEARTBEAT_STALE_MS;
     this.watchdog = setInterval(this.checkAlive, Math.min(5000, this.staleMs / 3));
     this.open();
-    if (typeof window !== 'undefined') window.addEventListener('online', this.onOnline);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', this.onOnline);
+      window.addEventListener('offline', this.onOffline);
+    }
   }
 
   private checkAlive = () => {
@@ -597,23 +600,40 @@ export class ServerLink {
     try { dead.close(); } catch { /* уже закрыт */ }
     this.socket = null;
     this.setStatus('closed');
-    this.attempt = 0;
     this.schedule();
   };
 
-  /** Телефон снова в сети (сменил вышку, вышел из лифта): не ждать паузы до следующей попытки */
+  /** Телефон снова в сети (сменил вышку, переключился LTE/Wi-Fi, вышел из лифта) */
   private onOnline = () => {
     if (this.stopped) return;
     if (this.timer) clearTimeout(this.timer);
     if (this.connectTimer) clearTimeout(this.connectTimer);
-    if (this.socket && this.status !== 'open') {
+    if (this.socket) {
+      // Прежний сокет после смены интерфейса почти наверняка half-open: закрываем без задержек
       const dead = this.socket;
       dead.onclose = dead.onmessage = dead.onerror = null;
       try { dead.close(); } catch { /* уже закрыт */ }
       this.socket = null;
     }
+    this.setStatus('closed');
     this.attempt = 0;
-    this.open();
+    // Джиттер 0..800 мс для защиты от thundering herd при массовом возврате в сеть на перроне
+    const jitter = Math.floor(Math.random() * 800);
+    this.timer = setTimeout(() => this.open(), jitter);
+  };
+
+  /** Потеря сети: своевременно закрываем сокет, не ожидая TCP-таймаута */
+  private onOffline = () => {
+    if (this.stopped) return;
+    if (this.timer) clearTimeout(this.timer);
+    if (this.connectTimer) clearTimeout(this.connectTimer);
+    if (this.socket) {
+      const dead = this.socket;
+      dead.onclose = dead.onmessage = dead.onerror = null;
+      try { dead.close(); } catch { /* уже закрыт */ }
+      this.socket = null;
+    }
+    this.setStatus('closed');
   };
 
   private setStatus(s: LinkStatus) {
@@ -662,6 +682,7 @@ export class ServerLink {
       if (m.t === 'ready') {
         if (this.connectTimer) { clearTimeout(this.connectTimer); this.connectTimer = null; }
         this.setStatus('open');
+        this.attempt = 0;
         this.flushPending();
       }
       if (m.t === 'session_preempted') { this.setStatus('preempted'); return; }
@@ -692,7 +713,11 @@ export class ServerLink {
 
   private schedule() {
     if (this.stopped) return;
-    const delay = Math.min(10_000, 1000 * 2 ** this.attempt++);
+    const maxBackoff = 10_000;
+    const baseBackoff = 1000;
+    const ceiling = Math.min(maxBackoff, baseBackoff * (2 ** Math.min(this.attempt++, 10)));
+    // Full Jitter (AWS pattern): случайная задержка от 0 до ceiling для предотвращения thundering herd
+    const delay = Math.floor(Math.random() * ceiling);
     this.timer = setTimeout(() => this.open(), delay);
   }
 
@@ -732,7 +757,10 @@ export class ServerLink {
     this.stopped = true;
     this.pending = [];
     clearInterval(this.watchdog);
-    if (typeof window !== 'undefined') window.removeEventListener('online', this.onOnline);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', this.onOnline);
+      window.removeEventListener('offline', this.onOffline);
+    }
     if (this.timer) clearTimeout(this.timer);
     if (this.connectTimer) clearTimeout(this.connectTimer);
     this.socket?.close();

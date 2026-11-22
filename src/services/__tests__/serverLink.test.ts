@@ -154,4 +154,44 @@ describe('клиент: сервер замолчал, а сокет «откр�
     link.close();
     await new Promise(r => wss.close(r));
   });
+
+  it('при событии online/offline корректно закрывает сокет', async () => {
+    // @ts-ignore
+    const { WebSocketServer } = await import('ws');
+    const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+    await new Promise(r => wss.on('listening', r));
+    wss.on('connection', (ws: any) => {
+      ws.on('message', () => { ws.send(JSON.stringify({ t: 'ready' })); });
+    });
+
+    let currentStatus = '';
+    const link = new ServerLink(
+      { token: 't', role: 'DISPATCHER', login: 'd' } as Session,
+      { onMessage: () => {}, onStatus: s => { currentStatus = s; } },
+      `http://127.0.0.1:${wss.address().port}/`
+    );
+
+    const until = async (pred: () => boolean, ms = 3000) => {
+      const t0 = Date.now();
+      while (!pred()) {
+        if (Date.now() - t0 > ms) throw new Error('timeout');
+        await new Promise(r => setTimeout(r, 10));
+      }
+    };
+
+    await until(() => currentStatus === 'open');
+
+    // Эмуляция потери сети (offline)
+    // @ts-ignore
+    link.onOffline();
+    expect(currentStatus).toBe('closed');
+
+    // Эмуляция возврата в сеть (online)
+    // @ts-ignore
+    link.onOnline();
+    expect(currentStatus).toBe('closed');
+
+    link.close();
+    await new Promise(r => wss.close(r));
+  });
 });

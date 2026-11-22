@@ -440,7 +440,7 @@ export class ShiftHost {
       }
     }
 
-    const saved = store.latestSnapshot();
+    const saved = store?.latestSnapshot?.();
     if (saved) {
       try {
         this.engine = restoreEngine(saved.snapshot);
@@ -837,10 +837,19 @@ export class ShiftHost {
       return;
     }
     if (msg.t === 'cmd') {
+      const cid = typeof msg.cid === 'string' ? msg.cid.slice(0, 40) : undefined;
       // Действие из очереди телефона могло уже выполниться, а подтверждение потеряться: второй раз не выполняем
-      const done = typeof msg.cid === 'string' ? this.handledCids.get(msg.cid) : undefined;
+      let done = cid ? this.handledCids.get(cid) : undefined;
+      if (!done && cid && typeof this.store?.getHandledCid === 'function') {
+        try {
+          done = this.store.getHandledCid(cid) ?? undefined;
+          if (done) this.handledCids.set(cid, done);
+        } catch (err) {
+          this.log.warn('store_cid_get_error', { err: String(err) });
+        }
+      }
       if (done) this.#safeSend(client, { t: 'ack', id: msg.id, cid: msg.cid, ...done });
-      else this.#command(client, msg.id, msg.cmd, typeof msg.cid === 'string' ? msg.cid.slice(0, 40) : undefined);
+      else this.#command(client, msg.id, msg.cmd, cid);
       return;
     }
     // Мессенджер смены LineTime: текст и фото дефектов с перрона
@@ -1027,6 +1036,13 @@ export class ShiftHost {
       if (cid) {
         this.handledCids.set(cid, body);
         if (this.handledCids.size > HANDLED_CIDS_MAX) this.handledCids.delete(this.handledCids.keys().next().value);
+        if (typeof this.store?.saveHandledCid === 'function') {
+          try {
+            this.store.saveHandledCid(cid, body, this.now());
+          } catch (err) {
+            this.log.warn('store_cid_save_error', { err: String(err) });
+          }
+        }
       }
       if (id !== undefined) this.#safeSend(client, { t: 'ack', id, ...(cid ? { cid } : {}), ...body });
     };
