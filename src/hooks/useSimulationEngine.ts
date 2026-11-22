@@ -43,6 +43,10 @@ export interface RemoteShift {
   send: (cmd: EngineCommand) => void;
   /** Последнее сообщение для диспетчера с сервера */
   toast: { message: string; durationMs: number; id: number } | null;
+  simClockRef?: React.MutableRefObject<{ sim: number; rate: number } | null>;
+  workersRef?: React.MutableRefObject<Worker[]>;
+  couriersRef?: React.MutableRefObject<Courier[]>;
+  tasksRef?: React.MutableRefObject<OtoTask[]>;
 }
 
 /** Не чаще этого интервала состояние уходит в React */
@@ -83,17 +87,29 @@ export function useSimulationEngine(
 
   const effectiveSpeed = optimisticSpeed ?? state.simSpeed;
 
-  const workersRef = useRef<Worker[]>(state.workers);
-  const tasksRef = useRef<OtoTask[]>(state.tasks);
-  const couriersRef = useRef<Courier[]>(state.couriers);
-  const simClockRef = useRef<{ sim: number; rate: number } | null>(null);
-  simClockRef.current = remote ? { sim: remote.state.simClockSec, rate: remote.state.isPaused ? 0 : effectiveSpeed } : null;
+  const localWorkersRef = useRef<Worker[]>(state.workers);
+  const localTasksRef = useRef<OtoTask[]>(state.tasks);
+  const localCouriersRef = useRef<Courier[]>(state.couriers);
+  const localSimClockRef = useRef<{ sim: number; rate: number } | null>(null);
+
+  const workersRef = remote?.workersRef ?? localWorkersRef;
+  const tasksRef = remote?.tasksRef ?? localTasksRef;
+  const couriersRef = remote?.couriersRef ?? localCouriersRef;
+  const simClockRef = remote?.simClockRef ?? localSimClockRef;
+
   if (remote) {
-    workersRef.current = remote.state.workers;
-    tasksRef.current = remote.state.tasks;
-    couriersRef.current = remote.state.couriers ?? [];
+    if (!remote.workersRef) workersRef.current = remote.state.workers;
+    if (!remote.tasksRef) tasksRef.current = remote.state.tasks;
+    if (!remote.couriersRef) couriersRef.current = remote.state.couriers ?? [];
+    if (!remote.simClockRef) {
+      simClockRef.current = { sim: remote.state.simClockSec, rate: remote.state.isPaused ? 0 : effectiveSpeed };
+    } else if (simClockRef.current) {
+      simClockRef.current.rate = remote.state.isPaused ? 0 : effectiveSpeed;
+    }
     // Подписи автопарков и список машин читают пул отсюда: он должен быть серверным, а не локальным
     restoreVehiclePool(remote.state.vehiclePool);
+  } else {
+    simClockRef.current = null;
   }
 
   const [notificationBanner, setNotificationBanner] = useState<string | null>(null);

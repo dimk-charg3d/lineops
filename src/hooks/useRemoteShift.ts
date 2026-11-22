@@ -5,10 +5,12 @@
  * смена продолжается на сервере: экран держит последнее состояние с пометкой
  * (lostAt), команды не уходят, а не выполняются в локальном ядре.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import type { EngineCommand, EngineState } from '../engine/ShiftEngine';
 import { LinkStatus, ServerLink, Session } from '../services/serverLink';
 import type { RemoteShift } from './useSimulationEngine';
+import type { Worker, OtoTask } from '../types';
+import type { Courier } from '../services/partsLogistics';
 
 const DESK_ROLES = new Set(['DISPATCHER', 'SHIFT_LEAD']);
 
@@ -67,12 +69,45 @@ export function useRemoteShift(session: Session | null, onWsMessage?: (m: Record
   const pendingSpeedRef = useRef<{ speed: number; cmdId: number; time: number } | null>(null);
   const lastServerSpeedRef = useRef<number>(1);
 
+  const stateRef = useRef<EngineState | null>(null);
+  const simClockRef = useRef<{ sim: number; rate: number } | null>(null);
+  const remoteWorkersRef = useRef<Worker[]>([]);
+  const remoteCouriersRef = useRef<Courier[]>([]);
+  const remoteTasksRef = useRef<OtoTask[]>([]);
+
+  const lastTickUiTimeRef = useRef(0);
+  const tickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingRevRef = useRef<number | null>(null);
+  const TICK_UI_THROTTLE_MS = 100;
+
   const isDesk = !!session && DESK_ROLES.has(session.role);
+
+  const flushTickUiUpdate = useCallback(() => {
+    const cur = stateRef.current;
+    if (!cur) return;
+    setState(prev => {
+      if (!prev) return cur;
+      return {
+        ...prev,
+        simClockSec: cur.simClockSec,
+        simSpeed: cur.simSpeed,
+        tasks: prev.tasks.slice()
+      };
+    });
+    if (pendingRevRef.current !== null) {
+      setRevision(pendingRevRef.current);
+    }
+  }, []);
 
   useEffect(() => {
     // Продление входа в той же смене не должно сбрасывать экран; другая смена — другое состояние
     if (roomRef.current !== session?.room) {
+      if (tickTimerRef.current) {
+        clearTimeout(tickTimerRef.current);
+        tickTimerRef.current = null;
+      }
       setState(null);
+      stateRef.current = null;
       pendingSpeedRef.current = null;
     }
     roomRef.current = session?.room;
@@ -93,12 +128,23 @@ export function useRemoteShift(session: Session | null, onWsMessage?: (m: Record
           link.send({ t: 'chat_history' });
         }
         // Смены больше нет или вход не принят: показывать нечего. При обрыве экран держит последнее состояние
-        if (s === 'denied' || s === 'room_closed') setState(null);
+        if (s === 'denied' || s === 'room_closed') {
+          if (tickTimerRef.current) {
+            clearTimeout(tickTimerRef.current);
+            tickTimerRef.current = null;
+          }
+          setState(null);
+          stateRef.current = null;
+        }
       },
       onMessage: m => {
         if (m.t === 'room_closed') {
           setClosedReason(typeof m.reason === 'string' ? m.reason : 'closed');
         } else if (m.t === 'state' && m.state) {
+          if (tickTimerRef.current) {
+            clearTimeout(tickTimerRef.current);
+            tickTimerRef.current = null;
+          }
           // История и схема полигона приходят не в каждом снимке (server/host.mjs): между ними — прежние
           const next = restoreRoutes(m.state as EngineState);
           lastServerSpeedRef.current = next.simSpeed;
@@ -113,36 +159,109 @@ export function useRemoteShift(session: Session | null, onWsMessage?: (m: Record
             }
           }
 
-          setState(prev => (!prev ? { ...next, simSpeed: effectiveSimSpeed } : {
+          const merged: EngineState = !stateRef.current ? { ...next, simSpeed: effectiveSimSpeed } : {
             ...next,
             simSpeed: effectiveSimSpeed,
-            allHistoricalTasks: next.allHistoricalTasks ?? prev.allHistoricalTasks,
-            archivedTasks: next.archivedTasks ?? prev.archivedTasks,
-            customElements: next.customElements ?? prev.customElements,
-            customConnections: next.customConnections ?? prev.customConnections
-          }));
+            allHistoricalTasks: next.allHistoricalTasks ?? stateRef.current.allHistoricalTasks,
+            archivedTasks: next.archivedTasks ?? stateRef.current.archivedTasks,
+            customElements: next.customElements ?? stateRef.current.customElements,
+            customConnections: next.customConnections ?? stateRef.current.customConnections
+          };
+
+          stateRef.current = merged;
+          remoteWorkersRef.current = merged.workers;
+          remoteCouriersRef.current = merged.couriers ?? [];
+          remoteTasksRef.current = merged.tasks;
+          if (simClockRef.current) {
+            simClockRef.current.sim = merged.simClockSec;
+            simClockRef.current.rate = merged.isPaused ? 0 : effectiveSimSpeed;
+          } else {
+            simClockRef.current = { sim: merged.simClockSec, rate: merged.isPaused ? 0 : effectiveSimSpeed };
+          }
+
+          setState(merged);
           setRevision(typeof m.rev === 'number' ? m.rev : r => r + 1);
           // Снимок получен: сервер шлёт следующий только после этого, поэтому при слабой связи очередь не копится
           if (typeof m.rev === 'number') linkRef.current?.send({ t: 'seen', rev: m.rev });
         } else if (m.t === 'tick') {
           // Короткий такт между снимками: часы, координаты и ход работ (server/host.mjs)
-          const w = new Map(((m.w as [string, number, number, number | null][]) || []).map(x => [x[0], x]));
-          const k = new Map(((m.k as [string, number, number, number][]) || []).map(x => [x[0], x]));
-          const c = new Map(((m.c as [string, number, number, number | null, number][]) || []).map(x => [x[0], x]));
-          setState(prev => {
-            if (!prev) return null;
-            const effectiveSimSpeed = pendingSpeedRef.current ? pendingSpeedRef.current.speed : prev.simSpeed;
-            return {
-              ...prev,
-              simClockSec: typeof m.sim === 'number' ? m.sim : prev.simClockSec,
-              simSpeed: effectiveSimSpeed,
-              workers: (prev.workers || []).map(x => { const v = w.get(x.id); return v ? { ...x, x: v[1], y: v[2], currentSegmentIndex: v[3] ?? undefined } : x; }),
-              tasks: (prev.tasks || []).map(x => { const v = k.get(x.id); return v ? { ...x, elapsedQueueSec: v[1], elapsedTransitSec: v[2], elapsedWorkSec: v[3] } : x; }),
-              couriers: prev.couriers?.map(x => { const v = c.get(x.id); return v ? { ...x, x: v[1], y: v[2], currentSegmentIndex: v[3] ?? undefined, loadSecRemaining: v[4] } : x; })
-            };
-          });
-          setRevision(typeof m.rev === 'number' ? m.rev : r => r + 1);
           if (typeof m.rev === 'number') linkRef.current?.send({ t: 'seen', rev: m.rev });
+
+          const cur = stateRef.current;
+          if (!cur) return;
+
+          // 1. Быстрое in-place обновление координат для Canvas (без лишней аллокации)
+          if (typeof m.sim === 'number') {
+            cur.simClockSec = m.sim;
+            if (simClockRef.current) simClockRef.current.sim = m.sim;
+          }
+
+          const effectiveSimSpeed = pendingSpeedRef.current ? pendingSpeedRef.current.speed : (typeof m.speed === 'number' ? m.speed : cur.simSpeed);
+          cur.simSpeed = effectiveSimSpeed;
+          if (simClockRef.current) {
+            simClockRef.current.rate = cur.isPaused ? 0 : effectiveSimSpeed;
+          }
+
+          if (Array.isArray(m.w) && cur.workers) {
+            const wMap = new Map((m.w as [string, number, number, number | null][]).map(x => [x[0], x]));
+            for (let i = 0; i < cur.workers.length; i++) {
+              const worker = cur.workers[i];
+              const v = wMap.get(worker.id);
+              if (v) {
+                worker.x = v[1];
+                worker.y = v[2];
+                if (v[3] != null) worker.currentSegmentIndex = v[3];
+                else delete worker.currentSegmentIndex;
+              }
+            }
+          }
+
+          if (Array.isArray(m.c) && cur.couriers) {
+            const cMap = new Map((m.c as [string, number, number, number | null, number][]).map(x => [x[0], x]));
+            for (let i = 0; i < cur.couriers.length; i++) {
+              const courier = cur.couriers[i];
+              const v = cMap.get(courier.id);
+              if (v) {
+                courier.x = v[1];
+                courier.y = v[2];
+                if (v[3] != null) courier.currentSegmentIndex = v[3];
+                else delete courier.currentSegmentIndex;
+                courier.loadSecRemaining = v[4];
+              }
+            }
+          }
+
+          if (Array.isArray(m.k) && cur.tasks) {
+            const kMap = new Map((m.k as [string, number, number, number][]).map(x => [x[0], x]));
+            for (let i = 0; i < cur.tasks.length; i++) {
+              const task = cur.tasks[i];
+              const v = kMap.get(task.id);
+              if (v) {
+                task.elapsedQueueSec = v[1];
+                task.elapsedTransitSec = v[2];
+                task.elapsedWorkSec = v[3];
+              }
+            }
+          }
+
+          // 2. Троттлинг обновлений React state для UI панелей (таймеры, вызовы)
+          // Массивы workers и couriers не пересоздаются — нет нагрузки на GC
+          pendingRevRef.current = typeof m.rev === 'number' ? m.rev : null;
+          const now = Date.now();
+          if (now - lastTickUiTimeRef.current >= TICK_UI_THROTTLE_MS) {
+            if (tickTimerRef.current) {
+              clearTimeout(tickTimerRef.current);
+              tickTimerRef.current = null;
+            }
+            lastTickUiTimeRef.current = now;
+            flushTickUiUpdate();
+          } else if (!tickTimerRef.current) {
+            tickTimerRef.current = setTimeout(() => {
+              tickTimerRef.current = null;
+              lastTickUiTimeRef.current = Date.now();
+              flushTickUiUpdate();
+            }, TICK_UI_THROTTLE_MS - (now - lastTickUiTimeRef.current));
+          }
         } else if (m.t === 'toast' && typeof m.message === 'string') {
           setToast({ message: m.message, durationMs: typeof m.durationMs === 'number' ? m.durationMs : 4000, id: ++toastSeq.current });
         } else if (m.t === 'presence' && Array.isArray(m.engineers)) {
@@ -159,6 +278,8 @@ export function useRemoteShift(session: Session | null, onWsMessage?: (m: Record
           if (m.ok === false && typeof m.error === 'string') {
             if (pendingSpeedRef.current && pendingSpeedRef.current.cmdId === m.id) {
               pendingSpeedRef.current = null;
+              if (stateRef.current) stateRef.current.simSpeed = lastServerSpeedRef.current;
+              if (simClockRef.current) simClockRef.current.rate = lastServerSpeedRef.current;
               setState(prev => (prev ? { ...prev, simSpeed: lastServerSpeedRef.current } : prev));
             }
             // Текст присылает сервер; свой словарь — на случай прежней версии сервера
@@ -172,8 +293,16 @@ export function useRemoteShift(session: Session | null, onWsMessage?: (m: Record
     });
     linkRef.current = link;
     setActiveLink(link);
-    return () => { link.close(); if (linkRef.current === link) linkRef.current = null; setActiveLink(null); };
-  }, [session?.token, isDesk]); // eslint-disable-line react-hooks/exhaustive-deps
+    return () => {
+      if (tickTimerRef.current) {
+        clearTimeout(tickTimerRef.current);
+        tickTimerRef.current = null;
+      }
+      link.close();
+      if (linkRef.current === link) linkRef.current = null;
+      setActiveLink(null);
+    };
+  }, [session?.token, isDesk, flushTickUiUpdate]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const remote = useMemo<RemoteShift | null>(() => {
     if (!state) return null;
@@ -181,6 +310,10 @@ export function useRemoteShift(session: Session | null, onWsMessage?: (m: Record
       state,
       revision,
       toast,
+      simClockRef,
+      workersRef: remoteWorkersRef,
+      couriersRef: remoteCouriersRef,
+      tasksRef: remoteTasksRef,
       send: (cmd: EngineCommand) => {
         if (cmd.type === 'SET_SPEED') {
           const currentEffectiveSpeed = pendingSpeedRef.current ? pendingSpeedRef.current.speed : state.simSpeed;
@@ -189,10 +322,14 @@ export function useRemoteShift(session: Session | null, onWsMessage?: (m: Record
           }
           const cmdId = ++seq.current;
           pendingSpeedRef.current = { speed: cmd.speed, cmdId, time: Date.now() };
+          if (stateRef.current) stateRef.current.simSpeed = cmd.speed;
+          if (simClockRef.current) simClockRef.current.rate = cmd.speed;
           setState(prev => (prev ? { ...prev, simSpeed: cmd.speed } : prev));
           const ok = linkRef.current?.send({ t: 'cmd', id: cmdId, cmd });
           if (!ok) {
             pendingSpeedRef.current = null;
+            if (stateRef.current) stateRef.current.simSpeed = lastServerSpeedRef.current;
+            if (simClockRef.current) simClockRef.current.rate = lastServerSpeedRef.current;
             setState(prev => (prev ? { ...prev, simSpeed: lastServerSpeedRef.current } : prev));
             setToast({ message: 'Нет связи с сервером: действие не отправлено.', durationMs: 4000, id: ++toastSeq.current });
           }

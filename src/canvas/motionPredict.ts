@@ -113,7 +113,6 @@ export function predictWorkers(workers: Worker[], aheadSim: number): Worker[] {
 
 interface CourierPredictionCacheEntry {
   source: Courier;
-  aheadSim: number;
   predicted: Courier;
 }
 const courierCache = new Map<string, CourierPredictionCacheEntry>();
@@ -141,14 +140,19 @@ export function predictCouriers(couriers: Courier[], aheadSim: number): Courier[
       out[i] = c;
       continue;
     }
-    const cached = courierCache.get(c.id);
-    if (cached && cached.source === c && Math.abs(cached.aheadSim - aheadSim) < 0.001) {
-      out[i] = cached.predicted;
+    const stepped = stepCourier(c, aheadSim);
+    let entry = courierCache.get(c.id);
+    if (!entry || entry.source !== c) {
+      entry = { source: c, predicted: stepped };
+      courierCache.set(c.id, entry);
     } else {
-      const predicted = stepCourier(c, aheadSim);
-      courierCache.set(c.id, { source: c, aheadSim, predicted });
-      out[i] = predicted;
+      entry.predicted.x = stepped.x;
+      entry.predicted.y = stepped.y;
+      entry.predicted.currentSegmentIndex = stepped.currentSegmentIndex;
+      entry.predicted.loadSecRemaining = stepped.loadSecRemaining;
+      entry.predicted.status = stepped.status;
     }
+    out[i] = entry.predicted;
   }
 
   if (courierCache.size > len * 2) {
