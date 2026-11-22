@@ -271,6 +271,134 @@ describe('хост смены: ядро на сервере', () => {
     expect(ticks[0].speed).toBe(20);
   });
 
+  it('адаптивная частота тактов (Adaptive Tick Rate): для медленных клиентов и забитого сокета рейт снижается', () => {
+    const { host, advance } = setup();
+    const fast = fake(ROLES.DISPATCHER, 'fast');
+    const slow = fake(ROLES.DISPATCHER, 'slow');
+    const clogged = fake(ROLES.DISPATCHER, 'clogged');
+
+    host.addClient(fast);
+    host.addClient(slow);
+    host.addClient(clogged);
+
+    // Начальный вызов, чтобы было активное движение бригады
+    host.onMessage(fast, { t: 'cmd', id: 1, cmd: { type: 'CREATE_CALL', task: call('T1') } });
+    const ack = (c, delay = 0) => {
+      const last = [...c.got].reverse().find(m => m.t === 'state' || m.t === 'tick');
+      if (last) {
+        if (delay > 0) c.sentAt = host.now() - delay;
+        host.onMessage(c, { t: 'seen', rev: last.rev });
+      }
+    };
+    ack(fast);
+    ack(slow, 600);
+    ack(clogged);
+
+    clogged.bufferedAmount = 1024;
+
+    const fromFast = fast.got.length;
+    const fromSlow = slow.got.length;
+    const fromClogged = clogged.got.length;
+
+    // Шагаем 2500 мс (10 шагов по 250 мс)
+    for (let i = 0; i < 10; i++) {
+      advance(250);
+      ack(fast);
+      ack(slow, 600);
+      clogged.bufferedAmount = 1024;
+      ack(clogged);
+    }
+
+    const fastTicks = fast.got.slice(fromFast).filter(m => m.t === 'tick');
+    const slowTicks = slow.got.slice(fromSlow).filter(m => m.t === 'tick');
+    const cloggedTicks = clogged.got.slice(fromClogged).filter(m => m.t === 'tick');
+
+    // Быстрый клиент получает такты часто (~каждые 250 мс)
+    expect(fastTicks.length).toBeGreaterThanOrEqual(7);
+
+    // Медленный клиент и клиент с забитым буфером получают такты со сниженной частотой (~раз в 1000 мс, не чаще 800-1200 мс)
+    expect(slowTicks.length).toBeLessThanOrEqual(3);
+    expect(slowTicks.length).toBeGreaterThanOrEqual(1);
+    expect(cloggedTicks.length).toBeLessThanOrEqual(3);
+    expect(cloggedTicks.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('холостой режим: такты не отправляются на паузе и когда координаты и таймеры не изменились', () => {
+    const { host, advance } = setup();
+    const desk = fake(ROLES.DISPATCHER, 'd');
+    host.addClient(desk);
+    const ack = () => {
+      const last = [...desk.got].reverse().find(m => m.t === 'state' || m.t === 'tick');
+      if (last) host.onMessage(desk, { t: 'seen', rev: last.rev });
+    };
+    ack();
+
+    // Даём сотрудникам прийти на базу после старта смены
+    advance(5000);
+    ack();
+
+    // 1. Ставим симуляцию на паузу — такты не должны отправляться
+    host.onMessage(desk, { t: 'cmd', id: 1, cmd: { type: 'SET_PAUSED', paused: true } });
+    ack();
+    const fromPaused = desk.got.length;
+    for (let i = 0; i < 10; i++) {
+      advance(250);
+      ack();
+    }
+    const pausedTicks = desk.got.slice(fromPaused).filter(m => m.t === 'tick');
+    expect(pausedTicks).toHaveLength(0); // на паузе такты полностью исключены
+
+    // 2. Снимаем с паузы, но сотрудники неподвижны (FREE_STATIONARY без обхода), вызовов нет
+    host.onMessage(desk, { t: 'cmd', id: 2, cmd: { type: 'SET_PAUSED', paused: false } });
+    for (const w of host.engine.getState().workers) {
+      w.status = 'FREE_STATIONARY';
+      w.pathWaypoints = undefined;
+    }
+    ack();
+    advance(250); // отправляется full state со снятием с паузы
+    ack();
+    const fromIdle = desk.got.length;
+    for (let i = 0; i < 10; i++) {
+      advance(250);
+      ack();
+    }
+    const idleTicks = desk.got.slice(fromIdle).filter(m => m.t === 'tick');
+    expect(idleTicks).toHaveLength(0); // координаты не меняются — такты не шлются
+  });
+
+  it('завершённые вызовы не сериализуются повторно в структурных снимках, если клиент их уже видел', () => {
+    const { host, advance } = setup();
+    const desk = fake(ROLES.DISPATCHER, 'd');
+    host.addClient(desk);
+    expect(desk.last('state').state.allHistoricalTasks).toBeDefined();
+
+    // Создаём вызов
+    host.onMessage(desk, { t: 'cmd', id: 1, cmd: { type: 'CREATE_CALL', task: call('T1') } });
+    const ack = () => {
+      const last = [...desk.got].reverse().find(m => m.t === 'state' || m.t === 'tick');
+      if (last) host.onMessage(desk, { t: 'seen', rev: last.rev });
+    };
+    ack();
+    advance(3500); // вызов дошёл до истории
+    ack();
+
+    const withHist = desk.got.filter(m => m.t === 'state' && m.state.allHistoricalTasks);
+    expect(withHist.length).toBeGreaterThanOrEqual(1);
+
+    // Теперь клиент видел историю. Создаём ещё структурное изменение (изменение погоды)
+    const stateCountBefore = desk.got.filter(m => m.t === 'state').length;
+    host.onMessage(desk, { t: 'cmd', id: 2, cmd: { type: 'SET_WEATHER', weather: 'SNOW' } });
+    ack();
+    advance(500);
+
+    const statesAfter = desk.got.filter(m => m.t === 'state').slice(stateCountBefore);
+    expect(statesAfter.length).toBeGreaterThanOrEqual(1);
+    // Ни один из новых структурных снимков не сериализует повторно allHistoricalTasks
+    for (const s of statesAfter) {
+      expect(s.state.allHistoricalTasks).toBeUndefined();
+    }
+  });
+
   it('подключённый инженер отвечает сам: автоподтверждения нет, «Принял» проходит', () => {
     const { host, advance } = setup();
     const desk = fake(ROLES.DISPATCHER, 'd');

@@ -198,11 +198,45 @@ export const tickOf = (state, rev) => ({
   // Номер отрезка и остаток погрузки обязательны: без них клиент считает ход от старых данных и маркер скачет назад
   c: (state.couriers || []).map(c => [c.id, r3(c.x), r3(c.y), c.currentSegmentIndex ?? null, Math.round((c.loadSecRemaining ?? 0) * 10) / 10])
 });
+
+/** Динамическая подпись координат и таймеров для подавления холостых тактов */
+const tickDynamicSig = state => {
+  let s = `${state.simSpeed}:`;
+  const w = state.workers;
+  if (w && w.length) {
+    for (let i = 0; i < w.length; i++) {
+      const item = w[i];
+      s += `${item.id}:${r3(item.x)},${r3(item.y)},${item.currentSegmentIndex ?? ''};`;
+    }
+  }
+  s += '|';
+  const tasks = state.tasks;
+  if (tasks && tasks.length) {
+    for (let i = 0; i < tasks.length; i++) {
+      const t = tasks[i];
+      if (t.status !== 'COMPLETED') {
+        s += `${t.id}:${Math.round(t.elapsedQueueSec ?? 0)},${Math.round(t.elapsedTransitSec ?? 0)},${Math.round(t.elapsedWorkSec ?? 0)};`;
+      }
+    }
+  }
+  s += '|';
+  const c = state.couriers;
+  if (c && c.length) {
+    for (let i = 0; i < c.length; i++) {
+      const item = c[i];
+      s += `${item.id}:${r3(item.x)},${r3(item.y)},${item.currentSegmentIndex ?? ''},${Math.round((item.loadSecRemaining ?? 0) * 10) / 10};`;
+    }
+  }
+  return s;
+};
+
 /** Полный снимок: при изменении — не чаще этих интервалов (обычная связь / на 20x / слабая), и в любом случае раз в FULL_EVERY_MS */
 const FULL_MIN_MS = 250;
 const FULL_MIN_FAST_MS = 1200;
 const FULL_MIN_SLOW_MS = 1500;
 const FULL_EVERY_MS = 4000;
+/** Адаптивная частота тактов: для медленных клиентов и клиентов с забитым сокетом рейт снижается до 800-1200 мс */
+const TICK_MIN_SLOW_MS = 1000;
 
 const historySigCache = new WeakMap();
 const historySigOf = state => {
@@ -562,50 +596,80 @@ export class ShiftHost {
     const structure = this._structVer === this.engine.version && this._structSig
       ? this._structSig
       : (this._structSig = structureSigOf(state), this._structVer = this.engine.version, this._structSig);
+    const dynSig = state.isPaused ? '' : tickDynamicSig(state);
     let tick = null;
     let compact = null;
     this.skippedPublish = false;
     for (const c of this.clients) {
-      // Снимок полный, поэтому очередь не нужна: клиенту с медленной связью отправляем следующий, свежий.
-      // Иначе сообщения копятся по дороге (буферы TCP, nginx) и он видит всё более старую смену.
-      // Буфера сокета для этого мало: он пуст, пока очередь ниже, поэтому клиент подтверждает снимки ({t:'seen'})
-      if (c.congested?.()) { this.skippedPublish = true; continue; }
       if (isDesk(c.role)) {
-        // Если клиент всё ещё обрабатывает предыдущий тяжёлый снимок, не перегружаем его новым снимком
+        const isCongested = Boolean(c.congested?.() || (c.bufferedAmount ?? c.ws?.bufferedAmount ?? 0) > 0);
+        const slow = (c.ackMs ?? 0) > SLOW_ACK_MS || isCongested;
+
+        // Если сокет забит или клиент всё ещё обрабатывает предыдущий тяжёлый снимок, не перегружаем его
         const isWaitingSnapshotAck = c.sentStateRev !== undefined && c.seenRev !== undefined && c.seenRev < c.sentStateRev && at - (c.sentStateAt ?? at) < ACK_WAIT_MS;
         const pendingRevs = c.seenRev !== undefined ? (c.sentRev ?? 0) - c.seenRev : 0;
         if (pendingRevs > 3 && at - (c.sentAt ?? at) < ACK_WAIT_MS) { this.skippedPublish = true; continue; }
 
-        c.sentRev = this.revision;
-        c.sentAt = at;
         // Клиент без подтверждений (старая вкладка) такты не понимает: ему только полные снимки
         const sinceFull = at - (c.fullAt ?? -Infinity);
-        const slow = (c.ackMs ?? 0) > SLOW_ACK_MS;
         const minInterval = slow ? FULL_MIN_SLOW_MS : (state.simSpeed >= 20 ? FULL_MIN_FAST_MS : FULL_MIN_MS);
-        const full = c.seenRev === undefined || c.forceFull || sinceFull >= FULL_EVERY_MS
-          || (!isWaitingSnapshotAck && c.structSig !== structure && sinceFull >= minInterval);
+        const full = !isCongested && (c.seenRev === undefined || c.forceFull || sinceFull >= FULL_EVERY_MS
+          || (!isWaitingSnapshotAck && c.structSig !== structure && sinceFull >= minInterval));
+
+        if (isCongested && (c.forceFull || c.structSig !== structure || sinceFull >= FULL_EVERY_MS)) {
+          this.skippedPublish = true;
+        }
+
         if (full && !isWaitingSnapshotAck) {
+          c.sentRev = this.revision;
+          c.sentAt = at;
           c.fullAt = at;
           c.sentStateRev = this.revision;
           c.sentStateAt = at;
           c.structSig = structure;
           c.forceFull = false;
+          c.lastTickSig = dynSig;
+          c.tickAt = at;
+          c.sentSpeed = state.simSpeed;
           // Новый клиент восстанавливает маршруты сам: один и тот же путь лежал бы в снимке трижды
           this.#safeSend(c, { t: 'state', rev: this.revision, state: this.#deskState(c, state, c.seenRev === undefined ? light : (compact ??= compactRoutes(light)), sig, at) });
         } else {
+          // Изменение скорости (SET_SPEED) передаётся мгновенно лёгким тактом без троттлинга
+          const speedChanged = c.sentSpeed !== undefined && c.sentSpeed !== state.simSpeed;
+
+          // Холостой режим: на паузе или если координаты и таймеры задач не изменились с прошлого такта — не шлём такты
+          const tickNeeded = !state.isPaused && Boolean(dynSig) && (speedChanged || c.lastTickSig !== dynSig);
+          if (!tickNeeded) continue;
+
+          // Адаптивная частота тактов (Adaptive Tick Rate):
+          // Для медленных клиентов или клиентов с забитым сокетом снижаем рейт тактов (не чаще раза в 800-1200 мс вместо 250 мс)
+          const minTickInterval = slow ? TICK_MIN_SLOW_MS : FULL_MIN_MS;
+          const sinceTick = at - (c.tickAt ?? -Infinity);
+          if (!speedChanged && sinceTick < minTickInterval) {
+            continue;
+          }
+
+          c.sentRev = this.revision;
+          c.sentAt = at;
+          c.tickAt = at;
+          c.lastTickSig = dynSig;
+          c.sentSpeed = state.simSpeed;
           this.#safeSend(c, tick ??= tickOf(state, this.revision));
         }
       }
-      else if (c.role === ROLES.ENGINEER) this.#safeSend(c, this.#engineerView(c.workerId, state));
+      else if (c.role === ROLES.ENGINEER) {
+        if (c.congested?.()) { this.skippedPublish = true; continue; }
+        this.#safeSend(c, this.#engineerView(c.workerId, state));
+      }
     }
   }
 
   /** Снимок диспетчерской: тяжёлые части — только те, что у этого клиента устарели */
   #deskState(c, state, light, sig, at) {
     const sinceHistory = at - (c.historyAt ?? -Infinity);
-    // Слабая связь: снимок идёт дольше SLOW_ACK_MS — история только раз в HISTORY_EVERY_MS, сама она и давала разрывы по 3 с
     const slow = (c.ackMs ?? 0) > SLOW_ACK_MS;
-    const withHistory = sinceHistory >= HISTORY_EVERY_MS || (c.historySig !== sig && !slow && sinceHistory >= HISTORY_MIN_MS);
+    // Завершённые вызовы (история): не сериализуются повторно, если клиент их уже видел (c.historySig === sig)
+    const withHistory = c.forceFull || (c.historySig !== sig && sinceHistory >= (slow ? HISTORY_EVERY_MS : HISTORY_MIN_MS));
     const withScheme = c.schemeRef !== state.customElements || c.connectionsRef !== state.customConnections;
     if (!withHistory && !withScheme) return light;
     const out = { ...light };
@@ -763,7 +827,21 @@ export class ShiftHost {
     const state = this.engine.getState();
     if (isDesk(client.role)) {
       // Первый снимок — целиком
-      Object.assign(client, { structSig: structureSigOf(state), fullAt: this.now(), sentStateRev: this.revision, sentStateAt: this.now(), historySig: historySigOf(state), historyAt: this.now(), schemeRef: state.customElements, connectionsRef: state.customConnections, sentRev: this.revision, sentAt: this.now() });
+      Object.assign(client, {
+        structSig: structureSigOf(state),
+        fullAt: this.now(),
+        sentStateRev: this.revision,
+        sentStateAt: this.now(),
+        historySig: historySigOf(state),
+        historyAt: this.now(),
+        schemeRef: state.customElements,
+        connectionsRef: state.customConnections,
+        sentRev: this.revision,
+        sentAt: this.now(),
+        tickAt: this.now(),
+        lastTickSig: state.isPaused ? '' : tickDynamicSig(state),
+        sentSpeed: state.simSpeed
+      });
       this.#safeSend(client, { t: 'state', rev: this.revision, state });
       this.#safeSend(client, { t: 'presence', engineers: this.engineerIds(), desks: this.deskList() });
       this.#presenceToDesks();
