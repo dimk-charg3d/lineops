@@ -29,6 +29,9 @@ if (!gotTheLock) {
   process.exit(0);
 }
 
+// Определение режима стенда / презентации
+const isStandMode = process.argv.includes('--stand') || process.argv.includes('--kiosk') || process.env.LINEOPS_STAND === '1';
+
 // Регистрация кастомных схем протоколов
 const PROTOCOLS = ['lineproxy', 'lineops'];
 function registerProtocols() {
@@ -206,6 +209,12 @@ function createMainWindow() {
     };
   }
 
+  if (isStandMode) {
+    windowOpts.kiosk = true;
+    windowOpts.fullscreen = true;
+    windowOpts.autoHideMenuBar = true;
+  }
+
   mainWindow = new BrowserWindow(windowOpts);
 
   if (state.isMaximized) {
@@ -238,7 +247,7 @@ function createMainWindow() {
     mainWindow = null;
   });
 
-  // Обработка горячих клавиш: Ctrl+R / F5 (перезагрузка), F12 (DevTools)
+  // Обработка горячих клавиш: Ctrl+R / F5 (перезагрузка), F12 (DevTools), F9 / Ctrl+Shift+Backspace (сброс стенда), F11 (полный экран)
   mainWindow.webContents.on('before-input-event', (event, input) => {
     if ((input.control || input.meta) && input.key.toLowerCase() === 'r') {
       event.preventDefault();
@@ -253,6 +262,12 @@ function createMainWindow() {
     } else if (input.key === 'F12') {
       event.preventDefault();
       mainWindow.webContents.toggleDevTools();
+    } else if (input.key === 'F9' || ((input.control || input.meta) && input.shift && input.key.toLowerCase() === 'backspace')) {
+      event.preventDefault();
+      resetStandDemo();
+    } else if (input.key === 'F11') {
+      event.preventDefault();
+      mainWindow.setFullScreen(!mainWindow.isFullScreen());
     }
   });
 
@@ -724,6 +739,32 @@ ipcMain.on('desktop:switch-url', (_event, target) => {
     appBaseUrl = gateway.gatewayUrl;
     mainWindow.loadURL(appBaseUrl).catch(() => {});
   }
+});
+
+/**
+ * Мгновенный сброс стенда к эталонному демо-состоянию (Pre-seeded Demo).
+ */
+async function resetStandDemo() {
+  if (!gateway) return { ok: false, error: 'Локальный шлюз не запущен' };
+  console.log('[LineOps Desktop] Запрос сброса стенда к исходной демонстрационной точке...');
+  try {
+    const ok = await gateway.resetToDemo();
+    if (ok && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.reloadIgnoringCache();
+    }
+    return { ok: Boolean(ok) };
+  } catch (err) {
+    console.warn('[LineOps Desktop] Ошибка сброса стенда:', err);
+    return { ok: false, error: err.message };
+  }
+}
+
+ipcMain.handle('desktop:get-stand-mode', () => {
+  return isStandMode;
+});
+
+ipcMain.handle('desktop:reset-stand', async () => {
+  return await resetStandDemo();
 });
 
 ipcMain.handle('desktop:is-maximized', () => {

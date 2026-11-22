@@ -48,6 +48,50 @@ class EmbeddedServerGateway {
     this.gatewayPort = 0; // Назначается динамически ОС
     this.gatewayUrl = null;
     this.isStopping = false;
+    this.crashRestarts = [];
+    this.logStream = null;
+  }
+
+  /**
+   * Поиск эталонной базы данных (seed) для автономного офлайн-стенда.
+   */
+  findSeedDb() {
+    const candidates = [
+      path.join(this.rootDir, 'server', 'seed', 'stand_demo.db'),
+      process.resourcesPath ? path.join(process.resourcesPath, 'app.asar.unpacked', 'server', 'seed', 'stand_demo.db') : null,
+      process.resourcesPath ? path.join(process.resourcesPath, 'server', 'seed', 'stand_demo.db') : null
+    ].filter(Boolean);
+
+    for (const c of candidates) {
+      if (fs.existsSync(c)) return c;
+    }
+    return null;
+  }
+
+  /**
+   * Инициализация файлового логгера с автоматической ротацией.
+   */
+  initLogger() {
+    try {
+      const logsDir = path.join(this.userDataPath, 'logs');
+      fs.mkdirSync(logsDir, { recursive: true });
+      const logFile = path.join(logsDir, 'backend.log');
+
+      // Ротация, если файл превышает 10 МБ
+      if (fs.existsSync(logFile)) {
+        const stat = fs.statSync(logFile);
+        if (stat.size > 10 * 1024 * 1024) {
+          const oldFile = path.join(logsDir, 'backend.old.log');
+          if (fs.existsSync(oldFile)) fs.unlinkSync(oldFile);
+          fs.renameSync(logFile, oldFile);
+        }
+      }
+
+      this.logStream = fs.createWriteStream(logFile, { flags: 'a', encoding: 'utf8' });
+      this.logStream.write(`\n--- [${new Date().toISOString()}] LineOps Embedded Server Gateway Started ---\n`);
+    } catch (e) {
+      console.warn('[Desktop Gateway] Не удалось инициализировать файловый лог:', e);
+    }
   }
 
   /**
@@ -88,6 +132,148 @@ class EmbeddedServerGateway {
   }
 
   /**
+   * Разрешение пути к скрипту сервера.
+   */
+  resolveServerScript() {
+    let serverScript = path.join(this.rootDir, 'server/index.mjs');
+    if (!fs.existsSync(serverScript) && process.resourcesPath) {
+      const unpacked = path.join(process.resourcesPath, 'app.asar.unpacked', 'server', 'index.mjs');
+      if (fs.existsSync(unpacked)) serverScript = unpacked;
+    }
+    return fs.existsSync(serverScript) ? serverScript : null;
+  }
+
+  /**
+   * Запуск процесса ядра через супервизор.
+   */
+  spawnBackendProcess() {
+    if (this.isStopping) return;
+
+    const serverScript = this.resolveServerScript();
+    if (!serverScript) {
+      console.warn('[Desktop Gateway] server/index.mjs не найден, пропуск запуска ядра');
+      return;
+    }
+
+    const dbDir = path.join(this.userDataPath, 'data');
+    fs.mkdirSync(dbDir, { recursive: true });
+    const dbPath = path.join(dbDir, 'lineops.db');
+
+    // 1. Автоматическая инициализация эталонной базы данных (Pre-seeded DB)
+    if (!fs.existsSync(dbPath)) {
+      const seedDb = this.findSeedDb();
+      if (seedDb) {
+        try {
+          fs.copyFileSync(seedDb, dbPath);
+          console.log(`[Desktop Gateway] Скопирована эталонная база демо-стенда: ${seedDb} -> ${dbPath}`);
+        } catch (e) {
+          console.warn('[Desktop Gateway] Не удалось скопировать seed DB:', e);
+        }
+      }
+    }
+
+    this.initLogger();
+
+    const env = {
+      ...process.env,
+      ELECTRON_RUN_AS_NODE: '1',
+      NODE_ENV: 'production',
+      LINEOPS_PORT: String(this.backendPort),
+      LINEOPS_DB: dbPath,
+      LINEOPS_OPEN_STAND: '1',
+      LINEOPS_LOG_FORMAT: 'pretty',
+      LINEOPS_LOG_LEVEL: 'info'
+    };
+
+    const nodeExec = process.execPath;
+    const proc = spawn(nodeExec, [serverScript], {
+      cwd: path.dirname(path.dirname(serverScript)),
+      env,
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+
+    this.serverProcess = proc;
+
+    proc.stdout.on('data', (d) => {
+      const text = d.toString();
+      if (this.logStream) this.logStream.write(`[BACKEND OUT] ${text}`);
+    });
+
+    proc.stderr.on('data', (d) => {
+      const text = d.toString();
+      if (this.logStream) this.logStream.write(`[BACKEND ERR] ${text}`);
+      if (!text.includes('ExperimentalWarning')) {
+        console.warn('[Backend Error]', text.trim());
+      }
+    });
+
+    proc.on('exit', (code, signal) => {
+      const msg = `[Desktop Supervisor] Процесс ядра завершился (код: ${code}, сигнал: ${signal})\n`;
+      if (this.logStream) this.logStream.write(msg);
+
+      if (this.isStopping) return;
+
+      const now = Date.now();
+      this.crashRestarts = this.crashRestarts.filter(t => now - t < 60000);
+      this.crashRestarts.push(now);
+
+      if (this.crashRestarts.length <= 5) {
+        console.warn(`[Desktop Supervisor] Аварийный перезапуск бэкенда LineOps (попытка ${this.crashRestarts.length}/5)...`);
+        setTimeout(() => {
+          if (!this.isStopping) this.spawnBackendProcess();
+        }, 500);
+      } else {
+        console.error('[Desktop Supervisor] Превышен лимит перезапусков ядра за 60 секунд. Ожидание вмешательства оператора.');
+      }
+    });
+  }
+
+  /**
+   * Сброс стенда к эталонному состоянию финала (Pre-seeded Demo).
+   */
+  async resetToDemo() {
+    const seedDb = this.findSeedDb();
+    if (!seedDb) {
+      throw new Error('Файл эталонного демо-слепка seed/stand_demo.db не найден');
+    }
+
+    const wasStopping = this.isStopping;
+    this.isStopping = true;
+
+    if (this.serverProcess) {
+      try {
+        this.serverProcess.kill('SIGTERM');
+      } catch {}
+      this.serverProcess = null;
+      await new Promise(r => setTimeout(r, 400));
+    }
+
+    const dbDir = path.join(this.userDataPath, 'data');
+    const dbPath = path.join(dbDir, 'lineops.db');
+    for (const suffix of ['', '-wal', '-shm']) {
+      const f = dbPath + suffix;
+      if (fs.existsSync(f)) {
+        try { fs.unlinkSync(f); } catch {}
+      }
+    }
+
+    fs.copyFileSync(seedDb, dbPath);
+    console.log('[Desktop Gateway] Стенд сброшен к эталонному состоянию seed/stand_demo.db');
+
+    this.isStopping = wasStopping;
+    this.spawnBackendProcess();
+
+    // Ожидание готовности
+    for (let i = 0; i < 40; i++) {
+      await new Promise(r => setTimeout(r, 100));
+      if (await this.checkBackend(this.backendPort)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Запуск встроенного процесса LineOps API (server/index.mjs).
    */
   async startBackendIfNeeded() {
@@ -97,45 +283,8 @@ class EmbeddedServerGateway {
       return;
     }
 
-    let serverScript = path.join(this.rootDir, 'server/index.mjs');
-    if (!fs.existsSync(serverScript) && process.resourcesPath) {
-      const unpacked = path.join(process.resourcesPath, 'app.asar.unpacked', 'server', 'index.mjs');
-      if (fs.existsSync(unpacked)) {
-        serverScript = unpacked;
-      }
-    }
-    if (!fs.existsSync(serverScript)) {
-      console.warn('[Desktop Gateway] server/index.mjs не найден, пропуск запуска бэкенда');
-      return;
-    }
-
-    const dbDir = path.join(this.userDataPath, 'data');
-    fs.mkdirSync(dbDir, { recursive: true });
-    const dbPath = path.join(dbDir, 'lineops.db');
-
     console.log(`[Desktop Gateway] Запуск встроенного ядра LineOps на порту ${this.backendPort}...`);
-    const env = {
-      ...process.env,
-      ELECTRON_RUN_AS_NODE: '1',
-      NODE_ENV: 'production',
-      LINEOPS_PORT: String(this.backendPort),
-      LINEOPS_DB: dbPath,
-      LINEOPS_OPEN_STAND: '1',
-      LINEOPS_LOG_FORMAT: 'pretty',
-      LINEOPS_LOG_LEVEL: 'warn'
-    };
-
-    const nodeExec = process.execPath;
-    this.serverProcess = spawn(nodeExec, [serverScript], {
-      cwd: path.dirname(path.dirname(serverScript)),
-      env,
-      stdio: ['ignore', 'pipe', 'pipe']
-    });
-
-    this.serverProcess.stderr.on('data', (d) => {
-      const s = d.toString();
-      if (!s.includes('ExperimentalWarning')) console.warn('[Backend Error]', s.trim());
-    });
+    this.spawnBackendProcess();
 
     // Ожидание готовности
     for (let i = 0; i < 40; i++) {
@@ -296,10 +445,21 @@ class EmbeddedServerGateway {
     }
 
     if (this.serverProcess) {
-      try {
-        this.serverProcess.kill('SIGTERM');
-      } catch {}
+      const proc = this.serverProcess;
       this.serverProcess = null;
+      try {
+        proc.kill('SIGTERM');
+      } catch {}
+      setTimeout(() => {
+        try { proc.kill('SIGKILL'); } catch {}
+      }, 1500);
+    }
+
+    if (this.logStream) {
+      try {
+        this.logStream.end(`--- [${new Date().toISOString()}] LineOps Embedded Server Gateway Stopped ---\n`);
+      } catch {}
+      this.logStream = null;
     }
   }
 }

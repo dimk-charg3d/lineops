@@ -88,6 +88,12 @@ if (!packOnly || !fs.existsSync(engineOut)) {
   execFileSync('npm', ['run', 'build:engine'], { cwd: ROOT, stdio: 'inherit' });
 }
 
+const seedOut = path.join(ROOT, 'server/seed/stand_demo.db');
+if (!packOnly || !fs.existsSync(seedOut)) {
+  console.log('Генерация эталонного офлайн-снапшота (scripts/desktop/seed-stand-db.mjs)...');
+  execFileSync('node', ['scripts/desktop/seed-stand-db.mjs'], { cwd: ROOT, stdio: 'inherit' });
+}
+
 // Функция сборки легковесных портативных архивов (tar.gz и zip)
 function buildPortablePackages() {
   console.log(`\nФормирование портативных пакетов LineOps v${VERSION} (дата: ${RELEASE_DATE})...`);
@@ -133,9 +139,29 @@ function buildPortablePackages() {
 DIR="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
 export LINEOPS_DESKTOP=1
 FLAGS=()
+
+# Ubuntu 24.04+ AppArmor unprivileged user namespace restriction fix
+if [ -f "/proc/sys/kernel/apparmor_restrict_unprivileged_userns" ]; then
+  RESTRICT=$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)
+  if [ "$RESTRICT" = "1" ]; then
+    FLAGS+=(--no-sandbox)
+  fi
+elif [ -f "/proc/sys/user/max_user_namespaces" ]; then
+  MAX_NS=$(cat /proc/sys/user/max_user_namespaces 2>/dev/null)
+  if [ "$MAX_NS" = "0" ]; then
+    FLAGS+=(--no-sandbox)
+  fi
+fi
+
 if [ "\$LINEOPS_NO_SANDBOX" = "1" ] || [ -f "/.dockerenv" ] || [ -n "\$CONTAINER_ID" ]; then
   FLAGS+=(--no-sandbox)
 fi
+
+# Автоматический выбор бекенда для Wayland
+if [ -n "\$WAYLAND_DISPLAY" ] || [ "\$XDG_SESSION_TYPE" = "wayland" ]; then
+  export ELECTRON_OZONE_PLATFORM_HINT="\${ELECTRON_OZONE_PLATFORM_HINT:-auto}"
+fi
+
 if command -v electron >/dev/null 2>&1; then
   exec electron "\${FLAGS[@]}" "$DIR" "$@"
 elif command -v npx >/dev/null 2>&1; then

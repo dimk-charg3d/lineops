@@ -95,7 +95,9 @@ const desktopApi = {
   isMaximized: () => ipcRenderer.invoke('desktop:is-maximized'),
   reload: (ignoreCache = false) => ipcRenderer.send('desktop:window-action', ignoreCache ? 'reload-force' : 'reload'),
   toggleFullscreen: () => ipcRenderer.send('desktop:window-action', 'toggle-fullscreen'),
-  switchUrl: (target) => ipcRenderer.send('desktop:switch-url', target)
+  switchUrl: (target) => ipcRenderer.send('desktop:switch-url', target),
+  isStandMode: () => ipcRenderer.invoke('desktop:get-stand-mode'),
+  resetStand: () => ipcRenderer.invoke('desktop:reset-stand')
 };
 
 contextBridge.exposeInMainWorld('lineopsDesktop', desktopApi);

@@ -38,6 +38,8 @@ export interface LineOpsDesktopApi {
   reload?: (ignoreCache?: boolean) => void;
   toggleFullscreen?: () => void;
   switchUrl?: (target: 'remote' | 'local') => void;
+  isStandMode?: () => Promise<boolean>;
+  resetStand?: () => Promise<{ ok: boolean; error?: string }>;
 }
 
 declare global {

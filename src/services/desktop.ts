@@ -53,6 +53,33 @@ export function toggleFullscreenDesktop(): void {
 export function switchDesktopUrl(target: 'remote' | 'local'): void {
   getDesktopApi()?.switchUrl?.(target);
 }
+
+/**
+ * Проверка, запущено ли приложение в режиме стенда/киоска (--stand / --kiosk).
+ */
+export async function isStandModeDesktop(): Promise<boolean> {
+  const api = getDesktopApi();
+  if (!api?.isStandMode) return false;
+  try {
+    return await api.isStandMode();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Сброс стенда к эталонному демо-состоянию (seed/stand_demo.db).
+ */
+export async function resetStandDemoDesktop(): Promise<{ ok: boolean; error?: string }> {
+  const api = getDesktopApi();
+  if (!api?.resetStand) return { ok: false, error: 'Функция доступна только в десктопном приложении LineOps' };
+  try {
+    return await api.resetStand();
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 export function getDesktopApi(): LineOpsDesktopApi | null {
   if (typeof window === 'undefined') return null;
   return window.lineopsDesktop ?? null;
