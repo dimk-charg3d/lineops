@@ -1456,7 +1456,6 @@ export function App() {
             isOpen={isStressTestOpen}
             onClose={() => setIsStressTestOpen(false)}
             onOpenAnalytics={() => setIsAnalyticsOpen(true)}
-            currentWorkers={workers}
           />
         )}
       </React.Suspense>
