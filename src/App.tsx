@@ -75,6 +75,7 @@ const TimelineModal = React.lazy(() => import('./components/TimelineModal'));
 const TechLogModal = React.lazy(() => import('./components/TechLogModal'));
 const AnalyticsModal = React.lazy(() => import('./components/AnalyticsModal'));
 const ContestModal = React.lazy(() => import('./components/ContestModal').then(m => ({ default: m.ContestModal })));
+const StressTestShowcaseModal = React.lazy(() => import('./components/StressTestShowcaseModal').then(m => ({ default: m.StressTestShowcaseModal })));
 const IntegrationModal = React.lazy(() => import('./components/IntegrationModal').then(m => ({ default: m.IntegrationModal })));
 const WelcomeBlueprintModal = React.lazy(() => import('./components/WelcomeBlueprintModal'));
 const ServerLoginModal = React.lazy(() => import('./components/ServerLoginModal').then(m => ({ default: m.ServerLoginModal })));
@@ -144,6 +145,11 @@ export function App() {
   const [isContestOpen, setIsContestOpen] = useState(() => {
     try {
       return new URLSearchParams(window.location.search).get('contest') === '1';
+    } catch { return false; }
+  });
+  const [isStressTestOpen, setIsStressTestOpen] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('stresstest') === '1';
     } catch { return false; }
   });
   const [isLocationBuilderOpen, setIsLocationBuilderOpen] = useState(false);
@@ -460,6 +466,12 @@ export function App() {
     window.addEventListener('lineops:speed', handleSpeed);
     return () => window.removeEventListener('lineops:speed', handleSpeed);
   }, [setSimSpeed]);
+
+  useEffect(() => {
+    const handleStress = () => setIsStressTestOpen(true);
+    window.addEventListener('lineops:stress-test', handleStress);
+    return () => window.removeEventListener('lineops:stress-test', handleStress);
+  }, []);
   const builderTask = builderTaskId ? awaitingTasks.find(t => t.id === builderTaskId) ?? null : null;
   // Варианты пересчитываются не чаще раза в 1-2 секунды реального времени (или 20 сим-секунд на 20x): люди едут, освобождаются
   const builderClockTick = builderTaskId ? Math.floor(simClockSec / Math.max(2, Math.round(simSpeed * 1.0))) : 0;
@@ -825,6 +837,8 @@ export function App() {
         setShowCoverage(false);
       } else if (key === 'a' || key === 'ф') {
         setIsAnalyticsOpen(prev => !prev);
+      } else if (key === 'x' || key === 'ч') {
+        setIsStressTestOpen(prev => !prev);
       } else if (key === 's' || key === 'ы') {
         if (can(roleRef.current, 'CONFIGURE_SHIFT')) setIsShiftModalOpen(prev => !prev);
       } else if (key === 'n' || key === 'т') {
@@ -1433,6 +1447,15 @@ export function App() {
             onClose={() => setIsContestOpen(false)}
             onOpenAnalytics={() => setIsAnalyticsOpen(true)}
             onOpenPitch={() => window.dispatchEvent(new Event('lineops:pitch'))}
+            onOpenStressTest={() => setIsStressTestOpen(true)}
+          />
+        )}
+
+        {isStressTestOpen && (
+          <StressTestShowcaseModal
+            isOpen={isStressTestOpen}
+            onClose={() => setIsStressTestOpen(false)}
+            onOpenAnalytics={() => setIsAnalyticsOpen(true)}
           />
         )}
       </React.Suspense>
@@ -1503,6 +1526,7 @@ export function App() {
         onOpenShiftConfig={() => setIsShiftModalOpen(true)}
         onOpenRegulation={() => setIsRegulationOpen(true)}
         onOpenContest={() => setIsContestOpen(true)}
+        onOpenStressTest={() => setIsStressTestOpen(true)}
         role={role}
         onRoleChange={handleRoleChange}
         operatorProfile={activeOperator}

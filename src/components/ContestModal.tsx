@@ -26,7 +26,8 @@ import {
   Briefcase,
   Sparkles,
   BarChart3,
-  Presentation
+  Presentation,
+  Flame
 } from 'lucide-react';
 import { CONTEST_INFO } from '../constants/contestAbout';
 
@@ -35,9 +36,16 @@ interface ContestModalProps {
   onClose: () => void;
   onOpenAnalytics?: () => void;
   onOpenPitch?: () => void;
+  onOpenStressTest?: () => void;
 }
 
-export const ContestModal: React.FC<ContestModalProps> = ({ isOpen, onClose, onOpenAnalytics, onOpenPitch }) => {
+export const ContestModal: React.FC<ContestModalProps> = ({
+  isOpen,
+  onClose,
+  onOpenAnalytics,
+  onOpenPitch,
+  onOpenStressTest
+}) => {
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
@@ -98,7 +106,7 @@ export const ContestModal: React.FC<ContestModalProps> = ({ isOpen, onClose, onO
         </div>
 
         {/* Кнопки быстрого запуска конкурсных разделов */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl border border-sky-500/30 bg-sky-500/[0.05]">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 rounded-xl border border-sky-500/30 bg-sky-500/[0.05]">
           <button
             type="button"
             className="flex items-center gap-3 p-3 rounded-lg border border-sky-500/25 bg-[var(--surface-1)] hover:bg-sky-500/10 hover:border-sky-400 transition-all text-left group cursor-pointer"
@@ -116,7 +124,7 @@ export const ContestModal: React.FC<ContestModalProps> = ({ isOpen, onClose, onO
                 Проверка алгоритма
               </div>
               <div className="text-[11.5px] text-[var(--text-3)] truncate">
-                Контрольные тесты, алгоритмы, экономика
+                Контрольные тесты и экономика
               </div>
             </div>
           </button>
@@ -143,7 +151,34 @@ export const ContestModal: React.FC<ContestModalProps> = ({ isOpen, onClose, onO
                 </span>
               </div>
               <div className="text-[11.5px] text-[var(--text-3)] truncate">
-                10 интерактивных слайдов защиты проекта
+                10 интерактивных слайдов защиты
+              </div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            className="flex items-center gap-3 p-3 rounded-lg border border-amber-500/35 bg-[var(--surface-1)] hover:bg-amber-500/10 hover:border-amber-400 transition-all text-left group cursor-pointer relative overflow-hidden"
+            onClick={() => {
+              onClose();
+              if (onOpenStressTest) onOpenStressTest();
+              else window.dispatchEvent(new Event('lineops:stress-test'));
+            }}
+          >
+            <div className="w-9 h-9 rounded-lg bg-amber-500/15 border border-amber-500/35 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+              <Flame className="w-5 h-5 text-amber-400" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="font-semibold text-[13.5px] text-[var(--text-1)] group-hover:text-amber-300 transition-colors">
+                  Стресс-тест
+                </span>
+                <span className="num text-[10px] px-1.5 py-0.2 rounded bg-amber-500/25 text-amber-300 font-mono font-bold">
+                  LIVE
+                </span>
+              </div>
+              <div className="text-[11.5px] text-[var(--text-3)] truncate">
+                Схватка: Ручной vs Жадный vs LineOps
               </div>
             </div>
           </button>

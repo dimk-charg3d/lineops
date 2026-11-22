@@ -70,6 +70,7 @@ interface HeaderProps {
   onOpenRegulation: () => void;
   onOpenIntegration?: () => void;
   onOpenContest?: () => void;
+  onOpenStressTest?: () => void;
   workerCount: number;
   isPhoneOpen: boolean;
   onTogglePhone: () => void;
@@ -154,6 +155,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenRegulation,
   onOpenIntegration,
   onOpenContest,
+  onOpenStressTest,
   workerCount,
   isPhoneOpen,
   onTogglePhone,
@@ -679,24 +681,37 @@ export const Header: React.FC<HeaderProps> = ({
                     <span className="flex-1 font-semibold text-[13px] text-sky-300">Конкурс 2026</span>
                     <span className="ui-tag text-[10.5px]">о проекте</span>
                   </button>
-                  <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                  <div className="grid grid-cols-3 gap-1 pt-0.5">
                     <button
                       type="button"
-                      className="ui-btn ui-btn-sm justify-center gap-1.5 text-[11.5px]"
+                      className="ui-btn ui-btn-sm justify-center gap-1 text-[11px] px-1"
                       onClick={() => { onOpenAnalytics(); setIsMoreOpen(false); }}
                       title="Контрольные тесты, сравнение стратегий, экономика (A)"
                     >
-                      <BarChart3 className="w-3.5 h-3.5 text-sky-400" />
-                      <span>Алгоритм</span>
+                      <BarChart3 className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                      <span className="truncate">Алгоритм</span>
                     </button>
                     <button
                       type="button"
-                      className="ui-btn ui-btn-sm justify-center gap-1.5 text-[11.5px]"
+                      className="ui-btn ui-btn-sm justify-center gap-1 text-[11px] px-1"
                       onClick={() => { window.dispatchEvent(new Event('lineops:pitch')); setIsMoreOpen(false); }}
                       title="10 слайдов проекта прямо в приложении (P)"
                     >
-                      <Presentation className="w-3.5 h-3.5 text-sky-400" />
-                      <span>Слайды (P)</span>
+                      <Presentation className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                      <span className="truncate">Слайды</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="ui-btn ui-btn-sm justify-center gap-1 text-[11px] px-1 border-amber-500/30 hover:border-amber-400"
+                      onClick={() => {
+                        if (onOpenStressTest) onOpenStressTest();
+                        else window.dispatchEvent(new Event('lineops:stress-test'));
+                        setIsMoreOpen(false);
+                      }}
+                      title="Стресс-тест перрона: схватка стратегий (X)"
+                    >
+                      <Flame className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <span className="truncate text-amber-300">Стресс</span>
                     </button>
                   </div>
                 </div>
