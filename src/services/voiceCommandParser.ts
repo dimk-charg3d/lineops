@@ -170,41 +170,56 @@ const NUMBER_WORDS: Record<string, number> = {
 const HOMOGLYPH: Record<string, string> = { а: 'a', в: 'b', е: 'e', к: 'k', м: 'm', н: 'h', о: 'o', р: 'p', с: 'c', т: 't', х: 'x' };
 const latinLook = (s: string) => s.replace(/[авекмнорстх]/g, ch => HOMOGLYPH[ch]);
 
-/** Ключ стоянки для точного сравнения: «STAND_101» и «101», «А27» и «A27», «67a» и «67A» — одно и то же */
-const standKey = (s: string) => latinLook(s.toLowerCase().replace(/[^a-zа-я0-9]/g, '')).replace(/^(stand|st)/, '');
+/** Ключ стоянки для точного сравнения: «STAND_101» и «101», «МС-01» и «MS-01», «1» и «01» — одно и то же */
+export const standKey = (s: string) => {
+  const norm = latinLook(s.toLowerCase().replace(/[^a-zа-я0-9]/g, ''));
+  const clean = norm.replace(/^(stand|st|ms|mc|мс)/, '');
+  const digits = clean.replace(/^0+/, '');
+  return digits || clean;
+};
 
-/** Стоянка из списка по ключу из речи: сначала точное совпадение, потом нестрогое («b12» → «12» у старых меток) */
+/** Стоянка из списка по ключу из речи: сначала точное совпадение, потом нестрогое («b12» → «12», «1» → «MS-01») */
 export function findStand<T extends { id: string; label?: string }>(key: string, stands: T[]): T | undefined {
   const k = standKey(key);
   return stands.find(s => standKey(s.id) === k || standKey(s.label ?? '') === k) ?? stands.find(s => standMatches(key, s));
 }
 const findKnown = (key: string, known: string[]) => findStand(key, known.map(id => ({ id })))?.id;
 
-/** Совпадает ли ключ из речи («101», «b12», «b104», «а27») с идентификатором или меткой стоянки («STAND_101», «St-101», «B12», «A27») */
+/** Совпадает ли ключ из речи («101», «1», «b12», «мс-01») с идентификатором или меткой стоянки */
 export function standMatches(key: string, stand: { id: string; label?: string }): boolean {
-  const k = latinLook(key.toLowerCase().replace(/[^a-zа-я0-9]/g, ''));
+  const k = standKey(key);
   if (!k) return false;
+  const kId = standKey(stand.id);
+  const kLabel = standKey(stand.label ?? '');
+  if (k === kId || k === kLabel) return true;
+
+  const kDigits = key.replace(/\D/g, '').replace(/^0+/, '');
+  if (kDigits) {
+    const idDigits = stand.id.replace(/\D/g, '').replace(/^0+/, '');
+    const labelDigits = (stand.label ?? '').replace(/\D/g, '').replace(/^0+/, '');
+    if (kDigits === idDigits || kDigits === labelDigits) return true;
+  }
   const kWithoutLetter = k.replace(/^[bcdef]/, '');
   return [stand.id, stand.label ?? ''].some(v => {
-    const n = latinLook(v.toLowerCase().replace(/[^a-zа-я0-9]/g, ''));
-    const cleanN = n.replace(/^(stand|st)[_-]?/, '');
-    return n === k || cleanN === k || (kWithoutLetter.length > 0 && cleanN === kWithoutLetter);
+    const n = standKey(v);
+    return n === k || (kWithoutLetter.length > 0 && n === kWithoutLetter);
   });
 }
 
-/** Извлекает номер стоянки из фразы (цифрами или словами: «114», «сто четырнадцать», «двадцать один», «7») */
+/** Извлекает номер стоянки из фразы (цифрами или словами: «114», «сто четырнадцать», «двадцать один», «7», «МС-01») */
 export function extractStandId(text: string, knownStandIds: string[] = []): string | null {
   const norm = normalizeSpeech(text);
 
-  // 1. Прямое совпадение со списком известных стоянок (с учетом префиксов STAND_)
+  // 1. Прямое совпадение со списком известных стоянок (с учетом префиксов STAND_, MS-, МС-)
   for (const id of knownStandIds) {
-    const clean = id.toLowerCase().replace(/^(stand|st)[_-]?/, '');
-    const reg = new RegExp(`(?:стоянк[а-я]*|борт[а-я]*|мест[а-я]*|позици[а-я]*|г[еэ]йт[а-я]*)?\\s*\\b(${id.toLowerCase()}|${clean})\\b`, 'i');
+    const clean = id.toLowerCase().replace(/^(stand|st|ms|mc)[_-]?/i, '');
+    const num = clean.replace(/^0+/, '');
+    const reg = new RegExp(`(?:стоянк[а-я]*|борт[а-я]*|мест[а-я]*|позици[а-я]*|г[еэ]йт[а-я]*)?\\s*\\b(?:мс|ms|mc)?[_-]?(${id.toLowerCase()}|${clean}|${num})\\b`, 'i');
     if (reg.test(norm)) return id;
   }
 
-  // 2. Поиск префикса стоянки с цифрами (например: «стоянка 114», «борт 24», «112», «борт 7»)
-  const digitMatch = norm.match(/(?:стоянк[а-я]*|борт[а-я]*|номер|мест[а-я]*|г[еэ]йт[а-я]*)?\s*([a-zа-я]?-?\d{1,4})/i);
+  // 2. Поиск префикса стоянки с буквами и цифрами (например: «стоянка МС-01», «борт 24», «МС-5», «борт 7»)
+  const digitMatch = norm.match(/(?:стоянк[а-я]*|борт[а-я]*|номер|мест[а-я]*|г[еэ]йт[а-я]*)?\s*(?:(?:эм\s*эс|эм\s*си|мс|ms|mc)[_\s-]*)?([a-zа-я]?-?\d{1,4})/i);
   if (digitMatch && digitMatch[1]) {
     const candidate = digitMatch[1].toUpperCase();
     if (candidate.length >= 1 || /\d/.test(candidate)) {

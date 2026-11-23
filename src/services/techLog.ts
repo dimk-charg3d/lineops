@@ -155,6 +155,8 @@ export interface TechLogEntry {
   closure: TaskClosure | null;
   /** Запись об отсрочке по MEL: пункт, категория, срок, процедуры, плакард, кто решил */
   deferral: { melRef: string; mel: MelCategory | null; dueAtMs: number | null; procedures: { m: boolean; o: boolean }; placard: boolean; decidedBy: string; comment: string | null } | null;
+  /** Время работы алгоритма назначения (мс) */
+  algoDurationMs?: number;
   events: TechLogEvent[];
 }
 
@@ -175,11 +177,15 @@ export function registrationFor(standId: string, aircraftType: string): string {
   return normalizeAircraftType(aircraftType) === 'Superjet 100' ? `RA-89${tail}` : `RA-73${tail}`;
 }
 
-/** Часы смены «ЧЧ:ММ» */
+/** Часы смены «ЧЧ:ММ:СС.мс» */
 export function logClock(sec: number | undefined): string {
   if (sec == null) return '—';
-  const total = Math.max(0, Math.floor(sec));
-  return `${String(Math.floor(total / 3600)).padStart(2, '0')}:${String(Math.floor((total % 3600) / 60)).padStart(2, '0')}`;
+  const total = Math.max(0, sec);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = Math.floor(total % 60);
+  const ms = Math.floor((total - Math.floor(total)) * 1000);
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
 }
 
 function statusOf(t: OtoTask, activeIds?: ReadonlySet<string>): TechLogStatus {
@@ -356,6 +362,9 @@ export function buildTechLog(
     const arrivalMin = t.arrivedAtSimSec != null ? Math.round(((t.arrivedAtSimSec - slaFromSimSec) / 60) * 10) / 10 : null;
 
     const events: TechLogEvent[] = [{ atSimSec: openedAtSimSec, text: `Запись открыта: ${t.defectLabel || t.categoryLabel}` }];
+    if (t.algoDurationMs != null) {
+      events.push({ atSimSec: t.startedAtSimSec ?? openedAtSimSec, text: `Алгоритм назначения LineOps: выполнен за ${t.algoDurationMs} мс` });
+    }
     if (t.overrideReason) {
       events.push({ atSimSec: openedAtSimSec, text: `Ручное назначение диспетчера: ${t.overrideReason}` });
     }
@@ -511,6 +520,7 @@ export function buildTechLog(
         melRef: mcc.melRef ?? 'MEL', mel: melOf, dueAtMs: mcc.dueAtMs ?? null, procedures: mcc.procedures ?? { m: false, o: false },
         placard: !!mcc.placard, decidedBy: mcc.decidedBy ?? '—', comment: mcc.comment ?? null
       } : null,
+      algoDurationMs: t.algoDurationMs,
       events
     };
   });
@@ -541,7 +551,7 @@ const csvCell = (v: string | number | null | undefined): string => {
 
 /** Выгрузка журнала в CSV (разделитель «;» — открывается в Excel с русской локалью) */
 export function techLogToCsv(entries: TechLogEntry[]): string {
-  const head = ['№', 'Борт', 'Тип ВС', 'Стоянка', 'ATA', 'Дефект', 'Источник', 'Приоритет', 'MEL', 'Открыта', 'Выезд', 'Прибытие', 'Прибытие, мин', 'В регламенте', 'Начало работ', 'Закрыта', 'Время суток', 'Чел.-часов', 'Тариф', 'Стоимость труда, ₽', 'Бригада', 'Спецтехника', 'Деталь', 'Выполненные работы', 'CRS', 'Статус', 'Причина отмены', 'Отложено по MEL', 'Срок устранения'];
+  const head = ['№', 'Борт', 'Тип ВС', 'Стоянка', 'ATA', 'Дефект', 'Источник', 'Приоритет', 'MEL', 'Открыта', 'Выезд', 'Прибытие', 'Прибытие, мин', 'В регламенте', 'Начало работ', 'Закрыта', 'Время суток', 'Чел.-часов', 'Тариф', 'Стоимость труда, ₽', 'Бригада', 'Спецтехника', 'Деталь', 'Время алгоса, мс', 'Выполненные работы', 'CRS', 'Статус', 'Причина отмены', 'Отложено по MEL', 'Срок устранения'];
   const rows = entries.map(e => [
     e.recordNo, e.registration, e.aircraftType, e.stand, e.ata ?? '', e.defect, e.source, e.priority, e.melNote,
     logClock(e.openedAtSimSec), logClock(e.dispatchedAtSimSec), logClock(e.arrivedAtSimSec), e.arrivalMin ?? '',
@@ -549,7 +559,7 @@ export function techLogToCsv(entries: TechLogEntry[]): string {
     logClock(e.workStartedAtSimSec), logClock(e.closedAtSimSec),
     DAY_PART_PROFILES[e.dayPart].label, e.manHours, `×${e.laborFactor}`, e.laborCostRub,
     e.crew.map(c => `${c.name} (${c.category}, таб. ${c.tabNo})`).join(', '),
-    e.equipment.join(', '), e.part ?? '', e.action ?? '',
+    e.equipment.join(', '), e.part ?? '', e.algoDurationMs ?? '', e.action ?? '',
     e.crs ? `${e.crs.code} · ${e.crs.name} (${e.crs.category}) ${logClock(e.crs.atSimSec)} [нач: ${e.crs.shiftLead.name}, дисп: ${e.crs.dispatcher.name}]` : '',
     e.closure === 'DEFERRED' ? 'Закрыта, отложено по MEL' : e.closure === 'NO_FAULT' ? 'Закрыта, дефект не подтвердился' : TECH_LOG_STATUS_LABEL[e.status], e.cancelled?.reason ?? '',
     e.deferral ? `${e.deferral.melRef}${e.deferral.mel ? `, кат. ${e.deferral.mel}` : ''}` : '', e.deferral?.dueAtMs ? new Date(e.deferral.dueAtMs).toLocaleDateString('ru-RU') : ''

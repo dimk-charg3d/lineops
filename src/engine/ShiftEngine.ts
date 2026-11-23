@@ -264,7 +264,7 @@ export class ShiftEngine {
       resetWeatherOverrides();
     }
     activeEngine = this;
-    this.airfieldMode = opts.airfieldMode ?? 'SVO';
+    this.airfieldMode = opts.airfieldMode ?? 'VDNKH';
     if (this.airfieldMode === 'VDNKH') {
       this.customElements = opts.customElements && opts.customElements.length > 0 ? opts.customElements : VDNKH_ELEMENTS;
       this.customConnections = opts.customConnections && opts.customConnections.length > 0 ? opts.customConnections : VDNKH_CONNECTIONS;

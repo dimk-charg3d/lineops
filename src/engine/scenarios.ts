@@ -126,7 +126,7 @@ export class ScenarioDirector {
     const options = this.host.activeStands
       .filter(s => !busy.has(s.id))
       .map(s => ({ s, eta: this.host.calculateEta(w, s).etaMinutes }))
-      .filter(o => Number.isFinite(o.eta) && o.eta >= 2)
+      .filter(o => Number.isFinite(o.eta) && o.eta >= 0)
       .sort((a, b) => a.eta - b.eta)
       .slice(0, 25);
     for (const o of options) {
@@ -487,14 +487,17 @@ export class ScenarioDirector {
       case 'pilotRequest': {
         // Цепочка из регламента: заявку подаёт пилот, разбирает диспетчер, AOG объявляет инженер после осмотра
         const stand = this.host.activeStands[Math.floor(this.host.rand() * this.host.activeStands.length)];
-        if (stand) this.later(1500, { type: 'SUBMIT_REQUEST', request: { id: this.nextTaskId('REQ'), source: 'PILOT', reporter: 'КВС', standId: stand.id, standLabel: stand.label, flight: 'SU1402', text: 'При предполётной подготовке течь гидрожидкости под левым крылом, давление в норме' } });
+        if (stand) {
+          this.host.dispatch({ type: 'SUBMIT_REQUEST', request: { id: this.nextTaskId('REQ'), source: 'PILOT', reporter: 'КВС', standId: stand.id, standLabel: stand.label, flight: 'SU1402', text: 'При предполётной подготовке течь гидрожидкости под левым крылом, давление в норме' } });
+          this.host.toast(`Заявка от КВС (SU1402, ${stand.label}): течь гидрожидкости под левым крылом`);
+        }
         break;
       }
       case 'standard': {
         this.deficitActive = false;
         this.host.resetShiftToOptimal(false);
         const target = this.host.standById.get(pick('C', 0, 0)) ?? this.host.activeStands[0];
-        if (target) this.autoCall(target.id, 'B1', 'ROUTINE', 'ATA72', 400);
+        if (target) this.autoCall(target.id, 'B1', 'ROUTINE', 'ATA72', 0);
         this.host.toast(target ? `Симуляция запущена на ${target.label}.` : 'Стандартная симуляция запущена.');
         break;
       }
@@ -540,9 +543,9 @@ export class ScenarioDirector {
         this.host.shiftCounts = base;
         this.deficitActive = true;
         this.autoCall(pick('B', 0, 0), 'B1', 'AOG', 'ATA32');
-        this.autoCall(pick('D', 0, 1), 'B2', 'AOG', 'ATA34', 2000);
-        this.autoCall(pick('F', 1, 2), 'B1', 'URGENT', 'ATA72', 4500);
-        this.autoCall(far('C', 0, 3), 'B2', 'URGENT', 'ATA24', 7000);
+        this.autoCall(pick('D', 0, 1), 'B2', 'AOG', 'ATA34', 800);
+        this.autoCall(pick('F', 1, 2), 'B1', 'URGENT', 'ATA72', 1600);
+        this.autoCall(far('C', 0, 3), 'B2', 'URGENT', 'ATA24', 2400);
         this.host.toast('Сценарий «Кадровый дефицит»: 4 инженера на волну вызовов.');
         break;
       }
@@ -554,18 +557,18 @@ export class ScenarioDirector {
         this.host.shiftCounts = base;
         this.deficitActive = true;
         this.autoCall(pick('C', 2, 0), 'B1', 'ROUTINE', 'ATA72');
-        this.autoCall(pick('D', 2, 1), 'B2', 'URGENT', 'ATA34', 3000);
-        this.autoCall(far('F', 0, 2), 'B1', 'AOG', 'ATA32', 25000);
-        this.autoCall(pick('B', 2, 3), 'B1', 'AOG', 'ATA72', 28000);
-        this.autoCall(far('E', 1, 4), 'B2', 'AOG', 'ATA24', 31000);
-        this.host.toast('Сценарий «Несколько AOG сразу»: через 25 с придут три AOG на урезанную смену. Кабинет начальника смены → «Решения».', 8000);
+        this.autoCall(pick('D', 2, 1), 'B2', 'URGENT', 'ATA34', 1000);
+        this.autoCall(far('F', 0, 2), 'B1', 'AOG', 'ATA32', 2500);
+        this.autoCall(pick('B', 2, 3), 'B1', 'AOG', 'ATA72', 3500);
+        this.autoCall(far('E', 1, 4), 'B2', 'AOG', 'ATA24', 4500);
+        this.host.toast('Сценарий «Несколько AOG сразу»: приходят три AOG на урезанную смену. Кабинет начальника смены → «Решения».', 8000);
         break;
       }
       case 'series':
         this.autoCall(pick('B', 0, 0), 'B1', 'ROUTINE', 'ATA72');
-        this.autoCall(pick('B', 5, 1), 'B1', 'ROUTINE', 'ATA32', 3000);
-        this.autoCall(pick('C', 0, 2), 'B2', 'ROUTINE', 'ATA24', 6000);
-        this.autoCall(pick('C', 6, 3), 'B2', 'ROUTINE', 'ATA34', 9000);
+        this.autoCall(pick('B', 5, 1), 'B1', 'ROUTINE', 'ATA32', 1000);
+        this.autoCall(pick('C', 0, 2), 'B2', 'ROUTINE', 'ATA24', 2000);
+        this.autoCall(pick('C', 6, 3), 'B2', 'ROUTINE', 'ATA34', 3000);
         this.host.toast('Сценарий «Серия вызовов»: 4 плановых вызова с реалистичным интервалом.');
         break;
       case 'closure': {

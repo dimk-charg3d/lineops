@@ -683,6 +683,11 @@ export const BoardTab: React.FC<BoardTabProps> = ({
                                 <span className={`ui-tag ${e.priority === 'AOG' ? 'ui-tag-danger' : e.priority === 'URGENT' ? 'ui-tag-warn' : ''}`}>
                                   {e.priority}
                                 </span>
+                                {e.algoDurationMs != null && (
+                                  <span className="ui-tag font-mono text-[10px]" style={{ color: 'var(--accent)' }}>
+                                    алгос: {e.algoDurationMs} мс
+                                  </span>
+                                )}
                                 <span className={`ml-auto ui-tag ${e.status === 'CLOSED' ? 'ui-tag-ok' : e.status === 'OPEN' ? 'ui-tag-warn' : e.status === 'CANCELLED' ? 'ui-tag-danger' : 'ui-tag-accent'}`}>
                                   {e.closure === 'DEFERRED' ? 'Отложено по MEL' : e.closure === 'NO_FAULT' ? 'Дефект не подтвердился' : TECH_LOG_STATUS_LABEL[e.status]}
                                 </span>
@@ -799,8 +804,8 @@ export const BoardTab: React.FC<BoardTabProps> = ({
                               }}
                             >
                               <div className="flex items-center gap-1.5">
-                                <span className="num" style={{ color: 'var(--text-3)' }}>
-                                  {new Date(r.ts).toLocaleTimeString('ru-RU', { hour12: false })}
+                                <span className="num font-mono text-[10.5px]" style={{ color: 'var(--text-3)' }}>
+                                  {new Date(r.ts).toLocaleTimeString('ru-RU', { hour12: false })}.{String(new Date(r.ts).getMilliseconds()).padStart(3, '0')}
                                 </span>
                                 <span className="ui-tag">{r.kind === 'decision' ? 'решение' : r.kind === 'command' ? 'команда' : 'событие'}</span>
                                 {rejected && <span className="ui-tag ui-tag-danger">отклонено</span>}

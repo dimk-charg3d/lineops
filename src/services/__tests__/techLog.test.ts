@@ -128,10 +128,10 @@ describe('Журнал ТО', () => {
     expect(texts.some(t => t.includes('Каскадное переназначение: привлечён инженер с другого борта'))).toBe(true);
   });
 
-  it('бортовой номер стабилен для стоянки, часы — ЧЧ:ММ', () => {
+  it('бортовой номер стабилен для стоянки, часы — ЧЧ:ММ:СС.мс', () => {
     expect(registrationFor('STAND_101', 'Airbus A320-200')).toBe(registrationFor('STAND_101', 'Airbus A320-200'));
     expect(registrationFor('STAND_101', 'Airbus A320-200')).toMatch(/^RA-73\d{3}$/);
-    expect(logClock(3725)).toBe('01:02');
+    expect(logClock(3725)).toBe('01:02:05.000');
     expect(logClock(undefined)).toBe('—');
   });
 });

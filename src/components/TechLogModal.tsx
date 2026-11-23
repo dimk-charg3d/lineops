@@ -74,6 +74,13 @@ const EntryDetails: React.FC<{ e: TechLogEntry }> = ({ e }) => (
       <Field label="Стоимость труда"><span className="num">{rub(e.laborCostRub)}</span></Field>
     </div>
 
+    {e.algoDurationMs != null && (
+      <div className="flex items-center justify-between px-2.5 py-1.5 rounded" style={{ background: 'var(--surface-2)' }}>
+        <span className="ui-label">Время работы алгоритма назначения</span>
+        <span className="num font-bold text-[var(--accent)]">{e.algoDurationMs} мс</span>
+      </div>
+    )}
+
     <Field label="Исполнители">
       {e.crew.length === 0 ? 'не назначены' : e.crew.map(c => `${c.name} (${c.category}, таб. ${c.tabNo})`).join(', ')}
     </Field>

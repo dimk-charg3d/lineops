@@ -90,10 +90,13 @@ export function toTimelineRow(kind, r) {
   }
   if (kind === 'decision') {
     const audit = r.auditOk === false ? ' · аудит: нарушение' : r.auditOk ? ' · аудит пройден' : '';
+    const algoMs = (r.data?.stat?.algoDurationMs != null || r.data?.algoDurationMs != null)
+      ? ` · алгос: ${r.data?.stat?.algoDurationMs ?? r.data?.algoDurationMs} мс`
+      : '';
     return {
       ...base, simSec: r.simSec, actor: 'system', type: 'DECISION',
-      summary: `Назначение ${r.taskId} (${r.stand ?? '?'}, ${r.priority ?? '?'}): ${fmt(r.etaMin)} мин, «на глаз» ${fmt(r.intuitiveEtaMin)} мин${audit}`,
-      data: { taskId: r.taskId, stand: r.stand, priority: r.priority, etaMin: r.etaMin, intuitiveEtaMin: r.intuitiveEtaMin, auditOk: r.auditOk, crew: r.data?.crew }
+      summary: `Назначение ${r.taskId} (${r.stand ?? '?'}, ${r.priority ?? '?'}): ${fmt(r.etaMin)} мин, «на глаз» ${fmt(r.intuitiveEtaMin)} мин${algoMs}${audit}`,
+      data: { taskId: r.taskId, stand: r.stand, priority: r.priority, etaMin: r.etaMin, intuitiveEtaMin: r.intuitiveEtaMin, auditOk: r.auditOk, algoDurationMs: r.data?.stat?.algoDurationMs ?? r.data?.algoDurationMs, crew: r.data?.crew }
     };
   }
   const text = EVENT_TEXT[r.type];

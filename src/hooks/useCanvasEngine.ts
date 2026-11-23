@@ -615,8 +615,8 @@ export function useCanvasEngine({
 
   const standAt = (lx: number, ly: number): SceneStand | null => {
     if (scene.marked) {
-      // разметка мелкая: ближайшая стоянка в радиусе, который на экране не меньше 10 пикселей
-      const reach = Math.max(6, 10 / zoomScale);
+      // ближайшая стоянка в радиусе (учитывает габариты ВС и разметку)
+      const reach = Math.max(14, 18 / zoomScale);
       let best: SceneStand | null = null, bd = reach;
       for (const s of scene.stands) { const d = Math.hypot(lx - s.x, ly - s.y); if (d <= bd) { bd = d; best = s; } }
       return best;

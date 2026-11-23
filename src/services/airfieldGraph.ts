@@ -369,13 +369,21 @@ function getEffectiveConnections(connections: AirportConnection[], isVeh: boolea
   return cached;
 }
 
+let lastGraphCache: { key: string; entry: GraphCacheEntry } | null = null;
+
 function cachedGraph(elements: AirportElement[], connections: AirportConnection[]): GraphCacheEntry {
   const hit = graphCache.get(connections);
   if (hit && hit.elements === elements) return hit;
+  const key = `${elements.length}_${connections.length}_${connections[0]?.id || ''}_${connections[connections.length - 1]?.id || ''}`;
+  if (lastGraphCache && lastGraphCache.key === key && lastGraphCache.entry.elements === elements) {
+    graphCache.set(connections, lastGraphCache.entry);
+    return lastGraphCache.entry;
+  }
   const graph = buildCompleteAirfieldGraph(elements, connections);
   connectPointsAlongOriginalEdges(graph);
   const entry: GraphCacheEntry = { elements, graph, routes: new Map() };
   graphCache.set(connections, entry);
+  lastGraphCache = { key, entry };
   return entry;
 }
 
@@ -540,7 +548,7 @@ export function computeCustomAirfieldRoute(
       }
       if (segSpd !== undefined) break;
     }
-    const speedKmH = isVeh ? (segSpd ?? ws.vehicleKmH) : Math.min(ws.pedestrianKmH, segSpd ?? ws.pedestrianKmH);
+    const speedKmH = isVeh ? Math.max(ws.vehicleKmH, segSpd ?? ws.vehicleKmH) : Math.min(ws.pedestrianKmH, segSpd ?? ws.pedestrianKmH);
     totalDurationMin += d / ((Math.max(1, speedKmH) * 1000) / 60);
   }
 
@@ -569,8 +577,7 @@ export function calculateModularWorkerEta(
   const speedKmH = isVehicle ? ws.vehicleKmH : walkKmH;
   const speedMetersPerMin = (speedKmH * 1000) / 60;
 
-  const effectiveConns = isVehicle ? connections : connections.filter(c => c.roadType !== "runway");
-  const route = computeCustomAirfieldRoute({ x: worker.x, y: worker.y }, { x: stand.x, y: stand.y }, elements, effectiveConns, { isVehicle });
+  const route = computeCustomAirfieldRoute({ x: worker.x, y: worker.y }, { x: stand.x, y: stand.y }, elements, connections, { isVehicle });
   const travelMin = route.durationMinutes ?? (route.distanceMeters / speedMetersPerMin);
   const penaltyMin = 0;
   const etaMinutes = Math.max(0.2, Number((travelMin + penaltyMin).toFixed(1)));
@@ -587,7 +594,7 @@ export function calculateModularWorkerEta(
     const driveMpm = (ws.vehicleKmH * 1000) / 60;
     let best: { eta: number; dist: number; waypoints: { x: number; y: number }[]; label: string; id: string } | null = null;
     for (const p of getParkingsWithVehicles(requiredVehicle)) {
-      const leg1 = computeCustomAirfieldRoute({ x: worker.x, y: worker.y }, { x: p.x, y: p.y }, elements, connections.filter(c => c.roadType !== "runway"), { isVehicle });
+      const leg1 = computeCustomAirfieldRoute({ x: worker.x, y: worker.y }, { x: p.x, y: p.y }, elements, connections, { isVehicle: false });
       const leg2 = computeCustomAirfieldRoute({ x: p.x, y: p.y }, { x: stand.x, y: stand.y }, elements, connections, { isVehicle: true });
       if (!leg1.reachable || !leg2.reachable) continue;
       if (!Number.isFinite(leg1.distanceMeters) || !Number.isFinite(leg2.distanceMeters)) continue;

@@ -195,6 +195,7 @@ function withCallAircraft(stands: Map<string, Stand>, tasks: OtoTask[]): Map<str
 }
 
 export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
+  const tStart = performance.now();
   const { tasks, workers, calculateEta, findNaiveNearest } = ctx;
   const standById = withCallAircraft(ctx.standById, tasks);
 
@@ -388,6 +389,10 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     naiveEtaByTask[q.id] = naive.etaMinutes;
     // Без обрезки нулем: если система медленнее базового метода, это видно в статистике
     const saved = Math.round((naive.etaMinutes - systemEta) * 10) / 10;
+    const tEnd = performance.now();
+    const algoDurationMs = Number(Math.max(0.01, tEnd - tStart).toFixed(2));
+    const now = new Date();
+    const createdAt = `${now.toLocaleTimeString('ru-RU', { hour12: false })}.${String(now.getMilliseconds()).padStart(3, '0')}`;
     const stat: DispatchStat = {
       taskId: q.id,
       standLabel: q.standLabel,
@@ -403,13 +408,15 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       crewSize: systemWorkerIds.length || 1,
       intuitiveInadmissible: naive.inadmissible || undefined,
       intuitiveInadmissibleReason: naive.inadmissibleReason,
-      createdAt: new Date().toLocaleTimeString('ru-RU', { hour12: false })
+      algoDurationMs,
+      createdAt
     };
     newStats.push(stat);
     if (singleMember) auditQueue.push({ stat, q, member: singleMember });
     return {
       intuitiveEtaMinutes: naive.etaMinutes,
-      intuitiveDistanceMeters: naive.distanceMeters
+      intuitiveDistanceMeters: naive.distanceMeters,
+      algoDurationMs
     };
   };
 
@@ -1336,8 +1343,13 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
 
   for (const id of Object.keys(dispatchedTasks)) {
     const t = dispatchedTasks[id];
-    if (t && naiveEtaByTask[id] != null) {
-      dispatchedTasks[id] = { ...t, intuitiveEtaMinutes: naiveEtaByTask[id] };
+    const stat = newStats.find(s => s.taskId === id);
+    if (t) {
+      dispatchedTasks[id] = {
+        ...t,
+        ...(naiveEtaByTask[id] != null ? { intuitiveEtaMinutes: naiveEtaByTask[id] } : {}),
+        ...(stat?.algoDurationMs != null ? { algoDurationMs: stat.algoDurationMs } : {})
+      };
     }
   }
 

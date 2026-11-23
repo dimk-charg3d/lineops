@@ -280,17 +280,12 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
 
       <div className="ui-seg shrink-0" role="tablist" aria-label="Аэродром">
-        <button data-active={airfieldMode === 'VDNKH'} onClick={() => onSetAirfieldMode('VDNKH')} title="Полигон ВДНХ (ИТ-2026 Финал): 10 стоянок МС-01..МС-10, 6 объектов, дорожный граф со скоростями 5/8/10/20 км/ч">
+        <button data-active={airfieldMode === 'VDNKH'} onClick={() => onSetAirfieldMode('VDNKH')} title="Полигон ВДНХ (ИТ-2026 Финал): 10 стоянок МС-01..МС-10, 6 объектов, дорожный граф">
           ВДНХ
         </button>
         <button data-active={airfieldMode === 'SVO'} onClick={() => onSetAirfieldMode('SVO')} title={`Перрон Шереметьево по официальной схеме АО «МАШ» № 4-02: ${SVO_STANDS.length} стоянок, служебные дороги и тоннель`}>
           SVO
         </button>
-        {airfieldMode === 'CUSTOM' && customAirfieldName && customAirfieldName !== 'ВДНХ (Аэропорт)' && (
-          <button data-active={true} onClick={() => onSetAirfieldMode('CUSTOM')} title={`${customAirfieldName}: аэропорт из OpenStreetMap`}>
-            <span className="max-w-[140px] truncate inline-block align-bottom">{customAirfieldName}</span>
-          </button>
-        )}
       </div>
       <div className="w-px h-6 shrink-0" style={{ background: 'var(--border)' }} />
 

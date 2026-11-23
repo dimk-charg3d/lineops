@@ -6,7 +6,7 @@ import { can, deniedReason } from '../../core/roles';
 import { OtoTask } from '../../types';
 import { calculateTaskTransitProgressPct, formatCompletedTaskDuration } from '../../utils';
 import { formatSimClock } from '../../utils/time';
-import { ChevronDown, MessageSquare, Smartphone, X, AlertTriangle, UserMinus } from 'lucide-react';
+import { ChevronDown, ChevronRight, MessageSquare, Smartphone, X, AlertTriangle, UserMinus } from 'lucide-react';
 import { slaLimit, CANCEL_REASONS, PRIORITY_LABEL, PRIORITY_TAG, shortStand, shortAircraft, cleanLabel, fmtMin, VehicleIcon, UNASSIGN_REASONS } from './helpers';
 import { getRegulation } from '../../services/regulation';
 import { CLEARANCE_BY, clearanceMinutes } from '../../services/offStand';
@@ -350,13 +350,16 @@ export function renderTask(m: PanelModel, task: OtoTask) {
             </div>
           )}
 
-          {/* Деталь и (или) комплект оснастки со склада ЗИП: как попадут к борту и почему так */}
+          {/* Деталь и (или) комплект оснастки со склада ЗИП: выпадающий блок */}
           {(task.part || task.tool) && (
-            <div className="text-[12px] leading-relaxed rounded-lg px-2.5 py-2" style={{ background: 'var(--surface-2)', color: 'var(--text-2)' }}>
-              <div className="flex items-center justify-between mb-1">
-                <span className="ui-label">{task.part ? `Деталь · ${task.part.name}` : `Комплект · ${task.tool!.name}`}</span>
+            <details className="text-[12px] leading-relaxed rounded-lg px-2.5 py-1.5 group" style={{ background: 'var(--surface-2)', color: 'var(--text-2)' }}>
+              <summary className="flex items-center justify-between cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <ChevronRight className="w-3.5 h-3.5 transition-transform group-open:rotate-90 shrink-0 text-[var(--text-3)]" />
+                  <span className="ui-label truncate">{task.part ? `Деталь · ${task.part.name}` : `Комплект · ${task.tool!.name}`}</span>
+                </div>
                 {task.partPlan && (
-                  <span className={`ui-tag ${task.partPlan.delivered && task.partPlan.mode !== 'NONE' ? 'ui-tag-ok' : 'ui-tag-warn'}`}>
+                  <span className={`ui-tag shrink-0 ml-1.5 ${task.partPlan.delivered && task.partPlan.mode !== 'NONE' ? 'ui-tag-ok' : 'ui-tag-warn'}`}>
                     {task.partPlan.delivered && task.partPlan.mode !== 'NONE' ? 'у борта'
                       : task.partPlan.mode === 'COURIER' ? `шаттл · ${task.partPlan.partEtaMin} мин`
                       : task.partPlan.mode === 'QUEUED' ? 'ждём шаттл'
@@ -364,56 +367,27 @@ export function renderTask(m: PanelModel, task: OtoTask) {
                       : task.partPlan.mode === 'VIA_STORE' ? 'инженер через склад' : 'нет маршрута'}
                   </span>
                 )}
-              </div>
-              {task.partPlan
-                ? task.partPlan.explanation
-                : 'План доставки составится, когда будет назначена бригада.'}
-              {task.part && task.tool && (
-                <div className="mt-1" style={{ color: 'var(--text-3)' }}>С деталью — комплект «{task.tool.name}»: вернётся на склад после работ.</div>
-              )}
-              {(m.couriers?.length ?? 0) > 0 && (
-                <div className="mt-1 num" style={{ color: 'var(--text-3)' }}>Свободно на складах: {stockLine(m.partsStock, (task.part ?? task.tool)!.name)}{task.part && task.tool ? ` · комплектов: ${stockLine(m.partsStock, task.tool.name)}` : ''}</div>
-              )}
-            </div>
-          )}
-
-          {/* Кто создал вызов и кто одобрил бригаду: логин и отпечаток устройства */}
-          {(task.createdBy || task.approval) && (
-            <div className="text-[12px] leading-relaxed space-y-0.5" style={{ color: 'var(--text-2)' }}>
-              {task.createdBy && <div>Создал: <b>{task.createdBy.login}</b>{task.createdBy.device ? <span className="num" style={{ color: 'var(--text-3)' }}> · #{task.createdBy.device}</span> : null}</div>}
-              {task.approval && (
+              </summary>
+              <div className="mt-1.5 pt-1.5 border-t space-y-1" style={{ borderColor: 'var(--border)' }}>
                 <div>
-                  {task.approval.crewSize > 0 ? `Бригаду одобрил${task.approval.edited ? ' с правками' : ''}: ` : 'Отдал системе: '}
-                  <b>{task.approval.by}</b>{task.approval.device ? <span className="num" style={{ color: 'var(--text-3)' }}> · #{task.approval.device}</span> : null}
-                  <span className="num" style={{ color: 'var(--text-3)' }}> · {formatSimClock(task.approval.atSimSec)}</span>
+                  {task.partPlan
+                    ? task.partPlan.explanation
+                    : 'План доставки составится, когда будет назначена бригада.'}
                 </div>
-              )}
-            </div>
+                {task.part && task.tool && (
+                  <div style={{ color: 'var(--text-3)' }}>С деталью — комплект «{task.tool.name}»: вернётся на склад после работ.</div>
+                )}
+                {(m.couriers?.length ?? 0) > 0 && (
+                  <div className="num" style={{ color: 'var(--text-3)' }}>Свободно на складах: {stockLine(m.partsStock, (task.part ?? task.tool)!.name)}{task.part && task.tool ? ` · комплектов: ${stockLine(m.partsStock, task.tool.name)}` : ''}</div>
+                )}
+              </div>
+            </details>
           )}
 
           {task.overrideReason && (
             <div className="text-[12px] leading-relaxed" style={{ color: 'var(--text-2)' }}>
               <div className="ui-label mb-1">Назначен вручную</div>
               {task.overrideReason}
-            </div>
-          )}
-
-          {/* Обоснование назначения */}
-          {task.crew.length > 0 && !task.overrideReason && !task.approval?.edited && (
-            <div className="text-[12px] leading-relaxed" style={{ color: 'var(--text-2)' }}>
-              <div className="ui-label mb-1">Почему они</div>
-              {stat && stat.candidateCount != null && stat.fastestAvailableEta != null ? (
-                <>
-                  Быстрейший из {stat.candidateCount} доступных специалистов нужной квалификации
-                  {stat.auditOk === false ? '' : ' — проверено аудитом'}.
-                  {' '}Диспетчер «на глаз» (ближайший по прямой) получил бы <span className="num">{fmtMin(stat.intuitiveEtaMinutes)}</span>
-                  {stat.savedMinutes > 0.05
-                    ? <>, система экономит <span className="num" style={{ color: 'var(--ok)' }}>{fmtMin(stat.savedMinutes)}</span>.</>
-                    : <> — в этом случае выбор совпал.</>}
-                </>
-              ) : (
-                <>Полный состав бригады по главе ATA: каждый — быстрейший доступный своей квалификации с учетом дорог и транспорта.</>
-              )}
             </div>
           )}
 

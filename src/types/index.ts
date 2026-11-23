@@ -720,6 +720,8 @@ export interface OtoTask {
   approval?: { by: string; device?: string; atSimSec: number; edited: boolean; crewSize: number };
   /** Кто создал вызов: логин, роль и отпечаток устройства (ставит сервер) */
   createdBy?: { login: string; role?: string; device?: string };
+  /** Время работы алгоритма назначения (мс) */
+  algoDurationMs?: number;
   /** Предложение снять инженера с плановой работы, ждёт решения начальника смены */
   cascadeProposal?: CascadeProposal;
   /** Начальник подтвердил снятие этого инженера: выполняется на ближайшем подборе */
@@ -889,6 +891,8 @@ export interface DispatchStat {
   intuitiveInadmissible?: boolean;
   /** Причина недопустимости интуитивного выбора */
   intuitiveInadmissibleReason?: string;
+  /** Время работы алгоритма назначения (мс) */
+  algoDurationMs?: number;
   /** Дата/время фиксации назначения */
   createdAt: string;
 }
