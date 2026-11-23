@@ -458,6 +458,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       crew: freshMembers,
       arrivedCount: 0,
       maxEtaMinutes,
+      withinSla: maxEtaMinutes <= qTask.slaLimitMinutes,
       intuitiveEtaMinutes: comparison?.intuitiveEtaMinutes,
       intuitiveDistanceMeters: comparison?.intuitiveDistanceMeters,
       reservedWorkerId: undefined
@@ -858,6 +859,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
           crew,
           arrivedCount: 0,
           maxEtaMinutes: maxEta,
+          withinSla: maxEta <= q.slaLimitMinutes,
           intuitiveEtaMinutes: comparison?.intuitiveEtaMinutes,
           intuitiveDistanceMeters: comparison?.intuitiveDistanceMeters,
           reservedWorkerId: undefined
@@ -954,6 +956,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       crew: newCrew,
       arrivedCount: 0,
       maxEtaMinutes: newMaxEta,
+      withinSla: newMaxEta <= task.slaLimitMinutes,
       intuitiveEtaMinutes: comparison?.intuitiveEtaMinutes,
       intuitiveDistanceMeters: comparison?.intuitiveDistanceMeters,
       elapsedTransitSec: 0,
@@ -1010,6 +1013,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
    * деталь, ремонт не начат.
    */
   const inspectPct = getRegulation().mccInspectPct;
+  const proposedVictimWorkerIds = new Set<string>();
 
   for (const highTask of getTuning().cascade ? ordered : []) {
     if (highTask.status !== 'QUEUED') continue;
@@ -1064,6 +1068,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
 
       const victimWorker = workerById.get(lowTask.crew[0].workerId);
       if (!victimWorker) continue;
+      if (proposedVictimWorkerIds.has(victimWorker.id)) continue;
       if (!isDispatched && victimWorker.status !== 'WORKING_ON_SITE') continue;
       if (highTask.cascadeDeclinedWorkerIds?.includes(victimWorker.id)) continue;
       if (highTask.cascadeApprovedWorkerId && highTask.cascadeApprovedWorkerId !== victimWorker.id) continue;
@@ -1102,6 +1107,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
         etaMinutes: member.etaMinutes,
         ...(started ? { repairStarted: true } : {})
       };
+      proposedVictimWorkerIds.add(worker.id);
       continue;
     }
     // Резерв, который заменяет каскад, больше не объявляется
@@ -1110,6 +1116,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     }
 
     // CASCADE: reassign the engineer to the critical task
+    proposedVictimWorkerIds.add(worker.id);
     const preempted = commitWorker(worker, member, highStand, highTask.id, highTask.requiredVehicle);
 
     // High task becomes DISPATCHED with the preempted engineer
@@ -1120,6 +1127,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       crew: [preempted],
       arrivedCount: 0,
       maxEtaMinutes: preempted.etaMinutes,
+      withinSla: preempted.etaMinutes <= highTask.slaLimitMinutes,
       intuitiveEtaMinutes: comparison?.intuitiveEtaMinutes,
       intuitiveDistanceMeters: comparison?.intuitiveDistanceMeters,
       reservedWorkerId: undefined

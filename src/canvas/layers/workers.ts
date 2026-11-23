@@ -22,8 +22,8 @@ export function placeWorkers(o: {
   pctToLogical: (pctX: number, pctY: number) => { x: number; y: number };
 }): PlacedWorker[] {
   const { workers, clusterIdx, smooth, drag, trackedWorkerId, baseCenters, dtSec, pctToLogical } = o;
-  // Постоянная времени ~70 мс: маркер следует за предсказанием без отставания и рывков
-  const smoothK = 1 - Math.exp(-dtSec * 14);
+  // Постоянная времени ~110 мс: маркер следует плавно без дрожания и резких скачков
+  const smoothK = 1 - Math.exp(-dtSec * 9);
   const alive = new Set<string>();
   const drawn: { worker: Worker; pos: { x: number; y: number } }[] = [];
   for (const worker of workers) {

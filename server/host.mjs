@@ -849,7 +849,7 @@ export class ShiftHost {
 
   addClient(client) {
     if (client.role === ROLES.ENGINEER && client.workerId) {
-      // Исключаем одновременную работу двух устройств под одним именем инженера
+      // Исключаем одновременную работу двух сокетов одного и того же устройства (переподключение)
       for (const existing of [...this.clients]) {
         if (existing.role === ROLES.ENGINEER && existing.workerId === client.workerId && existing !== client) {
           const isSameDevice = (client.sid && existing.sid && client.sid === existing.sid)
@@ -859,20 +859,8 @@ export class ShiftHost {
             // Реконнект того же устройства (переключение Wi-Fi/соты): тихо гасим повисший старый сокет
             try { existing.kick?.('reconnected'); } catch {}
             this.removeClient(existing);
-          } else {
-            // Другое устройство: вытесняем старую сессию для безопасности смены
-            this.#safeSend(existing, {
-              t: 'session_preempted',
-              reason: 'Сессия завершена: вход выполнен с другого устройства.'
-            });
-            try { existing.kick?.('session_preempted'); } catch {}
-            this.removeClient(existing);
-            this.store.addEvent(this.now(), client.login, 'preempt_engineer_device', {
-              workerId: client.workerId,
-              oldDev: existing.dev ?? null,
-              newDev: client.dev ?? null
-            });
           }
+          // Другие устройства: разрешена одновременная работа нескольких устройств под одним аккаунтом инженера
         }
       }
       this.seenEngineers.add(client.workerId);
@@ -1770,7 +1758,8 @@ export class ShiftHost {
           createdAtSimSec: t.createdAtSimSec,
           ...(t.part ? { part: t.part } : {}),
           ...(t.partPlan ? { partPlan: t.partPlan } : {}),
-          ...(t.mcc ? { mcc: engineerMcc(t) } : {})
+          ...(t.mcc ? { mcc: engineerMcc(t) } : {}),
+          ...(t.engineerNote ? { engineerNote: t.engineerNote } : {})
         }))
     };
   }

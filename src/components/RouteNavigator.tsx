@@ -194,7 +194,8 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({
       window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(text);
       u.lang = 'ru-RU';
-      u.rate = 1.05;
+      u.rate = 1.0;
+      u.pitch = 0.75;
       u.volume = 1.0;
       window.speechSynthesis.speak(u);
     } catch {}

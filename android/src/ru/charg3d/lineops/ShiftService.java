@@ -63,8 +63,11 @@ public class ShiftService extends Service {
                 .setContentText("Вызовы диспетчерской придут сюда")
                 .setOngoing(true)
                 .build();
-        if (Build.VERSION.SDK_INT >= 34) startForeground(ID_SHIFT, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-        else startForeground(ID_SHIFT, n);
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(ID_SHIFT, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE | ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+        } else {
+            startForeground(ID_SHIFT, n);
+        }
         if (wake == null) {
             PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
             wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "LineOps:shift");

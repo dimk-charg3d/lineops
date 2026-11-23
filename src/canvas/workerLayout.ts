@@ -121,10 +121,9 @@ export function workerClusterPos(worker: Worker, idx: ClusterIndexes) {
     const s = ringSlot(idx.siteSlotIndex.get(worker.id) ?? 0, 0.95 * idx.md);
     return { x: anchorX + s.x, y: anchorY + s.y + below };
   }
-  // Свободные на обходе идут вдоль дороги, чуть правее её оси
+  // Свободные на обходе идут по оси дороги (без боковых скачков на поворотах)
   if (worker.status === 'FREE_PATROLLING') {
-    const lane = laneOffsetPct(worker, idx.md);
-    return { x: anchorX + lane.x, y: anchorY + lane.y };
+    return { x: anchorX, y: anchorY };
   }
   return { x: anchorX, y: anchorY };
 }

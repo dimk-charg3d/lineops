@@ -696,7 +696,7 @@ const patrolRoadsCache = new WeakMap<AirportConnection[], AirportConnection[]>()
 function patrolRoads(connections: AirportConnection[]): AirportConnection[] {
   let roads = patrolRoadsCache.get(connections);
   if (!roads) {
-    roads = connections.filter(c => (c.kind === 'ROAD' || c.kind === 'SERVICE' || c.roadType === 'service' || c.roadType === 'pedestrian') && !c.closed);
+    roads = connections.filter(c => (c.kind === 'ROAD' || c.roadType === 'service' || c.roadType === 'pedestrian') && !c.closed);
     patrolRoadsCache.set(connections, roads);
   }
   return roads;

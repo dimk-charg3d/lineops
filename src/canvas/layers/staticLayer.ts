@@ -131,14 +131,14 @@ export function drawStaticLayer(
   ctx.save();
   ctx.fillStyle = T.terminalFill;
   ctx.strokeStyle = T.terminalStroke;
-  ctx.lineWidth = scene.marked ? 0.8 : 1.2;
+  ctx.lineWidth = Math.min(scene.marked ? 0.8 : 1.2, 1.2 / zs);
   for (const t of scene.terminals) {
     ctx.beginPath();
     if (t.arc) {
       ctx.arc(t.arc.cx, t.arc.cy, t.arc.r, t.arc.start, t.arc.end);
       ctx.closePath();
     } else if (t.points) {
-      roundedPolygonPath(ctx, t.points, 3);
+      roundedPolygonPath(ctx, t.points, Math.min(2, 3 / zs));
     }
     ctx.fill();
     ctx.stroke();
@@ -149,18 +149,20 @@ export function drawStaticLayer(
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  // На настоящем аэродроме служебная дорога в масштабе: ~9 м полотна, без осевой
+  // На настоящем аэродроме служебная дорога в масштабе: четкие линии без раздутия в толстые трубы
+  const roadCasingW = scene.marked ? Math.min(3.2, 3.8 / zs) : Math.min(5.5, 6.5 / zs);
+  const roadFillW = scene.marked ? Math.min(1.8, 2.2 / zs) : Math.min(3.2, 3.8 / zs);
   ctx.strokeStyle = T.roadCasing;
-  ctx.lineWidth = scene.marked ? 3.6 : 8;
+  ctx.lineWidth = roadCasingW;
   ctx.stroke(roadPaths.open);
   ctx.stroke(roadPaths.tunnel);
   ctx.strokeStyle = T.roadFill;
-  ctx.lineWidth = scene.marked ? 2.2 : 4.6;
+  ctx.lineWidth = roadFillW;
   ctx.stroke(roadPaths.open);
   if (scene.marked) {
     // съезды с дороги к борту: тонкий пунктир
     ctx.strokeStyle = T.spur;
-    ctx.lineWidth = 0.7;
+    ctx.lineWidth = Math.min(0.7, 0.9 / zs);
     ctx.lineCap = 'butt';
     ctx.setLineDash(screenDash([3, 3], zs));
     ctx.stroke(groundPaths.spur);

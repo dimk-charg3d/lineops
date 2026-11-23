@@ -380,10 +380,33 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
         }
       }
     };
+    const onVisibility = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        setNow(Date.now());
+        queue.linkLost();
+        if (linkRef.current) {
+          if (linkRef.current.status !== 'open') {
+            linkRef.current.reconnectNow();
+          } else {
+            linkRef.current.touch();
+          }
+        }
+        flushQueue();
+      }
+    };
+    const onOnline = () => {
+      queue.linkLost();
+      linkRef.current?.reconnectNow();
+      flushQueue();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('online', onOnline);
     return () => {
       delete (window as unknown as { __lineopsKeepalive?: () => void }).__lineopsKeepalive;
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('online', onOnline);
     };
-  }, []);
+  }, [queue, flushQueue]);
 
   const doLogin = async (e: React.FormEvent) => {
     e.preventDefault();

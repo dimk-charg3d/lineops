@@ -6,32 +6,98 @@
 import React, { useState } from 'react';
 import { AlertTriangle, MessageSquare } from 'lucide-react';
 import { ATA_CHAPTER_NAMES } from '../../constants/faultCatalog';
-import { CategoryCode, DefectRequest, REQUEST_SOURCE_LABEL, Stand } from '../../types';
+import { CategoryCode, CrewRequirement, DefectRequest, REQUEST_SOURCE_LABEL, Stand } from '../../types';
 
-interface FreeFault { name: string; ata: string; categoryCode: CategoryCode }
-type AddType = (name: string, ata: string, category: CategoryCode) => void;
+export interface FreeFault { name: string; ata: string; categoryCode: CategoryCode; requiredCrew?: CrewRequirement[] }
+export type AddType = (name: string, ata: string, category: CategoryCode, requiredCrew?: CrewRequirement[]) => void;
 
-/** Неисправности нет в каталоге: диспетчер задаёт главу ATA и допуск, назначение идёт как обычно */
+/** Неисправности нет в каталоге: диспетчер задаёт главу ATA и состав бригады, назначение идёт как обычно */
 export const FreeTextCall: React.FC<{ text: string; onCreate: (fault: FreeFault) => void; onAddType: AddType }> = ({ text, onCreate, onAddType }) => {
   const [ata, setAta] = useState('05');
-  const [category, setCategory] = useState<CategoryCode>('B1');
+  const [crew, setCrew] = useState<Record<CategoryCode, number>>({ A: 0, B1: 1, B2: 0 });
   const [typeName, setTypeName] = useState('');
   const [asType, setAsType] = useState(false);
+
+  const totalCrew = crew.A + crew.B1 + crew.B2;
+  const effectiveCrew: CrewRequirement[] = (['A', 'B1', 'B2'] as const)
+    .filter(c => crew[c] > 0)
+    .map(c => ({ categoryCode: c, count: crew[c] }));
+
+  // Основная категория слота (по приоритету: B1 -> B2 -> A)
+  const mainCat: CategoryCode = crew.B1 > 0 ? 'B1' : crew.B2 > 0 ? 'B2' : 'A';
+
+  const handleCreate = () => {
+    const finalCrew = effectiveCrew.length > 0 ? effectiveCrew : [{ categoryCode: 'B1' as const, count: 1 }];
+    if (asType) {
+      onAddType(typeName.trim() || text, ata, mainCat, finalCrew);
+    }
+    onCreate({ name: text, ata, categoryCode: mainCat, requiredCrew: finalCrew });
+  };
+
   return (
-    <div className="ui-card p-2.5 space-y-1.5">
-      <div className="text-[13px]">«{text}»</div>
+    <div className="ui-card p-2.5 space-y-2">
+      <div className="text-[13px] font-medium leading-snug">«{text}»</div>
       <select className="ui-input w-full" value={ata} onChange={e => setAta(e.target.value)} aria-label="Глава ATA">
         {Object.entries(ATA_CHAPTER_NAMES).map(([k, v]) => <option key={k} value={k}>ATA {k} · {v}</option>)}
       </select>
-      <select className="ui-input w-full" value={category} onChange={e => setCategory(e.target.value as CategoryCode)} aria-label="Категория допуска">
-        {(['A', 'B1', 'B2'] as CategoryCode[]).map(c => <option key={c} value={c}>Допуск {c}</option>)}
-      </select>
-      <label className="flex items-center gap-2 text-[12.5px]">
+
+      <div className="space-y-1">
+        <div className="flex items-center justify-between text-[11.5px]" style={{ color: 'var(--text-3)' }}>
+          <span>Состав бригады</span>
+          <span className="num font-semibold" style={{ color: totalCrew === 0 ? 'var(--warn)' : 'var(--text-2)' }}>
+            {totalCrew === 0 ? 'нужен хотя бы 1' : `${totalCrew} чел.`}
+          </span>
+        </div>
+        <div className="grid grid-cols-3 gap-1.5">
+          {(['A', 'B1', 'B2'] as const).map(cat => (
+            <div
+              key={cat}
+              className="flex items-center justify-between px-2 py-1 rounded border select-none transition-colors"
+              style={{
+                borderColor: crew[cat] > 0 ? 'var(--accent)' : 'var(--border)',
+                background: crew[cat] > 0 ? 'var(--accent-soft)' : 'var(--surface-2)'
+              }}
+            >
+              <span className="font-bold text-[12.5px]">{cat}</span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  className="w-5 h-5 rounded flex items-center justify-center text-[12px] font-bold hover:bg-[var(--surface-3)] cursor-pointer"
+                  onClick={() => setCrew(prev => ({ ...prev, [cat]: Math.max(0, prev[cat] - 1) }))}
+                  aria-label={`Уменьшить ${cat}`}
+                >-</button>
+                <span className="num font-bold text-[13px] min-w-[10px] text-center">{crew[cat]}</span>
+                <button
+                  type="button"
+                  className="w-5 h-5 rounded flex items-center justify-center text-[12px] font-bold hover:bg-[var(--surface-3)] cursor-pointer"
+                  onClick={() => setCrew(prev => ({ ...prev, [cat]: Math.min(5, prev[cat] + 1) }))}
+                  aria-label={`Увеличить ${cat}`}
+                >+</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <label className="flex items-center gap-2 text-[12.5px] cursor-pointer">
         <input type="checkbox" checked={asType} onChange={e => setAsType(e.target.checked)} />
-        Добавить в каталог как новый тип
+        <span>Добавить в каталог как новый тип</span>
       </label>
-      {asType && <input className="ui-input w-full" value={typeName} maxLength={120} onChange={e => setTypeName(e.target.value)} placeholder={`Название типа: ${text.slice(0, 40)}`} aria-label="Название нового типа" />}
-      <button className="ui-btn ui-btn-primary w-full" onClick={() => { if (asType) onAddType(typeName.trim() || text, ata, category); onCreate({ name: text, ata, categoryCode: category }); }}>
+      {asType && (
+        <input
+          className="ui-input w-full"
+          value={typeName}
+          maxLength={120}
+          onChange={e => setTypeName(e.target.value)}
+          placeholder={`Название типа: ${text.slice(0, 40)}`}
+          aria-label="Название нового типа"
+        />
+      )}
+      <button
+        className="ui-btn ui-btn-primary w-full"
+        disabled={totalCrew === 0}
+        onClick={handleCreate}
+      >
         Создать вызов с этим описанием
       </button>
     </div>

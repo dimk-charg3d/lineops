@@ -89,6 +89,17 @@ export const CloseApprovalModal: React.FC<Props> = ({
             </div>
           </div>
 
+          {(task.engineerNote || task.mcc?.findingNote) && (
+            <div className="p-3 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] space-y-1">
+              <div className="text-[11px] font-semibold text-[var(--accent)] uppercase tracking-wider">
+                Доклад инженера у борта
+              </div>
+              <div className="text-xs text-[var(--text)] leading-relaxed font-medium">
+                «{task.engineerNote || task.mcc?.findingNote}»
+              </div>
+            </div>
+          )}
+
           {othersWaiting > 0 && (
             <div className="text-xs text-[var(--warn)] bg-[var(--warn-glow)] px-3 py-2 rounded-lg border border-[var(--warn)]/20">
               Ещё {othersWaiting} вызов(ов) ожидают закрытия диспетчером.
@@ -113,7 +124,7 @@ export const CloseApprovalModal: React.FC<Props> = ({
                 <button
                   type="button"
                   className="ui-btn ui-btn-primary flex-1 max-w-[260px] py-2.5 font-semibold text-[13.5px] flex items-center justify-center gap-2 shadow-sm"
-                  onClick={() => onApprove(task.id, defaultCrs)}
+                  onClick={() => onApprove(task.id)}
                 >
                   <CheckCircle2 className="w-4 h-4" />
                   Одобрить закрытие (CRS)

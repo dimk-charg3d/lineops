@@ -34,11 +34,12 @@ const plan = (tasks: OtoTask[], workers: Worker[]) => computeDispatchPlan({ task
 afterEach(() => setBaseTuning({ ...DEFAULT_TUNING }));
 
 describe('снятие с плановой работы', () => {
-  it('по умолчанию снимает сам', () => {
+  it('по умолчанию при работах на месте только предлагает (требует подтверждения старшего по ТЗ)', () => {
     const { low, high, busy } = situation();
     const out = plan([low, high], [busy]);
-    expect(out.dispatchedTasks.HIGH?.crew[0]?.workerId).toBe(busy.id);
-    expect(out.cascadeProposals).toEqual({});
+    expect(out.cascadeProposals.HIGH).toMatchObject({ workerId: busy.id, lowTaskId: 'LOW' });
+    expect(out.dispatchedTasks.LOW).toBeUndefined();
+    expect(out.dispatchedWorkers[busy.id]).toBeUndefined();
   });
 
   it('с подтверждением только предлагает: работа и инженер не меняются', () => {
@@ -84,12 +85,12 @@ describe('снятие с плановой работы', () => {
       expect(out.dispatchedTasks.LOW).toMatchObject({ status: 'QUEUED', elapsedWorkSec: 1200 });
     });
 
-    it('на осмотре или в ожидании детали ремонт не начат: снимает сам, как раньше', () => {
+    it('на осмотре или в ожидании детали ремонт не начат: формирует предложение без repairStarted', () => {
       const { low, high, busy } = situation();
       const waiting = { ...low, elapsedWorkSec: 720, mcc: { phase: 'DECIDED' as const, decision: 'RECTIFY' as const, inspectSec: 720, waitSec: 0 } };
       const out = plan([waiting, high], [busy]);
-      expect(out.dispatchedTasks.HIGH?.crew[0]?.workerId).toBe(busy.id);
-      expect(out.cascadeProposals).toEqual({});
+      expect(out.cascadeProposals.HIGH).toMatchObject({ workerId: busy.id, lowTaskId: 'LOW' });
+      expect(out.cascadeProposals.HIGH?.repairStarted).toBeUndefined();
     });
   });
 

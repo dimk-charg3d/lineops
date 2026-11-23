@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { buildEscalation } from '../../core/escalation';
 import { Role } from '../../core/roles';
 import { explainCandidates } from '../../services/candidateExplain';
-import { DefectRequest, OtoTask, TaskCrewMember, Worker, Stand, Facility, CrewNotification, DispatchStat, CategoryCode, TaskPriority, PartPlan } from '../../types';
+import { DefectRequest, OtoTask, TaskCrewMember, Worker, Stand, Facility, CrewNotification, DispatchStat, CategoryCode, TaskPriority, PartPlan, CrewRequirement } from '../../types';
 import type { NewWorkerInput } from '../../engine/roster';
 import type { MccDecisionInput } from '../../services/mcc';
 import { getFaultById, filterFaults } from '../../constants';
@@ -37,7 +37,7 @@ export interface RightPanelProps {
   /** Код смены для ссылки экипажу; без сервера заявку снаружи не подать */
   reportRoom?: string;
   onRejectRequest: (requestId: string, reason: string) => void;
-  onAddFaultType: (name: string, ata: string, category: CategoryCode) => void;
+  onAddFaultType: (name: string, ata: string, category: CategoryCode, requiredCrew?: CrewRequirement[]) => void;
   onTriggerSlaAlert: (task: OtoTask) => void;
   onManualAssign: (taskId: string, workerId: string, reason?: string) => void;
   /** Отмена вызова с причиной: её видят инженер, журнал ТО и диаграмма Ганта */

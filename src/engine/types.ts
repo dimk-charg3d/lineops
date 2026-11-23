@@ -1,4 +1,5 @@
 /** Типы ядра смены: команды, события, состояние для интерфейса, снимок для сохранения, параметры */
+import type { Role } from '../core/roles';
 import type { DecisionBoard } from '../services/decisionBoard';
 import {
   Closure, ClosureFor, Emergency, EmergencyKind, EmergencyZone, Worker, OtoTask, TaskPriority, DispatchStat, WeatherMode, DayPart,
@@ -41,7 +42,7 @@ export type EngineCommand =
   /** Живой рабочий: подключен через PWA /engineer или шлёт внешний GPS трекинг */
   | { type: 'SET_LIVE_WORKER'; workerId: string; live?: boolean }
   /** Новый тип неисправности: дальше ищется в каталоге этой смены */
-  | { type: 'ADD_FAULT_TYPE'; name: string; ata: string; category: CategoryCode }
+  | { type: 'ADD_FAULT_TYPE'; name: string; ata: string; category: CategoryCode; requiredCrew?: CrewRequirement[] }
   | { type: 'SUBMIT_REQUEST'; request: Omit<DefectRequest, 'status' | 'reportedAtSimSec'> }
   | { type: 'REJECT_REQUEST'; requestId: string; reason: string }
   /** reason — почему отменяют: видят инженер на телефоне, журнал ТО и диаграмма Ганта */
@@ -60,7 +61,7 @@ export type EngineCommand =
   /** Полуавтомат: диспетчер одобрил бригаду. workerIds пуст — отдать вызов ядру; edited — состав изменён против предложения */
   | { type: 'APPROVE_CREW'; taskId: string; workerIds: string[]; edited?: boolean; by?: string; device?: string }
   /** Начальник смены решает, снимать ли инженера с плановой работы ради критичного вызова */
-  | { type: 'CASCADE_DECISION'; taskId: string; workerId: string; approve: boolean }
+  | { type: 'CASCADE_DECISION'; taskId: string; workerId: string; approve: boolean; role?: Role }
   | { type: 'UPDATE_WORKER'; workerId: string; updates: Partial<Worker> }
   /** Диспетчер перетащил свободного сотрудника: он идёт оттуда на базу, оставаясь доступным для вызовов */
   | { type: 'MOVE_WORKER'; workerId: string; x: number; y: number }

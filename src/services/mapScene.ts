@@ -420,8 +420,15 @@ function buildMarkedCustomScene(elements: AirportElement[], connections: Airport
     }
   }
 
-  // Как у Шереметьево: границы по стоянкам и базам, а не по концам ВПП и дальним зданиям
-  const bounds = padBounds(unionRects([...stands.map(rectOf), ...facilities.map(rectOf)]));
+  // Границы полигона: по стоянкам, базам, терминалам, полосам и контуру аэродрома
+  const allBoundsRects = [
+    ...stands.map(rectOf),
+    ...facilities.map(rectOf),
+    ...terminals.flatMap(t => (t.points ? [unionRects(t.points.map(q => ({ ...q, w: 0, h: 0 })))!] : [])),
+    ...runways.map(r => ({ x: Math.min(r.a.x, r.b.x), y: Math.min(r.a.y, r.b.y) - r.width / 2, w: Math.abs(r.b.x - r.a.x), h: Math.abs(r.b.y - r.a.y) + r.width })),
+    ...(decor.context ? decor.context.flatMap(c => c.map(p => ({ ...p, w: 0, h: 0 }))) : [])
+  ];
+  const bounds = padBounds(unionRects(allBoundsRects));
   return {
     stands, facilities, terminals: placeTerminalLabels(terminals, stands, facilities), runways, roads, bounds, k: SVO_MARKER_K,
     aprons: decor.aprons.map(a => a.map(toLogical)),

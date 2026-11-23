@@ -608,6 +608,9 @@ export class ServerLink {
       window.addEventListener('online', this.onOnline);
       window.addEventListener('offline', this.onOffline);
     }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.onVisibility);
+    }
   }
 
   private checkAlive = () => {
@@ -653,6 +656,18 @@ export class ServerLink {
       this.socket = null;
     }
     this.setStatus('closed');
+  };
+
+  /** Экран включился / вкладка стала активной после неактивности */
+  private onVisibility = () => {
+    if (this.stopped || typeof document === 'undefined') return;
+    if (document.visibilityState === 'visible') {
+      if (this.status !== 'open' || (this.serverBeats && Date.now() - this.lastSeen > this.staleMs / 2)) {
+        this.reconnectNow();
+      } else {
+        this.touch();
+      }
+    }
   };
 
   private setStatus(s: LinkStatus) {
@@ -779,6 +794,9 @@ export class ServerLink {
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', this.onOnline);
       window.removeEventListener('offline', this.onOffline);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.onVisibility);
     }
     if (this.timer) clearTimeout(this.timer);
     if (this.connectTimer) clearTimeout(this.connectTimer);

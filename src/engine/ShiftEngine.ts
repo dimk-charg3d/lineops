@@ -414,7 +414,7 @@ export class ShiftEngine {
       case 'GPS_FIX': return this.gpsFix(cmd);
       case 'VEHICLE_GPS_FIX': return this.vehicleGpsFix(cmd);
       case 'AIRCRAFT_GPS_FIX': return this.aircraftGpsFix(cmd);
-      case 'ADD_FAULT_TYPE': return this.addFaultType(cmd.name, cmd.ata, cmd.category);
+      case 'ADD_FAULT_TYPE': return this.addFaultType(cmd.name, cmd.ata, cmd.category, cmd.requiredCrew);
       case 'SUBMIT_REQUEST': return this.submitRequest(cmd.request);
       case 'REJECT_REQUEST': return this.rejectRequest(cmd.requestId, cmd.reason);
       case 'CANCEL_CALL': return this.cancelTask(cmd.taskId, cmd.reason);
@@ -425,7 +425,7 @@ export class ShiftEngine {
       case 'UNASSIGN': return this.declineAssignment(cmd.taskId, cmd.workerId, cmd.reason, true);
       case 'MANUAL_ASSIGN': return this.manuallyAssignTask(cmd.taskId, cmd.workerId, false, cmd.reason);
       case 'APPROVE_CREW': return this.approveCrew(cmd.taskId, cmd.workerIds, cmd.edited === true, cmd.by ?? 'dispatcher', cmd.device);
-      case 'CASCADE_DECISION': return this.decideCascade(cmd.taskId, cmd.workerId, cmd.approve);
+      case 'CASCADE_DECISION': return this.decideCascade(cmd.taskId, cmd.workerId, cmd.approve, cmd.role);
       case 'UPDATE_WORKER': return this.updateWorker(cmd.workerId, cmd.updates);
       case 'MOVE_WORKER': return this.moveWorker(cmd.workerId, cmd.x, cmd.y);
       case 'CONFIGURE_SHIFT': return this.applyShiftConfig(cmd.b1, cmd.b2, cmd.catA, cmd.vehicles, cmd.couriers);
@@ -641,6 +641,7 @@ export class ShiftEngine {
         status: 'AWAITING_CLOSE' as const,
         awaitingCloseAtSimSec: this.simClockSec,
         elapsedWorkSec: t.targetWorkSec || 40,
+        ...(trimmedNote ? { engineerNote: trimmedNote } : {}),
         ...(t.mcc ? {
           mcc: {
             ...t.mcc,
@@ -1814,7 +1815,11 @@ export class ShiftEngine {
   }
 
   /** Решение начальника смены по предложению снять инженера с плановой работы */
-  private decideCascade(taskId: string, workerId: string, approve: boolean) {
+  private decideCascade(taskId: string, workerId: string, approve: boolean, role?: string) {
+    if (approve && role && role !== 'SHIFT_LEAD' && role !== 'ADMIN') {
+      this.toast('Снятие исполнителя с начатых работ доступно только начальнику смены.', 6000);
+      return;
+    }
     const task = this.tasks.find(t => t.id === taskId);
     if (!task || task.status !== 'QUEUED' || task.cascadeProposal?.workerId !== workerId) return;
     const answered = { ...task, cascadeProposal: undefined };
@@ -2426,7 +2431,7 @@ export class ShiftEngine {
         // Отрезок в тоннеле МТК — поездом: со скоростью поезда (с ожиданием), а не пешком или на машине
         const onTrain = !this.isCustomMode && worker.pathSpeedPctPerSimSec == null
           && isMtkSegment(worker.pathWaypoints[currIdx] ?? worker, targetPt);
-        const mapSpanM = this.isCustomMode ? 1800 : 4000;
+        const mapSpanM = 4000;
         const pctPerSec = (onTrain
           ? mtkSegmentPctPerSec()
           : (worker.pathSpeedPctPerSimSec != null && !isWalkingToParking)
@@ -2486,7 +2491,7 @@ export class ShiftEngine {
         }
         const ws = getWeatherSpeeds();
         const speedMetersPerSec = worker.vehicle === 'APRON_VEHICLE' ? ws.vehicleKmH / 3.6 : (ws.pedestrianKmH * walkFactorOf(worker)) / 3.6;
-        const mapSpanMeters = this.isCustomMode ? 1800 : 4000;
+        const mapSpanMeters = 4000;
         const moved = followPath(worker.x, worker.y, worker.pathWaypoints, worker.currentSegmentIndex || 0, (speedMetersPerSec / mapSpanMeters) * 100 * simSpeed * dtSec);
         return { ...worker, x: moved.x, y: moved.y, currentSegmentIndex: moved.idx };
       }
@@ -2548,10 +2553,13 @@ export class ShiftEngine {
   private holdForPart() {
     const now = this.simClockSec;
     const minWaitMin = Math.max(this.regulation.mccDeferPartMin, PART_RESUME_LEAD_MIN + 10);
-    const toPark = this.tasks.filter(t => t.status === 'WORKING' && !t.closure && t.mcc?.phase === 'DECIDED'
-      && (t.mcc.decision === 'RECTIFY' || t.mcc.decision === 'AOG')
-      && !!t.partPlan && t.partPlan.mode !== 'VIA_STORE' && t.partPlan.mode !== 'NONE'
-      && !this.parts.partReady(t) && partRemainingMin(t, now, false) > minWaitMin);
+    const toPark = this.tasks.filter(t => {
+      if (t.status !== 'WORKING' || t.closure) return false;
+      const mccApproved = !this.regulation.mcc || (t.mcc?.phase === 'DECIDED' && (t.mcc.decision === 'RECTIFY' || t.mcc.decision === 'AOG'));
+      if (!mccApproved) return false;
+      return !!t.partPlan && t.partPlan.mode !== 'VIA_STORE' && t.partPlan.mode !== 'NONE'
+        && !this.parts.partReady(t) && partRemainingMin(t, now, false) > minWaitMin;
+    });
     const toResume = this.tasks.filter(t => t.status === 'QUEUED' && t.partHold
       && (this.parts.partReady(t) || partRemainingMin(t, now, false) <= PART_RESUME_LEAD_MIN));
     if (toPark.length === 0 && toResume.length === 0) return;
@@ -2784,10 +2792,19 @@ export class ShiftEngine {
       const paidSec = (task.paidSec ?? 0) + (paying ? dtSec * simSpeed : 0);
       const nightPaidSec = (task.nightPaidSec ?? 0) + (paying && this.dayPart === 'NIGHT' ? dtSec * simSpeed : 0);
 
+      const taskWithinSla = arrivedAtSimSec != null
+        ? Math.round(((arrivedAtSimSec - (task.createdAtSimSec ?? arrivedAtSimSec)) / 60) * 10) / 10 <= task.slaLimitMinutes
+        : status === 'DISPATCHED'
+        ? Math.round((((this.simClockSec - (task.createdAtSimSec ?? this.simClockSec)) + (updatedMaxEta * 60)) / 60) * 10) / 10 <= task.slaLimitMinutes
+        : status === 'QUEUED'
+        ? Math.round(((this.simClockSec - (task.createdAtSimSec ?? this.simClockSec)) / 60) * 10) / 10 <= task.slaLimitMinutes
+        : task.withinSla;
+
       return {
         ...task,
         crew: updatedCrew,
         maxEtaMinutes: updatedMaxEta,
+        withinSla: taskWithinSla,
         waitingReason: isAllArrived || status === 'WORKING' || status === 'AWAITING_CLOSE' ? undefined : (taskWaitingReason ?? task.waitingReason),
         arrivedCount: isAllArrived ? task.crew.length : arrivedCount,
         elapsedWorkSec,
@@ -2873,15 +2890,15 @@ export class ShiftEngine {
   // ===========================================================================
 
   /** Совместимость: прежняя команда «добавить тип» пишет в каталог смены */
-  private addFaultType(name: string, ata: string, category: CategoryCode) {
+  private addFaultType(name: string, ata: string, category: CategoryCode, requiredCrew?: CrewRequirement[]) {
     let n = this.faultCatalog.custom.length + 1;
     while (this.faultCatalog.custom.some(f => f.id === `custom_${n}`)) n++;
     this.addCatalogFault({
       id: `custom_${n}`, name, ata, category,
       specialization: 'авиатехник', priority: 'URGENT',
-      requiredCrew: [{ categoryCode: category, count: 1 }],
+      requiredCrew: requiredCrew && requiredCrew.length > 0 ? requiredCrew : [{ categoryCode: category, count: 1 }],
       workSec: 600, part: null, action: 'Проверка по замечанию, неисправность устранена.',
-      keywords: `${name.toLowerCase()}, добавлено начальником смены`
+      keywords: `${name.toLowerCase()}, добавлено диспетчером`
     });
   }
 
@@ -3231,7 +3248,7 @@ export class ShiftEngine {
     const note = cmd.note?.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 200) || undefined;
     const elapsedWorkSec = Math.max(task.elapsedWorkSec || 0, m.inspectSec);
     const r = this.applyFinding({ ...task, elapsedWorkSec }, m, cmd.finding, cmd.workerId ?? 'desk', note);
-    this.tasks = this.tasks.map(t => (t.id === task.id ? { ...t, elapsedWorkSec, mcc: r.mcc, ...(r.closure ? { closure: r.closure } : {}) } : t));
+    this.tasks = this.tasks.map(t => (t.id === task.id ? { ...t, elapsedWorkSec, mcc: r.mcc, ...(note ? { engineerNote: note } : {}), ...(r.closure ? { closure: r.closure } : {}) } : t));
     this.syncHistoricalTasks(this.tasks.filter(t => t.id === task.id));
     this.flushAogRaises();
     this.touch();

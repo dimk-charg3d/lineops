@@ -55,15 +55,41 @@ export const RightPanel = React.memo<RightPanelProps>(props => {
   // ---------------------------------------------------------------------------
   return (
     <aside className="ui-panel absolute right-3 top-3 bottom-3 w-[380px] z-30 flex flex-col overflow-hidden">
-      <div className="p-2 border-b shrink-0" style={{ borderColor: 'var(--border)' }}>
-        <div className="ui-seg w-full" role="tablist">
-          <button className="flex-1" data-active={tab === 'NEW'} onClick={() => onTabChange('NEW')} role="tab">Новая заявка</button>
-          <button className="flex-1" data-active={tab === 'CALLS'} onClick={() => onTabChange('CALLS')} role="tab">
-            Заявки
-            {m.requests.some(r => r.status === 'NEW') && <span className="ml-1.5 inline-block w-2 h-2 rounded-full align-middle" style={{ background: 'var(--danger)' }} aria-label="Есть сообщения извне" />}
-          </button>
-          <button className="flex-1" data-active={tab === 'SHIFT'} onClick={() => onTabChange('SHIFT')} role="tab">Смена</button>
-        </div>
+      <div className="px-3 pt-2.5 pb-1.5 border-b shrink-0 flex items-center gap-4 text-[13px]" style={{ borderColor: 'var(--border)' }}>
+        <button
+          className="pb-1 transition-colors font-medium cursor-pointer border-b-2"
+          style={{
+            borderColor: tab === 'NEW' ? 'var(--accent)' : 'transparent',
+            color: tab === 'NEW' ? 'var(--text)' : 'var(--text-3)'
+          }}
+          onClick={() => onTabChange('NEW')}
+          role="tab"
+        >
+          Новая заявка
+        </button>
+        <button
+          className="pb-1 transition-colors font-medium cursor-pointer border-b-2 flex items-center gap-1.5"
+          style={{
+            borderColor: tab === 'CALLS' ? 'var(--accent)' : 'transparent',
+            color: tab === 'CALLS' ? 'var(--text)' : 'var(--text-3)'
+          }}
+          onClick={() => onTabChange('CALLS')}
+          role="tab"
+        >
+          Заявки
+          {m.requests.some(r => r.status === 'NEW') && <span className="inline-block w-2 h-2 rounded-full" style={{ background: 'var(--danger)' }} aria-label="Есть сообщения извне" />}
+        </button>
+        <button
+          className="pb-1 transition-colors font-medium cursor-pointer border-b-2"
+          style={{
+            borderColor: tab === 'SHIFT' ? 'var(--accent)' : 'transparent',
+            color: tab === 'SHIFT' ? 'var(--text)' : 'var(--text-3)'
+          }}
+          onClick={() => onTabChange('SHIFT')}
+          role="tab"
+        >
+          Смена
+        </button>
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto p-3">

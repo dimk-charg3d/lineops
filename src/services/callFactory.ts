@@ -76,7 +76,7 @@ export function buildCallTask(opts: {
   defectId?: string;
   faultId?: string;
   /** Неисправности нет в каталоге: своё описание, глава ATA и категория допуска */
-  freeText?: { name: string; ata: string; categoryCode: CategoryCode };
+  freeText?: { name: string; ata: string; categoryCode: CategoryCode; requiredCrew?: CrewRequirement[] };
   /** null — как принято для неисправности */
   needPart?: boolean | null;
   partName?: string;
@@ -107,7 +107,7 @@ export function buildCallTask(opts: {
     defect: fault ? { categoryCode: fault.category, requiredCrew: fault.requiredCrew } : defect,
     crewCount: opts.crewCount,
     teamsCount: opts.teamsCount,
-    requiredCrew: opts.requiredCrew ?? (free ? [{ categoryCode: free.categoryCode, count: 1 }] : undefined)
+    requiredCrew: opts.requiredCrew ?? (free?.requiredCrew ? free.requiredCrew : free ? [{ categoryCode: free.categoryCode, count: 1 }] : undefined)
   });
   const regulation = opts.regulation ?? getRegulation();
 

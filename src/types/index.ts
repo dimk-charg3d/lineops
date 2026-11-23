@@ -759,6 +759,8 @@ export interface OtoTask {
   awaitingCloseAtSimSec?: number;
   /** Фиксация одобрения закрытия диспетчером / CRS */
   closeApproval?: { by: string; device?: string; atSimSec: number; note?: string };
+  /** Запись / причина / замечания, указанные инженером у борта */
+  engineerNote?: string;
   /** Регламентный состав бригады, требуемый под данную задачу */
   requiredCrew?: CrewRequirement[];
   /** Фактически назначенные члены бригады */

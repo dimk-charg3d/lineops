@@ -1,33 +1,23 @@
-import json, math, os
+import json, math, os, zipfile
 
-lat1, lon1 = 55.832655, 37.627330
-lat2, lon2 = 55.826443, 37.637387
-lat0 = round((lat1 + lat2) / 2, 6)
-lon0 = round((lon1 + lon2) / 2, 6)
+lat0 = 55.833005
+lon0 = 37.628713
 kx = round(math.cos(math.radians(lat0)) * 111320, 4)
 ky = 110540.0
-dx = (lon2 - lon1) * kx
-dy = (lat1 - lat2) * ky
-theta = round(-math.atan2(dy, dx), 6)  # поворот полосы строго горизонтально
-center_rx = -221.2
-center_ry = -73.8
-M_PER_PCT_X = 18.0
-M_PER_PCT_Y = 12.6
+theta = 0.0
+center_rx = 0.0
+center_ry = 0.0
+M_PER_PCT_X = 40.0
+M_PER_PCT_Y = 28.0
 
 def to_map(lat, lon):
     gx = (lon - lon0) * kx
     gy = (lat0 - lat) * ky
-    rx = gx * math.cos(theta) - gy * math.sin(theta) - center_rx
-    ry = gx * math.sin(theta) + gy * math.cos(theta) - center_ry
-    return round(50 + rx / M_PER_PCT_X, 4), round(50 + ry / M_PER_PCT_Y, 4)
+    return round(50 + gx / M_PER_PCT_X, 4), round(50 + gy / M_PER_PCT_Y, 4)
 
 def to_geo(x, y):
-    rx = (x - 50) * M_PER_PCT_X + center_rx
-    ry = (y - 50) * M_PER_PCT_Y + center_ry
-    cos_t = math.cos(-theta)
-    sin_t = math.sin(-theta)
-    gx = rx * cos_t - ry * sin_t
-    gy = rx * sin_t + ry * cos_t
+    gx = (x - 50) * M_PER_PCT_X
+    gy = (y - 50) * M_PER_PCT_Y
     return round(lat0 - gy / ky, 6), round(lon0 + gx / kx, 6)
 
 def get_ring_coords(geom):
@@ -381,6 +371,57 @@ export function pointInMapPolygon(pt: {{ x: number; y: number }}, poly: {{ x: nu
     if (intersect) inside = !inside;
   }}
   return inside;
+}}
+
+/** Расстояние от точки (px, py) в единицах карты до отрезка (ax, ay)-(bx, by) в метрах */
+export function distanceToSegmentM(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {{
+  const scaleX = VDNKH_GEO.mPerPctX;
+  const scaleY = VDNKH_GEO.mPerPctY;
+  const dx = (bx - ax) * scaleX;
+  const dy = (by - ay) * scaleY;
+  const segLen2 = dx * dx + dy * dy;
+  if (segLen2 < 1e-6) {{
+    return Math.hypot((px - ax) * scaleX, (py - ay) * scaleY);
+  }}
+  const dot = ((px - ax) * scaleX) * dx + ((py - ay) * scaleY) * dy;
+  const t = Math.max(0, Math.min(1, dot / segLen2));
+  const projX = (ax * scaleX) + t * dx;
+  const projY = (ay * scaleY) + t * dy;
+  return Math.hypot((px * scaleX) - projX, (py * scaleY) - projY);
+}}
+
+/** Расстояние в метрах от точки карты до границы полигона */
+export function distanceToMapPolygonM(pt: {{ x: number; y: number }}, poly: {{ x: number; y: number }}[]): number {{
+  if (!poly || poly.length === 0) return Infinity;
+  let minDist = Infinity;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {{
+    const d = distanceToSegmentM(pt.x, pt.y, poly[j].x, poly[j].y, poly[i].x, poly[i].y);
+    if (d < minDist) minDist = d;
+  }}
+  return minDist;
+}}
+
+/**
+ * Проверка нахождения точки внутри зоны стоянки полигона ВДНХ.
+ * Включает точный ray-casting полигона и адаптивный буфер погрешности GPS (toleranceM, по умолчанию 8 м).
+ */
+export function isPointInVdnkhZone(
+  standId: string,
+  pt: {{ x: number; y: number }} | {{ lat: number; lon: number }},
+  toleranceM = 8.0
+): boolean {{
+  const zone = VDNKH_SERVICE_ZONES.find(z => z.code === standId || z.label === standId || standId.includes(z.code));
+  if (!zone) return false;
+
+  if ('lat' in pt && 'lon' in pt) {{
+    if (pointInPolygon(pt, zone.geoPolygon)) return true;
+    const mapPt = VDNKH_GEO.latLonToMap(pt.lat, pt.lon);
+    if (!mapPt) return false;
+    return distanceToMapPolygonM(mapPt, zone.mapPolygon) <= toleranceM;
+  }}
+
+  if (pointInMapPolygon(pt, zone.mapPolygon)) return true;
+  return distanceToMapPolygonM(pt, zone.mapPolygon) <= toleranceM;
 }}
 
 export const VDNKH_ELEMENTS: AirportElement[] = {json.dumps(elements, ensure_ascii=False, indent=2)};

@@ -1,6 +1,6 @@
 /** Вкладка «Новый вызов»: стоянка, неисправность из каталога, предложение системы и объяснение отбора */
 import React from 'react';
-import { CategoryCode, REQUEST_SOURCE_LABEL, Stand } from '../../types';
+import { CategoryCode, CrewRequirement, REQUEST_SOURCE_LABEL, Stand } from '../../types';
 import { getFaultsBySystem, FAULT_CATALOG, FAULT_SYSTEMS } from '../../constants';
 import { formatSimClock } from '../../utils/time';
 import { can, deniedReason } from '../../core/roles';
@@ -69,8 +69,15 @@ function matchesStandQuery(st: Stand, rawQuery: string): boolean {
 
 export function renderNewCall(m: PanelModel) {
   // Вызов со своим описанием, в том числе по сообщению извне
-  const launchFree = (freeText: { name: string; ata: string; categoryCode: CategoryCode }) => {
-    const task = m.currentStand && buildCallTask({ id: `T-${Date.now().toString(36)}`, stand: m.currentStand, aircraftType: m.draftAircraft, tailNumber: m.draftTailInput.length >= 2 ? m.draftTailInput : m.draftTailDefault, freeText });
+  const launchFree = (freeText: { name: string; ata: string; categoryCode: CategoryCode; requiredCrew?: CrewRequirement[] }) => {
+    const task = m.currentStand && buildCallTask({
+      id: `T-${Date.now().toString(36)}`,
+      stand: m.currentStand,
+      aircraftType: m.draftAircraft,
+      tailNumber: m.draftTailInput.length >= 2 ? m.draftTailInput : m.draftTailDefault,
+      freeText,
+      requiredCrew: freeText.requiredCrew
+    });
     if (!task) return;
     if (m.activeRequest) { task.requestId = m.activeRequest.id; m.setActiveRequest(null); }
     m.onLaunchTask(task);
@@ -102,7 +109,7 @@ export function renderNewCall(m: PanelModel) {
           return (
             <>
               <div className="flex items-center justify-between gap-2 mb-1.5">
-                <div className="ui-label shrink-0">1. Стоянка</div>
+                <div className="ui-label shrink-0">Стоянка</div>
                 <input
                   type="text"
                   className="ui-input py-0.5 px-2 text-[12px] h-6 w-44 font-mono placeholder:font-sans placeholder:text-[11px]"
@@ -153,7 +160,7 @@ export function renderNewCall(m: PanelModel) {
             <button className="ui-btn w-full" onClick={() => { m.setActiveRequest(null); m.onTabChange('CALLS'); }}>Вернуться к сообщению</button>
           </div>
         )}
-        <div className="ui-label mb-1.5">2. Неисправность (каталог ОТО · {FAULT_CATALOG.length})</div>
+        <div className="ui-label mb-1.5">Неисправность</div>
         <input
           className="ui-input w-full mb-1.5"
           placeholder="Поиск: «течь», «не греет», «ATA 29», «дым»…"
@@ -162,20 +169,25 @@ export function renderNewCall(m: PanelModel) {
           aria-label="Поиск по каталогу неисправностей"
         />
         {faultQuery.trim() ? (
-          <div>
-            {searchResults.length === 0 && m.currentStand && (
-              <FreeTextCall
-                text={faultQuery.trim()}
-                onAddType={m.onAddFaultType}
-                onCreate={freeText => {
-                  launchFree(freeText);
-                }}
-              />
+          <div className="space-y-2">
+            {searchResults.map(f => renderFaultRow(m, f))}
+            {searchResults.length < 10 && m.currentStand && (
+              <div className="pt-1">
+                {searchResults.length > 0 && (
+                  <div className="text-[11.5px] mb-1 font-semibold" style={{ color: 'var(--text-3)' }}>
+                    Нет в списке? Создать вызов со своим описанием:
+                  </div>
+                )}
+                <FreeTextCall
+                  text={faultQuery.trim()}
+                  onAddType={m.onAddFaultType}
+                  onCreate={launchFree}
+                />
+              </div>
             )}
             {searchResults.length === 0 && (
-              <div className="text-[12px] p-2" style={{ color: 'var(--text-3)' }}>В каталоге не найдено. Можно создать вызов с этим описанием или выбрать «Другое» в разделе «Внеплановые осмотры и прочее».</div>
+              <div className="text-[12px] p-2" style={{ color: 'var(--text-3)' }}>В каталоге не найдено. Можно создать вызов с этим описанием выше.</div>
             )}
-            {searchResults.map(f => renderFaultRow(m, f))}
           </div>
         ) : (
           <div className="space-y-1.5">
@@ -248,7 +260,7 @@ export function renderNewCall(m: PanelModel) {
 
       {selectedFault && (
         <section>
-          <div className="ui-label mb-1.5">3. Предложение системы</div>
+          <div className="ui-label mb-1.5">Предложение системы</div>
           <div className="ui-card p-3 space-y-2" style={{ borderColor: previewCrew.length === 0 ? 'var(--warn)' : previewWithinSla ? 'var(--ok)' : 'var(--danger)' }}>
             {previewCrew.length > 0 ? (
               <>

@@ -251,10 +251,6 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
         : { text: 'Решение: устранить на месте. Работы на борту.', color: 'var(--ok)' };
     } else if (worker.status === 'WORKING_ON_SITE') stage = { text: 'Вы на месте. Работы на борту.', color: 'var(--ok)' };
     else if (worker.status === 'BOARDING_VEHICLE') stage = { text: 'Получение машины и инструмента', color: 'var(--accent-text)' };
-    else if (arriveSec != null) {
-      const left = Math.max(0, arriveSec - simClockSec);
-      stage = { text: `В пути. Осталось ${Math.floor(left / 60)} мин ${String(Math.floor(left % 60)).padStart(2, '0')} с`, color: 'var(--accent-text)' };
-    }
   }
 
   return (
@@ -517,7 +513,14 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
 
               {/* Действия у борта: инструмент и завершение работ — ТОЛЬКО после завершения осмотра (!askFinding) */}
               {current.status === 'ACCEPTED' && isOnSite && !askFinding && (
-                <div className="space-y-1 pt-1">
+                <div className="space-y-1.5 pt-1">
+                  <input
+                    className="ui-input text-[12.5px]"
+                    maxLength={200}
+                    value={findingNote}
+                    onChange={e => setFindingNote(e.target.value)}
+                    placeholder="Причина / выполненные работы (необязательно)"
+                  />
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"

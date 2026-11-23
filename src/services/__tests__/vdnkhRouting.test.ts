@@ -110,8 +110,8 @@ describe('Полигон ВДНХ и маршрутизация (Критери�
       categoryCode: 'B1',
       category: 'ENGINES_AIRFRAME',
       baseId: 'DUTY_MAIN',
-      x: 55.93,
-      y: 40.59,
+      x: 56.05,
+      y: 40.83,
       vehicle: 'WALK',
       status: 'FREE_STATIONARY'
     };
@@ -140,8 +140,8 @@ describe('Полигон ВДНХ и маршрутизация (Критери�
       categoryCode: 'B2',
       category: 'AVIONICS',
       baseId: 'DUTY_MAIN',
-      x: 55.93,
-      y: 40.59,
+      x: 56.05,
+      y: 40.83,
       vehicle: 'WALK',
       status: 'FREE_STATIONARY'
     };
