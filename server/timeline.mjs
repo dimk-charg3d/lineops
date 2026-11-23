@@ -194,16 +194,21 @@ const csvCell = v => {
 
 /** CSV для Excel: BOM, разделитель «;», время ISO с миллисекундами, русскоязычные колонки (Критерий 22) */
 export function timelineCsv(rows) {
-  const head = ['Время (UTC)', 'Категория', 'Инициатор', 'Роль', 'Событие', 'Время смены (сек)', 'Описание', 'Параметры'];
-  const lines = rows.map(r => [
-    r.time,
-    AUDIT_KIND_RU[r.kind] || r.kind,
-    r.actor,
-    r.role ? (AUDIT_ROLE_RU[r.role] || r.role) : '',
-    AUDIT_EVENT_RU[r.type] || r.type,
-    r.simSec == null ? '' : Math.round(r.simSec),
-    r.summary,
-    r.data
-  ].map(csvCell).join(';'));
+  const head = ['Время (UTC с мс)', 'Категория', 'Инициатор', 'Роль', 'Событие', 'Время смены (сек)', 'Время формирования кандидатов (с)', 'Описание', 'Параметры'];
+  const lines = rows.map(r => {
+    const data = r.data || {};
+    const candSec = data.durationSec ?? (data.durationMs ? Number((data.durationMs / 1000).toFixed(4)) : (data.stat?.algoDurationMs ? Number((data.stat.algoDurationMs / 1000).toFixed(4)) : ''));
+    return [
+      r.time,
+      AUDIT_KIND_RU[r.kind] || r.kind,
+      r.actor,
+      r.role ? (AUDIT_ROLE_RU[r.role] || r.role) : '',
+      AUDIT_EVENT_RU[r.type] || r.type,
+      r.simSec == null ? '' : Math.round(r.simSec),
+      candSec,
+      r.summary,
+      r.data
+    ].map(csvCell).join(';');
+  });
   return '\uFEFF' + [head.join(';'), ...lines].join('\r\n') + '\r\n';
 }

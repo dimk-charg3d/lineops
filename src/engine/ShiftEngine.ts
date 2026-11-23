@@ -599,7 +599,7 @@ export class ShiftEngine {
     }
     const stand = this.standById.get(standId) || this.getStands().find(s => s.id === standId);
     if (!stand) return false;
-    const distM = Math.hypot((mapPt.x - stand.x) * (this.airfieldMode === 'VDNKH' ? 22 : 40), (mapPt.y - stand.y) * (this.airfieldMode === 'VDNKH' ? 15.4 : 28));
+    const distM = Math.hypot((mapPt.x - stand.x) * 40, (mapPt.y - stand.y) * 28);
     return distM <= 25;
   }
 

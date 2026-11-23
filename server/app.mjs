@@ -784,7 +784,27 @@ export function createApp({
     })).sort((a, b) => (a.createdAtSimSec ?? 0) - (b.createdAtSimSec ?? 0));
   };
 
+  const shiftEventsCsvExport = async (ctx, w) => {
+    const code = String(ctx.url.searchParams.get('code') ?? w?.room ?? '').toUpperCase();
+    let r = store.getRoom(code);
+    if (!r && rooms.has(code)) r = { code, createdAt: now() };
+    if (!r || (w && !canSeeRoom(w, r))) throw new HttpError(404, 'not_found');
+
+    const [events, decisions, commands] = await Promise.all([
+      pageAll(store.listEvents, r.code),
+      pageAll(store.listDecisions, r.code),
+      pageAll(store.listCommands, r.code)
+    ]);
+    const rows = mergeTimeline({ commands, decisions, events: redactEvents(events, w), limit: 10000 });
+    return text(timelineCsv(rows), 'text/csv; charset=utf-8', {
+      'content-disposition': `attachment; filename="lineops-events-${r.code}.csv"`
+    });
+  };
+
   const shiftCsvExport = (ctx, w) => {
+    if (ctx.url.searchParams.get('type') === 'events' || ctx.url.searchParams.get('events') === '1') {
+      return shiftEventsCsvExport(ctx, w);
+    }
     const code = String(ctx.url.searchParams.get('code') ?? w?.room ?? '').toUpperCase();
     let r = store.getRoom(code);
     let snap = r ? store.latestSnapshot(r.code) : null;
@@ -1037,6 +1057,17 @@ export function createApp({
     {
       method: 'GET', path: '/api/shifts/export.csv', auth: 'desk', handler: async (ctx, w) => {
         return shiftCsvExport(ctx, w);
+      }
+    },
+    {
+      // Выгрузка хронологического журнала событий с временем расчёта кандидатов (Критерий 22 ТЗ)
+      method: 'GET', path: '/api/shift/events.csv', auth: 'desk', handler: async (ctx, w) => {
+        return shiftEventsCsvExport(ctx, w);
+      }
+    },
+    {
+      method: 'GET', path: '/api/v1/events/export.csv', auth: 'desk', handler: async (ctx, w) => {
+        return shiftEventsCsvExport(ctx, w);
       }
     },
 
