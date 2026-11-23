@@ -569,7 +569,16 @@ export function computeCustomAirfieldRoute(
     }
   });
 
-  const last = fullPath[fullPath.length - 1];
+  // Доводим маршрут точно до точки старта и стоянки (если расстояние в пределах 60м)
+  if (fullPath.length > 0) {
+    if (distBetweenMeters(start, fullPath[0]) <= 60 && Math.hypot(start.x - fullPath[0].x, start.y - fullPath[0].y) > 0.2) {
+      fullPath.unshift({ x: start.x, y: start.y });
+    }
+    const last = fullPath[fullPath.length - 1];
+    if (distBetweenMeters(last, target) <= 60 && Math.hypot(last.x - target.x, last.y - target.y) > 0.2) {
+      fullPath.push({ x: target.x, y: target.y });
+    }
+  }
 
   // Guarantee at least 2 distinct points for linear interpolation
   if (fullPath.length === 1) {

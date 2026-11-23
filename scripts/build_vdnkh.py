@@ -4,20 +4,61 @@ lat0 = 55.833005
 lon0 = 37.628713
 kx = round(math.cos(math.radians(lat0)) * 111320, 4)
 ky = 110540.0
-theta = 0.0
-center_rx = 0.0
-center_ry = 0.0
+
+geodata_dir = '/tmp/aero_geodata'
+if not os.path.exists(geodata_dir):
+    geodata_dir = '/tmp/vdnh_geodata'
+
+with open(os.path.join(geodata_dir, 'objects.geojson')) as f: objs = json.load(f)
+with open(os.path.join(geodata_dir, 'service_zones.geojson')) as f: zones = json.load(f)
+with open(os.path.join(geodata_dir, 'roads.geojson')) as f: roads = json.load(f)
+with open(os.path.join(geodata_dir, 'airport_boundaries.geojson')) as f: bnd = json.load(f)
+
+RW_A_GEO = (55.832655, 37.627330)
+RW_B_GEO = (55.826443, 37.637387)
+
+# Поворот ВПП 14/32 в строгую горизонталь (торец 14 слева, торец 32 справа)
+dx_rw = (RW_B_GEO[1] - RW_A_GEO[1]) * kx
+dy_rw = (RW_A_GEO[0] - RW_B_GEO[0]) * ky
+theta = round(-math.atan2(dy_rw, dx_rw), 6)
+cos_t = math.cos(theta)
+sin_t = math.sin(theta)
+
 M_PER_PCT_X = 40.0
 M_PER_PCT_Y = 28.0
+
+# Центрирование полигона по границам аэродрома
+bnd_pts = []
+for feat in bnd['features']:
+    coords = feat['geometry']['coordinates']
+    p_list = []
+    def fl(c):
+        if isinstance(c[0], (int, float)): p_list.append(c)
+        else:
+            for s in c: fl(s)
+    fl(coords)
+    for p in p_list:
+        gx = (p[0] - lon0) * kx
+        gy = (lat0 - p[1]) * ky
+        rx = gx * cos_t - gy * sin_t
+        ry = gx * sin_t + gy * cos_t
+        bnd_pts.append((rx, ry))
+
+center_rx = round((min(p[0] for p in bnd_pts) + max(p[0] for p in bnd_pts)) / 2, 4)
+center_ry = round((min(p[1] for p in bnd_pts) + max(p[1] for p in bnd_pts)) / 2, 4)
 
 def to_map(lat, lon):
     gx = (lon - lon0) * kx
     gy = (lat0 - lat) * ky
-    return round(50 + gx / M_PER_PCT_X, 4), round(50 + gy / M_PER_PCT_Y, 4)
+    rx = gx * cos_t - gy * sin_t - center_rx
+    ry = gx * sin_t + gy * cos_t - center_ry
+    return round(50 + rx / M_PER_PCT_X, 4), round(50 + ry / M_PER_PCT_Y, 4)
 
 def to_geo(x, y):
-    gx = (x - 50) * M_PER_PCT_X
-    gy = (y - 50) * M_PER_PCT_Y
+    rx = (x - 50) * M_PER_PCT_X + center_rx
+    ry = (y - 50) * M_PER_PCT_Y + center_ry
+    gx = rx * cos_t + ry * sin_t
+    gy = -rx * sin_t + ry * cos_t
     return round(lat0 - gy / ky, 6), round(lon0 + gx / kx, 6)
 
 def get_ring_coords(geom):
@@ -43,14 +84,7 @@ def get_centroid(geom):
     fl(coords)
     return sum(p[0] for p in pts)/len(pts), sum(p[1] for p in pts)/len(pts)
 
-geodata_dir = '/tmp/aero_geodata'
-if not os.path.exists(geodata_dir):
-    geodata_dir = '/tmp/vdnh_geodata'
 
-with open(os.path.join(geodata_dir, 'objects.geojson')) as f: objs = json.load(f)
-with open(os.path.join(geodata_dir, 'service_zones.geojson')) as f: zones = json.load(f)
-with open(os.path.join(geodata_dir, 'roads.geojson')) as f: roads = json.load(f)
-with open(os.path.join(geodata_dir, 'airport_boundaries.geojson')) as f: bnd = json.load(f)
 
 # 1. Process Objects
 obj_defs = []
@@ -134,43 +168,86 @@ elements.append({
     'lon': a2_lon
 })
 
-# 2. Process Service Zones (Stands 1..10)
-stands = []
+# 2. Process Service Zones & Stands (Stands 1..10)
+# Координаты стоянки точно выровнены по оси заруливания (lead-in line)
+zone_lead_fids = {
+    1: [28], 2: [27], 3: [26], 4: [29], 5: [62],
+    6: [59], 7: [67, 196], 8: [128], 9: [149], 10: [148]
+}
+roads_by_fid = {r['properties']['fid']: r for r in roads['features']}
+decor_stands = {}
 service_zones_data = []
 
 # Sort zones by id
 sorted_zones = sorted(zones['features'], key=lambda f: f['properties']['id'])
 for feat in sorted_zones:
     zid = feat['properties']['id']
-    lon, lat = get_centroid(feat['geometry'])
-    mx, my = to_map(lat, lon)
+    stand_id = f'MS-{zid:02d}'
     ring = get_ring_coords(feat['geometry'])
     map_ring = [{'x': to_map(pt[1], pt[0])[0], 'y': to_map(pt[1], pt[0])[1]} for pt in ring]
     geo_ring = [{'lat': round(pt[1], 6), 'lon': round(pt[0], 6)} for pt in ring]
     
-    stand_id = f'MS-{zid:02d}'
+    # Линия заруливания
+    fids = zone_lead_fids.get(zid, [])
+    raw_coords = []
+    for fid in fids:
+        c = roads_by_fid[fid]['geometry']['coordinates']
+        if not raw_coords:
+            raw_coords.extend(c)
+        else:
+            if math.hypot(c[0][0] - raw_coords[-1][0], c[0][1] - raw_coords[-1][1]) < 1e-5:
+                raw_coords.extend(c[1:])
+            else:
+                raw_coords.extend(c)
+    map_lead = [{'x': to_map(pt[1], pt[0])[0], 'y': to_map(pt[1], pt[0])[1]} for pt in raw_coords]
+    log_lead = [{'x': p['x'] * 10, 'y': p['y'] * 7} for p in map_lead]
+    p_last = log_lead[-1]
+    k = len(log_lead) - 2
+    while k > 0:
+        if math.hypot(log_lead[k]['x'] - p_last['x'], log_lead[k]['y'] - p_last['y']) >= 3.0:
+            break
+        k -= 1
+    heading = round(math.atan2(p_last['y'] - log_lead[k]['y'], p_last['x'] - log_lead[k]['x']), 4)
+
+    # Точная точка парковки (носовой обтекатель касается стоп-линии lead[-1])
+    # A320 length = 37.57m. В лог. пикселях: 37.57 * 0.25 = 9.3925 px.
+    half_l_px = 37.57 * 0.25 * 0.5
+    park_lx = p_last['x'] - math.cos(heading) * half_l_px
+    park_ly = p_last['y'] - math.sin(heading) * half_l_px
+    park_mx = round(park_lx / 10.0, 4)
+    park_my = round(park_ly / 7.0, 4)
+    park_lat, park_lon = to_geo(park_mx, park_my)
+
     stand_elem = {
         'id': stand_id,
         'kind': 'STAND',
         'label': f'МС-{zid:02d}',
-        'x': mx,
-        'y': my,
-        'lat': round(lat, 6),
-        'lon': round(lon, 6),
+        'x': park_mx,
+        'y': park_my,
+        'lat': park_lat,
+        'lon': park_lon,
         'aircraftType': 'Airbus A320-200',
-        'complex': 'NORTH' if my < 50 else 'SOUTH',
+        'complex': 'NORTH' if park_my < 50 else 'SOUTH',
         'points': map_ring
     }
     elements.append(stand_elem)
+
+    decor_stands[stand_id] = {
+        'x': park_mx,
+        'y': park_my,
+        'heading': heading,
+        'wide': False,
+        'lead': map_lead
+    }
     
     service_zones_data.append({
         'id': zid,
         'code': stand_id,
         'label': f'МС-{zid:02d}',
-        'lat': round(lat, 6),
-        'lon': round(lon, 6),
-        'x': mx,
-        'y': my,
+        'lat': park_lat,
+        'lon': park_lon,
+        'x': park_mx,
+        'y': park_my,
         'geoPolygon': geo_ring,
         'mapPolygon': map_ring
     })
@@ -224,47 +301,7 @@ for feat in objs['features']:
 
 aprons = obj_aprons + [sz['mapPolygon'] for sz in service_zones_data]
 
-# 5. Process Stands Visuals (Heading & Lead lines)
-zone_lead_fids = {
-    1: [28], 2: [27], 3: [26], 4: [29], 5: [62],
-    6: [59], 7: [67, 196], 8: [128], 9: [149], 10: [148]
-}
-roads_by_fid = {r['properties']['fid']: r for r in roads['features']}
-decor_stands = {}
-for sz in service_zones_data:
-    zid = sz['id']
-    code = sz['code']
-    fids = zone_lead_fids.get(zid, [])
-    raw_coords = []
-    for fid in fids:
-        c = roads_by_fid[fid]['geometry']['coordinates']
-        if not raw_coords:
-            raw_coords.extend(c)
-        else:
-            if math.hypot(c[0][0] - raw_coords[-1][0], c[0][1] - raw_coords[-1][1]) < 1e-5:
-                raw_coords.extend(c[1:])
-            else:
-                raw_coords.extend(c)
-    map_lead = [{'x': to_map(pt[1], pt[0])[0], 'y': to_map(pt[1], pt[0])[1]} for pt in raw_coords]
-    log_lead = [{'x': p['x'] * 10, 'y': p['y'] * 7} for p in map_lead]
-    p_last = log_lead[-1]
-    k = len(log_lead) - 2
-    while k > 0:
-        if math.hypot(log_lead[k]['x'] - p_last['x'], log_lead[k]['y'] - p_last['y']) >= 3.0:
-            break
-        k -= 1
-    heading = round(math.atan2(p_last['y'] - log_lead[k]['y'], p_last['x'] - log_lead[k]['x']), 4)
-    decor_stands[code] = {
-        'x': sz['x'],
-        'y': sz['y'],
-        'heading': heading,
-        'wide': False,
-        'lead': map_lead
-    }
-
-# 6. Generate Decor
-RW_A_GEO = (55.832655, 37.627330)
-RW_B_GEO = (55.826443, 37.637387)
+# 5. Generate Decor
 
 decor = {
     'name': 'ВДНХ (Аэропорт)',

@@ -72,9 +72,9 @@ export function drawMarkedStands(f: Frame, pass: 'ground' | 'labels', o: { stand
     if (pass === 'ground') {
       // обычная разметка уже в неподвижном слое; поверх — только стоянки с вызовом, выбранная,
       // наведённая и окрашенные слоем готовности.
-      // Стоянка с вызовом: мягкий ореол и яркий кружок цвета вызова — видно с любого приближения
+      // Стоянка с вызовом: мягкий ореол и аккуратный кружок цвета вызова без наложения на соседние стоянки
       if (task) {
-        const rr = Math.max(spec.span * 0.62 + 1.5, 9 / zs);
+        const rr = Math.max(spec.span * 0.44 + 0.8, 6.5 / zs);
         const glow = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, rr);
         glow.addColorStop(0, `${stateColor}66`);
         glow.addColorStop(0.6, `${stateColor}24`);
@@ -83,10 +83,10 @@ export function drawMarkedStands(f: Frame, pass: 'ground' | 'labels', o: { stand
         ctx.beginPath();
         ctx.arc(s.x, s.y, rr, 0, Math.PI * 2);
         ctx.fill();
-        const core = Math.max(spec.span * 0.22, 4.5 / zs);
+        const core = Math.max(spec.span * 0.16, 3.2 / zs);
         ctx.fillStyle = stateColor!;
         ctx.strokeStyle = T.halo;
-        ctx.lineWidth = 1.5 / zs;
+        ctx.lineWidth = 1.2 / zs;
         ctx.beginPath();
         ctx.arc(s.x, s.y, core, 0, Math.PI * 2);
         ctx.fill();
@@ -101,59 +101,59 @@ export function drawMarkedStands(f: Frame, pass: 'ground' | 'labels', o: { stand
           ghost: !task && !o.hasAircraft(s.id)
         });
       }
-      // кольцо вызова: сплошное, вокруг — расходящаяся волна; у работающей бригады — дуга прогресса
+      // кольцо вызова: компактное, чтобы соседние стоянки не перекрывали друг друга
       if (task || isSelected) {
-        const r = Math.max(spec.span * 0.62 + 1.5, 9 / zs);
+        const r = Math.max(spec.span * 0.44 + 0.8, 6.5 / zs);
         ctx.strokeStyle = isSelected && !task ? T.selected : stateColor!;
         if (task) {
           const k = (now % 1600) / 1600;
           ctx.globalAlpha = 0.6 * (1 - k);
-          ctx.lineWidth = 2 / zs;
+          ctx.lineWidth = 1.6 / zs;
           ctx.beginPath();
-          ctx.arc(s.x, s.y, r * (1 + k * 0.6), 0, Math.PI * 2);
+          ctx.arc(s.x, s.y, r * (1 + k * 0.5), 0, Math.PI * 2);
           ctx.stroke();
         }
         ctx.globalAlpha = 0.95;
-        ctx.lineWidth = 2.2 / zs;
+        ctx.lineWidth = 1.8 / zs;
         ctx.beginPath();
         ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
         ctx.stroke();
         if (task && task.status === 'WORKING') {
           const ratio = Math.min(1, Math.max(0, (task.elapsedWorkSec || 0) / (task.targetWorkSec || 40)));
           ctx.globalAlpha = 1;
-          ctx.lineWidth = 2.4 / zs;
+          ctx.lineWidth = 2.0 / zs;
           ctx.lineCap = 'round';
           ctx.beginPath();
-          ctx.arc(s.x, s.y, r + 2.4 / zs, -Math.PI / 2, -Math.PI / 2 + Math.max(0.05, ratio) * Math.PI * 2);
+          ctx.arc(s.x, s.y, r + 2.0 / zs, -Math.PI / 2, -Math.PI / 2 + Math.max(0.05, ratio) * Math.PI * 2);
           ctx.stroke();
         }
       }
     } else {
-      // номер — за хвостом борта, на линии заруливания
-      const back = spec.length / 2 + 3.2;
+      // номер — за хвостом борта, строго на оси стоянки
+      const back = spec.length / 2 + 1.8;
       const lx = s.x - cos * back, ly = s.y - sin * back;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       if (important) {
-        const fs = 10.5 / zs;
+        const fs = 8.5 / zs;
         ctx.font = `700 ${fs}px "Montserrat Alternates", sans-serif`;
         const tw = ctx.measureText(s.label).width;
         const bg = stateColor ?? (isSelected ? T.selected : T.badgeBg);
         ctx.fillStyle = bg;
         ctx.strokeStyle = stateColor ?? T.standBorderHover;
-        ctx.lineWidth = 1 / zs;
+        ctx.lineWidth = 0.9 / zs;
         ctx.beginPath();
-        ctx.roundRect(lx - tw / 2 - 4 / zs, ly - fs * 0.75, tw + 8 / zs, fs * 1.5, 4 / zs);
+        ctx.roundRect(lx - tw / 2 - 3 / zs, ly - fs * 0.7, tw + 6 / zs, fs * 1.4, 3 / zs);
         ctx.fill();
         ctx.stroke();
         ctx.fillStyle = stateColor || isSelected ? T.halo : T.standText;
         ctx.fillText(s.label, lx, ly + 0.5 / zs);
       } else if (smallLabels) {
-        const box = { x: lx - s.label.length * 1.35 - 0.6, y: ly - 2.4, w: s.label.length * 2.7 + 1.2, h: 4.8 };
+        const box = { x: lx - s.label.length * 1.15 - 0.5, y: ly - 2.0, w: s.label.length * 2.3 + 1.0, h: 4.0 };
         if (!taken.some(r => rectsOverlap(r, box))) {
           taken.push(box);
-          ctx.font = '700 4.2px "Montserrat Alternates", sans-serif';
-          haloText(ctx, s.label, lx, ly, T.standNum, T.halo, 1.6);
+          ctx.font = '700 3.6px "Montserrat Alternates", sans-serif';
+          haloText(ctx, s.label, lx, ly, T.standNum, T.halo, 1.4);
         }
       }
     }

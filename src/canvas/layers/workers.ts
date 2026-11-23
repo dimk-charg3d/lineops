@@ -117,56 +117,56 @@ export function drawWorker(f: Frame, worker: Worker, pos: { x: number; y: number
       ctx.shadowBlur = 0;
     }
     ctx.shadowColor = color;
-    ctx.shadowBlur = isBusy ? 10 : 0;
+    ctx.shadowBlur = isBusy ? 6 : 0;
     ctx.fillStyle = T.facilityBg;
     ctx.strokeStyle = color;
-    ctx.lineWidth = isAog ? 2.2 : 1.6;
+    ctx.lineWidth = isAog ? 1.8 : 1.3;
     ctx.beginPath();
-    ctx.roundRect(-14, -7.5, 28, 15, 4);
+    ctx.roundRect(-11, -6, 22, 12, 3);
     ctx.fill();
     ctx.stroke();
     ctx.shadowBlur = 0;
     ctx.fillStyle = `${color}55`;
     ctx.beginPath();
-    ctx.roundRect(6, -5.5, 5, 11, 1.5);
+    ctx.roundRect(4.5, -4.5, 4.5, 9, 1.2);
     ctx.fill();
     const beacon = Math.sin(now / 80) * 0.5 + 0.5;
     ctx.fillStyle = color;
     ctx.beginPath();
-    ctx.arc(-9, -4.5, 1.6 + beacon * 1.1, 0, Math.PI * 2);
+    ctx.arc(-7, -3.5, 1.3 + beacon * 0.9, 0, Math.PI * 2);
     ctx.fill();
-    ctx.font = '800 9px "Montserrat Alternates", sans-serif';
-    ctx.fillText(crewCount > 1 ? `×${crewCount}` : worker.categoryCode, -1.5, 0.5);
+    ctx.font = '800 7.5px "Montserrat Alternates", sans-serif';
+    ctx.fillText(crewCount > 1 ? `×${crewCount}` : worker.categoryCode, -1.2, 0.5);
     if (worker.awaitingAck) {
-      ctx.font = '600 9px "Montserrat Alternates", sans-serif';
-      haloText(ctx, 'ждёт ответа', 0, -15, color, T.halo);
+      ctx.font = '600 8px "Montserrat Alternates", sans-serif';
+      haloText(ctx, 'ждёт ответа', 0, -12, color, T.halo);
     } else if (worker.status === 'BOARDING_VEHICLE') {
-      ctx.font = '600 9px "Montserrat Alternates", sans-serif';
-      haloText(ctx, `посадка ${Math.ceil(worker.boardingSecRemaining || 30)} с`, 0, -15, color, T.halo);
+      ctx.font = '600 8px "Montserrat Alternates", sans-serif';
+      haloText(ctx, `посадка ${Math.ceil(worker.boardingSecRemaining || 30)} с`, 0, -12, color, T.halo);
     }
   } else {
     // Пеший сотрудник: кольцо цвета состояния, внутри категория
-    const R = isBusy ? 10 : 7.5;
+    const R = isBusy ? 7.5 : 6;
     if (isBusy) {
       if (typeof window !== 'undefined' && (window as any).__lineops_turbo && (worker.status === 'IN_TRANSIT' || worker.status === 'RETURNING_TO_BASE')) {
-      const flame = 14 + Math.sin(now / 35) * 5;
+      const flame = 11 + Math.sin(now / 35) * 4;
       ctx.fillStyle = '#00F0FF';
       ctx.shadowColor = '#00F0FF';
-      ctx.shadowBlur = 14;
+      ctx.shadowBlur = 10;
       ctx.beginPath();
-      ctx.moveTo(-14, -3.5);
-      ctx.lineTo(-14 - flame, 0);
-      ctx.lineTo(-14, 3.5);
+      ctx.moveTo(-11, -2.5);
+      ctx.lineTo(-11 - flame, 0);
+      ctx.lineTo(-11, 2.5);
       ctx.closePath();
       ctx.fill();
       ctx.shadowBlur = 0;
     }
     ctx.shadowColor = color;
-      ctx.shadowBlur = 8;
+      ctx.shadowBlur = 6;
     }
     ctx.fillStyle = color;
     ctx.strokeStyle = T.halo;
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.arc(0, 0, R, 0, Math.PI * 2);
     ctx.fill();
@@ -174,14 +174,14 @@ export function drawWorker(f: Frame, worker: Worker, pos: { x: number; y: number
     ctx.shadowBlur = 0;
     ctx.fillStyle = T.facilityBg;
     ctx.beginPath();
-    ctx.arc(0, 0, R - 2.4, 0, Math.PI * 2);
+    ctx.arc(0, 0, R - 1.8, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = color;
-    ctx.font = `700 ${isBusy ? 9 : 8}px "Montserrat Alternates", sans-serif`;
+    ctx.font = `700 ${isBusy ? 7.5 : 6.5}px "Montserrat Alternates", sans-serif`;
     ctx.fillText(worker.categoryCode, 0, 0.5);
     if (worker.awaitingAck) {
-      ctx.font = '600 9px "Montserrat Alternates", sans-serif';
-      haloText(ctx, 'ждёт ответа', 0, -R - 7, color, T.halo);
+      ctx.font = '600 8px "Montserrat Alternates", sans-serif';
+      haloText(ctx, 'ждёт ответа', 0, -R - 6, color, T.halo);
     }
   }
 
