@@ -20,7 +20,7 @@ import type { EngineerEmergency } from '../services/engineerBridge';
 import { pathMeters } from '../services/emergency';
 import { playNotificationChime } from '../services/alarmSound';
 import { formatSimClock } from '../utils/time';
-import { Check, Car, Footprints, MapPin, Clock, Route, Package, RefreshCw } from 'lucide-react';
+import { Check, Car, Footprints, MapPin, Clock, Route, Package, RefreshCw, Wrench } from 'lucide-react';
 
 /** Схема маршрута: путевые точки, вписанные в рамку с сохранением пропорций */
 export const RoutePreview: React.FC<{ waypoints: { x: number; y: number }[]; position?: { x: number; y: number } }> = ({ waypoints, position }) => {
@@ -135,6 +135,7 @@ const WITHDRAW_REASONS = ['поломка машины', 'другое сроч�
 export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, history, task, simClockSec, onRespond, onWithdraw, onSetPriority, scene, emergency, onEmergencyAck, onFinding }) => {
   const [confirmWithdraw, setConfirmWithdraw] = React.useState(false);
   const [confirmPriority, setConfirmPriority] = React.useState(false);
+  const [hasTools, setHasTools] = React.useState(true);
   const [dismissedCancels, setDismissedCancels] = React.useState<ReadonlySet<string>>(new Set());
   const cancelled = recentCancellation(history, dismissedCancels, simClockSec);
   const isReconfig = cancelled && !!(
@@ -329,6 +330,23 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
               ) : stage && (
                 <div className="rounded-lg px-2.5 py-2 text-[12.5px] font-medium" style={{ background: 'var(--accent-soft)', color: stage.color }}>
                   {stage.text}
+                </div>
+              )}
+
+              {/* Статус инструментария (Критерий 10 ТЗ) */}
+              {current.status === 'ACCEPTED' && (
+                <div className="flex items-center justify-between rounded-lg px-2.5 py-1.5 text-[12px]" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                  <div className="flex items-center gap-1.5 font-medium">
+                    <Wrench className="w-3.5 h-3.5" style={{ color: hasTools ? 'var(--ok)' : 'var(--warn)' }} />
+                    <span>Инструмент: {hasTools ? 'В наличии / получен' : 'Требуется со склада'}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className={`ui-btn ui-btn-sm ${hasTools ? 'ui-btn-primary' : ''}`}
+                    onClick={() => setHasTools(prev => !prev)}
+                  >
+                    {hasTools ? 'В наличии ✓' : 'Получить'}
+                  </button>
                 </div>
               )}
 

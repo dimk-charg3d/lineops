@@ -333,18 +333,55 @@ public class MainActivity extends Activity {
         LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
         gpsListener = new LocationListener() {
             @Override public void onLocationChanged(Location l) {
-                web.evaluateJavascript("window.__lineopsGps&&window.__lineopsGps(" + l.getLatitude() + "," + l.getLongitude() + "," + l.getAccuracy() + ")", null);
+                if (l != null && web != null) {
+                    web.post(() -> web.evaluateJavascript("window.__lineopsGps&&window.__lineopsGps(" + l.getLatitude() + "," + l.getLongitude() + "," + l.getAccuracy() + ")", null));
+                }
             }
             @Override public void onStatusChanged(String provider, int status, Bundle extras) { }
             @Override public void onProviderEnabled(String provider) { }
-            @Override public void onProviderDisabled(String provider) { gpsProblem("off"); }
+            @Override public void onProviderDisabled(String provider) { checkLocationProviders(); }
         };
-        try {
-            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0, gpsListener);
-            if (!lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) gpsProblem("off");
-        } catch (RuntimeException e) {
+
+        // Мгновенная выдача последней известной геопозиции (fused/gps/network/passive)
+        Location best = null;
+        for (String p : lm.getAllProviders()) {
+            try {
+                Location loc = lm.getLastKnownLocation(p);
+                if (loc != null && (best == null || loc.getTime() > best.getTime())) {
+                    best = loc;
+                }
+            } catch (SecurityException ignored) {}
+        }
+        if (best != null) {
+            gpsListener.onLocationChanged(best);
+        }
+
+        boolean anyRegistered = false;
+        String[] providers = { "fused", LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER };
+        for (String p : providers) {
+            try {
+                if (lm.getProvider(p) != null && lm.isProviderEnabled(p)) {
+                    lm.requestLocationUpdates(p, 1000, 0, gpsListener);
+                    anyRegistered = true;
+                }
+            } catch (Exception ignored) {}
+        }
+        if (!anyRegistered) {
             gpsProblem("off");
         }
+    }
+
+    private void checkLocationProviders() {
+        LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+        if (lm == null) return;
+        boolean any = false;
+        String[] providers = { "fused", LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER };
+        for (String p : providers) {
+            try {
+                if (lm.getProvider(p) != null && lm.isProviderEnabled(p)) any = true;
+            } catch (Exception ignored) {}
+        }
+        if (!any) gpsProblem("off");
     }
 
     void stopGps() {

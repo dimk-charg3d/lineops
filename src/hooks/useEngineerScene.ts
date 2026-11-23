@@ -8,9 +8,13 @@ import { useEffect, useMemo, useState } from 'react';
 import { buildCustomScene, buildSvoScene, type MapScene } from '../services/mapScene';
 import { fetchScene, type Session } from '../services/serverLink';
 import type { BridgeSnapshot } from '../services/engineerBridge';
+import { VDNKH_ELEMENTS, VDNKH_CONNECTIONS, VDNKH_DECOR } from '../constants/vdnkh';
 
 let svoScene: MapScene | null = null;
 const svo = () => (svoScene ??= buildSvoScene());
+
+let vdnkhScene: MapScene | null = null;
+const vdnkh = () => (vdnkhScene ??= buildCustomScene(VDNKH_ELEMENTS, VDNKH_CONNECTIONS, VDNKH_DECOR));
 
 export function useEngineerScene(airfield: BridgeSnapshot['airfield'], session: Session | null): MapScene | null {
   const [custom, setCustom] = useState<{ key: string; scene: MapScene } | null>(null);
@@ -18,16 +22,17 @@ export function useEngineerScene(airfield: BridgeSnapshot['airfield'], session: 
   const key = airfield?.key;
 
   useEffect(() => {
-    if (mode !== 'CUSTOM' || !key || !session || custom?.key === key) return;
+    if (!mode || mode === 'SVO' || !key || !session || custom?.key === key) return;
     let alive = true;
     void fetchScene(session).then(r => {
-      if (!alive || !r || r.mode !== 'CUSTOM') return;
-      try { setCustom({ key, scene: buildCustomScene(r.elements, r.connections) }); } catch { /* карта не собралась — останется сетка */ }
+      if (!alive || !r || (r.mode !== 'CUSTOM' && r.mode !== 'VDNKH')) return;
+      try { setCustom({ key, scene: buildCustomScene(r.elements, r.connections) }); } catch { /* карта не собралась — останется пресет */ }
     });
     return () => { alive = false; };
   }, [mode, key, session, custom?.key]);
 
   return useMemo(() => {
+    if (mode === 'VDNKH') return custom && custom.key === key ? custom.scene : vdnkh();
     if (mode === 'SVO') return svo();
     if (mode === 'CUSTOM' && custom && custom.key === key) return custom.scene;
     return null;

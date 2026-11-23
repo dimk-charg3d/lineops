@@ -873,23 +873,25 @@ export function setCustomRouting(on: boolean): void { customRouting = on; }
 const customElementOf = (id: string) => (customRouting ? customAirportElements.find(e => e.id === id) : undefined);
 
 /** Участок по дорогам своей схемы; null — проезда нет */
-function customLeg(from: { x: number; y: number }, to: { x: number; y: number }) {
-  const r = computeCustomAirfieldRoute(from, to, customAirportElements, customAirportConnections);
+function customLeg(from: { x: number; y: number }, to: { x: number; y: number }, isVehicle = true) {
+  const r = computeCustomAirfieldRoute(from, to, customAirportElements, customAirportConnections, { isVehicle });
   return r.reachable && Number.isFinite(r.distanceMeters) ? r : null;
 }
 
 function customViaEta(worker: Worker, via: { x: number; y: number }, stand: Stand, pickupMinutes: number, parkingId?: string): TaskCrewMember | null {
   const here = { x: worker.x, y: worker.y };
   const park = parkingId ? customElementOf(parkingId) : undefined;
-  const toPark = park ? customLeg(here, park) : null;
-  if (park && !toPark) return null;
-  const toVia = customLeg(park ?? here, via);
-  const toStand = customLeg(via, stand);
-  if (!toVia || !toStand) return null;
   const driving = !!park || worker.vehicle === 'APRON_VEHICLE';
+  const toPark = park ? customLeg(here, park, false) : null;
+  if (park && !toPark) return null;
+  const toVia = customLeg(park ?? here, via, driving);
+  const toStand = customLeg(via, stand, driving);
+  if (!toVia || !toStand) return null;
   const walkMpm = (getWeatherSpeeds().pedestrianKmH * walkFactorOf(worker) * 1000) / 60;
-  const eta = (toPark ? toPark.distanceMeters / walkMpm + getRegulation().vehicleBoardingMin : 0)
-    + legMinutes(toVia.distanceMeters, driving, false) + pickupMinutes + legMinutes(toStand.distanceMeters, driving, false);
+  const toParkMin = toPark ? (toPark.durationMinutes ?? (toPark.distanceMeters / walkMpm)) + getRegulation().vehicleBoardingMin : 0;
+  const toViaMin = toVia.durationMinutes ?? legMinutes(toVia.distanceMeters, driving, false);
+  const toStandMin = toStand.durationMinutes ?? legMinutes(toStand.distanceMeters, driving, false);
+  const eta = toParkMin + toViaMin + pickupMinutes + toStandMin;
   return {
     workerId: worker.id,
     workerName: worker.name,

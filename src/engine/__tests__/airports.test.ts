@@ -13,7 +13,7 @@ const A_CN = DEFAULT_CUSTOM_CONNECTIONS as AirportConnection[];
 // «Другой аэропорт»: та же схема, сдвинутая база
 const B_EL = A_EL.map((e, i) => (i === 0 ? { ...e, x: e.x + 3 } : e));
 
-const engine = () => new ShiftEngine({ now: () => 0, rand: () => 0.5 });
+const engine = () => new ShiftEngine({ now: () => 0, rand: () => 0.5, airfieldMode: "SVO" });
 const names = (e: ShiftEngine) => e.getState().workers.map(w => w.name);
 const hire = { lastName: 'Соколова', firstName: 'Анна', categoryCode: 'B2' as const, vehicle: 'WALK' as const };
 

@@ -12,7 +12,7 @@
  * ============================================================================
  */
 
-import type { AirportElement, AirportConnection } from '../types';
+import type { AirfieldMode, AirportElement, AirportConnection } from '../types';
 import { deviceInfo } from './device';
 import { net, type SocketLike } from './net';
 
@@ -463,9 +463,9 @@ export async function fetchWorkers(base?: string, room?: string): Promise<Worker
   }
 }
 
-/** Полигон смены: для CUSTOM — элементы и связи, из которых строится карта навигатора */
+/** Полигон смены: для CUSTOM / VDNKH — элементы и связи, из которых строится карта навигатора */
 export interface RoomScene {
-  mode: 'SVO' | 'CUSTOM';
+  mode: AirfieldMode;
   rev: number;
   elements: AirportElement[];
   connections: AirportConnection[];

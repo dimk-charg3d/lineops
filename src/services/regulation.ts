@@ -33,6 +33,8 @@ export interface Regulation extends DispatchTuning {
   algorithm: AssignAlgorithm;
   /** Режим работы: автомат — бригада уходит сразу; полуавтомат — новый вызов ждёт, пока диспетчер одобрит или соберёт бригаду */
   dispatchMode: DispatchMode;
+  /** Обязательное подтверждение закрытия заявки диспетчером (переход в AWAITING_CLOSE) */
+  requireCloseApproval: boolean;
   /** За сколько минут до норматива карточка вызова желтеет, мин */
   slaWarnMin: number;
   /** Сколько ждать ответа на обычный вызов до передачи другому, с */
@@ -242,6 +244,7 @@ export const DEFAULT_REGULATION: Regulation = {
   priorityMode: 'AOG_FIRST',
   algorithm: 'GLOBAL',
   dispatchMode: 'AUTO',
+  requireCloseApproval: true,
   slaWarnMin: 5,
   replySec: 180,
   aogReplySec: 60,

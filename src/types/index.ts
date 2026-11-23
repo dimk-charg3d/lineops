@@ -166,8 +166,8 @@ export interface Stand {
   offStand?: { zone: 'RUNWAY' | 'TAXIWAY' | 'APRON' | 'FIELD'; ref?: string; label: string; heading: number; clearance: boolean };
 }
 
-/** Режим аэродрома: SVO (реальное Шереметьево) или CUSTOM (пользовательский полигон) */
-export type AirfieldMode = 'SVO' | 'CUSTOM';
+/** Режим аэродрома: VDNKH (полигон ВДНХ), SVO (Шереметьево) или CUSTOM (пользовательский полигон) */
+export type AirfieldMode = 'VDNKH' | 'SVO' | 'CUSTOM';
 
 /** Тип неисправности, добавленный диспетчерской: каталог закрытым не бывает */
 export interface CustomFaultType { id: string; name: string; ata: string; category: CategoryCode }
@@ -243,6 +243,12 @@ export interface AirportConnection {
   points?: { x: number; y: number }[];
   /** Дорога перекрыта (ремонт, уборка снега): маршруты строятся в объезд */
   closed?: boolean;
+  /** Ограничение скорости на участке (км/ч) по регламенту аэродрома */
+  spdKmh?: number;
+  /** Тип дороги: 'runway' | 'taxi' | 'service' | 'pedestrian' */
+  roadType?: string;
+  /** Примечание / комментарий по участку */
+  commentary?: string;
 }
 
 /**
@@ -676,6 +682,9 @@ export interface CascadeProposal {
 /**
  * Заявка на оперативное техническое обслуживание (ОТО) воздушного судна
  */
+/** Статус жизненного цикла вызова/заявки */
+export type TaskStatus = 'QUEUED' | 'DISPATCHED' | 'WORKING' | 'AWAITING_CLOSE' | 'COMPLETED';
+
 export interface OtoTask {
   /** Номер заявки во внешней системе (ТОиР, ЦУП): приходит через API и возвращается в событиях */
   externalRef?: string;
@@ -741,7 +750,11 @@ export interface OtoTask {
   cancelledAtSimSec?: number;
   cancelReason?: string;
   /** Текущий статус заявки */
-  status: 'QUEUED' | 'DISPATCHED' | 'WORKING' | 'COMPLETED';
+  status: TaskStatus;
+  /** Время перехода в статус ожидания одобрения закрытия диспетчером */
+  awaitingCloseAtSimSec?: number;
+  /** Фиксация одобрения закрытия диспетчером / CRS */
+  closeApproval?: { by: string; device?: string; atSimSec: number; note?: string };
   /** Регламентный состав бригады, требуемый под данную задачу */
   requiredCrew?: CrewRequirement[];
   /** Фактически назначенные члены бригады */
@@ -801,6 +814,7 @@ export interface OtoTask {
   workStartedAtSimSec?: number;
   /** Время завершения работ по часам симуляции */
   completedAtSimSec?: number;
+  completedAtMs?: number;
   /** Глава ATA неисправности из каталога («32», «79») */
   ata?: string;
   /** Категория MEL, если дефект можно отложить; не задано — отложить нельзя */

@@ -35,7 +35,7 @@ import { setSvoClosedEdgesByMode } from './services/dijkstra';
 import { MapContextMenu, MapMenuState, ClosureRequest } from './components/MapContextMenu';
 import { classifySvoPoint, customPlace } from './services/offStand';
 import { checkAccount, fetchShiftAccess, loadAirportRooms, saveAirportRoom, switchAirportRoom, switchSessionRole } from './services/serverLink';
-import { SVO_STANDS, SVO_RUNWAY_MID_Y, DEFAULT_CUSTOM_ELEMENTS, DEFAULT_CUSTOM_CONNECTIONS } from './constants';
+import { SVO_STANDS, SVO_RUNWAY_MID_Y, DEFAULT_CUSTOM_ELEMENTS, DEFAULT_CUSTOM_CONNECTIONS, VDNKH_ELEMENTS, VDNKH_CONNECTIONS, VDNKH_DECOR } from './constants';
 import { useSimulationEngine } from './hooks';
 import { useEngineerBridge } from './hooks/useEngineerBridge';
 import { useServerAuth } from './hooks/useServerAuth';
@@ -81,6 +81,7 @@ const WelcomeBlueprintModal = React.lazy(() => import('./components/WelcomeBluep
 const ServerLoginModal = React.lazy(() => import('./components/ServerLoginModal').then(m => ({ default: m.ServerLoginModal })));
 const ShiftPickerModal = React.lazy(() => import('./components/ShiftPickerModal').then(m => ({ default: m.ShiftPickerModal })));
 const CrewBuilderModal = React.lazy(() => import('./components/CrewBuilderModal').then(m => ({ default: m.CrewBuilderModal })));
+const CloseApprovalModal = React.lazy(() => import('./components/CloseApprovalModal').then(m => ({ default: m.CloseApprovalModal })));
 import {
   OperatorProfile,
   loadStoredOperatorProfile,
@@ -189,14 +190,14 @@ export function App() {
 
   // Собственный полигон сохраняется в браузере и переживает перезагрузку страницы
   const savedAirfield = useMemo(() => loadSavedAirfield(), []);
-  const [airfieldMode, setAirfieldMode] = useState<AirfieldMode>('SVO');
+  const [airfieldMode, setAirfieldMode] = useState<AirfieldMode>('VDNKH');
   // Подложка под живой картой: своя у Шереметьево и у своего полигона, хранится в браузере
-  const [underlay, setUnderlayState] = useState<MapUnderlay | null>(() => loadUnderlay('SVO'));
+  const [underlay, setUnderlayState] = useState<MapUnderlay | null>(() => loadUnderlay('VDNKH'));
   useEffect(() => { setUnderlayState(loadUnderlay(airfieldMode)); }, [airfieldMode]);
-  const [customElements, setCustomElements] = useState<AirportElement[]>(savedAirfield?.elements || DEFAULT_CUSTOM_ELEMENTS);
-  const [customConnections, setCustomConnections] = useState<AirportConnection[]>(savedAirfield?.connections || DEFAULT_CUSTOM_CONNECTIONS);
+  const [customElements, setCustomElements] = useState<AirportElement[]>(savedAirfield?.elements || VDNKH_ELEMENTS);
+  const [customConnections, setCustomConnections] = useState<AirportConnection[]>(savedAirfield?.connections || VDNKH_CONNECTIONS);
   // Оформление аэродрома из OSM (перроны, рулёжки, разметка стоянок): с ним полигон рисуется как Шереметьево
-  const [customDecor, setCustomDecor] = useState<AirfieldDecor | undefined>(savedAirfield?.decor);
+  const [customDecor, setCustomDecor] = useState<AirfieldDecor | undefined>(savedAirfield?.decor || VDNKH_DECOR);
   // Конструктор открывается на карте, которая работает сейчас
   const builderBase = useMemo(
     () => (airfieldMode === 'SVO' && isLocationBuilderOpen ? svoAsLayout() : { elements: customElements, connections: customConnections }),
@@ -352,6 +353,8 @@ export function App() {
     respondToNotification,
     withdrawFromCall,
     unassignWorker,
+    approveCompletion,
+    rejectCompletion,
     decideCascade,
     closures,
     addClosure,
@@ -481,6 +484,31 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [builderTaskId, builderClockTick, workers.length, awaitingTasks.length]
   );
+
+  // Ожидание закрытия диспетчером: модалка подтверждения CRS открывается автоматически
+  const [closingTaskId, setClosingTaskId] = useState<string | null>(null);
+  const seenClosing = useRef(new Set<string>());
+  const awaitingCloseTasks = useMemo(() => tasks.filter(t => t.status === 'AWAITING_CLOSE'), [tasks]);
+
+  useEffect(() => {
+    const ids = new Set(awaitingCloseTasks.map(t => t.id));
+    if (closingTaskId && !ids.has(closingTaskId)) { setClosingTaskId(null); return; }
+    if (closingTaskId) return;
+    const fresh = awaitingCloseTasks.filter(t => !seenClosing.current.has(t.id))
+      .sort((a, b) => Number(b.priority === 'AOG') - Number(a.priority === 'AOG') || (a.awaitingCloseAtSimSec ?? 0) - (b.awaitingCloseAtSimSec ?? 0))[0];
+    if (fresh) { seenClosing.current.add(fresh.id); setClosingTaskId(fresh.id); }
+  }, [awaitingCloseTasks, closingTaskId]);
+
+  useEffect(() => {
+    const open = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail;
+      if (id) { seenClosing.current.add(id); setClosingTaskId(id); }
+    };
+    window.addEventListener('lineops:close-approval', open);
+    return () => window.removeEventListener('lineops:close-approval', open);
+  }, []);
+
+  const closingTask = closingTaskId ? awaitingCloseTasks.find(t => t.id === closingTaskId) ?? null : null;
 
   const timelineEmergencies = useMemo(() => [...emergencyLog, ...(emergency ? [emergency] : [])], [emergencyLog, emergency]);
 
@@ -1011,9 +1039,15 @@ export function App() {
     if (mode === airfieldMode) return;
     setAirfieldMode(mode);
     setPanelTab('CALLS');
-    // Что открыто сейчас — то и откроется при запуске: Шереметьево или текущая своя схема
-    if (mode === 'SVO') schemeArchive().setLast({ mode: 'SVO' });
-    else archiveScheme({ elements: customElements, connections: customConnections, decor: customDecor }, customDecor ? 'OSM' : 'CUSTOM');
+    if (mode === 'VDNKH') {
+      setCustomElements(VDNKH_ELEMENTS);
+      setCustomConnections(VDNKH_CONNECTIONS);
+      setCustomDecor(VDNKH_DECOR);
+    } else if (mode === 'SVO') {
+      schemeArchive().setLast({ mode: 'SVO' });
+    } else {
+      archiveScheme({ elements: customElements, connections: customConnections, decor: customDecor }, customDecor ? 'OSM' : 'CUSTOM');
+    }
   };
 
   /** Запасная модель Шереметьево из OpenStreetMap: открывается как любой другой аэропорт, со своей сменой */
@@ -1369,6 +1403,17 @@ export function App() {
             onApprove={(ids, edited) => { approveCrew(builderTask.id, ids, edited); setBuilderTaskId(null); }}
             onAuto={() => { approveCrew(builderTask.id, [], false); setBuilderTaskId(null); }}
             onLater={() => setBuilderTaskId(null)}
+          />
+        )}
+
+        {closingTask && (
+          <CloseApprovalModal
+            task={closingTask}
+            simClockSec={simClockSec}
+            othersWaiting={awaitingCloseTasks.length - 1}
+            onApprove={(taskId, note) => { approveCompletion(taskId, note); setClosingTaskId(null); }}
+            onReject={(taskId, reason) => { rejectCompletion(taskId, reason); setClosingTaskId(null); }}
+            onLater={() => setClosingTaskId(null)}
           />
         )}
 
@@ -1816,6 +1861,8 @@ export function App() {
           onManualAssign={manuallyAssignTask}
           onCancelTask={cancelTask}
           onUnassign={unassignWorker}
+          onApproveCompletion={approveCompletion}
+          onRejectCompletion={rejectCompletion}
           onCascadeDecision={decideCascade}
           onMccDecision={mccDecision}
           onSetPriority={handleSetPriorityDispatcher}

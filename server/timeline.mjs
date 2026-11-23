@@ -45,6 +45,9 @@ const COMMAND_TEXT = {
   SET_VEHICLE_PARK: c => `Парк смены: ${(c.parkings ?? []).map(p => `${p.id}: машин ${p.capacity ?? '—'}${p.kinds ? `, спецтехника ${Object.entries(p.kinds).map(([k, v]) => `${k} ${v}`).join(', ')}` : ''}`).join('; ')}`,
   RUN_SCENARIO: c => `Сценарий ${c.scenarioId}`,
   SET_WEATHER: c => `Погода: ${WEATHER_RU[c.mode] ?? c.mode}${c.source ? ` (${c.source})` : ''}`,
+  FINISH_WORK: c => `Бригада доложила об окончании работ по ${c.taskId}`,
+  APPROVE_COMPLETION: c => `Закрытие вызова ${c.taskId} одобрено (${c.by ?? 'диспетчер'}), оформлен CRS`,
+  REJECT_COMPLETION: c => `Закрытие вызова ${c.taskId} отклонено: ${c.reason}`,
   SET_SPEED: c => `Скорость ×${c.speed}`,
   SET_PAUSED: c => (c.paused ? 'Пауза' : 'Продолжить'),
   SET_AIRFIELD: c => `Схема аэродрома: ${c.mode}`

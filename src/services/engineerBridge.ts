@@ -17,7 +17,7 @@
  * ============================================================================
  */
 
-import { CrewNotification, Emergency, EmergencyKind, EmergencyRollState, MccDecision, MccFinding, MccPhase, MelCategory, OtoTask, TaskPriority, Worker } from '../types';
+import { AirfieldMode, CrewNotification, Emergency, EmergencyKind, EmergencyRollState, MccDecision, MccFinding, MccPhase, MelCategory, OtoTask, TaskPriority, Worker } from '../types';
 import { zoneLabel } from './emergency';
 
 export const BRIDGE_CHANNEL = 'lineops-bridge';
@@ -76,7 +76,7 @@ export interface BridgeSnapshot {
   notifications: CrewNotification[];
   tasks: BridgeTask[];
   /** Какой аэродром у смены: от него зависит карта под маршрутом */
-  airfield?: { mode: 'SVO' | 'CUSTOM'; key: string };
+  airfield?: { mode: AirfieldMode; key: string };
   /** ЧС: у каждого из переклички своя запись (сервер присылает только свою) */
   emergencies?: EngineerEmergency[];
 }
@@ -138,7 +138,7 @@ export function buildSnapshot(
   notifications: CrewNotification[],
   simClockSec: number,
   nowMs: number,
-  airfieldMode?: 'SVO' | 'CUSTOM',
+  airfieldMode?: AirfieldMode,
   shiftStartHour?: number,
   emergency?: Emergency | null,
   room?: string

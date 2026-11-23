@@ -277,13 +277,13 @@ export const ShiftLeadApp: React.FC = () => {
 
   const stands = useMemo(() => {
     if (!state) return [];
-    const base = state.airfieldMode === 'CUSTOM' && state.customElements?.length ? extractCustomStands(state.customElements) : SVO_STANDS;
+    const base = state.airfieldMode !== 'SVO' && state.customElements?.length ? extractCustomStands(state.customElements) : SVO_STANDS;
     return [...base, ...(state.phantoms ?? [])];
   }, [state?.airfieldMode, state?.customElements, state?.phantoms]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const facilities = useMemo(() => {
     if (!state) return [];
-    return state.airfieldMode === 'CUSTOM' && state.customElements?.length ? extractCustomFacilities(state.customElements) : REAL_SVO_FACILITIES;
+    return state.airfieldMode !== 'SVO' && state.customElements?.length ? extractCustomFacilities(state.customElements) : REAL_SVO_FACILITIES;
   }, [state?.airfieldMode, state?.customElements]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const risks = useMemo(() => (state ? slaRisks(state.tasks, state.workers, state.simClockSec, state.regulation.slaWarnMin) : []), [state]);

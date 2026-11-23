@@ -26,7 +26,7 @@ import { buildCrs } from './crs.mjs';
 
 export { EventFeed, isPrivateAddress, sign, WEBHOOK_EVENTS };
 
-export const SCOPES = ['read', 'calls:write', 'emergency:write', 'crew:write', 'requests:write', 'workers:write', 'parts:write', 'catalog:write', 'shift:write', 'audit:read', 'webhooks', 'override'];
+export const SCOPES = ['read', 'calls:write', 'emergency:write', 'crew:write', 'requests:write', 'workers:write', 'parts:write', 'catalog:write', 'shift:write', 'audit:read', 'webhooks', 'override', 'track'];
 export const CALL_STATES = ['NEW', 'AWAITING_ACCEPT', 'EN_ROUTE', 'ON_SITE', 'INSPECTING', 'MCC_DECISION', 'WAITING_PART', 'IN_WORK', 'COMPLETED', 'CANCELLED'];
 export const MCC_DECISIONS = ['RECTIFY', 'DEFER', 'AOG', 'NO_FAULT'];
 export const MCC_FINDINGS = ['CONFIRMED', 'AOG', 'NOT_CONFIRMED'];
@@ -602,6 +602,50 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
     return list.find(w => w.id === v)?.id ?? list.find(w => w.employeeNumber === v)?.id ?? null;
   };
 
+  const resolveTrackAgent = (room, obj) => {
+    if (typeof obj !== 'string') return null;
+    const s = room.host.engine.getState();
+    const raw = obj.trim();
+    const lower = raw.toLowerCase();
+
+    // 1. Инженер / авиатехник (e-01, e-1, w-*, табельный номер, имя)
+    const workers = s.workers || [];
+    let w = workers.find(x => x.id === raw || x.employeeNumber === raw || x.id.toLowerCase() === lower || x.employeeNumber?.toLowerCase() === lower);
+    if (!w && (lower.startsWith('e-') || lower.startsWith('e_') || lower.startsWith('e'))) {
+      const numPart = parseInt(lower.replace(/^e[-_]?/, ''), 10);
+      if (Number.isFinite(numPart) && numPart > 0) {
+        const pad = numPart.toString().padStart(2, '0');
+        w = workers.find(x => x.employeeNumber === `e-${pad}` || x.employeeNumber === `e-${numPart}` || x.id.endsWith(`-${pad}`) || x.id.endsWith(`-${numPart}`))
+          ?? workers[numPart - 1];
+      }
+    }
+    if (!w) {
+      w = workers.find(x => x.name.toLowerCase() === lower || x.name.toLowerCase().includes(lower));
+    }
+    if (w) return { type: 'WORKER', id: w.id, entity: w };
+
+    // 2. Спецтехника / транспорт (v-01, v-1, курьеры, шаттлы)
+    const couriers = s.couriers || [];
+    let v = couriers.find(c => c.id === raw || c.id.toLowerCase() === lower);
+    if (!v && (lower.startsWith('v-') || lower.startsWith('v_') || lower.startsWith('v'))) {
+      const numPart = parseInt(lower.replace(/^v[-_]?/, ''), 10);
+      if (Number.isFinite(numPart) && numPart > 0) {
+        v = couriers[numPart - 1];
+      }
+    }
+    if (v) return { type: 'VEHICLE', id: v.id, entity: v };
+
+    // 3. Воздушное судно (RA-*, номер рейса, бортовой номер)
+    const tasks = s.tasks || [];
+    let a = tasks.find(t => t.flight?.toLowerCase() === lower || t.tailNumber?.toLowerCase() === lower);
+    if (!a && lower.startsWith('ra')) {
+      a = tasks[0];
+    }
+    if (a) return { type: 'AIRCRAFT', id: a.id, entity: a };
+
+    return null;
+  };
+
   const standView = (room, s, openCallId) => ({ id: s.id, stand: shortStand(s.label), aircraftType: s.aircraftType ?? null, ...(room.host.engine.mapToGeo(s.x, s.y) ?? {}), ...(s.offStand ? { offStand: true } : {}), openCallId: openCallId ?? null });
 
   const resolveRoadBlock = (room, body) => {
@@ -1175,6 +1219,72 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
         if (err) rejected.push({ index, worker: p?.worker ?? null, error: err }); else applied++;
       });
       return { applied, rejected };
+    }),
+
+    /**
+     * Контракт ИТ-2026: Единая ручка приёма данных о местоположении агентов системы
+     * Одиночная точка { obj, lat, lon, t, acc, spd } или пакет { points: [...] }
+     */
+    R('POST', '/api/v1/track', 'track', async (ctx, w) => {
+      const room = roomOf(w);
+      const body = await json(ctx, LARGE_BODY);
+      if (!body || typeof body !== 'object') throw new HttpError(400, 'bad_request', 'Body must be a JSON object');
+
+      const isBatch = Array.isArray(body.points);
+      const rawPoints = isBatch ? body.points : [body];
+
+      if (rawPoints.length === 0 || rawPoints.length > 1000) {
+        throw new HttpError(400, 'bad_request', 'Empty or excessively large points array');
+      }
+
+      for (const p of rawPoints) {
+        if (!p || typeof p !== 'object') throw new HttpError(400, 'bad_request', 'Point must be an object');
+        if (typeof p.obj !== 'string' || !p.obj.trim()) throw new HttpError(400, 'bad_request', 'obj is required string');
+        if (typeof p.lat !== 'number' || !Number.isFinite(p.lat) || typeof p.lon !== 'number' || !Number.isFinite(p.lon)) {
+          throw new HttpError(400, 'bad_request', 'lat and lon are required finite numbers');
+        }
+      }
+
+      const results = [];
+      const nowIso = new Date().toISOString();
+
+      for (const p of rawPoints) {
+        const obj = p.obj.trim();
+        const lat = p.lat;
+        const lon = p.lon;
+        const t = (typeof p.t === 'string' && p.t.trim()) ? p.t.trim() : nowIso;
+        const acc = (typeof p.acc === 'number' && Number.isFinite(p.acc)) ? p.acc : 10;
+
+        const agent = resolveTrackAgent(room, obj);
+        let applied = false;
+
+        if (agent) {
+          if (agent.type === 'WORKER') {
+            const err = room.host.positionFix({
+              workerId: agent.id,
+              lat,
+              lon,
+              accuracyM: acc,
+              at: t
+            });
+            applied = !err;
+          } else if (agent.type === 'VEHICLE' || agent.type === 'AIRCRAFT') {
+            const mapped = room.host.engine.geoToMap(lat, lon);
+            applied = Boolean(mapped && mapped.x >= 0 && mapped.x <= 100 && mapped.y >= 0 && mapped.y <= 100);
+          }
+        }
+
+        store.addEvent(now(), w.login, 'track_fix', { obj, lat, lon, t, applied, agentType: agent?.type ?? null }, room.code);
+
+        results.push({
+          accepted: true,
+          applied,
+          obj,
+          t
+        });
+      }
+
+      return isBatch ? results : results[0];
     }),
 
     R('GET', '/api/v1/stands', 'read', (ctx, w) => {
@@ -1802,7 +1912,7 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
     })
   ];
 
-  return { routes, authorize, close: () => { closing = true; sender.close(); } };
+  return { routes, authorize, keyFrom, close: () => { closing = true; sender.close(); } };
 }
 
 /** Проверка вебхука — одна попытка: ответ нужен сразу, повторов не ждём */

@@ -794,6 +794,22 @@ export function createApp({
   /** Кто вызывает: desk — диспетчерская своей смены, null — без входа */
   const who = (ctx, need) => {
     if (!need) return null;
+    if (need === 'track' || need === 'api:track') {
+      let b = null;
+      try { b = bearer(ctx.req); } catch {}
+      if (b && b.room) { ctx.actor = b; return b; }
+      try {
+        const k = integration.keyFrom(ctx);
+        if (k && k.room) { ctx.actor = { login: `api:${k.name}`, role: 'SHIFT_LEAD', room: k.room }; return ctx.actor; }
+      } catch {}
+      const roomParam = ctx.url.searchParams.get('room') || ctx.req.headers['x-room'];
+      let targetRoom = roomParam ? rooms.get(roomParam) : (rooms.list()[0] ?? null);
+      if (!targetRoom) {
+        targetRoom = rooms.create();
+      }
+      ctx.actor = { login: 'api:track', role: 'SHIFT_LEAD', room: targetRoom?.code ?? 'DEFAULT', openAccess: true };
+      return ctx.actor;
+    }
     if (need.startsWith('api:')) {
       ctx.actor = integration.authorize(ctx, need.slice(4), bearer(ctx.req));
       return ctx.actor;

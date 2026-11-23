@@ -167,3 +167,4 @@ export const DEFAULT_CUSTOM_CONNECTIONS = [
 ];
 
 export * from './faultCatalog';
+export * from './vdnkh';

@@ -16,7 +16,7 @@ import { MccDecisionCard } from '../MccDecisionCard';
 import { MCC_FINDING_LABEL } from '../../services/mcc';
 
 export function renderTask(m: PanelModel, task: OtoTask) {
-  const { manualReasonByTask, setManualReasonByTask, onSelectStand, workers, simClockSec, onManualAssign, onCancelTask, onUnassign, onCascadeDecision, role, onOpenPhone, expandedTaskId, setExpandedTaskId, cancelAsk, setCancelAsk, manualWorkerByTask, setManualWorkerByTask, unassignTarget, setUnassignTarget, unassignReason, setUnassignReason, workerById, active, statByTask, notesByTask } = m;
+  const { manualReasonByTask, setManualReasonByTask, onSelectStand, workers, simClockSec, onManualAssign, onCancelTask, onUnassign, onCascadeDecision, onApproveCompletion, onRejectCompletion, role, onOpenPhone, expandedTaskId, setExpandedTaskId, cancelAsk, setCancelAsk, manualWorkerByTask, setManualWorkerByTask, unassignTarget, setUnassignTarget, unassignReason, setUnassignReason, workerById, active, statByTask, notesByTask } = m;
   const isExpanded = expandedTaskId === task.id;
   // Борт вне стоянки (фантом): где он и кто разрешает выезд к нему
   const offStand = m.stands.find(st => st.id === task.standId)?.offStand;
@@ -76,6 +76,10 @@ export function renderTask(m: PanelModel, task: OtoTask) {
       : `Устранение · ждём деталь (${task.partPlan.courierLabel})`;
     barPct = workPct;
     barColor = 'var(--warn)';
+  } else if (task.status === 'AWAITING_CLOSE') {
+    statusText = 'Работы завершены · Ожидает одобрения диспетчера (CRS)';
+    barPct = 100;
+    barColor = 'var(--accent)';
   } else if (task.status === 'WORKING') {
     statusText = `Работы на борту · ${workPct}%`;
     barPct = workPct;
@@ -184,7 +188,7 @@ export function renderTask(m: PanelModel, task: OtoTask) {
           )}
         </div>
 
-        {(task.status === 'DISPATCHED' || task.status === 'WORKING') && (
+        {(task.status === 'DISPATCHED' || task.status === 'WORKING' || task.status === 'AWAITING_CLOSE') && (
           <div className="ui-progress mt-2">
             <div style={{ width: `${awaiting ? 4 : barPct}%`, background: barColor }} />
           </div>
@@ -197,6 +201,27 @@ export function renderTask(m: PanelModel, task: OtoTask) {
           </div>
         )}
       </button>
+
+      {/* Ожидает закрытия диспетчером: одобрить или вернуть на доработку */}
+      {task.status === 'AWAITING_CLOSE' && (
+        <div className="px-3 pb-3 -mt-1 flex gap-2">
+          <button
+            type="button"
+            className="ui-btn ui-btn-primary ui-btn-sm flex-1 justify-center"
+            onClick={() => window.dispatchEvent(new CustomEvent('lineops:close-approval', { detail: task.id }))}
+          >
+            Одобрить закрытие (CRS)
+          </button>
+          <button
+            type="button"
+            className="ui-btn ui-btn-sm flex-1 justify-center"
+            style={{ color: 'var(--warn)' }}
+            onClick={() => onRejectCompletion?.(task.id, 'Замечания по качеству')}
+          >
+            На доработку
+          </button>
+        </div>
+      )}
 
       {/* Полуавтомат: вызов ждёт одобрения — открыть конструктор бригады */}
       {task.status === 'QUEUED' && task.awaitingApproval && (

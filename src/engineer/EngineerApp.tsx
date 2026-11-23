@@ -27,6 +27,7 @@ import { CategoryCode, CrewNotification, MccFinding, TaskPriority, Worker, OtoTa
 import { useEngineerScene } from '../hooks/useEngineerScene';
 import { formatSimClock } from '../utils/time';
 import { GpsMapper, GpsProblem, watchGps } from '../services/gpsTracker';
+import { VDNKH_GEO } from '../constants/vdnkh';
 import { CommandQueue, QueuedCommand, withPendingAnswers } from '../services/commandQueue';
 import { LogoMark } from '../components/Logo';
 import { NetSettings } from '../components/NetSettings';
@@ -394,21 +395,25 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   const meRef = useRef<{ x: number; y: number } | null>(null);
   const gpsWorker = snapshot?.workers.find(w => w.id === session?.workerId);
   meRef.current = gpsWorker ? { x: gpsWorker.x, y: gpsWorker.y } : null;
+  const isVdnkh = snapshot?.airfield?.mode === 'VDNKH';
   useEffect(() => {
     if (!gpsOn || status === 'preempted') { setGpsState(null); return; }
-    const mapper = new GpsMapper();
+    const mapper = isVdnkh
+      ? new GpsMapper(VDNKH_GEO.latLonToMap, p => p.x >= 0 && p.x <= 100 && p.y >= 0 && p.y <= 100)
+      : new GpsMapper();
     return watchGps(
       (lat, lon, accuracy) => {
         if (!meRef.current) return;
         const fix = mapper.map(lat, lon, accuracy, meRef.current);
         linkRef.current?.send({ t: 'gps', ...fix, lat, lon });
+        const polyName = isVdnkh ? 'ВДНХ' : 'перрон';
         setGpsState(fix.relative
-          ? `Вы вне аэродрома: движение показано от текущей точки на карте · ±${Math.round(fix.accuracyM)} м`
-          : `GPS работает · ±${Math.round(fix.accuracyM)} м`);
+          ? `Вне полигона (${polyName}): смещение от текущей точки · ±${Math.round(fix.accuracyM)} м`
+          : `GPS на полигоне (${polyName}) · ±${Math.round(fix.accuracyM)} м`);
       },
       p => setGpsState(GPS_PROBLEM_TEXT[p])
     );
-  }, [gpsOn, status]);
+  }, [gpsOn, status, isVdnkh]);
 
   // Тревога AOG: полноэкранный сигнал с сиреной, пока вызов ждёт ответа;
   // и сирена с баннером, если принятый вызов стал AOG по объявлению другого (у объявившего её нет)
@@ -720,10 +725,27 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
           <button className="underline" onClick={() => setNotice(null)}>ок</button>
         </div>
       )}
-      {gpsState && <div className="px-4 py-1.5 text-[12px] border-t" aria-live="polite" style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }}>{gpsState}</div>}
-      <div className="px-4 py-2 border-t flex justify-end" style={{ borderColor: 'var(--border)' }}>
-        <button className="text-[12px] underline mr-3" style={{ color: 'var(--text-3)' }} onClick={() => setGpsOn(on => !on)}>{gpsOn ? 'Выключить GPS' : 'Включить GPS'}</button>
-        <button className="text-[12px] underline" style={{ color: 'var(--text-3)' }} onClick={logout}>Выйти из смены</button>
+      <div className="px-4 py-2 border-t flex items-center justify-between gap-2" style={{ borderColor: 'var(--border)' }}>
+        <div className="flex items-center gap-1.5 text-[11.5px] truncate">
+          <span className="w-2 h-2 rounded-full inline-block flex-shrink-0" style={{ background: gpsOn ? 'var(--ok, #10b981)' : 'var(--accent, #3b82f6)' }} />
+          <span style={{ color: 'var(--text-2)' }}>
+            {gpsOn ? (gpsState || 'GPS: поиск позиции…') : 'Синтетический маршрут'}
+          </span>
+        </div>
+        <div className="flex items-center gap-2.5 flex-shrink-0">
+          <button
+            className="text-[12px] font-medium px-2 py-0.5 rounded border transition-colors"
+            style={{
+              borderColor: gpsOn ? 'var(--warn, #f59e0b)' : 'var(--border)',
+              background: gpsOn ? 'rgba(245, 158, 11, 0.1)' : 'var(--surface-2)',
+              color: gpsOn ? 'var(--warn, #f59e0b)' : 'var(--text-2)'
+            }}
+            onClick={() => setGpsOn(on => !on)}
+          >
+            {gpsOn ? 'К моделированию' : 'Включить GPS'}
+          </button>
+          <button className="text-[12px] underline" style={{ color: 'var(--text-3)' }} onClick={logout}>Выход</button>
+        </div>
       </div>
       {isChatOpen && (
         <EngineerChat

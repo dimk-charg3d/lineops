@@ -16,6 +16,7 @@
 import type { AirportConnection, AirportElement } from '../types';
 import type { AirfieldDecor } from './airportBuilder';
 import { SVO_APRONS, SVO_BUILDINGS, SVO_CONTEXT_BUILDINGS, SVO_EDGES, SVO_FACILITIES, SVO_NODES, SVO_STAND_GEOMS, SVO_TAXIWAYS } from '../constants';
+import { VDNKH_ELEMENTS, VDNKH_CONNECTIONS, VDNKH_DECOR } from '../constants/vdnkh';
 
 export const FIELD_W = 1000;
 export const FIELD_H = 700;
@@ -250,6 +251,11 @@ export function buildSvoScene(): MapScene {
   };
 }
 
+let cachedVdnkhScene: MapScene | null = null;
+export function buildVdnkhScene(): MapScene {
+  return (cachedVdnkhScene ??= buildCustomScene(VDNKH_ELEMENTS, VDNKH_CONNECTIONS, VDNKH_DECOR));
+}
+
 // ---------------------------------------------------------------------------
 // Собственный полигон
 // ---------------------------------------------------------------------------
@@ -389,9 +395,24 @@ function buildMarkedCustomScene(elements: AirportElement[], connections: Airport
 
   const roads: SceneRoad[] = [];
   for (const c of connections) {
-    const a = byId.get(c.from as string), b = byId.get(c.to as string);
-    if (!a || !b) continue;
-    roads.push({ a: toLogical(a), b: toLogical(b), closed: c.closed, tunnel: c.kind === 'TUNNEL', ...(a.kind === 'STAND' || b.kind === 'STAND' ? { spur: true } : {}) });
+    const pts = c.points && c.points.length >= 2
+      ? c.points
+      : (() => {
+          const a = byId.get(c.from as string);
+          const b = byId.get(c.to as string);
+          return a && b ? [a, b] : [];
+        })();
+    if (pts.length < 2) continue;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1];
+      roads.push({
+        a: toLogical(a),
+        b: toLogical(b),
+        closed: c.closed,
+        tunnel: c.kind === 'TUNNEL',
+        ...('from' in c && (c.from?.toString().startsWith('STAND_') || c.to?.toString().startsWith('STAND_')) ? { spur: true } : {})
+      });
+    }
   }
 
   // Как у Шереметьево: границы по стоянкам и базам, а не по концам ВПП и дальним зданиям

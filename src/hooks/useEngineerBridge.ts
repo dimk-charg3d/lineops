@@ -8,7 +8,7 @@
  * подтверждает вызов за него автоматически.
  */
 import { useEffect, useRef, useState } from 'react';
-import { CrewNotification, Emergency, MccFinding, OtoTask, TaskPriority, Worker } from '../types';
+import { AirfieldMode, CrewNotification, Emergency, MccFinding, OtoTask, TaskPriority, Worker } from '../types';
 import { buildSnapshot, openBridgeChannel, parseBridgeMessage } from '../services/engineerBridge';
 
 interface Params {
@@ -18,8 +18,8 @@ interface Params {
   simClockSec: number;
   /** Час старта смены: часы в приложении инженера совпадают с диспетчерской */
   shiftStartHour?: number;
-  /** Аэродром смены: приложение инженера в соседней вкладке рисует под маршрутом Шереметьево, у своего полигона — сетку */
-  airfieldMode?: 'SVO' | 'CUSTOM';
+  /** Аэродром смены: приложение инженера в соседней вкладке рисует под маршрутом Шереметьево или полигон ВДНХ */
+  airfieldMode?: AirfieldMode;
   onRespond: (notificationId: string, accept: boolean) => void;
   /** Отказ после подтверждения из приложения инженера */
   onWithdraw?: (notificationId: string, reason?: string) => void;

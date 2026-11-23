@@ -215,7 +215,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
   const busy = new Set<string>();
   const load: Record<string, number> = {};
   for (const t of tasks) {
-    if (t.status === 'DISPATCHED' || t.status === 'WORKING') {
+    if (t.status === 'DISPATCHED' || t.status === 'WORKING' || t.status === 'AWAITING_CLOSE') {
       for (const m of t.crew) {
         busy.add(m.workerId);
         load[m.workerId] = (load[m.workerId] || 0) + 1;
@@ -543,7 +543,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       if (!q.reservedWorkerId) continue;
       const rw = workerById.get(q.reservedWorkerId);
       if (!rw || rw.status !== 'WORKING_ON_SITE') continue;
-      const active = tasks.find(t => t.id === rw.currentTaskId && t.status === 'WORKING');
+      const active = tasks.find(t => t.id === rw.currentTaskId && (t.status === 'WORKING' || t.status === 'AWAITING_CLOSE'));
       if (!active) continue;
       const stand = standById.get(q.standId);
       if (!stand) continue;
@@ -582,7 +582,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
         } else if (w.status === 'WORKING_ON_SITE' && getTuning().lookahead) {
           // Lookahead column: engineer finishing maintenance is an almost-free
           // candidate. Cost = remaining work + travel.
-          const active = tasks.find(t => t.id === w.currentTaskId && t.status === 'WORKING');
+          const active = tasks.find(t => t.id === w.currentTaskId && (t.status === 'WORKING' || t.status === 'AWAITING_CLOSE'));
           if (!active || reservedNow.has(w.id)) continue;
           const remainingSimMin = Math.max(0, ((active.targetWorkSec || 120) - (active.elapsedWorkSec || 0)) / 60);
           candidates.push({ w, delay: remainingSimMin, member: null });
@@ -992,7 +992,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
   const reservedArrival = (workerId: string, stand: Stand): number => {
     const w = workerById.get(workerId);
     if (!w || w.status !== 'WORKING_ON_SITE') return Infinity;
-    const active = tasks.find(t => t.id === w.currentTaskId && t.status === 'WORKING');
+    const active = tasks.find(t => t.id === w.currentTaskId && (t.status === 'WORKING' || t.status === 'AWAITING_CLOSE'));
     const remaining = active ? Math.max(0, ((active.targetWorkSec || 120) - (active.elapsedWorkSec || 0)) / 60) : 0;
     return remaining + fastCalculateEta(w, stand).etaMinutes;
   };
@@ -1082,8 +1082,10 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     if (!bestVictim) continue;
 
     const { lowTask, worker, member, started, isDispatched } = bestVictim;
-    // Режим с подтверждением или ремонт уже начат: пока начальник смены не решил, только предложение
-    if ((getTuning().cascadeConfirm || started) && highTask.cascadeApprovedWorkerId !== worker.id) {
+    // Режим с подтверждением или инженер уже у борта (WORKING / AWAITING_CLOSE):
+    // снятие с вызова после перехода «В работе» требует обязательного подтверждения старшего смены (Кр. 15)
+    const onSite = lowTask.status === 'WORKING' || lowTask.status === 'AWAITING_CLOSE';
+    if ((getTuning().cascadeConfirm || started || onSite) && highTask.cascadeApprovedWorkerId !== worker.id) {
       cascadeProposals[highTask.id] = {
         workerId: worker.id,
         workerName: worker.name,
@@ -1244,7 +1246,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     if (q.reservedWorkerId) {
       const rw = workerById.get(q.reservedWorkerId);
       if (rw && rw.status === 'WORKING_ON_SITE') {
-        const active = tasks.find(t => t.id === rw.currentTaskId && t.status === 'WORKING');
+        const active = tasks.find(t => t.id === rw.currentTaskId && (t.status === 'WORKING' || t.status === 'AWAITING_CLOSE'));
         const remaining = active ? Math.max(0, ((active.targetWorkSec || 120) - (active.elapsedWorkSec || 0)) / 60) : 0;
         waitingReasons[q.id] = `Резерв: ${rw.name} завершает ТО (≈${Math.ceil(remaining)} мин) и выедет сразу, без возврата на базу.`;
         continue;
@@ -1297,7 +1299,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     let soonest = Infinity;
     for (const w of workerById.values()) {
       if (w.status !== 'WORKING_ON_SITE' || !canServe(w, q.categoryCode, stand.aircraftType)) continue;
-      const active = tasks.find(t => t.id === w.currentTaskId && t.status === 'WORKING');
+      const active = tasks.find(t => t.id === w.currentTaskId && (t.status === 'WORKING' || t.status === 'AWAITING_CLOSE'));
       if (!active) continue;
       const left = Math.max(0, ((active.targetWorkSec || 120) - (active.elapsedWorkSec || 0)) / 60);
       const arrive = left + fastCalculateEta(w, stand, q.requiredVehicle).etaMinutes;

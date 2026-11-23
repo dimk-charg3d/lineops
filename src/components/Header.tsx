@@ -248,7 +248,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   const menuItem = 'w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-[13px] cursor-pointer transition-colors hover:bg-[var(--surface-2)] disabled:opacity-50 disabled:cursor-not-allowed';
 
-  const active = tasks.filter(t => t.status === 'DISPATCHED' || t.status === 'WORKING').length;
+  const active = tasks.filter(t => t.status === 'DISPATCHED' || t.status === 'WORKING' || t.status === 'AWAITING_CLOSE').length;
   const queued = tasks.filter(t => t.status === 'QUEUED' && !t.emergencyHold).length;
   // На паузе ЧС — отдельно: это не нехватка людей, а решение диспетчера
   const held = tasks.filter(t => t.status === 'QUEUED' && t.emergencyHold).length;
@@ -280,6 +280,9 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
 
       <div className="ui-seg shrink-0" role="tablist" aria-label="Аэродром">
+        <button data-active={airfieldMode === 'VDNKH'} onClick={() => onSetAirfieldMode('VDNKH')} title="Полигон ВДНХ (ИТ-2026 Финал): 10 стоянок МС-01..МС-10, 6 объектов, дорожный граф со скоростями 5/8/10/20 км/ч">
+          ВДНХ
+        </button>
         <button data-active={airfieldMode === 'SVO'} onClick={() => onSetAirfieldMode('SVO')} title={`Перрон Шереметьево по официальной схеме АО «МАШ» № 4-02: ${SVO_STANDS.length} стоянок, служебные дороги и тоннель`}>
           SVO
         </button>

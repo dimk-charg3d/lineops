@@ -11,6 +11,7 @@ export const TASK_STATUS_LABEL: Record<string, string> = {
   QUEUED: 'Не назначен',
   DISPATCHED: 'Назначен (в пути)',
   WORKING: 'В работе',
+  AWAITING_CLOSE: 'Ожидает закрытия (CRS)',
   COMPLETED: 'Выполнено'
 };
 

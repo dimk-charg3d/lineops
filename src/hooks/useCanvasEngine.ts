@@ -213,7 +213,7 @@ export function useCanvasEngine({
   const viewRef = useRef({ zs: 0, x: 0, y: 0, at: 0 });
   const seenTaskIdsRef = useRef<Set<string> | null>(null);
 
-  const isCustomMode = airfieldMode === 'CUSTOM';
+  const isCustomMode = airfieldMode === 'CUSTOM' || airfieldMode === 'VDNKH';
 
   // Сцена меняется только со схемой аэродрома — не на каждом кадре
   const scene = useMemo<MapScene>(

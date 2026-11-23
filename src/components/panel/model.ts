@@ -44,6 +44,10 @@ export interface RightPanelProps {
   onCancelTask: (taskId: string, reason?: string) => void;
   /** Снять исполнителя с вызова (бригада в пути) с причиной */
   onUnassign: (taskId: string, workerId: string, reason: string) => void;
+  /** Одобрить закрытие вызова диспетчером / CRS */
+  onApproveCompletion?: (taskId: string, note?: string) => void;
+  /** Вернуть вызов на доработку */
+  onRejectCompletion?: (taskId: string, reason: string) => void;
   onCascadeDecision: (taskId: string, workerId: string, approve: boolean) => void;
   /** Решение MCC по дефекту после осмотра (начальник смены) */
   onMccDecision?: (taskId: string, input: MccDecisionInput) => void;
@@ -115,7 +119,7 @@ export function usePanelModel(p: RightPanelProps) {
     () => tasks.filter(t => t.status === 'QUEUED').sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]),
     [tasks]
   );
-  const active = useMemo(() => tasks.filter(t => t.status === 'DISPATCHED' || t.status === 'WORKING'), [tasks]);
+  const active = useMemo(() => tasks.filter(t => t.status === 'DISPATCHED' || t.status === 'WORKING' || t.status === 'AWAITING_CLOSE'), [tasks]);
   const completed = useMemo(() => tasks.filter(t => t.status === 'COMPLETED'), [tasks]);
   const selectedStandOpenCalls = useMemo(() => tasks.filter(t => t.status !== 'COMPLETED' && t.standId === selectedStandId).length, [tasks, selectedStandId]);
 

@@ -259,6 +259,7 @@ const DESK_COMMANDS = new Set([
   'CREATE_CALL', 'CANCEL_CALL', 'PROMOTE_AOG', 'SET_PRIORITY', 'RESPOND', 'WITHDRAW', 'UPDATE_WORKER', 'MOVE_WORKER', 'ADD_WORKER', 'REMOVE_WORKER',
   'RUN_SCENARIO', 'SET_WEATHER', 'SET_SPEED', 'SET_PAUSED', 'SET_MANUAL_ACK', 'SET_AIRFIELD', 'CONFIGURE_SHIFT', 'SET_REGULATION',
   'ADD_CLOSURE', 'CLEAR_CLOSURE', 'DECLARE_EMERGENCY', 'CLEAR_EMERGENCY', 'PLACE_PHANTOM', 'REMOVE_PHANTOM', 'REJECT_REQUEST', 'ADD_FAULT_TYPE', 'SET_PARTS_STOCK', 'FINISH_WORK',
+  'APPROVE_COMPLETION', 'REJECT_COMPLETION',
   // Находку за инженера без телефона отмечает диспетчерская (он сообщил по рации)
   'MCC_FINDING',
   // Полуавтомат: бригаду к новому вызову одобряет диспетчер — это его работа, не переопределение системы
@@ -1392,7 +1393,19 @@ export class ShiftHost {
         if (typeof cmd.taskId !== 'string') return 'bad_command';
         const t = state.tasks.find(x => x.id === cmd.taskId);
         if (!t) return 'unknown_task';
-        return t.status === 'WORKING' ? null : 'not_in_work';
+        return t.status === 'WORKING' || t.status === 'AWAITING_CLOSE' ? null : 'not_in_work';
+      }
+      case 'APPROVE_COMPLETION': {
+        if (typeof cmd.taskId !== 'string') return 'bad_command';
+        const t = state.tasks.find(x => x.id === cmd.taskId);
+        if (!t) return 'unknown_task';
+        return t.status === 'AWAITING_CLOSE' || t.status === 'WORKING' ? null : 'not_awaiting_close';
+      }
+      case 'REJECT_COMPLETION': {
+        if (typeof cmd.taskId !== 'string' || typeof cmd.reason !== 'string') return 'bad_command';
+        const t = state.tasks.find(x => x.id === cmd.taskId);
+        if (!t) return 'unknown_task';
+        return t.status === 'AWAITING_CLOSE' ? null : 'not_awaiting_close';
       }
       case 'SET_PARTS_STOCK':
         if (!Array.isArray(cmd.items) || cmd.items.length === 0 || cmd.items.length > 500) return 'bad_command';

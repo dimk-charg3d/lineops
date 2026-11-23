@@ -84,6 +84,10 @@ export type EngineCommand =
   /** Состав бригады идущего вызова: меняет требования; пересборка — только явно */
   /** Система ТОиР сообщила, что работы по вызову закончены */
   | { type: 'FINISH_WORK'; taskId: string; reference?: string }
+  /** Диспетчер одобрил завершение работ (оформление CRS и перевод в COMPLETED) */
+  | { type: 'APPROVE_COMPLETION'; taskId: string; by?: string; note?: string }
+  /** Диспетчер вернул вызов на доработку (перевод обратно в WORKING) */
+  | { type: 'REJECT_COMPLETION'; taskId: string; reason: string; extraWorkSec?: number }
   /** Складская система сообщила свободные остатки */
   | { type: 'SET_PARTS_STOCK'; items: { storeId: string; partName: string; qty: number }[] }
   | { type: 'SET_TASK_REQUIRED_CREW'; taskId: string; requiredCrew: CrewRequirement[]; rebuild?: boolean; reason?: string }

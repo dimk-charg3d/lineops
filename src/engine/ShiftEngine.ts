@@ -32,7 +32,7 @@ import {
   DeferredDefect, MccFinding, MccReview, TaskClosure, VehicleType
 } from '../types/index';
 import { MCC_FINDING_SEC, MCC_DECISION_LABEL, defaultMelRef, mccDecisionError, melDueAtMs, partRemainingMin, proposeMccDecision, type MccDecisionInput } from '../services/mcc';
-import { SVO_STANDS, REAL_SVO_FACILITIES, SVO_RUNWAY_MID_Y, SVO_SCHEME } from '../constants/index';
+import { SVO_STANDS, REAL_SVO_FACILITIES, SVO_RUNWAY_MID_Y, SVO_SCHEME, VDNKH_ELEMENTS, VDNKH_CONNECTIONS, VDNKH_DECOR, VDNKH_GEO, VDNKH_STANDS, VDNKH_FACILITIES, VDNKH_SERVICE_ZONES } from '../constants/index';
 import {
   getSvoPatrolWaypoints,
   svoWaypointsFrom,
@@ -154,16 +154,16 @@ const FAULT_IDS = new Set(FAULT_CATALOG.map(f => f.id));
 
 export class ShiftEngine {
   // --- конфигурация полигона
-  private airfieldMode: AirfieldMode;
-  private customElements: AirportElement[];
-  private customConnections: AirportConnection[];
+  private airfieldMode: AirfieldMode = 'VDNKH';
+  private customElements: AirportElement[] = VDNKH_ELEMENTS;
+  private customConnections: AirportConnection[] = VDNKH_CONNECTIONS;
   private requests: DefectRequest[] = [];
   /** Каталог смены: правки базовых позиций и добавленные типы (constants/faultCatalog) */
   private faultCatalog: FaultCatalogState = { overrides: {}, custom: [] };
   /** Последние точки с телефонов: в снимок не идут, после перезапуска свежих точек всё равно нет */
   private gpsFixes = new Map<string, { x: number; y: number; accuracyM: number; relative?: boolean; at: number }>();
-  private activeStands: Stand[] = SVO_STANDS;
-  private activeFacilities: Facility[] = REAL_SVO_FACILITIES;
+  private activeStands: Stand[] = VDNKH_STANDS;
+  private activeFacilities: Facility[] = VDNKH_FACILITIES;
   private standById = new Map<string, Stand>();
 
   // --- состояние смены
@@ -204,8 +204,8 @@ export class ShiftEngine {
   private routeWatch: RouteWatch = {};
   /** Смены покинутых аэропортов (engine/airports.ts): вернулись — смена та же */
   private airports: Record<string, AirfieldSnapshot> = {};
-  /** Какой аэропорт сейчас: 'SVO' или отпечаток схемы своего полигона */
-  private airportKey = 'SVO';
+  /** Какой аэропорт сейчас: 'VDNKH', 'SVO' или отпечаток схемы своего полигона */
+  private airportKey = 'VDNKH';
   /** Фантомные стоянки: борты, вставшие вне стоянки (services/offStand.ts) */
   private phantoms: Stand[] = [];
   /** Накопленное реальное время для сверки уведомлений раз в 100 мс */
@@ -264,9 +264,22 @@ export class ShiftEngine {
     }
     activeEngine = this;
     activateRegulation(this.regulation);
-    this.airfieldMode = opts.airfieldMode ?? 'SVO';
-    this.customElements = opts.customElements ?? [];
-    this.customConnections = opts.customConnections ?? [];
+    this.airfieldMode = opts.airfieldMode ?? 'VDNKH';
+    if (this.airfieldMode === 'VDNKH') {
+      this.customElements = opts.customElements && opts.customElements.length > 0 ? opts.customElements : VDNKH_ELEMENTS;
+      this.customConnections = opts.customConnections && opts.customConnections.length > 0 ? opts.customConnections : VDNKH_CONNECTIONS;
+      this.regulation = {
+        ...this.regulation,
+        walkKmH: 5.0,
+        vehicleKmH: 20.0,
+        vehicleBoardingMin: 10 / 60,
+        partPickupMin: 30 / 60,
+        slaMinutes: 15
+      };
+    } else {
+      this.customElements = opts.customElements ?? [];
+      this.customConnections = opts.customConnections ?? [];
+    }
     this.airportKey = airportKeyOf(this.airfieldMode, this.customElements, this.customConnections);
     // Дефолтная смена строго по пропорции экспертов Аэрофлота 3:6:2 (Cat A: 12, B1: 24, B2: 8)
     this.shiftCounts = opts.shiftCounts ?? { b1: 24, b2: 8, catA: 12, vehicles: 20 };
@@ -410,6 +423,8 @@ export class ShiftEngine {
       case 'SET_REGULATION': return this.setRegulation(cmd.regulation);
       case 'SET_PARTS_STOCK': return this.parts.setStock(cmd.items);
       case 'FINISH_WORK': return this.finishWork(cmd.taskId);
+      case 'APPROVE_COMPLETION': return this.approveCompletion(cmd.taskId, cmd.by, cmd.note);
+      case 'REJECT_COMPLETION': return this.rejectCompletion(cmd.taskId, cmd.reason, cmd.extraWorkSec);
       case 'MCC_FINDING': return this.mccFinding(cmd);
       case 'MCC_DECISION': return this.mccDecision(cmd);
       case 'SET_FAULT_CATALOG': return this.setFaultCatalog(cmd.faultId, cmd.patch);
@@ -520,24 +535,133 @@ export class ShiftEngine {
     return slaRisks(this.tasks, this.workers, this.simClockSec, this.regulation.slaWarnMin);
   }
 
-  /** Широта и долгота в единицах карты; только на Шереметьево, у своего полигона нет привязки */
+  /** Широта и долгота в единицах карты; на ВДНХ и своем полигоне с привязкой */
   geoToMap(lat: number, lon: number): { x: number; y: number } | null {
+    if (this.airfieldMode === 'VDNKH') return VDNKH_GEO.latLonToMap(lat, lon);
     return this.isCustomMode ? customGeoOf(this.customElements)?.toMap(lat, lon) ?? null : latLonToMap(lat, lon);
   }
 
-  /** Единицы карты → широта и долгота; у своего полигона привязки нет */
+  /** Единицы карты → широта и долгота */
   mapToGeo(x: number, y: number): { lat: number; lon: number } | null {
+    if (this.airfieldMode === 'VDNKH') return VDNKH_GEO.mapToLatLon(x, y);
     return this.isCustomMode ? customGeoOf(this.customElements)?.toLatLon(x, y) ?? null : mapToLatLon(x, y);
   }
 
-  /** Работы закончены раньше расчётного времени: вызов закроется на ближайшем такте обычным путём */
+  /** Проверка попадания точки в зону стоянки (по полигону ВДНХ или радиусу 45 м) */
+  isInStandZone(standId: string, pt: { x: number; y: number } | { lat: number; lon: number }): boolean {
+    let mapPt: { x: number; y: number } | null = null;
+    if ('lat' in pt && 'lon' in pt) {
+      mapPt = this.geoToMap(pt.lat, pt.lon);
+    } else {
+      mapPt = pt;
+    }
+    if (!mapPt) return false;
+
+    if (this.airfieldMode === 'VDNKH') {
+      const zone = VDNKH_SERVICE_ZONES.find(z => z.code === standId || z.label === standId || standId.includes(z.code));
+      if (zone) {
+        let inside = false;
+        const poly = zone.mapPolygon;
+        for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+          const xi = poly[i].x, yi = poly[i].y;
+          const xj = poly[j].x, yj = poly[j].y;
+          const intersect = ((yi > mapPt.y) !== (yj > mapPt.y)) && (mapPt.x < ((xj - xi) * (mapPt.y - yi)) / (yj - yi) + xi);
+          if (intersect) inside = !inside;
+        }
+        if (inside) return true;
+      }
+    }
+    const stand = this.standById.get(standId) || this.getStands().find(s => s.id === standId);
+    if (!stand) return false;
+    const distM = Math.hypot((mapPt.x - stand.x) * 40, (mapPt.y - stand.y) * 28);
+    return distM <= 45;
+  }
+
+  /** Работы закончены по сообщению извне (от инженера или системы ТОиР) */
   private finishWork(taskId: string) {
-    // Работы закончены по сообщению извне: осмотр и решение MCC, если шли, считаются устранением на месте
-    this.tasks = this.tasks.map(t => (t.id === taskId && t.status === 'WORKING' ? {
-      ...t, elapsedWorkSec: t.targetWorkSec || 40,
-      ...(t.mcc && t.mcc.phase !== 'DECIDED' ? { mcc: { ...t.mcc, phase: 'DECIDED' as const, decision: 'RECTIFY' as const, decidedBy: 'engineer', decidedAtSimSec: this.simClockSec } } : {}),
-      ...(t.mcc && t.partPlan && !t.partPlan.delivered ? { partPlan: { ...t.partPlan, delivered: true } } : {})
+    const task = this.tasks.find(t => t.id === taskId);
+    if (!task || (task.status !== 'WORKING' && task.status !== 'AWAITING_CLOSE')) return;
+
+    if (this.regulation.requireCloseApproval !== false) {
+      this.tasks = this.tasks.map(t => (t.id === taskId ? {
+        ...t,
+        status: 'AWAITING_CLOSE' as const,
+        awaitingCloseAtSimSec: this.simClockSec,
+        elapsedWorkSec: t.targetWorkSec || 40,
+        ...(t.mcc && t.mcc.phase !== 'DECIDED' ? { mcc: { ...t.mcc, phase: 'DECIDED' as const, decision: 'RECTIFY' as const, decidedBy: 'engineer', decidedAtSimSec: this.simClockSec } } : {}),
+        ...(t.mcc && t.partPlan && !t.partPlan.delivered ? { partPlan: { ...t.partPlan, delivered: true } } : {})
+      } : t));
+      this.toast(`Бригада доложила об окончании работ по вызову ${taskId}. Ожидается подтверждение закрытия диспетчером.`);
+      this.touch();
+    } else {
+      this.approveCompletion(taskId, 'engineer');
+    }
+  }
+
+  /** Диспетчер / начальник смены одобряет закрытие заявки и оформляет CRS */
+  private approveCompletion(taskId: string, by = 'диспетчер', note?: string) {
+    const doneTask = this.tasks.find(t => t.id === taskId);
+    if (!doneTask || (doneTask.status !== 'AWAITING_CLOSE' && doneTask.status !== 'WORKING')) return;
+
+    const completedAtSim = this.simClockSec;
+    const workerIdx = new Map(this.workers.map(w => [w.id, w]));
+    const freedWorkers: Worker[] = [];
+
+    if (doneTask.closure) {
+      // Отложен по MEL или дефект не подтвердился
+    } else {
+      this.parts.completeTask(taskId);
+    }
+
+    this.standCooldowns.set(doneTask.standId, completedAtSim);
+    const durMin = doneTask.startedAtSimSec != null ? ((completedAtSim - doneTask.startedAtSimSec) / 60).toFixed(1) : null;
+    this.toast(`Вызов ${doneTask.id} (${doneTask.standLabel}) закрыт (${by}). Оформлен CRS. Инженеры освобождены.`);
+
+    this.roi = {
+      completedCount: this.roi.completedCount + 1,
+      systemEtaSumMinutes: this.roi.systemEtaSumMinutes + (doneTask.maxEtaMinutes || 0),
+      intuitiveEtaSumMinutes: this.roi.intuitiveEtaSumMinutes + (doneTask.intuitiveEtaMinutes || doneTask.maxEtaMinutes || 0)
+    };
+
+    doneTask.crew.forEach(m => {
+      const w = workerIdx.get(m.workerId);
+      if (w && !freedWorkers.some(f => f.id === w.id)) freedWorkers.push(w);
+    });
+
+    const freed = new Map(freedWorkers.map(w => [w.id, this.sendToDuty(w)]));
+    this.workers = this.workers.map(w => freed.get(w.id) || w);
+
+    const completedTask: OtoTask = {
+      ...doneTask,
+      status: 'COMPLETED',
+      completedAtSimSec: completedAtSim,
+      completedAtMs: this.now(),
+      closeApproval: { by, atSimSec: completedAtSim, ...(note ? { note } : {}) }
+    };
+
+    const nextTasks = this.tasks.map(t => (t.id === taskId ? completedTask : t));
+    const recentCompleted = nextTasks.filter(t => t.status === 'COMPLETED');
+    this.syncHistoricalTasks(recentCompleted);
+    this.tasks = nextTasks.filter(t => t.status !== 'COMPLETED' || ((t as any).completedAtMs && this.now() - (t as any).completedAtMs < 5000));
+
+    this.touch();
+    this.drainQueue();
+  }
+
+  /** Диспетчер отклоняет закрытие и возвращает вызов на доработку */
+  private rejectCompletion(taskId: string, reason: string, extraWorkSec = 60) {
+    const task = this.tasks.find(t => t.id === taskId);
+    if (!task || task.status !== 'AWAITING_CLOSE') return;
+
+    this.tasks = this.tasks.map(t => (t.id === taskId ? {
+      ...t,
+      status: 'WORKING' as const,
+      awaitingCloseAtSimSec: undefined,
+      targetWorkSec: Math.max((t.elapsedWorkSec || 0) + extraWorkSec, (t.targetWorkSec || 40) + extraWorkSec),
+      waitingReason: `На доработке: ${reason}`
     } : t));
+
+    this.toast(`Закрытие вызова ${taskId} отклонено: ${reason}. Бригада продолжает устранение.`);
     this.touch();
   }
 
@@ -804,12 +928,15 @@ export class ShiftEngine {
     this.emit({ type: 'toast', message, durationMs });
   }
 
-  private get isCustomMode() { return this.airfieldMode === 'CUSTOM'; }
+  private get isCustomMode() { return this.airfieldMode === 'CUSTOM' || this.airfieldMode === 'VDNKH'; }
 
   private recomputeAirfield() {
-    if (this.isCustomMode && this.customElements.length > 0) {
+    if (this.airfieldMode === 'VDNKH') {
+      this.activeStands = VDNKH_STANDS;
+      this.activeFacilities = VDNKH_FACILITIES;
+    } else if (this.isCustomMode && this.customElements.length > 0) {
       const cStands = extractCustomStands(this.customElements);
-      this.activeStands = cStands.length > 0 ? cStands : SVO_STANDS;
+      this.activeStands = cStands.length > 0 ? cStands : VDNKH_STANDS;
       this.activeFacilities = extractCustomFacilities(this.customElements);
     } else {
       this.activeStands = SVO_STANDS;
@@ -1000,6 +1127,10 @@ export class ShiftEngine {
    * смена, маршруты новых вызовов строятся в объезд.
    */
   private setAirfield(mode: AirfieldMode, elements: AirportElement[], connections: AirportConnection[]) {
+    if (mode === 'VDNKH') {
+      if (!elements || elements.length === 0) elements = VDNKH_ELEMENTS;
+      if (!connections || connections.length === 0) connections = VDNKH_CONNECTIONS;
+    }
     const modeChanged = mode !== this.airfieldMode;
     const layoutChanged = !sameLayout(elements, this.customElements) || !sameLayout(connections, this.customConnections);
     if (!modeChanged && !layoutChanged) return;
@@ -1042,7 +1173,7 @@ export class ShiftEngine {
 
     // 2. Смена этого аэропорта: знакомого — прежняя, нового — новая со своими людьми
     const saved = this.airports[key];
-    const where = mode === 'CUSTOM' ? 'Свой аэропорт' : 'Шереметьево';
+    const where = mode === 'VDNKH' ? 'ВДНХ (Аэропорт)' : mode === 'CUSTOM' ? 'Свой аэропорт' : 'Шереметьево';
     if (saved) {
       this.workers = saved.workers;
       this.tasks = saved.tasks;
@@ -1333,8 +1464,12 @@ export class ShiftEngine {
 
   /** Окружение аэродрома в общих модулях: чьи склады и чьи дороги действуют сейчас */
   private activateAirfieldModules(mode: AirfieldMode = this.airfieldMode) {
-    setCustomRouting(mode === 'CUSTOM');
-    setActivePartsStores(mode === 'CUSTOM' ? storesOfLayout(this.customElements) : SVO_PARTS_STORES);
+    const isCustom = mode === 'CUSTOM' || mode === 'VDNKH';
+    setCustomRouting(isCustom);
+    if (isCustom) {
+      configureCustomAirport(this.customElements, this.customConnections);
+    }
+    setActivePartsStores(isCustom ? storesOfLayout(this.customElements) : SVO_PARTS_STORES);
   }
 
   /** Закрытые участки Шереметьево по видам: для пеших и для транспорта (ограничение «для всех» — в оба) */
@@ -1391,7 +1526,7 @@ export class ShiftEngine {
   /** Закрытия действуют на граф: у Шереметьево таблицы путей, у своей схемы перекрытые соединения */
   private syncClosures(mode: AirfieldMode = this.airfieldMode) {
     this.applySvoClosures(mode);
-    if (mode !== 'CUSTOM') return;
+    if (mode !== 'CUSTOM' && mode !== 'VDNKH') return;
     // На своей схеме дороги общие для пеших и машин: перекрывается только ограничение «для всех»
     const wanted = new Set(this.closures.filter(c => c.kind === 'ROAD' && (c.for ?? 'ALL') === 'ALL').flatMap(c => c.targets));
     const held = this.closureConnectionIds;
@@ -1702,7 +1837,7 @@ export class ShiftEngine {
    */
   private declineAssignment(taskId: string, workerId: string, reason: string, byDispatcher = false, noCooldown = false) {
     const task = this.tasks.find(t => t.id === taskId);
-    if (!task || task.status !== 'DISPATCHED' || !task.crew.some(m => m.workerId === workerId)) return;
+    if (!task || (task.status !== 'DISPATCHED' && task.status !== 'WORKING' && task.status !== 'AWAITING_CLOSE') || !task.crew.some(m => m.workerId === workerId)) return;
     const crewIds = new Set(task.crew.map(m => m.workerId));
     const now = this.simClockSec;
     const decliner = this.workers.find(w => w.id === workerId);
@@ -2005,7 +2140,10 @@ export class ShiftEngine {
     const path = worker.pathWaypoints ?? [];
     if (path.length < 2) return { worker: placed, settled: false };
     const end = path[path.length - 1];
-    if (Math.hypot((end.x - fix.x) * 40, (end.y - fix.y) * 28) <= GPS_ARRIVED_M) {
+    const distM = Math.hypot((end.x - fix.x) * 40, (end.y - fix.y) * 28);
+    const currentTask = worker.currentTaskId ? this.tasks.find(t => t.id === worker.currentTaskId) : undefined;
+    const inZone = distM <= GPS_ARRIVED_M || (currentTask ? this.isInStandZone(currentTask.standId, fix) : false);
+    if (inZone) {
       return worker.awaitingAck ? { worker: placed, settled: true } : { worker: { ...placed, pathWaypoints: [end] }, settled: false };
     }
     // Остаток пути — от ближайшего к телефону участка маршрута
@@ -2057,7 +2195,7 @@ export class ShiftEngine {
         if (!worker.pathWaypoints || worker.pathWaypoints.length <= 1) {
           const currentTask = worker.currentTaskId ? this.tasks.find(t => t.id === worker.currentTaskId) : undefined;
           const targetStand = currentTask ? (this.standById.get(currentTask.standId) || this.activeStands.find(s => s.id === currentTask.standId)) : undefined;
-          const isAtDestination = targetStand ? Math.hypot(worker.x - targetStand.x, worker.y - targetStand.y) < 2.0 : true;
+          const isAtDestination = targetStand ? (Math.hypot(worker.x - targetStand.x, worker.y - targetStand.y) < 2.0 || this.isInStandZone(targetStand.id, worker)) : true;
           if (worker.status === 'IN_TRANSIT' && !isAtDestination) {
             // Не у стоянки и нет маршрута — ждёт объезда/пересчёта, не переводим в WORKING_ON_SITE
             return worker;
@@ -2271,13 +2409,31 @@ export class ShiftEngine {
         if (task.status !== 'WORKING' && mccOn && !mcc) mcc = this.startInspection(task);
         if (!mcc) {
           elapsedWorkSec += rate;
-          if (elapsedWorkSec >= (task.targetWorkSec || 40.0)) completedTaskIds.push(task.id);
+          if (elapsedWorkSec >= (task.targetWorkSec || 40.0)) {
+            if (this.regulation.requireCloseApproval !== false) {
+              status = 'AWAITING_CLOSE';
+              if (task.status !== 'AWAITING_CLOSE') {
+                this.toast(`Работы на стоянке ${task.standLabel} завершены бригадой. Ожидается подтверждение закрытия диспетчером.`);
+              }
+            } else {
+              completedTaskIds.push(task.id);
+            }
+          }
         } else {
           const step = this.stepMcc(task, mcc, rate, dtSec, partReady, mccOn, workerIdx);
           mcc = step.mcc;
           elapsedWorkSec = step.elapsedWorkSec;
           closure = step.closure ?? closure;
-          if (step.done) completedTaskIds.push(task.id);
+          if (step.done) {
+            if (this.regulation.requireCloseApproval !== false && !closure) {
+              status = 'AWAITING_CLOSE';
+              if (task.status !== 'AWAITING_CLOSE') {
+                this.toast(`Работы на стоянке ${task.standLabel} завершены бригадой. Ожидается подтверждение закрытия диспетчером.`);
+              }
+            } else {
+              completedTaskIds.push(task.id);
+            }
+          }
         }
       } else if (status === 'DISPATCHED') {
         const failsafeTransitSec = Math.max(60, Math.max(task.maxEtaMinutes || 10, task.partPlan?.readyEtaMin ?? 0) * 60 * 1.5);
@@ -2390,7 +2546,7 @@ export class ShiftEngine {
       const workStartedAtSimSec = dropMarks ? undefined : task.workStartedAtSimSec ?? (status === 'WORKING' ? this.simClockSec : undefined);
 
       // Оплаченное время: с выезда до конца работ; ночные секунды — по ночному тарифу
-      const paying = status === 'WORKING' || status === 'DISPATCHED';
+      const paying = status === 'WORKING' || status === 'DISPATCHED' || status === 'AWAITING_CLOSE';
       const paidSec = (task.paidSec ?? 0) + (paying ? dtSec * simSpeed : 0);
       const nightPaidSec = (task.nightPaidSec ?? 0) + (paying && this.dayPart === 'NIGHT' ? dtSec * simSpeed : 0);
 
@@ -2398,7 +2554,7 @@ export class ShiftEngine {
         ...task,
         crew: updatedCrew,
         maxEtaMinutes: updatedMaxEta,
-        waitingReason: isAllArrived || status === 'WORKING' ? undefined : (taskWaitingReason ?? task.waitingReason),
+        waitingReason: isAllArrived || status === 'WORKING' || status === 'AWAITING_CLOSE' ? undefined : (taskWaitingReason ?? task.waitingReason),
         arrivedCount: isAllArrived ? task.crew.length : arrivedCount,
         elapsedWorkSec,
         elapsedTransitSec,

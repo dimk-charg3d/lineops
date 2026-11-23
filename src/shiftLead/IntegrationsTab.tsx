@@ -505,6 +505,30 @@ const API_DOCS: ApiDocItem[] = [
     }
   },
   {
+    id: 'res-track',
+    category: 'RESOURCES',
+    method: 'POST',
+    path: '/api/v1/track',
+    summary: 'Приём телеметрии агентов (инженеры e-*, спецтехника v-*, ВС RA-*)',
+    scope: 'track',
+    description: 'Единая ручка приёма координат WGS-84 от внешних имитаторов, полевого инженера и скриптов. Одиночная точка или пакет points: [...]. Автофиксация прибытия в зону обслуживания.',
+    requestBody: {
+      obj: 'e-01',
+      lat: 55.8312,
+      lon: 37.6359,
+      t: '2026-12-03T09:14:20.123Z',
+      acc: 5,
+      spd: 0
+    },
+    responseStatus: 200,
+    responseBody: {
+      accepted: true,
+      applied: true,
+      obj: 'e-01',
+      t: '2026-12-03T09:14:20.123Z'
+    }
+  },
+  {
     id: 'res-stands',
     category: 'RESOURCES',
     method: 'GET',

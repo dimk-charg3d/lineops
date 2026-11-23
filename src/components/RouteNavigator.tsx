@@ -20,7 +20,7 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, ArrowUpLeft, ArrowUpRight, CornerUpLeft, CornerUpRight, Flag, Minus, Plus, Undo2 } from 'lucide-react';
+import { ArrowUp, ArrowUpLeft, ArrowUpRight, CornerUpLeft, CornerUpRight, Flag, Minus, Plus, Undo2, Volume2, VolumeX, AlertTriangle } from 'lucide-react';
 import type { MapScene } from '../services/mapScene';
 import {
   Pt, buildRoute, routeKey, projectOnRoute, pointAt, headingAt, findManeuvers, nextStep, instruction, formatDistance,
@@ -80,6 +80,9 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({ waypoints, posit
   const [overview, setOverview] = useState(false);
   const [step, setStep] = useState<NextStep | null>(null);
   const [left, setLeft] = useState<number>(route.total);
+  const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const voiceRef = useRef(voiceEnabled);
+  voiceRef.current = voiceEnabled;
 
   const worldRef = useRef<SVGGElement>(null);
   const meRef = useRef<SVGGElement>(null);
@@ -208,7 +211,19 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({ waypoints, posit
       const st = nextStep(r, man, L.s);
       const text = instruction(st, dest);
       const leftNow = Math.round((r.total - L.s) / 5) * 5;
-      if (text !== L.shownStep) { L.shownStep = text; setStep(st); }
+      if (text !== L.shownStep) {
+        L.shownStep = text;
+        setStep(st);
+        if (voiceRef.current && typeof window !== 'undefined' && 'speechSynthesis' in window && text) {
+          try {
+            window.speechSynthesis.cancel();
+            const u = new SpeechSynthesisUtterance(text);
+            u.lang = 'ru-RU';
+            u.rate = 1.05;
+            window.speechSynthesis.speak(u);
+          } catch {}
+        }
+      }
       if (leftNow !== L.shownLeft) { L.shownLeft = leftNow; setLeft(r.total - L.s); }
     };
     raf = requestAnimationFrame(frame);
@@ -277,17 +292,44 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({ waypoints, posit
       </svg>
 
       {/* Подсказка о ближайшем действии */}
-      <div className="absolute top-2 left-2 right-2 flex items-center gap-2.5 rounded-lg px-3 py-2" style={{ background: 'color-mix(in srgb, var(--surface) 92%, transparent)', border: '1px solid var(--border)', boxShadow: 'var(--shadow)' }} aria-live="polite">
-        <span className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0" style={{ background: 'var(--accent)', color: '#fff' }}>
-          <Icon className="w-5 h-5" />
-        </span>
-        <div className="min-w-0">
-          <div className="text-[14px] font-semibold leading-tight truncate">{step ? instruction(step, destination) : `Стоянка ${destination}`}</div>
-          <div className="text-[11.5px] leading-tight" style={{ color: 'var(--text-3)' }}>
-            Осталось <span className="num">{formatDistance(left)}</span>{leftMin != null && <> · ≈ <span className="num">{leftMin < 1 ? '< 1' : Math.round(leftMin)}</span> мин</>}
+      <div className="absolute top-2 left-2 right-2 flex items-center justify-between gap-2.5 rounded-lg px-3 py-2" style={{ background: 'color-mix(in srgb, var(--surface) 92%, transparent)', border: '1px solid var(--border)', boxShadow: 'var(--shadow)' }} aria-live="polite">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0" style={{ background: 'var(--accent)', color: '#fff' }}>
+            <Icon className="w-5 h-5" />
+          </span>
+          <div className="min-w-0">
+            <div className="text-[14px] font-semibold leading-tight truncate">{step ? instruction(step, destination) : `Стоянка ${destination}`}</div>
+            <div className="text-[11.5px] leading-tight" style={{ color: 'var(--text-3)' }}>
+              Осталось <span className="num">{formatDistance(left)}</span>{leftMin != null && <> · ≈ <span className="num">{leftMin < 1 ? '< 1' : Math.round(leftMin)}</span> мин</>}
+            </div>
           </div>
         </div>
+        <button
+          type="button"
+          className={`ui-btn ui-btn-icon shrink-0 ${voiceEnabled ? 'ui-btn-primary' : ''}`}
+          onClick={() => {
+            const next = !voiceEnabled;
+            setVoiceEnabled(next);
+            if (next && 'speechSynthesis' in window && step) {
+              const u = new SpeechSynthesisUtterance(instruction(step, destination));
+              u.lang = 'ru-RU';
+              window.speechSynthesis.speak(u);
+            }
+          }}
+          title={voiceEnabled ? 'Голосовые подсказки включены' : 'Включить голосовые подсказки'}
+          aria-label={voiceEnabled ? 'Выключить голос' : 'Включить голос'}
+        >
+          {voiceEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+        </button>
       </div>
+
+      {/* Предупреждение по маршруту: рулёжки и скоростной режим */}
+      {left <= 120 && (
+        <div className="absolute top-[62px] left-2 right-2 flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium" style={{ background: 'var(--warn-soft)', color: 'var(--warn)', border: '1px solid var(--warn)' }}>
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">Зона стоянки: скорость 5 км/ч, уступайте дорогу рулящим ВС</span>
+        </div>
+      )}
 
       {/* Масштаб: кнопки для одной руки в перчатке; щипок и колесо тоже работают */}
       <div className="absolute bottom-2 left-2 flex flex-col gap-1">

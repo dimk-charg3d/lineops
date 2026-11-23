@@ -407,6 +407,23 @@ export const integrationPaths = {
   },
   '/api/v1/workers/positions': { post: op(PEOPLE, 'Точки из трекеров, до 500. Сигнал пропал — движение считается по маршруту', { requestBody: body(obj({ positions: arr(obj({ worker: { type: 'string', description: 'id или табельный номер' }, lat: num, lon: num, accuracyM: num, at: { ...iso, description: 'Время измерения; старше 5 минут отклоняется' } }, ['worker'])) }, ['positions'])) }, { 200: ok(obj({ applied: int, rejected: arr(obj({ index: int, worker: str, error: str })) })), 400: fail('Неверные данные', ['bad_positions']) }) },
 
+  '/api/v1/track': {
+    post: op(PEOPLE, 'Единая ручка приёма координат агентов (ИТ-2026): одиночная точка или пакет', {
+      requestBody: body(obj({
+        obj: { type: 'string', description: 'Идентификатор агента: e-01, v-01, RA-73142' },
+        lat: { type: 'number', description: 'Широта WGS-84' },
+        lon: { type: 'number', description: 'Долгота WGS-84' },
+        t: { type: 'string', format: 'date-time', description: 'Время ISO 8601 UTC' },
+        acc: { type: 'number', description: 'Точность, метры' },
+        spd: { type: 'number', description: 'Скорость, м/с' },
+        points: { type: 'array', items: obj({ obj: str, lat: num, lon: num, t: iso, acc: num, spd: num }) }
+      }))
+    }, {
+      200: ok(obj({ accepted: bool, applied: bool, obj: str, t: str })),
+      400: fail('Неверные координаты или данные', ['bad_request'])
+    })
+  },
+
   '/api/v1/stands': { get: op(STANDS, 'Стоянки: номер, координаты, открытый вызов', { parameters: paging }, { 200: ok(list(ref('ApiStand'))) }) },
   '/api/v1/stands/off-stand': { post: op(STANDS, 'Борт вне стоянки: временная точка на поле. Её id передаётся в stand при создании вызова', { parameters: [idem], requestBody: body(obj({ lat: num, lon: num, aircraftType: str }, ['lat', 'lon', 'aircraftType'])) }, { 201: ok(ref('ApiStand'), 'Точка создана'), 400: fail('Неверные данные', ['outside_map', 'no_georeference', 'bad_phantom']) }) },
   '/api/v1/stands/off-stand/{id}': { delete: op(STANDS, 'Убрать точку. С закрытием вызова она убирается сама', { parameters: [pathId('id точки')] }, { 200: ok(removed), 404: fail('Нет такой точки', ['unknown_stand']), 409: fail('На точке открыт вызов', ['stand_has_call']) }) },

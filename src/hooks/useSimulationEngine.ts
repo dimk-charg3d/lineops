@@ -241,7 +241,7 @@ export function useSimulationEngine(
   const decideCascade = useCallback((taskId: string, workerId: string, approve: boolean) => send({ type: 'CASCADE_DECISION', taskId, workerId, approve }), [send]);
   // Склады для панелей: в браузере их видно по схеме, даже когда смену считает сервер
   useEffect(() => {
-    if (remote) setActivePartsStores(airfieldMode === 'CUSTOM' ? storesOfLayout(customElements) : SVO_PARTS_STORES);
+    if (remote) setActivePartsStores(airfieldMode !== 'SVO' ? storesOfLayout(customElements) : SVO_PARTS_STORES);
   }, [remote, airfieldMode, customElements]);
   const addClosure = useCallback((c: { kind: Closure['kind']; targets: string[]; label: string; reason: string; durationMin?: number; for?: Closure['for'] }) => send({ type: 'ADD_CLOSURE', ...c }), [send]);
   const clearClosure = useCallback((id: string) => send({ type: 'CLEAR_CLOSURE', id }), [send]);
@@ -253,6 +253,8 @@ export function useSimulationEngine(
   /** Решение MCC по дефекту: в браузере решающий — начальник смены за этим пультом */
   const mccDecision = useCallback((taskId: string, input: MccDecisionInput) => send({ type: 'MCC_DECISION', taskId, by: 'начальник смены', ...input }), [send]);
   const unassignWorker = useCallback((taskId: string, workerId: string, reason: string) => send({ type: 'UNASSIGN', taskId, workerId, reason }), [send]);
+  const approveCompletion = useCallback((taskId: string, note?: string) => send({ type: 'APPROVE_COMPLETION', taskId, by: 'диспетчер', ...(note ? { note } : {}) }), [send]);
+  const rejectCompletion = useCallback((taskId: string, reason: string) => send({ type: 'REJECT_COMPLETION', taskId, reason }), [send]);
 
   // Регламент — у ядра смены. С сервером действует серверный: по нему и форма вызова считает норматив
   const regulation = state.regulation ?? getRegulation();
@@ -381,6 +383,8 @@ export function useSimulationEngine(
     respondToNotification,
     withdrawFromCall,
     unassignWorker,
+    approveCompletion,
+    rejectCompletion,
     decideCascade,
     addClosure,
     clearClosure,

@@ -33,4 +33,16 @@ describe('GPS инженера', () => {
     // схема повёрнута к северу, масштаб почти единица: важна длина смещения
     expect(Math.hypot((second.x - 40) * 40, (second.y - 60) * 28)).toBeCloseTo(110.54 * 1.0057, 0);
   });
+
+  it('поддерживает кастомную проекцию (полигон ВДНХ)', () => {
+    const vdnkhToMap = (lat: number, lon: number) => ({
+      x: 50 + (lon - 37.628713) * 62518 / 40,
+      y: 50 + (55.833005 - lat) * 110540 / 28
+    });
+    const g = new GpsMapper(vdnkhToMap, p => p.x >= 0 && p.x <= 100 && p.y >= 0 && p.y <= 100);
+    const fix = g.map(55.833005, 37.628713, 5, { x: 0, y: 0 });
+    expect(fix.relative).toBe(false);
+    expect(fix.x).toBeCloseTo(50, 1);
+    expect(fix.y).toBeCloseTo(50, 1);
+  });
 });

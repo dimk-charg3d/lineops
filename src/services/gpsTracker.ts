@@ -9,11 +9,21 @@ export interface GpsFix { x: number; y: number; accuracyM: number; /** Точк�
 
 export class GpsMapper {
   private anchor: { dx: number; dy: number } | null = null;
+  private readonly toMap: (lat: number, lon: number) => { x: number; y: number };
+  private readonly isInside: (p: { x: number; y: number }) => boolean;
+
+  constructor(
+    toMap?: (lat: number, lon: number) => { x: number; y: number },
+    isInside?: (p: { x: number; y: number }) => boolean
+  ) {
+    this.toMap = toMap || latLonToMap;
+    this.isInside = isInside || insideMap;
+  }
 
   /** current — где инженер на карте сейчас: нужно только для привязки вне аэродрома */
   map(lat: number, lon: number, accuracyM: number, current: { x: number; y: number }): GpsFix {
-    const p = latLonToMap(lat, lon);
-    if (insideMap(p)) { this.anchor = null; return { ...p, accuracyM, relative: false }; }
+    const p = this.toMap(lat, lon);
+    if (this.isInside(p)) { this.anchor = null; return { ...p, accuracyM, relative: false }; }
     if (!this.anchor) this.anchor = { dx: current.x - p.x, dy: current.y - p.y };
     return { x: Math.max(0, Math.min(100, p.x + this.anchor.dx)), y: Math.max(0, Math.min(100, p.y + this.anchor.dy)), accuracyM, relative: true };
   }

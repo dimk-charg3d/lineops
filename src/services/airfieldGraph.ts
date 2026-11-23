@@ -33,6 +33,8 @@ export interface RouteResult {
   distanceMeters: number;
   /** Достижима ли целевая стоянка по нарисованным дорогам */
   reachable: boolean;
+  /** Время проезда по сегментам с учётом их скоростей (км/ч), мин */
+  durationMinutes?: number;
 }
 
 /** Расчет метрического расстояния между точками (масштаб: 100% = 4000x2800 м) */
@@ -267,6 +269,7 @@ function attachPointToGraph(point: Point2D, graph: Graph): number {
   let nearestVertex = -1;
   let nearestVertexDistance = Infinity;
   graph.vertices.forEach((vertex, index) => {
+    if (graph.adj[index].length === 0) return;
     const distance = distBetweenMeters(point, vertex);
     if (distance < nearestVertexDistance) {
       nearestVertexDistance = distance;
@@ -408,7 +411,8 @@ export function computeCustomAirfieldRoute(
   start: { x: number; y: number },
   target: { x: number; y: number },
   elements: AirportElement[],
-  connections: AirportConnection[]
+  connections: AirportConnection[],
+  options?: { isVehicle?: boolean; pedestrian?: boolean }
 ): RouteResult {
   const directDist = distBetweenMeters(start, target);
 
@@ -417,14 +421,18 @@ export function computeCustomAirfieldRoute(
     return { points: pts, waypoints: pts, distanceMeters: Math.max(10, directDist), reachable: false };
   }
 
-  const entry = cachedGraph(elements, connections);
+  const isVeh = options?.isVehicle !== false && !options?.pedestrian;
+  // Пешеходам категорически запрещён выход на ВПП (runway) без допуска
+  const effectiveConns = isVeh ? connections : connections.filter(c => c.roadType !== "runway");
+
+  const entry = cachedGraph(elements, effectiveConns);
   const base = entry.graph;
 
   if (base.edges.length === 0) {
     return { points: [], waypoints: [], distanceMeters: Infinity, reachable: false };
   }
 
-  const routeKey = `${start.x.toFixed(3)},${start.y.toFixed(3)}>${target.x.toFixed(3)},${target.y.toFixed(3)}`;
+  const routeKey = `${start.x.toFixed(3)},${start.y.toFixed(3)}>${target.x.toFixed(3)},${target.y.toFixed(3)}:${isVeh ? "V" : "P"}`;
   const cached = entry.routes.get(routeKey);
   if (cached) return { ...cached, points: cached.points.slice(), waypoints: cached.waypoints.slice() };
   const remember = (res: RouteResult): RouteResult => {
@@ -499,16 +507,37 @@ export function computeCustomAirfieldRoute(
     return remember({ points: fullPath, waypoints: fullPath, distanceMeters: 0, reachable: true });
   }
 
-  // Calculate real distance along the road graph
+  // Calculate real distance and duration along the road graph with speed limits
+  const ws = getWeatherSpeeds();
   let totalDistanceMeters = 0;
+  let totalDurationMin = 0;
   for (let i = 0; i < fullPath.length - 1; i++) {
-    totalDistanceMeters += distBetweenMeters(fullPath[i], fullPath[i + 1]);
+    const d = distBetweenMeters(fullPath[i], fullPath[i + 1]);
+    totalDistanceMeters += d;
+    // Определение скоростного режима участка (5-300 км/ч)
+    const midX = (fullPath[i].x + fullPath[i + 1].x) / 2;
+    const midY = (fullPath[i].y + fullPath[i + 1].y) / 2;
+    let segSpd: number | undefined;
+    for (const c of effectiveConns) {
+      if (!c.points || c.points.length < 2) continue;
+      for (let j = 0; j < c.points.length - 1; j++) {
+        const pr = projectPointOnSegment({ x: midX, y: midY }, c.points[j], c.points[j + 1]);
+        if (pr.distMeters < 5) {
+          segSpd = c.spdKmh;
+          break;
+        }
+      }
+      if (segSpd !== undefined) break;
+    }
+    const speedKmH = isVeh ? (segSpd ?? ws.vehicleKmH) : Math.min(ws.pedestrianKmH, segSpd ?? ws.pedestrianKmH);
+    totalDurationMin += d / ((Math.max(1, speedKmH) * 1000) / 60);
   }
 
   return remember({
     points: fullPath,
     waypoints: fullPath,
     distanceMeters: Math.max(10, totalDistanceMeters),
+    durationMinutes: Math.max(0.1, Number(totalDurationMin.toFixed(2))),
     reachable: true
   });
 }
@@ -529,8 +558,9 @@ export function calculateModularWorkerEta(
   const speedKmH = isVehicle ? ws.vehicleKmH : walkKmH;
   const speedMetersPerMin = (speedKmH * 1000) / 60;
 
-  const route = computeCustomAirfieldRoute({ x: worker.x, y: worker.y }, { x: stand.x, y: stand.y }, elements, connections);
-  const travelMin = route.distanceMeters / speedMetersPerMin;
+  const effectiveConns = isVehicle ? connections : connections.filter(c => c.roadType !== "runway");
+  const route = computeCustomAirfieldRoute({ x: worker.x, y: worker.y }, { x: stand.x, y: stand.y }, elements, effectiveConns, { isVehicle });
+  const travelMin = route.durationMinutes ?? (route.distanceMeters / speedMetersPerMin);
   const penaltyMin = isVehicle ? 0.3 : 0;
   const etaMinutes = Math.max(0.2, Number((travelMin + penaltyMin).toFixed(1)));
 
@@ -546,11 +576,13 @@ export function calculateModularWorkerEta(
     const driveMpm = (ws.vehicleKmH * 1000) / 60;
     let best: { eta: number; dist: number; waypoints: { x: number; y: number }[]; label: string; id: string } | null = null;
     for (const p of getParkingsWithVehicles(requiredVehicle)) {
-      const leg1 = computeCustomAirfieldRoute({ x: worker.x, y: worker.y }, { x: p.x, y: p.y }, elements, connections);
-      const leg2 = computeCustomAirfieldRoute({ x: p.x, y: p.y }, { x: stand.x, y: stand.y }, elements, connections);
+      const leg1 = computeCustomAirfieldRoute({ x: worker.x, y: worker.y }, { x: p.x, y: p.y }, elements, connections.filter(c => c.roadType !== "runway"), { isVehicle });
+      const leg2 = computeCustomAirfieldRoute({ x: p.x, y: p.y }, { x: stand.x, y: stand.y }, elements, connections, { isVehicle: true });
       if (!leg1.reachable || !leg2.reachable) continue;
       if (!Number.isFinite(leg1.distanceMeters) || !Number.isFinite(leg2.distanceMeters)) continue;
-      const eta = leg1.distanceMeters / (isVehicle ? driveMpm : walkMpm) + getRegulation().vehicleBoardingMin + leg2.distanceMeters / driveMpm + 0.3;
+      const leg1Min = leg1.durationMinutes ?? (leg1.distanceMeters / (isVehicle ? driveMpm : walkMpm));
+      const leg2Min = leg2.durationMinutes ?? (leg2.distanceMeters / driveMpm);
+      const eta = leg1Min + getRegulation().vehicleBoardingMin + leg2Min + 0.3;
       if (!best || eta < best.eta) {
         best = { eta, dist: leg1.distanceMeters + leg2.distanceMeters, waypoints: [...leg1.waypoints, ...leg2.waypoints.slice(1)], label: p.label, id: p.id };
       }
