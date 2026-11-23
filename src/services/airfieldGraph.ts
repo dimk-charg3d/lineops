@@ -159,11 +159,13 @@ function getSegmentIntersection(a: Point2D, b: Point2D, c: Point2D, d: Point2D):
  */
 function buildCompleteAirfieldGraph(elements: AirportElement[], connections: AirportConnection[]) {
   // 1. Collect all raw road segments
-  const rawSegments: { p1: Point2D; p2: Point2D }[] = [];
+  const rawSegments: { p1: Point2D; p2: Point2D; spdKmh?: number; roadType?: string }[] = [];
 
   connections.forEach(conn => {
     // Перекрытая дорога в граф не попадает — маршруты идут в объезд
     if (conn.closed) return;
+    const spdKmh = conn.spdKmh;
+    const roadType = conn.roadType;
     const routePts: Point2D[] = conn.points && conn.points.length >= 2
       ? conn.points
       : (conn.from && conn.to
@@ -178,13 +180,13 @@ function buildCompleteAirfieldGraph(elements: AirportElement[], connections: Air
       const a = routePts[i];
       const b = routePts[i + 1];
       if (Math.hypot(b.x - a.x, b.y - a.y) > 0.01) {
-        rawSegments.push({ p1: { x: a.x, y: a.y }, p2: { x: b.x, y: b.y } });
+        rawSegments.push({ p1: { x: a.x, y: a.y }, p2: { x: b.x, y: b.y }, spdKmh, roadType });
       }
     }
   });
 
   // 2. Split crossing segments at intersections
-  const segments: { p1: Point2D; p2: Point2D }[] = [...rawSegments];
+  const segments: { p1: Point2D; p2: Point2D; spdKmh?: number; roadType?: string }[] = [...rawSegments];
   let changed = true;
   let iterations = 0;
   while (changed && iterations < 20) {
@@ -199,10 +201,10 @@ function buildCompleteAirfieldGraph(elements: AirportElement[], connections: Air
           segments.splice(j, 1);
           segments.splice(i, 1);
 
-          segments.push({ p1: s1.p1, p2: inter });
-          segments.push({ p1: inter, p2: s1.p2 });
-          segments.push({ p1: s2.p1, p2: inter });
-          segments.push({ p1: inter, p2: s2.p2 });
+          segments.push({ p1: s1.p1, p2: inter, spdKmh: s1.spdKmh, roadType: s1.roadType });
+          segments.push({ p1: inter, p2: s1.p2, spdKmh: s1.spdKmh, roadType: s1.roadType });
+          segments.push({ p1: s2.p1, p2: inter, spdKmh: s2.spdKmh, roadType: s2.roadType });
+          segments.push({ p1: inter, p2: s2.p2, spdKmh: s2.spdKmh, roadType: s2.roadType });
 
           changed = true;
           break;
@@ -233,29 +235,29 @@ function buildCompleteAirfieldGraph(elements: AirportElement[], connections: Air
     elemVertexMap.set(e.id, idx);
   });
 
-  const edges: { u: number; v: number; dist: number }[] = [];
+  const edges: { u: number; v: number; dist: number; spdKmh?: number; roadType?: string }[] = [];
   const edgeSet = new Set<string>();
-  const addEdge = (u: number, v: number) => {
+  const addEdge = (u: number, v: number, spdKmh?: number, roadType?: string) => {
     if (u === v) return;
     const key = u < v ? `${u}_${v}` : `${v}_${u}`;
     if (!edgeSet.has(key)) {
       edgeSet.add(key);
       const d = Math.max(1, distBetweenMeters(vertices[u], vertices[v]));
-      edges.push({ u, v, dist: d });
+      edges.push({ u, v, dist: d, spdKmh, roadType });
     }
   };
 
   segments.forEach(seg => {
     const u = findOrAddVertex(seg.p1);
     const v = findOrAddVertex(seg.p2);
-    addEdge(u, v);
+    addEdge(u, v, seg.spdKmh, seg.roadType);
   });
 
   // Build adjacency list
-  const adj: { to: number; dist: number }[][] = Array.from({ length: vertices.length }, () => []);
+  const adj: { to: number; dist: number; spdKmh?: number; roadType?: string }[][] = Array.from({ length: vertices.length }, () => []);
   edges.forEach(e => {
-    adj[e.u].push({ to: e.v, dist: e.dist });
-    adj[e.v].push({ to: e.u, dist: e.dist });
+    adj[e.u].push({ to: e.v, dist: e.dist, spdKmh: e.spdKmh, roadType: e.roadType });
+    adj[e.v].push({ to: e.u, dist: e.dist, spdKmh: e.spdKmh, roadType: e.roadType });
   });
 
   return { vertices, edges, adj };
@@ -279,7 +281,7 @@ function attachPointToGraph(point: Point2D, graph: Graph): number {
 
   if (nearestVertex >= 0 && nearestVertexDistance <= 0.5) return nearestVertex;
 
-  let bestProjection: { edge: { u: number; v: number }; point: Point2D; distance: number } | null = null;
+  let bestProjection: { edge: { u: number; v: number; dist: number; spdKmh?: number; roadType?: string }; point: Point2D; distance: number } | null = null;
   for (const edge of graph.edges) {
     const projection = projectPointOnSegment(point, graph.vertices[edge.u], graph.vertices[edge.v]);
     if (!bestProjection || projection.distMeters < bestProjection.distance) {
@@ -296,8 +298,10 @@ function attachPointToGraph(point: Point2D, graph: Graph): number {
   // Список соседей вершины общий с кэшированным графом — правим его копию
   const addAttachedEdge = (to: number) => {
     const distance = distBetweenMeters(bestProjection!.point, graph.vertices[to]);
-    graph.adj[pointIndex].push({ to, dist: distance });
-    graph.adj[to] = [...graph.adj[to], { to: pointIndex, dist: distance }];
+    const spd = bestProjection!.edge.spdKmh;
+    const rt = bestProjection!.edge.roadType;
+    graph.adj[pointIndex].push({ to, dist: distance, spdKmh: spd, roadType: rt });
+    graph.adj[to] = [...graph.adj[to], { to: pointIndex, dist: distance, spdKmh: spd, roadType: rt }];
   };
   addAttachedEdge(bestProjection.edge.u);
   addAttachedEdge(bestProjection.edge.v);
@@ -305,7 +309,7 @@ function attachPointToGraph(point: Point2D, graph: Graph): number {
 }
 
 /** Соединяет подряд идущие точки, лежащие на ребре (вершины и присоединённые точки) */
-function linkPointsOnEdge(graph: Graph, edge: { u: number; v: number }): void {
+function linkPointsOnEdge(graph: Graph, edge: { u: number; v: number; dist: number; spdKmh?: number; roadType?: string }): void {
   const a = graph.vertices[edge.u];
   const b = graph.vertices[edge.v];
   const pointsOnEdge = graph.vertices
@@ -319,10 +323,10 @@ function linkPointsOnEdge(graph: Graph, edge: { u: number; v: number }): void {
     if (from === to) continue;
     const distance = distBetweenMeters(graph.vertices[from], graph.vertices[to]);
     if (!graph.adj[from].some(item => item.to === to)) {
-      graph.adj[from] = [...graph.adj[from], { to, dist: distance }];
+      graph.adj[from] = [...graph.adj[from], { to, dist: distance, spdKmh: edge.spdKmh, roadType: edge.roadType }];
     }
     if (!graph.adj[to].some(item => item.to === from)) {
-      graph.adj[to] = [...graph.adj[to], { to: from, dist: distance }];
+      graph.adj[to] = [...graph.adj[to], { to: from, dist: distance, spdKmh: edge.spdKmh, roadType: edge.roadType }];
     }
   }
 }
@@ -358,16 +362,36 @@ interface GraphCacheEntry { elements: AirportElement[]; graph: Graph; routes: Ma
 const graphCache = new WeakMap<AirportConnection[], GraphCacheEntry>();
 const ROUTE_CACHE_MAX = 8000;
 
-const nonRunwayCache = new WeakMap<AirportConnection[], AirportConnection[]>();
+const effectiveConnCache = new WeakMap<AirportConnection[], Map<string, AirportConnection[]>>();
+
 function getEffectiveConnections(connections: AirportConnection[], isVeh: boolean, allowRunway = false): AirportConnection[] {
   if (allowRunway) return connections;
-  // Наземному транспорту и пешеходам запрещён выезд/выход на активную ВПП (runway) без спецдопуска
-  let cached = nonRunwayCache.get(connections);
-  if (!cached) {
-    cached = connections.filter(c => c.roadType !== "runway");
-    nonRunwayCache.set(connections, cached);
+
+  let map = effectiveConnCache.get(connections);
+  if (!map) {
+    map = new Map();
+    effectiveConnCache.set(connections, map);
   }
-  return cached;
+  const key = isVeh ? 'V' : 'P';
+  let filtered = map.get(key);
+  if (filtered) return filtered;
+
+  const hasTypedAirfield = connections.some(c => c.roadType === 'service' || c.roadType === 'taxi' || c.roadType === 'pedestrian');
+  if (!hasTypedAirfield) {
+    filtered = connections.filter(c => !c.closed && c.roadType !== 'runway');
+  } else {
+    filtered = connections.filter(c => {
+      if (c.closed) return false;
+      const rt = c.roadType;
+      // Перронные зоны воздушных судов (ВПП и рулёжки) закрыты для штатного движения агентов
+      if (rt === 'runway' || rt === 'taxi') return false;
+      // Пешеходные дорожки закрыты для автотранспорта
+      if (isVeh && rt === 'pedestrian') return false;
+      return true;
+    });
+  }
+  map.set(key, filtered);
+  return filtered;
 }
 
 let lastGraphCache: { key: string; entry: GraphCacheEntry } | null = null;
@@ -388,7 +412,7 @@ function cachedGraph(elements: AirportElement[], connections: AirportConnection[
   return entry;
 }
 
-/** Двоичная куча «вершина — расстояние» для Дейкстры */
+/** Двоичная куча «вершина — расстояние/время» для Дейкстры */
 class MinHeap {
   private items: { v: number; d: number }[] = [];
   get size() { return this.items.length; }
@@ -442,11 +466,11 @@ export function computeCustomAirfieldRoute(
   }
 
   const isVeh = options?.isVehicle !== false && !options?.pedestrian;
-  // Наземному транспорту и пешеходам запрещён выезд/выход на ВПП без спецдопуска
-  const effectiveConns = getEffectiveConnections(connections, isVeh, options?.allowRunway ?? false);
+  // Наземному транспорту и пешеходам запрещён выезд/выход на ВПП и рулёжки без спецдопуска
+  let effectiveConns = getEffectiveConnections(connections, isVeh, options?.allowRunway ?? false);
 
-  const entry = cachedGraph(elements, effectiveConns);
-  const base = entry.graph;
+  let entry = cachedGraph(elements, effectiveConns);
+  let base = entry.graph;
 
   if (base.edges.length === 0) {
     return { points: [], waypoints: [], distanceMeters: Infinity, reachable: false };
@@ -462,42 +486,67 @@ export function computeCustomAirfieldRoute(
   };
 
   // Запрос работает с лёгкой копией: общие списки соседей не меняются
-  const graph: Graph = { vertices: base.vertices.slice(), edges: base.edges, adj: base.adj.slice() };
-  const { vertices, adj } = graph;
-  const baseVertexCount = vertices.length;
+  let graph: Graph = { vertices: base.vertices.slice(), edges: base.edges, adj: base.adj.slice() };
+  let { vertices, adj } = graph;
+  let baseVertexCount = vertices.length;
 
-  const startNode = attachPointToGraph(start, graph);
-  const targetNode = attachPointToGraph(target, graph);
+  let startNode = attachPointToGraph(start, graph);
+  let targetNode = attachPointToGraph(target, graph);
+
+  // Если целевая точка недостижима на изолированной сети, выполняем безопасный фоллбэк с допуском
+  if ((startNode < 0 || targetNode < 0) && !options?.allowRunway) {
+    effectiveConns = getEffectiveConnections(connections, isVeh, true);
+    entry = cachedGraph(elements, effectiveConns);
+    base = entry.graph;
+    graph = { vertices: base.vertices.slice(), edges: base.edges, adj: base.adj.slice() };
+    vertices = graph.vertices;
+    adj = graph.adj;
+    baseVertexCount = vertices.length;
+    startNode = attachPointToGraph(start, graph);
+    targetNode = attachPointToGraph(target, graph);
+  }
+
   if (startNode < 0 || targetNode < 0) {
     return remember({ points: [], waypoints: [], distanceMeters: Infinity, reachable: false });
   }
   if (vertices.length > baseVertexCount) connectPointsAlongOriginalEdges(graph, baseVertexCount);
 
-  // Dijkstra Shortest Path Search (двоичная куча, остановка на цели)
-  const dist = new Array(vertices.length).fill(Infinity);
+  // Dijkstra Shortest Time Path Search (минимизация времени движения с учётом скоростных знаков)
+  const ws = getWeatherSpeeds();
+  const maxSpd = isVeh ? ws.vehicleKmH : ws.pedestrianKmH;
+
+  const distTimeSec = new Array(vertices.length).fill(Infinity);
   const prev = new Array(vertices.length).fill(-1);
   const heap = new MinHeap();
 
-  dist[startNode] = 0;
+  distTimeSec[startNode] = 0;
   heap.push(startNode, 0);
 
   while (heap.size > 0) {
     const { v: u, d } = heap.pop();
-    if (d > dist[u]) continue;
+    if (d > distTimeSec[u]) continue;
     if (u === targetNode) break;
     for (const edge of adj[u]) {
-      const alt = d + edge.dist;
-      if (alt < dist[edge.to]) {
-        dist[edge.to] = alt;
+      const edgeSpd = edge.spdKmh && edge.spdKmh > 0 ? edge.spdKmh : maxSpd;
+      const speedKmH = Math.min(maxSpd, edgeSpd);
+      const edgeCostSec = (edge.dist / ((Math.max(1, speedKmH) * 1000) / 3600));
+      const alt = d + edgeCostSec;
+      if (alt < distTimeSec[edge.to]) {
+        distTimeSec[edge.to] = alt;
         prev[edge.to] = u;
         heap.push(edge.to, alt);
       }
     }
   }
 
+  // Если путь не найден при строгой фильтрации, повторяем с допуском полос
+  if (distTimeSec[targetNode] === Infinity && !options?.allowRunway) {
+    return computeCustomAirfieldRoute(start, target, elements, connections, { ...options, allowRunway: true });
+  }
+
   // Reconstruct graph path
   const graphPath: Point2D[] = [];
-  if (dist[targetNode] < Infinity) {
+  if (distTimeSec[targetNode] < Infinity) {
     let curr = targetNode;
     while (curr !== -1) {
       graphPath.unshift({ x: vertices[curr].x, y: vertices[curr].y });
@@ -528,7 +577,6 @@ export function computeCustomAirfieldRoute(
   }
 
   // Calculate real distance and duration along the road graph with speed limits
-  const ws = getWeatherSpeeds();
   let totalDistanceMeters = 0;
   let totalDurationMin = 0;
   for (let i = 0; i < fullPath.length - 1; i++) {
