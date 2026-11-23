@@ -405,6 +405,8 @@ export interface Worker {
   vehicle: VehicleType;
   /** ID текущей выполняемой задачи (если назначен) */
   currentTaskId?: string;
+  /** Живая сессия в PWA инженера (/engineer) или реальный трекинг GPS */
+  isLiveSession?: boolean;
   /** Массив путевых точек запланированного маршрута по графу */
   pathWaypoints?: { x: number; y: number }[];
   /** Геопозиция с телефона. live — точки идут; иначе позиция досчитывается по маршруту */

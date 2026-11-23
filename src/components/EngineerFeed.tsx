@@ -123,6 +123,8 @@ interface EngineerFeedProps {
   onEmergencyAck?: (sheltered: boolean) => void;
   /** Осмотр закончен: что нашёл (решение MCC). Без ответа за минуту дефект считается подтверждённым */
   onFinding?: (taskId: string, finding: MccFinding, note?: string) => void;
+  /** Завершить работы по вызову */
+  onFinishWork?: (taskId: string) => void;
 }
 
 /** Последний вызов, закрытый без устранения: отложен по MEL или дефект не подтвердился — «вы свободны» */
@@ -132,7 +134,7 @@ export function recentClosure(history: CrewNotification[], dismissed: ReadonlySe
 
 const WITHDRAW_REASONS = ['поломка машины', 'другое срочное поручение', 'плохое самочувствие'];
 
-export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, history, task, simClockSec, onRespond, onWithdraw, onSetPriority, scene, emergency, onEmergencyAck, onFinding }) => {
+export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, history, task, simClockSec, onRespond, onWithdraw, onSetPriority, scene, emergency, onEmergencyAck, onFinding, onFinishWork }) => {
   const [confirmWithdraw, setConfirmWithdraw] = React.useState(false);
   const [confirmPriority, setConfirmPriority] = React.useState(false);
   const [hasTools, setHasTools] = React.useState(true);
@@ -348,6 +350,18 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                     {hasTools ? 'В наличии ✓' : 'Получить'}
                   </button>
                 </div>
+              )}
+
+              {/* Ручное подтверждение завершения работ инженером */}
+              {onFinishWork && task?.id && current.status === 'ACCEPTED' && (
+                <button
+                  type="button"
+                  className="ui-btn ui-btn-primary w-full py-2.5 font-semibold text-[13px] shadow-sm flex items-center justify-center gap-2"
+                  onClick={() => onFinishWork(task.id!)}
+                >
+                  <Check className="w-4 h-4" />
+                  Работы выполнены
+                </button>
               )}
 
               {askFinding && task?.id && (

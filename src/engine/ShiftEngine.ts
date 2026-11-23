@@ -93,6 +93,7 @@ import { followPath, sameLayout, startFromHere, vehicleKinematicFactor } from '.
 import { ScenarioDirector, ScenarioHost } from './scenarios';
 import { PartsDesk, PartsHost } from './partsDesk';
 import { SlaRisk, slaRisks } from '../services/slaRisk';
+import { snapToVdnkhRoads } from '../services/gpsTracker';
 import { latLonToMap, mapToLatLon } from '../constants/svo/geo';
 import { customGeoOf } from '../services/customGeo';
 import { buildCallTask } from '../services/callFactory';
@@ -422,6 +423,7 @@ export class ShiftEngine {
       case 'REMOVE_WORKER': return this.removeWorker(cmd.workerId);
       case 'SET_REGULATION': return this.setRegulation(cmd.regulation);
       case 'SET_PARTS_STOCK': return this.parts.setStock(cmd.items);
+      case 'SET_LIVE_WORKER': return this.setLiveWorker(cmd.workerId, cmd.live);
       case 'FINISH_WORK': return this.finishWork(cmd.taskId);
       case 'APPROVE_COMPLETION': return this.approveCompletion(cmd.taskId, cmd.by, cmd.note);
       case 'REJECT_COMPLETION': return this.rejectCompletion(cmd.taskId, cmd.reason, cmd.extraWorkSec);
@@ -535,9 +537,17 @@ export class ShiftEngine {
     return slaRisks(this.tasks, this.workers, this.simClockSec, this.regulation.slaWarnMin);
   }
 
-  /** Широта и долгота в единицах карты; на ВДНХ и своем полигоне с привязкой */
+  setLiveWorker(workerId: string, live = true) {
+    this.workers = this.workers.map(w => w.id === workerId ? { ...w, isLiveSession: live } : w);
+    return this.touch();
+  }
+
+  /** Широта и долгота в единицах карты; на ВДНХ и своем полигоне с привязкой и наложением на граф дорог */
   geoToMap(lat: number, lon: number): { x: number; y: number } | null {
-    if (this.airfieldMode === 'VDNKH') return VDNKH_GEO.latLonToMap(lat, lon);
+    if (this.airfieldMode === 'VDNKH') {
+      const p = VDNKH_GEO.latLonToMap(lat, lon);
+      return snapToVdnkhRoads(p);
+    }
     return this.isCustomMode ? customGeoOf(this.customElements)?.toMap(lat, lon) ?? null : latLonToMap(lat, lon);
   }
 
@@ -2120,7 +2130,9 @@ export class ShiftEngine {
   /** Движение сотрудников: посадка, путь по графу, возврат, обход сектора */
   private gpsFix(cmd: { workerId: string; x: number; y: number; accuracyM: number; relative?: boolean }) {
     if (!this.workers.some(w => w.id === cmd.workerId)) return;
-    this.gpsFixes.set(cmd.workerId, { x: cmd.x, y: cmd.y, accuracyM: cmd.accuracyM, relative: cmd.relative, at: this.now() });
+    const pt = this.airfieldMode === 'VDNKH' ? snapToVdnkhRoads({ x: cmd.x, y: cmd.y }) : { x: cmd.x, y: cmd.y };
+    this.workers = this.workers.map(w => w.id === cmd.workerId ? { ...w, isLiveSession: true } : w);
+    this.gpsFixes.set(cmd.workerId, { x: pt.x, y: pt.y, accuracyM: cmd.accuracyM, relative: cmd.relative, at: this.now() });
   }
 
   /**
@@ -2134,7 +2146,12 @@ export class ShiftEngine {
     if (this.now() - fix.at > GPS_LOST_MS) {
       return { worker: worker.gps?.live ? { ...worker, gps: { ...worker.gps, live: false } } : worker, settled: false };
     }
-    const placed: Worker = { ...worker, x: fix.x, y: fix.y, gps: { live: true, accuracyM: fix.accuracyM, ...(fix.relative ? { relative: true } : {}) } };
+    // Если у инженера нет активных назначенных заявок, его геопозиция не отображается на карте
+    if (worker.isLiveSession && !worker.currentTaskId) {
+      return { worker: { ...worker, isLiveSession: true }, settled: false };
+    }
+    const pt = this.airfieldMode === 'VDNKH' ? snapToVdnkhRoads({ x: fix.x, y: fix.y }) : { x: fix.x, y: fix.y };
+    const placed: Worker = { ...worker, x: pt.x, y: pt.y, isLiveSession: true, gps: { live: true, accuracyM: fix.accuracyM, ...(fix.relative ? { relative: true } : {}) } };
     if (worker.status === 'BOARDING_VEHICLE') return { worker: placed, settled: false };
     if (worker.status !== 'IN_TRANSIT' && worker.status !== 'RETURNING_TO_BASE') return { worker: placed, settled: true };
     const path = worker.pathWaypoints ?? [];
@@ -2407,7 +2424,12 @@ export class ShiftEngine {
       if (status === 'WORKING') {
         const rate = (dtSec * simSpeed) / ((WEATHER_PROFILES[this.weatherMode]?.workFactor ?? 1) * DAY_PART_PROFILES[this.dayPart].workFactor);
         if (task.status !== 'WORKING' && mccOn && !mcc) mcc = this.startInspection(task);
-        if (!mcc) {
+        const hasLiveWorker = task.crew.some(m => workerIdx.get(m.workerId)?.isLiveSession);
+        if (hasLiveWorker) {
+          // У живого рабочего отключен синтетический таймер работы у борта (не закрывать через 30с автоматически).
+          // Заявка переходит в статус завершения ТОЛЬКО по ручному подтверждению («Работы выполнены»).
+          elapsedWorkSec = Math.min((task.targetWorkSec || 40.0) * 0.95, elapsedWorkSec + rate * 0.05);
+        } else if (!mcc) {
           elapsedWorkSec += rate;
           if (elapsedWorkSec >= (task.targetWorkSec || 40.0)) {
             if (this.regulation.requireCloseApproval !== false) {

@@ -849,6 +849,9 @@ export class ShiftHost {
     } else if (client.role === ROLES.ENGINEER) {
       this.#safeSend(client, { t: 'host', online: true });
       this.#safeSend(client, this.#engineerView(client.workerId, state));
+      if (client.workerId) {
+        try { this.engine.dispatch({ type: 'SET_LIVE_WORKER', workerId: client.workerId, live: true }); } catch {}
+      }
       this.#syncManualAck();
       this.#presenceToDesks();
     }
@@ -1243,6 +1246,14 @@ export class ShiftHost {
         if (cmd.sheltered !== undefined && typeof cmd.sheltered !== 'boolean') return 'bad_command';
         if (!state.emergency) return 'no_emergency';
         return state.emergency.roll.some(r => r.workerId === client.workerId) ? null : 'not_in_roll';
+      }
+      if (cmd.type === 'FINISH_WORK') {
+        if (typeof cmd.taskId !== 'string') return 'bad_command';
+        const t = state.tasks.find(x => x.id === cmd.taskId);
+        if (!t) return 'unknown_task';
+        const inCrew = t.crew.some(m => m.workerId === client.workerId);
+        if (!inCrew) return 'not_yours';
+        return t.status === 'WORKING' || t.status === 'AWAITING_CLOSE' ? null : 'not_in_work';
       }
       if (cmd.type !== 'RESPOND' && cmd.type !== 'WITHDRAW') return 'forbidden';
       if (typeof cmd.notificationId !== 'string') return 'bad_command';

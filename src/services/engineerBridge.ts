@@ -127,7 +127,9 @@ export type EngineerMessage =
   /** ЧС: сигнал получил; sheltered — в укрытии */
   | { t: 'emergency'; workerId: string; sheltered: boolean }
   /** Осмотр закончен: что нашёл у борта */
-  | { t: 'finding'; workerId: string; taskId: string; finding: MccFinding; note?: string };
+  | { t: 'finding'; workerId: string; taskId: string; finding: MccFinding; note?: string }
+  /** Бригада закончила работы у борта */
+  | { t: 'finish'; taskId: string };
 
 export type BridgeMessage = BridgeSnapshot | EngineerMessage;
 
@@ -226,6 +228,8 @@ export function parseBridgeMessage(data: unknown): BridgeMessage | null {
       return typeof m.workerId === 'string' && typeof m.taskId === 'string' && (m.finding === 'CONFIRMED' || m.finding === 'AOG' || m.finding === 'NOT_CONFIRMED')
         ? { t: 'finding', workerId: m.workerId, taskId: m.taskId, finding: m.finding, ...(typeof m.note === 'string' ? { note: m.note.slice(0, 200) } : {}) }
         : null;
+    case 'finish':
+      return typeof m.taskId === 'string' ? { t: 'finish', taskId: m.taskId } : null;
     default:
       return null;
   }

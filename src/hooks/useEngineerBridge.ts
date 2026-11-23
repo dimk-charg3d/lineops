@@ -30,6 +30,8 @@ interface Params {
   onEmergencyAck?: (workerId: string, sheltered: boolean) => void;
   /** Инженер сообщил, что нашёл при осмотре */
   onMccFinding?: (taskId: string, finding: MccFinding, workerId: string, note?: string) => void;
+  /** Завершить работы по вызову */
+  onFinishWork?: (taskId: string) => void;
   /** Код смены (комната), в которой работает диспетчерская */
   room?: string;
 }
@@ -39,7 +41,7 @@ export interface EngineerBridgeState {
   connectedWorkerIds: string[];
 }
 
-export function useEngineerBridge({ workers, tasks, notifications, simClockSec, shiftStartHour, airfieldMode, onRespond, onWithdraw, onSetPriority, emergency, onEmergencyAck, onMccFinding, room }: Params): EngineerBridgeState {
+export function useEngineerBridge({ workers, tasks, notifications, simClockSec, shiftStartHour, airfieldMode, onRespond, onWithdraw, onSetPriority, emergency, onEmergencyAck, onMccFinding, onFinishWork, room }: Params): EngineerBridgeState {
   const [tabIds, setTabIds] = useState<string[]>([]);
   const channelRef = useRef<BroadcastChannel | null>(null);
   const latest = useRef({ workers, tasks, notifications, simClockSec, shiftStartHour, airfieldMode, emergency, room });
@@ -47,6 +49,8 @@ export function useEngineerBridge({ workers, tasks, notifications, simClockSec, 
   emergencyAckRef.current = onEmergencyAck;
   const findingRef = useRef(onMccFinding);
   findingRef.current = onMccFinding;
+  const finishWorkRef = useRef(onFinishWork);
+  finishWorkRef.current = onFinishWork;
   const respondRef = useRef(onRespond);
   const withdrawRef = useRef(onWithdraw);
   const priorityRef = useRef(onSetPriority);
@@ -77,6 +81,7 @@ export function useEngineerBridge({ workers, tasks, notifications, simClockSec, 
       else if (msg.t === 'priority') priorityRef.current?.(msg.taskId, msg.priority, msg.workerId);
       else if (msg.t === 'emergency') emergencyAckRef.current?.(msg.workerId, msg.sheltered);
       else if (msg.t === 'finding') findingRef.current?.(msg.taskId, msg.finding, msg.workerId, msg.note);
+      else if (msg.t === 'finish') finishWorkRef.current?.(msg.taskId);
     };
     const timer = window.setInterval(() => publishRef.current(), 1000);
     return () => { window.clearInterval(timer); ch.onmessage = null; ch.close(); channelRef.current = null; };
