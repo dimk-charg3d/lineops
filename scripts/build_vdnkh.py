@@ -1,31 +1,34 @@
 import json, math, os
 
-lat0 = 55.833005
-lon0 = 37.628713
-kx = math.cos(math.radians(lat0)) * 111320
-ky = 110540
-M_PER_PCT_X = 40
-M_PER_PCT_Y = 28
+lat1, lon1 = 55.832655, 37.627330
+lat2, lon2 = 55.826443, 37.637387
+lat0 = round((lat1 + lat2) / 2, 6)
+lon0 = round((lon1 + lon2) / 2, 6)
+kx = round(math.cos(math.radians(lat0)) * 111320, 4)
+ky = 110540.0
+dx = (lon2 - lon1) * kx
+dy = (lat1 - lat2) * ky
+theta = round(-math.atan2(dy, dx), 6)  # поворот полосы строго горизонтально
+center_rx = -221.2
+center_ry = -73.8
+M_PER_PCT_X = 18.0
+M_PER_PCT_Y = 12.6
 
 def to_map(lat, lon):
     gx = (lon - lon0) * kx
     gy = (lat0 - lat) * ky
-    return round(50 + gx / M_PER_PCT_X, 4), round(50 + gy / M_PER_PCT_Y, 4)
+    rx = gx * math.cos(theta) - gy * math.sin(theta) - center_rx
+    ry = gx * math.sin(theta) + gy * math.cos(theta) - center_ry
+    return round(50 + rx / M_PER_PCT_X, 4), round(50 + ry / M_PER_PCT_Y, 4)
 
 def to_geo(x, y):
-    gx = (x - 50) * M_PER_PCT_X
-    gy = (y - 50) * M_PER_PCT_Y
+    rx = (x - 50) * M_PER_PCT_X + center_rx
+    ry = (y - 50) * M_PER_PCT_Y + center_ry
+    cos_t = math.cos(-theta)
+    sin_t = math.sin(-theta)
+    gx = rx * cos_t - ry * sin_t
+    gy = rx * sin_t + ry * cos_t
     return round(lat0 - gy / ky, 6), round(lon0 + gx / kx, 6)
-
-def get_centroid(geom):
-    coords = geom['coordinates']
-    pts = []
-    def fl(c):
-        if isinstance(c[0], (int, float)): pts.append(c)
-        else:
-            for s in c: fl(s)
-    fl(coords)
-    return sum(p[0] for p in pts)/len(pts), sum(p[1] for p in pts)/len(pts)
 
 def get_ring_coords(geom):
     # Returns outer ring as list of [lon, lat]
@@ -36,10 +39,28 @@ def get_ring_coords(geom):
         return coords[0]
     return []
 
-with open('/tmp/aero_geodata/objects.geojson') as f: objs = json.load(f)
-with open('/tmp/aero_geodata/service_zones.geojson') as f: zones = json.load(f)
-with open('/tmp/aero_geodata/roads.geojson') as f: roads = json.load(f)
-with open('/tmp/aero_geodata/airport_boundaries.geojson') as f: bnd = json.load(f)
+def get_centroid(geom):
+    ring = get_ring_coords(geom)
+    if ring:
+        verts = ring[:-1] if len(ring) > 1 and ring[0] == ring[-1] else ring
+        return sum(p[0] for p in verts)/len(verts), sum(p[1] for p in verts)/len(verts)
+    coords = geom['coordinates']
+    pts = []
+    def fl(c):
+        if isinstance(c[0], (int, float)): pts.append(c)
+        else:
+            for s in c: fl(s)
+    fl(coords)
+    return sum(p[0] for p in pts)/len(pts), sum(p[1] for p in pts)/len(pts)
+
+geodata_dir = '/tmp/aero_geodata'
+if not os.path.exists(geodata_dir):
+    geodata_dir = '/tmp/vdnh_geodata'
+
+with open(os.path.join(geodata_dir, 'objects.geojson')) as f: objs = json.load(f)
+with open(os.path.join(geodata_dir, 'service_zones.geojson')) as f: zones = json.load(f)
+with open(os.path.join(geodata_dir, 'roads.geojson')) as f: roads = json.load(f)
+with open(os.path.join(geodata_dir, 'airport_boundaries.geojson')) as f: bnd = json.load(f)
 
 # 1. Process Objects
 obj_defs = []
@@ -48,7 +69,7 @@ obj_defs = []
 kind_map = {
     0: ('TERMINAL', 'TERM_MAIN', 'Терминал'),
     1: ('HANGAR', 'HANGAR_MAIN', 'Ангар'),
-    2: ('RUNWAY', 'RUNWAY_MAIN', 'Взлётно-посадочная полоса'),
+    2: ('RUNWAY', 'RUNWAY_MAIN', 'ВПП 14/32'),
     3: ('PARKING', 'PARK_APRON', 'Стоянка спецтехники'),
     4: ('STORE', 'STORE_1', 'Склад №1'),
     5: ('STORE', 'STORE_2', 'Склад №2'),
@@ -102,26 +123,25 @@ elements.append({
 })
 
 # Add Geo Anchors for customGeoOf
+a1_lat, a1_lon = to_geo(50.0, 50.0)
 elements.append({
     'id': 'GEO_ANCHOR_1',
     'kind': 'GEO_ANCHOR',
     'label': 'Якорь 1 (Центр)',
     'x': 50.0,
     'y': 50.0,
-    'lat': lat0,
-    'lon': lon0
+    'lat': a1_lat,
+    'lon': a1_lon
 })
-a2_lat = lat0 + 0.005
-a2_lon = lon0 + 0.005
-a2_x, a2_y = to_map(a2_lat, a2_lon)
+a2_lat, a2_lon = to_geo(60.0, 60.0)
 elements.append({
     'id': 'GEO_ANCHOR_2',
     'kind': 'GEO_ANCHOR',
     'label': 'Якорь 2',
-    'x': a2_x,
-    'y': a2_y,
-    'lat': round(a2_lat, 6),
-    'lon': round(a2_lon, 6)
+    'x': 60.0,
+    'y': 60.0,
+    'lat': a2_lat,
+    'lon': a2_lon
 })
 
 # 2. Process Service Zones (Stands 1..10)
@@ -167,7 +187,6 @@ for feat in sorted_zones:
 
 # 3. Process Roads
 connections = []
-aprons = []
 taxiways = []
 
 # Boundary context
@@ -206,34 +225,69 @@ for feat in roads['features']:
     }
     connections.append(conn)
 
-# Aprons = service zone polygons
-for sz in service_zones_data:
-    aprons.append(sz['mapPolygon'])
+# 4. Process Aprons (Service Zones + Object outlines from WGS84)
+obj_aprons = []
+for feat in objs['features']:
+    if feat['properties']['id'] != 2:  # не полоса (терминал, ангар, автопарк, склады)
+        ring = get_ring_coords(feat['geometry'])
+        obj_aprons.append([{'x': to_map(pt[1], pt[0])[0], 'y': to_map(pt[1], pt[0])[1]} for pt in ring])
 
-# Generate Decor
+aprons = obj_aprons + [sz['mapPolygon'] for sz in service_zones_data]
+
+# 5. Process Stands Visuals (Heading & Lead lines)
+zone_lead_fids = {
+    1: [28], 2: [27], 3: [26], 4: [29], 5: [62],
+    6: [59], 7: [67, 196], 8: [128], 9: [149], 10: [148]
+}
+roads_by_fid = {r['properties']['fid']: r for r in roads['features']}
+decor_stands = {}
+for sz in service_zones_data:
+    zid = sz['id']
+    code = sz['code']
+    fids = zone_lead_fids.get(zid, [])
+    raw_coords = []
+    for fid in fids:
+        c = roads_by_fid[fid]['geometry']['coordinates']
+        if not raw_coords:
+            raw_coords.extend(c)
+        else:
+            if math.hypot(c[0][0] - raw_coords[-1][0], c[0][1] - raw_coords[-1][1]) < 1e-5:
+                raw_coords.extend(c[1:])
+            else:
+                raw_coords.extend(c)
+    map_lead = [{'x': to_map(pt[1], pt[0])[0], 'y': to_map(pt[1], pt[0])[1]} for pt in raw_coords]
+    log_lead = [{'x': p['x'] * 10, 'y': p['y'] * 7} for p in map_lead]
+    p_last = log_lead[-1]
+    k = len(log_lead) - 2
+    while k > 0:
+        if math.hypot(log_lead[k]['x'] - p_last['x'], log_lead[k]['y'] - p_last['y']) >= 3.0:
+            break
+        k -= 1
+    heading = round(math.atan2(p_last['y'] - log_lead[k]['y'], p_last['x'] - log_lead[k]['x']), 4)
+    decor_stands[code] = {
+        'x': sz['x'],
+        'y': sz['y'],
+        'heading': heading,
+        'wide': False,
+        'lead': map_lead
+    }
+
+# 6. Generate Decor
+RW_A_GEO = (55.832655, 37.627330)
+RW_B_GEO = (55.826443, 37.637387)
+
 decor = {
     'name': 'ВДНХ (Аэропорт)',
     'aprons': aprons,
     'taxiways': taxiways,
     'context': [context_bnd],
-    'stands': {
-        sz['code']: {
-            'x': sz['x'],
-            'y': sz['y'],
-            'heading': 0.0,
-            'wide': False,
-            'lead': [{'x': sz['x'], 'y': sz['y']}]
-        } for sz in service_zones_data
-    }
-}
-
-# Runway element for decor
-rw_elem = next(e for e in elements if e['id'] == 'RUNWAY_MAIN')
-decor['runways'] = {
-    'RUNWAY_MAIN': {
-        'a': rw_elem['points'][0] if len(rw_elem['points']) > 0 else {'x': rw_elem['x']-10, 'y': rw_elem['y']},
-        'b': rw_elem['points'][2] if len(rw_elem['points']) > 2 else {'x': rw_elem['x']+10, 'y': rw_elem['y']},
-        'width': 45
+    'stands': decor_stands,
+    'runways': {
+        'RUNWAY_MAIN': {
+            'a': {'x': to_map(RW_A_GEO[0], RW_A_GEO[1])[0], 'y': to_map(RW_A_GEO[0], RW_A_GEO[1])[1]},
+            'b': {'x': to_map(RW_B_GEO[0], RW_B_GEO[1])[0], 'y': to_map(RW_B_GEO[0], RW_B_GEO[1])[1]},
+            'width': 60
+        }
     }
 }
 
@@ -256,16 +310,25 @@ export const VDNKH_GEO = {{
   lon0: {lon0},
   kx: {kx},
   ky: {ky},
+  theta: {theta},
+  centerRx: {center_rx},
+  centerRy: {center_ry},
   mPerPctX: {M_PER_PCT_X},
   mPerPctY: {M_PER_PCT_Y},
   latLonToMap(lat: number, lon: number): {{ x: number; y: number }} {{
     const gx = (lon - {lon0}) * {kx};
     const gy = ({lat0} - lat) * {ky};
-    return {{ x: 50 + gx / {M_PER_PCT_X}, y: 50 + gy / {M_PER_PCT_Y} }};
+    const rx = gx * Math.cos({theta}) - gy * Math.sin({theta}) - ({center_rx});
+    const ry = gx * Math.sin({theta}) + gy * Math.cos({theta}) - ({center_ry});
+    return {{ x: 50 + rx / {M_PER_PCT_X}, y: 50 + ry / {M_PER_PCT_Y} }};
   }},
   mapToLatLon(x: number, y: number): {{ lat: number; lon: number }} {{
-    const gx = (x - 50) * {M_PER_PCT_X};
-    const gy = (y - 50) * {M_PER_PCT_Y};
+    const rx = (x - 50) * {M_PER_PCT_X} + ({center_rx});
+    const ry = (y - 50) * {M_PER_PCT_Y} + ({center_ry});
+    const cosT = Math.cos({-theta});
+    const sinT = Math.sin({-theta});
+    const gx = rx * cosT - ry * sinT;
+    const gy = rx * sinT + ry * cosT;
     return {{ lat: {lat0} - gy / {ky}, lon: {lon0} + gx / {kx} }};
   }}
 }};
@@ -349,7 +412,9 @@ export const VDNKH_PARTS_STORES = [
 ];
 """
 
-with open('src/constants/vdnkh.ts', 'w') as f:
+script_dir = os.path.dirname(os.path.abspath(__file__))
+target_ts = os.path.join(script_dir, '../src/constants/vdnkh.ts')
+with open(target_ts, 'w') as f:
     f.write(out_ts)
 
-print(f'Successfully generated src/constants/vdnkh.ts with {len(elements)} elements and {len(connections)} connections.')
+print(f'Successfully generated {target_ts} with {len(elements)} elements, {len(connections)} connections, {len(aprons)} aprons, {len(decor_stands)} stands.')

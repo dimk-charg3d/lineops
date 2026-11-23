@@ -17,10 +17,10 @@ import { EmergencyPhoneAlert } from './EmergencyPhoneAlert';
 import type { EngineerMcc } from '../services/engineerBridge';
 import type { MccFinding } from '../types';
 import type { EngineerEmergency } from '../services/engineerBridge';
-import { pathMeters } from '../services/emergency';
+import { pathMeters, metersBetween } from '../services/emergency';
 import { playNotificationChime } from '../services/alarmSound';
 import { formatSimClock } from '../utils/time';
-import { Check, Car, Footprints, MapPin, Clock, Route, Package, RefreshCw, Wrench } from 'lucide-react';
+import { Check, Car, Footprints, MapPin, Clock, Route, Package, RefreshCw, Wrench, ChevronDown } from 'lucide-react';
 
 /** Координаты складов ЗИП и баз ПТО для проверки физического присутствия инженера */
 const STORE_COORDINATES = [
@@ -153,6 +153,8 @@ interface EngineerFeedProps {
   onFinding?: (taskId: string, finding: MccFinding, note?: string) => void;
   /** Завершить работы по вызову */
   onFinishWork?: (taskId: string) => void;
+  /** Прибыл к борту */
+  onArriveOnSite?: (taskId: string) => void;
 }
 
 /** Последний вызов, закрытый без устранения: отложен по MEL или дефект не подтвердился — «вы свободны» */
@@ -162,12 +164,14 @@ export function recentClosure(history: CrewNotification[], dismissed: ReadonlySe
 
 const WITHDRAW_REASONS = ['плохое самочувствие (стало плохо)', 'поломка машины', 'другое срочное поручение', 'другая причина'];
 
-export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, history, task, simClockSec, onRespond, onWithdraw, onSetPriority, scene, closures, emergency, onEmergencyAck, onFinding, onFinishWork }) => {
+export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, history, task, simClockSec, onRespond, onWithdraw, onSetPriority, scene, closures, emergency, onEmergencyAck, onFinding, onFinishWork, onArriveOnSite }) => {
   const [confirmWithdraw, setConfirmWithdraw] = React.useState(false);
   const [confirmPriority, setConfirmPriority] = React.useState(false);
   const [hasTools, setHasTools] = React.useState(true);
   const [storePromptDismissed, setStorePromptDismissed] = React.useState(false);
   const [showStoreToast, setShowStoreToast] = React.useState(false);
+  const [showArriveToast, setShowArriveToast] = React.useState(false);
+  const [partNoteExpanded, setPartNoteExpanded] = React.useState(false);
   const storeCheck = checkNearStore(worker.x, worker.y);
 
   // Сброс подтверждения склада при смене вызова
@@ -199,8 +203,16 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
   React.useEffect(() => { setConfirmPriority(false); }, [current?.id, current?.priority]);
   const isAog = current?.priority === 'AOG';
   const backTo: TaskPriority = task?.basePriority ?? 'URGENT';
+  const isOnSite = worker.status === 'WORKING_ON_SITE';
+  const targetStandPt = current?.waypoints && current.waypoints.length > 0
+    ? current.waypoints[current.waypoints.length - 1]
+    : null;
+  const distToStandM = targetStandPt
+    ? metersBetween({ x: worker.x, y: worker.y }, targetStandPt)
+    : Infinity;
+  const isNearStand = distToStandM <= 60 || isOnSite;
   // Отказаться / доложить о невозможности продолжить можно и в пути, и у борта
-  const canWithdraw = !!onWithdraw && current?.status === 'ACCEPTED' && (worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE' || worker.status === 'WORKING_ON_SITE');
+  const canWithdraw = !!onWithdraw && current?.status === 'ACCEPTED' && (worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE' || isOnSite);
   const isVehicle = current ? /авто|машин|автопарк/i.test(current.vehicleLabel) : false;
   const deadlineSec = task?.createdAtSimSec != null ? task.createdAtSimSec + 15 * 60 : null;
   const departSec = current?.status === 'ACCEPTED' ? current.respondedAtSimSec ?? null : null;
@@ -318,35 +330,37 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
               <div className="text-[13.5px] font-medium">{current.defectLabel}</div>
 
               {(() => {
-                const inTransit = current.status === 'ACCEPTED' && (worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE');
+                const inTransit = current.status === 'ACCEPTED' && !isOnSite && (worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE');
                 const rest = remainingRoute(worker);
                 // Живой остаток дистанции и времени в пути
-                const liveDistance = inTransit && rest && rest.length >= 2 ? pathMeters(rest) : current.distanceMeters;
-                const liveEta = inTransit && rest && rest.length >= 2
+                const liveDistance = isOnSite ? 0 : (inTransit && rest && rest.length >= 2 ? pathMeters(rest) : current.distanceMeters);
+                const liveEta = isOnSite ? 0 : (inTransit && rest && rest.length >= 2
                   ? Math.max(1, Math.round(liveDistance / (worker.vehicle === 'APRON_VEHICLE' ? 300 : 75)))
-                  : current.etaMinutes;
+                  : current.etaMinutes);
 
                 // Этапы: если требуется зайти за деталью / оснасткой — фиолетовый, обычный вызов и AOG — синий
                 const isViaParts = !!(current.partNote && /склад|зип|детал/i.test(current.partNote)) || (task as any)?.partPlan?.mode === 'VIA_STORE';
                 const activeColor = isViaParts && !hasTools ? '#a855f7' : '#3b82f6';
 
-                // Действующий путь: оставшийся маршрут в движении или полный маршрут
-                const navPath = inTransit && rest && rest.length >= 2
-                  ? rest
-                  : (worker.pathWaypoints && worker.pathWaypoints.length >= 2 ? worker.pathWaypoints : current.waypoints);
+                // Действующий путь: на стоянке фиксируем маршрут на точке стоянки, чтобы не сбрасывался на базу
+                const navPath = isOnSite
+                  ? (targetStandPt ? [{ x: targetStandPt.x - 0.001, y: targetStandPt.y - 0.001 }, targetStandPt] : [{ x: worker.x, y: worker.y }, { x: worker.x, y: worker.y }])
+                  : (inTransit && rest && rest.length >= 2
+                    ? rest
+                    : (worker.pathWaypoints && worker.pathWaypoints.length >= 2 ? worker.pathWaypoints : current.waypoints));
 
                 return (
                   <>
                     <RouteNavigator
                       waypoints={navPath}
-                      position={current.status === 'ACCEPTED' && worker.status !== 'WORKING_ON_SITE' ? { x: worker.x, y: worker.y } : undefined}
+                      position={{ x: worker.x, y: worker.y }}
                       destination={current.standLabel}
                       scene={scene}
                       moving={inTransit}
                       distanceMeters={liveDistance}
                       etaMinutes={liveEta}
                       closures={closures}
-                      viaParts={isViaParts && !hasTools}
+                      viaParts={isViaParts && !hasTools && !isOnSite}
                       pathColor={activeColor}
                     />
 
@@ -371,8 +385,28 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
               <div className="text-[12px] leading-relaxed" style={{ color: 'var(--text-2)' }}>
                 <div className="flex items-start gap-1.5"><MapPin className="w-3.5 h-3.5 mt-0.5 shrink-0" style={{ color: 'var(--text-3)' }} /><span>{current.vehicleLabel}. Старт: {current.startLocationText}</span></div>
                 {current.partNote && (
-                  <div className="flex items-start gap-1.5 mt-1 font-medium" style={{ color: 'var(--text)' }}>
-                    <Package className="w-3.5 h-3.5 mt-0.5 shrink-0" style={{ color: 'var(--accent-text)' }} /><span>{current.partNote}</span>
+                  <div className="rounded-lg p-2 text-[12px] mt-1.5" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                    <button
+                      type="button"
+                      className="w-full flex items-center justify-between gap-1.5 text-left font-medium"
+                      onClick={() => setPartNoteExpanded(v => !v)}
+                      style={{ color: 'var(--text)' }}
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <Package className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-text)' }} />
+                        <span className="truncate">
+                          {partNoteExpanded
+                            ? 'Требуемые детали и оснастка'
+                            : `Деталь: ${current.partNote.length > 28 ? current.partNote.slice(0, 28) + '…' : current.partNote}`}
+                        </span>
+                      </div>
+                      <ChevronDown className={`w-3.5 h-3.5 shrink-0 transition-transform ${partNoteExpanded ? 'rotate-180' : ''}`} style={{ color: 'var(--text-3)' }} />
+                    </button>
+                    {partNoteExpanded && (
+                      <div className="mt-1.5 pt-1.5 border-t text-[11.5px] leading-relaxed animate-fade-in select-text" style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }}>
+                        {current.partNote}
+                      </div>
+                    )}
                   </div>
                 )}
                 {deadlineSec != null && (
@@ -460,8 +494,36 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                 </div>
               )}
 
-              {/* Ручное подтверждение завершения работ инженером */}
-              {onFinishWork && task?.id && current.status === 'ACCEPTED' && (
+              {/* Кнопка «Прибыл к борту» — пока инженер в пути */}
+              {onArriveOnSite && current.status === 'ACCEPTED' && !isOnSite && (
+                <div className="space-y-1 pt-1">
+                  <button
+                    type="button"
+                    className={`ui-btn w-full py-2.5 font-semibold text-[13px] shadow-sm flex items-center justify-center gap-2 ${
+                      isNearStand ? 'ui-btn-primary' : 'opacity-70'
+                    }`}
+                    onClick={() => {
+                      if (isNearStand) {
+                        onArriveOnSite(current.taskId);
+                      } else {
+                        setShowArriveToast(true);
+                        setTimeout(() => setShowArriveToast(false), 3500);
+                      }
+                    }}
+                  >
+                    <MapPin className="w-4 h-4" />
+                    {isNearStand ? 'Прибыл к борту' : `Прибыл (ещё ${Math.round(distToStandM)} м)`}
+                  </button>
+                  {showArriveToast && (
+                    <div className="rounded-md px-2.5 py-1 text-[11px] font-medium text-center animate-fade-in" style={{ background: 'var(--warn-soft)', color: 'var(--warn)', border: '1px solid var(--warn)' }}>
+                      Вы ещё далеко от стоянки {current.standLabel}. Доступно при приближении ближе 60 м (осталось {Math.round(distToStandM)} м).
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Ручное подтверждение завершения работ инженером — ТОЛЬКО когда он уже прибыл (isOnSite) */}
+              {onFinishWork && task?.id && current.status === 'ACCEPTED' && isOnSite && (
                 <button
                   type="button"
                   className="ui-btn ui-btn-primary w-full py-2.5 font-semibold text-[13px] shadow-sm flex items-center justify-center gap-2"
@@ -472,7 +534,8 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                 </button>
               )}
 
-              {askFinding && task?.id && (
+              {/* Осмотр дефекта / findings — ТОЛЬКО когда он прибыл на место (isOnSite) */}
+              {isOnSite && askFinding && task?.id && (
                 <div className="rounded-xl p-2.5 space-y-2" style={{ background: mcc!.phase === 'FINDING' ? 'var(--warn-soft)' : 'var(--surface-2)', border: `1px solid ${mcc!.phase === 'FINDING' ? 'var(--warn)' : 'var(--border)'}` }}>
                   <div className="text-[13px] font-semibold">{mcc!.phase === 'FINDING' ? 'Осмотр закончен — что нашли?' : 'Закончили осмотр раньше?'}</div>
                   <input className="ui-input" maxLength={200} value={findingNote} onChange={e => setFindingNote(e.target.value)} placeholder="Коротко, что видно (необязательно)" />

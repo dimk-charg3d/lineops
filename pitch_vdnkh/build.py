@@ -237,8 +237,8 @@ slide4 = f"""
 {T(740, 385, 'Тест server/api.test.mjs проверяет 100% паритет схемы и живых эндпоинтов (0 расхождений).', 19, 'width:435px', cls='mut')}
 
 <div class="a" style="left:724px;top:475px;width:472px;height:120px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.1)"></div>
-{T(740, 490, 'Тесты эндпоинта /api/v1/track', 23, cls='w')}
-{T(740, 525, 'Точечный тест server/track.test.mjs: валидация 400, батчи, детекция зоны МС-01 (5/5 pass).', 19, 'width:435px', cls='mut')}
+{T(740, 490, 'Ревью & Баг-фикс ВДНХ (коммит 2146867)', 23, cls='w')}
+{T(740, 525, 'При ревью выявлен O(N²) оверхед в полигонах МС: заменен на предрассчитанный кеш зон (0.1 мс).', 19, 'width:435px', cls='mut')}
 
 <div class="a" style="left:724px;top:615px;width:472px;height:120px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.1)"></div>
 {T(740, 630, 'Строгая типизация TypeScript', 23, cls='w')}

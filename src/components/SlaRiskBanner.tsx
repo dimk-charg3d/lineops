@@ -7,8 +7,12 @@ const SHOWN = 4;
 
 function riskText(r: SlaRisk): string {
   const left = r.slaLeftMin > 0 ? `до срока ${r.slaLeftMin.toFixed(1)} мин` : `срок прошёл ${(-r.slaLeftMin).toFixed(1)} мин назад`;
-  if (r.etaLeftMin === null) return `инженер не назначен, ${left}`;
-  return `прибытие через ${r.etaLeftMin.toFixed(1)} мин, ${left}`;
+  const etaText = r.etaLeftMin === null ? `инженер не назначен, ${left}` : `прибытие через ${r.etaLeftMin.toFixed(1)} мин, ${left}`;
+  if (r.alternativeWorkerName) {
+    const margin = r.alternativeMarginMin != null && r.alternativeMarginMin > 0 ? ` (запас ${r.alternativeMarginMin.toFixed(1)} мин)` : '';
+    return `${etaText} · Решение: ${r.alternativeWorkerName}${margin}`;
+  }
+  return etaText;
 }
 
 export const SlaRiskBanner: React.FC<{ risks: SlaRisk[]; onSelect: (standId: string) => void }> = ({ risks, onSelect }) => {

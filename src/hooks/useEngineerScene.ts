@@ -13,8 +13,7 @@ import { VDNKH_ELEMENTS, VDNKH_CONNECTIONS, VDNKH_DECOR } from '../constants/vdn
 let svoScene: MapScene | null = null;
 const svo = () => (svoScene ??= buildSvoScene());
 
-let vdnkhScene: MapScene | null = null;
-const vdnkh = () => (vdnkhScene ??= buildCustomScene(VDNKH_ELEMENTS, VDNKH_CONNECTIONS, VDNKH_DECOR));
+const vdnkh = () => buildCustomScene(VDNKH_ELEMENTS, VDNKH_CONNECTIONS, VDNKH_DECOR);
 
 export function useEngineerScene(airfield: BridgeSnapshot['airfield'], session: Session | null): MapScene | null {
   const [custom, setCustom] = useState<{ key: string; scene: MapScene } | null>(null);

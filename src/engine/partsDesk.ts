@@ -55,9 +55,12 @@ export interface PartsHost {
 export class PartsDesk {
   constructor(private readonly host: PartsHost) {}
 
-  /** Деталь нужна только на Шереметьево (там размечены склады ЗИП) */
+  /** Деталь нужна только на Шереметьево (на полигоне ВДНХ для демо детали отключены) */
   withPart(task: OtoTask): OtoTask {
-    if (activePartsStores().length === 0) return task;
+    if (this.host.isCustomMode || activePartsStores().length === 0) {
+      const { part, tool, partPlan, partHold, ...rest } = task;
+      return rest as OtoTask;
+    }
     let out = task;
     if (out.part === undefined) { const part = partForTask(out); if (part) out = { ...out, part }; }
     if (out.tool === undefined) { const tool = toolForTask(out); if (tool) out = { ...out, tool }; }
@@ -66,6 +69,7 @@ export class PartsDesk {
 
   /** Работы можно начинать: деталь не нужна, уже у борта или её несёт сам инженер бригады */
   partReady(task: OtoTask): boolean {
+    if (this.host.isCustomMode) return true;
     return partAtStand(task);
   }
 
@@ -200,6 +204,7 @@ export class PartsDesk {
    * деталь получает уже маршрут через склад.
    */
   planLogistics() {
+    if (this.host.isCustomMode) return;
     // Ядро назначения может заменить сотрудника в уже назначенной бригаде (рядом
     // освободился более быстрый). Если выбыл тот, кто нёс деталь, план устарел:
     // без пересмотра работы начались бы без детали

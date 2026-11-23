@@ -80,7 +80,7 @@ export function buildClusterIndexes(workers: Worker[], standPts: LabelBox[] = []
 
   for (const w of workers) {
     if (w.status === 'FREE_STATIONARY') {
-      const key = isParkedAway(w, bases) ? `@${w.id}` : w.baseId;
+      const key = (w.gps?.live || isParkedAway(w, bases)) ? `@${w.id}` : w.baseId;
       let g = baseGroups.get(key);
       if (!g) { g = []; baseGroups.set(key, g); }
       g.push(w);
@@ -134,6 +134,6 @@ const CATEGORY_ORDER: Record<string, number> = { B1: 0, B2: 1, A: 2 };
 /** Кто сейчас на базе: те же люди, что в плашке «свободно N»; сначала B1 и B2, затем A */
 export function workersAtBase(workers: Worker[], baseId: string, baseCenters: BaseCenters): Worker[] {
   return workers
-    .filter(w => w.baseId === baseId && w.status === 'FREE_STATIONARY' && !w.offShift && !isParkedAway(w, baseCenters))
+    .filter(w => w.baseId === baseId && w.status === 'FREE_STATIONARY' && !w.offShift && !w.gps?.live && !isParkedAway(w, baseCenters))
     .sort((a, b) => (CATEGORY_ORDER[a.categoryCode] ?? 3) - (CATEGORY_ORDER[b.categoryCode] ?? 3) || a.name.localeCompare(b.name, 'ru'));
 }

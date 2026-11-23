@@ -390,6 +390,8 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   const finding = useCallback((taskId: string, f: MccFinding, note?: string) => act({ type: 'MCC_FINDING', taskId, finding: f, ...(note ? { note } : {}) }), [act]);
   // Завершение работы у борта («Работы выполнены»)
   const finishWork = useCallback((taskId: string) => act({ type: 'FINISH_WORK', taskId }), [act]);
+  // Доклад о прибытии к борту («Прибыл»)
+  const arriveOnSite = useCallback((taskId: string) => act({ type: 'ARRIVED_ON_SITE', taskId }), [act]);
 
   // GPS — по выбору инженера: разрешение спрашивает браузер, точки уходят, только пока есть связь
   const [gpsOn, setGpsOn] = useState(false);
@@ -401,19 +403,17 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   useEffect(() => {
     if (!gpsOn || status === 'preempted') { setGpsState(null); return; }
     const mapper = isVdnkh
-      ? new GpsMapper(VDNKH_GEO.latLonToMap, p => p.x >= 0 && p.x <= 100 && p.y >= 0 && p.y <= 100, true)
-      : new GpsMapper();
+      ? new GpsMapper(VDNKH_GEO.latLonToMap, p => p.x >= 0 && p.x <= 100 && p.y >= 0 && p.y <= 100, false, 25.0, true)
+      : new GpsMapper(undefined, undefined, false, 25.0, false);
     return watchGps(
       (lat, lon, accuracy) => {
-        if (!meRef.current) return;
-        const hasActiveTask = snapshot?.tasks && snapshot.tasks.some(t => t.status !== 'COMPLETED');
-        if (!hasActiveTask) return;
-        const fix = mapper.map(lat, lon, accuracy, meRef.current);
+        const anchor = meRef.current || { x: 50, y: 50 };
+        const fix = mapper.map(lat, lon, accuracy, anchor);
         linkRef.current?.send({ t: 'gps', ...fix, lat, lon });
         const polyName = isVdnkh ? 'ВДНХ' : 'перрон';
         setGpsState(fix.relative
-          ? `Вне полигона (${polyName}): смещение от текущей точки · ±${Math.round(fix.accuracyM)} м`
-          : `GPS на полигоне (${polyName}) · ±${Math.round(fix.accuracyM)} м`);
+          ? `GPS (×25) · [${fix.x.toFixed(1)}%, ${fix.y.toFixed(1)}%] · ±${Math.round(fix.accuracyM)}м`
+          : `GPS на полигоне (${polyName}) · ±${Math.round(fix.accuracyM)}м`);
       },
       p => setGpsState(GPS_PROBLEM_TEXT[p])
     );
@@ -715,6 +715,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
           onSetPriority={setPriority}
           onFinding={finding}
           onFinishWork={finishWork}
+          onArriveOnSite={arriveOnSite}
           scene={scene}
           closures={snapshot?.closures}
           emergency={emergency}
@@ -852,6 +853,7 @@ const TabEngineer: React.FC = () => {
   const setPriority = (taskId: string, priority: TaskPriority) => { if (workerId) channelRef.current?.postMessage({ t: 'priority', workerId, taskId, priority }); };
   const finding = (taskId: string, f: MccFinding, note?: string) => { if (workerId) channelRef.current?.postMessage({ t: 'finding', workerId, taskId, finding: f, ...(note ? { note } : {}) }); };
   const finishWork = (taskId: string) => channelRef.current?.postMessage({ t: 'finish', taskId });
+  const arriveOnSite = (taskId: string) => channelRef.current?.postMessage({ t: 'arrived', taskId });
   const alarm = isAogAlarm(view?.current as CrewNotification | undefined);
   const { acks, ack } = useAogNoticeAcks();
   const raised = isAogRaisedNotice(view?.current as CrewNotification | undefined, acks);
@@ -932,6 +934,7 @@ const TabEngineer: React.FC = () => {
           onSetPriority={setPriority}
           onFinding={finding}
           onFinishWork={finishWork}
+          onArriveOnSite={arriveOnSite}
           scene={scene}
           closures={snapshot?.closures}
           emergency={emergency}

@@ -256,6 +256,7 @@ export function useSimulationEngine(
   const approveCompletion = useCallback((taskId: string, note?: string) => send({ type: 'APPROVE_COMPLETION', taskId, by: 'диспетчер', ...(note ? { note } : {}) }), [send]);
   const rejectCompletion = useCallback((taskId: string, reason: string) => send({ type: 'REJECT_COMPLETION', taskId, reason }), [send]);
   const finishWork = useCallback((taskId: string) => send({ type: 'FINISH_WORK', taskId }), [send]);
+  const arrivedOnSite = useCallback((taskId: string, workerId?: string) => send({ type: 'ARRIVED_ON_SITE', taskId, workerId }), [send]);
 
   // Регламент — у ядра смены. С сервером действует серверный: по нему и форма вызова считает норматив
   const regulation = state.regulation ?? getRegulation();
@@ -387,6 +388,7 @@ export function useSimulationEngine(
     approveCompletion,
     rejectCompletion,
     finishWork,
+    arrivedOnSite,
     decideCascade,
     addClosure,
     clearClosure,

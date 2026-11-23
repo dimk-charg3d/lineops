@@ -60,6 +60,7 @@ interface EngineerPhoneProps {
   /** Что нашёл при осмотре — от имени этого сотрудника */
   onMccFinding?: (taskId: string, finding: MccFinding, workerId: string, note?: string) => void;
   onFinishWork?: (taskId: string) => void;
+  onArriveOnSite?: (taskId: string) => void;
   closures?: Closure[];
   onClose: () => void;
   /** Слева открыта панель готовности: телефон сдвигается правее неё */
@@ -85,6 +86,7 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
   onEmergencyAck,
   onMccFinding,
   onFinishWork,
+  onArriveOnSite,
   closures,
   onClose,
   offsetForPanel,
@@ -253,7 +255,7 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
               onAck={sheltered => onEmergencyAck && workerId && onEmergencyAck(workerId, sheltered)}
             />
           )}
-          <EngineerFeed worker={worker} current={current} history={history} task={task ? { ...task, mcc: engineerMccOf(task) } : undefined} simClockSec={simClockSec} onRespond={onRespond} onWithdraw={onWithdraw} scene={scene} closures={closures} emergency={myEmergency} onEmergencyAck={onEmergencyAck && workerId ? sheltered => onEmergencyAck(workerId, sheltered) : undefined} onSetPriority={onSetPriority && manualAck ? (taskId, priority) => onSetPriority(taskId, priority, worker.id) : undefined} onFinding={onMccFinding && manualAck ? (taskId, finding, note) => onMccFinding(taskId, finding, worker.id, note) : undefined} onFinishWork={onFinishWork} />
+          <EngineerFeed worker={worker} current={current} history={history} task={task ? { ...task, mcc: engineerMccOf(task) } : undefined} simClockSec={simClockSec} onRespond={onRespond} onWithdraw={onWithdraw} scene={scene} closures={closures} emergency={myEmergency} onEmergencyAck={onEmergencyAck && workerId ? sheltered => onEmergencyAck(workerId, sheltered) : undefined} onSetPriority={onSetPriority && manualAck ? (taskId, priority) => onSetPriority(taskId, priority, worker.id) : undefined} onFinding={onMccFinding && manualAck ? (taskId, finding, note) => onMccFinding(taskId, finding, worker.id, note) : undefined} onFinishWork={onFinishWork} onArriveOnSite={onArriveOnSite} />
         </div>
 
         {/* Нижняя полоса жестов */}

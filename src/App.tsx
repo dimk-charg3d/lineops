@@ -358,6 +358,7 @@ export function App() {
     approveCompletion,
     rejectCompletion,
     finishWork,
+    arrivedOnSite,
     decideCascade,
     closures,
     addClosure,
@@ -792,6 +793,7 @@ export function App() {
     onSetPriority: (taskId, priority, workerId) => setTaskPriority(taskId, priority, 'ENGINEER', workerId), emergency, onEmergencyAck: emergencyAck,
     onMccFinding: (taskId, finding, workerId, note) => mccFinding(taskId, finding, workerId, note),
     onFinishWork: finishWork,
+    onArriveOnSite: arrivedOnSite,
     closures,
     room: serverAuth.session?.room || 'local' });
 
@@ -1967,6 +1969,7 @@ export function App() {
             onEmergencyAck={emergencyAck}
             onMccFinding={mccFinding}
             onFinishWork={finishWork}
+            onArriveOnSite={arrivedOnSite}
             closures={closures}
             onClose={() => setIsPhoneOpen(false)}
             offsetForPanel={showCoverage}

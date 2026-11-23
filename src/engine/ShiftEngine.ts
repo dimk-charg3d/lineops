@@ -550,9 +550,12 @@ export class ShiftEngine {
   geoToMap(lat: number, lon: number): { x: number; y: number } | null {
     if (this.airfieldMode === 'VDNKH') {
       const p = VDNKH_GEO.latLonToMap(lat, lon);
-      return snapToVdnkhRoads(p);
+      if (p.x < 0 || p.x > 100 || p.y < 0 || p.y > 100) return null;
+      return p;
     }
-    return this.isCustomMode ? customGeoOf(this.customElements)?.toMap(lat, lon) ?? null : latLonToMap(lat, lon);
+    const p = this.isCustomMode ? customGeoOf(this.customElements)?.toMap(lat, lon) ?? null : latLonToMap(lat, lon);
+    if (p && (p.x < 0 || p.x > 100 || p.y < 0 || p.y > 100)) return null;
+    return p;
   }
 
   /** Единицы карты → широта и долгота */
@@ -821,7 +824,7 @@ export class ShiftEngine {
     if (slots !== 1 || !stand) return undefined;
     const out: DispatchCandidate[] = [];
     for (const w of this.dispatchableWorkers()) {
-      if (w.status !== 'FREE_STATIONARY' && w.status !== 'FREE_PATROLLING') continue;
+      if (w.status !== 'FREE_STATIONARY' && w.status !== 'FREE_PATROLLING' && w.status !== 'RETURNING_TO_BASE') continue;
       if (!canServe(w, task.categoryCode, task.aircraftType || stand.aircraftType)) continue;
       const m = this.calculateEta(w, stand, undefined, undefined, task.requiredVehicle);
       if (!Number.isFinite(m.etaMinutes) || m.waypoints.length === 0) continue;
@@ -2163,9 +2166,18 @@ export class ShiftEngine {
   /** Движение сотрудников: посадка, путь по графу, возврат, обход сектора */
   private gpsFix(cmd: { workerId: string; x: number; y: number; accuracyM: number; relative?: boolean }) {
     if (!this.workers.some(w => w.id === cmd.workerId)) return;
-    const pt = this.airfieldMode === 'VDNKH' ? snapToVdnkhRoads({ x: cmd.x, y: cmd.y }) : { x: cmd.x, y: cmd.y };
-    this.workers = this.workers.map(w => w.id === cmd.workerId ? { ...w, isLiveSession: true } : w);
-    this.gpsFixes.set(cmd.workerId, { x: pt.x, y: pt.y, accuracyM: cmd.accuracyM, relative: cmd.relative, at: this.now() });
+    this.gpsFixes.set(cmd.workerId, { x: cmd.x, y: cmd.y, accuracyM: cmd.accuracyM, relative: cmd.relative, at: this.now() });
+    this.workers = this.workers.map(w => {
+      if (w.id !== cmd.workerId) return w;
+      return {
+        ...w,
+        x: cmd.x,
+        y: cmd.y,
+        isLiveSession: true,
+        gps: { live: true, accuracyM: cmd.accuracyM, ...(cmd.relative ? { relative: true } : {}) }
+      };
+    });
+    this.touch();
   }
 
   /**
@@ -2179,12 +2191,10 @@ export class ShiftEngine {
     if (this.now() - fix.at > GPS_LOST_MS) {
       return { worker: worker.gps?.live ? { ...worker, gps: { ...worker.gps, live: false } } : worker, settled: false };
     }
-    // Если у инженера нет активных назначенных заявок, его геопозиция не отображается на карте
-    if (worker.isLiveSession && !worker.currentTaskId) {
-      return { worker: { ...worker, isLiveSession: true }, settled: false };
+    const placed: Worker = { ...worker, x: fix.x, y: fix.y, isLiveSession: true, gps: { live: true, accuracyM: fix.accuracyM, ...(fix.relative ? { relative: true } : {}) } };
+    if (!worker.currentTaskId) {
+      return { worker: placed, settled: true };
     }
-    const pt = this.airfieldMode === 'VDNKH' ? snapToVdnkhRoads({ x: fix.x, y: fix.y }) : { x: fix.x, y: fix.y };
-    const placed: Worker = { ...worker, x: pt.x, y: pt.y, isLiveSession: true, gps: { live: true, accuracyM: fix.accuracyM, ...(fix.relative ? { relative: true } : {}) } };
     if (worker.status === 'BOARDING_VEHICLE') return { worker: placed, settled: false };
     if (worker.status !== 'IN_TRANSIT' && worker.status !== 'RETURNING_TO_BASE') return { worker: placed, settled: true };
     const path = worker.pathWaypoints ?? [];
@@ -3149,7 +3159,7 @@ export class ShiftEngine {
       const aircraft = task.aircraftType || stand.aircraftType;
       const workers: CrewOption[] = [];
       for (const w of this.dispatchableWorkers()) {
-        if (w.status !== 'FREE_STATIONARY' && w.status !== 'FREE_PATROLLING') continue;
+        if (w.status !== 'FREE_STATIONARY' && w.status !== 'FREE_PATROLLING' && w.status !== 'RETURNING_TO_BASE') continue;
         if (w.offShift || w.emergencyShelter) continue;
         const fits = need.filter(r => canServe(w, r.categoryCode, aircraft)).map(r => r.categoryCode);
         const m = this.calculateEta(w, stand, undefined, undefined, task.requiredVehicle);

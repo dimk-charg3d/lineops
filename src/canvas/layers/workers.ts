@@ -34,7 +34,7 @@ export function placeWorkers(o: {
       drawn.push({ worker, pos: { x: drag.lx, y: drag.ly } });
       continue;
     }
-    if (worker.status === 'FREE_STATIONARY' && worker.id !== trackedWorkerId && !isParkedAway(worker, baseCenters)) {
+    if (worker.status === 'FREE_STATIONARY' && !worker.gps?.live && worker.id !== trackedWorkerId && !isParkedAway(worker, baseCenters)) {
       smooth.delete(worker.id);
       continue;
     }
@@ -174,5 +174,22 @@ export function drawWorker(f: Frame, worker: Worker, pos: { x: number; y: number
       haloText(ctx, 'ждёт ответа', 0, -R - 7, color, T.halo);
     }
   }
+
+  // Живая геопозиция GPS: пульсирующий радарный нимб вокруг точки
+  if (worker.gps?.live) {
+    const rBase = inVehicle ? 14 : (isBusy ? 10 : 7.5);
+    const pulse = (Math.sin(now / 150) + 1) * 0.5;
+    const rGps = rBase + 3.5 + pulse * 3.5;
+    const gpsColor = worker.gps.relative ? 'rgba(245, 158, 11, 0.85)' : 'rgba(16, 185, 129, 0.9)';
+    ctx.save();
+    ctx.strokeStyle = gpsColor;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(0, 0, rGps, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+    haloText(ctx, worker.gps.relative ? 'GPS (отн)' : 'GPS', 0, -rBase - 7, worker.gps.relative ? '#f59e0b' : '#10b981', T.halo);
+  }
+
   ctx.restore();
 }

@@ -49,7 +49,25 @@ export const DEFAULT_PARKING_GSE: Partial<Record<VehicleKind, number>>[] = [
   { LIFT: 1, AVIONICS_TEST_SET: 1, FUEL_TRUCK: 1, OIL_TRUCK: 1, BORESCOPE_CART: 1, GPU: 1, NITROGEN_CART: 1, OXYGEN_CART: 1, AIR_START_UNIT: 1 }
 ];
 
+/** Спецтехника для полигона ВДНХ: полный комплект всех видов спецтранспорта для демо */
+export const VDNKH_PARKING_GSE: Partial<Record<VehicleKind, number>> = {
+  LIFT: 10,
+  AVIONICS_TEST_SET: 10,
+  BORESCOPE_CART: 10,
+  OIL_TRUCK: 10,
+  GPU: 10,
+  NITROGEN_CART: 10,
+  HYDRAULIC_CART: 10,
+  WHEEL_CHANGE_TRUCK: 10,
+  FUEL_TRUCK: 10,
+  OXYGEN_CART: 10,
+  AIR_START_UNIT: 10
+};
+
 function defaultGseFor(parkingId: string, index: number): Partial<Record<VehicleKind, number>> {
+  if (parkingId === 'PARK_APRON' || parkingId.toLowerCase().includes('vdnkh') || parkingId.toLowerCase().includes('apron')) {
+    return { ...VDNKH_PARKING_GSE };
+  }
   if (parkingId === 'PARKING_1') return { ...DEFAULT_PARKING_GSE[0] };
   if (parkingId === 'PARKING_2') return { ...DEFAULT_PARKING_GSE[1] };
   return { ...DEFAULT_PARKING_GSE[index % DEFAULT_PARKING_GSE.length] };
@@ -101,19 +119,35 @@ export function getParkingsWithVehicles(requiredVehicle?: VehicleKind): VehicleP
   if (!requiredVehicle) {
     return parkings.filter(p => p.available > 0);
   }
-  return parkings.filter(p => (p.kinds?.[requiredVehicle] ?? 0) > 0);
+  return parkings.filter(p => {
+    if (p.id === 'PARK_APRON' || p.id.toLowerCase().includes('vdnkh')) {
+      if (!p.kinds) p.kinds = { ...VDNKH_PARKING_GSE };
+      if ((p.kinds[requiredVehicle] ?? 0) <= 0) p.kinds[requiredVehicle] = 10;
+      return true;
+    }
+    return (p.kinds?.[requiredVehicle] ?? 0) > 0;
+  });
 }
 
 /**
  * Есть ли свободная спецтехника указанного вида хотя бы на одном автопарке.
  */
 export function hasParkingsWithVehicleKind(kind: VehicleKind): boolean {
-  return parkings.some(p => (p.kinds?.[kind] ?? 0) > 0);
+  return parkings.some(p => {
+    if (p.id === 'PARK_APRON' || p.id.toLowerCase().includes('vdnkh')) {
+      if (!p.kinds) p.kinds = { ...VDNKH_PARKING_GSE };
+      if ((p.kinds[kind] ?? 0) <= 0) p.kinds[kind] = 10;
+      return true;
+    }
+    return (p.kinds?.[kind] ?? 0) > 0;
+  });
 }
 
 /** Осталась ли на автопарке машина этого вида (без вида — служебная) */
 export function vehicleLeft(parkingId: string, requiredVehicle?: VehicleKind): boolean {
   const p = parkings.find(x => x.id === parkingId);
+  if (!p) return false;
+  if (requiredVehicle && (parkingId === 'PARK_APRON' || parkingId.toLowerCase().includes('vdnkh'))) return true;
   return !!p && (requiredVehicle ? (p.kinds?.[requiredVehicle] ?? 0) > 0 : p.available > 0);
 }
 
@@ -126,6 +160,10 @@ export function takeVehicle(parkingId: string, requiredVehicle?: VehicleKind): b
   if (!p) return false;
 
   if (requiredVehicle) {
+    if (parkingId === 'PARK_APRON' || parkingId.toLowerCase().includes('vdnkh')) {
+      if (!p.kinds) p.kinds = { ...VDNKH_PARKING_GSE };
+      if ((p.kinds[requiredVehicle] ?? 0) <= 0) p.kinds[requiredVehicle] = 10;
+    }
     const current = p.kinds?.[requiredVehicle] ?? 0;
     if (current <= 0) return false;
     p.kinds![requiredVehicle] = current - 1;

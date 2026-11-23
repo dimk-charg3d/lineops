@@ -251,9 +251,8 @@ export function buildSvoScene(): MapScene {
   };
 }
 
-let cachedVdnkhScene: MapScene | null = null;
 export function buildVdnkhScene(): MapScene {
-  return (cachedVdnkhScene ??= buildCustomScene(VDNKH_ELEMENTS, VDNKH_CONNECTIONS, VDNKH_DECOR));
+  return buildCustomScene(VDNKH_ELEMENTS, VDNKH_CONNECTIONS, VDNKH_DECOR);
 }
 
 // ---------------------------------------------------------------------------
@@ -403,6 +402,10 @@ function buildMarkedCustomScene(elements: AirportElement[], connections: Airport
           return a && b ? [a, b] : [];
         })();
     if (pts.length < 2) continue;
+    // На схеме с разметкой рулёжки и полосы уже нарисованы слоями taxiways/runways — не дублируем их автодорогами
+    if (c.kind === 'TAXIWAY' || c.roadType === 'taxi' || c.roadType === 'runway') continue;
+    // Пешеходные тропинки и съезды к стоянкам рисуются тонкой пунктирной линией (spur), а не толстым автополотном
+    const isSpur = c.roadType === 'pedestrian' || (c.spdKmh !== undefined && c.spdKmh <= 5) || !!c.commentary?.toLowerCase().includes('заезд');
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i], b = pts[i + 1];
       roads.push({
@@ -410,7 +413,9 @@ function buildMarkedCustomScene(elements: AirportElement[], connections: Airport
         b: toLogical(b),
         closed: c.closed,
         tunnel: c.kind === 'TUNNEL',
-        ...('from' in c && (c.from?.toString().startsWith('STAND_') || c.to?.toString().startsWith('STAND_')) ? { spur: true } : {})
+        key: c.id,
+        ...('from' in c && (c.from?.toString().startsWith('STAND_') || c.to?.toString().startsWith('STAND_')) ? { spur: true } : {}),
+        ...(isSpur ? { spur: true } : {})
       });
     }
   }

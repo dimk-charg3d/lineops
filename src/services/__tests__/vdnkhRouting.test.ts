@@ -23,6 +23,17 @@ describe('Полигон ВДНХ и маршрутизация (Критери�
     resetWeatherOverrides();
   });
 
+  it('DEBUG: Log distances and routes from PARK_APRON and DUTY_MAIN to all stands', () => {
+    const park = VDNKH_ELEMENTS.find(e => e.id === 'PARK_APRON')!;
+    const duty = VDNKH_ELEMENTS.find(e => e.id === 'DUTY_MAIN')!;
+    for (const stand of VDNKH_STANDS) {
+      const standElem = VDNKH_ELEMENTS.find(e => e.id === stand.id)!;
+      const rVeh = computeCustomAirfieldRoute(park, standElem, VDNKH_ELEMENTS, VDNKH_CONNECTIONS, { isVehicle: true });
+      const rPed = computeCustomAirfieldRoute(duty, standElem, VDNKH_ELEMENTS, VDNKH_CONNECTIONS, { isVehicle: false });
+      console.log(`[ROUTE DEBUG] ${stand.id}: Veh dist=${Math.round(rVeh.distanceMeters)}m (${rVeh.points.length} pts), Ped dist=${Math.round(rPed.distanceMeters)}m (${rPed.points.length} pts)`);
+    }
+  });
+
   it('Критерий 4: Полигон ВДНХ содержит все 6 ключевых объектов и 10 зон обслуживания', () => {
     // 6 обязательных объектов инфраструктуры
     const objIds = VDNKH_ELEMENTS.map(e => e.id);
