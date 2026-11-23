@@ -388,6 +388,8 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   const setPriority = useCallback((taskId: string, priority: TaskPriority) => act({ type: 'SET_PRIORITY', taskId, priority }), [act]);
   // Что нашёл при осмотре: сотрудника сервер ставит по входу
   const finding = useCallback((taskId: string, f: MccFinding, note?: string) => act({ type: 'MCC_FINDING', taskId, finding: f, ...(note ? { note } : {}) }), [act]);
+  // Завершение работы у борта («Работы выполнены»)
+  const finishWork = useCallback((taskId: string) => act({ type: 'FINISH_WORK', taskId }), [act]);
 
   // GPS — по выбору инженера: разрешение спрашивает браузер, точки уходят, только пока есть связь
   const [gpsOn, setGpsOn] = useState(false);
@@ -399,11 +401,13 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   useEffect(() => {
     if (!gpsOn || status === 'preempted') { setGpsState(null); return; }
     const mapper = isVdnkh
-      ? new GpsMapper(VDNKH_GEO.latLonToMap, p => p.x >= 0 && p.x <= 100 && p.y >= 0 && p.y <= 100)
+      ? new GpsMapper(VDNKH_GEO.latLonToMap, p => p.x >= 0 && p.x <= 100 && p.y >= 0 && p.y <= 100, true)
       : new GpsMapper();
     return watchGps(
       (lat, lon, accuracy) => {
         if (!meRef.current) return;
+        const hasActiveTask = snapshot?.tasks && snapshot.tasks.some(t => t.status !== 'COMPLETED');
+        if (!hasActiveTask) return;
         const fix = mapper.map(lat, lon, accuracy, meRef.current);
         linkRef.current?.send({ t: 'gps', ...fix, lat, lon });
         const polyName = isVdnkh ? 'ВДНХ' : 'перрон';
@@ -710,6 +714,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
           onWithdraw={withdraw}
           onSetPriority={setPriority}
           onFinding={finding}
+          onFinishWork={finishWork}
           scene={scene}
           emergency={emergency}
           onEmergencyAck={emergencyAck}
@@ -845,6 +850,7 @@ const TabEngineer: React.FC = () => {
   const withdraw = (notificationId: string, reason: string) => channelRef.current?.postMessage({ t: 'withdraw', notificationId, reason });
   const setPriority = (taskId: string, priority: TaskPriority) => { if (workerId) channelRef.current?.postMessage({ t: 'priority', workerId, taskId, priority }); };
   const finding = (taskId: string, f: MccFinding, note?: string) => { if (workerId) channelRef.current?.postMessage({ t: 'finding', workerId, taskId, finding: f, ...(note ? { note } : {}) }); };
+  const finishWork = (taskId: string) => channelRef.current?.postMessage({ t: 'finish', taskId });
   const alarm = isAogAlarm(view?.current as CrewNotification | undefined);
   const { acks, ack } = useAogNoticeAcks();
   const raised = isAogRaisedNotice(view?.current as CrewNotification | undefined, acks);
@@ -924,6 +930,7 @@ const TabEngineer: React.FC = () => {
           onWithdraw={withdraw}
           onSetPriority={setPriority}
           onFinding={finding}
+          onFinishWork={finishWork}
           scene={scene}
           emergency={emergency}
           onEmergencyAck={emergencyAck}

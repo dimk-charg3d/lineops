@@ -286,11 +286,11 @@ export const Header: React.FC<HeaderProps> = ({
         <button data-active={airfieldMode === 'SVO'} onClick={() => onSetAirfieldMode('SVO')} title={`Перрон Шереметьево по официальной схеме АО «МАШ» № 4-02: ${SVO_STANDS.length} стоянок, служебные дороги и тоннель`}>
           SVO
         </button>
-        <button data-active={airfieldMode === 'CUSTOM'} onClick={() => onSetAirfieldMode('CUSTOM')} title={customAirfieldName ? `${customAirfieldName}: аэропорт из OpenStreetMap` : 'Собственная схема перрона из редактора'}>
-          {customAirfieldName
-            ? <span className="max-w-[140px] truncate inline-block align-bottom">{customAirfieldName}</span>
-            : <><span className="hidden min-[1600px]:inline">Свой полигон</span><span className="min-[1600px]:hidden">Свой</span></>}
-        </button>
+        {airfieldMode === 'CUSTOM' && customAirfieldName && customAirfieldName !== 'ВДНХ (Аэропорт)' && (
+          <button data-active={true} onClick={() => onSetAirfieldMode('CUSTOM')} title={`${customAirfieldName}: аэропорт из OpenStreetMap`}>
+            <span className="max-w-[140px] truncate inline-block align-bottom">{customAirfieldName}</span>
+          </button>
+        )}
       </div>
       <div className="w-px h-6 shrink-0" style={{ background: 'var(--border)' }} />
 

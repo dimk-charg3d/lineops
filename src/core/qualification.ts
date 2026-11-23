@@ -20,7 +20,7 @@ export const AIRCRAFT_GROUP_LABEL: Record<AircraftGroup, string> = {
 
 export const AIRCRAFT_TYPES_BY_GROUP: Record<AircraftGroup, string[]> = {
   NARROW: ['Airbus A320-200', 'Airbus A320neo', 'Airbus A321-200', 'Airbus A321neo', 'Boeing 737-800', 'МС-21-300', 'Airbus A220-300', 'Boeing 757-200'],
-  WIDE: ['Boeing 777-300ER', 'Airbus A330-300', 'Airbus A350-900', 'Boeing 767-300ER'],
+  WIDE: ['Boeing 777-300ER', 'Airbus A330-300', 'Airbus A350-900', 'Boeing 767-300ER', 'Boeing 747-400'],
   REGIONAL: ['Superjet 100'],
   HELICOPTER: ['Ми-8АМТ', 'Ми-38', 'Ансат', 'Ка-32']
 };
@@ -39,6 +39,7 @@ export function normalizeAircraftType(aircraftType: string): string {
   // Сценарии дописывают рейс: «Airbus A320-200 (Рейс SU-1234)» — без отсечения такой тип не совпал бы ни с одним допуском
   const t = aircraftType.replace(/\s*\(.*\)\s*$/, '').trim();
   if (/^(?:sukhoi\s*)?(?:ssj|superjet)[\s-]*100/i.test(t)) return 'Superjet 100';
+  if (/^boeing[\s-]*747(?:[\s-]*400)?/i.test(t)) return 'Boeing 747-400';
   if (/^[мm][сc][\s-]*21[\s-]*300/i.test(t)) return 'МС-21-300';
   if (/^(?:ми|mi)[\s-]*8/i.test(t)) return 'Ми-8АМТ';
   if (/^(?:ми|mi)[\s-]*38/i.test(t)) return 'Ми-38';

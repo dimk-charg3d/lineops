@@ -282,8 +282,11 @@ export class ShiftEngine {
       this.customConnections = opts.customConnections ?? [];
     }
     this.airportKey = airportKeyOf(this.airfieldMode, this.customElements, this.customConnections);
-    // Дефолтная смена строго по пропорции экспертов Аэрофлота 3:6:2 (Cat A: 12, B1: 24, B2: 8)
-    this.shiftCounts = opts.shiftCounts ?? { b1: 24, b2: 8, catA: 12, vehicles: 20 };
+    // Дефолтная смена: для ВДНХ всегда ровно 10 человек (B1: 5, B2: 2, Cat A: 3), для SVO — 44 (24, 8, 12)
+    const defaultShiftCounts: ShiftCounts = this.airfieldMode === 'VDNKH'
+      ? { b1: 5, b2: 2, catA: 3, vehicles: 4 }
+      : { b1: 24, b2: 8, catA: 12, vehicles: 20 };
+    this.shiftCounts = opts.shiftCounts ?? defaultShiftCounts;
     this.simSpeed = opts.simSpeed ?? 5;
     this.baseShiftStartHour = this.shiftStartHour = opts.shiftStartHour ?? DEFAULT_SHIFT_START_HOUR;
     this.dayPart = dayPartAt(this.shiftStartHour, 0);
@@ -1198,6 +1201,9 @@ export class ShiftEngine {
       this.toast(`${where}: смена этого аэропорта на месте — ${this.workers.length} чел., вызовов в работе ${this.tasks.length}.`);
     } else {
       this.roster = { added: [], removed: [] };
+      if (mode === 'VDNKH') {
+        this.shiftCounts = { b1: 5, b2: 2, catA: 3, vehicles: 4 };
+      }
       this.workers = this.spawnShift();
       this.tasks = [];
       this.archivedTasks = [];
@@ -3413,6 +3419,9 @@ export class ShiftEngine {
 
   /** Смена на базах, вызовы и аналитика очищены */
   private resetShiftToOptimal(showToast: boolean) {
+    if (this.airfieldMode === 'VDNKH') {
+      this.shiftCounts = { b1: 5, b2: 2, catA: 3, vehicles: 4 };
+    }
     const { b1, b2, catA } = this.shiftCounts;
     // Новая смена на базах: перекличка прежних людей больше ни о ком
     this.emergency = null;

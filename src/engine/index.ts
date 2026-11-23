@@ -18,4 +18,5 @@ export { FAULT_SYSTEMS, FAULT_CATALOG, VEHICLE_KIND_LABELS, getFaultById, getFau
 export { formatSimClock } from '../utils/time';
 export { svoRoadSectionAt, isMtkRunning, mtkTunnelKeys } from '../services/dijkstra';
 export { VDNKH_ELEMENTS, VDNKH_CONNECTIONS, VDNKH_DECOR, VDNKH_GEO, VDNKH_SERVICE_ZONES, VDNKH_STANDS, VDNKH_FACILITIES } from '../constants/vdnkh';
+export { snapToVdnkhRoads } from '../services/gpsTracker';
 

@@ -59,6 +59,7 @@ interface EngineerPhoneProps {
   onEmergencyAck?: (workerId: string, sheltered: boolean) => void;
   /** Что нашёл при осмотре — от имени этого сотрудника */
   onMccFinding?: (taskId: string, finding: MccFinding, workerId: string, note?: string) => void;
+  onFinishWork?: (taskId: string) => void;
   onClose: () => void;
   /** Слева открыта панель готовности: телефон сдвигается правее неё */
   offsetForPanel?: boolean;
@@ -82,6 +83,7 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
   emergency,
   onEmergencyAck,
   onMccFinding,
+  onFinishWork,
   onClose,
   offsetForPanel,
   room
@@ -249,7 +251,7 @@ export const EngineerPhone: React.FC<EngineerPhoneProps> = ({
               onAck={sheltered => onEmergencyAck && workerId && onEmergencyAck(workerId, sheltered)}
             />
           )}
-          <EngineerFeed worker={worker} current={current} history={history} task={task ? { ...task, mcc: engineerMccOf(task) } : undefined} simClockSec={simClockSec} onRespond={onRespond} onWithdraw={onWithdraw} scene={scene} emergency={myEmergency} onEmergencyAck={onEmergencyAck && workerId ? sheltered => onEmergencyAck(workerId, sheltered) : undefined} onSetPriority={onSetPriority && manualAck ? (taskId, priority) => onSetPriority(taskId, priority, worker.id) : undefined} onFinding={onMccFinding && manualAck ? (taskId, finding, note) => onMccFinding(taskId, finding, worker.id, note) : undefined} />
+          <EngineerFeed worker={worker} current={current} history={history} task={task ? { ...task, mcc: engineerMccOf(task) } : undefined} simClockSec={simClockSec} onRespond={onRespond} onWithdraw={onWithdraw} scene={scene} emergency={myEmergency} onEmergencyAck={onEmergencyAck && workerId ? sheltered => onEmergencyAck(workerId, sheltered) : undefined} onSetPriority={onSetPriority && manualAck ? (taskId, priority) => onSetPriority(taskId, priority, worker.id) : undefined} onFinding={onMccFinding && manualAck ? (taskId, finding, note) => onMccFinding(taskId, finding, worker.id, note) : undefined} onFinishWork={onFinishWork} />
         </div>
 
         {/* Нижняя полоса жестов */}

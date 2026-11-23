@@ -22,8 +22,8 @@ import { setDesktopActiveLineProxyLink, initDesktopProtocolBridge } from './desk
 const STORAGE_KEY = 'lineops.net.v1';
 const SEEDED_KEY = 'lineops.net.seeded';
 const CHECK_TIMEOUT_MS = 2500;
-/** Проверка узла: рукопожатие через VPS бывает 1–6 с (таймаут подключения клиента 6 с), поэтому ждём дольше прямого адреса */
-const TUNNEL_CHECK_TIMEOUT_MS = 9000;
+/** Проверка узла: рукопожатие через VPS */
+const TUNNEL_CHECK_TIMEOUT_MS = 3000;
 /** Авто: как часто, сидя не на первом маршруте, проверять, не ожил ли маршрут выше по списку */
 const RECHECK_PREFERRED_MS = 30_000;
 

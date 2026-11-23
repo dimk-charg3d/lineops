@@ -152,7 +152,7 @@ describe('Параметры смены: скорости, ответы, эко�
 
   it('скорость пешком и на машине из регламента — для ясного дня; ночь и погода меняют её в той же пропорции', () => {
     const e = new ShiftEngine({ now: () => 0, rand: () => 0.5 });
-    expect(e.getState().weatherSpeeds.pedestrianKmH).toBe(4.5);
+    expect(e.getState().weatherSpeeds.pedestrianKmH).toBe(5.0);
     e.dispatch({ type: 'SET_REGULATION', regulation: { walkKmH: 5.4, vehicleKmH: 30 } });
     expect(e.getState().weatherSpeeds).toMatchObject({ pedestrianKmH: 5.4, vehicleKmH: 30, tunnelVehicleKmH: 60 });
     e.dispatch({ type: 'SET_WEATHER', mode: 'ICE' });

@@ -358,6 +358,17 @@ interface GraphCacheEntry { elements: AirportElement[]; graph: Graph; routes: Ma
 const graphCache = new WeakMap<AirportConnection[], GraphCacheEntry>();
 const ROUTE_CACHE_MAX = 8000;
 
+const nonRunwayCache = new WeakMap<AirportConnection[], AirportConnection[]>();
+function getEffectiveConnections(connections: AirportConnection[], isVeh: boolean): AirportConnection[] {
+  if (isVeh) return connections;
+  let cached = nonRunwayCache.get(connections);
+  if (!cached) {
+    cached = connections.filter(c => c.roadType !== "runway");
+    nonRunwayCache.set(connections, cached);
+  }
+  return cached;
+}
+
 function cachedGraph(elements: AirportElement[], connections: AirportConnection[]): GraphCacheEntry {
   const hit = graphCache.get(connections);
   if (hit && hit.elements === elements) return hit;
@@ -423,7 +434,7 @@ export function computeCustomAirfieldRoute(
 
   const isVeh = options?.isVehicle !== false && !options?.pedestrian;
   // Пешеходам категорически запрещён выход на ВПП (runway) без допуска
-  const effectiveConns = isVeh ? connections : connections.filter(c => c.roadType !== "runway");
+  const effectiveConns = getEffectiveConnections(connections, isVeh);
 
   const entry = cachedGraph(elements, effectiveConns);
   const base = entry.graph;

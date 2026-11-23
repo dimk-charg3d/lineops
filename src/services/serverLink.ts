@@ -83,8 +83,27 @@ export function wsUrl(base: string = pageBase()): string {
 /** Ответ сервера или null: сервера нет, он не отвечает, либо вместо него отдаётся статическая страница.
  * Ждём до 6 с: через VPN и мобильную сеть одно TLS-рукопожатие бывает дольше 4 с */
 export async function probeServer(base?: string, timeoutMs = 6000): Promise<ServerHealth | null> {
-  // Локальный файл без веб-сервера (file://): сервера рядом быть не может
-  if (new URL(base ?? pageBase()).protocol === 'file:') return null;
+  const page = pageBase();
+  const pageUrl = new URL(base ?? page);
+  // 1. Если открыта веб-страница по http/https (не file:), сначала проверяем прямой сервер по адресу страницы
+  if (pageUrl.protocol === 'http:' || pageUrl.protocol === 'https:') {
+    const directCtl = new AbortController();
+    const directTimer = setTimeout(() => directCtl.abort(), 2000);
+    try {
+      const res = await fetch(apiUrl('api/health', base ?? page), { signal: directCtl.signal, cache: 'no-store' });
+      if (res.ok) {
+        const body = await res.json();
+        if (body && body.ok === true) return body as ServerHealth;
+      }
+    } catch {
+      // Прямой сервер не ответил — продолжаем проверку через net
+    } finally {
+      clearTimeout(directTimer);
+    }
+  } else if (pageUrl.protocol === 'file:') {
+    // file:// — прямого сервера быть не может, только сетевые маршруты через net
+  }
+
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs);
   try {

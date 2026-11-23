@@ -197,7 +197,7 @@ export function App() {
   const [customElements, setCustomElements] = useState<AirportElement[]>(savedAirfield?.elements || VDNKH_ELEMENTS);
   const [customConnections, setCustomConnections] = useState<AirportConnection[]>(savedAirfield?.connections || VDNKH_CONNECTIONS);
   // Оформление аэродрома из OSM (перроны, рулёжки, разметка стоянок): с ним полигон рисуется как Шереметьево
-  const [customDecor, setCustomDecor] = useState<AirfieldDecor | undefined>(savedAirfield?.decor || VDNKH_DECOR);
+  const [customDecor, setCustomDecor] = useState<AirfieldDecor | undefined>(savedAirfield?.decor);
   // Конструктор открывается на карте, которая работает сейчас
   const builderBase = useMemo(
     () => (airfieldMode === 'SVO' && isLocationBuilderOpen ? svoAsLayout() : { elements: customElements, connections: customConnections }),
@@ -355,6 +355,7 @@ export function App() {
     unassignWorker,
     approveCompletion,
     rejectCompletion,
+    finishWork,
     decideCascade,
     closures,
     addClosure,
@@ -762,6 +763,7 @@ export function App() {
   const bridge = useEngineerBridge({ workers, tasks, notifications: crewNotifications, simClockSec, shiftStartHour, airfieldMode, onRespond: respondToNotification, onWithdraw: withdrawFromCall,
     onSetPriority: (taskId, priority, workerId) => setTaskPriority(taskId, priority, 'ENGINEER', workerId), emergency, onEmergencyAck: emergencyAck,
     onMccFinding: (taskId, finding, workerId, note) => mccFinding(taskId, finding, workerId, note),
+    onFinishWork: finishWork,
     room: serverAuth.session?.room || 'local' });
 
   // Вход начат как продолжение прошлой смены: сказать об этом один раз
@@ -1623,7 +1625,7 @@ export function App() {
         onUpdateOperatorProfile={handleConfirmOperator}
         dispatchMode={regulation.dispatchMode}
         onSetDispatchMode={mode => applyRegulation({ ...regulation, dispatchMode: mode })}
-        server={serverAuth.available ? {
+        server={(serverAuth.available || serverAuth.session) ? {
           user: serverAuth.session && serverAuth.session.role !== 'ENGINEER' ? serverAuth.session.login : null,
           openStand: !!serverAuth.health?.openStand,
           device: serverAuth.session?.dev ?? null,
@@ -1919,6 +1921,7 @@ export function App() {
             emergency={emergency}
             onEmergencyAck={emergencyAck}
             onMccFinding={mccFinding}
+            onFinishWork={finishWork}
             onClose={() => setIsPhoneOpen(false)}
             offsetForPanel={showCoverage}
             room={serverAuth.session?.room || 'local'}

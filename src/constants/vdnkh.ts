@@ -1239,7 +1239,7 @@ export const VDNKH_ELEMENTS: AirportElement[] = [
     "y": 56.7711,
     "lat": 55.83129,
     "lon": 37.635842,
-    "aircraftType": "Boeing 747-400",
+    "aircraftType": "Airbus A320-200",
     "complex": "SOUTH",
     "points": [
       {
@@ -1288,7 +1288,7 @@ export const VDNKH_ELEMENTS: AirportElement[] = [
     "y": 56.6659,
     "lat": 55.831317,
     "lon": 37.63656,
-    "aircraftType": "Boeing 747-400",
+    "aircraftType": "Airbus A320-200",
     "complex": "SOUTH",
     "points": [
       {
@@ -1337,7 +1337,7 @@ export const VDNKH_ELEMENTS: AirportElement[] = [
     "y": 58.9272,
     "lat": 55.830744,
     "lon": 37.636174,
-    "aircraftType": "Boeing 747-400",
+    "aircraftType": "Airbus A320-200",
     "complex": "SOUTH",
     "points": [
       {
@@ -1386,7 +1386,7 @@ export const VDNKH_ELEMENTS: AirportElement[] = [
     "y": 58.7797,
     "lat": 55.830781,
     "lon": 37.636863,
-    "aircraftType": "Boeing 747-400",
+    "aircraftType": "Airbus A320-200",
     "complex": "SOUTH",
     "points": [
       {
@@ -1435,7 +1435,7 @@ export const VDNKH_ELEMENTS: AirportElement[] = [
     "y": 43.4835,
     "lat": 55.834656,
     "lon": 37.626976,
-    "aircraftType": "Boeing 747-400",
+    "aircraftType": "Airbus A320-200",
     "complex": "NORTH",
     "points": [
       {
@@ -1484,7 +1484,7 @@ export const VDNKH_ELEMENTS: AirportElement[] = [
     "y": 44.6206,
     "lat": 55.834368,
     "lon": 37.62745,
-    "aircraftType": "Boeing 747-400",
+    "aircraftType": "Airbus A320-200",
     "complex": "NORTH",
     "points": [
       {
@@ -1533,7 +1533,7 @@ export const VDNKH_ELEMENTS: AirportElement[] = [
     "y": 42.9171,
     "lat": 55.834799,
     "lon": 37.631708,
-    "aircraftType": "Boeing 747-400",
+    "aircraftType": "Airbus A320-200",
     "complex": "NORTH",
     "points": [
       {
@@ -1582,7 +1582,7 @@ export const VDNKH_ELEMENTS: AirportElement[] = [
     "y": 66.5318,
     "lat": 55.828817,
     "lon": 37.639278,
-    "aircraftType": "Boeing 747-400",
+    "aircraftType": "Airbus A320-200",
     "complex": "SOUTH",
     "points": [
       {
@@ -1631,7 +1631,7 @@ export const VDNKH_ELEMENTS: AirportElement[] = [
     "y": 47.3273,
     "lat": 55.833682,
     "lon": 37.617986,
-    "aircraftType": "Boeing 747-400",
+    "aircraftType": "Airbus A320-200",
     "complex": "NORTH",
     "points": [
       {
@@ -1680,7 +1680,7 @@ export const VDNKH_ELEMENTS: AirportElement[] = [
     "y": 47.4735,
     "lat": 55.833645,
     "lon": 37.618701,
-    "aircraftType": "Boeing 747-400",
+    "aircraftType": "Airbus A320-200",
     "complex": "NORTH",
     "points": [
       {
@@ -14216,7 +14216,7 @@ export const VDNKH_STANDS: Stand[] = VDNKH_SERVICE_ZONES.map(z => ({
   complex: z.y < 50 ? 'NORTH' : 'SOUTH',
   x: z.x,
   y: z.y,
-  aircraftType: 'Boeing 747-400',
+  aircraftType: 'Airbus A320-200',
   airline: 'Аэрофлот (ВДНХ)',
   status: 'IDLE'
 }));
