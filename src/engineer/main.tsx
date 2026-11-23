@@ -3,6 +3,7 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import EngineerApp from './EngineerApp'
+import { ErrorBoundary } from '../components/ErrorBoundary'
 import { net } from '../services/net'
 import '../index.css'
 
@@ -11,6 +12,8 @@ void net.seedDefaults()
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <EngineerApp />
+    <ErrorBoundary fallbackTitle="Ошибка в приложении инженера">
+      <EngineerApp />
+    </ErrorBoundary>
   </React.StrictMode>,
 )

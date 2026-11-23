@@ -75,21 +75,24 @@ export function recentCancellation(history: CrewNotification[], dismissed: Reado
 /** Текущий вызов сотрудника и недавняя история — без React, чтобы считать и в тестах */
 export function selectEngineerView<W extends { id: string }, T extends { id: string; status: OtoTask['status']; crew: { workerId: string }[]; createdAtSimSec?: number }>(
   workerId: string | null,
-  workers: W[],
-  notifications: CrewNotification[],
-  tasks: T[]
+  workers: W[] | undefined | null,
+  notifications: CrewNotification[] | undefined | null,
+  tasks: T[] | undefined | null
 ) {
-  const worker = workers.find(w => w.id === workerId) || workers[0];
-  const mine = notifications.filter(n => n.workerId === worker?.id);
+  const ws = Array.isArray(workers) ? workers : [];
+  const ns = Array.isArray(notifications) ? notifications : [];
+  const ts = Array.isArray(tasks) ? tasks : [];
+  const worker = ws.find(w => w.id === workerId) || ws[0];
+  const mine = ns.filter(n => n.workerId === worker?.id);
   // Текущий вызов: неотвеченное уведомление или принятое по еще не закрытой задаче
   const current = mine.find(n => {
     if (n.status === 'SENT') return true;
     if (n.status !== 'ACCEPTED') return false;
-    const t = tasks.find(x => x.id === n.taskId);
-    return !!t && t.status !== 'COMPLETED' && t.crew.some(m => m.workerId === n.workerId);
+    const t = ts.find(x => x.id === n.taskId);
+    return !!t && t.status !== 'COMPLETED' && Array.isArray(t.crew) && t.crew.some(m => m.workerId === n.workerId);
   });
   const history = mine.filter(n => n !== current).slice(0, 6);
-  const task = current ? tasks.find(t => t.id === current.taskId) : undefined;
+  const task = current ? ts.find(t => t.id === current.taskId) : undefined;
   return { worker, current, history, task };
 }
 

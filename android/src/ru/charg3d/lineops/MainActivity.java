@@ -189,9 +189,10 @@ public class MainActivity extends Activity {
         if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) {
             Uri intentData = getIntent() != null ? getIntent().getData() : null;
             Uri sanitized = sanitizeTargetUri(intentData);
+            String rawBase = serverUrl().replaceAll("/+$", "");
             Uri target = sanitized != null
                 ? sanitized
-                : base.buildUpon().appendPath("index.html").encodedFragment("/engineer").build();
+                : Uri.parse(rawBase + "/index.html#/engineer");
             web.loadUrl(target.toString());
         }
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -292,6 +293,7 @@ public class MainActivity extends Activity {
         String root = base.getPath() == null ? "/" : base.getPath();
         if (!path.startsWith(root)) return null;
         String rel = path.substring(root.length());
+        while (rel.startsWith("/")) rel = rel.substring(1);
         if (rel.isEmpty()) rel = "index.html";
         if (rel.startsWith("api/") || rel.equals("ws") || rel.contains("..")) return null;
         return rel;
@@ -582,6 +584,21 @@ public class MainActivity extends Activity {
                 return new WebResourceResponse(type, text ? "UTF-8" : null, in);
             } catch (IOException e) {
                 return null; // файла нет в APK — пусть сервер ответит сам
+            }
+        }
+
+        @Override
+        public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
+            super.onReceivedError(view, errorCode, description, failingUrl);
+            if (failingUrl != null && (failingUrl.contains("index.html") || failingUrl.endsWith("/lineops/") || failingUrl.endsWith("/lineops"))) {
+                try {
+                    InputStream in = getAssets().open(ASSET_ROOT + "index.html");
+                    BufferedReader reader = new BufferedReader(new InputStreamReader(in, "UTF-8"));
+                    StringBuilder sb = new StringBuilder();
+                    String line;
+                    while ((line = reader.readLine()) != null) sb.append(line).append("\n");
+                    view.loadDataWithBaseURL(base.toString(), sb.toString(), "text/html", "UTF-8", base.toString() + "index.html#/engineer");
+                } catch (Exception ignored) {}
             }
         }
 

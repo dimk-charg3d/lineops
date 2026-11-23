@@ -151,8 +151,12 @@ function layout(widths: number[], st: Stage): Layout {
 async function measureLetters(F: number): Promise<number[] | null> {
   const spec = `600 ${F}px Unbounded`;
   try {
-    await Promise.race([document.fonts.load(spec, WORD), new Promise(r => setTimeout(r, 4000))]);
-    await document.fonts.ready;
+    if (document.fonts) {
+      await Promise.race([
+        Promise.all([document.fonts.load?.(spec, WORD), document.fonts.ready]),
+        new Promise(r => setTimeout(r, 2000))
+      ]);
+    }
   } catch { /* проверим ниже */ }
   const ctx = document.createElement('canvas').getContext('2d')!;
   // check() врёт, когда стили шрифта не пришли вовсе: сверяем ширину с запасным шрифтом
@@ -292,6 +296,13 @@ export const Splash: React.FC<{ onDone: () => void }> = ({ onDone }) => {
     if (!el) { onDone(); return; }
     el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: fast ? 220 : FINAL_FADE, easing: 'ease-in', fill: 'forwards' }).onfinish = () => onDone();
   };
+
+  // Гарантированный тайм-аут: если анимация или шрифты подвисли, принудительно открываем интерфейс
+  useEffect(() => {
+    if (capture.current) return;
+    const safety = setTimeout(() => finish(true), 6500);
+    return () => clearTimeout(safety);
+  }, []);
 
   // Пропуск с клавиатуры
   useEffect(() => {
@@ -548,6 +559,8 @@ export const SplashGate: React.FC<{ children: React.ReactNode }> = ({ children }
         localStorage.setItem(SESSION_KEY, '1');
         sessionStorage.removeItem(REPLAY_KEY);
       } catch { /* без хранилища */ }
+      const safety = setTimeout(() => setShow(false), 8000);
+      return () => clearTimeout(safety);
     }
   }, [show]);
   // Жёсткая перезагрузка: страница получает нажатие до перезагрузки — запоминаем, что показать заставку снова

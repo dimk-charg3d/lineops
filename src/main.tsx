@@ -9,6 +9,7 @@ import { isNativeApp } from './services/nativeShell'
 import { isDesktopApp } from './services/desktop'
 import { net } from './services/net'
 import { initDevtoolsBanner } from './services/devtoolsBanner'
+import { ErrorBoundary } from './components/ErrorBoundary'
 import './index.css'
 
 initDevtoolsBanner();
@@ -18,18 +19,21 @@ const PitchHost = React.lazy(() => import('./pitch/PitchHost').then(m => ({ defa
 // Маршруты «из коробки» (если сборка их содержит) — до первого обращения к серверу
 void net.seedDefaults()
 
+function detectApp(): 'engineer' | 'shiftLead' | 'dispatcher' {
+  if (isNativeApp()) return 'engineer';
+  const h = window.location.hash || '';
+  const p = window.location.pathname || '';
+  const isEngineer = h.startsWith('#/engineer') || h.startsWith('#engineer') || p.endsWith('/engineer') || p.endsWith('/engineer/');
+  const isShiftLead = h.startsWith('#/shift-lead') || h.startsWith('#shift-lead') || p.endsWith('/shift-lead') || p.endsWith('/shift-lead/');
+  return isEngineer ? 'engineer' : isShiftLead ? 'shiftLead' : 'dispatcher';
+}
+
 function RootApp() {
-  const [app, setApp] = React.useState<'engineer' | 'shiftLead' | 'dispatcher'>(() => {
-    const isEngineer = window.location.hash.startsWith('#/engineer') || window.location.pathname.endsWith('/engineer') || window.location.pathname.endsWith('/engineer/');
-    const isShiftLead = window.location.hash.startsWith('#/shift-lead') || window.location.pathname.endsWith('/shift-lead') || window.location.pathname.endsWith('/shift-lead/');
-    return isEngineer ? 'engineer' : isShiftLead ? 'shiftLead' : 'dispatcher';
-  });
+  const [app, setApp] = React.useState<'engineer' | 'shiftLead' | 'dispatcher'>(detectApp);
 
   React.useEffect(() => {
     const onNav = () => {
-      const isEngineer = window.location.hash.startsWith('#/engineer') || window.location.pathname.endsWith('/engineer') || window.location.pathname.endsWith('/engineer/');
-      const isShiftLead = window.location.hash.startsWith('#/shift-lead') || window.location.pathname.endsWith('/shift-lead') || window.location.pathname.endsWith('/shift-lead/');
-      setApp(isEngineer ? 'engineer' : isShiftLead ? 'shiftLead' : 'dispatcher');
+      setApp(detectApp());
     };
     window.addEventListener('hashchange', onNav);
     window.addEventListener('popstate', onNav);
@@ -41,13 +45,15 @@ function RootApp() {
 
   return (
     <React.StrictMode>
-      {app === 'engineer' ? <EngineerApp /> : app === 'shiftLead' ? <ShiftLeadApp /> : <SplashGate><App /></SplashGate>}
-      <UpdateBanner />
-      {app === 'dispatcher' && (
-        <React.Suspense fallback={null}>
-          <PitchHost />
-        </React.Suspense>
-      )}
+      <ErrorBoundary>
+        {app === 'engineer' ? <EngineerApp /> : app === 'shiftLead' ? <ShiftLeadApp /> : <SplashGate><App /></SplashGate>}
+        <UpdateBanner />
+        {app === 'dispatcher' && (
+          <React.Suspense fallback={null}>
+            <PitchHost />
+          </React.Suspense>
+        )}
+      </ErrorBoundary>
     </React.StrictMode>
   );
 }

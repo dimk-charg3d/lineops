@@ -68,8 +68,10 @@ export class CommandQueue {
 
 /** Пока ответ в очереди, экран показывает его как данный: инженер не жмёт повторно, сирена замолкает */
 export function withPendingAnswers<T extends { id: string; status: string }>(notifications: T[], pending: readonly QueuedCommand[]): T[] {
+  if (!Array.isArray(notifications)) return [];
+  if (!Array.isArray(pending) || pending.length === 0) return notifications;
   const answers = new Map<unknown, boolean>();
-  for (const p of pending) if (p.cmd.type === 'RESPOND') answers.set(p.cmd.notificationId, p.cmd.accept === true);
+  for (const p of pending) if (p.cmd?.type === 'RESPOND') answers.set(p.cmd.notificationId, p.cmd.accept === true);
   if (answers.size === 0) return notifications;
   return notifications.map(n => (n.status === 'SENT' && answers.has(n.id) ? { ...n, status: answers.get(n.id) ? 'ACCEPTED' : 'DECLINED' } : n));
 }

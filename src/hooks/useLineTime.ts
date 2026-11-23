@@ -277,7 +277,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
       senderId: currentUser.id,
       senderName: currentUser.name,
       senderRole: currentUser.role,
-      stand: (recipientId.startsWith('stand_') ? parseStandChatId(recipientId)?.stand : null) ?? myTask?.stand ?? currentUser.stand ?? null,
+      stand: (recipientId?.startsWith('stand_') ? parseStandChatId(recipientId)?.stand : null) ?? myTask?.stand ?? currentUser.stand ?? null,
       tail: myTask?.tail ?? currentUser.tail ?? null,
       taskLabel: myTask?.taskLabel ?? null,
       recipientId,
@@ -327,7 +327,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
     // 1. Stand-чаты (человек - стоянка): если задача завершена или последнее сообщение старше 7 дней
     const standMap = new Map<string, { stand: string; workerId: string; msgs: ChatMessage[] }>();
     for (const m of messages) {
-      if (m.recipientId.startsWith('stand_')) {
+      if (m.recipientId?.startsWith('stand_')) {
         const parsed = parseStandChatId(m.recipientId);
         if (parsed) {
           if (!standMap.has(m.recipientId)) {
@@ -427,15 +427,15 @@ export function useLineTime(opts: UseLineTimeOptions) {
       let threadId = m.recipientId;
       if (m.recipientId === 'all') {
         threadId = 'all';
-      } else if (m.recipientId.startsWith('stand_')) {
+      } else if (m.recipientId?.startsWith('stand_')) {
         threadId = m.recipientId;
-      } else if (m.recipientId.startsWith('crew_')) {
+      } else if (m.recipientId?.startsWith('crew_')) {
         threadId = m.recipientId;
       } else if (isDesk) {
-        threadId = m.recipientId === 'desk' || m.recipientId === 'lead' || m.recipientId.startsWith('op_') ? m.senderId : m.recipientId;
+        threadId = m.recipientId === 'desk' || m.recipientId === 'lead' || m.recipientId?.startsWith('op_') ? m.senderId : m.recipientId;
       } else {
         // Для инженера: если сообщение от диспетчера, тред — 'desk'
-        if (m.senderRole === 'DISPATCHER' || m.senderRole === 'SHIFT_LEAD' || m.senderId === 'desk' || m.senderId.startsWith('op_')) {
+        if (m.senderRole === 'DISPATCHER' || m.senderRole === 'SHIFT_LEAD' || m.senderId === 'desk' || m.senderId?.startsWith('op_')) {
           threadId = 'desk';
         } else {
           threadId = m.senderId;
@@ -447,8 +447,8 @@ export function useLineTime(opts: UseLineTimeOptions) {
       // Проверяем, адресовано ли сообщение мне
       const isForMe = m.recipientId === 'all'
         || m.recipientId === myId
-        || (m.recipientId.startsWith('stand_') && (isDesk || m.recipientId.includes(myId)))
-        || (isDesk && (m.recipientId === 'desk' || m.recipientId === 'lead' || m.recipientId.startsWith('op_')))
+        || (m.recipientId?.startsWith('stand_') && (isDesk || m.recipientId.includes(myId)))
+        || (isDesk && (m.recipientId === 'desk' || m.recipientId === 'lead' || m.recipientId?.startsWith('op_')))
         || (!isDesk && (m.recipientId === 'desk' || m.recipientId === myId))
         || (myBrigadeId && m.recipientId === myBrigadeId);
 
@@ -486,7 +486,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
     if (!isDesk) {
       const lastDeskMsg = [...messages].reverse().find(m =>
         (m.recipientId === 'desk' && m.senderId === currentUser.id) ||
-        (m.recipientId === currentUser.id && (m.senderRole === 'DISPATCHER' || m.senderRole === 'SHIFT_LEAD' || m.senderId === 'desk' || m.senderId.startsWith('op_'))) ||
+        (m.recipientId === currentUser.id && (m.senderRole === 'DISPATCHER' || m.senderRole === 'SHIFT_LEAD' || m.senderId === 'desk' || m.senderId?.startsWith('op_'))) ||
         (m.senderId === 'desk' && (m.recipientId === currentUser.id || m.recipientId === 'all'))
       );
       list.push({
@@ -532,7 +532,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
 
     // Сообщения истории с префиксом stand_ (сохраняют активность до 7 дней)
     for (const m of messages) {
-      if (m.recipientId.startsWith('stand_')) {
+      if (m.recipientId?.startsWith('stand_')) {
         const parsed = parseStandChatId(m.recipientId);
         if (parsed) {
           const existing = standChatsMap.get(m.recipientId);
@@ -686,17 +686,17 @@ export function useLineTime(opts: UseLineTimeOptions) {
       return messages.filter(m => m.recipientId === 'all');
     }
 
-    if (activeContactId.startsWith('stand_')) {
+    if (activeContactId?.startsWith('stand_')) {
       return messages.filter(m => m.recipientId === activeContactId);
     }
 
-    if (activeContactId.startsWith('crew_')) {
+    if (activeContactId?.startsWith('crew_')) {
       return messages.filter(m => m.recipientId === activeContactId);
     }
 
     if (activeContactId === 'desk') {
       return messages.filter(m => {
-        const isFromDeskToMe = (m.recipientId === myId) && (m.senderRole === 'DISPATCHER' || m.senderRole === 'SHIFT_LEAD' || m.senderId === 'desk' || m.senderId.startsWith('op_'));
+        const isFromDeskToMe = (m.recipientId === myId) && (m.senderRole === 'DISPATCHER' || m.senderRole === 'SHIFT_LEAD' || m.senderId === 'desk' || m.senderId?.startsWith('op_'));
         const isFromMeToDesk = (m.senderId === myId) && (m.recipientId === 'desk');
         const isDirectDesk = (m.senderId === 'desk' && m.recipientId === myId) || (m.senderId === myId && m.recipientId === 'desk');
         return isFromDeskToMe || isFromMeToDesk || isDirectDesk;
@@ -713,7 +713,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
 
     // Личный диалог с сотрудником или пилотом
     return messages.filter(m => {
-      const isSenderDesk = m.senderRole === 'DISPATCHER' || m.senderRole === 'SHIFT_LEAD' || m.senderId === 'desk' || m.senderId.startsWith('op_') || m.senderId === myId;
+      const isSenderDesk = m.senderRole === 'DISPATCHER' || m.senderRole === 'SHIFT_LEAD' || m.senderId === 'desk' || m.senderId?.startsWith('op_') || m.senderId === myId;
       const isRecipientDesk = m.recipientId === 'desk' || m.recipientId === 'lead' || m.recipientId === myId;
 
       const match1 = (m.senderId === activeContactId && (m.recipientId === myId || (isDesk && isRecipientDesk)));
@@ -730,7 +730,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
     if (activeContactId === 'desk') {
       const lastDeskMsg = [...messages].reverse().find(m =>
         (m.recipientId === 'desk' && m.senderId === currentUser.id) ||
-        (m.recipientId === currentUser.id && (m.senderRole === 'DISPATCHER' || m.senderRole === 'SHIFT_LEAD' || m.senderId === 'desk' || m.senderId.startsWith('op_'))) ||
+        (m.recipientId === currentUser.id && (m.senderRole === 'DISPATCHER' || m.senderRole === 'SHIFT_LEAD' || m.senderId === 'desk' || m.senderId?.startsWith('op_'))) ||
         (m.senderId === 'desk' && (m.recipientId === currentUser.id || m.recipientId === 'all'))
       );
       return {
@@ -905,12 +905,12 @@ export function useLineTime(opts: UseLineTimeOptions) {
         let threadId = m.recipientId;
         if (m.recipientId === 'all') {
           threadId = 'all';
-        } else if (m.recipientId.startsWith('stand_') || m.recipientId.startsWith('crew_')) {
+        } else if (m.recipientId?.startsWith('stand_') || m.recipientId?.startsWith('crew_')) {
           threadId = m.recipientId;
         } else if (isDesk) {
-          threadId = m.recipientId === 'desk' || m.recipientId === 'lead' || m.recipientId.startsWith('op_') ? m.senderId : m.recipientId;
+          threadId = m.recipientId === 'desk' || m.recipientId === 'lead' || m.recipientId?.startsWith('op_') ? m.senderId : m.recipientId;
         } else {
-          if (m.senderRole === 'DISPATCHER' || m.senderRole === 'SHIFT_LEAD' || m.senderId === 'desk' || m.senderId.startsWith('op_')) {
+          if (m.senderRole === 'DISPATCHER' || m.senderRole === 'SHIFT_LEAD' || m.senderId === 'desk' || m.senderId?.startsWith('op_')) {
             threadId = 'desk';
           } else {
             threadId = m.senderId;
