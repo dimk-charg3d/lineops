@@ -160,7 +160,7 @@ export function recentClosure(history: CrewNotification[], dismissed: ReadonlySe
   return history.find(n => n.status === 'ACCEPTED' && n.closure && !dismissed.has(n.id));
 }
 
-const WITHDRAW_REASONS = ['поломка машины', 'другое срочное поручение', 'плохое самочувствие'];
+const WITHDRAW_REASONS = ['плохое самочувствие (стало плохо)', 'поломка машины', 'другое срочное поручение', 'другая причина'];
 
 export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, history, task, simClockSec, onRespond, onWithdraw, onSetPriority, scene, closures, emergency, onEmergencyAck, onFinding, onFinishWork }) => {
   const [confirmWithdraw, setConfirmWithdraw] = React.useState(false);
@@ -199,8 +199,8 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
   React.useEffect(() => { setConfirmPriority(false); }, [current?.id, current?.priority]);
   const isAog = current?.priority === 'AOG';
   const backTo: TaskPriority = task?.basePriority ?? 'URGENT';
-  // Отказаться можно, пока едет к борту; у борта уже идут работы
-  const canWithdraw = !!onWithdraw && current?.status === 'ACCEPTED' && (worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE');
+  // Отказаться / доложить о невозможности продолжить можно и в пути, и у борта
+  const canWithdraw = !!onWithdraw && current?.status === 'ACCEPTED' && (worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE' || worker.status === 'WORKING_ON_SITE');
   const isVehicle = current ? /авто|машин|автопарк/i.test(current.vehicleLabel) : false;
   const deadlineSec = task?.createdAtSimSec != null ? task.createdAtSimSec + 15 * 60 : null;
   const departSec = current?.status === 'ACCEPTED' ? current.respondedAtSimSec ?? null : null;
@@ -515,7 +515,7 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                 confirmWithdraw ? (
                   <div className="rounded-lg p-2.5 space-y-2" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
                     <div className="text-[12px] leading-snug" style={{ color: 'var(--text-2)' }}>
-                      Почему не можете продолжить? Ваше место займёт ближайший свободный специалист, остальные продолжат путь.
+                      Почему не можете продолжить? Доклад поступит диспетчеру для подтверждения замены или прекращения вызова.
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       {WITHDRAW_REASONS.map(r => (
@@ -525,7 +525,7 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                     </div>
                   </div>
                 ) : (
-                  <button className="ui-btn ui-btn-sm w-full" onClick={() => setConfirmWithdraw(true)}>Не могу продолжить — отказаться</button>
+                  <button className="ui-btn ui-btn-sm w-full" onClick={() => setConfirmWithdraw(true)}>Не могу продолжить — доложить диспетчеру</button>
                 )
               )}
 

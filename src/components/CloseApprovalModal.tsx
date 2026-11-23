@@ -17,9 +17,11 @@ export const CloseApprovalModal: React.FC<Props> = ({
   simClockSec,
   othersWaiting,
   onApprove,
+  onReject,
   onLater
 }) => {
   const defaultCrs = `CRS-${task.id.replace(/^TASK-/, '')}-${Math.floor(simClockSec / 60)}`;
+  const [isAborting, setIsAborting] = React.useState(false);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in">
@@ -95,22 +97,62 @@ export const CloseApprovalModal: React.FC<Props> = ({
         </div>
 
         {/* Футер с кнопками */}
-        <div className="px-5 py-3.5 border-t border-[var(--border)] bg-[var(--surface-2)] flex items-center justify-end gap-3">
-          <button
-            type="button"
-            className="ui-btn ui-btn-sm text-[var(--text-2)] hover:text-[var(--text)]"
-            onClick={onLater}
-          >
-            Позже
-          </button>
-          <button
-            type="button"
-            className="ui-btn ui-btn-primary flex-1 py-2.5 font-semibold text-[13.5px] flex items-center justify-center gap-2 shadow-sm"
-            onClick={() => onApprove(task.id, defaultCrs)}
-          >
-            <CheckCircle2 className="w-4 h-4" />
-            Одобрить закрытие (CRS)
-          </button>
+        <div className="px-5 py-3.5 border-t border-[var(--border)] bg-[var(--surface-2)]">
+          {!isAborting ? (
+            <div className="flex items-center justify-between gap-3">
+              {onReject && (
+                <button
+                  type="button"
+                  className="ui-btn ui-btn-sm text-[var(--danger)] hover:bg-red-500/10"
+                  onClick={() => setIsAborting(true)}
+                >
+                  Прекратить вызов
+                </button>
+              )}
+              <div className="flex items-center gap-2 flex-1 justify-end">
+                <button
+                  type="button"
+                  className="ui-btn ui-btn-sm text-[var(--text-2)] hover:text-[var(--text)]"
+                  onClick={onLater}
+                >
+                  Позже
+                </button>
+                <button
+                  type="button"
+                  className="ui-btn ui-btn-primary flex-1 max-w-[260px] py-2.5 font-semibold text-[13.5px] flex items-center justify-center gap-2 shadow-sm"
+                  onClick={() => onApprove(task.id, defaultCrs)}
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  Одобрить закрытие (CRS)
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <div className="text-xs text-[var(--danger)] font-medium">
+                Причина прекращения вызова (подтверждение диспетчера):
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {['плохое самочувствие (стало плохо)', 'неисправность спецтехники', 'устранено экипажем', 'другая причина'].map(r => (
+                  <button
+                    key={r}
+                    type="button"
+                    className="ui-btn ui-btn-sm ui-btn-danger"
+                    onClick={() => onReject?.(task.id, r)}
+                  >
+                    {r}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="ui-btn ui-btn-sm"
+                  onClick={() => setIsAborting(false)}
+                >
+                  Отмена
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

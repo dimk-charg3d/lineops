@@ -82,6 +82,8 @@ const ServerLoginModal = React.lazy(() => import('./components/ServerLoginModal'
 const ShiftPickerModal = React.lazy(() => import('./components/ShiftPickerModal').then(m => ({ default: m.ShiftPickerModal })));
 const CrewBuilderModal = React.lazy(() => import('./components/CrewBuilderModal').then(m => ({ default: m.CrewBuilderModal })));
 const CloseApprovalModal = React.lazy(() => import('./components/CloseApprovalModal').then(m => ({ default: m.CloseApprovalModal })));
+const WithdrawApprovalModal = React.lazy(() => import('./components/WithdrawApprovalModal').then(m => ({ default: m.WithdrawApprovalModal })));
+import type { WithdrawRequestData } from './components/WithdrawApprovalModal';
 import {
   OperatorProfile,
   loadStoredOperatorProfile,
@@ -511,6 +513,32 @@ export function App() {
 
   const closingTask = closingTaskId ? awaitingCloseTasks.find(t => t.id === closingTaskId) ?? null : null;
 
+  // Запрос на прекращение вызова / снятие сотрудника (стало плохо / поломка) — требует подтверждения диспетчера
+  const [withdrawRequest, setWithdrawRequest] = useState<WithdrawRequestData | null>(null);
+
+  const handleEngineerWithdraw = useCallback((notificationId: string, reason?: string) => {
+    const notif = crewNotifications.find(n => n.id === notificationId);
+    const worker = notif ? workers.find(w => w.id === notif.workerId) : undefined;
+    const task = notif ? tasks.find(t => t.id === notif.taskId) : undefined;
+    const finalReason = reason || 'плохое самочувствие (стало плохо)';
+
+    if (task && worker && notif) {
+      setWithdrawRequest({
+        notificationId,
+        taskId: task.id,
+        workerId: worker.id,
+        workerName: worker.name,
+        standLabel: task.standLabel,
+        aircraftType: task.aircraftType || 'Boeing 747-400',
+        defectLabel: task.defectLabel || task.categoryLabel || 'ОТО',
+        priority: task.priority,
+        reason: finalReason
+      });
+    } else {
+      withdrawFromCall(notificationId, finalReason);
+    }
+  }, [crewNotifications, workers, tasks, withdrawFromCall]);
+
   const timelineEmergencies = useMemo(() => [...emergencyLog, ...(emergency ? [emergency] : [])], [emergencyLog, emergency]);
 
   // Укрытия действующей ЧС на карте: «в укрытии / всего» у каждого
@@ -760,7 +788,7 @@ export function App() {
     [activeTasksKey, workers.length, slaTick, warnMin]
   );
 
-  const bridge = useEngineerBridge({ workers, tasks, notifications: crewNotifications, simClockSec, shiftStartHour, airfieldMode, onRespond: respondToNotification, onWithdraw: withdrawFromCall,
+  const bridge = useEngineerBridge({ workers, tasks, notifications: crewNotifications, simClockSec, shiftStartHour, airfieldMode, onRespond: respondToNotification, onWithdraw: handleEngineerWithdraw,
     onSetPriority: (taskId, priority, workerId) => setTaskPriority(taskId, priority, 'ENGINEER', workerId), emergency, onEmergencyAck: emergencyAck,
     onMccFinding: (taskId, finding, workerId, note) => mccFinding(taskId, finding, workerId, note),
     onFinishWork: finishWork,
@@ -1415,8 +1443,24 @@ export function App() {
             simClockSec={simClockSec}
             othersWaiting={awaitingCloseTasks.length - 1}
             onApprove={(taskId, note) => { approveCompletion(taskId, note); setClosingTaskId(null); }}
-            onReject={(taskId, reason) => { rejectCompletion(taskId, reason); setClosingTaskId(null); }}
+            onReject={(taskId, reason) => { cancelTask(taskId, reason); setClosingTaskId(null); }}
             onLater={() => setClosingTaskId(null)}
+          />
+        )}
+
+        {withdrawRequest && (
+          <WithdrawApprovalModal
+            request={withdrawRequest}
+            simClockSec={simClockSec}
+            onApproveReplace={(notifId, reason) => {
+              withdrawFromCall(notifId, reason);
+              setWithdrawRequest(null);
+            }}
+            onCancelCall={(taskId, reason) => {
+              cancelTask(taskId, reason);
+              setWithdrawRequest(null);
+            }}
+            onReject={() => setWithdrawRequest(null)}
           />
         )}
 
@@ -1916,7 +1960,7 @@ export function App() {
             manualAck={phoneManualAck}
             onToggleManualAck={setPhoneManualAck}
             onRespond={respondToNotification}
-            onWithdraw={withdrawFromCall}
+            onWithdraw={handleEngineerWithdraw}
             onSetPriority={(taskId, priority, workerId) => setTaskPriority(taskId, priority, 'ENGINEER', workerId)}
             scene={phoneScene}
             emergency={emergency}

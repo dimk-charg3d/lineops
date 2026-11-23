@@ -13,7 +13,7 @@ export const STAND_ROWS = 3;
 export const STAND_COLS = 5;
 
 /** Частые причины отмены: выбираются одним нажатием, чтобы подтверждение не замедляло работу */
-export const CANCEL_REASONS = ['ложный вызов', 'устранено экипажем', 'борт переставили', 'ошибка диспетчера'];
+export const CANCEL_REASONS = ['плохое самочувствие (стало плохо)', 'ложный вызов', 'устранено экипажем', 'борт переставили', 'ошибка диспетчера'];
 
 export const PRIORITY_LABEL: Record<TaskPriority, string> = { AOG: 'AOG', URGENT: 'Срочный', ROUTINE: 'Плановый' };
 export const PRIORITY_TAG: Record<TaskPriority, string> = { AOG: 'ui-tag-danger', URGENT: 'ui-tag-warn', ROUTINE: '' };
@@ -51,8 +51,9 @@ export const VehicleIcon: React.FC<{ member: TaskCrewMember }> = ({ member }) =>
 
 /** Причины снятия исполнителя с вызова (попадают в карточку вызова) */
 export const UNASSIGN_REASONS = [
-  'не выходит на связь',
+  'плохое самочувствие (стало плохо)',
   'неисправна машина',
+  'не выходит на связь',
   'нужен на другом вызове',
   'другая причина'
 ];
