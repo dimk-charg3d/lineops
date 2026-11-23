@@ -529,7 +529,7 @@ export function App() {
         workerId: worker.id,
         workerName: worker.name,
         standLabel: task.standLabel,
-        aircraftType: task.aircraftType || 'Boeing 747-400',
+        aircraftType: task.aircraftType || 'Airbus A320-200',
         defectLabel: task.defectLabel || task.categoryLabel || 'ОТО',
         priority: task.priority,
         reason: finalReason

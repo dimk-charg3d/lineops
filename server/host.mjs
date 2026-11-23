@@ -258,7 +258,7 @@ const DESK_COMMANDS = new Set([
   'SET_SHIFT_OPERATOR',
   'CREATE_CALL', 'CANCEL_CALL', 'PROMOTE_AOG', 'SET_PRIORITY', 'RESPOND', 'WITHDRAW', 'UPDATE_WORKER', 'MOVE_WORKER', 'ADD_WORKER', 'REMOVE_WORKER',
   'RUN_SCENARIO', 'SET_WEATHER', 'SET_SPEED', 'SET_PAUSED', 'SET_MANUAL_ACK', 'SET_AIRFIELD', 'CONFIGURE_SHIFT', 'SET_REGULATION',
-  'ADD_CLOSURE', 'CLEAR_CLOSURE', 'DECLARE_EMERGENCY', 'CLEAR_EMERGENCY', 'PLACE_PHANTOM', 'REMOVE_PHANTOM', 'REJECT_REQUEST', 'ADD_FAULT_TYPE', 'SET_PARTS_STOCK', 'FINISH_WORK',
+  'ADD_CLOSURE', 'CLEAR_CLOSURE', 'DECLARE_EMERGENCY', 'CLEAR_EMERGENCY', 'PLACE_PHANTOM', 'REMOVE_PHANTOM', 'REJECT_REQUEST', 'ADD_FAULT_TYPE', 'SET_PARTS_STOCK', 'FINISH_WORK', 'ARRIVED_ON_SITE',
   'APPROVE_COMPLETION', 'REJECT_COMPLETION',
   // Находку за инженера без телефона отмечает диспетчерская (он сообщил по рации)
   'MCC_FINDING',
@@ -1247,6 +1247,15 @@ export class ShiftHost {
         if (!state.emergency) return 'no_emergency';
         return state.emergency.roll.some(r => r.workerId === client.workerId) ? null : 'not_in_roll';
       }
+      if (cmd.type === 'ARRIVED_ON_SITE') {
+        if (typeof cmd.taskId !== 'string') return 'bad_command';
+        const t = state.tasks.find(x => x.id === cmd.taskId);
+        if (!t) return 'unknown_task';
+        const inCrew = t.crew.some(m => m.workerId === client.workerId);
+        if (!inCrew) return 'not_yours';
+        cmd.workerId = client.workerId;
+        return null;
+      }
       if (cmd.type === 'FINISH_WORK') {
         if (typeof cmd.taskId !== 'string') return 'bad_command';
         const t = state.tasks.find(x => x.id === cmd.taskId);
@@ -1405,6 +1414,11 @@ export class ShiftHost {
         const t = state.tasks.find(x => x.id === cmd.taskId);
         if (!t) return 'unknown_task';
         return t.status === 'WORKING' || t.status === 'AWAITING_CLOSE' ? null : 'not_in_work';
+      }
+      case 'ARRIVED_ON_SITE': {
+        if (typeof cmd.taskId !== 'string') return 'bad_command';
+        const t = state.tasks.find(x => x.id === cmd.taskId);
+        return t ? null : 'unknown_task';
       }
       case 'APPROVE_COMPLETION': {
         if (typeof cmd.taskId !== 'string') return 'bad_command';

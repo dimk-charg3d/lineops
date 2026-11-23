@@ -85,6 +85,8 @@ export type EngineCommand =
   | { type: 'RESET_FAULT_CATALOG'; faultId?: string; reason?: string }
   /** Состав бригады идущего вызова: меняет требования; пересборка — только явно */
   /** Система ТОиР сообщила, что работы по вызову закончены */
+  /** Инженер прибыл к стоянке по ручной отметке в телефоне */
+  | { type: 'ARRIVED_ON_SITE'; taskId: string; workerId?: string }
   | { type: 'FINISH_WORK'; taskId: string; reference?: string }
   /** Диспетчер одобрил завершение работ (оформление CRS и перевод в COMPLETED) */
   | { type: 'APPROVE_COMPLETION'; taskId: string; by?: string; note?: string }

@@ -32,6 +32,8 @@ interface Params {
   onMccFinding?: (taskId: string, finding: MccFinding, workerId: string, note?: string) => void;
   /** Завершить работы по вызову */
   onFinishWork?: (taskId: string) => void;
+  /** Инженер прибыл к борту */
+  onArriveOnSite?: (taskId: string, workerId?: string) => void;
   /** Перекрытия на перроне */
   closures?: Closure[];
   /** Код смены (комната), в которой работает диспетчерская */

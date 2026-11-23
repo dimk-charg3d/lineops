@@ -427,6 +427,7 @@ export class ShiftEngine {
       case 'SET_REGULATION': return this.setRegulation(cmd.regulation);
       case 'SET_PARTS_STOCK': return this.parts.setStock(cmd.items);
       case 'SET_LIVE_WORKER': return this.setLiveWorker(cmd.workerId, cmd.live);
+      case 'ARRIVED_ON_SITE': return this.arrivedOnSite(cmd.taskId, cmd.workerId);
       case 'FINISH_WORK': return this.finishWork(cmd.taskId);
       case 'APPROVE_COMPLETION': return this.approveCompletion(cmd.taskId, cmd.by, cmd.note);
       case 'REJECT_COMPLETION': return this.rejectCompletion(cmd.taskId, cmd.reason, cmd.extraWorkSec);
@@ -588,6 +589,32 @@ export class ShiftEngine {
     if (!stand) return false;
     const distM = Math.hypot((mapPt.x - stand.x) * 40, (mapPt.y - stand.y) * 28);
     return distM <= 45;
+  }
+
+  /** Инженер прибыл к стоянке по ручной отметке «Прибыл к борту» */
+  private arrivedOnSite(taskId: string, workerId?: string) {
+    const task = this.tasks.find(t => t.id === taskId);
+    if (!task) return;
+    const standObj = this.standById.get(task.standId) || this.activeStands.find(s => s.id === task.standId);
+    this.workers = this.workers.map(w => {
+      if (workerId && w.id !== workerId) return w;
+      if (!workerId && !task.crew.some(m => m.workerId === w.id)) return w;
+      return {
+        ...w,
+        status: 'WORKING_ON_SITE',
+        ...(standObj ? { x: standObj.x, y: standObj.y } : {}),
+        pathWaypoints: undefined,
+        currentSegmentIndex: undefined
+      };
+    });
+    const isAllArrived = task.crew.every(m => this.workers.find(w => w.id === m.workerId)?.status === 'WORKING_ON_SITE');
+    if (isAllArrived && task.status === 'DISPATCHED') {
+      const mccOn = this.regulation.mcc ?? true;
+      let mcc = task.mcc;
+      if (mccOn && !mcc) mcc = this.startInspection(task);
+      this.tasks = this.tasks.map(t => t.id === taskId ? { ...t, status: 'WORKING', mcc } : t);
+    }
+    this.touch();
   }
 
   /** Работы закончены по сообщению извне (от инженера или системы ТОиР) */
