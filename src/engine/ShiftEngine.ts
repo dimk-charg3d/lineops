@@ -903,6 +903,13 @@ export class ShiftEngine {
     e.shiftStartHour = legacyNight ? shiftStartFor(23, s.simClockSec) : (s.shiftStartHour ?? DEFAULT_SHIFT_START_HOUR);
     e.dayPart = dayPartAt(e.shiftStartHour, s.simClockSec);
     e.workers = s.workers;
+    if (s.airfieldMode === 'VDNKH') {
+      const isStaleVdnkh = s.workers?.some(w => Math.hypot(w.x - 56.1, w.y - 40.2) < 2 || Math.hypot(w.x - 66.5, w.y - 66.5) < 2);
+      if (isStaleVdnkh) {
+        e.workers = e.spawnShift();
+        e.tasks = [];
+      }
+    }
     e.requests = s.requests ?? [];
     // Новое поле каталога; старый снимок хранил только добавленные типы
     e.faultCatalog = s.faultCatalog
@@ -2296,11 +2303,12 @@ export class ShiftEngine {
         // Отрезок в тоннеле МТК — поездом: со скоростью поезда (с ожиданием), а не пешком или на машине
         const onTrain = !this.isCustomMode && worker.pathSpeedPctPerSimSec == null
           && isMtkSegment(worker.pathWaypoints[currIdx] ?? worker, targetPt);
+        const mapSpanM = this.isCustomMode ? 1800 : 4000;
         const pctPerSec = (onTrain
           ? mtkSegmentPctPerSec()
           : worker.pathSpeedPctPerSimSec != null
             ? worker.pathSpeedPctPerSimSec
-            : ((fallbackSpeedKmH * 1000 / 3600) / 4000) * 100
+            : ((fallbackSpeedKmH * 1000 / 3600) / mapSpanM) * 100
         ) * (onTrain ? 1 : accelFactor) * simSpeed;
         const moved = followPath(worker.x, worker.y, worker.pathWaypoints, currIdx, pctPerSec * dtSec);
         if (moved.done) {
@@ -2333,7 +2341,8 @@ export class ShiftEngine {
         }
         const ws = getWeatherSpeeds();
         const speedMetersPerSec = worker.vehicle === 'APRON_VEHICLE' ? ws.vehicleKmH / 3.6 : (ws.pedestrianKmH * walkFactorOf(worker)) / 3.6;
-        const moved = followPath(worker.x, worker.y, worker.pathWaypoints, worker.currentSegmentIndex || 0, (speedMetersPerSec / 4000) * 100 * simSpeed * dtSec);
+        const mapSpanMeters = this.isCustomMode ? 1800 : 4000;
+        const moved = followPath(worker.x, worker.y, worker.pathWaypoints, worker.currentSegmentIndex || 0, (speedMetersPerSec / mapSpanMeters) * 100 * simSpeed * dtSec);
         return { ...worker, x: moved.x, y: moved.y, currentSegmentIndex: moved.idx };
       }
 

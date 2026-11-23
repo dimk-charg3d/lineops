@@ -695,7 +695,7 @@ const patrolRoadsCache = new WeakMap<AirportConnection[], AirportConnection[]>()
 function patrolRoads(connections: AirportConnection[]): AirportConnection[] {
   let roads = patrolRoadsCache.get(connections);
   if (!roads) {
-    roads = connections.filter(c => c.kind === 'ROAD' && !c.closed);
+    roads = connections.filter(c => (c.kind === 'ROAD' || c.kind === 'SERVICE' || c.roadType === 'service' || c.roadType === 'pedestrian') && !c.closed);
     patrolRoadsCache.set(connections, roads);
   }
   return roads;
@@ -703,7 +703,7 @@ function patrolRoads(connections: AirportConnection[]): AirportConnection[] {
 
 /**
  * Generates local sector inspection patrol waypoints for a worker on a custom airfield
- * Strictly limits targets to nearby stands (distance < 20%) within the worker's home base sector.
+ * Strictly limits targets to nearby stands within the worker's home base sector.
  * Excludes tunnels during routine patrol so personnel never cross between sectors without task assignment.
  */
 export function getCustomPatrolWaypoints(
@@ -719,10 +719,12 @@ export function getCustomPatrolWaypoints(
   const patrolConnections = patrolRoads(connections);
   if (stands.length === 0 || patrolConnections.length === 0) return [];
 
-  // Strict local base sector: only stands within 20% distance of the worker's home base
+  // Local base sector: up to 60% distance for wide custom airfields like VDNKH
+  const isCustomAirfield = elements.length > 50 || connections.length > 100 || elements.some(e => e.id === 'TERM_MAIN');
+  const maxBaseDist = isCustomAirfield ? 60 : 22;
   const localSectorStands = stands
     .map(s => ({ stand: s, distFromBase: Math.hypot(s.x - baseElem.x, s.y - baseElem.y), distFromWorker: Math.hypot(s.x - worker.x, s.y - worker.y) }))
-    .filter(s => s.distFromBase <= 22 && s.distFromWorker > 1.5)
+    .filter(s => s.distFromBase <= maxBaseDist && s.distFromWorker > 1.5)
     .sort((a, b) => a.distFromWorker - b.distFromWorker)
     .map(s => s.stand);
 

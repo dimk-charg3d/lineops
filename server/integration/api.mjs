@@ -1257,6 +1257,7 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
 
         const agent = resolveTrackAgent(room, obj);
         let applied = false;
+        let rejectReason = null;
 
         if (agent) {
           if (agent.type === 'WORKER') {
@@ -1265,16 +1266,25 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
               lat,
               lon,
               accuracyM: acc,
-              at: t
+              at: t,
+              allowStale: true
             });
             applied = !err;
+            if (err) rejectReason = err;
           } else if (agent.type === 'VEHICLE' || agent.type === 'AIRCRAFT') {
             const mapped = room.host.engine.geoToMap(lat, lon);
             applied = Boolean(mapped && mapped.x >= 0 && mapped.x <= 100 && mapped.y >= 0 && mapped.y <= 100);
+            if (!applied) rejectReason = 'outside_map';
           }
+        } else {
+          rejectReason = 'unknown_agent';
         }
 
-        store.addEvent(now(), w.login, 'track_fix', { obj, lat, lon, t, applied, agentType: agent?.type ?? null }, room.code);
+        if (applied) {
+          store.addEvent(now(), w.login, 'track_fix', { obj, lat, lon, t, applied: true, agentType: agent?.type ?? null }, room.code);
+        } else {
+          store.addEvent(now(), w.login, 'track_error', { obj, lat, lon, t, applied: false, reason: rejectReason }, room.code);
+        }
 
         results.push({
           accepted: true,

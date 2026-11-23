@@ -738,11 +738,17 @@ export class ShiftHost {
     if (p.at !== undefined) {
       const at = Date.parse(p.at);
       if (!Number.isFinite(at)) return 'bad_position';
-      if (this.now() - at > 5 * 60_000) return 'stale_fix';
+      if (!p.allowStale && this.now() - at > 5 * 60_000) return 'stale_fix';
     }
     const accuracyM = Number.isFinite(p.accuracyM) && p.accuracyM >= 0 ? p.accuracyM : 10;
     const point = Number.isFinite(p.lat) && Number.isFinite(p.lon) ? this.engine.geoToMap(p.lat, p.lon) : p;
     if (!point) return 'no_georeference';
+    if (Number.isFinite(point.x) && Number.isFinite(point.y)) {
+      if (point.x >= -2 && point.x <= 102 && point.y >= -2 && point.y <= 102) {
+        point.x = Math.max(0, Math.min(100, point.x));
+        point.y = Math.max(0, Math.min(100, point.y));
+      }
+    }
     if (![point.x, point.y].every(Number.isFinite) || point.x < 0 || point.x > 100 || point.y < 0 || point.y > 100) return 'outside_map';
     this.engine.dispatch({ type: 'GPS_FIX', workerId: p.workerId, x: point.x, y: point.y, accuracyM });
     return null;
