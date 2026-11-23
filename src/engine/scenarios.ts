@@ -16,6 +16,7 @@ import { buildCallTask } from '../services/callFactory';
 import { calculateWorkerViaPointEta } from '../services/dijkstra';
 import { pathSpeedFor } from '../core/dispatcher';
 import { activePartsStores, partsStoreLabel } from '../services/partsLogistics';
+import { getParkingsWithVehicles } from '../services/vehiclePool';
 import { DemoState, EngineCommand, SCENARIO_NAMES, ShiftCounts } from './types';
 
 /** Что сценариям нужно от ядра смены: состояние для чтения и действия, которые проходят через ядро */
@@ -600,11 +601,20 @@ export class ScenarioDirector {
         const startX = base ? base.x : engineer.x;
         const startY = base ? base.y : engineer.y;
 
+        // Находим автопарк (промежуточная точка 1)
+        const parkings = getParkingsWithVehicles();
+        const parkingId = parkings[0]?.id || (this.host.isCustomMode ? 'PARK_APRON' : 'PARKING_1');
+        const parkingFacility = this.host.activeFacilities?.find(f => f.id === parkingId)
+          || this.host.activeFacilities?.find(f => f.type === 'PARKING' || (f as any).kind === 'PARKING');
+        const activeParkingId = parkingFacility?.id || parkingId;
+
+        // Маршрут через 2 промежуточные точки: 1) Автопарк (посадка на спецавто), 2) Склад ЗИП (деталь), затем борт
         const viaMember = calculateWorkerViaPointEta(
-          { ...engineer, x: startX, y: startY, vehicle: 'APRON_VEHICLE' },
+          { ...engineer, x: startX, y: startY, vehicle: 'WALK' },
           storeId,
           stand,
-          0.5
+          0.5,
+          activeParkingId
         );
         if (!viaMember) break;
 
@@ -612,11 +622,11 @@ export class ScenarioDirector {
           type: 'UPDATE_WORKER',
           workerId: engineer.id,
           updates: {
-            vehicle: 'APRON_VEHICLE',
+            vehicle: 'WALK',
             status: 'FREE_STATIONARY',
-            borrowedVehicleFrom: undefined,
+            borrowedVehicleFrom: activeParkingId,
             borrowedVehicleKind: undefined,
-            borrowedVehicleNo: undefined,
+            borrowedVehicleNo: 1,
             ownVehicleParked: undefined,
             x: startX,
             y: startY,
@@ -658,7 +668,7 @@ export class ScenarioDirector {
               alternativeEtaMin: null,
               delivered: false,
               plannedAtSimSec: this.host.simClockSec,
-              explanation: `«${partName}» везёт ${engineer.name} на спецавтомобиле через склад ЗИП ${storeLabel} к борту. Готовность ${viaMember.etaMinutes} мин.`
+              explanation: `«${partName}»: маршрут через 2 точки — ${engineer.name} идёт пешком в автопарк, берёт спецавтомобиль, едет на склад ЗИП ${storeLabel} и доставляет деталь к борту. Готовность ${viaMember.etaMinutes} мин.`
             };
           }
           this.host.dispatch({
@@ -670,7 +680,65 @@ export class ScenarioDirector {
               currentSegmentIndex: 0
             }
           });
-          this.host.toast(`Сценарий «Деталь на спецавто»: ${engineer.name} выезжает на спецавто на склад ЗИП (${storeLabel}) за деталью, затем к ${stand.label}`);
+          this.host.toast(`Маршрут через 2 точки: ${engineer.name} пешком в автопарк → на машине на склад ЗИП (${storeLabel}) → ${stand.label}`);
+        }
+        break;
+      }
+      case 'dataDiscrepancy': {
+        this.deficitActive = false;
+        this.host.resetShiftToOptimal(false);
+
+        const stands = this.host.activeStands;
+        const stand = this.host.standById.get('MS-04')
+          || this.host.standById.get('MS-02')
+          || this.host.standById.get('STAND_146')
+          || this.host.standById.get(pick('E', 2, 3))
+          || stands[0];
+        if (!stand) break;
+
+        if (!stand.flightNumber) {
+          stand.flightNumber = 'SU-1984';
+        }
+
+        const workers = this.host.workers;
+        let engineer = workers.find(w => !w.offShift && canServe(w, 'B1'));
+        if (!engineer) engineer = workers[0];
+        if (!engineer) break;
+
+        const base = this.host.activeFacilities?.find(f => f.id === 'DUTY_MAIN' || f.id === 'PTO_1')
+          || (this.host.activeFacilities && this.host.activeFacilities.length > 0 ? this.host.activeFacilities[0] : undefined);
+        const startX = base ? base.x : engineer.x;
+        const startY = base ? base.y : engineer.y;
+
+        const defectId = 'ATA32';
+        const task = buildCallTask({
+          id: `TASK-${Date.now().toString().slice(-4)}`,
+          stand,
+          defectId,
+          requiredCrew: [{ categoryCode: 'B1', count: 1 }]
+        });
+
+        if (task) {
+          task.pinnedWorkerId = engineer.id;
+          task.flight = 'SU-1492'; // Не совпадает с SU-1984 на стоянке
+          task.tailNumber = 'RA-89115';
+          this.host.submitTask(task);
+
+          // Имитируем аномалию движения: инженер в пути отклонился от утверждённого маршрута на 65 м, GPS устарел
+          this.host.dispatch({
+            type: 'UPDATE_WORKER',
+            workerId: engineer.id,
+            updates: {
+              status: 'IN_TRANSIT',
+              currentTaskId: task.id,
+              x: startX,
+              y: startY,
+              routeDeviationMeters: 65,
+              gpsState: 'OUTDATED'
+            }
+          });
+
+          this.host.toast(`Сценарий 6.2.1: на стоянке ${stand.label} рассогласование рейса (SU-1492 vs ${stand.flightNumber}) и отклонение инженера ${engineer.name} на 65 м`);
         }
         break;
       }

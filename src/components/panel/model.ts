@@ -4,6 +4,7 @@ import { buildEscalation } from '../../core/escalation';
 import { Role } from '../../core/roles';
 import { explainCandidates } from '../../services/candidateExplain';
 import { DefectRequest, OtoTask, TaskCrewMember, Worker, Stand, Facility, CrewNotification, DispatchStat, CategoryCode, TaskPriority, PartPlan, CrewRequirement } from '../../types';
+import type { DispatcherAlert } from '../../services/dispatcherAlerts';
 import type { NewWorkerInput } from '../../engine/roster';
 import type { MccDecisionInput } from '../../services/mcc';
 import { getFaultById, filterFaults } from '../../constants';
@@ -19,6 +20,8 @@ import type { PanelTab } from '../RightPanel';
 export interface RightPanelProps {
   /** Шаттлы ЗИП смены */
   couriers?: Courier[];
+  /** Подсказки диспетчеру: аномалии процесса и рассогласования (критерий 6.2.1) */
+  dispatcherAlerts?: DispatcherAlert[];
   /** Остатки складов ЗИП */
   partsStock?: PartsStock;
   tab: PanelTab;

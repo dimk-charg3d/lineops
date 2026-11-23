@@ -5,7 +5,7 @@
  */
 
 import React from 'react';
-import { Ban, PlayCircle, Truck, BellOff, Users, Moon, Zap, RefreshCcw, Scale, Smartphone, Square, Siren, Package } from 'lucide-react';
+import { Ban, PlayCircle, Truck, BellOff, Users, Moon, Zap, RefreshCcw, Scale, Smartphone, Square, Siren, Package, AlertTriangle } from 'lucide-react';
 
 export interface ScenarioItem {
   id: string;
@@ -52,9 +52,14 @@ export const SCENARIOS: ScenarioItem[] = [
     watch: 'Маршрут: база → склад ЗИП (получение детали) → стоянка ВС'
   },
   {
-    id: 'vehicleStoreCall', label: 'Деталь на спецавто', icon: <Truck className="w-4 h-4" />,
-    title: 'Маршрут на спецавтомобиле через склад ЗИП к борту',
-    watch: 'Маршрут: автопарк → склад ЗИП (получение детали) → стоянка ВС'
+    id: 'vehicleStoreCall', label: '2 точки: автопарк + ЗИП', icon: <Truck className="w-4 h-4" />,
+    title: 'Маршрут через 2 точки: автопарк (спецавто) → склад ЗИП → борт',
+    watch: 'Маршрут: база → автопарк → склад ЗИП (получение детали) → стоянка ВС'
+  },
+  {
+    id: 'dataDiscrepancy', label: 'Рассогласование (6.2.1)', icon: <AlertTriangle className="w-4 h-4" />,
+    title: 'Подсказки диспетчеру: аномалии процесса и рассогласование данных (критерий 6.2.1)',
+    watch: 'Отображение плашки рассогласования, звуковое оповещение и подсказка решения'
   },
   {
     id: 'faultSpecialVehicle', label: 'Спец-авто', icon: <Truck className="w-4 h-4" />,

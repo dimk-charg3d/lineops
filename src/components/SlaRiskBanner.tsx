@@ -15,10 +15,10 @@ function riskText(r: SlaRisk): string {
   return etaText;
 }
 
-export const SlaRiskBanner: React.FC<{ risks: SlaRisk[]; onSelect: (standId: string) => void }> = ({ risks, onSelect }) => {
+export const SlaRiskBanner: React.FC<{ risks: SlaRisk[]; onSelect: (standId: string) => void; className?: string }> = ({ risks, onSelect, className }) => {
   if (risks.length === 0) return null;
   return (
-    <div role="alert" className="ui-panel absolute top-14 left-1/2 -translate-x-1/2 z-30 w-[560px] max-w-[calc(100%-24px)] px-3 py-2 space-y-1" style={{ borderColor: 'var(--danger)' }}>
+    <div role="alert" className={`ui-panel z-30 w-[560px] max-w-[calc(100%-24px)] px-3 py-2 space-y-1 ${className || 'absolute top-14 left-1/2 -translate-x-1/2'}`} style={{ borderColor: 'var(--danger)' }}>
       <div className="flex items-center gap-2 text-[13px] font-semibold" style={{ color: 'var(--danger)' }}>
         <AlertTriangle className="w-4 h-4 shrink-0" />
         Не успеваем к норме прибытия: {risks.length}

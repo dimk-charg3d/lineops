@@ -899,7 +899,7 @@ function customViaEta(worker: Worker, via: { x: number; y: number }, stand: Stan
     startLocationText: `База (${worker.baseId})`,
     distanceMeters: Math.round((toPark?.distanceMeters ?? 0) + toVia.distanceMeters + toStand.distanceMeters),
     vehicle: driving ? 'APRON_VEHICLE' : worker.vehicle,
-    vehicleLabel: driving ? 'На машине через склад ЗИП' : 'Пешком через склад ЗИП',
+    vehicleLabel: park ? 'Пешком до автопарка → склад ЗИП → стоянка ВС' : (driving ? 'На машине через склад ЗИП' : 'Пешком через склад ЗИП'),
     ...(park ? { viaParkingId: park.id } : {}),
     etaMinutes: Math.max(0.2, Math.round(eta * 10) / 10),
     waypoints: joinWaypoints(joinWaypoints(toPark?.waypoints ?? [here], toVia.waypoints), toStand.waypoints)
@@ -934,7 +934,7 @@ export function calculateWorkerViaPointEta(worker: Worker, viaId: string, stand:
       startLocationText: base ? base.code : `База (${worker.baseId})`,
       distanceMeters: Math.round(toPark.distanceMeters + toStore.distanceMeters + toStand.distanceMeters),
       vehicle: 'APRON_VEHICLE',
-      vehicleLabel: 'На машине через склад ЗИП',
+      vehicleLabel: 'Пешком до автопарка → склад ЗИП → стоянка ВС',
       viaParkingId: parkingId,
       etaMinutes: Math.max(0.2, Math.round(eta * 10) / 10),
       waypoints: joinWaypoints(joinWaypoints(toPark.waypoints, getWaypointsForNodePath(NODE_COORD[parkingId], toStore.nodePath).slice(1)), getWaypointsForNodePath(NODE_COORD[viaId], toStand.nodePath).slice(1))

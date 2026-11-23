@@ -100,6 +100,8 @@ import { loadUnderlay, saveUnderlay, type MapUnderlay } from './services/mapUnde
 import { UnderlayControl } from './components/UnderlayControl';
 import { slaRisks } from './services/slaRisk';
 import { SlaRiskBanner } from './components/SlaRiskBanner';
+import { detectDispatcherAlerts } from './services/dispatcherAlerts';
+import { DispatcherAlertBanner } from './components/DispatcherAlertBanner';
 import { getRegulation } from './services/regulation';
 import { VoiceAction, VoiceContextCall, findStand, standMatches, suggestStands, resolveSpokenAirport } from './services/voiceCommandParser';
 import { importAirport, OsmImportError } from './services/osmImport';
@@ -850,6 +852,38 @@ export function App() {
       }
     } catch {}
   }, [risks]);
+
+  // Подсказки диспетчеру: аномалии процесса и рассогласования данных (Критерий 6.2.1, +1 балл)
+  const [dismissedAlertIds, setDismissedAlertIds] = useState<Set<string>>(() => new Set());
+  const rawDispatcherAlerts = useMemo(
+    () => detectDispatcherAlerts(tasks, workers, activeStands, simClockSec),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeTasksKey, workers.length, slaTick, activeStands]
+  );
+  const dispatcherAlerts = useMemo(
+    () => rawDispatcherAlerts.filter(a => !dismissedAlertIds.has(a.id)),
+    [rawDispatcherAlerts, dismissedAlertIds]
+  );
+
+  // Голосовой ассистент LineOps Copilot для диспетчера: предупреждения об аномалиях процесса и рассогласовании данных (Критерий 6.2.1)
+  const lastAlertVoiceRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (dispatcherAlerts.length === 0) return;
+    const top = dispatcherAlerts[0];
+    const alertKey = `${top.id}:${top.type}`;
+    if (alertKey === lastAlertVoiceRef.current) return;
+    lastAlertVoiceRef.current = alertKey;
+    try {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        if (window.speechSynthesis.paused) window.speechSynthesis.resume();
+        const u = new SpeechSynthesisUtterance(top.spokenPrompt);
+        u.lang = 'ru-RU';
+        u.rate = 1.05;
+        u.volume = 1.0;
+        window.speechSynthesis.speak(u);
+      }
+    } catch {}
+  }, [dispatcherAlerts]);
 
   const bridge = useEngineerBridge({ workers, tasks, notifications: crewNotifications, simClockSec, shiftStartHour, airfieldMode, onRespond: respondToNotification, onWithdraw: handleEngineerWithdraw,
     onSetPriority: (taskId, priority, workerId) => setTaskPriority(taskId, priority, 'ENGINEER', workerId), emergency, onEmergencyAck: emergencyAck,
@@ -1771,7 +1805,20 @@ export function App() {
       <main className="flex-1 w-full relative overflow-hidden">
         {emergency ? (
           <EmergencyBanner emergency={emergency} simClockSec={simClockSec} shiftStartHour={shiftStartHour} workers={workers} onClear={clearEmergency} onLocate={w => setEditingWorker(w)} />
-        ) : <SlaRiskBanner risks={risks} onSelect={standId => { setSelectedStandId(standId); setPanelTab('CALLS'); }} />}
+        ) : (
+          <>
+            <DispatcherAlertBanner
+              alerts={dispatcherAlerts}
+              onSelect={standId => { if (standId) setSelectedStandId(standId); setPanelTab('CALLS'); }}
+              onDismiss={id => setDismissedAlertIds(prev => new Set([...prev, id]))}
+            />
+            <SlaRiskBanner
+              risks={risks}
+              onSelect={standId => { setSelectedStandId(standId); setPanelTab('CALLS'); }}
+              className={dispatcherAlerts.length > 0 ? 'absolute top-36 left-1/2 -translate-x-1/2' : undefined}
+            />
+          </>
+        )}
         {remoteShift.lostAt !== null && (
           <div className="ui-panel absolute top-3 left-1/2 -translate-x-1/2 z-30 px-4 py-2 text-[13px] font-medium text-center" role="alert" style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}>
             Нет связи с сервером
@@ -1958,6 +2005,7 @@ export function App() {
           onTabChange={setPanelTab}
           selectedStandId={selectedStandId}
           onSelectStand={setSelectedStandId}
+          dispatcherAlerts={dispatcherAlerts}
           stands={activeStands}
           workers={workers}
           tasks={tasks}

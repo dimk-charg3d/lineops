@@ -1,6 +1,6 @@
 /** Вкладка «Вызовы»: очередь, в работе, завершённые */
 import React from 'react';
-import { ChevronDown, CheckCircle2 } from 'lucide-react';
+import { ChevronDown, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { renderTask } from './TaskCard';
 import { RequestsSection } from './RequestsSection';
 import type { PanelModel } from './model';
@@ -36,6 +36,29 @@ export function renderCalls(m: PanelModel) {
           <button className="ui-btn w-full" onClick={() => onTabChange('NEW')} title="Вызовы на одной стоянке независимы: у каждого своя бригада и свой приоритет">
             Ещё заявка на эту стоянку ({selectedStandOpenCalls} уже есть)
           </button>
+        )}
+        {m.dispatcherAlerts && m.dispatcherAlerts.length > 0 && (
+          <section className="space-y-2 p-2.5 rounded-lg border border-amber-500/30 bg-amber-500/5">
+            <div className="flex items-center justify-between text-[12px] font-semibold text-amber-500">
+              <span className="flex items-center gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5" />
+                Подсказки диспетчеру (контроль процесса)
+              </span>
+              <span className="num text-[11px] px-1.5 py-0.5 rounded bg-amber-500/20">{m.dispatcherAlerts.length}</span>
+            </div>
+            {m.dispatcherAlerts.map(alert => (
+              <div key={alert.id} className="p-2 rounded bg-black/20 border border-white/5 space-y-1 text-[12px]">
+                <div className="flex items-center gap-1.5 font-medium">
+                  <span className={`text-[10px] px-1 py-0.5 rounded font-mono font-bold ${alert.category === 'DISCREPANCY' ? 'bg-amber-500/20 text-amber-400' : 'bg-rose-500/20 text-rose-400'}`}>
+                    {alert.badge}
+                  </span>
+                  <span className="truncate">{alert.title}</span>
+                </div>
+                <div className="text-[11.5px] leading-snug" style={{ color: 'var(--text-2)' }}>{alert.message}</div>
+                <div className="text-[11px] text-sky-400 font-medium">💡 Рекомендация: {alert.recommendedAction}</div>
+              </div>
+            ))}
+          </section>
         )}
         {queued.length > 0 && (
           <section className="space-y-2">
