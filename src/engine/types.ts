@@ -64,6 +64,8 @@ export type EngineCommand =
   | { type: 'UPDATE_WORKER'; workerId: string; updates: Partial<Worker> }
   /** Диспетчер перетащил свободного сотрудника: он идёт оттуда на базу, оставаясь доступным для вызовов */
   | { type: 'MOVE_WORKER'; workerId: string; x: number; y: number }
+  | { type: 'VEHICLE_GPS_FIX'; vehicleId: string; x: number; y: number; accuracyM?: number }
+  | { type: 'AIRCRAFT_GPS_FIX'; aircraftId: string; x: number; y: number; accuracyM?: number }
   | { type: 'CONFIGURE_SHIFT'; b1: number; b2: number; catA: number; vehicles: number; couriers?: number }
   /** Парк по автопаркам: служебные машины и спецтехника по видам, не трогая занятые */
   | { type: 'SET_VEHICLE_PARK'; parkings: { id: string; capacity?: number; kinds?: Partial<Record<VehicleKind, number>> }[] }
@@ -250,6 +252,7 @@ export interface DemoState {
 }
 
 export const SCENARIO_NAMES: Record<string, string> = {
+  vdnkhDemo: 'Финал ВДНХ',
   phoneDemo: 'Показ с телефоном',
   stop: 'Базовый режим',
   pilotRequest: 'Заявка от пилота',

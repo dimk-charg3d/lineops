@@ -39,6 +39,7 @@ export function snapToVdnkhRoads(pt: { x: number; y: number }): { x: number; y: 
 export class GpsMapper {
   private anchor: { lat0: number; lon0: number; startX: number; startY: number } | null = null;
   private filteredDisp: { north: number; east: number } | null = null;
+  private lastMapped: { x: number; y: number } | null = null;
   private readonly toMap: (lat: number, lon: number) => { x: number; y: number };
   private readonly isInside: (p: { x: number; y: number }) => boolean;
   private readonly shouldSnap: boolean;
@@ -62,10 +63,19 @@ export class GpsMapper {
   reset() {
     this.anchor = null;
     this.filteredDisp = null;
+    this.lastMapped = null;
   }
 
   /** current — где инженер на карте сейчас: нужно только для привязки вне аэродрома */
   map(lat: number, lon: number, accuracyM: number, current: { x: number; y: number }): GpsFix {
+    // Отсечение нулевых координат и невалидных чисел (Null Island)
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || (Math.abs(lat) < 1e-5 && Math.abs(lon) < 1e-5)) {
+      return { x: current.x, y: current.y, accuracyM, relative: true };
+    }
+    // Отсечение выбросов GPS: точность хуже 35 м отбрасывается
+    if (accuracyM > 35) {
+      return { x: current.x, y: current.y, accuracyM, relative: true };
+    }
     // Высокочувствительный режим: усиливает каждое мелкое смещение в sensitivity раз
     if (this.sensitivity > 1.0) {
       if (!this.anchor || !this.filteredDisp) {
@@ -110,6 +120,24 @@ export class GpsMapper {
     if (this.isInside(p)) {
       this.anchor = null;
       if (this.shouldSnap) p = snapToVdnkhRoads(p);
+      // Сглаживание дрожания внутри карты: мёртвая зона 0.2% (~2.5м) и фильтр шагов
+      if (this.lastMapped) {
+        const dx = p.x - this.lastMapped.x;
+        const dy = p.y - this.lastMapped.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 0.25) {
+          p = { ...this.lastMapped };
+        } else {
+          const alpha = Math.min(1.0, 0.4 + (dist / 2.0) * 0.6);
+          p = {
+            x: Math.round((this.lastMapped.x + dx * alpha) * 1000) / 1000,
+            y: Math.round((this.lastMapped.y + dy * alpha) * 1000) / 1000
+          };
+          this.lastMapped = p;
+        }
+      } else {
+        this.lastMapped = p;
+      }
       return { ...p, accuracyM, relative: false };
     }
 
@@ -135,7 +163,7 @@ export type GpsProblem = 'denied' | 'off' | 'lost' | 'insecure' | 'none';
 
 interface GpsWindow {
   LineOpsNative?: { startGps?: () => void; stopGps?: () => void };
-  __lineopsGps?: (lat: number, lon: number, accuracy: number) => void;
+  __lineopsGps?: (lat: number, lon: number, accuracy: number, speed?: number, bearing?: number, timeMs?: number) => void;
   __lineopsGpsProblem?: (code: GpsProblem) => void;
 }
 
@@ -143,7 +171,10 @@ interface GpsWindow {
  * Источник точек: в Android-приложении — само приложение (сайт идёт по HTTP, WebView геопозицию не отдаст),
  * в браузере — стандартный API, ему нужен HTTPS. Возвращает функцию остановки.
  */
-export function watchGps(onFix: (lat: number, lon: number, accuracy: number) => void, onProblem: (p: GpsProblem) => void): () => void {
+export function watchGps(
+  onFix: (lat: number, lon: number, accuracy: number, speed?: number, bearing?: number, timeMs?: number) => void,
+  onProblem: (p: GpsProblem) => void
+): () => void {
   const w = window as unknown as GpsWindow;
   const native = w.LineOpsNative;
   if (native?.startGps) {
@@ -155,9 +186,17 @@ export function watchGps(onFix: (lat: number, lon: number, accuracy: number) => 
   if (!window.isSecureContext) { onProblem('insecure'); return () => {}; }
   if (!navigator.geolocation) { onProblem('none'); return () => {}; }
   const id = navigator.geolocation.watchPosition(
-    p => onFix(p.coords.latitude, p.coords.longitude, p.coords.accuracy),
+    p => {
+      const lat = p.coords.latitude;
+      const lon = p.coords.longitude;
+      const acc = p.coords.accuracy;
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+      if (Math.abs(lat) < 1e-5 && Math.abs(lon) < 1e-5) return;
+      if (acc > 35) return; // Отсекаем грубые точки сотовых вышек
+      onFix(lat, lon, acc, p.coords.speed ?? 0, p.coords.heading ?? 0, p.timestamp);
+    },
     e => onProblem(e.code === e.PERMISSION_DENIED ? 'denied' : 'lost'),
-    { enableHighAccuracy: true, maximumAge: 2000, timeout: 15000 }
+    { enableHighAccuracy: true, maximumAge: 1500, timeout: 15000 }
   );
   return () => navigator.geolocation.clearWatch(id);
 }

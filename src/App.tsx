@@ -48,6 +48,7 @@ const SHIFT_CLOSE_TEXT: Record<string, string> = {
   parked: 'вы перешли на другой аэропорт — смена ждёт под тем же кодом'
 };
 import { useRemoteShift } from './hooks/useRemoteShift';
+import { playEasterEggSound } from './utils/easterEgg';
 import type { ControlTestReport } from './services';
 import { AlgorithmBenchmarkResult } from './services';
 import { loadSavedAirfield, saveAirfield } from './services';
@@ -108,6 +109,8 @@ import { buildVoiceRecentCalls } from './services/voiceContext';
 import { coverageScore, suggestRepositioning, RepositionMove } from './services/coverage';
 import { optimizePosting, PostingResult } from './services/posting';
 import type { AirfieldDecor } from './services/airportBuilder';
+import { buildTechLog } from './services/techLog';
+import { exportTechLogToCsv } from './services/odsExport';
 
 
 
@@ -238,12 +241,31 @@ export function App() {
   const [isChatOpen, setIsChatOpen] = useState(false);
 
   const incomingChatRef = useRef<(m: Record<string, unknown>) => void>(() => {});
+  const showNotificationRef = useRef<(text: string, ms?: number) => void>(() => {});
   const onWsMessage = useCallback((m: Record<string, unknown>) => {
     incomingChatRef.current(m);
+    if (m.t === 'easter_egg') {
+      playEasterEggSound();
+      showNotificationRef.current('Алексей, вам кто-то звонит! (пасхалка)');
+    }
   }, []);
 
   const remoteShift = useRemoteShift(serverAuth.session, onWsMessage);
   const remote = remoteShift.remote;
+
+  useEffect(() => {
+    const onEaster = () => {
+      remoteShift.link?.send({ t: 'easter_egg' });
+      try {
+        const ch = new BroadcastChannel('lineops-bridge');
+        ch.postMessage({ t: 'easter_egg' });
+        ch.close();
+      } catch {}
+      playEasterEggSound();
+    };
+    window.addEventListener('lineops:easter-egg', onEaster);
+    return () => window.removeEventListener('lineops:easter-egg', onEaster);
+  }, [remoteShift.link]);
 
   const [controlReport, setControlReport] = useState<ControlTestReport | null>(null);
   const [benchmarkResults, setBenchmarkResults] = useState<AlgorithmBenchmarkResult[]>([]);
@@ -378,6 +400,7 @@ export function App() {
     setShiftOperator
   } = useSimulationEngine(customElements, customConnections, airfieldMode, remote, handleRemoteAirport);
   notifyRef.current = showNotification;
+  showNotificationRef.current = showNotification;
 
   const chatUser = useMemo(() => ({
     id: activeOperator?.tabNo ? `op_${activeOperator.tabNo}` : 'desk',
@@ -679,6 +702,16 @@ export function App() {
     return Array.from(byId.values());
   }, [allHistoricalTasks, tasks]);
   const activeTaskIds = useMemo(() => new Set(tasks.map(t => t.id)), [tasks]);
+
+  const handleExportShiftCsv = useCallback(() => {
+    const entries = buildTechLog(techLogTasks, crewNotifications, activeTaskIds, {
+      shiftLeadName: shiftOperators?.shiftLead?.shortName,
+      shiftLeadTabNo: shiftOperators?.shiftLead?.tabNo,
+      dispatcherName: shiftOperators?.dispatcher?.shortName,
+      dispatcherTabNo: shiftOperators?.dispatcher?.tabNo,
+    });
+    exportTechLogToCsv(entries, `lineops-shift-${new Date().toISOString().slice(0, 10)}.csv`);
+  }, [techLogTasks, crewNotifications, activeTaskIds, shiftOperators]);
 
   const knownStandIds = useMemo(() => activeStands.map(s => s.label || s.id), [activeStands]);
   // Три последних вызова для голосовых ссылок: «ещё один на 16», «104 теперь тревога», «отмена»
@@ -1684,6 +1717,7 @@ export function App() {
         onOpenTimeline={() => setIsTimelineOpen(true)}
         onOpenSchemes={() => setIsSchemesOpen(true)}
         onOpenTechLog={() => setIsTechLogOpen(true)}
+        onExportShiftCsv={handleExportShiftCsv}
         onOpenShiftConfig={() => setIsShiftModalOpen(true)}
         onOpenRegulation={() => setIsRegulationOpen(true)}
         onOpenContest={() => setIsContestOpen(true)}

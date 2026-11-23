@@ -69,15 +69,18 @@ svg text{font-family:M,monospace;font-stretch:75%}
 <div class="a" style="left:140px;top:130px;width:480px;height:320px;background:#fff;border:2px solid #0A0A10"></div>
 <span class="p pk a" style="font-size:20px;left:164px;top:150px;">КЛИЕНТ ДИСПЕТЧЕРА</span>
 <div class="a w" style="left:164px;top:185px;font-size:34px;line-height:1.2;">Web UI Диспетчера</div>
-<div class="a mut" style="left:164px;top:235px;font-size:21px;line-height:1.2;width:430px">React 19 · TypeScript · Vite<br>Canvas / Leaflet карта перрона<br>Табло смены, AOG-монитор, Гант</div>
+<div class="a mut" style="left:164px;top:235px;font-size:21px;line-height:1.2;width:430px">React 19 · TypeScript · Vite<br>Аппаратно-ускоренный Canvas 2D<br>Табло смены, AOG-монитор, Гант</div>
 <span class="p po a" style="font-size:20px;left:164px;top:340px;">Схема полигона ВДНХ (10 МС)</span>
 <span class="p po a" style="font-size:20px;left:164px;top:385px;">Начальник смены + Диспетчер</span>
+
+<!-- Межвкладочная офлайн-связь Web UI <-> PWA -->
+<span class="p pa a" style="font-size:16px;left:260px;top:458px;">BroadcastChannel (Offline IPC)</span>
 
 <!-- Блок 2: PWA Инженера -->
 <div class="a" style="left:140px;top:490px;width:480px;height:340px;background:#fff;border:2px solid #0A0A10"></div>
 <span class="p pa a" style="font-size:20px;left:164px;top:510px;">МОБИЛЬНОЕ РАБОЧЕЕ МЕСТО</span>
 <div class="a w" style="left:164px;top:545px;font-size:34px;line-height:1.2;">PWA Инженера</div>
-<div class="a mut" style="left:164px;top:595px;font-size:21px;line-height:1.2;width:430px">Offline-first архитектура · IndexedDB<br>Web Speech API (LineOps Copilot)<br>Geolocation API · Навигатор маршрута</div>
+<div class="a mut" style="left:164px;top:595px;font-size:21px;line-height:1.2;width:430px">Offline-first · IndexedDB · Geolocation<br>Web Speech API (LineOps Copilot)<br>BroadcastChannel офлайн-шина с диспетчером</div>
 <span class="p po a" style="font-size:20px;left:164px;top:700px;">Голосовые подсказки и алерты</span>
 <span class="p po a" style="font-size:20px;left:164px;top:745px;">Статус специнструмента со склада</span>
 
@@ -111,7 +114,7 @@ svg text{font-family:M,monospace;font-stretch:75%}
 <div class="a w" style="left:1294px;top:185px;font-size:34px;line-height:1.2;">Server API & Events</div>
 <div class="a mut" style="left:1294px;top:235px;font-size:21px;line-height:1.2;width:460px">Node.js · HTTP/2 · WebSocket комнаты<br>OpenAPI 3.0 строгая спецификация<br>SQLite WAL / PostgreSQL персистентность</div>
 <span class="p pa a" style="font-size:20px;left:1294px;top:340px;">Сквозной журнал с миллисекундами</span>
-<span class="p po a" style="font-size:20px;left:1294px;top:385px;">Экспорт в CSV / XLSX для жюри</span>
+<span class="p po a" style="font-size:20px;left:1294px;top:385px;">Экспорт в CSV (Excel BOM) / JSON</span>
 
 <!-- Блок 5: Интеграционный шлюз трекинга -->
 <div class="a" style="left:1270px;top:490px;width:510px;height:340px;background:#fff;border:2px solid #4B55D6"></div>
@@ -121,10 +124,16 @@ svg text{font-family:M,monospace;font-stretch:75%}
 <span class="p pk a" style="font-size:20px;left:1294px;top:700px;">Совместимость с генератором ТЗ</span>
 <span class="p po a" style="font-size:20px;left:1294px;top:745px;">До 500 точек в одном пакете</span>
 
-<!-- Стрелки связей -->
-<svg class="a" style="left:0px;top:0px;pointer-events:none" width="1920" height="1080"><defs><marker id="xa1" markerWidth="12" markerHeight="12" refX="9" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M2 2 L9 6 L2 10" fill="none" stroke="#0A0A10" stroke-width="2"/></marker></defs><g fill="none" stroke="#0A0A10" stroke-width="2" stroke-dasharray="7 7"><path d="M620 280 H660" marker-end="url(#xa1)"/><path d="M620 650 H660" marker-end="url(#xa1)"/><path d="M1230 280 H1270" marker-end="url(#xa1)"/><path d="M1270 650 H1230" marker-end="url(#xa1)"/><path d="M1525 450 V490" marker-end="url(#xa1)"/></g></svg>
+<!-- Метки протоколов над связями -->
+<span class="p pk a" style="font-size:15px;left:590px;top:255px;">ESM Shared</span>
+<span class="p pk a" style="font-size:15px;left:590px;top:625px;">ESM Bundle</span>
+<span class="p pk a" style="font-size:15px;left:1205px;top:255px;">Node.js ESM</span>
+<span class="p pa a" style="font-size:16px;left:1420px;top:458px;">HTTP / OpenAPI 3.0</span>
 
-<div class="gb">Критерий 1: Схема архитектуры с перечнем модулей, межмодульными связями и обоснованием стека</div>
+<!-- Стрелки связей -->
+<svg class="a" style="left:0px;top:0px;pointer-events:none" width="1920" height="1080"><defs><marker id="xa1" markerWidth="12" markerHeight="12" refX="9" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M2 2 L9 6 L2 10" fill="none" stroke="#0A0A10" stroke-width="2"/></marker></defs><g fill="none" stroke="#0A0A10" stroke-width="2" stroke-dasharray="7 7"><path d="M620 280 H660" marker-end="url(#xa1)"/><path d="M620 650 H660" marker-end="url(#xa1)"/><path d="M1230 280 H1270" marker-end="url(#xa1)"/><path d="M1270 650 H1230" marker-end="url(#xa1)"/><path d="M1525 450 V490" marker-end="url(#xa1)"/><path d="M380 450 V490" marker-end="url(#xa1)"/></g></svg>
+
+<div class="gb">Критерий 1: Схема архитектуры с перечнем модулей, межмодульными связями (WebSocket, OpenAPI, BroadcastChannel) и стеком</div>
 <div class="ttl"><span><span class="no">01</span> архитектура</span><span class="box">модули и стек (Критерий 1)</span></div></section>
 <section class="s paper"><span class="rl" style="left:44px;top:22px">0</span><span class="rl" style="left:44px;top:1044px">0</span><span class="rl" style="left:244px;top:22px">5</span><span class="rl" style="left:244px;top:1044px">5</span><span class="rl" style="left:444px;top:22px">10</span><span class="rl" style="left:444px;top:1044px">10</span><span class="rl" style="left:644px;top:22px">15</span><span class="rl" style="left:644px;top:1044px">15</span><span class="rl" style="left:844px;top:22px">20</span><span class="rl" style="left:844px;top:1044px">20</span><span class="rl" style="left:1044px;top:22px">25</span><span class="rl" style="left:1044px;top:1044px">25</span><span class="rl" style="left:1244px;top:22px">30</span><span class="rl" style="left:1244px;top:1044px">30</span><span class="rl" style="left:1444px;top:22px">35</span><span class="rl" style="left:1444px;top:1044px">35</span><span class="rl" style="left:1644px;top:22px">40</span><span class="rl" style="left:1644px;top:1044px">40</span><span class="rl" style="left:1844px;top:22px">45</span><span class="rl" style="left:1844px;top:1044px">45</span><span class="rl" style="left:14px;top:42px">0</span><span class="rl" style="left:1890px;top:42px">0</span><span class="rl" style="left:14px;top:242px">5</span><span class="rl" style="left:1890px;top:242px">5</span><span class="rl" style="left:14px;top:442px">10</span><span class="rl" style="left:1890px;top:442px">10</span><span class="rl" style="left:14px;top:642px">15</span><span class="rl" style="left:1890px;top:642px">15</span><span class="rl" style="left:14px;top:842px">20</span><span class="rl" style="left:1890px;top:842px">20</span><span class="rl" style="left:14px;top:1042px">25</span><span class="rl" style="left:1890px;top:1042px">25</span>
 <div class="a w" style="left:140px;top:110px;font-size:40px;line-height:1.2;">Реализация критериев финала: 100% соответствие ТЗ</div>
@@ -176,7 +185,7 @@ svg text{font-family:M,monospace;font-stretch:75%}
 
 <!-- Строка 8 -->
 <span class="p pa a" style="font-size:20px;left:164px;top:715px;">8. SLA 15 мин и аудит</span>
-<div class="a " style="left:470px;top:717px;font-size:20px;line-height:1.2;width:980px">Контроль лимита 15 минут, алерты срыва, сквозной журнал до миллисекунд (CSV / XLSX).</div>
+<div class="a " style="left:470px;top:717px;font-size:20px;line-height:1.2;width:980px">Контроль норматива 15 минут, предиктивные алерты срыва SLA, сквозной журнал с миллисекундами (CSV / JSON).</div>
 <span class="p pa a" style="font-size:20px;left:1510px;top:715px;">5 / 5 баллов</span>
 <div class="a" style="left:164px;top:765px;width:1592px;height:1px;background:var(--fg);opacity:0.12"></div>
 
@@ -243,13 +252,47 @@ svg text{font-family:M,monospace;font-stretch:75%}
 <div class="a mut" style="left:1300px;top:525px;font-size:19px;line-height:1.2;width:435px">Ускорение рутины: скрипт конвертации 325 рёбер (build_vdnkh.py) и шаблонные юнит-тесты.</div>
 
 <div class="a" style="left:1284px;top:615px;width:472px;height:120px;background:rgba(139,156,255,.06);border:1px solid rgba(139,156,255,.3)"></div>
-<div class="a w" style="left:1300px;top:630px;font-size:23px;line-height:1.2;">Контроль и Ревью</div>
-<div class="a mut" style="left:1300px;top:665px;font-size:19px;line-height:1.2;width:435px">100% кода верифицировано автором через ручное тестирование и локальные прогоны.</div>
+<div class="a w" style="left:1300px;top:630px;font-size:23px;line-height:1.2;">Контроль: журнал AI_LOG.md</div>
+<div class="a mut" style="left:1300px;top:665px;font-size:19px;line-height:1.2;width:435px">Автор поймал 3 ошибки ИИ: обход допуска в каскаде AOG, пустой индекс SQLite и баг в STT.</div>
 
 <span class="p pa a" style="font-size:20px;left:1284px;top:765px;">Подтверждено историей коммитов в git</span>
 
 <div class="gb">Критерий 3: Автоматизация процессов разработки, всесторонний контроль качества и прозрачное авторство кода</div>
 <div class="ttl"><span><span class="no">03</span> процесс разработки</span><span class="box">CI/CD · QA · Авторство (Критерий 3)</span></div></section>
+<section class="s paper"><span class="rl" style="left:44px;top:22px">0</span><span class="rl" style="left:44px;top:1044px">0</span><span class="rl" style="left:244px;top:22px">5</span><span class="rl" style="left:244px;top:1044px">5</span><span class="rl" style="left:444px;top:22px">10</span><span class="rl" style="left:444px;top:1044px">10</span><span class="rl" style="left:644px;top:22px">15</span><span class="rl" style="left:644px;top:1044px">15</span><span class="rl" style="left:844px;top:22px">20</span><span class="rl" style="left:844px;top:1044px">20</span><span class="rl" style="left:1044px;top:22px">25</span><span class="rl" style="left:1044px;top:1044px">25</span><span class="rl" style="left:1244px;top:22px">30</span><span class="rl" style="left:1244px;top:1044px">30</span><span class="rl" style="left:1444px;top:22px">35</span><span class="rl" style="left:1444px;top:1044px">35</span><span class="rl" style="left:1644px;top:22px">40</span><span class="rl" style="left:1644px;top:1044px">40</span><span class="rl" style="left:1844px;top:22px">45</span><span class="rl" style="left:1844px;top:1044px">45</span><span class="rl" style="left:14px;top:42px">0</span><span class="rl" style="left:1890px;top:42px">0</span><span class="rl" style="left:14px;top:242px">5</span><span class="rl" style="left:1890px;top:242px">5</span><span class="rl" style="left:14px;top:442px">10</span><span class="rl" style="left:1890px;top:442px">10</span><span class="rl" style="left:14px;top:642px">15</span><span class="rl" style="left:1890px;top:642px">15</span><span class="rl" style="left:14px;top:842px">20</span><span class="rl" style="left:1890px;top:842px">20</span><span class="rl" style="left:14px;top:1042px">25</span><span class="rl" style="left:1890px;top:1042px">25</span>
+<div class="a w" style="left:140px;top:110px;font-size:40px;line-height:1.2;">Оригинальность и авторская инженерная мысль</div>
+<div class="a mut" style="left:140px;top:160px;font-size:24px;line-height:1.2;">Четыре ключевых авторских инновации ядра ОТО (Дополнительный критерий 3: 2 / 2 б)</div>
+
+<!-- Карточка 1: Двухкритериальная оптимизация -->
+<div class="a" style="left:140px;top:210px;width:790px;height:310px;background:#fff;border:2px solid #0A0A10"></div>
+<span class="p pk a" style="font-size:20px;left:164px;top:230px;">01 · АЛГОРИТМ НАЗНАЧЕНИЯ</span>
+<div class="a w" style="left:164px;top:265px;font-size:30px;line-height:1.2;">Двухкритериальная оптимизация</div>
+<div class="a mut" style="left:164px;top:310px;font-size:20px;line-height:1.2;width:740px">Глобальное решение венгерским алгоритмом всей очереди с лексикографической целевой функцией: AOG / SLA > допуск ВС > ETA > база.</div>
+<span class="p po a" style="font-size:19px;left:164px;top:460px;">Жесткий предел веса эвристик: разница в 0.1 мин ETA не жертвуется никогда</span>
+
+<!-- Карточка 2: Предиктивный диспетчер -->
+<div class="a" style="left:990px;top:210px;width:790px;height:310px;background:#fff;border:2px solid #0A0A10"></div>
+<span class="p pa a" style="font-size:20px;left:1014px;top:230px;">02 · УПРЕЖДЕНИЕ СРЫВА SLA</span>
+<div class="a w" style="left:1014px;top:265px;font-size:30px;line-height:1.2;">Предиктивный диспетчер 15 мин</div>
+<div class="a mut" style="left:1014px;top:310px;font-size:20px;line-height:1.2;width:740px">Непрерывный мониторинг динамики движения инженера по GPS-треку. Если темп ниже расчетного, система выдает упреждающий алерт за 5–7 мин до нарушения норматива.</div>
+<span class="p po a" style="font-size:19px;left:1014px;top:460px;">Автоматический подбор встречного инженера для каскадной переброски</span>
+
+<!-- Карточка 3: Голосовой LineOps Copilot -->
+<div class="a" style="left:140px;top:560px;width:790px;height:310px;background:#fff;border:2px solid #0A0A10"></div>
+<span class="p pa a" style="font-size:20px;left:164px;top:580px;">03 · HANDS-FREE ИНТЕРФЕЙС</span>
+<div class="a w" style="left:164px;top:615px;font-size:30px;line-height:1.2;">Голосовой LineOps Copilot</div>
+<div class="a mut" style="left:164px;top:660px;font-size:20px;line-height:1.2;width:740px">Специализированный перронный голосовой ассистент инженера. Распознавание команд с занятыми руками: доклады о прибытии, запрос запчасти, статус работ.</div>
+<span class="p pk a" style="font-size:19px;left:164px;top:810px;">Синтаксический парсер авиационных команд и 149 неисправностей ATA 100</span>
+
+<!-- Карточка 4: Локальный автономный STT -->
+<div class="a" style="left:990px;top:560px;width:790px;height:310px;background:#fff;border:2px solid #0A0A10"></div>
+<span class="p pk a" style="font-size:20px;left:1014px;top:580px;">04 · АВИАЦИОННАЯ БЕЗОПАСНОСТЬ</span>
+<div class="a w" style="left:1014px;top:615px;font-size:30px;line-height:1.2;">Локальный STT без внешних API</div>
+<div class="a mut" style="left:1014px;top:660px;font-size:20px;line-height:1.2;width:740px">Распознавание речи работает полностью автономно на борту устройства. 0 внешних облачных зависимостей, нулевая задержка, устойчивость к помехам перрона.</div>
+<span class="p pa a" style="font-size:19px;left:1014px;top:810px;">Служебные переговоры и данные перрона не покидают защищенный контур</span>
+
+<div class="gb">Дополнительный критерий 3: Оригинальность и инженерная мысль (2 / 2 б) — авторские инновации реального сектора</div>
+<div class="ttl"><span><span class="no">04</span> инженерная мысль</span><span class="box">Оригинальность и инновации (Доп. 3)</span></div></section>
 <section class="s deep"><span class="rl" style="left:44px;top:22px">0</span><span class="rl" style="left:44px;top:1044px">0</span><span class="rl" style="left:244px;top:22px">5</span><span class="rl" style="left:244px;top:1044px">5</span><span class="rl" style="left:444px;top:22px">10</span><span class="rl" style="left:444px;top:1044px">10</span><span class="rl" style="left:644px;top:22px">15</span><span class="rl" style="left:644px;top:1044px">15</span><span class="rl" style="left:844px;top:22px">20</span><span class="rl" style="left:844px;top:1044px">20</span><span class="rl" style="left:1044px;top:22px">25</span><span class="rl" style="left:1044px;top:1044px">25</span><span class="rl" style="left:1244px;top:22px">30</span><span class="rl" style="left:1244px;top:1044px">30</span><span class="rl" style="left:1444px;top:22px">35</span><span class="rl" style="left:1444px;top:1044px">35</span><span class="rl" style="left:1644px;top:22px">40</span><span class="rl" style="left:1644px;top:1044px">40</span><span class="rl" style="left:1844px;top:22px">45</span><span class="rl" style="left:1844px;top:1044px">45</span><span class="rl" style="left:14px;top:42px">0</span><span class="rl" style="left:1890px;top:42px">0</span><span class="rl" style="left:14px;top:242px">5</span><span class="rl" style="left:1890px;top:242px">5</span><span class="rl" style="left:14px;top:442px">10</span><span class="rl" style="left:1890px;top:442px">10</span><span class="rl" style="left:14px;top:642px">15</span><span class="rl" style="left:1890px;top:642px">15</span><span class="rl" style="left:14px;top:842px">20</span><span class="rl" style="left:1890px;top:842px">20</span><span class="rl" style="left:14px;top:1042px">25</span><span class="rl" style="left:1890px;top:1042px">25</span>
 <div class="a w" style="left:140px;top:110px;font-size:40px;line-height:1.2;">Сквозной сценарий испытаний на полигоне ВДНХ</div>
 <div class="a mut" style="left:140px;top:160px;font-size:24px;line-height:1.2;">Два этапа регламента: нагрузочный сценарий жюри и натурный тест полевого инженера</div>
@@ -301,5 +344,5 @@ svg text{font-family:M,monospace;font-stretch:75%}
 <span class="p pa a" style="font-size:20px;left:1022px;top:785px;">Проверка на реальном перроне ВДНХ</span>
 
 <div class="gb">Сквозное испытание: полное соответствие регламенту финала и готовность к демонстрации жюри</div>
-<div class="ttl"><span><span class="no">04</span> сценарий испытаний</span><span class="box">Полигон ВДНХ (Два этапа регламента)</span></div></section>
+<div class="ttl"><span><span class="no">05</span> сценарий испытаний</span><span class="box">Полигон ВДНХ (Два этапа регламента)</span></div></section>
 <script>var n=+location.hash.slice(1);if(n){document.querySelectorAll(".s").forEach((e,i)=>{if(i+1!=n)e.style.display="none"})}</script></body></html>

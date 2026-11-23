@@ -60,7 +60,7 @@ export const CrewTab: React.FC<CrewTabProps> = ({ workers, facilities, regulatio
   };
   const saveEdit = () => {
     if (!editing || !edit) return;
-    send({ type: 'UPDATE_WORKER', workerId: editing.id, updates: { fullName: edit.name, name: edit.name.split(/\s+/)[0] || editing.name, phone: edit.phone, categoryCode: edit.categoryCode, offShift: edit.offShift } });
+    send({ type: 'UPDATE_WORKER', workerId: editing.id, updates: { fullName: edit.name, name: (edit.name || '').split(/\s+/)[0] || editing.name, phone: edit.phone, categoryCode: edit.categoryCode, offShift: edit.offShift } });
     setEditing(null); setEdit(null);
   };
 

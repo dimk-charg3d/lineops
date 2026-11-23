@@ -31,7 +31,7 @@ import { VDNKH_GEO } from '../constants/vdnkh';
 import { CommandQueue, QueuedCommand, withPendingAnswers } from '../services/commandQueue';
 import { LogoMark } from '../components/Logo';
 import { NetSettings } from '../components/NetSettings';
-import { Megaphone, QrCode as QrIcon, Settings, MessageSquare, ShieldAlert } from 'lucide-react';
+import { Megaphone, QrCode as QrIcon, Settings, MessageSquare, ShieldAlert, Sun } from 'lucide-react';
 import { QrLogin } from './QrLogin';
 import { ReportForm } from './ReportForm';
 import { EngineerChat } from './EngineerChat';
@@ -39,6 +39,15 @@ import { useLineTime } from '../hooks/useLineTime';
 import { ChatRole } from '../types/chat';
 import { cancelNotificationText, isNativeApp, nativeCall, nativeEmergency, nativeNotice, nativeShift, nativeChatNotice } from '../services/nativeShell';
 import { EmergencyAlarm } from '../components/EmergencyAlarm';
+import { playEasterEggSound } from '../utils/easterEgg';
+import {
+  saveOfflineGpsBatch,
+  saveOfflineGpsPoint,
+  getOfflineGpsPoints,
+  clearOfflineGpsPoints,
+  getOfflineGpsCount,
+  GpsTrackPoint
+} from '../services/gpsOfflineStore';
 
 const STORAGE_KEY = 'lineops.engineer.workerId';
 
@@ -60,7 +69,7 @@ const EMPTY_IDS: string[] = [];
 
 /** Код смены на сервере: из ссылки (?room=K7Q2) или запомненный */
 function readInitialRoom(): string {
-  const fromHash = new URLSearchParams(window.location.hash.split('?')[1] || '').get('room');
+  const fromHash = new URLSearchParams((window.location.hash || '').split('?')[1] || '').get('room');
   const fromSearch = new URLSearchParams(window.location.search || '').get('room');
   const room = fromHash || fromSearch;
   if (room) return room.toUpperCase();
@@ -68,7 +77,7 @@ function readInitialRoom(): string {
 }
 
 function readInitialWorkerId(): string | null {
-  const fromHash = new URLSearchParams(window.location.hash.split('?')[1] || '').get('w');
+  const fromHash = new URLSearchParams((window.location.hash || '').split('?')[1] || '').get('w');
   const fromSearch = new URLSearchParams(window.location.search || '').get('w');
   const w = fromHash || fromSearch;
   if (w) return w.toLowerCase().startsWith('w-') ? w.toLowerCase() : `w-${w.toLowerCase()}`;
@@ -76,7 +85,7 @@ function readInitialWorkerId(): string | null {
 }
 
 function readInitialPin(): string {
-  const fromHash = new URLSearchParams(window.location.hash.split('?')[1] || '').get('pin');
+  const fromHash = new URLSearchParams((window.location.hash || '').split('?')[1] || '').get('pin');
   const fromSearch = new URLSearchParams(window.location.search || '').get('pin');
   return fromHash || fromSearch || '';
 }
@@ -91,45 +100,99 @@ const Shell: React.FC<{
   children: React.ReactNode;
   onOpenChat?: () => void;
   unreadCount?: number;
-}> = ({ title, statusText, statusOk, clock, profile, children, onOpenChat, unreadCount = 0 }) => {
+  outdoorMode?: boolean;
+  onToggleOutdoor?: () => void;
+}> = ({ title, statusText, statusOk, clock, profile, children, onOpenChat, unreadCount = 0, outdoorMode = false, onToggleOutdoor }) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   return (
   // На телефоне страница занимает весь экран, на широком мониторе — колонка телефонной ширины
-  <div className="h-screen w-screen flex justify-center overflow-hidden" style={{ background: 'var(--surface-2)', color: 'var(--text)' }}>
-    <div className="w-full max-w-[520px] h-full flex flex-col overflow-hidden md:border-x" style={{ borderColor: 'var(--border)' }}>
-      <div className="px-4 pt-3 pb-3 border-b" style={{ borderColor: 'var(--border)', background: 'var(--surface)' }}>
+  <div
+    className={`h-screen w-screen flex justify-center overflow-hidden ${outdoorMode ? 'lineops-outdoor' : ''}`}
+    style={{
+      background: outdoorMode ? '#ffffff' : 'var(--surface-2)',
+      color: outdoorMode ? '#000000' : 'var(--text)',
+      filter: outdoorMode ? 'contrast(1.2)' : undefined
+    }}
+  >
+    <div
+      className="w-full max-w-[520px] h-full flex flex-col overflow-hidden md:border-x relative"
+      style={{
+        borderColor: outdoorMode ? '#000000' : 'var(--border)',
+        background: outdoorMode ? '#ffffff' : undefined
+      }}
+    >
+      <div
+        className="px-4 pt-3 pb-3 border-b"
+        style={{
+          borderColor: outdoorMode ? '#000000' : 'var(--border)',
+          background: outdoorMode ? '#f4f4f5' : 'var(--surface)'
+        }}
+      >
         <div className="flex items-center gap-2.5">
           {profile ? (
-            <button type="button" className="shrink-0 rounded-lg" style={{ color: 'var(--text)', outline: profileOpen ? '2px solid var(--accent)' : undefined }} onClick={() => setProfileOpen(v => !v)} aria-expanded={profileOpen} aria-label="Мои данные" title="Мои данные">
+            <button type="button" className="shrink-0 rounded-lg" style={{ color: outdoorMode ? '#000000' : 'var(--text)', outline: profileOpen ? '2px solid var(--accent)' : undefined }} onClick={() => setProfileOpen(v => !v)} aria-expanded={profileOpen} aria-label="Мои данные" title="Мои данные">
               <LogoMark height={34} />
             </button>
           ) : (
-            <span className="shrink-0" style={{ color: 'var(--text)' }}><LogoMark height={34} /></span>
+            <span className="shrink-0" style={{ color: outdoorMode ? '#000000' : 'var(--text)' }}><LogoMark height={34} /></span>
           )}
           <div className="min-w-0 flex-1">
-            <div className="text-[15px] font-semibold leading-tight">{title}</div>
-            <div className="text-[11.5px]" style={{ color: statusOk ? 'var(--ok)' : 'var(--warn)' }}>{statusText}</div>
+            <div className="text-[15px] font-bold leading-tight" style={{ color: outdoorMode ? '#000000' : undefined }}>{title}</div>
+            <div className="text-[11.5px] font-semibold" style={{ color: statusOk ? (outdoorMode ? '#15803d' : 'var(--ok)') : (outdoorMode ? '#b45309' : 'var(--warn)') }}>{statusText}</div>
           </div>
-          {clock !== undefined && <span className="num text-[12px]" style={{ color: 'var(--text-3)' }}>{formatSimClock(clock)}</span>}
-          {onOpenChat && (
+          {clock !== undefined && <span className="num text-[12px] font-bold" style={{ color: outdoorMode ? '#000000' : 'var(--text-3)' }}>{formatSimClock(clock)}</span>}
+          {onToggleOutdoor && (
             <button
               type="button"
-              className="ui-btn ui-btn-icon shrink-0 relative"
-              onClick={onOpenChat}
-              aria-label="Чат с диспетчером"
-              title="LineTime: связь с диспетчером"
+              className="ui-btn ui-btn-icon shrink-0"
+              onClick={onToggleOutdoor}
+              aria-label={outdoorMode ? "Стандартный режим" : "Высококонтрастный режим (на солнце)"}
+              title={outdoorMode ? "Режим: Солнце активен" : "Включить режим высокой контрастности (Outdoor)"}
+              style={{ width: 40, height: 40, ...(outdoorMode ? { background: '#f59e0b', color: '#000000', borderColor: '#000000' } : {}) }}
             >
-              <MessageSquare className="w-4 h-4" />
-              {unreadCount > 0 && (
-                <span className="num absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-full text-[10px] font-bold text-white flex items-center justify-center" style={{ background: 'var(--danger)' }}>
-                  {unreadCount}
-                </span>
-              )}
+              <Sun className="w-5 h-5" />
             </button>
           )}
-          <button type="button" className="ui-btn ui-btn-icon shrink-0" onClick={() => setSettingsOpen(true)} aria-label="Серверы и связь" title="Серверы и связь"><Settings className="w-4 h-4" /></button>
         </div>
+      </div>
+      {/* Изолят: плавающие кнопки мессенджера и настроек */}
+      <div className="absolute top-16 right-3.5 z-40 flex flex-col gap-2.5 pointer-events-auto">
+        {onOpenChat && (
+          <button
+            type="button"
+            className="w-12 h-12 rounded-full flex items-center justify-center relative shadow-lg backdrop-blur-md transition-all active:scale-95 cursor-pointer"
+            style={{
+              background: 'color-mix(in srgb, var(--surface) 88%, transparent)',
+              border: '1px solid var(--border)',
+              color: 'var(--text)'
+            }}
+            onClick={onOpenChat}
+            aria-label="Чат с диспетчером"
+            title="LineTime: связь с диспетчером"
+          >
+            <MessageSquare className="w-5 h-5" />
+            {unreadCount > 0 && (
+              <span className="num absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold text-white flex items-center justify-center shadow-md" style={{ background: 'var(--danger)' }}>
+                {unreadCount}
+              </span>
+            )}
+          </button>
+        )}
+        <button
+          type="button"
+          className="w-12 h-12 rounded-full flex items-center justify-center shadow-lg backdrop-blur-md transition-all active:scale-95 cursor-pointer"
+          style={{
+            background: 'color-mix(in srgb, var(--surface) 88%, transparent)',
+            border: '1px solid var(--border)',
+            color: 'var(--text)'
+          }}
+          onClick={() => setSettingsOpen(true)}
+          aria-label="Серверы и связь"
+          title="Серверы и связь"
+        >
+          <Settings className="w-5 h-5" />
+        </button>
       </div>
       {profile && profileOpen && <div onClick={() => setProfileOpen(false)}>{profile}</div>}
       {children}
@@ -291,12 +354,11 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
       onMessage: m => {
         setLastMsgAt(Date.now());
         if (m.t === 'ack' && typeof m.cid === 'string') {
+          queue.ack(m.cid);
           if (m.ok === false || m.error) {
             setNotice(typeof m.message === 'string' && m.message ? m.message : `Ошибка синхронизации: ${m.error || 'действие отклонено сервером'}`);
-          } else {
-            queue.ack(m.cid);
-            flushQueue();
           }
+          flushQueue();
         }
         if (m.t === 'snapshot') { setSnapshot(m as unknown as BridgeSnapshot); setHostOnline(true); }
         else if (m.t === 'host') setHostOnline(m.online !== false);
@@ -305,6 +367,8 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
           if (m.message && typeof m.message === 'object') checkAndNotifyChatRef.current(m.message);
         } else if (m.t === 'chat_history' || m.t === 'chat_updated' || m.t === 'chat_read') {
           chatMsgHandler.current(m);
+        } else if (m.t === 'easter_egg') {
+          playEasterEggSound();
         }
         else if (m.t === 'error') {
           const text: Record<string, string> = {
@@ -394,71 +458,153 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   const arriveOnSite = useCallback((taskId: string) => act({ type: 'ARRIVED_ON_SITE', taskId }), [act]);
 
   // GPS — по выбору инженера: разрешение спрашивает браузер, точки уходят, только пока есть связь
-  // Офлайн-буфер GPS (Бонус 2): копит точки при обрыве сети и досылает пакетом в /api/v1/track
-  const offlineGpsRef = useRef<Array<{ obj: string; lat: number; lon: number; t: string; acc?: number; spd?: number }>>([]);
+  // Офлайн-буфер GPS (IndexedDB с фоллбэком на localStorage): копит точки при обрыве сети и досылает пакетом в /api/v1/track
   const [gpsOn, setGpsOn] = useState(false);
   const [gpsState, setGpsState] = useState<string | null>(null);
+  const [lastFixTimeMs, setLastFixTimeMs] = useState<number>(0);
+  const [lastFixSecAgo, setLastFixSecAgo] = useState<number>(0);
+  const [offlineCount, setOfflineCount] = useState<number>(0);
+  const gpsLostReportedRef = useRef(false);
+
+  const [outdoorMode, setOutdoorMode] = useState(() => {
+    try { return localStorage.getItem('lineops.outdoor_mode') === 'true'; } catch { return false; }
+  });
+  const toggleOutdoorMode = useCallback(() => {
+    setOutdoorMode(prev => {
+      const next = !prev;
+      try { localStorage.setItem('lineops.outdoor_mode', String(next)); } catch {}
+      return next;
+    });
+  }, []);
+
   const meRef = useRef<{ x: number; y: number } | null>(null);
   const gpsWorker = snapshot?.workers.find(w => w.id === session?.workerId);
   meRef.current = gpsWorker ? { x: gpsWorker.x, y: gpsWorker.y } : null;
   const isVdnkh = (snapshot?.airfield?.mode ?? 'VDNKH') === 'VDNKH';
 
-  // Автоматический сброс накопленного офлайн-буфера при восстановлении связи
   useEffect(() => {
-    if (status === 'open' && offlineGpsRef.current.length > 0) {
-      const batch = [...offlineGpsRef.current];
-      offlineGpsRef.current = [];
-      fetch('/api/v1/track', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ points: batch })
+    getOfflineGpsCount().then(setOfflineCount).catch(() => {});
+  }, []);
+
+  // Мониторинг актуальности GPS: бейдж потери фикса и логирование событий LOST / RESTORED
+  useEffect(() => {
+    if (!gpsOn || lastFixTimeMs === 0) {
+      setLastFixSecAgo(0);
+      gpsLostReportedRef.current = false;
+      return;
+    }
+    const t = window.setInterval(() => {
+      const sec = Math.floor((Date.now() - lastFixTimeMs) / 1000);
+      setLastFixSecAgo(sec);
+      if (sec >= 10 && !gpsLostReportedRef.current) {
+        gpsLostReportedRef.current = true;
+        if (linkRef.current && status === 'open') {
+          linkRef.current.send({ t: 'gps_state', state: 'LOST', lastFixSecAgo: sec });
+        }
+      } else if (sec < 10 && gpsLostReportedRef.current) {
+        gpsLostReportedRef.current = false;
+        if (linkRef.current && status === 'open') {
+          linkRef.current.send({ t: 'gps_state', state: 'RESTORED' });
+        }
+      }
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [gpsOn, lastFixTimeMs, status]);
+
+  // Автоматический сброс накопленного офлайн-буфера (IndexedDB / localStorage) при восстановлении связи
+  useEffect(() => {
+    if (status === 'open') {
+      getOfflineGpsPoints().then(async pts => {
+        if (!pts || pts.length === 0) return;
+        try {
+          const res = await fetch('/api/v1/track', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(session?.token ? { Authorization: `Bearer ${session.token}` } : {}),
+              ...(session?.room ? { 'x-room': session.room } : {})
+            },
+            body: JSON.stringify({ points: pts })
+          });
+          if (res.ok) {
+            await clearOfflineGpsPoints(pts.length);
+            const remain = await getOfflineGpsCount();
+            setOfflineCount(remain);
+          }
+        } catch {}
       }).catch(() => {});
     }
-  }, [status]);
+  }, [status, session?.token, session?.room]);
 
   useEffect(() => {
     if (!gpsOn || status === 'preempted') { setGpsState(null); return; }
+    const userSens = typeof window !== 'undefined'
+      ? Number(new URLSearchParams(window.location.search || (window.location.hash || '').split('?')[1] || '').get('gps_sens'))
+      : NaN;
+    const sens = Number.isFinite(userSens) && userSens > 0 ? userSens : 1.0;
     const mapper = isVdnkh
-      ? new GpsMapper(VDNKH_GEO.latLonToMap, p => p.x >= 0 && p.x <= 100 && p.y >= 0 && p.y <= 100, false, 25.0, true)
-      : new GpsMapper(undefined, undefined, false, 25.0, false);
+      ? new GpsMapper(VDNKH_GEO.latLonToMap, p => p.x >= 0 && p.x <= 100 && p.y >= 0 && p.y <= 100, false, sens, true)
+      : new GpsMapper(undefined, undefined, false, sens, false);
     return watchGps(
-      (lat, lon, accuracy) => {
+      (lat, lon, accuracy, speed, _bearing, timeMs) => {
+        setLastFixTimeMs(Date.now());
+        setLastFixSecAgo(0);
         const anchor = meRef.current || { x: 50, y: 50 };
         const fix = mapper.map(lat, lon, accuracy, anchor);
-        const pt = {
+        const pt: GpsTrackPoint = {
           obj: session?.workerId || 'e-01',
           lat,
           lon,
-          t: new Date().toISOString(),
+          t: timeMs ? new Date(timeMs).toISOString() : new Date().toISOString(),
           acc: fix.accuracyM,
-          spd: 0
+          spd: Number.isFinite(speed) ? Math.round((speed || 0) * 10) / 10 : 0
         };
         if (linkRef.current && status === 'open') {
-          if (offlineGpsRef.current.length > 0) {
-            const batch = [...offlineGpsRef.current, pt];
-            offlineGpsRef.current = [];
-            fetch('/api/v1/track', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ points: batch })
-            }).catch(() => {});
-          }
+          getOfflineGpsPoints().then(async pending => {
+            if (pending.length > 0) {
+              const batch = [...pending, pt];
+              try {
+                const res = await fetch('/api/v1/track', {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    ...(session?.token ? { Authorization: `Bearer ${session.token}` } : {}),
+                    ...(session?.room ? { 'x-room': session.room } : {})
+                  },
+                  body: JSON.stringify({ points: batch })
+                });
+                if (res.ok) {
+                  await clearOfflineGpsPoints(pending.length);
+                  setOfflineCount(0);
+                } else {
+                  await saveOfflineGpsPoint(pt);
+                  const c = await getOfflineGpsCount();
+                  setOfflineCount(c);
+                }
+              } catch {
+                await saveOfflineGpsPoint(pt);
+                const c = await getOfflineGpsCount();
+                setOfflineCount(c);
+              }
+            }
+          }).catch(() => {});
           linkRef.current.send({ t: 'gps', ...fix, lat, lon });
         } else {
-          if (offlineGpsRef.current.length < 300) {
-            offlineGpsRef.current.push(pt);
-          }
+          saveOfflineGpsPoint(pt).then(async () => {
+            const c = await getOfflineGpsCount();
+            setOfflineCount(c);
+          }).catch(() => {});
         }
         const polyName = isVdnkh ? 'ВДНХ' : 'перрон';
-        const offlineCount = offlineGpsRef.current.length;
         const offlineTag = offlineCount > 0 ? ` · Офлайн-буфер: ${offlineCount} тчк` : '';
+        const sensTag = sens > 1.0 ? ` (×${sens})` : '';
         setGpsState(fix.relative
-          ? `GPS (×25) · [${fix.x.toFixed(1)}%, ${fix.y.toFixed(1)}%] · ±${Math.round(fix.accuracyM)}м${offlineTag}`
+          ? `GPS${sensTag} · [${fix.x.toFixed(1)}%, ${fix.y.toFixed(1)}%] · ±${Math.round(fix.accuracyM)}м${offlineTag}`
           : `GPS на полигоне (${polyName}) · ±${Math.round(fix.accuracyM)}м${offlineTag}`);
       },
       p => setGpsState(GPS_PROBLEM_TEXT[p])
     );
-  }, [gpsOn, status, isVdnkh, session?.workerId]);
+  }, [gpsOn, status, isVdnkh, session?.workerId, session?.token, session?.room, offlineCount]);
 
   // Тревога AOG: полноэкранный сигнал с сиреной, пока вызов ждёт ответа;
   // и сирена с баннером, если принятый вызов стал AOG по объявлению другого (у объявившего её нет)
@@ -715,13 +861,34 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   return (
     <Shell
       title={me ? `${me.name} · ${CATEGORY_WORD[me.categoryCode]}` : 'LineOps · инженер'}
-      statusText={`${online ? 'диспетчерская на связи' : status !== 'open' ? 'нет связи с сервером' : !hostOnline ? 'диспетчерская не на связи' : 'ожидание диспетчерской…'}${queued.length ? ` · ждут отправки: ${queued.length}` : ''}`}
+      statusText={`${online ? 'прод жив' : 'прод упал :('}${queued.length ? ` · ждут отправки: ${queued.length}` : ''}`}
       statusOk={online}
       clock={snapshot?.simClockSec}
       profile={view?.worker ? <EngineerProfile worker={view.worker} /> : undefined}
       onOpenChat={() => setIsChatOpen(true)}
       unreadCount={lineTime.unreadCount}
+      outdoorMode={outdoorMode}
+      onToggleOutdoor={() => {
+        setOutdoorMode(m => {
+          const next = !m;
+          try { localStorage.setItem('lineops.outdoor_mode', String(next)); } catch {}
+          return next;
+        });
+      }}
     >
+      {gpsOn && lastFixSecAgo >= 10 && (
+        <div
+          className="px-3 py-1.5 text-[12px] font-bold flex items-center justify-between border-b animate-pulse"
+          style={{
+            background: outdoorMode ? '#fee2e2' : 'rgba(239, 68, 68, 0.15)',
+            color: outdoorMode ? '#b91c1c' : '#ef4444',
+            borderColor: outdoorMode ? '#b91c1c' : '#ef4444'
+          }}
+        >
+          <span>⚠️ GPS потерян (последний фикс {lastFixSecAgo} сек назад)</span>
+          <span className="text-[10px] uppercase font-bold tracking-wider opacity-85">Инерциальный расчёт</span>
+        </div>
+      )}
       {raised && view?.current && (
         <AogRaisedBanner notification={view.current as CrewNotification} onAck={() => ack(aogNoticeKey(view.current as CrewNotification))} />
       )}
@@ -763,9 +930,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
           onEmergencyAck={emergencyAck}
         />
       ) : (
-        <div className="flex-1 flex items-center justify-center text-center px-6 text-[13px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
-          Вы в смене. Вызов появится здесь, как только система назначит вас на стоянку.
-        </div>
+        <div className="flex-1" />
       )}
       {notice && (
         <div className="px-4 py-2 text-[12px] flex items-center justify-between gap-3" style={{ color: 'var(--warn)' }}>
@@ -777,7 +942,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
         <div className="flex items-center gap-1.5 text-[11.5px] truncate">
           <span className="w-2 h-2 rounded-full inline-block flex-shrink-0" style={{ background: gpsOn ? 'var(--ok, #10b981)' : 'var(--accent, #3b82f6)' }} />
           <span style={{ color: 'var(--text-2)' }}>
-            {gpsOn ? (gpsState || 'GPS: поиск позиции…') : 'Синтетический маршрут'}
+            {gpsOn ? (gpsState || 'GPS: поиск позиции…') : 'ФЕЙК МЕТРИКИ'}
           </span>
         </div>
         <div className="flex items-center gap-2.5 flex-shrink-0">
@@ -855,6 +1020,7 @@ const TabEngineer: React.FC = () => {
     ch.onmessage = ev => {
       const msg = parseBridgeMessage(ev.data);
       if (msg?.t === 'snapshot') setSnapshot(msg);
+      if ((ev.data as Record<string, unknown>)?.t === 'easter_egg') playEasterEggSound();
     };
     ch.postMessage({ t: 'ping' });
     if (workerIdRef.current) ch.postMessage({ t: 'hello', workerId: workerIdRef.current });
@@ -923,7 +1089,7 @@ const TabEngineer: React.FC = () => {
   return (
     <Shell
       title="LineOps · инженер"
-      statusText={online ? 'диспетчерская на связи' : snapshot ? 'нет связи с диспетчерской' : 'ожидание диспетчерской…'}
+      statusText={online ? 'прод жив' : 'прод упал :('}
       statusOk={online}
       clock={snapshot?.simClockSec}
       profile={view?.worker ? <EngineerProfile worker={view.worker} /> : undefined}
@@ -982,10 +1148,7 @@ const TabEngineer: React.FC = () => {
           onEmergencyAck={emergencyAck}
         />
       ) : (
-        <div className="flex-1 flex items-center justify-center text-center px-6 text-[13px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
-          Откройте диспетчерскую LineOps в соседней вкладке этого же браузера:
-          вызовы появятся здесь, как только система назначит вас на стоянку.
-        </div>
+        <div className="flex-1" />
       )}
 
       {snapshot && !online && (
@@ -1026,7 +1189,7 @@ export const EngineerApp: React.FC = () => {
   // В Android-приложении соседней вкладки с диспетчерской не бывает: только сервер
   const [mode, setMode] = useState<'probing' | 'server' | 'tab'>(() => {
     if (isNativeApp()) return 'server';
-    const params = new URLSearchParams(window.location.hash.split('?')[1] || '');
+    const params = new URLSearchParams((window.location.hash || '').split('?')[1] || '');
     if (params.get('mode') === 'tab') return 'tab';
     return 'probing';
   });

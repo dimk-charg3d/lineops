@@ -784,6 +784,65 @@ export function createApp({
     })).sort((a, b) => (a.createdAtSimSec ?? 0) - (b.createdAtSimSec ?? 0));
   };
 
+  const shiftCsvExport = (ctx, w) => {
+    const code = String(ctx.url.searchParams.get('code') ?? w?.room ?? '').toUpperCase();
+    let r = store.getRoom(code);
+    let snap = r ? store.latestSnapshot(r.code) : null;
+    if (!snap && rooms.has(code)) {
+      const activeHost = rooms.get(code)?.host;
+      if (activeHost) {
+        snap = { state: activeHost.engine.getState() };
+        if (!r) r = { code, createdAt: now() };
+      }
+    }
+    if (!r || (w && !canSeeRoom(w, r))) throw new HttpError(404, 'not_found');
+    const tasks = snap ? taskRows(snap.snapshot || snap) : [];
+    const csvEscape = val => `"${String(val ?? '').replace(/"/g, '""')}"`;
+    const fmtClock = sec => {
+      if (sec == null || !Number.isFinite(sec)) return '';
+      const h = Math.floor(sec / 3600) % 24;
+      const m = Math.floor((sec % 3600) / 60);
+      const s = Math.floor(sec % 60);
+      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    };
+
+    const header = [
+      '№', 'ID вызова', 'Стоянка', 'Неисправность', 'Приоритет', 'Статус',
+      'Создан', 'Прибытие', 'Прибытие (мин)', 'Норматив SLA (мин)', 'В нормативе',
+      'Завершён', 'Отмена', 'Причина отмены', 'Бригада'
+    ];
+
+    const lines = [header.map(csvEscape).join(';')];
+    tasks.forEach((t, i) => {
+      const arrMin = (t.arrivedAtSimSec != null && t.createdAtSimSec != null)
+        ? Math.round(((t.arrivedAtSimSec - t.createdAtSimSec) / 60) * 10) / 10
+        : '';
+      const withinSla = arrMin !== '' ? (arrMin <= (t.slaLimitMinutes ?? 15) ? 'Да' : 'Нет') : '';
+      const row = [
+        i + 1,
+        t.id,
+        t.stand,
+        t.defect,
+        t.priority,
+        t.status,
+        fmtClock(t.createdAtSimSec),
+        fmtClock(t.arrivedAtSimSec),
+        arrMin,
+        t.slaLimitMinutes ?? 15,
+        withinSla,
+        fmtClock(t.completedAtSimSec),
+        fmtClock(t.cancelledAtSimSec),
+        t.cancelReason ?? '',
+        t.crew.join(', ')
+      ];
+      lines.push(row.map(csvEscape).join(';'));
+    });
+
+    return text('\uFEFF' + lines.join('\r\n'), 'text/csv; charset=utf-8', {
+      'content-disposition': `attachment; filename="lineops-shift-${r.code}.csv"`
+    });
+  };
+
   const bearer = req => {
     const h = req.headers.authorization || '';
     const w = h.startsWith('Bearer ') ? verifyToken(h.slice(7), tokenSecret, now()) : null;
@@ -953,6 +1012,8 @@ export function createApp({
     {
       // Вся смена одним файлом: итоги, вызовы, события, команды, решения алгоритма
       method: 'GET', path: '/api/shifts/export', auth: 'desk', handler: async (ctx, w) => {
+        const fmt = String(ctx.url.searchParams.get('format') ?? '').toLowerCase();
+        if (fmt === 'csv') return shiftCsvExport(ctx, w);
         const code = String(ctx.url.searchParams.get('code') ?? '').toUpperCase();
         const r = store.getRoom(code);
         if (!r || r.closedAt == null || !canSeeRoom(w, r)) throw new HttpError(404, 'not_found');
@@ -965,6 +1026,17 @@ export function createApp({
           decisions: await pageAll(store.listDecisions, r.code)
         };
         return text(JSON.stringify(bundle), 'application/json; charset=utf-8', { 'content-disposition': `attachment; filename="lineops-shift-${r.code}.json"` });
+      }
+    },
+    {
+      // Выгрузка журнала смены в CSV (для Excel / LibreOffice / оргкомитета)
+      method: 'GET', path: '/api/shift/export.csv', auth: 'desk', handler: async (ctx, w) => {
+        return shiftCsvExport(ctx, w);
+      }
+    },
+    {
+      method: 'GET', path: '/api/shifts/export.csv', auth: 'desk', handler: async (ctx, w) => {
+        return shiftCsvExport(ctx, w);
       }
     },
 

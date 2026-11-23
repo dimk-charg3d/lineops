@@ -27,6 +27,7 @@ import {
   Pt, buildRoute, routeKey, projectOnRoute, pointAt, headingAt, findManeuvers, nextStep, instruction, formatDistance, roundDistance,
   approach, approachAngle, NextStep
 } from '../services/navigation';
+import { nativeSpeak } from '../services/nativeShell';
 
 const W = 320;
 const H = 280;
@@ -96,8 +97,8 @@ const STEP_ICON: Record<NextStep['kind'], React.ComponentType<{ className?: stri
 };
 
 const TURN_RU: Record<string, string> = {
-  left: 'налево',
-  right: 'направо',
+  left: 'поверните налево',
+  right: 'поверните направо',
   'slight-left': 'держитесь левее',
   'slight-right': 'держитесь правее',
   'u-turn': 'развернитесь'
@@ -168,7 +169,9 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({
   });
 
   const speakPrompt = (text: string) => {
-    if (!voiceRef.current || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (!voiceRef.current) return;
+    if (nativeSpeak(text)) return;
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     try {
       playNavChime();
       if (window.speechSynthesis.paused) {

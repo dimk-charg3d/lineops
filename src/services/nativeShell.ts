@@ -17,6 +17,8 @@ interface NativeApi {
   call(id: string, title: string, text: string, aog: boolean): void;
   clearCall(): void;
   chatNotice?(id: string, title: string, text: string): void;
+  speak?(text: string): void;
+  playEasterEgg?(): void;
 }
 
 function api(): NativeApi | null {
@@ -91,4 +93,28 @@ export function nativeEmergency(e: { id: string; label: string; reason?: string;
     ? [`Немедленно в укрытие ${e.shelterLabel}`, e.reason].filter(Boolean).join(' · ')
     : `Зона: ${e.zoneText}. Вы вне зоны — не входите в неё`;
   notifyDesktop(title, text, { urgency: 'critical' });
+}
+
+/** Озвучка навигационной подсказки через нативный TextToSpeech */
+export function nativeSpeak(text: string): boolean {
+  try {
+    const a = api();
+    if (a && typeof a.speak === 'function') {
+      a.speak(text);
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
+/** Воспроизведение звука пасхалки на максимальной громкости через Android MediaPlayer */
+export function nativePlayEasterEgg(): boolean {
+  try {
+    const a = api();
+    if (a && typeof a.playEasterEgg === 'function') {
+      a.playEasterEgg();
+      return true;
+    }
+  } catch {}
+  return false;
 }

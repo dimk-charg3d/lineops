@@ -28,7 +28,14 @@ export interface SlaRisk {
 
 const PRIORITY_RANK: Record<TaskPriority, number> = { AOG: 0, URGENT: 1, ROUTINE: 2 };
 
-export function slaRisks(tasks: OtoTask[], workers: Worker[], simClockSec: number, warnMin: number): SlaRisk[] {
+export function slaRisks(
+  tasks: OtoTask[],
+  workers: Worker[],
+  simClockSec: number,
+  warnMin: number,
+  calculateEta?: (w: Worker, standId: string) => number | null,
+  standById?: Map<string, { x: number; y: number }>
+): SlaRisk[] {
   const out: SlaRisk[] = [];
   for (const t of tasks) {
     if (t.createdAtSimSec == null || !t.slaLimitMinutes) continue;
@@ -45,6 +52,7 @@ export function slaRisks(tasks: OtoTask[], workers: Worker[], simClockSec: numbe
 
     let alternativeWorkerName: string | undefined;
     let alternativeWorkerId: string | undefined;
+    let alternativeEtaMin: number | undefined;
     let alternativeMarginMin: number | undefined;
 
     if (lateMin > 0 || queued) {
@@ -55,10 +63,49 @@ export function slaRisks(tasks: OtoTask[], workers: Worker[], simClockSec: numbe
         (w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING' || w.status === 'RETURNING_TO_BASE')
       );
       if (candidates.length > 0) {
-        const exact = candidates.find(w => w.categoryCode === t.categoryCode) || candidates[0];
-        alternativeWorkerName = exact.name;
-        alternativeWorkerId = exact.id;
-        alternativeMarginMin = Math.max(1.0, Number((Math.max(1, slaLeftMin) * 0.6).toFixed(1)));
+        let bestCandidate: Worker | null = null;
+        let bestEta = Infinity;
+        let bestMargin = -Infinity;
+
+        for (const cand of candidates) {
+          let eta: number | null = null;
+          if (calculateEta) {
+            try {
+              eta = calculateEta(cand, t.standId);
+            } catch {
+              eta = null;
+            }
+          }
+          if (eta == null || !Number.isFinite(eta)) {
+            // Реалистичный гео-расчет времени движения с учетом скорости (пешком 1.2 м/с, машина 6.9 м/с)
+            const standPos = standById?.get(t.standId);
+            if (standPos && Number.isFinite(cand.x) && Number.isFinite(cand.y)) {
+              const distM = Math.hypot((cand.x - standPos.x) * 22.0, (cand.y - standPos.y) * 15.4);
+              const speedMps = cand.vehicle === 'APRON_VEHICLE' ? 6.9 : 1.2;
+              eta = Number((distM / speedMps / 60 + (cand.vehicle === 'APRON_VEHICLE' ? 0.5 : 0)).toFixed(1));
+            } else {
+              // Дефолтное время движения свободного резерва (2-3 мин)
+              eta = 2.5;
+            }
+          }
+
+          const margin = Number((slaLeftMin - eta).toFixed(1));
+          const exactCat = cand.categoryCode === t.categoryCode;
+          // Скоринг: приоритет инженерам нужной квалификации и максимальному запасу времени
+          const score = (exactCat ? 50 : 0) + margin;
+          if (!bestCandidate || score > (bestCandidate.categoryCode === t.categoryCode ? 50 : 0) + bestMargin) {
+            bestCandidate = cand;
+            bestEta = eta;
+            bestMargin = margin;
+          }
+        }
+
+        if (bestCandidate) {
+          alternativeWorkerName = bestCandidate.name;
+          alternativeWorkerId = bestCandidate.id;
+          alternativeEtaMin = Number(bestEta.toFixed(1));
+          alternativeMarginMin = Number(bestMargin.toFixed(1));
+        }
       }
     }
 
@@ -73,6 +120,7 @@ export function slaRisks(tasks: OtoTask[], workers: Worker[], simClockSec: numbe
       lateMin,
       alternativeWorkerName,
       alternativeWorkerId,
+      alternativeEtaMin,
       alternativeMarginMin
     });
   }

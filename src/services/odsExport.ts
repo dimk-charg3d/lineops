@@ -332,3 +332,108 @@ export function exportGanttToOds(
 
   downloadOds('lineops-gantt-schedule.ods', 'График заявок ОТО', rows);
 }
+
+/** Конвертер и скачивание журнала ТО в CSV (с UTF-8 BOM для корректного открытия в Excel / LibreOffice) */
+export function exportTechLogToCsv(entries: TechLogEntry[], filename = 'lineops-tech-log.csv'): void {
+  const csvEscape = (val: unknown) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+  const head = [
+    '№', 'Борт', 'Тип ВС', 'Стоянка', 'ATA', 'Дефект', 'Источник', 'Приоритет', 'MEL',
+    'Открыта', 'Выезд', 'Прибытие', 'Прибытие, мин', 'В регламенте', 'Начало работ',
+    'Закрыта', 'Время суток', 'Чел.-часов', 'Тариф', 'Стоимость труда, ₽', 'Бригада',
+    'Спецтехника', 'Деталь', 'Выполненные работы', 'CRS', 'Статус', 'Причина отмены'
+  ];
+
+  const lines = [head.map(csvEscape).join(';')];
+  for (const e of entries) {
+    const row = [
+      e.recordNo,
+      e.registration,
+      e.aircraftType,
+      e.stand,
+      e.ata ?? '',
+      e.defect,
+      e.source,
+      e.priority,
+      e.melNote,
+      logClock(e.openedAtSimSec),
+      logClock(e.dispatchedAtSimSec),
+      logClock(e.arrivedAtSimSec),
+      e.arrivalMin != null ? Number(e.arrivalMin) : '',
+      e.withinSla == null ? '' : e.withinSla ? 'Да' : 'Нет',
+      logClock(e.workStartedAtSimSec),
+      logClock(e.closedAtSimSec),
+      DAY_PART_PROFILES[e.dayPart]?.label ?? '',
+      e.manHours,
+      `×${e.laborFactor}`,
+      e.laborCostRub,
+      e.crew.map(c => `${c.name} (${c.category}, таб. ${c.tabNo})`).join(', '),
+      e.equipment.join(', '),
+      e.part ?? '',
+      e.action ?? '',
+      e.crs ? `${e.crs.code} · ${e.crs.name} (${e.crs.category})` : '',
+      e.closure === 'DEFERRED' ? 'Закрыта, отложено по MEL' : e.closure === 'NO_FAULT' ? 'Закрыта, дефект не подтвердился' : TECH_LOG_STATUS_LABEL[e.status],
+      e.cancelled?.reason ?? ''
+    ];
+    lines.push(row.map(csvEscape).join(';'));
+  }
+
+  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export interface AuditLogRow {
+  time?: string;
+  ts?: number;
+  kind?: string;
+  actor?: string;
+  role?: string;
+  type: string;
+  simSec?: number;
+  summary?: string;
+  data?: unknown;
+}
+
+/** Экспорт системного журнала событий в CSV с русскими заголовками и точностью до миллисекунды (Критерий 22) */
+export function exportAuditLogToCsv(entries: AuditLogRow[], filename = 'lineops-audit-log.csv'): void {
+  const csvEscape = (val: unknown) => {
+    const s = val == null ? '' : typeof val === 'string' ? val : JSON.stringify(val);
+    const safe = /^[=+\-@]/.test(s) ? `'${s}` : s;
+    return `"${safe.replace(/"/g, '""')}"`;
+  };
+
+  const head = ['Время (UTC, мс)', 'Категория', 'Инициатор', 'Роль', 'Событие', 'Время смены (сек)', 'Описание', 'Параметры'];
+  const lines = [head.map(csvEscape).join(';')];
+
+  for (const e of entries) {
+    const isoTime = e.time || (e.ts ? new Date(e.ts).toISOString() : new Date().toISOString());
+    const row = [
+      isoTime,
+      e.kind ?? 'Событие',
+      e.actor ?? 'system',
+      e.role ?? '',
+      e.type,
+      e.simSec != null ? Math.round(e.simSec) : '',
+      e.summary ?? '',
+      e.data ?? ''
+    ];
+    lines.push(row.map(csvEscape).join(';'));
+  }
+
+  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+

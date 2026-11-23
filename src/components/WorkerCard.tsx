@@ -51,7 +51,7 @@ const CATEGORY: { code: CategoryCode; name: string; category: Worker['category']
   { code: 'A', name: 'Линейный техник', category: 'GENERAL_MECHANIC' }
 ];
 
-const fmtDate = (iso: string) => iso.split('-').reverse().join('.');
+const fmtDate = (iso?: string) => (iso || '').split('-').reverse().join('.') || '—';
 
 const GROUPS = Object.keys(AIRCRAFT_TYPES_BY_GROUP) as AircraftGroup[];
 type RatingDraft = Record<AircraftGroup, { on: boolean; until: string }>;

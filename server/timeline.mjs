@@ -64,6 +64,12 @@ const EVENT_TEXT = {
   aog_no_reply: () => 'AOG: нет ответа инженера',
   track_error: d => `Ошибка приёма данных: ${d.obj ?? ''} (${d.reason ?? 'некорректная точка'})`,
   track_fix: d => `Геопозиция ${d.obj}: ${d.applied ? 'принята' : 'отклонена'}`,
+  route_recalculated: d => `Пересчёт маршрута: ${d.workerName || d.workerId || 'сотрудник'} → ${d.standLabel || d.standId || 'стоянка'}${d.reason ? ` (${d.reason})` : ''}`,
+  sla_risk_warning: d => `Предупреждение риска SLA: вызов ${d.taskId} на ${d.standLabel || d.standId} (осталось ${fmt(d.slaLeftMin)} мин)${d.alternativeWorkerName ? `, успевает резерв: ${d.alternativeWorkerName}` : ''}`,
+  sla_breached: d => `Нарушение норматива SLA: вызов ${d.taskId} на ${d.standLabel || d.standId} превысил 15 мин`,
+  gps_lost: d => `Потеря сигнала GPS: ${d.workerName || d.workerId || 'сотрудник'} (${d.reason || 'нет отсчетов'})`,
+  gps_recovered: d => `Восстановление сигнала GPS: ${d.workerName || d.workerId || 'сотрудник'} (точность ${d.accuracyM ?? 10} м)`,
+  fsm_transition_blocked: d => `Блокировка перехода FSM: вызов ${d.taskId} (${d.from} → ${d.to}): ${d.reason || 'запрещено'}`,
   priority_changed: d => `Приоритет вызова ${d.taskId}: ${d.from} → ${d.to}${d.by === 'ENGINEER' ? ` (инженер${d.workerName ? ` ${d.workerName}` : ''})` : d.by === 'MCC' ? ' (решение MCC)' : ' (диспетчер)'}`,
   shift_resumed: d => `Смена продолжена с закрытой ${d.from}`,
   room_opened: () => 'Смена открыта',
@@ -121,6 +127,61 @@ export function mergeTimeline({ commands = [], decisions = [], events = [], limi
     .slice(0, limit);
 }
 
+export const AUDIT_EVENT_RU = {
+  route_recalculated: 'Пересчёт маршрута',
+  sla_risk_warning: 'Предупреждение риска SLA',
+  sla_breached: 'Нарушение норматива SLA',
+  gps_lost: 'Потеря сигнала GPS',
+  gps_recovered: 'Восстановление сигнала GPS',
+  fsm_transition_blocked: 'Блокировка перехода FSM',
+  track_fix: 'Приём геопозиции',
+  track_error: 'Ошибка приёма данных',
+  candidate_list: 'Формирование списка кандидатов',
+  DECISION: 'Назначение исполнителя',
+  CREATE_CALL: 'Создание вызова',
+  SUBMIT_REQUEST: 'Регистрация замечания',
+  REJECT_REQUEST: 'Отклонение замечания',
+  CANCEL_CALL: 'Отмена вызова',
+  SET_PRIORITY: 'Смена приоритета',
+  MANUAL_ASSIGN: 'Ручное назначение',
+  APPROVE_CREW: 'Утверждение бригады',
+  UNASSIGN: 'Снятие исполнителя',
+  CASCADE_DECISION: 'Каскадное решение',
+  MCC_DECISION: 'Решение MCC',
+  MCC_FINDING: 'Результат осмотра',
+  FINISH_WORK: 'Завершение работ',
+  APPROVE_COMPLETION: 'Оформление CRS',
+  REJECT_COMPLETION: 'Отклонение закрытия',
+  DECLARE_EMERGENCY: 'Объявление ЧС',
+  CLEAR_EMERGENCY: 'Отбой ЧС',
+  EMERGENCY_ACK: 'Подтверждение ЧС',
+  ADD_CLOSURE: 'Закрытие участка аэродрома',
+  CLEAR_CLOSURE: 'Открытие участка аэродрома',
+  login: 'Вход в систему',
+  login_failed: 'Ошибка авторизации',
+  connect: 'Подключение устройства',
+  disconnect: 'Отключение устройства',
+  command_rejected: 'Команда отклонена',
+  command_failed: 'Сбой выполнения команды',
+  shift_started: 'Запуск смены',
+  shift_resumed: 'Возобновление смены',
+  room_opened: 'Открытие смены',
+  room_closed: 'Закрытие смены'
+};
+
+export const AUDIT_KIND_RU = {
+  command: 'Команда',
+  decision: 'Решение назначения',
+  event: 'Служебное событие'
+};
+
+export const AUDIT_ROLE_RU = {
+  DISPATCHER: 'Диспетчер',
+  SHIFT_LEAD: 'Начальник смены',
+  ENGINEER: 'Инженер',
+  REPORTER: 'Заявитель'
+};
+
 const csvCell = v => {
   const s = v == null ? '' : typeof v === 'string' ? v : JSON.stringify(v);
   const cut = s.length > 2000 ? s.slice(0, 2000) + '…' : s;
@@ -129,9 +190,18 @@ const csvCell = v => {
   return /[",;\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 };
 
-/** CSV для Excel: BOM, разделитель «;», время ISO */
+/** CSV для Excel: BOM, разделитель «;», время ISO с миллисекундами, русскоязычные колонки (Критерий 22) */
 export function timelineCsv(rows) {
-  const head = ['time', 'kind', 'actor', 'role', 'type', 'sim_sec', 'summary', 'data'];
-  const lines = rows.map(r => [r.time, r.kind, r.actor, r.role ?? '', r.type, r.simSec == null ? '' : Math.round(r.simSec), r.summary, r.data].map(csvCell).join(';'));
+  const head = ['Время (UTC)', 'Категория', 'Инициатор', 'Роль', 'Событие', 'Время смены (сек)', 'Описание', 'Параметры'];
+  const lines = rows.map(r => [
+    r.time,
+    AUDIT_KIND_RU[r.kind] || r.kind,
+    r.actor,
+    r.role ? (AUDIT_ROLE_RU[r.role] || r.role) : '',
+    AUDIT_EVENT_RU[r.type] || r.type,
+    r.simSec == null ? '' : Math.round(r.simSec),
+    r.summary,
+    r.data
+  ].map(csvCell).join(';'));
   return '\uFEFF' + [head.join(';'), ...lines].join('\r\n') + '\r\n';
 }

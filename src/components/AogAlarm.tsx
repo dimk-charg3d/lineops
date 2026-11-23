@@ -107,7 +107,7 @@ export const AogAlarm: React.FC<Props> = ({ notification: n, simClockSec, positi
         <div className="rounded-2xl p-4 space-y-2" style={{ background: 'rgba(0,0,0,.28)' }}>
           <div className="flex items-baseline gap-2">
             <span className="num text-[44px] font-black leading-none">{n.standLabel.replace(/^Стоянка\s*/i, '')}</span>
-            <span className="text-[14px] opacity-90">{n.aircraftType.split(' (')[0]}</span>
+            <span className="text-[14px] opacity-90">{(n.aircraftType || 'ВС').split(' (')[0]}</span>
           </div>
           <div className="text-[16px] font-semibold">{n.defectLabel}</div>
           <div className="text-[13px] opacity-90">

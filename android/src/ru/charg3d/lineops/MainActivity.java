@@ -18,6 +18,11 @@ import android.provider.MediaStore;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
+import android.speech.tts.TextToSpeech;
+import android.media.AudioManager;
+import android.media.MediaPlayer;
+import android.content.res.AssetFileDescriptor;
+import java.util.Locale;
 import android.text.InputType;
 import android.view.WindowManager;
 import android.webkit.HttpAuthHandler;
@@ -65,6 +70,51 @@ public class MainActivity extends Activity {
     private long authAttemptsAt;
     private AlertDialog authDialog;
     private final List<HttpAuthHandler> authWaiting = new ArrayList<>();
+    private TextToSpeech tts;
+
+    private void initTts() {
+        try {
+            tts = new TextToSpeech(getApplicationContext(), status -> {
+                if (status == TextToSpeech.SUCCESS && tts != null) {
+                    tts.setLanguage(new Locale("ru", "RU"));
+                }
+            });
+        } catch (Exception ignored) {}
+    }
+
+    public void speak(String text) {
+        if (tts != null && text != null && !text.isEmpty()) {
+            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "nav_" + System.currentTimeMillis());
+        }
+    }
+
+    public void playEasterEgg() {
+        try {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am != null) {
+                int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, max, 0);
+            }
+            MediaPlayer mp = new MediaPlayer();
+            AssetFileDescriptor afd = null;
+            for (String path : new String[]{"www/sounds/aleksey.mp3", "web/sounds/aleksey.mp3", "sounds/aleksey.mp3"}) {
+                try {
+                    afd = getAssets().openFd(path);
+                    if (afd != null) break;
+                } catch (Exception ignored) {}
+            }
+            if (afd == null) return;
+            mp.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+            afd.close();
+            mp.setAudioStreamType(AudioManager.STREAM_MUSIC);
+            mp.setVolume(1.0f, 1.0f);
+            mp.prepare();
+            mp.start();
+            mp.setOnCompletionListener(MediaPlayer::release);
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
 
     public void pingWebView() {
         if (web == null) return;
@@ -86,6 +136,7 @@ public class MainActivity extends Activity {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
         }
         requestBatteryExemption();
+        initTts();
         base = Uri.parse(serverUrl());
 
         web = new WebView(this);
@@ -270,6 +321,10 @@ public class MainActivity extends Activity {
         if (instance == this) instance = null;
         if (authDialog != null) authDialog.dismiss();
         if (recognizer != null) { recognizer.destroy(); recognizer = null; }
+        if (tts != null) {
+            try { tts.stop(); tts.shutdown(); } catch (Exception ignored) {}
+            tts = null;
+        }
         if (isFinishing()) ShiftService.stop(this);
         web.destroy();
         super.onDestroy();
@@ -349,7 +404,10 @@ public class MainActivity extends Activity {
                     }
                 }
                 lastLoc = l;
-                web.post(() -> web.evaluateJavascript("window.__lineopsGps&&window.__lineopsGps(" + l.getLatitude() + "," + l.getLongitude() + "," + l.getAccuracy() + ")", null));
+                float spd = l.hasSpeed() ? l.getSpeed() : 0.0f;
+                float brg = l.hasBearing() ? l.getBearing() : 0.0f;
+                long tMs = l.getTime();
+                web.post(() -> web.evaluateJavascript("window.__lineopsGps&&window.__lineopsGps(" + l.getLatitude() + "," + l.getLongitude() + "," + l.getAccuracy() + "," + spd + "," + brg + "," + tMs + ")", null));
             }
             @Override public void onStatusChanged(String provider, int status, Bundle extras) { }
             @Override public void onProviderEnabled(String provider) { }
@@ -376,7 +434,7 @@ public class MainActivity extends Activity {
         for (String p : highAccProviders) {
             try {
                 if (lm.getProvider(p) != null && lm.isProviderEnabled(p)) {
-                    lm.requestLocationUpdates(p, 500, 0, gpsListener);
+                    lm.requestLocationUpdates(p, 1500, 1.0f, gpsListener);
                     anyRegistered = true;
                 }
             } catch (Exception ignored) {}
@@ -384,7 +442,7 @@ public class MainActivity extends Activity {
         if (!anyRegistered) {
             try {
                 if (lm.getProvider(LocationManager.NETWORK_PROVIDER) != null && lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1000, 0, gpsListener);
+                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2000, 2.0f, gpsListener);
                     anyRegistered = true;
                 }
             } catch (Exception ignored) {}

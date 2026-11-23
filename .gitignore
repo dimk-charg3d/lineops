@@ -60,3 +60,6 @@ __pycache__/
 .vscode/
 *.sw?
 .lineops-desktop
+
+assignment_text.txt
+defense_pdf_text.txt

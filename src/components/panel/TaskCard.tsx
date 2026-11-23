@@ -6,10 +6,10 @@ import { can, deniedReason } from '../../core/roles';
 import { OtoTask } from '../../types';
 import { calculateTaskTransitProgressPct, formatCompletedTaskDuration } from '../../utils';
 import { formatSimClock } from '../../utils/time';
-import { ChevronDown, ChevronRight, MessageSquare, Smartphone, X, AlertTriangle, UserMinus } from 'lucide-react';
+import { ChevronDown, ChevronRight, MessageSquare, X, AlertTriangle, UserMinus } from 'lucide-react';
 import { slaLimit, CANCEL_REASONS, PRIORITY_LABEL, PRIORITY_TAG, shortStand, shortAircraft, cleanLabel, fmtMin, VehicleIcon, UNASSIGN_REASONS } from './helpers';
 import { getRegulation } from '../../services/regulation';
-import { CLEARANCE_BY, clearanceMinutes } from '../../services/offStand';
+
 import { stockLine } from '../../services/partsLogistics';
 import type { PanelModel } from './model';
 import { MccDecisionCard } from '../MccDecisionCard';
@@ -18,8 +18,7 @@ import { MCC_FINDING_LABEL } from '../../services/mcc';
 export function renderTask(m: PanelModel, task: OtoTask) {
   const { manualReasonByTask, setManualReasonByTask, onSelectStand, workers, simClockSec, onManualAssign, onCancelTask, onUnassign, onCascadeDecision, onApproveCompletion, onRejectCompletion, role, onOpenPhone, expandedTaskId, setExpandedTaskId, cancelAsk, setCancelAsk, manualWorkerByTask, setManualWorkerByTask, unassignTarget, setUnassignTarget, unassignReason, setUnassignReason, workerById, active, statByTask, notesByTask } = m;
   const isExpanded = expandedTaskId === task.id;
-  // Борт вне стоянки (фантом): где он и кто разрешает выезд к нему
-  const offStand = m.stands.find(st => st.id === task.standId)?.offStand;
+
   const isCompleted = task.status === 'COMPLETED';
   const stat = statByTask.get(task.id);
   const notes = (notesByTask.get(task.id) ?? []).filter(n => task.crew.some(m => m.workerId === n.workerId));
@@ -129,11 +128,27 @@ export function renderTask(m: PanelModel, task: OtoTask) {
 
         <div className="mt-1.5 text-[13px] font-medium truncate">{task.defectLabel || task.categoryLabel}</div>
 
-        {offStand && (
-          <div className="mt-1 text-[12px] leading-snug" style={{ color: 'var(--danger)' }}>
-            Борт вне стоянки{offStand.clearance ? ` · выезд по разрешению ${CLEARANCE_BY[offStand.zone]}, в расчёте ~${String(clearanceMinutes(offStand.zone)).replace('.', ',')} мин` : ''}
+        {!isCompleted && !task.emergencyHold && !task.partHold && slaState === 'warning' && (
+          <div className="mt-1.5 px-2 py-1 rounded bg-amber-500/15 border border-amber-500/30 flex items-center justify-between text-[12px] font-semibold text-amber-400">
+            <span className="flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+              <span>⚠ Риск срыва SLA: осталось {fmtMin(slaRemaining)}</span>
+            </span>
+            <span className="text-[11px] opacity-80 font-normal">до 15-мин лимита</span>
           </div>
         )}
+
+        {!isCompleted && !task.emergencyHold && !task.partHold && slaState === 'breach' && (
+          <div className="mt-1.5 px-2 py-1 rounded bg-red-500/15 border border-red-500/30 flex items-center justify-between text-[12px] font-semibold text-red-400">
+            <span className="flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-red-400" />
+              <span>⛔ SLA сорван (+{fmtMin(Math.abs(slaRemaining))} сверх {taskSla} мин)</span>
+            </span>
+            <span className="text-[11px] opacity-80 font-normal">превышение</span>
+          </div>
+        )}
+
+
 
         {task.escalation && !isCompleted && (task.escalation.reason === 'SLA_BREACH' || task.status === 'QUEUED') && (
           <div className="mt-1.5 text-[12px] font-medium" style={{ color: 'var(--danger)' }} title={task.escalation.message}>
@@ -202,24 +217,15 @@ export function renderTask(m: PanelModel, task: OtoTask) {
         )}
       </button>
 
-      {/* Ожидает закрытия диспетчером: одобрить или вернуть на доработку */}
+      {/* Ожидает закрытия диспетчером: голый текст без кнопки */}
       {task.status === 'AWAITING_CLOSE' && (
-        <div className="px-3 pb-3 -mt-1 flex gap-2">
-          <button
-            type="button"
-            className="ui-btn ui-btn-primary ui-btn-sm flex-1 justify-center"
-            onClick={() => window.dispatchEvent(new CustomEvent('lineops:close-approval', { detail: task.id }))}
-          >
-            Одобрить закрытие (CRS)
-          </button>
-          <button
-            type="button"
-            className="ui-btn ui-btn-sm flex-1 justify-center"
-            style={{ color: 'var(--warn)' }}
-            onClick={() => onRejectCompletion?.(task.id, 'Замечания по качеству')}
-          >
-            На доработку
-          </button>
+        <div
+          className="px-3 pb-2.5 -mt-1 text-[12px] font-medium text-[var(--accent)] cursor-pointer hover:underline flex items-center justify-between"
+          onClick={() => window.dispatchEvent(new CustomEvent('lineops:close-approval', { detail: task.id }))}
+          title="Открыть окно оформления свидетельства о ТО (CRS)"
+        >
+          <span>Работы завершены бригадой · Ожидает CRS</span>
+          <span className="text-[11px] opacity-80">оформить →</span>
         </div>
       )}
 
@@ -235,14 +241,10 @@ export function renderTask(m: PanelModel, task: OtoTask) {
       {isExpanded && (
         <div className="px-3 pb-3 space-y-3 border-t" style={{ borderColor: 'var(--border)' }}>
           {/* Хронология: вызов → убытие → прибытие */}
-          <div className="grid grid-cols-4 gap-2 pt-3 text-[12px]">
+          <div className="grid grid-cols-3 gap-2 pt-3 text-[12px]">
             <div>
               <div className="ui-label">Вызов</div>
               <div className="num mt-0.5">{task.createdAtSimSec != null ? formatSimClock(task.createdAtSimSec) : '—'}</div>
-            </div>
-            <div title="Сколько вызов ждал бригаду: от вызова до назначения (в очереди — растёт)">
-              <div className="ui-label">Без бригады</div>
-              <div className="num mt-0.5">{fmtMin(queueMin)}</div>
             </div>
             <div>
               <div className="ui-label">Убытие</div>
@@ -265,9 +267,7 @@ export function renderTask(m: PanelModel, task: OtoTask) {
                 const note = notes.find(n => n.workerId === member.workerId);
                 const ack = w?.awaitingAck
                   ? { text: 'ждет ответа', color: 'var(--warn)' }
-                  : note?.status === 'ACCEPTED'
-                    ? { text: `принял ${formatSimClock(note.respondedAtSimSec || 0)}`, color: 'var(--ok)' }
-                    : null;
+                  : null;
                 return (
                   <div key={member.workerId} className="flex items-center gap-2 rounded-lg px-2 py-1.5" style={{ background: 'var(--surface)' }}>
                     <span className="ui-tag ui-tag-accent num">{member.categoryCode}</span>
@@ -296,24 +296,14 @@ export function renderTask(m: PanelModel, task: OtoTask) {
                     )}
                     {m.onOpenChat && (
                       <button
-                        className="ui-btn ui-btn-sm ui-btn-icon shrink-0 mr-1"
-                        style={{ width: 28 }}
+                        className="p-1 hover:opacity-80 transition-opacity shrink-0 flex items-center justify-center cursor-pointer text-[var(--accent)]"
                         onClick={() => m.onOpenChat?.(member.workerId)}
                         title="Написать сотруднику в LineTime"
                         aria-label={`Чат: ${member.workerName}`}
                       >
-                        <MessageSquare className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                        <MessageSquare className="w-5 h-5" />
                       </button>
                     )}
-                    <button
-                      className="ui-btn ui-btn-sm ui-btn-icon shrink-0"
-                      style={{ width: 28 }}
-                      onClick={() => onOpenPhone(member.workerId)}
-                      title="Открыть телефон этого сотрудника"
-                      aria-label={`Телефон: ${member.workerName}`}
-                    >
-                      <Smartphone className="w-3.5 h-3.5" />
-                    </button>
                   </div>
                 );
               })}

@@ -26,7 +26,8 @@ import { getRegulation } from '../services/regulation';
 import { formatShortName } from '../services/operatorProfile';
 import { botLink, leadStart, TELEGRAM_BOT } from '../utils/telegram';
 import {
-  Sun, Moon, Pause, Play, BarChart3, Presentation, Users, Clock, ChevronDown, PencilRuler, Smartphone, ListChecks, GanttChart, Menu, Check, Send, Power, Plane, NotebookText, History, Flame, Trophy, UserCheck, MessageSquare, Minus, Square, X } from 'lucide-react';
+  Sun, Moon, Pause, Play, BarChart3, Presentation, Users, Clock, ChevronDown, PencilRuler, Smartphone, ListChecks, GanttChart, Menu, Check, Send, Power, Plane, NotebookText, History, Flame, Trophy, UserCheck, MessageSquare, Minus, Square, X, FileSpreadsheet, AlertTriangle
+} from 'lucide-react';
 import { isDesktopApp, getDesktopApi } from '../services/desktop';
 
 interface HeaderProps {
@@ -66,6 +67,8 @@ interface HeaderProps {
   onOpenSchemes?: () => void;
   /** Журнал ТО смены: записи по вызовам и CRS */
   onOpenTechLog?: () => void;
+  /** Экспорт журнала смены в CSV для Excel / LibreOffice */
+  onExportShiftCsv?: () => void;
   onOpenShiftConfig: () => void;
   onOpenRegulation: () => void;
   onOpenIntegration?: () => void;
@@ -148,9 +151,10 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenAnalytics,
   onOpenTimeline,
   onOpenSchemes,
-  dispatchMode = 'AUTO',
+  dispatchMode = 'SEMI',
   onSetDispatchMode,
   onOpenTechLog,
+  onExportShiftCsv,
   onOpenShiftConfig,
   onOpenRegulation,
   onOpenIntegration,
@@ -174,12 +178,13 @@ export const Header: React.FC<HeaderProps> = ({
   const [isScenarioOpen, setIsScenarioOpen] = useState(false);
   const scenarioRef = useRef<HTMLDivElement>(null);
   const [isMoreOpen, setIsMoreOpen] = useState(false);
+  const [confirmAutoMode, setConfirmAutoMode] = useState(false);
   const [leadQrOpen, setLeadQrOpen] = useState(false);
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [joinCode, setJoinCode] = useState('');
   const [joinError, setJoinError] = useState<string | null>(null);
   const [joinBusy, setJoinBusy] = useState(false);
-  useEffect(() => { if (!isMoreOpen) { setLeadQrOpen(false); setConfirmEnd(false); } }, [isMoreOpen]);
+  useEffect(() => { if (!isMoreOpen) { setLeadQrOpen(false); setConfirmEnd(false); setConfirmAutoMode(false); } }, [isMoreOpen]);
   const moreRef = useRef<HTMLDivElement>(null);
   // Карточка смены: код, кто за пультом, дежурный, выход
   const [isShiftOpen, setIsShiftOpen] = useState(false);
@@ -393,99 +398,99 @@ export const Header: React.FC<HeaderProps> = ({
         {server && (
           server.user ? (
             <div className="relative" ref={shiftRef}>
-            <button
-              className={`ui-btn ${isShiftOpen ? 'ui-btn-active' : ''}`}
-              onClick={() => setIsShiftOpen(v => !v)}
-              aria-expanded={isShiftOpen}
-              title={server.notHost
-                ? 'Смена уже ведётся в другой диспетчерской: вызовы отсюда на телефоны не уходят'
-                : 'Смена на сервере: код, кто за пультом, выход'}
-            >
-              <span
-                className="inline-block w-2 h-2 rounded-full"
-                style={{ background: server.notHost ? 'var(--warn)' : server.status === 'open' ? 'var(--ok)' : 'var(--text-3)' }}
-              />
-              <span className="hidden min-[1280px]:inline">
-                {server.room ? <span className="num font-semibold">{server.room}</span> : server.openStand ? 'Смена на сервере' : server.user}
-                {operatorProfile?.shortName ? <span className="font-normal opacity-90"> · {operatorProfile.shortName}</span> : null}
-                {server.notHost ? ' · ведёт другая' : server.status === 'open' ? '' : ' · нет связи'}
-                {(() => { const n = (server.desks ?? []).reduce((s, d) => s + d.count, 0); return n > 1 ? <span> · за пультом {n}</span> : null; })()}
-              </span>
-            </button>
-            {isShiftOpen && (
-              <div className="ui-panel absolute top-full right-0 mt-2 w-[290px] p-3 z-50 space-y-2.5 text-[13px]">
-                <div className="flex items-baseline justify-between">
-                  <span className="ui-label">Смена</span>
-                  {server.room && <span className="num text-[18px] font-bold tracking-wider">{server.room}</span>}
-                </div>
-                {shiftPin && (
+              <button
+                className={`ui-btn ${isShiftOpen ? 'ui-btn-active' : ''}`}
+                onClick={() => setIsShiftOpen(v => !v)}
+                aria-expanded={isShiftOpen}
+                title={server.notHost
+                  ? 'Смена уже ведётся в другой диспетчерской: вызовы отсюда на телефоны не уходят'
+                  : 'Смена на сервере: код, кто за пультом, выход'}
+              >
+                <span
+                  className="inline-block w-2 h-2 rounded-full"
+                  style={{ background: server.notHost ? 'var(--warn)' : server.status === 'open' ? 'var(--ok)' : 'var(--text-3)' }}
+                />
+                <span className="hidden min-[1280px]:inline">
+                  {server.room ? <span className="num font-semibold">{server.room}</span> : server.openStand ? 'Смена на сервере' : server.user}
+                  {operatorProfile?.shortName ? <span className="font-normal opacity-90"> · {operatorProfile.shortName}</span> : null}
+                  {server.notHost ? ' · ведёт другая' : server.status === 'open' ? '' : ' · нет связи'}
+                  {(() => { const n = (server.desks ?? []).reduce((s, d) => s + d.count, 0); return n > 1 ? <span> · за пультом {n}</span> : null; })()}
+                </span>
+              </button>
+              {isShiftOpen && (
+                <div className="ui-panel absolute top-full right-0 mt-2 w-[290px] p-3 z-50 space-y-2.5 text-[13px]">
                   <div className="flex items-baseline justify-between">
-                    <span className="ui-label">PIN смены</span>
-                    <button type="button" className="num text-[18px] font-bold tracking-wider" onClick={() => setPinShown(v => !v)} title={pinShown ? 'Скрыть' : 'Показать PIN: диспетчеры подключаются по коду и PIN'}>
-                      {pinShown ? shiftPin : '•'.repeat(shiftPin.length)}
-                    </button>
+                    <span className="ui-label">Смена</span>
+                    {server.room && <span className="num text-[18px] font-bold tracking-wider">{server.room}</span>}
                   </div>
-                )}
-                {(server.desks ?? []).length > 0 && (
-                  <div className="space-y-1">
-                    <div className="ui-label">За пультом</div>
-                    {(server.desks ?? []).map(d => (
-                      <div key={`${d.role}:${d.login}`} className="flex items-center justify-between">
-                        <span>{d.login}{d.login === server.user ? ' (вы)' : ''}{d.devices?.length ? <span className="num" style={{ color: 'var(--text-3)' }}> · {d.devices.map(x => `#${x}`).join(', ')}</span> : null}</span>
-                        <span style={{ color: 'var(--text-3)' }}>{d.role === 'SHIFT_LEAD' ? 'начальник' : 'диспетчер'}{d.count > 1 ? ` ×${d.count}` : ''}</span>
+                  {shiftPin && (
+                    <div className="flex items-baseline justify-between">
+                      <span className="ui-label">PIN смены</span>
+                      <button type="button" className="num text-[18px] font-bold tracking-wider" onClick={() => setPinShown(v => !v)} title={pinShown ? 'Скрыть' : 'Показать PIN: диспетчеры подключаются по коду и PIN'}>
+                        {pinShown ? shiftPin : '•'.repeat(shiftPin.length)}
+                      </button>
+                    </div>
+                  )}
+                  {(server.desks ?? []).length > 0 && (
+                    <div className="space-y-1">
+                      <div className="ui-label">За пультом</div>
+                      {(server.desks ?? []).map(d => (
+                        <div key={`${d.role}:${d.login}`} className="flex items-center justify-between">
+                          <span>{d.login}{d.login === server.user ? ' (вы)' : ''}{d.devices?.length ? <span className="num" style={{ color: 'var(--text-3)' }}> · {d.devices.map(x => `#${x}`).join(', ')}</span> : null}</span>
+                          <span style={{ color: 'var(--text-3)' }}>{d.role === 'SHIFT_LEAD' ? 'начальник' : 'диспетчер'}{d.count > 1 ? ` ×${d.count}` : ''}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {server.device && (
+                    <div className="flex items-center justify-between text-[12px]" title="Отпечаток устройства: с ним в журнал пишется каждая команда отсюда">
+                      <span style={{ color: 'var(--text-3)' }}>Это устройство</span>
+                      <span><span className="num font-semibold">#{server.device}</span>{server.deviceName ? <span style={{ color: 'var(--text-3)' }}> · {server.deviceName}</span> : null}</span>
+                    </div>
+                  )}
+
+                  {/* Дежурный за этим терминалом (подпись в документах и CRS) */}
+                  <div className="pt-2 border-t space-y-1.5" style={{ borderColor: 'var(--border)' }}>
+                    <div className="flex items-center justify-between">
+                      <span className="ui-label">Дежурный</span>
+                      {operatorProfile?.shortName && (
+                        <span className="text-[11px] font-medium" style={{ color: 'var(--accent)' }}>
+                          {operatorProfile.shortName} (таб. {operatorProfile.tabNo})
+                        </span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <div className="col-span-2">
+                        <input
+                          type="text"
+                          className="ui-input w-full text-[12px] px-2 py-1"
+                          placeholder="ФИО дежурного"
+                          value={operatorFullName}
+                          onChange={e => setOperatorFullName(e.target.value)}
+                          onBlur={handleSaveOperator}
+                          onKeyDown={e => e.key === 'Enter' && handleSaveOperator()}
+                        />
                       </div>
-                    ))}
+                      <div>
+                        <input
+                          type="text"
+                          className="ui-input num w-full text-[12px] px-2 py-1 font-semibold"
+                          placeholder="Таб. №"
+                          value={operatorTabNo}
+                          onChange={e => setOperatorTabNo(e.target.value)}
+                          onBlur={handleSaveOperator}
+                          onKeyDown={e => e.key === 'Enter' && handleSaveOperator()}
+                        />
+                      </div>
+                    </div>
                   </div>
-                )}
-                {server.device && (
-                  <div className="flex items-center justify-between text-[12px]" title="Отпечаток устройства: с ним в журнал пишется каждая команда отсюда">
-                    <span style={{ color: 'var(--text-3)' }}>Это устройство</span>
-                    <span><span className="num font-semibold">#{server.device}</span>{server.deviceName ? <span style={{ color: 'var(--text-3)' }}> · {server.deviceName}</span> : null}</span>
-                  </div>
-                )}
 
-                {/* Дежурный за этим терминалом (подпись в документах и CRS) */}
-                <div className="pt-2 border-t space-y-1.5" style={{ borderColor: 'var(--border)' }}>
-                  <div className="flex items-center justify-between">
-                    <span className="ui-label">Дежурный</span>
-                    {operatorProfile?.shortName && (
-                      <span className="text-[11px] font-medium" style={{ color: 'var(--accent)' }}>
-                        {operatorProfile.shortName} (таб. {operatorProfile.tabNo})
-                      </span>
-                    )}
-                  </div>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    <div className="col-span-2">
-                      <input
-                        type="text"
-                        className="ui-input w-full text-[12px] px-2 py-1"
-                        placeholder="ФИО дежурного"
-                        value={operatorFullName}
-                        onChange={e => setOperatorFullName(e.target.value)}
-                        onBlur={handleSaveOperator}
-                        onKeyDown={e => e.key === 'Enter' && handleSaveOperator()}
-                      />
-                    </div>
-                    <div>
-                      <input
-                        type="text"
-                        className="ui-input num w-full text-[12px] px-2 py-1 font-semibold"
-                        placeholder="Таб. №"
-                        value={operatorTabNo}
-                        onChange={e => setOperatorTabNo(e.target.value)}
-                        onBlur={handleSaveOperator}
-                        onKeyDown={e => e.key === 'Enter' && handleSaveOperator()}
-                      />
-                    </div>
-                  </div>
+                  <button className="ui-btn w-full justify-center" onClick={() => { setIsShiftOpen(false); server.onLogout(); }}>
+                    {server.openStand ? 'Работать без сервера' : 'Выйти'}
+                  </button>
+                  {!server.openStand && <div className="text-[11.5px] text-center" style={{ color: 'var(--text-3)' }}>Смена после выхода продолжается. Закрыть её — «Ещё» → «Завершить смену».</div>}
                 </div>
-
-                <button className="ui-btn w-full justify-center" onClick={() => { setIsShiftOpen(false); server.onLogout(); }}>
-                  {server.openStand ? 'Работать без сервера' : 'Выйти'}
-                </button>
-                {!server.openStand && <div className="text-[11.5px] text-center" style={{ color: 'var(--text-3)' }}>Смена после выхода продолжается. Закрыть её — «Ещё» → «Завершить смену».</div>}
-              </div>
-            )}
+              )}
             </div>
           ) : (
             <button className="ui-btn" onClick={server.onLoginClick} title={server.roomError || 'Войти на сервер: роли, журнал смены, вызовы на телефоны инженеров'}>
@@ -526,12 +531,87 @@ export const Header: React.FC<HeaderProps> = ({
           {isMoreOpen && (
             <div className="ui-panel absolute top-full right-0 mt-2 w-[300px] p-1.5 z-50">
               {onSetDispatchMode && (
-                <div className="px-2.5 pt-1.5 pb-2" title="Автомат: система сама отправляет бригаду. Полуавтомат: система предлагает варианты, бригаду одобряет или собирает диспетчер">
+                <div className="px-2.5 pt-1.5 pb-2" title="Автомат: система сама отправляет бригаду без вопросов к диспетчеру. Полуавтомат: система предлагает варианты, бригаду одобряет диспетчер">
                   <div className="ui-label mb-1.5">Режим работы</div>
                   <div className="ui-seg w-full" role="radiogroup" aria-label="Режим работы">
-                    <button type="button" className="flex-1" data-active={dispatchMode === 'AUTO'} role="radio" aria-checked={dispatchMode === 'AUTO'} onClick={() => onSetDispatchMode('AUTO')}>Автомат</button>
-                    <button type="button" className="flex-1" data-active={dispatchMode === 'SEMI'} role="radio" aria-checked={dispatchMode === 'SEMI'} onClick={() => onSetDispatchMode('SEMI')}>Полуавтомат</button>
+                    <button
+                      type="button"
+                      className="flex-1 transition-all"
+                      style={dispatchMode === 'AUTO' ? {
+                        background: 'repeating-linear-gradient(-45deg, rgba(220, 38, 38, 0.9), rgba(220, 38, 38, 0.9) 6px, rgba(153, 27, 27, 0.95) 6px, rgba(153, 27, 27, 0.95) 12px)',
+                        color: '#ffffff',
+                        borderColor: '#ef4444',
+                        fontWeight: 600,
+                        textShadow: '0 1px 2px rgba(0,0,0,0.5)',
+                      } : {
+                        background: 'repeating-linear-gradient(-45deg, rgba(239, 68, 68, 0.28), rgba(239, 68, 68, 0.28) 5px, rgba(153, 27, 27, 0.15) 5px, rgba(153, 27, 27, 0.15) 10px)',
+                        color: '#fca5a5',
+                        borderColor: 'rgba(239, 68, 68, 0.5)',
+                        fontWeight: 500,
+                      }}
+                      data-active={dispatchMode === 'AUTO'}
+                      role="radio"
+                      aria-checked={dispatchMode === 'AUTO'}
+                      title="Автомат: передает системе права на распределение и отправку бригад без диспетчера (красная запретная текстура: только для демонстрации)"
+                      onClick={() => {
+                        if (dispatchMode !== 'AUTO') {
+                          setConfirmAutoMode(true);
+                        }
+                      }}
+                    >
+                      Автомат
+                    </button>
+                    <button
+                      type="button"
+                      className="flex-1"
+                      data-active={dispatchMode === 'SEMI'}
+                      role="radio"
+                      aria-checked={dispatchMode === 'SEMI'}
+                      onClick={() => onSetDispatchMode('SEMI')}
+                    >
+                      Полуавтомат
+                    </button>
                   </div>
+
+                  {confirmAutoMode && (
+                    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fade-in" onClick={e => e.stopPropagation()}>
+                      <div className="w-full max-w-sm rounded-xl border border-red-500/50 p-4 space-y-3 shadow-2xl bg-[var(--surface)]">
+                        <div className="flex items-center gap-2 text-red-400 font-semibold text-[14px]">
+                          <AlertTriangle className="w-4 h-4 shrink-0 text-red-500" />
+                          <span>Внимание: режим «Автомат»</span>
+                        </div>
+                        <div className="text-[12px] leading-relaxed text-[var(--text-2)]">
+                          Режим «Автомат» отрубает все вопросы к диспетчеру и даёт системе полные права на автоматическое назначение и отправку бригад.
+                          <div className="mt-2 text-[11px] text-amber-400/90 leading-normal">
+                            ⚠️ Внимание: в реальной эксплуатации на перроне согласование диспетчера строго обязательно (переключение — только демо-функция).
+                          </div>
+                        </div>
+                        <div className="flex gap-2 pt-1">
+                          <button
+                            type="button"
+                            className="ui-btn ui-btn-sm flex-1 font-semibold text-white shadow-sm"
+                            style={{
+                              background: 'repeating-linear-gradient(-45deg, rgba(220, 38, 38, 0.95), rgba(220, 38, 38, 0.95) 6px, rgba(153, 27, 27, 0.95) 6px, rgba(153, 27, 27, 0.95) 12px)',
+                              borderColor: '#ef4444'
+                            }}
+                            onClick={() => {
+                              onSetDispatchMode('AUTO');
+                              setConfirmAutoMode(false);
+                            }}
+                          >
+                            Включить Автомат (демо)
+                          </button>
+                          <button
+                            type="button"
+                            className="ui-btn ui-btn-sm flex-1"
+                            onClick={() => setConfirmAutoMode(false)}
+                          >
+                            Отмена
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
               {onSetDispatchMode && <div className="my-1 h-px" style={{ background: 'var(--border)' }} />}
@@ -576,6 +656,12 @@ export const Header: React.FC<HeaderProps> = ({
                 <button className={menuItem} onClick={() => { onOpenTechLog(); setIsMoreOpen(false); }} title="Записи по каждому вызову: дефект по ATA, бригада, прибытие, работы и допуск к эксплуатации (CRS)">
                   <NotebookText className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
                   <span className="flex-1">Журнал ТО</span>
+                </button>
+              )}
+              {onExportShiftCsv && (
+                <button className={menuItem} onClick={() => { onExportShiftCsv(); setIsMoreOpen(false); }} title="Выгрузить журнал смены в CSV для Excel / LibreOffice">
+                  <FileSpreadsheet className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
+                  <span className="flex-1">Экспорт смены (CSV)</span>
                 </button>
               )}
               {onOpenTimeline && (

@@ -13,7 +13,8 @@ const GAPS_MS = [200, 200, 200, 600, 200, 200, 400, 200, 2000, 200, 200, 600, 20
 /** Смена на ×20, в которой сотрудник едет по длинному маршруту */
 function shiftWithMover() {
   let clock = 1_760_000_000_000;
-  const engine = new ShiftEngine({ now: () => clock, rand: () => 0.5, simSpeed: SPEED });
+  const engine = new ShiftEngine({ airfieldMode: 'SVO', now: () => clock, rand: () => 0.5, simSpeed: SPEED });
+  engine.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO' } });
   const step = (realSec: number) => { clock += realSec * 1000; engine.advance(realSec); };
   const stands = engine.getStands();
   stands.slice(0, 40).forEach((stand, i) => engine.dispatch({ type: 'CREATE_CALL', task: buildCallTask({ id: `T-${i}`, stand, faultId: 'fault_tire_pressure' })! }));

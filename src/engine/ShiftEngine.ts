@@ -148,8 +148,8 @@ function trimCompleted(list: OtoTask[]): OtoTask[] {
 
 /** Без новых точек дольше этого сигнал считается потерянным */
 const GPS_LOST_MS = 30_000;
-/** Телефон ближе этого к концу маршрута: инженер прибыл */
-const GPS_ARRIVED_M = 40;
+/** Телефон ближе этого к концу маршрута: инженер прибыл (20 м по регламенту испытаний) */
+const GPS_ARRIVED_M = 20;
 /** id базовых позиций: по ним отличаем правку от добавленного типа */
 const FAULT_IDS = new Set(FAULT_CATALOG.map(f => f.id));
 
@@ -163,6 +163,12 @@ export class ShiftEngine {
   private faultCatalog: FaultCatalogState = { overrides: {}, custom: [] };
   /** Последние точки с телефонов: в снимок не идут, после перезапуска свежих точек всё равно нет */
   private gpsFixes = new Map<string, { x: number; y: number; accuracyM: number; relative?: boolean; at: number }>();
+  /** Подсчет точек отклонения от маршрута для антиджиттер-фильтра (минимум 2 точки) */
+  private workerOffRouteCount = new Map<string, number>();
+  /** Принятые координаты спецтехники из /api/v1/track */
+  private liveVehicles = new Map<string, { id: string; x: number; y: number; accuracyM: number; atSimSec: number }>();
+  /** Принятые координаты воздушных судов из /api/v1/track */
+  private liveAircraft = new Map<string, { id: string; tailNumber: string; x: number; y: number; standId?: string; atSimSec: number }>();
   private activeStands: Stand[] = VDNKH_STANDS;
   private activeFacilities: Facility[] = VDNKH_FACILITIES;
   private standById = new Map<string, Stand>();
@@ -406,6 +412,8 @@ export class ShiftEngine {
       case 'SET_SHIFT_OPERATOR': return this.setShiftOperator(cmd.profile);
       case 'CREATE_CALL': return cmd.auto ? this.insertTask(cmd.task) : this.submitTask(cmd.task);
       case 'GPS_FIX': return this.gpsFix(cmd);
+      case 'VEHICLE_GPS_FIX': return this.vehicleGpsFix(cmd);
+      case 'AIRCRAFT_GPS_FIX': return this.aircraftGpsFix(cmd);
       case 'ADD_FAULT_TYPE': return this.addFaultType(cmd.name, cmd.ata, cmd.category);
       case 'SUBMIT_REQUEST': return this.submitRequest(cmd.request);
       case 'REJECT_REQUEST': return this.rejectRequest(cmd.requestId, cmd.reason);
@@ -535,10 +543,22 @@ export class ShiftEngine {
   // Для внешних систем (server/integration): чтение и сборка, без изменения смены
   // -------------------------------------------------------------------------
 
-  /** Риски по норме прибытия: те же, что в кабинете начальника смены */
+  /** Риски по норме прибытия: те же, что в кабинете начальника смены (расчёт Дейкстры для кандидатов) */
   slaRisks(): SlaRisk[] {
     this.enter();
-    return slaRisks(this.tasks, this.workers, this.simClockSec, this.regulation.slaWarnMin);
+    return slaRisks(
+      this.tasks,
+      this.workers,
+      this.simClockSec,
+      this.regulation.slaWarnMin,
+      (w, standId) => {
+        const stand = this.standById.get(standId) || this.getStands().find(s => s.id === standId);
+        if (!stand) return null;
+        const etaObj = this.calculateEta(w, stand);
+        return Number.isFinite(etaObj.etaMinutes) && etaObj.waypoints.length > 0 ? etaObj.etaMinutes : null;
+      },
+      this.standById
+    );
   }
 
   setLiveWorker(workerId: string, live = true) {
@@ -590,8 +610,8 @@ export class ShiftEngine {
     }
     const stand = this.standById.get(standId) || this.getStands().find(s => s.id === standId);
     if (!stand) return false;
-    const distM = Math.hypot((mapPt.x - stand.x) * 40, (mapPt.y - stand.y) * 28);
-    return distM <= 45;
+    const distM = Math.hypot((mapPt.x - stand.x) * (this.airfieldMode === 'VDNKH' ? 22 : 40), (mapPt.y - stand.y) * (this.airfieldMode === 'VDNKH' ? 15.4 : 28));
+    return distM <= 20;
   }
 
   /** Инженер прибыл к стоянке по ручной отметке «Прибыл к борту» */
@@ -1888,9 +1908,15 @@ export class ShiftEngine {
    * паузу после отказа (регламент) выбывает из подбора, задача возвращается в очередь,
    * ядро назначения сразу подбирает замену.
    */
-  private declineAssignment(taskId: string, workerId: string, reason: string, byDispatcher = false, noCooldown = false) {
+  private declineAssignment(taskId: string, workerId: string, reason: string, byDispatcher = false, noCooldown = false, isShiftLead = false) {
     const task = this.tasks.find(t => t.id === taskId);
     if (!task || (task.status !== 'DISPATCHED' && task.status !== 'WORKING' && task.status !== 'AWAITING_CLOSE') || !task.crew.some(m => m.workerId === workerId)) return;
+    // Критерий 15 ТЗ: Снятие после статуса «В работе» требует решения начальника смены
+    if (task.status === 'WORKING' && !isShiftLead && !byDispatcher) {
+      const msg = `Снятие исполнителя после перехода в статус «В работе» допускается только решением начальника смены (п. 15 ТЗ)`;
+      this.toast(`⚠️ ${msg}`, 6000);
+      return;
+    }
     const crewIds = new Set(task.crew.map(m => m.workerId));
     const now = this.simClockSec;
     const decliner = this.workers.find(w => w.id === workerId);
@@ -2188,6 +2214,64 @@ export class ShiftEngine {
   }
 
   /**
+   * Точка трека спецтехники (v-*): обновляет координаты шаттлов и автопарка
+   */
+  private vehicleGpsFix(cmd: { vehicleId: string; x: number; y: number; accuracyM?: number }) {
+    const acc = cmd.accuracyM ?? 10;
+    this.liveVehicles.set(cmd.vehicleId, { id: cmd.vehicleId, x: cmd.x, y: cmd.y, accuracyM: acc, atSimSec: this.simClockSec });
+    if (this.couriers.some(c => c.id === cmd.vehicleId)) {
+      this.couriers = this.couriers.map(c => c.id === cmd.vehicleId ? { ...c, x: cmd.x, y: cmd.y } : c);
+    }
+    this.touch();
+  }
+
+  /**
+   * Точка трека воздушного судна (RA-*): привязывает борт к стоянке или фантому
+   */
+  private aircraftGpsFix(cmd: { aircraftId: string; x: number; y: number; accuracyM?: number }) {
+    const acc = cmd.accuracyM ?? 10;
+    let matchedStand: Stand | undefined;
+    for (const s of this.getStands()) {
+      if (this.isInStandZone(s.id, { x: cmd.x, y: cmd.y })) {
+        matchedStand = s;
+        break;
+      }
+    }
+    if (!matchedStand) {
+      const isVdnkh = this.airfieldMode === 'VDNKH';
+      const sx = isVdnkh ? 22 : 40, sy = isVdnkh ? 15.4 : 28;
+      let minD = Infinity;
+      for (const s of this.getStands()) {
+        const d = Math.hypot((s.x - cmd.x) * sx, (s.y - cmd.y) * sy);
+        if (d < minD && d <= 25) {
+          minD = d;
+          matchedStand = s;
+        }
+      }
+    }
+
+    this.liveAircraft.set(cmd.aircraftId, {
+      id: cmd.aircraftId,
+      tailNumber: cmd.aircraftId,
+      x: cmd.x,
+      y: cmd.y,
+      standId: matchedStand?.id,
+      atSimSec: this.simClockSec
+    });
+
+    if (matchedStand) {
+      this.activeStands = this.activeStands.map(s => s.id === matchedStand!.id ? { ...s, tailNumber: cmd.aircraftId } : s);
+      this.tasks = this.tasks.map(t => (t.standId === matchedStand!.id && !t.tailNumber) ? { ...t, tailNumber: cmd.aircraftId } : t);
+    } else {
+      const phantomId = `OFF_${cmd.aircraftId.replace(/[^a-zA-Z0-9]/g, '_')}`;
+      if (!this.phantoms.some(p => p.id === phantomId)) {
+        this.placePhantom(phantomId, cmd.x, cmd.y, 'Airbus A320-200');
+      }
+    }
+    this.touch();
+  }
+
+  /**
    * Инженер с живым GPS стоит там, где телефон: движение по маршруту не считается, остаток пути
    * идёт от его точки. Рядом с концом маршрута остаётся только конец — дальше обычное прибытие.
    * Сигнала нет дольше GPS_LOST_MS: движение считается по маршруту, как у всех. settled — двигать больше не надо.
@@ -2221,9 +2305,36 @@ export class ShiftEngine {
     for (let i = 1; i < path.length; i++) {
       const a = path[i - 1], b = path[i], dx = b.x - a.x, dy = b.y - a.y;
       const t = Math.max(0, Math.min(1, ((fix.x - a.x) * dx + (fix.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
-      const d = Math.hypot(a.x + t * dx - fix.x, a.y + t * dy - fix.y);
-      if (d < best) { best = d; nearest = i; }
+      const dMeters = Math.hypot((a.x + t * dx - fix.x) * scaleX, (a.y + t * dy - fix.y) * scaleY);
+      if (dMeters < best) { best = dMeters; nearest = i; }
     }
+
+    // Если отклонение от планового маршрута > 20 м — выполняем автоматический пересчет Дейкстры от текущих координат
+    // Антиджиттер: пересчет только при подтверждении отклонения минимум 2 точками подряд
+    const targetStand = currentTask ? (this.standById.get(currentTask.standId) || this.activeStands.find(s => s.id === currentTask.standId)) : undefined;
+    const offRouteThresholdM = 20;
+    if (best > offRouteThresholdM && targetStand) {
+      const count = (this.workerOffRouteCount.get(worker.id) || 0) + 1;
+      this.workerOffRouteCount.set(worker.id, count);
+      if (count >= 2) {
+        const liveWorker: Worker = { ...placed, x: fix.x, y: fix.y };
+        const recalculated = this.calculateEta(liveWorker, targetStand, undefined, undefined, currentTask?.requiredVehicle);
+        if (recalculated && recalculated.waypoints && recalculated.waypoints.length >= 2) {
+          this.toast(`Маршрут инженера ${worker.name} пересчитан по графу (отклонение ${Math.round(best)} м > ${offRouteThresholdM} м)`);
+          return {
+            worker: {
+              ...placed,
+              pathWaypoints: recalculated.waypoints,
+              currentSegmentIndex: 0
+            },
+            settled: true
+          };
+        }
+      }
+    } else {
+      this.workerOffRouteCount.set(worker.id, 0);
+    }
+
     return { worker: { ...placed, pathWaypoints: [{ x: fix.x, y: fix.y }, ...path.slice(nearest)], currentSegmentIndex: 0 }, settled: true };
   }
 
@@ -2480,13 +2591,28 @@ export class ShiftEngine {
         const rate = (dtSec * simSpeed) / ((WEATHER_PROFILES[this.weatherMode]?.workFactor ?? 1) * DAY_PART_PROFILES[this.dayPart].workFactor);
         if (task.status !== 'WORKING' && mccOn && !mcc) mcc = this.startInspection(task);
         const hasLiveWorker = task.crew.some(m => workerIdx.get(m.workerId)?.isLiveSession);
-        if (hasLiveWorker) {
-          // У живого рабочего отключен синтетический таймер работы у борта (не закрывать через 30с автоматически).
-          // Заявка переходит в статус завершения ТОЛЬКО по ручному подтверждению («Работы выполнены»).
-          elapsedWorkSec = Math.min((task.targetWorkSec || 40.0) * 0.95, elapsedWorkSec + rate * 0.05);
-        } else if (!mcc) {
+
+        if (mcc) {
+          const step = this.stepMcc(task, mcc, rate, dtSec, partReady, mccOn, workerIdx);
+          mcc = step.mcc;
+          elapsedWorkSec = step.elapsedWorkSec;
+          closure = step.closure ?? closure;
+          if (step.done) {
+            if (this.regulation.requireCloseApproval !== false && !closure) {
+              status = 'AWAITING_CLOSE';
+              if (task.status !== 'AWAITING_CLOSE') {
+                this.toast(`Работы на стоянке ${task.standLabel} завершены бригадой. Ожидается подтверждение закрытия диспетчером.`);
+              }
+            } else {
+              completedTaskIds.push(task.id);
+            }
+          }
+        } else if (hasLiveWorker) {
+          // Живой рабочий в PWA: даём время на ручное нажатие «Работы выполнены»,
+          // но с предохранителем по времени, чтобы вызов не зависал бесконечно.
+          const target = task.targetWorkSec || 40.0;
           elapsedWorkSec += rate;
-          if (elapsedWorkSec >= (task.targetWorkSec || 40.0)) {
+          if (elapsedWorkSec >= target * 1.5) {
             if (this.regulation.requireCloseApproval !== false) {
               status = 'AWAITING_CLOSE';
               if (task.status !== 'AWAITING_CLOSE') {
@@ -2497,12 +2623,9 @@ export class ShiftEngine {
             }
           }
         } else {
-          const step = this.stepMcc(task, mcc, rate, dtSec, partReady, mccOn, workerIdx);
-          mcc = step.mcc;
-          elapsedWorkSec = step.elapsedWorkSec;
-          closure = step.closure ?? closure;
-          if (step.done) {
-            if (this.regulation.requireCloseApproval !== false && !closure) {
+          elapsedWorkSec += rate;
+          if (elapsedWorkSec >= (task.targetWorkSec || 40.0)) {
+            if (this.regulation.requireCloseApproval !== false) {
               status = 'AWAITING_CLOSE';
               if (task.status !== 'AWAITING_CLOSE') {
                 this.toast(`Работы на стоянке ${task.standLabel} завершены бригадой. Ожидается подтверждение закрытия диспетчером.`);

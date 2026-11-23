@@ -359,8 +359,9 @@ const graphCache = new WeakMap<AirportConnection[], GraphCacheEntry>();
 const ROUTE_CACHE_MAX = 8000;
 
 const nonRunwayCache = new WeakMap<AirportConnection[], AirportConnection[]>();
-function getEffectiveConnections(connections: AirportConnection[], isVeh: boolean): AirportConnection[] {
-  if (isVeh) return connections;
+function getEffectiveConnections(connections: AirportConnection[], isVeh: boolean, allowRunway = false): AirportConnection[] {
+  if (allowRunway) return connections;
+  // Наземному транспорту и пешеходам запрещён выезд/выход на активную ВПП (runway) без спецдопуска
   let cached = nonRunwayCache.get(connections);
   if (!cached) {
     cached = connections.filter(c => c.roadType !== "runway");
@@ -431,7 +432,7 @@ export function computeCustomAirfieldRoute(
   target: { x: number; y: number },
   elements: AirportElement[],
   connections: AirportConnection[],
-  options?: { isVehicle?: boolean; pedestrian?: boolean }
+  options?: { isVehicle?: boolean; pedestrian?: boolean; allowRunway?: boolean }
 ): RouteResult {
   const directDist = distBetweenMeters(start, target);
 
@@ -441,8 +442,8 @@ export function computeCustomAirfieldRoute(
   }
 
   const isVeh = options?.isVehicle !== false && !options?.pedestrian;
-  // Пешеходам категорически запрещён выход на ВПП (runway) без допуска
-  const effectiveConns = getEffectiveConnections(connections, isVeh);
+  // Наземному транспорту и пешеходам запрещён выезд/выход на ВПП без спецдопуска
+  const effectiveConns = getEffectiveConnections(connections, isVeh, options?.allowRunway ?? false);
 
   const entry = cachedGraph(elements, effectiveConns);
   const base = entry.graph;
@@ -451,7 +452,7 @@ export function computeCustomAirfieldRoute(
     return { points: [], waypoints: [], distanceMeters: Infinity, reachable: false };
   }
 
-  const routeKey = `${start.x.toFixed(3)},${start.y.toFixed(3)}>${target.x.toFixed(3)},${target.y.toFixed(3)}:${isVeh ? "V" : "P"}`;
+  const routeKey = `${start.x.toFixed(3)},${start.y.toFixed(3)}>${target.x.toFixed(3)},${target.y.toFixed(3)}:${isVeh ? "V" : "P"}${options?.allowRunway ? ":RW" : ""}`;
   const cached = entry.routes.get(routeKey);
   if (cached) return { ...cached, points: cached.points.slice(), waypoints: cached.waypoints.slice() };
   const remember = (res: RouteResult): RouteResult => {

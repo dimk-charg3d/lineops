@@ -81,7 +81,8 @@ export function predictWorkers(workers: Worker[], aheadSim: number): Worker[] {
 
   for (let i = 0; i < len; i++) {
     const w = workers[i];
-    if (!MOVING.has(w.status) || w.awaitingAck || !w.pathWaypoints || w.pathWaypoints.length < 2) {
+    // Живой GPS-инженер не экстраполируется по маршруту (исключает вибрацию туда-сюда)
+    if (w.gps?.live || !MOVING.has(w.status) || w.awaitingAck || !w.pathWaypoints || w.pathWaypoints.length < 2) {
       out[i] = w;
       continue;
     }

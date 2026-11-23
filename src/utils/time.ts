@@ -8,13 +8,15 @@
  * ============================================================================
  */
 
+import { DEFAULT_SHIFT_START_HOUR } from '../core/dayPart';
+
 /**
  * Час суток, с которого идёт отсчёт часов на экране. Смена стартует не в 00:00,
  * а в заданный час (по умолчанию 06:00), поэтому интерфейс прибавляет его ко
  * времени симуляции. Движок передаёт свой час явно, сервер держит несколько смен.
  */
-let displayOriginHour = 0;
-export const setClockOrigin = (hour: number): void => { displayOriginHour = Number.isFinite(hour) ? hour : 0; };
+let displayOriginHour = DEFAULT_SHIFT_START_HOUR;
+export const setClockOrigin = (hour: number): void => { displayOriginHour = Number.isFinite(hour) ? hour : DEFAULT_SHIFT_START_HOUR; };
 
 /**
  * Форматирует секунды виртуальных часов симуляции в вид HH:MM:SS.

@@ -741,6 +741,9 @@ export class ShiftHost {
       if (!p.allowStale && this.now() - at > 5 * 60_000) return 'stale_fix';
     }
     const accuracyM = Number.isFinite(p.accuracyM) && p.accuracyM >= 0 ? p.accuracyM : 10;
+    // Фильтрация выбросов GPS (outlier rejection): accuracy > 50 м отсекается
+    if (accuracyM > 50) return 'outlier_accuracy';
+
     const point = Number.isFinite(p.lat) && Number.isFinite(p.lon) ? this.engine.geoToMap(p.lat, p.lon) : p;
     if (!point) return 'no_georeference';
     if (Number.isFinite(point.x) && Number.isFinite(point.y)) {
@@ -750,7 +753,50 @@ export class ShiftHost {
       }
     }
     if (![point.x, point.y].every(Number.isFinite) || point.x < 0 || point.x > 100 || point.y < 0 || point.y > 100) return 'outside_map';
+
+    // Фильтрация выбросов GPS: невозможные скачки координат (speed > 25 m/s)
+    const atMs = p.at !== undefined ? Date.parse(p.at) : this.now();
+    this.lastWorkerFixes ??= new Map();
+    const prev = this.lastWorkerFixes.get(p.workerId);
+    if (prev && Number.isFinite(atMs) && Number.isFinite(prev.at) && atMs >= prev.at) {
+      const dtSec = Math.max(0.1, (atMs - prev.at) / 1000);
+      if (dtSec < 300) {
+        const isVdnkh = this.engine.getState().airfieldMode === 'VDNKH';
+        const scaleX = isVdnkh ? 22.0 : 40.0;
+        const scaleY = isVdnkh ? 15.4 : 28.0;
+        const distM = Math.hypot((point.x - prev.x) * scaleX, (point.y - prev.y) * scaleY);
+        const speedMps = distM / dtSec;
+        if (speedMps > 25.0) {
+          return 'outlier_speed';
+        }
+      }
+    }
+    this.lastWorkerFixes.set(p.workerId, { x: point.x, y: point.y, at: atMs });
     this.engine.dispatch({ type: 'GPS_FIX', workerId: p.workerId, x: point.x, y: point.y, accuracyM });
+    return null;
+  }
+
+  /**
+   * Точка трека спецтехники/шаттла: {vehicleId, lat, lon} или {vehicleId, x, y}
+   */
+  vehiclePositionFix(p) {
+    if (!p || typeof p.vehicleId !== 'string') return 'bad_position';
+    const point = Number.isFinite(p.lat) && Number.isFinite(p.lon) ? this.engine.geoToMap(p.lat, p.lon) : p;
+    if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y) || point.x < 0 || point.x > 100 || point.y < 0 || point.y > 100) return 'outside_map';
+    this.engine.dispatch?.({ type: 'VEHICLE_GPS_FIX', vehicleId: p.vehicleId, x: point.x, y: point.y, accuracyM: p.accuracyM ?? 10 });
+    this.publish();
+    return null;
+  }
+
+  /**
+   * Точка трека воздушного судна: {aircraftId, lat, lon} или {aircraftId, x, y}
+   */
+  aircraftPositionFix(p) {
+    if (!p || typeof p.aircraftId !== 'string') return 'bad_position';
+    const point = Number.isFinite(p.lat) && Number.isFinite(p.lon) ? this.engine.geoToMap(p.lat, p.lon) : p;
+    if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y) || point.x < 0 || point.x > 100 || point.y < 0 || point.y > 100) return 'outside_map';
+    this.engine.dispatch?.({ type: 'AIRCRAFT_GPS_FIX', aircraftId: p.aircraftId, x: point.x, y: point.y, accuracyM: p.accuracyM ?? 10 });
+    this.publish();
     return null;
   }
 
@@ -893,6 +939,12 @@ export class ShiftHost {
       }
       return;
     }
+    if (msg.t === 'easter_egg') {
+      for (const c of this.clients) {
+        this.#safeSend(c, { t: 'easter_egg' });
+      }
+      return;
+    }
     if (msg.t === 'ping') {
       if (client.role === ROLES.ENGINEER) this.#safeSend(client, this.#engineerView(client.workerId, this.engine.getState()));
       return;
@@ -922,6 +974,16 @@ export class ShiftHost {
       } catch (err) {
         this.log.warn('gps_dispatch_error', { err: String(err) });
       }
+      return;
+    }
+    if (msg.t === 'gps_state') {
+      const ev = msg.state === 'LOST' ? 'gps_lost' : 'gps_recovered';
+      const w = this.engine.getState().workers.find(x => x.id === client.workerId);
+      this.store.addEvent(this.now(), client.login, ev, {
+        workerId: client.workerId,
+        workerName: w?.name,
+        lastFixSecAgo: msg.lastFixSecAgo ?? 0
+      }, this.roomCode);
       return;
     }
     if (msg.t === 'cmd') {

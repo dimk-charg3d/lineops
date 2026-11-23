@@ -73,23 +73,26 @@ describe('Полигон ВДНХ и маршрутизация (Критери�
       expect(rc.spdKmh).toBe(300.0);
     }
 
-    // Проверка запрета пешеходам на ВПП:
-    // Пеший маршрут через ВПП фильтрует сегменты runway
+    // Проверка запрета движения по ВПП (п. 4 ТЗ):
+    // Наземный маршрут по умолчанию исключает сегменты runway
     const rwStart = runwayConns[0].points![0];
     const rwEnd = runwayConns[0].points![1];
 
     const pedRoute = computeCustomAirfieldRoute(rwStart, rwEnd, VDNKH_ELEMENTS, VDNKH_CONNECTIONS, { isVehicle: false });
-    const vehRoute = computeCustomAirfieldRoute(rwStart, rwEnd, VDNKH_ELEMENTS, VDNKH_CONNECTIONS, { isVehicle: true });
+    const defaultVehRoute = computeCustomAirfieldRoute(rwStart, rwEnd, VDNKH_ELEMENTS, VDNKH_CONNECTIONS, { isVehicle: true });
+    const authVehRoute = computeCustomAirfieldRoute(rwStart, rwEnd, VDNKH_ELEMENTS, VDNKH_CONNECTIONS, { isVehicle: true, allowRunway: true });
 
-    // У автомобиля есть прямой маршрут по ВПП
-    expect(vehRoute.reachable).toBe(true);
-    expect(vehRoute.distanceMeters).toBeGreaterThan(0);
-    expect(vehRoute.durationMinutes).toBeDefined();
+    // Со спецдопуском (буксировка/инспекция) прямой маршрут по ВПП доступен
+    expect(authVehRoute.reachable).toBe(true);
+    expect(authVehRoute.distanceMeters).toBeGreaterThan(0);
+    expect(authVehRoute.durationMinutes).toBeDefined();
 
-    // Маршрут пешехода не должен проходить напрямую по ребру ВПП со скоростью 300 км/ч
+    // Маршрут без допуска не едет напрямую по ребру ВПП со скоростью 300 км/ч
+    if (defaultVehRoute.reachable) {
+      expect(defaultVehRoute.distanceMeters).toBeGreaterThanOrEqual(authVehRoute.distanceMeters);
+    }
     if (pedRoute.reachable) {
-      // Если обходной путь найден, он длиннее прямого проезда по ВПП
-      expect(pedRoute.distanceMeters).toBeGreaterThanOrEqual(vehRoute.distanceMeters);
+      expect(pedRoute.distanceMeters).toBeGreaterThanOrEqual(authVehRoute.distanceMeters);
     }
   });
 

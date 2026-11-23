@@ -379,7 +379,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
         if (!existingIds.has(brigadeId)) {
           const crewMsgs = messages.filter(m => m.recipientId === brigadeId);
           const lastMsg = crewMsgs[crewMsgs.length - 1];
-          const members = (t.crew || []).map(c => c.workerName.split(' ')[0]).join(', ');
+          const members = (t.crew || []).map(c => (c.workerName ? c.workerName.split(' ')[0] : (c.workerId || 'Инженер'))).join(', ');
           list.unshift({
             id: brigadeId,
             title: `Бригада: ${t.id}`,
@@ -590,7 +590,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
       if (myTask && myTask.crew.length > 1) {
         const brigadeId = `crew_${myTask.taskId}`;
         const lastCrewMsg = [...messages].reverse().find(m => m.recipientId === brigadeId);
-        const members = myTask.crew.filter(c => c.workerId !== currentUser.id).map(c => c.workerName.split(' ')[0]).join(', ');
+        const members = myTask.crew.filter(c => c.workerId !== currentUser.id).map(c => (c.workerName ? c.workerName.split(' ')[0] : (c.workerId || 'Инженер'))).join(', ');
         list.push({
           id: brigadeId,
           name: `Бригада: ${myTask.stand ? `Ст. ${myTask.stand}` : myTask.taskId}`,

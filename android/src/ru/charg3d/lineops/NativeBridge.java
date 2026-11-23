@@ -69,6 +69,18 @@ public class NativeBridge {
         activity.runOnUiThread(activity::stopListening);
     }
 
+    /** Озвучка навигационных указаний маршрута через синтезатор речи Android */
+    @JavascriptInterface
+    public void speak(String text) {
+        activity.runOnUiThread(() -> activity.speak(text));
+    }
+
+    /** Воспроизведение звука пасхалки на максимальной громкости */
+    @JavascriptInterface
+    public void playEasterEgg() {
+        activity.runOnUiThread(activity::playEasterEgg);
+    }
+
     @JavascriptInterface
     public String version() {
         try {

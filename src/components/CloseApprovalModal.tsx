@@ -112,13 +112,6 @@ export const CloseApprovalModal: React.FC<Props> = ({
               <div className="flex items-center gap-2 flex-1 justify-end">
                 <button
                   type="button"
-                  className="ui-btn ui-btn-sm text-[var(--text-2)] hover:text-[var(--text)]"
-                  onClick={onLater}
-                >
-                  Позже
-                </button>
-                <button
-                  type="button"
                   className="ui-btn ui-btn-primary flex-1 max-w-[260px] py-2.5 font-semibold text-[13.5px] flex items-center justify-center gap-2 shadow-sm"
                   onClick={() => onApprove(task.id, defaultCrs)}
                 >

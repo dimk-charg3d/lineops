@@ -358,7 +358,8 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
       return `Бригада · Ст. ${stand}`;
     }
     if (brigadeContact && activeContactId === brigadeContact.id) return 'Бригада';
-    if (activeContact) return activeContact.name.split(' ')[0] || activeContact.name;
+    if (activeContact?.name) return activeContact.name.split(' ')[0] || activeContact.name;
+    if (activeContact) return 'Сотрудник';
     return 'Общий эфир';
   }, [activeContact, activeContactId, brigadeContact, viewMode]);
 
@@ -955,6 +956,29 @@ export const EngineerChat: React.FC<EngineerChatProps> = ({
           >
             <X className="w-3.5 h-3.5" />
           </button>
+        </div>
+      )}
+
+      {/* Быстрые статусные реплики */}
+      {activeContactId && (
+        <div className="px-3 py-1.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar border-t shrink-0" style={{ borderColor: 'var(--border)', background: 'var(--surface-1)' }}>
+          {[
+            '⏱ Задержка на досмотре',
+            '🔧 Нужен доп. инструмент',
+            '📦 Деталь получена',
+            '📍 На месте у борта',
+            '⚠️ Согласование MCC'
+          ].map(reply => (
+            <button
+              key={reply}
+              type="button"
+              className="ui-btn ui-btn-sm shrink-0 text-[11.5px] py-1 px-2.5 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 active:scale-95 transition-all text-neutral-200"
+              onClick={() => onSendMessage(activeContactId, reply)}
+              title="Отправить быструю статусную реплику"
+            >
+              {reply}
+            </button>
+          ))}
         </div>
       )}
 

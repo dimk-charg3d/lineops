@@ -243,7 +243,7 @@ export const DEFAULT_REGULATION: Regulation = {
   slaMinutes: 15,
   priorityMode: 'AOG_FIRST',
   algorithm: 'GLOBAL',
-  dispatchMode: 'AUTO',
+  dispatchMode: 'SEMI',
   requireCloseApproval: true,
   slaWarnMin: 5,
   replySec: 180,

@@ -349,12 +349,18 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
       return { login: `api:${k.name}`, role: k.scopes.includes('override') ? 'SHIFT_LEAD' : 'DISPATCHER', room: k.room, keyId: k.id, key: k };
     }
     const w = tokenPayload;
-    if (w?.room && (w.role === 'DISPATCHER' || w.role === 'SHIFT_LEAD')) {
-      if (w.role !== 'SHIFT_LEAD' && !DISPATCHER_SCOPES.has(scope)) {
-        if (scope === 'manage' && (openAccess || w.openStand)) return w;
-        throw new HttpError(403, 'shift_lead_only');
+    if (w?.room) {
+      if (w.role === 'ENGINEER') {
+        if (scope === 'track') return w;
+        throw new HttpError(403, 'dispatcher_only');
       }
-      return w;
+      if (w.role === 'DISPATCHER' || w.role === 'SHIFT_LEAD') {
+        if (w.role !== 'SHIFT_LEAD' && !DISPATCHER_SCOPES.has(scope)) {
+          if (scope === 'manage' && (openAccess || w.openStand)) return w;
+          throw new HttpError(403, 'shift_lead_only');
+        }
+        return w;
+      }
     }
     if (openAccess) {
       const roomParam = new URL(ctx.url, 'http://localhost').searchParams.get('room') || ctx.req.headers['x-room'];
@@ -624,13 +630,16 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
     }
     if (w) return { type: 'WORKER', id: w.id, entity: w };
 
-    // 2. Спецтехника / транспорт (v-01, v-1, курьеры, шаттлы)
+    // 2. Спецтехника / транспорт (v-01, v-1, курьеры, шаттлы, автопарк)
     const couriers = s.couriers || [];
     let v = couriers.find(c => c.id === raw || c.id.toLowerCase() === lower);
-    if (!v && (lower.startsWith('v-') || lower.startsWith('v_') || lower.startsWith('v'))) {
-      const numPart = parseInt(lower.replace(/^v[-_]?/, ''), 10);
+    if (!v && (lower.startsWith('v-') || lower.startsWith('v_') || lower.startsWith('v') || lower.startsWith('veh'))) {
+      const numPart = parseInt(lower.replace(/^[a-z]+[-_]?/, ''), 10);
       if (Number.isFinite(numPart) && numPart > 0) {
         v = couriers[numPart - 1];
+      }
+      if (!v) {
+        v = { id: raw, name: `Спецтехника ${raw}` };
       }
     }
     if (v) return { type: 'VEHICLE', id: v.id, entity: v };
@@ -638,10 +647,13 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
     // 3. Воздушное судно (RA-*, номер рейса, бортовой номер)
     const tasks = s.tasks || [];
     let a = tasks.find(t => t.flight?.toLowerCase() === lower || t.tailNumber?.toLowerCase() === lower);
-    if (!a && lower.startsWith('ra')) {
-      a = tasks[0];
+    if (!a && (lower.startsWith('ra-') || lower.startsWith('ra') || /^ra\d+/i.test(lower))) {
+      a = tasks.find(t => t.tailNumber?.toLowerCase().includes(lower) || lower.includes(t.tailNumber?.toLowerCase() || '')) ?? tasks[0];
+      if (!a) {
+        a = { id: raw, tailNumber: raw, flight: raw };
+      }
     }
-    if (a) return { type: 'AIRCRAFT', id: a.id, entity: a };
+    if (a) return { type: 'AIRCRAFT', id: a.id || raw, entity: a };
 
     return null;
   };
@@ -1243,6 +1255,17 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
         if (typeof p.lat !== 'number' || !Number.isFinite(p.lat) || typeof p.lon !== 'number' || !Number.isFinite(p.lon)) {
           throw new HttpError(400, 'bad_request', 'lat and lon are required finite numbers');
         }
+        if (Math.abs(p.lat) < 1e-5 && Math.abs(p.lon) < 1e-5) {
+          throw new HttpError(400, 'bad_request', 'lat and lon near 0,0 are invalid');
+        }
+      }
+
+      if (isBatch && rawPoints.length > 1) {
+        rawPoints.sort((a, b) => {
+          const ta = typeof a.t === 'string' ? Date.parse(a.t) : 0;
+          const tb = typeof b.t === 'string' ? Date.parse(b.t) : 0;
+          return (Number.isFinite(ta) ? ta : 0) - (Number.isFinite(tb) ? tb : 0);
+        });
       }
 
       const results = [];
@@ -1271,10 +1294,26 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
             });
             applied = !err;
             if (err) rejectReason = err;
-          } else if (agent.type === 'VEHICLE' || agent.type === 'AIRCRAFT') {
-            const mapped = room.host.engine.geoToMap(lat, lon);
-            applied = Boolean(mapped && mapped.x >= 0 && mapped.x <= 100 && mapped.y >= 0 && mapped.y <= 100);
-            if (!applied) rejectReason = 'outside_map';
+          } else if (agent.type === 'VEHICLE') {
+            const err = room.host.vehiclePositionFix({
+              vehicleId: agent.id,
+              lat,
+              lon,
+              accuracyM: acc,
+              at: t
+            });
+            applied = !err;
+            if (err) rejectReason = err;
+          } else if (agent.type === 'AIRCRAFT') {
+            const err = room.host.aircraftPositionFix({
+              aircraftId: agent.id,
+              lat,
+              lon,
+              accuracyM: acc,
+              at: t
+            });
+            applied = !err;
+            if (err) rejectReason = err;
           }
         } else {
           rejectReason = 'unknown_agent';

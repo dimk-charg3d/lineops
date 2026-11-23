@@ -48,8 +48,16 @@ const setup = ({ openStand = true } = {}) => {
   const store = openStore();
   const rooms = new RoomManager({
     store,
-    createEngine: () => new ShiftEngine({ now: () => clock, rand: mulberry(7), simSpeed: 1 }),
-    restoreEngine: snap => ShiftEngine.restore(snap, { now: () => clock, rand: mulberry(7) }),
+    createEngine: () => {
+      const e = new ShiftEngine({ airfieldMode: 'SVO', now: () => clock, rand: mulberry(7), simSpeed: 1 });
+      e.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO' } });
+      return e;
+    },
+    restoreEngine: snap => {
+      const e = ShiftEngine.restore(snap, { airfieldMode: 'SVO', now: () => clock, rand: mulberry(7) });
+      e.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO' } });
+      return e;
+    },
     now: () => clock,
     publishMs: 100
   });
@@ -75,7 +83,7 @@ const setup = ({ openStand = true } = {}) => {
 
 /** Вызов, который ядро отдаст одному сотруднику (B2, авионика) */
 const call = (id, standId = S1, defectId = 'ATA34') => {
-  const stand = new ShiftEngine().getStands().find(s => s.id === standId);
+  const stand = new ShiftEngine({ airfieldMode: 'SVO' }).getStands().find(s => s.id === standId);
   return buildCallTask({ id, stand, defectId, needPart: false });
 };
 
@@ -208,10 +216,15 @@ describe('бот: вызов инженеру', () => {
     await advance(1000);
     expect(api.of('sendSticker').some(c => c.params.chat_id === 41 && c.params.sticker === 'st-go')).toBe(true);
 
-    // Путь, работы на борту и возврат: сообщения «на месте» и «завершены»
-    for (let i = 0; i < 40 && !api.texts(41).some(t => /завершены/.test(t || '')); i++) await advance(30_000);
+    // Путь к борту: сообщение «на месте»
+    for (let i = 0; i < 20 && !api.texts(41).some(t => /Вы у борта/.test(t || '')); i++) await advance(30_000);
+    expect(api.texts(41).join('\n')).toMatch(/Вы у борта/);
+
+    // Доклад инженера об окончании работ и одобрение закрытия (CRS)
+    await press(41, 'fw:T-1');
+    host.execute(desk, { type: 'APPROVE_COMPLETION', taskId: 'T-1' });
+    await advance(1000);
     const all = api.texts(41).join('\n');
-    expect(all).toMatch(/Вы у борта/);
     expect(all).toMatch(/завершены/);
     // Картинка рисовалась один раз
     expect(png).toHaveBeenCalledTimes(1);
@@ -477,7 +490,7 @@ describe('бот: начальник смены', () => {
 
   it('логистика ЗИП: оповещение инженера о доставке шаттлом, кнопка получения и TUI-график у начальника', async () => {
     const { host, api, advance, desk, msg, press, qr } = setup();
-    const stand = new ShiftEngine().getStands().find(s => s.id === S1);
+    const stand = new ShiftEngine({ airfieldMode: 'SVO' }).getStands().find(s => s.id === S1);
     const task = {
       ...buildCallTask({ id: 'T-ZIP', stand, defectId: 'ATA34', needPart: true, partName: 'Блок ADIRU' }),
       partPlan: {

@@ -713,7 +713,8 @@ export class LineOpsBot {
         card.stage = 'ONSITE';
         await this.#edit(chatId, card.messageId, { caption: this.#caption(n, me, task, v.simClockSec, '🛠 На месте. Идут работы на борту.') });
         await this.#sticker(chatId, 'work');
-        await this.#send(chatId, `🛠 Вы у борта, стоянка <b>${esc(stand(n.standLabel))}</b>. Работы начаты — по окончании бот сообщит.`);
+        await this.#send(chatId, `🛠 Вы у борта, стоянка <b>${esc(stand(n.standLabel))}</b>. Работы начаты — нажмите кнопку ниже по завершении.`,
+          { reply_markup: { inline_keyboard: [[{ text: '✅ Работы выполнены', callback_data: `fw:${task.id}` }]] } });
         return;
       }
       // Осмотр закончен: что нашли (решение MCC). Без ответа за минуту — «подтверждён»
@@ -729,8 +730,8 @@ export class LineOpsBot {
         card.mccPendingNotice = true;
         await this.#send(chatId, `⏳ Деталь придёт нескоро — предложено отложить дефект по MEL${task.mcc.mel ? ` (кат. ${task.mcc.mel})` : ''}. Решает MCC, оставайтесь у борта.`, { disable_notification: true });
       }
-      if (!task && card.stage !== 'DONE') {
-        // Задачи больше нет среди активных: работы закончены, дефект отложен по MEL или не подтвердился
+      if ((!task || task.status === 'COMPLETED' || task.status === 'AWAITING_CLOSE') && card.stage !== 'DONE') {
+        // Задачи больше нет среди активных либо работы завершены: дефект отложен по MEL, не подтвердился или работы выполнены
         card.stage = 'DONE';
         const done = n.closure === 'DEFERRED' ? '🗂 Дефект отложен по MEL' : n.closure === 'NO_FAULT' ? '✅ Дефект не подтвердился' : '✅ Работы завершены';
         await this.#edit(chatId, card.messageId, { caption: this.#caption(n, me, null, v.simClockSec, done) });
@@ -966,6 +967,18 @@ export class LineOpsBot {
       chat.card.editedAt = this.now();
       return this.#edit(chat.chatId, chat.card.messageId, { caption: this.#caption(n, v.workers[0], task, v.simClockSec), markup: n.status === 'SENT' ? this.#replyKeyboard(n) : this.#goKeyboard(n, v.workers[0], task, chat) });
     }
+    if (op === 'fw') {
+      const err = this.#host(chat).execute(who, { type: 'FINISH_WORK', taskId: id });
+      if (err) return answer('Не получилось отметить завершение', true);
+      if (cq.message?.message_id) {
+        await this.api.call('editMessageReplyMarkup', {
+          chat_id: chat.chatId,
+          message_id: cq.message.message_id,
+          reply_markup: { inline_keyboard: [] }
+        }).catch(() => {});
+      }
+      return answer('✅ Работы завершены. Доклад передан диспетчеру.');
+    }
     if (op === 'pr') {
       if (!chat.partReceivedAck) chat.partReceivedAck = new Set();
       chat.partReceivedAck.add(id);
@@ -1115,13 +1128,24 @@ export class LineOpsBot {
     const riskByTask = new Map(risks.map(r => [r.taskId, r]));
 
     for (const t of active) {
-      // Предупреждение о риске срыва SLA до наступления факта срыва
+      // Предупреждение о риске срыва SLA до наступления факта срыва (за 3–5 минут до 15-минутного лимита)
       const r = riskByTask.get(t.id);
-      if (r && r.lateMin > 0 && !t.emergencyHold && !t.partHold && !(seen.lateRisk ??= new Set()).has(t.id) && !seen.late.has(t.id)) {
+      const slaLimitMin = t.slaLimitMinutes ?? 15;
+      const elapsedMin = t.createdAtSimSec != null ? (s.simClockSec - t.createdAtSimSec) / 60 : 0;
+      const transitMin = t.status === 'DISPATCHED' ? (t.maxEtaMinutes || 0) : 0;
+      const slaRemainingMin = slaLimitMin - elapsedMin - transitMin;
+      const isSlaWarning = (r && r.lateMin > 0) || (slaRemainingMin <= 5 && slaRemainingMin > 0 && t.arrivedCount < Math.max(1, t.crew?.length || 1));
+
+      if (isSlaWarning && !t.emergencyHold && !t.partHold && !(seen.lateRisk ??= new Set()).has(t.id) && !seen.late.has(t.id)) {
         seen.lateRisk.add(t.id);
-        const lateText = r.lateMin >= 1 ? `${Math.round(r.lateMin * 10) / 10} мин` : `${Math.round(r.lateMin * 60)} с`;
-        await this.#send(chatId, `⚠️ <b>Риск срыва норматива</b> · стоянка <b>${esc(stand(t.standLabel))}</b>\n` +
-          `Расчётное опоздание: ~${lateText}. ${t.crew?.length ? `Бригада в пути (${t.crew.map(m => esc(m.workerName)).join(', ')})` : 'Исполнитель ещё не назначен'}.`,
+        const lateInfo = (r && r.lateMin > 0)
+          ? `\nРасчётное опоздание: ~${r.lateMin >= 1 ? `${Math.round(r.lateMin * 10) / 10} мин` : `${Math.round(r.lateMin * 60)} с`}.`
+          : `\nДо норматива ${slaLimitMin} мин осталось: ~${Math.max(0.5, Math.round(slaRemainingMin * 10) / 10)} мин.`;
+        const altInfo = (r && r.alternativeWorkerName)
+          ? `\n💡 Альтернатива: ${esc(r.alternativeWorkerName)} (запас ${r.alternativeMarginMin} мин).`
+          : '';
+        await this.#send(chatId, `⚠️ <b>Риск срыва норматива SLA</b> · стоянка <b>${esc(stand(t.standLabel))}</b>\n` +
+          `${t.crew?.length ? `Бригада в пути (${t.crew.map(m => esc(m.workerName)).join(', ')})` : 'Исполнитель ещё не назначен'}.${lateInfo}${altInfo}`,
           { reply_markup: { inline_keyboard: [[{ text: 'Открыть вызов', callback_data: `t:${t.id}` }]] } });
       }
       // Нужно решение MCC: система предлагает отложить по MEL, без решения — устранят

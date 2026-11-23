@@ -22,8 +22,8 @@ export function placeWorkers(o: {
   pctToLogical: (pctX: number, pctY: number) => { x: number; y: number };
 }): PlacedWorker[] {
   const { workers, clusterIdx, smooth, drag, trackedWorkerId, baseCenters, dtSec, pctToLogical } = o;
-  // Постоянная времени ~125 мс: перекрывает интервал обновлений с сервера (150 мс)
-  const smoothK = 1 - Math.exp(-dtSec * 8);
+  // Постоянная времени ~70 мс: маркер следует за предсказанием без отставания и рывков
+  const smoothK = 1 - Math.exp(-dtSec * 14);
   const alive = new Set<string>();
   const drawn: { worker: Worker; pos: { x: number; y: number } }[] = [];
   for (const worker of workers) {
@@ -40,6 +40,16 @@ export function placeWorkers(o: {
     }
     const target = workerClusterPos(worker, clusterIdx);
     const prev = smooth.get(worker.id);
+
+    // Для живого GPS-маркера: порог нечувствительности отсекает дрожание приёмника на месте (пульсация сохраняется)
+    if (worker.gps?.live && prev) {
+      const d = Math.hypot(target.x - prev.x, target.y - prev.y);
+      if (d < 0.08) {
+        drawn.push({ worker, pos: pctToLogical(prev.x, prev.y) });
+        continue;
+      }
+    }
+
     // Настоящий перенос (новая смена, сброс сценария) — без «полёта» через карту
     const renderPos = prev && Math.hypot(target.x - prev.x, target.y - prev.y) < 12
       ? { x: prev.x + (target.x - prev.x) * smoothK, y: prev.y + (target.y - prev.y) * smoothK }

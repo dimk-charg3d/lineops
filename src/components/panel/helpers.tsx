@@ -21,7 +21,7 @@ export const PRIORITY_RANK: Record<TaskPriority, number> = { AOG: 0, URGENT: 1, 
 
 
 export const shortStand = (label: string) => label.replace(/^Стоянка\s*/i, '');
-export const shortAircraft = (type: string) => type.split(' (')[0];
+export const shortAircraft = (type?: string) => (type || 'ВС').split(' (')[0];
 export const cleanLabel = (label: string) => label.replace(/^[^\p{L}\p{N}]+/u, '').trim();
 export const fmtMin = (m: number) => `${(Math.round(m * 10) / 10).toFixed(1)} мин`;
 /** Состав бригады словами: «2 механика + техник» вместо «2×B1 + A» */

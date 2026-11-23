@@ -173,7 +173,7 @@ export function applyAutoAck(
 export function buildMessageText(n: CrewNotification): string {
   const km = n.distanceMeters >= 1000 ? `${(n.distanceMeters / 1000).toFixed(1)} км` : `${Math.round(n.distanceMeters)} м`;
   return (
-    `${n.priority === 'AOG' ? 'AOG. ' : ''}Вызов ОТО: стоянка ${n.standLabel}, ${n.aircraftType.split(' (')[0]}. ` +
+    `${n.priority === 'AOG' ? 'AOG. ' : ''}Вызов ОТО: стоянка ${n.standLabel}, ${(n.aircraftType || 'ВС').split(' (')[0]}. ` +
     `Неисправность: ${n.defectLabel}. ` +
     `Маршрут: ${n.etaMinutes} мин, ${km}, ${n.vehicleLabel.toLowerCase()}. ` +
     `Регламент прибытия — 15 мин. Приступить к перемещению?`

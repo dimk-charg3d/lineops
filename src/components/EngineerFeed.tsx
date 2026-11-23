@@ -20,7 +20,7 @@ import type { EngineerEmergency } from '../services/engineerBridge';
 import { pathMeters, metersBetween } from '../services/emergency';
 import { playNotificationChime } from '../services/alarmSound';
 import { formatSimClock } from '../utils/time';
-import { Check, Car, Footprints, MapPin, Clock, Route, Package, RefreshCw, Wrench, ChevronDown } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 
 /** Координаты складов ЗИП и баз ПТО для проверки физического присутствия инженера */
 const STORE_COORDINATES = [
@@ -210,7 +210,26 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
   const distToStandM = targetStandPt
     ? metersBetween({ x: worker.x, y: worker.y }, targetStandPt)
     : Infinity;
-  const isNearStand = distToStandM <= 60 || isOnSite;
+  // Радиус стоянки 20 м (Zero-Click с защитой от GPS-джиттера)
+  const isNearStand = distToStandM <= 20 || isOnSite;
+
+  // Автофиксация прибытия к ВС через геозоны (Zero-Click Arrival):
+  // Фиксация прибытия только при подтверждении минимум 2 точек подряд внутри радиуса 20 м
+  const consecutiveInsideRef = React.useRef(0);
+  React.useEffect(() => {
+    if (!onArriveOnSite || !current?.taskId || current.status !== 'ACCEPTED' || isOnSite) {
+      consecutiveInsideRef.current = 0;
+      return;
+    }
+    if (distToStandM <= 20) {
+      consecutiveInsideRef.current += 1;
+      if (consecutiveInsideRef.current >= 2) {
+        onArriveOnSite(current.taskId);
+      }
+    } else {
+      consecutiveInsideRef.current = 0;
+    }
+  }, [distToStandM, onArriveOnSite, current?.taskId, current?.status, isOnSite]);
   // Отказаться / доложить о невозможности продолжить можно и в пути, и у борта
   const canWithdraw = !!onWithdraw && current?.status === 'ACCEPTED' && (worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE' || isOnSite);
   const isVehicle = current ? /авто|машин|автопарк/i.test(current.vehicleLabel) : false;
@@ -261,9 +280,8 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
           {cancelled && (
             isReconfig ? (
               <div className="rounded-xl p-3 space-y-1.5" role="status" style={{ background: 'var(--surface)', border: '1px solid var(--accent, #3b82f6)' }}>
-                <div className="flex items-center gap-2 text-[13.5px] font-semibold" style={{ color: 'var(--accent, #3b82f6)' }}>
-                  <RefreshCw className="w-4 h-4 animate-spin-slow" />
-                  <span>Перекомплектация бригады</span>
+                <div className="text-[13.5px] font-semibold" style={{ color: 'var(--accent, #3b82f6)' }}>
+                  Перекомплектация бригады
                 </div>
                 <div className="text-[12.5px] leading-snug" style={{ color: 'var(--text-2)' }}>
                   {cancelled.closeReason ? `${cancelled.closeReason}. ` : ''}
@@ -315,7 +333,7 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
             </div>
           )}
           {current ? (
-            <div className="rounded-2xl rounded-tl-md p-3 space-y-2.5" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+            <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-[12px] font-semibold" style={{ color: 'var(--accent-text)' }}>Вызов ОТО</span>
                 <span className="num text-[11px]" style={{ color: 'var(--text-3)' }}>{formatSimClock(current.sentAtSimSec)}</span>
@@ -324,7 +342,7 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
               <div className="flex items-baseline gap-2">
                 <span className="text-[13px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-3)' }}>Стоянка</span>
                 <span className="num text-[26px] font-bold leading-none">{current.standLabel}</span>
-                <span className="text-[12.5px]" style={{ color: 'var(--text-2)' }}>{current.aircraftType.split(' (')[0]}</span>
+                <span className="text-[12.5px]" style={{ color: 'var(--text-2)' }}>{(current.aircraftType || 'ВС').split(' (')[0]}</span>
                 {isAog && <span className="ui-tag ui-tag-danger ml-auto" title={task?.aogBy ? `AOG объявил ${task.aogBy === 'ENGINEER' ? 'инженер' : task.aogBy === 'MCC' ? 'MCC' : 'диспетчер'}` : undefined}>AOG</span>}
               </div>
               <div className="text-[13.5px] font-medium">{current.defectLabel}</div>
@@ -365,17 +383,17 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                     />
 
                     <div className="grid grid-cols-3 gap-1.5 text-center">
-                      <div className="rounded-lg py-1.5" style={{ background: 'var(--surface-2)' }}>
-                        <Clock className="w-3.5 h-3.5 mx-auto" style={{ color: 'var(--text-3)' }} />
-                        <div className="num text-[13px] font-semibold mt-0.5">{liveEta} мин</div>
+                      <div className="rounded-lg py-2" style={{ background: 'var(--surface-2)' }}>
+                        <div className="num text-[15px] font-bold">{liveEta} мин</div>
+                        <div className="text-[10.5px] uppercase tracking-wider" style={{ color: 'var(--text-3)' }}>время</div>
                       </div>
-                      <div className="rounded-lg py-1.5" style={{ background: 'var(--surface-2)' }}>
-                        <Route className="w-3.5 h-3.5 mx-auto" style={{ color: 'var(--text-3)' }} />
-                        <div className="num text-[13px] font-semibold mt-0.5">{Math.round(liveDistance)} м</div>
+                      <div className="rounded-lg py-2" style={{ background: 'var(--surface-2)' }}>
+                        <div className="num text-[15px] font-bold">{Math.round(liveDistance)} м</div>
+                        <div className="text-[10.5px] uppercase tracking-wider" style={{ color: 'var(--text-3)' }}>дистанция</div>
                       </div>
-                      <div className="rounded-lg py-1.5" style={{ background: 'var(--surface-2)' }}>
-                        {isVehicle ? <Car className="w-3.5 h-3.5 mx-auto" style={{ color: 'var(--text-3)' }} /> : <Footprints className="w-3.5 h-3.5 mx-auto" style={{ color: 'var(--text-3)' }} />}
-                        <div className="text-[12px] font-semibold mt-0.5">{isVehicle ? 'на машине' : 'пешком'}</div>
+                      <div className="rounded-lg py-2" style={{ background: 'var(--surface-2)' }}>
+                        <div className="text-[13px] font-bold">{isVehicle ? 'на машине' : 'пешком'}</div>
+                        <div className="text-[10.5px] uppercase tracking-wider" style={{ color: 'var(--text-3)' }}>способ</div>
                       </div>
                     </div>
                   </>
@@ -383,7 +401,7 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
               })()}
 
               <div className="text-[12px] leading-relaxed" style={{ color: 'var(--text-2)' }}>
-                <div className="flex items-start gap-1.5"><MapPin className="w-3.5 h-3.5 mt-0.5 shrink-0" style={{ color: 'var(--text-3)' }} /><span>{current.vehicleLabel}. Старт: {current.startLocationText}</span></div>
+                <div>{current.vehicleLabel}. Старт: {current.startLocationText}</div>
                 {current.partNote && (
                   <div className="rounded-lg p-2 text-[12px] mt-1.5" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
                     <button
@@ -392,8 +410,7 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                       onClick={() => setPartNoteExpanded(v => !v)}
                       style={{ color: 'var(--text)' }}
                     >
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <Package className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-text)' }} />
+                      <div className="min-w-0">
                         <span className="truncate">
                           {partNoteExpanded
                             ? 'Требуемые детали и оснастка'
@@ -420,7 +437,7 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
               {current.status === 'SENT' ? (
                 <div className="grid grid-cols-2 gap-2 pt-1">
                   <button className="ui-btn ui-btn-danger" onClick={() => onRespond(current.id, false)}>Не могу</button>
-                  <button className="ui-btn ui-btn-primary" onClick={() => onRespond(current.id, true)}><Check className="w-4 h-4" /> Принял</button>
+                  <button className="ui-btn ui-btn-primary" onClick={() => onRespond(current.id, true)}>Принял</button>
                 </div>
               ) : stage && (
                 <div className="rounded-lg px-2.5 py-2 text-[12.5px] font-medium" style={{ background: 'var(--accent-soft)', color: stage.color }}>
@@ -431,14 +448,9 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
               {/* Всплывающее окно при физическом приближении к складу ЗИП / ПТО */}
               {storeCheck.near && !hasTools && !storePromptDismissed && current.status === 'ACCEPTED' && (
                 <div className="rounded-xl p-3 space-y-2 border shadow-lg animate-fade-in" style={{ background: 'var(--surface)', borderColor: '#a855f7' }}>
-                  <div className="flex items-center gap-2">
-                    <div className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0" style={{ background: 'rgba(168, 85, 247, 0.15)', color: '#a855f7' }}>
-                      <Wrench className="w-4 h-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-[13px] font-semibold text-white">Вы у склада ЗИП / ПТО</div>
-                      <div className="text-[11.5px]" style={{ color: 'var(--text-2)' }}>{storeCheck.name ? `${storeCheck.name}. ` : ''}Инструмент получен?</div>
-                    </div>
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-semibold text-white">Вы у склада ЗИП / ПТО</div>
+                    <div className="text-[11.5px]" style={{ color: 'var(--text-2)' }}>{storeCheck.name ? `${storeCheck.name}. ` : ''}Инструмент получен?</div>
                   </div>
                   <div className="grid grid-cols-2 gap-2 pt-1">
                     <button
@@ -450,14 +462,14 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                     </button>
                     <button
                       type="button"
-                      className="ui-btn ui-btn-sm ui-btn-primary gap-1"
+                      className="ui-btn ui-btn-sm ui-btn-primary"
                       style={{ background: '#a855f7', borderColor: '#a855f7' }}
                       onClick={() => {
                         setHasTools(true);
                         setStorePromptDismissed(true);
                       }}
                     >
-                      <Check className="w-3.5 h-3.5" /> Получен
+                      Получен
                     </button>
                   </div>
                 </div>
@@ -467,8 +479,7 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
               {current.status === 'ACCEPTED' && (
                 <div className="space-y-1">
                   <div className="flex items-center justify-between rounded-lg px-2.5 py-1.5 text-[12px]" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
-                    <div className="flex items-center gap-1.5 font-medium min-w-0">
-                      <Wrench className="w-3.5 h-3.5 shrink-0" style={{ color: hasTools ? 'var(--ok)' : 'var(--warn)' }} />
+                    <div className="font-medium min-w-0">
                       <span className="truncate">Инструмент: {hasTools ? 'В наличии / получен' : (storeCheck.near ? 'Выдача у склада ЗИП' : 'Требуется со склада (выдача у ЗИП)')}</span>
                     </div>
                     <button
@@ -499,7 +510,7 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                 <div className="space-y-1 pt-1">
                   <button
                     type="button"
-                    className={`ui-btn w-full py-2.5 font-semibold text-[13px] shadow-sm flex items-center justify-center gap-2 ${
+                    className={`ui-btn w-full py-2.5 font-semibold text-[13px] shadow-sm flex items-center justify-center ${
                       isNearStand ? 'ui-btn-primary' : 'opacity-70'
                     }`}
                     onClick={() => {
@@ -511,12 +522,11 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                       }
                     }}
                   >
-                    <MapPin className="w-4 h-4" />
                     {isNearStand ? 'Прибыл к борту' : `Прибыл (ещё ${Math.round(distToStandM)} м)`}
                   </button>
                   {showArriveToast && (
                     <div className="rounded-md px-2.5 py-1 text-[11px] font-medium text-center animate-fade-in" style={{ background: 'var(--warn-soft)', color: 'var(--warn)', border: '1px solid var(--warn)' }}>
-                      Вы ещё далеко от стоянки {current.standLabel}. Доступно при приближении ближе 60 м (осталось {Math.round(distToStandM)} м).
+                      Вы ещё далеко от стоянки {current.standLabel}. Доступно при приближении ближе 25 м (осталось {Math.round(distToStandM)} м).
                     </div>
                   )}
                 </div>
@@ -526,10 +536,9 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
               {onFinishWork && task?.id && current.status === 'ACCEPTED' && isOnSite && (
                 <button
                   type="button"
-                  className="ui-btn ui-btn-primary w-full py-2.5 font-semibold text-[13px] shadow-sm flex items-center justify-center gap-2"
+                  className="ui-btn ui-btn-primary w-full py-2.5 font-semibold text-[13px] shadow-sm flex items-center justify-center"
                   onClick={() => onFinishWork(task.id!)}
                 >
-                  <Check className="w-4 h-4" />
                   Работы выполнены
                 </button>
               )}
@@ -597,27 +606,7 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                 <p className="mt-1 leading-relaxed select-text">{buildMessageText(current)}</p>
               </details>
             </div>
-          ) : (
-            <div className="text-center px-4 py-8 text-[13px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
-              Новых вызовов нет.<br />
-              Когда система назначит этого сотрудника, сюда придет сообщение с маршрутом.
-            </div>
-          )}
-
-          {history.length > 0 && (
-            <div className="space-y-1.5">
-              <div className="ui-label px-1">Ранее</div>
-              {history.map(n => (
-                <div key={n.id} className="flex items-center gap-2 rounded-xl px-2.5 py-2 text-[12px]" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
-                  <span className="num font-semibold">{n.standLabel}</span>
-                  <span className="truncate flex-1" style={{ color: 'var(--text-3)' }} title={n.closeReason}>{n.defectLabel}{n.status === 'CANCELLED' && n.closeReason ? ` · ${n.closeReason}` : ''}</span>
-                  <span className={`ui-tag ${STATUS_TEXT[n.status].cls}`}>
-                    {n.status === 'DECLINED' && n.closeReason?.startsWith('нет ответа') ? 'нет ответа' : STATUS_TEXT[n.status].label}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
+          ) : null}
         </div>
   );
 };
