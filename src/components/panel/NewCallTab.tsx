@@ -228,12 +228,19 @@ export function renderNewCall(m: PanelModel) {
       )}
 
       {selectedFault && (
-        <label className="flex items-start gap-2.5 ui-card p-2.5 cursor-pointer" style={aog ? { borderColor: 'var(--danger)' } : undefined}>
+        <label
+          className="flex items-start gap-2.5 ui-card p-2.5 cursor-pointer"
+          style={aog ? { borderColor: 'var(--danger)' } : undefined}
+          title="Функция только для демо: в реальной эксплуатации статус AOG строго регламентирован"
+        >
           <input type="checkbox" className="mt-0.5" checked={aog} onChange={e => setAog(e.target.checked)} />
           <span className="text-[12.5px] leading-snug">
-            <span className="font-medium">AOG</span>
+            <span className="font-medium flex items-center gap-1.5">
+              <span>AOG</span>
+              <span className="ui-tag ui-tag-warn text-[10px]">только демо</span>
+            </span>
             <span className="block" style={{ color: 'var(--text-3)' }}>
-              Вызов получит высший приоритет и тревогу
+              Вызов получит высший приоритет и тревогу (демо-функция: в реальной эксплуатации произвольная установка AOG запрещена).
             </span>
           </span>
         </label>

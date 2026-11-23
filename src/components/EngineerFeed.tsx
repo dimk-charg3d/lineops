@@ -491,11 +491,15 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                     <div className="text-[12px] leading-snug" style={{ color: 'var(--text-2)' }}>
                       {isAog
                         ? `Снять AOG? Вызов вернётся к приоритету «${backTo === 'ROUTINE' ? 'плановый' : 'срочный'}», тревога пропадёт.`
-                        : 'Борт не может вылететь? Диспетчер сразу получит тревогу AOG, очередь и назначения пересчитаются.'}
+                        : 'Борт не может вылететь? Диспетчер сразу получит тревогу AOG (функция только для демонстрации сценариев: в реальной эксплуатации смена статуса AOG строго регламентирована).'}
                     </div>
                     <div className="flex gap-1.5">
-                      <button className={`ui-btn ui-btn-sm ${isAog ? '' : 'ui-btn-danger'}`} onClick={() => { onSetPriority(current.taskId, isAog ? backTo : 'AOG'); setConfirmPriority(false); }}>
-                        {isAog ? 'Снять AOG' : 'Объявить AOG'}
+                      <button
+                        className={`ui-btn ui-btn-sm ${isAog ? '' : 'ui-btn-danger'}`}
+                        title="Функция только для демо: в реальной эксплуатации произвольная смена AOG не допускается"
+                        onClick={() => { onSetPriority(current.taskId, isAog ? backTo : 'AOG'); setConfirmPriority(false); }}
+                      >
+                        {isAog ? 'Снять AOG' : 'Объявить AOG (демо)'}
                       </button>
                       <button className="ui-btn ui-btn-sm" onClick={() => setConfirmPriority(false)}>{isAog ? 'Оставить' : 'Отмена'}</button>
                     </div>

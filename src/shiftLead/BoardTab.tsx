@@ -485,17 +485,24 @@ export const BoardTab: React.FC<BoardTabProps> = ({
               </div>
 
               {/* Смена приоритета */}
-              <div className="flex items-center gap-1.5">
-                <span className="text-[13px]" style={{ color: 'var(--text-3)' }}>Приоритет:</span>
-                {(['AOG', 'URGENT', 'ROUTINE'] as const).map(p => (
-                  <button
-                    key={p}
-                    className={`ui-btn ui-btn-sm ${selected.priority === p ? 'ui-btn-active' : ''}`}
-                    onClick={() => send({ type: 'SET_PRIORITY', taskId: selected.id, priority: p, by: 'DISPATCHER' })}
-                  >
-                    {PRIORITY_LABEL[p]}
-                  </button>
-                ))}
+              <div className="space-y-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[13px]" style={{ color: 'var(--text-3)' }}>Приоритет:</span>
+                  {(['AOG', 'URGENT', 'ROUTINE'] as const).map(p => (
+                    <button
+                      key={p}
+                      title={p === 'AOG' ? 'Только для демо: в реальной эксплуатации произвольная смена статуса AOG строго запрещена регламентом.' : undefined}
+                      className={`ui-btn ui-btn-sm ${selected.priority === p ? 'ui-btn-active' : ''}`}
+                      onClick={() => send({ type: 'SET_PRIORITY', taskId: selected.id, priority: p, by: 'DISPATCHER' })}
+                    >
+                      {PRIORITY_LABEL[p]}
+                      {p === 'AOG' && <span className="text-[10px] opacity-75 ml-1 font-normal">(демо)</span>}
+                    </button>
+                  ))}
+                </div>
+                <div className="text-[11px] leading-tight" style={{ color: 'var(--warn)' }}>
+                  ⚠️ Переключение на AOG — только демо-функция (в реальной эксплуатации произвольная установка статуса AOG запрещена регламентом).
+                </div>
               </div>
 
               {/* Ручное назначение свободного */}
