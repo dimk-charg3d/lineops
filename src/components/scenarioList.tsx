@@ -5,7 +5,7 @@
  */
 
 import React from 'react';
-import { Ban, PlayCircle, Truck, BellOff, Users, Moon, Zap, RefreshCcw, Scale, Smartphone, Square, Siren } from 'lucide-react';
+import { Ban, PlayCircle, Truck, BellOff, Users, Moon, Zap, RefreshCcw, Scale, Smartphone, Square, Siren, Package } from 'lucide-react';
 
 export interface ScenarioItem {
   id: string;
@@ -45,6 +45,16 @@ export const SCENARIOS: ScenarioItem[] = [
     id: 'standard', label: 'Обычный вызов', icon: <PlayCircle className="w-4 h-4" />,
     title: 'Отказ двигателя (ATA 72): бригада 2×B1 + A',
     watch: 'Маршрутизация по дорогам, карточка «Почему они»'
+  },
+  {
+    id: 'walkStoreCall', label: 'Деталь пешком', icon: <Package className="w-4 h-4" />,
+    title: 'Пеший маршрут через склад ЗИП за деталью к борту',
+    watch: 'Маршрут: база → склад ЗИП (получение детали) → стоянка ВС'
+  },
+  {
+    id: 'vehicleStoreCall', label: 'Деталь на спецавто', icon: <Truck className="w-4 h-4" />,
+    title: 'Маршрут на спецавтомобиле через склад ЗИП к борту',
+    watch: 'Маршрут: автопарк → склад ЗИП (получение детали) → стоянка ВС'
   },
   {
     id: 'faultSpecialVehicle', label: 'Спец-авто', icon: <Truck className="w-4 h-4" />,

@@ -194,7 +194,13 @@ export function App() {
   const [phoneManualAck, setPhoneManualAck] = useState(true);
 
   // Собственный полигон сохраняется в браузере и переживает перезагрузку страницы
-  const savedAirfield = useMemo(() => loadSavedAirfield(), []);
+  const savedAirfield = useMemo(() => {
+    const s = loadSavedAirfield();
+    if (!s) return null;
+    // Если в хранилище старая схема ВДНХ со старыми координатами — сбрасываем её
+    const isOldVdnkh = s.elements.some(e => e.id === 'DUTY_MAIN' && Math.abs(e.x - 56.0524) > 1.0);
+    return isOldVdnkh ? null : s;
+  }, []);
   const [airfieldMode, setAirfieldMode] = useState<AirfieldMode>('VDNKH');
   // Подложка под живой картой: своя у Шереметьево и у своего полигона, хранится в браузере
   const [underlay, setUnderlayState] = useState<MapUnderlay | null>(() => loadUnderlay('VDNKH'));

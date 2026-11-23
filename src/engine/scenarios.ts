@@ -13,6 +13,9 @@ import { Worker, OtoTask, TaskPriority, TaskCrewMember, CategoryCode, WeatherMod
 import { DEFECT_TYPES, SVO_STAND_GROUPS } from '../constants/index';
 import { callCounts, computeStandHeat, heatWeight } from '../services/standHeat';
 import { buildCallTask } from '../services/callFactory';
+import { calculateWorkerViaPointEta } from '../services/dijkstra';
+import { pathSpeedFor } from '../core/dispatcher';
+import { activePartsStores, partsStoreLabel } from '../services/partsLogistics';
 import { DemoState, EngineCommand, SCENARIO_NAMES, ShiftCounts } from './types';
 
 /** Что сценариям нужно от ядра смены: состояние для чтения и действия, которые проходят через ядро */
@@ -471,6 +474,206 @@ export class ScenarioDirector {
         this.demo = { stage: 'WAIT_PHONE', since: this.host.simClockSec };
         this.host.toast('Показ с телефоном: откройте приложение инженера, войдите по коду смены — первый вызов придёт на этот телефон.', 8000);
         break;
+      case 'walkStoreCall': {
+        this.deficitActive = false;
+        this.host.resetShiftToOptimal(false);
+
+        const stands = this.host.activeStands;
+        const stand = this.host.standById.get('MS-04')
+          || this.host.standById.get('MS-02')
+          || this.host.standById.get('STAND_146')
+          || this.host.standById.get(pick('B', 1, 0))
+          || stands[0];
+        if (!stand) break;
+
+        const stores = activePartsStores();
+        const storeId = stores[0]?.id || (this.host.isCustomMode ? 'STORE_1' : 'AK_4');
+        const storeLabel = partsStoreLabel(storeId) || (this.host.isCustomMode ? 'Склад №1' : 'АК-СЗ');
+
+        const workers = this.host.workers;
+        let engineer = workers.find(w => !w.offShift && canServe(w, 'B1'));
+        if (!engineer) engineer = workers[0];
+        if (!engineer) break;
+
+        const base = this.host.activeFacilities?.find(f => f.id === 'DUTY_MAIN' || f.id === 'PTO_1')
+          || (this.host.activeFacilities && this.host.activeFacilities.length > 0 ? this.host.activeFacilities[0] : undefined);
+        const startX = base ? base.x : engineer.x;
+        const startY = base ? base.y : engineer.y;
+
+        const viaMember = calculateWorkerViaPointEta(
+          { ...engineer, x: startX, y: startY, vehicle: 'WALK' },
+          storeId,
+          stand,
+          0.5
+        );
+        if (!viaMember) break;
+
+        this.host.dispatch({
+          type: 'UPDATE_WORKER',
+          workerId: engineer.id,
+          updates: {
+            vehicle: 'WALK',
+            status: 'FREE_STATIONARY',
+            borrowedVehicleFrom: undefined,
+            borrowedVehicleKind: undefined,
+            borrowedVehicleNo: undefined,
+            ownVehicleParked: undefined,
+            x: startX,
+            y: startY,
+            baseId: base ? base.id : engineer.baseId,
+            pathWaypoints: undefined,
+            currentSegmentIndex: undefined,
+            currentTaskId: undefined,
+            awaitingAck: false
+          }
+        });
+
+        const partName = 'блок тормозного гидроклапана';
+        const task = buildCallTask({
+          id: `TASK-${Date.now().toString().slice(-4)}`,
+          stand,
+          defectId: 'ATA32',
+          needPart: true,
+          partName,
+          requiredCrew: [{ categoryCode: 'B1', count: 1 }]
+        });
+        if (task) {
+          task.pinnedWorkerId = engineer.id;
+          this.host.submitTask(task);
+
+          const targetTask = this.host.tasks.find(t => t.id === task.id);
+          if (targetTask) {
+            targetTask.crew = [viaMember];
+            targetTask.maxEtaMinutes = viaMember.etaMinutes;
+            targetTask.partPlan = {
+              mode: 'VIA_STORE',
+              partName,
+              storeId,
+              storeLabel,
+              carrierWorkerId: engineer.id,
+              carrierName: engineer.name,
+              partEtaMin: viaMember.etaMinutes,
+              crewEtaMin: viaMember.etaMinutes,
+              readyEtaMin: viaMember.etaMinutes,
+              alternativeEtaMin: null,
+              delivered: false,
+              plannedAtSimSec: this.host.simClockSec,
+              explanation: `«${partName}» забирает ${engineer.name} на складе ЗИП ${storeLabel} по пути к борту. Готовность ${viaMember.etaMinutes} мин.`
+            };
+          }
+          this.host.dispatch({
+            type: 'UPDATE_WORKER',
+            workerId: engineer.id,
+            updates: {
+              pathWaypoints: viaMember.waypoints,
+              pathSpeedPctPerSimSec: pathSpeedFor(viaMember),
+              currentSegmentIndex: 0
+            }
+          });
+          this.host.toast(`Сценарий «Деталь пешком»: ${engineer.name} бежит на склад ЗИП (${storeLabel}) за деталью, затем к ${stand.label}`);
+        }
+        break;
+      }
+      case 'vehicleStoreCall': {
+        this.deficitActive = false;
+        this.host.resetShiftToOptimal(false);
+
+        const stands = this.host.activeStands;
+        const stand = this.host.standById.get('MS-04')
+          || this.host.standById.get('MS-02')
+          || this.host.standById.get('STAND_146')
+          || this.host.standById.get(pick('E', 2, 3))
+          || stands[0];
+        if (!stand) break;
+
+        const stores = activePartsStores();
+        const storeId = stores[0]?.id || (this.host.isCustomMode ? 'STORE_1' : 'AK_4');
+        const storeLabel = partsStoreLabel(storeId) || (this.host.isCustomMode ? 'Склад №1' : 'АК-СЗ');
+
+        const workers = this.host.workers;
+        let engineer = workers.find(w => !w.offShift && canServe(w, 'B1'));
+        if (!engineer) engineer = workers[0];
+        if (!engineer) break;
+
+        const base = this.host.activeFacilities?.find(f => f.id === 'DUTY_MAIN' || f.id === 'PTO_1')
+          || (this.host.activeFacilities && this.host.activeFacilities.length > 0 ? this.host.activeFacilities[0] : undefined);
+        const startX = base ? base.x : engineer.x;
+        const startY = base ? base.y : engineer.y;
+
+        const viaMember = calculateWorkerViaPointEta(
+          { ...engineer, x: startX, y: startY, vehicle: 'APRON_VEHICLE' },
+          storeId,
+          stand,
+          0.5
+        );
+        if (!viaMember) break;
+
+        this.host.dispatch({
+          type: 'UPDATE_WORKER',
+          workerId: engineer.id,
+          updates: {
+            vehicle: 'APRON_VEHICLE',
+            status: 'FREE_STATIONARY',
+            borrowedVehicleFrom: undefined,
+            borrowedVehicleKind: undefined,
+            borrowedVehicleNo: undefined,
+            ownVehicleParked: undefined,
+            x: startX,
+            y: startY,
+            baseId: base ? base.id : engineer.baseId,
+            pathWaypoints: undefined,
+            currentSegmentIndex: undefined,
+            currentTaskId: undefined,
+            awaitingAck: false
+          }
+        });
+
+        const partName = 'колесо в сборе с тормозом';
+        const task = buildCallTask({
+          id: `TASK-${Date.now().toString().slice(-4)}`,
+          stand,
+          defectId: 'ATA32',
+          needPart: true,
+          partName,
+          requiredCrew: [{ categoryCode: 'B1', count: 1 }]
+        });
+        if (task) {
+          task.pinnedWorkerId = engineer.id;
+          this.host.submitTask(task);
+
+          const targetTask = this.host.tasks.find(t => t.id === task.id);
+          if (targetTask) {
+            targetTask.crew = [viaMember];
+            targetTask.maxEtaMinutes = viaMember.etaMinutes;
+            targetTask.partPlan = {
+              mode: 'VIA_STORE',
+              partName,
+              storeId,
+              storeLabel,
+              carrierWorkerId: engineer.id,
+              carrierName: engineer.name,
+              partEtaMin: viaMember.etaMinutes,
+              crewEtaMin: viaMember.etaMinutes,
+              readyEtaMin: viaMember.etaMinutes,
+              alternativeEtaMin: null,
+              delivered: false,
+              plannedAtSimSec: this.host.simClockSec,
+              explanation: `«${partName}» везёт ${engineer.name} на спецавтомобиле через склад ЗИП ${storeLabel} к борту. Готовность ${viaMember.etaMinutes} мин.`
+            };
+          }
+          this.host.dispatch({
+            type: 'UPDATE_WORKER',
+            workerId: engineer.id,
+            updates: {
+              pathWaypoints: viaMember.waypoints,
+              pathSpeedPctPerSimSec: pathSpeedFor(viaMember),
+              currentSegmentIndex: 0
+            }
+          });
+          this.host.toast(`Сценарий «Деталь на спецавто»: ${engineer.name} выезжает на спецавто на склад ЗИП (${storeLabel}) за деталью, затем к ${stand.label}`);
+        }
+        break;
+      }
       case 'specialVehicle':
       case 'specialVehicleDemo':
       case 'faultSpecialVehicle': {

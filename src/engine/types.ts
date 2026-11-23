@@ -258,6 +258,8 @@ export const SCENARIO_NAMES: Record<string, string> = {
   pilotRequest: 'Заявка от пилота',
   standard: 'Обычный вызов',
   night: 'Наступление ночи',
+  walkStoreCall: 'Деталь пешком',
+  vehicleStoreCall: 'Деталь на спецавто',
   faultSpecialVehicle: 'Спец-авто',
   specialVehicle: 'Спец-авто',
   specialVehicleDemo: 'Спец-авто',

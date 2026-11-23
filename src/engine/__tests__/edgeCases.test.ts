@@ -152,7 +152,8 @@ describe('Симуляционное ядро: граничные случаи (
         id: 'HIGH', standId: highStand.id, standLabel: highStand.label, aircraftType: 'Boeing 777-300ER',
         categoryCode: 'B1', categoryLabel: 'Двигатели', defectLabel: 'ATA 72', priority: 'AOG', status: 'QUEUED', crew: [], arrivedCount: 0,
         maxEtaMinutes: 15, slaLimitMinutes: 15, withinSla: true, createdAt: '10:05',
-        elapsedQueueSec: 840, elapsedWorkSec: 0, targetWorkSec: 100
+        elapsedQueueSec: 840, elapsedWorkSec: 0, targetWorkSec: 100,
+        cascadeApprovedWorkerId: busyWorker.id
       };
 
       const plan = computeDispatchPlan({

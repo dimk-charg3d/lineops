@@ -34,7 +34,8 @@ export class SimClockTracker {
       this.lastRate = rate;
       this.lastAt = t;
     }
-    return Math.max(0, Math.min(rate * MAX_AHEAD_REAL_SEC, this.offset + rate * t - sim));
+    const maxAhead = Math.min(rate * MAX_AHEAD_REAL_SEC, rate > 5 ? 12 : 60);
+    return Math.max(0, Math.min(maxAhead, this.offset + rate * t - sim));
   }
 }
 

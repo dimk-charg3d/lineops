@@ -272,8 +272,8 @@ export class ShiftEngine {
     activeEngine = this;
     this.airfieldMode = opts.airfieldMode ?? 'VDNKH';
     if (this.airfieldMode === 'VDNKH') {
-      this.customElements = opts.customElements && opts.customElements.length > 0 ? opts.customElements : VDNKH_ELEMENTS;
-      this.customConnections = opts.customConnections && opts.customConnections.length > 0 ? opts.customConnections : VDNKH_CONNECTIONS;
+      this.customElements = VDNKH_ELEMENTS;
+      this.customConnections = VDNKH_CONNECTIONS;
       this.regulation = {
         ...this.regulation,
         walkKmH: 5.0,
@@ -1203,8 +1203,8 @@ export class ShiftEngine {
    */
   private setAirfield(mode: AirfieldMode, elements: AirportElement[], connections: AirportConnection[]) {
     if (mode === 'VDNKH') {
-      if (!elements || elements.length === 0) elements = VDNKH_ELEMENTS;
-      if (!connections || connections.length === 0) connections = VDNKH_CONNECTIONS;
+      elements = VDNKH_ELEMENTS;
+      connections = VDNKH_CONNECTIONS;
     }
     const modeChanged = mode !== this.airfieldMode;
     const layoutChanged = !sameLayout(elements, this.customElements) || !sameLayout(connections, this.customConnections);

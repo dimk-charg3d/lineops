@@ -778,7 +778,8 @@ export function getCustomPatrolWaypoints(
     .map(s => s.stand);
 
   const fallbackStands = stands
-    .map(s => ({ stand: s, dist: Math.hypot(s.x - baseElem.x, s.y - baseElem.y) }))
+    .map(s => ({ stand: s, dist: Math.hypot(s.x - baseElem.x, s.y - baseElem.y), distFromWorker: Math.hypot(s.x - worker.x, s.y - worker.y) }))
+    .filter(s => s.distFromWorker > 1.5)
     .sort((a, b) => a.dist - b.dist)
     .map(s => s.stand);
 
