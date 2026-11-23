@@ -15,7 +15,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { ShieldCheck } from 'lucide-react';
-import { buildCustomScene, buildSvoScene } from './services/mapScene';
+import { buildCustomScene, buildSvoScene, buildVdnkhScene } from './services/mapScene';
 import { svoAsLayout } from './services/svoLayout';
 import { callCounts, computeStandHeat, heatWeights } from './services/standHeat';
 import { schemeArchive, layoutHash, type SchemeMeta } from './services/schemeArchive';
@@ -35,7 +35,7 @@ import { setSvoClosedEdgesByMode } from './services/dijkstra';
 import { MapContextMenu, MapMenuState, ClosureRequest } from './components/MapContextMenu';
 import { classifySvoPoint, customPlace } from './services/offStand';
 import { checkAccount, fetchShiftAccess, loadAirportRooms, saveAirportRoom, switchAirportRoom, switchSessionRole } from './services/serverLink';
-import { SVO_STANDS, SVO_RUNWAY_MID_Y, DEFAULT_CUSTOM_ELEMENTS, DEFAULT_CUSTOM_CONNECTIONS, VDNKH_ELEMENTS, VDNKH_CONNECTIONS, VDNKH_DECOR } from './constants';
+import { SVO_STANDS, SVO_RUNWAY_MID_Y, DEFAULT_CUSTOM_ELEMENTS, DEFAULT_CUSTOM_CONNECTIONS, VDNKH_ELEMENTS, VDNKH_CONNECTIONS, VDNKH_DECOR, VDNKH_STANDS } from './constants';
 import { useSimulationEngine } from './hooks';
 import { useEngineerBridge } from './hooks/useEngineerBridge';
 import { useServerAuth } from './hooks/useServerAuth';
@@ -113,7 +113,7 @@ import type { AirfieldDecor } from './services/airportBuilder';
 const plainText = (msg: string) => msg.replace(/[\p{Extended_Pictographic}]/gu, '').replace(/\s{2,}/g, ' ').trim();
 
 export function App() {
-  const [selectedStandId, setSelectedStandId] = useState<string | null>(SVO_STANDS[0].id);
+  const [selectedStandId, setSelectedStandId] = useState<string | null>(VDNKH_STANDS[0].id);
   const [theme, setTheme] = useState<ThemeMode>('dark');
   const [showAircraft, setShowAircraft] = useState<boolean>(() => {
     try { return localStorage.getItem('lineops.aircraft') !== 'off'; } catch { return true; }
@@ -693,12 +693,12 @@ export function App() {
     if (isDesk && defaultSchemeLoaded.current && defaultedRoom.current !== room) {
       defaultedRoom.current = room;
       if (s.airfieldMode === 'SVO' && s.tasks.length === 0 && s.archivedTasks.length === 0 && s.simClockSec < 600) {
-        remote.send({ type: 'SET_AIRFIELD', mode: 'CUSTOM', customElements, customConnections });
+        remote.send({ type: 'SET_AIRFIELD', mode: 'VDNKH', customElements, customConnections });
         return;
       }
     }
     if (s.airfieldMode !== airfieldMode) setAirfieldMode(s.airfieldMode);
-    if (s.airfieldMode === 'CUSTOM') {
+    if (s.airfieldMode === 'CUSTOM' || s.airfieldMode === 'VDNKH') {
       if (JSON.stringify(s.customElements) !== JSON.stringify(customElements)) setCustomElements(s.customElements);
       if (JSON.stringify(s.customConnections) !== JSON.stringify(customConnections)) setCustomConnections(s.customConnections);
     }
@@ -828,7 +828,7 @@ export function App() {
 
   // Карта под маршрутом на экране телефона строится, только пока телефон открыт
   const phoneScene = useMemo(
-    () => (isPhoneOpen ? (airfieldMode === 'CUSTOM' ? buildCustomScene(customElements, customConnections) : buildSvoScene()) : null),
+    () => (isPhoneOpen ? (airfieldMode === 'VDNKH' ? buildVdnkhScene() : airfieldMode === 'CUSTOM' ? buildCustomScene(customElements, customConnections) : buildSvoScene()) : null),
     [isPhoneOpen, airfieldMode, customElements, customConnections]
   );
 

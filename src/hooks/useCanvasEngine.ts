@@ -30,7 +30,7 @@ import { canMoveWorker, workerStatusOf } from '../utils/workerStatus';
 import type { StandCoverageResult } from '../services/coverage';
 import type { AirfieldDecor } from '../services/airportBuilder';
 import { underlayPlacement, type MapUnderlay } from '../services/mapUnderlay';
-import { buildCustomScene, buildSvoScene, FIELD_H, FIELD_W, MapScene, markerDensity, Rect, rectOf, SceneStand, SVO_UNITS_PER_M } from '../services/mapScene';
+import { buildCustomScene, buildSvoScene, buildVdnkhScene, FIELD_H, FIELD_W, MapScene, markerDensity, Rect, rectOf, SceneStand, SVO_UNITS_PER_M } from '../services/mapScene';
 import { MAP_THEME } from '../canvas/theme';
 import { parkingPool } from '../canvas/primitives';
 import { roundPolyline, chainSegments } from '../canvas/geometry';
@@ -144,7 +144,7 @@ export function useCanvasEngine({
   emergencyZone,
   emergencyPreview = false,
   emergencyShelters,
-  airfieldMode = 'SVO',
+  airfieldMode = 'VDNKH',
   theme,
   weatherMode = 'CLEAR',
   dayPart = 'DAY',
@@ -217,8 +217,12 @@ export function useCanvasEngine({
 
   // Сцена меняется только со схемой аэродрома — не на каждом кадре
   const scene = useMemo<MapScene>(
-    () => (isCustomMode ? buildCustomScene(customElements, customConnections, customDecor) : buildSvoScene()),
-    [isCustomMode, customElements, customConnections, customDecor]
+    () => {
+      if (airfieldMode === 'SVO') return buildSvoScene();
+      if (airfieldMode === 'CUSTOM') return buildCustomScene(customElements, customConnections, customDecor);
+      return buildVdnkhScene();
+    },
+    [airfieldMode, customElements, customConnections, customDecor]
   );
   const standById = useMemo(() => new Map(scene.stands.map(s => [s.id, s])), [scene]);
 

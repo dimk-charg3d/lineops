@@ -395,7 +395,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   const meRef = useRef<{ x: number; y: number } | null>(null);
   const gpsWorker = snapshot?.workers.find(w => w.id === session?.workerId);
   meRef.current = gpsWorker ? { x: gpsWorker.x, y: gpsWorker.y } : null;
-  const isVdnkh = snapshot?.airfield?.mode === 'VDNKH';
+  const isVdnkh = (snapshot?.airfield?.mode ?? 'VDNKH') === 'VDNKH';
   useEffect(() => {
     if (!gpsOn || status === 'preempted') { setGpsState(null); return; }
     const mapper = isVdnkh

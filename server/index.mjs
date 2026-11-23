@@ -139,7 +139,7 @@ const app = createApp({
   docs: process.env.LINEOPS_DOCS !== '0',
   // Закрытый контур: получатели вебхуков живут во внутренней сети
   allowPrivateWebhooks: process.env.LINEOPS_WEBHOOK_ALLOW_PRIVATE === '1',
-  createEngine: () => new ShiftEngine(),
+  createEngine: () => new ShiftEngine({ airfieldMode: 'VDNKH' }),
   restoreEngine: snap => ShiftEngine.restore(snap),
   airportKeyOf: engineLib.airportKeyOf,
   parseMetar: parseMetarWeather,

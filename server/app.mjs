@@ -49,8 +49,8 @@ const ENGINEER_TOKEN_TTL_SEC = 8 * 3600;
  */
 const REFRESH_TTL_SEC = 30 * 24 * 3600;
 const ENGINEER_REFRESH_TTL_SEC = 12 * 3600;
-/** Ключ аэропорта: SVO или отпечаток схемы своего полигона (engine/airports.ts) */
-const AIRPORT_KEY_RE = /^(SVO|CUSTOM:[a-z0-9]{1,13})$/;
+/** Ключ аэропорта: VDNKH, SVO или отпечаток схемы своего полигона (engine/airports.ts) */
+const AIRPORT_KEY_RE = /^(VDNKH|SVO|CUSTOM:[a-z0-9]{1,13})$/;
 /** Отозванные токены (выход из смены) хранятся до своего срока: список короткий */
 const REVOKED_META = 'revoked_tokens';
 const AUTH_TIMEOUT_MS = 5000;
@@ -1116,7 +1116,7 @@ export function createApp({
         const hint = String(body.hint ?? '').toUpperCase().slice(0, 8);
         const owner = ownerOf(w);
         const mine = r => (r.owner ?? null) === owner;
-        const keyOfState = (st, els, conns) => airportKeyOf(st?.airfieldMode ?? 'SVO', els ?? st?.customElements ?? [], conns ?? st?.customConnections ?? []);
+        const keyOfState = (st, els, conns) => airportKeyOf(st?.airfieldMode ?? 'VDNKH', els ?? st?.customElements ?? [], conns ?? st?.customConnections ?? []);
         const keyOfLive = r => keyOfState(r.host.engine.getState());
         const current = rooms.get(w.room);
         let target = null;

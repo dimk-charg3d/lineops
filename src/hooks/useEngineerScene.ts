@@ -35,6 +35,6 @@ export function useEngineerScene(airfield: BridgeSnapshot['airfield'], session: 
     if (mode === 'VDNKH') return custom && custom.key === key ? custom.scene : vdnkh();
     if (mode === 'SVO') return svo();
     if (mode === 'CUSTOM' && custom && custom.key === key) return custom.scene;
-    return null;
+    return vdnkh();
   }, [mode, key, custom]);
 }

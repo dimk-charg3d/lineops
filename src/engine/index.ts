@@ -10,7 +10,7 @@ export type { CrewOptions, CrewOption } from './types';
 export { parseMetarWeather, WEATHER_PROFILES, WEATHER_ORDER } from '../core/weather';
 
 // Для бота: сцена перрона, картинка маршрута и вызов из стоянки и неисправности
-export { buildSvoScene, buildCustomScene } from '../services/mapScene';
+export { buildSvoScene, buildCustomScene, buildVdnkhScene } from '../services/mapScene';
 export { renderRouteSvg } from '../services/routeImage';
 export { buildCallTask, isAogDefect } from '../services/callFactory';
 export { DEFECT_TYPES } from '../constants';

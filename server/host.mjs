@@ -1604,7 +1604,7 @@ export class ShiftHost {
   /** Полигон смены для навигатора инженера: Шереметьево строится в приложении, свой — присылается целиком по запросу */
   airfieldScene() {
     const s = this.engine.getState();
-    const custom = s.airfieldMode === 'CUSTOM';
+    const custom = s.airfieldMode === 'CUSTOM' || s.airfieldMode === 'VDNKH';
     return { mode: s.airfieldMode, rev: this.airfieldRev, elements: custom ? s.customElements : [], connections: custom ? s.customConnections : [] };
   }
 

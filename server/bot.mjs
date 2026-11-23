@@ -338,9 +338,11 @@ export class LineOpsBot {
     if (!this.renderPng || !host || !n.waypoints || n.waypoints.length < 2) return null;
     const state = host.engine.getState();
     const task = state.tasks.find(t => t.id === n.taskId);
-    const scene = state.airfieldMode === 'CUSTOM'
-      ? this.lib.buildCustomScene(state.customElements || [], state.customConnections || [])
-      : this.lib.buildSvoScene();
+    const scene = state.airfieldMode === 'VDNKH'
+      ? (this.lib.buildVdnkhScene ? this.lib.buildVdnkhScene() : this.lib.buildCustomScene(state.customElements || [], state.customConnections || []))
+      : (state.airfieldMode === 'CUSTOM'
+        ? this.lib.buildCustomScene(state.customElements || [], state.customConnections || [])
+        : this.lib.buildSvoScene());
     const deadline = task?.createdAtSimSec != null ? task.createdAtSimSec + 15 * 60 : null;
     const svg = this.lib.renderRouteSvg({
       scene,
@@ -814,9 +816,11 @@ export class LineOpsBot {
     const path = me?.pathWaypoints;
     if (!this.renderPng || !host || !path || path.length < 2) return null;
     const state = host.engine.getState();
-    const scene = state.airfieldMode === 'CUSTOM'
-      ? this.lib.buildCustomScene(state.customElements || [], state.customConnections || [])
-      : this.lib.buildSvoScene();
+    const scene = state.airfieldMode === 'VDNKH'
+      ? (this.lib.buildVdnkhScene ? this.lib.buildVdnkhScene() : this.lib.buildCustomScene(state.customElements || [], state.customConnections || []))
+      : (state.airfieldMode === 'CUSTOM'
+        ? this.lib.buildCustomScene(state.customElements || [], state.customConnections || [])
+        : this.lib.buildSvoScene());
     const svg = this.lib.renderRouteSvg({
       scene, waypoints: path, title: `Укрытие ${e.shelterLabel}`, subtitle: `ЧС: ${e.label}`,
       chips: ['в укрытие', e.zoneText], footer: 'Оставайтесь в укрытии до отбоя', aog: true, badge: 'ЧС'
