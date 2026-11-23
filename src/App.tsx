@@ -822,10 +822,11 @@ export function App() {
     [tasks]
   );
   const warnMin = getRegulation().slaWarnMin;
+  const standById = useMemo(() => new Map(activeStands.map(s => [s.id, { x: s.x, y: s.y }])), [activeStands]);
   const risks = useMemo(
-    () => slaRisks(tasks, workers, simClockSec, warnMin),
+    () => slaRisks(tasks, workers, simClockSec, warnMin, undefined, standById),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [activeTasksKey, workers.length, slaTick, warnMin]
+    [activeTasksKey, workers.length, slaTick, warnMin, standById]
   );
 
   // Голосовой ассистент LineOps Copilot для диспетчера: предупреждения о риске срыва SLA (Бонус 1, п. 4)

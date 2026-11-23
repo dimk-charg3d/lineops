@@ -44,7 +44,7 @@ export function drawPartsStores(f: Frame, couriers: Courier[]) {
     ctx.font = 'bold 9px "Montserrat Alternates", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    haloText(ctx, `Склад ЗИП · шаттлов ${idle}`, 0, 0, C.parts, T.facilityBg);
+    haloText(ctx, `${idle} шаттл${idle === 1 ? '' : idle < 5 ? 'а' : 'ов'}`, 0, 0, C.parts, T.facilityBg);
     ctx.restore();
   }
 }

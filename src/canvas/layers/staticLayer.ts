@@ -62,13 +62,16 @@ export function drawStaticLayer(
     ctx.fill(groundPaths.apron);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    // рулёжка шириной 23 м, по оси — жёлтая линия, как на аэродроме
+    // рулёжка: тёмное полотно и чёткая тёмно-серая штриховая линия связи
     ctx.strokeStyle = T.taxiway;
-    ctx.lineWidth = 23 * SVO_UNITS_PER_M;
+    ctx.lineWidth = 16 * SVO_UNITS_PER_M;
     ctx.stroke(groundPaths.taxi);
     ctx.strokeStyle = T.taxiwayLine;
-    ctx.lineWidth = hairline(zs);
+    ctx.lineWidth = Math.min(1.2, 1.4 / zs);
+    ctx.lineCap = 'butt';
+    ctx.setLineDash(screenDash([5, 4], zs));
     ctx.stroke(groundPaths.taxi);
+    ctx.setLineDash([]);
     ctx.fillStyle = T.context;
     ctx.strokeStyle = T.contextStroke;
     ctx.lineWidth = 0.5;
@@ -160,11 +163,11 @@ export function drawStaticLayer(
   ctx.lineWidth = roadFillW;
   ctx.stroke(roadPaths.open);
   if (scene.marked) {
-    // съезды с дороги к борту: тонкий пунктир
+    // съезды с дороги к борту и пешеходные связи: тёмно-серый штрих
     ctx.strokeStyle = T.spur;
-    ctx.lineWidth = Math.min(0.7, 0.9 / zs);
+    ctx.lineWidth = Math.min(1.1, 1.3 / zs);
     ctx.lineCap = 'butt';
-    ctx.setLineDash(screenDash([3, 3], zs));
+    ctx.setLineDash(screenDash([4, 4], zs));
     ctx.stroke(groundPaths.spur);
     ctx.setLineDash([]);
   } else {

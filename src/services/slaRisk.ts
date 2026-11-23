@@ -77,12 +77,12 @@ export function slaRisks(
             }
           }
           if (eta == null || !Number.isFinite(eta)) {
-            // Реалистичный гео-расчет времени движения с учетом скорости (пешком 1.2 м/с, машина 6.9 м/с)
+            // Реалистичный гео-расчет времени движения с учетом скорости (пешком 1.39 м/с = 5 км/ч, машина 5.56 м/с = 20 км/ч)
             const standPos = standById?.get(t.standId);
             if (standPos && Number.isFinite(cand.x) && Number.isFinite(cand.y)) {
-              const distM = Math.hypot((cand.x - standPos.x) * 22.0, (cand.y - standPos.y) * 15.4);
-              const speedMps = cand.vehicle === 'APRON_VEHICLE' ? 6.9 : 1.2;
-              eta = Number((distM / speedMps / 60 + (cand.vehicle === 'APRON_VEHICLE' ? 0.5 : 0)).toFixed(1));
+              const distM = Math.hypot((cand.x - standPos.x) * 40.0, (cand.y - standPos.y) * 28.0);
+              const speedMps = cand.vehicle === 'APRON_VEHICLE' ? 5.56 : 1.39;
+              eta = Number((distM / speedMps / 60 + (cand.vehicle === 'APRON_VEHICLE' ? 0.3 : 0)).toFixed(1));
             } else {
               // Дефолтное время движения свободного резерва (2-3 мин)
               eta = 2.5;

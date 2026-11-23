@@ -138,16 +138,25 @@ export function drawMarkedStands(f: Frame, pass: 'ground' | 'labels', o: { stand
         const fs = 8.5 / zs;
         ctx.font = `700 ${fs}px "Montserrat Alternates", sans-serif`;
         const tw = ctx.measureText(s.label).width;
+        let boxY = ly;
+        const bw = tw + 6 / zs;
+        const bh = fs * 1.4;
+        let box = { x: lx - bw / 2, y: boxY - bh / 2, w: bw, h: bh };
+        if (taken.some(r => rectsOverlap(r, box, 1 / zs))) {
+          boxY += bh + 2 / zs;
+          box = { x: lx - bw / 2, y: boxY - bh / 2, w: bw, h: bh };
+        }
+        taken.push(box);
         const bg = stateColor ?? (isSelected ? T.selected : T.badgeBg);
         ctx.fillStyle = bg;
         ctx.strokeStyle = stateColor ?? T.standBorderHover;
         ctx.lineWidth = 0.9 / zs;
         ctx.beginPath();
-        ctx.roundRect(lx - tw / 2 - 3 / zs, ly - fs * 0.7, tw + 6 / zs, fs * 1.4, 3 / zs);
+        ctx.roundRect(box.x, box.y, box.w, box.h, 3 / zs);
         ctx.fill();
         ctx.stroke();
         ctx.fillStyle = stateColor || isSelected ? T.halo : T.standText;
-        ctx.fillText(s.label, lx, ly + 0.5 / zs);
+        ctx.fillText(s.label, lx, boxY + 0.5 / zs);
       } else if (smallLabels) {
         const box = { x: lx - s.label.length * 1.15 - 0.5, y: ly - 2.0, w: s.label.length * 2.3 + 1.0, h: 4.0 };
         if (!taken.some(r => rectsOverlap(r, box))) {

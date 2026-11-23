@@ -35,14 +35,14 @@ export const MAP_THEME = {
     badgeBg: 'rgba(10, 14, 19, 0.92)',
     apron: '#111821',
     taxiway: '#18212c',
-    taxiwayLine: 'rgba(234, 179, 8, 0.28)',
+    taxiwayLine: 'rgba(100, 116, 139, 0.65)',
     context: '#0f151c',
     contextStroke: '#1b2430',
     standLead: 'rgba(234, 196, 110, 0.5)',
     ghostFill: 'rgba(148, 163, 184, 0.05)',
     ghostStroke: 'rgba(148, 163, 184, 0.3)',
     standNum: '#b8c4d4',
-    spur: 'rgba(148, 163, 184, 0.28)'
+    spur: 'rgba(100, 116, 139, 0.65)'
   },
   light: {
     bg: '#f4f6f9',
@@ -77,14 +77,14 @@ export const MAP_THEME = {
     badgeBg: 'rgba(255, 255, 255, 0.95)',
     apron: '#e7ebf0',
     taxiway: '#d9dfe7',
-    taxiwayLine: 'rgba(202, 138, 4, 0.4)',
+    taxiwayLine: 'rgba(100, 116, 139, 0.7)',
     context: '#e9edf2',
     contextStroke: '#d4dbe4',
     standLead: 'rgba(161, 98, 7, 0.45)',
     ghostFill: 'rgba(71, 85, 105, 0.05)',
     ghostStroke: 'rgba(71, 85, 105, 0.32)',
     standNum: '#334155',
-    spur: 'rgba(100, 116, 139, 0.4)'
+    spur: 'rgba(100, 116, 139, 0.7)'
   }
 };
 

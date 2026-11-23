@@ -274,11 +274,9 @@ for feat in roads['features']:
         ckind = 'ROAD'
     elif rtype == 'service':
         ckind = 'SERVICE'
-    elif rtype == 'taxi':
+    elif rtype == 'taxi' or rtype == 'runway':
         ckind = 'TAXIWAY'
         taxiways.append(pts)
-    elif rtype == 'runway':
-        ckind = 'TAXIWAY'
     else:
         ckind = 'SERVICE'
         
