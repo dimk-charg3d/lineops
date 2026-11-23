@@ -19,7 +19,7 @@ import { setClockOrigin } from '../utils/time';
 import { DEFAULT_SHIFT_START_HOUR } from '../core/dayPart';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BridgeSnapshot, isSnapshotFresh, openBridgeChannel, parseBridgeMessage } from '../services/engineerBridge';
-import { LinkStatus, ServerLink, Session, WorkerOption, fetchWorkers, login, loadSession, logoutRemote, probeServer, saveSession } from '../services/serverLink';
+import { LinkStatus, ServerLink, Session, WorkerOption, apiFetch, fetchWorkers, login, loadSession, logoutRemote, probeServer, saveSession } from '../services/serverLink';
 import { EngineerFeed, selectEngineerView } from '../components/EngineerFeed';
 import { CATEGORY_WORD, EngineerProfile } from '../components/EngineerProfile';
 import { AogAlarm, AogRaisedBanner, aogNoticeKey, isAogAlarm, isAogRaisedNotice, useAogAlarmSound, useAogNoticeAcks } from '../components/AogAlarm';
@@ -515,7 +515,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
       getOfflineGpsPoints().then(async pts => {
         if (!pts || pts.length === 0) return;
         try {
-          const res = await fetch('/api/v1/track', {
+          const res = await apiFetch('api/v1/track', undefined, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',

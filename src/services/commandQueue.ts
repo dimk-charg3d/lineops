@@ -38,7 +38,15 @@ export class CommandQueue {
   /** Поставить действие. На один вызов действует последний ответ: передумал без связи — уйдёт только он */
   enqueue(cmd: QueuedCommand['cmd']): QueuedCommand {
     const item = { cid: `${this.now().toString(36)}-${++this.seq}`, cmd, at: this.now() };
-    const replaces = (o: QueuedCommand) => cmd.type === 'RESPOND' && o.cmd.type === 'RESPOND' && o.cmd.notificationId === cmd.notificationId && o.cid !== this.sentCid;
+    const replaces = (o: QueuedCommand) => {
+      if (o.cid === this.sentCid) return false;
+      if (cmd.type === 'RESPOND' && o.cmd.type === 'RESPOND' && o.cmd.notificationId === cmd.notificationId) return true;
+      if (cmd.type === 'ARRIVED_ON_SITE' && o.cmd.type === 'ARRIVED_ON_SITE' && o.cmd.taskId === cmd.taskId) return true;
+      if (cmd.type === 'FINISH_WORK' && o.cmd.type === 'FINISH_WORK' && o.cmd.taskId === cmd.taskId) return true;
+      if (cmd.type === 'SET_PRIORITY' && o.cmd.type === 'SET_PRIORITY' && o.cmd.taskId === cmd.taskId) return true;
+      if (cmd.type === 'MCC_FINDING' && o.cmd.type === 'MCC_FINDING' && o.cmd.taskId === cmd.taskId) return true;
+      return false;
+    };
     this.items = [...this.items.filter(o => !replaces(o)), item];
     this.save();
     return item;
