@@ -62,6 +62,8 @@ const EVENT_TEXT = {
   command_rejected: d => `Команда ${d.type ?? '?'} отклонена: ${d.code}`,
   command_failed: d => `Команда ${d.type ?? '?'} не выполнена ядром`,
   aog_no_reply: () => 'AOG: нет ответа инженера',
+  track_error: d => `Ошибка приёма данных: ${d.obj ?? ''} (${d.reason ?? 'некорректная точка'})`,
+  track_fix: d => `Геопозиция ${d.obj}: ${d.applied ? 'принята' : 'отклонена'}`,
   priority_changed: d => `Приоритет вызова ${d.taskId}: ${d.from} → ${d.to}${d.by === 'ENGINEER' ? ` (инженер${d.workerName ? ` ${d.workerName}` : ''})` : d.by === 'MCC' ? ' (решение MCC)' : ' (диспетчер)'}`,
   shift_resumed: d => `Смена продолжена с закрытой ${d.from}`,
   room_opened: () => 'Смена открыта',

@@ -334,10 +334,22 @@ public class MainActivity extends Activity {
         if (gpsListener != null) return;
         LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
         gpsListener = new LocationListener() {
+            private Location lastLoc = null;
+
             @Override public void onLocationChanged(Location l) {
-                if (l != null && web != null) {
-                    web.post(() -> web.evaluateJavascript("window.__lineopsGps&&window.__lineopsGps(" + l.getLatitude() + "," + l.getLongitude() + "," + l.getAccuracy() + ")", null));
+                if (l == null || web == null) return;
+                // Отсекаем грубые точки от сотовых вышек с погрешностью хуже 25 метров
+                if (l.hasAccuracy() && l.getAccuracy() > 25.0f) return;
+                // Защита от дребезга между провайдерами: если недавно была качественная точка,
+                // не перебиваем её менее точной точкой другого провайдера
+                long now = System.currentTimeMillis();
+                if (lastLoc != null && (now - lastLoc.getTime() < 4000)) {
+                    if (l.hasAccuracy() && lastLoc.hasAccuracy() && l.getAccuracy() > lastLoc.getAccuracy() * 1.5f) {
+                        return;
+                    }
                 }
+                lastLoc = l;
+                web.post(() -> web.evaluateJavascript("window.__lineopsGps&&window.__lineopsGps(" + l.getLatitude() + "," + l.getLongitude() + "," + l.getAccuracy() + ")", null));
             }
             @Override public void onStatusChanged(String provider, int status, Bundle extras) { }
             @Override public void onProviderEnabled(String provider) { }
@@ -354,16 +366,25 @@ public class MainActivity extends Activity {
                 }
             } catch (SecurityException ignored) {}
         }
-        if (best != null) {
+        if (best != null && (!best.hasAccuracy() || best.getAccuracy() <= 25.0f)) {
             gpsListener.onLocationChanged(best);
         }
 
         boolean anyRegistered = false;
-        String[] providers = { "fused", LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER };
-        for (String p : providers) {
+        // Регистрируем высокоточные провайдеры (fused, GPS). Сеть (network) подключаем только если GPS/fused недоступны
+        String[] highAccProviders = { "fused", LocationManager.GPS_PROVIDER };
+        for (String p : highAccProviders) {
             try {
                 if (lm.getProvider(p) != null && lm.isProviderEnabled(p)) {
-                    lm.requestLocationUpdates(p, 1000, 0, gpsListener);
+                    lm.requestLocationUpdates(p, 500, 0, gpsListener);
+                    anyRegistered = true;
+                }
+            } catch (Exception ignored) {}
+        }
+        if (!anyRegistered) {
+            try {
+                if (lm.getProvider(LocationManager.NETWORK_PROVIDER) != null && lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1000, 0, gpsListener);
                     anyRegistered = true;
                 }
             } catch (Exception ignored) {}

@@ -789,6 +789,28 @@ export function App() {
     [activeTasksKey, workers.length, slaTick, warnMin]
   );
 
+  // Голосовой ассистент LineOps Copilot для диспетчера: предупреждения о риске срыва SLA (Бонус 1, п. 4)
+  const lastRiskVoiceRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (risks.length === 0) return;
+    const top = risks[0];
+    const riskKey = `${top.taskId}:${top.lateMin > 0 ? 'late' : 'warn'}`;
+    if (riskKey === lastRiskVoiceRef.current) return;
+    lastRiskVoiceRef.current = riskKey;
+    try {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        if (window.speechSynthesis.paused) window.speechSynthesis.resume();
+        const alt = top.alternativeWorkerName ? `. Рекомендуется: ${top.alternativeWorkerName}` : '';
+        const phrase = `Внимание диспетчера: риск срыва норматива на ${top.standLabel}${alt}`;
+        const u = new SpeechSynthesisUtterance(phrase);
+        u.lang = 'ru-RU';
+        u.rate = 1.05;
+        u.volume = 1.0;
+        window.speechSynthesis.speak(u);
+      }
+    } catch {}
+  }, [risks]);
+
   const bridge = useEngineerBridge({ workers, tasks, notifications: crewNotifications, simClockSec, shiftStartHour, airfieldMode, onRespond: respondToNotification, onWithdraw: handleEngineerWithdraw,
     onSetPriority: (taskId, priority, workerId) => setTaskPriority(taskId, priority, 'ENGINEER', workerId), emergency, onEmergencyAck: emergencyAck,
     onMccFinding: (taskId, finding, workerId, note) => mccFinding(taskId, finding, workerId, note),

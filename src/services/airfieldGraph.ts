@@ -548,7 +548,22 @@ export function computeCustomAirfieldRoute(
       }
       if (segSpd !== undefined) break;
     }
-    const speedKmH = isVeh ? Math.max(ws.vehicleKmH, segSpd ?? ws.vehicleKmH) : Math.min(ws.pedestrianKmH, segSpd ?? ws.pedestrianKmH);
+    // Регламент скоростей спецтранспорта (п. 4.1 ТЗ ИТ-2026):
+    // 5 км/ч — подъезд к ВС и маневрирование в зоне обслуживания (в радиусе 25м от стоянки);
+    // 8 / 10 / 20 км/ч — по сегментам дорожного графа
+    const isNearStand = distBetweenMeters(fullPath[i + 1], target) <= 25 || (i === fullPath.length - 2);
+    let speedKmH: number;
+    if (isVeh) {
+      if (isNearStand) {
+        speedKmH = 5;
+      } else if (segSpd !== undefined) {
+        speedKmH = segSpd;
+      } else {
+        speedKmH = ws.vehicleKmH;
+      }
+    } else {
+      speedKmH = Math.min(ws.pedestrianKmH, segSpd ?? ws.pedestrianKmH);
+    }
     totalDurationMin += d / ((Math.max(1, speedKmH) * 1000) / 60);
   }
 

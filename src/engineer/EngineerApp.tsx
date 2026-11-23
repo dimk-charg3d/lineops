@@ -394,12 +394,28 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   const arriveOnSite = useCallback((taskId: string) => act({ type: 'ARRIVED_ON_SITE', taskId }), [act]);
 
   // GPS — по выбору инженера: разрешение спрашивает браузер, точки уходят, только пока есть связь
+  // Офлайн-буфер GPS (Бонус 2): копит точки при обрыве сети и досылает пакетом в /api/v1/track
+  const offlineGpsRef = useRef<Array<{ obj: string; lat: number; lon: number; t: string; acc?: number; spd?: number }>>([]);
   const [gpsOn, setGpsOn] = useState(false);
   const [gpsState, setGpsState] = useState<string | null>(null);
   const meRef = useRef<{ x: number; y: number } | null>(null);
   const gpsWorker = snapshot?.workers.find(w => w.id === session?.workerId);
   meRef.current = gpsWorker ? { x: gpsWorker.x, y: gpsWorker.y } : null;
   const isVdnkh = (snapshot?.airfield?.mode ?? 'VDNKH') === 'VDNKH';
+
+  // Автоматический сброс накопленного офлайн-буфера при восстановлении связи
+  useEffect(() => {
+    if (status === 'open' && offlineGpsRef.current.length > 0) {
+      const batch = [...offlineGpsRef.current];
+      offlineGpsRef.current = [];
+      fetch('/api/v1/track', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ points: batch })
+      }).catch(() => {});
+    }
+  }, [status]);
+
   useEffect(() => {
     if (!gpsOn || status === 'preempted') { setGpsState(null); return; }
     const mapper = isVdnkh
@@ -409,15 +425,40 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
       (lat, lon, accuracy) => {
         const anchor = meRef.current || { x: 50, y: 50 };
         const fix = mapper.map(lat, lon, accuracy, anchor);
-        linkRef.current?.send({ t: 'gps', ...fix, lat, lon });
+        const pt = {
+          obj: session?.workerId || 'e-01',
+          lat,
+          lon,
+          t: new Date().toISOString(),
+          acc: fix.accuracyM,
+          spd: 0
+        };
+        if (linkRef.current && status === 'open') {
+          if (offlineGpsRef.current.length > 0) {
+            const batch = [...offlineGpsRef.current, pt];
+            offlineGpsRef.current = [];
+            fetch('/api/v1/track', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ points: batch })
+            }).catch(() => {});
+          }
+          linkRef.current.send({ t: 'gps', ...fix, lat, lon });
+        } else {
+          if (offlineGpsRef.current.length < 300) {
+            offlineGpsRef.current.push(pt);
+          }
+        }
         const polyName = isVdnkh ? 'ВДНХ' : 'перрон';
+        const offlineCount = offlineGpsRef.current.length;
+        const offlineTag = offlineCount > 0 ? ` · Офлайн-буфер: ${offlineCount} тчк` : '';
         setGpsState(fix.relative
-          ? `GPS (×25) · [${fix.x.toFixed(1)}%, ${fix.y.toFixed(1)}%] · ±${Math.round(fix.accuracyM)}м`
-          : `GPS на полигоне (${polyName}) · ±${Math.round(fix.accuracyM)}м`);
+          ? `GPS (×25) · [${fix.x.toFixed(1)}%, ${fix.y.toFixed(1)}%] · ±${Math.round(fix.accuracyM)}м${offlineTag}`
+          : `GPS на полигоне (${polyName}) · ±${Math.round(fix.accuracyM)}м${offlineTag}`);
       },
       p => setGpsState(GPS_PROBLEM_TEXT[p])
     );
-  }, [gpsOn, status, isVdnkh]);
+  }, [gpsOn, status, isVdnkh, session?.workerId]);
 
   // Тревога AOG: полноэкранный сигнал с сиреной, пока вызов ждёт ответа;
   // и сирена с баннером, если принятый вызов стал AOG по объявлению другого (у объявившего её нет)

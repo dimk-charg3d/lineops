@@ -234,12 +234,42 @@ export function drawSchematicStands(f: Frame, o: { tasks: OtoTask[]; selectedSta
     const tint = stateColor ?? coverColor;
 
     ctx.save();
+    // Яркая аэродромная разметка стоянки в стиле СВО (ореол, круг стоянки и Т-линия)
+    const standRadius = Math.max(14, 18 * s.k);
+    const glowRadius = Math.max(22, 28 * s.k);
+    const glow = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, glowRadius);
+    const glowColor = tint || (isSelected ? '#8B9CFF' : '#38bdf8');
+    glow.addColorStop(0, `${glowColor}44`);
+    glow.addColorStop(0.65, `${glowColor}18`);
+    glow.addColorStop(1, `${glowColor}00`);
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, glowRadius, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Круговой контур стоянки
+    ctx.strokeStyle = tint || (isSelected ? '#8B9CFF' : 'rgba(56, 189, 248, 0.65)');
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, standRadius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Жёлтая осевая Т-отметка стоянки ВС
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(s.x, s.y - standRadius * 0.65);
+    ctx.lineTo(s.x, s.y + standRadius * 0.65);
+    ctx.moveTo(s.x - 5 * s.k, s.y + standRadius * 0.35);
+    ctx.lineTo(s.x + 5 * s.k, s.y + standRadius * 0.35);
+    ctx.stroke();
+
     // Пульсирующая рамка: у стоянки идёт работа или она выбрана
     if (task || isSelected) {
       const pulse = 3 + Math.sin(now / 180) * 1.6;
       ctx.strokeStyle = isSelected ? T.selected : stateColor!;
-      ctx.globalAlpha = 0.45;
-      ctx.lineWidth = 1.4;
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = 1.6;
       ctx.setLineDash([2, 4]);
       ctx.lineDashOffset = dashOffset;
       ctx.beginPath();
@@ -249,19 +279,19 @@ export function drawSchematicStands(f: Frame, o: { tasks: OtoTask[]; selectedSta
       ctx.globalAlpha = 1;
     }
 
-    ctx.fillStyle = T.standBg;
+    ctx.fillStyle = '#0f172a';
     ctx.beginPath();
     ctx.roundRect(r.x, r.y, r.w, r.h, 5 * s.k);
     ctx.fill();
     if (tint) {
-      ctx.fillStyle = `${tint}2e`;
+      ctx.fillStyle = `${tint}3d`;
       ctx.fill();
     }
-    ctx.strokeStyle = isSelected ? T.selected : tint ?? (isHovered ? T.standBorderHover : T.standBorder);
-    ctx.lineWidth = (isSelected ? 2.6 : tint || isHovered ? 2 : 1.2) * Math.max(0.5, s.k);
+    ctx.strokeStyle = isSelected ? '#8B9CFF' : tint ?? (isHovered ? '#60a5fa' : '#38bdf8');
+    ctx.lineWidth = (isSelected ? 2.6 : tint || isHovered ? 2 : 1.6) * Math.max(0.6, s.k);
     if (isSelected) {
-      ctx.shadowColor = T.selected;
-      ctx.shadowBlur = 8;
+      ctx.shadowColor = '#8B9CFF';
+      ctx.shadowBlur = 10;
     }
     ctx.stroke();
     ctx.shadowBlur = 0;
@@ -278,13 +308,13 @@ export function drawSchematicStands(f: Frame, o: { tasks: OtoTask[]; selectedSta
       fs -= 1 * s.k;
       ctx.font = `700 ${fs}px "Montserrat Alternates", sans-serif`;
     }
-    ctx.fillStyle = stateColor ?? T.standText;
+    ctx.fillStyle = stateColor ?? (isSelected ? '#ffffff' : '#f8fafc');
     // Номер мельче 4.5 пикселей не прочесть: на общем виде остаются одни плашки, цифры появляются при приближении
     const readable = fs * zs >= 4.5;
     if (readable) ctx.fillText(s.label, s.x, compact ? s.y : s.y - 5 * s.k);
     if (!compact && readable) {
       ctx.font = `600 ${8.5 * s.k}px "Montserrat Alternates", sans-serif`;
-      ctx.fillStyle = T.standSub;
+      ctx.fillStyle = '#94a3b8';
       ctx.fillText(shortAircraft(s.aircraftType), s.x, s.y + 9 * s.k);
     }
 

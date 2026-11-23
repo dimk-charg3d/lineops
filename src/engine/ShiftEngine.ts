@@ -2200,7 +2200,10 @@ export class ShiftEngine {
     const path = worker.pathWaypoints ?? [];
     if (path.length < 2) return { worker: placed, settled: false };
     const end = path[path.length - 1];
-    const distM = Math.hypot((end.x - fix.x) * 40, (end.y - fix.y) * 28);
+    const isVdnkh = this.airfieldMode === 'VDNKH';
+    const scaleX = isVdnkh ? 22.0 : 40.0;
+    const scaleY = isVdnkh ? 15.4 : 28.0;
+    const distM = Math.hypot((end.x - fix.x) * scaleX, (end.y - fix.y) * scaleY);
     const currentTask = worker.currentTaskId ? this.tasks.find(t => t.id === worker.currentTaskId) : undefined;
     const inZone = distM <= GPS_ARRIVED_M || (currentTask ? this.isInStandZone(currentTask.standId, fix) : false);
     if (inZone) {

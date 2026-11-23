@@ -37,30 +37,97 @@ export function snapToVdnkhRoads(pt: { x: number; y: number }): { x: number; y: 
 }
 
 export class GpsMapper {
-  private anchor: { dx: number; dy: number } | null = null;
+  private anchor: { lat0: number; lon0: number; startX: number; startY: number } | null = null;
+  private filteredDisp: { north: number; east: number } | null = null;
   private readonly toMap: (lat: number, lon: number) => { x: number; y: number };
   private readonly isInside: (p: { x: number; y: number }) => boolean;
   private readonly shouldSnap: boolean;
+  private readonly sensitivity: number;
+  private readonly isVdnkh: boolean;
 
   constructor(
     toMap?: (lat: number, lon: number) => { x: number; y: number },
     isInside?: (p: { x: number; y: number }) => boolean,
-    shouldSnap = false
+    shouldSnap = false,
+    sensitivity = 1.0,
+    isVdnkh = true
   ) {
     this.toMap = toMap || latLonToMap;
     this.isInside = isInside || insideMap;
     this.shouldSnap = shouldSnap;
+    this.sensitivity = sensitivity;
+    this.isVdnkh = isVdnkh;
+  }
+
+  reset() {
+    this.anchor = null;
+    this.filteredDisp = null;
   }
 
   /** current — где инженер на карте сейчас: нужно только для привязки вне аэродрома */
   map(lat: number, lon: number, accuracyM: number, current: { x: number; y: number }): GpsFix {
+    // Высокочувствительный режим: усиливает каждое мелкое смещение в sensitivity раз
+    if (this.sensitivity > 1.0) {
+      if (!this.anchor || !this.filteredDisp) {
+        this.anchor = { lat0: lat, lon0: lon, startX: current.x, startY: current.y };
+        this.filteredDisp = { north: 0, east: 0 };
+        return { x: current.x, y: current.y, accuracyM, relative: true };
+      }
+
+      const rawNorth = (lat - this.anchor.lat0) * 110540.0;
+      const rawEast = (lon - this.anchor.lon0) * (Math.cos((lat * Math.PI) / 180) * 111320.0);
+
+      const dNorth = rawNorth - this.filteredDisp.north;
+      const dEast = rawEast - this.filteredDisp.east;
+      const distChange = Math.hypot(dNorth, dEast);
+
+      // Шумовой порог (deadband): естественное дрожание GPS на месте (0.3-0.6м)
+      // Квадратичное демпфирование мелких флуктуаций устраняет дрожание без потери чувствительности
+      const deadband = 0.55;
+      let factor = 1.0;
+      if (distChange < deadband) {
+        factor = (distChange / deadband) ** 2;
+      }
+
+      // Адаптивное сглаживание: на быстрых шагах отклик мгновенный, на мелких — плавная фильтрация
+      const alpha = Math.min(1.0, 0.45 + Math.min(0.55, (distChange / 1.8) * 0.55));
+      this.filteredDisp.north += dNorth * factor * alpha;
+      this.filteredDisp.east += dEast * factor * alpha;
+
+      const mPerPctX = this.isVdnkh ? 16.0 : 40.0;
+      const mPerPctY = this.isVdnkh ? 11.2 : 28.0;
+
+      const dxPct = (this.filteredDisp.east / mPerPctX) * this.sensitivity;
+      const dyPct = (-this.filteredDisp.north / mPerPctY) * this.sensitivity;
+
+      const x = Math.max(1, Math.min(99, Math.round((this.anchor.startX + dxPct) * 1000) / 1000));
+      const y = Math.max(1, Math.min(99, Math.round((this.anchor.startY + dyPct) * 1000) / 1000));
+
+      return { x, y, accuracyM, relative: true };
+    }
+
     let p = this.toMap(lat, lon);
-    if (this.shouldSnap) p = snapToVdnkhRoads(p);
-    if (this.isInside(p)) { this.anchor = null; return { ...p, accuracyM, relative: false }; }
-    if (!this.anchor) this.anchor = { dx: current.x - p.x, dy: current.y - p.y };
-    let anchored = { x: Math.max(0, Math.min(100, p.x + this.anchor.dx)), y: Math.max(0, Math.min(100, p.y + this.anchor.dy)) };
-    if (this.shouldSnap) anchored = snapToVdnkhRoads(anchored);
-    return { ...anchored, accuracyM, relative: true };
+    if (this.isInside(p)) {
+      this.anchor = null;
+      if (this.shouldSnap) p = snapToVdnkhRoads(p);
+      return { ...p, accuracyM, relative: false };
+    }
+
+    if (!this.anchor) {
+      this.anchor = { lat0: lat, lon0: lon, startX: current.x, startY: current.y };
+      return { x: current.x, y: current.y, accuracyM, relative: true };
+    }
+
+    const p0 = this.toMap(this.anchor.lat0, this.anchor.lon0);
+    let x = Math.max(0, Math.min(100, current.x + (p.x - p0.x)));
+    let y = Math.max(0, Math.min(100, current.y + (p.y - p0.y)));
+
+    if (this.shouldSnap) {
+      const snapped = snapToVdnkhRoads({ x, y });
+      return { ...snapped, accuracyM, relative: true };
+    }
+
+    return { x, y, accuracyM, relative: true };
   }
 }
 

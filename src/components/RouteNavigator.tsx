@@ -171,10 +171,14 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({
     if (!voiceRef.current || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     try {
       playNavChime();
+      if (window.speechSynthesis.paused) {
+        window.speechSynthesis.resume();
+      }
       window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(text);
       u.lang = 'ru-RU';
       u.rate = 1.05;
+      u.volume = 1.0;
       window.speechSynthesis.speak(u);
     } catch {}
   };
@@ -439,8 +443,8 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({
             const next = !voiceEnabled;
             setVoiceEnabled(next);
             try { localStorage.setItem(VOICE_STORAGE_KEY, String(next)); } catch {}
-            if (next && step) {
-              speakPrompt(instruction(step, destLabel));
+            if (next) {
+              speakPrompt(step ? instruction(step, destLabel) : `LineOps Copilot активен. Направление: ${destLabel}.`);
             }
           }}
           title={voiceEnabled ? 'Голосовые подсказки включены (такси-режим)' : 'Включить голосовые подсказки'}
