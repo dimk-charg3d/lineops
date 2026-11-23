@@ -194,7 +194,7 @@ describe('Алгоритм назначения', () => {
   it('живая смена работает под любым алгоритмом: вызов назначен допущенному свободному', () => {
     for (const algorithm of ['GLOBAL', 'GREEDY', 'DIRECT', 'ZONE', 'FIFO'] as const) {
       const e = new ShiftEngine({ now: () => 0, rand: () => 0.5 });
-      e.dispatch({ type: 'SET_REGULATION', regulation: { algorithm } });
+      e.dispatch({ type: 'SET_REGULATION', regulation: { algorithm, dispatchMode: 'AUTO' } });
       const stand = e.getStands()[3];
       const t = buildCallTask({ id: `T-${algorithm}`, stand, faultId: getFaultById('fault_chip_detector')!.id })!;
       e.dispatch({ type: 'CREATE_CALL', task: t });

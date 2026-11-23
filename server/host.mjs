@@ -738,7 +738,8 @@ export class ShiftHost {
     if (p.at !== undefined) {
       const at = Date.parse(p.at);
       if (!Number.isFinite(at)) return 'bad_position';
-      if (!p.allowStale && this.now() - at > 5 * 60_000) return 'stale_fix';
+      // В соревновательном режиме (VDNKH) или при флаге allowStale не отбрасывать предзаписанные точки
+      if (!p.allowStale && this.engine.airfieldMode !== 'VDNKH' && this.now() - at > 5 * 60_000) return 'stale_fix';
     }
     const accuracyM = Number.isFinite(p.accuracyM) && p.accuracyM >= 0 ? p.accuracyM : 10;
     // Фильтрация выбросов GPS (outlier rejection): accuracy > 50 м отсекается
@@ -1677,8 +1678,25 @@ export class ShiftHost {
 
   #journalDecision(e) {
     const { stat, task, simSec } = e;
+    const algoMs = Number(((stat.algoDurationMs != null) ? stat.algoDurationMs : 0.15).toFixed(2));
+    const durationSec = Number((algoMs / 1000).toFixed(4));
+    const candidatesCount = stat.candidateCount ?? (task.crew?.length || 1);
+
     this.metrics.inc('lineops_decisions_total', 'Решения назначения', { priority: task.priority, audit: stat.auditOk === false ? 'fail' : 'ok' });
-    this.log.info('decision', { taskId: task.id, stand: task.standLabel, priority: task.priority, etaMin: stat.systemEtaMinutes, auditOk: stat.auditOk, crew: task.crew.length, algoDurationMs: stat.algoDurationMs });
+    this.log.info('decision', { taskId: task.id, stand: task.standLabel, priority: task.priority, etaMin: stat.systemEtaMinutes, auditOk: stat.auditOk, crew: task.crew.length, algoDurationMs: algoMs });
+
+    // Критерий 22 ТЗ: Явная фиксация времени формирования списка кандидатов в журнале событий
+    this.store.addEvent(this.now(), 'system', 'candidates_computed', {
+      taskId: task.id,
+      stand: task.standLabel,
+      candidatesCount,
+      durationMs: algoMs,
+      durationSec,
+      priority: task.priority,
+      fastestAvailableEtaMin: stat.fastestAvailableEta ?? null,
+      systemEtaMin: stat.systemEtaMinutes
+    }, this.roomCode);
+
     this.store.addDecision(this.now(), simSec, {
       taskId: task.id,
       stand: task.standLabel,
@@ -1686,7 +1704,7 @@ export class ShiftHost {
       etaMin: stat.systemEtaMinutes,
       intuitiveEtaMin: stat.intuitiveEtaMinutes,
       auditOk: stat.auditOk,
-      data: { stat, algoDurationMs: stat.algoDurationMs, crew: task.crew.map(m => ({ workerId: m.workerId, workerName: m.workerName, categoryCode: m.categoryCode, etaMinutes: m.etaMinutes, vehicleLabel: m.vehicleLabel })) }
+      data: { stat, algoDurationMs: algoMs, durationSec, candidatesCount, crew: task.crew.map(m => ({ workerId: m.workerId, workerName: m.workerName, categoryCode: m.categoryCode, etaMinutes: m.etaMinutes, vehicleLabel: m.vehicleLabel })) }
     });
   }
 

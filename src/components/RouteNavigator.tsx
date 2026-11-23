@@ -39,8 +39,8 @@ const K_FOLLOW = 1.4;
 const M_PER_UNIT = 4;
 const STAND_LABEL_RADIUS_M = 140;
 /** Масштаб, который задаёт сам инженер (кнопки, щипок, колесо): множитель к масштабу камеры */
-const ZOOM_MIN = 0.35;
-const ZOOM_MAX = 6;
+const ZOOM_MIN = 0.06;
+const ZOOM_MAX = 8;
 const clampZoom = (z: number) => Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z));
 
 const VOICE_STORAGE_KEY = 'lineops.nav.voice';
@@ -85,6 +85,10 @@ interface RouteNavigatorProps {
   viaParts?: boolean;
   /** Кастомный цвет линии маршрута */
   pathColor?: string;
+  /** Инженер на транспорте (если пешком — скоростной режим не действует) */
+  isVehicle?: boolean;
+  /** Инженер уже прибыл на место стоянки */
+  isOnSite?: boolean;
 }
 
 const STEP_ICON: Record<NextStep['kind'], React.ComponentType<{ className?: string }>> = {
@@ -120,7 +124,9 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({
   etaMinutes,
   closures,
   viaParts,
-  pathColor
+  pathColor,
+  isVehicle = false,
+  isOnSite = false
 }) => {
   const activeColor = pathColor || (viaParts ? '#a855f7' : '#3b82f6');
   const destLabel = destination.toLowerCase().includes('стоянка') ? destination : `Стоянка ${destination}`;
@@ -160,16 +166,24 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({
     ready: false,
     shownStep: '' as string,
     shownLeft: -1,
-    lastSpokenKey: '' as string,
-    spokenManeuverIdx: -1,
-    spokenNearIdx: -1,
+    lastDestination: '' as string,
+    spokenFarManeuvers: new Set<number>(),
+    spokenNearManeuvers: new Set<number>(),
     announcedApproaching: false,
     announcedArrived: false,
-    lastSpeakMs: 0
+    lastSpeakMs: 0,
+    lastSpokenText: ''
   });
 
   const speakPrompt = (text: string) => {
-    if (!voiceRef.current) return;
+    if (!voiceRef.current || !text) return;
+    const now = Date.now();
+    // Защита от заикания: фразы не должны перебивать друг друга (пауза минимум 3.8 с)
+    if (now - live.current.lastSpeakMs < 3800) return;
+    if (text === live.current.lastSpokenText && now - live.current.lastSpeakMs < 15000) return;
+    live.current.lastSpeakMs = now;
+    live.current.lastSpokenText = text;
+
     if (nativeSpeak(text)) return;
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     try {
@@ -189,36 +203,77 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({
   // Озвучка при построении нового маршрута (как в такси)
   useEffect(() => {
     const L = live.current;
-    if (key && key !== L.lastSpokenKey && route.total > 15) {
-      L.lastSpokenKey = key;
-      L.spokenManeuverIdx = -1;
-      L.spokenNearIdx = -1;
+    if (destLabel && destLabel !== L.lastDestination && route.total > 20) {
+      L.lastDestination = destLabel;
+      L.spokenFarManeuvers.clear();
+      L.spokenNearManeuvers.clear();
       L.announcedApproaching = false;
       L.announcedArrived = false;
       const targetText = viaParts ? 'Маршрут построен: сначала на склад ЗИП за деталями' : `Маршрут построен. ${destLabel}`;
       speakPrompt(`${targetText}. Дистанция ${formatDistance(route.total)}.`);
     }
-  }, [key, destLabel, viaParts, route.total]);
+  }, [destLabel, viaParts, route.total]);
 
-  // Масштаб инженера живёт вне React: кадр читает его каждый раз, перерисовка не нужна
+  // Масштаб инженера и сдвиг карты живут вне React: кадр читает их каждый раз, перерисовка не нужна
   const zoom = useRef(1);
+  const pan = useRef({ x: 0, y: 0 });
+  const camK = useRef(1);
+  const camRot = useRef(0);
   const boxRef = useRef<HTMLDivElement>(null);
   const zoomBy = (f: number) => { zoom.current = clampZoom(zoom.current * f); };
 
-  // Щипок двумя пальцами и колесо мыши: страница при этом не масштабируется и не прокручивается
+  // Перетаскивание одним пальцем/мышью, щипок двумя пальцами, колесо мыши и сброс по двойному тапу
   useEffect(() => {
     const el = boxRef.current;
     if (!el) return;
     const pts = new Map<number, { x: number; y: number }>();
     let pinch = 0;
+    let lastTapTime = 0;
+    let lastTapPos = { x: 0, y: 0 };
     const gap = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
-    const down = (e: PointerEvent) => { pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (pts.size === 2) pinch = gap(); };
+
+    const down = (e: PointerEvent) => {
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pts.size === 1) {
+        const now = Date.now();
+        const dist = Math.hypot(e.clientX - lastTapPos.x, e.clientY - lastTapPos.y);
+        if (now - lastTapTime < 350 && dist < 30) {
+          // Двойной тап: возврат к центру и сброс масштаба
+          pan.current = { x: 0, y: 0 };
+          zoom.current = 1;
+          lastTapTime = 0;
+        } else {
+          lastTapTime = now;
+          lastTapPos = { x: e.clientX, y: e.clientY };
+        }
+      } else if (pts.size === 2) {
+        pinch = gap();
+      }
+    };
+
     const move = (e: PointerEvent) => {
       if (!pts.has(e.pointerId)) return;
+      const prev = pts.get(e.pointerId)!;
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (pts.size === 2 && pinch > 0) { const g = gap(); if (g > 0) { zoomBy(g / pinch); pinch = g; } }
+      if (pts.size === 2 && pinch > 0) {
+        const g = gap();
+        if (g > 0) { zoomBy(g / pinch); pinch = g; }
+      } else if (pts.size === 1) {
+        const dx = e.clientX - prev.x;
+        const dy = e.clientY - prev.y;
+        const k = camK.current || 1;
+        const rot = camRot.current || 0;
+        const cos = Math.cos(rot);
+        const sin = Math.sin(rot);
+        pan.current.x += -(dx * cos + dy * sin) / k;
+        pan.current.y += -(-dx * sin + dy * cos) / k;
+      }
     };
-    const up = (e: PointerEvent) => { pts.delete(e.pointerId); pinch = pts.size === 2 ? gap() : 0; };
+
+    const up = (e: PointerEvent) => {
+      pts.delete(e.pointerId);
+      pinch = pts.size === 2 ? gap() : 0;
+    };
     const wheel = (e: WheelEvent) => { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15); };
     el.addEventListener('pointerdown', down);
     el.addEventListener('pointermove', move);
@@ -238,7 +293,7 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({
   input.current = { route, maneuvers, moving, overview, destination: destLabel };
 
   // Новый маршрут: метка встаёт на своё место сразу, без «догонялок» со старого
-  useEffect(() => { live.current.ready = false; }, [key]);
+  useEffect(() => { live.current.ready = false; pan.current = { x: 0, y: 0 }; }, [key]);
 
   // Снимок с сервера: проекция на маршрут и скорость по приросту пути
   useEffect(() => {
@@ -292,9 +347,13 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({
       const camY = ovCam.y + (me.y - ovCam.y) * b;
       const k = (ovCam.k + (K_FOLLOW - ovCam.k) * b) * zoom.current;
       const rot = -L.head * b; // разворот карты: путь вперёд — вверх
+      camK.current = k;
+      camRot.current = rot;
+      const finalCamX = camX + pan.current.x;
+      const finalCamY = camY + pan.current.y;
       const ax = W / 2 + (ANCHOR.x - W / 2) * b;
       const ay = H / 2 + 16 + (ANCHOR.y - (H / 2 + 16)) * b;
-      world.setAttribute('transform', `translate(${ax.toFixed(1)} ${ay.toFixed(1)}) rotate(${deg(rot).toFixed(2)}) scale(${k.toFixed(4)}) translate(${(-camX).toFixed(1)} ${(-camY).toFixed(1)})`);
+      world.setAttribute('transform', `translate(${ax.toFixed(1)} ${ay.toFixed(1)}) rotate(${deg(rot).toFixed(2)}) scale(${k.toFixed(4)}) translate(${(-finalCamX).toFixed(1)} ${(-finalCamY).toFixed(1)})`);
       // Подписи остаются прямыми и одного размера, как бы ни была повёрнута карта
       for (const el of [labelsRef.current, destRef.current]) {
         if (!el) continue;
@@ -318,34 +377,36 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({
       const leftNow = Math.round((r.total - L.s) / 5) * 5;
       const distToDest = r.total - L.s;
 
-      // Голосовой ассистент такси: упреждающие и непосредственные голосовые подсказки
-      const manIdx = man.findIndex(m => m.at - L.s >= -6 && m.at - L.s <= 140);
-      if (manIdx >= 0) {
-        const m = man[manIdx];
-        const distToTurn = m.at - L.s;
-        const turnWord = TURN_RU[m.kind] || m.kind;
+      // Голосовой ассистент такси: упреждающие и непосредственные голосовые подсказки (только в движении до прибытия)
+      if (!isOnSite && mv) {
+        const manIdx = man.findIndex(m => m.at - L.s >= -6 && m.at - L.s <= 140);
+        if (manIdx >= 0) {
+          const m = man[manIdx];
+          const distToTurn = m.at - L.s;
+          const turnWord = TURN_RU[m.kind] || m.kind;
 
-        // 1. Упреждающая подсказка (за 60-120 м)
-        if (distToTurn <= 120 && distToTurn >= 40 && L.spokenManeuverIdx !== manIdx) {
-          L.spokenManeuverIdx = manIdx;
-          speakPrompt(`Через ${roundDistance(distToTurn)} метров ${turnWord}`);
+          // 1. Упреждающая подсказка (за 50-120 м)
+          if (distToTurn <= 120 && distToTurn >= 40 && !L.spokenFarManeuvers.has(manIdx)) {
+            L.spokenFarManeuvers.add(manIdx);
+            speakPrompt(`Через ${roundDistance(distToTurn)} метров ${turnWord}`);
+          }
+          // 2. Непосредственная подсказка перед поворотом (за 12-25 м)
+          else if (distToTurn <= 25 && distToTurn >= 8 && !L.spokenNearManeuvers.has(manIdx)) {
+            L.spokenNearManeuvers.add(manIdx);
+            speakPrompt(turnWord.charAt(0).toUpperCase() + turnWord.slice(1));
+          }
         }
-        // 2. Непосредственная подсказка перед поворотом (за 15-25 м)
-        else if (distToTurn <= 25 && distToTurn >= 5 && L.spokenNearIdx !== manIdx) {
-          L.spokenNearIdx = manIdx;
-          speakPrompt(turnWord.charAt(0).toUpperCase() + turnWord.slice(1));
-        }
-      }
 
-      // 3. Подъезд к стоянке назначения (за 40 м)
-      if (distToDest <= 40 && distToDest > 15 && !L.announcedApproaching) {
-        L.announcedApproaching = true;
-        speakPrompt(`Вы приближаетесь к месту назначения: ${dest}`);
-      }
-      // 4. Прибытие на место (за 10 м)
-      else if (distToDest <= 10 && !L.announcedArrived) {
-        L.announcedArrived = true;
-        speakPrompt(`Вы прибыли на ${dest}`);
+        // 3. Подъезд к стоянке назначения (за 40 м)
+        if (distToDest <= 40 && distToDest > 15 && !L.announcedApproaching) {
+          L.announcedApproaching = true;
+          speakPrompt(`Вы приближаетесь к месту назначения: ${dest}`);
+        }
+        // 4. Прибытие на место (за 10 м)
+        else if (distToDest <= 10 && !L.announcedArrived) {
+          L.announcedArrived = true;
+          speakPrompt(`Вы прибыли на ${dest}`);
+        }
       }
 
       if (text !== L.shownStep) {
@@ -383,7 +444,7 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({
   const activeClosures = closures && closures.length > 0 ? closures : [];
 
   return (
-    <div ref={boxRef} className="rounded-xl overflow-hidden relative select-none" style={{ background: 'var(--surface-3)', border: '1px solid var(--border)', touchAction: 'none' }}>
+    <div ref={boxRef} className="rounded-xl overflow-hidden relative select-none cursor-grab active:cursor-grabbing" style={{ background: 'var(--surface-3)', border: '1px solid var(--border)', touchAction: 'none' }}>
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full block" role="img" aria-label={`Навигатор до ${destLabel}`}>
         <g ref={worldRef}>
           {!scene && <Grid route={route} />}
@@ -431,12 +492,20 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({
             <Icon className="w-5 h-5" />
           </span>
           <div className="min-w-0">
-            <div className="text-[14px] font-semibold leading-tight truncate">
-              {step ? instruction(step, destLabel) : destLabel}
-            </div>
-            <div className="text-[11.5px] leading-tight" style={{ color: 'var(--text-3)' }}>
-              Осталось <span className="num">{formatDistance(left)}</span>{leftMin != null && <> · ≈ <span className="num">{leftMin < 1 ? '< 1' : Math.round(leftMin)}</span> мин</>}
-            </div>
+            {isOnSite ? (
+              <div className="text-[14px] font-bold leading-tight truncate" style={{ color: 'var(--ok, #10b981)' }}>
+                Вы на месте
+              </div>
+            ) : (
+              <>
+                <div className="text-[14px] font-semibold leading-tight truncate">
+                  {step ? instruction(step, destLabel) : destLabel}
+                </div>
+                <div className="text-[11.5px] leading-tight" style={{ color: 'var(--text-3)' }}>
+                  Осталось <span className="num">{formatDistance(left)}</span>{leftMin != null && <> · ≈ <span className="num">{leftMin < 1 ? '< 1' : Math.round(leftMin)}</span> мин</>}
+                </div>
+              </>
+            )}
           </div>
         </div>
         <button
@@ -465,19 +534,13 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({
         </div>
       )}
 
-      {/* Предупреждение по маршруту: рулёжки и скоростной режим */}
-      {left <= 120 && activeClosures.length === 0 && (
-        <div className="absolute top-[62px] left-2 right-2 flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium" style={{ background: 'var(--warn-soft)', color: 'var(--warn)', border: '1px solid var(--warn)' }}>
+      {/* Предупреждение по маршруту: рулёжки и скоростной режим (только на транспорте и до прибытия) */}
+      {!isOnSite && isVehicle && left <= 120 && activeClosures.length === 0 && (
+        <div className="absolute top-[62px] left-2 right-2 flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium" style={{ background: 'var(--warn-soft)', color: 'var(--warn)', border: '1px solid var(--warn)' }}>
           <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
           <span className="truncate">Зона стоянки: скорость 5 км/ч, уступайте дорогу рулящим ВС</span>
         </div>
       )}
-
-      {/* Масштаб: кнопки для одной руки в перчатке */}
-      <div className="absolute bottom-2 left-2 flex flex-col gap-1">
-        <button type="button" className="ui-btn ui-btn-icon" onClick={() => zoomBy(1.4)} aria-label="Приблизить карту"><Plus className="w-4 h-4" /></button>
-        <button type="button" className="ui-btn ui-btn-icon" onClick={() => zoomBy(1 / 1.4)} aria-label="Отдалить карту"><Minus className="w-4 h-4" /></button>
-      </div>
 
       {moving && (
         <div className="absolute bottom-2 right-2 ui-seg">

@@ -399,7 +399,11 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
   };
 
   const roomOf = w => {
-    const room = w.key ? shiftForKey(w.key) : rooms.get(w.room);
+    let room = w.key ? shiftForKey(w.key) : (w.room ? rooms.get(w.room) : null);
+    if (!room) {
+      // Соревновательный режим / имитатор жюри: fallback на активную комнату ВДНХ или первую доступную
+      room = rooms.list().find(r => r.host?.engine?.airfieldMode === 'VDNKH') || rooms.list()[0] || null;
+    }
     if (!room) throw new HttpError(410, 'room_closed');
     if (w.key) w.room = room.code;
     // Интеграция работает — смена не закрывается по простою, даже если пульт никто не держит открытым

@@ -21,6 +21,7 @@ import { pathMeters, metersBetween } from '../services/emergency';
 import { playNotificationChime } from '../services/alarmSound';
 import { formatSimClock } from '../utils/time';
 import { ChevronDown } from 'lucide-react';
+import { isPointInVdnkhZone } from '../constants/vdnkh';
 
 /** Координаты складов ЗИП и баз ПТО для проверки физического присутствия инженера */
 const STORE_COORDINATES = [
@@ -210,18 +211,20 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
   const distToStandM = targetStandPt
     ? metersBetween({ x: worker.x, y: worker.y }, targetStandPt)
     : Infinity;
-  // Радиус стоянки 20 м (Zero-Click с защитой от GPS-джиттера)
-  const isNearStand = distToStandM <= 20 || isOnSite;
+  const targetStandId = current?.standLabel || current?.taskId || '';
+  const isInsideStandPoly = targetStandId ? isPointInVdnkhZone(targetStandId, { x: worker.x, y: worker.y }, 8.0) : false;
+  // Попадание в полигон стоянки (с адаптивным буфером GPS 8 м) или радиус 25 м
+  const isNearStand = isInsideStandPoly || distToStandM <= 25 || isOnSite;
 
   // Автофиксация прибытия к ВС через геозоны (Zero-Click Arrival):
-  // Фиксация прибытия только при подтверждении минимум 2 точек подряд внутри радиуса 20 м
+  // Фиксация прибытия только при подтверждении минимум 2 точек подряд внутри геозоны
   const consecutiveInsideRef = React.useRef(0);
   React.useEffect(() => {
     if (!onArriveOnSite || !current?.taskId || current.status !== 'ACCEPTED' || isOnSite) {
       consecutiveInsideRef.current = 0;
       return;
     }
-    if (distToStandM <= 20) {
+    if (isInsideStandPoly || distToStandM <= 25) {
       consecutiveInsideRef.current += 1;
       if (consecutiveInsideRef.current >= 2) {
         onArriveOnSite(current.taskId);
@@ -229,7 +232,7 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
     } else {
       consecutiveInsideRef.current = 0;
     }
-  }, [distToStandM, onArriveOnSite, current?.taskId, current?.status, isOnSite]);
+  }, [distToStandM, isInsideStandPoly, onArriveOnSite, current?.taskId, current?.status, isOnSite]);
   // Отказаться / доложить о невозможности продолжить можно и в пути, и у борта
   const canWithdraw = !!onWithdraw && current?.status === 'ACCEPTED' && (worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE' || isOnSite);
   const isVehicle = current ? /авто|машин|автопарк/i.test(current.vehicleLabel) : false;
@@ -334,18 +337,15 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
           )}
           {current ? (
             <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-[12px] font-semibold" style={{ color: 'var(--accent-text)' }}>Вызов ОТО</span>
-                <span className="num text-[11px]" style={{ color: 'var(--text-3)' }}>{formatSimClock(current.sentAtSimSec)}</span>
+              <div className="space-y-0.5">
+                <div className="flex items-baseline gap-2">
+                  <span className="text-[26px] font-bold leading-none">Стоянка</span>
+                  <span className="num text-[26px] font-bold leading-none">{current.standLabel}</span>
+                  <span className="text-[13px] truncate" style={{ color: 'var(--text-2)' }}>{(current.aircraftType || 'ВС').split(' (')[0]}</span>
+                  {isAog && <span className="ui-tag ui-tag-danger ml-auto shrink-0" title={task?.aogBy ? `AOG объявил ${task.aogBy === 'ENGINEER' ? 'инженер' : task.aogBy === 'MCC' ? 'MCC' : 'диспетчер'}` : undefined}>AOG</span>}
+                </div>
+                <div className="text-[13.5px] font-medium leading-tight">{current.defectLabel}</div>
               </div>
-
-              <div className="flex items-baseline gap-2">
-                <span className="text-[13px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-3)' }}>Стоянка</span>
-                <span className="num text-[26px] font-bold leading-none">{current.standLabel}</span>
-                <span className="text-[12.5px]" style={{ color: 'var(--text-2)' }}>{(current.aircraftType || 'ВС').split(' (')[0]}</span>
-                {isAog && <span className="ui-tag ui-tag-danger ml-auto" title={task?.aogBy ? `AOG объявил ${task.aogBy === 'ENGINEER' ? 'инженер' : task.aogBy === 'MCC' ? 'MCC' : 'диспетчер'}` : undefined}>AOG</span>}
-              </div>
-              <div className="text-[13.5px] font-medium">{current.defectLabel}</div>
 
               {(() => {
                 const inTransit = current.status === 'ACCEPTED' && !isOnSite && (worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE');
@@ -360,12 +360,13 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                 const isViaParts = !!(current.partNote && /склад|зип|детал/i.test(current.partNote)) || (task as any)?.partPlan?.mode === 'VIA_STORE';
                 const activeColor = isViaParts && !hasTools ? '#a855f7' : '#3b82f6';
 
-                // Действующий путь: на стоянке фиксируем маршрут на точке стоянки, чтобы не сбрасывался на базу
+                // Действующий путь: стабильный маршрут из путевых точек, чтобы не перестраивать геометрию на каждом кадре
+                const stablePlanned = (worker.pathWaypoints && worker.pathWaypoints.length >= 2)
+                  ? worker.pathWaypoints
+                  : (current.waypoints && current.waypoints.length >= 2 ? current.waypoints : []);
                 const navPath = isOnSite
                   ? (targetStandPt ? [{ x: targetStandPt.x - 0.001, y: targetStandPt.y - 0.001 }, targetStandPt] : [{ x: worker.x, y: worker.y }, { x: worker.x, y: worker.y }])
-                  : (inTransit && rest && rest.length >= 2
-                    ? rest
-                    : (worker.pathWaypoints && worker.pathWaypoints.length >= 2 ? worker.pathWaypoints : current.waypoints));
+                  : (stablePlanned.length >= 2 ? stablePlanned : current.waypoints);
 
                 return (
                   <>
@@ -380,70 +381,40 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                       closures={closures}
                       viaParts={isViaParts && !hasTools && !isOnSite}
                       pathColor={activeColor}
+                      isVehicle={isVehicle}
+                      isOnSite={isOnSite}
                     />
 
-                    <div className="grid grid-cols-3 gap-1.5 text-center">
-                      <div className="rounded-lg py-2" style={{ background: 'var(--surface-2)' }}>
-                        <div className="num text-[15px] font-bold">{liveEta} мин</div>
-                        <div className="text-[10.5px] uppercase tracking-wider" style={{ color: 'var(--text-3)' }}>время</div>
+                    {!isOnSite && (
+                      <div className="grid grid-cols-3 gap-1.5 text-center">
+                        <div className="rounded-lg py-2" style={{ background: 'var(--surface-2)' }}>
+                          <div className="num text-[15px] font-bold">{liveEta} мин</div>
+                          <div className="text-[10.5px] uppercase tracking-wider" style={{ color: 'var(--text-3)' }}>время</div>
+                        </div>
+                        <div className="rounded-lg py-2" style={{ background: 'var(--surface-2)' }}>
+                          <div className="num text-[15px] font-bold">{Math.round(liveDistance)} м</div>
+                          <div className="text-[10.5px] uppercase tracking-wider" style={{ color: 'var(--text-3)' }}>дистанция</div>
+                        </div>
+                        <div className="rounded-lg py-2" style={{ background: 'var(--surface-2)' }}>
+                          <div className="text-[13px] font-bold">{isVehicle ? 'на машине' : 'пешком'}</div>
+                          <div className="text-[10.5px] uppercase tracking-wider" style={{ color: 'var(--text-3)' }}>способ</div>
+                        </div>
                       </div>
-                      <div className="rounded-lg py-2" style={{ background: 'var(--surface-2)' }}>
-                        <div className="num text-[15px] font-bold">{Math.round(liveDistance)} м</div>
-                        <div className="text-[10.5px] uppercase tracking-wider" style={{ color: 'var(--text-3)' }}>дистанция</div>
-                      </div>
-                      <div className="rounded-lg py-2" style={{ background: 'var(--surface-2)' }}>
-                        <div className="text-[13px] font-bold">{isVehicle ? 'на машине' : 'пешком'}</div>
-                        <div className="text-[10.5px] uppercase tracking-wider" style={{ color: 'var(--text-3)' }}>способ</div>
-                      </div>
-                    </div>
+                    )}
                   </>
                 );
               })()}
-
-              <div className="text-[12px] leading-relaxed" style={{ color: 'var(--text-2)' }}>
-                <div>{current.vehicleLabel}. Старт: {current.startLocationText}</div>
-                {current.partNote && (
-                  <div className="rounded-lg p-2 text-[12px] mt-1.5" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
-                    <button
-                      type="button"
-                      className="w-full flex items-center justify-between gap-1.5 text-left font-medium"
-                      onClick={() => setPartNoteExpanded(v => !v)}
-                      style={{ color: 'var(--text)' }}
-                    >
-                      <div className="min-w-0">
-                        <span className="truncate">
-                          {partNoteExpanded
-                            ? 'Требуемые детали и оснастка'
-                            : `Деталь: ${current.partNote.length > 28 ? current.partNote.slice(0, 28) + '…' : current.partNote}`}
-                        </span>
-                      </div>
-                      <ChevronDown className={`w-3.5 h-3.5 shrink-0 transition-transform ${partNoteExpanded ? 'rotate-180' : ''}`} style={{ color: 'var(--text-3)' }} />
-                    </button>
-                    {partNoteExpanded && (
-                      <div className="mt-1.5 pt-1.5 border-t text-[11.5px] leading-relaxed animate-fade-in select-text" style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }}>
-                        {current.partNote}
-                      </div>
-                    )}
-                  </div>
-                )}
-                {deadlineSec != null && (
-                  <div className="mt-1">Прибыть по регламенту до <span className="num font-semibold" style={{ color: 'var(--text)' }}>{formatSimClock(deadlineSec)}</span></div>
-                )}
-                {departSec != null && arriveSec != null && (
-                  <div className="mt-1">Убытие <span className="num">{formatSimClock(departSec)}</span> → прибытие <span className="num">{formatSimClock(arriveSec)}</span></div>
-                )}
-              </div>
 
               {current.status === 'SENT' ? (
                 <div className="grid grid-cols-2 gap-2 pt-1">
                   <button className="ui-btn ui-btn-danger" onClick={() => onRespond(current.id, false)}>Не могу</button>
                   <button className="ui-btn ui-btn-primary" onClick={() => onRespond(current.id, true)}>Принял</button>
                 </div>
-              ) : stage && (
+              ) : stage && stage.text !== 'Осмотр закончен. Что нашли?' ? (
                 <div className="rounded-lg px-2.5 py-2 text-[12.5px] font-medium" style={{ background: 'var(--accent-soft)', color: stage.color }}>
                   {stage.text}
                 </div>
-              )}
+              ) : null}
 
               {/* Всплывающее окно при физическом приближении к складу ЗИП / ПТО */}
               {storeCheck.near && !hasTools && !storePromptDismissed && current.status === 'ACCEPTED' && (
@@ -475,16 +446,64 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                 </div>
               )}
 
-              {/* Статус инструментария (заблокирован вне склада) */}
-              {current.status === 'ACCEPTED' && (
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between rounded-lg px-2.5 py-1.5 text-[12px]" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
-                    <div className="font-medium min-w-0">
-                      <span className="truncate">Инструмент: {hasTools ? 'В наличии / получен' : (storeCheck.near ? 'Выдача у склада ЗИП' : 'Требуется со склада (выдача у ЗИП)')}</span>
+              {/* Кнопка «Прибыл к борту / Начать осмотр» — появляется ТОЛЬКО при приближении к стоянке */}
+              {onArriveOnSite && current.status === 'ACCEPTED' && !isOnSite && isNearStand && (
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    className="ui-btn ui-btn-primary w-full py-2.5 font-semibold text-[13px] shadow-sm flex items-center justify-center animate-fade-in"
+                    onClick={() => onArriveOnSite(current.taskId)}
+                  >
+                    Прибыл к борту · Начать осмотр
+                  </button>
+                </div>
+              )}
+
+              {/* Осмотр дефекта / findings — ТОЛЬКО когда прибыл на место (isOnSite) */}
+              {isOnSite && askFinding && task?.id && (
+                <div className="rounded-xl p-2.5 space-y-2" style={{ background: mcc!.phase === 'FINDING' ? 'var(--warn-soft)' : 'var(--surface-2)', border: `1px solid ${mcc!.phase === 'FINDING' ? 'var(--warn)' : 'var(--border)'}` }}>
+                  <input className="ui-input" maxLength={200} value={findingNote} onChange={e => setFindingNote(e.target.value)} placeholder="Коротко, что видно (необязательно)" />
+                  <div className="grid gap-1.5">
+                    <button className="ui-btn ui-btn-primary" onClick={() => onFinding!(task.id!, 'CONFIRMED', findingNote.trim() || undefined)}>Дефект подтверждён</button>
+                    <button className="ui-btn ui-btn-danger" onClick={() => onFinding!(task.id!, 'AOG', findingNote.trim() || undefined)}>Вылет невозможен — AOG</button>
+                    <button className="ui-btn" onClick={() => onFinding!(task.id!, 'NOT_CONFIRMED', findingNote.trim() || undefined)}>Дефект не подтвердился</button>
+                  </div>
+                </div>
+              )}
+
+              {/* Детали и оснастка — ТОЛЬКО после осмотра */}
+              {isOnSite && !askFinding && current.partNote && (
+                <div className="rounded-lg p-2 text-[12px]" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                  <button
+                    type="button"
+                    className="w-full flex items-center justify-between gap-1.5 text-left font-medium"
+                    onClick={() => setPartNoteExpanded(v => !v)}
+                    style={{ color: 'var(--text)' }}
+                  >
+                    <div className="min-w-0">
+                      <span className="truncate">
+                        {partNoteExpanded
+                          ? 'Требуемые детали и оснастка'
+                          : `Деталь: ${current.partNote.length > 28 ? current.partNote.slice(0, 28) + '…' : current.partNote}`}
+                      </span>
                     </div>
+                    <ChevronDown className={`w-3.5 h-3.5 shrink-0 transition-transform ${partNoteExpanded ? 'rotate-180' : ''}`} style={{ color: 'var(--text-3)' }} />
+                  </button>
+                  {partNoteExpanded && (
+                    <div className="mt-1.5 pt-1.5 border-t text-[11.5px] leading-relaxed animate-fade-in select-text" style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }}>
+                      {current.partNote}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Действия у борта: инструмент и завершение работ — ТОЛЬКО после завершения осмотра (!askFinding) */}
+              {current.status === 'ACCEPTED' && isOnSite && !askFinding && (
+                <div className="space-y-1 pt-1">
+                  <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      className={`ui-btn ui-btn-sm shrink-0 ${hasTools ? 'ui-btn-primary' : ''}`}
+                      className={`ui-btn py-2.5 font-semibold text-[13px] shadow-sm flex items-center justify-center ${hasTools ? 'ui-btn-primary' : ''}`}
                       onClick={() => {
                         if (storeCheck.near || hasTools) {
                           setHasTools(prev => !prev);
@@ -494,65 +513,23 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                         }
                       }}
                     >
-                      {hasTools ? 'В наличии ✓' : 'Получить'}
+                      {hasTools ? 'Инструмент ✓' : 'Инструмент'}
                     </button>
+                    {onFinishWork && task?.id && (
+                      <button
+                        type="button"
+                        className="ui-btn ui-btn-primary py-2.5 font-semibold text-[13px] shadow-sm flex items-center justify-center"
+                        onClick={() => onFinishWork(task.id!)}
+                      >
+                        Работы выполнены
+                      </button>
+                    )}
                   </div>
                   {showStoreToast && (
                     <div className="rounded-md px-2.5 py-1 text-[11px] font-medium text-center animate-fade-in" style={{ background: 'var(--warn-soft)', color: 'var(--warn)', border: '1px solid var(--warn)' }}>
                       Инструмент выдается только при приближении к складу ЗИП или ПТО
                     </div>
                   )}
-                </div>
-              )}
-
-              {/* Кнопка «Прибыл к борту» — пока инженер в пути */}
-              {onArriveOnSite && current.status === 'ACCEPTED' && !isOnSite && (
-                <div className="space-y-1 pt-1">
-                  <button
-                    type="button"
-                    className={`ui-btn w-full py-2.5 font-semibold text-[13px] shadow-sm flex items-center justify-center ${
-                      isNearStand ? 'ui-btn-primary' : 'opacity-70'
-                    }`}
-                    onClick={() => {
-                      if (isNearStand) {
-                        onArriveOnSite(current.taskId);
-                      } else {
-                        setShowArriveToast(true);
-                        setTimeout(() => setShowArriveToast(false), 3500);
-                      }
-                    }}
-                  >
-                    {isNearStand ? 'Прибыл к борту' : `Прибыл (ещё ${Math.round(distToStandM)} м)`}
-                  </button>
-                  {showArriveToast && (
-                    <div className="rounded-md px-2.5 py-1 text-[11px] font-medium text-center animate-fade-in" style={{ background: 'var(--warn-soft)', color: 'var(--warn)', border: '1px solid var(--warn)' }}>
-                      Вы ещё далеко от стоянки {current.standLabel}. Доступно при приближении ближе 25 м (осталось {Math.round(distToStandM)} м).
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Ручное подтверждение завершения работ инженером — ТОЛЬКО когда он уже прибыл (isOnSite) */}
-              {onFinishWork && task?.id && current.status === 'ACCEPTED' && isOnSite && (
-                <button
-                  type="button"
-                  className="ui-btn ui-btn-primary w-full py-2.5 font-semibold text-[13px] shadow-sm flex items-center justify-center"
-                  onClick={() => onFinishWork(task.id!)}
-                >
-                  Работы выполнены
-                </button>
-              )}
-
-              {/* Осмотр дефекта / findings — ТОЛЬКО когда он прибыл на место (isOnSite) */}
-              {isOnSite && askFinding && task?.id && (
-                <div className="rounded-xl p-2.5 space-y-2" style={{ background: mcc!.phase === 'FINDING' ? 'var(--warn-soft)' : 'var(--surface-2)', border: `1px solid ${mcc!.phase === 'FINDING' ? 'var(--warn)' : 'var(--border)'}` }}>
-                  <div className="text-[13px] font-semibold">{mcc!.phase === 'FINDING' ? 'Осмотр закончен — что нашли?' : 'Закончили осмотр раньше?'}</div>
-                  <input className="ui-input" maxLength={200} value={findingNote} onChange={e => setFindingNote(e.target.value)} placeholder="Коротко, что видно (необязательно)" />
-                  <div className="grid gap-1.5">
-                    <button className="ui-btn ui-btn-primary" onClick={() => onFinding!(task.id!, 'CONFIRMED', findingNote.trim() || undefined)}>Дефект подтверждён</button>
-                    <button className="ui-btn ui-btn-danger" onClick={() => onFinding!(task.id!, 'AOG', findingNote.trim() || undefined)}>Вылет невозможен — AOG</button>
-                    <button className="ui-btn" onClick={() => onFinding!(task.id!, 'NOT_CONFIRMED', findingNote.trim() || undefined)}>Дефект не подтвердился</button>
-                  </div>
                 </div>
               )}
 
@@ -585,9 +562,9 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
 
               {canWithdraw && (
                 confirmWithdraw ? (
-                  <div className="rounded-lg p-2.5 space-y-2" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                  <div className="space-y-1.5 pt-1">
                     <div className="text-[12px] leading-snug" style={{ color: 'var(--text-2)' }}>
-                      Почему не можете продолжить? Доклад поступит диспетчеру для подтверждения замены или прекращения вызова.
+                      Почему не можете продолжить? Доклад поступит диспетчеру:
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       {WITHDRAW_REASONS.map(r => (
@@ -597,14 +574,15 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                     </div>
                   </div>
                 ) : (
-                  <button className="ui-btn ui-btn-sm w-full" onClick={() => setConfirmWithdraw(true)}>Не могу продолжить — доложить диспетчеру</button>
+                  <button
+                    type="button"
+                    className="text-[12px] text-[var(--text-3)] hover:text-[var(--danger)] py-1.5 w-full text-center transition-colors cursor-pointer"
+                    onClick={() => setConfirmWithdraw(true)}
+                  >
+                    Не могу продолжить — доложить диспетчеру
+                  </button>
                 )
               )}
-
-              <details className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>
-                <summary className="cursor-pointer">Текст сообщения для мессенджера</summary>
-                <p className="mt-1 leading-relaxed select-text">{buildMessageText(current)}</p>
-              </details>
             </div>
           ) : null}
         </div>

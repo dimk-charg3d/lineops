@@ -941,6 +941,60 @@ export function pointInMapPolygon(pt: { x: number; y: number }, poly: { x: numbe
   return inside;
 }
 
+/** Расстояние в метрах от точки карты до отрезка [A, B] полигона ВДНХ */
+export function distanceToSegmentM(
+  px: number, py: number,
+  ax: number, ay: number,
+  bx: number, by: number,
+  scaleX = 22.0, scaleY = 15.4
+): number {
+  const dx = (bx - ax) * scaleX;
+  const dy = (by - ay) * scaleY;
+  const segLen2 = dx * dx + dy * dy;
+  if (segLen2 <= 1e-6) {
+    return Math.hypot((px - ax) * scaleX, (py - ay) * scaleY);
+  }
+  const dot = ((px - ax) * scaleX * dx) + ((py - ay) * scaleY * dy);
+  const t = Math.max(0, Math.min(1, dot / segLen2));
+  const projX = (ax * scaleX) + t * dx;
+  const projY = (ay * scaleY) + t * dy;
+  return Math.hypot((px * scaleX) - projX, (py * scaleY) - projY);
+}
+
+/** Расстояние в метрах от точки карты до границы полигона */
+export function distanceToMapPolygonM(pt: { x: number; y: number }, poly: { x: number; y: number }[]): number {
+  if (!poly || poly.length === 0) return Infinity;
+  let minDist = Infinity;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const d = distanceToSegmentM(pt.x, pt.y, poly[j].x, poly[j].y, poly[i].x, poly[i].y);
+    if (d < minDist) minDist = d;
+  }
+  return minDist;
+}
+
+/**
+ * Проверка нахождения точки внутри зоны стоянки полигона ВДНХ.
+ * Включает точный ray-casting полигона и адаптивный буфер погрешности GPS (toleranceM, по умолчанию 8 м).
+ */
+export function isPointInVdnkhZone(
+  standId: string,
+  pt: { x: number; y: number } | { lat: number; lon: number },
+  toleranceM = 8.0
+): boolean {
+  const zone = VDNKH_SERVICE_ZONES.find(z => z.code === standId || z.label === standId || standId.includes(z.code));
+  if (!zone) return false;
+
+  if ('lat' in pt && 'lon' in pt) {
+    if (pointInPolygon(pt, zone.geoPolygon)) return true;
+    const mapPt = VDNKH_GEO.latLonToMap(pt.lat, pt.lon);
+    if (!mapPt) return false;
+    return distanceToMapPolygonM(mapPt, zone.mapPolygon) <= toleranceM;
+  }
+
+  if (pointInMapPolygon(pt, zone.mapPolygon)) return true;
+  return distanceToMapPolygonM(pt, zone.mapPolygon) <= toleranceM;
+}
+
 export const VDNKH_ELEMENTS: AirportElement[] = [
   {
     "id": "TERM_MAIN",

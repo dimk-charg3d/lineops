@@ -32,7 +32,7 @@ import {
   DeferredDefect, MccFinding, MccReview, TaskClosure, VehicleType
 } from '../types/index';
 import { MCC_FINDING_SEC, MCC_DECISION_LABEL, defaultMelRef, mccDecisionError, melDueAtMs, partRemainingMin, proposeMccDecision, type MccDecisionInput } from '../services/mcc';
-import { SVO_STANDS, REAL_SVO_FACILITIES, SVO_RUNWAY_MID_Y, SVO_SCHEME, VDNKH_ELEMENTS, VDNKH_CONNECTIONS, VDNKH_DECOR, VDNKH_GEO, VDNKH_STANDS, VDNKH_FACILITIES, VDNKH_SERVICE_ZONES } from '../constants/index';
+import { SVO_STANDS, REAL_SVO_FACILITIES, SVO_RUNWAY_MID_Y, SVO_SCHEME, VDNKH_ELEMENTS, VDNKH_CONNECTIONS, VDNKH_DECOR, VDNKH_GEO, VDNKH_STANDS, VDNKH_FACILITIES, VDNKH_SERVICE_ZONES, isPointInVdnkhZone } from '../constants/index';
 import {
   getSvoPatrolWaypoints,
   svoWaypointsFrom,
@@ -584,8 +584,8 @@ export class ShiftEngine {
     return this.isCustomMode ? customGeoOf(this.customElements)?.toLatLon(x, y) ?? null : mapToLatLon(x, y);
   }
 
-  /** Проверка попадания точки в зону стоянки (по полигону ВДНХ или радиусу 45 м) */
-  isInStandZone(standId: string, pt: { x: number; y: number } | { lat: number; lon: number }): boolean {
+  /** Проверка попадания точки в зону стоянки (по полигону ВДНХ с GPS-буфером 8м или радиусу 25 м) */
+  isInStandZone(standId: string, pt: { x: number; y: number } | { lat: number; lon: number }, toleranceM = 8): boolean {
     let mapPt: { x: number; y: number } | null = null;
     if ('lat' in pt && 'lon' in pt) {
       mapPt = this.geoToMap(pt.lat, pt.lon);
@@ -595,23 +595,12 @@ export class ShiftEngine {
     if (!mapPt) return false;
 
     if (this.airfieldMode === 'VDNKH') {
-      const zone = VDNKH_SERVICE_ZONES.find(z => z.code === standId || z.label === standId || standId.includes(z.code));
-      if (zone) {
-        let inside = false;
-        const poly = zone.mapPolygon;
-        for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-          const xi = poly[i].x, yi = poly[i].y;
-          const xj = poly[j].x, yj = poly[j].y;
-          const intersect = ((yi > mapPt.y) !== (yj > mapPt.y)) && (mapPt.x < ((xj - xi) * (mapPt.y - yi)) / (yj - yi) + xi);
-          if (intersect) inside = !inside;
-        }
-        if (inside) return true;
-      }
+      return isPointInVdnkhZone(standId, mapPt, toleranceM);
     }
     const stand = this.standById.get(standId) || this.getStands().find(s => s.id === standId);
     if (!stand) return false;
     const distM = Math.hypot((mapPt.x - stand.x) * (this.airfieldMode === 'VDNKH' ? 22 : 40), (mapPt.y - stand.y) * (this.airfieldMode === 'VDNKH' ? 15.4 : 28));
-    return distM <= 20;
+    return distM <= 25;
   }
 
   /** Инженер прибыл к стоянке по ручной отметке «Прибыл к борту» */

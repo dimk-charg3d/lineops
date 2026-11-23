@@ -862,7 +862,7 @@ export function createApp({
         if (k && k.room) { ctx.actor = { login: `api:${k.name}`, role: 'SHIFT_LEAD', room: k.room }; return ctx.actor; }
       } catch {}
       const roomParam = ctx.url.searchParams.get('room') || ctx.req.headers['x-room'];
-      let targetRoom = roomParam ? rooms.get(roomParam) : (rooms.list()[0] ?? null);
+      let targetRoom = roomParam ? rooms.get(roomParam) : (rooms.list().find(r => r.host?.engine?.airfieldMode === 'VDNKH') || rooms.list()[0] || null);
       if (!targetRoom) {
         targetRoom = rooms.create();
       }

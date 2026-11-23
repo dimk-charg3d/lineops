@@ -36,17 +36,17 @@ export const CONTEST_INFO = {
     {
       name: 'Дмитрий Фастовец',
       role: 'Архитектура & Разработка',
-      responsibility: 'Архитектура системы, TypeScript/Go-ядро, бэкенд, WebSocket, PWA/Android APK, безопасность и UI диспетчера.'
+      responsibility: 'Архитектура системы, TypeScript/Go-ядро, бэкенд, PWA/Android APK и UI.'
     },
     {
       name: 'Матвей Глушенков',
       role: 'Математика & Алгоритмы',
-      responsibility: 'Алгоритм Куна — Манкреса (Hungarian O(N³)), алгоритмы на графах (All-Pairs Дейкстра), паритет ядер и бенчмарки.'
+      responsibility: 'Венгерский алгоритм O(N³), маршрутизация Дейкстры, бенчмарки ядер.'
     },
     {
       name: 'Мария Козлова',
       role: 'Авиаэкспертиза & Экономика',
-      responsibility: 'Авиационные стандарты (ФАП-147, MEL, главы ATA), бизнес-логика MCC, регламенты ТО и финансово-экономическая модель.'
+      responsibility: 'ФАП-147, регламенты ТО, бизнес-логика MCC и экономическая модель.'
     }
   ] as TeamMember[],
 
@@ -64,39 +64,34 @@ export const CONTEST_INFO = {
     {
       id: 'portfolio',
       title: 'Портфолио автора',
-      description: 'Все проекты, инженерные разработки и контакты',
+      description: 'Проекты, инженерные разработки и контакты',
       url: 'https://charg3d.ru/portfolio',
-      badge: 'charg3d.ru',
       primary: true
     },
     {
       id: 'github',
       title: 'Исходный код на GitHub',
-      description: 'Репозиторий проекта: алгоритмы, тесты, документация, Go-ядро',
+      description: 'Репозиторий проекта, Go-ядро и тесты',
       url: 'https://github.com/dimk-charg3d/lineops',
-      badge: 'GitHub',
       primary: true
     },
     {
       id: 'apk',
       title: 'Скачать Android APK',
-      description: 'Мобильное приложение полевого инженера для Android',
-      url: 'https://charg3d.ru/lineops/LineOps.apk',
-      badge: 'APK'
+      description: 'Мобильное приложение полевого инженера',
+      url: 'https://charg3d.ru/lineops/LineOps.apk'
     },
     {
       id: 'docs-pdf',
       title: 'Пояснительная записка (PDF)',
-      description: 'Полное техническое описание, методология и математический базис',
-      url: 'docs/contest/Пояснительная_записка_LineOps.pdf',
-      badge: 'PDF'
+      description: 'Техническое описание и методология',
+      url: 'docs/contest/Пояснительная_записка_LineOps.pdf'
     },
     {
       id: 'presentation-pdf',
       title: 'Презентация проекта (PDF)',
-      description: 'Слайды к защите в финале конкурса «Инженеры транспорта»',
-      url: 'docs/contest/Презентация_LineOps.pdf',
-      badge: 'Слайды'
+      description: 'Слайды к защите в финале конкурса',
+      url: 'docs/contest/Презентация_LineOps.pdf'
     }
   ] as UsefulLink[]
 };

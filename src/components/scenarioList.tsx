@@ -37,11 +37,6 @@ export function scenarioNeedsConfirm(id: string, openCalls: number): boolean {
 
 export const SCENARIOS: ScenarioItem[] = [
   {
-    id: 'vdnkhDemo', label: 'Финал ВДНХ (МС-01..МС-05)', icon: <PlayCircle className="w-4 h-4" />,
-    title: '3 вызова на стоянки полигона ВДНХ с авто-arrival по геозонам и спецтехникой',
-    watch: 'Проезд по дорожному графу ВДНХ, объезд полосы, авто-фиксация прибытия в зоне стоянки'
-  },
-  {
     id: 'phoneDemo', label: 'Показ с телефоном', icon: <Smartphone className="w-4 h-4" />,
     title: 'Три вызова по очереди на подключённый телефон: срочный, AOG, затем отмена диспетчером',
     watch: 'Телефон: «Принял» → маршрут → работы; сирена AOG с таймером; баннер отмены с причиной. Следующий шаг — когда закончен прошлый'

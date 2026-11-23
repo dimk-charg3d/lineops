@@ -123,76 +123,51 @@ const Shell: React.FC<{
       }}
     >
       <div
-        className="px-4 pt-3 pb-3 border-b"
+        className="px-3.5 py-1.5 border-b"
         style={{
           borderColor: outdoorMode ? '#000000' : 'var(--border)',
           background: outdoorMode ? '#f4f4f5' : 'var(--surface)'
         }}
       >
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
           {profile ? (
             <button type="button" className="shrink-0 rounded-lg" style={{ color: outdoorMode ? '#000000' : 'var(--text)', outline: profileOpen ? '2px solid var(--accent)' : undefined }} onClick={() => setProfileOpen(v => !v)} aria-expanded={profileOpen} aria-label="Мои данные" title="Мои данные">
-              <LogoMark height={34} />
+              <LogoMark height={26} />
             </button>
           ) : (
-            <span className="shrink-0" style={{ color: outdoorMode ? '#000000' : 'var(--text)' }}><LogoMark height={34} /></span>
+            <span className="shrink-0" style={{ color: outdoorMode ? '#000000' : 'var(--text)' }}><LogoMark height={26} /></span>
           )}
           <div className="min-w-0 flex-1">
-            <div className="text-[15px] font-bold leading-tight" style={{ color: outdoorMode ? '#000000' : undefined }}>{title}</div>
-            <div className="text-[11.5px] font-semibold" style={{ color: statusOk ? (outdoorMode ? '#15803d' : 'var(--ok)') : (outdoorMode ? '#b45309' : 'var(--warn)') }}>{statusText}</div>
+            <div className="text-[14px] font-bold leading-tight truncate" style={{ color: outdoorMode ? '#000000' : undefined }}>{title}</div>
+            <div className="text-[11px] font-semibold" style={{ color: statusOk ? (outdoorMode ? '#15803d' : 'var(--ok)') : (outdoorMode ? '#b45309' : 'var(--warn)') }}>{statusText}</div>
           </div>
-          {clock !== undefined && <span className="num text-[12px] font-bold" style={{ color: outdoorMode ? '#000000' : 'var(--text-3)' }}>{formatSimClock(clock)}</span>}
-          {onToggleOutdoor && (
+          {clock !== undefined && <span className="num text-[12px] font-bold mr-1" style={{ color: outdoorMode ? '#000000' : 'var(--text-3)' }}>{formatSimClock(clock)}</span>}
+          {onOpenChat && (
             <button
               type="button"
-              className="ui-btn ui-btn-icon shrink-0"
-              onClick={onToggleOutdoor}
-              aria-label={outdoorMode ? "Стандартный режим" : "Высококонтрастный режим (на солнце)"}
-              title={outdoorMode ? "Режим: Солнце активен" : "Включить режим высокой контрастности (Outdoor)"}
-              style={{ width: 40, height: 40, ...(outdoorMode ? { background: '#f59e0b', color: '#000000', borderColor: '#000000' } : {}) }}
+              className="p-1.5 rounded-lg text-[var(--text)] hover:opacity-75 active:scale-95 transition-all relative flex items-center justify-center shrink-0 cursor-pointer"
+              onClick={onOpenChat}
+              aria-label="Чат с диспетчером"
+              title="LineTime: связь с диспетчером"
             >
-              <Sun className="w-5 h-5" />
+              <MessageSquare className="w-5 h-5" />
+              {unreadCount > 0 && (
+                <span className="num absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] px-1 rounded-full text-[9.5px] font-bold text-white flex items-center justify-center shadow" style={{ background: 'var(--danger)' }}>
+                  {unreadCount}
+                </span>
+              )}
             </button>
           )}
-        </div>
-      </div>
-      {/* Изолят: плавающие кнопки мессенджера и настроек */}
-      <div className="absolute top-16 right-3.5 z-40 flex flex-col gap-2.5 pointer-events-auto">
-        {onOpenChat && (
           <button
             type="button"
-            className="w-12 h-12 rounded-full flex items-center justify-center relative shadow-lg backdrop-blur-md transition-all active:scale-95 cursor-pointer"
-            style={{
-              background: 'color-mix(in srgb, var(--surface) 88%, transparent)',
-              border: '1px solid var(--border)',
-              color: 'var(--text)'
-            }}
-            onClick={onOpenChat}
-            aria-label="Чат с диспетчером"
-            title="LineTime: связь с диспетчером"
+            className="p-1.5 rounded-lg text-[var(--text)] hover:opacity-75 active:scale-95 transition-all flex items-center justify-center shrink-0 cursor-pointer"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="Серверы и связь"
+            title="Серверы и связь"
           >
-            <MessageSquare className="w-5 h-5" />
-            {unreadCount > 0 && (
-              <span className="num absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold text-white flex items-center justify-center shadow-md" style={{ background: 'var(--danger)' }}>
-                {unreadCount}
-              </span>
-            )}
+            <Settings className="w-5 h-5" />
           </button>
-        )}
-        <button
-          type="button"
-          className="w-12 h-12 rounded-full flex items-center justify-center shadow-lg backdrop-blur-md transition-all active:scale-95 cursor-pointer"
-          style={{
-            background: 'color-mix(in srgb, var(--surface) 88%, transparent)',
-            border: '1px solid var(--border)',
-            color: 'var(--text)'
-          }}
-          onClick={() => setSettingsOpen(true)}
-          aria-label="Серверы и связь"
-          title="Серверы и связь"
-        >
-          <Settings className="w-5 h-5" />
-        </button>
+        </div>
       </div>
       {profile && profileOpen && <div onClick={() => setProfileOpen(false)}>{profile}</div>}
       {children}

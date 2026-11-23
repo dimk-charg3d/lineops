@@ -463,26 +463,6 @@ export class ScenarioDirector {
     if (scenarioId === 'reset') this.host.clearClosures();
 
     switch (scenarioId) {
-      case 'vdnkhDemo': {
-        this.deficitActive = false;
-        this.host.resetShiftToOptimal(false);
-        const stands = ['MS-01', 'MS-03', 'MS-05'].map(id => this.host.standById.get(id)).filter(Boolean) as Stand[];
-        const targetStands = stands.length > 0 ? stands : this.host.activeStands.slice(0, 3);
-        if (targetStands.length > 0) {
-          const t1 = buildCallTask({ id: `TASK-${Date.now().toString().slice(-4)}-1`, stand: targetStands[0], faultId: 'fault_hyd_leak' });
-          if (t1) this.host.submitTask(t1);
-          if (targetStands.length > 1) {
-            const t2 = buildCallTask({ id: `TASK-${Date.now().toString().slice(-4)}-2`, stand: targetStands[1], faultId: 'fault_chip_detector' });
-            if (t2) this.scheduled.push({ atSimSec: this.host.simClockSec + 15, command: { type: 'CREATE_CALL', task: t2 } });
-          }
-          if (targetStands.length > 2) {
-            const t3 = buildCallTask({ id: `TASK-${Date.now().toString().slice(-4)}-3`, stand: targetStands[2], faultId: 'fault_wheel_damage' });
-            if (t3) this.scheduled.push({ atSimSec: this.host.simClockSec + 30, command: { type: 'CREATE_CALL', task: t3 } });
-          }
-          this.host.toast('Сценарий ВДНХ: вызовы на МС-01..МС-05 с авто-прибытием по геозонам стоянок', 6000);
-        }
-        break;
-      }
       case 'phoneDemo':
         // Без потока вызовов: один инженер с телефоном проходит путь вызова по шагам, следующий шаг — когда он закончил прошлый
         this.deficitActive = false;

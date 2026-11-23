@@ -252,7 +252,6 @@ export interface DemoState {
 }
 
 export const SCENARIO_NAMES: Record<string, string> = {
-  vdnkhDemo: 'Финал ВДНХ',
   phoneDemo: 'Показ с телефоном',
   stop: 'Базовый режим',
   pilotRequest: 'Заявка от пилота',
