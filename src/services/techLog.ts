@@ -414,10 +414,11 @@ export function buildTechLog(
     if (t.workStartedAtSimSec != null) events.push({ atSimSec: t.workStartedAtSimSec, text: t.mcc ? 'Начало работ на борту: осмотр' : 'Начало работ на борту' });
     // Осмотр и решение MCC
     const mcc = t.mcc;
-    if (mcc?.finding && mcc.findingAtSimSec != null) {
+    if (mcc?.finding) {
+      const atSimSec = mcc.findingAtSimSec ?? t.workStartedAtSimSec ?? openedAtSimSec;
       const by = mcc.findingBy === 'timeout' ? ' (нет ответа инженера — считается подтверждённым)' : mcc.findingBy === 'desk' ? ' (со слов инженера, отметила диспетчерская)' : '';
-      events.push({ atSimSec: mcc.findingAtSimSec, text: `Осмотр: ${MCC_FINDING_TEXT[mcc.finding]}${by}${mcc.findingNote ? ` — «${mcc.findingNote}»` : ''}` });
-      if (mcc.proposal?.decision === 'DEFER') events.push({ atSimSec: mcc.findingAtSimSec, text: `Предложено отложить по MEL: ${mcc.proposal.reason}` });
+      events.push({ atSimSec, text: `Осмотр: ${MCC_FINDING_TEXT[mcc.finding] ?? mcc.finding}${by}${mcc.findingNote ? ` — «${mcc.findingNote}»` : ''}` });
+      if (mcc.proposal?.decision === 'DEFER') events.push({ atSimSec, text: `Предложено отложить по MEL: ${mcc.proposal.reason}` });
     }
     if (mcc?.decision && mcc.decidedAtSimSec != null && !(mcc.decidedBy === 'engineer' && mcc.decision === 'RECTIFY')) {
       events.push({ atSimSec: mcc.decidedAtSimSec, text: `Решение: ${MCC_DECISION_TEXT[mcc.decision]} (${decidedByText(mcc.decidedBy)})${mcc.comment ? ` — ${mcc.comment}` : ''}` });
@@ -511,7 +512,7 @@ export function buildTechLog(
       action: !closed ? null
         : t.closure === 'DEFERRED' ? `Дефект отложен по MEL ${mcc?.melRef ?? ''}${melOf ? `, кат. ${melOf}` : ''}${mcc?.procedures?.m ? ', процедура (M) выполнена' : ''}${mcc?.procedures?.o ? ', процедура (O) передана экипажу' : ''}${mcc?.placard ? ', плакард INOP установлен' : ''}. Устранение — в срок по MEL.`
         : t.closure === 'NO_FAULT' ? `Осмотр выполнен, дефект не подтвердился${mcc?.findingNote ? `: ${mcc.findingNote}` : ''}.`
-        : fault?.action ?? 'Неисправность устранена в соответствии с руководством по ТО (AMM).',
+        : `${fault?.action ?? 'Неисправность устранена в соответствии с руководством по ТО (AMM).'}${mcc?.findingNote ? ` Причина / замечания: «${mcc.findingNote}».` : ''}${t.closeApproval?.note ? ` Примечание: «${t.closeApproval.note}».` : ''}`,
       crs,
       requiresB1B2Confirmation: crs?.requiresB1B2Confirmation ?? (closed ? requiresB1B2Confirmation : undefined),
       cancelled: t.cancelledAtSimSec != null ? { atSimSec: t.cancelledAtSimSec, reason: t.cancelReason ?? null } : null,

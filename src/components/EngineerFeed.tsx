@@ -80,10 +80,10 @@ export const RoutePreview: React.FC<{ waypoints: { x: number; y: number }[]; pos
 };
 
 const STATUS_TEXT: Record<CrewNotification['status'], { label: string; cls: string }> = {
-  SENT: { label: 'ждет ответа', cls: 'ui-tag-warn' },
-  ACCEPTED: { label: 'принят', cls: 'ui-tag-ok' },
-  DECLINED: { label: 'отказ', cls: 'ui-tag-danger' },
-  CANCELLED: { label: 'снят диспетчером', cls: '' }
+  SENT: { label: 'ждет ответа', cls: 'text-[var(--warn)]' },
+  ACCEPTED: { label: 'принят', cls: 'text-[var(--ok)]' },
+  DECLINED: { label: 'отказ', cls: 'text-[var(--danger)]' },
+  CANCELLED: { label: 'снят', cls: 'text-[var(--text-3)]' }
 };
 
 
@@ -153,7 +153,7 @@ interface EngineerFeedProps {
   /** Осмотр закончен: что нашёл (решение MCC). Без ответа за минуту дефект считается подтверждённым */
   onFinding?: (taskId: string, finding: MccFinding, note?: string) => void;
   /** Завершить работы по вызову */
-  onFinishWork?: (taskId: string) => void;
+  onFinishWork?: (taskId: string, note?: string) => void;
   /** Прибыл к борту */
   onArriveOnSite?: (taskId: string) => void;
 }
@@ -294,7 +294,7 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
               </div>
             ) : (
               <div className="rounded-xl p-3 space-y-1.5" role="alert" style={{ background: 'var(--danger-soft)', border: '1px solid var(--danger)' }}>
-                <div className="text-[13.5px] font-semibold" style={{ color: 'var(--danger)' }}>Вызов на стоянку {cancelled.standLabel} снят диспетчером</div>
+                <div className="text-[13.5px] font-semibold" style={{ color: 'var(--danger)' }}>Вызов на стоянку {cancelled.standLabel} снят</div>
                 <div className="text-[12.5px] leading-snug" style={{ color: 'var(--text-2)' }}>
                   {cancelled.closeReason ? `Причина: ${cancelled.closeReason}. ` : ''}{worker.status === 'RETURNING_TO_BASE' ? 'Возвращайтесь на базу.' : 'Дальнейших действий не требуется.'}
                 </div>
@@ -333,6 +333,12 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                 {closed.closure === 'DEFERRED' ? 'Решение MCC: ВС допущено с отложенным дефектом. Вы свободны.' : 'ВС допущено. Вы свободны.'}
               </div>
               <button className="ui-btn ui-btn-sm" onClick={() => setDismissedCancels(prev => new Set(prev).add(closed.id))}>Понял</button>
+            </div>
+          )}
+          {!current && !cancelled && !closed && (
+            <div className="rounded-xl p-4 text-[13px] text-center" style={{ background: 'var(--surface)', border: '1px solid var(--border)', color: 'var(--text-3)' }}>
+              Новых вызовов нет.<br />
+              Когда система назначит этого сотрудника, сюда придет сообщение с маршрутом.
             </div>
           )}
           {current ? (
@@ -462,7 +468,19 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
               {/* Осмотр дефекта / findings — ТОЛЬКО когда прибыл на место (isOnSite) */}
               {isOnSite && askFinding && task?.id && (
                 <div className="rounded-xl p-2.5 space-y-2" style={{ background: mcc!.phase === 'FINDING' ? 'var(--warn-soft)' : 'var(--surface-2)', border: `1px solid ${mcc!.phase === 'FINDING' ? 'var(--warn)' : 'var(--border)'}` }}>
-                  <input className="ui-input" maxLength={200} value={findingNote} onChange={e => setFindingNote(e.target.value)} placeholder="Коротко, что видно (необязательно)" />
+                  <input
+                    className="ui-input"
+                    maxLength={200}
+                    value={findingNote}
+                    onChange={e => setFindingNote(e.target.value)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        onFinding!(task.id!, 'CONFIRMED', findingNote.trim() || undefined);
+                      }
+                    }}
+                    placeholder="Коротко, что видно (необязательно)"
+                  />
                   <div className="grid gap-1.5">
                     <button className="ui-btn ui-btn-primary" onClick={() => onFinding!(task.id!, 'CONFIRMED', findingNote.trim() || undefined)}>Дефект подтверждён</button>
                     <button className="ui-btn ui-btn-danger" onClick={() => onFinding!(task.id!, 'AOG', findingNote.trim() || undefined)}>Вылет невозможен — AOG</button>
@@ -519,7 +537,7 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                       <button
                         type="button"
                         className="ui-btn ui-btn-primary py-2.5 font-semibold text-[13px] shadow-sm flex items-center justify-center"
-                        onClick={() => onFinishWork(task.id!)}
+                        onClick={() => onFinishWork(task.id!, findingNote.trim() || undefined)}
                       >
                         Работы выполнены
                       </button>
@@ -585,6 +603,21 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
               )}
             </div>
           ) : null}
+
+          {history.length > 0 && (
+            <div className="space-y-1.5 pt-2 border-t" style={{ borderColor: 'var(--border)' }}>
+              <div className="ui-label px-1">Ранее</div>
+              {history.map(n => (
+                <div key={n.id} className="flex items-center gap-2 rounded-xl px-2.5 py-2 text-[12px]" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+                  <span className="num font-semibold">{n.standLabel}</span>
+                  <span className="truncate flex-1" style={{ color: 'var(--text-3)' }} title={n.closeReason}>{n.defectLabel}{n.status === 'CANCELLED' && n.closeReason ? ` · ${n.closeReason}` : ''}</span>
+                  <span className={`text-[11.5px] font-medium shrink-0 ${STATUS_TEXT[n.status].cls}`}>
+                    {n.status === 'DECLINED' && n.closeReason?.startsWith('нет ответа') ? 'нет ответа' : STATUS_TEXT[n.status].label}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
   );
 };

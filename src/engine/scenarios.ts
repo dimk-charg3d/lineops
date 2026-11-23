@@ -8,8 +8,8 @@
  * что и в работе. С ядром смены сценарии говорят через ScenarioHost.
  * ============================================================================
  */
-import { siblingAircraftType } from '../core/qualification';
-import { Worker, OtoTask, TaskPriority, TaskCrewMember, CategoryCode, WeatherMode, DayPart, Stand, CrewNotification } from '../types/index';
+import { siblingAircraftType, canServe } from '../core/qualification';
+import { Worker, OtoTask, TaskPriority, TaskCrewMember, CategoryCode, WeatherMode, DayPart, Stand, CrewNotification, Facility } from '../types/index';
 import { DEFECT_TYPES, SVO_STAND_GROUPS } from '../constants/index';
 import { callCounts, computeStandHeat, heatWeight } from '../services/standHeat';
 import { buildCallTask } from '../services/callFactory';
@@ -32,6 +32,7 @@ export interface ScenarioHost {
   scenarioName: string;
   shiftCounts: ShiftCounts;
   isPaused: boolean;
+  readonly activeFacilities?: readonly Facility[];
   now(): number;
   rand(): number;
   toast(message: string, durationMs?: number): void;
@@ -470,17 +471,59 @@ export class ScenarioDirector {
         this.demo = { stage: 'WAIT_PHONE', since: this.host.simClockSec };
         this.host.toast('Показ с телефоном: откройте приложение инженера, войдите по коду смены — первый вызов придёт на этот телефон.', 8000);
         break;
+      case 'specialVehicle':
+      case 'specialVehicleDemo':
       case 'faultSpecialVehicle': {
-        const stand = this.host.standById.get(pick('E', 2, 3)) || this.host.activeStands[0];
+        this.deficitActive = false;
+        this.host.resetShiftToOptimal(false);
+
+        const stands = this.host.activeStands;
+        const stand = this.host.standById.get('MS-02')
+          || this.host.standById.get('MS-04')
+          || this.host.standById.get('STAND_146')
+          || this.host.standById.get(pick('E', 2, 3))
+          || stands[0];
         if (!stand) break;
+
+        const workers = this.host.workers;
+        let engineer = workers.find(w => !w.offShift && canServe(w, 'B1'));
+        if (!engineer) engineer = workers[0];
+        if (!engineer) break;
+
+        const base = this.host.activeFacilities?.find(f => f.id === 'DUTY_MAIN' || f.id === 'PTO_1')
+          || (this.host.activeFacilities && this.host.activeFacilities.length > 0 ? this.host.activeFacilities[0] : undefined);
+        const startX = base ? base.x : engineer.x;
+        const startY = base ? base.y : engineer.y;
+
+        this.host.dispatch({
+          type: 'UPDATE_WORKER',
+          workerId: engineer.id,
+          updates: {
+            vehicle: 'WALK',
+            status: 'FREE_STATIONARY',
+            borrowedVehicleFrom: undefined,
+            borrowedVehicleKind: undefined,
+            borrowedVehicleNo: undefined,
+            ownVehicleParked: undefined,
+            x: startX,
+            y: startY,
+            baseId: base ? base.id : engineer.baseId,
+            pathWaypoints: undefined,
+            currentSegmentIndex: undefined,
+            currentTaskId: undefined,
+            awaitingAck: false
+          }
+        });
+
         const task = buildCallTask({
           id: `TASK-${Date.now().toString().slice(-4)}`,
           stand,
           faultId: 'fault_chip_detector'
         });
         if (task) {
+          task.pinnedWorkerId = engineer.id;
           this.host.submitTask(task);
-          this.host.toast(`Сценарий «Спецтехника по неисправности»: вызов на стоянку ${stand.label} с тележкой бороскопа`);
+          this.host.toast(`Сценарий «Спец-авто»: ${engineer.name} бежит на автопарк за тележкой бороскопа, садится в машину и выезжает к ${stand.label}`);
         }
         break;
       }

@@ -772,7 +772,9 @@ export class ShiftHost {
         }
       }
     }
-    this.lastWorkerFixes.set(p.workerId, { x: point.x, y: point.y, at: atMs });
+    if (!prev || !Number.isFinite(prev.at) || atMs >= prev.at) {
+      this.lastWorkerFixes.set(p.workerId, { x: point.x, y: point.y, at: atMs });
+    }
     this.engine.dispatch({ type: 'GPS_FIX', workerId: p.workerId, x: point.x, y: point.y, accuracyM });
     return null;
   }
@@ -1250,6 +1252,10 @@ export class ShiftHost {
       const note = cleanText(cmd.note, 200);
       cmd = { type: 'MCC_FINDING', taskId: cmd.taskId, finding: cmd.finding, ...(client.role === ROLES.ENGINEER ? { workerId: client.workerId } : {}), ...(note ? { note } : {}) };
     }
+    if (cmd.type === 'FINISH_WORK') {
+      const note = cleanText(cmd.note, 200);
+      cmd = { type: 'FINISH_WORK', taskId: cmd.taskId, ...(cmd.reference ? { reference: cleanText(cmd.reference, 80) } : {}), ...(note ? { note } : {}) };
+    }
     if (cmd.type === 'MCC_DECISION') {
       const melRef = cleanText(cmd.melRef, 40);
       const comment = cleanText(cmd.comment, 200);
@@ -1327,6 +1333,7 @@ export class ShiftHost {
       }
       if (cmd.type === 'FINISH_WORK') {
         if (typeof cmd.taskId !== 'string') return 'bad_command';
+        if (cmd.note !== undefined && (typeof cmd.note !== 'string' || cmd.note.length > 500)) return 'bad_command';
         const t = state.tasks.find(x => x.id === cmd.taskId);
         if (!t) return 'unknown_task';
         const inCrew = t.crew.some(m => m.workerId === client.workerId);
@@ -1480,6 +1487,7 @@ export class ShiftHost {
         return typeof cmd.taskId === 'string' && typeof cmd.workerId === 'string' && typeof cmd.approve === 'boolean' ? null : 'bad_command';
       case 'FINISH_WORK': {
         if (typeof cmd.taskId !== 'string') return 'bad_command';
+        if (cmd.note !== undefined && (typeof cmd.note !== 'string' || cmd.note.length > 500)) return 'bad_command';
         const t = state.tasks.find(x => x.id === cmd.taskId);
         if (!t) return 'unknown_task';
         return t.status === 'WORKING' || t.status === 'AWAITING_CLOSE' ? null : 'not_in_work';

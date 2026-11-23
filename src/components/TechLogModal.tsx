@@ -290,8 +290,8 @@ export const TechLogModal: React.FC<TechLogModalProps> = ({ isOpen, onClose, tas
           <button type="button" className="ui-btn ui-btn-sm" onClick={exportCsv} disabled={entries.length === 0} title="Выгрузить журнал в CSV для Excel">
             <Download className="w-3.5 h-3.5" /> CSV
           </button>
-          <button type="button" className="ui-btn ui-btn-sm" onClick={() => exportTechLogToOds(entries)} disabled={entries.length === 0} title="Выгрузить журнал в ODS (LibreOffice / МойОфис / ГОСТ Р ИСО/МЭК 26300)">
-            <Download className="w-3.5 h-3.5" /> ODS (LibreOffice)
+          <button type="button" className="ui-btn ui-btn-sm" onClick={() => exportTechLogToOds(entries)} disabled={entries.length === 0} title="Выгрузить журнал в ODS (ГОСТ Р ИСО/МЭК 26300)">
+            <Download className="w-3.5 h-3.5" /> ODS
           </button>
         </div>
 

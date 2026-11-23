@@ -287,7 +287,7 @@ export function renderNewCall(m: PanelModel) {
             ) : (
               <div className="flex items-start gap-2 text-[12.5px] leading-snug" style={{ color: 'var(--warn)' }}>
                 <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
-                <span>{cleanLabel(preview?.waitingReason || 'Свободных специалистов нужной квалификации нет.')} Вызов встанет в очередь.</span>
+                <span>{cleanLabel(preview?.waitingReason || 'Нет свободных специалистов.')} Вызов встанет в очередь.</span>
               </div>
             )}
           </div>

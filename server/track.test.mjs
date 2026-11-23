@@ -144,6 +144,27 @@ describe('Контракт ИТ-2026: POST /api/v1/track и полигон ВД�
     expect(data.applied).toBe(false);
   });
 
+  it('корректно резолвит альтернативные алиасы объектов (engineer-1, worker-1, courier-1)', async () => {
+    const { base } = await start();
+    const batch = {
+      points: [
+        { obj: 'engineer-1', lat: 55.8312, lon: 37.6359, t: '2026-12-03T09:14:20.123Z' },
+        { obj: 'worker-1', lat: 55.8312, lon: 37.6359, t: '2026-12-03T09:14:20.124Z' },
+        { obj: 'courier-1', lat: 55.8314, lon: 37.6361, t: '2026-12-03T09:14:20.125Z' }
+      ]
+    };
+
+    const res = await fetch(`${base}/api/v1/track`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(batch)
+    });
+
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.every(p => p.accepted && p.applied)).toBe(true);
+  });
+
   it('движок ВДНХ детектирует попадание в зону стоянки МС-01', () => {
     const engine = new ShiftEngine({ airfieldMode: 'VDNKH' });
     const ms1 = VDNKH_SERVICE_ZONES[0];

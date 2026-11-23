@@ -428,7 +428,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   // Что нашёл при осмотре: сотрудника сервер ставит по входу
   const finding = useCallback((taskId: string, f: MccFinding, note?: string) => act({ type: 'MCC_FINDING', taskId, finding: f, ...(note ? { note } : {}) }), [act]);
   // Завершение работы у борта («Работы выполнены»)
-  const finishWork = useCallback((taskId: string) => act({ type: 'FINISH_WORK', taskId }), [act]);
+  const finishWork = useCallback((taskId: string, note?: string) => act({ type: 'FINISH_WORK', taskId, ...(note ? { note } : {}) }), [act]);
   // Доклад о прибытии к борту («Прибыл»)
   const arriveOnSite = useCallback((taskId: string) => act({ type: 'ARRIVED_ON_SITE', taskId }), [act]);
 

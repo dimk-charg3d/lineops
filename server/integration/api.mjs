@@ -618,15 +618,31 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
     const raw = obj.trim();
     const lower = raw.toLowerCase();
 
-    // 1. Инженер / авиатехник (e-01, e-1, w-*, табельный номер, имя)
+    // 1. Инженер / авиатехник (e-01, e-1, engineer-1, tech-01, worker-1, w-*, табельный номер, имя)
     const workers = s.workers || [];
     let w = workers.find(x => x.id === raw || x.employeeNumber === raw || x.id.toLowerCase() === lower || x.employeeNumber?.toLowerCase() === lower);
-    if (!w && (lower.startsWith('e-') || lower.startsWith('e_') || lower.startsWith('e'))) {
-      const numPart = parseInt(lower.replace(/^e[-_]?/, ''), 10);
-      if (Number.isFinite(numPart) && numPart > 0) {
-        const pad = numPart.toString().padStart(2, '0');
-        w = workers.find(x => x.employeeNumber === `e-${pad}` || x.employeeNumber === `e-${numPart}` || x.id.endsWith(`-${pad}`) || x.id.endsWith(`-${numPart}`))
-          ?? workers[numPart - 1];
+    if (!w) {
+      const engMatch = lower.match(/^(?:engineer|tech|worker|eng|w|e|b1|b2|a)[-_]?(\d+)$/i);
+      if (engMatch) {
+        const numPart = parseInt(engMatch[1], 10);
+        if (Number.isFinite(numPart) && numPart > 0) {
+          const pad = numPart.toString().padStart(2, '0');
+          w = workers.find(x =>
+            x.employeeNumber === `e-${pad}` ||
+            x.employeeNumber === `e-${numPart}` ||
+            x.id.endsWith(`-${pad}`) ||
+            x.id.endsWith(`-${numPart}`) ||
+            x.id.toLowerCase() === `w-${numPart}` ||
+            x.id.toLowerCase() === `w-${pad}`
+          ) ?? workers[numPart - 1];
+        }
+      } else if (lower.startsWith('e-') || lower.startsWith('e_') || lower.startsWith('e')) {
+        const numPart = parseInt(lower.replace(/^e[-_]?/, ''), 10);
+        if (Number.isFinite(numPart) && numPart > 0) {
+          const pad = numPart.toString().padStart(2, '0');
+          w = workers.find(x => x.employeeNumber === `e-${pad}` || x.employeeNumber === `e-${numPart}` || x.id.endsWith(`-${pad}`) || x.id.endsWith(`-${numPart}`))
+            ?? workers[numPart - 1];
+        }
       }
     }
     if (!w) {
@@ -637,21 +653,29 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
     // 2. Спецтехника / транспорт (v-01, v-1, курьеры, шаттлы, автопарк)
     const couriers = s.couriers || [];
     let v = couriers.find(c => c.id === raw || c.id.toLowerCase() === lower);
-    if (!v && (lower.startsWith('v-') || lower.startsWith('v_') || lower.startsWith('v') || lower.startsWith('veh'))) {
-      const numPart = parseInt(lower.replace(/^[a-z]+[-_]?/, ''), 10);
-      if (Number.isFinite(numPart) && numPart > 0) {
-        v = couriers[numPart - 1];
+    if (!v) {
+      const vehMatch = lower.match(/^(?:vehicle|courier|shuttle|veh|car|v)[-_]?(\d+)$/i);
+      if (vehMatch) {
+        const numPart = parseInt(vehMatch[1], 10);
+        if (Number.isFinite(numPart) && numPart > 0) {
+          v = couriers[numPart - 1];
+        }
+      } else if (lower.startsWith('v-') || lower.startsWith('v_') || lower.startsWith('v') || lower.startsWith('veh') || lower.startsWith('car')) {
+        const numPart = parseInt(lower.replace(/^[a-z]+[-_]?/, ''), 10);
+        if (Number.isFinite(numPart) && numPart > 0) {
+          v = couriers[numPart - 1];
+        }
       }
-      if (!v) {
+      if (!v && (vehMatch || lower.startsWith('v-') || lower.startsWith('veh-') || lower.startsWith('car-'))) {
         v = { id: raw, name: `Спецтехника ${raw}` };
       }
     }
     if (v) return { type: 'VEHICLE', id: v.id, entity: v };
 
-    // 3. Воздушное судно (RA-*, номер рейса, бортовой номер)
+    // 3. Воздушное судно (RA-*, номер рейса, бортовой номер, plane-*, ac-*)
     const tasks = s.tasks || [];
-    let a = tasks.find(t => t.flight?.toLowerCase() === lower || t.tailNumber?.toLowerCase() === lower);
-    if (!a && (lower.startsWith('ra-') || lower.startsWith('ra') || /^ra\d+/i.test(lower))) {
+    let a = tasks.find(t => t.flight?.toLowerCase() === lower || t.tailNumber?.toLowerCase() === lower || t.id?.toLowerCase() === lower);
+    if (!a && (lower.startsWith('ra-') || lower.startsWith('ra') || /^ra\d+/i.test(lower) || lower.startsWith('plane-') || lower.startsWith('ac-'))) {
       a = tasks.find(t => t.tailNumber?.toLowerCase().includes(lower) || lower.includes(t.tailNumber?.toLowerCase() || '')) ?? tasks[0];
       if (!a) {
         a = { id: raw, tailNumber: raw, flight: raw };

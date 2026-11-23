@@ -335,7 +335,7 @@ export const TimelineModal: React.FC<TimelineModalProps> = ({ isOpen, onClose, t
           <button type="button" className="ui-btn ui-btn-sm ui-btn-icon" onClick={() => setPxPerMin(z => Math.max(ZOOM_MIN, Math.round(z / 1.4)))} disabled={pxPerMin <= ZOOM_MIN} aria-label="Уменьшить масштаб"><ZoomOut className="w-3.5 h-3.5" /></button>
           <button type="button" className="ui-btn ui-btn-sm ui-btn-icon" onClick={() => setPxPerMin(z => Math.min(ZOOM_MAX, Math.round(z * 1.4)))} disabled={pxPerMin >= ZOOM_MAX} aria-label="Увеличить масштаб"><ZoomIn className="w-3.5 h-3.5" /></button>
           <button type="button" className="ui-btn ui-btn-sm" onClick={exportCsv} disabled={allBars.length === 0} title="Выгрузить расписание в CSV для Excel"><Download className="w-3.5 h-3.5" /> CSV</button>
-          <button type="button" className="ui-btn ui-btn-sm" onClick={() => exportGanttToOds(allBars, labelOf, clockSec)} disabled={allBars.length === 0} title="Выгрузить расписание в ODS (LibreOffice / МойОфис / ГОСТ Р ИСО/МЭК 26300)"><Download className="w-3.5 h-3.5" /> ODS (LibreOffice)</button>
+          <button type="button" className="ui-btn ui-btn-sm" onClick={() => exportGanttToOds(allBars, labelOf, clockSec)} disabled={allBars.length === 0} title="Выгрузить расписание в ODS (ГОСТ Р ИСО/МЭК 26300)"><Download className="w-3.5 h-3.5" /> ODS</button>
           <button type="button" className="ui-btn ui-btn-sm" onClick={() => setShowHelp(v => !v)} aria-expanded={showHelp}><HelpCircle className="w-3.5 h-3.5" /> Как читать</button>
         </div>
 

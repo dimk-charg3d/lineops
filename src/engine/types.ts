@@ -89,7 +89,7 @@ export type EngineCommand =
   /** Система ТОиР сообщила, что работы по вызову закончены */
   /** Инженер прибыл к стоянке по ручной отметке в телефоне */
   | { type: 'ARRIVED_ON_SITE'; taskId: string; workerId?: string }
-  | { type: 'FINISH_WORK'; taskId: string; reference?: string }
+  | { type: 'FINISH_WORK'; taskId: string; reference?: string; note?: string }
   /** Диспетчер одобрил завершение работ (оформление CRS и перевод в COMPLETED) */
   | { type: 'APPROVE_COMPLETION'; taskId: string; by?: string; note?: string }
   /** Диспетчер вернул вызов на доработку (перевод обратно в WORKING) */
@@ -257,7 +257,9 @@ export const SCENARIO_NAMES: Record<string, string> = {
   pilotRequest: 'Заявка от пилота',
   standard: 'Обычный вызов',
   night: 'Наступление ночи',
-  faultSpecialVehicle: 'Спецтехника по неисправности',
+  faultSpecialVehicle: 'Спец-авто',
+  specialVehicle: 'Спец-авто',
+  specialVehicleDemo: 'Спец-авто',
   part: 'Деталь со склада',
   shuttles: 'Шаттлов меньше, чем заявок',
   aogSilent: 'AOG без ответа',

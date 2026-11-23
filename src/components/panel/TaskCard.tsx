@@ -128,31 +128,9 @@ export function renderTask(m: PanelModel, task: OtoTask) {
 
         <div className="mt-1.5 text-[13px] font-medium truncate">{task.defectLabel || task.categoryLabel}</div>
 
-        {!isCompleted && !task.emergencyHold && !task.partHold && slaState === 'warning' && (
-          <div className="mt-1.5 px-2 py-1 rounded bg-amber-500/15 border border-amber-500/30 flex items-center justify-between text-[12px] font-semibold text-amber-400">
-            <span className="flex items-center gap-1.5">
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
-              <span>⚠ Риск срыва SLA: осталось {fmtMin(slaRemaining)}</span>
-            </span>
-            <span className="text-[11px] opacity-80 font-normal">до 15-мин лимита</span>
-          </div>
-        )}
-
-        {!isCompleted && !task.emergencyHold && !task.partHold && slaState === 'breach' && (
-          <div className="mt-1.5 px-2 py-1 rounded bg-red-500/15 border border-red-500/30 flex items-center justify-between text-[12px] font-semibold text-red-400">
-            <span className="flex items-center gap-1.5">
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-red-400" />
-              <span>⛔ SLA сорван (+{fmtMin(Math.abs(slaRemaining))} сверх {taskSla} мин)</span>
-            </span>
-            <span className="text-[11px] opacity-80 font-normal">превышение</span>
-          </div>
-        )}
-
-
-
         {task.escalation && !isCompleted && (task.escalation.reason === 'SLA_BREACH' || task.status === 'QUEUED') && (
           <div className="mt-1.5 text-[12px] font-medium" style={{ color: 'var(--danger)' }} title={task.escalation.message}>
-            ⚠ Эскалация начальнику смены: {ESCALATION_TITLE[task.escalation.reason]}
+            Эскалация начальнику смены: {ESCALATION_TITLE[task.escalation.reason]}
           </div>
         )}
 

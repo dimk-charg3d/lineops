@@ -1312,12 +1312,13 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       const arrive = left + fastCalculateEta(w, stand, q.requiredVehicle).etaMinutes;
       if (arrive < soonest) {
         soonest = arrive;
-        forecast = ` Прогноз: ${w.name} освободится через ${Math.ceil(left)} мин, у борта через ≈${Math.ceil(arrive)} мин.`;
+        forecast = ` (${w.name} у борта через ~${Math.ceil(arrive)} мин)`;
       }
     }
-    waitingReasons[q.id] = (missing.length > 0
-      ? `Ждём бригаду: ${missing.join('; ')}.`
-      : 'Ожидание: все свободные специалисты нужных категорий уже задействованы на других вызовах.') + forecast;
+    const reasonText = missing.length > 0
+      ? `Не хватает: ${missing.join('; ')}.`
+      : 'Нет свободных специалистов.';
+    waitingReasons[q.id] = reasonText + forecast;
   }
 
   // ---- Step 7: аудит одиночных назначений ----

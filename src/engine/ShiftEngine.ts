@@ -99,7 +99,7 @@ import { customGeoOf } from '../services/customGeo';
 import { buildCallTask } from '../services/callFactory';
 import { EMPTY_FAULT_CATALOG, FAULT_SYSTEMS, filterFaults, faultsOf, getFaultById, setFaultCatalog, getFaultCatalog, suggestFaults } from '../constants/faultCatalog';
 import { getRegulation, activateRegulation, normalizeRegulation, describeRegulationChanges, Regulation, REGULATION_PARAMS, walkFactorOf } from '../services/regulation';
-import { FAULT_CATALOG, FaultCatalogEntry, FaultCatalogState, FaultPatch, normalizeFaultCatalog, patchFaultCatalog } from '../constants/faultCatalog';
+import { FAULT_CATALOG, FaultCatalogEntry, FaultCatalogState, FaultPatch, normalizeFaultCatalog, patchFaultCatalog, VEHICLE_KIND_LABELS } from '../constants/faultCatalog';
 import { airportKeyOf, rememberAirport } from './airports';
 import { classifySvoPoint, customPlace } from '../services/offStand';
 import { registerPhantom, unregisterPhantom } from '../services/dijkstra';
@@ -131,7 +131,7 @@ const HISTORY_MAX = 1000;
 const BOARD_REFRESH_MS = 1000;
 /** За сколько минут до прихода детали вызов, ждущий её без бригады, снова в подборе: примерно путь инженера к борту */
 const PART_RESUME_LEAD_MIN = 8;
-const withoutRoutes = (t: OtoTask): OtoTask => (t.crew.some(c => c.waypoints?.length)
+const withoutRoutes = (t: OtoTask): OtoTask => (t.crew && t.crew.some(c => c.waypoints?.length)
   ? { ...t, crew: t.crew.map(c => (c.waypoints?.length ? { ...c, waypoints: [] } : c)) }
   : t);
 function compactHistory(list: OtoTask[] | undefined): OtoTask[] {
@@ -436,7 +436,7 @@ export class ShiftEngine {
       case 'SET_PARTS_STOCK': return this.parts.setStock(cmd.items);
       case 'SET_LIVE_WORKER': return this.setLiveWorker(cmd.workerId, cmd.live);
       case 'ARRIVED_ON_SITE': return this.arrivedOnSite(cmd.taskId, cmd.workerId);
-      case 'FINISH_WORK': return this.finishWork(cmd.taskId);
+      case 'FINISH_WORK': return this.finishWork(cmd.taskId, cmd.reference, cmd.note);
       case 'APPROVE_COMPLETION': return this.approveCompletion(cmd.taskId, cmd.by, cmd.note);
       case 'REJECT_COMPLETION': return this.rejectCompletion(cmd.taskId, cmd.reason, cmd.extraWorkSec);
       case 'MCC_FINDING': return this.mccFinding(cmd);
@@ -630,23 +630,38 @@ export class ShiftEngine {
   }
 
   /** Работы закончены по сообщению извне (от инженера или системы ТОиР) */
-  private finishWork(taskId: string) {
+  private finishWork(taskId: string, reference?: string, note?: string) {
     const task = this.tasks.find(t => t.id === taskId);
     if (!task || (task.status !== 'WORKING' && task.status !== 'AWAITING_CLOSE')) return;
 
+    const trimmedNote = note?.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 200) || undefined;
     if (this.regulation.requireCloseApproval !== false) {
       this.tasks = this.tasks.map(t => (t.id === taskId ? {
         ...t,
         status: 'AWAITING_CLOSE' as const,
         awaitingCloseAtSimSec: this.simClockSec,
         elapsedWorkSec: t.targetWorkSec || 40,
-        ...(t.mcc && t.mcc.phase !== 'DECIDED' ? { mcc: { ...t.mcc, phase: 'DECIDED' as const, decision: 'RECTIFY' as const, decidedBy: 'engineer', decidedAtSimSec: this.simClockSec } } : {}),
+        ...(t.mcc ? {
+          mcc: {
+            ...t.mcc,
+            ...(t.mcc.phase !== 'DECIDED' ? {
+              phase: 'DECIDED' as const,
+              decision: 'RECTIFY' as const,
+              decidedBy: 'engineer',
+              decidedAtSimSec: this.simClockSec,
+              finding: t.mcc.finding ?? 'CONFIRMED',
+              findingBy: t.mcc.findingBy ?? 'engineer',
+              findingAtSimSec: t.mcc.findingAtSimSec ?? this.simClockSec,
+            } : {}),
+            ...(trimmedNote ? { findingNote: trimmedNote } : {})
+          }
+        } : {}),
         ...(t.mcc && t.partPlan && !t.partPlan.delivered ? { partPlan: { ...t.partPlan, delivered: true } } : {})
       } : t));
       this.toast(`Бригада доложила об окончании работ по вызову ${taskId}. Ожидается подтверждение закрытия диспетчером.`);
       this.touch();
     } else {
-      this.approveCompletion(taskId, 'engineer');
+      this.approveCompletion(taskId, 'engineer', trimmedNote);
     }
   }
 
@@ -1870,7 +1885,14 @@ export class ShiftEngine {
       const wr = plan.waitingReasons[t.id];
       return wr ? { ...t, waitingReason: wr } : t;
     });
-    this.workers = this.workers.map(w => plan.dispatchedWorkers[w.id] || w);
+    this.workers = this.workers.map(w => {
+      const dw = plan.dispatchedWorkers[w.id];
+      if (!dw) return w;
+      if (w.vehicle === 'WALK' && dw.borrowedVehicleFrom) {
+        return { ...dw, vehicle: 'WALK' };
+      }
+      return dw;
+    });
     this.applyCascadeProposals(plan.cascadeProposals);
 
     if (plan.stats.length > 0) {
@@ -2394,6 +2416,7 @@ export class ShiftEngine {
         const distPct = Math.hypot(targetPt.x - worker.x, targetPt.y - worker.y);
 
         // Плавный разгон, торможение и прохождение поворотов спецмашины
+        const isWalkingToParking = worker.vehicle === 'WALK' && !!worker.borrowedVehicleFrom;
         const ws = getWeatherSpeeds();
         const fallbackSpeedKmH = worker.vehicle === 'APRON_VEHICLE' ? ws.vehicleKmH : ws.pedestrianKmH * walkFactorOf(worker);
         let accelFactor = 1.0;
@@ -2406,7 +2429,7 @@ export class ShiftEngine {
         const mapSpanM = this.isCustomMode ? 1800 : 4000;
         const pctPerSec = (onTrain
           ? mtkSegmentPctPerSec()
-          : worker.pathSpeedPctPerSimSec != null
+          : (worker.pathSpeedPctPerSimSec != null && !isWalkingToParking)
             ? worker.pathSpeedPctPerSimSec
             : ((fallbackSpeedKmH * 1000 / 3600) / mapSpanM) * 100
         ) * (onTrain ? 1 : accelFactor) * simSpeed;
@@ -2415,6 +2438,28 @@ export class ShiftEngine {
           releaseBorrowedCar();
           return { ...worker, ...arrived, ...returnedVeh, x: moved.x, y: moved.y, status: finalStatus, pathWaypoints: undefined, currentSegmentIndex: undefined };
         }
+
+        // Если пеший сотрудник шёл к автопарку за спецтехникой и дошёл до него
+        if (isWalkingToParking && worker.borrowedVehicleFrom) {
+          const pool = getVehiclePool();
+          const park = pool.find(p => p.id === worker.borrowedVehicleFrom);
+          const distToPark = park ? Math.hypot(moved.x - park.x, moved.y - park.y) : Infinity;
+          if (park && distToPark <= 2.2) {
+            const kindLabel = worker.borrowedVehicleKind ? (VEHICLE_KIND_LABELS[worker.borrowedVehicleKind] || worker.borrowedVehicleKind) : 'спецмашину';
+            this.toast(`${worker.name} прибыл на ${park.label}, получает ${kindLabel} и садится за руль.`, 5000);
+            return {
+              ...worker,
+              x: park.x,
+              y: park.y,
+              vehicle: 'APRON_VEHICLE',
+              status: 'BOARDING_VEHICLE',
+              boardingSecRemaining: 3,
+              pathSpeedPctPerSimSec: undefined,
+              currentSegmentIndex: moved.idx
+            };
+          }
+        }
+
         return { ...worker, x: moved.x, y: moved.y, currentSegmentIndex: moved.idx };
       }
 
@@ -3324,7 +3369,9 @@ export class ShiftEngine {
     if (member.viaParkingId && takeVehicle(member.viaParkingId, task.requiredVehicle)) {
       if (worker.borrowedVehicleFrom) returnVehicle(worker.borrowedVehicleFrom, worker.borrowedVehicleKind);
       carried = {
-        vehicle: 'APRON_VEHICLE', borrowedVehicleFrom: member.viaParkingId, borrowedVehicleKind: task.requiredVehicle,
+        vehicle: worker.vehicle === 'APRON_VEHICLE' ? 'APRON_VEHICLE' : 'WALK',
+        borrowedVehicleFrom: member.viaParkingId,
+        borrowedVehicleKind: task.requiredVehicle,
         borrowedVehicleNo: nextVehicleNo(this.workers.filter(x => x.id !== workerId), member.viaParkingId, task.requiredVehicle),
         ownVehicleParked: worker.borrowedVehicleFrom ? worker.ownVehicleParked : worker.vehicle === 'APRON_VEHICLE'
       };
@@ -3527,6 +3574,7 @@ export class ShiftEngine {
       get manualAck() { return e.manualAck; },
       // Сценарии и поток не создают вызовов на закрытых стоянках
       get activeStands() { return e.openStands(); },
+      get activeFacilities() { return e.activeFacilities; },
       get standById() { return e.standById; },
       get isCustomMode() { return e.isCustomMode; },
       get allHistoricalTasks() { return e.allHistoricalTasks; },

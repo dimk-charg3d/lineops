@@ -935,8 +935,8 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
     if (/ночь|ночн|темнот/i.test(norm)) {
       return { type: 'RUN_SCENARIO', scenarioId: 'night', scenarioName: 'Наступление ночи', rawText: raw };
     }
-    if (/спецтехник|бороскоп|специальн[а-я]*\s+техник/i.test(norm)) {
-      return { type: 'RUN_SCENARIO', scenarioId: 'faultSpecialVehicle', scenarioName: 'Спецтехника по неисправности', rawText: raw };
+    if (/спецтехник|бороскоп|специальн[а-я]*\s+техник|спец[- ]*авто/i.test(norm)) {
+      return { type: 'RUN_SCENARIO', scenarioId: 'faultSpecialVehicle', scenarioName: 'Спец-авто', rawText: raw };
     }
     if (/молчит|без\s+ответа|не\s+отвечает|не\s+отвечают/i.test(norm)) {
       return { type: 'RUN_SCENARIO', scenarioId: 'aogSilent', scenarioName: 'AOG без ответа', rawText: raw };

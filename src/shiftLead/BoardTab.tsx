@@ -31,7 +31,8 @@ import {
   Lock,
   Download,
   FileCheck,
-  CheckCircle2
+  CheckCircle2,
+  Table
 } from 'lucide-react';
 import type { EngineState, EngineCommand } from '../engine/ShiftEngine';
 import type { OtoTask } from '../types';
@@ -45,6 +46,7 @@ import { Panel, Stat, Inset } from './ui';
 import { PRIORITY_LABEL, TASK_STATUS_LABEL, workerStatusLabel } from './labels';
 import { buildTechLog, techLogToCsv, TechLogEntry, logClock, TECH_LOG_STATUS_LABEL } from '../services/techLog';
 import { loadStoredOperatorProfile, loadStoredPartnerProfile } from '../services/operatorProfile';
+import { CandidateMatrixModal } from './CandidateMatrixModal';
 
 export interface BoardTabProps {
   state: EngineState;
@@ -156,6 +158,7 @@ export const BoardTab: React.FC<BoardTabProps> = ({
 
   // Переключение режима правой панели (Разбор вызова vs Журнал смены)
   const [rightMode, setRightMode] = useState<RightPaneMode>('DEBUG');
+  const [showMatrixModal, setShowMatrixModal] = useState(false);
 
   // Фильтры журнала
   const [journalFilter, setJournalFilter] = useState<JournalFilter>('ALL');
@@ -849,7 +852,14 @@ export const BoardTab: React.FC<BoardTabProps> = ({
                       </span>
                       <span className="ui-tag">{TASK_STATUS_LABEL[selected.status]}</span>
                       <button
-                        className="ui-btn ui-btn-sm ml-auto"
+                        className="ui-btn ui-btn-sm ml-auto flex items-center gap-1.5"
+                        onClick={() => setShowMatrixModal(true)}
+                        title="Матрица приоритетов и аудит отбора кандидатов (Критерий 17 ТЗ)"
+                      >
+                        <Table className="w-3.5 h-3.5 text-[var(--accent)]" /> Матрица кандидатов
+                      </button>
+                      <button
+                        className="ui-btn ui-btn-sm"
                         onClick={() => onMap({ taskId: selected.id, standId: selected.standId })}
                       >
                         <MapPin className="w-3.5 h-3.5" /> На карте
@@ -935,7 +945,17 @@ export const BoardTab: React.FC<BoardTabProps> = ({
 
                   {/* Объяснимость матрицы кандидатов B1 / B2 / A */}
                   <div className="space-y-1.5">
-                    <div className="ui-label">Кандидаты и отсев</div>
+                    <div className="ui-label flex items-center justify-between">
+                      <span>Кандидаты и отсев</span>
+                      <button
+                        type="button"
+                        className="text-[12px] text-[var(--accent)] hover:underline flex items-center gap-1 font-semibold cursor-pointer"
+                        onClick={() => setShowMatrixModal(true)}
+                        title="Открыть матрицу отбора всех кандидатов смены"
+                      >
+                        <Table className="w-3 h-3" /> Таблица отбора (ТЗ) →
+                      </button>
+                    </div>
                     {explanations.length === 0 ? (
                       <div className="text-[13px]" style={{ color: 'var(--text-3)' }}>Нет данных о квалификациях стоянки.</div>
                     ) : (
@@ -1002,6 +1022,16 @@ export const BoardTab: React.FC<BoardTabProps> = ({
           </Panel>
         </div>
       </div>
+
+      {showMatrixModal && selected && (
+        <CandidateMatrixModal
+          task={selected}
+          workers={state.workers}
+          boardRow={displayRows.find(r => r.taskId === selected.id)}
+          explanations={explanations}
+          onClose={() => setShowMatrixModal(false)}
+        />
+      )}
     </div>
   );
 };
