@@ -28,7 +28,7 @@ services:
     volumes:
       - lineops_pgdata:/var/lib/postgresql/data
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "${POSTGRES_PORT:-15432}:5432"
     mem_limit: 256m
     cpus: 0.5
     healthcheck:
