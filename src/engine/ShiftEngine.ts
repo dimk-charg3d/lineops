@@ -264,8 +264,7 @@ export class ShiftEngine {
       resetWeatherOverrides();
     }
     activeEngine = this;
-    activateRegulation(this.regulation);
-    this.airfieldMode = opts.airfieldMode ?? 'VDNKH';
+    this.airfieldMode = opts.airfieldMode ?? 'SVO';
     if (this.airfieldMode === 'VDNKH') {
       this.customElements = opts.customElements && opts.customElements.length > 0 ? opts.customElements : VDNKH_ELEMENTS;
       this.customConnections = opts.customConnections && opts.customConnections.length > 0 ? opts.customConnections : VDNKH_CONNECTIONS;
@@ -281,6 +280,7 @@ export class ShiftEngine {
       this.customElements = opts.customElements ?? [];
       this.customConnections = opts.customConnections ?? [];
     }
+    activateRegulation(this.regulation);
     this.airportKey = airportKeyOf(this.airfieldMode, this.customElements, this.customConnections);
     // Дефолтная смена: для ВДНХ всегда ровно 10 человек (B1: 5, B2: 2, Cat A: 3), для SVO — 44 (24, 8, 12)
     const defaultShiftCounts: ShiftCounts = this.airfieldMode === 'VDNKH'

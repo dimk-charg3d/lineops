@@ -39,7 +39,7 @@ import { hungarianMinCost } from './hungarian';
 import { getRegulation } from './regulation';
 
 /** Получение детали на складе: выдача, оформление, погрузка, мин (по умолчанию; действующее — в регламенте) */
-export const PART_PICKUP_MIN = 1.0;
+export const PART_PICKUP_MIN = 30 / 60;
 export const partPickupMin = (): number => getRegulation().partPickupMin;
 
 export interface PartsStore { id: string; label: string }

@@ -67,13 +67,13 @@ export const REALISTIC_SVO_CONFIG = {
   availableVehicles: 20,
   reglamentMaxTimeMinutes: 15.0,
   speeds: {
-    pedestrianKmH: 4.5,
+    pedestrianKmH: 5.0,
     apronVehicleKmH: 20.0,
     interTerminalShuttleKmH: 40.0
   },
   penaltiesSec: {
     pedestrian: 0,
-    apronVehicle: 60,
+    apronVehicle: 10,
     interTerminalShuttle: 120
   }
 };

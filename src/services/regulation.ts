@@ -199,9 +199,9 @@ export const REGULATION_PARAMS: RegulationParam[] = [
     hint: 'Днём в ясную погоду. Дождь, снег, гололёд и ночь снижают её в прежней пропорции.' },
   { key: 'vehicleKmH', group: 'MOVE', kind: 'number', min: 10, max: 40, step: 1, unit: 'км/ч', label: 'Скорость машины по перрону',
     hint: 'Ограничение на перроне днём в ясную погоду; в тоннеле — вдвое быстрее, погода снижает так же.' },
-  { key: 'vehicleBoardingMin', group: 'MOVE', kind: 'number', min: 0, max: 5, step: 0.5, unit: 'мин', label: 'Пересадка на машину',
+  { key: 'vehicleBoardingMin', group: 'MOVE', kind: 'number', min: 0, max: 5, step: 0.1, unit: 'мин', label: 'Пересадка на машину',
     hint: 'Получить ключи и выехать из автопарка. Добавляется к пути через автопарк.' },
-  { key: 'partPickupMin', group: 'MOVE', kind: 'number', min: 0, max: 10, step: 0.5, unit: 'мин', label: 'Получение детали на складе',
+  { key: 'partPickupMin', group: 'MOVE', kind: 'number', min: 0, max: 10, step: 0.1, unit: 'мин', label: 'Получение детали на складе',
     hint: 'Добавляется к пути через склад, когда для ремонта нужна запчасть.' },
   { key: 'partOrderMin', group: 'MOVE', kind: 'number', min: 5, max: 720, step: 5, unit: 'мин', label: 'Поставка детали, которой нет на складах', hint: 'Ориентир для плана, пока складская система не сообщит о приходе детали. За этот же срок приходит пополнение склада, когда остаток позиции падает ниже нормы.' },
   { key: 'taxiClearanceMin', group: 'MOVE', kind: 'number', min: 0, max: 15, step: 0.5, unit: 'мин', label: 'Борт на рулёжке: ждать разрешения',
@@ -255,10 +255,10 @@ export const DEFAULT_REGULATION: Regulation = {
   declineCooldownMin: 5,
   autoAckMinSec: 4,
   autoAckMaxSec: 12,
-  walkKmH: 4.5,
+  walkKmH: 5.0,
   vehicleKmH: 20,
-  vehicleBoardingMin: 1,
-  partPickupMin: 1,
+  vehicleBoardingMin: 10 / 60,
+  partPickupMin: 30 / 60,
   partOrderMin: 60,
   taxiClearanceMin: 2,
   runwayClearanceMin: 5,
@@ -284,8 +284,11 @@ export const REGULATION_LIMITS = Object.fromEntries(
 
 const STORAGE_KEY = 'lineops.regulation';
 
-const snap = (v: number, p: NumberParam) =>
-  Number((Math.round(Math.min(p.max, Math.max(p.min, v)) / p.step) * p.step).toFixed(3));
+const snap = (v: number, p: NumberParam) => {
+  const def = (DEFAULT_REGULATION as Record<string, unknown>)[p.key];
+  if (typeof def === 'number' && Math.abs(v - def) < 1e-6) return def;
+  return Number((Math.round(Math.min(p.max, Math.max(p.min, v)) / p.step) * p.step).toFixed(3));
+};
 
 /** Любой ввод → допустимый регламент: неизвестное отброшено, числа в пределах и с шагом, остальное по умолчанию */
 export function normalizeRegulation(r: Partial<Regulation> | null | undefined): Regulation {

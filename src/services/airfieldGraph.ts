@@ -572,7 +572,7 @@ export function calculateModularWorkerEta(
   const effectiveConns = isVehicle ? connections : connections.filter(c => c.roadType !== "runway");
   const route = computeCustomAirfieldRoute({ x: worker.x, y: worker.y }, { x: stand.x, y: stand.y }, elements, effectiveConns, { isVehicle });
   const travelMin = route.durationMinutes ?? (route.distanceMeters / speedMetersPerMin);
-  const penaltyMin = isVehicle ? 0.3 : 0;
+  const penaltyMin = 0;
   const etaMinutes = Math.max(0.2, Number((travelMin + penaltyMin).toFixed(1)));
 
   const facs = extractCustomFacilities(elements);
@@ -593,7 +593,7 @@ export function calculateModularWorkerEta(
       if (!Number.isFinite(leg1.distanceMeters) || !Number.isFinite(leg2.distanceMeters)) continue;
       const leg1Min = leg1.durationMinutes ?? (leg1.distanceMeters / (isVehicle ? driveMpm : walkMpm));
       const leg2Min = leg2.durationMinutes ?? (leg2.distanceMeters / driveMpm);
-      const eta = leg1Min + getRegulation().vehicleBoardingMin + leg2Min + 0.3;
+      const eta = leg1Min + getRegulation().vehicleBoardingMin + leg2Min;
       if (!best || eta < best.eta) {
         best = { eta, dist: leg1.distanceMeters + leg2.distanceMeters, waypoints: [...leg1.waypoints, ...leg2.waypoints.slice(1)], label: p.label, id: p.id };
       }

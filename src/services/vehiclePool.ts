@@ -37,7 +37,7 @@ export interface VehicleParking {
 }
 
 /** Время получения ключей, инструмента и посадки в машину, мин (по умолчанию; действующее — в регламенте) */
-export const VEHICLE_BOARDING_MIN = 1.0;
+export const VEHICLE_BOARDING_MIN = 10 / 60;
 
 /**
  * Спецтехника автопарков SVO. Первые позиции — исходный набор (на нём
