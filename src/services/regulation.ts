@@ -285,7 +285,7 @@ export const REGULATION_LIMITS = Object.fromEntries(
 const STORAGE_KEY = 'lineops.regulation';
 
 const snap = (v: number, p: NumberParam) => {
-  const def = (DEFAULT_REGULATION as Record<string, unknown>)[p.key];
+  const def = (DEFAULT_REGULATION as unknown as Record<string, unknown>)[p.key];
   if (typeof def === 'number' && Math.abs(v - def) < 1e-6) return def;
   return Number((Math.round(Math.min(p.max, Math.max(p.min, v)) / p.step) * p.step).toFixed(3));
 };
