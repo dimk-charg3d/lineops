@@ -141,11 +141,13 @@ fi
 # ── 4. Проверка снаружи (предупреждение, а не ошибка: деплой уже выложен) ────
 ui_step "Проверка"
 if command -v curl >/dev/null; then
-    ui_health "$PUBLIC_URL" 5 2 curl -fsS -o /dev/null --max-time 10 "$PUBLIC_URL" \
+    AUTH_ARGS=()
+    [ -n "${LINEOPS_AUTH:-}" ] && AUTH_ARGS=(-u "$LINEOPS_AUTH")
+    ui_health "$PUBLIC_URL" 5 2 curl "${AUTH_ARGS[@]}" -fsS -o /dev/null --max-time 10 "$PUBLIC_URL" \
         || ui_warn "сайт не ответил с этой машины — проверьте вручную: $PUBLIC_URL"
     # Сайт должен отдавать именно тот бандл, что лежит в dist
     BUNDLE="$(grep -o 'assets/index-[A-Za-z0-9_-]*\.js' dist/index.html | head -1)"
-    if curl -fsS --max-time 10 "$PUBLIC_URL" | grep -q "$BUNDLE"; then
+    if curl "${AUTH_ARGS[@]}" -fsS --max-time 10 "$PUBLIC_URL" | grep -q "$BUNDLE"; then
         ui_ok "сайт отдаёт новую сборку: $BUNDLE"
     else
         ui_die "сайт отдаёт другую сборку (ожидалась $BUNDLE) — контейнер не обновился"
