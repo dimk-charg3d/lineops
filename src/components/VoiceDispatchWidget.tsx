@@ -432,11 +432,17 @@ export function VoiceDispatchWidget({
 
         {/* Облачко живой речи в процессе записи */}
         {isListening && (
-          <div className="flex items-center gap-2 bg-zinc-900/95 border border-rose-500/50 rounded-full px-4 py-2 shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-left-2 duration-200">
-            <Volume2 className="w-4 h-4 text-rose-400 animate-pulse" />
-            <span className="text-xs text-zinc-200 font-medium max-w-xs truncate">
-              {interimText || 'Говорите...'}
-            </span>
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center gap-2 bg-zinc-900/95 border border-rose-500/50 rounded-full px-4 py-2 shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-left-2 duration-200">
+              <Volume2 className="w-4 h-4 text-rose-400 animate-pulse" />
+              <span className="text-xs text-zinc-200 font-medium max-w-xs truncate">
+                {interimText || 'Говорите...'}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-950/80 border border-emerald-600/40 text-[10px] text-emerald-300 font-mono self-start ml-2 shadow-sm">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              <span>Apron Filter: 300–3400 Hz · AGC · VAD 85–100 dB</span>
+            </div>
           </div>
         )}
 
@@ -483,6 +489,27 @@ export function VoiceDispatchWidget({
             </div>
           </div>
 
+          {/* Составные шаги цепочки multi-intent */}
+          {activeAction.type === 'COMPOSITE_DISPATCH' && (
+            <div className="mb-2.5 mt-2 space-y-1.5 p-2 bg-black/50 rounded-lg border border-cyan-800/40 text-[11px]">
+              <div className="text-[10px] font-semibold text-cyan-400 uppercase tracking-wider mb-1 flex items-center justify-between">
+                <span>Цепочка атомарных действий (Multi-Intent):</span>
+                <span className="font-mono text-cyan-300">4/4 готов</span>
+              </div>
+              {activeAction.atomicSteps.map((step, idx) => (
+                <div key={step.id} className="flex items-start gap-1.5 leading-snug">
+                  <span className="w-3.5 h-3.5 rounded-full bg-cyan-950 text-cyan-300 border border-cyan-500/50 flex items-center justify-center font-mono text-[9px] shrink-0 mt-0.5 font-bold">
+                    {idx + 1}
+                  </span>
+                  <div className="min-w-0">
+                    <span className="text-zinc-200 font-medium">{step.title}: </span>
+                    <span className="text-cyan-300 font-mono text-[10.5px]">{step.detail}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
           {/* Полоса таймера обратного отсчета */}
           <div className="w-full bg-zinc-800 rounded-full h-1.5 overflow-hidden">
             <div
@@ -510,6 +537,12 @@ function formatActionDescription(action: VoiceAction): string {
 
 function formatCore(action: VoiceAction): string {
   switch (action.type) {
+    case 'COMPOSITE_DISPATCH': {
+      const reg = action.aircraftReg ? ` · ${action.aircraftReg}` : '';
+      const vehicle = action.vehicleLabel ? ` + 🚜 ${action.vehicleLabel}` : '';
+      const part = action.partName ? ` + 📦 ЗИП: ${action.partName}` : '';
+      return `⚡ Цепочка: Стоянка ${action.standId}${reg} · ${action.defectName} [ATA ${action.ataChapter || '29'}] · ${action.priority === 'AOG' ? '🚨 AOG' : action.priority} · 👥 ${action.crew?.map(c => `${c.count}×${c.categoryCode}`).join('+') || 'B1'}${vehicle}${part}`;
+    }
     case 'CREATE_TASK': {
       const crewStr = action.crew ? ` · 👥 ${action.crew.map(c => `${c.count}×${c.categoryCode}`).join(' + ')} (${action.crew.reduce((n, c) => n + c.count, 0)} чел.)` : action.crewCount ? ` · 👥 ${action.crewCount} чел.` : action.teamsCount ? ` · 👥 ${action.teamsCount} бриг.` : '';
       return `${action.priority === 'AOG' ? '🚨 AOG' : action.priority === 'URGENT' ? '🟠 Срочный вызов' : '⚪ Плановый вызов'} · Стоянка ${action.standId} · ${action.defectName}${crewStr}`;

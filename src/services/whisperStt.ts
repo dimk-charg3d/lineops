@@ -8,6 +8,7 @@
  * колбэки, поэтому виджету всё равно, кто распознаёт.
  */
 import type { SpeechRecognitionCallbacks } from './voiceRecognition';
+import { ApronNoiseFilter } from './voiceAudioFilter';
 
 const URL_KEY = 'lineops.stt.url';
 export const DEFAULT_STT_URL = 'http://127.0.0.1:8178';
@@ -55,6 +56,8 @@ export const cleanWhisperText = (s: string): string =>
 
 export class WhisperSession {
   private stream: MediaStream | null = null;
+  private rawStream: MediaStream | null = null;
+  private apronFilter: ApronNoiseFilter | null = null;
   private recorder: MediaRecorder | null = null;
   private audio: AudioContext | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -69,7 +72,9 @@ export class WhisperSession {
   async start(): Promise<void> {
     this.aborted = false;
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      this.rawStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      this.apronFilter = new ApronNoiseFilter();
+      this.stream = this.apronFilter.processStream(this.rawStream);
     } catch {
       this.cb.onError('Нет доступа к микрофону');
       this.cb.onEnd();
@@ -127,8 +132,12 @@ export class WhisperSession {
   }
 
   private release() {
+    this.rawStream?.getTracks().forEach(t => t.stop());
+    this.rawStream = null;
     this.stream?.getTracks().forEach(t => t.stop());
     this.stream = null;
+    this.apronFilter?.destroy();
+    this.apronFilter = null;
     void this.audio?.close().catch(() => undefined);
     this.audio = null;
   }

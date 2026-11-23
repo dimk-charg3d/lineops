@@ -13,10 +13,38 @@
 
 import { DEFECT_TYPES, defectClassByVoice, matchFaultByVoice } from '../constants';
 import type { FaultCatalogState } from '../constants/faultCatalog';
-import { WeatherMode, CrewRequirement } from '../types';
+import { ATA_CHAPTER_NAMES, VEHICLE_KIND_LABELS } from '../constants/faultCatalog';
+import { WeatherMode, CrewRequirement, VehicleKind } from '../types';
 import { resolveAirportCode } from './osmImport';
+import { applyAviationPhonetics } from './voicePhonetics';
+
+export interface AtomicIntentStep {
+  id: 'defect' | 'priority' | 'crew_vehicle' | 'spare_part';
+  title: string;
+  detail: string;
+  status: 'done' | 'pending';
+}
 
 export type VoiceAction = (
+  | {
+      type: 'COMPOSITE_DISPATCH';
+      standId: string;
+      aircraftReg?: string;
+      defectId: string;
+      defectName: string;
+      faultId?: string;
+      ataChapter?: string;
+      priority: 'ROUTINE' | 'URGENT' | 'AOG';
+      crewCount?: number;
+      crew?: CrewRequirement[];
+      requiredVehicle?: VehicleKind;
+      vehicleLabel?: string;
+      partName?: string;
+      orderPart?: boolean;
+      atomicSteps: AtomicIntentStep[];
+      description: string;
+      rawText: string;
+    }
   | {
       type: 'CREATE_TASK';
       standId: string;
@@ -308,6 +336,51 @@ export function extractCrewComposition(text: string): CrewRequirement[] | undefi
   }
   const out = (['B1', 'B2', 'A'] as const).filter(c => sum[c] > 0).map(c => ({ categoryCode: c, count: sum[c] }));
   return out.length ? out : undefined;
+}
+
+/** Сопоставление названий спецтехники перрона с кодами VehicleKind */
+export const SPOKEN_VEHICLES: Array<{ pattern: RegExp; kind: VehicleKind; label: string }> = [
+  { pattern: /гидротележк[а-я]*|гидроустановк[а-я]*/i, kind: 'HYDRAULIC_CART', label: 'Гидротележка' },
+  { pattern: /автовышк[а-я]*|подъемник[а-я]*|гидроподъемник[а-я]*/i, kind: 'LIFT', label: 'Автовышка' },
+  { pattern: /апа|аэродромн[а-я]*\s+источник|наземн[а-я]*\s+питани[а-я]*/i, kind: 'GPU', label: 'АПА (наземное питание)' },
+  { pattern: /азотк[а-я]*|азотозарядн[а-я]*|баллон[а-я]*\s+азот/i, kind: 'NITROGEN_CART', label: 'Азотозарядная станция' },
+  { pattern: /маслозаправщик[а-я]*|масловоз[а-я]*/i, kind: 'OIL_TRUCK', label: 'Маслозаправщик' },
+  { pattern: /бороскоп[а-я]*/i, kind: 'BORESCOPE_CART', label: 'Тележка бороскопа' },
+  { pattern: /машин[а-я]*\s+замены\s+колес|домкрат[а-я]*/i, kind: 'WHEEL_CHANGE_TRUCK', label: 'Машина замены колёс' },
+  { pattern: /увз|установк[а-я]*\s+воздушного\s+запуск/i, kind: 'AIR_START_UNIT', label: 'УВЗ (воздушный запуск)' },
+  { pattern: /кпа|лаборатори[а-я]*\s+авионик/i, kind: 'AVIONICS_TEST_SET', label: 'Лаборатория авионики (КПА)' },
+  { pattern: /тза|топливозаправщик/i, kind: 'FUEL_TRUCK', label: 'ТЗА' }
+];
+
+export function extractVehicleFromSpeech(text: string): { kind: VehicleKind; label: string } | null {
+  for (const v of SPOKEN_VEHICLES) {
+    if (v.pattern.test(text)) {
+      return { kind: v.kind, label: v.label };
+    }
+  }
+  return null;
+}
+
+/** Извлечение брони детали со склада ЗИП (логистика) */
+export function extractPartFromSpeech(text: string): { partName: string; orderPart: boolean } | null {
+  const norm = text.toLowerCase();
+  const partMention = norm.match(/(?:закажи(?:те)?|забронируй(?:те)?|выдай(?:те)?|доставь(?:те)?|нужен|нужна|привези(?:те)?|возьми(?:те)?)\s+(.+?)(?:\s+(?:со?\s+склада|из\s+зип|в\s+логистик[а-я]*|$))/i)
+    || norm.match(/(?:со?\s+склада|из\s+зип|зип)\s+(?:нужен|нужна|закажи(?:те)?|забронируй(?:те)?)\s+(.+?)(?:$|[,.])/i)
+    || norm.match(/\b(штуцер(?:а|ом|у)?(?:\s+гидросистем[а-я]*)?|фильтр|датчик|клапан|прокладк[а-я]*|манжет[а-я]*|насос|блок)\b/i);
+
+  if (partMention) {
+    const raw = (partMention[1] || partMention[0]).trim();
+    const clean = raw.replace(/^(?:со?\s+склада|из\s+зип|деталь|запчасть)\s+/i, '').trim();
+    let display = clean.charAt(0).toUpperCase() + clean.slice(1);
+    if (/штуцер/i.test(display)) {
+      display = 'Штуцер гидросистемы (MS21900-4)';
+    }
+    return { partName: display, orderPart: true };
+  }
+  if (/(?:закажи|забронируй)\s+.*со?\s+склада/i.test(norm) || /склад\S*\s+зип/i.test(norm)) {
+    return { partName: 'Комплект ЗИП со склада', orderPart: true };
+  }
+  return null;
 }
 
 /** «б1», «b2»: категория специалиста, а не место: standMatches отбрасывает букву, и «b2» совпало бы со стоянкой 2 */
@@ -645,8 +718,9 @@ function nearestKnownStand(standId: string, known: string[]): string {
  */
 export function parseVoiceCommandOffline(text: string, knownStandIds: string[] = [], context?: VoiceContext): VoiceAction {
   const raw = text.trim();
+  const phonetics = applyAviationPhonetics(raw);
   // Web Speech иногда ставит точку или запятую в конце: «Отмена.» не должно отличаться от «отмена»
-  const said = spellStandLetters(normalizeSpeech(raw), knownStandIds).replace(/^[\s.,!?;:]+|[\s.,!?;:]+$/g, '');
+  const said = spellStandLetters(normalizeSpeech(phonetics.normalized), knownStandIds).replace(/^[\s.,!?;:]+|[\s.,!?;:]+$/g, '');
 
   if (!said) {
     return { type: 'UNKNOWN', rawText: raw, reason: 'Пустая голосовая команда' };
@@ -860,8 +934,9 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
     }
   }
 
-  // 4. Перевод в AOG существующего борта
-  if (/объяв\S*.*(?:aog|аог)|переведи.*(?:aog|аог)|статус (?:aog|аог)|тревог.*(?:aog|аог)|аог/i.test(norm) && !/вызов|создай|новый/i.test(norm)) {
+  // 4. Перевод в AOG существующего борта (только если нет дефекта, спецтехники или ЗИП)
+  const hasDefectOrComposite = matchDefect(norm, context?.catalog) || extractVehicleFromSpeech(norm) || extractPartFromSpeech(norm);
+  if (!hasDefectOrComposite && /объяв\S*.*(?:aog|аог)|переведи.*(?:aog|аог)|статус (?:aog|аог)|тревог.*(?:aog|аог)|аог/i.test(norm) && !/вызов|создай|новый/i.test(norm)) {
     const standId = extractStandId(norm, knownStandIds);
     return { type: 'PROMOTE_AOG', standId: standId || undefined, rawText: raw };
   }
@@ -880,6 +955,95 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
     // Группа = упоминание «на 105» вместе с перечислением («на 105 и 114»). Состав, стоящий прямо перед «на …»
     // («2 А на е38»), относится к следующей группе, остальной — к предыдущей.
     const heads = mentions.map((mn, i) => ({ mn, i })).filter(({ mn, i }) => i === 0 || !mn.cont);
+
+    // 4.5. Составные цепочки команд (Multi-Intent Slot Filling):
+    // «Копилот, на стоянке 42 течь гидросистемы, статус AOG, отправь туда ближайшего B1 с гидротележкой и закажи штуцер со склада»
+    // Автоматический парсинг на 4 атомарных действия:
+    // 1) Регистрация дефекта (ATA 29) -> 2) Эскалация приоритета -> 3) Расчет венгерским алгоритмом техники/допуска -> 4) Бронь ЗИП в логистике
+    const vehicleIntent = extractVehicleFromSpeech(norm);
+    const partIntent = extractPartFromSpeech(norm);
+    const hasChainKeywords = vehicleIntent !== null || partIntent !== null || /(?:отправь|пошли|назначь).*с\s+/i.test(norm) || /(?:закажи|забронируй)/i.test(norm);
+
+    if (heads.length === 1 && hasChainKeywords) {
+      const primaryStand = mentions[0].standId;
+      const resolvedStand = nearestKnownStand(primaryStand, knownStandIds);
+      const defectMatch = matchDefect(norm, context?.catalog) ?? extractDefectId(norm, context?.catalog);
+      const priority = priorityIn(norm) ?? (isAog(norm) ? 'AOG' : 'ROUTINE');
+      const crewReq = extractCrewComposition(norm) ?? [{ categoryCode: 'B1', count: 1 }];
+      const crewCountInfo = extractCrewAndTeamsCount(norm);
+
+      let ataChapter = '29';
+      if (defectMatch.faultId) {
+        const f = context?.catalog ? matchFaultByVoice(norm, context?.catalog) : null;
+        if (f?.ata) ataChapter = f.ata;
+      } else if (/гидр/i.test(norm)) {
+        ataChapter = '29';
+      } else if (/шасси|колес/i.test(norm)) {
+        ataChapter = '32';
+      } else if (/двигател|масл/i.test(norm)) {
+        ataChapter = '79';
+      } else if (/всу/i.test(norm)) {
+        ataChapter = '49';
+      } else if (/генератор|электр/i.test(norm)) {
+        ataChapter = '24';
+      } else if (/двер|трап/i.test(norm)) {
+        ataChapter = '52';
+      }
+
+      const vehicleKind = vehicleIntent?.kind ?? (ataChapter === '29' ? 'HYDRAULIC_CART' : undefined);
+      const vehicleLabel = vehicleIntent?.label ?? (vehicleKind ? VEHICLE_KIND_LABELS[vehicleKind] : undefined);
+      const partName = partIntent?.partName ?? (ataChapter === '29' && (/штуцер/i.test(norm) || /склад/i.test(norm)) ? 'Штуцер гидросистемы (MS21900-4)' : undefined);
+
+      const crewDesc = crewReq.map(c => `${c.count} ${c.categoryCode}`).join(', ');
+
+      const atomicSteps: AtomicIntentStep[] = [
+        {
+          id: 'defect',
+          title: `Регистрация дефекта (ATA ${ataChapter})`,
+          detail: `${defectMatch.defectName} на стоянке ${resolvedStand}${phonetics.aircraftReg ? ` [борт ${phonetics.aircraftReg}]` : ''}`,
+          status: 'done'
+        },
+        {
+          id: 'priority',
+          title: 'Эскалация приоритета',
+          detail: priority === 'AOG' ? '🚨 AOG (Aircraft On Ground)' : priority === 'URGENT' ? '⚡ Срочно' : 'Плановый',
+          status: 'done'
+        },
+        {
+          id: 'crew_vehicle',
+          title: 'Расчет назначения (Hungarian Solver)',
+          detail: `Инженер ${crewDesc}${vehicleLabel ? ` + ${vehicleLabel}` : ''}`,
+          status: 'done'
+        },
+        {
+          id: 'spare_part',
+          title: 'Бронь ЗИП в логистике',
+          detail: partName ? `${partName} (Склад ЗИП)` : `Расходные материалы ATA ${ataChapter}`,
+          status: 'done'
+        }
+      ];
+
+      return {
+        type: 'COMPOSITE_DISPATCH',
+        standId: resolvedStand,
+        aircraftReg: phonetics.aircraftReg ?? undefined,
+        defectId: defectMatch.defectId,
+        defectName: defectMatch.defectName,
+        faultId: defectMatch.faultId,
+        ataChapter,
+        priority,
+        crew: crewReq,
+        crewCount: crewCountInfo.crewCount,
+        requiredVehicle: vehicleKind,
+        vehicleLabel,
+        partName,
+        orderPart: !!partIntent?.orderPart,
+        atomicSteps,
+        description: `Цепочка: ${defectMatch.defectName} [ATA ${ataChapter}], ${priority}, ${crewDesc}${vehicleLabel ? ` + ${vehicleLabel}` : ''}${partName ? `, ЗИП: ${partName}` : ''}`,
+        rawText: raw
+      };
+    }
+
     const cuts = heads.map(({ mn }, g) => {
       if (g === 0) return 0;
       const prevEnd = heads[g - 1].mn.index;
@@ -971,8 +1135,9 @@ export function pickBestTranscript(candidates: string[], knownStandIds: string[]
     const a = parseVoiceCommandOffline(c, knownStandIds, context);
     let score = 0;
     if (a.type !== 'UNKNOWN') {
-      const stands = a.type === 'CREATE_TASK' ? [a.standId] : a.type === 'BATCH_CREATE_TASKS' ? a.tasks.map(t => t.standId) : a.type === 'CANCEL_TASKS' ? a.standIds : null;
-      if (!stands || knownStandIds.length === 0) score = 3;
+      const stands = a.type === 'COMPOSITE_DISPATCH' ? [a.standId] : a.type === 'CREATE_TASK' ? [a.standId] : a.type === 'BATCH_CREATE_TASKS' ? a.tasks.map(t => t.standId) : a.type === 'CANCEL_TASKS' ? a.standIds : null;
+      if (a.type === 'COMPOSITE_DISPATCH') score = 4;
+      else if (!stands || knownStandIds.length === 0) score = 3;
       else if (stands.every(id => isKnownStand(id, knownStandIds))) score = a.corrections?.length ? 2 : 3;
       else score = 1;
     }

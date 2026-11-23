@@ -39,9 +39,15 @@ const TABS: { id: AnalyticsTab; label: string }[] = [
 ];
 
 export const AnalyticsModal: React.FC<AnalyticsModalProps> = props => {
-  const { isOpen, onClose } = props;
-  const [activeTab, setActiveTab] = useState<AnalyticsTab>('CONTROL');
+  const { isOpen, onClose, initialTab } = props;
+  const [activeTab, setActiveTab] = useState<AnalyticsTab>(initialTab || 'CONTROL');
   const m = useAnalyticsModel(props);
+
+  useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab]);
 
   useEffect(() => {
     if (!isOpen) return;

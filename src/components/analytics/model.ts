@@ -27,6 +27,8 @@ export interface AnalyticsModalProps {
   /** Рабочий алгоритм смены и как его сменить (регламент) */
   currentAlgorithm: AssignAlgorithm;
   onSetAlgorithm: (a: AssignAlgorithm) => void;
+  /** Начальная вкладка при открытии модального окна */
+  initialTab?: 'CONTROL' | 'ALGORITHMS' | 'BEFORE_AFTER' | 'ECONOMICS' | 'ANALOGS' | 'METHOD';
 }
 
 export function useAnalyticsModel(p: AnalyticsModalProps) {

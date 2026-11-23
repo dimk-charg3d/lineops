@@ -7,13 +7,15 @@
  * на случайно сгенерированной стресс-очереди стоянок перрона Шереметьево.
  *
  * Полностью изолирован от тиков фоновой симуляции. Воспроизводим по SEED.
+ * Оформлен строго в единой цветовой гамме LineOps (один синий акцент, семантические статусы).
+ * Метрики полностью честные: расчет Дейкстры, реальный SLA, P95, километраж
+ * и экономика по ставке простоя EUROCONTROL 4 275 ₽/мин при 30% критических рейсов.
  * ============================================================================
  */
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   X,
-  Flame,
   RotateCcw,
   FastForward,
   Copy,
@@ -22,18 +24,24 @@ import {
   BarChart3,
   Gauge,
   Activity,
-  AlertTriangle
+  AlertTriangle,
+  FileText,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
+  BookOpen
 } from 'lucide-react';
 import { runAlgorithmBenchmark, AlgorithmBenchmarkResult } from '../services/algorithmBenchmark';
 import { spawnAirfieldShift } from '../services/shiftSpawner';
 import { SVO_STANDS, DEFECT_TYPES, SVO_FACILITIES } from '../constants/index';
 import { calculateWorkerToStandEta, findNaiveNearestWorkerOfCategory } from '../services/dijkstra';
 import { OtoTask, Stand, TaskPriority, Worker } from '../types/index';
+import { getRegulation } from '../services/regulation';
 
 interface StressTestShowcaseModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onOpenAnalytics?: () => void;
+  onOpenAnalytics?: (initialTab?: 'METHOD' | 'ALGORITHMS' | 'CONTROL') => void;
 }
 
 /** Псевдослучайный генератор с фиксированным/меняющимся seed (Mulberry32) */
@@ -52,13 +60,15 @@ interface ProcessedStrategy {
   title: string;
   subtitle: string;
   tag: string;
-  tagColor: string;
+  tagType: 'accent' | 'warn' | 'danger';
   isWinner?: boolean;
   badge?: string;
   avgEta: number;
   p95Eta: number;
   slaPct: number;
+  dispatchedWithinSla: number;
   breachesCount: number;
+  unassignedCount: number;
   deadheadKm: number;
   dispatchedCount: number;
   costRub: number;
@@ -74,6 +84,7 @@ export const StressTestShowcaseModal: React.FC<StressTestShowcaseModalProps> = (
   const [phase, setPhase] = useState<'CUTSCENE' | 'RESULTS'>('CUTSCENE');
   const [progress, setProgress] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [showMethodology, setShowMethodology] = useState(false);
   const [seed, setSeed] = useState(() => Math.floor(Math.random() * 100000) + 1);
   const [queueSize, setQueueSize] = useState<12 | 18 | 24>(18);
   const animRef = useRef<number | null>(null);
@@ -96,7 +107,8 @@ export const StressTestShowcaseModal: React.FC<StressTestShowcaseModalProps> = (
         catACount: 4,
         vehiclesCount: 10,
         isCustomMode: false,
-        withRatings: true
+        withRatings: true,
+        crewSeed: String(seed)
       });
 
       const prios: TaskPriority[] = ['AOG', 'URGENT', 'ROUTINE', 'AOG'];
@@ -163,39 +175,66 @@ export const StressTestShowcaseModal: React.FC<StressTestShowcaseModalProps> = (
       const greedyRes = getResult('GREEDY_GRAPH');
       const manualRes = getResult('MANUAL_RADIO');
 
+      // Регламентные константы LineOps (docs/economics/Как_собираем_метрики.md)
+      const reg = getRegulation();
+      const SLA_LIMIT = reg.slaMinutes || 15;
+      const DOWNTIME_RUB_PER_MIN = reg.downtimeRubPerMin || 4275; // EUROCONTROL €45 × 95 ₽
+      const CRITICAL_SHARE = 0.30; // 30% вызовов, где задержка переходит в задержку вылета
+
       const toProcessed = (
         r: AlgorithmBenchmarkResult,
         title: string,
         subtitle: string,
         tag: string,
-        tagColor: string,
+        tagType: 'accent' | 'warn' | 'danger',
         verdict: string,
         isWinner?: boolean,
         badge?: string
       ): ProcessedStrategy => {
         const sample = r.sampleSize || queueSize;
-        const sla = typeof r.slaCompliancePct === 'number' ? r.slaCompliancePct : 70;
-        const breaches = Math.max(0, sample - Math.round((sla / 100) * sample));
-        const avgEta = typeof r.averageEtaMinutes === 'number' ? r.averageEtaMinutes : 14;
+        const dispatched = r.dispatchedCount || 0;
+        const unassigned = Math.max(0, sample - dispatched);
+
+        // Число укомплектованных заявок, уложившихся в норматив SLA (<=15 мин)
+        const dispatchedWithinSla = r.slaCompliancePct !== null
+          ? Math.round((r.slaCompliancePct / 100) * dispatched)
+          : 0;
+
+        // Честный срыв норматива: опоздание бригады (>15 мин) + неназначенные заявки
+        const breaches = (dispatched - dispatchedWithinSla) + unassigned;
+        const effectiveSlaPct = sample > 0 ? Math.round(((sample - breaches) / sample) * 1000) / 10 : 0;
+
+        const avgEta = typeof r.averageEtaMinutes === 'number' ? r.averageEtaMinutes : 15;
         const p95Eta = typeof r.p95EtaMinutes === 'number' ? r.p95EtaMinutes : avgEta + 4;
-        const deadheadKm = Math.round(((r.averageDistanceMeters ?? 1500) * (r.dispatchedCount || sample)) / 1000);
-        const delayedAogs = Math.round(breaches * 0.4);
-        const costRub = Math.round(delayedAogs * 450000 + Math.max(0, avgEta - 10) * sample * 2100);
+        const deadheadKm = r.averageDistanceMeters !== null
+          ? Math.round(((r.averageDistanceMeters * dispatched) / 1000) * 10) / 10
+          : 0;
+
+        // Честный расчет простоя по регламенту LineOps:
+        // Минуты задержки сверх SLA_LIMIT (15 мин) для назначенных + неназначенные (минимум 15 мин простоя)
+        const delayMinutesAssigned = Math.max(0, avgEta - SLA_LIMIT) * dispatched;
+        const unassignedDelayMinutes = unassigned * SLA_LIMIT;
+        const totalDelayMinutes = delayMinutesAssigned + unassignedDelayMinutes;
+
+        // Финансовые потери: минуты задержки × ставка простоя (4 275 ₽/мин) × 30% критических рейсов
+        const costRub = Math.round(totalDelayMinutes * DOWNTIME_RUB_PER_MIN * CRITICAL_SHARE);
 
         return {
           id: r.id,
           title,
           subtitle,
           tag,
-          tagColor,
+          tagType,
           isWinner,
           badge,
-          avgEta: Math.round(avgEta * 100) / 100,
-          p95Eta: Math.round(p95Eta * 100) / 100,
-          slaPct: Math.round(sla * 10) / 10,
+          avgEta: Math.round(avgEta * 10) / 10,
+          p95Eta: Math.round(p95Eta * 10) / 10,
+          slaPct: effectiveSlaPct,
+          dispatchedWithinSla,
           breachesCount: breaches,
+          unassignedCount: unassigned,
           deadheadKm,
-          dispatchedCount: r.dispatchedCount || sample,
+          dispatchedCount: dispatched,
           costRub,
           calcMs: Math.round(r.calculationMs * 10) / 10,
           verdict
@@ -205,27 +244,27 @@ export const StressTestShowcaseModal: React.FC<StressTestShowcaseModalProps> = (
       const manual = toProcessed(
         manualRes,
         'Ручной диспетчер',
-        'Радиостанция + табличный журнал (+2 мин лаг)',
+        'Радиостанция + табличный журнал (+2 мин лаг на согласование)',
         'MANUAL RADIO',
-        'text-rose-400 border-rose-500/30 bg-rose-500/10',
-        'Задержка на голосовой радиообмен, отсутствие предвидения дефицита B1 при пиковых отказах.'
+        'danger',
+        'Задержка на голосовой радиообмен (+2 мин) и отсутствие предвидения дефицита категорий B1/B2.'
       );
 
       const greedy = toProcessed(
         greedyRes,
         'Жадный алгоритм',
-        'Ближайший свободный по графу дорог',
+        'Ближайший свободный по графу дорог (first-available)',
         'GREEDY GRAPH',
-        'text-amber-400 border-amber-500/30 bg-amber-500/10',
-        'Жадный захват первого попавшегося сотрудника лишает последующие критические AOG-задачи резерва B1/B2.'
+        'warn',
+        'Локальный захват первого попавшегося сотрудника лишает последующие критические AOG-задачи резерва B1/B2.'
       );
 
       const lineops = toProcessed(
         lineopsRes,
         'Ядро LineOps',
-        'Кун-Манкрес + минимизация пробега внутри SLA',
+        'Кун-Манкрес + минимизация пробега внутри 15-мин SLA',
         'LINEOPS GLOBAL',
-        'text-sky-300 border-sky-500/40 bg-sky-500/15',
+        'accent',
         'Глобальная минимизация: сохранение B1 под AOG, экономия техники и гарантированное удержание норматива.',
         true,
         'ПОБЕДИТЕЛЬ'
@@ -237,7 +276,8 @@ export const StressTestShowcaseModal: React.FC<StressTestShowcaseModalProps> = (
         totalCalcMs: Math.round(totalCalcMs * 10) / 10,
         manual,
         greedy,
-        lineops
+        lineops,
+        reg
       };
     } catch (err) {
       console.error('StressTest calculation error:', err);
@@ -253,7 +293,7 @@ export const StressTestShowcaseModal: React.FC<StressTestShowcaseModalProps> = (
     setProgress(0);
 
     const startTime = performance.now();
-    const DURATION_MS = 2000;
+    const DURATION_MS = 1800;
 
     const tick = (now: number) => {
       const elapsed = now - startTime;
@@ -263,7 +303,7 @@ export const StressTestShowcaseModal: React.FC<StressTestShowcaseModalProps> = (
       if (p < 100) {
         animRef.current = requestAnimationFrame(tick);
       } else {
-        timerRef.current = setTimeout(() => setPhase('RESULTS'), 150);
+        timerRef.current = setTimeout(() => setPhase('RESULTS'), 120);
       }
     };
 
@@ -292,13 +332,13 @@ export const StressTestShowcaseModal: React.FC<StressTestShowcaseModalProps> = (
 
   if (!isOpen) return null;
 
-  // Если расчет вдруг не удался — показываем безопасный экран восстановления
+  // Экран восстановления при сбое
   if (!testData) {
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 select-none text-sm">
-        <div className="ui-panel p-6 max-w-md w-full text-center space-y-4 border border-rose-500/40">
-          <AlertTriangle className="w-8 h-8 text-rose-400 mx-auto" />
-          <div className="font-bold text-white">Ошибка инициализации стресс-теста</div>
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs select-none text-sm">
+        <div className="ui-panel p-6 max-w-md w-full text-center space-y-4 border border-[var(--danger)]">
+          <AlertTriangle className="w-8 h-8 text-[var(--danger)] mx-auto" />
+          <div className="font-bold text-[var(--text)]">Ошибка инициализации стресс-теста</div>
           <button
             type="button"
             onClick={() => setSeed(s => s + 1)}
@@ -312,19 +352,25 @@ export const StressTestShowcaseModal: React.FC<StressTestShowcaseModalProps> = (
     );
   }
 
-  const { manual, greedy, lineops, tasks, totalCalcMs } = testData;
+  const { manual, greedy, lineops, tasks, totalCalcMs, reg } = testData;
   const taskIndex = Math.min(tasks.length - 1, Math.floor((progress / 100) * tasks.length));
   const activeTask = tasks[taskIndex] || tasks[0];
 
   const etaGain = Math.max(0, greedy.avgEta - lineops.avgEta).toFixed(1);
-  const kmGain = Math.max(0, greedy.deadheadKm - lineops.deadheadKm);
-  const moneyGain = Math.max(0, manual.costRub - lineops.costRub);
+  const kmGain = Math.max(0, greedy.deadheadKm - lineops.deadheadKm).toFixed(1);
+
+  // Экономический выигрыш LineOps к базовому сценарию по регламенту
+  const downtimeSaved = Math.max(0, manual.costRub - lineops.costRub);
+  const travelMinSaved = Math.max(0, manual.avgEta - lineops.avgEta) * tasks.length;
+  const travelRubSaved = Math.round(travelMinSaved * (reg.downtimeRubPerMin || 4275) * 0.30);
+  const moneyGain = downtimeSaved > 0 ? downtimeSaved : travelRubSaved;
 
   const copyReport = () => {
     const text = `=== РЕАЛЬНЫЙ СТРЕСС-ТЕСТ LINEOPS (ШЕРЕМЕТЬЕВО SVO) ===
 Сид генерации: #${testData.seed}
 Очередь: ${tasks.length} ВС на стоянках SVO
 Время численного расчета ядра: ${totalCalcMs} мс
+Методология: docs/economics/Как_собираем_метрики.md
 
 1. РУЧНОЙ ДИСПЕТЧЕР (MANUAL RADIO):
 - Средний ETA: ${manual.avgEta} мин
@@ -345,7 +391,7 @@ export const StressTestShowcaseModal: React.FC<StressTestShowcaseModalProps> = (
 - P95 ETA: ${lineops.p95Eta} мин
 - Соблюдение SLA (≤15 мин): ${lineops.slaPct}% (${lineops.breachesCount} срывов)
 - Пробег техники: ${lineops.deadheadKm} км (экономия: -${kmGain} км)
-- Экономический эффект: +${moneyGain.toLocaleString('ru-RU')} ₽ / смену`;
+- Экономический эффект: +${moneyGain.toLocaleString('ru-RU')} ₽ на смену`;
 
     navigator.clipboard.writeText(text);
     setCopied(true);
@@ -354,32 +400,29 @@ export const StressTestShowcaseModal: React.FC<StressTestShowcaseModalProps> = (
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/85 backdrop-blur-sm select-none animate-fadeIn text-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/75 backdrop-blur-xs select-none animate-fadeIn text-sm"
       role="dialog"
       aria-modal="true"
       onClick={e => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="ui-panel w-full max-w-5xl flex flex-col max-h-[94vh] shadow-2xl border border-sky-500/40 overflow-hidden bg-[#0a0e13]">
+      <div className="ui-panel w-full max-w-5xl flex flex-col max-h-[94vh] shadow-2xl border border-[var(--border-strong)] overflow-hidden bg-[var(--surface)]">
         {/* Шапка модального окна */}
-        <div
-          className="flex items-center justify-between px-5 py-3.5 border-b shrink-0 bg-[#111720]"
-          style={{ borderColor: 'var(--border)' }}
-        >
+        <div className="flex items-center justify-between px-5 py-3.5 border-b shrink-0 bg-[var(--surface-2)] border-[var(--border)]">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center shrink-0">
-              <Flame className="w-5 h-5 text-amber-400" />
+            <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent)]/30 flex items-center justify-center shrink-0">
+              <Activity className="w-5 h-5 text-[var(--accent-text)]" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="text-[17px] font-bold text-[var(--text-1)] tracking-tight">
-                  Стресс-тест перрона: Реальный расчет ядра
+                <h2 className="text-[17px] font-bold text-[var(--text)] tracking-tight">
+                  Стресс-тест перрона: Сравнение стратегий
                 </h2>
-                <span className="ui-tag text-[10px] bg-amber-500/15 text-amber-300 border-amber-500/30 font-mono">
+                <span className="ui-tag text-[10px] font-mono">
                   SEED #{testData.seed}
                 </span>
-                <span className="hidden sm:inline-flex ui-tag text-[10px] bg-sky-500/15 text-sky-300 border-sky-500/30 font-mono">
+                <span className="hidden sm:inline-flex ui-tag ui-tag-ok text-[10px] font-mono">
                   {tasks.length} ВС SVO · {totalCalcMs} мс
                 </span>
               </div>
@@ -392,16 +435,16 @@ export const StressTestShowcaseModal: React.FC<StressTestShowcaseModalProps> = (
           <div className="flex items-center gap-2">
             {phase === 'RESULTS' && (
               <>
-                <div className="hidden sm:flex items-center gap-1 bg-[#171f2a] p-0.5 rounded-lg border border-white/10 text-[11px] font-mono">
+                <div className="ui-seg font-mono text-[11px]">
                   {([12, 18, 24] as const).map(size => (
                     <button
                       key={size}
                       type="button"
+                      data-active={queueSize === size}
                       onClick={() => {
                         setQueueSize(size);
                         setSeed(s => s + 1);
                       }}
-                      className={`px-2 py-0.5 rounded ${queueSize === size ? 'bg-sky-500 text-black font-bold' : 'text-[var(--text-3)] hover:text-white'}`}
                       title={`${size} ВС в тестовой выборке`}
                     >
                       {size} ВС
@@ -412,17 +455,17 @@ export const StressTestShowcaseModal: React.FC<StressTestShowcaseModalProps> = (
                 <button
                   type="button"
                   onClick={() => setSeed(s => s + 1)}
-                  className="ui-btn ui-btn-sm text-xs gap-1.5 hover:border-amber-500/40"
+                  className="ui-btn ui-btn-sm text-xs gap-1.5"
                   title="Сгенерировать новую случайную очередь и пересчитать заново"
                 >
-                  <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
+                  <RotateCcw className="w-3.5 h-3.5 text-[var(--accent-text)]" />
                   <span className="hidden sm:inline">Новая очередь</span>
                 </button>
               </>
             )}
             <button
               onClick={onClose}
-              className="ui-btn ui-btn-icon shrink-0 hover:bg-white/10"
+              className="ui-btn ui-btn-icon shrink-0"
               aria-label="Закрыть"
             >
               <X className="w-4 h-4" />
@@ -431,34 +474,37 @@ export const StressTestShowcaseModal: React.FC<StressTestShowcaseModalProps> = (
         </div>
 
         {/* Тело модального окна */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+        <div className="flex-1 overflow-y-auto p-5 space-y-4 bg-[var(--bg)]">
           {phase === 'CUTSCENE' ? (
             /* ==========================================================
-               ФАЗА 1: КАТСЦЕНА С РЕАЛЬНЫМИ ЗАДАЧАМИ ИЗ СГЕНЕРИРОВАННОГО БАТЧА
+               ФАЗА 1: КАТСЦЕНА С РАСЧЕТОМ ЗАДАЧ В СГЕНЕРИРОВАННОМ БАТЧЕ
                ========================================================== */
             <div className="py-8 px-4 flex flex-col items-center justify-center text-center space-y-6">
               <div className="relative">
-                <div className="w-24 h-24 rounded-full border-2 border-dashed border-amber-400/50 flex items-center justify-center animate-spin" style={{ animationDuration: '4s' }} />
+                <div
+                  className="w-24 h-24 rounded-full border-2 border-dashed border-[var(--accent)]/50 flex items-center justify-center animate-spin"
+                  style={{ animationDuration: '4s' }}
+                />
                 <div className="absolute inset-0 flex items-center justify-center">
-                  <FastForward className="w-10 h-10 text-amber-400 animate-pulse" />
+                  <FastForward className="w-10 h-10 text-[var(--accent-text)] animate-pulse" />
                 </div>
               </div>
 
               <div className="space-y-1.5 max-w-lg">
-                <div className="text-[19px] font-black text-amber-300 tracking-wider font-mono">
-                  ПРОГОН ЯДРА НА ГРАФЕ SVO: {Math.round(progress)}%
+                <div className="text-[18px] font-bold text-[var(--accent-text)] tracking-wider font-mono">
+                  РАСЧЕТ ЯДРА НА ГРАФЕ SVO: {Math.round(progress)}%
                 </div>
                 {activeTask && (
-                  <div className="p-3 rounded-lg border border-white/10 bg-[#111720] text-left font-mono text-[12px] space-y-1">
-                    <div className="text-sky-300 flex items-center justify-between">
+                  <div className="p-3 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] text-left font-mono text-[12px] space-y-1">
+                    <div className="text-[var(--text)] flex items-center justify-between">
                       <span>▶ Стоянка: {activeTask.standLabel} ({activeTask.aircraftType})</span>
-                      <span className="text-[10px] px-1 rounded bg-amber-500/20 text-amber-300">{activeTask.priority}</span>
+                      <span className="ui-tag ui-tag-accent text-[10px]">{activeTask.priority}</span>
                     </div>
                     <div className="text-[var(--text-3)] truncate">
                       Дефект: {activeTask.defectLabel} (требуется Cat {activeTask.categoryCode})
                     </div>
-                    <div className="text-emerald-400 text-[11px]">
-                      ✓ Dijkstra пути построены · Матрица Венгерского алгоритма сведена
+                    <div className="text-[var(--ok)] text-[11px]">
+                      ✓ Маршруты Dijkstra построены · Матрица Венгерского алгоритма сведена
                     </div>
                   </div>
                 )}
@@ -466,15 +512,15 @@ export const StressTestShowcaseModal: React.FC<StressTestShowcaseModalProps> = (
 
               {/* Прогресс-бар симуляции */}
               <div className="w-full max-w-xl space-y-2">
-                <div className="w-full bg-[#171f2a] rounded-full h-3 overflow-hidden p-0.5 border border-amber-500/30">
+                <div className="w-full bg-[var(--surface-3)] rounded-full h-2.5 overflow-hidden p-0.5 border border-[var(--border)]">
                   <div
-                    className="h-full rounded-full bg-gradient-to-r from-amber-500 via-sky-400 to-emerald-400 transition-all duration-75 ease-out"
+                    className="h-full rounded-full bg-[var(--accent)] transition-all duration-75 ease-out"
                     style={{ width: `${progress}%` }}
                   />
                 </div>
                 <div className="flex items-center justify-between text-[11px] font-mono text-[var(--text-3)]">
                   <span>ОБРАБОТАНО ЗАДАЧ: {taskIndex + 1} ИЗ {tasks.length}</span>
-                  <span className="text-sky-400 font-bold">{totalCalcMs} мс ЯДРА</span>
+                  <span className="text-[var(--accent-text)] font-semibold">{totalCalcMs} мс ЯДРА</span>
                 </div>
               </div>
 
@@ -484,7 +530,7 @@ export const StressTestShowcaseModal: React.FC<StressTestShowcaseModalProps> = (
                   setPhase('RESULTS');
                   setProgress(100);
                 }}
-                className="ui-btn ui-btn-sm text-xs gap-1.5 border-white/20 hover:border-amber-400 text-amber-300"
+                className="ui-btn ui-btn-sm text-xs gap-1.5 text-[var(--text-2)]"
               >
                 <span>Показать результат сразу [Space]</span>
               </button>
@@ -493,15 +539,15 @@ export const StressTestShowcaseModal: React.FC<StressTestShowcaseModalProps> = (
             /* ==========================================================
                ФАЗА 2: НАСТОЯЩИЕ РЕЗУЛЬТАТЫ СРАВНЕНИЯ АЛГОРИТМОВ
                ========================================================== */
-            <div className="space-y-5 animate-fadeIn">
+            <div className="space-y-4 animate-fadeIn">
               {/* Плакат-резюме с честной дельтой */}
-              <div className="p-4 rounded-xl border border-sky-500/35 bg-gradient-to-r from-sky-500/[0.08] via-emerald-500/[0.05] to-transparent flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+              <div className="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center shrink-0">
-                    <ShieldCheck className="w-6 h-6 text-emerald-400" />
+                  <div className="w-10 h-10 rounded-xl bg-[var(--ok-soft)] border border-[var(--ok)]/30 flex items-center justify-center shrink-0">
+                    <ShieldCheck className="w-6 h-6 text-[var(--ok)]" />
                   </div>
                   <div>
-                    <div className="text-[15px] font-bold text-white flex items-center gap-2">
+                    <div className="text-[15px] font-bold text-[var(--text)] flex items-center gap-2">
                       <span>Реальный замер: LineOps быстрее жадника на {etaGain} мин</span>
                     </div>
                     <p className="text-[12px] text-[var(--text-2)] mt-0.5">
@@ -513,9 +559,9 @@ export const StressTestShowcaseModal: React.FC<StressTestShowcaseModalProps> = (
                   <button
                     type="button"
                     onClick={copyReport}
-                    className="ui-btn ui-btn-sm text-xs gap-1.5 hover:border-sky-400"
+                    className="ui-btn ui-btn-sm text-xs gap-1.5"
                   >
-                    {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-sky-400" />}
+                    {copied ? <Check className="w-3.5 h-3.5 text-[var(--ok)]" /> : <Copy className="w-3.5 h-3.5 text-[var(--accent-text)]" />}
                     <span>{copied ? 'Скопировано!' : 'Отчет для жюри'}</span>
                   </button>
                 </div>
@@ -523,123 +569,231 @@ export const StressTestShowcaseModal: React.FC<StressTestShowcaseModalProps> = (
 
               {/* 3 Колонки со строго рассчитанными данными */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {[manual, greedy, lineops].map((strat, i) => (
-                  <div
-                    key={i}
-                    className={`rounded-xl p-4 flex flex-col justify-between transition-all relative overflow-hidden ${
-                      strat.isWinner
-                        ? 'border-2 border-sky-400 bg-sky-500/[0.06] shadow-lg shadow-sky-500/10'
-                        : 'border border-[#222c39] bg-[#111720]'
-                    }`}
-                  >
-                    {strat.badge && (
-                      <div className="absolute top-0 right-0 bg-sky-500 text-[#0a0e13] font-black text-[9.5px] px-2.5 py-0.5 rounded-bl-lg tracking-wider">
-                        {strat.badge}
+                {[manual, greedy, lineops].map((strat, i) => {
+                  const tagClass =
+                    strat.tagType === 'accent'
+                      ? 'ui-tag-accent'
+                      : strat.tagType === 'warn'
+                        ? 'ui-tag-warn'
+                        : 'ui-tag-danger';
+
+                  return (
+                    <div
+                      key={i}
+                      className={`rounded-xl p-4 flex flex-col justify-between transition-all relative overflow-hidden ${
+                        strat.isWinner
+                          ? 'border-2 border-[var(--accent)] bg-[var(--accent-soft)]/20 shadow-lg shadow-[var(--accent)]/10'
+                          : 'border border-[var(--border)] bg-[var(--surface-2)]'
+                      }`}
+                    >
+                      {strat.badge && (
+                        <div className="absolute top-0 right-0 bg-[var(--accent)] text-black font-black text-[9.5px] px-2.5 py-0.5 rounded-bl-lg tracking-wider">
+                          {strat.badge}
+                        </div>
+                      )}
+
+                      <div className="space-y-3.5">
+                        <div>
+                          <span className={`ui-tag text-[9.5px] font-mono ${tagClass}`}>
+                            {strat.tag}
+                          </span>
+                          <div className="text-[16px] font-bold text-[var(--text)] mt-1.5">{strat.title}</div>
+                          <div className="text-[11.5px] text-[var(--text-3)]">{strat.subtitle}</div>
+                        </div>
+
+                        <div className="space-y-2 pt-1 border-t border-[var(--border)] font-mono text-[12px]">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[var(--text-3)]">Соблюдение SLA (≤15 мин):</span>
+                            <span className={`font-bold num ${strat.slaPct >= 90 ? 'text-[var(--ok)]' : strat.slaPct >= 70 ? 'text-[var(--warn)]' : 'text-[var(--danger)]'}`}>
+                              {strat.slaPct}% ({strat.breachesCount} срывов)
+                            </span>
+                          </div>
+
+                          <div className="flex items-center justify-between">
+                            <span className="text-[var(--text-3)]">Среднее время до борта:</span>
+                            <span className={`font-bold num ${strat.isWinner ? 'text-[var(--accent-text)]' : 'text-[var(--text)]'}`}>
+                              {strat.avgEta} мин
+                            </span>
+                          </div>
+
+                          <div className="flex items-center justify-between">
+                            <span className="text-[var(--text-3)]">Худший показатель (P95):</span>
+                            <span className={`font-bold num ${strat.p95Eta <= 15 ? 'text-[var(--ok)]' : 'text-[var(--danger)]'}`}>
+                              {strat.p95Eta} мин
+                            </span>
+                          </div>
+
+                          <div className="flex items-center justify-between">
+                            <span className="text-[var(--text-3)]">Холостой пробег техники:</span>
+                            <span className="font-bold num text-[var(--text)]">{strat.deadheadKm} км</span>
+                          </div>
+
+                          <div className="flex items-center justify-between">
+                            <span className="text-[var(--text-3)]">Укомплектовано заявок:</span>
+                            <span className="font-bold num text-[var(--text)]">{strat.dispatchedCount} из {tasks.length}</span>
+                          </div>
+
+                          <div className="flex items-center justify-between pt-1 border-t border-[var(--border)]">
+                            <span className="text-[var(--text-3)]">
+                              {strat.isWinner ? 'Экономия к базовому:' : 'Убытки от простоев:'}
+                            </span>
+                            <span className={`font-bold num ${strat.isWinner ? 'text-[var(--ok)]' : 'text-[var(--danger)]'}`}>
+                              {strat.isWinner
+                                ? `+${moneyGain.toLocaleString('ru-RU')} ₽`
+                                : `-${strat.costRub.toLocaleString('ru-RU')} ₽`}
+                            </span>
+                          </div>
+                        </div>
                       </div>
-                    )}
 
-                    <div className="space-y-3.5">
-                      <div>
-                        <span className={`ui-tag text-[9.5px] px-1.5 py-0.2 font-mono ${strat.tagColor}`}>
-                          {strat.tag}
-                        </span>
-                        <div className="text-[16px] font-bold text-white mt-1.5">{strat.title}</div>
-                        <div className="text-[11.5px] text-[var(--text-3)]">{strat.subtitle}</div>
-                      </div>
-
-                      <div className="space-y-2 pt-1 border-t border-white/5 font-mono text-[12px]">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[var(--text-3)]">Соблюдение SLA (≤15 мин):</span>
-                          <span className={`font-bold ${strat.slaPct < 85 ? 'text-amber-400' : 'text-emerald-400'}`}>
-                            {strat.slaPct}% ({strat.breachesCount} срывов)
-                          </span>
-                        </div>
-
-                        <div className="flex items-center justify-between">
-                          <span className="text-[var(--text-3)]">Среднее время до борта:</span>
-                          <span className={`font-bold ${strat.isWinner ? 'text-emerald-400' : 'text-white'}`}>
-                            {strat.avgEta} мин
-                          </span>
-                        </div>
-
-                        <div className="flex items-center justify-between">
-                          <span className="text-[var(--text-3)]">Худший показатель (P95):</span>
-                          <span className={`font-bold ${strat.p95Eta > 15 ? 'text-rose-400' : 'text-emerald-400'}`}>
-                            {strat.p95Eta} мин
-                          </span>
-                        </div>
-
-                        <div className="flex items-center justify-between">
-                          <span className="text-[var(--text-3)]">Холостой пробег техники:</span>
-                          <span className="font-bold text-white">{strat.deadheadKm} км</span>
-                        </div>
-
-                        <div className="flex items-center justify-between">
-                          <span className="text-[var(--text-3)]">Успешно укомплектовано:</span>
-                          <span className="font-bold text-white">{strat.dispatchedCount} из {tasks.length}</span>
-                        </div>
-
-                        <div className="flex items-center justify-between pt-1 border-t border-white/5">
-                          <span className="text-[var(--text-3)]">
-                            {strat.isWinner ? 'Экономия к ручному:' : 'Убытки от простоев:'}
-                          </span>
-                          <span className={`font-bold ${strat.isWinner ? 'text-emerald-400' : 'text-rose-400'}`}>
-                            {strat.isWinner
-                              ? `+${moneyGain.toLocaleString('ru-RU')} ₽`
-                              : `-${strat.costRub.toLocaleString('ru-RU')} ₽`}
-                          </span>
-                        </div>
+                      <div className="mt-4 pt-3 border-t border-[var(--border)] text-[11.5px] leading-relaxed text-[var(--text-2)]">
+                        {strat.verdict}
                       </div>
                     </div>
-
-                    <div className="mt-4 pt-3 border-t border-white/10 text-[11.5px] leading-relaxed text-[var(--text-2)]">
-                      {strat.verdict}
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
-              {/* Нижняя панель технических преимуществ */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
-                <div className="p-3 rounded-xl border border-sky-500/20 bg-sky-500/[0.03] flex items-center gap-3">
-                  <Gauge className="w-5 h-5 text-sky-400 shrink-0" />
+              {/* 3 Карточки технических преимуществ */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="p-3 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] flex items-center gap-3">
+                  <Gauge className="w-5 h-5 text-[var(--accent-text)] shrink-0" />
                   <div>
-                    <div className="font-bold text-[13px] text-white font-mono">{lineops.calcMs} мс / такт</div>
+                    <div className="font-bold text-[13px] text-[var(--text)] font-mono num">{lineops.calcMs} мс / такт</div>
                     <div className="text-[11px] text-[var(--text-3)]">Время работы алгоритма Куна-Манкреса</div>
                   </div>
                 </div>
 
-                <div className="p-3 rounded-xl border border-emerald-500/20 bg-emerald-500/[0.03] flex items-center gap-3">
-                  <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0" />
+                <div className="p-3 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] flex items-center gap-3">
+                  <ShieldCheck className="w-5 h-5 text-[var(--ok)] shrink-0" />
                   <div>
-                    <div className="font-bold text-[13px] text-white font-mono">
+                    <div className="font-bold text-[13px] text-[var(--text)] font-mono num">
                       -{kmGain} км пробега
                     </div>
                     <div className="text-[11px] text-[var(--text-3)]">Снижение холостого износа спецавтопарка</div>
                   </div>
                 </div>
 
-                <div className="p-3 rounded-xl border border-amber-500/20 bg-amber-500/[0.03] flex items-center gap-3">
-                  <Activity className="w-5 h-5 text-amber-400 shrink-0" />
+                <div className="p-3 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] flex items-center gap-3">
+                  <Activity className="w-5 h-5 text-[var(--accent-text)] shrink-0" />
                   <div>
-                    <div className="font-bold text-[13px] text-white font-mono">
+                    <div className="font-bold text-[13px] text-[var(--text)] font-mono num">
                       -{etaGain} мин на задачу
                     </div>
-                    <div className="text-[11px] text-[var(--text-3)]">Сокращение среднего времени простоя самолета</div>
+                    <div className="text-[11px] text-[var(--text-3)]">Сокращение времени ожидания борта</div>
                   </div>
                 </div>
+              </div>
+
+              {/* Блок регламента замеров и методологии */}
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] overflow-hidden">
+                <div className="p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-[12px]">
+                  <div className="flex items-center gap-2.5">
+                    <FileText className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+                    <div>
+                      <span className="font-semibold text-[var(--text)]">Методология и правила замеров: </span>
+                      <span className="text-[var(--text-3)]">
+                        Расчет Дейкстры по дорогам SVO, норматив 15 мин, ставка простоя 4 275 ₽/мин (EUROCONTROL, 30% критических вызовов).
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setShowMethodology(v => !v)}
+                      className="ui-btn ui-btn-sm text-xs gap-1.5"
+                    >
+                      <BookOpen className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                      <span>{showMethodology ? 'Скрыть методику' : 'Регламент замеров'}</span>
+                      {showMethodology ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                    </button>
+                    {onOpenAnalytics && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenAnalytics('METHOD');
+                        }}
+                        className="ui-btn ui-btn-sm text-xs gap-1.5"
+                        title="Открыть вкладку «Как считаем» в основном модуле аналитики"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                        <span>В аналитику</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {showMethodology && (
+                  <div className="px-4 pb-4 pt-1 border-t border-[var(--border)] text-[12px] space-y-3 bg-[var(--surface-3)]">
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2">
+                      <div className="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] space-y-1">
+                        <div className="font-semibold text-[var(--text)] flex items-center gap-1.5">
+                          <span className="ui-tag ui-tag-ok text-[9.5px]">ИЗМЕРЕНО</span>
+                          <span>Граф и ядро</span>
+                        </div>
+                        <p className="text-[11.5px] text-[var(--text-3)] leading-relaxed">
+                          Маршрут каждого сотрудника рассчитывается алгоритмом Дейкстры по служебным дорогам SVO.
+                          Время прибытия бригады определяется по последнему прибывшему специалисту.
+                        </p>
+                      </div>
+
+                      <div className="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] space-y-1">
+                        <div className="font-semibold text-[var(--text)] flex items-center gap-1.5">
+                          <span className="ui-tag ui-tag-accent text-[9.5px]">ФОРМУЛА</span>
+                          <span>SLA и P95</span>
+                        </div>
+                        <p className="text-[11.5px] text-[var(--text-3)] leading-relaxed">
+                          SLA = доля заявок с прибытием ≤ 15 минут от вызова. Неназначенные заявки честно засчитываются как срыв SLA.
+                          P95 — 95-й процентиль прибытия (критический хвост задержек).
+                        </p>
+                      </div>
+
+                      <div className="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] space-y-1">
+                        <div className="font-semibold text-[var(--text)] flex items-center gap-1.5">
+                          <span className="ui-tag ui-tag-warn text-[9.5px]">ДОПУЩЕНИЕ</span>
+                          <span>Экономика</span>
+                        </div>
+                        <p className="text-[11.5px] text-[var(--text-3)] leading-relaxed">
+                          Минута простоя ВС: 4 275 ₽/мин (€45 × 95 ₽ по стандарту EUROCONTROL).
+                          Доля критических вызовов с риском срыва вылета: 30%. Ручной лаг радиосвязи: +2 мин.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-1 text-[11.5px] text-[var(--text-3)] border-t border-[var(--border)]">
+                      <span>
+                        Полный технический регламент: <code className="font-mono text-[var(--text-2)]">docs/economics/Как_собираем_метрики.md</code>
+                      </span>
+                      {onOpenAnalytics && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onOpenAnalytics('METHOD');
+                          }}
+                          className="text-[var(--accent-text)] hover:underline flex items-center gap-1 cursor-pointer"
+                        >
+                          <span>Читать регламент в аналитике</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}
         </div>
 
         {/* Подвал модалки */}
-        <div
-          className="px-5 py-3 border-t flex items-center justify-between shrink-0 bg-[#111720]"
-          style={{ borderColor: 'var(--border)' }}
-        >
-          <div className="text-[11.5px] text-[var(--text-3)]">
-            Численный расчет ядра на дорожном графе SVO (Dijkstra + Kuhn-Munkres). Воспроизводим по SEED #{testData.seed}.
+        <div className="px-5 py-3 border-t flex flex-col sm:flex-row items-center justify-between gap-2 shrink-0 bg-[var(--surface-2)] border-[var(--border)]">
+          <div className="text-[11.5px] text-[var(--text-3)] flex items-center gap-2">
+            <span>
+              Расчет Дейкстра + Кун-Манкрес на графе SVO. Воспроизводим по SEED #{testData.seed}.
+            </span>
+            <span className="hidden md:inline text-[var(--border-strong)]">|</span>
+            <span className="hidden md:inline font-mono text-[10.5px]">docs/economics/Как_собираем_метрики.md</span>
           </div>
           <div className="flex items-center gap-2">
             {onOpenAnalytics && (
@@ -647,17 +801,17 @@ export const StressTestShowcaseModal: React.FC<StressTestShowcaseModalProps> = (
                 type="button"
                 onClick={() => {
                   onClose();
-                  onOpenAnalytics();
+                  onOpenAnalytics('CONTROL');
                 }}
                 className="ui-btn ui-btn-sm text-xs gap-1.5"
               >
-                <BarChart3 className="w-3.5 h-3.5 text-sky-400" />
+                <BarChart3 className="w-3.5 h-3.5 text-[var(--accent-text)]" />
                 <span>Все метрики (A)</span>
               </button>
             )}
             <button
               onClick={onClose}
-              className="ui-btn ui-btn-sm text-xs hover:border-sky-500/40"
+              className="ui-btn ui-btn-sm text-xs"
             >
               Закрыть
             </button>

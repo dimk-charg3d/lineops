@@ -134,6 +134,7 @@ export function App() {
   const [panelTab, setPanelTab] = useState<PanelTab>('NEW');
 
   const [isAnalyticsOpen, setIsAnalyticsOpen] = useState(false);
+  const [analyticsInitialTab, setAnalyticsInitialTab] = useState<'CONTROL' | 'ALGORITHMS' | 'BEFORE_AFTER' | 'ECONOMICS' | 'ANALOGS' | 'METHOD'>('CONTROL');
   const [isTimelineOpen, setIsTimelineOpen] = useState(false);
   const [isSchemesOpen, setIsSchemesOpen] = useState(false);
   const [isShiftArchiveOpen, setIsShiftArchiveOpen] = useState(false);
@@ -1110,6 +1111,43 @@ export function App() {
         } catch { /* TTS */ }
         break;
       }
+      case 'COMPOSITE_DISPATCH': {
+        const stand = findStand(action.standId, activeStands);
+        if (!stand) {
+          const near = suggestStands(action.standId, activeStands.map(s => s.label || s.id), 2);
+          showNotification(`Стоянка «${action.standId}» не найдена на перроне${near.length ? `. Похожие: ${near.slice(0, 3).join(', ')}` : ''}`, 4500);
+          break;
+        }
+        const taskId = `TASK-${Date.now().toString().slice(-4)}-${Math.floor(Math.random() * 900 + 100)}`;
+        const task = buildCallTask({
+          id: taskId,
+          stand,
+          tailNumber: action.aircraftReg,
+          defectId: action.defectId,
+          faultId: action.faultId,
+          crewCount: action.crewCount,
+          requiredCrew: action.crew,
+          needPart: !!action.partName || action.orderPart,
+          partName: action.partName,
+          aog: action.priority === 'AOG',
+          priority: action.priority
+        });
+        if (task) {
+          if (action.requiredVehicle) {
+            task.requiredVehicle = action.requiredVehicle;
+          }
+          submitTask(task);
+          setPanelTab('CALLS');
+          showNotification(
+            `⚡ Цепочка выполнена: ${action.priority === 'AOG' ? '🚨 AOG' : 'Вызов'} на стоянку ${stand.label || stand.id} (${action.defectName}) + ${action.vehicleLabel || 'техника'}${action.partName ? ` + ЗИП: ${action.partName}` : ''}`,
+            5000
+          );
+        } else {
+          showNotification(`Не удалось создать вызов для «${action.defectName}»`, 3000);
+        }
+        break;
+      }
+
       case 'CREATE_TASK': {
         const stand = findStand(action.standId, activeStands);
         if (!stand) {
@@ -1427,6 +1465,7 @@ export function App() {
           <AnalyticsModal
             isOpen={isAnalyticsOpen}
             onClose={() => setIsAnalyticsOpen(false)}
+            initialTab={analyticsInitialTab}
             roiMetrics={roiMetrics}
             dispatchStats={dispatchStats}
             workers={workers}
@@ -1445,7 +1484,10 @@ export function App() {
           <ContestModal
             isOpen={isContestOpen}
             onClose={() => setIsContestOpen(false)}
-            onOpenAnalytics={() => setIsAnalyticsOpen(true)}
+            onOpenAnalytics={() => {
+              setAnalyticsInitialTab('CONTROL');
+              setIsAnalyticsOpen(true);
+            }}
             onOpenPitch={() => window.dispatchEvent(new Event('lineops:pitch'))}
             onOpenStressTest={() => setIsStressTestOpen(true)}
           />
@@ -1455,7 +1497,10 @@ export function App() {
           <StressTestShowcaseModal
             isOpen={isStressTestOpen}
             onClose={() => setIsStressTestOpen(false)}
-            onOpenAnalytics={() => setIsAnalyticsOpen(true)}
+            onOpenAnalytics={(tab) => {
+              if (tab) setAnalyticsInitialTab(tab);
+              setIsAnalyticsOpen(true);
+            }}
           />
         )}
       </React.Suspense>
