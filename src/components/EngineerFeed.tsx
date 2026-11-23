@@ -9,7 +9,7 @@
  */
 
 import React from 'react';
-import { CrewNotification, OtoTask, TaskPriority, Worker } from '../types';
+import { Closure, CrewNotification, OtoTask, TaskPriority, Worker } from '../types';
 import { buildMessageText } from '../services/crewNotifications';
 import type { MapScene } from '../services/mapScene';
 import { RouteNavigator } from './RouteNavigator';
@@ -21,6 +21,29 @@ import { pathMeters } from '../services/emergency';
 import { playNotificationChime } from '../services/alarmSound';
 import { formatSimClock } from '../utils/time';
 import { Check, Car, Footprints, MapPin, Clock, Route, Package, RefreshCw, Wrench } from 'lucide-react';
+
+/** Координаты складов ЗИП и баз ПТО для проверки физического присутствия инженера */
+const STORE_COORDINATES = [
+  // Шереметьево (SVO)
+  { x: 38.53, y: 25.75, name: 'ПТО-1 / Склад ЗИП северного комплекса' },
+  { x: 28.76, y: 68.37, name: 'ПТО-2 / Склад ЗИП южного комплекса' },
+  { x: 21.53, y: 17.29, name: 'Ангарный комплекс СЗ' },
+  { x: 65.87, y: 19.10, name: 'Ангар СВ' },
+  { x: 10.98, y: 71.01, name: 'Ангар № 5' },
+  // ВДНХ (полигон)
+  { x: 55.93, y: 40.59, name: 'ПТО дежурной смены' },
+  { x: 66.16, y: 59.00, name: 'Ангарный комплекс' },
+  { x: 55.34, y: 44.81, name: 'Склад ЗИП №1' },
+  { x: 59.21, y: 48.20, name: 'Склад ЗИП №2' }
+];
+
+export function checkNearStore(x: number, y: number, radiusM = 55): { near: boolean; name?: string } {
+  for (const s of STORE_COORDINATES) {
+    const d = Math.hypot((x - s.x) * 40, (y - s.y) * 28);
+    if (d <= radiusM) return { near: true, name: s.name };
+  }
+  return { near: false };
+}
 
 /** Схема маршрута: путевые точки, вписанные в рамку с сохранением пропорций */
 export const RoutePreview: React.FC<{ waypoints: { x: number; y: number }[]; position?: { x: number; y: number } }> = ({ waypoints, position }) => {
@@ -121,6 +144,8 @@ interface EngineerFeedProps {
   onSetPriority?: (taskId: string, priority: TaskPriority) => void;
   /** Карта аэродрома под маршрутом навигатора; без неё — сетка */
   scene?: MapScene | null;
+  /** Действующие перекрытия на перроне */
+  closures?: Closure[];
   /** ЧС: сигнал, укрытие и отметки в перекличке */
   emergency?: EngineerEmergency;
   onEmergencyAck?: (sheltered: boolean) => void;
@@ -137,10 +162,19 @@ export function recentClosure(history: CrewNotification[], dismissed: ReadonlySe
 
 const WITHDRAW_REASONS = ['поломка машины', 'другое срочное поручение', 'плохое самочувствие'];
 
-export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, history, task, simClockSec, onRespond, onWithdraw, onSetPriority, scene, emergency, onEmergencyAck, onFinding, onFinishWork }) => {
+export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, history, task, simClockSec, onRespond, onWithdraw, onSetPriority, scene, closures, emergency, onEmergencyAck, onFinding, onFinishWork }) => {
   const [confirmWithdraw, setConfirmWithdraw] = React.useState(false);
   const [confirmPriority, setConfirmPriority] = React.useState(false);
   const [hasTools, setHasTools] = React.useState(true);
+  const [storePromptDismissed, setStorePromptDismissed] = React.useState(false);
+  const [showStoreToast, setShowStoreToast] = React.useState(false);
+  const storeCheck = checkNearStore(worker.x, worker.y);
+
+  // Сброс подтверждения склада при смене вызова
+  React.useEffect(() => {
+    setStorePromptDismissed(false);
+  }, [current?.id]);
+
   const [dismissedCancels, setDismissedCancels] = React.useState<ReadonlySet<string>>(new Set());
   const cancelled = recentCancellation(history, dismissedCancels, simClockSec);
   const isReconfig = cancelled && !!(
@@ -175,7 +209,7 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
   let stage: { text: string; color: string } | null = null;
   if (current?.status === 'ACCEPTED') {
     if (worker.status === 'WORKING_ON_SITE' && mcc) {
-      stage = mcc.phase === 'INSPECTING' ? { text: 'Вы у борта: осмотр. Закончите — отметьте, что нашли.', color: 'var(--accent-text)' }
+      stage = mcc.phase === 'INSPECTING' ? { text: 'Работы на борту', color: 'var(--ok)' }
         : mcc.phase === 'FINDING' ? { text: 'Осмотр закончен. Что нашли?', color: 'var(--warn)' }
         : mcc.phase === 'PENDING' ? { text: `Деталь нескоро: предложено отложить дефект по MEL${mcc.mel ? ` (кат. ${mcc.mel})` : ''}. Решает MCC — оставайтесь у борта.`, color: 'var(--warn)' }
         : mcc.decision === 'AOG' ? { text: 'AOG: борт на земле. Устраняем.', color: 'var(--danger)' }
@@ -203,6 +237,7 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                     position={{ x: worker.x, y: worker.y }}
                     destination={`Укрытие ${emergency.shelterLabel}`}
                     scene={scene}
+                    closures={closures}
                     moving
                     distanceMeters={m}
                     etaMinutes={Math.max(1, Math.round(m / 75))}
@@ -248,6 +283,7 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                   position={{ x: worker.x, y: worker.y }}
                   destination={baseName}
                   scene={scene}
+                  closures={closures}
                   moving
                   distanceMeters={m}
                   etaMinutes={Math.max(1, Math.round(m / (worker.vehicle === 'APRON_VEHICLE' ? 300 : 75)))}
@@ -274,6 +310,7 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
               </div>
 
               <div className="flex items-baseline gap-2">
+                <span className="text-[13px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-3)' }}>Стоянка</span>
                 <span className="num text-[26px] font-bold leading-none">{current.standLabel}</span>
                 <span className="text-[12.5px]" style={{ color: 'var(--text-2)' }}>{current.aircraftType.split(' (')[0]}</span>
                 {isAog && <span className="ui-tag ui-tag-danger ml-auto" title={task?.aogBy ? `AOG объявил ${task.aogBy === 'ENGINEER' ? 'инженер' : task.aogBy === 'MCC' ? 'MCC' : 'диспетчер'}` : undefined}>AOG</span>}
@@ -282,35 +319,54 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
 
               {(() => {
                 const inTransit = current.status === 'ACCEPTED' && (worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE');
-                // Действующий путь ядра, если он есть: по нему идёт сотрудник, а не по плану на момент вызова
-                const path = current.status === 'ACCEPTED' && worker.pathWaypoints && worker.pathWaypoints.length >= 2 ? worker.pathWaypoints : current.waypoints;
+                const rest = remainingRoute(worker);
+                // Живой остаток дистанции и времени в пути
+                const liveDistance = inTransit && rest && rest.length >= 2 ? pathMeters(rest) : current.distanceMeters;
+                const liveEta = inTransit && rest && rest.length >= 2
+                  ? Math.max(1, Math.round(liveDistance / (worker.vehicle === 'APRON_VEHICLE' ? 300 : 75)))
+                  : current.etaMinutes;
+
+                // Этапы: если требуется зайти за деталью / оснасткой — фиолетовый, обычный вызов и AOG — синий
+                const isViaParts = !!(current.partNote && /склад|зип|детал/i.test(current.partNote)) || (task as any)?.partPlan?.mode === 'VIA_STORE';
+                const activeColor = isViaParts && !hasTools ? '#a855f7' : '#3b82f6';
+
+                // Действующий путь: оставшийся маршрут в движении или полный маршрут
+                const navPath = inTransit && rest && rest.length >= 2
+                  ? rest
+                  : (worker.pathWaypoints && worker.pathWaypoints.length >= 2 ? worker.pathWaypoints : current.waypoints);
+
                 return (
-                  <RouteNavigator
-                    waypoints={path}
-                    position={current.status === 'ACCEPTED' && worker.status !== 'WORKING_ON_SITE' ? { x: worker.x, y: worker.y } : undefined}
-                    destination={current.standLabel}
-                    scene={scene}
-                    moving={inTransit}
-                    distanceMeters={current.distanceMeters}
-                    etaMinutes={current.etaMinutes}
-                  />
+                  <>
+                    <RouteNavigator
+                      waypoints={navPath}
+                      position={current.status === 'ACCEPTED' && worker.status !== 'WORKING_ON_SITE' ? { x: worker.x, y: worker.y } : undefined}
+                      destination={current.standLabel}
+                      scene={scene}
+                      moving={inTransit}
+                      distanceMeters={liveDistance}
+                      etaMinutes={liveEta}
+                      closures={closures}
+                      viaParts={isViaParts && !hasTools}
+                      pathColor={activeColor}
+                    />
+
+                    <div className="grid grid-cols-3 gap-1.5 text-center">
+                      <div className="rounded-lg py-1.5" style={{ background: 'var(--surface-2)' }}>
+                        <Clock className="w-3.5 h-3.5 mx-auto" style={{ color: 'var(--text-3)' }} />
+                        <div className="num text-[13px] font-semibold mt-0.5">{liveEta} мин</div>
+                      </div>
+                      <div className="rounded-lg py-1.5" style={{ background: 'var(--surface-2)' }}>
+                        <Route className="w-3.5 h-3.5 mx-auto" style={{ color: 'var(--text-3)' }} />
+                        <div className="num text-[13px] font-semibold mt-0.5">{Math.round(liveDistance)} м</div>
+                      </div>
+                      <div className="rounded-lg py-1.5" style={{ background: 'var(--surface-2)' }}>
+                        {isVehicle ? <Car className="w-3.5 h-3.5 mx-auto" style={{ color: 'var(--text-3)' }} /> : <Footprints className="w-3.5 h-3.5 mx-auto" style={{ color: 'var(--text-3)' }} />}
+                        <div className="text-[12px] font-semibold mt-0.5">{isVehicle ? 'на машине' : 'пешком'}</div>
+                      </div>
+                    </div>
+                  </>
                 );
               })()}
-
-              <div className="grid grid-cols-3 gap-1.5 text-center">
-                <div className="rounded-lg py-1.5" style={{ background: 'var(--surface-2)' }}>
-                  <Clock className="w-3.5 h-3.5 mx-auto" style={{ color: 'var(--text-3)' }} />
-                  <div className="num text-[13px] font-semibold mt-0.5">{current.etaMinutes} мин</div>
-                </div>
-                <div className="rounded-lg py-1.5" style={{ background: 'var(--surface-2)' }}>
-                  <Route className="w-3.5 h-3.5 mx-auto" style={{ color: 'var(--text-3)' }} />
-                  <div className="num text-[13px] font-semibold mt-0.5">{Math.round(current.distanceMeters)} м</div>
-                </div>
-                <div className="rounded-lg py-1.5" style={{ background: 'var(--surface-2)' }}>
-                  {isVehicle ? <Car className="w-3.5 h-3.5 mx-auto" style={{ color: 'var(--text-3)' }} /> : <Footprints className="w-3.5 h-3.5 mx-auto" style={{ color: 'var(--text-3)' }} />}
-                  <div className="text-[12px] font-semibold mt-0.5">{isVehicle ? 'на машине' : 'пешком'}</div>
-                </div>
-              </div>
 
               <div className="text-[12px] leading-relaxed" style={{ color: 'var(--text-2)' }}>
                 <div className="flex items-start gap-1.5"><MapPin className="w-3.5 h-3.5 mt-0.5 shrink-0" style={{ color: 'var(--text-3)' }} /><span>{current.vehicleLabel}. Старт: {current.startLocationText}</span></div>
@@ -338,20 +394,69 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                 </div>
               )}
 
-              {/* Статус инструментария (Критерий 10 ТЗ) */}
-              {current.status === 'ACCEPTED' && (
-                <div className="flex items-center justify-between rounded-lg px-2.5 py-1.5 text-[12px]" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
-                  <div className="flex items-center gap-1.5 font-medium">
-                    <Wrench className="w-3.5 h-3.5" style={{ color: hasTools ? 'var(--ok)' : 'var(--warn)' }} />
-                    <span>Инструмент: {hasTools ? 'В наличии / получен' : 'Требуется со склада'}</span>
+              {/* Всплывающее окно при физическом приближении к складу ЗИП / ПТО */}
+              {storeCheck.near && !hasTools && !storePromptDismissed && current.status === 'ACCEPTED' && (
+                <div className="rounded-xl p-3 space-y-2 border shadow-lg animate-fade-in" style={{ background: 'var(--surface)', borderColor: '#a855f7' }}>
+                  <div className="flex items-center gap-2">
+                    <div className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0" style={{ background: 'rgba(168, 85, 247, 0.15)', color: '#a855f7' }}>
+                      <Wrench className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-semibold text-white">Вы у склада ЗИП / ПТО</div>
+                      <div className="text-[11.5px]" style={{ color: 'var(--text-2)' }}>{storeCheck.name ? `${storeCheck.name}. ` : ''}Инструмент получен?</div>
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    className={`ui-btn ui-btn-sm ${hasTools ? 'ui-btn-primary' : ''}`}
-                    onClick={() => setHasTools(prev => !prev)}
-                  >
-                    {hasTools ? 'В наличии ✓' : 'Получить'}
-                  </button>
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <button
+                      type="button"
+                      className="ui-btn ui-btn-sm"
+                      onClick={() => setStorePromptDismissed(true)}
+                    >
+                      Нет / позже
+                    </button>
+                    <button
+                      type="button"
+                      className="ui-btn ui-btn-sm ui-btn-primary gap-1"
+                      style={{ background: '#a855f7', borderColor: '#a855f7' }}
+                      onClick={() => {
+                        setHasTools(true);
+                        setStorePromptDismissed(true);
+                      }}
+                    >
+                      <Check className="w-3.5 h-3.5" /> Получен
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Статус инструментария (заблокирован вне склада) */}
+              {current.status === 'ACCEPTED' && (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between rounded-lg px-2.5 py-1.5 text-[12px]" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                    <div className="flex items-center gap-1.5 font-medium min-w-0">
+                      <Wrench className="w-3.5 h-3.5 shrink-0" style={{ color: hasTools ? 'var(--ok)' : 'var(--warn)' }} />
+                      <span className="truncate">Инструмент: {hasTools ? 'В наличии / получен' : (storeCheck.near ? 'Выдача у склада ЗИП' : 'Требуется со склада (выдача у ЗИП)')}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className={`ui-btn ui-btn-sm shrink-0 ${hasTools ? 'ui-btn-primary' : ''}`}
+                      onClick={() => {
+                        if (storeCheck.near || hasTools) {
+                          setHasTools(prev => !prev);
+                        } else {
+                          setShowStoreToast(true);
+                          setTimeout(() => setShowStoreToast(false), 3500);
+                        }
+                      }}
+                    >
+                      {hasTools ? 'В наличии ✓' : 'Получить'}
+                    </button>
+                  </div>
+                  {showStoreToast && (
+                    <div className="rounded-md px-2.5 py-1 text-[11px] font-medium text-center animate-fade-in" style={{ background: 'var(--warn-soft)', color: 'var(--warn)', border: '1px solid var(--warn)' }}>
+                      Инструмент выдается только при приближении к складу ЗИП или ПТО
+                    </div>
+                  )}
                 </div>
               )}
 

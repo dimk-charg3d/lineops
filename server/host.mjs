@@ -1596,7 +1596,7 @@ export class ShiftHost {
   #journalDecision(e) {
     const { stat, task, simSec } = e;
     this.metrics.inc('lineops_decisions_total', 'Решения назначения', { priority: task.priority, audit: stat.auditOk === false ? 'fail' : 'ok' });
-    this.log.info('decision', { taskId: task.id, stand: task.standLabel, priority: task.priority, etaMin: stat.systemEtaMinutes, auditOk: stat.auditOk, crew: task.crew.length });
+    this.log.info('decision', { taskId: task.id, stand: task.standLabel, priority: task.priority, etaMin: stat.systemEtaMinutes, auditOk: stat.auditOk, crew: task.crew.length, algoDurationMs: stat.algoDurationMs });
     this.store.addDecision(this.now(), simSec, {
       taskId: task.id,
       stand: task.standLabel,
@@ -1604,7 +1604,7 @@ export class ShiftHost {
       etaMin: stat.systemEtaMinutes,
       intuitiveEtaMin: stat.intuitiveEtaMinutes,
       auditOk: stat.auditOk,
-      data: { stat, crew: task.crew.map(m => ({ workerId: m.workerId, workerName: m.workerName, categoryCode: m.categoryCode, etaMinutes: m.etaMinutes, vehicleLabel: m.vehicleLabel })) }
+      data: { stat, algoDurationMs: stat.algoDurationMs, crew: task.crew.map(m => ({ workerId: m.workerId, workerName: m.workerName, categoryCode: m.categoryCode, etaMinutes: m.etaMinutes, vehicleLabel: m.vehicleLabel })) }
     });
   }
 
@@ -1647,6 +1647,7 @@ export class ShiftHost {
         } : {})
       }] : [],
       notifications: state.notifications.filter(n => n.workerId === workerId),
+      closures: state.closures ?? [],
       ...engineerEmergency(state.emergency, me),
       tasks: (state.tasks || [])
         .filter(t => t && t.status !== 'COMPLETED' && (t.crew || []).some(m => m.workerId === workerId))

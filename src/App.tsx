@@ -764,6 +764,7 @@ export function App() {
     onSetPriority: (taskId, priority, workerId) => setTaskPriority(taskId, priority, 'ENGINEER', workerId), emergency, onEmergencyAck: emergencyAck,
     onMccFinding: (taskId, finding, workerId, note) => mccFinding(taskId, finding, workerId, note),
     onFinishWork: finishWork,
+    closures,
     room: serverAuth.session?.room || 'local' });
 
   // Вход начат как продолжение прошлой смены: сказать об этом один раз
@@ -1922,6 +1923,7 @@ export function App() {
             onEmergencyAck={emergencyAck}
             onMccFinding={mccFinding}
             onFinishWork={finishWork}
+            closures={closures}
             onClose={() => setIsPhoneOpen(false)}
             offsetForPanel={showCoverage}
             room={serverAuth.session?.room || 'local'}

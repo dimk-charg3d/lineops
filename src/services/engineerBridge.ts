@@ -17,7 +17,7 @@
  * ============================================================================
  */
 
-import { AirfieldMode, CrewNotification, Emergency, EmergencyKind, EmergencyRollState, MccDecision, MccFinding, MccPhase, MelCategory, OtoTask, TaskPriority, Worker } from '../types';
+import { AirfieldMode, Closure, CrewNotification, Emergency, EmergencyKind, EmergencyRollState, MccDecision, MccFinding, MccPhase, MelCategory, OtoTask, TaskPriority, Worker } from '../types';
 import { zoneLabel } from './emergency';
 
 export const BRIDGE_CHANNEL = 'lineops-bridge';
@@ -79,6 +79,8 @@ export interface BridgeSnapshot {
   airfield?: { mode: AirfieldMode; key: string };
   /** ЧС: у каждого из переклички своя запись (сервер присылает только свою) */
   emergencies?: EngineerEmergency[];
+  /** Перекрытия и ограничения движения на перроне */
+  closures?: Closure[];
 }
 
 /** ЧС на телефоне инженера: что случилось, где, куда укрываться, отметился ли он */
@@ -143,12 +145,14 @@ export function buildSnapshot(
   airfieldMode?: AirfieldMode,
   shiftStartHour?: number,
   emergency?: Emergency | null,
-  room?: string
+  room?: string,
+  closures?: Closure[]
 ): BridgeSnapshot {
   return {
     t: 'snapshot',
     ...(room ? { room } : {}),
     ...(emergency ? { emergencies: engineerEmergencies(emergency, workers) } : {}),
+    ...(closures?.length ? { closures } : {}),
     sentAtMs: nowMs,
     simClockSec,
     ...(shiftStartHour != null ? { shiftStartHour } : {}),
@@ -166,8 +170,8 @@ export function buildSnapshot(
       ratings: w.ratings,
       ...(w.fullName ? { fullName: w.fullName } : {}),
       ...(w.position ? { position: w.position } : {}),
-      // ЧС: маршрут до укрытия нужен телефону сотрудника из зоны
-      ...(emergency?.roll.some(r => r.workerId === w.id) && w.pathWaypoints ? {
+      // Маршрут движения к борту или в укрытие ЧС
+      ...(w.pathWaypoints?.length ? {
         pathWaypoints: w.pathWaypoints.map(p => ({ x: Math.round(p.x * 1000) / 1000, y: Math.round(p.y * 1000) / 1000 })),
         currentSegmentIndex: w.currentSegmentIndex
       } : {})

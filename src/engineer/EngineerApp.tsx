@@ -716,6 +716,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
           onFinding={finding}
           onFinishWork={finishWork}
           scene={scene}
+          closures={snapshot?.closures}
           emergency={emergency}
           onEmergencyAck={emergencyAck}
         />
@@ -932,6 +933,7 @@ const TabEngineer: React.FC = () => {
           onFinding={finding}
           onFinishWork={finishWork}
           scene={scene}
+          closures={snapshot?.closures}
           emergency={emergency}
           onEmergencyAck={emergencyAck}
         />

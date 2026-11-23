@@ -20,10 +20,11 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, ArrowUpLeft, ArrowUpRight, CornerUpLeft, CornerUpRight, Flag, Minus, Plus, Undo2, Volume2, VolumeX, AlertTriangle } from 'lucide-react';
+import { ArrowUp, ArrowUpLeft, ArrowUpRight, CornerUpLeft, CornerUpRight, Flag, Minus, Plus, Undo2, Volume2, VolumeX, AlertTriangle, Ban } from 'lucide-react';
 import type { MapScene } from '../services/mapScene';
+import type { Closure } from '../types';
 import {
-  Pt, buildRoute, routeKey, projectOnRoute, pointAt, headingAt, findManeuvers, nextStep, instruction, formatDistance,
+  Pt, buildRoute, routeKey, projectOnRoute, pointAt, headingAt, findManeuvers, nextStep, instruction, formatDistance, roundDistance,
   approach, approachAngle, NextStep
 } from '../services/navigation';
 
@@ -41,6 +42,28 @@ const ZOOM_MIN = 0.35;
 const ZOOM_MAX = 6;
 const clampZoom = (z: number) => Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z));
 
+const VOICE_STORAGE_KEY = 'lineops.nav.voice';
+
+/** Двухтоновый мягкий сигнал навигатора перед голосовой подсказкой (как в автонавигаторе) */
+function playNavChime() {
+  try {
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(587.33, ctx.currentTime); // D5
+    osc.frequency.setValueAtTime(880, ctx.currentTime + 0.08); // A5
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.23);
+  } catch {}
+}
+
 interface RouteNavigatorProps {
   /** Маршрут вызова целиком, проценты поля */
   waypoints: Pt[];
@@ -55,6 +78,12 @@ interface RouteNavigatorProps {
   /** Длина маршрута и время в пути по расчёту ядра — для оценки «осталось ≈ N мин» */
   distanceMeters: number;
   etaMinutes: number;
+  /** Действующие перекрытия и ограничения на перроне */
+  closures?: Closure[];
+  /** Путь пролегает через склад ЗИП / запчасти */
+  viaParts?: boolean;
+  /** Кастомный цвет линии маршрута */
+  pathColor?: string;
 }
 
 const STEP_ICON: Record<NextStep['kind'], React.ComponentType<{ className?: string }>> = {
@@ -66,13 +95,34 @@ const STEP_ICON: Record<NextStep['kind'], React.ComponentType<{ className?: stri
   arrive: Flag
 };
 
+const TURN_RU: Record<string, string> = {
+  left: 'налево',
+  right: 'направо',
+  'slight-left': 'держитесь левее',
+  'slight-right': 'держитесь правее',
+  'u-turn': 'развернитесь'
+};
+
 const deg = (rad: number) => (rad * 180) / Math.PI;
 const reducedMotion = () => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
 /** Ломаная из точек маршрута в формате атрибута points */
 const polyPoints = (pts: { x: number; y: number }[]) => pts.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
 
-export const RouteNavigator: React.FC<RouteNavigatorProps> = ({ waypoints, position, destination, scene, moving, distanceMeters, etaMinutes }) => {
+export const RouteNavigator: React.FC<RouteNavigatorProps> = ({
+  waypoints,
+  position,
+  destination,
+  scene,
+  moving,
+  distanceMeters,
+  etaMinutes,
+  closures,
+  viaParts,
+  pathColor
+}) => {
+  const activeColor = pathColor || (viaParts ? '#a855f7' : '#3b82f6');
+  const destLabel = destination.toLowerCase().includes('стоянка') ? destination : `Стоянка ${destination}`;
   const key = routeKey(waypoints);
   const route = useMemo(() => buildRoute(waypoints), [key]); // eslint-disable-line react-hooks/exhaustive-deps
   const maneuvers = useMemo(() => findManeuvers(route), [route]);
@@ -80,7 +130,13 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({ waypoints, posit
   const [overview, setOverview] = useState(false);
   const [step, setStep] = useState<NextStep | null>(null);
   const [left, setLeft] = useState<number>(route.total);
-  const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [voiceEnabled, setVoiceEnabled] = useState(() => {
+    try {
+      return localStorage.getItem(VOICE_STORAGE_KEY) !== 'false';
+    } catch {
+      return true;
+    }
+  });
   const voiceRef = useRef(voiceEnabled);
   voiceRef.current = voiceEnabled;
 
@@ -91,10 +147,52 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({ waypoints, posit
   const labelsRef = useRef<SVGGElement>(null);
   const destRef = useRef<SVGGElement>(null);
 
-  // Что знает кадр: цель от снимков и то, что уже нарисовано
+  // Состояние навигатора и событий голосового помощника такси
   const live = useRef({
-    s: 0, sTarget: 0, tSnap: 0, v: 0, head: 0, blend: 0, cam: { x: 0, y: 0, k: K_FOLLOW }, ready: false, shownStep: '' as string, shownLeft: -1
+    s: 0,
+    sTarget: 0,
+    tSnap: 0,
+    v: 0,
+    head: 0,
+    blend: 0,
+    cam: { x: 0, y: 0, k: K_FOLLOW },
+    ready: false,
+    shownStep: '' as string,
+    shownLeft: -1,
+    lastSpokenKey: '' as string,
+    spokenManeuverIdx: -1,
+    spokenNearIdx: -1,
+    announcedApproaching: false,
+    announcedArrived: false,
+    lastSpeakMs: 0
   });
+
+  const speakPrompt = (text: string) => {
+    if (!voiceRef.current || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    try {
+      playNavChime();
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = 'ru-RU';
+      u.rate = 1.05;
+      window.speechSynthesis.speak(u);
+    } catch {}
+  };
+
+  // Озвучка при построении нового маршрута (как в такси)
+  useEffect(() => {
+    const L = live.current;
+    if (key && key !== L.lastSpokenKey && route.total > 15) {
+      L.lastSpokenKey = key;
+      L.spokenManeuverIdx = -1;
+      L.spokenNearIdx = -1;
+      L.announcedApproaching = false;
+      L.announcedArrived = false;
+      const targetText = viaParts ? 'Маршрут построен: сначала на склад ЗИП за деталями' : `Маршрут построен. ${destLabel}`;
+      speakPrompt(`${targetText}. Дистанция ${formatDistance(route.total)}.`);
+    }
+  }, [key, destLabel, viaParts, route.total]);
+
   // Масштаб инженера живёт вне React: кадр читает его каждый раз, перерисовка не нужна
   const zoom = useRef(1);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -129,8 +227,8 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({ waypoints, posit
     };
   }, []);
 
-  const input = useRef({ route, maneuvers, moving, overview, destination });
-  input.current = { route, maneuvers, moving, overview, destination };
+  const input = useRef({ route, maneuvers, moving, overview, destination: destLabel });
+  input.current = { route, maneuvers, moving, overview, destination: destLabel };
 
   // Новый маршрут: метка встаёт на своё место сразу, без «догонялок» со старого
   useEffect(() => { live.current.ready = false; }, [key]);
@@ -190,7 +288,7 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({ waypoints, posit
       const ax = W / 2 + (ANCHOR.x - W / 2) * b;
       const ay = H / 2 + 16 + (ANCHOR.y - (H / 2 + 16)) * b;
       world.setAttribute('transform', `translate(${ax.toFixed(1)} ${ay.toFixed(1)}) rotate(${deg(rot).toFixed(2)}) scale(${k.toFixed(4)}) translate(${(-camX).toFixed(1)} ${(-camY).toFixed(1)})`);
-      // Подписи остаются прямыми и одного размера, как бы ни была повёрнута карта; переменные — только на слое подписей
+      // Подписи остаются прямыми и одного размера, как бы ни была повёрнута карта
       for (const el of [labelsRef.current, destRef.current]) {
         if (!el) continue;
         el.style.setProperty('--nav-rot', `${(-deg(rot)).toFixed(2)}deg`);
@@ -200,7 +298,7 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({ waypoints, posit
       // Метка человека: стрелка по курсу, размер в пикселях постоянный
       meRef.current?.setAttribute('transform', `translate(${me.x.toFixed(1)} ${me.y.toFixed(1)}) rotate(${deg(L.head).toFixed(1)}) scale(${(1 / k).toFixed(4)})`);
 
-      // Пройденное — серым, оставшееся — синим
+      // Пройденное — серым, оставшееся — кастомным цветом (фиолетовый к запчастям, синий к борту)
       const idx = r.cum.findIndex(c => c > L.s);
       const ahead = idx < 0 ? [] : r.pts.slice(idx);
       const gone = (idx < 0 ? r.pts : r.pts.slice(0, idx));
@@ -211,20 +309,46 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({ waypoints, posit
       const st = nextStep(r, man, L.s);
       const text = instruction(st, dest);
       const leftNow = Math.round((r.total - L.s) / 5) * 5;
+      const distToDest = r.total - L.s;
+
+      // Голосовой ассистент такси: упреждающие и непосредственные голосовые подсказки
+      const manIdx = man.findIndex(m => m.at - L.s >= -6 && m.at - L.s <= 140);
+      if (manIdx >= 0) {
+        const m = man[manIdx];
+        const distToTurn = m.at - L.s;
+        const turnWord = TURN_RU[m.kind] || m.kind;
+
+        // 1. Упреждающая подсказка (за 60-120 м)
+        if (distToTurn <= 120 && distToTurn >= 40 && L.spokenManeuverIdx !== manIdx) {
+          L.spokenManeuverIdx = manIdx;
+          speakPrompt(`Через ${roundDistance(distToTurn)} метров ${turnWord}`);
+        }
+        // 2. Непосредственная подсказка перед поворотом (за 15-25 м)
+        else if (distToTurn <= 25 && distToTurn >= 5 && L.spokenNearIdx !== manIdx) {
+          L.spokenNearIdx = manIdx;
+          speakPrompt(turnWord.charAt(0).toUpperCase() + turnWord.slice(1));
+        }
+      }
+
+      // 3. Подъезд к стоянке назначения (за 40 м)
+      if (distToDest <= 40 && distToDest > 15 && !L.announcedApproaching) {
+        L.announcedApproaching = true;
+        speakPrompt(`Вы приближаетесь к месту назначения: ${dest}`);
+      }
+      // 4. Прибытие на место (за 10 м)
+      else if (distToDest <= 10 && !L.announcedArrived) {
+        L.announcedArrived = true;
+        speakPrompt(`Вы прибыли на ${dest}`);
+      }
+
       if (text !== L.shownStep) {
         L.shownStep = text;
         setStep(st);
-        if (voiceRef.current && typeof window !== 'undefined' && 'speechSynthesis' in window && text) {
-          try {
-            window.speechSynthesis.cancel();
-            const u = new SpeechSynthesisUtterance(text);
-            u.lang = 'ru-RU';
-            u.rate = 1.05;
-            window.speechSynthesis.speak(u);
-          } catch {}
-        }
       }
-      if (leftNow !== L.shownLeft) { L.shownLeft = leftNow; setLeft(r.total - L.s); }
+      if (leftNow !== L.shownLeft) {
+        L.shownLeft = leftNow;
+        setLeft(r.total - L.s);
+      }
     };
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
@@ -249,12 +373,14 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({ waypoints, posit
   const speedMpm = etaMinutes > 0 ? distanceMeters / etaMinutes : 0;
   const leftMin = speedMpm > 0 ? left / speedMpm : null;
 
+  const activeClosures = closures && closures.length > 0 ? closures : [];
+
   return (
     <div ref={boxRef} className="rounded-xl overflow-hidden relative select-none" style={{ background: 'var(--surface-3)', border: '1px solid var(--border)', touchAction: 'none' }}>
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full block" role="img" aria-label={`Навигатор до стоянки ${destination}`}>
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full block" role="img" aria-label={`Навигатор до ${destLabel}`}>
         <g ref={worldRef}>
           {!scene && <Grid route={route} />}
-          {scene && <SceneLayer scene={scene} />}
+          {scene && <SceneLayer scene={scene} closures={activeClosures} />}
 
           <g ref={labelsRef}>
             {standsNear.map(st => (
@@ -271,13 +397,13 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({ waypoints, posit
           {/* Маршрут: подложка для читаемости, пройденное, оставшееся */}
           <polyline points={polyPoints(route.pts)} fill="none" stroke="var(--surface)" strokeWidth="11" strokeLinecap="round" strokeLinejoin="round" opacity="0.9" />
           <polyline ref={goneRef} fill="none" stroke="var(--text-3)" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" opacity="0.55" />
-          <polyline ref={aheadRef} fill="none" stroke="var(--accent)" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
+          <polyline ref={aheadRef} fill="none" stroke={activeColor} strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
 
           <circle cx={start.x} cy={start.y} r="5" fill="var(--surface)" stroke="var(--text-3)" strokeWidth="2" />
           <g ref={destRef} transform={`translate(${end.x} ${end.y})`}>
             <g style={{ transform: 'scale(var(--nav-k, 1))' }}>
-              <circle r="14" fill="var(--accent)" opacity="0.2" />
-              <circle r="8" fill="var(--accent)" stroke="var(--surface)" strokeWidth="2.5" />
+              <circle r="14" fill={activeColor} opacity="0.25" />
+              <circle r="8" fill={activeColor} stroke="var(--surface)" strokeWidth="2.5" />
               <circle r="2.6" fill="#fff" />
             </g>
           </g>
@@ -294,11 +420,13 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({ waypoints, posit
       {/* Подсказка о ближайшем действии */}
       <div className="absolute top-2 left-2 right-2 flex items-center justify-between gap-2.5 rounded-lg px-3 py-2" style={{ background: 'color-mix(in srgb, var(--surface) 92%, transparent)', border: '1px solid var(--border)', boxShadow: 'var(--shadow)' }} aria-live="polite">
         <div className="flex items-center gap-2.5 min-w-0">
-          <span className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0" style={{ background: 'var(--accent)', color: '#fff' }}>
+          <span className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 shadow-sm" style={{ background: activeColor, color: '#fff' }}>
             <Icon className="w-5 h-5" />
           </span>
           <div className="min-w-0">
-            <div className="text-[14px] font-semibold leading-tight truncate">{step ? instruction(step, destination) : `Стоянка ${destination}`}</div>
+            <div className="text-[14px] font-semibold leading-tight truncate">
+              {step ? instruction(step, destLabel) : destLabel}
+            </div>
             <div className="text-[11.5px] leading-tight" style={{ color: 'var(--text-3)' }}>
               Осталось <span className="num">{formatDistance(left)}</span>{leftMin != null && <> · ≈ <span className="num">{leftMin < 1 ? '< 1' : Math.round(leftMin)}</span> мин</>}
             </div>
@@ -310,28 +438,35 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({ waypoints, posit
           onClick={() => {
             const next = !voiceEnabled;
             setVoiceEnabled(next);
-            if (next && 'speechSynthesis' in window && step) {
-              const u = new SpeechSynthesisUtterance(instruction(step, destination));
-              u.lang = 'ru-RU';
-              window.speechSynthesis.speak(u);
+            try { localStorage.setItem(VOICE_STORAGE_KEY, String(next)); } catch {}
+            if (next && step) {
+              speakPrompt(instruction(step, destLabel));
             }
           }}
-          title={voiceEnabled ? 'Голосовые подсказки включены' : 'Включить голосовые подсказки'}
+          title={voiceEnabled ? 'Голосовые подсказки включены (такси-режим)' : 'Включить голосовые подсказки'}
           aria-label={voiceEnabled ? 'Выключить голос' : 'Включить голос'}
         >
           {voiceEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
         </button>
       </div>
 
+      {/* Предупреждение о перекрытиях на перроне */}
+      {activeClosures.length > 0 && (
+        <div className="absolute top-[62px] left-2 right-2 flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium" style={{ background: 'rgba(242, 96, 92, 0.15)', color: 'var(--danger, #f2605c)', border: '1px solid rgba(242, 96, 92, 0.35)' }}>
+          <Ban className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">Ограничения движения: {activeClosures.map(c => c.label).join('; ')}</span>
+        </div>
+      )}
+
       {/* Предупреждение по маршруту: рулёжки и скоростной режим */}
-      {left <= 120 && (
+      {left <= 120 && activeClosures.length === 0 && (
         <div className="absolute top-[62px] left-2 right-2 flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium" style={{ background: 'var(--warn-soft)', color: 'var(--warn)', border: '1px solid var(--warn)' }}>
           <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
           <span className="truncate">Зона стоянки: скорость 5 км/ч, уступайте дорогу рулящим ВС</span>
         </div>
       )}
 
-      {/* Масштаб: кнопки для одной руки в перчатке; щипок и колесо тоже работают */}
+      {/* Масштаб: кнопки для одной руки в перчатке */}
       <div className="absolute bottom-2 left-2 flex flex-col gap-1">
         <button type="button" className="ui-btn ui-btn-icon" onClick={() => zoomBy(1.4)} aria-label="Приблизить карту"><Plus className="w-4 h-4" /></button>
         <button type="button" className="ui-btn ui-btn-icon" onClick={() => zoomBy(1 / 1.4)} aria-label="Отдалить карту"><Minus className="w-4 h-4" /></button>
@@ -347,7 +482,7 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({ waypoints, posit
   );
 };
 
-/** Сетка по 50 м вокруг маршрута: без карты она показывает, что человек движется */
+/** Сетка по 50 м вокруг маршрута */
 const Grid: React.FC<{ route: ReturnType<typeof buildRoute> }> = React.memo(({ route }) => {
   const xs = route.pts.map(p => p.x), ys = route.pts.map(p => p.y);
   const pad = 400;
@@ -359,9 +494,12 @@ const Grid: React.FC<{ route: ReturnType<typeof buildRoute> }> = React.memo(({ r
   return <g stroke="var(--border)" strokeWidth="1" vectorEffect="non-scaling-stroke">{lines}</g>;
 });
 
-/** Карта аэродрома под маршрутом: логические единицы сцены × 4 м; рисуется один раз */
-const SceneLayer: React.FC<{ scene: MapScene }> = React.memo(({ scene }) => {
+/** Карта аэродрома под маршрутом: логические единицы сцены × 4 м */
+const SceneLayer: React.FC<{ scene: MapScene; closures?: Closure[] }> = React.memo(({ scene, closures = [] }) => {
   const poly = (pts: Pt[]) => pts.map(p => `${p.x},${p.y}`).join(' ');
+  const closedRoadTargets = useMemo(() => new Set(closures.filter(c => c.kind === 'ROAD').flatMap(c => c.targets)), [closures]);
+  const closedStandTargets = useMemo(() => new Set(closures.filter(c => c.kind === 'STAND').flatMap(c => c.targets)), [closures]);
+
   return (
     <g transform={`scale(${M_PER_UNIT})`}>
       {scene.aprons.map((a, i) => <polygon key={`a${i}`} points={poly(a)} fill="var(--surface-2)" opacity="0.7" />)}
@@ -376,16 +514,29 @@ const SceneLayer: React.FC<{ scene: MapScene }> = React.memo(({ scene }) => {
       {scene.terminals.map(t => t.points
         ? <polygon key={t.id} points={poly(t.points)} fill="var(--surface)" stroke="var(--border-strong)" strokeWidth="0.6" />
         : null)}
-      {scene.roads.map((r, i) => (
-        <line
-          key={i} x1={r.a.x} y1={r.a.y} x2={r.b.x} y2={r.b.y} strokeLinecap="round"
-          stroke={r.closed ? 'var(--danger)' : 'var(--border-strong)'}
-          strokeWidth={r.spur ? 0.9 : 1.9}
-          strokeDasharray={r.closed ? '2 2' : undefined}
-          opacity={r.tunnel ? 0.45 : 1}
-        />
-      ))}
-      {scene.stands.map(s => <circle key={s.id} cx={s.x} cy={s.y} r="2.4" fill="var(--surface-2)" stroke="var(--border-strong)" strokeWidth="0.5" />)}
+      {scene.roads.map((r, i) => {
+        const isClosed = r.closed || closedRoadTargets.has(`R${i + 1}`) || closedRoadTargets.has(String(i));
+        return (
+          <line
+            key={i} x1={r.a.x} y1={r.a.y} x2={r.b.x} y2={r.b.y} strokeLinecap="round"
+            stroke={isClosed ? 'var(--danger, #f2605c)' : 'var(--border-strong)'}
+            strokeWidth={isClosed ? 2.5 : (r.spur ? 0.9 : 1.9)}
+            strokeDasharray={isClosed ? '3 2' : undefined}
+            opacity={r.tunnel ? 0.45 : 1}
+          />
+        );
+      })}
+      {scene.stands.map(s => {
+        const isStandClosed = closedStandTargets.has(s.id) || closedStandTargets.has(s.label);
+        return (
+          <g key={s.id}>
+            <circle cx={s.x} cy={s.y} r={isStandClosed ? "3.2" : "2.4"} fill={isStandClosed ? "rgba(242,96,92,0.3)" : "var(--surface-2)"} stroke={isStandClosed ? "var(--danger, #f2605c)" : "var(--border-strong)"} strokeWidth={isStandClosed ? "1" : "0.5"} />
+            {isStandClosed && (
+              <text x={s.x} y={s.y + 0.8} textAnchor="middle" fontSize="3" fontWeight="bold" fill="var(--danger, #f2605c)">✕</text>
+            )}
+          </g>
+        );
+      })}
     </g>
   );
 });
