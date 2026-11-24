@@ -179,28 +179,23 @@ export function spawnAirfieldShift(config: ShiftSpawnerConfig): Worker[] {
     configureVehiclePool(parkings, Math.max(0, vehiclesCount - 2));
 
     return VDNKH_CREW_PRESET.map((p, idx) => {
-      const isPatrol = p.vehicle === 'APRON_VEHICLE';
       const w: Worker = {
         id: p.id,
         employeeNumber: p.employeeNumber,
         name: p.name,
         category: p.category,
         categoryCode: p.categoryCode,
-        status: isPatrol ? 'FREE_PATROLLING' : 'FREE_STATIONARY',
+        status: 'FREE_STATIONARY',
         x: p.x,
         y: p.y,
         baseId: p.baseId,
         vehicle: p.vehicle,
-        isPatrolPreference: isPatrol,
+        isPatrolPreference: false,
         dispatchedCount: 0,
         phone: p.phone,
         authorizations: demoAuthorizationsFor(idx, p.categoryCode),
         ratings: demoRatingsFor(idx)
       };
-      if (isPatrol && customElements.length > 0) {
-        w.pathWaypoints = getCustomPatrolWaypoints(w, customElements, customConnections);
-        w.currentSegmentIndex = 0;
-      }
       return w;
     });
   }

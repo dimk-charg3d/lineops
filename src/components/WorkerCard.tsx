@@ -425,7 +425,7 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
               onClick={() => onSaveWorker(worker.id, { vehicle: worker.vehicle === 'APRON_VEHICLE' ? 'WALK' : 'APRON_VEHICLE' })}
               title={isBusy ? 'Сотрудник на вызове' : 'Принудительно включить/отключить спецтранспорт инженеру (п. 3.3 ТЗ)'}
             >
-              {worker.vehicle === 'APRON_VEHICLE' ? 'На авто (20 км/ч)' : 'Пешком (4.5 км/ч)'}
+              {worker.vehicle === 'APRON_VEHICLE' ? `На авто (${getRegulation().vehicleKmH} км/ч)` : `Пешком (${getRegulation().walkKmH} км/ч)`}
             </button>
           </div>
         </div>
@@ -498,7 +498,7 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
               {!isBusy && (
                 <label className="flex items-center gap-2.5 text-[13px] cursor-pointer">
                   <input type="checkbox" checked={hasVehicle} disabled={!!worker.borrowedVehicleFrom} onChange={e => setHasVehicle(e.target.checked)} />
-                  <span>Закреплён спецавтомобиль <span style={{ color: 'var(--text-3)' }}>(20 км/ч вместо 4.5 пешком)</span></span>
+                  <span>Закреплён спецавтомобиль <span style={{ color: 'var(--text-3)' }}>({getRegulation().vehicleKmH} км/ч вместо {getRegulation().walkKmH} пешком)</span></span>
                 </label>
               )}
               <div className="text-[12px]" style={{ color: 'var(--text-3)' }}>
