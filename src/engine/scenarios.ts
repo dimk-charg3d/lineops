@@ -9,7 +9,7 @@
  * ============================================================================
  */
 import { siblingAircraftType, canServe } from '../core/qualification';
-import { Worker, OtoTask, TaskPriority, TaskCrewMember, CategoryCode, WeatherMode, DayPart, Stand, CrewNotification, Facility } from '../types/index';
+import { Worker, OtoTask, TaskPriority, TaskCrewMember, CategoryCode, WeatherMode, DayPart, Stand, CrewNotification, Facility, AirfieldMode } from '../types/index';
 import { DEFECT_TYPES, SVO_STAND_GROUPS } from '../constants/index';
 import { callCounts, computeStandHeat, heatWeight } from '../services/standHeat';
 import { buildCallTask } from '../services/callFactory';
@@ -31,6 +31,7 @@ export interface ScenarioHost {
   readonly activeStands: Stand[];
   readonly standById: Map<string, Stand>;
   readonly isCustomMode: boolean;
+  readonly airfieldMode?: AirfieldMode;
   readonly allHistoricalTasks: OtoTask[];
   readonly standCooldowns: Map<string, number>;
   readonly dayPart: DayPart;
@@ -467,6 +468,11 @@ export class ScenarioDirector {
     // Ограничения диспетчера — факт с перрона: сценарий их не снимает, вызовы и маршруты их учитывают.
     // Чистый лист — только «Сброс»
     if (scenarioId === 'reset') this.host.clearClosures();
+
+    if (this.host.airfieldMode === 'VDNKH' && (scenarioId === 'walkStoreCall' || scenarioId === 'vehicleStoreCall')) {
+      this.host.toast('Сценарии с ЗИП временно отключены для полигона ВДНХ.', 4000);
+      return;
+    }
 
     switch (scenarioId) {
       case 'phoneDemo':

@@ -10,6 +10,7 @@
 
 import React from 'react';
 import { Closure, CrewNotification, OtoTask, TaskPriority, Worker } from '../types';
+import { calculateTaskTransitProgressPct } from '../utils/progress';
 import { buildMessageText } from '../services/crewNotifications';
 import type { MapScene } from '../services/mapScene';
 import { RouteNavigator } from './RouteNavigator';
@@ -136,7 +137,7 @@ interface EngineerFeedProps {
   worker: Pick<Worker, 'status' | 'x' | 'y'> & Partial<Pick<Worker, 'pathWaypoints' | 'currentSegmentIndex' | 'vehicle' | 'baseId' | 'dutyStandId'>>;
   current?: CrewNotification;
   history: CrewNotification[];
-  task?: Pick<OtoTask, 'createdAtSimSec'> & { id?: string; priority?: TaskPriority; basePriority?: TaskPriority; aogBy?: 'DISPATCHER' | 'ENGINEER' | 'MCC'; mcc?: EngineerMcc };
+  task?: Pick<OtoTask, 'createdAtSimSec'> & { id?: string; priority?: TaskPriority; basePriority?: TaskPriority; aogBy?: 'DISPATCHER' | 'ENGINEER' | 'MCC'; mcc?: EngineerMcc; transitProgressPct?: number };
   simClockSec: number;
   onRespond: (notificationId: string, accept: boolean) => void;
   /** Отказ после подтверждения: место займёт ближайший подходящий, остальные продолжают путь */
@@ -388,19 +389,39 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                     />
 
                     {!isOnSite && (
-                      <div className="grid grid-cols-3 gap-1.5 text-center">
-                        <div className="rounded-lg py-2" style={{ background: 'var(--surface-2)' }}>
-                          <div className="num text-[15px] font-bold">{liveEta} мин</div>
-                          <div className="text-[10.5px] uppercase tracking-wider" style={{ color: 'var(--text-3)' }}>время</div>
+                      <div className="space-y-1.5">
+                        <div className="grid grid-cols-3 gap-1.5 text-center">
+                          <div className="rounded-lg py-2" style={{ background: 'var(--surface-2)' }}>
+                            <div className="num text-[15px] font-bold">{liveEta} мин</div>
+                            <div className="text-[10.5px] uppercase tracking-wider" style={{ color: 'var(--text-3)' }}>время</div>
+                          </div>
+                          <div className="rounded-lg py-2" style={{ background: 'var(--surface-2)' }}>
+                            <div className="num text-[15px] font-bold">{Math.round(liveDistance)} м</div>
+                            <div className="text-[10.5px] uppercase tracking-wider" style={{ color: 'var(--text-3)' }}>дистанция</div>
+                          </div>
+                          <div className="rounded-lg py-2" style={{ background: 'var(--surface-2)' }}>
+                            <div className="text-[13px] font-bold">{isVehicle ? 'на машине' : 'пешком'}</div>
+                            <div className="text-[10.5px] uppercase tracking-wider" style={{ color: 'var(--text-3)' }}>способ</div>
+                          </div>
                         </div>
-                        <div className="rounded-lg py-2" style={{ background: 'var(--surface-2)' }}>
-                          <div className="num text-[15px] font-bold">{Math.round(liveDistance)} м</div>
-                          <div className="text-[10.5px] uppercase tracking-wider" style={{ color: 'var(--text-3)' }}>дистанция</div>
-                        </div>
-                        <div className="rounded-lg py-2" style={{ background: 'var(--surface-2)' }}>
-                          <div className="text-[13px] font-bold">{isVehicle ? 'на машине' : 'пешком'}</div>
-                          <div className="text-[10.5px] uppercase tracking-wider" style={{ color: 'var(--text-3)' }}>способ</div>
-                        </div>
+
+                        {inTransit && (() => {
+                          const transitPct = (task as any)?.transitProgressPct ?? (task ? calculateTaskTransitProgressPct(task as OtoTask, [worker as Worker]) : (current.distanceMeters > 0 ? Math.min(99, Math.max(0, Math.round((1 - liveDistance / current.distanceMeters) * 100))) : 0));
+                          return (
+                            <div className="rounded-lg px-2.5 py-1.5" style={{ background: 'var(--surface-2)' }}>
+                              <div className="flex items-center justify-between text-[11px] mb-1 font-medium">
+                                <span style={{ color: 'var(--text-2)' }}>Прогресс пути</span>
+                                <span className="num font-bold" style={{ color: 'var(--accent)' }}>{transitPct}%</span>
+                              </div>
+                              <div className="w-full h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--border)' }}>
+                                <div
+                                  className="h-full rounded-full transition-all duration-300"
+                                  style={{ width: `${transitPct}%`, background: 'var(--accent)' }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })()}
                       </div>
                     )}
                   </>

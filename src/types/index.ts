@@ -779,6 +779,8 @@ export interface OtoTask {
   arrivedCount: number;
   /** Время прибытия последнего члена бригады (критический путь ETA) */
   maxEtaMinutes: number;
+  /** Прогресс транзита бригады к борту (0..100%, монотонно не убывает) */
+  transitProgressPct?: number;
   /** Оценка ETA интуитивным методом диспетчера ("ближайший свободный") для сравнения */
   intuitiveEtaMinutes?: number;
   /** Дистанция по прямой интуитивного метода */

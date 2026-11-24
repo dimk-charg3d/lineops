@@ -216,7 +216,7 @@ export function renderNewCall(m: PanelModel) {
         )}
       </section>
 
-      {selectedFault && (
+      {selectedFault && m.airfieldMode !== 'VDNKH' && (
         <label className="flex items-start gap-2.5 ui-card p-2.5 cursor-pointer">
           <input type="checkbox" className="mt-0.5" checked={needPart} onChange={e => setNeedPartChoice(e.target.checked)} />
           <span className="text-[12.5px] leading-snug">
@@ -229,7 +229,7 @@ export function renderNewCall(m: PanelModel) {
         </label>
       )}
 
-      {selectedFault?.tool && (
+      {selectedFault?.tool && m.airfieldMode !== 'VDNKH' && (
         <div className="ui-card p-2.5 text-[12.5px] leading-snug">
           <span className="font-medium">Комплект оснастки со склада ЗИП</span>
           <span className="block" style={{ color: 'var(--text-3)' }}>

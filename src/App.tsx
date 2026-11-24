@@ -1648,6 +1648,7 @@ export function App() {
 
         {isShiftModalOpen && (
           <ShiftConfigModal
+            airfieldMode={airfieldMode}
             isOpen={isShiftModalOpen}
             onClose={() => setIsShiftModalOpen(false)}
             onApplyShift={handleApplyShiftConfig}
@@ -2073,6 +2074,7 @@ export function App() {
         )}
 
         <RightPanel
+          airfieldMode={airfieldMode}
           couriers={couriers}
           partsStock={partsStock}
           tab={panelTab}

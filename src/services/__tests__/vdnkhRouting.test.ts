@@ -156,4 +156,45 @@ describe('Полигон ВДНХ и маршрутизация (Критери�
     expect(etaLift.vehicleLabel).toContain('На машине через');
     expect(etaLift.waypoints.length).toBeGreaterThan(2);
   });
+
+  it('Корректность работы всех сценариев на полигоне ВДНХ и отключение ЗИП-сценариев', () => {
+    let clock = 1_760_000_000_000;
+    const engine = new ShiftEngine({ airfieldMode: 'VDNKH', now: () => clock, rand: () => 0.5, simSpeed: 5 });
+    
+    // Сценарии ЗИП на ВДНХ не создают вызовов
+    engine.dispatch({ type: 'RUN_SCENARIO', scenarioId: 'walkStoreCall' });
+    expect(engine.getState().tasks).toHaveLength(0);
+
+    engine.dispatch({ type: 'RUN_SCENARIO', scenarioId: 'vehicleStoreCall' });
+    expect(engine.getState().tasks).toHaveLength(0);
+
+    // Все остальные сценарии штатно отрабатывают
+    const scenarios = [
+      'standard',
+      'dataDiscrepancy',
+      'faultSpecialVehicle',
+      'shuttles',
+      'aogSilent',
+      'closure',
+      'airRaid',
+      'hellish',
+      'series',
+      'deficit',
+      'aogWave',
+      'night',
+      'snow',
+      'reset',
+      'stop'
+    ];
+
+    for (const scId of scenarios) {
+      expect(() => {
+        engine.dispatch({ type: 'RUN_SCENARIO', scenarioId: scId });
+        for (let i = 0; i < 10; i++) {
+          clock += 500;
+          engine.advance(0.5);
+        }
+      }).not.toThrow();
+    }
+  });
 });

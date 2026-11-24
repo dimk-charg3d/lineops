@@ -73,6 +73,7 @@ import { computeDispatchPlan, pathSpeedFor, candidateKey } from '../core/dispatc
 import { runAlgorithmBenchmark, AlgorithmBenchmarkResult } from '../services/algorithmBenchmark';
 import { formatSimClock } from '../utils/time';
 import { canMoveWorker } from '../utils/workerStatus';
+import { calculateTaskTransitProgressPct, resetTaskTransitProgress } from '../utils/progress';
 import { WEATHER_PROFILES } from '../core/weather';
 import { DAY_PART_PROFILES, DEFAULT_SHIFT_START_HOUR, adjustSpeed, dayPartAt, shiftStartFor, timeOfDay } from '../core/dayPart';
 import { diffCrewNotifications, applyAutoAck } from '../services/crewNotifications';
@@ -2750,11 +2751,17 @@ export class ShiftEngine {
       const paying = status === 'WORKING' || status === 'DISPATCHED' || status === 'AWAITING_CLOSE';
       const paidSec = (task.paidSec ?? 0) + (paying ? dtSec * simSpeed : 0);
       const nightPaidSec = (task.nightPaidSec ?? 0) + (paying && this.dayPart === 'NIGHT' ? dtSec * simSpeed : 0);
+      const transitProgressPct = status === 'WORKING' || status === 'AWAITING_CLOSE'
+        ? 100
+        : status === 'DISPATCHED'
+          ? calculateTaskTransitProgressPct(task, this.workers)
+          : 0;
 
       return {
         ...task,
         crew: updatedCrew,
         maxEtaMinutes: updatedMaxEta,
+        transitProgressPct,
         waitingReason: isAllArrived || status === 'WORKING' || status === 'AWAITING_CLOSE' ? undefined : (taskWaitingReason ?? task.waitingReason),
         arrivedCount: isAllArrived ? task.crew.length : arrivedCount,
         elapsedWorkSec,
@@ -3058,6 +3065,7 @@ export class ShiftEngine {
       return { ...w, currentTaskId: undefined };
     });
     this.tasks = this.tasks.filter(t => t.id !== taskId);
+    resetTaskTransitProgress(taskId);
     this.parts.releaseCourierOf(taskId);
     this.prunePhantoms();                                            // и на паузе: фантом уходит вместе с вызовом
     this.toast(`Задача ${taskId} отменена${why ? `: ${why}` : ''}.`);
@@ -3557,6 +3565,7 @@ export class ShiftEngine {
       get activeStands() { return e.openStands(); },
       get standById() { return e.standById; },
       get isCustomMode() { return e.isCustomMode; },
+      get airfieldMode() { return e.airfieldMode; },
       get allHistoricalTasks() { return e.allHistoricalTasks; },
       get standCooldowns() { return e.standCooldowns; },
       get dayPart() { return e.dayPart; },

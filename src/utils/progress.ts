@@ -24,10 +24,42 @@ import { OtoTask, Worker } from '../types';
  * @param workers Список всех сотрудников смены
  * @returns Процент завершения пути бригады (целое число от 0 до 100)
  */
-export function calculateTaskTransitProgressPct(task: OtoTask, workers: Worker[]): number {
-  if (task.status === 'WORKING' || task.status === 'COMPLETED') return 100;
-  if (task.status === 'QUEUED' || !task.crew || task.crew.length === 0) return 0;
+/**
+ * Монотонный кэш прогресса транзита: процент ни в коем случае не уменьшается
+ * даже при разворотах, дребезге GPS-приёмника или нахождении внутри ангаров.
+ */
+const taskProgressCache = new Map<string, number>();
 
+export function resetTaskTransitProgress(taskId?: string): void {
+  if (taskId) {
+    taskProgressCache.delete(taskId);
+  } else {
+    taskProgressCache.clear();
+  }
+}
+
+/**
+ * Рассчитывает процент физического выполнения транзита бригады к стоянке (от 0 до 100%).
+ * 
+ * Точно проецирует фактические координаты специалистов на плановую траекторию маршрута.
+ * Поддерживает живой GPS и синтетику, фильтрует выбросы (> 40 м от трассы),
+ * гарантирует строгую монотонность: процент никогда не изменяется в меньшую сторону.
+ * 
+ * @param task Заявка на ОТО
+ * @param workers Список всех сотрудников смены
+ * @returns Процент завершения пути бригады (целое число от 0 до 100)
+ */
+export function calculateTaskTransitProgressPct(task: OtoTask, workers: Worker[]): number {
+  if (task.status === 'WORKING' || task.status === 'COMPLETED' || task.status === 'AWAITING_CLOSE') {
+    taskProgressCache.set(task.id, 100);
+    return 100;
+  }
+  if (task.status === 'QUEUED' || !task.crew || task.crew.length === 0) {
+    taskProgressCache.delete(task.id);
+    return 0;
+  }
+
+  const prevProgress = Math.max(task.transitProgressPct ?? 0, taskProgressCache.get(task.id) ?? 0);
   let sumProgress = 0;
   let count = 0;
 
@@ -38,37 +70,103 @@ export function calculateTaskTransitProgressPct(task: OtoTask, workers: Worker[]
 
     if (w.status === 'WORKING_ON_SITE') {
       sumProgress += 1.0;
-    } else if (w.pathWaypoints && w.pathWaypoints.length >= 2) {
-      const pts = w.pathWaypoints;
-      let totalDist = 0;
-      for (let i = 0; i < pts.length - 1; i++) {
-        totalDist += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
-      }
-      if (totalDist <= 0.001) {
-        sumProgress += 1.0;
+      continue;
+    }
+
+    // Полный маршрут: из наряда бригады или путевых точек сотрудника
+    const fullPts = (member.waypoints && member.waypoints.length >= 2)
+      ? member.waypoints
+      : (w.pathWaypoints && w.pathWaypoints.length >= 2 ? w.pathWaypoints : null);
+
+    if (!fullPts || fullPts.length < 2) {
+      sumProgress += member.hasArrived ? 1.0 : (prevProgress > 0 ? prevProgress / 100 : 0.05);
+      continue;
+    }
+
+    const scaleX = 40.0;
+    const scaleY = 28.0;
+    let totalDist = 0;
+    const cumDist: number[] = [0];
+    for (let i = 0; i < fullPts.length - 1; i++) {
+      const d = Math.hypot((fullPts[i + 1].x - fullPts[i].x) * scaleX, (fullPts[i + 1].y - fullPts[i].y) * scaleY);
+      totalDist += d;
+      cumDist.push(totalDist);
+    }
+
+    if (totalDist <= 0.001) {
+      sumProgress += 1.0;
+      continue;
+    }
+
+    const destPt = fullPts[fullPts.length - 1];
+    const distToDest = Math.hypot((destPt.x - w.x) * scaleX, (destPt.y - w.y) * scaleY);
+    if (distToDest <= 3.0) {
+      sumProgress += 1.0;
+      continue;
+    }
+
+    // Проекция текущей координаты (w.x, w.y) на полилинию полного маршрута
+    let bestDist = Infinity;
+    let bestS = 0;
+
+    for (let i = 0; i < fullPts.length - 1; i++) {
+      const ax = fullPts[i].x * scaleX;
+      const ay = fullPts[i].y * scaleY;
+      const bx = fullPts[i + 1].x * scaleX;
+      const by = fullPts[i + 1].y * scaleY;
+
+      const dx = bx - ax;
+      const dy = by - ay;
+      const segLen2 = dx * dx + dy * dy;
+
+      const wx = w.x * scaleX;
+      const wy = w.y * scaleY;
+
+      if (segLen2 < 1e-6) {
+        const d = Math.hypot(wx - ax, wy - ay);
+        if (d < bestDist) {
+          bestDist = d;
+          bestS = cumDist[i];
+        }
         continue;
       }
 
-      const currIdx = Math.min(pts.length - 1, w.currentSegmentIndex || 0);
-      let traveledDist = 0;
-      for (let i = 0; i < currIdx; i++) {
-        traveledDist += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
-      }
-      if (currIdx < pts.length - 1) {
-        const segStart = pts[currIdx];
-        traveledDist += Math.hypot(w.x - segStart.x, w.y - segStart.y);
-      }
+      let t = ((wx - ax) * dx + (wy - ay) * dy) / segLen2;
+      t = Math.max(0, Math.min(1, t));
 
-      const ratio = Math.min(1.0, Math.max(0.0, traveledDist / totalDist));
+      const projX = ax + t * dx;
+      const projY = ay + t * dy;
+      const distToSeg = Math.hypot(wx - projX, wy - projY);
+
+      if (distToSeg < bestDist) {
+        bestDist = distToSeg;
+        bestS = cumDist[i] + t * Math.hypot(dx, dy);
+      }
+    }
+
+    // Фильтрация шумов: если точка не дальше 40 м от трассы — берем проекцию;
+    // при аномальном скачке (> 40 м) сохраняем текущий прогресс без деградации
+    if (bestDist <= 40.0) {
+      const ratio = Math.min(1.0, Math.max(0.0, bestS / totalDist));
       sumProgress += ratio;
+    } else if (prevProgress > 0) {
+      sumProgress += prevProgress / 100;
     } else {
-      sumProgress += member.hasArrived ? 1.0 : 0.1;
+      sumProgress += 0.05;
     }
   }
 
   if (count === 0) return 0;
   const avg = sumProgress / count;
-  return Math.min(99, Math.floor(avg * 100));
+  const rawPct = Math.floor(avg * 100);
+
+  // Строгая монотонность: процент ни в коем случае не изменяется в меньшую сторону
+  const filteredPct = Math.min(99, Math.max(prevProgress, rawPct));
+  taskProgressCache.set(task.id, filteredPct);
+  if (task.transitProgressPct !== undefined || filteredPct > 0) {
+    task.transitProgressPct = filteredPct;
+  }
+  return filteredPct;
 }
 
 /**

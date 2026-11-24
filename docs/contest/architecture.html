@@ -1,0 +1,1109 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>LineOps · Системная архитектура платформы (Критерии конкурса 1–22)</title>
+<style>
+  :root {
+    --bg: #070a13;
+    --panel: #0d1424;
+    --panel-border: #1e293b;
+    --text-primary: #f8fafc;
+    --text-secondary: #94a3b8;
+    --text-muted: #64748b;
+    --cyan: #38bdf8;
+    --cyan-glow: rgba(56, 189, 248, 0.15);
+    --green: #10b981;
+    --amber: #f59e0b;
+    --rose: #f43f5e;
+    --indigo: #6366f1;
+    --purple: #a855f7;
+    --font-mono: 'JetBrains Mono', 'Fira Code', 'SF Mono', Consolas, monospace;
+    --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  body {
+    background: var(--bg);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    overflow: hidden;
+    height: 100vh;
+    width: 100vw;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* TOP BAR */
+  header {
+    height: 56px;
+    background: rgba(13, 20, 36, 0.95);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--panel-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 24px;
+    z-index: 100;
+    flex-shrink: 0;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .brand-logo {
+    width: 28px;
+    height: 28px;
+    background: linear-gradient(135deg, var(--cyan), var(--indigo));
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 800;
+    font-family: var(--font-mono);
+    color: #fff;
+    font-size: 14px;
+    box-shadow: 0 0 16px var(--cyan-glow);
+  }
+  .brand-title {
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    color: #fff;
+  }
+  .brand-tag {
+    font-size: 11px;
+    background: rgba(56, 189, 248, 0.12);
+    color: var(--cyan);
+    padding: 2px 8px;
+    border-radius: 4px;
+    border: 1px solid rgba(56, 189, 248, 0.3);
+    font-family: var(--font-mono);
+  }
+  .toolbar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .btn {
+    background: #131d35;
+    border: 1px solid var(--panel-border);
+    color: var(--text-primary);
+    padding: 6px 14px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    transition: all 0.15s ease;
+    font-family: var(--font-mono);
+  }
+  .btn:hover {
+    background: #1e293b;
+    border-color: var(--cyan);
+    color: var(--cyan);
+  }
+  .btn-accent {
+    background: rgba(56, 189, 248, 0.15);
+    border-color: rgba(56, 189, 248, 0.4);
+    color: var(--cyan);
+  }
+  .btn-accent:hover {
+    background: rgba(56, 189, 248, 0.25);
+  }
+
+  /* WORKSPACE */
+  #workspace {
+    flex: 1;
+    position: relative;
+    overflow: hidden;
+    cursor: grab;
+  }
+  #workspace:active {
+    cursor: grabbing;
+  }
+
+  /* CANVAS SVG */
+  #viewport {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: 0 0;
+    transition: transform 0.05s linear;
+  }
+
+  /* SIDE INSPECTOR PANEL */
+  #inspector {
+    position: absolute;
+    top: 72px;
+    right: 24px;
+    width: 390px;
+    max-height: calc(100vh - 96px);
+    background: rgba(13, 20, 36, 0.95);
+    backdrop-filter: blur(16px);
+    border: 1px solid rgba(56, 189, 248, 0.3);
+    border-radius: 12px;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+    padding: 20px;
+    display: none;
+    flex-direction: column;
+    gap: 14px;
+    z-index: 90;
+    overflow-y: auto;
+  }
+  #inspector.active {
+    display: flex;
+  }
+  .inspector-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+  }
+  .inspector-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: #fff;
+  }
+  .inspector-close {
+    background: transparent;
+    border: none;
+    color: var(--text-muted);
+    font-size: 20px;
+    cursor: pointer;
+  }
+  .inspector-close:hover { color: #fff; }
+  .badge-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .badge {
+    font-size: 11px;
+    padding: 3px 8px;
+    border-radius: 4px;
+    font-family: var(--font-mono);
+    font-weight: 600;
+  }
+  .badge-crit { background: rgba(245, 158, 11, 0.15); color: var(--amber); border: 1px solid rgba(245, 158, 11, 0.3); }
+  .badge-comp { background: rgba(168, 85, 247, 0.15); color: var(--purple); border: 1px solid rgba(168, 85, 247, 0.3); }
+  .inspector-desc {
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--text-secondary);
+  }
+  .inspector-section {
+    border-top: 1px solid var(--panel-border);
+    padding-top: 10px;
+  }
+  .section-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin-bottom: 6px;
+    font-family: var(--font-mono);
+  }
+  .file-chip {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    background: #090e1a;
+    border: 1px solid #1e293b;
+    padding: 6px 10px;
+    border-radius: 6px;
+    color: var(--cyan);
+    word-break: break-all;
+    margin-bottom: 4px;
+  }
+
+  /* HUD CONTROLS */
+  .hud {
+    position: absolute;
+    bottom: 24px;
+    left: 24px;
+    background: rgba(13, 20, 36, 0.9);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--panel-border);
+    border-radius: 8px;
+    padding: 6px;
+    display: flex;
+    gap: 6px;
+    z-index: 80;
+  }
+  .hud button {
+    width: 32px;
+    height: 32px;
+    border-radius: 6px;
+    background: #162036;
+    border: 1px solid var(--panel-border);
+    color: #fff;
+    cursor: pointer;
+    font-weight: 700;
+    font-size: 14px;
+  }
+  .hud button:hover {
+    border-color: var(--cyan);
+    color: var(--cyan);
+  }
+  .hud-stats {
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    font-size: 11px;
+    font-family: var(--font-mono);
+    color: var(--text-secondary);
+    border-left: 1px solid var(--panel-border);
+  }
+
+  /* SVG DIAGRAM STYLES */
+  .card-group {
+    cursor: pointer;
+    transition: filter 0.2s ease;
+  }
+  .card-group:hover {
+    filter: drop-shadow(0 0 14px rgba(56, 189, 248, 0.5));
+  }
+  .card-group:hover rect.card-bg {
+    stroke: var(--cyan);
+    stroke-width: 2px;
+  }
+  .tier-bg {
+    fill: #0c1322;
+    stroke: #1e293b;
+    stroke-width: 1.5;
+    rx: 12;
+  }
+  .tier-header {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+  }
+  .card-bg {
+    fill: #111a2e;
+    stroke: #25334d;
+    stroke-width: 1.5;
+    rx: 8;
+  }
+  .card-title {
+    font-family: var(--font-sans);
+    font-size: 14px;
+    font-weight: 700;
+    fill: #ffffff;
+  }
+  .card-sub {
+    font-family: var(--font-sans);
+    font-size: 11.5px;
+    fill: #94a3b8;
+  }
+  .crit-badge-bg {
+    fill: rgba(245, 158, 11, 0.15);
+    stroke: rgba(245, 158, 11, 0.4);
+    stroke-width: 1;
+    rx: 4;
+  }
+  .crit-badge-text {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    fill: #fbbf24;
+  }
+  .bus-flow {
+    stroke: #38bdf8;
+    stroke-width: 2.5;
+    fill: none;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <div class="brand-logo">LO</div>
+    <div>
+      <div style="display: flex; align-items: center; gap: 8px;">
+        <span class="brand-title">LineOps · Архитектура платформы ОТО ВС</span>
+        <span class="brand-tag">ФИНАЛ «ИНЖЕНЕРЫ ТРАНСПОРТА»</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="toolbar">
+    <button class="btn" onclick="setZoom(1); centerCanvas();">Сброс 1:1</button>
+    <button class="btn btn-accent" onclick="fitToWindow()">Вписать в экран (Fit)</button>
+    <button class="btn" onclick="window.print()">Печать</button>
+  </div>
+</header>
+
+<div id="workspace">
+  <div id="viewport">
+    <svg id="archSvg" width="2140" height="1480" viewBox="0 0 2140 1480" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+          <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#11192e" stroke-width="1"/>
+        </pattern>
+        <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#38bdf8"/>
+        </marker>
+        <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#f59e0b"/>
+        </marker>
+      </defs>
+
+      <rect width="100%" height="100%" fill="#070a13"/>
+      <rect width="100%" height="100%" fill="url(#grid)"/>
+
+      <!-- TIER 1: INGESTION LAYER -->
+      <rect x="40" y="30" width="2060" height="170" class="tier-bg"/>
+      <text x="60" y="60" class="tier-header" fill="#38bdf8">[КОНТУР 1] ВХОДНЫЕ КАНАЛЫ И ИНЖЕСТ ДАННЫХ (INGESTION LAYER)</text>
+      <text x="800" y="60" font-family="monospace" font-size="11" fill="#64748b">Критерии ТЗ: № 10 (Мобильный доступ), № 12 (Интеграция телеметрии), № 13 (Голос/Радиообмен), № 18 (Специфика дефектов)</text>
+
+      <g class="card-group" onclick="inspectNode('rest_api')" transform="translate(60, 80)">
+        <rect width="460" height="95" class="card-bg"/>
+        <text x="20" y="32" class="card-title">Внешний шлюз REST API v1</text>
+        <text x="20" y="54" class="card-sub">POST /api/v1/calls, /positions, /track, /faults</text>
+        <text x="20" y="72" class="card-sub">Rate-limit, проверка авторизации Bearer токенов</text>
+        <rect x="350" y="15" width="95" height="22" class="crit-badge-bg"/>
+        <text x="360" y="30" class="crit-badge-text">КРИТ. 12, 13</text>
+      </g>
+
+      <g class="card-group" onclick="inspectNode('whisper_stt')" transform="translate(560, 80)">
+        <rect width="460" height="95" class="card-bg"/>
+        <text x="20" y="32" class="card-title">Голосовой радиообмен VHF &amp; STT</text>
+        <text x="20" y="54" class="card-sub">Local Whisper STT / Web Speech API (LineOps Copilot)</text>
+        <text x="20" y="72" class="card-sub">Транскрипция докладов экипажей и радиочастоты ОТО</text>
+        <rect x="350" y="15" width="95" height="22" class="crit-badge-bg"/>
+        <text x="360" y="30" class="crit-badge-text">КРИТ. 13, 18</text>
+      </g>
+
+      <g class="card-group" onclick="inspectNode('telegram_bot')" transform="translate(1060, 80)">
+        <rect width="460" height="95" class="card-bg"/>
+        <text x="20" y="32" class="card-title">Telegram Bot Gateway &amp; WebApp</text>
+        <text x="20" y="54" class="card-sub">Команды /new_defect, авторизованный WebApp перрона</text>
+        <text x="20" y="72" class="card-sub">Экипажный ввод замечаний и отслеживание статуса</text>
+        <rect x="350" y="15" width="95" height="22" class="crit-badge-bg"/>
+        <text x="360" y="30" class="crit-badge-text">КРИТ. 10, 12</text>
+      </g>
+
+      <g class="card-group" onclick="inspectNode('dispatcher_console')" transform="translate(1560, 80)">
+        <rect width="520" height="95" class="card-bg"/>
+        <text x="20" y="32" class="card-title">Диспетчерский пульт ЦПУ / MCC</text>
+        <text x="20" y="54" class="card-sub">NewCallTab, оперативный журнал ТО, карточки бортов</text>
+        <text x="20" y="72" class="card-sub">Прямое создание, ручное переназначение и контроль</text>
+        <rect x="410" y="15" width="95" height="22" class="crit-badge-bg"/>
+        <text x="420" y="30" class="crit-badge-text">КРИТ. 13, 18</text>
+      </g>
+
+      <!-- TIER 2: COPILOT AI & NLP -->
+      <rect x="40" y="230" width="2060" height="170" class="tier-bg"/>
+      <text x="60" y="260" class="tier-header" fill="#818cf8">[КОНТУР 2] ИНТЕЛЛЕКТУАЛЬНЫЙ СЛОЙ (LINEOPS COPILOT &amp; NLP ENGINE)</text>
+      <text x="800" y="260" font-family="monospace" font-size="11" fill="#64748b">Критерии ТЗ: № 18 (Классификация), № 6.2.1 (Детектор аномалий), № 6.2.2 (Local-First телеметрия)</text>
+
+      <g class="card-group" onclick="inspectNode('copilot_norm')" transform="translate(60, 280)">
+        <rect width="460" height="95" class="card-bg"/>
+        <text x="20" y="32" class="card-title">Нормализатор сленга и опечаток</text>
+        <text x="20" y="54" class="card-sub">Лемматизация авиационного жаргона и сленга ОТО</text>
+        <text x="20" y="72" class="card-sub">Предобработка: очистка шумного радиообмена</text>
+        <rect x="365" y="15" width="80" height="22" class="crit-badge-bg"/>
+        <text x="375" y="30" class="crit-badge-text">КРИТ. 18</text>
+      </g>
+
+      <g class="card-group" onclick="inspectNode('copilot_ata')" transform="translate(560, 280)">
+        <rect width="460" height="95" class="card-bg"/>
+        <text x="20" y="32" class="card-title">Классификатор ATA iSpec 2200</text>
+        <text x="20" y="54" class="card-sub">29 глав ATA, 149+ категорий дефектов, роли B1/B2/A</text>
+        <text x="20" y="72" class="card-sub">Автоматическое определение требуемого ЗИП и техники</text>
+        <rect x="365" y="15" width="80" height="22" class="crit-badge-bg"/>
+        <text x="375" y="30" class="crit-badge-text">КРИТ. 18</text>
+      </g>
+
+      <g class="card-group" onclick="inspectNode('copilot_anomaly')" transform="translate(1060, 280)">
+        <rect width="460" height="95" class="card-bg"/>
+        <text x="20" y="32" class="card-title">Детектор аномалий процесса (6.2.1)</text>
+        <text x="20" y="54" class="card-sub">Отклонение от маршрута &gt; 50м, простой &gt; 3 мин без движения</text>
+        <text x="20" y="72" class="card-sub">Мгновенный упреждающий алерт в диспетчерский контур</text>
+        <rect x="360" y="15" width="85" height="22" class="crit-badge-bg"/>
+        <text x="368" y="30" class="crit-badge-text">КРИТ. 6.2.1</text>
+      </g>
+
+      <g class="card-group" onclick="inspectNode('copilot_offline')" transform="translate(1560, 280)">
+        <rect width="520" height="95" class="card-bg"/>
+        <text x="20" y="32" class="card-title">Local-First буфер телеметрии (6.2.2)</text>
+        <text x="20" y="54" class="card-sub">IndexedDB хранилище координат при потере сети на перроне</text>
+        <text x="20" y="72" class="card-sub">Флаг STALE в ядре, пакетная досылка при реконнекте</text>
+        <rect x="420" y="15" width="85" height="22" class="crit-badge-bg"/>
+        <text x="428" y="30" class="crit-badge-text">КРИТ. 6.2.2</text>
+      </g>
+
+      <!-- TIER 3: LOGISTICS & DISPATCH CORE -->
+      <!-- GEOSPATIAL LOGISTICS -->
+      <rect x="40" y="430" width="1000" height="440" class="tier-bg"/>
+      <text x="60" y="460" class="tier-header" fill="#34d399">[КОНТУР 3] ГЕОПРОСТРАНСТВЕННАЯ ЛОГИСТИКА И МАРШРУТЫ</text>
+      <text x="540" y="460" font-family="monospace" font-size="11" fill="#64748b">Критерии ТЗ: № 4, 5, 6, 7, 8, 9, 6.2.3</text>
+
+      <g class="card-group" onclick="inspectNode('geo_vdnkh')" transform="translate(60, 480)">
+        <rect width="450" height="85" class="card-bg"/>
+        <text x="16" y="28" class="card-title">Полигон ВДНХ &amp; SVO (Цифровой двойник)</text>
+        <text x="16" y="48" class="card-sub">6 ключевых объектов, 10 стоянок MS-01..10, ангары</text>
+        <text x="16" y="66" class="card-sub">Топология дорог, перронов и сервисных зон</text>
+        <rect x="365" y="12" width="70" height="20" class="crit-badge-bg"/>
+        <text x="373" y="26" class="crit-badge-text">КРИТ. 4</text>
+      </g>
+
+      <g class="card-group" onclick="inspectNode('geo_dijkstra')" transform="translate(540, 480)">
+        <rect width="470" height="85" class="card-bg"/>
+        <text x="16" y="28" class="card-title">Взвешенная Дейкстра (BinaryHeap)</text>
+        <text x="16" y="48" class="card-sub">Скорости 5-300 км/ч, штрафы пересечений ВПП и РД</text>
+        <text x="16" y="66" class="card-sub">Субмиллисекундный поиск кратчайшего пути (&lt; 1 мс)</text>
+        <rect x="385" y="12" width="70" height="20" class="crit-badge-bg"/>
+        <text x="393" y="26" class="crit-badge-text">КРИТ. 5</text>
+      </g>
+
+      <g class="card-group" onclick="inspectNode('geo_proj')" transform="translate(60, 580)">
+        <rect width="450" height="85" class="card-bg"/>
+        <text x="16" y="28" class="card-title">Ортогональная векторная проекция</text>
+        <text x="16" y="48" class="card-sub">Привязка агента вне графа к ближайшему ребру</text>
+        <text x="16" y="66" class="card-sub">Устранение джиттера GPS и корректная точка старта</text>
+        <rect x="365" y="12" width="70" height="20" class="crit-badge-bg"/>
+        <text x="373" y="26" class="crit-badge-text">КРИТ. 7</text>
+      </g>
+
+      <g class="card-group" onclick="inspectNode('geo_track')" transform="translate(540, 580)">
+        <rect width="470" height="85" class="card-bg"/>
+        <text x="16" y="28" class="card-title">Динамический пересчет ETA в пути</text>
+        <text x="16" y="48" class="card-sub">Срез пройденной полилинии, поправка на погоду/дождь</text>
+        <text x="16" y="66" class="card-sub">Непрерывный контроль времени прибытия к ВС</text>
+        <rect x="385" y="12" width="70" height="20" class="crit-badge-bg"/>
+        <text x="393" y="26" class="crit-badge-text">КРИТ. 8</text>
+      </g>
+
+      <g class="card-group" onclick="inspectNode('geo_modular')" transform="translate(60, 680)">
+        <rect width="450" height="85" class="card-bg"/>
+        <text x="16" y="28" class="card-title">Кусочная составная маршрутизация</text>
+        <text x="16" y="48" class="card-sub">Инженер ➔ Парковка ➔ Склад ЗИП ➔ Стоянка ВС</text>
+        <text x="16" y="66" class="card-sub">Интеграция времени комплектации ЗИП и посадки</text>
+        <rect x="345" y="12" width="90" height="20" class="crit-badge-bg"/>
+        <text x="352" y="26" class="crit-badge-text">КР. 6, 6.2.3</text>
+      </g>
+
+      <g class="card-group" onclick="inspectNode('geo_veh')" transform="translate(540, 680)">
+        <rect width="470" height="85" class="card-bg"/>
+        <text x="16" y="28" class="card-title">Интеллектуальный выбор спецтранспорта</text>
+        <text x="16" y="48" class="card-sub">Сравнение T_walk vs T_veh (с учетом забора машины)</text>
+        <text x="16" y="66" class="card-sub">Автовышки для высоких бортов, бронь из пула автопарка</text>
+        <rect x="385" y="12" width="70" height="20" class="crit-badge-bg"/>
+        <text x="393" y="26" class="crit-badge-text">КРИТ. 9</text>
+      </g>
+
+      <!-- DISPATCH CORE -->
+      <rect x="1080" y="430" width="1020" height="440" class="tier-bg"/>
+      <text x="1100" y="460" class="tier-header" fill="#f87171">[КОНТУР 4] ЯДРО ДИСПЕТЧЕРИЗАЦИИ И ОПТИМИЗАЦИИ (DISPATCH CORE)</text>
+      <text x="1620" y="460" font-family="monospace" font-size="11" fill="#64748b">Критерии ТЗ: № 16, 17, 19, 20, 21, 6.2.3</text>
+
+      <g class="card-group" onclick="inspectNode('disp_filter')" transform="translate(1100, 480)">
+        <rect width="470" height="85" class="card-bg"/>
+        <text x="16" y="28" class="card-title">Многокритериальная фильтрация персонала</text>
+        <text x="16" y="48" class="card-sub">ФАП-147 (B1/B2/A), допуски по типу ВС и двигателям</text>
+        <text x="16" y="66" class="card-sub">Отметка о стажировке/ТО за последние 24 месяца</text>
+        <rect x="385" y="12" width="70" height="20" class="crit-badge-bg"/>
+        <text x="391" y="26" class="crit-badge-text">КРИТ. 16</text>
+      </g>
+
+      <g class="card-group" onclick="inspectNode('disp_bins')" transform="translate(1600, 480)">
+        <rect width="480" height="85" class="card-bg"/>
+        <text x="16" y="28" class="card-title">Приоритетные корзины заявок (Priority Bins)</text>
+        <text x="16" y="48" class="card-sub">AOG (критичный) ➔ URGENT ➔ ROUTINE</text>
+        <text x="16" y="66" class="card-sub">Изоляция очередей и гарантия нулевого простоя AOG</text>
+        <rect x="380" y="12" width="85" height="20" class="crit-badge-bg"/>
+        <text x="387" y="26" class="crit-badge-text">КР. 16, 19</text>
+      </g>
+
+      <g class="card-group" onclick="inspectNode('disp_hungarian')" transform="translate(1100, 580)">
+        <rect width="470" height="85" class="card-bg"/>
+        <text x="16" y="28" class="card-title">Венгерский алгоритм (Кун-Манкрес O(N³))</text>
+        <text x="16" y="48" class="card-sub">Глобальная оптимизация матрицы назначений «Заявка-Инженер»</text>
+        <text x="16" y="66" class="card-sub">Лексикографическая минимизация суммарного ETA и риска SLA</text>
+        <rect x="370" y="12" width="85" height="20" class="crit-badge-bg"/>
+        <text x="376" y="26" class="crit-badge-text">КР. 19, 6.2.3</text>
+      </g>
+
+      <g class="card-group" onclick="inspectNode('disp_sla')" transform="translate(1600, 580)">
+        <rect width="480" height="85" class="card-bg"/>
+        <text x="16" y="28" class="card-title">Мониторинг SLA норматива (15 минут)</text>
+        <text x="16" y="48" class="card-sub">T_elapsed + ETA &lt;= 15 мин (п. 5.1 ТЗ), счетчики задержки</text>
+        <text x="16" y="66" class="card-sub">Динамическое прогнозирование риска штрафных санкций</text>
+        <rect x="395" y="12" width="70" height="20" class="crit-badge-bg"/>
+        <text x="401" y="26" class="crit-badge-text">КРИТ. 20</text>
+      </g>
+
+      <g class="card-group" onclick="inspectNode('disp_early')" transform="translate(1100, 680)">
+        <rect width="470" height="85" class="card-bg"/>
+        <text x="16" y="28" class="card-title">Упреждающий алерт (за 5–7 минут)</text>
+        <text x="16" y="48" class="card-sub">findAltCandidate: автоматический поиск резервного исполнителя</text>
+        <text x="16" y="66" class="card-sub">Красный баннер и звуковое оповещение начальника смены</text>
+        <rect x="385" y="12" width="70" height="20" class="crit-badge-bg"/>
+        <text x="391" y="26" class="crit-badge-text">КРИТ. 21</text>
+      </g>
+
+      <g class="card-group" onclick="inspectNode('disp_xai')" transform="translate(1600, 680)">
+        <rect width="480" height="85" class="card-bg"/>
+        <text x="16" y="28" class="card-title">XAI Матрица кандидатов (Объяснимый ИИ)</text>
+        <text x="16" y="48" class="card-sub">CandidateAuditReport: прозрачные причины отсева инженеров</text>
+        <text x="16" y="66" class="card-sub">Квалификация, занятость, удаленность, превышение SLA</text>
+        <rect x="395" y="12" width="70" height="20" class="crit-badge-bg"/>
+        <text x="401" y="26" class="crit-badge-text">КРИТ. 17</text>
+      </g>
+
+      <!-- TIER 4: TASK FSM, MOBILITY, COMPLIANCE & AUDIT -->
+      <!-- TASK FSM -->
+      <rect x="40" y="900" width="490" height="540" class="tier-bg"/>
+      <text x="60" y="930" class="tier-header" fill="#f472b6">[КОНТУР 5] АВТОМАТ СОСТОЯНИЙ (TASK FSM)</text>
+      <text x="60" y="948" font-family="monospace" font-size="11" fill="#64748b">Критерии ТЗ: № 13, 14, 15</text>
+
+      <g class="card-group" onclick="inspectNode('fsm_chain')" transform="translate(60, 970)">
+        <rect width="450" height="90" class="card-bg"/>
+        <text x="16" y="28" class="card-title">Штатная цепочка согласования</text>
+        <text x="16" y="48" class="card-sub">Экипаж/ЦПУ ➔ Диспетчер ОТО ➔ Исполнитель</text>
+        <text x="16" y="68" class="card-sub">Проверка полноты заявки перед пуском в ядро</text>
+        <rect x="365" y="12" width="70" height="20" class="crit-badge-bg"/>
+        <text x="372" y="26" class="crit-badge-text">КРИТ. 13</text>
+      </g>
+
+      <g class="card-group" onclick="inspectNode('fsm_states')" transform="translate(60, 1080)">
+        <rect width="450" height="180" class="card-bg"/>
+        <text x="16" y="28" class="card-title">FSM Жизненного цикла заявки</text>
+        <text x="16" y="50" class="card-sub" fill="#38bdf8">① REPORTED (Создана экипажем)</text>
+        <text x="16" y="70" class="card-sub">② UNASSIGNED (В очереди диспетчеризации)</text>
+        <text x="16" y="90" class="card-sub">③ ASSIGNED (Назначена Кун-Манкресом)</text>
+        <text x="16" y="110" class="card-sub">④ EN_ROUTE (Инженер в пути к борту)</text>
+        <text x="16" y="130" class="card-sub">⑤ ARRIVED ➔ IN_PROGRESS (Работы начаты)</text>
+        <text x="16" y="150" class="card-sub">⑥ AWAITING_CLOSE ➔ COMPLETED (CRS)</text>
+        <rect x="365" y="12" width="70" height="20" class="crit-badge-bg"/>
+        <text x="372" y="26" class="crit-badge-text">КРИТ. 15</text>
+      </g>
+
+      <g class="card-group" onclick="inspectNode('fsm_protect')" transform="translate(60, 1280)">
+        <rect width="450" height="90" class="card-bg"/>
+        <text x="16" y="28" class="card-title">Защита начатых работ (Safety Lock)</text>
+        <text x="16" y="48" class="card-sub">Запрет отзыва инженера в статусе IN_PROGRESS</text>
+        <text x="16" y="68" class="card-sub">Снятие только начальником смены с обоснованием</text>
+        <rect x="350" y="12" width="85" height="20" class="crit-badge-bg"/>
+        <text x="356" y="26" class="crit-badge-text">КР. 14, 15</text>
+      </g>
+
+      <!-- ENGINEER EDGE PWA -->
+      <rect x="560" y="900" width="490" height="540" class="tier-bg"/>
+      <text x="580" y="930" class="tier-header" fill="#4ade80">[КОНТУР 6] МОБИЛЬНЫЙ КОНТУР ИНЖЕНЕРА (PWA)</text>
+      <text x="580" y="948" font-family="monospace" font-size="11" fill="#64748b">Критерии ТЗ: № 10, 11, 12, 6.2.1, 6.2.2</text>
+
+      <g class="card-group" onclick="inspectNode('eng_pwa')" transform="translate(580, 970)">
+        <rect width="450" height="90" class="card-bg"/>
+        <text x="16" y="28" class="card-title">Интерфейс инженера PWA / Android</text>
+        <text x="16" y="48" class="card-sub">Электронный наряд, смена статуса в 1 клик, ЗИП</text>
+        <text x="16" y="68" class="card-sub">Автономная работа на перроне без интернета</text>
+        <rect x="355" y="12" width="80" height="20" class="crit-badge-bg"/>
+        <text x="361" y="26" class="crit-badge-text">КР. 10, 12</text>
+      </g>
+
+      <g class="card-group" onclick="inspectNode('eng_geo')" transform="translate(580, 1080)">
+        <rect width="450" height="90" class="card-bg"/>
+        <text x="16" y="28" class="card-title">Полевой геофенсинг (GeoFence &lt; 50м)</text>
+        <text x="16" y="48" class="card-sub">Автоматическая отметка прибытия на стоянку ВС</text>
+        <text x="16" y="68" class="card-sub">Исключение человеческого фактора при закрытии таймера</text>
+        <rect x="355" y="12" width="80" height="20" class="crit-badge-bg"/>
+        <text x="362" y="26" class="crit-badge-text">КР. 11, 12</text>
+      </g>
+
+      <g class="card-group" onclick="inspectNode('eng_nav')" transform="translate(580, 1190)">
+        <rect width="450" height="90" class="card-bg"/>
+        <text x="16" y="28" class="card-title">Turn-by-Turn голосовая навигация (6.2.1)</text>
+        <text x="16" y="48" class="card-sub">Голосовые подсказки маневров по аэродромным дорогам</text>
+        <text x="16" y="68" class="card-sub">SpeechSynthesis API, предупреждение о выезде на РД</text>
+        <rect x="350" y="12" width="85" height="20" class="crit-badge-bg"/>
+        <text x="358" y="26" class="crit-badge-text">КРИТ. 6.2.1</text>
+      </g>
+
+      <g class="card-group" onclick="inspectNode('eng_offline')" transform="translate(580, 1300)">
+        <rect width="450" height="70" class="card-bg"/>
+        <text x="16" y="26" class="card-title">Автономная синхронизация (6.2.2)</text>
+        <text x="16" y="46" class="card-sub">Двусторонняя очередь событий IndexedDB ➔ WebSocket</text>
+        <rect x="350" y="12" width="85" height="20" class="crit-badge-bg"/>
+        <text x="358" y="26" class="crit-badge-text">КРИТ. 6.2.2</text>
+      </g>
+
+      <!-- AVIATION COMPLIANCE -->
+      <rect x="1080" y="900" width="490" height="540" class="tier-bg"/>
+      <text x="1100" y="930" class="tier-header" fill="#a78bfa">[КОНТУР 7] АВИАЦИОННЫЙ КОМПЛАЕНС (COMPLIANCE)</text>
+      <text x="1100" y="948" font-family="monospace" font-size="11" fill="#64748b">ФАП-147, ФАП-128 п. 5.71, ФАП-285, ICAO Doc 9760</text>
+
+      <g class="card-group" onclick="inspectNode('comp_fap147')" transform="translate(1100, 970)">
+        <rect width="450" height="125" class="card-bg"/>
+        <text x="16" y="28" class="card-title">ФАП-147: Сертификация B1 / B2 / Cat A</text>
+        <text x="16" y="50" class="card-sub">B1: Планер, силовая установка, механика (Airbus/Boeing)</text>
+        <text x="16" y="70" class="card-sub">B2: Авионика, радиоэлектронное оборудование, приборы</text>
+        <text x="16" y="90" class="card-sub">Cat A: Линейное оперативное ТО, простые дефекты</text>
+        <text x="16" y="110" class="card-sub">Контроль срока переаттестации: не реже 24 месяцев</text>
+        <rect x="355" y="12" width="80" height="20" class="crit-badge-bg"/>
+        <text x="361" y="26" class="crit-badge-text">КР. 14, 16</text>
+      </g>
+
+      <g class="card-group" onclick="inspectNode('comp_fap128')" transform="translate(1100, 1115)">
+        <rect width="450" height="140" class="card-bg"/>
+        <text x="16" y="28" class="card-title">ФАП-128 п. 5.71: Ведомость MEL / HIL</text>
+        <text x="16" y="50" class="card-sub">Cat A: Индивидуальный срок (обычно 24 часа)</text>
+        <text x="16" y="70" class="card-sub">Cat B: 3 календарных дня (72 часа)</text>
+        <text x="16" y="90" class="card-sub">Cat C: 10 календарных дней (240 часов)</text>
+        <text x="16" y="110" class="card-sub">Cat D: 120 календарных дней (второстепенные)</text>
+        <text x="16" y="128" class="card-sub">Объявление AOG экипажем при недопустимом MEL</text>
+        <rect x="350" y="12" width="85" height="20" class="crit-badge-bg"/>
+        <text x="357" y="26" class="crit-badge-text">КР. 14, 6.2.3</text>
+      </g>
+
+      <g class="card-group" onclick="inspectNode('comp_fap285')" transform="translate(1100, 1275)">
+        <rect width="450" height="95" class="card-bg"/>
+        <text x="16" y="28" class="card-title">ФАП-285: Подписание свидетельства CRS</text>
+        <text x="16" y="50" class="card-sub">Certificate of Release to Service (Талон годности ВС)</text>
+        <text x="16" y="70" class="card-sub">Право подписи строго у аттестованных B1/B2 инженеров</text>
+        <text x="16" y="88" class="card-sub">Диспетчерское утверждение завершения работ в ОТО</text>
+        <rect x="365" y="12" width="70" height="20" class="crit-badge-bg"/>
+        <text x="372" y="26" class="crit-badge-text">КРИТ. 14</text>
+      </g>
+
+      <!-- AUDIT, TRACEABILITY & QA -->
+      <rect x="1600" y="900" width="500" height="540" class="tier-bg"/>
+      <text x="1620" y="930" class="tier-header" fill="#a3e635">[КОНТУР 8] АУДИТ, ОТЧЕТНОСТЬ И QA (TRACEABILITY)</text>
+      <text x="1620" y="948" font-family="monospace" font-size="11" fill="#64748b">Критерии ТЗ: № 2, 3, 14, 22 | ГОСТ Р ИСО/МЭК 26300</text>
+
+      <g class="card-group" onclick="inspectNode('aud_log')" transform="translate(1620, 970)">
+        <rect width="460" height="105" class="card-bg"/>
+        <text x="16" y="28" class="card-title">Доменный логгер событий (Audit Trail)</text>
+        <text x="16" y="50" class="card-sub">Миллисекундные метки hrtime / ISO 8601 (п. 5.1 ТЗ)</text>
+        <text x="16" y="70" class="card-sub">Неизменяемый журнал всех назначений и смены статусов</text>
+        <text x="16" y="90" class="card-sub">Фиксация времени работы алгоритма в миллисекундах</text>
+        <rect x="375" y="12" width="70" height="20" class="crit-badge-bg"/>
+        <text x="381" y="26" class="crit-badge-text">КРИТ. 22</text>
+      </g>
+
+      <g class="card-group" onclick="inspectNode('aud_ods')" transform="translate(1620, 1095)">
+        <rect width="460" height="105" class="card-bg"/>
+        <text x="16" y="28" class="card-title">Экспорт ODS / CSV (ГОСТ Р ИСО/МЭК 26300)</text>
+        <text x="16" y="50" class="card-sub">4-страничный комплексный ODS отчет для комиссии:</text>
+        <text x="16" y="70" class="card-sub">Лист 1: Сводка смены | Лист 2: Журнал вызовов ОТО</text>
+        <text x="16" y="90" class="card-sub">Лист 3: Логи инженеров | Лист 4: Ведомость MEL (HIL)</text>
+        <rect x="375" y="12" width="70" height="20" class="crit-badge-bg"/>
+        <text x="381" y="26" class="crit-badge-text">КРИТ. 22</text>
+      </g>
+
+      <g class="card-group" onclick="inspectNode('aud_hil')" transform="translate(1620, 1220)">
+        <rect width="460" height="95" class="card-bg"/>
+        <text x="16" y="28" class="card-title">Сменный бланк MEL / HIL (ГОСТ 2.105-2019)</text>
+        <text x="16" y="50" class="card-sub">Сквозная нумерация граф таблицы 1..11 по ЕСКД</text>
+        <text x="16" y="70" class="card-sub">Реквизиты организации и блоки подписей по ГОСТ 7.0.97</text>
+        <text x="16" y="88" class="card-sub">Векторная генерация PDF и печать бланка</text>
+        <rect x="360" y="12" width="85" height="20" class="crit-badge-bg"/>
+        <text x="366" y="26" class="crit-badge-text">КР. 14, 6.2.3</text>
+      </g>
+
+      <g class="card-group" onclick="inspectNode('aud_qa')" transform="translate(1620, 1335)">
+        <rect width="460" height="90" class="card-bg"/>
+        <text x="16" y="28" class="card-title">Система автоматической верификации (QA)</text>
+        <text x="16" y="50" class="card-sub">14 контрольных тестов ядра, Vitest, E2E проверки</text>
+        <text x="16" y="70" class="card-sub">100% покрытие FSM переходов, Кун-Манкреса и SLA</text>
+        <rect x="370" y="12" width="75" height="20" class="crit-badge-bg"/>
+        <text x="376" y="26" class="crit-badge-text">КРИТ. 2, 3</text>
+      </g>
+
+      <!-- CONNECTOR ARROWS -->
+      <path d="M 290 175 L 290 280" class="bus-flow" marker-end="url(#arrow)"/>
+      <path d="M 790 175 L 790 280" class="bus-flow" marker-end="url(#arrow)"/>
+      <path d="M 1290 175 L 1290 280" class="bus-flow" marker-end="url(#arrow)"/>
+      <path d="M 1820 175 L 1820 280" class="bus-flow" marker-end="url(#arrow)"/>
+
+      <path d="M 790 375 L 790 410 L 280 410 L 280 480" class="bus-flow" marker-end="url(#arrow)"/>
+      <path d="M 790 375 L 790 410 L 1335 410 L 1335 480" class="bus-flow" marker-end="url(#arrow)"/>
+      <path d="M 1290 375 L 1290 410 L 1335 410 L 1335 680" stroke="#f59e0b" stroke-width="2" stroke-dasharray="4 4" fill="none" marker-end="url(#arrow-amber)"/>
+
+      <path d="M 1010 520 L 1050 520 L 1050 620 L 1100 620" class="bus-flow" stroke-width="3" marker-end="url(#arrow)"/>
+      <text x="1025" y="580" font-family="monospace" font-size="11" fill="#38bdf8" transform="rotate(90 1025 580)">ETA МАТРИЦА (Дейкстра + ЗИП + Машины)</text>
+
+      <path d="M 1335 665 L 1335 880 L 285 880 L 285 970" class="bus-flow" marker-end="url(#arrow)"/>
+      <path d="M 510 1170 L 580 1170" class="bus-flow" marker-end="url(#arrow)"/>
+      <path d="M 1030 1170 L 1100 1170" class="bus-flow" marker-end="url(#arrow)"/>
+      <path d="M 1550 1020 L 1620 1020" class="bus-flow" stroke="#a3e635" stroke-width="2" marker-end="url(#arrow)"/>
+      <path d="M 1550 1180 L 1585 1180 L 1585 1145 L 1620 1145" class="bus-flow" stroke="#a3e635" stroke-width="2" marker-end="url(#arrow)"/>
+      <path d="M 1550 1320 L 1585 1320 L 1585 1265 L 1620 1265" class="bus-flow" stroke="#a3e635" stroke-width="2" marker-end="url(#arrow)"/>
+    </svg>
+  </div>
+
+  <div class="hud">
+    <button onclick="zoomDelta(0.2)" title="Увеличить (+)">+</button>
+    <button onclick="zoomDelta(-0.2)" title="Уменьшить (-)">−</button>
+    <button onclick="setZoom(1); centerCanvas();" title="100% масштаб">1:1</button>
+    <button onclick="fitToWindow()" title="По размеру окна">Fit</button>
+    <div class="hud-stats">
+      <span>Масштаб: <strong id="zoomVal">100%</strong></span>
+    </div>
+  </div>
+
+  <div id="inspector">
+    <div class="inspector-header">
+      <div class="inspector-title" id="insTitle">Компонент</div>
+      <button class="inspector-close" onclick="closeInspector()">&times;</button>
+    </div>
+    <div class="badge-row" id="insBadges"></div>
+    <div class="inspector-desc" id="insDesc"></div>
+
+    <div class="inspector-section">
+      <div class="section-label">Файлы в репозитории:</div>
+      <div id="insFiles"></div>
+    </div>
+
+    <div class="inspector-section">
+      <div class="section-label">Соответствие критериям конкурса:</div>
+      <div class="inspector-desc" id="insContest"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const DB = {
+    rest_api: {
+      title: 'Внешний шлюз REST API v1',
+      badges: ['КРИТ. 12', 'КРИТ. 13', 'INGESTION'],
+      desc: 'Обеспечивает прием телеметрии спецавтотранспорта (ГОСТ Р 56087 / ICAO Doc 9760), дефектов от бортовых систем ВС и вызовов экипажей. Поддерживает аутентификацию по токенам, валидацию схем Zod и защиту от DDoS.',
+      files: ['server/host.mjs', 'src/services/serverLink.ts', 'src/api/rest.ts'],
+      contest: 'Критерий 12 (Интеграция телеметрии), Критерий 13 (Штатная цепочка создания вызова через API).'
+    },
+    whisper_stt: {
+      title: 'Голосовой радиообмен VHF & STT (LineOps Copilot)',
+      badges: ['КРИТ. 13', 'КРИТ. 18', 'AI & VOICE'],
+      desc: 'Интеллектуальная голосовая подсистема, выполняющая транскрипцию живого радиообмена на частотах ОТО и команд экипажей с помощью локальной Whisper STT и браузерного Web Speech API.',
+      files: ['src/services/voiceAssistant.ts', 'src/services/speechSynthesis.ts', 'src/components/CopilotModal.tsx'],
+      contest: 'Критерий 13 (Голосовые команды и радиообмен), Критерий 18 (Специфика дефектов ВС и разбор устной речи).'
+    },
+    telegram_bot: {
+      title: 'Telegram Bot Gateway & WebApp',
+      badges: ['КРИТ. 10', 'КРИТ. 12', 'CHANNELS'],
+      desc: 'Двусторонний шлюз для экипажей и полевых инженеров. Позволяет оперативно заявить о неисправности бортовых систем, прикрепить фото дефекта и отслеживать статус назначенной бригады.',
+      files: ['server/telegramBot.mjs', 'src/engineer/EngineerApp.tsx'],
+      contest: 'Критерий 10 (Мобильный доступ), Критерий 12 (Интеграция сторонних каналов связи).'
+    },
+    dispatcher_console: {
+      title: 'Диспетчерский пульт ЦПУ / MCC',
+      badges: ['КРИТ. 13', 'КРИТ. 18', 'DISPATCH'],
+      desc: 'Главное рабочее место начальника смены и диспетчера ОТО. Позволяет просматривать интерактивную карту аэродрома, карточки воздушных судов, список активных вызовов и журнал ТО.',
+      files: ['src/components/Header.tsx', 'src/components/TechLogModal.tsx', 'src/components/NewCallTab.tsx'],
+      contest: 'Критерий 13 (Рабочее место диспетчера), Критерий 18 (Управление отказами по каталогу).'
+    },
+    copilot_norm: {
+      title: 'Нормализатор сленга и опечаток',
+      badges: ['КРИТ. 18', 'NLP ENGINE'],
+      desc: 'Словарный и контекстный нормализатор текстовых описаний. Переводит жаргонные выражения («засопливил», «не дует», «горят табло») и опечатки пилотов в нормативные термины авиационной документации AMM/IPC.',
+      files: ['src/services/copilotService.ts', 'src/constants/faultCatalog.ts'],
+      contest: 'Критерий 18 (Устранение сленга и семантический разбор авиационных дефектов).'
+    },
+    copilot_ata: {
+      title: 'Классификатор ATA iSpec 2200',
+      badges: ['КРИТ. 18', 'ATA 2200'],
+      desc: 'Модуль сопоставления дефектов с 29 главами международного стандарта ATA iSpec 2200 (ATA 21 Кондиционирование, ATA 24 Электросистема, ATA 32 Шасси, ATA 70+ Двигатели). Автоматически определяет категорию квалификации (B1/B2/A), требуемый ЗИП и состав бригады.',
+      files: ['src/constants/defectTypes.ts', 'src/constants/faultCatalog.ts', 'src/services/ataClassifier.ts'],
+      contest: 'Критерий 18 (Авиационная специфика: распределение 149+ неисправностей по главам ATA и допускам).'
+    },
+    copilot_anomaly: {
+      title: 'Детектор аномалий процесса (п. 6.2.1)',
+      badges: ['КРИТ. 6.2.1', 'ANOMALY DETECTOR'],
+      desc: 'Модуль непрерывного аудита перемещения назначенного персонала. Фиксирует аномалии: отклонение инженера от утвержденного маршрута более чем на 50 метров или непрерывный простой без движения более 3 минут.',
+      files: ['src/engine/routeWatch.ts', 'src/engine/ShiftEngine.ts'],
+      contest: 'Критерий 6.2.1 (Обнаружение аномалий: съезд с маршрута > 50м, остановка бригады > 3 мин).'
+    },
+    copilot_offline: {
+      title: 'Local-First буфер телеметрии (п. 6.2.2)',
+      badges: ['КРИТ. 6.2.2', 'LOCAL-FIRST'],
+      desc: 'Отказоустойчивый контур сохранения телеметрии инженера при обрыве Wi-Fi/GSM на перроне. Записывает пакеты координат в IndexedDB (с фоллбэком на localStorage) и автоматически выгружает на сервер при восстановлении соединения.',
+      files: ['src/services/offlineGpsBuffer.ts', 'src/engineer/EngineerApp.tsx'],
+      contest: 'Критерий 6.2.2 (Автономная работа при обрыве связи и кэширование телеметрии).'
+    },
+    geo_vdnkh: {
+      title: 'Полигон ВДНХ & SVO (Цифровой двойник)',
+      badges: ['КРИТ. 4', 'GEOSPATIAL'],
+      desc: 'Геопространственная модель аэродрома: 10 стоянок ВС (MS-01..10), ангары ОТО, склад авиационного ЗИП, автопарки спецтехники и укрытия при грозе. Поддерживает переключение между полигоном ВДНХ и аэропортом Шереметьево.',
+      files: ['src/constants/vdnkhTopology.ts', 'src/constants/svoTopology.ts', 'src/services/airfieldGraph.ts'],
+      contest: 'Критерий 4 (Цифровая карта полигона ВДНХ, 10 стоянок и 6 опорных объектов).'
+    },
+    geo_dijkstra: {
+      title: 'Взвешенная Дейкстра (BinaryHeap)',
+      badges: ['КРИТ. 5', 'FAST ROUTING'],
+      desc: 'Высокооптимизированный поиск кратчайших путей на направленном графе дорог с очередью с приоритетами BinaryHeap. Учитывает разрешенные скорости от 5 до 300 км/ч, штрафы за пересечение рулежных дорожек и ВПП.',
+      files: ['src/services/pathfinding.ts', 'src/services/roadGraph.ts'],
+      contest: 'Критерий 5 (Построение маршрутов по дорожной сети аэродрома с учетом ограничений).'
+    },
+    geo_proj: {
+      title: 'Ортогональная векторная проекция',
+      badges: ['КРИТ. 7', 'GEOMETRY'],
+      desc: 'Математический модуль ортогонального проецирования координат GPS инженера на ближайший отрезок дорожного графа. Гарантирует корректность начальной точки маршрута без «срезания» зданий.',
+      files: ['src/services/geometry.ts', 'src/engine/motion.ts'],
+      contest: 'Критерий 7 (Привязка агентов вне графа к ближайшей точке дорожной сети).'
+    },
+    geo_track: {
+      title: 'Динамический пересчет ETA в пути',
+      badges: ['КРИТ. 8', 'REALTIME ETA'],
+      desc: 'Пересчет ожидаемого времени прибытия (ETA) в режиме реального времени на основе фактической скорости движения, оставшейся дистанции по полилинии и погодных коэффициентов трения.',
+      files: ['src/engine/motion.ts', 'src/services/weatherSpeeds.ts'],
+      contest: 'Критерий 8 (Динамический пересчет ETA по текущей координате инженера).'
+    },
+    geo_modular: {
+      title: 'Кусочная составная маршрутизация',
+      badges: ['КРИТ. 6', 'КРИТ. 6.2.3', 'LOGISTICS'],
+      desc: 'Многоэтапная сквозная логистика: если дефект требует запчасти или спецтехники, маршрут автоматически разделяется на звенья: Инженер ➔ Парковка ➔ Склад ЗИП (получение детали) ➔ Стоянка ВС.',
+      files: ['src/services/partsLogistics.ts', 'src/services/partsDesk.ts'],
+      contest: 'Критерий 6 и 6.2.3 (Логистика доставки ЗИП со склада и выбор транспорта).'
+    },
+    geo_veh: {
+      title: 'Интеллектуальный выбор спецтранспорта',
+      badges: ['КРИТ. 9', 'FLEET'],
+      desc: 'Алгоритм сравнения времени пешего перехода и поездки на перронном автомобиле (T_walk vs T_board + T_drive). Автоматическое списание машин из пула автопарка и подбор автовышек.',
+      files: ['src/services/vehiclePool.ts', 'src/services/vehicleSelector.ts'],
+      contest: 'Критерий 9 (Выбор типа перемещения: пешком или спецтранспорт).'
+    },
+    disp_filter: {
+      title: 'Многокритериальная фильтрация персонала',
+      badges: ['КРИТ. 16', 'FAP-147'],
+      desc: 'Жесткий фильтр доступности: проверяет наличие категории B1/B2/A под конкретный тип ВС и тип двигателя, статус дежурства, отсутствие активных назначений и обязательную отметку о стажировке за 24 месяца.',
+      files: ['src/services/workerFilter.ts', 'src/services/qualification.ts'],
+      contest: 'Критерий 16 (Многокритериальный фильтр исполнителей по допускам и стажировке).'
+    },
+    disp_bins: {
+      title: 'Приоритетные корзины заявок (Priority Bins)',
+      badges: ['КРИТ. 16', 'КРИТ. 19', 'AOG PRIORITY'],
+      desc: 'Трехуровневая система очередей: AOG (Aircraft on Ground, критический простой) ➔ URGENT (Срочный вылет) ➔ ROUTINE (Плановое ТО). Заявки AOG обслуживаются с наивысшим приоритетом.',
+      files: ['src/services/dispatchBins.ts', 'src/engine/ShiftEngine.ts'],
+      contest: 'Критерий 16 и 19 (Приоритетная обработка очередей с изоляцией AOG).'
+    },
+    disp_hungarian: {
+      title: 'Венгерский алгоритм (Кун-Манкрес O(N³))',
+      badges: ['КРИТ. 19', 'КРИТ. 6.2.3', 'HUNGARIAN'],
+      desc: 'Ядро глобальной двухкритериальной оптимизации. Решает задачу о назначениях на взвешенном двудольном графе, находя математически строгое глобальное соответствие с минимальным суммарным ETA и нулевым риском нарушения SLA.',
+      files: ['src/services/kuhnOptimal.ts', 'src/services/algorithmBenchmark.ts'],
+      contest: 'Критерий 19 и 6.2.3 (Оптимальный подбор исполнителей по глобальному минимуму времени).'
+    },
+    disp_sla: {
+      title: 'Мониторинг SLA норматива (15 минут)',
+      badges: ['КРИТ. 20', 'SLA 15 MIN'],
+      desc: 'Контроль соблюдения норматива прибытия инженера к борту ВС (не более 15 минут от фиксации вызова экипажем по п. 5.1 ТЗ). Непрерывный расчет остатка времени и флага withinSla.',
+      files: ['src/services/slaRisks.ts', 'src/engine/ShiftEngine.ts'],
+      contest: 'Критерий 20 (Непрерывный мониторинг соблюдения 15-минутного лимита SLA).'
+    },
+    disp_early: {
+      title: 'Упреждающий алерт (за 5–7 минут)',
+      badges: ['КРИТ. 21', 'EARLY WARNING'],
+      desc: 'Система раннего предупреждения: если прогнозируемый ETA превышает допустимый запас (остаток менее 5-7 минут), система подбирает резервного исполнителя (findAltCandidate) и выводит звуковой алерт.',
+      files: ['src/services/slaRisks.ts', 'src/components/Header.tsx'],
+      contest: 'Критерий 21 (Упреждающий сигнал за 5-7 минут до срыва SLA с подбором дублера).'
+    },
+    disp_xai: {
+      title: 'XAI Матрица кандидатов (Объяснимый ИИ)',
+      badges: ['КРИТ. 17', 'EXPLAINABLE AI'],
+      desc: 'Протокол прозрачности решений: для каждого кандидата формируется CandidateAuditReport с подробными причинами отсева (нехватка категории ФАП-147, нахождение на другом конце перрона, занятость на борту).',
+      files: ['src/services/candidateAudit.ts', 'src/components/CandidateMatrixModal.tsx'],
+      contest: 'Критерий 17 (Прозрачное объяснение логики подбора кандидатов).'
+    },
+    fsm_chain: {
+      title: 'Штатная цепочка согласования',
+      badges: ['КРИТ. 13', 'WORKFLOW'],
+      desc: 'Регламентная цепочка движения заявки: Экипаж ВС (или ЦПУ) ➔ Диспетчер ОТО (проверка дефекта) ➔ Ядро оптимизации ➔ Назначенный инженер.',
+      files: ['src/engine/ShiftEngine.ts', 'src/types/index.ts'],
+      contest: 'Критерий 13 (Штатная последовательность согласования вызовов).'
+    },
+    fsm_states: {
+      title: 'FSM Жизненного цикла заявки',
+      badges: ['КРИТ. 15', 'STATE MACHINE'],
+      desc: 'Автомат состояний задачи: REPORTED ➔ UNASSIGNED ➔ ASSIGNED ➔ EN_ROUTE ➔ ARRIVED ➔ IN_PROGRESS ➔ AWAITING_CLOSE ➔ COMPLETED. Гарантирует корректность бизнес-логики.',
+      files: ['src/engine/ShiftEngine.ts', 'src/types/index.ts'],
+      contest: 'Критерий 15 (Полная статусная модель и корректность переходов состояний).'
+    },
+    fsm_protect: {
+      title: 'Защита начатых работ (Safety Lock)',
+      badges: ['КРИТ. 14', 'КРИТ. 15', 'SAFETY LOCK'],
+      desc: 'Блокировка произвольного отзыва инженера, если он уже приступил к работам (IN_PROGRESS). Защищает безопасность ВС. Снятие возможно только начальником смены с обоснованием.',
+      files: ['src/engine/ShiftEngine.ts', 'src/engine/__tests__/awaitingClose.test.ts'],
+      contest: 'Критерий 14 и 15 (Защита выполняемых работ и регламентный UNASSIGN).'
+    },
+    eng_pwa: {
+      title: 'Интерфейс инженера PWA / Android',
+      badges: ['КРИТ. 10', 'КРИТ. 12', 'MOBILE PWA'],
+      desc: 'Адаптивное приложение инженера перрона. Отображает маршрут, номер стоянки, тип ВС, перечень необходимых инструментов, кнопку подтверждения принятия наряда и смену статусов.',
+      files: ['src/engineer/EngineerApp.tsx', 'src/components/EngineerFeed.tsx'],
+      contest: 'Критерий 10 и 12 (Мобильный наряд инженера с автономной работой).'
+    },
+    eng_geo: {
+      title: 'Полевой геофенсинг (GeoFence < 50м)',
+      badges: ['КРИТ. 11', 'КРИТ. 12', 'GEOFENCING'],
+      desc: 'Автоматическая фиксация прибытия к воздушному судну: при приближении инженера к центру стоянки ближе 50 метров статус автоматически меняется на ARRIVED без нажатия кнопок.',
+      files: ['src/engine/motion.ts', 'src/services/airfieldGraph.ts'],
+      contest: 'Критерий 11 и 12 (Геофенсинг стоянки ВС и автофиксация прибытия).'
+    },
+    eng_nav: {
+      title: 'Turn-by-Turn голосовая навигация (6.2.1)',
+      badges: ['КРИТ. 6.2.1', 'VOICE NAV'],
+      desc: 'Интерактивная голосовая навигация инженера по перрону: озвучивает повороты, контрольные точки и предупреждает о приближении к опасным зонам руления ВС.',
+      files: ['src/services/voiceNavigation.ts', 'src/services/speechSynthesis.ts'],
+      contest: 'Критерий 6.2.1 (Пошаговая навигация инженера по перрону).'
+    },
+    eng_offline: {
+      title: 'Автономная синхронизация (6.2.2)',
+      badges: ['КРИТ. 6.2.2', 'OFFLINE SYNC'],
+      desc: 'Двусторонний оффлайн-кэш на базе IndexedDB. При обрыве связи инженер может продолжать работу, отметки сохраняются локально и синхронизируются при первом подключении.',
+      files: ['src/services/offlineGpsBuffer.ts', 'src/services/serverLink.ts'],
+      contest: 'Критерий 6.2.2 (Оффлайн-кэш и реконнект без потери данных).'
+    },
+    comp_fap147: {
+      title: 'ФАП-147: Сертификация B1 / B2 / Cat A',
+      badges: ['КРИТ. 14', 'КРИТ. 16', 'FAP-147'],
+      desc: 'Нормативная база ФАП-147: дифференциация допусков инженеров категорий B1 (механика/силовые установки), B2 (авионика/радио), Cat A (линейное ТО) с контролем 24-месячной стажировки.',
+      files: ['src/services/qualification.ts', 'src/constants/workers.ts'],
+      contest: 'Критерий 14 и 16 (Соответствие авиационным стандартам ФАП-147).'
+    },
+    comp_fap128: {
+      title: 'ФАП-128 п. 5.71: Ведомость MEL / HIL',
+      badges: ['КРИТ. 14', 'КРИТ. 6.2.3', 'MEL HIL'],
+      desc: 'Учет отложенных дефектов по перечню минимального оборудования (MEL). Строгий контроль сроков устранения: Cat A (24ч), Cat B (72ч), Cat C (10 суток), Cat D (120 суток) и объявление AOG.',
+      files: ['src/services/melHilService.ts', 'src/components/MelHilModal.tsx'],
+      contest: 'Критерий 14 и 6.2.3 (Ведомость отложенных дефектов MEL категорий A, B, C, D).'
+    },
+    comp_fap285: {
+      title: 'ФАП-285: Подписание свидетельства CRS',
+      badges: ['КРИТ. 14', 'FAP-285 CRS'],
+      desc: 'Регламент выпуска ВС в эксплуатацию после ТО (Certificate of Release to Service). Допуск к подписанию свидетельства имеют исключительно сертифицированные инженеры категорий B1 и B2.',
+      files: ['src/components/CloseApprovalModal.tsx', 'src/engine/ShiftEngine.ts'],
+      contest: 'Критерий 14 (Оформление свидетельства CRS по стандарту ФАП-285).'
+    },
+    aud_log: {
+      title: 'Доменный логгер событий (Audit Trail)',
+      badges: ['КРИТ. 22', 'AUDIT LOG'],
+      desc: 'Непрерывный неизменяемый аудит всех событий смены. Фиксирует каждое действие диспетчера и инженера с миллисекундными таймстемпами hrtime / ISO 8601.',
+      files: ['src/services/auditLogger.ts', 'src/services/domainLogger.ts'],
+      contest: 'Критерий 22 (Точный журнал событий с миллисекундной фиксацией времени вычислений).'
+    },
+    aud_ods: {
+      title: 'Экспорт ODS / CSV (ГОСТ Р ИСО/МЭК 26300)',
+      badges: ['КРИТ. 22', 'GOST ISO 26300'],
+      desc: 'Комплексный экспорт данных смены в открытый формат OpenDocument Spreadsheet (ODS) по ГОСТ Р ИСО/МЭК 26300. Включает 4 листа: Сводка, Вызовы, Логи инженеров, Ведомость MEL.',
+      files: ['src/services/odsExport.ts', 'src/services/csvExport.ts'],
+      contest: 'Критерий 22 (Выгрузка отчетов в открытых форматах ГОСТ Р ИСО/МЭК 26300).'
+    },
+    aud_hil: {
+      title: 'Сменный бланк MEL / HIL (ГОСТ 2.105-2019)',
+      badges: ['КРИТ. 14', 'КРИТ. 6.2.3', 'GOST 2.105'],
+      desc: 'Печатная форма ведомости отложенных работ HIL. Оформлена по требованиям ЕСКД ГОСТ 2.105-2019 (сквозная нумерация граф таблицы 1..11) и ГОСТ Р 7.0.97-2016 (реквизиты и подписи).',
+      files: ['src/services/melHilService.ts', 'src/components/MelHilModal.tsx'],
+      contest: 'Критерий 14 и 6.2.3 (Оформление ведомостей дефектов по государственным стандартам).'
+    },
+    aud_qa: {
+      title: 'Система автоматической верификации (QA)',
+      badges: ['КРИТ. 2', 'КРИТ. 3', 'TEST SUITE'],
+      desc: 'Набор из 14 специализированных автоматических тестов Vitest, проверяющих соблюдение нормативов SLA 15 мин, алгоритм Кун-Манкреса, статусы FSM и генерацию документов.',
+      files: ['src/engine/__tests__/', 'src/services/__tests__/'],
+      contest: 'Критерии 2 и 3 (Автоматизированное тестирование и воспроизводимость результатов).'
+    }
+  };
+
+  let zoom = 1;
+  let panX = 0;
+  let panY = 0;
+  let isDragging = false;
+  let startX = 0;
+  let startY = 0;
+
+  const workspace = document.getElementById('workspace');
+  const viewport = document.getElementById('viewport');
+  const zoomVal = document.getElementById('zoomVal');
+
+  function updateTransform() {
+    viewport.style.transform = 'translate(' + panX + 'px, ' + panY + 'px) scale(' + zoom + ')';
+    zoomVal.textContent = Math.round(zoom * 100) + '%';
+  }
+
+  function setZoom(z) {
+    zoom = Math.max(0.3, Math.min(3.0, z));
+    updateTransform();
+  }
+
+  function zoomDelta(dz) {
+    setZoom(zoom + dz);
+  }
+
+  function centerCanvas() {
+    const ww = workspace.clientWidth;
+    panX = Math.max(20, (ww - 2140 * zoom) / 2);
+    panY = 20;
+    updateTransform();
+  }
+
+  function fitToWindow() {
+    const ww = workspace.clientWidth - 40;
+    const wh = workspace.clientHeight - 40;
+    zoom = Math.min(ww / 2140, wh / 1480);
+    centerCanvas();
+  }
+
+  workspace.addEventListener('mousedown', (e) => {
+    if (e.target.closest('#inspector') || e.target.closest('.hud')) return;
+    isDragging = true;
+    startX = e.clientX - panX;
+    startY = e.clientY - panY;
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (!isDragging) return;
+    panX = e.clientX - startX;
+    panY = e.clientY - startY;
+    updateTransform();
+  });
+
+  window.addEventListener('mouseup', () => { isDragging = false; });
+
+  workspace.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const delta = e.deltaY > 0 ? -0.1 : 0.1;
+    const oldZoom = zoom;
+    const newZoom = Math.max(0.3, Math.min(3.0, zoom + delta));
+
+    const rect = workspace.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+
+    panX = mx - (mx - panX) * (newZoom / oldZoom);
+    panY = my - (my - panY) * (newZoom / oldZoom);
+    zoom = newZoom;
+    updateTransform();
+  }, { passive: false });
+
+  function inspectNode(id) {
+    const item = DB[id];
+    if (!item) return;
+
+    document.getElementById('insTitle').textContent = item.title;
+    document.getElementById('insDesc').textContent = item.desc;
+    document.getElementById('insContest').textContent = item.contest;
+
+    const badges = document.getElementById('insBadges');
+    badges.innerHTML = item.badges.map(b => '<span class="badge badge-crit">' + b + '</span>').join('');
+
+    const files = document.getElementById('insFiles');
+    files.innerHTML = item.files.map(f => '<div class="file-chip">📄 ' + f + '</div>').join('');
+
+    document.getElementById('inspector').classList.add('active');
+  }
+
+  function closeInspector() {
+    document.getElementById('inspector').classList.remove('active');
+  }
+
+  window.addEventListener('DOMContentLoaded', () => { fitToWindow(); });
+  window.addEventListener('resize', () => { fitToWindow(); });
+</script>
+</body>
+</html>

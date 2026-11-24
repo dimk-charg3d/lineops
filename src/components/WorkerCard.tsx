@@ -90,8 +90,11 @@ export function routeStages(worker: Pick<Worker, 'id' | 'status'>, task: OtoTask
     { label: 'У борта', at: arrive, done: onSite },
     { label: 'Готово', at: finish, done: false }
   ];
-  // Доля пройденного пути: по времени от выезда до прибытия
-  const transit = depart != null && arrive != null && arrive > depart ? Math.max(0, Math.min(1, (now - depart) / (arrive - depart))) : 0;
+  // Доля пройденного пути: по физическому расчету (если есть transitProgressPct) либо по времени от выезда до прибытия
+  const physicalTransit = (task.transitProgressPct != null && task.transitProgressPct > 0)
+    ? task.transitProgressPct / 100
+    : null;
+  const transit = physicalTransit ?? (depart != null && arrive != null && arrive > depart ? Math.max(0, Math.min(1, (now - depart) / (arrive - depart))) : 0);
   const progress = onSite ? 2 + Math.min(1, (task.elapsedWorkSec || 0) / Math.max(1, task.targetWorkSec || 1)) : depart != null ? 1 + transit : 0;
   return { stages, progress, deadline, late: arrive != null && arrive > deadline };
 }

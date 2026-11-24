@@ -9,10 +9,11 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { ThemeMode } from '../types';
+import { ThemeMode, AirfieldMode } from '../types';
 import { X, Minus, Plus } from 'lucide-react';
 
 interface ShiftConfigModalProps {
+  airfieldMode?: AirfieldMode;
   isOpen: boolean;
   onClose: () => void;
   onApplyShift: (b1Count: number, b2Count: number, catACount: number, vehiclesCount: number, couriersCount: number) => void;
@@ -47,6 +48,7 @@ const Stepper: React.FC<{ label: string; hint: string; value: number; max: numbe
 );
 
 export const ShiftConfigModal: React.FC<ShiftConfigModalProps> = ({
+  airfieldMode,
   isOpen,
   onClose,
   onApplyShift,
@@ -112,12 +114,14 @@ export const ShiftConfigModal: React.FC<ShiftConfigModalProps> = ({
           <div className="border-t pt-3.5" style={{ borderColor: 'var(--border)' }}>
             <Stepper label="Спецавтомобили" hint="Стоят на автопарках, инженер берёт машину по вызову" value={vehicles} max={50} onChange={setVehicles} />
           </div>
-          <Stepper label="Шаттлы ЗИП" hint="Везут детали со складов к бортам, пока бригада идёт напрямую" value={couriers} max={10} onChange={setCouriers} />
+          {airfieldMode !== 'VDNKH' && (
+            <Stepper label="Шаттлы ЗИП" hint="Везут детали со складов к бортам, пока бригада идёт напрямую" value={couriers} max={10} onChange={setCouriers} />
+          )}
         </div>
 
         <div className="flex items-center justify-between text-[13px]">
           <span style={{ color: 'var(--text-3)' }}>Всего в смене</span>
-          <span className="num font-semibold">{total} чел. · {vehicles} машин · {couriers} шаттл. ЗИП</span>
+          <span className="num font-semibold">{total} чел. · {vehicles} машин{airfieldMode !== 'VDNKH' ? ` · ${couriers} шаттл. ЗИП` : ''}</span>
         </div>
 
         <div className="flex gap-2">

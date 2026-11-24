@@ -15,6 +15,8 @@ export interface ScenarioItem {
   /** На что смотреть */
   watch: string;
   icon: React.ReactNode;
+  /** Требует концепции ЗИП / склада запчастей (на ВДНХ отключается) */
+  requiresParts?: boolean;
 }
 
 /** Запускается кнопкой на пустой панели вызовов, в меню сценариев её нет */
@@ -49,12 +51,14 @@ export const SCENARIOS: ScenarioItem[] = [
   {
     id: 'walkStoreCall', label: 'Деталь пешком', icon: <Package className="w-4 h-4" />,
     title: 'Пеший маршрут через склад ЗИП за деталью к борту',
-    watch: 'Маршрут: база → склад ЗИП (получение детали) → стоянка ВС'
+    watch: 'Маршрут: база → склад ЗИП (получение детали) → стоянка ВС',
+    requiresParts: true
   },
   {
     id: 'vehicleStoreCall', label: '2 точки: автопарк + ЗИП', icon: <Truck className="w-4 h-4" />,
     title: 'Маршрут через 2 точки: автопарк (спецавто) → склад ЗИП → борт',
-    watch: 'Маршрут: база → автопарк → склад ЗИП (получение детали) → стоянка ВС'
+    watch: 'Маршрут: база → автопарк → склад ЗИП (получение детали) → стоянка ВС',
+    requiresParts: true
   },
   {
     id: 'dataDiscrepancy', label: 'Рассогласование (6.2.1)', icon: <AlertTriangle className="w-4 h-4" />,

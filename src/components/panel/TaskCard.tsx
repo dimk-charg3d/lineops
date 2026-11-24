@@ -38,7 +38,7 @@ export function renderTask(m: PanelModel, task: OtoTask) {
   const slaState = task.emergencyHold || task.partHold ? 'ok' : slaRemaining <= 0 ? 'breach' : slaRemaining <= getRegulation().slaWarnMin ? 'warning' : 'ok';
   const slaColor = slaState === 'breach' ? 'var(--danger)' : slaState === 'warning' ? 'var(--warn)' : 'var(--ok)';
 
-  const transitPct = calculateTaskTransitProgressPct(task, workers);
+  const transitPct = task.transitProgressPct ?? calculateTaskTransitProgressPct(task, workers);
   const workPct = Math.min(100, Math.floor(((task.elapsedWorkSec || 0) / (task.targetWorkSec || 40)) * 100));
 
   let statusText: string;
