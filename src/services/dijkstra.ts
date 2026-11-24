@@ -1198,7 +1198,7 @@ function svoPlan(start: { x: number; y: number }, driving: boolean, walkKmH: num
     }
     // Сравнение — по округлённому времени, как видит диспетчер
     const r = (x: number) => Math.max(0.2, Math.round(x * 10) / 10);
-    if (best && (requiredVehicle || phantom || r(best.eta) < r(directEta))) return best;
+    if (best && (requiredVehicle || phantom || getRegulation().forceVehicle || r(best.eta) < r(directEta))) return best;
     // Свободных машин нет: пешего к борту на лётном поле вывозит машина сопровождения
     // аэродромной службы — подача, дальше тот же путь, что у машины
     if (phantom && !driving && !best) {

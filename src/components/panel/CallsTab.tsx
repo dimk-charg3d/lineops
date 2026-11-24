@@ -38,27 +38,31 @@ export function renderCalls(m: PanelModel) {
           </button>
         )}
         {m.dispatcherAlerts && m.dispatcherAlerts.length > 0 && (
-          <section className="space-y-2 p-2.5 rounded-lg border border-amber-500/30 bg-amber-500/5">
-            <div className="flex items-center justify-between text-[12px] font-semibold text-amber-500">
+          <details className="group rounded-lg border border-amber-500/25 bg-amber-500/5">
+            <summary className="flex items-center justify-between px-2.5 py-1.5 text-[11.5px] font-semibold text-amber-400 cursor-pointer list-none select-none">
               <span className="flex items-center gap-1.5">
-                <AlertTriangle className="w-3.5 h-3.5" />
-                Подсказки диспетчеру (контроль процесса)
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                <span>Контроль процесса</span>
               </span>
-              <span className="num text-[11px] px-1.5 py-0.5 rounded bg-amber-500/20">{m.dispatcherAlerts.length}</span>
-            </div>
-            {m.dispatcherAlerts.map(alert => (
-              <div key={alert.id} className="p-2 rounded bg-black/20 border border-white/5 space-y-1 text-[12px]">
-                <div className="flex items-center gap-1.5 font-medium">
-                  <span className={`text-[10px] px-1 py-0.5 rounded font-mono font-bold ${alert.category === 'DISCREPANCY' ? 'bg-amber-500/20 text-amber-400' : 'bg-rose-500/20 text-rose-400'}`}>
-                    {alert.badge}
-                  </span>
-                  <span className="truncate">{alert.title}</span>
+              <span className="flex items-center gap-1.5">
+                <span className="num text-[10.5px] px-1.5 py-0.5 rounded bg-amber-500/20">{m.dispatcherAlerts.length}</span>
+                <ChevronDown className="w-3.5 h-3.5 transition-transform group-open:rotate-180" />
+              </span>
+            </summary>
+            <div className="border-t border-amber-500/15 divide-y divide-white/5 max-h-[200px] overflow-y-auto">
+              {m.dispatcherAlerts.map(alert => (
+                <div key={alert.id} className="px-2.5 py-1.5 text-[11px] leading-snug space-y-0.5" title={`Рекомендация: ${alert.recommendedAction}`}>
+                  <div className="flex items-center gap-1.5">
+                    <span className={`text-[9.5px] px-1 py-0.5 rounded font-mono font-bold whitespace-nowrap shrink-0 ${alert.category === 'DISCREPANCY' ? 'bg-amber-500/20 text-amber-400' : 'bg-rose-500/20 text-rose-400'}`}>
+                      {alert.badge}
+                    </span>
+                    <span className="font-medium truncate" style={{ color: 'var(--text)' }}>{alert.title}</span>
+                  </div>
+                  <div style={{ color: 'var(--text-3)' }}>{alert.message}</div>
                 </div>
-                <div className="text-[11.5px] leading-snug" style={{ color: 'var(--text-2)' }}>{alert.message}</div>
-                <div className="text-[11px] text-sky-400 font-medium">💡 Рекомендация: {alert.recommendedAction}</div>
-              </div>
-            ))}
-          </section>
+              ))}
+            </div>
+          </details>
         )}
         {queued.length > 0 && (
           <section className="space-y-2">

@@ -239,7 +239,7 @@ export function renderNewCall(m: PanelModel) {
         </div>
       )}
 
-      {selectedFault && (
+      {selectedFault && m.role !== 'DISPATCHER' && (
         <label
           className="flex items-start gap-2.5 ui-card p-2.5 cursor-pointer"
           style={aog ? { borderColor: 'var(--danger)' } : undefined}

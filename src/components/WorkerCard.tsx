@@ -385,12 +385,49 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
           </div>
         </section>
 
-        {/* Выход на смену */}
-        <div className="flex items-center gap-2 text-[13px]">
-          <span className="flex-1" style={{ color: worker.offShift ? 'var(--warn)' : 'var(--text-2)' }}>{worker.offShift ? 'Не на смене: вызовы не получает' : 'На смене'}</span>
-          <button type="button" className="ui-btn ui-btn-sm" disabled={!worker.offShift && !!worker.currentTaskId} title={!worker.offShift && worker.currentTaskId ? 'Сотрудник на вызове' : undefined} onClick={() => onSaveWorker(worker.id, { offShift: !worker.offShift })}>
-            {worker.offShift ? 'Вернуть на смену' : 'Снять со смены'}
-          </button>
+        {/* Выход на смену и пауза движения */}
+        <div className="space-y-2">
+          <div className="flex items-center gap-2 text-[13px]">
+            <span className="flex-1" style={{ color: worker.offShift ? 'var(--warn)' : 'var(--text-2)' }}>{worker.offShift ? 'Не на смене: вызовы не получает' : 'На смене'}</span>
+            <button type="button" className="ui-btn ui-btn-sm" disabled={!worker.offShift && !!worker.currentTaskId} title={!worker.offShift && worker.currentTaskId ? 'Сотрудник на вызове' : undefined} onClick={() => onSaveWorker(worker.id, { offShift: !worker.offShift })}>
+              {worker.offShift ? 'Вернуть на смену' : 'Снять со смены'}
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 text-[13px] ui-card px-3 py-2" style={{ background: 'var(--surface-2)' }}>
+            <div className="flex items-center gap-2 min-w-0">
+              <span className={`w-2 h-2 rounded-full shrink-0 ${worker.movementPaused ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400'}`} />
+              <span className="truncate" style={{ color: worker.movementPaused ? 'var(--warn)' : 'var(--text-2)' }}>
+                {worker.movementPaused ? 'Движение на паузе' : 'Движение активно'}
+              </span>
+            </div>
+            <button
+              type="button"
+              className={`ui-btn ui-btn-sm shrink-0 ${worker.movementPaused ? 'ui-btn-primary' : ''}`}
+              onClick={() => onSaveWorker(worker.id, { movementPaused: !worker.movementPaused })}
+              title="Остановить или возобновить движение агента без сброса маршрута (п. 3.1 ТЗ)"
+            >
+              {worker.movementPaused ? 'Возобновить' : 'Пауза'}
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 text-[13px] ui-card px-3 py-2" style={{ background: 'var(--surface-2)' }}>
+            <div className="flex items-center gap-2 min-w-0">
+              <span className={`w-2 h-2 rounded-full shrink-0 ${worker.vehicle === 'APRON_VEHICLE' ? 'bg-sky-400' : 'bg-slate-400'}`} />
+              <span className="truncate" style={{ color: 'var(--text-2)' }}>
+                {worker.vehicle === 'APRON_VEHICLE' ? 'Спецтранспорт' : 'Пеший ход'}
+              </span>
+            </div>
+            <button
+              type="button"
+              className={`ui-btn ui-btn-sm shrink-0 ${worker.vehicle === 'APRON_VEHICLE' ? 'ui-btn-primary' : ''}`}
+              disabled={isBusy || !!worker.borrowedVehicleFrom}
+              onClick={() => onSaveWorker(worker.id, { vehicle: worker.vehicle === 'APRON_VEHICLE' ? 'WALK' : 'APRON_VEHICLE' })}
+              title={isBusy ? 'Сотрудник на вызове' : 'Принудительно включить/отключить спецтранспорт инженеру (п. 3.3 ТЗ)'}
+            >
+              {worker.vehicle === 'APRON_VEHICLE' ? 'На авто (20 км/ч)' : 'Пешком (4.5 км/ч)'}
+            </button>
+          </div>
         </div>
 
         {/* Правка */}

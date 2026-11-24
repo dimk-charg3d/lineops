@@ -10,6 +10,7 @@ import type { Worker } from '../../types';
 import type { Frame } from '../frame';
 
 const COLS = 5;
+const MAX_VISIBLE = 10;
 const GSE_COLOR = '#2dd4bf';
 
 /** Вид сверху: кузов, лобовое стекло, колёса. x, y — центр */
@@ -38,14 +39,21 @@ export function drawVehicles(f: Frame, workers: Worker[], hoveredNodeId: string 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
   const here = free.filter(v => v.parkingId === fac.id);
+  const visible = here.slice(0, MAX_VISIBLE);
+  const extra = here.length - visible.length;
   const r = rectOf(fac);
-  const left = fac.x - ((Math.min(COLS, here.length) - 1) * stepX) / 2;
-  here.forEach((v, i) => {
+  const left = fac.x - ((Math.min(COLS, visible.length) - 1) * stepX) / 2;
+  visible.forEach((v, i) => {
     const x = left + (i % COLS) * stepX;
     const y = r.y + r.h + 8 * k + Math.floor(i / COLS) * stepY;
     // Служебная машина светлая, спецтехника своего цвета: статусные цвета легенды здесь заняты
     drawCar(ctx, x, y, w, h, v.kind ? GSE_COLOR : T.parkingText, T.bg);
     haloText(ctx, v.callsign, x, y + h * 0.75, T.parkingText, T.bg, 2.5 * k);
   });
+  if (extra > 0) {
+    const rows = Math.ceil(visible.length / COLS);
+    const y = r.y + r.h + 8 * k + rows * stepY;
+    haloText(ctx, `+ ещё ${extra} ед. техники`, fac.x, y, T.parkingText, T.bg, 2.5 * k);
+  }
   ctx.restore();
 }

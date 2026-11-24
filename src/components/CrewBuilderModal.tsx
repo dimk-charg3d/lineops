@@ -9,7 +9,7 @@
  * ============================================================================
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Cpu, Minus, Plus, RotateCcw, Sparkles, Users, X } from 'lucide-react';
+import { Check, Cpu, Minus, Plus, RotateCcw, Users, X } from 'lucide-react';
 import type { OtoTask } from '../types';
 import type { CrewOption, CrewOptions } from '../engine';
 import { PRIORITY_LABEL } from './panel/helpers';
@@ -130,9 +130,9 @@ export const CrewBuilderModal: React.FC<Props> = ({ task, options, simClockSec, 
                 <span className="font-semibold text-[14px]">Бригада</span>
                 <span className="ui-tag">{chosen.length} чел.</span>
                 <span className="flex-1" />
-                {edited
-                  ? <button type="button" className="ui-btn ui-btn-sm" onClick={() => setSelected(proposal)} disabled={proposal.length === 0} title="Вернуть состав, который предложила система"><RotateCcw size={13} /> Как предложила система</button>
-                  : <span className="text-[12px] flex items-center gap-1" style={{ color: 'var(--accent-text)' }}><Sparkles size={13} /> предложение системы</span>}
+                {edited && (
+                  <button type="button" className="ui-btn ui-btn-sm" onClick={() => setSelected(proposal)} disabled={proposal.length === 0} title="Вернуть состав, который предложила система"><RotateCcw size={13} /> Как предложила система</button>
+                )}
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {cover.map(c => (

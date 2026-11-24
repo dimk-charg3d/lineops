@@ -31,6 +31,7 @@
 import { configureVehiclePool, personalVehicleShare } from './vehiclePool';
 import { Worker, Stand, Facility, CategoryCode, Category, WorkerStatus, AirportElement, AirportConnection } from '../types/index';
 import { TECHNICIAN_NAMES, SVO_STANDS, REAL_SVO_FACILITIES, SVO_FACILITIES, SVO_BASE_POSTS } from '../constants/index';
+import { VDNKH_CREW_PRESET } from '../constants/vdnkh';
 import { extractCustomFacilities, extractCustomStands, getCustomPatrolWaypoints } from './airfieldGraph';
 import { getSvoPatrolWaypoints } from './dijkstra';
 import { demoRatingsFor, demoAuthorizationsFor } from '../core/qualification';
@@ -171,6 +172,38 @@ export function spawnAirfieldShift(config: ShiftSpawnerConfig): Worker[] {
   // Парк спецтранспорта: машины стоят на автопарках и выдаются по вызову (см. vehiclePool.ts).
   // На Шереметьево автопарки в списке баз смены не числятся, но они есть (SVO_FACILITIES)
   const personalVehicles = personalVehicleShare(vehiclesCount, parkBases.length > 0 || bases === REAL_SVO_FACILITIES);
+
+  // Официальный состав смены полигона ВДНХ (4 B1, 1 B2, 2 A, 3 машины)
+  if (crewSeed === 'VDNKH' && b1Count === 4 && b2Count === 1 && catACount === 2) {
+    const parkings = parkBases.map(b => ({ id: b.id, label: b.code || b.name, x: b.x, y: b.y }));
+    configureVehiclePool(parkings, Math.max(0, vehiclesCount - 2));
+
+    return VDNKH_CREW_PRESET.map((p, idx) => {
+      const isPatrol = p.vehicle === 'APRON_VEHICLE';
+      const w: Worker = {
+        id: p.id,
+        employeeNumber: p.employeeNumber,
+        name: p.name,
+        category: p.category,
+        categoryCode: p.categoryCode,
+        status: isPatrol ? 'FREE_PATROLLING' : 'FREE_STATIONARY',
+        x: p.x,
+        y: p.y,
+        baseId: p.baseId,
+        vehicle: p.vehicle,
+        isPatrolPreference: isPatrol,
+        dispatchedCount: 0,
+        phone: p.phone,
+        authorizations: demoAuthorizationsFor(idx, p.categoryCode),
+        ratings: demoRatingsFor(idx)
+      };
+      if (isPatrol && customElements.length > 0) {
+        w.pathWaypoints = getCustomPatrolWaypoints(w, customElements, customConnections);
+        w.currentSegmentIndex = 0;
+      }
+      return w;
+    });
+  }
 
   /**
    * Подбирает оптимальную базу в зависимости от специальности сотрудника
@@ -324,7 +357,8 @@ export function spawnAirfieldShift(config: ShiftSpawnerConfig): Worker[] {
       isPatrolPreference: isPatrol,
       dispatchedCount: 0,
       // Номер по табельному у Шереметьево; у смены другого аэропорта — свои номера
-      ...(crewSeed && crewSeed !== 'SVO' ? { phone: phoneFor(`${crewSeed}:${prefix}-${num}`) } : {})
+      ...(crewSeed && crewSeed !== 'SVO' ? { phone: phoneFor(`${crewSeed}:${prefix}-${num}`) } : {}),
+      ...(crewSeed === 'VDNKH' ? { employeeNumber: `AT-${nameIdx.toString().padStart(4, '0')}` } : {})
     };
 
     // Построение маршрута для патрулирующих специалистов

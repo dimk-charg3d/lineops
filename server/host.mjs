@@ -506,6 +506,8 @@ export class ShiftHost {
         this.store.addEvent(this.now(), 'system', name, data);
         this.log.warn(name, data);
         this.#toDesks({ t: 'alert', ...data });
+      } else if (e.type === 'journal') {
+        this.store.addEvent(this.now(), 'system', e.kind, e.data);
       }
     });
   }

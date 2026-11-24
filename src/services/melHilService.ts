@@ -16,7 +16,7 @@
  * ============================================================================
  */
 
-import type { MelCategory, OtoTask } from '../types';
+import type { AirfieldMode, MelCategory, OtoTask } from '../types';
 import type { TechLogEntry } from './techLog';
 import { MEL_INTERVAL_LABEL } from '../constants/faultCatalog';
 
@@ -161,7 +161,8 @@ export function buildShiftMelHil(
   techLogEntries: TechLogEntry[] = [],
   simClockSec: number = 0,
   shiftStartHour: number = 8,
-  shiftChiefName: string = 'Кузнецов А. В. (Начальник смены ОТО)'
+  shiftChiefName: string = 'Кузнецов А. В. (Начальник смены ОТО)',
+  airfieldMode: AirfieldMode = 'SVO'
 ): MelHilReport {
   const now = new Date();
   const dateFormatted = `${String(now.getDate()).padStart(2, '0')}.${String(now.getMonth() + 1).padStart(2, '0')}.${now.getFullYear()}`;
@@ -200,14 +201,14 @@ export function buildShiftMelHil(
         placard: task.mcc?.placard ?? true,
         authorizedBy: 'Дежурный инженер MCC',
         authorizedTabNo: '1001',
-        crsRef: `CRS-SVO-DYN-${task.id.slice(-4)}`,
+        crsRef: `CRS-${airfieldMode === 'VDNKH' ? 'VDNKH' : 'SVO'}-DYN-${task.id.slice(-4)}`,
         isRealShiftTask: true
       });
     }
   }
 
-  // 2. Дополняем эталонными бортами перрона Шереметьево для охвата всех 4-х категорий A/B/C/D
-  const baseEntries: MelHilEntry[] = BASE_HIL_FIXTURES.map(f => {
+  // 2. Эталонные борта Шереметьево подмешиваем только в режиме SVO (на ВДНХ — только реальные вызовы смены)
+  const baseEntries: MelHilEntry[] = airfieldMode === 'VDNKH' ? [] : BASE_HIL_FIXTURES.map(f => {
     const hours = f.category === 'A' ? 18 : f.category === 'B' ? 56 : f.category === 'C' ? 192 : 2700;
     const dueDate = new Date(now.getTime() + hours * 3600 * 1000);
     return {
@@ -237,7 +238,7 @@ export function buildShiftMelHil(
   };
 
   return {
-    station: 'Шереметьево (SVO / UUEE)',
+    station: airfieldMode === 'VDNKH' ? 'Полигон ВДНХ (ИТ-2026)' : 'Шереметьево (SVO / UUEE)',
     shiftNo: isNightShift ? 2 : 1,
     shiftDate: dateFormatted,
     shiftType: isNightShift ? 'Ночная смена (20:00 - 08:00)' : 'Дневная смена (08:00 - 20:00)',

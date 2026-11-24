@@ -42,24 +42,17 @@ export function renderTask(m: PanelModel, task: OtoTask) {
   const workPct = Math.min(100, Math.floor(((task.elapsedWorkSec || 0) / (task.targetWorkSec || 40)) * 100));
 
   let statusText: string;
-  let barPct = 0;
-  let barColor = 'var(--accent)';
   if (task.status === 'QUEUED') {
     statusText = task.partHold ? 'Ждёт деталь · бригада отпущена' : 'В очереди';
   } else if (awaiting) {
     statusText = 'Уведомление отправлено, ждем подтверждения';
-    barColor = 'var(--warn)';
   } else if (task.status === 'DISPATCHED' && task.crew.length > 0 && task.arrivedCount >= task.crew.length
     && task.partPlan && task.partPlan.mode !== 'VIA_STORE' && task.partPlan.mode !== 'NONE' && !task.partPlan.delivered) {
     statusText = task.partPlan.mode === 'ORDER' ? 'Бригада у борта · ждём поставку детали'
       : task.partPlan.mode === 'QUEUED' ? 'Бригада у борта · ждём свободный шаттл'
       : `Бригада у борта · ждём деталь (${task.partPlan.courierLabel})`;
-    barPct = 100;
-    barColor = 'var(--warn)';
   } else if (task.status === 'DISPATCHED') {
     statusText = task.waitingReason ? task.waitingReason : `Бригада в пути · ${transitPct}%`;
-    barPct = transitPct;
-    if (task.waitingReason) barColor = 'var(--warn)';
   } else if (task.status === 'WORKING' && task.mcc && task.mcc.phase !== 'DECIDED') {
     // Осмотр у борта и решение MCC: работы до конца не идут
     const mcc = task.mcc;
@@ -67,22 +60,14 @@ export function renderTask(m: PanelModel, task: OtoTask) {
     statusText = mcc.phase === 'INSPECTING' ? `Осмотр у борта · ${inspectPct}%`
       : mcc.phase === 'FINDING' ? 'Осмотр закончен · ждём, что нашёл инженер'
       : `${mcc.finding ? `${MCC_FINDING_LABEL[mcc.finding]} · ` : ''}ждём решения MCC`;
-    barPct = mcc.phase === 'INSPECTING' ? inspectPct : 100;
-    barColor = 'var(--warn)';
   } else if (task.status === 'WORKING' && task.mcc && task.partPlan && !task.partPlan.delivered && task.partPlan.mode !== 'VIA_STORE' && task.partPlan.mode !== 'NONE') {
     statusText = task.partPlan.mode === 'ORDER' ? 'Устранение · ждём поставку детали'
       : task.partPlan.mode === 'QUEUED' ? 'Устранение · ждём свободный шаттл'
       : `Устранение · ждём деталь (${task.partPlan.courierLabel})`;
-    barPct = workPct;
-    barColor = 'var(--warn)';
   } else if (task.status === 'AWAITING_CLOSE') {
     statusText = 'Работы завершены · Ожидает одобрения диспетчера (CRS)';
-    barPct = 100;
-    barColor = 'var(--accent)';
   } else if (task.status === 'WORKING') {
     statusText = `Работы на борту · ${workPct}%`;
-    barPct = workPct;
-    barColor = 'var(--ok)';
   } else if (task.closure === 'DEFERRED') {
     statusText = `Отложен по MEL${task.mel ? ` кат. ${task.mel}` : ''}${task.mcc?.dueAtMs ? ` до ${new Date(task.mcc.dueAtMs).toLocaleDateString('ru-RU')}` : ''}${task.mcc?.melRef ? ` · ${task.mcc.melRef}` : ''}`;
   } else if (task.closure === 'NO_FAULT') {
@@ -229,6 +214,44 @@ export function renderTask(m: PanelModel, task: OtoTask) {
               </div>
             </div>
           </div>
+
+          {/* Управление таймером заявки (Критерий 3.2: ускорить/сократить время или завершить) */}
+          {task.status === 'WORKING' && (
+            <div className="rounded-lg p-2.5 space-y-1.5" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+              <div className="flex items-center justify-between text-[11.5px] font-medium">
+                <span className="ui-label">Таймер выполнения работ</span>
+                <span className="num font-semibold" style={{ color: 'var(--ok)' }}>
+                  {workPct}% · {Math.floor((task.elapsedWorkSec || 0) / 60)} / {Math.round((task.targetWorkSec || 40) / 60)} мин
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 pt-1">
+                <button
+                  type="button"
+                  className="ui-btn ui-btn-sm flex-1 text-[11.5px]"
+                  onClick={() => m.onAdjustTaskTimer?.(task.id, 300)}
+                  title="Ускорить на 5 минут вперед (+5 мин отработано)"
+                >
+                  +5 мин
+                </button>
+                <button
+                  type="button"
+                  className="ui-btn ui-btn-sm flex-1 text-[11.5px]"
+                  onClick={() => m.onAdjustTaskTimer?.(task.id, -300)}
+                  title="Продлить работу на 5 минут (-5 мин отработано)"
+                >
+                  -5 мин
+                </button>
+                <button
+                  type="button"
+                  className="ui-btn ui-btn-sm ui-btn-primary flex-1 text-[11.5px]"
+                  onClick={() => m.onAdjustTaskTimer?.(task.id, undefined, 0)}
+                  title="Завершить работы немедленно (перевести к одобрению)"
+                >
+                  Завершить
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Бригада */}
           {task.crew.length > 0 && (

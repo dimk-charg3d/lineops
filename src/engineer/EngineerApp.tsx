@@ -597,7 +597,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
             if (pending.length > 0) {
               const batch = [...pending, pt];
               try {
-                const res = await fetch('/api/v1/track', {
+                const res = await apiFetch('api/v1/track', undefined, {
                   method: 'POST',
                   headers: {
                     'Content-Type': 'application/json',

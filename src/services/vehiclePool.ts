@@ -49,19 +49,19 @@ export const DEFAULT_PARKING_GSE: Partial<Record<VehicleKind, number>>[] = [
   { LIFT: 1, AVIONICS_TEST_SET: 1, FUEL_TRUCK: 1, OIL_TRUCK: 1, BORESCOPE_CART: 1, GPU: 1, NITROGEN_CART: 1, OXYGEN_CART: 1, AIR_START_UNIT: 1 }
 ];
 
-/** Спецтехника для полигона ВДНХ: полный комплект всех видов спецтранспорта для демо */
+/** Спецтехника для полигона ВДНХ: по 2 единицы каждого вида (для демо без перегрузки карты) */
 export const VDNKH_PARKING_GSE: Partial<Record<VehicleKind, number>> = {
-  LIFT: 10,
-  AVIONICS_TEST_SET: 10,
-  BORESCOPE_CART: 10,
-  OIL_TRUCK: 10,
-  GPU: 10,
-  NITROGEN_CART: 10,
-  HYDRAULIC_CART: 10,
-  WHEEL_CHANGE_TRUCK: 10,
-  FUEL_TRUCK: 10,
-  OXYGEN_CART: 10,
-  AIR_START_UNIT: 10
+  LIFT: 2,
+  AVIONICS_TEST_SET: 2,
+  BORESCOPE_CART: 2,
+  OIL_TRUCK: 2,
+  GPU: 2,
+  NITROGEN_CART: 2,
+  HYDRAULIC_CART: 2,
+  WHEEL_CHANGE_TRUCK: 2,
+  FUEL_TRUCK: 2,
+  OXYGEN_CART: 2,
+  AIR_START_UNIT: 2
 };
 
 function defaultGseFor(parkingId: string, index: number): Partial<Record<VehicleKind, number>> {

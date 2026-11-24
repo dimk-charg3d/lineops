@@ -1462,9 +1462,15 @@ export function createApp({
     return { byMethod: undefined, params: {} };
   };
 
+  const CORS_HEADERS = {
+    'access-control-allow-origin': '*',
+    'access-control-allow-methods': 'GET, POST, PUT, DELETE, PATCH, OPTIONS',
+    'access-control-allow-headers': 'Content-Type, Authorization, x-room, x-request-id'
+  };
+
   const send = (ctx, status, out) => {
     const { res } = ctx;
-    const base = { 'x-request-id': ctx.reqId, 'cache-control': 'no-store' };
+    const base = { 'x-request-id': ctx.reqId, 'cache-control': 'no-store', ...CORS_HEADERS };
     if (out?.[RAW]) {
       res.writeHead(status, { ...base, 'content-type': out.type, ...out.headers });
       res.end(out.body);
@@ -1484,6 +1490,12 @@ export function createApp({
     const url = new URL(req.url, 'http://x');
     const ctx = { req, res, url, reqId: requestIdOf(req), ip: clientIp(req), actor: null, errorCode: null, log: null, route: null };
     ctx.log = log.child({ reqId: ctx.reqId });
+
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, { 'x-request-id': ctx.reqId, ...CORS_HEADERS });
+      res.end();
+      return;
+    }
     const path = normalizePath(url.pathname);
     let matched;
     try { matched = matchPath(path); } catch { matched = { byMethod: undefined, params: {} }; }

@@ -640,11 +640,29 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
     const raw = obj.trim();
     const lower = raw.toLowerCase();
 
-    // 1. Инженер / авиатехник (e-01, e-1, engineer-1, tech-01, worker-1, w-*, табельный номер, имя)
+    // 1. Инженер / авиатехник (AT-0001, e-01, e-1, engineer-1, tech-01, worker-1, w-*, табельный номер, имя)
     const workers = s.workers || [];
     let w = workers.find(x => x.id === raw || x.employeeNumber === raw || x.id.toLowerCase() === lower || x.employeeNumber?.toLowerCase() === lower);
     if (!w) {
-      const engMatch = lower.match(/^(?:engineer|tech|worker|eng|w|e|b1|b2|a)[-_]?(\d+)$/i);
+      const atMatch = lower.match(/^at[-_]?(\d+)$/i);
+      if (atMatch) {
+        const numPart = parseInt(atMatch[1], 10);
+        if (Number.isFinite(numPart) && numPart > 0) {
+          const pad4 = numPart.toString().padStart(4, '0');
+          const pad2 = numPart.toString().padStart(2, '0');
+          w = workers.find(x =>
+            x.employeeNumber === `AT-${pad4}` ||
+            x.employeeNumber === `AT-${pad2}` ||
+            x.employeeNumber === `AT-${numPart}` ||
+            x.id.toLowerCase() === `at-${pad4}` ||
+            x.id.toLowerCase() === `at-${pad2}` ||
+            x.id.toLowerCase() === `at-${numPart}`
+          ) ?? workers[numPart - 1];
+        }
+      }
+    }
+    if (!w) {
+      const engMatch = lower.match(/^(?:engineer|tech|worker|eng|w|e|b1|b2|at|a)[-_]?(\d+)$/i);
       if (engMatch) {
         const numPart = parseInt(engMatch[1], 10);
         if (Number.isFinite(numPart) && numPart > 0) {

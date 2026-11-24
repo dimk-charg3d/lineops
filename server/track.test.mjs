@@ -178,4 +178,118 @@ describe('Контракт ИТ-2026: POST /api/v1/track и полигон ВД�
     const outside = engine.isInStandZone('MS-01', { lat: 55.84000, lon: 37.65000 });
     expect(outside).toBe(false);
   });
+
+  it('поддерживает CORS и OPTIONS 204 для itsim.geolaba.net', async () => {
+    const { base } = await start();
+
+    const optRes = await fetch(`${base}/api/v1/track`, {
+      method: 'OPTIONS',
+      headers: {
+        'Origin': 'https://itsim.geolaba.net',
+        'Access-Control-Request-Method': 'POST'
+      }
+    });
+    expect(optRes.status).toBe(204);
+    expect(optRes.headers.get('access-control-allow-origin')).toBe('*');
+    expect(optRes.headers.get('access-control-allow-methods')).toContain('POST');
+
+    const postRes = await fetch(`${base}/api/v1/track`, {
+      method: 'POST',
+      headers: {
+        'Origin': 'https://itsim.geolaba.net',
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        obj: 'AT-0001',
+        lat: 55.8312,
+        lon: 37.6359,
+        t: '2026-12-03T09:14:20.123Z'
+      })
+    });
+    expect(postRes.status).toBe(200);
+    expect(postRes.headers.get('access-control-allow-origin')).toBe('*');
+  });
+
+  it('принимает точки для всех агентов ВДНХ (AT-0001..AT-0007 и vehicle-01..03)', async () => {
+    const { base } = await start();
+    const agents = [
+      'AT-0001', 'AT-0002', 'AT-0003', 'AT-0004', 'AT-0005', 'AT-0006', 'AT-0007',
+      'vehicle-01', 'vehicle-02', 'vehicle-03'
+    ];
+
+    for (const obj of agents) {
+      const res = await fetch(`${base}/api/v1/track`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          obj,
+          lat: 55.8312,
+          lon: 37.6359,
+          t: '2026-12-03T09:14:20.123Z'
+        })
+      });
+      expect(res.status).toBe(200);
+      const data = await res.json();
+      expect(data.accepted).toBe(true);
+      expect(data.applied).toBe(true);
+    }
+  });
+
+  it('управляет паузой движения агента (п. 3.1 ТЗ)', () => {
+    const engine = new ShiftEngine({ airfieldMode: 'VDNKH' });
+    const worker = engine.getState().workers[0];
+    expect(worker).toBeDefined();
+
+    engine.dispatch({
+      type: 'TOGGLE_WORKER_MOVEMENT_PAUSE',
+      workerId: worker.id,
+      paused: true
+    });
+    expect(engine.getState().workers.find(x => x.id === worker.id)?.movementPaused).toBe(true);
+
+    engine.dispatch({
+      type: 'TOGGLE_WORKER_MOVEMENT_PAUSE',
+      workerId: worker.id,
+      paused: false
+    });
+    expect(engine.getState().workers.find(x => x.id === worker.id)?.movementPaused).toBe(false);
+  });
+
+  it('управляет таймером заявки и досрочным завершением (п. 3.2 ТЗ)', () => {
+    const engine = new ShiftEngine({ airfieldMode: 'VDNKH' });
+    const state = engine.getState();
+    const task = {
+      id: 'TASK-TEST-TIMER',
+      flightNumber: 'SU-100',
+      aircraftReg: 'RA-73101',
+      standLabel: '101',
+      status: 'WORKING',
+      category: 'B1',
+      crew: [],
+      elapsedWorkSec: 100,
+      targetWorkSec: 600,
+      createdAtSimSec: state.simClockSec
+    };
+    engine.tasks = [task, ...engine.tasks];
+
+    engine.dispatch({ type: 'ADJUST_TASK_TIMER', taskId: 'TASK-TEST-TIMER', deltaSec: 300 });
+    expect(engine.getState().tasks.find(x => x.id === 'TASK-TEST-TIMER')?.elapsedWorkSec).toBe(400);
+
+    engine.dispatch({ type: 'ADJUST_TASK_TIMER', taskId: 'TASK-TEST-TIMER', deltaSec: -300 });
+    expect(engine.getState().tasks.find(x => x.id === 'TASK-TEST-TIMER')?.elapsedWorkSec).toBe(100);
+
+    engine.dispatch({ type: 'ADJUST_TASK_TIMER', taskId: 'TASK-TEST-TIMER', setRemainingSec: 0 });
+    expect(engine.getState().tasks.find(x => x.id === 'TASK-TEST-TIMER')?.status).toBe('AWAITING_CLOSE');
+  });
+
+  it('поддерживает принудительный спецтранспорт (п. 3.3 ТЗ)', () => {
+    const engine = new ShiftEngine({ airfieldMode: 'VDNKH' });
+    const worker = engine.getState().workers[0];
+
+    engine.dispatch({ type: 'UPDATE_WORKER', workerId: worker.id, updates: { vehicle: 'APRON_VEHICLE' } });
+    expect(engine.getState().workers.find(x => x.id === worker.id)?.vehicle).toBe('APRON_VEHICLE');
+
+    engine.dispatch({ type: 'SET_REGULATION', regulation: { forceVehicle: true } });
+    expect(engine.getState().regulation.forceVehicle).toBe(true);
+  });
 });

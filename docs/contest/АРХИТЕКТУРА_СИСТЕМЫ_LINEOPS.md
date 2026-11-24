@@ -54,8 +54,8 @@ flowchart TD
 
     subgraph TASK_FSM["5. Автомат состояний заявки (Task FSM & Workflow)"]
         FSM_CHAIN["Штатная цепочка согласования<br/>Экипаж/ЦПУ -> Диспетчер ОТО -> Инженер<br/>[Крит. 13]"]
-        FSM_STATES["FSM жизненного цикла заявки<br/>REPORTED->UNASSIGNED->ASSIGNED->EN_ROUTE->ARRIVED->IN_PROGRESS->COMPLETED<br/>[Крит. 15]"]
-        FSM_PROTECT["Защита начатых работ<br/>Блокировка снятия IN_PROGRESS без Нач. смены<br/>[Крит. 14, 15]"]
+        FSM_STATES["FSM жизненного цикла заявки<br/>QUEUED->DISPATCHED->WORKING->AWAITING_CLOSE->COMPLETED<br/>[Крит. 15]"]
+        FSM_PROTECT["Защита начатых работ<br/>Блокировка снятия WORKING без Нач. смены<br/>[Крит. 14, 15]"]
     end
 
     subgraph ENGINEER_EDGE["6. Мобильный контур инженера (Engineer Edge PWA)"]

@@ -15,7 +15,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Download, Printer, X, FileText } from 'lucide-react';
-import type { OtoTask } from '../types';
+import type { AirfieldMode, OtoTask } from '../types';
 import type { TechLogEntry } from '../services/techLog';
 import { buildShiftMelHil, downloadMelHilPdf, printMelHilDocument, MelHilReport } from '../services/melHilService';
 
@@ -27,6 +27,7 @@ interface MelHilModalProps {
   simClockSec?: number;
   shiftStartHour?: number;
   chiefEngineerName?: string;
+  airfieldMode?: AirfieldMode;
 }
 
 type CategoryFilter = 'ALL' | 'A' | 'B' | 'C' | 'D';
@@ -38,13 +39,14 @@ export const MelHilModal: React.FC<MelHilModalProps> = ({
   techLogEntries = [],
   simClockSec = 0,
   shiftStartHour = 8,
-  chiefEngineerName = 'Кузнецов А. В. (Начальник смены ОТО / MCC)'
+  chiefEngineerName = 'Кузнецов А. В. (Начальник смены ОТО / MCC)',
+  airfieldMode = 'SVO'
 }) => {
   const [filter, setFilter] = useState<CategoryFilter>('ALL');
 
   const report: MelHilReport = useMemo(() => {
-    return buildShiftMelHil(tasks, techLogEntries, simClockSec, shiftStartHour, chiefEngineerName);
-  }, [tasks, techLogEntries, simClockSec, shiftStartHour, chiefEngineerName]);
+    return buildShiftMelHil(tasks, techLogEntries, simClockSec, shiftStartHour, chiefEngineerName, airfieldMode);
+  }, [tasks, techLogEntries, simClockSec, shiftStartHour, chiefEngineerName, airfieldMode]);
 
   const filteredEntries = useMemo(() => {
     if (filter === 'ALL') return report.entries;

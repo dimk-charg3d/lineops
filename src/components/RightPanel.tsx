@@ -134,6 +134,7 @@ export const RightPanel = React.memo<RightPanelProps>(props => {
                 <div className="flex items-center gap-1.5 text-[13px] font-semibold">
                   <QrIcon className="w-4 h-4 text-sky-400" />
                   <span>QR для экипажа</span>
+                  <span className="ui-tag ui-tag-warn text-[10px]">только демо</span>
                 </div>
                 <button
                   type="button"
@@ -156,8 +157,11 @@ export const RightPanel = React.memo<RightPanelProps>(props => {
               >
                 {link}
               </a>
-              <div className="text-[10.5px] text-center" style={{ color: 'var(--text-3)' }}>
+              <div className="text-[10.5px] text-center leading-snug" style={{ color: 'var(--text-3)' }}>
                 Сканируйте камерой телефона для подачи заявки с борта
+              </div>
+              <div className="w-full text-[10.5px] text-amber-400/90 leading-snug text-center pt-1 border-t" style={{ borderColor: 'var(--border)' }}>
+                ⚠️ Демо-функция: в реальной эксплуатации заявки с борта принимаются по регламентным каналам (УКВ / ACARS / АСУ).
               </div>
             </div>
           )}

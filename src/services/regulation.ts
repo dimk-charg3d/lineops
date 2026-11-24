@@ -37,6 +37,8 @@ export interface Regulation extends DispatchTuning {
   requireCloseApproval: boolean;
   /** Отключение перемещения специалистов по перрону (мгновенное прибытие к ВС и на базы) */
   disableMovement: boolean;
+  /** Принудительное использование спецтранспорта инженером (п. 3.3 ТЗ ИТ-2026: запрет пешего хода) */
+  forceVehicle: boolean;
   /** За сколько минут до норматива карточка вызова желтеет, мин */
   slaWarnMin: number;
   /** Сколько ждать ответа на обычный вызов до передачи другому, с */
@@ -222,6 +224,8 @@ export const REGULATION_PARAMS: RegulationParam[] = [
     hint: 'С какой скоростью тягач тащит борт с рулёжки на стоянку: по ней считается, что быстрее — чинить на месте или буксировать.' },
   { key: 'repairSpeedup', group: 'MOVE', kind: 'number', min: 1, max: 20, step: 1, unit: '×', label: 'Скорость ремонта в симуляции',
     hint: 'Работа на борту по справочнику идёт 10–30 минут. Здесь она сжимается, чтобы не ждать в демонстрации.' },
+  { key: 'forceVehicle', group: 'MOVE', kind: 'bool', label: 'Принудительный спецтранспорт',
+    hint: 'Инженеры всегда выезжают на спецавтомобиле (запрет пешего хода по п. 3.3 ТЗ)' },
 
   // --- Решение MCC ----------------------------------------------------------------------
   { key: 'mcc', group: 'MCC', kind: 'bool', label: 'Осмотр и решение MCC',
@@ -252,6 +256,7 @@ export const DEFAULT_REGULATION: Regulation = {
   dispatchMode: 'SEMI',
   requireCloseApproval: true,
   disableMovement: false,
+  forceVehicle: false,
   slaWarnMin: 5,
   replySec: 180,
   aogReplySec: 60,

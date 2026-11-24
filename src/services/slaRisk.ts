@@ -5,6 +5,7 @@
  * инженер стоит, остаток не тает, а время идёт — и риск появляется сам.
  */
 import type { OtoTask, TaskPriority, Worker } from '../types';
+import { canServe } from '../core/qualification';
 import { calculateTaskTransitProgressPct } from '../utils/progress';
 
 export interface SlaRisk {
@@ -60,7 +61,8 @@ export function slaRisks(
       const candidates = workers.filter(w =>
         !assignedIds.has(w.id) &&
         !w.offShift &&
-        (w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING' || w.status === 'RETURNING_TO_BASE')
+        (w.status === 'FREE_STATIONARY' || w.status === 'FREE_PATROLLING' || w.status === 'RETURNING_TO_BASE') &&
+        canServe(w, t.categoryCode, t.aircraftType)
       );
       if (candidates.length > 0) {
         let bestCandidate: Worker | null = null;

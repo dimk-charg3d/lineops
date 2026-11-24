@@ -13,6 +13,7 @@ import { Mic, MicOff, Check, X, Volume2, Sparkles, AlertCircle, Radio } from 'lu
 import { VoiceRecognitionSession, WakeWordSession, isSpeechRecognitionSupported, radioAudio, SpeechRecognitionCallbacks } from '../services/voiceRecognition';
 import { WhisperSession, isWhisperAvailable } from '../services/whisperStt';
 import { VoiceAction, VoiceContextCall, resolveVoiceCommand } from '../services/voiceCommandParser';
+import { apiFetch } from '../services/serverLink';
 import type { FaultCatalogState } from '../constants/faultCatalog';
 
 const WAKE_STORAGE_KEY = 'lineops.voice.wake';
@@ -136,8 +137,8 @@ export function VoiceDispatchWidget({
       return;
     }
 
-    // Семантический ИИ-фоллбек: если регулярка не совпала, запрашиваем разбор свободной речи у Copilot AI (/api/ai/parse-call)
-    void fetch('/api/ai/parse-call', {
+    // Семантический ИИ-фоллбек: если регулярка не совпала, запрашиваем разбор свободной речи у Copilot AI (api/ai/parse-call)
+    void apiFetch('api/ai/parse-call', undefined, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text })

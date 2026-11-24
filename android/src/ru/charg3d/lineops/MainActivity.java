@@ -77,7 +77,7 @@ public class MainActivity extends Activity {
             tts = new TextToSpeech(getApplicationContext(), status -> {
                 if (status == TextToSpeech.SUCCESS && tts != null) {
                     tts.setLanguage(new Locale("ru", "RU"));
-                    tts.setPitch(0.75f);
+                    tts.setPitch(1.0f);
                 }
             });
         } catch (Exception ignored) {}

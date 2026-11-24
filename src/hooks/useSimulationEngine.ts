@@ -255,6 +255,7 @@ export function useSimulationEngine(
   const unassignWorker = useCallback((taskId: string, workerId: string, reason: string) => send({ type: 'UNASSIGN', taskId, workerId, reason }), [send]);
   const approveCompletion = useCallback((taskId: string, note?: string) => send({ type: 'APPROVE_COMPLETION', taskId, by: 'диспетчер', ...(note ? { note } : {}) }), [send]);
   const rejectCompletion = useCallback((taskId: string, reason: string) => send({ type: 'REJECT_COMPLETION', taskId, reason }), [send]);
+  const adjustTaskTimer = useCallback((taskId: string, deltaSec?: number, setRemainingSec?: number) => send({ type: 'ADJUST_TASK_TIMER', taskId, deltaSec, setRemainingSec }), [send]);
   const finishWork = useCallback((taskId: string, note?: string) => send({ type: 'FINISH_WORK', taskId, ...(note ? { note } : {}) }), [send]);
   const arrivedOnSite = useCallback((taskId: string, workerId?: string) => send({ type: 'ARRIVED_ON_SITE', taskId, workerId }), [send]);
 
@@ -387,6 +388,7 @@ export function useSimulationEngine(
     unassignWorker,
     approveCompletion,
     rejectCompletion,
+    adjustTaskTimer,
     finishWork,
     arrivedOnSite,
     decideCascade,

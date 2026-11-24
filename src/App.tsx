@@ -390,6 +390,7 @@ export function App() {
     unassignWorker,
     approveCompletion,
     rejectCompletion,
+    adjustTaskTimer,
     finishWork,
     arrivedOnSite,
     decideCascade,
@@ -1591,7 +1592,7 @@ export function App() {
             simClockSec={simClockSec}
             othersWaiting={awaitingCloseTasks.length - 1}
             onApprove={(taskId, note) => { approveCompletion(taskId, note); setClosingTaskId(null); }}
-            onReject={(taskId, reason) => { cancelTask(taskId, reason); setClosingTaskId(null); }}
+            onReject={(taskId, reason) => { rejectCompletion(taskId, reason); setClosingTaskId(null); }}
             onLater={() => setClosingTaskId(null)}
           />
         )}
@@ -1719,6 +1720,7 @@ export function App() {
             simClockSec={simClockSec}
             shiftStartHour={shiftStartHour}
             chiefEngineerName={effectiveShiftOperators.shiftLead?.fullName || 'Кузнецов А. В. (Начальник смены ОТО / MCC)'}
+            airfieldMode={airfieldMode}
           />
         )}
 
@@ -2100,6 +2102,7 @@ export function App() {
           onUnassign={unassignWorker}
           onApproveCompletion={approveCompletion}
           onRejectCompletion={rejectCompletion}
+          onAdjustTaskTimer={adjustTaskTimer}
           onCascadeDecision={decideCascade}
           onMccDecision={mccDecision}
           onSetPriority={handleSetPriorityDispatcher}

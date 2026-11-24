@@ -54,6 +54,8 @@ export interface RightPanelProps {
   /** Вернуть вызов на доработку */
   onRejectCompletion?: (taskId: string, reason: string) => void;
   onCascadeDecision: (taskId: string, workerId: string, approve: boolean) => void;
+  /** Регулировка таймера выполнения заявки: добавить/отнять секунды или задать остаток */
+  onAdjustTaskTimer?: (taskId: string, deltaSec?: number, setRemainingSec?: number) => void;
   /** Решение MCC по дефекту после осмотра (начальник смены) */
   onMccDecision?: (taskId: string, input: MccDecisionInput) => void;
   /** Приоритет вызова в обе стороны; пересчёт очереди и назначений делает ядро */

@@ -66,6 +66,10 @@ export type EngineCommand =
   | { type: 'UPDATE_WORKER'; workerId: string; updates: Partial<Worker> }
   /** Диспетчер перетащил свободного сотрудника: он идёт оттуда на базу, оставаясь доступным для вызовов */
   | { type: 'MOVE_WORKER'; workerId: string; x: number; y: number }
+  /** Остановка/пауза движения агента без сброса маршрута (п. 3.1 ТЗ ИТ-2026) */
+  | { type: 'TOGGLE_WORKER_MOVEMENT_PAUSE'; workerId: string; paused?: boolean }
+  /** Изменение таймера заявки: сократить время или ускорить (п. 3.2 ТЗ ИТ-2026) */
+  | { type: 'ADJUST_TASK_TIMER'; taskId: string; deltaSec?: number; setRemainingSec?: number }
   | { type: 'VEHICLE_GPS_FIX'; vehicleId: string; x: number; y: number; accuracyM?: number }
   | { type: 'AIRCRAFT_GPS_FIX'; aircraftId: string; x: number; y: number; accuracyM?: number }
   | { type: 'CONFIGURE_SHIFT'; b1: number; b2: number; catA: number; vehicles: number; couriers?: number }
@@ -129,7 +133,8 @@ export type EngineEvent =
   | { type: 'decision'; simSec: number; stat: DispatchStat; task: OtoTask }
   | { type: 'alert'; kind: 'AOG_NO_REPLY'; simSec: number; taskId: string; workerId: string; workerName: string; standLabel: string }
   | { type: 'alert'; kind: 'PRIORITY_CHANGED'; simSec: number; taskId: string; standLabel: string; from: TaskPriority; to: TaskPriority; by: PriorityActor; workerName?: string }
-  | { type: 'logistics'; simSec: number; taskId: string; plan: PartPlan };
+  | { type: 'logistics'; simSec: number; taskId: string; plan: PartPlan }
+  | { type: 'journal'; kind: 'sla_risk_warning' | 'sla_breached' | 'route_recalculated' | 'fsm_transition_blocked'; simSec: number; data: Record<string, any> };
 
 /** Всё, что показывает интерфейс */
 export interface EngineState {

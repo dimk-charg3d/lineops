@@ -493,19 +493,6 @@ export function computeCustomAirfieldRoute(
   let startNode = attachPointToGraph(start, graph);
   let targetNode = attachPointToGraph(target, graph);
 
-  // Если целевая точка недостижима на изолированной сети, выполняем безопасный фоллбэк с допуском
-  if ((startNode < 0 || targetNode < 0) && !options?.allowRunway) {
-    effectiveConns = getEffectiveConnections(connections, isVeh, true);
-    entry = cachedGraph(elements, effectiveConns);
-    base = entry.graph;
-    graph = { vertices: base.vertices.slice(), edges: base.edges, adj: base.adj.slice() };
-    vertices = graph.vertices;
-    adj = graph.adj;
-    baseVertexCount = vertices.length;
-    startNode = attachPointToGraph(start, graph);
-    targetNode = attachPointToGraph(target, graph);
-  }
-
   if (startNode < 0 || targetNode < 0) {
     return remember({ points: [], waypoints: [], distanceMeters: Infinity, reachable: false });
   }
@@ -537,11 +524,6 @@ export function computeCustomAirfieldRoute(
         heap.push(edge.to, alt);
       }
     }
-  }
-
-  // Если путь не найден при строгой фильтрации, повторяем с допуском полос
-  if (distTimeSec[targetNode] === Infinity && !options?.allowRunway) {
-    return computeCustomAirfieldRoute(start, target, elements, connections, { ...options, allowRunway: true });
   }
 
   // Reconstruct graph path
@@ -679,7 +661,7 @@ export function calculateModularWorkerEta(
       }
     }
     const viaEta = best ? Math.max(0.2, Number(best.eta.toFixed(1))) : Infinity;
-    if (best && route.reachable && (requiredVehicle || viaEta < etaMinutes)) {
+    if (best && route.reachable && (requiredVehicle || getRegulation().forceVehicle || viaEta < etaMinutes)) {
       const vKindLabel = requiredVehicle && VEHICLE_KIND_LABELS[requiredVehicle] ? ` (${VEHICLE_KIND_LABELS[requiredVehicle]})` : '';
       return {
         workerId: worker.id,

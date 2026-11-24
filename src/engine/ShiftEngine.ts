@@ -32,7 +32,8 @@ import {
   DeferredDefect, MccFinding, MccReview, TaskClosure, VehicleType
 } from '../types/index';
 import { MCC_FINDING_SEC, MCC_DECISION_LABEL, defaultMelRef, mccDecisionError, melDueAtMs, partRemainingMin, proposeMccDecision, type MccDecisionInput } from '../services/mcc';
-import { SVO_STANDS, REAL_SVO_FACILITIES, SVO_RUNWAY_MID_Y, SVO_SCHEME, VDNKH_ELEMENTS, VDNKH_CONNECTIONS, VDNKH_DECOR, VDNKH_GEO, VDNKH_STANDS, VDNKH_FACILITIES, VDNKH_SERVICE_ZONES } from '../constants/index';
+import { SVO_STANDS, REAL_SVO_FACILITIES, SVO_RUNWAY_MID_Y, SVO_SCHEME, VDNKH_ELEMENTS, VDNKH_CONNECTIONS, VDNKH_DECOR, VDNKH_GEO, VDNKH_STANDS, VDNKH_FACILITIES, VDNKH_SERVICE_ZONES, VDNKH_PARTS_STORES } from '../constants/index';
+import { checkTaskTransition } from '../core/taskFsm';
 import {
   getSvoPatrolWaypoints,
   svoWaypointsFrom,
@@ -204,6 +205,8 @@ export class ShiftEngine {
   private manualAck: ReadonlySet<string> = new Set();
   /** С какого момента не уменьшается остаток пути: только для аномалий, в снимок не входит */
   private routeWatch: RouteWatch = {};
+  private slaWarnedTasks = new Set<string>();
+  private slaBreachedTasks = new Set<string>();
   /** Смены покинутых аэропортов (engine/airports.ts): вернулись — смена та же */
   private airports: Record<string, AirfieldSnapshot> = {};
   /** Какой аэропорт сейчас: 'VDNKH', 'SVO' или отпечаток схемы своего полигона */
@@ -283,9 +286,9 @@ export class ShiftEngine {
     }
     activateRegulation(this.regulation);
     this.airportKey = airportKeyOf(this.airfieldMode, this.customElements, this.customConnections);
-    // Дефолтная смена: для ВДНХ всегда ровно 10 человек (B1: 5, B2: 2, Cat A: 3), для SVO — 44 (24, 8, 12)
+    // Дефолтная смена: для ВДНХ ровно 7 человек по геоданным финала (B1: 4, B2: 1, Cat A: 2, 3 машины), для SVO — 44 (24, 8, 12)
     const defaultShiftCounts: ShiftCounts = this.airfieldMode === 'VDNKH'
-      ? { b1: 5, b2: 2, catA: 3, vehicles: 4 }
+      ? { b1: 4, b2: 1, catA: 2, vehicles: 3 }
       : { b1: 24, b2: 8, catA: 12, vehicles: 20 };
     this.shiftCounts = opts.shiftCounts ?? defaultShiftCounts;
     this.simSpeed = opts.simSpeed ?? 5;
@@ -408,6 +411,8 @@ export class ShiftEngine {
       case 'CREATE_CALL': return cmd.auto ? this.insertTask(cmd.task) : this.submitTask(cmd.task);
       case 'GPS_FIX': return this.gpsFix(cmd);
       case 'GPS_CLEAR': return this.clearGpsFix(cmd.workerId);
+      case 'VEHICLE_GPS_FIX': return this.vehicleGpsFix(cmd);
+      case 'AIRCRAFT_GPS_FIX': return this.aircraftGpsFix(cmd);
       case 'ADD_FAULT_TYPE': return this.addFaultType(cmd.name, cmd.ata, cmd.category);
       case 'SUBMIT_REQUEST': return this.submitRequest(cmd.request);
       case 'REJECT_REQUEST': return this.rejectRequest(cmd.requestId, cmd.reason);
@@ -422,6 +427,8 @@ export class ShiftEngine {
       case 'CASCADE_DECISION': return this.decideCascade(cmd.taskId, cmd.workerId, cmd.approve);
       case 'UPDATE_WORKER': return this.updateWorker(cmd.workerId, cmd.updates);
       case 'MOVE_WORKER': return this.moveWorker(cmd.workerId, cmd.x, cmd.y);
+      case 'TOGGLE_WORKER_MOVEMENT_PAUSE': return this.toggleWorkerMovementPause(cmd.workerId, cmd.paused);
+      case 'ADJUST_TASK_TIMER': return this.adjustTaskTimer(cmd.taskId, cmd.deltaSec, cmd.setRemainingSec);
       case 'CONFIGURE_SHIFT': return this.applyShiftConfig(cmd.b1, cmd.b2, cmd.catA, cmd.vehicles, cmd.couriers);
       case 'SET_VEHICLE_PARK': return this.setVehiclePark(cmd.parkings);
       case 'ADD_WORKER': return this.addWorker(cmd.worker);
@@ -524,7 +531,7 @@ export class ShiftEngine {
       const stand = this.standById.get(out.standId);
       const byId = new Map(this.workers.map(w => [w.id, w]));
       const [choice] = stand
-        ? planPartLogistics([{ task: { ...out, part: draft.part, tool: draft.tool }, stand, crewWorkers: out.crew.map(m => byId.get(m.workerId)).filter((w): w is Worker => !!w) }], this.couriers, this.simClockSec, SVO_PARTS_STORES, 'global', (store, part) => stockQty(this.partsStock, store, part))
+        ? planPartLogistics([{ task: { ...out, part: draft.part, tool: draft.tool }, stand, crewWorkers: out.crew.map(m => byId.get(m.workerId)).filter((w): w is Worker => !!w) }], this.couriers, this.simClockSec, this.airfieldMode === 'VDNKH' ? VDNKH_PARTS_STORES : SVO_PARTS_STORES, 'global', (store, part) => stockQty(this.partsStock, store, part))
         : [];
       const crew = choice?.carrierMember ? out.crew.map(m => (m.workerId === choice.carrierMember!.workerId ? choice.carrierMember! : m)) : out.crew;
       return { ...base, crew, partPlan: choice?.plan };
@@ -540,7 +547,17 @@ export class ShiftEngine {
   /** Риски по норме прибытия: те же, что в кабинете начальника смены */
   slaRisks(): SlaRisk[] {
     this.enter();
-    return slaRisks(this.tasks, this.workers, this.simClockSec, this.regulation.slaWarnMin);
+    return slaRisks(
+      this.tasks,
+      this.workers,
+      this.simClockSec,
+      this.regulation.slaWarnMin,
+      (w, standId) => {
+        const s = this.standById.get(standId);
+        return s ? this.calculateEta(w, s).etaMinutes : null;
+      },
+      this.standById
+    );
   }
 
   clearGpsFix(workerId: string) {
@@ -654,7 +671,19 @@ export class ShiftEngine {
   /** Диспетчер / начальник смены одобряет закрытие заявки и оформляет CRS */
   private approveCompletion(taskId: string, by = 'диспетчер', note?: string) {
     const doneTask = this.tasks.find(t => t.id === taskId);
-    if (!doneTask || (doneTask.status !== 'AWAITING_CLOSE' && doneTask.status !== 'WORKING')) return;
+    if (!doneTask) return;
+    if (doneTask.status !== 'AWAITING_CLOSE' && doneTask.status !== 'WORKING') {
+      const verdict = checkTaskTransition(doneTask.status, 'COMPLETED', true);
+      if (!verdict.allowed) {
+        this.emit({
+          type: 'journal',
+          kind: 'fsm_transition_blocked',
+          simSec: this.simClockSec,
+          data: { taskId: doneTask.id, from: doneTask.status, to: 'COMPLETED', reason: verdict.reason }
+        });
+      }
+      return;
+    }
 
     const completedAtSim = this.simClockSec;
     const workerIdx = new Map(this.workers.map(w => [w.id, w]));
@@ -1077,10 +1106,12 @@ export class ShiftEngine {
   }
 
 
-  private calculateEta = (w: Worker, s: Stand, elements?: AirportElement[], connections?: AirportConnection[], reqVeh?: VehicleKind): TaskCrewMember =>
-    this.isCustomMode
-      ? calculateModularWorkerEta(w, s, this.customElements, this.customConnections, reqVeh)
-      : calculateWorkerToStandEta(w, s, undefined, undefined, reqVeh);
+  private calculateEta = (w: Worker, s: Stand, elements?: AirportElement[], connections?: AirportConnection[], reqVeh?: VehicleKind): TaskCrewMember => {
+    const worker = this.regulation.forceVehicle ? { ...w, vehicle: 'APRON_VEHICLE' as const } : w;
+    return this.isCustomMode
+      ? calculateModularWorkerEta(worker, s, this.customElements, this.customConnections, reqVeh)
+      : calculateWorkerToStandEta(worker, s, undefined, undefined, reqVeh);
+  };
 
   /** «Интуитивный» диспетчер одинаков для обоих режимов: выбор по прямой, ETA — по дорогам */
   private findNaiveNearest = (cat: CategoryCode, s: Stand, wrks: Worker[], busy?: Set<string>) =>
@@ -1249,7 +1280,7 @@ export class ShiftEngine {
     } else {
       this.roster = { added: [], removed: [] };
       if (mode === 'VDNKH') {
-        this.shiftCounts = { b1: 5, b2: 2, catA: 3, vehicles: 4 };
+        this.shiftCounts = { b1: 4, b2: 1, catA: 2, vehicles: 3 };
       }
       this.workers = this.spawnShift();
       this.tasks = [];
@@ -2163,6 +2194,7 @@ export class ShiftEngine {
       this.prunePhantoms();
       this.expireClosures();
       this.updateEmergencyRoll();
+      this.checkSlaJournal();
       this.checkScenarioCompletion();
       this.touch();
     }
@@ -2176,6 +2208,69 @@ export class ShiftEngine {
   }
 
 
+
+  private vehicleGpsFix(cmd: { vehicleId: string; x: number; y: number; accuracyM?: number }) {
+    const idx = this.couriers.findIndex(c => c.id === cmd.vehicleId);
+    if (idx >= 0) {
+      this.couriers = this.couriers.map(c => c.id === cmd.vehicleId ? { ...c, x: cmd.x, y: cmd.y } : c);
+    } else {
+      const storeId = this.airfieldMode === 'VDNKH' ? 'STORE_1' : 'AK_4';
+      this.couriers = [
+        ...this.couriers,
+        { id: cmd.vehicleId, label: cmd.vehicleId, storeId, x: cmd.x, y: cmd.y, status: 'IDLE' }
+      ];
+    }
+    this.touch();
+  }
+
+  private aircraftGpsFix(cmd: { aircraftId: string; x: number; y: number; accuracyM?: number }) {
+    const targetPhantom = this.phantoms.find(p => p.id === cmd.aircraftId || p.tailNumber === cmd.aircraftId);
+    if (targetPhantom) {
+      const updated = { ...targetPhantom, x: cmd.x, y: cmd.y };
+      this.phantoms = this.phantoms.map(p => (p.id === targetPhantom.id ? updated : p));
+      this.standById.set(updated.id, updated);
+      this.touch();
+      return;
+    }
+    const targetStand = this.activeStands.find(s => s.id === cmd.aircraftId || s.tailNumber === cmd.aircraftId);
+    if (targetStand) {
+      const updated = { ...targetStand, x: cmd.x, y: cmd.y };
+      this.activeStands = this.activeStands.map(s => (s.id === targetStand.id ? updated : s));
+      this.standById.set(updated.id, updated);
+      this.touch();
+      return;
+    }
+    this.placePhantom(cmd.aircraftId, cmd.x, cmd.y, 'B737-800');
+  }
+
+  private checkSlaJournal() {
+    const risks = slaRisks(this.tasks, this.workers, this.simClockSec, this.regulation.slaWarnMin);
+    for (const r of risks) {
+      if (r.slaLeftMin <= 0 && !this.slaBreachedTasks.has(r.taskId)) {
+        this.slaBreachedTasks.add(r.taskId);
+        this.emit({
+          type: 'journal',
+          kind: 'sla_breached',
+          simSec: this.simClockSec,
+          data: { taskId: r.taskId, standId: r.standId, standLabel: r.standLabel, slaLeftMin: r.slaLeftMin }
+        });
+      } else if (r.slaLeftMin > 0 && !this.slaWarnedTasks.has(r.taskId)) {
+        this.slaWarnedTasks.add(r.taskId);
+        this.emit({
+          type: 'journal',
+          kind: 'sla_risk_warning',
+          simSec: this.simClockSec,
+          data: {
+            taskId: r.taskId,
+            standId: r.standId,
+            standLabel: r.standLabel,
+            slaLeftMin: r.slaLeftMin,
+            alternativeWorkerName: r.alternativeWorkerName
+          }
+        });
+      }
+    }
+  }
 
   /** Движение сотрудников: посадка, путь по графу, возврат, обход сектора */
   private gpsFix(cmd: { workerId: string; x: number; y: number; accuracyM: number; relative?: boolean }) {
@@ -2260,14 +2355,29 @@ export class ShiftEngine {
     }
 
     // Если отклонение от планового маршрута > 25 м — выполняем автоматический пересчет Дейкстры от текущих координат
+    const deviationM = Math.round(best);
     const targetStand = currentTask ? (this.standById.get(currentTask.standId) || this.activeStands.find(s => s.id === currentTask.standId)) : undefined;
     if (best > 25 && targetStand) {
-      const liveWorker: Worker = { ...placed, x: fix.x, y: fix.y };
+      const liveWorker: Worker = { ...placed, x: fix.x, y: fix.y, routeDeviationMeters: deviationM };
       const recalculated = this.calculateEta(liveWorker, targetStand, undefined, undefined, currentTask?.requiredVehicle);
       if (recalculated && recalculated.waypoints && recalculated.waypoints.length >= 2) {
+        this.emit({
+          type: 'journal',
+          kind: 'route_recalculated',
+          simSec: this.simClockSec,
+          data: {
+            workerId: placed.id,
+            workerName: placed.name,
+            standId: targetStand.id,
+            standLabel: targetStand.label,
+            deviationM,
+            reason: 'отклонение от маршрута'
+          }
+        });
         return {
           worker: {
             ...placed,
+            routeDeviationMeters: deviationM,
             pathWaypoints: recalculated.waypoints,
             currentSegmentIndex: 0
           },
@@ -2276,7 +2386,7 @@ export class ShiftEngine {
       }
     }
 
-    return { worker: { ...placed, pathWaypoints: [{ x: fix.x, y: fix.y }, ...path.slice(nearest)], currentSegmentIndex: 0 }, settled: true };
+    return { worker: { ...placed, routeDeviationMeters: deviationM, pathWaypoints: [{ x: fix.x, y: fix.y }, ...path.slice(nearest)], currentSegmentIndex: 0 }, settled: true };
   }
 
   private moveWorkers(dtSec: number) {
@@ -2316,6 +2426,7 @@ export class ShiftEngine {
 
     const simSpeed = this.simSpeed;
     const nextWorkers = this.workers.map((original): Worker => {
+      if (original.movementPaused) return original;
       const followed = this.followGps(original);
       if (followed.settled) return followed.worker;
       const worker = followed.worker;
@@ -3457,6 +3568,35 @@ export class ShiftEngine {
     this.drainQueue();
   }
 
+  /** Пауза / возобновление движения агента без сброса маршрута (п. 3.1 ТЗ ИТ-2026) */
+  private toggleWorkerMovementPause(workerId: string, paused?: boolean) {
+    const w = this.workers.find(v => v.id === workerId);
+    if (!w) return;
+    const nextPaused = paused !== undefined ? paused : !w.movementPaused;
+    this.workers = this.workers.map(v => v.id === workerId ? { ...v, movementPaused: nextPaused } : v);
+    this.toast(`${w.name}: движение ${nextPaused ? 'поставлено на паузу' : 'возобновлено'}.`, 4000);
+    this.touch();
+  }
+
+  /** Изменение таймера заявки: сократить время или ускорить (п. 3.2 ТЗ ИТ-2026) */
+  private adjustTaskTimer(taskId: string, deltaSec?: number, setRemainingSec?: number) {
+    const task = this.tasks.find(t => t.id === taskId);
+    if (!task || task.status === 'COMPLETED') return;
+    if (setRemainingSec !== undefined) {
+      const target = task.targetWorkSec || 120;
+      task.elapsedWorkSec = Math.max(0, target - setRemainingSec);
+      if (setRemainingSec <= 0) {
+        task.elapsedWorkSec = target;
+        this.finishWork(taskId);
+        return;
+      }
+    } else if (deltaSec !== undefined) {
+      task.elapsedWorkSec = Math.max(0, (task.elapsedWorkSec || 0) + deltaSec);
+    }
+    this.toast(`Таймер заявки ${task.defectLabel || task.id} изменён.`, 3000);
+    this.touch();
+  }
+
   private updateWorker(workerId: string, updates: Partial<Worker>) {
     // Снять со смены можно только того, кто не на вызове; патрульный останавливается, вернувшись — идёт дальше
     if (updates.offShift && this.workers.find(w => w.id === workerId)?.currentTaskId) {
@@ -3654,7 +3794,7 @@ export class ShiftEngine {
   /** Смена на базах, вызовы и аналитика очищены */
   private resetShiftToOptimal(showToast: boolean) {
     if (this.airfieldMode === 'VDNKH') {
-      this.shiftCounts = { b1: 5, b2: 2, catA: 3, vehicles: 4 };
+      this.shiftCounts = { b1: 4, b2: 1, catA: 2, vehicles: 3 };
     }
     const { b1, b2, catA } = this.shiftCounts;
     // Новая смена на базах: перекличка прежних людей больше ни о ком

@@ -7,7 +7,7 @@
  * Сгенерировано из официального набора it2026_aero_geodata.zip.
  * ============================================================================
  */
-import type { AirportElement, AirportConnection, Stand, Facility } from '../types';
+import type { AirportElement, AirportConnection, Stand, Facility, CategoryCode, Category, VehicleKind } from '../types';
 import type { AirfieldDecor } from '../services/airportBuilder';
 
 export const VDNKH_NAME = 'ВДНХ (Аэропорт)';
@@ -14866,6 +14866,19 @@ export const VDNKH_DECOR: AirfieldDecor = {
   }
 };
 
+export const VDNKH_TAILS: Record<string, string> = {
+  'MS-01': 'RA-73106',
+  'MS-02': 'RA-73107',
+  'MS-03': 'RA-73108',
+  'MS-04': 'RA-73109',
+  'MS-05': 'RA-73103',
+  'MS-06': 'RA-73104',
+  'MS-07': 'RA-73105',
+  'MS-08': 'RA-73110',
+  'MS-09': 'RA-73101',
+  'MS-10': 'RA-73102'
+};
+
 export const VDNKH_STANDS: Stand[] = VDNKH_SERVICE_ZONES.map(z => ({
   id: z.code,
   label: z.label,
@@ -14874,7 +14887,8 @@ export const VDNKH_STANDS: Stand[] = VDNKH_SERVICE_ZONES.map(z => ({
   y: z.y,
   aircraftType: 'Airbus A320-200',
   airline: 'Аэрофлот (ВДНХ)',
-  status: 'IDLE'
+  status: 'IDLE',
+  tailNumber: VDNKH_TAILS[z.code]
 }));
 
 export const VDNKH_FACILITIES: Facility[] = [
@@ -14886,4 +14900,129 @@ export const VDNKH_FACILITIES: Facility[] = [
 export const VDNKH_PARTS_STORES = [
   { id: 'STORE_1', label: 'Склад №1', x: 53.1613, y: 39.9172, capacity: 50, shuttles: 1 },
   { id: 'STORE_2', label: 'Склад №2', x: 57.5794, y: 38.3114, capacity: 50, shuttles: 1 }
+];
+
+export interface VdnkhCrewPresetItem {
+  id: string;
+  employeeNumber: string;
+  name: string;
+  categoryCode: CategoryCode;
+  category: Category;
+  grade: string;
+  scopeDesc: string;
+  skills: string[];
+  x: number;
+  y: number;
+  baseId: string;
+  vehicle: 'WALK' | 'APRON_VEHICLE';
+  phone: string;
+}
+
+/** Состав смены полигона ВДНХ по официальным геоданным финала (engineers_positions.geojson) */
+export const VDNKH_CREW_PRESET: VdnkhCrewPresetItem[] = [
+  {
+    id: 'w-b1-01',
+    employeeNumber: 'AT-0001',
+    name: 'Лазарев П. В.',
+    categoryCode: 'B1',
+    category: 'ENGINES_AIRFRAME',
+    grade: 'Инженер',
+    scopeDesc: 'Двигатель;Планер',
+    skills: ['B1', 'A'],
+    x: 52.36,
+    y: 36.33,
+    baseId: 'DUTY_MAIN',
+    vehicle: 'WALK',
+    phone: '+7 (999) 000-0001'
+  },
+  {
+    id: 'w-b1-02',
+    employeeNumber: 'AT-0002',
+    name: 'Белов А. К.',
+    categoryCode: 'B1',
+    category: 'ENGINES_AIRFRAME',
+    grade: 'Техник',
+    scopeDesc: 'Двигатель;Планер',
+    skills: ['B1'],
+    x: 39.49,
+    y: 64.91,
+    baseId: 'DUTY_MAIN',
+    vehicle: 'APRON_VEHICLE',
+    phone: '+7 (999) 000-0002'
+  },
+  {
+    id: 'w-b1-03',
+    employeeNumber: 'AT-0003',
+    name: 'Голубев М. С.',
+    categoryCode: 'B1',
+    category: 'ENGINES_AIRFRAME',
+    grade: 'Техник',
+    scopeDesc: 'Двигатель;Планер',
+    skills: ['B1'],
+    x: 48.09,
+    y: 47.56,
+    baseId: 'DUTY_MAIN',
+    vehicle: 'WALK',
+    phone: '+7 (999) 000-0003'
+  },
+  {
+    id: 'w-a-01',
+    employeeNumber: 'AT-0004',
+    name: 'Тарасов Д. И.',
+    categoryCode: 'A',
+    category: 'GENERAL_MECHANIC',
+    grade: 'Стажёр',
+    scopeDesc: 'Двигатель;Планер',
+    skills: ['AM'],
+    x: 47.04,
+    y: 47.55,
+    baseId: 'DUTY_MAIN',
+    vehicle: 'WALK',
+    phone: '+7 (999) 000-0004'
+  },
+  {
+    id: 'w-b1-04',
+    employeeNumber: 'AT-0005',
+    name: 'Комаров В. Е.',
+    categoryCode: 'B1',
+    category: 'ENGINES_AIRFRAME',
+    grade: 'Техник',
+    scopeDesc: 'Двигатель;Планер',
+    skills: ['B1'],
+    x: 71.58,
+    y: 41.26,
+    baseId: 'HANGAR_MAIN',
+    vehicle: 'APRON_VEHICLE',
+    phone: '+7 (999) 000-0005'
+  },
+  {
+    id: 'w-b2-01',
+    employeeNumber: 'AT-0006',
+    name: 'Беляев И. Т.',
+    categoryCode: 'B2',
+    category: 'AVIONICS',
+    grade: 'Инженер',
+    scopeDesc: 'Радиоэлектронное и навигационное оборудование',
+    skills: ['B2'],
+    x: 57.63,
+    y: 38.97,
+    baseId: 'DUTY_MAIN',
+    vehicle: 'WALK',
+    phone: '+7 (999) 000-0006'
+  },
+  {
+    id: 'w-a-02',
+    employeeNumber: 'AT-0007',
+    name: 'Виноградов С. Н.',
+    categoryCode: 'A',
+    category: 'GENERAL_MECHANIC',
+    grade: 'Техник',
+    scopeDesc: 'Интерьерное оборудование',
+    skills: ['CAB'],
+    x: 63.24,
+    y: 41.91,
+    baseId: 'DUTY_MAIN',
+    vehicle: 'WALK',
+    phone: '+7 (999) 000-0007'
+  }
 ];
