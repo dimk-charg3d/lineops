@@ -864,6 +864,7 @@ export class ShiftHost {
         }
       }
       this.seenEngineers.add(client.workerId);
+      this.engine.setLiveWorker?.(client.workerId, true);
     }
     this.clients.add(client);
     if (isDesk(client.role) && !String(client.login).startsWith('tg:')) this.seenDesks.add(client.login);
@@ -913,6 +914,10 @@ export class ShiftHost {
     if (!this.clients.delete(client)) return;
     this.store.addEvent(this.now(), client.login, 'disconnect', { role: client.role, workerId: client.workerId ?? null });
     if (client.role === ROLES.ENGINEER) {
+      if (client.workerId) {
+        const stillConnected = [...this.clients].some(c => c !== client && c.role === ROLES.ENGINEER && c.workerId === client.workerId);
+        if (!stillConnected) this.engine.setLiveWorker?.(client.workerId, false);
+      }
       this.#syncManualAck();
       this.#presenceToDesks();
     } else if (isDesk(client.role)) {

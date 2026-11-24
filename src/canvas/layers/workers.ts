@@ -61,10 +61,12 @@ export function drawWorker(f: Frame, worker: Worker, pos: { x: number; y: number
   if (worker.status === 'WORKING_ON_SITE') color = C.working;
   if (isAog && worker.status !== 'RETURNING_TO_BASE') color = C.aog;
   if (worker.awaitingAck) color = C.awaiting;
+  // Инженер с живым GPS без активного вызова всегда зелёный (свободен), а не серый «возвращающийся»
+  if (worker.gps?.live && !worker.currentTaskId) color = C.free;
   const isBusy = worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE' || worker.status === 'WORKING_ON_SITE';
 
   ctx.save();
-  if (worker.offShift) ctx.globalAlpha = 0.35;   // не на смене: виден, но не в работе
+  if (worker.offShift && !worker.gps?.live) ctx.globalAlpha = 0.35;   // не на смене: виден, но не в работе
   ctx.translate(pos.x, pos.y);
   ctx.scale(mk, mk);
 

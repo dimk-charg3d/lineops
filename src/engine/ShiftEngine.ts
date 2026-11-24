@@ -542,7 +542,7 @@ export class ShiftEngine {
   }
 
   setLiveWorker(workerId: string, live = true) {
-    this.workers = this.workers.map(w => w.id === workerId ? { ...w, isLiveSession: live } : w);
+    this.workers = this.workers.map(w => w.id === workerId ? { ...w, isLiveSession: live, ...(live ? { offShift: false } : {}) } : w);
     return this.touch();
   }
 
@@ -2196,6 +2196,7 @@ export class ShiftEngine {
         x: cmd.x,
         y: cmd.y,
         isLiveSession: true,
+        offShift: false,
         gps: { live: true, accuracyM: cmd.accuracyM, ...(cmd.relative ? { relative: true } : {}) }
       };
     });
@@ -2213,9 +2214,22 @@ export class ShiftEngine {
     if (this.now() - fix.at > GPS_LOST_MS) {
       return { worker: worker.gps?.live ? { ...worker, gps: { ...worker.gps, live: false } } : worker, settled: false };
     }
-    const placed: Worker = { ...worker, x: fix.x, y: fix.y, isLiveSession: true, gps: { live: true, accuracyM: fix.accuracyM, ...(fix.relative ? { relative: true } : {}) } };
+    const placed: Worker = { ...worker, x: fix.x, y: fix.y, isLiveSession: true, offShift: false, gps: { live: true, accuracyM: fix.accuracyM, ...(fix.relative ? { relative: true } : {}) } };
     if (!worker.currentTaskId) {
-      return { worker: placed, settled: true };
+      const freeStatus = worker.isPatrolPreference ? 'FREE_PATROLLING' : 'FREE_STATIONARY';
+      const status = (worker.status === 'RETURNING_TO_BASE' || worker.status === 'WORKING_ON_SITE' || worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE')
+        ? freeStatus
+        : worker.status;
+      return {
+        worker: {
+          ...placed,
+          status,
+          homingToBase: undefined,
+          pathWaypoints: undefined,
+          currentSegmentIndex: undefined
+        },
+        settled: true
+      };
     }
     if (worker.status === 'BOARDING_VEHICLE') return { worker: placed, settled: false };
     if (worker.status !== 'IN_TRANSIT' && worker.status !== 'RETURNING_TO_BASE') return { worker: placed, settled: true };
@@ -2450,6 +2464,18 @@ export class ShiftEngine {
       return patrol.length >= 2
         ? { ...w, status: 'FREE_PATROLLING', homingToBase: undefined, currentTaskId: undefined, pathWaypoints: startFromHere(w.x, w.y, patrol), pathSpeedPctPerSimSec: undefined, currentSegmentIndex: 0 }
         : { ...w, status: 'FREE_STATIONARY', currentTaskId: undefined, pathWaypoints: undefined, pathSpeedPctPerSimSec: undefined, currentSegmentIndex: undefined };
+    }
+    // Инженер с живой сессией или GPS на связи остаётся свободным там, где он физически находится, а не зависает в «возвращении»
+    if (w.gps?.live || w.isLiveSession) {
+      return {
+        ...w,
+        status: w.isPatrolPreference ? 'FREE_PATROLLING' : 'FREE_STATIONARY',
+        homingToBase: undefined,
+        currentTaskId: undefined,
+        pathWaypoints: undefined,
+        pathSpeedPctPerSimSec: undefined,
+        currentSegmentIndex: undefined
+      };
     }
     return {
       ...w,
