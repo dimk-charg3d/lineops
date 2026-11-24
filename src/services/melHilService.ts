@@ -318,18 +318,18 @@ function generateValidPdfBytes(report: MelHilReport): Uint8Array {
   textLines.push('BT');
   textLines.push('/F2 16 Tf');
   textLines.push('50 550 Td');
-  textLines.push('(LINEOPS AVIATION / SVO AIRPORT - HOLD ITEM LIST / HIL SHEET) Tj');
+  textLines.push('(AEROFLOT / SVO LINE STATION - HOLD ITEM LIST / HIL SHEET) Tj');
   textLines.push('ET');
 
   textLines.push('BT');
-  textLines.push('/F1 10 Tf');
-  textLines.push('50 530 Td');
-  textLines.push(`(Station: SVO / UUEE  |  Shift: ${report.shiftNo}  |  Date: ${report.shiftDate}  |  Chief Engineer: MCC/CRS) Tj`);
+  textLines.push('/F1 9.5 Tf');
+  textLines.push('50 532 Td');
+  textLines.push(`(Station: SVO / UUEE  |  Shift: No. ${report.shiftNo}  |  Date: ${report.shiftDate}  |  GOST 2.105 / FAP-128 Sec. 5.71) Tj`);
   textLines.push('ET');
 
   textLines.push('BT');
-  textLines.push('/F2 9 Tf');
-  textLines.push('50 500 Td');
+  textLines.push('/F2 8.5 Tf');
+  textLines.push('50 505 Td');
   textLines.push('(NO  REGISTRATION  TYPE        STAND  MEL REF      CAT  DUE INTERVAL   STATUS     PROC(M)  PROC(O)  PLACARD) Tj');
   textLines.push('ET');
 
@@ -576,8 +576,9 @@ export function generatePrintableHtml(report: MelHilReport): string {
   <table class="header-table">
     <tr>
       <td style="width: 65%;">
-        <div class="header-title">ПЕРЕЧЕНЬ ОТЛОЖЕННЫХ ДЕФЕКТОВ ПО MEL (HOLD ITEM LIST — HIL)</div>
-        <div class="header-sub">СТАНЦИЯ ОТО ШЕРЕМЕТЬЕВО (SVO / UUEE) · LINEOPS</div>
+        <div style="font-size: 8.5px; font-weight: bold; color: #475569; letter-spacing: 0.5px;">ПАО «АЭРОФЛОТ» · ЛИНЕЙНАЯ СТАНЦИЯ ОТО «ШЕРЕМЕТЬЕВО» (SVO / UUEE) · ЛИЦЕНЗИЯ ФАП-285</div>
+        <div class="header-title" style="margin-top: 2px;">СВОДНАЯ ВЕДОМОСТЬ ОТЛОЖЕННЫХ ДЕФЕКТОВ ПО MEL (HIL)</div>
+        <div class="header-sub">Форма по ГОСТ 2.105-2019 · Регламент допуска ВС по ФАП-128 п. 5.71 / ICAO Doc 9760</div>
       </td>
       <td style="text-align: right; width: 35%;">
         <div class="font-mono"><b>Смена №:</b> ${report.shiftNo} (${report.shiftType})</div>
@@ -594,7 +595,7 @@ export function generatePrintableHtml(report: MelHilReport): string {
     </div>
     <div class="summary-item">
       <div class="summary-num">${report.summary.catA}</div>
-      <div class="summary-label">Кат. A (строгий)</div>
+      <div class="summary-label">Кат. A (до 24 ч)</div>
     </div>
     <div class="summary-item">
       <div class="summary-num">${report.summary.catB}</div>
@@ -610,26 +611,29 @@ export function generatePrintableHtml(report: MelHilReport): string {
     </div>
     <div class="summary-item">
       <div class="summary-num">${report.summary.aircraftCount}</div>
-      <div class="summary-label">Бортов</div>
+      <div class="summary-label">Бортов на контроле</div>
     </div>
   </div>
 
   <table class="data-table">
     <thead>
       <tr>
-        <th style="width: 26px;">№</th>
-        <th style="width: 70px;">Борт</th>
+        <th style="width: 26px;">№ п/п</th>
+        <th style="width: 70px;">Опознават. знак ВС</th>
         <th style="width: 95px;">Тип ВС</th>
-        <th style="width: 45px;">Ст.</th>
+        <th style="width: 45px;">МС</th>
         <th style="width: 55px;">Рейс</th>
         <th style="width: 85px;">Пункт MEL</th>
-        <th>Описание неисправности и предписания (M)/(O)</th>
-        <th style="width: 65px;">Кат.</th>
-        <th style="width: 105px;">Интервал / Дедлайн</th>
-        <th style="width: 65px;">(M) ОТО</th>
-        <th style="width: 65px;">(O) Экипаж</th>
-        <th style="width: 75px;">Placard INOP</th>
-        <th style="width: 110px;">CRS / Инженер</th>
+        <th>Наименование дефекта и предписания (M)/(O)</th>
+        <th style="width: 55px;">Кат.</th>
+        <th style="width: 105px;">Срок устранения</th>
+        <th style="width: 55px;">(M) ОТО</th>
+        <th style="width: 55px;">(O) Экипаж</th>
+        <th style="width: 65px;">Плакат</th>
+        <th style="width: 110px;">Допуск CRS</th>
+      </tr>
+      <tr style="background: #f1f5f9; color: #64748b; font-size: 8px;">
+        <th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th><th>7</th><th>8</th><th>9</th><th>10</th><th>11</th><th>12</th><th>13</th>
       </tr>
     </thead>
     <tbody>
@@ -639,17 +643,17 @@ export function generatePrintableHtml(report: MelHilReport): string {
 
   <div class="footer-signatures">
     <div class="sig-box">
-      <div><b>Смену сдал (Дежурный инженер MCC):</b></div>
+      <div><b>Дежурный инженер MCC (сдал смену):</b></div>
       <div class="sig-line"></div>
       <div class="text-muted">${report.chiefEngineer}</div>
     </div>
     <div class="sig-box">
-      <div><b>Смену принял (Инженер MCC следующей смены):</b></div>
+      <div><b>Дежурный инженер MCC (принял смену):</b></div>
       <div class="sig-line"></div>
-      <div class="text-muted">Подпись / Таб. № / Дата</div>
+      <div class="text-muted">Подпись / Расшифровка / Дата</div>
     </div>
     <div class="sig-box">
-      <div><b>Контроль качества ОТО и Летная Годность:</b></div>
+      <div><b>Контроль летной годности (CRS):</b></div>
       <div class="sig-line"></div>
       <div class="text-muted">Штамп CRS / Соответствие ФАП-128 п. 5.71</div>
     </div>

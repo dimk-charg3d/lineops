@@ -17,6 +17,7 @@ import { DAY_PART_PROFILES } from '../core/dayPart';
 import type { GanttBar } from './ganttModel';
 import type { OtoTask, Worker, CrewNotification } from '../types';
 import { VEHICLE_KIND_LABELS } from '../constants';
+import { buildShiftMelHil } from './melHilService';
 
 // --- Контрольная сумма CRC-32 для генератора ZIP ---
 function makeCrcTable(): Uint32Array {
@@ -900,10 +901,52 @@ export function exportComprehensiveShiftToOds(opts: ShiftOdsExportOptions): void
     ]);
   }
 
+  // --- ЛИСТ 4: ВЕДОМОСТЬ MEL (HIL) — ГОСТ Р 7.0.97 / ФАП-128 ---
+  const melReport = buildShiftMelHil(tasks, techEntries, 0, 8, shiftContext?.shiftLeadName || operatorProfile?.fullName || 'Начальник смены ОТО');
+  const sheet4Columns: OdsColumn[] = [
+    { widthCm: 1.4 },  // №
+    { widthCm: 2.8 },  // Борт
+    { widthCm: 3.5 },  // Тип ВС
+    { widthCm: 1.8 },  // МС
+    { widthCm: 2.4 },  // Рейс
+    { widthCm: 3.2 },  // Пункт MEL
+    { widthCm: 7.5 },  // Неисправность и процедуры
+    { widthCm: 1.8 },  // Кат.
+    { widthCm: 3.4 },  // Срок устранения
+    { widthCm: 2.2 },  // (M)/(O)
+    { widthCm: 2.2 },  // Placard
+    { widthCm: 3.8 }   // CRS
+  ];
+
+  const sheet4Head: OdsCell[] = [
+    '№', 'Бортовой №', 'Тип ВС', 'МС', 'Рейс', 'Пункт MEL',
+    'Неисправность и предписания (M)/(O)', 'Кат.', 'Срок устранения',
+    'Процедуры', 'Плакат', 'Свидетельство CRS'
+  ].map(name => ({ value: name, style: 'header' }));
+
+  const sheet4Rows: OdsCell[][] = [sheet4Head];
+  melReport.entries.forEach((e, idx) => {
+    sheet4Rows.push([
+      { value: idx + 1, type: 'float', style: 'center' },
+      { value: e.registration, style: 'bold' },
+      { value: e.aircraftType, style: 'center' },
+      { value: e.stand, style: 'center' },
+      { value: e.flightNo, style: 'center' },
+      { value: e.melRef, style: 'center' },
+      { value: `${e.defect}${e.procedureM ? ` | (M): ${e.procedureMDesc}` : ''}${e.procedureO ? ` | (O): ${e.procedureODesc}` : ''}` },
+      { value: e.category, style: 'center' },
+      { value: `${e.intervalText} (до ${e.dueAt})`, style: 'center' },
+      { value: `${e.procedureM ? 'M' : ''}${e.procedureO ? ' / O' : ''}`.trim() || '—', style: 'center' },
+      { value: e.placard ? 'INOP' : '—', style: 'center' },
+      { value: `${e.crsRef} (${e.authorizedBy})` }
+    ]);
+  });
+
   const sheets: OdsSheet[] = [
     { name: 'Сводка смены', columns: sheet1Columns, rows: sheet1Rows },
     { name: 'Реестр вызовов ОТО', columns: sheet2Columns, rows: sheet2Rows },
-    { name: 'Загрузка инженеров', columns: sheet3Columns, rows: sheet3Rows }
+    { name: 'Загрузка инженеров', columns: sheet3Columns, rows: sheet3Rows },
+    { name: 'Ведомость MEL (HIL)', columns: sheet4Columns, rows: sheet4Rows }
   ];
 
   const dateStr = new Date().toISOString().slice(0, 10);

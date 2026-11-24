@@ -66,4 +66,19 @@ describe('Служба сводной ведомости MEL (HIL) на смен
     expect(dynamicEntry?.procedureM).toBe(true);
     expect(dynamicEntry?.placard).toBe(true);
   });
+
+  it('генерирует печатный бланк со строгой нумерацией граф по ГОСТ 2.105 и реквизитами ФАП-128', async () => {
+    const { generatePrintableHtml } = await import('../melHilService');
+    const report = buildShiftMelHil([], [], 0, 8);
+    const html = generatePrintableHtml(report);
+
+    expect(html).toContain('ГОСТ 2.105-2019');
+    expect(html).toContain('ФАП-128');
+    expect(html).toContain('ФАП-285');
+    // Проверка наличия нумерации граф таблицы (1..13)
+    expect(html).toContain('<th>1</th><th>2</th><th>3</th>');
+    // Проверка блока визирования
+    expect(html).toContain('Дежурный инженер MCC');
+    expect(html).toContain('Контроль летной годности (CRS)');
+  });
 });

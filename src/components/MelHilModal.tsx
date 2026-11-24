@@ -177,19 +177,23 @@ export const MelHilModal: React.FC<MelHilModalProps> = ({
         {/* Просмотр документа */}
         <div className="flex-1 overflow-y-auto p-3 sm:p-5 bg-neutral-900/40">
           <div className="max-w-4xl mx-auto bg-white text-neutral-900 rounded p-5 sm:p-6 border border-neutral-300 font-sans text-[11px] leading-snug">
-            {/* Заголовок бланка */}
-            <div className="border-b border-neutral-900 pb-2.5 mb-3.5 flex flex-col sm:flex-row justify-between items-start gap-2">
+            {/* Заголовок бланка (ГОСТ Р 7.0.97-2016 / ФАП-128 п. 5.71) */}
+            <div className="border-b-2 border-neutral-900 pb-2.5 mb-3 flex flex-col sm:flex-row justify-between items-start gap-2">
               <div>
-                <div className="text-[9.5px] font-bold tracking-wider text-neutral-500 uppercase">
-                  Шереметьево (SVO) · Линейная станция ОТО · ФАП-128 п. 5.71
+                <div className="text-[9px] font-bold tracking-wider text-neutral-600 uppercase">
+                  ПАО «АЭРОФЛОТ» · ЛИНЕЙНАЯ СТАНЦИЯ ОТО «ШЕРЕМЕТЬЕВО» (SVO) · ЛИЦЕНЗИЯ ФАП-285 № 285-18-042
                 </div>
-                <h1 className="text-[15px] font-bold text-neutral-950 uppercase mt-0.5">
-                  ПЕРЕЧЕНЬ ОТЛОЖЕННЫХ ДЕФЕКТОВ ПО MEL (HIL)
+                <h1 className="text-[14.5px] font-black text-neutral-950 uppercase mt-0.5 tracking-tight">
+                  СВОДНАЯ ВЕДОМОСТЬ ОТЛОЖЕННЫХ ДЕФЕКТОВ ПО MEL (HOLD ITEM LIST — HIL)
                 </h1>
+                <div className="text-[9.5px] text-neutral-500 mt-0.5">
+                  Форма по ГОСТ 2.105-2019 · Регламент допуска ВС по ФАП-128 п. 5.71 / ICAO Doc 9760
+                </div>
               </div>
-              <div className="sm:text-right font-mono text-[10.5px] text-neutral-600">
-                <div>Смена №{report.shiftNo} ({report.shiftType.split(' ')[0]}) · {report.shiftDate}</div>
-                <div>MCC: {report.chiefEngineer}</div>
+              <div className="sm:text-right font-mono text-[10px] text-neutral-700 bg-neutral-50 p-2 rounded border border-neutral-200">
+                <div><b>Смена:</b> №{report.shiftNo} ({report.shiftType.split(' ')[0]})</div>
+                <div><b>Дата:</b> {report.shiftDate}</div>
+                <div><b>Дежурный MCC:</b> {report.chiefEngineer}</div>
               </div>
             </div>
 
@@ -225,22 +229,35 @@ export const MelHilModal: React.FC<MelHilModalProps> = ({
               </div>
             </div>
 
-            {/* Таблица */}
+            {/* Таблица (ГОСТ 2.105-2019 п. 5.2: нумерация граф, строгие заголовки) */}
             <div className="overflow-x-auto border border-neutral-300 rounded">
               <table className="w-full border-collapse text-left text-[10px]">
                 <thead>
                   <tr className="bg-neutral-800 text-white font-semibold text-[9px] uppercase">
-                    <th className="p-1.5 text-center w-7">№</th>
-                    <th className="p-1.5 w-18">Борт</th>
+                    <th className="p-1.5 text-center w-7">№ п/п</th>
+                    <th className="p-1.5 w-18">Опознават. знак ВС</th>
                     <th className="p-1.5 w-24">Тип ВС</th>
-                    <th className="p-1.5 text-center w-10">Ст.</th>
+                    <th className="p-1.5 text-center w-10">МС</th>
                     <th className="p-1.5 text-center w-20">Пункт MEL</th>
-                    <th className="p-1.5">Неисправность и процедуры</th>
+                    <th className="p-1.5">Неисправность и предписания (M)/(O)</th>
                     <th className="p-1.5 text-center w-12">Кат.</th>
-                    <th className="p-1.5 text-center w-24">Дедлайн</th>
+                    <th className="p-1.5 text-center w-24">Срок устранения</th>
                     <th className="p-1.5 text-center w-14">(M)/(O)</th>
-                    <th className="p-1.5 text-center w-16">Placard</th>
-                    <th className="p-1.5 w-24">CRS</th>
+                    <th className="p-1.5 text-center w-16">Плакат</th>
+                    <th className="p-1.5 w-24">Допуск CRS</th>
+                  </tr>
+                  <tr className="bg-neutral-100 text-neutral-500 font-mono text-[8.5px] border-b border-neutral-300">
+                    <th className="p-0.5 text-center font-normal">1</th>
+                    <th className="p-0.5 text-center font-normal">2</th>
+                    <th className="p-0.5 text-center font-normal">3</th>
+                    <th className="p-0.5 text-center font-normal">4</th>
+                    <th className="p-0.5 text-center font-normal">5</th>
+                    <th className="p-0.5 font-normal">6</th>
+                    <th className="p-0.5 text-center font-normal">7</th>
+                    <th className="p-0.5 text-center font-normal">8</th>
+                    <th className="p-0.5 text-center font-normal">9</th>
+                    <th className="p-0.5 text-center font-normal">10</th>
+                    <th className="p-0.5 font-normal">11</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-neutral-200">
@@ -296,11 +313,29 @@ export const MelHilModal: React.FC<MelHilModalProps> = ({
               </table>
             </div>
 
-            {/* Подписи */}
-            <div className="mt-4 pt-2.5 border-t border-neutral-200 flex justify-between text-[9.5px] text-neutral-600">
-              <div>Смену сдал: __________________ ({report.chiefEngineer})</div>
-              <div>Смену принял: __________________</div>
-              <div>Штамп CRS / Летная годность</div>
+            {/* Подписи и визирование (ГОСТ Р 7.0.97-2016 п. 5.22, 5.23) */}
+            <div className="mt-4 pt-2.5 border-t border-neutral-300 grid grid-cols-1 sm:grid-cols-3 gap-3 text-[9.5px] text-neutral-700">
+              <div className="border border-neutral-200 p-2 rounded bg-neutral-50">
+                <div><b>Дежурный инженер MCC (сдал смену):</b></div>
+                <div className="mt-3 border-b border-neutral-400 pb-0.5 flex justify-between">
+                  <span>{report.chiefEngineer}</span>
+                  <span className="text-[8.5px] text-neutral-400">/ подпись /</span>
+                </div>
+              </div>
+              <div className="border border-neutral-200 p-2 rounded bg-neutral-50">
+                <div><b>Дежурный инженер MCC (принял смену):</b></div>
+                <div className="mt-3 border-b border-neutral-400 pb-0.5 flex justify-between">
+                  <span className="text-neutral-500">Принимающий инженер MCC</span>
+                  <span className="text-[8.5px] text-neutral-400">/ подпись /</span>
+                </div>
+              </div>
+              <div className="border border-neutral-200 p-2 rounded bg-neutral-50">
+                <div><b>Контроль летной годности (CRS):</b></div>
+                <div className="mt-3 border-b border-neutral-400 pb-0.5 flex justify-between">
+                  <span className="font-semibold text-neutral-900">ФАП-128 / КРИТЕРИЙ 14</span>
+                  <span className="text-[8.5px] text-neutral-400">/ штамп CRS /</span>
+                </div>
+              </div>
             </div>
           </div>
         </div>

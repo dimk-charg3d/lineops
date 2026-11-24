@@ -94,49 +94,10 @@ export class GpsMapper {
       if (this.lastMapped) return { ...this.lastMapped, accuracyM, relative: true };
       return { x: current.x, y: current.y, accuracyM, relative: true };
     }
-    // Высокочувствительный режим: усиливает каждое мелкое смещение в sensitivity раз
-    if (this.sensitivity > 1.0) {
-      if (!this.anchor || !this.filteredDisp) {
-        this.anchor = { lat0: lat, lon0: lon, startX: current.x, startY: current.y };
-        this.filteredDisp = { north: 0, east: 0 };
-        return { x: current.x, y: current.y, accuracyM, relative: true };
-      }
-
-      const rawNorth = (lat - this.anchor.lat0) * 110540.0;
-      const rawEast = (lon - this.anchor.lon0) * (Math.cos((lat * Math.PI) / 180) * 111320.0);
-
-      const dNorth = rawNorth - this.filteredDisp.north;
-      const dEast = rawEast - this.filteredDisp.east;
-      const distChange = Math.hypot(dNorth, dEast);
-
-      // Шумовой порог (deadband): естественное дрожание GPS на месте
-      // Квадратичное демпфирование мелких флуктуаций устраняет дрожание без потери чувствительности
-      const deadband = 0.48;
-      let factor = 1.0;
-      if (distChange < deadband) {
-        factor = (distChange / deadband) ** 2;
-      }
-
-      // Адаптивное сглаживание: на быстрых шагах отклик мгновенный, на мелких — плавная фильтрация
-      const alpha = Math.min(1.0, 0.42 + Math.min(0.58, (distChange / 1.7) * 0.58));
-      this.filteredDisp.north += dNorth * factor * alpha;
-      this.filteredDisp.east += dEast * factor * alpha;
-
-      const mPerPctX = this.isVdnkh ? 16.0 : 40.0;
-      const mPerPctY = this.isVdnkh ? 11.2 : 28.0;
-
-      const dxPct = (this.filteredDisp.east / mPerPctX) * this.sensitivity;
-      const dyPct = (-this.filteredDisp.north / mPerPctY) * this.sensitivity;
-
-      const x = Math.max(1, Math.min(99, Math.round((this.anchor.startX + dxPct) * 1000) / 1000));
-      const y = Math.max(1, Math.min(99, Math.round((this.anchor.startY + dyPct) * 1000) / 1000));
-
-      return { x, y, accuracyM, relative: true };
-    }
-
     let p = this.toMap(lat, lon);
     if (this.isInside(p)) {
       this.anchor = null;
+      this.filteredDisp = null;
       if (this.shouldSnap) p = snapToVdnkhRoads(p);
       // Сглаживание дрожания внутри карты: вес измерения обратно пропорционален accuracyM
       if (this.lastMapped) {
@@ -162,14 +123,42 @@ export class GpsMapper {
       return { ...p, accuracyM, relative: false };
     }
 
-    if (!this.anchor) {
+    // Вне аэродрома: относительное смещение от точки привязки с адаптивным демпфированием шума
+    if (!this.anchor || !this.filteredDisp) {
       this.anchor = { lat0: lat, lon0: lon, startX: current.x, startY: current.y };
+      this.filteredDisp = { north: 0, east: 0 };
+      this.lastMapped = { x: current.x, y: current.y };
       return { x: current.x, y: current.y, accuracyM, relative: true };
     }
 
-    const p0 = this.toMap(this.anchor.lat0, this.anchor.lon0);
-    let x = Math.max(0, Math.min(100, this.anchor.startX + (p.x - p0.x)));
-    let y = Math.max(0, Math.min(100, this.anchor.startY + (p.y - p0.y)));
+    const rawNorth = (lat - this.anchor.lat0) * 110540.0;
+    const rawEast = (lon - this.anchor.lon0) * (Math.cos((lat * Math.PI) / 180) * 111320.0);
+
+    const dNorth = rawNorth - this.filteredDisp.north;
+    const dEast = rawEast - this.filteredDisp.east;
+    const distChange = Math.hypot(dNorth, dEast);
+
+    // Шумовой порог (deadband): естественное дрожание GPS на месте (0.45м)
+    // Квадратичное демпфирование мелких флуктуаций устраняет дрожание без потери чувствительности
+    const deadband = 0.48;
+    let factor = 1.0;
+    if (distChange < deadband) {
+      factor = (distChange / deadband) ** 2;
+    }
+
+    // Адаптивное сглаживание: на быстрых шагах отклик мгновенный, на мелких — плавная фильтрация
+    const alpha = Math.min(1.0, 0.42 + Math.min(0.58, (distChange / 1.7) * 0.58));
+    this.filteredDisp.north += dNorth * factor * alpha;
+    this.filteredDisp.east += dEast * factor * alpha;
+
+    const mPerPctX = this.isVdnkh ? 16.0 : 40.0;
+    const mPerPctY = this.isVdnkh ? 11.2 : 28.0;
+
+    const dxPct = (this.filteredDisp.east / mPerPctX) * this.sensitivity;
+    const dyPct = (-this.filteredDisp.north / mPerPctY) * this.sensitivity;
+
+    let x = Math.max(1, Math.min(99, Math.round((this.anchor.startX + dxPct) * 1000) / 1000));
+    let y = Math.max(1, Math.min(99, Math.round((this.anchor.startY + dyPct) * 1000) / 1000));
 
     if (this.shouldSnap) {
       const snapped = snapToVdnkhRoads({ x, y });

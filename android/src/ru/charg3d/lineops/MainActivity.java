@@ -404,11 +404,10 @@ public class MainActivity extends Activity {
                 // Грубые точки от сотовых вышек отсекаем, но Wi-Fi/сеть в помещении (30–150 м) пропускаем:
                 // иначе при включённом GPS-провайдере без спутников экран навсегда в «поиске»
                 if (l.hasAccuracy() && l.getAccuracy() > MAX_FIX_ACCURACY_M) return;
-                // Защита от дребезга между провайдерами: если недавно была качественная точка,
-                // не перебиваем её менее точной точкой другого провайдера
+                // Защита от дребезга между провайдерами: если только что (<800мс) была значительно более точная точка, не перебиваем её мусором
                 long now = System.currentTimeMillis();
-                if (lastLoc != null && (now - lastLoc.getTime() < 4000)) {
-                    if (l.hasAccuracy() && lastLoc.hasAccuracy() && l.getAccuracy() > lastLoc.getAccuracy() * 1.5f) {
+                if (lastLoc != null && (now - lastLoc.getTime() < 800)) {
+                    if (l.hasAccuracy() && lastLoc.hasAccuracy() && l.getAccuracy() > lastLoc.getAccuracy() * 2.5f) {
                         return;
                     }
                 }
@@ -438,12 +437,12 @@ public class MainActivity extends Activity {
         }
 
         boolean anyRegistered = false;
-        // Регистрируем высокоточные провайдеры (fused, GPS) без порога по дистанции, чтобы не глушить телефон на столе
+        // Регистрируем высокоточные провайдеры (fused, GPS) с интервалом 400мс без порога по дистанции (плавный поток)
         String[] highAccProviders = { "fused", LocationManager.GPS_PROVIDER };
         for (String p : highAccProviders) {
             try {
                 if (lm.getProvider(p) != null && lm.isProviderEnabled(p)) {
-                    lm.requestLocationUpdates(p, 1000, 0, gpsListener);
+                    lm.requestLocationUpdates(p, 400, 0, gpsListener);
                     anyRegistered = true;
                 }
             } catch (Exception ignored) {}
@@ -451,7 +450,7 @@ public class MainActivity extends Activity {
         // Всегда регистрируем NETWORK_PROVIDER параллельно: в помещении спутников нет, а Wi-Fi/сеть дает надежный фикс
         try {
             if (lm.getProvider(LocationManager.NETWORK_PROVIDER) != null && lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1000, 0, gpsListener);
+                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 500, 0, gpsListener);
                 anyRegistered = true;
             }
         } catch (Exception ignored) {}

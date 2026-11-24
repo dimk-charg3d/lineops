@@ -41,16 +41,7 @@ export function placeWorkers(o: {
     const target = workerClusterPos(worker, clusterIdx);
     const prev = smooth.get(worker.id);
 
-    // Для живого GPS-маркера: порог нечувствительности отсекает дрожание приёмника на месте (пульсация сохраняется)
-    if (worker.gps?.live && prev) {
-      const d = Math.hypot(target.x - prev.x, target.y - prev.y);
-      if (d < 0.08) {
-        drawn.push({ worker, pos: pctToLogical(prev.x, prev.y) });
-        continue;
-      }
-    }
-
-    // Настоящий перенос (новая смена, сброс сценария) — без «полёта» через карту
+    // Настоящий перенос (новая смена, сброс сценария) — без «полёта» через карту. Живой GPS интерполируется плавно без рывков.
     const renderPos = prev && Math.hypot(target.x - prev.x, target.y - prev.y) < 12
       ? { x: prev.x + (target.x - prev.x) * smoothK, y: prev.y + (target.y - prev.y) * smoothK }
       : target;

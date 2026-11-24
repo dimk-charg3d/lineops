@@ -273,7 +273,7 @@ const LEAD_ONLY = new Set(['MANUAL_ASSIGN', 'UNASSIGN', 'CASCADE_DECISION', 'SET
 const NOT_JOURNALED = new Set(['SET_MANUAL_ACK']);
 /** Сколько последних номеров действий из очередей телефонов помнит смена */
 const HANDLED_CIDS_MAX = 2000;
-const GPS_MIN_INTERVAL_MS = 900;
+const GPS_MIN_INTERVAL_MS = 250;
 /** Заявитель извне (пилот, бортпроводник, система авиакомпании): может только подать заявку */
 export const REPORTER = 'REPORTER';
 const REQUEST_SOURCES = new Set(['PILOT', 'CABIN_CREW', 'GROUND_STAFF', 'OCC']);
