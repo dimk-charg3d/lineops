@@ -23,8 +23,6 @@ export function renderTask(m: PanelModel, task: OtoTask) {
   const stat = statByTask.get(task.id);
   const notes = (notesByTask.get(task.id) ?? []).filter(n => task.crew.some(m => m.workerId === n.workerId));
   const awaiting = task.status === 'DISPATCHED' && task.crew.some(m => workerById.get(m.workerId)?.awaitingAck);
-  const departSec = notes.filter(n => n.status === 'ACCEPTED' && n.respondedAtSimSec != null)
-    .reduce((max, n) => Math.max(max, n.respondedAtSimSec as number), -1);
 
   // Норматив вызова — тот, что действовал при его создании; отсчёт идёт от вызова
   const taskSla = task.slaLimitMinutes || slaLimit();
@@ -42,17 +40,24 @@ export function renderTask(m: PanelModel, task: OtoTask) {
   const workPct = Math.min(100, Math.floor(((task.elapsedWorkSec || 0) / (task.targetWorkSec || 40)) * 100));
 
   let statusText: string;
+  let barPct = 0;
+  let barColor = 'var(--accent)';
   if (task.status === 'QUEUED') {
     statusText = task.partHold ? 'Ждёт деталь · бригада отпущена' : 'В очереди';
   } else if (awaiting) {
     statusText = 'Уведомление отправлено, ждем подтверждения';
+    barColor = 'var(--warn)';
   } else if (task.status === 'DISPATCHED' && task.crew.length > 0 && task.arrivedCount >= task.crew.length
     && task.partPlan && task.partPlan.mode !== 'VIA_STORE' && task.partPlan.mode !== 'NONE' && !task.partPlan.delivered) {
     statusText = task.partPlan.mode === 'ORDER' ? 'Бригада у борта · ждём поставку детали'
       : task.partPlan.mode === 'QUEUED' ? 'Бригада у борта · ждём свободный шаттл'
       : `Бригада у борта · ждём деталь (${task.partPlan.courierLabel})`;
+    barPct = 100;
+    barColor = 'var(--warn)';
   } else if (task.status === 'DISPATCHED') {
     statusText = task.waitingReason ? task.waitingReason : `Бригада в пути · ${transitPct}%`;
+    barPct = transitPct;
+    if (task.waitingReason) barColor = 'var(--warn)';
   } else if (task.status === 'WORKING' && task.mcc && task.mcc.phase !== 'DECIDED') {
     // Осмотр у борта и решение MCC: работы до конца не идут
     const mcc = task.mcc;
@@ -60,14 +65,22 @@ export function renderTask(m: PanelModel, task: OtoTask) {
     statusText = mcc.phase === 'INSPECTING' ? `Осмотр у борта · ${inspectPct}%`
       : mcc.phase === 'FINDING' ? 'Осмотр закончен · ждём, что нашёл инженер'
       : `${mcc.finding ? `${MCC_FINDING_LABEL[mcc.finding]} · ` : ''}ждём решения MCC`;
+    barPct = mcc.phase === 'INSPECTING' ? inspectPct : 100;
+    barColor = 'var(--warn)';
   } else if (task.status === 'WORKING' && task.mcc && task.partPlan && !task.partPlan.delivered && task.partPlan.mode !== 'VIA_STORE' && task.partPlan.mode !== 'NONE') {
     statusText = task.partPlan.mode === 'ORDER' ? 'Устранение · ждём поставку детали'
       : task.partPlan.mode === 'QUEUED' ? 'Устранение · ждём свободный шаттл'
       : `Устранение · ждём деталь (${task.partPlan.courierLabel})`;
+    barPct = workPct;
+    barColor = 'var(--warn)';
   } else if (task.status === 'AWAITING_CLOSE') {
     statusText = 'Работы завершены · Ожидает одобрения диспетчера (CRS)';
+    barPct = 100;
+    barColor = 'var(--accent)';
   } else if (task.status === 'WORKING') {
     statusText = `Работы на борту · ${workPct}%`;
+    barPct = workPct;
+    barColor = 'var(--ok)';
   } else if (task.closure === 'DEFERRED') {
     statusText = `Отложен по MEL${task.mel ? ` кат. ${task.mel}` : ''}${task.mcc?.dueAtMs ? ` до ${new Date(task.mcc.dueAtMs).toLocaleDateString('ru-RU')}` : ''}${task.mcc?.melRef ? ` · ${task.mcc.melRef}` : ''}`;
   } else if (task.closure === 'NO_FAULT') {
@@ -166,6 +179,12 @@ export function renderTask(m: PanelModel, task: OtoTask) {
           )}
         </div>
 
+        {!isCompleted && task.status !== 'QUEUED' && (
+          <div className="mt-1.5 h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--surface-3)' }}>
+            <div className="h-full rounded-full transition-[width] duration-300" style={{ width: `${barPct}%`, background: barColor }} />
+          </div>
+        )}
+
         {(task.status === 'QUEUED' || (task.status === 'DISPATCHED' && task.waitingReason)) && task.waitingReason && (
           <div className="mt-2 flex items-start gap-1.5 text-[12px] leading-snug" style={{ color: 'var(--warn)' }}>
             <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
@@ -196,25 +215,7 @@ export function renderTask(m: PanelModel, task: OtoTask) {
       )}
 
       {isExpanded && (
-        <div className="px-3 pb-3 space-y-3 border-t" style={{ borderColor: 'var(--border)' }}>
-          {/* Хронология: вызов → убытие → прибытие */}
-          <div className="grid grid-cols-3 gap-2 pt-3 text-[12px]">
-            <div>
-              <div className="ui-label">Вызов</div>
-              <div className="num mt-0.5">{task.createdAtSimSec != null ? formatSimClock(task.createdAtSimSec) : '—'}</div>
-            </div>
-            <div>
-              <div className="ui-label">Убытие</div>
-              <div className="num mt-0.5">{departSec >= 0 ? formatSimClock(departSec) : '—'}</div>
-            </div>
-            <div>
-              <div className="ui-label">Прибытие</div>
-              <div className="num mt-0.5">
-                {departSec >= 0 && task.crew.length > 0 ? formatSimClock(departSec + task.maxEtaMinutes * 60) : '—'}
-              </div>
-            </div>
-          </div>
-
+        <div className="px-3 pt-3 pb-3 space-y-3 border-t" style={{ borderColor: 'var(--border)' }}>
           {/* Управление таймером заявки (Критерий 3.2: ускорить/сократить время или завершить) */}
           {task.status === 'WORKING' && (
             <div className="rounded-lg p-2.5 space-y-1.5" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
