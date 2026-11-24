@@ -742,8 +742,8 @@ export class ShiftHost {
       if (!p.allowStale && this.engine.airfieldMode !== 'VDNKH' && this.now() - at > 5 * 60_000) return 'stale_fix';
     }
     const accuracyM = Number.isFinite(p.accuracyM) && p.accuracyM >= 0 ? p.accuracyM : 10;
-    // Фильтрация выбросов GPS (outlier rejection): accuracy > 50 м отсекается
-    if (accuracyM > 50) return 'outlier_accuracy';
+    // Фильтрация выбросов GPS (outlier rejection): accuracy > 80 м отсекается
+    if (accuracyM > 80) return 'outlier_accuracy';
 
     const point = Number.isFinite(p.lat) && Number.isFinite(p.lon) ? this.engine.geoToMap(p.lat, p.lon) : p;
     if (!point) return 'no_georeference';
@@ -952,7 +952,7 @@ export class ShiftHost {
       const { accuracyM } = msg;
       let { x, y, relative } = msg;
       // Телефон не знает схемы своего аэропорта: координаты в точку карты переводит ядро по GPS-меткам
-      if (Number.isFinite(msg.lat) && Number.isFinite(msg.lon)) {
+      if (msg.relative !== true && Number.isFinite(msg.lat) && Number.isFinite(msg.lon)) {
         try {
           const mapped = this.engine.geoToMap(msg.lat, msg.lon);
           if (mapped && mapped.x >= 0 && mapped.x <= 100 && mapped.y >= 0 && mapped.y <= 100) ({ x, y } = mapped), relative = false;

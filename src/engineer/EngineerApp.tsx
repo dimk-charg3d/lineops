@@ -479,6 +479,9 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   const gpsWorker = snapshot?.workers.find(w => w.id === session?.workerId);
   meRef.current = gpsWorker ? { x: gpsWorker.x, y: gpsWorker.y } : null;
   const isVdnkh = (snapshot?.airfield?.mode ?? 'VDNKH') === 'VDNKH';
+  const offlineCountRef = useRef(offlineCount);
+  offlineCountRef.current = offlineCount;
+  const mapperRef = useRef<GpsMapper | null>(null);
 
   useEffect(() => {
     getOfflineGpsCount().then(setOfflineCount).catch(() => {});
@@ -540,9 +543,12 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
       ? Number(new URLSearchParams(window.location.search || (window.location.hash || '').split('?')[1] || '').get('gps_sens'))
       : NaN;
     const sens = Number.isFinite(userSens) && userSens > 0 ? userSens : 1.0;
-    const mapper = isVdnkh
-      ? new GpsMapper(VDNKH_GEO.latLonToMap, p => p.x >= 0 && p.x <= 100 && p.y >= 0 && p.y <= 100, false, sens, true)
-      : new GpsMapper(undefined, undefined, false, sens, false);
+    if (!mapperRef.current) {
+      mapperRef.current = isVdnkh
+        ? new GpsMapper(VDNKH_GEO.latLonToMap, p => p.x >= 0 && p.x <= 100 && p.y >= 0 && p.y <= 100, false, sens, true)
+        : new GpsMapper(undefined, undefined, false, sens, false);
+    }
+    const mapper = mapperRef.current;
     return watchGps(
       (lat, lon, accuracy, speed, _bearing, timeMs) => {
         setLastFixTimeMs(Date.now());
@@ -594,7 +600,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
           }).catch(() => {});
         }
         const polyName = isVdnkh ? 'ВДНХ' : 'перрон';
-        const offlineTag = offlineCount > 0 ? ` · Офлайн-буфер: ${offlineCount} тчк` : '';
+        const offlineTag = offlineCountRef.current > 0 ? ` · Офлайн-буфер: ${offlineCountRef.current} тчк` : '';
         const sensTag = sens > 1.0 ? ` (×${sens})` : '';
         setGpsState(fix.relative
           ? `GPS${sensTag} · [${fix.x.toFixed(1)}%, ${fix.y.toFixed(1)}%] · ±${Math.round(fix.accuracyM)}м${offlineTag}`
@@ -602,7 +608,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
       },
       p => setGpsState(GPS_PROBLEM_TEXT[p])
     );
-  }, [gpsOn, status, isVdnkh, session?.workerId, session?.token, session?.room, offlineCount]);
+  }, [gpsOn, status, isVdnkh, session?.workerId, session?.token, session?.room]);
 
   // Тревога AOG: полноэкранный сигнал с сиреной, пока вызов ждёт ответа;
   // и сирена с баннером, если принятый вызов стал AOG по объявлению другого (у объявившего её нет)
