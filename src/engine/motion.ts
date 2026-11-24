@@ -54,10 +54,10 @@ export function vehicleKinematicFactor(
   const totalDist = distFromStart + distToEnd;
   if (totalDist < 1e-4) return 1.0;
 
-  const effAccel = Math.min(accelDist, totalDist / 2);
-  const effDecel = Math.min(decelDist, totalDist / 2);
+  const effAccel = Math.min(accelDist, totalDist * 0.2);
+  const effDecel = Math.min(decelDist, totalDist * 0.2);
 
-  const V_MIN = 0.35;
+  const V_MIN = 0.45;
   let factor = 1.0;
 
   // S-образный разгон от места старта
@@ -80,18 +80,17 @@ export function vehicleKinematicFactor(
     const pTurn = wp[idx + 1];
     const pNext = wp[idx + 2];
     const distToTurn = Math.hypot(pTurn.x - x, pTurn.y - y);
-    if (distToTurn < 1.4) {
-      const v1x = pTurn.x - pPrev.x, v1y = pTurn.y - pPrev.y;
-      const v2x = pNext.x - pTurn.x, v2y = pNext.y - pTurn.y;
-      const len1 = Math.hypot(v1x, v1y), len2 = Math.hypot(v2x, v2y);
-      if (len1 > 0.1 && len2 > 0.1) {
-        const cosAngle = (v1x * v2x + v1y * v2y) / (len1 * len2);
-        if (cosAngle < 0.7) {
-          const severity = Math.max(0, Math.min(1, (0.7 - cosAngle) / 1.7));
-          const proximity = 1 - (distToTurn / 1.4);
-          const turnLimit = 1.0 - 0.28 * severity * proximity;
-          factor = Math.min(factor, turnLimit);
-        }
+    const v1x = pTurn.x - pPrev.x, v1y = pTurn.y - pPrev.y;
+    const v2x = pNext.x - pTurn.x, v2y = pNext.y - pTurn.y;
+    const len1 = Math.hypot(v1x, v1y), len2 = Math.hypot(v2x, v2y);
+    const turnZone = Math.min(0.8, Math.max(0.2, len1 * 0.6));
+    if (distToTurn < turnZone && len1 > 0.05 && len2 > 0.05) {
+      const cosAngle = (v1x * v2x + v1y * v2y) / (len1 * len2);
+      if (cosAngle < 0.7) {
+        const severity = Math.max(0, Math.min(1, (0.7 - cosAngle) / 1.7));
+        const proximity = 1 - (distToTurn / turnZone);
+        const turnLimit = 1.0 - 0.25 * severity * proximity;
+        factor = Math.min(factor, turnLimit);
       }
     }
   }

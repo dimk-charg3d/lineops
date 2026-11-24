@@ -44,13 +44,15 @@ function speedOf(w: Worker, ws: ReturnType<typeof getWeatherSpeeds>): number {
   const wp = w.pathWaypoints!;
   const idx = w.currentSegmentIndex || 0;
   const isCar = w.vehicle === 'APRON_VEHICLE';
+  const isWalkingToParking = w.vehicle === 'WALK' && !!w.borrowedVehicleFrom;
   const base = ((isCar ? ws.vehicleKmH : ws.pedestrianKmH * walkFactorOf(w)) / 3.6 / 4000) * 100;
   if (w.status === 'FREE_PATROLLING') return base;
   let accel = 1;
   if (isCar) {
     accel = vehicleKinematicFactor(w.x, w.y, wp, idx);
   }
-  return (w.pathSpeedPctPerSimSec ?? base) * accel;
+  const speed = (!isWalkingToParking && w.pathSpeedPctPerSimSec != null) ? w.pathSpeedPctPerSimSec : base;
+  return speed * accel;
 }
 
 const MOVING = new Set<Worker['status']>(['IN_TRANSIT', 'RETURNING_TO_BASE', 'FREE_PATROLLING']);
