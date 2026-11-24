@@ -89,8 +89,8 @@ export const DEFAULT_TUNING: DispatchTuning = {
   lookahead: true,
   reposition: true,
   repositionGainMin: 6,
-  queueAwareSla: false,
-  overdueWeight: 0
+  queueAwareSla: true,
+  overdueWeight: 0.5
 };
 
 /** Действующие параметры — из регламента смены (services/regulation.ts) */

@@ -321,7 +321,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       const distKm = (distanceMeters ?? 0) / 1000;
       metric = distKm * 1.5 + arrival * 0.1;
     }
-    return tier * TIER_GAP + metric;
+    return tier * TIER_GAP + Math.min(TIER_GAP - 1, Math.max(0, metric));
   };
   /** Порядок раздачи для последовательных алгоритмов: FIFO — по давности вызова, остальные — как в матрице (по срочности) */
   const rowOrderFor = (rowTasks: OtoTask[]): number[] | undefined =>
