@@ -986,6 +986,16 @@ export class ShiftHost {
       }
       return;
     }
+    if (msg.t === 'gps_clear' || (msg.t === 'gps_mode' && msg.mode === 'synthetic')) {
+      if (client.role === ROLES.ENGINEER && client.workerId) {
+        delete client.lastGpsFix;
+        client.gpsAt = 0;
+        try {
+          this.engine.dispatch({ type: 'GPS_CLEAR', workerId: client.workerId });
+        } catch {}
+      }
+      return;
+    }
     if (msg.t === 'gps_state') {
       const ev = msg.state === 'LOST' ? 'gps_lost' : 'gps_recovered';
       const w = this.engine.getState().workers.find(x => x.id === client.workerId);

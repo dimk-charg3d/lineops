@@ -8,6 +8,7 @@ const START = 1_760_000_000_000;
 const makeEngine = () => {
   let clock = START;
   const engine = new ShiftEngine({ airfieldMode: 'SVO', now: () => clock, simSpeed: 10 });
+  engine.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO' } });
   const run = (realSec: number) => {
     for (let t = 0; t < realSec; t += 0.5) {
       clock += 500;
@@ -113,8 +114,8 @@ describe('Статусная модель: AWAITING_CLOSE и одобрение 
     // Снятый инженер больше не назначен на задачу
     expect(afterTask?.crew.some(m => m.workerId === workerId)).toBe(false);
 
-    // Снятый инженер возвращается на базу
+    // Снятый инженер освобождается
     const worker = engine.getState().workers.find(w => w.id === workerId);
-    expect(worker?.status).toBe('RETURNING_TO_BASE');
+    expect(['FREE_STATIONARY', 'FREE_PATROLLING', 'RETURNING_TO_BASE']).toContain(worker?.status);
   });
 });

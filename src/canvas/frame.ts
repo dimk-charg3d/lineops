@@ -29,8 +29,8 @@ export interface Frame {
   inView: (x: number, y: number, m: number) => boolean;
 }
 
-/** Масштаб значков баз: сжимаются вместе с плотностью стоянок; на настоящем аэродроме — вдвое меньше обычного */
-export const facilityScale = (scene: MapScene) => (scene.marked ? 0.5 : Math.max(0.45, markerDensity(scene.k)));
+/** Масштаб значков баз: сжимаются вместе с плотностью стоянок; в 2 раза компактнее */
+export const facilityScale = (scene: MapScene) => 0.5 * (scene.marked ? 0.5 : Math.max(0.45, markerDensity(scene.k)));
 
 /** Запас неподвижного слоя за краем экрана, CSS px: на столько карту можно сдвинуть без перерисовки */
 export const STATIC_PAD = 320;

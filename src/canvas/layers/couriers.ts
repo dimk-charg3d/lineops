@@ -5,7 +5,7 @@
  */
 import { courierPhase, partShortName, type Courier } from '../../services/partsLogistics';
 import { haloText } from '../primitives';
-import type { Frame } from '../frame';
+import { facilityScale, type Frame } from '../frame';
 
 type Point = { x: number; y: number };
 /** Дальше этого (% карты) маркер не догоняет, а сразу встаёт на место: сервер перезапустил смену */
@@ -32,6 +32,7 @@ export function smoothCouriers(couriers: Courier[], smooth: Map<string, Point>, 
 export function drawPartsStores(f: Frame, couriers: Courier[]) {
   if (couriers.length === 0) return;
   const { ctx, T, C, scene, mk } = f;
+  const facK = facilityScale(scene);
   // Клиент смены не знает окружения ядра: склады берутся из самих шаттлов, это верно на любой схеме
   for (const storeId of new Set(couriers.map(c => c.storeId))) {
     const store = { id: storeId };
@@ -39,7 +40,7 @@ export function drawPartsStores(f: Frame, couriers: Courier[]) {
     if (!fac) continue;
     const idle = couriers.filter(c => c.storeId === store.id && c.status === 'IDLE').length;
     ctx.save();
-    ctx.translate(fac.x, fac.y + fac.h / 2 + 10 * mk);
+    ctx.translate(fac.x, fac.y + (fac.h / 2) * facK + 7 * mk);
     ctx.scale(mk, mk);
     ctx.font = 'bold 9px "Montserrat Alternates", sans-serif';
     ctx.textAlign = 'center';

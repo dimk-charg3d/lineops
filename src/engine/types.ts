@@ -39,6 +39,7 @@ export type EngineCommand =
   /** Заявка извне попадает в разбор диспетчерской, вызова и инженера ещё нет */
   /** Точка с телефона инженера в единицах карты: на сервере только про свой телефон */
   | { type: 'GPS_FIX'; workerId: string; x: number; y: number; accuracyM: number; relative?: boolean }
+  | { type: 'GPS_CLEAR'; workerId: string }
   /** Живой рабочий: подключен через PWA /engineer или шлёт внешний GPS трекинг */
   | { type: 'SET_LIVE_WORKER'; workerId: string; live?: boolean }
   /** Новый тип неисправности: дальше ищется в каталоге этой смены */

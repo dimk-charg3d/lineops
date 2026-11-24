@@ -406,6 +406,7 @@ export class ShiftEngine {
       case 'SET_SHIFT_OPERATOR': return this.setShiftOperator(cmd.profile);
       case 'CREATE_CALL': return cmd.auto ? this.insertTask(cmd.task) : this.submitTask(cmd.task);
       case 'GPS_FIX': return this.gpsFix(cmd);
+      case 'GPS_CLEAR': return this.clearGpsFix(cmd.workerId);
       case 'ADD_FAULT_TYPE': return this.addFaultType(cmd.name, cmd.ata, cmd.category);
       case 'SUBMIT_REQUEST': return this.submitRequest(cmd.request);
       case 'REJECT_REQUEST': return this.rejectRequest(cmd.requestId, cmd.reason);
@@ -539,6 +540,12 @@ export class ShiftEngine {
   slaRisks(): SlaRisk[] {
     this.enter();
     return slaRisks(this.tasks, this.workers, this.simClockSec, this.regulation.slaWarnMin);
+  }
+
+  clearGpsFix(workerId: string) {
+    this.gpsFixes.delete(workerId);
+    this.workers = this.workers.map(w => w.id === workerId ? { ...w, gps: undefined } : w);
+    return this.touch();
   }
 
   setLiveWorker(workerId: string, live = true) {
@@ -1377,8 +1384,7 @@ export class ShiftEngine {
       const base = wasOnTask ? { ...w, currentTaskId: undefined, awaitingAck: false, boardingSecRemaining: undefined } : w;
       if (w.offShift || !this.inEmergency(w)) {
         if (!wasOnTask) return w;
-        const home = this.buildReturnWaypoints(base, w.dutyStandId || w.baseId);
-        return { ...base, status: home.length >= 2 ? 'RETURNING_TO_BASE' : 'FREE_STATIONARY', pathWaypoints: home.length >= 2 ? home : undefined, pathSpeedPctPerSimSec: undefined, currentSegmentIndex: 0 };
+        return { ...base, status: 'FREE_STATIONARY', pathWaypoints: undefined, pathSpeedPctPerSimSec: undefined, currentSegmentIndex: undefined };
       }
       // Занятые работой вне паузы (такого нет: все вызовы в зоне на паузе) и свободные — все в укрытие
       const { path, shelter } = this.shelterRoute(base, shelters);
@@ -1900,19 +1906,18 @@ export class ShiftEngine {
     this.workers = this.workers.map(w => {
       if (!crewIds.has(w.id)) return w;
       const isDecliner = w.id === workerId;
-      const returnPath = this.buildReturnWaypoints(w, w.dutyStandId || w.baseId);
-      if (returnPath.length < 2 && w.borrowedVehicleFrom) {
+      if (w.borrowedVehicleFrom) {
         returnVehicle(w.borrowedVehicleFrom, w.borrowedVehicleKind);
       }
       const freed: Worker = {
         ...w,
-        status: returnPath.length >= 2 ? 'RETURNING_TO_BASE' : (w.isPatrolPreference ? 'FREE_PATROLLING' : 'FREE_STATIONARY'),
+        status: w.isPatrolPreference ? 'FREE_PATROLLING' : 'FREE_STATIONARY',
         currentTaskId: undefined,
-        pathWaypoints: returnPath.length >= 2 ? returnPath : undefined,
+        pathWaypoints: undefined,
         pathSpeedPctPerSimSec: undefined,
-        currentSegmentIndex: 0,
+        currentSegmentIndex: undefined,
         awaitingAck: false,
-        ...(returnPath.length < 2 && w.borrowedVehicleFrom ? {
+        ...(w.borrowedVehicleFrom ? {
           vehicle: (w.ownVehicleParked ? 'APRON_VEHICLE' : 'WALK') as VehicleType,
           borrowedVehicleFrom: undefined,
           borrowedVehicleKind: undefined,
@@ -2086,21 +2091,20 @@ export class ShiftEngine {
 
     this.workers = this.workers.map(w => {
       if (w.id === decliner.id) {
-        const returnPath = this.buildReturnWaypoints(w, w.dutyStandId || w.baseId);
-        if (returnPath.length < 2 && w.borrowedVehicleFrom) {
+        if (w.borrowedVehicleFrom) {
           returnVehicle(w.borrowedVehicleFrom, w.borrowedVehicleKind);
         }
         return {
           ...w,
-          status: returnPath.length >= 2 ? 'RETURNING_TO_BASE' : (w.isPatrolPreference ? 'FREE_PATROLLING' : 'FREE_STATIONARY'),
+          status: w.isPatrolPreference ? 'FREE_PATROLLING' : 'FREE_STATIONARY',
           currentTaskId: undefined,
-          pathWaypoints: returnPath.length >= 2 ? returnPath : undefined,
+          pathWaypoints: undefined,
           pathSpeedPctPerSimSec: undefined,
-          currentSegmentIndex: 0,
+          currentSegmentIndex: undefined,
           awaitingAck: false,
           unavailableUntilSimSec: now + this.regulation.declineCooldownMin * 60,
           dispatchedCount: Math.max(0, (w.dispatchedCount || 1) - 1),
-          ...(returnPath.length < 2 && w.borrowedVehicleFrom ? {
+          ...(w.borrowedVehicleFrom ? {
             vehicle: (w.ownVehicleParked ? 'APRON_VEHICLE' : 'WALK') as VehicleType,
             borrowedVehicleFrom: undefined,
             borrowedVehicleKind: undefined,
@@ -2455,36 +2459,46 @@ export class ShiftEngine {
     this.workers = nextWorkers;
   }
 
-  /** Освободившийся инженер уходит на обход своего сектора или возвращается на базу */
+  /** Освободившийся инженер остаётся на месте в статусе FREE_STATIONARY (или на обходе сектора), без обратных маршрутов */
   private sendToDuty(w: Worker): Worker {
+    if (w.borrowedVehicleFrom) {
+      returnVehicle(w.borrowedVehicleFrom, w.borrowedVehicleKind);
+    }
+    const vehicle = (w.ownVehicleParked ? 'APRON_VEHICLE' : (w.vehicle === 'APRON_VEHICLE' && !w.borrowedVehicleFrom ? 'APRON_VEHICLE' : 'WALK')) as VehicleType;
     if (w.isPatrolPreference && !w.borrowedVehicleFrom) {
       const patrol = this.isCustomMode && this.customElements.length > 0
         ? getCustomPatrolWaypoints(w, this.customElements, this.customConnections)
         : getSvoPatrolWaypoints({ x: w.x, y: w.y }, w.baseId);
-      return patrol.length >= 2
-        ? { ...w, status: 'FREE_PATROLLING', homingToBase: undefined, currentTaskId: undefined, pathWaypoints: startFromHere(w.x, w.y, patrol), pathSpeedPctPerSimSec: undefined, currentSegmentIndex: 0 }
-        : { ...w, status: 'FREE_STATIONARY', currentTaskId: undefined, pathWaypoints: undefined, pathSpeedPctPerSimSec: undefined, currentSegmentIndex: undefined };
-    }
-    // Инженер с живой сессией или GPS на связи остаётся свободным там, где он физически находится, а не зависает в «возвращении»
-    if (w.gps?.live || w.isLiveSession) {
-      return {
-        ...w,
-        status: w.isPatrolPreference ? 'FREE_PATROLLING' : 'FREE_STATIONARY',
-        homingToBase: undefined,
-        currentTaskId: undefined,
-        pathWaypoints: undefined,
-        pathSpeedPctPerSimSec: undefined,
-        currentSegmentIndex: undefined
-      };
+      if (patrol.length >= 2) {
+        return {
+          ...w,
+          status: 'FREE_PATROLLING',
+          homingToBase: undefined,
+          currentTaskId: undefined,
+          pathWaypoints: startFromHere(w.x, w.y, patrol),
+          pathSpeedPctPerSimSec: undefined,
+          currentSegmentIndex: 0,
+          vehicle,
+          borrowedVehicleFrom: undefined,
+          borrowedVehicleKind: undefined,
+          borrowedVehicleNo: undefined,
+          ownVehicleParked: undefined
+        };
+      }
     }
     return {
       ...w,
-      status: 'RETURNING_TO_BASE',
+      status: 'FREE_STATIONARY',
       homingToBase: undefined,
       currentTaskId: undefined,
-      pathWaypoints: this.buildReturnWaypoints(w, w.dutyStandId || w.baseId),
+      pathWaypoints: undefined,
       pathSpeedPctPerSimSec: undefined,
-      currentSegmentIndex: 0
+      currentSegmentIndex: undefined,
+      vehicle,
+      borrowedVehicleFrom: undefined,
+      borrowedVehicleKind: undefined,
+      borrowedVehicleNo: undefined,
+      ownVehicleParked: undefined
     };
   }
 
@@ -2897,15 +2911,24 @@ export class ShiftEngine {
       const ids = new Set(task.crew.map(m => m.workerId));
       this.workers = this.workers.map(w => {
         if (!ids.has(w.id)) return w;
-        const returnPath = this.buildReturnWaypoints(w, w.dutyStandId || w.baseId);
+        if (w.borrowedVehicleFrom) {
+          returnVehicle(w.borrowedVehicleFrom, w.borrowedVehicleKind);
+        }
         return {
           ...w,
-          status: returnPath.length >= 2 ? ('RETURNING_TO_BASE' as const) : (w.isPatrolPreference ? ('FREE_PATROLLING' as const) : ('FREE_STATIONARY' as const)),
+          status: w.isPatrolPreference ? ('FREE_PATROLLING' as const) : ('FREE_STATIONARY' as const),
           currentTaskId: undefined,
-          pathWaypoints: returnPath.length >= 2 ? returnPath : undefined,
+          pathWaypoints: undefined,
           pathSpeedPctPerSimSec: undefined,
-          currentSegmentIndex: 0,
-          awaitingAck: false
+          currentSegmentIndex: undefined,
+          awaitingAck: false,
+          ...(w.borrowedVehicleFrom ? {
+            vehicle: (w.ownVehicleParked ? 'APRON_VEHICLE' : 'WALK') as VehicleType,
+            borrowedVehicleFrom: undefined,
+            borrowedVehicleKind: undefined,
+            borrowedVehicleNo: undefined,
+            ownVehicleParked: undefined
+          } : {})
         };
       });
       this.notifications = this.notifications.map(n => n.taskId === taskId && (n.status === 'SENT' || n.status === 'ACCEPTED')
@@ -3012,16 +3035,24 @@ export class ShiftEngine {
     const crewIds = new Set(target.crew.map(c => c.workerId));
     this.workers = this.workers.map(w => {
       if (!crewIds.has(w.id)) return w;
-      // Домой отправляются только те, кто уже занят этой задачей; зарезервированный
-      // под задачу в очереди остаётся свободным
       if (w.status === 'IN_TRANSIT' || w.status === 'WORKING_ON_SITE') {
+        if (w.borrowedVehicleFrom) {
+          returnVehicle(w.borrowedVehicleFrom, w.borrowedVehicleKind);
+        }
         return {
           ...w,
-          status: 'RETURNING_TO_BASE',
+          status: w.isPatrolPreference ? 'FREE_PATROLLING' : 'FREE_STATIONARY',
           currentTaskId: undefined,
-          pathWaypoints: this.buildReturnWaypoints(w, w.baseId),
+          pathWaypoints: undefined,
           pathSpeedPctPerSimSec: undefined,
-          currentSegmentIndex: 0
+          currentSegmentIndex: undefined,
+          ...(w.borrowedVehicleFrom ? {
+            vehicle: (w.ownVehicleParked ? 'APRON_VEHICLE' : 'WALK') as VehicleType,
+            borrowedVehicleFrom: undefined,
+            borrowedVehicleKind: undefined,
+            borrowedVehicleNo: undefined,
+            ownVehicleParked: undefined
+          } : {})
         };
       }
       return { ...w, currentTaskId: undefined };

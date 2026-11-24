@@ -13,7 +13,8 @@
  * ============================================================================
  */
 import type { AirfieldMode } from '../types';
-import type { Rect } from './mapScene';
+import { FIELD_H, FIELD_W, type Rect } from './mapScene';
+import vdnkhUnderlayUrl from '../assets/underlay/vdnkh.webp';
 
 export interface UnderlayFit {
   /** Сдвиг центра, доли ширины вписанной картинки */
@@ -26,7 +27,7 @@ export interface UnderlayFit {
 }
 
 export interface MapUnderlay {
-  /** Картинка (data URL) */
+  /** Картинка (data URL или URL ассета) */
   src: string;
   /** Размер картинки, пиксели */
   w: number;
@@ -35,9 +36,23 @@ export interface MapUnderlay {
   visible: boolean;
   opacity: number;
   fit: UnderlayFit;
+  /** Подложка накрывает всё логическое поле 1000 × 700 напрямую */
+  fullField?: boolean;
 }
 
 export const NO_FIT: UnderlayFit = { dx: 0, dy: 0, scale: 1, rotation: 0 };
+
+export const DEFAULT_VDNKH_UNDERLAY: MapUnderlay = {
+  src: vdnkhUnderlayUrl,
+  w: 2000,
+  h: 1400,
+  name: 'ВДНХ (ортофотоплан)',
+  visible: true,
+  opacity: 0.65,
+  fit: NO_FIT,
+  fullField: true
+};
+
 /** Длинная сторона после уменьшения, пиксели: чётко на большом экране и легко для карты */
 export const UNDERLAY_MAX_SIDE = 3200;
 const KEY = (mode: AirfieldMode) => `lineops.map.underlay.v1:${mode}`;
@@ -52,16 +67,23 @@ const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite
 export function parseUnderlay(raw: unknown): MapUnderlay | null {
   if (!raw || typeof raw !== 'object') return null;
   const o = raw as Record<string, unknown>;
-  if (typeof o.src !== 'string' || !/^data:image\/(png|jpeg|webp);base64,/.test(o.src)) return null;
+  const isImageSrc = typeof o.src === 'string' && (
+    /^data:image\/(png|jpeg|webp);base64,/.test(o.src) ||
+    o.src.includes('underlay') ||
+    o.src.includes('.webp') ||
+    o.src.startsWith('blob:')
+  );
+  if (!isImageSrc) return null;
   const f = (o.fit ?? {}) as Record<string, unknown>;
   return {
-    src: o.src,
+    src: o.src as string,
     w: Math.max(1, num(o.w, 1)),
     h: Math.max(1, num(o.h, 1)),
     name: typeof o.name === 'string' ? o.name.slice(0, 120) : 'подложка',
     visible: o.visible !== false,
     opacity: clamp(num(o.opacity, 0.5), 0.1, 1),
-    fit: { dx: clamp(num(f.dx, 0), -2, 2), dy: clamp(num(f.dy, 0), -2, 2), scale: clamp(num(f.scale, 1), 0.2, 5), rotation: clamp(num(f.rotation, 0), -180, 180) }
+    fit: { dx: clamp(num(f.dx, 0), -2, 2), dy: clamp(num(f.dy, 0), -2, 2), scale: clamp(num(f.scale, 1), 0.2, 5), rotation: clamp(num(f.rotation, 0), -180, 180) },
+    fullField: o.fullField === true
   };
 }
 
@@ -69,12 +91,30 @@ export function loadUnderlay(mode: AirfieldMode): MapUnderlay | null {
   try {
     const raw = localStorage.getItem(KEY(mode));
     const src = localStorage.getItem(IMG_KEY(mode));
-    if (!raw || !src) return null;
-    const u = parseUnderlay({ ...JSON.parse(raw), src });
-    if (u) savedSrc[mode] = u.src;
-    return u;
-  } catch {
+    if (raw && src) {
+      const u = parseUnderlay({ ...JSON.parse(raw), src });
+      if (u) {
+        savedSrc[mode] = u.src;
+        return u;
+      }
+    }
+    if (mode === 'VDNKH') {
+      if (raw) {
+        try {
+          const meta = JSON.parse(raw);
+          return {
+            ...DEFAULT_VDNKH_UNDERLAY,
+            visible: meta.visible !== false,
+            opacity: typeof meta.opacity === 'number' ? meta.opacity : DEFAULT_VDNKH_UNDERLAY.opacity,
+            fit: meta.fit ? { ...NO_FIT, ...meta.fit } : NO_FIT
+          };
+        } catch {}
+      }
+      return DEFAULT_VDNKH_UNDERLAY;
+    }
     return null;
+  } catch {
+    return mode === 'VDNKH' ? DEFAULT_VDNKH_UNDERLAY : null;
   }
 }
 
@@ -107,7 +147,16 @@ export function fittedRect(imgW: number, imgH: number, bounds: Rect): Rect {
 }
 
 /** Где рисовать: центр, размер и поворот в логических координатах карты */
-export function underlayPlacement(u: Pick<MapUnderlay, 'w' | 'h' | 'fit'>, bounds: Rect): { cx: number; cy: number; w: number; h: number; rad: number } {
+export function underlayPlacement(u: Pick<MapUnderlay, 'w' | 'h' | 'fit'> & { fullField?: boolean }, bounds: Rect): { cx: number; cy: number; w: number; h: number; rad: number } {
+  if (u.fullField) {
+    return {
+      cx: FIELD_W / 2 + u.fit.dx * FIELD_W,
+      cy: FIELD_H / 2 + u.fit.dy * FIELD_H,
+      w: FIELD_W * u.fit.scale,
+      h: FIELD_H * u.fit.scale,
+      rad: (u.fit.rotation * Math.PI) / 180
+    };
+  }
   const base = fittedRect(u.w, u.h, bounds);
   return {
     cx: base.x + base.w / 2 + u.fit.dx * base.w,

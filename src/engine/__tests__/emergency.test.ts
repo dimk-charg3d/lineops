@@ -16,7 +16,7 @@ const mulberry = (seed: number) => () => {
 };
 const makeEngine = () => {
   let clock = 1_760_000_000_000;
-  const engine = new ShiftEngine({ now: () => clock, rand: mulberry(42), simSpeed: 5 });
+  const engine = new ShiftEngine({ airfieldMode: 'SVO', now: () => clock, rand: mulberry(42), simSpeed: 5 });
   const run = (realSec: number) => { for (let t = 0; t < realSec; t += 0.5) { clock += 500; engine.advance(0.5); } };
   return { engine, run };
 };

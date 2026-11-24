@@ -18,6 +18,7 @@
 import { setClockOrigin } from '../utils/time';
 import { DEFAULT_SHIFT_START_HOUR } from '../core/dayPart';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { followPath } from '../engine/motion';
 import { BridgeSnapshot, isSnapshotFresh, openBridgeChannel, parseBridgeMessage } from '../services/engineerBridge';
 import { LinkStatus, ServerLink, Session, WorkerOption, apiFetch, fetchWorkers, login, loadSession, logoutRemote, probeServer, saveSession } from '../services/serverLink';
 import { EngineerFeed, selectEngineerView } from '../components/EngineerFeed';
@@ -458,6 +459,15 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   // GPS — по выбору инженера: разрешение спрашивает браузер, точки уходят, только пока есть связь
   // Офлайн-буфер GPS (IndexedDB с фоллбэком на localStorage): копит точки при обрыве сети и досылает пакетом в /api/v1/track
   const [gpsOn, setGpsOn] = useState(false);
+  const toggleGps = useCallback(() => {
+    setGpsOn(prev => {
+      const next = !prev;
+      if (!next && linkRef.current && status === 'open') {
+        linkRef.current.send({ t: 'gps_mode', mode: 'synthetic' });
+      }
+      return next;
+    });
+  }, [status]);
   const [gpsState, setGpsState] = useState<string | null>(null);
   const [lastFixTimeMs, setLastFixTimeMs] = useState<number>(0);
   const [lastFixSecAgo, setLastFixSecAgo] = useState<number>(0);
@@ -614,6 +624,84 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
       p => setGpsState(GPS_PROBLEM_TEXT[p])
     );
   }, [gpsOn, status, isVdnkh, session?.workerId, session?.token, session?.room]);
+
+  // Синтетическое автодвижение: если инженер выбирает синтетику («ФЕЙК МЕТРИКИ»),
+  // он автоматически начинает двигаться по карте к назначенному борту.
+  const [simMoving, setSimMoving] = useState(false);
+  const simMovementRef = useRef<{
+    taskId: string;
+    idx: number;
+    pos: { x: number; y: number };
+  } | null>(null);
+
+  useEffect(() => {
+    if (gpsOn || status === 'preempted') {
+      simMovementRef.current = null;
+      setSimMoving(false);
+      return;
+    }
+
+    const currentNotif = view?.current as CrewNotification | undefined;
+    const worker = view?.worker;
+    const isAccepted = currentNotif?.status === 'ACCEPTED' || worker?.status === 'IN_TRANSIT' || worker?.status === 'BOARDING_VEHICLE';
+
+    if (!currentNotif || !isAccepted || worker?.status === 'WORKING_ON_SITE') {
+      simMovementRef.current = null;
+      setSimMoving(false);
+      return;
+    }
+
+    const route = (worker?.pathWaypoints && worker.pathWaypoints.length >= 2)
+      ? worker.pathWaypoints
+      : (currentNotif.waypoints && currentNotif.waypoints.length >= 2 ? currentNotif.waypoints : null);
+
+    if (!route || route.length < 2) {
+      setSimMoving(false);
+      return;
+    }
+
+    if (!simMovementRef.current || simMovementRef.current.taskId !== currentNotif.taskId) {
+      simMovementRef.current = {
+        taskId: currentNotif.taskId,
+        idx: 0,
+        pos: { x: worker?.x ?? route[0].x, y: worker?.y ?? route[0].y }
+      };
+    }
+
+    setSimMoving(true);
+
+    const timer = window.setInterval(() => {
+      const sim = simMovementRef.current;
+      if (!sim || sim.taskId !== currentNotif.taskId) return;
+
+      const isCar = worker?.vehicle === 'APRON_VEHICLE';
+      const stepBudget = isCar ? 0.8 : 0.45;
+
+      const moved = followPath(sim.pos.x, sim.pos.y, route, sim.idx, stepBudget);
+      sim.pos = { x: moved.x, y: moved.y };
+      sim.idx = moved.idx;
+
+      if (linkRef.current && status === 'open') {
+        linkRef.current.send({
+          t: 'gps',
+          x: Math.round(moved.x * 100) / 100,
+          y: Math.round(moved.y * 100) / 100,
+          accuracyM: 2.0,
+          relative: true
+        });
+      }
+
+      if (moved.done) {
+        window.clearInterval(timer);
+        simMovementRef.current = null;
+        setSimMoving(false);
+      }
+    }, 1000);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [gpsOn, status, view?.current, view?.worker]);
 
   // Тревога AOG: полноэкранный сигнал с сиреной, пока вызов ждёт ответа;
   // и сирена с баннером, если принятый вызов стал AOG по объявлению другого (у объявившего её нет)
@@ -949,9 +1037,9 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
       )}
       <div className="px-4 py-2 border-t flex items-center justify-between gap-2" style={{ borderColor: 'var(--border)' }}>
         <div className="flex items-center gap-1.5 text-[11.5px] truncate">
-          <span className="w-2 h-2 rounded-full inline-block flex-shrink-0" style={{ background: gpsOn ? 'var(--ok, #10b981)' : 'var(--accent, #3b82f6)' }} />
+          <span className="w-2 h-2 rounded-full inline-block flex-shrink-0" style={{ background: gpsOn ? 'var(--ok, #10b981)' : (simMoving ? 'var(--accent, #3b82f6)' : 'var(--text-3)') }} />
           <span style={{ color: 'var(--text-2)' }}>
-            {gpsOn ? (gpsState || 'GPS: поиск позиции…') : 'ФЕЙК МЕТРИКИ'}
+            {gpsOn ? (gpsState || 'GPS: поиск позиции…') : (simMoving ? 'СИНТЕТИКА (В ПУТИ)' : 'ФЕЙК МЕТРИКИ')}
           </span>
         </div>
         <div className="flex items-center gap-2.5 flex-shrink-0">
@@ -962,7 +1050,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
               background: gpsOn ? 'rgba(245, 158, 11, 0.1)' : 'var(--surface-2)',
               color: gpsOn ? 'var(--warn, #f59e0b)' : 'var(--text-2)'
             }}
-            onClick={() => setGpsOn(on => !on)}
+            onClick={toggleGps}
           >
             {gpsOn ? 'К моделированию' : 'Включить GPS'}
           </button>
