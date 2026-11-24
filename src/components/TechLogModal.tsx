@@ -34,6 +34,12 @@ interface TechLogModalProps {
   dispatcherAlerts?: DispatcherAlert[];
   /** Открыть сводную ведомость отложенных дефектов по MEL (HIL) на смену (Критерий 14) */
   onOpenMelHil?: () => void;
+  /** Журнал событий по п. 3.2 ТЗ / Критерий 22 (CSV с точностью до мс) */
+  onExportEventsCsv?: () => void;
+  /** Сводный отчёт смены (ГОСТ ODS) */
+  onExportShiftOds?: () => void;
+  /** Реестр вызовов смены (CSV) */
+  onExportShiftCsv?: () => void;
 }
 
 type Filter = 'ALL' | 'OPEN' | 'CLOSED';
@@ -188,7 +194,7 @@ const EntryDetails: React.FC<{ e: TechLogEntry }> = ({ e }) => (
   </div>
 );
 
-export const TechLogModal: React.FC<TechLogModalProps> = ({ isOpen, onClose, tasks, notifications, activeTaskIds, shiftOperators, dispatcherAlerts, onOpenMelHil }) => {
+export const TechLogModal: React.FC<TechLogModalProps> = ({ isOpen, onClose, tasks, notifications, activeTaskIds, shiftOperators, dispatcherAlerts, onOpenMelHil, onExportEventsCsv, onExportShiftOds, onExportShiftCsv }) => {
   const [filter, setFilter] = useState<Filter>('ALL');
   const [openId, setOpenId] = useState<string | null>(null);
 
@@ -293,12 +299,22 @@ export const TechLogModal: React.FC<TechLogModalProps> = ({ isOpen, onClose, tas
               </button>
             ))}
           </div>
-          <button type="button" className="ui-btn ui-btn-sm" onClick={exportCsv} disabled={entries.length === 0} title="Выгрузить журнал в CSV для Excel">
-            <Download className="w-3.5 h-3.5" /> CSV
+          <button type="button" className="ui-btn ui-btn-sm" onClick={exportCsv} disabled={entries.length === 0} title="Выгрузить журнал ТО в CSV">
+            <Download className="w-3.5 h-3.5" /> Журнал ТО (CSV)
           </button>
-          <button type="button" className="ui-btn ui-btn-sm" onClick={() => exportTechLogToOds(entries)} disabled={entries.length === 0} title="Выгрузить журнал в ODS (ГОСТ Р ИСО/МЭК 26300)">
-            <Download className="w-3.5 h-3.5" /> ODS
+          {onExportEventsCsv && (
+            <button type="button" className="ui-btn ui-btn-sm" onClick={onExportEventsCsv} title="Журнал событий по п. 3.2 ТЗ / Критерий 22 (CSV с точностью до мс)">
+              <Download className="w-3.5 h-3.5" /> Журнал событий (CSV)
+            </button>
+          )}
+          <button type="button" className="ui-btn ui-btn-sm" onClick={onExportShiftOds ?? (() => exportTechLogToOds(entries))} disabled={!onExportShiftOds && entries.length === 0} title="Отчёт смены по ГОСТ Р ИСО/МЭК 26300 (ODS)">
+            <Download className="w-3.5 h-3.5" /> Отчёт смены (ODS)
           </button>
+          {onExportShiftCsv && (
+            <button type="button" className="ui-btn ui-btn-sm" onClick={onExportShiftCsv} title="Реестр вызовов смены (CSV)">
+              <Download className="w-3.5 h-3.5" /> Реестр вызовов (CSV)
+            </button>
+          )}
           {onOpenMelHil && (
             <button
               type="button"

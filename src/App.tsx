@@ -1702,6 +1702,9 @@ export function App() {
             shiftOperators={effectiveShiftOperators}
             dispatcherAlerts={rawDispatcherAlerts}
             onOpenMelHil={() => setIsMelHilOpen(true)}
+            onExportEventsCsv={handleExportEventsCsv}
+            onExportShiftOds={handleExportComprehensiveOds}
+            onExportShiftCsv={handleExportShiftCsv}
           />
         )}
 
