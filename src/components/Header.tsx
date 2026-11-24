@@ -528,24 +528,6 @@ export const Header: React.FC<HeaderProps> = ({
             )}
           </button>
         )}
-        {onOpenMelHil && (
-          <button
-            className="ui-btn relative"
-            onClick={onOpenMelHil}
-            title="Сводная ведомость отложенных дефектов по MEL (HIL / Hold Item List) на смену (Критерий 14)"
-          >
-            <FileText className="w-4 h-4 text-amber-400" />
-            <span className="hidden min-[1280px]:inline">HIL MEL</span>
-            {melDefectsCount != null && melDefectsCount > 0 && (
-              <span
-                className="num absolute -top-1.5 -right-1.5 min-w-[19px] h-[19px] px-1 rounded-full text-[10px] font-bold text-white flex items-center justify-center shadow-md animate-in fade-in zoom-in-75"
-                style={{ background: '#d97706', border: '2px solid var(--surface-1, #0b1329)' }}
-              >
-                {melDefectsCount > 99 ? '99+' : melDefectsCount}
-              </span>
-            )}
-          </button>
-        )}
 
         <div className="relative" ref={moreRef}>
           <button
@@ -688,9 +670,9 @@ export const Header: React.FC<HeaderProps> = ({
                   onClick={() => { onOpenMelHil(); setIsMoreOpen(false); }}
                   title="Сводная ведомость отложенных дефектов по MEL (HIL / Hold Item List) на смену (Критерий 14)"
                 >
-                  <FileText className="w-4 h-4" style={{ color: '#f59e0b' }} />
-                  <span className="flex-1 font-medium">Ведомость MEL (HIL PDF)</span>
-                  {melDefectsCount > 0 && <span className="num ui-tag text-[10.5px]">{melDefectsCount}</span>}
+                  <FileText className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
+                  <span className="flex-1">Ведомость MEL (HIL PDF)</span>
+                  {melDefectsCount > 0 && <span className="num" style={{ color: 'var(--text-3)' }}>{melDefectsCount}</span>}
                 </button>
               )}
               {onOpenTechLog && (

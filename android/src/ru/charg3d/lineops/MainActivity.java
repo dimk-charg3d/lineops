@@ -378,6 +378,13 @@ public class MainActivity extends Activity {
     }
 
     private static final int REQUEST_GPS = 2;
+    /**
+     * Точки грубее этого порога не показываем: это уже не позиция, а «где-то в районе».
+     * Порог согласован с gpsTracker.ts и сервером (350 м): в помещении и у окна
+     * Wi-Fi/сеть дают 30–150 м, и такие точки нужны, иначе экран навсегда остаётся
+     * в «поиске позиции».
+     */
+    private static final float MAX_FIX_ACCURACY_M = 350.0f;
     private LocationListener gpsListener;
     private boolean gpsWanted;
 
@@ -394,8 +401,9 @@ public class MainActivity extends Activity {
 
             @Override public void onLocationChanged(Location l) {
                 if (l == null || web == null) return;
-                // Отсекаем грубые точки от сотовых вышек с погрешностью хуже 25 метров
-                if (l.hasAccuracy() && l.getAccuracy() > 25.0f) return;
+                // Грубые точки от сотовых вышек отсекаем, но Wi-Fi/сеть в помещении (30–150 м) пропускаем:
+                // иначе при включённом GPS-провайдере без спутников экран навсегда в «поиске»
+                if (l.hasAccuracy() && l.getAccuracy() > MAX_FIX_ACCURACY_M) return;
                 // Защита от дребезга между провайдерами: если недавно была качественная точка,
                 // не перебиваем её менее точной точкой другого провайдера
                 long now = System.currentTimeMillis();
@@ -425,29 +433,28 @@ public class MainActivity extends Activity {
                 }
             } catch (SecurityException ignored) {}
         }
-        if (best != null && (!best.hasAccuracy() || best.getAccuracy() <= 25.0f)) {
+        if (best != null && (!best.hasAccuracy() || best.getAccuracy() <= MAX_FIX_ACCURACY_M)) {
             gpsListener.onLocationChanged(best);
         }
 
         boolean anyRegistered = false;
-        // Регистрируем высокоточные провайдеры (fused, GPS). Сеть (network) подключаем только если GPS/fused недоступны
+        // Регистрируем высокоточные провайдеры (fused, GPS) без порога по дистанции, чтобы не глушить телефон на столе
         String[] highAccProviders = { "fused", LocationManager.GPS_PROVIDER };
         for (String p : highAccProviders) {
             try {
                 if (lm.getProvider(p) != null && lm.isProviderEnabled(p)) {
-                    lm.requestLocationUpdates(p, 1500, 1.0f, gpsListener);
+                    lm.requestLocationUpdates(p, 1000, 0, gpsListener);
                     anyRegistered = true;
                 }
             } catch (Exception ignored) {}
         }
-        if (!anyRegistered) {
-            try {
-                if (lm.getProvider(LocationManager.NETWORK_PROVIDER) != null && lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2000, 2.0f, gpsListener);
-                    anyRegistered = true;
-                }
-            } catch (Exception ignored) {}
-        }
+        // Всегда регистрируем NETWORK_PROVIDER параллельно: в помещении спутников нет, а Wi-Fi/сеть дает надежный фикс
+        try {
+            if (lm.getProvider(LocationManager.NETWORK_PROVIDER) != null && lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1000, 0, gpsListener);
+                anyRegistered = true;
+            }
+        } catch (Exception ignored) {}
         if (!anyRegistered) {
             gpsProblem("off");
         }

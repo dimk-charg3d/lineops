@@ -434,7 +434,7 @@ function generateValidPdfBytes(report: MelHilReport): Uint8Array {
  */
 export function generatePrintableHtml(report: MelHilReport): string {
   const rows = report.entries.map((e, i) => `
-    <tr class="entry-row cat-${e.category.toLowerCase()}">
+    <tr class="entry-row">
       <td class="text-center font-mono">${i + 1}</td>
       <td class="font-bold font-mono">${e.registration}</td>
       <td>${e.aircraftType}</td>
@@ -443,19 +443,19 @@ export function generatePrintableHtml(report: MelHilReport): string {
       <td class="font-mono text-center"><b>${e.melRef}</b><br><span class="text-muted">ATA ${e.ata}</span></td>
       <td>
         <div class="defect-title">${e.defect}</div>
-        ${e.procedureM ? `<div class="sub-proc"><b>(M) ОТО:</b> ${e.procedureMDesc}</div>` : ''}
-        ${e.procedureO ? `<div class="sub-proc"><b>(O) Экипаж:</b> ${e.procedureODesc}</div>` : ''}
+        ${e.procedureM ? `<div class="sub-proc"><b>(M):</b> ${e.procedureMDesc}</div>` : ''}
+        ${e.procedureO ? `<div class="sub-proc"><b>(O):</b> ${e.procedureODesc}</div>` : ''}
       </td>
       <td class="text-center">
-        <span class="cat-badge cat-${e.category.toLowerCase()}">КАТ. ${e.category}</span>
+        <span class="cat-badge">КАТ. ${e.category}</span>
       </td>
       <td class="font-mono text-center text-xs">
         <b>${e.intervalText}</b><br>
         <span class="text-muted">до ${e.dueAt}</span>
       </td>
-      <td class="text-center font-mono">${e.procedureM ? '✓ Выполнено' : '—'}</td>
-      <td class="text-center font-mono">${e.procedureO ? '✓ В задании' : '—'}</td>
-      <td class="text-center font-mono font-bold ${e.placard ? 'text-warn' : ''}">${e.placard ? 'УСТАНОВЛЕН' : 'НЕ ТРЕБ.'}</td>
+      <td class="text-center font-mono">${e.procedureM ? '✓' : '—'}</td>
+      <td class="text-center font-mono">${e.procedureO ? '✓' : '—'}</td>
+      <td class="text-center font-mono font-bold">${e.placard ? 'INOP' : '—'}</td>
       <td class="text-xs">
         <div>${e.authorizedBy}</div>
         <div class="text-muted font-mono">${e.crsRef}</div>
@@ -510,7 +510,7 @@ export function generatePrintableHtml(report: MelHilReport): string {
       margin-bottom: 12px;
       background: #f8fafc;
       border: 1px solid #e2e8f0;
-      border-radius: 6px;
+      border-radius: 4px;
       padding: 8px 12px;
     }
     .summary-item {
@@ -533,7 +533,7 @@ export function generatePrintableHtml(report: MelHilReport): string {
       vertical-align: middle;
     }
     table.data-table th {
-      background: #0f172a;
+      background: #1e293b;
       color: #ffffff;
       font-weight: 700;
       text-align: center;
@@ -544,23 +544,21 @@ export function generatePrintableHtml(report: MelHilReport): string {
     .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     .font-bold { font-weight: 700; }
     .text-muted { color: #64748b; font-size: 8.5px; }
-    .text-warn { color: #d97706; font-weight: 700; }
     
     .cat-badge {
       display: inline-block;
       padding: 2px 5px;
       border-radius: 3px;
-      font-weight: 800;
+      font-weight: 700;
       font-size: 9px;
       font-family: monospace;
+      background: #f1f5f9;
+      color: #0f172a;
+      border: 1px solid #cbd5e1;
     }
-    .cat-a { background: #fee2e2; color: #991b1b; border: 1px solid #f87171; }
-    .cat-b { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
-    .cat-c { background: #e0f2fe; color: #075985; border: 1px solid #7dd3fc; }
-    .cat-d { background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; }
     
     .defect-title { font-weight: 600; color: #0f172a; font-size: 9.5px; }
-    .sub-proc { font-size: 8.5px; color: #334155; margin-top: 2px; }
+    .sub-proc { font-size: 8.5px; color: #475569; margin-top: 2px; }
 
     .footer-signatures {
       margin-top: 18px;
@@ -579,7 +577,7 @@ export function generatePrintableHtml(report: MelHilReport): string {
     <tr>
       <td style="width: 65%;">
         <div class="header-title">ПЕРЕЧЕНЬ ОТЛОЖЕННЫХ ДЕФЕКТОВ ПО MEL (HOLD ITEM LIST — HIL)</div>
-        <div class="header-sub">СТАНЦИЯ ОТО ШЕРЕМЕТЬЕВО (SVO / UUEE) · СИСТЕМА ДИСПЕТЧЕРИЗАЦИИ LINEOPS</div>
+        <div class="header-sub">СТАНЦИЯ ОТО ШЕРЕМЕТЬЕВО (SVO / UUEE) · LINEOPS</div>
       </td>
       <td style="text-align: right; width: 35%;">
         <div class="font-mono"><b>Смена №:</b> ${report.shiftNo} (${report.shiftType})</div>
@@ -592,31 +590,27 @@ export function generatePrintableHtml(report: MelHilReport): string {
   <div class="summary-grid">
     <div class="summary-item">
       <div class="summary-num">${report.summary.total}</div>
-      <div class="summary-label">Всего дефектов HIL</div>
+      <div class="summary-label">Всего дефектов</div>
     </div>
     <div class="summary-item">
-      <div class="summary-num" style="color: #b91c1c;">${report.summary.catA}</div>
-      <div class="summary-label">Категория A (≤24 ч)</div>
+      <div class="summary-num">${report.summary.catA}</div>
+      <div class="summary-label">Кат. A (строгий)</div>
     </div>
     <div class="summary-item">
-      <div class="summary-num" style="color: #b45309;">${report.summary.catB}</div>
-      <div class="summary-label">Категория B (3 сут)</div>
+      <div class="summary-num">${report.summary.catB}</div>
+      <div class="summary-label">Кат. B (3 сут)</div>
     </div>
     <div class="summary-item">
-      <div class="summary-num" style="color: #0369a1;">${report.summary.catC}</div>
-      <div class="summary-label">Категория C (10 сут)</div>
+      <div class="summary-num">${report.summary.catC}</div>
+      <div class="summary-label">Кат. C (10 сут)</div>
     </div>
     <div class="summary-item">
-      <div class="summary-num" style="color: #475569;">${report.summary.catD}</div>
-      <div class="summary-label">Категория D (120 сут)</div>
+      <div class="summary-num">${report.summary.catD}</div>
+      <div class="summary-label">Кат. D (120 сут)</div>
     </div>
     <div class="summary-item">
       <div class="summary-num">${report.summary.aircraftCount}</div>
-      <div class="summary-label">Бортов на контроле</div>
-    </div>
-    <div class="summary-item">
-      <div class="summary-num" style="color: #15803d;">${report.summary.proceduresCompletedPct}%</div>
-      <div class="summary-label">Процедуры (M)/(O) и Placard</div>
+      <div class="summary-label">Бортов</div>
     </div>
   </div>
 

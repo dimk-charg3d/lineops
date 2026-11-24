@@ -302,7 +302,7 @@ export const TechLogModal: React.FC<TechLogModalProps> = ({ isOpen, onClose, tas
           {onOpenMelHil && (
             <button
               type="button"
-              className="ui-btn ui-btn-sm ui-btn-accent font-semibold"
+              className="ui-btn ui-btn-sm"
               onClick={onOpenMelHil}
               title="Открыть сводную ведомость отложенных дефектов MEL (HIL) смены в PDF (Критерий 14)"
             >
