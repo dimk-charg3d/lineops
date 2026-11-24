@@ -11,22 +11,7 @@ export interface Annotation { anchor: Rect; text: string; color: string; border:
 
 export function drawBaseLabels(f: Frame, o: { workers: Worker[]; annotations: Annotation[]; terminalLabelRects: Rect[]; trackedWorkerId?: string | null; dragWorkerId?: string; baseCenters: BaseCenters }) {
   const { ctx, T, C, scene, mk, pctToLogical } = f;
-  const { workers, annotations, terminalLabelRects, trackedWorkerId, baseCenters } = o;
-  const baseCounts = new Map<string, { x: number; y: number; counts: Record<string, number> }>();
-  for (const w of workers) {
-    if (w.status !== 'FREE_STATIONARY' || w.offShift || w.id === trackedWorkerId || w.id === o.dragWorkerId || isParkedAway(w, baseCenters)) continue;
-    const g = baseCounts.get(w.baseId) ?? { x: w.x, y: w.y, counts: {} };
-    g.counts[w.categoryCode] = (g.counts[w.categoryCode] ?? 0) + 1;
-    baseCounts.set(w.baseId, g);
-  }
-  for (const [baseId, g] of baseCounts) {
-    // Одно число словами: «B1 2 · B2 1» читалось как «B12 · B21»; разбивка по категориям — во вкладке «Смена»
-    const free = Object.values(g.counts).reduce((a, b) => a + b, 0);
-    if (free === 0) continue;
-    const fac = scene.facilities.find(f => f.id === baseId);
-    const p = pctToLogical(g.x, g.y);
-    annotations.unshift({ anchor: fac ? rectOf(fac) : { x: p.x - 4, y: p.y - 4, w: 8, h: 8 }, text: `свободно ${free}`, color: C.free, border: C.free });
-  }
+  const { annotations, terminalLabelRects } = o;
   const obstacles: Rect[] = [
     ...scene.stands.map(s => { const r = rectOf(s); return { x: r.x - 2, y: r.y - 2, w: r.w + 4, h: r.h + 10 }; }),
     ...scene.facilities.map(rectOf),

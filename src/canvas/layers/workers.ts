@@ -34,10 +34,6 @@ export function placeWorkers(o: {
       drawn.push({ worker, pos: { x: drag.lx, y: drag.ly } });
       continue;
     }
-    if (worker.status === 'FREE_STATIONARY' && !worker.gps?.live && worker.id !== trackedWorkerId && !isParkedAway(worker, baseCenters)) {
-      smooth.delete(worker.id);
-      continue;
-    }
     const target = workerClusterPos(worker, clusterIdx);
     const prev = smooth.get(worker.id);
 
