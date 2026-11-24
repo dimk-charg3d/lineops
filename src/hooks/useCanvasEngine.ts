@@ -608,7 +608,6 @@ export function useCanvasEngine({
     const clusterIdx = buildClusterIndexes(workersRef.current, standPts, baseCenters, markerDensity(scene.k));
     const r = radius * markerScale(zoomScale) * markerDensity(scene.k);
     for (const worker of workersRef.current) {
-      if (worker.status === 'FREE_STATIONARY' && worker.id !== trackedWorkerId && !isParkedAway(worker, baseCenters)) continue;
       const sp = workerSmoothRef.current.get(worker.id) || workerClusterPos(worker, clusterIdx);
       const pos = pctToLogical(sp.x, sp.y);
       if (Math.hypot(lx - pos.x, ly - pos.y) <= r) return worker;
