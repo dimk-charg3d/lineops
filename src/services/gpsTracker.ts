@@ -89,8 +89,8 @@ export class GpsMapper {
     if (!Number.isFinite(lat) || !Number.isFinite(lon) || (Math.abs(lat) < 1e-5 && Math.abs(lon) < 1e-5)) {
       return { x: current.x, y: current.y, accuracyM, relative: true };
     }
-    // Отсечение выбросов GPS: точность хуже 75 м отбрасывается
-    if (accuracyM > 75) {
+    // Отсечение выбросов GPS: точность хуже 350 м отбрасывается
+    if (accuracyM > 350) {
       if (this.lastMapped) return { ...this.lastMapped, accuracyM, relative: true };
       return { x: current.x, y: current.y, accuracyM, relative: true };
     }
@@ -208,18 +208,51 @@ export function watchGps(
   }
   if (!window.isSecureContext) { onProblem('insecure'); return () => {}; }
   if (!navigator.geolocation) { onProblem('none'); return () => {}; }
-  const id = navigator.geolocation.watchPosition(
-    p => {
-      const lat = p.coords.latitude;
-      const lon = p.coords.longitude;
-      const acc = p.coords.accuracy;
-      if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
-      if (Math.abs(lat) < 1e-5 && Math.abs(lon) < 1e-5) return;
-      if (acc > 75) return; // Отсекаем грубые сотовые вышки (>75 м)
-      onFix(lat, lon, acc, p.coords.speed ?? 0, p.coords.heading ?? 0, p.timestamp);
+
+  let watchId: number | null = null;
+  let fallbackId: number | null = null;
+  let active = true;
+
+  const handleFix = (p: GeolocationPosition) => {
+    if (!active) return;
+    const lat = p.coords.latitude;
+    const lon = p.coords.longitude;
+    const acc = p.coords.accuracy;
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+    if (Math.abs(lat) < 1e-5 && Math.abs(lon) < 1e-5) return;
+    if (acc > 350) return; // Отсекаем грубые сотовые вышки (>350 м)
+    onFix(lat, lon, acc, p.coords.speed ?? 0, p.coords.heading ?? 0, p.timestamp);
+  };
+
+  const startFallback = () => {
+    if (!active || fallbackId !== null) return;
+    fallbackId = navigator.geolocation.watchPosition(
+      handleFix,
+      e => {
+        if (!active) return;
+        onProblem(e.code === e.PERMISSION_DENIED ? 'denied' : 'lost');
+      },
+      { enableHighAccuracy: false, maximumAge: 10000, timeout: 20000 }
+    );
+  };
+
+  watchId = navigator.geolocation.watchPosition(
+    handleFix,
+    e => {
+      if (!active) return;
+      if (e.code === e.PERMISSION_DENIED) {
+        onProblem('denied');
+        return;
+      }
+      // При таймауте спутников в помещении переключаемся на гибридное позиционирование (Wi-Fi/Network)
+      startFallback();
     },
-    e => onProblem(e.code === e.PERMISSION_DENIED ? 'denied' : 'lost'),
-    { enableHighAccuracy: true, maximumAge: 3000, timeout: 30000 }
+    { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
   );
-  return () => navigator.geolocation.clearWatch(id);
+
+  return () => {
+    active = false;
+    if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+    if (fallbackId !== null) navigator.geolocation.clearWatch(fallbackId);
+  };
 }

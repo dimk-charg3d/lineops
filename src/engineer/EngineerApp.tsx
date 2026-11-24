@@ -497,12 +497,12 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
     const t = window.setInterval(() => {
       const sec = Math.floor((Date.now() - lastFixTimeMs) / 1000);
       setLastFixSecAgo(sec);
-      if (sec >= 10 && !gpsLostReportedRef.current) {
+      if (sec >= 25 && !gpsLostReportedRef.current) {
         gpsLostReportedRef.current = true;
         if (linkRef.current && status === 'open') {
           linkRef.current.send({ t: 'gps_state', state: 'LOST', lastFixSecAgo: sec });
         }
-      } else if (sec < 10 && gpsLostReportedRef.current) {
+      } else if (sec < 25 && gpsLostReportedRef.current) {
         gpsLostReportedRef.current = false;
         if (linkRef.current && status === 'open') {
           linkRef.current.send({ t: 'gps_state', state: 'RESTORED' });
@@ -880,7 +880,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
         });
       }}
     >
-      {gpsOn && lastFixSecAgo >= 10 && (
+      {gpsOn && lastFixSecAgo >= 25 && (
         <div
           className="px-3 py-1.5 text-[12px] font-bold flex items-center justify-between border-b animate-pulse"
           style={{

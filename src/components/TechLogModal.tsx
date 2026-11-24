@@ -11,7 +11,7 @@
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { X, Download, ChevronRight } from 'lucide-react';
+import { X, Download, ChevronRight, FileText } from 'lucide-react';
 import type { CrewNotification, OtoTask } from '../types';
 import type { ShiftOperatorsState } from '../engine/types';
 import { DAY_PART_PROFILES } from '../core/dayPart';
@@ -32,6 +32,8 @@ interface TechLogModalProps {
   shiftOperators?: ShiftOperatorsState;
   /** Подсказки диспетчеру и рассогласования (п. 6.2.1 ТЗ) */
   dispatcherAlerts?: DispatcherAlert[];
+  /** Открыть сводную ведомость отложенных дефектов по MEL (HIL) на смену (Критерий 14) */
+  onOpenMelHil?: () => void;
 }
 
 type Filter = 'ALL' | 'OPEN' | 'CLOSED';
@@ -186,7 +188,7 @@ const EntryDetails: React.FC<{ e: TechLogEntry }> = ({ e }) => (
   </div>
 );
 
-export const TechLogModal: React.FC<TechLogModalProps> = ({ isOpen, onClose, tasks, notifications, activeTaskIds, shiftOperators, dispatcherAlerts }) => {
+export const TechLogModal: React.FC<TechLogModalProps> = ({ isOpen, onClose, tasks, notifications, activeTaskIds, shiftOperators, dispatcherAlerts, onOpenMelHil }) => {
   const [filter, setFilter] = useState<Filter>('ALL');
   const [openId, setOpenId] = useState<string | null>(null);
 
@@ -297,6 +299,16 @@ export const TechLogModal: React.FC<TechLogModalProps> = ({ isOpen, onClose, tas
           <button type="button" className="ui-btn ui-btn-sm" onClick={() => exportTechLogToOds(entries)} disabled={entries.length === 0} title="Выгрузить журнал в ODS (ГОСТ Р ИСО/МЭК 26300)">
             <Download className="w-3.5 h-3.5" /> ODS
           </button>
+          {onOpenMelHil && (
+            <button
+              type="button"
+              className="ui-btn ui-btn-sm ui-btn-accent font-semibold"
+              onClick={onOpenMelHil}
+              title="Открыть сводную ведомость отложенных дефектов MEL (HIL) смены в PDF (Критерий 14)"
+            >
+              <FileText className="w-3.5 h-3.5" /> Ведомость MEL (PDF)
+            </button>
+          )}
         </div>
 
         <div className="flex-1 overflow-y-auto p-2 sm:p-3">

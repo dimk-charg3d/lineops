@@ -742,8 +742,8 @@ export class ShiftHost {
       if (!p.allowStale && this.engine.airfieldMode !== 'VDNKH' && this.now() - at > 5 * 60_000) return 'stale_fix';
     }
     const accuracyM = Number.isFinite(p.accuracyM) && p.accuracyM >= 0 ? p.accuracyM : 10;
-    // Фильтрация выбросов GPS (outlier rejection): accuracy > 80 м отсекается
-    if (accuracyM > 80) return 'outlier_accuracy';
+    // Фильтрация выбросов GPS (outlier rejection): accuracy > 350 м отсекается
+    if (accuracyM > 350) return 'outlier_accuracy';
 
     const point = Number.isFinite(p.lat) && Number.isFinite(p.lon) ? this.engine.geoToMap(p.lat, p.lon) : p;
     if (!point) return 'no_georeference';

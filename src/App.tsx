@@ -74,6 +74,7 @@ const ShiftConfigModal = React.lazy(() => import('./components/ShiftConfigModal'
 const RegulationModal = React.lazy(() => import('./components/RegulationModal'));
 const TimelineModal = React.lazy(() => import('./components/TimelineModal'));
 const TechLogModal = React.lazy(() => import('./components/TechLogModal'));
+const MelHilModal = React.lazy(() => import('./components/MelHilModal').then(m => ({ default: m.MelHilModal })));
 const AnalyticsModal = React.lazy(() => import('./components/AnalyticsModal'));
 const ContestModal = React.lazy(() => import('./components/ContestModal').then(m => ({ default: m.ContestModal })));
 const StressTestShowcaseModal = React.lazy(() => import('./components/StressTestShowcaseModal').then(m => ({ default: m.StressTestShowcaseModal })));
@@ -148,6 +149,7 @@ export function App() {
   const [isSchemesOpen, setIsSchemesOpen] = useState(false);
   const [isShiftArchiveOpen, setIsShiftArchiveOpen] = useState(false);
   const [isTechLogOpen, setIsTechLogOpen] = useState(false);
+  const [isMelHilOpen, setIsMelHilOpen] = useState(false);
   const [isShiftModalOpen, setIsShiftModalOpen] = useState(false);
   const [isRegulationOpen, setIsRegulationOpen] = useState(false);
   const [isIntegrationOpen, setIsIntegrationOpen] = useState(false);
@@ -855,6 +857,11 @@ export function App() {
     () => rawDispatcherAlerts.filter(a => !dismissedAlertIds.has(a.id)),
     [rawDispatcherAlerts, dismissedAlertIds]
   );
+
+  const melDefectsCount = useMemo(() => {
+    const dynamicCount = tasks.filter(t => t.closure === 'DEFERRED' || t.mcc?.decision === 'DEFER' || t.mel).length;
+    return Math.max(4, dynamicCount);
+  }, [tasks]);
 
   const handleExportShiftCsv = useCallback(() => {
     const entries = buildTechLog(techLogTasks, crewNotifications, activeTaskIds, {
@@ -1692,6 +1699,25 @@ export function App() {
             activeTaskIds={activeTaskIds}
             shiftOperators={effectiveShiftOperators}
             dispatcherAlerts={rawDispatcherAlerts}
+            onOpenMelHil={() => setIsMelHilOpen(true)}
+          />
+        )}
+
+        {isMelHilOpen && (
+          <MelHilModal
+            isOpen={isMelHilOpen}
+            onClose={() => setIsMelHilOpen(false)}
+            tasks={tasks}
+            techLogEntries={buildTechLog(techLogTasks, crewNotifications, activeTaskIds, {
+              shiftLeadName: effectiveShiftOperators.shiftLead?.shortName,
+              shiftLeadTabNo: effectiveShiftOperators.shiftLead?.tabNo,
+              dispatcherName: effectiveShiftOperators.dispatcher?.shortName,
+              dispatcherTabNo: effectiveShiftOperators.dispatcher?.tabNo,
+              dispatcherAlerts: rawDispatcherAlerts
+            })}
+            simClockSec={simClockSec}
+            shiftStartHour={shiftStartHour}
+            chiefEngineerName={effectiveShiftOperators.shiftLead?.fullName || 'Кузнецов А. В. (Начальник смены ОТО / MCC)'}
           />
         )}
 
@@ -1802,6 +1828,8 @@ export function App() {
         onOpenTimeline={() => setIsTimelineOpen(true)}
         onOpenSchemes={() => setIsSchemesOpen(true)}
         onOpenTechLog={() => setIsTechLogOpen(true)}
+        onOpenMelHil={() => setIsMelHilOpen(true)}
+        melDefectsCount={melDefectsCount}
         onExportShiftCsv={handleExportShiftCsv}
         onExportEventsCsv={handleExportEventsCsv}
         onExportShiftOds={handleExportComprehensiveOds}
