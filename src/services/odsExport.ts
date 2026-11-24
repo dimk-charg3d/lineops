@@ -10,10 +10,12 @@
  * ============================================================================
  */
 
-import type { TechLogEntry } from './techLog';
-import { logClock, TECH_LOG_STATUS_LABEL } from './techLog';
+import type { TechLogEntry, TechLogShiftContext } from './techLog';
+import { logClock, TECH_LOG_STATUS_LABEL, buildTechLog } from './techLog';
 import { DAY_PART_PROFILES } from '../core/dayPart';
 import type { GanttBar } from './ganttModel';
+import type { OtoTask, Worker, CrewNotification } from '../types';
+import { VEHICLE_KIND_LABELS } from '../constants';
 
 // --- Контрольная сумма CRC-32 для генератора ZIP ---
 function makeCrcTable(): Uint32Array {
@@ -140,14 +142,39 @@ function escXml(v: unknown): string {
     .replace(/'/g, '&apos;');
 }
 
-export interface OdsCell {
-  value: string | number;
-  type?: 'string' | 'float';
-  style?: 'header' | 'aog' | 'ok' | 'warn';
+export interface OdsColumn {
+  widthCm: number;
 }
 
-/** Сборка XML-содержимого content.xml */
-export function buildOdsContentXml(sheetName: string, rows: OdsCell[][]): string {
+export interface OdsCell {
+  value: string | number;
+  type?: 'string' | 'float' | 'percentage' | 'currency' | 'date' | 'time' | 'boolean';
+  style?: 'header' | 'subhead' | 'aog' | 'ok' | 'warn' | 'bold' | 'num' | 'center';
+  formula?: string; // OpenFormula (ISO/IEC 26300-2), e.g. "of:=SUM([.L2:.L50])"
+}
+
+export interface OdsSheet {
+  name: string;
+  columns?: OdsColumn[];
+  rows: OdsCell[][];
+}
+
+/** Сборка XML-содержимого content.xml (поддержка многостраничных книг по ГОСТ Р ИСО/МЭК 26300) */
+export function buildOdsContentXml(input: string | OdsSheet[], legacyRows?: OdsCell[][]): string {
+  const sheets: OdsSheet[] = typeof input === 'string'
+    ? [{ name: input, rows: legacyRows ?? [] }]
+    : input;
+
+  // Сбор уникальных ширин колонок
+  const colStyles = new Map<number, string>();
+  for (const s of sheets) {
+    if (!s.columns) continue;
+    s.columns.forEach((c, idx) => {
+      const id = `col-w-${idx}-${Math.round(c.widthCm * 10)}`;
+      if (!colStyles.has(c.widthCm)) colStyles.set(c.widthCm, id);
+    });
+  }
+
   let xml = `<?xml version="1.0" encoding="UTF-8"?>
 <office:document-content
   xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
@@ -155,50 +182,90 @@ export function buildOdsContentXml(sheetName: string, rows: OdsCell[][]): string
   xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
   xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
   xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
+  xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2"
+  xmlns:oooc="http://openoffice.org/2004/calc"
   office:version="1.2">
   <office:automatic-styles>
     <style:style style:name="header" style:family="table-cell">
       <style:text-properties fo:font-weight="bold" fo:color="#ffffff"/>
-      <style:table-cell-properties fo:background-color="#003366"/>
+      <style:table-cell-properties fo:background-color="#003366" fo:border="0.5pt solid #cbd5e1" fo:padding="4pt"/>
+    </style:style>
+    <style:style style:name="subhead" style:family="table-cell">
+      <style:text-properties fo:font-weight="bold" fo:color="#0f172a"/>
+      <style:table-cell-properties fo:background-color="#f1f5f9" fo:border="0.5pt solid #cbd5e1" fo:padding="3pt"/>
     </style:style>
     <style:style style:name="aog" style:family="table-cell">
-      <style:text-properties fo:font-weight="bold" fo:color="#dc2626"/>
-      <style:table-cell-properties fo:background-color="#fee2e2"/>
+      <style:text-properties fo:font-weight="bold" fo:color="#b91c1c"/>
+      <style:table-cell-properties fo:background-color="#fee2e2" fo:border="0.5pt solid #cbd5e1" fo:padding="3pt"/>
     </style:style>
     <style:style style:name="ok" style:family="table-cell">
-      <style:table-cell-properties fo:background-color="#dcfce7"/>
+      <style:text-properties fo:color="#15803d"/>
+      <style:table-cell-properties fo:background-color="#dcfce7" fo:border="0.5pt solid #cbd5e1" fo:padding="3pt"/>
     </style:style>
     <style:style style:name="warn" style:family="table-cell">
-      <style:table-cell-properties fo:background-color="#fef3c7"/>
+      <style:text-properties fo:color="#b45309"/>
+      <style:table-cell-properties fo:background-color="#fef3c7" fo:border="0.5pt solid #cbd5e1" fo:padding="3pt"/>
     </style:style>
-  </office:automatic-styles>
-  <office:body>
-    <office:spreadsheet>
-      <table:table table:name="${escXml(sheetName)}">`;
+    <style:style style:name="bold" style:family="table-cell">
+      <style:text-properties fo:font-weight="bold"/>
+      <style:table-cell-properties fo:border="0.5pt solid #cbd5e1" fo:padding="3pt"/>
+    </style:style>
+    <style:style style:name="num" style:family="table-cell">
+      <style:table-cell-properties fo:border="0.5pt solid #cbd5e1" fo:text-align="end" fo:padding="3pt"/>
+    </style:style>
+    <style:style style:name="center" style:family="table-cell">
+      <style:table-cell-properties fo:border="0.5pt solid #cbd5e1" fo:text-align="center" fo:padding="3pt"/>
+    </style:style>`;
 
-  for (const row of rows) {
-    xml += '<table:table-row>';
-    for (const cell of row) {
-      const isNum = typeof cell.value === 'number';
-      const cellType = cell.type ?? (isNum ? 'float' : 'string');
-      const styleAttr = cell.style ? ` table:style-name="${cell.style}"` : '';
-      const valAttr = isNum ? ` office:value="${cell.value}"` : '';
-      xml += `<table:table-cell office:value-type="${cellType}"${valAttr}${styleAttr}>`;
-      xml += `<text:p>${escXml(cell.value)}</text:p>`;
-      xml += '</table:table-cell>';
-    }
-    xml += '</table:table-row>';
+  for (const [wCm, styleName] of colStyles.entries()) {
+    xml += `
+    <style:style style:name="${styleName}" style:family="table-column">
+      <style:table-column-properties style:column-width="${wCm}cm"/>
+    </style:style>`;
   }
 
-  xml += `</table:table>
+  xml += `
+  </office:automatic-styles>
+  <office:body>
+    <office:spreadsheet>`;
+
+  for (const sheet of sheets) {
+    xml += `
+      <table:table table:name="${escXml(sheet.name)}">`;
+    if (sheet.columns && sheet.columns.length > 0) {
+      for (const col of sheet.columns) {
+        const styleName = colStyles.get(col.widthCm) ?? '';
+        xml += `<table:table-column${styleName ? ` table:style-name="${styleName}"` : ''}/>`;
+      }
+    }
+
+    for (const row of sheet.rows) {
+      xml += '<table:table-row>';
+      for (const cell of row) {
+        const isNum = typeof cell.value === 'number';
+        const cellType = cell.type ?? (isNum ? 'float' : 'string');
+        const styleAttr = cell.style ? ` table:style-name="${cell.style}"` : '';
+        const valAttr = isNum ? ` office:value="${cell.value}"` : '';
+        const formulaAttr = cell.formula ? ` table:formula="${escXml(cell.formula)}"` : '';
+        xml += `<table:table-cell office:value-type="${cellType}"${valAttr}${formulaAttr}${styleAttr}>`;
+        xml += `<text:p>${escXml(cell.value)}</text:p>`;
+        xml += '</table:table-cell>';
+      }
+      xml += '</table:table-row>';
+    }
+
+    xml += `</table:table>`;
+  }
+
+  xml += `
     </office:spreadsheet>
   </office:body>
 </office:document-content>`;
   return xml;
 }
 
-/** Создает полный бинарный файл .ods */
-export function generateOdsBlob(sheetName: string, rows: OdsCell[][]): Blob {
+/** Создает полный бинарный файл .ods (одностраничный или многостраничный) */
+export function generateOdsBlob(input: string | OdsSheet[], maybeRows?: OdsCell[][]): Blob {
   const enc = new TextEncoder();
   const mimetype = enc.encode('application/vnd.oasis.opendocument.spreadsheet');
   const manifest = enc.encode(`<?xml version="1.0" encoding="UTF-8"?>
@@ -208,9 +275,13 @@ export function generateOdsBlob(sheetName: string, rows: OdsCell[][]): Blob {
   <manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>
 </manifest:manifest>`);
   const styles = enc.encode(`<?xml version="1.0" encoding="UTF-8"?>
-<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" office:version="1.2">
+<office:document-styles
+  xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+  xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+  office:version="1.2">
+  <office:styles/>
 </office:document-styles>`);
-  const content = enc.encode(buildOdsContentXml(sheetName, rows));
+  const content = enc.encode(buildOdsContentXml(input, maybeRows));
 
   const zipBytes = createZipArchive([
     { name: 'mimetype', data: mimetype },
@@ -223,8 +294,8 @@ export function generateOdsBlob(sheetName: string, rows: OdsCell[][]): Blob {
 }
 
 /** Скачать файл ODS в браузере */
-export function downloadOds(filename: string, sheetName: string, rows: OdsCell[][]): void {
-  const blob = generateOdsBlob(sheetName, rows);
+export function downloadOds(filename: string, input: string | OdsSheet[], maybeRows?: OdsCell[][]): void {
+  const blob = generateOdsBlob(input, maybeRows);
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -396,30 +467,42 @@ export interface AuditLogRow {
   role?: string;
   type: string;
   simSec?: number;
+  candSec?: number | string;
   summary?: string;
   data?: unknown;
 }
 
-/** Экспорт системного журнала событий в CSV с русскими заголовками и точностью до миллисекунды (Критерий 22) */
-export function exportAuditLogToCsv(entries: AuditLogRow[], filename = 'lineops-audit-log.csv'): void {
+/** Экспорт системного журнала событий в CSV с русскими заголовками и точностью до миллисекунды (Критерий 22 / п. 3.2 ТЗ) */
+export function exportAuditLogToCsv(entries: AuditLogRow[], filename = 'lineops-events.csv'): void {
   const csvEscape = (val: unknown) => {
     const s = val == null ? '' : typeof val === 'string' ? val : JSON.stringify(val);
     const safe = /^[=+\-@]/.test(s) ? `'${s}` : s;
     return `"${safe.replace(/"/g, '""')}"`;
   };
 
-  const head = ['Время (UTC, мс)', 'Категория', 'Инициатор', 'Роль', 'Событие', 'Время смены (сек)', 'Описание', 'Параметры'];
+  const head = [
+    'Время (UTC с мс)',
+    'Категория',
+    'Инициатор',
+    'Роль',
+    'Событие',
+    'Время смены (сек)',
+    'Время формирования кандидатов (с)',
+    'Описание',
+    'Параметры'
+  ];
   const lines = [head.map(csvEscape).join(';')];
 
   for (const e of entries) {
     const isoTime = e.time || (e.ts ? new Date(e.ts).toISOString() : new Date().toISOString());
     const row = [
       isoTime,
-      e.kind ?? 'Событие',
+      e.kind ?? 'Служебное событие',
       e.actor ?? 'system',
       e.role ?? '',
       e.type,
       e.simSec != null ? Math.round(e.simSec) : '',
+      e.candSec != null ? e.candSec : '',
       e.summary ?? '',
       e.data ?? ''
     ];
@@ -435,5 +518,357 @@ export function exportAuditLogToCsv(entries: AuditLogRow[], filename = 'lineops-
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+}
+
+/** Синоним для выгрузки аудита смены в CSV */
+export const exportShiftAuditCsv = exportAuditLogToCsv;
+
+/** Формирование локального журнала событий по заявкам и уведомлениям для автономного режима (п. 3.2 ТЗ) */
+export function buildClientAuditRows(
+  tasks: OtoTask[],
+  notifications: CrewNotification[] = []
+): AuditLogRow[] {
+  const rows: AuditLogRow[] = [];
+  const baseTime = Date.now() - 3600_000;
+
+  for (const t of tasks) {
+    const openedSec = t.reportedAtSimSec ?? t.createdAtSimSec ?? 0;
+    const openedTs = baseTime + openedSec * 1000;
+    rows.push({
+      time: new Date(openedTs).toISOString(),
+      kind: 'Команда',
+      actor: 'dispatcher',
+      role: 'Диспетчер',
+      type: 'CREATE_CALL',
+      simSec: openedSec,
+      summary: `Вызов: ${t.standId} · ${t.priority} · ${t.defectLabel || t.categoryLabel || ''}`,
+      data: { taskId: t.id, standId: t.standId, priority: t.priority }
+    });
+
+    if (t.algoDurationMs != null) {
+      const algoSec = Number((t.algoDurationMs / 1000).toFixed(4));
+      rows.push({
+        time: new Date(openedTs + 50).toISOString(),
+        kind: 'Служебное событие',
+        actor: 'system',
+        type: 'candidates_computed',
+        simSec: openedSec,
+        candSec: algoSec,
+        summary: `Формирование списка кандидатов по вызову ${t.id} (${t.standId}): затраченное время ${algoSec} с (${t.algoDurationMs} мс)`,
+        data: { taskId: t.id, durationMs: t.algoDurationMs, durationSec: algoSec }
+      });
+    }
+
+    if (t.startedAtSimSec != null) {
+      const startTs = baseTime + t.startedAtSimSec * 1000;
+      rows.push({
+        time: new Date(startTs).toISOString(),
+        kind: 'Решение назначения',
+        actor: 'system',
+        role: 'Диспетчер',
+        type: 'DECISION',
+        simSec: t.startedAtSimSec,
+        summary: `Назначение на вызов ${t.id}: бригада [${t.crew.map(c => c.workerName).join(', ')}]`,
+        data: { taskId: t.id, crew: t.crew.map(c => ({ id: c.workerId, name: c.workerName })) }
+      });
+    }
+
+    if (t.arrivedAtSimSec != null) {
+      const arrTs = baseTime + t.arrivedAtSimSec * 1000;
+      const arrMin = Math.round(((t.arrivedAtSimSec - openedSec) / 60) * 10) / 10;
+      const slaLimit = t.slaLimitMinutes ?? 15;
+      rows.push({
+        time: new Date(arrTs).toISOString(),
+        kind: 'Служебное событие',
+        actor: 'engineer',
+        role: 'Инженер',
+        type: arrMin <= slaLimit ? 'track_fix' : 'sla_breached',
+        simSec: t.arrivedAtSimSec,
+        summary: `Прибытие к ВС на стоянку ${t.standId} (${arrMin} мин, норматив ${slaLimit} мин)`,
+        data: { taskId: t.id, standId: t.standId, arrivalMin: arrMin, withinSla: arrMin <= slaLimit }
+      });
+    }
+
+    if (t.completedAtSimSec != null) {
+      const compTs = baseTime + t.completedAtSimSec * 1000;
+      rows.push({
+        time: new Date(compTs).toISOString(),
+        kind: 'Команда',
+        actor: 'dispatcher',
+        role: 'Диспетчер',
+        type: 'APPROVE_COMPLETION',
+        simSec: t.completedAtSimSec,
+        summary: `Закрытие вызова ${t.id} одобрено, оформлен допуск к эксплуатации (CRS)`,
+        data: { taskId: t.id, closeApproval: t.closeApproval }
+      });
+    }
+  }
+
+  for (const n of notifications) {
+    if (n.status === 'DECLINED' || n.status === 'CANCELLED') {
+      const noteSimSec = n.respondedAtSimSec ?? n.sentAtSimSec;
+      rows.push({
+        time: new Date(baseTime + noteSimSec * 1000).toISOString(),
+        kind: 'Команда',
+        actor: 'engineer',
+        role: 'Инженер',
+        type: n.status === 'DECLINED' ? 'RESPOND' : 'WITHDRAW',
+        simSec: noteSimSec,
+        summary: `${n.workerName}: ${n.status === 'DECLINED' ? 'отказ от вызова' : 'снятие с вызова'} ${n.taskId}`,
+        data: { notificationId: n.id, taskId: n.taskId, workerId: n.workerId, reason: n.closeReason }
+      });
+    }
+  }
+
+  return rows.sort((a, b) => (a.time ?? '').localeCompare(b.time ?? ''));
+}
+
+export interface ShiftOdsExportOptions {
+  airportName?: string;
+  tasks: OtoTask[];
+  workers: Worker[];
+  notifications?: CrewNotification[];
+  activeTaskIds?: ReadonlySet<string>;
+  shiftContext?: TechLogShiftContext;
+  operatorProfile?: { fullName: string; tabNo: string; role?: string };
+}
+
+/**
+ * Комплексный экспорт дежурной смены в многостраничную книгу ODS (ГОСТ Р ИСО/МЭК 26300)
+ * Лист 1: «Сводка смены» (KPI, сводные формулы, реквизиты)
+ * Лист 2: «Реестр вызовов ОТО» (17 колонок по ТЗ, статусы, CRS, хронометраж)
+ * Лист 3: «Загрузка инженеров» (12 колонок, таб. №, пройденный путь, утилизация)
+ */
+export function exportComprehensiveShiftToOds(opts: ShiftOdsExportOptions): void {
+  const { tasks, workers, notifications = [], activeTaskIds, shiftContext, operatorProfile } = opts;
+  const airportName = opts.airportName || 'Шереметьево (SVO)';
+
+  const techEntries = buildTechLog(tasks, notifications, activeTaskIds, shiftContext);
+
+  // --- ЛИСТ 1: СВОДКА СМЕНЫ ---
+  const sheet1Columns: OdsColumn[] = [
+    { widthCm: 9.0 },
+    { widthCm: 6.0 },
+    { widthCm: 7.0 }
+  ];
+
+  const totalTasks = techEntries.length;
+  const closedTasks = techEntries.filter(e => e.status === 'CLOSED').length;
+  const onTimeTasks = techEntries.filter(e => e.withinSla === true).length;
+  const breachedTasks = techEntries.filter(e => e.withinSla === false).length;
+  const aogTasks = techEntries.filter(e => e.priority === 'AOG').length;
+  const urgentTasks = techEntries.filter(e => e.priority === 'URGENT').length;
+  const routineTasks = techEntries.filter(e => e.priority === 'ROUTINE').length;
+
+  const validArrivals = techEntries.filter(e => e.arrivalMin != null && typeof e.arrivalMin === 'number');
+  const avgArrival = validArrivals.length > 0
+    ? Math.round((validArrivals.reduce((acc, e) => acc + (e.arrivalMin as number), 0) / validArrivals.length) * 10) / 10
+    : 0;
+
+  const totalManHours = Math.round(techEntries.reduce((acc, e) => acc + (e.manHours || 0), 0) * 10) / 10;
+  const totalCost = techEntries.reduce((acc, e) => acc + (e.laborCostRub || 0), 0);
+  const slaPct = totalTasks > 0 ? Math.round((onTimeTasks / totalTasks) * 1000) / 10 : 100;
+
+  const sheet1Rows: OdsCell[][] = [
+    [{ value: 'Сводный отчет дежурной смены ОТО — LineOps Copilot', style: 'header' }, { value: '', style: 'header' }, { value: '', style: 'header' }],
+    [{ value: '' }, { value: '' }, { value: '' }],
+    [{ value: 'Параметры смены', style: 'subhead' }, { value: 'Значение', style: 'subhead' }, { value: 'Нормативная база', style: 'subhead' }],
+    [{ value: 'Аэродром / полигон', style: 'bold' }, { value: airportName }, { value: 'ФАП-128 / Инструкция по ОТО' }],
+    [{ value: 'Дата и время выгрузки', style: 'bold' }, { value: new Date().toLocaleString('ru-RU') }, { value: 'ГОСТ Р ИСО/МЭК 26300' }],
+    [
+      { value: 'Начальник смены ОТО', style: 'bold' },
+      { value: `${shiftContext?.shiftLeadName || operatorProfile?.fullName || 'Начальник смены ОТО'} (таб. ${shiftContext?.shiftLeadTabNo || operatorProfile?.tabNo || '0001'})` },
+      { value: 'ФАП-147 / Сертификат B1/B2' }
+    ],
+    [
+      { value: 'Диспетчер ОТО', style: 'bold' },
+      { value: `${shiftContext?.dispatcherName || 'Диспетчер ОТО'} (таб. ${shiftContext?.dispatcherTabNo || '0002'})` },
+      { value: 'Должностная инструкция диспетчера' }
+    ],
+    [{ value: 'Регламент прибытия бригады к ВС (SLA)', style: 'bold' }, { value: '15 минут', style: 'ok' }, { value: 'ГОСТ Р 56087 / п. 3.2 ТЗ' }],
+    [{ value: '' }, { value: '' }, { value: '' }],
+    [{ value: 'Ключевой показатель эффективности (KPI)', style: 'subhead' }, { value: 'Фактическое значение', style: 'subhead' }, { value: 'Формула / Норматив', style: 'subhead' }],
+    [{ value: 'Всего зарегистрировано вызовов ОТО' }, { value: totalTasks, type: 'float', style: 'num' }, { value: 'Учет по реестру вызовов' }],
+    [{ value: 'Успешно закрыто с оформлением CRS' }, { value: closedTasks, type: 'float', style: 'num' }, { value: 'ФАП-285 (CRS оформлен)' }],
+    [{ value: 'Прибытий к борту в регламенте (≤ 15 мин)' }, { value: onTimeTasks, type: 'float', style: 'num' }, { value: 'SLA норматив соблюден' }],
+    [
+      { value: 'Доля соблюдения норматива SLA (%)', style: 'bold' },
+      { value: `${slaPct}%`, style: slaPct >= 95 ? 'ok' : 'warn' },
+      { value: 'Норматив: не менее 95.0%' }
+    ],
+    [
+      { value: 'Превышений норматива прибытия (> 15 мин)' },
+      { value: breachedTasks, type: 'float', style: breachedTasks > 0 ? 'aog' : 'ok' },
+      { value: 'SLA просрочен' }
+    ],
+    [{ value: 'Вызовов категории AOG (борт на земле)' }, { value: aogTasks, type: 'float', style: aogTasks > 0 ? 'aog' : 'num' }, { value: 'Наивысший приоритет' }],
+    [{ value: 'Срочных вызовов (URGENT)' }, { value: urgentTasks, type: 'float', style: 'num' }, { value: 'Приоритет: до посадки пасс.' }],
+    [{ value: 'Плановых вызовов (ROUTINE)' }, { value: routineTasks, type: 'float', style: 'num' }, { value: 'Регулярный транзитный чек' }],
+    [
+      { value: 'Среднее время прибытия к ВС (мин)' },
+      {
+        value: avgArrival,
+        type: 'float',
+        style: 'num',
+        formula: totalTasks > 0 ? `of:=AVERAGE(['Реестр вызовов ОТО'.M2:.M${totalTasks + 1}])` : undefined
+      },
+      { value: 'Целевое: < 12.0 мин' }
+    ],
+    [{ value: 'Суммарные трудозатраты бригад (чел.-ч)' }, { value: totalManHours, type: 'float', style: 'num' }, { value: 'Тарифная сетка ТОиР' }],
+    [{ value: 'Общая стоимость выполненных работ (₽)' }, { value: totalCost, type: 'float', style: 'num' }, { value: 'Расчет по коэффициентам времени суток' }],
+    [{ value: 'Численность дежурной смены на перроне' }, { value: workers.length, type: 'float', style: 'num' }, { value: 'Специалисты категорий B1, B2, A' }]
+  ];
+
+  // --- ЛИСТ 2: РЕЕСТР ВЫЗОВОВ ОТО ---
+  const sheet2Columns: OdsColumn[] = [
+    { widthCm: 1.4 },  // №
+    { widthCm: 2.2 },  // ID
+    { widthCm: 2.0 },  // Стоянка
+    { widthCm: 2.4 },  // Борт
+    { widthCm: 2.2 },  // Тип ВС
+    { widthCm: 2.8 },  // ATA
+    { widthCm: 7.0 },  // Дефект
+    { widthCm: 2.2 },  // Приоритет
+    { widthCm: 5.5 },  // Бригада
+    { widthCm: 2.2 },  // Создан
+    { widthCm: 2.2 },  // Выезд
+    { widthCm: 2.2 },  // Прибытие
+    { widthCm: 2.4 },  // Мин
+    { widthCm: 2.2 },  // Норматив
+    { widthCm: 2.2 },  // SLA
+    { widthCm: 2.2 },  // Закрыт
+    { widthCm: 4.5 },  // CRS
+    { widthCm: 2.8 }   // Статус
+  ];
+
+  const sheet2Head: OdsCell[] = [
+    '№', 'ID', 'Стоянка', 'Борт', 'Тип ВС', 'Раздел ATA', 'Характер дефекта', 'Приоритет',
+    'Бригада', 'Создан', 'Выезд', 'Прибытие', 'Прибытие, мин', 'Норматив, мин', 'В регламенте',
+    'Закрыт', 'Сертификат CRS', 'Статус'
+  ].map(name => ({ value: name, style: 'header' }));
+
+  const sheet2Rows: OdsCell[][] = [sheet2Head];
+
+  techEntries.forEach((e, idx) => {
+    const isAog = e.priority === 'AOG';
+    const isClosed = e.status === 'CLOSED';
+    const rowStyle: OdsCell['style'] = isAog ? 'aog' : isClosed ? 'ok' : undefined;
+
+    sheet2Rows.push([
+      { value: idx + 1, type: 'float', style: 'center' },
+      { value: e.recordNo, style: 'center' },
+      { value: e.stand, style: 'center' },
+      { value: e.registration, style: rowStyle },
+      { value: e.aircraftType, style: 'center' },
+      { value: e.ata ? `ATA ${e.ata}` : '', style: 'center' },
+      { value: e.defect },
+      { value: e.priority, style: isAog ? 'aog' : 'center' },
+      { value: e.crew.map(c => `${c.name} (${c.category})`).join(', ') },
+      { value: logClock(e.openedAtSimSec), style: 'center' },
+      { value: logClock(e.dispatchedAtSimSec), style: 'center' },
+      { value: logClock(e.arrivedAtSimSec), style: 'center' },
+      { value: e.arrivalMin != null ? Number(e.arrivalMin) : '', type: 'float', style: 'num' },
+      { value: 15, type: 'float', style: 'num' },
+      { value: e.withinSla == null ? '' : e.withinSla ? 'Да' : 'Нет', style: e.withinSla ? 'ok' : e.withinSla === false ? 'aog' : undefined },
+      { value: logClock(e.closedAtSimSec), style: 'center' },
+      { value: e.crs ? `${e.crs.code} (${e.crs.name})` : '', style: 'center' },
+      { value: e.closure === 'DEFERRED' ? 'Отложено по MEL' : TECH_LOG_STATUS_LABEL[e.status], style: 'center' }
+    ]);
+  });
+
+  // --- ЛИСТ 3: ЗАГРУЗКА ИНЖЕНЕРОВ ---
+  const sheet3Columns: OdsColumn[] = [
+    { widthCm: 1.4 },  // №
+    { widthCm: 2.2 },  // Таб. №
+    { widthCm: 5.5 },  // ФИО
+    { widthCm: 2.0 },  // Категория
+    { widthCm: 4.5 },  // Должность
+    { widthCm: 2.8 },  // Базовый ПТО
+    { widthCm: 2.4 },  // Назначений
+    { widthCm: 2.4 },  // Выполнено
+    { widthCm: 5.0 },  // Борта
+    { widthCm: 2.6 },  // Пробег, км
+    { widthCm: 2.6 },  // В пути, мин
+    { widthCm: 2.8 },  // У борта, мин
+    { widthCm: 2.8 }   // Статус
+  ];
+
+  const sheet3Head: OdsCell[] = [
+    '№', 'Таб. №', 'ФИО специалиста', 'Категория', 'Должность', 'Базовый ПТО',
+    'Назначений', 'Выполнено', 'Обслуженные борта', 'Пробег, км', 'В пути, мин',
+    'У борта, мин', 'Статус'
+  ].map(name => ({ value: name, style: 'header' }));
+
+  const sheet3Rows: OdsCell[][] = [sheet3Head];
+
+  workers.forEach((w, idx) => {
+    const assignedTasks = tasks.filter(t => t.crew.some(m => m.workerId === w.id));
+    const completedTasks = assignedTasks.filter(t => t.status === 'COMPLETED');
+    const servedPlanes = Array.from(new Set(assignedTasks.map(t => t.standId))).join(', ');
+
+    // Расчет километража из уведомлений
+    const workerNotes = notifications.filter(n => n.workerId === w.id);
+    const totalDistMeters = workerNotes.reduce((sum, n) => sum + (n.distanceMeters || 0), 0);
+    const totalKm = Math.round((totalDistMeters / 1000) * 10) / 10;
+
+    // Время в пути и время у борта
+    let travelMin = 0;
+    let workMin = 0;
+    for (const t of assignedTasks) {
+      if (t.startedAtSimSec != null && t.arrivedAtSimSec != null) {
+        travelMin += Math.max(0, (t.arrivedAtSimSec - t.startedAtSimSec) / 60);
+      }
+      if (t.workStartedAtSimSec != null && t.completedAtSimSec != null) {
+        workMin += Math.max(0, (t.completedAtSimSec - t.workStartedAtSimSec) / 60);
+      }
+    }
+    travelMin = Math.round(travelMin * 10) / 10;
+    workMin = Math.round(workMin * 10) / 10;
+
+    sheet3Rows.push([
+      { value: idx + 1, type: 'float', style: 'center' },
+      { value: w.id, style: 'center' },
+      { value: w.fullName || w.name, style: 'bold' },
+      { value: w.categoryCode, style: 'center' },
+      { value: w.position || (w.categoryCode === 'B1' ? 'Авиатехник B1 (планер/ДМУ)' : w.categoryCode === 'B2' ? 'Авиатехник B2 (авионика)' : 'Авиатехник A') },
+      { value: w.baseId, style: 'center' },
+      { value: assignedTasks.length, type: 'float', style: 'num' },
+      { value: completedTasks.length, type: 'float', style: 'num' },
+      { value: servedPlanes || '—' },
+      { value: totalKm, type: 'float', style: 'num' },
+      { value: travelMin, type: 'float', style: 'num' },
+      { value: workMin, type: 'float', style: 'num' },
+      { value: w.status === 'FREE_STATIONARY' ? 'На базе' : (w.status === 'IN_TRANSIT' || w.status === 'BOARDING_VEHICLE') ? 'В пути' : w.status === 'WORKING_ON_SITE' ? 'У борта' : w.status === 'RETURNING_TO_BASE' ? 'Возврат' : 'Дежурство', style: 'center' }
+    ]);
+  });
+
+  // Строка ИТОГО внизу листа 3
+  if (workers.length > 0) {
+    const lastRow = workers.length + 1;
+    sheet3Rows.push([
+      { value: 'ИТОГО', style: 'subhead' },
+      { value: '', style: 'subhead' },
+      { value: `Всего: ${workers.length} чел.`, style: 'subhead' },
+      { value: '', style: 'subhead' },
+      { value: '', style: 'subhead' },
+      { value: '', style: 'subhead' },
+      { value: 0, type: 'float', style: 'num', formula: `of:=SUM([.G2:.G${lastRow}])` },
+      { value: 0, type: 'float', style: 'num', formula: `of:=SUM([.H2:.H${lastRow}])` },
+      { value: '', style: 'subhead' },
+      { value: 0, type: 'float', style: 'num', formula: `of:=SUM([.J2:.J${lastRow}])` },
+      { value: 0, type: 'float', style: 'num', formula: `of:=SUM([.K2:.K${lastRow}])` },
+      { value: 0, type: 'float', style: 'num', formula: `of:=SUM([.L2:.L${lastRow}])` },
+      { value: '', style: 'subhead' }
+    ]);
+  }
+
+  const sheets: OdsSheet[] = [
+    { name: 'Сводка смены', columns: sheet1Columns, rows: sheet1Rows },
+    { name: 'Реестр вызовов ОТО', columns: sheet2Columns, rows: sheet2Rows },
+    { name: 'Загрузка инженеров', columns: sheet3Columns, rows: sheet3Rows }
+  ];
+
+  const dateStr = new Date().toISOString().slice(0, 10);
+  downloadOds(`lineops-shift-report-${dateStr}.ods`, sheets);
 }
 

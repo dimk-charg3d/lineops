@@ -69,6 +69,10 @@ interface HeaderProps {
   onOpenTechLog?: () => void;
   /** Экспорт журнала смены в CSV для Excel / LibreOffice */
   onExportShiftCsv?: () => void;
+  /** Экспорт журнала событий смены в CSV (Критерий 22 / п. 3.2 ТЗ) */
+  onExportEventsCsv?: () => void;
+  /** Комплексный экспорт смены в многостраничный ODS (ГОСТ Р ИСО/МЭК 26300) */
+  onExportShiftOds?: () => void;
   onOpenShiftConfig: () => void;
   onOpenRegulation: () => void;
   onOpenIntegration?: () => void;
@@ -155,6 +159,8 @@ export const Header: React.FC<HeaderProps> = ({
   onSetDispatchMode,
   onOpenTechLog,
   onExportShiftCsv,
+  onExportEventsCsv,
+  onExportShiftOds,
   onOpenShiftConfig,
   onOpenRegulation,
   onOpenIntegration,
@@ -658,10 +664,22 @@ export const Header: React.FC<HeaderProps> = ({
                   <span className="flex-1">Журнал ТО</span>
                 </button>
               )}
-              {onExportShiftCsv && (
-                <button className={menuItem} onClick={() => { onExportShiftCsv(); setIsMoreOpen(false); }} title="Выгрузить журнал смены в CSV для Excel / LibreOffice">
+              {onExportShiftOds && (
+                <button className={menuItem} onClick={() => { onExportShiftOds(); setIsMoreOpen(false); }} title="Сводный 3-страничный отчет дежурной смены по ГОСТ Р ИСО/МЭК 26300 (ODS: Сводка с формулами, Реестр вызовов, Загрузка инженеров)">
+                  <FileSpreadsheet className="w-4 h-4" style={{ color: '#0284c7' }} />
+                  <span className="flex-1 font-medium">Отчет смены (ГОСТ ODS)</span>
+                </button>
+              )}
+              {onExportEventsCsv && (
+                <button className={menuItem} onClick={() => { onExportEventsCsv(); setIsMoreOpen(false); }} title="Журнал событий по п. 3.2 ТЗ / Критерий 22 (CSV с фиксацией времени подбора кандидатов с точностью до мс)">
                   <FileSpreadsheet className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
-                  <span className="flex-1">Экспорт смены (CSV)</span>
+                  <span className="flex-1">Журнал событий (п. 3.2 ТЗ, CSV)</span>
+                </button>
+              )}
+              {onExportShiftCsv && (
+                <button className={menuItem} onClick={() => { onExportShiftCsv(); setIsMoreOpen(false); }} title="Выгрузить реестр вызовов смены в CSV для Excel / LibreOffice">
+                  <FileSpreadsheet className="w-4 h-4" style={{ color: 'var(--text-3)' }} />
+                  <span className="flex-1">Реестр вызовов (CSV)</span>
                 </button>
               )}
               {onOpenTimeline && (

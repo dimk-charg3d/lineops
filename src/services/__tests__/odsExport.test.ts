@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { crc32, createZipArchive, buildOdsContentXml, generateOdsBlob, type OdsCell } from '../odsExport';
+import { crc32, createZipArchive, buildOdsContentXml, generateOdsBlob, type OdsCell, type OdsSheet } from '../odsExport';
 
 describe('ODF/ODS Export (ГОСТ Р ИСО/МЭК 26300)', () => {
   it('вычисляет корректную контрольную сумму CRC-32', () => {
@@ -47,5 +47,28 @@ describe('ODF/ODS Export (ГОСТ Р ИСО/МЭК 26300)', () => {
     const blob = generateOdsBlob('Тест', rows);
     expect(blob.type).toBe('application/vnd.oasis.opendocument.spreadsheet');
     expect(blob.size).toBeGreaterThan(200);
+  });
+
+  it('поддерживает многостраничные книги, формулы OpenFormula и ширину колонок', () => {
+    const sheets: OdsSheet[] = [
+      {
+        name: 'Сводка',
+        columns: [{ widthCm: 8.5 }, { widthCm: 4.0 }],
+        rows: [
+          [{ value: 'Итого', style: 'header' }, { value: 42, type: 'float', formula: 'of:=SUM([.B2:.B10])' }]
+        ]
+      },
+      {
+        name: 'Реестр',
+        rows: [
+          [{ value: 'ID' }, { value: 'TASK-1' }]
+        ]
+      }
+    ];
+    const xml = buildOdsContentXml(sheets);
+    expect(xml).toContain('style:column-width="8.5cm"');
+    expect(xml).toContain('<table:table table:name="Сводка">');
+    expect(xml).toContain('<table:table table:name="Реестр">');
+    expect(xml).toContain('table:formula="of:=SUM([.B2:.B10])"');
   });
 });

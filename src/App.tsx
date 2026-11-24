@@ -112,7 +112,8 @@ import { coverageScore, suggestRepositioning, RepositionMove } from './services/
 import { optimizePosting, PostingResult } from './services/posting';
 import type { AirfieldDecor } from './services/airportBuilder';
 import { buildTechLog } from './services/techLog';
-import { exportTechLogToCsv } from './services/odsExport';
+import { exportTechLogToCsv, exportComprehensiveShiftToOds, exportShiftAuditCsv, buildClientAuditRows } from './services/odsExport';
+import { downloadShiftEventsCsv } from './services/serverLink';
 
 
 
@@ -720,6 +721,46 @@ export function App() {
     });
     exportTechLogToCsv(entries, `lineops-shift-${new Date().toISOString().slice(0, 10)}.csv`);
   }, [techLogTasks, crewNotifications, activeTaskIds, shiftOperators]);
+
+  const handleExportComprehensiveOds = useCallback(() => {
+    exportComprehensiveShiftToOds({
+      airportName: airfieldMode === 'VDNKH' ? 'Полигон ВДНХ' : (customDecor?.name || 'Шереметьево (SVO)'),
+      tasks: techLogTasks,
+      workers,
+      notifications: crewNotifications,
+      activeTaskIds,
+      shiftContext: {
+        shiftLeadName: shiftOperators?.shiftLead?.shortName,
+        shiftLeadTabNo: shiftOperators?.shiftLead?.tabNo,
+        dispatcherName: shiftOperators?.dispatcher?.shortName,
+        dispatcherTabNo: shiftOperators?.dispatcher?.tabNo,
+      },
+      operatorProfile: activeOperator ? {
+        fullName: activeOperator.fullName,
+        tabNo: activeOperator.tabNo,
+        role: activeOperator.role
+      } : undefined
+    });
+  }, [airfieldMode, customDecor, techLogTasks, workers, crewNotifications, activeTaskIds, shiftOperators, activeOperator]);
+
+  const handleExportEventsCsv = useCallback(async () => {
+    if (serverAuth.session?.room) {
+      const blob = await downloadShiftEventsCsv(serverAuth.session);
+      if (blob) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `lineops-events-${serverAuth.session.room}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        return;
+      }
+    }
+    const rows = buildClientAuditRows(techLogTasks, crewNotifications);
+    exportShiftAuditCsv(rows, `lineops-events-${new Date().toISOString().slice(0, 10)}.csv`);
+  }, [serverAuth.session, techLogTasks, crewNotifications]);
 
   const knownStandIds = useMemo(() => activeStands.map(s => s.label || s.id), [activeStands]);
   // Три последних вызова для голосовых ссылок: «ещё один на 16», «104 теперь тревога», «отмена»
@@ -1759,6 +1800,8 @@ export function App() {
         onOpenSchemes={() => setIsSchemesOpen(true)}
         onOpenTechLog={() => setIsTechLogOpen(true)}
         onExportShiftCsv={handleExportShiftCsv}
+        onExportEventsCsv={handleExportEventsCsv}
+        onExportShiftOds={handleExportComprehensiveOds}
         onOpenShiftConfig={() => setIsShiftModalOpen(true)}
         onOpenRegulation={() => setIsRegulationOpen(true)}
         onOpenContest={() => setIsContestOpen(true)}

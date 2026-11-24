@@ -9,10 +9,11 @@ import { VDNKH_CONNECTIONS } from '../constants/vdnkh';
 export interface GpsFix { x: number; y: number; accuracyM: number; /** Точка условная: телефон вне аэродрома */ relative: boolean }
 
 /**
- * Ортогональная проекция (snapping) точки на ближайшее ребро из 325 дорог графа ВДНХ.
+ * Ортогональная проекция (snapping) точки на ребро дорожного графа ВДНХ.
+ * Поддерживает directional map-matching: ребра, перпендикулярные курсу движения, пенализируются.
  */
-export function snapToVdnkhRoads(pt: { x: number; y: number }): { x: number; y: number } {
-  let bestD = Infinity;
+export function snapToVdnkhRoads(pt: { x: number; y: number }, headingRad?: number, maxDistM = 28.0): { x: number; y: number } {
+  let bestScore = Infinity;
   let bestPt = pt;
   for (const c of VDNKH_CONNECTIONS) {
     if (!c.points || c.points.length < 2) continue;
@@ -26,9 +27,25 @@ export function snapToVdnkhRoads(pt: { x: number; y: number }): { x: number; y: 
       const t = Math.max(0, Math.min(1, ((pt.x - a.x) * dx + (pt.y - a.y) * dy) / lenSq));
       const qx = a.x + t * dx;
       const qy = a.y + t * dy;
-      const distSq = (pt.x - qx) * (pt.x - qx) + (pt.y - qy) * (pt.y - qy);
-      if (distSq < bestD) {
-        bestD = distSq;
+      const distM = Math.hypot((pt.x - qx) * 40.0, (pt.y - qy) * 28.0);
+      if (distM > maxDistM) continue;
+
+      let penalty = 1.0;
+      if (headingRad !== undefined && Number.isFinite(headingRad)) {
+        const segAng = Math.atan2((b.y - a.y) * 28.0, (b.x - a.x) * 40.0);
+        let diff = Math.abs(headingRad - segAng);
+        while (diff > Math.PI) diff -= Math.PI;
+        diff = Math.abs(diff);
+        if (diff > Math.PI / 2) diff = Math.PI - diff;
+        // Ребро сильно отклоняется от вектора движения (> 50 град)
+        if (diff > (50 * Math.PI) / 180) {
+          penalty = 2.1;
+        }
+      }
+
+      const score = distM * penalty;
+      if (score < bestScore) {
+        bestScore = score;
         bestPt = { x: qx, y: qy };
       }
     }
@@ -72,8 +89,8 @@ export class GpsMapper {
     if (!Number.isFinite(lat) || !Number.isFinite(lon) || (Math.abs(lat) < 1e-5 && Math.abs(lon) < 1e-5)) {
       return { x: current.x, y: current.y, accuracyM, relative: true };
     }
-    // Отсечение выбросов GPS: точность хуже 35 м отбрасывается
-    if (accuracyM > 35) {
+    // Отсечение выбросов GPS: точность хуже 38 м отбрасывается
+    if (accuracyM > 38) {
       return { x: current.x, y: current.y, accuracyM, relative: true };
     }
     // Высокочувствительный режим: усиливает каждое мелкое смещение в sensitivity раз
@@ -91,16 +108,16 @@ export class GpsMapper {
       const dEast = rawEast - this.filteredDisp.east;
       const distChange = Math.hypot(dNorth, dEast);
 
-      // Шумовой порог (deadband): естественное дрожание GPS на месте (0.3-0.6м)
+      // Шумовой порог (deadband): естественное дрожание GPS на месте
       // Квадратичное демпфирование мелких флуктуаций устраняет дрожание без потери чувствительности
-      const deadband = 0.55;
+      const deadband = 0.48;
       let factor = 1.0;
       if (distChange < deadband) {
         factor = (distChange / deadband) ** 2;
       }
 
       // Адаптивное сглаживание: на быстрых шагах отклик мгновенный, на мелких — плавная фильтрация
-      const alpha = Math.min(1.0, 0.45 + Math.min(0.55, (distChange / 1.8) * 0.55));
+      const alpha = Math.min(1.0, 0.42 + Math.min(0.58, (distChange / 1.7) * 0.58));
       this.filteredDisp.north += dNorth * factor * alpha;
       this.filteredDisp.east += dEast * factor * alpha;
 
@@ -120,15 +137,18 @@ export class GpsMapper {
     if (this.isInside(p)) {
       this.anchor = null;
       if (this.shouldSnap) p = snapToVdnkhRoads(p);
-      // Сглаживание дрожания внутри карты: мёртвая зона 0.2% (~2.5м) и фильтр шагов
+      // Сглаживание дрожания внутри карты: вес измерения обратно пропорционален accuracyM
       if (this.lastMapped) {
         const dx = p.x - this.lastMapped.x;
         const dy = p.y - this.lastMapped.y;
         const dist = Math.hypot(dx, dy);
-        if (dist < 0.25) {
+        if (dist < 0.11) {
           p = { ...this.lastMapped };
         } else {
-          const alpha = Math.min(1.0, 0.4 + (dist / 2.0) * 0.6);
+          // Вес точности: при 4м вес ~0.82, при 24м вес ~0.42
+          const accWeight = Math.max(0.28, Math.min(0.88, 1.0 - (accuracyM / 42.0) * 0.6));
+          const stepWeight = Math.min(1.0, 0.38 + (dist / 2.0) * 0.62);
+          const alpha = accWeight * stepWeight;
           p = {
             x: Math.round((this.lastMapped.x + dx * alpha) * 1000) / 1000,
             y: Math.round((this.lastMapped.y + dy * alpha) * 1000) / 1000

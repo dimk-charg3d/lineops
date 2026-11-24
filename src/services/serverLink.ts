@@ -364,6 +364,21 @@ export async function fetchShiftFile(session: Session, code: string, kind: 'expo
   } catch { return null; }
 }
 
+/** Выгрузка журнала событий текущей смены с сервера в CSV (Критерий 22 / п. 3.2 ТЗ) */
+export async function downloadShiftEventsCsv(session?: Session | null, base?: string): Promise<Blob | null> {
+  if (!session) return null;
+  try {
+    const roomParam = session.room ? `?code=${encodeURIComponent(session.room)}` : '';
+    const res = await apiFetch(`api/shift/events.csv${roomParam}`, base, {
+      headers: authHeaders(session),
+      cache: 'no-store'
+    });
+    return res.ok ? await res.blob() : null;
+  } catch {
+    return null;
+  }
+}
+
 export type ResumeResult = { ok: true; session: Session } | { ok: false; reason: 'not_found' | 'no_free_rooms' | 'offline' };
 
 /** Продолжить закрытую смену: новая смена начинается с её итогового состояния */

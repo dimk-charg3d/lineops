@@ -2254,12 +2254,10 @@ export class ShiftEngine {
       }
     }
     if (!matchedStand) {
-      const isVdnkh = this.airfieldMode === 'VDNKH';
-      const sx = isVdnkh ? 22 : 40, sy = isVdnkh ? 15.4 : 28;
       let minD = Infinity;
       for (const s of this.getStands()) {
-        const d = Math.hypot((s.x - cmd.x) * sx, (s.y - cmd.y) * sy);
-        if (d < minD && d <= 25) {
+        const d = Math.hypot((s.x - cmd.x) * 40.0, (s.y - cmd.y) * 28.0);
+        if (d < minD && d <= 23.5) {
           minD = d;
           matchedStand = s;
         }
@@ -2307,12 +2305,11 @@ export class ShiftEngine {
     const path = worker.pathWaypoints ?? [];
     if (path.length < 2) return { worker: placed, settled: false };
     const end = path[path.length - 1];
-    const isVdnkh = this.airfieldMode === 'VDNKH';
-    const scaleX = isVdnkh ? 22.0 : 40.0;
-    const scaleY = isVdnkh ? 15.4 : 28.0;
+    const scaleX = 40.0;
+    const scaleY = 28.0;
     const distM = Math.hypot((end.x - fix.x) * scaleX, (end.y - fix.y) * scaleY);
     const currentTask = worker.currentTaskId ? this.tasks.find(t => t.id === worker.currentTaskId) : undefined;
-    const inZone = distM <= GPS_ARRIVED_M || (currentTask ? this.isInStandZone(currentTask.standId, fix) : false);
+    const inZone = distM <= (GPS_ARRIVED_M - 1) || (currentTask ? this.isInStandZone(currentTask.standId, fix) : false);
     if (inZone) {
       return worker.awaitingAck ? { worker: placed, settled: true } : { worker: { ...placed, pathWaypoints: [end] }, settled: false };
     }
@@ -2325,10 +2322,10 @@ export class ShiftEngine {
       if (dMeters < best) { best = dMeters; nearest = i; }
     }
 
-    // Если отклонение от планового маршрута > 20 м — выполняем автоматический пересчет Дейкстры от текущих координат
+    // Если отклонение от планового маршрута > 18.5 м — выполняем автоматический пересчет Дейкстры от текущих координат
     // Антиджиттер: пересчет только при подтверждении отклонения минимум 2 точками подряд
     const targetStand = currentTask ? (this.standById.get(currentTask.standId) || this.activeStands.find(s => s.id === currentTask.standId)) : undefined;
-    const offRouteThresholdM = 20;
+    const offRouteThresholdM = 18.5;
     if (best > offRouteThresholdM && targetStand) {
       const count = (this.workerOffRouteCount.get(worker.id) || 0) + 1;
       this.workerOffRouteCount.set(worker.id, count);

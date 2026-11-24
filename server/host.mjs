@@ -762,12 +762,11 @@ export class ShiftHost {
     if (prev && Number.isFinite(atMs) && Number.isFinite(prev.at) && atMs >= prev.at) {
       const dtSec = Math.max(0.1, (atMs - prev.at) / 1000);
       if (dtSec < 300) {
-        const isVdnkh = this.engine.getState().airfieldMode === 'VDNKH';
-        const scaleX = isVdnkh ? 22.0 : 40.0;
-        const scaleY = isVdnkh ? 15.4 : 28.0;
+        const scaleX = 40.0;
+        const scaleY = 28.0;
         const distM = Math.hypot((point.x - prev.x) * scaleX, (point.y - prev.y) * scaleY);
         const speedMps = distM / dtSec;
-        if (speedMps > 25.0) {
+        if (speedMps > 23.5) {
           return 'outlier_speed';
         }
       }
