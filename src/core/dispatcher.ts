@@ -572,116 +572,117 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       return slotKey(reqCat, w, arrival, q, stand, delay, distanceMeters) + tie - priorityBonus(q.priority);
     };
 
-    // ---- Step 2a: single-member calls (crew size 1) ----
-    const singleTasks = autoTasks.filter(t => totalSlots(reqOf(t)) === 1);
-    // Машин в пуле меньше, чем пеших: матрица этого не видит, каждый считает «машина достанется мне».
-    // Поэтому круги: машины забирают первые, остальные вызовы решаются заново уже с тем, что осталось.
-    // Без этого проигравший шёл пешком, и при нехватке машин глобальный выбор был хуже жадного
+    // ---- Step 2: Priority-tiered dispatch (AOG -> URGENT -> ROUTINE) ----
+    // Ни одна плановая задача не имеет права отобрать ресурс у критической (AOG/URGENT).
+    // Внутри каждого приоритета сначала комплектуются дефицитные многосоставные бригады,
+    // затем венгерским алгоритмом оптимизируются одиночные назначения.
     const reservedNow = new Set<string>();
-    let pendingSingles = singleTasks;
-    for (let round = 0; round < 12 && pendingSingles.length > 0; round++) {
-      const deferred: OtoTask[] = [];
-      interface CandidateCol { w: Worker; delay: number; member: TaskCrewMember | null; }
-      const candidates: CandidateCol[] = [];
-      for (const w of workerById.values()) {
-        if (isAvailableWorker(w)) {
-          if (busy.has(w.id)) continue;
-          candidates.push({ w, delay: 0, member: null });
-        } else if (w.status === 'WORKING_ON_SITE' && getTuning().lookahead) {
-          // Lookahead column: engineer finishing maintenance is an almost-free
-          // candidate. Cost = remaining work + travel.
-          const active = tasks.find(t => t.id === w.currentTaskId && (t.status === 'WORKING' || t.status === 'AWAITING_CLOSE'));
-          if (!active || reservedNow.has(w.id)) continue;
-          const remainingSimMin = Math.max(0, ((active.targetWorkSec || 120) - (active.elapsedWorkSec || 0)) / 60);
-          candidates.push({ w, delay: remainingSimMin, member: null });
-        }
-      }
 
-      // Only tasks with at least ONE eligible candidate enter the matrix. A task
-      // whose category has zero eligible workers must NOT be a row — an all-INF
-      // row breaks the Hungarian core loop (j1 = -1 → p[-1] → crash). It simply
-      // stays QUEUED until staff appears.
-      const matrixTasks: { task: OtoTask; eligible: number[] }[] = [];
-      for (const q of pendingSingles) {
-        const stand = standById.get(q.standId);
-        if (!stand) continue;
-        const eligible: number[] = [];
-        for (let ci = 0; ci < candidates.length; ci++) {
-          const { w } = candidates[ci];
-          if (canServe(w, q.categoryCode, stand.aircraftType)) eligible.push(ci);
-        }
-        if (eligible.length > 0) matrixTasks.push({ task: q, eligible });
-      }
-
-      const costMatrix: number[][] = [];
-      const etaCache: (TaskCrewMember | null)[][] = matrixTasks.map(() => new Array(candidates.length).fill(null));
-
-      for (let ti = 0; ti < matrixTasks.length; ti++) {
-        const q = matrixTasks[ti].task;
-        const stand = standById.get(q.standId);
-        const row: number[] = [];
-        for (let ci = 0; ci < candidates.length; ci++) {
-          const { w, delay } = candidates[ci];
-          if (!stand || !canServe(w, q.categoryCode, stand.aircraftType)) { row.push(INF); continue; }
-          const member = fastCalculateEta(w, stand, q.requiredVehicle);
-          etaCache[ti][ci] = member;
-          row.push(hasUsableRoute(member)
-            ? costOf(delay + member.etaMinutes, w, q, delay, q.categoryCode, matrixTasks.length, stand, member.distanceMeters)
-            : INF);
-        }
-        costMatrix.push(row);
-      }
-
-      const assignment = solveAssignment(costMatrix, algorithm, rowOrderFor(matrixTasks.map(m => m.task)));
-      for (let ti = 0; ti < assignment.length; ti++) {
-        const ci = assignment[ti];
-        if (ci < 0 || ci >= candidates.length) continue;
-        const q = matrixTasks[ti].task;
-        const cand = candidates[ci];
-        const member = cand.member || etaCache[ti][ci];
-        if (!member || !hasUsableRoute(member)) continue;
-
-        const targetStand = standById.get(q.standId);
-        if (!targetStand) continue;
-
-        if (cand.delay > 0) {
-          // Lookahead wins → reserve the call for the engineer who is about to finish
-          if (dispatchedTasks[q.id]) continue;
-          dispatchedTasks[q.id] = { ...q, reservedWorkerId: cand.w.id };
-          reservedNow.add(cand.w.id);
-          if (!reservation.has(q.id)) {
-            notifications.push(`Задача ${q.id} (${q.priority}) зарезервирована за ${cand.w.name} — закончит ТО и выедет сразу, не возвращаясь в базу.`);
+    const dispatchSingleBatch = (singleTasks: OtoTask[]) => {
+      let pendingSingles = singleTasks.filter(t => !dispatchedTasks[t.id]);
+      for (let round = 0; round < 12 && pendingSingles.length > 0; round++) {
+        const deferred: OtoTask[] = [];
+        interface CandidateCol { w: Worker; delay: number; member: TaskCrewMember | null; }
+        const candidates: CandidateCol[] = [];
+        for (const w of workerById.values()) {
+          if (isAvailableWorker(w)) {
+            if (busy.has(w.id)) continue;
+            candidates.push({ w, delay: 0, member: null });
+          } else if (w.status === 'WORKING_ON_SITE' && getTuning().lookahead) {
+            // Lookahead column: engineer finishing maintenance is an almost-free
+            // candidate. Cost = remaining work + travel.
+            const active = tasks.find(t => t.id === w.currentTaskId && (t.status === 'WORKING' || t.status === 'AWAITING_CLOSE'));
+            if (!active || reservedNow.has(w.id)) continue;
+            const remainingSimMin = Math.max(0, ((active.targetWorkSec || 120) - (active.elapsedWorkSec || 0)) / 60);
+            candidates.push({ w, delay: remainingSimMin, member: null });
           }
-          continue;
         }
 
-        // Машину на этот маршрут уже забрали в этом круге: вызов решается заново
-        if (member.viaParkingId && !vehicleLeft(member.viaParkingId, q.requiredVehicle)) { deferred.push(q); continue; }
+        // Only tasks with at least ONE eligible candidate enter the matrix.
+        const matrixTasks: { task: OtoTask; eligible: number[] }[] = [];
+        for (const q of pendingSingles) {
+          const stand = standById.get(q.standId);
+          if (!stand) continue;
+          const eligible: number[] = [];
+          for (let ci = 0; ci < candidates.length; ci++) {
+            const { w } = candidates[ci];
+            if (canServe(w, q.categoryCode, stand.aircraftType)) eligible.push(ci);
+          }
+          if (eligible.length > 0) matrixTasks.push({ task: q, eligible });
+        }
 
-        const committed = commitWorker(cand.w, member, targetStand, q.id, q.requiredVehicle);
-        busy.add(cand.w.id);
-        load[cand.w.id] = (load[cand.w.id] || 0) + 1;
+        const costMatrix: number[][] = [];
+        const etaCache: (TaskCrewMember | null)[][] = matrixTasks.map(() => new Array(candidates.length).fill(null));
 
-        const comparison = pushStat(q, committed.etaMinutes, committed.distanceMeters, [committed.workerId], committed);
-        dispatchedTasks[q.id] = {
-          ...q,
-          status: 'DISPATCHED' as const,
-          crew: [committed],
-          arrivedCount: 0,
-          maxEtaMinutes: committed.etaMinutes,
-          intuitiveEtaMinutes: comparison?.intuitiveEtaMinutes,
-          intuitiveDistanceMeters: comparison?.intuitiveDistanceMeters,
-          reservedWorkerId: undefined
-        };
+        for (let ti = 0; ti < matrixTasks.length; ti++) {
+          const q = matrixTasks[ti].task;
+          const stand = standById.get(q.standId);
+          const row: number[] = [];
+          for (let ci = 0; ci < candidates.length; ci++) {
+            const { w, delay } = candidates[ci];
+            if (!stand || !canServe(w, q.categoryCode, stand.aircraftType)) { row.push(INF); continue; }
+            const member = fastCalculateEta(w, stand, q.requiredVehicle);
+            etaCache[ti][ci] = member;
+            row.push(hasUsableRoute(member)
+              ? costOf(delay + member.etaMinutes, w, q, delay, q.categoryCode, matrixTasks.length, stand, member.distanceMeters)
+              : INF);
+          }
+          costMatrix.push(row);
+        }
+
+        const assignment = solveAssignment(costMatrix, algorithm, rowOrderFor(matrixTasks.map(m => m.task)));
+        for (let ti = 0; ti < assignment.length; ti++) {
+          const ci = assignment[ti];
+          if (ci < 0 || ci >= candidates.length) continue;
+          const q = matrixTasks[ti].task;
+          const cand = candidates[ci];
+          const member = cand.member || etaCache[ti][ci];
+          if (!member || !hasUsableRoute(member)) continue;
+
+          const targetStand = standById.get(q.standId);
+          if (!targetStand) continue;
+
+          if (cand.delay > 0) {
+            // Lookahead wins → reserve the call for the engineer who is about to finish
+            if (dispatchedTasks[q.id]) continue;
+            dispatchedTasks[q.id] = { ...q, reservedWorkerId: cand.w.id };
+            reservedNow.add(cand.w.id);
+            if (!reservation.has(q.id)) {
+              notifications.push(`Задача ${q.id} (${q.priority}) зарезервирована за ${cand.w.name} — закончит ТО и выедет сразу, не возвращаясь в базу.`);
+            }
+            continue;
+          }
+
+          // Машину на этот маршрут уже забрали в этом круге: вызов решается заново
+          if (member.viaParkingId && !vehicleLeft(member.viaParkingId, q.requiredVehicle)) { deferred.push(q); continue; }
+
+          const committed = commitWorker(cand.w, member, targetStand, q.id, q.requiredVehicle);
+          busy.add(cand.w.id);
+          load[cand.w.id] = (load[cand.w.id] || 0) + 1;
+
+          const comparison = pushStat(q, committed.etaMinutes, committed.distanceMeters, [committed.workerId], committed);
+          dispatchedTasks[q.id] = {
+            ...q,
+            status: 'DISPATCHED' as const,
+            crew: [committed],
+            arrivedCount: 0,
+            maxEtaMinutes: committed.etaMinutes,
+            withinSla: committed.etaMinutes <= q.slaLimitMinutes,
+            intuitiveEtaMinutes: comparison?.intuitiveEtaMinutes,
+            intuitiveDistanceMeters: comparison?.intuitiveDistanceMeters,
+            reservedWorkerId: undefined
+          };
+        }
+        // Без единого назначения за круг дальше считать незачем: вызовы ждут следующего шага
+        if (deferred.length === pendingSingles.length) break;
+        pendingSingles = deferred;
       }
-      // Без единого назначения за круг дальше считать незачем: вызовы ждут следующего шага
-      if (deferred.length === pendingSingles.length) break;
-      pendingSingles = deferred;
-    }
+    };
 
-    // ---- Step 2b: multi-member crews via critical-slot Hungarian + fill ----
-    const multiTasks = autoTasks.filter(t => totalSlots(reqOf(t)) > 1);
-    if (multiTasks.length > 0) {
+    const dispatchMultiBatch = (multiTasks: OtoTask[]) => {
+      const activeMulti = multiTasks.filter(t => !dispatchedTasks[t.id]);
+      if (activeMulti.length === 0) return;
+
       // A crew starts only when EVERY member is free, so lookahead reservations
       // never apply here — candidates are strictly the currently free engineers.
       const freePool: Worker[] = [];
@@ -716,7 +717,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       // Critical slot: the required qualification with the WORST best-achievable
       // ETA is the binding member (it sets the crew's max). Anchor it globally.
       const critByTask = new Map<string, { cat: CategoryCode; stand: Stand }>();
-      for (const q of multiTasks) {
+      for (const q of activeMulti) {
         const stand = standById.get(q.standId);
         if (!stand) continue;
         let worstCat: CategoryCode | null = null;
@@ -732,7 +733,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
 
       const cats = ['B1', 'B2', 'A'] as CategoryCode[];
       const tasksByCrit = new Map<CategoryCode, OtoTask[]>();
-      for (const q of multiTasks) {
+      for (const q of activeMulti) {
         const c = critByTask.get(q.id);
         if (!c) continue;
         const arr = tasksByCrit.get(c.cat) || [];
@@ -793,7 +794,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       }
 
       // Fill the remaining slots (all-or-nothing), best tasks first.
-      const orderedMulti = multiTasks.slice().sort((a, b) => {
+      const orderedMulti = activeMulti.slice().sort((a, b) => {
         const ra = a.priority === 'AOG' ? 0 : a.priority === 'URGENT' ? 1 : 2;
         const rb = b.priority === 'AOG' ? 0 : b.priority === 'URGENT' ? 1 : 2;
         if (ra !== rb) return ra - rb;
@@ -816,7 +817,6 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
           gseAssigned = critCat === gseCat;
           picked.push({ ...crit, gse: gseAssigned });
           // Слот, который закрывает критический член, — это критическая КАТЕГОРИЯ
-          // (не категория самого работника: B1 может закрыть слот Cat-A с надбавкой).
           need[critCat] -= 1;
         }
 
@@ -834,8 +834,6 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
         }
 
         if (!ok || picked.length !== totalSlots(reqOf(q))) {
-          // Roll back every member grabbed for this task — partial crews don't
-          // dispatch. The task stays QUEUED until the full roster is available.
           for (const p of picked) usedIds.delete(p.w.id);
           continue;
         }
@@ -866,6 +864,18 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
         };
         notifications.push(`Бригада собрана: ${crew.map(c => `${c.workerName} (Cat ${c.categoryCode}, ${c.etaMinutes} мин)`).join(' + ')} → ${q.standLabel} (max ETA ${maxEta} мин).`);
       }
+    };
+
+    const PRIORITY_TIERS: TaskPriority[] = ['AOG', 'URGENT', 'ROUTINE'];
+    for (const priorityTier of PRIORITY_TIERS) {
+      const tierTasks = autoTasks.filter(t => t.priority === priorityTier && !dispatchedTasks[t.id]);
+      if (tierTasks.length === 0) continue;
+
+      // 1. Сначала многосоставные бригады в рамках данного приоритета
+      dispatchMultiBatch(tierTasks.filter(t => totalSlots(reqOf(t)) > 1));
+
+      // 2. Затем одиночные назначения данного приоритета через венгерский алгоритм
+      dispatchSingleBatch(tierTasks.filter(t => totalSlots(reqOf(t)) === 1));
     }
   }
 

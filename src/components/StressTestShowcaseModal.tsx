@@ -356,8 +356,27 @@ export const StressTestShowcaseModal: React.FC<StressTestShowcaseModalProps> = (
   const taskIndex = Math.min(tasks.length - 1, Math.floor((progress / 100) * tasks.length));
   const activeTask = tasks[taskIndex] || tasks[0];
 
-  const etaGain = Math.max(0, greedy.avgEta - lineops.avgEta).toFixed(1);
-  const kmGain = Math.max(0, greedy.deadheadKm - lineops.deadheadKm).toFixed(1);
+  const etaDiff = Math.round((greedy.avgEta - lineops.avgEta) * 10) / 10;
+  const p95Diff = Math.round((greedy.p95Eta - lineops.p95Eta) * 10) / 10;
+  const slaDiff = Math.round((lineops.slaPct - greedy.slaPct) * 10) / 10;
+  const kmDiff = Math.round((greedy.deadheadKm - lineops.deadheadKm) * 10) / 10;
+
+  const etaGain = Math.max(0, etaDiff).toFixed(1);
+  const kmGain = Math.max(0, kmDiff).toFixed(1);
+
+  const bannerHeadline = useMemo(() => {
+    if (slaDiff > 0) return `Реальный замер: LineOps надежнее жадника на +${slaDiff}% SLA`;
+    if (etaDiff > 0.1) return `Реальный замер: LineOps быстрее жадника на ${etaDiff} мин`;
+    if (p95Diff > 0.5) return `Реальный замер: LineOps срезает хвост задержек (P95) на ${p95Diff} мин`;
+    if (kmDiff > 0.2) return `Реальный замер: LineOps экономит ${kmDiff} км спецавтопарка`;
+    return 'Реальный замер: глобальный оптимум Куна-Манкреса на графе SVO';
+  }, [slaDiff, etaDiff, p95Diff, kmDiff]);
+
+  const badgeKmText = kmDiff > 0 ? `-${kmDiff} км пробега` : p95Diff > 0 ? `-${p95Diff} мин хвост P95` : `${lineops.deadheadKm} км пробега`;
+  const badgeKmSub = kmDiff > 0 ? 'Снижение холостого износа спецавтопарка' : p95Diff > 0 ? 'Ликвидация пиковых опозданий бригад' : 'Суммарный пробег спецтехники';
+
+  const badgeEtaText = etaDiff > 0 ? `-${etaDiff} мин на задачу` : slaDiff > 0 ? `+${slaDiff}% соблюдение SLA` : `${lineops.avgEta} мин средний ETA`;
+  const badgeEtaSub = etaDiff > 0 ? 'Сокращение времени ожидания борта' : slaDiff > 0 ? 'Защита регулярности вылетов' : 'Среднее время прибытия к ВС';
 
   // Экономический выигрыш LineOps к базовому сценарию по регламенту
   const downtimeSaved = Math.max(0, manual.costRub - lineops.costRub);
@@ -548,7 +567,7 @@ export const StressTestShowcaseModal: React.FC<StressTestShowcaseModalProps> = (
                   </div>
                   <div>
                     <div className="text-[15px] font-bold text-[var(--text)] flex items-center gap-2">
-                      <span>Реальный замер: LineOps быстрее жадника на {etaGain} мин</span>
+                      <span>{bannerHeadline}</span>
                     </div>
                     <p className="text-[12px] text-[var(--text-2)] mt-0.5">
                       На выборке #{testData.seed} из {tasks.length} заявок глобальный алгоритм дал SLA {lineops.slaPct}% (против {greedy.slaPct}% у жадного и {manual.slaPct}% у ручного).
@@ -668,9 +687,9 @@ export const StressTestShowcaseModal: React.FC<StressTestShowcaseModalProps> = (
                   <ShieldCheck className="w-5 h-5 text-[var(--ok)] shrink-0" />
                   <div>
                     <div className="font-bold text-[13px] text-[var(--text)] font-mono num">
-                      -{kmGain} км пробега
+                      {badgeKmText}
                     </div>
-                    <div className="text-[11px] text-[var(--text-3)]">Снижение холостого износа спецавтопарка</div>
+                    <div className="text-[11px] text-[var(--text-3)]">{badgeKmSub}</div>
                   </div>
                 </div>
 
@@ -678,9 +697,9 @@ export const StressTestShowcaseModal: React.FC<StressTestShowcaseModalProps> = (
                   <Activity className="w-5 h-5 text-[var(--accent-text)] shrink-0" />
                   <div>
                     <div className="font-bold text-[13px] text-[var(--text)] font-mono num">
-                      -{etaGain} мин на задачу
+                      {badgeEtaText}
                     </div>
-                    <div className="text-[11px] text-[var(--text-3)]">Сокращение времени ожидания борта</div>
+                    <div className="text-[11px] text-[var(--text-3)]">{badgeEtaSub}</div>
                   </div>
                 </div>
               </div>
