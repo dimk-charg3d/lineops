@@ -148,8 +148,8 @@ function trimCompleted(list: OtoTask[]): OtoTask[] {
 
 /** Без новых точек дольше этого сигнал считается потерянным */
 const GPS_LOST_MS = 30_000;
-/** Телефон ближе этого к концу маршрута: инженер прибыл */
-const GPS_ARRIVED_M = 40;
+/** Телефон ближе этого к концу маршрута: инженер прибыл (порог 15 м, чтобы подходить вплотную к борту) */
+const GPS_ARRIVED_M = 15;
 /** id базовых позиций: по ним отличаем правку от добавленного типа */
 const FAULT_IDS = new Set(FAULT_CATALOG.map(f => f.id));
 
@@ -590,8 +590,10 @@ export class ShiftEngine {
     }
     const stand = this.standById.get(standId) || this.getStands().find(s => s.id === standId);
     if (!stand) return false;
-    const distM = Math.hypot((mapPt.x - stand.x) * 40, (mapPt.y - stand.y) * 28);
-    return distM <= 45;
+    const scaleX = this.airfieldMode === 'VDNKH' ? 22.0 : 40.0;
+    const scaleY = this.airfieldMode === 'VDNKH' ? 15.4 : 28.0;
+    const distM = Math.hypot((mapPt.x - stand.x) * scaleX, (mapPt.y - stand.y) * scaleY);
+    return distM <= 15;
   }
 
   /** Инженер прибыл к стоянке по ручной отметке «Прибыл к борту» */
@@ -2173,7 +2175,20 @@ export class ShiftEngine {
   /** Движение сотрудников: посадка, путь по графу, возврат, обход сектора */
   private gpsFix(cmd: { workerId: string; x: number; y: number; accuracyM: number; relative?: boolean }) {
     if (!this.workers.some(w => w.id === cmd.workerId)) return;
-    this.gpsFixes.set(cmd.workerId, { x: cmd.x, y: cmd.y, accuracyM: cmd.accuracyM, relative: cmd.relative, at: this.now() });
+    const prev = this.gpsFixes.get(cmd.workerId);
+    const nowMs = this.now();
+    if (prev && prev.at) {
+      const dtSec = Math.max(0.1, (nowMs - prev.at) / 1000);
+      const scaleX = this.airfieldMode === 'VDNKH' ? 22.0 : 40.0;
+      const scaleY = this.airfieldMode === 'VDNKH' ? 15.4 : 28.0;
+      const distM = Math.hypot((cmd.x - prev.x) * scaleX, (cmd.y - prev.y) * scaleY);
+      const speed = distM / dtSec;
+      // Скачок со сверхчеловеческой скоростью (> 16 м/с = 58 км/ч при дистанции > 10м) — отбрасываем
+      if (speed > 16.0 && distM > 10.0) {
+        return;
+      }
+    }
+    this.gpsFixes.set(cmd.workerId, { x: cmd.x, y: cmd.y, accuracyM: cmd.accuracyM, relative: cmd.relative, at: nowMs });
     this.workers = this.workers.map(w => {
       if (w.id !== cmd.workerId) return w;
       return {

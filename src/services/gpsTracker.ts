@@ -6,7 +6,16 @@
 import { insideMap, latLonToMap } from '../constants/svo/geo';
 import { VDNKH_CONNECTIONS } from '../constants/vdnkh';
 
-export interface GpsFix { x: number; y: number; accuracyM: number; /** Точка условная: телефон вне аэродрома */ relative: boolean }
+export interface GpsFix {
+  x: number;
+  y: number;
+  accuracyM: number;
+  /** Точка условная: телефон вне аэродрома */
+  relative: boolean;
+  /** Скачок с нечеловеческой скоростью */
+  jumpDetected?: boolean;
+  jumpSpeed?: number;
+}
 
 /**
  * Ортогональная проекция (snapping) точки на ребро дорожного графа ВДНХ.
@@ -55,8 +64,10 @@ export function snapToVdnkhRoads(pt: { x: number; y: number }, headingRad?: numb
 
 export class GpsMapper {
   private anchor: { lat0: number; lon0: number; startX: number; startY: number } | null = null;
+  private anchorPt: { dx: number; dy: number } | null = null;
   private filteredDisp: { north: number; east: number } | null = null;
   private lastMapped: { x: number; y: number } | null = null;
+  private lastFixTimeMs: number | null = null;
   private readonly toMap: (lat: number, lon: number) => { x: number; y: number };
   private readonly isInside: (p: { x: number; y: number }) => boolean;
   private readonly shouldSnap: boolean;
@@ -68,7 +79,7 @@ export class GpsMapper {
     isInside?: (p: { x: number; y: number }) => boolean,
     shouldSnap = false,
     sensitivity = 1.0,
-    isVdnkh = true
+    isVdnkh = false
   ) {
     this.toMap = toMap || latLonToMap;
     this.isInside = isInside || insideMap;
@@ -79,12 +90,14 @@ export class GpsMapper {
 
   reset() {
     this.anchor = null;
+    this.anchorPt = null;
     this.filteredDisp = null;
     this.lastMapped = null;
+    this.lastFixTimeMs = null;
   }
 
   /** current — где инженер на карте сейчас: нужно только для привязки вне аэродрома */
-  map(lat: number, lon: number, accuracyM: number, current: { x: number; y: number }): GpsFix {
+  map(lat: number, lon: number, accuracyM: number, current: { x: number; y: number }, timeMs?: number): GpsFix {
     // Отсечение нулевых координат и невалидных чисел (Null Island)
     if (!Number.isFinite(lat) || !Number.isFinite(lon) || (Math.abs(lat) < 1e-5 && Math.abs(lon) < 1e-5)) {
       return { x: current.x, y: current.y, accuracyM, relative: true };
@@ -94,6 +107,29 @@ export class GpsMapper {
       if (this.lastMapped) return { ...this.lastMapped, accuracyM, relative: true };
       return { x: current.x, y: current.y, accuracyM, relative: true };
     }
+
+    // Защита от резких скачков со сверхчеловеческой скоростью (> 16 м/с = 57.6 км/ч)
+    if (timeMs !== undefined && this.lastMapped && this.lastFixTimeMs !== null) {
+      const dtSec = (timeMs - this.lastFixTimeMs) / 1000;
+      if (dtSec > 0.05) {
+        let approxDistM = 0;
+        const targetPt = this.toMap(lat, lon);
+        if (this.isInside(targetPt)) {
+          const scaleX = this.isVdnkh ? 22.0 : 40.0;
+          const scaleY = this.isVdnkh ? 15.4 : 28.0;
+          approxDistM = Math.hypot((targetPt.x - this.lastMapped.x) * scaleX, (targetPt.y - this.lastMapped.y) * scaleY);
+        } else if (this.anchor) {
+          const rawNorth = (lat - this.anchor.lat0) * 110540.0;
+          const rawEast = (lon - this.anchor.lon0) * (Math.cos((lat * Math.PI) / 180) * 111320.0);
+          approxDistM = Math.hypot(rawNorth - (this.filteredDisp?.north ?? 0), rawEast - (this.filteredDisp?.east ?? 0));
+        }
+        const speed = approxDistM / dtSec;
+        if (speed > 16.0 && approxDistM > 10.0) {
+          return { ...this.lastMapped, accuracyM, relative: true, jumpDetected: true, jumpSpeed: speed };
+        }
+      }
+    }
+    if (timeMs !== undefined) this.lastFixTimeMs = timeMs;
     let p = this.toMap(lat, lon);
     if (this.isInside(p)) {
       this.anchor = null;
@@ -123,7 +159,20 @@ export class GpsMapper {
       return { ...p, accuracyM, relative: false };
     }
 
-    // Вне аэродрома: относительное смещение от точки привязки с адаптивным демпфированием шума
+    // Вне аэродрома:
+    if (!this.isVdnkh) {
+      if (!this.anchorPt) {
+        this.anchorPt = { dx: current.x - p.x, dy: current.y - p.y };
+        this.lastMapped = { x: current.x, y: current.y };
+        return { x: current.x, y: current.y, accuracyM, relative: true };
+      }
+      const x = Math.max(0, Math.min(100, Math.round((p.x + this.anchorPt.dx) * 1000) / 1000));
+      const y = Math.max(0, Math.min(100, Math.round((p.y + this.anchorPt.dy) * 1000) / 1000));
+      this.lastMapped = { x, y };
+      return { x, y, accuracyM, relative: true };
+    }
+
+    // Вне аэродрома на ВДНХ: относительное смещение от точки привязки с адаптивным демпфированием шума
     if (!this.anchor || !this.filteredDisp) {
       this.anchor = { lat0: lat, lon0: lon, startX: current.x, startY: current.y };
       this.filteredDisp = { north: 0, east: 0 };

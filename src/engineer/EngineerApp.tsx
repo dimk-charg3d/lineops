@@ -554,7 +554,12 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
         setLastFixTimeMs(Date.now());
         setLastFixSecAgo(0);
         const anchor = meRef.current || { x: 50, y: 50 };
-        const fix = mapper.map(lat, lon, accuracy, anchor);
+        const fix = mapper.map(lat, lon, accuracy, anchor, timeMs);
+        if (fix.jumpDetected) {
+          const spdText = fix.jumpSpeed ? ` (${Math.round(fix.jumpSpeed)} м/с)` : '';
+          setGpsState(`⚠️ Скачок GPS отклонён${spdText}`);
+          return;
+        }
         const pt: GpsTrackPoint = {
           obj: session?.workerId || 'e-01',
           lat,

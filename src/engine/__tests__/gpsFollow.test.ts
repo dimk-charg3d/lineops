@@ -6,6 +6,7 @@ import { FAULT_CATALOG } from '../../constants/faultCatalog';
 const setup = () => {
   let t = 0;
   const e = new ShiftEngine({ now: () => t, rand: () => 0.5 });
+  e.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO' } });
   e.dispatch({ type: 'SET_SPEED', speed: 1 });
   const fault = FAULT_CATALOG.find(f => f.requiredCrew.length === 1 && f.requiredCrew[0].count === 1)!;
   const stand = e.getStands()[5];

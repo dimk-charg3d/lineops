@@ -742,8 +742,8 @@ export class ShiftHost {
       if (!p.allowStale && this.engine.airfieldMode !== 'VDNKH' && this.now() - at > 5 * 60_000) return 'stale_fix';
     }
     const accuracyM = Number.isFinite(p.accuracyM) && p.accuracyM >= 0 ? p.accuracyM : 10;
-    // Фильтрация выбросов GPS (outlier rejection): accuracy > 350 м отсекается
-    if (accuracyM > 350) return 'outlier_accuracy';
+    // Фильтрация выбросов GPS (outlier rejection): accuracy > 50 м отсекается по контракту ИТ-2026
+    if (accuracyM > 50) return 'outlier_accuracy';
 
     const point = Number.isFinite(p.lat) && Number.isFinite(p.lon) ? this.engine.geoToMap(p.lat, p.lon) : p;
     if (!point) return 'no_georeference';
@@ -959,7 +959,21 @@ export class ShiftHost {
         } catch { /* geoToMap safe */ }
       }
       if (![x, y, accuracyM].every(Number.isFinite) || x < 0 || x > 100 || y < 0 || y > 100 || accuracyM < 0) return;
-      client.gpsAt = this.now();
+      // Защита от телепортаций и скачков со сверхчеловеческой скоростью (> 16 м/с = 57.6 км/ч)
+      const now = this.now();
+      const prevFix = client.lastGpsFix;
+      if (prevFix) {
+        const dtSec = Math.max(0.1, (now - prevFix.t) / 1000);
+        const scaleX = this.engine?.airfieldMode === 'VDNKH' ? 22 : 40;
+        const scaleY = this.engine?.airfieldMode === 'VDNKH' ? 15.4 : 28;
+        const distM = Math.hypot((x - prevFix.x) * scaleX, (y - prevFix.y) * scaleY);
+        const speed = distM / dtSec;
+        if (speed > 16.0 && distM > 10.0) {
+          return;
+        }
+      }
+      client.lastGpsFix = { x, y, t: now };
+      client.gpsAt = now;
       try {
         this.engine.dispatch({ type: 'GPS_FIX', workerId: client.workerId, x, y, accuracyM, relative: relative === true });
       } catch (err) {
