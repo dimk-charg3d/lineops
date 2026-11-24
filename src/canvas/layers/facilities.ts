@@ -58,7 +58,7 @@ export function drawFacilities(f: Frame, hoveredNodeId: string | null): Annotati
       ctx.lineWidth = hovered ? 2.4 : 1.6;
       ctx.stroke();
       const big = r.h >= 40;
-      ctx.font = big ? '700 12px "Montserrat Alternates", sans-serif' : '700 10.5px "Montserrat Alternates", sans-serif';
+      ctx.font = big ? '700 9.5px "Montserrat Alternates", sans-serif' : '700 8.5px "Montserrat Alternates", sans-serif';
       ctx.fillStyle = isHangar ? T.hangarText : T.duty;
       ctx.fillText(f.code, f.x, f.y + 0.5);
     }

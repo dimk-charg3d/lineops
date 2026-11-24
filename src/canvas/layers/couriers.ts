@@ -40,9 +40,10 @@ export function drawPartsStores(f: Frame, couriers: Courier[]) {
     if (!fac) continue;
     const idle = couriers.filter(c => c.storeId === store.id && c.status === 'IDLE').length;
     ctx.save();
-    ctx.translate(fac.x, fac.y + (fac.h / 2) * facK + 7 * mk);
-    ctx.scale(mk, mk);
-    ctx.font = 'bold 9px "Montserrat Alternates", sans-serif';
+    ctx.translate(fac.x, fac.y + (fac.h / 2) * facK + 4 * mk);
+    const s = mk * 0.42;
+    ctx.scale(s, s);
+    ctx.font = '600 7px "Montserrat Alternates", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     haloText(ctx, `${idle} шаттл${idle === 1 ? '' : idle < 5 ? 'а' : 'ов'}`, 0, 0, C.parts, T.facilityBg);
