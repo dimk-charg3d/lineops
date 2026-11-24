@@ -13,7 +13,7 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
-import { QrCode as QrIcon, Send, X } from 'lucide-react';
+import { QrCode as QrIcon, Send, X, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { QrCode } from './QrCode';
 import { RightPanelProps, usePanelModel } from './panel/model';
 import { renderCalls } from './panel/CallsTab';
@@ -26,6 +26,7 @@ export const RightPanel = React.memo<RightPanelProps>(props => {
   const m = usePanelModel(props);
   const { tab, onTabChange, role, currentStand, selectedFault, queued, active, previewCrew, handleLaunch, pickReady, reportRoom } = m;
   const [qrOpen, setQrOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
   const qrRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -53,6 +54,23 @@ export const RightPanel = React.memo<RightPanelProps>(props => {
   // ---------------------------------------------------------------------------
   // Разметка панели: вкладки — в panel/, состояние и расчёты — в panel/model.ts
   // ---------------------------------------------------------------------------
+  if (collapsed) {
+    const openCount = queued.length + active.length;
+    return (
+      <button
+        type="button"
+        onClick={() => setCollapsed(false)}
+        className="ui-panel absolute right-3 top-3 z-30 px-3 py-2 flex items-center gap-2 text-[13px] font-medium cursor-pointer hover:brightness-110 transition-all"
+        title="Развернуть панель диспетчера"
+        aria-label="Развернуть боковую панель"
+      >
+        <PanelRightOpen className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+        <span>Панель</span>
+        {openCount > 0 && <span className="num ui-tag ui-tag-accent">{openCount}</span>}
+      </button>
+    );
+  }
+
   return (
     <aside className="ui-panel absolute right-3 top-3 bottom-3 w-[380px] z-30 flex flex-col overflow-hidden">
       <div className="px-3 pt-2.5 pb-1.5 border-b shrink-0 flex items-center gap-4 text-[13px]" style={{ borderColor: 'var(--border)' }}>
@@ -89,6 +107,16 @@ export const RightPanel = React.memo<RightPanelProps>(props => {
           role="tab"
         >
           Смена
+        </button>
+        <button
+          type="button"
+          onClick={() => setCollapsed(true)}
+          className="ml-auto pb-1 cursor-pointer hover:opacity-80 transition-opacity"
+          style={{ color: 'var(--text-3)' }}
+          title="Свернуть панель в бок"
+          aria-label="Свернуть боковую панель"
+        >
+          <PanelRightClose className="w-4 h-4" />
         </button>
       </div>
 
