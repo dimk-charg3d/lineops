@@ -42,13 +42,15 @@ export interface MapUnderlay {
 
 export const NO_FIT: UnderlayFit = { dx: 0, dy: 0, scale: 1, rotation: 0 };
 
+export const VDNKH_UNDERLAY_SPAN = 2.4;
+
 export const DEFAULT_VDNKH_UNDERLAY: MapUnderlay = {
   src: vdnkhUnderlayUrl,
-  w: 2000,
-  h: 1400,
+  w: 2400,
+  h: 1680,
   name: 'ВДНХ (ортофотоплан)',
   visible: true,
-  opacity: 0.65,
+  opacity: 0.70,
   fit: NO_FIT,
   fullField: true
 };
@@ -149,11 +151,12 @@ export function fittedRect(imgW: number, imgH: number, bounds: Rect): Rect {
 /** Где рисовать: центр, размер и поворот в логических координатах карты */
 export function underlayPlacement(u: Pick<MapUnderlay, 'w' | 'h' | 'fit'> & { fullField?: boolean }, bounds: Rect): { cx: number; cy: number; w: number; h: number; rad: number } {
   if (u.fullField) {
+    const span = VDNKH_UNDERLAY_SPAN;
     return {
       cx: FIELD_W / 2 + u.fit.dx * FIELD_W,
       cy: FIELD_H / 2 + u.fit.dy * FIELD_H,
-      w: FIELD_W * u.fit.scale,
-      h: FIELD_H * u.fit.scale,
+      w: FIELD_W * span * u.fit.scale,
+      h: FIELD_H * span * u.fit.scale,
       rad: (u.fit.rotation * Math.PI) / 180
     };
   }

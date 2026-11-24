@@ -58,24 +58,31 @@ export function drawStaticLayer(
   // --- Перроны, рулёжки, здания у перрона (настоящий аэродром) ---
   if (scene.marked) {
     ctx.save();
-    ctx.fillStyle = T.apron;
-    ctx.fill(groundPaths.apron);
+    // При активной подложке перрон не закрашивается глухим цветом, чтобы не закрывать спутниковый снимок
+    if (!u) {
+      ctx.fillStyle = T.apron;
+      ctx.fill(groundPaths.apron);
+    }
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    // рулёжка: тёмное полотно и чёткая тёмно-серая штриховая линия связи
-    ctx.strokeStyle = T.taxiway;
-    ctx.lineWidth = 16 * SVO_UNITS_PER_M;
-    ctx.stroke(groundPaths.taxi);
-    ctx.strokeStyle = T.taxiwayLine;
+    // рулёжка: тёмное полотно только без подложки, а осевая штриховая видна всегда
+    if (!u) {
+      ctx.strokeStyle = T.taxiway;
+      ctx.lineWidth = 16 * SVO_UNITS_PER_M;
+      ctx.stroke(groundPaths.taxi);
+    }
+    ctx.strokeStyle = u ? 'rgba(150, 196, 240, 0.45)' : T.taxiwayLine;
     ctx.lineWidth = Math.min(1.2, 1.4 / zs);
     ctx.lineCap = 'butt';
     ctx.setLineDash(screenDash([5, 4], zs));
     ctx.stroke(groundPaths.taxi);
     ctx.setLineDash([]);
-    ctx.fillStyle = T.context;
+    if (!u) {
+      ctx.fillStyle = T.context;
+      ctx.fill(groundPaths.context);
+    }
     ctx.strokeStyle = T.contextStroke;
     ctx.lineWidth = 0.5;
-    ctx.fill(groundPaths.context);
     ctx.stroke(groundPaths.context);
     ctx.restore();
   }
