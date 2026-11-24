@@ -16,6 +16,7 @@ import type { CrewNotification, OtoTask } from '../types';
 import type { ShiftOperatorsState } from '../engine/types';
 import { DAY_PART_PROFILES } from '../core/dayPart';
 import { buildTechLog, logClock, techLogSummary, techLogToCsv, TECH_LOG_STATUS_LABEL, TechLogEntry } from '../services/techLog';
+import type { DispatcherAlert } from '../services/dispatcherAlerts';
 import { exportTechLogToOds } from '../services/odsExport';
 import { loadStoredOperatorProfile, loadStoredPartnerProfile } from '../services/operatorProfile';
 import { loadSession } from '../services/serverLink';
@@ -29,6 +30,8 @@ interface TechLogModalProps {
   activeTaskIds: ReadonlySet<string>;
   /** Операторы рабочих мест (начальник смены, диспетчер) */
   shiftOperators?: ShiftOperatorsState;
+  /** Подсказки диспетчеру и рассогласования (п. 6.2.1 ТЗ) */
+  dispatcherAlerts?: DispatcherAlert[];
 }
 
 type Filter = 'ALL' | 'OPEN' | 'CLOSED';
@@ -183,7 +186,7 @@ const EntryDetails: React.FC<{ e: TechLogEntry }> = ({ e }) => (
   </div>
 );
 
-export const TechLogModal: React.FC<TechLogModalProps> = ({ isOpen, onClose, tasks, notifications, activeTaskIds, shiftOperators }) => {
+export const TechLogModal: React.FC<TechLogModalProps> = ({ isOpen, onClose, tasks, notifications, activeTaskIds, shiftOperators, dispatcherAlerts }) => {
   const [filter, setFilter] = useState<Filter>('ALL');
   const [openId, setOpenId] = useState<string | null>(null);
 
@@ -231,7 +234,8 @@ export const TechLogModal: React.FC<TechLogModalProps> = ({ isOpen, onClose, tas
     shiftLeadTabNo: effectiveOperators.shiftLead?.tabNo,
     dispatcherName: effectiveOperators.dispatcher?.shortName,
     dispatcherTabNo: effectiveOperators.dispatcher?.tabNo,
-  }) : []), [isOpen, tasks, notifications, activeTaskIds, effectiveOperators]);
+    dispatcherAlerts
+  }) : []), [isOpen, tasks, notifications, activeTaskIds, effectiveOperators, dispatcherAlerts]);
   const summary = useMemo(() => techLogSummary(entries), [entries]);
   const shown = useMemo(() => {
     const done = (e: TechLogEntry) => e.status === 'CLOSED' || e.status === 'CANCELLED';

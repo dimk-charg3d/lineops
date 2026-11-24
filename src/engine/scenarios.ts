@@ -14,6 +14,7 @@ import { DEFECT_TYPES, SVO_STAND_GROUPS } from '../constants/index';
 import { callCounts, computeStandHeat, heatWeight } from '../services/standHeat';
 import { buildCallTask } from '../services/callFactory';
 import { calculateWorkerViaPointEta } from '../services/dijkstra';
+import { makeNotification } from '../services/crewNotifications';
 import { pathSpeedFor } from '../core/dispatcher';
 import { activePartsStores, partsStoreLabel } from '../services/partsLogistics';
 import { getParkingsWithVehicles } from '../services/vehiclePool';
@@ -544,6 +545,8 @@ export class ScenarioDirector {
 
           const targetTask = this.host.tasks.find(t => t.id === task.id);
           if (targetTask) {
+            targetTask.status = 'DISPATCHED';
+            targetTask.startedAtSimSec = this.host.simClockSec;
             targetTask.crew = [viaMember];
             targetTask.maxEtaMinutes = viaMember.etaMinutes;
             targetTask.partPlan = {
@@ -566,11 +569,21 @@ export class ScenarioDirector {
             type: 'UPDATE_WORKER',
             workerId: engineer.id,
             updates: {
+              status: 'IN_TRANSIT',
+              currentTaskId: task.id,
               pathWaypoints: viaMember.waypoints,
               pathSpeedPctPerSimSec: pathSpeedFor(viaMember),
               currentSegmentIndex: 0
             }
           });
+          const note: CrewNotification = {
+            ...makeNotification(targetTask ?? task, viaMember, this.host.simClockSec),
+            status: 'ACCEPTED',
+            respondedAtSimSec: this.host.simClockSec
+          };
+          (this.host.notifications as CrewNotification[]).push(note);
+          this.host.syncHistoricalTasks(this.host.tasks);
+          this.host.touch();
           this.host.toast(`Сценарий «Деталь пешком»: ${engineer.name} бежит на склад ЗИП (${storeLabel}) за деталью, затем к ${stand.label}`);
         }
         break;
@@ -653,6 +666,8 @@ export class ScenarioDirector {
 
           const targetTask = this.host.tasks.find(t => t.id === task.id);
           if (targetTask) {
+            targetTask.status = 'DISPATCHED';
+            targetTask.startedAtSimSec = this.host.simClockSec;
             targetTask.crew = [viaMember];
             targetTask.maxEtaMinutes = viaMember.etaMinutes;
             targetTask.partPlan = {
@@ -675,11 +690,21 @@ export class ScenarioDirector {
             type: 'UPDATE_WORKER',
             workerId: engineer.id,
             updates: {
+              status: 'IN_TRANSIT',
+              currentTaskId: task.id,
               pathWaypoints: viaMember.waypoints,
               pathSpeedPctPerSimSec: pathSpeedFor(viaMember),
               currentSegmentIndex: 0
             }
           });
+          const note: CrewNotification = {
+            ...makeNotification(targetTask ?? task, viaMember, this.host.simClockSec),
+            status: 'ACCEPTED',
+            respondedAtSimSec: this.host.simClockSec
+          };
+          (this.host.notifications as CrewNotification[]).push(note);
+          this.host.syncHistoricalTasks(this.host.tasks);
+          this.host.touch();
           this.host.toast(`Маршрут через 2 точки: ${engineer.name} пешком в автопарк → на машине на склад ЗИП (${storeLabel}) → ${stand.label}`);
         }
         break;
@@ -724,6 +749,14 @@ export class ScenarioDirector {
           task.tailNumber = 'RA-89115';
           this.host.submitTask(task);
 
+          const targetTask = this.host.tasks.find(t => t.id === task.id);
+          if (targetTask) {
+            targetTask.status = 'DISPATCHED';
+            targetTask.startedAtSimSec = this.host.simClockSec;
+            targetTask.flight = 'SU-1492';
+            targetTask.tailNumber = 'RA-89115';
+          }
+
           // Имитируем аномалию движения: инженер в пути отклонился от утверждённого маршрута на 65 м, GPS устарел
           this.host.dispatch({
             type: 'UPDATE_WORKER',
@@ -737,6 +770,16 @@ export class ScenarioDirector {
               gpsState: 'OUTDATED'
             }
           });
+
+          const member = targetTask?.crew[0] || this.host.calculateEta(engineer, stand);
+          const note: CrewNotification = {
+            ...makeNotification(targetTask ?? task, member, this.host.simClockSec),
+            status: 'ACCEPTED',
+            respondedAtSimSec: this.host.simClockSec
+          };
+          (this.host.notifications as CrewNotification[]).push(note);
+          this.host.syncHistoricalTasks(this.host.tasks);
+          this.host.touch();
 
           this.host.toast(`Сценарий 6.2.1: на стоянке ${stand.label} рассогласование рейса (SU-1492 vs ${stand.flightNumber}) и отклонение инженера ${engineer.name} на 65 м`);
         }

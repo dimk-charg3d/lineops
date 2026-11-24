@@ -712,56 +712,6 @@ export function App() {
   }, [allHistoricalTasks, tasks]);
   const activeTaskIds = useMemo(() => new Set(tasks.map(t => t.id)), [tasks]);
 
-  const handleExportShiftCsv = useCallback(() => {
-    const entries = buildTechLog(techLogTasks, crewNotifications, activeTaskIds, {
-      shiftLeadName: shiftOperators?.shiftLead?.shortName,
-      shiftLeadTabNo: shiftOperators?.shiftLead?.tabNo,
-      dispatcherName: shiftOperators?.dispatcher?.shortName,
-      dispatcherTabNo: shiftOperators?.dispatcher?.tabNo,
-    });
-    exportTechLogToCsv(entries, `lineops-shift-${new Date().toISOString().slice(0, 10)}.csv`);
-  }, [techLogTasks, crewNotifications, activeTaskIds, shiftOperators]);
-
-  const handleExportComprehensiveOds = useCallback(() => {
-    exportComprehensiveShiftToOds({
-      airportName: airfieldMode === 'VDNKH' ? 'Полигон ВДНХ' : (customDecor?.name || 'Шереметьево (SVO)'),
-      tasks: techLogTasks,
-      workers,
-      notifications: crewNotifications,
-      activeTaskIds,
-      shiftContext: {
-        shiftLeadName: shiftOperators?.shiftLead?.shortName,
-        shiftLeadTabNo: shiftOperators?.shiftLead?.tabNo,
-        dispatcherName: shiftOperators?.dispatcher?.shortName,
-        dispatcherTabNo: shiftOperators?.dispatcher?.tabNo,
-      },
-      operatorProfile: activeOperator ? {
-        fullName: activeOperator.fullName,
-        tabNo: activeOperator.tabNo,
-        role: activeOperator.role
-      } : undefined
-    });
-  }, [airfieldMode, customDecor, techLogTasks, workers, crewNotifications, activeTaskIds, shiftOperators, activeOperator]);
-
-  const handleExportEventsCsv = useCallback(async () => {
-    if (serverAuth.session?.room) {
-      const blob = await downloadShiftEventsCsv(serverAuth.session);
-      if (blob) {
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `lineops-events-${serverAuth.session.room}.csv`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-        return;
-      }
-    }
-    const rows = buildClientAuditRows(techLogTasks, crewNotifications);
-    exportShiftAuditCsv(rows, `lineops-events-${new Date().toISOString().slice(0, 10)}.csv`);
-  }, [serverAuth.session, techLogTasks, crewNotifications]);
-
   const knownStandIds = useMemo(() => activeStands.map(s => s.label || s.id), [activeStands]);
   // Три последних вызова для голосовых ссылок: «ещё один на 16», «104 теперь тревога», «отмена»
   const voiceRecentCalls = useMemo<VoiceContextCall[]>(() => buildVoiceRecentCalls(tasks, activeStands), [tasks, activeStands]);
@@ -905,6 +855,58 @@ export function App() {
     () => rawDispatcherAlerts.filter(a => !dismissedAlertIds.has(a.id)),
     [rawDispatcherAlerts, dismissedAlertIds]
   );
+
+  const handleExportShiftCsv = useCallback(() => {
+    const entries = buildTechLog(techLogTasks, crewNotifications, activeTaskIds, {
+      shiftLeadName: shiftOperators?.shiftLead?.shortName,
+      shiftLeadTabNo: shiftOperators?.shiftLead?.tabNo,
+      dispatcherName: shiftOperators?.dispatcher?.shortName,
+      dispatcherTabNo: shiftOperators?.dispatcher?.tabNo,
+      dispatcherAlerts: rawDispatcherAlerts
+    });
+    exportTechLogToCsv(entries, `lineops-shift-${new Date().toISOString().slice(0, 10)}.csv`);
+  }, [techLogTasks, crewNotifications, activeTaskIds, shiftOperators, rawDispatcherAlerts]);
+
+  const handleExportComprehensiveOds = useCallback(() => {
+    exportComprehensiveShiftToOds({
+      airportName: airfieldMode === 'VDNKH' ? 'Полигон ВДНХ' : (customDecor?.name || 'Шереметьево (SVO)'),
+      tasks: techLogTasks,
+      workers,
+      notifications: crewNotifications,
+      activeTaskIds,
+      shiftContext: {
+        shiftLeadName: shiftOperators?.shiftLead?.shortName,
+        shiftLeadTabNo: shiftOperators?.shiftLead?.tabNo,
+        dispatcherName: shiftOperators?.dispatcher?.shortName,
+        dispatcherTabNo: shiftOperators?.dispatcher?.tabNo,
+        dispatcherAlerts: rawDispatcherAlerts
+      },
+      operatorProfile: activeOperator ? {
+        fullName: activeOperator.fullName,
+        tabNo: activeOperator.tabNo,
+        role: activeOperator.role
+      } : undefined
+    });
+  }, [airfieldMode, customDecor, techLogTasks, workers, crewNotifications, activeTaskIds, shiftOperators, activeOperator, rawDispatcherAlerts]);
+
+  const handleExportEventsCsv = useCallback(async () => {
+    if (serverAuth.session?.room) {
+      const blob = await downloadShiftEventsCsv(serverAuth.session);
+      if (blob) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `lineops-events-${serverAuth.session.room}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        return;
+      }
+    }
+    const rows = buildClientAuditRows(techLogTasks, crewNotifications, rawDispatcherAlerts);
+    exportShiftAuditCsv(rows, `lineops-events-${new Date().toISOString().slice(0, 10)}.csv`);
+  }, [serverAuth.session, techLogTasks, crewNotifications, rawDispatcherAlerts]);
 
   // Голосовой ассистент LineOps Copilot для диспетчера: предупреждения об аномалиях процесса и рассогласовании данных (Критерий 6.2.1)
   const lastAlertVoiceRef = useRef<string | null>(null);
@@ -1689,6 +1691,7 @@ export function App() {
             notifications={crewNotifications}
             activeTaskIds={activeTaskIds}
             shiftOperators={effectiveShiftOperators}
+            dispatcherAlerts={rawDispatcherAlerts}
           />
         )}
 

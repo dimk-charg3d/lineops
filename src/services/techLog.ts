@@ -21,6 +21,7 @@
  */
 
 import type { CategoryCode, CrewNotification, DayPart, MccDecision, MccFinding, MelCategory, OtoTask, TaskClosure, TaskPriority } from '../types';
+import type { DispatcherAlert } from './dispatcherAlerts';
 import { ATA_CHAPTER_NAMES, MEL_INTERVAL_LABEL, VEHICLE_KIND_LABELS, getFaultById } from '../constants';
 import { normalizeAircraftType } from '../core/qualification';
 import { DAY_PART_PROFILES, taskLaborCost } from '../core/dayPart';
@@ -77,6 +78,7 @@ export interface TechLogShiftContext {
   shiftLeadTabNo?: string;
   dispatcherName?: string;
   dispatcherTabNo?: string;
+  dispatcherAlerts?: DispatcherAlert[];
 }
 
 export const DEFAULT_SHIFT_LEAD: TechLogSigner = {
@@ -409,7 +411,29 @@ export function buildTechLog(
       }
     }
     for (const r of t.removedWorkers ?? []) events.push({ atSimSec: r.atSimSec, text: `${r.workerName} снят с вызова: ${r.reason}` });
+    const viaMember = t.crew.find(m => m.viaParkingId);
+    if (viaMember) {
+      const parkingName = viaMember.viaParkingId;
+      const storeName = t.partPlan?.storeLabel || 'склад ЗИП';
+      events.push({
+        atSimSec: t.startedAtSimSec ?? openedAtSimSec,
+        text: `Маршрут через 2 точки: база → автопарк (${parkingName}) → ${storeName} → стоянка ${t.standLabel}`
+      });
+    }
     if (t.partPlan && t.partPlan.mode !== 'NONE') events.push({ atSimSec: t.partPlan.plannedAtSimSec, text: `Деталь: ${t.partPlan.explanation}` });
+    if (context?.dispatcherAlerts?.length) {
+      const taskAlerts = context.dispatcherAlerts.filter(a =>
+        a.taskId === t.id ||
+        (a.standId && (a.standId === t.standId || a.standId === t.standLabel)) ||
+        (a.workerId && t.crew.some(m => m.workerId === a.workerId))
+      );
+      for (const a of taskAlerts) {
+        events.push({
+          atSimSec: a.detectedAtSimSec ?? openedAtSimSec,
+          text: `[${a.badge}] ${a.title}: ${a.message}. Рекомендация: ${a.recommendedAction}`
+        });
+      }
+    }
     if (t.arrivedAtSimSec != null) events.push({ atSimSec: t.arrivedAtSimSec, text: `Бригада у борта через ${arrivalMin} мин${t.emergencyPauseSec ? ' (без паузы ЧС)' : ''} — ${arrivalMin! <= t.slaLimitMinutes ? 'в регламенте' : `регламент ${t.slaLimitMinutes} мин нарушен`}` });
     if (t.workStartedAtSimSec != null) events.push({ atSimSec: t.workStartedAtSimSec, text: t.mcc ? 'Начало работ на борту: осмотр' : 'Начало работ на борту' });
     // Осмотр и решение MCC
@@ -525,7 +549,7 @@ export function buildTechLog(
         placard: !!mcc.placard, decidedBy: mcc.decidedBy ?? '—', comment: mcc.comment ?? null
       } : null,
       algoDurationMs: t.algoDurationMs,
-      events
+      events: [...events].sort((a, b) => a.atSimSec - b.atSimSec)
     };
   });
 }

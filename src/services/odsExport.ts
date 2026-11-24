@@ -12,6 +12,7 @@
 
 import type { TechLogEntry, TechLogShiftContext } from './techLog';
 import { logClock, TECH_LOG_STATUS_LABEL, buildTechLog } from './techLog';
+import type { DispatcherAlert } from './dispatcherAlerts';
 import { DAY_PART_PROFILES } from '../core/dayPart';
 import type { GanttBar } from './ganttModel';
 import type { OtoTask, Worker, CrewNotification } from '../types';
@@ -526,7 +527,8 @@ export const exportShiftAuditCsv = exportAuditLogToCsv;
 /** Формирование локального журнала событий по заявкам и уведомлениям для автономного режима (п. 3.2 ТЗ) */
 export function buildClientAuditRows(
   tasks: OtoTask[],
-  notifications: CrewNotification[] = []
+  notifications: CrewNotification[] = [],
+  alerts: DispatcherAlert[] = []
 ): AuditLogRow[] {
   const rows: AuditLogRow[] = [];
   const baseTime = Date.now() - 3600_000;
@@ -570,6 +572,23 @@ export function buildClientAuditRows(
         simSec: t.startedAtSimSec,
         summary: `Назначение на вызов ${t.id}: бригада [${t.crew.map(c => c.workerName).join(', ')}]`,
         data: { taskId: t.id, crew: t.crew.map(c => ({ id: c.workerId, name: c.workerName })) }
+      });
+    }
+
+    const viaMember = t.crew.find(m => m.viaParkingId);
+    if (viaMember || (t.partPlan && t.partPlan.mode === 'VIA_STORE')) {
+      const routeTs = baseTime + (t.startedAtSimSec ?? openedSec) * 1000 + 100;
+      const parkingPart = viaMember?.viaParkingId ? ` (автопарк ${viaMember.viaParkingId})` : '';
+      const storePart = t.partPlan?.storeLabel ? ` → ${t.partPlan.storeLabel}` : '';
+      rows.push({
+        time: new Date(routeTs).toISOString(),
+        kind: 'Служебное событие',
+        actor: 'system',
+        role: 'Диспетчер',
+        type: 'route_via_stops',
+        simSec: t.startedAtSimSec ?? openedSec,
+        summary: `Маршрут через 2 точки: база${parkingPart}${storePart} → стоянка ${t.standLabel || t.standId}`,
+        data: { taskId: t.id, viaParkingId: viaMember?.viaParkingId, storeId: t.partPlan?.storeId }
       });
     }
 
@@ -620,6 +639,20 @@ export function buildClientAuditRows(
     }
   }
 
+  for (const a of alerts) {
+    const alertTs = baseTime + (a.detectedAtSimSec ?? 0) * 1000;
+    rows.push({
+      time: new Date(alertTs).toISOString(),
+      kind: 'Служебное событие',
+      actor: 'dispatcher',
+      role: 'Диспетчер',
+      type: a.category === 'DISCREPANCY' ? 'data_discrepancy' : 'process_anomaly',
+      simSec: a.detectedAtSimSec ?? 0,
+      summary: `[${a.badge}] ${a.title}: ${a.message}. Рекомендация: ${a.recommendedAction}`,
+      data: { alertId: a.id, alertType: a.type, category: a.category, taskId: a.taskId, standId: a.standId, workerId: a.workerId }
+    });
+  }
+
   return rows.sort((a, b) => (a.time ?? '').localeCompare(b.time ?? ''));
 }
 
@@ -630,6 +663,7 @@ export interface ShiftOdsExportOptions {
   notifications?: CrewNotification[];
   activeTaskIds?: ReadonlySet<string>;
   shiftContext?: TechLogShiftContext;
+  dispatcherAlerts?: DispatcherAlert[];
   operatorProfile?: { fullName: string; tabNo: string; role?: string };
 }
 
@@ -643,7 +677,11 @@ export function exportComprehensiveShiftToOds(opts: ShiftOdsExportOptions): void
   const { tasks, workers, notifications = [], activeTaskIds, shiftContext, operatorProfile } = opts;
   const airportName = opts.airportName || 'Шереметьево (SVO)';
 
-  const techEntries = buildTechLog(tasks, notifications, activeTaskIds, shiftContext);
+  const shiftCtx = {
+    ...shiftContext,
+    dispatcherAlerts: shiftContext?.dispatcherAlerts || opts.dispatcherAlerts
+  };
+  const techEntries = buildTechLog(tasks, notifications, activeTaskIds, shiftCtx);
 
   // --- ЛИСТ 1: СВОДКА СМЕНЫ ---
   const sheet1Columns: OdsColumn[] = [

@@ -282,5 +282,55 @@ describe('Валидация CRS по ФАП-147 и динамические п�
     expect(e.crs?.shiftLead.name).not.toBe('Громов В.С.');
     expect(e.crs?.dispatcher.name).not.toBe('Соколов Д.А.');
   });
+
+  it('маршрут через 2 точки и подсказки 6.2.1 попадают в хронологию событий Журнала ТО', () => {
+    const task: OtoTask = {
+      ...closedFanTask(),
+      crew: [
+        {
+          ...member('w-1', 'Иванов И.И.', 'B1'),
+          viaParkingId: 'PARK_APRON'
+        }
+      ],
+      partPlan: {
+        mode: 'VIA_STORE',
+        partName: 'колесо в сборе с тормозом',
+        storeId: 'AK_4',
+        storeLabel: 'АК-СЗ',
+        carrierWorkerId: 'w-1',
+        carrierName: 'Иванов И.И.',
+        partEtaMin: 14,
+        crewEtaMin: 14,
+        readyEtaMin: 14,
+        alternativeEtaMin: null,
+        delivered: false,
+        plannedAtSimSec: 100,
+        explanation: 'маршрут через 2 точки'
+      }
+    };
+
+    const alerts = [
+      {
+        id: 'alt-1',
+        type: 'DISCREPANCY_FLIGHT_STAND' as const,
+        category: 'DISCREPANCY' as const,
+        severity: 'CRITICAL' as const,
+        badge: 'РАССОГЛАСОВАНИЕ ДАННЫХ',
+        title: 'Несовпадение рейса на стоянке',
+        message: 'SU-1492 vs SU-1984',
+        recommendedAction: 'Уточнить рейс',
+        spokenPrompt: 'Внимание',
+        taskId: task.id,
+        detectedAtSimSec: 120
+      }
+    ];
+
+    const [e] = buildTechLog([task], [], undefined, { dispatcherAlerts: alerts });
+    const hasViaRoute = e.events.some(ev => ev.text.includes('Маршрут через 2 точки') && ev.text.includes('PARK_APRON'));
+    const hasAlert = e.events.some(ev => ev.text.includes('РАССОГЛАСОВАНИЕ ДАННЫХ') && ev.text.includes('SU-1492'));
+
+    expect(hasViaRoute).toBe(true);
+    expect(hasAlert).toBe(true);
+  });
 });
 

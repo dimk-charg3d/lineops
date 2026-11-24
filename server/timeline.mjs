@@ -130,6 +130,9 @@ export function mergeTimeline({ commands = [], decisions = [], events = [], limi
 
 export const AUDIT_EVENT_RU = {
   route_recalculated: 'Пересчёт маршрута',
+  route_via_stops: 'Маршрут через промежуточные точки (2 точки)',
+  data_discrepancy: 'Рассогласование данных (п. 6.2.1)',
+  process_anomaly: 'Аномалия процесса (п. 6.2.1)',
   sla_risk_warning: 'Предупреждение риска SLA',
   sla_breached: 'Нарушение норматива SLA',
   gps_lost: 'Потеря сигнала GPS',
@@ -141,6 +144,8 @@ export const AUDIT_EVENT_RU = {
   candidate_list: 'Формирование списка кандидатов',
   DECISION: 'Назначение исполнителя',
   CREATE_CALL: 'Создание вызова',
+  RESPOND: 'Принятие наряда',
+  WITHDRAW: 'Снятие исполнителя',
   SUBMIT_REQUEST: 'Регистрация замечания',
   REJECT_REQUEST: 'Отклонение замечания',
   CANCEL_CALL: 'Отмена вызова',

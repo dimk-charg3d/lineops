@@ -45,6 +45,7 @@ import { formatSimClock } from '../utils/time';
 import { Panel, Stat, Inset } from './ui';
 import { PRIORITY_LABEL, TASK_STATUS_LABEL, workerStatusLabel } from './labels';
 import { buildTechLog, techLogToCsv, TechLogEntry, logClock, TECH_LOG_STATUS_LABEL } from '../services/techLog';
+import { detectDispatcherAlerts } from '../services/dispatcherAlerts';
 import { loadStoredOperatorProfile, loadStoredPartnerProfile } from '../services/operatorProfile';
 import { CandidateMatrixModal } from './CandidateMatrixModal';
 
@@ -240,6 +241,10 @@ export const BoardTab: React.FC<BoardTabProps> = ({
     return base;
   }, [state.shiftOperators]);
 
+  const alerts = useMemo(() => {
+    return detectDispatcherAlerts(state.tasks, state.workers, stands as any, state.simClockSec);
+  }, [state.tasks, state.workers, stands, state.simClockSec]);
+
   const techLogEntries = useMemo(() => {
     return buildTechLog(
       allTasks,
@@ -249,10 +254,11 @@ export const BoardTab: React.FC<BoardTabProps> = ({
         shiftLeadName: effectiveOperators.shiftLead?.shortName,
         shiftLeadTabNo: effectiveOperators.shiftLead?.tabNo,
         dispatcherName: effectiveOperators.dispatcher?.shortName,
-        dispatcherTabNo: effectiveOperators.dispatcher?.tabNo
+        dispatcherTabNo: effectiveOperators.dispatcher?.tabNo,
+        dispatcherAlerts: alerts
       }
     );
-  }, [allTasks, state.notifications, state.tasks, effectiveOperators]);
+  }, [allTasks, state.notifications, state.tasks, effectiveOperators, alerts]);
 
   const filteredTechLog = useMemo(() => {
     const q = journalQuery.trim().toLowerCase();

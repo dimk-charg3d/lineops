@@ -603,7 +603,29 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
   const json = (ctx, max) => readJson(ctx.req, max);
   const standOf = (room, v) => {
     const text = cleanText(v, 40);
-    const stand = room.host.engine.getStands().find(s => s.id === text || s.label === text || s.label.replace(/^Стоянка\s*/i, '') === text || s.id === `STAND_${text}`);
+    if (!text) throw new HttpError(400, 'unknown_stand');
+    const stands = room.host.engine.getStands();
+    let stand = stands.find(s => s.id === text || s.label === text || s.label.replace(/^Стоянка\s*/i, '') === text || s.id === `STAND_${text}`);
+    if (stand) return stand;
+
+    const lower = text.toLowerCase().trim();
+    stand = stands.find(s => s.id.toLowerCase() === lower || s.label.toLowerCase() === lower);
+    if (stand) return stand;
+
+    const norm = lower.replace(/^(?:стоянка|stand|мс|ms|mc|s)[-_ ]*/i, '').trim();
+    const num = parseInt(norm, 10);
+    stand = stands.find(s => {
+      const sIdNorm = s.id.toLowerCase().replace(/^(?:стоянка|stand|мс|ms|mc|s)[-_ ]*/i, '').trim();
+      const sLabelNorm = s.label.toLowerCase().replace(/^(?:стоянка|stand|мс|ms|mc|s)[-_ ]*/i, '').trim();
+      if (sIdNorm === norm || sLabelNorm === norm) return true;
+      if (Number.isFinite(num) && num > 0) {
+        const sNum1 = parseInt(sIdNorm, 10);
+        const sNum2 = parseInt(sLabelNorm, 10);
+        if (sNum1 === num || sNum2 === num) return true;
+      }
+      return false;
+    });
+
     if (!stand) throw new HttpError(400, 'unknown_stand', text || undefined);
     return stand;
   };

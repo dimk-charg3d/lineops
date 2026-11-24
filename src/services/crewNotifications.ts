@@ -61,7 +61,7 @@ export function partNoteFor(task: OtoTask, workerId: string): string | undefined
   return `«${p.partName}» привезёт к борту ${p.courierLabel} со склада ЗИП ${p.storeLabel} — через ~${p.partEtaMin} мин. На склад не заходите.`;
 }
 
-function makeNotification(task: OtoTask, m: TaskCrewMember, nowSimSec: number): CrewNotification {
+export function makeNotification(task: OtoTask, m: TaskCrewMember, nowSimSec: number): CrewNotification {
   return {
     id: `N-${task.id}-${m.workerId}-${Math.round(nowSimSec * 10)}`,
     taskId: task.id,

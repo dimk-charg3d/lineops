@@ -702,7 +702,7 @@ export class ShiftHost {
     const text = cleanText(body?.text, 500);
     if (text.length < 3) return { error: 'bad_text' };
     if (!REQUEST_SOURCES.has(body?.source)) return { error: 'bad_source' };
-    const stand = this.engine.getStands().find(s => s.id === body?.standId);
+    const stand = this.engine.getStands().find(s => s.id === body?.standId || s.label === body?.standId || s.id.toLowerCase() === String(body?.standId || '').toLowerCase() || s.label.toLowerCase() === String(body?.standId || '').toLowerCase());
     if (!stand) return { error: 'unknown_stand' };
     const tail = cleanText(body?.tailNumber, 12);
     if (tail && !/^[A-Za-zА-Яа-я0-9-]{2,12}$/.test(tail)) return { error: 'bad_tail' };
@@ -762,8 +762,9 @@ export class ShiftHost {
     if (prev && Number.isFinite(atMs) && Number.isFinite(prev.at) && atMs >= prev.at) {
       const dtSec = Math.max(0.1, (atMs - prev.at) / 1000);
       if (dtSec < 300) {
-        const scaleX = 40.0;
-        const scaleY = 28.0;
+        const isVdnkh = this.engine.airfieldMode === 'VDNKH';
+        const scaleX = isVdnkh ? 22.0 : 40.0;
+        const scaleY = isVdnkh ? 15.4 : 28.0;
         const distM = Math.hypot((point.x - prev.x) * scaleX, (point.y - prev.y) * scaleY);
         const speedMps = distM / dtSec;
         if (speedMps > 23.5) {
@@ -1394,7 +1395,9 @@ export class ShiftHost {
       case 'CREATE_CALL': {
         const t = cmd.task;
         if (!t || typeof t.id !== 'string' || typeof t.standId !== 'string') return 'bad_task';
-        if (!this.engine.getStands().some(s => s.id === t.standId)) return 'unknown_stand';
+        const matchedStand = this.engine.getStands().find(s => s.id === t.standId || s.label === t.standId || s.id.toLowerCase() === t.standId.toLowerCase() || s.label.toLowerCase() === t.standId.toLowerCase());
+        if (!matchedStand) return 'unknown_stand';
+        t.standId = matchedStand.id;
         if (state.closures.some(c => c.kind === 'STAND' && c.targets.includes(t.standId))) return 'stand_closed';
         if (!PRIORITIES.has(t.priority) || !CATEGORIES.has(t.categoryCode)) return 'bad_task';
         if (state.tasks.some(x => x.id === t.id)) return 'duplicate_task';
