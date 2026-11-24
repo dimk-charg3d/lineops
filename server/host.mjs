@@ -259,7 +259,7 @@ const DESK_COMMANDS = new Set([
   'CREATE_CALL', 'CANCEL_CALL', 'PROMOTE_AOG', 'SET_PRIORITY', 'RESPOND', 'WITHDRAW', 'UPDATE_WORKER', 'MOVE_WORKER', 'ADD_WORKER', 'REMOVE_WORKER',
   'RUN_SCENARIO', 'SET_WEATHER', 'SET_SPEED', 'SET_PAUSED', 'SET_MANUAL_ACK', 'SET_AIRFIELD', 'CONFIGURE_SHIFT', 'SET_REGULATION',
   'ADD_CLOSURE', 'CLEAR_CLOSURE', 'DECLARE_EMERGENCY', 'CLEAR_EMERGENCY', 'PLACE_PHANTOM', 'REMOVE_PHANTOM', 'REJECT_REQUEST', 'ADD_FAULT_TYPE', 'SET_PARTS_STOCK', 'FINISH_WORK', 'ARRIVED_ON_SITE',
-  'APPROVE_COMPLETION', 'REJECT_COMPLETION',
+  'APPROVE_COMPLETION', 'REJECT_COMPLETION', 'ADJUST_TASK_TIMER', 'TOGGLE_WORKER_MOVEMENT_PAUSE',
   // Находку за инженера без телефона отмечает диспетчерская (он сообщил по рации)
   'MCC_FINDING',
   // Полуавтомат: бригаду к новому вызову одобряет диспетчер — это его работа, не переопределение системы
@@ -397,7 +397,8 @@ const WORKER_EDITABLE = {
   // Пост на стоянке; null — снять (undefined по сети не доходит)
   dutyStandId: v => v === null || (typeof v === 'string' && v.length <= 40),
   pathWaypoints: v => v === undefined || (Array.isArray(v) && v.length <= 500),
-  currentSegmentIndex: v => v === undefined || Number.isInteger(v)
+  currentSegmentIndex: v => v === undefined || Number.isInteger(v),
+  movementPaused: v => typeof v === 'boolean'
 };
 /** Схема своего полигона: разумный предел, чтобы не завалить расчёт маршрутов */
 const AIRFIELD_MAX_ELEMENTS = 3000;
@@ -1555,8 +1556,19 @@ export class ShiftHost {
         }
         return null;
       }
+      case 'ADJUST_TASK_TIMER': {
+        if (typeof cmd.taskId !== 'string') return 'bad_command';
+        if (cmd.deltaSec !== undefined && !Number.isFinite(cmd.deltaSec)) return 'bad_command';
+        if (cmd.setRemainingSec !== undefined && !Number.isFinite(cmd.setRemainingSec)) return 'bad_command';
+        return state.tasks.some(t => t.id === cmd.taskId) ? null : 'unknown_task';
+      }
+      case 'TOGGLE_WORKER_MOVEMENT_PAUSE': {
+        if (typeof cmd.workerId !== 'string') return 'bad_command';
+        if (cmd.paused !== undefined && typeof cmd.paused !== 'boolean') return 'bad_command';
+        return state.workers.some(w => w.id === cmd.workerId) ? null : 'bad_command';
+      }
       case 'SET_AIRFIELD':
-        if (cmd.mode !== 'SVO' && cmd.mode !== 'CUSTOM') return 'bad_command';
+        if (cmd.mode !== 'SVO' && cmd.mode !== 'CUSTOM' && cmd.mode !== 'VDNKH') return 'bad_command';
         if (!Array.isArray(cmd.customElements) || !Array.isArray(cmd.customConnections)) return 'bad_command';
         return cmd.customElements.length > AIRFIELD_MAX_ELEMENTS || cmd.customConnections.length > AIRFIELD_MAX_ELEMENTS ? 'bad_command' : null;
       case 'ADD_WORKER': {
