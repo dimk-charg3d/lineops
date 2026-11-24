@@ -134,6 +134,7 @@ const CanvasMapComponent: React.FC<CanvasMapProps> = (props) => {
     handleMouseDown,
     handleMouseMove,
     handleMouseUp,
+    handleMouseLeave,
     handleClick,
     handleContextMenu,
     isDraggingWorker
@@ -149,14 +150,14 @@ const CanvasMapComponent: React.FC<CanvasMapProps> = (props) => {
       onMouseDown={handleMouseDown}
       onMouseMove={handleMouseMove}
       onMouseUp={handleMouseUp}
-      onMouseLeave={handleMouseUp}
+      onMouseLeave={handleMouseLeave}
       onClick={handleClick}
       onContextMenu={handleContextMenu}
     >
       <canvas ref={canvasRef} className="block w-full h-full" />
 
       {/* Кнопки вида */}
-      <div className="absolute top-3 left-3 z-10 flex items-center gap-2" onMouseDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
+      <div className="absolute top-3 left-3 z-10 flex items-center gap-2" onMouseDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()} onMouseEnter={handleMouseLeave}>
         {props.viewTools}
       </div>
 

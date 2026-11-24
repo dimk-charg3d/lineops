@@ -2,15 +2,17 @@ import { describe, expect, it } from 'vitest';
 import { ShiftEngine } from '../ShiftEngine';
 import { buildCallTask } from '../../services/callFactory';
 import { FAULT_CATALOG } from '../../constants/faultCatalog';
+import { resetTaskTransitProgress } from '../../utils/progress';
 
-const setup = () => {
+const setup = (taskId = 'G') => {
+  resetTaskTransitProgress(taskId);
   let t = 0;
   const e = new ShiftEngine({ now: () => t, rand: () => 0.5 });
   e.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO' } });
   e.dispatch({ type: 'SET_SPEED', speed: 1 });
   const fault = FAULT_CATALOG.find(f => f.requiredCrew.length === 1 && f.requiredCrew[0].count === 1)!;
   const stand = e.getStands()[5];
-  e.dispatch({ type: 'CREATE_CALL', task: buildCallTask({ id: 'G', stand, faultId: fault.id })! });
+  e.dispatch({ type: 'CREATE_CALL', task: buildCallTask({ id: taskId, stand, faultId: fault.id })! });
   const id = () => e.getState().tasks[0].crew[0].workerId;
   const me = () => e.getState().workers.find(w => w.id === id())!;
   const go = (ms: number) => { t += ms; e.advance(ms / 1000); };
@@ -53,5 +55,51 @@ describe('движение по GPS', () => {
   it('чужих и несуществующих точек ядро не принимает', () => {
     const { e } = setup();
     expect(() => e.dispatch({ type: 'GPS_FIX', workerId: 'NOPE', x: 1, y: 1, accuracyM: 1 })).not.toThrow();
+  });
+
+  it('прогресс-бар заполняется при движении человека по GPS, строго монотонен и фильтрует выбросы', () => {
+    const { e, id, me, go } = setup();
+    for (let i = 0; i < 400 && me().status !== 'IN_TRANSIT'; i++) go(500);
+    expect(me().status).toBe('IN_TRANSIT');
+
+    const task = () => e.getState().tasks[0];
+    const initialProgress = task().transitProgressPct ?? 0;
+    expect(initialProgress).toBeGreaterThanOrEqual(0);
+
+    const waypoints = task().crew[0].waypoints!;
+    expect(waypoints.length).toBeGreaterThan(2);
+
+    // Точка на 30% пути
+    const midIdx = Math.floor(waypoints.length * 0.3);
+    const midPt = waypoints[midIdx];
+    e.dispatch({ type: 'GPS_FIX', workerId: id(), x: midPt.x, y: midPt.y, accuracyM: 5 });
+    go(1000);
+
+    const progressMid = task().transitProgressPct ?? 0;
+    expect(progressMid).toBeGreaterThan(initialProgress);
+
+    // Движение вперед на 70% пути
+    const forwardIdx = Math.floor(waypoints.length * 0.7);
+    const forwardPt = waypoints[forwardIdx];
+    e.dispatch({ type: 'GPS_FIX', workerId: id(), x: forwardPt.x, y: forwardPt.y, accuracyM: 5 });
+    go(1000);
+
+    const progressForward = task().transitProgressPct ?? 0;
+    expect(progressForward).toBeGreaterThan(progressMid);
+
+    // Шаг GPS назад (к 20% пути) — процент ни в коем случае не должен уменьшиться
+    const backPt = waypoints[Math.floor(waypoints.length * 0.2)];
+    e.dispatch({ type: 'GPS_FIX', workerId: id(), x: backPt.x, y: backPt.y, accuracyM: 5 });
+    go(1000);
+
+    const progressAfterBack = task().transitProgressPct ?? 0;
+    expect(progressAfterBack).toBeGreaterThanOrEqual(progressForward);
+
+    // Аномальный выброс GPS далеко от трассы (> 40 метров) — прогресс не сбрасывается
+    e.dispatch({ type: 'GPS_FIX', workerId: id(), x: forwardPt.x + 5.0, y: forwardPt.y + 5.0, accuracyM: 20 });
+    go(1000);
+
+    const progressAfterOutlier = task().transitProgressPct ?? 0;
+    expect(progressAfterOutlier).toBeGreaterThanOrEqual(progressForward);
   });
 });

@@ -181,12 +181,6 @@ export function renderTask(m: PanelModel, task: OtoTask) {
           )}
         </div>
 
-        {(task.status === 'DISPATCHED' || task.status === 'WORKING' || task.status === 'AWAITING_CLOSE') && (
-          <div className="ui-progress mt-2">
-            <div style={{ width: `${awaiting ? 4 : barPct}%`, background: barColor }} />
-          </div>
-        )}
-
         {(task.status === 'QUEUED' || (task.status === 'DISPATCHED' && task.waitingReason)) && task.waitingReason && (
           <div className="mt-2 flex items-start gap-1.5 text-[12px] leading-snug" style={{ color: 'var(--warn)' }}>
             <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />

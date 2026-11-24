@@ -2280,6 +2280,40 @@ export class ShiftEngine {
   }
 
   private moveWorkers(dtSec: number) {
+    if (this.regulation.disableMovement) {
+      this.workers = this.workers.map((worker): Worker => {
+        if (worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE') {
+          const currentTask = worker.currentTaskId ? this.tasks.find(t => t.id === worker.currentTaskId) : undefined;
+          const targetStand = currentTask ? (this.standById.get(currentTask.standId) || this.activeStands.find(s => s.id === currentTask.standId)) : undefined;
+          const dest = targetStand ?? (worker.pathWaypoints && worker.pathWaypoints.length > 0 ? worker.pathWaypoints[worker.pathWaypoints.length - 1] : { x: worker.x, y: worker.y });
+          return {
+            ...worker,
+            x: dest.x,
+            y: dest.y,
+            status: 'WORKING_ON_SITE',
+            pathWaypoints: undefined,
+            currentSegmentIndex: undefined,
+            boardingSecRemaining: undefined,
+            awaitingAck: undefined
+          };
+        }
+        if (worker.status === 'RETURNING_TO_BASE' || worker.status === 'FREE_PATROLLING') {
+          const base = this.activeFacilities.find(f => f.id === worker.baseId);
+          const home = base ? { x: base.x, y: base.y } : { x: worker.x, y: worker.y };
+          return {
+            ...worker,
+            x: home.x,
+            y: home.y,
+            status: 'FREE_STATIONARY',
+            pathWaypoints: undefined,
+            currentSegmentIndex: undefined
+          };
+        }
+        return worker;
+      });
+      return;
+    }
+
     const simSpeed = this.simSpeed;
     const nextWorkers = this.workers.map((original): Worker => {
       const followed = this.followGps(original);
@@ -2984,6 +3018,7 @@ export class ShiftEngine {
   }
 
   private submitTask(newTask: OtoTask) {
+    resetTaskTransitProgress(newTask.id);
     if (this.directlyClosedStandReasons().has(newTask.standId)) {
       this.toast(`Стоянка ${newTask.standLabel.replace(/^Стоянка\s*/i, '')} временно закрыта: вызов на неё создать нельзя.`, 6000);
       return;
@@ -3598,6 +3633,7 @@ export class ShiftEngine {
 
   /** Вставка вызова в очередь и немедленное назначение */
   private insertTask(task: OtoTask, assignTo?: string) {
+    resetTaskTransitProgress(task.id);
     const queued: OtoTask = {
       ...this.parts.withPart(task),
       status: 'QUEUED',

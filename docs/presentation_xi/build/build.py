@@ -189,10 +189,12 @@ def NOISE(x0, y0, w, h, n=2600, seed=5):
     return SVG(''.join(f'<rect x="{x0+rnd.random()*w:.0f}" y="{y0+rnd.random()*h:.0f}" width="2" height="2" fill="#ECECF2" opacity="{rnd.choice((.15,.25,.4))}"/>' for _ in range(n)))
 D.slide('night', '', '', f"""
 {NOISE(0, 0, 1920, 1080, 3800)}
-{IMG('assets/logo_dp.png', 150, 110, 120)}
-{IMG('assets/logo_aeroflot.png', 1060, 165, 720)}
-{P('Движение первых', 'po', 22, 300, 150)}{P('Аэрофлот', 'po', 22, 1060, 110)}
-{T(300, 196, 'Инженеры транспорта · сфера «Авиаперевозки»', 22, cls='mut')}
+{IMG('assets/logo_dp.png', 150, 95, 120)}
+{IMG('assets/logo_aeroflot.png', 1060, 150, 720)}
+{P('Всероссийский конкурс «Инженеры транспорта» · Финал', 'po', 22, 300, 115)}
+{P('Технологическое направление: Авиаперевозки', 'pa', 22, 300, 160)}
+{P('ПАО «Аэрофлот»', 'pw', 22, 1060, 105)}
+{T(300, 215, 'Кейс: Умная диспетчеризация ОТО на перроне SVO', 22, cls='mut')}
 {SVG('<line x1="300" y1="300" x2="1780" y2="300" stroke="#ECECF2" stroke-dasharray="4 8" opacity=".35"/>')}
 {ARROWS(['M210 380 V470', 'M1420 330 V470'], FG_N)}{N(187, 400, '+')}{N(1397, 380, '+')}
 {BRACKETS(140, 470, 1640, 330, 34)}
@@ -201,11 +203,11 @@ D.slide('night', '', '', f"""
 {T(260, 852, '0', 18, cls='mut')}{T(1600, 852, '15 мин', 18, cls='mut')}
 {T(140, 920, A('кого отправить к борту'), 56)}{T(140, 990, 'умная диспетчеризация ОТО на перроне SVO', 24, cls='mut')}
 {P('charg3d.ru/lineops', 'pa', 30, 1380, 925)}
-<div class="a cap" style="left:1380px;top:985px;width:460px;font-size:18px">Лицей № 27, Брянск · «Лицейское Братство»</div>
+<div class="a cap" style="left:1280px;top:985px;width:560px;font-size:18px;text-align:right">Лицей № 27, Брянск · Фастовец Д., Глушенков М., Козлова М.</div>
 """)
 
 # 02 проблема: цифры + инженер у шасси на перроне
-D.slide('night', 'проблема', None, f"""
+D.slide('night', 'контекст проекта', 'хаб SVO', f"""
 {IMG('assets/plane_ascii.png', 1060, 60, None, 960, 'opacity:.75')}
 {P('Аэрофлот · хаб Шереметьево', 'pw', 40, 140, 210)}
 {T(140, 320, A('172 720') + ' рейсов в 2025 году', 56)}
@@ -217,7 +219,7 @@ D.slide('night', 'проблема', None, f"""
 """)
 
 # 03 вопросы диспетчера → «15 мин»; инженер в воздухозаборнике
-D.slide('night', 'проблема', None, f"""
+D.slide('night', 'контекст проекта', 'регламент 15 мин', f"""
 {IMG('assets/art_ssj.png', 1030, 560, 860, None, 'opacity:.95')}
 <div class="a" style="left:560px;top:120px;width:800px;padding:14px 20px;background:#ECECF2;color:#0A0A10;border-radius:10px;text-align:center;font-size:36px;line-height:1.25">диспетчер ищет инженера<br>по рации</div>
 {P('кто свободен?', 'pa', 38, 200, 360)}{P('где он сейчас?', 'pa', 38, 780, 320)}{P('есть ли допуск B1?', 'pa', 38, 1300, 380)}
@@ -242,7 +244,7 @@ def RADIO(y0=745, x0=140, xs=1060, xc=1180, x1=1780, seed=4):
                 + f'<line x1="{xs}" y1="{y0-95}" x2="{xs}" y2="{y0+70}" stroke="{INK}" stroke-dasharray="6 6" opacity=".5"/>'), pulses)
 
 radio, pulses = RADIO()
-D.slide('paper', 'как назначают сейчас', None, f"""
+D.slide('paper', 'существующие решения', 'рация и журнал', f"""
 {P('«кто рядом с D24?»', 'pk', 32, 160, 190)}
 {T(150, 240, 'Рация', 140, cls='w')}
 {P('B1 · Иванов · свободен?', 'pk', 32, 700, 380)}
@@ -259,8 +261,23 @@ D.slide('paper', 'как назначают сейчас', None, f"""
 {GB('Сегодня — опрос по рации и выбор «по прямой» на схеме. Бот LineOps присылает вызов с маршрутом сразу нужному инженеру: ответ одной кнопкой, без эфира. Время опроса по рации — допущение, нужен хронометраж.')}
 """, fan=True)
 
+# 05 существующие решения: сравнительный анализ по критериям конкурса
+cols = ['LineOps', 'Рация+журнал', 'MRO / ERP', 'FMS перрона']
+rows = [('Допуски B1/B2/A и тип ВС', ['да · авто', 'вручную', 'в нарядах', 'да']),
+        ('Координаты в реалтайме', ['да', 'нет', 'нет', 'да']),
+        ('Маршрут по дорогам SVO', ['Дейкстра', 'нет (на глаз)', 'нет', '? (по прямой)']),
+        ('Дедлайн 15 минут', ['да · авто', 'вручную', 'нет', 'нет']),
+        ('Вся очередь заявок', ['Венгерский', 'нет', 'нет', 'FIFO / жадный']),
+        ('Аудит и объяснение выбора', ['да · открытый', 'нет', 'нет', '?']),
+        ('Автономность / браузер', ['WASM / Web', '—', 'нет (клиент)', 'нет'])]
+D.slide('paper', 'существующие решения', 'сравнение', IMG('assets/dots_knight.png', 30, 160, None, 760, 'opacity:.35') + TABLE(cols, rows, x_lab=140, x0=780, cw=245, y0=220, rh=72, hl_col=0) + f"""
+{P('ограничения', 'pk', 28, 140, 770)}{P('координаты симулируются', 'po', 26, 380, 772)}{P('допуски демонстрационные', 'po', 26, 790, 772)}{P('нет подключения к ТОиР', 'po', 26, 1230, 772)}
+{P('вывод', 'pa', 28, 140, 840)}{T(260, 842, 'LineOps решает оперативную задачу: кого из свободных специалистов направить прямо сейчас.', 24)}
+{SRC('Сравнение по открытым техническим описаниям продуктов; «?» — не удалось подтвердить функцию в открытых источниках', 985)}
+""")
+
 # 05 цель и что сделано
-D.slide('night', 'цель', None, f"""
+D.slide('night', 'решение', 'цель проекта', f"""
 {IMG('assets/moon.png', 560, 560, 800, 800)}
 {RINGS()}
 {C(175, P('сократить', 'w', 70), 70)}
@@ -294,7 +311,7 @@ def RADAR(cx=960, cy=577):
     o += f'<circle cx="{px:.0f}" cy="{py:.0f}" r="20" fill="none" stroke="{ACC_D}" stroke-width="2"/><circle cx="{px:.0f}" cy="{py:.0f}" r="34" fill="none" stroke="{ACC_D}" stroke-width="1.5" opacity=".5"/><circle cx="{px:.0f}" cy="{py:.0f}" r="9" fill="{ACC_D}"/>'
     return SVG(o) + P('B1 · 4,5 мин', 'pa', 24, int(px) - 70, int(py) + 40)
 # 06 решение: базовый поток
-D.slide('paper', 'базовый поток', None, f"""
+D.slide('paper', 'решение', 'базовый поток', f"""
 <div class="a" style="left:560px;top:150px;font-size:44px;color:#9A9AA6">{{</div>
 {P('дефект', 'pg', 26, 610, 160)}{P('ATA 32 · шасси и тормоза → нужен B1', 'pg', 26, 760, 160)}
 {P('стоянка', 'pk', 26, 610, 220)}{P('73 · Airbus A330-300', 'pk', 26, 760, 220)}
@@ -332,7 +349,7 @@ def matrix():
     return o
 LEX = [('1', 'приоритет', 'AOG › URGENT › ROUTINE'), ('2', 'уровень', 'точный допуск ≤ 15 мин › старший › дольше 15'),
        ('3', 'ETA', 'по графу дорог: пешком, машина, автопарк'), ('4', 'tie-break', 'усталость, защита баз, загрузка')]
-D.slide('tint', 'алгоритм', None, IMG('assets/ascii_brain.png', 330, 150, 1260, None, 'opacity:.42') + matrix() + T(140, 790, 'матрица стоимости · венгерский алгоритм', 28) + ''.join(
+D.slide('tint', 'преимущества решения', 'алгоритм', IMG('assets/ascii_brain.png', 330, 150, 1260, None, 'opacity:.42') + matrix() + T(140, 790, 'матрица стоимости · венгерский алгоритм', 28) + ''.join(
     N(1130, 190 + i * 175, n) + P(a, 'pk' if i < 3 else 'po', 38, 1200, 188 + i * 175) + T(1200, 252 + i * 175, b, 26, extra='width:580px;line-height:1.25')
     for i, (n, a, b) in enumerate(LEX)) + ARROWS(['M1153 245 V355', 'M1153 420 V530', 'M1153 595 V705'], INK) + GB(
     'Заявки и свободные сотрудники образуют матрицу; алгоритм Куна — Манкреса назначает сразу всю очередь. Стоимость лексикографическая: усталость не перевешивает время. Цифры матрицы — схема для пояснения.'))
@@ -359,7 +376,7 @@ def snow():
         o += f'<text x="{bx+34:.0f}" y="{y+h-8}" text-anchor="middle" font-size="20" fill="{FG_N}">{ST6[i]}</text>'
     o += f'<line x1="{x}" y1="{y+h-40}" x2="{x+6*bw}" y2="{y+h-40}" stroke="{FG_N}" opacity=".5"/>'
     return SVG(o)
-D.slide('deep', 'сложные случаи', None, f"""
+D.slide('deep', 'результат проекта', 'сложные случаи', f"""
 {IMG('assets/art_hourglass.png', 840, 110, 240, None, 'opacity:.95')}
 {P('60 с на ответ', 'pa', 28, 590, 330)}{ARROWS(['M820 352 H830'], FG)}{T(590, 385, 'без ответа вызов<br>уходит другому', 22, cls='mut', extra='line-height:1.3')}
 {P('закрыт участок', 'pa', 24, 590, 485)}{T(590, 530, 'маршруты и ETA<br>пересчитаны', 22, cls='mut', extra='line-height:1.3')}
@@ -378,7 +395,7 @@ D.slide('deep', 'сложные случаи', None, f"""
 """)
 
 # 10 продукт
-D.slide('night', 'что умеет', None, f"""
+D.slide('night', 'результат проекта', 'система в действии', f"""
 {IMG('assets/art_thinker.png', 650, 255, 470, None, 'opacity:1')}
 {T(140, 150, 'Предлагает ' + A('быстрейшего') + '<br>инженера нужного допуска', 40, extra='line-height:1.25')}
 {T(1080, 150, 'Предупреждает, если никто<br>не успевает ' + A('за 15 минут'), 40, extra='line-height:1.25;text-align:right;width:700px')}
@@ -412,7 +429,7 @@ def growth_chart(x=1230, y=200, w=500, h=250):
         # Подпись даты — у каждой второй точки и у последней: при 9+ точках подписи иначе наползают
         if k % 2 == 0 or k == len(H) - 1: dates += P(d, 'pk' if k < len(H) - 1 else 'pa', 22, int(X(k)) - 40, y + h + 14)
     return SVG(o) + dates
-D.slide('paper', 'проверка', 'контрольные тесты', IMG('assets/dots_einstein.png', 1180, 50, 720, None, 'opacity:.45;transform:scaleX(-1)') + f"""
+D.slide('paper', 'польза и ценность', 'контрольные тесты', IMG('assets/dots_einstein.png', 1180, 50, 720, None, 'opacity:.45;transform:scaleX(-1)') + f"""
 {P('npm run report', 'pk', 22, 140, 118)}{P('01–10 из задания', 'po', 22, 400, 118)}{P('11–14 допуски: сверх задания', 'pa', 22, 640, 118)}{T(1000, 156, 'макс. расчёт', 20)}
 """ + journal() + f"""
 {T(1230, 120, 'число автотестов с 10.09', 24)}
@@ -444,7 +461,7 @@ ICON_BG = IMG('assets/ascii_python_big.png', 120, 120, 900, None, 'opacity:.3')
 sla = round(float(LOAD[2][4]) - float(LOAD[2][5]), 1)
 d_eta = round(float(LOAD[2][2]) - float(LOAD[2][1]), 1)
 gw = 940 / 4
-D.slide('paper', 'метрики', f'{int(FASTER)+int(SAME)+int(SLOWER)} назначений', ICON_BG + f"""
+D.slide('paper', 'польза и ценность', f'{int(FASTER)+int(SAME)+int(SLOWER)} назначений', ICON_BG + f"""
 {P(ru(ETA_INT), 'pk', 96, 140, 180)}{T(400, 195, '→', 80)}{P(ru(ETA_LO), 'pa', 96, 500, 180)}
 {T(140, 330, 'средний ETA к борту, мин<br>«интуитивный» выбор → LineOps', 28, extra='line-height:1.3')}
 {P(FASTER, 'pa', 64, 140, 450)}{T(140, 540, 'быстрее', 28)}{P(SAME, 'pk', 64, 340, 450)}{T(340, 540, 'так же', 28)}{P(SLOWER, 'po', 64, 540, 450)}{T(540, 540, 'медленнее', 28)}
@@ -463,7 +480,7 @@ ECO_HTML = ''.join(
     P(a_, k, 34, 140 + i * 560, 170) + T(140 + i * 560, 240, b_, 26, cls='mut')
     + T(140 + i * 560, 310, v, 72, cls='w') + T(140 + i * 560, 400, 'в год · окупаемость ' + pay, 26)
     for i, (a_, b_, v, pay, k) in enumerate(ECO_REAL))
-D.slide('night', 'экономика', 'хаб SVO', IMG('assets/ascii_bitcoin.png', 460, 90, 1000, None, 'opacity:.2') + ECO_HTML + f"""
+D.slide('night', 'экономика проекта', 'хаб SVO', IMG('assets/ascii_bitcoin.png', 460, 90, 1000, None, 'opacity:.2') + ECO_HTML + f"""
 <div class="a" style="left:140px;top:490px;width:1640px;padding:22px 28px;border:2px dashed #ECECF2;font-size:30px;line-height:1.5">
 эффект за год = 790 техзадержек в SVO × сокращение × {P('3 500 ₽/мин', 'pa', 30)}<br>
 <span class="mut">задержек и стоимость минуты: открытые данные Аэрофлота, Минтранса и EUROCONTROL</span></div>
@@ -472,15 +489,48 @@ D.slide('night', 'экономика', 'хаб SVO', IMG('assets/ascii_bitcoin.p
 {GB('По измеренному выигрышу пилот в одном SVO окупается долго. Смысл LineOps: убрать ручной поиск по рации и ошибки допуска. Первый шаг пилота — хронометраж смены.')}
 """)
 
-# 14 аналоги и дальше
-cols = ['LineOps', 'Рация', 'GroundStar', 'AMOS/TRAX', 'SAP/Maximo']
-rows = [('Допуски B1/B2/A', ['да', 'вручную', 'да', 'да', 'частично']), ('Координаты и статус', ['да', 'нет', 'да', 'нет', 'нет']),
-        ('ETA по дорогам перрона', ['да', 'нет', '?', 'нет', 'нет']), ('Регламент 15 минут', ['да', 'вручную', 'нет', 'нет', 'нет']),
-        ('Вся очередь сразу', ['да', 'нет', 'да', 'нет', 'нет']), ('Аудит выбора', ['да', 'нет', '?', 'нет', 'нет']), ('Наряды и история ТО', ['журнал', 'нет', 'нет', 'да', 'да'])]
-D.slide('paper', 'аналоги', 'и дальше', IMG('assets/dots_knight.png', 30, 160, None, 760, 'opacity:.4') + TABLE(cols, rows, x_lab=140, x0=640, cw=228, y0=230, rh=68, hl_col=0) + f"""
-{P('ограничения', 'pk', 30, 140, 770)}{P('координаты симулируются', 'po', 28, 380, 772)}{P('допуски демонстрационные', 'po', 28, 790, 772)}{P('нет подключения к ТОиР', 'po', 28, 1230, 772)}
-{P('дальше', 'pa', 30, 140, 850)}{P('хронометраж смены SVO', 'pa', 28, 380, 852)}{P('API v1 к данным Аэрофлота', 'pa', 28, 800, 852)}{P('настоящие допуски', 'pa', 28, 1280, 852)}
-{SRC('LineOps не заменяет MRO-систему: он добавляет оперативный слой «кого отправить прямо сейчас». По открытым описаниям продуктов; «?» — не удалось проверить', 975)}
+# 14 реализация проекта: стейкхолдеры, этапы пилота, дорожная карта и запрос к жюри
+c1 = f"""<div class="a" style="left:140px;top:170px;width:490px;height:630px;border:2px solid #0A0A10;padding:22px 24px;background:rgba(255,255,255,.6)">
+{P('заинтересованные стороны', 'pk', 26)}
+<div style="margin-top:20px">{P('ПАО «Аэрофлот»', 'pa', 26)}
+<div style="font-size:23px;line-height:1.35;margin:8px 0 16px;color:#0A0A10">Соблюдение расписания (OTP), сокращение штрафов за задержки у гейта, исключение ошибок допусков инженеров.</div>
+{P('АО «МАШ» · Шереметьево', 'pw', 26)}
+<div style="font-size:23px;line-height:1.35;margin:8px 0 16px;color:#0A0A10">Безопасность и оптимизация трафика спецтранспорта на перроне, повышение оборачиваемости стоянок ВС.</div>
+{P('Провайдеры ТОиР · «А-Техникс»', 'pw', 26)}
+<div style="font-size:23px;line-height:1.35;margin:8px 0 0;color:#0A0A10">Снижение стресса диспетчеров ОТО, прозрачный хронометраж и аудит смены, защита от перегрузки бригад.</div>
+</div></div>"""
+
+c2 = f"""<div class="a" style="left:660px;top:170px;width:530px;height:630px;border:2px solid #0A0A10;padding:22px 24px;background:rgba(255,255,255,.6)">
+{P('этапы пилотного запуска', 'pk', 26)}
+<div style="margin-top:20px">
+<div style="margin-bottom:16px"><span class="p pa" style="font-size:22px;font-weight:600">Этап 1 · 1 мес.</span>
+<div style="font-size:23px;line-height:1.35;color:#0A0A10;margin-top:6px"><b>Полевой хронометраж смены:</b> замер времени радиопоиска и реального движения инженеров по перрону SVO; калибровка графа.</div></div>
+<div style="margin-bottom:16px"><span class="p pa" style="font-size:22px;font-weight:600">Этап 2 · 2 мес.</span>
+<div style="font-size:23px;line-height:1.35;color:#0A0A10;margin-top:6px"><b>Shadow mode пульта:</b> параллельная работа LineOps в диспетчерской ОТО без вмешательства; сверка назначений с ручным выбором.</div></div>
+<div><span class="p pa" style="font-size:22px;font-weight:600">Этап 3 · 3 мес.</span>
+<div style="font-size:23px;line-height:1.35;color:#0A0A10;margin-top:6px"><b>Мобильные терминалы:</b> опытная эксплуатация на одной смене (терминал B/C): 15 инженеров с ботом @lineops_bot и PWA; шлюз AODB.</div></div>
+</div></div>"""
+
+c3 = f"""<div class="a" style="left:1220px;top:170px;width:560px;height:630px;border:2px solid #0A0A10;padding:22px 24px;background:rgba(255,255,255,.6)">
+{P('перспективы и запрос', 'pk', 26)}
+<div style="margin-top:18px">
+<div style="font-size:23px;font-weight:600;color:#0A0A10;margin-bottom:6px">Дорожная карта развития:</div>
+<div style="font-size:22px;line-height:1.35;color:#0A0A10;margin-bottom:16px">
+• <b>3–6 мес:</b> интеграция с телематикой ГЛОНАСС на перронных спецавтомобилях<br>
+• <b>6–12 мес:</b> импорт топологий других хабов РФ (Пулково, Толмачёво) через OSM<br>
+• <b>1–2 года:</b> предиктивная расстановка бригад по прогнозу прилётов
+</div>
+<div style="border-top:1px dashed #0A0A10;margin:12px 0"></div>
+<div style="font-size:23px;font-weight:600;color:#0A0A10;margin-bottom:6px">Запрос к жюри и индустрии:</div>
+<div style="font-size:22px;line-height:1.35;color:#0A0A10">
+• Доступ к обезличенным логам смен ОТО для точной калибровки нормативов<br>
+• Экспертные консультации инженеров ОТО «Аэрофлота» по регламентам ВС<br>
+• Согласование пилотной зоны в терминальном комплексе Шереметьево
+</div>
+</div></div>"""
+
+D.slide('paper', 'реализация проекта', 'пилот и перспективы', c1 + c2 + c3 + f"""
+{GB('LineOps готов к пилотному внедрению: ядро автономно, модульно, развернуто на стенде charg3d.ru/lineops. План согласован с регламентами ОТО хаба SVO.')}
 """)
 
 # 15 финал: сверху Брянск, слева команда, в середине логотип LineOps, справа снизу исходники
@@ -613,7 +663,7 @@ hm, hmw = HEATMAP(140, 200)
 STAGES = [('git push', 'pw'), (f'{TESTS_N} {TESTS_W}', 'po'), ('образы web + api', 'po'), ('GHCR', 'po'), ('charg3d.ru', 'pa'), ('/healthz ✓', 'pa')]
 SW = [127, 157, 245, 69, 157, 162]; SX = [140]
 for w in SW[:-1]: SX.append(SX[-1] + w + 50)
-D.slide('night', 'запуск', 'git · CI/CD', IMG('assets/art_astronaut.png', 1380, 90, 470, None, 'opacity:.95') + hm + f"""
+D.slide('night', 'приложение', 'git · CI/CD', IMG('assets/art_astronaut.png', 1380, 90, 470, None, 'opacity:.95') + hm + f"""
 {T(140, 160, 'неделя — столбец, день — клетка; ярче = больше коммитов', 20, cls='mut')}
 {T(140 + hmw + 40, 196, str(G_N), 120, cls='w')}{T(140 + hmw + 40, 320, 'коммитов с 31.07', 30)}
 {P(f'{G_NIGHT} — после 22:00', 'po', 26, 140, 430)}{P(f'пик в {G_PEAK}:00', 'pw', 26, 500, 430)}{P(f'+{G_ADD // 1000} тыс. строк', 'po', 26, 760, 430)}
@@ -623,14 +673,10 @@ D.slide('night', 'запуск', 'git · CI/CD', IMG('assets/art_astronaut.png',
 {P(f'≈{round(G_RUNS[2] / 60, 1)} мин'.replace('.', ','), 'pa', 56, 140, 720)}{T(140, 805, 'от push до прода, без рук:<br>сервер ничего не собирает', 24, cls='mut', extra='line-height:1.35')}
 {P(f'{G_RUNS[1]} из {G_RUNS[0]}', 'pw', 56, 700, 720)}{T(700, 805, 'прогонов CI зелёные;<br>красный — прод не трогаем', 24, cls='mut', extra='line-height:1.35')}
 {GB('Не ответил /healthz или WebSocket не дал 101 — deploy.sh сам откатывает прошлую версию. Хеш версии виден в шапке приложения и в /api/health.')}
-""")
+""", no='A6')
 
-# порядок: аналоги — сразу после цели
-order = [x[1] for x in D.S]
-an = D.S.pop(order.index('аналоги')); D.S.insert([x[1] for x in D.S].index('цель') + 1, an)
-gs = D.S.pop([x[1] for x in D.S].index('запуск')); D.S.insert([x[1] for x in D.S].index('экономика') + 1, gs)
-# ---------- секции: свой оттенок фона и режим самолёта-маскота ----------
-SECTIONS = [('проблема', range(1, 6), '', 'dash'), ('решение', range(6, 10), 'sec-blue', 'fill'), ('проверка', range(10, 12), '', 'gray'), ('эффект', range(12, 14), 'sec-green', 'fill')]
+# порядок слайдов задан напрямую в объявлении
+SECTIONS = [('проблема', range(1, 5), '', 'dash'), ('решение', range(5, 10), 'sec-blue', 'fill'), ('проверка', range(10, 12), '', 'gray'), ('эффект', range(12, 14), 'sec-green', 'fill')]
 SEC_CLASS = {}
 for _, rng_, cls, mode in SECTIONS:
     for i in rng_: SEC_CLASS[i] = cls

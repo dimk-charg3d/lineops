@@ -32,7 +32,8 @@ import { VDNKH_GEO } from '../constants/vdnkh';
 import { CommandQueue, QueuedCommand, withPendingAnswers } from '../services/commandQueue';
 import { LogoMark } from '../components/Logo';
 import { NetSettings } from '../components/NetSettings';
-import { Megaphone, QrCode as QrIcon, Settings, MessageSquare, ShieldAlert, Sun } from 'lucide-react';
+import { Megaphone, QrCode as QrIcon, Settings, MessageSquare, ShieldAlert, Sun, FileText } from 'lucide-react';
+import { MelHilModal } from '../components/MelHilModal';
 import { QrLogin } from './QrLogin';
 import { ReportForm } from './ReportForm';
 import { EngineerChat } from './EngineerChat';
@@ -103,7 +104,8 @@ const Shell: React.FC<{
   unreadCount?: number;
   outdoorMode?: boolean;
   onToggleOutdoor?: () => void;
-}> = ({ title, statusText, statusOk, clock, profile, children, onOpenChat, unreadCount = 0, outdoorMode = false, onToggleOutdoor }) => {
+  onOpenMelHil?: () => void;
+}> = ({ title, statusText, statusOk, clock, profile, children, onOpenChat, unreadCount = 0, outdoorMode = false, onToggleOutdoor, onOpenMelHil }) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   return (
@@ -159,6 +161,17 @@ const Shell: React.FC<{
               )}
             </button>
           )}
+          {onOpenMelHil && (
+            <button
+              type="button"
+              className="p-1.5 rounded-lg text-[var(--text)] hover:opacity-75 active:scale-95 transition-all flex items-center justify-center shrink-0 cursor-pointer"
+              onClick={onOpenMelHil}
+              aria-label="Ведомость MEL / HIL"
+              title="Ведомость отложенных дефектов по MEL (Hold Item List)"
+            >
+              <FileText className="w-5 h-5" />
+            </button>
+          )}
           <button
             type="button"
             className="p-1.5 rounded-lg text-[var(--text)] hover:opacity-75 active:scale-95 transition-all flex items-center justify-center shrink-0 cursor-pointer"
@@ -183,6 +196,7 @@ const Shell: React.FC<{
 const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   const [session, setSession] = useState<Session | null>(initial);
   const [isChatOpen, setIsChatOpen] = useState(false);
+  const [isMelHilOpen, setIsMelHilOpen] = useState(false);
   const chatMsgHandler = useRef<(m: Record<string, unknown>) => void>(() => {});
   const checkAndNotifyChatRef = useRef<(m: unknown) => void>(() => {});
   const requestHistoryRef = useRef<(() => void) | null>(null);
@@ -964,6 +978,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
       profile={view?.worker ? <EngineerProfile worker={view.worker} /> : undefined}
       onOpenChat={() => setIsChatOpen(true)}
       unreadCount={lineTime.unreadCount}
+      onOpenMelHil={() => setIsMelHilOpen(true)}
       outdoorMode={outdoorMode}
       onToggleOutdoor={() => {
         setOutdoorMode(m => {
@@ -1075,6 +1090,16 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
           archive={lineTime.archive}
         />
       )}
+      {isMelHilOpen && (
+        <MelHilModal
+          isOpen={isMelHilOpen}
+          onClose={() => setIsMelHilOpen(false)}
+          tasks={(snapshot?.tasks as unknown as OtoTask[]) || []}
+          simClockSec={snapshot?.simClockSec || 0}
+          shiftStartHour={snapshot?.shiftStartHour || DEFAULT_SHIFT_START_HOUR}
+          chiefEngineerName="Кузнецов А. В. (Начальник смены ОТО / MCC)"
+        />
+      )}
     </Shell>
   );
 };
@@ -1087,6 +1112,7 @@ const TabEngineer: React.FC = () => {
   const [workerId, setWorkerId] = useState<string | null>(readInitialWorkerId);
   const [now, setNow] = useState(() => Date.now());
   const [isChatOpen, setIsChatOpen] = useState(false);
+  const [isMelHilOpen, setIsMelHilOpen] = useState(false);
   const channelRef = useRef<BroadcastChannel | null>(null);
   const workerIdRef = useRef<string | null>(workerId);
   workerIdRef.current = workerId;
@@ -1192,6 +1218,7 @@ const TabEngineer: React.FC = () => {
       profile={view?.worker ? <EngineerProfile worker={view.worker} /> : undefined}
       onOpenChat={() => setIsChatOpen(true)}
       unreadCount={lineTime.unreadCount}
+      onOpenMelHil={() => setIsMelHilOpen(true)}
     >
       {snapshot && (
         <div className="px-4 pt-2 pb-3 border-b" style={{ borderColor: 'var(--border)', background: 'var(--surface)' }}>
@@ -1269,6 +1296,16 @@ const TabEngineer: React.FC = () => {
           currentWorkerId={chatUser.id}
           currentUser={chatUser}
           archive={lineTime.archive}
+        />
+      )}
+      {isMelHilOpen && (
+        <MelHilModal
+          isOpen={isMelHilOpen}
+          onClose={() => setIsMelHilOpen(false)}
+          tasks={(snapshot?.tasks as unknown as OtoTask[]) || []}
+          simClockSec={snapshot?.simClockSec || 0}
+          shiftStartHour={snapshot?.shiftStartHour || DEFAULT_SHIFT_START_HOUR}
+          chiefEngineerName="Кузнецов А. В. (Начальник смены ОТО / MCC)"
         />
       )}
     </Shell>

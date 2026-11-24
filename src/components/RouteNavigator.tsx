@@ -24,6 +24,37 @@ import { ArrowUp, ArrowUpLeft, ArrowUpRight, CornerUpLeft, CornerUpRight, Flag, 
 import type { MapScene } from '../services/mapScene';
 import type { Closure } from '../types';
 import vdnkhUnderlayUrl from '../assets/underlay/vdnkh.webp';
+
+const UNDERLAY_OPACITY_KEY = 'lineops.navigator.underlay_opacity';
+const UNDERLAY_ENABLED_KEY = 'lineops.navigator.underlay_enabled';
+const AUTOROTATE_KEY = 'lineops.navigator.autorotate';
+
+export function getStoredAutoRotate(): boolean {
+  try {
+    const v = localStorage.getItem(AUTOROTATE_KEY);
+    if (v != null) return v === 'true';
+  } catch {}
+  return true;
+}
+
+export function getStoredUnderlayOpacity(): number {
+  try {
+    const v = localStorage.getItem(UNDERLAY_OPACITY_KEY);
+    if (v != null) {
+      const n = parseFloat(v);
+      if (!isNaN(n) && n >= 0.05 && n <= 1) return n;
+    }
+  } catch {}
+  return 0.65;
+}
+
+export function getStoredUnderlayEnabled(): boolean {
+  try {
+    const v = localStorage.getItem(UNDERLAY_ENABLED_KEY);
+    if (v != null) return v === 'true';
+  } catch {}
+  return true;
+}
 import {
   Pt, buildRoute, routeKey, projectOnRoute, pointAt, headingAt, findManeuvers, nextStep, instruction, formatDistance, roundDistance,
   approach, approachAngle, NextStep
@@ -291,8 +322,22 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({
     };
   }, []);
 
-  const input = useRef({ route, maneuvers, moving, overview, destination: destLabel });
-  input.current = { route, maneuvers, moving, overview, destination: destLabel };
+  const [autoRotate, setAutoRotate] = useState(getStoredAutoRotate);
+
+  useEffect(() => {
+    const onSettings = () => {
+      setAutoRotate(getStoredAutoRotate());
+    };
+    window.addEventListener('storage', onSettings);
+    window.addEventListener('lineops:underlay_settings', onSettings);
+    return () => {
+      window.removeEventListener('storage', onSettings);
+      window.removeEventListener('lineops:underlay_settings', onSettings);
+    };
+  }, []);
+
+  const input = useRef({ route, maneuvers, moving, overview, destination: destLabel, autoRotate });
+  input.current = { route, maneuvers, moving, overview, destination: destLabel, autoRotate };
 
   // Новый маршрут: метка встаёт на своё место сразу, без «догонялок» со старого
   useEffect(() => { live.current.ready = false; pan.current = { x: 0, y: 0 }; }, [key]);
@@ -325,7 +370,7 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({
       raf = requestAnimationFrame(frame);
       const dt = Math.min(0.1, (t - last) / 1000);
       last = t;
-      const { route: r, maneuvers: man, moving: mv, overview: ov, destination: dest } = input.current;
+      const { route: r, maneuvers: man, moving: mv, overview: ov, destination: dest, autoRotate: rotOn } = input.current;
       const world = worldRef.current;
       if (!world || r.pts.length < 2) return;
       const L = live.current;
@@ -348,7 +393,7 @@ export const RouteNavigator: React.FC<RouteNavigatorProps> = ({
       const camX = ovCam.x + (me.x - ovCam.x) * b;
       const camY = ovCam.y + (me.y - ovCam.y) * b;
       const k = (ovCam.k + (K_FOLLOW - ovCam.k) * b) * zoom.current;
-      const rot = -L.head * b; // разворот карты: путь вперёд — вверх
+      const rot = (rotOn ?? true) ? -L.head * b : 0; // разворот карты: путь вперёд — вверх
       camK.current = k;
       camRot.current = rot;
       const finalCamX = camX + pan.current.x;
@@ -571,23 +616,42 @@ const SceneLayer: React.FC<{ scene: MapScene; closures?: Closure[] }> = React.me
   const poly = (pts: Pt[]) => pts.map(p => `${p.x},${p.y}`).join(' ');
   const closedRoadTargets = useMemo(() => new Set(closures.filter(c => c.kind === 'ROAD').flatMap(c => c.targets)), [closures]);
   const closedStandTargets = useMemo(() => new Set(closures.filter(c => c.kind === 'STAND').flatMap(c => c.targets)), [closures]);
-  const hasUnderlay = scene.marked;
+  const hasUnderlay = scene.marked || scene.stands.some(s => s.id?.includes('vdnkh') || s.label?.startsWith('МС-') || s.label?.includes('ВДНХ'));
+
+  const [underlayOpacity, setUnderlayOpacity] = useState(getStoredUnderlayOpacity);
+  const [underlayVisible, setUnderlayVisible] = useState(getStoredUnderlayEnabled);
+
+  useEffect(() => {
+    const onSettings = () => {
+      setUnderlayOpacity(getStoredUnderlayOpacity());
+      setUnderlayVisible(getStoredUnderlayEnabled());
+    };
+    window.addEventListener('storage', onSettings);
+    window.addEventListener('lineops:underlay_settings', onSettings);
+    return () => {
+      window.removeEventListener('storage', onSettings);
+      window.removeEventListener('lineops:underlay_settings', onSettings);
+    };
+  }, []);
+
+  const showUnderlay = hasUnderlay && underlayVisible;
 
   return (
     <g transform={`scale(${M_PER_UNIT})`}>
-      {hasUnderlay && (
+      {showUnderlay && (
         <image
           href={vdnkhUnderlayUrl}
+          xlinkHref={vdnkhUnderlayUrl}
           x={-700}
           y={-490}
           width={2400}
           height={1680}
-          opacity={0.65}
+          opacity={underlayOpacity}
           preserveAspectRatio="none"
         />
       )}
-      {!hasUnderlay && scene.aprons.map((a, i) => <polygon key={`a${i}`} points={poly(a)} fill="var(--surface-2)" opacity="0.7" />)}
-      {scene.context.map((c, i) => <polygon key={`c${i}`} points={poly(c)} fill={hasUnderlay ? 'transparent' : 'var(--surface-3)'} stroke="var(--border)" strokeWidth="0.4" />)}
+      {!showUnderlay && scene.aprons.map((a, i) => <polygon key={`a${i}`} points={poly(a)} fill="var(--surface-2)" opacity="0.7" />)}
+      {scene.context.map((c, i) => <polygon key={`c${i}`} points={poly(c)} fill={showUnderlay ? 'transparent' : 'var(--surface-3)'} stroke="var(--border)" strokeWidth="0.4" />)}
       {scene.runways.map(r => (
         <g key={r.id}>
           <line x1={r.a.x} y1={r.a.y} x2={r.b.x} y2={r.b.y} stroke="var(--surface)" strokeWidth={Math.max(8, r.width)} strokeLinecap="butt" opacity="0.8" />
@@ -596,7 +660,7 @@ const SceneLayer: React.FC<{ scene: MapScene; closures?: Closure[] }> = React.me
       ))}
       {scene.taxiways.map((t, i) => <polyline key={`t${i}`} points={poly(t)} fill="none" stroke="var(--border)" strokeWidth="1.2" strokeDasharray="3 3" />)}
       {scene.terminals.map(t => t.points
-        ? <polygon key={t.id} points={poly(t.points)} fill={hasUnderlay ? 'rgba(18, 24, 38, 0.4)' : 'var(--surface)'} stroke="var(--border-strong)" strokeWidth="0.6" />
+        ? <polygon key={t.id} points={poly(t.points)} fill={showUnderlay ? 'rgba(18, 24, 38, 0.4)' : 'var(--surface)'} stroke="var(--border-strong)" strokeWidth="0.6" />
         : null)}
       {scene.roads.map((r, i) => {
         const isClosed = r.closed || closedRoadTargets.has(`R${i + 1}`) || closedRoadTargets.has(String(i));

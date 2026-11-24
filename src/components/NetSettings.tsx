@@ -4,7 +4,7 @@
  * ============================================================================
  */
 import React, { useEffect, useState } from 'react';
-import { X, ArrowUp, ArrowDown, Trash2, RefreshCw, ShieldCheck, Server, Plus, Laptop, Copy, Play, Square, Pin, Power } from 'lucide-react';
+import { X, ArrowUp, ArrowDown, Trash2, RefreshCw, ShieldCheck, Server, Plus, Laptop, Copy, Play, Square, Pin, Power, Layers, Compass } from 'lucide-react';
 import { net, describeEndpoint, type Endpoint } from '../services/net';
 import { isDesktopApp, getDesktopApi, getDesktopLineProxyStatus, copyDesktopText, initDesktopProtocolBridge } from '../services/desktop';
 import type { DesktopLineProxyStatus } from '../types/desktop';
@@ -164,6 +164,48 @@ export const NetSettings: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const list = net.config.endpoints;
   const mode = net.config.mode;
 
+  const [underlayEnabled, setUnderlayEnabled] = useState(() => {
+    try {
+      const v = localStorage.getItem('lineops.navigator.underlay_enabled');
+      return v == null ? true : v === 'true';
+    } catch { return true; }
+  });
+  const [underlayOpacity, setUnderlayOpacity] = useState(() => {
+    try {
+      const v = localStorage.getItem('lineops.navigator.underlay_opacity');
+      if (v != null) {
+        const n = parseFloat(v);
+        if (!isNaN(n) && n >= 0.05 && n <= 1) return n;
+      }
+    } catch {}
+    return 0.65;
+  });
+
+  const handleUnderlayToggle = (enabled: boolean) => {
+    setUnderlayEnabled(enabled);
+    try { localStorage.setItem('lineops.navigator.underlay_enabled', String(enabled)); } catch {}
+    window.dispatchEvent(new Event('lineops:underlay_settings'));
+  };
+
+  const handleOpacityChange = (opacity: number) => {
+    setUnderlayOpacity(opacity);
+    try { localStorage.setItem('lineops.navigator.underlay_opacity', String(opacity)); } catch {}
+    window.dispatchEvent(new Event('lineops:underlay_settings'));
+  };
+
+  const [autoRotate, setAutoRotate] = useState(() => {
+    try {
+      const v = localStorage.getItem('lineops.navigator.autorotate');
+      return v == null ? true : v === 'true';
+    } catch { return true; }
+  });
+
+  const handleAutoRotateToggle = (enabled: boolean) => {
+    setAutoRotate(enabled);
+    try { localStorage.setItem('lineops.navigator.autorotate', String(enabled)); } catch {}
+    window.dispatchEvent(new Event('lineops:underlay_settings'));
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 animate-fadeIn" role="dialog" aria-modal="true" aria-label="Связь и серверы" onClick={onClose}>
       <div className="ui-panel w-full max-w-lg max-h-[90vh] flex flex-col" onClick={ev => ev.stopPropagation()}>
@@ -218,6 +260,66 @@ export const NetSettings: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               </div>
             </div>
           )}
+
+          <div className="pt-2 border-t space-y-2" style={{ borderColor: 'var(--border)' }}>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[var(--text-2)]">
+                <Layers className="w-4 h-4 text-[var(--accent)]" />
+                <span>Спутниковая подложка</span>
+              </div>
+              <label className="flex items-center gap-1.5 text-[12px] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={underlayEnabled}
+                  onChange={e => handleUnderlayToggle(e.target.checked)}
+                />
+                <span>показывать</span>
+              </label>
+            </div>
+
+            <div className={`space-y-1 ${underlayEnabled ? '' : 'opacity-40 pointer-events-none'}`}>
+              <div className="flex items-center justify-between text-[11.5px]" style={{ color: 'var(--text-3)' }}>
+                <span>Степень прозрачности</span>
+                <span className="num font-bold">{Math.round(underlayOpacity * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min="0.1"
+                max="1"
+                step="0.05"
+                value={underlayOpacity}
+                disabled={!underlayEnabled}
+                className="w-full accent-[var(--accent)] cursor-pointer"
+                onChange={e => handleOpacityChange(parseFloat(e.target.value))}
+                aria-label="Степень прозрачности подложки"
+              />
+              <div className="flex justify-between text-[10px] text-[var(--text-3)] font-mono">
+                <span>10%</span>
+                <span>50%</span>
+                <span>100%</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Автоповорот карты */}
+          <div className="pt-2 border-t flex items-center justify-between gap-3" style={{ borderColor: 'var(--border)' }}>
+            <div className="flex items-center gap-2 text-[12.5px] min-w-0">
+              <Compass className="w-4 h-4 shrink-0 text-[var(--accent)]" />
+              <div className="min-w-0">
+                <div className="font-semibold text-[var(--text-2)]">Автоповорот</div>
+                <div className="text-[11px] text-[var(--text-3)] truncate">Вращать карту по направлению взгляда</div>
+              </div>
+            </div>
+            <button
+              type="button"
+              className={`ui-btn ui-btn-sm shrink-0 ${autoRotate ? 'ui-btn-primary' : ''}`}
+              onClick={() => handleAutoRotateToggle(!autoRotate)}
+              aria-label="Автоповорот"
+              title={autoRotate ? 'Выключить автоповорот' : 'Включить автоповорот'}
+            >
+              {autoRotate ? 'Вкл' : 'Выкл'}
+            </button>
+          </div>
 
           <div className="pt-2 border-t space-y-2" style={{ borderColor: 'var(--border)' }}>
             <div className="text-[12px] font-semibold text-[var(--text-2)]">Добавить маршрут</div>

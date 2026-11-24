@@ -25,7 +25,10 @@ export function useEngineerScene(airfield: BridgeSnapshot['airfield'], session: 
     let alive = true;
     void fetchScene(session).then(r => {
       if (!alive || !r || (r.mode !== 'CUSTOM' && r.mode !== 'VDNKH')) return;
-      try { setCustom({ key, scene: buildCustomScene(r.elements, r.connections) }); } catch { /* карта не собралась — останется пресет */ }
+      try {
+        const decor = r.mode === 'VDNKH' ? VDNKH_DECOR : (r as any).decor;
+        setCustom({ key, scene: buildCustomScene(r.elements, r.connections, decor) });
+      } catch { /* карта не собралась — останется пресет */ }
     });
     return () => { alive = false; };
   }, [mode, key, session, custom?.key]);

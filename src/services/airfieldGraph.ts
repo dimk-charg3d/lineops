@@ -214,9 +214,9 @@ function buildCompleteAirfieldGraph(elements: AirportElement[], connections: Air
     }
   }
 
-  // 3. Build unique vertex list (with 0.4% tolerance)
+  // 3. Build unique vertex list (with 0.02% tolerance ~ 0.5-0.8m)
   const vertices: Point2D[] = [];
-  const findOrAddVertex = (pt: Point2D, tol = 0.4): number => {
+  const findOrAddVertex = (pt: Point2D, tol = 0.02): number => {
     for (let i = 0; i < vertices.length; i++) {
       if (Math.hypot(vertices[i].x - pt.x, vertices[i].y - pt.y) <= tol) {
         if (pt.id && !vertices[i].id) vertices[i].id = pt.id;

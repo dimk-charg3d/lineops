@@ -55,12 +55,18 @@ export function cancelNotificationText(n: Pick<CrewNotification, 'standLabel' | 
 export function nativeNotice(id: string, title: string, text: string): void {
   try { api()?.call(id, title, text, false); } catch { /* оболочка без метода */ }
   notifyDesktop(title, text, { urgency: 'normal' });
+  if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+    try { navigator.vibrate([150, 80, 150]); } catch {}
+  }
 }
 
 /** Минималистичное уведомление о сообщении в LineTime на телефоне инженера */
 export function nativeChatNotice(id: string, title: string, text: string): void {
   try { api()?.chatNotice?.(id, title, text); } catch { /* оболочка без метода */ }
   notifyDesktop(title, text, { urgency: 'low' });
+  if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+    try { navigator.vibrate([100]); } catch {}
+  }
 }
 
 /** Вызов ждёт ответа (уведомление) или ответа больше не ждёт (null — убрать) */
@@ -76,6 +82,11 @@ export function nativeCall(n: CrewNotification | null | undefined): void {
   if (n) {
     const { title, text } = callNotificationText(n);
     notifyDesktop(title, text, { urgency: n.priority === 'AOG' ? 'critical' : 'normal' });
+    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      try {
+        navigator.vibrate(n.priority === 'AOG' ? [500, 200, 500, 200, 500] : [250, 100, 250, 100, 400]);
+      } catch { /* Vibration API optional */ }
+    }
   }
 }
 
@@ -93,6 +104,11 @@ export function nativeEmergency(e: { id: string; label: string; reason?: string;
     ? [`Немедленно в укрытие ${e.shelterLabel}`, e.reason].filter(Boolean).join(' · ')
     : `Зона: ${e.zoneText}. Вы вне зоны — не входите в неё`;
   notifyDesktop(title, text, { urgency: 'critical' });
+  if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+    try {
+      navigator.vibrate([500, 150, 500, 150, 500]);
+    } catch {}
+  }
 }
 
 /** Озвучка навигационной подсказки через нативный TextToSpeech */

@@ -304,7 +304,7 @@ export function renderNewCall(m: PanelModel) {
             )}
           </div>
 
-          {candidates.length > 1 && (
+          {m.dispatchMode === 'AUTO' && candidates.length > 1 && (
             <details className="ui-card mt-2">
               <summary className="cursor-pointer px-3 py-2 text-[12.5px]" style={{ color: 'var(--text-2)' }}>Свободны с допуском ({candidates.length}) · по времени</summary>
               <div className="px-3 pb-2 pt-2 border-t space-y-1" style={{ borderColor: 'var(--border)' }}>
@@ -335,9 +335,11 @@ export function renderNewCall(m: PanelModel) {
             </details>
           )}
 
-          <AssignmentTable rows={assignmentRows(candidates ?? [], recommendedId, slaLimit(), explanation)} />
+          {m.dispatchMode === 'AUTO' && (
+            <AssignmentTable rows={assignmentRows(candidates ?? [], recommendedId, slaLimit(), explanation)} />
+          )}
 
-          {explanation && (
+          {m.dispatchMode === 'AUTO' && explanation && (
             <div className="mt-2 space-y-1.5">
               {([
                 { key: 'rejected' as const, title: 'Нет допуска (ФАП-147 / ФАП-285)', count: explanation.rejected.filter(r => r.code !== 'WRONG_CATEGORY').length },

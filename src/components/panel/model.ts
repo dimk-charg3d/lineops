@@ -19,6 +19,7 @@ import type { PanelTab } from '../RightPanel';
 
 export interface RightPanelProps {
   airfieldMode?: AirfieldMode;
+  dispatchMode?: 'AUTO' | 'SEMI';
   /** Шаттлы ЗИП смены */
   couriers?: Courier[];
   /** Подсказки диспетчеру: аномалии процесса и рассогласования (критерий 6.2.1) */

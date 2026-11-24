@@ -35,6 +35,8 @@ export interface Regulation extends DispatchTuning {
   dispatchMode: DispatchMode;
   /** Обязательное подтверждение закрытия заявки диспетчером (переход в AWAITING_CLOSE) */
   requireCloseApproval: boolean;
+  /** Отключение перемещения специалистов по перрону (мгновенное прибытие к ВС и на базы) */
+  disableMovement: boolean;
   /** За сколько минут до норматива карточка вызова желтеет, мин */
   slaWarnMin: number;
   /** Сколько ждать ответа на обычный вызов до передачи другому, с */
@@ -136,6 +138,10 @@ export const REGULATION_PARAMS: RegulationParam[] = [
     hint: 'Разрешить перенаправлять на AOG специалиста, который уже назначен и едет на плановый вызов, если он ближе всех.' },
   { key: 'minDistanceWithinSla', group: 'RULES', kind: 'bool', label: 'Оптимизация пробега техники внутри SLA',
     hint: 'В пределах норматива 15 минут отдавать предпочтение кандидату с меньшим пробегом техники, исключая холостые перегоны между терминалами.' },
+  { key: 'requireCloseApproval', group: 'RULES', kind: 'bool', label: 'Подтверждение закрытия работ (CRS)',
+    hint: 'После доклада инженера об окончании работ карточка переходит в статус ожидания закрытия диспетчером перед выдачей CRS.' },
+  { key: 'disableMovement', group: 'RULES', kind: 'bool', label: 'Отключение перемещения',
+    hint: 'Специалисты не тратят время на путь по перрону: при назначении бригада сразу приступает к работам у борта, а после завершения возвращается на базу.' },
   { key: 'preemptAogScore', group: 'RULES', kind: 'number', min: 1, max: 20, step: 0.5, unit: '', requires: 'cascade', label: 'Порог критичности AOG для снятия',
     hint: 'Критичность = вес типа ВС × тяжесть неисправности / минут до вылета. Ниже порог — снимают чаще.' },
   { key: 'preemptUrgentScore', group: 'RULES', kind: 'number', min: 1, max: 20, step: 0.5, unit: '', requires: 'cascade', label: 'Порог для срочного вызова',
@@ -245,6 +251,7 @@ export const DEFAULT_REGULATION: Regulation = {
   algorithm: 'GLOBAL',
   dispatchMode: 'SEMI',
   requireCloseApproval: true,
+  disableMovement: false,
   slaWarnMin: 5,
   replySec: 180,
   aogReplySec: 60,

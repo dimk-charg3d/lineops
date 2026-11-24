@@ -473,6 +473,8 @@ export function useCanvasEngine({
     if (!el) return;
     const onNativeWheel = (e: WheelEvent) => {
       e.preventDefault();
+      setHoverTooltip(null);
+      setHoveredNodeId(null);
       const zoomFactor = e.deltaY < 0 ? 1.15 : 0.85;
       setZoomScale(prevScale => {
         userMovedViewRef.current = true;
@@ -574,6 +576,7 @@ export function useCanvasEngine({
 
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
+    setHoverTooltip(null);
     downAtRef.current = { x: e.clientX, y: e.clientY };
     if (trackedWorkerId && onStopTracking) onStopTracking();
     // Свободный сотрудник под курсором или на базе под курсором — тащим его, а не карту
@@ -729,6 +732,21 @@ export function useCanvasEngine({
     setIsDragging(false);
   };
 
+  const handleMouseLeave = () => {
+    handleMouseUp();
+    setHoverTooltip(null);
+    setHoveredNodeId(null);
+  };
+
+  useEffect(() => {
+    const handleBlur = () => {
+      setHoverTooltip(null);
+      setHoveredNodeId(null);
+    };
+    window.addEventListener('blur', handleBlur);
+    return () => window.removeEventListener('blur', handleBlur);
+  }, []);
+
   const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     setHoverTooltip(null);
     if (suppressClickRef.current) { suppressClickRef.current = false; return; }
@@ -799,6 +817,7 @@ export function useCanvasEngine({
     handleMouseDown,
     handleMouseMove,
     handleMouseUp,
+    handleMouseLeave,
     handleClick,
     handleContextMenu,
     handlePresetFocus,

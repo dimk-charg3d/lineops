@@ -36,9 +36,19 @@ export const CloseApprovalModal: React.FC<Props> = ({
               <ShieldCheck className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-semibold leading-tight text-[var(--text)]">
-                Подтверждение закрытия работ
-              </h2>
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-semibold leading-tight text-[var(--text)]">
+                  Подтверждение закрытия работ
+                </h2>
+                {othersWaiting > 0 && (
+                  <span
+                    className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold bg-amber-500/20 text-amber-400 border border-amber-500/40"
+                    title={`Ещё ${othersWaiting} вызов(ов) ожидают закрытия диспетчером`}
+                  >
+                    +{othersWaiting}
+                  </span>
+                )}
+              </div>
               <div className="text-xs text-[var(--text-3)] mt-0.5">
                 Оформление свидетельства о ТО (CRS) · {task.standLabel}
               </div>
@@ -100,11 +110,6 @@ export const CloseApprovalModal: React.FC<Props> = ({
             </div>
           )}
 
-          {othersWaiting > 0 && (
-            <div className="text-xs text-[var(--warn)] bg-[var(--warn-glow)] px-3 py-2 rounded-lg border border-[var(--warn)]/20">
-              Ещё {othersWaiting} вызов(ов) ожидают закрытия диспетчером.
-            </div>
-          )}
         </div>
 
         {/* Футер с кнопками */}
@@ -127,7 +132,12 @@ export const CloseApprovalModal: React.FC<Props> = ({
                   onClick={() => onApprove(task.id)}
                 >
                   <CheckCircle2 className="w-4 h-4" />
-                  Одобрить закрытие (CRS)
+                  <span>Одобрить закрытие (CRS)</span>
+                  {othersWaiting > 0 && (
+                    <span className="w-5 h-5 rounded-full bg-white/20 text-white text-[11px] font-bold flex items-center justify-center leading-none">
+                      +{othersWaiting}
+                    </span>
+                  )}
                 </button>
               </div>
             </div>

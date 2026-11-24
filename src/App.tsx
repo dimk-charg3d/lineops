@@ -2075,6 +2075,7 @@ export function App() {
 
         <RightPanel
           airfieldMode={airfieldMode}
+          dispatchMode={regulation.dispatchMode}
           couriers={couriers}
           partsStock={partsStock}
           tab={panelTab}
