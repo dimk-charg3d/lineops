@@ -88,10 +88,7 @@ export function drawWorker(f: Frame, worker: Worker, pos: { x: number; y: number
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   if (inVehicle) {
-    // Спецмашина: корпус, лобовое стекло, маячок; внутри — категория или число пассажиров
-    const crewCount = worker.currentTaskId
-      ? workers.filter(w => w.currentTaskId === worker.currentTaskId && w.vehicle === 'APRON_VEHICLE' && (w.status === 'IN_TRANSIT' || w.status === 'BOARDING_VEHICLE')).length
-      : 1;
+    // Спецмашина: корпус, лобовое стекло, маячок; внутри — категория инженера
     if (typeof window !== 'undefined' && (window as any).__lineops_turbo && (worker.status === 'IN_TRANSIT' || worker.status === 'RETURNING_TO_BASE')) {
       const flame = 14 + Math.sin(now / 35) * 5;
       ctx.fillStyle = '#00F0FF';
@@ -125,7 +122,7 @@ export function drawWorker(f: Frame, worker: Worker, pos: { x: number; y: number
     ctx.arc(-7, -3.5, 1.3 + beacon * 0.9, 0, Math.PI * 2);
     ctx.fill();
     ctx.font = '800 7.5px "Montserrat Alternates", sans-serif';
-    ctx.fillText(crewCount > 1 ? `×${crewCount}` : worker.categoryCode, -1.2, 0.5);
+    ctx.fillText(worker.categoryCode, -1.2, 0.5);
     if (worker.awaitingAck) {
       ctx.font = '600 8px "Montserrat Alternates", sans-serif';
       haloText(ctx, 'ждёт ответа', 0, -12, color, T.halo);
