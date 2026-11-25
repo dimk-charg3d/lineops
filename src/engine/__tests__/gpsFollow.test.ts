@@ -122,4 +122,70 @@ describe('движение по GPS', () => {
     expect(me().gps?.live).toBe(true);
     expect(Math.hypot(me().x - start.x, me().y - start.y)).toBeGreaterThan(0);
   });
+
+  it('на ВДНХ пеший инженер со статичным GPS добегает до автопарка, садится и едет без отката на GPS-точку', () => {
+    let t = 0;
+    const e = new ShiftEngine({ airfieldMode: 'VDNKH', now: () => t, rand: () => 0.5 });
+    e.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO', forceVehicle: true } });
+    e.dispatch({ type: 'SET_SPEED', speed: 1 });
+    const go = (ms: number) => { t += ms; e.advance(ms / 1000); };
+
+    const fault = FAULT_CATALOG.find(f => f.requiredCrew.length === 1 && f.requiredCrew[0].count === 1)!;
+    const stand = e.getStands()[5];
+    // Статичные GPS-точки для всех инженеров до вызова (как при подключении внешнего трекера)
+    for (const w of e.getState().workers) {
+      e.dispatch({ type: 'GPS_FIX', workerId: w.id, x: w.x, y: w.y, accuracyM: 5 });
+    }
+    go(6000);
+
+    e.dispatch({ type: 'CREATE_CALL', task: buildCallTask({ id: 'VDNKH-VEH', stand, faultId: fault.id })! });
+    go(500);
+    const workerId = e.getState().tasks[0].crew[0].workerId;
+    const me = () => e.getState().workers.find(w => w.id === workerId)!;
+
+    for (let i = 0; i < 400 && me().awaitingAck; i++) go(500);
+    expect(me().awaitingAck).toBeFalsy();
+
+    const initPos = { x: me().x, y: me().y };
+    let sawBoarding = false;
+    let arrived = false;
+    for (let i = 0; i < 2400; i++) {
+      if (i % 4 === 0) {
+        e.dispatch({ type: 'GPS_FIX', workerId, x: initPos.x, y: initPos.y, accuracyM: 5 });
+      }
+      go(500);
+      if (me().status === 'BOARDING_VEHICLE') sawBoarding = true;
+      if (me().status === 'WORKING_ON_SITE' || me().status === 'FREE_STATIONARY') { arrived = true; break; }
+    }
+    expect(arrived).toBe(true);
+    expect(sawBoarding || me().vehicle === 'APRON_VEHICLE').toBe(true);
+  });
+
+  it('отслеживает движение по GPS вверх и по диагонали без зависания на месте', () => {
+    const { e, id, me, go } = setup();
+    go(500);
+    for (let i = 0; i < 400 && (me().status !== 'IN_TRANSIT' || me().awaitingAck); i++) go(500);
+    expect(me().status).toBe('IN_TRANSIT');
+
+    const p0 = { x: 52.0, y: 45.0 };
+    e.dispatch({ type: 'GPS_FIX', workerId: id(), x: p0.x, y: p0.y, accuracyM: 5 });
+    go(1000);
+    expect(me()).toMatchObject({ x: p0.x, y: p0.y, gps: { live: true } });
+
+    // Движение вверх (уменьшение y)
+    const pUp = { x: 52.0, y: 44.5 };
+    e.dispatch({ type: 'GPS_FIX', workerId: id(), x: pUp.x, y: pUp.y, accuracyM: 5 });
+    go(1000);
+    expect(me().x).toBeCloseTo(pUp.x, 4);
+    expect(me().y).toBeCloseTo(pUp.y, 4);
+    expect(me().y).toBeLessThan(p0.y);
+
+    // Движение по диагонали (изменение и x, и y)
+    const pDiag = { x: 52.4, y: 44.1 };
+    e.dispatch({ type: 'GPS_FIX', workerId: id(), x: pDiag.x, y: pDiag.y, accuracyM: 5 });
+    go(1000);
+    expect(me().x).toBeCloseTo(pDiag.x, 4);
+    expect(me().y).toBeCloseTo(pDiag.y, 4);
+    expect(me().gps?.live).toBe(true);
+  });
 });

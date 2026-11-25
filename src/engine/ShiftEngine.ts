@@ -168,7 +168,7 @@ export class ShiftEngine {
   /** Каталог смены: правки базовых позиций и добавленные типы (constants/faultCatalog) */
   private faultCatalog: FaultCatalogState = { overrides: {}, custom: [] };
   /** Последние точки с телефонов: в снимок не идут, после перезапуска свежих точек всё равно нет */
-  private gpsFixes = new Map<string, { x: number; y: number; accuracyM: number; relative?: boolean; at: number; movedAt: number }>();
+  private gpsFixes = new Map<string, { x: number; y: number; accuracyM: number; relative?: boolean; at: number; atMs?: number; movedAt: number; anchorX: number; anchorY: number }>();
   private activeStands: Stand[] = VDNKH_STANDS;
   private activeFacilities: Facility[] = VDNKH_FACILITIES;
   private standById = new Map<string, Stand>();
@@ -427,7 +427,7 @@ export class ShiftEngine {
       case 'WITHDRAW': return this.withdrawFromCall(cmd.notificationId, cmd.reason || 'не может продолжить');
       case 'UNASSIGN': return this.declineAssignment(cmd.taskId, cmd.workerId, cmd.reason, true);
       case 'MANUAL_ASSIGN': return this.manuallyAssignTask(cmd.taskId, cmd.workerId, false, cmd.reason);
-      case 'APPROVE_CREW': return this.approveCrew(cmd.taskId, cmd.workerIds, cmd.edited === true, cmd.by ?? 'dispatcher', cmd.device);
+      case 'APPROVE_CREW': return this.approveCrew(cmd.taskId, cmd.workerIds, cmd.edited === true, cmd.by ?? 'dispatcher', cmd.device, cmd.walkWorkerIds);
       case 'CASCADE_DECISION': return this.decideCascade(cmd.taskId, cmd.workerId, cmd.approve);
       case 'UPDATE_WORKER': return this.updateWorker(cmd.workerId, cmd.updates);
       case 'MOVE_WORKER': return this.moveWorker(cmd.workerId, cmd.x, cmd.y);
@@ -1122,11 +1122,11 @@ export class ShiftEngine {
   }
 
 
-  private calculateEta = (w: Worker, s: Stand, elements?: AirportElement[], connections?: AirportConnection[], reqVeh?: VehicleKind): TaskCrewMember => {
-    const worker = this.regulation.forceVehicle ? { ...w, vehicle: 'APRON_VEHICLE' as const } : w;
+  private calculateEta = (w: Worker, s: Stand, elements?: AirportElement[], connections?: AirportConnection[], reqVeh?: VehicleKind, forceWalk = false): TaskCrewMember => {
+    const worker = forceWalk ? { ...w, vehicle: 'WALK' as const } : (this.regulation.forceVehicle ? { ...w, vehicle: 'APRON_VEHICLE' as const } : w);
     return this.isCustomMode
-      ? calculateModularWorkerEta(worker, s, this.customElements, this.customConnections, reqVeh)
-      : calculateWorkerToStandEta(worker, s, undefined, undefined, reqVeh);
+      ? calculateModularWorkerEta(worker, s, this.customElements, this.customConnections, reqVeh, forceWalk)
+      : calculateWorkerToStandEta(worker, s, undefined, undefined, reqVeh, forceWalk);
   };
 
   /** «Интуитивный» диспетчер одинаков для обоих режимов: выбор по прямой, ETA — по дорогам */
@@ -2290,31 +2290,36 @@ export class ShiftEngine {
   /** Движение сотрудников: посадка, путь по графу, возврат, обход сектора */
   private gpsFix(cmd: { workerId: string; x: number; y: number; accuracyM: number; relative?: boolean; atMs?: number }) {
     if (!this.workers.some(w => w.id === cmd.workerId)) return;
-    if (Number.isFinite(cmd.accuracyM) && cmd.accuracyM > 50) return;
+    if (Number.isFinite(cmd.accuracyM) && cmd.accuracyM > 250) return;
     const prev = this.gpsFixes.get(cmd.workerId);
     const nowMs = this.now();
     const fixAt = (typeof cmd.atMs === 'number' && Number.isFinite(cmd.atMs)) ? cmd.atMs : nowMs;
-    let distM = Infinity;
+    const scaleX = this.airfieldMode === 'VDNKH' ? 22.0 : 40.0;
+    const scaleY = this.airfieldMode === 'VDNKH' ? 15.4 : 28.0;
+    let distFromAnchor = Infinity;
     if (prev) {
-      const scaleX = this.airfieldMode === 'VDNKH' ? 22.0 : 40.0;
-      const scaleY = this.airfieldMode === 'VDNKH' ? 15.4 : 28.0;
-      distM = Math.hypot((cmd.x - prev.x) * scaleX, (cmd.y - prev.y) * scaleY);
-      if (prev.at) {
-        const dtSec = Math.max(0.1, (nowMs - prev.at) / 1000);
+      const distM = Math.hypot((cmd.x - prev.x) * scaleX, (cmd.y - prev.y) * scaleY);
+      distFromAnchor = Math.hypot((cmd.x - prev.anchorX) * scaleX, (cmd.y - prev.anchorY) * scaleY);
+      const tCur = typeof cmd.atMs === 'number' && Number.isFinite(cmd.atMs) ? cmd.atMs : nowMs;
+      const tPrev = typeof prev.atMs === 'number' && Number.isFinite(prev.atMs) ? prev.atMs : prev.at;
+      if (tPrev) {
+        const dtSec = Math.max(0.1, (tCur - tPrev) / 1000);
         const speed = distM / dtSec;
-        // Скачок со сверхчеловеческой скоростью (> 16 м/с = 58 км/ч при дистанции > 10м) — отбрасываем
-        if (speed > 16.0 && distM > 10.0) {
+        // Скачок со сверхчеловеческой скоростью (> 60 м/с при дистанции > 10м; учитывает ускорение x5 во внешнем трекере)
+        if (speed > 60.0 && distM > 10.0) {
           return;
         }
       }
     }
-    const moved = !prev || distM > GPS_MOVE_DEADBAND_M;
+    const moved = !prev || distFromAnchor > GPS_MOVE_DEADBAND_M;
     const movedAt = moved ? nowMs : prev.movedAt;
-    this.gpsFixes.set(cmd.workerId, { x: cmd.x, y: cmd.y, accuracyM: cmd.accuracyM, relative: cmd.relative, at: nowMs, movedAt });
+    const anchorX = moved ? cmd.x : prev.anchorX;
+    const anchorY = moved ? cmd.y : prev.anchorY;
+    this.gpsFixes.set(cmd.workerId, { x: cmd.x, y: cmd.y, accuracyM: cmd.accuracyM, relative: cmd.relative, at: nowMs, atMs: cmd.atMs, movedAt, anchorX, anchorY });
     this.workers = this.workers.map(w => {
       if (w.id !== cmd.workerId) return w;
       const keepSimulatedPos = !moved
-        && (w.status === 'IN_TRANSIT' || w.status === 'RETURNING_TO_BASE')
+        && (w.status === 'IN_TRANSIT' || w.status === 'BOARDING_VEHICLE' || w.status === 'RETURNING_TO_BASE')
         && (nowMs - movedAt > GPS_STATIONARY_GRACE_MS);
       return {
         ...w,
@@ -2345,7 +2350,7 @@ export class ShiftEngine {
       };
     }
     const gpsMeta = { live: true, accuracyM: fix.accuracyM, lastAt: worker.gps?.lastAt ?? fix.at, ...(fix.relative ? { relative: true } : {}) };
-    if ((worker.status === 'IN_TRANSIT' || worker.status === 'RETURNING_TO_BASE')
+    if ((worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE' || worker.status === 'RETURNING_TO_BASE')
       && this.now() - fix.movedAt > GPS_STATIONARY_GRACE_MS) {
       return {
         worker: { ...worker, isLiveSession: true, offShift: false, gps: gpsMeta },
@@ -3484,16 +3489,17 @@ export class ShiftEngine {
    * назначении (маршрут, машина пула, деталь); кого назначить не удалось (занят, нет маршрута) — пропускается.
    * Никого не удалось или список пуст — вызов отдаётся ядру, как в автомате: смена не стоит.
    */
-  private approveCrew(taskId: string, workerIds: string[], edited: boolean, by: string, device?: string) {
+  private approveCrew(taskId: string, workerIds: string[], edited: boolean, by: string, device?: string, walkWorkerIds?: string[]) {
     const task = this.tasks.find(t => t.id === taskId);
     if (!task || (task.status !== 'QUEUED' && task.status !== 'DISPATCHED')) return;
     const ids = [...new Set(workerIds)].slice(0, 20);
+    const walkSet = new Set(walkWorkerIds ?? []);
     const reason = edited ? `Выбор диспетчера (${by})` : undefined;
     if (task.status === 'DISPATCHED' && task.crew.length > 0) {
       this.declineAssignment(taskId, task.crew[0].workerId, reason || 'Переназначение бригады', true, true);
     }
     this.tasks = this.tasks.map(t => (t.id === taskId ? { ...t, awaitingApproval: undefined, waitingReason: undefined } : t));
-    for (const id of ids) this.manuallyAssignTask(taskId, id, true, reason);
+    for (const id of ids) this.manuallyAssignTask(taskId, id, true, reason, walkSet.has(id));
     const after = this.tasks.find(t => t.id === taskId);
     const crewSize = after?.crew.length ?? 0;
     this.tasks = this.tasks.map(t => (t.id === taskId ? { ...t, approval: { by, ...(device ? { device } : {}), atSimSec: this.simClockSec, edited, crewSize } } : t));
@@ -3549,7 +3555,7 @@ export class ShiftEngine {
     }
   }
 
-  private manuallyAssignTask(taskId: string, workerId: string, quiet = false, reason?: string) {
+  private manuallyAssignTask(taskId: string, workerId: string, quiet = false, reason?: string, forceWalk = false) {
     const task = this.tasks.find(t => t.id === taskId);
     const worker = this.workers.find(w => w.id === workerId);
     const stand = task ? this.standById.get(task.standId) : undefined;
@@ -3566,14 +3572,14 @@ export class ShiftEngine {
     if (worker.status !== 'FREE_STATIONARY' && worker.status !== 'FREE_PATROLLING') return;
     if (worker.offShift) return;
 
-    const member = this.calculateEta(worker, stand, undefined, undefined, task.requiredVehicle);
+    const member = this.calculateEta(worker, stand, undefined, undefined, task.requiredVehicle, forceWalk);
     if (!Number.isFinite(member.etaMinutes) || member.waypoints.length === 0) {
       this.toast(`Для задачи ${task.id} нет доступного маршрута до ${task.standLabel}.`);
       return;
     }
     // Маршрут через автопарк: машина берётся из пула и получает позывной, как при назначении ядром
-    let carried: Partial<Worker> = {};
-    if (member.viaParkingId && takeVehicle(member.viaParkingId, task.requiredVehicle)) {
+    let carried: Partial<Worker> = forceWalk ? { vehicle: 'WALK' as const } : {};
+    if (!forceWalk && member.viaParkingId && takeVehicle(member.viaParkingId, task.requiredVehicle)) {
       if (worker.borrowedVehicleFrom) returnVehicle(worker.borrowedVehicleFrom, worker.borrowedVehicleKind);
       carried = {
         vehicle: worker.vehicle, borrowedVehicleFrom: member.viaParkingId, borrowedVehicleKind: task.requiredVehicle,

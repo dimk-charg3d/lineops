@@ -743,6 +743,7 @@ export class ShiftHost {
    */
   positionFix(p) {
     if (!p || typeof p.workerId !== 'string') return 'bad_position';
+    if (p.fromCloud && this.hasConnectedEngineer(p.workerId)) return 'phone_connected';
     if (!this.engine.getState().workers.some(w => w.id === p.workerId)) return 'unknown_worker';
     if (p.at !== undefined) {
       const at = Date.parse(p.at);
@@ -764,8 +765,8 @@ export class ShiftHost {
     }
     if (![point.x, point.y].every(Number.isFinite) || point.x < 0 || point.x > 100 || point.y < 0 || point.y > 100) return 'outside_map';
 
-    // Фильтрация выбросов GPS: невозможные скачки координат (speed > 23.5 m/s)
-    if (Number.isFinite(p.speedMps) && p.speedMps > 23.5) {
+    // Фильтрация выбросов GPS: невозможные скачки координат (speed > 60 m/s; допускает ускорение x5 во внешнем трекере)
+    if (Number.isFinite(p.speedMps) && p.speedMps > 60.0) {
       return 'outlier_speed';
     }
     const atMs = p.at !== undefined ? Date.parse(p.at) : this.now();
@@ -779,7 +780,7 @@ export class ShiftHost {
         const scaleY = isVdnkh ? 15.4 : 28.0;
         const distM = Math.hypot((point.x - prev.x) * scaleX, (point.y - prev.y) * scaleY);
         const speedMps = distM / dtSec;
-        if (speedMps > 23.5) {
+        if (speedMps > 60.0) {
           return 'outlier_speed';
         }
       }
@@ -839,6 +840,13 @@ export class ShiftHost {
   /** Для итогов архива: кто за пультом бывал и сколько инженеров подключалось */
   archiveInfo() {
     return { desks: [...this.seenDesks].sort(), engineers: this.seenEngineers.size };
+  }
+
+  hasConnectedEngineer(workerId) {
+    for (const c of this.clients) {
+      if (c.role === ROLES.ENGINEER && c.workerId === workerId) return true;
+    }
+    return false;
   }
 
   engineerIds() {
@@ -981,7 +989,7 @@ export class ShiftHost {
       }
       if (![x, y, accuracyM].every(Number.isFinite) || x < 0 || x > 100 || y < 0 || y > 100 || accuracyM < 0) return;
       const now = this.now();
-      if (accuracyM > 50) {
+      if (accuracyM > 250) {
         this.store.addEvent(now, client.login, 'track_error', { obj: client.workerId, reason: 'outlier_accuracy', accuracyM }, this.roomCode);
         return;
       }
