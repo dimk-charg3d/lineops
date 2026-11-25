@@ -354,11 +354,12 @@ export class NetManager {
         const timeoutMs = isLocal ? 1500 : TUNNEL_CHECK_TIMEOUT_MS;
         let res: Response | null = null;
         for (let attempt = 0; attempt < (isLocal ? 1 : 2) && !res; attempt++) {
+          let timer: ReturnType<typeof setTimeout> | undefined;
           try {
             res = await Promise.race([
               tunnelFetch(this.clientOf(e), '/api/health'),
-              new Promise<never>((_, rej) => setTimeout(() => rej(new Error('Узел не ответил вовремя')), timeoutMs))
-            ]);
+              new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error('Узел не ответил вовремя')), timeoutMs); })
+            ]).finally(() => { if (timer !== undefined) clearTimeout(timer); });
           } catch (err) { if (attempt === 1 || isLocal) throw err; }
         }
         ok = !!res && res.ok && (await res.json())?.ok === true;

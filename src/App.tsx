@@ -113,6 +113,8 @@ import { coverageScore, suggestRepositioning, RepositionMove } from './services/
 import { optimizePosting, PostingResult } from './services/posting';
 import type { AirfieldDecor } from './services/airportBuilder';
 import { buildTechLog } from './services/techLog';
+
+const EMPTY_COVERAGE_RESULT: ReturnType<typeof coverageScore> = { score: 1, coveredCount: 0, totalCount: 0, uncoveredPairs: [], standCoverages: [] };
 import { exportTechLogToCsv, exportComprehensiveShiftToOds, exportShiftAuditCsv, buildClientAuditRows } from './services/odsExport';
 import { downloadShiftEventsCsv } from './services/serverLink';
 
@@ -409,7 +411,8 @@ export function App() {
     allHistoricalTasks,
     faultCatalog,
     shiftOperators,
-    setShiftOperator
+    setShiftOperator,
+    deferredDefects
   } = useSimulationEngine(customElements, customConnections, airfieldMode, remote, handleRemoteAirport);
   notifyRef.current = showNotification;
   showNotificationRef.current = showNotification;
@@ -764,8 +767,8 @@ export function App() {
     }
     if (s.airfieldMode !== airfieldMode) setAirfieldMode(s.airfieldMode);
     if (s.airfieldMode === 'CUSTOM' || s.airfieldMode === 'VDNKH') {
-      if (JSON.stringify(s.customElements) !== JSON.stringify(customElements)) setCustomElements(s.customElements);
-      if (JSON.stringify(s.customConnections) !== JSON.stringify(customConnections)) setCustomConnections(s.customConnections);
+      if (s.customElements !== customElements) setCustomElements(s.customElements);
+      if (s.customConnections !== customConnections) setCustomConnections(s.customConnections);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remote?.revision]);
@@ -938,10 +941,11 @@ export function App() {
 
   const bridge = useEngineerBridge({ workers, tasks, notifications: crewNotifications, simClockSec, shiftStartHour, airfieldMode, onRespond: respondToNotification, onWithdraw: handleEngineerWithdraw,
     onSetPriority: (taskId, priority, workerId) => setTaskPriority(taskId, priority, 'ENGINEER', workerId), emergency, onEmergencyAck: emergencyAck,
-    onMccFinding: (taskId, finding, workerId, note) => mccFinding(taskId, finding, workerId, note),
+    onMccFinding: (taskId, finding, workerId, note, mel) => mccFinding(taskId, finding, workerId, note, mel),
     onFinishWork: finishWork,
     onArriveOnSite: arrivedOnSite,
     closures,
+    deferredDefects,
     room: serverAuth.session?.room || 'local' });
 
   // Вход начат как продолжение прошлой смены: сказать об этом один раз
@@ -1063,7 +1067,7 @@ export function App() {
   // `workers` меняется каждый кадр, а расчёт покрытия стоит ~18 мс.
   const coverageTick = Math.floor(simClockSec / Math.max(2, Math.round(simSpeed * 0.5)));
   const coverageResult = useMemo(() => {
-    if (!showCoverage) return { score: 1, coveredCount: 0, totalCount: 0, uncoveredPairs: [], standCoverages: [] };
+    if (!showCoverage) return EMPTY_COVERAGE_RESULT;
     return coverageScore({
       stands: realStands,
       workers: workers.filter(w => !w.offShift),
@@ -1141,6 +1145,11 @@ export function App() {
     setIsBlueprintOpen(false);
   }, []);
 
+  const blueprintTimerRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (blueprintTimerRef.current !== null) window.clearTimeout(blueprintTimerRef.current);
+  }, []);
+
   const handleBlueprintQuickStart = async (kind: 'flow' | 'metrics' | 'integration') => {
     handleCloseBlueprint();
     if (kind === 'metrics') {
@@ -1168,7 +1177,9 @@ export function App() {
       }
       if (kind === 'flow') {
         pendingBlueprintScenario.current = 'hellish';
-        setTimeout(() => {
+        if (blueprintTimerRef.current !== null) window.clearTimeout(blueprintTimerRef.current);
+        blueprintTimerRef.current = window.setTimeout(() => {
+          blueprintTimerRef.current = null;
           if (pendingBlueprintScenario.current) {
             pendingBlueprintScenario.current = null;
             requestScenario('hellish');
@@ -1571,6 +1582,43 @@ export function App() {
     </>
   ), [closures, closuresClockTick, clearClosure, underlay, airfieldMode, showCoverage, showNotification]);
 
+  const headerServer = useMemo(() => (serverAuth.available || serverAuth.session) ? {
+    user: serverAuth.session && serverAuth.session.role !== 'ENGINEER' ? serverAuth.session.login : null,
+    openStand: !!serverAuth.health?.openStand,
+    device: serverAuth.session?.dev ?? null,
+    loadAccess: serverAuth.session && !serverAuth.health?.openStand ? () => fetchShiftAccess(serverAuth.session!) : undefined,
+    deviceName: serverAuth.session?.devName ?? null,
+    room: remote ? serverAuth.session?.room ?? null : null,
+    roomError: serverAuth.roomError,
+    onEndShift: serverAuth.session?.room ? () => {
+      closedNotice.current = { room: serverAuth.session?.room, reason: 'closed_by_desk' };
+      serverAuth.endShift();
+    } : undefined,
+    status: remoteShift.status,
+    desks: remoteShift.desks,
+    onOpenArchive: serverAuth.session && serverAuth.session.role !== 'ENGINEER' ? () => setIsShiftArchiveOpen(true) : undefined,
+    onJoin: serverAuth.health?.openStand ? async (code: string) => {
+      const res = await serverAuth.joinShift(code);
+      if (res.ok) return null;
+      return res.reason === 'room_closed' ? 'Смены с таким кодом нет или она уже закрыта' : res.reason === 'too_many' ? 'Слишком много попыток, подождите минуту' : res.reason === 'offline' ? 'Сервер не отвечает' : 'Не удалось присоединиться';
+    } : undefined,
+    notHost: false,
+    onLoginClick: serverAuth.session ? () => setIsLoginOpen(true) : handleLoginClick,
+    onLogout: serverAuth.logout
+  } : undefined, [
+    serverAuth.available,
+    serverAuth.session,
+    serverAuth.health?.openStand,
+    serverAuth.roomError,
+    serverAuth.endShift,
+    serverAuth.joinShift,
+    serverAuth.logout,
+    remote,
+    remoteShift.status,
+    remoteShift.desks,
+    handleLoginClick
+  ]);
+
   return (
     <div className="h-screen w-screen overflow-hidden flex flex-col select-none relative" style={{ background: 'var(--bg)', color: 'var(--text)' }}>
       <React.Suspense fallback={null}>
@@ -1849,30 +1897,7 @@ export function App() {
         onUpdateOperatorProfile={handleConfirmOperator}
         dispatchMode={regulation.dispatchMode}
         onSetDispatchMode={mode => applyRegulation({ ...regulation, dispatchMode: mode })}
-        server={(serverAuth.available || serverAuth.session) ? {
-          user: serverAuth.session && serverAuth.session.role !== 'ENGINEER' ? serverAuth.session.login : null,
-          openStand: !!serverAuth.health?.openStand,
-          device: serverAuth.session?.dev ?? null,
-          loadAccess: serverAuth.session && !serverAuth.health?.openStand ? () => fetchShiftAccess(serverAuth.session!) : undefined,
-          deviceName: serverAuth.session?.devName ?? null,
-          room: remote ? serverAuth.session?.room ?? null : null,
-          roomError: serverAuth.roomError,
-          onEndShift: serverAuth.session?.room ? () => {
-            closedNotice.current = { room: serverAuth.session?.room, reason: 'closed_by_desk' };
-            serverAuth.endShift();
-          } : undefined,
-          status: remoteShift.status,
-          desks: remoteShift.desks,
-          onOpenArchive: serverAuth.session && serverAuth.session.role !== 'ENGINEER' ? () => setIsShiftArchiveOpen(true) : undefined,
-          onJoin: serverAuth.health?.openStand ? async (code: string) => {
-            const res = await serverAuth.joinShift(code);
-            if (res.ok) return null;
-            return res.reason === 'room_closed' ? 'Смены с таким кодом нет или она уже закрыта' : res.reason === 'too_many' ? 'Слишком много попыток, подождите минуту' : res.reason === 'offline' ? 'Сервер не отвечает' : 'Не удалось присоединиться';
-          } : undefined,
-          notHost: false,
-          onLoginClick: serverAuth.session ? () => setIsLoginOpen(true) : handleLoginClick,
-          onLogout: serverAuth.logout
-        } : undefined}
+        server={headerServer}
         workerCount={workers.length}
         isPhoneOpen={isPhoneOpen}
         onTogglePhone={() => (isPhoneOpen ? setIsPhoneOpen(false) : openPhone())}

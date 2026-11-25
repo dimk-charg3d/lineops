@@ -24,7 +24,7 @@ import { LinkStatus, ServerLink, Session, WorkerOption, apiFetch, fetchWorkers, 
 import { EngineerFeed, selectEngineerView } from '../components/EngineerFeed';
 import { CATEGORY_WORD, EngineerProfile } from '../components/EngineerProfile';
 import { AogAlarm, AogRaisedBanner, aogNoticeKey, isAogAlarm, isAogRaisedNotice, useAogAlarmSound, useAogNoticeAcks } from '../components/AogAlarm';
-import { CategoryCode, CrewNotification, MccFinding, TaskPriority, Worker, OtoTask } from '../types';
+import { CategoryCode, CrewNotification, MccFinding, MelCategory, TaskPriority, Worker, OtoTask } from '../types';
 import { useEngineerScene } from '../hooks/useEngineerScene';
 import { formatSimClock } from '../utils/time';
 import { GpsMapper, GpsProblem, watchGps } from '../services/gpsTracker';
@@ -464,7 +464,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   // AOG по своему вызову: автора (инженер) и сотрудника сервер ставит сам
   const setPriority = useCallback((taskId: string, priority: TaskPriority) => act({ type: 'SET_PRIORITY', taskId, priority }), [act]);
   // Что нашёл при осмотре: сотрудника сервер ставит по входу
-  const finding = useCallback((taskId: string, f: MccFinding, note?: string) => act({ type: 'MCC_FINDING', taskId, finding: f, ...(note ? { note } : {}) }), [act]);
+  const finding = useCallback((taskId: string, f: MccFinding, note?: string, mel?: { melCategory?: MelCategory; dueDays?: number }) => act({ type: 'MCC_FINDING', taskId, finding: f, ...(note ? { note } : {}), ...(mel?.melCategory ? { melCategory: mel.melCategory } : {}), ...(mel?.dueDays != null ? { dueDays: mel.dueDays } : {}) }), [act]);
   // Завершение работы у борта («Работы выполнены»)
   const finishWork = useCallback((taskId: string, note?: string) => act({ type: 'FINISH_WORK', taskId, ...(note ? { note } : {}) }), [act]);
   // Доклад о прибытии к борту («Прибыл»)
@@ -1034,6 +1034,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
           onWithdraw={withdraw}
           onSetPriority={setPriority}
           onFinding={finding}
+          deferredDefects={snapshot?.deferredDefects}
           onFinishWork={finishWork}
           onArriveOnSite={arriveOnSite}
           scene={scene}
@@ -1181,7 +1182,17 @@ const TabEngineer: React.FC = () => {
   const respond = (notificationId: string, accept: boolean) => channelRef.current?.postMessage({ t: 'respond', notificationId, accept });
   const withdraw = (notificationId: string, reason: string) => channelRef.current?.postMessage({ t: 'withdraw', notificationId, reason });
   const setPriority = (taskId: string, priority: TaskPriority) => { if (workerId) channelRef.current?.postMessage({ t: 'priority', workerId, taskId, priority }); };
-  const finding = (taskId: string, f: MccFinding, note?: string) => { if (workerId) channelRef.current?.postMessage({ t: 'finding', workerId, taskId, finding: f, ...(note ? { note } : {}) }); };
+  const finding = (taskId: string, f: MccFinding, note?: string, mel?: { melCategory?: MelCategory; dueDays?: number }) => {
+    if (workerId) channelRef.current?.postMessage({
+      t: 'finding',
+      workerId,
+      taskId,
+      finding: f,
+      ...(note ? { note } : {}),
+      ...(mel?.melCategory ? { melCategory: mel.melCategory } : {}),
+      ...(mel?.dueDays != null ? { dueDays: mel.dueDays } : {})
+    });
+  };
   const finishWork = (taskId: string) => channelRef.current?.postMessage({ t: 'finish', taskId });
   const arriveOnSite = (taskId: string) => channelRef.current?.postMessage({ t: 'arrived', taskId });
   const alarm = isAogAlarm(view?.current as CrewNotification | undefined);
@@ -1264,6 +1275,7 @@ const TabEngineer: React.FC = () => {
           onWithdraw={withdraw}
           onSetPriority={setPriority}
           onFinding={finding}
+          deferredDefects={snapshot?.deferredDefects}
           onFinishWork={finishWork}
           onArriveOnSite={arriveOnSite}
           scene={scene}

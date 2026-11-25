@@ -890,7 +890,7 @@ export class ShiftEngine {
   /** Полный снимок смены для сохранения в БД */
   snapshot(): EngineSnapshot {
     this.enter();
-    return JSON.parse(JSON.stringify({
+    return structuredClone({
       v: 1,
       svoScheme: SVO_SCHEME,
       state: this.getState(),
@@ -908,7 +908,7 @@ export class ShiftEngine {
       scenarioSilent: [...this.scenarios.scenarioSilent],
       demo: this.scenarios.demo,
       roster: this.roster
-    } satisfies EngineSnapshot));
+    } satisfies EngineSnapshot);
   }
 
   /** Восстановление смены из снимка (после перезапуска сервера) */
@@ -958,8 +958,10 @@ export class ShiftEngine {
       ? normalizeFaultCatalog(s.faultCatalog)
       : normalizeFaultCatalog({ custom: (s.customFaults ?? []).map(c => ({ ...c, requiredCrew: [{ categoryCode: c.category, count: 1 }], priority: 'URGENT', specialization: 'авиатехник', workSec: 600, part: null, action: 'Проверка по замечанию, неисправность устранена.' })) });
     // старые снимки могли разрастись: при подъёме смены они ужимаются
+    let hasRequeuedOrphan = false;
     e.tasks = trimCompleted(s.tasks).map(t => {
       if (t.status === 'DISPATCHED' && !e.workers.some(w => w.currentTaskId === t.id)) {
+        hasRequeuedOrphan = true;
         return { ...t, status: 'QUEUED' as const, crew: [], arrivedCount: 0, waitingReason: undefined };
       }
       return t;
@@ -1004,6 +1006,7 @@ export class ShiftEngine {
     restoreWeatherSpeeds(snap.weatherSpeeds);
     if (legacyNight) e.applyEnvironment();
     restoreVehiclePool(snap.vehiclePool);
+    if (hasRequeuedOrphan) e.drainQueue();
     e.touch();
     return e;
   }
@@ -2718,6 +2721,10 @@ export class ShiftEngine {
     const workerIdx = new Map(this.workers.map(w => [w.id, w]));
     const completedTaskIds: string[] = [];
     const mccOn = this.regulation.mcc;
+    const acceptedPairs = new Set<string>();
+    for (const n of this.notifications) {
+      if (n.status === 'ACCEPTED') acceptedPairs.add(`${n.taskId}:${n.workerId}`);
+    }
 
     const nextTasks = this.tasks.map(task => {
       if (task.status === 'COMPLETED') return task;
@@ -2748,7 +2755,7 @@ export class ShiftEngine {
       // стоящий у борта, иначе «приступал» бы без подтверждения, а его отказ
       // («Не могу») игнорировался бы
       const crewAwaitingAckAtArrival = task.crew.some(m =>
-        !this.notifications.some(n => n.taskId === task.id && n.workerId === m.workerId && n.status === 'ACCEPTED'));
+        !acceptedPairs.has(`${task.id}:${m.workerId}`));
       // …и пока у борта нет детали, если её везёт шаттл. С решением MCC бригада начинает с осмотра,
       // не дожидаясь детали: деталь нужна только для устранения
       const partReady = this.parts.partReady(task);
@@ -2892,7 +2899,7 @@ export class ShiftEngine {
 
           // Работы могут начаться ТОЛЬКО если ВСЯ бригада реально прибыла на стоянку
           const allReallyArrived = task.crew.length > 0 && task.crew.every(m => workerIdx.get(m.workerId)?.status === 'WORKING_ON_SITE');
-          if (allReallyArrived && (partReady || mccOn)) {
+          if (allReallyArrived && !crewAwaitingAckAtArrival && (partReady || mccOn)) {
             status = 'WORKING';
             taskWaitingReason = undefined;
             if (mccOn && !mcc) mcc = this.startInspection(task);
@@ -2909,8 +2916,10 @@ export class ShiftEngine {
       const requeued = status === 'QUEUED';
       const dropMarks = requeued && mcc?.phase !== 'DECIDED';
       // Сколько вызов прождал без бригады: норматив идёт от вызова, поэтому и после отказа
-      // (возврат в очередь) счёт продолжается от создания; с назначением замирает, как и пока вызов ждёт деталь
-      const elapsedQueueSec = requeued && !task.partHold && task.createdAtSimSec != null ? Math.max(0, this.simClockSec - task.createdAtSimSec) : task.elapsedQueueSec;
+      // (возврат в очередь) счёт продолжается; с назначением замирает, как и пока вызов ждёт деталь
+      const elapsedQueueSec = requeued && !task.partHold
+        ? (task.elapsedQueueSec ?? 0) + dtSec * simSpeed
+        : task.elapsedQueueSec;
       const arrivedAtSimSec = dropMarks ? undefined : task.arrivedAtSimSec ?? (isAllArrived ? this.simClockSec : undefined);
       const workStartedAtSimSec = dropMarks ? undefined : task.workStartedAtSimSec ?? (status === 'WORKING' ? this.simClockSec : undefined);
 
