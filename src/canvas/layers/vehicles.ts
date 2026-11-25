@@ -38,9 +38,28 @@ export function drawVehicles(f: Frame, workers: Worker[], hoveredNodeId: string 
     ctx.font = `600 ${8 * k}px "Montserrat Alternates", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
+    const ownDrivers = workers.filter(u => u.vehicle === 'APRON_VEHICLE' && !u.borrowedVehicleFrom);
+    const poolBorrower = workers.find(u => u.vehicle === 'APRON_VEHICLE' && u.borrowedVehicleFrom === 'PARK_APRON');
     for (const v of VDNKH_VEHICLES) {
       const live = couriers.find(c => c.id === v.id);
-      const pos = pctToLogical(live ? live.x : v.x, live ? live.y : v.y);
+      if (live) {
+        const pos = pctToLogical(live.x, live.y);
+        drawCar(ctx, pos.x, pos.y, w, h, GSE_COLOR, T.bg);
+        haloText(ctx, v.callsign, pos.x, pos.y + h * 0.75 + 1.5 * mk, T.parkingText, T.bg, 2.5 * k);
+        continue;
+      }
+      const holder = v.id === 'vehicle-03'
+        ? poolBorrower
+        : ownDrivers.find(u => (v.id === 'vehicle-02' ? u.id === 'w-b1-02' : u.id !== 'w-b1-02'));
+      if (holder && (holder.status === 'IN_TRANSIT' || holder.status === 'RETURNING_TO_BASE' || holder.status === 'BOARDING_VEHICLE')) {
+        // Едет вместе с инженером: машина уже рисуется на маркере сотрудника, подписываем позывной рядом
+        const pos = pctToLogical(holder.x, holder.y);
+        haloText(ctx, v.callsign, pos.x, pos.y + 11 * mk, T.parkingText, T.bg, 2.5 * k);
+        continue;
+      }
+      const vx = holder ? holder.x : v.x;
+      const vy = holder ? holder.y : v.y;
+      const pos = pctToLogical(vx, vy);
       drawCar(ctx, pos.x, pos.y, w, h, GSE_COLOR, T.bg);
       haloText(ctx, v.callsign, pos.x, pos.y + h * 0.75 + 1.5 * mk, T.parkingText, T.bg, 2.5 * k);
     }
