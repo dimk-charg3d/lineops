@@ -2328,7 +2328,7 @@ export class ShiftEngine {
     }
     const placed: Worker = { ...worker, x: fix.x, y: fix.y, isLiveSession: true, offShift: false, gps: { live: true, accuracyM: fix.accuracyM, lastAt: worker.gps?.lastAt ?? fix.at, ...(fix.relative ? { relative: true } : {}) } };
     if (!worker.currentTaskId) {
-      const freeStatus = worker.isPatrolPreference ? 'FREE_PATROLLING' : 'FREE_STATIONARY';
+      const freeStatus = (worker.isLiveSession || worker.gps != null || !worker.isPatrolPreference) ? 'FREE_STATIONARY' : 'FREE_PATROLLING';
       const status = (worker.status === 'RETURNING_TO_BASE' || worker.status === 'WORKING_ON_SITE' || worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE')
         ? freeStatus
         : worker.status;
@@ -2562,8 +2562,8 @@ export class ShiftEngine {
         return { ...worker, x: moved.x, y: moved.y, currentSegmentIndex: moved.idx };
       }
 
-      // ЧС: в укрытии стоят до отбоя, обхода нет
-      if (worker.status === 'FREE_PATROLLING' && worker.emergencyShelter) {
+      // ЧС или живой/GPS-агент: без вызова стоят на месте, искусственного патруля нет
+      if (worker.status === 'FREE_PATROLLING' && (worker.emergencyShelter || worker.isLiveSession || worker.gps != null)) {
         return { ...worker, status: 'FREE_STATIONARY' as WorkerStatus, homingToBase: undefined, pathWaypoints: undefined, currentSegmentIndex: undefined };
       }
 
