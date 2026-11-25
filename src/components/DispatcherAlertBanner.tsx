@@ -13,7 +13,7 @@ import type { DispatcherAlert } from '../services/dispatcherAlerts';
 
 interface DispatcherAlertBannerProps {
   alerts: DispatcherAlert[];
-  onSelect: (standId?: string) => void;
+  onSelect: (standId?: string, taskId?: string) => void;
   onDismiss?: (alertId: string) => void;
 }
 
@@ -52,8 +52,8 @@ export const DispatcherAlertBanner: React.FC<DispatcherAlertBannerProps> = ({ al
           >
             <div
               className="min-w-0 flex-1 space-y-0.5 cursor-pointer"
-              onClick={() => onSelect(a.standId)}
-              title="Нажмите, чтобы выделить стоянку на карте"
+              onClick={() => onSelect(a.standId, a.taskId)}
+              title="Нажмите, чтобы открыть выбор бригады"
             >
               <div className="flex items-center gap-2">
                 <span

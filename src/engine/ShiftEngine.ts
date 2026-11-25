@@ -151,7 +151,7 @@ function trimCompleted(list: OtoTask[]): OtoTask[] {
 /** Без новых точек дольше этого сигнал считается потерянным */
 const GPS_LOST_MS = 30_000;
 /** Телефон ближе этого к концу маршрута: инженер прибыл (порог 15 м, чтобы подходить вплотную к борту) */
-const GPS_ARRIVED_M = 15;
+const GPS_ARRIVED_M = 10;
 /** id базовых позиций: по ним отличаем правку от добавленного типа */
 const FAULT_IDS = new Set(FAULT_CATALOG.map(f => f.id));
 
@@ -589,7 +589,7 @@ export class ShiftEngine {
     return this.isCustomMode ? customGeoOf(this.customElements)?.toLatLon(x, y) ?? null : mapToLatLon(x, y);
   }
 
-  /** Проверка попадания точки в зону стоянки (по полигону ВДНХ или радиусу 45 м) */
+  /** Проверка попадания точки в зону стоянки (по полигону ВДНХ или радиусу 10 м) */
   isInStandZone(standId: string, pt: { x: number; y: number } | { lat: number; lon: number }): boolean {
     let mapPt: { x: number; y: number } | null = null;
     if ('lat' in pt && 'lon' in pt) {
@@ -618,7 +618,7 @@ export class ShiftEngine {
     const scaleX = this.airfieldMode === 'VDNKH' ? 22.0 : 40.0;
     const scaleY = this.airfieldMode === 'VDNKH' ? 15.4 : 28.0;
     const distM = Math.hypot((mapPt.x - stand.x) * scaleX, (mapPt.y - stand.y) * scaleY);
-    return distM <= 15;
+    return distM <= 10;
   }
 
   /** Инженер прибыл к стоянке по ручной отметке «Прибыл к борту» */
@@ -2276,8 +2276,10 @@ export class ShiftEngine {
   /** Движение сотрудников: посадка, путь по графу, возврат, обход сектора */
   private gpsFix(cmd: { workerId: string; x: number; y: number; accuracyM: number; relative?: boolean; atMs?: number }) {
     if (!this.workers.some(w => w.id === cmd.workerId)) return;
+    if (Number.isFinite(cmd.accuracyM) && cmd.accuracyM > 50) return;
     const prev = this.gpsFixes.get(cmd.workerId);
     const nowMs = this.now();
+<<<<<<< HEAD
     if (prev) {
       const tCur = typeof cmd.atMs === 'number' && Number.isFinite(cmd.atMs) ? cmd.atMs : nowMs;
       const tPrev = typeof prev.atMs === 'number' && Number.isFinite(prev.atMs) ? prev.atMs : prev.at;
@@ -2291,6 +2293,18 @@ export class ShiftEngine {
         if (speed > 60.0 && distM > 10.0) {
           return;
         }
+=======
+    const fixAt = (typeof cmd.atMs === 'number' && Number.isFinite(cmd.atMs)) ? cmd.atMs : nowMs;
+    if (prev && prev.at) {
+      const dtSec = Math.max(0.1, (nowMs - prev.at) / 1000);
+      const scaleX = this.airfieldMode === 'VDNKH' ? 22.0 : 40.0;
+      const scaleY = this.airfieldMode === 'VDNKH' ? 15.4 : 28.0;
+      const distM = Math.hypot((cmd.x - prev.x) * scaleX, (cmd.y - prev.y) * scaleY);
+      const speed = distM / dtSec;
+      // Скачок со сверхчеловеческой скоростью (> 16 м/с = 58 км/ч при дистанции > 10м) — отбрасываем
+      if (speed > 16.0 && distM > 10.0) {
+        return;
+>>>>>>> d11959c (feat(map,alerts): клик по предупреждениям открывает CrewBuilderModal и отрисовка транспорта ВДНХ)
       }
     }
     this.gpsFixes.set(cmd.workerId, { x: cmd.x, y: cmd.y, accuracyM: cmd.accuracyM, relative: cmd.relative, at: nowMs, atMs: cmd.atMs });
@@ -2302,7 +2316,7 @@ export class ShiftEngine {
         y: cmd.y,
         isLiveSession: true,
         offShift: false,
-        gps: { live: true, accuracyM: cmd.accuracyM, ...(cmd.relative ? { relative: true } : {}) }
+        gps: { live: true, accuracyM: cmd.accuracyM, lastAt: fixAt, ...(cmd.relative ? { relative: true } : {}) }
       };
     });
     this.touch();
@@ -2317,9 +2331,14 @@ export class ShiftEngine {
     const fix = this.gpsFixes.get(worker.id);
     if (!fix) return { worker, settled: false };
     if (this.now() - fix.at > GPS_LOST_MS) {
-      return { worker: worker.gps?.live ? { ...worker, gps: { ...worker.gps, live: false } } : worker, settled: false };
+      return {
+        worker: worker.gps?.live
+          ? { ...worker, gps: { ...worker.gps, live: false, lastAt: worker.gps.lastAt ?? fix.at } }
+          : worker,
+        settled: false
+      };
     }
-    const placed: Worker = { ...worker, x: fix.x, y: fix.y, isLiveSession: true, offShift: false, gps: { live: true, accuracyM: fix.accuracyM, ...(fix.relative ? { relative: true } : {}) } };
+    const placed: Worker = { ...worker, x: fix.x, y: fix.y, isLiveSession: true, offShift: false, gps: { live: true, accuracyM: fix.accuracyM, lastAt: worker.gps?.lastAt ?? fix.at, ...(fix.relative ? { relative: true } : {}) } };
     if (!worker.currentTaskId) {
       const freeStatus = worker.isPatrolPreference ? 'FREE_PATROLLING' : 'FREE_STATIONARY';
       const status = (worker.status === 'RETURNING_TO_BASE' || worker.status === 'WORKING_ON_SITE' || worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE')
@@ -3424,11 +3443,14 @@ export class ShiftEngine {
    */
   private approveCrew(taskId: string, workerIds: string[], edited: boolean, by: string, device?: string, walkWorkerIds?: string[]) {
     const task = this.tasks.find(t => t.id === taskId);
-    if (!task || task.status !== 'QUEUED' || !task.awaitingApproval) return;
-    this.tasks = this.tasks.map(t => (t.id === taskId ? { ...t, awaitingApproval: undefined, waitingReason: undefined } : t));
+    if (!task || (task.status !== 'QUEUED' && task.status !== 'DISPATCHED')) return;
     const ids = [...new Set(workerIds)].slice(0, 20);
     const walkSet = new Set(walkWorkerIds ?? []);
     const reason = edited ? `Выбор диспетчера (${by})` : undefined;
+    if (task.status === 'DISPATCHED' && task.crew.length > 0) {
+      this.declineAssignment(taskId, task.crew[0].workerId, reason || 'Переназначение бригады', true, true);
+    }
+    this.tasks = this.tasks.map(t => (t.id === taskId ? { ...t, awaitingApproval: undefined, waitingReason: undefined } : t));
     for (const id of ids) this.manuallyAssignTask(taskId, id, true, reason, walkSet.has(id));
     const after = this.tasks.find(t => t.id === taskId);
     const crewSize = after?.crew.length ?? 0;
@@ -3451,7 +3473,7 @@ export class ShiftEngine {
     this.enter();
     const task = this.tasks.find(t => t.id === taskId);
     const stand = task ? this.standById.get(task.standId) : undefined;
-    if (!task || !stand || task.status !== 'QUEUED') return null;
+    if (!task || !stand || task.status === 'COMPLETED') return null;
     const others = this.tasks.filter(t => t.id !== taskId && !t.awaitingApproval);
     const saved = this.tasks;
     let proposal: TaskCrewMember[] = [];

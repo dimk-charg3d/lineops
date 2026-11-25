@@ -975,7 +975,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   return (
     <Shell
       title={me ? `${me.name} · ${CATEGORY_WORD[me.categoryCode]}` : 'LineOps · инженер'}
-      statusText={`${online ? 'прод жив' : 'прод упал :('}${queued.length ? ` · ждут отправки: ${queued.length}` : ''}`}
+      statusText={`${online ? 'прод жив' : `нет связи · данные на ${snapshot?.simClockSec != null ? new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : '—'}`}${queued.length ? ` · ждут отправки: ${queued.length}` : ''}`}
       statusOk={online}
       clock={snapshot?.simClockSec}
       profile={view?.worker ? <EngineerProfile worker={view.worker} /> : undefined}
