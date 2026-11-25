@@ -487,15 +487,15 @@ export function App() {
   const seenAwaiting = useRef(new Set<string>());
   const awaitingTasks = useMemo(() => tasks.filter(t => t.awaitingApproval && t.status === 'QUEUED'), [tasks]);
   useEffect(() => {
-    const ids = new Set(awaitingTasks.map(t => t.id));
+    const activeIds = new Set(tasks.filter(t => t.status !== 'COMPLETED').map(t => t.id));
     // Одобрил другой диспетчер, отменили, переключили в автомат — окно закрывается
-    if (builderTaskId && !ids.has(builderTaskId)) { setBuilderTaskId(null); return; }
+    if (builderTaskId && !activeIds.has(builderTaskId)) { setBuilderTaskId(null); return; }
     if (builderTaskId) return;
     // Самый срочный из новых: AOG первым, затем кто дольше ждёт
     const fresh = awaitingTasks.filter(t => !seenAwaiting.current.has(t.id))
       .sort((a, b) => Number(b.priority === 'AOG') - Number(a.priority === 'AOG') || (a.createdAtSimSec ?? 0) - (b.createdAtSimSec ?? 0))[0];
     if (fresh) { seenAwaiting.current.add(fresh.id); setBuilderTaskId(fresh.id); }
-  }, [awaitingTasks, builderTaskId]);
+  }, [tasks, awaitingTasks, builderTaskId]);
   useEffect(() => {
     const open = (e: Event) => { const id = (e as CustomEvent<string>).detail; if (id) { seenAwaiting.current.add(id); setBuilderTaskId(id); } };
     window.addEventListener('lineops:crew-builder', open);
@@ -515,7 +515,7 @@ export function App() {
     window.addEventListener('lineops:stress-test', handleStress);
     return () => window.removeEventListener('lineops:stress-test', handleStress);
   }, []);
-  const builderTask = builderTaskId ? awaitingTasks.find(t => t.id === builderTaskId) ?? null : null;
+  const builderTask = builderTaskId ? tasks.find(t => t.id === builderTaskId && t.status !== 'COMPLETED') ?? null : null;
   // Варианты пересчитываются не чаще раза в 1-2 секунды реального времени (или 20 сим-секунд на 20x): люди едут, освобождаются
   const builderClockTick = builderTaskId ? Math.floor(simClockSec / Math.max(2, Math.round(simSpeed * 1.0))) : 0;
   const builderOptions = useMemo(
@@ -1889,12 +1889,20 @@ export function App() {
           <>
             <DispatcherAlertBanner
               alerts={dispatcherAlerts}
-              onSelect={standId => { if (standId) setSelectedStandId(standId); setPanelTab('CALLS'); }}
+              onSelect={(standId, taskId) => {
+                if (standId) setSelectedStandId(standId);
+                if (taskId) { seenAwaiting.current.add(taskId); setBuilderTaskId(taskId); }
+                else setPanelTab('CALLS');
+              }}
               onDismiss={id => setDismissedAlertIds(prev => new Set([...prev, id]))}
             />
             <SlaRiskBanner
               risks={risks}
-              onSelect={standId => { setSelectedStandId(standId); setPanelTab('CALLS'); }}
+              onSelect={(standId, taskId) => {
+                if (standId) setSelectedStandId(standId);
+                if (taskId) { seenAwaiting.current.add(taskId); setBuilderTaskId(taskId); }
+                else setPanelTab('CALLS');
+              }}
               className={dispatcherAlerts.length > 0 ? 'absolute top-36 left-1/2 -translate-x-1/2' : undefined}
             />
           </>

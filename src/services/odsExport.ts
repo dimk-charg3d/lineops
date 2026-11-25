@@ -942,11 +942,41 @@ export function exportComprehensiveShiftToOds(opts: ShiftOdsExportOptions): void
     ]);
   });
 
+  const auditRows = buildClientAuditRows(tasks, notifications, shiftCtx.dispatcherAlerts);
+  const sheet5Columns: OdsColumn[] = [
+    { widthCm: 4.8 },  // Время (UTC с мс)
+    { widthCm: 2.6 },  // Время смены (с)
+    { widthCm: 3.4 },  // Категория
+    { widthCm: 3.8 },  // Инициатор
+    { widthCm: 3.0 },  // Роль
+    { widthCm: 4.4 },  // Событие
+    { widthCm: 2.8 },  // Подбор (с)
+    { widthCm: 8.5 }   // Описание
+  ];
+  const sheet5Head: OdsCell[] = [
+    'Время (UTC с мс)', 'Время смены (с)', 'Категория', 'Инициатор', 'Роль', 'Событие', 'Подбор (с)', 'Описание'
+  ].map(name => ({ value: name, style: 'header' }));
+  const sheet5Rows: OdsCell[][] = [sheet5Head];
+  for (const row of auditRows) {
+    const isoTime = row.time || (row.ts ? new Date(row.ts).toISOString() : '');
+    sheet5Rows.push([
+      { value: isoTime, style: 'center' },
+      row.simSec != null ? { value: Math.round(row.simSec), type: 'float', style: 'center' } : { value: '', style: 'center' },
+      { value: row.kind ?? 'Служебное событие' },
+      { value: row.actor ?? 'system' },
+      { value: row.role ?? '', style: 'center' },
+      { value: row.type, style: 'bold' },
+      row.candSec != null && row.candSec !== '' ? { value: String(row.candSec), style: 'center' } : { value: '', style: 'center' },
+      { value: row.summary ?? '' }
+    ]);
+  }
+
   const sheets: OdsSheet[] = [
     { name: 'Сводка смены', columns: sheet1Columns, rows: sheet1Rows },
     { name: 'Реестр вызовов ОТО', columns: sheet2Columns, rows: sheet2Rows },
     { name: 'Загрузка инженеров', columns: sheet3Columns, rows: sheet3Rows },
-    { name: 'Ведомость MEL (HIL)', columns: sheet4Columns, rows: sheet4Rows }
+    { name: 'Ведомость MEL (HIL)', columns: sheet4Columns, rows: sheet4Rows },
+    { name: 'Журнал событий', columns: sheet5Columns, rows: sheet5Rows }
   ];
 
   const dateStr = new Date().toISOString().slice(0, 10);

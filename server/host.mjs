@@ -758,7 +758,10 @@ export class ShiftHost {
     }
     if (![point.x, point.y].every(Number.isFinite) || point.x < 0 || point.x > 100 || point.y < 0 || point.y > 100) return 'outside_map';
 
-    // Фильтрация выбросов GPS: невозможные скачки координат (speed > 25 m/s)
+    // Фильтрация выбросов GPS: невозможные скачки координат (speed > 23.5 m/s)
+    if (Number.isFinite(p.speedMps) && p.speedMps > 23.5) {
+      return 'outlier_speed';
+    }
     const atMs = p.at !== undefined ? Date.parse(p.at) : this.now();
     this.lastWorkerFixes ??= new Map();
     const prev = this.lastWorkerFixes.get(p.workerId);
@@ -778,7 +781,7 @@ export class ShiftHost {
     if (!prev || !Number.isFinite(prev.at) || atMs >= prev.at) {
       this.lastWorkerFixes.set(p.workerId, { x: point.x, y: point.y, at: atMs });
     }
-    this.engine.dispatch({ type: 'GPS_FIX', workerId: p.workerId, x: point.x, y: point.y, accuracyM });
+    this.engine.dispatch({ type: 'GPS_FIX', workerId: p.workerId, x: point.x, y: point.y, accuracyM, ...(Number.isFinite(atMs) ? { atMs } : {}) });
     return null;
   }
 
@@ -787,9 +790,11 @@ export class ShiftHost {
    */
   vehiclePositionFix(p) {
     if (!p || typeof p.vehicleId !== 'string') return 'bad_position';
+    const accuracyM = Number.isFinite(p.accuracyM) && p.accuracyM >= 0 ? p.accuracyM : 10;
+    if (accuracyM > 50) return 'outlier_accuracy';
     const point = Number.isFinite(p.lat) && Number.isFinite(p.lon) ? this.engine.geoToMap(p.lat, p.lon) : p;
     if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y) || point.x < 0 || point.x > 100 || point.y < 0 || point.y > 100) return 'outside_map';
-    this.engine.dispatch?.({ type: 'VEHICLE_GPS_FIX', vehicleId: p.vehicleId, x: point.x, y: point.y, accuracyM: p.accuracyM ?? 10 });
+    this.engine.dispatch?.({ type: 'VEHICLE_GPS_FIX', vehicleId: p.vehicleId, x: point.x, y: point.y, accuracyM });
     this.publish();
     return null;
   }
@@ -799,9 +804,11 @@ export class ShiftHost {
    */
   aircraftPositionFix(p) {
     if (!p || typeof p.aircraftId !== 'string') return 'bad_position';
+    const accuracyM = Number.isFinite(p.accuracyM) && p.accuracyM >= 0 ? p.accuracyM : 10;
+    if (accuracyM > 50) return 'outlier_accuracy';
     const point = Number.isFinite(p.lat) && Number.isFinite(p.lon) ? this.engine.geoToMap(p.lat, p.lon) : p;
     if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y) || point.x < 0 || point.x > 100 || point.y < 0 || point.y > 100) return 'outside_map';
-    this.engine.dispatch?.({ type: 'AIRCRAFT_GPS_FIX', aircraftId: p.aircraftId, x: point.x, y: point.y, accuracyM: p.accuracyM ?? 10 });
+    this.engine.dispatch?.({ type: 'AIRCRAFT_GPS_FIX', aircraftId: p.aircraftId, x: point.x, y: point.y, accuracyM });
     this.publish();
     return null;
   }
@@ -967,8 +974,11 @@ export class ShiftHost {
         } catch { /* geoToMap safe */ }
       }
       if (![x, y, accuracyM].every(Number.isFinite) || x < 0 || x > 100 || y < 0 || y > 100 || accuracyM < 0) return;
-      // Защита от телепортаций и скачков со сверхчеловеческой скоростью (> 16 м/с = 57.6 км/ч)
       const now = this.now();
+      if (accuracyM > 50) {
+        this.store.addEvent(now, client.login, 'track_error', { obj: client.workerId, reason: 'outlier_accuracy', accuracyM }, this.roomCode);
+        return;
+      }
       const prevFix = client.lastGpsFix;
       if (prevFix) {
         const dtSec = Math.max(0.1, (now - prevFix.t) / 1000);
@@ -976,7 +986,8 @@ export class ShiftHost {
         const scaleY = this.engine?.airfieldMode === 'VDNKH' ? 15.4 : 28;
         const distM = Math.hypot((x - prevFix.x) * scaleX, (y - prevFix.y) * scaleY);
         const speed = distM / dtSec;
-        if (speed > 16.0 && distM > 10.0) {
+        if (speed > 23.5 && distM > 10.0) {
+          this.store.addEvent(now, client.login, 'track_error', { obj: client.workerId, reason: 'outlier_speed', speedMps: Number(speed.toFixed(1)) }, this.roomCode);
           return;
         }
       }

@@ -188,6 +188,19 @@ export function drawWorker(f: Frame, worker: Worker, pos: { x: number; y: number
     ctx.stroke();
     ctx.restore();
     haloText(ctx, worker.gps.relative ? 'GPS (отн)' : 'GPS', 0, -rBase - 7, worker.gps.relative ? '#f59e0b' : '#10b981', T.halo);
+  } else if (worker.gps && !worker.gps.live && worker.gps.lastAt) {
+    // Устаревшая позиция GPS (Доп. 2): явная пометка времени последнего фикса
+    const rBase = inVehicle ? 14 : (isBusy ? 10 : 7.5);
+    const tStr = new Date(worker.gps.lastAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    ctx.save();
+    ctx.strokeStyle = 'rgba(245, 158, 11, 0.75)';
+    ctx.setLineDash([3, 3]);
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, rBase + 4, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+    haloText(ctx, `GPS устарел · ${tStr}`, 0, -rBase - 7, '#f59e0b', T.halo);
   }
 
   ctx.restore();

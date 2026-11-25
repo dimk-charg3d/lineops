@@ -197,12 +197,13 @@ const csvCell = v => {
   return /[",;\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 };
 
-/** CSV для Excel: BOM, разделитель «;», время ISO с миллисекундами, русскоязычные колонки (Критерий 22) */
+/** CSV для Excel: BOM, разделитель «;», хронологический порядок, время ISO с миллисекундами, русскоязычные колонки (Критерий 22) */
 export function timelineCsv(rows) {
-  const head = ['Время (UTC с мс)', 'Категория', 'Инициатор', 'Роль', 'Событие', 'Время смены (сек)', 'Время формирования кандидатов (с)', 'Описание', 'Параметры'];
-  const lines = rows.map(r => {
+  const head = ['Время (UTC с мс)', 'Категория', 'Инициатор', 'Роль', 'Событие', 'Время смены (сек)', 'Время формирования кандидатов (мс)', 'Описание', 'Параметры'];
+  const sorted = [...rows].sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0) || (a.id ?? 0) - (b.id ?? 0));
+  const lines = sorted.map(r => {
     const data = r.data || {};
-    const candSec = data.durationSec ?? (data.durationMs ? Number((data.durationMs / 1000).toFixed(4)) : (data.stat?.algoDurationMs ? Number((data.stat.algoDurationMs / 1000).toFixed(4)) : ''));
+    const candMs = data.durationMs ?? (data.stat?.algoDurationMs != null ? Number(data.stat.algoDurationMs.toFixed(2)) : '');
     return [
       r.time,
       AUDIT_KIND_RU[r.kind] || r.kind,
@@ -210,7 +211,7 @@ export function timelineCsv(rows) {
       r.role ? (AUDIT_ROLE_RU[r.role] || r.role) : '',
       AUDIT_EVENT_RU[r.type] || r.type,
       r.simSec == null ? '' : Math.round(r.simSec),
-      candSec,
+      candMs,
       r.summary,
       r.data
     ].map(csvCell).join(';');
