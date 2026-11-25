@@ -452,6 +452,7 @@ export class ShiftHost {
     this.lastPublish = 0;
     this.lastSnapshot = now();
     this.publishedVersion = -1;
+    this.snapshotVersion = -1;
     this.skippedPublish = false;
     this.revision = 0;
     this.chatMessages = [];
@@ -575,10 +576,14 @@ export class ShiftHost {
     }
 
     if (engineOk && now - this.lastSnapshot >= this.snapshotMs) {
-      try {
-        this.saveSnapshot();
-      } catch (err) {
-        this.#reportTickError('snapshot', err, now);
+      if (this.engine.version !== this.snapshotVersion) {
+        try {
+          this.saveSnapshot();
+        } catch (err) {
+          this.#reportTickError('snapshot', err, now);
+        }
+      } else {
+        this.lastSnapshot = now;
       }
     }
   }
@@ -586,6 +591,7 @@ export class ShiftHost {
   saveSnapshot() {
     this.lastSnapshot = this.now();
     this.store.saveSnapshot(this.lastSnapshot, this.engine.getState().simClockSec, this.engine.snapshot());
+    this.snapshotVersion = this.engine.version;
   }
 
   /** Разослать текущее состояние: диспетчерским — целиком, инженерам — их часть */
@@ -1098,7 +1104,7 @@ export class ShiftHost {
     };
     if (!Array.isArray(this.chatMessages)) this.chatMessages = [];
     this.chatMessages.push(msg);
-    if (this.chatMessages.length > 50) this.chatMessages.shift();
+    if (this.chatMessages.length > 200) this.chatMessages.shift();
     try { this.store.addChatMessage?.(msg); } catch (e) { this.log.warn('chat_db_error', { err: String(e) }); }
 
     for (const c of this.clients) {
@@ -1281,7 +1287,17 @@ export class ShiftHost {
     // Кто сообщил находку и кто решил, ставит сервер по входу; тексты — без управляющих символов
     if (cmd.type === 'MCC_FINDING') {
       const note = cleanText(cmd.note, 200);
-      cmd = { type: 'MCC_FINDING', taskId: cmd.taskId, finding: cmd.finding, ...(client.role === ROLES.ENGINEER ? { workerId: client.workerId } : {}), ...(note ? { note } : {}) };
+      const melCategory = ['A', 'B', 'C', 'D'].includes(cmd.melCategory) ? cmd.melCategory : undefined;
+      const dueDays = Number.isInteger(cmd.dueDays) && cmd.dueDays >= 1 && cmd.dueDays <= 365 ? cmd.dueDays : undefined;
+      cmd = {
+        type: 'MCC_FINDING',
+        taskId: cmd.taskId,
+        finding: cmd.finding,
+        ...(client.role === ROLES.ENGINEER ? { workerId: client.workerId } : {}),
+        ...(note ? { note } : {}),
+        ...(melCategory ? { melCategory } : {}),
+        ...(dueDays !== undefined ? { dueDays } : {})
+      };
     }
     if (cmd.type === 'FINISH_WORK') {
       const note = cleanText(cmd.note, 200);
@@ -1430,7 +1446,7 @@ export class ShiftHost {
         if (typeof cmd.taskId !== 'string' || !MCC_DECISIONS.has(cmd.decision)) return 'bad_mcc';
         if (cmd.melRef !== undefined && (typeof cmd.melRef !== 'string' || cmd.melRef.length > 40)) return 'bad_mcc';
         if (cmd.comment !== undefined && (typeof cmd.comment !== 'string' || cmd.comment.length > 200)) return 'bad_mcc';
-        if (cmd.dueDays !== undefined && !Number.isInteger(cmd.dueDays)) return 'bad_mcc';
+        if (cmd.dueDays !== undefined && (!Number.isInteger(cmd.dueDays) || cmd.dueDays < 1 || cmd.dueDays > 365)) return 'bad_mcc';
         if (cmd.procedures !== undefined && (typeof cmd.procedures !== 'object' || cmd.procedures === null)) return 'bad_mcc';
         if (cmd.placard !== undefined && typeof cmd.placard !== 'boolean') return 'bad_mcc';
         return this.engine.checkMccDecision(cmd.taskId, cmd);
@@ -1778,6 +1794,18 @@ export class ShiftHost {
       sentAtMs: this.now(),
       simClockSec: Math.round(state.simClockSec),
       shiftStartHour: state.shiftStartHour,
+      ...(state.deferredDefects?.length ? {
+        deferredDefects: state.deferredDefects.map(d => ({
+          id: d.id,
+          ...(d.tailNumber ? { tailNumber: d.tailNumber } : {}),
+          ...(d.ata ? { ata: d.ata } : {}),
+          mel: d.mel,
+          ...(d.melRef ? { melRef: d.melRef } : {}),
+          dueAtMs: d.dueAtMs,
+          defectLabel: d.defectLabel,
+          openedAtMs: d.openedAtMs
+        }))
+      } : {}),
       airfield: { mode: state.airfieldMode, key: `${state.airfieldMode}:${this.airfieldRev}` },
       workers: me ? [{
         id: me.id,

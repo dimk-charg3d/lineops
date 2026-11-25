@@ -4,7 +4,7 @@ import type { DecisionBoard } from '../services/decisionBoard';
 import {
   Closure, ClosureFor, Emergency, EmergencyKind, EmergencyZone, Worker, OtoTask, TaskPriority, DispatchStat, WeatherMode, DayPart,
   DefectRequest, CustomFaultType, AirportElement, AirportConnection, AirfieldMode, CategoryCode, CrewNotification, PartPlan, PriorityActor, Stand, CrewRequirement, VehicleKind,
-  DeferredDefect, MccFinding
+  DeferredDefect, MccFinding, MelCategory
 } from '../types/index';
 import type { MccDecisionInput } from '../services/mcc';
 import type { FaultCatalogEntry, FaultCatalogState, FaultPatch } from '../constants/faultCatalog';
@@ -117,7 +117,7 @@ export type EngineCommand =
   /** С телефона: тревогу получил; sheltered — уже в укрытии. workerId на сервере ставится по входу */
   | { type: 'EMERGENCY_ACK'; workerId: string; sheltered?: boolean }
   /** Инженер после осмотра: что нашёл. workerId на сервере ставится по входу; без него — от диспетчерской или API */
-  | { type: 'MCC_FINDING'; taskId: string; finding: MccFinding; workerId?: string; note?: string }
+  | { type: 'MCC_FINDING'; taskId: string; finding: MccFinding; workerId?: string; note?: string; melCategory?: MelCategory; dueDays?: number }
   /** Решение MCC по дефекту: устранить, отложить по MEL, AOG, не подтвердился. by — кто решил (логин) */
   | ({ type: 'MCC_DECISION'; taskId: string; by?: string } & MccDecisionInput)
   | { type: 'SET_SPEED'; speed: number }

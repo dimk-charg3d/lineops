@@ -30,6 +30,25 @@ import { OtoTask, Worker } from '../types';
  */
 const taskProgressCache = new Map<string, number>();
 
+const routeMetricsCache = new WeakMap<readonly { x: number; y: number }[], { totalDist: number; cumDist: number[] }>();
+
+function getRouteMetrics(fullPts: readonly { x: number; y: number }[]): { totalDist: number; cumDist: number[] } {
+  let cached = routeMetricsCache.get(fullPts);
+  if (cached) return cached;
+  const scaleX = 40.0;
+  const scaleY = 28.0;
+  let totalDist = 0;
+  const cumDist: number[] = [0];
+  for (let i = 0; i < fullPts.length - 1; i++) {
+    const d = Math.hypot((fullPts[i + 1].x - fullPts[i].x) * scaleX, (fullPts[i + 1].y - fullPts[i].y) * scaleY);
+    totalDist += d;
+    cumDist.push(totalDist);
+  }
+  cached = { totalDist, cumDist };
+  routeMetricsCache.set(fullPts, cached);
+  return cached;
+}
+
 export function resetTaskTransitProgress(taskId?: string): void {
   if (taskId) {
     taskProgressCache.delete(taskId);
@@ -51,7 +70,7 @@ export function resetTaskTransitProgress(taskId?: string): void {
  */
 export function calculateTaskTransitProgressPct(task: OtoTask, workers: Worker[]): number {
   if (task.status === 'WORKING' || task.status === 'COMPLETED' || task.status === 'AWAITING_CLOSE') {
-    taskProgressCache.set(task.id, 100);
+    taskProgressCache.delete(task.id);
     return 100;
   }
   if (task.status === 'QUEUED' || !task.crew || task.crew.length === 0) {
@@ -85,13 +104,7 @@ export function calculateTaskTransitProgressPct(task: OtoTask, workers: Worker[]
 
     const scaleX = 40.0;
     const scaleY = 28.0;
-    let totalDist = 0;
-    const cumDist: number[] = [0];
-    for (let i = 0; i < fullPts.length - 1; i++) {
-      const d = Math.hypot((fullPts[i + 1].x - fullPts[i].x) * scaleX, (fullPts[i + 1].y - fullPts[i].y) * scaleY);
-      totalDist += d;
-      cumDist.push(totalDist);
-    }
+    const { totalDist, cumDist } = getRouteMetrics(fullPts);
 
     if (totalDist <= 0.001) {
       sumProgress += 1.0;

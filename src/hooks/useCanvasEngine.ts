@@ -182,6 +182,7 @@ export function useCanvasEngine({
 
   // Сглаживание: маркеры плывут, а не прыгают между обновлениями
   const workerSmoothRef = useRef<Map<string, { x: number; y: number }>>(new Map());
+  const clusterIdxRef = useRef<ReturnType<typeof buildClusterIndexes> | null>(null);
   const simTrackerRef = useRef(new SimClockTracker());
   const courierSmoothRef = useRef(new Map<string, { x: number; y: number }>());
   const lastFrameTimeRef = useRef<number>(performance.now());
@@ -401,6 +402,7 @@ export function useCanvasEngine({
     drawTransitRoutes(f, workers);
 
     const clusterIdx = buildClusterIndexes(workers, standPts, baseCenters, md);
+    clusterIdxRef.current = clusterIdx;
     const drag = workerDragRef.current?.moved ? workerDragRef.current : null;
     const smooth = workerSmoothRef.current;
     const drawn = placeWorkers({ workers, clusterIdx, smooth, drag, trackedWorkerId, baseCenters, dtSec, pctToLogical });
@@ -456,8 +458,14 @@ export function useCanvasEngine({
         const sp = smooth.get(tw.id) || workerClusterPos(tw, clusterIdx);
         const pos = pctToLogical(sp.x, sp.y);
         const targetZoom = 1.8;
-        setPanOffset({ x: width / 2 - pos.x * targetZoom, y: height / 2 - pos.y * targetZoom });
-        setZoomScale(targetZoom);
+        const targetPanX = width / 2 - pos.x * targetZoom;
+        const targetPanY = height / 2 - pos.y * targetZoom;
+        if (Math.abs(targetPanX - panOffset.x) > 0.05 || Math.abs(targetPanY - panOffset.y) > 0.05) {
+          setPanOffset({ x: targetPanX, y: targetPanY });
+        }
+        if (Math.abs(targetZoom - zoomScale) > 0.001) {
+          setZoomScale(targetZoom);
+        }
       }
     }
 
@@ -473,8 +481,8 @@ export function useCanvasEngine({
     if (!el) return;
     const onNativeWheel = (e: WheelEvent) => {
       e.preventDefault();
-      setHoverTooltip(null);
-      setHoveredNodeId(null);
+      setHoverTooltip(prev => (prev === null ? prev : null));
+      setHoveredNodeId(prev => (prev === null ? prev : null));
       const zoomFactor = e.deltaY < 0 ? 1.15 : 0.85;
       setZoomScale(prevScale => {
         userMovedViewRef.current = true;
@@ -576,7 +584,7 @@ export function useCanvasEngine({
 
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
-    setHoverTooltip(null);
+    setHoverTooltip(prev => (prev === null ? prev : null));
     downAtRef.current = { x: e.clientX, y: e.clientY };
     if (trackedWorkerId && onStopTracking) onStopTracking();
     // Свободный сотрудник под курсором или на базе под курсором — тащим его, а не карту
@@ -605,7 +613,7 @@ export function useCanvasEngine({
 
   /** Сотрудник под курсором — по тем же позициям, что на экране */
   const workerAt = (lx: number, ly: number, radius: number): Worker | null => {
-    const clusterIdx = buildClusterIndexes(workersRef.current, standPts, baseCenters, markerDensity(scene.k));
+    const clusterIdx = clusterIdxRef.current ?? buildClusterIndexes(workersRef.current, standPts, baseCenters, markerDensity(scene.k));
     const r = radius * markerScale(zoomScale) * markerDensity(scene.k);
     for (const worker of workersRef.current) {
       const sp = workerSmoothRef.current.get(worker.id) || workerClusterPos(worker, clusterIdx);
@@ -637,7 +645,7 @@ export function useCanvasEngine({
       wd.lx = Math.max(0, Math.min(FIELD_W, lx));
       wd.ly = Math.max(0, Math.min(FIELD_H, ly));
       if (!wd.moved) { wd.moved = true; setIsDraggingWorker(true); }
-      setHoverTooltip(null);
+      setHoverTooltip(prev => (prev === null ? prev : null));
       return;
     }
     if (isDragging) {
@@ -714,8 +722,8 @@ export function useCanvasEngine({
       }
     }
 
-    setHoveredNodeId(foundNodeId);
-    setHoverTooltip(foundHit);
+    setHoveredNodeId(prev => (prev === foundNodeId ? prev : foundNodeId));
+    setHoverTooltip(prev => (foundHit === null && prev === null ? prev : foundHit));
   };
 
   const handleMouseUp = () => {
@@ -733,21 +741,21 @@ export function useCanvasEngine({
 
   const handleMouseLeave = () => {
     handleMouseUp();
-    setHoverTooltip(null);
-    setHoveredNodeId(null);
+    setHoverTooltip(prev => (prev === null ? prev : null));
+    setHoveredNodeId(prev => (prev === null ? prev : null));
   };
 
   useEffect(() => {
     const handleBlur = () => {
-      setHoverTooltip(null);
-      setHoveredNodeId(null);
+      setHoverTooltip(prev => (prev === null ? prev : null));
+      setHoveredNodeId(prev => (prev === null ? prev : null));
     };
     window.addEventListener('blur', handleBlur);
     return () => window.removeEventListener('blur', handleBlur);
   }, []);
 
   const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    setHoverTooltip(null);
+    setHoverTooltip(prev => (prev === null ? prev : null));
     if (suppressClickRef.current) { suppressClickRef.current = false; return; }
     if (!containerRef.current) return;
     const { lx, ly } = toLogical(e);

@@ -24,12 +24,13 @@
  * без пароля.
  */
 import http from 'node:http';
-import { existsSync, statSync, createReadStream } from 'node:fs';
+import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createIntegration } from './integration/api.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { WebSocketServer } from 'ws';
-import { hashPassword, safeEqual, signToken, verifyPassword, verifyToken } from './auth.mjs';
+import { hashPassword, hashPasswordAsync, safeEqual, signToken, verifyPasswordAsync, verifyToken } from './auth.mjs';
 import { ROLES, COMMAND_ERROR_TEXT } from './host.mjs';
 import { RoomManager } from './rooms.mjs';
 import { parseShiftId } from './ids.mjs';
@@ -42,6 +43,8 @@ import { parseCall, melAdvice, explainDispatch, shiftSummary, copilotQuery } fro
 const TOKEN_TTL_SEC = 12 * 3600;
 /** Токен инженера живёт одну смену: телефон теряют и оставляют чаще, чем диспетчерскую */
 const ENGINEER_TOKEN_TTL_SEC = 8 * 3600;
+/** Предвычисленный dummy-хэш для выравнивания времени ответа при неизвестном логине */
+const DUMMY_PASS_HASH = hashPassword('x');
 /**
  * Токен продления (typ: refresh): по нему клиент сам получает новую пару до истечения рабочего.
  * Диспетчерская не вылетает из смены посреди работы; инженер — одну смену, как и раньше.
@@ -1284,7 +1287,7 @@ export function createApp({
           entered = { room: picked.room, picked };
         } else entered = enterShift(ctx, login, role, body);
         // Выбранная роль — роль по умолчанию для следующих входов; переключаться можно и потом
-        store.putUser(login, hashPassword(password), role);
+        store.putUser(login, await hashPasswordAsync(password), role);
         if (!openStand) grant(entered.room.code, login);
         const session = { role, login, room: entered.room.code, ...deviceOf(body) };
         store.addEvent(now(), login, 'registered', { ip: ctx.ip, ...(session.dev ? { device: session.dev } : {}) }, session.room);
@@ -1306,7 +1309,7 @@ export function createApp({
         let createdPin = null;
         if (user) {
           // Открытый стенд: учётные записи диспетчерской — без пароля
-          if (!((openStand && password === '') || verifyPassword(password, user.passHash))) loginFailed(ctx, login, 'password');
+          if (!((openStand && password === '') || await verifyPasswordAsync(password, user.passHash))) loginFailed(ctx, login, 'password');
           if (openStand) {
             // Открытый стенд: в свою смену; без кода — новая
             picked = body.room ? { room: rooms.get(body.room) ?? null, resumed: null, from: null } : pickRoomFor(ctx, body.resume, ownerOf({ login: user.login }));
@@ -1333,7 +1336,7 @@ export function createApp({
             session = { role: ROLES.ENGINEER, login: workerId, workerId, room: room.code, ...deviceOf(body) };
           } else {
             // Неизвестный логин не должен отвечать быстрее неверного пароля
-            verifyPassword(password, hashPassword('x'));
+            await verifyPasswordAsync(password, DUMMY_PASS_HASH);
             if (room) pinMisses.hit(room.code);
             loginFailed(ctx, login, room ? 'worker_or_pin' : 'room');
           }
@@ -1352,8 +1355,8 @@ export function createApp({
         const body = await readJson(ctx.req);
         const login = String(body.login ?? '').slice(0, 64);
         const user = store.getUser(login) ?? store.getUser(login.toLowerCase());
-        if (!user) { verifyPassword(String(body.password ?? ''), hashPassword('x')); loginFailed(ctx, login, 'password'); }
-        if (!((openStand && body.password === '') || verifyPassword(String(body.password ?? ''), user.passHash))) loginFailed(ctx, login, 'password');
+        if (!user) { await verifyPasswordAsync(String(body.password ?? ''), DUMMY_PASS_HASH); loginFailed(ctx, login, 'password'); }
+        if (!((openStand && body.password === '') || await verifyPasswordAsync(String(body.password ?? ''), user.passHash))) loginFailed(ctx, login, 'password');
         return { login: user.login, role: user.role, shifts: shiftsOf(user.login) };
       }
     },
@@ -1527,12 +1530,18 @@ export function createApp({
         `public/${filename}`
       ];
       let found = null;
+      let fileStat = null;
       for (const p of candidates) {
         const full = resolve(p);
-        if (existsSync(full)) { found = full; break; }
+        try {
+          fileStat = await stat(full);
+          found = full;
+          break;
+        } catch {
+          // файл не найден или недоступен
+        }
       }
-      if (found) {
-        const stat = statSync(found);
+      if (found && fileStat) {
         const headers = {
           'x-request-id': ctx.reqId,
           'x-content-type-options': 'nosniff',
@@ -1546,13 +1555,13 @@ export function createApp({
         if (range && req.method === 'GET') {
           const parts = range.replace(/bytes=/, '').split('-');
           const start = parseInt(parts[0], 10);
-          const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
-          if (start >= stat.size || end >= stat.size) {
-            res.writeHead(416, { 'content-range': `bytes */${stat.size}` });
+          const end = parts[1] ? parseInt(parts[1], 10) : fileStat.size - 1;
+          if (start >= fileStat.size || end >= fileStat.size) {
+            res.writeHead(416, { 'content-range': `bytes */${fileStat.size}` });
             res.end();
             return;
           }
-          headers['content-range'] = `bytes ${start}-${end}/${stat.size}`;
+          headers['content-range'] = `bytes ${start}-${end}/${fileStat.size}`;
           headers['content-length'] = String(end - start + 1);
           res.writeHead(206, headers);
           const stream = createReadStream(found, { start, end });
@@ -1562,7 +1571,7 @@ export function createApp({
           return;
         }
 
-        headers['content-length'] = String(stat.size);
+        headers['content-length'] = String(fileStat.size);
         res.writeHead(200, headers);
         if (req.method === 'HEAD') {
           res.end();
