@@ -1883,7 +1883,8 @@ export class ShiftEngine {
       standById: this.standById,
       calculateEta: this.calculateEta,
       findNaiveNearest: this.findNaiveNearest,
-      facilities: this.activeFacilities
+      facilities: this.activeFacilities,
+      simClockSec: this.simClockSec
     });
 
     if (!plan.changed && Object.keys(plan.waitingReasons).length === 0) {
@@ -2681,8 +2682,8 @@ export class ShiftEngine {
   private holdForPart() {
     const now = this.simClockSec;
     const minWaitMin = Math.max(this.regulation.mccDeferPartMin, PART_RESUME_LEAD_MIN + 10);
-    const toPark = this.tasks.filter(t => t.status === 'WORKING' && !t.closure && t.mcc?.phase === 'DECIDED'
-      && (t.mcc.decision === 'RECTIFY' || t.mcc.decision === 'AOG')
+    const toPark = this.tasks.filter(t => t.status === 'WORKING' && !t.closure
+      && (!this.regulation.mcc || (t.mcc?.phase === 'DECIDED' && (t.mcc.decision === 'RECTIFY' || t.mcc.decision === 'AOG')))
       && !!t.partPlan && t.partPlan.mode !== 'VIA_STORE' && t.partPlan.mode !== 'NONE'
       && !this.parts.partReady(t) && partRemainingMin(t, now, false) > minWaitMin);
     const toResume = this.tasks.filter(t => t.status === 'QUEUED' && t.partHold
