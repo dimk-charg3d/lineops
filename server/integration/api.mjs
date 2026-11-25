@@ -1358,7 +1358,8 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
               lon,
               accuracyM: acc,
               at: t,
-              allowStale: true
+              allowStale: true,
+              fromCloud: w.role !== 'ENGINEER'
             });
             applied = !err;
             if (err) rejectReason = err;

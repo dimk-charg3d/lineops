@@ -105,7 +105,33 @@ export function calculateTaskTransitProgressPct(task: OtoTask, workers: Worker[]
       continue;
     }
 
-    // Проекция текущей координаты (w.x, w.y) на полилинию полного маршрута
+    // Для расчётного движения (без живого GPS) считаем линейно по текущему сегменту pathWaypoints,
+    // чтобы пересечения/петли маршрута и смена плеча на парковке не вызывали скачков проекции.
+    if (!w.gps?.live && w.pathWaypoints && w.pathWaypoints.length >= 2) {
+      let remTotal = 0;
+      const remCum: number[] = [0];
+      for (let i = 0; i < w.pathWaypoints.length - 1; i++) {
+        remTotal += Math.hypot((w.pathWaypoints[i + 1].x - w.pathWaypoints[i].x) * scaleX, (w.pathWaypoints[i + 1].y - w.pathWaypoints[i].y) * scaleY);
+        remCum.push(remTotal);
+      }
+      const idx = Math.max(0, Math.min(w.pathWaypoints.length - 2, w.currentSegmentIndex ?? 0));
+      const ax = w.pathWaypoints[idx].x * scaleX;
+      const ay = w.pathWaypoints[idx].y * scaleY;
+      const bx = w.pathWaypoints[idx + 1].x * scaleX;
+      const by = w.pathWaypoints[idx + 1].y * scaleY;
+      const dx = bx - ax;
+      const dy = by - ay;
+      const segLen2 = dx * dx + dy * dy;
+      const t = segLen2 < 1e-6
+        ? 0
+        : Math.max(0, Math.min(1, ((w.x * scaleX - ax) * dx + (w.y * scaleY - ay) * dy) / segLen2));
+      const traveledOnPath = remCum[idx] + t * Math.hypot(dx, dy);
+      const remainingDist = Math.max(0, remTotal - traveledOnPath);
+      sumProgress += Math.min(1.0, Math.max(0.0, 1 - remainingDist / totalDist));
+      continue;
+    }
+
+    // Проекция текущей координаты (w.x, w.y) на полилинию полного маршрута (живой GPS)
     let bestDist = Infinity;
     let bestS = 0;
 

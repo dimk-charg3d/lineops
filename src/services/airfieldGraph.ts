@@ -624,10 +624,11 @@ export function calculateModularWorkerEta(
   stand: Stand,
   elements: AirportElement[],
   connections: AirportConnection[],
-  requiredVehicle?: VehicleKind
+  requiredVehicle?: VehicleKind,
+  forceWalk = false
 ): TaskCrewMember {
   const ws = getWeatherSpeeds();
-  const isVehicle = worker.vehicle === 'APRON_VEHICLE';
+  const isVehicle = !forceWalk && worker.vehicle === 'APRON_VEHICLE';
   const walkKmH = ws.pedestrianKmH * walkFactorOf(worker);
   const speedKmH = isVehicle ? ws.vehicleKmH : walkKmH;
   const speedMetersPerMin = (speedKmH * 1000) / 60;
@@ -644,7 +645,7 @@ export function calculateModularWorkerEta(
   // Пеший сотрудник: вариант «до автопарка пешком → на машине до стоянки».
   // Нужна спецтехника — через автопарк едут все, у кого её ещё нет на руках
   const hasRequired = !!requiredVehicle && !!worker.borrowedVehicleFrom && worker.borrowedVehicleKind === requiredVehicle;
-  if (!isVehicle || (requiredVehicle && !hasRequired)) {
+  if (!forceWalk && (!isVehicle || (requiredVehicle && !hasRequired))) {
     const walkMpm = (walkKmH * 1000) / 60;
     const driveMpm = (ws.vehicleKmH * 1000) / 60;
     let best: { eta: number; dist: number; waypoints: { x: number; y: number }[]; label: string; id: string } | null = null;

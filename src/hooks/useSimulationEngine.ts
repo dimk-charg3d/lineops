@@ -306,8 +306,8 @@ export function useSimulationEngine(
     return engineRef.current!.crewOptions(taskId);
   }, [syncLocalCopy]);
   /** Полуавтомат: диспетчер одобрил бригаду (пустой список — отдать вызов системе) */
-  const approveCrew = useCallback((taskId: string, workerIds: string[], edited: boolean) =>
-    send({ type: 'APPROVE_CREW', taskId, workerIds, edited }), [send]);
+  const approveCrew = useCallback((taskId: string, workerIds: string[], edited: boolean, walkWorkerIds?: string[]) =>
+    send({ type: 'APPROVE_CREW', taskId, workerIds, edited, ...(walkWorkerIds?.length ? { walkWorkerIds } : {}) }), [send]);
 
   const runAlgorithmBenchmark = useCallback((): AlgorithmBenchmarkResult[] => {
     syncLocalCopy();

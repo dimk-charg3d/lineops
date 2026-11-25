@@ -737,6 +737,7 @@ export class ShiftHost {
    */
   positionFix(p) {
     if (!p || typeof p.workerId !== 'string') return 'bad_position';
+    if (p.fromCloud && this.hasConnectedEngineer(p.workerId)) return 'phone_connected';
     if (!this.engine.getState().workers.some(w => w.id === p.workerId)) return 'unknown_worker';
     if (p.at !== undefined) {
       const at = Date.parse(p.at);
@@ -758,7 +759,7 @@ export class ShiftHost {
     }
     if (![point.x, point.y].every(Number.isFinite) || point.x < 0 || point.x > 100 || point.y < 0 || point.y > 100) return 'outside_map';
 
-    // Фильтрация выбросов GPS: невозможные скачки координат (speed > 25 m/s)
+    // Фильтрация выбросов GPS: невозможные скачки координат (speed > 60 m/s; учитывает ускорение x5 во внешнем трекере)
     const atMs = p.at !== undefined ? Date.parse(p.at) : this.now();
     this.lastWorkerFixes ??= new Map();
     const prev = this.lastWorkerFixes.get(p.workerId);
@@ -770,7 +771,7 @@ export class ShiftHost {
         const scaleY = isVdnkh ? 15.4 : 28.0;
         const distM = Math.hypot((point.x - prev.x) * scaleX, (point.y - prev.y) * scaleY);
         const speedMps = distM / dtSec;
-        if (speedMps > 23.5) {
+        if (speedMps > 60.0) {
           return 'outlier_speed';
         }
       }
@@ -778,7 +779,7 @@ export class ShiftHost {
     if (!prev || !Number.isFinite(prev.at) || atMs >= prev.at) {
       this.lastWorkerFixes.set(p.workerId, { x: point.x, y: point.y, at: atMs });
     }
-    this.engine.dispatch({ type: 'GPS_FIX', workerId: p.workerId, x: point.x, y: point.y, accuracyM });
+    this.engine.dispatch({ type: 'GPS_FIX', workerId: p.workerId, x: point.x, y: point.y, accuracyM, ...(Number.isFinite(atMs) ? { atMs } : {}) });
     return null;
   }
 
@@ -826,6 +827,13 @@ export class ShiftHost {
   /** Для итогов архива: кто за пультом бывал и сколько инженеров подключалось */
   archiveInfo() {
     return { desks: [...this.seenDesks].sort(), engineers: this.seenEngineers.size };
+  }
+
+  hasConnectedEngineer(workerId) {
+    for (const c of this.clients) {
+      if (c.role === ROLES.ENGINEER && c.workerId === workerId) return true;
+    }
+    return false;
   }
 
   engineerIds() {
