@@ -9,7 +9,7 @@
  * ============================================================================
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Cpu, Footprints, Minus, Plus, RotateCcw, Users, X } from 'lucide-react';
+import { Check, Cpu, Minus, Plus, RotateCcw, Users, X } from 'lucide-react';
 import type { OtoTask } from '../types';
 import type { CrewOption, CrewOptions } from '../engine';
 import { PRIORITY_LABEL } from './panel/helpers';
@@ -21,7 +21,7 @@ interface Props {
   simClockSec: number;
   /** Сколько ещё вызовов ждут одобрения, кроме этого */
   othersWaiting: number;
-  onApprove: (workerIds: string[], edited: boolean, walkWorkerIds?: string[]) => void;
+  onApprove: (workerIds: string[], edited: boolean) => void;
   onAuto: () => void;
   onLater: () => void;
 }
@@ -43,7 +43,6 @@ function coverage(need: CrewOptions['need'], chosen: CrewOption[]) {
 
 export const CrewBuilderModal: React.FC<Props> = ({ task, options, simClockSec, othersWaiting, onApprove, onAuto, onLater }) => {
   const [selected, setSelected] = useState<string[]>([]);
-  const [walkIds, setWalkIds] = useState<Set<string>>(() => new Set());
   const [showAll, setShowAll] = useState(false);
   const seeded = useRef<string | null>(null);
 
@@ -52,7 +51,6 @@ export const CrewBuilderModal: React.FC<Props> = ({ task, options, simClockSec, 
     if (!options || seeded.current === task.id) return;
     seeded.current = task.id;
     setSelected(options.proposal);
-    setWalkIds(new Set());
   }, [options, task.id]);
 
   useEffect(() => {
@@ -83,36 +81,18 @@ export const CrewBuilderModal: React.FC<Props> = ({ task, options, simClockSec, 
 
   const add = (id: string) => setSelected(s => (s.includes(id) ? s : [...s, id]));
   const remove = (id: string) => setSelected(s => s.filter(x => x !== id));
-  const toggleWalk = (id: string) => setWalkIds(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
-  const chosenWalkIds = chosenIds.filter(id => walkIds.has(id));
 
-  const row = (w: CrewOption, action: React.ReactNode, mark?: React.ReactNode) => {
-    const isWalk = walkIds.has(w.workerId);
-    return (
-      <div key={w.workerId} className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg" style={{ background: 'var(--surface-2)' }}>
-        <span className="ui-tag num shrink-0">{w.categoryCode}</span>
-        <div className="flex-1 min-w-0">
-          <div className="text-[13px] font-medium truncate">{w.workerName}{mark}</div>
-          <div className="text-[11.5px] truncate" style={{ color: isWalk ? 'var(--accent-text)' : 'var(--text-3)' }}>
-            {isWalk ? 'Пешком (принуд.)' : w.vehicleLabel}{w.fits.length === 0 ? ' · без допуска к этому вызову' : ''}
-          </div>
-        </div>
-        <span className="num text-[13px] font-semibold shrink-0" style={{ color: etaColor(w.etaMinutes) }}>{fmtMin(w.etaMinutes)} мин</span>
-        <button
-          type="button"
-          className="ui-btn ui-btn-sm"
-          onClick={() => toggleWalk(w.workerId)}
-          aria-pressed={isWalk}
-          aria-label={`Отправить ${w.workerName} пешком`}
-          title={isWalk ? 'Принудительно пешком (включено)' : 'Отправить принудительно пешком'}
-          style={isWalk ? { background: 'var(--accent-soft)', color: 'var(--accent-text)', borderColor: 'var(--accent)' } : undefined}
-        >
-          <Footprints size={13} />
-        </button>
-        {action}
+  const row = (w: CrewOption, action: React.ReactNode, mark?: React.ReactNode) => (
+    <div key={w.workerId} className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg" style={{ background: 'var(--surface-2)' }}>
+      <span className="ui-tag num shrink-0">{w.categoryCode}</span>
+      <div className="flex-1 min-w-0">
+        <div className="text-[13px] font-medium truncate">{w.workerName}{mark}</div>
+        <div className="text-[11.5px] truncate" style={{ color: 'var(--text-3)' }}>{w.vehicleLabel}{w.fits.length === 0 ? ' · без допуска к этому вызову' : ''}</div>
       </div>
-    );
-  };
+      <span className="num text-[13px] font-semibold shrink-0" style={{ color: etaColor(w.etaMinutes) }}>{fmtMin(w.etaMinutes)} мин</span>
+      {action}
+    </div>
+  );
 
   return (
     <div
@@ -217,7 +197,7 @@ export const CrewBuilderModal: React.FC<Props> = ({ task, options, simClockSec, 
 
         {/* Решение */}
         <div className="px-5 py-3 flex items-center gap-2 flex-wrap border-t" style={{ borderColor: 'var(--border)' }}>
-          <button type="button" className="ui-btn ui-btn-primary" style={{ height: 38 }} disabled={!options || chosen.length === 0} onClick={() => onApprove(chosenIds, edited || chosenWalkIds.length > 0, chosenWalkIds)}>
+          <button type="button" className="ui-btn ui-btn-primary" style={{ height: 38 }} disabled={!options || chosen.length === 0} onClick={() => onApprove(chosenIds, edited)}>
             <Check size={16} /> {edited ? 'Отправить свою бригаду' : 'Одобрить и отправить'} ({chosen.length})
           </button>
           <button type="button" className="ui-btn" style={{ height: 38 }} onClick={onAuto} title="Бригаду подберёт система, как в автомате">

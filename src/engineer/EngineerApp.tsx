@@ -24,7 +24,7 @@ import { LinkStatus, ServerLink, Session, WorkerOption, apiFetch, fetchWorkers, 
 import { EngineerFeed, selectEngineerView } from '../components/EngineerFeed';
 import { CATEGORY_WORD, EngineerProfile } from '../components/EngineerProfile';
 import { AogAlarm, AogRaisedBanner, aogNoticeKey, isAogAlarm, isAogRaisedNotice, useAogAlarmSound, useAogNoticeAcks } from '../components/AogAlarm';
-import { CategoryCode, CrewNotification, MccFinding, MelCategory, TaskPriority, Worker, OtoTask } from '../types';
+import { CategoryCode, CrewNotification, MccFinding, TaskPriority, Worker, OtoTask } from '../types';
 import { useEngineerScene } from '../hooks/useEngineerScene';
 import { formatSimClock } from '../utils/time';
 import { GpsMapper, GpsProblem, watchGps } from '../services/gpsTracker';
@@ -464,7 +464,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   // AOG по своему вызову: автора (инженер) и сотрудника сервер ставит сам
   const setPriority = useCallback((taskId: string, priority: TaskPriority) => act({ type: 'SET_PRIORITY', taskId, priority }), [act]);
   // Что нашёл при осмотре: сотрудника сервер ставит по входу
-  const finding = useCallback((taskId: string, f: MccFinding, note?: string, mel?: { melCategory?: MelCategory; dueDays?: number }) => act({ type: 'MCC_FINDING', taskId, finding: f, ...(note ? { note } : {}), ...(mel?.melCategory ? { melCategory: mel.melCategory } : {}), ...(mel?.dueDays != null ? { dueDays: mel.dueDays } : {}) }), [act]);
+  const finding = useCallback((taskId: string, f: MccFinding, note?: string) => act({ type: 'MCC_FINDING', taskId, finding: f, ...(note ? { note } : {}) }), [act]);
   // Завершение работы у борта («Работы выполнены»)
   const finishWork = useCallback((taskId: string, note?: string) => act({ type: 'FINISH_WORK', taskId, ...(note ? { note } : {}) }), [act]);
   // Доклад о прибытии к борту («Прибыл»)
@@ -541,7 +541,6 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
     if (status === 'open') {
       getOfflineGpsPoints().then(async pts => {
         if (!pts || pts.length === 0) return;
-        const chunk = pts.slice(0, 500);
         try {
           const res = await apiFetch('api/v1/track', undefined, {
             method: 'POST',
@@ -550,10 +549,10 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
               ...(session?.token ? { Authorization: `Bearer ${session.token}` } : {}),
               ...(session?.room ? { 'x-room': session.room } : {})
             },
-            body: JSON.stringify({ points: chunk })
+            body: JSON.stringify({ points: pts })
           });
-          if (res.ok || res.status === 400) {
-            await clearOfflineGpsPoints(chunk.length);
+          if (res.ok) {
+            await clearOfflineGpsPoints(pts.length);
             const remain = await getOfflineGpsCount();
             setOfflineCount(remain);
           }
@@ -596,8 +595,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
         if (linkRef.current && status === 'open') {
           getOfflineGpsPoints().then(async pending => {
             if (pending.length > 0) {
-              const chunk = pending.slice(0, 500);
-              const batch = [...chunk, pt];
+              const batch = [...pending, pt];
               try {
                 const res = await apiFetch('api/v1/track', undefined, {
                   method: 'POST',
@@ -608,10 +606,9 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
                   },
                   body: JSON.stringify({ points: batch })
                 });
-                if (res.ok || res.status === 400) {
-                  await clearOfflineGpsPoints(chunk.length);
-                  const remain = await getOfflineGpsCount();
-                  setOfflineCount(remain);
+                if (res.ok) {
+                  await clearOfflineGpsPoints(pending.length);
+                  setOfflineCount(0);
                 } else {
                   await saveOfflineGpsPoint(pt);
                   const c = await getOfflineGpsCount();
@@ -975,7 +972,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   return (
     <Shell
       title={me ? `${me.name} · ${CATEGORY_WORD[me.categoryCode]}` : 'LineOps · инженер'}
-      statusText={`${online ? 'прод жив' : `нет связи · данные на ${snapshot?.simClockSec != null ? new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : '—'}`}${queued.length ? ` · ждут отправки: ${queued.length}` : ''}`}
+      statusText={`${online ? 'прод жив' : 'прод упал :('}${queued.length ? ` · ждут отправки: ${queued.length}` : ''}`}
       statusOk={online}
       clock={snapshot?.simClockSec}
       profile={view?.worker ? <EngineerProfile worker={view.worker} /> : undefined}
@@ -1037,7 +1034,6 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
           onWithdraw={withdraw}
           onSetPriority={setPriority}
           onFinding={finding}
-          deferredDefects={snapshot?.deferredDefects}
           onFinishWork={finishWork}
           onArriveOnSite={arriveOnSite}
           scene={scene}
@@ -1185,17 +1181,7 @@ const TabEngineer: React.FC = () => {
   const respond = (notificationId: string, accept: boolean) => channelRef.current?.postMessage({ t: 'respond', notificationId, accept });
   const withdraw = (notificationId: string, reason: string) => channelRef.current?.postMessage({ t: 'withdraw', notificationId, reason });
   const setPriority = (taskId: string, priority: TaskPriority) => { if (workerId) channelRef.current?.postMessage({ t: 'priority', workerId, taskId, priority }); };
-  const finding = (taskId: string, f: MccFinding, note?: string, mel?: { melCategory?: MelCategory; dueDays?: number }) => {
-    if (workerId) channelRef.current?.postMessage({
-      t: 'finding',
-      workerId,
-      taskId,
-      finding: f,
-      ...(note ? { note } : {}),
-      ...(mel?.melCategory ? { melCategory: mel.melCategory } : {}),
-      ...(mel?.dueDays != null ? { dueDays: mel.dueDays } : {})
-    });
-  };
+  const finding = (taskId: string, f: MccFinding, note?: string) => { if (workerId) channelRef.current?.postMessage({ t: 'finding', workerId, taskId, finding: f, ...(note ? { note } : {}) }); };
   const finishWork = (taskId: string) => channelRef.current?.postMessage({ t: 'finish', taskId });
   const arriveOnSite = (taskId: string) => channelRef.current?.postMessage({ t: 'arrived', taskId });
   const alarm = isAogAlarm(view?.current as CrewNotification | undefined);
@@ -1278,7 +1264,6 @@ const TabEngineer: React.FC = () => {
           onWithdraw={withdraw}
           onSetPriority={setPriority}
           onFinding={finding}
-          deferredDefects={snapshot?.deferredDefects}
           onFinishWork={finishWork}
           onArriveOnSite={arriveOnSite}
           scene={scene}

@@ -15026,18 +15026,3 @@ export const VDNKH_CREW_PRESET: VdnkhCrewPresetItem[] = [
     phone: '+7 (999) 000-0007'
   }
 ];
-
-export interface VdnkhVehiclePresetItem {
-  id: string;
-  callsign: string;
-  model: string;
-  x: number;
-  y: number;
-}
-
-/** Спецтранспорт полигона ВДНХ по официальным геоданным финала (service_vehicles_positions.geojson) */
-export const VDNKH_VEHICLES: VdnkhVehiclePresetItem[] = [
-  { id: 'vehicle-01', callsign: 'Ларгус', model: 'Лада Ларгус', x: 57.31, y: 39.55 },
-  { id: 'vehicle-02', callsign: 'Logan', model: 'Renault Logan', x: 39.03, y: 65.30 },
-  { id: 'vehicle-03', callsign: 'Самокат', model: 'Самокат', x: 53.00, y: 34.23 }
-];

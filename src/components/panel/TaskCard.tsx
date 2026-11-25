@@ -377,14 +377,8 @@ export function renderTask(m: PanelModel, task: OtoTask) {
               </div>
             </div>
           ) : (
-            <button
-              type="button"
-              className="inline-flex items-center p-0.5 text-[var(--danger)] hover:opacity-80 cursor-pointer"
-              onClick={() => setCancelAsk(task.id)}
-              title="Отменить вызов"
-              aria-label="Отменить вызов"
-            >
-              <X className="w-3.5 h-3.5" />
+            <button className="ui-btn ui-btn-sm ui-btn-danger" onClick={() => setCancelAsk(task.id)}>
+              <X className="w-3.5 h-3.5" /> Отменить вызов
             </button>
           ))}
         </div>

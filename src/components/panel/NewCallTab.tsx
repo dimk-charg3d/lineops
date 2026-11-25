@@ -90,8 +90,7 @@ export function renderNewCall(m: PanelModel) {
       <section>
         {(() => {
           const q = standQuery.trim();
-          const realStands = stands.filter(st => !st.offStand);
-          const filtered = q ? realStands.filter(st => matchesStandQuery(st, q)) : realStands;
+          const filtered = q ? stands.filter(st => matchesStandQuery(st, q)) : stands;
           const standButton = (st: Stand) => {
             const busy = tasks.some(t => t.status !== 'COMPLETED' && t.standId === st.id);
             return (

@@ -452,7 +452,6 @@ export class ShiftHost {
     this.lastPublish = 0;
     this.lastSnapshot = now();
     this.publishedVersion = -1;
-    this.snapshotVersion = -1;
     this.skippedPublish = false;
     this.revision = 0;
     this.chatMessages = [];
@@ -576,14 +575,10 @@ export class ShiftHost {
     }
 
     if (engineOk && now - this.lastSnapshot >= this.snapshotMs) {
-      if (this.engine.version !== this.snapshotVersion) {
-        try {
-          this.saveSnapshot();
-        } catch (err) {
-          this.#reportTickError('snapshot', err, now);
-        }
-      } else {
-        this.lastSnapshot = now;
+      try {
+        this.saveSnapshot();
+      } catch (err) {
+        this.#reportTickError('snapshot', err, now);
       }
     }
   }
@@ -591,7 +586,6 @@ export class ShiftHost {
   saveSnapshot() {
     this.lastSnapshot = this.now();
     this.store.saveSnapshot(this.lastSnapshot, this.engine.getState().simClockSec, this.engine.snapshot());
-    this.snapshotVersion = this.engine.version;
   }
 
   /** Разослать текущее состояние: диспетчерским — целиком, инженерам — их часть */
@@ -743,7 +737,6 @@ export class ShiftHost {
    */
   positionFix(p) {
     if (!p || typeof p.workerId !== 'string') return 'bad_position';
-    if (p.fromCloud && this.hasConnectedEngineer(p.workerId)) return 'phone_connected';
     if (!this.engine.getState().workers.some(w => w.id === p.workerId)) return 'unknown_worker';
     if (p.at !== undefined) {
       const at = Date.parse(p.at);
@@ -765,10 +758,7 @@ export class ShiftHost {
     }
     if (![point.x, point.y].every(Number.isFinite) || point.x < 0 || point.x > 100 || point.y < 0 || point.y > 100) return 'outside_map';
 
-    // Фильтрация выбросов GPS: невозможные скачки координат (speed > 60 m/s; допускает ускорение x5 во внешнем трекере)
-    if (Number.isFinite(p.speedMps) && p.speedMps > 60.0) {
-      return 'outlier_speed';
-    }
+    // Фильтрация выбросов GPS: невозможные скачки координат (speed > 25 m/s)
     const atMs = p.at !== undefined ? Date.parse(p.at) : this.now();
     this.lastWorkerFixes ??= new Map();
     const prev = this.lastWorkerFixes.get(p.workerId);
@@ -780,7 +770,7 @@ export class ShiftHost {
         const scaleY = isVdnkh ? 15.4 : 28.0;
         const distM = Math.hypot((point.x - prev.x) * scaleX, (point.y - prev.y) * scaleY);
         const speedMps = distM / dtSec;
-        if (speedMps > 60.0) {
+        if (speedMps > 23.5) {
           return 'outlier_speed';
         }
       }
@@ -788,7 +778,7 @@ export class ShiftHost {
     if (!prev || !Number.isFinite(prev.at) || atMs >= prev.at) {
       this.lastWorkerFixes.set(p.workerId, { x: point.x, y: point.y, at: atMs });
     }
-    this.engine.dispatch({ type: 'GPS_FIX', workerId: p.workerId, x: point.x, y: point.y, accuracyM, ...(Number.isFinite(atMs) ? { atMs } : {}) });
+    this.engine.dispatch({ type: 'GPS_FIX', workerId: p.workerId, x: point.x, y: point.y, accuracyM });
     return null;
   }
 
@@ -797,11 +787,9 @@ export class ShiftHost {
    */
   vehiclePositionFix(p) {
     if (!p || typeof p.vehicleId !== 'string') return 'bad_position';
-    const accuracyM = Number.isFinite(p.accuracyM) && p.accuracyM >= 0 ? p.accuracyM : 10;
-    if (accuracyM > 50) return 'outlier_accuracy';
     const point = Number.isFinite(p.lat) && Number.isFinite(p.lon) ? this.engine.geoToMap(p.lat, p.lon) : p;
     if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y) || point.x < 0 || point.x > 100 || point.y < 0 || point.y > 100) return 'outside_map';
-    this.engine.dispatch?.({ type: 'VEHICLE_GPS_FIX', vehicleId: p.vehicleId, x: point.x, y: point.y, accuracyM });
+    this.engine.dispatch?.({ type: 'VEHICLE_GPS_FIX', vehicleId: p.vehicleId, x: point.x, y: point.y, accuracyM: p.accuracyM ?? 10 });
     this.publish();
     return null;
   }
@@ -811,11 +799,9 @@ export class ShiftHost {
    */
   aircraftPositionFix(p) {
     if (!p || typeof p.aircraftId !== 'string') return 'bad_position';
-    const accuracyM = Number.isFinite(p.accuracyM) && p.accuracyM >= 0 ? p.accuracyM : 10;
-    if (accuracyM > 50) return 'outlier_accuracy';
     const point = Number.isFinite(p.lat) && Number.isFinite(p.lon) ? this.engine.geoToMap(p.lat, p.lon) : p;
     if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y) || point.x < 0 || point.x > 100 || point.y < 0 || point.y > 100) return 'outside_map';
-    this.engine.dispatch?.({ type: 'AIRCRAFT_GPS_FIX', aircraftId: p.aircraftId, x: point.x, y: point.y, accuracyM });
+    this.engine.dispatch?.({ type: 'AIRCRAFT_GPS_FIX', aircraftId: p.aircraftId, x: point.x, y: point.y, accuracyM: p.accuracyM ?? 10 });
     this.publish();
     return null;
   }
@@ -840,13 +826,6 @@ export class ShiftHost {
   /** Для итогов архива: кто за пультом бывал и сколько инженеров подключалось */
   archiveInfo() {
     return { desks: [...this.seenDesks].sort(), engineers: this.seenEngineers.size };
-  }
-
-  hasConnectedEngineer(workerId) {
-    for (const c of this.clients) {
-      if (c.role === ROLES.ENGINEER && c.workerId === workerId) return true;
-    }
-    return false;
   }
 
   engineerIds() {
@@ -988,11 +967,8 @@ export class ShiftHost {
         } catch { /* geoToMap safe */ }
       }
       if (![x, y, accuracyM].every(Number.isFinite) || x < 0 || x > 100 || y < 0 || y > 100 || accuracyM < 0) return;
+      // Защита от телепортаций и скачков со сверхчеловеческой скоростью (> 16 м/с = 57.6 км/ч)
       const now = this.now();
-      if (accuracyM > 250) {
-        this.store.addEvent(now, client.login, 'track_error', { obj: client.workerId, reason: 'outlier_accuracy', accuracyM }, this.roomCode);
-        return;
-      }
       const prevFix = client.lastGpsFix;
       if (prevFix) {
         const dtSec = Math.max(0.1, (now - prevFix.t) / 1000);
@@ -1000,8 +976,7 @@ export class ShiftHost {
         const scaleY = this.engine?.airfieldMode === 'VDNKH' ? 15.4 : 28;
         const distM = Math.hypot((x - prevFix.x) * scaleX, (y - prevFix.y) * scaleY);
         const speed = distM / dtSec;
-        if (speed > 23.5 && distM > 10.0) {
-          this.store.addEvent(now, client.login, 'track_error', { obj: client.workerId, reason: 'outlier_speed', speedMps: Number(speed.toFixed(1)) }, this.roomCode);
+        if (speed > 16.0 && distM > 10.0) {
           return;
         }
       }
@@ -1112,7 +1087,7 @@ export class ShiftHost {
     };
     if (!Array.isArray(this.chatMessages)) this.chatMessages = [];
     this.chatMessages.push(msg);
-    if (this.chatMessages.length > 200) this.chatMessages.shift();
+    if (this.chatMessages.length > 50) this.chatMessages.shift();
     try { this.store.addChatMessage?.(msg); } catch (e) { this.log.warn('chat_db_error', { err: String(e) }); }
 
     for (const c of this.clients) {
@@ -1295,17 +1270,7 @@ export class ShiftHost {
     // Кто сообщил находку и кто решил, ставит сервер по входу; тексты — без управляющих символов
     if (cmd.type === 'MCC_FINDING') {
       const note = cleanText(cmd.note, 200);
-      const melCategory = ['A', 'B', 'C', 'D'].includes(cmd.melCategory) ? cmd.melCategory : undefined;
-      const dueDays = Number.isInteger(cmd.dueDays) && cmd.dueDays >= 1 && cmd.dueDays <= 365 ? cmd.dueDays : undefined;
-      cmd = {
-        type: 'MCC_FINDING',
-        taskId: cmd.taskId,
-        finding: cmd.finding,
-        ...(client.role === ROLES.ENGINEER ? { workerId: client.workerId } : {}),
-        ...(note ? { note } : {}),
-        ...(melCategory ? { melCategory } : {}),
-        ...(dueDays !== undefined ? { dueDays } : {})
-      };
+      cmd = { type: 'MCC_FINDING', taskId: cmd.taskId, finding: cmd.finding, ...(client.role === ROLES.ENGINEER ? { workerId: client.workerId } : {}), ...(note ? { note } : {}) };
     }
     if (cmd.type === 'FINISH_WORK') {
       const note = cleanText(cmd.note, 200);
@@ -1454,7 +1419,7 @@ export class ShiftHost {
         if (typeof cmd.taskId !== 'string' || !MCC_DECISIONS.has(cmd.decision)) return 'bad_mcc';
         if (cmd.melRef !== undefined && (typeof cmd.melRef !== 'string' || cmd.melRef.length > 40)) return 'bad_mcc';
         if (cmd.comment !== undefined && (typeof cmd.comment !== 'string' || cmd.comment.length > 200)) return 'bad_mcc';
-        if (cmd.dueDays !== undefined && (!Number.isInteger(cmd.dueDays) || cmd.dueDays < 1 || cmd.dueDays > 365)) return 'bad_mcc';
+        if (cmd.dueDays !== undefined && !Number.isInteger(cmd.dueDays)) return 'bad_mcc';
         if (cmd.procedures !== undefined && (typeof cmd.procedures !== 'object' || cmd.procedures === null)) return 'bad_mcc';
         if (cmd.placard !== undefined && typeof cmd.placard !== 'boolean') return 'bad_mcc';
         return this.engine.checkMccDecision(cmd.taskId, cmd);
@@ -1802,18 +1767,6 @@ export class ShiftHost {
       sentAtMs: this.now(),
       simClockSec: Math.round(state.simClockSec),
       shiftStartHour: state.shiftStartHour,
-      ...(state.deferredDefects?.length ? {
-        deferredDefects: state.deferredDefects.map(d => ({
-          id: d.id,
-          ...(d.tailNumber ? { tailNumber: d.tailNumber } : {}),
-          ...(d.ata ? { ata: d.ata } : {}),
-          mel: d.mel,
-          ...(d.melRef ? { melRef: d.melRef } : {}),
-          dueAtMs: d.dueAtMs,
-          defectLabel: d.defectLabel,
-          openedAtMs: d.openedAtMs
-        }))
-      } : {}),
       airfield: { mode: state.airfieldMode, key: `${state.airfieldMode}:${this.airfieldRev}` },
       workers: me ? [{
         id: me.id,

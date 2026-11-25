@@ -4,23 +4,10 @@
  * смена и срок действия; сервер не хранит сессий, поэтому перезапуск не выкидывает
  * людей из системы. Пара токенов: короткий для работы и долгий (typ: refresh) для продления.
  */
-import { createHmac, randomBytes, scrypt, scryptSync, timingSafeEqual } from 'node:crypto';
-
-const scryptAsync = (password, salt, keylen) =>
-  new Promise((resolve, reject) => {
-    scrypt(password, salt, keylen, (err, derivedKey) => {
-      if (err) reject(err);
-      else resolve(derivedKey);
-    });
-  });
+import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 
 export function hashPassword(password, salt = randomBytes(16)) {
   const hash = scryptSync(password, salt, 32);
-  return `scrypt$${salt.toString('hex')}$${hash.toString('hex')}`;
-}
-
-export async function hashPasswordAsync(password, salt = randomBytes(16)) {
-  const hash = await scryptAsync(password, salt, 32);
   return `scrypt$${salt.toString('hex')}$${hash.toString('hex')}`;
 }
 
@@ -30,15 +17,6 @@ export function verifyPassword(password, stored) {
   const salt = Buffer.from(parts[1], 'hex');
   const expected = Buffer.from(parts[2], 'hex');
   const actual = scryptSync(String(password), salt, expected.length);
-  return timingSafeEqual(actual, expected);
-}
-
-export async function verifyPasswordAsync(password, stored) {
-  const parts = String(stored).split('$');
-  if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
-  const salt = Buffer.from(parts[1], 'hex');
-  const expected = Buffer.from(parts[2], 'hex');
-  const actual = await scryptAsync(String(password), salt, expected.length);
   return timingSafeEqual(actual, expected);
 }
 

@@ -30,25 +30,6 @@ import { OtoTask, Worker } from '../types';
  */
 const taskProgressCache = new Map<string, number>();
 
-const routeMetricsCache = new WeakMap<readonly { x: number; y: number }[], { totalDist: number; cumDist: number[] }>();
-
-function getRouteMetrics(fullPts: readonly { x: number; y: number }[]): { totalDist: number; cumDist: number[] } {
-  let cached = routeMetricsCache.get(fullPts);
-  if (cached) return cached;
-  const scaleX = 40.0;
-  const scaleY = 28.0;
-  let totalDist = 0;
-  const cumDist: number[] = [0];
-  for (let i = 0; i < fullPts.length - 1; i++) {
-    const d = Math.hypot((fullPts[i + 1].x - fullPts[i].x) * scaleX, (fullPts[i + 1].y - fullPts[i].y) * scaleY);
-    totalDist += d;
-    cumDist.push(totalDist);
-  }
-  cached = { totalDist, cumDist };
-  routeMetricsCache.set(fullPts, cached);
-  return cached;
-}
-
 export function resetTaskTransitProgress(taskId?: string): void {
   if (taskId) {
     taskProgressCache.delete(taskId);
@@ -70,7 +51,7 @@ export function resetTaskTransitProgress(taskId?: string): void {
  */
 export function calculateTaskTransitProgressPct(task: OtoTask, workers: Worker[]): number {
   if (task.status === 'WORKING' || task.status === 'COMPLETED' || task.status === 'AWAITING_CLOSE') {
-    taskProgressCache.delete(task.id);
+    taskProgressCache.set(task.id, 100);
     return 100;
   }
   if (task.status === 'QUEUED' || !task.crew || task.crew.length === 0) {
@@ -104,7 +85,13 @@ export function calculateTaskTransitProgressPct(task: OtoTask, workers: Worker[]
 
     const scaleX = 40.0;
     const scaleY = 28.0;
-    const { totalDist, cumDist } = getRouteMetrics(fullPts);
+    let totalDist = 0;
+    const cumDist: number[] = [0];
+    for (let i = 0; i < fullPts.length - 1; i++) {
+      const d = Math.hypot((fullPts[i + 1].x - fullPts[i].x) * scaleX, (fullPts[i + 1].y - fullPts[i].y) * scaleY);
+      totalDist += d;
+      cumDist.push(totalDist);
+    }
 
     if (totalDist <= 0.001) {
       sumProgress += 1.0;
@@ -118,28 +105,7 @@ export function calculateTaskTransitProgressPct(task: OtoTask, workers: Worker[]
       continue;
     }
 
-    // Для расчётного движения (без живого GPS) считаем линейно по текущему сегменту pathWaypoints,
-    // чтобы пересечения/петли маршрута и смена плеча на парковке не вызывали скачков проекции.
-    if (!w.gps?.live && w.pathWaypoints && w.pathWaypoints.length >= 2) {
-      const remMetrics = getRouteMetrics(w.pathWaypoints);
-      const idx = Math.max(0, Math.min(w.pathWaypoints.length - 2, w.currentSegmentIndex ?? 0));
-      const ax = w.pathWaypoints[idx].x * scaleX;
-      const ay = w.pathWaypoints[idx].y * scaleY;
-      const bx = w.pathWaypoints[idx + 1].x * scaleX;
-      const by = w.pathWaypoints[idx + 1].y * scaleY;
-      const dx = bx - ax;
-      const dy = by - ay;
-      const segLen2 = dx * dx + dy * dy;
-      const t = segLen2 < 1e-6
-        ? 0
-        : Math.max(0, Math.min(1, ((w.x * scaleX - ax) * dx + (w.y * scaleY - ay) * dy) / segLen2));
-      const traveledOnPath = remMetrics.cumDist[idx] + t * Math.hypot(dx, dy);
-      const remainingDist = Math.max(0, remMetrics.totalDist - traveledOnPath);
-      sumProgress += Math.min(1.0, Math.max(0.0, 1 - remainingDist / totalDist));
-      continue;
-    }
-
-    // Проекция текущей координаты (w.x, w.y) на полилинию полного маршрута (живой GPS)
+    // Проекция текущей координаты (w.x, w.y) на полилинию полного маршрута
     let bestDist = Infinity;
     let bestS = 0;
 
@@ -194,11 +160,8 @@ export function calculateTaskTransitProgressPct(task: OtoTask, workers: Worker[]
   const avg = sumProgress / count;
   const rawPct = Math.floor(avg * 100);
 
-  // Ограничиваем 99% до фактического прибытия в зону (100% ставится при WORKING_ON_SITE / WORKING).
-  // При расчётном движении (без живого GPS) прогресс строго монотонный и не откатывается назад.
-  const hasLiveGps = task.crew.some(m => workers.find(x => x.id === m.workerId)?.gps?.live);
-  const rawClamped = Math.min(99, Math.max(0, rawPct));
-  const filteredPct = hasLiveGps ? rawClamped : Math.max(prevProgress, rawClamped);
+  // Строгая монотонность: процент ни в коем случае не изменяется в меньшую сторону
+  const filteredPct = Math.min(99, Math.max(prevProgress, rawPct));
   taskProgressCache.set(task.id, filteredPct);
   if (task.transitProgressPct !== undefined || filteredPct > 0) {
     task.transitProgressPct = filteredPct;

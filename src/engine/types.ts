@@ -4,7 +4,7 @@ import type { DecisionBoard } from '../services/decisionBoard';
 import {
   Closure, ClosureFor, Emergency, EmergencyKind, EmergencyZone, Worker, OtoTask, TaskPriority, DispatchStat, WeatherMode, DayPart,
   DefectRequest, CustomFaultType, AirportElement, AirportConnection, AirfieldMode, CategoryCode, CrewNotification, PartPlan, PriorityActor, Stand, CrewRequirement, VehicleKind,
-  DeferredDefect, MccFinding, MelCategory
+  DeferredDefect, MccFinding
 } from '../types/index';
 import type { MccDecisionInput } from '../services/mcc';
 import type { FaultCatalogEntry, FaultCatalogState, FaultPatch } from '../constants/faultCatalog';
@@ -60,7 +60,7 @@ export type EngineCommand =
   | { type: 'UNASSIGN'; taskId: string; workerId: string; reason: string }
   | { type: 'MANUAL_ASSIGN'; taskId: string; workerId: string; reason?: string }
   /** Полуавтомат: диспетчер одобрил бригаду. workerIds пуст — отдать вызов ядру; edited — состав изменён против предложения */
-  | { type: 'APPROVE_CREW'; taskId: string; workerIds: string[]; edited?: boolean; walkWorkerIds?: string[]; by?: string; device?: string }
+  | { type: 'APPROVE_CREW'; taskId: string; workerIds: string[]; edited?: boolean; by?: string; device?: string }
   /** Начальник смены решает, снимать ли инженера с плановой работы ради критичного вызова */
   | { type: 'CASCADE_DECISION'; taskId: string; workerId: string; approve: boolean; role?: Role }
   | { type: 'UPDATE_WORKER'; workerId: string; updates: Partial<Worker> }
@@ -117,7 +117,7 @@ export type EngineCommand =
   /** С телефона: тревогу получил; sheltered — уже в укрытии. workerId на сервере ставится по входу */
   | { type: 'EMERGENCY_ACK'; workerId: string; sheltered?: boolean }
   /** Инженер после осмотра: что нашёл. workerId на сервере ставится по входу; без него — от диспетчерской или API */
-  | { type: 'MCC_FINDING'; taskId: string; finding: MccFinding; workerId?: string; note?: string; melCategory?: MelCategory; dueDays?: number }
+  | { type: 'MCC_FINDING'; taskId: string; finding: MccFinding; workerId?: string; note?: string }
   /** Решение MCC по дефекту: устранить, отложить по MEL, AOG, не подтвердился. by — кто решил (логин) */
   | ({ type: 'MCC_DECISION'; taskId: string; by?: string } & MccDecisionInput)
   | { type: 'SET_SPEED'; speed: number }
