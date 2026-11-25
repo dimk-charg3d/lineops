@@ -45,6 +45,7 @@ export function drawVehicles(f: Frame, workers: Worker[], hoveredNodeId: string 
       haloText(ctx, v.callsign, pos.x, pos.y + h * 0.75 + 1.5 * mk, T.parkingText, T.bg, 2.5 * k);
     }
     ctx.restore();
+    return;
   }
 
   const fac = hoveredNodeId ? scene.facilities.find(x => x.id === hoveredNodeId && x.kind === 'PARKING') : undefined;

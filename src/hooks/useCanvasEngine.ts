@@ -698,7 +698,7 @@ export function useCanvasEngine({
 
     if (!foundHit) {
       const fac = facilityAt(lx, ly);
-      if (fac) {
+      if (fac && fac.id !== 'PARK_APRON') {
         foundNodeId = fac.id;
         const here = workersAtBase(workersRef.current, fac.id, baseCenters);
         const pool = fac.kind === 'PARKING' ? parkingPool(fac.id) : null;

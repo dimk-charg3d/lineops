@@ -78,8 +78,8 @@ describe('движение по GPS', () => {
     const progressMid = task().transitProgressPct ?? 0;
     expect(progressMid).toBeGreaterThan(initialProgress);
 
-    // Движение вперед на 70% пути
-    const forwardIdx = Math.floor(waypoints.length * 0.7);
+    // Движение вперед на 55% пути (до зоны прибытия у борта)
+    const forwardIdx = Math.floor(waypoints.length * 0.55);
     const forwardPt = waypoints[forwardIdx];
     e.dispatch({ type: 'GPS_FIX', workerId: id(), x: forwardPt.x, y: forwardPt.y, accuracyM: 5 });
     go(1000);

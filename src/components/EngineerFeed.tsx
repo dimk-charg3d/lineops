@@ -616,8 +616,10 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                 <div key={n.id} className="flex items-center gap-2 rounded-xl px-2.5 py-2 text-[12px]" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
                   <span className="num font-semibold">{n.standLabel}</span>
                   <span className="truncate flex-1" style={{ color: 'var(--text-3)' }} title={n.closeReason}>{n.defectLabel}{n.status === 'CANCELLED' && n.closeReason ? ` · ${n.closeReason}` : ''}</span>
-                  <span className={`text-[11.5px] font-medium shrink-0 ${STATUS_TEXT[n.status].cls}`}>
-                    {n.status === 'DECLINED' && n.closeReason?.startsWith('нет ответа') ? 'нет ответа' : STATUS_TEXT[n.status].label}
+                  <span className={`text-[11.5px] font-medium shrink-0 ${n.status === 'ACCEPTED' ? 'text-[var(--ok)]' : STATUS_TEXT[n.status].cls}`}>
+                    {n.status === 'ACCEPTED'
+                      ? (n.closure === 'DEFERRED' ? 'отложен по MEL' : n.closure === 'NO_FAULT' ? 'не подтверждён' : 'успешно')
+                      : n.status === 'DECLINED' && n.closeReason?.startsWith('нет ответа') ? 'нет ответа' : STATUS_TEXT[n.status].label}
                   </span>
                 </div>
               ))}
