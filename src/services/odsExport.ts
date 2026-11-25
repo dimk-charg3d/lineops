@@ -577,10 +577,16 @@ export function buildClientAuditRows(
     }
 
     const viaMember = t.crew.find(m => m.viaParkingId);
-    if (viaMember || (t.partPlan && t.partPlan.mode === 'VIA_STORE')) {
+    const viaStore = !!(t.partPlan && t.partPlan.mode === 'VIA_STORE');
+    if (viaMember || viaStore) {
       const routeTs = baseTime + (t.startedAtSimSec ?? openedSec) * 1000 + 100;
       const parkingPart = viaMember?.viaParkingId ? ` (автопарк ${viaMember.viaParkingId})` : '';
-      const storePart = t.partPlan?.storeLabel ? ` → ${t.partPlan.storeLabel}` : '';
+      const storePart = viaStore && t.partPlan?.storeLabel ? ` → ${t.partPlan.storeLabel}` : '';
+      const prefix = viaMember && viaStore
+        ? 'Маршрут через 2 точки'
+        : viaMember
+          ? 'Маршрут через автопарк'
+          : 'Маршрут через склад ЗИП';
       rows.push({
         time: new Date(routeTs).toISOString(),
         kind: 'Служебное событие',
@@ -588,8 +594,8 @@ export function buildClientAuditRows(
         role: 'Диспетчер',
         type: 'route_via_stops',
         simSec: t.startedAtSimSec ?? openedSec,
-        summary: `Маршрут через 2 точки: база${parkingPart}${storePart} → стоянка ${t.standLabel || t.standId}`,
-        data: { taskId: t.id, viaParkingId: viaMember?.viaParkingId, storeId: t.partPlan?.storeId }
+        summary: `${prefix}: база${parkingPart}${storePart} → стоянка ${t.standLabel || t.standId}`,
+        data: { taskId: t.id, viaParkingId: viaMember?.viaParkingId, storeId: viaStore ? t.partPlan?.storeId : undefined }
       });
     }
 

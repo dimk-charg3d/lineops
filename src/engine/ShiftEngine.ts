@@ -150,6 +150,10 @@ function trimCompleted(list: OtoTask[]): OtoTask[] {
 
 /** Без новых точек дольше этого сигнал считается потерянным */
 const GPS_LOST_MS = 30_000;
+/** Если координаты GPS не меняются дольше этого порога при движении по вызову — переходим на расчётное движение */
+const GPS_STATIONARY_GRACE_MS = 5_000;
+/** Порог смещения (м), выше которого GPS-точка считается реальным перемещением */
+const GPS_MOVE_DEADBAND_M = 1.5;
 /** Телефон ближе этого к концу маршрута: инженер прибыл (порог 15 м, чтобы подходить вплотную к борту) */
 const GPS_ARRIVED_M = 10;
 /** id базовых позиций: по ним отличаем правку от добавленного типа */
@@ -164,7 +168,7 @@ export class ShiftEngine {
   /** Каталог смены: правки базовых позиций и добавленные типы (constants/faultCatalog) */
   private faultCatalog: FaultCatalogState = { overrides: {}, custom: [] };
   /** Последние точки с телефонов: в снимок не идут, после перезапуска свежих точек всё равно нет */
-  private gpsFixes = new Map<string, { x: number; y: number; accuracyM: number; relative?: boolean; at: number }>();
+  private gpsFixes = new Map<string, { x: number; y: number; accuracyM: number; relative?: boolean; at: number; movedAt: number }>();
   private activeStands: Stand[] = VDNKH_STANDS;
   private activeFacilities: Facility[] = VDNKH_FACILITIES;
   private standById = new Map<string, Stand>();
@@ -995,8 +999,9 @@ export class ShiftEngine {
     e.scenarios.scenarioSilent = new Set(snap.scenarioSilent ?? []);
     e.scenarios.demo = snap.demo ?? null;
     e.roster = snap.roster ?? { added: [], removed: [] };
-    // Фантомы снова встраиваются в расчёт пути (на Шереметьево)
-    e.phantoms = s.phantoms ?? [];
+    // Фантомы снова встраиваются в расчёт пути (на Шереметьево), но только те, по которым есть открытый вызов
+    const openPhantomStands = new Set(e.tasks.filter(t => t.status !== 'COMPLETED').map(t => t.standId));
+    e.phantoms = (s.phantoms ?? []).filter(p => openPhantomStands.has(p.id));
     for (const p of e.phantoms) {
       if (e.airfieldMode !== 'CUSTOM' && p.offStand) registerPhantom(p.id, p.x, p.y, p.offStand.zone);
       e.standById.set(p.id, p);
@@ -2250,9 +2255,7 @@ export class ShiftEngine {
       this.activeStands = this.activeStands.map(s => (s.id === targetStand.id ? updated : s));
       this.standById.set(updated.id, updated);
       this.touch();
-      return;
     }
-    this.placePhantom(cmd.aircraftId, cmd.x, cmd.y, 'B737-800');
   }
 
   private checkSlaJournal() {
@@ -2291,24 +2294,31 @@ export class ShiftEngine {
     const prev = this.gpsFixes.get(cmd.workerId);
     const nowMs = this.now();
     const fixAt = (typeof cmd.atMs === 'number' && Number.isFinite(cmd.atMs)) ? cmd.atMs : nowMs;
-    if (prev && prev.at) {
-      const dtSec = Math.max(0.1, (nowMs - prev.at) / 1000);
+    let distM = Infinity;
+    if (prev) {
       const scaleX = this.airfieldMode === 'VDNKH' ? 22.0 : 40.0;
       const scaleY = this.airfieldMode === 'VDNKH' ? 15.4 : 28.0;
-      const distM = Math.hypot((cmd.x - prev.x) * scaleX, (cmd.y - prev.y) * scaleY);
-      const speed = distM / dtSec;
-      // Скачок со сверхчеловеческой скоростью (> 16 м/с = 58 км/ч при дистанции > 10м) — отбрасываем
-      if (speed > 16.0 && distM > 10.0) {
-        return;
+      distM = Math.hypot((cmd.x - prev.x) * scaleX, (cmd.y - prev.y) * scaleY);
+      if (prev.at) {
+        const dtSec = Math.max(0.1, (nowMs - prev.at) / 1000);
+        const speed = distM / dtSec;
+        // Скачок со сверхчеловеческой скоростью (> 16 м/с = 58 км/ч при дистанции > 10м) — отбрасываем
+        if (speed > 16.0 && distM > 10.0) {
+          return;
+        }
       }
     }
-    this.gpsFixes.set(cmd.workerId, { x: cmd.x, y: cmd.y, accuracyM: cmd.accuracyM, relative: cmd.relative, at: nowMs });
+    const moved = !prev || distM > GPS_MOVE_DEADBAND_M;
+    const movedAt = moved ? nowMs : prev.movedAt;
+    this.gpsFixes.set(cmd.workerId, { x: cmd.x, y: cmd.y, accuracyM: cmd.accuracyM, relative: cmd.relative, at: nowMs, movedAt });
     this.workers = this.workers.map(w => {
       if (w.id !== cmd.workerId) return w;
+      const keepSimulatedPos = !moved
+        && (w.status === 'IN_TRANSIT' || w.status === 'RETURNING_TO_BASE')
+        && (nowMs - movedAt > GPS_STATIONARY_GRACE_MS);
       return {
         ...w,
-        x: cmd.x,
-        y: cmd.y,
+        ...(keepSimulatedPos ? {} : { x: cmd.x, y: cmd.y }),
         isLiveSession: true,
         offShift: false,
         gps: { live: true, accuracyM: cmd.accuracyM, lastAt: fixAt, ...(cmd.relative ? { relative: true } : {}) }
@@ -2320,7 +2330,8 @@ export class ShiftEngine {
   /**
    * Инженер с живым GPS стоит там, где телефон: движение по маршруту не считается, остаток пути
    * идёт от его точки. Рядом с концом маршрута остаётся только конец — дальше обычное прибытие.
-   * Сигнала нет дольше GPS_LOST_MS: движение считается по маршруту, как у всех. settled — двигать больше не надо.
+   * Если координаты GPS не меняются дольше GPS_STATIONARY_GRACE_MS или сигнала нет дольше GPS_LOST_MS:
+   * движение считается по маршруту, как у всех. settled — двигать больше не надо.
    */
   private followGps(worker: Worker): { worker: Worker; settled: boolean } {
     const fix = this.gpsFixes.get(worker.id);
@@ -2333,7 +2344,15 @@ export class ShiftEngine {
         settled: false
       };
     }
-    const placed: Worker = { ...worker, x: fix.x, y: fix.y, isLiveSession: true, offShift: false, gps: { live: true, accuracyM: fix.accuracyM, lastAt: worker.gps?.lastAt ?? fix.at, ...(fix.relative ? { relative: true } : {}) } };
+    const gpsMeta = { live: true, accuracyM: fix.accuracyM, lastAt: worker.gps?.lastAt ?? fix.at, ...(fix.relative ? { relative: true } : {}) };
+    if ((worker.status === 'IN_TRANSIT' || worker.status === 'RETURNING_TO_BASE')
+      && this.now() - fix.movedAt > GPS_STATIONARY_GRACE_MS) {
+      return {
+        worker: { ...worker, isLiveSession: true, offShift: false, gps: gpsMeta },
+        settled: false
+      };
+    }
+    const placed: Worker = { ...worker, x: fix.x, y: fix.y, isLiveSession: true, offShift: false, gps: gpsMeta };
     if (!worker.currentTaskId) {
       const freeStatus = worker.isPatrolPreference ? 'FREE_PATROLLING' : 'FREE_STATIONARY';
       const status = (worker.status === 'RETURNING_TO_BASE' || worker.status === 'WORKING_ON_SITE' || worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE')

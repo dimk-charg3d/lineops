@@ -104,4 +104,22 @@ describe('движение по GPS', () => {
     const progressAfterOutlier = task().transitProgressPct ?? 0;
     expect(progressAfterOutlier).toBeGreaterThanOrEqual(progressAfterBack);
   });
+
+  it('статичные точки GPS не замораживают инженера после назначения вызова', () => {
+    const { e, id, me, go } = setup();
+    go(500);
+    for (let i = 0; i < 400 && (me().status !== 'IN_TRANSIT' || me().awaitingAck); i++) go(500);
+    expect(me().status).toBe('IN_TRANSIT');
+    expect(me().awaitingAck).toBeFalsy();
+
+    const start = { x: me().x, y: me().y };
+    // Внешний трекер шлёт одну и ту же координату каждые 2 секунды
+    for (let i = 0; i < 5; i++) {
+      e.dispatch({ type: 'GPS_FIX', workerId: id(), x: start.x, y: start.y, accuracyM: 5 });
+      go(2000);
+    }
+
+    expect(me().gps?.live).toBe(true);
+    expect(Math.hypot(me().x - start.x, me().y - start.y)).toBeGreaterThan(0);
+  });
 });

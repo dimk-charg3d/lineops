@@ -412,12 +412,18 @@ export function buildTechLog(
     }
     for (const r of t.removedWorkers ?? []) events.push({ atSimSec: r.atSimSec, text: `${r.workerName} снят с вызова: ${r.reason}` });
     const viaMember = t.crew.find(m => m.viaParkingId);
-    if (viaMember) {
+    const viaStore = t.partPlan?.mode === 'VIA_STORE';
+    if (viaMember && viaStore) {
       const parkingName = viaMember.viaParkingId;
       const storeName = t.partPlan?.storeLabel || 'склад ЗИП';
       events.push({
         atSimSec: t.startedAtSimSec ?? openedAtSimSec,
         text: `Маршрут через 2 точки: база → автопарк (${parkingName}) → ${storeName} → стоянка ${t.standLabel}`
+      });
+    } else if (viaMember) {
+      events.push({
+        atSimSec: t.startedAtSimSec ?? openedAtSimSec,
+        text: `Маршрут через автопарк (${viaMember.viaParkingId}): база → автопарк → стоянка ${t.standLabel}`
       });
     }
     if (t.partPlan && t.partPlan.mode !== 'NONE') events.push({ atSimSec: t.partPlan.plannedAtSimSec, text: `Деталь: ${t.partPlan.explanation}` });
