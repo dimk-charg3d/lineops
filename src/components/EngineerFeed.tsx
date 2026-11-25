@@ -213,8 +213,8 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
     : Infinity;
   const targetStandId = current?.standLabel || current?.taskId || '';
   const isInsideStandPoly = targetStandId ? isPointInVdnkhZone(targetStandId, { x: worker.x, y: worker.y }, 8.0) : false;
-  // Попадание в полигон стоянки (с адаптивным буфером GPS 8 м) или радиус 25 м
-  const isNearStand = isInsideStandPoly || distToStandM <= 25 || isOnSite;
+  // Попадание в полигон стоянки (с адаптивным буфером GPS 8 м) или радиус 10 м
+  const isNearStand = isInsideStandPoly || distToStandM <= 10 || isOnSite;
 
   // Автофиксация прибытия к ВС через геозоны (Zero-Click Arrival):
   // Фиксация прибытия только при подтверждении минимум 2 точек подряд внутри геозоны
@@ -224,7 +224,7 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
       consecutiveInsideRef.current = 0;
       return;
     }
-    if (isInsideStandPoly || distToStandM <= 25) {
+    if (isInsideStandPoly || distToStandM <= 10) {
       consecutiveInsideRef.current += 1;
       if (consecutiveInsideRef.current >= 2) {
         onArriveOnSite(current.taskId);

@@ -160,8 +160,8 @@ export function calculateTaskTransitProgressPct(task: OtoTask, workers: Worker[]
   const avg = sumProgress / count;
   const rawPct = Math.floor(avg * 100);
 
-  // Строгая монотонность: процент ни в коем случае не изменяется в меньшую сторону
-  const filteredPct = Math.min(99, Math.max(prevProgress, rawPct));
+  // Ограничиваем 99% до фактического прибытия в зону (100% ставится при WORKING_ON_SITE / WORKING)
+  const filteredPct = Math.min(99, Math.max(0, rawPct));
   taskProgressCache.set(task.id, filteredPct);
   if (task.transitProgressPct !== undefined || filteredPct > 0) {
     task.transitProgressPct = filteredPct;
