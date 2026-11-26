@@ -38,7 +38,7 @@ export type EngineCommand =
   | { type: 'CREATE_CALL'; task: OtoTask; auto?: boolean }
   /** Заявка извне попадает в разбор диспетчерской, вызова и инженера ещё нет */
   /** Точка с телефона инженера в единицах карты: на сервере только про свой телефон */
-  | { type: 'GPS_FIX'; workerId: string; x: number; y: number; accuracyM: number; relative?: boolean }
+  | { type: 'GPS_FIX'; workerId: string; x: number; y: number; accuracyM: number; relative?: boolean; atMs?: number }
   | { type: 'GPS_CLEAR'; workerId: string }
   /** Живой рабочий: подключен через PWA /engineer или шлёт внешний GPS трекинг */
   | { type: 'SET_LIVE_WORKER'; workerId: string; live?: boolean }
@@ -60,7 +60,7 @@ export type EngineCommand =
   | { type: 'UNASSIGN'; taskId: string; workerId: string; reason: string }
   | { type: 'MANUAL_ASSIGN'; taskId: string; workerId: string; reason?: string }
   /** Полуавтомат: диспетчер одобрил бригаду. workerIds пуст — отдать вызов ядру; edited — состав изменён против предложения */
-  | { type: 'APPROVE_CREW'; taskId: string; workerIds: string[]; edited?: boolean; by?: string; device?: string }
+  | { type: 'APPROVE_CREW'; taskId: string; workerIds: string[]; edited?: boolean; walkWorkerIds?: string[]; by?: string; device?: string }
   /** Начальник смены решает, снимать ли инженера с плановой работы ради критичного вызова */
   | { type: 'CASCADE_DECISION'; taskId: string; workerId: string; approve: boolean; role?: Role }
   | { type: 'UPDATE_WORKER'; workerId: string; updates: Partial<Worker> }

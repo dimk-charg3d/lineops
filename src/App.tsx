@@ -1580,7 +1580,7 @@ export function App() {
             options={builderOptions}
             simClockSec={simClockSec}
             othersWaiting={awaitingTasks.length - 1}
-            onApprove={(ids, edited) => { approveCrew(builderTask.id, ids, edited); setBuilderTaskId(null); }}
+            onApprove={(ids, edited, walkIds) => { approveCrew(builderTask.id, ids, edited, walkIds); setBuilderTaskId(null); }}
             onAuto={() => { approveCrew(builderTask.id, [], false); setBuilderTaskId(null); }}
             onLater={() => setBuilderTaskId(null)}
           />
