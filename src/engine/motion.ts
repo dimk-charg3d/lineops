@@ -22,21 +22,6 @@ export function startFromHere(x: number, y: number, wp: { x: number; y: number }
   return wp.length > 0 && Math.hypot(wp[0].x - x, wp[0].y - y) > 0.01 ? [{ x, y }, ...wp] : wp;
 }
 
-const wpCumDistCache = new WeakMap<readonly { x: number; y: number }[], number[]>();
-
-function getWpCumDist(wp: readonly { x: number; y: number }[]): number[] {
-  let cum = wpCumDistCache.get(wp);
-  if (!cum) {
-    cum = new Array(wp.length);
-    cum[0] = 0;
-    for (let i = 0; i < wp.length - 1; i++) {
-      cum[i + 1] = cum[i] + Math.hypot(wp[i + 1].x - wp[i].x, wp[i + 1].y - wp[i].y);
-    }
-    wpCumDistCache.set(wp, cum);
-  }
-  return cum;
-}
-
 /**
  * Кинематический профиль плавного разгона, крейсерского хода и торможения автомобиля (0.35..1.0).
  * Реализует S-образную кривую (Smoothstep / Hermite) разгона при старте с базы или стоянки,
@@ -52,14 +37,19 @@ export function vehicleKinematicFactor(
 ): number {
   if (!wp || wp.length < 2 || idx >= wp.length - 1) return 1.0;
 
-  const cum = getWpCumDist(wp);
-
   // Дистанция от старта маршрута
-  const distFromStart = cum[idx] + Math.hypot(x - wp[idx].x, y - wp[idx].y);
+  let distFromStart = 0;
+  for (let i = 0; i < idx; i++) {
+    distFromStart += Math.hypot(wp[i + 1].x - wp[i].x, wp[i + 1].y - wp[i].y);
+  }
+  distFromStart += Math.hypot(x - wp[idx].x, y - wp[idx].y);
 
   // Оставшаяся дистанция до конца маршрута
   const nextPt = wp[idx + 1];
-  const distToEnd = (nextPt ? Math.hypot(nextPt.x - x, nextPt.y - y) : 0) + (cum[wp.length - 1] - cum[idx + 1]);
+  let distToEnd = nextPt ? Math.hypot(nextPt.x - x, nextPt.y - y) : 0;
+  for (let i = idx + 1; i < wp.length - 1; i++) {
+    distToEnd += Math.hypot(wp[i + 1].x - wp[i].x, wp[i + 1].y - wp[i].y);
+  }
 
   const totalDist = distFromStart + distToEnd;
   if (totalDist < 1e-4) return 1.0;

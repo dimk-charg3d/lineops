@@ -1345,7 +1345,6 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
         const lon = p.lon;
         const t = (typeof p.t === 'string' && p.t.trim()) ? p.t.trim() : nowIso;
         const acc = (typeof p.acc === 'number' && Number.isFinite(p.acc)) ? p.acc : 10;
-        const spd = (typeof p.spd === 'number' && Number.isFinite(p.spd) && p.spd >= 0) ? p.spd : undefined;
 
         const agent = resolveTrackAgent(room, obj);
         let applied = false;
@@ -1358,10 +1357,8 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
               lat,
               lon,
               accuracyM: acc,
-              speedMps: spd,
               at: t,
-              allowStale: true,
-              fromCloud: w.role !== 'ENGINEER'
+              allowStale: true
             });
             applied = !err;
             if (err) rejectReason = err;
@@ -1371,7 +1368,6 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
               lat,
               lon,
               accuracyM: acc,
-              speedMps: spd,
               at: t
             });
             applied = !err;
@@ -1382,7 +1378,6 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
               lat,
               lon,
               accuracyM: acc,
-              speedMps: spd,
               at: t
             });
             applied = !err;
@@ -1393,7 +1388,7 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
         }
 
         if (applied) {
-          store.addEvent(now(), w.login, 'track_fix', { obj, lat, lon, t, acc, ...(spd !== undefined ? { spd } : {}), applied: true, agentType: agent?.type ?? null }, room.code);
+          store.addEvent(now(), w.login, 'track_fix', { obj, lat, lon, t, applied: true, agentType: agent?.type ?? null }, room.code);
         } else {
           store.addEvent(now(), w.login, 'track_error', { obj, lat, lon, t, applied: false, reason: rejectReason }, room.code);
         }

@@ -63,10 +63,6 @@ export function useLineTime(opts: UseLineTimeOptions) {
   const broadcastRef = useRef<BroadcastChannel | null>(null);
   const shiftWorkersRef = useRef(shiftWorkers);
   shiftWorkersRef.current = shiftWorkers;
-  const currentUserIdRef = useRef(currentUser.id);
-  currentUserIdRef.current = currentUser.id;
-  const serverLinkRef = useRef(serverLink);
-  serverLinkRef.current = serverLink;
 
   // Сброс и загрузка истории при смене комнаты или пользователя
   useEffect(() => {
@@ -102,7 +98,7 @@ export function useLineTime(opts: UseLineTimeOptions) {
       if (!data || typeof data !== 'object') return;
       if (data.t === 'chat_msg' && data.message) {
         const msg = data.message as ChatMessage;
-        if (msg.senderId !== currentUserIdRef.current) {
+        if (msg.senderId !== currentUser.id) {
           playNotificationChime();
           const sender = msg.senderName || 'Коллега';
           const text = msg.text || (msg.audioUrl ? '🎤 Голосовое сообщение' : 'Вложение');
@@ -115,8 +111,8 @@ export function useLineTime(opts: UseLineTimeOptions) {
           return next;
         });
         // Пересылаем на сервер только локально созданные сообщения без внешнего сетевого источника
-        if (serverLinkRef.current && data.origin === 'local' && msg.senderId === currentUserIdRef.current) {
-          serverLinkRef.current.send({ t: 'chat_msg', message: msg });
+        if (serverLink && data.origin === 'local' && msg.senderId === currentUser.id) {
+          serverLink.send({ t: 'chat_msg', message: msg });
         }
       } else if (data.t === 'chat_updated' && data.message) {
         const updated = data.message as ChatMessage;
@@ -167,6 +163,13 @@ export function useLineTime(opts: UseLineTimeOptions) {
   useEffect(() => {
     if (!serverLink) return;
     requestHistory();
+    // Периодическая досинхронизация при восстановлении соединения после обрывов связи
+    const interval = setInterval(() => {
+      if (serverLink && (serverLink.status === 'open' || serverLink.status === 'connecting')) {
+        serverLink.send({ t: 'chat_history' });
+      }
+    }, 10_000);
+    return () => clearInterval(interval);
   }, [serverLink, room, currentUser.id, requestHistory]);
 
   // Приём сообщений извне (вызывается из ServerLink onMessage)

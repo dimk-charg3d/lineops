@@ -17,7 +17,7 @@
  * ============================================================================
  */
 
-import { AirfieldMode, Closure, CrewNotification, DeferredDefect, Emergency, EmergencyKind, EmergencyRollState, MccDecision, MccFinding, MccPhase, MelCategory, OtoTask, TaskPriority, Worker } from '../types';
+import { AirfieldMode, Closure, CrewNotification, Emergency, EmergencyKind, EmergencyRollState, MccDecision, MccFinding, MccPhase, MelCategory, OtoTask, TaskPriority, Worker } from '../types';
 import { zoneLabel } from './emergency';
 
 export const BRIDGE_CHANNEL = 'lineops-bridge';
@@ -81,8 +81,6 @@ export interface BridgeSnapshot {
   emergencies?: EngineerEmergency[];
   /** Перекрытия и ограничения движения на перроне */
   closures?: Closure[];
-  /** Действующие отложенные дефекты (ATLB) для проверки повторной отсрочки по MEL */
-  deferredDefects?: DeferredDefect[];
 }
 
 /** ЧС на телефоне инженера: что случилось, где, куда укрываться, отметился ли он */
@@ -131,7 +129,7 @@ export type EngineerMessage =
   /** ЧС: сигнал получил; sheltered — в укрытии */
   | { t: 'emergency'; workerId: string; sheltered: boolean }
   /** Осмотр закончен: что нашёл у борта */
-  | { t: 'finding'; workerId: string; taskId: string; finding: MccFinding; note?: string; melCategory?: MelCategory; dueDays?: number }
+  | { t: 'finding'; workerId: string; taskId: string; finding: MccFinding; note?: string }
   /** Бригада закончила работы у борта */
   | { t: 'finish'; taskId: string }
   | { t: 'arrived'; taskId: string; workerId?: string };
@@ -149,15 +147,13 @@ export function buildSnapshot(
   shiftStartHour?: number,
   emergency?: Emergency | null,
   room?: string,
-  closures?: Closure[],
-  deferredDefects?: DeferredDefect[]
+  closures?: Closure[]
 ): BridgeSnapshot {
   return {
     t: 'snapshot',
     ...(room ? { room } : {}),
     ...(emergency ? { emergencies: engineerEmergencies(emergency, workers) } : {}),
     ...(closures?.length ? { closures } : {}),
-    ...(deferredDefects?.length ? { deferredDefects } : {}),
     sentAtMs: nowMs,
     simClockSec,
     ...(shiftStartHour != null ? { shiftStartHour } : {}),
@@ -194,9 +190,6 @@ export function buildSnapshot(
           priority: t.priority,
           basePriority: t.basePriority,
           ...(aogBy ? { aogBy } : {}),
-          ...(t.tailNumber ? { tailNumber: t.tailNumber } : {}),
-          ...(t.ata ? { ata: t.ata } : {}),
-          ...(t.mel ? { mel: t.mel } : {}),
           ...(t.mcc ? { mcc: engineerMccOf(t) } : {})
         };
       })
@@ -238,15 +231,7 @@ export function parseBridgeMessage(data: unknown): BridgeMessage | null {
       return typeof m.workerId === 'string' && typeof m.sheltered === 'boolean' ? { t: 'emergency', workerId: m.workerId, sheltered: m.sheltered } : null;
     case 'finding':
       return typeof m.workerId === 'string' && typeof m.taskId === 'string' && (m.finding === 'CONFIRMED' || m.finding === 'AOG' || m.finding === 'NOT_CONFIRMED')
-        ? {
-            t: 'finding',
-            workerId: m.workerId,
-            taskId: m.taskId,
-            finding: m.finding,
-            ...(typeof m.note === 'string' ? { note: m.note.slice(0, 200) } : {}),
-            ...(m.melCategory === 'A' || m.melCategory === 'B' || m.melCategory === 'C' || m.melCategory === 'D' ? { melCategory: m.melCategory } : {}),
-            ...(typeof m.dueDays === 'number' && Number.isFinite(m.dueDays) ? { dueDays: Math.max(1, Math.min(365, Math.round(m.dueDays))) } : {})
-          }
+        ? { t: 'finding', workerId: m.workerId, taskId: m.taskId, finding: m.finding, ...(typeof m.note === 'string' ? { note: m.note.slice(0, 200) } : {}) }
         : null;
     case 'finish':
       return typeof m.taskId === 'string' ? { t: 'finish', taskId: m.taskId } : null;

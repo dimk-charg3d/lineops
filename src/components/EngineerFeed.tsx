@@ -9,7 +9,7 @@
  */
 
 import React from 'react';
-import { Closure, CrewNotification, DeferredDefect, MelCategory, OtoTask, TaskPriority, Worker } from '../types';
+import { Closure, CrewNotification, OtoTask, TaskPriority, Worker } from '../types';
 import { buildMessageText } from '../services/crewNotifications';
 import type { MapScene } from '../services/mapScene';
 import { RouteNavigator } from './RouteNavigator';
@@ -150,10 +150,8 @@ interface EngineerFeedProps {
   /** ЧС: сигнал, укрытие и отметки в перекличке */
   emergency?: EngineerEmergency;
   onEmergencyAck?: (sheltered: boolean) => void;
-  /** Действующие отложенные дефекты (ATLB) для проверки повторной отсрочки по MEL */
-  deferredDefects?: DeferredDefect[];
   /** Осмотр закончен: что нашёл (решение MCC). Без ответа за минуту дефект считается подтверждённым */
-  onFinding?: (taskId: string, finding: MccFinding, note?: string, mel?: { melCategory?: MelCategory; dueDays?: number }) => void;
+  onFinding?: (taskId: string, finding: MccFinding, note?: string) => void;
   /** Завершить работы по вызову */
   onFinishWork?: (taskId: string, note?: string) => void;
   /** Прибыл к борту */
@@ -167,7 +165,7 @@ export function recentClosure(history: CrewNotification[], dismissed: ReadonlySe
 
 const WITHDRAW_REASONS = ['плохое самочувствие (стало плохо)', 'поломка машины', 'другое срочное поручение', 'другая причина'];
 
-export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, history, task, simClockSec, onRespond, onWithdraw, onSetPriority, scene, closures, emergency, onEmergencyAck, deferredDefects, onFinding, onFinishWork, onArriveOnSite }) => {
+export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, history, task, simClockSec, onRespond, onWithdraw, onSetPriority, scene, closures, emergency, onEmergencyAck, onFinding, onFinishWork, onArriveOnSite }) => {
   const [confirmWithdraw, setConfirmWithdraw] = React.useState(false);
   const [confirmPriority, setConfirmPriority] = React.useState(false);
   const [hasTools, setHasTools] = React.useState(true);
@@ -198,16 +196,7 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
   }, [cancelled]);
   const closed = current ? undefined : recentClosure(history, dismissedCancels);
   const [findingNote, setFindingNote] = React.useState('');
-  const [melPick, setMelPick] = React.useState<MelCategory | ''>('');
-  const [melDueDays, setMelDueDays] = React.useState(3);
-  React.useEffect(() => { setFindingNote(''); setMelPick(''); setMelDueDays(3); }, [current?.id]);
-  const priorAtlb = React.useMemo(() => {
-    if (!deferredDefects || !task) return [];
-    const tail = (task as Partial<OtoTask>).tailNumber;
-    const ata = (task as Partial<OtoTask>).ata;
-    if (!tail || !ata) return [];
-    return deferredDefects.filter(d => d.tailNumber === tail && d.ata === ata);
-  }, [deferredDefects, task]);
+  React.useEffect(() => { setFindingNote(''); }, [current?.id]);
   const mcc = current?.status === 'ACCEPTED' && worker.status === 'WORKING_ON_SITE' ? task?.mcc : undefined;
   // Что нашёл — после осмотра; закончил раньше — можно и во время осмотра
   const askFinding = !!onFinding && !!mcc && (mcc.phase === 'FINDING' || mcc.phase === 'INSPECTING');
@@ -224,8 +213,8 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
     : Infinity;
   const targetStandId = current?.standLabel || current?.taskId || '';
   const isInsideStandPoly = targetStandId ? isPointInVdnkhZone(targetStandId, { x: worker.x, y: worker.y }, 8.0) : false;
-  // Попадание в полигон стоянки (с адаптивным буфером GPS 8 м) или радиус 10 м
-  const isNearStand = isInsideStandPoly || distToStandM <= 10 || isOnSite;
+  // Попадание в полигон стоянки (с адаптивным буфером GPS 8 м) или радиус 25 м
+  const isNearStand = isInsideStandPoly || distToStandM <= 25 || isOnSite;
 
   // Автофиксация прибытия к ВС через геозоны (Zero-Click Arrival):
   // Фиксация прибытия только при подтверждении минимум 2 точек подряд внутри геозоны
@@ -235,7 +224,7 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
       consecutiveInsideRef.current = 0;
       return;
     }
-    if (isInsideStandPoly || distToStandM <= 10) {
+    if (isInsideStandPoly || distToStandM <= 25) {
       consecutiveInsideRef.current += 1;
       if (consecutiveInsideRef.current >= 2) {
         onArriveOnSite(current.taskId);
@@ -495,58 +484,6 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
                     <button className="ui-btn ui-btn-danger" onClick={() => onFinding!(task.id!, 'AOG', findingNote.trim() || undefined)}>Вылет невозможен — AOG</button>
                     <button className="ui-btn" onClick={() => onFinding!(task.id!, 'NOT_CONFIRMED', findingNote.trim() || undefined)}>Дефект не подтвердился</button>
                   </div>
-                  {!isAog && task.priority !== 'AOG' && (
-                    <div className="pt-1.5 border-t space-y-1.5" style={{ borderColor: 'var(--border)' }}>
-                      {((task as Partial<OtoTask>).tailNumber && (task as Partial<OtoTask>).ata) && (
-                        <div className="text-[11px]" style={{ color: priorAtlb.length > 0 ? 'var(--danger)' : 'var(--text-3)' }}>
-                          {priorAtlb.length > 0
-                            ? `ATLB: по ATA ${(task as Partial<OtoTask>).ata} уже отложено ${priorAtlb.length} (${priorAtlb.map(d => d.id).join(', ')}) — повторный MEL запрещён`
-                            : `ATLB: повторных отсрочек по ATA ${(task as Partial<OtoTask>).ata} нет`}
-                        </div>
-                      )}
-                      {priorAtlb.length === 0 && (
-                        <div className="flex items-center gap-1.5">
-                          <select
-                            className="ui-input text-[12px] py-1"
-                            value={melPick || ((task as Partial<OtoTask>).mel ?? '')}
-                            onChange={e => setMelPick(e.target.value as MelCategory | '')}
-                            aria-label="Категория MEL"
-                          >
-                            <option value="">MEL кат.</option>
-                            <option value="A">MEL A</option>
-                            <option value="B">MEL B (3 сут)</option>
-                            <option value="C">MEL C (10 сут)</option>
-                            <option value="D">MEL D (120 сут)</option>
-                          </select>
-                          {(melPick || (task as Partial<OtoTask>).mel) === 'A' && (
-                            <input
-                              type="number"
-                              min={1}
-                              max={365}
-                              className="ui-input w-16 text-[12px] py-1 num"
-                              value={melDueDays}
-                              onChange={e => setMelDueDays(Math.max(1, Math.min(365, Number(e.target.value) || 1)))}
-                              title="Срок по пункту MEL (сут)"
-                            />
-                          )}
-                          <button
-                            type="button"
-                            className="ui-btn ui-btn-sm shrink-0"
-                            disabled={!(melPick || (task as Partial<OtoTask>).mel)}
-                            onClick={() => {
-                              const cat = (melPick || (task as Partial<OtoTask>).mel) as MelCategory;
-                              onFinding!(task.id!, 'CONFIRMED', findingNote.trim() || undefined, {
-                                melCategory: cat,
-                                ...(cat === 'A' ? { dueDays: melDueDays } : {})
-                              });
-                            }}
-                          >
-                            Отложить по MEL
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  )}
                 </div>
               )}
 

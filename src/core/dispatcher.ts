@@ -1,5 +1,5 @@
 import { canServe, categoryAllows, evaluateWorker, normalizeAircraftType } from './qualification';
-import { CascadeProposal, Worker, OtoTask, TaskCrewMember, WorkerStatus, CategoryCode, Stand, DispatchStat, TaskPriority, CrewRequirement, AirportElement, AirportConnection, VehicleKind, VehicleType } from '../types/index';
+import { CascadeProposal, Worker, OtoTask, TaskCrewMember, WorkerStatus, CategoryCode, Stand, DispatchStat, TaskPriority, CrewRequirement, AirportElement, AirportConnection, VehicleKind } from '../types/index';
 import { solveAssignment } from './assignment';
 import { takeVehicle, returnVehicle, hasParkingsWithVehicleKind, vehicleLeft } from '../services/vehiclePool';
 import { nextVehicleNo } from '../services/vehicleRoster';
@@ -107,9 +107,6 @@ export interface DispatcherContext {
 
   /** Базы аэродрома: по ним определяется зона стоянки для алгоритма «Зоны ответственности» */
   facilities?: { id: string; x: number; y: number }[];
-
-  /** Текущее время смены (сек) для фиксации в истории снятий */
-  simClockSec?: number;
 }
 
 export interface DispatcherOutput {
@@ -486,12 +483,11 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
   // Cost = ETA × over-qualification + fatigue (rotation fairness) + zone guard
   // + active-load (lookahead) + SLA penalty − priority bonus (see costOf).
   // Проверка наличия требуемого спецтранспорта: если его нигде нет, вызов получает пометку NO_VEHICLE
-  const noVehicleIds = new Set<string>();
   for (const q of queuedAll) {
     if (q.requiredVehicle && !hasParkingsWithVehicleKind(q.requiredVehicle)) {
-      noVehicleIds.add(q.id);
+      q.noVehicle = true;
       const vLabel = VEHICLE_KIND_LABELS[q.requiredVehicle] || q.requiredVehicle;
-      const escalation = buildEscalation({
+      q.escalation = buildEscalation({
         slaLimitMinutes: q.slaLimitMinutes,
         bestEtaMinutes: null,
         busyQualified: 0,
@@ -503,30 +499,24 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       dispatchedTasks[q.id] = {
         ...q,
         noVehicle: true,
-        escalation,
+        escalation: q.escalation,
         waitingReason: waitingReasons[q.id]
       };
     }
   }
 
   // Проверка досягаемости стоянки: если проезд заблокирован перекрытием дорог, вызов получает пометку NO_ROUTE
-  const noRouteIds = new Set<string>();
-  const qualifiedByTask = new Map<string, Worker[]>();
-  const routeExistsByTask = new Map<string, boolean>();
-  const clearedNoRouteTasks = new Map<string, OtoTask>();
   for (const q of queuedAll) {
-    if (noVehicleIds.has(q.id)) continue;
+    if (q.noVehicle) continue;
     const stand = standById.get(q.standId);
     if (!stand) continue;
     const qualifiedOnShift = workers.filter(w => !w.offShift && canServe(w, q.categoryCode, stand.aircraftType));
-    qualifiedByTask.set(q.id, qualifiedOnShift);
     const anyRouteExists = qualifiedOnShift.length > 0
-      ? qualifiedOnShift.some(w => hasUsableRoute(fastCalculateEta(w, stand, q.requiredVehicle)))
-      : workers.some(w => !w.offShift && hasUsableRoute(fastCalculateEta(w, stand, q.requiredVehicle)));
-    routeExistsByTask.set(q.id, anyRouteExists);
+      ? qualifiedOnShift.some(w => hasUsableRoute(calculateEta(w, stand, undefined, undefined, q.requiredVehicle)))
+      : workers.some(w => !w.offShift && hasUsableRoute(calculateEta(w, stand, undefined, undefined, q.requiredVehicle)));
     if (!anyRouteExists && workers.length > 0) {
-      noRouteIds.add(q.id);
-      const escalation = buildEscalation({
+      q.noRoute = true;
+      q.escalation = buildEscalation({
         slaLimitMinutes: q.slaLimitMinutes,
         bestEtaMinutes: null,
         busyQualified: 0,
@@ -534,25 +524,15 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
         noRoute: true
       }) ?? undefined;
       waitingReasons[q.id] = 'Проезд заблокирован: нет маршрута к стоянке из-за перекрытия дорог.';
-      dispatchedTasks[q.id] = {
-        ...q,
-        noRoute: true,
-        escalation,
-        waitingReason: waitingReasons[q.id]
-      };
     } else if (q.noRoute) {
-      const { noRoute: _nr, escalation: prevEsc, ...rest } = q;
-      const nextEsc = prevEsc?.reason === 'NO_ROUTE' ? undefined : prevEsc;
-      clearedNoRouteTasks.set(q.id, {
-        ...rest,
-        ...(nextEsc ? { escalation: nextEsc } : {})
-      });
+      delete q.noRoute;
+      if (q.escalation?.reason === 'NO_ROUTE') {
+        delete q.escalation;
+      }
     }
   }
 
-  const autoTasks = ordered
-    .filter(t => t.crew.length === 0 && !noRouteIds.has(t.id) && !noVehicleIds.has(t.id))
-    .map(t => clearedNoRouteTasks.get(t.id) ?? t);
+  const autoTasks = ordered.filter(t => t.crew.length === 0 && !t.noRoute && !(t.requiredVehicle && !hasParkingsWithVehicleKind(t.requiredVehicle)));
   if (autoTasks.length > 0) {
     const freeByBase = new Map<string, number>();
     for (const w of workers) {
@@ -858,14 +838,6 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
           continue;
         }
 
-        const vehicleMissing = picked.some(p =>
-          p.member.viaParkingId && !vehicleLeft(p.member.viaParkingId, p.gse ? q.requiredVehicle : undefined)
-        );
-        if (vehicleMissing) {
-          for (const p of picked) usedIds.delete(p.w.id);
-          continue;
-        }
-
         const crew: TaskCrewMember[] = [];
         for (const p of picked) {
           busy.add(p.w.id);
@@ -974,24 +946,13 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
 
     const oldWorker = workerById.get(slowestMember.workerId);
     if (oldWorker) {
-      if (oldWorker.borrowedVehicleFrom) {
-        returnVehicle(oldWorker.borrowedVehicleFrom, oldWorker.borrowedVehicleKind);
-        etaMemo.clear();
-      }
       dispatchedWorkers[oldWorker.id] = {
         ...oldWorker,
         status: oldWorker.isPatrolPreference ? 'FREE_PATROLLING' as WorkerStatus : 'FREE_STATIONARY' as WorkerStatus,
         currentTaskId: undefined,
         pathWaypoints: undefined,
         pathSpeedPctPerSimSec: undefined,
-        currentSegmentIndex: 0,
-        ...(oldWorker.borrowedVehicleFrom ? {
-          vehicle: (oldWorker.ownVehicleParked ? 'APRON_VEHICLE' : 'WALK') as VehicleType,
-          borrowedVehicleFrom: undefined,
-          borrowedVehicleKind: undefined,
-          borrowedVehicleNo: undefined,
-          ownVehicleParked: undefined
-        } : {})
+        currentSegmentIndex: 0
       };
     }
 
@@ -1036,11 +997,10 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     if (d.includes('Шасси') || d.includes('Навигация') || d.includes('ВСУ')) return 1.0;
     return 0.5;
   };
-  // P = AircraftWeight × DefectSeverity × (15 / max(1, minutesToDeparture))
+  // P = AircraftWeight × DefectSeverity / max(1, minutesToDeparture)
   const priorityScore = (task: OtoTask): number => {
     const minutesToDeparture = Math.max(1, (task.slaLimitMinutes || 15) - (task.elapsedQueueSec || 0) / 60);
-    const sev = task.priority === 'AOG' ? Math.max(2.5, defectSeverity(task)) : defectSeverity(task);
-    return (aircraftWeight(task) * sev * 15) / minutesToDeparture;
+    return (aircraftWeight(task) * defectSeverity(task)) / minutesToDeparture;
   };
   // Пороги каскада — см. dispatchTuning.ts и docs/economics/METRICS_RATIONALE.md
   const {
@@ -1094,7 +1054,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       // Только тот, кого можно назначить (категория и допуск на тип ВС): иначе
       // свободный без допуска «успевал бы в норматив» и отменял нужный каскад
       if (!canServe(w, highTask.categoryCode, highStand.aircraftType)) continue;
-      const member = fastCalculateEta(w, highStand, highTask.requiredVehicle);
+      const member = calculateEta(w, highStand, undefined, undefined, highTask.requiredVehicle);
       if (member.etaMinutes < bestFreeEta) { bestFreeEta = member.etaMinutes; bestFreeMember = member; }
     }
     // Free workers can still meet the SLA → the normal dispatcher is enough.
@@ -1124,7 +1084,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       if (highTask.cascadeApprovedWorkerId && highTask.cascadeApprovedWorkerId !== victimWorker.id) continue;
       if (!canServe(victimWorker, highTask.categoryCode, highStand.aircraftType)) continue;
 
-      const member = fastCalculateEta(victimWorker, highStand, highTask.requiredVehicle);
+      const member = calculateEta(victimWorker, highStand, undefined, undefined, highTask.requiredVehicle);
       if (!hasUsableRoute(member)) continue;
       // Must beat the best free worker by a meaningful margin AND still make SLA
       if (member.etaMinutes > highTask.slaLimitMinutes) continue;
@@ -1197,7 +1157,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       partPlan: lowTask.partPlan?.mode === 'VIA_STORE' ? undefined : lowTask.partPlan,
       removedWorkers: [
         ...(lowTask.removedWorkers || []),
-        { workerId: worker.id, workerName: worker.name, reason: `Каскадное снятие на ${highTask.id} (${highTask.priority})`, atSimSec: ctx.simClockSec ?? 0 }
+        { workerId: worker.id, workerName: worker.name, reason: `Каскадное снятие на ${highTask.id} (${highTask.priority})`, atSimSec: 0 }
       ]
     };
     waitingReasons[lowTask.id] = `Инженер ${worker.name} перенаправлен на вызов ${highTask.id} (${highTask.priority}). Ожидание бригады.`;
@@ -1249,7 +1209,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       for (const stand of allStands) {
         let nearestEta = Infinity;
         for (const w of pool) {
-          const eta = fastCalculateEta(w, stand).etaMinutes;
+          const eta = calculateEta(w, stand).etaMinutes;
           if (eta < nearestEta) nearestEta = eta;
         }
         if (nearestEta > worstCoverage) {
@@ -1264,12 +1224,12 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       let mover: Worker | null = null;
       let moverEta = Infinity;
       for (const w of pool) {
-        const eta = fastCalculateEta(w, worstStand).etaMinutes;
+        const eta = calculateEta(w, worstStand).etaMinutes;
         if (eta < moverEta) { moverEta = eta; mover = w; }
       }
       if (!mover) continue;
 
-      const moverMember = fastCalculateEta(mover, worstStand);
+      const moverMember = calculateEta(mover, worstStand);
       if (moverMember.etaMinutes < REPOSITION_GAIN_MIN * 0.5) continue; // already close enough
       if (moverMember.viaParkingId) continue; // машины пула — только под реальные вызовы
 
@@ -1301,13 +1261,9 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
   }
 
   for (const q of queuedAll) {
-    if (noVehicleIds.has(q.id)) continue;
     const out = dispatchedTasks[q.id];
     const stillQueued = out ? out.status === 'QUEUED' : true;
     if (!stillQueued) continue;
-    if (clearedNoRouteTasks.has(q.id)) {
-      dispatchedTasks[q.id] = clearedNoRouteTasks.get(q.id)!;
-    }
     const stand = standById.get(q.standId);
     if (!stand) continue;
 
@@ -1322,16 +1278,14 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       }
     }
 
-    if (noRouteIds.has(q.id)) {
+    if (q.noRoute) {
       waitingReasons[q.id] = 'Проезд заблокирован: нет маршрута к стоянке из-за перекрытия дорог.';
       continue;
     }
-    const qualifiedWorkers = qualifiedByTask.get(q.id) ?? workers.filter(w => !w.offShift && canServe(w, q.categoryCode, stand.aircraftType));
-    const anyRouteExists = routeExistsByTask.has(q.id)
-      ? routeExistsByTask.get(q.id)!
-      : (qualifiedWorkers.length > 0
-        ? qualifiedWorkers.some(w => hasUsableRoute(fastCalculateEta(w, stand, q.requiredVehicle)))
-        : workers.some(w => !w.offShift && hasUsableRoute(fastCalculateEta(w, stand, q.requiredVehicle))));
+    const qualifiedWorkers = workers.filter(w => !w.offShift && canServe(w, q.categoryCode, stand.aircraftType));
+    const anyRouteExists = qualifiedWorkers.length > 0
+      ? qualifiedWorkers.some(w => hasUsableRoute(calculateEta(w, stand, undefined, undefined, q.requiredVehicle)))
+      : workers.some(w => !w.offShift && hasUsableRoute(calculateEta(w, stand, undefined, undefined, q.requiredVehicle)));
     if (!anyRouteExists && workers.length > 0) {
       waitingReasons[q.id] = 'Проезд заблокирован: нет маршрута к стоянке из-за перекрытия дорог.';
       continue;
@@ -1348,7 +1302,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       const exact = freeAfter.filter(w => w.categoryCode === r.categoryCode && canServe(w, r.categoryCode, stand.aircraftType));
       let avail = exact.length;
       const bestEta = exact.length > 0
-        ? Math.min(...exact.map(w => fastCalculateEta(w, stand).etaMinutes))
+        ? Math.min(...exact.map(w => calculateEta(w, stand).etaMinutes))
         : Infinity;
       if (r.categoryCode === 'A' && avail < r.count) {
         // Слот Cat-A может закрыть B1: его отметка включает полномочия A

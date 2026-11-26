@@ -1097,12 +1097,11 @@ export function calculateWorkerToStandEta(
   stand: Stand,
   customElements?: AirportElement[],
   customConnections?: AirportConnection[],
-  requiredVehicle?: VehicleKind,
-  forceWalk = false
+  requiredVehicle?: VehicleKind
 ): TaskCrewMember {
   // Custom airport mode routing via dedicated custom engine
   if ((customElements && customElements.length > 0) || (customConnections && customConnections.length > 0)) {
-    return calculateModularWorkerEta(worker, stand, customElements || [], customConnections || [], requiredVehicle, forceWalk);
+    return calculateModularWorkerEta(worker, stand, customElements || [], customConnections || [], requiredVehicle);
   }
 
   const weatherSpeeds = getWeatherSpeeds();
@@ -1110,10 +1109,10 @@ export function calculateWorkerToStandEta(
   const here = { x: worker.x, y: worker.y };
   const baseObj = SVO_FACILITIES.find(f => f.id === worker.baseId);
   // Машина ждёт у портала МТК: сотрудник сейчас пеший
-  const driving = !forceWalk && worker.vehicle === 'APRON_VEHICLE' && !worker.carAtMtk;
+  const driving = worker.vehicle === 'APRON_VEHICLE' && !worker.carAtMtk;
   const hasRequired = !!requiredVehicle && !!worker.borrowedVehicleFrom && worker.borrowedVehicleKind === requiredVehicle;
 
-  let plan = svoPlan(here, driving, walkKmH, stand, requiredVehicle, hasRequired, forceWalk);
+  let plan = svoPlan(here, driving, walkKmH, stand, requiredVehicle, hasRequired);
   if (driving && !Number.isFinite(plan.eta)) {
     // На машине на ту сторону не проехать: до портала за рулём, машина остаётся, дальше поездом и пешком
     const crossing = svoCrossByTrain(here, 'drive-first', walkKmH, stand, requiredVehicle);
@@ -1162,7 +1161,7 @@ const mtkTag = (hasTunnel: boolean) => (hasTunnel ? ' · поезд МТК' : ''
  * своим ходом напрямую или пешком до автопарка → посадка → на машине из пула.
  * Нужна спецтехника — через автопарк едут все, у кого её нет на руках.
  */
-function svoPlan(start: { x: number; y: number }, driving: boolean, walkKmH: number, stand: Stand, requiredVehicle: VehicleKind | undefined, hasRequired: boolean, forceWalk = false): SvoPlan {
+function svoPlan(start: { x: number; y: number }, driving: boolean, walkKmH: number, stand: Stand, requiredVehicle: VehicleKind | undefined, hasRequired: boolean): SvoPlan {
   const weatherSpeeds = getWeatherSpeeds();
   const direct = routeFromPoint(start, stand.id, driving ? 'VEHICLE' : 'WALK');
   // Борт вне стоянки: последний отрезок — только на машине, по разрешению и медленнее
@@ -1175,7 +1174,7 @@ function svoPlan(start: { x: number; y: number }, driving: boolean, walkKmH: num
     ? Infinity
     : legMinutes(direct.distanceMeters, driving, direct.hasTunnel, walkKmH) + airside(direct.airsideMeters);
 
-  if (!forceWalk && (!driving || (requiredVehicle && !hasRequired))) {
+  if (!driving || (requiredVehicle && !hasRequired)) {
     let best: SvoPlan | null = null;
     for (const p of getParkingsWithVehicles(requiredVehicle)) {
       if (GRAPH_INDEX[p.id] === undefined) continue;

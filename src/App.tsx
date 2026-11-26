@@ -113,8 +113,6 @@ import { coverageScore, suggestRepositioning, RepositionMove } from './services/
 import { optimizePosting, PostingResult } from './services/posting';
 import type { AirfieldDecor } from './services/airportBuilder';
 import { buildTechLog } from './services/techLog';
-
-const EMPTY_COVERAGE_RESULT: ReturnType<typeof coverageScore> = { score: 1, coveredCount: 0, totalCount: 0, uncoveredPairs: [], standCoverages: [] };
 import { exportTechLogToCsv, exportComprehensiveShiftToOds, exportShiftAuditCsv, buildClientAuditRows } from './services/odsExport';
 import { downloadShiftEventsCsv } from './services/serverLink';
 
@@ -411,8 +409,7 @@ export function App() {
     allHistoricalTasks,
     faultCatalog,
     shiftOperators,
-    setShiftOperator,
-    deferredDefects
+    setShiftOperator
   } = useSimulationEngine(customElements, customConnections, airfieldMode, remote, handleRemoteAirport);
   notifyRef.current = showNotification;
   showNotificationRef.current = showNotification;
@@ -490,15 +487,15 @@ export function App() {
   const seenAwaiting = useRef(new Set<string>());
   const awaitingTasks = useMemo(() => tasks.filter(t => t.awaitingApproval && t.status === 'QUEUED'), [tasks]);
   useEffect(() => {
-    const activeIds = new Set(tasks.filter(t => t.status !== 'COMPLETED').map(t => t.id));
+    const ids = new Set(awaitingTasks.map(t => t.id));
     // Одобрил другой диспетчер, отменили, переключили в автомат — окно закрывается
-    if (builderTaskId && !activeIds.has(builderTaskId)) { setBuilderTaskId(null); return; }
+    if (builderTaskId && !ids.has(builderTaskId)) { setBuilderTaskId(null); return; }
     if (builderTaskId) return;
     // Самый срочный из новых: AOG первым, затем кто дольше ждёт
     const fresh = awaitingTasks.filter(t => !seenAwaiting.current.has(t.id))
       .sort((a, b) => Number(b.priority === 'AOG') - Number(a.priority === 'AOG') || (a.createdAtSimSec ?? 0) - (b.createdAtSimSec ?? 0))[0];
     if (fresh) { seenAwaiting.current.add(fresh.id); setBuilderTaskId(fresh.id); }
-  }, [tasks, awaitingTasks, builderTaskId]);
+  }, [awaitingTasks, builderTaskId]);
   useEffect(() => {
     const open = (e: Event) => { const id = (e as CustomEvent<string>).detail; if (id) { seenAwaiting.current.add(id); setBuilderTaskId(id); } };
     window.addEventListener('lineops:crew-builder', open);
@@ -518,7 +515,7 @@ export function App() {
     window.addEventListener('lineops:stress-test', handleStress);
     return () => window.removeEventListener('lineops:stress-test', handleStress);
   }, []);
-  const builderTask = builderTaskId ? tasks.find(t => t.id === builderTaskId && t.status !== 'COMPLETED') ?? null : null;
+  const builderTask = builderTaskId ? awaitingTasks.find(t => t.id === builderTaskId) ?? null : null;
   // Варианты пересчитываются не чаще раза в 1-2 секунды реального времени (или 20 сим-секунд на 20x): люди едут, освобождаются
   const builderClockTick = builderTaskId ? Math.floor(simClockSec / Math.max(2, Math.round(simSpeed * 1.0))) : 0;
   const builderOptions = useMemo(
@@ -730,10 +727,7 @@ export function App() {
   /** Окно объявления ЧС: точка, где нажали, и выбираемая зона (подсветка на карте) */
   const [emergencyAt, setEmergencyAt] = useState<{ x: number; y: number } | null>(null);
   const [emergencyDraft, setEmergencyDraft] = useState<EmergencyZone | null>(null);
-  const phantomStands = useMemo(
-    () => activeStands.filter(s => s.offStand && tasks.some(t => t.standId === s.id && t.status !== 'COMPLETED')),
-    [activeStands, tasks]
-  );
+  const phantomStands = useMemo(() => activeStands.filter(s => s.offStand), [activeStands]);
   const realStands = useMemo(() => activeStands.filter(s => !s.offStand), [activeStands]);
   // Фантом только что поставлен: со смены на сервере он придёт не сразу — выбор на нём не сбрасывать
   const awaitedStand = useRef<string | null>(null);
@@ -770,8 +764,8 @@ export function App() {
     }
     if (s.airfieldMode !== airfieldMode) setAirfieldMode(s.airfieldMode);
     if (s.airfieldMode === 'CUSTOM' || s.airfieldMode === 'VDNKH') {
-      if (s.customElements !== customElements) setCustomElements(s.customElements);
-      if (s.customConnections !== customConnections) setCustomConnections(s.customConnections);
+      if (JSON.stringify(s.customElements) !== JSON.stringify(customElements)) setCustomElements(s.customElements);
+      if (JSON.stringify(s.customConnections) !== JSON.stringify(customConnections)) setCustomConnections(s.customConnections);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remote?.revision]);
@@ -944,11 +938,10 @@ export function App() {
 
   const bridge = useEngineerBridge({ workers, tasks, notifications: crewNotifications, simClockSec, shiftStartHour, airfieldMode, onRespond: respondToNotification, onWithdraw: handleEngineerWithdraw,
     onSetPriority: (taskId, priority, workerId) => setTaskPriority(taskId, priority, 'ENGINEER', workerId), emergency, onEmergencyAck: emergencyAck,
-    onMccFinding: (taskId, finding, workerId, note, mel) => mccFinding(taskId, finding, workerId, note, mel),
+    onMccFinding: (taskId, finding, workerId, note) => mccFinding(taskId, finding, workerId, note),
     onFinishWork: finishWork,
     onArriveOnSite: arrivedOnSite,
     closures,
-    deferredDefects,
     room: serverAuth.session?.room || 'local' });
 
   // Вход начат как продолжение прошлой смены: сказать об этом один раз
@@ -1070,7 +1063,7 @@ export function App() {
   // `workers` меняется каждый кадр, а расчёт покрытия стоит ~18 мс.
   const coverageTick = Math.floor(simClockSec / Math.max(2, Math.round(simSpeed * 0.5)));
   const coverageResult = useMemo(() => {
-    if (!showCoverage) return EMPTY_COVERAGE_RESULT;
+    if (!showCoverage) return { score: 1, coveredCount: 0, totalCount: 0, uncoveredPairs: [], standCoverages: [] };
     return coverageScore({
       stands: realStands,
       workers: workers.filter(w => !w.offShift),
@@ -1148,11 +1141,6 @@ export function App() {
     setIsBlueprintOpen(false);
   }, []);
 
-  const blueprintTimerRef = useRef<number | null>(null);
-  useEffect(() => () => {
-    if (blueprintTimerRef.current !== null) window.clearTimeout(blueprintTimerRef.current);
-  }, []);
-
   const handleBlueprintQuickStart = async (kind: 'flow' | 'metrics' | 'integration') => {
     handleCloseBlueprint();
     if (kind === 'metrics') {
@@ -1180,9 +1168,7 @@ export function App() {
       }
       if (kind === 'flow') {
         pendingBlueprintScenario.current = 'hellish';
-        if (blueprintTimerRef.current !== null) window.clearTimeout(blueprintTimerRef.current);
-        blueprintTimerRef.current = window.setTimeout(() => {
-          blueprintTimerRef.current = null;
+        setTimeout(() => {
           if (pendingBlueprintScenario.current) {
             pendingBlueprintScenario.current = null;
             requestScenario('hellish');
@@ -1585,43 +1571,6 @@ export function App() {
     </>
   ), [closures, closuresClockTick, clearClosure, underlay, airfieldMode, showCoverage, showNotification]);
 
-  const headerServer = useMemo(() => (serverAuth.available || serverAuth.session) ? {
-    user: serverAuth.session && serverAuth.session.role !== 'ENGINEER' ? serverAuth.session.login : null,
-    openStand: !!serverAuth.health?.openStand,
-    device: serverAuth.session?.dev ?? null,
-    loadAccess: serverAuth.session && !serverAuth.health?.openStand ? () => fetchShiftAccess(serverAuth.session!) : undefined,
-    deviceName: serverAuth.session?.devName ?? null,
-    room: remote ? serverAuth.session?.room ?? null : null,
-    roomError: serverAuth.roomError,
-    onEndShift: serverAuth.session?.room ? () => {
-      closedNotice.current = { room: serverAuth.session?.room, reason: 'closed_by_desk' };
-      serverAuth.endShift();
-    } : undefined,
-    status: remoteShift.status,
-    desks: remoteShift.desks,
-    onOpenArchive: serverAuth.session && serverAuth.session.role !== 'ENGINEER' ? () => setIsShiftArchiveOpen(true) : undefined,
-    onJoin: serverAuth.health?.openStand ? async (code: string) => {
-      const res = await serverAuth.joinShift(code);
-      if (res.ok) return null;
-      return res.reason === 'room_closed' ? 'Смены с таким кодом нет или она уже закрыта' : res.reason === 'too_many' ? 'Слишком много попыток, подождите минуту' : res.reason === 'offline' ? 'Сервер не отвечает' : 'Не удалось присоединиться';
-    } : undefined,
-    notHost: false,
-    onLoginClick: serverAuth.session ? () => setIsLoginOpen(true) : handleLoginClick,
-    onLogout: serverAuth.logout
-  } : undefined, [
-    serverAuth.available,
-    serverAuth.session,
-    serverAuth.health?.openStand,
-    serverAuth.roomError,
-    serverAuth.endShift,
-    serverAuth.joinShift,
-    serverAuth.logout,
-    remote,
-    remoteShift.status,
-    remoteShift.desks,
-    handleLoginClick
-  ]);
-
   return (
     <div className="h-screen w-screen overflow-hidden flex flex-col select-none relative" style={{ background: 'var(--bg)', color: 'var(--text)' }}>
       <React.Suspense fallback={null}>
@@ -1631,7 +1580,7 @@ export function App() {
             options={builderOptions}
             simClockSec={simClockSec}
             othersWaiting={awaitingTasks.length - 1}
-            onApprove={(ids, edited, walkIds) => { approveCrew(builderTask.id, ids, edited, walkIds); setBuilderTaskId(null); }}
+            onApprove={(ids, edited) => { approveCrew(builderTask.id, ids, edited); setBuilderTaskId(null); }}
             onAuto={() => { approveCrew(builderTask.id, [], false); setBuilderTaskId(null); }}
             onLater={() => setBuilderTaskId(null)}
           />
@@ -1900,7 +1849,30 @@ export function App() {
         onUpdateOperatorProfile={handleConfirmOperator}
         dispatchMode={regulation.dispatchMode}
         onSetDispatchMode={mode => applyRegulation({ ...regulation, dispatchMode: mode })}
-        server={headerServer}
+        server={(serverAuth.available || serverAuth.session) ? {
+          user: serverAuth.session && serverAuth.session.role !== 'ENGINEER' ? serverAuth.session.login : null,
+          openStand: !!serverAuth.health?.openStand,
+          device: serverAuth.session?.dev ?? null,
+          loadAccess: serverAuth.session && !serverAuth.health?.openStand ? () => fetchShiftAccess(serverAuth.session!) : undefined,
+          deviceName: serverAuth.session?.devName ?? null,
+          room: remote ? serverAuth.session?.room ?? null : null,
+          roomError: serverAuth.roomError,
+          onEndShift: serverAuth.session?.room ? () => {
+            closedNotice.current = { room: serverAuth.session?.room, reason: 'closed_by_desk' };
+            serverAuth.endShift();
+          } : undefined,
+          status: remoteShift.status,
+          desks: remoteShift.desks,
+          onOpenArchive: serverAuth.session && serverAuth.session.role !== 'ENGINEER' ? () => setIsShiftArchiveOpen(true) : undefined,
+          onJoin: serverAuth.health?.openStand ? async (code: string) => {
+            const res = await serverAuth.joinShift(code);
+            if (res.ok) return null;
+            return res.reason === 'room_closed' ? 'Смены с таким кодом нет или она уже закрыта' : res.reason === 'too_many' ? 'Слишком много попыток, подождите минуту' : res.reason === 'offline' ? 'Сервер не отвечает' : 'Не удалось присоединиться';
+          } : undefined,
+          notHost: false,
+          onLoginClick: serverAuth.session ? () => setIsLoginOpen(true) : handleLoginClick,
+          onLogout: serverAuth.logout
+        } : undefined}
         workerCount={workers.length}
         isPhoneOpen={isPhoneOpen}
         onTogglePhone={() => (isPhoneOpen ? setIsPhoneOpen(false) : openPhone())}
@@ -1917,20 +1889,12 @@ export function App() {
           <>
             <DispatcherAlertBanner
               alerts={dispatcherAlerts}
-              onSelect={(standId, taskId) => {
-                if (standId) setSelectedStandId(standId);
-                if (taskId) { seenAwaiting.current.add(taskId); setBuilderTaskId(taskId); }
-                else setPanelTab('CALLS');
-              }}
+              onSelect={standId => { if (standId) setSelectedStandId(standId); setPanelTab('CALLS'); }}
               onDismiss={id => setDismissedAlertIds(prev => new Set([...prev, id]))}
             />
             <SlaRiskBanner
               risks={risks}
-              onSelect={(standId, taskId) => {
-                if (standId) setSelectedStandId(standId);
-                if (taskId) { seenAwaiting.current.add(taskId); setBuilderTaskId(taskId); }
-                else setPanelTab('CALLS');
-              }}
+              onSelect={standId => { setSelectedStandId(standId); setPanelTab('CALLS'); }}
               className={dispatcherAlerts.length > 0 ? 'absolute top-36 left-1/2 -translate-x-1/2' : undefined}
             />
           </>

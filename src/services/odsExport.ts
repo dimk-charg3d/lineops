@@ -577,16 +577,10 @@ export function buildClientAuditRows(
     }
 
     const viaMember = t.crew.find(m => m.viaParkingId);
-    const viaStore = !!(t.partPlan && t.partPlan.mode === 'VIA_STORE');
-    if (viaMember || viaStore) {
+    if (viaMember || (t.partPlan && t.partPlan.mode === 'VIA_STORE')) {
       const routeTs = baseTime + (t.startedAtSimSec ?? openedSec) * 1000 + 100;
       const parkingPart = viaMember?.viaParkingId ? ` (автопарк ${viaMember.viaParkingId})` : '';
-      const storePart = viaStore && t.partPlan?.storeLabel ? ` → ${t.partPlan.storeLabel}` : '';
-      const prefix = viaMember && viaStore
-        ? 'Маршрут через 2 точки'
-        : viaMember
-          ? 'Маршрут через автопарк'
-          : 'Маршрут через склад ЗИП';
+      const storePart = t.partPlan?.storeLabel ? ` → ${t.partPlan.storeLabel}` : '';
       rows.push({
         time: new Date(routeTs).toISOString(),
         kind: 'Служебное событие',
@@ -594,8 +588,8 @@ export function buildClientAuditRows(
         role: 'Диспетчер',
         type: 'route_via_stops',
         simSec: t.startedAtSimSec ?? openedSec,
-        summary: `${prefix}: база${parkingPart}${storePart} → стоянка ${t.standLabel || t.standId}`,
-        data: { taskId: t.id, viaParkingId: viaMember?.viaParkingId, storeId: viaStore ? t.partPlan?.storeId : undefined }
+        summary: `Маршрут через 2 точки: база${parkingPart}${storePart} → стоянка ${t.standLabel || t.standId}`,
+        data: { taskId: t.id, viaParkingId: viaMember?.viaParkingId, storeId: t.partPlan?.storeId }
       });
     }
 
@@ -948,41 +942,11 @@ export function exportComprehensiveShiftToOds(opts: ShiftOdsExportOptions): void
     ]);
   });
 
-  const auditRows = buildClientAuditRows(tasks, notifications, shiftCtx.dispatcherAlerts);
-  const sheet5Columns: OdsColumn[] = [
-    { widthCm: 4.8 },  // Время (UTC с мс)
-    { widthCm: 2.6 },  // Время смены (с)
-    { widthCm: 3.4 },  // Категория
-    { widthCm: 3.8 },  // Инициатор
-    { widthCm: 3.0 },  // Роль
-    { widthCm: 4.4 },  // Событие
-    { widthCm: 2.8 },  // Подбор (с)
-    { widthCm: 8.5 }   // Описание
-  ];
-  const sheet5Head: OdsCell[] = [
-    'Время (UTC с мс)', 'Время смены (с)', 'Категория', 'Инициатор', 'Роль', 'Событие', 'Подбор (с)', 'Описание'
-  ].map(name => ({ value: name, style: 'header' }));
-  const sheet5Rows: OdsCell[][] = [sheet5Head];
-  for (const row of auditRows) {
-    const isoTime = row.time || (row.ts ? new Date(row.ts).toISOString() : '');
-    sheet5Rows.push([
-      { value: isoTime, style: 'center' },
-      row.simSec != null ? { value: Math.round(row.simSec), type: 'float', style: 'center' } : { value: '', style: 'center' },
-      { value: row.kind ?? 'Служебное событие' },
-      { value: row.actor ?? 'system' },
-      { value: row.role ?? '', style: 'center' },
-      { value: row.type, style: 'bold' },
-      row.candSec != null && row.candSec !== '' ? { value: String(row.candSec), style: 'center' } : { value: '', style: 'center' },
-      { value: row.summary ?? '' }
-    ]);
-  }
-
   const sheets: OdsSheet[] = [
     { name: 'Сводка смены', columns: sheet1Columns, rows: sheet1Rows },
     { name: 'Реестр вызовов ОТО', columns: sheet2Columns, rows: sheet2Rows },
     { name: 'Загрузка инженеров', columns: sheet3Columns, rows: sheet3Rows },
-    { name: 'Ведомость MEL (HIL)', columns: sheet4Columns, rows: sheet4Rows },
-    { name: 'Журнал событий', columns: sheet5Columns, rows: sheet5Rows }
+    { name: 'Ведомость MEL (HIL)', columns: sheet4Columns, rows: sheet4Rows }
   ];
 
   const dateStr = new Date().toISOString().slice(0, 10);

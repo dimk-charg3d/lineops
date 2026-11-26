@@ -88,7 +88,10 @@ export function drawWorker(f: Frame, worker: Worker, pos: { x: number; y: number
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   if (inVehicle) {
-    // Спецмашина: корпус, лобовое стекло, маячок; внутри — категория инженера
+    // Спецмашина: корпус, лобовое стекло, маячок; внутри — категория или число пассажиров
+    const crewCount = worker.currentTaskId
+      ? workers.filter(w => w.currentTaskId === worker.currentTaskId && w.vehicle === 'APRON_VEHICLE' && (w.status === 'IN_TRANSIT' || w.status === 'BOARDING_VEHICLE')).length
+      : 1;
     if (typeof window !== 'undefined' && (window as any).__lineops_turbo && (worker.status === 'IN_TRANSIT' || worker.status === 'RETURNING_TO_BASE')) {
       const flame = 14 + Math.sin(now / 35) * 5;
       ctx.fillStyle = '#00F0FF';
@@ -122,7 +125,7 @@ export function drawWorker(f: Frame, worker: Worker, pos: { x: number; y: number
     ctx.arc(-7, -3.5, 1.3 + beacon * 0.9, 0, Math.PI * 2);
     ctx.fill();
     ctx.font = '800 7.5px "Montserrat Alternates", sans-serif';
-    ctx.fillText(worker.categoryCode, -1.2, 0.5);
+    ctx.fillText(crewCount > 1 ? `×${crewCount}` : worker.categoryCode, -1.2, 0.5);
     if (worker.awaitingAck) {
       ctx.font = '600 8px "Montserrat Alternates", sans-serif';
       haloText(ctx, 'ждёт ответа', 0, -12, color, T.halo);
@@ -185,19 +188,6 @@ export function drawWorker(f: Frame, worker: Worker, pos: { x: number; y: number
     ctx.stroke();
     ctx.restore();
     haloText(ctx, worker.gps.relative ? 'GPS (отн)' : 'GPS', 0, -rBase - 7, worker.gps.relative ? '#f59e0b' : '#10b981', T.halo);
-  } else if (worker.gps && !worker.gps.live && worker.gps.lastAt) {
-    // Устаревшая позиция GPS (Доп. 2): явная пометка времени последнего фикса
-    const rBase = inVehicle ? 14 : (isBusy ? 10 : 7.5);
-    const tStr = new Date(worker.gps.lastAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    ctx.save();
-    ctx.strokeStyle = 'rgba(245, 158, 11, 0.75)';
-    ctx.setLineDash([3, 3]);
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(0, 0, rBase + 4, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
-    haloText(ctx, `GPS устарел · ${tStr}`, 0, -rBase - 7, '#f59e0b', T.halo);
   }
 
   ctx.restore();
