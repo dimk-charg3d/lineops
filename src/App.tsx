@@ -730,7 +730,10 @@ export function App() {
   /** Окно объявления ЧС: точка, где нажали, и выбираемая зона (подсветка на карте) */
   const [emergencyAt, setEmergencyAt] = useState<{ x: number; y: number } | null>(null);
   const [emergencyDraft, setEmergencyDraft] = useState<EmergencyZone | null>(null);
-  const phantomStands = useMemo(() => activeStands.filter(s => s.offStand), [activeStands]);
+  const phantomStands = useMemo(
+    () => activeStands.filter(s => s.offStand && tasks.some(t => t.standId === s.id && t.status !== 'COMPLETED')),
+    [activeStands, tasks]
+  );
   const realStands = useMemo(() => activeStands.filter(s => !s.offStand), [activeStands]);
   // Фантом только что поставлен: со смены на сервере он придёт не сразу — выбор на нём не сбрасывать
   const awaitedStand = useRef<string | null>(null);

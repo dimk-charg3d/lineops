@@ -16,7 +16,7 @@ const ON_TAXIWAY = { x: (NAMED.a.x + NAMED.b.x) / 2, y: (NAMED.a.y + NAMED.b.y) 
 const RWY = SVO_BUILDINGS.find(b => b.name === '06C/24C')!.points;
 const ON_RUNWAY = { x: (RWY[0].x + RWY[1].x) / 2, y: (RWY[0].y + RWY[1].y) / 2 };
 
-const engine = () => new ShiftEngine({ now: () => 0, rand: () => 0.5 });
+const engine = () => new ShiftEngine({ airfieldMode: 'SVO', now: () => 0, rand: () => 0.5 });
 const worker = (over: Partial<Worker> = {}): Worker => ({
   id: 'w-b1-90', name: 'Тест', category: 'ENGINES_AIRFRAME', categoryCode: 'B1', status: 'FREE_STATIONARY',
   x: 30, y: 60, baseId: 'PTO_2', vehicle: 'APRON_VEHICLE', isPatrolPreference: false, dispatchedCount: 0, ...over
@@ -76,6 +76,7 @@ describe('борт вне стоянки', () => {
 
   it('вызов на фантом назначается, переживает сохранение, а закрыт — фантом исчезает', () => {
     const e = engine();
+    e.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO' } });
     e.dispatch({ type: 'PLACE_PHANTOM', id: 'PH-T3', x: ON_TAXIWAY.x, y: ON_TAXIWAY.y, aircraftType: 'Airbus A320-200' });
     const stand = e.getStands().find(s => s.id === 'PH-T3')!;
     const task = buildCallTask({ id: 'T-OFF', stand, faultId: getFaultById('fault_chip_detector')!.id, aog: true })!;
@@ -101,5 +102,15 @@ describe('борт вне стоянки', () => {
     expect(e.getState().phantoms[0].offStand?.zone).toBe('RUNWAY');
     e.dispatch({ type: 'REMOVE_PHANTOM', id: 'PH-T4' });
     expect(e.getState().phantoms).toHaveLength(0);
+  });
+
+  it('GPS-фикс неизвестного борта не создаёт фантом «Вне стоянки», а restore отбрасывает беспризорные фантомы', () => {
+    const e = engine();
+    e.dispatch({ type: 'AIRCRAFT_GPS_FIX', aircraftId: 'RA-99999', x: 50, y: 50 });
+    expect(e.getState().phantoms).toHaveLength(0);
+
+    e.dispatch({ type: 'PLACE_PHANTOM', id: 'PH-ORPHAN', x: ON_TAXIWAY.x, y: ON_TAXIWAY.y, aircraftType: 'Airbus A320-200' });
+    const restored = ShiftEngine.restore(e.snapshot());
+    expect(restored.getState().phantoms).toHaveLength(0);
   });
 });
