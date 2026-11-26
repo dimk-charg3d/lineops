@@ -541,6 +541,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
     if (status === 'open') {
       getOfflineGpsPoints().then(async pts => {
         if (!pts || pts.length === 0) return;
+        const chunk = pts.slice(0, 500);
         try {
           const res = await apiFetch('api/v1/track', undefined, {
             method: 'POST',
@@ -549,10 +550,10 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
               ...(session?.token ? { Authorization: `Bearer ${session.token}` } : {}),
               ...(session?.room ? { 'x-room': session.room } : {})
             },
-            body: JSON.stringify({ points: pts })
+            body: JSON.stringify({ points: chunk })
           });
-          if (res.ok) {
-            await clearOfflineGpsPoints(pts.length);
+          if (res.ok || res.status === 400) {
+            await clearOfflineGpsPoints(chunk.length);
             const remain = await getOfflineGpsCount();
             setOfflineCount(remain);
           }
@@ -595,7 +596,8 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
         if (linkRef.current && status === 'open') {
           getOfflineGpsPoints().then(async pending => {
             if (pending.length > 0) {
-              const batch = [...pending, pt];
+              const chunk = pending.slice(0, 500);
+              const batch = [...chunk, pt];
               try {
                 const res = await apiFetch('api/v1/track', undefined, {
                   method: 'POST',
@@ -606,9 +608,10 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
                   },
                   body: JSON.stringify({ points: batch })
                 });
-                if (res.ok) {
-                  await clearOfflineGpsPoints(pending.length);
-                  setOfflineCount(0);
+                if (res.ok || res.status === 400) {
+                  await clearOfflineGpsPoints(chunk.length);
+                  const remain = await getOfflineGpsCount();
+                  setOfflineCount(remain);
                 } else {
                   await saveOfflineGpsPoint(pt);
                   const c = await getOfflineGpsCount();

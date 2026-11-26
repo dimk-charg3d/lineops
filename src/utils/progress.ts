@@ -118,7 +118,28 @@ export function calculateTaskTransitProgressPct(task: OtoTask, workers: Worker[]
       continue;
     }
 
-    // Проекция текущей координаты (w.x, w.y) на полилинию полного маршрута
+    // Для расчётного движения (без живого GPS) считаем линейно по текущему сегменту pathWaypoints,
+    // чтобы пересечения/петли маршрута и смена плеча на парковке не вызывали скачков проекции.
+    if (!w.gps?.live && w.pathWaypoints && w.pathWaypoints.length >= 2) {
+      const remMetrics = getRouteMetrics(w.pathWaypoints);
+      const idx = Math.max(0, Math.min(w.pathWaypoints.length - 2, w.currentSegmentIndex ?? 0));
+      const ax = w.pathWaypoints[idx].x * scaleX;
+      const ay = w.pathWaypoints[idx].y * scaleY;
+      const bx = w.pathWaypoints[idx + 1].x * scaleX;
+      const by = w.pathWaypoints[idx + 1].y * scaleY;
+      const dx = bx - ax;
+      const dy = by - ay;
+      const segLen2 = dx * dx + dy * dy;
+      const t = segLen2 < 1e-6
+        ? 0
+        : Math.max(0, Math.min(1, ((w.x * scaleX - ax) * dx + (w.y * scaleY - ay) * dy) / segLen2));
+      const traveledOnPath = remMetrics.cumDist[idx] + t * Math.hypot(dx, dy);
+      const remainingDist = Math.max(0, remMetrics.totalDist - traveledOnPath);
+      sumProgress += Math.min(1.0, Math.max(0.0, 1 - remainingDist / totalDist));
+      continue;
+    }
+
+    // Проекция текущей координаты (w.x, w.y) на полилинию полного маршрута (живой GPS)
     let bestDist = Infinity;
     let bestS = 0;
 
@@ -173,8 +194,11 @@ export function calculateTaskTransitProgressPct(task: OtoTask, workers: Worker[]
   const avg = sumProgress / count;
   const rawPct = Math.floor(avg * 100);
 
-  // Ограничиваем 99% до фактического прибытия в зону (100% ставится при WORKING_ON_SITE / WORKING)
-  const filteredPct = Math.min(99, Math.max(0, rawPct));
+  // Ограничиваем 99% до фактического прибытия в зону (100% ставится при WORKING_ON_SITE / WORKING).
+  // При расчётном движении (без живого GPS) прогресс строго монотонный и не откатывается назад.
+  const hasLiveGps = task.crew.some(m => workers.find(x => x.id === m.workerId)?.gps?.live);
+  const rawClamped = Math.min(99, Math.max(0, rawPct));
+  const filteredPct = hasLiveGps ? rawClamped : Math.max(prevProgress, rawClamped);
   taskProgressCache.set(task.id, filteredPct);
   if (task.transitProgressPct !== undefined || filteredPct > 0) {
     task.transitProgressPct = filteredPct;
