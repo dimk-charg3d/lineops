@@ -107,6 +107,9 @@ export interface DispatcherContext {
 
   /** Базы аэродрома: по ним определяется зона стоянки для алгоритма «Зоны ответственности» */
   facilities?: { id: string; x: number; y: number }[];
+
+  /** Текущее время смены (сек) для фиксации в истории снятий */
+  simClockSec?: number;
 }
 
 export interface DispatcherOutput {
@@ -997,10 +1000,11 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     if (d.includes('Шасси') || d.includes('Навигация') || d.includes('ВСУ')) return 1.0;
     return 0.5;
   };
-  // P = AircraftWeight × DefectSeverity / max(1, minutesToDeparture)
+  // P = AircraftWeight × DefectSeverity × (15 / max(1, minutesToDeparture))
   const priorityScore = (task: OtoTask): number => {
     const minutesToDeparture = Math.max(1, (task.slaLimitMinutes || 15) - (task.elapsedQueueSec || 0) / 60);
-    return (aircraftWeight(task) * defectSeverity(task)) / minutesToDeparture;
+    const sev = task.priority === 'AOG' ? Math.max(2.5, defectSeverity(task)) : defectSeverity(task);
+    return (aircraftWeight(task) * sev * 15) / minutesToDeparture;
   };
   // Пороги каскада — см. dispatchTuning.ts и docs/economics/METRICS_RATIONALE.md
   const {
@@ -1157,7 +1161,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
       partPlan: lowTask.partPlan?.mode === 'VIA_STORE' ? undefined : lowTask.partPlan,
       removedWorkers: [
         ...(lowTask.removedWorkers || []),
-        { workerId: worker.id, workerName: worker.name, reason: `Каскадное снятие на ${highTask.id} (${highTask.priority})`, atSimSec: 0 }
+        { workerId: worker.id, workerName: worker.name, reason: `Каскадное снятие на ${highTask.id} (${highTask.priority})`, atSimSec: ctx.simClockSec ?? 0 }
       ]
     };
     waitingReasons[lowTask.id] = `Инженер ${worker.name} перенаправлен на вызов ${highTask.id} (${highTask.priority}). Ожидание бригады.`;
