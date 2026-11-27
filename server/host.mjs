@@ -763,7 +763,8 @@ export class ShiftHost {
     const atMs = p.at !== undefined ? Date.parse(p.at) : this.now();
     this.lastWorkerFixes ??= new Map();
     const prev = this.lastWorkerFixes.get(p.workerId);
-    if (prev && Number.isFinite(atMs) && Number.isFinite(prev.at) && atMs >= prev.at) {
+    if (prev && Number.isFinite(atMs) && Number.isFinite(prev.at)) {
+      if (atMs < prev.at) return 'stale_fix';
       const dtSec = Math.max(0.1, (atMs - prev.at) / 1000);
       if (dtSec < 300) {
         const isVdnkh = this.engine.airfieldMode === 'VDNKH';
