@@ -1806,7 +1806,7 @@ export class ShiftEngine {
     }
     if (m.viaParkingId && takeVehicle(m.viaParkingId, task.requiredVehicle)) {
       this.closureVehicleFields.set(w.id, {
-        vehicle: 'APRON_VEHICLE', borrowedVehicleFrom: m.viaParkingId, borrowedVehicleKind: task.requiredVehicle,
+        vehicle: onFoot.vehicle, borrowedVehicleFrom: m.viaParkingId, borrowedVehicleKind: task.requiredVehicle,
         ownVehicleParked: w.ownVehicleParked
       });
     } else {
@@ -2118,7 +2118,7 @@ export class ShiftEngine {
       if (m.viaParkingId) {
         if (best.w.borrowedVehicleFrom) returnVehicle(best.w.borrowedVehicleFrom, best.w.borrowedVehicleKind);
         else if (best.w.vehicle === 'APRON_VEHICLE') ownVehicleParked = true;
-        vehicle = 'APRON_VEHICLE'; borrowedVehicleFrom = m.viaParkingId; borrowedVehicleKind = task.requiredVehicle; borrowedVehicleNo = nextVehicleNo(this.workers.filter(x => x.id !== best!.w.id), m.viaParkingId, task.requiredVehicle);
+        vehicle = best.w.vehicle; borrowedVehicleFrom = m.viaParkingId; borrowedVehicleKind = task.requiredVehicle; borrowedVehicleNo = nextVehicleNo(this.workers.filter(x => x.id !== best!.w.id), m.viaParkingId, task.requiredVehicle);
       }
     }
     const replacement = best.w;
@@ -3522,7 +3522,7 @@ export class ShiftEngine {
     if (!forceWalk && member.viaParkingId && takeVehicle(member.viaParkingId, task.requiredVehicle)) {
       if (worker.borrowedVehicleFrom) returnVehicle(worker.borrowedVehicleFrom, worker.borrowedVehicleKind);
       carried = {
-        vehicle: 'APRON_VEHICLE', borrowedVehicleFrom: member.viaParkingId, borrowedVehicleKind: task.requiredVehicle,
+        vehicle: worker.vehicle, borrowedVehicleFrom: member.viaParkingId, borrowedVehicleKind: task.requiredVehicle,
         borrowedVehicleNo: nextVehicleNo(this.workers.filter(x => x.id !== workerId), member.viaParkingId, task.requiredVehicle),
         ownVehicleParked: worker.borrowedVehicleFrom ? worker.ownVehicleParked : worker.vehicle === 'APRON_VEHICLE'
       };
