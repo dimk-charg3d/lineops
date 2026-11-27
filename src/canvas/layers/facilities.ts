@@ -10,6 +10,7 @@ export function drawFacilities(f: Frame, hoveredNodeId: string | null): Annotati
   const annotations: Annotation[] = [];
   const facK = facilityScale(scene);
   for (const f of scene.facilities) {
+    if (f.id === 'PARK_APRON') continue;
     const r = rectOf(f);
     const hovered = hoveredNodeId === f.id;
     ctx.save();

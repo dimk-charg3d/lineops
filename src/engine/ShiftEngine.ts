@@ -985,8 +985,9 @@ export class ShiftEngine {
     e.scenarios.scenarioSilent = new Set(snap.scenarioSilent ?? []);
     e.scenarios.demo = snap.demo ?? null;
     e.roster = snap.roster ?? { added: [], removed: [] };
-    // Фантомы снова встраиваются в расчёт пути (на Шереметьево)
-    e.phantoms = s.phantoms ?? [];
+    // Фантомы снова встраиваются в расчёт пути (на Шереметьево), но только те, по которым есть открытый вызов
+    const openPhantomStands = new Set(e.tasks.filter(t => t.status !== 'COMPLETED').map(t => t.standId));
+    e.phantoms = (s.phantoms ?? []).filter(p => openPhantomStands.has(p.id));
     for (const p of e.phantoms) {
       if (e.airfieldMode !== 'CUSTOM' && p.offStand) registerPhantom(p.id, p.x, p.y, p.offStand.zone);
       e.standById.set(p.id, p);
@@ -2240,9 +2241,7 @@ export class ShiftEngine {
       this.activeStands = this.activeStands.map(s => (s.id === targetStand.id ? updated : s));
       this.standById.set(updated.id, updated);
       this.touch();
-      return;
     }
-    this.placePhantom(cmd.aircraftId, cmd.x, cmd.y, 'B737-800');
   }
 
   private checkSlaJournal() {
@@ -2277,12 +2276,12 @@ export class ShiftEngine {
   /** Движение сотрудников: посадка, путь по графу, возврат, обход сектора */
   private gpsFix(cmd: { workerId: string; x: number; y: number; accuracyM: number; relative?: boolean; atMs?: number }) {
     if (!this.workers.some(w => w.id === cmd.workerId)) return;
-    if (Number.isFinite(cmd.accuracyM) && cmd.accuracyM > 50) return;
+    if (Number.isFinite(cmd.accuracyM) && cmd.accuracyM > 250) return;
     const prev = this.gpsFixes.get(cmd.workerId);
     const nowMs = this.now();
-<<<<<<< HEAD
+    const fixAt = (typeof cmd.atMs === 'number' && Number.isFinite(cmd.atMs)) ? cmd.atMs : nowMs;
     if (prev) {
-      const tCur = typeof cmd.atMs === 'number' && Number.isFinite(cmd.atMs) ? cmd.atMs : nowMs;
+      const tCur = fixAt;
       const tPrev = typeof prev.atMs === 'number' && Number.isFinite(prev.atMs) ? prev.atMs : prev.at;
       if (tPrev) {
         const dtSec = Math.max(0.1, (tCur - tPrev) / 1000);
@@ -2294,18 +2293,6 @@ export class ShiftEngine {
         if (speed > 60.0 && distM > 10.0) {
           return;
         }
-=======
-    const fixAt = (typeof cmd.atMs === 'number' && Number.isFinite(cmd.atMs)) ? cmd.atMs : nowMs;
-    if (prev && prev.at) {
-      const dtSec = Math.max(0.1, (nowMs - prev.at) / 1000);
-      const scaleX = this.airfieldMode === 'VDNKH' ? 22.0 : 40.0;
-      const scaleY = this.airfieldMode === 'VDNKH' ? 15.4 : 28.0;
-      const distM = Math.hypot((cmd.x - prev.x) * scaleX, (cmd.y - prev.y) * scaleY);
-      const speed = distM / dtSec;
-      // Скачок со сверхчеловеческой скоростью (> 16 м/с = 58 км/ч при дистанции > 10м) — отбрасываем
-      if (speed > 16.0 && distM > 10.0) {
-        return;
->>>>>>> d11959c (feat(map,alerts): клик по предупреждениям открывает CrewBuilderModal и отрисовка транспорта ВДНХ)
       }
     }
     this.gpsFixes.set(cmd.workerId, { x: cmd.x, y: cmd.y, accuracyM: cmd.accuracyM, relative: cmd.relative, at: nowMs, atMs: cmd.atMs });
