@@ -443,10 +443,12 @@ export const MonitorTab: React.FC<MonitorTabProps> = ({ state, risks, anomalies,
                   </button>
                 ))}
                 {gpsLost.slice(0, 4).map(w => (
-                  <button key={w.id} type="button" className="w-full flex items-center gap-2 text-[14.5px] rounded-lg px-2 py-1 hover:bg-[var(--surface-2)]" style={{ color: 'var(--text-3)' }} onClick={() => goMap(undefined, w.id)}>
+                  <button key={w.id} type="button" className="w-full flex items-center gap-2 text-[14.5px] rounded-lg px-2 py-1 hover:bg-[var(--surface-2)]" style={{ color: 'var(--warn)' }} onClick={() => goMap(undefined, w.id)}>
                     <MapPin className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">GPS: {w.name}</span>
-                    <span className="ml-auto">по маршруту</span>
+                    <span className="truncate">GPS устарел: {w.name}</span>
+                    <span className="ml-auto num text-[12.5px]">
+                      {w.gps?.lastAt ? new Date(w.gps.lastAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'по маршруту'}
+                    </span>
                   </button>
                 ))}
               </div>

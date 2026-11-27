@@ -57,7 +57,7 @@ describe('движение по GPS', () => {
     expect(() => e.dispatch({ type: 'GPS_FIX', workerId: 'NOPE', x: 1, y: 1, accuracyM: 1 })).not.toThrow();
   });
 
-  it('прогресс-бар заполняется при движении человека по GPS, строго монотонен и фильтрует выбросы', () => {
+  it('прогресс-бар следует за фактическим движением человека по GPS и фильтрует выбросы', () => {
     const { e, id, me, go } = setup();
     for (let i = 0; i < 400 && me().status !== 'IN_TRANSIT'; i++) go(500);
     expect(me().status).toBe('IN_TRANSIT');
@@ -87,19 +87,21 @@ describe('движение по GPS', () => {
     const progressForward = task().transitProgressPct ?? 0;
     expect(progressForward).toBeGreaterThan(progressMid);
 
-    // Шаг GPS назад (к 20% пути) — процент ни в коем случае не должен уменьшиться
-    const backPt = waypoints[Math.floor(waypoints.length * 0.2)];
+    // Шаг GPS назад с нормальной скоростью (< 16 м/с) — процент отражает реальное положение на маршруте
+    const backIdx = Math.max(midIdx, forwardIdx - 2);
+    const backPt = waypoints[backIdx];
+    go(20_000);
     e.dispatch({ type: 'GPS_FIX', workerId: id(), x: backPt.x, y: backPt.y, accuracyM: 5 });
     go(1000);
 
     const progressAfterBack = task().transitProgressPct ?? 0;
-    expect(progressAfterBack).toBeGreaterThanOrEqual(progressForward);
+    expect(progressAfterBack).toBeLessThan(progressForward);
 
     // Аномальный выброс GPS далеко от трассы (> 40 метров) — прогресс не сбрасывается
     e.dispatch({ type: 'GPS_FIX', workerId: id(), x: forwardPt.x + 5.0, y: forwardPt.y + 5.0, accuracyM: 20 });
     go(1000);
 
     const progressAfterOutlier = task().transitProgressPct ?? 0;
-    expect(progressAfterOutlier).toBeGreaterThanOrEqual(progressForward);
+    expect(progressAfterOutlier).toBeGreaterThanOrEqual(progressAfterBack);
   });
 });

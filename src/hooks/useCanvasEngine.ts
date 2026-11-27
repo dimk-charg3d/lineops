@@ -439,7 +439,7 @@ export function useCanvasEngine({
     drawTrafficLayer(f, 'air', traffic);
     drawAircraftLayer(f, 'air', aircraftRef.current, standById);
 
-    drawVehicles(f, workers, hoveredNodeId);
+    drawVehicles(f, workers, hoveredNodeId, couriersRef?.current ?? [], airfieldMode);
     drawPartsStores(f, couriersRef?.current ?? []);
     drawCouriers(f, smoothCouriers(predictCouriers(couriersRef?.current ?? [], aheadSim), courierSmoothRef.current, dtSec));
     drawBaseLabels(f, { workers, annotations, terminalLabelRects: layer.rects, trackedWorkerId, dragWorkerId: drag?.workerId, baseCenters });
