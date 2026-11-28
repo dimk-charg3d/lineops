@@ -958,14 +958,14 @@ describe('сервер целиком: HTTP и WebSocket', () => {
     const err = host.execute({ role: 'DISPATCHER', login: 'dispatcher' }, {
       type: 'SET_SHIFT_OPERATOR',
       profile: {
-        fullName: 'Фастовец Дмитрий Николаевич',
-        shortName: 'Фастовец Д.Н.',
+        fullName: 'Иванов Алексей Петрович',
+        shortName: 'Иванов А.П.',
         tabNo: '0001',
         role: 'DISPATCHER'
       }
     });
     expect(err).toBeNull();
-    expect(host.engine.getState().shiftOperators?.dispatcher?.shortName).toBe('Фастовец Д.Н.');
+    expect(host.engine.getState().shiftOperators?.dispatcher?.shortName).toBe('Иванов А.П.');
   });
 
   it('вход второго устройства под тем же workerId вытесняет предыдущую сессию инженера', () => {

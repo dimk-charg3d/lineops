@@ -297,8 +297,8 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
 
       <div className="ui-seg shrink-0" role="tablist" aria-label="Аэродром">
-        <button data-active={airfieldMode === 'VDNKH'} onClick={() => onSetAirfieldMode('VDNKH')} title="Полигон ВДНХ (ИТ-2026 Финал): 10 стоянок МС-01..МС-10, 6 объектов, дорожный граф">
-          ВДНХ
+        <button data-active={airfieldMode === 'VDNKH'} onClick={() => onSetAirfieldMode('VDNKH')} title="Учебный полигон: 10 стоянок МС-01..МС-10, 6 объектов, дорожный граф">
+          Полигон
         </button>
         <button data-active={airfieldMode === 'SVO'} onClick={() => onSetAirfieldMode('SVO')} title={`Перрон Шереметьево по официальной схеме АО «МАШ» № 4-02: ${SVO_STANDS.length} стоянок, служебные дороги и тоннель`}>
           SVO
@@ -360,7 +360,7 @@ export const Header: React.FC<HeaderProps> = ({
                   className={`w-full flex items-start gap-2.5 px-2.5 py-2 rounded-lg text-left transition-colors ${
                     isDisabled ? 'opacity-40 cursor-not-allowed select-none' : 'cursor-pointer hover:bg-[var(--surface-2)]'
                   }`}
-                  title={isDisabled ? 'Недоступно на полигоне ВДНХ (концепция ЗИП отключена)' : undefined}
+                  title={isDisabled ? 'Недоступно на учебном полигоне (концепция ЗИП отключена)' : undefined}
                 >
                   <span className="mt-0.5" style={{ color: 'var(--text-3)' }}>{sc.icon}</span>
                   <span className="min-w-0 flex-1">
@@ -374,7 +374,7 @@ export const Header: React.FC<HeaderProps> = ({
                     </span>
                     <span className="block text-[12px] leading-snug" style={{ color: isDisabled ? 'var(--text-3)' : 'var(--text-2)' }}>{sc.title}</span>
                     {sc.watch && !isDisabled && <span className="block text-[11.5px] leading-snug mt-0.5" style={{ color: 'var(--text-3)' }}>Смотреть: {sc.watch}</span>}
-                    {isDisabled && <span className="block text-[11px] leading-snug mt-0.5 italic" style={{ color: 'var(--text-3)' }}>Недоступно на полигоне ВДНХ</span>}
+                    {isDisabled && <span className="block text-[11px] leading-snug mt-0.5 italic" style={{ color: 'var(--text-3)' }}>Недоступно на учебном полигоне</span>}
                   </span>
                 </button>
               );
@@ -792,11 +792,11 @@ export const Header: React.FC<HeaderProps> = ({
                     type="button"
                     className="w-full flex items-center gap-2 text-left cursor-pointer hover:opacity-85 transition-opacity"
                     onClick={() => { onOpenContest(); setIsMoreOpen(false); }}
-                    title="О конкурсе «Инженеры транспорта», авторах, благодарности и ссылки на материалы"
+                    title="О проекте LineOps, архитектуре и ссылки на материалы"
                   >
                     <Trophy className="w-4 h-4 text-sky-400 shrink-0" />
-                    <span className="flex-1 font-semibold text-[13px] text-sky-300">Конкурс 2026</span>
-                    <span className="ui-tag text-[10.5px]">о проекте</span>
+                    <span className="flex-1 font-semibold text-[13px] text-sky-300">О проекте</span>
+                    <span className="ui-tag text-[10.5px]">LineOps</span>
                   </button>
                   <div className="grid grid-cols-3 gap-1 pt-0.5">
                     <button

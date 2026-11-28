@@ -212,7 +212,7 @@ export const OperatorProfileModal: React.FC<OperatorProfileModalProps> = ({
                 type="text"
                 value={fullName}
                 onChange={e => setFullName(e.target.value)}
-                placeholder="Фастовец Дмитрий Николаевич"
+                placeholder="Иванов Алексей Петрович"
                 className="ui-input w-full text-[13.5px]"
                 autoFocus
                 required

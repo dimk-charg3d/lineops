@@ -229,7 +229,7 @@ class EmbeddedServerGateway {
   }
 
   /**
-   * Сброс стенда к эталонному состоянию финала (Pre-seeded Demo).
+   * Сброс стенда к эталонному состоянию (Pre-seeded Demo).
    */
   async resetToDemo() {
     const seedDb = this.findSeedDb();

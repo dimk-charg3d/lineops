@@ -26,14 +26,14 @@ export const OPERATOR_PRESETS: OperatorProfile[] = [
     role: 'SHIFT_LEAD'
   },
   {
-    fullName: 'Фастовец Дмитрий Николаевич',
-    shortName: 'Фастовец Д.Н.',
+    fullName: 'Иванов Алексей Петрович',
+    shortName: 'Иванов А.П.',
     tabNo: '0001',
     role: 'SHIFT_LEAD'
   },
   {
-    fullName: 'Глушенков Михаил Юрьевич',
-    shortName: 'Глушенков М.Ю.',
+    fullName: 'Смирнов Михаил Юрьевич',
+    shortName: 'Смирнов М.Ю.',
     tabNo: '0205',
     role: 'SHIFT_LEAD'
   },
@@ -44,8 +44,8 @@ export const OPERATOR_PRESETS: OperatorProfile[] = [
     role: 'DISPATCHER'
   },
   {
-    fullName: 'Козлова Мария Игоревна',
-    shortName: 'Козлова М.И.',
+    fullName: 'Новикова Елена Игоревна',
+    shortName: 'Новикова Е.И.',
     tabNo: '0118',
     role: 'DISPATCHER'
   },
@@ -81,7 +81,7 @@ export function validateOperatorName(name: string): NameValidationResult {
     return { valid: false, error: 'ФИО может содержать только буквы и дефис (без цифр и символов)' };
   }
 
-  // Формат с фамилией и инициалами: "Фастовец Д.Н.", "Фастовец Д. Н.", "Фастовец Д." (фамилия от 2 букв)
+  // Формат с фамилией и инициалами: "Иванов А.П.", "Иванов А. П.", "Иванов А." (фамилия от 2 букв)
   const initialsMatch = trimmed.match(/^([a-zA-Zа-яА-ЯёЁ\-']{2,})\s+([a-zA-Zа-яА-ЯёЁ])\.?\s*(?:([a-zA-Zа-яА-ЯёЁ])\.?)?$/);
   if (initialsMatch) {
     const [, last, i1, i2] = initialsMatch;

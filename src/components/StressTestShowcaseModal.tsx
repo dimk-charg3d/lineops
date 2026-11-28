@@ -581,7 +581,7 @@ export const StressTestShowcaseModal: React.FC<StressTestShowcaseModalProps> = (
                     className="ui-btn ui-btn-sm text-xs gap-1.5"
                   >
                     {copied ? <Check className="w-3.5 h-3.5 text-[var(--ok)]" /> : <Copy className="w-3.5 h-3.5 text-[var(--accent-text)]" />}
-                    <span>{copied ? 'Скопировано!' : 'Отчет для жюри'}</span>
+                    <span>{copied ? 'Скопировано!' : 'Скопировать отчёт'}</span>
                   </button>
                 </div>
               </div>

@@ -5,8 +5,8 @@
  *   node lineproxy.mjs init --host 203.0.113.7 --upstream http://127.0.0.1:8091/ [--port 8443] [--name "VPS"]
  *   node lineproxy.mjs run                      # запуск (читает lineproxy.json рядом)
  *   node lineproxy.mjs link [имя-ключа] [--raw] # показать ссылку-приглашение и QR (--raw: только ссылка одной строкой)
- *   node lineproxy.mjs newkey "Телефон жюри"    # ещё один ключ: отдельно от основного, отзывается отдельно
- *   node lineproxy.mjs revoke "Телефон жюри"    # отозвать ключ (узел перечитает файл при перезапуске)
+ *   node lineproxy.mjs newkey "Гостевой телефон"    # ещё один ключ: отдельно от основного, отзывается отдельно
+ *   node lineproxy.mjs revoke "Гостевой телефон"    # отозвать ключ (узел перечитает файл при перезапуске)
  *
  * Ссылка-приглашение lineproxy://адрес:порт?k=… добавляется в приложение
  * (Настройки → Серверы): вручную, по QR или из буфера.
@@ -99,7 +99,7 @@ switch (cmd) {
   }
   case 'newkey': {
     const name = args[0];
-    if (!name) die('укажите имя ключа: newkey "Телефон жюри"');
+    if (!name) die('укажите имя ключа: newkey "Гостевой телефон"');
     const cfg = load();
     if (cfg.keys.some(k => k.name === name)) die(`ключ «${name}» уже есть`);
     cfg.keys.push({ name, key: pskToText(newPsk()) });

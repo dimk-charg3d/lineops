@@ -10,8 +10,6 @@
   - **PWA**: [https://charg3d.ru/lineops/#/engineer](https://charg3d.ru/lineops/#/engineer)
   - **Android APK**: `dist-apk/LineOps.apk` (2.46 МБ, фоновые пуш-уведомления и полноэкранный вызов)
 - **Документация и материалы проекта**:
-  - [Пояснительная записка (PDF)](docs/contest/Пояснительная_записка_LineOps.pdf)
-  - [Презентация проекта (PDF)](docs/contest/Презентация_LineOps.pdf)
   - [Полная инструкция по эксплуатации (PDF)](docs/guide/Инструкция_по_эксплуатации_LineOps.pdf)
 - **Авторизация**:
   - **Логин**: `lineops`

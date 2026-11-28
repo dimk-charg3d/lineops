@@ -408,7 +408,7 @@ export const integrationPaths = {
   '/api/v1/workers/positions': { post: op(PEOPLE, 'Точки из трекеров, до 500. Сигнал пропал — движение считается по маршруту', { requestBody: body(obj({ positions: arr(obj({ worker: { type: 'string', description: 'id или табельный номер' }, lat: num, lon: num, accuracyM: num, at: { ...iso, description: 'Время измерения; старше 5 минут отклоняется' } }, ['worker'])) }, ['positions'])) }, { 200: ok(obj({ applied: int, rejected: arr(obj({ index: int, worker: str, error: str })) })), 400: fail('Неверные данные', ['bad_positions']) }) },
 
   '/api/v1/track': {
-    post: op(PEOPLE, 'Единая ручка приёма координат агентов (ИТ-2026): одиночная точка или пакет', {
+    post: op(PEOPLE, 'Единая ручка приёма координат агентов: одиночная точка или пакет', {
       requestBody: body(obj({
         obj: { type: 'string', description: 'Идентификатор агента: e-01, v-01, RA-73142' },
         lat: { type: 'number', description: 'Широта WGS-84' },

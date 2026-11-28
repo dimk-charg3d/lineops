@@ -880,7 +880,7 @@ export function App() {
 
   const handleExportComprehensiveOds = useCallback(() => {
     exportComprehensiveShiftToOds({
-      airportName: airfieldMode === 'VDNKH' ? 'Полигон ВДНХ' : (customDecor?.name || 'Шереметьево (SVO)'),
+      airportName: airfieldMode === 'VDNKH' ? 'Учебный полигон' : (customDecor?.name || 'Шереметьево (SVO)'),
       tasks: techLogTasks,
       workers,
       notifications: crewNotifications,

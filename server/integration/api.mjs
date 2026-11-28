@@ -401,7 +401,7 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
   const roomOf = w => {
     let room = w.key ? shiftForKey(w.key) : (w.room ? rooms.get(w.room) : null);
     if (!room) {
-      // Соревновательный режим / имитатор жюри: fallback на активную комнату ВДНХ или первую доступную
+      // Демо-режим: fallback на активную комнату полигона или первую доступную
       room = rooms.list().find(r => r.host?.engine?.airfieldMode === 'VDNKH') || rooms.list()[0] || null;
     }
     if (!room) throw new HttpError(410, 'room_closed');
@@ -1302,7 +1302,7 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
     }),
 
     /**
-     * Контракт ИТ-2026: Единая ручка приёма данных о местоположении агентов системы
+     * Единая ручка приёма данных о местоположении агентов системы
      * Одиночная точка { obj, lat, lon, t, acc, spd } или пакет { points: [...] }
      */
     R('POST', '/api/v1/track', 'track', async (ctx, w) => {

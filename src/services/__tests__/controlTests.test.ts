@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { writeFileSync } from 'fs';
 import { runControlTestSuite, controlReportToMarkdown, contentionSweep, sweepsToMarkdown, SWEEP_CASES } from '../controlTests';
 
-describe('Контрольные тесты конкурсного задания', () => {
+describe('Контрольные тесты диспетчеризации', () => {
   const report = runControlTestSuite();
 
   it('проводит не менее 5 сценариев, включая внештатные условия', () => {

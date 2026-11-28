@@ -241,14 +241,14 @@ describe('Валидация CRS по ФАП-147 и динамические п�
 
   it('устранение хардкода: при сохранении профиля оператора данные в CRS подставляются из него', () => {
     const leadProfile: OperatorProfile = {
-      fullName: 'Фастовец Дмитрий Николаевич',
-      shortName: 'Фастовец Д.Н.',
+      fullName: 'Иванов Алексей Петрович',
+      shortName: 'Иванов А.П.',
       tabNo: '0001',
       role: 'SHIFT_LEAD'
     };
     const dispProfile: OperatorProfile = {
-      fullName: 'Козлова Мария Игоревна',
-      shortName: 'Козлова М.И.',
+      fullName: 'Новикова Елена Игоревна',
+      shortName: 'Новикова Е.И.',
       tabNo: '0118',
       role: 'DISPATCHER'
     };
@@ -256,9 +256,9 @@ describe('Валидация CRS по ФАП-147 и динамические п�
     saveStoredOperatorProfile(dispProfile);
 
     const [e] = buildTechLog([closedFanTask()]);
-    expect(e.crs?.shiftLead.name).toBe('Фастовец Д.Н.');
+    expect(e.crs?.shiftLead.name).toBe('Иванов А.П.');
     expect(e.crs?.shiftLead.tabNo).toBe('0001');
-    expect(e.crs?.dispatcher.name).toBe('Козлова М.И.');
+    expect(e.crs?.dispatcher.name).toBe('Новикова Е.И.');
     expect(e.crs?.dispatcher.tabNo).toBe('0118');
     expect(e.crs?.shiftLead.name).not.toBe('Громов В.С.');
     expect(e.crs?.dispatcher.name).not.toBe('Соколов Д.А.');

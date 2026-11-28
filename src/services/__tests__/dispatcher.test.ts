@@ -111,7 +111,7 @@ describe('SVO OTO Dispatcher & Algorithm Suite', () => {
     resetWeatherOverrides();
   });
 
-  it('3. Computes Dispatch Plan within SLA constraint time (far below hackathon requirement threshold of 10 seconds)', () => {
+  it('3. Computes Dispatch Plan within SLA constraint time (far below threshold of 10 seconds)', () => {
     const workers = generateShiftWorkersWithCustomCounts(22, 12, 6, 20);
     const mockTasks: OtoTask[] = [
       {

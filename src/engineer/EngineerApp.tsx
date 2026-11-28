@@ -631,7 +631,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
             setOfflineCount(c);
           }).catch(() => {});
         }
-        const polyName = isVdnkh ? 'ВДНХ' : 'перрон';
+        const polyName = isVdnkh ? 'полигон' : 'перрон';
         const offlineTag = offlineCountRef.current > 0 ? ` · Офлайн-буфер: ${offlineCountRef.current} тчк` : '';
         const sensTag = sens > 1.0 ? ` (×${sens})` : '';
         setGpsState(fix.relative
