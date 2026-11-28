@@ -981,7 +981,7 @@ export class ShiftHost {
       }
       if (![x, y, accuracyM].every(Number.isFinite) || x < 0 || x > 100 || y < 0 || y > 100 || accuracyM < 0) return;
       const now = this.now();
-      if (accuracyM > 50) {
+      if (accuracyM > 250) {
         this.store.addEvent(now, client.login, 'track_error', { obj: client.workerId, reason: 'outlier_accuracy', accuracyM }, this.roomCode);
         return;
       }
