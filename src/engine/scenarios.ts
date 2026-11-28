@@ -470,7 +470,7 @@ export class ScenarioDirector {
     if (scenarioId === 'reset') this.host.clearClosures();
 
     if (this.host.airfieldMode === 'VDNKH' && (scenarioId === 'walkStoreCall' || scenarioId === 'vehicleStoreCall')) {
-      this.host.toast('Сценарии с ЗИП временно отключены для полигона ВДНХ.', 4000);
+      this.host.toast('Сценарии с ЗИП временно отключены для учебного полигона.', 4000);
       return;
     }
 

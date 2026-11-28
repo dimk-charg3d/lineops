@@ -102,4 +102,4 @@ if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
 fi
 echo
 echo "Ссылка-приглашение:  sudo $NODE_BIN $DIR/lineproxy.mjs link --config $DIR/lineproxy.json"
-echo "Новый ключ (для жюри): sudo $NODE_BIN $DIR/lineproxy.mjs newkey \"Жюри\" --config $DIR/lineproxy.json && sudo systemctl restart lineproxy"
+echo "Новый ключ (гостевой): sudo $NODE_BIN $DIR/lineproxy.mjs newkey \"Гостевой\" --config $DIR/lineproxy.json && sudo systemctl restart lineproxy"

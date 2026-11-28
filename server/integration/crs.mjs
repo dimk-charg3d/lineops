@@ -14,7 +14,7 @@ export function buildCrs(t, state, clock) {
 
   const standClean = String(t.standLabel ?? t.standId ?? '').replace(/^Стоянка\s*/i, '').trim() || t.standId;
   const completedSim = t.completedAtSimSec ?? t.closedAtSimSec ?? state.simClockSec ?? 0;
-  const lead = state.shiftOperators?.shiftLead ?? { name: 'Фастовец Д.Н.', tabNo: '0001', roleTitle: 'Начальник смены' };
+  const lead = state.shiftOperators?.shiftLead ?? { name: 'Иванов А.П.', tabNo: '0001', roleTitle: 'Начальник смены' };
   const disp = state.shiftOperators?.dispatcher ?? { name: 'Соколов Д.А.', tabNo: '0142', roleTitle: 'Диспетчер ОТО' };
   const crewTabNos = t.crew.map(m => m.workerId).join(',');
 

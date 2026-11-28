@@ -567,7 +567,7 @@ describe('конфигурация nginx стенда', () => {
     const { readFileSync } = await import('node:fs');
     const conf = readFileSync(new URL('../deploy/nginx-lineops.conf', import.meta.url), 'utf8');
     const block = re => conf.match(re)?.[0] ?? '';
-    // Страницы и API открыты без пароля nginx (демо для жюри)
+    // Страницы и API открыты без пароля nginx (демо-режим)
     expect(block(/^location \/lineops\/ \{[^}]*\}/ms)).not.toMatch(/^\s*auth_basic\b/m);
     for (const re of [/location \/lineops\/api\/ \{[^}]*\}/s, /location = \/lineops\/ws \{[^}]*\}/s, /location = \/lineops\/LineOps\.apk \{[^}]*\}/s]) {
       expect(block(re)).not.toBe('');

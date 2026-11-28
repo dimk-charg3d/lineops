@@ -588,7 +588,7 @@ export function computeCustomAirfieldRoute(
       }
       if (segSpd !== undefined) break;
     }
-    // Регламент скоростей спецтранспорта (п. 4.1 ТЗ ИТ-2026):
+    // Регламент скоростей спецтранспорта:
     // 5 км/ч — подъезд к ВС и маневрирование в зоне обслуживания (в радиусе 25м от стоянки);
     // 8 / 10 / 20 км/ч — по сегментам дорожного графа
     const isNearStand = distBetweenMeters(fullPath[i + 1], target) <= 25 || (i === fullPath.length - 2);

@@ -31,7 +31,7 @@ describe('operatorProfile', () => {
   });
 
   it('formats full name to short name with initials correctly', () => {
-    expect(formatShortName('Фастовец Дмитрий Николаевич')).toBe('Фастовец Д.Н.');
+    expect(formatShortName('Иванов Алексей Петрович')).toBe('Иванов А.П.');
     expect(formatShortName('Громов Виктор Сергеевич')).toBe('Громов В.С.');
     expect(formatShortName('Иванов Иван')).toBe('Иванов И.');
     expect(formatShortName('Петров')).toBe('Петров');
@@ -40,8 +40,8 @@ describe('operatorProfile', () => {
 
   it('loads and saves profile to localStorage with shiftKey', () => {
     const profile: OperatorProfile = {
-      fullName: 'Фастовец Дмитрий Николаевич',
-      shortName: 'Фастовец Д.Н.',
+      fullName: 'Иванов Алексей Петрович',
+      shortName: 'Иванов А.П.',
       tabNo: '0001',
       role: 'SHIFT_LEAD'
     };
@@ -106,10 +106,10 @@ describe('operatorProfile', () => {
   });
 
   it('validates operator full names accurately', () => {
-    expect(validateOperatorName('Фастовец Дмитрий Николаевич').valid).toBe(true);
-    expect(validateOperatorName('Фастовец Дмитрий Николаевич').normalized).toBe('Фастовец Дмитрий Николаевич');
+    expect(validateOperatorName('Иванов Алексей Петрович').valid).toBe(true);
+    expect(validateOperatorName('Иванов Алексей Петрович').normalized).toBe('Иванов Алексей Петрович');
     expect(validateOperatorName('соколов дмитрий александрович').normalized).toBe('Соколов Дмитрий Александрович');
-    expect(validateOperatorName('Фастовец Д.Н.').valid).toBe(true);
+    expect(validateOperatorName('Иванов А.П.').valid).toBe(true);
     expect(validateOperatorName('Мамин-Сибиряк Дмитрий Наркисович').valid).toBe(true);
     expect(validateOperatorName('John Doe').valid).toBe(true);
 

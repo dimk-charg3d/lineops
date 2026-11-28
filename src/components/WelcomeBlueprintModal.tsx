@@ -12,7 +12,7 @@
  *     01. Поток вызовов (Реактивная симуляция смены на перроне)
  *     02. Открыть метрики (Бенчмарки Венгерского алгоритма и экономика)
  *     03. Интеграции и API (OpenAPI, вебхуки, Telegram-бот, LineProxy)
- *     04. Презентация (Интерактивный доклад: модель и защита)
+ *     04. Презентация (Интерактивный доклад: модель и архитектура)
  * ============================================================================
  */
 
@@ -205,12 +205,12 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
           <div className="relative z-10 flex items-center justify-between px-4 sm:px-5 py-2 sm:py-2.5 border-b border-[#8B9CFF]/20">
             <div className="flex items-center gap-2 min-w-0 max-w-[50%] sm:max-w-none">
               <span className="text-[#8B9CFF] font-bold text-sm sm:text-base md:text-lg lg:text-xl font-mono tracking-wide truncate">
-                /home/charg3d/AEROFLOT_AND_PERVYE_ARE_THE_BEST
+                /home/charg3d/lineops
               </span>
             </div>
 
             <div className="flex items-center gap-3 sm:gap-4 text-xs sm:text-sm md:text-base font-mono shrink-0">
-              <span className="text-slate-200 font-semibold tracking-wider">Лицейское Братство</span>
+              <span className="text-slate-200 font-semibold tracking-wider">LineOps</span>
               <span className="text-slate-600">/</span>
               <div className="flex items-center gap-2 text-emerald-400 font-medium">
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shadow-[0_0_8px_rgba(52,211,153,0.8)]" />

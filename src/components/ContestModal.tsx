@@ -1,9 +1,8 @@
 /**
  * ============================================================================
- * МОДАЛЬНОЕ ОКНО «КОНКУРС И АВТОРЫ» (CONTEST MODAL)
+ * МОДАЛЬНОЕ ОКНО «О ПРОЕКТЕ» (PROJECT MODAL)
  * ----------------------------------------------------------------------------
- * Отображает информацию об авторах проекта, конкурсе «Инженеры транспорта»,
- * тёплые слова/благодарности команды и прямые ссылки на:
+ * Отображает информацию об авторе проекта, описание системы и прямые ссылки на:
  * - Портфолио автора (https://charg3d.ru/portfolio)
  * - Исходный код на GitHub
  * - Скачивание мобильного приложения (Android APK)
@@ -87,7 +86,7 @@ export const ContestModal: React.FC<ContestModalProps> = ({
             </div>
             <div>
               <div className="flex items-baseline gap-2">
-                <h2 className="text-[18px] font-bold text-[var(--text-1)]">Конкурс и авторы</h2>
+                <h2 className="text-[18px] font-bold text-[var(--text-1)]">О проекте LineOps</h2>
                 <span className="text-[11.5px] font-mono text-[var(--text-3)]">
                   {CONTEST_INFO.version}
                 </span>
@@ -106,7 +105,7 @@ export const ContestModal: React.FC<ContestModalProps> = ({
           </button>
         </div>
 
-        {/* Кнопки быстрого запуска конкурсных разделов */}
+        {/* Кнопки быстрого запуска разделов */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 p-3 rounded-xl border border-sky-500/20 bg-sky-500/[0.03]">
           <button
             type="button"
@@ -197,11 +196,11 @@ export const ContestModal: React.FC<ContestModalProps> = ({
           </button>
         </div>
 
-        {/* Команда разработчиков */}
+        {/* Разработка */}
         <div className="space-y-2.5">
           <div className="flex items-center gap-2 text-[13px] font-semibold tracking-wide uppercase text-[var(--text-2)]">
             <Users className="w-4 h-4 text-sky-400" />
-            <span>Команда разработчиков</span>
+            <span>Разработка</span>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             {CONTEST_INFO.team.map((member, i) => (
@@ -255,7 +254,7 @@ export const ContestModal: React.FC<ContestModalProps> = ({
         <div className="space-y-2">
           <div className="flex items-center gap-2 text-[13px] font-semibold tracking-wide uppercase text-[var(--text-2)]">
             <Heart className="w-4 h-4 text-sky-400" />
-            <span>Капсула времени от разработчика</span>
+            <span>О системе</span>
           </div>
           <div
             className="p-4 rounded-xl border border-sky-500/25 bg-sky-500/[0.04] space-y-2.5 relative overflow-hidden"

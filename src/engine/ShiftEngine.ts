@@ -286,7 +286,7 @@ export class ShiftEngine {
     }
     activateRegulation(this.regulation);
     this.airportKey = airportKeyOf(this.airfieldMode, this.customElements, this.customConnections);
-    // Дефолтная смена: для ВДНХ ровно 7 человек по геоданным финала (B1: 4, B2: 1, Cat A: 2, 3 машины), для SVO — 44 (24, 8, 12)
+    // Дефолтная смена: для учебного полигона ровно 7 человек (B1: 4, B2: 1, Cat A: 2, 3 машины), для SVO — 44 (24, 8, 12)
     const defaultShiftCounts: ShiftCounts = this.airfieldMode === 'VDNKH'
       ? { b1: 4, b2: 1, catA: 2, vehicles: 3 }
       : { b1: 24, b2: 8, catA: 12, vehicles: 20 };
@@ -3584,7 +3584,7 @@ export class ShiftEngine {
     this.drainQueue();
   }
 
-  /** Пауза / возобновление движения агента без сброса маршрута (п. 3.1 ТЗ ИТ-2026) */
+  /** Пауза / возобновление движения агента без сброса маршрута */
   private toggleWorkerMovementPause(workerId: string, paused?: boolean) {
     const w = this.workers.find(v => v.id === workerId);
     if (!w) return;
@@ -3594,7 +3594,7 @@ export class ShiftEngine {
     this.touch();
   }
 
-  /** Изменение таймера заявки: сократить время или ускорить (п. 3.2 ТЗ ИТ-2026) */
+  /** Изменение таймера заявки: сократить время или ускорить */
   private adjustTaskTimer(taskId: string, deltaSec?: number, setRemainingSec?: number) {
     const task = this.tasks.find(t => t.id === taskId);
     if (!task || task.status === 'COMPLETED') return;

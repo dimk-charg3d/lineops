@@ -4,7 +4,7 @@ import { createApp } from './app.mjs';
 import { ShiftEngine } from './build/engine.mjs';
 import { VDNKH_SERVICE_ZONES } from './build/engine.mjs';
 
-describe('Контракт ИТ-2026: POST /api/v1/track и полигон ВДНХ', () => {
+describe('Контракт POST /api/v1/track и учебный полигон', () => {
   let app;
   afterEach(async () => {
     if (app) await app.close();
