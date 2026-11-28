@@ -7,7 +7,7 @@
    "standId": "STAND_95",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 34.9,
+   "eta": 34.1,
    "distanceMeters": 3891,
    "viaParkingId": "PARKING_1"
   },
@@ -26,7 +26,7 @@
    "standId": "STAND_39",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 15.6,
+   "eta": 14.8,
    "distanceMeters": 1318,
    "viaParkingId": "PARKING_2"
   },
@@ -45,7 +45,7 @@
    "standId": "STAND_66",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 7.9,
+   "eta": 7,
    "distanceMeters": 2545,
    "viaParkingId": "PARKING_2"
   },
@@ -82,7 +82,7 @@
    "standId": "STAND_110B",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 29,
+   "eta": 28.2,
    "distanceMeters": 4252,
    "viaParkingId": "PARKING_1"
   },
@@ -92,7 +92,7 @@
    "standId": "STAND_110B",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 18.4,
+   "eta": 17.6,
    "distanceMeters": 4252,
    "viaParkingId": "PARKING_1"
   },
@@ -102,7 +102,7 @@
    "standId": "STAND_190",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 13.3,
+   "eta": 12.5,
    "distanceMeters": 1914,
    "viaParkingId": "PARKING_1"
   },
@@ -157,7 +157,7 @@
    "standId": "STAND_65",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 31.4,
+   "eta": 30.6,
    "distanceMeters": 4368,
    "viaParkingId": "PARKING_2"
   },
@@ -167,7 +167,7 @@
    "standId": "STAND_65",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 21,
+   "eta": 20.2,
    "distanceMeters": 4368,
    "viaParkingId": "PARKING_2"
   },
@@ -177,7 +177,7 @@
    "standId": "STAND_52",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 28.7,
+   "eta": 27.9,
    "distanceMeters": 3898,
    "viaParkingId": "PARKING_2"
   },
@@ -187,7 +187,7 @@
    "standId": "STAND_52",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 19.6,
+   "eta": 18.8,
    "distanceMeters": 3898,
    "viaParkingId": "PARKING_2"
   },
@@ -197,7 +197,7 @@
    "standId": "STAND_101",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 42.4,
+   "eta": 41.6,
    "distanceMeters": 5586,
    "viaParkingId": "PARKING_1"
   },
@@ -207,7 +207,7 @@
    "standId": "STAND_101",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 22.4,
+   "eta": 21.6,
    "distanceMeters": 5586,
    "viaParkingId": "PARKING_1"
   },
@@ -235,7 +235,7 @@
    "standId": "STAND_68A",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 33.3,
+   "eta": 32.5,
    "distanceMeters": 4618,
    "viaParkingId": "PARKING_2"
   },
@@ -245,7 +245,7 @@
    "standId": "STAND_68A",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 21.7,
+   "eta": 20.9,
    "distanceMeters": 4618,
    "viaParkingId": "PARKING_2"
   },
@@ -255,7 +255,7 @@
    "standId": "STAND_143",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 7.4,
+   "eta": 6.6,
    "distanceMeters": 712,
    "viaParkingId": "PARKING_1"
   },
@@ -274,7 +274,7 @@
    "standId": "STAND_104A",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 16.7,
+   "eta": 15.8,
    "distanceMeters": 3519,
    "viaParkingId": "PARKING_1"
   },
@@ -284,7 +284,7 @@
    "standId": "STAND_104A",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 16.2,
+   "eta": 15.4,
    "distanceMeters": 3519,
    "viaParkingId": "PARKING_1"
   },
@@ -294,7 +294,7 @@
    "standId": "STAND_19A",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 22.3,
+   "eta": 21.5,
    "distanceMeters": 2254,
    "viaParkingId": "PARKING_2"
   },
@@ -313,7 +313,7 @@
    "standId": "STAND_19A",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 7.7,
+   "eta": 6.9,
    "distanceMeters": 1160,
    "viaParkingId": "PARKING_2"
   },
@@ -422,7 +422,7 @@
    "standId": "STAND_139A",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 20.8,
+   "eta": 20,
    "distanceMeters": 1693,
    "viaParkingId": "PARKING_1"
   },
@@ -459,7 +459,7 @@
    "standId": "STAND_4",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 11.5,
+   "eta": 10.7,
    "distanceMeters": 1674,
    "viaParkingId": "PARKING_2"
   },
@@ -496,7 +496,7 @@
    "standId": "STAND_11E",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 15.1,
+   "eta": 14.3,
    "distanceMeters": 2215,
    "viaParkingId": "PARKING_2"
   },
@@ -515,7 +515,7 @@
    "standId": "STAND_176",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 20.8,
+   "eta": 20,
    "distanceMeters": 4110,
    "viaParkingId": "PARKING_1"
   },
@@ -525,7 +525,7 @@
    "standId": "STAND_176",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 18,
+   "eta": 17.1,
    "distanceMeters": 4110,
    "viaParkingId": "PARKING_1"
   },
@@ -535,7 +535,7 @@
    "standId": "STAND_73",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 43.9,
+   "eta": 43,
    "distanceMeters": 5646,
    "viaParkingId": "PARKING_2"
   },
@@ -545,7 +545,7 @@
    "standId": "STAND_73",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 24.8,
+   "eta": 24,
    "distanceMeters": 5646,
    "viaParkingId": "PARKING_2"
   },
@@ -573,8 +573,9 @@
    "standId": "STAND_13E",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 29.6,
-   "distanceMeters": 3860
+   "eta": 29,
+   "distanceMeters": 4627,
+   "viaParkingId": "PARKING_2"
   },
   {
    "x": 31.91,
@@ -582,8 +583,9 @@
    "standId": "STAND_13E",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 21.4,
-   "distanceMeters": 3860
+   "eta": 20.9,
+   "distanceMeters": 4627,
+   "viaParkingId": "PARKING_2"
   },
   {
    "x": 14.5,
@@ -591,7 +593,7 @@
    "standId": "STAND_114",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 26.5,
+   "eta": 25.7,
    "distanceMeters": 2434,
    "viaParkingId": "PARKING_1"
   },
@@ -700,7 +702,7 @@
    "standId": "STAND_107A",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 8.3,
+   "eta": 7.4,
    "distanceMeters": 2400,
    "viaParkingId": "PARKING_1"
   },
@@ -719,7 +721,7 @@
    "standId": "STAND_164",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 33,
+   "eta": 32.1,
    "distanceMeters": 4637,
    "viaParkingId": "PARKING_1"
   },
@@ -729,7 +731,7 @@
    "standId": "STAND_164",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 19.6,
+   "eta": 18.7,
    "distanceMeters": 4637,
    "viaParkingId": "PARKING_1"
   },
@@ -739,7 +741,7 @@
    "standId": "STAND_181",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 45.1,
+   "eta": 44.3,
    "distanceMeters": 5803,
    "viaParkingId": "PARKING_1"
   },
@@ -749,7 +751,7 @@
    "standId": "STAND_181",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 23,
+   "eta": 22.2,
    "distanceMeters": 5803,
    "viaParkingId": "PARKING_1"
   },
@@ -831,7 +833,7 @@
    "standId": "STAND_168",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 21.2,
+   "eta": 20.4,
    "distanceMeters": 2175,
    "viaParkingId": "PARKING_1"
   },
@@ -868,7 +870,7 @@
    "standId": "STAND_107A",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 10,
+   "eta": 9.2,
    "distanceMeters": 1205,
    "viaParkingId": "PARKING_1"
   },
@@ -905,7 +907,7 @@
    "standId": "STAND_104",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 9.3,
+   "eta": 8.5,
    "distanceMeters": 2707,
    "viaParkingId": "PARKING_1"
   },
@@ -942,7 +944,7 @@
    "standId": "STAND_171",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 35.9,
+   "eta": 35,
    "distanceMeters": 5087,
    "viaParkingId": "PARKING_1"
   },
@@ -952,7 +954,7 @@
    "standId": "STAND_171",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 20.9,
+   "eta": 20.1,
    "distanceMeters": 5087,
    "viaParkingId": "PARKING_1"
   },
@@ -962,7 +964,7 @@
    "standId": "STAND_192",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 34.8,
+   "eta": 34,
    "distanceMeters": 5214,
    "viaParkingId": "PARKING_1"
   },
@@ -972,7 +974,7 @@
    "standId": "STAND_192",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 21.3,
+   "eta": 20.4,
    "distanceMeters": 5214,
    "viaParkingId": "PARKING_1"
   },
@@ -1000,7 +1002,7 @@
    "standId": "STAND_106W",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 21.1,
+   "eta": 20.3,
    "distanceMeters": 1860,
    "viaParkingId": "PARKING_1"
   },
@@ -1019,7 +1021,7 @@
    "standId": "STAND_137",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 15.5,
+   "eta": 14.7,
    "distanceMeters": 1199,
    "viaParkingId": "PARKING_1"
   },
@@ -1038,7 +1040,7 @@
    "standId": "STAND_6",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 31.1,
+   "eta": 30.3,
    "distanceMeters": 4702,
    "viaParkingId": "PARKING_2"
   },
@@ -1048,7 +1050,7 @@
    "standId": "STAND_6",
    "vehicle": true,
    "weather": "CLEAR",
-   "eta": 22,
+   "eta": 21.2,
    "distanceMeters": 4702,
    "viaParkingId": "PARKING_2"
   },
@@ -1058,7 +1060,7 @@
    "standId": "STAND_149",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 7.2,
+   "eta": 6.3,
    "distanceMeters": 887,
    "viaParkingId": "PARKING_1"
   },
@@ -1095,7 +1097,7 @@
    "standId": "STAND_3",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 23.4,
+   "eta": 22.5,
    "distanceMeters": 2521,
    "viaParkingId": "PARKING_2"
   },
@@ -1114,7 +1116,7 @@
    "standId": "STAND_121",
    "vehicle": false,
    "weather": "CLEAR",
-   "eta": 18.8,
+   "eta": 18,
    "distanceMeters": 1565,
    "viaParkingId": "PARKING_1"
   },
@@ -1133,7 +1135,7 @@
    "standId": "STAND_15",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 22.8,
+   "eta": 22,
    "distanceMeters": 1837,
    "viaParkingId": "PARKING_2"
   },
@@ -1188,7 +1190,7 @@
    "standId": "STAND_107A",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 60.5,
+   "eta": 59.7,
    "distanceMeters": 5218,
    "viaParkingId": "PARKING_1"
   },
@@ -1198,7 +1200,7 @@
    "standId": "STAND_107A",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 32.8,
+   "eta": 31.9,
    "distanceMeters": 5218,
    "viaParkingId": "PARKING_1"
   },
@@ -1208,7 +1210,7 @@
    "standId": "STAND_48",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 41.1,
+   "eta": 40.2,
    "distanceMeters": 2813,
    "viaParkingId": "PARKING_2"
   },
@@ -1227,7 +1229,7 @@
    "standId": "STAND_97",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 17.5,
+   "eta": 16.7,
    "distanceMeters": 1643,
    "viaParkingId": "PARKING_1"
   },
@@ -1246,7 +1248,7 @@
    "standId": "STAND_173",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 49.3,
+   "eta": 48.5,
    "distanceMeters": 5396,
    "viaParkingId": "PARKING_1"
   },
@@ -1256,7 +1258,7 @@
    "standId": "STAND_173",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 33.8,
+   "eta": 33,
    "distanceMeters": 5396,
    "viaParkingId": "PARKING_1"
   },
@@ -1302,7 +1304,7 @@
    "standId": "STAND_162",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 40.9,
+   "eta": 40.1,
    "distanceMeters": 4232,
    "viaParkingId": "PARKING_1"
   },
@@ -1312,7 +1314,7 @@
    "standId": "STAND_162",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 26.9,
+   "eta": 26,
    "distanceMeters": 4232,
    "viaParkingId": "PARKING_1"
   },
@@ -1358,7 +1360,7 @@
    "standId": "STAND_55",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 38.7,
+   "eta": 37.8,
    "distanceMeters": 3934,
    "viaParkingId": "PARKING_2"
   },
@@ -1368,7 +1370,7 @@
    "standId": "STAND_55",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 28.1,
+   "eta": 27.3,
    "distanceMeters": 3934,
    "viaParkingId": "PARKING_2"
   },
@@ -1378,7 +1380,7 @@
    "standId": "STAND_111A",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 47.2,
+   "eta": 46.4,
    "distanceMeters": 4645,
    "viaParkingId": "PARKING_1"
   },
@@ -1388,7 +1390,7 @@
    "standId": "STAND_111A",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 29.3,
+   "eta": 28.5,
    "distanceMeters": 4645,
    "viaParkingId": "PARKING_1"
   },
@@ -1398,7 +1400,7 @@
    "standId": "STAND_101",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 31.8,
+   "eta": 31,
    "distanceMeters": 2304,
    "viaParkingId": "PARKING_1"
   },
@@ -1417,7 +1419,7 @@
    "standId": "STAND_52",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 47.8,
+   "eta": 47,
    "distanceMeters": 4266,
    "viaParkingId": "PARKING_2"
   },
@@ -1427,7 +1429,7 @@
    "standId": "STAND_52",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 30.1,
+   "eta": 29.3,
    "distanceMeters": 4266,
    "viaParkingId": "PARKING_2"
   },
@@ -1437,7 +1439,7 @@
    "standId": "STAND_147A",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 27.9,
+   "eta": 27.1,
    "distanceMeters": 1710,
    "viaParkingId": "PARKING_1"
   },
@@ -1492,7 +1494,7 @@
    "standId": "STAND_39",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 27.7,
+   "eta": 26.9,
    "distanceMeters": 1543,
    "viaParkingId": "PARKING_2"
   },
@@ -1529,8 +1531,9 @@
    "standId": "STAND_174",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 24.8,
-   "distanceMeters": 1239
+   "eta": 24.6,
+   "distanceMeters": 2402,
+   "viaParkingId": "PARKING_1"
   },
   {
    "x": 42.17,
@@ -1547,7 +1550,7 @@
    "standId": "STAND_175",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 27.4,
+   "eta": 26.6,
    "distanceMeters": 2519,
    "viaParkingId": "PARKING_1"
   },
@@ -1566,7 +1569,7 @@
    "standId": "STAND_112B",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 41.6,
+   "eta": 40.8,
    "distanceMeters": 2573,
    "viaParkingId": "PARKING_1"
   },
@@ -1585,7 +1588,7 @@
    "standId": "STAND_5",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 37.8,
+   "eta": 37,
    "distanceMeters": 2618,
    "viaParkingId": "PARKING_2"
   },
@@ -1658,7 +1661,7 @@
    "standId": "STAND_56",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 23.8,
+   "eta": 23,
    "distanceMeters": 1499,
    "viaParkingId": "PARKING_2"
   },
@@ -1677,7 +1680,7 @@
    "standId": "STAND_173",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 32.7,
+   "eta": 31.9,
    "distanceMeters": 4566,
    "viaParkingId": "PARKING_1"
   },
@@ -1687,7 +1690,7 @@
    "standId": "STAND_173",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 28.9,
+   "eta": 28,
    "distanceMeters": 4566,
    "viaParkingId": "PARKING_1"
   },
@@ -1787,7 +1790,7 @@
    "standId": "STAND_51",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 23.1,
+   "eta": 22.3,
    "distanceMeters": 2992,
    "viaParkingId": "PARKING_2"
   },
@@ -1797,7 +1800,7 @@
    "standId": "STAND_51",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 22.5,
+   "eta": 21.6,
    "distanceMeters": 2992,
    "viaParkingId": "PARKING_2"
   },
@@ -1807,7 +1810,7 @@
    "standId": "STAND_3",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 57.2,
+   "eta": 56.4,
    "distanceMeters": 5338,
    "viaParkingId": "PARKING_2"
   },
@@ -1817,7 +1820,7 @@
    "standId": "STAND_3",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 36.5,
+   "eta": 35.7,
    "distanceMeters": 5338,
    "viaParkingId": "PARKING_2"
   },
@@ -1881,7 +1884,7 @@
    "standId": "STAND_29A",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 39.6,
+   "eta": 38.8,
    "distanceMeters": 2365,
    "viaParkingId": "PARKING_2"
   },
@@ -1900,8 +1903,9 @@
    "standId": "STAND_117A",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 12.4,
-   "distanceMeters": 2377
+   "eta": 11.7,
+   "distanceMeters": 2725,
+   "viaParkingId": "PARKING_1"
   },
   {
    "x": 35.1,
@@ -1936,7 +1940,7 @@
    "standId": "STAND_46",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 7.2,
+   "eta": 6.4,
    "distanceMeters": 457,
    "viaParkingId": "PARKING_2"
   },
@@ -1955,8 +1959,9 @@
    "standId": "STAND_169",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 49.8,
-   "distanceMeters": 4249
+   "eta": 49.7,
+   "distanceMeters": 4869,
+   "viaParkingId": "PARKING_1"
   },
   {
    "x": 16.75,
@@ -1964,8 +1969,9 @@
    "standId": "STAND_169",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 30,
-   "distanceMeters": 4249
+   "eta": 29.8,
+   "distanceMeters": 4869,
+   "viaParkingId": "PARKING_1"
   },
   {
    "x": 13.59,
@@ -1973,7 +1979,7 @@
    "standId": "STAND_67A",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 64.9,
+   "eta": 64.1,
    "distanceMeters": 5409,
    "viaParkingId": "PARKING_2"
   },
@@ -1983,7 +1989,7 @@
    "standId": "STAND_67A",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 37,
+   "eta": 36.1,
    "distanceMeters": 5409,
    "viaParkingId": "PARKING_2"
   },
@@ -1993,7 +1999,7 @@
    "standId": "STAND_187",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 11.9,
+   "eta": 11.1,
    "distanceMeters": 2812,
    "viaParkingId": "PARKING_1"
   },
@@ -2030,7 +2036,7 @@
    "standId": "STAND_172",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 42,
+   "eta": 41.2,
    "distanceMeters": 5063,
    "viaParkingId": "PARKING_1"
   },
@@ -2040,7 +2046,7 @@
    "standId": "STAND_172",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 31.8,
+   "eta": 31,
    "distanceMeters": 5063,
    "viaParkingId": "PARKING_1"
   },
@@ -2050,7 +2056,7 @@
    "standId": "STAND_65",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 43.8,
+   "eta": 42.9,
    "distanceMeters": 4307,
    "viaParkingId": "PARKING_2"
   },
@@ -2060,7 +2066,7 @@
    "standId": "STAND_65",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 30.4,
+   "eta": 29.5,
    "distanceMeters": 4307,
    "viaParkingId": "PARKING_2"
   },
@@ -2070,7 +2076,7 @@
    "standId": "STAND_55",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 37.4,
+   "eta": 36.5,
    "distanceMeters": 3870,
    "viaParkingId": "PARKING_2"
   },
@@ -2080,7 +2086,7 @@
    "standId": "STAND_55",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 27.7,
+   "eta": 26.9,
    "distanceMeters": 3870,
    "viaParkingId": "PARKING_2"
   },
@@ -2144,7 +2150,7 @@
    "standId": "STAND_189",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 15,
+   "eta": 14.2,
    "distanceMeters": 1422,
    "viaParkingId": "PARKING_1"
   },
@@ -2163,7 +2169,7 @@
    "standId": "STAND_142",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 60.9,
+   "eta": 60,
    "distanceMeters": 4875,
    "viaParkingId": "PARKING_1"
   },
@@ -2173,7 +2179,7 @@
    "standId": "STAND_142",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 30.7,
+   "eta": 29.9,
    "distanceMeters": 4875,
    "viaParkingId": "PARKING_1"
   },
@@ -2183,7 +2189,7 @@
    "standId": "STAND_13E",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 23.6,
+   "eta": 22.8,
    "distanceMeters": 1877,
    "viaParkingId": "PARKING_2"
   },
@@ -2202,7 +2208,7 @@
    "standId": "STAND_164",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 17.8,
+   "eta": 17,
    "distanceMeters": 1388,
    "viaParkingId": "PARKING_1"
   },
@@ -2221,7 +2227,7 @@
    "standId": "STAND_67A",
    "vehicle": false,
    "weather": "ICE",
-   "eta": 30.8,
+   "eta": 30,
    "distanceMeters": 3701,
    "viaParkingId": "PARKING_2"
   },
@@ -2231,7 +2237,7 @@
    "standId": "STAND_67A",
    "vehicle": true,
    "weather": "ICE",
-   "eta": 26.7,
+   "eta": 25.9,
    "distanceMeters": 3701,
    "viaParkingId": "PARKING_2"
   },
