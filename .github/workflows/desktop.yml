@@ -103,7 +103,7 @@ jobs:
           fi
 
       - name: Create or update GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.tag.outputs.val }}
           name: LineOps Desktop ${{ steps.tag.outputs.val }} (2026-11-10)
