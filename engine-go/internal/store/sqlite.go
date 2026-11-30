@@ -416,3 +416,34 @@ func (s *sqliteStore) HandledCID(cid, room string) (json.RawMessage, error) {
 	}
 	return s.openJSON(raw, AADHandledCIDResult)
 }
+
+// --- users -----------------------------------------------------------------
+
+// GetUser reads one account from the users table created by 001_init.sql.
+// Logins are case-insensitive, as in the previous JSON-backed account store.
+// A missing login is not an error: callers decide whether to create it.
+func (s *sqliteStore) GetUser(login string) (*User, error) {
+	var u User
+	err := s.db.QueryRow(`SELECT login, pass_hash, role FROM users WHERE login = ?`, strings.ToLower(login)).
+		Scan(&u.Login, &u.PassHash, &u.Role)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: GetUser(%q): %w", login, err)
+	}
+	return &u, nil
+}
+
+// PutUser inserts or replaces one account. The scrypt pass_hash is written
+// verbatim: applying an AAD seal here would make Node-created hashes unreadable.
+func (s *sqliteStore) PutUser(u User) error {
+	_, err := s.db.Exec(`
+		INSERT INTO users (login, pass_hash, role) VALUES (?, ?, ?)
+		ON CONFLICT(login) DO UPDATE SET pass_hash = excluded.pass_hash, role = excluded.role`,
+		strings.ToLower(u.Login), u.PassHash, u.Role)
+	if err != nil {
+		return fmt.Errorf("store: PutUser(%q): %w", u.Login, err)
+	}
+	return nil
+}

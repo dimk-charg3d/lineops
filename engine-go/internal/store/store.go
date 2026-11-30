@@ -82,11 +82,32 @@ type ChatMessage struct {
 	CreatedAt     int64
 }
 
+// User is one account row. PassHash is the Node-compatible scrypt string;
+// plaintext passwords are never stored. Values are stored verbatim — account
+// hashes are not sealed, so no AAD label applies to them.
+type User struct {
+	Login    string `json:"login"`
+	PassHash string `json:"passHash"`
+	Role     string `json:"role"`
+}
+
+// UserStore is the account boundary shared with httpapi. The same Store value
+// is passed as both the persistence layer and the account store: there is no
+// second (JSON-file) account storage.
+type UserStore interface {
+	GetUser(login string) (*User, error)
+	PutUser(User) error
+}
+
 // Store is the minimal dialect-independent persistence contract for the first
 // vertical slice. List* methods return the newest rows first and clamp limit
 // to [1, 1000]. An empty room argument means "all rooms" for listings and
 // "global record" for HandledCID.
 type Store interface {
+	// Accounts live in the same users table as the rest of the data.
+	GetUser(login string) (*User, error)
+	PutUser(User) error
+
 	AddEvent(Event) error
 	ListEvents(room string, limit int) ([]Event, error)
 	AddCommand(Command) error
