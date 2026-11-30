@@ -53,12 +53,14 @@ APK/idsig: `/LineOps.apk`, `/dist-apk/LineOps.apk`, `/api/apk`, `/LineOps.apk.id
 `chat_history`; `easter_egg` — **не переносить**.
 
 Исходящие: `ready`, `hb` (15 с), `state`, `tick`, `snapshot`, `host`, `ack`, `error`,
-`toast`, `alert`, `presence`, `room_closed`, `session_preempted`, `chat_msg`,
+`toast`, `alert`, `sla_breach`, `presence`, `room_closed`, `session_preempted`, `chat_msg`,
 `chat_updated`, `chat_read`, `chat_history`; `rejected/ok/failed` — внутренние ответы `host`;
-`easter_egg` — не переносить.
+`easter_egg` — не переносить. `sla_breach` — единственный тип события SLA (конфликтующий
+`sla_breached` из `scheduler.mjs` не переносится).
 
-Коды закрытия: `4001` auth timeout, `4003` unauthorized/revoked, `4004` unknown worker,
-`4009` session preempted, `4410` room closed, `1008` rate limited, `1009` too large.
+Коды закрытия: `4000` bad_request (до авторизации, `server/app.mjs:1683`), `4001` auth timeout,
+`4003` unauthorized/revoked, `4004` unknown worker, `4009` session preempted, `4410` room closed,
+`1008` rate limited, `1009` too large.
 Лимиты: desk 30/s burst 300, engineer 5/s burst 60.
 
 ## Движок: JSON-контракт
