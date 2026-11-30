@@ -18,8 +18,11 @@
 - **Parity-фикстуры устарели и узки.** `npx vitest run src/services/__tests__/engineGoParity.test.ts`
   падает: ETA для ICE разошёлся (17 → 17.8 и т.п.). Покрытие: только ETA и 2 сценария
   назначения; snapshot/restore и command-паритет не покрыты.
-- **План завышает «неподключённость» B2B-роутов.** `src/shiftLead/IntegrationsTab.tsx`
-  использует ~70 `/api/v1`-путей, а не только track/keys/webhooks/events/access.
+- **`/api/v1`: переносим только реально вызываемое.** `API_DOCS` в `IntegrationsTab.tsx:154`
+  и `OUTGOING` в `IntegrationModal.tsx` — статические справочники с cURL-примерами, а не
+  запросы; комментарий в `partsLogistics.ts:30` тоже не вызов. Через `call()` и `apiFetch`
+  фронт использует лишь `keys`, `webhooks`, `events`, `access`, `track`. Остальные ~70
+  моковых B2B-роутов `server/integration/api.mjs` в Go не переносим.
 - `data/lineops.db` — 55 МБ; миграции написаны в диалекте Postgres.
 - Node ~33k LOC, живой TS ~44k LOC: перенос — работа на несколько недель, не одна фаза.
 
@@ -98,7 +101,8 @@ engine-go/
 - Байтовая совместимость `EngineState` — главный риск; без golden-фикстуры из TS падение
   `restore()` на фронте будет незаметным для Go-тестов.
 - 55 МБ БД с диалектными особенностями: непроверенный smoke на копии может скрыть потери записей.
-- Большой `/api/v1`-слой: сокращать можно только сверяясь с `IntegrationsTab.tsx`.
+- `/api/v1`: не принимать строки из `API_DOCS` за реальные вызовы — сверяться только с
+  `call()` и `apiFetch`.
 - Ограничение правил: полный `vitest run` не запускать; только `tsc --noEmit`, `npm run build`,
   точечные `vitest run <файл>` и `go test -race ./...`.
 

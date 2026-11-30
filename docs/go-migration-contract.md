@@ -26,31 +26,22 @@ Docker и workflow уже ссылаются на `engine-go/`.
 | POST | `/api/weather/metar` |
 | GET | `/api/requests/form?room`, `/api/requests`, `/api/requests/status` (POST /api/requests) |
 
-`src/shiftLead/IntegrationsTab.tsx`, `src/components/IntegrationModal.tsx`,
-`src/services/partsLogistics.ts`, `src/engineer/EngineerApp.tsx` — **все** перечисленные ниже
-пути реально используются (удалять нельзя):
+`/api/v1` — **только реально вызываемые фронтом пути**:
 
-- `/api/v1/track` (POST), `/api/v1/events`, `/api/v1/events/export.csv`
-- `/api/v1/calls`, `/api/v1/calls/preview`, `/api/v1/calls/{id}`, `/api/v1/calls/{id}/decision`,
-  `/api/v1/calls/{id}/crs`, `/api/v1/calls/{id}/cancel`, `/api/v1/calls/{id}/priority`,
-  `/api/v1/calls/{id}/assign`, `/api/v1/calls/{id}/complete`, `/api/v1/calls/{id}/finding`,
-  `/api/v1/calls/{id}/mcc`, `/api/v1/calls/{id}/required-crew`, `/api/v1/calls/{id}/crew/{worker}/{accept|finding|decline|withdraw|aog|remove}`
-- `/api/v1/deferred`, `/api/v1/faults`, `/api/v1/faults/import`, `/api/v1/faults/{id}`
-- `/api/v1/workers`, `/api/v1/workers/positions`, `/api/v1/workers/{id}`
-- `/api/v1/stands`, `/api/v1/stands/off-stand`, `/api/v1/vehicles`, `/api/v1/vehicles/availability`, `/api/v1/vehicle-parks`
-- `/api/v1/road-blocks`, `/api/v1/road-blocks/telematics`, `/api/v1/road_block` (дубль — удалить после проверки, фронт использует `road-blocks`)
-- `/api/v1/emergency`, `/api/v1/emergency/clear`, `/api/v1/alerts`, `/api/v1/anomalies`
-- `/api/v1/requests`, `/api/v1/requests/{id}/accept|reject`
-- `/api/v1/parts`, `/api/v1/parts/stock`, `/api/v1/parts/stock/movements`, `/api/v1/parts/items/{part}`, `/api/v1/parts/deliveries`, `/api/v1/shuttles`
-- `/api/v1/regulation`, `/api/v1/shift/weather`, `/api/v1/shift/journal`, `/api/v1/shift/report`
-- `/api/v1/sessions`, `/api/v1/sessions/{id}/revoke`
-- `/api/v1/keys`, `/api/v1/keys/{id}/rotate`, `/api/v1/webhooks`, `/api/v1/webhooks/{id}/test`, `/api/v1/access`
-- `/api/v1/me`, `/api/v1/reference`, `/api/v1/shift`, `/api/v1/crs/{code}`
-- `/api/ai/parse-call`, `/api/docs`, `/api/openapi.json`, `/api/metrics`, `/healthz`
+- `src/shiftLead/IntegrationsTab.tsx` (`call()` на L1232): `GET /api/v1/keys`,
+  `POST /api/v1/keys`, `POST /api/v1/keys/{id}/rotate`, `DELETE /api/v1/keys/{id}`,
+  `GET /api/v1/webhooks`, `POST /api/v1/webhooks`, `POST /api/v1/webhooks/{id}/test`,
+  `DELETE /api/v1/webhooks/{id}`, `GET /api/v1/events?limit=500`,
+  `GET /api/v1/access`, `POST /api/v1/access`.
+- `src/engineer/EngineerApp.tsx` (L546, L602): `POST /api/v1/track` (пакеты GPS).
 
-> **Расхождение с исходным планом:** утверждение «фронту нужны только `/api/v1/track` и
-> keys/webhooks/events/access» не подтверждается кодом. `IntegrationsTab.tsx` использует
-> ~70 `/api/v1`-путей. Сокращать B2B-слой можно только после переноса каждого из них.
+Остальные строки `api/v1/...` в `src/` — **не HTTP-запросы**:
+`API_DOCS` (массив справочника с cURL-примерами, `IntegrationsTab.tsx:154`), `OUTGOING`
+в `IntegrationModal.tsx` и комментарий в `services/partsLogistics.ts:30`. Соответствующие
+~70 моковых B2B-роутов в `server/integration/api.mjs` в Go **не переносим**, включая дубль
+`/api/v1/road_block`.
+
+Прочее: `/api/ai/parse-call`, `/api/docs`, `/api/openapi.json`, `/api/metrics`, `/healthz`.
 
 APK/idsig: `/LineOps.apk`, `/dist-apk/LineOps.apk`, `/api/apk`, `/LineOps.apk.idsig`
 (диапазонные запросы `Range` обязательны).
