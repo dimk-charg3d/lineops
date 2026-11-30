@@ -27,6 +27,7 @@ var migrationOrder = []string{
 	"migrations/004_room_owner.sql",
 	"migrations/005_chat_messages.sql",
 	"migrations/006_handled_cids.sql",
+	"migrations/007_chat_updates.sql",
 }
 
 type sqliteStore struct {
@@ -280,6 +281,58 @@ func (s *sqliteStore) AddCommand(cmd Command) error {
 	return nil
 }
 
+func (s *sqliteStore) AddDecision(d Decision) error {
+	data, err := s.sealJSON(d.Data, AADDecisionsData)
+	if err != nil {
+		return err
+	}
+	audit := 0
+	if d.AuditOK {
+		audit = 1
+	}
+	if _, err := s.db.Exec(`
+		INSERT INTO decisions (ts, sim_sec, task_id, stand, priority, eta_min, intuitive_eta_min, audit_ok, data, room)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.TS, d.SimSec, d.TaskID, nullable(d.Stand), nullable(d.Priority),
+		d.EtaMin, d.IntuitiveEtaMin, audit, data, nullable(d.Room)); err != nil {
+		return fmt.Errorf("store: AddDecision: %w", err)
+	}
+	return nil
+}
+
+func (s *sqliteStore) SaveSnapshot(snap Snapshot) error {
+	data, err := s.sealJSON(snap.Data, AADSnapshotsData)
+	if err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`INSERT INTO snapshots (ts, sim_sec, data, room) VALUES (?, ?, ?, ?)`,
+		snap.TS, snap.SimSec, data, nullable(snap.Room)); err != nil {
+		return fmt.Errorf("store: SaveSnapshot: %w", err)
+	}
+	return nil
+}
+
+func (s *sqliteStore) LatestSnapshot(room string) (*Snapshot, error) {
+	var snap Snapshot
+	var raw string
+	err := s.db.QueryRow(`
+		SELECT id, ts, sim_sec, data, COALESCE(room, '')
+		FROM snapshots WHERE (? = '' OR room = ?)
+		ORDER BY id DESC LIMIT 1`, room, room).
+		Scan(&snap.ID, &snap.TS, &snap.SimSec, &raw, &snap.Room)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: LatestSnapshot(%q): %w", room, err)
+	}
+	snap.Data, err = s.openJSON(raw, AADSnapshotsData)
+	if err != nil {
+		return nil, fmt.Errorf("store: snapshots.id=%d: %w", snap.ID, err)
+	}
+	return &snap, nil
+}
+
 // --- rooms ----------------------------------------------------------------
 
 func (s *sqliteStore) GetRoom(code string) (*Room, error) {
@@ -337,22 +390,72 @@ func (s *sqliteStore) UpsertRoom(r Room) error {
 
 // --- chat messages --------------------------------------------------------
 
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func normalizeReactions(raw json.RawMessage) (string, error) {
+	if len(raw) == 0 {
+		return "{}", nil
+	}
+	if !json.Valid(raw) {
+		return "", fmt.Errorf("store: chat_messages.reactions: некорректный JSON")
+	}
+	return string(raw), nil
+}
+
 func (s *sqliteStore) SaveChatMessage(m ChatMessage) error {
 	// INSERT OR REPLACE is the same upsert Node uses: editing an existing id
 	// updates the row instead of creating a duplicate. Chat text is not sealed
 	// by server/store.mjs, so it is stored verbatim here too.
-	_, err := s.db.Exec(`
+	reactions, err := normalizeReactions(m.Reactions)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`
 		INSERT OR REPLACE INTO chat_messages
 		  (id, room, sender_id, sender_name, sender_role, stand, tail, recipient_id,
 		   text, photo_url, video_url, file_url, file_name, file_size, audio_url,
-		   audio_duration, transcription, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		   audio_duration, transcription, edited, edited_at, deleted_for_everyone, reactions, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.ID, m.Room, m.SenderID, m.SenderName, m.SenderRole, nullable(m.Stand), nullable(m.Tail),
 		m.RecipientID, m.Text, nullable(m.PhotoURL), nullable(m.VideoURL), nullable(m.FileURL),
 		nullable(m.FileName), m.FileSize, nullable(m.AudioURL), m.AudioDuration,
-		nullable(m.Transcription), m.CreatedAt)
+		nullable(m.Transcription), boolInt(m.Edited), m.EditedAt, boolInt(m.DeletedForEveryone),
+		reactions, m.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("store: SaveChatMessage(%q): %w", m.ID, err)
+	}
+	return nil
+}
+
+func (s *sqliteStore) UpdateChatMessage(m ChatMessage) error {
+	reactions, err := normalizeReactions(m.Reactions)
+	if err != nil {
+		return err
+	}
+	res, err := s.db.Exec(`
+		UPDATE chat_messages SET
+		  text = ?, photo_url = ?, video_url = ?, file_url = ?, file_name = ?,
+		  file_size = ?, audio_url = ?, audio_duration = ?, transcription = ?,
+		  edited = ?, edited_at = ?, deleted_for_everyone = ?, reactions = ?
+		WHERE id = ?`,
+		m.Text, nullable(m.PhotoURL), nullable(m.VideoURL), nullable(m.FileURL),
+		nullable(m.FileName), m.FileSize, nullable(m.AudioURL), m.AudioDuration,
+		nullable(m.Transcription), boolInt(m.Edited), m.EditedAt, boolInt(m.DeletedForEveryone),
+		reactions, m.ID)
+	if err != nil {
+		return fmt.Errorf("store: UpdateChatMessage(%q): %w", m.ID, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("store: UpdateChatMessage(%q): %w", m.ID, err)
+	}
+	if n == 0 {
+		return fmt.Errorf("store: UpdateChatMessage(%q): not found", m.ID)
 	}
 	return nil
 }
@@ -363,7 +466,9 @@ func (s *sqliteStore) ListChatMessages(room string, limit int) ([]ChatMessage, e
 		       COALESCE(stand, ''), COALESCE(tail, ''), recipient_id, text,
 		       COALESCE(photo_url, ''), COALESCE(video_url, ''), COALESCE(file_url, ''),
 		       COALESCE(file_name, ''), file_size, COALESCE(audio_url, ''),
-		       audio_duration, COALESCE(transcription, ''), created_at
+		       audio_duration, COALESCE(transcription, ''),
+		       COALESCE(edited, 0), edited_at, COALESCE(deleted_for_everyone, 0),
+		       COALESCE(reactions, '{}'), created_at
 		FROM chat_messages WHERE (? = '' OR room = ?)
 		ORDER BY created_at DESC, id DESC LIMIT ?`, room, room, clampLimit(limit))
 	if err != nil {
@@ -373,12 +478,20 @@ func (s *sqliteStore) ListChatMessages(room string, limit int) ([]ChatMessage, e
 	out := []ChatMessage{}
 	for rows.Next() {
 		var m ChatMessage
+		var edited, deleted int
+		var reactions string
 		if err := rows.Scan(&m.ID, &m.Room, &m.SenderID, &m.SenderName, &m.SenderRole,
 			&m.Stand, &m.Tail, &m.RecipientID, &m.Text, &m.PhotoURL, &m.VideoURL,
 			&m.FileURL, &m.FileName, &m.FileSize, &m.AudioURL, &m.AudioDuration,
-			&m.Transcription, &m.CreatedAt); err != nil {
+			&m.Transcription, &edited, &m.EditedAt, &deleted, &reactions, &m.CreatedAt); err != nil {
 			return nil, fmt.Errorf("store: ListChatMessages: %w", err)
 		}
+		m.Edited = edited != 0
+		m.DeletedForEveryone = deleted != 0
+		if reactions == "" {
+			reactions = "{}"
+		}
+		m.Reactions = json.RawMessage(reactions)
 		out = append(out, m)
 	}
 	if err := rows.Err(); err != nil {
