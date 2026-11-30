@@ -1,0 +1,465 @@
+package httpapi
+
+import (
+	"bytes"
+	"encoding/json"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/dimk-charg3d/lineops/engine-go/internal/auth"
+	"github.com/dimk-charg3d/lineops/engine-go/internal/hub"
+	"github.com/dimk-charg3d/lineops/engine-go/internal/store"
+	"github.com/gorilla/websocket"
+)
+
+const testSnapshot = `{"v":1,"state":{
+  "simClockSec":1000,"simSpeed":1,"isPaused":false,
+  "workers":[{"id":"w1","name":"Иван","x":1.23456,"y":2.34567,"currentSegmentIndex":2}],
+  "tasks":[],"couriers":[],"notifications":[],"customElements":[]
+}}`
+
+var requestIDPattern = regexp.MustCompile(`^[\w.-]{6,64}$`)
+
+type memUsers struct {
+	mu   sync.Mutex
+	byID map[string]User
+}
+
+func newMemUsers() *memUsers { return &memUsers{byID: map[string]User{}} }
+
+func (m *memUsers) GetUser(login string) (*User, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	u, ok := m.byID[strings.ToLower(login)]
+	if !ok {
+		return nil, nil
+	}
+	copy := u
+	return &copy, nil
+}
+
+func (m *memUsers) PutUser(u User) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.byID[strings.ToLower(u.Login)] = u
+	return nil
+}
+
+func testDeps(t *testing.T) Deps {
+	t.Helper()
+	st, err := store.OpenSQLite(filepath.Join(t.TempDir(), "http.db"))
+	if err != nil {
+		t.Fatalf("OpenSQLite: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	users := newMemUsers()
+	hash, err := auth.HashPassword("pw-chief")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := users.PutUser(User{Login: "chief", PassHash: hash, Role: hub.RoleShiftLead}); err != nil {
+		t.Fatal(err)
+	}
+	static := t.TempDir()
+	if err := os.WriteFile(filepath.Join(static, "index.html"), []byte("<html>LineOps</html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return Deps{
+		Users:     users,
+		Store:     st,
+		Rooms:     hub.NewRoomManager(),
+		Secret:    []byte("test-secret"),
+		Snapshot:  []byte(testSnapshot),
+		StaticDir: static,
+		Now:       time.Now,
+	}
+}
+
+func testServer(t *testing.T, deps Deps) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(NewRouter(deps))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func postJSON(t *testing.T, srv *httptest.Server, path, body string, headers map[string]string) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, srv.URL+path, bytes.NewBufferString(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	return resp
+}
+
+func decodeEnvelope(t *testing.T, resp *http.Response) (map[string]any, string) {
+	t.Helper()
+	var body map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("decode error envelope: %v", err)
+	}
+	headerID := resp.Header.Get("X-Request-Id")
+	if headerID == "" || !requestIDPattern.MatchString(headerID) {
+		t.Fatalf("X-Request-Id: %q", headerID)
+	}
+	if body["requestId"] != headerID {
+		t.Fatalf("requestId %v != X-Request-Id %q", body["requestId"], headerID)
+	}
+	return body, headerID
+}
+
+func TestHealthEnvelope(t *testing.T) {
+	srv := testServer(t, testDeps(t))
+	resp, err := srv.Client().Get(srv.URL + "/api/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("health status = %d", resp.StatusCode)
+	}
+	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
+		t.Fatalf("content-type = %q", resp.Header.Get("Content-Type"))
+	}
+	var body map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if body["ok"] != true {
+		t.Fatalf("health body = %v", body)
+	}
+	if !requestIDPattern.MatchString(resp.Header.Get("X-Request-Id")) {
+		t.Fatalf("request id = %q", resp.Header.Get("X-Request-Id"))
+	}
+}
+
+func TestLoginBadCredentialsEnvelope(t *testing.T) {
+	srv := testServer(t, testDeps(t))
+	resp := postJSON(t, srv, "/api/login", `{"login":"chief","password":"wrong"}`, nil)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("login status = %d", resp.StatusCode)
+	}
+	body, _ := decodeEnvelope(t, resp)
+	if body["error"] != "invalid_credentials" {
+		t.Fatalf("error = %v", body["error"])
+	}
+	if message, _ := body["message"].(string); message == "" {
+		t.Fatalf("message = %v", body["message"])
+	}
+}
+
+func TestRoomsRequireBearer(t *testing.T) {
+	srv := testServer(t, testDeps(t))
+	resp := postJSON(t, srv, "/api/rooms", `{}`, nil)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("rooms status = %d", resp.StatusCode)
+	}
+	body, _ := decodeEnvelope(t, resp)
+	if body["error"] != "unauthorized" {
+		t.Fatalf("error = %v", body["error"])
+	}
+}
+
+func TestRefreshTokenCannotAuthorize(t *testing.T) {
+	deps := testDeps(t)
+	room, err := deps.Rooms.Create("K7Q2", deps.Snapshot, deps.Store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = room
+	claims := auth.Claims{Role: hub.RoleDispatcher, Login: "chief", Room: "K7Q2"}
+	access, err := auth.IssueJWT(claims, deps.Secret, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims.Typ = "refresh"
+	refresh, err := auth.IssueJWT(claims, deps.Secret, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := testServer(t, deps)
+
+	resp := postJSON(t, srv, "/api/rooms/close", `{}`, map[string]string{"Authorization": "Bearer " + refresh})
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("refresh token status = %d", resp.StatusCode)
+	}
+	body, _ := decodeEnvelope(t, resp)
+	if body["error"] != "unauthorized" {
+		t.Fatalf("error = %v", body["error"])
+	}
+	if _, ok := deps.Rooms.Get("K7Q2"); !ok {
+		t.Fatal("room closed by a refresh token")
+	}
+
+	resp = postJSON(t, srv, "/api/rooms/close", `{}`, map[string]string{"Authorization": "Bearer " + access})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("access token status = %d", resp.StatusCode)
+	}
+	var okBody struct {
+		OK bool `json:"ok"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&okBody); err != nil || !okBody.OK {
+		t.Fatalf("close body = %+v, err = %v", okBody, err)
+	}
+	if _, ok := deps.Rooms.Get("K7Q2"); ok {
+		t.Fatal("room still open after /api/rooms/close")
+	}
+}
+
+func TestLoginRateLimit(t *testing.T) {
+	deps := testDeps(t)
+	deps.LoginLimit = 2
+	srv := testServer(t, deps)
+	for i := 0; i < 2; i++ {
+		resp := postJSON(t, srv, "/api/login", `{"login":"chief","password":"wrong"}`, nil)
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("attempt %d status = %d", i, resp.StatusCode)
+		}
+		_ = resp.Body.Close()
+	}
+	resp := postJSON(t, srv, "/api/login", `{"login":"chief","password":"wrong"}`, nil)
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("rate-limited status = %d", resp.StatusCode)
+	}
+	body, _ := decodeEnvelope(t, resp)
+	if body["error"] != "too_many_attempts" {
+		t.Fatalf("error = %v", body["error"])
+	}
+	if resp.Header.Get("Retry-After") == "" {
+		t.Fatal("missing Retry-After")
+	}
+}
+
+func TestRegisterRejectsShiftLeadAndAllowsDispatcher(t *testing.T) {
+	srv := testServer(t, testDeps(t))
+	resp := postJSON(t, srv, "/api/register", `{"login":"lead","password":"password1","role":"SHIFT_LEAD"}`, nil)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("SHIFT_LEAD registration status = %d", resp.StatusCode)
+	}
+	body, _ := decodeEnvelope(t, resp)
+	if body["error"] != "bad_role" {
+		t.Fatalf("error = %v", body["error"])
+	}
+
+	resp = postJSON(t, srv, "/api/register", `{"login":"disp","password":"password1","role":"DISPATCHER"}`, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("dispatcher registration status = %d", resp.StatusCode)
+	}
+	var issued struct {
+		Token        string `json:"token"`
+		RefreshToken string `json:"refreshToken"`
+		SID          string `json:"sid"`
+		Registered   bool   `json:"registered"`
+		Role         string `json:"role"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&issued); err != nil {
+		t.Fatal(err)
+	}
+	if issued.Token == "" || issued.RefreshToken == "" || issued.SID == "" || !issued.Registered || issued.Role != hub.RoleDispatcher {
+		t.Fatalf("issued = %+v", issued)
+	}
+	if _, err := auth.ParseAccessToken(issued.Token, []byte("test-secret")); err != nil {
+		t.Fatalf("issued access token: %v", err)
+	}
+	if _, err := auth.ParseRefreshToken(issued.RefreshToken, []byte("test-secret")); err != nil {
+		t.Fatalf("issued refresh token: %v", err)
+	}
+
+	resp = postJSON(t, srv, "/api/login", `{"login":"disp","password":"password1"}`, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("login status = %d", resp.StatusCode)
+	}
+}
+
+func TestLeaderLoginIssuesLeadToken(t *testing.T) {
+	srv := testServer(t, testDeps(t))
+	resp := postJSON(t, srv, "/api/login", `{"login":"chief","password":"pw-chief"}`, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("login status = %d", resp.StatusCode)
+	}
+	var issued struct {
+		Token string `json:"token"`
+		Role  string `json:"role"`
+		Room  string `json:"room"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&issued); err != nil {
+		t.Fatal(err)
+	}
+	if issued.Role != hub.RoleShiftLead || issued.Room == "" || issued.Token == "" {
+		t.Fatalf("issued = %+v", issued)
+	}
+}
+
+func TestMetricsPrometheusText(t *testing.T) {
+	deps := testDeps(t)
+	srv := testServer(t, deps)
+	resp, err := srv.Client().Get(srv.URL + "/api/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	resp, err = srv.Client().Get(srv.URL + "/api/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("metrics status = %d", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Content-Type"); got != "text/plain; version=0.0.4; charset=utf-8" {
+		t.Fatalf("content-type = %q", got)
+	}
+	var buf bytes.Buffer
+	_, _ = buf.ReadFrom(resp.Body)
+	text := buf.String()
+	for _, want := range []string{
+		"# HELP lineops_http_requests_total",
+		"# TYPE lineops_http_requests_total counter",
+		`lineops_http_requests_total{method="GET",route="/api/health",status="200"} 1`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("metrics missing %q:\n%s", want, text)
+		}
+	}
+}
+
+func TestStaticFallbackAndUnknownAPI(t *testing.T) {
+	srv := testServer(t, testDeps(t))
+	resp, err := srv.Client().Get(srv.URL + "/some/spa/route")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("SPA status = %d", resp.StatusCode)
+	}
+	var buf bytes.Buffer
+	_, _ = buf.ReadFrom(resp.Body)
+	if !strings.Contains(buf.String(), "LineOps") {
+		t.Fatalf("SPA body = %q", buf.String())
+	}
+
+	resp, err = srv.Client().Get(srv.URL + "/api/unknown")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown API status = %d", resp.StatusCode)
+	}
+	body, _ := decodeEnvelope(t, resp)
+	if body["error"] != "not_found" {
+		t.Fatalf("error = %v", body["error"])
+	}
+}
+
+func TestRequestIDPassThroughAndCORS(t *testing.T) {
+	srv := testServer(t, testDeps(t))
+	req, err := http.NewRequest(http.MethodOptions, srv.URL+"/api/health", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-Request-Id", "client-id-123")
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("OPTIONS status = %d", resp.StatusCode)
+	}
+	if resp.Header.Get("X-Request-Id") != "client-id-123" {
+		t.Fatalf("request id = %q", resp.Header.Get("X-Request-Id"))
+	}
+	if resp.Header.Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("CORS = %q", resp.Header.Get("Access-Control-Allow-Origin"))
+	}
+}
+
+func TestBootstrapUsersNeverDefaultsToLineopsLineops(t *testing.T) {
+	t.Setenv("NODE_ENV", "production")
+	t.Setenv("LINEOPS_PASSWORD", "")
+	t.Setenv("LINEOPS_CHIEF_PASSWORD", "")
+	t.Setenv("LINEOPS_DISPATCHER_PASSWORD", "")
+	users := newMemUsers()
+	var logBuf bytes.Buffer
+	if err := BootstrapUsers(users, true, log.New(&logBuf, "", 0)); err != nil {
+		t.Fatal(err)
+	}
+	u, err := users.GetUser("lineops")
+	if err != nil || u == nil {
+		t.Fatalf("lineops user = %+v, err = %v", u, err)
+	}
+	if u.Role != hub.RoleShiftLead {
+		t.Fatalf("role = %q", u.Role)
+	}
+	if auth.VerifyPassword(u.PassHash, "lineops") || auth.VerifyPassword(u.PassHash, "demo") {
+		t.Fatal("bootstrap created a default password")
+	}
+	if !strings.Contains(logBuf.String(), "LINEOPS_PASSWORD") {
+		t.Fatalf("generated password not logged: %s", logBuf.String())
+	}
+
+	// Explicit env password is used verbatim and replaces the stored hash.
+	t.Setenv("LINEOPS_PASSWORD", "explicit-password")
+	users = newMemUsers()
+	if err := BootstrapUsers(users, true, log.New(&logBuf, "", 0)); err != nil {
+		t.Fatal(err)
+	}
+	u, err = users.GetUser("lineops")
+	if err != nil || u == nil || !auth.VerifyPassword(u.PassHash, "explicit-password") {
+		t.Fatalf("explicit password not applied: %+v, err = %v", u, err)
+	}
+}
+
+func TestWebSocketHandshakeCarriesRequestID(t *testing.T) {
+	srv := testServer(t, testDeps(t))
+	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws"
+	conn, resp, err := (&websocket.Dialer{}).Dial(url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if resp == nil || !requestIDPattern.MatchString(resp.Header.Get("X-Request-Id")) {
+		t.Fatalf("upgrade headers = %v", resp)
+	}
+}
+
+func TestUserStorePersistsHashes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "users.json")
+	users, err := OpenUserStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, err := auth.HashPassword("password1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := users.PutUser(User{Login: "Ivanov", PassHash: hash, Role: hub.RoleDispatcher}); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenUserStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := reopened.GetUser("ivanov")
+	if err != nil || u == nil || u.PassHash != hash || u.Role != hub.RoleDispatcher {
+		t.Fatalf("reloaded user = %+v, err = %v", u, err)
+	}
+}
