@@ -281,6 +281,27 @@ func TestAuthRejectsInvalidRefreshAndForgedTokens(t *testing.T) {
 	}
 }
 
+// Live server/app.mjs:1681-1689 closes pre-auth garbage with 4000. The
+// carry-forward ruling keeps this code even though the first version of the
+// migration contract did not list it.
+func TestMalformedPreAuthJSONCloses4000(t *testing.T) {
+	opts := testOptions()
+	rooms, _, _ := newTestRoom(t, opts)
+	srv := newTestServer(t, rooms, opts)
+
+	for name, raw := range map[string][]byte{
+		"bad_json": []byte(`{"t":"auth","token":`),
+		"array":    []byte(`[]`),
+		"null":     []byte(`null`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := dialWS(t, srv, "/ws")
+			sendRaw(t, c, raw)
+			expectClose(t, c, time.Second, closeBadRequest)
+		})
+	}
+}
+
 func TestUnknownRoomSendsRoomClosedThen4410(t *testing.T) {
 	opts := testOptions()
 	rooms, _, _ := newTestRoom(t, opts)
@@ -391,14 +412,21 @@ func TestTickCompactTuplesAndSLAInTick(t *testing.T) {
 
 	room.Host.Tick()
 	var tick map[string]json.RawMessage
+	seen := make(map[string]bool)
 	for i := 0; i < 5; i++ {
 		tick = readJSON(t, c, time.Second)
+		seen[msgType(tick)] = true
 		if msgType(tick) == "tick" {
 			break
 		}
 	}
 	if got := msgType(tick); got != "tick" {
 		t.Fatalf("frame = %q, want tick", got)
+	}
+	// The SLA audit is inside Tick(), so its broadcast is a wire frame, not
+	// only a journal row; the type must be exactly sla_breach.
+	if !seen["sla_breach"] {
+		t.Fatalf("tick broadcast types = %v, want sla_breach among them", seen)
 	}
 	w := fieldArray(t, tick, "w")
 	if len(w) != 1 {
