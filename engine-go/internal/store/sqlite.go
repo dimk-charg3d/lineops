@@ -364,7 +364,8 @@ func (s *sqliteStore) ListChatMessages(room string, limit int) ([]ChatMessage, e
 		       COALESCE(photo_url, ''), COALESCE(video_url, ''), COALESCE(file_url, ''),
 		       COALESCE(file_name, ''), file_size, COALESCE(audio_url, ''),
 		       audio_duration, COALESCE(transcription, ''), created_at
-		FROM chat_messages WHERE room = ? ORDER BY created_at ASC LIMIT ?`, room, clampLimit(limit))
+		FROM chat_messages WHERE (? = '' OR room = ?)
+		ORDER BY created_at DESC, id DESC LIMIT ?`, room, room, clampLimit(limit))
 	if err != nil {
 		return nil, fmt.Errorf("store: ListChatMessages: %w", err)
 	}
