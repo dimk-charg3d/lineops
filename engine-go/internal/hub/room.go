@@ -254,11 +254,7 @@ func (h *ShiftHost) HasWorker(workerID string) bool {
 	if workerID == "" {
 		return false
 	}
-	var workers []struct {
-		ID string `json:"id"`
-	}
-	_ = json.Unmarshal(h.engine.State().Workers, &workers)
-	for _, w := range workers {
+	for _, w := range h.engine.State().Workers {
 		if w.ID == workerID {
 			return true
 		}
@@ -293,10 +289,7 @@ func (h *ShiftHost) Preempt(c *Client) {
 }
 
 func (h *ShiftHost) engineerIDs() []string {
-	var workers []struct {
-		ID string `json:"id"`
-	}
-	_ = json.Unmarshal(h.engine.State().Workers, &workers)
+	workers := h.engine.State().Workers
 	out := make([]string, 0)
 	for _, c := range h.clientsSnapshot() {
 		if c.Role() != RoleEngineer {
@@ -368,28 +361,21 @@ func (h *ShiftHost) OnMessage(c *Client, msg map[string]json.RawMessage) {
 
 // slaAudit mirrors server/scheduler.mjs:52-90, deduplicating per task.
 func (h *ShiftHost) slaAudit(state engine.State) {
-	var tasks []struct {
-		ID              string   `json:"id"`
-		Status          string   `json:"status"`
-		StandID         string   `json:"standId"`
-		CreatedAtSimSec float64  `json:"createdAtSimSec"`
-		WithinSLA       *bool    `json:"withinSla"`
-		MaxEtaMinutes   *float64 `json:"maxEtaMinutes"`
-	}
-	if err := json.Unmarshal(state.Tasks, &tasks); err != nil {
-		return
-	}
-	for _, task := range tasks {
+	for _, task := range state.Tasks {
 		if task.Status == "COMPLETED" || task.Status == "WORKING" {
 			h.mu.Lock()
 			delete(h.flagged, task.ID)
 			h.mu.Unlock()
 			continue
 		}
-		elapsed := state.SimClockSec - task.CreatedAtSimSec
+		var createdAt float64
+		if task.CreatedAtSimSec != nil {
+			createdAt = *task.CreatedAtSimSec
+		}
+		elapsed := state.SimClockSec - createdAt
 		breached := elapsed > slaThresholdSec
 		reason := "elapsed_exceeded"
-		if !breached && task.WithinSLA != nil && !*task.WithinSLA && task.MaxEtaMinutes != nil && *task.MaxEtaMinutes > slaThresholdSec/60 {
+		if !breached && !task.WithinSla && task.MaxEtaMinutes > slaThresholdSec/60 {
 			breached = true
 			reason = "eta_exceeded"
 		}
@@ -424,55 +410,35 @@ func (h *ShiftHost) slaAudit(state engine.State) {
 	}
 }
 
-// tickWorker/tickTask/tickCourier are the fields used by the compact tick.
-type tickWorker struct {
-	ID      string  `json:"id"`
-	X       float64 `json:"x"`
-	Y       float64 `json:"y"`
-	Segment *int    `json:"currentSegmentIndex"`
-}
-
-type tickTask struct {
-	ID      string  `json:"id"`
-	Status  string  `json:"status"`
-	Queue   float64 `json:"elapsedQueueSec"`
-	Transit float64 `json:"elapsedTransitSec"`
-	Work    float64 `json:"elapsedWorkSec"`
-}
-
-type tickCourier struct {
-	ID      string  `json:"id"`
-	X       float64 `json:"x"`
-	Y       float64 `json:"y"`
-	Segment *int    `json:"currentSegmentIndex"`
-	Load    float64 `json:"loadSecRemaining"`
-}
-
 // compactTick is the wire shape of server/host.mjs:194-200: keys t/rev/sim/
 // speed plus compact w/c/k tuples instead of a full state snapshot.
 func compactTick(state engine.State, rev uint64) map[string]any {
-	var workers []tickWorker
-	_ = json.Unmarshal(state.Workers, &workers)
-	var tasks []tickTask
-	_ = json.Unmarshal(state.Tasks, &tasks)
-	var couriers []tickCourier
-	_ = json.Unmarshal(state.Couriers, &couriers)
-
-	w := make([]any, 0, len(workers))
-	for _, worker := range workers {
-		w = append(w, []any{worker.ID, r3(worker.X), r3(worker.Y), segment(worker.Segment)})
+	w := make([]any, 0, len(state.Workers))
+	for _, worker := range state.Workers {
+		w = append(w, []any{worker.ID, r3(worker.X), r3(worker.Y), segment(worker.CurrentSegmentIndex)})
 	}
-	k := make([]any, 0, len(tasks))
-	for _, task := range tasks {
+	k := make([]any, 0, len(state.Tasks))
+	for _, task := range state.Tasks {
 		if task.Status == "COMPLETED" {
 			continue
 		}
-		k = append(k, []any{task.ID, rounded(task.Queue), rounded(task.Transit), rounded(task.Work)})
+		var queue, transit float64
+		if task.ElapsedQueueSec != nil {
+			queue = *task.ElapsedQueueSec
+		}
+		if task.ElapsedTransitSec != nil {
+			transit = *task.ElapsedTransitSec
+		}
+		k = append(k, []any{task.ID, rounded(queue), rounded(transit), rounded(task.ElapsedWorkSec)})
 	}
-	c := make([]any, 0, len(couriers))
-	for _, courier := range couriers {
+	c := make([]any, 0, len(state.Couriers))
+	for _, courier := range state.Couriers {
+		var load float64
+		if courier.LoadSecRemaining != nil {
+			load = *courier.LoadSecRemaining
+		}
 		c = append(c, []any{
-			courier.ID, r3(courier.X), r3(courier.Y), segment(courier.Segment), r1(courier.Load),
+			courier.ID, r3(courier.X), r3(courier.Y), segment(courier.CurrentSegmentIndex), r1(load),
 		})
 	}
 	return map[string]any{

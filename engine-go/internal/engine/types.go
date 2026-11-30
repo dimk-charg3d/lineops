@@ -73,24 +73,24 @@ const (
 
 // State mirrors EngineState from src/engine/types.ts.
 type State struct {
-	DecisionBoard      json.RawMessage      `json:"decisionBoard,omitempty"`
+	DecisionBoard      *DecisionBoard       `json:"decisionBoard,omitempty"`
 	SimClockSec        float64              `json:"simClockSec"`
 	SimSpeed           float64              `json:"simSpeed"`
 	IsPaused           bool                 `json:"isPaused"`
 	WeatherMode        string               `json:"weatherMode"`
-	Closures           json.RawMessage      `json:"closures"`
-	Emergency          json.RawMessage      `json:"emergency"`
-	EmergencyLog       json.RawMessage      `json:"emergencyLog"`
-	DeferredDefects    json.RawMessage      `json:"deferredDefects"`
+	Closures           []Closure            `json:"closures"`
+	Emergency          *Emergency           `json:"emergency"`
+	EmergencyLog       []Emergency          `json:"emergencyLog"`
+	DeferredDefects    []DeferredDefect     `json:"deferredDefects"`
 	DayPart            string               `json:"dayPart"`
 	ShiftStartHour     float64              `json:"shiftStartHour"`
 	AirfieldMode       string               `json:"airfieldMode"`
-	Workers            json.RawMessage      `json:"workers"`
-	Tasks              json.RawMessage      `json:"tasks"`
-	ArchivedTasks      json.RawMessage      `json:"archivedTasks"`
-	AllHistoricalTasks json.RawMessage      `json:"allHistoricalTasks"`
-	Notifications      json.RawMessage      `json:"notifications"`
-	DispatchStats      json.RawMessage      `json:"dispatchStats"`
+	Workers            []Worker             `json:"workers"`
+	Tasks              []OtoTask            `json:"tasks"`
+	ArchivedTasks      []OtoTask            `json:"archivedTasks"`
+	AllHistoricalTasks []OtoTask            `json:"allHistoricalTasks"`
+	Notifications      []CrewNotification   `json:"notifications"`
+	DispatchStats      []DispatchStat       `json:"dispatchStats"`
 	RoiMetrics         RoiMetrics           `json:"roiMetrics"`
 	ActiveScenarioName string               `json:"activeScenarioName"`
 	IsStressTestActive bool                 `json:"isStressTestActive"`
@@ -98,14 +98,14 @@ type State struct {
 	ShiftCounts        ShiftCounts          `json:"shiftCounts"`
 	VehiclePool        []VehicleParking     `json:"vehiclePool"`
 	WeatherSpeeds      WeatherSpeeds        `json:"weatherSpeeds"`
-	CustomElements     json.RawMessage      `json:"customElements"`
-	CustomConnections  json.RawMessage      `json:"customConnections"`
-	Couriers           json.RawMessage      `json:"couriers"`
+	CustomElements     []AirportElement     `json:"customElements"`
+	CustomConnections  []AirportConnection  `json:"customConnections"`
+	Couriers           []Courier            `json:"couriers"`
 	PartsStock         *PartsStock          `json:"partsStock,omitempty"`
 	Regulation         Regulation           `json:"regulation"`
-	Phantoms           json.RawMessage      `json:"phantoms"`
-	Requests           json.RawMessage      `json:"requests"`
-	CustomFaults       json.RawMessage      `json:"customFaults"`
+	Phantoms           []Stand              `json:"phantoms"`
+	Requests           []DefectRequest      `json:"requests"`
+	CustomFaults       []CustomFaultType    `json:"customFaults"`
 	FaultCatalog       FaultCatalogState    `json:"faultCatalog"`
 	ShiftOperators     *ShiftOperatorsState `json:"shiftOperators,omitempty"`
 }
