@@ -16,10 +16,14 @@ const jwtHeader = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"
 
 const jwtMaxLen = 4096
 
-var errToken = errors.New("auth: неверный токен")
+var (
+	errToken    = errors.New("auth: неверный токен")
+	errTokenTyp = errors.New("auth: неверный тип токена")
+)
 
-// Claims are the session fields carried by Node's JWT payload. typ: refresh
-// tokens are parsed here too; the HTTP layer decides which endpoints accept them.
+// Claims are the session fields carried by Node's JWT payload. ParseJWT stays
+// Node-equivalent and accepts refresh tokens too; use ParseAccessToken or
+// ParseRefreshToken when an endpoint requires a particular typ.
 type Claims struct {
 	Role     string `json:"role,omitempty"`
 	Login    string `json:"login,omitempty"`
@@ -41,6 +45,10 @@ type jwtPayload struct {
 
 // IssueJWT signs claims with HS256 and adds iat/exp in seconds, like
 // signToken(payload, secret, ttlSec, nowMs) in server/auth.mjs:37-42.
+// Compatibility is about verification, not issuance bytes: Node spreads the
+// caller's object in a caller-dependent order, so this fixed struct order does
+// not reproduce Node's token string for the same claims. No consumer compares
+// token strings — every token is verified by ParseJWT (or its typ wrappers).
 func IssueJWT(claims Claims, secret []byte, ttl time.Duration) (string, error) {
 	now := time.Now()
 	body, err := json.Marshal(struct {
@@ -58,7 +66,9 @@ func IssueJWT(claims Claims, secret []byte, ttl time.Duration) (string, error) {
 // ParseJWT verifies the HS256 signature and expiry. It accepts both the usual
 // three-part JWT and the legacy body.signature tokens still issued by Node
 // (server/auth.mjs:48-77). Header validation matches Node: alg must be HS256;
-// the optional header typ is not enforced.
+// neither the header typ nor the payload typ is checked here — this is the
+// Node-equivalent entry point. Endpoint code must use ParseAccessToken or
+// ParseRefreshToken to enforce the payload typ.
 func ParseJWT(token string, secret []byte) (Claims, error) {
 	if token == "" || len(token) > jwtMaxLen {
 		return Claims{}, errToken
@@ -103,6 +113,32 @@ func ParseJWT(token string, secret []byte) (Claims, error) {
 		return Claims{}, errToken
 	}
 	return payload.Claims, nil
+}
+
+// ParseAccessToken verifies a token for ordinary endpoints. Node's access
+// tokens omit typ; an explicit "access" is accepted as well. Refresh tokens
+// are rejected regardless of their signature or expiry.
+func ParseAccessToken(token string, secret []byte) (Claims, error) {
+	claims, err := ParseJWT(token, secret)
+	if err != nil {
+		return Claims{}, err
+	}
+	if claims.Typ != "" && claims.Typ != "access" {
+		return Claims{}, errTokenTyp
+	}
+	return claims, nil
+}
+
+// ParseRefreshToken verifies a token for /api/refresh only; typ must be refresh.
+func ParseRefreshToken(token string, secret []byte) (Claims, error) {
+	claims, err := ParseJWT(token, secret)
+	if err != nil {
+		return Claims{}, err
+	}
+	if claims.Typ != "refresh" {
+		return Claims{}, errTokenTyp
+	}
+	return claims, nil
 }
 
 func signHS256(signed string, secret []byte) string {
