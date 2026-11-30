@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -11,7 +12,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -237,21 +240,164 @@ func (d *deps) v1KeyDelete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, r, http.StatusOK, map[string]any{"ok": true})
 }
 
-func isPublicWebhookURL(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+type webhookIPResolver interface {
+	LookupIPAddr(context.Context, string) ([]net.IPAddr, error)
+}
+
+type webhookTarget struct {
+	URL          *url.URL
+	IPs          []net.IP
+	allowPrivate bool
+}
+
+type webhookDialer interface {
+	DialContext(context.Context, string, string) (net.Conn, error)
+}
+
+var nonPublicWebhookPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("10.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("192.88.99.0/24"),
+	netip.MustParsePrefix("192.168.0.0/16"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("224.0.0.0/4"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("100::/64"),
+	netip.MustParsePrefix("2001:10::/28"),
+	netip.MustParsePrefix("2001:20::/28"),
+	netip.MustParsePrefix("2001::/23"),
+	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("3fff::/20"),
+}
+
+func isPublicWebhookIP(ip net.IP) bool {
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
 		return false
 	}
-	host := strings.ToLower(u.Hostname())
-	if host == "localhost" || strings.HasSuffix(host, ".local") {
+	addr = addr.Unmap()
+	if !addr.IsGlobalUnicast() || addr.IsPrivate() || addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsMulticast() || addr.IsUnspecified() {
 		return false
 	}
-	if ip := net.ParseIP(host); ip != nil {
-		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsMulticast() || ip.IsUnspecified() {
+	if addr.Is6() && !netip.MustParsePrefix("2000::/3").Contains(addr) {
+		return false
+	}
+	for _, prefix := range nonPublicWebhookPrefixes {
+		if prefix.Contains(addr) {
 			return false
 		}
 	}
 	return true
+}
+
+func isAllowedWebhookIP(ip net.IP, allowPrivate bool) bool {
+	if isPublicWebhookIP(ip) {
+		return true
+	}
+	if !allowPrivate {
+		return false
+	}
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return false
+	}
+	addr = addr.Unmap()
+	return addr.IsPrivate() || addr.IsLoopback() || addr.IsLinkLocalUnicast()
+}
+
+func resolveWebhookTarget(ctx context.Context, raw string, resolver webhookIPResolver, allowPrivate bool) (webhookTarget, error) {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
+		return webhookTarget{}, fmt.Errorf("webhook URL must be http(s), have a host, and contain no credentials")
+	}
+	if port := u.Port(); port != "" {
+		p, err := strconv.Atoi(port)
+		if err != nil || p < 1 || p > 65535 {
+			return webhookTarget{}, fmt.Errorf("webhook URL has an invalid port")
+		}
+	}
+
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if !allowPrivate && (host == "localhost" || strings.HasSuffix(host, ".local")) {
+		return webhookTarget{}, fmt.Errorf("webhook URL uses a local hostname")
+	}
+	var ips []net.IP
+	if ip := net.ParseIP(host); ip != nil {
+		ips = []net.IP{ip}
+	} else {
+		if resolver == nil {
+			resolver = net.DefaultResolver
+		}
+		lookupCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		resolved, err := resolver.LookupIPAddr(lookupCtx, host)
+		if err != nil {
+			return webhookTarget{}, fmt.Errorf("resolve webhook host: %w", err)
+		}
+		for _, result := range resolved {
+			if result.Zone != "" {
+				return webhookTarget{}, fmt.Errorf("webhook host resolves to a scoped address")
+			}
+			ips = append(ips, result.IP)
+		}
+	}
+	if len(ips) == 0 || len(ips) > 32 {
+		return webhookTarget{}, fmt.Errorf("webhook host has no usable addresses")
+	}
+	for _, ip := range ips {
+		if !isAllowedWebhookIP(ip, allowPrivate) {
+			return webhookTarget{}, fmt.Errorf("webhook host resolves to a non-public address")
+		}
+	}
+	return webhookTarget{URL: u, IPs: ips, allowPrivate: allowPrivate}, nil
+}
+
+func webhookHTTPClient(target webhookTarget, dialer webhookDialer) *http.Client {
+	if dialer == nil {
+		dialer = &net.Dialer{Timeout: 4 * time.Second, KeepAlive: 30 * time.Second}
+	}
+	transport := &http.Transport{
+		Proxy: nil,
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			_, port, err := net.SplitHostPort(address)
+			if err != nil {
+				return nil, err
+			}
+			var lastErr error
+			for _, ip := range target.IPs {
+				if !isAllowedWebhookIP(ip, target.allowPrivate) {
+					return nil, fmt.Errorf("webhook target contains a disallowed address")
+				}
+				conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+				if err == nil {
+					return conn, nil
+				}
+				lastErr = err
+			}
+			if lastErr == nil {
+				lastErr = fmt.Errorf("webhook target has no addresses")
+			}
+			return nil, lastErr
+		},
+	}
+	return &http.Client{
+		Transport: transport,
+		Timeout:   5 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 }
 
 func (d *deps) v1Webhooks(w http.ResponseWriter, r *http.Request) {
@@ -272,7 +418,12 @@ func (d *deps) v1Webhooks(w http.ResponseWriter, r *http.Request) {
 		URL    string   `json:"url"`
 		Events []string `json:"events"`
 	}
-	if json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in) != nil || !isPublicWebhookURL(in.URL) {
+	if json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in) != nil {
+		writeError(w, r, http.StatusBadRequest, "bad_webhook_url")
+		return
+	}
+	allowPrivate := os.Getenv("LINEOPS_WEBHOOK_ALLOW_PRIVATE") == "1"
+	if _, err := resolveWebhookTarget(r.Context(), in.URL, net.DefaultResolver, allowPrivate); err != nil {
 		writeError(w, r, http.StatusBadRequest, "bad_webhook_url")
 		return
 	}
@@ -301,7 +452,9 @@ func (d *deps) v1WebhookTest(w http.ResponseWriter, r *http.Request) {
 		if h.ID != id {
 			continue
 		}
-		if !isPublicWebhookURL(h.URL) {
+		allowPrivate := os.Getenv("LINEOPS_WEBHOOK_ALLOW_PRIVATE") == "1"
+		target, err := resolveWebhookTarget(r.Context(), h.URL, net.DefaultResolver, allowPrivate)
+		if err != nil {
 			writeError(w, r, http.StatusBadRequest, "bad_webhook_url")
 			return
 		}
@@ -310,18 +463,19 @@ func (d *deps) v1WebhookTest(w http.ResponseWriter, r *http.Request) {
 		mac := hmac.New(sha256.New, []byte(h.Secret))
 		mac.Write([]byte(ts + "." + string(body)))
 		sig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
-		req, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, h.URL, bytes.NewReader(body))
+		req, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, target.URL.String(), bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-LineOps-Signature", sig)
 		req.Header.Set("X-LineOps-Timestamp", ts)
-		client := &http.Client{Timeout: 5 * time.Second}
+		client := webhookHTTPClient(target, nil)
 		resp, err := client.Do(req)
 		status := 0
 		if resp != nil {
 			status = resp.StatusCode
 			resp.Body.Close()
 		}
-		writeJSON(w, r, http.StatusOK, map[string]any{"ok": err == nil && status < 400, "status": status})
+		client.CloseIdleConnections()
+		writeJSON(w, r, http.StatusOK, map[string]any{"ok": err == nil && status >= 200 && status < 300, "status": status})
 		return
 	}
 	writeError(w, r, http.StatusNotFound, "not_found")
@@ -412,5 +566,3 @@ func queryInt(r *http.Request, name string, fallback, minV, maxV int) int {
 	}
 	return v
 }
-
-var _ = fmt.Sprintf

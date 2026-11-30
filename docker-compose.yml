@@ -10,6 +10,8 @@
 # (LINEOPS_AIRPORTS=none — без каталога). Порт и адрес привязки — переменными
 # окружения или файлом .env (образец — .env.example). По умолчанию стенд слушает
 # только этот компьютер (127.0.0.1) и пускает в диспетчерскую без пароля.
+# PostgreSQL также доступен с хоста только через loopback; для удалённого клиента
+# задайте POSTGRES_BIND явно (например, 0.0.0.0) и настройте сетевой firewall.
 name: lineops
 
 services:
@@ -28,7 +30,7 @@ services:
     volumes:
       - lineops_pgdata:/var/lib/postgresql/data
     ports:
-      - "${POSTGRES_PORT:-15432}:5432"
+      - "${POSTGRES_BIND:-127.0.0.1}:${POSTGRES_PORT:-15432}:5432"
     mem_limit: 256m
     cpus: 0.5
     healthcheck:
