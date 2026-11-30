@@ -54,10 +54,9 @@ func main() {
 	}
 	addr := flag.String("addr", port, "адрес HTTP и WebSocket")
 	dbPath := flag.String("db", envOr("LINEOPS_DB", "data/lineops.db"), "файл SQLite (:memory: для тестов)")
-	// Deprecated: accounts live in the users table of -db. The flag is accepted
-	// but ignored so existing launch scripts keep working; no users.json file
-	// is read or written. scripts/go-smoke.sh is owned by a later task and may
-	// still pass -users, which must not break this task's live smoke run.
+	// Deprecated compatibility flag: accounts live in the users table of -db.
+	// The value is ignored (no users.json file is read or written), so older
+	// launch commands that still pass -users keep working unchanged.
 	_ = flag.String("users", "", "deprecated: ignored, accounts are stored in SQLite")
 	staticDir := flag.String("static", envOr("LINEOPS_STATIC", "dist"), "каталог собранного SPA")
 	snapshotPath := flag.String("snapshot", os.Getenv("LINEOPS_SNAPSHOT"), "JSON ShiftEngine snapshot (по умолчанию минимальный v1)")
