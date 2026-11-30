@@ -288,6 +288,52 @@ func TestSQLiteStore_WriteRoundTrip(t *testing.T) {
 	}
 }
 
+// The Store contract says "empty room = all rooms" and "newest first" for
+// every List* method. Pin both behaviors for chat messages, which used to
+// filter room = ” (zero rows) and sort by created_at ASC.
+func TestSQLiteStore_ListChatMessagesContract(t *testing.T) {
+	s := mustStore(t)
+	defer s.Close()
+
+	msg := func(id, room string, createdAt int64) ChatMessage {
+		return ChatMessage{
+			ID: id, Room: room, SenderID: "u", SenderName: "n", SenderRole: "SHIFT_LEAD",
+			RecipientID: "r", Text: id, CreatedAt: createdAt,
+		}
+	}
+	for _, m := range []ChatMessage{
+		msg("r1-old", "R1", 100),
+		msg("r2", "R2", 200),
+		msg("r1-new", "R1", 300),
+	} {
+		if err := s.SaveChatMessage(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	all, err := s.ListChatMessages("", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 3 {
+		t.Fatalf("empty room: got %d messages, want all 3: %+v", len(all), all)
+	}
+	want := []string{"r1-new", "r2", "r1-old"}
+	for i, id := range want {
+		if all[i].ID != id {
+			t.Fatalf("empty room order: got %q at %d, want %q (all: %+v)", all[i].ID, i, id, all)
+		}
+	}
+
+	scoped, err := s.ListChatMessages("R1", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(scoped) != 2 || scoped[0].ID != "r1-new" || scoped[1].ID != "r1-old" {
+		t.Fatalf("R1 room/order: %+v", scoped)
+	}
+}
+
 func TestSQLiteStore_SealsFieldsWithDerivedKey(t *testing.T) {
 	t.Setenv("LINEOPS_DATA_KEY", knownKeyHex)
 	s := mustStore(t)
