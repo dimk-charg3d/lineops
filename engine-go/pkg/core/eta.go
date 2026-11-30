@@ -2,8 +2,8 @@ package core
 
 import "math"
 
-// VehicleBoardingMin посадка в машину в автопарке, мин (VEHICLE_BOARDING_MIN в TS)
-const VehicleBoardingMin = 1.0
+// VehicleBoardingMin посадка в машину в автопарке, мин (getRegulation().vehicleBoardingMin = VEHICLE_BOARDING_MIN в TS)
+const VehicleBoardingMin = 10.0 / 60.0
 
 // Межтерминальный переход Шереметьево (АСПП): линия 2010 м, 13 м/с, интервал 4 мин.
 // Пеший переезжает поездом: в среднем половина интервала ожидания и поездка (MTK_TRAIN в TS)
