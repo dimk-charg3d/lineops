@@ -29,6 +29,9 @@ const (
 	nodeJWTRefresh = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiU0hJRlRfTEVBRCIsImxvZ2luIjoiY2hpZWYiLCJyb29tIjoiSzdRMiIsInNpZCI6IjAxMjM0NTY3ODlhYmNkZWYiLCJzdWIiOiJjaGllZiIsImp0aSI6ImFhYmJjY2RkZWVmZjAwMTEiLCJ3b3JrZXJJZCI6IiIsImRldiI6IkExQjIiLCJkZXZOYW1lIjoiQ2hyb21lIMK3IExpbnV4IiwiZGV2aWNlSWQiOiIwMTIzNDU2Nzg5YWJjZGVmMDEyMzQ1NjciLCJ0eXAiOiJyZWZyZXNoIiwiaWF0IjoxODAwMDAwMDAwLCJleHAiOjE4MDAwMDM2MDB9.oR2tKYnkq9BomojqTQi5EZ6JO0LwDYKrLoOUvlhcwy4"
 	// signToken(..., ttl 60, 1_700_000_000_000): exp = 1_700_000_060 < now (Nov 2026).
 	nodeJWTExpired = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiRElTUEFUQ0hFUiIsImxvZ2luIjoib2xkIiwicm9vbSI6IlIxIiwic2lkIjoiYWEiLCJzdWIiOiJvbGQiLCJqdGkiOiJleHBpcmVkMDAwMDAwMDEiLCJpYXQiOjE3MDAwMDAwMDAsImV4cCI6MTcwMDAwMDA2MH0.AKIzpprXdwNetNZnQt-TSC4P2SNv2KbJL_RwVKOAs6g"
+	// signToken({...dispatcherClaims, typ: 'access'|'other'}, secret, 3600, 1_800_000_000_000).
+	nodeJWTExplicitAccess = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiRElTUEFUQ0hFUiIsImxvZ2luIjoiZCIsInJvb20iOiJSMSIsInNpZCI6ImFiY2QiLCJzdWIiOiJkIiwianRpIjoiajEiLCJ0eXAiOiJhY2Nlc3MiLCJpYXQiOjE4MDAwMDAwMDAsImV4cCI6MTgwMDAwMzYwMH0.BSqmolMUHNG2GaKKyHG-94whIqdpqeSBRbpZIR_LPDY"
+	nodeJWTUnknownTyp     = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiRElTUEFUQ0hFUiIsImxvZ2luIjoiZCIsInJvb20iOiJSMSIsInNpZCI6ImFiY2QiLCJzdWIiOiJkIiwianRpIjoiajEiLCJ0eXAiOiJvdGhlciIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAzNjAwfQ.zMWAzGk0t-xRDhhaEIa6rEvjgQzNWDuExa49wzu3CMw"
 	// HS256-signed token with header alg:none — auth.mjs:55 rejects it.
 	nodeJWTAlgNone = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJyb2xlIjoiRElTUEFUQ0hFUiIsImxvZ2luIjoieCIsInJvb20iOiJSMSIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAzNjAwfQ.YYGtijJmUR4qkB1wj2gL3CWM-POE9O44Yt-AUNfsUNw"
 	// HS256-signed token with a header lacking typ — auth.mjs accepts it (alg only is checked).
@@ -172,9 +175,18 @@ func TestParseJWT_NodeCompatibility(t *testing.T) {
 	if err != nil || legacy != nodeClaims() {
 		t.Fatalf("legacy token: %+v, %v", legacy, err)
 	}
+	// ParseJWT is deliberately Node-equivalent: verifyToken checks signature
+	// and expiry only, so it also parses refresh tokens. Endpoint code must
+	// use the typ wrappers below instead.
 	refresh, err := ParseJWT(nodeJWTRefresh, []byte(nodeSecret))
 	if err != nil || refresh.Typ != "refresh" || refresh.JTI != nodeClaims().JTI {
 		t.Fatalf("refresh token: %+v, %v", refresh, err)
+	}
+	if _, err := ParseAccessToken(nodeJWTRefresh, []byte(nodeSecret)); err == nil {
+		t.Fatal("ParseAccessToken accepted a refresh token")
+	}
+	if _, err := ParseRefreshToken(nodeJWT, []byte(nodeSecret)); err == nil {
+		t.Fatal("ParseRefreshToken accepted an access token")
 	}
 	// Node's header check is alg-only: typ is optional, alg:none is rejected.
 	if _, err := ParseJWT(nodeJWTNoHeaderTyp, []byte(nodeSecret)); err != nil {
@@ -192,6 +204,58 @@ func TestParseJWT_NodeCompatibility(t *testing.T) {
 	} {
 		if _, err := ParseJWT(token, []byte(nodeSecret)); err == nil {
 			t.Errorf("%s: token accepted", name)
+		}
+	}
+}
+
+func TestParseTokenWrappers(t *testing.T) {
+	secret := []byte(nodeSecret)
+	for _, tc := range []struct {
+		name, token string
+		want        Claims
+	}{
+		{"access", nodeJWT, nodeClaims()},
+		{"legacy-access", nodeJWTlegacy, nodeClaims()},
+		{"explicit-access", nodeJWTExplicitAccess, Claims{Role: "DISPATCHER", Login: "d", Room: "R1", SID: "abcd", Sub: "d", JTI: "j1", Typ: "access"}},
+		{"no-header-typ", nodeJWTNoHeaderTyp, Claims{Role: "DISPATCHER", Login: "x", Room: "R1"}},
+	} {
+		got, err := ParseAccessToken(tc.token, secret)
+		if err != nil || got != tc.want {
+			t.Errorf("ParseAccessToken(%s): %+v, %v (want %+v)", tc.name, got, err, tc.want)
+		}
+	}
+	if _, err := ParseAccessToken(nodeJWTRefresh, secret); err == nil {
+		t.Error("ParseAccessToken accepted typ:refresh")
+	}
+	if _, err := ParseAccessToken(nodeJWTUnknownTyp, secret); err == nil {
+		t.Error("ParseAccessToken accepted an unknown typ")
+	}
+	refresh, err := ParseRefreshToken(nodeJWTRefresh, secret)
+	if err != nil || refresh.Typ != "refresh" || refresh.JTI != "aabbccddeeff0011" {
+		t.Fatalf("ParseRefreshToken: %+v, %v", refresh, err)
+	}
+	for name, token := range map[string]string{
+		"access":          nodeJWT,
+		"explicit-access": nodeJWTExplicitAccess,
+		"no-header-typ":   nodeJWTNoHeaderTyp,
+		"unknown-typ":     nodeJWTUnknownTyp,
+		"expired":         nodeJWTExpired,
+		"alg-none":        nodeJWTAlgNone,
+	} {
+		if _, err := ParseRefreshToken(token, secret); err == nil {
+			t.Errorf("ParseRefreshToken accepted %s", name)
+		}
+	}
+	for name, token := range map[string]string{"expired": nodeJWTExpired, "alg-none": nodeJWTAlgNone, "bad-secret": nodeJWT} {
+		s := secret
+		if name == "bad-secret" {
+			s = []byte("other-secret")
+		}
+		if _, err := ParseAccessToken(token, s); err == nil {
+			t.Errorf("ParseAccessToken accepted %s", name)
+		}
+		if _, err := ParseRefreshToken(token, s); err == nil {
+			t.Errorf("ParseRefreshToken accepted %s", name)
 		}
 	}
 }
