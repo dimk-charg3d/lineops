@@ -136,10 +136,10 @@ func (e *Engine) applyFindingToTask(t *OtoTask, finding, by, note string) {
 func (e *Engine) mccFinding(taskID, finding, workerID, note string) error {
 	t := e.findTask(taskID)
 	if t == nil {
-		return fmt.Errorf("unknown_task")
+		return CommandError("unknown_task")
 	}
 	if t.Status != "WORKING" || t.Mcc == nil || (t.Mcc.Phase != "INSPECTING" && t.Mcc.Phase != "FINDING") {
-		return fmt.Errorf("invalid_state")
+		return CommandError("not_inspecting")
 	}
 	if workerID != "" {
 		found := false
@@ -150,7 +150,7 @@ func (e *Engine) mccFinding(taskID, finding, workerID, note string) error {
 			}
 		}
 		if !found {
-			return fmt.Errorf("unknown_worker")
+			return CommandError("unknown_worker")
 		}
 	} else {
 		workerID = "desk"
@@ -177,16 +177,19 @@ type mccDecisionInput struct {
 func (e *Engine) mccDecision(in mccDecisionInput) error {
 	t := e.findTask(in.TaskID)
 	if t == nil {
-		return fmt.Errorf("unknown_task")
+		return CommandError("unknown_task")
 	}
 	if t.Mcc == nil {
-		return fmt.Errorf("invalid_state")
+		return CommandError("mcc_not_ready")
+	}
+	if t.Mcc.Phase == "DECIDED" {
+		return CommandError("mcc_decided")
 	}
 	if in.Decision != "RECTIFY" && in.Decision != "DEFER" && in.Decision != "AOG" && in.Decision != "NO_FAULT" {
-		return fmt.Errorf("invalid_decision")
+		return CommandError("bad_mcc")
 	}
 	if in.Decision == "DEFER" && t.Mel == "" {
-		return fmt.Errorf("mel_not_allowed")
+		return CommandError("not_deferrable")
 	}
 	nowSim := e.snapshot.State.SimClockSec
 	nowMs := e.now().UnixMilli()

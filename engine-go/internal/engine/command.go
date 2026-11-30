@@ -4,7 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
 )
+
+// CommandError is a wire error code from server/host.mjs COMMAND_ERROR_TEXT.
+type CommandError string
+
+func (e CommandError) Error() string { return string(e) }
 
 // Command is one EngineCommand wire envelope from src/engine/types.ts.
 type Command struct {
@@ -18,10 +24,10 @@ func DecodeCommand(raw []byte) (Command, error) {
 		Type CommandType `json:"type"`
 	}
 	if err := json.Unmarshal(raw, &head); err != nil {
-		return Command{}, fmt.Errorf("bad_json")
+		return Command{}, CommandError("bad_command")
 	}
 	if head.Type == "" {
-		return Command{}, fmt.Errorf("unknown_command")
+		return Command{}, CommandError("unknown_command")
 	}
 	return Command{Type: head.Type, Payload: append([]byte(nil), raw...)}, nil
 }
@@ -33,29 +39,1440 @@ func (e *Engine) Dispatch(cmd Command) error {
 	return e.dispatchLocked(cmd)
 }
 
-func (e *Engine) dispatchLocked(cmd Command) error {
-	switch cmd.Type {
-	case CmdSetSpeed:
-		var p struct {
-			Speed float64 `json:"speed"`
-		}
-		if err := json.Unmarshal(cmd.Payload, &p); err != nil {
-			return fmt.Errorf("bad_json")
-		}
-		e.snapshot.State.SimSpeed = math.Max(0, math.Min(100, p.Speed))
-		e.touch()
-		return nil
-	case CmdSetPaused:
-		var p struct {
-			Paused bool `json:"paused"`
-		}
-		if err := json.Unmarshal(cmd.Payload, &p); err != nil {
-			return fmt.Errorf("bad_json")
-		}
-		e.snapshot.State.IsPaused = p.Paused
-		e.touch()
-		return nil
-	default:
-		return fmt.Errorf("unknown_command")
+func decodePayload[T any](raw json.RawMessage) (T, error) {
+	var out T
+	if len(raw) == 0 {
+		return out, nil
 	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return out, CommandError("bad_command")
+	}
+	return out, nil
+}
+
+func (e *Engine) dispatchLocked(cmd Command) error {
+	s := &e.snapshot.State
+	switch cmd.Type {
+	case CmdSetShiftOperator:
+		p, err := decodePayload[struct {
+			Profile ShiftOperatorInfo `json:"profile"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		if s.ShiftOperators == nil {
+			s.ShiftOperators = &ShiftOperatorsState{}
+		}
+		prof := p.Profile
+		if prof.Role == "SHIFT_LEAD" {
+			s.ShiftOperators.ShiftLead = &prof
+		} else {
+			s.ShiftOperators.Dispatcher = &prof
+		}
+		e.touch()
+		return nil
+
+	case CmdCreateCall:
+		p, err := decodePayload[struct {
+			Task OtoTask `json:"task"`
+			Auto bool    `json:"auto"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		return e.createCall(p.Task, p.Auto)
+
+	case CmdCancelCall:
+		p, err := decodePayload[struct {
+			TaskID string `json:"taskId"`
+			Reason string `json:"reason"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		return e.cancelCall(p.TaskID, p.Reason)
+
+	case CmdPromoteAOG:
+		p, err := decodePayload[struct {
+			TaskID string `json:"taskId"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		t := e.findTask(p.TaskID)
+		if t == nil || t.Status == "COMPLETED" {
+			return CommandError("unknown_task")
+		}
+		e.promotePriority(t, "AOG", "DISPATCHER", "")
+		e.touch()
+		return nil
+
+	case CmdSetPriority:
+		p, err := decodePayload[struct {
+			TaskID   string `json:"taskId"`
+			Priority string `json:"priority"`
+			By       string `json:"by"`
+			WorkerID string `json:"workerId"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		t := e.findTask(p.TaskID)
+		if t == nil || t.Status == "COMPLETED" {
+			return CommandError("unknown_task")
+		}
+		if p.Priority != "AOG" && p.Priority != "URGENT" && p.Priority != "ROUTINE" {
+			return CommandError("bad_priority")
+		}
+		by := p.By
+		if by == "" {
+			by = "DISPATCHER"
+		}
+		e.promotePriority(t, p.Priority, by, p.WorkerID)
+		e.touch()
+		return nil
+
+	case CmdRespond:
+		p, err := decodePayload[struct {
+			NotificationID string `json:"notificationId"`
+			Accept         bool   `json:"accept"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		return e.respondNotification(p.NotificationID, p.Accept)
+
+	case CmdWithdraw:
+		p, err := decodePayload[struct {
+			NotificationID string `json:"notificationId"`
+			Reason         string `json:"reason"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		return e.withdrawNotification(p.NotificationID, p.Reason)
+
+	case CmdUnassign:
+		p, err := decodePayload[struct {
+			TaskID   string `json:"taskId"`
+			WorkerID string `json:"workerId"`
+			Reason   string `json:"reason"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		return e.unassignWorker(p.TaskID, p.WorkerID, p.Reason)
+
+	case CmdManualAssign:
+		p, err := decodePayload[struct {
+			TaskID   string `json:"taskId"`
+			WorkerID string `json:"workerId"`
+			Reason   string `json:"reason"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		return e.manualAssign(p.TaskID, p.WorkerID, p.Reason)
+
+	case CmdApproveCrew:
+		p, err := decodePayload[struct {
+			TaskID        string   `json:"taskId"`
+			WorkerIds     []string `json:"workerIds"`
+			Edited        bool     `json:"edited"`
+			WalkWorkerIds []string `json:"walkWorkerIds"`
+			By            string   `json:"by"`
+			Device        string   `json:"device"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		return e.approveCrew(p.TaskID, p.WorkerIds, p.Edited, p.By, p.Device, p.WalkWorkerIds)
+
+	case CmdCascadeDecision:
+		p, err := decodePayload[struct {
+			TaskID   string `json:"taskId"`
+			WorkerID string `json:"workerId"`
+			Approve  bool   `json:"approve"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		return e.cascadeDecision(p.TaskID, p.WorkerID, p.Approve)
+
+	case CmdUpdateWorker:
+		p, err := decodePayload[struct {
+			WorkerID string         `json:"workerId"`
+			Updates  map[string]any `json:"updates"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		return e.updateWorker(p.WorkerID, p.Updates)
+
+	case CmdMoveWorker:
+		p, err := decodePayload[struct {
+			WorkerID string  `json:"workerId"`
+			X        float64 `json:"x"`
+			Y        float64 `json:"y"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		w := e.findWorker(p.WorkerID)
+		if w == nil {
+			return CommandError("unknown_worker")
+		}
+		w.X, w.Y = p.X, p.Y
+		if w.CurrentTaskID == "" {
+			tTrue := true
+			w.HomingToBase = &tTrue
+			w.Status = "RETURNING_TO_BASE"
+			w.PathWaypoints = e.returnToBaseWaypoints(*w)
+			zero := 0
+			w.CurrentSegmentIndex = &zero
+		}
+		e.touch()
+		return nil
+
+	case CmdToggleWorkerMovementPause:
+		p, err := decodePayload[struct {
+			WorkerID string `json:"workerId"`
+			Paused   *bool  `json:"paused"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		w := e.findWorker(p.WorkerID)
+		if w == nil {
+			return CommandError("unknown_worker")
+		}
+		next := true
+		if p.Paused != nil {
+			next = *p.Paused
+		} else if w.MovementPaused != nil {
+			next = !*w.MovementPaused
+		}
+		w.MovementPaused = &next
+		e.touch()
+		return nil
+
+	case CmdAdjustTaskTimer:
+		p, err := decodePayload[struct {
+			TaskID          string   `json:"taskId"`
+			DeltaSec        *float64 `json:"deltaSec"`
+			SetRemainingSec *float64 `json:"setRemainingSec"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		t := e.findTask(p.TaskID)
+		if t == nil || t.Status == "COMPLETED" {
+			return CommandError("unknown_task")
+		}
+		target := t.TargetWorkSec
+		if target <= 0 {
+			target = 40
+		}
+		if p.SetRemainingSec != nil {
+			rem := math.Max(0, *p.SetRemainingSec)
+			t.ElapsedWorkSec = math.Max(0, target-rem)
+		} else if p.DeltaSec != nil {
+			t.ElapsedWorkSec = math.Max(0, t.ElapsedWorkSec+*p.DeltaSec)
+		}
+		e.touch()
+		return nil
+
+	case CmdGPSFix:
+		p, err := decodePayload[struct {
+			WorkerID  string  `json:"workerId"`
+			X         float64 `json:"x"`
+			Y         float64 `json:"y"`
+			AccuracyM float64 `json:"accuracyM"`
+			Relative  bool    `json:"relative"`
+			AtMs      *int64  `json:"atMs"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		return e.applyGPSFix(p.WorkerID, p.X, p.Y, p.AccuracyM, p.Relative, p.AtMs)
+
+	case CmdGPSClear:
+		p, err := decodePayload[struct {
+			WorkerID string `json:"workerId"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		e.clearGPSFix(p.WorkerID)
+		return nil
+
+	case CmdVehicleGPSFix:
+		p, err := decodePayload[struct {
+			VehicleID string  `json:"vehicleId"`
+			X         float64 `json:"x"`
+			Y         float64 `json:"y"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		e.vehicleGPSFix(p.VehicleID, p.X, p.Y)
+		return nil
+
+	case CmdAircraftGPSFix:
+		p, err := decodePayload[struct {
+			AircraftID string  `json:"aircraftId"`
+			X          float64 `json:"x"`
+			Y          float64 `json:"y"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		e.aircraftGPSFix(p.AircraftID, p.X, p.Y)
+		return nil
+
+	case CmdSetLiveWorker:
+		p, err := decodePayload[struct {
+			WorkerID string `json:"workerId"`
+			Live     *bool  `json:"live"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		w := e.findWorker(p.WorkerID)
+		if w == nil {
+			return CommandError("unknown_worker")
+		}
+		live := true
+		if p.Live != nil {
+			live = *p.Live
+		}
+		w.IsLiveSession = &live
+		if live {
+			f := false
+			w.OffShift = &f
+		}
+		e.touch()
+		return nil
+
+	case CmdConfigureShift:
+		p, err := decodePayload[ShiftCounts](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		if p.B1 < 0 || p.B2 < 0 || p.CatA < 0 || p.Vehicles < 0 || p.B1 > 200 || p.B2 > 200 || p.CatA > 200 || p.Vehicles > 200 {
+			return CommandError("bad_shift")
+		}
+		s.ShiftCounts = p
+		e.touch()
+		return nil
+
+	case CmdSetVehiclePark:
+		p, err := decodePayload[struct {
+			Parkings []struct {
+				ID       string             `json:"id"`
+				Capacity *float64           `json:"capacity"`
+				Kinds    map[string]float64 `json:"kinds"`
+			} `json:"parkings"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		for _, in := range p.Parkings {
+			for i := range s.VehiclePool {
+				vp := &s.VehiclePool[i]
+				if vp.ID != in.ID {
+					continue
+				}
+				if in.Capacity != nil {
+					vp.Capacity = *in.Capacity
+					if vp.Available > vp.Capacity {
+						vp.Available = vp.Capacity
+					}
+				}
+				if in.Kinds != nil {
+					if vp.Kinds == nil {
+						vp.Kinds = make(map[string]float64)
+					}
+					if vp.KindsCapacity == nil {
+						vp.KindsCapacity = make(map[string]float64)
+					}
+					for k, v := range in.Kinds {
+						vp.Kinds[k] = v
+						vp.KindsCapacity[k] = v
+					}
+				}
+			}
+		}
+		e.snapshot.VehiclePool = cloneSlice(s.VehiclePool)
+		e.touch()
+		return nil
+
+	case CmdAddWorker:
+		p, err := decodePayload[struct {
+			Worker Worker `json:"worker"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		w := p.Worker
+		if strings.TrimSpace(w.Name) == "" || (w.CategoryCode != "B1" && w.CategoryCode != "B2" && w.CategoryCode != "A") {
+			return CommandError("bad_worker")
+		}
+		if w.ID == "" {
+			w.ID = e.nextID("w")
+		}
+		if w.Status == "" {
+			w.Status = "FREE_STATIONARY"
+		}
+		if w.Vehicle == "" {
+			w.Vehicle = "WALK"
+		}
+		if w.X == 0 && w.Y == 0 {
+			if fac, ok := e.findFacility(w.BaseID); ok {
+				w.X, w.Y = fac.X, fac.Y
+			}
+		}
+		s.Workers = append(s.Workers, w)
+		e.touch()
+		return nil
+
+	case CmdRemoveWorker:
+		p, err := decodePayload[struct {
+			WorkerID string `json:"workerId"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		idx := -1
+		for i := range s.Workers {
+			if s.Workers[i].ID == p.WorkerID {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return CommandError("unknown_worker")
+		}
+		if s.Workers[idx].CurrentTaskID != "" {
+			return CommandError("forbidden")
+		}
+		s.Workers = append(s.Workers[:idx], s.Workers[idx+1:]...)
+		e.touch()
+		return nil
+
+	case CmdPlacePhantom:
+		p, err := decodePayload[struct {
+			ID           string  `json:"id"`
+			X            float64 `json:"x"`
+			Y            float64 `json:"y"`
+			AircraftType string  `json:"aircraftType"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		if p.ID == "" || p.X < 0 || p.X > 100 || p.Y < 0 || p.Y > 100 || strings.TrimSpace(p.AircraftType) == "" {
+			return CommandError("bad_phantom")
+		}
+		zone := "APRON"
+		onRunway := e.isOnRunway(p.X, p.Y)
+		if onRunway {
+			zone = "RUNWAY"
+		}
+		st := Stand{
+			ID:           p.ID,
+			Label:        p.ID,
+			Complex:      "REMOTE",
+			X:            p.X,
+			Y:            p.Y,
+			AircraftType: p.AircraftType,
+			OffStand: &OffStandInfo{
+				Zone:      zone,
+				Label:     p.ID,
+				Clearance: !onRunway,
+			},
+		}
+		replaced := false
+		for i := range s.Phantoms {
+			if s.Phantoms[i].ID == p.ID {
+				s.Phantoms[i] = st
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			s.Phantoms = append(s.Phantoms, st)
+		}
+		e.standByID[st.ID] = st
+		e.touch()
+		return nil
+
+	case CmdRemovePhantom:
+		p, err := decodePayload[struct {
+			ID string `json:"id"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		for _, t := range s.Tasks {
+			if t.StandID == p.ID && t.Status != "COMPLETED" {
+				return CommandError("forbidden")
+			}
+		}
+		kept := s.Phantoms[:0]
+		for _, ph := range s.Phantoms {
+			if ph.ID != p.ID {
+				kept = append(kept, ph)
+			}
+		}
+		s.Phantoms = kept
+		delete(e.standByID, p.ID)
+		e.touch()
+		return nil
+
+	case CmdSetRegulation:
+		p, err := decodePayload[struct {
+			Regulation json.RawMessage `json:"regulation"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		if len(p.Regulation) > 0 {
+			if err := json.Unmarshal(p.Regulation, &s.Regulation); err != nil {
+				return CommandError("bad_regulation")
+			}
+		}
+		s.WeatherSpeeds = weatherSpeedsFor(s.WeatherMode, s.DayPart, s.Regulation)
+		e.snapshot.WeatherSpeeds = s.WeatherSpeeds
+		e.touch()
+		return nil
+
+	case CmdSetFaultCatalog:
+		p, err := decodePayload[struct {
+			FaultID string          `json:"faultId"`
+			Patch   json.RawMessage `json:"patch"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		if p.FaultID == "" {
+			return CommandError("bad_fault")
+		}
+		if s.FaultCatalog.Overrides == nil {
+			s.FaultCatalog.Overrides = make(map[string]json.RawMessage)
+		}
+		s.FaultCatalog.Overrides[p.FaultID] = p.Patch
+		e.touch()
+		return nil
+
+	case CmdAddFault:
+		p, err := decodePayload[struct {
+			Fault json.RawMessage `json:"fault"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		if len(p.Fault) == 0 {
+			return CommandError("bad_fault")
+		}
+		s.FaultCatalog.Custom = append(s.FaultCatalog.Custom, p.Fault)
+		e.touch()
+		return nil
+
+	case CmdRemoveFault:
+		p, err := decodePayload[struct {
+			FaultID string `json:"faultId"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		if p.FaultID == "" {
+			return CommandError("bad_fault")
+		}
+		delete(s.FaultCatalog.Overrides, p.FaultID)
+		kept := s.FaultCatalog.Custom[:0]
+		for _, item := range s.FaultCatalog.Custom {
+			var head struct {
+				ID string `json:"id"`
+			}
+			if json.Unmarshal(item, &head) == nil && head.ID == p.FaultID {
+				continue
+			}
+			kept = append(kept, item)
+		}
+		s.FaultCatalog.Custom = kept
+		e.touch()
+		return nil
+
+	case CmdResetFaultCatalog:
+		p, err := decodePayload[struct {
+			FaultID string `json:"faultId"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		if p.FaultID != "" {
+			delete(s.FaultCatalog.Overrides, p.FaultID)
+		} else {
+			s.FaultCatalog = FaultCatalogState{Overrides: map[string]json.RawMessage{}, Custom: []json.RawMessage{}}
+		}
+		e.touch()
+		return nil
+
+	case CmdAddFaultType:
+		p, err := decodePayload[struct {
+			Name     string `json:"name"`
+			ATA      string `json:"ata"`
+			Category string `json:"category"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(p.Name) == "" {
+			return CommandError("bad_fault")
+		}
+		s.CustomFaults = append(s.CustomFaults, CustomFaultType{
+			ID:           e.nextID("flt"),
+			Name:         strings.TrimSpace(p.Name),
+			ATA:          p.ATA,
+			CategoryCode: p.Category,
+		})
+		e.touch()
+		return nil
+
+	case CmdSubmitRequest:
+		p, err := decodePayload[struct {
+			Request DefectRequest `json:"request"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		req := p.Request
+		if req.ID == "" {
+			req.ID = e.nextID("req")
+		}
+		req.Status = "NEW"
+		req.ReportedAtSimSec = s.SimClockSec
+		s.Requests = append(s.Requests, req)
+		e.touch()
+		return nil
+
+	case CmdRejectRequest:
+		p, err := decodePayload[struct {
+			RequestID string `json:"requestId"`
+			Reason    string `json:"reason"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		for i := range s.Requests {
+			if s.Requests[i].ID == p.RequestID && s.Requests[i].Status == "NEW" {
+				s.Requests[i].Status = "REJECTED"
+				s.Requests[i].RejectReason = p.Reason
+				nowSim := s.SimClockSec
+				s.Requests[i].DecidedAtSimSec = &nowSim
+				e.touch()
+				return nil
+			}
+		}
+		return CommandError("unknown_request")
+
+	case CmdArrivedOnSite:
+		p, err := decodePayload[struct {
+			TaskID   string `json:"taskId"`
+			WorkerID string `json:"workerId"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		t := e.findTask(p.TaskID)
+		if t == nil || t.Status == "COMPLETED" {
+			return CommandError("unknown_task")
+		}
+		for i := range s.Workers {
+			w := &s.Workers[i]
+			if w.CurrentTaskID != t.ID {
+				continue
+			}
+			if p.WorkerID != "" && w.ID != p.WorkerID {
+				continue
+			}
+			w.Status = "WORKING_ON_SITE"
+			w.PathWaypoints = nil
+			w.CurrentSegmentIndex = nil
+			if st, ok := e.findStand(t.StandID); ok {
+				w.X, w.Y = st.X, st.Y
+			}
+		}
+		e.touch()
+		return nil
+
+	case CmdFinishWork:
+		p, err := decodePayload[struct {
+			TaskID string `json:"taskId"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		t := e.findTask(p.TaskID)
+		if t == nil || t.Status == "COMPLETED" {
+			return CommandError("unknown_task")
+		}
+		if t.Status != "WORKING" {
+			return CommandError("not_in_work")
+		}
+		if s.Regulation.RequireCloseApproval {
+			t.Status = "AWAITING_CLOSE"
+			nowSim := s.SimClockSec
+			t.AwaitingCloseAtSimSec = &nowSim
+			e.toast("Работы на стоянке "+t.StandLabel+" завершены. Ожидается подтверждение закрытия диспетчером.", 4500)
+		} else {
+			e.completeTask(t.ID, "", "")
+		}
+		e.touch()
+		return nil
+
+	case CmdApproveCompletion:
+		p, err := decodePayload[struct {
+			TaskID string `json:"taskId"`
+			By     string `json:"by"`
+			Note   string `json:"note"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		t := e.findTask(p.TaskID)
+		if t == nil {
+			return CommandError("unknown_task")
+		}
+		if t.Status != "AWAITING_CLOSE" {
+			return CommandError("not_awaiting_close")
+		}
+		by := p.By
+		if by == "" {
+			by = "диспетчер"
+		}
+		e.completeTask(t.ID, by, p.Note)
+		e.touch()
+		return nil
+
+	case CmdRejectCompletion:
+		p, err := decodePayload[struct {
+			TaskID       string   `json:"taskId"`
+			Reason       string   `json:"reason"`
+			ExtraWorkSec *float64 `json:"extraWorkSec"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		t := e.findTask(p.TaskID)
+		if t == nil {
+			return CommandError("unknown_task")
+		}
+		if t.Status != "AWAITING_CLOSE" {
+			return CommandError("not_awaiting_close")
+		}
+		extra := 60.0
+		if p.ExtraWorkSec != nil && *p.ExtraWorkSec > 0 {
+			extra = *p.ExtraWorkSec
+		}
+		t.Status = "WORKING"
+		t.AwaitingCloseAtSimSec = nil
+		t.TargetWorkSec = t.ElapsedWorkSec + extra
+		t.EngineerNote = p.Reason
+		e.touch()
+		return nil
+
+	case CmdSetPartsStock:
+		p, err := decodePayload[struct {
+			Items []struct {
+				StoreID  string  `json:"storeId"`
+				PartName string  `json:"partName"`
+				Qty      float64 `json:"qty"`
+			} `json:"items"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		if s.PartsStock == nil {
+			s.PartsStock = &PartsStock{
+				Overrides: map[string]map[string]float64{},
+				Issued:    map[string]map[string]float64{},
+				Reserved:  map[string]json.RawMessage{},
+			}
+		}
+		for _, item := range p.Items {
+			if s.PartsStock.Overrides[item.StoreID] == nil {
+				s.PartsStock.Overrides[item.StoreID] = map[string]float64{}
+			}
+			s.PartsStock.Overrides[item.StoreID][item.PartName] = item.Qty
+		}
+		e.touch()
+		return nil
+
+	case CmdSetTaskRequiredCrew:
+		p, err := decodePayload[struct {
+			TaskID       string            `json:"taskId"`
+			RequiredCrew []CrewRequirement `json:"requiredCrew"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		t := e.findTask(p.TaskID)
+		if t == nil || t.Status == "COMPLETED" {
+			return CommandError("unknown_task")
+		}
+		if len(p.RequiredCrew) == 0 {
+			return CommandError("bad_task_crew")
+		}
+		rc := append([]CrewRequirement(nil), p.RequiredCrew...)
+		t.RequiredCrew = &rc
+		e.touch()
+		return nil
+
+	case CmdRunScenario:
+		p, err := decodePayload[struct {
+			ScenarioID string `json:"scenarioId"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		e.runScenario(p.ScenarioID)
+		return nil
+
+	case CmdSetWeather:
+		p, err := decodePayload[struct {
+			Mode   string `json:"mode"`
+			Source string `json:"source"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		switch p.Mode {
+		case "CLEAR", "RAIN", "BLIZZARD", "ICE", "FOG":
+		default:
+			return CommandError("bad_weather")
+		}
+		s.WeatherMode = p.Mode
+		s.WeatherSpeeds = weatherSpeedsFor(s.WeatherMode, s.DayPart, s.Regulation)
+		e.snapshot.WeatherSpeeds = s.WeatherSpeeds
+		e.touch()
+		return nil
+
+	case CmdAddClosure:
+		p, err := decodePayload[struct {
+			Kind        string   `json:"kind"`
+			Targets     []string `json:"targets"`
+			Label       string   `json:"label"`
+			Reason      string   `json:"reason"`
+			DurationMin *float64 `json:"durationMin"`
+			For         string   `json:"for"`
+			Source      string   `json:"source"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		if len(s.Closures) >= 50 {
+			return CommandError("too_many_closures")
+		}
+		e.closureSeq++
+		var until *float64
+		if p.DurationMin != nil && *p.DurationMin > 0 {
+			u := s.SimClockSec + *p.DurationMin*60.0
+			until = &u
+		}
+		s.Closures = append(s.Closures, Closure{
+			ID:          fmt.Sprintf("CL-%04d", e.closureSeq),
+			Kind:        p.Kind,
+			Targets:     append([]string(nil), p.Targets...),
+			For:         p.For,
+			Label:       p.Label,
+			Reason:      p.Reason,
+			FromSimSec:  s.SimClockSec,
+			UntilSimSec: until,
+			Source:      p.Source,
+		})
+		e.touch()
+		return nil
+
+	case CmdClearClosure:
+		p, err := decodePayload[struct {
+			ID string `json:"id"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		kept := s.Closures[:0]
+		for _, c := range s.Closures {
+			if c.ID != p.ID {
+				kept = append(kept, c)
+			}
+		}
+		s.Closures = kept
+		e.touch()
+		return nil
+
+	case CmdCloseOnRoute:
+		p, err := decodePayload[struct {
+			TaskID string `json:"taskId"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		t := e.findTask(p.TaskID)
+		if t == nil {
+			return CommandError("unknown_task")
+		}
+		e.closureSeq++
+		s.Closures = append(s.Closures, Closure{
+			ID:         fmt.Sprintf("CL-%04d", e.closureSeq),
+			Kind:       "ROAD",
+			Targets:    []string{t.StandID},
+			Label:      "Перекрытие на маршруте к " + t.StandLabel,
+			Reason:     "Оперативное ограничение движения",
+			FromSimSec: s.SimClockSec,
+		})
+		e.touch()
+		return nil
+
+	case CmdDeclareEmergency:
+		p, err := decodePayload[struct {
+			Kind   string        `json:"kind"`
+			Zone   EmergencyZone `json:"zone"`
+			Reason string        `json:"reason"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		if s.Emergency != nil {
+			return CommandError("emergency_active")
+		}
+		if p.Kind != "AIR" && p.Kind != "FIRE" && p.Kind != "BOMB" && p.Kind != "STORM" {
+			return CommandError("bad_emergency")
+		}
+		e.emergencySeq++
+		roll := make([]EmergencyRollEntry, 0)
+		for i := range s.Workers {
+			w := &s.Workers[i]
+			if e.isWorkerInZone(*w, p.Zone) {
+				shelterID := w.BaseID
+				if shelterID == "" {
+					shelterID = "DUTY_MAIN"
+				}
+				w.EmergencyShelter = shelterID
+				roll = append(roll, EmergencyRollEntry{
+					WorkerID:     w.ID,
+					WorkerName:   w.Name,
+					ShelterID:    shelterID,
+					ShelterLabel: shelterID,
+					State:        "EN_ROUTE",
+					Phone:        w.IsLiveSession != nil && *w.IsLiveSession,
+					FromX:        w.X,
+					FromY:        w.Y,
+				})
+			}
+		}
+		s.Emergency = &Emergency{
+			ID:             fmt.Sprintf("EM-%04d", e.emergencySeq),
+			Kind:           p.Kind,
+			Label:          p.Kind,
+			Zone:           p.Zone,
+			Reason:         p.Reason,
+			DeclaredSimSec: s.SimClockSec,
+			Roll:           roll,
+		}
+		e.touch()
+		return nil
+
+	case CmdClearEmergency:
+		if s.Emergency == nil {
+			return CommandError("no_emergency")
+		}
+		nowSim := s.SimClockSec
+		cleared := *s.Emergency
+		cleared.ClearedSimSec = &nowSim
+		s.EmergencyLog = append(s.EmergencyLog, cleared)
+		s.Emergency = nil
+		for i := range s.Workers {
+			s.Workers[i].EmergencyShelter = ""
+		}
+		e.touch()
+		return nil
+
+	case CmdEmergencyAck:
+		p, err := decodePayload[struct {
+			WorkerID  string `json:"workerId"`
+			Sheltered bool   `json:"sheltered"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		if s.Emergency == nil {
+			return CommandError("no_emergency")
+		}
+		found := false
+		nowSim := s.SimClockSec
+		for i := range s.Emergency.Roll {
+			r := &s.Emergency.Roll[i]
+			if r.WorkerID == p.WorkerID {
+				found = true
+				r.AckSimSec = &nowSim
+				if p.Sheltered {
+					r.State = "SHELTERED"
+					r.ShelteredSimSec = &nowSim
+				}
+				break
+			}
+		}
+		if !found {
+			return CommandError("not_in_roll")
+		}
+		e.updateEmergencyRoll()
+		e.touch()
+		return nil
+
+	case CmdMCCFinding:
+		p, err := decodePayload[struct {
+			TaskID   string `json:"taskId"`
+			Finding  string `json:"finding"`
+			WorkerID string `json:"workerId"`
+			Note     string `json:"note"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		return e.mccFinding(p.TaskID, p.Finding, p.WorkerID, p.Note)
+
+	case CmdMCCDecision:
+		p, err := decodePayload[mccDecisionInput](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		return e.mccDecision(p)
+
+	case CmdSetSpeed:
+		p, err := decodePayload[struct {
+			Speed float64 `json:"speed"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		if math.IsNaN(p.Speed) || p.Speed < 0 || p.Speed > 100 {
+			return CommandError("bad_speed")
+		}
+		s.SimSpeed = p.Speed
+		e.touch()
+		return nil
+
+	case CmdSetPaused:
+		p, err := decodePayload[struct {
+			Paused bool `json:"paused"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		s.IsPaused = p.Paused
+		e.touch()
+		return nil
+
+	case CmdSetManualAck:
+		p, err := decodePayload[struct {
+			WorkerIds []string `json:"workerIds"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		s.ManualAckWorkerIds = append([]string(nil), p.WorkerIds...)
+		e.touch()
+		return nil
+
+	case CmdSetAirfield:
+		p, err := decodePayload[struct {
+			Mode              string              `json:"mode"`
+			CustomElements    []AirportElement    `json:"customElements"`
+			CustomConnections []AirportConnection `json:"customConnections"`
+		}](cmd.Payload)
+		if err != nil {
+			return err
+		}
+		e.setAirfield(p.Mode, p.CustomElements, p.CustomConnections)
+		return nil
+
+	default:
+		return CommandError("unknown_command")
+	}
+}
+
+func (e *Engine) findWorker(id string) *Worker {
+	for i := range e.snapshot.State.Workers {
+		if e.snapshot.State.Workers[i].ID == id {
+			return &e.snapshot.State.Workers[i]
+		}
+	}
+	return nil
+}
+
+func (e *Engine) createCall(task OtoTask, auto bool) error {
+	s := &e.snapshot.State
+	if task.ID == "" || task.StandID == "" {
+		return CommandError("bad_task")
+	}
+	if e.findTask(task.ID) != nil {
+		return CommandError("duplicate_task")
+	}
+	if _, closed := e.closedStandReasons()[task.StandID]; closed {
+		return CommandError("stand_closed")
+	}
+	if task.StandLabel == "" {
+		if st, ok := e.findStand(task.StandID); ok {
+			task.StandLabel = st.Label
+		} else {
+			task.StandLabel = task.StandID
+		}
+	}
+	if task.Crew == nil {
+		task.Crew = []TaskCrewMember{}
+	}
+	if task.Status == "" {
+		task.Status = "QUEUED"
+	}
+	if task.TargetWorkSec <= 0 {
+		task.TargetWorkSec = 40
+	}
+	if task.SlaLimitMinutes <= 0 {
+		task.SlaLimitMinutes = s.Regulation.SlaMinutes
+		if task.SlaLimitMinutes <= 0 {
+			task.SlaLimitMinutes = 15
+		}
+	}
+	nowSim := s.SimClockSec
+	task.CreatedAtSimSec = &nowSim
+	if task.DayPart == "" {
+		task.DayPart = s.DayPart
+	}
+	if !auto && s.Regulation.DispatchMode == "SEMI" {
+		tTrue := true
+		task.AwaitingApproval = &tTrue
+		task.WaitingReason = "Ждёт решения диспетчера: одобрить бригаду"
+	}
+	s.Tasks = append(s.Tasks, task)
+	s.AllHistoricalTasks = append(s.AllHistoricalTasks, task)
+	e.touch()
+	return nil
+}
+
+func (e *Engine) cancelCall(taskID, reason string) error {
+	s := &e.snapshot.State
+	t := e.findTask(taskID)
+	if t == nil || t.Status == "COMPLETED" {
+		return CommandError("unknown_task")
+	}
+	nowSim := s.SimClockSec
+	t.CancelledAtSimSec = &nowSim
+	t.CancelReason = reason
+	t.Status = "COMPLETED"
+	for i := range s.Workers {
+		w := &s.Workers[i]
+		if w.CurrentTaskID == taskID {
+			w.CurrentTaskID = ""
+			w.Status = "RETURNING_TO_BASE"
+			w.PathWaypoints = e.returnToBaseWaypoints(*w)
+			zero := 0
+			w.CurrentSegmentIndex = &zero
+		}
+	}
+	for i := range s.Notifications {
+		if s.Notifications[i].TaskID == taskID && s.Notifications[i].Status == "SENT" {
+			s.Notifications[i].Status = "CANCELLED"
+			s.Notifications[i].CloseReason = reason
+		}
+	}
+	e.touch()
+	return nil
+}
+
+func (e *Engine) approveCrew(taskID string, workerIDs []string, edited bool, by, device string, walkWorkerIDs []string) error {
+	s := &e.snapshot.State
+	t := e.findTask(taskID)
+	if t == nil || t.Status == "COMPLETED" {
+		return CommandError("unknown_task")
+	}
+	if t.AwaitingApproval == nil || !*t.AwaitingApproval {
+		return CommandError("not_awaiting")
+	}
+	walkSet := make(map[string]bool, len(walkWorkerIDs))
+	for _, id := range walkWorkerIDs {
+		walkSet[id] = true
+	}
+	f := false
+	t.AwaitingApproval = &f
+	t.WaitingReason = ""
+	if by == "" {
+		by = "dispatcher"
+	}
+	t.Approval = &TaskApproval{
+		By: by, Device: device, AtSimSec: s.SimClockSec, Edited: edited, CrewSize: len(workerIDs),
+	}
+
+	assigned := 0
+	for _, wid := range workerIDs {
+		if err := e.assignWorkerToTask(t, wid, walkSet[wid]); err == nil {
+			assigned++
+		}
+	}
+	if assigned > 0 {
+		t.Status = "DISPATCHED"
+		nowSim := s.SimClockSec
+		t.StartedAtSimSec = &nowSim
+	}
+	e.touch()
+	return nil
+}
+
+func (e *Engine) manualAssign(taskID, workerID, reason string) error {
+	t := e.findTask(taskID)
+	if t == nil || t.Status == "COMPLETED" {
+		return CommandError("unknown_task")
+	}
+	if err := e.assignWorkerToTask(t, workerID, false); err != nil {
+		return err
+	}
+	t.Status = "DISPATCHED"
+	t.PinnedWorkerID = workerID
+	t.OverrideReason = reason
+	f := false
+	t.AwaitingApproval = &f
+	nowSim := e.snapshot.State.SimClockSec
+	t.StartedAtSimSec = &nowSim
+	e.touch()
+	return nil
+}
+
+func (e *Engine) assignWorkerToTask(t *OtoTask, workerID string, forceWalk bool) error {
+	s := &e.snapshot.State
+	w := e.findWorker(workerID)
+	if w == nil {
+		return CommandError("unknown_worker")
+	}
+	st, ok := e.findStand(t.StandID)
+	dest := Point{X: w.X, Y: w.Y}
+	if ok {
+		dest = Point{X: st.X, Y: st.Y}
+	}
+	wp, distM := e.routeToPoint(Point{X: w.X, Y: w.Y}, dest, w.Vehicle == "APRON_VEHICLE" && !forceWalk)
+	speedKmH := s.WeatherSpeeds.PedestrianKmH * walkFactorOf(*w, s.Regulation)
+	vehType := "WALK"
+	vehLabel := "Пешком"
+	if w.Vehicle == "APRON_VEHICLE" && !forceWalk {
+		speedKmH = s.WeatherSpeeds.VehicleKmH
+		vehType = "APRON_VEHICLE"
+		vehLabel = "Спецавтомобиль"
+	}
+	if speedKmH <= 0 {
+		speedKmH = 5.0
+	}
+	etaMin := math.Round((distM/(speedKmH*1000.0/60.0))*10) / 10
+	if etaMin < 0.2 {
+		etaMin = 0.2
+	}
+
+	w.CurrentTaskID = t.ID
+	w.Status = "IN_TRANSIT"
+	w.PathWaypoints = startFromHere(w.X, w.Y, wp)
+	zero := 0
+	w.CurrentSegmentIndex = &zero
+	tTrue := true
+	w.AwaitingAck = &tTrue
+	cnt := 1
+	if w.DispatchedCount != nil {
+		cnt = *w.DispatchedCount + 1
+	}
+	w.DispatchedCount = &cnt
+
+	t.Crew = append(t.Crew, TaskCrewMember{
+		WorkerID:          w.ID,
+		WorkerName:        w.Name,
+		CategoryCode:      w.CategoryCode,
+		StartLocationText: w.BaseID,
+		DistanceMeters:    math.Round(distM),
+		Vehicle:           vehType,
+		VehicleLabel:      vehLabel,
+		EtaMinutes:        etaMin,
+		Waypoints:         w.PathWaypoints,
+	})
+	if etaMin > t.MaxEtaMinutes {
+		t.MaxEtaMinutes = etaMin
+	}
+	replySec := s.Regulation.ReplySec
+	if t.Priority == "AOG" && s.Regulation.AogReplySec > 0 {
+		replySec = s.Regulation.AogReplySec
+	}
+	if replySec <= 0 {
+		replySec = 180
+	}
+	s.Notifications = append(s.Notifications, CrewNotification{
+		ID:                e.nextID("ntf"),
+		TaskID:            t.ID,
+		WorkerID:          w.ID,
+		WorkerName:        w.Name,
+		CategoryCode:      w.CategoryCode,
+		StandLabel:        t.StandLabel,
+		AircraftType:      t.AircraftType,
+		DefectLabel:       t.DefectLabel,
+		Priority:          t.Priority,
+		EtaMinutes:        etaMin,
+		DistanceMeters:    math.Round(distM),
+		VehicleLabel:      vehLabel,
+		StartLocationText: w.BaseID,
+		Waypoints:         w.PathWaypoints,
+		Status:            "SENT",
+		SentAtSimSec:      s.SimClockSec,
+		AutoAckAtSimSec:   s.SimClockSec + math.Min(12, math.Max(4, replySec*0.05)),
+	})
+	return nil
+}
+
+func (e *Engine) unassignWorker(taskID, workerID, reason string) error {
+	s := &e.snapshot.State
+	t := e.findTask(taskID)
+	if t == nil || t.Status == "COMPLETED" {
+		return CommandError("unknown_task")
+	}
+	kept := t.Crew[:0]
+	removed := false
+	for _, m := range t.Crew {
+		if m.WorkerID == workerID {
+			removed = true
+			t.RemovedWorkers = append(t.RemovedWorkers, RemovedWorker{
+				WorkerID: m.WorkerID, WorkerName: m.WorkerName, Reason: reason, AtSimSec: s.SimClockSec,
+			})
+			continue
+		}
+		kept = append(kept, m)
+	}
+	if !removed {
+		return CommandError("unknown_worker")
+	}
+	t.Crew = kept
+	if w := e.findWorker(workerID); w != nil {
+		w.CurrentTaskID = ""
+		w.Status = "RETURNING_TO_BASE"
+		w.PathWaypoints = e.returnToBaseWaypoints(*w)
+		zero := 0
+		w.CurrentSegmentIndex = &zero
+		w.AwaitingAck = nil
+	}
+	if len(t.Crew) == 0 {
+		t.Status = "QUEUED"
+	}
+	e.touch()
+	return nil
+}
+
+func (e *Engine) respondNotification(notificationID string, accept bool) error {
+	s := &e.snapshot.State
+	for i := range s.Notifications {
+		n := &s.Notifications[i]
+		if n.ID != notificationID {
+			continue
+		}
+		if n.Status != "SENT" {
+			return CommandError("not_pending")
+		}
+		nowSim := s.SimClockSec
+		n.RespondedAtSimSec = &nowSim
+		if accept {
+			n.Status = "ACCEPTED"
+			if w := e.findWorker(n.WorkerID); w != nil {
+				f := false
+				w.AwaitingAck = &f
+			}
+		} else {
+			n.Status = "DECLINED"
+			_ = e.unassignWorker(n.TaskID, n.WorkerID, "отказ от вызова")
+		}
+		e.touch()
+		return nil
+	}
+	return CommandError("unknown_task")
+}
+
+func (e *Engine) withdrawNotification(notificationID, reason string) error {
+	s := &e.snapshot.State
+	for i := range s.Notifications {
+		n := &s.Notifications[i]
+		if n.ID != notificationID {
+			continue
+		}
+		if n.Status != "ACCEPTED" {
+			return CommandError("not_accepted")
+		}
+		n.Status = "CANCELLED"
+		n.CloseReason = reason
+		_ = e.unassignWorker(n.TaskID, n.WorkerID, reason)
+		e.touch()
+		return nil
+	}
+	return CommandError("unknown_task")
+}
+
+func (e *Engine) cascadeDecision(taskID, workerID string, approve bool) error {
+	t := e.findTask(taskID)
+	if t == nil || t.Status == "COMPLETED" {
+		return CommandError("unknown_task")
+	}
+	t.CascadeProposal = nil
+	if approve {
+		t.CascadeApprovedWorkerID = workerID
+	} else {
+		t.CascadeDeclinedWorkerIds = append(t.CascadeDeclinedWorkerIds, workerID)
+	}
+	e.touch()
+	return nil
+}
+
+func (e *Engine) updateWorker(workerID string, updates map[string]any) error {
+	w := e.findWorker(workerID)
+	if w == nil {
+		return CommandError("unknown_worker")
+	}
+	for k, v := range updates {
+		switch k {
+		case "name":
+			if s, ok := v.(string); ok {
+				w.Name = s
+			}
+		case "fullName":
+			if s, ok := v.(string); ok {
+				w.FullName = s
+			}
+		case "position":
+			if s, ok := v.(string); ok {
+				w.Position = s
+			}
+		case "phone":
+			if s, ok := v.(string); ok {
+				w.Phone = s
+			}
+		case "categoryCode":
+			if s, ok := v.(string); ok {
+				w.CategoryCode = s
+			}
+		case "baseId":
+			if s, ok := v.(string); ok {
+				w.BaseID = s
+			}
+		case "vehicle":
+			if s, ok := v.(string); ok {
+				w.Vehicle = s
+			}
+		case "offShift":
+			if b, ok := v.(bool); ok {
+				w.OffShift = &b
+			}
+		default:
+			return CommandError("bad_worker_update")
+		}
+	}
+	e.touch()
+	return nil
 }
