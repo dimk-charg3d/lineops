@@ -1,9 +1,12 @@
 package httpapi
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
+	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -544,6 +547,66 @@ func TestBootstrapUsersNeverDefaultsToLineopsLineops(t *testing.T) {
 	u, err = users.GetUser("lineops")
 	if err != nil || u == nil || !auth.VerifyPassword(u.PassHash, "explicit-password") {
 		t.Fatalf("explicit password not applied: %+v, err = %v", u, err)
+	}
+}
+
+// TestWebSocketHandshakeHasSingleHeaderBlock is strict on purpose: gorilla's
+// dialer tolerates an extra CRLF after the 101 header block, but Node's `ws`
+// does not (it reads the blank line as a WebSocket frame and fails with
+// "invalid opcode 13").
+func TestWebSocketHandshakeHasSingleHeaderBlock(t *testing.T) {
+	srv := testServer(t, testDeps(t))
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	handshake := "GET /ws HTTP/1.1\r\n" +
+		"Host: " + srv.Listener.Addr().String() + "\r\n" +
+		"Upgrade: websocket\r\n" +
+		"Connection: Upgrade\r\n" +
+		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+		"Sec-WebSocket-Version: 13\r\n\r\n"
+	if _, err := io.WriteString(conn, handshake); err != nil {
+		t.Fatal(err)
+	}
+
+	reader := bufio.NewReader(conn)
+	var head []byte
+	for {
+		b, err := reader.ReadByte()
+		if err != nil {
+			t.Fatalf("read handshake: %v (raw=%q)", err, head)
+		}
+		head = append(head, b)
+		if bytes.HasSuffix(head, []byte("\r\n\r\n")) {
+			break
+		}
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(bytes.NewReader(head)), nil)
+	if err != nil {
+		t.Fatalf("strict 101 parse failed: %v (raw=%q)", err, head)
+	}
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("status = %s, want 101", resp.Status)
+	}
+	if id := resp.Header.Get("X-Request-Id"); !requestIDPattern.MatchString(id) {
+		t.Fatalf("X-Request-Id = %q (raw=%q)", id, head)
+	}
+	if bytes.Count(head, []byte("\r\n\r\n")) != 1 {
+		t.Fatalf("header block not terminated exactly once: raw=%q", head)
+	}
+
+	// Nothing may follow the terminating blank line: an extra CRLF breaks
+	// strict clients. A timeout here is success (no extra bytes).
+	_ = conn.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+	extra := make([]byte, 4)
+	n, _ := io.ReadFull(reader, extra)
+	if n > 0 {
+		t.Fatalf("extra bytes after 101 header block: %q (raw=%q)", extra[:n], head)
 	}
 }
 
