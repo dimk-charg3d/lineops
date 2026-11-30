@@ -68,7 +68,7 @@ func firstJSONDiff(path string, want, got any) string {
 	case []any:
 		g, ok := got.([]any)
 		if !ok {
-			return path + " (want array, got " + reflect.TypeOf(got).String() + ")"
+			return path + " (want array, got non-array)"
 		}
 		if len(w) != len(g) {
 			return path + " (array len want != got)"

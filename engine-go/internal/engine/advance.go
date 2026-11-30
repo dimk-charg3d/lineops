@@ -1,0 +1,530 @@
+package engine
+
+import (
+	"math"
+)
+
+// Advance advances simulation time by dtSec real seconds (capped at 30 s) in
+// steps no longer than 0.1 s so movement along graph paths never jumps.
+func (e *Engine) Advance(dtSec float64) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	const maxCatchUpSec = 30.0
+	remaining := math.Min(maxCatchUpSec, math.Max(0, dtSec))
+	for remaining > 1e-6 {
+		dt := math.Min(0.1, remaining)
+		e.step(dt)
+		remaining -= dt
+	}
+}
+
+func (e *Engine) step(dtSec float64) {
+	s := &e.snapshot.State
+	if !s.IsPaused {
+		s.SimClockSec += dtSec * s.SimSpeed
+		e.syncDayPart()
+		e.moveWorkers(dtSec)
+		e.moveCouriers(dtSec)
+		e.updateTasks(dtSec)
+		e.expireClosures()
+		e.updateEmergencyRoll()
+		e.checkSlaJournal()
+		e.touch()
+	}
+	// Notifications are reconciled even while paused.
+	e.notifyAccumSec += dtSec
+	if e.notifyAccumSec >= 0.1 {
+		e.notifyAccumSec = 0
+		e.syncCrewNotifications()
+	}
+}
+
+func (e *Engine) moveWorkers(dtSec float64) {
+	s := &e.snapshot.State
+	if s.Regulation.DisableMovement {
+		for i := range s.Workers {
+			w := &s.Workers[i]
+			switch w.Status {
+			case "IN_TRANSIT", "BOARDING_VEHICLE":
+				dest := Point{X: w.X, Y: w.Y}
+				if w.CurrentTaskID != "" {
+					if task := e.findTask(w.CurrentTaskID); task != nil {
+						if st, ok := e.findStand(task.StandID); ok {
+							dest = Point{X: st.X, Y: st.Y}
+						}
+					}
+				} else if len(w.PathWaypoints) > 0 {
+					dest = w.PathWaypoints[len(w.PathWaypoints)-1]
+				}
+				w.X, w.Y = dest.X, dest.Y
+				w.Status = "WORKING_ON_SITE"
+				w.PathWaypoints = nil
+				w.CurrentSegmentIndex = nil
+				w.BoardingSecRemaining = nil
+				w.AwaitingAck = nil
+			case "RETURNING_TO_BASE", "FREE_PATROLLING":
+				if fac, ok := e.findFacility(w.BaseID); ok {
+					w.X, w.Y = fac.X, fac.Y
+				}
+				w.Status = "FREE_STATIONARY"
+				w.PathWaypoints = nil
+				w.CurrentSegmentIndex = nil
+			}
+		}
+		return
+	}
+
+	simSpeed := s.SimSpeed
+	mapSpanM := e.mapSpanM()
+
+	for i := range s.Workers {
+		w := &s.Workers[i]
+		if w.MovementPaused != nil && *w.MovementPaused {
+			continue
+		}
+		if e.followGps(w) {
+			continue
+		}
+		if w.AwaitingAck != nil && *w.AwaitingAck && (w.Status == "BOARDING_VEHICLE" || w.Status == "IN_TRANSIT") {
+			continue
+		}
+
+		if w.Status == "BOARDING_VEHICLE" {
+			rem := 30.0
+			if w.BoardingSecRemaining != nil {
+				rem = *w.BoardingSecRemaining
+			}
+			rem -= dtSec * simSpeed
+			if rem <= 0 {
+				w.Status = "IN_TRANSIT"
+				w.BoardingSecRemaining = nil
+			} else {
+				w.BoardingSecRemaining = &rem
+			}
+			continue
+		}
+
+		if w.Status == "IN_TRANSIT" || w.Status == "RETURNING_TO_BASE" {
+			finalStatus := "WORKING_ON_SITE"
+			if w.Status == "RETURNING_TO_BASE" {
+				if w.IsPatrolPreference != nil && *w.IsPatrolPreference {
+					finalStatus = "FREE_PATROLLING"
+				} else {
+					finalStatus = "FREE_STATIONARY"
+				}
+			}
+
+			finishLeg := func(nx, ny float64) {
+				if w.Status == "RETURNING_TO_BASE" && w.BorrowedVehicleFrom != "" {
+					e.returnVehicle(w.BorrowedVehicleFrom, w.BorrowedVehicleKind)
+					if w.OwnVehicleParked != nil && *w.OwnVehicleParked {
+						w.Vehicle = "APRON_VEHICLE"
+					} else {
+						w.Vehicle = "WALK"
+					}
+					w.BorrowedVehicleFrom = ""
+					w.BorrowedVehicleKind = ""
+					w.BorrowedVehicleNo = nil
+					w.OwnVehicleParked = nil
+				}
+				w.X, w.Y = nx, ny
+				w.Status = finalStatus
+				w.PathWaypoints = nil
+				w.CurrentSegmentIndex = nil
+			}
+
+			if len(w.PathWaypoints) <= 1 {
+				if w.Status == "IN_TRANSIT" && w.CurrentTaskID != "" {
+					if task := e.findTask(w.CurrentTaskID); task != nil {
+						if st, ok := e.findStand(task.StandID); ok {
+							if math.Hypot(w.X-st.X, w.Y-st.Y) >= 2.0 {
+								continue
+							}
+						}
+					}
+				}
+				nx, ny := w.X, w.Y
+				if len(w.PathWaypoints) > 0 {
+					nx, ny = w.PathWaypoints[0].X, w.PathWaypoints[0].Y
+				}
+				finishLeg(nx, ny)
+				continue
+			}
+
+			currIdx := 0
+			if w.CurrentSegmentIndex != nil {
+				currIdx = *w.CurrentSegmentIndex
+			}
+			if currIdx >= len(w.PathWaypoints)-1 {
+				last := w.PathWaypoints[len(w.PathWaypoints)-1]
+				finishLeg(last.X, last.Y)
+				continue
+			}
+
+			isWalkingToParking := w.Vehicle == "WALK" && w.BorrowedVehicleFrom != ""
+			ws := s.WeatherSpeeds
+			fallbackKmH := ws.PedestrianKmH * walkFactorOf(*w, s.Regulation)
+			if w.Vehicle == "APRON_VEHICLE" {
+				fallbackKmH = ws.VehicleKmH
+			}
+			accel := 1.0
+			if w.Vehicle == "APRON_VEHICLE" {
+				accel = vehicleKinematicFactor(w.X, w.Y, w.PathWaypoints, currIdx)
+			}
+			pctPerSec := ((fallbackKmH * 1000.0 / 3600.0) / mapSpanM) * 100.0
+			if w.PathSpeedPctPerSimSec != nil && !isWalkingToParking {
+				pctPerSec = *w.PathSpeedPctPerSimSec
+			}
+			pctPerSec *= accel * simSpeed
+
+			nx, ny, nextIdx, done := followPath(w.X, w.Y, w.PathWaypoints, currIdx, pctPerSec*dtSec)
+			if done {
+				finishLeg(nx, ny)
+				continue
+			}
+
+			if isWalkingToParking && w.BorrowedVehicleFrom != "" {
+				for _, p := range s.VehiclePool {
+					if p.ID == w.BorrowedVehicleFrom && math.Hypot(nx-p.X, ny-p.Y) <= 2.2 {
+						w.X, w.Y = p.X, p.Y
+						w.Vehicle = "APRON_VEHICLE"
+						w.Status = "BOARDING_VEHICLE"
+						rem := 3.0
+						w.BoardingSecRemaining = &rem
+						w.PathSpeedPctPerSimSec = nil
+						zero := 0
+						w.CurrentSegmentIndex = &zero
+						if nextIdx+1 < len(w.PathWaypoints) {
+							remWP := make([]Point, 0, len(w.PathWaypoints)-nextIdx)
+							remWP = append(remWP, Point{X: p.X, Y: p.Y})
+							remWP = append(remWP, w.PathWaypoints[nextIdx+1:]...)
+							w.PathWaypoints = remWP
+						}
+						e.toast(w.Name+" прибыл на "+p.Label+", получает спецмашину и садится за руль.", 5000)
+						goto nextWorker
+					}
+				}
+			}
+
+			w.X, w.Y = nx, ny
+			w.CurrentSegmentIndex = &nextIdx
+		nextWorker:
+			continue
+		}
+
+		if w.Status == "FREE_PATROLLING" && (w.EmergencyShelter != "" || (w.IsLiveSession != nil && *w.IsLiveSession) || w.GPS != nil) {
+			w.Status = "FREE_STATIONARY"
+			w.HomingToBase = nil
+			w.PathWaypoints = nil
+			w.CurrentSegmentIndex = nil
+		}
+	}
+}
+
+func (e *Engine) moveCouriers(dtSec float64) {
+	s := &e.snapshot.State
+	if len(s.Couriers) == 0 {
+		return
+	}
+	mapSpanM := e.mapSpanM()
+	pctPerSec := ((s.WeatherSpeeds.VehicleKmH * 1000.0 / 3600.0) / mapSpanM) * 100.0 * s.SimSpeed
+	for i := range s.Couriers {
+		c := &s.Couriers[i]
+		if c.Status == "IDLE" {
+			continue
+		}
+		if c.LoadSecRemaining != nil && *c.LoadSecRemaining > 0 {
+			rem := *c.LoadSecRemaining - dtSec*s.SimSpeed
+			if rem > 0 {
+				c.LoadSecRemaining = &rem
+				continue
+			}
+			c.LoadSecRemaining = nil
+		}
+		if len(c.PathWaypoints) <= 1 {
+			continue
+		}
+		idx := 0
+		if c.CurrentSegmentIndex != nil {
+			idx = *c.CurrentSegmentIndex
+		}
+		speed := pctPerSec
+		if c.SpeedPctPerSimSec != nil && *c.SpeedPctPerSimSec > 0 {
+			speed = *c.SpeedPctPerSimSec * s.SimSpeed
+		}
+		nx, ny, nIdx, done := followPath(c.X, c.Y, c.PathWaypoints, idx, speed*dtSec)
+		c.X, c.Y = nx, ny
+		c.CurrentSegmentIndex = &nIdx
+		if done {
+			c.PathWaypoints = nil
+			c.CurrentSegmentIndex = nil
+			if c.Status == "DELIVERING" {
+				if t := e.findTask(c.TaskID); t != nil && t.PartPlan != nil {
+					t.PartPlan.Delivered = true
+				}
+				c.Status = "RETURNING"
+			} else {
+				c.Status = "IDLE"
+				c.TaskID = ""
+			}
+		}
+	}
+}
+
+func (e *Engine) updateTasks(dtSec float64) {
+	s := &e.snapshot.State
+	if len(s.Tasks) == 0 {
+		return
+	}
+	workerByID := make(map[string]*Worker, len(s.Workers))
+	for i := range s.Workers {
+		workerByID[s.Workers[i].ID] = &s.Workers[i]
+	}
+
+	simSpeed := s.SimSpeed
+	mccOn := s.Regulation.Mcc
+	wf := weatherWorkFactor(s.WeatherMode)
+	df := dayPartWorkFactor(s.DayPart)
+	rate := (dtSec * simSpeed) / (wf * df)
+
+	var completedIDs []string
+	for i := range s.Tasks {
+		t := &s.Tasks[i]
+		if t.Status == "COMPLETED" {
+			continue
+		}
+		if t.Closure != "" {
+			if t.TargetWorkSec > t.ElapsedWorkSec {
+				t.ElapsedWorkSec = t.TargetWorkSec
+			}
+			completedIDs = append(completedIDs, t.ID)
+			continue
+		}
+
+		arrivedCount := 0
+		allArrived := len(t.Crew) > 0
+		hasLiveWorker := false
+		allAccepted := true
+		for _, m := range t.Crew {
+			w := workerByID[m.WorkerID]
+			if w != nil && w.Status == "WORKING_ON_SITE" {
+				arrivedCount++
+			} else {
+				allArrived = false
+			}
+			if w != nil && w.IsLiveSession != nil && *w.IsLiveSession {
+				hasLiveWorker = true
+			}
+			if !e.isNotificationAccepted(t.ID, m.WorkerID) {
+				allAccepted = false
+			}
+		}
+		t.ArrivedCount = arrivedCount
+
+		if t.Status == "QUEUED" {
+			q := 0.0
+			if t.ElapsedQueueSec != nil {
+				q = *t.ElapsedQueueSec
+			}
+			q += dtSec * simSpeed
+			t.ElapsedQueueSec = &q
+			continue
+		}
+
+		partReady := t.Part == nil || t.PartPlan == nil || t.PartPlan.Delivered
+		if t.Status == "DISPATCHED" {
+			tr := 0.0
+			if t.ElapsedTransitSec != nil {
+				tr = *t.ElapsedTransitSec
+			}
+			tr += dtSec * simSpeed
+			t.ElapsedTransitSec = &tr
+			if allArrived && allAccepted && (partReady || mccOn) {
+				t.Status = "WORKING"
+				nowSim := s.SimClockSec
+				t.WorkStartedAtSimSec = &nowSim
+				if mccOn && t.Mcc == nil {
+					t.Mcc = e.startInspection(t)
+				}
+			}
+		}
+
+		if t.Status == "WORKING" {
+			if t.Mcc != nil {
+				done := e.stepMcc(t, rate, dtSec, partReady, mccOn, workerByID)
+				if done {
+					if s.Regulation.RequireCloseApproval && t.Closure == "" {
+						if t.Status != "AWAITING_CLOSE" {
+							t.Status = "AWAITING_CLOSE"
+							nowSim := s.SimClockSec
+							t.AwaitingCloseAtSimSec = &nowSim
+							e.toast("Работы на стоянке "+t.StandLabel+" завершены бригадой. Ожидается подтверждение закрытия диспетчером.", 4500)
+						}
+					} else {
+						completedIDs = append(completedIDs, t.ID)
+					}
+				}
+				continue
+			}
+
+			t.ElapsedWorkSec += rate
+			target := t.TargetWorkSec
+			if target <= 0 {
+				target = 40.0
+			}
+			if hasLiveWorker {
+				target *= 1.5
+			}
+			if t.ElapsedWorkSec >= target {
+				if s.Regulation.RequireCloseApproval {
+					t.Status = "AWAITING_CLOSE"
+					nowSim := s.SimClockSec
+					t.AwaitingCloseAtSimSec = &nowSim
+					e.toast("Работы на стоянке "+t.StandLabel+" завершены бригадой. Ожидается подтверждение закрытия диспетчером.", 4500)
+				} else {
+					completedIDs = append(completedIDs, t.ID)
+				}
+			}
+		}
+	}
+
+	for _, id := range completedIDs {
+		e.completeTask(id, "", "")
+	}
+}
+
+func (e *Engine) completeTask(taskID, by, note string) {
+	s := &e.snapshot.State
+	t := e.findTask(taskID)
+	if t == nil || t.Status == "COMPLETED" {
+		return
+	}
+	nowSim := s.SimClockSec
+	nowMs := e.now().UnixMilli()
+	t.Status = "COMPLETED"
+	t.CompletedAtSimSec = &nowSim
+	t.CompletedAtMs = &nowMs
+	if by != "" {
+		t.CloseApproval = &TaskCloseApproval{By: by, AtSimSec: nowSim, Note: note}
+	}
+	for i := range s.Workers {
+		w := &s.Workers[i]
+		if w.CurrentTaskID != taskID {
+			continue
+		}
+		w.CurrentTaskID = ""
+		w.Status = "RETURNING_TO_BASE"
+		w.PathWaypoints = e.returnToBaseWaypoints(*w)
+		zero := 0
+		w.CurrentSegmentIndex = &zero
+	}
+	s.ArchivedTasks = append(s.ArchivedTasks, *t)
+	s.AllHistoricalTasks = append(s.AllHistoricalTasks, *t)
+	s.RoiMetrics.CompletedCount++
+	if t.IntuitiveEtaMinutes != nil {
+		s.RoiMetrics.IntuitiveEtaSumMinutes += *t.IntuitiveEtaMinutes
+	}
+	s.RoiMetrics.SystemEtaSumMinutes += t.MaxEtaMinutes
+}
+
+func (e *Engine) findTask(id string) *OtoTask {
+	for i := range e.snapshot.State.Tasks {
+		if e.snapshot.State.Tasks[i].ID == id {
+			return &e.snapshot.State.Tasks[i]
+		}
+	}
+	return nil
+}
+
+func (e *Engine) isNotificationAccepted(taskID, workerID string) bool {
+	foundAny := false
+	for _, n := range e.snapshot.State.Notifications {
+		if n.TaskID == taskID && n.WorkerID == workerID {
+			foundAny = true
+			if n.Status == "ACCEPTED" {
+				return true
+			}
+		}
+	}
+	return !foundAny
+}
+
+func (e *Engine) syncCrewNotifications() {
+	s := &e.snapshot.State
+	manual := make(map[string]bool, len(s.ManualAckWorkerIds))
+	for _, id := range s.ManualAckWorkerIds {
+		manual[id] = true
+	}
+	workerByID := make(map[string]*Worker, len(s.Workers))
+	for i := range s.Workers {
+		workerByID[s.Workers[i].ID] = &s.Workers[i]
+	}
+	for i := range s.Notifications {
+		n := &s.Notifications[i]
+		if n.Status != "SENT" {
+			continue
+		}
+		w := workerByID[n.WorkerID]
+		if w == nil || manual[w.ID] || (w.ExternalAck != nil && *w.ExternalAck) || (w.IsLiveSession != nil && *w.IsLiveSession) {
+			continue
+		}
+		if s.SimClockSec >= n.AutoAckAtSimSec {
+			n.Status = "ACCEPTED"
+			nowSim := s.SimClockSec
+			n.RespondedAtSimSec = &nowSim
+			f := false
+			w.AwaitingAck = &f
+		}
+	}
+}
+
+func (e *Engine) updateEmergencyRoll() {
+	s := &e.snapshot.State
+	if s.Emergency == nil {
+		return
+	}
+	allSheltered := true
+	for i := range s.Emergency.Roll {
+		r := &s.Emergency.Roll[i]
+		if r.State != "SHELTERED" {
+			allSheltered = false
+		}
+	}
+	if allSheltered && s.Emergency.AllShelteredSimSec == nil {
+		nowSim := s.SimClockSec
+		s.Emergency.AllShelteredSimSec = &nowSim
+	}
+}
+
+func (e *Engine) checkSlaJournal() {
+	s := &e.snapshot.State
+	for _, t := range s.Tasks {
+		if t.Status == "COMPLETED" || t.Status == "WORKING" || t.Status == "AWAITING_CLOSE" {
+			continue
+		}
+		created := 0.0
+		if t.CreatedAtSimSec != nil {
+			created = *t.CreatedAtSimSec
+		}
+		elapsedMin := (s.SimClockSec - created) / 60.0
+		leftMin := t.SlaLimitMinutes - elapsedMin
+		if leftMin <= 0 && !e.slaBreached[t.ID] {
+			e.slaBreached[t.ID] = true
+			e.emit(EngineEvent{
+				Type:   "journal",
+				Kind:   "sla_breached",
+				SimSec: s.SimClockSec,
+				Data:   map[string]any{"taskId": t.ID, "standId": t.StandID, "standLabel": t.StandLabel, "slaLeftMin": leftMin},
+			})
+		} else if leftMin > 0 && leftMin <= s.Regulation.SlaWarnMin && !e.slaWarned[t.ID] {
+			e.slaWarned[t.ID] = true
+			e.emit(EngineEvent{
+				Type:   "journal",
+				Kind:   "sla_risk_warning",
+				SimSec: s.SimClockSec,
+				Data:   map[string]any{"taskId": t.ID, "standId": t.StandID, "standLabel": t.StandLabel, "slaLeftMin": leftMin},
+			})
+		}
+	}
+}
