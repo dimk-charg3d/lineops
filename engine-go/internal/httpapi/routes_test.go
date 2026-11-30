@@ -246,6 +246,58 @@ func TestLoginRateLimit(t *testing.T) {
 	}
 }
 
+func TestLoginRateLimitIgnoresSpoofedForwardedFor(t *testing.T) {
+	d := testDeps(t)
+	d.LoginLimit = 2
+	srv := testServer(t, d)
+	for i, xff := range []string{"203.0.113.1", "198.51.100.2", "192.0.2.3"} {
+		resp := postJSON(t, srv, "/api/login", `{"login":"chief","password":"wrong"}`,
+			map[string]string{"X-Forwarded-For": xff})
+		want := http.StatusUnauthorized
+		if i == 2 {
+			want = http.StatusTooManyRequests
+		}
+		if resp.StatusCode != want {
+			t.Fatalf("attempt %d (XFF=%s) status = %d, want %d", i, xff, resp.StatusCode, want)
+		}
+	}
+}
+
+func TestLoginRateLimitHonorsTrustedProxy(t *testing.T) {
+	d := testDeps(t)
+	d.LoginLimit = 1
+	d.TrustedProxies = []string{"127.0.0.0/8"}
+	srv := testServer(t, d)
+	// httptest peers are 127.0.0.1, so XFF chooses the limiter bucket.
+	for i, tc := range []struct {
+		xff  string
+		want int
+	}{
+		{"203.0.113.1", http.StatusUnauthorized},
+		{"198.51.100.2", http.StatusUnauthorized},
+		{"203.0.113.1", http.StatusTooManyRequests},
+	} {
+		resp := postJSON(t, srv, "/api/login", `{"login":"chief","password":"wrong"}`,
+			map[string]string{"X-Forwarded-For": tc.xff})
+		if resp.StatusCode != tc.want {
+			t.Fatalf("attempt %d (XFF=%s) status = %d, want %d", i, tc.xff, resp.StatusCode, tc.want)
+		}
+	}
+}
+
+func TestClientIPParsesIPv6Remote(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/api/login", nil)
+	req.RemoteAddr = "[::1]:54321"
+	req.Header.Set("X-Forwarded-For", "203.0.113.9")
+	if got := clientIP(req, nil); got != "::1" {
+		t.Fatalf("untrusted IPv6 peer = %q", got)
+	}
+	trusted := parseTrustedProxies([]string{"::1/128"}, nil)
+	if got := clientIP(req, trusted); got != "203.0.113.9" {
+		t.Fatalf("trusted IPv6 proxy = %q", got)
+	}
+}
+
 func TestRegisterRejectsShiftLeadAndAllowsDispatcher(t *testing.T) {
 	srv := testServer(t, testDeps(t))
 	resp := postJSON(t, srv, "/api/register", `{"login":"lead","password":"password1","role":"SHIFT_LEAD"}`, nil)
@@ -306,6 +358,73 @@ func TestLeaderLoginIssuesLeadToken(t *testing.T) {
 	}
 }
 
+func TestLoginReusesOpenRoomForSameAccount(t *testing.T) {
+	srv := testServer(t, testDeps(t))
+	login := func() (string, string) {
+		resp := postJSON(t, srv, "/api/login", `{"login":"chief","password":"pw-chief"}`, nil)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("login status = %d", resp.StatusCode)
+		}
+		var issued struct {
+			Token string `json:"token"`
+			Room  string `json:"room"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&issued); err != nil {
+			t.Fatal(err)
+		}
+		if issued.Token == "" || issued.Room == "" {
+			t.Fatalf("issued = %+v", issued)
+		}
+		return issued.Token, issued.Room
+	}
+
+	_, firstRoom := login()
+	secondToken, secondRoom := login()
+	if firstRoom != secondRoom {
+		t.Fatalf("two logins opened two rooms: %q != %q", firstRoom, secondRoom)
+	}
+	resp := postJSON(t, srv, "/api/rooms/close", `{}`,
+		map[string]string{"Authorization": "Bearer " + secondToken})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("close status = %d", resp.StatusCode)
+	}
+	_, thirdRoom := login()
+	if thirdRoom == firstRoom {
+		t.Fatalf("closed room %q was reused", firstRoom)
+	}
+}
+
+func TestMetricsUseRouteTemplates(t *testing.T) {
+	srv := testServer(t, testDeps(t))
+	resp, err := srv.Client().Get(srv.URL + "/api/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	rawPath := "/api/attacker-controlled-xyz-123"
+	resp, err = srv.Client().Get(srv.URL + rawPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	resp, err = srv.Client().Get(srv.URL + "/api/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var buf bytes.Buffer
+	_, _ = buf.ReadFrom(resp.Body)
+	text := buf.String()
+	for _, want := range []string{`route="GET /api/health"`, `route="unmatched"`} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("metrics missing %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, rawPath) {
+		t.Fatalf("raw path used as metric label:\n%s", text)
+	}
+}
+
 func TestMetricsPrometheusText(t *testing.T) {
 	deps := testDeps(t)
 	srv := testServer(t, deps)
@@ -331,7 +450,7 @@ func TestMetricsPrometheusText(t *testing.T) {
 	for _, want := range []string{
 		"# HELP lineops_http_requests_total",
 		"# TYPE lineops_http_requests_total counter",
-		`lineops_http_requests_total{method="GET",route="/api/health",status="200"} 1`,
+		`lineops_http_requests_total{method="GET",route="GET /api/health",status="200"} 1`,
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("metrics missing %q:\n%s", want, text)

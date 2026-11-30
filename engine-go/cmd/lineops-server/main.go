@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -25,6 +26,18 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// splitCIDRs parses a comma-separated proxy CIDR list. Empty means that no
+// X-Forwarded-For header is trusted.
+func splitCIDRs(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if cidr := strings.TrimSpace(part); cidr != "" {
+			out = append(out, cidr)
+		}
+	}
+	return out
 }
 
 func mkdirParent(path string) error {
@@ -45,6 +58,7 @@ func main() {
 	staticDir := flag.String("static", envOr("LINEOPS_STATIC", "dist"), "каталог собранного SPA")
 	snapshotPath := flag.String("snapshot", os.Getenv("LINEOPS_SNAPSHOT"), "JSON ShiftEngine snapshot (по умолчанию минимальный v1)")
 	prod := flag.Bool("prod", os.Getenv("NODE_ENV") == "production", "production-режим: случайные пароли при первом старте")
+	trustedProxies := flag.String("trusted-proxies", os.Getenv("LINEOPS_TRUSTED_PROXIES"), "CIDR доверенных прокси (через запятую), которым можно доверять X-Forwarded-For")
 	flag.Parse()
 
 	if err := mkdirParent(*dbPath); err != nil {
@@ -79,13 +93,14 @@ func main() {
 
 	rooms := hub.NewRoomManager()
 	handler := httpapi.NewRouter(httpapi.Deps{
-		Users:     users,
-		Store:     st,
-		Rooms:     rooms,
-		Secret:    secret,
-		Snapshot:  snapshot,
-		StaticDir: *staticDir,
-		Logger:    log.Default(),
+		Users:          users,
+		Store:          st,
+		Rooms:          rooms,
+		Secret:         secret,
+		Snapshot:       snapshot,
+		StaticDir:      *staticDir,
+		TrustedProxies: splitCIDRs(*trustedProxies),
+		Logger:         log.Default(),
 	})
 	srv := &http.Server{
 		Addr:              *addr,
