@@ -62,6 +62,7 @@ type Options struct {
 	DeskRate      RateLimit
 	EngineerRate  RateLimit
 	Now           func() time.Time
+	IsRevoked     func(jti, sid string) bool
 }
 
 // DefaultOptions returns the values from server/app.mjs:56,86,97-99,107.
@@ -212,7 +213,7 @@ func RegisterWSWith(mux *http.ServeMux, rooms *RoomManager, secret []byte, opts 
 				// plain ParseJWT would accept refresh tokens (app.mjs:1692
 				// rejects them explicitly).
 				claims, err := auth.ParseAccessToken(stringField(msg, "token"), secret)
-				if err != nil || !validRole(claims.Role) {
+				if err != nil || !validRole(claims.Role) || (o.IsRevoked != nil && o.IsRevoked(claims.JTI, claims.SID)) {
 					c.requestClose(CloseUnauthorized, "unauthorized")
 					return
 				}

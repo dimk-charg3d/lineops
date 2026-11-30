@@ -206,11 +206,247 @@ func (d *deps) loginAttempt(w http.ResponseWriter, r *http.Request, register boo
 // rejects refresh tokens (and any other typ) before a room is touched.
 func (d *deps) access(w http.ResponseWriter, r *http.Request) (auth.Claims, bool) {
 	claims, err := auth.ParseAccessToken(tokenFromRequest(r), d.Secret)
-	if err != nil || (claims.Role != hub.RoleDispatcher && claims.Role != hub.RoleShiftLead) {
+	if err != nil || d.isRevoked(claims.JTI, claims.SID) || (claims.Role != hub.RoleDispatcher && claims.Role != hub.RoleShiftLead) {
 		writeError(w, r, http.StatusUnauthorized, "unauthorized")
 		return auth.Claims{}, false
 	}
 	return claims, true
+}
+
+func (d *deps) anyAccess(w http.ResponseWriter, r *http.Request) (auth.Claims, bool) {
+	claims, err := auth.ParseAccessToken(tokenFromRequest(r), d.Secret)
+	if err != nil || d.isRevoked(claims.JTI, claims.SID) {
+		writeError(w, r, http.StatusUnauthorized, "unauthorized")
+		return auth.Claims{}, false
+	}
+	return claims, true
+}
+
+func (d *deps) loadRevoked() {
+	if d.Store == nil {
+		return
+	}
+	raw, err := d.Store.GetMeta("revoked_tokens")
+	if err != nil || raw == "" {
+		return
+	}
+	var m map[string]int64
+	if json.Unmarshal([]byte(raw), &m) == nil {
+		d.revokedMu.Lock()
+		for k, v := range m {
+			d.revoked[k] = v
+		}
+		d.revokedMu.Unlock()
+	}
+}
+
+func (d *deps) isRevoked(jti, sid string) bool {
+	d.revokedMu.RLock()
+	defer d.revokedMu.RUnlock()
+	if jti != "" {
+		if _, ok := d.revoked["jti:"+jti]; ok {
+			return true
+		}
+	}
+	if sid != "" {
+		if _, ok := d.revoked["sid:"+sid]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *deps) revokeIDs(jti, sid string) {
+	now := d.Now().UnixMilli()
+	d.revokedMu.Lock()
+	if jti != "" {
+		d.revoked["jti:"+jti] = now
+	}
+	if sid != "" {
+		d.revoked["sid:"+sid] = now
+	}
+	snap := make(map[string]int64, len(d.revoked))
+	for k, v := range d.revoked {
+		snap[k] = v
+	}
+	d.revokedMu.Unlock()
+	if d.Store != nil {
+		if b, err := json.Marshal(snap); err == nil {
+			_ = d.Store.SetMeta("revoked_tokens", string(b))
+		}
+	}
+}
+
+func (d *deps) accountCheck(w http.ResponseWriter, r *http.Request) {
+	if retry, ok := d.limiter.allow(clientIP(r, d.trusted)); !ok {
+		w.Header().Set("Retry-After", strconv.FormatInt(retry, 10))
+		writeError(w, r, http.StatusTooManyRequests, "too_many_attempts")
+		return
+	}
+	body, err := readCredentials(r)
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
+	login := strings.TrimSpace(body.Login)
+	user, err := d.Users.GetUser(login)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "internal")
+		return
+	}
+	stored := d.dummyHash
+	if user != nil {
+		stored = user.PassHash
+	}
+	if !auth.VerifyPassword(stored, body.Password) || user == nil {
+		writeError(w, r, http.StatusUnauthorized, "invalid_credentials")
+		return
+	}
+	shifts := []string{}
+	d.owned.mu.Lock()
+	if code := d.owned.byOwner[user.Login]; code != "" {
+		if _, ok := d.Rooms.Get(code); ok {
+			shifts = append(shifts, code)
+		}
+	}
+	d.owned.mu.Unlock()
+	writeJSON(w, r, http.StatusOK, map[string]any{"login": user.Login, "role": user.Role, "shifts": shifts})
+}
+
+func (d *deps) logout(w http.ResponseWriter, r *http.Request) {
+	claims, ok := d.anyAccess(w, r)
+	if !ok {
+		return
+	}
+	d.revokeIDs(claims.JTI, claims.SID)
+	if room, ok := d.Rooms.Get(claims.Room); ok {
+		room.Host.ForceDisconnectSID(claims.SID)
+	}
+	d.addEvent(claims.Login, "logout", map[string]any{"role": claims.Role}, claims.Room)
+	writeJSON(w, r, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (d *deps) switchRole(w http.ResponseWriter, r *http.Request) {
+	claims, ok := d.access(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Role string `json:"role"`
+	}
+	if json.NewDecoder(io.LimitReader(r.Body, maxBody)).Decode(&body) != nil {
+		writeError(w, r, http.StatusBadRequest, "bad_json")
+		return
+	}
+	if body.Role != hub.RoleDispatcher && body.Role != hub.RoleShiftLead {
+		writeError(w, r, http.StatusBadRequest, "bad_role")
+		return
+	}
+	if _, ok := d.Rooms.Get(claims.Room); !ok {
+		writeError(w, r, http.StatusGone, "room_closed")
+		return
+	}
+	d.revokeIDs(claims.JTI, "")
+	d.addEvent(claims.Login, "role_switched", map[string]any{"from": claims.Role, "to": body.Role}, claims.Room)
+	claims.Role = body.Role
+	issued, err := d.issue(claims)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "internal")
+		return
+	}
+	writeJSON(w, r, http.StatusOK, issued)
+}
+
+func (d *deps) refresh(w http.ResponseWriter, r *http.Request) {
+	if retry, ok := d.limiter.allow(clientIP(r, d.trusted)); !ok {
+		w.Header().Set("Retry-After", strconv.FormatInt(retry, 10))
+		writeError(w, r, http.StatusTooManyRequests, "too_many_attempts")
+		return
+	}
+	var body struct {
+		RefreshToken string `json:"refreshToken"`
+	}
+	if json.NewDecoder(io.LimitReader(r.Body, maxBody)).Decode(&body) != nil || body.RefreshToken == "" {
+		writeError(w, r, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	claims, err := auth.ParseRefreshToken(body.RefreshToken, d.Secret)
+	if err != nil || claims.SID == "" || claims.Room == "" || d.isRevoked(claims.JTI, claims.SID) {
+		writeError(w, r, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	room, ok := d.Rooms.Get(claims.Room)
+	if !ok && (claims.Role == hub.RoleDispatcher || claims.Role == hub.RoleShiftLead) {
+		if reopened, err := d.Rooms.Reopen(claims.Room, d.Store, d.Snapshot); err == nil {
+			room = reopened
+			ok = true
+		}
+	}
+	if !ok {
+		writeError(w, r, http.StatusGone, "room_closed")
+		return
+	}
+	if claims.Role == hub.RoleEngineer && !room.Host.HasWorker(claims.WorkerID) {
+		writeError(w, r, http.StatusGone, "unknown_worker")
+		return
+	}
+	d.revokeIDs(claims.JTI, "")
+	issued, err := d.issue(claims)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "internal")
+		return
+	}
+	writeJSON(w, r, http.StatusOK, issued)
+}
+
+func (d *deps) sessionsList(w http.ResponseWriter, r *http.Request) {
+	claims, ok := d.access(w, r)
+	if !ok {
+		return
+	}
+	sessions := []map[string]any{}
+	if room, ok := d.Rooms.Get(claims.Room); ok {
+		sessions = room.Host.ClientsInfo()
+	}
+	auditEvents := []map[string]any{}
+	if d.Store != nil {
+		if evs, err := d.Store.ListEvents(claims.Room, 40); err == nil {
+			for _, e := range evs {
+				if e.Type == "login" || e.Type == "registered" || e.Type == "logout" || e.Type == "session_revoked" {
+					auditEvents = append(auditEvents, map[string]any{
+						"id": e.ID, "ts": e.TS, "actor": e.Actor, "type": e.Type,
+					})
+				}
+			}
+		}
+	}
+	writeJSON(w, r, http.StatusOK, map[string]any{"sessions": sessions, "auditEvents": auditEvents})
+}
+
+func (d *deps) sessionsRevoke(w http.ResponseWriter, r *http.Request) {
+	claims, ok := d.access(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		SID string `json:"sid"`
+		Dev string `json:"dev"`
+	}
+	_ = json.NewDecoder(io.LimitReader(r.Body, maxBody)).Decode(&body)
+	if body.SID == "" && body.Dev == "" {
+		writeError(w, r, http.StatusBadRequest, "missing_target")
+		return
+	}
+	revokedCount := 0
+	if body.SID != "" {
+		d.revokeIDs("", body.SID)
+		if room, ok := d.Rooms.Get(claims.Room); ok {
+			room.Host.ForceDisconnectSID(body.SID)
+		}
+		d.addEvent(claims.Login, "session_revoked", map[string]any{"sid": body.SID, "by": claims.Login}, claims.Room)
+		revokedCount++
+	}
+	writeJSON(w, r, http.StatusOK, map[string]any{"ok": true, "revokedCount": revokedCount, "sid": body.SID, "dev": body.Dev})
 }
 
 func tokenFromRequest(r *http.Request) string {

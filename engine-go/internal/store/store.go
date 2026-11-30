@@ -138,11 +138,16 @@ type Store interface {
 	AddEvent(Event) error
 	ListEvents(room string, limit int) ([]Event, error)
 	AddCommand(Command) error
+	ListCommands(room string, limit int) ([]Command, error)
 	AddDecision(Decision) error
+	ListDecisions(room string, limit int) ([]Decision, error)
 	SaveSnapshot(Snapshot) error
 	LatestSnapshot(room string) (*Snapshot, error)
 	GetRoom(code string) (*Room, error)
+	ListRooms(closedOnly bool, owner string, limit int) ([]Room, error)
 	UpsertRoom(Room) error
+	GetMeta(key string) (string, error)
+	SetMeta(key, value string) error
 	SaveChatMessage(ChatMessage) error
 	UpdateChatMessage(ChatMessage) error
 	ListChatMessages(room string, limit int) ([]ChatMessage, error)

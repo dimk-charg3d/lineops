@@ -281,6 +281,36 @@ func (s *sqliteStore) AddCommand(cmd Command) error {
 	return nil
 }
 
+func (s *sqliteStore) ListCommands(room string, limit int) ([]Command, error) {
+	q := `SELECT id, ts, sim_sec, actor, role, type, payload, COALESCE(room, '') FROM commands`
+	args := []any{}
+	if room != "" {
+		q += ` WHERE room = ?`
+		args = append(args, room)
+	}
+	q += ` ORDER BY id DESC LIMIT ?`
+	args = append(args, clampLimit(limit))
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, fmt.Errorf("store: ListCommands: %w", err)
+	}
+	defer rows.Close()
+	out := []Command{}
+	for rows.Next() {
+		var c Command
+		var payload string
+		if err := rows.Scan(&c.ID, &c.TS, &c.SimSec, &c.Actor, &c.Role, &c.Type, &payload, &c.Room); err != nil {
+			return nil, fmt.Errorf("store: ListCommands: %w", err)
+		}
+		c.Payload, err = s.openJSON(payload, AADCommandsPayload)
+		if err != nil {
+			return nil, fmt.Errorf("store: commands.id=%d: %w", c.ID, err)
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
 func (s *sqliteStore) AddDecision(d Decision) error {
 	data, err := s.sealJSON(d.Data, AADDecisionsData)
 	if err != nil {
@@ -298,6 +328,38 @@ func (s *sqliteStore) AddDecision(d Decision) error {
 		return fmt.Errorf("store: AddDecision: %w", err)
 	}
 	return nil
+}
+
+func (s *sqliteStore) ListDecisions(room string, limit int) ([]Decision, error) {
+	q := `SELECT id, ts, sim_sec, task_id, COALESCE(stand, ''), COALESCE(priority, ''), COALESCE(eta_min, 0), COALESCE(intuitive_eta_min, 0), COALESCE(audit_ok, 0), data, COALESCE(room, '') FROM decisions`
+	args := []any{}
+	if room != "" {
+		q += ` WHERE room = ?`
+		args = append(args, room)
+	}
+	q += ` ORDER BY id DESC LIMIT ?`
+	args = append(args, clampLimit(limit))
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, fmt.Errorf("store: ListDecisions: %w", err)
+	}
+	defer rows.Close()
+	out := []Decision{}
+	for rows.Next() {
+		var d Decision
+		var audit int
+		var data string
+		if err := rows.Scan(&d.ID, &d.TS, &d.SimSec, &d.TaskID, &d.Stand, &d.Priority, &d.EtaMin, &d.IntuitiveEtaMin, &audit, &data, &d.Room); err != nil {
+			return nil, fmt.Errorf("store: ListDecisions: %w", err)
+		}
+		d.AuditOK = audit != 0
+		d.Data, err = s.openJSON(data, AADDecisionsData)
+		if err != nil {
+			return nil, fmt.Errorf("store: decisions.id=%d: %w", d.ID, err)
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
 }
 
 func (s *sqliteStore) SaveSnapshot(snap Snapshot) error {
@@ -384,6 +446,74 @@ func (s *sqliteStore) UpsertRoom(r Room) error {
 		r.Code, r.CreatedAt, r.LastDeskAt, closed, nullable(r.CloseReason), nullable(r.Owner), summary)
 	if err != nil {
 		return fmt.Errorf("store: UpsertRoom(%q): %w", r.Code, err)
+	}
+	return nil
+}
+
+func (s *sqliteStore) ListRooms(closedOnly bool, owner string, limit int) ([]Room, error) {
+	q := `SELECT code, created_at, last_desk_at, closed_at, COALESCE(close_reason, ''), COALESCE(owner, ''), COALESCE(summary, '') FROM rooms WHERE 1=1`
+	args := []any{}
+	if closedOnly {
+		q += ` AND closed_at IS NOT NULL`
+	}
+	if owner != "" {
+		q += ` AND owner = ?`
+		args = append(args, owner)
+	}
+	q += ` ORDER BY COALESCE(closed_at, created_at) DESC LIMIT ?`
+	args = append(args, clampLimit(limit))
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, fmt.Errorf("store: ListRooms: %w", err)
+	}
+	defer rows.Close()
+	out := []Room{}
+	for rows.Next() {
+		var r Room
+		var closed sql.NullInt64
+		var summary string
+		if err := rows.Scan(&r.Code, &r.CreatedAt, &r.LastDeskAt, &closed, &r.CloseReason, &r.Owner, &summary); err != nil {
+			return nil, fmt.Errorf("store: ListRooms: %w", err)
+		}
+		if closed.Valid {
+			v := closed.Int64
+			r.ClosedAt = &v
+		}
+		if summary != "" {
+			r.Summary, err = s.openJSON(summary, AADRoomsSummary)
+			if err != nil {
+				return nil, fmt.Errorf("store: rooms.%s: %w", r.Code, err)
+			}
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *sqliteStore) GetMeta(key string) (string, error) {
+	var raw string
+	err := s.db.QueryRow(`SELECT value FROM meta WHERE key = ?`, key).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("store: GetMeta(%q): %w", key, err)
+	}
+	plain, err := auth.Open(raw, AADMetaValue, s.key)
+	if err != nil {
+		return "", fmt.Errorf("store: meta.%s: %w", key, err)
+	}
+	return string(plain), nil
+}
+
+func (s *sqliteStore) SetMeta(key, value string) error {
+	sealed, err := auth.Seal([]byte(value), AADMetaValue, s.key)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, sealed)
+	if err != nil {
+		return fmt.Errorf("store: SetMeta(%q): %w", key, err)
 	}
 	return nil
 }

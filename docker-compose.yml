@@ -89,7 +89,7 @@ services:
       # Локальный стенд: диспетчерская без пароля. Для сервера в сети — 0 и пароли выше
       LINEOPS_OPEN_STAND: "${LINEOPS_OPEN_STAND:-1}"
       LINEOPS_WEBHOOK_ALLOW_PRIVATE: "${LINEOPS_WEBHOOK_ALLOW_PRIVATE:-0}"
-      # Корпоративный бот в Telegram: без токена не запускается
+      TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN:-${LINEOPS_TELEGRAM_TOKEN:-}}"
       LINEOPS_TELEGRAM_TOKEN: "${LINEOPS_TELEGRAM_TOKEN:-}"
       LINEOPS_TELEGRAM_OWNER: "${LINEOPS_TELEGRAM_OWNER:-}"
       LINEOPS_DATA_KEY: "${LINEOPS_DATA_KEY:-}"
@@ -101,7 +101,9 @@ services:
       OLLAMA_BASE_URL: "${OLLAMA_BASE_URL:-}"
     volumes:
       - lineops_data:/data
-    mem_limit: 384m
+    tmpfs:
+      - /tmp
+    mem_limit: 256m
     cpus: 0.5
     read_only: true
     security_opt:
