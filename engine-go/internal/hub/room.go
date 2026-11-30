@@ -186,15 +186,19 @@ func (h *ShiftHost) Stop() {
 	h.wg.Wait()
 }
 
-// Tick advances the revision, audits SLA and publishes a compact tick. Both
+// Tick advances the engine, audits SLA and publishes a compact tick. Both
 // the SLA check and the tick frames happen here — there is no scheduler.
 func (h *ShiftHost) Tick() {
+	if dt := h.opts.TickEvery.Seconds(); dt > 0 && dt <= 1.0 {
+		h.engine.Advance(dt)
+	}
 	state := h.engine.State()
 	h.mu.Lock()
 	h.revision++
 	rev := h.revision
 	h.mu.Unlock()
 	h.slaAudit(state)
+	h.publishEngineEvents()
 	h.broadcast(compactTick(state, rev), false)
 }
 
@@ -209,14 +213,13 @@ func (h *ShiftHost) AddClient(c *Client) {
 	state := h.engine.State()
 	switch c.Role() {
 	case RoleDispatcher, RoleShiftLead:
-		c.enqueue(map[string]any{"t": "state", "rev": rev, "state": state}, true)
+		c.enqueue(map[string]any{"t": "state", "rev": rev, "state": compactDeskState(state)}, true)
 		c.enqueue(map[string]any{
 			"t": "presence", "engineers": h.engineerIDs(), "desks": h.deskList(),
 		}, false)
 	case RoleEngineer:
-		// The tailored engineer view is produced by a later task; sending the
-		// full desk snapshot to a phone would expose other workers' data.
 		c.enqueue(map[string]any{"t": "host", "online": true}, true)
+		c.enqueue(engineerView(c.WorkerID(), state, h.opts.Now().UnixMilli()), true)
 	}
 }
 
@@ -316,8 +319,8 @@ func (h *ShiftHost) deskList() []any {
 	return out
 }
 
-// OnMessage handles the inbound types that are meaningful without command
-// execution. Remaining types belong to later slices; easter_egg is not ported.
+// OnMessage handles all live WS inbound frames from docs/go-migration-contract.md.
+// easter_egg is intentionally not implemented.
 func (h *ShiftHost) OnMessage(c *Client, msg map[string]json.RawMessage) {
 	switch stringField(msg, "t") {
 	case "seen":
@@ -326,37 +329,604 @@ func (h *ShiftHost) OnMessage(c *Client, msg map[string]json.RawMessage) {
 		c.recordSeen(int64(rev))
 	case "ping":
 		c.enqueue(map[string]any{"t": "hb", "ts": h.opts.Now().UnixMilli()}, false)
+		if c.Role() == RoleEngineer {
+			c.enqueue(engineerView(c.WorkerID(), h.engine.State(), h.opts.Now().UnixMilli()), false)
+		}
 	case "cmd":
-		var id any
-		_ = json.Unmarshal(msg["id"], &id)
-		// engine-go cannot execute EngineCommand yet: never claim success.
-		c.enqueue(map[string]any{
-			"t": "ack", "id": id, "ok": false,
-			"error": commandUnknownError, "message": "Команда не распознана сервером",
-		}, true)
+		h.onCmd(c, msg)
+	case "respond":
+		var p struct {
+			ID             any    `json:"id"`
+			NotificationID string `json:"notificationId"`
+			Accept         bool   `json:"accept"`
+		}
+		raw, _ := json.Marshal(msg)
+		_ = json.Unmarshal(raw, &p)
+		cmdRaw, _ := json.Marshal(map[string]any{
+			"type": engine.CmdRespond, "notificationId": p.NotificationID, "accept": p.Accept,
+		})
+		h.execCommand(c, p.ID, "", cmdRaw)
+	case "gps":
+		h.onGPS(c, msg)
+	case "gps_clear":
+		wid := c.WorkerID()
+		if wid == "" {
+			wid = stringField(msg, "workerId")
+		}
+		if wid == "" {
+			return
+		}
+		cmdRaw, _ := json.Marshal(map[string]any{"type": engine.CmdGPSClear, "workerId": wid})
+		h.execCommand(c, nil, "", cmdRaw)
+	case "gps_mode", "gps_state":
+		wid := c.WorkerID()
+		if wid == "" {
+			wid = stringField(msg, "workerId")
+		}
+		if wid == "" {
+			return
+		}
+		// Keep GPS state/mode changes lightweight without unknown_command errors.
+		if st := stringField(msg, "state"); st != "" {
+			h.broadcast(map[string]any{"t": "gps_state", "workerId": wid, "state": st}, false)
+		}
 	case "chat_history":
-		if h.store == nil {
-			return
-		}
-		limit := 100
-		var given float64
-		if err := json.Unmarshal(msg["limit"], &given); err == nil {
-			limit = int(given)
-		}
-		if limit < 1 {
-			limit = 1
-		}
-		if limit > 200 {
-			limit = 200
-		}
-		msgs, err := h.store.ListChatMessages(h.code, limit)
-		if err != nil {
-			return
-		}
-		c.enqueue(map[string]any{"t": "chat_history", "messages": msgs}, false)
+		h.onChatHistory(c, msg)
+	case "chat_msg":
+		h.onChatMsg(c, msg)
+	case "chat_update":
+		h.onChatUpdate(c, msg)
+	case "chat_read":
+		h.onChatRead(c, msg)
 	}
-	// respond, gps, gps_clear, gps_mode, gps_state, chat_msg, chat_update,
-	// chat_read and easter_egg are intentionally not handled here.
+}
+
+func (h *ShiftHost) onCmd(c *Client, msg map[string]json.RawMessage) {
+	var id any
+	_ = json.Unmarshal(msg["id"], &id)
+	cid := stringField(msg, "cid")
+	if cid != "" && h.store != nil {
+		if cached, err := h.store.HandledCID(cid, h.code); err == nil && len(cached) > 0 {
+			var ack map[string]any
+			if json.Unmarshal(cached, &ack) == nil {
+				if id != nil {
+					ack["id"] = id
+				}
+				ack["cid"] = cid
+				c.enqueue(ack, true)
+				return
+			}
+		}
+	}
+	rawCmd := msg["cmd"]
+	if len(rawCmd) == 0 {
+		h.sendAck(c, id, cid, false, "bad_command")
+		return
+	}
+	h.execCommand(c, id, cid, rawCmd)
+}
+
+func (h *ShiftHost) execCommand(c *Client, id any, cid string, rawCmd json.RawMessage) {
+	cmd, err := engine.DecodeCommand(rawCmd)
+	if err != nil {
+		h.sendAck(c, id, cid, false, err.Error())
+		return
+	}
+	state := h.engine.State()
+	if code := checkCommandPermission(c, cmd, state); code != "" {
+		h.sendAck(c, id, cid, false, code)
+		return
+	}
+	beforeVer := h.engine.Version()
+	if err := h.engine.Dispatch(cmd); err != nil {
+		h.sendAck(c, id, cid, false, err.Error())
+		return
+	}
+	ack := h.buildAck(id, cid, true, "")
+	if h.store != nil {
+		nowMs := h.opts.Now().UnixMilli()
+		actor := c.Login()
+		if actor == "" {
+			actor = c.WorkerID()
+		}
+		if cmd.Type != engine.CmdSetManualAck {
+			_ = h.store.AddCommand(store.Command{
+				TS: nowMs, SimSec: state.SimClockSec, Actor: actor,
+				Role: c.Role(), Type: string(cmd.Type), Payload: rawCmd, Room: h.code,
+			})
+		}
+		if cid != "" {
+			if ackBytes, err := json.Marshal(ack); err == nil {
+				_ = h.store.SaveHandledCID(cid, nowMs, ackBytes, h.code)
+			}
+		}
+	}
+	c.enqueue(ack, true)
+	if h.engine.Version() != beforeVer {
+		h.publishEngineEvents()
+		h.broadcastStateSnapshot()
+	}
+}
+
+func (h *ShiftHost) buildAck(id any, cid string, ok bool, errCode string) map[string]any {
+	ack := map[string]any{"t": "ack", "id": id, "ok": ok}
+	if cid != "" {
+		ack["cid"] = cid
+	}
+	if !ok && errCode != "" {
+		ack["error"] = errCode
+		ack["message"] = commandErrorMessage(errCode)
+	}
+	return ack
+}
+
+func (h *ShiftHost) sendAck(c *Client, id any, cid string, ok bool, errCode string) {
+	c.enqueue(h.buildAck(id, cid, ok, errCode), true)
+}
+
+func (h *ShiftHost) onGPS(c *Client, msg map[string]json.RawMessage) {
+	wid := c.WorkerID()
+	if wid == "" && (c.Role() == RoleDispatcher || c.Role() == RoleShiftLead) {
+		wid = stringField(msg, "workerId")
+	}
+	if wid == "" {
+		return
+	}
+	var p struct {
+		X         float64 `json:"x"`
+		Y         float64 `json:"y"`
+		AccuracyM float64 `json:"accuracyM"`
+		Relative  bool    `json:"relative"`
+		AtMs      *int64  `json:"atMs"`
+	}
+	raw, _ := json.Marshal(msg)
+	if json.Unmarshal(raw, &p) != nil {
+		return
+	}
+	cmdRaw, _ := json.Marshal(map[string]any{
+		"type": engine.CmdGPSFix, "workerId": wid,
+		"x": p.X, "y": p.Y, "accuracyM": p.AccuracyM,
+		"relative": p.Relative, "atMs": p.AtMs,
+	})
+	if cmd, err := engine.DecodeCommand(cmdRaw); err == nil {
+		_ = h.engine.Dispatch(cmd)
+	}
+}
+
+func (h *ShiftHost) publishEngineEvents() {
+	for _, ev := range h.engine.DrainEvents() {
+		switch ev.Type {
+		case "toast":
+			h.broadcast(map[string]any{"t": "toast", "message": ev.Message, "durationMs": ev.DurationMs}, false)
+		case "alert":
+			h.broadcast(map[string]any{
+				"t": "alert", "kind": ev.Kind, "taskId": ev.TaskID,
+				"standLabel": ev.StandLabel, "from": ev.From, "to": ev.To,
+				"by": ev.By, "workerName": ev.WorkerName,
+			}, true)
+		}
+	}
+}
+
+func (h *ShiftHost) broadcastStateSnapshot() {
+	h.mu.Lock()
+	h.revision++
+	rev := h.revision
+	h.mu.Unlock()
+	state := h.engine.State()
+	deskPayload := map[string]any{"t": "state", "rev": rev, "state": compactDeskState(state)}
+	nowMs := h.opts.Now().UnixMilli()
+	for _, cl := range h.clientsSnapshot() {
+		switch cl.Role() {
+		case RoleDispatcher, RoleShiftLead:
+			cl.enqueue(deskPayload, true)
+		case RoleEngineer:
+			cl.enqueue(engineerView(cl.WorkerID(), state, nowMs), true)
+		}
+	}
+}
+
+func (h *ShiftHost) onChatHistory(c *Client, msg map[string]json.RawMessage) {
+	if h.store == nil {
+		return
+	}
+	limit := 100
+	var given float64
+	if err := json.Unmarshal(msg["limit"], &given); err == nil {
+		limit = int(given)
+	}
+	if limit < 1 {
+		limit = 1
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	msgs, err := h.store.ListChatMessages(h.code, limit)
+	if err != nil {
+		return
+	}
+	c.enqueue(map[string]any{"t": "chat_history", "messages": chatWireList(msgs)}, false)
+}
+
+func (h *ShiftHost) onChatMsg(c *Client, msg map[string]json.RawMessage) {
+	var in struct {
+		ID            string   `json:"id"`
+		SenderID      string   `json:"senderId"`
+		SenderName    string   `json:"senderName"`
+		SenderRole    string   `json:"senderRole"`
+		Stand         string   `json:"stand"`
+		Tail          string   `json:"tail"`
+		RecipientID   string   `json:"recipientId"`
+		Text          string   `json:"text"`
+		PhotoURL      string   `json:"photoUrl"`
+		VideoURL      string   `json:"videoUrl"`
+		FileURL       string   `json:"fileUrl"`
+		FileName      string   `json:"fileName"`
+		FileSize      *int64   `json:"fileSize"`
+		AudioURL      string   `json:"audioUrl"`
+		AudioDuration *float64 `json:"audioDuration"`
+		Transcription string   `json:"transcription"`
+	}
+	raw, _ := json.Marshal(msg)
+	if json.Unmarshal(raw, &in) != nil {
+		return
+	}
+	senderID := in.SenderID
+	if senderID == "" {
+		senderID = c.WorkerID()
+		if senderID == "" {
+			senderID = c.Login()
+		}
+		if senderID == "" {
+			senderID = "desk"
+		}
+	}
+	if in.ID == "" {
+		in.ID = fmt.Sprintf("msg-%d", h.opts.Now().UnixNano())
+	}
+	if in.RecipientID == "" {
+		in.RecipientID = "all"
+	}
+	if in.SenderName == "" {
+		in.SenderName = senderID
+	}
+	if in.SenderRole == "" {
+		in.SenderRole = c.Role()
+	}
+	rec := store.ChatMessage{
+		ID: in.ID, Room: h.code, SenderID: senderID, SenderName: in.SenderName,
+		SenderRole: in.SenderRole, Stand: in.Stand, Tail: in.Tail,
+		RecipientID: in.RecipientID, Text: in.Text, PhotoURL: in.PhotoURL,
+		VideoURL: in.VideoURL, FileURL: in.FileURL, FileName: in.FileName,
+		FileSize: in.FileSize, AudioURL: in.AudioURL, AudioDuration: in.AudioDuration,
+		Transcription: in.Transcription, Reactions: json.RawMessage(`{}`),
+		CreatedAt: h.opts.Now().UnixMilli(),
+	}
+	if h.store != nil {
+		_ = h.store.SaveChatMessage(rec)
+	}
+	h.broadcast(map[string]any{"t": "chat_msg", "message": chatWire(rec)}, true)
+}
+
+func (h *ShiftHost) onChatUpdate(c *Client, msg map[string]json.RawMessage) {
+	if h.store == nil {
+		return
+	}
+	var in struct {
+		ID                 string  `json:"id"`
+		SenderID           string  `json:"senderId"`
+		Text               *string `json:"text"`
+		DeletedForEveryone bool    `json:"deletedForEveryone"`
+		Reaction           string  `json:"reaction"`
+	}
+	raw, _ := json.Marshal(msg)
+	if json.Unmarshal(raw, &in) != nil || in.ID == "" {
+		return
+	}
+	msgs, err := h.store.ListChatMessages(h.code, 300)
+	if err != nil {
+		return
+	}
+	var target *store.ChatMessage
+	for i := range msgs {
+		if msgs[i].ID == in.ID {
+			target = &msgs[i]
+			break
+		}
+	}
+	if target == nil {
+		return
+	}
+	uid := in.SenderID
+	if uid == "" {
+		uid = c.WorkerID()
+		if uid == "" {
+			uid = c.Login()
+		}
+		if uid == "" {
+			uid = "desk"
+		}
+	}
+	isOwner := target.SenderID == uid
+	isMod := c.Role() == RoleDispatcher || c.Role() == RoleShiftLead
+	if !isOwner && !isMod && (in.Text != nil || in.DeletedForEveryone) {
+		return
+	}
+	if in.Text != nil {
+		t := *in.Text
+		if len(t) > 3000 {
+			t = t[:3000]
+		}
+		target.Text = t
+		target.Edited = true
+		nowMs := h.opts.Now().UnixMilli()
+		target.EditedAt = &nowMs
+	}
+	if in.DeletedForEveryone {
+		target.DeletedForEveryone = true
+		target.Text = "Сообщение удалено"
+		target.PhotoURL, target.VideoURL, target.FileURL, target.FileName = "", "", "", ""
+		target.FileSize = nil
+		target.AudioURL, target.Transcription = "", ""
+		target.AudioDuration = nil
+	}
+	if in.Reaction != "" {
+		reactMap := map[string][]string{}
+		_ = json.Unmarshal(target.Reactions, &reactMap)
+		already := false
+		for _, u := range reactMap[in.Reaction] {
+			if u == uid {
+				already = true
+				break
+			}
+		}
+		next := map[string][]string{}
+		for emoji, list := range reactMap {
+			filtered := make([]string, 0, len(list))
+			for _, u := range list {
+				if u != uid {
+					filtered = append(filtered, u)
+				}
+			}
+			if len(filtered) > 0 {
+				next[emoji] = filtered
+			}
+		}
+		if !already {
+			next[in.Reaction] = append(next[in.Reaction], uid)
+		}
+		if b, err := json.Marshal(next); err == nil {
+			target.Reactions = b
+		}
+	}
+	_ = h.store.UpdateChatMessage(*target)
+	h.broadcast(map[string]any{"t": "chat_updated", "message": chatWire(*target)}, true)
+}
+
+func (h *ShiftHost) onChatRead(c *Client, msg map[string]json.RawMessage) {
+	contactID := stringField(msg, "contactId")
+	readerID := c.WorkerID()
+	if readerID == "" {
+		readerID = c.Login()
+	}
+	if readerID == "" {
+		readerID = "desk"
+	}
+	h.broadcast(map[string]any{
+		"t": "chat_read", "contactId": contactID, "readerId": readerID, "ids": []string{},
+	}, false)
+}
+
+func chatWire(m store.ChatMessage) map[string]any {
+	var react any = map[string]any{}
+	if len(m.Reactions) > 0 {
+		var tmp any
+		if json.Unmarshal(m.Reactions, &tmp) == nil && tmp != nil {
+			react = tmp
+		}
+	}
+	out := map[string]any{
+		"id":                 m.ID,
+		"room":               m.Room,
+		"senderId":           m.SenderID,
+		"senderName":         m.SenderName,
+		"senderRole":         m.SenderRole,
+		"recipientId":        m.RecipientID,
+		"text":               m.Text,
+		"edited":             m.Edited,
+		"deletedForEveryone": m.DeletedForEveryone,
+		"reactions":          react,
+		"createdAt":          m.CreatedAt,
+	}
+	if m.EditedAt != nil {
+		out["editedAt"] = *m.EditedAt
+	}
+	if m.Stand != "" {
+		out["stand"] = m.Stand
+	}
+	if m.Tail != "" {
+		out["tail"] = m.Tail
+	}
+	if m.PhotoURL != "" {
+		out["photoUrl"] = m.PhotoURL
+	}
+	if m.VideoURL != "" {
+		out["videoUrl"] = m.VideoURL
+	}
+	if m.FileURL != "" {
+		out["fileUrl"] = m.FileURL
+	}
+	if m.FileName != "" {
+		out["fileName"] = m.FileName
+	}
+	if m.FileSize != nil {
+		out["fileSize"] = *m.FileSize
+	}
+	if m.AudioURL != "" {
+		out["audioUrl"] = m.AudioURL
+	}
+	if m.AudioDuration != nil {
+		out["audioDuration"] = *m.AudioDuration
+	}
+	if m.Transcription != "" {
+		out["transcription"] = m.Transcription
+	}
+	return out
+}
+
+func chatWireList(msgs []store.ChatMessage) []map[string]any {
+	out := make([]map[string]any, 0, len(msgs))
+	for _, m := range msgs {
+		out = append(out, chatWire(m))
+	}
+	return out
+}
+
+func compactDeskState(st engine.State) map[string]any {
+	raw, _ := json.Marshal(st)
+	var out map[string]any
+	_ = json.Unmarshal(raw, &out)
+	out["routesCompact"] = true
+
+	routes := map[string][]engine.Point{}
+	for _, t := range st.Tasks {
+		for _, m := range t.Crew {
+			if len(m.Waypoints) > 0 {
+				routes[m.WorkerID] = m.Waypoints
+			}
+		}
+	}
+	if workers, ok := out["workers"].([]any); ok {
+		for i, item := range workers {
+			wm, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			id, _ := wm["id"].(string)
+			if wp, has := routes[id]; has && len(wp) > 0 {
+				delete(wm, "pathWaypoints")
+				wm["pathFromCrew"] = true
+				workers[i] = wm
+			}
+		}
+	}
+	if notifs, ok := out["notifications"].([]any); ok {
+		for i, item := range notifs {
+			nm, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			wid, _ := nm["workerId"].(string)
+			if wp, has := routes[wid]; has && len(wp) > 0 {
+				nm["waypoints"] = []any{}
+				notifs[i] = nm
+			}
+		}
+	}
+	return out
+}
+
+func engineerView(workerID string, st engine.State, nowMs int64) map[string]any {
+	workers := make([]any, 0, 1)
+	for _, w := range st.Workers {
+		if w.ID != workerID {
+			continue
+		}
+		entry := map[string]any{
+			"id":           w.ID,
+			"name":         w.Name,
+			"categoryCode": w.CategoryCode,
+			"status":       w.Status,
+			"x":            r3(w.X),
+			"y":            r3(w.Y),
+			"baseId":       w.BaseID,
+			"vehicle":      w.Vehicle,
+		}
+		if w.FullName != "" {
+			entry["fullName"] = w.FullName
+		}
+		if w.Position != "" {
+			entry["position"] = w.Position
+		}
+		if w.DispatchedCount != nil {
+			entry["dispatchedCount"] = *w.DispatchedCount
+		}
+		if w.Ratings != nil {
+			entry["ratings"] = *w.Ratings
+		}
+		if w.HomingToBase != nil && *w.HomingToBase {
+			entry["homingToBase"] = true
+		}
+		if len(w.PathWaypoints) > 0 {
+			pts := make([]map[string]float64, 0, len(w.PathWaypoints))
+			for _, p := range w.PathWaypoints {
+				pts = append(pts, map[string]float64{"x": r3(p.X), "y": r3(p.Y)})
+			}
+			entry["pathWaypoints"] = pts
+			if w.CurrentSegmentIndex != nil {
+				entry["currentSegmentIndex"] = *w.CurrentSegmentIndex
+			}
+		}
+		workers = append(workers, entry)
+		break
+	}
+	notifs := make([]engine.CrewNotification, 0)
+	for _, n := range st.Notifications {
+		if n.WorkerID == workerID {
+			notifs = append(notifs, n)
+		}
+	}
+	tasks := make([]any, 0)
+	for _, t := range st.Tasks {
+		if t.Status == "COMPLETED" {
+			continue
+		}
+		inCrew := false
+		crew := make([]map[string]string, 0, len(t.Crew))
+		for _, m := range t.Crew {
+			crew = append(crew, map[string]string{"workerId": m.WorkerID})
+			if m.WorkerID == workerID {
+				inCrew = true
+			}
+		}
+		if !inCrew {
+			continue
+		}
+		item := map[string]any{
+			"id": t.ID, "status": t.Status, "priority": t.Priority,
+			"standLabel": t.StandLabel, "crew": crew,
+		}
+		if t.BasePriority != "" {
+			item["basePriority"] = t.BasePriority
+		}
+		if t.CreatedAtSimSec != nil {
+			item["createdAtSimSec"] = *t.CreatedAtSimSec
+		}
+		if t.Part != nil {
+			item["part"] = t.Part
+		}
+		if t.PartPlan != nil {
+			item["partPlan"] = t.PartPlan
+		}
+		if t.Mcc != nil {
+			item["mcc"] = t.Mcc
+		}
+		if t.EngineerNote != "" {
+			item["engineerNote"] = t.EngineerNote
+		}
+		tasks = append(tasks, item)
+	}
+	return map[string]any{
+		"t":              "snapshot",
+		"sentAtMs":       nowMs,
+		"simClockSec":    rounded(st.SimClockSec),
+		"shiftStartHour": st.ShiftStartHour,
+		"airfield":       map[string]any{"mode": st.AirfieldMode, "key": st.AirfieldMode},
+		"workers":        workers,
+		"notifications":  notifs,
+		"closures":       st.Closures,
+		"tasks":          tasks,
+	}
 }
 
 // slaAudit mirrors server/scheduler.mjs:52-90, deduplicating per task.
