@@ -1,0 +1,333 @@
+package httpapi
+
+import (
+	"crypto/sha256"
+	_ "embed"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/dimk-charg3d/lineops/engine-go/internal/auth"
+	"github.com/dimk-charg3d/lineops/engine-go/internal/hub"
+	"github.com/dimk-charg3d/lineops/engine-go/internal/store"
+)
+
+// defaultSnapshot is produced by the live ShiftEngine (see
+// src/services/__tests__/goDefaultSnapshot.test.ts) and checked in under
+// testdata. Embedding it keeps the server's default state byte-compatible
+// with what the frontend's restore() expects: non-nil vehiclePool, sane
+// regulation values, and an empty-but-present fault catalog.
+//
+//go:embed testdata/default_snapshot.json
+var defaultSnapshot []byte
+
+// DefaultSnapshot is the v1 snapshot a room starts from. A deployment can
+// supply a different ShiftEngine snapshot through Deps.Snapshot / -snapshot.
+var DefaultSnapshot = string(defaultSnapshot)
+
+const (
+	accessTTL  = 12 * time.Hour      // server/app.mjs:42
+	refreshTTL = 30 * 24 * time.Hour // server/app.mjs:50
+	maxBody    = 4096                // server/app.mjs:161
+)
+
+var (
+	errUnauthorized = errors.New("httpapi: unauthorized")
+	loginIDPattern  = regexp.MustCompile(`^[a-z0-9._-]{3,32}$`)
+	requestIDOK     = regexp.MustCompile(`^[\w.-]{6,64}$`)
+	deviceIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
+	reservedLogins  = map[string]bool{
+		"dispatcher": true, "chief": true, "admin": true, "root": true,
+		"system": true, "lineops": true, "engineer": true, "support": true, "api": true,
+	}
+	errorText = map[string]string{
+		"unauthorized":        "Нужен вход: токен отсутствует, просрочен или не той роли",
+		"invalid_credentials": "Неверный логин или пароль",
+		"too_many_attempts":   "Слишком много попыток входа, подождите минуту",
+		"too_many_requests":   "Слишком много запросов с вашего адреса, подождите несколько минут",
+		"bad_json":            "Тело запроса — не JSON",
+		"too_large":           "Тело запроса больше 4 КБ",
+		"bad_login":           "Логин: 3–32 знака — латинские буквы, цифры, точка, дефис, подчёркивание",
+		"weak_password":       "Пароль: не короче 8 знаков, не совпадает с логином",
+		"login_taken":         "Такой логин уже занят",
+		"bad_role":            "Роль рабочего места: DISPATCHER или SHIFT_LEAD",
+		"no_free_rooms":       "Все места для смен заняты, попробуйте позже",
+		"room_closed":         "Смена уже закрыта",
+		"forbidden":           "Эта смена принадлежит другому пользователю",
+		"not_found":           "Адрес не найден",
+		"method_not_allowed":  "Этот адрес не принимает такой метод",
+		"login_required":      "Стенд закрыт: войдите под учётной записью",
+		"internal":            "Внутренняя ошибка сервера; сообщите requestId",
+	}
+)
+
+type credentials struct {
+	Login    string `json:"login"`
+	Password string `json:"password"`
+	Role     string `json:"role"`
+	Room     string `json:"room"`
+	Resume   string `json:"resume"`
+	Device   struct {
+		ID    string `json:"id"`
+		Label string `json:"label"`
+	} `json:"device"`
+}
+
+func readCredentials(r *http.Request) (credentials, error) {
+	var body credentials
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
+	if err != nil || len(raw) > maxBody {
+		return body, fmt.Errorf("too_large")
+	}
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		return body, nil
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return body, fmt.Errorf("bad_json")
+	}
+	return body, nil
+}
+
+func (d *deps) login(w http.ResponseWriter, r *http.Request) {
+	d.loginAttempt(w, r, false)
+}
+
+func (d *deps) register(w http.ResponseWriter, r *http.Request) {
+	d.loginAttempt(w, r, true)
+}
+
+func (d *deps) loginAttempt(w http.ResponseWriter, r *http.Request, register bool) {
+	if retry, ok := d.limiter.allow(clientIP(r, d.trusted)); !ok {
+		w.Header().Set("Retry-After", strconv.FormatInt(retry, 10))
+		writeError(w, r, http.StatusTooManyRequests, "too_many_attempts")
+		return
+	}
+	body, err := readCredentials(r)
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
+	login := strings.TrimSpace(body.Login)
+	if register {
+		login = strings.ToLower(login)
+		if !loginIDPattern.MatchString(login) || reservedLogins[login] {
+			writeError(w, r, http.StatusBadRequest, "bad_login")
+			return
+		}
+		if len(body.Password) < 8 || len(body.Password) > 200 || strings.EqualFold(body.Password, login) {
+			writeError(w, r, http.StatusBadRequest, "weak_password")
+			return
+		}
+		// Self-assigned SHIFT_LEAD is refused: an unauthenticated caller must
+		// not be able to create a shift with a lead role.
+		if body.Role != "" && body.Role != hub.RoleDispatcher && body.Role != hub.RoleShiftLead {
+			writeError(w, r, http.StatusBadRequest, "bad_role")
+			return
+		}
+		if body.Role == hub.RoleShiftLead {
+			writeError(w, r, http.StatusBadRequest, "bad_role")
+			return
+		}
+	}
+	user, err := d.Users.GetUser(login)
+	if err != nil {
+		d.log.Printf("get user %q: %v", login, err)
+		writeError(w, r, http.StatusInternalServerError, "internal")
+		return
+	}
+	stored := d.dummyHash
+	if user != nil && register {
+		writeError(w, r, http.StatusConflict, "login_taken")
+		return
+	}
+	if user != nil {
+		stored = user.PassHash
+	}
+	// Registration has no existing password to check: the validation above is
+	// the only gate. Login always verifies, including against a dummy hash for
+	// unknown users, so unknown logins cost the same as wrong passwords.
+	if !register && !auth.VerifyPassword(stored, body.Password) {
+		writeError(w, r, http.StatusUnauthorized, "invalid_credentials")
+		return
+	}
+	role := hub.RoleDispatcher
+	if user != nil {
+		role = user.Role
+	}
+	if register {
+		hash, err := auth.HashPassword(body.Password)
+		if err != nil {
+			writeError(w, r, http.StatusInternalServerError, "internal")
+			return
+		}
+		role = hub.RoleDispatcher
+		if err := d.Users.PutUser(User{Login: login, PassHash: hash, Role: role}); err != nil {
+			d.log.Printf("put user %q: %v", login, err)
+			writeError(w, r, http.StatusInternalServerError, "internal")
+			return
+		}
+	}
+	if role != hub.RoleDispatcher && role != hub.RoleShiftLead {
+		writeError(w, r, http.StatusBadRequest, "bad_role")
+		return
+	}
+	code, err := d.newRoom(login)
+	if err != nil {
+		d.log.Printf("create room: %v", err)
+		writeError(w, r, http.StatusServiceUnavailable, "no_free_rooms")
+		return
+	}
+	d.addEvent(login, "registered", map[string]any{"role": role}, code)
+	claims := auth.Claims{Role: role, Login: login, Room: code}
+	devFrom(&claims, body.Device.ID, body.Device.Label)
+	issued, err := d.issue(claims)
+	if err != nil {
+		d.log.Printf("issue token: %v", err)
+		writeError(w, r, http.StatusInternalServerError, "internal")
+		return
+	}
+	if register {
+		issued["registered"] = true
+	}
+	writeJSON(w, r, http.StatusOK, issued)
+}
+
+// access is the single authorization gate for desk endpoints. ParseAccessToken
+// rejects refresh tokens (and any other typ) before a room is touched.
+func (d *deps) access(w http.ResponseWriter, r *http.Request) (auth.Claims, bool) {
+	claims, err := auth.ParseAccessToken(tokenFromRequest(r), d.Secret)
+	if err != nil || (claims.Role != hub.RoleDispatcher && claims.Role != hub.RoleShiftLead) {
+		writeError(w, r, http.StatusUnauthorized, "unauthorized")
+		return auth.Claims{}, false
+	}
+	return claims, true
+}
+
+func tokenFromRequest(r *http.Request) string {
+	h := r.Header.Get("Authorization")
+	if !strings.HasPrefix(h, "Bearer ") {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimPrefix(h, "Bearer "))
+}
+
+func (d *deps) issue(c auth.Claims) (map[string]any, error) {
+	sid := hex.EncodeToString(randomBytes(8))
+	access := c
+	access.SID = sid
+	access.Sub = c.Login
+	access.JTI = hex.EncodeToString(randomBytes(8))
+	access.Typ = "" // Node access tokens omit typ
+	refresh := access
+	refresh.Typ = "refresh"
+	refresh.JTI = hex.EncodeToString(randomBytes(8))
+	token, err := auth.IssueJWT(access, d.Secret, accessTTL)
+	if err != nil {
+		return nil, err
+	}
+	refreshToken, err := auth.IssueJWT(refresh, d.Secret, refreshTTL)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{
+		"token": token, "refreshToken": refreshToken,
+		"role": c.Role, "login": c.Login, "room": c.Room, "sid": sid,
+	}
+	if c.Dev != "" {
+		out["dev"] = c.Dev
+	}
+	if c.DevName != "" {
+		out["devName"] = c.DevName
+	}
+	if c.DeviceID != "" {
+		out["deviceId"] = c.DeviceID
+	}
+	return out, nil
+}
+
+func devFrom(c *auth.Claims, id, label string) {
+	if !deviceIDPattern.MatchString(id) {
+		return
+	}
+	sum := sha256.Sum256([]byte("lineops-device:" + id))
+	c.Dev = strings.ToUpper(hex.EncodeToString(sum[:])[:4])
+	c.DeviceID = id
+	var name strings.Builder
+	for _, r := range label {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') ||
+			strings.ContainsRune(" .,·/()_+-", r) {
+			name.WriteRune(r)
+		}
+	}
+	clean := strings.TrimSpace(name.String())
+	if len(clean) > 48 {
+		clean = clean[:48]
+	}
+	c.DevName = clean
+}
+
+// BootstrapUsers creates the built-in desk accounts. An explicitly configured
+// password always wins; in production an absent password becomes a random one
+// printed once to the log. There is no lineops/lineops default anywhere.
+func BootstrapUsers(users store.UserStore, prod bool, logger *log.Logger) error {
+	if logger == nil {
+		logger = log.Default()
+	}
+	accounts := []struct {
+		login, env, role string
+	}{
+		{"dispatcher", "LINEOPS_DISPATCHER_PASSWORD", hub.RoleDispatcher},
+		{"chief", "LINEOPS_CHIEF_PASSWORD", hub.RoleShiftLead},
+		{"lineops", "LINEOPS_PASSWORD", hub.RoleShiftLead},
+	}
+	for _, a := range accounts {
+		existing, err := users.GetUser(a.login)
+		if err != nil {
+			return err
+		}
+		if pass := os.Getenv(a.env); pass != "" {
+			hash, err := auth.HashPassword(pass)
+			if err != nil {
+				return err
+			}
+			if err := users.PutUser(User{Login: a.login, PassHash: hash, Role: a.role}); err != nil {
+				return err
+			}
+			continue
+		}
+		// Keep an already persisted password unless it is the publicly known
+		// dev default and we are now in production: that would leave a
+		// SHIFT_LEAD account open to anyone.
+		if existing != nil && (!prod || !auth.VerifyPassword(existing.PassHash, "demo")) {
+			continue
+		}
+		pass := "demo"
+		if prod {
+			pass = base64.RawURLEncoding.EncodeToString(randomBytes(12))
+		} else {
+			logger.Printf("%s: пароль по умолчанию «demo», задайте %s", a.login, a.env)
+		}
+		hash, err := auth.HashPassword(pass)
+		if err != nil {
+			return err
+		}
+		if err := users.PutUser(User{Login: a.login, PassHash: hash, Role: a.role}); err != nil {
+			return err
+		}
+		if prod {
+			// The only place the secret is printed: first start or demo→prod rotation.
+			logger.Printf("%s: сгенерирован пароль %s (показан один раз, задайте %s, чтобы выбрать свой)", a.login, pass, a.env)
+		}
+	}
+	return nil
+}
