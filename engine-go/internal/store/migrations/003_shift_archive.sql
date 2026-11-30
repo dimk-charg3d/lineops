@@ -1,0 +1,5 @@
+-- 003_shift_archive.sql — SQLite dialect of server/migrations/003_shift_archive.sql.
+-- Postgres uses ALTER TABLE rooms ADD COLUMN IF NOT EXISTS summary JSONB.
+-- SQLite has no IF NOT EXISTS for ADD COLUMN, so the directive below is
+-- applied by the migrator after a PRAGMA table_info check (JSONB -> TEXT).
+-- ensure-column: rooms summary TEXT
