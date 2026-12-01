@@ -241,6 +241,97 @@ type brokenUsers struct {
 
 func (brokenUsers) GetUser(string) (*User, error) { return nil, errors.New("boom") }
 
+func TestEnterShiftCreateAlwaysAllocatesFreshRoom(t *testing.T) {
+	d := testDeps(t)
+	d.LoginLimit = 20
+	srv := testServer(t, d)
+
+	first := decodeJSON(t, postJSON(t, srv, "/api/register", `{"login":"lead","password":"password1","role":"SHIFT_LEAD","create":true,"pin":"2468"}`, nil))
+	firstRoom, _ := first["room"].(string)
+	if firstRoom == "" {
+		t.Fatal("first create room is empty")
+	}
+
+	second := postJSON(t, srv, "/api/login", `{"login":"lead","password":"password1","role":"SHIFT_LEAD","create":true,"pin":"9999"}`, nil)
+	if second.StatusCode != http.StatusOK {
+		t.Fatalf("second create status = %d", second.StatusCode)
+	}
+	secondBody := decodeJSON(t, second)
+	secondRoom, _ := secondBody["room"].(string)
+	if secondRoom == "" || secondRoom == firstRoom {
+		t.Fatalf("second create room = %q, want a fresh room besides %q", secondRoom, firstRoom)
+	}
+	if secondBody["pin"] != "9999" {
+		t.Fatalf("second create pin = %v", secondBody["pin"])
+	}
+
+	// The first room keeps its PIN: a dispatcher can still join it with 2468,
+	// and 9999 belongs only to the second shift.
+	if resp := postJSON(t, srv, "/api/register", `{"login":"disp","password":"password1","role":"DISPATCHER","room":"`+firstRoom+`","pin":"2468"}`, nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("join first room with its own pin status = %d", resp.StatusCode)
+	}
+	if resp := postJSON(t, srv, "/api/register", `{"login":"disp2","password":"password1","role":"DISPATCHER","room":"`+firstRoom+`","pin":"9999"}`, nil); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("join first room with the second pin status = %d, want 403", resp.StatusCode)
+	}
+
+	for _, tc := range []struct {
+		room string
+		want int
+	}{{firstRoom, 1}, {secondRoom, 1}} {
+		events, err := d.Store.ListEvents(tc.room, 100)
+		if err != nil {
+			t.Fatalf("list events for %s: %v", tc.room, err)
+		}
+		created := 0
+		for _, ev := range events {
+			if ev.Type == "shift_created" {
+				created++
+			}
+		}
+		if created != tc.want {
+			t.Fatalf("shift_created events for %s = %d, want %d", tc.room, created, tc.want)
+		}
+	}
+}
+
+func TestShiftAccessReturnsStoredPinAndMembers(t *testing.T) {
+	d := testDeps(t)
+	d.LoginLimit = 20
+	srv := testServer(t, d)
+
+	lead := decodeJSON(t, postJSON(t, srv, "/api/register", `{"login":"lead","password":"password1","role":"SHIFT_LEAD","create":true,"pin":"2468"}`, nil))
+	room, _ := lead["room"].(string)
+	token, _ := lead["token"].(string)
+	if room == "" || token == "" {
+		t.Fatalf("lead registration = %v", lead)
+	}
+	if resp := postJSON(t, srv, "/api/register", `{"login":"disp","password":"password1","role":"DISPATCHER","room":"`+room+`","pin":"2468"}`, nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("join status = %d", resp.StatusCode)
+	}
+
+	req, err := http.NewRequest(http.MethodGet, srv.URL+"/api/shift/access", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("shift access status = %d", resp.StatusCode)
+	}
+	body := decodeJSON(t, resp)
+	if body["room"] != room || body["pin"] != "2468" {
+		t.Fatalf("shift access = %v", body)
+	}
+	members, _ := body["members"].([]any)
+	if len(members) != 2 || members[0] != "disp" || members[1] != "lead" {
+		t.Fatalf("shift access members = %v, want sorted [disp lead]", members)
+	}
+}
+
 func TestNewRouterWiresLoggerForLoggedErrors(t *testing.T) {
 	var buf bytes.Buffer
 	d := testDeps(t)
