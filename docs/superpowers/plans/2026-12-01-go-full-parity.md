@@ -398,10 +398,13 @@ git commit -m "feat: add runtime flags and parity health contract"
 - Modify: `engine-go/internal/store/postgres.go:58-82`
 - Modify: `engine-go/internal/store/store.go:130-162`
 - Modify: `engine-go/internal/store/sqlite.go` and `postgres.go` for `ListOpenRooms`
-- Modify: `engine-go/internal/hub/room.go` for `RestoreAll`
+- Modify: `engine-go/internal/hub/ws.go` for `Options.MaxRooms`
+- Modify: `engine-go/internal/hub/room.go` for `RestoreAll` and Node-style eviction
+- Modify: `engine-go/internal/httpapi/router.go` to pass `Runtime.MaxRooms` into `hub.Options`
 - Modify: `engine-go/cmd/lineops-server/main.go:92-104`
 - Create: `engine-go/internal/store/postgres_migrations_test.go`
 - Create: `engine-go/internal/store/restore_test.go`
+- Create: `engine-go/internal/hub/capacity_test.go`
 
 **Interfaces:**
 - Consumes: existing `server/migrations/001..006`, existing snapshots, Task 2 `shift_access`.
@@ -430,12 +433,18 @@ func TestRestoreAllOpenRooms(t *testing.T) {
 	// one closed. RestoreAll must restore only the open room.
 	// A room+pin login against the restored manager must not return 410.
 }
+
+func TestRoomCapacityEvictsIdleRoom(t *testing.T) {
+	// MaxRooms: 1. Create room A with no desks, then room B.
+	// A must be closed with reason "evicted" and B must be live.
+	// With a desk client in A, creating B must return "no free rooms".
+}
 ```
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `cd engine-go && go test ./internal/store -run 'TestSQLiteExistingDBSmoke|TestPostgresMigrationLedger|TestRestoreAllOpenRooms' -v`
-Expected: FAIL on missing columns/ledger, or fail because `ListOpenRooms`/`RestoreAll` are undefined; PostgreSQL test skips without `TEST_DATABASE_URL`.
+Run: `cd engine-go && go test ./internal/store ./internal/hub -run 'TestSQLiteExistingDBSmoke|TestPostgresMigrationLedger|TestRestoreAllOpenRooms|TestRoomCapacityEvictsIdleRoom' -v`
+Expected: FAIL on missing columns/ledger, or fail because `ListOpenRooms`/`RestoreAll`/capacity eviction are undefined; PostgreSQL test skips without `TEST_DATABASE_URL`.
 
 - [ ] **Step 3: Implement PostgreSQL migrations and open-room restore**
 
@@ -452,16 +461,22 @@ Add restore parity:
 - `cmd/lineops-server/main.go` calls `rooms.RestoreAll(st, snapshot)` before `NewRouter`;
 - add a test that a restored room accepts `room + pin` login instead of `410 room_closed`.
 
+Add Node-style capacity parity:
+- `hub.Options.MaxRooms` defaults to 5; `NewRouter` passes `Runtime.MaxRooms` into the room manager.
+- Before creating a room, `RoomManager` closes the oldest open room with zero desk clients (`DISPATCHER`/`SHIFT_LEAD`) and reason `evicted`; if every room has a desk client, it returns `no free rooms`.
+- Track `Room.LastDeskAt` or read it from the store so the eviction choice is deterministic.
+- Add a test with `MaxRooms: 1`: a second idle room evicts the first; with a desk client in the first, the second create returns `no free rooms`.
+
 - [ ] **Step 4: Run the tests to verify they pass**
 
-Run: `cd engine-go && go test ./internal/store -run 'TestSQLiteExistingDBSmoke|TestPostgresMigrationLedger|TestRestoreAllOpenRooms' -v`
+Run: `cd engine-go && go test ./internal/store ./internal/hub -run 'TestSQLiteExistingDBSmoke|TestPostgresMigrationLedger|TestRestoreAllOpenRooms|TestRoomCapacityEvictsIdleRoom' -v`
 Expected: PASS on SQLite; PostgreSQL test skips without `TEST_DATABASE_URL`.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add engine-go/internal/store/sqlite.go engine-go/internal/store/postgres_migrations.go engine-go/internal/store/postgres.go engine-go/internal/store/store.go engine-go/internal/store/postgres_migrations_test.go engine-go/internal/store/restore_test.go engine-go/internal/hub/room.go engine-go/cmd/lineops-server/main.go engine-go/internal/store/migrations
-git commit -m "feat: align storage migrations and restore open rooms"
+git add engine-go/internal/store/sqlite.go engine-go/internal/store/postgres_migrations.go engine-go/internal/store/postgres.go engine-go/internal/store/store.go engine-go/internal/store/postgres_migrations_test.go engine-go/internal/store/restore_test.go engine-go/internal/hub/ws.go engine-go/internal/hub/room.go engine-go/internal/hub/capacity_test.go engine-go/internal/httpapi/router.go engine-go/cmd/lineops-server/main.go engine-go/internal/store/migrations
+git commit -m "feat: align storage, restore and room capacity with Node"
 ```
 
 ---
