@@ -324,6 +324,22 @@ func TestRoomCreationNotHardCappedByMaxRooms(t *testing.T) {
 	}
 }
 
+func TestOpenStandOwnerMapping(t *testing.T) {
+	// Node's ownerOf: built-in desks are shared (empty owner); every other
+	// login owns its shifts. Registration uses the same helper as login.
+	for login, want := range map[string]string{
+		"":           "",
+		"dispatcher": "",
+		"chief":      "",
+		"lineops":    "",
+		"open1":      "open1",
+	} {
+		if got := openStandOwner(login); got != want {
+			t.Fatalf("openStandOwner(%q) = %q, want %q", login, got, want)
+		}
+	}
+}
+
 func TestClosedStandStillRequiresPassword(t *testing.T) {
 	d := testDeps(t)
 	d.Runtime = RuntimeConfig{Registration: true, Docs: true, Version: "dev", MaxRooms: 5}
