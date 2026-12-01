@@ -170,5 +170,9 @@
     "WS /ws out:state",
     "WS /ws out:tick",
     "WS /ws out:toast"
+  ],
+  "wsExcluded": [
+    "WS /ws in:easter_egg",
+    "WS /ws out:easter_egg"
   ]
 }
