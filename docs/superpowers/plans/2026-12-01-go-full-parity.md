@@ -181,6 +181,8 @@ git commit -m "feat: add persisted shift access and PIN handling"
 - Modify: `engine-go/internal/httpapi/auth.go:109-203`
 - Modify: `engine-go/internal/httpapi/auth.go:280-313`
 - Modify: `engine-go/internal/httpapi/routes_test.go:352-389` — replace the old `TestRegisterRejectsShiftLeadAndAllowsDispatcher` with the new contract test.
+- Modify: `engine-go/internal/httpapi/rooms.go:156-164` — `/api/shift/access` reads the stored PIN and members from Task 2.
+- Test: `engine-go/internal/httpapi/shift_access_test.go` — assert stored PIN/members are exposed by the handler.
 
 **Interfaces:**
 - Consumes: Task 2 `openShiftAccess`, `isShiftMember`, `grantShiftMember`.
@@ -394,13 +396,20 @@ git commit -m "feat: add runtime flags and parity health contract"
 - Modify: `engine-go/internal/store/sqlite.go:16-31,128-178`
 - Create: `engine-go/internal/store/postgres_migrations.go`
 - Modify: `engine-go/internal/store/postgres.go:58-82`
+- Modify: `engine-go/internal/store/store.go:130-162`
+- Modify: `engine-go/internal/store/sqlite.go` and `postgres.go` for `ListOpenRooms`
+- Modify: `engine-go/internal/hub/room.go` for `RestoreAll`
+- Modify: `engine-go/cmd/lineops-server/main.go:92-104`
 - Create: `engine-go/internal/store/postgres_migrations_test.go`
+- Create: `engine-go/internal/store/restore_test.go`
 
 **Interfaces:**
-- Consumes: existing `server/migrations/001..006`, Task 2 `shift_access`.
+- Consumes: existing `server/migrations/001..006`, existing snapshots, Task 2 `shift_access`.
 - Produces:
   - `var postgresMigrationStatements []string`
   - `func (s *postgresStore) migrate() error` applying `CREATE TABLE IF NOT EXISTS`, `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, and a `schema_migrations` ledger.
+  - `ListOpenRooms() ([]Room, error)` on `Store`.
+  - `func (m *RoomManager) RestoreAll(st store.Store, fallbackSnapshot []byte) error` restoring every open room from its latest snapshot.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -415,14 +424,20 @@ func TestPostgresMigrationLedger(t *testing.T) {
 	// Skip unless TEST_DATABASE_URL is set.
 	// OpenPostgres, then SELECT version FROM schema_migrations and assert 001..007.
 }
+
+func TestRestoreAllOpenRooms(t *testing.T) {
+	// Create two rooms in a temp SQLite store: one open with a snapshot,
+	// one closed. RestoreAll must restore only the open room.
+	// A room+pin login against the restored manager must not return 410.
+}
 ```
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `cd engine-go && go test ./internal/store -run 'TestSQLiteExistingDBSmoke|TestPostgresMigrationLedger' -v`
-Expected: FAIL on missing columns/ledger or skip without `TEST_DATABASE_URL`.
+Run: `cd engine-go && go test ./internal/store -run 'TestSQLiteExistingDBSmoke|TestPostgresMigrationLedger|TestRestoreAllOpenRooms' -v`
+Expected: FAIL on missing columns/ledger, or fail because `ListOpenRooms`/`RestoreAll` are undefined; PostgreSQL test skips without `TEST_DATABASE_URL`.
 
-- [ ] **Step 3: Implement PostgreSQL migrations**
+- [ ] **Step 3: Implement PostgreSQL migrations and open-room restore**
 
 Move the SQLite-compatible migration statements into `postgres_migrations.go`:
 - create all tables from `server/migrations/001..006`;
@@ -431,16 +446,22 @@ Move the SQLite-compatible migration statements into `postgres_migrations.go`:
 - insert each version into `schema_migrations` in a transaction;
 - keep every statement idempotent for existing Node-created databases.
 
+Add restore parity:
+- `Store.ListOpenRooms() ([]Room, error)` returns rooms with `closed_at IS NULL`, newest first;
+- `RoomManager.RestoreAll(st, fallbackSnapshot)` calls `Reopen` for each open code, logs a failure for one room and continues the rest;
+- `cmd/lineops-server/main.go` calls `rooms.RestoreAll(st, snapshot)` before `NewRouter`;
+- add a test that a restored room accepts `room + pin` login instead of `410 room_closed`.
+
 - [ ] **Step 4: Run the tests to verify they pass**
 
-Run: `cd engine-go && go test ./internal/store -run 'TestSQLiteExistingDBSmoke|TestPostgresMigrationLedger' -v`
+Run: `cd engine-go && go test ./internal/store -run 'TestSQLiteExistingDBSmoke|TestPostgresMigrationLedger|TestRestoreAllOpenRooms' -v`
 Expected: PASS on SQLite; PostgreSQL test skips without `TEST_DATABASE_URL`.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add engine-go/internal/store/sqlite.go engine-go/internal/store/postgres_migrations.go engine-go/internal/store/postgres.go engine-go/internal/store/postgres_migrations_test.go engine-go/internal/store/migrations
-git commit -m "feat: align SQLite and PostgreSQL migrations with Node"
+git add engine-go/internal/store/sqlite.go engine-go/internal/store/postgres_migrations.go engine-go/internal/store/postgres.go engine-go/internal/store/store.go engine-go/internal/store/postgres_migrations_test.go engine-go/internal/store/restore_test.go engine-go/internal/hub/room.go engine-go/cmd/lineops-server/main.go engine-go/internal/store/migrations
+git commit -m "feat: align storage migrations and restore open rooms"
 ```
 
 ---
