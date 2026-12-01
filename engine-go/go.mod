@@ -3,6 +3,7 @@ module github.com/dimk-charg3d/lineops/engine-go
 go 1.26.0
 
 require (
+	github.com/gorilla/websocket v1.5.3
 	golang.org/x/crypto v0.58.0
 	golang.org/x/net v0.61.0
 	modernc.org/sqlite v1.29.10
