@@ -65,6 +65,10 @@ type Deps struct {
 	LoginLimit  int
 	LoginWindow time.Duration
 
+	// TrustedProxies is a list of CIDRs allowed to set X-Forwarded-For.
+	// Default: none — a direct client cannot spoof its rate-limit bucket.
+	TrustedProxies []string
+
 	// Logger is optional; it receives startup and panic diagnostics.
 	Logger *log.Logger
 }
@@ -84,7 +88,6 @@ var (
 	loginIDPattern  = regexp.MustCompile(`^[a-z0-9._-]{3,32}$`)
 	requestIDOK     = regexp.MustCompile(`^[\w.-]{6,64}$`)
 	deviceIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
-	privateIP       = regexp.MustCompile(`(?i)^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$|fc|fd|::ffff:(127|10|192\.168)\.)`)
 	reservedLogins  = map[string]bool{
 		"dispatcher": true, "chief": true, "admin": true, "root": true,
 		"system": true, "lineops": true, "engineer": true, "support": true, "api": true,
@@ -114,8 +117,25 @@ type deps struct {
 	Deps
 	limiter   *loginLimiter
 	metrics   *metrics
+	trusted   []*net.IPNet
+	owned     *ownerRooms
 	dummyHash string
 	log       *log.Logger
+}
+
+// ownerRooms maps a login to its open room. hub.RoomManager has no listing
+// API, so this process-local index is how a returning login reuses its shift.
+type ownerRooms struct {
+	mu      sync.Mutex
+	byOwner map[string]string
+}
+
+func (o *ownerRooms) forget(login, code string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.byOwner[login] == code {
+		delete(o.byOwner, login)
+	}
 }
 
 // NewRouter builds the full HTTP handler: API routes, /ws and the SPA
@@ -158,6 +178,8 @@ func NewRouter(d Deps) http.Handler {
 	}
 	r.limiter = &loginLimiter{limit: r.LoginLimit, window: r.LoginWindow, now: r.Now}
 	r.metrics = newMetrics(r.Now)
+	r.trusted = parseTrustedProxies(r.TrustedProxies, r.Logger)
+	r.owned = &ownerRooms{byOwner: map[string]string{}}
 	if hash, err := auth.HashPassword("x"); err == nil {
 		r.dummyHash = hash // constant work for unknown logins
 	}
@@ -180,7 +202,7 @@ func NewRouter(d Deps) http.Handler {
 
 	var h http.Handler = mux
 	h = withCORS(h)
-	h = withMetrics(r.metrics, h)
+	h = withMetrics(r.metrics, mux, h)
 	h = withRecovery(r.Logger, h)
 	h = withRequestID(h)
 	return h
@@ -235,12 +257,28 @@ func withRecovery(logger *log.Logger, next http.Handler) http.Handler {
 	})
 }
 
-func withMetrics(m *metrics, next http.Handler) http.Handler {
+func withMetrics(m *metrics, mux *http.ServeMux, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK, reqID: requestID(r)}
 		next.ServeHTTP(rec, r)
-		m.observe(r.Method, r.URL.Path, rec.status)
+		m.observe(r.Method, routeLabel(mux, r), rec.status)
 	})
+}
+
+// routeLabel uses ServeMux's matched pattern, never the raw URL path: an
+// attacker-controlled path must not create an unbounded metric series.
+func routeLabel(mux *http.ServeMux, r *http.Request) string {
+	_, pattern := mux.Handler(r)
+	switch pattern {
+	case "":
+		return "unmatched"
+	case "/":
+		return "SPA"
+	case "/api/":
+		return "unmatched"
+	default:
+		return pattern
+	}
 }
 
 // statusRecorder keeps the response status for metrics while preserving the
@@ -358,25 +396,58 @@ func readCredentials(r *http.Request) (credentials, error) {
 	return body, nil
 }
 
-func clientIP(r *http.Request) string {
-	remote := strings.Split(r.RemoteAddr, ":")[0]
-	if remote == "" {
-		remote = "?"
+// parseTrustedProxies turns configured CIDRs into networks whose
+// X-Forwarded-For may be trusted. Bad entries are ignored with a warning.
+func parseTrustedProxies(cidrs []string, logger *log.Logger) []*net.IPNet {
+	var out []*net.IPNet
+	for _, entry := range cidrs {
+		_, network, err := net.ParseCIDR(strings.TrimSpace(entry))
+		if err != nil {
+			if logger != nil {
+				logger.Printf("LINEOPS_TRUSTED_PROXIES: неверный CIDR %q: %v", entry, err)
+			}
+			continue
+		}
+		out = append(out, network)
 	}
-	if !privateIP.MatchString(remote) {
-		return remote
+	return out
+}
+
+// clientIP derives the rate-limit key from the TCP peer. X-Forwarded-For is
+// consulted only when that peer belongs to an explicitly configured proxy
+// CIDR; a direct client cannot rotate the header to evade the limit.
+func clientIP(r *http.Request, trusted []*net.IPNet) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		// RemoteAddr without a port can still be a bare IPv6 address.
+		host = strings.Trim(r.RemoteAddr, "[]")
 	}
-	chain := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
-	for i := len(chain) - 1; i >= 0; i-- {
-		ip := strings.TrimSpace(chain[i])
-		if ip != "" && !privateIP.MatchString(ip) {
-			return ip
+	peer := net.ParseIP(host)
+	if peer == nil {
+		if host == "" {
+			return "?"
+		}
+		return host
+	}
+	trustedPeer := false
+	for _, network := range trusted {
+		if network.Contains(peer) {
+			trustedPeer = true
+			break
 		}
 	}
-	if len(chain) > 0 && strings.TrimSpace(chain[0]) != "" {
-		return strings.TrimSpace(chain[0])
+	if !trustedPeer {
+		return peer.String()
 	}
-	return remote
+	// The rightmost hop was appended by the trusted proxy and cannot be
+	// forged by the original caller.
+	chain := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+	for i := len(chain) - 1; i >= 0; i-- {
+		if ip := net.ParseIP(strings.TrimSpace(chain[i])); ip != nil {
+			return ip.String()
+		}
+	}
+	return peer.String()
 }
 
 // --- endpoints ------------------------------------------------------------
@@ -411,7 +482,7 @@ func (d *deps) register(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *deps) loginAttempt(w http.ResponseWriter, r *http.Request, register bool) {
-	if retry, ok := d.limiter.allow(clientIP(r)); !ok {
+	if retry, ok := d.limiter.allow(clientIP(r, d.trusted)); !ok {
 		w.Header().Set("Retry-After", strconv.FormatInt(retry, 10))
 		writeError(w, r, http.StatusTooManyRequests, "too_many_attempts")
 		return
@@ -511,7 +582,7 @@ func (d *deps) createRoom(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if retry, ok := d.limiter.allow(clientIP(r)); !ok {
+	if retry, ok := d.limiter.allow(clientIP(r, d.trusted)); !ok {
 		w.Header().Set("Retry-After", strconv.FormatInt(retry, 10))
 		writeError(w, r, http.StatusTooManyRequests, "too_many_attempts")
 		return
@@ -541,6 +612,7 @@ func (d *deps) closeRoom(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusNotFound, "room_closed")
 		return
 	}
+	d.owned.forget(claims.Login, claims.Room)
 	if d.Store != nil {
 		if room, err := d.Store.GetRoom(claims.Room); err == nil && room != nil {
 			now := d.Now().UnixMilli()
@@ -577,6 +649,16 @@ func tokenFromRequest(r *http.Request) string {
 // --- helpers --------------------------------------------------------------
 
 func (d *deps) newRoom(login string) (string, error) {
+	d.owned.mu.Lock()
+	defer d.owned.mu.Unlock()
+	// A returning login reuses its still-open shift instead of accumulating
+	// rooms (server/app.mjs:1298-1345 pickRoomFor).
+	if code := d.owned.byOwner[login]; code != "" {
+		if _, ok := d.Rooms.Get(code); ok {
+			return code, nil
+		}
+		delete(d.owned.byOwner, login)
+	}
 	var last error
 	for i := 0; i < 8; i++ {
 		code := randomRoomCode()
@@ -597,6 +679,7 @@ func (d *deps) newRoom(login string) (string, error) {
 				return "", err
 			}
 		}
+		d.owned.byOwner[login] = code
 		return code, nil
 	}
 	if last != nil {
