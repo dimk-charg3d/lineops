@@ -59,6 +59,7 @@ type deps struct {
 	log       *log.Logger
 	revokedMu sync.RWMutex
 	revoked   map[string]int64
+	accessMu  sync.Mutex
 }
 
 // ownerRooms maps a login to its open room. hub.RoomManager has no listing
