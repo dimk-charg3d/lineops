@@ -55,6 +55,40 @@ func OpenPostgres(dsn string) (Store, error) {
 
 func (s *postgresStore) Close() error { return s.db.Close() }
 
+// sealedValuePrefix is the auth.Seal wire prefix (server/seal.mjs PREFIX).
+// pgJSONValue only unwraps a quoted string carrying it, so a plain JSON string
+// payload is never mistaken for a sealed value.
+const sealedValuePrefix = "enc1:"
+
+// pgJSONParam makes a sealed value valid for a JSONB column, matching
+// sealer.pgJson in server/seal.mjs:73: a sealed string becomes a JSON string
+// literal, while an unsealed JSON object is already valid and passes through.
+func pgJSONParam(sealed string) string {
+	if sealed == "" || json.Valid([]byte(sealed)) {
+		return sealed
+	}
+	b, err := json.Marshal(sealed)
+	if err != nil {
+		return sealed // marshaling a string cannot fail
+	}
+	return string(b)
+}
+
+// pgJSONValue normalizes a column read for auth.Open. Node stores a sealed
+// value as a JSON string (`"enc1:..."`) in JSONB and in TEXT columns; older Go
+// rows hold the bare `enc1:...`. Both forms are accepted, while a plain JSON
+// object/string passes through unchanged.
+func pgJSONValue(raw string) string {
+	if raw == "" || strings.HasPrefix(raw, sealedValuePrefix) {
+		return raw
+	}
+	var s string
+	if json.Unmarshal([]byte(raw), &s) == nil && strings.HasPrefix(s, sealedValuePrefix) {
+		return s
+	}
+	return raw
+}
+
 func (s *postgresStore) sealJSON(raw json.RawMessage, aad string) (string, error) {
 	plain := "{}"
 	if len(raw) > 0 {
@@ -63,11 +97,15 @@ func (s *postgresStore) sealJSON(raw json.RawMessage, aad string) (string, error
 		}
 		plain = string(raw)
 	}
-	return auth.Seal([]byte(plain), aad, s.key)
+	sealed, err := auth.Seal([]byte(plain), aad, s.key)
+	if err != nil {
+		return "", err
+	}
+	return pgJSONParam(sealed), nil
 }
 
 func (s *postgresStore) openJSON(raw, aad string) (json.RawMessage, error) {
-	plain, err := auth.Open(raw, aad, s.key)
+	plain, err := auth.Open(pgJSONValue(raw), aad, s.key)
 	if err != nil {
 		return nil, err
 	}
@@ -274,7 +312,7 @@ func (s *postgresStore) GetRoom(code string) (*Room, error) {
 }
 
 func (s *postgresStore) ListRooms(closedOnly bool, owner string, limit int) ([]Room, error) {
-	q := `SELECT code, created_at, last_desk_at, closed_at, COALESCE(close_reason, ''), COALESCE(owner, ''), COALESCE(summary, '') FROM rooms WHERE 1=1`
+	q := `SELECT code, created_at, last_desk_at, closed_at, COALESCE(close_reason, ''), COALESCE(owner, ''), COALESCE(summary::text, '') FROM rooms WHERE 1=1`
 	args := []any{}
 	idx := 1
 	if closedOnly {
@@ -337,7 +375,7 @@ func (s *postgresStore) UpsertRoom(r Room) error {
 func (s *postgresStore) ListOpenRooms() ([]Room, error) {
 	rows, err := s.db.Query(`
 		SELECT code, created_at, last_desk_at, closed_at, COALESCE(close_reason, ''),
-		       COALESCE(owner, ''), COALESCE(summary, '')
+		       COALESCE(owner, ''), COALESCE(summary::text, '')
 		FROM rooms WHERE closed_at IS NULL
 		ORDER BY created_at DESC, code DESC`)
 	if err != nil {

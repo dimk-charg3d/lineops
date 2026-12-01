@@ -15,21 +15,22 @@ type postgresMigration struct {
 }
 
 // postgresMigrations mirrors server/migrations/001..006 and adds the Go-only
-// 007 chat update columns. The payload columns use TEXT instead of Node's JSONB:
-// the Go sealer writes a sealed string verbatim, while Node wraps it with
-// sealer.pgJson() before writing to JSONB. TEXT keeps both writers readable and
-// lets Go scan the value without a JSON layer; every column name still matches
-// Node, so CREATE TABLE IF NOT EXISTS is a no-op on a Node-created database.
+// 007 chat update columns. Payload columns are JSONB exactly as in Node: the
+// store wraps a sealed string with pgJSONParam (Node's sealer.pgJson) before
+// writing, so the column always holds valid JSON, and openJSON accepts both the
+// wrapped and the bare sealed form. Every column name and type matches Node, so
+// CREATE TABLE IF NOT EXISTS/ADD COLUMN IF NOT EXISTS is a no-op on a
+// Node-created database.
 var postgresMigrations = []postgresMigration{
 	{
 		version: "001_init.sql",
 		statements: []string{
 			`CREATE TABLE IF NOT EXISTS users (login TEXT PRIMARY KEY, pass_hash TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('DISPATCHER', 'SHIFT_LEAD')))`,
 			`CREATE TABLE IF NOT EXISTS rooms (code TEXT PRIMARY KEY, created_at BIGINT NOT NULL, last_desk_at BIGINT NOT NULL, closed_at BIGINT, close_reason TEXT)`,
-			`CREATE TABLE IF NOT EXISTS events (id BIGSERIAL PRIMARY KEY, ts BIGINT NOT NULL, actor TEXT NOT NULL, type TEXT NOT NULL, data TEXT NOT NULL DEFAULT '{}', room TEXT)`,
-			`CREATE TABLE IF NOT EXISTS commands (id BIGSERIAL PRIMARY KEY, ts BIGINT NOT NULL, sim_sec DOUBLE PRECISION NOT NULL, actor TEXT NOT NULL, role TEXT NOT NULL, type TEXT NOT NULL, payload TEXT NOT NULL DEFAULT '{}', room TEXT)`,
-			`CREATE TABLE IF NOT EXISTS decisions (id BIGSERIAL PRIMARY KEY, ts BIGINT NOT NULL, sim_sec DOUBLE PRECISION NOT NULL, task_id TEXT NOT NULL, stand TEXT, priority TEXT, eta_min DOUBLE PRECISION, intuitive_eta_min DOUBLE PRECISION, audit_ok BOOLEAN, data TEXT NOT NULL DEFAULT '{}', room TEXT)`,
-			`CREATE TABLE IF NOT EXISTS snapshots (id BIGSERIAL PRIMARY KEY, ts BIGINT NOT NULL, sim_sec DOUBLE PRECISION NOT NULL, data TEXT NOT NULL DEFAULT '{}', room TEXT)`,
+			`CREATE TABLE IF NOT EXISTS events (id BIGSERIAL PRIMARY KEY, ts BIGINT NOT NULL, actor TEXT NOT NULL, type TEXT NOT NULL, data JSONB NOT NULL DEFAULT '{}'::jsonb, room TEXT)`,
+			`CREATE TABLE IF NOT EXISTS commands (id BIGSERIAL PRIMARY KEY, ts BIGINT NOT NULL, sim_sec DOUBLE PRECISION NOT NULL, actor TEXT NOT NULL, role TEXT NOT NULL, type TEXT NOT NULL, payload JSONB NOT NULL DEFAULT '{}'::jsonb, room TEXT)`,
+			`CREATE TABLE IF NOT EXISTS decisions (id BIGSERIAL PRIMARY KEY, ts BIGINT NOT NULL, sim_sec DOUBLE PRECISION NOT NULL, task_id TEXT NOT NULL, stand TEXT, priority TEXT, eta_min DOUBLE PRECISION, intuitive_eta_min DOUBLE PRECISION, audit_ok BOOLEAN, data JSONB NOT NULL DEFAULT '{}'::jsonb, room TEXT)`,
+			`CREATE TABLE IF NOT EXISTS snapshots (id BIGSERIAL PRIMARY KEY, ts BIGINT NOT NULL, sim_sec DOUBLE PRECISION NOT NULL, data JSONB NOT NULL DEFAULT '{}'::jsonb, room TEXT)`,
 			`CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
 			`CREATE TABLE IF NOT EXISTS tg_links (chat_id BIGINT PRIMARY KEY, kind TEXT NOT NULL, worker_id TEXT, title TEXT, linked_at BIGINT NOT NULL, room TEXT)`,
 			`CREATE TABLE IF NOT EXISTS tg_msgs (chat_id BIGINT NOT NULL, message_id BIGINT NOT NULL, PRIMARY KEY (chat_id, message_id))`,
@@ -49,7 +50,7 @@ var postgresMigrations = []postgresMigration{
 	{
 		version: "003_shift_archive.sql",
 		statements: []string{
-			`ALTER TABLE rooms ADD COLUMN IF NOT EXISTS summary TEXT`,
+			`ALTER TABLE rooms ADD COLUMN IF NOT EXISTS summary JSONB`,
 		},
 	},
 	{

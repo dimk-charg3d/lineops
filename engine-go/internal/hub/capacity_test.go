@@ -107,4 +107,40 @@ func TestRoomCapacityEvictsIdleRoom(t *testing.T) {
 			t.Fatal("room B was created without a free slot")
 		}
 	})
+
+	t.Run("desk disconnect refreshes LastDeskAt", func(t *testing.T) {
+		nowMs = 1_000
+		st := newTestStore(t)
+		rooms := NewRoomManagerWith(opts)
+		t.Cleanup(rooms.CloseAll)
+
+		room, err := rooms.Create("AAAA", []byte(testSnapshot), st)
+		if err != nil {
+			t.Fatalf("create A: %v", err)
+		}
+		// A Telegram desk never refreshes the idle clock.
+		nowMs = 2_000
+		bot := deskClient("tg:lead")
+		room.Host.AddClient(bot)
+		if got := room.LastDeskAt(); got != 1_000 {
+			t.Fatalf("LastDeskAt after tg connect = %d, want 1000", got)
+		}
+		room.Host.RemoveClient(bot)
+		if got := room.LastDeskAt(); got != 1_000 {
+			t.Fatalf("LastDeskAt after tg disconnect = %d, want 1000", got)
+		}
+		// The last web desk leaving records the disconnect time, like Node's
+		// continuously refreshed lastDeskAt.
+		nowMs = 3_000
+		desk := deskClient("desk")
+		room.Host.AddClient(desk)
+		if got := room.LastDeskAt(); got != 3_000 {
+			t.Fatalf("LastDeskAt after desk connect = %d, want 3000", got)
+		}
+		nowMs = 4_000
+		room.Host.RemoveClient(desk)
+		if got := room.LastDeskAt(); got != 4_000 {
+			t.Fatalf("LastDeskAt after desk disconnect = %d, want 4000", got)
+		}
+	})
 }

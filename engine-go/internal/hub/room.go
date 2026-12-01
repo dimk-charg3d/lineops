@@ -84,14 +84,10 @@ func (m *RoomManager) create(code string, snapshot []byte, st store.Store, enfor
 		}
 	}
 	room := &Room{Code: code, Host: newShiftHost(code, eng, st, m.opts)}
+	// Idle time is counted from now, like Node's restoreAll/reopen
+	// (server/rooms.mjs:74,172): the desk could not return while the process
+	// was down, so a stored timestamp must not make the room look abandoned.
 	room.lastDeskAt.Store(m.opts.Now().UnixMilli())
-	// A returning room may already have a newer desk timestamp in the store.
-	// Prefer it so eviction order survives a restart.
-	if st != nil {
-		if stored, err := st.GetRoom(code); err == nil && stored != nil && stored.LastDeskAt > room.lastDeskAt.Load() {
-			room.lastDeskAt.Store(stored.LastDeskAt)
-		}
-	}
 	room.Host.onDesk = func() { room.lastDeskAt.Store(m.opts.Now().UnixMilli()) }
 	m.mu.Lock()
 	m.rooms[code] = room
@@ -118,7 +114,14 @@ func (m *RoomManager) makeRoom() error {
 		if room.Host.deskCount() > 0 {
 			continue
 		}
-		if idle == nil || room.LastDeskAt() < idle.LastDeskAt() {
+		if idle == nil {
+			idle = room
+			continue
+		}
+		at, idleAt := room.LastDeskAt(), idle.LastDeskAt()
+		// Equal timestamps fall back to the code so map iteration order can
+		// never change which room is evicted.
+		if at < idleAt || (at == idleAt && room.Code < idle.Code) {
 			idle = room
 		}
 	}
@@ -139,7 +142,12 @@ func (m *RoomManager) archiveEvicted(room *Room) {
 		return
 	}
 	stored, err := st.GetRoom(room.Code)
-	if err != nil || stored == nil {
+	if err != nil {
+		log.Printf("hub: skip evicted room %s archive: %v", room.Code, err)
+		return
+	}
+	if stored == nil {
+		log.Printf("hub: skip evicted room %s archive: no stored room", room.Code)
 		return
 	}
 	now := m.opts.Now().UnixMilli()
@@ -227,14 +235,12 @@ func (m *RoomManager) RestoreAll(st store.Store, fallbackSnapshot []byte) error 
 		if latest, err := st.LatestSnapshot(code); err == nil && latest != nil && len(latest.Data) > 0 {
 			snapshot = latest.Data
 		}
-		room, err := m.create(code, snapshot, st, false)
-		if err != nil {
+		if _, err := m.create(code, snapshot, st, false); err != nil {
 			log.Printf("hub: restore room %s: %v", code, err)
 			continue
 		}
-		if stored.LastDeskAt > room.LastDeskAt() {
-			room.lastDeskAt.Store(stored.LastDeskAt)
-		}
+		// create resets the idle clock to now; the stored LastDeskAt is
+		// deliberately ignored, matching "время простоя считается заново".
 	}
 	return nil
 }
@@ -372,7 +378,7 @@ func (h *ShiftHost) Tick() {
 
 // AddClient sends the first full state only after ws.go has queued ready.
 func (h *ShiftHost) AddClient(c *Client) {
-	if c.Role() == RoleDispatcher || c.Role() == RoleShiftLead {
+	if isWebDesk(c) {
 		if h.onDesk != nil {
 			h.onDesk()
 		}
@@ -397,15 +403,23 @@ func (h *ShiftHost) AddClient(c *Client) {
 }
 
 func (h *ShiftHost) RemoveClient(c *Client) {
+	wasDesk := isWebDesk(c)
 	h.mu.Lock()
 	_, ok := h.clients[c]
 	delete(h.clients, c)
 	h.mu.Unlock()
-	if ok {
-		h.broadcast(map[string]any{
-			"t": "presence", "engineers": h.engineerIDs(), "desks": h.deskList(),
-		}, false)
+	if !ok {
+		return
 	}
+	// Node refreshes lastDeskAt continuously while a desk is connected, so its
+	// last value is effectively the disconnect time. Record it when the last
+	// web desk leaves; another connected desk already refreshed it on connect.
+	if wasDesk && h.deskCount() == 0 && h.onDesk != nil {
+		h.onDesk()
+	}
+	h.broadcast(map[string]any{
+		"t": "presence", "engineers": h.engineerIDs(), "desks": h.deskList(),
+	}, false)
 }
 
 func (h *ShiftHost) clientsSnapshot() []*Client {
@@ -543,19 +557,23 @@ func (h *ShiftHost) engineerIDs() []string {
 	return out
 }
 
-// deskCount counts web desk clients. A Telegram lead bot does not keep a shift
-// alive, matching deskCount() in server/rooms.mjs:87-90.
+// isWebDesk reports a human desk socket. A Telegram lead bot does not keep a
+// shift alive, matching deskCount() in server/rooms.mjs:87-90.
+func isWebDesk(c *Client) bool {
+	role := c.Role()
+	if role != RoleDispatcher && role != RoleShiftLead {
+		return false
+	}
+	return !strings.HasPrefix(c.Login(), "tg:")
+}
+
+// deskCount counts web desk clients (Telegram bots excluded).
 func (h *ShiftHost) deskCount() int {
 	count := 0
 	for _, c := range h.clientsSnapshot() {
-		role := c.Role()
-		if role != RoleDispatcher && role != RoleShiftLead {
-			continue
+		if isWebDesk(c) {
+			count++
 		}
-		if strings.HasPrefix(c.Login(), "tg:") {
-			continue
-		}
-		count++
 	}
 	return count
 }
