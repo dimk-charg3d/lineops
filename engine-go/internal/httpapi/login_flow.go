@@ -242,6 +242,11 @@ func (d *deps) engineerPin() string {
 		}
 		return ""
 	}
+	// Node prints a freshly generated PIN exactly once (server/index.mjs:126);
+	// an env PIN and an already persisted PIN never reach this point.
+	if d.log != nil {
+		d.log.Printf("PIN инженеров сгенерирован: %s (задайте LINEOPS_ENGINEER_PIN, чтобы выбрать свой)", pin)
+	}
 	return pin
 }
 
