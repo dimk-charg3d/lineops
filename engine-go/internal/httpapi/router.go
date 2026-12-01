@@ -93,8 +93,13 @@ func NewRouter(d Deps) http.Handler {
 		// indistinguishable from a real deployment. Fail loudly at wiring time.
 		panic("httpapi: Deps.Users is required (use store.OpenSQLite)")
 	}
+	if r.Runtime.MaxRooms <= 0 {
+		r.Runtime.MaxRooms = DefaultMaxRooms
+	}
 	if r.Rooms == nil {
-		r.Rooms = hub.NewRoomManager()
+		// A manager supplied by a caller (tests, cmd/lineops-server) keeps its
+		// own options; only the router-built default inherits Runtime.MaxRooms.
+		r.Rooms = hub.NewRoomManagerWith(hub.Options{MaxRooms: r.Runtime.MaxRooms})
 	}
 	if len(r.Secret) == 0 {
 		// Tokens signed with a per-process key cannot survive a restart; log it
@@ -121,9 +126,6 @@ func NewRouter(d Deps) http.Handler {
 	}
 	if r.Runtime.Version == "" {
 		r.Runtime.Version = "dev"
-	}
-	if r.Runtime.MaxRooms <= 0 {
-		r.Runtime.MaxRooms = DefaultMaxRooms
 	}
 	if r.Logger == nil {
 		r.Logger = log.Default()

@@ -61,8 +61,11 @@ type Options struct {
 	WriteTimeout  time.Duration
 	DeskRate      RateLimit
 	EngineerRate  RateLimit
-	Now           func() time.Time
-	IsRevoked     func(jti, sid string) bool
+	// MaxRooms caps simultaneously open shifts; a full manager evicts the
+	// oldest room without a desk client (server/rooms.mjs maxRooms = 5).
+	MaxRooms  int
+	Now       func() time.Time
+	IsRevoked func(jti, sid string) bool
 }
 
 // DefaultOptions returns the values from server/app.mjs:56,86,97-99,107.
@@ -79,6 +82,7 @@ func DefaultOptions() Options {
 		WriteTimeout:  2 * time.Second,
 		DeskRate:      RateLimit{PerSec: 30, Burst: 300},
 		EngineerRate:  RateLimit{PerSec: 5, Burst: 60},
+		MaxRooms:      5,
 	}
 }
 
@@ -116,6 +120,9 @@ func (o Options) withDefaults() Options {
 	}
 	if o.EngineerRate.Burst <= 0 {
 		o.EngineerRate = d.EngineerRate
+	}
+	if o.MaxRooms <= 0 {
+		o.MaxRooms = d.MaxRooms
 	}
 	if o.Now == nil {
 		o.Now = time.Now

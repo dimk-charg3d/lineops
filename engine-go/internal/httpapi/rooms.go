@@ -15,6 +15,7 @@ import (
 
 	"github.com/dimk-charg3d/lineops/engine-go/internal/auth"
 	"github.com/dimk-charg3d/lineops/engine-go/internal/engine"
+	"github.com/dimk-charg3d/lineops/engine-go/internal/hub"
 	"github.com/dimk-charg3d/lineops/engine-go/internal/store"
 )
 
@@ -100,6 +101,11 @@ func (d *deps) allocateRoom(login string, reuse bool) (string, error) {
 		}
 		if _, err := d.Rooms.Create(code, d.Snapshot, d.Store); err != nil {
 			last = err
+			// A full manager already tried to evict an idle shift: retrying
+			// with another code would evict another one.
+			if errors.Is(err, hub.ErrNoFreeRooms) {
+				return "", err
+			}
 			if strings.Contains(err.Error(), "already exists") {
 				continue
 			}

@@ -55,32 +55,6 @@ func OpenPostgres(dsn string) (Store, error) {
 
 func (s *postgresStore) Close() error { return s.db.Close() }
 
-func (s *postgresStore) migrate() error {
-	stmts := []string{
-		`CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at BIGINT NOT NULL)`,
-		`CREATE TABLE IF NOT EXISTS users (login TEXT PRIMARY KEY, pass_hash TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('DISPATCHER', 'SHIFT_LEAD')))`,
-		`CREATE TABLE IF NOT EXISTS rooms (code TEXT PRIMARY KEY, created_at BIGINT NOT NULL, last_desk_at BIGINT NOT NULL, closed_at BIGINT, close_reason TEXT, owner TEXT, summary TEXT)`,
-		`CREATE TABLE IF NOT EXISTS events (id BIGSERIAL PRIMARY KEY, ts BIGINT NOT NULL, actor TEXT NOT NULL, type TEXT NOT NULL, data TEXT NOT NULL DEFAULT '{}', room TEXT)`,
-		`CREATE TABLE IF NOT EXISTS commands (id BIGSERIAL PRIMARY KEY, ts BIGINT NOT NULL, sim_sec DOUBLE PRECISION NOT NULL, actor TEXT NOT NULL, role TEXT NOT NULL, type TEXT NOT NULL, payload TEXT NOT NULL DEFAULT '{}', room TEXT)`,
-		`CREATE TABLE IF NOT EXISTS decisions (id BIGSERIAL PRIMARY KEY, ts BIGINT NOT NULL, sim_sec DOUBLE PRECISION NOT NULL, task_id TEXT NOT NULL, stand TEXT, priority TEXT, eta_min DOUBLE PRECISION, intuitive_eta_min DOUBLE PRECISION, audit_ok BOOLEAN, data TEXT NOT NULL DEFAULT '{}', room TEXT)`,
-		`CREATE TABLE IF NOT EXISTS snapshots (id BIGSERIAL PRIMARY KEY, ts BIGINT NOT NULL, sim_sec DOUBLE PRECISION NOT NULL, data TEXT NOT NULL DEFAULT '{}', room TEXT)`,
-		`CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
-		`CREATE TABLE IF NOT EXISTS tg_links (chat_id BIGINT PRIMARY KEY, kind TEXT NOT NULL, worker_id TEXT, title TEXT, linked_at BIGINT NOT NULL, room TEXT)`,
-		`CREATE TABLE IF NOT EXISTS tg_msgs (chat_id BIGINT NOT NULL, message_id BIGINT NOT NULL, PRIMARY KEY (chat_id, message_id))`,
-		`CREATE TABLE IF NOT EXISTS chat_messages (id TEXT PRIMARY KEY, room TEXT NOT NULL, sender_id TEXT NOT NULL, sender_name TEXT NOT NULL, sender_role TEXT NOT NULL, stand TEXT, tail TEXT, recipient_id TEXT NOT NULL, text TEXT NOT NULL, photo_url TEXT, video_url TEXT, file_url TEXT, file_name TEXT, file_size BIGINT, audio_url TEXT, audio_duration DOUBLE PRECISION, transcription TEXT, edited BOOLEAN NOT NULL DEFAULT FALSE, edited_at BIGINT, deleted_for_everyone BOOLEAN NOT NULL DEFAULT FALSE, reactions TEXT NOT NULL DEFAULT '{}', created_at BIGINT NOT NULL)`,
-		`CREATE TABLE IF NOT EXISTS handled_cids (cid TEXT PRIMARY KEY, ts BIGINT NOT NULL, result TEXT NOT NULL, room TEXT)`,
-		`CREATE INDEX IF NOT EXISTS idx_events_room_id ON events (room, id DESC)`,
-		`CREATE INDEX IF NOT EXISTS idx_commands_room_id ON commands (room, id DESC)`,
-		`CREATE INDEX IF NOT EXISTS idx_chat_messages_room_created ON chat_messages (room, created_at)`,
-	}
-	for _, stmt := range stmts {
-		if _, err := s.db.Exec(stmt); err != nil {
-			return fmt.Errorf("store: postgres migrate: %w", err)
-		}
-	}
-	return nil
-}
-
 func (s *postgresStore) sealJSON(raw json.RawMessage, aad string) (string, error) {
 	plain := "{}"
 	if len(raw) > 0 {
@@ -358,6 +332,39 @@ func (s *postgresStore) UpsertRoom(r Room) error {
 		ON CONFLICT(code) DO UPDATE SET created_at = EXCLUDED.created_at, last_desk_at = EXCLUDED.last_desk_at, closed_at = EXCLUDED.closed_at, close_reason = EXCLUDED.close_reason, owner = EXCLUDED.owner, summary = EXCLUDED.summary`,
 		r.Code, r.CreatedAt, r.LastDeskAt, closed, nullable(r.CloseReason), nullable(r.Owner), summary)
 	return err
+}
+
+func (s *postgresStore) ListOpenRooms() ([]Room, error) {
+	rows, err := s.db.Query(`
+		SELECT code, created_at, last_desk_at, closed_at, COALESCE(close_reason, ''),
+		       COALESCE(owner, ''), COALESCE(summary, '')
+		FROM rooms WHERE closed_at IS NULL
+		ORDER BY created_at DESC, code DESC`)
+	if err != nil {
+		return nil, fmt.Errorf("store: ListOpenRooms: %w", err)
+	}
+	defer rows.Close()
+	out := []Room{}
+	for rows.Next() {
+		var r Room
+		var closed sql.NullInt64
+		var summary string
+		if err := rows.Scan(&r.Code, &r.CreatedAt, &r.LastDeskAt, &closed, &r.CloseReason, &r.Owner, &summary); err != nil {
+			return nil, fmt.Errorf("store: ListOpenRooms: %w", err)
+		}
+		if closed.Valid {
+			v := closed.Int64
+			r.ClosedAt = &v
+		}
+		if summary != "" {
+			r.Summary, err = s.openJSON(summary, AADRoomsSummary)
+			if err != nil {
+				return nil, fmt.Errorf("store: rooms.%s: %w", r.Code, err)
+			}
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
 
 func (s *postgresStore) GetMeta(key string) (string, error) {
