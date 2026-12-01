@@ -15,30 +15,8 @@ import (
 
 	"github.com/dimk-charg3d/lineops/engine-go/internal/auth"
 	"github.com/dimk-charg3d/lineops/engine-go/internal/engine"
-	"github.com/dimk-charg3d/lineops/engine-go/internal/hub"
 	"github.com/dimk-charg3d/lineops/engine-go/internal/store"
 )
-
-func (d *deps) health(w http.ResponseWriter, r *http.Request) {
-	claims, err := auth.ParseAccessToken(tokenFromRequest(r), d.Secret)
-	if err != nil || claims.Room == "" {
-		claims = auth.Claims{}
-	}
-	body := map[string]any{
-		"ok":        true,
-		"openStand": false,
-		"uptimeSec": int64(d.metrics.uptime().Seconds()),
-	}
-	if claims.Role == hub.RoleDispatcher || claims.Role == hub.RoleShiftLead {
-		asked := strings.ToUpper(r.URL.Query().Get("room"))
-		if asked != "" && asked == claims.Room {
-			if room, ok := d.Rooms.Get(claims.Room); ok {
-				body["room"] = room.Code
-			}
-		}
-	}
-	writeJSON(w, r, http.StatusOK, body)
-}
 
 func (d *deps) createRoom(w http.ResponseWriter, r *http.Request) {
 	claims, ok := d.access(w, r)
@@ -113,6 +91,10 @@ func (d *deps) allocateRoom(login string, reuse bool) (string, error) {
 			}
 			delete(d.owned.byOwner, login)
 		}
+	}
+	// RoomManager.canCreate: never exceed the simultaneous-shift cap.
+	if d.Runtime.MaxRooms > 0 && len(d.Rooms.ListOpenCodes()) >= d.Runtime.MaxRooms {
+		return "", errors.New("httpapi: no free rooms")
 	}
 	var last error
 	for i := 0; i < 8; i++ {
@@ -581,12 +563,20 @@ func (d *deps) requestsStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *deps) docsUI(w http.ResponseWriter, r *http.Request) {
+	if !d.Runtime.Docs {
+		writeError(w, r, http.StatusNotFound, "not_found")
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(w, `<!doctype html><html><head><meta charset="utf-8"><title>LineOps API</title></head><body><h1>LineOps API</h1><p><a href="/api/openapi.json">OpenAPI JSON</a></p></body></html>`)
 }
 
 func (d *deps) openapiJSON(w http.ResponseWriter, r *http.Request) {
+	if !d.Runtime.Docs {
+		writeError(w, r, http.StatusNotFound, "not_found")
+		return
+	}
 	writeJSON(w, r, http.StatusOK, map[string]any{
 		"openapi": "3.0.3",
 		"info":    map[string]any{"title": "LineOps API", "version": "1.0.0"},

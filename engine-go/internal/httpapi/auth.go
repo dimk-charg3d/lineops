@@ -73,6 +73,7 @@ var (
 		"not_found":           "Адрес не найден",
 		"method_not_allowed":  "Этот адрес не принимает такой метод",
 		"login_required":      "Стенд закрыт: войдите под учётной записью",
+		"registration_closed": "Регистрация на этом сервере выключена",
 		"internal":            "Внутренняя ошибка сервера; сообщите requestId",
 	}
 )
@@ -111,6 +112,10 @@ func (d *deps) login(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *deps) register(w http.ResponseWriter, r *http.Request) {
+	if !d.Runtime.Registration {
+		writeError(w, r, http.StatusForbidden, "registration_closed")
+		return
+	}
 	d.loginAttempt(w, r, true)
 }
 
@@ -178,7 +183,12 @@ func (d *deps) loginAttempt(w http.ResponseWriter, r *http.Request, register boo
 	// Registration has no existing password to check: the validation above is
 	// the only gate. Login always verifies, including against a dummy hash for
 	// unknown users, so unknown logins cost the same as wrong passwords.
-	if !register && !auth.VerifyPassword(stored, body.Password) {
+	// On an open stand an existing account may log in with an empty password.
+	passwordOK := auth.VerifyPassword(stored, body.Password)
+	if d.Runtime.OpenStand && user != nil && body.Password == "" {
+		passwordOK = true
+	}
+	if !register && !passwordOK {
 		writeError(w, r, http.StatusUnauthorized, "invalid_credentials")
 		return
 	}
@@ -191,6 +201,15 @@ func (d *deps) loginAttempt(w http.ResponseWriter, r *http.Request, register boo
 	if body.Role == hub.RoleDispatcher || body.Role == hub.RoleShiftLead {
 		role = body.Role
 	}
+	if d.Runtime.OpenStand {
+		// server/app.mjs:1279,1315-1318: on an open stand registration always
+		// makes a dispatcher, and login keeps the account's own role.
+		if register {
+			role = hub.RoleDispatcher
+		} else {
+			role = user.Role
+		}
+	}
 	if role != hub.RoleDispatcher && role != hub.RoleShiftLead {
 		writeError(w, r, http.StatusBadRequest, "bad_role")
 		return
@@ -198,7 +217,16 @@ func (d *deps) loginAttempt(w http.ResponseWriter, r *http.Request, register boo
 	// A closed server has no anonymous stand: the room is resolved before the
 	// account is written, so a failed PIN or a full server does not burn the
 	// new login (server/app.mjs:1272-1292).
-	entered, apiErr := d.enterShift(login, role, body)
+	var entered enteredShift
+	var apiErr *apiError
+	switch {
+	case d.Runtime.OpenStand && register:
+		entered, apiErr = d.openStandEnter(login, "")
+	case d.Runtime.OpenStand:
+		entered, apiErr = d.openStandEnter(login, body.Room)
+	default:
+		entered, apiErr = d.enterShift(login, role, body)
+	}
 	if apiErr != nil {
 		writeError(w, r, apiErr.Status, apiErr.Code)
 		return
@@ -337,7 +365,13 @@ func (d *deps) accountCheck(w http.ResponseWriter, r *http.Request) {
 	if user != nil {
 		stored = user.PassHash
 	}
-	if !auth.VerifyPassword(stored, body.Password) || user == nil {
+	passwordOK := auth.VerifyPassword(stored, body.Password)
+	if d.Runtime.OpenStand && user != nil && body.Password == "" {
+		// server/app.mjs:1356: an open stand accepts an empty password for any
+		// existing account.
+		passwordOK = true
+	}
+	if !passwordOK || user == nil {
 		writeError(w, r, http.StatusUnauthorized, "invalid_credentials")
 		return
 	}

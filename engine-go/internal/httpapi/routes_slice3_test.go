@@ -40,10 +40,11 @@ func TestSlice3AuthRefreshLogoutRoleV1AndCopilot(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := NewRouter(Deps{
-		Users:  st,
-		Store:  st,
-		Rooms:  hub.NewRoomManager(),
-		Secret: []byte("test-secret-01234567890123456789"),
+		Users:   st,
+		Store:   st,
+		Rooms:   hub.NewRoomManager(),
+		Secret:  []byte("test-secret-01234567890123456789"),
+		Runtime: RuntimeConfig{Registration: true, Docs: true},
 	})
 
 	// Account check
