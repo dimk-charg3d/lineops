@@ -92,10 +92,6 @@ func (d *deps) allocateRoom(login string, reuse bool) (string, error) {
 			delete(d.owned.byOwner, login)
 		}
 	}
-	// RoomManager.canCreate: never exceed the simultaneous-shift cap.
-	if d.Runtime.MaxRooms > 0 && len(d.Rooms.ListOpenCodes()) >= d.Runtime.MaxRooms {
-		return "", errors.New("httpapi: no free rooms")
-	}
 	var last error
 	for i := 0; i < 8; i++ {
 		code := randomRoomCode()

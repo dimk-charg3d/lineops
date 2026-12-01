@@ -140,7 +140,7 @@ func NewRouter(d Deps) http.Handler {
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", r.health)
+	mux.HandleFunc("GET /healthz", r.healthz)
 	mux.HandleFunc("GET /api/health", r.health)
 	mux.HandleFunc("POST /api/login", r.login)
 	mux.HandleFunc("POST /api/register", r.register)
