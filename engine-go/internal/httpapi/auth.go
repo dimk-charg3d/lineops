@@ -61,6 +61,10 @@ var (
 		"weak_password":       "Пароль: не короче 8 знаков, не совпадает с логином",
 		"login_taken":         "Такой логин уже занят",
 		"bad_role":            "Роль рабочего места: DISPATCHER или SHIFT_LEAD",
+		"bad_shift_pin":       "Неверный код или PIN смены",
+		"lead_only":           "Создать смену может только начальник смены; диспетчер подключается по коду и PIN",
+		"shift_required":      "Укажите код и PIN смены: создаёт смену начальник смены",
+		"bad_pin":             "PIN смены: от 4 до 8 цифр",
 		"no_free_rooms":       "Все места для смен заняты, попробуйте позже",
 		"room_closed":         "Смена уже закрыта",
 		"forbidden":           "Эта смена принадлежит другому пользователю",
@@ -77,6 +81,8 @@ type credentials struct {
 	Role     string `json:"role"`
 	Room     string `json:"room"`
 	Resume   string `json:"resume"`
+	Create   bool   `json:"create"`
+	Pin      string `json:"pin"`
 	Device   struct {
 		ID    string `json:"id"`
 		Label string `json:"label"`
@@ -128,13 +134,7 @@ func (d *deps) loginAttempt(w http.ResponseWriter, r *http.Request, register boo
 			writeError(w, r, http.StatusBadRequest, "weak_password")
 			return
 		}
-		// Self-assigned SHIFT_LEAD is refused: an unauthenticated caller must
-		// not be able to create a shift with a lead role.
 		if body.Role != "" && body.Role != hub.RoleDispatcher && body.Role != hub.RoleShiftLead {
-			writeError(w, r, http.StatusBadRequest, "bad_role")
-			return
-		}
-		if body.Role == hub.RoleShiftLead {
 			writeError(w, r, http.StatusBadRequest, "bad_role")
 			return
 		}
@@ -160,9 +160,26 @@ func (d *deps) loginAttempt(w http.ResponseWriter, r *http.Request, register boo
 		writeError(w, r, http.StatusUnauthorized, "invalid_credentials")
 		return
 	}
+	// The desk role chosen for this entry wins over the stored default, as in
+	// Node's deskRoleOf: a dispatcher account may enter as a shift lead.
 	role := hub.RoleDispatcher
 	if user != nil {
 		role = user.Role
+	}
+	if body.Role == hub.RoleDispatcher || body.Role == hub.RoleShiftLead {
+		role = body.Role
+	}
+	if role != hub.RoleDispatcher && role != hub.RoleShiftLead {
+		writeError(w, r, http.StatusBadRequest, "bad_role")
+		return
+	}
+	// A closed server has no anonymous stand: the room is resolved before the
+	// account is written, so a failed PIN or a full server does not burn the
+	// new login (server/app.mjs:1272-1292).
+	entered, apiErr := d.enterShift(login, role, body)
+	if apiErr != nil {
+		writeError(w, r, apiErr.Status, apiErr.Code)
+		return
 	}
 	if register {
 		hash, err := auth.HashPassword(body.Password)
@@ -170,25 +187,18 @@ func (d *deps) loginAttempt(w http.ResponseWriter, r *http.Request, register boo
 			writeError(w, r, http.StatusInternalServerError, "internal")
 			return
 		}
-		role = hub.RoleDispatcher
 		if err := d.Users.PutUser(User{Login: login, PassHash: hash, Role: role}); err != nil {
 			d.log.Printf("put user %q: %v", login, err)
 			writeError(w, r, http.StatusInternalServerError, "internal")
 			return
 		}
 	}
-	if role != hub.RoleDispatcher && role != hub.RoleShiftLead {
-		writeError(w, r, http.StatusBadRequest, "bad_role")
-		return
+	event := "login"
+	if register {
+		event = "registered"
 	}
-	code, err := d.newRoom(login)
-	if err != nil {
-		d.log.Printf("create room: %v", err)
-		writeError(w, r, http.StatusServiceUnavailable, "no_free_rooms")
-		return
-	}
-	d.addEvent(login, "registered", map[string]any{"role": role}, code)
-	claims := auth.Claims{Role: role, Login: login, Room: code}
+	d.addEvent(login, event, map[string]any{"role": role}, entered.Room)
+	claims := auth.Claims{Role: role, Login: login, Room: entered.Room}
 	devFrom(&claims, body.Device.ID, body.Device.Label)
 	issued, err := d.issue(claims)
 	if err != nil {
@@ -198,6 +208,13 @@ func (d *deps) loginAttempt(w http.ResponseWriter, r *http.Request, register boo
 	}
 	if register {
 		issued["registered"] = true
+	}
+	if entered.Pin != "" {
+		issued["pin"] = entered.Pin
+	}
+	if entered.Resumed != "" {
+		issued["resumed"] = entered.Resumed
+		issued["resumedFrom"] = entered.From
 	}
 	writeJSON(w, r, http.StatusOK, issued)
 }
@@ -302,14 +319,7 @@ func (d *deps) accountCheck(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusUnauthorized, "invalid_credentials")
 		return
 	}
-	shifts := []string{}
-	d.owned.mu.Lock()
-	if code := d.owned.byOwner[user.Login]; code != "" {
-		if _, ok := d.Rooms.Get(code); ok {
-			shifts = append(shifts, code)
-		}
-	}
-	d.owned.mu.Unlock()
+	shifts := d.shiftsOf(user.Login)
 	writeJSON(w, r, http.StatusOK, map[string]any{"login": user.Login, "role": user.Role, "shifts": shifts})
 }
 
