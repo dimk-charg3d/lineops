@@ -408,8 +408,18 @@ func TestV1CallsContract(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("withdraw = %d: %s", rec.Code, rec.Body.String())
 		}
-		if crew, _ := v1Body(t, rec)["crew"].([]any); len(crew) != 0 {
+		// Node withdrawFromCall() keeps the crew and replaces the decliner with
+		// the best free qualified candidate (ShiftEngine.ts:2069+).
+		body = v1Body(t, rec)
+		crew, _ = body["crew"].([]any)
+		if len(crew) != 1 {
 			t.Fatalf("withdraw crew = %v", crew)
+		}
+		if got := crew[0].(map[string]any)["workerId"]; got == "w-b1-01" {
+			t.Fatalf("withdraw kept the decliner: %v", crew)
+		}
+		if body["state"] != "AWAITING_ACCEPT" {
+			t.Fatalf("withdraw state = %v", body["state"])
 		}
 		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+createdID+"/crew/AT-0001/withdraw", token, map[string]any{"reason": "ещё раз"})
 		v1WantError(t, rec, http.StatusConflict, "not_accepted")
@@ -1298,4 +1308,140 @@ func TestV1CallsContract(t *testing.T) {
 			t.Fatalf("SVO stand = %v / %v", body["standId"], body["stand"])
 		}
 	})
+}
+
+func TestCallsCrewParityRegressions(t *testing.T) {
+	d := testDeps(t)
+	d.LoginLimit = 100
+	d.Snapshot = []byte(DefaultSnapshot)
+	h := NewRouter(d)
+
+	lead := doJSONReq(t, h, http.MethodPost, "/api/register", "", map[string]any{
+		"login": "crewparity", "password": "password1", "role": "SHIFT_LEAD", "create": true, "pin": "2468",
+	})
+	if lead.Code != http.StatusOK {
+		t.Fatalf("register = %d: %s", lead.Code, lead.Body.String())
+	}
+	leadBody := v1Body(t, lead)
+	token, _ := leadBody["token"].(string)
+	room, _ := leadBody["room"].(string)
+	if token == "" || room == "" {
+		t.Fatalf("register = %v", leadBody)
+	}
+	roomObj, ok := d.Rooms.Get(room)
+	if !ok {
+		t.Fatalf("room %s not found", room)
+	}
+
+	waiting := func(body map[string]any) bool {
+		_, ok := body["waitingReason"]
+		return ok
+	}
+
+	t.Run("waitingReason cleared on assign accept aog cancel", func(t *testing.T) {
+		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", token, v1CallBody("МС-01", "Течь гидросистемы", "WAIT-1"))
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
+		}
+		if body := v1Body(t, rec); !waiting(body) {
+			t.Fatalf("new SEMI call has no waitingReason: %v", body)
+		}
+		id := v1CallID(t, rec)
+
+		rec = v1Assign(t, h, token, id, "AT-0001")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("assign = %d: %s", rec.Code, rec.Body.String())
+		}
+		if body := v1Body(t, rec); waiting(body) {
+			t.Fatalf("waitingReason survived assign: %v", body["waitingReason"])
+		}
+
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/crew/AT-0001/accept", token, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("accept = %d: %s", rec.Code, rec.Body.String())
+		}
+		if body := v1Body(t, rec); waiting(body) {
+			t.Fatalf("waitingReason survived accept: %v", body["waitingReason"])
+		}
+
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/crew/AT-0001/aog", token, map[string]any{"aog": true})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("aog = %d: %s", rec.Code, rec.Body.String())
+		}
+		if body := v1Body(t, rec); waiting(body) {
+			t.Fatalf("waitingReason survived aog: %v", body["waitingReason"])
+		}
+
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/cancel", token, map[string]any{"reason": "проверка"})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("cancel = %d: %s", rec.Code, rec.Body.String())
+		}
+		body := v1Body(t, rec)
+		if body["state"] != "CANCELLED" || waiting(body) {
+			t.Fatalf("cancelled call = %v", body)
+		}
+	})
+
+	t.Run("complete before work is not_in_work", func(t *testing.T) {
+		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", token, v1CallBody("МС-02", "Течь гидросистемы", "COMPLETE-409"))
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
+		}
+		id := v1CallID(t, rec)
+		if rec = v1Assign(t, h, token, id, "AT-0002"); rec.Code != http.StatusOK {
+			t.Fatalf("assign = %d: %s", rec.Code, rec.Body.String())
+		}
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/complete", token, map[string]any{})
+		v1WantError(t, rec, http.StatusConflict, "not_in_work")
+	})
+
+	t.Run("crew finding checks ownership before inspection", func(t *testing.T) {
+		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", token, v1CallBody("МС-03", "Течь гидросистемы", "FINDING-OWNER"))
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
+		}
+		id := v1CallID(t, rec)
+		if rec = v1Assign(t, h, token, id, "AT-0003"); rec.Code != http.StatusOK {
+			t.Fatalf("assign = %d: %s", rec.Code, rec.Body.String())
+		}
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/crew/AT-0003/finding", token, map[string]any{"finding": "CONFIRMED"})
+		v1WantError(t, rec, http.StatusConflict, "not_yours")
+
+		if rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/crew/AT-0003/accept", token, nil); rec.Code != http.StatusOK {
+			t.Fatalf("accept = %d: %s", rec.Code, rec.Body.String())
+		}
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/crew/AT-0003/finding", token, map[string]any{"finding": "CONFIRMED"})
+		v1WantError(t, rec, http.StatusConflict, "not_inspecting")
+	})
+
+	t.Run("withdraw without a candidate requeues the call", func(t *testing.T) {
+		svoRoom, svoToken := v1SVRoom(t, d, "CREWP1", 67.21, 20.5, nil)
+		_ = svoRoom
+		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", svoToken, map[string]any{
+			"stand": "104", "faultId": "fault_engine_cowling_latch",
+		})
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("SVO create = %d: %s", rec.Code, rec.Body.String())
+		}
+		id := v1CallID(t, rec)
+		if rec = v1Assign(t, h, svoToken, id, "AT-1001"); rec.Code != http.StatusOK {
+			t.Fatalf("SVO assign = %d: %s", rec.Code, rec.Body.String())
+		}
+		if rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/crew/AT-1001/accept", svoToken, nil); rec.Code != http.StatusOK {
+			t.Fatalf("SVO accept = %d: %s", rec.Code, rec.Body.String())
+		}
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/crew/AT-1001/withdraw", svoToken, map[string]any{"reason": "передумал"})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("SVO withdraw = %d: %s", rec.Code, rec.Body.String())
+		}
+		body := v1Body(t, rec)
+		if crew, _ := body["crew"].([]any); len(crew) != 0 {
+			t.Fatalf("withdraw without candidate crew = %v", crew)
+		}
+		if body["state"] != "NEW" || !waiting(body) {
+			t.Fatalf("withdraw without candidate = %v", body)
+		}
+	})
+
+	_ = roomObj
 }

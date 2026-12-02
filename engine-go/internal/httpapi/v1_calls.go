@@ -714,8 +714,11 @@ func (d *deps) v1CallComplete(w http.ResponseWriter, r *http.Request) {
 			d.v1Error(w, r, http.StatusNotFound, "unknown_task", nil)
 			return 0, nil, false
 		}
-		if t.Status != "WORKING" {
-			return http.StatusAccepted, v1CallViewWithCrs(*t, st, v1NewClock(st, d.Now().UnixMilli()), v1RiskFor(st, id)), true
+		// Node accepts FINISH_WORK only for a call already in work
+		// (server/host.mjs:1527-1532); anything else is 409 not_in_work.
+		if t.Status != "WORKING" && t.Status != "AWAITING_CLOSE" {
+			d.v1Error(w, r, http.StatusConflict, "not_in_work", nil)
+			return 0, nil, false
 		}
 		cmd := map[string]any{"type": string(engine.CmdFinishWork), "taskId": id}
 		if ref := v1CleanText(v1Str(body["reference"]), 80); ref != "" {

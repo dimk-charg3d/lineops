@@ -165,7 +165,7 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		if err != nil {
 			return err
 		}
-		return e.unassignWorker(p.TaskID, p.WorkerID, p.Reason)
+		return e.declineAssignment(p.TaskID, p.WorkerID, p.Reason, true, false)
 
 	case CmdManualAssign:
 		p, err := decodePayload[struct {
@@ -775,7 +775,7 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		if t == nil || t.Status == "COMPLETED" {
 			return CommandError("unknown_task")
 		}
-		if t.Status != "WORKING" {
+		if t.Status != "WORKING" && t.Status != "AWAITING_CLOSE" {
 			return CommandError("not_in_work")
 		}
 		if s.Regulation.RequireCloseApproval {
@@ -853,6 +853,8 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		p, err := decodePayload[struct {
 			TaskID       string            `json:"taskId"`
 			RequiredCrew []CrewRequirement `json:"requiredCrew"`
+			Rebuild      bool              `json:"rebuild"`
+			Reason       string            `json:"reason"`
 		}](cmd.Payload)
 		if err != nil {
 			return err
@@ -865,7 +867,74 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 			return CommandError("bad_task_crew")
 		}
 		rc := append([]CrewRequirement(nil), p.RequiredCrew...)
+		total := 0
+		for _, r := range rc {
+			if r.Count > 0 {
+				total += r.Count
+			}
+		}
+		why := ""
+		if strings.TrimSpace(p.Reason) != "" {
+			why = ": " + strings.TrimSpace(p.Reason)
+		}
+		// Node setTaskRequiredCrew() (src/engine/ShiftEngine.ts:3069): a rebuild
+		// releases a crew in transit; otherwise the current crew keeps working.
+		if p.Rebuild && t.Status == "DISPATCHED" {
+			crewIDs := make(map[string]bool, len(t.Crew))
+			for _, m := range t.Crew {
+				crewIDs[m.WorkerID] = true
+			}
+			now := s.SimClockSec
+			for i := range s.Workers {
+				w := &s.Workers[i]
+				if crewIDs[w.ID] {
+					e.releaseWorkerFromTask(w, now, false, true)
+				}
+			}
+			for i := range s.Notifications {
+				n := &s.Notifications[i]
+				if n.TaskID != t.ID || !crewIDs[n.WorkerID] || (n.Status != "SENT" && n.Status != "ACCEPTED") {
+					continue
+				}
+				responded := now
+				n.RespondedAtSimSec = &responded
+				n.Status = "CANCELLED"
+				if strings.TrimSpace(p.Reason) != "" {
+					n.CloseReason = "пересборка бригады: " + strings.TrimSpace(p.Reason)
+				} else {
+					n.CloseReason = "пересборка бригады"
+				}
+			}
+			for _, m := range t.Crew {
+				rebuildReason := "пересборка бригады"
+				if strings.TrimSpace(p.Reason) != "" {
+					rebuildReason += ": " + strings.TrimSpace(p.Reason)
+				}
+				t.RemovedWorkers = append(t.RemovedWorkers, RemovedWorker{
+					WorkerID: m.WorkerID, WorkerName: m.WorkerName, Reason: rebuildReason, AtSimSec: now,
+				})
+			}
+			t.Status = "QUEUED"
+			t.Crew = []TaskCrewMember{}
+			t.ArrivedCount = 0
+			t.MaxEtaMinutes = 0
+			zero := 0.0
+			t.ElapsedTransitSec = &zero
+			t.RequiredCrew = &rc
+			t.WaitingReason = "Бригада пересобирается по новому составу (" + strconv.Itoa(total) + " чел.)" + why + "."
+			e.partsReleaseCourierOf(t.ID)
+			e.touch()
+			return nil
+		}
 		t.RequiredCrew = &rc
+		switch t.Status {
+		case "QUEUED":
+			t.WaitingReason = "Состав бригады изменён начальником смены: " + strconv.Itoa(total) + " чел." + why + ". Идёт подбор."
+		case "WORKING":
+			t.WaitingReason = "Требования к бригаде изменены (" + strconv.Itoa(total) + " чел.)" + why + "; работы у борта продолжают текущие исполнители."
+		default:
+			t.WaitingReason = "Требования изменены (" + strconv.Itoa(total) + " чел.)" + why + "; бригада в пути продолжает по прежнему расчёту."
+		}
 		e.touch()
 		return nil
 
@@ -1445,6 +1514,9 @@ func (e *Engine) manualAssign(taskID, workerID, reason string) error {
 	t.Status = "DISPATCHED"
 	t.PinnedWorkerID = workerID
 	t.OverrideReason = reason
+	// Node's manuallyAssignTask() drops the waiting reason as soon as the call
+	// moves to DISPATCHED (src/engine/ShiftEngine.ts:3548).
+	t.WaitingReason = ""
 	f := false
 	t.AwaitingApproval = &f
 	nowSim := e.snapshot.State.SimClockSec
@@ -1560,41 +1632,131 @@ func (e *Engine) assignWorkerToTask(t *OtoTask, workerID string, forceWalk bool)
 	return nil
 }
 
-func (e *Engine) unassignWorker(taskID, workerID, reason string) error {
+// declineAssignment ports ShiftEngine.declineAssignment() (src/engine/ShiftEngine.ts:1934):
+// the whole crew is released, the call goes back to QUEUED and the notifications
+// are closed. byDispatcher is true for UNASSIGN (crew removal), false for a
+// refusal by the worker itself.
+func (e *Engine) declineAssignment(taskID, workerID, reason string, byDispatcher, noCooldown bool) error {
 	s := &e.snapshot.State
 	t := e.findTask(taskID)
-	if t == nil || t.Status == "COMPLETED" {
-		return CommandError("unknown_task")
+	if t == nil {
+		return nil
 	}
-	kept := t.Crew[:0]
-	removed := false
+	if t.Status != "DISPATCHED" && t.Status != "WORKING" && t.Status != "AWAITING_CLOSE" {
+		return nil
+	}
+	crewIDs := make(map[string]bool, len(t.Crew))
+	member := false
 	for _, m := range t.Crew {
+		crewIDs[m.WorkerID] = true
 		if m.WorkerID == workerID {
-			removed = true
-			t.RemovedWorkers = append(t.RemovedWorkers, RemovedWorker{
-				WorkerID: m.WorkerID, WorkerName: m.WorkerName, Reason: reason, AtSimSec: s.SimClockSec,
-			})
+			member = true
+		}
+	}
+	if !member {
+		return nil
+	}
+	now := s.SimClockSec
+	decliner := e.findWorker(workerID)
+	declinerName := workerID
+	if decliner != nil && decliner.Name != "" {
+		declinerName = decliner.Name
+	}
+	for i := range s.Workers {
+		w := &s.Workers[i]
+		if !crewIDs[w.ID] {
 			continue
 		}
-		kept = append(kept, m)
+		e.releaseWorkerFromTask(w, now, w.ID == workerID, noCooldown)
 	}
-	if !removed {
-		return CommandError("unknown_worker")
+
+	t.Status = "QUEUED"
+	t.Crew = []TaskCrewMember{}
+	t.ArrivedCount = 0
+	zero := 0.0
+	t.ElapsedTransitSec = &zero
+	t.ReservedWorkerID = ""
+	t.PartPlan = nil
+	if byDispatcher {
+		t.WaitingReason = declinerName + " снят с вызова: " + reason + ". Бригада пересобирается."
+		t.RemovedWorkers = append(t.RemovedWorkers, RemovedWorker{
+			WorkerID: workerID, WorkerName: declinerName, Reason: reason, AtSimSec: now,
+		})
+	} else {
+		t.WaitingReason = declinerName + ": " + reason + ". Подбирается замена."
 	}
-	t.Crew = kept
-	if w := e.findWorker(workerID); w != nil {
-		w.CurrentTaskID = ""
-		w.Status = "RETURNING_TO_BASE"
-		w.PathWaypoints = e.returnToBaseWaypoints(*w)
-		zero := 0
-		w.CurrentSegmentIndex = &zero
-		w.AwaitingAck = nil
+
+	for i := range s.Notifications {
+		n := &s.Notifications[i]
+		if n.TaskID != taskID || !crewIDs[n.WorkerID] {
+			continue
+		}
+		if n.Status != "SENT" && n.Status != "ACCEPTED" {
+			continue
+		}
+		responded := now
+		n.RespondedAtSimSec = &responded
+		if n.WorkerID == workerID {
+			if byDispatcher {
+				n.Status = "CANCELLED"
+			} else {
+				n.Status = "DECLINED"
+			}
+			n.CloseReason = reason
+		} else {
+			n.Status = "CANCELLED"
+			n.CloseReason = "пересборка бригады: " + reason
+		}
 	}
-	if len(t.Crew) == 0 {
-		t.Status = "QUEUED"
-	}
+
+	e.partsReleaseCourierOf(taskID)
 	e.touch()
 	return nil
+}
+
+// releaseWorkerFromTask frees a crew member after a refusal or a dispatcher
+// removal; the decliner gets the regulation cooldown, the rest just go free.
+func (e *Engine) releaseWorkerFromTask(w *Worker, now float64, decliner, noCooldown bool) {
+	e.releaseBorrowedVehicle(w)
+	if w.IsPatrolPreference != nil && *w.IsPatrolPreference {
+		w.Status = "FREE_PATROLLING"
+	} else {
+		w.Status = "FREE_STATIONARY"
+	}
+	w.CurrentTaskID = ""
+	w.PathWaypoints = nil
+	w.PathSpeedPctPerSimSec = nil
+	w.CurrentSegmentIndex = nil
+	f := false
+	w.AwaitingAck = &f
+	if !decliner {
+		return
+	}
+	if !noCooldown {
+		until := now + e.snapshot.State.Regulation.DeclineCooldownMin*60
+		w.UnavailableUntilSimSec = &until
+	}
+	count := 0
+	if w.DispatchedCount != nil && *w.DispatchedCount > 0 {
+		count = *w.DispatchedCount - 1
+	}
+	w.DispatchedCount = &count
+}
+
+func (e *Engine) releaseBorrowedVehicle(w *Worker) {
+	if w.BorrowedVehicleFrom == "" {
+		return
+	}
+	e.returnVehicle(w.BorrowedVehicleFrom, w.BorrowedVehicleKind)
+	if w.OwnVehicleParked != nil && *w.OwnVehicleParked {
+		w.Vehicle = "APRON_VEHICLE"
+	} else {
+		w.Vehicle = "WALK"
+	}
+	w.BorrowedVehicleFrom = ""
+	w.BorrowedVehicleKind = ""
+	w.BorrowedVehicleNo = nil
+	w.OwnVehicleParked = nil
 }
 
 func (e *Engine) respondNotification(notificationID string, accept bool) error {
@@ -1616,8 +1778,7 @@ func (e *Engine) respondNotification(notificationID string, accept bool) error {
 				w.AwaitingAck = &f
 			}
 		} else {
-			n.Status = "DECLINED"
-			_ = e.unassignWorker(n.TaskID, n.WorkerID, "отказ от вызова")
+			_ = e.declineAssignment(n.TaskID, n.WorkerID, "отказ от вызова", false, false)
 		}
 		e.touch()
 		return nil
@@ -1625,23 +1786,254 @@ func (e *Engine) respondNotification(notificationID string, accept bool) error {
 	return CommandError("unknown_task")
 }
 
+// withdrawNotification ports ShiftEngine.withdrawFromCall() (src/engine/ShiftEngine.ts:2069):
+// the crew slot is refilled with the best free qualified worker; if nobody is
+// available the whole crew is released and the call is queued again.
 func (e *Engine) withdrawNotification(notificationID, reason string) error {
 	s := &e.snapshot.State
+	var notice *CrewNotification
 	for i := range s.Notifications {
-		n := &s.Notifications[i]
-		if n.ID != notificationID {
-			continue
+		if s.Notifications[i].ID == notificationID {
+			notice = &s.Notifications[i]
+			break
 		}
-		if n.Status != "ACCEPTED" {
-			return CommandError("not_accepted")
-		}
-		n.Status = "CANCELLED"
-		n.CloseReason = reason
-		_ = e.unassignWorker(n.TaskID, n.WorkerID, reason)
-		e.touch()
+	}
+	if notice == nil {
+		return CommandError("unknown_task")
+	}
+	if notice.Status != "ACCEPTED" {
+		return CommandError("not_accepted")
+	}
+	t := e.findTask(notice.TaskID)
+	if t == nil || t.Status != "DISPATCHED" {
 		return nil
 	}
-	return CommandError("unknown_task")
+	decliner := e.findWorker(notice.WorkerID)
+	stand, hasStand := e.findStand(t.StandID)
+	if decliner == nil || !hasStand {
+		return nil
+	}
+	memberIndex := -1
+	for i := range t.Crew {
+		if t.Crew[i].WorkerID == notice.WorkerID {
+			memberIndex = i
+			break
+		}
+	}
+	if memberIndex < 0 {
+		return nil
+	}
+	member := t.Crew[memberIndex]
+
+	requirements := []CrewRequirement{{CategoryCode: t.CategoryCode, Count: 1}}
+	if t.RequiredCrew != nil && len(*t.RequiredCrew) > 0 {
+		requirements = *t.RequiredCrew
+	}
+	slot := member.CategoryCode
+	slotRequired := false
+	for _, r := range requirements {
+		if r.CategoryCode == slot {
+			slotRequired = true
+			break
+		}
+	}
+	if !slotRequired {
+		slot = "A"
+	}
+	aircraft := t.AircraftType
+	if aircraft == "" {
+		aircraft = stand.AircraftType
+	}
+	now := s.SimClockSec
+	busy := make(map[string]bool)
+	for i := range s.Tasks {
+		other := &s.Tasks[i]
+		if other.Status != "DISPATCHED" && other.Status != "WORKING" {
+			continue
+		}
+		for _, m := range other.Crew {
+			busy[m.WorkerID] = true
+		}
+	}
+	sla := t.SlaLimitMinutes
+	if sla <= 0 {
+		sla = 15
+	}
+
+	var best *Worker
+	var bestMember TaskCrewMember
+	bestKey := math.Inf(1)
+	for i := range s.Workers {
+		w := &s.Workers[i]
+		if w.ID == decliner.ID || busy[w.ID] {
+			continue
+		}
+		if w.OffShift != nil && *w.OffShift {
+			continue
+		}
+		if w.UnavailableUntilSimSec != nil && *w.UnavailableUntilSimSec > now {
+			continue
+		}
+		if w.EmergencyShelter != "" {
+			continue
+		}
+		if w.Status != "FREE_STATIONARY" && w.Status != "FREE_PATROLLING" && w.Status != "RETURNING_TO_BASE" {
+			continue
+		}
+		if !workerCanServe(*w, slot, aircraft) {
+			continue
+		}
+		candidate, ok := e.estimateCrewMember(*w, t, stand, false)
+		if !ok || len(candidate.Waypoints) == 0 {
+			continue
+		}
+		key := withdrawCandidateKey(slot, w.CategoryCode, candidate.EtaMinutes, sla, candidate.DistanceMeters, s.Regulation)
+		if key < bestKey {
+			best = w
+			bestMember = candidate
+			bestKey = key
+		}
+	}
+
+	closeReason := "отказ после подтверждения: " + reason
+	if best == nil {
+		return e.declineAssignment(t.ID, decliner.ID, closeReason, false, false)
+	}
+
+	e.releaseWorkerFromTask(decliner, now, true, false)
+	best.Status = "IN_TRANSIT"
+	best.CurrentTaskID = t.ID
+	best.PathWaypoints = bestMember.Waypoints
+	zero := 0
+	best.CurrentSegmentIndex = &zero
+	count := 1
+	if best.DispatchedCount != nil {
+		count = *best.DispatchedCount + 1
+	}
+	best.DispatchedCount = &count
+
+	t.Crew[memberIndex] = bestMember
+	maxEta := 0.0
+	for _, m := range t.Crew {
+		if m.EtaMinutes > maxEta {
+			maxEta = m.EtaMinutes
+		}
+	}
+	t.MaxEtaMinutes = maxEta
+	t.RemovedWorkers = append(t.RemovedWorkers, RemovedWorker{
+		WorkerID: decliner.ID, WorkerName: decliner.Name, Reason: closeReason, AtSimSec: now,
+	})
+	notice.Status = "DECLINED"
+	notice.CloseReason = closeReason
+	responded := now
+	notice.RespondedAtSimSec = &responded
+	e.planPartsForTask(t.ID)
+	e.touch()
+	return nil
+}
+
+// estimateCrewMember mirrors the ETA calculation in assignWorkerToTask for a
+// candidate replacement. The Go engine still uses straight-line routing.
+func (e *Engine) estimateCrewMember(w Worker, t *OtoTask, stand Stand, forceWalk bool) (TaskCrewMember, bool) {
+	s := &e.snapshot.State
+	wp, distM := e.routeToPoint(Point{X: w.X, Y: w.Y}, Point{X: stand.X, Y: stand.Y}, w.Vehicle == "APRON_VEHICLE" && !forceWalk)
+	if len(wp) == 0 {
+		return TaskCrewMember{}, false
+	}
+	speedKmH := s.WeatherSpeeds.PedestrianKmH * walkFactorOf(w, s.Regulation)
+	vehType, vehLabel := "WALK", "Пешком"
+	if w.Vehicle == "APRON_VEHICLE" && !forceWalk {
+		speedKmH = s.WeatherSpeeds.VehicleKmH
+		vehType = "APRON_VEHICLE"
+		vehLabel = "Спецавтомобиль"
+	}
+	if speedKmH <= 0 {
+		speedKmH = 5.0
+	}
+	etaMin := math.Round((distM/(speedKmH*1000.0/60.0))*10) / 10
+	if etaMin < 0.2 {
+		etaMin = 0.2
+	}
+	return TaskCrewMember{
+		WorkerID:          w.ID,
+		WorkerName:        w.Name,
+		CategoryCode:      w.CategoryCode,
+		StartLocationText: w.BaseID,
+		DistanceMeters:    math.Round(distM),
+		Vehicle:           vehType,
+		VehicleLabel:      vehLabel,
+		EtaMinutes:        etaMin,
+		Waypoints:         startFromHere(w.X, w.Y, wp),
+	}, true
+}
+
+// withdrawCandidateKey ports candidateKey() from src/core/dispatcher.ts:50.
+func withdrawCandidateKey(reqCat, workerCat string, arrivalMin, slaLimit, distanceMeters float64, reg Regulation) float64 {
+	const tierGap = 1000.0
+	tier := 0.0
+	if arrivalMin > slaLimit {
+		tier = 2
+	} else if reg.PreferExactCategory {
+		if reqCat == workerCat {
+			tier = 0
+		} else {
+			tier = 1
+		}
+	}
+	metric := arrivalMin
+	if reg.MinDistanceWithinSla && tier == 0 {
+		metric = distanceMeters/1000*1.5 + arrivalMin*0.1
+	}
+	return tier*tierGap + metric
+}
+
+// workerCanServe is canServe() from src/core/qualification.ts for the category,
+// rating and date checks the dispatcher needs.
+func workerCanServe(w Worker, requiredCategory, aircraftType string) bool {
+	if !workerCategoryAllows(requiredCategory, w.CategoryCode) {
+		return false
+	}
+	if w.Ratings == nil || len(*w.Ratings) == 0 || aircraftType == "" {
+		return true
+	}
+	want := normalizeAircraftType(aircraftType)
+	for _, rating := range *w.Ratings {
+		for _, typ := range rating.AircraftTypes {
+			if normalizeAircraftType(typ) == want && rating.ValidUntil >= "2026-10-12" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func workerCategoryAllows(required, worker string) bool {
+	return required == worker || (required == "A" && worker == "B1")
+}
+
+func normalizeAircraftType(aircraftType string) string {
+	t := strings.TrimSpace(aircraftType)
+	if i := strings.Index(t, "("); i >= 0 {
+		t = strings.TrimSpace(t[:i])
+	}
+	lower := strings.ToLower(t)
+	switch {
+	case strings.Contains(lower, "superjet") || strings.Contains(lower, "ssj"):
+		return "Superjet 100"
+	case strings.HasPrefix(lower, "boeing 747") || strings.HasPrefix(lower, "boeing-747"):
+		return "Boeing 747-400"
+	case strings.HasPrefix(lower, "мс-21") || strings.HasPrefix(lower, "mc-21"):
+		return "МС-21-300"
+	case strings.HasPrefix(lower, "ми-8") || strings.HasPrefix(lower, "mi-8"):
+		return "Ми-8АМТ"
+	case strings.HasPrefix(lower, "ми-38") || strings.HasPrefix(lower, "mi-38"):
+		return "Ми-38"
+	case strings.HasPrefix(lower, "ансат") || strings.HasPrefix(lower, "ansat"):
+		return "Ансат"
+	case strings.HasPrefix(lower, "ка-32") || strings.HasPrefix(lower, "ka-32"):
+		return "Ка-32"
+	}
+	return t
 }
 
 func (e *Engine) cascadeDecision(taskID, workerID string, approve bool) error {
