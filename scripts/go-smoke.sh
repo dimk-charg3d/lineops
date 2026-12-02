@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# Живой smoke Go-сервера LineOps Copilot: HTTP, WS (ready + tick), SPA.
+# Всё временное — в /tmp/opencode; рабочая БД data/lineops.db не трогается.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TMP=/tmp/opencode/lineops-go-smoke
+PORT="${SMOKE_PORT:-18080}" # SMOKE_PORT=18081 — если 18080 занят другим процессом
+BASE="http://127.0.0.1:${PORT}"
+DB="$TMP/smoke.db"
+USERS="$TMP/users.json"
+BIN="$TMP/lineops-server"
+LOG="$TMP/server.log"
+PID=""
+cleanup() {
+  if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
+    kill -TERM "$PID" 2>/dev/null || true
+    for _ in $(seq 1 50); do
+      kill -0 "$PID" 2>/dev/null || break
+      sleep 0.1
+    done
+    kill -KILL "$PID" 2>/dev/null || true
+    wait "$PID" 2>/dev/null || true
+  fi
+  echo "--- server log ---" >&2
+  cat "$LOG" >&2 2>/dev/null || true
+}
+trap cleanup EXIT
+
+mkdir -p "$TMP" "$TMP/static"
+rm -f "$DB" "$DB-shm" "$DB-wal" "$USERS" "$LOG"
+if (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
+  echo "port $PORT busy: free it or set SMOKE_PORT" >&2
+  exit 1
+fi
+cp "$ROOT/index.html" "$TMP/static/index.html"
+cd "$ROOT/engine-go"
+go build -o "$BIN" ./cmd/lineops-server
+
+LINEOPS_JWT_SECRET=smoke-secret-0123456789 "$BIN" \
+  -addr ":${PORT}" -db "$DB" -users "$USERS" -static "$TMP/static" >"$LOG" 2>&1 &
+PID=$!
+for _ in $(seq 1 100); do
+  if curl -fsS -m 1 "$BASE/api/health" >"$TMP/health.json" 2>/dev/null; then
+    break
+  fi
+  kill -0 "$PID" 2>/dev/null || { echo "server died" >&2; exit 1; }
+  sleep 0.1
+done
+[ -s "$TMP/health.json" ] || { echo "health not reachable on $BASE" >&2; exit 1; }
+echo "health: $(cat "$TMP/health.json")"
+jq -e '.ok == true' "$TMP/health.json" >/dev/null
+
+curl -fsS -m 5 -X POST "$BASE/api/register" -H 'Content-Type: application/json' \
+  -d '{"login":"smoke.user","password":"smoke-pass-123"}' >"$TMP/register.json"
+TOKEN="$(jq -r .token "$TMP/register.json")"
+ROOM="$(jq -r .room "$TMP/register.json")"
+[ -n "$TOKEN" ] && [ "$TOKEN" != null ] && [ -n "$ROOM" ] && [ "$ROOM" != null ]
+echo "login: room=$ROOM role=$(jq -r .role "$TMP/register.json")"
+
+curl -fsS -m 5 -X POST "$BASE/api/rooms" -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $TOKEN" -d '{}' >"$TMP/rooms.json"
+echo "rooms: code=$(jq -r .room "$TMP/rooms.json")"
+[ "$(jq -r .room "$TMP/rooms.json")" = "$ROOM" ]
+
+curl -fsS -m 5 "$BASE/api/metrics" >"$TMP/metrics.txt"
+grep -q 'lineops_http_requests_total' "$TMP/metrics.txt"
+echo 'metrics: ok'
+
+curl -fsS -m 5 "$BASE/" >"$TMP/index.got.html"
+grep -q '^<html' "$TMP/index.got.html"
+echo 'static SPA: index.html'
+
+cat >"$TMP/ws.mjs" <<'EOF'
+import WebSocket from 'ws';
+const [url, token, room] = process.argv.slice(2);
+const ws = new WebSocket(url);
+const fail = (m) => { console.error(m); process.exit(1); };
+const timer = setTimeout(() => fail('WS timeout: no ready+tick'), 8000);
+let ready = false;
+ws.on('open', () => ws.send(JSON.stringify({ t: 'auth', token })));
+ws.on('message', (raw) => {
+  let msg;
+  try { msg = JSON.parse(String(raw)); } catch { return; }
+  if (msg.t === 'room_closed') return fail('room_closed during smoke');
+  if (msg.t === 'ready') {
+    if (msg.room !== room) return fail(`ready room=${msg.room}, want ${room}`);
+    ready = true;
+    console.log(`ready: role=${msg.role} room=${msg.room}`);
+  }
+  if (msg.t === 'tick' && ready) {
+    console.log(`tick: rev=${msg.rev} sim=${msg.sim} w=${msg.w.length} k=${msg.k.length}`);
+    clearTimeout(timer);
+    ws.close();
+    process.exit(0);
+  }
+});
+ws.on('error', (e) => fail(`WS error: ${e.message}`));
+ws.on('close', (code) => fail(`WS closed before tick: ${code}`));
+EOF
+# `ws` живёт в node_modules корня (symlink), поэтому запускаем stdin-модуль из корня.
+(cd "$ROOT" && node --input-type=module - \
+  "ws://127.0.0.1:${PORT}/ws" "$TOKEN" "$ROOM" <"$TMP/ws.mjs")
+
+curl -fsS -m 5 -X POST "$BASE/api/rooms/close" -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $TOKEN" -d '{}' >"$TMP/close.json"
+jq -e '.ok == true' "$TMP/close.json" >/dev/null
+echo 'rooms/close: ok'
+echo 'SMOKE PASS'
