@@ -5,12 +5,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/dimk-charg3d/lineops/engine-go/internal/auth"
 	"github.com/dimk-charg3d/lineops/engine-go/internal/hub"
-	"github.com/dimk-charg3d/lineops/engine-go/internal/store"
 )
 
 // v1VehiclesTestRoom builds a paused SVO shift with a vehicle pool, a borrowed
@@ -92,6 +93,73 @@ func v1VehiclesTestRoom(t *testing.T, d Deps, code string) (*hub.Room, string) {
 		t.Fatal(err)
 	}
 	return room, token
+}
+
+// v1FeedTestRoom builds a paused SVO shift with a stand, one free engineer and
+// one GPS-lost engineer. It is used to drive real engine state changes through
+// the feed.
+func v1FeedTestRoom(t *testing.T, d Deps, code string) (*hub.Room, string) {
+	t.Helper()
+	state := map[string]any{
+		"airfieldMode": "SVO", "simClockSec": 1000, "simSpeed": 1, "isPaused": true,
+		"weatherMode": "CLEAR", "dayPart": "DAY",
+		"workers": []any{
+			map[string]any{
+				"id": "w-free", "name": "Фёдор", "categoryCode": "B1", "status": "FREE_STATIONARY",
+				"x": 10, "y": 10, "vehicle": "WALK", "employeeNumber": "AT-2001",
+			},
+			map[string]any{
+				"id": "w-gps", "name": "Глеб", "categoryCode": "B1", "status": "IN_TRANSIT",
+				"x": 15, "y": 15, "vehicle": "WALK", "employeeNumber": "AT-2002",
+				"gps": map[string]any{"live": false},
+			},
+		},
+		"tasks": []any{},
+		"customElements": []any{
+			map[string]any{
+				"id": "A1", "kind": "STAND", "label": "Стоянка A1",
+				"x": 20, "y": 20, "aircraftType": "Airbus A320-200",
+			},
+		},
+		"customConnections": []any{},
+		"regulation": map[string]any{
+			"slaMinutes": 15, "slaWarnMin": 5, "replySec": 60,
+			"anomalyQueueMin": 1, "anomalyReplySec": 60,
+			"anomalyRouteStallSec": 30, "anomalyGpsLostSec": 30,
+		},
+	}
+	raw, err := json.Marshal(map[string]any{"v": 1, "state": state})
+	if err != nil {
+		t.Fatal(err)
+	}
+	room, err := d.Rooms.Create(code, raw, d.Store)
+	if err != nil {
+		t.Fatalf("create feed room %s: %v", code, err)
+	}
+	t.Cleanup(func() { d.Rooms.Close(code) })
+	token, err := auth.IssueJWT(auth.Claims{
+		Login: "feed-lead", Role: hub.RoleShiftLead, Room: code, SID: code + "-sid", Typ: "access",
+	}, d.Secret, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return room, token
+}
+
+// v1EventsAsync starts a GET /api/v1/events request in a goroutine. Long-poll
+// responses must be awaited with a timeout, so the test cannot use v1Req.
+func v1EventsAsync(h http.Handler, path, token string) <-chan *httptest.ResponseRecorder {
+	ch := make(chan *httptest.ResponseRecorder, 1)
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	rec := httptest.NewRecorder()
+	go func() {
+		h.ServeHTTP(rec, req)
+		ch <- rec
+	}()
+	return ch
 }
 
 func v1VehItems(t *testing.T, body map[string]any) []any {
@@ -355,96 +423,168 @@ func TestV1VehiclesAndEvents(t *testing.T) {
 		}
 	})
 
-	t.Run("events limit after nextCursor resync", func(t *testing.T) {
-		// The room is fresh, so these are the only journal rows.
-		for i := 1; i <= 5; i++ {
-			data, _ := json.Marshal(map[string]any{"n": i})
-			if err := d.Store.AddEvent(store.Event{
-				TS: int64(1000 + i), Actor: "test", Type: "call.created", Data: data, Room: room.Code,
-			}); err != nil {
-				t.Fatal(err)
-			}
+	t.Run("state-diff event feed", func(t *testing.T) {
+		feedRoom, feedToken := v1FeedTestRoom(t, d, "EV12")
+		// The first observation only remembers the past.
+		feedRoom.Host.Tick()
+
+		rec := v1Req(t, h, http.MethodPost, "/api/v1/calls", feedToken, nil,
+			v1CallBody("A1", "Течь гидросистемы", "R-1"))
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create feed call = %d: %s", rec.Code, rec.Body.String())
 		}
-		rec := v1Req(t, h, http.MethodGet, "/api/v1/events?limit=2", token, nil, nil)
+		callID := v1CallID(t, rec)
+		feedRoom.Host.Tick()
+
+		rec = v1Req(t, h, http.MethodGet, "/api/v1/events?limit=100", feedToken, nil, nil)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("events = %d: %s", rec.Code, rec.Body.String())
 		}
 		body := v1Body(t, rec)
 		items := v1VehItems(t, body)
-		if len(items) != 2 {
-			t.Fatalf("events items = %d, want 2: %v", len(items), items)
+		created := v1VehFindByKey(t, items, "type", "call.created")
+		createdData, _ := created["data"].(map[string]any)
+		if createdData["callId"] != callID || createdData["externalRef"] != "R-1" || createdData["standId"] != "A1" {
+			t.Fatalf("call.created data = %v", created["data"])
 		}
-		first, _ := v1VehMap(t, items[0])["id"].(float64)
-		second, _ := v1VehMap(t, items[1])["id"].(float64)
-		if first != 1 || second != 2 {
-			t.Fatalf("event ids = %v, %v; want 1, 2", first, second)
-		}
-		firstEvent := v1VehMap(t, items[0])
-		if firstEvent["type"] != "call.created" {
-			t.Fatalf("event type = %v", firstEvent["type"])
-		}
-		if _, ok := firstEvent["at"].(string); !ok {
-			t.Fatalf("event at = %v", firstEvent["at"])
-		}
-		if data, _ := firstEvent["data"].(map[string]any); data["n"] != float64(1) {
-			t.Fatalf("event data = %v", firstEvent["data"])
-		}
-		if body["nextCursor"] != "2" {
-			t.Fatalf("nextCursor = %v, want 2", body["nextCursor"])
+		if createdData["fault"] != "Течь гидросистемы" {
+			t.Fatalf("call.created fault = %v", createdData["fault"])
 		}
 
-		rec = v1Req(t, h, http.MethodGet, "/api/v1/events?cursor=2&limit=2", token, nil, nil)
+		// Assign through the real command; the next tick emits call.assigned.
+		rec = v1Assign(t, h, feedToken, callID, "w-free")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("assign feed call = %d: %s", rec.Code, rec.Body.String())
+		}
+		feedRoom.Host.Tick()
+		rec = v1Req(t, h, http.MethodGet, "/api/v1/events?limit=100", feedToken, nil, nil)
 		body = v1Body(t, rec)
 		items = v1VehItems(t, body)
-		if len(items) != 2 {
-			t.Fatalf("after cursor items = %d: %v", len(items), items)
+		assigned := v1VehFindByKey(t, items, "type", "call.assigned")
+		assignedData, _ := assigned["data"].(map[string]any)
+		crew, _ := assignedData["crew"].([]any)
+		if len(crew) != 1 {
+			t.Fatalf("call.assigned crew = %v", assignedData["crew"])
 		}
-		for _, raw := range items {
-			if id, _ := raw.(map[string]any)["id"].(float64); id <= 2 {
-				t.Fatalf("event %v not after cursor 2", id)
+		member, _ := crew[0].(map[string]any)
+		if member["workerId"] != "w-free" {
+			t.Fatalf("call.assigned worker = %v", member)
+		}
+
+		// Long poll wakes up when a real state change emits an event.
+		cursor, _ := body["nextCursor"].(string)
+		pending := v1EventsAsync(h, "/api/v1/events?cursor="+cursor+"&wait=5", feedToken)
+		time.Sleep(300 * time.Millisecond)
+		start := time.Now()
+		rec = v1Req(t, h, http.MethodPost, "/api/v1/calls/"+callID+"/cancel", feedToken, nil,
+			map[string]any{"reason": "с пульта"})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("cancel feed call = %d: %s", rec.Code, rec.Body.String())
+		}
+		feedRoom.Host.Tick()
+		var woke *httptest.ResponseRecorder
+		select {
+		case woke = <-pending:
+		case <-time.After(3 * time.Second):
+			t.Fatal("long poll did not wake within 3s")
+		}
+		if elapsed := time.Since(start); elapsed >= 3*time.Second {
+			t.Fatalf("long poll woke after %s, want < 3s", elapsed)
+		}
+		wokeBody := v1Body(t, woke)
+		cancelled := v1VehFindByKey(t, v1VehItems(t, wokeBody), "type", "call.cancelled")
+		cancelledData, _ := cancelled["data"].(map[string]any)
+		if cancelledData["callId"] != callID || cancelledData["externalRef"] != "R-1" {
+			t.Fatalf("call.cancelled data = %v", cancelled["data"])
+		}
+
+		// Long poll times out when nothing changes.
+		tail, _ := wokeBody["nextCursor"].(string)
+		start = time.Now()
+		rec = v1Req(t, h, http.MethodGet, "/api/v1/events?cursor="+tail+"&wait=1", feedToken, nil, nil)
+		if elapsed := time.Since(start); elapsed < 900*time.Millisecond {
+			t.Fatalf("wait=1 returned after %s, want >= 900ms", elapsed)
+		}
+		if tailItems := v1VehItems(t, v1Body(t, rec)); len(tailItems) != 0 {
+			t.Fatalf("wait=1 items = %d, want 0", len(tailItems))
+		}
+
+		// Enough real events for the lost-cursor predicate (>= 6).
+		for i := 2; i <= 6; i++ {
+			rec = v1Req(t, h, http.MethodPost, "/api/v1/calls", feedToken, nil,
+				v1CallBody("A1", "Течь гидросистемы", "R-"+strconv.Itoa(i)))
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("create feed call %d = %d: %s", i, rec.Code, rec.Body.String())
 			}
+			feedRoom.Host.Tick()
 		}
-
-		// after= is an accepted alias for cursor=.
-		rec = v1Req(t, h, http.MethodGet, "/api/v1/events?after=4&limit=1", token, nil, nil)
-		body = v1Body(t, rec)
-		items = v1VehItems(t, body)
-		if len(items) != 1 {
-			t.Fatalf("after= items = %d", len(items))
-		}
-		if id, _ := v1VehMap(t, items[0])["id"].(float64); id != 5 {
-			t.Fatalf("after=4 id = %v, want 5", id)
-		}
-		if body["resync"] != nil {
-			t.Fatalf("resync on a fresh cursor = %v", body["resync"])
-		}
-
-		rec = v1Req(t, h, http.MethodGet, "/api/v1/events?cursor=5&limit=5", token, nil, nil)
-		if items := v1VehItems(t, v1Body(t, rec)); len(items) != 0 {
-			t.Fatalf("tail items = %d, want 0", len(items))
-		}
-
-		rec = v1Req(t, h, http.MethodGet, "/api/v1/events?wait=abc", token, nil, nil)
-		v1WantError(t, rec, http.StatusBadRequest, "bad_query")
-
-		// Push the first events out of the 1000-row window and ask from before
-		// the window: Node's feed reports resync instead of pretending the gap
-		// is the whole history.
-		for i := 6; i <= v1EventWindow+2; i++ {
-			data, _ := json.Marshal(map[string]any{"n": i})
-			if err := d.Store.AddEvent(store.Event{
-				TS: int64(1000 + i), Actor: "test", Type: "call.assigned", Data: data, Room: room.Code,
-			}); err != nil {
-				t.Fatal(err)
-			}
-		}
-		rec = v1Req(t, h, http.MethodGet, "/api/v1/events?cursor=1&limit=1", token, nil, nil)
+		rec = v1Req(t, h, http.MethodGet, "/api/v1/events?cursor=5", feedToken, nil, nil)
 		body = v1Body(t, rec)
 		if body["resync"] != true {
-			t.Fatalf("lost cursor resync = %v, want true: %v", body["resync"], body)
+			t.Fatalf("cursor=5 resync = %v, want true: %v", body["resync"], body)
 		}
-		if items := v1VehItems(t, body); len(items) != 1 {
-			t.Fatalf("resync items = %d, want 1", len(items))
+		if lostItems := v1VehItems(t, body); len(lostItems) == 0 {
+			t.Fatal("resync should still return the retained window")
+		}
+
+		// wait is clamped (Node returns 200 for wait=99), and existing events
+		// answer immediately.
+		rec = v1Req(t, h, http.MethodGet, "/api/v1/events?wait=99&limit=1", feedToken, nil, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("wait=99 = %d: %s", rec.Code, rec.Body.String())
+		}
+
+		// A real anomaly is first seen once, and `since` is stable across polls.
+		call := v1CallBody("A1", "Течь гидросистемы", "RX")
+		call["reportedAt"] = time.Now().Add(-2 * time.Hour).UTC().Format("2006-01-02T15:04:05.000Z")
+		rec = v1Req(t, h, http.MethodPost, "/api/v1/calls", feedToken, nil, call)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create anomalous call = %d: %s", rec.Code, rec.Body.String())
+		}
+		anomalyCallID := v1CallID(t, rec)
+		feedRoom.Host.Tick()
+		time.Sleep(1100 * time.Millisecond)
+		feedRoom.Host.Tick()
+		rec = v1Req(t, h, http.MethodGet, "/api/v1/events?limit=100", feedToken, nil, nil)
+		raised := v1VehFindByKey(t, v1VehItems(t, v1Body(t, rec)), "type", "anomaly.raised")
+		raisedData, _ := raised["data"].(map[string]any)
+		if raisedData["kind"] != "QUEUE_LONG" || raisedData["callId"] != anomalyCallID {
+			t.Fatalf("anomaly.raised data = %v", raised["data"])
+		}
+
+		rec = v1Req(t, h, http.MethodGet, "/api/v1/anomalies?kind=QUEUE_LONG", feedToken, nil, nil)
+		first := v1VehFindByKey(t, v1VehItems(t, v1Body(t, rec)), "callId", anomalyCallID)
+		since, _ := first["since"].(string)
+		if since == "" {
+			t.Fatalf("anomaly since is empty: %v", first)
+		}
+		time.Sleep(50 * time.Millisecond)
+		rec = v1Req(t, h, http.MethodGet, "/api/v1/anomalies?kind=QUEUE_LONG", feedToken, nil, nil)
+		second := v1VehFindByKey(t, v1VehItems(t, v1Body(t, rec)), "callId", anomalyCallID)
+		if second["since"] != since {
+			t.Fatalf("anomaly since changed from %v to %v", since, second["since"])
+		}
+	})
+
+	t.Run("feed keeps 2000 events", func(t *testing.T) {
+		feed := newV1EventFeed(d.Now)
+		feed.mu.Lock()
+		for i := 0; i < v1FeedKeep+25; i++ {
+			feed.emitLocked(d.Now().UnixMilli(), "ping", map[string]any{"n": i})
+		}
+		feed.mu.Unlock()
+		if len(feed.events) != v1FeedKeep {
+			t.Fatalf("retained %d events, want %d", len(feed.events), v1FeedKeep)
+		}
+		oldest := feed.events[0].ID
+		if !feed.Lost(oldest - 2) {
+			t.Fatalf("cursor before the window (id %d) should resync", oldest-2)
+		}
+		if feed.Lost(oldest - 1) {
+			t.Fatalf("cursor at the window edge (id %d) should not resync", oldest-1)
+		}
+		if feed.Lost(feed.seq) {
+			t.Fatal("cursor equal to seq must not resync")
 		}
 	})
 }

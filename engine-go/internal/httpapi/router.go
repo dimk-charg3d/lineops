@@ -56,19 +56,21 @@ type Deps struct {
 
 type deps struct {
 	Deps
-	limiter   *loginLimiter
-	metrics   *metrics
-	trusted   []*net.IPNet
-	owned     *ownerRooms
-	dummyHash string
-	log       *log.Logger
-	revokedMu sync.RWMutex
-	revoked   map[string]int64
-	accessMu  sync.Mutex
-	anomalyMu sync.Mutex
-	anomaly   map[string]map[string]v1RouteWatch
-	idemMu    sync.Mutex
-	idem      map[string]v1IdemEntry
+	limiter    *loginLimiter
+	metrics    *metrics
+	trusted    []*net.IPNet
+	owned      *ownerRooms
+	dummyHash  string
+	log        *log.Logger
+	revokedMu  sync.RWMutex
+	revoked    map[string]int64
+	accessMu   sync.Mutex
+	anomalyMu  sync.Mutex
+	anomaly    map[string]map[string]v1RouteWatch
+	feedMu     sync.Mutex
+	eventFeeds map[string]*v1EventFeed
+	idemMu     sync.Mutex
+	idem       map[string]v1IdemEntry
 }
 
 // ownerRooms maps a login to its open room. hub.RoomManager has no listing
@@ -141,8 +143,13 @@ func NewRouter(d Deps) http.Handler {
 	r.owned = &ownerRooms{byOwner: map[string]string{}}
 	r.revoked = map[string]int64{}
 	r.anomaly = map[string]map[string]v1RouteWatch{}
+	r.eventFeeds = map[string]*v1EventFeed{}
 	r.loadRevoked()
-	r.Rooms.SetOnClose(r.persistRoomClose)
+	r.Rooms.SetOnClose(func(room *hub.Room, reason string) {
+		r.persistRoomClose(room, reason)
+		r.dropEventFeed(room.Code)
+	})
+	r.Rooms.SetTickObserver(r.observeV1RoomTick)
 	if hash, err := auth.HashPassword("x"); err == nil {
 		r.dummyHash = hash // constant work for unknown logins
 	}
