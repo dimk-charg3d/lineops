@@ -331,11 +331,14 @@ func (c *handshakeIDConn) Write(p []byte) (int, error) {
 		c.first = true
 		if i := bytes.Index(p, []byte("\r\n\r\n")); i >= 0 {
 			withID := make([]byte, 0, len(p)+64)
-			withID = append(withID, p[:i]...)
-			withID = append(withID, "\r\nX-Request-Id: "...)
+			// p[i:i+2] is the CRLF ending the previous header; p[i+2:]
+			// keeps the original terminating blank line. Inserting before
+			// p[i] would leave an extra CRLF that strict WS clients reject.
+			withID = append(withID, p[:i+2]...)
+			withID = append(withID, "X-Request-Id: "...)
 			withID = append(withID, c.id...)
 			withID = append(withID, "\r\n"...)
-			withID = append(withID, p[i:]...)
+			withID = append(withID, p[i+2:]...)
 			if _, err := c.Conn.Write(withID); err != nil {
 				return 0, err
 			}
