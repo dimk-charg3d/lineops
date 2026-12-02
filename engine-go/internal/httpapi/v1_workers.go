@@ -51,6 +51,7 @@ var (
 	v1TrackEngRe       = regexp.MustCompile(`(?i)^(?:engineer|tech|worker|eng|w|e|b1|b2|at|a)[-_]?(\d+)$`)
 	v1TrackVehRe       = regexp.MustCompile(`(?i)^(?:vehicle|courier|shuttle|veh|car|v)[-_]?(\d+)$`)
 	v1TrackRARe        = regexp.MustCompile(`(?i)^ra\d+`)
+	v1TrackVehStripRe  = regexp.MustCompile(`^[a-z]+[-_]?`)
 )
 
 var v1WorkerStateNames = map[string]string{
@@ -259,7 +260,7 @@ func (d *deps) v1WorkersCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	d.v1Idempotent(w, r, claims, func() (int, any, bool) {
 		number := ""
-		if raw, exists := body["employeeNumber"]; exists && raw != nil {
+		if raw, exists := body["employeeNumber"]; exists {
 			s, isStr := raw.(string)
 			if !isStr || !v1EmployeeNumberRe.MatchString(s) {
 				d.v1Error(w, r, http.StatusBadRequest, "bad_worker", nil)
@@ -484,34 +485,16 @@ func (d *deps) v1WorkerPatch(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	supported := map[string]any{}
-	extra := map[string]any{}
-	for k, v := range updates {
-		switch k {
-		case "employeeNumber", "ratings", "externalAck":
-			extra[k] = v
-		default:
-			supported[k] = v
-		}
+	raw, _ := json.Marshal(map[string]any{"type": string(engine.CmdUpdateWorker), "workerId": id, "updates": updates})
+	actor, role := d.v1ActorRole(claims, false)
+	rejected, err := room.Host.ExecuteExternal(actor, role, raw)
+	if rejected != "" {
+		d.v1Error(w, r, v1CommandStatus(rejected), rejected, nil)
+		return
 	}
-	if len(supported) > 0 {
-		raw, _ := json.Marshal(map[string]any{"type": string(engine.CmdUpdateWorker), "workerId": id, "updates": supported})
-		actor, role := d.v1ActorRole(claims, false)
-		rejected, err := room.Host.ExecuteExternal(actor, role, raw)
-		if rejected != "" {
-			d.v1Error(w, r, v1CommandStatus(rejected), rejected, nil)
-			return
-		}
-		if err != nil {
-			d.v1Error(w, r, v1CommandStatus(err.Error()), err.Error(), nil)
-			return
-		}
-	}
-	if len(extra) > 0 {
-		if err := room.Host.Engine().V1UpdateWorkerProfile(id, extra); err != nil {
-			d.v1Error(w, r, v1CommandStatus(err.Error()), err.Error(), nil)
-			return
-		}
+	if err != nil {
+		d.v1Error(w, r, v1CommandStatus(err.Error()), err.Error(), nil)
+		return
 	}
 	if off, _ := updates["offShift"].(bool); off {
 		for _, wk := range room.Host.State().Workers {
@@ -570,7 +553,7 @@ func (d *deps) v1WorkerPositions(w http.ResponseWriter, r *http.Request) {
 			rejected = append(rejected, map[string]any{"index": index, "worker": shown, "error": "unknown_worker"})
 			continue
 		}
-		if code := d.v1WorkerPositionFix(room, claims, id, point, false, false, true); code != "" {
+		if code := d.v1WorkerPositionFix(room, id, point, false, false); code != "" {
 			rejected = append(rejected, map[string]any{"index": index, "worker": workerRaw, "error": code})
 			continue
 		}
@@ -579,8 +562,8 @@ func (d *deps) v1WorkerPositions(w http.ResponseWriter, r *http.Request) {
 	d.v1JSON(w, http.StatusOK, map[string]any{"applied": applied, "rejected": rejected})
 }
 
-// v1TrackUnified is the Node /track contract plus the older workerId/points
-// shape that the legacy Go route accepted. router.go still owns the path.
+// v1TrackUnified is Node's /track contract. router.go owns the path; this is
+// the handler it delegates to.
 func (d *deps) v1TrackUnified(w http.ResponseWriter, r *http.Request) {
 	claims, ok := d.v1Auth(w, r, true)
 	if !ok {
@@ -609,6 +592,11 @@ func (d *deps) v1TrackUnified(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Node's scope check for /track: engineers may write fixes; dispatchers
+	// need the shift-lead-only track scope, and API keys need "track".
+	if claims.Role != hub.RoleEngineer && !d.v1RequireScope(w, r, claims, "track") {
+		return
+	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 256*1024))
 	if err != nil {
 		d.v1Error(w, r, http.StatusBadRequest, "bad_json", nil)
@@ -624,120 +612,7 @@ func (d *deps) v1TrackUnified(w http.ResponseWriter, r *http.Request) {
 		d.v1Error(w, r, http.StatusBadRequest, "bad_request", "Body must be a JSON object")
 		return
 	}
-	if _, hasObj := body["obj"]; hasObj || v1NodeTrackBatch(body) {
-		// Node's scope check for /track: engineers and shift leads may write
-		// fixes; dispatchers need the shift-lead-only track scope, and API keys
-		// need an explicit "track" scope.
-		if claims.Role != hub.RoleEngineer && !d.v1RequireScope(w, r, claims, "track") {
-			return
-		}
-		d.v1TrackNode(w, r, room, claims, body)
-		return
-	}
-	if v1LegacyTrackBatch(body) {
-		// Legacy Go shape: { workerId, points: [...] }. Keep accepting it so the
-		// older route tests and clients do not break.
-		d.v1TrackLegacy(w, r, room, claims, body)
-		return
-	}
-	if claims.Role != hub.RoleEngineer && !d.v1RequireScope(w, r, claims, "track") {
-		return
-	}
 	d.v1TrackNode(w, r, room, claims, body)
-}
-
-// v1LegacyTrackBatch reports whether the body is the pre-parity Go shape
-// (empty points array or points keyed by workerId/x|lat). Anything else goes
-// through Node's stricter validation.
-func v1LegacyTrackBatch(body map[string]any) bool {
-	points, ok := body["points"].([]any)
-	if !ok {
-		return false
-	}
-	if len(points) == 0 {
-		return true
-	}
-	for _, raw := range points {
-		point, ok := raw.(map[string]any)
-		if !ok {
-			return false
-		}
-		if _, hasWorker := point["workerId"]; hasWorker {
-			continue
-		}
-		if _, hasX := point["x"]; hasX {
-			continue
-		}
-		return false
-	}
-	return true
-}
-
-func v1NodeTrackBatch(body map[string]any) bool {
-	points, ok := body["points"].([]any)
-	if !ok || len(points) == 0 {
-		return false
-	}
-	for _, raw := range points {
-		if point, ok := raw.(map[string]any); ok {
-			if _, hasObj := point["obj"]; hasObj {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func (d *deps) v1TrackLegacy(w http.ResponseWriter, r *http.Request, room *hub.Room, claims auth.Claims, body map[string]any) {
-	workerID := v1Str(body["workerId"])
-	points, _ := body["points"].([]any)
-	applied := 0
-	for _, raw := range points {
-		pt, _ := raw.(map[string]any)
-		if pt == nil {
-			continue
-		}
-		wid := v1Str(pt["workerId"])
-		if wid == "" {
-			wid = workerID
-		}
-		if wid == "" {
-			wid = claims.WorkerID
-		}
-		if wid == "" {
-			continue
-		}
-		var x, y float64
-		if px, xok := v1Num(pt["x"]); xok {
-			if py, yok := v1Num(pt["y"]); yok {
-				x, y = px, py
-			} else {
-				continue
-			}
-		} else if lat, lok := v1Num(pt["lat"]); lok {
-			if lon, ook := v1Num(pt["lon"]); ook {
-				p := engine.LatLonToVDNKHMap(lat, lon)
-				x, y = p.X, p.Y
-			} else {
-				continue
-			}
-		} else {
-			continue
-		}
-		cmd := map[string]any{
-			"type": engine.CmdGPSFix, "workerId": wid, "x": x, "y": y,
-			"accuracyM": v1OrNum(pt["accuracyM"], 0),
-			"relative":  pt["relative"] == true,
-		}
-		if at, ok := v1Num(pt["atMs"]); ok {
-			cmd["atMs"] = int64(at)
-		}
-		rawCmd, _ := json.Marshal(cmd)
-		if room.Host.DispatchJSON(rawCmd) == nil {
-			applied++
-		}
-	}
-	d.v1JSON(w, http.StatusOK, map[string]any{"ok": true, "applied": applied})
 }
 
 func (d *deps) v1TrackNode(w http.ResponseWriter, r *http.Request, room *hub.Room, claims auth.Claims, body map[string]any) {
@@ -810,7 +685,7 @@ func (d *deps) v1TrackNode(w http.ResponseWriter, r *http.Request, room *hub.Roo
 			point = map[string]any{"lat": lat, "lon": lon, "accuracyM": acc, "at": t}
 			switch agent.Type {
 			case "WORKER":
-				reason = d.v1WorkerPositionFix(room, claims, agent.ID, point, true, claims.Role != hub.RoleEngineer, true)
+				reason = d.v1WorkerPositionFix(room, agent.ID, point, true, claims.Role != hub.RoleEngineer)
 			case "VEHICLE":
 				reason = d.v1VehiclePositionFix(room, agent.ID, lat, lon, acc)
 			case "AIRCRAFT":
@@ -927,18 +802,20 @@ func v1ResolveTrackAgent(st engine.State, obj string) *v1TrackAgent {
 			return &v1TrackAgent{Type: "VEHICLE", ID: c.ID}
 		}
 	}
+	vehMatch := false
 	if m := v1TrackVehRe.FindStringSubmatch(lower); m != nil {
+		vehMatch = true
 		if num, err := strconv.Atoi(m[1]); err == nil && num > 0 && num <= len(couriers) {
 			return &v1TrackAgent{Type: "VEHICLE", ID: couriers[num-1].ID}
 		}
 	} else if strings.HasPrefix(lower, "v-") || strings.HasPrefix(lower, "v_") || strings.HasPrefix(lower, "v") ||
 		strings.HasPrefix(lower, "veh") || strings.HasPrefix(lower, "car") {
-		trimmed := regexp.MustCompile(`^[a-z]+[-_]?`).ReplaceAllString(lower, "")
+		trimmed := v1TrackVehStripRe.ReplaceAllString(lower, "")
 		if num, err := strconv.Atoi(trimmed); err == nil && num > 0 && num <= len(couriers) {
 			return &v1TrackAgent{Type: "VEHICLE", ID: couriers[num-1].ID}
 		}
 	}
-	if strings.HasPrefix(lower, "v-") || strings.HasPrefix(lower, "veh-") || strings.HasPrefix(lower, "car-") {
+	if vehMatch || strings.HasPrefix(lower, "v-") || strings.HasPrefix(lower, "veh-") || strings.HasPrefix(lower, "car-") {
 		return &v1TrackAgent{Type: "VEHICLE", ID: raw}
 	}
 
@@ -972,9 +849,10 @@ func padNumber(n, width int) string {
 	return s
 }
 
-// v1WorkerPositionFix ports host.positionFix(). journal=true sends the write
-// through ExecuteExternal so the command audit row is recorded.
-func (d *deps) v1WorkerPositionFix(room *hub.Room, claims auth.Claims, workerID string, p map[string]any, allowStale, fromCloud, journal bool) string {
+// v1WorkerPositionFix ports host.positionFix(). GPS writes go directly to the
+// engine (DispatchJSON), exactly like Node's positionFix -> dispatch: only the
+// track_fix/track_error events are stored, not a command audit row.
+func (d *deps) v1WorkerPositionFix(room *hub.Room, workerID string, p map[string]any, allowStale, fromCloud bool) string {
 	st := room.Host.State()
 	found := false
 	for _, wk := range st.Workers {
@@ -1011,31 +889,20 @@ func (d *deps) v1WorkerPositionFix(room *hub.Room, claims auth.Claims, workerID 
 	if badAt {
 		return "bad_position"
 	}
-	nowMs := d.Now().UnixMilli()
-	if hasAt && !allowStale && st.AirfieldMode != "VDNKH" && nowMs-atMs > 5*60*1000 {
+	if hasAt && !allowStale && st.AirfieldMode != "VDNKH" && d.Now().UnixMilli()-atMs > 5*60*1000 {
 		return "stale_fix"
 	}
 	cmd := map[string]any{
 		"type": engine.CmdGPSFix, "workerId": workerID,
 		"x": x, "y": y, "accuracyM": acc,
 	}
-	// The Go engine drops fixes older than 30 s, while Node accepts up to five
-	// minutes. Apply older-but-valid fixes at the current tick instead.
-	if hasAt && nowMs-atMs <= 30*1000 && nowMs-atMs >= -30*1000 {
+	if hasAt {
 		cmd["atMs"] = atMs
 	}
-	raw, _ := json.Marshal(cmd)
-	if journal {
-		actor, role := d.v1ActorRole(claims, false)
-		rejected, err := room.Host.ExecuteExternal(actor, role, raw)
-		if rejected != "" {
-			return rejected
-		}
-		if err != nil {
-			return err.Error()
-		}
-		return ""
+	if allowStale {
+		cmd["allowStale"] = true
 	}
+	raw, _ := json.Marshal(cmd)
 	if err := room.Host.DispatchJSON(raw); err != nil {
 		return err.Error()
 	}
@@ -1049,7 +916,7 @@ func (d *deps) v1VehiclePositionFix(room *hub.Room, id string, lat, lon, acc flo
 	st := room.Host.State()
 	x, y, ok := v1WorkersGeoToMap(st, lat, lon)
 	if !ok {
-		return "no_georeference"
+		return "outside_map"
 	}
 	if x < 0 || x > 100 || y < 0 || y > 100 {
 		return "outside_map"
@@ -1068,7 +935,7 @@ func (d *deps) v1AircraftPositionFix(room *hub.Room, id string, lat, lon, acc fl
 	st := room.Host.State()
 	x, y, ok := v1WorkersGeoToMap(st, lat, lon)
 	if !ok {
-		return "no_georeference"
+		return "outside_map"
 	}
 	if x < 0 || x > 100 || y < 0 || y > 100 {
 		return "outside_map"
@@ -1186,21 +1053,24 @@ func (d *deps) v1StandOffPost(w http.ResponseWriter, r *http.Request) {
 	}
 	d.v1Idempotent(w, r, claims, func() (int, any, bool) {
 		st := room.Host.State()
-		x, y, hasPoint := 0.0, 0.0, false
+		x, y := 0.0, 0.0
 		lat, latOK := v1Num(body["lat"])
 		lon, lonOK := v1Num(body["lon"])
 		if latOK && lonOK {
-			x, y, hasPoint = v1WorkersGeoToMap(st, lat, lon)
+			var ok bool
+			x, y, ok = v1WorkersGeoToMap(st, lat, lon)
+			if !ok {
+				d.v1Error(w, r, http.StatusBadRequest, "no_georeference", nil)
+				return 0, nil, false
+			}
 		} else {
 			px, xok := v1Num(body["x"])
 			py, yok := v1Num(body["y"])
-			if xok && yok {
-				x, y, hasPoint = px, py, true
+			if !xok || !yok {
+				d.v1Error(w, r, http.StatusBadRequest, "outside_map", nil)
+				return 0, nil, false
 			}
-		}
-		if !hasPoint {
-			d.v1Error(w, r, http.StatusBadRequest, "no_georeference", nil)
-			return 0, nil, false
+			x, y = px, py
 		}
 		if x < 0 || x > 100 || y < 0 || y > 100 {
 			d.v1Error(w, r, http.StatusBadRequest, "outside_map", nil)
@@ -1339,6 +1209,9 @@ func (d *deps) v1RoadBlocksCreate(w http.ResponseWriter, r *http.Request) {
 			"type": engine.CmdAddClosure, "kind": cmd.Kind, "targets": cmd.Targets,
 			"for": cmd.For, "label": cmd.Label, "reason": cmd.Reason,
 			"durationMin": cmd.DurationMin, "source": cmd.Source,
+		}
+		if len(cmd.SourceDetail) > 0 {
+			payload["sourceDetail"] = json.RawMessage(cmd.SourceDetail)
 		}
 		raw, _ := json.Marshal(payload)
 		actor, role := d.v1ActorRole(claims, false)
@@ -1524,6 +1397,10 @@ func (d *deps) v1RoadBlocksTelematicsPost(w http.ResponseWriter, r *http.Request
 					"stand": body["stand"], "nearStand": body["nearStand"],
 					"kind": "ROAD", "for": "VEHICLE", "source": "GLONASS_TELEMATICS",
 					"label": body["label"], "reason": reason,
+					"sourceDetail": map[string]any{
+						"protocol": "GLONASS_EGTS", "avgSpeedKmH": avgSpeed,
+						"nominalSpeedKmH": nominal, "sampleCount": sample,
+					},
 				}
 				if raw, exists := body["targets"]; exists && raw != nil {
 					blockBody["targets"] = raw
@@ -1544,6 +1421,9 @@ func (d *deps) v1RoadBlocksTelematicsPost(w http.ResponseWriter, r *http.Request
 					"type": engine.CmdAddClosure, "kind": cmd.Kind, "targets": cmd.Targets,
 					"for": cmd.For, "label": cmd.Label, "reason": cmd.Reason,
 					"durationMin": cmd.DurationMin, "source": cmd.Source,
+				}
+				if len(cmd.SourceDetail) > 0 {
+					payload["sourceDetail"] = json.RawMessage(cmd.SourceDetail)
 				}
 				raw, _ := json.Marshal(payload)
 				actor, role := d.v1ActorRole(claims, false)
@@ -1596,6 +1476,7 @@ func (d *deps) v1RoadBlocksTelematicsPost(w http.ResponseWriter, r *http.Request
 				"kind":   v1FirstNonEmpty(v1Str(body["kind"]), "ROAD"),
 				"for":    v1FirstNonEmpty(v1Str(body["for"]), "ALL"),
 				"source": "A_SMGCS", "label": body["label"], "reason": reason,
+				"sourceDetail": sourceDetail,
 			}
 			if raw, exists := body["targets"]; exists && raw != nil {
 				blockBody["targets"] = raw
@@ -1614,6 +1495,9 @@ func (d *deps) v1RoadBlocksTelematicsPost(w http.ResponseWriter, r *http.Request
 				"type": engine.CmdAddClosure, "kind": cmd.Kind, "targets": cmd.Targets,
 				"for": cmd.For, "label": cmd.Label, "reason": cmd.Reason,
 				"durationMin": cmd.DurationMin, "source": cmd.Source,
+			}
+			if len(cmd.SourceDetail) > 0 {
+				payload["sourceDetail"] = json.RawMessage(cmd.SourceDetail)
 			}
 			raw, _ := json.Marshal(payload)
 			actor, role := d.v1ActorRole(claims, false)
@@ -2259,8 +2143,9 @@ func v1MapPoint(st engine.State, p map[string]any) (float64, float64, bool) {
 	return 0, 0, false
 }
 
-// v1WorkersGeoToMap is ShiftEngine.geoToMap for the two built-in airfields.
-// Like Node it returns ok=false when the projection falls outside 0..100.
+// v1WorkersGeoToMap is ShiftEngine.geoToMap for the built-in airfields and
+// custom layouts with two GEO_ANCHOR elements. Like Node it returns ok=false
+// when the projection falls outside 0..100.
 func v1WorkersGeoToMap(st engine.State, lat, lon float64) (float64, float64, bool) {
 	var x, y float64
 	switch st.AirfieldMode {
@@ -2270,12 +2155,77 @@ func v1WorkersGeoToMap(st engine.State, lat, lon float64) (float64, float64, boo
 	case "SVO":
 		x, y = v1SVOGeoToMap(lat, lon)
 	default:
-		return 0, 0, false
+		geo := v1CustomGeoOf(st)
+		if geo == nil {
+			return 0, 0, false
+		}
+		x, y = geo.toMap(lat, lon)
 	}
 	if x < 0 || x > 100 || y < 0 || y > 100 {
 		return 0, 0, false
 	}
 	return x, y, true
+}
+
+// v1CustomGeo mirrors customGeoOf() from src/services/customGeo.ts.
+type v1CustomGeo struct {
+	lat0, lon0 float64
+	kx         float64
+	gaX, gaY   float64
+	maX, maY   float64
+	kre, kim   float64
+	k2         float64
+}
+
+func v1CustomGeoOf(st engine.State) *v1CustomGeo {
+	const minAnchorM = 50.0
+	const ky = 110540.0
+	anchors := make([]engine.AirportElement, 0, 2)
+	for _, el := range st.CustomElements {
+		if el.Kind == "GEO_ANCHOR" && el.Lat != nil && el.Lon != nil {
+			anchors = append(anchors, el)
+		}
+	}
+	if len(anchors) < 2 {
+		return nil
+	}
+	a, b := anchors[0], anchors[1]
+	lat0, lon0 := *a.Lat, *a.Lon
+	kx := math.Cos(lat0*math.Pi/180) * 111320
+	geo := func(lat, lon float64) (float64, float64) {
+		return (lon - lon0) * kx, (lat0 - lat) * ky
+	}
+	gaX, gaY := geo(*a.Lat, *a.Lon)
+	gbX, gbY := geo(*b.Lat, *b.Lon)
+	maX, maY := a.X*40, a.Y*28
+	mbX, mbY := b.X*40, b.Y*28
+	dgX, dgY := gbX-gaX, gbY-gaY
+	dmX, dmY := mbX-maX, mbY-maY
+	len2 := dgX*dgX + dgY*dgY
+	if math.Sqrt(len2) < minAnchorM || math.Hypot(dmX, dmY) < minAnchorM {
+		return nil
+	}
+	kre := (dmX*dgX + dmY*dgY) / len2
+	kim := (dmY*dgX - dmX*dgY) / len2
+	return &v1CustomGeo{
+		lat0: lat0, lon0: lon0, kx: kx,
+		gaX: gaX, gaY: gaY, maX: maX, maY: maY,
+		kre: kre, kim: kim, k2: kre*kre + kim*kim,
+	}
+}
+
+func (g *v1CustomGeo) toMap(lat, lon float64) (float64, float64) {
+	gx := (lon - g.lon0) * g.kx
+	gy := (g.lat0 - lat) * 110540
+	dx, dy := gx-g.gaX, gy-g.gaY
+	return (g.maX + g.kre*dx - g.kim*dy) / 40, (g.maY + g.kim*dx + g.kre*dy) / 28
+}
+
+func (g *v1CustomGeo) toLatLon(x, y float64) (float64, float64) {
+	dx, dy := x*40-g.maX, y*28-g.maY
+	gx := g.gaX + (g.kre*dx+g.kim*dy)/g.k2
+	gy := g.gaY + (g.kre*dy-g.kim*dx)/g.k2
+	return g.lat0 - gy/110540, g.lon0 + gx/g.kx
 }
 
 // v1SVOGeoToMap is the inverse of v1SVOToLatLon (src/constants/svo/geo.ts).

@@ -148,8 +148,8 @@ func TestDispatchGPSMCCPhantomEmergencyAndScenarios(t *testing.T) {
 	if err := eng.Dispatch(engine.Command{
 		Type:    engine.CmdGPSFix,
 		Payload: []byte(`{"workerId":"w-b1-01","x":80,"y":80,"accuracyM":10}`),
-	}); err == nil || err.Error() != "gps_jump" {
-		t.Fatalf("expected gps_jump, got %v", err)
+	}); err == nil || err.Error() != "outlier_speed" {
+		t.Fatalf("expected outlier_speed, got %v", err)
 	}
 	// Signal loss holds worker stationary
 	now = now.Add(35 * time.Second)
