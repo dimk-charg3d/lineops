@@ -195,11 +195,11 @@ func NewRouter(d Deps) http.Handler {
 	mux.HandleFunc("POST /api/v1/webhooks", r.v1Webhooks)
 	mux.HandleFunc("POST /api/v1/webhooks/{id}/test", r.v1WebhookTest)
 	mux.HandleFunc("DELETE /api/v1/webhooks/{id}", r.v1WebhookDelete)
-	mux.HandleFunc("GET /api/v1/events", r.v1Events)
 	mux.HandleFunc("GET /api/v1/access", r.v1Access)
 	mux.HandleFunc("POST /api/v1/access", r.v1Access)
 	r.registerV1Identity(mux)
 	r.registerV1Calls(mux)
+	r.registerV1Vehicles(mux)
 
 	// APK & idsig static paths with native Range support.
 	for _, apkPath := range []string{"/LineOps.apk", "/dist-apk/LineOps.apk", "/api/apk", "/LineOps.apk.idsig"} {
